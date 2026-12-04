@@ -25,7 +25,8 @@
  *     (the shield break's sparks, infinite-library shield-break.md bug #3);
  *   emission window: the part's event duration (its upper bound), else the generator's max
  *     lifetime, else the burst only;
- *   the per-particle order of the random draws (one chain per play).
+ *   the random chain's seed (the play's, for emitterSeed and its GameTime term) and its dispatch
+ *     cadence (a simulation step for a game frame): the scheme itself is the game's (GEN_SHAPE_DRAWS).
  *
  * WHAT DIFFERS FROM THE LIBRARY'S PAGE (the replay scrubs, the page runs on a wall clock): a play
  * is a pure function of its age. Its state is stepped at most GEN_STEP_MAX a step from where it
@@ -156,6 +157,43 @@ const genNext = (x: number) => (Math.imul(x, GEN_LCG) >>> 0) % GEN_LCG_MOD
 const genUnit = (x: number) => x * 2.3283064e-10 // x / 2^32
 const genSigned = (x: number) => x * 4.656613e-10 - 1 // x / 2^31 - 1
 const genAngle = (x: number) => x * 1.4629181e-9 // x . 2pi / 2^32
+
+/**
+ * The game's random scheme for this template (e5af2dbb and 410cd8eb, one thread each): ONE chain a
+ * generator, seeded once (emitterSeed, plus next(uint(GameTime)) unless fixedRandomSeed:
+ * e5af2dbb 588-611) and carried across dispatches in the state buffer (410cd8eb 296-298 read,
+ * 6446 write). Each dispatch that is not a kill draws once, input 1 (the system random), even when
+ * it emits nothing (410cd8eb 353, 1449-1450, 6299); then each particle draws, in this order, its
+ * lifetime, its random (input 2), the shape's GEN_SHAPE_DRAWS, velocity variance x3, and size and
+ * rotation rate (e5af2dbb 636-645, 3866-4046, 4119-4134, 5280). The update draws none.
+ * SUBSTITUTIONS: the play's seed stands in for emitterSeed (the GameTime term is not reproduced),
+ * and a simulation step stands in for a dispatch (the burst is dispatch 0, then one a step inside
+ * the emission window), so the draws follow the step grid.
+ */
+/** Draws the emitter shape takes per particle, by emitterShape 0..5 (any other: a point, none). */
+const GEN_SHAPE_DRAWS = [3, 2, 2, 3, 2, 3]
+
+/** genDrawsPerParticle is D, the draws one particle of generator pg takes. */
+export function genDrawsPerParticle(pg: GeneratorParticles): number {
+  return 2 + (GEN_SHAPE_DRAWS[ints(pg, 'emitterShape') | 0] ?? 0) + 3 + 1
+}
+
+/**
+ * chainPosition is how many chain steps from the seed give draw j (0-based, in the order above) of
+ * the play's particle `particleIndex` (its emission index over the whole play), born in dispatch
+ * `dispatchOfBirth` (0 the burst): every dispatch up to and including its own drew once, every
+ * earlier particle drew D.
+ */
+export function chainPosition(dispatchOfBirth: number, particleIndex: number, j: number, D: number): number {
+  return dispatchOfBirth + 1 + particleIndex * D + j + 1
+}
+
+/** drawAt is the chain's value `position` steps from `seed` (the play's seed, as newPlay keeps it). */
+export function drawAt(seed: number, position: number): number {
+  let x = seed >>> 0 || 1
+  for (let k = 0; k < position; k++) x = genNext(x)
+  return x
+}
 const sat = (v: number) => Math.min(1, Math.max(0, v))
 const fract = (v: number) => v - Math.floor(v)
 
@@ -332,11 +370,14 @@ const setV3 = (v: V3, x: number, y: number, z: number) => { v[0] = x; v[1] = y; 
 function genShape(f: ShapeFields, r: number, rng: Rng): void {
   const { inside, sx, sy, sz } = f
   switch (f.shape) {
+    // The radial draw is made whether or not emitInsideShape uses it (the program draws, then
+    // selects: e5af2dbb 3882-3889, 3914-3921, 3941-3950, 3980-3987, 4013-4018, 4046-4051), so a
+    // shape takes a fixed count of draws (GEN_SHAPE_DRAWS).
     case 0: { // a cone about +z of half-angle emitterAngularSpread (3858-3890)
       const a = genAngle(rng.x = genNext(rng.x))
       const c = Math.cos(genSigned(rng.x = genNext(rng.x)) * f.spread)
       const s = Math.sqrt(1 - c * c)
-      const m = (inside ? Math.cbrt(genUnit(rng.x = genNext(rng.x))) : 1) * r
+      const m = (inside ? Math.cbrt(genUnit(rng.x = genNext(rng.x))) : (rng.x = genNext(rng.x), 1)) * r
       const ca = Math.cos(a), sa = Math.sin(a)
       setV3(SHAPE_OFF, s * ca * sx * m, s * sa * sy * m, c * sz * m)
       setV3(SHAPE_DIR, s * ca, s * sa, c)
@@ -344,7 +385,7 @@ function genShape(f: ShapeFields, r: number, rng: Rng): void {
     }
     case 1: { // a ring in the xy plane (3891-3916)
       const a = genAngle(rng.x = genNext(rng.x))
-      const m = (inside ? Math.cbrt(genUnit(rng.x = genNext(rng.x))) : 1) * r
+      const m = (inside ? Math.cbrt(genUnit(rng.x = genNext(rng.x))) : (rng.x = genNext(rng.x), 1)) * r
       const ca = Math.cos(a), sa = Math.sin(a)
       setV3(SHAPE_OFF, ca * sx * m, sa * sy * m, 0)
       setV3(SHAPE_DIR, ca, sa, 0)
@@ -352,7 +393,7 @@ function genShape(f: ShapeFields, r: number, rng: Rng): void {
     }
     case 2: { // a line along x (3917-3942)
       const u = genSigned(rng.x = genNext(rng.x))
-      const v = inside ? Math.cbrt(genUnit(rng.x = genNext(rng.x))) * 2 - 1 : 1
+      const v = inside ? Math.cbrt(genUnit(rng.x = genNext(rng.x))) * 2 - 1 : (rng.x = genNext(rng.x), 1)
       setV3(SHAPE_OFF, sx * r * u, sy * r * v, 0)
       setV3(SHAPE_DIR, u, 1, 0)
       return
@@ -361,7 +402,7 @@ function genShape(f: ShapeFields, r: number, rng: Rng): void {
       const a = genAngle(rng.x = genNext(rng.x))
       const c = Math.cos(genAngle(rng.x = genNext(rng.x)) - 3.1415927)
       const s = Math.sqrt(1 - c * c)
-      const m = (inside ? Math.cbrt(genUnit(rng.x = genNext(rng.x))) : 1) * r
+      const m = (inside ? Math.cbrt(genUnit(rng.x = genNext(rng.x))) : (rng.x = genNext(rng.x), 1)) * r
       const ca = Math.cos(a), sa = Math.sin(a)
       setV3(SHAPE_OFF, s * ca * sx * m, s * sa * sy * m, c * sz * m)
       setV3(SHAPE_DIR, s * ca, s * sa, c)
@@ -369,7 +410,7 @@ function genShape(f: ShapeFields, r: number, rng: Rng): void {
     }
     case 4: { // a ring raised to z = 1 (3983-4008)
       const a = genAngle(rng.x = genNext(rng.x))
-      const m = (inside ? Math.sqrt(genUnit(rng.x = genNext(rng.x))) : 1) * r
+      const m = (inside ? Math.sqrt(genUnit(rng.x = genNext(rng.x))) : (rng.x = genNext(rng.x), 1)) * r
       const ca = Math.cos(a), sa = Math.sin(a)
       setV3(SHAPE_OFF, ca * sx * m, sa * sy * m, m * sz)
       setV3(SHAPE_DIR, ca, sa, 1)
@@ -378,7 +419,7 @@ function genShape(f: ShapeFields, r: number, rng: Rng): void {
     case 5: { // a cylinder's side, z from -1 to 1 (4009-4040)
       const a = genAngle(rng.x = genNext(rng.x))
       const u = genSigned(rng.x = genNext(rng.x))
-      const m = (inside ? Math.sqrt(genUnit(rng.x = genNext(rng.x))) : 1) * r
+      const m = (inside ? Math.sqrt(genUnit(rng.x = genNext(rng.x))) : (rng.x = genNext(rng.x), 1)) * r
       const ca = Math.cos(a), sa = Math.sin(a)
       setV3(SHAPE_OFF, ca * sx * m, sa * sy * m, u * sz * m)
       setV3(SHAPE_DIR, ca, sa, u)
@@ -405,6 +446,9 @@ export interface GenParticle {
   vel: THREE.Vector3
   size: number
   rand: number
+  /** Its emission index over the play and the dispatch (step) that emitted it: chainPosition's. */
+  index: number
+  dispatch: number
   color: [number, number, number, number]
   frame: number
   intensity: number
@@ -470,6 +514,9 @@ export interface GenPlay {
   age: number
   seed: number
   rng: Rng
+  /** Dispatches so far (the burst is the first) and the last one's draw as a unit: input 1. */
+  dispatches: number
+  sysRand: number
   accum: number
   lastEmit: number
   burst: boolean
@@ -613,21 +660,21 @@ function genEmit(pg: GeneratorParticles, st: GenPlay, n: number, inputs: ArrayLi
   shapeFields.spread = flt(pg, 'emitterAngularSpread')
   const ein = EMIT_IN
   const ageIn = st.age * st.ageScale
-  const seedUnit = genUnit(st.seed)
+  const sysRand = st.sysRand
   const in3 = inputs[3], in4 = inputs[4]
   const rng = st.rng
   for (let k = 0; k < n; k++) {
-    const x1 = (rng.x = genNext(rng.x)) // the particle's random
-    const x20 = (rng.x = genNext(rng.x)) // rotation rate and size
-    const x22 = (rng.x = genNext(rng.x)) // lifetime
-    const r = genSigned(x20)
-    ein[0] = ageIn; ein[1] = seedUnit; ein[2] = genUnit(x1); ein[3] = in3; ein[4] = in4; ein[5] = 0
+    // The game's order (genDrawsPerParticle, chainPosition): lifetime, random, shape, velocity, size.
+    const x22 = (rng.x = genNext(rng.x)) // lifetime (e5af2dbb 636-641)
+    const x1 = (rng.x = genNext(rng.x)) // the particle's random, input 2 (643-646)
+    ein[0] = ageIn; ein[1] = sysRand; ein[2] = genUnit(x1); ein[3] = in3; ein[4] = in4; ein[5] = 0
     const radius = genProperty(pg, emissionRadius, ein)
     genShape(shapeFields, radius, rng)
     const dir = SHAPE_DIR
     const vx = v0 + genSigned(rng.x = genNext(rng.x)) * w0 + (useEmission ? dir[0] : 0)
     const vy = v1 + genSigned(rng.x = genNext(rng.x)) * w1 + (useEmission ? dir[1] : 0)
     const vz = v2 + genSigned(rng.x = genNext(rng.x)) * w2 + (useEmission ? dir[2] : 0)
+    const r = genSigned(rng.x = genNext(rng.x)) // rotation rate and size (5280-5295)
     const vel = new THREE.Vector3(vx, vy, vz)
     if (!localSpace) vel.applyQuaternion(st.q) // the emitter rotation (4169-4195)
     vel.multiplyScalar(genProperty(pg, emissionVelocityScale, ein))
@@ -639,7 +686,7 @@ function genEmit(pg: GeneratorParticles, st: GenPlay, n: number, inputs: ArrayLi
       rot: genProperty(pg, initialRotation, ein) * 6.2832,
       sx: 1, sy: 1, pos, local: off, spawn: pos.clone(), vel,
       size: r * sizeVariance + size0,
-      rand: genUnit(x1), color: [1, 1, 1, 1], frame: 0, intensity: 0, alphaFrame: 0, hits: 0, stuck: false,
+      rand: genUnit(x1), index: st.emitted, dispatch: st.dispatches - 1, color: [1, 1, 1, 1], frame: 0, intensity: 0, alphaFrame: 0, hits: 0, stuck: false,
       // The first collision check casts for real (no cast yet to stagger from), and that cast's
       // phase is the particle's emission slot mod the cadence (a burst's casts spread over the
       // cadence's steps); no extra random is drawn.
@@ -840,8 +887,10 @@ function genCollideResponse(cf: CollideFields, st: GenPlay, p: GenParticle, dt: 
 
 /**
  * genUpdate advances play st's particles by dt (b0475d60, nofold trace of d4423cf1: the age, the
- * rotation, the scales, the motion, the color, the frame and intensity). Its input 1 is the play's
- * seed as a unit, as the emission's (the Library's page passed the raw seed until after b66238c).
+ * rotation, the scales, the motion, the color, the frame and intensity). Its input 1 is the chain's
+ * word in the state buffer (b0475d60 687-690 load +20, 899 and 915 into input 1), here the chain
+ * after this step's emission, as a unit. The listing converts the raw word with no 2^-32 scale
+ * (docs/TODO.md, not yet followed); INFERRED that the update reads the word the same step wrote.
  */
 export function genUpdate(pg: GeneratorParticles, st: GenPlay, dt: number, inputs: ArrayLike<number>, collide: GenCollider | null = null): void {
   // The per-call constants, hoisted out of the particle loop: every flt/ints/property read below
@@ -867,7 +916,7 @@ export function genUpdate(pg: GeneratorParticles, st: GenPlay, dt: number, input
   const localSpaceSimulation = ints(pg, 'localSpaceSimulation')
   const scale3 = inputs[3]
   const scale4 = inputs[4]
-  const seedUnit = genUnit(st.seed)
+  const seedUnit = genUnit(st.rng.x)
   const cam = st.cam
   const dtGvs = dt * globalVelocityScale
   const ageIn = st.age * st.ageScale
@@ -1028,11 +1077,18 @@ export function generatorSeconds(gen: GeneratorEntry): number {
   return Math.min(GEN_PLAY_MAX, Math.max(0, gen.delay?.[0] ?? 0) + emissionWindow(gen, false) + life)
 }
 
+/** genDispatch is one dispatch's draw: the chain steps once and input 1 is that draw as a unit. */
+function genDispatch(st: GenPlay): void {
+  st.rng.x = genNext(st.rng.x)
+  st.sysRand = genUnit(st.rng.x)
+  st.dispatches++
+}
+
 /** newPlay is a play of seed `seed` at world point `world`, its anchor's scale `k`. */
 export function newPlay(world: THREE.Vector3, k: number, seed: number, ageScale = 1, team: THREE.Color | null = null): GenPlay {
   const s = seed >>> 0 || 1
   return { world: world.clone(), k, origin: new THREE.Vector3(), q: new THREE.Quaternion(), age: -1, seed: s, rng: { x: s },
-    accum: 0, lastEmit: 0, burst: false, particles: [], emitted: 0, ageScale, team, cam: 0 }
+    dispatches: 0, sysRand: 0, accum: 0, lastEmit: 0, burst: false, particles: [], emitted: 0, ageScale, team, cam: 0 }
 }
 
 /**
@@ -1050,13 +1106,17 @@ export function stepPlay(gen: GeneratorEntry, st: GenPlay, dt: number, scaleA: n
   ins[0] = 0; ins[1] = 0; ins[2] = 0; ins[3] = scaleA; ins[4] = scaleB; ins[5] = 0
   if (!st.burst) {
     st.burst = true
+    genDispatch(st) // e5af2dbb 608-611: drawn before its particle loop
     const initial = ints(pg, 'initialParticleCount') | 0
     if (initial > 0 && max > 0) genEmit(pg, st, Math.min(initial, max), ins)
   }
+  // A step inside the emission window is a non-kill dispatch of 410cd8eb (INFERRED: the window's
+  // end stands for the kill flag, cbGeneratorComputeConstants +156): it draws whether it emits or not.
   if (st.age < emissionWindow(gen, loop)) {
+    genDispatch(st)
     st.accum += dt
     const ein = EIN_SCRATCH
-    ein[0] = st.age * st.ageScale; ein[1] = genUnit(st.seed); ein[2] = 0; ein[3] = scaleA; ein[4] = scaleB; ein[5] = 0
+    ein[0] = st.age * st.ageScale; ein[1] = st.sysRand; ein[2] = 0; ein[3] = scaleA; ein[4] = scaleB; ein[5] = 0
     const n = Math.min(Math.floor(genProperty(pg, pg.properties?.emissionRate, ein) * (st.accum - st.lastEmit)), max - st.particles.length)
     if (n > 0) {
       st.lastEmit = st.accum

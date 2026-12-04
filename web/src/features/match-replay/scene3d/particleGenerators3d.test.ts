@@ -5,6 +5,9 @@ import { afterEach, describe, expect, it, onTestFinished } from 'vitest'
 import type { EffectFiles } from './particleDraw3d'
 import {
   advancePlay,
+  chainPosition,
+  drawAt,
+  genDrawsPerParticle,
   generatorSeconds,
   genCameraInput,
   genCastStats,
@@ -484,4 +487,40 @@ describe('genExposure (40495cc7 useExposureOverride)', () => {
   it('reads a missing view exposure as 1', () => {
     expect(genExposure(0, 0)).toBe(1)
   })
+})
+
+describe('the game\'s random chain (e5af2dbb, 410cd8eb)', () => {
+  // Each particle's draws, computed alone from (seed, its dispatch, its index, j), equal the ones the
+  // sequential CPU emission gave it: lifetime (j 0), its random (j 1), size and rotation rate (j D-1).
+  for (const shape of [0, 1, 2, 3, 4, 5, 6]) {
+    for (const inside of [0, 1]) {
+      it(`shape ${shape}, emitInsideShape ${inside}: drawAt(chainPosition) is the sequential draw`, () => {
+        const g = gen({
+          ints: { max_count: 512, initialParticleCount: 8, emitterShape: shape, emitInsideShape: inside },
+          floats: { lifetime: [3], lifetimeVariance: [1], initialSize: [0.1], initialSizeVariance: [0.3], initialVelocityVariance: [1, 1, 1], globalVelocityScale: [1] },
+          properties: { emissionRate: { constant: 1500 }, emissionRadius: one, emissionVelocityScaleProperty: one, instanceScaleX: one,
+            instanceScaleY: one, overallInstanceScale: one, overallInstanceScale2: one, alphaProperty: one, particleIntensity: one },
+        })
+        const seed = 4242 + shape
+        const D = genDrawsPerParticle(g.particles)
+        const st = newPlay(new THREE.Vector3(), 1, seed)
+        const seen = new Map<number, GenParticle>()
+        for (const t of [0, 0.01, 0.05, 0.11, 0.2, 0.31, 0.45]) {
+          advancePlay(g, st, t, 1, 1, false)
+          for (const p of st.particles) if (!seen.has(p.index)) seen.set(p.index, p)
+        }
+        expect(seen.size).toBeGreaterThan(500)
+        for (const p of seen.values()) {
+          const life = drawAt(seed, chainPosition(p.dispatch, p.index, 0, D))
+          expect(p.inv).toBe(1 / (3 - 1 * (life * 2.3283064e-10)))
+          expect(p.rand).toBe(drawAt(seed, chainPosition(p.dispatch, p.index, 1, D)) * 2.3283064e-10)
+          const r = drawAt(seed, chainPosition(p.dispatch, p.index, D - 1, D)) * 4.656613e-10 - 1
+          expect(p.size).toBe(r * 0.3 + 0.1)
+        }
+        // Particle 500 alone: nothing of the 499 before it is needed beyond its dispatch.
+        const p500 = seen.get(500)!
+        expect(p500.rand).toBe(drawAt(seed, chainPosition(p500.dispatch, 500, 1, D)) * 2.3283064e-10)
+      })
+    }
+  }
 })
