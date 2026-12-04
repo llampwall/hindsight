@@ -7,6 +7,7 @@ import {
   advancePlay,
   chainPosition,
   drawAt,
+  GEN_DISPATCH,
   genDrawsPerParticle,
   generatorSeconds,
   genCameraInput,
@@ -518,10 +519,40 @@ describe('the game\'s random chain (e5af2dbb, 410cd8eb)', () => {
           const r = drawAt(seed, chainPosition(p.dispatch, p.index, D - 1, D)) * 4.656613e-10 - 1
           expect(p.size).toBe(r * 0.3 + 0.1)
         }
+        // The dispatch is the age grid's: a particle's dispatch is the burst (0) or tick + 1.
+        for (const p of seen.values()) expect(p.dispatch).toBeLessThanOrEqual(Math.floor(0.45 / GEN_DISPATCH + 1e-6) + 1)
         // Particle 500 alone: nothing of the 499 before it is needed beyond its dispatch.
         const p500 = seen.get(500)!
         expect(p500.rand).toBe(drawAt(seed, chainPosition(p500.dispatch, 500, 1, D)) * 2.3283064e-10)
       })
     }
   }
+
+  it('gives every particle the same spawn draws stepped at 1/144, 1/60, 1/30, unevenly, or in one seek', () => {
+    const g = gen({
+      ints: { max_count: 512, initialParticleCount: 5, emitterShape: 3, emitInsideShape: 1 },
+      floats: { lifetime: [3], lifetimeVariance: [1], initialSize: [0.1], initialSizeVariance: [0.3], initialVelocityVariance: [1, 1, 1], globalVelocityScale: [1] },
+      properties: { emissionRate: { constant: 230 }, emissionRadius: one, emissionVelocityScaleProperty: one, instanceScaleX: one,
+        instanceScaleY: one, overallInstanceScale: one, overallInstanceScale2: one, alphaProperty: one, particleIntensity: one },
+    })
+    const end = 0.5
+    const spawns = (ages: number[]) => {
+      const st = newPlay(new THREE.Vector3(), 1, 77)
+      const seen = new Map<number, string>()
+      for (const t of ages) {
+        advancePlay(g, st, t, 1, 1, false)
+        for (const p of st.particles) {
+          if (!seen.has(p.index)) seen.set(p.index, JSON.stringify([p.dispatch, p.inv, p.rand, p.size, p.rate, p.local.toArray()]))
+        }
+      }
+      return [...seen.entries()].sort((a, b) => a[0] - b[0])
+    }
+    const grid = (h: number) => Array.from({ length: Math.round(end / h) + 1 }, (_, k) => Math.min(end, k * h))
+    const at60 = spawns(grid(1 / 60))
+    expect(at60.length).toBeGreaterThan(80) // 5 + floor(230 / 60) = 3 a tick (the game's int per dispatch)
+    expect(spawns(grid(1 / 144))).toEqual(at60)
+    expect(spawns(grid(1 / 30))).toEqual(at60)
+    expect(spawns([0, 0.013, 0.071, 0.072, 0.2, 0.33, end])).toEqual(at60)
+    expect(spawns([end])).toEqual(at60)
+  })
 })

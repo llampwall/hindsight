@@ -26,7 +26,7 @@
  *   emission window: the part's event duration (its upper bound), else the generator's max
  *     lifetime, else the burst only;
  *   the random chain's seed (the play's, for emitterSeed and its GameTime term) and its dispatch
- *     cadence (a simulation step for a game frame): the scheme itself is the game's (GEN_SHAPE_DRAWS).
+ *     cadence (GEN_DISPATCH for a game frame): the scheme itself is the game's (GEN_SHAPE_DRAWS).
  *
  * WHAT DIFFERS FROM THE LIBRARY'S PAGE (the replay scrubs, the page runs on a wall clock): a play
  * is a pure function of its age. Its state is stepped at most GEN_STEP_MAX a step from where it
@@ -167,9 +167,16 @@ const genAngle = (x: number) => x * 1.4629181e-9 // x . 2pi / 2^32
  * lifetime, its random (input 2), the shape's GEN_SHAPE_DRAWS, velocity variance x3, and size and
  * rotation rate (e5af2dbb 636-645, 3866-4046, 4119-4134, 5280). The update draws none.
  * SUBSTITUTIONS: the play's seed stands in for emitterSeed (the GameTime term is not reproduced),
- * and a simulation step stands in for a dispatch (the burst is dispatch 0, then one a step inside
- * the emission window), so the draws follow the step grid.
+ * and the game's per-frame dispatch is a tick of a fixed grid of the play's age, GEN_DISPATCH (the
+ * burst is dispatch 0, then one a tick inside the emission window, whatever the step sizes), so
+ * the draws depend only on (seed, age grid, particle index).
  */
+/**
+ * Seconds between emission dispatches: OUR STAND-IN for the game's dispatch once per rendered frame
+ * (the cadence is not in the data), 1/60 s for the viewer's 60 fps minimum target. A fixed grid on
+ * the play's age, independent of the real frame rate and of the step size.
+ */
+export const GEN_DISPATCH = 1 / 60
 /** Draws the emitter shape takes per particle, by emitterShape 0..5 (any other: a point, none). */
 const GEN_SHAPE_DRAWS = [3, 2, 2, 3, 2, 3]
 
@@ -517,6 +524,8 @@ export interface GenPlay {
   /** Dispatches so far (the burst is the first) and the last one's draw as a unit: input 1. */
   dispatches: number
   sysRand: number
+  /** The next emission dispatch on the GEN_DISPATCH grid (tick k at age k . GEN_DISPATCH). */
+  tick: number
   accum: number
   lastEmit: number
   burst: boolean
@@ -633,7 +642,7 @@ export function simplexGradient(vx: number, vy: number, vz: number): THREE.Vecto
 const EMIT_IN: number[] = [0, 0, 0, 0, 0, 0]
 const EMIT_SHAPE: ShapeFields = { shape: 0, inside: false, sx: 0, sy: 0, sz: 0, spread: 0 }
 
-function genEmit(pg: GeneratorParticles, st: GenPlay, n: number, inputs: ArrayLike<number>): void {
+function genEmit(pg: GeneratorParticles, st: GenPlay, n: number, inputs: ArrayLike<number>, age = st.age): void {
   if (n <= 0) return
   // Every field, property and flag below is fixed for the call: read once, with the same
   // expressions (defaults, `?? 0`) the per-particle reads had.
@@ -659,7 +668,7 @@ function genEmit(pg: GeneratorParticles, st: GenPlay, n: number, inputs: ArrayLi
   shapeFields.sz = flt(pg, 'emitterScaleFactor', 2)
   shapeFields.spread = flt(pg, 'emitterAngularSpread')
   const ein = EMIT_IN
-  const ageIn = st.age * st.ageScale
+  const ageIn = age * st.ageScale
   const sysRand = st.sysRand
   const in3 = inputs[3], in4 = inputs[4]
   const rng = st.rng
@@ -1088,7 +1097,7 @@ function genDispatch(st: GenPlay): void {
 export function newPlay(world: THREE.Vector3, k: number, seed: number, ageScale = 1, team: THREE.Color | null = null): GenPlay {
   const s = seed >>> 0 || 1
   return { world: world.clone(), k, origin: new THREE.Vector3(), q: new THREE.Quaternion(), age: -1, seed: s, rng: { x: s },
-    dispatches: 0, sysRand: 0, accum: 0, lastEmit: 0, burst: false, particles: [], emitted: 0, ageScale, team, cam: 0 }
+    dispatches: 0, sysRand: 0, tick: 0, accum: 0, lastEmit: 0, burst: false, particles: [], emitted: 0, ageScale, team, cam: 0 }
 }
 
 /**
@@ -1110,17 +1119,25 @@ export function stepPlay(gen: GeneratorEntry, st: GenPlay, dt: number, scaleA: n
     const initial = ints(pg, 'initialParticleCount') | 0
     if (initial > 0 && max > 0) genEmit(pg, st, Math.min(initial, max), ins)
   }
-  // A step inside the emission window is a non-kill dispatch of 410cd8eb (INFERRED: the window's
-  // end stands for the kill flag, cbGeneratorComputeConstants +156): it draws whether it emits or not.
-  if (st.age < emissionWindow(gen, loop)) {
+  // A tick inside the emission window is a non-kill dispatch of 410cd8eb (INFERRED: the window's
+  // end stands for the kill flag, cbGeneratorComputeConstants +156): it draws whether it emits or
+  // not. Where max_count binds, the room left (max - alive) still counts deaths at step ends.
+  // The dispatches run on a fixed grid of the play's age (GEN_DISPATCH), not on the steps: every
+  // grid tick this step reached is one dispatch at the tick's age, so the chain, the births and
+  // their draws depend only on (seed, age), and a scrubbed frame shows what playing through would.
+  const window = emissionWindow(gen, loop)
+  const lastTick = Math.floor(st.age / GEN_DISPATCH + 1e-6)
+  for (; st.tick <= lastTick; st.tick++) {
+    const tickAge = st.tick * GEN_DISPATCH
+    if (!(tickAge < window)) { st.tick = lastTick + 1; break }
     genDispatch(st)
-    st.accum += dt
+    st.accum = tickAge
     const ein = EIN_SCRATCH
-    ein[0] = st.age * st.ageScale; ein[1] = st.sysRand; ein[2] = 0; ein[3] = scaleA; ein[4] = scaleB; ein[5] = 0
+    ein[0] = tickAge * st.ageScale; ein[1] = st.sysRand; ein[2] = 0; ein[3] = scaleA; ein[4] = scaleB; ein[5] = 0
     const n = Math.min(Math.floor(genProperty(pg, pg.properties?.emissionRate, ein) * (st.accum - st.lastEmit)), max - st.particles.length)
     if (n > 0) {
       st.lastEmit = st.accum
-      genEmit(pg, st, n, ins)
+      genEmit(pg, st, n, ins, tickAge)
     }
   }
   const upd = UPD_SCRATCH
@@ -1542,6 +1559,9 @@ export class GeneratorPools {
       // paused or scrubbed frame shows the particles playing through would leave alive, not none.
       stepPlay(gen, st, 0, scaleA, scaleB, true, this.collide)
       st.age = age - Math.min(age, Math.max(0, gen.maxLifetime || 0))
+      // Its dispatch grid resumes at the warm-up's start (the ticks before it are not run).
+      st.tick = Math.ceil(st.age / GEN_DISPATCH - 1e-6)
+      st.accum = st.lastEmit = st.tick * GEN_DISPATCH
     }
     advancePlay(gen, st, age, scaleA, scaleB, loop, this.collide, genCatchUp.untilMs)
     if (st.age < age - 1e-9) genCastStats.late++ // drawn behind its age this frame (__it3dParticleCasts.late)
