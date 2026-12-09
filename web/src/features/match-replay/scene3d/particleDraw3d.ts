@@ -907,6 +907,11 @@ void main() {
 #endif
   o *= vNearFar;
   if (!bwDone && (vAlphaBW.y != 0.0 || vAlphaBW.z != 1.0)) o = particleBlackWhite(o, vAlphaBW.y, vAlphaBW.z);
+  // Every particle pixel program ends with a_out = saturate(a x ...) (e478aa64 1e0b2286 L1003-1010,
+  // 98683624 @1216; infinite-library oddball-materials.md section 1): the skull shell's 4|N.V|^5
+  // fresnel (9c8f6a88 189b6342 L1146-1163) never pushes the alpha past 1. A float render target
+  // would not clamp it.
+  o = min(o, 1.0);
   if (o <= 0.0) discard;
   gl_FragColor = vec4(color * uExposure, o);
 }`
