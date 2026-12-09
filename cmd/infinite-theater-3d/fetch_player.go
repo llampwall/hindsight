@@ -110,9 +110,25 @@ func runFetchPlayer(args []string) error {
 	defer report.Close()
 
 	ctx := context.Background()
-	api, _, err := apiClient(ctx, dir)
+	// The Spartan token lasts a few hours, less than a long run: before each match the sign-in
+	// is asked again (it answers the stored token while it has more than a minute left, else
+	// refreshes it), and the client is remade when the token changed. The first 500-match run
+	// kept one token and every request after it expired failed with HTTP 401 (2026-12-08).
+	auth := authClient(dir)
+	api, creds, err := apiFor(ctx, auth)
 	if err != nil {
 		return fmt.Errorf("sign-in: %w", err)
+	}
+	fresh := func() error {
+		t, err := auth.Current(ctx)
+		if err != nil {
+			return fmt.Errorf("sign-in: %w", err)
+		}
+		if t.Spartan != creds.Spartan {
+			api, creds = haloapi.New(nil, haloapi.DefaultEndpoints, t.Spartan, t.Clearance), t
+			say("sign-in token renewed")
+		}
+		return nil
 	}
 	xuid, err := api.XUIDForGamertag(ctx, *gamertag)
 	if err != nil {
@@ -127,11 +143,14 @@ func runFetchPlayer(args []string) error {
 	say("history: %d matches listed", len(history))
 
 	tally := map[string]int{}
+	refused := 0
 	for i, m := range history {
 		line := playerFetchLine{Player: *gamertag, Index: i, Match: m.ID, Map: m.Map, Mode: m.Mode, Played: m.Time}
 		start := time.Now()
 		if matchStored(root, m.ID) {
 			line.Outcome = "already"
+		} else if err := fresh(); err != nil {
+			return err
 		} else {
 			err := fetchPlayerMatch(ctx, root, api, m.ID, *build, &line, say)
 			switch {
@@ -151,6 +170,17 @@ func runFetchPlayer(args []string) error {
 		if line.Outcome == "failed" && throttled(line.Status) {
 			say("stopped: the service still answers HTTP %d after %d pauses", line.Status, len(fetchPlayerPauses))
 			break
+		}
+		// Refused three times running (401/403 with a fresh token): every later request would
+		// be too, so the run stops instead of marking the rest failed.
+		if line.Outcome == "failed" && (line.Status == 401 || line.Status == 403) {
+			refused++
+			if refused >= 3 {
+				say("stopped: HTTP %d on %d matches in a row", line.Status, refused)
+				break
+			}
+		} else if line.Outcome != "already" {
+			refused = 0
 		}
 	}
 	say("done %s: %v", *gamertag, tally)
