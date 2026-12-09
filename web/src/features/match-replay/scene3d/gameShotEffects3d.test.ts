@@ -20,6 +20,7 @@ import {
   flightDrawn,
   frameAlong,
   GameShotEffects,
+  genPlayOptions,
   impactAxis,
   LOC_FORWARD,
   LOC_NORMAL,
@@ -40,6 +41,38 @@ import {
   type ShotTable,
   type WeaponShot,
 } from './gameShotEffects3d'
+import { genCameraInput, genProperty, type GeneratorParticles } from './particleGenerators3d'
+
+describe('genPlayOptions', () => {
+  // The Plasma grenade's resting sparks (effe e633fce7, efge 7405a301, weapon library): overallInstanceScale
+  // on input 6 through function 2, a cubic (type 7) from 1 to 5; far fade end 30.
+  const sparks: GeneratorParticles = {
+    ints: {}, floats: { farFadeFalloffRange: [20, 30] }, properties: {}, colors: [], textures: {},
+    functions: [
+      { type: 3, domainMax: 1, rangeMin: 1, rangeMax: 0, flags: 52, exclusionMin: 0.001, exclusionMax: 0.002, coefs: [2, 0, 0, 0, 1, 0, 0, 1] },
+      { type: 0, domainMax: 1, rangeMin: 0.1, rangeMax: 1, flags: 52, exclusionMin: 0.001, exclusionMax: 0.002, coefs: [0, 0, 0, 0, 0, 0, 0, 0] },
+      { type: 7, domainMax: 3.4028235e38, rangeMin: 1, rangeMax: 5, flags: 52, exclusionMin: 0.001, exclusionMax: 0.002, coefs: [0.66666675, -2.3333335, 2.6666667, 0, 0, 0, 0, 0] },
+    ],
+  }
+  const overall = { input: 6, function: 2 }
+  const inputs = (cam: number) => [0, 0, 0, 0, 1, 1, cam, 0]
+
+  it('gives a play the camera\'s distance to its anchor, which input 6 reads', () => {
+    const anchor = new THREE.Matrix4().makeTranslation(3, 4, 0)
+    const o = genPlayOptions(anchor, new THREE.Vector3(0, 0, 0))
+    expect(o.cameraDistance).toBeCloseTo(5)
+    // The resting sparks grow with it: their smallest size at the camera, larger 5 units off.
+    const near = genProperty(sparks, overall, inputs(0))
+    const far = genProperty(sparks, overall, inputs(genCameraInput(sparks, o.cameraDistance!)))
+    expect(near).toBeCloseTo(1)
+    expect(far).toBeGreaterThan(near)
+    expect(genProperty(sparks, overall, inputs(genCameraInput(sparks, 30)))).toBeCloseTo(5, 3)
+  })
+
+  it('leaves input 6 at 0 without a camera', () => {
+    expect(genPlayOptions(new THREE.Matrix4(), null).cameraDistance).toBeUndefined()
+  })
+})
 
 describe('weaponDetonationsOf', () => {
   const fx = (effect: string): ShotEffect => ({ effect, cameraRange: [0, 0], deathDelay: 0, systems: [] })
