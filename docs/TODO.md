@@ -34,7 +34,7 @@ Spec: Library `oddball-effect-chain.md` section 14 items G and I. NOT SEEN.
 
 ## Other open work
 
-- Per-weapon accuracy, Disruptor and Cindershot (TestExploTouches M7, 2026-12-09): Disruptor hits are in damage_aftermath (source tag names it, ref1 = projectile, one shooter in the 2 s window) but completeness against the API accuracy is unchecked; Cindershot hits are not visible there (window coincidence equals witness). Next: compare a film's Disruptor credited hits with the match API's per-player numbers.
+- Per-weapon accuracy, Disruptor and Cindershot (TestExploTouches M7, 2026-12-09): Disruptor hits are in damage_aftermath (source tag names it, ref1 = projectile, one shooter in the 2 s window) but the damage stream is incomplete (M9: 1142 and 534 damage_aftermath against API ShotsHit 1867 and 1796 on Outlook 05dfe4e9 and Megapolis 311499cf; direct pairing finds 274 and 396), so film accuracy cannot match the API for any weapon yet. Open: where the missing hits live (another event, or only on the recording client). M9's Disruptor projectile column reads 0 because it tests "non-player" by shooter index instead of world resolution.
 - Camera scripts (`docs/design/camera-scripts-audit.md` plan): items 1 to 5 are on
   `feat/camera-script-polish` and the path check flags blocked moves; still open: "Raise path" and
   "Add cutaway" fixes for a flagged move, "Look at" centering the subject (6), keys and range on
