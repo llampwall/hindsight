@@ -73,6 +73,8 @@ func runFetchPlayer(args []string) error {
 	count := fs.Int("count", 100, "how many of the player's newest matches")
 	build := fs.Bool("build", false, "also build each replay (the app builds it on open otherwise)")
 	jobs := fs.Int("jobs", 1, "matches fetched at once, each with its own request pacing")
+	skip := fs.Int("start", 0, "skip the player's newest N matches (reach older ones)")
+	list := fs.Bool("list", false, "only log the listed matches (index, date, id, map, mode); fetch nothing")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -128,13 +130,19 @@ func runFetchPlayer(args []string) error {
 	if err != nil {
 		return err
 	}
-	say("%s is xuid %s; fetching the newest %d matches into %s", *gamertag, xuid, *count, root.MatchesDir())
+	say("%s is xuid %s; fetching %d matches from the %d newest on into %s", *gamertag, xuid, *count, *skip, root.MatchesDir())
 
-	history, err := playerHistory(ctx, api, xuid, *count, say)
+	history, err := playerHistory(ctx, api, xuid, *skip, *count, say)
 	if err != nil {
 		return err
 	}
 	say("history: %d matches listed", len(history))
+	if *list {
+		for i, m := range history {
+			say("#%d %s %s %s %s", *skip+i, m.Time, m.ID, m.Map, m.Mode)
+		}
+		return nil
+	}
 
 	// --jobs workers each fetch one match at a time with their own client, so each has its own
 	// request pacing (one shared client would hold all of them to its 5 requests a second).
@@ -219,7 +227,7 @@ func runFetchPlayer(args []string) error {
 feed:
 	for i, m := range history {
 		select {
-		case work <- item{i, m}:
+		case work <- item{*skip + i, m}:
 		case <-runCtx.Done():
 			break feed
 		}
@@ -232,10 +240,10 @@ feed:
 
 // playerHistory lists the player's newest count matches, a page of 25 at a time, pausing and
 // retrying a throttled page as a match is.
-func playerHistory(ctx context.Context, api *haloapi.Client, xuid string, count int, say func(string, ...any)) ([]haloapi.Match, error) {
+func playerHistory(ctx context.Context, api *haloapi.Client, xuid string, skip, count int, say func(string, ...any)) ([]haloapi.Match, error) {
 	var all []haloapi.Match
-	for start := 0; start < count; start += fetchPlayerPage {
-		n := min(fetchPlayerPage, count-start)
+	for start := skip; start < skip+count; start += fetchPlayerPage {
+		n := min(fetchPlayerPage, skip+count-start)
 		var page []haloapi.Match
 		err := withPauses(ctx, say, fmt.Sprintf("history page at %d", start), func() error {
 			var e error
