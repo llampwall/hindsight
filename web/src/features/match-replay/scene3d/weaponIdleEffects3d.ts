@@ -33,6 +33,7 @@ import { chargeHeldAt, heldCharges, type HeldCharge } from '../model/batteryGaug
 import { weaponInHand } from '../model/weaponInHand'
 import { reloadEpisodesBySlot } from './filmActions3d'
 import { costEnd, costRow, costStart, type CostRow } from './effectCost3d'
+import { billHalfOf, effectDebugArmed, registerEffectDebug, systemRow, type EffectDebugSystem } from './effectDebug3d'
 import type { ActionContext, ActionLayer3d } from './actionScene3d'
 import { heldWeaponAt, HeldWeapons3d, type HeldWeapon3d } from './heldWeapon3d'
 import { flagBannerInk } from './flagBanner3d'
@@ -169,6 +170,7 @@ const ROOT_INV = new THREE.Matrix4()
 const MARKER = new THREE.Matrix4()
 const MARKER_Q = new THREE.Quaternion()
 const AT = new THREE.Vector3()
+const CAM_AT = new THREE.Vector3()
 const PART = new THREE.Matrix4()
 const EMITTER = new THREE.Matrix4()
 
@@ -283,6 +285,9 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
   private slotSeed: Map<number, number> | null = null
   private readonly fetchJson?: FetchJson
   private readonly debugRows: IdleEffectDebugRow[] = []
+  /** The effect instrument's rows of this frame (`__it3dEffectDebug`, recorded only once it is armed), with each system's billboard half sides and anchor scale. */
+  private readonly fadeRows: EffectDebugSystem[] = []
+  private readonly unregisterFadeRows: () => void
   /** The held weapons, read through the scene's per-frame cache (`HeldWeapons3d`, shared with the avatars). */
   private readonly held: HeldReader
   /** The objectives layer, updated before this one: the ball and flags it placed on the ground; absent: none drawn. */
@@ -301,6 +306,7 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
     this.fetchJson = fetchJson
     this.held = held ?? new HeldWeapons3d(ctx.doc, () => ctx.inputs().locale)
     this.objectives = objectives ?? null
+    this.unregisterFadeRows = registerEffectDebug(() => this.fadeRows)
     // Its plays loop (every held weapon's idle effect emits for as long as it is shown): loop pools on the GPU too.
     this.generators = new GeneratorPools(ctx.root, 'weapon-idle-generator', null, true)
     this.trails = new Trails(ctx.root, null)
@@ -437,6 +443,7 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
     this.generators.begin()
     this.trails.begin()
     this.debugRows.length = 0
+    this.fadeRows.length = 0
     const inputs = this.ctx.inputs()
     if (inputs.show.shots) this.draw(frame, inputs.framesPerSecond)
     this.pools.end()
@@ -640,7 +647,17 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
           let turn = TURNS.get(s)
           if (turn === undefined) TURNS.set(s, (turn = emitterTurn(s)))
           const frame = turn ? emitterFrame(ANCHOR, turn, EMITTER) : ANCHOR
+          const from = pool.n
           for (const p of this.particles) this.pools.write(pool, p, frame, ROOT_INV)
+          if (effectDebugArmed()) {
+            const cam = this.ctx.levelEffectsCamera?.() ?? null
+            const camAt = cam ? CAM_AT.setFromMatrixPosition(cam.matrixWorld) : null
+            const dist = camAt ? camAt.distanceTo(AT.setFromMatrixPosition(ANCHOR)) : NaN
+            const row = systemRow(e.effect, si, firstPerson ? 'idle-fp' : 'idle-3p', this.particles, frame, camAt, dist, 0, pool.ready, pool.mesh.material as THREE.ShaderMaterial)
+            row.billHalf = billHalfOf(pool.bill, from, pool.n)
+            row.anchorScale = ANCHOR.getMaxScaleOnAxis()
+            this.fadeRows.push(row)
+          }
           AT.setFromMatrixPosition(ANCHOR)
           this.debugRows.push({ key: debugKey, slot: o.slot, xuid: o.xuid, location: s.location, instance: m, firstPerson, particles: this.particles.length, marker: [AT.x, AT.y, AT.z] })
         }
@@ -772,6 +789,7 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
   }
 
   dispose(): void {
+    this.unregisterFadeRows()
     this.pools.dispose()
     this.generators.dispose()
     this.trails.dispose()

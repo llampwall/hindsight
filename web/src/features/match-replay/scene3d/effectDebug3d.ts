@@ -52,6 +52,25 @@ export interface EffectDebugSystem {
   uNearFar: [number, number, number, number]
   cameraOffset: number
   softDepth: number
+  /** The billboard half sides written this frame (pool.bill x, y: anchor scale included): [min x, max x, min y, max y]; absent where not recorded. */
+  billHalf?: [number, number, number, number] | null
+  /** The anchor frame's scale k the half sides took (the first-person rig's); absent where not recorded. */
+  anchorScale?: number
+}
+
+/** billHalfOf: the [min x, max x, min y, max y] of `bill`'s x and y over instances [from, to); null when empty. */
+export function billHalfOf(bill: THREE.BufferAttribute | THREE.InstancedBufferAttribute, from: number, to: number): [number, number, number, number] | null {
+  if (to <= from) return null
+  const r: [number, number, number, number] = [Infinity, -Infinity, Infinity, -Infinity]
+  for (let i = from; i < to; i++) {
+    const x = bill.getX(i)
+    const y = bill.getY(i)
+    r[0] = Math.min(r[0], x)
+    r[1] = Math.max(r[1], x)
+    r[2] = Math.min(r[2], y)
+    r[3] = Math.max(r[3], y)
+  }
+  return r
 }
 
 /** One system play's totals over the armed window (`noteSystemTotals`). */
