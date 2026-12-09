@@ -32,4 +32,12 @@ func TestMarkerFrame(t *testing.T) {
 	if _, q := markerFrame(himap.TransformeIdentite()); q != [4]float64{0, 0, 0, 1} {
 		t.Errorf("identity rotation %v", q)
 	}
+	// A marker below its node keeps its sign: the Oddball's nose 69d15ac1 sits at Halo (0.029, 0,
+	// -0.0129) on the skull, 1.3 cm under fx_root, so GLB y (up) is -0.0129 (Library
+	// oddball-model.md marker table).
+	nose := himap.TransformeIdentite()
+	nose.Trans = [3]float64{0.029, 0, -0.0129}
+	if p, _ := markerFrame(nose); p != [3]float64{0.029, -0.0129, 0} {
+		t.Errorf("nose position %v, want [0.029 -0.0129 0]", p)
+	}
 }
