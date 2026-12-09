@@ -31,6 +31,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/llampwall/infinite-theater-3d/internal/haloapi"
@@ -71,11 +72,12 @@ func runFetchPlayer(args []string) error {
 	out := fs.String("out", "", `archive folder: matches in <out>\matches, the player's log in <out>\players\<gamertag>.jsonl`)
 	count := fs.Int("count", 100, "how many of the player's newest matches")
 	build := fs.Bool("build", false, "also build each replay (the app builds it on open otherwise)")
+	jobs := fs.Int("jobs", 1, "matches fetched at once, each with its own request pacing")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if *gamertag == "" || *out == "" || *count < 1 {
-		return errors.New("fetch-player needs --gamertag, --out and a --count of at least 1")
+	if *gamertag == "" || *out == "" || *count < 1 || *jobs < 1 {
+		return errors.New("fetch-player needs --gamertag, --out, a --count and --jobs of at least 1")
 	}
 	dir, err := dataDirFor(*data)
 	if err != nil {
@@ -100,8 +102,11 @@ func runFetchPlayer(args []string) error {
 	if !strings.EqualFold(filepath.Base(os.Stdout.Name()), serverLogName) {
 		logw = io.MultiWriter(os.Stdout, logFile)
 	}
+	var sayMu sync.Mutex
 	say := func(format string, a ...any) {
-		fmt.Fprintf(logw, "%s %s\n", time.Now().Format("2006-01-02 15:04:05"), fmt.Sprintf(format, a...))
+		sayMu.Lock()
+		defer sayMu.Unlock()
+		fmt.Fprintf(logw,"%s %s\n", time.Now().Format("2006-01-02 15:04:05"), fmt.Sprintf(format, a...))
 	}
 	report, err := os.OpenFile(filepath.Join(playersDir, fileNameUnsafe.ReplaceAllString(*gamertag, "_")+".jsonl"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
@@ -115,20 +120,9 @@ func runFetchPlayer(args []string) error {
 	// refreshes it), and the client is remade when the token changed. The first 500-match run
 	// kept one token and every request after it expired failed with HTTP 401 (2026-12-08).
 	auth := authClient(dir)
-	api, creds, err := apiFor(ctx, auth)
+	api, _, err := apiFor(ctx, auth)
 	if err != nil {
 		return fmt.Errorf("sign-in: %w", err)
-	}
-	fresh := func() error {
-		t, err := auth.Current(ctx)
-		if err != nil {
-			return fmt.Errorf("sign-in: %w", err)
-		}
-		if t.Spartan != creds.Spartan {
-			api, creds = haloapi.New(nil, haloapi.DefaultEndpoints, t.Spartan, t.Clearance), t
-			say("sign-in token renewed")
-		}
-		return nil
 	}
 	xuid, err := api.XUIDForGamertag(ctx, *gamertag)
 	if err != nil {
@@ -142,48 +136,97 @@ func runFetchPlayer(args []string) error {
 	}
 	say("history: %d matches listed", len(history))
 
+	// --jobs workers each fetch one match at a time with their own client, so each has its own
+	// request pacing (one shared client would hold all of them to its 5 requests a second).
+	// One player's history names each match once, so no two workers fetch the same match.
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var mu sync.Mutex // the report, the tally, the refusal count, the stop
 	tally := map[string]int{}
-	refused := 0
-	for i, m := range history {
-		line := playerFetchLine{Player: *gamertag, Index: i, Match: m.ID, Map: m.Map, Mode: m.Mode, Played: m.Time}
-		start := time.Now()
-		if matchStored(root, m.ID) {
-			line.Outcome = "already"
-		} else if err := fresh(); err != nil {
-			return err
-		} else {
-			err := fetchPlayerMatch(ctx, root, api, m.ID, *build, &line, say)
-			switch {
-			case err == nil:
-				line.Outcome = "stored"
-			case errors.As(err, new(*haloapi.FilmUnavailableError)):
-				line.Outcome = "unavailable"
-			default:
-				line.Outcome, line.Status, line.Error = "failed", serviceStatus(err), err.Error()
-			}
-		}
-		line.At, line.Seconds = time.Now().Format(time.RFC3339), time.Since(start).Seconds()
-		b, _ := json.Marshal(line)
-		_, _ = report.Write(append(b, '\n'))
-		tally[line.Outcome]++
-		say("[%d/%d] %s %s %s (%s): %s%s in %.1fs", i+1, len(history), m.ID, m.Map, m.Mode, m.Time, line.Outcome, statusNote(line.Status), line.Seconds)
-		if line.Outcome == "failed" && throttled(line.Status) {
-			say("stopped: the service still answers HTTP %d after %d pauses", line.Status, len(fetchPlayerPauses))
-			break
-		}
-		// Refused three times running (401/403 with a fresh token): every later request would
-		// be too, so the run stops instead of marking the rest failed.
-		if line.Outcome == "failed" && (line.Status == 401 || line.Status == 403) {
-			refused++
-			if refused >= 3 {
-				say("stopped: HTTP %d on %d matches in a row", line.Status, refused)
-				break
-			}
-		} else if line.Outcome != "already" {
-			refused = 0
+	refused, stopped, done := 0, false, 0
+	stop := func(format string, a ...any) { // under mu
+		if !stopped {
+			stopped = true
+			say("stopped: "+format, a...)
+			cancel()
 		}
 	}
-	say("done %s: %v", *gamertag, tally)
+	type item struct {
+		i int
+		m haloapi.Match
+	}
+	work := make(chan item)
+	var wg sync.WaitGroup
+	for w := 0; w < *jobs; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var api *haloapi.Client
+			spartan := ""
+			for it := range work {
+				m := it.m
+				line := playerFetchLine{Player: *gamertag, Index: it.i, Match: m.ID, Map: m.Map, Mode: m.Mode, Played: m.Time}
+				start := time.Now()
+				if matchStored(root, m.ID) {
+					line.Outcome = "already"
+				} else if t, err := auth.Current(runCtx); err != nil {
+					mu.Lock()
+					stop("sign-in: %v", err)
+					mu.Unlock()
+					continue
+				} else {
+					if t.Spartan != spartan {
+						if spartan != "" {
+							say("sign-in token renewed")
+						}
+						api, spartan = haloapi.New(nil, haloapi.DefaultEndpoints, t.Spartan, t.Clearance), t.Spartan
+					}
+					err := fetchPlayerMatch(runCtx, root, api, m.ID, *build, &line, say)
+					switch {
+					case err == nil:
+						line.Outcome = "stored"
+					case runCtx.Err() != nil:
+						continue // the run stopped under this match: it is fetched again next run
+					case errors.As(err, new(*haloapi.FilmUnavailableError)):
+						line.Outcome = "unavailable"
+					default:
+						line.Outcome, line.Status, line.Error = "failed", serviceStatus(err), err.Error()
+					}
+				}
+				line.At, line.Seconds = time.Now().Format(time.RFC3339), time.Since(start).Seconds()
+				b, _ := json.Marshal(line)
+				mu.Lock()
+				_, _ = report.Write(append(b, '\n'))
+				tally[line.Outcome]++
+				done++
+				say("[%d/%d #%d] %s %s %s (%s): %s%s in %.1fs", done, len(history), it.i, m.ID, m.Map, m.Mode, m.Time, line.Outcome, statusNote(line.Status), line.Seconds)
+				if line.Outcome == "failed" && throttled(line.Status) {
+					stop("the service still answers HTTP %d after %d pauses", line.Status, len(fetchPlayerPauses))
+				}
+				// Refused three times running (401/403 with a fresh token): every later request
+				// would be too, so the run stops instead of marking the rest failed.
+				if line.Outcome == "failed" && (line.Status == 401 || line.Status == 403) {
+					if refused++; refused >= 3 {
+						stop("HTTP %d on %d matches in a row", line.Status, refused)
+					}
+				} else if line.Outcome != "already" {
+					refused = 0
+				}
+				mu.Unlock()
+			}
+		}()
+	}
+feed:
+	for i, m := range history {
+		select {
+		case work <- item{i, m}:
+		case <-runCtx.Done():
+			break feed
+		}
+	}
+	close(work)
+	wg.Wait()
+	say("done %s (%d jobs): %v", *gamertag, *jobs, tally)
 	return nil
 }
 
