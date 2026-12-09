@@ -144,7 +144,7 @@ async function downloadMapModel(
 ): ReturnType<typeof loadMapModel> {
   const [buffer, bvhCache] = await Promise.all([fetchMesh(meshPath, onProgress, signal), fetchBVHCache(meshPath, signal)])
   onDownloaded()
-  return timed('map:load', () => loadMapModel(buffer, onStep, ktx2, bvhCache))
+  return timed('map:load', () => loadMapModel(buffer, onStep, ktx2, bvhCache, meshPath))
 }
 
 export interface Replay3DViewProps {
@@ -275,6 +275,8 @@ export const Replay3DView = memo(function Replay3DView({
         console.info('3D replay: load', report)
         writeLoadTimes(meshPath, phaseSeconds(report.phasesMs))
         profileRef.current?.ready(progress, sessionRendererOrNull)
+        // Everything is uploaded: the map's texture levels leave the CPU (`texelRelease3d`).
+        sceneRef.current?.releaseMapTexels()
       } else if (next.kind === 'error') {
         profileRef.current?.finish(next.stalled ? `stalled:${next.stalled}` : 'error', progress, sessionRendererOrNull)
       }
