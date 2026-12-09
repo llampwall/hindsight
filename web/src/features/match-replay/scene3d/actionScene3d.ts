@@ -269,6 +269,11 @@ export interface ActionLayer3d {
   /** Makes, at load, the effect pools the match will play, so the warm-up compiles and draws them. */
   prepareEffects?(): Promise<void>
   /**
+   * One unplaced element per look the layer's HTML markers can show, images decoded, for the load
+   * to draw once under the pre-game page (`hudWarmStage3d`); called after `prepareEffects`.
+   */
+  hudWarmSamples?(): Promise<HTMLElement[]>
+  /**
    * Makes, at load, one lit copy of each model the layer will draw with the map's light (the
    * vehicles, `WeaponModelPool.prepare`), hidden in the scene; returns them for the warm-up, which
    * compiles them under the reflections they will carry.
@@ -464,6 +469,12 @@ export class ActionScene3d {
   async prepareEffects(): Promise<void> {
     prt3GpuReset()
     await Promise.all(this.layers.map((layer) => layer.prepareEffects?.().catch((error: unknown) => console.warn('3D replay: effect pools not prepared', error))))
+  }
+
+  /** hudWarmSamples: every layer's marker looks (`ActionLayer3d.hudWarmSamples`); never rejects. */
+  async hudWarmSamples(): Promise<HTMLElement[]> {
+    const all = await Promise.all(this.layers.map((layer) => layer.hudWarmSamples?.().catch(() => [] as HTMLElement[]) ?? Promise.resolve([] as HTMLElement[])))
+    return all.flat()
   }
 
   /**

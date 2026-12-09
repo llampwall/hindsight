@@ -89,6 +89,48 @@ const DOCK_DISTANCE = 50
 const LABEL_OFFSET_Y = -75
 const LABEL_SIZE = 36
 
+/** One layer of a waypoint's images, centred on the waypoint. */
+function spriteEl(l: ObjectiveSprite, style: ObjectiveNavpointStyle): HTMLDivElement {
+  const el = document.createElement('div')
+  const url = `url("${HUD_SET}${l.file}") center / contain no-repeat`
+  // An element with no color draws its bitmap's own colors; the others draw it times their
+  // color in linear light (`tintOf`, the pad markers' `tintFilter`).
+  const paint = l.color === '' ? `background:${url};` : `background:${url};filter:url(#${tintFilter(tintOf(l.color, style.colors))});`
+  el.style.cssText = `position:absolute;left:0;top:0;transform:translate(-50%,-50%);width:${cq(l.width)};height:${cq(l.height)};${paint}pointer-events:none;`
+  return el
+}
+
+/** A waypoint's distance group (its text and ink set by the caller). */
+function distanceEl(style: ObjectiveNavpointStyle): HTMLDivElement {
+  const el = document.createElement('div')
+  const em = style.distanceSize * NAV_TEXT_EM_PER_SIZE
+  el.style.cssText = `position:absolute;left:0;top:${cq(style.distanceOffsetY)};transform:translate(-50%,-50%);white-space:nowrap;line-height:1;font:italic 700 1em 'Normative Pro', ${HUD_FONT_FAMILY};font-size:${cq(em)};pointer-events:none;`
+  return el
+}
+
+/** A waypoint's docking arrow, hidden. */
+function arrowEl(style: ObjectiveNavpointStyle): HTMLDivElement {
+  const el = document.createElement('div')
+  const mask = `url("${HUD_SET}${style.arrow.file}") center / contain no-repeat`
+  el.style.cssText = `position:absolute;left:0;top:0;transform:translate(-50%,-50%);width:${cq(style.arrow.width)};height:${cq(style.arrow.height)};background:${inkOf(style.arrow.color, style.colors)};-webkit-mask:${mask};mask:${mask};display:none;pointer-events:none;`
+  return el
+}
+
+/** A zone's capture ring, hidden until `paintMeter`. */
+function meterEl(): HTMLDivElement {
+  const el = document.createElement('div')
+  el.style.cssText = 'position:absolute;left:0;top:0;transform:translate(-50%,-50%);display:none;pointer-events:none;'
+  return el
+}
+
+/** A zone's label group, hidden. */
+function labelEl(style: ObjectiveNavpointStyle): HTMLDivElement {
+  const el = document.createElement('div')
+  const lem = LABEL_SIZE * NAV_TEXT_EM_PER_SIZE
+  el.style.cssText = `position:absolute;left:0;top:${cq(LABEL_OFFSET_Y)};transform:translate(-50%,-50%);white-space:nowrap;line-height:1;font:600 1em Industry, ${HUD_FONT_FAMILY};font-size:${cq(lem)};color:${inkOf('white', style.colors)};display:none;pointer-events:none;`
+  return el
+}
+
 /** A navpoint color name's ink: the viewpoint's team colors for enemy and friendly. */
 function inkOf(color: string, palette: Record<string, string> | undefined): string {
   if (color === 'enemy') return teamTokenCssVar(false)
@@ -243,6 +285,70 @@ export class ObjectiveNavpoints3dLayer implements ActionLayer3d {
   }
 
   /**
+   * hudWarmSamples: one waypoint per look it can show (each object kind, its carrier's art and each
+   * zone glyph, in each ownership, with the distance, the docking arrow, and for a zone its label and
+   * capture ring), unplaced, for the load's `hudWarmStage3d`; their images were decoded in
+   * `prepareEffects`. The hill's waypoint drew its first look mid-film otherwise (0:22.7, 0.3 to
+   * 0.5 s, Recharge 2026-12-09).
+   */
+  async hudWarmSamples(): Promise<HTMLElement[]> {
+    const style = this.style
+    if (!style) return []
+    const kinds = this.objectives.objectiveKinds()
+    const objectKinds: ('flag' | 'ball')[] = [...(kinds.flagTeams.length > 0 ? ['flag' as const] : []), ...(kinds.ball ? ['ball' as const] : [])]
+    const glyphs = style.zoneGlyphs ? [...new Set(this.objectives.zoneGlyphs().map((z) => z.glyph))] : []
+    const out: HTMLElement[] = []
+    for (const own of ['neutral', 'friendly', 'enemy'] as const) {
+      const looks: { images: ObjectiveSprite[]; zone: boolean }[] = []
+      for (const kind of objectKinds) {
+        looks.push({ images: objectiveImages(style, own, kind), zone: false })
+        if (style.carrier) looks.push({ images: carrierImages(style.carrier, own, kind), zone: false })
+      }
+      for (const g of glyphs) {
+        const glyph = zoneGlyphSprite(style, g)
+        if (glyph) looks.push({ images: zoneImages(style, own, glyph), zone: true })
+      }
+      for (const { images, zone } of looks) {
+        const box = document.createElement('div')
+        box.style.cssText = `position:absolute;left:0;top:0;width:0;height:0;transform-origin:0 0;transform:scale(${navpointScaleAt(null).toFixed(3)});`
+        if (zone) box.appendChild(this.meterSample(style, own))
+        for (const l of images) box.appendChild(spriteEl(l, style))
+        const distance = distanceEl(style)
+        distance.textContent = navpointDistanceText(12.3)
+        distance.style.color = inkOf(style.states[own].distanceColor, style.colors)
+        box.appendChild(distance)
+        const arrow = arrowEl(style)
+        arrow.style.display = 'block'
+        box.appendChild(arrow)
+        if (zone) {
+          const label = labelEl(style)
+          label.textContent = ZONE_LABEL_TEXT.contested
+          label.style.display = 'block'
+          box.appendChild(label)
+        }
+        out.push(box)
+      }
+    }
+    return out
+  }
+
+  /** meterSample: a zone's capture ring of ownership `own`, half full, as `paintMeter` draws it. */
+  private meterSample(style: ObjectiveNavpointStyle, own: ObjectiveOwnership): HTMLDivElement {
+    const el = meterEl()
+    const s = zoneMeterSprite(style, own)
+    const url = s ? this.meterMasks.get(`${s.file}|${Math.ceil(METER_STEPS / 2)}`) : undefined
+    if (!s || !url) return el
+    const mask = `url("${url}") center / contain no-repeat`
+    el.style.width = cq(s.width)
+    el.style.height = cq(s.height)
+    el.style.background = inkOf(own === 'neutral' ? 'white' : own, style.colors)
+    el.style.setProperty('-webkit-mask', mask)
+    el.style.setProperty('mask', mask)
+    el.style.display = 'block'
+    return el
+  }
+
+  /**
    * markerOf: a waypoint's DOM, made once (hidden): images, distance, arrow; a carrier navpoint
    * (`carrier`) has only its images, set off from the anchor by the carrier's offset.
    */
@@ -269,24 +375,17 @@ export class ObjectiveNavpoints3dLayer implements ActionLayer3d {
       this.markers.set(key, m)
       return m
     }
-    const em = style.distanceSize * NAV_TEXT_EM_PER_SIZE
-    const distance = document.createElement('div')
-    distance.style.cssText = `position:absolute;left:0;top:${cq(style.distanceOffsetY)};transform:translate(-50%,-50%);white-space:nowrap;line-height:1;font:italic 700 1em 'Normative Pro', ${HUD_FONT_FAMILY};font-size:${cq(em)};pointer-events:none;`
+    const distance = distanceEl(style)
     box.appendChild(distance)
-    const arrow = document.createElement('div')
-    const mask = `url("${HUD_SET}${style.arrow.file}") center / contain no-repeat`
-    arrow.style.cssText = `position:absolute;left:0;top:0;transform:translate(-50%,-50%);width:${cq(style.arrow.width)};height:${cq(style.arrow.height)};background:${inkOf(style.arrow.color, style.colors)};-webkit-mask:${mask};mask:${mask};display:none;pointer-events:none;`
+    const arrow = arrowEl(style)
     box.appendChild(arrow)
     let label: HTMLDivElement | null = null
     let meter: HTMLDivElement | null = null
     if (key.startsWith('zone:')) {
       // The ring draws under the shapes (the meters' draw order 0, the fill's 1).
-      meter = document.createElement('div')
-      meter.style.cssText = 'position:absolute;left:0;top:0;transform:translate(-50%,-50%);display:none;pointer-events:none;'
+      meter = meterEl()
       box.insertBefore(meter, images)
-      label = document.createElement('div')
-      const lem = LABEL_SIZE * NAV_TEXT_EM_PER_SIZE
-      label.style.cssText = `position:absolute;left:0;top:${cq(LABEL_OFFSET_Y)};transform:translate(-50%,-50%);white-space:nowrap;line-height:1;font:600 1em Industry, ${HUD_FONT_FAMILY};font-size:${cq(lem)};color:${inkOf('white', style.colors)};display:none;pointer-events:none;`
+      label = labelEl(style)
       box.appendChild(label)
     }
     const obj = new Label(point)
@@ -302,16 +401,7 @@ export class ObjectiveNavpoints3dLayer implements ActionLayer3d {
     if (m.ownership === own) return
     m.ownership = own
     m.sprites = images
-    m.images.replaceChildren()
-    for (const l of images) {
-      const el = document.createElement('div')
-      const url = `url("${HUD_SET}${l.file}") center / contain no-repeat`
-      // An element with no color draws its bitmap's own colors; the others draw it times their
-      // color in linear light (`tintOf`, the pad markers' `tintFilter`).
-      const paint = l.color === '' ? `background:${url};` : `background:${url};filter:url(#${tintFilter(tintOf(l.color, style.colors))});`
-      el.style.cssText = `position:absolute;left:0;top:0;transform:translate(-50%,-50%);width:${cq(l.width)};height:${cq(l.height)};${paint}pointer-events:none;`
-      m.images.appendChild(el)
-    }
+    m.images.replaceChildren(...images.map((l) => spriteEl(l, style)))
     if (m.distance && distanceColor) {
       m.distanceInk = inkOf(distanceColor, style.colors)
       m.distance.style.color = m.distanceInk

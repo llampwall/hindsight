@@ -26,6 +26,7 @@ import { frameToMs } from '@/lib/replay/replayLogic'
 import { activePingMarkers, pingsOf, seenPings, type ReplayPingEvent } from '../model/replayPings'
 import { HUD_FONT_FAMILY } from '../ui/hudFonts'
 import type { ActionContext, ActionLayer3d } from './actionScene3d'
+import { decodeImages } from './hudWarmStage3d'
 import { Label } from './labelRenderer3d'
 import type { NavMark3d, NavMarkPart } from './navMarks3d'
 import { cq, NAV_TEXT_EM_PER_SIZE, navpointDistanceText } from './padNavpointMarkers3d'
@@ -116,11 +117,31 @@ export class PingMarkers3dLayer implements ActionLayer3d {
   private readonly pings: ReplayPingEvent[]
   private styles: PingStyles | null = null
   private readonly markers = new Map<ReplayPingEvent, Marker>()
+  /** The style's load (`load`), settled; null without pings. */
+  private readonly loading: Promise<void> | null
 
   constructor(ctx: ActionContext) {
     this.ctx = ctx
     this.pings = pingsOf(ctx.doc)
-    if (this.pings.length > 0) void this.load()
+    this.loading = this.pings.length > 0 ? this.load() : null
+  }
+
+  /**
+   * hudWarmSamples: an enemy ping and a ping without an enemy (the same diamond in white), each with
+   * its distance and docking arrow, unplaced, for the load's `hudWarmStage3d`, their images decoded.
+   * The first pings drew their first look mid-film otherwise (0:32, 1.5 s, Recharge 2026-12-09).
+   */
+  async hudWarmSamples(): Promise<HTMLElement[]> {
+    await this.loading
+    const styles = this.styles
+    if (!styles) return []
+    await decodeImages([...styles.enemy.layers.map((l) => `${HUD_SET}${l.file}`), ...(styles.enemy.arrow?.file ? [`${HUD_SET}${styles.enemy.arrow.file}`] : [])])
+    return [true, false].map((enemy) => {
+      const { point, distance, arrow } = this.markerEls(enemy, styles)
+      distance.textContent = navpointDistanceText(12.3)
+      if (arrow) arrow.style.display = 'block'
+      return point
+    })
   }
 
   private async load(): Promise<void> {
@@ -135,11 +156,20 @@ export class PingMarkers3dLayer implements ActionLayer3d {
     }
   }
 
-  /** build makes one marker's DOM: the diamond's images in z-order, and the distance. */
+  /** build makes one marker's DOM (`markerEls`) and its label, hidden. */
   private build(ping: ReplayPingEvent, styles: PingStyles): Marker {
+    const { point, distance, arrow } = this.markerEls(!!ping.enemy, styles)
+    const obj = new Label(point)
+    obj.visible = false
+    this.ctx.root.add(obj)
+    return { ping, obj, distance, distanceText: '', arrow, docked: false, dockDir: 0 }
+  }
+
+  /** markerEls: a marker's elements: the diamond's images in z-order, the distance, the docking arrow (hidden). */
+  private markerEls(enemy: boolean, styles: PingStyles): { point: HTMLDivElement; distance: HTMLDivElement; arrow: HTMLDivElement | null } {
     const style = styles.enemy
     // A ping without an enemy draws the same diamond in white (Jordan's note on shot 23).
-    const tint = (c: string | undefined) => (c === 'enemy' && !ping.enemy ? 'white' : c)
+    const tint = (c: string | undefined) => (c === 'enemy' && !enemy ? 'white' : c)
     const point = document.createElement('div')
     point.style.cssText = 'width:0;height:0;'
     for (const l of [...style.layers].sort((a, b) => a.z - b.z)) {
@@ -163,10 +193,7 @@ export class PingMarkers3dLayer implements ActionLayer3d {
       arrow.style.cssText = `position:absolute;left:0;top:0;transform:translate(-50%,-50%);width:${cq(style.arrow.width)};height:${cq(style.arrow.height)};background:${inkOf(tint('enemy'), styles.colors)};-webkit-mask:${mask};mask:${mask};display:none;pointer-events:none;`
       point.appendChild(arrow)
     }
-    const obj = new Label(point)
-    obj.visible = false
-    this.ctx.root.add(obj)
-    return { ping, obj, distance, distanceText: '', arrow, docked: false, dockDir: 0 }
+    return { point, distance, arrow }
   }
 
   update(frame: number): void {

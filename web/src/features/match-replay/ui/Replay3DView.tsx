@@ -626,6 +626,8 @@ export const Replay3DView = memo(function Replay3DView({
       // Two animation frames: the drawn frame has gone to the screen (bounded: a hidden tab has none).
       await bounded(timed('first-frame-wait', () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))), 500)
       if (abort.signal.aborted) return
+      // The marker looks drawn under the pre-game page since the warm-up come down before it lifts.
+      mapScene.releaseHudWarm()
       // The first frame is on screen: front the hidden corpse copies the first deaths would
       // otherwise pay lazily, off the load's critical path.
       mapScene.prepCorpses()
