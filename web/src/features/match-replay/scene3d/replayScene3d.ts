@@ -98,6 +98,8 @@ import { warmUp3d } from './warmup3d'
 import { gameBloomWarmMaterials } from './gameBloom3d'
 import { volumetricWarmMaterials } from './volumetric3d'
 import { clearCachedCompiler, clearLateCompiler, clearLateDrawer, compileReady, setCachedCompiler, setLateCompiler, setLateDrawer } from './compileReady3d'
+import { parseKtx2Bytes } from './ktx2Textures3d'
+import { releaseUploadedTexels } from './texelRelease3d'
 import { clearPlayerReflectionVariant, setPlayerReflectionVariant } from './playerProbe3d'
 import { serialize } from './serialiser3d'
 import { now, measureDuration, timed, timedSync } from './perf3d'
@@ -1426,6 +1428,20 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.armorChoices.clear()
     this.prepareAvatars()
     this.feedArms()
+  }
+
+  /**
+   * releaseMapTexels: the map's textures already on the GPU drop their CPU levels (`texelRelease3d`),
+   * at ready and once more 30 s later for those first drawn since.
+   */
+  releaseMapTexels(): void {
+    const run = () => {
+      if (this.disposed || !this.model) return
+      const { images, bytes } = releaseUploadedTexels(this.model.root, this.renderer, (b) => parseKtx2Bytes(this.textureLoader, b))
+      if (images > 0) console.info(`3D replay: ${images} map texture images left the CPU (${Math.round(bytes / 1048576)} MB)`)
+    }
+    run()
+    setTimeout(run, 30_000)
   }
 
   /**

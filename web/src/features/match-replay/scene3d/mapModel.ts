@@ -46,7 +46,8 @@ import { layeredCutDepth, layeredMaterial, prepareLayerUVs, type LayeredInfo } f
 import { convertLayered, MERGE_LAYERED, type LayeredMerge } from './layeredMerge3d'
 import { BATCHED_LIMITS, WEBGL2_LIMITS, type ArrayLimits } from './layeredPlan3d'
 import { isPackable, packedNormal } from './normalPack3d'
-import { withKtx2 } from './ktx2Textures3d'
+import { type GlbOrigin, withKtx2 } from './ktx2Textures3d'
+import { glbBinStart } from './texelRelease3d'
 import { loadTextureOrSkip } from './missingTextures3d'
 import { measureDuration, measureSince, now, timed, timedSync } from './perf3d'
 import { BAKED_INTENSITY, emissionLevel, guardMaterial, levelFogOf, shadesFaceted, type LevelFog } from './lighting'
@@ -680,8 +681,12 @@ export function glassTintOf(couches: LayeredInfo): [number, number, number] | nu
  * loadMapModel decodes the map's GLB and prepares its materials; `onStep` reports the current step.
  * `ktx2`: the renderer's KTX2 loader (`createKtx2Loader`), for a GLB with compressed textures.
  */
-export async function loadMapModel(buffer: ArrayBuffer, onStep: StepCallback, ktx2: KTX2Loader | null = null, bvhCache: ArrayBuffer | null = null): Promise<MapModel> {
-  const prepared = await prepareSurfaces(buffer, onStep, MERGE_LAYERED ? WEBGL2_LIMITS : null, ktx2, 'map')
+export async function loadMapModel(buffer: ArrayBuffer, onStep: StepCallback, ktx2: KTX2Loader | null = null, bvhCache: ArrayBuffer | null = null, meshPath: string | null = null): Promise<MapModel> {
+  // `meshPath`: the served file, so the map's textures may drop their levels once uploaded and
+  // fetch them back by range (`texelRelease3d`).
+  const binStart = meshPath ? glbBinStart(buffer) : null
+  const origin = meshPath && binStart !== null ? { path: meshPath, binStart } : null
+  const prepared = await prepareSurfaces(buffer, onStep, MERGE_LAYERED ? WEBGL2_LIMITS : null, ktx2, 'map', origin)
   const { scene, merge } = prepared
   // The decoder's last reads, in a function of its own (see `Prepared.parser`): after this the
   // pre-merge data it holds is collectable.
@@ -1029,14 +1034,14 @@ export function packNormals(root: THREE.Object3D): void {
 }
 
 /** parseGlb decodes the GLB; the buffer is named here only, never in `prepareSurfaces`'s closures. */
-function parseGlb(buffer: ArrayBuffer, onStep: StepCallback, ktx2: KTX2Loader | null, label: string) {
+function parseGlb(buffer: ArrayBuffer, onStep: StepCallback, ktx2: KTX2Loader | null, label: string, origin: GlbOrigin | null) {
   onStep('materials', 0, 0)
-  const loader = withKtx2(new GLTFLoader(stepManager(onStep)), ktx2)
+  const loader = withKtx2(new GLTFLoader(stepManager(onStep)), ktx2, origin)
   return timed(`${label}:gltf-parse`, () => loader.parseAsync(buffer, ''))
 }
 
-async function prepareSurfaces(buffer: ArrayBuffer, onStep: StepCallback, mergeLimits: ArrayLimits | null, ktx2: KTX2Loader | null, label: string): Promise<Prepared> {
-  const gltf = await parseGlb(buffer, onStep, ktx2, label)
+async function prepareSurfaces(buffer: ArrayBuffer, onStep: StepCallback, mergeLimits: ArrayLimits | null, ktx2: KTX2Loader | null, label: string, origin: GlbOrigin | null = null): Promise<Prepared> {
+  const gltf = await parseGlb(buffer, onStep, ktx2, label, origin)
   const materialsStart = now()
   timedSync(`${label}:markers`, () => dropMarkerObjects(gltf.scene))
   timedSync(`${label}:normals`, () => packNormals(gltf.scene))
