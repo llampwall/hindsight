@@ -101,6 +101,7 @@ import { clearCachedCompiler, clearLateCompiler, clearLateDrawer, compileReady, 
 import { clearPlayerReflectionVariant, setPlayerReflectionVariant } from './playerProbe3d'
 import { serialize } from './serialiser3d'
 import { now, measureDuration, timed, timedSync } from './perf3d'
+import { mountHudWarmStage } from './hudWarmStage3d'
 import { probeSurface, type SurfaceProbe } from './surfaceProbe3d'
 import { aimDirThree, buildTracks3d, toThree, type PlayerState3d, type Tracks3d } from './tracks3d'
 import { scriptClockOf, scriptOutlines, scriptPovAt, scriptShockLook, type CameraScript, type SceneObject, type ScriptClockView, type ScriptSubjects, type ScriptVec3 } from './cameraScript3d'
@@ -375,6 +376,14 @@ export class ReplayScene3d implements Replay3DExportSource {
   private lateDrawer: ((objects: readonly THREE.Object3D[]) => void) | null = null
   /** The compiler this scene registered for late objects (setLateCompiler), cleared at dispose. */
   private lateCompiler: ((object: THREE.Object3D, alone?: boolean) => Promise<void>) | null = null
+  /** Takes down the warm-up's stage of marker looks (`mountHudWarmStage`); null when none is up. */
+  private hudWarmRelease: (() => void) | null = null
+
+  /** releaseHudWarm takes down the warm-up's stage of marker looks: at ready, before the pre-game page lifts. */
+  releaseHudWarm(): void {
+    this.hudWarmRelease?.()
+    this.hudWarmRelease = null
+  }
   private cachedCompiler: ((object: THREE.Object3D) => boolean) | null = null
   /** This scene's source of the level probe players carry (playerProbe3d.setPlayerReflectionVariant). */
   private reflectionVariant: (() => THREE.Texture | null) | null = null
@@ -412,6 +421,11 @@ export class ReplayScene3d implements Replay3DExportSource {
         await Promise.race([this.action?.prepareEffects(), new Promise((resolve) => setTimeout(resolve, EFFECT_POOLS_WAIT_MS))])
         await indexReads.idle(Math.max(0, deadline - performance.now()))
       })
+      // Every look the HTML markers can show, drawn once under the pre-game page from now until
+      // ready (`hudWarmStage3d`), so their first raster is not a mid-film freeze.
+      const samples = await timed('hud-warm-samples', () => Promise.race([this.action?.hudWarmSamples() ?? Promise.resolve([]), new Promise<HTMLElement[]>((resolve) => setTimeout(() => resolve([]), EFFECT_POOLS_WAIT_MS))]))
+      this.releaseHudWarm()
+      this.hudWarmRelease = mountHudWarmStage(samples)
       // The atmosphere's tables, drawn once their programs linked off the main thread (`setAtmosphere`).
       await timed('atmosphere', () => Promise.race([atmosphereReady(), new Promise((resolve) => setTimeout(resolve, EFFECT_POOLS_WAIT_MS))]))
       // The gadgets the players carry, as their carried copy draws them (`prepareGadgets`).
@@ -3236,6 +3250,7 @@ export class ReplayScene3d implements Replay3DExportSource {
 
   dispose(): void {
     if (this.disposed) return
+    this.releaseHudWarm()
     this.disposeParts() // before the flag: it calls the setters below with null itself
     this.disposed = true
     // A disposed scene object outlives its match: the view's React hooks (state queues, effect
