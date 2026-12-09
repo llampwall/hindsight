@@ -375,7 +375,7 @@ func TestExploTouches(t *testing.T) {
 	if err != nil {
 		t.Fatalf("registre illisible : %v", err)
 	}
-	n := min(CountFilmChunks(dir), deltaWitnessChunks)
+	n := min(CountFilmChunks(dir), exploChunkBound()) // LOCAL-CHANGE Installation 08 : EXPLO_CHUNKS
 	t.Logf("== film %s · %d chunks · base bipede %d ==", filepath.Base(dir), n, exploBase)
 
 	shots := exploCollectShots(t, dir, n)
@@ -394,4 +394,5 @@ func TestExploTouches(t *testing.T) {
 	exploM4Attribution(t, shots, dmg)
 	exploM5Magnitude(t, dmg)
 	exploM6Chrono(t, dir, reg, n)
+	exploM7PerWeapon(t, shots, dmg) // LOCAL-CHANGE Installation 08 : per weapon (Disruptor, Cindershot)
 }
