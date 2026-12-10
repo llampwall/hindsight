@@ -509,6 +509,10 @@ cursor, `editor.playheadMs()`), and Delete.
   the bounds to the first and last key's frames.
 - **Clean frame**: an export option that paints no HUD and no name tags, for footage that gets
   graphics composited over it later. It is off by default. It applies to any 3D export, not only scripted ones.
+- **Driving it from a shell**: `node tools/theater.mjs autoexport <matchId> <script name | script.json> [blur=8] [ss=2] [clean=1] [sound=0] [out=<name>]`
+  uploads a `.json` script, sends the running app's page to that URL (via the match list, since the
+  request is read only when the match screen mounts, so the match loads again), polls the pill
+  every 3 s and prints the saved path.
 - **Camera track**: an export run by URL (`#/matches/<id>?autoexport=<script>...`) also uploads
   the camera of every encoded frame to `PUT /api/matches/{id}/exports/{name}/camera`, stored as
   `exports\<name>.camera.json` beside the clip (`GET` the same path to read it):
