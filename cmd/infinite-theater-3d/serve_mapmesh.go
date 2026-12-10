@@ -120,14 +120,16 @@ func forgeMeshKey(asset, version string) string {
 	return fmt.Sprintf("forge_%x", h)
 }
 
-// forgeMeshMatch returns a stored match whose world mesh is the Forge map `key` and whose map
-// variant is in the store, preferring one that also holds the map's light probes
-// (hasMatchForgeProbes); false when no stored match is one.
+// forgeMeshMatch returns a match whose world mesh is the Forge map `key` and whose map variant
+// is in the store, preferring one that also holds the map's light probes (hasMatchForgeProbes): a
+// stored match, or a match being fetched whose summary the early build step holds (earlyMatches).
+// False when no match is one.
 func forgeMeshMatch(root *store.Root, key string) (store.Match, bool) {
 	ms, err := root.ListMatches()
 	if err != nil {
 		return store.Match{}, false
 	}
+	ms = append(ms, earlyMatches.list(root)...)
 	var found store.Match
 	ok := false
 	for _, m := range ms {

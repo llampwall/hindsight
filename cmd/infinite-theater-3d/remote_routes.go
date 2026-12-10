@@ -338,9 +338,13 @@ func (h serverHandlers) runRemoteFetch(id string) {
 		err = &fetchStepError{Step: fetchStepSignIn, Err: err}
 	} else {
 		update("downloading", 0, 0)
-		// A fetched match's map and variant layer are not built here: they build when the match
-		// is opened (serve_startup.go says why).
-		err = j.fetch(context.Background(), h.root, api, id, update)
+		// The fetch queues this match's map and variant layer builds (Standard only) once its
+		// chunk_00, stats and variant are stored (fetch_prefetch.go); no other match's are built
+		// ahead (serve_startup.go says why).
+		err = j.fetch(withBuildPrefetch(context.Background(), h.prefetchBuilds), h.root, api, id, update)
+		// The fetch is over: match.json is saved, or the match is not coming; the builds read
+		// the stored summary from now on.
+		earlyMatches.forget(h.root, id)
 	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
