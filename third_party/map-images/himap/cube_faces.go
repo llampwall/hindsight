@@ -26,8 +26,8 @@ import (
 	"fmt"
 	"image"
 
-	"github.com/JGtm/halo-infinite-map-images/bitmapdecode"
-	"github.com/JGtm/halo-infinite-files-reader/himodule"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/himodule"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/bitmapdecode"
 )
 
 // CubeFaceCount is the number of faces of a cube bitmap.

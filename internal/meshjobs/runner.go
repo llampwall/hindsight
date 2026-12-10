@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/llampwall/infinite-theater-3d/internal/jobpriority"
+	"github.com/llampwall/infinite-theater-3d/internal/panicguard"
 )
 
 // JobWeapons is the module key the runner uses for the single weapon-library build. It shares
@@ -564,7 +565,7 @@ func (r *Runner) runJob(ctx context.Context, module string) {
 	// server log of a user's first start says which build took the time.
 	slog.Info("build started", "job", module)
 	t0 := time.Now()
-	res, err := r.build(ctx, module, r.gameRoot, out)
+	res, err := r.safeBuild(ctx, module, out)
 	took := time.Since(t0).Round(100 * time.Millisecond).String()
 	r.mu.Lock()
 	switch {
@@ -728,4 +729,11 @@ func (r *Runner) Stop(grace time.Duration) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
+}
+
+// safeBuild runs the Builder and turns a panic in it (a truncated game file, a hostile input)
+// into the build's error, so the job is marked failed and the pump keeps serving the queue.
+func (r *Runner) safeBuild(ctx context.Context, module, out string) (res BuildResult, err error) {
+	defer panicguard.Catch("build "+module, &err)
+	return r.build(ctx, module, r.gameRoot, out)
 }

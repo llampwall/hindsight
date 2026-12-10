@@ -20,8 +20,8 @@ import (
 	"log/slog"
 	"math"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
-	"github.com/JGtm/halo-infinite-map-images/library"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/library"
 )
 
 // dropWallBloc is the deployed base Drop Wall object (`bloc 91625e05`).

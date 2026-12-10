@@ -76,6 +76,12 @@ func (m *Module) Ressources(f File) ([]File, error) {
 		return nil, fmt.Errorf("himodule: reversed resource range for entry %d (%d..%d)",
 			f.Index, debut, fin)
 	}
+	// LOCAL-CHANGE (infinite-theater-3d): both ends come from the file, so the capacity is
+	// bounded by the resources the header declares before it is allocated.
+	if debut < 0 || fin-debut > m.resourceCount() {
+		return nil, fmt.Errorf("himodule: resource range %d..%d of entry %d outside the %d declared",
+			debut, fin, f.Index, m.resourceCount())
+	}
 	out := make([]File, 0, fin-debut)
 	for k := debut; k < fin; k++ {
 		slot, err := m.resourceSlot(k)

@@ -36,7 +36,7 @@
  * (`PLASMA_CORE_HDR`, `PLASMA_GLOW_*`).
  *
  * A PROJECTILE THAT STICKS (schema 128, `Projectile.attach`) stops replicating its position: the film
- * names what it is stuck to instead, a node of the parent and its offset in that node's frame. From
+ * names what it is stuck to instead, a node of the parent (its published offset is not read). From
  * the attach frame until the explosion it rides that bone of the body the scene draws for the parent
  * (`ActionContext.attachBone`); in first person on him, the arms rig's bone of the same name, or
  * nothing when the rig has no such bone. A parent the scene draws no body for (a device, a weapon, a
@@ -123,10 +123,10 @@ interface Flight {
   tint: FxTint
   /**
    * Stuck to something (`Projectile.attach`, schema 128): from `from` until the explosion, the
-   * projectile sits on bone `node` of the body drawn for slot `slot`, at `pose` in that bone's
-   * frame (three axes). Null: it does not stick, or an older artifact.
+   * projectile sits on bone `node` of the body drawn for slot `slot`, on the bone itself (the
+   * published pose offset is not read). Null: it does not stick, or an older artifact.
    */
-  attach: { from: number; slot: number; node: number; pose: THREE.Vector3 } | null
+  attach: { from: number; slot: number; node: number } | null
 }
 
 interface Blast {
@@ -398,7 +398,7 @@ export class Flights3dLayer implements ActionLayer3d {
     if (!f || f.pts.length === 0 || frame < f.t0) return null
     if (f.attach && frame >= f.attach.from) {
       const where = this.ctx.attachBone?.(f.attach.slot, f.attach.node, this.bone) ?? 'none'
-      if (where !== 'none' && where !== 'hidden') return f.attach.pose.clone().applyMatrix4(this.bone)
+      if (where !== 'none' && where !== 'hidden') return new THREE.Vector3().setFromMatrixPosition(this.bone)
     }
     return frame >= f.end ? f.pts[f.pts.length - 1].clone() : flightPointAt(f.at, f.pts, frame, new THREE.Vector3())
   }
@@ -469,7 +469,7 @@ export class Flights3dLayer implements ActionLayer3d {
     if (where === 'none') return false
     if (where === 'hidden') return true
     this.bone.decompose(this.boneAt, this.boneQ, this.boneScale)
-    const at = this.p.copy(a.pose).applyMatrix4(this.bone)
+    const at = this.p.setFromMatrixPosition(this.bone)
     if (f.look === 'orb' && f.grenade !== null) this.drawPlasmaOrb(f, at, frame, fps, carriedOf(f, frame, fps))
     else if (model) this.models.add(model, at, this.boneQ.multiply(this.spin(f.dist[f.dist.length - 1])), 1, f)
     else this.heads.add(at, null, HEAD_RADIUS, color)
@@ -673,15 +673,11 @@ function buildFlights(ctx: ActionContext): Flight[] {
   return out
 }
 
-/**
- * attachOf : a flight's attach in three axes. The pose is published in the Halo axes of the bone,
- * and the GLB's bones carry the same frame converted as the scene is (`halo(x, z, -y)`).
- */
+/** attachOf : a flight's attach: the bone it rides, from which frame. */
 function attachOf(pr: ReplayProjectileReady): Flight['attach'] {
   const a = pr.attach
   if (!a || a.fromFrame > pr.detoT) return null
-  const [x, y, z] = a.pose
-  return { from: a.fromFrame, slot: a.parentSlot, node: a.node, pose: new THREE.Vector3(x, z, -y) }
+  return { from: a.fromFrame, slot: a.parentSlot, node: a.node }
 }
 
 /** publishedPoints : the points of a flight in three axes, at their published heights (schema 126). */

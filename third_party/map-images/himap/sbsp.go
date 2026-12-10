@@ -32,7 +32,7 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/JGtm/halo-infinite-files-reader/himodule"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/himodule"
 )
 
 // sbsp.xml est une copie non modifiée de Plugins/sbsp.xml de Gamergotten/Infinite-runtime-tagviewer, sans licence déclarée en amont : voir NOTICE.md.

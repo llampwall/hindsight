@@ -21,8 +21,8 @@ import (
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
 	"github.com/llampwall/infinite-theater-3d/internal/texcompress"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // canvasByLevelID: the 8 installed Forge canvases, keyed by their variant's level_id, for a

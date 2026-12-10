@@ -6,7 +6,7 @@ import (
 	"log"
 	"os"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // Render the top-down background image of a native map from its .module. The caller supplies the

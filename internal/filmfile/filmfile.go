@@ -60,6 +60,10 @@ const (
 // trailerMagic opens the extras trailer after the end marker.
 const trailerMagic = "HSFILMX1"
 
+// trailerEntryMin is the smallest size of one trailer entry: u16 name length, empty name, u32
+// data length, empty data.
+const trailerEntryMin = 2 + 4
+
 // ChunkTableName is the trailer entry holding the exact chunk list (JSON, ChunkTable).
 const ChunkTableName = "chunks.json"
 
@@ -273,6 +277,12 @@ func readTrailer(b []byte) (map[string][]byte, error) {
 	}
 	n := int(binary.LittleEndian.Uint32(b))
 	b = b[4:]
+	// The count comes from a shared file, so it is bounded by what the rest of the file can
+	// hold: an entry takes at least trailerEntryMin bytes. A larger count is a torn trailer,
+	// refused before the table is allocated.
+	if n > len(b)/trailerEntryMin {
+		return nil, bad
+	}
 	out := make(map[string][]byte, n)
 	for i := 0; i < n; i++ {
 		if len(b) < 2 {

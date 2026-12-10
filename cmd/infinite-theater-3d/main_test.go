@@ -9,7 +9,7 @@ import (
 )
 
 func TestRun(t *testing.T) {
-	if err := run([]string{"decode-info", filepath.Join("..", "..", "third_party", "film-decoder", "replay", "testdata", "minifilm_fb1a1a72")}); err != nil {
+	if err := run([]string{"decode-info", filepath.Join("testdata", "minifilm_fb1a1a72")}); err != nil {
 		t.Fatal(err)
 	}
 	if err := run([]string{"decode-info"}); err == nil || !strings.Contains(err.Error(), "usage:") {

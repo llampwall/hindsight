@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
 	"github.com/llampwall/infinite-theater-3d/internal/spartanpieces"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // TestWriteExportMatchesEkur writes a full export to a fresh folder and checks it against

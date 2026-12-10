@@ -342,11 +342,12 @@ describe('Flights3dLayer — the flight at the film rate (schema 127)', () => {
 
 /**
  * A plasma grenade (rank 1) that flies from frame 100 to 140, sticks at 130 to node 22 of the biped
- * of slot 561 at pose (0.1, 0.2, 0.3) (Halo axes of that node), and explodes at 160.
+ * of slot 561, and explodes at 160. The published pose is raw 16-bit integers of unproven range: the
+ * scene never reads it, so the grenade sits on the node itself.
  */
 function documentCollee(): unknown {
   const doc = documentGrenade(1) as { projectiles: Record<string, unknown>[] }
-  doc.projectiles[0].attach = { fromFrame: 130, parentSlot: 561, node: 22, pose: [0.1, 0.2, 0.3] }
+  doc.projectiles[0].attach = { fromFrame: 130, parentSlot: 561, node: 22, pose: [12000, -300, 4000] }
   return doc
 }
 
@@ -363,33 +364,31 @@ describe('Flights3dLayer — a grenade stuck to a player (schema 128)', () => {
     return { at, asked, attachBone }
   }
 
-  it('rides the bone the film names, at the pose in its frame, from the attach to the explosion', () => {
+  it('rides the bone the film names, on the node itself whatever the raw pose, from the attach to the explosion', () => {
     const bone = os()
     const { layer, root } = makeLayer(1, documentCollee(), { attachBone: bone.attachBone })
     layer.update(150)
     expect(bone.asked).toEqual([[561, 22]])
-    // Halo (0.1, 0.2, 0.3) in the bone's frame is three (0.1, 0.3, -0.2).
     const p = firstPosition(root, 2)
-    expect([p.x, p.y, p.z].map((v) => +v.toFixed(6))).toEqual([5.1, 1.3, 1.8])
+    expect([p.x, p.y, p.z].map((v) => +v.toFixed(6))).toEqual([5, 1, 2])
     bone.at.set(6, 0.5, 2) // the foot moves: the grenade with it
     layer.update(155)
     const q = firstPosition(root, 2)
-    expect([q.x, q.y, q.z].map((v) => +v.toFixed(6))).toEqual([6.1, 0.8, 1.8])
+    expect([q.x, q.y, q.z].map((v) => +v.toFixed(6))).toEqual([6, 0.5, 2])
     layer.update(161)
     expect(countOf(root, 2)).toBe(0)
     layer.dispose()
   })
 
-  it('turns with the bone', () => {
+  it('stays on the node when the bone turns', () => {
     const attachBone = (_slot: number, _node: number, out: THREE.Matrix4): AttachBone => {
       out.makeRotationY(Math.PI / 2).setPosition(5, 1, 2)
       return 'drawn'
     }
     const { layer, root } = makeLayer(1, documentCollee(), { attachBone })
     layer.update(150)
-    // three (0.1, 0.3, -0.2) turned a quarter about Y is (-0.2, 0.3, -0.1).
     const p = firstPosition(root, 2)
-    expect([p.x, p.y, p.z].map((v) => +v.toFixed(6))).toEqual([4.8, 1.3, 1.9])
+    expect([p.x, p.y, p.z].map((v) => +v.toFixed(6))).toEqual([5, 1, 2])
     layer.dispose()
   })
 

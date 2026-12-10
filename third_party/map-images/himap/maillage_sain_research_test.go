@@ -7,7 +7,7 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
 )
 
 // UN MAILLAGE MAL DECODE SE MESURE — hypothese de l'utilisateur, 2026-08-27 :

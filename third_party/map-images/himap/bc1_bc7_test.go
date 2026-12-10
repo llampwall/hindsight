@@ -6,7 +6,7 @@ import (
 	"math/rand"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-map-images/bitmapdecode"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/bitmapdecode"
 )
 
 // TestBC1VersBC7 converts random BC1 blocks (four-color, three-color on its endpoints, three-color

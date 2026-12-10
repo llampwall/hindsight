@@ -31,7 +31,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
 )
 
 // gameBinary returns the game's binary, that is the LARGEST of the candidates: the file at

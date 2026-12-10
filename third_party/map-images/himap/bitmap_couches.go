@@ -12,7 +12,7 @@ package himap
 import (
 	"fmt"
 
-	"github.com/JGtm/halo-infinite-map-images/bitmapdecode"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/bitmapdecode"
 )
 
 // enteteDe lit l'en-tete du bitmap `id` et ses octets bruts.

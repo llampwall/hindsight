@@ -5,7 +5,7 @@ package weapons
 import (
 	"testing"
 
-	"github.com/JGtm/halo-infinite-map-images/library"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/library"
 )
 
 // TestGadgetSingleDependency: the choice of a sofa tag's single bloc/scen dependency.

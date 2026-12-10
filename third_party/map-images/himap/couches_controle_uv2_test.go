@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
 )
 
 // LOCAL-CHANGE (infinite-theater-3d, onyx): the base layer's second control map

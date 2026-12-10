@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // TestBuildFromTheInstalledGame extracts every event sound of the installed game: nothing is

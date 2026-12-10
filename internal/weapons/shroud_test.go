@@ -7,7 +7,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // f32le writes v as little-endian float32 bytes into b at off.

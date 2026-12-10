@@ -7,7 +7,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
 )
 
 // squeletteDeDeux : une racine a l'origine et un enfant a 1 u au-dessus (Z Halo), sans rotation.

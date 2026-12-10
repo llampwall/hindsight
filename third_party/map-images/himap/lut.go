@@ -55,7 +55,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/JGtm/halo-infinite-map-images/bitmapdecode"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/bitmapdecode"
 )
 
 // CleGradeGLB : la cle de `scenes[0].extras` qui porte les LUT de gradation du niveau.

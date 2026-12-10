@@ -16,7 +16,7 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // HDROutputLUT is the `bitm` of the rasterizer globals' HDR Output LUT (rasg 0000005c +0xa0

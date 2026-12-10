@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"math"
 	"sort"
+	"strconv"
 
 	"github.com/JGtm/halo-infinite-film-decoder/damagetag"
 	"github.com/JGtm/halo-infinite-film-decoder/decfilm"
@@ -166,16 +167,14 @@ func filmKills(doc *replay.ReplayDocument, recs []types.StatRecord) filmKillResu
 		}
 		return nil
 	}
-	dmg := append([]replay.Damage(nil), doc.Damages...)
+	dmg := append([]replay.Damage(nil), doc.Damage...)
 	sort.SliceStable(dmg, func(i, j int) bool { return dmg[i].T < dmg[j].T })
 	// toLethal reads one damage on life t: its player, its responsible life's, its source.
 	toLethal := func(d replay.Damage, t *replay.Track) lethal {
 		l := lethal{victim: idOf(t), category: d.Category, frame: d.T}
-		if d.Src != nil {
-			l.src = *d.Src
-		}
-		if d.By != nil && *d.By != d.Slot {
-			if k := lifeAt(*d.By, d.T); k != nil {
+		l.src, _ = EffectTag(d.Effect)
+		if d.By != 0 && d.By != d.Slot {
+			if k := lifeAt(d.By, d.T); k != nil {
 				l.killer = idOf(k)
 			}
 		}
@@ -591,4 +590,14 @@ func mergedSlots(feed, lives map[int]string) map[int]string {
 func filmDeclaresNoTeams(doc *replay.ReplayDocument) bool {
 	t := doc.Coverage.Teams
 	return t != nil && t.Read && t.Film > 0 && t.NoTeam == t.Film
+}
+
+// EffectTag reads a damage effect as the published document names it (eight hex digits) back into the
+// tag number the build and the ledger carry; ok is false when the effect is absent or not a tag.
+func EffectTag(effect string) (tag uint32, ok bool) {
+	n, err := strconv.ParseUint(effect, 16, 32)
+	if err != nil || n == 0 {
+		return 0, false
+	}
+	return uint32(n), true
 }

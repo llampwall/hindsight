@@ -79,7 +79,31 @@ func (v Value) Field(id uint16) (Value, bool) {
 type decoder struct {
 	buf []byte
 	pos int
+	// depth is the number of values being read inside one another (a struct in a struct, a list
+	// of lists); maxDepth is the limit readValue and readStruct refuse to pass.
+	depth    int
+	maxDepth int
 }
+
+// MaxDepth is the deepest nesting of values a document may have. Each level of a struct in a
+// struct costs two bytes, so a 4 MB file reaches a million levels and the recursion overflows
+// the Go stack, a fatal error no recover can catch; a real variant stays within a few levels.
+// Measured 2026-12-10 on the two map.mvar files (1.1 and 1.2 MB) of the matches available read-only:
+// the deepest nesting is 15 (the smallest limit under which both still decode; a struct read
+// through readValue counts twice, once there and once in readStruct), so 64
+// leaves a margin of more than four. A level is one count.
+// LOCAL-CHANGE (infinite-theater-3d): added.
+const MaxDepth = 64
+
+func (d *decoder) enter() error {
+	d.depth++
+	if d.depth > d.maxDepth {
+		return fmt.Errorf("%w: nesting deeper than %d levels at %d", ErrCompteHorsBornes, d.maxDepth, d.pos)
+	}
+	return nil
+}
+
+func (d *decoder) leave() { d.depth-- }
 
 func (d *decoder) readByte() (byte, error) {
 	if d.pos >= len(d.buf) {
@@ -199,6 +223,10 @@ func coutMinimalDe(typ byte) int {
 
 // readValue décode une valeur du type donné à la position courante.
 func (d *decoder) readValue(typ byte) (Value, error) {
+	if err := d.enter(); err != nil {
+		return Value{}, err
+	}
+	defer d.leave()
 	switch typ {
 	case btBool, btUint8:
 		b, err := d.readByte()
@@ -315,6 +343,10 @@ func (d *decoder) readMap() (Value, error) {
 // readStruct décode un struct CompactBinary v2 : longueur varint puis champs
 // jusqu'à BT_STOP. La longueur est vérifiée — un écart est une erreur dure.
 func (d *decoder) readStruct() (Value, error) {
+	if err := d.enter(); err != nil {
+		return Value{}, err
+	}
+	defer d.leave()
 	length, err := d.readVarint()
 	if err != nil {
 		return Value{}, err
@@ -352,7 +384,7 @@ func (d *decoder) readStruct() (Value, error) {
 // DecodeRoot décode un document Bond CompactBinary v2 complet (struct racine
 // longueur-préfixée). Erreur si des octets résiduels subsistent.
 func DecodeRoot(buf []byte) (Value, error) {
-	d := &decoder{buf: buf}
+	d := &decoder{buf: buf, maxDepth: MaxDepth}
 	root, err := d.readStruct()
 	if err != nil {
 		return Value{}, err

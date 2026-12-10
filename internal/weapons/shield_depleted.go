@@ -22,7 +22,7 @@ import (
 	"log/slog"
 	"strconv"
 
-	"github.com/JGtm/halo-infinite-map-images/library"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/library"
 )
 
 // ShieldBodyEffect is a shield effect the view plays on a player's body: its effect (an id in

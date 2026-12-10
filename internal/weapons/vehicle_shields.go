@@ -15,7 +15,7 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // shieldBlendAdditive is the material blend add_src_times_srcalpha (9, the drop wall); the Shade's

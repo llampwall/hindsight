@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -18,5 +19,18 @@ func TestWriteExportRefusesNonEmptyDir(t *testing.T) {
 	}
 	if _, err := WriteExport(context.Background(), "", dir); err == nil {
 		t.Fatal("expected WriteExport to refuse a non-empty dir")
+	}
+}
+
+// A job that panics fails the export with an error instead of ending the process.
+func TestRunWriterPoolPanicBecomesError(t *testing.T) {
+	jobs := []writeJob{{part: 0, files: func() ([]exportFile, error) {
+		var s []int
+		_ = s[0]
+		return nil, nil
+	}}}
+	_, _, err := runWriterPool(context.Background(), t.TempDir(), jobs, 2)
+	if err == nil || !strings.Contains(err.Error(), "panic") {
+		t.Fatalf("runWriterPool did not report the panic as an error: %v", err)
 	}
 }

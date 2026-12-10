@@ -240,16 +240,16 @@ func TestFilmKillsAgainstFeedOnFilm(t *testing.T) {
 		}
 	}
 	withSrc, withBy := 0, 0
-	for _, d := range doc.Damages {
-		if d.Src != nil {
+	for _, d := range doc.Damage {
+		if _, ok := EffectTag(d.Effect); ok {
 			withSrc++
 		}
-		if d.By != nil {
+		if d.By != 0 {
 			withBy++
 		}
 	}
 	t.Logf("film kills with no fatal source tag: %d of %d; document damages %d, with src %d, with by %d",
-		untagged, len(live.Sources), len(doc.Damages), withSrc, withBy)
+		untagged, len(live.Sources), len(doc.Damage), withSrc, withBy)
 }
 
 // TestFatalSourceLatestByKiller: the fatal source is the latest damage by the credited killer on the

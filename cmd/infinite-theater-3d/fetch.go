@@ -345,9 +345,16 @@ func writeGameVariantFiles(root *store.Root, dir string, files haloapi.GameVaria
 	seen := map[string]bool{}
 	for _, p := range files.Paths {
 		data := files.Files[p]
-		name := filepath.Base(p)
+		// The path comes from a manifest another player published: cut at either separator
+		// whatever the platform, and write only a name that is a plain local file name.
+		name := p[strings.LastIndexAny(p, "/\\")+1:]
 		if seen[name] {
-			name = strings.ReplaceAll(p, "/", "_")
+			name = strings.NewReplacer("/", "_", "\\", "_").Replace(p)
+		}
+		if !gameVariantNameSafe(name) {
+			slog.Warn("game variant file refused: unsafe name", "asset", files.AssetID, "path", p)
+			m.Skipped = append(append([]string(nil), m.Skipped...), p)
+			continue
 		}
 		seen[name] = true
 		if err := root.WriteFile(filepath.Join(dir, name), data); err != nil {
@@ -356,6 +363,12 @@ func writeGameVariantFiles(root *store.Root, dir string, files haloapi.GameVaria
 		m.Files = append(m.Files, gameVariantManifestFile{Path: p, Name: name, Size: len(data)})
 	}
 	return m, nil
+}
+
+// gameVariantNameSafe says whether name may be written under the game variant folder: a plain
+// local file name, with no separator of either kind, no ".." , colon or NUL, and not empty.
+func gameVariantNameSafe(name string) bool {
+	return name != "" && filepath.IsLocal(name) && !strings.ContainsAny(name, "/\\:\x00") && !strings.Contains(name, "..")
 }
 
 // storeGameVariant downloads the match's game variant: the UGC game variant's own files (the
