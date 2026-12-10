@@ -301,7 +301,7 @@ func (x *Host) noteRefusal(id string, err error) {
 // host's Match.MapName is the override when the film's map is in none). The players and the
 // length are not in the film's first chunk; completeSummary adds them from the stored stats.
 func summaryOfChunk0(root *store.Root, m Match) (store.Match, error) {
-	in := build.Input{MatchMap: storedMapLink(root, m.ID), ForgeMap: storedForgeMap(root, m.ID)}
+	in := mapIdentityInput(root, m.ID, "", "")
 	ident, err := build.IdentityOfChunk0(in, m.Chunk0)
 	if err != nil && m.MapName != "" {
 		in.MapName = m.MapName
@@ -316,10 +316,9 @@ func summaryOfChunk0(root *store.Root, m Match) (store.Match, error) {
 	if ident.MapModule == "" {
 		return store.Match{}, fmt.Errorf("register %s: the film names no map module: %w", m.ID, ErrMapUnknown)
 	}
-	return store.Match{
-		MatchID: m.ID, MapName: ident.MapName, MapAssetID: ident.MapAssetID, MapModule: ident.MapModule,
-		Build: ident.Build, ImportedAt: time.Now().UTC().Format(time.RFC3339),
-	}, nil
+	meta := matchOfIdentity(m.ID, ident)
+	meta.ImportedAt = time.Now().UTC().Format(time.RFC3339)
+	return meta, nil
 }
 
 // api builds the Halo API client for one call: the host's HTTP client, the host's tokens. The
