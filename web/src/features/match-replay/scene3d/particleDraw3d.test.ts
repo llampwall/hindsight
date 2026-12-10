@@ -18,6 +18,7 @@ import {
   meshAxisRule,
   modeOf,
   nearFarOf,
+  parallelQuadAxes,
   PARTICLE_VERTEX,
   ParticlePools,
   quadCenterOffsetOf,
@@ -929,5 +930,38 @@ describe('a no-model camera-facing particle on the mesh program (Flag Spawn effe
     // sprite program's is, around the instance translation.
     expect(PARTICLE_VERTEX).toContain('vec3 center = (m * vec4(0.0, 0.0, 0.0, 1.0)).xyz;')
     expect(PARTICLE_VERTEX).not.toContain('MODEL_SHADER')
+  })
+})
+describe('parallelQuadAxes: billboard style 2 lays the quad x along the particle direction (sprite vertex 8b9fc04d case 2)', () => {
+  const r6 = (v: THREE.Vector3) => v.toArray().map((c) => +c.toFixed(6) + 0)
+
+  it('stands the Flag Spawn cone (effe 8e0fadad system 2, prt3 bb6f97ba) along the pole, its center offset up the pole', () => {
+    // The app's record of the particle: its basis U Halo (0, 1, 0), W Halo (-1, 0, 0), so its direction
+    // U x W is Halo (0, 0, 1), up the pole (GLB (0, 1, 0)): the emitter's direction (1, 0, 0), velocity
+    // 0.025, through the attachment marker frame and the relative turn (0, pi/2, 0).
+    const halo = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(-1, 0, 0))
+    expect(r6(halo)).toEqual([0, 0, 1])
+    const v = new THREE.Vector3(halo.x, halo.z, -halo.y)
+    // A camera level with the stand, 3 m off along GLB x.
+    const { side, up } = parallelQuadAxes(v, new THREE.Vector3(3, 0, 0))
+    // The quad's x (the cone's long side, half 0.2) runs up the pole; its y lies across, facing the camera.
+    expect(r6(side)).toEqual([0, 1, 0])
+    expect(r6(up)).toEqual([0, 0, 1])
+    // The camera turns the quad about the pole and never lays it down.
+    const turned = parallelQuadAxes(v, new THREE.Vector3(0, 1, -3))
+    expect(r6(turned.side)).toEqual([0, 1, 0])
+    expect(r6(turned.up)).toEqual([1, 0, 0])
+    // The engine rebuilds the sprite rect from the center offset (-0.45, 0): (-0.1, -1, 2, 2), the quad's
+    // center 0.9 half sides along its x, which is now up the pole.
+    const s = system('e478aa64', 'sprite', 2)
+    s.emitter.particleCenterOffset = [-0.45, 0]
+    expect(modeOf(s)).toBe('parallel')
+    const [hx, hy, sx, sy] = spriteRectOf(s, 'parallel')
+    expect([hx, hy, +sx.toFixed(6), +sy.toFixed(6) + 0]).toEqual([1, 1, 0.9, 0])
+  })
+
+  it('puts the direction on the shader quad x and the camera cross on its y', () => {
+    expect(PARTICLE_VERTEX).toContain('vec3 up = cross(cameraPosition - at, v);')
+    expect(PARTICLE_VERTEX).toContain('vec3 w = at + v * r.x + up * r.y;')
   })
 })
