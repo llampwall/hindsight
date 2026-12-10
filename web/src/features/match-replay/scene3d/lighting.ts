@@ -1054,6 +1054,8 @@ export class Lighting {
   private captureHeld: { slot: number; intensity: number }[] = []
   /** The black stand-in probe of a first capture (`blankProbe`). */
   private mapSurfaces: readonly THREE.Mesh[] = []
+  /** The getter this lighting published as `window.__it3dHazeSky` (its closure reaches the lighting): taken off at `dispose`. */
+  private hazeSkyGet: (() => { on: boolean }) | null = null
   private readonly specularSnapshot = () => mapSpecularSnapshot(this.mapSurfaces, this.gameProbes, this.baked?.specularFromLamps ?? false)
   private readonly copies: THREE.Material[] = []
   private shadows = true
@@ -1122,7 +1124,8 @@ export class Lighting {
         }
       }
       const control = { get on() { return LEVEL_FOG_UNIFORMS.levelFogSkyOn.value > 0.5 }, set on(v: boolean) { setSky(v) } }
-      Object.defineProperty(window, '__it3dHazeSky', { configurable: true, get: () => control, set: (v: { on: boolean }) => setSky(v.on) })
+      this.hazeSkyGet = () => control
+      Object.defineProperty(window, '__it3dHazeSky', { configurable: true, get: this.hazeSkyGet, set: (v: { on: boolean }) => setSky(v.on) })
     }
     if (typeof window !== 'undefined') Object.defineProperty(window, '__it3dLevelFog', { configurable: true, get: this.fogSnapshot })
     if (typeof window !== 'undefined') Object.defineProperty(window, '__it3dMapSpecular', { configurable: true, get: this.specularSnapshot })
@@ -1927,6 +1930,8 @@ export class Lighting {
   }
 
   dispose(): void {
+    if (typeof window !== 'undefined' && this.hazeSkyGet && Object.getOwnPropertyDescriptor(window, '__it3dHazeSky')?.get === this.hazeSkyGet) delete window.__it3dHazeSky
+    this.hazeSkyGet = null
     if (typeof window !== 'undefined' && Object.getOwnPropertyDescriptor(window, '__it3dLevelFog')?.get === this.fogSnapshot) delete window.__it3dLevelFog
     if (typeof window !== 'undefined' && Object.getOwnPropertyDescriptor(window, '__it3dMapSpecular')?.get === this.specularSnapshot) delete window.__it3dMapSpecular
     // The map's materials outlive this lighting: the session cache (`sessionAssetCache3d`) hands the

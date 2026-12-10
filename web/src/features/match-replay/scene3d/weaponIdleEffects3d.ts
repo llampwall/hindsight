@@ -66,6 +66,7 @@ import {
   type MagazineEvent,
   type ReloadSpan,
 } from './weaponIdleEffects3dModel'
+import { xuidShownIn } from './playerVisibility3d'
 import { weaponModelKey } from './weaponModels3d'
 import { carriedFamilies } from './heldEquipment3d'
 
@@ -467,7 +468,7 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
     this.ctx.root.updateWorldMatrix(true, false)
     ROOT_INV.copy(this.ctx.root.matrixWorld).invert()
     for (const track of tracks) {
-      if (!track.xuid) continue
+      if (!track.xuid || !xuidShownIn(this.ctx, track.xuid)) continue
       const held = this.held.at(track.slot, f)
       const key = held ? weaponModelKey(held.id) : null
       const effects = key ? this.assets.effects(key) : null
@@ -541,7 +542,7 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
    */
   private drawGadgets(t: number, fpSlot: number | null, scoped: boolean): void {
     for (const track of this.ctx.doc.tracks) {
-      if (!track.xuid) continue
+      if (!track.xuid || !xuidShownIn(this.ctx, track.xuid)) continue
       const firstPerson = fpSlot === track.slot
       const gadget = this.ctx.drawnGadget?.(track.xuid, firstPerson) ?? null
       const effects = gadget ? this.assets!.gadgetEffects(gadget.key) : null

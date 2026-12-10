@@ -8,7 +8,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // TestRigArmsKeptRaw: a first-person rig's arm materials are in its mesh's keep list

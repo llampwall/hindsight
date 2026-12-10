@@ -37,11 +37,12 @@
  *   reference frames (the strip reads rgb(240, 173, 66) in both). It drains from both ends toward
  *   the center (both frames show it centered under the bar), and sits 78% of the way down the bar.
  */
+import { serverUrl } from '@/lib/api/client'
 
 /** The game's glow, burst and health bitmaps, served by the app (the HUD folder). */
-export const SHIELD_GLOW_URL = '/static/weapons-assets/halo_infinite/hud/ShieldGlow.png'
-export const SHIELD_BURST_URL = '/static/weapons-assets/halo_infinite/hud/ShieldBurst.png'
-export const HEALTH_BAR_URL = '/static/weapons-assets/halo_infinite/hud/HealthBar.png'
+export const shieldGlowUrl = (): string => serverUrl('/static/weapons-assets/halo_infinite/hud/ShieldGlow.png')
+export const shieldBurstUrl = (): string => serverUrl('/static/weapons-assets/halo_infinite/hud/ShieldBurst.png')
+export const healthBarUrl = (): string => serverUrl('/static/weapons-assets/halo_infinite/hud/HealthBar.png')
 
 /**
  * The red of the alert's container tint, ARGB (1, 1, 0.224, 0.224): linear floats, sRGB-encoded

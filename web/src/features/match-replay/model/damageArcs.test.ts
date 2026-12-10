@@ -124,6 +124,12 @@ describe('damageArcsAt: the hits with no arc', () => {
     expect(damageArcsAt(hitDoc({ attacker: false }), 512, 10)).toEqual([])
   })
 
+  it('keeps no arc for a posthumous damage: the attacker life ended before the hit (decoder v1.10.1 keeps its `by`)', () => {
+    const doc = hitDoc({ hitFrame: 150 })
+    doc.tracks[1] = { ...doc.tracks[1], endFrame: 100 }
+    expect(damageArcsAt(doc, 512, 150)).toEqual([])
+  })
+
   it('keeps no arc before the hit, or for a damage to another life', () => {
     const doc = hitDoc({})
     expect(damageArcsAt(doc, 512, 9)).toEqual([])

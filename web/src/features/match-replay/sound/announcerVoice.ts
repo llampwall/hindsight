@@ -17,6 +17,7 @@
  * announcer packages are installed (this install has English only), so the manifest's lines are
  * served for every locale, after the locale's own bundled line when it has one.
  */
+import { serverUrl } from '@/lib/api/client'
 import type { ReplayLocale } from '../i18n/i18n'
 
 /** One recorded line: its file stem and its duration. */
@@ -44,7 +45,7 @@ export interface AnnouncerManifest {
 }
 
 /** Where the sound route serves the manifest. */
-export const ANNOUNCER_MANIFEST_URL = '/static/sounds/halo_infinite/announcer.json'
+export const announcerManifestUrl = (): string => serverUrl('/static/sounds/halo_infinite/announcer.json')
 
 /**
  * The objective calls, by statistic and side, onto the game's lines. A key absent is silent.
@@ -210,7 +211,7 @@ export function parseAnnouncerManifest(raw: unknown): AnnouncerManifest | null {
 export async function loadAnnouncerManifest(fetchFn: typeof fetch | undefined = globalThis.fetch): Promise<AnnouncerManifest | null> {
   if (typeof fetchFn !== 'function') return null
   try {
-    const res = await fetchFn(ANNOUNCER_MANIFEST_URL)
+    const res = await fetchFn(announcerManifestUrl())
     if (!res.ok) return null
     return parseAnnouncerManifest(await res.json())
   } catch {

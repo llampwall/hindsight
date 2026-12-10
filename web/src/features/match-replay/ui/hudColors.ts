@@ -5,8 +5,7 @@
  * and fa443766, the navpoints'). Once it answers, the HUD's CSS tokens take its values; until
  * then, or with a set that predates it, they keep the values in `index.css`.
  */
-
-const HUD_COLORS_URL = '/static/weapons-assets/halo_infinite/hud/hud-colors.json'
+import { serverUrl } from '@/lib/api/client'
 
 export interface HudColors {
   primary: string
@@ -86,7 +85,7 @@ export function ensureHudColors(): Promise<void> {
   if (pending) return pending
   pending = (async () => {
     try {
-      const res = await fetch(HUD_COLORS_URL)
+      const res = await fetch(serverUrl('/static/weapons-assets/halo_infinite/hud/hud-colors.json'))
       if (!res.ok) return
       const colors = parseHudColors(await res.json())
       if (!colors) return

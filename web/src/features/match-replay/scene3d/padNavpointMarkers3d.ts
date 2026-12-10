@@ -54,6 +54,7 @@
  * screen only (the timer's Draw Flags carry no offscreen bit). Equipment and power-up pads keep the item's icon. Racks and loose weapons get no
  * navpoint at all: only power weapons, which spawn on pads, carry one (Jordan, 2026-11-22).
  */
+import { serverUrl } from '@/lib/api/client'
 import * as THREE from 'three'
 import type { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js'
 
@@ -161,7 +162,8 @@ export function navpointDistanceText(units: number): string {
   return navpointNumberText(NAV_NUMBER_FORMAT.distance, units)
 }
 
-const HUD_SET = '/static/weapons-assets/halo_infinite/hud/'
+/** The served folder of the HUD set (sprites, the presentation file), under the server base. */
+const hudSet = (): string => serverUrl('/static/weapons-assets/halo_infinite/hud/')
 
 /** The map spawner kinds whose navpoint shows the item's own icon (the "power" state). */
 const ICON_SLOTS = new Set(['power', 'powerup', 'equipment'])
@@ -180,7 +182,7 @@ function badgeOf(v: unknown): NavpointBadge | undefined {
 /** A layer of the marker drawn from one served sprite, centred on the marker. */
 function spriteEl(s: BadgeSprite): HTMLDivElement {
   const el = document.createElement('div')
-  el.style.cssText = `position:absolute;left:0;top:0;transform:translate(-50%,-50%);width:${cq(s.width)};height:${cq(s.height)};background:url("${HUD_SET}${s.file}") center / contain no-repeat;pointer-events:none;`
+  el.style.cssText = `position:absolute;left:0;top:0;transform:translate(-50%,-50%);width:${cq(s.width)};height:${cq(s.height)};background:url("${hudSet()}${s.file}") center / contain no-repeat;pointer-events:none;`
   return el
 }
 
@@ -229,7 +231,7 @@ function itemGlyphEl(icon: { url: string; mirrored: boolean }): HTMLDivElement {
  */
 function inkedSpriteEl(s: BadgeSprite): HTMLDivElement {
   const el = spriteEl(s)
-  const mask = `url("${HUD_SET}${s.file}") center / contain no-repeat`
+  const mask = `url("${hudSet()}${s.file}") center / contain no-repeat`
   el.style.background = 'none'
   el.style.setProperty('-webkit-mask', mask)
   el.style.setProperty('mask', mask)
@@ -369,7 +371,7 @@ export class PadNavpoints3dLayer implements ActionLayer3d {
   private async loadStyle(): Promise<void> {
     let style: NavpointStyle | null = null
     try {
-      const res = await fetch('/static/weapons-assets/halo_infinite/hud/pad-navpoint.json')
+      const res = await fetch(`${hudSet()}pad-navpoint.json`)
       if (res.ok) {
         const data = (await res.json()) as NavpointStyle | null
         if (data && data.iconWidth > 0 && data.iconHeight > 0) style = { ...data, badge: badgeOf(data.badge) }
@@ -485,8 +487,9 @@ export class PadNavpoints3dLayer implements ActionLayer3d {
     const name = textLine(`600 1em Industry, ${HUD_FONT_FAMILY}`, nameEm, cq(style.timerOffsetY), focus)
     // A powerup's name is the game's text for its item-table short name (`itemNames`, read from
     // the string tables); a weapon keeps its label.
+    const locale = this.ctx.inputs().locale
     const short = item?.icon ? powerupShortName(item.icon.url) : null
-    const nameText = (short && style.itemNames?.[short]) || padNameFor(spot.pad.weapon, this.ctx.doc.weaponLabels, REPLAY_TEXT.en, 'en').split(/\s*\/\s*/)[0]
+    const nameText = (short && style.itemNames?.[short]) || padNameFor(spot.pad.weapon, this.ctx.doc.weaponLabels, REPLAY_TEXT[locale], locale).split(/\s*\/\s*/)[0]
     name.textContent = nameText
     const distance = textLine(`italic 700 1em 'Normative Pro', ${HUD_FONT_FAMILY}`, distanceEm, cq(style.timerOffsetY - NAV_TEXT_LINE_EM * nameEm), focus)
     distance.style.textTransform = 'none'
@@ -782,7 +785,7 @@ export class PadNavpoints3dLayer implements ActionLayer3d {
         const badge = style.badge
         if (badge) {
           const sprite = (s: BadgeSprite, tint: LinearRgba | null) => {
-            if (tint) parts.push({ kind: 'image', url: `${HUD_SET}${s.file}`, width: s.width, height: s.height, dx: 0, dy: 0, tint, alpha: alpha.icon })
+            if (tint) parts.push({ kind: 'image', url: `${hudSet()}${s.file}`, width: s.width, height: s.height, dx: 0, dy: 0, tint, alpha: alpha.icon })
           }
           sprite(badge.fill, tints.fill)
           sprite(badge.outline, tints.rechargeOutline)
@@ -811,7 +814,7 @@ export class PadNavpoints3dLayer implements ActionLayer3d {
       if (m.arrow && style.badge && navpointDrawn('arrow', state) && m.docked) {
         const a = style.badge.arrow
         const ink = NAV_TIER_INKS[m.tier ?? 'power'].arrow
-        parts.push({ kind: 'image', url: `${HUD_SET}${a.file}`, width: a.width / scale, height: a.height / scale, dx: 0, dy: 0, rotate: m.dockDir - Math.PI / 2, ink, alpha: 1 })
+        parts.push({ kind: 'image', url: `${hudSet()}${a.file}`, width: a.width / scale, height: a.height / scale, dx: 0, dy: 0, rotate: m.dockDir - Math.PI / 2, ink, alpha: 1 })
       }
       if (parts.length > 0) out.push({ obj: m.obj, scale, opacity: Math.min(1, m.fade) * navpointOpacityFactor(), parts })
     }
@@ -821,7 +824,7 @@ export class PadNavpoints3dLayer implements ActionLayer3d {
   navMarkFiles(): string[] {
     const files = new Set<string>()
     const b = this.style?.badge
-    if (b) for (const s of [b.fill, b.outline, b.arrow, ...Object.values(b.glyphs)]) if (isSprite(s)) files.add(`${HUD_SET}${s.file}`)
+    if (b) for (const s of [b.fill, b.outline, b.arrow, ...Object.values(b.glyphs)]) if (isSprite(s)) files.add(`${hudSet()}${s.file}`)
     for (const m of this.markers) {
       if (m.icon) files.add(m.icon.url)
       if (m.glyphIcon) files.add(m.glyphIcon.url)

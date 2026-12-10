@@ -87,6 +87,16 @@ func (r *Root) MatchMeta(id string) (Match, error) {
 	return m, nil
 }
 
+// CompleteMatch gives a summary that is not stored yet the fields MatchMeta reads from the match's
+// other files: the map variant version, from the stored stats. A summary whose id is not valid, or
+// whose stats are missing or name another map, keeps an empty version, as MatchMeta leaves it.
+func (r *Root) CompleteMatch(m Match) Match {
+	if path, err := r.MatchMetaPath(m.MatchID); err == nil {
+		m.MapAssetVersion = matchMapVersion(filepath.Dir(path), m.MapAssetID)
+	}
+	return m
+}
+
 func matchMapVersion(dir, asset string) string {
 	raw, err := os.ReadFile(filepath.Join(dir, "stats-full.json"))
 	if err != nil || asset == "" {

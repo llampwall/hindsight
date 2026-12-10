@@ -41,6 +41,8 @@
  */
 import * as THREE from 'three'
 
+import { sharedResource } from './sharedResources3d'
+
 /** The 10-bit square-root encoding of one axis (`1d61c96f`), shared by the camera and object velocity draws. */
 export const TAA_ENCODE_AXIS_GLSL = /* glsl */ `
 float encodeAxis(float v) {
@@ -137,11 +139,14 @@ interface PrevWorld { stamp: number; key: unknown; matrix: THREE.Matrix4 }
 interface PrevBones { stamp: number; data: Float32Array; texture: THREE.DataTexture }
 
 /** No previous bones yet: a sampler must still be bound. */
-const NO_BONES = new THREE.DataTexture(new Float32Array(16 * 4), 4, 4, THREE.RGBAFormat, THREE.FloatType)
-NO_BONES.needsUpdate = true
+const noBones = sharedResource(() => {
+  const tex = new THREE.DataTexture(new Float32Array(16 * 4), 4, 4, THREE.RGBAFormat, THREE.FloatType)
+  tex.needsUpdate = true
+  return tex
+})
 
 /** Drawn for a material slot the velocity draw leaves out (three skips an invisible material). */
-const SKIPPED = new THREE.MeshBasicMaterial({ visible: false })
+const skipped = sharedResource(() => new THREE.MeshBasicMaterial({ visible: false }))
 
 /** movingMaterial: the material is the depth's surface where it draws (opaque, depth-writing, not cut out). */
 export function movingMaterial(m: THREE.Material): boolean {
@@ -217,7 +222,7 @@ export class TaaMovers {
   }
 
   private ownUniforms(): Own {
-    return { uPrevModel: { value: new THREE.Matrix4() }, uPrevBoneTexture: { value: NO_BONES }, uPrevBones: { value: 0 } }
+    return { uPrevModel: { value: new THREE.Matrix4() }, uPrevBoneTexture: { value: noBones() }, uPrevBones: { value: 0 } }
   }
 
   private material(side: THREE.Side, own: Own): THREE.ShaderMaterial {
@@ -257,7 +262,7 @@ export class TaaMovers {
   }
 
   private sideMaterial(p: Proxy, source: THREE.Material): THREE.Material {
-    if (!movingMaterial(source)) return SKIPPED
+    if (!movingMaterial(source)) return skipped()
     if (source.side === THREE.FrontSide) return (p.front ??= this.material(THREE.FrontSide, p.own))
     return (p.double ??= this.material(THREE.DoubleSide, p.own))
   }
@@ -327,7 +332,7 @@ export class TaaMovers {
           const bones = this.prevBones.get(o.skeleton)
           const bonesValid = prevValid && bones !== undefined && bones.stamp === stamp - 1
           p.own.uPrevBones.value = bonesValid ? 1 : 0
-          p.own.uPrevBoneTexture.value = bonesValid ? bones.texture : NO_BONES
+          p.own.uPrevBoneTexture.value = bonesValid ? bones.texture : noBones()
           this.skeletons.add(o.skeleton)
         }
         meshes.push(o)

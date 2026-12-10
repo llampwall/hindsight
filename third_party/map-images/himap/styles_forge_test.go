@@ -9,7 +9,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
 )
 
 func procheRGB(got, want [3]float32) bool {

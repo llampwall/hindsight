@@ -4,6 +4,7 @@
  * small pulsing mark; the tooltip lists the queue. Hidden when nothing builds. At narrow
  * widths the queue count goes first, then the label shortens to "Building…" (broadcast.css).
  */
+import { serverUrl } from '@/lib/api/client'
 import { useEffect, useState } from 'react'
 import { fetchMatches, type MeshQuality } from '../lib/api/standalone'
 import { cancelMap } from '../screens/mapBuilds'
@@ -21,7 +22,7 @@ export function BuildActivity({ pollMs }: { pollMs?: { active: number; idle: num
       try {
         const rows = await fetchMatches()
         const entries = await Promise.all(rows.flatMap(row => (['standard', 'high'] as const).map(async quality => {
-          const response = await fetch(`/api/matches/${encodeURIComponent(row.matchId)}/mesh/state?quality=${quality}`)
+          const response = await fetch(serverUrl(`/api/matches/${encodeURIComponent(row.matchId)}/mesh/state?quality=${quality}`))
           const body = response.ok ? await response.json() as { moduleKey?: string } : {}
           return [body.moduleKey, row.matchId] as const
         })))

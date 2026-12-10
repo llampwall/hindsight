@@ -5,6 +5,7 @@
  * reduction is pure (`buildActivityView`); `useBuildActivity` polls every 3 s while something
  * builds and every 10 s when idle, and not at all while the tab is hidden.
  */
+import { serverUrl } from '@/lib/api/client'
 import { useEffect, useState } from 'react'
 
 export interface BuildsBody {
@@ -42,7 +43,7 @@ export function buildActivityView(body: BuildsBody | null): BuildActivityView | 
  * polls the same endpoint without duplicating the fetch/parse. */
 export async function fetchBuilds(signal: AbortSignal): Promise<BuildsBody | null> {
   try {
-    const res = await fetch('/api/builds', { signal })
+    const res = await fetch(serverUrl('/api/builds'), { signal })
     if (!res.ok) return null
     const body = (await res.json()) as BuildsBody
     return body && typeof body === 'object' ? body : null

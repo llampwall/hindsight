@@ -28,10 +28,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
 	"github.com/llampwall/infinite-theater-3d/internal/parallel"
 	"github.com/llampwall/infinite-theater-3d/internal/texcompress"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // Options names a library build's inputs.

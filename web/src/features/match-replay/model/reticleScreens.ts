@@ -22,6 +22,7 @@
  * the un-animated value, linear keys, the outline shader as a dark stroke under its subtree, and the
  * cone sizes (`reticleCones`).
  */
+import { serverUrl } from '@/lib/api/client'
 import { GAME_FOV_DEFAULT, verticalFovOf } from './fovLogic'
 import { hudOpacityContext } from './hudOpacity'
 
@@ -165,7 +166,7 @@ const LOGIC = new Set(['weaponreticledc', 'overheatdc', 'weaponlockingdc', 'expr
 const DATA_CONTEXTS = new Set(['weaponreticledc', 'weaponsightdc', 'overheatdc', 'weaponlockingdc'])
 
 /** The HUD set's reticle screens (eticle-screens.json). */
-export const RETICLE_SCREENS_URL = '/static/weapons-assets/halo_infinite/hud/reticle-screens.json'
+export const reticleScreensUrl = (): string => serverUrl('/static/weapons-assets/halo_infinite/hud/reticle-screens.json')
 
 let served: ReticleScreens | null = null
 let screenCache = new Map<string, ReticleScreen | null>()
@@ -204,7 +205,7 @@ const STALE_RETRY_MS = 5000
 const STALE_RETRY_LIMIT_MS = 15 * 60 * 1000
 
 async function fetchReticleScreens(): Promise<{ data: ReticleScreens; version: number } | null> {
-  const res = await fetch(RETICLE_SCREENS_URL, { cache: 'no-store' })
+  const res = await fetch(reticleScreensUrl(), { cache: 'no-store' })
   if (!res.ok) return null
   const raw = (await res.json()) as { version?: number }
   const data = parseReticleScreens(raw)
@@ -1256,12 +1257,12 @@ function polygonSpan(poly: [number, number][], cx: number, cy: number, from: num
 }
 
 /** The HUD set's folder, where the screens' bitmaps are served beside `reticle-screens.json`. */
-const HUD_SET_URL = '/static/weapons-assets/halo_infinite/hud/'
+const hudSetUrl = (): string => serverUrl('/static/weapons-assets/halo_infinite/hud/')
 
 /** reticleBitmapUrls: the bitmaps the served screens draw, by tag id (`eb1ce02e`), with their URLs. */
 export function reticleBitmapUrls(): Record<string, string> {
   const out: Record<string, string> = {}
-  for (const [id, file] of Object.entries(served?.bitmaps ?? {})) if (/^[\w.-]+\.png$/.test(file)) out[id] = HUD_SET_URL + file
+  for (const [id, file] of Object.entries(served?.bitmaps ?? {})) if (/^[\w.-]+\.png$/.test(file)) out[id] = hudSetUrl() + file
   return out
 }
 

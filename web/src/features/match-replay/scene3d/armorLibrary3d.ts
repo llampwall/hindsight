@@ -21,7 +21,7 @@
 import * as THREE from 'three'
 import { GLTFLoader, type GLTFLoaderPlugin, type GLTFParser } from 'three/addons/loaders/GLTFLoader.js'
 
-import { API_BASE_URL, api } from '@/lib/api/client'
+import { api, serverUrl } from '@/lib/api/client'
 
 import type { CoatingFile, CoatingTable } from './armorCoating3d'
 import { GradientAtlas, SWATCH_SIZE, redBlue } from './armorGradients3d'
@@ -30,6 +30,7 @@ import { ARMOR_INDEX_SCHEMAS, type ArmorIndex } from './armorPlan3d'
 import { fetchMesh } from './meshFetch'
 import { withMeshopt } from './meshoptGeometry3d'
 import { surfaceModelBytes } from './sessionResourceBytes3d'
+import { releaseTexture } from './textureRelease3d'
 import { prepareModel } from './weaponModels3d'
 
 /** Simultaneous GLB downloads, at most. */
@@ -227,7 +228,7 @@ function disposeScene(root: THREE.Object3D): void {
       mat.dispose()
     }
   })
-  for (const t of textures) t.dispose()
+  for (const t of textures) releaseTexture(t)
 }
 
 /**
@@ -294,7 +295,7 @@ export async function rawMaps(scene: THREE.Object3D, parser: GLTFParser, filter:
 const defaultIO: ArmorLibraryIO = {
   fetchJson: (url, signal) => api.get<unknown>(url, undefined, { signal }),
   async loadSwatch(url, signal) {
-    const res = await fetch(apiUrl(url), { credentials: 'include', signal })
+    const res = await fetch(serverUrl(url), { credentials: 'include', signal })
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
     // Data, not a color: no color-space conversion and no premultiplication.
     const bitmap = await createImageBitmap(await res.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' })
@@ -308,7 +309,7 @@ const defaultIO: ArmorLibraryIO = {
   async loadGlb(url, base, textures, signal) {
     const buffer = await fetchMesh(url, noProgress, signal)
     const loader = withMeshopt(new GLTFLoader()).register((parser) => new SharedTextures(parser, textures))
-    const gltf = await loader.parseAsync(buffer, apiUrl(base))
+    const gltf = await loader.parseAsync(buffer, serverUrl(base))
     prepareModel(gltf.scene)
     await rawMaps(gltf.scene, gltf.parser)
     gltf.scene.updateMatrixWorld(true)
@@ -318,7 +319,3 @@ const defaultIO: ArmorLibraryIO = {
 
 function noProgress(): void {}
 
-/** apiUrl: the API path `path` resolved against the client base (images don't go through it). */
-function apiUrl(path: string): string {
-  return `${API_BASE_URL.replace(/\/$/, '')}${path}`
-}

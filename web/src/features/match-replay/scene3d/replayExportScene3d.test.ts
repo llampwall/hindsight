@@ -4,7 +4,9 @@ import * as THREE from 'three'
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js'
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 
+import type { ExportHudScene } from '../export/replay3dExportStore'
 import { LOOK3D_DEFAULT } from './look3d'
+import { NO_PLAYER_FILTER, playerFilterOf } from './playerVisibility3d'
 import { buildPostFx } from './postFx3d'
 import { HudLightPass } from './hudLight3d'
 import { placeTag } from './nameTags3d'
@@ -472,6 +474,172 @@ describe('ReplayExportScene3d', () => {
       expect(d.calls).toEqual(['begin', ...pose, 'autoMeter', 'autoStep', ...drawn, ...pose, ...pose, ...drawn, 'resolve', 'read', 'screen'])
       expect(steps).toEqual([[10, 0]]) // one meter and step for the FILE frame, before its first render
       exported.endExport()
+    })
+  })
+
+  describe('the scene\'s own overlays (Export3dSetup.overlays)', () => {
+    const SETUP = { width: 4, height: 2, camera: 'fp' as const, pov: 'A', frame: 40, frameMs: 100 / 3 }
+    const KILLS = [{ xuid: 'A', victimXuid: 'B' }, { xuid: 'B', victimXuid: 'C' }, { xuid: 'C', victimXuid: 'D' }]
+
+    /** The double with a minimap, a HUD source and a HUD factory that records what it was built with and what it paints. */
+    function overlayDouble(source: Partial<ExportHudScene> = {}, build?: () => Promise<unknown>) {
+      const d = sceneDouble()
+      const built: unknown[][] = []
+      const painted: { ctx: unknown; view: { width: number; height: number }; frame: number }[] = []
+      const makeHud = vi.fn(async (...args: unknown[]) => {
+        built.push(args)
+        await build?.()
+        return (ctx: unknown, view: { width: number; height: number }, frame: number) => { d.calls.push('hud'); painted.push({ ctx, view, frame }) }
+      })
+      Object.assign(d.scene, {
+        drawMinimap: () => d.calls.push('minimap'),
+        hudSource: () => ({ doc: { matchId: 'm' }, kills: KILLS, players: NO_PLAYER_FILTER, locale: 'fr', playWindow: null, timeLimitMs: 600_000, callouts: null, killFeed: true, viewHeight: 500, ...source }),
+        redReticle: () => false,
+      })
+      // A subframe average that only counts its adds, and a scene without players to tag.
+      const accumulator = { begin: () => {}, add: () => d.calls.push('add'), resolve: () => ({ width: 4, height: 2 }), dispose: () => {} }
+      Object.assign(d.scene, { avatars: new Map(), camera: new THREE.PerspectiveCamera() })
+      Object.assign(d.scene.action, { labelPools: () => [] })
+      const exported = new ReplayExportScene3d(d.scene as never, (() => accumulator) as never, makeHud as never)
+      return { ...d, exported, makeHud, built, painted }
+    }
+
+    it('draws nothing of its own without the option: no minimap, no HUD, no HUD build', () => {
+      const { exported, calls, makeHud } = overlayDouble()
+      exported.beginExport(SETUP)
+      expect(exported.exportHudPending(1000)).toBeNull()
+      exported.exportFrame(42)
+      expect(calls).not.toContain('minimap')
+      expect(calls).not.toContain('hud')
+      expect(makeHud).not.toHaveBeenCalled()
+      exported.endExport()
+    })
+
+    it('draws the scene\'s radar over the render, before the frame is read back', () => {
+      const { exported, calls } = overlayDouble()
+      exported.beginExport({ ...SETUP, overlays: { minimap: true } })
+      calls.length = 0
+      exported.exportFrame(42)
+      expect(calls.slice(-4)).toEqual(['render', 'minimap', 'screen', 'read'])
+      exported.endExport()
+      calls.length = 0
+      exported.exportFrame(42) // after the export: the option is gone with it
+      expect(calls).not.toContain('minimap')
+    })
+
+    it('draws the radar once per drawn subframe, so each one carries it into the average', () => {
+      const { exported, calls } = overlayDouble()
+      exported.beginExport({ ...SETUP, overlays: { minimap: true } })
+      calls.length = 0
+      exported.exportFrame(42, [{ frame: 41.9, render: true, center: false }, { frame: 42.1, render: true, center: true }])
+      expect(calls.filter((c) => c === 'minimap')).toHaveLength(2)
+      expect(calls.filter((c) => c === 'add')).toHaveLength(2)
+      expect(calls.indexOf('minimap')).toBeLessThan(calls.indexOf('add'))
+    })
+
+    it('paints the HUD over the frame read back, at the file\'s size, on the frame\'s own canvas', async () => {
+      const { exported, calls, painted, built, makeHud } = overlayDouble()
+      exported.beginExport({ ...SETUP, overlays: { hud: true } })
+      const pending = exported.exportHudPending(1000)
+      expect(pending).not.toBeNull()
+      expect(await pending).toBe(false) // built, not timed out
+      expect(exported.exportHudPending(1000)).toBeNull()
+      calls.length = 0
+      const image = exported.exportFrame(42.5)
+      expect(calls.slice(-2)).toEqual(['read', 'hud'])
+      expect(painted).toHaveLength(1)
+      expect(painted[0].view).toEqual({ width: 4, height: 2 })
+      expect(painted[0].frame).toBe(42.5)
+      expect((painted[0].ctx as { canvas: unknown }).canvas).toBe(image)
+      // Built from what the scene holds: the document, the followed player, every kill, its locale and window.
+      expect(makeHud).toHaveBeenCalledTimes(1)
+      const [doc, pov, kills, playWindow, timeLimitMs, locale, options] = built[0] as [unknown, string, unknown[], unknown, unknown, string, Record<string, unknown>]
+      expect(doc).toEqual({ matchId: 'm' })
+      expect([pov, kills, playWindow, timeLimitMs, locale]).toEqual(['A', KILLS, null, 600_000, 'fr'])
+      expect(options).toMatchObject({ aim: true, own: true, killFeed: true, callouts: null, liveViewHeight: 500 })
+      expect(typeof options.redReticle).toBe('function')
+      exported.endExport()
+      expect(exported.exportHudPending(1000)).toBeNull()
+    })
+
+    it('draws a frame without the HUD while it loads, reports the load, and paints the next frame once it is built', async () => {
+      let release = () => {}
+      const { exported, painted } = overlayDouble({}, () => new Promise<void>((resolve) => { release = resolve }))
+      exported.beginExport({ ...SETUP, overlays: { hud: true } })
+      exported.exportFrame(42)
+      expect(painted).toHaveLength(0)
+      const pending = exported.exportHudPending(1000)
+      expect(pending).not.toBeNull()
+      release()
+      expect(await pending).toBe(false)
+      exported.exportFrame(42) // the host renders the frame again
+      expect(painted).toHaveLength(1)
+    })
+
+    it('gives up waiting after the wait it is given, and says so', async () => {
+      vi.useFakeTimers()
+      try {
+        const { exported } = overlayDouble({}, () => new Promise<void>(() => {}))
+        exported.beginExport({ ...SETUP, overlays: { hud: true } })
+        const pending = exported.exportHudPending(500)
+        vi.advanceTimersByTime(500)
+        expect(await pending).toBe(true)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('shows the HUD as the screen does: the followed player\'s own HUD only in first and third person, and not when he is hidden', async () => {
+      const own = async (camera: 'fp' | 'tp' | 'free', players = NO_PLAYER_FILTER) => {
+        const { exported, built } = overlayDouble({ players })
+        exported.beginExport({ ...SETUP, camera, overlays: { hud: true } })
+        await exported.exportHudPending(1000)
+        exported.endExport()
+        return built[0][6] as { aim: boolean; own: boolean }
+      }
+      expect(await own('fp')).toMatchObject({ aim: true, own: true })
+      expect(await own('tp')).toMatchObject({ aim: false, own: true })
+      expect(await own('free')).toMatchObject({ aim: false, own: false }) // score, clock and feed only
+      expect(await own('fp', playerFilterOf({ hidden: ['A'] }))).toMatchObject({ own: false })
+      expect(await own('fp', playerFilterOf({ solo: ['B'] }))).toMatchObject({ own: false })
+      expect(await own('fp', playerFilterOf({ hidden: ['B'] }))).toMatchObject({ own: true })
+    })
+
+    it('keeps the kill feed to the lines whose players the host shows, and passes its kill-feed setting', async () => {
+      const { exported, built } = overlayDouble({ players: playerFilterOf({ solo: ['B'] }), killFeed: false })
+      exported.beginExport({ ...SETUP, overlays: { hud: true } })
+      await exported.exportHudPending(1000)
+      expect(built[0][2]).toEqual([KILLS[0], KILLS[1]]) // B is killer or victim; the C-D line leaves
+      expect(built[0][6]).toMatchObject({ killFeed: false })
+    })
+
+    it('takes what the host gives in place of what the scene holds, and the host\'s lists still apply to its kills', async () => {
+      const { exported, built } = overlayDouble({ players: playerFilterOf({ hidden: ['X'] }) })
+      const kills = [{ xuid: 'X', victimXuid: 'X' }, { xuid: 'A', victimXuid: 'X' }]
+      exported.beginExport({ ...SETUP, overlays: { hud: { kills: kills as never, locale: 'en-GB', timeLimitMs: null, playWindow: { startFrame: 5, endFrame: 9 } as never } } })
+      await exported.exportHudPending(1000)
+      expect(built[0].slice(2, 6)).toEqual([[kills[1]], { startFrame: 5, endFrame: 9 }, null, 'en'])
+    })
+
+    it('has no HUD without a followed player, as on screen', () => {
+      const { exported, makeHud } = overlayDouble()
+      exported.beginExport({ ...SETUP, pov: null, overlays: { hud: true } })
+      expect(exported.exportHudPending(1000)).toBeNull()
+      expect(makeHud).not.toHaveBeenCalled()
+    })
+
+    it('refuses a HUD it cannot build, before it takes the scene, instead of exporting without it', () => {
+      const { exported, scene } = overlayDouble()
+      Object.assign(scene, { hudSource: () => null })
+      expect(() => exported.beginExport({ ...SETUP, overlays: { hud: true } })).toThrow(/HUD/)
+      expect(exported.held).toBeNull()
+    })
+
+    it('throws the build\'s failure at the next frame, never a clip without its HUD', async () => {
+      const { exported } = overlayDouble({}, () => Promise.reject(new Error('font failed')))
+      exported.beginExport({ ...SETUP, overlays: { hud: true } })
+      expect(await exported.exportHudPending(1000)).toBe(false)
+      expect(() => exported.exportFrame(42)).toThrow('font failed')
     })
   })
 

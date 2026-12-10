@@ -12,8 +12,8 @@ import (
 	"image"
 	"image/draw"
 
-	"github.com/JGtm/halo-infinite-files-reader/himodule"
-	"github.com/JGtm/halo-infinite-map-images/bitmapdecode"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/himodule"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/bitmapdecode"
 )
 
 // coteImagesEmissives: the read size of each image of a light's strip (a counter digit is a few

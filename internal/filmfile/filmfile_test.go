@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // packet is one clear packet: type, payload size, timestamp (microseconds), payload.
@@ -165,5 +166,30 @@ func TestFilmfileRealFilm(t *testing.T) {
 		if !bytes.Equal(f.Chunks[i].Data, g.Chunks[i].Data) {
 			t.Fatalf("chunk %d differs", i)
 		}
+	}
+}
+
+// A shared film is untrusted: a trailer that announces 4 billion entries in a 28-byte file is
+// refused at once, before any table is allocated.
+func TestDecodeRefusesForgedTrailerCount(t *testing.T) {
+	data := make([]byte, 16, 28)
+	binary.LittleEndian.PutUint16(data, packetTypeChunkEnd) // end marker: size 0 = its own offset
+	data = append(data, trailerMagic...)
+	data = binary.LittleEndian.AppendUint32(data, 0xFFFFFFFF)
+	if len(data) != 28 {
+		t.Fatalf("forged film is %d bytes, want 28", len(data))
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := Decode(data)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("Decode accepted a trailer with 4 billion entries")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Decode did not return: the trailer count sizes an allocation")
 	}
 }

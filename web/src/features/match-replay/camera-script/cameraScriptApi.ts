@@ -6,6 +6,7 @@
  * answer, ids and names through `encodeURIComponent`. The server does only a light shape check;
  * loading a script runs it through `parseCameraScript` for the full validation.
  */
+import { serverUrl } from '@/lib/api/client'
 import { ApiError } from '../../../lib/api/standalone'
 import { parseCameraScript, type CameraScript } from '../scene3d/cameraScript3d'
 
@@ -48,7 +49,7 @@ async function readErrorBody(res: Response): Promise<unknown> {
 
 /** The relative URL of a camera script route; `name` omitted for the list route. */
 function url(matchId: string, name?: string): string {
-  const base = `/api/matches/${encodeURIComponent(matchId)}/camera-scripts`
+  const base = serverUrl(`/api/matches/${encodeURIComponent(matchId)}/camera-scripts`)
   return name === undefined ? base : `${base}/${encodeURIComponent(name)}`
 }
 
@@ -110,7 +111,7 @@ export async function saveCameraScript(script: CameraScript, signal?: AbortSigna
  * `error` field.
  */
 export async function uploadExport(matchId: string, name: string, blob: Blob, signal?: AbortSignal): Promise<ExportUploaded> {
-  const res = await fetch(`/api/matches/${encodeURIComponent(matchId)}/exports/${encodeURIComponent(name)}`, {
+  const res = await fetch(serverUrl(`/api/matches/${encodeURIComponent(matchId)}/exports/${encodeURIComponent(name)}`), {
     method: 'PUT',
     headers: { 'Content-Type': 'video/mp4' },
     body: blob,
@@ -132,7 +133,7 @@ export async function uploadExport(matchId: string, name: string, blob: Blob, si
  * (`<name>.camera.json`): the camera of every encoded frame, as JSON.
  */
 export async function uploadExportCamera(matchId: string, name: string, track: unknown, signal?: AbortSignal): Promise<ExportUploaded> {
-  const res = await fetch(`/api/matches/${encodeURIComponent(matchId)}/exports/${encodeURIComponent(name)}/camera`, {
+  const res = await fetch(serverUrl(`/api/matches/${encodeURIComponent(matchId)}/exports/${encodeURIComponent(name)}/camera`), {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(track),
@@ -155,7 +156,7 @@ export async function uploadExportCamera(matchId: string, name: string, track: u
  * it is not an error.
  */
 export async function listPoses(signal?: AbortSignal): Promise<PoseSummary[]> {
-  const res = await fetch('/api/spartan/poses', { signal })
+  const res = await fetch(serverUrl('/api/spartan/poses'), { signal })
   if (res.status === 503) return []
   if (!res.ok) {
     const body = await readErrorBody(res)

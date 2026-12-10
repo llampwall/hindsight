@@ -18,9 +18,10 @@
  * center); the right bar uses the mirrored bitmap, so it also fills from the center. A pixel is
  * filled when its ramp >= 1 - fill. The meter's own comparison direction is not decoded.
  */
+import { serverUrl } from '@/lib/api/client'
 
-/** The game's score meter bitmap, served by the app (the HUD folder, cf. `SHIELD_QUAD_URL`). */
-export const SCORE_METER_URL = '/static/weapons-assets/halo_infinite/hud/ScoreMeter.png'
+/** The game's score meter bitmap, served by the app (the HUD folder, cf. `shieldQuadUrl()`). */
+export const scoreMeterUrl = (): string => serverUrl('/static/weapons-assets/halo_infinite/hud/ScoreMeter.png')
 
 /** A meter mask read from the bitmap: the B (ramp) and A (shape) channels, row-major. */
 export interface ScoreMeterMask {
@@ -138,7 +139,7 @@ export function getScoreMeterMask(): Promise<ScoreMeterMask | null> {
         catch { resolve(null) }
       }
       img.onerror = () => resolve(null)
-      img.src = SCORE_METER_URL
+      img.src = scoreMeterUrl()
     })
   }
   return meterMaskPromise

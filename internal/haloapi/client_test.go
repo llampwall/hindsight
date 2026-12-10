@@ -312,3 +312,26 @@ func TestRetriesAndBlobDoesNotCarryCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A manifest path with a backslash or ".." is never fetched; it is reported as skipped.
+func TestGameVariantFilesRefusesUnsafePaths(t *testing.T) {
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/hi/ugcGameVariants/g1/versions/v1":
+			paths, _ := json.Marshal([]string{"settings.bin", "b/..\\..\\x.bin", "a/../../y.bin", "/abs.bin"})
+			fmt.Fprintf(w, `{"AssetId":"g1","VersionId":"v1","Files":{"Prefix":%q,"FileRelativePaths":%s}}`, "http://"+r.Host+"/blob", paths)
+		case "/blob/settings.bin":
+			fmt.Fprint(w, "settings")
+		default:
+			t.Errorf("unexpected request %s: an unsafe path must not be fetched", r.URL.Path)
+			w.WriteHeader(404)
+		}
+	}))
+	defer s.Close()
+	c := New(s.Client(), Endpoints{Discovery: s.URL + "/hi"}, "", "")
+	c.interval = 0
+	files, err := c.GameVariantFiles(context.Background(), "g1", "v1")
+	if err != nil || len(files.Paths) != 1 || files.Paths[0] != "settings.bin" || len(files.Skipped) != 3 {
+		t.Fatalf("files: %+v, %v", files, err)
+	}
+}

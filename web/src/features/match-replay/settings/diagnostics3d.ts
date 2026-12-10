@@ -10,7 +10,7 @@
  */
 import { useEffect, useState } from 'react'
 
-import { resolve } from '@/lib/api/client'
+import { serverUrl } from '@/lib/api/client'
 
 export interface DiagnosticsState {
   enabled: boolean
@@ -40,14 +40,14 @@ async function readJson(r: Response): Promise<DiagnosticsState> {
 /** diagnostics: the switch's state (asked of the server once; off when it cannot answer). */
 export function diagnostics(): Promise<DiagnosticsState> {
   if (current) return Promise.resolve(current)
-  pending ??= fetch(resolve('/api/diagnostics')).then(readJson).catch(() => OFF).then(settle)
+  pending ??= fetch(serverUrl('/api/diagnostics')).then(readJson).catch(() => OFF).then(settle)
   return pending
 }
 
 /** setDiagnostics: the drawer's choice; null goes back to the machine's default. */
 export async function setDiagnostics(enabled: boolean | null): Promise<DiagnosticsState> {
   try {
-    const r = await fetch(resolve('/api/diagnostics'), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled }) })
+    const r = await fetch(serverUrl('/api/diagnostics'), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled }) })
     return settle(await readJson(r))
   } catch {
     return current ?? OFF

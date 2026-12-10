@@ -25,8 +25,8 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // Version is the cached set's shape version; a cached file of another version is rebuilt.

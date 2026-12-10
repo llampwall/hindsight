@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-files-reader/himodule"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/himodule"
 )
 
 // Where an item `eqip` names its first-person equipment set: the block of the root's field 0x904,

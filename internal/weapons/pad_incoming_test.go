@@ -5,7 +5,7 @@ package weapons
 import (
 	"testing"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // TestPadIncomingOf: the pair keeps the effects that decode, reads fx_root on the pad device, and is

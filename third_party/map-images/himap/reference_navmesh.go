@@ -20,7 +20,7 @@ package himap
 import (
 	"math"
 
-	"github.com/JGtm/halo-infinite-files-reader/hinavmesh"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/hinavmesh"
 )
 
 // MargeNavmesh : de combien on elargit la couverture du maillage avant d effacer autour. Le

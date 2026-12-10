@@ -10,7 +10,7 @@
  * were added still draws text.
  */
 
-const HUD_FONT_ROOT = '/static/weapons-assets/halo_infinite/hud/'
+import { serverUrl } from '@/lib/api/client'
 
 /** The HUD's default text: kill feed, medals, weapon corner, place name. */
 export const HUD_FONT_FAMILY = "'Normative Pro', Bahnschrift, 'Segoe UI', system-ui, sans-serif"
@@ -136,7 +136,7 @@ export function ensureHudFonts(): Promise<void> {
     return loading
   }
   loading = Promise.all(HUD_FONT_FACES.map(async (face) => {
-    const font = new FontFace(face.family, `url(${HUD_FONT_ROOT}${face.file}) format('truetype')`, { weight: face.weight, style: face.style })
+    const font = new FontFace(face.family, `url(${serverUrl(`/static/weapons-assets/halo_infinite/hud/${face.file}`)}) format('truetype')`, { weight: face.weight, style: face.style })
     fonts.add(font)
     try {
       await font.load()

@@ -2,7 +2,7 @@
 /**
  * shieldChaseArt.ts — the pixels behind the shield bar's chase band.
  *
- * The game draws the band (`SHIELD_CHASE_URL`, the `shield_chase` meter quad) as a two-tone
+ * The game draws the band (`shieldChaseUrl()`, the `shield_chase` meter quad) as a two-tone
  * meter: the R/G/B channels are data (the B channel is a left-to-right reveal ramp) and the
  * visible color is the tint rgb(255, 129, 129) at the pixel's own alpha, blended additively.
  * This module tints the decoded bitmap the way the game does, once per image; the live HUD

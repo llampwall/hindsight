@@ -7,11 +7,11 @@ import (
 	"hash/fnv"
 	"sort"
 
-	"github.com/JGtm/halo-infinite-map-images/library"
 	"github.com/llampwall/infinite-theater-3d/internal/announcer"
 	"github.com/llampwall/infinite-theater-3d/internal/footstepsounds"
 	"github.com/llampwall/infinite-theater-3d/internal/soundtags"
 	"github.com/llampwall/infinite-theater-3d/internal/wwise"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/library"
 )
 
 // VehicleEngine is one vehicle's own engine loop (manifest version 7): the looping sound (`lsnd`)

@@ -16,7 +16,7 @@ import type { ArmorLibrary } from './armorLibrary3d'
 import type { WeaponModels } from './weaponModels3d'
 import { DEFAULT_CACHE_CAP_BYTES, SessionCache3d } from './sessionCache3d'
 import { levelTrialSignature } from './levelOverrides3d'
-import { surfaceModelBytes } from './sessionResourceBytes3d'
+import { surfaceModelBytes, textureBytes } from './sessionResourceBytes3d'
 
 /** The one process-wide cache; a test that needs a clean slate calls `sessionAssetCache.clear()`. */
 export const sessionAssetCache = new SessionCache3d(DEFAULT_CACHE_CAP_BYTES, 'it3d:session-cache')
@@ -56,13 +56,25 @@ export function cachedMapModel(meshPath: string): MapModel | undefined {
   return sessionAssetCache.get<MapModel>(mapModelKey(meshPath))
 }
 
-/** storeMapModel: caches a freshly loaded map model under `meshPath`, sized by its own geometries and textures. */
+/** storeMapModel: caches a freshly loaded map model under `meshPath`, sized by `mapModelBytes`. */
 export function storeMapModel(meshPath: string, model: MapModel): void {
   sessionAssetCache.set(mapModelKey(meshPath), {
     value: model,
-    bytes: surfaceModelBytes(model.root),
+    bytes: mapModelBytes(model),
     dispose: (m) => m.dispose(),
   })
+}
+
+/**
+ * mapModelBytes: what a map keeps, counted once: its surfaces under its root (vertices, indexes,
+ * ray index, textures), plus what it keeps beside them, read by no material property: the baked
+ * light's atlas (shader uniforms) and the sky's texture.
+ */
+export function mapModelBytes(model: Pick<MapModel, 'root' | 'baked' | 'ciel'>): number {
+  let bytes = surfaceModelBytes(model.root)
+  if (model.baked) bytes += textureBytes(model.baked.atlas.irradiance)
+  if (model.ciel?.texture) bytes += textureBytes(model.ciel.texture)
+  return bytes
 }
 
 /** cachedLayerModel / storeLayerModel: the variant layer, keyed by its own served path. */

@@ -13,7 +13,7 @@
  */
 import { useEffect, useRef, useState } from 'react'
 
-import { api } from '@/lib/api/client'
+import { api, serverUrl } from '@/lib/api/client'
 
 /** The permutation kept for a region; `source` names the step that set it last. */
 export interface SpartanArmorRegion {
@@ -92,7 +92,7 @@ export interface ReplayArmorSource {
 
 /** Served folder of the Spartan armor piece library (shared by all matches). */
 export function replaySpartanPiecesPath(): string {
-  return '/api/spartan-pieces'
+  return serverUrl('/api/spartan-pieces')
 }
 
 interface SpartanArmorQuery {

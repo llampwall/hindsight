@@ -17,9 +17,9 @@ import (
 	"log/slog"
 	"path/filepath"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
-	"github.com/JGtm/halo-infinite-map-images/himap"
-	"github.com/JGtm/halo-infinite-map-images/library"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/library"
 )
 
 // ForgeDefinitionsModule is the module holding the Forge object definitions (`food`) and their

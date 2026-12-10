@@ -15,7 +15,7 @@ import (
 	"github.com/llampwall/infinite-theater-3d/internal/texcompress"
 
 	"github.com/JGtm/halo-infinite-film-decoder/replay"
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // TestFrameOf: the frame follows the background's convention (origin at the top-left corner, Y

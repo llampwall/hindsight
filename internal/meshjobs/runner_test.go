@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -630,4 +631,31 @@ func TestRunnerOnQueue(t *testing.T) {
 	if fmt.Sprint(told) != "[a b]" {
 		t.Fatalf("told = %v, want [a b]", told)
 	}
+}
+
+// A build that panics (a truncated game file) is marked failed with the panic in its error;
+// the process and the pump survive, and the next module still builds.
+func TestRunnerBuildPanicMarksJobFailed(t *testing.T) {
+	f := newFakeStore(t)
+	r, err := New(func(ctx context.Context, module, gameRoot, out string) (BuildResult, error) {
+		if module == "boom" {
+			var s []byte
+			_ = s[len(module)]
+		}
+		return f.build(ctx, module, gameRoot, out)
+	}, "", f.ready)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.SetDest(f.path)
+	r.Start()
+	defer r.Stop(2 * time.Second)
+
+	r.Enqueue("boom")
+	s := waitState(t, r, "boom", StateFailed)
+	if !strings.Contains(s.Error, "panic") {
+		t.Fatalf("failed snapshot does not name the panic: %q", s.Error)
+	}
+	r.Enqueue("moda")
+	waitState(t, r, "moda", StateReady)
 }

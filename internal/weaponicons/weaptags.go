@@ -27,7 +27,7 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
 )
 
 // maxAtlasIndex bounds the kept indices: beyond it, the value read is not an atlas index

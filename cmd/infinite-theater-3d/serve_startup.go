@@ -12,8 +12,9 @@ package main
 // appends to the runner's queue and logs one line saying what it queued. When no install
 // can be found it logs once and queues nothing.
 //
-// Map meshes and variant layers are never built ahead: a match's map and layer are built when
-// the match is opened (the pre-game's mesh build and the viewer's variant check). Building every
+// Map meshes and variant layers are never built at startup: a match's map and layer are built when
+// the match is opened (the pre-game's mesh build and the viewer's variant check), or, for the one
+// match a fetch the user started is bringing in, while its film downloads (fetch_prefetch.go). Building every
 // stored or fetched match's map at startup cost a first start with 17 matches 37 minutes, about
 // 5.5 GB of disk and an 8 GB peak (2026-11-18), for maps the user may never open.
 
@@ -25,12 +26,12 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
 	"github.com/llampwall/infinite-theater-3d/internal/spartanpieces"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
 	"github.com/llampwall/infinite-theater-3d/internal/texcompress"
 	"github.com/llampwall/infinite-theater-3d/internal/weaponicons"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // hasMatchMvar says whether the match's map variant file is in the store (the variant

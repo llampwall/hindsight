@@ -9,6 +9,7 @@
  * from; the choice re-posts the same path with the map. Export: `POST
  * /api/matches/{id}/film/export` (the server opens the native save dialog).
  */
+import { serverUrl } from '@/lib/api/client'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 export type FilmImportState =
@@ -113,7 +114,7 @@ export function useFilmImport(onReady: (matchId: string) => void, pollMs = 1000)
 
   const start = useCallback(() => {
     setState({ phase: 'picking' })
-    postJSON('/api/films/import').then(answer, (err: unknown) => setState({ phase: 'error', message: filmErrorText(err, 'import') }))
+    postJSON(serverUrl('/api/films/import')).then(answer, (err: unknown) => setState({ phase: 'error', message: filmErrorText(err, 'import') }))
   }, [answer])
 
   const chooseMap = useCallback(
@@ -121,7 +122,7 @@ export function useFilmImport(onReady: (matchId: string) => void, pollMs = 1000)
       if (state.phase !== 'needs_map') return
       const path = state.path
       setState({ phase: 'picking' })
-      postJSON('/api/films/import', { path, map }).then(answer, (err: unknown) => setState({ phase: 'error', message: filmErrorText(err, 'import') }))
+      postJSON(serverUrl('/api/films/import'), { path, map }).then(answer, (err: unknown) => setState({ phase: 'error', message: filmErrorText(err, 'import') }))
     },
     [state, answer],
   )
@@ -134,7 +135,7 @@ export function useFilmImport(onReady: (matchId: string) => void, pollMs = 1000)
     let stopped = false
     const tick = async () => {
       try {
-        const res = await fetch(`/api/matches/${encodeURIComponent(workingId)}/fetch/state`)
+        const res = await fetch(serverUrl(`/api/matches/${encodeURIComponent(workingId)}/fetch/state`))
         const s = (await res.json()) as ImportAnswer
         if (stopped) return
         if (s.state === 'ready') {
@@ -162,7 +163,7 @@ export function useFilmImport(onReady: (matchId: string) => void, pollMs = 1000)
 
 /** Exports a stored match as a `.film` through the native save dialog. */
 export async function exportFilm(matchId: string): Promise<{ path?: string; cancelled?: boolean; error?: string }> {
-  const a = (await postJSON(`/api/matches/${encodeURIComponent(matchId)}/film/export`)) as {
+  const a = (await postJSON(serverUrl(`/api/matches/${encodeURIComponent(matchId)}/film/export`))) as {
     path?: string
     cancelled?: boolean
     error?: string

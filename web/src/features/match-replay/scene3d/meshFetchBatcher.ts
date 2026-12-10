@@ -12,21 +12,24 @@
  * entries; an aborted entry rejects itself and, once every entry of its in-flight bundle is
  * aborted, aborts that fetch.
  */
-import { resolve } from '@/lib/api/client'
+import { serverUrl } from '@/lib/api/client'
 
 import { measureSince, now } from './perf3d'
 
-/** The three served library folders a bundle entry may name (their GET routes). */
-const LIBRARY_PREFIXES = ['/api/spartan-pieces/', '/api/first-person/', '/api/weapons/'] as const
-
-/** isLibraryFile says whether a resolved path is a file under one of the library GET routes. */
-export function isLibraryFile(path: string): boolean {
-  return LIBRARY_PREFIXES.some((p) => path.startsWith(p))
+/** The served library folders a bundle entry may name (their GET routes), under the server base. */
+function libraryPrefixes(): readonly string[] {
+  return [serverUrl('/api/spartan-pieces/'), serverUrl('/api/first-person/'), serverUrl('/api/weapons/')]
 }
 
-/** libraryEntryOf strips the `/api/` prefix so the path is the `<prefix>/<name>` a bundle names. */
+/** isLibraryFile says whether an address (made by `serverUrl`, or a bare path) is a file under one of the library GET routes. */
+export function isLibraryFile(path: string): boolean {
+  const url = serverUrl(path)
+  return libraryPrefixes().some((p) => url.startsWith(p))
+}
+
+/** libraryEntryOf strips the server base and the `/api/` prefix so the path is the `<prefix>/<name>` a bundle names. */
 export function libraryEntryOf(path: string): string {
-  return path.slice('/api/'.length)
+  return serverUrl(path).slice(serverUrl('/api/').length)
 }
 
 /** An ApiError-shaped rejection for a non-2xx answer, the kind a single GET would have thrown. */
@@ -176,7 +179,7 @@ export function createMeshBatcher(opts: {
     const start = now()
     let bytes = 0
     void opts
-      .fetch(resolve('/api/bundle'), {
+      .fetch(serverUrl('/api/bundle'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ files: bundle.map((e) => e.entry) }),

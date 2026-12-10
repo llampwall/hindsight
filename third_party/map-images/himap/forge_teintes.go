@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
 )
 
 // TeinteForge porte la couleur linéaire et les facteurs du matériau Forge.

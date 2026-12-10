@@ -64,7 +64,7 @@ func buildOptions(ctx context.Context, matchID string, film *decfilm.Film, death
 		Bots:             botsOf(killsource),
 		ScoreboardTeams:  teams,
 		Score:            scoreInput(recs, lines, teams, stats, in.ScoreTarget, mode.Family == decfilm.ObjectiveTypeHill),
-		Flag:             replay.EntreeDuDrapeau(recs, bursts, pont, gates.Drapeau),
+		Flag:             replay.EntreeDuDrapeauAvecScripts(recs, bursts, replay.ScriptsDuFilm(film), pont),
 		Vip:              replay.EntreeDeLaCouronne(recs, gates.VIP),
 		Skull:            replay.EntreeDuCrane(recs, gates.Crane, pont),
 		Bomb:             replay.EntreeDeLaBombe(horloge, gates.Bombe),

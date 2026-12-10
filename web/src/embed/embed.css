@@ -1,0 +1,144 @@
+/* SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md. */
+/**
+ * embed.css — THE STYLESHEET OF THE LIBRARY BUILD (`npm run build:embed`).
+ *
+ * The standalone app's `index.css` imports all of Tailwind: its reset (preflight) restyles every
+ * element of the page, and its sources are the whole app. A host page cannot take that. This one
+ * takes Tailwind's theme and utilities only (no reset), and generates the utilities the view and
+ * the HUD use, found in the two source folders below.
+ *
+ * The tokens sit on `:where(:root)` (no specificity): the scene reads them from the document
+ * element by name, and a token the host page defines itself keeps the host's value. They are the
+ * same declarations as `index.css`'s `:root` (`embed.css.test.ts` keeps the two equal).
+ */
+@layer theme, base, components, utilities;
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities.css' layer(utilities) source(none);
+
+@source '../features/match-replay/ui';
+@source '../components/ui';
+
+@theme {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-border: var(--border);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-destructive: var(--destructive);
+}
+
+:where(:root) {
+  --background: #0b0e14;
+  --foreground: #e6e8ec;
+  --card: #141821;
+  --border: #2a2f3a;
+  --muted: #1b2029;
+  --muted-foreground: #8b93a3;
+  --accent: #26a4ff;
+  --accent-foreground: #061018;
+  --primary: #3b82f6;
+  --primary-foreground: #f8fafc;
+  --destructive: #ef4444;
+  --info: #38bdf8;
+
+  /* Team ink: the game's default disposition colors (dcgd a8677112 index 0, the bitmap/kill feed
+     column: light_blue friendly, light_red enemy); useTeamColors sets the user's chosen entries over
+     these. They color team things only (names, kill feed names, score bars, the enemy reticle). The
+     HUD's own ink (frame, ammo, reticle at rest, meters) is the --replay-hud-* tokens below and
+     never follows the friendly pick. */
+  --team-ally: #49b8fe;
+  --team-enemy: #fe3939;
+  --reticle-hostile: #ef4444;
+
+  /* 3D HUD (Replay3DView / ReplayAth3d / ReplayCadence3d): readable over any map. */
+  /* LevelUp's HUD values: the game's light-blue HUD ink. */
+  --replay-hud-on-dark: #eaf2f5;
+  --replay-hud-shadow: rgba(0, 0, 0, 0.8);
+  /* The weapon corner: placeholders until `useReplay3dHudOpacity` sets the inks the game's chain
+     gives for the current HUD Opacity (`weaponCornerInk.ts`). */
+  --replay-hud-weapon: #c7ebfa;
+  --replay-hud-weapon-mag: #c7ebfa;
+  --replay-hud-weapon-reserve: #c7ebfa;
+  --replay-export-backdrop: #000;
+  /* Outline of the player names on the map and the dimmed player card (death, shroud screen):
+     a dark that frames team-colored letters on any floor. LevelUp's value. */
+  --replay-label-stroke: rgb(8 12 18 / 0.92);
+  /* First-person shield bar (ui/ShieldBar3d.tsx): brighter at the center, deeper at the ends, a
+     pale rim. First read off in-game captures as a light steel blue (#c2e3f8 / #86a7c4); on the
+     game's own bar shape that read white, and Jordan judged it "not blue enough and not bright
+     enough" (2026-11-19), so the two stops became a saturated blue (#7cc8ff / #3d8fe0). Next to
+     an in-game capture that read "a little too saturated" (2026-11-29: the game's bar is about
+     (160, 191, 225) at the center, (141, 156, 182) toward the ends, over a gray wall), so the stops
+     are a steel blue, desaturated again after the bloom (SHIELD_QUAD_SATURATION in
+     ui/shieldBarGeometry.ts), both set by eye against that capture. The alert red and the empty
+     track are design choices: the captures show only a full bar. */
+  --replay-hud-shield: #94b6dc;
+  --replay-hud-shield-deep: #6c8cac;
+  --replay-hud-shield-rim: #dcefff;
+  --replay-hud-shield-track: rgba(8, 16, 26, 0.35);
+  --replay-hud-shield-alert: #ff4b3e;
+
+  /* The drawn hip reticle's dark halo (ReplayHud3d, exportHud), for weapons whose CUI reticle is
+     not drawn whole yet. The ADS overlays are the weapons' own sight screens (reticleScreens). */
+  --replay-ads-ink: #101214;
+
+  /* Shot effect tints (fxInk.ts): one per discharge nature the server publishes in
+     weaponLabels[].tint. Diegetic colors (what the game shows), saturated because effects draw
+     additively and mix toward the white core; a missing one draws the effect colorless. */
+  --replay-fx-core: oklch(0.98 0.03 90);
+  --replay-fx-kinetic: oklch(0.85 0.16 75);
+  --replay-fx-plasma-cool: oklch(0.6 0.25 260);
+  --replay-fx-plasma-green: oklch(0.78 0.3 142);
+  --replay-fx-plasma-hot: oklch(0.62 0.25 30);
+  --replay-fx-forerunner: oklch(0.6 0.28 300);
+  --replay-fx-electric: oklch(0.65 0.22 245);
+  --replay-fx-needle: oklch(0.65 0.28 340);
+  --replay-fx-blast: oklch(0.8 0.18 55);
+  --replay-fx-neutral: oklch(0.8 0.02 255);
+
+  /* Shroud screen bubble (layers/shroudInk.ts): diegetic colors read in the game's material of
+     the bubble's render model (mode 0x646070ea, mat 0xc3214bb8, shader shdv 0x5137930f), its
+     linear constants converted to sRGB. Body: `emissive_color` (0, 0.2502, 1). Rim:
+     `fresnel_color` (0.2961, 1, 0.9823). Cell border: the shader's color at constant byte 224
+     (0.2789, 0.8308, 1), the lightest blue of the material; its parameter name is not resolved,
+     so its use for the border is an attribution, not a reading. */
+  --replay-shroud-body: #0089ff;
+  --replay-shroud-rim: #94fffd;
+  --replay-shroud-cell: #90ebff;
+
+  /* Broadcast system (docs/UI-DESIGN.md section 3): the studio base, ink, the on-air
+     accent and the type/motion tokens the `bc-*` pages read (see ui/broadcast.css).
+     These are new names; the tokens above keep their exact values for the 3D view. */
+  --studio-950: #05080d;
+  --studio-900: #0a1018;
+  --studio-800: #111a26;
+  --studio-700: #1a2636;
+  --ink: #eef4f8;
+  --ink-dim: #a3b3c2;
+  --ink-faint: #5d6f82;
+  --air: #6fd3ff;
+  --air-deep: #1790d6;
+  /* The darks and the text-on-air ink broadcast.css mixes (with color-mix) instead of literals. */
+  --studio-abyss: #03060a;
+  --studio-glass: #0a1e2e;
+  --studio-glass-deep: #050e18;
+  --air-ink: #04121c;
+  --air-ink-soft: #0b2c40;
+  --air-hot: #ffb347;
+  --win: #5fe08a;
+  --loss: #ff6b61;
+  --display: 'Bahnschrift', 'DIN Alternate', 'Segoe UI', system-ui, sans-serif;
+  --body: 'Segoe UI', system-ui, sans-serif;
+  --slant: 18px;
+}
+
+/* `MedalBadges.tsx` uses `text-3xs`, a size step Tailwind does not ship. */
+.text-3xs {
+  font-size: 0.625rem;
+  line-height: 0.85rem;
+}

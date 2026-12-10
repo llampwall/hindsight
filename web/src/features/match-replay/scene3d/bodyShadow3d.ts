@@ -57,6 +57,7 @@
 import * as THREE from 'three'
 
 import { drawKindOf } from './kindVariant3d'
+import { DisposableMap, sharedResource } from './sharedResources3d'
 import { SHADOW_PROXY_LAYER, shadowSideOf } from './shadowProxy3d'
 
 /** The merged body mesh's name (the census, the console). */
@@ -137,28 +138,30 @@ const MERGED = new Map<string, Merged>()
 /** The merged shadow built for a root (`releaseMergedShadow`). */
 const BY_ROOT = new WeakMap<THREE.Object3D, MergedShadow>()
 /** One material per shadow face: never drawn in the view, its depth material is three's own. */
-const MATERIALS = new Map<THREE.Side, THREE.MeshBasicMaterial>()
+const MATERIALS = sharedResource(() => new DisposableMap<THREE.Side, THREE.MeshBasicMaterial>())
 const IDENTITY = new THREE.Matrix4()
-/** The skinned body shadows' depth material (see its use: one shared instance, three's own settings). */
-const SKINNED_DEPTH = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking })
 /**
  * The casters' depth materials by kind (`shareShadowDepth`, `drawKindOf`), the skinned body
  * shadows' among them. A plain mesh with no morphs has none: it keeps three's own.
  */
-const DEPTH_BY_KIND = new Map<string, THREE.MeshDepthMaterial>([['skinned', SKINNED_DEPTH]])
+const DEPTH_BY_KIND = sharedResource(() => new DisposableMap<string, THREE.MeshDepthMaterial>())
+
+/** The skinned body shadows' depth material (see its use: one shared instance, three's own settings). */
+const SKINNED_DEPTH = (): THREE.MeshDepthMaterial => shadowDepthOfKind('skinned')
 
 /** sharedDepth: `m` is one of the kinds' shared depth materials. */
 function sharedDepth(m: THREE.Material): boolean {
-  for (const d of DEPTH_BY_KIND.values()) if (d === m) return true
+  for (const d of DEPTH_BY_KIND().values()) if (d === m) return true
   return false
 }
 
 /** shadowDepthOfKind: the shared depth material of casters of kind `kind` (`drawKindOf`). */
 export function shadowDepthOfKind(kind: string): THREE.MeshDepthMaterial {
-  let m = DEPTH_BY_KIND.get(kind)
+  const byKind = DEPTH_BY_KIND()
+  let m = byKind.get(kind)
   if (!m) {
     m = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking })
-    DEPTH_BY_KIND.set(kind, m)
+    byKind.set(kind, m)
   }
   return m
 }
@@ -197,10 +200,11 @@ export function maskMergeOf(o: THREE.Object3D): MaskMerge | null {
 }
 
 function materialFor(side: THREE.Side): THREE.MeshBasicMaterial {
-  let m = MATERIALS.get(side)
+  const bySide = MATERIALS()
+  let m = bySide.get(side)
   if (!m) {
     m = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, shadowSide: side })
-    MATERIALS.set(side, m)
+    bySide.set(side, m)
   }
   return m
 }
@@ -493,7 +497,7 @@ class ShadowMesh implements MaskMerge {
       // same material three would use (RGBA depth packing); safe as one shared instance because
       // only `plainDepth` pieces merge here (no alpha test, displacement or clipping, the cases
       // for which three makes a per-material clone).
-      s.customDepthMaterial = SKINNED_DEPTH
+      s.customDepthMaterial = SKINNED_DEPTH()
       mesh = s
       mesh.name = BODY_SHADOW_NAME
     } else {

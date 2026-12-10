@@ -31,8 +31,8 @@ import (
 	"context"
 	"log/slog"
 
-	"github.com/JGtm/halo-infinite-files-reader/himodule"
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/himodule"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
 )
 
 // GroupeKit : le groupe d'un kit d'objets Forge.

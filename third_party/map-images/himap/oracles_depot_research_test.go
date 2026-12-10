@@ -27,7 +27,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
 )
 
 // moduleCliffhanger : le module du banc de reference (Cliffhanger, variante Ridgeline).

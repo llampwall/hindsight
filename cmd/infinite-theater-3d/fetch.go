@@ -142,12 +142,20 @@ type fetchProgress func(string, int, int)
 type fetchOptions struct {
 	progress fetchProgress
 	build    func(*store.Root, string) error
+	// prefetch, when set, runs once the match's chunk_00, stats and map variant are stored and
+	// before the other chunks download (the early build step, fetch_prefetch.go). It cannot
+	// fail the fetch.
+	prefetch func(ctx context.Context, id string)
 }
 
 // fetchMatch downloads a match and builds its replay. The build runs in a child process
 // (decodechild.go): the decoder's memory guard stops the process it runs in.
 func fetchMatch(ctx context.Context, root *store.Root, api *haloapi.Client, id string, progress fetchProgress) error {
-	return fetchPipeline(ctx, root, api, id, fetchOptions{progress: progress, build: func(root *store.Root, id string) error { return buildStoredInChild(ctx, root, id) }})
+	return fetchPipeline(ctx, root, api, id, fetchOptions{
+		progress: progress,
+		build:    func(root *store.Root, id string) error { return buildStoredInChild(ctx, root, id) },
+		prefetch: buildPrefetchFrom(ctx),
+	})
 }
 func fetchPipeline(ctx context.Context, root *store.Root, api *haloapi.Client, id string, opts fetchOptions) error {
 	progress := opts.progress
@@ -157,12 +165,30 @@ func fetchPipeline(ctx context.Context, root *store.Root, api *haloapi.Client, i
 	if progress == nil {
 		progress = func(string, int, int) {}
 	}
-	total, err := fetchChunks(ctx, root, api, id, progress)
+	// The match data (stats, map variant, armor) is fetched right after chunk_00 is stored: the
+	// film's identity names the map, and the builds that only need the map and the variant can
+	// start while the other chunks download. A failed data fetch does not stop the download:
+	// it is reported after the film, as when the data came last.
+	var dataErr error
+	dataFetched := false
+	fetchData := func() {
+		dataErr = fetchArtifacts(ctx, root, api, id)
+		dataFetched = true
+	}
+	total, err := fetchChunks(ctx, root, api, id, progress, func() {
+		fetchData()
+		if dataErr == nil && opts.prefetch != nil {
+			opts.prefetch(ctx, id)
+		}
+	})
 	if err != nil {
 		return &fetchStepError{Step: fetchStepFilm, Err: err}
 	}
-	if err = fetchArtifacts(ctx, root, api, id); err != nil {
-		return &fetchStepError{Step: fetchStepMatchData, Err: err}
+	if !dataFetched { // a film without a chunk_00 in its manifest
+		fetchData()
+	}
+	if dataErr != nil {
+		return &fetchStepError{Step: fetchStepMatchData, Err: dataErr}
 	}
 	progress("building", total, total)
 	if err = opts.build(root, id); err != nil {
@@ -188,7 +214,29 @@ type fetchStepError struct {
 
 func (e *fetchStepError) Error() string { return e.Step + " failed: " + e.Err.Error() }
 func (e *fetchStepError) Unwrap() error { return e.Err }
-func fetchChunks(ctx context.Context, root *store.Root, api *haloapi.Client, id string, progress fetchProgress) (int, error) {
+
+// chunkOrder is the order the film's chunks are downloaded in, as positions in the manifest:
+// chunk 0 (the registry, which names the film's build and map) first, the others as the manifest
+// lists them. The manifest's own order is not relied on to put chunk 0 first.
+func chunkOrder(chunks []haloapi.Chunk) []int {
+	order := make([]int, 0, len(chunks))
+	for i, ch := range chunks {
+		if ch.Index == 0 {
+			order = append(order, i)
+			break
+		}
+	}
+	for i, ch := range chunks {
+		if ch.Index != 0 {
+			order = append(order, i)
+		}
+	}
+	return order
+}
+
+// fetchChunks stores the film's chunks, chunk 0 first. afterFirst, when not nil, runs once
+// chunk 0 is stored and recorded in the saved manifest.
+func fetchChunks(ctx context.Context, root *store.Root, api *haloapi.Client, id string, progress fetchProgress, afterFirst func()) (int, error) {
 	m, _, err := api.Manifest(ctx, id)
 	if err != nil {
 		return 0, err
@@ -210,7 +258,9 @@ func fetchChunks(ctx context.Context, root *store.Root, api *haloapi.Client, id 
 		old[ch.Index] = ch
 	}
 	saved.Chunks = nil
-	for i, ch := range m.Custom.Chunks {
+	done := map[int]savedChunk{} // by position in the manifest
+	for n, i := range chunkOrder(m.Custom.Chunks) {
+		ch := m.Custom.Chunks[i]
 		if ch.Index < 0 || ch.Path == "" {
 			return 0, errors.New("invalid film chunk metadata")
 		}
@@ -235,12 +285,23 @@ func fetchChunks(ctx context.Context, root *store.Root, api *haloapi.Client, id 
 				return 0, e
 			}
 		}
-		saved.Chunks = append(saved.Chunks, savedChunk{Index: ch.Index, Type: ch.Type, Start: ch.Start, Size: len(raw), RemoteSize: ch.Size, RemotePath: remoteHash, Digest: fmt.Sprintf("%x", sha256.Sum256(raw))})
+		done[i] = savedChunk{Index: ch.Index, Type: ch.Type, Start: ch.Start, Size: len(raw), RemoteSize: ch.Size, RemotePath: remoteHash, Digest: fmt.Sprintf("%x", sha256.Sum256(raw))}
+		// The saved manifest lists the stored chunks in the manifest's order, whatever the
+		// order they were downloaded in.
+		saved.Chunks = saved.Chunks[:0]
+		for pos := range m.Custom.Chunks {
+			if c, ok := done[pos]; ok {
+				saved.Chunks = append(saved.Chunks, c)
+			}
+		}
 		data, _ := json.Marshal(saved)
 		if err = root.WriteFile(manifestPath, data); err != nil {
 			return 0, err
 		}
-		progress("downloading", i+1, len(m.Custom.Chunks))
+		progress("downloading", n+1, len(m.Custom.Chunks))
+		if n == 0 && ch.Index == 0 && afterFirst != nil {
+			afterFirst()
+		}
 	}
 	return len(m.Custom.Chunks), nil
 }
@@ -345,9 +406,16 @@ func writeGameVariantFiles(root *store.Root, dir string, files haloapi.GameVaria
 	seen := map[string]bool{}
 	for _, p := range files.Paths {
 		data := files.Files[p]
-		name := filepath.Base(p)
+		// The path comes from a manifest another player published: cut at either separator
+		// whatever the platform, and write only a name that is a plain local file name.
+		name := p[strings.LastIndexAny(p, "/\\")+1:]
 		if seen[name] {
-			name = strings.ReplaceAll(p, "/", "_")
+			name = strings.NewReplacer("/", "_", "\\", "_").Replace(p)
+		}
+		if !gameVariantNameSafe(name) {
+			slog.Warn("game variant file refused: unsafe name", "asset", files.AssetID, "path", p)
+			m.Skipped = append(append([]string(nil), m.Skipped...), p)
+			continue
 		}
 		seen[name] = true
 		if err := root.WriteFile(filepath.Join(dir, name), data); err != nil {
@@ -356,6 +424,12 @@ func writeGameVariantFiles(root *store.Root, dir string, files haloapi.GameVaria
 		m.Files = append(m.Files, gameVariantManifestFile{Path: p, Name: name, Size: len(data)})
 	}
 	return m, nil
+}
+
+// gameVariantNameSafe says whether name may be written under the game variant folder: a plain
+// local file name, with no separator of either kind, no ".." , colon or NUL, and not empty.
+func gameVariantNameSafe(name string) bool {
+	return name != "" && filepath.IsLocal(name) && !strings.ContainsAny(name, "/\\:\x00") && !strings.Contains(name, "..")
 }
 
 // storeGameVariant downloads the match's game variant: the UGC game variant's own files (the

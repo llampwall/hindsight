@@ -15,6 +15,7 @@
  * `gameShotSound.ts`'s `shotLayers`/`withGameShots` play it without any change to that file: this
  * manifest is adapted to the `FootstepManifest` shape it expects (`asFootstepManifest`).
  */
+import { serverUrl } from '@/lib/api/client'
 import { useEffect, useState } from 'react'
 
 import type { AmbienceFalloff } from './ambienceZones'
@@ -107,7 +108,7 @@ const isEngineEvent = (e: unknown): boolean =>
 
 
 /** Where the sound route serves the manifest (internal/vehiclesounds.ManifestName). */
-export const VEHICLE_GUN_MANIFEST_URL = '/static/sounds/halo_infinite/vehiclesounds.json'
+export const vehicleGunManifestUrl = (): string => serverUrl('/static/sounds/halo_infinite/vehiclesounds.json')
 
 const isTake = (t: unknown): t is FootstepEntry['takes'][number] =>
   !!t && typeof t === 'object' && typeof (t as { file?: unknown }).file === 'string' && typeof (t as { durationMs?: unknown }).durationMs === 'number'
@@ -144,7 +145,7 @@ export function parseVehicleGunManifest(raw: unknown): VehicleGunManifest | null
 export async function loadVehicleGunManifest(fetchFn: typeof fetch | undefined = globalThis.fetch): Promise<VehicleGunManifest | null> {
   if (typeof fetchFn !== 'function') return null
   try {
-    const res = await fetchFn(VEHICLE_GUN_MANIFEST_URL)
+    const res = await fetchFn(vehicleGunManifestUrl())
     if (!res.ok) return null
     return parseVehicleGunManifest(await res.json())
   } catch {

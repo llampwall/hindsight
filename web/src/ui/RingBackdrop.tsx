@@ -11,9 +11,11 @@
  * loads, so the first request can 404: the image then retries every 5 s with a
  * cache-busting query until it exists (about ten minutes), the star field showing meanwhile.
  */
+import { serverUrl } from '@/lib/api/client'
 import { useEffect, useMemo, useState } from 'react'
 
-const BACKDROP_SRC = '/api/backdrop/home'
+/** The home backdrop's address, under the server base. */
+const backdropSrc = (): string => serverUrl('/api/backdrop/home')
 /** The retry interval (ms): the background build finishes seconds after a first load. */
 export const RETRY_MS = 5000
 /** Retries before giving up: about ten minutes of them. */
@@ -49,7 +51,7 @@ export function RingBackdrop() {
     }, RETRY_MS)
     return () => clearTimeout(timer)
   }, [state, attempt])
-  const src = attempt === 0 ? BACKDROP_SRC : `${BACKDROP_SRC}?t=${attempt}`
+  const src = attempt === 0 ? backdropSrc() : `${backdropSrc()}?t=${attempt}`
   return (
     <>
       <svg className="bc-ring" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">

@@ -9,7 +9,7 @@
  * `installClientErrorReporting` adds the window's uncaught-error and unhandled-rejection
  * listeners once. Sending never throws and never reports its own failure.
  */
-import { resolve } from './api/client'
+import { serverUrl } from './api/client'
 
 const MAX_REPORTS = 30
 const MAX_FIELD = 2000
@@ -47,7 +47,7 @@ export function reportClientError(kind: string, err: unknown, extra?: string): v
     page: clip(typeof location !== 'undefined' ? location.hash : ''),
   })
   try {
-    void fetch(resolve('/api/client-log'), {
+    void fetch(serverUrl('/api/client-log'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body,

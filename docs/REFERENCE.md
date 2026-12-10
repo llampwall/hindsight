@@ -152,9 +152,14 @@ the game install: see [NOTICE.md](../NOTICE.md).
 When `serve` finds a game installation it queues every one-time build in the background: the
 weapon icon set, the HUD icon set, the rank badge set, the announcer's voice lines and the
 weapons' reload sounds, the weapon model library, the first-person library, the Spartan piece
-library, and, for every stored match, its map mesh and variant layer. A build whose output is
-already on disk is skipped, so a restart only builds what is still missing. The builds run one
-at a time and never block the server from listening.
+library. A build whose output is already on disk is skipped, so a restart only builds what is
+still missing. The builds run one at a time and never block the server from listening.
+
+A match's map mesh and variant layer are not built at startup: they build when the match is
+opened. The exception is a fetch started in the app: once the match's first film chunk, stats and
+map variant are stored, its map mesh and variant layer are queued at Standard quality, so they
+build while the rest of the film downloads and decodes (opening the match joins that build).
+The server log says `build prefetched` when it does.
 
 ## Coatings
 

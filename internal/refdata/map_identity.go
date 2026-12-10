@@ -13,6 +13,7 @@ package refdata
 import (
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -76,9 +77,30 @@ func LookupMapIdentity(assetID string) (MapIdentity, error) {
 	id := strings.ToLower(strings.TrimSpace(assetID))
 	e, ok := identityTable.Maps[id]
 	if !ok {
-		return MapIdentity{}, fmt.Errorf("map asset id %s is not in the identity table: pass --map with the display name of the map", id)
+		return MapIdentity{}, MarkMapUnknown(fmt.Errorf("map asset id %s is not in the identity table: pass --map with the display name of the map", id))
 	}
 	return e, nil
+}
+
+// ErrMapUnknown (LOCAL-CHANGE (infinite-theater-3d)) is what a map that no table or catalog
+// recognises matches under errors.Is: the film's map asset id is not in the identity table, its
+// bounds are not in the catalog, or the film names no map. The scene's host package re-exports it
+// (theater.ErrMapUnknown).
+var ErrMapUnknown = errors.New("map not recognised")
+
+// mapUnknown is an error that also matches ErrMapUnknown, its message unchanged.
+type mapUnknown struct{ err error }
+
+func (e mapUnknown) Error() string   { return e.err.Error() }
+func (e mapUnknown) Unwrap() []error { return []error{e.err, ErrMapUnknown} }
+
+// MarkMapUnknown returns err with the added property that errors.Is(err, ErrMapUnknown) holds. The
+// message does not change; nil stays nil.
+func MarkMapUnknown(err error) error {
+	if err == nil || errors.Is(err, ErrMapUnknown) {
+		return err
+	}
+	return mapUnknown{err}
 }
 
 // errUnreadableIdentityTable is the build-defect error of an unparseable embedded table.

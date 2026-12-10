@@ -25,7 +25,7 @@ import * as THREE from 'three'
 import { markStep, newProfile, PASS_COST_NAMES } from './renderProfile3d'
 import { costEnd, costFrameEnd, costRow, costStart } from './effectCost3d'
 import { SlowFrameRing } from './slowFrames3d'
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import type { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import type { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
 import { framesPerSecond, frameToMs } from '@/lib/replay/replayLogic'
 import { loadScopeLensBitmaps, setScopeLensSubjects } from './scopeLens3d'
@@ -33,7 +33,7 @@ import { FirstPersonArms3d, type GadgetInUse } from './firstPersonArms3d'
 import { boneNamed, carriedFamilies, HeldGadget, markerFor, ORIGIN_MARKER, placementOf, staysOnUseMarker, type ArmorChoice, type GadgetLook, type HeldTables } from './heldEquipment3d'
 import { firstPersonFolder } from './firstPersonRig3d'
 import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
-import type { Export3dSetup, ExportCamera3d, ExportExposure3d, ExportNavMark3d, ExportPicture3d, ExportSubframe3d, ExportTag3d, Replay3DExportSource } from '../export/replay3dExportStore'
+import type { Export3dSetup, ExportCamera3d, ExportExposure3d, ExportHudScene, ExportHudView, ExportNavMark3d, ExportPicture3d, ExportSubframe3d, ExportTag3d, Replay3DExportSource } from '../export/replay3dExportStore'
 import type { Action3dInputs } from './action3dInputs'
 import { resolveExportAids, type Aids3d } from './aids3d'
 import { Ground, InkCache, TAG_CLASS } from './actionKit'
@@ -57,6 +57,7 @@ import { gameTagLook, setMark, type TeamMark } from './teamMarks3d'
 import { FreeFly } from './freeFly3d'
 import { clipTime, MapMotion } from './mapMotion3d'
 import { SurfaceCaster, type SurfaceHit } from './surfaceCaster3d'
+import { SceneOrbitControls } from './orbitControls3d'
 import { attachRenderer, detachRenderer, getSessionKtx2Loader } from './sessionRenderer3d'
 import { CAMERA_FAR_MIN, drawnBox, farPlaneFor } from './cameraFar3d'
 import { farthestCorner, Lighting, withoutHaze } from './lighting'
@@ -101,6 +102,7 @@ import { clearPlayerReflectionVariant, setPlayerReflectionVariant } from './play
 import { serialize } from './serialiser3d'
 import { now, measureDuration, timed, timedSync } from './perf3d'
 import { probeSurface, type SurfaceProbe } from './surfaceProbe3d'
+import { NO_PLAYER_FILTER, xuidHighlighted, xuidShown } from './playerVisibility3d'
 import { aimDirThree, buildTracks3d, toThree, type PlayerState3d, type Tracks3d } from './tracks3d'
 import { scriptClockOf, scriptOutlines, scriptPovAt, scriptShockLook, type CameraScript, type SceneObject, type ScriptClockView, type ScriptSubjects, type ScriptVec3 } from './cameraScript3d'
 import type { EventShot } from './cameraScriptStore'
@@ -120,6 +122,7 @@ import { measureOriginAboveFloor, raycasterFloorCast, ReplayCamera3d, type Floor
 import { MapCut3d } from './mapCut3d'
 import type { SceneView3d } from './topDownLogic'
 import type { OverviewImage } from './topDownMinimap3d'
+import type { TopDownImageRequest } from './topDownFrameLogic'
 import { TopDownView3d } from './topDownView3d'
 import { TranslocatorScreenPass } from './translocatorScreen3d'
 import { ScreenEffectSettings3d } from './screenEffectSettings3d'
@@ -236,6 +239,15 @@ const EXPORT_LOAD_WAIT_MS = 20_000
 /** The longest the warm-up waits for the match's effect pools and their files (ms): local reads. */
 const EFFECT_POOLS_WAIT_MS = 20_000
 
+/**
+ * after resolves with `value` once `ms` have passed: the losing timer of a `Promise.race`. Made here, outside
+ * the scene's methods, so the timer's closure holds nothing of a scene (a timer made inside a method keeps
+ * that method's `this` for its whole delay, a closed scene and its renderer with it).
+ */
+function after<T = void>(ms: number, value?: T): Promise<T> {
+  return new Promise<T>((resolve) => { setTimeout(() => resolve(value as T), ms) })
+}
+
 /** What a disposed scene's methods answer: nothing (falsy for a boolean answer such as `beginLayer`;
  *  its callers only `await` the async ones, never chain `.then` on them). */
 const DISPOSED_ANSWER = undefined
@@ -264,6 +276,9 @@ export function husk(target: object): void {
     else if (v !== null && typeof v === 'object') self[k] = null
   }
 }
+
+/** The screens family's console switch: module-level, so it holds no scene (its closure reaches only the family's state). */
+const screenFamilyHook = { on: () => screenFamilyState.on, set: (on: boolean) => setScreenFamily(on) }
 
 export class ReplayScene3d implements Replay3DExportSource {
   private readonly renderer: THREE.WebGLRenderer
@@ -399,7 +414,7 @@ export class ReplayScene3d implements Replay3DExportSource {
       if (wm && ranks.length > 0) {
         await timed('dispenser-grenades', () => Promise.race([
           Promise.all(ranks.map((rank) => wm.grenadeLoaded(rank))),
-          new Promise((resolve) => setTimeout(resolve, EFFECT_POOLS_WAIT_MS)),
+          after(EFFECT_POOLS_WAIT_MS),
         ]))
       }
       this.forgeProps?.fillGrenades()
@@ -407,15 +422,15 @@ export class ReplayScene3d implements Replay3DExportSource {
       // and draws them (`warmDrawn`), and their files read so that draw uploads the textures.
       await timed('effect-pools', async () => {
         const deadline = performance.now() + EFFECT_POOLS_WAIT_MS
-        await Promise.race([this.action?.prepareEffects(), new Promise((resolve) => setTimeout(resolve, EFFECT_POOLS_WAIT_MS))])
+        await Promise.race([this.action?.prepareEffects(), after(EFFECT_POOLS_WAIT_MS)])
         await indexReads.idle(Math.max(0, deadline - performance.now()))
       })
       // The atmosphere's tables, drawn once their programs linked off the main thread (`setAtmosphere`).
-      await timed('atmosphere', () => Promise.race([atmosphereReady(), new Promise((resolve) => setTimeout(resolve, EFFECT_POOLS_WAIT_MS))]))
+      await timed('atmosphere', () => Promise.race([atmosphereReady(), after(EFFECT_POOLS_WAIT_MS)]))
       // The gadgets the players carry, as their carried copy draws them (`prepareGadgets`).
       const gadgets = await timed('gadgets', () => this.prepareGadgets())
       // The players' weapon charms, one hidden copy of each (`prepareCharms`), for the warm-up.
-      const charmCopies = await timed('charms', () => Promise.race([this.prepareCharms(), new Promise<THREE.Object3D[]>((resolve) => setTimeout(() => resolve([]), EFFECT_POOLS_WAIT_MS))]))
+      const charmCopies = await timed('charms', () => Promise.race([this.prepareCharms(), after<THREE.Object3D[]>(EFFECT_POOLS_WAIT_MS, [])]))
       gadgets.push(...charmCopies)
       // The first-person charms: each loaded rig carries its own hidden copies before the compile
       // below (`loadedRoots`), so the copy a rig shows is not a new material at its first draw; their
@@ -423,12 +438,12 @@ export class ReplayScene3d implements Replay3DExportSource {
       this.arms?.prepareCharms(this.charms?.sources() ?? [])
       // The vehicles' lit copies (the map's light on each, `Vehicles3dLayer.prepareModels`), their
       // models waited for as the effect pools are.
-      const litModels = await timed('lit-models', async () => (await Promise.race([this.action?.prepareModels() ?? Promise.resolve([]), new Promise<THREE.Object3D[]>((resolve) => setTimeout(() => resolve([]), EFFECT_POOLS_WAIT_MS))])))
+      const litModels = await timed('lit-models', async () => (await Promise.race([this.action?.prepareModels() ?? Promise.resolve([]), after<THREE.Object3D[]>(EFFECT_POOLS_WAIT_MS, [])])))
       // The weapon pads' glows (the kit's spawned effect by the weapon's tier), in the scene hidden
       // until their weapon is up, so the warm-up compiles them.
-      const padGlowRoot = await timed('weapon-pad-glow', () => Promise.race([this.prepareWeaponPadGlow(), new Promise<null>((resolve) => setTimeout(() => resolve(null), EFFECT_POOLS_WAIT_MS))]))
+      const padGlowRoot = await timed('weapon-pad-glow', () => Promise.race([this.prepareWeaponPadGlow(), after<null>(EFFECT_POOLS_WAIT_MS, null)]))
       // The Forge pads' glows (`PadGlow3d.prepare`): made now, not at the first frame after ready.
-      const forgePadGlowRoot = await timed('pad-glow', () => Promise.race([this.preparePadGlow(), new Promise<null>((resolve) => setTimeout(() => resolve(null), EFFECT_POOLS_WAIT_MS))]))
+      const forgePadGlowRoot = await timed('pad-glow', () => Promise.race([this.preparePadGlow(), after<null>(EFFECT_POOLS_WAIT_MS, null)]))
       // The translocator's screen effect: its quad in the scene, hidden, so the warm-up links it.
       if (!this.translocScreen && this.doc && (this.doc.translocations.length > 0 || this.doc.riftPoses.length > 0)) {
         this.translocScreen = new TranslocatorScreenPass()
@@ -441,7 +456,7 @@ export class ReplayScene3d implements Replay3DExportSource {
       // inside the 0:08 freeze on Aquarius (wmxaeg9fe45ks-3).
       const shellLoad = this.action?.prepareBodyFx() ?? Promise.resolve(null)
       void this.weaponModels?.gate?.track(shellLoad)
-      setShellWarmLook(await timed('shield-shell', () => Promise.race([shellLoad, new Promise<null>((resolve) => setTimeout(() => resolve(null), EFFECT_POOLS_WAIT_MS))])))
+      setShellWarmLook(await timed('shield-shell', () => Promise.race([shellLoad, after<null>(EFFECT_POOLS_WAIT_MS, null)])))
       try {
         await warmUp3d(this.renderer, this.scene, this.camera, { roots: [...Array.from(this.avatars.values(), (a) => a.group), ...(markersRoot ? [markersRoot] : []),...(this.arms?.loadedRoots() ?? []), ...gadgets, ...litModels, ...(this.translocScreen ? [this.translocScreen.mesh] : []), ...(padGlowRoot ? [padGlowRoot] : []), ...(forgePadGlowRoot ? [forgePadGlowRoot] : [])], detaches: this.weaponModels?.loadedSources() ?? [], composer: this.post.composer, passExtras: [...(this.post.meter?.materials?.() ?? []), ...atmosphereMeterMaterials(), ...gameBloomWarmMaterials(), ...volumetricWarmMaterials(), ], stateCompiles: [() => this.compileSkyMeter(), () => this.lighting.split.compileMerge(), () => this.arms?.compileCharmStates() ?? Promise.resolve()], avatars: [...this.avatars.values()], outline: this.post.outline, onProgress: (done, total) => this.onWarmProgress?.(done, total), playerReflection: this.lighting.playerReflectionVariant(), playerAtlas: this.lighting.playerAtlasVariant(), atlasRoots: litModels, withLit: (render) => withShellsLit(Array.from(this.avatars.values(), (a) => a.shell).filter((s): s is BodyShell => s !== null), render) })
       } finally {
@@ -547,6 +562,10 @@ export class ReplayScene3d implements Replay3DExportSource {
   /** The hidden corpse copies have been fronted (`prepCorpses`); they are otherwise made lazily per death. */
   private corpsesPrepped = false
   private doc: ReplayDocumentReady | null = null
+  /** The page's inputs of the action layers, as `enableAction` was given them (the exported HUD reads its kills and player lists). */
+  private actionInputs: (() => Action3dInputs) | null = null
+  /** What the view holds for the exported HUD besides those (`setHudView`). */
+  private hudView: (() => ExportHudView) | null = null
   private readonly scopeView = new ScopeView3d(verticalFovOf(GAME_FOV_DEFAULT))
   /** The game's FOV setting (horizontal degrees at 16:9): the camera's base field and a camera script's base. */
   private gameFovDeg = GAME_FOV_DEFAULT
@@ -594,6 +613,10 @@ export class ReplayScene3d implements Replay3DExportSource {
   private slowPrevTextures = 0
   private slowPrevAt = 0
   private slowPrevFilm = 0
+  /** Takes this scene's census hooks off `window` (they hold the scene): called at `dispose`. */
+  private uninstallSceneCensus: (() => void) | null = null
+  /** The draw census published as `window.__it3dDrawCensus` (it holds the renderer): taken off at `dispose`. */
+  private drawCensus: ReturnType<typeof installDrawCensus> | null = null
   /** The slow-frame window published on `window.__it3dSlowFrames` (its counters read the ring). */
   private slowWindow: { frames: number; slow: number; threshold: { ms: number; gap: number }; last: () => unknown; clear: () => void; summary: () => unknown } | null = null
   /** The console's performance knobs (perfToggles3d), read at each frame. */
@@ -708,7 +731,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.scene.matrixAutoUpdate = false
     this.lighting = new Lighting(this.renderer, this.scene)
     this.camera = new THREE.PerspectiveCamera(verticalFovOf(GAME_FOV_DEFAULT), 1, 0.02, CAMERA_FAR_MIN)
-    this.orbit = new OrbitControls(this.camera, this.renderer.domElement)
+    this.orbit = new SceneOrbitControls(this.camera, this.renderer.domElement)
     this.orbit.enabled = false
     // The user's hand on the orbit (a drag, a wheel step): player hiding treats the orbit as free
     // while it is held and for a settle after (`updateOcclusionQueries`).
@@ -817,8 +840,8 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.gpu = new GpuTimer(this.renderer)
     this.lighting.split.gpu = this.post.gpu // the shadow updates timed apart from the render they run in
     installPerfToggles()
-    installSceneCensus(this.scene)
-    installDrawCensus(this.renderer, this.post.gpu)
+    this.uninstallSceneCensus = installSceneCensus(this.scene)
+    this.drawCensus = installDrawCensus(this.renderer, this.post.gpu)
     // The knobs as read at the frame's start (bodyCull: the perf switch).
     installBodyCull(this.scene, () => this.knobs.bodyCull)
     const self = this
@@ -837,7 +860,7 @@ export class ReplayScene3d implements Replay3DExportSource {
       window.__it3dFilmTicks = this.filmTickCount
       // The screens family's live switch (screenFamily3d): a recompile each way, the A/B for the
       // blend and the scanline (the scanline term on a running app, before a packaged build).
-      window.__it3dScreenFamily = { on: () => screenFamilyState.on, set: (on) => setScreenFamily(on) }
+      window.__it3dScreenFamily = screenFamilyHook
       // The slow-frame log's window: one object, whose counters read the ring in place (the
       // screen's frames only; the export's `render` returns early and never reaches it).
       this.slowWindow = {
@@ -903,6 +926,8 @@ export class ReplayScene3d implements Replay3DExportSource {
         this.lighting.setAutoExposure(auto.stepFrame(frame * this.msPerFrame, dtFrames))
         viewPvExposure.value = auto.pvExposure
       },
+      hudSource: () => this.exportHudSource(),
+      redReticle: (frame, allegiance, held) => this.redReticle(frame, allegiance, held),
     })
   }
   /** attach poses the map and the players, lights the play area, and captures the environment. */
@@ -1037,6 +1062,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     if (mapEffects !== undefined) this.lookLevelEffects = mapEffects
     this.actionArgs = { inputs, meshPath }
     this.doc = doc
+    this.actionInputs = inputs
     this.fps = framesPerSecond(doc)
     this.msPerFrame = frameToMs(1, doc)
     // Kept when a later document rebuilds the layers (`extendDocument`): its surfaces are the map's
@@ -1516,7 +1542,7 @@ export class ReplayScene3d implements Replay3DExportSource {
         const model = models.model(family)
         const key = models.modelKey(family)
         if (!model || !key) continue
-        if (this.armory) await Promise.race([this.armory.paintObject(key, model), new Promise((resolve) => setTimeout(resolve, left()))])
+        if (this.armory) await Promise.race([this.armory.paintObject(key, model), after(left())])
         const holder = new THREE.Group()
         holder.name = `gadget-warm:${family}`
         holder.visible = false
@@ -1667,6 +1693,8 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.remeasureFloorDrop()
     this.top?.sync(this.ciel, this.mapRoots())
     this.lighting.releaseLayer(layer.surfaces)
+    // The layer stays in the session cache: the glow entries of this scene's probe copies leave it.
+    layer.glowAnimation.resetCopies()
     this.padGlow?.setObjects(null)
   }
 
@@ -2306,6 +2334,15 @@ export class ReplayScene3d implements Replay3DExportSource {
 
   /** setTopFollowed: the player the top-down view rings and tells floors against; null (free camera): the living players' median. */
   setTopFollowed(xuid: string | null): void { this.topFollowed = xuid }
+  /** setHudView: where the view reads what it holds for the exported HUD (locale, play window, time limit, place names, kill feed); re-read at each `beginExport`. */
+  setHudView(view: () => ExportHudView): void { this.hudView = view }
+  /** exportHudSource gathers what the exported HUD is built from; null before the document and the view's inputs are set. */
+  private exportHudSource(): ExportHudScene | null {
+    const inputs = this.actionInputs?.()
+    const view = this.hudView?.()
+    if (!this.doc || !inputs || !view) return null
+    return { ...view, doc: this.doc, kills: inputs.kills, players: inputs.players ?? NO_PLAYER_FILTER }
+  }
   /** setMinimap shows or hides the corner minimap over the 3D view (first and third person). */
   setMinimap(on: boolean): void { this.top?.setMinimap(on) }
   /** minimapHit — a canvas point (x, y in CSS px from the canvas's top left) on the corner minimap, while it is drawn. */
@@ -2320,6 +2357,16 @@ export class ReplayScene3d implements Replay3DExportSource {
    */
   overviewPlayers(): readonly { xuid: string; x: number; z: number; heading: number }[] {
     return this.topPlayers.map((p) => ({ xuid: p.xuid, x: p.feet.x, z: p.feet.z, heading: p.heading }))
+  }
+
+  /**
+   * renderTopDownImage — the map alone from above, in the world rectangle and the pixel size the host asks for
+   * (its own 2D map's calibration), as a PNG or WebP file (`topDownImageExport3d`). Rejects before the match's
+   * map is loaded and for a match that walked nowhere (no top-down view).
+   */
+  renderTopDownImage(req: TopDownImageRequest): Promise<Blob> {
+    if (!this.top) return Promise.reject(new Error('renderTopDownImage: the scene has no top-down view (map not loaded, or no walked point)'))
+    return this.top.renderImage(req)
   }
   /** The canvas the renderer draws to; the page lays its chrome over it. */
   get canvas(): HTMLCanvasElement { return this.renderer.domElement }
@@ -3092,9 +3139,16 @@ export class ReplayScene3d implements Replay3DExportSource {
   /**
    * Loads still in flight: one gate counts the weapon models, armor and rigs (cf. `loadGate3d`),
    * a held player's pose clip loads on its own (`poseClips`), and the weapon index's fields read on
-   * their own (`indexReads`, the Shock Rifle's shot table among them). Resolves true on a timeout.
+   * their own (`indexReads`, the Shock Rifle's shot table among them), and the exported HUD's fonts and
+   * images while it builds (`Export3dOverlays.hud`). Resolves true on a timeout.
    */
   exportPendingLoads(): Promise<boolean> | null {
+    const loads = this.sceneLoadsPending()
+    const hud = this.exportScene.exportHudPending(EXPORT_LOAD_WAIT_MS)
+    if (!hud) return loads
+    return loads ? Promise.all([loads, hud]).then(([a, b]) => a || b) : hud
+  }
+  private sceneLoadsPending(): Promise<boolean> | null {
     const gate = this.weaponModels?.gate
     const modelWait = gate && gate.pending > 0 ? gate.idle(EXPORT_LOAD_WAIT_MS).then((r) => r.timedOut) : null
     const indexWait = indexReads.pending > 0 ? indexReads.idle(EXPORT_LOAD_WAIT_MS).then((r) => r.timedOut) : null
@@ -3103,7 +3157,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     if (!poses) return gateWait
     const poseWait = Promise.race([
       poses.then(() => false),
-      new Promise<boolean>((resolve) => setTimeout(() => resolve(true), EXPORT_LOAD_WAIT_MS)),
+      after<boolean>(EXPORT_LOAD_WAIT_MS, true),
     ])
     return gateWait ? Promise.all([gateWait, poseWait]).then(([a, b]) => a || b) : poseWait
   }
@@ -3191,7 +3245,29 @@ export class ReplayScene3d implements Replay3DExportSource {
     // 2026-12-02). Its graph is emptied now and every field dropped once the closing view's own
     // cleanups (which still call the setters, now no-ops) have run, so what stays is an empty husk.
     this.scene.clear()
+    this.unpublishWindowHooks()
     setTimeout(() => husk(this), 2000)
+  }
+
+  /**
+   * unpublishWindowHooks takes off `window` what this scene put there for the console (its closures
+   * reach the scene, so a host page that closed the scene would keep it, whole, until the next one
+   * replaced them). Only what is still this scene's own: a later scene's hooks stay.
+   */
+  private unpublishWindowHooks(): void {
+    if (typeof window === 'undefined') return
+    const w = window as unknown as Record<string, unknown>
+    const own = (name: string, value: unknown) => { if (w[name] === value) delete w[name] }
+    for (const name of ['__it3dPadGlowDebug', '__it3dHeldGadgetDebug']) delete w[name]
+    const view = w.__it3dView as { scene?: unknown } | undefined
+    if (view?.scene === this.scene) delete w.__it3dView
+    own('__it3dPoseSkips', this.poseSkips)
+    own('__it3dFilmTicks', this.filmTickCount)
+    own('__it3dSlowFrames', this.slowWindow)
+    own('__it3dCasterStats', this.caster?.caster.stats)
+    own('__it3dScreenFamily', screenFamilyHook)
+    own('__it3dDrawCensus', this.drawCensus)
+    this.uninstallSceneCensus?.()
   }
 
   private disposeParts(): void {
@@ -3241,12 +3317,17 @@ export class ReplayScene3d implements Replay3DExportSource {
     }
     // The map itself is session-cached by its served path (`sessionAssetCache3d`): only removed from
     // this scene, not disposed — the caller (`Replay3DView`) releases its hold, which disposes it
-    // only when evicted.
+    // only when evicted. What this scene put on it goes with the scene: the batch, the probe parts
+    // and copies, the glow entries of those copies; the map waiting in the cache keeps nothing of
+    // this match. Its batches call this scene's lighting each frame (`batchDraws`' facts): released
+    // with the scene, or the next match's first render of the cached model fails on the emptied scene.
     if (this.model?.lightCones) this.scene.remove(this.model.lightCones.root)
-    // Its batches call this scene's lighting each frame (`batchDraws`' facts): released with the
-    // scene, or the next match's first render of the cached model fails on the emptied scene.
-    this.model?.unbatchDraws()
-    if (this.model) this.scene.remove(this.model.root)
+    if (this.model) {
+      this.model.unbatchDraws()
+      this.lighting.releaseLayer(this.model.surfaces)
+      this.model.glowAnimation.resetCopies()
+      this.scene.remove(this.model.root)
+    }
     this.model = null // no map: a layer arriving after release is refused (`attachLayer`)
     this.motion?.restore()
     this.motion = null
@@ -3309,10 +3390,19 @@ export class ReplayScene3d implements Replay3DExportSource {
     const holds = this.currentHolds() // the holds active at the current script time (empty when not scripted)
     const sMs = holds.size > 0 ? this.cameraPlacement.scriptTime() : 0
     let index = 0
+    const players = this.action?.players()
     for (const p of tracks.players) {
       const a = this.avatars.get(p.xuid)
       index++
       if (!a) continue
+      if (!xuidShown(players, p.xuid)) {
+        // The host hides this player (solo, hide): no body, tag, outline, marker or weapon of their own.
+        a.group.visible = false
+        a.tag.visible = false
+        a.tagOpacity = 0
+        continue
+      }
+      const highlighted = xuidHighlighted(players, p.xuid)
       const s = tracks.sample(p.xuid, f)
       const rider = this.action?.riderAt(p.xuid, f) ?? null // aboard, the biped stops replicating: it follows its vehicle
       const firstPerson = !rider && p.xuid === this.povXuid && this.mode === 'fp' && this.view === '3d'
@@ -3375,7 +3465,7 @@ export class ReplayScene3d implements Replay3DExportSource {
         showWeapon(a, heldWeapon, weaponModel, firstPerson ? viewGripOf(heldWeapon?.key ?? null) : null, weaponCoat, false, this.charms?.charmFor(p.xuid, weaponKey) ?? null)
         showBodyFx(a, fx)
         this.showCarried(p.xuid, a, held.slot, atFrame, firstPerson, fx?.equip.camo ?? 0)
-        if (fx && !firstPerson) this.post.outline.add(a.group, fx) // team outline: every visible player, self excepted in first person
+        if (fx && !firstPerson) this.post.outline.add(a.group, fx, highlighted) // team outline: every visible player, self excepted in first person
         a.group.visible = true
         a.tagOpacity = placeTag(a.tag, feet, firstPerson || ownTagHidden(p.xuid, this.povXuid, this.mode, this.view) ? null : eye, this.view === 'top' || p.xuid === this.povXuid || !!this.action?.aids().allNameTags) // top: every tag, a map key
         this.markTeam(a, p.xuid, firstPerson, this.action?.engaged(held.slot, atFrame) ? 'engaged' : 'none')
@@ -3443,7 +3533,7 @@ export class ReplayScene3d implements Replay3DExportSource {
       showBodyFx(a, fx)
       this.showCarried(p.xuid, a, s?.slot ?? null, f, firstPerson, fx?.equip.camo ?? 0)
       if (drawRecorder.on && s) this.recordBodyDraws(s.slot, f, held && (weaponModel || rigVisible) ? held.key : null, fx, firstPerson)
-      if (fx && !firstPerson) this.post.outline.add(a.group, fx) // team outline: every visible player, self excepted in first person
+      if (fx && !firstPerson) this.post.outline.add(a.group, fx, highlighted) // team outline: every visible player, self excepted in first person
       if (firstPerson) this.inView = held?.key ? { key: held.key, name: held.name, rig: rigVisible } : null
       a.group.visible = !(firstPerson && rider) // aboard in first person: no weapon shown
       a.tagOpacity = placeTag(a.tag, feet, firstPerson || ownTagHidden(p.xuid, this.povXuid, this.mode, this.view) ? null : eye, this.view === 'top' || p.xuid === this.povXuid || !!this.action?.aids().allNameTags) // top: every tag, a map key

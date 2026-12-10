@@ -367,10 +367,11 @@ interface SurfaceTagLike {
  * restores the original, and resolves the `aggregateDraws` report. The renderer and the pass
  * source (a `PassGpuTimer`) are remembered at install; nothing is installed until it is called.
  * Every read the wrapper does is wrapped in try/catch: the census must never break the draw.
+ * Returns the installed function, so its owner can take it off `window` when it lets go of the renderer
+ * (the closure holds the renderer).
  */
-export function installDrawCensus(renderer: THREE.WebGLRenderer, passSource: PassCensusSource): void {
-  if (typeof window === 'undefined') return
-  window.__it3dDrawCensus = (frames = 60) => new Promise<DrawCensusReport>((resolve) => {
+export function installDrawCensus(renderer: THREE.WebGLRenderer, passSource: PassCensusSource): (frames?: number) => Promise<DrawCensusReport> {
+  const census = (frames = 60) => new Promise<DrawCensusReport>((resolve) => {
     const original = renderer.renderBufferDirect
     const records: DrawRecord[] = []
     let count = 0
@@ -426,4 +427,6 @@ export function installDrawCensus(renderer: THREE.WebGLRenderer, passSource: Pas
     }
     raf = requestAnimationFrame(tick)
   })
+  if (typeof window !== 'undefined') window.__it3dDrawCensus = census
+  return census
 }

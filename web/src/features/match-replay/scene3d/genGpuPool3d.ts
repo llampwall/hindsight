@@ -26,6 +26,7 @@
 import * as THREE from 'three'
 import { GEN_FRAGMENT, GEN_H, GEN_STEP_MAX, genCameraInput, type GeneratorEntry, type GenPlayOptions } from './particleGenerators3d'
 import { GPU_UPDATE_VERTEX, packGenerator } from './particleGpuUpdate3d'
+import { sharedResource } from './sharedResources3d'
 import { GEN_STATE_COUNT, genStepFragment, GenGpuSchedule, GEN_RESIM_GAP, PLAY_TEXELS, GEN_EMIT_DISPATCH, GEN_GPU_LINK_FAILURES_MAX, capBinds, emissionOf, emissionTable, seekSteps, splitTime, genGpuStats, writePlayRow, type PlayRow } from './genGpuStep3d'
 
 const flt = (gen: GeneratorEntry, k: string, i = 0) => gen.particles.floats?.[k]?.[i] ?? 0
@@ -141,8 +142,7 @@ function fullScreen(): THREE.BufferGeometry {
 }
 
 /** The pass's depth when none is bound: one texel at the far plane (every test misses), shared. */
-let NO_DEPTH: THREE.DataTexture | null = null
-const noDepth = () => (NO_DEPTH ??= floatTexture(new Float32Array([1, 1, 1, 1]), 1, 1))
+const noDepth = sharedResource(() => floatTexture(new Float32Array([1, 1, 1, 1]), 1, 1))
 
 /** genCollide's grace: the normalized age before which a particle does not collide (collisionTimeDelay / lifetime, when the delay is over 0.01). */
 function colGrace(gen: GeneratorEntry): number {

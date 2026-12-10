@@ -12,7 +12,7 @@ import type { KillEvent } from '../../match-view/_momentum'
 import { toReplayKills } from '../model/killFeedLogic'
 import { prepareCallouts } from '../model/mapCallouts'
 import { testReplayDoc } from '../test/testDoc'
-import { SHIELD_CHASE_INK, SHIELD_QUAD_URL } from '../model/shieldHud'
+import { SHIELD_CHASE_INK, shieldQuadUrl } from '../model/shieldHud'
 import { teamEmblemUrl } from '../model/teamEmblem'
 import { paintScoreBarScreen } from '../ui/ScoreBar3d'
 import { paintWarpedCpu } from '../ui/hudWarpPaint'
@@ -106,7 +106,7 @@ const VIEW = { width: 1280, height: 720 }
 class FakeQuadFailingImage {
   onload: (() => void) | null = null
   onerror: (() => void) | null = null
-  set src(url: string) { queueMicrotask(() => (url === SHIELD_QUAD_URL ? this.onerror?.() : this.onload?.())) }
+  set src(url: string) { queueMicrotask(() => (url === shieldQuadUrl() ? this.onerror?.() : this.onload?.())) }
 }
 
 beforeEach(() => {
@@ -311,6 +311,22 @@ describe('the first-person aim and the place label', () => {
     outside(none.ctx, VIEW_FILE, 50)
     expect(none.named('fillText').some((c) => c.args[0] === 'OVERHANG')).toBe(false)
   })
+
+  it('own: false drops what belongs to the followed player: the place label and the weapon corner', async () => {
+    const callouts = prepareCallouts({ version: 1, source: 'level', zones: [{ en: 'Overhang', polygon: [[-1, -1], [1, -1], [1, 1], [-1, 1]], zBottom: -1, zTop: 2 }] })
+    const texts = async (own: boolean) => {
+      const hud = await createExportHud(aimDoc(0), 'A', [], null, null, 'en', { callouts, own })
+      const rec = callRecorder()
+      hud(rec.ctx, VIEW_FILE, 50)
+      return rec.named('fillText').map((c) => c.args[0])
+    }
+    const full = await texts(true)
+    expect(full).toContain('OVERHANG')
+    expect(full).toContain('4') // the magazine
+    const bare = await texts(false)
+    expect(bare).not.toContain('OVERHANG')
+    expect(bare).not.toContain('4')
+  })
 })
 
 describe('createExportHud', () => {
@@ -399,6 +415,20 @@ describe('createExportHud', () => {
     })
   })
 
+  it('killFeed: false leaves the feed lines out and nothing else', async () => {
+    const kills = toReplayKills([enemyKill()], 0)
+    const drawn = async (killFeed: boolean) => {
+      const hud = await createExportHud(doc(), 'A', kills, null, null, 'en', { killFeed })
+      const rec = callRecorder()
+      hud(rec.ctx, VIEW, 100)
+      return rec.named('fillText').map((c) => c.args[0])
+    }
+    expect(await drawn(true)).toEqual(expect.arrayContaining(['Charlie', 'Bravo']))
+    const without = await drawn(false)
+    expect(without).not.toContain('Charlie')
+    expect(without).not.toContain('Bravo')
+  })
+
   describe('shield bar', () => {
     beforeEach(() => {
       // jsdom does not load index.css: pose the shield tokens the way the app does.
@@ -479,7 +509,7 @@ describe('createExportHud', () => {
       class FakeImage {
         onload: (() => void) | null = null
         onerror: (() => void) | null = null
-        set src(url: string) { queueMicrotask(() => (url === SHIELD_QUAD_URL ? this.onerror?.() : this.onload?.())) }
+        set src(url: string) { queueMicrotask(() => (url === shieldQuadUrl() ? this.onerror?.() : this.onload?.())) }
       }
       vi.stubGlobal('Image', FakeImage)
       // The bitmap read by `tintedChase`: a canvas stub over a buffer of the bitmap's own size.
@@ -531,7 +561,7 @@ describe('createExportHud', () => {
       const [, view, frame, art] = vi.mocked(exportShieldScreen).mock.calls[0]
       expect(view).toEqual({ w: VIEW.width, h: VIEW.height })
       expect(frame.state).toBeDefined()
-      expect((art.quad as unknown as FakeQuadImage).src).toBe(SHIELD_QUAD_URL)
+      expect((art.quad as unknown as FakeQuadImage).src).toBe(shieldQuadUrl())
       vi.unstubAllGlobals()
       vi.restoreAllMocks()
     })
@@ -579,6 +609,15 @@ describe('createExportHud', () => {
       expect(typeof clock).toBe('string')
       expect([vw, vh]).toEqual([VIEW.width, VIEW.height])
       expect(warp).toBe(paintWarpedCpu)
+    })
+
+    it('own: false still paints the score bar of both camps', async () => {
+      vi.mocked(paintScoreBarScreen).mockClear()
+      const hud = await createExportHud(scoreDoc(), 'A', [], null, null, 'en', { own: false })
+      hud(callRecorder().ctx, VIEW, 100)
+      expect(paintScoreBarScreen).toHaveBeenCalledTimes(1)
+      const [, left, right] = vi.mocked(paintScoreBarScreen).mock.calls[0]
+      expect([left?.score, right?.score].sort()).toEqual([10, 5].sort())
     })
 
     it('preloads both camps\' emblems for the bar', async () => {

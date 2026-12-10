@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
 )
 
 // TestFilmsRechargeGamefiles: Recharge's six Whirlpool films (shaders 1e9e7a91, 2abae03b) are

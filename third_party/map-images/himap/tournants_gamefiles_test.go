@@ -12,7 +12,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-files-reader/himodule"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/himodule"
 )
 
 // TestTurbineRechargeGamefiles: Recharge's Whirlpool Dam turbine (mach 7784cd68) resolves through

@@ -17,9 +17,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
 	"github.com/JGtm/halo-infinite-film-decoder/replay"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
 )
 
 // testWeaponDoc is a small synthetic document whose weapons the embedded tables name:
@@ -159,7 +159,7 @@ func TestMapWeaponPadsFor(t *testing.T) {
 		t.Fatalf("confirmed pad: %+v", out.Pads[0])
 	}
 	// The spawner's own axes travel with it: a rack holds its weapon in this orientation.
-	if f, u := out.Pads[0].Forward, out.Pads[0].Up; len(f) != 3 || f[0] != 1 || len(u) != 3 || u[2] != 1 {
+	if f, u := out.Pads[0].Forward, out.Pads[0].Up; f == nil || u == nil || f[0] != 1 || u[2] != 1 {
 		t.Fatalf("confirmed pad axes: forward %v up %v", f, u)
 	}
 	if axisOf(mapvar.Vec3{}) != nil {
@@ -347,7 +347,7 @@ func TestServedDocKeepsStoredFieldsAndAddsNew(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	out := gunzipBytesForTest(t, replayWithEnrichments(context.Background(), root, "abc", testLabelCatalog, raw))
+	out := gunzipBytesForTest(t, replayWithEnrichments(context.Background(), root, "abc", testLabelCatalog, raw, ""))
 	var fields map[string]json.RawMessage
 	if err = json.Unmarshal(out, &fields); err != nil {
 		t.Fatal(err)
@@ -401,7 +401,7 @@ func TestServedDocNamesTitleSlug(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	out := gunzipBytesForTest(t, replayWithEnrichments(context.Background(), root, "abc", testLabelCatalog, raw))
+	out := gunzipBytesForTest(t, replayWithEnrichments(context.Background(), root, "abc", testLabelCatalog, raw, ""))
 	var fields map[string]json.RawMessage
 	if err = json.Unmarshal(out, &fields); err != nil {
 		t.Fatal(err)
@@ -542,7 +542,7 @@ func TestPlacedWeaponCandidates(t *testing.T) {
 	if len(picks) != 1 || picks[0].Pad != 0 || picks[0].T == nil || *picks[0].T != 12 {
 		t.Fatalf("placed candidate picks: %+v", picks)
 	}
-	if len(pads) != 1 || len(spots) != 1 || spots[0].Family != "placed" || spots[0].Pad != 0 || len(spots[0].Scale) != 3 || spots[0].Scale[1] != 3 || spots[0].Forward[0] != 1 || spots[0].Up[2] != 1 {
+	if len(pads) != 1 || len(spots) != 1 || spots[0].Family != "placed" || spots[0].Pad != 0 || spots[0].Scale == nil || spots[0].Scale[1] != 3 || spots[0].Forward == nil || spots[0].Forward[0] != 1 || spots[0].Up == nil || spots[0].Up[2] != 1 {
 		t.Fatalf("placed candidates: pads=%+v spots=%+v", pads, spots)
 	}
 	if pads[0].X != candidates[0].X {
@@ -579,7 +579,7 @@ func TestServedPromotedPadPickupsMatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := enrichReplayDocument(context.Background(), root, id, weaponsCatalog{}, raw)
+	out, err := enrichReplayDocument(context.Background(), root, id, weaponsCatalog{}, raw, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -651,7 +651,7 @@ func TestPlacedWeaponCandidatesMatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	idx, err := openForgeWeapons()
+	idx, err := openForgeWeapons("")
 	if err != nil {
 		t.Fatal(err)
 	}

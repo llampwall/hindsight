@@ -13,6 +13,7 @@
  * emblems sit at the OUTER ends of the two bars (left bar's left end, right bar's right end),
  * as the game shows the eagle at the far left and the cobra at the far right.
  */
+import { serverUrl } from '@/lib/api/client'
 
 /** The emblem's height in multiples of the bar's height (the game's 62 units over about 40). */
 export const TEAM_EMBLEM_HEIGHT_SHARE = 1.55
@@ -25,5 +26,5 @@ export const TEAM_EMBLEM_GAP_SHARE = 0.27
  */
 export function teamEmblemUrl(teamId: number | null | undefined): string | null {
   if (teamId == null || !Number.isInteger(teamId) || teamId < 0 || teamId > 8) return null
-  return `/static/weapons-assets/halo_infinite/hud/TeamEmblem${teamId}.png`
+  return serverUrl(`/static/weapons-assets/halo_infinite/hud/TeamEmblem${teamId}.png`)
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import * as THREE from 'three'
-import { resolve } from '@/lib/api/client'
+import { serverUrl } from '@/lib/api/client'
 import type { ActionContext, ActionLayer3d } from './actionScene3d'
 import { cameraInput, type ShotEffect } from './gameShotEffects3d'
 import { costEnd, costRow, costStart, type CostRow } from './effectCost3d'
@@ -765,14 +765,14 @@ export class LevelEffects3dLayer implements ActionLayer3d {
     this.trails = new Trails(ctx.root, null)
     const url = ctx.levelEffectsUrl
     const match = url?.match(/^(.*)\/mesh\.glb(\?.*)?$/)
-    this.files = match ? new EffectFiles(resolve(`${match[1]}/mesh/fx`), match[2] ?? '') : null
+    this.files = match ? new EffectFiles(serverUrl(`${match[1]}/mesh/fx`), match[2] ?? '') : null
     // The scenario's own placed lens flares share the files' `.fx` base (the same dir, the same
     // `fx-<bitmap>.png` names, written by the same Go writer, internal/weapons/level_effects.go).
     // They are no noticed effect's: a noticed-only layer makes none.
-    this.lensFlares = match && !forge && this.built ? new LevelLensFlares3d(ctx.root, resolve(`${match[1]}/mesh/fx`), match[2] ?? '') : null
+    this.lensFlares = match && !forge && this.built ? new LevelLensFlares3d(ctx.root, serverUrl(`${match[1]}/mesh/fx`), match[2] ?? '') : null
     if (match) {
       const file = forge ? 'forge_object_effects.json' : 'level_effects.json'
-      const read = fetch(resolve(`${match[1]}/mesh/fx/${file}${match[2] ?? ''}`), { signal: this.abort.signal })
+      const read = fetch(serverUrl(`${match[1]}/mesh/fx/${file}${match[2] ?? ''}`), { signal: this.abort.signal })
         .then(r => r.ok ? r.json() : null).then(v => {
           if (forge) {
             this.index = parseForgeObjectEffects(v, this.fxBuilt)

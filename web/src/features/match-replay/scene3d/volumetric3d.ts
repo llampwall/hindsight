@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import * as THREE from 'three'
 import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js'
+import { sharedResource } from './sharedResources3d'
 import { LEVEL_FOG_AIR, levelFogUniforms, marchedFogDensityScale, type LevelFog } from './lighting'
 import type { PlacedLight } from './placedLights'
 import { coneCosines } from './clusteredLights'
@@ -293,17 +294,16 @@ function marchedHazeUniforms(): Record<string, THREE.IUniform> {
     levelFogColorA: u.levelFogColorA, levelFogColorB: u.levelFogColorB, levelFogAmbient: u.levelFogAmbient,
   }
 }
-let warmTemplate: VolumetricPass | null = null
+const warmTemplate = sharedResource(() => new VolumetricPass(new THREE.PerspectiveCamera(), () => null, new THREE.DirectionalLight()))
 /**
  * volumetricWarmMaterials: the materials of one VolumetricPass kept for the session, for the
  * warm-up to compile. The real pass is made when the level's look is applied, at the countdown,
  * after the warm-up: its three programs then linked inside its first draws (Breaker 2026-11-30:
  * 3.2, 0.9 and 0.8 s shown, cache-master's trace). three shares a program between materials of the
- * same shader, so the real pass finds them built; the template is never disposed.
+ * same shader, so the real pass finds them built; the template lives until the session is released (`sharedResources3d`).
  */
 export function volumetricWarmMaterials(): THREE.Material[] {
-  warmTemplate ??= new VolumetricPass(new THREE.PerspectiveCamera(), () => null, new THREE.DirectionalLight())
-  return warmTemplate.materials()
+  return warmTemplate().materials()
 }
 function target(): THREE.WebGLRenderTarget { return new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }) }
 export class VolumetricPass extends Pass {

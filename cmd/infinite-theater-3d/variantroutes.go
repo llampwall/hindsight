@@ -102,7 +102,7 @@ func variantSharedGLB(root *store.Root, id string, quality meshjobs.Quality) str
 	if p, ok := variantSharedKeys.Load(memo); ok {
 		return p.(string)
 	}
-	meta, err := root.MatchMeta(id)
+	meta, err := matchMetaForBuild(root, id)
 	if err != nil {
 		return ""
 	}
@@ -211,7 +211,7 @@ func buildMatchVariant(ctx context.Context, root *store.Root, id, game, out stri
 			return meshjobs.BuildResult{Bytes: info.Size()}, nil
 		}
 	}
-	meta, err := root.MatchMeta(id)
+	meta, err := matchMetaForBuild(root, id)
 	if err != nil {
 		return meshjobs.BuildResult{}, err
 	}

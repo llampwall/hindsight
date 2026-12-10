@@ -45,10 +45,12 @@ import { roundTransitions } from '../model/roundsLogic'
 
 /**
  * The stem of the "round ended" voice, by language. Extracted from the game (announcer pack
- * provided by the user): EN `327120953`, renamed in a speaking stem.
+ * provided by the user): EN `327120953`, renamed in a speaking stem. The pack is English only:
+ * a French interface plays the same recording (`fr` names the same stem on purpose).
  */
 export const ROUND_OVER_SOUND_STEMS: Readonly<Record<ReplayLocale, string>> = {
   en: 'round_over_en',
+  fr: 'round_over_en',
 }
 
 /**

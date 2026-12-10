@@ -6,7 +6,7 @@ import (
 	"context"
 	"log/slog"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // activeCamoDistortion is the distortion texture of the camo globals' level 2 ("excellent", the

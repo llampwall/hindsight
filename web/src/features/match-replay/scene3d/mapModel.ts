@@ -60,6 +60,7 @@ import { bakedSunOf, sunAngles } from './probes3d'
 import { buildShadowProxies } from './shadowProxy3d'
 import { surfaceFamily, tagSurface } from './surfaceProbe3d'
 import { makeWaterProbe, readWater, waterMaterial } from './water3d'
+import { releaseTexture } from './textureRelease3d'
 
 THREE.BufferGeometry.prototype.computeBoundsTree = computeBoundsTree
 THREE.Mesh.prototype.raycast = acceleratedRaycast
@@ -770,7 +771,7 @@ export async function loadMapModel(buffer: ArrayBuffer, onStep: StepCallback, kt
       unbatch = null
       lightCones?.dispose()
       baked?.dispose()
-      ciel?.texture?.dispose()
+      if (ciel?.texture) releaseTexture(ciel.texture)
       ciel?.cube?.dispose()
       for (const s of reflections) s?.dispose()
       model.dispose()
@@ -1558,7 +1559,7 @@ async function indexSurfaces({ scene, groups, skinned, glass, motion, animations
       }
       for (const m of owned) {
         const layerTextures = (m.userData.textures ?? []) as THREE.Texture[]
-        for (const v of [...Object.values(m), ...layerTextures]) if (v instanceof THREE.Texture) v.dispose()
+        for (const v of [...Object.values(m), ...layerTextures]) if (v instanceof THREE.Texture) releaseTexture(v)
         m.dispose()
       }
     },

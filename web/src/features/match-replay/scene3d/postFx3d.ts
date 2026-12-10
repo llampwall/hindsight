@@ -269,7 +269,7 @@ export function standInSaturate(rgb: [number, number, number], s: number): [numb
  * the knee and psSdrGamma are not undone). With the game grade (`uGameGradeOn`) the game grade
  * applies it at its own place.
  */
-const shaderGrade = {
+export const shaderGrade = {
   name: 'Grade',
   uniforms: { tDiffuse: { value: null }, uGameGradeOn: { value: 0 }, uFilter: { value: new THREE.Vector3(1, 1, 1) }, uPaperWhite: { value: PAPER_WHITE_NITS }, uStandInSaturation: { value: STAND_IN_SATURATION } },
   vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',

@@ -32,9 +32,9 @@ function hudDoc(frags = 2) {
 
 const callouts = prepareCallouts({ version: 1, source: 'level', zones: [{ en: 'Overhang', polygon: [[-1, -1], [1, -1], [1, 1], [-1, 1]], zBottom: -1, zTop: 2 }] })
 
-function renderHud(hud?: HudLevel, withCallouts = false, frags = 2) {
+function renderHud(hud?: HudLevel, withCallouts = false, frags = 2, followedShown = true, killFeed?: boolean) {
   return render(
-    <ReplayHud3d doc={hudDoc(frags)} xuid="A" frameRef={frameRef} locale="en" kills={[]} playWindow={null} timeLimitMs={null} hud={hud} callouts={withCallouts ? callouts : null} />,
+    <ReplayHud3d doc={hudDoc(frags)} xuid="A" frameRef={frameRef} locale="en" kills={[]} playWindow={null} timeLimitMs={null} hud={hud} callouts={withCallouts ? callouts : null} followedShown={followedShown} killFeed={killFeed} />,
   ).container
 }
 
@@ -95,5 +95,29 @@ describe('ReplayHud3d at each HUD level', () => {
 
   it('free view keeps the kill feed', () => {
     expect(renderHud('spectator').querySelector('[role="list"]')).not.toBeNull()
+  })
+
+  it('the host draws its own feed: killFeed false hides the scene feed at every level that has one, the rest of the HUD stays', () => {
+    for (const hud of ['full', 'noReticle', 'spectator'] as const) {
+      expect(renderHud(hud, false, 2, true, true).querySelector('[role="list"]')).not.toBeNull()
+      const container = renderHud(hud, false, 2, true, false)
+      expect(container.querySelector('[role="list"]')).toBeNull()
+      expect(container.querySelector('[data-map-inset="bottom"]')).not.toBeNull()
+    }
+    expect(renderHud('full', false, 2, true, false).textContent).toContain('13')
+  })
+
+  it("the host hides the followed player: nothing of his life is drawn (weapon corner, reticle, place), the score and the feed stay", () => {
+    for (const hud of ['full', 'noReticle'] as const) {
+      const container = renderHud(hud, true, 2, false)
+      expect(container.textContent).not.toContain('13')
+      expect(container.textContent).not.toContain('42')
+      expect(container.querySelector('svg')).toBeNull()
+      expect(container.querySelector('[data-hud-callout]')).toBeNull()
+      expect(container.querySelector('[data-hud-equipment]')).toBeNull()
+      expect(container.querySelector('[data-hud-grenade]')).toBeNull()
+      expect(container.querySelector('[data-map-inset="bottom"]')).not.toBeNull()
+      expect(container.querySelector('[role="list"]')).not.toBeNull()
+    }
   })
 })

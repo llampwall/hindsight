@@ -251,3 +251,18 @@ describe('ShadowSplit', () => {
     expect(t.passes).toHaveLength(0)
   })
 })
+
+describe('ShadowSplit on the session renderer', () => {
+  it('gives the stock pass back on dispose: the next scene\'s split wraps the stock pass, not the last split', () => {
+    const sun = new THREE.DirectionalLight()
+    const f = fakeRenderer(sun)
+    const stock = f.shadowMap.render
+    const first = new ShadowSplit(f.renderer, new THREE.Scene(), sun)
+    expect(f.shadowMap.render).not.toBe(stock)
+    first.dispose()
+    expect(f.shadowMap.render).toBe(stock)
+    const second = new ShadowSplit(f.renderer, new THREE.Scene(), sun)
+    second.dispose()
+    expect(f.shadowMap.render).toBe(stock)
+  })
+})

@@ -179,6 +179,9 @@ func runServe(args []string) error {
 	// The job is shared by pointer, so the routes the mux already bound see the game root.
 	h.coatingsSetup.game = f.game
 	h.callouts.game = f.game
+	h.game = f.game
+	// The pose store is shared by pointer: its source reads the same game folder.
+	h.poses.src = &gamePoseSource{game: f.game}
 	h.callouts.cache.Persist = !f.readOnly
 	// The startup starts the coatings setup through the same job the POST route uses, so a
 	// run is single-flight whichever way it is started.
@@ -276,6 +279,8 @@ type serverHandlers struct {
 	// coatingsSetup is the in-app coatings setup job (serve_coatings_setup.go).
 	coatingsSetup *coatingsSetupJob
 	setup         *setupTracker
+	// game is the game folder the host chose (--game); empty detects the installed game.
+	game string
 	// callouts reads and caches the maps' named areas (serve_callouts.go).
 	callouts *calloutsSource
 	// poses serves the Spartan pose catalog (serve_poses.go).
@@ -487,7 +492,7 @@ func (h serverHandlers) handleReplay(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	raw = replayWithEnrichments(r.Context(), h.root, id, h.labelCat, raw)
+	raw = replayWithEnrichments(r.Context(), h.root, id, h.labelCat, raw, h.game)
 	acceptsGzip := strings.Contains(r.Header.Get("Accept-Encoding"), "gzip")
 	if acceptsGzip {
 		w.Header().Set("Content-Encoding", "gzip")

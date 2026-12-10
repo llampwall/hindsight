@@ -3,11 +3,12 @@
  * Locale — standalone stand-in for LevelUp's generated `lib/i18n/locale`.
  *
  * LevelUp derives this list from `config/locales.toml` at build time. This viewer ships
- * English only, but keeps the same shape (a union type + a known-locales list) so a
- * second language is a one-line addition here, not a redesign.
+ * English (default and fallback) and French, and keeps the same shape (a union type + a
+ * known-locales list): another language is one entry here plus one table per typed text
+ * dictionary, which the compiler then demands.
  */
 
-export const KNOWN_LOCALES = ['en'] as const
+export const KNOWN_LOCALES = ['en', 'fr'] as const
 
 export type Locale = (typeof KNOWN_LOCALES)[number]
 

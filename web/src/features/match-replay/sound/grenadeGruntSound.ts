@@ -23,6 +23,7 @@
  * of the extracted voices from a hash of his xuid, the same for the whole match. INFERRED: the
  * game's real per-player voice choice is not read.
  */
+import { serverUrl } from '@/lib/api/client'
 import { useEffect, useState } from 'react'
 
 import { frameToMs, trackWindow } from '../../../lib/replay/replayLogic'
@@ -34,7 +35,7 @@ import { busPathDb } from './masterBus'
 import type { ReplaySoundEvent } from './replaySoundVariants'
 
 /** Where the sound route serves the event sounds' manifest (`internal/eventsounds`). */
-export const EVENT_SOUND_MANIFEST_URL = '/static/sounds/halo_infinite/events.json'
+export const eventSoundManifestUrl = (): string => serverUrl('/static/sounds/halo_infinite/events.json')
 
 /** The stem prefix of a voice's takes: `grenadethrow_spartan01`, `grenadethrow_spartan01_v2` ... */
 const GRUNT_STEM = /^grenadethrow_spartan(\d\d)(?:_v(\d+))?$/
@@ -289,7 +290,7 @@ export function loadGruntVoicesOnce(fetchFn: typeof fetch | undefined = globalTh
   voicesOnce ??= (async () => {
     if (typeof fetchFn !== 'function') return null
     try {
-      const res = await fetchFn(EVENT_SOUND_MANIFEST_URL)
+      const res = await fetchFn(eventSoundManifestUrl())
       return res.ok ? gruntVoicesOf(await res.json()) : null
     } catch {
       return null

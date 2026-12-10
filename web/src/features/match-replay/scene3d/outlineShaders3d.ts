@@ -6,7 +6,7 @@
  * the scene's depth; a player hidden behind a wall is still traced.
  *
  * The mask is a full-resolution target with one sample a pixel, read texel by texel
- * (`texelFetch`): a covered pixel carries (ally, enemy, 0, player depth), an empty one zeros, as
+ * (`texelFetch`): a covered pixel carries (ally, enemy, highlighted, player depth), an empty one zeros, as
  * the game's outline stencil holds an object index per pixel.
  *
  * The line is the game's outline resolve (`shbc b928f0b9`, Library SOLVED.md "The outline/highlight
@@ -40,7 +40,7 @@ void main() {
   vDepth = -mvPosition.z;
 }`
 
-/** The player in the mask: their side and their depth; the mask keeps them even hidden. */
+/** The player in the mask: their side, whether the host highlights them, and their depth; the mask keeps them even hidden. */
 export const SUBJECT_FRAGMENT = /* glsl */ `
 uniform vec3 uSide;
 varying float vDepth;
@@ -62,6 +62,8 @@ export const LINE_FRAGMENT = /* glsl */ `
 uniform sampler2D tDiffuse;
 uniform sampler2D tMask;
 uniform vec2 uWeight;
+// The host's highlight: the weight scale of a highlighted player (1 when none is drawn) and the mix toward white.
+uniform vec2 uHighlight;
 uniform vec3 uThin;
 uniform vec3 uFade;
 uniform vec2 uBlend;
@@ -69,7 +71,12 @@ uniform vec3 uAlly;
 uniform vec3 uEnemy;
 varying vec2 vUv;
 vec3 inkOf(vec4 q) {
-  return q.r >= q.g ? uAlly : uEnemy;
+  vec3 ink = q.r >= q.g ? uAlly : uEnemy;
+  return q.b > 0.5 ? mix(ink, vec3(1.0), uHighlight.y) : ink;
+}
+// The weight scale of a pixel's player: highlighted ones draw a thicker line.
+float scaleOf(vec4 q) {
+  return q.b > 0.5 ? uHighlight.x : 1.0;
 }
 bool covered(vec4 q) {
   return q.r + q.g >= 0.5;
@@ -106,13 +113,13 @@ void main() {
       }
     }
     if (!edge) return;
-    float a = lineAlpha(0.0, uWeight.y * ramp(here.a, uThin), ramp(here.a, uFade));
+    float a = lineAlpha(0.0, uWeight.y * scaleOf(here) * ramp(here.a, uThin), ramp(here.a, uFade));
     if (a <= 0.0) return;
     gl_FragColor = vec4(addLine(base.rgb, inkOf(here), a), base.a);
     return;
   }
   // The reach: the widest line plus the first ring.
-  int r = int(ceil(uWeight.x)) + 1;
+  int r = int(ceil(uWeight.x * uHighlight.x)) + 1;
   float nearest = 1e9;
   vec4 hit = vec4(0.0);
   for (int y = -r; y <= r; y++) {
@@ -128,7 +135,7 @@ void main() {
     }
   }
   if (nearest > 1e8) return;
-  float a = lineAlpha(nearest - 1.0, uWeight.x * ramp(hit.a, uThin), ramp(hit.a, uFade));
+  float a = lineAlpha(nearest - 1.0, min(uWeight.x * scaleOf(hit), 6.0) * ramp(hit.a, uThin), ramp(hit.a, uFade));
   if (a <= 0.0) return;
   gl_FragColor = vec4(addLine(base.rgb, inkOf(hit), a), base.a);
 }`

@@ -155,6 +155,9 @@ export function collectResources(root: THREE.Object3D): DebugResourceEntry[] {
     if (geometry.index) {
       addArray(geometry.index.array, geometry.index.array.byteLength, { indexCount: geometry.index.count })
     }
+    // The ray index (`computeBoundsTree`, three-mesh-bvh) lives beside the vertices in the page's
+    // memory for as long as the geometry does: its node buffers count with it.
+    for (const buffer of boundsTreeBuffers(geometry)) addArray(buffer, buffer.byteLength, {})
     const materials = Array.isArray(o.material) ? o.material : [o.material]
     for (const material of materials) {
       for (const value of Object.values(material)) addTexture(value)
@@ -181,6 +184,13 @@ export function collectResources(root: THREE.Object3D): DebugResourceEntry[] {
     })
   }
   return out
+}
+
+/** boundsTreeBuffers: the node buffers of a geometry's ray index (three-mesh-bvh's `MeshBVH._roots`), none without one. */
+function boundsTreeBuffers(geometry: THREE.BufferGeometry): readonly ArrayBuffer[] {
+  const tree = (geometry as { boundsTree?: { _roots?: unknown } }).boundsTree
+  const roots = tree?._roots
+  return Array.isArray(roots) ? roots.filter((r): r is ArrayBuffer => r instanceof ArrayBuffer) : []
 }
 
 /** debugSurfaceModelBreakdown: the top `limit` resources of `root` by counted bytes (default 20). */

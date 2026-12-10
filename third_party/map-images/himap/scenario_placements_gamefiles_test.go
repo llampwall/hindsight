@@ -45,7 +45,7 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-files-reader/himodule"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/himodule"
 )
 
 // scCartes : les modules sondes, et ce qu'on attend d'y trouver.

@@ -22,6 +22,7 @@
  * animations are not decoded), the markers' intro animation. How long
  * a marker stays is `PING_MARKER_MS`, a stand-in (not game data).
  */
+import { serverUrl } from '@/lib/api/client'
 import * as THREE from 'three'
 import type { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js'
 
@@ -37,9 +38,11 @@ import type { NavMark3d, NavMarkPart } from './navMarks3d'
 import { navpointScaleAt } from './objectiveNavpoints3d'
 import { cq, NAV_TEXT_EM_PER_SIZE, navpointDistanceText } from './padNavpointMarkers3d'
 import { DOCK_CENTER_X, DOCK_CENTER_Y, gameClampPoint } from './padNavpointMath3d'
+import { xuidShownIn } from './playerVisibility3d'
 import { toThree } from './tracks3d'
 
-const HUD_SET = '/static/weapons-assets/halo_infinite/hud/'
+/** The served folder of the HUD set (sprites, the presentation file), under the server base. */
+const hudSet = (): string => serverUrl('/static/weapons-assets/halo_infinite/hud/')
 
 /** One image of a ping's diamond, as served. */
 interface PingLayer {
@@ -136,7 +139,7 @@ export class PingMarkers3dLayer implements ActionLayer3d {
 
   private async load(): Promise<void> {
     try {
-      const res = await fetch(`${HUD_SET}ping-navpoint.json`)
+      const res = await fetch(`${hudSet()}ping-navpoint.json`)
       if (!res.ok) return
       const data = (await res.json()) as PingStyles | null
       const enemy = styleOf(data?.enemy)
@@ -161,7 +164,7 @@ export class PingMarkers3dLayer implements ActionLayer3d {
     for (const l of [...style.layers].sort((a, b) => a.z - b.z)) {
       if (!(l.alpha > 0)) continue
       const el = document.createElement('div')
-      const mask = `url("${HUD_SET}${l.file}") center / contain no-repeat`
+      const mask = `url("${hudSet()}${l.file}") center / contain no-repeat`
       const scale = l.scale > 0 ? l.scale : 1
       el.style.cssText = `position:absolute;left:0;top:0;transform:translate(-50%,-50%);width:${cq(l.width * scale)};height:${cq(l.height * scale)};opacity:${l.alpha};background:${inkOf(tint(l.color2 ?? l.color), styles.colors)};-webkit-mask:${mask};mask:${mask};pointer-events:none;`
       box.appendChild(el)
@@ -175,7 +178,7 @@ export class PingMarkers3dLayer implements ActionLayer3d {
     let arrow: HTMLDivElement | null = null
     if (style.arrow?.file) {
       arrow = document.createElement('div')
-      const mask = `url("${HUD_SET}${style.arrow.file}") center / contain no-repeat`
+      const mask = `url("${hudSet()}${style.arrow.file}") center / contain no-repeat`
       arrow.style.cssText = `position:absolute;left:0;top:0;transform:translate(-50%,-50%);width:${cq(style.arrow.width)};height:${cq(style.arrow.height)};background:${inkOf(tint('enemy'), styles.colors)};-webkit-mask:${mask};mask:${mask};display:none;pointer-events:none;`
       box.appendChild(arrow)
     }
@@ -192,7 +195,8 @@ export class PingMarkers3dLayer implements ActionLayer3d {
     if (!styles) return
     const ms = frameToMs(frame, this.ctx.doc)
     const seen = seenPings(this.pings, this.ctx.inputs().allegiance.ofXuid)
-    const active = activePingMarkers(seen, ms)
+    // A ping is its pinger's: it follows the host's lists with them.
+    const active = activePingMarkers(seen, ms).filter((a) => xuidShownIn(this.ctx, a.ping.xuid))
     state.seen = seen.length
     state.active = active.length
     const live = new Set<ReplayPingEvent>()
@@ -290,7 +294,7 @@ export class PingMarkers3dLayer implements ActionLayer3d {
       for (const l of [...style.layers].sort((a, b) => a.z - b.z)) {
         if (!(l.alpha > 0)) continue
         const scale = l.scale > 0 ? l.scale : 1
-        parts.push({ kind: 'image', url: `${HUD_SET}${l.file}`, width: l.width * scale, height: l.height * scale, dx: 0, dy: 0, ink: inkOf(tint(l.color2 ?? l.color), styles.colors), alpha: l.alpha })
+        parts.push({ kind: 'image', url: `${hudSet()}${l.file}`, width: l.width * scale, height: l.height * scale, dx: 0, dy: 0, ink: inkOf(tint(l.color2 ?? l.color), styles.colors), alpha: l.alpha })
       }
       const ink = inkOf(tint('enemy'), styles.colors)
       if (m.distanceText) {
@@ -299,7 +303,7 @@ export class PingMarkers3dLayer implements ActionLayer3d {
       }
       if (m.arrow && m.docked && style.arrow) {
         const r = style.arrowOffset ?? 0
-        parts.push({ kind: 'image', url: `${HUD_SET}${style.arrow.file}`, width: style.arrow.width, height: style.arrow.height, dx: Math.cos(m.dockDir) * r, dy: Math.sin(m.dockDir) * r, rotate: m.dockDir - Math.PI / 2, ink, alpha: 1 })
+        parts.push({ kind: 'image', url: `${hudSet()}${style.arrow.file}`, width: style.arrow.width, height: style.arrow.height, dx: Math.cos(m.dockDir) * r, dy: Math.sin(m.dockDir) * r, rotate: m.dockDir - Math.PI / 2, ink, alpha: 1 })
       }
       out.push({ obj: m.obj, scale: m.scale, opacity: navpointOpacityFactor(), parts })
     }
@@ -309,7 +313,7 @@ export class PingMarkers3dLayer implements ActionLayer3d {
   navMarkFiles(): string[] {
     const style = this.styles?.enemy
     if (!style) return []
-    return [...style.layers.map((l) => `${HUD_SET}${l.file}`), ...(style.arrow?.file ? [`${HUD_SET}${style.arrow.file}`] : [])]
+    return [...style.layers.map((l) => `${hudSet()}${l.file}`), ...(style.arrow?.file ? [`${hudSet()}${style.arrow.file}`] : [])]
   }
 
   dispose(): void {

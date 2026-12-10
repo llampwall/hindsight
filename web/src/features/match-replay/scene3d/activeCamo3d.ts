@@ -28,6 +28,7 @@
 import * as THREE from 'three'
 
 import { IndexField, libraryTexture, type FetchJson } from './indexField3d'
+import { sharedResource } from './sharedResources3d'
 
 /** The level's distortion texture, bitm 2178e580 (glgo level 2), exported as fx-2178e580.png (schema 80). */
 export const CAMO_DISTORT_BITM = '2178e580'
@@ -88,8 +89,17 @@ void main() {
 }`
 
 /** The level's distortion texture once the library's is read (`loadCamoDistortion`). */
-let distort: THREE.Texture | null = null
-let distortBase: string | null = null
+const camoDistortion = sharedResource(() => ({
+  /** The library's texture, null until read. */
+  texture: null as THREE.Texture | null,
+  /** The library base the texture is read from (or being read from). */
+  base: null as string | null,
+  dispose(): void {
+    this.texture?.dispose()
+    this.texture = null
+    this.base = null
+  },
+}))
 
 /**
  * loadCamoDistortion reads the weapon library's `active_camo` entry (Go `weapons.ActiveCamo`, schema
@@ -98,10 +108,11 @@ let distortBase: string | null = null
  * texture's load is counted with the index reads (`libraryTexture`).
  */
 export function loadCamoDistortion(base: string, fetchJson?: FetchJson): void {
-  if (distortBase === base) return
-  distortBase = base
+  const held = camoDistortion()
+  if (held.base === base) return
+  held.base = base
   void new IndexField(base, parseActiveCamo, fetchJson).read().then((t) => {
-    if (!t || distortBase !== base) return
+    if (!t || held.base !== base) return
     const tex = libraryTexture(`${base}/${t.file}`, (err) => console.warn('replay 3D: active camo distortion unavailable', t.file, err))
     // D3D's convention, as the other effect textures: v = 0 is the first row.
     tex.flipY = false
@@ -109,8 +120,8 @@ export function loadCamoDistortion(base: string, fetchJson?: FetchJson): void {
     tex.wrapS = tex.wrapT = THREE.RepeatWrapping
     tex.generateMipmaps = true
     tex.minFilter = THREE.LinearMipmapLinearFilter
-    distort?.dispose()
-    distort = tex
+    held.texture?.dispose()
+    held.texture = tex
     for (const m of overlayMaterials) m.uniforms.distortTex!.value = tex
   })
 }
@@ -123,15 +134,14 @@ export function parseActiveCamo(doc: unknown): { file: string; srgb: boolean } |
 }
 
 /** A flat distortion (no offset) until the library's is read. */
-let flatDistort: THREE.DataTexture | null = null
+const flatDistort = sharedResource(() => {
+  const tex = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1)
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping
+  tex.needsUpdate = true
+  return tex
+})
 function distortTexture(): THREE.Texture {
-  if (distort) return distort
-  if (!flatDistort) {
-    flatDistort = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1)
-    flatDistort.wrapS = flatDistort.wrapT = THREE.RepeatWrapping
-    flatDistort.needsUpdate = true
-  }
-  return flatDistort
+  return camoDistortion().texture ?? flatDistort()
 }
 
 /**

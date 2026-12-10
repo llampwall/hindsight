@@ -10,7 +10,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
 )
 
 // TestLumieresForge (LOCAL-CHANGE (infinite-theater-3d)) checks the conversion of a variant's

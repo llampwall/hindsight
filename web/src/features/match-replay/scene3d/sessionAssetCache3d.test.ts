@@ -112,3 +112,19 @@ describe('sessionAssetCache3d warm path', () => {
     expect(weaponCoatLibraryKey(base)).not.toBe(armorLibraryKey(base))
   })
 })
+
+describe('mapModelBytes', () => {
+  it('counts the baked light atlas and the sky texture a map keeps beside its surfaces', async () => {
+    const { mapModelBytes } = await import('./sessionAssetCache3d')
+    const { surfaceModelBytes, textureBytes } = await import('./sessionResourceBytes3d')
+    const root = new THREE.Group()
+    root.add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1)))
+    const irradiance = new THREE.DataTexture(new Uint16Array(64 * 32 * 4), 64, 32, THREE.RGBAFormat, THREE.HalfFloatType)
+    const sky = new THREE.Texture()
+    sky.image = { width: 128, height: 64 }
+    const baked = { atlas: { irradiance } } as unknown as NonNullable<Parameters<typeof mapModelBytes>[0]['baked']>
+    const bytes = mapModelBytes({ root, baked, ciel: { texture: sky, color: null, cube: null, dome: null } })
+    expect(bytes).toBe(surfaceModelBytes(root) + textureBytes(irradiance) + textureBytes(sky))
+    expect(textureBytes(irradiance)).toBeGreaterThan(0)
+  })
+})

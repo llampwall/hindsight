@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"sync"
 	"sync/atomic"
+
+	"github.com/llampwall/infinite-theater-3d/internal/panicguard"
 )
 
 // Workers is the default worker count for a bounded pool: every logical core, at least 1.
@@ -112,7 +114,7 @@ func Run(ctx context.Context, order []int, workers int, progress func(done int),
 		go func() {
 			defer wg.Done()
 			for i := range next {
-				if err := fn(ctx, i); err != nil {
+				if err := guarded(ctx, i, fn); err != nil {
 					fail(err)
 				}
 				if progress != nil {
@@ -165,4 +167,11 @@ func PriorityOrder(n int, keyOf func(i int) string, priority []string) []int {
 		}
 	}
 	return order
+}
+
+// guarded runs fn for one item and turns a panic in it into the item's error: a worker that
+// panics (a truncated game file) would otherwise end the whole process.
+func guarded(ctx context.Context, i int, fn func(ctx context.Context, i int) error) (err error) {
+	defer panicguard.Catch("parallel item", &err)
+	return fn(ctx, i)
 }

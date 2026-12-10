@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+import { lazyImage } from './lazyImage'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { WeaponIcon } from '@/components/ui/WeaponIcon'
 import { resolveToken } from '@/lib/accessibility/resolveToken'
@@ -20,7 +21,7 @@ import { displayClockMs, type ReplayWindowBounds } from '../model/replayWindow'
 import { ReplayHudFeed3d } from './ReplayHudFeed3d'
 import { ReplayKillPopup3d } from './ReplayKillPopup3d'
 import { ShieldHud3d } from './ShieldBar3d'
-import { DAMAGE_ARC_URL, paintDamageArcs } from './damageArcPaint'
+import { damageArcUrl, paintDamageArcs } from './damageArcPaint'
 import { ScoreBar3d, scoreBarSides, type ScoreBarSide } from './ScoreBar3d'
 import { scoreBarObjectivesAt, type ScoreBarObjective } from '../model/scoreBarObjectives'
 import { AMMO_SHADOW_INK, ensureHudColors, WEAPON_BODY_INK, WEAPON_FILL_INK, WEAPON_LINE_INK } from './hudColors'
@@ -86,8 +87,7 @@ const NAME_STYLE = { fontSize: `${HUD_CORNER.countEm}em`, fontWeight: 700 } as c
 const em = ([w, h]: readonly [number, number]) => ({ width: `${w}em`, height: `${h}em` })
 
 /** The game's damage-arc bitmap, loaded once; the canvas layer below paints with it when it is ready. */
-const damageArcImage = new Image()
-damageArcImage.src = DAMAGE_ARC_URL
+const damageArcImage = lazyImage(damageArcUrl)
 
 /**
  * ScoreBanner — the match score and clock, bottom center: drawn at every HUD level (`hudLevel`),
@@ -131,7 +131,12 @@ function ScoreBanner({locale, frame, doc, playWindow, timeLimitMs, leftSide, rig
   return <ScoreBar3d left={leftSide} right={rightSide} clock={formatClock(hudClock(timeLimitMs, displayClockMs(frameToMs(frame, doc), playWindow)))} label={REPLAY_TEXT[locale].scoreBannerLabel} clockLabel={REPLAY_TEXT[locale].scoreBannerClock} objectives={objectives} />
 }
 
-export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, playWindow, timeLimitMs, sceneRef, hud = 'full', callouts = null }: { doc: ReplayDocumentReady; xuid: string; frameRef: RefObject<number>; locale: ReplayLocale; kills: readonly ReplayKill[]; nameOfXuid?: (xuid: string) => string | null; playWindow: ReplayWindowBounds | null; timeLimitMs: number | null; sceneRef?: RefObject<ReplayScene3d | null>; hud?: HudLevel; callouts?: PreparedCallouts | null }) {
+/**
+ * ReplayHud3d — the followed player's HUD. `followedShown` false (the host hides that player): what belongs to their
+ * life (shield, damage arcs, reticle, weapon corner, kill popups, place name) is not drawn; the score, the clock
+ * and the kill feed are. `killFeed` false (the host draws its own feed) drops the feed and nothing else.
+ */
+export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, playWindow, timeLimitMs, sceneRef, hud = 'full', callouts = null, followedShown = true, killFeed = true }: { doc: ReplayDocumentReady; xuid: string; frameRef: RefObject<number>; locale: ReplayLocale; kills: readonly ReplayKill[]; nameOfXuid?: (xuid: string) => string | null; playWindow: ReplayWindowBounds | null; timeLimitMs: number | null; sceneRef?: RefObject<ReplayScene3d | null>; hud?: HudLevel; callouts?: PreparedCallouts | null; followedShown?: boolean; killFeed?: boolean }) {
   const [frame, setFrame] = useState(0)
   const [onEnemy, setOnEnemy] = useState(false)
   // The game's HUD Opacity setting (`hudOpacity`): every HUD screen binds it to its root's opacity,
@@ -150,12 +155,12 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
   // The damage-arc canvas: a full-size layer under the reticle, repainted each frame.
   const damageArcCanvasRef = useRef<HTMLCanvasElement | null>(null)
   // Repaint once the bitmap has loaded (a paused frame would otherwise stay without its arcs).
-  const [damageArcReady, setDamageArcReady] = useState(() => damageArcImage.complete && damageArcImage.naturalWidth > 0)
+  const [damageArcReady, setDamageArcReady] = useState(() => damageArcImage().complete && damageArcImage().naturalWidth > 0)
   useEffect(() => {
     if (damageArcReady) return
     const onLoad = () => setDamageArcReady(true)
-    damageArcImage.addEventListener('load', onLoad)
-    return () => damageArcImage.removeEventListener('load', onLoad)
+    damageArcImage().addEventListener('load', onLoad)
+    return () => damageArcImage().removeEventListener('load', onLoad)
   }, [damageArcReady])
   // The pads' refined presence is kept between live updates (`padPresenceRefiner`, same answer).
   const padRefiner = useMemo(() => padPresenceRefiner(), [])
@@ -182,10 +187,10 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
     raf = requestFrame(tick)
     return () => cancelFrame(raf)
   }, [frameRef, sceneRef, source, hud])
-  const ath = readHud(source, frame, locale)
+  const ath = followedShown ? readHud(source, frame, locale) : null
   const fil = readKillFeed(source, frame)
   const pingFeed = readPingFeed(seenPings(pings, source.allegiance.ofXuid), frameToMs(frame, doc))
-  const popups = readKillPopups(source, frame)
+  const popups = followedShown ? readKillPopups(source, frame) : []
   const combo = readComboScore(source, frame)
   const score = readScoreHud(source, frame)
   // Dead or not yet spawned (`ath` null), the player keeps the score, clock and feed: only
@@ -346,7 +351,7 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
     if (!ctx) return
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     ctx.clearRect(0, 0, w, h)
-    paintDamageArcs(ctx, damageArcs, { x: w / 2, y: h / 2 }, h, damageArcReady ? damageArcImage : null)
+    paintDamageArcs(ctx, damageArcs, { x: w / 2, y: h / 2 }, h, damageArcReady ? damageArcImage() : null)
   }, [frame, damageArcs, damageArcReady])
   const icon = ath?.label?.img ? weaponLineIcon(ath.label.img) : null
   // The away weapon (small, dimmed, left of the upper row) and the selected grenade's label.
@@ -357,10 +362,10 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
   // The levels (`hudLevel`): 2D keeps the score strip, free view adds the kill feed, third person
   // is the full HUD without the aim (reticle, scope masks, Bandit frame), first person is all of it.
   if (hud === 'score') return <div className="pointer-events-none absolute inset-0" style={HUD_STYLE}><div style={hudGroup}>{banner}</div></div>
-  const feed = killFeedShown ? <ReplayHudFeed3d fil={fil} pings={pingFeed} callouts={callouts} locale={locale} nameOfXuid={nameOfXuid} /> : null
+  const feed = killFeedShown && killFeed ? <ReplayHudFeed3d fil={fil} pings={pingFeed} callouts={callouts} locale={locale} nameOfXuid={nameOfXuid} /> : null
   if (hud === 'spectator') return <div className="pointer-events-none absolute inset-0" style={HUD_STYLE}><div style={hudGroup}>{feed}{banner}</div></div>
   // The place name under the game's motion tracker (mapCallouts): bottom left, under the kill feed.
-  const place = calloutName(calloutOfLivesAt(callouts, lives.get(xuid), frame), locale)
+  const place = followedShown ? calloutName(calloutOfLivesAt(callouts, lives.get(xuid), frame), locale) : null
   // The shield-break flood is drawn by the 3D renderer (`replayScene3d` showShieldFlood, `shieldFlood`).
   return <div ref={hudRootRef} className="pointer-events-none absolute inset-0" style={HUD_STYLE}>
     {/* The HUD screens, at the HUD Opacity setting (`hudGroup`). Paint order is kept: the sight

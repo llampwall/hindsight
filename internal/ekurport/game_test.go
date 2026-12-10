@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // TestDeployMatIDsMatchEkur compares the set of "mat " GlobalIDs this index finds across

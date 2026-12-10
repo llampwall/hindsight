@@ -7,6 +7,7 @@
  * can no longer tell apart, without paying for its dozens of draw calls.
  */
 import * as THREE from 'three'
+import { sharedResource } from './sharedResources3d'
 
 /** The silhouette's segments: from one bone to another, at the radius (u) that covers the armor. */
 export const STAND_LIMBS: readonly (readonly [string, string, number])[] = [
@@ -30,7 +31,7 @@ const GRIP_BONE = 'b_r_grip'
 const WEAPON_RADIUS = 0.035
 const PARTS = STAND_LIMBS.length + 1
 /** A radius-1 ellipsoid, stretched along Y for each segment. */
-const UNIT = new THREE.SphereGeometry(1, 8, 6)
+const unitSphere = sharedResource(() => new THREE.SphereGeometry(1, 8, 6))
 
 /** A skeleton's bones by name, looked up once per skeleton (each Spartan copy has one). */
 const bonesBySkeleton = new WeakMap<THREE.Skeleton, Map<string, THREE.Bone>>()
@@ -69,7 +70,7 @@ function bonesOf(skeleton: THREE.Skeleton): Map<string, THREE.Bone> {
 
 /** StandFigure: a player's stick-figure silhouette, an instanced mesh reused frame to frame. */
 export class StandFigure {
-  readonly mesh = new THREE.InstancedMesh(UNIT, undefined, PARTS)
+  readonly mesh = new THREE.InstancedMesh(unitSphere(), undefined, PARTS)
 
   constructor() {
     this.mesh.matrixAutoUpdate = false

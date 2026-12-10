@@ -9,7 +9,7 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // TestShieldDepletedFromGame pins the depleted loop's read (shield_depleted.go): effe 5f5e948b, its

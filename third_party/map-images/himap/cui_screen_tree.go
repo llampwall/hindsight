@@ -25,7 +25,7 @@
 // is loaded at run time as its own tree, not expanded here (CuiNode.Subscreen).
 package himap
 
-import "github.com/JGtm/halo-infinite-files-reader/mapvar"
+import "github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
 
 // cuiScreenComponentID is the id of the "screen" pseudo-component of every screen's overlay.
 const cuiScreenComponentID = 0xf33f83e5a806494b

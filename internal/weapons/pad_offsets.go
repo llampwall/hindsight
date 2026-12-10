@@ -16,8 +16,8 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
 	"github.com/llampwall/infinite-theater-3d/internal/weaponicons"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // readGroundScales reads the ground scale of each model key's object tag (a weapon or an equipment

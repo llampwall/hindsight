@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- A match you fetch from the app starts building its map and its Forge object layer as soon as the first part of its film and its map variant are stored, while the rest of the film downloads, so opening it waits less. A build that fails this early is not remembered as a failure: opening the match builds it as before.
+
+- The scene package a host installs now carries its own types and prepares its own document. `scene3d.d.ts` is one file with no import, everything `mountScene` exports and the types those reference, so a host no longer describes the surface by hand (a hand-written copy had missed an ink the scene reads on its first image); the build fails when that file is missing or reaches into the sources. `host.document` takes the replay document exactly as the server serves it, and the scene runs it through its own boundary once per document (the full rate of the lives and of the projectiles, the partial grenade detonation, the lists read by life): the host no longer copies that boundary. `host.doc`, the document prepared by the host, is gone. `npm run pack:embed` builds the archive (a `.tgz`) whose `package.json` points at the types.
+- The scene speaks French. A host that passes a French locale (`fr`, `fr-FR`...) gets every text of the 3D view and of the replay in French, with the game's own French names for equipment; any other language still gets English. The announcer voices stay the English recordings, the only ones delivered. Weapon-spot names over the 3D map now follow the host's language instead of staying in English.
+
 ## 0.2.8
 
 First person sounds and feels like the game's own:

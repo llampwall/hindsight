@@ -22,6 +22,7 @@
  * (`weaponFullIcon.ts`'s pattern) — not by weapon key, so no extra per-weapon table is needed on
  * this side.
  */
+import { serverUrl } from '@/lib/api/client'
 
 /** Damage type values, matching internal/weaponicons/damagetype.go's Go constants. */
 export const DAMAGE_NONE = 0
@@ -45,13 +46,13 @@ export const DAMAGE_TYPE_COLOR: Readonly<Record<number, string>> = {
   [DAMAGE_POWER]: '#fae5b6', // "ammo_power", 0xb3d34ca8
 }
 
-const JEU_BASE = '/static/weapons-assets/halo_infinite/jeu/'
+const jeuBase = (): string => serverUrl('/static/weapons-assets/halo_infinite/jeu/')
 const DAMAGE_TILE_SEG = 'dmgtile-'
 const ICON_INDEX_RE = /\/jeu\/(?:contour|silhouette|hudline|hudbody)-(\d+)\.png$/
 
 /** damageGlyphUrl: the boxed glyph atlas's URL for one frame (0-6). */
 export function damageGlyphUrl(frame: number): string {
-  return `${JEU_BASE}${DAMAGE_TILE_SEG}${String(frame).padStart(2, '0')}.png`
+  return `${jeuBase()}${DAMAGE_TILE_SEG}${String(frame).padStart(2, '0')}.png`
 }
 
 /**
@@ -59,7 +60,7 @@ export function damageGlyphUrl(frame: number): string {
  * (0-6): the one the weapon screen (`cusc` f79ae875, widget 0x6a9a81aa) draws in the name tag's chip.
  */
 export function damageGlyphCornerUrl(frame: number): string {
-  return `${JEU_BASE}dmgglyph-${String(frame).padStart(2, '0')}.png`
+  return `${jeuBase()}dmgglyph-${String(frame).padStart(2, '0')}.png`
 }
 
 /** iconIndexFromUrl: the atlas index baked into a weapon icon URL ("…/jeu/contour-07.png" -> 7,
@@ -88,7 +89,7 @@ let cached: Promise<Map<number, number>> | null = null
  */
 export function fetchDamageTypeIndex(): Promise<Map<number, number>> {
   if (!cached) {
-    cached = fetch(`${JEU_BASE}index.json`)
+    cached = fetch(`${jeuBase()}index.json`)
       .then((res) => (res.ok ? (res.json() as Promise<IconIndexEntry[]>) : []))
       .then((entries) => {
         const m = new Map<number, number>()

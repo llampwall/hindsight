@@ -6,7 +6,7 @@ import (
 	"image"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-map-images/bitmapdecode"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/bitmapdecode"
 )
 
 // rg8 is format 3 of the shared decoder table: 2 bytes per pixel, tight rows.

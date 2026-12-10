@@ -26,6 +26,7 @@ import * as THREE from 'three'
 import { sceneGrab } from './activeCamo3d'
 import { viewPvExposure } from './autoExposure3d'
 import { IndexField, libraryTexture } from './indexField3d'
+import { sharedResource } from './sharedResources3d'
 
 /** The lens material's glTF name (himap writes `mat_<tag id>`). */
 export const SCOPE_LENS_MATERIAL = 'mat_d070ed05'
@@ -150,16 +151,13 @@ void main() {
   gl_FragColor = vec4(col, 1.0);
 }`
 
-let blank: THREE.DataTexture | null = null
 /** A black 1x1 texture: the slots whose bitmap is not exported, and the empty CVW mask. */
-function blankTexture(): THREE.DataTexture {
-  if (!blank) {
-    blank = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1)
-    blank.wrapS = blank.wrapT = THREE.RepeatWrapping
-    blank.needsUpdate = true
-  }
-  return blank
-}
+const blankTexture = sharedResource(() => {
+  const tex = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1)
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping
+  tex.needsUpdate = true
+  return tex
+})
 
 const v3 = (c: readonly number[]) => new THREE.Color(c[0], c[1], c[2])
 
@@ -211,14 +209,24 @@ export function parseScopeLens(doc: unknown): ScopeLensBitmaps | null {
 }
 
 const lensMaterials = new Set<THREE.ShaderMaterial>()
-let lensTextures: { tScan: THREE.Texture; tHzBar: THREE.Texture; tUi: THREE.Texture } | null = null
-let lensField: { base: string; field: IndexField<ScopeLensBitmaps> } | null = null
+/** The lens bitmaps once read, and the read they came from; released with the session. */
+const lensState = sharedResource(() => ({
+  textures: null as { tScan: THREE.Texture; tHzBar: THREE.Texture; tUi: THREE.Texture } | null,
+  field: null as { base: string; field: IndexField<ScopeLensBitmaps> } | null,
+  dispose(): void {
+    this.field?.field.dispose()
+    this.field = null
+    if (this.textures) for (const tex of Object.values(this.textures)) tex.dispose()
+    this.textures = null
+  },
+}))
 
 function applyLensTextures(m: THREE.ShaderMaterial): void {
-  if (!lensTextures) return
-  m.uniforms.tScan!.value = lensTextures.tScan
-  m.uniforms.tHzBar!.value = lensTextures.tHzBar
-  m.uniforms.tUi!.value = lensTextures.tUi
+  const textures = lensState().textures
+  if (!textures) return
+  m.uniforms.tScan!.value = textures.tScan
+  m.uniforms.tHzBar!.value = textures.tHzBar
+  m.uniforms.tUi!.value = textures.tUi
 }
 
 /**
@@ -226,12 +234,13 @@ function applyLensTextures(m: THREE.ShaderMaterial): void {
  * files) and gives them to every lens material, now and later. A texture swap keeps the program.
  */
 export function loadScopeLensBitmaps(base: string): void {
-  if (lensField?.base === base) return
-  lensField?.field.dispose()
+  const state = lensState()
+  if (state.field?.base === base) return
+  state.field?.field.dispose()
   const field = new IndexField(base, parseScopeLens)
-  lensField = { base, field }
+  state.field = { base, field }
   void field.read().then((b) => {
-    if (!b || lensField?.field !== field) return
+    if (!b || state.field?.field !== field) return
     const load = (t: LensTexture) => {
       const tex = libraryTexture(`${base}/${t.file}`, (err) => console.warn('replay 3D: scope lens bitmap unavailable', t.file, err))
       tex.flipY = false
@@ -239,7 +248,7 @@ export function loadScopeLensBitmaps(base: string): void {
       tex.wrapS = tex.wrapT = THREE.RepeatWrapping
       return tex
     }
-    lensTextures = { tScan: load(b.scan), tHzBar: load(b.hzBar), tUi: load(b.ui) }
+    state.textures = { tScan: load(b.scan), tHzBar: load(b.hzBar), tUi: load(b.ui) }
     for (const m of lensMaterials) applyLensTextures(m)
   })
 }
@@ -345,7 +354,7 @@ export function buildScopeLens(root: THREE.Object3D): THREE.Mesh[] {
       debug.depthOk = depth !== null
       debug.depthSize = depth ? [depth.image.width, depth.image.height] : null
       debug.cvwOk = mask !== null
-      debug.textures = lensTextures !== null
+      debug.textures = lensState().textures !== null
       u.cameraNear!.value = cam.near
       u.cameraFar!.value = cam.far
       u.uTime!.value = performance.now() / 1000
@@ -386,7 +395,7 @@ function markProxy(m: THREE.Mesh): THREE.Mesh {
  * out: whether they carry the bit is unknown.
  */
 const CVW_SIZE = 256
-const cvwOverride = new THREE.MeshBasicMaterial({ colorWrite: false, fog: false, toneMapped: false })
+const cvwOverride = sharedResource(() => new THREE.MeshBasicMaterial({ colorWrite: false, fog: false, toneMapped: false }))
 /** The same program, hidden (material.visible false keeps it in the warm-up's traversal, drawing nothing). */
 function cvwWarmMaterial(): THREE.MeshBasicMaterial {
   const m = new THREE.MeshBasicMaterial({ colorWrite: false, fog: false, toneMapped: false })
@@ -397,13 +406,25 @@ const cvwScene = new THREE.Scene()
 cvwScene.matrixWorldAutoUpdate = false
 const cvwCam = new THREE.PerspectiveCamera()
 cvwCam.matrixWorldAutoUpdate = false
-let cvwTarget: THREE.WebGLRenderTarget | null = null
-let cvwFrame = -1
-let cvwSubjects: () => readonly THREE.Object3D[] = () => []
+/**
+ * The mask's target (made on the first draw), the render frame it was last drawn in, and the roots
+ * it draws (the scene's own closure: released with the session, so it keeps no scene).
+ */
+const cvwMask = sharedResource(() => ({
+  target: null as THREE.WebGLRenderTarget | null,
+  frame: -1,
+  subjects: (() => []) as () => readonly THREE.Object3D[],
+  dispose(): void {
+    this.target?.dispose()
+    this.target = null
+    this.frame = -1
+    this.subjects = () => []
+  },
+}))
 
 /** setScopeLensSubjects names the roots the CVW mask draws (the players' Spartan copies). */
 export function setScopeLensSubjects(roots: () => readonly THREE.Object3D[]): void {
-  cvwSubjects = roots
+  cvwMask().subjects = roots
 }
 
 function shown(o: THREE.Object3D): boolean {
@@ -413,11 +434,12 @@ function shown(o: THREE.Object3D): boolean {
 
 function renderCvwMask(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera): THREE.DepthTexture | null {
   if (!camera.isPerspectiveCamera) return null
-  if (renderer.info.render.frame === cvwFrame) return cvwTarget?.depthTexture ?? null
-  const roots = cvwSubjects().filter(shown)
+  const mask = cvwMask()
+  if (renderer.info.render.frame === mask.frame) return mask.target?.depthTexture ?? null
+  const roots = mask.subjects().filter(shown)
   if (!roots.length) return null
-  if (!cvwTarget) {
-    cvwTarget = new THREE.WebGLRenderTarget(CVW_SIZE, CVW_SIZE, { depthBuffer: true, depthTexture: new THREE.DepthTexture(CVW_SIZE, CVW_SIZE), generateMipmaps: false })
+  if (!mask.target) {
+    mask.target = new THREE.WebGLRenderTarget(CVW_SIZE, CVW_SIZE, { depthBuffer: true, depthTexture: new THREE.DepthTexture(CVW_SIZE, CVW_SIZE), generateMipmaps: false })
   }
   const target = renderer.getRenderTarget()
   const face = renderer.getActiveCubeFace()
@@ -439,9 +461,9 @@ function renderCvwMask(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveC
   // The players' roots as the mask scene's children, without reparenting them (their world
   // matrices are this frame's; the scene does not update them).
   cvwScene.children = roots as THREE.Object3D[]
-  cvwScene.overrideMaterial = cvwOverride
+  cvwScene.overrideMaterial = cvwOverride()
   try {
-    renderer.setRenderTarget(cvwTarget)
+    renderer.setRenderTarget(mask.target)
     renderer.clear(true, true, false)
     renderer.render(cvwScene, cvwCam)
   } finally {
@@ -450,8 +472,8 @@ function renderCvwMask(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveC
     renderer.shadowMap.autoUpdate = shadowAuto
     renderer.xr.enabled = xr
   }
-  cvwFrame = renderer.info.render.frame
-  return cvwTarget.depthTexture
+  mask.frame = renderer.info.render.frame
+  return mask.target.depthTexture
 }
 
 /** releaseScopeLens frees the overlays `buildScopeLens` made. */

@@ -27,6 +27,7 @@ import type { Coat } from './armorCoat3d'
 import { ZONES } from './armorCoating3d'
 import { VEC4_PER_SLOT } from './armorMaterial3d'
 import { cloneMaterial } from './cloneMaterial3d'
+import { sharedResource } from './sharedResources3d'
 
 /** The alpha blend mode the reader writes as `extras.melange` (`himap.MelangeAlpha`). */
 const MELANGE_ALPHA = 3
@@ -138,7 +139,11 @@ export function isHologram(m: THREE.Material): m is THREE.MeshStandardMaterial {
 }
 
 /** missingHoloTexture stands in for a texture the blade's GLB does not bind: black, as the game's own default reads. */
-let missingHoloTexture: THREE.DataTexture | null = null
+const missingHoloTexture = sharedResource(() => {
+  const tex = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, THREE.RGBAFormat)
+  tex.needsUpdate = true
+  return tex
+})
 
 /**
  * hologramExposureMult is the program's day/night mix (himap `HologramExposure`'s own day/night
@@ -237,10 +242,6 @@ function hologramShader(shader: THREE.WebGLProgramParametersWithUniforms, unifor
  * transform `h` says.
  */
 function hologramUniforms(h: HologramExtras, loadTexture: HologramTextureLoader | null): HologramUniforms {
-  if (!missingHoloTexture) {
-    missingHoloTexture = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, THREE.RGBAFormat)
-    missingHoloTexture.needsUpdate = true
-  }
   const exposure = Number.isFinite(h.exposure) ? (h.exposure as number) : 1
   const u: HologramUniforms = {
     holoRevealColor: { value: new THREE.Vector3(...(h.revealColor ?? [0, 0, 0])) },
@@ -252,7 +253,7 @@ function hologramUniforms(h: HologramExtras, loadTexture: HologramTextureLoader 
   for (const n of HOLOGRAM_VALUES) u[`holoV_${n}`] = { value: Number.isFinite(h.values?.[n]) ? h.values[n] : 0 }
   for (const r of HOLOGRAM_ROLES) {
     const xf = h.transforms?.[r] ?? [1, 1, 0, 0]
-    u[`holo_${r}`] = { value: missingHoloTexture }
+    u[`holo_${r}`] = { value: missingHoloTexture() }
     u[`holo_${r}Xf`] = { value: new THREE.Vector4(...xf) }
     // onyx does not yet carry a per-texture signed (BC5-style -1..1) flag from the reader
     // (himap/hologram.go); every Hologram texture reads unsigned until that gap is closed.

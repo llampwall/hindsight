@@ -5,16 +5,52 @@
  * The lifted scene/UI code calls a handful of `api.*` methods (getResponse, get,
  * getWithHeader, head, getBlob) to fetch mesh/armor/weapon assets from the LevelUp
  * backend. This viewer has no backend: `api` here is a plain `fetch` wrapper against
- * `API_BASE_URL` (empty by default, so paths resolve against the dev server / the
- * `public/` folder), with the same method shapes so the lifted files need no edits.
+ * the server base (`serverUrl`, empty by default, so paths resolve against the dev server /
+ * the `public/` folder), with the same method shapes so the lifted files need no edits.
  * There is no session, no title header, no cross-title guard: none of that exists in
  * a standalone single-match viewer.
  */
 
-const BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? ''
+/**
+ * The server's address, in one place. Every `/api/...` and `/static/...` address of the web
+ * code is made by `serverUrl` (or handed to the `api` methods below, which call it), so a host
+ * page that serves the data under a prefix sets it once with `setServerBase`. The base is empty by
+ * default (or `VITE_API_BASE_URL` at build time): the standalone app's addresses stay relative.
+ */
+let serverBase = normalizeBase((import.meta.env.VITE_API_BASE_URL as string | undefined) ?? '')
 
-/** Base URL for callers that build a GLTFLoader resource path by hand. */
-export const API_BASE_URL = BASE_URL
+function normalizeBase(base: string): string {
+  return base.replace(/\/+$/, '')
+}
+
+/**
+ * setServerBase sets the base every server address is made under (e.g. `/api/v1/scene3d`, or an
+ * absolute URL); trailing slashes are dropped and an empty base restores the relative addresses.
+ * It must not be a prefix of an application path (`/api/matches`, `/static/...`): an address under
+ * the base is taken as already made (see `serverUrl`).
+ */
+export function setServerBase(base: string): void {
+  serverBase = normalizeBase(base)
+}
+
+/** getServerBase is the base now in force ('' when none). */
+export function getServerBase(): string {
+  return serverBase
+}
+
+const ABSOLUTE = /^([a-z][a-z0-9+.-]*:|\/\/)/i
+
+/**
+ * serverUrl is the address of `path` (an application path such as `/api/weapons`) under the
+ * server base. It applies the base once: an absolute URL (`https:`, `blob:`, `data:`, `//host`) and
+ * an address already under the base come back as they are, so a made address can travel through
+ * several layers (a loader's base path, the `api` client) without being prefixed twice.
+ */
+export function serverUrl(path: string): string {
+  if (serverBase === '' || ABSOLUTE.test(path)) return path
+  if (path === serverBase || path.startsWith(`${serverBase}/`)) return path
+  return `${serverBase}${path}`
+}
 
 export interface ApiError {
   code: string
@@ -25,11 +61,6 @@ export interface ApiError {
 
 export interface CallOptions {
   signal?: AbortSignal
-}
-
-/** resolve a path against the API base (absolute URLs pass through unchanged). */
-export function resolve(path: string): string {
-  return path.startsWith('http://') || path.startsWith('https://') ? path : `${BASE_URL}${path}`
 }
 
 async function toApiError(response: Response): Promise<ApiError> {
@@ -44,7 +75,7 @@ async function toApiError(response: Response): Promise<ApiError> {
 }
 
 async function send(method: string, path: string, options?: CallOptions): Promise<Response> {
-  const response = await fetch(resolve(path), { method, signal: options?.signal })
+  const response = await fetch(serverUrl(path), { method, signal: options?.signal })
   if (!response.ok) throw await toApiError(response)
   return response
 }

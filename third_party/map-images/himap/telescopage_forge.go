@@ -27,7 +27,7 @@ import (
 	"context"
 	"math"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
 )
 
 // telescopage (LOCAL-CHANGE (infinite-theater-3d)): how a telescoping type turns an object's

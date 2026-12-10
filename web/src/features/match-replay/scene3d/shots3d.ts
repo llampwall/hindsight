@@ -86,6 +86,7 @@ import {
   widenedMaterial,
   type ArcStroke,
 } from './shockArcShot3d'
+import { slotShown } from './playerVisibility3d'
 import { ShooterRecoil } from './recoilShots3d'
 import { aimDirThree, toThree } from './tracks3d'
 import { viewGripOf } from './viewGrip3d'
@@ -387,6 +388,7 @@ export class Shots3dLayer implements ActionLayer3d {
         const e = this.sorted[i]
         // Past its own weapon's life (the window is the longest weapon's): nothing left to draw.
         if (frame - e.time > Math.max(this.lifeOf(i, e), hold) * fps) continue
+        if (!slotShown(this.ctx, e.slot, e.frame)) continue
         const fp = e.slot === firstPerson
         if (!this.hasPath(e, fp)) {
           if (fresh > 0 && performance.now() >= until) continue

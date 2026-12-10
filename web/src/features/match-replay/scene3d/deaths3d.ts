@@ -39,6 +39,7 @@ import { drawRecorder, killIdsOf, ledgerId } from './drawRecorder3d'
 import { bodyPosition, DEATH_CAM } from './deathCamera3d'
 import { fallKindOf, type FallKind } from './fall3d'
 import { FRAME_BUDGET_MS, RagdollBakery, type BakeryStats } from './ragdollBakery3d'
+import { xuidShownIn, xuidsShownIn } from './playerVisibility3d'
 import { aimDirThree, toThree } from './tracks3d'
 
 const CROSS_ARM = new THREE.Vector3(0.5, 0.03, 0.08)
@@ -109,12 +110,14 @@ export class Deaths3dLayer implements ActionLayer3d {
     const [from, to] = lingeringRange(this.deaths, frame, hold)
     for (let i = from; i < to; i++) {
       const d = this.deaths[i]
-      if (inputs.show.kills) {
+      // The victim's body is the victim's alone; the marker names the killer too: it shows when either is.
+      const victimShown = xuidShownIn(this.ctx, d.victim)
+      if (inputs.show.kills && xuidsShownIn(this.ctx, [d.killer, d.victim])) {
         const before = drawRecorder.adds
         this.draw(d, frame - d.frame, inputs.shotHoldFrames)
         if (drawRecorder.on && d.killId && drawRecorder.adds > before) drawRecorder.mark(d.killId, 'deaths3d/marker')
       }
-      if (d.body && d.body.start <= frame) {
+      if (d.body && d.body.start <= frame && victimShown) {
         const before = drawRecorder.adds
         this.drawBody(d, d.body, (frame - d.body.start) / fps)
         if (drawRecorder.on && d.body.slot !== undefined && drawRecorder.adds > before) drawRecorder.mark(ledgerId.death(d.body.slot), 'corpses3d/body')

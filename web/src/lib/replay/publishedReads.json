@@ -1,0 +1,14 @@
+{
+  "note": "What the scene reads of the document the published decoder writes. Keys are the JSON names as served. internal/build/publishedcontract checks every name against the shape file of the decoder version go.mod requires; publishedReads.test.ts checks this file against publishedDocument.ts.",
+  "derived": ["damages", "actions"],
+  "documentKeys": ["frameIntervalMs"],
+  "channels": {
+    "damage": ["t", "slot", "by", "effect", "category"],
+    "gestures": ["t", "ms", "place", "kind"],
+    "reloads": ["t", "ms", "place"],
+    "vitals": ["t", "ms", "slot", "sh", "hp"],
+    "stances": ["kind", "t0", "ms0", "slot"],
+    "roster": ["filmIndex", "xuid", "bot", "name"],
+    "tracks": ["slot", "xuid", "bot", "startFrame", "endFrame"]
+  }
+}

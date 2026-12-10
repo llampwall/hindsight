@@ -46,7 +46,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/JGtm/halo-infinite-files-reader/ooz"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/ooz"
 )
 
 const (
@@ -160,6 +160,10 @@ func Open(path string) (*Module, error) {
 		_ = proj.ferme()
 		return nil, fmt.Errorf("himodule: missing mohd magic (%s)", path)
 	}
+	if err := checkTables(int64(len(data)), int64(u32(data, 0x10)), int64(u32(data, 0x2C)), int64(u32(data, offHdrResCount))); err != nil {
+		_ = proj.ferme()
+		return nil, fmt.Errorf("%w (%s)", err, path)
+	}
 	m := &Module{
 		data:      data,
 		projData:  proj,
@@ -174,6 +178,24 @@ func Open(path string) (*Module, error) {
 	}
 	m.loadHd1(path)
 	return m, nil
+}
+
+// checkTables refuses a header whose counts cannot fit in a file of size bytes: the entry
+// table, the block table and the resource table all live inside the file, so a count that
+// needs more room than the file has is a truncated or hostile archive (a copy cut short, a
+// game update in progress). Every later read of those tables is then in range.
+// LOCAL-CHANGE (infinite-theater-3d): added, the original trusted the header counts.
+func checkTables(size, fileCount, numBlocks, resCount int64) error {
+	if headerSize+fileCount*entryStride > size {
+		return fmt.Errorf("himodule: header announces %d entries, more than the file holds (%d bytes)", fileCount, size)
+	}
+	if numBlocks*blockEntrySize > size {
+		return fmt.Errorf("himodule: header announces %d blocks, more than the file holds (%d bytes)", numBlocks, size)
+	}
+	if resCount*4 > size {
+		return fmt.Errorf("himodule: header announces %d resources, more than the file holds (%d bytes)", resCount, size)
+	}
+	return nil
 }
 
 // Close relache la projection de l'archive et ferme son compagnon.
@@ -363,7 +385,7 @@ func (m *Module) Extract(f File) ([]byte, error) {
 	}
 	if f.BlockCount == 0 {
 		base := dbase + int(f.DataOffset)
-		if base < 0 || base+f.CompSize > len(buf) {
+		if base < 0 || f.CompSize < 0 || f.UncompSize < 0 || base+f.CompSize > len(buf) {
 			return nil, fmt.Errorf("himodule: resource out of bounds")
 		}
 		src := buf[base : base+f.CompSize]
@@ -374,14 +396,21 @@ func (m *Module) Extract(f File) ([]byte, error) {
 		}
 		return ooz.Decompress(src, f.UncompSize)
 	}
+	if f.UncompSize < 0 || f.FirstBlock < 0 || f.BlockCount < 0 || f.FirstBlock+f.BlockCount > m.numBlocks {
+		return nil, fmt.Errorf("himodule: blocks %d..%d outside the %d of the module",
+			f.FirstBlock, f.FirstBlock+f.BlockCount, m.numBlocks)
+	}
 	out := make([]byte, f.UncompSize)
 	for i := f.FirstBlock; i < f.FirstBlock+f.BlockCount; i++ {
 		b := m.blockOff + i*blockEntrySize
+		if b < 0 || b+blockEntrySize > len(m.data) {
+			return nil, fmt.Errorf("himodule: block %d table entry out of bounds", i)
+		}
 		co, cs := int(u32(m.data, b)), int(u32(m.data, b+4))
 		dorel, ds := int(u32(m.data, b+8)), int(u32(m.data, b+12))
 		comp := u32(m.data, b+16)
 		base := dbase + int(f.DataOffset) + co
-		if base < 0 || base+cs > len(buf) || dorel+ds > len(out) {
+		if base < 0 || cs < 0 || dorel < 0 || ds < 0 || base+cs > len(buf) || dorel+ds > len(out) {
 			return nil, fmt.Errorf("himodule: block %d out of bounds", i)
 		}
 		src := buf[base : base+cs]

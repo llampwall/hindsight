@@ -19,7 +19,7 @@ import (
 	"math"
 	"slices"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
 )
 
 // PosesVariante holds a variant layer's shared geometries and their placements.

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+import { serverUrl } from '@/lib/api/client'
 import { useEffect, useState } from 'react'
 
 import { qualityQuery, type MeshQuality } from '../lib/api/standalone'
@@ -17,7 +18,7 @@ export function useVariantSource(matchId: string, quality?: MeshQuality): { path
     const controller = new AbortController()
     // The quality query goes after the route's last segment (`variant/state?quality=high`,
     // `variant.glb?quality=high`); placed after `variant` it would swallow the segment.
-    const base = `/api/matches/${encodeURIComponent(matchId)}/variant`
+    const base = serverUrl(`/api/matches/${encodeURIComponent(matchId)}/variant`)
     const q = qualityQuery(quality)
     // The result is keyed by match AND quality, so a quality switch reads as a fresh request
     // (pending) until the new quality's check settles, not as a stale standard layer.

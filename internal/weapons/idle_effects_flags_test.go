@@ -5,8 +5,8 @@ package weapons
 import (
 	"testing"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
-	"github.com/JGtm/halo-infinite-map-images/library"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/library"
 )
 
 // TestEmitterFlagsMatcherPairsByRelativeAngles: the Shock Rifle's arc systems (1e471031, event 0,

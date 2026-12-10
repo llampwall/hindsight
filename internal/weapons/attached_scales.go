@@ -14,8 +14,8 @@ package weapons
 import (
 	"fmt"
 
-	"github.com/JGtm/halo-infinite-map-images/library"
 	"github.com/llampwall/infinite-theater-3d/internal/weaponicons"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/library"
 )
 
 // AttachedScales is one object's attachments, each with the names of the functions scaling it, and

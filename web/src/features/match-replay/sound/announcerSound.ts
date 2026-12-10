@@ -72,6 +72,7 @@ export const ROUND_OVER_CALL = 'round_over'
 export const ANNOUNCER_LINES: AnnouncerLines = {
   [ROUND_OVER_CALL]: {
     en: { stem: ROUND_OVER_SOUND_STEMS.en, durationMs: 1_713 },
+    fr: { stem: ROUND_OVER_SOUND_STEMS.fr, durationMs: 1_713 },
   },
 }
 
