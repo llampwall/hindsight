@@ -25,12 +25,12 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
 	"github.com/llampwall/infinite-theater-3d/internal/spartanpieces"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
 	"github.com/llampwall/infinite-theater-3d/internal/texcompress"
 	"github.com/llampwall/infinite-theater-3d/internal/weaponicons"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // hasMatchMvar says whether the match's map variant file is in the store (the variant

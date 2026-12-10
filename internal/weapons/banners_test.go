@@ -8,7 +8,7 @@ package weapons
 import (
 	"testing"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 func TestBannerFile(t *testing.T) {

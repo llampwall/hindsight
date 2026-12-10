@@ -44,8 +44,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/JGtm/halo-infinite-files-reader/himodule"
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/himodule"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
 )
 
 // GroupePalette : le groupe d'une palette de materiaux d'un objet Forge.

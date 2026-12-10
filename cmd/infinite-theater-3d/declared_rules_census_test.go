@@ -17,7 +17,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-film-decoder/replay"
 	"github.com/llampwall/infinite-theater-3d/internal/build"
 	"github.com/llampwall/infinite-theater-3d/internal/mapmesh"
 )
@@ -111,7 +110,7 @@ func TestDeclaredRulesCensus(t *testing.T) {
 				diffs = append(diffs, fmt.Sprintf("%s %-22s name %-26q declared %-12q  was %v  now %v", id, rule, stats.Name, mode, old, now))
 			}
 		}
-		oldTarget, okT := replay.ScoreTarget(stats.Name)
+		oldTarget, okT := censusOldScoreTarget(stats.Name)
 		newTarget, okN := decl.ScoreToWin()
 		add("score target", fmt.Sprint(oldTarget, okT), fmt.Sprint(newTarget, okN))
 		oldReg, okR := censusOldRegulation(stats.Name)

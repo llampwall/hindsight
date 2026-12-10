@@ -26,7 +26,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-files-reader/himodule"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/himodule"
 )
 
 func zpMM3(data []byte) uint32 {

@@ -13,9 +13,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
 	"github.com/llampwall/infinite-theater-3d/internal/ekurport"
 	"github.com/llampwall/infinite-theater-3d/internal/weaponicons"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 func padIndexes(t *testing.T) (*himap.ModuleIndex, *himap.ModuleIndex) {

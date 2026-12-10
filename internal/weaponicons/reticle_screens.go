@@ -33,9 +33,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/JGtm/halo-infinite-map-images/bitmapdecode"
-	"github.com/JGtm/halo-infinite-map-images/himap"
-	"github.com/JGtm/halo-infinite-map-images/library"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/bitmapdecode"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/library"
 )
 
 // ReticleScreensName is the HUD set's file of the reticle screens.

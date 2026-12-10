@@ -8,7 +8,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // TestBuildFromTheInstalledGame — with Candidates empty (end_defeat_voice_en_01, this package's

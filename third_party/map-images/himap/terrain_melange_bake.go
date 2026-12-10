@@ -10,7 +10,7 @@ import (
 	"log/slog"
 	"math"
 
-	"github.com/JGtm/halo-infinite-files-reader/himodule"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/himodule"
 )
 
 // coteCouleurPalette : the size a palette color map is read at to measure its average color;

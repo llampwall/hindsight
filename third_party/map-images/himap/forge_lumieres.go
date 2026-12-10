@@ -44,7 +44,7 @@ package himap
 // resolves in the object or lighting palette by the bag's field 28.
 
 import (
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
 	"math"
 )
 

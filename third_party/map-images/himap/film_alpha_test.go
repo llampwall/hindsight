@@ -8,7 +8,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
 )
 
 // TestFilmAlphaNoms pins the film alpha's parameter names to the murmur3 of their spellings.

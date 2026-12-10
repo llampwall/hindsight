@@ -12,7 +12,7 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // TestForgeAmbientCatalog builds one Forge canvas and reads the Forge ambient catalog the build

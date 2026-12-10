@@ -8,7 +8,7 @@
 // offline tooling and for the delivered tool its desktop app launches on demand; this project
 // only needs the second use, in-process, from this repo's own CLI.
 //
-// This package reads the game's installed files (github.com/JGtm/halo-infinite-map-images,
+// This package reads the game's installed files (github.com/llampwall/infinite-theater-3d/third_party/map-images,
 // AGPL-3.0 chain): it is meant to be used from a standalone CLI, never linked into a server
 // that must stay free of that chain.
 package mapmesh
@@ -28,7 +28,7 @@ import (
 	"github.com/llampwall/infinite-theater-3d/internal/texcompress"
 
 	"github.com/JGtm/halo-infinite-film-decoder/replay"
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // Target is a native map to build.

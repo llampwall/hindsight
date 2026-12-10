@@ -7,7 +7,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-map-images/library"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/library"
 )
 
 // havokBlob builds a Havok tagfile holding one hknpConvexShape: convex radius r, vertices vs,

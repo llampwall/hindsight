@@ -6,7 +6,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // wetlandSun is fo08_wetland's stored dynamic sun (TestSoleilCartes, gamefiles): hour angle 0,

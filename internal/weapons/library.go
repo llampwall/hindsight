@@ -30,8 +30,8 @@ import (
 	"github.com/llampwall/infinite-theater-3d/internal/texcompress"
 	"github.com/llampwall/infinite-theater-3d/internal/weaponicons"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
-	"github.com/JGtm/halo-infinite-map-images/library"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/library"
 )
 
 // Options names a library build's inputs.

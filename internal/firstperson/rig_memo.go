@@ -12,7 +12,7 @@ package firstperson
 import (
 	"sync"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // rigKey is the identity of a first-person rig: the weapon's FP model and animation graph,

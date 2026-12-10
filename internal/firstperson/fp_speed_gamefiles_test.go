@@ -23,9 +23,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
 	"github.com/llampwall/infinite-theater-3d/internal/parallel"
 	"github.com/llampwall/infinite-theater-3d/internal/texcompress"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // fpArsenal opens the arsenal on the first installed map (any installed map's index covers

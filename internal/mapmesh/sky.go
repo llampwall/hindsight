@@ -6,7 +6,7 @@ import (
 	"context"
 	"log/slog"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // skyOf reads the sky named by the scenario, when it is readable.

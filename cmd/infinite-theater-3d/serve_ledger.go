@@ -32,6 +32,7 @@ import (
 	"strings"
 
 	"github.com/JGtm/halo-infinite-film-decoder/replay"
+	"github.com/llampwall/infinite-theater-3d/internal/build"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
 )
 
@@ -418,40 +419,39 @@ func (b *ledgerBuilder) shots() {
 }
 
 func (b *ledgerBuilder) damages() {
-	for i, d := range b.doc.Damages {
+	for i, d := range b.doc.Damage {
 		var actor *ledgerPlayer
 		facts := map[string]any{}
-		if d.By != nil {
-			actor = b.player(*d.By, d.T)
-			if *d.By == d.Slot {
+		if d.By != 0 {
+			actor = b.player(d.By, d.T)
+			if d.By == d.Slot {
 				facts["self"] = true
 			}
 		}
-		if d.Src != nil {
-			facts["src"] = *d.Src
+		if src, ok := build.EffectTag(d.Effect); ok {
+			facts["src"] = src
 		}
 		b.add(fmt.Sprintf("damage/%d", i), "damage", d.T, actor, b.player(d.Slot, d.T), "", facts)
 	}
 	// The damage on an entity without a published life (docs/EVENT-DROPS.md, D1): a vehicle when
-	// a vehicle of the document holds that slot at that frame (facts.vehicle), else an object or a
-	// life the document does not publish (facts.entity). The type says which.
-	for i, d := range b.doc.EntityDamages {
+	// a vehicle of the document holds that slot at that frame (facts.vehicle), else an object the
+	// document does not publish as a life (facts.entity). The type says which. The published
+	// off-unit damage always names its unit, so no event is left unnamed.
+	for i, d := range b.doc.OffUnitDamage {
 		var actor *ledgerPlayer
 		facts := map[string]any{}
-		if d.By != nil {
-			actor = b.player(*d.By, d.T)
+		if d.By != 0 {
+			actor = b.player(d.By, d.T)
 		}
-		if d.Src != nil {
-			facts["src"] = *d.Src
+		if src, ok := build.EffectTag(d.Effect); ok {
+			facts["src"] = src
 		}
-		typ, veh := "unnamed", -1
-		if d.Ent != nil {
-			typ = "entity"
-			facts["entity"] = *d.Ent
-			if veh = b.vehicleOfSlot(*d.Ent, d.T); veh >= 0 {
-				facts["vehicle"] = fmt.Sprintf("vehicle/%d", veh)
-				typ = "vehicle"
-			}
+		typ := "entity"
+		facts["entity"] = d.Slot
+		veh := b.vehicleOfSlot(d.Slot, d.T)
+		if veh >= 0 {
+			facts["vehicle"] = fmt.Sprintf("vehicle/%d", veh)
+			typ = "vehicle"
 		}
 		e := b.add(fmt.Sprintf("entityDamage/%d", i), "damage", d.T, actor, nil, "", facts)
 		e.Type = typ
@@ -473,12 +473,33 @@ func (b *ledgerBuilder) vehicleOfSlot(slot uint32, frame int) int {
 	return -1
 }
 
+// actions lists the melee strikes and throw starts. The published gesture names its author by the
+// film's player index (`place`, the roster's `filmIndex`), not by a track slot: the life that
+// player holds at the gesture's frame is the actor, and a gesture with no such life is not listed
+// (the old action list dropped those too).
 func (b *ledgerBuilder) actions() {
-	for i, a := range b.doc.Actions {
-		if a.Kind != "melee" && a.Kind != "throwStart" {
+	tracksOfPlace := map[int][]*replay.Track{}
+	for i := range b.doc.Roster {
+		r := &b.doc.Roster[i]
+		if r.XUID != "" {
+			tracksOfPlace[r.FilmIndex] = b.xuidTracks[r.XUID]
 			continue
 		}
-		b.add(fmt.Sprintf("action/%d", i), a.Kind, a.T, b.player(a.Slot, a.T), nil, "", map[string]any{"eventMs": a.Ms})
+		for j := range b.doc.Tracks {
+			if t := &b.doc.Tracks[j]; r.Bot && t.Bot == r.Name && len(t.Points) > 0 {
+				tracksOfPlace[r.FilmIndex] = append(tracksOfPlace[r.FilmIndex], t)
+			}
+		}
+	}
+	for i, g := range b.doc.Gestures {
+		if g.Kind != replay.GestureKindMelee && g.Kind != replay.GestureKindThrowStart {
+			continue
+		}
+		t := trackAt(tracksOfPlace[g.Place], g.T)
+		if t == nil {
+			continue
+		}
+		b.add(fmt.Sprintf("action/%d", i), g.Kind, g.T, b.player(t.Slot, g.T), nil, "", map[string]any{"eventMs": g.Ms})
 	}
 }
 

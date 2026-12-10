@@ -9,8 +9,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
 	"github.com/llampwall/infinite-theater-3d/internal/parallel"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // testRig builds the smallest rig PreparerExport can run on (one empty model).

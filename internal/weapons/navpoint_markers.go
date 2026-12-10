@@ -17,9 +17,9 @@ import (
 	"log/slog"
 	"slices"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
-	"github.com/JGtm/halo-infinite-map-images/himap"
 	"github.com/llampwall/infinite-theater-3d/internal/weaponicons"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // markerChudNavPoint is the navpoint's default marker, `chud_nav_point` (d8f9892c).

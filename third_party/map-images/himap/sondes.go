@@ -48,7 +48,7 @@ package himap
 import (
 	"fmt"
 
-	"github.com/JGtm/halo-infinite-files-reader/himodule"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/himodule"
 )
 
 // GroupeLumiereStatique : le groupe de tag de la lumiere cuite d'une structure.

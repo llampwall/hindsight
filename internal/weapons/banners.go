@@ -17,7 +17,7 @@ import (
 
 	"github.com/llampwall/infinite-theater-3d/internal/weaponicons"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // Banner is one weapon's team banner in the library index.

@@ -35,16 +35,17 @@ func ledgerGameWinner() (*replay.ReplayDocument, []contextJSON, int64) {
 			{Slot: 590, Team: 1, XUID: ledgerShawn, StartFrame: 11000, EndFrame: 11500, Points: []replay.Point{{T: 11000}, {T: 11500}}},
 			{Slot: 604, Team: 1, XUID: ledgerShawn, StartFrame: 11875, EndFrame: 13439, Points: []replay.Point{{T: 11875}, {T: 13439}}},
 		},
-		Roster: []replay.RosterEntry{{XUID: ledgerKamUz, Name: "KamUz 7w7"}, {XUID: ledgerBC0R, Name: "BC0R"}, {XUID: ledgerShawn, Name: "Shawn8"}},
+		Roster: []replay.RosterEntry{{XUID: ledgerKamUz, Name: "KamUz 7w7", FilmIndex: 1}, {XUID: ledgerBC0R, Name: "BC0R", FilmIndex: 2}, {XUID: ledgerShawn, Name: "Shawn8", FilmIndex: 3}},
 		Shots:  []replay.Shot{{T: 13189, Slot: 606, X: 10.19, Y: 5.91, Weapon: "0x6ACDC44D42C9679F"}, {T: 13230, Slot: 604, Weapon: "0xAAAA0000BBBB0000"}},
-		Damages: []replay.Damage{
-			{T: 13193, Slot: 606, By: ledgerPtr[uint32](613), Src: ledgerPtr[uint32](1736266058)},
+		Damage: []replay.Damage{
+			{T: 13193, Slot: 606, By: 613, Effect: "677d514a"},
 		},
-		Actions: []replay.PlayerAction{
-			{T: 13167, Ms: 434515, Slot: 606, Kind: "reload"},
-			{T: 13184, Ms: 435082, Slot: 613, Kind: "throwStart"},
-			{T: 13191, Ms: 435332, Slot: 606, Kind: "melee"},
+		// The published gestures name their author by the roster's film index (`place`), not by a track slot.
+		Gestures: []replay.Gesture{
+			{T: 13184, Ms: 435082, Place: 1, Kind: replay.GestureKindThrowStart},
+			{T: 13191, Ms: 435332, Place: 2, Kind: replay.GestureKindMelee},
 		},
+		Reloads: []replay.Reload{{T: 13167, Ms: 434515, Place: 2}},
 		Grenades: []replay.Grenade{
 			{T: 13193, Slot: 613, Idx: 3, X: 10.15, Y: 5.3, Rank: 1, Src: "biped", Deto: &replay.GrenadeDetonation{T: 13222, X: 9.69, Y: 5.09, Z: 5.02}},
 		},
@@ -194,11 +195,11 @@ func TestLedgerFacts(t *testing.T) {
 	if c := ledgerByID(t, out, "weaponChange/0"); c.Weapon != "hinf_shock_rifle" || c.Facts["change"] != "taken" {
 		t.Fatalf("weapon change = %+v", c)
 	}
-	if m := ledgerByID(t, out, "action/2"); m.Kind != "melee" || m.Ms != 13191*33 || m.Facts["eventMs"] != int64(435332) {
+	if m := ledgerByID(t, out, "action/1"); m.Kind != "melee" || m.Ms != 13191*33 || m.Facts["eventMs"] != 435332 {
 		t.Fatalf("melee = %+v", m)
 	}
 	for _, e := range out.Events {
-		if e.ID == "action/0" {
+		if e.Kind == "reload" {
 			t.Fatalf("a reload is not a ledger kind: %+v", e)
 		}
 	}
@@ -230,10 +231,10 @@ func TestLedgerListsEntityDamage(t *testing.T) {
 		Tracks:  []replay.Track{{Slot: 902, XUID: "2535418461057593", StartFrame: 0, EndFrame: 900, Points: []replay.Point{{T: 0}, {T: 900}}}},
 		Vehicles: []replay.VehicleTrack{{Slot: 800, T0: 100, T1: 500, Family: "warthog",
 			Samples: []replay.VehicleSample{{T: 100, X: 1, Y: 2, Z: 3}, {T: 300, X: 4, Y: 5, Z: 6}}}},
-		EntityDamages: []replay.EntityDamage{
-			{T: 320, Ent: ledgerPtr[uint32](800), By: ledgerPtr[uint32](902), Src: ledgerPtr[uint32](77)},
-			{T: 600, Ent: ledgerPtr[uint32](800)},
-			{T: 610},
+		OffUnitDamage: []replay.OffUnitDamage{
+			{T: 320, Slot: 800, By: 902, Effect: "0000004d", Target: replay.TargetVehicle},
+			{T: 600, Slot: 800, Target: replay.TargetObject},
+			{T: 610, Slot: 801, Target: replay.TargetObject},
 		},
 	}
 	out := buildLedger(doc, nil, 0)
@@ -248,8 +249,8 @@ func TestLedgerListsEntityDamage(t *testing.T) {
 	if o := ledgerByID(t, out, "entityDamage/1"); o.Type != "entity" || o.Facts["entity"] != uint32(800) {
 		t.Fatalf("object damage = %+v", o)
 	}
-	if u := ledgerByID(t, out, "entityDamage/2"); u.Type != "unnamed" {
-		t.Fatalf("unnamed damage = %+v", u)
+	if u := ledgerByID(t, out, "entityDamage/2"); u.Type != "entity" || u.Facts["entity"] != uint32(801) {
+		t.Fatalf("object damage on a slot no vehicle holds = %+v", u)
 	}
 }
 

@@ -9,6 +9,7 @@
  */
 
 import type { ReplayDocument } from './types'
+import { fromPublishedDocument, type PublishedReplayDocument } from '../replay/publishedDocument'
 
 export interface MapBuildState {
   state: 'ready' | 'queued' | 'building' | 'failed' | 'missing-or-stale'
@@ -195,7 +196,7 @@ export async function fetchReplayDocument(
     if (res.status === 404) throw new MatchNotFoundError(matchId)
     throw new ApiError(`GET .../replay: HTTP ${res.status}`, res.status, body)
   }
-  return (await res.json()) as ReplayDocument
+  return fromPublishedDocument((await res.json()) as PublishedReplayDocument)
 }
 
 /**

@@ -46,7 +46,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/JGtm/halo-infinite-files-reader/ooz"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/ooz"
 )
 
 const (

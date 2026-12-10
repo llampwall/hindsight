@@ -9,7 +9,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
 )
 
 // f32A met une valeur f32 a l'octet o d'un tableau de constantes (grandi s'il faut).

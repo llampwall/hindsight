@@ -21,10 +21,10 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
 	"github.com/llampwall/infinite-theater-3d/internal/mapmesh"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
 	"github.com/llampwall/infinite-theater-3d/internal/weapons"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // errGameUnavailable is the poseSource answer the routes translate into

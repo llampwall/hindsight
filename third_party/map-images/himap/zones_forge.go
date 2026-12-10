@@ -12,7 +12,7 @@ package himap
 import (
 	"math"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
 )
 
 // ContoursDeZones rend les seuls polygones, dans la forme qu'attend `MasqueZones`.

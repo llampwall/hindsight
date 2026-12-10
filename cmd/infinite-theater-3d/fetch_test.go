@@ -332,7 +332,7 @@ func TestFetchRejectsIncompleteFixture(t *testing.T) {
 	const id = "fb1a1a72-0000-0000-0000-000000000000"
 	chunks := make([][]byte, 3)
 	for i := range chunks {
-		raw, err := os.ReadFile(filepath.Join("..", "..", "third_party", "film-decoder", "replay", "testdata", "minifilm_fb1a1a72", fmt.Sprintf("chunk_%02d.bin", i)))
+		raw, err := os.ReadFile(filepath.Join("testdata", "minifilm_fb1a1a72", fmt.Sprintf("chunk_%02d.bin", i)))
 		if err != nil {
 			t.Fatal(err)
 		}

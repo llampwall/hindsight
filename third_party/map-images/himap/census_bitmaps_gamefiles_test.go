@@ -47,8 +47,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/JGtm/halo-infinite-files-reader/himodule"
-	"github.com/JGtm/halo-infinite-map-images/bitmapdecode"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/himodule"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/bitmapdecode"
 )
 
 // Census numbers recorded on 2026-11-21 (whole installation of the installed build), the same on

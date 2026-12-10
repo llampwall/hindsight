@@ -5,8 +5,8 @@ package mapmesh
 import (
 	"testing"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
 	"github.com/JGtm/halo-infinite-film-decoder/decfilm"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
 )
 
 // TestModeFilters: each declared mode activates its own labels; Slayer and an undeclared mode

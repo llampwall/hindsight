@@ -23,11 +23,12 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	filesmapvar "github.com/JGtm/halo-infinite-files-reader/mapvar"
 	"github.com/JGtm/halo-infinite-film-decoder/decfilm"
 	"github.com/JGtm/halo-infinite-film-decoder/replay"
 	"github.com/llampwall/infinite-theater-3d/internal/build"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
 )
 
 // objectiveSpecs are the map roles the DECLARED mode (decfilm.DeclaredMode.Mode, read by
@@ -36,28 +37,28 @@ import (
 // told from CTF by anything the match declares; it serves the CTF roles.
 func objectiveSpecs(mode string) []replay.ObjectiveRoleSpec {
 	var out []replay.ObjectiveRoleSpec
-	add := func(neutral, points bool, roles ...mapvar.Role) {
+	add := func(neutral, points bool, roles ...filesmapvar.Role) {
 		for _, role := range roles {
 			out = append(out, replay.ObjectiveRoleSpec{Role: role, Neutral: neutral, PointsOnly: points})
 		}
 	}
 	switch mode {
 	case decfilm.ModeCTF:
-		add(false, true, mapvar.RoleFlagSpawn, mapvar.RoleFlagDelivery)
+		add(false, true, filesmapvar.RoleFlagSpawn, filesmapvar.RoleFlagDelivery)
 	case decfilm.ModeStrongholds:
-		add(true, false, mapvar.RoleStrongholdZone)
+		add(true, false, filesmapvar.RoleStrongholdZone)
 	case decfilm.ModeOddball:
-		add(false, true, mapvar.RoleOddballSpawn)
+		add(false, true, filesmapvar.RoleOddballSpawn)
 	case decfilm.ModeStockpile:
-		add(false, true, mapvar.RoleStockpileSocket, mapvar.RoleStockpileNavpoint)
+		add(false, true, filesmapvar.RoleStockpileSocket, filesmapvar.RoleStockpileNavpoint)
 	case decfilm.ModeExtraction:
-		add(true, false, mapvar.RoleExtractionZone)
+		add(true, false, filesmapvar.RoleExtractionZone)
 	case decfilm.ModeAssault:
-		add(false, true, mapvar.RoleAssaultBomb)
+		add(false, true, filesmapvar.RoleAssaultBomb)
 	case decfilm.ModeKOTH:
-		add(true, false, mapvar.RoleHill)
+		add(true, false, filesmapvar.RoleHill)
 	case decfilm.ModeLandGrab:
-		add(true, false, mapvar.RoleLandGrabZone)
+		add(true, false, filesmapvar.RoleLandGrabZone)
 	}
 	return out
 }
@@ -70,7 +71,7 @@ func objectiveCatalog(raw []byte, mode string) (*replay.MapObjectives, replay.Zo
 	if len(specs) == 0 {
 		return nil, replay.ZoneInput{}, nil
 	}
-	variant, err := mapvar.Parse(raw)
+	variant, err := filesmapvar.Parse(raw)
 	if err != nil {
 		return nil, replay.ZoneInput{}, err
 	}
@@ -78,12 +79,12 @@ func objectiveCatalog(raw []byte, mode string) (*replay.MapObjectives, replay.Zo
 }
 
 // objectiveCatalogFromVariant is objectiveCatalog over an already parsed variant.
-func objectiveCatalogFromVariant(variant *mapvar.Variant, mode string, specs []replay.ObjectiveRoleSpec) (*replay.MapObjectives, replay.ZoneInput, error) {
+func objectiveCatalogFromVariant(variant *filesmapvar.Variant, mode string, specs []replay.ObjectiveRoleSpec) (*replay.MapObjectives, replay.ZoneInput, error) {
 	entry := replay.MapObjectivesEntry{Objectives: variant.Objectives()}
 	objectives := replay.BuildMapObjectives(entry, specs)
 	var zone replay.ZoneInput
 	for _, spec := range specs {
-		if spec.Role != mapvar.RoleHill && spec.Role != mapvar.RoleStrongholdZone {
+		if spec.Role != filesmapvar.RoleHill && spec.Role != filesmapvar.RoleStrongholdZone {
 			continue
 		}
 		zone.Zones = append(zone.Zones, entry.ZonesOfRole(spec.Role).Zones...)
@@ -201,7 +202,7 @@ func enrichReplayDocument(ctx context.Context, root *store.Root, id string, cat 
 	// LevelUp's GetReplay order: objectives, then the weapon steps.
 	// What the match DECLARES decides the mode's roles and the random starts, never its name.
 	declared := matchDeclaration(root, id)
-	objectives, err := deriveObjectivesFromVariant(variant, declared.Mode.Mode)
+	objectives, _, err := matchObjectiveCatalog(root, id)
 	if err != nil {
 		slog.WarnContext(ctx, "derive map objectives", "id", id, "err", err)
 	} else if objectives != nil {
@@ -275,20 +276,6 @@ func matchVariantFor(root *store.Root, id string) (*mapvar.Variant, error) {
 		return nil, err
 	}
 	return mapvar.Parse(raw)
-}
-
-// deriveObjectivesFromVariant is matchObjectives over an already-read variant: the mode's
-// role specs applied to the variant's objectives; nil variant or no specs yield nil.
-func deriveObjectivesFromVariant(variant *mapvar.Variant, mode string) (*replay.MapObjectives, error) {
-	if variant == nil {
-		return nil, nil
-	}
-	specs := objectiveSpecs(mode)
-	if len(specs) == 0 {
-		return nil, nil
-	}
-	objectives, _, err := objectiveCatalogFromVariant(variant, mode, specs)
-	return objectives, err
 }
 
 // decodeReplayDocument reads the stored gzip document into its struct form.

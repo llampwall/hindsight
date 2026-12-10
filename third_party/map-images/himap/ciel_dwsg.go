@@ -21,7 +21,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/JGtm/halo-infinite-files-reader/himodule"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/himodule"
 )
 
 // CielDwsg : la lumiere du ciel d'une carte, telle qu'elle est stockee dans le bloc racine de

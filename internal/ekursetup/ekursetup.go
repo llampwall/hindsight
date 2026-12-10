@@ -23,10 +23,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
 	"github.com/llampwall/infinite-theater-3d/internal/ekurport"
 	"github.com/llampwall/infinite-theater-3d/internal/safefs"
 	"github.com/llampwall/infinite-theater-3d/internal/spartanpieces"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // Stage is one step of the setup, in the order Run reports them. StageQueuing is the

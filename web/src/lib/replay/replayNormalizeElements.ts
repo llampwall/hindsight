@@ -264,10 +264,13 @@ function grenadeDetonationOf(raw: unknown): ReplayGrenadeDetonation | undefined 
   return { t: d.t as number, x: d.x as number, y: d.y as number, z: d.z as number }
 }
 
-/** attachOf: a projectile's published attach (schema 128) when every field is there, undefined otherwise. */
+/**
+ * attachOf: a projectile's published attach (schema 128) when the frame, the parent and the node are there,
+ * undefined otherwise. The published pose (raw 16-bit integers, range not proven) is never read: the projectile
+ * sits on the node itself.
+ */
 function attachOf(raw: unknown): ReplayProjectileAttach | undefined {
   const a = raw as Partial<ReplayProjectileAttach> | undefined
   if (!a || !Number.isFinite(a.fromFrame) || !Number.isFinite(a.parentSlot) || !Number.isFinite(a.node)) return undefined
-  if (!Array.isArray(a.pose) || a.pose.length !== 3 || !a.pose.every(Number.isFinite)) return undefined
-  return { fromFrame: a.fromFrame as number, parentSlot: a.parentSlot as number, node: a.node as number, pose: [a.pose[0], a.pose[1], a.pose[2]] }
+  return { fromFrame: a.fromFrame as number, parentSlot: a.parentSlot as number, node: a.node as number }
 }

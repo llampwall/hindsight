@@ -15,7 +15,7 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
 )
 
 // cuiPropertyNames are the property names (overlay values, animated properties, binding targets).

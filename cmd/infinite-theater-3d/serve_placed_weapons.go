@@ -7,9 +7,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
 	"github.com/JGtm/halo-infinite-film-decoder/replay"
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // forgeWeapon reads a typed weap reference from a Forge object definition.
@@ -87,7 +87,7 @@ func placedWeaponCandidates(variant *mapvar.Variant, pads, candidates []replay.W
 		c.Weapon = fmt.Sprintf("0x%08X", id)
 		spot := replay.MapWeaponPadDTO{X: c.X, Y: c.Y, Z: c.Z, Pad: len(pads), Family: "placed", Forward: axisOf(o.Forward), Up: axisOf(o.Up)}
 		if o.Scale != nil {
-			spot.Scale = []float32{float32(o.Scale.X), float32(o.Scale.Y), float32(o.Scale.Z)}
+			spot.Scale = &[3]float32{float32(o.Scale.X), float32(o.Scale.Y), float32(o.Scale.Z)}
 		}
 		pads = append(pads, c)
 		placedPicks = appendPicked(placedPicks, candPicks, ci, len(pads)-1)

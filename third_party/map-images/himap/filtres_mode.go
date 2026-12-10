@@ -17,7 +17,7 @@ package himap
 import (
 	"strings"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
 )
 
 // FiltresMode sont les labels de mode (par hash) que le mode de la partie active : ses filtres

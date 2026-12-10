@@ -23,7 +23,7 @@ import (
 	"log/slog"
 	"path/filepath"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // PieceTarget is one Spartan armor piece to build.

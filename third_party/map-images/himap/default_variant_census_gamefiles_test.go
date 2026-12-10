@@ -16,7 +16,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-files-reader/himodule"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/himodule"
 )
 
 // TestDefaultVariantCensusGamefiles lists, per native map (IT3D_CENSUS_MAP, default
