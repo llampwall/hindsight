@@ -77,9 +77,9 @@ import { viewPvExposure } from './autoExposure3d'
 import { indexReads, libraryTexture } from './indexField3d'
 import { drawOnce } from './singlePass3d'
 import { makeWaterProbe, sharedWaterSnapshot, type WaterSnapshot } from './water3d'
-import { defaultFetchJson, WALL_PLAN_GLSL, WallBatch, wallDimsOf, wallPose, ZONE_WALL_DIR } from './zoneWall3d'
+import { defaultFetchJson, WALL_PLAN_GLSL, WallBatch, wallDimsOf, wallPose, zoneWallDir } from './zoneWall3d'
 
-export const STRONGHOLD_WALL_INDEX_URL = `${ZONE_WALL_DIR}stronghold-wall.json`
+export const strongholdWallIndexUrl = (): string => `${zoneWallDir()}stronghold-wall.json`
 
 /** The three texture slots the color pass reads, by the material's parameter names. */
 export const STRONGHOLD_WALL_ROLES = ['boundrymask', 'dissolvetex', 'worldpatterntex'] as const
@@ -517,7 +517,7 @@ export class StrongholdWalls {
     }
     let index: ReturnType<typeof parseStrongholdWallIndex> = null
     try {
-      index = parseStrongholdWallIndex(await indexReads.track(fetchJson(STRONGHOLD_WALL_INDEX_URL)))
+      index = parseStrongholdWallIndex(await indexReads.track(fetchJson(strongholdWallIndexUrl())))
     } catch (err) {
       console.warn('replay 3D: the Strongholds wall index is unavailable (HUD set not rebuilt yet?)', err)
       return
@@ -528,7 +528,7 @@ export class StrongholdWalls {
     }
     for (const role of STRONGHOLD_WALL_ROLES) {
       const entry = index[role]
-      const tex = libraryTexture(`${ZONE_WALL_DIR}${entry.file}`, (err) => {
+      const tex = libraryTexture(`${zoneWallDir()}${entry.file}`, (err) => {
         console.warn('replay 3D: Strongholds wall texture unavailable', entry.file, err)
       })
       // D3D's convention (as the KotH wall): v = 0 is the first row; the tag's curve says sRGB or data.

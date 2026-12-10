@@ -23,7 +23,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
 )
 
 // Kind is a placed object's kind.

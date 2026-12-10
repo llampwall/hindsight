@@ -3,6 +3,7 @@
  * MatchViewScreen — fetches one match's replay document from the standalone server, checks
  * its map mesh is built, and mounts the lifted 3D view with its match context.
  */
+import { serverUrl } from '@/lib/api/client'
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react'
 
 import { Replay3DView } from '../features/match-replay/ui/Replay3DView'
@@ -521,7 +522,7 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
                 variantPath={variant.path}
                 variantPending={variant.pending}
                 variantProgress={variant.progress}
-                weaponsPath="/api/weapons"
+                weaponsPath={serverUrl('/api/weapons')}
                 armor={armor}
                 doc={doc}
                 frameRef={frameRef}

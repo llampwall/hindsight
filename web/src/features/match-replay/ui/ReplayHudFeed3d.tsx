@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+import { serverUrl } from '@/lib/api/client'
 import { WeaponIcon } from '@/components/ui/WeaponIcon'
 import { teamTokenCssVar } from '@/features/match-view/teamSeriesColor'
 import { displayPlayerName } from '@/lib/players/displayName'
@@ -25,7 +26,7 @@ const FEED_PLATE_INK = cuiInk(FEED_PLATE_GRAY_LINEAR)
  * diamond, from its navpoint (`ping-navpoint.json`), stands in for it, in the pinger's
  * team color. NOT GAME DATA as a feed glyph.
  */
-export const PING_GLYPH_URL = '/static/weapons-assets/halo_infinite/hud/PingEnemy-outline.png'
+export const pingGlyphUrl = (): string => serverUrl('/static/weapons-assets/halo_infinite/hud/PingEnemy-outline.png')
 
 /**
  * The weapon icon is the screen's textured quad #6dac0aed under the root #deec81e9 bound to
@@ -39,7 +40,7 @@ function FeedWeaponIcon({ url, tinted, label, color, boost }: { url: string; tin
 }
 
 function PingGlyph({ color }: { color: string }) {
-  const mask = `url("${PING_GLYPH_URL}") center / contain no-repeat`
+  const mask = `url("${pingGlyphUrl()}") center / contain no-repeat`
   return <span aria-hidden style={{ display: 'inline-block', width: `${KILL_FEED_ROW.pingGlyph}em`, height: `${KILL_FEED_ROW.pingGlyph}em`, background: color, WebkitMask: mask, mask }} />
 }
 

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+import { serverUrl } from '@/lib/api/client'
 import { useEffect, useState, type ReactNode } from 'react'
 import { Plate } from '../ui/Plate'
 import { LoadingCredit } from './LoadingCredit'
@@ -10,18 +11,18 @@ type Setup = { phase: 'running' | 'ready' | 'failed'; steps: Step[]; overall: nu
 let warming: Promise<void> | undefined
 async function warmup() {
   const start = performance.now()
-  const started = await fetch('/api/setup/client-step', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ started: true }) })
+  const started = await fetch(serverUrl('/api/setup/client-step'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ started: true }) })
   if (!started.ok) throw new Error('Could not start warmup')
   let error = ''
   try {
     getSessionRenderer()
-    await Promise.all(['/api/weapons', '/api/first-person/index.json', '/api/first-person/bras.json', '/api/spartan-pieces/index.json'].map(async (url) => {
+    await Promise.all([serverUrl('/api/weapons'), serverUrl('/api/first-person/index.json'), serverUrl('/api/first-person/bras.json'), serverUrl('/api/spartan-pieces/index.json')].map(async (url) => {
       const response = await fetch(url, { credentials: 'include' })
       if (!response.ok) throw new Error(`Warmup: ${url} returned ${response.status}`)
       await response.arrayBuffer()
     }))
   } catch (e) { error = e instanceof Error ? e.message : String(e) }
-  const response = await fetch('/api/setup/client-step', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ seconds: (performance.now() - start) / 1000, error }) })
+  const response = await fetch(serverUrl('/api/setup/client-step'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ seconds: (performance.now() - start) / 1000, error }) })
   if (!response.ok) throw new Error('Could not report warmup')
 }
 /** shouldWarm: the warm-up is still to run and no other step is pending or running. */
@@ -51,7 +52,7 @@ export function SetupGate({ children }: { children: ReactNode }) {
     let mounted = true
     async function poll() {
       try {
-        const response = await fetch('/api/setup/state', { cache: 'no-store' })
+        const response = await fetch(serverUrl('/api/setup/state'), { cache: 'no-store' })
         if (!response.ok) throw new Error(`Setup unavailable (${response.status})`)
         const state: Setup = await response.json()
         if (!mounted) return
@@ -71,7 +72,7 @@ export function SetupGate({ children }: { children: ReactNode }) {
   // A failed step must never lock the app: Continue opens it anyway (the failed build retries on demand).
   if (setup?.phase === 'ready' || bypass) return <>{children}</>
   async function retry() {
-    const response = await fetch('/api/setup/retry', { method: 'POST' })
+    const response = await fetch(serverUrl('/api/setup/retry'), { method: 'POST' })
     if (response.ok) setSetup(await response.json() as Setup)
     else setConnectionError(`Retry failed (${response.status})`)
   }

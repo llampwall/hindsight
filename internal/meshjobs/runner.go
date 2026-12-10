@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/llampwall/infinite-theater-3d/internal/jobpriority"
+	"github.com/llampwall/infinite-theater-3d/internal/panicguard"
 )
 
 // JobWeapons is the module key the runner uses for the single weapon-library build. It shares
@@ -564,7 +565,7 @@ func (r *Runner) runJob(ctx context.Context, module string) {
 	// server log of a user's first start says which build took the time.
 	slog.Info("build started", "job", module)
 	t0 := time.Now()
-	res, err := r.build(ctx, module, r.gameRoot, out)
+	res, err := r.safeBuild(ctx, module, out)
 	took := time.Since(t0).Round(100 * time.Millisecond).String()
 	r.mu.Lock()
 	switch {
@@ -610,6 +611,47 @@ func (r *Runner) Cancel(module string) bool {
 	}
 	r.cancelling = true
 	r.cancel()
+	return true
+}
+
+// dropQueuedLocked (LOCAL-CHANGE (infinite-theater-3d)) removes module from the queue and
+// reports whether it was there. A module dropped this way reads absent afterwards and is no
+// longer counted among the jobs the runner accepted (Progress); the awaited builds ahead of the
+// background ones keep their place. The lock must be held.
+func (r *Runner) dropQueuedLocked(module string) bool {
+	for i, m := range r.queue {
+		if m != module {
+			continue
+		}
+		r.queue = append(r.queue[:i], r.queue[i+1:]...)
+		if i < r.urgent {
+			r.urgent--
+		}
+		r.enqueuedTotal--
+		return true
+	}
+	return false
+}
+
+// Exclusive (LOCAL-CHANGE (infinite-theater-3d)) runs fn with the runner's lock held, so that no
+// build can start while it runs: the host uses it to delete files a build might read. fn is
+// given the module being built ("" when none). When busy says the running build conflicts,
+// nothing is done and false is returned; otherwise the queued modules drop selects are taken out
+// of the queue, fn runs and true is returned. busy, drop and fn must not call the runner.
+func (r *Runner) Exclusive(drop func(queued string) bool, busy func(active string) bool, fn func(active string)) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.active != "" && busy(r.active) {
+		return false
+	}
+	for i := 0; i < len(r.queue); {
+		if drop(r.queue[i]) {
+			r.dropQueuedLocked(r.queue[i])
+			continue
+		}
+		i++
+	}
+	fn(r.active)
 	return true
 }
 
@@ -728,4 +770,11 @@ func (r *Runner) Stop(grace time.Duration) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
+}
+
+// safeBuild runs the Builder and turns a panic in it (a truncated game file, a hostile input)
+// into the build's error, so the job is marked failed and the pump keeps serving the queue.
+func (r *Runner) safeBuild(ctx context.Context, module, out string) (res BuildResult, err error) {
+	defer panicguard.Catch("build "+module, &err)
+	return r.build(ctx, module, r.gameRoot, out)
 }

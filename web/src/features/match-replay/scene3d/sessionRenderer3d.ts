@@ -35,6 +35,8 @@ declare global {
 
 let renderer: THREE.WebGLRenderer | null = null
 let ktx2: KTX2Loader | null = null
+/** Takes the recovery's canvas listeners (and its timer) off: the release's own context loss is no loss to recover from. */
+let removeGpuRecovery: (() => void) | null = null
 
 /** getSessionRenderer: the session's one WebGLRenderer, created lazily on first use. */
 export function getSessionRenderer(): THREE.WebGLRenderer {
@@ -52,7 +54,7 @@ export function getSessionRenderer(): THREE.WebGLRenderer {
     // preventDefault); `gpuRecovery3d` covers the page at the loss and reloads the match at the
     // restore, back where it was, instead of three relinking every program inside frozen frames.
     renderer.domElement.style.background = '#000'
-    installGpuRecovery(renderer)
+    removeGpuRecovery = installGpuRecovery(renderer)
     installGpuHeartbeat()
     renderer.info.autoReset = false
     // three's shader error check reads each new program's link status and info log on first use,
@@ -101,16 +103,29 @@ export function detachRenderer(): void {
 }
 
 /**
- * disposeSessionRenderer: frees the renderer's context and the KTX2 loader, and drops the
- * singletons so the next call to `getSessionRenderer` makes a fresh one. Only for teardown (a test
- * resetting state between cases, or a deliberate full reload); a 3D view that merely unmounts must
- * call `detachRenderer` instead, or the next match pays the shader-compile and GPU-upload cost again.
+ * disposeSessionRenderer: frees the renderer and its WebGL context (`dispose`, then
+ * `forceContextLoss`: the browser lets go of the context at once instead of at the canvas's
+ * collection), terminates the KTX2 loader's workers, and drops the singletons so the next call to
+ * `getSessionRenderer` makes a fresh one. For a full release (`releaseSceneSession`, a test
+ * resetting state); a 3D view that merely unmounts must call `detachRenderer` instead, or the next
+ * match pays the shader-compile and GPU-upload cost again.
  */
 export function disposeSessionRenderer(): void {
   ktx2?.dispose()
+  // A decode still on its way to the disposed loader (a load that outlived the scene) would make its
+  // pool start new workers, which nothing terminates any more: the pool takes no worker now.
+  ktx2?.setWorkerLimit(0)
   ktx2 = null
   if (renderer) disposeSessionPmrem(renderer)
+  removeGpuRecovery?.()
+  removeGpuRecovery = null
   renderer?.dispose()
+  renderer?.forceContextLoss()
+  // The logs the two watches publish hold this renderer in their closures: the next renderer publishes its own.
+  if (renderer && typeof window !== 'undefined') {
+    delete window.__it3dLateLinks
+    delete window.__it3dFirstDraws
+  }
   renderer?.domElement.remove()
   renderer = null
 }

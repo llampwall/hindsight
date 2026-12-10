@@ -5,7 +5,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
 )
 
 // TestAxesFixes: an axis is fixed when every size has the same extent there (Outlook's ring

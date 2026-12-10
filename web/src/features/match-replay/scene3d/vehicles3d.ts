@@ -23,6 +23,7 @@ import { InstancePool } from './actionKit'
 import type { ActionContext, ActionLayer3d } from './actionScene3d'
 import { compilePlayerCopy } from './avatar3d'
 import type { SceneObject } from './cameraScript3d'
+import { xuidsShownIn } from './playerVisibility3d'
 import { toThree } from './tracks3d'
 import { WeaponModelPool } from './weaponModels3d'
 import {
@@ -207,6 +208,8 @@ export class Vehicles3dLayer implements ActionLayer3d {
       for (const entry of this.entries) {
         const track = this.tracks[entry.index]
         if (!vehicleVisibleAt(track, frame)) continue
+        // A vehicle names its occupants: it shows when one is shown, and when it has none to read.
+        if (!xuidsShownIn(this.ctx, vehicleActiveRides(track, frame).map((r) => r.xuid))) continue
         const pose = this.poseAt(entry.index, frame)
         if (pose) {
           const key = vehicleModelKey(track)

@@ -11,7 +11,7 @@ import { scriptOutlines, type CameraScript } from './cameraScript3d'
 import { BodyFx3d } from './bodyFx3d'
 import { buildBodyShadow, maskMergeOf } from './bodyShadow3d'
 import type { BodyFxState } from './bodyShell3d'
-import { distanceRamp, lineAlpha, maskDrawOf, MAX_WEIGHT_PX, Outline3d, projectedHeightPx, SPECTATOR_OUTLINE, STAND_BELOW_PX, weightPx } from './outline3d'
+import { distanceRamp, HIGHLIGHT_BRIGHTEN, HIGHLIGHT_WEIGHT_SCALE, lineAlpha, maskDrawOf, MAX_WEIGHT_PX, Outline3d, projectedHeightPx, SPECTATOR_OUTLINE, STAND_BELOW_PX, weightPx } from './outline3d'
 import { LINE_FRAGMENT, SUBJECT_FRAGMENT } from './outlineShaders3d'
 import { skeletonOf, STAND_LIMBS, StandFigure } from './outlineStand3d'
 import { PlayerHide } from './playerHide3d'
@@ -506,4 +506,47 @@ it("setDrawn takes both passes out and puts them back; a script's outlines:false
   apply(false, null)
   expect(o.drawn).toBe(false)
   o.dispose()
+})
+
+describe("Outline3d — a highlighted player (the host's list)", () => {
+  it('marks the player highlighted and no other, keeping its team', () => {
+    const o = new Outline3d(new THREE.PerspectiveCamera())
+    const plain = new THREE.Group()
+    const marked = new THREE.Group()
+    o.begin()
+    o.add(plain, fx(false))
+    o.add(marked, fx(true), true)
+    expect(o.subjectsOf()).toEqual([{ root: plain, ally: false }, { root: marked, ally: true }])
+    expect(o.highlightedOf()).toEqual([marked])
+    o.begin()
+    expect(o.highlightedOf()).toEqual([])
+    o.dispose()
+  })
+
+  it('is drawn under camouflage, which hides a player the host did not highlight', () => {
+    const o = new Outline3d(new THREE.PerspectiveCamera())
+    const camo = fx(false, { equip: { camo: 1, overshield: 0, overshieldAge: -1 } })
+    o.begin()
+    o.add(new THREE.Group(), camo)
+    expect(o.subjectsOf()).toHaveLength(0)
+    o.add(new THREE.Group(), camo, true)
+    expect(o.subjectsOf()).toHaveLength(1)
+    o.dispose()
+  })
+
+  it('still draws nothing for a player with no team', () => {
+    const o = new Outline3d(new THREE.PerspectiveCamera())
+    o.begin()
+    o.add(new THREE.Group(), fx(null), true)
+    expect(o.subjectsOf()).toHaveLength(0)
+    o.dispose()
+  })
+
+  it('the line is thicker and brighter for a highlighted player: the mask carries the mark, the shader reads it', () => {
+    expect(HIGHLIGHT_WEIGHT_SCALE).toBeGreaterThan(1)
+    expect(HIGHLIGHT_BRIGHTEN).toBeGreaterThan(0)
+    expect(SUBJECT_FRAGMENT).toContain('gl_FragColor = vec4(uSide, vDepth)')
+    expect(LINE_FRAGMENT).toContain('q.b > 0.5 ? uHighlight.x : 1.0')
+    expect(LINE_FRAGMENT).toContain('mix(ink, vec3(1.0), uHighlight.y)')
+  })
 })

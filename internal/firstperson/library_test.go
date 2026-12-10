@@ -8,7 +8,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // TestFilterRoster — Build's key filter (Build only calls it with a non-empty Only): an

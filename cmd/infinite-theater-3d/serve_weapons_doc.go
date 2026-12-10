@@ -27,10 +27,10 @@ import (
 	"os"
 	"strings"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
 	"github.com/JGtm/halo-infinite-film-decoder/replay"
 	"github.com/llampwall/infinite-theater-3d/internal/build"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
 )
 
 // matchMapKeys is the map the weapon steps resolve against, read from the match's own files
@@ -261,11 +261,11 @@ func isEquipmentPadItem(weapon string) bool {
 
 // axisOf publishes an object axis as [x, y, z], or nil for a zero vector (an object the
 // variant gives no orientation), so the field stays absent rather than claiming one.
-func axisOf(v mapvar.Vec3) []float32 {
+func axisOf(v mapvar.Vec3) *[3]float32 {
 	if v.X == 0 && v.Y == 0 && v.Z == 0 {
 		return nil
 	}
-	return []float32{float32(v.X), float32(v.Y), float32(v.Z)}
+	return &[3]float32{float32(v.X), float32(v.Y), float32(v.Z)}
 }
 
 // confirmBy returns the index of the closest unclaimed match pad within mapWeaponPadMatchM,

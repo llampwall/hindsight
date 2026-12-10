@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // TestTranslocatorEffectsFromGame pins the Quantum Translocator's read (translocator_effects.go):

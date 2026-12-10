@@ -171,7 +171,7 @@ release, because the version name is baked in.
   GPL-3.0-or-later can be combined with this project's AGPL-3.0.
 - **[Den Delimarsky](https://github.com/dend)**: [OpenSpartan](https://github.com/OpenSpartan)'s
   libfilmshell (MIT), the Rust decoder of the match film format whose vocabulary the vendored
-  `film-decoder` maps to (`third_party/film-decoder/GLOSSARY.md`). No libfilmshell code is
+  published `film-decoder` maps to (its `GLOSSARY.md`). No libfilmshell code is
   included.
 - **[Gravemind2401](https://github.com/Gravemind2401)**: [Reclaimer](https://github.com/Gravemind2401/Reclaimer)
   (GPL-3.0): several tag layouts and rules in the vendored `map-images` module were first

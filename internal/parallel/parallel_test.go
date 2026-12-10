@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -161,5 +162,21 @@ func TestPriorityOrder_NoPriorityIsSequential(t *testing.T) {
 		if v != i {
 			t.Fatalf("order = %v, want 0..4", order)
 		}
+	}
+}
+
+// A fn that panics fails the run with an error; the process and the other items survive.
+func TestRun_PanicBecomesError(t *testing.T) {
+	var ran atomic.Int64
+	err := Run(context.Background(), Sequence(4), 2, nil, func(_ context.Context, i int) error {
+		ran.Add(1)
+		if i == 1 {
+			var s []int
+			_ = s[i]
+		}
+		return nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "panic") {
+		t.Fatalf("Run did not report the panic as an error: %v", err)
 	}
 }

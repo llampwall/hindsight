@@ -33,6 +33,7 @@ import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js'
 
 import { ATMO_RG, ATMO_RT, prepareBruneton, type AtmosphereMedium, type BrunetonTables } from './bruneton3d'
 import { LIGHT_TERM_UNIFORMS } from './lightTerms3d'
+import { sharedResource } from './sharedResources3d'
 
 type Rgb = [number, number, number]
 
@@ -547,17 +548,29 @@ void main() {
   gl_FragColor = vec4(atmoSkyMeter * dot(layer.rgb, vec3(0.3086, 0.6094, 0.0820)), 0.0, 0.0, 1.0);
 }
 `
-const skyMeterMaterial = new THREE.ShaderMaterial({
-  vertexShader: SKY_METER_VERTEX,
-  fragmentShader: SKY_METER_FRAGMENT,
-  uniforms: { ...ATMO_UNIFORMS, ...SKY_METER_UNIFORMS },
-  depthTest: true,
-  depthFunc: THREE.LessEqualDepth,
-  depthWrite: false,
-  blending: THREE.NoBlending,
-  toneMapped: false,
+/** The sky layer's meter program and the full-screen quad that draws it (made on the first draw). */
+const skyMeter = sharedResource(() => {
+  const material = new THREE.ShaderMaterial({
+    vertexShader: SKY_METER_VERTEX,
+    fragmentShader: SKY_METER_FRAGMENT,
+    uniforms: { ...ATMO_UNIFORMS, ...SKY_METER_UNIFORMS },
+    depthTest: true,
+    depthFunc: THREE.LessEqualDepth,
+    depthWrite: false,
+    blending: THREE.NoBlending,
+    toneMapped: false,
+  })
+  let quad: FullScreenQuad | null = null
+  return {
+    material,
+    quad: () => (quad ??= new FullScreenQuad(material)),
+    dispose(): void {
+      quad?.dispose()
+      quad = null
+      material.dispose()
+    },
+  }
 })
-let skyMeterQuad: FullScreenQuad | null = null
 
 /** skyLayerMeters: whether the meter's image takes the sky layer (`meterSkyLayer`). */
 export function skyLayerMeters(): boolean {
@@ -573,11 +586,10 @@ export function meterSkyLayer(renderer: THREE.WebGLRenderer, camera: THREE.Camer
   if (!skyLayerMeters()) return
   SKY_METER_UNIFORMS.invProjection.value.copy(camera.projectionMatrixInverse)
   SKY_METER_UNIFORMS.cameraWorld.value.copy(camera.matrixWorld)
-  skyMeterQuad ??= new FullScreenQuad(skyMeterMaterial)
   const autoClear = renderer.autoClear
   renderer.autoClear = false
   try {
-    skyMeterQuad.render(renderer)
+    skyMeter().quad().render(renderer)
   } finally {
     renderer.autoClear = autoClear
   }
@@ -585,19 +597,35 @@ export function meterSkyLayer(renderer: THREE.WebGLRenderer, camera: THREE.Camer
 
 /** The sky layer's meter program, for the warm-up to compile at load (`passExtras`). */
 export function atmosphereMeterMaterials(): THREE.Material[] {
-  return [skyMeterMaterial]
+  return [skyMeter().material]
 }
 
 let tables: BrunetonTables | null = null
 let current: AtmosphereData | null = null
 let enabled = true
 
-const blank2d = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1)
-blank2d.needsUpdate = true
-const blank3d = new THREE.Data3DTexture(new Uint8Array(4), 1, 1, 1)
-blank3d.needsUpdate = true
-ATMO_UNIFORMS.atmoTransmittance.value = blank2d
-ATMO_UNIFORMS.atmoInscatter.value = blank3d
+/**
+ * The one-texel stand-ins the two table samplers hold while no tables are drawn. Released with the
+ * session: the samplers then hold nothing until the next `setAtmosphere` puts a fresh pair back.
+ */
+const blankTables = sharedResource(() => {
+  const tex2d = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1)
+  tex2d.needsUpdate = true
+  const tex3d = new THREE.Data3DTexture(new Uint8Array(4), 1, 1, 1)
+  tex3d.needsUpdate = true
+  return {
+    tex2d,
+    tex3d,
+    dispose(): void {
+      tex2d.dispose()
+      tex3d.dispose()
+      if (ATMO_UNIFORMS.atmoTransmittance.value === tex2d) ATMO_UNIFORMS.atmoTransmittance.value = null
+      if (ATMO_UNIFORMS.atmoInscatter.value === tex3d) ATMO_UNIFORMS.atmoInscatter.value = null
+    },
+  }
+})
+ATMO_UNIFORMS.atmoTransmittance.value = blankTables().tex2d
+ATMO_UNIFORMS.atmoInscatter.value = blankTables().tex3d
 
 const mulTint = (c: Rgb, s: number, into: THREE.Vector3): void => {
   into.set(c[0] * s, c[1] * s, c[2] * s)
@@ -671,8 +699,8 @@ export function setAtmosphere(data: AtmosphereData | null, renderer: THREE.WebGL
   tables?.dispose()
   tables = null
   current = data
-  ATMO_UNIFORMS.atmoTransmittance.value = blank2d
-  ATMO_UNIFORMS.atmoInscatter.value = blank3d
+  ATMO_UNIFORMS.atmoTransmittance.value = blankTables().tex2d
+  ATMO_UNIFORMS.atmoInscatter.value = blankTables().tex3d
   ATMO_UNIFORMS.atmoSun.value.copy(sun).normalize()
   // The sky layer samples the same tables (sky-pixel.md), so they are made whenever the pass draws.
   // Compiled off the main thread first, drawn once linked; the warm-up waits for it (`atmosphereReady`).

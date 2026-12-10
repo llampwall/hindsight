@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+import { serverUrl } from '@/lib/api/client'
 import { fetchFetchState, startMatchFetch, type MeshQuality } from '../lib/api/standalone'
 import type { MatchRow } from './matchSelectModel'
 
@@ -18,7 +19,7 @@ export function backgroundMaps(rows: MatchRow[], quality: MeshQuality): MatchRow
 }
 
 export async function buildMap(id: string, quality: MeshQuality, background = false, cancelled = () => false): Promise<void> {
-  const base = `/api/matches/${encodeURIComponent(id)}`
+  const base = serverUrl(`/api/matches/${encodeURIComponent(id)}`)
   const query = `?quality=${quality}${background ? '&background=1' : ''}`
   const mesh = await fetch(`${base}/mesh/build${query}`, { method: 'POST' })
   if (!mesh.ok) throw new Error(`Map build failed (${mesh.status})`)
@@ -46,7 +47,7 @@ export async function fetchFilm(id: string): Promise<void> {
 }
 
 export async function cancelMap(id: string, quality: MeshQuality): Promise<void> {
-  const base = `/api/matches/${encodeURIComponent(id)}`
+  const base = serverUrl(`/api/matches/${encodeURIComponent(id)}`)
   const results = await Promise.all(['mesh', 'variant'].map(layer => fetch(`${base}/${layer}/cancel?quality=${quality}`, { method: 'POST' })))
   if (results.some(result => !result.ok && result.status !== 404)) throw new Error('Could not cancel build')
 }

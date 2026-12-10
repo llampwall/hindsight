@@ -6,7 +6,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import {
-  ANNOUNCER_MANIFEST_URL,
+  announcerManifestUrl,
   combineVoices,
   loadAnnouncerManifest,
   manifestVoice,
@@ -98,7 +98,7 @@ describe('parseAnnouncerManifest and loadAnnouncerManifest', () => {
   it('reads the route; a 404, a failure or no fetch at all is null, never a throw', async () => {
     const ok = vi.fn(async () => new Response(JSON.stringify(MANIFEST), { status: 200 }))
     expect((await loadAnnouncerManifest(ok as unknown as typeof fetch))?.lines.ctfstart).toBeDefined()
-    expect(ok).toHaveBeenCalledWith(ANNOUNCER_MANIFEST_URL)
+    expect(ok).toHaveBeenCalledWith(announcerManifestUrl())
     const missing = vi.fn(async () => new Response('not found', { status: 404 }))
     expect(await loadAnnouncerManifest(missing as unknown as typeof fetch)).toBeNull()
     const down = vi.fn(async () => {

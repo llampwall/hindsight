@@ -210,3 +210,15 @@ func TestPoseIDValid(t *testing.T) {
 		}
 	}
 }
+
+// The pose routes read the game folder the host chose: a folder with no game in it answers
+// game_unavailable, whatever other install the machine has.
+func TestSpartanPosesUseTheChosenGameFolder(t *testing.T) {
+	h, _ := poseTestHandlers(t, &fakePoseSource{})
+	h.poses.src = &gamePoseSource{game: t.TempDir()}
+	r := httptest.NewRecorder()
+	h.ServeHTTP(r, httptest.NewRequest("GET", "/api/spartan/poses", nil))
+	if r.Code != http.StatusServiceUnavailable || !strings.Contains(r.Body.String(), "game_unavailable") {
+		t.Fatalf("empty game folder: %d %s, want 503 game_unavailable", r.Code, r.Body.String())
+	}
+}

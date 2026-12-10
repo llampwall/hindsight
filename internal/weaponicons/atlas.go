@@ -11,8 +11,8 @@ import (
 	"fmt"
 	"image"
 
-	"github.com/JGtm/halo-infinite-map-images/bitmapdecode"
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/bitmapdecode"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // AtlasImage decodes image idx of the bitm tag id from the game install at gameRoot

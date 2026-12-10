@@ -29,7 +29,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
 )
 
 // dicoPrefixes : les familles de nom observees dans le jeu. La chaine vide couvre les noms

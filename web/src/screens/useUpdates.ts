@@ -15,6 +15,7 @@
  * progress. The home screen and the match library both use it; the match library calls
  * `recheck()` on open.
  */
+import { serverUrl } from '@/lib/api/client'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import type { SelfUpdateState } from './useSelfUpdate'
@@ -116,12 +117,12 @@ export function useUpdates(): Updates {
   }, [])
 
   const askSelf = useCallback(async () => {
-    const s = await getJson<SelfUpdateState>('/api/update/self')
+    const s = await getJson<SelfUpdateState>(serverUrl('/api/update/self'))
     if (s && mounted.current) setSelf(s)
   }, [])
 
   const askBoth = useCallback(async () => {
-    const [r, s] = await Promise.all([getJson<ReleaseState>('/api/update'), getJson<SelfUpdateState>('/api/update/self')])
+    const [r, s] = await Promise.all([getJson<ReleaseState>(serverUrl('/api/update')), getJson<SelfUpdateState>(serverUrl('/api/update/self'))])
     if (!mounted.current) return { r: null, s: null }
     if (r) setRelease(r)
     if (s) setSelf(s)
@@ -147,7 +148,7 @@ export function useUpdates(): Updates {
 
   const recheck = useCallback(() => {
     void (async () => {
-      const ans = await getJson<{ release?: ReleaseState; self?: SelfUpdateState }>('/api/update/check', { method: 'POST' })
+      const ans = await getJson<{ release?: ReleaseState; self?: SelfUpdateState }>(serverUrl('/api/update/check'), { method: 'POST' })
       if (!ans || !mounted.current) return
       if (ans.release) setRelease(ans.release)
       if (ans.self) setSelf(ans.self)
@@ -166,7 +167,7 @@ export function useUpdates(): Updates {
     setSelf((s) => (s ? { ...s, phase: 'downloading', done: 0, total: 0, error: undefined } : s))
     void (async () => {
       try {
-        const res = await fetch('/api/update/self/apply', { method: 'POST' })
+        const res = await fetch(serverUrl('/api/update/self/apply'), { method: 'POST' })
         if (!res.ok) {
           const body = (await res.json().catch(() => ({}))) as { error?: string }
           setSelf((s) => (s ? { ...s, phase: 'failed', error: body.error ?? `status ${res.status}` } : s))

@@ -17,7 +17,7 @@ package himap
 import (
 	"testing"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
 )
 
 // cartesOrphelines : les cartes du depot sans fichier-lien de canevas. Une entree sort de

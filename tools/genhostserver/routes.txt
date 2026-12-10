@@ -1,0 +1,123 @@
+# Which routes of the app's mux (cmd/infinite-theater-3d/remote_routes.go, buildMux) a host serves.
+# One line per route: "allow <pattern>" or "deny <pattern>". The generator refuses a route of the
+# app that is on neither list (a new route of the contributor must be decided at the merge that
+# brings it) and an allowed route the app no longer has.
+#
+# allow = read by the scene embedded in a host page (the replay view and what it loads).
+
+allow GET /api/matches/{id}/mesh.glb
+allow GET /api/matches/{id}/mesh/state
+allow POST /api/matches/{id}/mesh/build
+allow POST /api/matches/{id}/mesh/cancel
+allow GET /api/matches/{id}/mesh/bvh
+allow PUT /api/matches/{id}/mesh/bvh
+allow GET /api/matches/{id}/variant.glb
+allow GET /api/matches/{id}/variant/state
+allow POST /api/matches/{id}/variant/build
+allow GET /api/matches/{id}/variant/bvh
+allow PUT /api/matches/{id}/variant/bvh
+allow POST /api/bundle
+allow GET /api/weapons
+allow GET /api/weapons/{file}
+allow GET /api/first-person/index.json
+allow GET /api/first-person/bras.json
+allow GET /api/first-person/{file}
+allow GET /api/spartan-pieces/{file}
+allow GET /api/matches/{id}/spartans
+allow GET /api/matches/{id}/callouts
+allow GET /api/spartan/poses/{id}
+allow GET /api/matches/{id}/ambience.json
+allow GET /api/matches/{id}/ambience/{file}
+allow GET /static/weapons-assets/halo_infinite/hud/{file}
+allow GET /static/sounds/halo_infinite/{file}
+allow GET /api/coatings/status
+allow POST /api/client-log
+# New in the 0.2 line, decided against the replay view (web/src/features/match-replay and what it
+# loads); the line after "read:" is the proof.
+# read: scene3d/levelEffects3d.ts:769 (level effect files)
+allow GET /api/matches/{id}/mesh/fx/{file}
+# read: model/nameplates.ts:41 (the match's nameplates, loaded by ui/FollowedNameplate3d.tsx)
+allow GET /api/matches/{id}/nameplates
+# read: model/nameplates.ts preload of Nameplate.image and Nameplate.emblem, the URLs the server
+# writes in serve_nameplates.go (card, emblem)
+allow GET /api/nameplates/{theme}/{palette}/card
+allow GET /api/nameplates/{theme}/{palette}/emblem
+# read: camera-script/cameraScriptApi.ts:158 (listPoses, mounted by screens/MatchViewScreen.tsx:32)
+allow GET /api/spartan/poses
+# read: model/damageTypeGlyph.ts:48 (damage glyphs of ui/ReplayHud3d.tsx:35)
+allow GET /static/weapons-assets/halo_infinite/jeu/{file}
+# read: scene3d/hdrOutputLut3d.ts:47 (post chain, scene3d/postFx3d.ts:80)
+allow GET /api/display-lut/hdr-output
+# read: settings/haloSettings.ts:136 (defaults of the replay's sound and preferences)
+allow GET /api/halo-settings
+
+# Not read by the replay view: no line of web/src asks for them from it.
+# only screens/mapBuilds.ts:50 (pre-game screen) builds "<layer>/cancel"; the host's cancel is its own
+deny POST /api/matches/{id}/variant/cancel
+# web/src reads ambience.json and ambience/{file} only (lib/api/standalone.ts:221,226)
+deny GET /api/matches/{id}/ambience.ogg
+# no web/src file reads /static/ranks; only the match context's own rank icons name it
+deny GET /static/ranks/halo_infinite/{file}
+# only ui/RingBackdrop.tsx:16, the app's home screen
+deny GET /api/backdrop/home
+
+# The app's own screens and services: the host has its own.
+deny GET /api/auth/state
+deny POST /api/auth/login
+deny POST /api/auth/logout
+deny GET /api/remote/matches
+deny GET /api/remote/scores
+deny POST /api/matches/{id}/fetch
+deny GET /api/matches/{id}/fetch/state
+deny POST /api/films/import
+deny POST /api/matches/{id}/film/export
+deny GET /api/health
+deny GET /api/setup/state
+deny POST /api/setup/retry
+deny POST /api/setup/client-step
+deny POST /api/load-reports/start
+deny POST /api/load-reports
+deny GET /api/load-reports
+deny GET /api/load-reports/{id}
+deny GET /api/diagnostics
+deny PUT /api/diagnostics
+deny GET /api/system
+deny POST /api/freezes/watch
+deny POST /api/freezes
+deny GET /api/freezes
+deny GET /api/freezes/{id}
+deny GET /api/coatings/setup/state
+deny POST /api/coatings/setup
+deny GET /api/matches
+deny GET /api/match-store
+deny POST /api/match-store/retry
+deny POST /api/match-store/pick
+deny POST /api/match-store/use
+deny POST /api/match-store/move
+deny POST /api/match-store/move/cancel
+deny POST /api/match-store/restart
+deny POST /api/match-store/remove-originals
+deny GET /api/matches/{id}/replay
+deny GET /api/matches/{id}/context
+deny GET /api/matches/{id}/ledger
+deny GET /api/matches/{id}/camera-scripts
+deny GET /api/matches/{id}/camera-scripts/{name}
+deny PUT /api/matches/{id}/camera-scripts/{name}
+deny DELETE /api/matches/{id}/camera-scripts/{name}
+deny GET /api/matches/{id}/exports/{name}
+deny PUT /api/matches/{id}/exports/{name}
+deny GET /api/matches/{id}/exports/{name}/camera
+deny PUT /api/matches/{id}/exports/{name}/camera
+deny GET /api/weapons/state
+deny POST /api/weapons/build
+deny GET /api/first-person/state
+deny POST /api/first-person/build
+deny GET /api/spartan-pieces/state
+deny POST /api/spartan-pieces/build
+deny GET /api/announcer/state
+deny POST /api/announcer/build
+deny GET /api/builds
+deny GET /api/update
+deny POST /api/update/check
+deny GET /api/update/self
+deny POST /api/update/self/apply

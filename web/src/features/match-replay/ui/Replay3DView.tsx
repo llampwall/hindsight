@@ -27,7 +27,7 @@ import { framesPerSecond } from '@/lib/replay/replayLogic'
 import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 import { useReplaySpartans, type ReplayArmorSource } from '@/lib/replay/spartanArmor'
 
-import { registerReplay3DExport } from '../export/replay3dExportStore'
+import { registerReplay3DExport, type ExportHudView } from '../export/replay3dExportStore'
 import { registerOverviewSource, useOverviewShown } from './overviewSource'
 import { registerCameraScriptHost } from '../scene3d/cameraScriptStore'
 import { sixteenByNineBox } from '../model/aspectLockLogic'
@@ -61,6 +61,7 @@ import {
   weaponCoatLibraryKey, weaponModelsKey,
 } from '../scene3d/sessionAssetCache3d'
 import { fetchBVHCache, uploadBVHCache } from '@/lib/api/standalone'
+import { killsShown, xuidShown, type PlayerFilter3d } from '../scene3d/playerVisibility3d'
 import { ReplayScene3d, type CameraMode3d, type PovStatus } from '../scene3d/replayScene3d'
 import type { SceneView3d } from '../scene3d/topDownLogic'
 import { buildTracks3d } from '../scene3d/tracks3d'
@@ -147,6 +148,35 @@ async function downloadMapModel(
   return timed('map:load', () => loadMapModel(buffer, onStep, ktx2, bvhCache))
 }
 
+/*
+ * THE SESSION LIBRARIES ARE BUILT OUT HERE, never inside the view. A library outlives every match
+ * (`sessionAssetCache3d`) and keeps its growth callback for life: a callback written inside the
+ * view's effects would keep the view's whole render scope (V8 shares one context per function
+ * between its inner closures), and with it the first match's scene, document and players, for the
+ * whole session. These functions name only the served folder and the library.
+ */
+
+/** newWeaponModels: a weapon model library for `base`, stored in the session cache and re-sized there as its models load. */
+function newWeaponModels(base: string, ktx2: Parameters<typeof loadMapModel>[2]): WeaponModels {
+  const models: WeaponModels = new WeaponModels(base, undefined, undefined, undefined, undefined, ktx2, () => storeWeaponModels(base, models))
+  storeWeaponModels(base, models)
+  return models
+}
+
+/** newArmorLibrary: an armor library for `base`, stored and re-sized like `newWeaponModels`. */
+function newArmorLibrary(base: string): ArmorLibrary {
+  const library: ArmorLibrary = new ArmorLibrary(base, undefined, () => storeArmorLibrary(base, library))
+  storeArmorLibrary(base, library)
+  return library
+}
+
+/** newWeaponCoatLibrary: the weapon-coating library for `base`, stored and re-sized like `newWeaponModels`. */
+function newWeaponCoatLibrary(base: string): ArmorLibrary {
+  const library: ArmorLibrary = new ArmorLibrary(base, undefined, () => storeWeaponCoatLibrary(base, library))
+  storeWeaponCoatLibrary(base, library)
+  return library
+}
+
 export interface Replay3DViewProps {
   meshPath: string
   /** The variant's object layer, placed on the map once loaded; null with no layer. */
@@ -196,10 +226,18 @@ export interface Replay3DViewProps {
   /** Called with each load state (download, decoding, assets, warm-up, ready, error), so a
    *  page can show the scene's real progress and know when it is ready. */
   onLoadState?: (load: LoadState) => void
+  /** The host's solo, hide and highlight lists (`playerVisibility3d`); absent: every player shown. */
+  players?: PlayerFilter3d
+  /** False hides the scene's own corner minimap (the host draws its own 2D view); true by default. */
+  minimap?: boolean
+  /** False hides the scene's own kill feed (the host draws its own); true by default. */
+  killFeed?: boolean
+  /** True marks the players who carry a power weapon or a power-up (`carriers3d`); false by default. */
+  carriers?: boolean
 }
 
 export const Replay3DView = memo(function Replay3DView({
-  meshPath, variantPath, variantPending = false, variantProgress, weaponsPath, armor, doc, frameRef, viewpoint, colorOfXuid, locale, width, height, compact = false, fill = false, active = true, action, playWindow, timeLimitMs, soundListenerRef, onLoadState, view = '3d', onMinimapClick, cameraMode: mode,
+  meshPath, variantPath, variantPending = false, variantProgress, weaponsPath, armor, doc, frameRef, viewpoint, colorOfXuid, locale, width, height, compact = false, fill = false, active = true, action, playWindow, timeLimitMs, soundListenerRef, onLoadState, view = '3d', onMinimapClick, cameraMode: mode, players, minimap = true, killFeed = true, carriers = false,
 }: Replay3DViewProps) {
   const t = SCENE3D_TEXT[locale]
   const hostRef = useRef<HTMLDivElement>(null)
@@ -281,7 +319,12 @@ export const Replay3DView = memo(function Replay3DView({
       setLoad(next)
     }
     push()
-    return progress.subscribe(push)
+    const unsubscribe = progress.subscribe(push)
+    return () => {
+      unsubscribe()
+      // No scene, no load state: a page left with `ready` (or `error`) would tell the next waiter about a scene that is gone.
+      delete document.documentElement.dataset.it3dSceneLoad
+    }
   }, [progress, meshPath])
   // The stall watchdog: a load with no progress at all for LOAD_STALL_MS fails with the phase it
   // sat in, shown on screen and written to server.log, instead of spinning forever. Time the page
@@ -319,11 +362,15 @@ export const Replay3DView = memo(function Replay3DView({
   // The action layers re-read their inputs on every frame: theme and drawer change without
   // rebuilding the scene. Analysis aids are specific to 3D: the view adds them in here.
   const { aids } = useReplay3dAids()
-  const inputs = useMemo<Action3dInputs>(() => ({ ...action, aids }), [action, aids])
+  const inputs = useMemo<Action3dInputs>(() => ({ ...action, aids, players, carriers }), [action, aids, players, carriers])
+  // The feed line of a kill names two players: it stays while either is shown (`xuidsShown`).
+  const hudKills = useMemo(() => killsShown(action.kills, players), [action.kills, players])
   const actionRef = useRef(inputs)
   useEffect(() => {
     actionRef.current = inputs
   }, [inputs])
+  // What the scene needs of the view to paint the HUD into an exported frame (`Export3dOverlays.hud`), read at `beginExport`.
+  const hudViewRef = useRef<ExportHudView>({ locale, playWindow, timeLimitMs, callouts: null, killFeed, viewHeight: 0 })
 
   // THE SCENE, one per mesh and per document: download, decode, then attach.
   useEffect(() => {
@@ -408,6 +455,7 @@ export const Replay3DView = memo(function Replay3DView({
           const exportAids = scene.exportAidsNow(base.aids)
           return exportAids === null ? base : { ...base, aids: exportAids }
         }, meshPath, mapEffectsRef.current)
+        scene.setHudView(() => hudViewRef.current)
         sceneRef.current = scene
         setMapScene(scene)
         setFallbackPov(tracks.players[0]?.xuid ?? null)
@@ -460,26 +508,19 @@ export const Replay3DView = memo(function Replay3DView({
     if (!mapScene || !weaponsPath) return
     const key = weaponModelsKey(weaponsPath)
     let weapons = cachedWeaponModels(weaponsPath)
-    if (weapons) {
-      mark('cache-hit:weapon-library')
-      weapons.useGate(gateRef.current ?? undefined)
-    } else {
-      weapons = new WeaponModels(
-        weaponsPath, gateRef.current ?? undefined, undefined, undefined, undefined, mapScene.textureLoader,
-        // Re-sizes this SAME cache entry (no dispose, `SessionCache3d.set`'s same-value path) every
-        // time a new weapon/Spartan/grenade GLB finishes loading: without this, `loadedBytes()` at
-        // store time (just the index, nothing decoded yet) would stay ~0 forever and the library
-        // would never count against the cap or be evicted (`storeWeaponModels`'s own doc comment).
-        () => storeWeaponModels(weaponsPath, weapons!),
-      )
-      storeWeaponModels(weaponsPath, weapons)
-    }
+    if (weapons) mark('cache-hit:weapon-library')
+    // Re-sized in the cache as each GLB loads (`newWeaponModels`): counted against the cap, evictable.
+    else weapons = newWeaponModels(weaponsPath, mapScene.textureLoader)
+    const library = weapons
+    library.useGate(gateRef.current ?? undefined)
     sessionAssetCache.acquire(key)
-    weaponsRef.current = weapons
-    mapScene.setWeaponModels(weapons)
+    weaponsRef.current = library
+    mapScene.setWeaponModels(library)
     return () => {
       weaponsRef.current = null
       mapScene.setWeaponModels(null)
+      // The library outlives this match: it must not keep the match's load gate.
+      library.useGate(undefined)
       sessionAssetCache.release(key)
     }
   }, [mapScene, weaponsPath])
@@ -488,10 +529,7 @@ export const Replay3DView = memo(function Replay3DView({
     const key = armorLibraryKey(piecesPath)
     let library = cachedArmorLibrary(piecesPath)
     if (library) mark('cache-hit:armor-library')
-    else {
-      library = new ArmorLibrary(piecesPath, undefined, () => storeArmorLibrary(piecesPath, library!))
-      storeArmorLibrary(piecesPath, library)
-    }
+    else library = newArmorLibrary(piecesPath)
     sessionAssetCache.acquire(key)
     // The weapon-coating library (swatches, coating tables, weapon-piece GLBs): the same session
     // cache as armor-lib/weapon-lib, so a later match whose players share a weapon's coating or
@@ -504,10 +542,7 @@ export const Replay3DView = memo(function Replay3DView({
       weaponKey = weaponCoatLibraryKey(weaponsPath)
       libraryArme = cachedWeaponCoatLibrary(weaponsPath)
       if (libraryArme) mark('cache-hit:weapon-coat-library')
-      else {
-        libraryArme = new ArmorLibrary(weaponsPath, undefined, () => storeWeaponCoatLibrary(weaponsPath, libraryArme!))
-        storeWeaponCoatLibrary(weaponsPath, libraryArme)
-      }
+      else libraryArme = newWeaponCoatLibrary(weaponsPath)
       sessionAssetCache.acquire(weaponKey)
     }
     // The library (geometries, textures, coatings) is session-cached and NOT owned by this armory:
@@ -778,6 +813,9 @@ export const Replay3DView = memo(function Replay3DView({
   // The HUD's size container is the view's box (CSS px, below): the export HUD sizes its em on it.
   const viewHeightRef = useRef(box.height)
   viewHeightRef.current = box.height
+  useEffect(() => {
+    hudViewRef.current = { locale, playWindow, timeLimitMs, callouts, killFeed, viewHeight: box.height }
+  }, [locale, playWindow, timeLimitMs, callouts, killFeed, box.height])
   // The loaded scene can be used for video export; screen state serves as its dialog's default.
   useEffect(() => {
     const scene = sceneRef.current
@@ -874,7 +912,7 @@ export const Replay3DView = memo(function Replay3DView({
 
   // The broadcast overview on screen: the corner minimap would repeat it in the output picture.
   const overviewShown = useOverviewShown()
-  useMinimap3d(sceneRef, ready && !compact, overviewShown)
+  useMinimap3d(sceneRef, ready && !compact, overviewShown, minimap)
   const surface = useSurfaceProbe(sceneRef)
   const viewGrip = useViewGripTuner(sceneRef, ready && mode === 'fp')
   return (
@@ -891,7 +929,7 @@ export const Replay3DView = memo(function Replay3DView({
       >
         <div ref={hostRef} className="absolute inset-0" onClick={surface.onClick} />
         {/* How much of the HUD each view draws: `hudLevelOf` (first person all, third person no aim, free view score and feed, 2D score). */}
-        {ready && active && pov && <ReplayHud3d doc={doc} xuid={pov} frameRef={frameRef} locale={locale} kills={action.kills} nameOfXuid={action.nameOfXuid} playWindow={playWindow} timeLimitMs={timeLimitMs} sceneRef={sceneRef} hud={hudLevelOf(view, mode)} callouts={callouts} />}
+        {ready && active && pov && <ReplayHud3d doc={doc} xuid={pov} frameRef={frameRef} locale={locale} kills={hudKills} nameOfXuid={action.nameOfXuid} playWindow={playWindow} timeLimitMs={timeLimitMs} sceneRef={sceneRef} hud={hudLevelOf(view, mode)} callouts={callouts} followedShown={xuidShown(players, pov)} killFeed={killFeed} />}
         {surface.probe && (
           <button
             type="button"

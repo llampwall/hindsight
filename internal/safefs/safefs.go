@@ -30,18 +30,8 @@ func RemoveTree(path, what string) error {
 		return os.Remove(path)
 	}
 	// The first walk only inspects: a symlink or junction anywhere leaves the tree
-	// untouched (WalkDir reports its error, which stops the walk at that entry).
-	if err := filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		// Since Go 1.23 a Windows junction reports ModeIrregular rather than ModeSymlink:
-		// refuse both, and any other reparse point.
-		if d.Type()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
-			return errors.New(what + " contains a symlink or junction (" + d.Name() + "); refusing to follow it")
-		}
-		return nil
-	}); err != nil {
+	// untouched.
+	if err := CheckTree(path, what); err != nil {
 		return err
 	}
 	// The second walk deletes: files first, then each directory once it is empty
@@ -74,4 +64,25 @@ func RemoveTree(path, what string) error {
 		}
 	}
 	return os.Remove(path)
+}
+
+// CheckTree (LOCAL-CHANGE (infinite-theater-3d)) walks path without changing anything and
+// refuses, with an error that names what, a tree that holds a symlink or a directory junction.
+// A missing path is not an error. A caller that removes parts of a tree before RemoveTree checks
+// it first, so a refusal leaves it whole.
+func CheckTree(path, what string) error {
+	return filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) && p == path {
+				return nil
+			}
+			return err
+		}
+		// Since Go 1.23 a Windows junction reports ModeIrregular rather than ModeSymlink:
+		// refuse both, and any other reparse point.
+		if d.Type()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
+			return errors.New(what + " contains a symlink or junction (" + d.Name() + "); refusing to follow it")
+		}
+		return nil
+	})
 }

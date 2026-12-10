@@ -16,7 +16,7 @@
  */
 import type * as THREE from 'three'
 
-import { resolve } from '@/lib/api/client'
+import { serverUrl } from '@/lib/api/client'
 import type { FirstDrawLog } from '../scene3d/firstDraws3d'
 import type { LateLinkLog } from '../scene3d/lateLinks3d'
 import { stepsSince } from './loadProfile3d'
@@ -39,7 +39,7 @@ type Post = (path: string, body: unknown, keepalive: boolean) => void
 
 function postJson(path: string, body: unknown, keepalive: boolean): void {
   try {
-    void fetch(resolve(path), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive }).catch(() => {})
+    void fetch(serverUrl(path), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive }).catch(() => {})
   } catch {
     // A record is a diagnostic: the film goes on without it.
   }
@@ -100,8 +100,8 @@ export class FreezeWatch3d {
     this.origin = opts.origin ?? performance.timeOrigin
     this.id = `w${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
     if (opts.observe !== false) this.observeAll()
-    this.post('/api/freezes/watch', { id: this.id }, false)
-    this.renew = setInterval(() => this.post('/api/freezes/watch', { id: this.id }, false), RENEW_MS)
+    this.post(serverUrl('/api/freezes/watch'), { id: this.id }, false)
+    this.renew = setInterval(() => this.post(serverUrl('/api/freezes/watch'), { id: this.id }, false), RENEW_MS)
   }
 
   private observeAll(): void {
@@ -203,7 +203,7 @@ export class FreezeWatch3d {
     if (!this.queue.length) return
     const freezes = this.queue.splice(0, 50)
     this.sent += freezes.length
-    this.post('/api/freezes', { watch: this.id, freezes, system: this.system() }, keepalive)
+    this.post(serverUrl('/api/freezes'), { watch: this.id, freezes, system: this.system() }, keepalive)
     if (this.queue.length) this.flushTimer = setTimeout(() => this.flush(false), FLUSH_MS)
   }
 
@@ -293,6 +293,6 @@ export class FreezeWatch3d {
       document.removeEventListener('visibilitychange', this.onVisibility)
     } catch { /* already gone */ }
     this.disposed = true
-    this.post('/api/freezes/watch', { id: this.id, end: true }, true)
+    this.post(serverUrl('/api/freezes/watch'), { id: this.id, end: true }, true)
   }
 }

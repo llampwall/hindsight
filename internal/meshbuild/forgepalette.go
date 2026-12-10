@@ -9,9 +9,9 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/JGtm/halo-infinite-files-reader/himodule"
-	"github.com/JGtm/halo-infinite-map-images/himap"
 	"github.com/llampwall/infinite-theater-3d/internal/ekurport"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/himodule"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 var forgePaletteCache struct {

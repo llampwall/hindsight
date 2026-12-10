@@ -33,6 +33,8 @@ import { cssColor } from './cssColor'
 import type { Avatar } from './avatar3d'
 import { PlayerMarkers3d, type DeadPose, type MarkerPose } from './playerMarkers3d'
 import { TopDownInput } from './topDownInput3d'
+import { renderTopDownBlob } from './topDownImageExport3d'
+import type { HeightRange, TopDownImageRequest } from './topDownFrameLogic'
 import { CUT_HEADROOM, CutFollower, highestDrawn, lowestDrawn, walkedSpan } from './topDownLogic'
 import { TopDownMinimap, type MinimapDraw, type OverviewImage } from './topDownMinimap3d'
 import { NAV_HOME, NO_INSETS, followed, frameOf, highestBar, insetsFrom, panBy, screenAt, zoomAt, type Insets, type NavContext, type NavState, type Span, type TopDownBounds, type Viewport } from './topDownNavLogic'
@@ -87,6 +89,8 @@ export class TopDownView3d {
   private readonly topY: number
   private readonly lowestY: number
   private readonly bounds: TopDownBounds
+  /** The heights the match walked (scene Y): the cut of an image asked without a range. */
+  private readonly walked: HeightRange
   private readonly cut: CutFollower
   private nav: NavState = NAV_HOME
   private insets: Insets = NO_INSETS
@@ -97,7 +101,9 @@ export class TopDownView3d {
   constructor(s: TopDownSetup) {
     this.scene = s.scene
     this.renderer = s.renderer
-    this.stage = new TopDownStage(s.scene, s.sun, walkedSpan(s.heights))
+    const span = walkedSpan(s.heights)
+    this.walked = { min: span.low, max: span.high }
+    this.stage = new TopDownStage(s.scene, s.sun, span)
     this.lowestY = lowestDrawn(s.heights)
     this.topY = highestDrawn(s.heights)
     const area = s.walked.clone().expandByScalar(TOP_MARGIN)
@@ -173,6 +179,11 @@ export class TopDownView3d {
   /** Changes whenever the overview's image must be read again. */
   get overviewVersion(): number {
     return this.minimap.imageVersion
+  }
+
+  /** renderImage — the map alone from above in the frame a host imposes (`topDownImageExport3d`), as a PNG or WebP file. */
+  renderImage(req: TopDownImageRequest): Promise<Blob> {
+    return renderTopDownBlob({ renderer: this.renderer, stage: this.stage, walked: this.walked }, req)
   }
 
   /** Draw the whole map straight down, at its fixed cut, with the player markers. */

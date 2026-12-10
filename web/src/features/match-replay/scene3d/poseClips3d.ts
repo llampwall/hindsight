@@ -12,10 +12,12 @@
  * A clip loads on its first request. An id that fails is logged once and retried no sooner than
  * `RETRY_MS` later.
  */
+import { serverUrl } from '@/lib/api/client'
 import * as THREE from 'three'
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 
 import { clipsOf, type GltfAnimationJson, type SpartanClip } from './clips3d'
+import { releaseTexture } from './textureRelease3d'
 
 /** Delay before requesting a failed pose again (ms). */
 const RETRY_MS = 30_000
@@ -32,7 +34,7 @@ export class PoseClips {
   /** Called after a clip finishes loading (the scene uses it to redraw). */
   onLoad?: () => void
 
-  constructor(fetchUrl: PoseFetchUrl = (id) => '/api/spartan/poses/' + encodeURIComponent(id)) {
+  constructor(fetchUrl: PoseFetchUrl = (id) => serverUrl(`/api/spartan/poses/${encodeURIComponent(id)}`)) {
     this.fetchUrl = fetchUrl
   }
 
@@ -112,7 +114,7 @@ function disposeBody(gltf: GLTF): void {
     const m = o.material as THREE.Material | THREE.Material[]
     const list = Array.isArray(m) ? m : [m]
     for (const material of list) {
-      for (const v of Object.values(material)) if (v instanceof THREE.Texture) v.dispose()
+      for (const v of Object.values(material)) if (v instanceof THREE.Texture) releaseTexture(v)
       material.dispose()
     }
   })

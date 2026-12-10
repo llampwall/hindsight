@@ -22,7 +22,7 @@ import (
 	"github.com/llampwall/infinite-theater-3d/internal/mapref"
 
 	"github.com/JGtm/halo-infinite-film-decoder/replay"
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // ErrNotBuildable reports a map this tool cannot build, with the reason.

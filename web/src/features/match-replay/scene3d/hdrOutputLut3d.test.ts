@@ -2,7 +2,7 @@
 import * as THREE from 'three'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { HDR_OUTPUT_LUT_ROUTE, hdrOutputLutTexture, loadHdrOutputLut } from './hdrOutputLut3d'
+import { hdrOutputLutRoute, hdrOutputLutTexture, loadHdrOutputLut } from './hdrOutputLut3d'
 
 describe('hdrOutputLutTexture', () => {
   it('builds a trilinear, clamped half-float cube from RGBA float32 texels', () => {
@@ -32,6 +32,6 @@ describe('loadHdrOutputLut', () => {
     expect(await loadHdrOutputLut()).toBeNull()
     expect(await loadHdrOutputLut()).toBeNull()
     expect(fetchMock).toHaveBeenCalledTimes(2)
-    expect(fetchMock.mock.calls[0]).toEqual([HDR_OUTPUT_LUT_ROUTE])
+    expect(fetchMock.mock.calls[0]).toEqual([hdrOutputLutRoute()])
   })
 })

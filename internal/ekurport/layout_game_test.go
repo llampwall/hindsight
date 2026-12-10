@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // TestDeployLayoutsMatchEkur reads real game tags with the piece 3 raw layout readers and

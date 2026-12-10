@@ -8,7 +8,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // TestLineBusesFromTheInstalledGame: the announcer's lines name the output bus of their event's

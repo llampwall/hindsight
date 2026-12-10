@@ -23,7 +23,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
 )
 
 // The layout plugin is passed in by the caller, never embedded: the community layouts that

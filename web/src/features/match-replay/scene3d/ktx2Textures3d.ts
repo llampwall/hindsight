@@ -7,7 +7,7 @@
  * renderer which compressed formats the GPU takes, and its workers transcode each Basis texture to
  * one of them (BC7 / BC1 / BC3 on a desktop GPU). The Basis transcoder (three's
  * `examples/jsm/libs/basis`) is served by the app itself, never a CDN: the Vite plugin in
- * `vite.config.ts` serves it in development and writes it into the build's `assets/` folder, which
+ * `vite.basis.ts` (shared by the two builds) serves it in development and writes it into the build's `assets/` folder, which
  * `tools/package.ps1` stages into the release.
  *
  * A GLB whose images are PNG loads as before: the KTX2 loader is only asked for an image that
@@ -24,7 +24,15 @@ import { sharedLoad } from './sharedLoads3d'
 /** The folder that serves the Basis transcoder: the build's own assets, at the app's base URL. */
 export const BASIS_TRANSCODER_PATH = `${import.meta.env.BASE_URL}assets/`
 
-/** The two files `KTX2Loader` fetches from `BASIS_TRANSCODER_PATH` (see vite.config.ts). */
+/** The folder in force: the app's own, or the one a host page sets (the library build does, beside its module). */
+let transcoderPath = BASIS_TRANSCODER_PATH
+
+/** setBasisTranscoderPath sets the folder that serves the transcoder; an empty one restores the app's own. */
+export function setBasisTranscoderPath(path: string): void {
+  transcoderPath = path === '' ? BASIS_TRANSCODER_PATH : path
+}
+
+/** The two files `KTX2Loader` fetches from `BASIS_TRANSCODER_PATH` (see vite.basis.ts). */
 export const BASIS_TRANSCODER_FILES = ['basis_transcoder.js', 'basis_transcoder.wasm'] as const
 
 /** What `KTX2Loader.detectSupport` reads from a WebGL renderer. */
@@ -44,7 +52,7 @@ export function ktx2WorkerCount(): number {
 /** createKtx2Loader builds the loader of one renderer, its formats chosen for that renderer's GPU. */
 export function createKtx2Loader(renderer: Ktx2Renderer): KTX2Loader {
   return new KTX2Loader()
-    .setTranscoderPath(BASIS_TRANSCODER_PATH)
+    .setTranscoderPath(transcoderPath)
     .setWorkerLimit(ktx2WorkerCount())
     .detectSupport(renderer as THREE.WebGLRenderer)
 }

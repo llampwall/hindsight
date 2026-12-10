@@ -16,7 +16,7 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import type { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
 
-import { api, API_BASE_URL } from '@/lib/api/client'
+import { api, serverUrl } from '@/lib/api/client'
 import { darkMetalFallback } from './fallbackMetal3d'
 import { fetchMesh } from './meshFetch'
 import { rawMaps } from './armorLibrary3d'
@@ -24,6 +24,7 @@ import { filterAnisotropically } from './specularAA3d'
 import { isArmMaterial, paintArmMaterial } from './firstPersonArms3d'
 import { ARMURE_NEUTRE, RUGOSITE_ARMURE_NEUTRE } from './armorMaterial3d'
 import { withKtx2 } from './ktx2Textures3d'
+import { releaseTexture } from './textureRelease3d'
 
 /** The arm bone skeleton (80 names) shared by pieces and rigs. */
 export interface ArmSkeleton {
@@ -173,7 +174,7 @@ export class ArmPieces3d {
   private async load(file: string): Promise<THREE.Object3D | null> {
     try {
       const buffer = await fetchMesh(`${this.folder}/${encodeURIComponent(file)}`, () => {}, this.signal)
-      const gltf = await withKtx2(new GLTFLoader(), this.ktx2).parseAsync(buffer, `${API_BASE_URL}${this.folder}/`)
+      const gltf = await withKtx2(new GLTFLoader(), this.ktx2).parseAsync(buffer, `${serverUrl(this.folder)}/`)
       if (this.signal.aborted) { this.release(gltf.scene); return null }
       gltf.scene.traverse((object) => {
         if (!(object instanceof THREE.Mesh)) return
@@ -208,7 +209,7 @@ export class ArmPieces3d {
       object.geometry.dispose()
       for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
         for (const value of [...Object.values(material), ...Object.values(material.userData.armorMaps ?? {})]) {
-          if (value instanceof THREE.Texture) value.dispose()
+          if (value instanceof THREE.Texture) releaseTexture(value)
         }
         material.dispose()
       }

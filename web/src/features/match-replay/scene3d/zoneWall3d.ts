@@ -58,6 +58,7 @@
  *  - Textures: sampled with repeat wrap and mipmaps, but pattern_tex clamped in V (one glyph band
  *    at the base, as the game shows it; the tag's address mode is not resolved).
  */
+import { serverUrl } from '@/lib/api/client'
 import * as THREE from 'three'
 
 import type { ObjectiveElementReady } from '../layers/objectivesLayer'
@@ -68,8 +69,8 @@ import { toThree } from './tracks3d'
 import { makeWaterProbe, sharedWaterSnapshot, type WaterSnapshot } from './water3d'
 
 /** The HUD set's folder, where the build writes the wall's bitmaps (Go `weaponicons/zonewall.go`). */
-export const ZONE_WALL_DIR = '/static/weapons-assets/halo_infinite/hud/'
-export const ZONE_WALL_INDEX_URL = `${ZONE_WALL_DIR}zone-wall.json`
+export const zoneWallDir = (): string => serverUrl('/static/weapons-assets/halo_infinite/hud/')
+export const zoneWallIndexUrl = (): string => `${zoneWallDir()}zone-wall.json`
 
 /** The four texture slots the color pass reads, by the material's parameter names. */
 export const ZONE_WALL_ROLES = ['pattern_tex', 'dissolvetex', 'scan_t', 'band_tex'] as const
@@ -632,7 +633,7 @@ export class ZoneWalls {
     }
     let index: Record<ZoneWallRole, ZoneWallTextureEntry> | null = null
     try {
-      index = parseZoneWallIndex(await indexReads.track(fetchJson(ZONE_WALL_INDEX_URL)))
+      index = parseZoneWallIndex(await indexReads.track(fetchJson(zoneWallIndexUrl())))
     } catch (err) {
       console.warn('replay 3D: the hill wall index is unavailable (HUD set not rebuilt yet?)', err)
       return
@@ -643,7 +644,7 @@ export class ZoneWalls {
     }
     for (const role of ZONE_WALL_ROLES) {
       const entry = index[role]
-      const tex = libraryTexture(`${ZONE_WALL_DIR}${entry.file}`, (err) => {
+      const tex = libraryTexture(`${zoneWallDir()}${entry.file}`, (err) => {
         console.warn('replay 3D: hill wall texture unavailable', entry.file, err)
       })
       // D3D's convention (as translocatorShell3d): v = 0 is the first row. The tag's curve says

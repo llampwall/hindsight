@@ -19,12 +19,13 @@
  * `urls` carries every alternative (length 1 for an ordinary layer); `pickLayerUrl` picks one per
  * play, the same idea `replaySoundVariants.ts` applies to a plain stem's numbered takes.
  */
+import { serverUrl } from '@/lib/api/client'
 import { soundUrlOf } from './replayAudioMix'
 import { falloffFrom, placeOf, type RawFalloff, type SoundFalloff, type SoundListener, type SoundPlacement } from './soundSpatial'
 import type { ReplaySoundEvent } from './replaySound'
 
 /** Where the sound route serves the event sounds' manifest (`internal/eventsounds`). */
-export const EVENT_SOUND_MANIFEST_URL = '/static/sounds/halo_infinite/events.json'
+export const eventSoundManifestUrl = (): string => serverUrl('/static/sounds/halo_infinite/events.json')
 
 /** One layer of a layered stem: its alternative take URLs (one, usually — more than one only for
  * a random-container layer; `pickLayerUrl` chooses among them), its start offset within the
@@ -200,7 +201,7 @@ export function loadSoundLayersOnce(
   layersOnce ??= (async () => {
     if (typeof fetchFn !== 'function') return new Map<string, SoundLayer[]>()
     try {
-      const res = await fetchFn(EVENT_SOUND_MANIFEST_URL)
+      const res = await fetchFn(eventSoundManifestUrl())
       return res.ok ? soundLayersOf(await res.json()) : new Map<string, SoundLayer[]>()
     } catch {
       return new Map<string, SoundLayer[]>()

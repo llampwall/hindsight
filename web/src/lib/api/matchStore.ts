@@ -3,6 +3,7 @@
  * matchStore.ts — the Match storage panel's server routes (cmd/infinite-theater-3d/
  * serve_matchstore.go): where the match store is, changing it, and moving the matches.
  */
+import { serverUrl } from './client'
 import type { IndexingProgress } from './standalone'
 
 export interface MoveProgress {
@@ -101,36 +102,36 @@ function post<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T>
 }
 
 export async function fetchMatchStore(signal?: AbortSignal): Promise<MatchStoreState> {
-  return answer<MatchStoreState>(await fetch('/api/match-store', { signal }))
+  return answer<MatchStoreState>(await fetch(serverUrl('/api/match-store'), { signal }))
 }
 
 /** Opens the native folder picker on the server's machine; null when the user cancelled. */
 export async function pickMatchStoreFolder(): Promise<PickedFolder | null> {
-  const out = await post<PickedFolder & { cancelled?: boolean }>('/api/match-store/pick')
+  const out = await post<PickedFolder & { cancelled?: boolean }>(serverUrl('/api/match-store/pick'))
   return out.cancelled ? null : out
 }
 
 export function chooseMatchStoreFolder(path: string): Promise<{ restarting: boolean }> {
-  return post('/api/match-store/use', { path })
+  return post(serverUrl('/api/match-store/use'), { path })
 }
 
 export function moveMatchStore(path: string): Promise<{ started: boolean }> {
-  return post('/api/match-store/move', { path })
+  return post(serverUrl('/api/match-store/move'), { path })
 }
 
 export function cancelMatchStoreMove(): Promise<{ cancelling: boolean }> {
-  return post('/api/match-store/move/cancel')
+  return post(serverUrl('/api/match-store/move/cancel'))
 }
 
 export function retryMatchStore(): Promise<{ available: boolean }> {
-  return post('/api/match-store/retry')
+  return post(serverUrl('/api/match-store/retry'))
 }
 
 export function restartForMatchStore(): Promise<{ restarting: boolean }> {
-  return post('/api/match-store/restart')
+  return post(serverUrl('/api/match-store/restart'))
 }
 
 /** Deletes the originals a move held in the old store's .moved folder (nothing else). */
 export function removeHeldOriginals(): Promise<OriginalsRemoval> {
-  return post('/api/match-store/remove-originals')
+  return post(serverUrl('/api/match-store/remove-originals'))
 }

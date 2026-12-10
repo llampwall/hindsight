@@ -9,8 +9,8 @@ import (
 	"log/slog"
 	"sort"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
-	"github.com/JGtm/halo-infinite-map-images/library"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/library"
 )
 
 type ShotLightFunction struct {

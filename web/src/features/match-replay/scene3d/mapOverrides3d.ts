@@ -22,8 +22,8 @@
  * batch mark (`DECAL_PRINT_KEY`) and is drawn on its own, out of the decal batch's texture arrays.
  * A merged layered material (`isLayersMerged`) is shared across materials and is skipped.
  */
+import { serverUrl } from '@/lib/api/client'
 import * as THREE from 'three'
-import { API_BASE_URL } from '@/lib/api/client'
 import { DECAL_PRINT_KEY } from './decalBatch3d'
 import { isLayersMerged } from './layeredArrays3d'
 import { surfaceMaterialId } from './surfaceProbe3d'
@@ -187,10 +187,6 @@ export function placeOverrides(root: THREE.Object3D, list: OverrideList, picture
   return matched
 }
 
-function overrideUrl(path: string): string {
-  return `${API_BASE_URL.replace(/\/$/, '')}${path}`
-}
-
 /**
  * applyMapOverrides: restores the previous load's overrides on `root`, reads the folder and places
  * the current ones. Never rejects: a failed read leaves the originals (a warning names it).
@@ -198,7 +194,7 @@ function overrideUrl(path: string): string {
 export async function applyMapOverrides(root: THREE.Object3D, signal?: AbortSignal): Promise<string[]> {
   restoreOverrides(root)
   try {
-    const res = await fetch(overrideUrl('/api/overrides'), { credentials: 'include', cache: 'no-store', signal })
+    const res = await fetch(serverUrl('/api/overrides'), { credentials: 'include', cache: 'no-store', signal })
     if (!res.ok) return []
     const list = parseOverrideList(await res.json())
     if (list.png.size === 0 && list.json.size === 0) return []
@@ -209,14 +205,14 @@ export async function applyMapOverrides(root: THREE.Object3D, signal?: AbortSign
     await Promise.all([...wanted.keys()].map(async (id) => {
       if (list.png.has(id)) {
         try {
-          pictures.set(id, await loader.loadAsync(overrideUrl(`/api/overrides/${id}.png?t=${Date.now()}`)))
+          pictures.set(id, await loader.loadAsync(serverUrl(`/api/overrides/${id}.png?t=${Date.now()}`)))
         } catch (err) {
           console.warn(`3D replay: override ${id}.png unreadable`, err)
         }
       }
       if (list.json.has(id)) {
         try {
-          const r = await fetch(overrideUrl(`/api/overrides/${id}.json`), { credentials: 'include', cache: 'no-store', signal })
+          const r = await fetch(serverUrl(`/api/overrides/${id}.json`), { credentials: 'include', cache: 'no-store', signal })
           const look = r.ok ? parseOverrideLook(await r.json()) : null
           if (look) looks.set(id, look)
           else console.warn(`3D replay: override ${id}.json carries no tint or opacity`)

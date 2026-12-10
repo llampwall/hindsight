@@ -8,6 +8,7 @@
 // BypassFX1: Dynamic Mode bypasses the master compressor, Compressed Mode runs it.
 // Menu music has nothing to drive in a replay and is left out.
 
+import { serverUrl } from '@/lib/api/client'
 import { liveStateDb, type MixState } from './liveStates';
 import { dbCurveGain, evalWwiseCurve, type WwiseCurvePoint } from './wwiseMath';
 
@@ -207,7 +208,7 @@ export function compressorRuns(master: MixBus | undefined, s: GameAudioSettings)
 }
 
 /** The mix manifest the sound route serves (`internal/audiomix`). */
-export const MIX_MANIFEST_URL = '/static/sounds/halo_infinite/mix.json';
+export const mixManifestUrl = (): string => serverUrl('/static/sounds/halo_infinite/mix.json')
 
 let mixLoad: Promise<MixManifest | null> | null = null;
 
@@ -215,7 +216,7 @@ let mixLoad: Promise<MixManifest | null> | null = null;
  * failure is not memorized, so the next sound click tries again. */
 export function loadMixManifestOnce(): Promise<MixManifest | null> {
   if (!mixLoad) {
-    mixLoad = fetch(MIX_MANIFEST_URL)
+    mixLoad = fetch(mixManifestUrl())
       .then(async (res) => {
         if (!res.ok) return null;
         const m = (await res.json()) as MixManifest;

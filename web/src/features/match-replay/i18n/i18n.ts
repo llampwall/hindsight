@@ -10,6 +10,7 @@
 import type { Locale } from '@/lib/i18n/locale'
 
 import { EN_TEXT } from './en'
+import { FR_TEXT } from './fr'
 import type { ReplayText } from './i18nContract'
 
 /** Local alias of the central type: the feature does not redeclare the language union. */
@@ -17,4 +18,5 @@ export type ReplayLocale = Locale
 
 export const REPLAY_TEXT: Record<ReplayLocale, ReplayText> = {
   en: EN_TEXT,
+  fr: FR_TEXT,
 }

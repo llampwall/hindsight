@@ -250,14 +250,23 @@ declare global {
   }
 }
 
-/** installSceneCensus: `window.__it3dSceneCensus()` reads `scene`'s census (`sceneCensus`). */
-export function installSceneCensus(scene: THREE.Object3D): void {
-  if (typeof window === 'undefined') return
+/**
+ * installSceneCensus: `window.__it3dSceneCensus()` reads `scene`'s census (`sceneCensus`). Returns what
+ * takes the hooks off again (those still this scene's): they hold the scene in their closures.
+ */
+export function installSceneCensus(scene: THREE.Object3D): () => void {
+  if (typeof window === 'undefined') return () => {}
   window.__it3dSceneCensus = (levels?: number) => sceneCensus(scene, levels)
   window.__it3dWalkCensus = () => walkCensus(scene)
   const versions = new WeakMap<THREE.Material, number>()
   window.__it3dMaterialChurn = () => materialChurn(scene, versions)
   window.__it3dMaterialTrap = materialTrap
+  const mine = { census: window.__it3dSceneCensus, walk: window.__it3dWalkCensus, churn: window.__it3dMaterialChurn }
+  return () => {
+    if (window.__it3dSceneCensus === mine.census) delete window.__it3dSceneCensus
+    if (window.__it3dWalkCensus === mine.walk) delete window.__it3dWalkCensus
+    if (window.__it3dMaterialChurn === mine.churn) delete window.__it3dMaterialChurn
+  }
 }
 
 /**

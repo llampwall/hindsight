@@ -15,7 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // suffixeSondesForge names the probes file of a variant stored as `<key>.mvar`: `<key>.lightprobes.blob`.

@@ -17,6 +17,7 @@ import type { ReplayInks } from '../layers/useReplayInks'
 import type { ReplayKill } from '../model/killFeedLogic'
 import type { ShotFxEntry } from '../model/shotFx'
 import type { Aids3d } from './aids3d'
+import type { PlayerFilter3d } from './playerVisibility3d'
 
 /** The drawer's toggles that the 3D view follows. */
 export interface Action3dShow {
@@ -67,7 +68,14 @@ export interface Action3dInputs {
   locale: ReplayLocale
   /** The 3D drawer's analysis aids (`aids3d`), off by default; the 3D view sets them. */
   aids: Aids3d
+  /**
+   * The host's solo, hide and highlight lists (`playerVisibility3d`); the 3D view sets them. Absent: every
+   * player shown, none highlighted.
+   */
+  players?: PlayerFilter3d
+  /** Mark the players who carry a power weapon or a power-up (the host's `carriers`); the 3D view sets it. */
+  carriers?: boolean
 }
 
-/** What the page bakes for the 3D view: everything except the analysis aids, which the 3D view reads itself. */
-export type PageAction3dInputs = Omit<Action3dInputs, 'aids'>
+/** What the page bakes for the 3D view: everything except what the 3D view reads itself (the analysis aids, the host's player lists). */
+export type PageAction3dInputs = Omit<Action3dInputs, 'aids' | 'players' | 'carriers'>

@@ -12,6 +12,7 @@
  * The layout follows the game's nameplate: the emblem in the card's left square, the gamertag large
  * in `textColor` right of it, the service tag smaller under it (`NAMEPLATE_LAYOUT`).
  */
+import { serverUrl } from '@/lib/api/client'
 
 /** One player's nameplate, as the server serves it. */
 export interface Nameplate {
@@ -38,7 +39,7 @@ export interface NameplateIndex {
 export const EMPTY_NAMEPLATES: NameplateIndex = { byXuid: new Map(), byTag: new Map() }
 
 export function nameplatesUrl(matchId: string): string {
-  return `/api/matches/${encodeURIComponent(matchId)}/nameplates`
+  return serverUrl(`/api/matches/${encodeURIComponent(matchId)}/nameplates`)
 }
 
 /** indexNameplates — keeps the entries with a card image, keyed by xuid and lowercase gamertag. */

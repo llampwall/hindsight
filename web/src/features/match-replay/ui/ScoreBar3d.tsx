@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+import { serverUrl } from '@/lib/api/client'
 import { useEffect, useRef, useState } from 'react'
 import { resolveToken } from '@/lib/accessibility/resolveToken'
 import { HUD_WARP_MODE, warpCanvasToView } from '../model/hudWarp'
@@ -46,12 +47,13 @@ function emblemImageIn(cache: Map<string, HTMLImageElement>, url: string, onLoad
 }
 
 // The objective icons' art: the objective waypoints' own served style and images (`objectiveNavpoints3d`).
-const HUD_SET = '/static/weapons-assets/halo_infinite/hud/'
+/** The served folder of the HUD set (sprites, the presentation file), under the server base. */
+const hudSet = (): string => serverUrl('/static/weapons-assets/halo_infinite/hud/')
 let objectiveStyle: ObjectiveNavpointStyle | null = null
 let objectiveStyleLoad: Promise<void> | null = null
 /** ensureObjectiveStyle: fetch the waypoints' style once (a HUD set built before it: none, never an error). */
 function ensureObjectiveStyle(): Promise<void> {
-  objectiveStyleLoad ??= fetch(`${HUD_SET}objective-navpoint.json`)
+  objectiveStyleLoad ??= fetch(`${hudSet()}objective-navpoint.json`)
     .then((r) => (r.ok ? r.json() : null))
     .then((v) => { objectiveStyle = objectiveStyleOf(v) })
     .catch(() => undefined)
@@ -61,7 +63,7 @@ const spriteImages = new Map<string, HTMLImageElement>()
 const spriteInks = new Map<string, HTMLCanvasElement>()
 /** spriteCanvas: a waypoint image in `ink` (its alpha as a mask), or in its own colors with no ink; null until loaded. */
 function spriteCanvas(file: string, ink: string | null, onLoad: () => void): HTMLCanvasElement | null {
-  const img = emblemImageIn(spriteImages, `${HUD_SET}${file}`, onLoad)
+  const img = emblemImageIn(spriteImages, `${hudSet()}${file}`, onLoad)
   if (!(img.complete && img.naturalWidth > 0)) return null
   const key = `${file}|${ink ?? ''}`
   let c = spriteInks.get(key)
@@ -140,7 +142,7 @@ export async function prepareScoreObjectives(): Promise<boolean> {
   await ensureObjectiveStyle()
   const style = objectiveStyle
   if (!style) return false
-  await Promise.all(objectiveImageFiles(style).map((file) => emblemImageIn(spriteImages, `${HUD_SET}${file}`, () => {}).decode().catch(() => undefined)))
+  await Promise.all(objectiveImageFiles(style).map((file) => emblemImageIn(spriteImages, `${hudSet()}${file}`, () => {}).decode().catch(() => undefined)))
   return true
 }
 

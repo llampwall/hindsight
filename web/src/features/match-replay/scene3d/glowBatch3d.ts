@@ -49,6 +49,7 @@ import { guardMaterial } from './lighting'
 import { injectGlowMeter, meterGlowOf, meterPass } from './emitterMeter3d'
 import { injectSignFloor, signFloorOf, signMaskKey } from './signMask3d'
 import { clearDrawnBy, markDrawnBy } from './surfaceProbe3d'
+import { DisposableMap, sharedResource } from './sharedResources3d'
 
 /** The cell (u, about 3 m each) the merged surfaces' centers share; 0 merges across the whole map. */
 export const GLOW_BATCH_CELL = 16
@@ -319,14 +320,15 @@ export function injectGlowRows(shader: { vertexShader: string; fragmentShader: s
 }
 
 /** One white texel per uv channel: the merged material's `map`, so three keeps its map path (USE_MAP, MAP_UV) without binding a member's picture. */
-const standIns = new Map<number, THREE.DataTexture>()
+const standIns = sharedResource(() => new DisposableMap<number, THREE.DataTexture>())
 export function standIn(channel: number): THREE.DataTexture {
-  let t = standIns.get(channel)
+  const byChannel = standIns()
+  let t = byChannel.get(channel)
   if (!t) {
     t = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1)
     t.channel = channel
     t.needsUpdate = true
-    standIns.set(channel, t)
+    byChannel.set(channel, t)
   }
   return t
 }

@@ -10,6 +10,8 @@ docs/sys/lookup.json
 /data/
 /web/node_modules/
 /web/dist/
+/web/dist-embed/
+/web/dist-pack/
 .worktrees/
 /web/public/dev/
 # Packaging output and the embedded viewer's staging files (the placeholder is kept).

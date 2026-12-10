@@ -2,9 +2,14 @@
 /** replayExportScene3d.ts — holds and restores the view during video rendering. */
 import * as THREE from 'three'
 import type { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import type { FilmAllegiance } from '@/lib/replay/filmAllegiance'
+import { normalizeLocale } from '@/lib/i18n/locale'
 import type { LabelRenderer } from './labelRenderer3d'
 import { clippedPct, clippedSplit, type ClipCells } from '../export/clipMetric'
-import type { Export3dSetup, ExportCamera3d, ExportExposure3d, ExportNavMark3d, ExportPicture3d, ExportSubframe3d, ExportTag3d } from '../export/replay3dExportStore'
+import { createExportHud } from '../export/exportHud'
+import type { Export3dHudInputs, Export3dSetup, ExportCamera3d, ExportExposure3d, ExportHudScene, ExportNavMark3d, ExportPicture3d, ExportSubframe3d, ExportTag3d } from '../export/replay3dExportStore'
+import { killsShown, xuidShown } from './playerVisibility3d'
+import type { HeldWeapon } from './redReticle3d'
 import type { CameraMode3d } from './replayScene3d'
 import type { SceneView3d } from './topDownLogic'
 import type { Avatar } from './avatar3d'
@@ -84,6 +89,22 @@ interface ExportScene {
   autoExposureLand?(): void
   /** Steps the exposure by `dtFrames` of match time (60 Hz frames) and gives the renderer its multiplier for the frame about to be drawn. */
   autoExposureStep?(frame: number, dtFrames: number): void
+  /** What the scene holds for the exported HUD, null while it holds no document or no view inputs (`ReplayScene3d.exportHudSource`). */
+  hudSource?(): ExportHudScene | null
+  /** The red-reticle test at the frame just rendered (`ReplayScene3d.redReticle`). */
+  redReticle?(frame: number, allegiance: Pick<FilmAllegiance, 'ofXuid'>, held: HeldWeapon | null): boolean
+}
+
+/** Builds the exported HUD's painter (the app's own video export builds the same one). */
+export type ExportHudFactory = typeof createExportHud
+
+/** The HUD of an export in progress: its painter once built, or the error that stopped it. */
+interface ExportHud {
+  paint: Awaited<ReturnType<ExportHudFactory>> | null
+  error: unknown
+  /** Settles (never rejects) when the painter is built or failed. */
+  ready: Promise<void>
+  done: boolean
 }
 
 /** What the center subframe of a blurred frame saw from: the file frame's tags and camera. */
@@ -178,21 +199,28 @@ export class ReplayExportScene3d {
   /** Averages subframes and filters a supersampled render down; made on first need. */
   private accumulator: ExportAccumulator | null = null
   private readonly makeAccumulator: (renderer: THREE.WebGLRenderer) => ExportAccumulator
+  private readonly makeHud: ExportHudFactory
+  /** The scene's HUD, painted over each frame (`Export3dOverlays.hud`); null while it is off. */
+  private hud: ExportHud | null = null
   /** The last blurred or supersampled frame's center pose, null after a plain frame. */
   private center: CenterPose | null = null
   /** The last exported frame's exposure record (clipping check, highlight ceiling). */
   private exposure: ExportExposure3d | null = null
-  /** The dialog's minimap switch (`ExportPicture3d.minimap`, set by `exportPicture`). */
+  /** The corner minimap is drawn into each frame: the dialog's switch (`ExportPicture3d.minimap`, set by `exportPicture`) or the host's (`Export3dOverlays.minimap`). */
   private minimap = false
 
-  constructor(scene: ExportScene, makeAccumulator?: (renderer: THREE.WebGLRenderer) => ExportAccumulator) {
+  constructor(scene: ExportScene, makeAccumulator?: (renderer: THREE.WebGLRenderer) => ExportAccumulator, makeHud?: ExportHudFactory) {
     this.scene = scene
     this.makeAccumulator = makeAccumulator ?? ((renderer) => new ExportAccumulator3d(renderer))
+    this.makeHud = makeHud ?? createExportHud
   }
 
   /** Takes over the scene and holds the on-screen view until the export ends. */
   beginExport(setup: Export3dSetup): void {
     if (this.held) return
+    const hudAsked = setup.overlays?.hud
+    const hudScene = hudAsked ? this.scene.hudSource?.() ?? null : null
+    if (hudAsked && !hudScene) throw new Error('exported HUD asked before the scene holds its document and the view inputs')
     const size = this.scene.renderer.getSize(new THREE.Vector2())
     this.held = {
       mode: this.scene.mode,
@@ -233,6 +261,49 @@ export class ReplayExportScene3d {
     this.scene.lastFrame = setup.frame
     if (setup.camera !== this.scene.mode) this.scene.applyMode(setup.camera)
     this.scene.orbit.enabled = false
+    this.minimap = setup.overlays?.minimap === true
+    // As on screen, a HUD needs a followed player: with none, the frame carries no HUD.
+    this.hud = hudScene && setup.pov ? this.startHud(setup, setup.pov, hudScene, typeof hudAsked === 'object' ? hudAsked : null) : null
+  }
+
+  /**
+   * startHud builds the HUD's painter, which loads its fonts and images: the frames drawn before it is
+   * ready have no HUD, and `exportHudPending` tells the host to draw them again. The followed player's
+   * own HUD shows as on screen: not in the free camera, not for a player the host hides.
+   */
+  private startHud(setup: Export3dSetup, pov: string, scene: ExportHudScene, over: Export3dHudInputs | null): ExportHud {
+    const hud: ExportHud = { paint: null, error: null, ready: Promise.resolve(), done: false }
+    const settle = () => { hud.done = true }
+    hud.ready = this.makeHud(
+      scene.doc,
+      pov,
+      killsShown(over?.kills ?? scene.kills, scene.players),
+      over?.playWindow !== undefined ? over.playWindow : scene.playWindow,
+      over?.timeLimitMs !== undefined ? over.timeLimitMs : scene.timeLimitMs,
+      over?.locale !== undefined ? normalizeLocale(over.locale) : scene.locale,
+      {
+        aim: setup.camera === 'fp',
+        own: setup.camera !== 'free' && xuidShown(scene.players, pov),
+        killFeed: scene.killFeed,
+        callouts: scene.callouts,
+        redReticle: this.scene.redReticle ? (frame, allegiance, held) => this.scene.redReticle?.(frame, allegiance, held) ?? false : undefined,
+        liveViewHeight: scene.viewHeight,
+      },
+    ).then((paint) => { hud.paint = paint; settle() }, (error: unknown) => { hud.error = error; settle() })
+    return hud
+  }
+
+  /**
+   * Null once the HUD is built (or when the export has none); otherwise a promise that resolves when it is,
+   * with `true` if it gave up after `waitMs`. A failed build is thrown by the next `exportFrame`.
+   */
+  exportHudPending(waitMs: number): Promise<boolean> | null {
+    const hud = this.hud
+    if (!hud || hud.done) return null
+    return new Promise<boolean>((resolve) => {
+      const timer = setTimeout(() => resolve(true), waitMs)
+      void hud.ready.then(() => { clearTimeout(timer); resolve(false) })
+    })
   }
 
   /** exportPicture sets the picture's options for the frames that follow (`ExportPicture3d`). */
@@ -246,6 +317,7 @@ export class ReplayExportScene3d {
    * wall-clock step would change the motion with the machine's load.
    */
   exportFrame(frame: number, subframes?: readonly ExportSubframe3d[]): HTMLCanvasElement {
+    if (this.hud?.error) throw this.hud.error
     this.center = null
     this.autoStepDone = false
     // One clock time per FILE frame, taken before any subframe moves the script's time: the
@@ -262,6 +334,7 @@ export class ReplayExportScene3d {
       image = this.accumulate(frame, subframes ?? [{ frame, render: true, center: true }])
     }
     this.measure()
+    this.paintHud(image, frame)
     return image
   }
 
@@ -283,6 +356,15 @@ export class ReplayExportScene3d {
     this.scene.autoExposureLand?.()
     this.scene.autoExposureStep?.(fileFrame, exportStepSeconds(this.autoPreviousFrame, fileFrame, this.clock.frameMs) * 60)
     this.autoPreviousFrame = fileFrame
+  }
+
+  /** paintHud composes the scene's HUD over the frame read back, at the file's size (nothing before the painter is built). */
+  private paintHud(image: HTMLCanvasElement, frame: number): void {
+    const paint = this.hud?.paint
+    if (!paint) return
+    const ctx = image.getContext('2d')
+    if (!ctx) throw new Error('2D context unavailable for the exported HUD')
+    paint(ctx, { width: image.width, height: image.height }, frame)
   }
 
   /** measure records the frame just read back: its clipped share and the highlight ceiling it was drawn with. */
@@ -502,6 +584,8 @@ export class ReplayExportScene3d {
     this.center = null
     this.exposure = null
     this.scale = 1
+    this.minimap = false
+    this.hud = null
     // The screen's ceiling starts from its own frame, not the export's last.
     this.scene.resetExposure?.()
     this.scene.setSkyClock?.(null)

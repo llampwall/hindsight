@@ -26,6 +26,7 @@ import type { Action3dInputs, Action3dShow } from './action3dInputs'
 import type { Ground, InkCache } from './actionKit'
 import type { ActionContext } from './actionScene3d'
 import { FlashLights } from './flash3d'
+import { playerFilterOf } from './playerVisibility3d'
 import type { Tracks3d } from './tracks3d'
 import { Vehicles3dLayer, clipHoldsWeapon, rideSeat, seatClip, vehicleModelKey } from './vehicles3d'
 import {
@@ -169,7 +170,7 @@ describe('Vehicles3dLayer', () => {
     flags: true, vipCrown: true, bombCarrier: true,
   }
 
-  function makeLayer(shown: Action3dShow, model: THREE.Object3D | null = null) {
+  function makeLayer(shown: Action3dShow, model: THREE.Object3D | null = null, players?: Parameters<typeof playerFilterOf>[0]) {
     const samples = [sample_(0, 10, 20, { z: 5, h: 0 }), sample_(100, 10, 20, { z: 5, h: 0 })]
     const doc = {
       vehicles: [
@@ -187,6 +188,7 @@ describe('Vehicles3dLayer', () => {
       inks: { neutral: 'n', zone: { fill: 'z', outline: 'o' } },
       colorOfSlot: () => null,
       colorOfXuid: () => 'team',
+      ...(players ? { players: playerFilterOf(players) } : {}),
     } as unknown as Action3dInputs
     const ctx: ActionContext = {
       doc,
@@ -329,6 +331,22 @@ describe('Vehicles3dLayer', () => {
     layer.update(150)
     expect(counts()).toEqual([0, 0])
     layer.dispose()
+  })
+
+  it("names its occupants: a vehicle shows while one of them is shown, and one with none to read always does", () => {
+    // At frame 20: the warthog carries A; the map element carries nobody.
+    const drawn = (players: Parameters<typeof playerFilterOf>[0]) => {
+      const { layer, counts } = makeLayer(show, null, players)
+      layer.update(20)
+      const n = counts()
+      layer.dispose()
+      return n
+    }
+    expect(drawn({})).toEqual([2, 2])
+    expect(drawn({ hidden: ['B'] })).toEqual([2, 2])
+    expect(drawn({ hidden: ['A'] })).toEqual([1, 1]) // A is out: the warthog goes, the empty one stays
+    expect(drawn({ solo: ['B'] })).toEqual([1, 1])
+    expect(drawn({ solo: ['A'] })).toEqual([2, 2])
   })
 
   it('places the driver on their box, even with the toggle off', () => {

@@ -16,9 +16,9 @@ package mapmesh
 import (
 	"sort"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
 	"github.com/JGtm/halo-infinite-film-decoder/decfilm"
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // modeLabelStems: the label stems (`<stem>_include`, `<stem>_exclude`) each declared mode

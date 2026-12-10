@@ -15,7 +15,7 @@
  */
 import type * as THREE from 'three'
 
-import { resolve } from '@/lib/api/client'
+import { serverUrl } from '@/lib/api/client'
 import { phaseSeconds, type LoadProgress3d } from '../model/loading3d_logic'
 import type { CompileTimeout } from '../scene3d/compileReady3d'
 import type { LateLink, LateLinkLog } from '../scene3d/lateLinks3d'
@@ -36,7 +36,7 @@ type Post = (path: string, body: unknown, keepalive: boolean) => void
 
 function postJson(path: string, body: unknown, keepalive: boolean): void {
   try {
-    void fetch(resolve(path), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive }).catch(() => {})
+    void fetch(serverUrl(path), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive }).catch(() => {})
   } catch {
     // A report is a diagnostic: the load goes on without it.
   }
@@ -117,7 +117,7 @@ export class LoadProfile3d {
     } catch {
       this.observer = null // no Long Tasks API here
     }
-    this.post('/api/load-reports/start', { id: this.id }, false)
+    this.post(serverUrl('/api/load-reports/start'), { id: this.id }, false)
   }
 
   /** The match's variant layer was being built on the server during this load. */
@@ -144,7 +144,7 @@ export class LoadProfile3d {
     const leaving = outcome === 'left'
     if (this.readyAt !== null) outcome = 'ready'
     try {
-      this.post('/api/load-reports', this.body(outcome, progress, renderer(), leaving), leaving)
+      this.post(serverUrl('/api/load-reports'), this.body(outcome, progress, renderer(), leaving), leaving)
     } catch {
       // A report is a diagnostic.
     }

@@ -15,7 +15,7 @@ export const SHIELD_BAR_H = 74
 export const SHIELD_CENTER = 500
 
 /**
- * The game's own quad (`SHIELD_QUAD_URL`), a 940x80 bitmap whose alpha is the bar's shape: the
+ * The game's own quad (`shieldQuadUrl()`), a 940x80 bitmap whose alpha is the bar's shape: the
  * numbers below are the bar's shape in the game's own units, as `ShieldBar3d.tsx` uses them in
  * quad mode and the video export paints them on a canvas.
  */

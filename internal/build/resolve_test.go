@@ -3,10 +3,13 @@
 package build
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/JGtm/halo-infinite-film-decoder/decfilm"
 	"github.com/JGtm/halo-infinite-film-decoder/types"
+
+	"github.com/llampwall/infinite-theater-3d/internal/refdata"
 )
 
 // TestResolveMatchID — the match id resolution order: an explicit id wins, then the
@@ -88,6 +91,8 @@ func TestForgeMapFallsBackToItsCanvasBounds(t *testing.T) {
 	}
 	if _, err := resolveMapEntry(Input{MapName: "Multi-Range Octagon"}); err == nil {
 		t.Error("an unknown map without a Forge canvas resolved")
+	} else if !errors.Is(err, refdata.ErrMapUnknown) {
+		t.Errorf("an unknown map is not typed as ErrMapUnknown: %v", err)
 	}
 	if _, err := resolveMapEntry(Input{MapName: "Multi-Range Octagon", ForgeMap: &ForgeMap{Canvas: "not_a_canvas"}}); err == nil {
 		t.Error("an unknown canvas resolved")

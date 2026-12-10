@@ -85,15 +85,15 @@ func TestFilmKillsUntaggedOnFilm(t *testing.T) {
 		}
 		split[kind(c.Victim)+"<-"+kind(c.Killer)]++
 		best, signed, byKiller, hasBy := -1, 0, false, false
-		for _, d := range doc.Damages {
+		for _, d := range doc.Damage {
 			if !slotsOf[c.Victim][d.Slot] {
 				continue
 			}
 			if dt := abs(origin + d.T*step - c.FeedMs); best < 0 || dt < best {
 				best = dt
 				signed = origin + d.T*step - c.FeedMs
-				byKiller = d.By != nil && slotsOf[c.Killer][*d.By]
-				hasBy = d.By != nil
+				byKiller = d.By != 0 && slotsOf[c.Killer][d.By]
+				hasBy = d.By != 0
 			}
 		}
 		if best >= 0 {
@@ -171,14 +171,14 @@ func TestFilmKillsUntaggedOnFilm(t *testing.T) {
 			}
 		}
 		entVictim, entKiller := false, false
-		for _, e := range doc.EntityDamages {
-			if abs(origin+e.T*step-c.FeedMs) > 1000 || e.Src == nil {
+		for _, e := range doc.OffUnitDamage {
+			if _, tagged := EffectTag(e.Effect); abs(origin+e.T*step-c.FeedMs) > 1000 || !tagged {
 				continue
 			}
-			if e.Ent != nil && slotsOf[c.Victim][*e.Ent] {
+			if slotsOf[c.Victim][e.Slot] {
 				entVictim = true
 			}
-			if e.By != nil && slotsOf[c.Killer][*e.By] {
+			if e.By != 0 && slotsOf[c.Killer][e.By] {
 				entKiller = true
 			}
 		}
@@ -211,7 +211,7 @@ func TestFilmKillsUntaggedOnFilm(t *testing.T) {
 	}
 	t.Logf("untagged film kills: nearest damage on the victim's player %v (median %d ms)", hist, med)
 	t.Logf("nearest damage side and author %v; victim's latest life near the death (damage within 1 s) %v", sgn, lifes)
-	t.Logf("entity damages within 1 s carrying a src %v (entity damages in the document %d)", ent, len(doc.EntityDamages))
+	t.Logf("entity damages within 1 s carrying a src %v (entity damages in the document %d)", ent, len(doc.OffUnitDamage))
 	t.Logf("untagged kills with a frag blast: %v", blastStat)
 	t.Logf("untagged by victim<-killer kind %v; all film kills %v", split, splitAll)
 }

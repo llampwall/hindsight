@@ -50,6 +50,7 @@
 import * as THREE from 'three'
 import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js'
 
+import { sharedResource } from './sharedResources3d'
 import { LIGHT_SHAFT_HEIGHT, LIGHT_SHAFT_WIDTH, SHAFT_CUTOFF_FRAGMENT, SHAFT_MARCH_FRAGMENT, lightShaftFrame, type LightShaftFrame, type LightShaftSettings } from './godRays3d'
 
 declare global {
@@ -312,18 +313,17 @@ export function bloomExposure(rendererExposure: number, frameExposed: boolean): 
   return rendererExposure > 0 ? rendererExposure : 1
 }
 
-let warmTemplate: GameBloomPass | null = null
+const warmTemplate = sharedResource(() => new GameBloomPass({ highlight: 1, threshold: 1, ambient: 0, intensity: 1, layers: [1, 1, 1], tint: [1, 1, 1] }))
 
 /**
  * gameBloomWarmMaterials: the materials of one GameBloomPass kept for the session, for the warm-up
  * to compile. The real pass is made only when the level's look is applied, at the countdown, after
  * the warm-up: its six programs then linked inside its first draws (Vacancy 2026-11-30, 0.04 to
  * 3.7 s of the countdown). three shares a program between materials of the same shader, so the
- * real pass finds them built; the template is never disposed, or its programs would go with it.
+ * real pass finds them built; the template lives until the session is released (`sharedResources3d`).
  */
 export function gameBloomWarmMaterials(): THREE.Material[] {
-  warmTemplate ??= new GameBloomPass({ highlight: 1, threshold: 1, ambient: 0, intensity: 1, layers: [1, 1, 1], tint: [1, 1, 1] })
-  return warmTemplate.materials()
+  return warmTemplate().materials()
 }
 
 /** GameBloomPass — the chain above as an EffectComposer pass, at the level's settings (`setSettings`). */

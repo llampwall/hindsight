@@ -18,6 +18,7 @@ import * as THREE from 'three'
 
 import { shareShadowDepth } from './bodyShadow3d'
 import { compileReady } from './compileReady3d'
+import { sharedResource } from './sharedResources3d'
 
 /**
  * shadowVariantCasters: one shadow caster per shadow depth program, among the drawable casters
@@ -135,7 +136,13 @@ function twinCaster(caster: THREE.Object3D, material: THREE.Material): THREE.Mes
 }
 
 /** The twins of the last compile: kept until the next one, so their programs live until the shadow pass uses them. */
-let heldTwins: THREE.Material[] = []
+const heldTwins = sharedResource(() => ({
+  list: [] as THREE.Material[],
+  dispose(): void {
+    for (const t of this.list) t.dispose()
+    this.list = []
+  },
+}))
 
 /** castsDepthShadow: a light under `scene` draws a depth shadow map (a directional or spot light's). */
 function castsDepthShadow(scene: THREE.Object3D): boolean {
@@ -161,8 +168,9 @@ export function compileShadowDepth(
   camera: THREE.Camera,
   casters: { visible: readonly THREE.Object3D[]; hidden: readonly THREE.Mesh[] } = shadowVariants(scene),
 ): Promise<void> {
-  const previous = heldTwins
-  heldTwins = []
+  const twins = heldTwins()
+  const previous = twins.list
+  twins.list = []
   for (const t of previous) t.dispose()
   if (!renderer.shadowMap?.enabled || !castsDepthShadow(scene)) return Promise.resolve()
   const root = new THREE.Group()
@@ -173,10 +181,10 @@ export function compileShadowDepth(
     const twin = depthTwin(caster, material, renderer.shadowMap.type)
     const stand = twinCaster(caster, twin)
     if (!stand) { twin.dispose(); continue }
-    heldTwins.push(twin)
+    twins.list.push(twin)
     root.add(stand)
   }
-  if (heldTwins.length === 0) return Promise.resolve()
+  if (twins.list.length === 0) return Promise.resolve()
   // Without the scene's fog: the shadow pass draws with no scene (r170 `WebGLShadowMap.renderObject`,
   // `renderBufferDirect(shadowCamera, null, ...)`, three's empty scene), so its depth programs carry
   // no fog, while the scene's lights stay (the render state's). Compiled under a fogged scene, every

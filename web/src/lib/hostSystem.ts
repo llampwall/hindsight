@@ -8,7 +8,7 @@
  */
 import { useEffect, useState } from 'react'
 
-import { resolve } from '@/lib/api/client'
+import { serverUrl } from '@/lib/api/client'
 
 export interface HostDriver {
   nvidiaDriver: string
@@ -33,7 +33,7 @@ async function readJson(r: Response): Promise<HostDriver> {
 export function hostDriver(): Promise<HostDriver> {
   if (current) return Promise.resolve(current)
   pending ??= Promise.resolve()
-    .then(() => fetch(resolve('/api/system')))
+    .then(() => fetch(serverUrl('/api/system')))
     .then(readJson)
     .catch(() => UNKNOWN)
     .then((s) => (current = s))

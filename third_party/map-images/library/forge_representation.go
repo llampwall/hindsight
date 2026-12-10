@@ -13,7 +13,7 @@ package library
 import (
 	"fmt"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // Layout of a `food` tag's representations.

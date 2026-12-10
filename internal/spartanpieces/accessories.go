@@ -9,7 +9,7 @@ import (
 	"context"
 	"log/slog"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // writeAttachments writes each `ocad` entry that poses on one of the

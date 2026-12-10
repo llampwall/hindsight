@@ -5,8 +5,8 @@ package meshbuild
 import (
 	"testing"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // TestForgeAtmosphere: forgeAtmosphere copies the variant's Light & Atmosphere settings beyond the

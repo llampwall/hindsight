@@ -10,12 +10,23 @@
  * first request (`GET /api/display-lut/hdr-output`, RGBA float32, edge size in `X-Lut-Size`). Loaded
  * once per session; null when the install has none (the game grade then draws without the stage).
  */
+import { serverUrl } from '@/lib/api/client'
 import * as THREE from 'three'
 
-/** The route that serves the cube (cmd/infinite-theater-3d serve_display_lut.go). */
-export const HDR_OUTPUT_LUT_ROUTE = '/api/display-lut/hdr-output'
+import { sharedResource } from './sharedResources3d'
 
-let session: Promise<THREE.Data3DTexture | null> | null = null
+/** The route that serves the cube (cmd/infinite-theater-3d serve_display_lut.go). */
+export const hdrOutputLutRoute = (): string => serverUrl('/api/display-lut/hdr-output')
+
+/** The session's cube: the load in flight or done. Released with the session, the texture disposed. */
+const session = sharedResource(() => ({
+  load: null as Promise<THREE.Data3DTexture | null> | null,
+  dispose(): void {
+    const load = this.load
+    this.load = null
+    void load?.then((tex) => tex?.dispose())
+  },
+}))
 
 /**
  * hdrOutputLutTexture builds the cube's texture from the served RGBA float32 texels (storage order:
@@ -41,16 +52,17 @@ export function hdrOutputLutTexture(texels: Float32Array, size: number): THREE.D
 
 /** loadHdrOutputLut fetches the cube once per session; a failure resolves null and the next call tries again. */
 export function loadHdrOutputLut(): Promise<THREE.Data3DTexture | null> {
-  session ??= (async () => {
+  const held = session()
+  held.load ??= (async () => {
     let tex: THREE.Data3DTexture | null = null
     try {
-      const res = await fetch(HDR_OUTPUT_LUT_ROUTE)
+      const res = await fetch(hdrOutputLutRoute())
       if (res.ok) tex = hdrOutputLutTexture(new Float32Array(await res.arrayBuffer()), Number(res.headers.get('X-Lut-Size')))
     } catch {
       tex = null
     }
-    if (!tex) session = null
+    if (!tex && held.load) held.load = null
     return tex
   })()
-  return session
+  return held.load
 }

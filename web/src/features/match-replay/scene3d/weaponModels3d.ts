@@ -45,6 +45,7 @@ import { assignPlayerProbes, type CarriedReflection } from './playerProbe3d'
 import { fetchMesh } from './meshFetch'
 import { ReticleRanges, type SightPart } from './reticleRanges3d'
 import { surfaceModelBytes } from './sessionResourceBytes3d'
+import { releaseTexture } from './textureRelease3d'
 import { withKtx2 } from './ktx2Textures3d'
 
 /** Delay before requesting an absent model again (ms). */
@@ -286,7 +287,7 @@ export class WeaponModels {
         if (!(o instanceof THREE.Mesh)) return
         o.geometry.dispose()
         const m = o.material as THREE.MeshStandardMaterial
-        for (const v of Object.values(m)) if (v instanceof THREE.Texture) v.dispose()
+        for (const v of Object.values(m)) if (v instanceof THREE.Texture) releaseTexture(v)
         m.dispose()
       })
     }

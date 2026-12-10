@@ -12,7 +12,7 @@ import (
 	"encoding/binary"
 	"math"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar" // LOCAL-CHANGE (infinite-theater-3d, onyx): decoupeParNoms
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar" // LOCAL-CHANGE (infinite-theater-3d, onyx): decoupeParNoms
 )
 
 // Disposition du postprocess (premier enregistrement) : le bloc des textures a +0 (56 o :

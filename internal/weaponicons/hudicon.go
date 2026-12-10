@@ -36,7 +36,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/JGtm/halo-infinite-map-images/bitmapdecode"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/bitmapdecode"
 )
 
 // The pair's file stems, served next to the atlases (serve_weaponicons.go).

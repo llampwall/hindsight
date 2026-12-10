@@ -7,9 +7,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
 	"github.com/JGtm/halo-infinite-film-decoder/replay"
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // forgeWeapon reads a typed weap reference from a Forge object definition.
@@ -28,10 +28,15 @@ func forgeWeapon(tag []byte) uint32 {
 	return found
 }
 
-func openForgeWeapons() (*himap.ModuleIndex, error) {
-	root, err := himap.DeployRoot()
-	if err != nil {
-		return nil, err
+// openForgeWeapons opens the Forge object definitions of the game folder the host chose (game);
+// empty detects the installed game.
+func openForgeWeapons(game string) (*himap.ModuleIndex, error) {
+	root := game
+	if root == "" {
+		var err error
+		if root, err = himap.DeployRoot(); err != nil {
+			return nil, err
+		}
 	}
 	paths := []string{filepath.Join(root, "any", "globals", "forge", "forge_objects-rtx-new.module")}
 	pc := filepath.Join(root, "pc", "globals", "forge", "forge_objects-rtx-new.module")
@@ -87,7 +92,7 @@ func placedWeaponCandidates(variant *mapvar.Variant, pads, candidates []replay.W
 		c.Weapon = fmt.Sprintf("0x%08X", id)
 		spot := replay.MapWeaponPadDTO{X: c.X, Y: c.Y, Z: c.Z, Pad: len(pads), Family: "placed", Forward: axisOf(o.Forward), Up: axisOf(o.Up)}
 		if o.Scale != nil {
-			spot.Scale = []float32{float32(o.Scale.X), float32(o.Scale.Y), float32(o.Scale.Z)}
+			spot.Scale = &[3]float32{float32(o.Scale.X), float32(o.Scale.Y), float32(o.Scale.Z)}
 		}
 		pads = append(pads, c)
 		placedPicks = appendPicked(placedPicks, candPicks, ci, len(pads)-1)

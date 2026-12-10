@@ -14,8 +14,8 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
-	"github.com/JGtm/halo-infinite-map-images/library"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/library"
 )
 
 // deployedProjectiles: per placement family, the thrown device's `proj` tag (docs/TODO.md, "Threat

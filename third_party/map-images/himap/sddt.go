@@ -42,7 +42,7 @@ import (
 	"path/filepath"
 	"sort"
 
-	"github.com/JGtm/halo-infinite-files-reader/himodule"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/himodule"
 )
 
 // Offsets etablis par l'investigation du 2026-08-10 (arbre des blocs, ridgeline et catalyst).

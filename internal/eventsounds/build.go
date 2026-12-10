@@ -12,7 +12,7 @@
 // internal/wwise:
 //
 //   - Tag: the bank is an EKUR tag of the platform globals modules, extracted directly
-//     (github.com/JGtm/halo-infinite-map-images/himap.ModuleIndex.Extract). This is the id a
+//     (github.com/llampwall/infinite-theater-3d/third_party/map-images/himap.ModuleIndex.Extract). This is the id a
 //     sound tag's own dependency table names (same numbering internal/soundtags reads at its
 //     offsets 0x2c/0x48) — not a Wwise name hash. Measured on the installed game: the repair
 //     field's `eqip` (5c8e2316) names its bank by this id (5724312f), and extracting that id
@@ -45,8 +45,8 @@ import (
 	"path/filepath"
 	"sort"
 
-	"github.com/JGtm/halo-infinite-files-reader/himodule"
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/himodule"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 
 	"github.com/llampwall/infinite-theater-3d/internal/announcer"
 	"github.com/llampwall/infinite-theater-3d/internal/soundtags"

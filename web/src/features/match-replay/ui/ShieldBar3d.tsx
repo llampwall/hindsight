@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+import { lazyImage } from './lazyImage'
 import { useEffect, useId, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import type { ReplayScene3d } from '../scene3d/replayScene3d'
 import { hudScreenPart, servedBitmapSize } from '../model/reticleScreens'
@@ -6,27 +7,21 @@ import { SHIELD_SCREEN, shieldLightQuads } from '../model/shieldScreen'
 import { paintShieldLight, takeShieldRasterBehind, type ShieldExtraLight } from './shieldLightPaint'
 import { reticleImage, reticleImagesGen } from './reticleImages'
 import { tokenCssVar } from '@/lib/accessibility/semantic-tokens'
-import { SHIELD_CHASE_INK, SHIELD_CHASE_URL, SHIELD_QUAD_URL, type ShieldHudState } from '../model/shieldHud'
+import { SHIELD_CHASE_INK, shieldChaseUrl, shieldQuadUrl, type ShieldHudState } from '../model/shieldHud'
 import { shieldBarPath, shieldGlossPath, shieldStreakPaths, SHIELD_BAR_H, SHIELD_BAR_W, SHIELD_CENTER } from './shieldBarGeometry'
 import { shieldBloomIntensity } from '../model/shieldBloom'
-import { HEALTH_BAR_URL, SHIELD_BURST_URL, SHIELD_GLOW_URL } from '../model/shieldAlert'
+import { healthBarUrl, shieldBurstUrl, shieldGlowUrl } from '../model/shieldAlert'
 import { HUD_WARP_SHIELD } from '../model/hudWarp'
 import { alertArtOf, type ShieldAlertArt } from './shieldAlertPaint'
 import { paintShieldScreen, shieldInks, shieldScreenRegion } from './shieldScreenPaint'
 import { canvasUnitPx, CPU_2D, paintWarped } from './hudWarpPaint'
 import { useReplay3dUiBloom } from '../settings/useReplay3dUiBloom'
 
-/** A bitmap loaded once for every shield bar. */
-function loadOnce(url: string): HTMLImageElement {
-  const img = new Image()
-  img.src = url
-  return img
-}
-const quadImage = loadOnce(SHIELD_QUAD_URL)
-const chaseImage = loadOnce(SHIELD_CHASE_URL)
-const glowImage = loadOnce(SHIELD_GLOW_URL)
-const burstImage = loadOnce(SHIELD_BURST_URL)
-const healthImage = loadOnce(HEALTH_BAR_URL)
+const quadImage = lazyImage(shieldQuadUrl)
+const chaseImage = lazyImage(shieldChaseUrl)
+const glowImage = lazyImage(shieldGlowUrl)
+const burstImage = lazyImage(shieldBurstUrl)
+const healthImage = lazyImage(healthBarUrl)
 const ready = (img: HTMLImageElement) => img.complete && img.naturalWidth > 0
 
 /** useLoaded: re-render once `img` has loaded (a paused frame would otherwise stay without it). */
@@ -45,8 +40,8 @@ function useLoaded(img: HTMLImageElement): boolean {
 // The alert's art, recolored once per set of loaded bitmaps.
 let alertArt: { key: string; art: ShieldAlertArt } | null = null
 function alertArtNow(): ShieldAlertArt {
-  const key = [glowImage, burstImage, healthImage].map((i) => (ready(i) ? 1 : 0)).join('')
-  if (alertArt?.key !== key) alertArt = { key, art: alertArtOf(ready(glowImage) ? glowImage : undefined, ready(burstImage) ? burstImage : undefined, ready(healthImage) ? healthImage : undefined) }
+  const key = [glowImage(), burstImage(), healthImage()].map((i) => (ready(i) ? 1 : 0)).join('')
+  if (alertArt?.key !== key) alertArt = { key, art: alertArtOf(ready(glowImage()) ? glowImage() : undefined, ready(burstImage()) ? burstImage() : undefined, ready(healthImage()) ? healthImage() : undefined) }
   return alertArt.art
 }
 
@@ -110,7 +105,7 @@ export function sameShieldPaint(a: readonly unknown[] | null, b: readonly unknow
  * (a HUD set built before the quad). `legacyStyle` places the hand-made bar.
  */
 export function ShieldHud3d(props: ShieldProps & { legacyStyle: CSSProperties }) {
-  const quadReady = useLoaded(quadImage)
+  const quadReady = useLoaded(quadImage())
   if (quadReady) return <ShieldScreen3d {...props} />
   return <div style={props.legacyStyle}><ShieldBar3d {...props} /></div>
 }
@@ -126,10 +121,10 @@ export function ShieldScreen3d({ fraction, state, flash, chase, label, health = 
   const ref = useRef<HTMLCanvasElement | null>(null)
   const lightRef = useRef<HTMLCanvasElement | null>(null)
   const [uiBloom] = useReplay3dUiBloom()
-  const chaseReady = useLoaded(chaseImage)
-  const glowReady = useLoaded(glowImage)
-  const burstReady = useLoaded(burstImage)
-  const healthReady = useLoaded(healthImage)
+  const chaseReady = useLoaded(chaseImage())
+  const glowReady = useLoaded(glowImage())
+  const burstReady = useLoaded(burstImage())
+  const healthReady = useLoaded(healthImage())
   const paintRef = useRef<() => void>(() => {})
   // The last complete paint's key (`shieldPaintKey`): null until a paint drew with every bitmap it asked for.
   const paintedRef = useRef<readonly unknown[] | null>(null)
@@ -179,7 +174,7 @@ export function ShieldScreen3d({ fraction, state, flash, chase, label, health = 
     if (!f) return
     const bar = barPart ? { part: barPart, images, size: servedBitmapSize } : undefined
     const lightOut = part && sceneRef ? (l: ShieldExtraLight) => { barLight.push(l) } : undefined
-    paintShieldScreen(f, { quad: quadImage, chase: chaseReady ? chaseImage : undefined, alert, dataAlert, bar, ...(lightOut ? { lightOut } : {}) }, frame, shieldInks(state), region, flat.width / region.w)
+    paintShieldScreen(f, { quad: quadImage(), chase: chaseReady ? chaseImage() : undefined, alert, dataAlert, bar, ...(lightOut ? { lightOut } : {}) }, frame, shieldInks(state), region, flat.width / region.w)
     paintWarped(ctx, flat, region, HUD_WARP_SHIELD, vw, vh, dpr)
     // With the 3D view's HUD pass, the whole screen composites there as the game's UI surface: this
     // canvas is the slot's covering layer (scene x (1 - a) + color, in linear light) and the light is

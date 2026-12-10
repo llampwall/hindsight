@@ -72,6 +72,7 @@ import {
   type SkullSources,
   type ZoneInks,
 } from './objectives3dModel'
+import { xuidShownIn } from './playerVisibility3d'
 import { toThree } from './tracks3d'
 import { WeaponModelPool, weaponModelKey } from './weaponModels3d'
 import { zoneOutlineGeometry, zoneWallGeometry } from './zoneOutline3d'
@@ -465,6 +466,7 @@ export class Objectives3dLayer implements ActionLayer3d {
     for (const f of this.flags) {
       const place = flagPlaceAt3d(f, frame, this.posOf, this.zOf)
       if (!place || (place.on === 'carrier' && this.ctx.playerFeet(place.xuid, frame))) continue
+      if (place.on === 'carrier' && !xuidShownIn(this.ctx, place.xuid)) continue // carried: it is its carrier's
       const at = place.on === 'floor' ? this.floorAt(place.at, place.hint) : this.floorUnderCarrier(place.xuid, frame)
       if (!at) continue
       at.y += pose.lift
@@ -504,13 +506,14 @@ export class Objectives3dLayer implements ActionLayer3d {
     }
     if (shown.bombCarrier) {
       const bomb = bombPlaceAt(this.ctx.doc.bombCarries, this.explosions, frame, this.posOf, this.zOf)
-      if (bomb) this.addCentered(this.bomb, this.placeOf(bomb, frame), BOMB_SIZE.h / 2, objectInk)
+      if (bomb && (bomb.on !== 'carrier' || xuidShownIn(this.ctx, bomb.xuid))) this.addCentered(this.bomb, this.placeOf(bomb, frame), BOMB_SIZE.h / 2, objectInk)
     }
     if (shown.vipCrown) this.paintCrowns(frame, inks)
   }
 
   private paintCrowns(frame: number, inks: ReplayInks): void {
     for (const p of vipActiveAt(this.ctx.doc.vipCrown, frame)) {
+      if (!xuidShownIn(this.ctx, p.xuid)) continue
       const at = this.placeOf({ on: 'carrier', xuid: p.xuid }, frame)
       if (!at) continue
       const ally = this.page.allegiance.ofXuid(p.xuid)

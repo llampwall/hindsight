@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path"
+	"path/filepath"
 	"strings"
 )
 
@@ -151,6 +153,13 @@ func EngineGameVariantLink(raw []byte) (id, version string) {
 	return d.Link.ID, d.Link.Version
 }
 
+// gameVariantPathSafe says whether a manifest path may be fetched and stored: non-empty, local
+// (no absolute path, no ".." in it), no backslash, colon or NUL. The manifest is published by
+// another player, and the path later names a file on disk.
+func gameVariantPathSafe(p string) bool {
+	return p != "" && filepath.IsLocal(p) && !strings.Contains(p, "..") && !strings.ContainsAny(p, "\\:\x00")
+}
+
 // gameVariantFilesFrom downloads an already-read manifest's files from its blob prefix,
 // unauthenticated, as MapFiles does — skipping any path keep rejects into Skipped instead. The
 // file-count and byte-size limits apply only to the files it keeps: paths it skips never count
@@ -159,6 +168,11 @@ func (c *Client) gameVariantFilesFrom(ctx context.Context, m GameVariantManifest
 	out := GameVariantFiles{AssetID: m.AssetID, Version: m.Version, Prefix: m.Prefix, Files: make(map[string][]byte)}
 	var kept []string
 	for _, p := range m.Paths {
+		if !gameVariantPathSafe(p) {
+			slog.Warn("game variant file refused: unsafe path in the manifest", "asset", m.AssetID, "path", p)
+			out.Skipped = append(out.Skipped, p)
+			continue
+		}
 		if !keep(p) {
 			out.Skipped = append(out.Skipped, p)
 			continue

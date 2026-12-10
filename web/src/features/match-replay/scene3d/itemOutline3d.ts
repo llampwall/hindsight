@@ -49,6 +49,7 @@
  * are 1). The distance fade reads the hull fragment's view depth, not the seed object's.
  */
 import * as THREE from 'three'
+import { DisposableMap, sharedResource } from './sharedResources3d'
 
 import { distanceRamp, weightPx } from './outline3d'
 
@@ -171,7 +172,8 @@ void main() {
   gl_FragColor = vec4(uColor * uColorScale * a, clamp(a * (1.0 - uBlend.y), 0.0, 1.0));
 }`
 
-const materials = new Map<string, THREE.ShaderMaterial>()
+/** The hull materials by tier and ring, made on first use and released with the session (`sharedResources3d`). */
+const materials = sharedResource(() => new DisposableMap<string, THREE.ShaderMaterial>())
 
 /** linearColor: a tag's linear color as a three color, no transfer applied (the working space is linear). */
 function linearColor(c: readonly [number, number, number]): THREE.Color {
@@ -185,7 +187,7 @@ function linearColor(c: readonly [number, number, number]): THREE.Color {
  */
 export function outlineMaterial(tier: PickupOutlineTier, ring = 0): THREE.ShaderMaterial {
   const key = `${tier}:${ring}`
-  const known = materials.get(key)
+  const known = materials().get(key)
   if (known) return known
   const style = PICKUP_OUTLINE_STYLES[tier]
   const uniforms = {
@@ -226,11 +228,11 @@ export function outlineMaterial(tier: PickupOutlineTier, ring = 0): THREE.Shader
     colorScale.value = outlineColorScale(renderer.toneMappingExposure)
     m.uniformsNeedUpdate = true
   }
-  materials.set(key, m)
+  materials().set(key, m)
   return m
 }
 
-const markers = new Map<THREE.Side, THREE.ShaderMaterial>()
+const markers = sharedResource(() => new DisposableMap<THREE.Side, THREE.ShaderMaterial>())
 
 /**
  * stencilMarkerMaterial: draws no color and no depth, only `PICKUP_STENCIL` where it passes the
@@ -238,7 +240,7 @@ const markers = new Map<THREE.Side, THREE.ShaderMaterial>()
  * (render order 0, opaque).
  */
 function stencilMarkerMaterial(side: THREE.Side): THREE.ShaderMaterial {
-  const known = markers.get(side)
+  const known = markers().get(side)
   if (known) return known
   const m = new THREE.ShaderMaterial({
     vertexShader: 'void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
@@ -254,7 +256,7 @@ function stencilMarkerMaterial(side: THREE.Side): THREE.ShaderMaterial {
   m.stencilFail = THREE.KeepStencilOp
   m.stencilZFail = THREE.KeepStencilOp
   m.stencilZPass = THREE.ReplaceStencilOp
-  markers.set(side, m)
+  markers().set(side, m)
   return m
 }
 

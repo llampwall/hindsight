@@ -8,7 +8,7 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 
-import { falloffOf, FOOTSTEP_MANIFEST_URL, footStems, layersOf, loadFootstepManifest, movementStems, parseFootstepManifest } from './footstepManifest'
+import { falloffOf, footstepManifestUrl, footStems, layersOf, loadFootstepManifest, movementStems, parseFootstepManifest } from './footstepManifest'
 
 const GOOD = {
   version: 1,
@@ -118,7 +118,7 @@ describe('loadFootstepManifest', () => {
   it('reads the manifest from the sound route', async () => {
     const fetchMock = vi.fn(async () => ({ ok: true, status: 200, json: async () => GOOD })) as unknown as typeof fetch
     const m = await loadFootstepManifest(fetchMock)
-    expect(fetchMock).toHaveBeenCalledWith(FOOTSTEP_MANIFEST_URL)
+    expect(fetchMock).toHaveBeenCalledWith(footstepManifestUrl())
     expect(m).not.toBeNull()
   })
 

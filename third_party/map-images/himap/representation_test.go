@@ -2,7 +2,7 @@ package himap
 
 import (
 	"encoding/binary"
-	"github.com/JGtm/halo-infinite-files-reader/mapvar"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/mapvar"
 	"testing"
 )
 

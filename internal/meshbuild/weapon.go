@@ -16,7 +16,7 @@ import (
 
 	"github.com/llampwall/infinite-theater-3d/internal/mapmesh"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // BuildWeaponOptions names a weapon model build's inputs.

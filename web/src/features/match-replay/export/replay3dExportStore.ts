@@ -17,8 +17,14 @@ import type { Aids3d } from '../scene3d/aids3d'
 import { useSyncExternalStore } from 'react'
 
 import type { FilmAllegiance } from '@/lib/replay/filmAllegiance'
+import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 
+import type { ReplayLocale } from '../i18n/i18n'
+import type { ReplayKill } from '../model/killFeedLogic'
 import type { PreparedCallouts } from '../model/mapCallouts'
+import type { ReplayWindowBounds } from '../model/replayWindow'
+import type { PlayerFilter3d } from '../scene3d/playerVisibility3d'
+import type { TopDownImageRequest } from '../scene3d/topDownFrameLogic'
 import type { HeldWeapon } from '../scene3d/redReticle3d'
 import type { CameraMode3d } from '../scene3d/replayScene3d'
 import type { SoundListener } from '../sound/soundSpatial'
@@ -42,6 +48,68 @@ export interface Export3dSetup {
    * filtered down to it (2x2 box in linear light). Absent or 1: the file's size, as before.
    */
   supersample?: 1 | 2
+  /**
+   * What the scene itself composes into each exported frame besides the 3D image: its own radar and
+   * its own HUD. Absent: neither, the frame is the 3D scene alone, as the app's own video export
+   * wants it (it composes its own). A host that renders clips through the package asks for both to
+   * get the game's look.
+   */
+  overlays?: Export3dOverlays
+}
+
+/** The scene's own overlays in an exported frame (`Export3dSetup.overlays`); each is off unless asked. */
+export interface Export3dOverlays {
+  /**
+   * True draws the scene's corner minimap (the radar) over the frame, where and as the screen draws it, at
+   * the file's size. It is drawn even when the host hides it on screen (`SceneHost.minimap` false), and
+   * only while the camera follows a player (first or third person), as on screen.
+   */
+  minimap?: boolean
+  /**
+   * The scene's own HUD, painted over the frame after the 3D image: the followed player's shield,
+   * weapon, ammo and grenades, the match clock and score, and the kill feed, with the same text as on
+   * screen. True takes everything from the scene, which holds the document, the kills, the play
+   * window, the time limit and the locale of the host's last `update`; an object overrides some of it.
+   * The HUD follows `Export3dSetup.pov` and the camera as the screen does (first person adds the aim, free
+   * camera keeps the clock, score and feed only), and respects the host's `solo` and `hidden` lists and
+   * `killFeed`. With no followed player (`pov` null) there is no HUD, as on screen. It loads its fonts
+   * and images when the export begins: `exportPendingLoads` reports that load, and a frame drawn before
+   * it settles has no HUD (the export renders it again once the promise resolves, as for any pending load).
+   */
+  hud?: boolean | Export3dHudInputs
+}
+
+/** What the host may give the exported HUD in place of what the scene holds; every field is optional. */
+export interface Export3dHudInputs {
+  /** The match's kills for the feed (`PageAction3dInputs.kills`); the `solo` and `hidden` lists still apply to them. */
+  kills?: readonly ReplayKill[]
+  /** The gameplay window that realigns the clock with the match; null: the whole film. */
+  playWindow?: ReplayWindowBounds | null
+  /** The match's time limit in ms (the clock counts down from it); null: it counts up. */
+  timeLimitMs?: number | null
+  /** A locale code for the HUD's text; one the scene does not ship falls back to its default. */
+  locale?: string
+}
+
+/** What the view holds for the exported HUD besides the document, the kills and the player lists the scene already reads. */
+export interface ExportHudView {
+  locale: ReplayLocale
+  playWindow: ReplayWindowBounds | null
+  timeLimitMs: number | null
+  /** The map's named areas the view loaded: the place label. */
+  callouts: PreparedCallouts | null
+  /** False when the host draws its own kill feed. */
+  killFeed: boolean
+  /** The view's height in CSS pixels: the HUD's size takes the same share of the file's height as of the view (`exportHudEm`). */
+  viewHeight: number
+}
+
+/** Everything the exported HUD is built from, as the scene gathers it (`ReplayScene3d.exportHudSource`). */
+export interface ExportHudScene extends ExportHudView {
+  doc: ReplayDocumentReady
+  /** The match's kills, before the `solo` and `hidden` lists are applied. */
+  kills: readonly ReplayKill[]
+  players: PlayerFilter3d
 }
 
 /**
@@ -119,6 +187,9 @@ export interface Replay3DExportSource {
    * `subframes` (motion blur): the frame is the GPU average of those poses instead of the single
    * pose at `frame`; the tags and camera read afterwards are the `center` subframe's. Absent:
    * the single pose, exactly as without motion blur.
+   *
+   * With `Export3dSetup.overlays` the returned canvas also carries the scene's own minimap and HUD,
+   * composed at the file's size; without it, the 3D scene alone.
    */
   exportFrame(frame: number, subframes?: readonly ExportSubframe3d[]): HTMLCanvasElement
   /** The visible tags of the last rendered frame. */
@@ -131,9 +202,17 @@ export interface Replay3DExportSource {
    * Null when nothing the scene draws is still loading; otherwise a promise that resolves once
    * the pending loads (weapon models, armor, first-person rigs a frame just asked for) settled,
    * with `true` if it gave up waiting. The export then renders the frame AGAIN, so that no frame
-   * is encoded with a model missing because it was still in flight.
+   * is encoded with a model missing because it was still in flight. The scene's own HUD (`overlays.hud`)
+   * counts as one of these loads while its fonts and images arrive.
    */
   exportPendingLoads(): Promise<boolean> | null
+  /**
+   * The map alone seen from above as an image file, in the world rectangle and the pixel size the host asks for
+   * (`TopDownImageRequest`: the host's own 2D map calibration), cut at the heights given (default: the heights the
+   * match walked); transparent where the map draws nothing. Rendered at once on the scene's renderer, whatever the
+   * view on screen. Rejects while the map is not loaded.
+   */
+  renderTopDownImage?(req: TopDownImageRequest): Promise<Blob>
   /** Returns the scene to the on-screen view (size, camera, followed player). */
   endExport(): void
   /**

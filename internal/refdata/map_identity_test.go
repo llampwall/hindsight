@@ -3,6 +3,8 @@
 package refdata
 
 import (
+	"errors"
+	"strings"
 	"testing"
 )
 
@@ -31,6 +33,16 @@ func TestMapIdentityEmbedded(t *testing.T) {
 	_, err = LookupMapIdentity("00000000-0000-0000-0000-000000000000")
 	if err == nil {
 		t.Fatal("expected an error for an unknown asset id, got none")
+	}
+	// ... that is also typed (ErrMapUnknown), its message untouched.
+	if !errors.Is(err, ErrMapUnknown) {
+		t.Errorf("an unknown asset id does not match ErrMapUnknown: %v", err)
+	}
+	if !strings.HasPrefix(err.Error(), "map asset id 00000000-0000-0000-0000-000000000000 is not in the identity table") {
+		t.Errorf("the message changed: %q", err.Error())
+	}
+	if errors.Is(errors.New("film unreadable"), ErrMapUnknown) || MarkMapUnknown(nil) != nil {
+		t.Error("only a marked error matches ErrMapUnknown, and nil stays nil")
 	}
 }
 

@@ -332,7 +332,7 @@ func TestFetchRejectsIncompleteFixture(t *testing.T) {
 	const id = "fb1a1a72-0000-0000-0000-000000000000"
 	chunks := make([][]byte, 3)
 	for i := range chunks {
-		raw, err := os.ReadFile(filepath.Join("..", "..", "third_party", "film-decoder", "replay", "testdata", "minifilm_fb1a1a72", fmt.Sprintf("chunk_%02d.bin", i)))
+		raw, err := os.ReadFile(filepath.Join("testdata", "minifilm_fb1a1a72", fmt.Sprintf("chunk_%02d.bin", i)))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -490,5 +490,46 @@ func TestFetchContextArtifacts(t *testing.T) {
 	}
 	if calls["/Waypoint/file/medals/metadata.json"] != 1 || calls["/Waypoint/file/medals/images/medal_sheet_xl.png"] != 1 {
 		t.Fatalf("catalog not reused: %v", calls)
+	}
+}
+
+// A manifest another player published can name a path with backslashes and "..": nothing is
+// written outside the game variant folder, and the refused file is reported as skipped.
+func TestWriteGameVariantFilesRefusesUnsafeNames(t *testing.T) {
+	tmp := t.TempDir()
+	root, err := store.New(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(root.MatchesDir(), "0abc", "gamevariant")
+	evil := `b/..\..\..\..\x.bin`
+	files := haloapi.GameVariantFiles{
+		AssetID: "g1",
+		Paths:   []string{"a/x.bin", evil, "c/y.bin", "d/.."},
+		Files:   map[string][]byte{"a/x.bin": []byte("a"), evil: []byte("evil"), "c/y.bin": []byte("y"), "d/..": []byte("dots")},
+	}
+	m, err := writeGameVariantFiles(root, dir, files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Files) != 2 || len(m.Skipped) != 2 {
+		t.Fatalf("manifest: %d files, skipped %v; want the two safe files and two skipped", len(m.Files), m.Skipped)
+	}
+	err = filepath.WalkDir(tmp, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		if rel, rerr := filepath.Rel(dir, p); rerr != nil || !filepath.IsLocal(rel) {
+			if !strings.HasSuffix(filepath.ToSlash(p), "/store.json") {
+				t.Errorf("file written outside the game variant folder: %s", p)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "y.bin")); err != nil || string(b) != "y" {
+		t.Fatalf("the safe file after the refused one was not written: %q, %v", b, err)
 	}
 }

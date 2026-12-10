@@ -12,8 +12,8 @@ import { resolveToken } from '@/lib/accessibility/resolveToken'
 import { tintedIconCanvas } from '../layers/replayDraw'
 import { ensureHudFonts } from './hudFonts'
 import { paintScoreBar, scoreBarRegion, type ScoreSide } from './scoreBarPaint'
-import { SHIELD_CHASE_URL, SHIELD_QUAD_URL, type ShieldHudState } from '../model/shieldHud'
-import { HEALTH_BAR_URL, HEALTH_BAR_W, SHIELD_BURST_URL, SHIELD_GLOW_URL } from '../model/shieldAlert'
+import { shieldChaseUrl, shieldQuadUrl, type ShieldHudState } from '../model/shieldHud'
+import { healthBarUrl, HEALTH_BAR_W, shieldBurstUrl, shieldGlowUrl } from '../model/shieldAlert'
 import { shieldBloomIntensity } from '../model/shieldBloom'
 import { alertArtOf } from './shieldAlertPaint'
 import { paintShieldScreen, shieldInks, shieldScreenRegion } from './shieldScreenPaint'
@@ -34,7 +34,7 @@ const load = (url: string) => new Promise<HTMLImageElement | undefined>((resolve
 export async function startHudPreview(opts: { bloom?: boolean; state?: ShieldHudState; fraction?: number; health?: number | null; stateAgeMs?: number; chase?: number } = {}): Promise<string> {
   const w = window as unknown as { __it3dHudPreview?: Preview }
   w.__it3dHudPreview?.stop()
-  const [quad, chaseImg, glow, burst, healthImg] = await Promise.all([SHIELD_QUAD_URL, SHIELD_CHASE_URL, SHIELD_GLOW_URL, SHIELD_BURST_URL, HEALTH_BAR_URL].map(load))
+  const [quad, chaseImg, glow, burst, healthImg] = await Promise.all([shieldQuadUrl(), shieldChaseUrl(), shieldGlowUrl(), shieldBurstUrl(), healthBarUrl()].map(load))
   if (!quad) return 'no shield quad bitmap'
   const alert = alertArtOf(glow, burst, healthImg)
   // The screen's data, from which the bar is drawn (the hand-made bar without it).

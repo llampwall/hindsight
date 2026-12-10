@@ -8,10 +8,11 @@
  * the arc as damage accumulates. Its art and geometry are the game's own, decoded from the
  * game's UI tags; nothing here is tuned by eye. Used by BOTH the live HUD and the export.
  */
+import { serverUrl } from '@/lib/api/client'
 import { DAMAGE_ARC_MS, type DamageArc } from '../model/damageArcs'
 
 /** The game's damage-arc bitmap, served by the app (game bitmap 41d89be1). */
-export const DAMAGE_ARC_URL = '/static/weapons-assets/halo_infinite/hud/DamageArc.png'
+export const damageArcUrl = (): string => serverUrl('/static/weapons-assets/halo_infinite/hud/DamageArc.png')
 /** The ring's center, in the bitmap's own pixels (INFERRED by fitting the ring; slightly below the image's bottom). */
 export const DAMAGE_ARC_CENTER = { x: 360, y: 403.6 }
 /** The screen height the game lays the HUD out on: the bitmap is drawn at its native size, so scale = H / 2160. */

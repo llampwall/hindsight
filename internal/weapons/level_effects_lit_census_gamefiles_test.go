@@ -10,8 +10,8 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
-	"github.com/JGtm/halo-infinite-map-images/library"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/library"
 )
 
 // recentLitShaders are the six lit layouts ported from infinite-library particle_look.go:732-997

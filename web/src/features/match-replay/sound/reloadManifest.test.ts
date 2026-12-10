@@ -6,7 +6,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import {
-  RELOAD_MANIFEST_URL,
+  reloadManifestUrl,
   loadReloadManifest,
   parseReloadManifest,
   reloadLibrary,
@@ -95,7 +95,7 @@ describe('parseReloadManifest', () => {
   it('a 404 or a failed fetch reads as nothing extracted', async () => {
     const notFound = vi.fn(async () => new Response('', { status: 404 }))
     expect(await loadReloadManifest(notFound as unknown as typeof fetch)).toBeNull()
-    expect(notFound).toHaveBeenCalledWith(RELOAD_MANIFEST_URL)
+    expect(notFound).toHaveBeenCalledWith(reloadManifestUrl())
     const ok = vi.fn(async () => new Response(JSON.stringify(MANIFEST)))
     expect(await loadReloadManifest(ok as unknown as typeof fetch)).toEqual(MANIFEST)
     expect(await loadReloadManifest(async () => { throw new Error('offline') })).toBeNull()

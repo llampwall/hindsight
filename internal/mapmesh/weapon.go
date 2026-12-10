@@ -14,7 +14,7 @@ import (
 	"log/slog"
 	"path/filepath"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // WeaponTarget is a weapon (or grenade projectile) model to build.

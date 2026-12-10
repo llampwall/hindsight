@@ -10,6 +10,7 @@
  * its library is current; `idle` for the coatings setup), and also when its route cannot answer
  * (an older server, no build queue): an unknown state never holds the panel open.
  */
+import { serverUrl } from '@/lib/api/client'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 export type FirstRunStepKey = 'coatings' | 'announcer' | 'weapons' | 'armor' | 'firstPerson'
@@ -24,12 +25,12 @@ export interface FirstRunStep {
 }
 
 /** The steps in the order the server runs them, with their state routes. */
-export const FIRST_RUN_STEPS: readonly { key: FirstRunStepKey; label: string; route: string }[] = [
-  { key: 'coatings', label: 'Reading coatings from the game', route: '/api/coatings/setup/state' },
-  { key: 'announcer', label: 'Building announcer sounds', route: '/api/announcer/state' },
-  { key: 'weapons', label: 'Building weapons', route: '/api/weapons/state' },
-  { key: 'armor', label: 'Building armor', route: '/api/spartan-pieces/state' },
-  { key: 'firstPerson', label: 'Building first-person arms', route: '/api/first-person/state' },
+export const FIRST_RUN_STEPS: readonly { key: FirstRunStepKey; label: string; route: () => string }[] = [
+  { key: 'coatings', label: 'Reading coatings from the game', route: () => serverUrl('/api/coatings/setup/state') },
+  { key: 'announcer', label: 'Building announcer sounds', route: () => serverUrl('/api/announcer/state') },
+  { key: 'weapons', label: 'Building weapons', route: () => serverUrl('/api/weapons/state') },
+  { key: 'armor', label: 'Building armor', route: () => serverUrl('/api/spartan-pieces/state') },
+  { key: 'firstPerson', label: 'Building first-person arms', route: () => serverUrl('/api/first-person/state') },
 ]
 
 export const FIRST_RUN_POLL_MS = 2000
@@ -123,7 +124,7 @@ export function useFirstRunProgress(pollMs: number = FIRST_RUN_POLL_MS, readyMs:
     let timer: ReturnType<typeof setTimeout> | undefined
     const tick = async () => {
       try {
-        const bodies = await Promise.all(FIRST_RUN_STEPS.map((s) => readState(s.route, controller.signal)))
+        const bodies = await Promise.all(FIRST_RUN_STEPS.map((s) => readState(s.route(), controller.signal)))
         if (controller.signal.aborted) return
         const steps = firstRunStepsOf(Object.fromEntries(FIRST_RUN_STEPS.map((s, i) => [s.key, bodies[i]])))
         if (!steps.every(isFinished)) {

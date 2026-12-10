@@ -62,19 +62,23 @@ import { readVictory, type VictoryFilm, type VictoryOutcome } from '../model/vic
  * = multiple recordings of the same word in the game, among which the app draws (cf. the header).
  *
  * Transcriptions noted at extraction (2026-08-27): EN "Victory", "Defeat" (x2), "Game tied".
+ *
+ * The delivered pack is the English one: no French recordings exist, so a French interface
+ * plays the English takes (`fr` names the same stems on purpose — a French host hears the
+ * game's English announcer, and the type still forces every language to be placed).
  */
+const EN_END_VOICE_STEMS: Readonly<Record<VictoryOutcome, readonly string[]>> = {
+  win: ['end_victory_voice_en_01'],
+  loss: ['end_defeat_voice_en_01', 'end_defeat_voice_en_02'],
+  tie: ['end_tie_voice_en_01'],
+}
+
 export const END_VOICE_STEMS: Readonly<
   Record<VictoryOutcome, Readonly<Record<ReplayLocale, readonly string[]>>>
 > = {
-  win: {
-    en: ['end_victory_voice_en_01'],
-  },
-  loss: {
-    en: ['end_defeat_voice_en_01', 'end_defeat_voice_en_02'],
-  },
-  tie: {
-    en: ['end_tie_voice_en_01'],
-  },
+  win: { en: EN_END_VOICE_STEMS.win, fr: EN_END_VOICE_STEMS.win },
+  loss: { en: EN_END_VOICE_STEMS.loss, fr: EN_END_VOICE_STEMS.loss },
+  tie: { en: EN_END_VOICE_STEMS.tie, fr: EN_END_VOICE_STEMS.tie },
 }
 
 /**
@@ -94,7 +98,8 @@ export const END_MUSIC_STEMS: Readonly<Record<VictoryOutcome, string>> = {
  * English falls back to "Victory": the EN pack has no standalone "Winner" (cf. the header).
  */
 export const END_FFA_WIN_VOICE_STEMS: Readonly<Record<ReplayLocale, readonly string[]>> = {
-  en: ['end_victory_voice_en_01'],
+  en: EN_END_VOICE_STEMS.win,
+  fr: EN_END_VOICE_STEMS.win,
 }
 
 /**

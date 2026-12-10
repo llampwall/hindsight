@@ -21,9 +21,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/JGtm/halo-infinite-files-reader/himodule"
-	"github.com/JGtm/halo-infinite-map-images/bitmapdecode"
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/himodule"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/bitmapdecode"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // HUD sources are pinned to the game atlas and index used by LevelUp's extractor.

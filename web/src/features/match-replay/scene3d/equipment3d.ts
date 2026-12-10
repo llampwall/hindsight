@@ -64,6 +64,7 @@ import { GameShotEffects, markerTurn, type DeviceClipEvent, type ShieldBodyEffec
 import { Grapple3d } from './grapple3d'
 import { grappleHandAt, grapplePhaseAt, grappleReleased } from './grapple3d_logic'
 import { wornInstances } from './heldEquipment3d'
+import { slotShown, slotsShown } from './playerVisibility3d'
 import { Shroud3d } from './shroud3d'
 import { SHROUD_FORMATION_FALLBACK_S, shroudBubbleAt, shroudFormationAt } from './shroud3d_logic'
 import { ShroudAssets } from './shroudMaterial3d'
@@ -409,7 +410,7 @@ export class Equipment3dLayer implements ActionLayer3d {
     const fps = 1000 / this.time.frameMs
     const viewer = this.ctx.firstPersonSlot(frame)
     for (const a of this.activations) {
-      if (frame < a.frame) continue
+      if (frame < a.frame || !slotShown(this.ctx, a.slot, a.frame)) continue
       const span = fx.equipmentActivateSeconds(a.family) * fps
       if (span <= 0 || frame > a.frame + span) continue
       const body = fx.equipmentActivate(a.family)
@@ -447,7 +448,7 @@ export class Equipment3dLayer implements ActionLayer3d {
     const fps = 1000 / this.time.frameMs
     const viewer = this.ctx.firstPersonSlot(frame)
     for (const a of this.activations) {
-      if (frame < a.frame) continue
+      if (frame < a.frame || !slotShown(this.ctx, a.slot, a.frame)) continue
       const clip = fx.deviceClip(a.family, a.weaponClass)
       if (!clip || clip.events.length === 0) continue
       const since = (frame - a.frame) / fps
@@ -548,7 +549,7 @@ export class Equipment3dLayer implements ActionLayer3d {
     const root = this.ctx.root
     root.updateWorldMatrix(true, false)
     for (const k of this.ctx.doc.knockbacks) {
-      if (frame < k.t || frame > k.t + span) continue
+      if (frame < k.t || frame > k.t + span || !slotShown(this.ctx, k.slot, k.t)) continue
       const then = this.ctx.slotState(k.slot, k.t)
       const now = this.ctx.slotState(k.slot, frame)
       const shift = then && now
@@ -745,6 +746,7 @@ export class Equipment3dLayer implements ActionLayer3d {
     const rift = { a: ink.of(inputs.inks.rift.rim), b: ink.of(inputs.inks.rift.core) }
     for (const it of this.placements) {
       if (!it.at || !placementDrawn(it.kind, inputs.aids.placementShapes)) continue
+      if (!slotShown(this.ctx, it.p.owner, it.p.t0)) continue
       if (it.kind === 'wall') {
         this.paintWall(it, it.at, frame, ink.of(inputs.inks.wall))
         continue
@@ -850,7 +852,7 @@ const formationS = SHROUD_FORMATION_FALLBACK_S
     const viewer = this.ctx.firstPersonSlot(frame)
     for (const p of this.pushes) {
       if (p.t > frame) break
-      if (frame > p.t + span) continue
+      if (frame > p.t + span || !slotShown(this.ctx, p.slot, p.t)) continue
       const cost = costStart()
       fx.drawThrusterEvade((frame - p.t) / fps, p.slot * 157 + p.t, viewer === p.slot, (loc) => this.activeFrames(p.slot, body.locations[loc]))
       costEnd(THRUSTER_EVADE_COST, cost)
@@ -899,7 +901,7 @@ const formationS = SHROUD_FORMATION_FALLBACK_S
       return at.set(o.x + m[0], o.y + m[1], o.z + m[2])
     }
     for (const r of this.rifts) {
-      if (r.origin && covers(r.s, frame)) fx.drawTranslocatorAnchor(r.origin, toS(frame - r.s.t0), r.s.slot * 131 + r.s.t0, r.heading)
+      if (r.origin && covers(r.s, frame) && slotShown(this.ctx, r.s.slot, r.s.t0)) fx.drawTranslocatorAnchor(r.origin, toS(frame - r.s.t0), r.s.slot * 131 + r.s.t0, r.heading)
     }
     const warmup = tl.warmup ?? 0
     const ready = (slot: number, t: number, seed: number) => {
@@ -908,6 +910,7 @@ const formationS = SHROUD_FORMATION_FALLBACK_S
       if (r) fx.drawTranslocatorMoment('ready', onAnchor(r.origin, tl.readyMarker), toS(frame - t), seed, false, anchorTurn(r, tl.readyMarker))
     }
     for (const life of this.anchorLives) {
+      if (!slotShown(this.ctx, life.slot, life.t0)) continue
       if (frame >= life.t0 && frame <= life.t1) {
         const feet = this.feetAt(life.slot, frame, 0, this.scratch.c)
         const h = this.ctx.slotState(life.slot, frame)?.h ?? 0
@@ -917,7 +920,7 @@ const formationS = SHROUD_FORMATION_FALLBACK_S
     }
     for (const t of this.teleports) {
       const initiate = t.t - warmup * fps
-      if (frame < initiate) continue
+      if (frame < initiate || !slotShown(this.ctx, t.slot, t.t)) continue
       const anchor = this.anchorAt(t.slot, Math.floor(initiate))
       if (anchor) fx.drawTranslocatorMoment('anchorInitiateTeleport', onAnchor(anchor.origin, tl.anchorInitiateMarker), toS(frame - initiate), t.t, false, anchorTurn(anchor, tl.anchorInitiateMarker))
       if (tl.cooldown !== undefined) ready(t.slot, initiate + (warmup + tl.cooldown) * fps, t.t + 7)
@@ -940,7 +943,7 @@ const formationS = SHROUD_FORMATION_FALLBACK_S
     const viewer = this.ctx.firstPersonSlot(frame)
     const inputs = this.ctx.inputs()
     for (const r of this.depleted) {
-      if (frame < r.t0 || frame > r.t1) continue
+      if (frame < r.t0 || frame > r.t1 || !slotShown(this.ctx, r.slot, r.t0)) continue
       const cost = costStart()
       fx.drawShieldDepleted((frame - r.t0) / fps, r.slot * 131 + r.t0, viewer === r.slot, (loc) => this.activeFrames(r.slot, loop.locations[loc]), this.teamColor(r.xuid, inputs))
       costEnd(SHIELD_DEPLETED_COST, cost)
@@ -964,7 +967,7 @@ const formationS = SHROUD_FORMATION_FALLBACK_S
     const root = this.ctx.root
     root.updateWorldMatrix(true, false)
     for (const b of this.breaks) {
-      if (frame < b.t || frame > b.t + span) continue
+      if (frame < b.t || frame > b.t + span || !slotShown(this.ctx, b.slot, b.t)) continue
       const then = this.ctx.slotState(b.slot, b.t)
       const now = this.ctx.slotState(b.slot, frame)
       const shift = then && now
@@ -1029,7 +1032,7 @@ const formationS = SHROUD_FORMATION_FALLBACK_S
   private paintRifts(frame: number, inputs: Action3dInputs): void {
     const ink = { a: this.ctx.ink.of(inputs.inks.rift.rim), b: this.ctx.ink.of(inputs.inks.rift.core) }
     for (const r of this.rifts) {
-      if (r.at && covers(r.s, frame)) this.shapes.rift(r.at, r.heading, ink)
+      if (r.at && covers(r.s, frame) && slotShown(this.ctx, r.s.slot, r.s.t0)) this.shapes.rift(r.at, r.heading, ink)
     }
   }
 
@@ -1037,7 +1040,7 @@ const formationS = SHROUD_FORMATION_FALLBACK_S
     const color = this.ctx.ink.of(inputs.inks.grapple)
     for (const g of this.grapples) {
       const phase = g.anchor ? grapplePhaseAt(g.l, frame, this.time.frameMs) : null
-      if (!g.anchor || !phase) continue
+      if (!g.anchor || !phase || !slotShown(this.ctx, g.l.slot, g.l.t0)) continue
       const hand = grappleHandAt(this.ctx, g.l.slot, frame, toThree, this.scratch.a)
       if (!hand) continue
       // AN ITEM PULL: the hook goes to the object and rides it back to the hand. Its end is where the
@@ -1055,6 +1058,8 @@ const formationS = SHROUD_FORMATION_FALLBACK_S
   private paintKnockbacks(frame: number, inputs: Action3dInputs): void {
     for (const k of this.knockbacks) {
       if (!knockbackShownAt(k, frame, this.time)) continue
+      // The arrow names the pushed player and its author: it shows when either is shown.
+      if (!slotsShown(this.ctx, [k.slot, k.by], k.t)) continue
       const arrow = knockbackArrow(k)
       const from = this.feetAt(k.slot, frame, BODY_ABOVE_FEET_U, this.scratch.b)
       if (!arrow || !from) continue

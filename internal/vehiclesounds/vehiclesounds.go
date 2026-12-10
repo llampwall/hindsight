@@ -34,14 +34,14 @@ import (
 	"regexp"
 	"sort"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 
-	"github.com/JGtm/halo-infinite-map-images/library"
 	"github.com/llampwall/infinite-theater-3d/internal/announcer"
 	"github.com/llampwall/infinite-theater-3d/internal/footstepsounds"
 	"github.com/llampwall/infinite-theater-3d/internal/soundtags"
 	"github.com/llampwall/infinite-theater-3d/internal/wwise"
 	"github.com/llampwall/infinite-theater-3d/internal/wwvorbis"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/library"
 )
 
 // ManifestName is the file the server and viewer read to learn which vehicle gun shots were

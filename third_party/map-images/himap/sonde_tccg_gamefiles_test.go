@@ -16,7 +16,7 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-files-reader/himodule"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/himodule"
 )
 
 // ancresIsolation : les 25 ancres d'objectif d'Isolation (map_objectives.json, asset

@@ -68,6 +68,10 @@ export const SPECTATOR_OUTLINE = {
   distanceThinEnd: 15,
   distanceThinEndValue: 0.25,
 } as const
+/** A highlighted player's line (the host's list): its weights times this, still under the kernel's cap. */
+export const HIGHLIGHT_WEIGHT_SCALE = 2.5
+/** A highlighted player's line color, mixed toward white by this much (0 to 1). */
+export const HIGHLIGHT_BRIGHTEN = 0.4
 /** The kernel's cap on a weight in pixels (`min(weight x scale, 6)`, b928f0b9). */
 export const MAX_WEIGHT_PX = 6
 
@@ -138,6 +142,8 @@ interface Subject {
   root: THREE.Object3D
   skeleton: THREE.Skeleton | null
   ally: boolean
+  /** The host highlights this player: a thicker, brighter line (the mask's blue channel). */
+  highlighted: boolean
 }
 
 export class Outline3d {
@@ -161,6 +167,8 @@ export class Outline3d {
   private readonly lineQuad: FullScreenQuad
   private readonly subjects: Subject[] = []
   private count = 0
+  /** True when a player of the frame is highlighted: the line pass widens its reach only then. */
+  private anyHighlighted = false
   private preparedPlan: 'whole' | 'stand' | null = null
   /** One mask material per frame's player (team and flare are its uniforms). */
   private readonly materials: THREE.ShaderMaterial[] = []
@@ -197,6 +205,7 @@ export class Outline3d {
           tDiffuse: { value: null },
           tMask: { value: this.mask.texture },
           uWeight: { value: new THREE.Vector2(1, 0.1) },
+          uHighlight: { value: new THREE.Vector2(1, HIGHLIGHT_BRIGHTEN) },
           uThin: { value: new THREE.Vector3(SPECTATOR_OUTLINE.distanceThinStart, SPECTATOR_OUTLINE.distanceThinEnd, SPECTATOR_OUTLINE.distanceThinEndValue) },
           uFade: { value: new THREE.Vector3(SPECTATOR_OUTLINE.distanceFadeStart, SPECTATOR_OUTLINE.distanceFadeEnd, SPECTATOR_OUTLINE.distanceFadeEndValue) },
           uBlend: { value: new THREE.Vector2(SPECTATOR_OUTLINE.opacity, SPECTATOR_OUTLINE.additiveness) },
@@ -229,21 +238,25 @@ export class Outline3d {
   /** begin empties the frame's player list. */
   begin(): void {
     this.count = 0
+    this.anyHighlighted = false
   }
 
   /**
    * add draws the player with root `root` at state `fx`; with no team or under camo, nothing
    * (the game doesn't draw an invisible player). The player must be visible: a hidden group
-   * draws nothing.
+   * draws nothing. `highlighted` (the host's list): a thicker, brighter line, drawn under camo too:
+   * the host asked to see this player.
    */
-  add(root: THREE.Object3D, fx: BodyFxState): void {
-    if (fx.ally === null || fx.equip.camo > 0) return
+  add(root: THREE.Object3D, fx: BodyFxState, highlighted = false): void {
+    if (fx.ally === null || (fx.equip.camo > 0 && !highlighted)) return
     // The team's screen color: the chosen disposition entry's outline color (linear, to sRGB).
     ;(fx.ally ? this.ally : this.enemy).copy(fx.outlineColor).convertLinearToSRGB()
-    const s = this.subjects[this.count] ?? (this.subjects[this.count] = { root, skeleton: null, ally: false })
+    const s = this.subjects[this.count] ?? (this.subjects[this.count] = { root, skeleton: null, ally: false, highlighted: false })
     s.root = root
     s.skeleton = null
     s.ally = fx.ally
+    s.highlighted = highlighted
+    if (highlighted) this.anyHighlighted = true
     this.count++
   }
 
@@ -252,13 +265,18 @@ export class Outline3d {
     return this.subjects.slice(0, this.count).map((s) => ({ root: s.root, ally: s.ally }))
   }
 
+  /** highlightedOf: the roots of the frame's highlighted players (tests). */
+  highlightedOf(): readonly THREE.Object3D[] {
+    return this.subjects.slice(0, this.count).filter((s) => s.highlighted).map((s) => s.root)
+  }
+
   /** Draws the mask's two shapes for the prepared roots, then renders the frame's subjects. */
   withPreparedSubjects(roots: readonly THREE.Object3D[], render: (plan: (mode: 'whole' | 'stand') => void) => void): void {
     const subjects = this.subjects.splice(0)
     const count = this.count
     const enabled = this.maskPass.enabled
     const visibilities = this.stands.children.map((o) => o.visible)
-    this.subjects.push(...roots.map((root) => ({ root, skeleton: null, ally: true })))
+    this.subjects.push(...roots.map((root) => ({ root, skeleton: null, ally: true, highlighted: false })))
     this.count = roots.length
     this.maskPass.enabled = true
     try { render((mode) => { this.preparedPlan = mode }) } finally {
@@ -405,6 +423,7 @@ export class Outline3d {
     u.tDiffuse.value = read.texture
     // The style's weights in pixels of this target (device pixels: its height / 1080, as the game).
     ;(u.uWeight.value as THREE.Vector2).set(weightPx(SPECTATOR_OUTLINE.outlineWeight, read.height), weightPx(SPECTATOR_OUTLINE.inlineWeight, read.height))
+    u.uHighlight.value.set(this.anyHighlighted ? HIGHLIGHT_WEIGHT_SCALE : 1, HIGHLIGHT_BRIGHTEN)
     renderer.setRenderTarget(screen ? null : write)
     this.lineQuad.render(renderer)
   }
@@ -413,7 +432,7 @@ export class Outline3d {
   private materialOf(i: number): THREE.ShaderMaterial {
     const m = this.materials[i] ?? (this.materials[i] = subjectMaterial())
     const s = this.subjects[i]
-    m.uniforms.uSide.value.set(s.ally ? 1 : 0, s.ally ? 0 : 1, 0)
+    m.uniforms.uSide.value.set(s.ally ? 1 : 0, s.ally ? 0 : 1, s.highlighted ? 1 : 0)
     return m
   }
 

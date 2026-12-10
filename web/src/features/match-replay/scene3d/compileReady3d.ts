@@ -2,6 +2,7 @@
 import * as THREE from 'three'
 
 import { noteLateObject } from './lateLinks3d'
+import { sharedResource } from './sharedResources3d'
 import { applySinglePass } from './singlePass3d'
 
 /** The longest a load waits on a parallel compile before drawing anyway (the draw then links what is left). */
@@ -188,16 +189,27 @@ export const warmDrawn = new WeakSet<THREE.Object3D>()
  * recapture, 2026-11-29: 19 to 30 programs, 14 to 34 s of page freeze). Called right before a
  * compile whose scene is drawn with these planes; the primer's own program links once per session.
  */
-const primer = { scene: null as THREE.Scene | null, mesh: null as THREE.Mesh | null, target: null as THREE.WebGLRenderTarget | null }
-export function primeClipping(renderer: THREE.WebGLRenderer, camera: THREE.Camera, planes: readonly THREE.Plane[], intersection = false): void {
-  if (!primer.scene) {
-    primer.scene = new THREE.Scene()
-    primer.mesh = new THREE.Mesh(new THREE.PlaneGeometry(1e-3, 1e-3), new THREE.MeshBasicMaterial())
-    primer.mesh.frustumCulled = false
-    primer.scene.add(primer.mesh)
-    primer.target = new THREE.WebGLRenderTarget(1, 1)
+const clippingPrimer = sharedResource(() => {
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1e-3, 1e-3), new THREE.MeshBasicMaterial())
+  mesh.frustumCulled = false
+  const scene = new THREE.Scene()
+  scene.add(mesh)
+  const target = new THREE.WebGLRenderTarget(1, 1)
+  const material = mesh.material as THREE.MeshBasicMaterial
+  return {
+    scene,
+    material,
+    target,
+    dispose(): void {
+      mesh.geometry.dispose()
+      material.dispose()
+      target.dispose()
+    },
   }
-  const material = primer.mesh!.material as THREE.MeshBasicMaterial
+})
+export function primeClipping(renderer: THREE.WebGLRenderer, camera: THREE.Camera, planes: readonly THREE.Plane[], intersection = false): void {
+  const primer = clippingPrimer()
+  const material = primer.material
   if (material.clippingPlanes !== planes) material.clippingPlanes = planes as THREE.Plane[]
   if (material.clipIntersection !== intersection) material.clipIntersection = intersection
   const previous = renderer.getRenderTarget()

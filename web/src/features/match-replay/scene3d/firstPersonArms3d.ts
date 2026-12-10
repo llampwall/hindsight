@@ -4,7 +4,7 @@ import type { LoadGate } from './loadGate3d'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import type { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
 
-import { api, API_BASE_URL } from '@/lib/api/client'
+import { api, serverUrl } from '@/lib/api/client'
 import { viewmodelScale } from '../model/fovLogic'
 import { darkMetalFallback } from './fallbackMetal3d'
 import { drawHolograms, type HologramTextureLoader } from './energyField3d'
@@ -61,6 +61,7 @@ import { CamouflageRig3d } from './camouflageRig3d'
 import { makeTranslocatorShell, showTranslocatorShell, type TranslocatorShell, type TranslocatorShellPlay } from './translocatorShell3d'
 import { makeHealthShell, releaseHealthShell, showHealthShell, type HealthPlay, type HealthShell } from './shieldEventShell3d'
 import { withKtx2 } from './ktx2Textures3d'
+import { releaseTexture } from './textureRelease3d'
 import { useAt } from './equipmentUse3d_logic'
 import { boneNamed, HeldGadget, type BodyMarker, type GadgetLook } from './heldEquipment3d'
 
@@ -1123,7 +1124,7 @@ export class FirstPersonArms3d {
       if (!(object instanceof THREE.Mesh)) return
       object.geometry.dispose()
       for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
-        for (const value of [...Object.values(material), ...Object.values(material.userData.armorMaps ?? {})]) if (value instanceof THREE.Texture) value.dispose()
+        for (const value of [...Object.values(material), ...Object.values(material.userData.armorMaps ?? {})]) if (value instanceof THREE.Texture) releaseTexture(value)
         material.dispose()
       }
     })
@@ -1181,7 +1182,7 @@ export class FirstPersonArms3d {
         if (!clip) throw new Error('missing idle clip')
         const path = rigUrl(this.folder, rig.file)
         const buffer = await fetchMesh(path, () => {}, this.abort.signal)
-        const gltf = await withKtx2(new GLTFLoader(), this.ktx2).parseAsync(buffer, `${API_BASE_URL}${this.folder}/`)
+        const gltf = await withKtx2(new GLTFLoader(), this.ktx2).parseAsync(buffer, `${serverUrl(this.folder)}/`)
         const animation = gltf.animations.find((a) => a.name === clip.name)
         if (!animation) {
           this.release(gltf.scene)

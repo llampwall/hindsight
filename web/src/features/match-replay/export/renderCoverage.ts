@@ -19,6 +19,7 @@
  * A score tick's id is its team and value (`score/<team>/<value>`): the HUD paints a value, not a
  * tick. It counts as drawn only when the value was painted at or after the tick's frame.
  */
+import { serverUrl } from '@/lib/api/client'
 import { ApiError } from '../../../lib/api/standalone'
 import { frameToMs } from '../../../lib/replay/replayLogic'
 import type { DrawMark } from '../scene3d/drawRecorder3d'
@@ -105,7 +106,7 @@ export interface Ledger {
 /** `GET /api/matches/{id}/ledger?fromMs=&toMs=` — the match's events in a window of doc ms. */
 export async function fetchLedger(matchId: string, fromMs: number, toMs: number, signal?: AbortSignal): Promise<Ledger & { clock: { frameIntervalMs: number } }> {
   const q = `fromMs=${Math.floor(fromMs)}&toMs=${Math.ceil(toMs)}`
-  const res = await fetch(`/api/matches/${encodeURIComponent(matchId)}/ledger?${q}`, { signal })
+  const res = await fetch(serverUrl(`/api/matches/${encodeURIComponent(matchId)}/ledger?${q}`), { signal })
   if (!res.ok) {
     let body: unknown = null
     try {

@@ -9,6 +9,7 @@
  * (`live`), which forwards to the layer the scene holds now.
  */
 import { ActionScene3d, type ActionContext, type ActionLayer3d } from './actionScene3d'
+import { Carriers3dLayer } from './carriers3d'
 import { Deaths3dLayer } from './deaths3d'
 import { Equipment3dLayer } from './equipment3d'
 import { Flights3dLayer } from './flights3d'
@@ -106,6 +107,8 @@ export function buildActionScene(ctx: ActionContext): ActionScene3d {
     ['WeaponIdleEffects', new WeaponIdleEffects3dLayer(ctx, undefined, held, objectivesLive)],
     ['Flights', new Flights3dLayer(ctx)],
     ['Deaths', new Deaths3dLayer(ctx)],
+    // The host's marker over those who carry a power weapon or a power-up (off unless it asks).
+    ['Carriers', new Carriers3dLayer(ctx, held)],
     // The shield break's sparks (ShieldSparks3dLayer) are off: drawn from efge 309c8665 they came
     // out as dozens of big soft glows lasting over a second, where the game shows 4 to 8 short
     // jagged arcs gone by 0.42 s (infinite-library reference-video-equipment.md 3.2). Jordan,

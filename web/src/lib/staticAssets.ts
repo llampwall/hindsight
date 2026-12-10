@@ -12,7 +12,7 @@
  * `internal/games/halo_infinite/adapter_asset_urls.go` (layer 3).
  */
 
-const MOUNT_POINT = '/static'
+import { serverUrl } from './api/client'
 
 const FOLDER: Record<StaticKind, string> = {
   map: 'maps',
@@ -55,7 +55,7 @@ export function staticAssetURL(
   titleSlug: string = DEFAULT_TITLE_SLUG,
 ): string {
   if (!id) return ''
-  return `${MOUNT_POINT}/${FOLDER[kind]}/${titleSlug}/${id}${ext}`
+  return serverUrl(`/static/${FOLDER[kind]}/${titleSlug}/${id}${ext}`)
 }
 
 /**

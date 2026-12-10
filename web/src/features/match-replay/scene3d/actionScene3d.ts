@@ -44,6 +44,7 @@ import { Motion3d } from './motion3d'
 import { actionsBySlot, reloadEpisodesBySlot } from './filmActions3d'
 import { indexShotTimes, type SlotShots } from './recoilShots3d'
 import type { PadOffset } from './padOffsets3d'
+import type { PlayerFilter3d } from './playerVisibility3d'
 import { prepareFirstPersonEvents } from './firstPersonEvents3d'
 import type { WeaponSwitch, FirstPersonFrameEvents } from './firstPersonActions3d'
 import type { ReloadEpisode } from './firstPersonReload3d'
@@ -598,6 +599,11 @@ export class ActionScene3d {
   /** aids: the 3D drawer's analysis aids (`aids3d`), re-read on every call. */
   aids(): Aids3d {
     return this.ctx.inputs().aids
+  }
+
+  /** players: the host's solo, hide and highlight lists (`playerVisibility3d`), re-read on every call. */
+  players(): PlayerFilter3d | undefined {
+    return this.ctx.inputs().players
   }
 
   labelPools(): LabelPool[] {

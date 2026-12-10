@@ -17,6 +17,7 @@ import type { PlacedObjective } from './objectives3d'
 import { partFrame, particleMesh, smoothNormals, WeaponIdleEffects3dLayer } from './weaponIdleEffects3d'
 import { GeneratorPools } from './particleGenerators3d'
 import { Trails } from './trailGenerators3d'
+import { playerFilterOf } from './playerVisibility3d'
 import {
   CAMERA_FIRST_PERSON,
   CAMERA_THIRD_PERSON,
@@ -90,6 +91,8 @@ interface Setup {
   index?: unknown
   /** The objects the objectives layer placed this frame (`placedObjects`); absent: no objectives layer. */
   placed?: PlacedObjective[]
+  /** The host's lists (`playerVisibility3d`). */
+  players?: Parameters<typeof playerFilterOf>[0]
 }
 
 async function layerFor(o: Setup = {}) {
@@ -106,7 +109,7 @@ async function layerFor(o: Setup = {}) {
     doc: o.doc ?? shockDoc(),
     root,
     flashes,
-    inputs: () => ({ show: { shots: o.shots ?? true }, framesPerSecond: 10, locale: 'en' } as unknown as Action3dInputs),
+    inputs: () => ({ show: { shots: o.shots ?? true }, framesPerSecond: 10, locale: 'en', ...(o.players ? { players: playerFilterOf(o.players) } : {}) } as unknown as Action3dInputs),
     drawnWeapon: drawn,
     firstPersonSlot: () => (o.firstPerson ? 512 : null),
     scopeMounted: () => o.scoped ?? false,
@@ -304,6 +307,22 @@ describe('WeaponIdleEffects3dLayer', () => {
     expect(pools.map((p) => p.name).sort()).toEqual(['weapon-idle-effect:fp', 'weapon-idle-effect:tp'])
     expect(pools.every((p) => warmDrawn.has(p) && !p.visible)).toBe(true)
     layer.dispose()
+  })
+
+  it("draws nothing of a player the host hides, or of one a solo leaves out", async () => {
+    for (const players of [{ hidden: ['A'] }, { solo: ['B'] }]) {
+      const { layer, drawn, drawnCount } = await layerFor({ players })
+      layer.update(50)
+      expect(drawnCount('tp')).toBe(0)
+      expect(drawn).not.toHaveBeenCalledWith('A')
+      layer.dispose()
+    }
+    for (const players of [{ hidden: ['B'] }, { solo: ['A'] }]) {
+      const { layer, drawnCount } = await layerFor({ players })
+      layer.update(50)
+      expect(drawnCount('tp')).toBe(3)
+      layer.dispose()
+    }
   })
 
   it('is off with the Shots switch', async () => {

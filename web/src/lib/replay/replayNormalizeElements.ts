@@ -84,8 +84,9 @@ export function normalizeGrenadeReadElement(gr: RawEl<'grenadeReads'>): ReadyEl<
 }
 
 export function normalizeGrenadeElement(g: RawEl<'grenades'>): ReadyEl<'grenades'> {
-  const deto = grenadeDetonationOf((g as { deto?: unknown }).deto)
-  return deto ? { ...g, deto } : g
+  const { deto: rawDeto, ...rest } = g as typeof g & { deto?: unknown }
+  const deto = grenadeDetonationOf(rawDeto)
+  return deto ? { ...rest, deto } : rest
 }
 
 export function normalizeInventoryElement(inv: RawEl<'inventory'>): ReadyEl<'inventory'> {
@@ -98,13 +99,15 @@ export function normalizeLoadoutElement(lo: RawEl<'loadouts'>): ReadyEl<'loadout
 
 export function normalizeProjectileElement(pr: RawEl<'projectiles'>, ctx: ElementContext): ReadyEl<'projectiles'> {
   const p = (pr.p ?? []) as ReplayStep[]
-  const rawFullRate = (pr as { fullRate?: ReplayFullRateFlightRaw }).fullRate
+  // The raw columns never cross: without `frameIntervalMs` (an artifact older than the schema) the flight is
+  // dropped, never kept as differential columns that would read as absolute ones.
+  const { fullRate: rawFullRate, attach: rawAttach, ...rest } = pr as typeof pr & { fullRate?: ReplayFullRateFlightRaw | null; attach?: unknown }
   return {
-    ...pr,
+    ...rest,
     p,
     z: pr.z && pr.z.length === p.length ? pr.z : undefined,
     ...(rawFullRate && ctx.frameIntervalMs ? { fullRate: decodeFullRateFlight(rawFullRate, ctx.frameIntervalMs) } : {}),
-    attach: attachOf((pr as { attach?: unknown }).attach),
+    attach: attachOf(rawAttach),
   }
 }
 
@@ -264,10 +267,13 @@ function grenadeDetonationOf(raw: unknown): ReplayGrenadeDetonation | undefined 
   return { t: d.t as number, x: d.x as number, y: d.y as number, z: d.z as number }
 }
 
-/** attachOf: a projectile's published attach (schema 128) when every field is there, undefined otherwise. */
+/**
+ * attachOf: a projectile's published attach (schema 128) when the frame, the parent and the node are there,
+ * undefined otherwise. The published pose (raw 16-bit integers, range not proven) is never read: the projectile
+ * sits on the node itself.
+ */
 function attachOf(raw: unknown): ReplayProjectileAttach | undefined {
   const a = raw as Partial<ReplayProjectileAttach> | undefined
   if (!a || !Number.isFinite(a.fromFrame) || !Number.isFinite(a.parentSlot) || !Number.isFinite(a.node)) return undefined
-  if (!Array.isArray(a.pose) || a.pose.length !== 3 || !a.pose.every(Number.isFinite)) return undefined
-  return { fromFrame: a.fromFrame as number, parentSlot: a.parentSlot as number, node: a.node as number, pose: [a.pose[0], a.pose[1], a.pose[2]] }
+  return { fromFrame: a.fromFrame as number, parentSlot: a.parentSlot as number, node: a.node as number }
 }

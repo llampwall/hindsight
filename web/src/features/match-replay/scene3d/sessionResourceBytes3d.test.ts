@@ -122,3 +122,13 @@ describe('surfaceModelBytes', () => {
     expect(surfaceModelBytes(root)).toBeLessThan(sharedBytes * 2)
   })
 })
+
+describe('surfaceModelBytes and the ray index', () => {
+  it('counts the node buffers of a geometry\'s ray index with its vertices', () => {
+    const geometry = new THREE.BoxGeometry(1, 1, 1)
+    const vertexBytes = surfaceModelBytes(new THREE.Mesh(geometry))
+    const nodes = [new ArrayBuffer(4096), new ArrayBuffer(1024)]
+    ;(geometry as unknown as { boundsTree: { _roots: ArrayBuffer[] } }).boundsTree = { _roots: nodes }
+    expect(surfaceModelBytes(new THREE.Mesh(geometry))).toBe(vertexBytes + 4096 + 1024)
+  })
+})

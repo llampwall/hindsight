@@ -40,6 +40,7 @@
  * leaves the world and docks in the uihg 2D row above the reticle (`zoneDock3d.dockSlot`), with its
  * label and without its distance (the distance group carries no `docked` draw flag).
  */
+import { serverUrl } from '@/lib/api/client'
 import * as THREE from 'three'
 import type { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js'
 
@@ -78,10 +79,12 @@ import { srgbToLinear } from './gameTonemap3d'
 import { NAV_SCALE_NEAR, navpointDistanceScale, type LinearRgba } from './padNavpoint3d'
 import { cq, NAV_TEXT_EM_PER_SIZE, NAV_WIDGET_K, navpointDistanceText, tintFilter } from './padNavpointMarkers3d'
 import { DOCK_CENTER_X, DOCK_CENTER_Y, gameClampPoint } from './padNavpointMath3d'
+import { xuidShownIn } from './playerVisibility3d'
 import { dockEase, dockSlot, insideZone, ZONE_LABEL_TEXT, zoneTextStateFor } from './zoneDock3d'
 import { METER_STEPS, meterMaskUrl, meterStep, readMeterSource } from './zoneMeter3d'
 
-const HUD_SET = '/static/weapons-assets/halo_infinite/hud/'
+/** The served folder of the HUD set (sprites, the presentation file), under the server base. */
+const hudSet = (): string => serverUrl('/static/weapons-assets/halo_infinite/hud/')
 
 /** The distance (u) in front of the camera at which a docked waypoint is placed (the pings' own). */
 const DOCK_DISTANCE = 50
@@ -210,7 +213,7 @@ export class ObjectiveNavpoints3dLayer implements ActionLayer3d {
     const lib = this.ctx.weaponLibrary?.() ?? null
     if (lib) this.anchorField = new IndexField(lib, parseObjectiveAnchors)
     try {
-      const [res] = await Promise.all([fetch(`${HUD_SET}objective-navpoint.json`), this.anchorField?.read()])
+      const [res] = await Promise.all([fetch(`${hudSet()}objective-navpoint.json`), this.anchorField?.read()])
       if (!res.ok) return
       const style = objectiveStyleOf(await res.json())
       if (!style) return
@@ -218,7 +221,7 @@ export class ObjectiveNavpoints3dLayer implements ActionLayer3d {
       await Promise.all(
         objectiveImageFiles(style).map(async (file) => {
           const img = new Image()
-          img.src = `${HUD_SET}${file}`
+          img.src = `${hudSet()}${file}`
           await img.decode().catch(() => undefined)
           // The capture ring's sweep is read from its pixels, at load.
           if (meterFiles.has(file)) {
@@ -276,7 +279,7 @@ export class ObjectiveNavpoints3dLayer implements ActionLayer3d {
     distance.style.cssText = `position:absolute;left:0;top:${cq(style.distanceOffsetY)};transform:translate(-50%,-50%);white-space:nowrap;line-height:1;font:italic 700 1em 'Normative Pro', ${HUD_FONT_FAMILY};font-size:${cq(em)};pointer-events:none;`
     box.appendChild(distance)
     const arrow = document.createElement('div')
-    const mask = `url("${HUD_SET}${style.arrow.file}") center / contain no-repeat`
+    const mask = `url("${hudSet()}${style.arrow.file}") center / contain no-repeat`
     arrow.style.cssText = `position:absolute;left:0;top:0;transform:translate(-50%,-50%);width:${cq(style.arrow.width)};height:${cq(style.arrow.height)};background:${inkOf(style.arrow.color, style.colors)};-webkit-mask:${mask};mask:${mask};display:none;pointer-events:none;`
     box.appendChild(arrow)
     let label: HTMLDivElement | null = null
@@ -307,7 +310,7 @@ export class ObjectiveNavpoints3dLayer implements ActionLayer3d {
     m.images.replaceChildren()
     for (const l of images) {
       const el = document.createElement('div')
-      const url = `url("${HUD_SET}${l.file}") center / contain no-repeat`
+      const url = `url("${hudSet()}${l.file}") center / contain no-repeat`
       // An element with no color draws its bitmap's own colors; the others draw it times their
       // color in linear light (`tintOf`, the pad markers' `tintFilter`).
       const paint = l.color === '' ? `background:${url};` : `background:${url};filter:url(#${tintFilter(tintOf(l.color, style.colors))});`
@@ -405,6 +408,8 @@ export class ObjectiveNavpoints3dLayer implements ActionLayer3d {
     state.marks = marks.length
     for (const mark of marks) {
       if (mark.kind === 'flag' ? !shown.flags : !shown.skullFree) continue
+      // A carried object, and the navpoint over its carrier, are the carrier's: they follow the host's lists with him.
+      if (mark.carrier && !xuidShownIn(this.ctx, mark.carrier)) continue
       const key = markKey(mark)
       if (mark.carrier && style.carrier) this.drawCarrier(`carrier:${key}`, mark, style, state)
       const m = this.markerOf(key, style)
@@ -609,7 +614,7 @@ export class ObjectiveNavpoints3dLayer implements ActionLayer3d {
       const [ox, oy] = m.offset ?? [0, 0]
       if (m.meterPaint) parts.push({ kind: 'image', url: m.meterPaint.url, width: m.meterPaint.width, height: m.meterPaint.height, dx: 0, dy: 0, ink: m.meterPaint.ink, alpha: 1 })
       for (const l of m.sprites) {
-        parts.push({ kind: 'image', url: `${HUD_SET}${l.file}`, width: l.width, height: l.height, dx: ox, dy: oy, ...(l.color === '' ? {} : { tint: tintOf(l.color, style.colors) }), alpha: 1 })
+        parts.push({ kind: 'image', url: `${hudSet()}${l.file}`, width: l.width, height: l.height, dx: ox, dy: oy, ...(l.color === '' ? {} : { tint: tintOf(l.color, style.colors) }), alpha: 1 })
       }
       if (m.distance && !m.dock2d && m.distanceText) {
         parts.push({ kind: 'text', text: m.distanceText, font: `italic 700 'Normative Pro', ${HUD_FONT_FAMILY}`, em: style.distanceSize * NAV_TEXT_EM_PER_SIZE, color: m.distanceInk || inkOf('white', style.colors), dx: 0, dy: style.distanceOffsetY, alpha: 1 })
@@ -619,7 +624,7 @@ export class ObjectiveNavpoints3dLayer implements ActionLayer3d {
       }
       if (m.arrow && m.docked) {
         const r = style.arrowOffset
-        parts.push({ kind: 'image', url: `${HUD_SET}${style.arrow.file}`, width: style.arrow.width, height: style.arrow.height, dx: Math.cos(m.dockDir) * r, dy: Math.sin(m.dockDir) * r, rotate: m.dockDir - Math.PI / 2, ink: inkOf(style.arrow.color, style.colors), alpha: 1 })
+        parts.push({ kind: 'image', url: `${hudSet()}${style.arrow.file}`, width: style.arrow.width, height: style.arrow.height, dx: Math.cos(m.dockDir) * r, dy: Math.sin(m.dockDir) * r, rotate: m.dockDir - Math.PI / 2, ink: inkOf(style.arrow.color, style.colors), alpha: 1 })
       }
       if (parts.length > 0) out.push({ obj: m.obj, scale: m.scale, opacity: navpointOpacityFactor(), parts })
     }
@@ -628,7 +633,7 @@ export class ObjectiveNavpoints3dLayer implements ActionLayer3d {
   /** navMarkFiles: every image a waypoint may paint (the style's, and the capture ring's masks). */
   navMarkFiles(): string[] {
     if (!this.style) return []
-    return [...objectiveImageFiles(this.style).map((f) => `${HUD_SET}${f}`), ...this.meterMasks.values()]
+    return [...objectiveImageFiles(this.style).map((f) => `${hudSet()}${f}`), ...this.meterMasks.values()]
   }
 
   dispose(): void {

@@ -3,6 +3,9 @@
  * useMinimap3d — the corner minimap over the 3D view (`topDownMinimap3d`): shown or hidden with the
  * `N` key, the choice remembered in the replay preferences (`usePersistedFlag`), on by default.
  *
+ * `allowed` false (the host draws its own 2D view, `SceneHost.minimap`): never drawn, and the `N` key does
+ * nothing, whatever the preference.
+ *
  * `N`, not `M`: `M` is the player's sound key (`useReplayShortcuts`). The key is not taken from a
  * text field, nor with a modifier, as every player shortcut.
  */
@@ -21,18 +24,18 @@ const MINIMAP_KEYS = new Set(['n', 'N'])
  * `suppressed`: hidden whatever the preference, which stays as it was (the broadcast control
  * window's overview is on screen: the corner one would repeat it in the output picture).
  */
-export function useMinimap3d(sceneRef: RefObject<ReplayScene3d | null>, ready: boolean, suppressed = false): void {
+export function useMinimap3d(sceneRef: RefObject<ReplayScene3d | null>, ready: boolean, suppressed = false, allowed = true): void {
   const [pref, toggle] = usePersistedFlag(MINIMAP_KEY, true)
-  const on = pref && !suppressed
+  const on = pref && !suppressed && allowed
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!MINIMAP_KEYS.has(e.key) || e.ctrlKey || e.metaKey || e.altKey || isTypingTarget(e.target)) return
+      if (!allowed || !MINIMAP_KEYS.has(e.key) || e.ctrlKey || e.metaKey || e.altKey || isTypingTarget(e.target)) return
       e.preventDefault()
       toggle()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [toggle])
+  }, [toggle, allowed])
   useEffect(() => {
     if (!ready) return
     sceneRef.current?.setMinimap(on)

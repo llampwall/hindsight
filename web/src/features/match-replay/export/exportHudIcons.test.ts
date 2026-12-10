@@ -2,8 +2,8 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { testReplayDoc } from '../test/testDoc'
 import type { ReplayKill } from '../model/killFeedLogic'
-import { SHIELD_QUAD_URL } from '../model/shieldHud'
-import { HEALTH_BAR_URL, SHIELD_BURST_URL, SHIELD_GLOW_URL } from '../model/shieldAlert'
+import { shieldQuadUrl } from '../model/shieldHud'
+import { healthBarUrl, shieldBurstUrl, shieldGlowUrl } from '../model/shieldAlert'
 import { createExportHud, killFeedText } from './exportHud'
 import { hudCornerRows, hudEmPx, killFeedRowHeight, killFeedRowTop } from '../model/hud3d_logic'
 
@@ -101,7 +101,7 @@ it('preloads and paints HUD icons, using a short label when an image is unavaila
   // The damage-type glyphs, frames 1-6, preload too: the pickup prompt's boxed tiles and the name
   // tag chip's unboxed glyphs.
   const damageGlyphs = [1, 2, 3, 4, 5, 6].flatMap((f) => [`/static/weapons-assets/halo_infinite/jeu/dmgtile-0${f}.png`, `/static/weapons-assets/halo_infinite/jeu/dmgglyph-0${f}.png`])
-  expect(requested.sort()).toEqual([SHIELD_QUAD_URL, SHIELD_GLOW_URL, SHIELD_BURST_URL, HEALTH_BAR_URL, '/equip.png', '/grenade.png', '/jeu/hudline-01.png', '/jeu/hudline-02.png', '/jeu/hudbody-01.png', '/jeu/hudbody-02.png', '/jeu/hudfill-01.png', '/jeu/hudfill-02.png', '/jeu/silhouette-01.png', '/jeu/silhouette-02.png', '/missing.png', '/weapon.png', ...damageGlyphs].sort())
+  expect(requested.sort()).toEqual([shieldQuadUrl(), shieldGlowUrl(), shieldBurstUrl(), healthBarUrl(), '/equip.png', '/grenade.png', '/jeu/hudline-01.png', '/jeu/hudline-02.png', '/jeu/hudbody-01.png', '/jeu/hudbody-02.png', '/jeu/hudfill-01.png', '/jeu/hudfill-02.png', '/jeu/silhouette-01.png', '/jeu/silhouette-02.png', '/missing.png', '/weapon.png', ...damageGlyphs].sort())
   // The icons per frame: the kill feed's, the away weapon, the grenade box and the in-hand weapon
   // (its fill, its body, then its line art), over two frames.
   const draws = named('drawImage')

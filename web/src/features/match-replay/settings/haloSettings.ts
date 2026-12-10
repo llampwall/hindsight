@@ -15,6 +15,7 @@
  * background mode an index into none / yours / all. The readers validate each value as they would
  * a stored one, so an out-of-range value falls back to the viewer's default.
  */
+import { serverUrl } from '@/lib/api/client'
 import { FEED_BACKGROUND_MODE_KEY, FEED_BACKGROUND_MODES, FEED_BACKGROUND_OPACITY_KEY } from '../model/feedBackground'
 import { HUD_OPACITY_KEY } from '../model/hudOpacity'
 import { NAVPOINT_OPACITY_KEY } from '../model/navpointOpacity'
@@ -133,7 +134,7 @@ let loading: Promise<void> | null = null
 
 /** loadHaloSettings asks the server once per page; a failure leaves the viewer's own defaults. */
 export function loadHaloSettings(fetchImpl: typeof fetch = fetch): Promise<void> {
-  loading ??= fetchImpl('/api/halo-settings')
+  loading ??= fetchImpl(serverUrl('/api/halo-settings'))
     .then((r) => (r.ok ? r.json() : null))
     .then((body: unknown) => {
       const values = body && typeof body === 'object' ? (body as { values?: unknown }).values : null

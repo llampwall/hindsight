@@ -14,7 +14,7 @@ import (
 
 	"github.com/llampwall/infinite-theater-3d/internal/weaponicons"
 
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // ReticleRange is the distance within which a weapon's reticle turns red on an enemy, read from its

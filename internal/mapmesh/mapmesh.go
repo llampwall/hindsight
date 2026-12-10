@@ -8,7 +8,7 @@
 // offline tooling and for the delivered tool its desktop app launches on demand; this project
 // only needs the second use, in-process, from this repo's own CLI.
 //
-// This package reads the game's installed files (github.com/JGtm/halo-infinite-map-images,
+// This package reads the game's installed files (github.com/llampwall/infinite-theater-3d/third_party/map-images,
 // AGPL-3.0 chain): it is meant to be used from a standalone CLI, never linked into a server
 // that must stay free of that chain.
 package mapmesh
@@ -28,7 +28,7 @@ import (
 	"github.com/llampwall/infinite-theater-3d/internal/texcompress"
 
 	"github.com/JGtm/halo-infinite-film-decoder/replay"
-	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/himap"
 )
 
 // Target is a native map to build.
@@ -632,7 +632,7 @@ func Build(ctx context.Context, gameRoot string, t Target, path, generator strin
 		return Summary{}, err
 	}
 	noteStep(StepLighting)
-	readLighting(ctx, t, m)
+	readLighting(ctx, gameRoot, t, m)
 	if err := ctx.Err(); err != nil {
 		return Summary{}, err
 	}
@@ -840,7 +840,7 @@ func writeFile(path string, write func(io.Writer) error) (int64, error) {
 // readLighting sets the sun, probes and placed lights of the collected structure (`m.BSP`) on
 // the mesh, as named by the map's scenario. An unreadable scenario leaves the mesh without the
 // game's own lighting; each unreadable part is logged and dropped on its own.
-func readLighting(ctx context.Context, t Target, m *himap.MaillageMonde) {
+func readLighting(ctx context.Context, gameRoot string, t Target, m *himap.MaillageMonde) {
 	src, err := himap.SourcesLumiereDe(t.MapModule, t.Module, m.BSP)
 	if err != nil {
 		slog.ErrorContext(ctx, "scenario unreadable, mesh written without the game's lighting", "map", t.Key, "err", err)
@@ -866,7 +866,7 @@ func readLighting(ctx context.Context, t Target, m *himap.MaillageMonde) {
 	if len(t.ForgeLights) > 0 {
 		m.Lumieres = append(m.Lumieres, t.ForgeLights...)
 	}
-	m.Cones, m.ConesDecodes = conesOf(ctx, t, m.Lumieres)
+	m.Cones, m.ConesDecodes = conesOf(ctx, gameRoot, t, m.Lumieres)
 	m.Gobos = gobosOf(ctx, t, m.Lumieres)
 	// LOCAL-CHANGE (infinite-theater-3d, onyx): the scenario's placed lens flares and flocks
 	// (himap.LitLensFlaresScenario, himap.LitFlocksScenario), ported from infinite-library. A map
@@ -906,14 +906,14 @@ const lightConeTexMaxSide = 256
 // through the Forge light-ray catalog, forgeRayCones), and decodes every `licn` definition and
 // bitmap the union names, with the same renderer either way (cones.go, glb_cones.go). A map with
 // no light cones, or unreadable ones, comes out without them.
-func conesOf(ctx context.Context, t Target, lumieres []himap.Lumiere) ([]himap.ConeLumiere, himap.ConesDecodes) {
+func conesOf(ctx context.Context, gameRoot string, t Target, lumieres []himap.Lumiere) ([]himap.ConeLumiere, himap.ConesDecodes) {
 	raw, err := himap.LitConesLumiere(t.MapModule)
 	if err != nil {
 		slog.ErrorContext(ctx, "light cones unreadable, mesh written without them", "map", t.Key, "err", err)
 		raw = nil
 	}
 	cones := conesInFrame(raw, t.Frame)
-	cones = append(cones, forgeRayCones(ctx, t, lumieres)...)
+	cones = append(cones, forgeRayCones(ctx, gameRoot, t, lumieres)...)
 	if len(cones) == 0 {
 		return nil, himap.ConesDecodes{}
 	}
@@ -932,7 +932,8 @@ func conesOf(ctx context.Context, t Target, lumieres []himap.Lumiere) ([]himap.C
 // through the Forge light-ray catalog (himap.CatalogueRaysForge, forg tag 0x51, forge_light_rays.go);
 // nil when no light carries one, the catalog is unreadable, or the game installation is not found
 // (the catalog comes from the game's own files, read once at build time, never from the store).
-func forgeRayCones(ctx context.Context, t Target, lumieres []himap.Lumiere) []himap.ConeLumiere {
+// gameRoot is the game folder the host chose; empty detects the installed game.
+func forgeRayCones(ctx context.Context, gameRoot string, t Target, lumieres []himap.Lumiere) []himap.ConeLumiere {
 	has := false
 	for _, l := range lumieres {
 		if l.Rays != nil {
@@ -943,10 +944,13 @@ func forgeRayCones(ctx context.Context, t Target, lumieres []himap.Lumiere) []hi
 	if !has {
 		return nil
 	}
-	root, err := himap.DeployRoot()
-	if err != nil {
-		slog.ErrorContext(ctx, "Forge light-ray catalog unreadable, their cones are not drawn", "map", t.Key, "err", err)
-		return nil
+	root := gameRoot
+	if root == "" {
+		var err error
+		if root, err = himap.DeployRoot(); err != nil {
+			slog.ErrorContext(ctx, "Forge light-ray catalog unreadable, their cones are not drawn", "map", t.Key, "err", err)
+			return nil
+		}
 	}
 	cat, err := himap.CatalogueRaysForge(root)
 	if err != nil {

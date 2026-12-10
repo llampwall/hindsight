@@ -20,6 +20,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+
+	"github.com/llampwall/infinite-theater-3d/internal/panicguard"
 )
 
 // ExportStats reports the parts WriteExport produced: one file per entry for the three
@@ -349,6 +351,33 @@ func runWriterPool(ctx context.Context, dir string, jobs []writeJob, workers int
 		mu.Unlock()
 	}
 
+	// writeOne writes one job's files. It reports whether the worker should go on; a panic
+	// in the job (a truncated game file) becomes its error instead of ending the process.
+	writeOne := func(job writeJob) (cont bool, err error) {
+		defer panicguard.Catch("ekur export", &err)
+		files, err := job.files()
+		if err != nil {
+			return false, err
+		}
+		for _, f := range files {
+			if ctx.Err() != nil {
+				return false, nil
+			}
+			p := filepath.Join(dir, f.rel)
+			if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+				return false, err
+			}
+			if err := os.WriteFile(p, f.data, 0o644); err != nil {
+				return false, err
+			}
+			mu.Lock()
+			counts[job.part]++
+			bytes += int64(len(f.data))
+			mu.Unlock()
+		}
+		return true, nil
+	}
+
 	jobCh := make(chan writeJob, len(jobs))
 	var wg sync.WaitGroup
 	for w := 0; w < workers; w++ {
@@ -356,28 +385,12 @@ func runWriterPool(ctx context.Context, dir string, jobs []writeJob, workers int
 		go func() {
 			defer wg.Done()
 			for job := range jobCh {
-				files, err := job.files()
+				cont, err := writeOne(job)
 				if err != nil {
 					setErr(err)
-					return
 				}
-				for _, f := range files {
-					if ctx.Err() != nil {
-						return
-					}
-					p := filepath.Join(dir, f.rel)
-					if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-						setErr(err)
-						return
-					}
-					if err := os.WriteFile(p, f.data, 0o644); err != nil {
-						setErr(err)
-						return
-					}
-					mu.Lock()
-					counts[job.part]++
-					bytes += int64(len(f.data))
-					mu.Unlock()
+				if !cont {
+					return
 				}
 			}
 		}()

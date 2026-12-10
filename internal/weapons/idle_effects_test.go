@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/JGtm/halo-infinite-map-images/library"
+	"github.com/llampwall/infinite-theater-3d/third_party/map-images/library"
 )
 
 func TestIdleGeneratorsInIndex(t *testing.T) {

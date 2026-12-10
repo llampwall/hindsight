@@ -27,7 +27,7 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/JGtm/halo-infinite-files-reader/hinavmesh"
+	"github.com/llampwall/infinite-theater-3d/third_party/files-reader/hinavmesh"
 )
 
 // OptionsCuissonNavmesh decrit un fond a rendre depuis un maillage de navigation.
