@@ -275,9 +275,12 @@ type Runner struct {
 	// urgent (LOCAL-CHANGE (infinite-theater-3d)) is how many entries at the head of queue were
 	// asked for by the viewer (EnqueueFirst): they build before the background ones behind
 	// them, in the order they were asked for.
-	urgent      int
-	active      string // the module being built, or ""
-	failed      map[string]string
+	urgent int
+	active string // the module being built, or ""
+	failed map[string]string
+	// speculative (LOCAL-CHANGE (infinite-theater-3d)) holds the queued or running modules that
+	// EnqueueSpeculative added and no request has joined: their failure is not recorded.
+	speculative map[string]bool
 	cancelled   map[string]bool
 	cancelling  bool
 	started     map[string]time.Time
@@ -309,16 +312,17 @@ func New(build Builder, gameRoot string, ready func(string) bool) (*Runner, erro
 		return nil, fmt.Errorf("meshjobs: ready is required")
 	}
 	return &Runner{
-		build:     build,
-		gameRoot:  gameRoot,
-		ready:     ready,
-		failed:    make(map[string]string),
-		cancelled: make(map[string]bool),
-		started:   make(map[string]time.Time),
-		result:    make(map[string]BuildResult),
-		progress:  make(map[string]progressInfo),
-		done:      make(chan struct{}),
-		kick:      make(chan struct{}, 1),
+		build:       build,
+		gameRoot:    gameRoot,
+		ready:       ready,
+		failed:      make(map[string]string),
+		speculative: make(map[string]bool),
+		cancelled:   make(map[string]bool),
+		started:     make(map[string]time.Time),
+		result:      make(map[string]BuildResult),
+		progress:    make(map[string]progressInfo),
+		done:        make(chan struct{}),
+		kick:        make(chan struct{}, 1),
 	}, nil
 }
 
@@ -374,7 +378,18 @@ func (r *Runner) Start() {
 // the module to the queue and wakes the pump. The returned snapshot is the state immediately
 // after the request is registered: ready, building, or queued (the pump starts the build
 // promptly; a caller watching progress re-queries Snapshot).
-func (r *Runner) Enqueue(module string) Snapshot {
+func (r *Runner) Enqueue(module string) Snapshot { return r.enqueue(module, false) }
+
+// EnqueueSpeculative (LOCAL-CHANGE (infinite-theater-3d)) is Enqueue for a build started before
+// anyone asks for the module (the match being fetched, while its film downloads). It queues
+// among the background builds and joins a running or queued build exactly as Enqueue does. The
+// difference is the failure: the runner still logs it, but does not record it, so the module
+// reads absent afterwards, as if never tried, and the request that comes later builds it (a
+// recorded failure would make the viewer offer a retry instead). A later Enqueue or
+// EnqueueFirst of the module is that request: the build then records its failure like any other.
+func (r *Runner) EnqueueSpeculative(module string) Snapshot { return r.enqueue(module, true) }
+
+func (r *Runner) enqueue(module string, speculative bool) Snapshot {
 	var told func()
 	defer func() {
 		if told != nil {
@@ -383,6 +398,9 @@ func (r *Runner) Enqueue(module string) Snapshot {
 	}()
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if !speculative {
+		delete(r.speculative, module) // someone asks for it: a failure is recorded
+	}
 	if r.ready(module) {
 		delete(r.cancelled, module)
 		return r.snapshotLocked(module)
@@ -398,6 +416,9 @@ func (r *Runner) Enqueue(module string) Snapshot {
 	r.queue = append(r.queue, module)
 	r.enqueuedTotal++
 	delete(r.cancelled, module)
+	if speculative {
+		r.speculative[module] = true
+	}
 	r.kickPumpLocked()
 	told = r.queuedHook(module)
 	return r.snapshotLocked(module)
@@ -418,6 +439,7 @@ func (r *Runner) EnqueueFirst(module string) Snapshot {
 	}()
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	delete(r.speculative, module) // someone asks for it: a failure is recorded
 	if r.ready(module) || r.active == module {
 		if r.active != module {
 			delete(r.cancelled, module)
@@ -582,9 +604,10 @@ func (r *Runner) runJob(ctx context.Context, module string) {
 		r.result[module] = res
 		// Progress reaches 1 only now: the file is written and the build succeeded.
 		r.progress[module] = progressInfo{frac: 1}
-	} else {
+	} else if !r.speculative[module] {
 		r.failed[module] = err.Error()
 	}
+	delete(r.speculative, module)
 	r.active = ""
 	r.cancel = nil
 	r.completedTotal++
@@ -602,6 +625,7 @@ func (r *Runner) Cancel(module string) bool {
 				r.urgent--
 			}
 			r.cancelled[module] = true
+			delete(r.speculative, module)
 			r.completedTotal++
 			return true
 		}
