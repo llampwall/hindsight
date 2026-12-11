@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { LoadProgress3d } from '../model/loading3d_logic'
 import type { ReplayScene3d } from '../scene3d/replayScene3d'
 import { sessionAssetCache } from '../scene3d/sessionAssetCache3d'
+import { DEFAULT_CACHE_CAP_BYTES } from '../scene3d/sessionCache3d'
 import { useVariantLayer } from './useVariantLayer'
 
 const loadLayerModel = vi.hoisted(() => vi.fn(async () => ({ root: { traverse: vi.fn() }, dispose: vi.fn() })))
@@ -27,6 +28,26 @@ describe('useVariantLayer', () => {
     await waitFor(() => expect(result.current).toBe(true))
     expect(loadLayerModel).toHaveBeenCalledTimes(1)
     expect(loadLayerModel.mock.calls[0]).toContain(textureLoader)
+  })
+
+  it('keeps the layer it is compiling when another entry pushes the cache over its cap', async () => {
+    const dispose = vi.fn()
+    loadLayerModel.mockImplementationOnce(async () => ({ root: { traverse: vi.fn() }, dispose }))
+    const textureLoader = { name: 'ktx2' }
+    // During the compile, another resource is stored (a library growing) and the cache goes over its cap.
+    const compileForCapture = vi.fn(async () => {
+      sessionAssetCache.set('armor-lib:/api/pieces', { value: {}, bytes: DEFAULT_CACHE_CAP_BYTES + 1, dispose: () => undefined })
+    })
+    const scene = { mapLight: null, textureLoader, beginLayer: vi.fn(() => true), finishLayer: vi.fn(), compileForCapture, detachLayer: vi.fn() } as unknown as ReplayScene3d
+    const progress = new LoadProgress3d()
+    const { result, unmount } = renderHook(() => useVariantLayer(scene, '/api/variant.glb', false, progress))
+    await waitFor(() => expect(result.current).toBe(true))
+    expect(compileForCapture).toHaveBeenCalled()
+    expect(dispose).not.toHaveBeenCalled()
+    expect(scene.finishLayer).toHaveBeenCalledTimes(1)
+    // Unmounted, the layer is no longer in use: the cache over its cap lets it go.
+    unmount()
+    expect(dispose).toHaveBeenCalledTimes(1)
   })
 
   it('reuses the session-cached layer on a second mount, without reloading its GLB', async () => {

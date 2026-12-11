@@ -75,6 +75,17 @@ export function useVariantLayer(
     const abort = new AbortController()
     let alive = true
     const key = layerModelKey(variantPath)
+    // The layer is pinned as soon as this mount holds it (cache hit or fresh store), not once it
+    // is attached: between the two come the compiles (seconds), and any other entry stored
+    // meanwhile (a library growing, the map) evicts what is unpinned when the cache is over its
+    // cap, disposing the textures of the layer about to be shown. A layer larger than the cap
+    // (a high-quality Forge layer under the host page's cap) was always over it.
+    let pinned = false
+    const pin = () => {
+      if (!alive || pinned) return
+      sessionAssetCache.acquire(key)
+      pinned = true
+    }
     void (async () => {
       try {
         evictOtherLayers(variantPath)
@@ -83,6 +94,7 @@ export function useVariantLayer(
         // null on a cache hit and when a used sidecar already matched (see the map's own `attach` effect).
         let packBvhUpload: (() => ArrayBuffer) | null = null
         if (layer) {
+          pin()
           // Warm load: see the map's own cache hit above — nothing to fetch, decode or index.
           mark('cache-hit:layer')
           progress.variantBytes(1, 1)
@@ -102,6 +114,7 @@ export function useVariantLayer(
             layer = await loadLayerModel(buffer, scene.mapLight, (step, done = 0, total = 0) =>
               progress.step(step === 'materials' ? 'variant-decode' : 'variant-index', done, total), scene.textureLoader, bvhCache)
             storeLayerModel(variantPath, layer)
+            pin()
             packBvhUpload = layer.bvhUpload
           }
         }
@@ -111,8 +124,8 @@ export function useVariantLayer(
           // main thread first (21 s of synchronous compile on Aquarius), AFTER the layer is posed
           // and lit (`beginLayer`), whose probes set the keys the recapture draws with.
           // Not attached (unmounted meanwhile, or no map posed yet): the cache still holds the
-          // layer unpinned, for a later try, instead of it being disposed here; an unmount during
-          // the compile detaches it (the cleanup below), and `finishLayer` then does nothing.
+          // layer, unpinned by the cleanup, for a later try, instead of it being disposed here; an
+          // unmount during the compile detaches it (the cleanup below), and `finishLayer` then does nothing.
           const begun = alive && timedSync('variant:attach:begin', () => scene.beginLayer(resolvedLayer))
           // The compile and the attach are most of this phase's time: the bar counts them (`variant-compile`).
           if (begun) {
@@ -136,7 +149,6 @@ export function useVariantLayer(
             // no-op
           } else {
             timedSync('variant:attach', () => scene.finishLayer(resolvedLayer))
-            sessionAssetCache.acquire(key)
             // Off the critical path, after an idle moment, same as the map's own upload: the pack
             // (`serializeBVHCache`) and the upload both run after the layer is posed, never
             // before. Never runs on a cache hit or when a used sidecar matched.
@@ -161,7 +173,8 @@ export function useVariantLayer(
       alive = false
       abort.abort()
       scene.detachLayer()
-      sessionAssetCache.release(key)
+      if (pinned) sessionAssetCache.release(key)
+      pinned = false
     }
   }, [scene, variantPath, pending, progress])
 

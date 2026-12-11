@@ -341,6 +341,16 @@ export const Replay3DView = memo(function Replay3DView({
       if (alive) progress.step(step === 'materials' ? 'decode' : 'index', done, total)
     }
     const mapKey = mapModelKey(meshPath)
+    // The map is pinned as soon as this scene holds it (cache hit or fresh store), not once it is
+    // attached: between the two come the overrides and the compile, and any other entry stored
+    // meanwhile (a library growing, the variant layer) evicts what is unpinned when the cache is
+    // over its cap, disposing the map about to be shown.
+    let pinned = false
+    const pin = () => {
+      if (!alive || pinned) return
+      sessionAssetCache.acquire(mapKey)
+      pinned = true
+    }
     notePageLoad()
     const loadStart = performance.now()
     void (async () => {
@@ -353,6 +363,7 @@ export const Replay3DView = memo(function Replay3DView({
         // sidecar matched (`loadMapModel`'s `bvhUpload` is then null too).
         let packBvhUpload: (() => ArrayBuffer) | null = null
         if (model) {
+          pin()
           // Warm load: the map is already decoded and indexed, from an earlier match on it this
           // session. Nothing to download, decode, or fetch a ray-index sidecar for: the progress
           // jumps straight to done, and nothing new needs to be uploaded.
@@ -384,6 +395,7 @@ export const Replay3DView = memo(function Replay3DView({
           progress.finish('decode')
           progress.finish('index')
           storeMapModel(meshPath, model)
+          pin()
           packBvhUpload = model.bvhUpload
         }
         // Jordan's texture overrides (`mapOverrides3d`): on every load, cache hit included (the
@@ -395,7 +407,6 @@ export const Replay3DView = memo(function Replay3DView({
         // compiled off the main thread first. The cache holds the model meanwhile (stored above).
         await timed('map:capture-compile', () => scene.compileForCapture(model.root))
         if (!alive) return
-        sessionAssetCache.acquire(mapKey)
         const posedModel = model
         const tracks = buildTracks3d(loadDoc)
         timedSync('map:attach', () => scene.attach(posedModel, tracks, (xuid) => cssColor(colorRef.current(xuid), NEUTRAL)))
@@ -441,7 +452,8 @@ export const Replay3DView = memo(function Replay3DView({
       sceneRef.current = null
       setMapScene(null)
       scene.dispose()
-      sessionAssetCache.release(mapKey)
+      if (pinned) sessionAssetCache.release(mapKey)
+      pinned = false
     }
   }, [meshPath, loadDoc, progress])
   const variantSettled = useVariantLayer(mapScene, variantPath, variantPending, progress)
