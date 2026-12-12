@@ -17,11 +17,15 @@
  *
  * The victim's body (`corpses3d`) falls at the end of their life into a ragdoll pushed by whatever
  * killed them (baked on death, `ragdollBakery3d`; by the game's death clips, `fall3d`, until it is
- * ready), and stays where it settled for as long as the cross; it belongs to the world, not the
- * drawer: hiding deaths only clears the cross, the line and the label.
+ * ready), and stays where it settled until the victim's next life starts (`bodyShown`): the game's
+ * death camera orbits the corpse until the respawn, and takes 2 s to reach it (`DEATH_CAM`). It
+ * belongs to the world, not the drawer: hiding deaths only clears the cross, the line and the label.
+ * One body per player at most: a player's body goes when they respawn (a victim with no later life
+ * keeps theirs to the film's end).
  *
- * How long a death lingers is the page's `deathHoldFrames`, unless a playing camera script sets
- * `deathHoldMs` (`deathHoldFramesOf`): a shot can keep two bodies on the floor together.
+ * How long the cross and label linger is the page's `deathHoldFrames`, unless a playing camera
+ * script sets `deathHoldMs` (`deathHoldFramesOf`); a body stays at least that long too, so a shot
+ * can keep two bodies on the floor together.
  */
 import * as THREE from 'three'
 
@@ -34,6 +38,7 @@ import type { ReplayKill } from '../model/killFeedLogic'
 import { InstancePool, LabelPool, SegmentPool, firstFrom } from './actionKit'
 import type { ActionContext, ActionLayer3d } from './actionScene3d'
 import { BODY_CENTER, TAG_HEIGHT } from './body3d'
+import { bodyShown } from './corpseLife3d'
 import { Corpses3d, type Corpse } from './corpses3d'
 import { drawRecorder, killIdsOf, ledgerId } from './drawRecorder3d'
 import { bodyPosition, DEATH_CAM } from './deathCamera3d'
@@ -60,8 +65,9 @@ export interface Death3d {
   /**
    * The body: the frame where the victim is no longer alive (start of the fall) and its fall; null
    * when the life that ends is not re-read near the kill (never a body next to a live player).
+   * `respawn`: the frame the victim's next life starts, when the body goes; null with no later life.
    */
-  body: { start: number; fall: Corpse; slot?: number } | null
+  body: { start: number; fall: Corpse; slot?: number; respawn: number | null } | null
   /** The kill's ledger id (`drawRecorder3d.killIdsOf`), for the export's draw records. */
   killId?: string
 }
@@ -107,18 +113,21 @@ export class Deaths3dLayer implements ActionLayer3d {
     const hold = this.holdFrames()
     const fps = Math.max(1, inputs.framesPerSecond)
     const [from, to] = lingeringRange(this.deaths, frame, hold)
-    for (let i = from; i < to; i++) {
-      const d = this.deaths[i]
-      if (inputs.show.kills) {
+    if (inputs.show.kills) {
+      for (let i = from; i < to; i++) {
+        const d = this.deaths[i]
         const before = drawRecorder.adds
         this.draw(d, frame - d.frame, inputs.shotHoldFrames)
         if (drawRecorder.on && d.killId && drawRecorder.adds > before) drawRecorder.mark(d.killId, 'deaths3d/marker')
       }
-      if (d.body && d.body.start <= frame) {
-        const before = drawRecorder.adds
-        this.drawBody(d, d.body, (frame - d.body.start) / fps)
-        if (drawRecorder.on && d.body.slot !== undefined && drawRecorder.adds > before) drawRecorder.mark(ledgerId.death(d.body.slot), 'corpses3d/body')
-      }
+    }
+    // The bodies outlive the cross (until the respawn): every death up to the frame is checked.
+    for (let i = 0; i < to; i++) {
+      const d = this.deaths[i]
+      if (!d.body || !bodyShown(d, frame, hold)) continue
+      const before = drawRecorder.adds
+      this.drawBody(d, d.body, (frame - d.body.start) / fps)
+      if (drawRecorder.on && d.body.slot !== undefined && drawRecorder.adds > before) drawRecorder.mark(ledgerId.death(d.body.slot), 'corpses3d/body')
     }
     this.labels.end()
     this.crosses.end()
@@ -247,7 +256,8 @@ export function deathText(killer: string | null, victim: string | null, weapon: 
 }
 
 /**
- * deathHoldFramesOf: how long a death (cross, label, body) lingers, in frames: the playing camera
+ * deathHoldFramesOf: how long a death's cross and label linger (its body at least as long,
+ * `bodyShown`), in frames: the playing camera
  * script's `deathHoldMs` (document ms) when it sets one, else the page's `defaultFrames`; at least
  * one frame. A body past its ragdoll bake's end keeps the last baked pose (`poseBake` clamps).
  */
@@ -330,7 +340,8 @@ function bodyOf(
   }
   const life = ctx.tracks.life(victim, start - DEATH_LAG_STEP)
   start = life?.t1 ?? start
-  return { start, fall: { at, dir: dir.normalize(), h: last.h, kind }, ...(life ? { slot: life.slot } : {}) }
+  const respawn = ctx.tracks.lifeStartAfter(victim, start)
+  return { start, fall: { at, dir: dir.normalize(), h: last.h, kind }, respawn, ...(life ? { slot: life.slot } : {}) }
 }
 
 /** feetAt: a replay point (x, y) placed at the player's feet height, or on the ground otherwise. */

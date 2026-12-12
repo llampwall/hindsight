@@ -7,6 +7,7 @@ import { testReplayDoc } from '../test/testDoc'
 import type { Action3dInputs } from './action3dInputs'
 import { firstFrom, type Ground, type InkCache } from './actionKit'
 import type { ActionContext } from './actionScene3d'
+import { bodyShown } from './corpseLife3d'
 import { FlashLights } from './flash3d'
 import { buildDeaths3d, deathHoldFramesOf, deathText, lingeringRange } from './deaths3d'
 import { heightsAlong } from './flights3d'
@@ -154,6 +155,43 @@ describe('buildDeaths3d', () => {
       const d = deaths()[0]
       expect(present(d.frame - 1, 30000)).toBe(false)
       expect(present(d.frame, null)).toBe(true)
+    })
+  })
+
+  describe('how long a body stays (bodyShown)', () => {
+    // V dies at frame 50 and respawns at frame 80; W dies at frame 50 and never comes back.
+    const doc2 = testReplayDoc({
+      frameIntervalMs: 100,
+      tracks: [track(1, 'V', 0, 50, 3), track(1, 'V', 80, 150, 3), track(2, 'K', 0, 150, 3), track(3, 'W', 0, 50, 3)],
+    })
+    const tracks2 = buildTracks3d(doc2)
+    const ctx2 = (): ActionContext => ({ ...ctxWith(() => true), doc: doc2, tracks: tracks2,
+      playerFeet: (xuid, frame) => {
+        const s = tracks2.sample(xuid, frame)
+        return s ? new THREE.Vector3(s.x, s.z - 0.5, -s.y) : null
+      } })
+    const hold = 14
+
+    it('stays past the cross until the victim respawns, then goes', () => {
+      const [d] = buildDeaths3d(ctx2(), [kill()])
+      expect(d.body?.respawn).toBe(80)
+      expect(bodyShown(d, 50, hold)).toBe(true)
+      expect(bodyShown(d, 50 + hold + 5, hold)).toBe(true)
+      expect(bodyShown(d, 79, hold)).toBe(true)
+      expect(bodyShown(d, 80, hold)).toBe(false)
+      expect(bodyShown(d, 49, hold)).toBe(false)
+    })
+
+    it('a victim with no later life keeps the body to the end', () => {
+      const [d] = buildDeaths3d(ctx2(), [kill({ victimXuid: 'W' })])
+      expect(d.body?.respawn).toBeNull()
+      expect(bodyShown(d, 10_000, hold)).toBe(true)
+    })
+
+    it('a script hold longer than the respawn keeps the body as long as the cross', () => {
+      const [d] = buildDeaths3d(ctx2(), [kill()])
+      expect(bodyShown(d, 85, 40)).toBe(true)
+      expect(bodyShown(d, 91, 40)).toBe(false)
     })
   })
 })

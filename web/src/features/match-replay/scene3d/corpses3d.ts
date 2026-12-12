@@ -3,7 +3,7 @@
  * corpses3d.ts — THE DEAD'S BODIES: one Spartan copy per recent death, in the victim's armor once
  * it is ready (`armory3d.Dress`, otherwise the default armor tinted for its team), that falls to
  * a ragdoll (its bake, `ragdollBake3d`, replayed at the death's age) then stays where it ended up
- * until the death's cross fades out. While the bake is not ready, the body falls through the
+ * until the victim respawns (`corpseLife3d.bodyShown`). While the bake is not ready, the body falls through the
  * game's death clips (`fall3d`).
  *
  * Copies are kept from one frame to the next by key (victim and tint) and reused: a copy carries
