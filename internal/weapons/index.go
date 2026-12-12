@@ -536,7 +536,10 @@ const EquipmentRuleCurrent = 2
 // 120 (fix/skull-flames): an idle effect's system carries its camera offset (system +0x40), which
 // the idle export dropped while shot effects kept it; a 119 library draws the Oddball's first-person
 // flames (029c944c system 1, -0.025) at their emitted point, behind the skull.
-const SchemaCurrent = 120
+// 121 (fix/shot-distance): a weapon's shot markers include the locations of the firing systems the
+// Library's read filled in; a 120 library has no marker for the BR75's and MA40's third-person
+// muzzle systems at 4372ce4c and 7da24021, nor for any of the Sidekick's, so they never draw.
+const SchemaCurrent = 121
 
 // NewIndex builds the library index for the built model keys (weapon families only; the Spartan
 // is always present by its fixed key).
