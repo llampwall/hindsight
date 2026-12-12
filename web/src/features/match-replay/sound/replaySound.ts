@@ -185,7 +185,7 @@ import { worldTwinOf } from './equipmentWorldTwin'
 import { announcerSoundEvents, type AnnouncerTrackInput } from './announcerSound'
 import { skullSoundEvents } from './skullSound'
 import { zoneSoundEvents } from './zoneSound'
-import { fireBurstSoundEvents, OTHER_SHOOTER_GAIN_DB } from './fireBurstSound'
+import { fireBurstSoundEvents } from './fireBurstSound'
 import { frameToMs, msToFrames } from '../../../lib/replay/replayLogic'
 import { magazineAtReload } from '../model/reloadMagazine'
 import { reloadReadings, type ReloadReading } from '../model/reloadStarts'
@@ -610,8 +610,8 @@ export function buildSoundTimeline(
   let sortedShots: readonly ReplaySoundEvent[] | null = null
   // THE FOLLOWED PLAYER (from the announcer's own input, the only part of the track that already
   // carries it): his own shots stay WITHOUT A PLACE — full, centered, the audio perspective
-  // follows the life, not the camera (`soundPositionOfSlot`) — and every other shooter's carries
-  // `OTHER_SHOOTER_GAIN_DB` on top of the distance fall-off (`fireBurstSound.ts`).
+  // follows the life, not the camera (`soundPositionOfSlot`) — and every other shooter's has its
+  // place, at the game's own level (`withGameShots`), with no stand-in offset (`fireBurstSound.ts`).
   const followed = announcer?.followed ?? null
   const shotLives = buildLivesBySlot(doc.tracks)
   if (categories.weapon) {
@@ -810,7 +810,7 @@ export function shotSoundEventOf(
   // is set, from `s.charged` -- `fix/pp-sound-wire`'s `charged` field existed with nothing to set it.
   const chargedEv = s.charged ? { ...ev, charged: true as const } : ev
   // The own shot has no place but still plays in the shooter's acoustic space (`acousticSpace.ts`).
-  if (!own) return { ...chargedEv, gainDb: OTHER_SHOOTER_GAIN_DB }
+  if (!own) return chargedEv
   // Its first-person low-ammo layer follows the rounds left after it (`gameShotSound.ts`'s
   // clipcountGain), from the same reading the reload's empty clip uses (`magazineAtReload`).
   let readings = reloadsOfDoc.get(doc)
