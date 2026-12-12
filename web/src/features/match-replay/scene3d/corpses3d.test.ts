@@ -108,6 +108,29 @@ describe('Corpses3d', () => {
     pool.dispose()
   })
 
+  it('a body settled past its bake end is not re-posed, and a moved frame re-poses it', async () => {
+    const { source } = skinnedSource()
+    const parent = new THREE.Group()
+    const pool = new Corpses3d(parent)
+    const settle = (t: number) => {
+      pool.begin(source)
+      pool.add(corpse, t, RED, 'red', null, idleBake())
+      pool.end()
+    }
+    settle(1)
+    await new Promise((r) => setTimeout(r, 0)) // the copy's programs link (`take`)
+    settle(2)
+    settle(3)
+    const holder = parent.children[0]
+    expect(holder.matrixWorldAutoUpdate).toBe(false) // frozen: the frame's walk and skeleton updates skip it
+    expect(holder.visible).toBe(true)
+    // A frame that would move the picture (an earlier instant) re-poses it.
+    pool.begin(source)
+    pool.add(corpse, 0.5, RED, 'red', null, idleBake())
+    pool.end()
+    pool.dispose()
+  })
+
   it('a body takes the reflection a living player takes, asked at its feet plus BODY_CENTER', () => {
     const { source } = skinnedSource()
     const light = new BakedLight([], packAtlas([]), 1)
@@ -218,10 +241,10 @@ function dressFor(source: THREE.Object3D): Dress {
   return { outfit: { bones, skinned: [piece], rigid: [], issues: [] }, coat: new Map() }
 }
 
-/** idleBake: a bake that drives no bone (only its spot and yaw matter here). */
+/** idleBake: a bake that drives no bone (only its spot and yaw matter here); count 30 so t=1 is past its end. */
 function idleBake(): RagdollBake {
   return {
-    names: [], base: new Float32Array(0), index: new Int16Array(64).fill(-1), count: 1, rot: new Int16Array(0),
+    names: [], base: new Float32Array(0), index: new Int16Array(64).fill(-1), count: 30, rot: new Int16Array(0),
     pelvis: new Float32Array(3), feet: new THREE.Vector3(2, 1, 3), yaw: 0.5, seconds: 1, rested: true,
     stats: { ms: 0, patches: 0, triangles: 0 },
   }
