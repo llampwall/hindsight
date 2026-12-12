@@ -70,4 +70,10 @@ type FilmActionMessage struct {
 	// HasModifier. LOCAL-CHANGE (infinite-theater-3d, 2026-12-01).
 	Modifier    uint8
 	HasModifier bool
+	// HitPart : la partie touchee du genre 0, la partie de degat du modele de la victime (runtime damage
+	// part de son hlmt, damage info/nodes) du noeud touche plus un ; 0 quand le coup ne touche aucun noeud
+	// (explosion, degat de zone). Valide seulement si HasHitPart. LOCAL-CHANGE (infinite-theater-3d,
+	// 2026-12-12).
+	HitPart    uint8
+	HasHitPart bool
 }

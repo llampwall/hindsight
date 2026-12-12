@@ -11,6 +11,7 @@ package replay
 import (
 	"context"
 	"log/slog"
+	"strconv"
 
 	"github.com/JGtm/halo-infinite-film-decoder/internal/facts/killsource"
 	"github.com/JGtm/halo-infinite-film-decoder/types"
@@ -49,6 +50,30 @@ type Damage struct {
 	// `HeadshotMultiplier`, `WeakSpot`, ...), the enum the victim's dead-state carries for a kill;
 	// absent when it is `None` or not read (schema 142). LOCAL-CHANGE (infinite-theater-3d).
 	Category string `json:"category,omitempty"`
+	// Region is the body region the hit landed on, shields up or down: the Spartan model's damage part
+	// of the hit node (hitRegionNames); `part<n>` for a part the Spartan does not have; absent when the
+	// hit names no node (an explosion) or it is not read (schema 155). LOCAL-CHANGE (infinite-theater-3d).
+	Region string `json:"region,omitempty"`
+}
+
+// hitRegionNames names the film's hit part (the victim's runtime damage part + 1) on the Spartan
+// (`hlmt 09ab2219` damage info/nodes[n] runtime damage part; each part named by its root node's
+// `jmad 6514a7e3` bone usage, "damage root <x>" = usage 11 + part: gut 0 at b_pelvis/b_spine1, chest 1 at
+// b_spine3, head 2, left arm 4 at b_l_upperarm, right arm 8; the legs 6 and 10 are rooted at b_l_thigh
+// and b_r_thigh, which carry no damage-root usage). LOCAL-CHANGE (infinite-theater-3d, 2026-12-12).
+var hitRegionNames = map[uint8]string{
+	1: "gut", 2: "chest", 3: "head", 5: "left_arm", 7: "left_leg", 9: "right_arm", 11: "right_leg",
+}
+
+// hitRegion names a hit part; "" for none (0) or not read.
+func hitRegion(part uint8, read bool) string {
+	if !read || part == 0 {
+		return ""
+	}
+	if n, ok := hitRegionNames[part]; ok {
+		return n
+	}
+	return "part" + strconv.Itoa(int(part)-1)
 }
 
 // EntityDamage is a `damage_aftermath` message whose damaged entity has no published life track: a
@@ -196,6 +221,7 @@ func buildDamages(msgs []types.FilmActionMessage, published map[uint32]bool, ori
 			if m.HasModifier && m.Modifier != 0 { // LOCAL-CHANGE (infinite-theater-3d)
 				d.Category = killsource.Category(m.Modifier).Name()
 			}
+			d.Region = hitRegion(m.HitPart, m.HasHitPart) // LOCAL-CHANGE (infinite-theater-3d)
 			out = append(out, d)
 			cov.DamagesPublished++
 		}

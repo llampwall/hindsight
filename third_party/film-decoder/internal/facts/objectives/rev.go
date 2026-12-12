@@ -312,4 +312,7 @@ package objectives
 // A REVISION CONSTANTE (2026-12-05, LOCAL-CHANGE Installation 08, shield-refill round 2) : `grammar.Rev` monte a
 // `grammar-2026-12-05.4` (aims and vitality of records without position) ; aucune source de cette couche ne
 // change et aucune de ses lectures ne les consomme. L empreinte du golden est recopiee au meme rang.
+// A REVISION CONSTANTE (2026-12-12, LOCAL-CHANGE infinite-theater-3d, hit-region) : `grammar.Rev` monte a
+// `grammar-2026-12-12` (the hit part of `damage_aftermath`) ; aucune source de cette couche ne change et aucune
+// de ses lectures ne consomme les messages d action. L empreinte du golden est recopiee au meme rang.
 const Rev = "objectives-2026-12-05.2"

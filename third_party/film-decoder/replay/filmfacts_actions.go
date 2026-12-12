@@ -19,6 +19,9 @@ const (
 	// faHasModifier : le modificateur de rapport de degat suit la source (schema des faits 26,
 	// LOCAL-CHANGE infinite-theater-3d).
 	faHasModifier
+	// faHasHitPart : la partie touchee suit le modificateur (schema des faits 30, LOCAL-CHANGE
+	// infinite-theater-3d, 2026-12-12).
+	faHasHitPart
 )
 
 // encodeActionsDuJoueur ecrit les lectures du jeu d armes (triees par instant, d ou le delta), leurs
@@ -56,6 +59,9 @@ func encodeActionsDuJoueur(w *gwriter, drawn []types.DrawnWeaponRead, st types.D
 		if a.HasModifier {
 			fl |= faHasModifier
 		}
+		if a.HasHitPart {
+			fl |= faHasHitPart
+		}
 		w.byte8(fl)
 		w.u(uint64(a.Actor.Slot))
 		w.u(uint64(a.Actor.Gen))
@@ -64,6 +70,9 @@ func encodeActionsDuJoueur(w *gwriter, drawn []types.DrawnWeaponRead, st types.D
 		w.u(uint64(a.Source))
 		if a.HasModifier {
 			w.byte8(a.Modifier)
+		}
+		if a.HasHitPart {
+			w.byte8(a.HitPart)
 		}
 	}
 }
@@ -96,6 +105,9 @@ func decodeActionsDuJoueur(r *greader) ([]types.DrawnWeaponRead, types.DrawnWeap
 		a.Source = uint32(r.u())
 		if fl&faHasModifier != 0 {
 			a.Modifier, a.HasModifier = r.byte8(), true
+		}
+		if fl&faHasHitPart != 0 {
+			a.HitPart, a.HasHitPart = r.byte8(), true
 		}
 		actions = append(actions, a)
 	}
