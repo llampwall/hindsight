@@ -110,6 +110,8 @@ export interface Tracks3d {
   lifeEndBefore(xuid: string, f: number): number | null
   /** The state at the start of the first life beginning after `f` (first spawn). */
   firstLifeAfter(xuid: string, f: number): PlayerState3d | null
+  /** The start frame of the first life beginning after `f` (the respawn), null if there is none. */
+  lifeStartAfter(xuid: string, f: number): number | null
   /** All of a player's published points. */
   allPoints(xuid: string): LifePoint[]
 }
@@ -232,6 +234,9 @@ export function buildTracks3d(doc: ReplayDocumentReady): Tracks3d {
     firstLifeAfter(xuid, f) {
       const next = (lives.get(xuid) ?? []).find((life) => life.t0 > f)
       return next ? sampleLife(next, next.t0, false, 0) : null
+    },
+    lifeStartAfter(xuid, f) {
+      return (lives.get(xuid) ?? []).find((life) => life.t0 > f)?.t0 ?? null
     },
     allPoints(xuid) {
       return (lives.get(xuid) ?? []).flatMap((l) => l.pts)

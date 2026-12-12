@@ -13,6 +13,7 @@
 import * as THREE from 'three'
 import { heldWeaponAt } from './heldWeapon3d'
 import type { ActionContext } from './actionScene3d'
+import { bodyShown } from './corpseLife3d'
 import type { Death3d } from './deaths3d'
 import { Motion3d } from './motion3d'
 import { bakeBytes, RagdollJob, seedOf, type RagdollBake } from './ragdollBake3d'
@@ -325,9 +326,9 @@ export class RagdollBakery {
     return best
   }
 
-  /** visible: is the body of death `d` drawn at the playhead? */
+  /** visible: is the body of death `d` drawn at the playhead? (`bodyShown`, the deaths layer's rule.) */
   private visible(d: Death3d): boolean {
-    return !!d.body && d.body.start <= this.playhead && this.playhead - d.frame < this.hold
+    return bodyShown(d, this.playhead, this.hold)
   }
 
   /** validate: are the Spartan and the map the ones the bakes were made for? If not, everything is forgotten. False with no Spartan. */
