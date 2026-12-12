@@ -75,6 +75,9 @@ engineering backlog; this page keeps only the user-visible parts of it.
 - The announcer's objective calls (flag, bomb, hill) have not yet been checked in an actual
   match recording.
 - Your own weapon's shots play a few dB louder than in the game.
+- Other players' shots play at the game's own level for their distance. Bullet flybys, held
+  beams and the tail of an automatic weapon's burst still use an estimated level, and walls do
+  not muffle any sound yet.
 - The game's mode mix (arena or Big Team) is not applied yet, and neither is its ducking:
   in the game your own fire and nearby explosions briefly lower the ambience.
 - Weapons that fire in a loop have no shot tail. Their first-person layer the game plays once

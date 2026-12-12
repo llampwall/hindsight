@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
  * fireBurstSound.test.ts — the continuous-fire burst's place and level for the owner's listening
- * note (2026-11-16): another shooter's burst must carry a position AND `OTHER_SHOOTER_GAIN_DB`,
- * the followed player's own burst must stay without a place and without that offset.
+ * note (2026-11-16): another shooter's burst must carry a position, the followed player's own burst
+ * must stay without a place. Since 2026-12-12 neither carries `OTHER_SHOOTER_GAIN_DB`: the level is
+ * the game's own, set by `withGameShots`.
  */
 import { describe, expect, it } from 'vitest'
 
@@ -35,10 +36,11 @@ describe('fireBurstSoundEvents', () => {
   it('without a followed player, every burst carries its shooter\'s position', () => {
     const events = fireBurstSoundEvents(doc(), stemOf, null)
     expect(events.every((e) => e.at !== undefined)).toBe(true)
-    expect(events.every((e) => e.gainDb === OTHER_SHOOTER_GAIN_DB)).toBe(true)
+    // At the game's own level, set by withGameShots: no stand-in offset (OTHER_SHOOTER_GAIN_DB no longer applies to shots).
+    expect(events.every((e) => e.gainDb === undefined)).toBe(true)
   })
 
-  it("the followed player's own burst has no place and no other-shooter offset", () => {
+  it("the followed player's own burst has no place, and no burst carries an offset", () => {
     const events = fireBurstSoundEvents(doc(), stemOf, 'A')
     const mine = events.filter((e) => e.stem === 'hinf_ma40_ar' && e.ms === 0)
     // Both slots fire at t0=0; split by presence of a place to tell them apart.
@@ -47,7 +49,7 @@ describe('fireBurstSoundEvents', () => {
     expect(own.length).toBeGreaterThan(0)
     expect(other.length).toBeGreaterThan(0)
     for (const e of own) expect(e.gainDb).toBeUndefined()
-    for (const e of other) expect(e.gainDb).toBe(OTHER_SHOOTER_GAIN_DB)
+    for (const e of other) expect(e.gainDb).toBeUndefined()
   })
 
   it("another shooter's burst with no life at its start stays silent, never unplaced (the first-person path)", () => {
