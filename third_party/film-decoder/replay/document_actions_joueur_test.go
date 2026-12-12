@@ -141,3 +141,25 @@ func TestBuildDamagesNamesTheModifier(t *testing.T) {
 		}
 	}
 }
+// TestBuildDamagesNamesTheHitRegion: a hit's part is published under the Spartan's region name, a part
+// the Spartan lacks as `part<n>`, no node or an unread part leaves `region` absent (LOCAL-CHANGE
+// infinite-theater-3d, 2026-12-12).
+func TestBuildDamagesNamesTheHitRegion(t *testing.T) {
+	hit := func(ts uint64, part uint8, read bool) types.FilmActionMessage {
+		return types.FilmActionMessage{TimestampUS: ts, Genre: types.FilmActionDamage, Actor: types.LifeKey{Slot: 520},
+			HasActor: true, HitPart: part, HasHitPart: read}
+	}
+	msgs := []types.FilmActionMessage{hit(100, 3, true), hit(200, 7, true), hit(300, 0, true), hit(400, 3, false),
+		hit(500, 13, true), hit(600, 1, true)}
+	var cov PlayerActionsCoverage
+	out := buildDamages(msgs, map[uint32]bool{520: true}, 0, 100, &cov)
+	want := []string{"head", "left_leg", "", "", "part12", "gut"}
+	if len(out) != len(want) {
+		t.Fatalf("%d damages, want %d", len(out), len(want))
+	}
+	for i, d := range out {
+		if d.Region != want[i] {
+			t.Errorf("damage %d: region %q, want %q", i, d.Region, want[i])
+		}
+	}
+}

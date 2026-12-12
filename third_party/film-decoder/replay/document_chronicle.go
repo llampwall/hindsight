@@ -4656,3 +4656,15 @@ package replay
 //	CE QUI MONTE    `SchemaVersion` 153 -> 154.
 //
 //	LE PARC         un artefact 153 : verdict `a republier` (Oddball carries dated late).
+// v155 (2026-12-12, LOCAL-CHANGE infinite-theater-3d) : each hit carries the body region it landed on.
+//
+//	`damages[].region`  new, optional: `damage_aftermath`'s R(4) `FUN_1407f1f24` (vue_a_charges.go, kept
+//	                 instead of skipped), the hit node's runtime damage part + 1, named on the Spartan
+//	                 (gut, chest, head, left_arm, left_leg, right_arm, right_leg); absent with no node.
+//	                 On 512155b9 and 7d798138 every Headshot (11/11) is `head`, and shielded head hits
+//	                 (category None) are `head` too.
+//
+//	CE QUI MONTE    `SchemaVersion` 154 -> 155, `SchemaDesFaits` 29 -> 30 (the facts carry it).
+//	AVEC ELLE       `grammar.Rev` -> `grammar-2026-12-12` (the grammar's output gains the value).
+//
+//	LE PARC         un artefact 154 : verdict `a republier` (no hit region).

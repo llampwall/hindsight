@@ -89,4 +89,6 @@ package replay
 // LOCAL-CHANGE (infinite-theater-3d, carry-end): 153 -> 154, a skull carry ends at the ball
 // weapon's drop on the held-weapon channel when the film records one (skull_carries.go,
 // skullDropAfter); a 153 artifact ends every carry by the tick estimate, 66 to 231 ms late on 512155b9.
-const SchemaVersion = 154
+// LOCAL-CHANGE (infinite-theater-3d, hit-region): 154 -> 155, each hit carries the body region it
+// landed on (`damages[].region`, document_actions_joueur.go); a 154 artifact has none.
+const SchemaVersion = 155

@@ -277,7 +277,9 @@ const VersionCodecFaits = 2
 // recharging flag, +0x64 delay, regen pair and tail flags, the body quantum and flags, i1's raw path, i3);
 // the records without position carry their velocity, forward and roll, and i21's tail too
 // (filmfacts_vitales.go). A 28 file has none of them.
-const SchemaDesFaits = 29
+// SCHEMA 30 (LOCAL-CHANGE infinite-theater-3d, 2026-12-12, hit-region): a damage carries its hit part
+// (`faHasHitPart` then a byte, filmfacts_actions.go); a 29 file has none.
+const SchemaDesFaits = 30
 
 // Identifiants de section. Ils ne se reutilisent JAMAIS : un identifiant retire reste retire, sinon
 // un vieux fichier se relit comme une section qui n est pas la sienne.

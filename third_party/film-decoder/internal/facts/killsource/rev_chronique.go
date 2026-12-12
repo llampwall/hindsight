@@ -369,3 +369,8 @@ package killsource
 // `grammar-2026-12-05.4` (the aim of walk-read records without position read through any ported component
 // before i21; the vitality of the bit scan's aim records behind the walk). Aucune source de cette couche ne
 // change et aucune de ses lectures ne consomme la visee ni la vitalite. Golden regenere a revision constante.
+//
+// A REVISION CONSTANTE (2026-12-12, LOCAL-CHANGE infinite-theater-3d, hit-region) : `grammar.Rev` monte a
+// `grammar-2026-12-12` (`damage_aftermath` keeps its hit part, `FilmActionMessage.HitPart`). Aucune source de
+// cette couche ne change et aucune de ses lectures ne consomme les messages d action. Golden regenere a revision
+// constante.

@@ -25,7 +25,7 @@
 #
 #   LEVELUP_UPDATE_TYPES_SHAPES=1 go test ./internal/games/halo_infinite/film/types/ \
 #     -run TestFormesDesTypesEgalentLeGolden -update-types-shapes
-revisions	source=source-2026-09-16.2	grammar=grammar-2026-12-01.2	killsource=killsource-2026-12-01	objectives=objectives-2026-10-17
+revisions	source=source-2026-09-16.2	grammar=grammar-2026-12-12	killsource=killsource-2026-12-05.2	objectives=objectives-2026-12-05.2
 
 ## ChunkMeta (source)
 Index	int	-
@@ -545,6 +545,8 @@ Source	uint32	-
 HasSource	bool	-
 Modifier	uint8	-
 HasModifier	bool	-
+HitPart	uint8	-
+HasHitPart	bool	-
 
 ## ControlInputChange (grammar)
 Index	int	-
