@@ -39,6 +39,11 @@ import { soundEvent, type ReplaySoundEvent } from './replaySoundVariants'
  * gap for every shooter who is NOT the one followed, on top of (never instead of) the distance
  * fall-off: a close enemy is now always a bit duller than our own shot, and a distant one
  * additionally fades with range, exactly as the spatial model already does for everyone else.
+ *
+ * SHOTS NO LONGER CARRY IT (2026-12-12): every weapon now plays the game's own shot, the followed
+ * player's through its first-person event and every other shooter's through the third-person
+ * layers at authored volume plus bus path, so the game's own data makes the gap this stood in for.
+ * NOT game data: it remains only on the bullet flybys (`flybySound.ts`), pending the same change.
  */
 export const OTHER_SHOOTER_GAIN_DB = -4
 
@@ -56,8 +61,8 @@ export const CADENCE_FAISCEAU = 30
  *
  * `followed`: the followed player's own burst stays WITHOUT A PLACE (full, centered — the
  * audio perspective follows the life, not the camera, `soundPositionOfSlot`). Every other
- * shooter gets its map position AND `OTHER_SHOOTER_GAIN_DB`, so that even a shooter standing
- * within the full-level radius sounds duller than our own gun.
+ * shooter gets its map position, and its level is the game's own (authored plus bus path, set by
+ * `withGameShots`): `OTHER_SHOOTER_GAIN_DB` no longer applies to shots (2026-12-12).
  */
 export function fireBurstSoundEvents(
   doc: ReplayDocumentReady,
@@ -75,7 +80,8 @@ export function fireBurstSoundEvents(
     // the followed player's own to `withGameShots` (gameShotSound.ts, `own = !e.at`), which would
     // play it as the first-person shot, full and centered. Nothing is invented: it stays silent.
     if (!own && !at) continue
-    const gainDb = own ? undefined : OTHER_SHOOTER_GAIN_DB
+    // Every shooter's burst at the game's own level (`withGameShots`): no stand-in offset (header).
+    const gainDb = undefined
     const boucle = boucleDe(b, coup)
     if (boucle) out.push(...sonsTenus(doc, b, boucle, boucle === coup ? undefined : coup, at, gainDb))
     else out.push(...coupsALaCadence(doc, b, coup, at, gainDb))

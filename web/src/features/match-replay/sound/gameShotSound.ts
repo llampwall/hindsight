@@ -213,7 +213,10 @@ export function withGameShots(
         false,
       )
     }
-    const layers = firstPerson ?? layersFor(`3p:${charged ? 'c:' : ''}${e.stem}`, entry)
+    // Another player's shot plays its third-person layers at the game's own level: authored volume
+    // plus bus path, not anchored to its loudest layer (the anchor was a stand-in for the buses the
+    // extraction did not read yet). The own shot without a first-person event keeps the anchor.
+    const layers = firstPerson ?? layersFor(`3p:${own ? 'a:' : ''}${charged ? 'c:' : ''}${e.stem}`, entry, own)
     if (!layers) {
       if (!NO_SHIPPED_FALLBACK_SHOT_STEMS.has(e.stem)) out.push(e)
       continue
@@ -252,7 +255,7 @@ export function withGameShots(
     }
     pushStaiTails(out, e, manifest, charged, firstPerson !== null, (key, en, own) =>
       layersFor(`stai:${own ? '1p' : '3p'}:${key}`, en, false),
-      () => (firstPerson ? 0 : (authoredPeakDb(manifest, entry) ?? 0)),
+      () => (firstPerson || !own ? 0 : (authoredPeakDb(manifest, entry) ?? 0)),
     )
     cache?.set(e, out.slice(from))
   }
@@ -386,8 +389,9 @@ function clipcountOf(rtpcs: ReadonlyArray<FootstepRTPC> | null | undefined): Foo
  * S7 played -15 dB against the game's -7 (authored +13, path -20). The first-person event
  * (`withGameShots`) is therefore not anchored: authored volume plus bus path is the game's own
  * total (Bandit 4.5 - 5 = -0.5, BR75 5.7 - 11 = -5.3, S7 13 - 20 = -7 dB, at the master before
- * its compressor). The third-person layers and the loop tails keep the anchor for now: their
- * peak sits on a distance falloff, and lifting it is a separate change.
+ * its compressor). Another player's third-person layers and Sound Tails are not anchored either
+ * (2026-12-12, same total). Still anchored, shared with the own shot: the own shot heard through
+ * its third-person layers (no first-person event), held beams and the loop tails.
  */
 export function shotLayers(manifest: FootstepManifest, entry: FootstepEntry | undefined, anchored = true): ShotLayer[] | null {
   const out = authoredLayers(manifest, entry)
