@@ -46,14 +46,15 @@ func actionDuMessage(ts uint64, m lecture.MessageDAction) types.FilmActionMessag
 	domaines, _ := descripteurDuGenre(int(m.Genre))
 	out := types.FilmActionMessage{TimestampUS: ts, Genre: m.Genre}
 	if m.ADrapeau(lecture.ActionRef0) {
-		out.Actor, out.HasActor = vieDeReference(domaines[0], m.Ref[0], m.Gen[0]), true
+		out.Actor, out.HasActor = vieDeReference(domaines[0], m.Ref[0], m.Generation(0)), true
 	}
 	if m.Genre == types.FilmActionDamage {
 		if m.ADrapeau(lecture.ActionRef1) {
-			out.Other, out.HasOther = vieDeReference(domaines[1], m.Ref[1], m.Gen[1]), true
+			out.Other, out.HasOther = vieDeReference(domaines[1], m.Ref[1], m.Generation(1)), true
 		}
 		out.Source, out.HasSource = m.Source, m.ADrapeau(lecture.ActionSourceLue)
-		out.Modifier, out.HasModifier = m.Modificateur() // LOCAL-CHANGE (infinite-theater-3d)
+		out.Modifier, out.HasModifier = m.Modificateur()  // LOCAL-CHANGE (infinite-theater-3d)
+		out.HitPart, out.HasHitPart = m.PartieTouchee() // LOCAL-CHANGE (infinite-theater-3d, 2026-12-12)
 	}
 	return out
 }

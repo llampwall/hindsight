@@ -430,6 +430,9 @@ func (b *ledgerBuilder) damages() {
 		if d.Src != nil {
 			facts["src"] = *d.Src
 		}
+		if d.Region != "" { // the body region the hit landed on, shields up or down (schema 155)
+			facts["region"] = d.Region
+		}
 		b.add(fmt.Sprintf("damage/%d", i), "damage", d.T, actor, b.player(d.Slot, d.T), "", facts)
 	}
 	// The damage on an entity without a published life (docs/EVENT-DROPS.md, D1): a vehicle when

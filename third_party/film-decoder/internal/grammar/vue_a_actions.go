@@ -44,5 +44,8 @@ func messageDAction(br *Lecteur, genre, debut int) lecture.MessageDAction {
 			m.Drapeaux |= lecture.ActionRef0 << uint(i)
 		}
 	}
+	if p, lue := br.actionLue.PartieTouchee(); lue && genre == GenreDegatsApres { // LOCAL-CHANGE (infinite-theater-3d)
+		m.PoserPartieTouchee(p) // la generation ecrite ci-dessus l a recouverte
+	}
 	return m
 }

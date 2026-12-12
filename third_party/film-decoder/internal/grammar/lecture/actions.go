@@ -48,6 +48,28 @@ func (m MessageDAction) Modificateur() (uint8, bool) {
 	return m.Drapeaux >> decalageDuModificateur, m.ADrapeau(ActionModificateurLu)
 }
 
+// LOCAL-CHANGE (infinite-theater-3d, 2026-12-12): the hit's damage part (`FUN_1407f1f24`, R(4) of
+// `damage_aftermath`: the victim model's runtime damage part of the hit node plus one, 0 for none) rides
+// in the six free high bits of Gen[1] (a generation is two bits), so the size stays frozen.
+const (
+	masqueDeGeneration = 3
+	decalageDeLaPartie = 2
+	partieLue          = 0x80
+)
+
+// Generation rend la generation (deux bits) de la reference `i`, sans la partie touchee.
+func (m MessageDAction) Generation(i int) uint8 { return m.Gen[i] & masqueDeGeneration }
+
+// PartieTouchee rend la partie touchee du genre 0 (0 aucune, sinon partie de degat + 1) et si elle est lue.
+func (m MessageDAction) PartieTouchee() (uint8, bool) {
+	return m.Gen[1] >> decalageDeLaPartie & 0xF, m.Gen[1]&partieLue != 0
+}
+
+// PoserPartieTouchee range la partie touchee `v` (< 16) sans toucher la generation de la reference 1.
+func (m *MessageDAction) PoserPartieTouchee(v uint8) {
+	m.Gen[1] = m.Gen[1]&masqueDeGeneration | (v&0xF)<<decalageDeLaPartie | partieLue
+}
+
 // PoserModificateur range le modificateur `v` (< 16) et pose [ActionModificateurLu].
 // LOCAL-CHANGE (infinite-theater-3d).
 func (m *MessageDAction) PoserModificateur(v uint8) {

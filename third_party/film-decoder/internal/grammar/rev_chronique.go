@@ -309,3 +309,8 @@ package grammar
 // i4/i5 it crosses before an aim it accepts ([aimOnlyCursorToI21], [ScanBipedVitalsOnly]): the same gate as the
 // aim; a record without i21 behind the walk stays unread (unconditional relaxation refuted,
 // equipment_recovery.go). Les rejeux et les faits cuits avant se refusent sur cette revision.
+//
+// ENTREE `grammar-2026-12-12` (2026-12-12, LOCAL-CHANGE infinite-theater-3d : hit region). LA SORTIE CHANGE :
+// `damage_aftermath` keeps its R(4) `FUN_1407f1f24` ([chargeDegatsApres]), the hit part (the victim model's
+// runtime damage part of the hit node + 1, 0 for no node), on [lecture.MessageDAction.PartieTouchee] and
+// `FilmActionMessage.HitPart`. No bit read changes: the same width was read and skipped.

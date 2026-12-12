@@ -122,7 +122,13 @@ func chargeDegatsApres(br *Lecteur) bool {
 	}
 	br.Skip(1 + 3)        // R(1) bit 19 de [+0x44], R(3) de [+0x5c]
 	br.Skip(5 + 5)        // FUN_1424cd17c, FUN_1424cd150 : FUN_1406d84b4 a cinq bits
-	br.Skip(1 + 4)        // R(1) d echelle, FUN_1407f1f24 R(4)
+	br.Skip(1) // R(1) d echelle
+	// FUN_1407f1f24 R(4) : la partie touchee, partie de degat du noeud touche + 1 (0 aucune). LOCAL-CHANGE
+	// (infinite-theater-3d, 2026-12-12) : gardee au lieu d etre sautee. Sur 512155b9 et 7d798138 (425 degats),
+	// elle est une fonction du noeud touche lu en FUN_1407f1e4c (noeud 61 -> 3, 19 -> 2, 5 -> 7, 6 -> 11,
+	// 34 -> 5, 68 -> 9, 3 -> 1, sans noeud -> 0) egale a `hlmt 09ab2219` damage info/nodes[noeud]
+	// runtime damage part + 1 ; chaque Headshot (11/11) porte 3, la tete.
+	br.actionLue.PoserPartieTouchee(uint8(br.ReadBits(4))) //nolint:gosec // 4 bits
 	consumeGate0R(br, 10) // FUN_1407f1e4c
 	f58 := br.ReadBits(4) // [+0x58]
 	consumeGateR(br, 32)  // R(1) puis FUN_141015740 R(32)

@@ -1,9 +1,9 @@
 # EMPREINTE DE FORME DU DOCUMENT DE REJEU — fige par document_shape_test.go.
 # Ne s'edite JAMAIS a la main : regeneration decrite en tete de ce test.
-schema 154
-empreinte-stockee 361b5bc306d61035
-empreinte-servie 361b5bc306d61035
-empreinte-cuite 54fca8b3641ab208
+schema 155
+empreinte-stockee 566f6b25c625764f
+empreinte-servie 566f6b25c625764f
+empreinte-cuite ce7bbaf6ee278010
 empreinte-cuite-regle 4
 
 AbilityCharge
@@ -373,6 +373,7 @@ Coverage
 Damage
   By json:"by,omitempty" *uint32
   Category json:"category,omitempty" string
+  Region json:"region,omitempty" string
   Slot json:"slot" uint32
   Src json:"src,omitempty" *uint32
   T json:"t" int
