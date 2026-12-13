@@ -382,6 +382,12 @@ export class ReplayExportScene3d {
   listenerTrack(steps: readonly { frame: number; before?: () => void }[]): SoundListener[] {
     const clock = { ...this.clock }
     const lastFrame = this.scene.lastFrame
+    // `placeCamera` runs the scene's syncScriptPov, which switches the scene's mode and POV into the
+    // script's segments. A script ending inside one leaves the scene there, and the camera's carried
+    // motion does not carry them: capture the view the export opened with and put it back below, or
+    // the first drawn frame would render the tracked camera instead of the script's.
+    const mode = this.scene.mode
+    const pov = this.scene.povXuid
     const restore = this.scene.saveCameraMotion?.()
     const out: SoundListener[] = []
     for (const s of steps) {
@@ -400,6 +406,11 @@ export class ReplayExportScene3d {
       out.push(listenerOfCamera(this.scene.camera))
     }
     restore?.()
+    // The view the export opened with, back: the POV first, so a restored free mode does not re-seat
+    // the camera on the segment's player, and the orbit held off as `beginExport` left it.
+    if (this.scene.povXuid !== pov) this.scene.applyPov(pov)
+    if (this.scene.mode !== mode) this.scene.applyMode(mode)
+    this.scene.orbit.enabled = false
     this.clock = clock
     this.scene.lastFrame = lastFrame
     return out

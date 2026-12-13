@@ -1250,6 +1250,17 @@ describe('povs (version 2)', () => {
     expect(scriptPovAt(s, 3000)).toBeNull()
     expect(scriptPovAt(s, 4000)).toBeNull()
   })
+  it('the script\'s own end belongs to its last segment; a segment followed by keys stays exclusive', () => {
+    // base() has no keys: the last segment ends the script at its length (6000).
+    const s = accepts(base())
+    expect(scriptPovAt(s, 5999.99)).toEqual(povs[1])
+    expect(scriptPovAt(s, 6000)).toEqual(povs[1])
+    // A key past the segment's end: the script continues, so the end is exclusive again.
+    const k = (t: number) => key(t, w([t, 0, 0]), w([t, 1, 0]))
+    const withKey = accepts({ ...base(), keys: [k(7000)] })
+    expect(scriptPovAt(withKey, 6000)).toBeNull()
+    expect(scriptPovAt(withKey, 6500)).toBeNull()
+  })
   it('splits the spline into independent runs', () => {
     const keys = [0, 1000, 3000, 4000].map((t, i) => key(t, w([i * i, i, 0]), w([i, 2, 1])))
     const full: CameraScript = { ...script(keys), version: 2, povs: [povs[0]] }

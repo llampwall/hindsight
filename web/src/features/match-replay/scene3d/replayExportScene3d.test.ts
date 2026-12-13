@@ -11,6 +11,9 @@ import { placeTag } from './nameTags3d'
 import { ReplayExportScene3d, exportStepSeconds } from './replayExportScene3d'
 import { ReplayScene3d } from './replayScene3d'
 import { listenerOfCamera } from './soundListener3d'
+import { scriptPovAt, type CameraScript } from './cameraScript3d'
+import { povStep, type PovApplied } from './scriptPov3d'
+import type { CameraMode3d } from './replayScene3d'
 
 /** A scene double that records the calls of an exported frame. */
 function sceneDouble() {
@@ -558,5 +561,43 @@ describe('ReplayExportScene3d.listenerTrack', () => {
     const seen: number[] = []
     exported.listenerTrack([{ frame: 1, before: () => seen.push(1) }, { frame: 2, before: () => seen.push(2) }])
     expect(seen).toEqual([1, 2])
+  })
+
+  it('puts the scene view back when a sweep ends inside a script segment', () => {
+    // A scene whose posing runs syncScriptPov's own step (the real povStep over the real scriptPovAt)
+    // across a script whose last POV segment ends the script. The sweep's last steps sit at the
+    // script's length, inside that segment, so the scene is left in it (mode 'tp', the segment's POV)
+    // and the camera's carried motion does not carry the mode or the POV back. listenerTrack must put
+    // the view the export opened with back, or the first drawn frame would render the tracked camera.
+    const seg = { from: 5000, to: 6000, xuid: 'A', mode: 'tp' as const }
+    const script = { version: 2, keys: [{ t: 0 }], povs: [seg] } as unknown as CameraScript
+    let applied: PovApplied | null = null
+    let scriptMs = 0
+    const scene = {
+      hasTracks: true,
+      camera: new THREE.PerspectiveCamera(),
+      orbit: { target: new THREE.Vector3(), enabled: false },
+      mode: 'free' as CameraMode3d,
+      povXuid: null as string | null,
+      lastFrame: 0,
+      action: { settle: () => {}, update: () => {} },
+      applyPov(x: string | null) { this.povXuid = x },
+      applyMode(m: CameraMode3d) { this.mode = m; this.orbit.enabled = m === 'free' || m === 'orbit' },
+      placeAvatars: () => {},
+      placeCamera() {
+        const step = povStep(applied, scriptPovAt(script, scriptMs))
+        if (step.kind === 'enter' || step.kind === 'switch') { applied = step.to; this.applyPov(step.to.xuid); this.applyMode(step.to.mode) }
+        else if (step.kind === 'leave') { applied = null; this.applyMode('free'); this.applyPov(null) }
+      },
+      saveCameraMotion: () => () => {},
+    }
+    const exported = new ReplayExportScene3d(scene as never)
+    // The sweep over the script's frames: the free stretch, into the segment, and the last steps at
+    // the script's length, where the segment's inclusive end keeps the scene inside it.
+    const steps = [0, 5000, 5500, 6000, 6000].map((ms) => ({ frame: ms * 0.06, before: () => { scriptMs = ms } }))
+    exported.listenerTrack(steps)
+    expect(scene.mode).toBe('free')
+    expect(scene.povXuid).toBeNull()
+    expect(scene.orbit.enabled).toBe(false)
   })
 })
