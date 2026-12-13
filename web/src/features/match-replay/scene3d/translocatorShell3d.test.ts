@@ -57,4 +57,20 @@ describe('translocatorShell3d', () => {
     showTranslocatorShell(shell, null)
     expect(shell.meshes[0].visible).toBe(false)
   })
+
+  it('the shell is not drawn when its brightness terms output nothing', () => {
+    const shell = makeTranslocatorShell(body())
+    const tex = new THREE.Texture()
+    const play = (entry: typeof ENTRY) => ({ look: { entry: parseTranslocatorShell(entry)!, distort: tex, glitch: tex, strobe: tex }, gameTime: 1, emitter: new THREE.Vector3() })
+    showTranslocatorShell(shell, play(ENTRY))
+    expect(shell.meshes[0].visible).toBe(true)
+    // The fragment's product is zero with the glitch brightness at 0: hidden, not drawn.
+    showTranslocatorShell(shell, play({ ...ENTRY, floats: { ...ENTRY.floats, glitchBrightness: [0] } }))
+    expect(shell.meshes[0].visible).toBe(false)
+    // Or with the strobe term's brightness and base both at 0.
+    showTranslocatorShell(shell, play({ ...ENTRY, floats: { ...ENTRY.floats, strobeBrightness: [0], strobeBase: [0] } }))
+    expect(shell.meshes[0].visible).toBe(false)
+    showTranslocatorShell(shell, play(ENTRY))
+    expect(shell.meshes[0].visible).toBe(true)
+  })
 })

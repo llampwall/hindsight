@@ -1835,3 +1835,14 @@ export function magazineFraction(events: readonly MagazineEvent[], ms: number, s
   }
   return Math.min(1, Math.max(0, rounds / size))
 }
+
+/**
+ * needsMagazine: whether any of a weapon's effects reads its magazine fraction (its `magazine`
+ * size). `magazineFraction` returns 1 without its events when the size is absent or not positive,
+ * so a weapon whose effects carry no size never reads the film's magazine events: a layer may skip
+ * replaying them (an allocation, a filter and a sort a frame per holder) for those weapons.
+ */
+export function needsMagazine(effects: readonly IdleEffect[]): boolean {
+  for (const e of effects) if (e.magazine) return true
+  return false
+}

@@ -352,7 +352,18 @@ export interface PassCensusSource {
 
 declare global {
   interface Window {
-    __it3dDrawCensus?: (frames?: number) => Promise<DrawCensusReport>
+    /**
+     * Two forms share this name. As a function, `installDrawCensus`'s multi-frame console census.
+     * Set to `true`, the one-frame flag census (`armDrawCensusFrame`): the next rendered frame
+     * records its draws and writes `__it3dDrawCensusResult`, then resets this to `false`. Setting
+     * the flag replaces the function form for the session (the two are not both live at once).
+     */
+    __it3dDrawCensus?: ((frames?: number) => Promise<DrawCensusReport>) | boolean
+    /** The one-frame census's result (`accumulateFrameCensus`), written when the flag census runs. */
+    __it3dDrawCensusResult?: FrameCensusResult
+    /** With the flag census running, `true` also records why the materials sharing a program are
+     *  distinct (`whyMaterialsDistinct`, `theater.mjs draws --why`). Reset to `false` when it finishes. */
+    __it3dDrawCensusWhy?: boolean
   }
 }
 
@@ -426,4 +437,523 @@ export function installDrawCensus(renderer: THREE.WebGLRenderer, passSource: Pas
     }
     raf = requestAnimationFrame(tick)
   })
+}
+
+// ---- the one-frame flag census (`window.__it3dDrawCensus = true`) ----
+//
+// The lead's 2026-12-12 profile of the 60 fps misses names WHAT the ~700-1,100 draws a frame are:
+// the `scene` pass at 310-550 calls and the `afterAo` pass at ~300, three's `setProgram` 19% of the
+// main thread. This census answers that in one frame, read-only: every draw three submits records
+// its pass (the pass `PassGpuTimer`'s enter/leave has open, the same boundary the meter uses — no
+// second one), a group key (the drawn object's named ancestor path — the named ancestors between
+// the scene and it, the 3 nearest to the scene, the scene child's label where none is named — then
+// material type and mesh kind, then the object's own name and its material's name, each when
+// non-empty), and is counted per (pass, group): draws, distinct materials, distinct programs and
+// triangles, plus per-pass program switches. The result lands on `window.__it3dDrawCensusResult`
+// (`theater.mjs draws` reads it). Off by default: with the flag unset the render loop's single
+// `=== true` check is the only cost and nothing is wrapped.
+
+/** One draw, as the flag census's wrapper sees it (a record the pure `accumulateFrameCensus` consumes). */
+export interface FrameDrawRecord {
+  /** The pass open at the draw (`PassGpuTimer.currentPass()`), or 'none'. */
+  pass: string
+  /** The group key: `<named ancestor path>/<material type>/<mesh kind>/<object name>/<material name>`, the two names appended when non-empty (`groupKeyOf`). */
+  group: string
+  /** The material's `uuid` (distinct-material counting). */
+  material: string
+  /** The bound program's `cacheKey` (its `id` where there is no key). */
+  program: string
+  /** The draw's triangles (`geometry` indices/vertices over 3, times the instance count). */
+  triangles: number
+}
+
+/** A group row: one (pass, group) cell's counts. */
+export interface FrameCensusGroup {
+  group: string
+  draws: number
+  /** Distinct materials that drew in this group. */
+  materials: number
+  /** Distinct programs this group bound. */
+  programs: number
+  triangles: number
+}
+
+/** A pass row: the pass's totals and its groups, most draws first. */
+export interface FrameCensusPass {
+  pass: string
+  draws: number
+  /** Consecutive draws of this pass whose program differs from the previous one. */
+  programSwitches: number
+  groups: FrameCensusGroup[]
+}
+
+/** The one-frame census's report, plain JSON-able (`window.__it3dDrawCensusResult`). */
+export interface FrameCensusResult {
+  draws: number
+  passes: FrameCensusPass[]
+  /** Per (pass, program) used by 2 or more materials: what differs between them (`whyMaterialsDistinct`).
+   *  Present only when the census ran with `window.__it3dDrawCensusWhy = true` (`theater.mjs draws --why`). */
+  why?: ProgramWhyRow[]
+}
+
+/**
+ * accumulateFrameCensus: the census's arithmetic, pure, on one frame's draw records: per pass the
+ * draws, the program switches (each draw whose program differs from the pass's previous draw's, the
+ * first not counting) and the groups, each group's draws, distinct materials, distinct programs and
+ * triangles. Passes sort by draws (most first); a pass's groups sort by draws (most first).
+ */
+export function accumulateFrameCensus(records: readonly FrameDrawRecord[]): FrameCensusResult {
+  interface PassAgg {
+    draws: number
+    programSwitches: number
+    lastProgram: string
+    groups: Map<string, { draws: number; materials: Set<string>; programs: Set<string>; triangles: number }>
+  }
+  const passes = new Map<string, PassAgg>()
+  for (const r of records) {
+    let p = passes.get(r.pass)
+    if (!p) passes.set(r.pass, (p = { draws: 0, programSwitches: 0, lastProgram: '', groups: new Map() }))
+    if (p.draws > 0 && r.program !== p.lastProgram) p.programSwitches++
+    p.lastProgram = r.program
+    p.draws++
+    let g = p.groups.get(r.group)
+    if (!g) p.groups.set(r.group, (g = { draws: 0, materials: new Set(), programs: new Set(), triangles: 0 }))
+    g.draws++
+    g.materials.add(r.material)
+    g.programs.add(r.program)
+    g.triangles += r.triangles
+  }
+  const out: FrameCensusPass[] = [...passes.entries()].map(([pass, p]) => ({
+    pass,
+    draws: p.draws,
+    programSwitches: p.programSwitches,
+    groups: [...p.groups.entries()].map(([group, g]) => ({
+      group, draws: g.draws, materials: g.materials.size, programs: g.programs.size, triangles: g.triangles,
+    })).sort((a, b) => b.draws - a.draws),
+  })).sort((a, b) => b.draws - a.draws)
+  return { draws: records.length, passes: out }
+}
+
+/** The nearest ancestor of `object` whose parent is `scene` (the direct scene child); `object` itself when it is one. */
+export function sceneChildOf(object: THREE.Object3D, scene: THREE.Object3D): THREE.Object3D {
+  let n = object
+  let guard = 0
+  while (n.parent && n.parent !== scene && guard++ < 64) n = n.parent
+  return n
+}
+
+/** The scene child's label: its `name`, else a `userData.label` string, else its `type`. */
+export function sceneChildLabel(child: THREE.Object3D): string {
+  if (child.name) return child.name
+  const label = (child.userData as { label?: unknown } | undefined)?.label
+  if (typeof label === 'string' && label) return label
+  return child.type
+}
+
+/**
+ * namedAncestorPath: the named ancestors between the scene and `object`, the 3 nearest to the scene,
+ * joined '/' top-down (objects with an empty name are skipped). Where none of them is named, the
+ * scene child's label: keyed by the scene child alone, a census put every draw under the one root
+ * Group (2026-12-12 census: the whole scene pass under `Group`), so the path reaches into the named
+ * containers below it. Walked defensively (a guard, like `sceneChildOf`): the census must never
+ * break the draw.
+ */
+export function namedAncestorPath(object: THREE.Object3D, scene: THREE.Object3D): string {
+  const named: string[] = []
+  let guard = 0
+  for (let n: THREE.Object3D | null = object.parent; n && n !== scene && guard++ < 64; n = n.parent) {
+    if (n.name) named.push(n.name)
+  }
+  // `named` is closest-to-the-object first; the key keeps the 3 nearest to the scene, top-down.
+  const path = named.slice(-3).reverse()
+  return path.length > 0 ? path.join('/') : sceneChildLabel(sceneChildOf(object, scene))
+}
+
+/**
+ * groupKeyOf: the census's group key for a draw — `<named ancestor path>/<material type>/<mesh kind>`,
+ * the mesh kind named InstancedMesh/BatchedMesh/SkinnedMesh where the object is one, else its type,
+ * then the drawn object's own name and its material's name, each appended when non-empty: the rows
+ * then say what they are (the 2026-12-12 census's `Group/ShaderMaterial/SkinnedMesh` rows were the
+ * player shells — shield, event, health, translocator — and nothing named them). The path is
+ * `namedAncestorPath`: the named ancestors between the scene and the object (the 3 nearest to the
+ * scene; the scene child's label where none is named), so a whole sub-tree under a named container
+ * shares one key. `paths` caches the path per object: the census passes one Map for the frame in
+ * progress, nothing is kept after it.
+ */
+export function groupKeyOf(object: THREE.Object3D, material: THREE.Material, scene: THREE.Object3D, paths?: Map<THREE.Object3D, string>): string {
+  const kind = (object as unknown as { isSkinnedMesh?: boolean }).isSkinnedMesh ? 'SkinnedMesh'
+    : (object as unknown as { isInstancedMesh?: boolean }).isInstancedMesh ? 'InstancedMesh'
+    : (object as unknown as { isBatchedMesh?: boolean }).isBatchedMesh ? 'BatchedMesh'
+    : object.type
+  let path = paths?.get(object)
+  if (path === undefined) {
+    path = namedAncestorPath(object, scene)
+    paths?.set(object, path)
+  }
+  const own = object.name ? `/${object.name}` : ''
+  const mat = material.name ? `/${material.name}` : ''
+  return `${path}/${material.type}/${kind}${own}${mat}`
+}
+
+/** A draw's triangles: the geometry's indices (or vertices) over three, times the instance count. */
+export function trianglesOf(geometry: THREE.BufferGeometry, object: THREE.Object3D): number {
+  const count = geometry.index ? geometry.index.count : (geometry.attributes.position?.count ?? 0)
+  const inst = object as unknown as { isInstancedMesh?: boolean; count?: number }
+  return (count / 3) * (inst.isInstancedMesh ? (inst.count ?? 1) : 1)
+}
+
+// ---- why materials that share a program are distinct (the flag census's `--why` form) ----
+//
+// The lead's 2026-12-13 profile: `setProgram` re-runs a material's uniform setup whenever the
+// material changes between consecutive draws, so the cost scales with DISTINCT materials drawn,
+// not draws. The census shows groups with as many materials as draws; this answers WHY a program's
+// materials are distinct from each other: for each (pass, program) used by 2 or more materials,
+// every material (at most `WHY_COMPARE_CAP`) is compared against the group's first, and the names
+// of the properties that differ are histogrammed. Only the census frame pays for it, and only with
+// `window.__it3dDrawCensusWhy = true` (`theater.mjs draws --why`); with the census off nothing here
+// runs.
+
+/** The texture properties three uploads per material, compared by identity. */
+export const COMPARE_TEXTURE_PROPS = [
+  'map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap', 'alphaMap', 'envMap', 'lightMap',
+] as const
+
+/** The scalar and color properties three uploads per material, compared with `sameMaterialValue`. */
+export const COMPARE_VALUE_PROPS = ['color', 'emissive', 'roughness', 'metalness', 'opacity', 'alphaTest'] as const
+
+/** The draw-state properties three sets per draw (not uniforms), compared with `sameMaterialValue`. */
+export const COMPARE_STATE_PROPS = ['side', 'transparent', 'blending', 'depthWrite', 'polygonOffset', 'polygonOffsetFactor', 'polygonOffsetUnits'] as const
+
+/** At most this many of a program's materials are compared against the group's first. */
+export const WHY_COMPARE_CAP = 64
+
+/**
+ * sameMaterialValue: whether two material/uniform values are equal for the census's purpose.
+ * Identical objects are equal; numbers compare with `===` (two NaNs equal); colors compare by their
+ * r/g/b components and vectors by x/y/z(/w) so two equal-valued copies compare equal; arrays
+ * compare elementwise; anything else (textures, matrices, functions) compares by identity.
+ */
+export function sameMaterialValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (typeof a === 'number' && typeof b === 'number') return Number.isNaN(a) && Number.isNaN(b)
+  if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((v, i) => sameMaterialValue(v, b[i]))
+  if (a && b && typeof a === 'object' && typeof b === 'object') {
+    const av = a as Record<string, unknown>
+    const bv = b as Record<string, unknown>
+    if (typeof av.r === 'number' && typeof bv.r === 'number') {
+      return av.r === bv.r && av.g === bv.g && av.b === bv.b && sameMaterialValue(av.w, bv.w)
+    }
+    if (typeof av.x === 'number' && typeof bv.x === 'number') {
+      return av.x === bv.x && av.y === bv.y && av.z === bv.z && sameMaterialValue(av.w, bv.w)
+    }
+  }
+  return false
+}
+
+/** One material's compared surface, as the census snapshots it (pure reads; nothing kept after the census). */
+export interface MaterialSnapshot {
+  /** ShaderMaterial/RawShaderMaterial uniforms: `[name, value]` per entry, in the object's key order. */
+  uniforms: [string, unknown][]
+  /** The fixed compared props (`COMPARE_TEXTURE_PROPS`, `COMPARE_VALUE_PROPS`, `COMPARE_STATE_PROPS`):
+   *  `[name, value]`, textures as the texture objects themselves (compared by identity). */
+  props: [string, unknown][]
+  /** Whether `onBeforeRender` is set. */
+  hook: boolean
+  /** The material's `userData` keys, sorted. */
+  userDataKeys: string[]
+}
+
+/**
+ * materialSnapshot: the material's compared surface — its uniforms' values (a ShaderMaterial's
+ * `{ value }` entries unwrapped; built-in materials have no `uniforms`), the fixed props as they
+ * are, the `onBeforeRender` presence and the sorted `userData` keys. Pure reads, every access
+ * defensive: the census must never break the draw.
+ */
+export function materialSnapshot(material: THREE.Material): MaterialSnapshot {
+  const m = material as unknown as Record<string, unknown>
+  const uniforms: [string, unknown][] = []
+  const u = m.uniforms as Record<string, unknown> | undefined
+  if (u && typeof u === 'object') {
+    for (const [name, entry] of Object.entries(u)) {
+      const e = entry as { value?: unknown } | null
+      uniforms.push([name, e && typeof e === 'object' && 'value' in e ? e.value : entry])
+    }
+  }
+  const props: [string, unknown][] = []
+  for (const key of COMPARE_TEXTURE_PROPS) props.push([key, m[key]])
+  for (const key of COMPARE_VALUE_PROPS) props.push([key, m[key]])
+  for (const key of COMPARE_STATE_PROPS) props.push([key, m[key]])
+  const userData = m.userData as Record<string, unknown> | undefined
+  const userDataKeys = userData && typeof userData === 'object' ? Object.keys(userData).sort() : []
+  return { uniforms, props, hook: material.onBeforeRender !== undefined, userDataKeys }
+}
+
+/**
+ * diffMaterialSnapshots: the names of the properties on which two snapshots differ — uniform names
+ * (a name present on one side only counts as differing), the fixed prop names, `onBeforeRender` and
+ * one `userData.<key>` name per key present on one side only. Deterministic order: a's uniforms
+ * first, then b's extra names, props in list order, the hook, then the userData keys sorted.
+ */
+export function diffMaterialSnapshots(a: MaterialSnapshot, b: MaterialSnapshot): string[] {
+  const diff: string[] = []
+  const au = new Map(a.uniforms)
+  const bu = new Map(b.uniforms)
+  for (const [name, va] of a.uniforms) {
+    if (!bu.has(name) || !sameMaterialValue(va, bu.get(name))) diff.push(name)
+  }
+  for (const name of bu.keys()) if (!au.has(name)) diff.push(name)
+  const ap = new Map(a.props)
+  const bp = new Map(b.props)
+  for (const key of new Set([...ap.keys(), ...bp.keys()])) {
+    const va = ap.get(key)
+    const vb = bp.get(key)
+    if (va === undefined && vb === undefined) continue
+    if (!sameMaterialValue(va, vb)) diff.push(key)
+  }
+  if (a.hook !== b.hook) diff.push('onBeforeRender')
+  const aKeys = new Set(a.userDataKeys)
+  const bKeys = new Set(b.userDataKeys)
+  for (const k of a.userDataKeys) if (!bKeys.has(k)) diff.push(`userData.${k}`)
+  for (const k of b.userDataKeys) if (!aKeys.has(k)) diff.push(`userData.${k}`)
+  return diff
+}
+
+// ---- identifying the `--why` row's sample object and material ----
+//
+// The lead's 2026-12-13 census: an after-AO group of 74 identical ShaderMaterials printed
+// `sample (unnamed)` — the drawn objects and materials had no names, so the row said nothing about
+// what it was. These helpers identify the row's sample by WHERE its object sits (a path down from
+// the scene, unnamed nodes by their type) and WHAT its material is (name, type, and for a shader
+// material its uniform names and the head of its vertex shader). Pure reads, defensive: the census
+// must never break the draw. Census frame only; with the census off none of this runs.
+
+/** The sample object's path keeps this many labels nearest the object (a deeper chain's far end is cut). */
+export const WHY_PATH_N = 6
+/** The sample object's `userData` keys line keeps at most this many. */
+export const WHY_USERDATA_N = 6
+/** A shader material's uniform names are printed this many, the rest as `+N` (formatting, in `whyLines`). */
+export const WHY_UNIFORMS_N = 20
+/** The vertex shader head is this many characters of the whitespace-collapsed source. */
+export const WHY_SHADER_HEAD_N = 60
+
+/**
+ * objectPathOf: the sample object's path from the scene down — every node on the chain from the
+ * scene's child to the object itself, each by its `name` where it has one and by its `type` where it
+ * does not, joined '/' top-down, the `WHY_PATH_N` nearest the object. Where `scene` is given the walk
+ * stops there; otherwise it runs to the root. Walked with a guard, like `sceneChildOf`: the census
+ * must never break the draw.
+ */
+export function objectPathOf(object: THREE.Object3D | null | undefined, scene?: THREE.Object3D | null): string {
+  if (!object) return ''
+  const labels: string[] = []
+  let n: THREE.Object3D | null = object
+  let guard = 0
+  while (n && n !== scene && guard++ < 64) {
+    labels.unshift(n.name || n.type)
+    n = n.parent
+  }
+  return labels.slice(-WHY_PATH_N).join('/')
+}
+
+/**
+ * userDataKeysOf: the object's `userData` key names, sorted, at most `max`. Empty where the object,
+ * its `userData` or its keys are absent.
+ */
+export function userDataKeysOf(object: THREE.Object3D | null | undefined, max = WHY_USERDATA_N): string[] {
+  const u = (object as { userData?: Record<string, unknown> } | null | undefined)?.userData
+  return u && typeof u === 'object' ? Object.keys(u).sort().slice(0, max) : []
+}
+
+/** A material's identification for a `--why` row: what it is, and for a shader material its uniforms and shader head. */
+export interface MaterialIdent {
+  /** The material's `name` (empty when unnamed). */
+  name: string
+  /** The material's `type`. */
+  type: string
+  /** Shader materials (`ShaderMaterial`/`RawShaderMaterial`) with a `uniforms` object: every uniform
+   *  name, sorted (`whyLines` prints the first `WHY_UNIFORMS_N` and `+N` for the rest). Empty for
+   *  built-in materials. */
+  uniformNames: string[]
+  /** Shader materials only: the first `WHY_SHADER_HEAD_N` characters of the whitespace-collapsed
+   *  `vertexShader`. Empty for built-in materials or where there is no shader source. */
+  shaderHead: string
+}
+
+/**
+ * materialIdentOf: the material's identification for a `--why` row — its name and type always, and
+ * for a shader material (`ShaderMaterial`/`RawShaderMaterial`) its sorted uniform names and the head
+ * of its vertex shader (whitespace collapsed, cut to `WHY_SHADER_HEAD_N`). Null where there is no
+ * material. Pure reads, defensive: the census must never break the draw.
+ */
+export function materialIdentOf(material: THREE.Material | null | undefined): MaterialIdent | null {
+  if (!material) return null
+  const m = material as unknown as Record<string, unknown>
+  const shader = material.type === 'ShaderMaterial' || material.type === 'RawShaderMaterial'
+  const u = m.uniforms as Record<string, unknown> | undefined
+  const uniformNames = shader && u && typeof u === 'object' ? Object.keys(u).sort() : []
+  const shaderHead = shader && typeof m.vertexShader === 'string'
+    ? (m.vertexShader as string).replace(/\s+/g, ' ').slice(0, WHY_SHADER_HEAD_N)
+    : ''
+  return { name: material.name, type: material.type, uniformNames, shaderHead }
+}
+
+/** One (pass, program)'s distinct materials and one sample drawn object, for `whyMaterialsDistinct`. */
+export interface ProgramMaterialGroup {
+  pass: string
+  /** The program's `cacheKey` (its `id` where there is no key), as the census records it. */
+  program: string
+  /** The distinct materials that drew under this (pass, program), first-draw order. */
+  materials: readonly THREE.Material[]
+  /** One drawn object's name under this (pass, program), the first one drawn seen (may be empty). */
+  sample: string
+  /** The drawn object the row identifies: the first object drawn under this (pass, program), named
+   *  or not, with the scene to path it (`objectPathOf`) and the material drawn with it. */
+  sampleObject?: THREE.Object3D | null
+  /** The scene the sample object's path runs down from (`objectPathOf`). */
+  scene?: THREE.Object3D | null
+  /** The material drawn with `sampleObject`: the row's identified material. */
+  sampleMaterial?: THREE.Material | null
+}
+
+/** One program's row: how many materials, how many compared, and the histogram of differing names. */
+export interface ProgramWhyRow {
+  pass: string
+  program: string
+  /** Distinct materials that drew under this (pass, program) (more than `compared` when the cap cut). */
+  materials: number
+  /** How many were compared against the group's first (at most `WHY_COMPARE_CAP`). */
+  compared: number
+  /** Each differing property name and how many compared materials differ from the group's first on
+   *  it, most first (ties by name). */
+  differences: { name: string; count: number }[]
+  /** One drawn object's name under this (pass, program). */
+  sample: string
+  /** The identified object (the first drawn under this (pass, program)): its path from the scene down
+   *  (`objectPathOf`, the `WHY_PATH_N` nearest it) and its sorted `userData` keys (at most
+   *  `WHY_USERDATA_N`). Empty where no object was seen. */
+  objectPath: string
+  userDataKeys: string[]
+  /** The identified material (the one drawn with the object above): its name, type, sorted uniform
+   *  names and shader head (shader materials only). Null where no material was seen. */
+  material: MaterialIdent | null
+}
+
+/**
+ * whyMaterialsDistinct: the pure arithmetic of the `--why` census. For each group used by 2 or more
+ * materials, up to `cap` materials are snapshotted and each compared against the group's first
+ * (`diffMaterialSnapshots`); the differing names are counted per name. Rows sort by material count
+ * (most first), then pass, then program.
+ */
+export function whyMaterialsDistinct(groups: readonly ProgramMaterialGroup[], cap = WHY_COMPARE_CAP): ProgramWhyRow[] {
+  const rows: ProgramWhyRow[] = []
+  for (const g of groups) {
+    if (g.materials.length < 2) continue
+    const compared = g.materials.slice(0, Math.max(1, cap))
+    const base = materialSnapshot(compared[0])
+    const counts = new Map<string, number>()
+    for (let i = 1; i < compared.length; i++) {
+      for (const name of diffMaterialSnapshots(base, materialSnapshot(compared[i]))) {
+        counts.set(name, (counts.get(name) ?? 0) + 1)
+      }
+    }
+    rows.push({
+      pass: g.pass,
+      program: g.program,
+      materials: g.materials.length,
+      compared: compared.length,
+      differences: [...counts.entries()]
+        .sort((x, y) => y[1] - x[1] || (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0))
+        .map(([name, count]) => ({ name, count })),
+      sample: g.sample,
+      objectPath: g.sampleObject ? objectPathOf(g.sampleObject, g.scene) : '',
+      userDataKeys: g.sampleObject ? userDataKeysOf(g.sampleObject) : [],
+      material: materialIdentOf(g.sampleMaterial),
+    })
+  }
+  return rows.sort((a, b) => b.materials - a.materials || a.pass.localeCompare(b.pass) || a.program.localeCompare(b.program))
+}
+
+/**
+ * armDrawCensusFrame: the one-frame census. Called with the flag already `true` (the render loop
+ * checks), it wraps `renderer.renderBufferDirect` for the frame in progress, records one
+ * `FrameDrawRecord` per draw (the original runs first, untouched; the wrapper only reads what the
+ * draw left behind and appends a record, so the frame draws exactly what it would have), and returns
+ * the finish function: restoring the original, writing `window.__it3dDrawCensusResult` and resetting
+ * the flag to `false`. Every read is wrapped in try/catch — the census must never break the draw. A
+ * wrapper left by an interrupted earlier census is unwrapped to the true original first, so a leak
+ * can never double-wrap.
+ */
+export function armDrawCensusFrame(renderer: THREE.WebGLRenderer, passSource: PassCensusSource, scene: THREE.Object3D): () => void {
+  const original = renderer.renderBufferDirect
+  const marked = original as typeof original & { __it3dCensusOriginal?: typeof original }
+  const base = marked.__it3dCensusOriginal ?? original // a leaked wrapper's true original, if any
+  const records: FrameDrawRecord[] = []
+  const paths = new Map<THREE.Object3D, string>() // each drawn object's group path, this frame only
+  // The `--why` collection, only when asked: per (pass, program) the distinct materials (uuid →
+  // material, first-draw order) and the first drawn object with the material drawn with it — the
+  // row's sample, identified by its scene path and its material's uniforms/shader (`whyMaterialsDistinct`).
+  // Held for the frame in progress only; nothing is kept after the census finishes.
+  const why = typeof window !== 'undefined' && window.__it3dDrawCensusWhy === true
+  const whyGroups = new Map<string, Map<string, { materials: Map<string, THREE.Material>; sampleObject: THREE.Object3D | null; sampleMaterial: THREE.Material | null }>>()
+  renderer.renderBufferDirect = function (this: THREE.WebGLRenderer, ...args: Parameters<typeof original>) {
+    const ret = base.apply(this, args)
+    try {
+      const material = args[3] as THREE.Material | THREE.Material[] | null | undefined
+      const object = args[4] as THREE.Object3D | null | undefined
+      const geometry = args[2] as THREE.BufferGeometry | null | undefined
+      if (material && object && geometry) {
+        const m0 = Array.isArray(material) ? material[0] : material
+        const pass = passSource.currentPass()
+        const program = (renderer.properties.get(m0) as { currentProgram?: { cacheKey?: string; id?: number } } | undefined)?.currentProgram
+        const programKey = program?.cacheKey ?? String(program?.id ?? '')
+        records.push({
+          pass,
+          group: groupKeyOf(object, m0, scene, paths),
+          material: m0.uuid,
+          program: programKey,
+          triangles: trianglesOf(geometry, object),
+        })
+        if (why) {
+          let perProgram = whyGroups.get(pass)
+          if (!perProgram) whyGroups.set(pass, (perProgram = new Map()))
+          let acc = perProgram.get(programKey)
+          if (!acc) perProgram.set(programKey, (acc = { materials: new Map(), sampleObject: null, sampleMaterial: null }))
+          if (!acc.materials.has(m0.uuid)) acc.materials.set(m0.uuid, m0)
+          if (!acc.sampleObject) { acc.sampleObject = object; acc.sampleMaterial = m0 }
+        }
+      }
+    } catch {
+      // the census must never break the draw
+    }
+    return ret
+  } as typeof original
+  ;(renderer.renderBufferDirect as { __it3dCensusOriginal?: typeof original }).__it3dCensusOriginal = base
+  return () => {
+    renderer.renderBufferDirect = base
+    const result = accumulateFrameCensus(records)
+    if (why) {
+      try {
+        const groups: ProgramMaterialGroup[] = []
+        for (const [pass, perProgram] of whyGroups) {
+          for (const [program, acc] of perProgram) {
+            groups.push({
+              pass,
+              program,
+              materials: [...acc.materials.values()],
+              sample: acc.sampleObject?.name ?? '',
+              sampleObject: acc.sampleObject,
+              scene,
+              sampleMaterial: acc.sampleMaterial,
+            })
+          }
+        }
+        result.why = whyMaterialsDistinct(groups)
+      } catch {
+        // the census must never break the draw
+      }
+      window.__it3dDrawCensusWhy = false
+    }
+    window.__it3dDrawCensusResult = result
+    window.__it3dDrawCensus = false
+  }
 }

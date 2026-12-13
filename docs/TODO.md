@@ -212,7 +212,6 @@ Spec: Library `oddball-effect-chain.md` section 14 items G and I. NOT SEEN.
   remaining freezes are 0.3 to 1.5 s and vary launch to launch; the next step needs a trace that
   catches the 1.5 s, GPU-idle kind (it started too late in each run here: begin it before the open
   and keep it under about 30 s, or the file passes 600 MB).
-
 ### Memory after 0.2.1 (numbers from rc.8 and rc.9, `theater.mjs heap gpu` / `heap geometry`)
 
 - Map geometry on the GPU: vertex and index buffers about 1.2 to 1.4 GB (census 1.6 GB, which

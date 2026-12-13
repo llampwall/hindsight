@@ -35,6 +35,7 @@ import * as THREE from 'three'
 import { api } from '@/lib/api/client'
 
 import { linkThenShow, warmDrawn } from './compileReady3d'
+import { setInstanceCount } from './instanceCount3d'
 import { FP_DEPTH_SCALE, squishMaterial } from './fpDepth3d'
 import { indexReads, libraryTexture } from './indexField3d'
 import { markLive } from './liveUpload3d'
@@ -1768,8 +1769,7 @@ export class ParticlePools {
   end(): void {
     for (const p of this.pools.values()) {
       if (!p) continue
-      p.mesh.count = p.n
-      p.mesh.visible = p.n > 0 && p.ready
+      setInstanceCount(p.mesh, p.n, p.ready)
       if (p.n === 0) continue
       // Only the live front, and only what changed since the last upload (markLive).
       for (const a of [p.mesh.instanceMatrix, p.color, p.params, p.bill, p.rand, p.alphaBW]) markLive(a, p.n)
@@ -1846,8 +1846,7 @@ export class ParticlePools {
     pool.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
     pool.mesh.frustumCulled = false
     pool.mesh.castShadow = pool.mesh.receiveShadow = false
-    pool.mesh.count = 0
-    pool.mesh.visible = false
+    setInstanceCount(pool.mesh, 0)
     pool.mesh.name = `${this.prefix}:${s.particle}`
     this.root.add(pool.mesh)
     this.pools.set(id, pool)

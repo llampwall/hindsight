@@ -62,6 +62,7 @@ import * as THREE from 'three'
 
 import type { ObjectiveElementReady } from '../layers/objectivesLayer'
 import { warmDrawn } from './compileReady3d'
+import { setInstanceCount } from './instanceCount3d'
 import { indexReads, libraryTexture } from './indexField3d'
 import { drawOnce } from './singlePass3d'
 import { toThree } from './tracks3d'
@@ -529,7 +530,7 @@ export class WallBatch {
     })
     this.mesh = new THREE.InstancedMesh(g, material, WALL_CAP)
     this.mesh.name = `${name}-${family}`
-    this.mesh.count = 0
+    setInstanceCount(this.mesh, 0)
     this.mesh.frustumCulled = false
     this.mesh.castShadow = false
     this.mesh.receiveShadow = false
@@ -552,7 +553,7 @@ export class WallBatch {
   }
 
   end(shown: boolean): void {
-    this.mesh.count = shown ? this.n : 0
+    setInstanceCount(this.mesh, shown ? this.n : 0)
     if (this.mesh.count === 0) return
     this.mesh.instanceMatrix.needsUpdate = true
     this.dims.needsUpdate = true

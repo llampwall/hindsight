@@ -110,18 +110,34 @@ export function syncSpartanCvw(copy: SpartanCopy, ally: boolean | null): void {
  * it off (on a frame its armor is not under camo: the survey leaves see-through pieces out), then
  * asked each frame whether it can draw (it falls back to the pieces otherwise). Switch off and
  * nothing built: nothing happens.
+ *
+ * A copy whose root chain is hidden draws nothing (a first-person player's body, `showWeapon`), so
+ * its merge stays off and uncounted, like under camo: the after-occlusion walk skips a hidden
+ * subtree, so the only writer that gives a piece its layer back after a see-through episode
+ * (`afterAoLayer3d`'s undo) cannot run while it is hidden, and a merge asked each frame would fall
+ * back on the stranded layer for as long as the copy is hidden. The walk undoes the stranding on
+ * the frame the copy shows (it runs right before every draw), and the merge engages again on the
+ * next frame.
  */
 export function syncSpartanMerge(copy: SpartanCopy): void {
   const materials = copy.materials
   let cloaked = false
   for (let i = 0; i < materials.length; i++) if (cloakedBy.get(materials[i]) === true) { cloaked = true; break }
+  const shown = shownChain(copy.rig.root)
   if (!copy.merge) {
-    if (!spartanMergeOn() || copy.skeletons.length !== 1 || cloaked) return
+    if (!spartanMergeOn() || copy.skeletons.length !== 1 || cloaked || !shown) return
     copy.merge = SpartanMerge.build(copy.rig.root, copy.skeletons[0], materials)
     refreshBody(copy.rig.root)
   }
-  // Under camo the pieces draw (`activeCamo3d`: after the scene copy, in their own order).
-  copy.merge.update(spartanMergeOn() && !cloaked)
+  // Under camo the pieces draw (`activeCamo3d`: after the scene copy, in their own order); a hidden
+  // copy draws neither its pieces nor its merged meshes.
+  copy.merge.update(spartanMergeOn() && !cloaked && shown)
+}
+
+/** shownChain: `root` and every node above it is visible (the copy's draws would show). */
+function shownChain(root: THREE.Object3D): boolean {
+  for (let o: THREE.Object3D | null = root; o; o = o.parent) if (!o.visible) return false
+  return true
 }
 
 /**

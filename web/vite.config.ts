@@ -43,6 +43,10 @@ const apiTarget = process.env.IT3D_API_TARGET ?? 'http://127.0.0.1:8177'
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), basisTranscoder()],
+  // Opt-in perf build: IT3D_PERF_BUILD=1 at build time (tools/package.ps1 passes it through)
+  // leaves the production bundle unminified, so function names survive for CPU profiles
+  // (`node tools/theater.mjs profile`). Default builds stay minified as before.
+  build: process.env.IT3D_PERF_BUILD === '1' ? { minify: false } : undefined,
   resolve: {
     alias: {
       '@': srcDir,

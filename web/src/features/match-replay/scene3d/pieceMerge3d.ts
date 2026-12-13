@@ -30,20 +30,22 @@
  *
  * LIVE FALLBACK. `update`, once per frame per drawn merge, without allocating, gives every piece
  * its layer back and hides the merged meshes whenever the merged draw could differ from the pieces'
- * (`drawable`, plus the caller's `liveDrawable`). When a piece's material version changes, and every
+ * (`drawable`, plus the caller's `liveDrawable`). Where the kind's counters carry `fallbackReasons`
+ * (a Spartan's does), each counted fall also names the first condition that holds
+ * (`fallbackReason`). When a piece's material version changes, and every
  * `RECHECK_FRAMES` frames, `recheck` compares the pieces' grafts and per-material state with the
  * merge's: a graft added since rebuilds the merged material's grafts once (verified); anything
  * else, or a rebuild that still differs, leaves the pieces on their own draws for good. A kind with
- * `mirrored` state (a Spartan: its probe and opacity change live, `playerProbe3d`, camo) leaves
- * those values out of the compared state, copies them onto the merged materials every frame it
- * draws (`mirror`), and only rechecks while the live checks pass (camo changes the state the
- * recheck compares until it ends).
+ * `mirrored` state (a Spartan: its probe — the environment map, its intensity, the level-
+ * reflection flag — and the opacity change live, `playerProbe3d`, camo) leaves those values out of
+ * the compared state, copies them onto the merged materials every frame it draws (`mirror`), and
+ * only rechecks while the live checks pass (camo changes the state the recheck compares until it
+ * ends).
  */
 import * as THREE from 'three'
 
 import { ARMOR_PROGRAM_KEY, ARMOR_UV_ATTRIBUTE } from './armorMaterial3d'
 import { MERGED_PROGRAM_KEY, ROW_ATTRIBUTE, disposeMergedMaterial, mergedArmorMaterial, type MergedArmorInput } from './armorMerged3d'
-import { levelReflectionOf } from './bakedLightShader'
 import { linkThenShow } from './compileReady3d'
 import { graftSuffix, graftValues, replayGrafts } from './materialGrafts3d'
 import { PaintTable } from './paintTable3d'
@@ -169,7 +171,11 @@ export function plainPaintedMesh(o: THREE.Object3D): o is THREE.Mesh<THREE.Buffe
  * and so are the values the grafts keep per material (`materialGrafts3d.graftValues`:
  * `uLevelReflection`, the environment map and its intensity) and the normal map's transform (the
  * merged draw carries one). `mirrored`: the values a mirrored merge copies live (the environment
- * map, its intensity, the opacity) are left out, `uLevelReflection` kept.
+ * map, its intensity, the level-reflection flag `uLevelReflection`, the opacity) are left out —
+ * `mirror` carries them every frame it draws and a uniform is no part of any program's key, so a
+ * piece's flag flipping with its probe (`assignPlayerProbe` writes the carried reflection's level
+ * every frame; a player crossing between a level probe's volume and a captured probe flips it) is
+ * no state the merge cannot follow.
  */
 export function materialSignature(mesh: THREE.Mesh<THREE.BufferGeometry, Standard>, withKey = true, mirrored = false): string {
   const m = mesh.material
@@ -177,7 +183,7 @@ export function materialSignature(mesh: THREE.Mesh<THREE.BufferGeometry, Standar
   const n = m.normalMap
   if (n?.matrixAutoUpdate) n.updateMatrix()
   return [
-    withKey ? m.customProgramCacheKey() : '', mirrored ? `${levelReflectionOf(m)}` : graftValues(m), m.side, m.shadowSide, m.flatShading, m.fog, mirrored ? '~' : m.opacity, m.blending,
+    withKey ? m.customProgramCacheKey() : '', mirrored ? '~' : graftValues(m), m.side, m.shadowSide, m.flatShading, m.fog, mirrored ? '~' : m.opacity, m.blending,
     m.blendSrc, m.blendDst, m.blendEquation, m.blendSrcAlpha, m.blendDstAlpha, m.blendEquationAlpha,
     m.depthFunc, m.depthTest, m.depthWrite, m.colorWrite, m.stencilWrite, m.stencilWriteMask, m.stencilFunc,
     m.stencilRef, m.stencilFuncMask, m.stencilFail, m.stencilZFail, m.stencilZPass,
@@ -481,6 +487,10 @@ export interface MergeCounters {
   drawsSaved: number
   /** Merges on their parts' draws now while the switch is on (a fallback condition holds). */
   fallbacks: number
+  /** Where the kind carries it: per reason, how many of those merges fell back on it (the first
+   *  condition that holds, `fallbackReason`; its sum is `fallbacks`). Kinds whose counters lack it
+   *  count no reasons (a weapon's). */
+  fallbackReasons?: Record<string, number>
   /** Groups left on their parts' draws because the merged material could not carry their grafts. */
   keyMismatch: number
   /** The last such: the part's program key and the merged material's. */
@@ -533,6 +543,8 @@ export class PieceMerge {
   private readonly saved: Int32Array
   private engaged = false
   private fellBack = false
+  /** The condition the last counted fallback named (where the kind counts `fallbackReasons`). */
+  private fellBackReason: string | null = null
   private released = false
   /** A part's state or grafts changed in a way the merge cannot follow: the parts draw, for good. */
   private broken = false
@@ -654,28 +666,59 @@ export class PieceMerge {
    * (`liveDrawable`). No allocation: it runs per frame per merge.
    */
   drawable(checkVersion = true): boolean {
+    return this.drawableReason(checkVersion) === null
+  }
+
+  /**
+   * drawableReason: `drawable`'s checks in the same order, naming the first condition that fails
+   * (null: drawable). The same reads and the same short-circuit as `drawable`; the reason a merge
+   * that fell back reports (`fallbackReason`).
+   */
+  protected drawableReason(checkVersion = true): string | null {
     const parts = this.parts
     const root = this.root
     for (let k = 0; k < parts.length; k++) {
       const p = parts[k]
       const mesh = p.mesh
       const m = mesh.material
-      if (m !== p.material || (checkVersion && m.version !== p.version) || m.transparent || m.alphaTest > 0 || !m.visible) return false
-      if (mesh.geometry !== p.geometry) return false
-      if (mesh.layers.mask !== (this.engaged ? MERGED_BIT : 1)) return false
-      for (let o: THREE.Object3D | null = mesh; o !== root; o = o.parent) if (!o || !o.visible) return false
+      if (m !== p.material) return 'material-swapped'
+      if (checkVersion && m.version !== p.version) return 'version-changed'
+      if (m.transparent) return 'transparent'
+      if (m.alphaTest > 0) return 'alpha-test'
+      if (!m.visible) return 'material-hidden'
+      if (mesh.geometry !== p.geometry) return 'geometry-swapped'
+      if (mesh.layers.mask !== (this.engaged ? MERGED_BIT : 1)) return 'layer-changed'
+      for (let o: THREE.Object3D | null = mesh; o !== root; o = o.parent) if (!o || !o.visible) return 'hidden'
     }
     const groups = this.groups
     for (let k = 0; k < groups.length; k++) {
       const g = groups[k]
-      if (g.slots[0]?.broken || g.slots[1]?.broken || g.slots[2]?.broken || g.normal?.broken) return false
+      if (g.slots[0]?.broken || g.slots[1]?.broken || g.slots[2]?.broken || g.normal?.broken) return 'array-broken'
     }
-    return this.liveDrawable()
+    return this.liveDrawableReason()
   }
 
   /** liveDrawable: the kind's own per-frame checks (no allocation); true by default. */
   protected liveDrawable(): boolean {
-    return true
+    return this.liveDrawableReason() === null
+  }
+
+  /** liveDrawableReason: the kind's own checks, naming the first condition that fails; true by default. */
+  protected liveDrawableReason(): string | null {
+    return null
+  }
+
+  /**
+   * fallbackReason: the first condition keeping the merged meshes off, in the order `drawable`
+   * checks them (read-only, on the frame the merge falls back: the same state `update` just tested).
+   * 'broken': `recheck` gave up on this root. 'unknown': no condition holds (never expected).
+   */
+  protected fallbackReason(): string {
+    if (this.broken) return 'broken'
+    const reason = this.drawableReason(this.kind.mirrored ? false : true)
+    if (reason) return reason
+    if (this.versionsChanged()) return 'version-changed'
+    return 'unknown'
   }
 
   /** mirror copies the kind's live values onto the merged materials, each frame they draw (no allocation). */
@@ -777,6 +820,17 @@ export class PieceMerge {
     if (fellBack !== this.fellBack) {
       this.fellBack = fellBack
       this.kind.counters.fallbacks += fellBack ? 1 : -1
+      // Where the kind counts them, each fall names the first condition that holds, and its
+      // clearing takes that name back (the reasons' sum stays `fallbacks`).
+      const reasons = this.kind.counters.fallbackReasons
+      if (reasons) {
+        if (fellBack) {
+          this.fellBackReason = this.fallbackReason()
+          reasons[this.fellBackReason] = (reasons[this.fellBackReason] ?? 0) + 1
+        } else if (this.fellBackReason) {
+          reasons[this.fellBackReason] = (reasons[this.fellBackReason] ?? 0) - 1
+        }
+      }
       this.kind.publish()
     }
     if (ok === this.engaged) return
@@ -819,6 +873,8 @@ export class PieceMerge {
     if (this.fellBack) {
       this.fellBack = false
       this.kind.counters.fallbacks--
+      const reasons = this.kind.counters.fallbackReasons
+      if (reasons && this.fellBackReason) reasons[this.fellBackReason] = (reasons[this.fellBackReason] ?? 0) - 1
     }
     for (const mesh of this.meshes) mesh.removeFromParent()
     for (const d of this.draws) disposeMergedMaterial(d.mesh.material as THREE.Material)

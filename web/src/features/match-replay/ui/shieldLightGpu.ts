@@ -28,8 +28,13 @@
  * (`rasterizeQuadsGpu`, from `shieldLightPaint.rasterizeQuadsBest`): covering quads (`cover`, the CPU
  * path's not-additive) write a out = a m and every quad blends ONE, ONE_MINUS_SRC_ALPHA, which is
  * `rasterizeQuads`' premultiplied blend (an additive quad's a out is 0, so the light raster is
- * unchanged); the float target is read back as the CPU raster's rgb and alpha arrays, asynchronously
- * (a pixel-pack buffer and a fence, taken a repaint or two later; never a blocking readPixels).
+ * unchanged); the float target is read back as the CPU raster's rgb and alpha arrays, asynchronously:
+ * drawn and copied into a pixel-pack buffer behind a fence; the fences are polled (zero timeout) on
+ * every composite call, and the buffers are read only at the next animation frame's start, in
+ * `landShieldReadbacks`, which `ReplayScene3d.render` calls before the scene queues its draws:
+ * Chromium's `getBufferSubData` is a synchronous round trip that answers only after every command
+ * queued before it, so a read inside the HUD's paint (after the 3D frame's draws) stalls the main
+ * thread on the whole frame's GPU work (never a blocking readPixels).
  */
 import type { ShieldLightQuad } from '../model/shieldScreen'
 import type { CanvasRegion } from './hudWarpPaint'
@@ -362,28 +367,96 @@ export function rasterizeLightGpu(at: CanvasRegion, k: number, W: number, H: num
 // The completed readback's staging array, reused across completions.
 let readback = new Float32Array(0)
 
+// The landing passes `landShieldReadbacks` advances on: one per animation frame, at the frame's
+// start, before the 3D scene queues its draws.
+let landPasses = 0
+
+/**
+ * readbackMayRead: whether an in-flight raster whose fence was first seen signaled on pass
+ * `signaledPass` (stamped by `pollFences` with the last frame's landing pass) may have its buffer
+ * read on pass `tick`. False on the pass that first saw the fence signaled: the read waits for the
+ * next frame's start, `landShieldReadbacks`. Chromium's `getBufferSubData` is a synchronous round
+ * trip to the GPU process that answers only after every command queued before it (the whole 3D
+ * frame), so a read after the frame's draws stalls the main thread on the GPU queue (1.85 s of it
+ * in 6 s, the Recharge fight profile, 2026-12-13); at the frame's start nothing of this frame is
+ * queued in the GPU process yet, and the previous frame's work has run.
+ */
+export function readbackMayRead(signaledPass: number | null, tick: number): boolean {
+  return signaledPass !== null && signaledPass < tick
+}
+
+/**
+ * shouldStartReadback: whether `rasterizeQuadsGpu` starts a raster for `key` now: never for a key
+ * whose result already landed for the slot (`current`), never for a key already in flight, and never
+ * past `max` in flight for the slot. Together with the landed key check these keep a raster whose
+ * inputs did not change from being redrawn or read again, and one in flight from being duplicated.
+ */
+export function shouldStartReadback(current: boolean, key: string, inFlightForSlot: readonly { key: string }[], max: number): boolean {
+  return !current && !inFlightForSlot.some((f) => f.key === key) && inFlightForSlot.length < max
+}
+
 /** A composite (`rasterizeQuads`' shape): premultiplied linear `rgb` and coverage `alpha`, row-major. */
 export interface QuadRaster { w: number; h: number; rgb: Float32Array; alpha: Float32Array }
 
 /** The most rasters one slot may have in flight (the ring); past it, no new one starts until one lands. */
 export const QUADS_IN_FLIGHT = 2
 
-/** A raster copied into a pixel-pack buffer on the GPU, waiting on its fence. */
-interface InFlight { slot: string; key: string; w: number; h: number; buf: WebGLBuffer; sync: WebGLSync }
+/**
+ * A raster copied into a pixel-pack buffer on the GPU, waiting on its fence. `signaledPass`: the
+ * landing pass number (`landPasses`) stamped when `pollFences` first saw its fence signaled (null
+ * until then); `landShieldReadbacks` reads the buffer on a pass after that (`readbackMayRead`).
+ */
+interface InFlight { slot: string; key: string; w: number; h: number; buf: WebGLBuffer; sync: WebGLSync; signaledPass: number | null }
 
 /**
- * landReadbacks: every in-flight raster whose fence has signaled, copied out of its buffer
- * (`getBufferSubData`, which no longer waits) into the slot's newest result, oldest first. Never
- * blocks: the fence is polled with a zero timeout.
+ * pollFences: every in-flight raster whose fence has signaled, latched: the fence is polled with a
+ * zero timeout (`clientWaitSync`, which Chromium answers on the client: no round trip) and a
+ * signaled fence stamps `signaledPass` with the last frame's landing pass. The buffer itself is
+ * never read here: the read runs at the next frame's start (`landShieldReadbacks`), before the
+ * scene queues its draws, so the synchronous round trip never queues behind the frame's GPU work.
+ * A fence that failed (`WAIT_FAILED`: the context was lost or the commands never ran) frees its
+ * buffer and drops the entry; the slot then answers an older raster or none, and the caller
+ * repaints (the CPU path).
  */
-function landReadbacks(g: Gpu): void {
+function pollFences(g: Gpu): void {
   const { gl } = g
-  const left: InFlight[] = []
-  for (const f of g.inFlight) {
+  const inFlight = g.inFlight
+  let write = 0
+  for (let read = 0; read < inFlight.length; read++) {
+    const f = inFlight[read]
+    if (f.signaledPass !== null) { inFlight[write++] = f; continue }
     const s = gl.clientWaitSync(f.sync, 0, 0)
-    if (s === gl.TIMEOUT_EXPIRED) { left.push(f); continue }
+    if (s === gl.TIMEOUT_EXPIRED) { inFlight[write++] = f; continue }
     gl.deleteSync(f.sync)
     if (s === gl.WAIT_FAILED) { g.freeBufs.push(f.buf); continue }
+    // First seen signaled: the state is latched, the sync is done. The read waits for the next
+    // frame's start; this paint must not queue its synchronous round trip behind the GPU.
+    f.signaledPass = landPasses
+    inFlight[write++] = f
+  }
+  inFlight.length = write
+}
+
+/**
+ * landShieldReadbacks: the readbacks' landing, called at the top of the 3D view's frame
+ * (`ReplayScene3d.render`), before any draw of this frame is queued in the GPU process: every
+ * in-flight raster whose fence was signaled on an earlier pass (`readbackMayRead`) is copied out of
+ * its buffer (`getBufferSubData`, the only read) into the slot's newest result, oldest first. Never
+ * blocks: the fences were polled with a zero timeout on earlier passes (`pollFences`). The read runs
+ * here because `getBufferSubData` answers only after every command queued before it: inside the
+ * HUD's paint (after the scene's render for the frame) it waits on the whole frame's GPU draws; at
+ * the frame's start it waits only on the previous frame's, already run.
+ */
+export function landShieldReadbacks(): void {
+  const g = gpu
+  if (!g || g.gl.isContextLost()) return
+  const tick = ++landPasses
+  const { gl } = g
+  const inFlight = g.inFlight
+  let write = 0
+  for (let read = 0; read < inFlight.length; read++) {
+    const f = inFlight[read]
+    if (!readbackMayRead(f.signaledPass, tick)) { inFlight[write++] = f; continue }
     const n = f.w * f.h * 4
     if (readback.length < n) readback = new Float32Array(n)
     const px = readback.subarray(0, n)
@@ -397,7 +470,7 @@ function landReadbacks(g: Gpu): void {
     }
     g.landed.set(f.slot, { key: f.key, r: { w: f.w, h: f.h, rgb, alpha } })
   }
-  g.inFlight = left
+  inFlight.length = write
 }
 
 /**
@@ -406,22 +479,25 @@ function landReadbacks(g: Gpu): void {
  * premultiplied linear light and `alpha` the coverage, as float32. Each item's `cover` is the CPU
  * path's not-additive; the same program and blend as the light raster (an additive quad's a out is 0).
  *
- * The raster for `key` (the inputs' identity) is drawn and copied into a pixel-pack buffer with a
- * fence (`readPixels` into PIXEL_PACK_BUFFER, no wait); a later call takes it once the fence has
- * signaled (`landReadbacks`). Before, a synchronous float readPixels stalled the main thread on the
- * GPU queue at every frame of a recharge (7.6% self, frames 42-47 ms against 24.5-27, fable-fps Live
- * Fire). Answers the slot's newest landed raster of the same size, `behind` when it is not this key's
- * (one or two repaints old: the caller repaints until it is not), or null when none has landed yet
- * or the GPU path cannot draw (the caller rasterizes on the CPU, once).
+ * This call never reads a buffer: it polls the in-flight rasters' fences (`pollFences`), takes the
+ * slot's newest landed result and starts new rasters. The buffers are read at the frame's start, in
+ * `landShieldReadbacks` (`readbackMayRead`): Chromium's `getBufferSubData` answers only after every
+ * command queued before it, so a read inside this paint (the HUD's, after the scene's render for
+ * the frame) queues behind the whole frame of GPU draws. A raster is never started for a key that
+ * landed or is in flight (`shouldStartReadback`). Before, a synchronous float readPixels stalled the
+ * main thread on the GPU queue at every frame of a recharge (7.6% self, frames 42-47 ms against
+ * 24.5-27, fable-fps Live Fire). Answers the slot's newest landed raster of the same size, `behind`
+ * when it is not this key's (one or two repaints old: the caller repaints until it is not), or null
+ * when none has landed yet or the GPU path cannot draw (the caller rasterizes on the CPU, once).
  */
 export function rasterizeQuadsGpu(slot: string, key: string, at: CanvasRegion, k: number, W: number, H: number, quads: readonly GpuLightQuad[]): { r: QuadRaster; behind: boolean } | null {
   const g = gpuNow()
   if (!g || g.gl.isContextLost()) return null
-  landReadbacks(g)
+  pollFences(g)
   const have = g.landed.get(slot)
-  const current = have && have.key === key && have.r.w === W && have.r.h === H
+  const current = !!have && have.key === key && have.r.w === W && have.r.h === H
   const mine = g.inFlight.filter((f) => f.slot === slot)
-  if (!current && !mine.some((f) => f.key === key) && mine.length < QUADS_IN_FLIGHT) {
+  if (shouldStartReadback(current, key, mine, QUADS_IN_FLIGHT)) {
     if (!startReadback(g, slot, key, at, k, W, H, quads)) return null
   }
   if (!have || have.r.w !== W || have.r.h !== H) return null
@@ -447,7 +523,7 @@ function startReadback(g: Gpu, slot: string, key: string, at: CanvasRegion, k: n
   if (!sync) { g.freeBufs.push(buf); return false }
   // A fence signals only once its commands reach the GPU.
   gl.flush()
-  g.inFlight.push({ slot, key, w: W, h: H, buf, sync })
+  g.inFlight.push({ slot, key, w: W, h: H, buf, sync, signaledPass: null })
   return true
 }
 

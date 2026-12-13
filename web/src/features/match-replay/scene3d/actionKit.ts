@@ -13,6 +13,7 @@ import * as THREE from 'three'
 import type { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js'
 
 import { warmDrawn } from './compileReady3d'
+import { setInstanceCount } from './instanceCount3d'
 import { Label } from './labelRenderer3d'
 import { cssColor } from './cssColor'
 import { drawRecorder } from './drawRecorder3d'
@@ -72,7 +73,8 @@ export class InstancePool {
   constructor(parent: THREE.Object3D, geometry: THREE.BufferGeometry, material: THREE.Material, capacity: number) {
     this.capacity = capacity
     this.mesh = new THREE.InstancedMesh(geometry, material, capacity)
-    this.mesh.count = 0
+    // Hidden while empty: an empty pool's draw is a material setup and nothing else (setInstanceCount).
+    setInstanceCount(this.mesh, 0)
     // Instances span the whole map: the base mesh's bounding box says nothing about them.
     this.mesh.frustumCulled = false
     this.mesh.setColorAt(0, new THREE.Color())
@@ -99,7 +101,7 @@ export class InstancePool {
   }
 
   end(): void {
-    this.mesh.count = this.n
+    setInstanceCount(this.mesh, this.n)
     // Only the live front, and only what changed since the last upload (markLive).
     markLive(this.mesh.instanceMatrix, this.n)
     if (this.mesh.instanceColor) markLive(this.mesh.instanceColor, this.n)

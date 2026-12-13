@@ -78,7 +78,7 @@ import { levelReflectionValue, type BakedLight } from './bakedLightShader'
 import type { MapModel, SurfaceModel } from './mapModel'
 import { screenFamilyState, setScreenFamily } from './screenFamily3d'
 import { buildPostFx, PASS_NAMES, type PostFx3d } from './postFx3d'
-import { installDrawCensus } from './drawCensus3d'
+import { armDrawCensusFrame, installDrawCensus } from './drawCensus3d'
 import { currentPerfToggles, installPerfToggles, installSceneCensus, PERF_TOGGLES_DEFAULT, type PerfToggles } from './perfToggles3d'
 import { perfMeasurementWanted } from './perfMeasure3d'
 import { coverArrayUniforms } from './arrayUniformCache3d'
@@ -141,6 +141,7 @@ import { readRedReticle, type HeldWeapon } from './redReticle3d'
 import { containedBox, uvRectOf, type HudLightSource } from './hudLight3d'
 import type { FilmAllegiance } from '@/lib/replay/filmAllegiance'
 import { ExposureStep } from '../ui/idleDraw'
+import { landShieldReadbacks } from '../ui/shieldLightGpu'
 declare global {
   interface Window {
     /**
@@ -2472,6 +2473,12 @@ export class ReplayScene3d implements Replay3DExportSource {
    * everything else (placement, cameras, tags, census, the draw) stays at display rate.
    */
   render(frame: number): PovStatus {
+    // The shield readbacks land here, at the frame's start, before any draw of this frame is queued:
+    // `getBufferSubData` (on the HUD's own WebGL context) is a synchronous round trip that answers
+    // only after every command queued before it, so a read inside the HUD's paint, after this
+    // scene's draws, waits on the whole frame's GPU work; a read here waits only on the previous
+    // frame's, already run.
+    landShieldReadbacks()
     if (this.exportScene.held) return this.lastStatus
     // The slow-frame log (`slowFrames3d`): the whole call is timed below (at every return), against
     // the previous call's start. The screen's frames only — the export's `render` returns above.
@@ -2552,6 +2559,13 @@ export class ReplayScene3d implements Replay3DExportSource {
     const top = this.view === 'top' ? this.top : null
     this.lighting.updateHazeLight(this.camera.position, performance.now())
     this.orbit.enabled = ((this.mode === 'free' && !this.cameraPlacement.scripted()) || this.mode === 'orbit' || this.deathOrbiting) && !top // the top-down view has its own gestures on the canvas
+    // The one-frame draw census (`window.__it3dDrawCensus = true`, read by `theater.mjs draws`): off,
+    // the single check below is the only cost and nothing is wrapped; on, this frame's draws are
+    // recorded per (pass, group) and the result written to `window.__it3dDrawCensusResult`. The pass a
+    // draw belongs to is the pass `post.gpu`'s enter/leave has open — the same boundary the meter uses.
+    const finishDrawCensus = typeof window !== 'undefined' && window.__it3dDrawCensus === true
+      ? armDrawCensusFrame(this.renderer, this.post.gpu, this.scene)
+      : null
     if (filmTick && !top) this.lighting.updateShadows(frame) // the dynamic shadow pass redraws on ticks only (it already no-ops on a repeated frame)
     this.placePadGlow(top !== null, (frame * this.msPerFrame) / 1000, frame)
     const conesVisible = !top && knobs.lightCones
@@ -2621,6 +2635,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     }
     this.gpu.end()
     passGpu.endFrame()
+    finishDrawCensus?.() // the census frame is over: restore renderBufferDirect, write the result, reset the flag
     t = markStep(p, 4, t)
     this.labels.domElement.style.display = knobs.labels ? '' : 'none'
     if (knobs.labels) this.labels.render(this.scene, top ? top.camera : this.camera)

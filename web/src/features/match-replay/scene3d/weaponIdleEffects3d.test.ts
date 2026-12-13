@@ -22,7 +22,13 @@ import {
   CAMERA_THIRD_PERSON,
   FN_CONSTANT,
   SYSTEM_NO_ADS,
+  magazineFraction,
+  needsMagazine,
+  simulateSystem,
+  type EffectInputs,
+  type IdleEffect,
   type IdleSystem,
+  type LiveParticle,
 } from './weaponIdleEffects3dModel'
 
 const TEXTURES = [
@@ -382,5 +388,43 @@ describe('lodCutoff (the effect\'s non-rendering level of detail)', () => {
     const far = await layerFor({ index, camera: [10, 2, 3 + 31] }); far.layer.update(50); far.layer.dispose()
     expect(plays.length).toBe(n)
     particle.mockRestore()
+  })
+})
+
+describe('the per-play work that draws nothing', () => {
+  it('skips the film\'s magazine replay for a weapon whose effects carry no magazine size, exactly: without a size magazineFraction is 1 for every effect', () => {
+    const effect = (magazine?: number) => ({ magazine } as unknown as IdleEffect)
+    expect(needsMagazine([])).toBe(false)
+    expect(needsMagazine([effect(), effect(0)])).toBe(false)
+    expect(needsMagazine([effect(), effect(4)])).toBe(true)
+    expect(magazineFraction([], 500, undefined)).toBe(1)
+    expect(magazineFraction([], 500, 0)).toBe(1)
+    expect(magazineFraction([{ ms: 0, kind: 'shot' }], 500, undefined)).toBe(1)
+  })
+
+  it('simulateSystem reads its inputs within the call: one reused inputs object draws the same particles, and nothing keeps it after', () => {
+    const s = system(CAMERA_THIRD_PERSON, 0)
+    const a: LiveParticle[] = []
+    simulateSystem(s, 0.5, 7, 3, { scaleA: 1, scaleB: 1, cameraDistance: 0 }, a)
+    const scratch: EffectInputs = { scaleA: 0, scaleB: 0, cameraDistance: 0 }
+    const b: LiveParticle[] = []
+    scratch.scaleA = 1
+    scratch.scaleB = 1
+    simulateSystem(s, 0.5, 7, 3, scratch, b)
+    expect(b).toEqual(a)
+    const before = JSON.stringify(b)
+    scratch.scaleA = 99
+    scratch.scaleB = 99
+    expect(JSON.stringify(b)).toBe(before)
+  })
+
+  it('builds the debug rows only once the hook has been read (they are this frame\'s only)', async () => {
+    const { layer } = await layerFor()
+    layer.update(50)
+    expect(window.__it3dIdleEffects).toEqual([])
+    layer.update(50)
+    const rows = window.__it3dIdleEffects ?? []
+    expect(rows.length).toBeGreaterThan(0)
+    layer.dispose()
   })
 })

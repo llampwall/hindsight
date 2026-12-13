@@ -152,6 +152,73 @@ void main() {
   #include <colorspace_fragment>
 }`
 
+/**
+ * volumeMaterialKey: the inputs that make a light volume's material differ from another's: the two
+ * constants its fragment shader reads (`centerOffset`, `volumeFalloff`) and the share of the view's
+ * exposure it takes. Everything else on the material is the same for every volume (the two shaders,
+ * the additive blending, no depth write, transparent, both sides, the exposure hook), and the one
+ * value a draw writes (`uExposure`) is the view's exposure, the same for every material of the
+ * frame. A pad's cones and a level effect's, drawn one after the other with these values equal,
+ * are the same look: three re-runs a material's whole uniform setup (`setProgram`, 17% of the main
+ * thread) whenever consecutive draws change material object, so one material per key is what the
+ * draws need.
+ */
+export function volumeMaterialKey(volume: LightVolume): string {
+  return `${volume.centerOffset}|${volume.volumeFalloff}|${exposureShare(volume)}`
+}
+
+interface SharedVolumeMaterial {
+  material: THREE.ShaderMaterial
+  /** How many meshes draw with it; the module disposes it when the last one releases it. */
+  refs: number
+}
+
+/** The shared volume materials by key. Module-level: the owners (the pad layer, a level's effects)
+ *  differ, the look does not, and each owner disposes its own meshes and nothing else. */
+const sharedVolumeMaterials = new Map<string, SharedVolumeMaterial>()
+
+function volumeMaterial(volume: LightVolume): THREE.ShaderMaterial {
+  const key = volumeMaterialKey(volume)
+  const known = sharedVolumeMaterials.get(key)
+  if (known) {
+    known.refs += 1
+    return known.material
+  }
+  const material = new THREE.ShaderMaterial({
+    vertexShader: VERTEX,
+    fragmentShader: FRAGMENT,
+    uniforms: {
+      centerOffset: { value: volume.centerOffset },
+      volumeFalloff: { value: volume.volumeFalloff },
+      uExposure: { value: 1 },
+      uExposureShare: { value: exposureShare(volume) },
+    },
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    transparent: true,
+    side: THREE.DoubleSide,
+  })
+  // The share of the view's exposure, against the exposure the output pass applies to everything.
+  material.onBeforeRender = (renderer) => {
+    material.uniforms.uExposure.value = shieldExposure(material.uniforms.uExposureShare.value, renderer.toneMappingExposure)
+  }
+  drawOnce(material)
+  sharedVolumeMaterials.set(key, { material, refs: 1 })
+  return material
+}
+
+/** releaseVolumeMaterial gives back one mesh's hold on its volume's material; disposed at the last. */
+function releaseVolumeMaterial(volume: LightVolume): void {
+  const key = volumeMaterialKey(volume)
+  const known = sharedVolumeMaterials.get(key)
+  if (!known) return
+  known.refs -= 1
+  if (known.refs <= 0) {
+    sharedVolumeMaterials.delete(key)
+    known.material.dispose()
+  }
+}
+
 /** One drawn light volume: its quads, rebuilt every frame for the camera. */
 export class LightVolumeMesh {
   readonly mesh: THREE.Mesh
@@ -185,25 +252,10 @@ export class LightVolumeMesh {
     this.geometry.setAttribute('light', new THREE.BufferAttribute(this.lights, 3).setUsage(THREE.DynamicDrawUsage))
     this.geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2))
     this.geometry.setIndex(index)
-    const material = new THREE.ShaderMaterial({
-      vertexShader: VERTEX,
-      fragmentShader: FRAGMENT,
-      uniforms: {
-        centerOffset: { value: volume.centerOffset },
-        volumeFalloff: { value: volume.volumeFalloff },
-        uExposure: { value: 1 },
-        uExposureShare: { value: exposureShare(volume) },
-      },
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      transparent: true,
-      side: THREE.DoubleSide,
-    })
-    // The share of the view's exposure, against the exposure the output pass applies to everything.
-    material.onBeforeRender = (renderer) => {
-      material.uniforms.uExposure.value = shieldExposure(material.uniforms.uExposureShare.value, renderer.toneMappingExposure)
-    }
-    this.mesh = new THREE.Mesh(this.geometry, drawOnce(material))
+    // One material per state, held by reference count (volumeMaterialKey): the cones of a pad and
+    // the volumes of a level with these values equal draw the same look, and a material object per
+    // mesh made three re-run its uniform setup on every draw that changed it.
+    this.mesh = new THREE.Mesh(this.geometry, volumeMaterial(volume))
     this.mesh.frustumCulled = false
   }
 
@@ -255,7 +307,9 @@ export class LightVolumeMesh {
 
   dispose(): void {
     this.geometry.dispose()
-    ;(this.mesh.material as THREE.Material).dispose()
+    // The material is shared by every mesh of its state: this mesh releases its hold, and the last
+    // one out disposes it (releaseVolumeMaterial).
+    releaseVolumeMaterial(this.volume)
   }
 }
 

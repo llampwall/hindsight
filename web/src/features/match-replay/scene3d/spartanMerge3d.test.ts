@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { fixtureClips } from '../test/spartanClips'
 import { spartanSkeleton } from '../test/spartanSkeleton'
-import { moveAfterAoObjects } from './afterAoLayer3d'
+import { AFTER_AO_LAYER, moveAfterAoObjects } from './afterAoLayer3d'
 import type { CoatPaint } from './armorCoat3d'
 import { neutralPaint } from './armorCoating3d'
 import { MERGED_PROGRAM_KEY, ROW_ATTRIBUTE } from './armorMerged3d'
@@ -289,10 +289,13 @@ describe('SpartanMerge', () => {
     const merge = SpartanMerge.build(b.root, b.skeleton, b.own)
     merge.update()
     const fallbacks = spartanMergeStats().fallbacks
+    const transparent = spartanMergeStats().fallbackReasons.transparent ?? 0
     cloak(b.own, 1)
     merge.update()
     expect(merge.merged).toBe(false)
     expect(spartanMergeStats().fallbacks).toBe(fallbacks + 1)
+    // The fall says why: the pieces' materials are transparent.
+    expect(spartanMergeStats().fallbackReasons.transparent ?? 0).toBe(transparent + 1)
     for (const p of b.merged) expect(p.layers.mask).toBe(1)
     // The after-occlusion walk takes the see-through pieces off layer 0; camo lasts past a recheck.
     moveAfterAoObjects(b.root)
@@ -310,6 +313,7 @@ describe('SpartanMerge', () => {
     expect(merge.merged).toBe(true)
     expect(merge.fallenBackForGood).toBe(false)
     expect(spartanMergeStats().fallbacks).toBe(fallbacks)
+    expect(spartanMergeStats().fallbackReasons.transparent ?? 0).toBe(transparent)
     for (const p of b.merged) expect(p.layers.mask).toBe(MERGED_BIT)
     merge.release()
   })
@@ -344,13 +348,41 @@ describe('SpartanMerge', () => {
     merge.update()
     expect(merge.merged).toBe(true)
     for (const m of materials) expect(m.envMap).toBeNull()
-    // Pieces of one group with different probes: the pieces draw.
+    // Pieces of one group with different probes: the pieces draw, and the fall says why.
+    const mismatched = spartanMergeStats().fallbackReasons['probe-mismatch'] ?? 0
     ;(b.leg.material as THREE.MeshStandardMaterial).envMap = probe
     merge.update()
     expect(merge.merged).toBe(false)
+    expect(spartanMergeStats().fallbackReasons['probe-mismatch'] ?? 0).toBe(mismatched + 1)
     ;(b.leg.material as THREE.MeshStandardMaterial).envMap = null
     merge.update()
     expect(merge.merged).toBe(true)
+    expect(spartanMergeStats().fallbackReasons['probe-mismatch'] ?? 0).toBe(mismatched)
+    merge.release()
+  })
+
+  it('a level probe written every frame (the player inside a reflection volume) keeps the merge merged across rechecks', () => {
+    const b = body()
+    on(true)
+    const merge = SpartanMerge.build(b.root, b.skeleton, b.own)
+    merge.update()
+    expect(merge.merged).toBe(true)
+    const broken = spartanMergeStats().fallbackReasons.broken ?? 0
+    // `Lighting.reflectionAt` inside a level probe's volume carries `level: true`, and
+    // `assignPlayerProbe` writes it on the pieces' materials every frame: `uLevelReflection` flips
+    // off the 0 the merge surveyed. `mirror` carries the flag onto the merged materials, so the
+    // recheck must not give up on it (it broke every merge of a player in a volume).
+    assignPlayerProbes(b.own, { probe: new THREE.Texture(), intensity: 1, level: true })
+    for (let i = 0; i <= RECHECK_FRAMES; i++) merge.update()
+    expect(merge.fallenBackForGood).toBe(false)
+    expect(merge.merged).toBe(true)
+    expect(spartanMergeStats().fallbackReasons.broken ?? 0).toBe(broken)
+    // Crossing into a captured-probe region (`level: false`): still merged, still followed.
+    assignPlayerProbes(b.own, { probe: new THREE.Texture(), intensity: 1, level: false })
+    for (let i = 0; i <= RECHECK_FRAMES; i++) merge.update()
+    expect(merge.fallenBackForGood).toBe(false)
+    expect(merge.merged).toBe(true)
+    expect(spartanMergeStats().fallbackReasons.broken ?? 0).toBe(broken)
     merge.release()
   })
 
@@ -359,31 +391,46 @@ describe('SpartanMerge', () => {
     on(true)
     const merge = SpartanMerge.build(b.root, b.skeleton, b.own)
     merge.update()
+    // Each fall names its condition, and clearing it takes the name back.
+    const r = spartanMergeStats().fallbackReasons
+    const hidden0 = r.hidden ?? 0
+    const pose0 = r['pose-changed'] ?? 0
+    const scale0 = r['non-uniform-scale'] ?? 0
+    const bind0 = r['bind-changed'] ?? 0
     b.helmet.visible = false
     merge.update()
     expect(merge.merged).toBe(false)
+    expect(r.hidden ?? 0).toBe(hidden0 + 1)
     b.helmet.visible = true
     merge.update()
     expect(merge.merged).toBe(true)
+    expect(r.hidden ?? 0).toBe(hidden0)
     const x = b.anchor.position.x
     b.anchor.position.x += 0.01
     merge.update()
     expect(merge.merged).toBe(false)
+    expect(r['pose-changed'] ?? 0).toBe(pose0 + 1)
     b.anchor.position.x = x
     merge.update()
     expect(merge.merged).toBe(true)
+    expect(r['pose-changed'] ?? 0).toBe(pose0)
     const head = b.bones.find((o) => o.name === 'b_head') as THREE.Bone
     head.scale.set(1, 1.2, 1)
     merge.update()
     expect(merge.merged).toBe(false)
+    expect(r['non-uniform-scale'] ?? 0).toBe(scale0 + 1)
     head.scale.setScalar(1.2)
     merge.update()
     expect(merge.merged).toBe(true)
+    expect(r['non-uniform-scale'] ?? 0).toBe(scale0)
     // A piece bound again.
     b.chest.bind(b.skeleton, new THREE.Matrix4().makeTranslation(0, 0.1, 0))
     merge.update()
     expect(merge.merged).toBe(false)
+    expect(r['bind-changed'] ?? 0).toBe(bind0 + 1)
     merge.release()
+    // Released while fallen back: the reason comes back with the count.
+    expect(r['bind-changed'] ?? 0).toBe(bind0)
   })
 
   it('a group whose pieces carry a graft the merge cannot give keeps its own draws, reported as keyMismatch', () => {
@@ -564,5 +611,40 @@ describe('the copy\'s paths', () => {
     expect(a.shell?.meshes.some((m) => m.geometry === next[0].geometry)).toBe(false)
     wearSpartan(a, null)
     expect(next[0].parent).toBeNull()
+  })
+
+  it('a hidden copy (first person) is left out of the merge; its stranded pieces heal when it shows', () => {
+    on(true)
+    const s = source()
+    const copy = copySpartan(s, RED, dressFor(s)) as NonNullable<ReturnType<typeof copySpartan>>
+    syncSpartanMerge(copy)
+    const merge = copy.merge as SpartanMerge
+    expect(merge.merged).toBe(true)
+    const fallbacks = spartanMergeStats().fallbacks
+    const layerChanged = spartanMergeStats().fallbackReasons['layer-changed'] ?? 0
+    // Camo strands the pieces on the after-occlusion layer (the walk moves them, marked moved),
+    // then ends. The walk's undo is the only writer that gives a piece its layer back, and it runs
+    // on a frame the copy is visible: a hidden copy's merge must not be asked meanwhile (it fell
+    // back on the stranded layer for as long as the first-person player's body was hidden).
+    cloak(copy.materials, 1)
+    syncSpartanMerge(copy)
+    moveAfterAoObjects(copy.rig.root)
+    for (const p of merge.parts) expect(p.mesh.layers.mask).toBe(1 << AFTER_AO_LAYER)
+    cloak(copy.materials, 0)
+    copy.rig.root.visible = false // first person (`showWeapon`)
+    moveAfterAoObjects(copy.rig.root) // the walk skips the hidden subtree: the pieces stay stranded
+    for (const p of merge.parts) expect(p.mesh.layers.mask).toBe(1 << AFTER_AO_LAYER)
+    syncSpartanMerge(copy)
+    expect(merge.merged).toBe(false)
+    expect(spartanMergeStats().fallbacks).toBe(fallbacks) // hidden: off and uncounted, like under camo
+    expect(spartanMergeStats().fallbackReasons['layer-changed'] ?? 0).toBe(layerChanged)
+    copy.rig.root.visible = true
+    moveAfterAoObjects(copy.rig.root) // the undo runs now: the pieces are back on layer 0
+    syncSpartanMerge(copy)
+    expect(merge.merged).toBe(true)
+    for (const p of merge.parts) expect(p.mesh.layers.mask).toBe(MERGED_BIT)
+    expect(spartanMergeStats().fallbacks).toBe(fallbacks)
+    expect(spartanMergeStats().fallbackReasons['layer-changed'] ?? 0).toBe(layerChanged)
+    releaseSpartan(copy)
   })
 })
