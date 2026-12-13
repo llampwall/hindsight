@@ -29,6 +29,10 @@
     error the page reports, stops the script. -SkipLoadCheck skips it.
 
     Any failing step stops the script with a non-zero exit and a clear message.
+
+    Set $env:IT3D_PERF_BUILD='1' before running for an unminified web build for profiling: the
+    child npm/vite build inherits the variable, and function names survive for CPU profiles
+    (web\vite.config.ts, tools\theater.mjs profile).
 #>
 param(
     [Parameter(Mandatory = $true)]
