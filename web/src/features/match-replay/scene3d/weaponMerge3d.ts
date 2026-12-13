@@ -37,6 +37,17 @@
  * grafts once (verified); anything else, or a rebuild that still differs, leaves the parts on their
  * own draws for good.
  *
+ * LIVE STATE. The probe (`playerProbe3d.assignPlayerProbes`, written on the instance's painted
+ * materials every frame — the environment map, its intensity, the level-reflection flag
+ * `uLevelReflection`, the probe atlas's slot) and the opacity are mirrored from each group's first
+ * part onto its merged material every frame it draws (`mirror`); the instance draws merged only
+ * while all its parts carry the same values (`liveDrawableReason`, 'probe-mismatch'). The mirrored
+ * state leaves those values out of what `recheck` compares (a uniform is no part of any program's
+ * key), so a player crossing between a level probe's volume and a captured probe — the flag flipping
+ * on every material at once — is no state the merge cannot follow (the same fix as the Spartan
+ * body's, 9d0cd750; the compared graft values left `uLevelReflection` in, so the flip broke the
+ * instances it touched, for good and silently).
+ *
  * Kept on their own draws (`plainPart`): anything not a painted rigid mesh (energy fields,
  * holograms, outline hulls, decals, the merged shadow mesh), multi-material meshes, meshes with a
  * render hook, morphs, partial draw ranges, mirrored transforms, transparent, alpha-tested,
@@ -48,15 +59,18 @@
  * label edges and launch speckle; about 70-100 draws saved). `window.__it3dWeaponMerge = false`
  * turns it off (nothing is built and nothing moves).
  * `window.__it3dWeaponMergeStats` publishes the instances, the merged ones, the draws saved, the
- * instances fallen back, and the store's arrays and layers.
+ * instances fallen back (and, per `fallbackReasons`, the first condition each of those falls on),
+ * and the store's arrays and layers.
  */
 import * as THREE from 'three'
 
+import { levelReflectionOf, setLevelReflection } from './bakedLightShader'
 import { BODY_SHADOW_NAME, WEAPON_SHADOW_NAME } from './bodyShadow3d'
 import {
   PieceMerge, plainPaintedMesh, resetSharedStore, rigidPlacement, sharedStore, storeCounts, surveyPart, under,
   type MergeKind, type Part, type Standard,
 } from './pieceMerge3d'
+import { probeSlotOf, setProbeSlot } from './probeAtlas3d'
 import type { TextureArrayStore } from './textureArrayStore3d'
 import { CHARM_NAME } from './weaponCharm3d'
 
@@ -75,6 +89,11 @@ export interface WeaponMergeStats {
   drawsSaved: number
   /** Instances on their parts' draws now while the switch is on (a fallback condition holds). */
   fallbacks: number
+  /** Per reason, how many of those instances fell back on it: the first condition that holds, in the
+   *  order `pieceMerge3d` checks them ('broken', 'material-swapped', 'version-changed',
+   *  'transparent' — camo —, 'alpha-test', 'material-hidden', 'geometry-swapped', 'layer-changed',
+   *  'hidden', 'array-broken', 'probe-mismatch', 'unknown': none holds). Their sum is `fallbacks`. */
+  fallbackReasons: Record<string, number>
   arrays: number
   layers: number
   /** Groups left on their parts' draws because the merged material could not carry their grafts. */
@@ -96,7 +115,7 @@ export function weaponMergeOn(): boolean {
   return typeof window !== 'undefined' && window.__it3dWeaponMerge !== false
 }
 
-const stats: WeaponMergeStats = { instances: 0, merged: 0, drawsSaved: 0, fallbacks: 0, arrays: 0, layers: 0, keyMismatch: 0, lastMismatch: null }
+const stats: WeaponMergeStats = { instances: 0, merged: 0, drawsSaved: 0, fallbacks: 0, fallbackReasons: {}, arrays: 0, layers: 0, keyMismatch: 0, lastMismatch: null }
 
 function publish(): void {
   const counts = storeCounts()
@@ -116,7 +135,9 @@ const WEAPON_KIND: MergeKind = {
   publish,
   count: (delta) => { stats.instances += delta },
   skeleton: null,
-  mirrored: false,
+  // The probe and the opacity change live (`playerProbe3d`, camo): mirrored every frame it draws,
+  // left out of the compared state (see the file's head).
+  mirrored: true,
 }
 
 /**
@@ -146,7 +167,9 @@ export function surveyParts(root: THREE.Object3D, arrays: TextureArrayStore): Pa
     if (o === root || !plainPart(o) || underCharm(o, root)) return
     const matrix = under(o, root, new THREE.Matrix4())
     if (!matrix || matrix.determinant() <= 0) return
-    const part = surveyPart(o, rigidPlacement(matrix), arrays, out.length)
+    // Mirrored like the kind: the live values (the probe, the opacity) stay out of the signature
+    // and the state `recheck` compares; `mirror` carries them onto the merged materials.
+    const part = surveyPart(o, rigidPlacement(matrix), arrays, out.length, true)
     if (part) out.push(part)
   })
   return out
@@ -166,6 +189,49 @@ export class WeaponMerge extends PieceMerge {
    */
   static build(root: THREE.Object3D, tag: unknown = null): WeaponMerge {
     return new WeaponMerge(root, tag)
+  }
+
+  /**
+   * liveDrawableReason: each group's parts carry the same probe, intensity, level-reflection flag
+   * and opacity (the merged material mirrors the first's); no allocation. The same checks
+   * `liveDrawable` runs, naming the first that fails.
+   */
+  protected override liveDrawableReason(): string | null {
+    const draws = this.drawList()
+    for (let d = 0; d < draws.length; d++) {
+      const parts = draws[d].group.parts
+      const first = parts[0].material
+      for (let k = 1; k < parts.length; k++) {
+        const m = parts[k].material
+        if (m.envMap !== first.envMap || m.envMapIntensity !== first.envMapIntensity || m.opacity !== first.opacity || levelReflectionOf(m) !== levelReflectionOf(first)) return 'probe-mismatch'
+      }
+    }
+    return null
+  }
+
+  /**
+   * mirror gives each merged material its group's probe, intensity, level-reflection flag and
+   * opacity (`assignPlayerProbe`'s recompile rule), every frame it draws — the same values the
+   * Spartan body's merge mirrors (`spartanMerge3d`), so a probe flip on the instance's materials
+   * (a player crossing between a level probe's volume and a captured probe) draws through.
+   */
+  protected override mirror(): void {
+    const draws = this.drawList()
+    for (let d = 0; d < draws.length; d++) {
+      const src = draws[d].group.parts[0].material
+      const dst = draws[d].mesh.material as THREE.MeshStandardMaterial
+      if (dst.envMap !== src.envMap) {
+        // Only the probe <-> no-probe toggle recompiles (`playerProbe3d.assignPlayerProbe`).
+        if ((dst.envMap === null) !== (src.envMap === null)) dst.needsUpdate = true
+        dst.envMap = src.envMap
+      }
+      dst.envMapIntensity = src.envMapIntensity
+      // A uniform, no recompile: a level probe is not dimmed by the baked ratio (`playerProbe3d`).
+      setLevelReflection(dst, levelReflectionOf(src) > 0.5)
+      // The probe atlas's slot, a uniform too (`playerProbe3d`: the weapon on the level's reflection).
+      setProbeSlot(dst, probeSlotOf(src).value)
+      dst.opacity = src.opacity
+    }
   }
 
   /** update merges or falls back for this frame; `on`: the switch. */

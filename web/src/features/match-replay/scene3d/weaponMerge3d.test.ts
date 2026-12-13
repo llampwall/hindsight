@@ -11,6 +11,7 @@ import { packAtlas } from './bakedLight'
 import { BakedLight, bakedLightOf, levelReflectionOf, setLevelReflection } from './bakedLightShader'
 import { graftHeroLights } from './heroLightShader3d'
 import { guardLevelFog } from './lighting'
+import { probeSlotOf, setProbeSlot } from './probeAtlas3d'
 import { glowMaterialOf } from './pickups3d'
 import { WEAPON_SHADOW_NAME, buildRigidShadow, maskMergeOf } from './bodyShadow3d'
 import { MERGED_PIECE_LAYER, OCCLUDED_LAYER, PlayerHide, seeOccluded } from './playerHide3d'
@@ -286,24 +287,94 @@ describe('graft parity', () => {
     other.release()
   })
 
-  it('parts whose per-material graft values differ do not share a group; a change after the build falls back', () => {
+  it('the mirrored state leaves the probe values out of the groups and the recheck: a flip on every part draws through, a mismatch falls back', () => {
     const w = weapon()
     setLevelReflection(w.b.material as THREE.Material, true)
     ;(w.d.material as THREE.MeshStandardMaterial).envMap = new THREE.Texture()
     const store = new TextureArrayStore()
     const groups = groupParts(surveyParts(w.root, store))
     const groupOf = (m: THREE.Mesh) => groups.findIndex((g) => g.parts.some((p) => p.mesh === m))
-    expect(groupOf(w.b)).not.toBe(groupOf(w.a))
-    expect(groupOf(w.d)).not.toBe(groupOf(w.a))
+    // The level-reflection flag is a uniform: w.b shares w.a's group (the mirrored signature).
+    expect(groupOf(w.b)).toBe(groupOf(w.a))
     store.dispose()
-    const v = weapon()
+    // The parts' probes differ (w.d carries one, w.a and w.b none): the parity check keeps the
+    // instance on its parts' draws, named 'probe-mismatch'.
     on(true)
+    const mismatched = WeaponMerge.build(w.root)
+    const before = weaponMergeStats().fallbackReasons['probe-mismatch'] ?? 0
+    mismatched.update()
+    expect(mismatched.merged).toBe(false)
+    expect(weaponMergeStats().fallbackReasons['probe-mismatch']).toBe(before + 1)
+    for (const p of w.merged) expect(p.layers.mask).toBe(1)
+    mismatched.release()
+    // The flip every material takes at once (one probe per instance, `assignPlayerProbes`): the
+    // merge follows it, the merged materials carry it, no fallback.
+    const v = weapon()
     const merge = WeaponMerge.build(v.root)
     merge.update()
-    setLevelReflection(v.a.material as THREE.Material, true)
+    expect(merge.merged).toBe(true)
+    for (const p of v.merged) setLevelReflection(p.material as THREE.Material, true)
     for (let i = 0; i < RECHECK_FRAMES; i++) merge.update()
+    expect(merge.merged).toBe(true)
+    for (const m of mergedMeshes(v.root)) expect(levelReflectionOf(m.material as THREE.Material)).toBe(1)
+    // One part's flag alone diverges: the parity check takes the instance back to its parts, and
+    // the reason is counted; put back in parity, it merges again.
+    setLevelReflection(v.c2.material as THREE.Material, false)
+    merge.update()
     expect(merge.merged).toBe(false)
-    expect(v.a.layers.mask).toBe(1)
+    for (const p of v.merged) expect(p.layers.mask).toBe(1)
+    setLevelReflection(v.c2.material as THREE.Material, true)
+    merge.update()
+    expect(merge.merged).toBe(true)
+    merge.release()
+  })
+
+  it('mirror carries the group\'s probe, intensity, level-reflection flag, atlas slot and opacity onto the merged materials', () => {
+    const w = weapon()
+    const probe = new THREE.Texture()
+    for (const p of w.merged) {
+      const m = p.material as THREE.MeshStandardMaterial
+      m.envMap = probe
+      m.envMapIntensity = 1.5
+      setLevelReflection(m, true)
+      setProbeSlot(m, 3)
+    }
+    on(true)
+    const merge = WeaponMerge.build(w.root)
+    merge.update()
+    expect(merge.merged).toBe(true)
+    for (const m of mergedMeshes(w.root)) {
+      const mat = m.material as THREE.MeshStandardMaterial
+      expect(mat.envMap).toBe(probe)
+      expect(mat.envMapIntensity).toBe(1.5)
+      expect(levelReflectionOf(mat)).toBe(1)
+      expect(probeSlotOf(mat).value).toBe(3)
+    }
+    // A later flip on the parts' materials draws through the merged ones.
+    const other = new THREE.Texture()
+    for (const p of w.merged) (p.material as THREE.MeshStandardMaterial).envMap = other
+    merge.update()
+    expect(merge.merged).toBe(true)
+    for (const m of mergedMeshes(w.root)) expect((m.material as THREE.MeshStandardMaterial).envMap).toBe(other)
+    merge.release()
+  })
+
+  it('the fallen-back instances name the first condition each falls on, and its clearing takes the name back', () => {
+    const w = weapon()
+    on(true)
+    const merge = WeaponMerge.build(w.root)
+    merge.update()
+    const reasons = weaponMergeStats().fallbackReasons
+    const before = reasons['transparent'] ?? 0
+    // Camo: the part's material turns transparent.
+    ;(w.a.material as THREE.MeshStandardMaterial).transparent = true
+    merge.update()
+    expect(merge.merged).toBe(false)
+    expect(reasons['transparent']).toBe(before + 1)
+    ;(w.a.material as THREE.MeshStandardMaterial).transparent = false
+    merge.update()
+    expect(merge.merged).toBe(true)
+    expect(reasons['transparent']).toBe(before)
     merge.release()
   })
 
