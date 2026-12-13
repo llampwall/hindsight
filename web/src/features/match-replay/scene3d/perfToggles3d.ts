@@ -22,6 +22,8 @@ import { readStoredFlag, subscribePreference, subscribeReset } from '../settings
  *  - map, variant: the map's and the variant layer's meshes (drawn and shadow casting)
  *  - backFaces: the dark back faces of the map's and layer's structure (`backFaces3d`)
  *  - depthPrepass: the map's merged surfaces draw their depth first, so hidden ones are not shaded (`depthPrepass3d`)
+ *  - programSort: the opaque draws group by the program three last used for their material (`opaqueSort3d`);
+ *    off, three's own painter order, for the program-switch A/B
  *  - liveUploads: effect pools and strips upload only what changed in their live front (`liveUpload3d`); off, the whole array every frame
  *  - shadows: the shadow map follows the replay (off: it keeps its last state)
  *  - shadowSplit: the static map is kept in the shadow map (`shadowSplit3d`; off: every caster each update)
@@ -54,6 +56,7 @@ export interface PerfToggles {
   variant: boolean
   backFaces: boolean
   depthPrepass: boolean
+  programSort: boolean
   liveUploads: boolean
   shadows: boolean
   shadowSplit: boolean
@@ -82,6 +85,7 @@ export const PERF_TOGGLES_DEFAULT: Readonly<PerfToggles> = Object.freeze({
   variant: true,
   backFaces: true,
   depthPrepass: true,
+  programSort: true,
   liveUploads: true,
   shadows: true,
   shadowSplit: true,
@@ -99,7 +103,7 @@ export const PERF_TOGGLES_DEFAULT: Readonly<PerfToggles> = Object.freeze({
   pixelRatio: null,
 })
 
-const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify'] as const
+const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify'] as const
 
 /** The pixel ratios accepted from the console. */
 const RATIO_MIN = 0.25
