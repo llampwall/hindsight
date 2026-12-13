@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { fixtureClips } from '../test/spartanClips'
 import { spartanSkeleton } from '../test/spartanSkeleton'
-import { moveAfterAoObjects } from './afterAoLayer3d'
+import { AFTER_AO_LAYER, moveAfterAoObjects } from './afterAoLayer3d'
 import type { CoatPaint } from './armorCoat3d'
 import { neutralPaint } from './armorCoating3d'
 import { MERGED_PROGRAM_KEY, ROW_ATTRIBUTE } from './armorMerged3d'
@@ -611,5 +611,40 @@ describe('the copy\'s paths', () => {
     expect(a.shell?.meshes.some((m) => m.geometry === next[0].geometry)).toBe(false)
     wearSpartan(a, null)
     expect(next[0].parent).toBeNull()
+  })
+
+  it('a hidden copy (first person) is left out of the merge; its stranded pieces heal when it shows', () => {
+    on(true)
+    const s = source()
+    const copy = copySpartan(s, RED, dressFor(s)) as NonNullable<ReturnType<typeof copySpartan>>
+    syncSpartanMerge(copy)
+    const merge = copy.merge as SpartanMerge
+    expect(merge.merged).toBe(true)
+    const fallbacks = spartanMergeStats().fallbacks
+    const layerChanged = spartanMergeStats().fallbackReasons['layer-changed'] ?? 0
+    // Camo strands the pieces on the after-occlusion layer (the walk moves them, marked moved),
+    // then ends. The walk's undo is the only writer that gives a piece its layer back, and it runs
+    // on a frame the copy is visible: a hidden copy's merge must not be asked meanwhile (it fell
+    // back on the stranded layer for as long as the first-person player's body was hidden).
+    cloak(copy.materials, 1)
+    syncSpartanMerge(copy)
+    moveAfterAoObjects(copy.rig.root)
+    for (const p of merge.parts) expect(p.mesh.layers.mask).toBe(1 << AFTER_AO_LAYER)
+    cloak(copy.materials, 0)
+    copy.rig.root.visible = false // first person (`showWeapon`)
+    moveAfterAoObjects(copy.rig.root) // the walk skips the hidden subtree: the pieces stay stranded
+    for (const p of merge.parts) expect(p.mesh.layers.mask).toBe(1 << AFTER_AO_LAYER)
+    syncSpartanMerge(copy)
+    expect(merge.merged).toBe(false)
+    expect(spartanMergeStats().fallbacks).toBe(fallbacks) // hidden: off and uncounted, like under camo
+    expect(spartanMergeStats().fallbackReasons['layer-changed'] ?? 0).toBe(layerChanged)
+    copy.rig.root.visible = true
+    moveAfterAoObjects(copy.rig.root) // the undo runs now: the pieces are back on layer 0
+    syncSpartanMerge(copy)
+    expect(merge.merged).toBe(true)
+    for (const p of merge.parts) expect(p.mesh.layers.mask).toBe(MERGED_BIT)
+    expect(spartanMergeStats().fallbacks).toBe(fallbacks)
+    expect(spartanMergeStats().fallbackReasons['layer-changed'] ?? 0).toBe(layerChanged)
+    releaseSpartan(copy)
   })
 })
