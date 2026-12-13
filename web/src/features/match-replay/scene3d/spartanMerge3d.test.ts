@@ -361,6 +361,31 @@ describe('SpartanMerge', () => {
     merge.release()
   })
 
+  it('a level probe written every frame (the player inside a reflection volume) keeps the merge merged across rechecks', () => {
+    const b = body()
+    on(true)
+    const merge = SpartanMerge.build(b.root, b.skeleton, b.own)
+    merge.update()
+    expect(merge.merged).toBe(true)
+    const broken = spartanMergeStats().fallbackReasons.broken ?? 0
+    // `Lighting.reflectionAt` inside a level probe's volume carries `level: true`, and
+    // `assignPlayerProbe` writes it on the pieces' materials every frame: `uLevelReflection` flips
+    // off the 0 the merge surveyed. `mirror` carries the flag onto the merged materials, so the
+    // recheck must not give up on it (it broke every merge of a player in a volume).
+    assignPlayerProbes(b.own, { probe: new THREE.Texture(), intensity: 1, level: true })
+    for (let i = 0; i <= RECHECK_FRAMES; i++) merge.update()
+    expect(merge.fallenBackForGood).toBe(false)
+    expect(merge.merged).toBe(true)
+    expect(spartanMergeStats().fallbackReasons.broken ?? 0).toBe(broken)
+    // Crossing into a captured-probe region (`level: false`): still merged, still followed.
+    assignPlayerProbes(b.own, { probe: new THREE.Texture(), intensity: 1, level: false })
+    for (let i = 0; i <= RECHECK_FRAMES; i++) merge.update()
+    expect(merge.fallenBackForGood).toBe(false)
+    expect(merge.merged).toBe(true)
+    expect(spartanMergeStats().fallbackReasons.broken ?? 0).toBe(broken)
+    merge.release()
+  })
+
   it('falls back when a piece hides, an accessory moves under its bone, or its bone scales unevenly; merges again once it clears', () => {
     const b = body()
     on(true)

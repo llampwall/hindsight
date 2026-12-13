@@ -31,10 +31,11 @@
  * carry `noOutline` (the shells and the mask skip them) and are culled like the pieces: they are
  * skinned meshes of the registered body (`bodyCull3d.refreshBody`), fitted to its pelvis sphere.
  *
- * LIVE STATE. The probe (`playerProbe3d`, written on the pieces' materials every frame) and the
- * opacity (`avatar3d.cloak`) are mirrored from each group's first piece onto its merged material
- * every frame it draws, the same probe, the same intensity, the same null to non-null recompile;
- * the group draws merged only while all its pieces carry the same values. Camo turns the pieces
+ * LIVE STATE. The probe (`playerProbe3d`, written on the pieces' materials every frame — the
+ * environment map, its intensity and the level-reflection flag `uLevelReflection`) and the opacity
+ * (`avatar3d.cloak`) are mirrored from each group's first piece onto its merged material every
+ * frame it draws, the same probe, the same intensity, the same level-reflection flag, the same null
+ * to non-null recompile; the group draws merged only while all its pieces carry the same values. Camo turns the pieces
  * transparent: the copy falls back to the pieces until it ends (and the after-occlusion walk has
  * put them back on layer 0). `liveDrawable` also falls back when a piece's transform under its bone
  * (or the root) changed since the merge, a skinned piece was bound again, or a rigid accessory's
@@ -295,8 +296,8 @@ export class SpartanMerge extends PieceMerge {
   }
 
   /**
-   * liveDrawableReason: each group's pieces carry the same probe, intensity and opacity (the merged
-   * material mirrors the first's); every piece hangs where it was merged; a skinned piece keeps its
+   * liveDrawableReason: each group's pieces carry the same probe, intensity, level-reflection flag
+   * and opacity (the merged material mirrors the first's); every piece hangs where it was merged; a skinned piece keeps its
    * skeleton and bind; a rigid piece's bone chain carries a uniform scale. No allocation. The same
    * checks `liveDrawable` runs, naming the first that fails.
    */
@@ -307,7 +308,7 @@ export class SpartanMerge extends PieceMerge {
       const first = parts[0].material
       for (let k = 1; k < parts.length; k++) {
         const m = parts[k].material
-        if (m.envMap !== first.envMap || m.envMapIntensity !== first.envMapIntensity || m.opacity !== first.opacity) return 'probe-mismatch'
+        if (m.envMap !== first.envMap || m.envMapIntensity !== first.envMapIntensity || m.opacity !== first.opacity || levelReflectionOf(m) !== levelReflectionOf(first)) return 'probe-mismatch'
       }
     }
     const nodes = this.nodes

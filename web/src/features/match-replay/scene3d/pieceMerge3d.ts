@@ -36,16 +36,16 @@
  * `RECHECK_FRAMES` frames, `recheck` compares the pieces' grafts and per-material state with the
  * merge's: a graft added since rebuilds the merged material's grafts once (verified); anything
  * else, or a rebuild that still differs, leaves the pieces on their own draws for good. A kind with
- * `mirrored` state (a Spartan: its probe and opacity change live, `playerProbe3d`, camo) leaves
- * those values out of the compared state, copies them onto the merged materials every frame it
- * draws (`mirror`), and only rechecks while the live checks pass (camo changes the state the
- * recheck compares until it ends).
+ * `mirrored` state (a Spartan: its probe — the environment map, its intensity, the level-
+ * reflection flag — and the opacity change live, `playerProbe3d`, camo) leaves those values out of
+ * the compared state, copies them onto the merged materials every frame it draws (`mirror`), and
+ * only rechecks while the live checks pass (camo changes the state the recheck compares until it
+ * ends).
  */
 import * as THREE from 'three'
 
 import { ARMOR_PROGRAM_KEY, ARMOR_UV_ATTRIBUTE } from './armorMaterial3d'
 import { MERGED_PROGRAM_KEY, ROW_ATTRIBUTE, disposeMergedMaterial, mergedArmorMaterial, type MergedArmorInput } from './armorMerged3d'
-import { levelReflectionOf } from './bakedLightShader'
 import { linkThenShow } from './compileReady3d'
 import { graftSuffix, graftValues, replayGrafts } from './materialGrafts3d'
 import { PaintTable } from './paintTable3d'
@@ -171,7 +171,11 @@ export function plainPaintedMesh(o: THREE.Object3D): o is THREE.Mesh<THREE.Buffe
  * and so are the values the grafts keep per material (`materialGrafts3d.graftValues`:
  * `uLevelReflection`, the environment map and its intensity) and the normal map's transform (the
  * merged draw carries one). `mirrored`: the values a mirrored merge copies live (the environment
- * map, its intensity, the opacity) are left out, `uLevelReflection` kept.
+ * map, its intensity, the level-reflection flag `uLevelReflection`, the opacity) are left out —
+ * `mirror` carries them every frame it draws and a uniform is no part of any program's key, so a
+ * piece's flag flipping with its probe (`assignPlayerProbe` writes the carried reflection's level
+ * every frame; a player crossing between a level probe's volume and a captured probe flips it) is
+ * no state the merge cannot follow.
  */
 export function materialSignature(mesh: THREE.Mesh<THREE.BufferGeometry, Standard>, withKey = true, mirrored = false): string {
   const m = mesh.material
@@ -179,7 +183,7 @@ export function materialSignature(mesh: THREE.Mesh<THREE.BufferGeometry, Standar
   const n = m.normalMap
   if (n?.matrixAutoUpdate) n.updateMatrix()
   return [
-    withKey ? m.customProgramCacheKey() : '', mirrored ? `${levelReflectionOf(m)}` : graftValues(m), m.side, m.shadowSide, m.flatShading, m.fog, mirrored ? '~' : m.opacity, m.blending,
+    withKey ? m.customProgramCacheKey() : '', mirrored ? '~' : graftValues(m), m.side, m.shadowSide, m.flatShading, m.fog, mirrored ? '~' : m.opacity, m.blending,
     m.blendSrc, m.blendDst, m.blendEquation, m.blendSrcAlpha, m.blendDstAlpha, m.blendEquationAlpha,
     m.depthFunc, m.depthTest, m.depthWrite, m.colorWrite, m.stencilWrite, m.stencilWriteMask, m.stencilFunc,
     m.stencilRef, m.stencilFuncMask, m.stencilFail, m.stencilZFail, m.stencilZPass,
