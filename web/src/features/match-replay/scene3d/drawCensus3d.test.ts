@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   accumulateFrameCensus, aggregateDraws, groupKeyOf, materialContentFields, materialContentHash,
-  originOf, sceneChildLabel, sceneChildOf, trianglesOf, CONTENT_FIELDS,
+  namedAncestorPath, originOf, sceneChildLabel, sceneChildOf, trianglesOf, CONTENT_FIELDS,
   type DrawRecord, type FrameDrawRecord,
 } from './drawCensus3d'
 
@@ -279,18 +279,59 @@ describe('sceneChildOf, sceneChildLabel and groupKeyOf', () => {
     expect(sceneChildLabel({ name: '', parent: scene, userData: {}, type: 'Group' } as never)).toBe('Group')
   })
 
-  it('groups by scene child label, material type and mesh kind', () => {
+  it('paths the named ancestors between the scene and the object, the 3 nearest to the scene', () => {
+    const scene = { name: 'scene', parent: null }
+    const map = { name: 'map', parent: scene }
+    const structure = { name: 'structure', parent: map }
+    const mesh = { name: '', parent: structure, type: 'Mesh' }
+    expect(namedAncestorPath(mesh as never, scene as never)).toBe('map/structure')
+    // More named ancestors than 3: the 3 nearest to the scene, top-down; unnamed ones are skipped.
+    const a = { name: 'a', parent: scene }
+    const b = { name: 'b', parent: a }
+    const c = { name: 'c', parent: b }
+    const d = { name: '', parent: c }
+    const e = { name: 'e', parent: d }
+    const leaf = { name: '', parent: e, type: 'Mesh' }
+    expect(namedAncestorPath(leaf as never, scene as never)).toBe('a/b/c')
+  })
+
+  it('falls back to the scene child label where no ancestor is named', () => {
+    const scene = { name: 'scene', parent: null }
+    const group = { name: '', parent: scene, type: 'Group', userData: {} }
+    const mesh = { name: '', parent: group, type: 'Mesh' }
+    expect(namedAncestorPath(mesh as never, scene as never)).toBe('Group')
+    const labelled = { name: '', parent: scene, type: 'Group', userData: { label: 'lbl' } }
+    expect(namedAncestorPath({ name: '', parent: labelled, type: 'Mesh' } as never, scene as never)).toBe('lbl')
+  })
+
+  it('groups by the named ancestor path, material type and mesh kind', () => {
     const scene = { name: 'scene', parent: null }
     const map = { name: 'map', parent: scene }
     const mat = { type: 'MeshStandardMaterial', uuid: 'M1' }
-    const mesh = { name: '', parent: map, type: 'Mesh' }
-    expect(groupKeyOf(mesh as never, mat as never, scene as never)).toBe('map/MeshStandardMaterial/Mesh')
+    const structure = { name: 'structure', parent: map }
+    const mesh = { name: '', parent: structure, type: 'Mesh' }
+    expect(groupKeyOf(mesh as never, mat as never, scene as never)).toBe('map/structure/MeshStandardMaterial/Mesh')
     const inst = { name: '', parent: map, type: 'Mesh', isInstancedMesh: true }
     expect(groupKeyOf(inst as never, mat as never, scene as never)).toBe('map/MeshStandardMaterial/InstancedMesh')
     const skin = { name: '', parent: map, type: 'Mesh', isSkinnedMesh: true }
     expect(groupKeyOf(skin as never, mat as never, scene as never)).toBe('map/MeshStandardMaterial/SkinnedMesh')
     const batch = { name: '', parent: map, type: 'Mesh', isBatchedMesh: true }
     expect(groupKeyOf(batch as never, mat as never, scene as never)).toBe('map/MeshStandardMaterial/BatchedMesh')
+  })
+
+  it('caches the path per object for one frame: the census passes one Map, nothing is kept after', () => {
+    const scene = { name: 'scene', parent: null }
+    const map = { name: 'map', parent: scene }
+    const mat = { type: 'MeshStandardMaterial', uuid: 'M1' }
+    const mesh = { name: '', parent: map, type: 'Mesh' }
+    const paths = new Map<object, string>()
+    expect(groupKeyOf(mesh as never, mat as never, scene as never, paths as never)).toBe('map/MeshStandardMaterial/Mesh')
+    expect(paths.get(mesh)).toBe('map')
+    // A later rename does not change the frame's key: the cached path is used.
+    map.name = 'renamed'
+    expect(groupKeyOf(mesh as never, mat as never, scene as never, paths as never)).toBe('map/MeshStandardMaterial/Mesh')
+    // Without the cache the same object keys by its current ancestors.
+    expect(groupKeyOf(mesh as never, mat as never, scene as never)).toBe('renamed/MeshStandardMaterial/Mesh')
   })
 })
 
