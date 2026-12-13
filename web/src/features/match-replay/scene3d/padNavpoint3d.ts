@@ -10,7 +10,14 @@ import { padRespawnAt, padStateAt } from '../model/weaponPadTime'
  */
 export function navpointStateAt(pad: ReplayWeaponPadReady, frame: number, frameMs: number) {
   const state = padStateAt(pad, frame)
-  const next = state === 'empty' ? Math.min(...pad.presence.map((p) => p.t0).concat(pad.spawns).filter((t) => t > frame)) : Infinity
+  // The earliest later spawn, presence's t0 and spawns together. One pass, no arrays: this is
+  // called once per marker per playing frame, and map/concat/filter allocated three per call.
+  // Infinity with none later (what Math.min() over an empty list gave).
+  let next = Number.POSITIVE_INFINITY
+  if (state === 'empty') {
+    for (const p of pad.presence) if (p.t0 > frame && p.t0 < next) next = p.t0
+    for (const t of pad.spawns) if (t > frame && t < next) next = t
+  }
   const seconds = Number.isFinite(next) && frameMs > 0 ? (next - frame) * frameMs / 1000 : padRespawnAt(pad, frame, frameMs)?.seconds ?? null
   return { state, seconds }
 }

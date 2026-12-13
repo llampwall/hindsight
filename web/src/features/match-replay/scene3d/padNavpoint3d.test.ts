@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it } from 'vitest'
 import { navpointCountdownText, navpointDistanceScale, navpointDrawn, navpointFlipsLeft, navpointGroupAlpha, navpointNumberText, navpointScreenRegion, navpointShown, navpointStateAt, navpointTier, NAV_ANCHOR_RAISE_U, NAV_AUTO_FADE_S, NAV_NEARING_SPAWN_S, NAV_NUMBER_FORMAT, NAV_STATE_FADE_S, NAV_TIER_INKS, NAV_TIER_TINTS, navpointTintMatrix } from './padNavpoint3d'
+import { padRespawnAt, padStateAt } from '../model/weaponPadTime'
 import type { ReplayWeaponPadReady } from '@/lib/replay/replayNormalize'
 
 const pad: ReplayWeaponPadReady = { weapon: 'x', x: 0, y: 0, z: 0, spawns: [10, 60], presence: [{ t0: 10, tLow: 20, tHigh: 30 }, { t0: 60, tLow: 90, tHigh: 90 }] }
@@ -12,6 +13,25 @@ describe('pad navpoint', () => {
     expect(navpointStateAt(pad, 40, 100)).toEqual({ state: 'empty', seconds: 2 })
     expect(navpointStateAt(pad, 60, 100)).toEqual({ state: 'full', seconds: null })
     expect(navpointStateAt({ ...pad, presence: [], spawns: [60] }, 40, 100)).toEqual({ state: 'empty', seconds: 2 })
+  })
+
+  it('the no-array scan of the next return answers what the spread minimum answered', () => {
+    // The per-frame marker call used to allocate three arrays per empty pad (map, concat,
+    // filter); the scan answers the same minimum, Infinity with none later (Math.min() over an
+    // empty list), so the countdown and the fallback to padRespawnAt are unchanged.
+    const ref = (p: ReplayWeaponPadReady, frame: number, frameMs: number) => {
+      const state = padStateAt(p, frame)
+      const next = state === 'empty' ? Math.min(...p.presence.map((x) => x.t0).concat(p.spawns).filter((t) => t > frame)) : Infinity
+      const seconds = Number.isFinite(next) && frameMs > 0 ? (next - frame) * frameMs / 1000 : padRespawnAt(p, frame, frameMs)?.seconds ?? null
+      return { state, seconds }
+    }
+    const pads: ReplayWeaponPadReady[] = [
+      pad,
+      { ...pad, presence: [], spawns: [60] },
+      // Taken with nothing later: presence's t0 and spawns all at or before the frame.
+      { weapon: 'x', x: 0, y: 0, z: 0, spawns: [0], presence: [{ t0: 0, tLow: 5, tHigh: 5 }] },
+    ]
+    for (const p of pads) for (let f = 0; f <= 70; f += 7) expect(navpointStateAt(p, f, 100)).toEqual(ref(p, f, 100))
   })
 
   it("hides a taken weapon's waypoint until its return is known (2b58d3c0 Shock Rifle, deb8c6b1 S7)", () => {
