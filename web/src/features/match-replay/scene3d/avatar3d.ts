@@ -41,6 +41,7 @@ import { poseSpartan, refreshSpartanMatrices, type SpartanPose } from './pose3d'
 import { assignPlayerProbes, onAtlas, playerAtlasVariant, playerReflectionVariant, standardMaterials, withReflection, type CarriedReflection } from './playerProbe3d'
 import { recoilActive, type Recoil } from './recoil3d'
 import { recoilArms, recoilModel } from './recoilPose3d'
+import { makeShellMergeDoubles, releaseShellMergeDoubles, syncShellMergeDoubles, type ShellMergeDoubles } from './shellMerge3d'
 import { drawOnce } from './singlePass3d'
 import { cloakedBy, copySpartan, ownBlendOf, releaseSpartan, syncSpartanCvw, syncSpartanMerge, type SpartanCopy } from './spartan3d'
 import { makeMark, type MarkLabel } from './teamMarks3d'
@@ -121,6 +122,12 @@ export interface Avatar {
   reflection?: THREE.Texture | CarriedReflection | null
   /** The Spartan's energy shell (`bodyShell3d`), null without a Spartan. */
   shell: BodyShell | null
+  /**
+   * The shell's merged-body doubles (`shellMerge3d`): a second, parallel set over the merge's
+   * meshes, built with the shell and following it (`showBodyFx` syncs at the merge's frame state);
+   * null without a shell.
+   */
+  shellMerge?: ShellMergeDoubles | null
   /** The Spartan's active camo overlay (`activeCamo3d`), built with the copy; null without a Spartan. */
   camo?: CamoOverlay | null
   /** The weapon in hand's share of that camo (`activeCamo3d.buildHeldCamo`), built on the copy in hand. */
@@ -200,6 +207,8 @@ export function makeAvatar(scene: THREE.Scene, name: string, color: THREE.Color)
 export function wearSpartan(a: Avatar, source: THREE.Object3D | null, dress: Dress | null = null, baked: BakedLight | null = null): void {
   if (source === a.spartanSource && dress === a.dress) return
   if (a.shell) releaseShell(a.shell)
+  if (a.shellMerge) releaseShellMergeDoubles(a.shellMerge)
+  a.shellMerge = null
   dropWeaponCamo(a)
   if (a.camo) releaseCamo(a.camo)
   a.camo = null
@@ -209,6 +218,11 @@ export function wearSpartan(a: Avatar, source: THREE.Object3D | null, dress: Dre
   a.baked = baked
   a.spartan = source ? copySpartan(source, a.tint, dress, baked) : null
   a.shell = a.spartan ? makeShell(a.spartan.rig.root) : null
+  // The shells' merged-body doubles with the shell (`shellMerge3d`): the merge (built in
+  // `copySpartan` above, before the shell) may already be there; a merge built later is followed
+  // by `showBodyFx`'s sync. Hidden where built: they share the shell's material, whose program
+  // the copy's compile below links with the per-piece sets.
+  a.shellMerge = a.shell && a.spartan ? makeShellMergeDoubles(a.shell, a.spartan.rig.root, a.spartan.merge ?? null) : null
   if (source && !a.spartan) console.warn('3D replay: the Spartan model does not have the expected bones')
   if (a.spartan) a.group.add(a.spartan.rig.root)
   // The camo overlay is built with the copy, so the copy's compile below links it.
@@ -313,6 +327,10 @@ export function showBodyFx(a: Avatar, fx: BodyFxState | null): void {
   // The armor's merged draw (`spartanMerge3d`, behind `window.__it3dSpartanMerge`), after the probe
   // (`placeBody`), the first-person hiding (`showWeapon`) and the camo above: it follows them.
   syncSpartanMerge(a.spartan)
+  // The shells' merged-body doubles (`shellMerge3d`) after the merge's frame state: `showShell`
+  // above left the per-piece visibility they copy, and a merge released or rebuilt above is
+  // followed here in the same frame, before any render.
+  if (a.shellMerge) syncShellMergeDoubles(a.shellMerge, a.spartan.merge ?? null)
 }
 
 /**

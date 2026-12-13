@@ -212,43 +212,6 @@ Spec: Library `oddball-effect-chain.md` section 14 items G and I. NOT SEEN.
   remaining freezes are 0.3 to 1.5 s and vary launch to launch; the next step needs a trace that
   catches the 1.5 s, GPU-idle kind (it started too late in each run here: begin it before the open
   and keep it under about 30 s, or the file passes 600 MB).
-- The player shells draw per armor piece even when the body is merged (Recharge 60 fps, 2026-12-12
-  census: the afterAo `Group/ShaderMaterial/SkinnedMesh` row, 118 draws). The shells are the energy
-  one (`bodyShell3d.makeShell`:263), the events' and the health pass (`shieldEventShell3d`
-  `makeEventShell`:179, `makeHealthShell`:343) and the translocator (`translocatorShell3d`:270),
-  each doubling every skinned piece with a per-player ShaderMaterial; the Spartan merge moved the
-  pieces to `MERGED_PIECE_LAYER` but the shells' doubles stayed on layer 0 and draw per piece.
-  DONE 2026-12-13 (0c90a580, step 1): a shell whose uniforms output nothing is no longer drawn —
-  `showShell` hides the energy shell when `uOvershield`, `uCamo` and `uGen` are all 0 after the
-  uniforms are written (the overshield lit while its own event plays stands aside to 0, and hits
-  the curves light can meet no front of the body), `showEventShell`/`showHealthShell` hide when all
-  five color terms are zero (camo colors the health pass's terms black at B = 0), and
-  `showTranslocatorShell` hides when a brightness term of its fragment's product is zero. Tests in
-  `shieldGenerator3d.test.ts` and `translocatorShell3d.test.ts`.
-  Plan (step 2, not started; worked out 2026-12-13): a second shell mesh set per merged group — the
-  merged mesh's geometry and skeleton, the same per-player material, hidden — as parallel sets
-  beside the per-piece ones (do NOT swap `shell.meshes`: `buildSamples` caches indices into it and
-  the samples must stay valid across the switch). One tracker per avatar, built in `wearSpartan`
-  after `makeShell`, synced at the END of `showBodyFx` (after `syncSpartanMerge`, so it reads the
-  same frame's engaged state; `showShell` runs before and leaves the per-piece visibility the
-  tracker copies): per frame, if `copy.merge` is not the merge the tracker built, rebuild the
-  doubles for the new merge (`syncSpartanCvw` releases it, `syncSpartanMerge` builds and rebuilds
-  it; the doubles reference the merge's refcounted geometry, so they must go before the merge's
-  release disposes it — the end-of-`showBodyFx` sync is the same frame, before any render); while
-  engaged, hide the per-piece sets and show the merged ones at the per-piece sets' visibility (each
-  show function sets one boolean across a set, so `meshes[0].visible` is the set's lit state);
-  otherwise hide the merged sets. `refreshBody(root)` after building (the doubles are culled like
-  the pieces); `noOutline` on them. No new program variant: the program is per material, and the
-  merged geometry's `armorRow`/`armorUv` attributes are not active in the shell shaders, so the
-  merged doubles share the per-piece material's already-linked program (warm-up's `withShellsLit`
-  draws the energy set; the event and health materials share one program, the translocator its
-  own). `buildCamo`'s `overlayParts` filters by the copy's own materials, so it ignores the
-  doubles. Residual: the merged set's first real draw still builds its ANGLE draw state on the
-  merged geometry (`linkThenShow`'s note); `drawShellOnce` covers the per-piece set only. Pixel-
-  identical: the merged draw is the pieces' draw (verified 2026-11-28), so a shell over the merged
-  geometry and bind skins exactly as the per-piece ones. The census now names these rows (object
-  and material name in the group key, 2026-12-13).
-
 ### Memory after 0.2.1 (numbers from rc.8 and rc.9, `theater.mjs heap gpu` / `heap geometry`)
 
 - Map geometry on the GPU: vertex and index buffers about 1.2 to 1.4 GB (census 1.6 GB, which
