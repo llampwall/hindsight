@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  accumulateFrameCensus, aggregateDraws, diffMaterialSnapshots, groupKeyOf, materialContentFields,
+  accumulateFrameCensus, aggregateDraws, diffMaterialSnapshots, emptyDraw, groupKeyOf, materialContentFields,
   materialContentHash, materialIdentOf, materialSnapshot, namedAncestorPath, objectPathOf, originOf,
   sceneChildLabel, sceneChildOf, sameMaterialValue, trianglesOf, userDataKeysOf, whyMaterialsDistinct,
   CONTENT_FIELDS,
@@ -226,8 +226,8 @@ describe('originOf', () => {
 })
 
 describe('accumulateFrameCensus', () => {
-  const rec = (pass: string, group: string, material: string, program: string, triangles = 0): FrameDrawRecord =>
-    ({ pass, group, material, program, triangles })
+  const rec = (pass: string, group: string, material: string, program: string, triangles = 0, empty = false): FrameDrawRecord =>
+    ({ pass, group, material, program, triangles, empty })
 
   it('counts draws, distinct materials and programs and triangles per (pass, group), passes and groups most draws first', () => {
     const records = [
@@ -242,8 +242,21 @@ describe('accumulateFrameCensus', () => {
     const scene = result.passes[0]
     expect(scene.draws).toBe(3)
     expect(scene.groups.map((g) => g.group)).toEqual(['A', 'B'])
-    expect(scene.groups[0]).toEqual({ group: 'A', draws: 2, materials: 2, programs: 1, triangles: 300 })
-    expect(scene.groups[1]).toEqual({ group: 'B', draws: 1, materials: 1, programs: 1, triangles: 50 })
+    expect(scene.groups[0]).toEqual({ group: 'A', draws: 2, empty: 0, materials: 2, programs: 1, triangles: 300 })
+    expect(scene.groups[1]).toEqual({ group: 'B', draws: 1, empty: 0, materials: 1, programs: 1, triangles: 50 })
+  })
+
+  it('counts the draws with nothing to draw per (pass, group)', () => {
+    const records = [
+      rec('afterAo', 'particles', 'M1', 'P1', 0, true),
+      rec('afterAo', 'particles', 'M2', 'P1', 0, true),
+      rec('afterAo', 'particles', 'M3', 'P1', 400, false),
+      rec('scene', 'particles', 'M1', 'P1', 0, true),
+    ]
+    const result = accumulateFrameCensus(records)
+    const afterAo = result.passes.find((p) => p.pass === 'afterAo')!
+    expect(afterAo.groups[0]).toEqual({ group: 'particles', draws: 3, empty: 2, materials: 3, programs: 1, triangles: 400 })
+    expect(result.passes.find((p) => p.pass === 'scene')!.groups[0].empty).toBe(1)
   })
 
   it('counts a program switch only between two draws of the same pass, never the first', () => {
@@ -260,6 +273,41 @@ describe('accumulateFrameCensus', () => {
 
   it('returns no passes for no records', () => {
     expect(accumulateFrameCensus([])).toEqual({ draws: 0, passes: [] })
+  })
+})
+
+describe('emptyDraw', () => {
+  const geo = (over: Record<string, unknown> = {}) => ({
+    index: null,
+    drawRange: { start: 0, count: Infinity },
+    attributes: { position: { count: 12 } },
+    ...over,
+  })
+  const obj = (over: Record<string, unknown> = {}) => ({ type: 'Mesh', ...over })
+
+  it('a draw with indices or vertices inside its draw range is not empty', () => {
+    expect(emptyDraw(geo() as never, obj() as never)).toBe(false)
+    expect(emptyDraw(geo({ index: { count: 6 } }) as never, obj() as never)).toBe(false)
+  })
+
+  it('a zero draw range count is empty', () => {
+    expect(emptyDraw(geo({ drawRange: { start: 0, count: 0 } }) as never, obj() as never)).toBe(true)
+  })
+
+  it('a draw range starting past the attribute is empty', () => {
+    expect(emptyDraw(geo({ drawRange: { start: 20, count: Infinity } }) as never, obj() as never)).toBe(true)
+    expect(emptyDraw(geo({ index: { count: 6 }, drawRange: { start: 6, count: Infinity } }) as never, obj() as never)).toBe(true)
+  })
+
+  it('an instanced draw with no instances is empty', () => {
+    expect(emptyDraw(geo({ isInstancedBufferGeometry: true, instanceCount: 0 }) as never, obj() as never)).toBe(true)
+    expect(emptyDraw(geo({ isInstancedBufferGeometry: true, instanceCount: 5 }) as never, obj() as never)).toBe(false)
+    expect(emptyDraw(geo() as never, obj({ isInstancedMesh: true, count: 0 }) as never)).toBe(true)
+    expect(emptyDraw(geo() as never, obj({ isInstancedMesh: true, count: 3 }) as never)).toBe(false)
+  })
+
+  it('a geometry with no position attribute draws its draw range (never empty by count)', () => {
+    expect(emptyDraw(geo({ attributes: {}, index: null }) as never, obj() as never)).toBe(false)
   })
 })
 

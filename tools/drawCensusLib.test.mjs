@@ -9,11 +9,11 @@ const result = {
     {
       pass: 'scene', draws: 3, programSwitches: 2,
       groups: [
-        { group: 'map/structure/MeshStandardMaterial/Mesh', draws: 2, materials: 2, programs: 1, triangles: 1_500_000 },
-        { group: 'layer-batch/MeshBasicMaterial/InstancedMesh', draws: 1, materials: 1, programs: 1, triangles: 3400 },
+        { group: 'map/structure/MeshStandardMaterial/Mesh', draws: 2, empty: 2, materials: 2, programs: 1, triangles: 1_500_000 },
+        { group: 'layer-batch/MeshBasicMaterial/InstancedMesh', draws: 1, empty: 0, materials: 1, programs: 1, triangles: 3400 },
       ],
     },
-    { pass: 'afterAo', draws: 2, programSwitches: 0, groups: [{ group: 'g/MeshStandardMaterial/Mesh', draws: 2, materials: 1, programs: 1, triangles: 999 }] },
+    { pass: 'afterAo', draws: 2, programSwitches: 0, groups: [{ group: 'g/MeshStandardMaterial/Mesh', draws: 2, empty: 0, materials: 1, programs: 1, triangles: 999 }] },
   ],
 }
 
@@ -28,9 +28,18 @@ test('censusLines prints a header, one line per pass, then the top groups', () =
   const lines = censusLines(result, 15)
   assert.equal(lines[0], '5 draws over 2 passes:')
   assert.equal(lines[1], 'scene: 3 draws, 2 program switches')
-  assert.match(lines[2], /2 draws\s+2 mat\s+1 prog\s+1\.5M tri\s+map\/structure\/MeshStandardMaterial\/Mesh$/)
+  assert.match(lines[2], /2 draws\s+2 mat\s+1 prog\s+1\.5M tri\s+2 empty\s+map\/structure\/MeshStandardMaterial\/Mesh$/)
   assert.match(lines[3], /1 draws\s+1 mat\s+1 prog\s+3k tri\s+layer-batch\/MeshBasicMaterial\/InstancedMesh$/)
   assert.equal(lines[4], 'afterAo: 2 draws, 0 program switches')
+})
+
+test('censusLines prints "N empty" on a group with draws that had nothing to draw, and none otherwise', () => {
+  const lines = censusLines(result, 15)
+  // The first scene group has 2 empty draws; the segment sits between the triangles and the group.
+  assert.match(lines[2], /2 draws\s+2 mat\s+1 prog\s+1\.5M tri\s+2 empty\s+map\/structure\/MeshStandardMaterial\/Mesh$/)
+  // A group with no empty draws prints no segment (its line ends at the group key).
+  assert.ok(!lines[3].includes('empty'))
+  assert.ok(!lines[5].includes('empty'))
 })
 
 test('censusLines cuts to topN groups and notes the rest', () => {
