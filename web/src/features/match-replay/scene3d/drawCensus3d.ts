@@ -444,7 +444,8 @@ export function installDrawCensus(renderer: THREE.WebGLRenderer, passSource: Pas
 // its pass (the pass `PassGpuTimer`'s enter/leave has open, the same boundary the meter uses — no
 // second one), a group key (the drawn object's named ancestor path — the named ancestors between
 // the scene and it, the 3 nearest to the scene, the scene child's label where none is named — then
-// material type and mesh kind), and is counted per (pass, group): draws, distinct materials, distinct programs and
+// material type and mesh kind, then the object's own name and its material's name, each when
+// non-empty), and is counted per (pass, group): draws, distinct materials, distinct programs and
 // triangles, plus per-pass program switches. The result lands on `window.__it3dDrawCensusResult`
 // (`theater.mjs draws` reads it). Off by default: with the flag unset the render loop's single
 // `=== true` check is the only cost and nothing is wrapped.
@@ -453,7 +454,7 @@ export function installDrawCensus(renderer: THREE.WebGLRenderer, passSource: Pas
 export interface FrameDrawRecord {
   /** The pass open at the draw (`PassGpuTimer.currentPass()`), or 'none'. */
   pass: string
-  /** The group key: `<named ancestor path>/<material type>/<mesh kind>` (`groupKeyOf`). */
+  /** The group key: `<named ancestor path>/<material type>/<mesh kind>/<object name>/<material name>`, the two names appended when non-empty (`groupKeyOf`). */
   group: string
   /** The material's `uuid` (distinct-material counting). */
   material: string
@@ -564,11 +565,14 @@ export function namedAncestorPath(object: THREE.Object3D, scene: THREE.Object3D)
 
 /**
  * groupKeyOf: the census's group key for a draw — `<named ancestor path>/<material type>/<mesh kind>`,
- * the mesh kind named InstancedMesh/BatchedMesh/SkinnedMesh where the object is one, else its type.
- * The path is `namedAncestorPath`: the named ancestors between the scene and the object (the 3
- * nearest to the scene; the scene child's label where none is named), so a whole sub-tree under a
- * named container shares one key. `paths` caches the path per object: the census passes one Map for
- * the frame in progress, nothing is kept after it.
+ * the mesh kind named InstancedMesh/BatchedMesh/SkinnedMesh where the object is one, else its type,
+ * then the drawn object's own name and its material's name, each appended when non-empty: the rows
+ * then say what they are (the 2026-12-12 census's `Group/ShaderMaterial/SkinnedMesh` rows were the
+ * player shells — shield, event, health, translocator — and nothing named them). The path is
+ * `namedAncestorPath`: the named ancestors between the scene and the object (the 3 nearest to the
+ * scene; the scene child's label where none is named), so a whole sub-tree under a named container
+ * shares one key. `paths` caches the path per object: the census passes one Map for the frame in
+ * progress, nothing is kept after it.
  */
 export function groupKeyOf(object: THREE.Object3D, material: THREE.Material, scene: THREE.Object3D, paths?: Map<THREE.Object3D, string>): string {
   const kind = (object as unknown as { isSkinnedMesh?: boolean }).isSkinnedMesh ? 'SkinnedMesh'
@@ -580,7 +584,9 @@ export function groupKeyOf(object: THREE.Object3D, material: THREE.Material, sce
     path = namedAncestorPath(object, scene)
     paths?.set(object, path)
   }
-  return `${path}/${material.type}/${kind}`
+  const own = object.name ? `/${object.name}` : ''
+  const mat = material.name ? `/${material.name}` : ''
+  return `${path}/${material.type}/${kind}${own}${mat}`
 }
 
 /** A draw's triangles: the geometry's indices (or vertices) over three, times the instance count. */

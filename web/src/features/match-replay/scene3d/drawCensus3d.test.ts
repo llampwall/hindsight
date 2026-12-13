@@ -319,6 +319,19 @@ describe('sceneChildOf, sceneChildLabel and groupKeyOf', () => {
     expect(groupKeyOf(batch as never, mat as never, scene as never)).toBe('map/MeshStandardMaterial/BatchedMesh')
   })
 
+  it('appends the drawn object\'s own name and the material\'s name, each when non-empty', () => {
+    const scene = { name: 'scene', parent: null }
+    const map = { name: 'map', parent: scene }
+    const both = { name: 'shell-3', parent: map, type: 'Mesh', isSkinnedMesh: true }
+    const mat = { type: 'ShaderMaterial', uuid: 'M1', name: 'shield-shell' }
+    expect(groupKeyOf(both as never, mat as never, scene as never)).toBe('map/ShaderMaterial/SkinnedMesh/shell-3/shield-shell')
+    // Either name empty: only the other is appended; both empty: the plain key.
+    const noMatName = { name: 'shell-3', parent: map, type: 'Mesh' }
+    expect(groupKeyOf(noMatName as never, { type: 'MeshStandardMaterial', uuid: 'M2' } as never, scene as never)).toBe('map/MeshStandardMaterial/Mesh/shell-3')
+    const noObjName = { name: '', parent: map, type: 'Mesh' }
+    expect(groupKeyOf(noObjName as never, mat as never, scene as never)).toBe('map/ShaderMaterial/Mesh/shield-shell')
+  })
+
   it('caches the path per object for one frame: the census passes one Map, nothing is kept after', () => {
     const scene = { name: 'scene', parent: null }
     const map = { name: 'map', parent: scene }
