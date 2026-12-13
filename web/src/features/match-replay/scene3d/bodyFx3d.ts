@@ -15,7 +15,7 @@ import * as THREE from 'three'
 
 import type { ActionContext } from './actionScene3d'
 import { NO_IMPACTS, type BodyFxState } from './bodyShell3d'
-import { equipFxAt, NO_EQUIP_FX } from './equip3d'
+import { equipFxAt, indexEpisodesBySlot, NO_EQUIP_FX, type Episode } from './equip3d'
 import { eventLive, type HealthPlay, type ShieldEventPlay } from './shieldEventShell3d'
 import { ShieldEventAssets, ShieldHitAssets, type ShieldEventName, type ShieldHitLook } from './shieldGenerator3d'
 import { ShieldImpacts, type FlightLine } from './shieldImpacts3d'
@@ -30,6 +30,8 @@ import { functionValue } from './weaponIdleEffects3dModel'
 /** The overshield: the theme's ink paled toward white (a light shell, not a team tint). */
 const OVERSHIELD_WHITE = 0.45
 const WHITE = new THREE.Color(1, 1, 1)
+/** A slot with no equipment episodes: `equipFxAt` over it answers the zero state. */
+const NO_EPISODES: readonly Episode[] = []
 
 export class BodyFx3d {
   private readonly state: BodyFxState = {
@@ -52,6 +54,9 @@ export class BodyFx3d {
   private readonly flightLine: FlightLine | undefined
   /** The film's hits, indexed on first use. */
   private hits: ShieldImpacts | null = null
+  /** The equipment episodes by slot (`indexEpisodesBySlot`), indexed on first use: `equipFxAt`
+   * scanned the whole list — every use of every player — once per player per frame. */
+  private episodesBySlot: Map<number, readonly Episode[]> | null = null
   /** The game's shield impact generator, from the weapon library (created once it is known). */
   private hitAssets: ShieldHitAssets | null = null
   /** The shield events' generators, from the weapon library (created once it is known). */
@@ -82,6 +87,7 @@ export class BodyFx3d {
   documentChanged(): void {
     this.hits = null
     this.lives = null
+    this.episodesBySlot = null
   }
 
   dispose(): void {
@@ -121,7 +127,10 @@ export class BodyFx3d {
     this.ctx.tracks.shield(xuid, frame, s.shield)
     const slot = this.ctx.tracks.sample(xuid, frame)?.slot
     if (slot === undefined) Object.assign(s.equip, NO_EQUIP_FX)
-    else equipFxAt(this.ctx.doc.equipmentEpisodes, slot, frame, fps, s.equip)
+    else {
+      if (!this.episodesBySlot) this.episodesBySlot = indexEpisodesBySlot(this.ctx.doc.equipmentEpisodes)
+      equipFxAt(this.episodesBySlot.get(slot) ?? NO_EPISODES, slot, frame, fps, s.equip)
+    }
     s.phase = frame / fps
     // Team as seen by the page's player, not the tracked player: switching viewpoint or camera
     // recolors no one.

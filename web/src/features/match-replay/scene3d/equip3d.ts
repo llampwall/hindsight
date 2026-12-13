@@ -24,7 +24,7 @@ export const NO_EQUIP_FX: Readonly<EquipFx> = Object.freeze({ camo: 0, overshiel
 const CAMO_FADE_SECONDS = 0.4
 const OVERSHIELD_FADE_SECONDS = 0.2
 
-interface Episode {
+export interface Episode {
   slot: number
   t0: number
   t1: number
@@ -37,6 +37,23 @@ function ramp(e: Episode, f: number, rise: number, fall: number): number {
   const up = rise > 0 ? (f - e.t0) / rise : 1
   const down = fall > 0 ? (e.t1 - f) / fall : 1
   return Math.min(1, up, down)
+}
+
+/**
+ * indexEpisodesBySlot: the episodes grouped by their slot, each group in document order — the
+ * slot filter `equipFxAt` runs, done once per document instead of once per player per frame
+ * (the episode list grows over the match: every camo and overshield use of every player).
+ * Document order inside a slot is what `equipFxAt` iterates anyway, so reading a group answers
+ * what the filtered scan answered, in the same order.
+ */
+export function indexEpisodesBySlot(episodes: readonly Episode[]): Map<number, readonly Episode[]> {
+  const out = new Map<number, Episode[]>()
+  for (const e of episodes) {
+    const list = out.get(e.slot)
+    if (list) list.push(e)
+    else out.set(e.slot, [e])
+  }
+  return out
 }
 
 /** equipFxAt: the camouflage and overshield of life `slot` at frame `f`; written into `out`. */

@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { EQUIP_FAMILY_CAMO, EQUIP_FAMILY_OVERSHIELD } from '../model/equipmentFx'
-import { equipFxAt, NO_EQUIP_FX, type EquipFx } from './equip3d'
+import { equipFxAt, indexEpisodesBySlot, NO_EQUIP_FX, type EquipFx } from './equip3d'
 
 const FPS = 10
 const fresh = (): EquipFx => ({ ...NO_EQUIP_FX })
@@ -44,5 +44,33 @@ describe('equipFxAt', () => {
     expect(out.camo).toBe(1)
     equipFxAt(episodes, 3, 250, FPS, out)
     expect(out).toEqual(NO_EQUIP_FX)
+  })
+})
+
+describe('indexEpisodesBySlot', () => {
+  it('groups the episodes by slot, each group in document order', () => {
+    const bySlot = indexEpisodesBySlot(episodes)
+    expect([...bySlot.keys()].sort()).toEqual([3, 4])
+    expect(bySlot.get(3)).toEqual(episodes.filter((e) => e.slot === 3))
+    expect(bySlot.get(4)).toEqual(episodes.filter((e) => e.slot === 4))
+  })
+
+  it('the indexed list answers what the whole scan answered, slot by slot and frame by frame', () => {
+    // The cut's rule: BodyFx reads a slot's group instead of filtering the whole list per
+    // player per frame. Overlapping overshield episodes included: the age is the LAST matching
+    // episode's, so the group's document order is what keeps the answer the same.
+    const overlapping = [
+      ...episodes,
+      { slot: 3, t0: 310, t1: 420, fam: EQUIP_FAMILY_OVERSHIELD },
+      { slot: 3, t0: 120, t1: 210, fam: EQUIP_FAMILY_CAMO },
+    ]
+    const bySlot = indexEpisodesBySlot(overlapping)
+    for (const slot of [3, 4, 9]) {
+      for (let f = 0; f <= 1000; f += 17) {
+        const whole = equipFxAt(overlapping, slot, f, FPS, fresh())
+        const indexed = equipFxAt(bySlot.get(slot) ?? [], slot, f, FPS, fresh())
+        expect(indexed).toEqual(whole)
+      }
+    }
   })
 })
