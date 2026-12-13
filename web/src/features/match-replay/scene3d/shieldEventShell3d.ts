@@ -6,7 +6,8 @@
  * overlay", the trigger table); the generators come from the weapon library's `shield_events`
  * (Go `weapons.ShieldEvents`).
  *
- * The pass doubles the body's skinned meshes, as the hit's shell does (`bodyShell3d`), with the
+ * The pass doubles the body's meshes, as the hit's shell does (`bodyShell3d`, `shellSources3d`:
+ * skinned pieces and rigid accessories alike), with the
  * generator's traced programs: the vertex program (66fd2829) pushes each vertex along its world
  * normal by the extrusion, then by the oscillation (two noise reads at the extruded point's Halo
  * coordinates); the pixel program (f863791a) is the hit's (`shieldGenerator3d`), with one hit
@@ -35,6 +36,7 @@ import {
   type ShieldGenerator,
   type ShieldHealthLook,
 } from './shieldGenerator3d'
+import { shellDouble, shellSources } from './shellSources3d'
 
 /** One event playing on a body: its look and its age (s) since the event began. */
 export interface ShieldEventPlay {
@@ -43,7 +45,8 @@ export interface ShieldEventPlay {
 }
 
 export interface ShieldEventShell {
-  meshes: THREE.SkinnedMesh[]
+  /** The doubles, index-aligned with the copy's shell sources (`shellSources3d`): skinned and rigid. */
+  meshes: THREE.Mesh[]
   material: THREE.ShaderMaterial
   root: THREE.Object3D
   /** The body's center in the root's frame (its rest bounds): fx_root's stand-in. */
@@ -175,31 +178,16 @@ function passMaterial(): THREE.ShaderMaterial {
   return material
 }
 
-/** makeEventShell doubles `root`'s skinned meshes (a Spartan copy) with the events' pass, hidden. */
+/** makeEventShell doubles `root`'s meshes (a Spartan copy, `shellSources3d`) with the events' pass, hidden. */
 export function makeEventShell(root: THREE.Object3D): ShieldEventShell {
   const material = passMaterial()
-  const sources: THREE.SkinnedMesh[] = []
-  root.traverse((o) => {
-    if (o instanceof THREE.SkinnedMesh && !o.userData.noOutline) sources.push(o)
-  })
+  const sources = shellSources(root)
   const bounds = new THREE.Box3()
   for (const src of sources) {
     src.geometry.computeBoundingBox()
     if (src.geometry.boundingBox) bounds.union(src.geometry.boundingBox)
   }
-  const meshes = sources.map((src) => {
-    const m = new THREE.SkinnedMesh(src.geometry, material)
-    m.position.copy(src.position)
-    m.quaternion.copy(src.quaternion)
-    m.scale.copy(src.scale)
-    m.castShadow = false
-    m.receiveShadow = false
-    m.visible = false
-    m.userData.noOutline = true
-    src.parent?.add(m)
-    m.bind(src.skeleton, src.bindMatrix)
-    return m
-  })
+  const meshes = sources.map((src) => shellDouble(src, material))
   return { meshes, material, root, center: bounds.isEmpty() ? new THREE.Vector3() : bounds.getCenter(new THREE.Vector3()) }
 }
 
@@ -347,37 +335,20 @@ export interface HealthPlay {
 
 /** A pass of the health generator over a body's or a rig's meshes. */
 export interface HealthShell {
-  meshes: THREE.SkinnedMesh[]
+  /** The doubles, index-aligned with the sources (`shellSources3d`): skinned and rigid. */
+  meshes: THREE.Mesh[]
   material: THREE.ShaderMaterial
 }
 
 /**
- * makeHealthShell doubles `root`'s skinned meshes that `keep` accepts (the other passes' doubles,
- * which carry noOutline, excepted) with the health pass, hidden: made with the body or the rig, so
- * the warm-up links its program (CLAUDE.md, "Anything new that draws"). `rig`: a first-person rig,
- * whose doubles keep their source's culling.
+ * makeHealthShell doubles `root`'s meshes that `keep` accepts (`shellSources3d`: skinned pieces and
+ * rigid accessories, the other passes' doubles, which carry noOutline, excepted) with the health
+ * pass, hidden: made with the body or the rig, so the warm-up links its program (CLAUDE.md,
+ * "Anything new that draws").
  */
-export function makeHealthShell(root: THREE.Object3D, keep: (m: THREE.SkinnedMesh) => boolean = () => true, rig = false): HealthShell {
+export function makeHealthShell(root: THREE.Object3D, keep: (m: THREE.Mesh) => boolean = () => true): HealthShell {
   const material = passMaterial()
-  const meshes: THREE.SkinnedMesh[] = []
-  const sources: THREE.SkinnedMesh[] = []
-  root.traverse((o) => {
-    if (o instanceof THREE.SkinnedMesh && !o.userData.noOutline && keep(o)) sources.push(o)
-  })
-  for (const src of sources) {
-    const m = new THREE.SkinnedMesh(src.geometry, material)
-    m.position.copy(src.position)
-    m.quaternion.copy(src.quaternion)
-    m.scale.copy(src.scale)
-    m.castShadow = false
-    m.receiveShadow = false
-    m.visible = false
-    m.userData.noOutline = true
-    if (rig) m.frustumCulled = src.frustumCulled
-    src.parent?.add(m)
-    m.bind(src.skeleton, src.bindMatrix)
-    meshes.push(m)
-  }
+  const meshes = shellSources(root, keep).map((src) => shellDouble(src, material))
   return { meshes, material }
 }
 

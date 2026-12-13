@@ -186,7 +186,7 @@ describe('wearSpartan', () => {
     const shell = a.shell
     expect(shell?.meshes).toHaveLength(2)
     const armor = skinned(a.group).filter((m) => m.material !== shell?.material)
-    expect(shell?.meshes[0].skeleton).toBe(armor[0].skeleton)
+    expect((shell?.meshes[0] as THREE.SkinnedMesh).skeleton).toBe(armor[0].skeleton)
     expect(shell?.meshes.every((m) => !m.visible)).toBe(true)
     const fx = bodyFx()
     showBodyFx(a, fx)

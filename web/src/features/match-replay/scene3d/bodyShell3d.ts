@@ -3,8 +3,9 @@
  * bodyShell3d.ts — THE SPARTAN'S ENERGY SHELL: a shield that absorbs hits, breaks, and recharges,
  * an overshield that holds, a trembling camo outline, all drawn on its own geometry.
  *
- * The shell doubles each skinned mesh of the player's copy (same geometry, same skeleton: it
- * follows the pose with no extra computation), with an additive material PER PLAYER. It draws
+ * The shell doubles each mesh of the player's copy (same geometry; a skinned piece's double follows
+ * the pose with no extra computation, a rigid accessory's double hangs under its own bone like the
+ * piece does — `shellSources3d`), with an additive material PER PLAYER. It draws
  * over the armor (same depth, offset toward the camera), hides nothing, and is only placed in the
  * scene when an effect is on.
  *
@@ -50,6 +51,7 @@ import { refreshBody } from './bodyCull3d'
 import { drawLate } from './compileReady3d'
 import { eventLive, makeEventShell, makeHealthShell, releaseEventShell, releaseHealthShell, showEventShell, showHealthShell, type HealthPlay, type HealthShell, type ShieldEventPlay, type ShieldEventShell } from './shieldEventShell3d'
 import { MAX_SHIELD_IMPACTS, type ShieldImpact } from './shieldImpacts3d'
+import { shellDouble, shellSources } from './shellSources3d'
 import type { TranslocatorScreenPlay } from './translocatorScreen3d'
 import { makeTranslocatorShell, releaseTranslocatorShell, showTranslocatorShell, type TranslocatorShell, type TranslocatorShellPlay } from './translocatorShell3d'
 import type { ShieldFx } from './shields3d'
@@ -97,7 +99,8 @@ const WHITE_TEAM = new THREE.Color(1, 1, 1)
 export const NO_IMPACTS: readonly ShieldImpact[] = []
 
 export interface BodyShell {
-  meshes: THREE.SkinnedMesh[]
+  /** The doubles, index-aligned with the copy's shell sources (`shellSources3d`): skinned and rigid. */
+  meshes: THREE.Mesh[]
   material: THREE.ShaderMaterial
   /** The body's sample points (built on the first hit). */
   samples: BodySamples | null
@@ -110,8 +113,8 @@ export interface BodyShell {
 }
 
 /**
- * A fixed sample of the shell's skinned vertices, skinned on the CPU when a hit needs the posed
- * body: where its ray meets the front of the body.
+ * A fixed sample of the shell's vertices (skinned and rigid pieces alike), brought to the posed
+ * body on the CPU when a hit needs it: where its ray meets the front of the body.
  */
 interface BodySamples {
   mesh: Int32Array
@@ -257,8 +260,10 @@ void main() {
 }`
 
 /**
- * makeShell doubles `root`'s skinned meshes (a Spartan copy) with an energy shell.
- * The shell's meshes carry `userData.noOutline`: the team outline does not trace them.
+ * makeShell doubles `root`'s meshes (a Spartan copy: skinned pieces and rigid accessories,
+ * `shellSources3d`) with an energy shell. A skinned source's double is a skinned mesh bound to its
+ * skeleton; a rigid source's is a plain mesh under the same parent, following its bone like the
+ * piece does. The shell's meshes carry `userData.noOutline`: the team outline does not trace them.
  */
 export function makeShell(root: THREE.Object3D): BodyShell {
   // The events' pass first: it doubles the body's own meshes, not this shell's.
@@ -309,24 +314,8 @@ export function makeShell(root: THREE.Object3D): BodyShell {
   material.onBeforeRender = (renderer) => {
     material.uniforms.uExposure.value = shieldExposure(material.userData.exposureAmount ?? 1, renderer.toneMappingExposure)
   }
-  const sources: THREE.SkinnedMesh[] = []
-  root.traverse((o) => {
-    // The body's own meshes (the events' pass carries noOutline).
-    if (o instanceof THREE.SkinnedMesh && !o.userData.noOutline) sources.push(o)
-  })
-  const meshes = sources.map((src) => {
-    const shell = new THREE.SkinnedMesh(src.geometry, material)
-    shell.position.copy(src.position)
-    shell.quaternion.copy(src.quaternion)
-    shell.scale.copy(src.scale)
-    shell.castShadow = false
-    shell.receiveShadow = false
-    shell.visible = false
-    shell.userData.noOutline = true
-    src.parent?.add(shell)
-    shell.bind(src.skeleton, src.bindMatrix)
-    return shell
-  })
+  // The body's own meshes (the other passes' doubles carry noOutline).
+  const meshes = shellSources(root).map((src) => shellDouble(src, material))
   // The shell's meshes follow the body's culling sphere (`bodyCull3d`).
   refreshBody(root)
   return { meshes, material, samples: null, event, transloc, health }
@@ -462,9 +451,9 @@ export function showShell(shell: BodyShell, fx: BodyFxState | null): void {
   for (const m of shell.meshes) m.visible = shows
 }
 
-/** buildSamples: every k-th vertex of the shell's skinned meshes, SAMPLE_MAX at most. */
-function buildSamples(meshes: readonly THREE.SkinnedMesh[]): BodySamples {
-  const counts = meshes.map((m) => (m.geometry.attributes.skinIndex && m.geometry.attributes.skinWeight ? m.geometry.attributes.position?.count ?? 0 : 0))
+/** buildSamples: every k-th vertex of the shell's meshes (skinned and rigid alike), SAMPLE_MAX at most. */
+function buildSamples(meshes: readonly THREE.Mesh[]): BodySamples {
+  const counts = meshes.map((m) => m.geometry.attributes.position?.count ?? 0)
   const total = counts.reduce((a, b) => a + b, 0)
   const stride = Math.max(1, Math.ceil(total / SAMPLE_MAX))
   const size = Math.ceil(total / stride)
@@ -489,11 +478,13 @@ const SKIN = new THREE.Vector3()
  * skinSamples: the samples' world positions on the posed body, as the GPU skins it (the skeleton's
  * bones and the meshes' world matrices brought up to date first).
  */
-function skinSamples(meshes: readonly THREE.SkinnedMesh[], s: BodySamples): void {
+function skinSamples(meshes: readonly THREE.Mesh[], s: BodySamples): void {
   const skeletons = new Set<THREE.Skeleton>()
   for (const m of meshes) {
     m.updateWorldMatrix(true, false)
-    skeletons.add(m.skeleton)
+    // A rigid piece's double has no skeleton: its samples are its vertices under its bone's matrix.
+    const skinned = m as THREE.SkinnedMesh
+    if (skinned.skeleton) skeletons.add(skinned.skeleton)
   }
   for (const sk of skeletons) {
     for (const b of sk.bones) if (!(b.parent instanceof THREE.Bone)) b.updateWorldMatrix(true, true)
