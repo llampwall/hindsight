@@ -2,9 +2,10 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  accumulateFrameCensus, aggregateDraws, groupKeyOf, materialContentFields, materialContentHash,
-  namedAncestorPath, originOf, sceneChildLabel, sceneChildOf, trianglesOf, CONTENT_FIELDS,
-  type DrawRecord, type FrameDrawRecord,
+  accumulateFrameCensus, aggregateDraws, diffMaterialSnapshots, groupKeyOf, materialContentFields,
+  materialContentHash, materialSnapshot, namedAncestorPath, originOf, sceneChildLabel, sceneChildOf,
+  sameMaterialValue, trianglesOf, whyMaterialsDistinct, CONTENT_FIELDS,
+  type DrawRecord, type FrameDrawRecord, type ProgramMaterialGroup,
 } from './drawCensus3d'
 
 interface FakeMaterial {
@@ -358,5 +359,160 @@ describe('trianglesOf', () => {
   it('falls back to the position count for non-indexed geometry', () => {
     const geo = { index: null, attributes: { position: { count: 90 } } }
     expect(trianglesOf(geo as never, { type: 'Mesh' } as never)).toBe(30)
+  })
+})
+
+describe('sameMaterialValue', () => {
+  it('compares identical references and numbers, with two NaNs equal', () => {
+    const tex = { uuid: 't' }
+    expect(sameMaterialValue(tex, tex)).toBe(true)
+    expect(sameMaterialValue(1, 1)).toBe(true)
+    expect(sameMaterialValue(1, 2)).toBe(false)
+    expect(sameMaterialValue(Number.NaN, Number.NaN)).toBe(true)
+    expect(sameMaterialValue(undefined, undefined)).toBe(true)
+    expect(sameMaterialValue(null, undefined)).toBe(false)
+  })
+
+  it('compares colors by r/g/b and vectors by x/y/z(/w), so equal copies are equal', () => {
+    expect(sameMaterialValue({ r: 1, g: 0, b: 0 }, { r: 1, g: 0, b: 0 })).toBe(true)
+    expect(sameMaterialValue({ r: 1, g: 0, b: 0 }, { r: 1, g: 0, b: 0.5 })).toBe(false)
+    expect(sameMaterialValue({ x: 1, y: 2, z: 3 }, { x: 1, y: 2, z: 3 })).toBe(true)
+    expect(sameMaterialValue({ x: 1, y: 2, z: 3 }, { x: 1, y: 2, z: 4 })).toBe(false)
+    expect(sameMaterialValue({ x: 1, y: 2, z: 3, w: 4 }, { x: 1, y: 2, z: 3, w: 5 })).toBe(false)
+  })
+
+  it('compares arrays elementwise and falls back to identity for anything else', () => {
+    expect(sameMaterialValue([1, 2], [1, 2])).toBe(true)
+    expect(sameMaterialValue([1, 2], [1, 3])).toBe(false)
+    expect(sameMaterialValue([1, 2], [1, 2, 3])).toBe(false)
+    // Two distinct texture-like objects (no r/x) are distinct unless the same reference.
+    expect(sameMaterialValue({ uuid: 'a' }, { uuid: 'a' })).toBe(false)
+  })
+})
+
+describe('materialSnapshot', () => {
+  it('unwraps ShaderMaterial uniform values and keeps the fixed props, hook and sorted userData keys', () => {
+    const tex = { uuid: 't' }
+    const mat = {
+      uuid: 'm1', type: 'ShaderMaterial',
+      uniforms: { uTime: { value: 1.5 }, uTex: { value: tex }, uRaw: 7 },
+      map: tex, color: { r: 1, g: 0, b: 0 }, roughness: 0.8, side: 2, transparent: true,
+      onBeforeRender: () => {},
+      userData: { b: 2, a: 1 },
+    }
+    const s = materialSnapshot(mat as never)
+    expect(s.uniforms).toEqual([['uTime', 1.5], ['uTex', tex], ['uRaw', 7]])
+    expect(s.props).toContainEqual(['map', tex])
+    expect(s.props).toContainEqual(['color', { r: 1, g: 0, b: 0 }])
+    expect(s.props).toContainEqual(['roughness', 0.8])
+    expect(s.props).toContainEqual(['side', 2])
+    expect(s.props).toContainEqual(['transparent', true])
+    expect(s.hook).toBe(true)
+    expect(s.userDataKeys).toEqual(['a', 'b'])
+  })
+
+  it('handles a built-in material with no uniforms, no hook and no userData', () => {
+    const s = materialSnapshot({ uuid: 'm2', type: 'MeshStandardMaterial', roughness: 0.5 } as never)
+    expect(s.uniforms).toEqual([])
+    expect(s.hook).toBe(false)
+    expect(s.userDataKeys).toEqual([])
+    expect(s.props).toContainEqual(['roughness', 0.5])
+    expect(s.props).toContainEqual(['map', undefined])
+  })
+})
+
+describe('diffMaterialSnapshots', () => {
+  // One shared material: two snapshots of it are equal down to texture identity; tests mutate the
+  // snapshots (fresh arrays per snapshot), never this material.
+  const sharedMat = {
+    uuid: 'm', type: 'ShaderMaterial',
+    uniforms: { uTime: { value: 1 }, uTex: { value: { uuid: 't' } } },
+    map: { uuid: 'map' }, color: { r: 1, g: 0, b: 0 }, roughness: 0.5, side: 2,
+    userData: { a: 1 },
+  }
+  const base = () => materialSnapshot(sharedMat as never)
+
+  it('returns nothing for two equal snapshots', () => {
+    expect(diffMaterialSnapshots(base(), base())).toEqual([])
+  })
+
+  it('names a uniform whose value differs, and one present on only one side', () => {
+    const a = base()
+    const b = base()
+    ;(b.uniforms.find((u) => u[0] === 'uTime') as unknown[])[1] = 2
+    expect(diffMaterialSnapshots(a, b)).toContain('uTime')
+    const c = base()
+    c.uniforms.push(['uExtra', 1])
+    expect(diffMaterialSnapshots(a, c)).toContain('uExtra')
+    expect(diffMaterialSnapshots(c, a)).toContain('uExtra')
+  })
+
+  it('names a prop whose value differs (texture by identity, color by components)', () => {
+    const a = base()
+    const b = base()
+    ;(b.props.find((p) => p[0] === 'map') as unknown[])[1] = { uuid: 'other' }
+    expect(diffMaterialSnapshots(a, b)).toContain('map')
+    const c = base()
+    ;(c.props.find((p) => p[0] === 'color') as unknown[])[1] = { r: 0, g: 1, b: 0 }
+    expect(diffMaterialSnapshots(a, c)).toContain('color')
+    const d = base()
+    ;(d.props.find((p) => p[0] === 'roughness') as unknown[])[1] = 0.9
+    expect(diffMaterialSnapshots(a, d)).toContain('roughness')
+  })
+
+  it('names onBeforeRender when the hook presence differs and userData keys present on one side only', () => {
+    const a = base()
+    const b = base()
+    b.hook = true
+    expect(diffMaterialSnapshots(a, b)).toContain('onBeforeRender')
+    const c = base()
+    c.userDataKeys = ['a', 'z']
+    expect(diffMaterialSnapshots(a, c)).toContain('userData.z')
+    expect(diffMaterialSnapshots(c, a)).not.toContain('userData.a')
+  })
+})
+
+describe('whyMaterialsDistinct', () => {
+  const mat = (uuid: string, colorR: number, roughness = 0.5) =>
+    ({ uuid, type: 'MeshStandardMaterial', color: { r: colorR, g: 0, b: 0 }, roughness } as never)
+
+  it('counts, per program, how many materials differ from the first on each name', () => {
+    const group: ProgramMaterialGroup = {
+      pass: 'scene', program: 'P1', sample: 'mesh-a',
+      materials: [mat('m1', 1), mat('m2', 0), mat('m3', 0)],
+    }
+    const rows = whyMaterialsDistinct([group])
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ pass: 'scene', program: 'P1', materials: 3, compared: 3, sample: 'mesh-a' })
+    expect(rows[0].differences).toEqual([{ name: 'color', count: 2 }])
+  })
+
+  it('skips a program used by fewer than 2 materials', () => {
+    const rows = whyMaterialsDistinct([{ pass: 'scene', program: 'P1', sample: '', materials: [mat('m1', 1)] }])
+    expect(rows).toEqual([])
+  })
+
+  it('sorts differences by count (most first, ties by name) and rows by material count', () => {
+    const roughGroup: ProgramMaterialGroup = {
+      pass: 'scene', program: 'PR', sample: '',
+      materials: [mat('m1', 1, 0.5), mat('m2', 0, 0.9), mat('m3', 1, 0.7)],
+    }
+    const colorGroup: ProgramMaterialGroup = {
+      pass: 'scene', program: 'PC', sample: '',
+      materials: [mat('n1', 1), mat('n2', 0), mat('n3', 0), mat('n4', 0)],
+    }
+    const rows = whyMaterialsDistinct([roughGroup, colorGroup])
+    // colorGroup has 4 materials, roughGroup 3: most materials first.
+    expect(rows.map((r) => r.program)).toEqual(['PC', 'PR'])
+    const rough = rows.find((r) => r.program === 'PR')!
+    expect(rough.differences).toEqual([{ name: 'roughness', count: 2 }, { name: 'color', count: 1 }])
+  })
+
+  it('caps the compared materials at 64 but reports the true material count', () => {
+    const materials = Array.from({ length: 70 }, (_, i) => mat(`m${i}`, 1))
+    const rows = whyMaterialsDistinct([{ pass: 'scene', program: 'P1', sample: '', materials }])
+    expect(rows[0].materials).toBe(70)
+    expect(rows[0].compared).toBe(64)
+    expect(rows[0].differences).toEqual([])
   })
 })

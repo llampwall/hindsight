@@ -6,6 +6,10 @@
 // programSwitches, groups: [{ group, draws, materials, programs, triangles }] }] }`. Passes already
 // arrive sorted by draws (most first) and each pass's groups by draws (most first); this library only
 // turns them into lines, so the ordering and the top-N cut are testable without a browser.
+//
+// With `--why` the result also carries `why: [{ pass, program, materials, compared, differences:
+// [{ name, count }], sample }]` (`whyMaterialsDistinct` in the same web module): per (pass, program)
+// used by 2 or more materials, which properties differ between them. `whyLines` formats that.
 
 /** A count with a K/M suffix for triangles (draws, materials and programs stay plain integers). */
 export function fmtTriangles(n) {
@@ -34,6 +38,40 @@ export function censusLines(result, topN = 15) {
     }
     const extra = (p.groups?.length ?? 0) - topN
     if (extra > 0) lines.push(`    (+${extra} more groups)`)
+  }
+  return lines
+}
+
+const WHY_DIFF_N = 8
+
+/**
+ * whyLines: the `draws --why` output. One header, then per pass a line `<pass>:`, then the top
+ * `topN` programs of that pass by material count: `<materials> mat  <program>  sample <object name>`
+ * (the compared count when the 64-material cap cut), then the top `diffN` differing names with their
+ * counts, most first. Rows arrive sorted by material count (most first) from `whyMaterialsDistinct`;
+ * this only groups them per pass and cuts. A result without `why` (a census run without `--why`, or
+ * an older build) prints one hint line. Returns an array of strings (no trailing newline).
+ */
+export function whyLines(result, topN = 12, diffN = WHY_DIFF_N) {
+  if (!result || !Array.isArray(result.why)) return ['(no why data: this result was recorded without --why, or by a build without it)']
+  const lines = [`why materials differ (${result.why.length} program${result.why.length === 1 ? '' : 's'} used by 2+ materials):`]
+  const byPass = new Map()
+  for (const row of result.why) {
+    if (!byPass.has(row.pass)) byPass.set(row.pass, [])
+    byPass.get(row.pass).push(row)
+  }
+  for (const [pass, rows] of byPass) {
+    lines.push(`${pass}:`)
+    for (const row of rows.slice(0, topN)) {
+      const capped = row.compared < row.materials ? ` (${row.compared} compared)` : ''
+      lines.push(`  ${pad(row.materials, 3)} mat${capped}  ${row.program}  sample ${row.sample || '(unnamed)'}`)
+      const diffs = (row.differences ?? []).slice(0, diffN).map((d) => `${d.name} x${d.count}`).join(', ')
+      lines.push(`      ${diffs || '(no differences: materials equal on the compared fields)'}`)
+      const extraNames = (row.differences?.length ?? 0) - diffN
+      if (extraNames > 0) lines.push(`      (+${extraNames} more names)`)
+    }
+    const extra = rows.length - topN
+    if (extra > 0) lines.push(`  (+${extra} more programs)`)
   }
   return lines
 }

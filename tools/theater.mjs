@@ -59,6 +59,13 @@
 //                                                       15) groups by draws (scene child / material type /
 //                                                       mesh kind) with draws, materials, programs, triangles
 //                                                       (read-only: the frame draws exactly what it would)
+//   node tools/theater.mjs draws --why [n]              the same census, then per pass the top n (default
+//                                                       12) programs used by 2+ materials by material count:
+//                                                       which properties differ between those materials
+//                                                       (uniform names, map/color/roughness/..., side,
+//                                                       transparent, blending, depthWrite, polygonOffset,
+//                                                       onBeforeRender, userData keys), with counts, and one
+//                                                       sample object name (read-only, census frame only)
 //   node tools/theater.mjs trace [seconds] [out.json]   frame rate and the main thread's script, style, layout,
 //                                                       paint and composite time (one timeline trace, read-only)
 //                                                       --deep adds Skia's program builds and shader sources and the
@@ -114,7 +121,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { selfRows, totalRows } from './profileLib.mjs'
-import { censusLines } from './drawCensusLib.mjs'
+import { censusLines, whyLines } from './drawCensusLib.mjs'
 
 const argv = process.argv.slice(2)
 const flag = (name, def) => {
@@ -1973,8 +1980,13 @@ switch (cmd) {
     // the wake and that frame is the census (`evaluate`'s own wake lands before the flag is set, harmlessly;
     // the expression's wake is the one the census rides). Poll the result without waking (the polls are
     // reads; waking each would keep the view drawing). Read-only: the frame draws what it would anyway.
-    const topN = Math.max(1, Number(rest[0] ?? 15))
-    await evaluate('window.__it3dDrawCensusResult = null, window.__it3dDrawCensus = true, window.__it3dWake?.(), true')
+    // `--why`: the census also records why the materials sharing a program are distinct
+    // (`window.__it3dDrawCensusWhy`, the census frame only) and whyLines prints that instead of the
+    // group rows.
+    const why = rest.includes('--why')
+    const topArg = rest.find((a) => !a.startsWith('--'))
+    const topN = Math.max(1, Number(topArg ?? (why ? 12 : 15)))
+    await evaluate(`window.__it3dDrawCensusResult = null, window.__it3dDrawCensus = true, window.__it3dDrawCensusWhy = ${why}, window.__it3dWake?.(), true`)
     const peek = async (expr) => (await send('Runtime.evaluate', { expression: expr, returnByValue: true }, 4000)).result?.result?.value
     let result = null
     for (let i = 0; i < 20; i++) { // up to 5 s at 250 ms
@@ -1983,7 +1995,7 @@ switch (cmd) {
       if (result) break
     }
     if (!result) fail(3, 'the draw census produced no result in 5 s (is a 3D view open and rendering? run `theater.mjs state`)')
-    for (const line of censusLines(result, topN)) console.log(line)
+    for (const line of why ? whyLines(result, topN) : censusLines(result, topN)) console.log(line)
     done()
   }
   case 'readycheck': {

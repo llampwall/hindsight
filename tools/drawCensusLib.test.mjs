@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { censusLines, fmtTriangles } from './drawCensusLib.mjs'
+import { censusLines, fmtTriangles, whyLines } from './drawCensusLib.mjs'
 
 const result = {
   draws: 5,
@@ -43,4 +43,52 @@ test('censusLines cuts to topN groups and notes the rest', () => {
 test('censusLines handles a missing result', () => {
   assert.deepEqual(censusLines(null), ['(no census result)'])
   assert.deepEqual(censusLines(undefined), ['(no census result)'])
+})
+
+const whyResult = {
+  draws: 10,
+  passes: [],
+  why: [
+    { pass: 'scene', program: 'std', materials: 38, compared: 38, differences: [{ name: 'color', count: 37 }, { name: 'roughness', count: 30 }], sample: 'Mesh_04' },
+    { pass: 'scene', program: 'glow', materials: 5, compared: 5, differences: [], sample: '' },
+    { pass: 'afterAo', program: 'ao', materials: 75, compared: 64, differences: [{ name: 'uStrength', count: 60 }], sample: 'pad' },
+  ],
+}
+
+test('whyLines prints a header, then per pass the programs with their sample and differing names', () => {
+  const lines = whyLines(whyResult, 12)
+  assert.equal(lines[0], 'why materials differ (3 programs used by 2+ materials):')
+  assert.ok(lines.includes('scene:'))
+  assert.ok(lines.includes('afterAo:'))
+  assert.ok(lines.some((l) => l.includes('38 mat') && l.includes('std') && l.includes('sample Mesh_04')))
+  assert.ok(lines.some((l) => l.includes('color x37, roughness x30')))
+  // A program whose materials are equal on the compared fields says so; an unnamed sample shows as such.
+  assert.ok(lines.some((l) => l.includes('5 mat') && l.includes('glow') && l.includes('sample (unnamed)')))
+  assert.ok(lines.some((l) => l.includes('(no differences:')))
+  // The cap's compared count shows when it cut.
+  assert.ok(lines.some((l) => l.includes('75 mat (64 compared)') && l.includes('ao') && l.includes('sample pad')))
+})
+
+test('whyLines cuts each pass to topN programs and notes the rest', () => {
+  const lines = whyLines(whyResult, 1)
+  assert.ok(lines.includes('  (+1 more programs)')) // scene had 2 programs
+  assert.ok(!lines.some((l) => l.includes('glow')))
+})
+
+test('whyLines cuts the differing names to diffN and notes the rest', () => {
+  const result = {
+    ...whyResult,
+    why: [{ pass: 'scene', program: 'std', materials: 3, compared: 3, sample: '', differences: [
+      { name: 'a', count: 2 }, { name: 'b', count: 2 }, { name: 'c', count: 1 },
+    ] }],
+  }
+  const lines = whyLines(result, 12, 2)
+  assert.ok(lines.some((l) => l.includes('a x2, b x2')))
+  assert.ok(lines.some((l) => l.includes('(+1 more names)')))
+})
+
+test('whyLines handles a result without why data', () => {
+  assert.match(whyLines({ draws: 1, passes: [] })[0], /no why data/)
+  assert.match(whyLines(null)[0], /no why data/)
+  assert.match(whyLines(undefined)[0], /no why data/)
 })
