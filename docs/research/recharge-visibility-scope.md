@@ -4,7 +4,7 @@ Scoping only, no product code. Question: can the game's precomputed visibility (
 Recharge's map draws? Context: at the busiest fight the map is 258 of the 393 scene-pass draws
 (draw census, CONFIRMED per the brief); the main thread is the limit.
 
-All tag numbers below come from libtool (`P:\software\infinite-library`), CONFIRMED unless
+All tag numbers below come from the Library's libtool, CONFIRMED unless
 marked INFERRED. Recharge = map key `sgh_blueprint`, module
 `deploy\pc\levels\multi\sgh_blueprint\sgh_blueprint-rtx-new.module` (1705 tags, 43 groups,
 `libtool mapgroups -map sgh_blueprint`). Its own tags: `sbsp` `68e3bf66` (exactly 1),
