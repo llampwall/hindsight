@@ -63,12 +63,12 @@ interface Body {
   /** Its programs are linked (`linkThenShow`): until then the body is posed but not drawn. */
   ready: boolean
   /**
-   * Settled: its final baked pose was applied at its last draw and its root frozen
-   * (`matrixWorldAutoUpdate` false on `holder`) so the frame's walk, skeleton updates and cull
-   * fit skip it; `add` re-poses it only when the pose would move (an earlier instant, a clip
-   * fall, the head hidden again) or it never was.
+   * The death this copy was last posed for, or null when its last frame re-posed nothing settled.
+   * The frozen state belongs to this death, not the copy: a copy reused for another death (the
+   * victim's next one, a seek to another moment) re-poses unless it is claimed by this same `c`
+   * and that frame is settled (`add`), and every copy no death claimed is cleared here (`end`).
    */
-  settled: boolean
+  settledFor: Corpse | null
 }
 
 export class Corpses3d {
@@ -138,7 +138,9 @@ export class Corpses3d {
     // The programs' link can land between frames (`take`): a settled copy becomes visible with it.
     body.holder.visible = body.ready
     const settled = !!bake && !hideHead && t * SAMPLE_RATE >= bake.count - 1
-    const reposing = !body.settled || !settled
+    // The frozen state belongs to the death it was posed for: re-pose unless this same death
+    // already posed a settled frame on this copy (`end` clears it when no death claims the copy).
+    const reposing = body.settledFor !== c || !settled
     if (reposing) {
       body.holder.matrixWorldAutoUpdate = true
       this.placeBody(body, c, t, bake)
@@ -151,7 +153,7 @@ export class Corpses3d {
       // The picture already is the final pose and the root is frozen: the world matrices hold
       // (nothing above the holder moves) and the frame's cull fit already fitted the same pose.
     }
-    body.settled = body.settled || settled
+    body.settledFor = settled ? c : null
     body.pelvis ??= findBone(body.copy.rig.root, PELVIS_BONE)
     const entry = this.centers.get(key) ?? { fall: null as Corpse | null, center: new THREE.Vector3() }
     if (reposing) {
@@ -216,11 +218,18 @@ export class Corpses3d {
     fallPlacement(c.at, c.dir, p, body.holder.position)
   }
 
-  /** end hides the copies no death claimed this frame. */
+  /** end hides the copies no death claimed this frame, clearing the settled state they carried. */
   end(): void {
     for (const [key, list] of this.bodies) {
       const n = this.used.get(key) ?? 0
-      for (let i = n; i < list.length; i++) list[i].holder.visible = false
+      for (let i = n; i < list.length; i++) {
+        list[i].holder.visible = false
+        // No death claims this copy: its frozen pose belongs to a death it no longer shows.
+        if (list[i].settledFor !== null) {
+          list[i].settledFor = null
+          list[i].holder.matrixWorldAutoUpdate = true
+        }
+      }
     }
   }
 
@@ -246,7 +255,7 @@ export class Corpses3d {
       const holder = new THREE.Group()
       holder.add(copy.rig.root)
       this.parent.add(holder)
-      const body: Body = { copy, dress, holder, names: null, bones: [], pelvis: undefined, head: undefined, ready: true, settled: false }
+      const body: Body = { copy, dress, holder, names: null, bones: [], pelvis: undefined, head: undefined, ready: true, settledFor: null }
       list.splice(n, 0, body)
       // Linked in the state it draws in: the grafted armor under the probe atlas the body will carry
       // (`illuminate`; its slot is a uniform, set at the death).

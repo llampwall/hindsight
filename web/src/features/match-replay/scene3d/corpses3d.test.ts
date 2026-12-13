@@ -131,6 +131,37 @@ describe('Corpses3d', () => {
     pool.dispose()
   })
 
+  it('a frozen corpse belongs to its death: the victim\'s next death re-poses the reused copy', async () => {
+    const { source } = skinnedSource()
+    const parent = new THREE.Group()
+    const pool = new Corpses3d(parent)
+    // First death: settle the copy at its place.
+    const first: Corpse = { at: new THREE.Vector3(2, 1, 3), dir: new THREE.Vector3(0, 0, -1), h: 0, kind: 'shot' }
+    pool.begin(source)
+    pool.add(first, 2, RED, 'red', null, bakeAt(new THREE.Vector3(2, 1, 3)))
+    pool.end()
+    await new Promise((r) => setTimeout(r, 0)) // the copy's programs link (`take`)
+    pool.begin(source)
+    pool.add(first, 3, RED, 'red', null, bakeAt(new THREE.Vector3(2, 1, 3)))
+    pool.end()
+    const holder = parent.children[0]
+    expect(holder.matrixWorldAutoUpdate).toBe(false)
+    // A frame no death claims (after a seek): the copy is hidden and its settled state cleared.
+    pool.begin(source)
+    pool.end()
+    expect(holder.visible).toBe(false)
+    expect(holder.matrixWorldAutoUpdate).toBe(true)
+    // The victim's next death at another spot: the same copy, re-posed at the new place.
+    const second: Corpse = { at: new THREE.Vector3(8, 1, -4), dir: new THREE.Vector3(0, 0, -1), h: 0, kind: 'shot' }
+    pool.begin(source)
+    pool.add(second, 2, RED, 'red', null, bakeAt(new THREE.Vector3(8, 1, -4)))
+    pool.end()
+    expect(holder.visible).toBe(true)
+    expect(holder.position.toArray()).toEqual([8, 1, -4]) // posed at the second death's place
+    expect(holder.matrixWorldAutoUpdate).toBe(false) // frozen for its own death now
+    pool.dispose()
+  })
+
   it('a body takes the reflection a living player takes, asked at its feet plus BODY_CENTER', () => {
     const { source } = skinnedSource()
     const light = new BakedLight([], packAtlas([]), 1)
@@ -246,6 +277,15 @@ function idleBake(): RagdollBake {
   return {
     names: [], base: new Float32Array(0), index: new Int16Array(64).fill(-1), count: 30, rot: new Int16Array(0),
     pelvis: new Float32Array(3), feet: new THREE.Vector3(2, 1, 3), yaw: 0.5, seconds: 1, rested: true,
+    stats: { ms: 0, patches: 0, triangles: 0 },
+  }
+}
+
+/** bakeAt: an idle bake resting at `feet` (the death's spot); past its end any t settles. */
+function bakeAt(feet: THREE.Vector3): RagdollBake {
+  return {
+    names: [], base: new Float32Array(0), index: new Int16Array(64).fill(-1), count: 30, rot: new Int16Array(0),
+    pelvis: new Float32Array(3), feet, yaw: 0.5, seconds: 1, rested: true,
     stats: { ms: 0, patches: 0, triangles: 0 },
   }
 }
