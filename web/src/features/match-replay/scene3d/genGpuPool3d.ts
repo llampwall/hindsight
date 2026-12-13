@@ -24,6 +24,7 @@
  * not link keeps its plays here and draws nothing (`linkFailed`): reported loudly, never handed to the CPU.
  */
 import * as THREE from 'three'
+import { setGeometryInstanceCount } from './instanceCount3d'
 import { GEN_FRAGMENT, GEN_H, GEN_STEP_MAX, genCameraInput, type GeneratorEntry, type GenPlayOptions } from './particleGenerators3d'
 import { GPU_UPDATE_VERTEX, packGenerator } from './particleGpuUpdate3d'
 import { GEN_STATE_COUNT, genStepFragment, GenGpuSchedule, GEN_RESIM_GAP, PLAY_TEXELS, GEN_EMIT_DISPATCH, GEN_GPU_LINK_FAILURES_MAX, capBinds, emissionOf, emissionTable, seekSteps, splitTime, genGpuStats, writePlayRow, type PlayRow } from './genGpuStep3d'
@@ -544,12 +545,12 @@ export class GenGpuPool {
     for (let r = 0; r < this.rows; r++) if (this.info[r]) top = r
     this.freshAge = Math.max(this.freshAge, fresh)
     this.pending = top >= 0 ? this.schedule.frame(t, fresh) : null
-    const geo = this.mesh.geometry
-    geo.instanceCount = top >= 0 ? this.cap * (top + 1) : 0
+    // Count and visibility together: an empty pool is out of every pass (its program's full setup
+    // per pass per frame otherwise); a failed link keeps it hidden whatever its count.
+    setGeometryInstanceCount(this.mesh, top >= 0 ? this.cap * (top + 1) : 0, !this.failed && !this.linkFailed)
     const [ti, tf] = splitTime(Number.isFinite(t) ? t : 0)
     this.mesh.material.uniforms.uSToI.value = ti
     this.mesh.material.uniforms.uSToF.value = tf
-    this.mesh.visible = !this.failed && !this.linkFailed && top >= 0
   }
 
   /** voteClock: the start + age most known plays of this frame agree on (within 1 ms); NaN when none is known. */

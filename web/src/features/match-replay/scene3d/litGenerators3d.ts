@@ -28,6 +28,7 @@ import * as THREE from 'three'
 
 import { linkThenShow, warmDrawn } from './compileReady3d'
 import type { EffectFiles, ParticleLight } from './particleDraw3d'
+import { setGeometryInstanceCount } from './instanceCount3d'
 import { litEnv, litSun } from './particleDraw3d'
 import { GEN_PLAY_MAX, GEN_STEP_MAX, genProperty, type GenCollider, type GeneratorColorProperty, type GeneratorFunction, type GeneratorParticles, type GeneratorProperty } from './particleGenerators3d'
 import { drawOnce } from './singlePass3d'
@@ -441,8 +442,9 @@ export class LitGenerators {
     for (const k of this.plays.keys()) if (!this.seen.has(k)) this.plays.delete(k)
     for (const p of this.pools.values()) {
       if (!p) continue
-      p.mesh.geometry.instanceCount = p.n
-      p.mesh.visible = p.n > 0 && p.ready
+      // Count and visibility together: an empty pool is out of every pass, the pending link keeps
+      // it hidden while it links.
+      setGeometryInstanceCount(p.mesh, p.n, p.ready)
       if (p.n) {
         for (const a of [p.center, p.shape, p.color]) a.needsUpdate = true
         litSun(p.mesh.material, this.light?.sun() ?? null)

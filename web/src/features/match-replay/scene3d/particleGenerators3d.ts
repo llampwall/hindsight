@@ -41,6 +41,7 @@ import { drawOnce } from './singlePass3d'
 import { costEnd, costRow, costStart, type CostRow } from './effectCost3d'
 import { GEN_GPU_MAX_CAP, GenGpuPool } from './genGpuPool3d'
 import { GEN_EMIT_MAX_SECONDS, genGpuCap, genGpuLoopReasons, genGpuOff, genGpuReasons, genGpuStats } from './genGpuStep3d'
+import { setGeometryInstanceCount } from './instanceCount3d'
 import * as THREE from 'three'
 
 import type { EffectFiles } from './particleDraw3d'
@@ -1318,8 +1319,9 @@ export class GeneratorPools {
     for (const g of this.gpuLoop.values()) g.end()
     for (const p of this.pools.values()) {
       if (!p) continue
-      p.mesh.geometry.instanceCount = p.n
-      p.mesh.visible = p.n > 0 && p.ready
+      // Count and visibility together: an empty pool is out of every pass (its program's full
+      // setup per pass per frame otherwise), the pending link keeps it hidden while it links.
+      setGeometryInstanceCount(p.mesh, p.n, p.ready)
       // No array per pool per frame (`end` runs every frame for every pool).
       if (p.n) p.center.needsUpdate = p.shape.needsUpdate = p.vel.needsUpdate = p.color.needsUpdate = p.extra.needsUpdate = true
     }

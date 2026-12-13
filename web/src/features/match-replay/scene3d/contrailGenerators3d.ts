@@ -22,6 +22,7 @@ import type { GeneratorColorProperty, GeneratorFunction, GeneratorProperty } fro
 import type { EffectFiles } from './particleDraw3d'
 import { BLEND_ADD_SRC_ALPHA } from './particleDraw3d'
 import { compileLate } from './compileReady3d'
+import { setDrawRangeCount } from './instanceCount3d'
 import { drawOnce } from './singlePass3d'
 import { markLive } from './liveUpload3d'
 import { trailMustReset } from './trailGenerators3d'
@@ -549,7 +550,9 @@ export class Contrails {
       index.array.set([a, a + 1, a + 2, a + 2, a + 1, a + 3], k)
       k += 6
     }
-    g.setDrawRange(0, k)
+    // Count and visibility together: a contrail with no live segment is out of every pass — three
+    // ran the material's full setup for the zero-length range otherwise.
+    setDrawRangeCount(p.mesh, g, k)
     // Only the live front (2n vertices, k indices), and only what changed (markLive).
     for (const a of [center, dir, seg, uv]) markLive(a, 2 * n)
     markLive(index, k)
@@ -566,7 +569,6 @@ export class Contrails {
     u.uDepth.value.y = F(m, 'depth_fade_in_range', 1) * dk
     u.uLook.value.z = F(m, 'depth_fade_out_range', 0) * dk
     u.uLook.value.w = F(m, 'depth_fade_out_range', 1) * dk
-    p.mesh.visible = k > 0
   }
 
   dispose(): void {

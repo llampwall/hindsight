@@ -4,6 +4,7 @@ import * as THREE from 'three'
 import { genProperty, GEN_STEP_MAX } from './particleGenerators3d'
 import { BLEND_ADD_SRC_ALPHA, litEnv, litSun, type ParticleLight } from './particleDraw3d'
 import { compileLate } from './compileReady3d'
+import { setDrawRangeCount } from './instanceCount3d'
 import { drawOnce } from './singlePass3d'
 import { markLive } from './liveUpload3d'
 const genSat = (v: number) => Math.min(1, Math.max(0, v))
@@ -613,7 +614,9 @@ export class Trails {
       index.array.set([a, a + 1, a + 2, a + 2, a + 1, a + 3], k); // the strip's triangles (topology 4)
       k += 6;
     }
-    g.setDrawRange(0, k);
+    // Count and visibility together: a trail with no live segment is out of every pass — three ran
+    // the material's full setup for the zero-length range otherwise.
+    setDrawRangeCount(p.mesh, g, k);
     // Only the live front (2n vertices, k indices), and only what changed (markLive).
     for (const a of [center, dir, seg, color, uv]) markLive(a, 2 * n);
     markLive(index, k);
@@ -623,7 +626,6 @@ export class Trails {
     u.uFrames.value.z = st.frame;
     u.uPoints.value.y = st.points[0];
     u.uPoints.value.z = st.points[1];
-    p.mesh.visible = k > 0;
   }
 
   dispose() {

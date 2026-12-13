@@ -17,6 +17,7 @@ import * as THREE from 'three'
 
 import { SegmentPool } from './actionKit'
 import { drawRecorder } from './drawRecorder3d'
+import { setDrawRangeCount } from './instanceCount3d'
 import { blastAt, type BlastInk, type BlastSink, type BlastStyle } from './explosionFx3d'
 
 /** At most this many round flashes and sparks per frame (a dozen simultaneous explosions). */
@@ -136,7 +137,10 @@ export class Explosions3d {
 
   end(): void {
     const g = this.points.geometry
-    g.setDrawRange(0, this.n)
+    // Count and visibility together: with no flashes this frame the point cloud is out of every
+    // pass — three ran the material's full setup for the zero-length range otherwise. The warm-up
+    // draws it while it is still shown (end runs on match frames only), so the program links there.
+    setDrawRangeCount(this.points, g, this.n)
     for (const name of ['position', 'aColor', 'aAlpha', 'aRadius']) g.getAttribute(name).needsUpdate = true
     this.streaks.end()
   }
