@@ -44,7 +44,14 @@
 //                                                       print after <seconds> (default 5, max 30). The hit runs slower
 //                                                       while it is set: a few seconds only
 //                                                       (build-time switches); the only reload, on request
-//   node tools/theater.mjs profile [seconds] [out.cpuprofile]   frame rate and the top JS self time (read-only)
+//   node tools/theater.mjs profile [seconds] [out.cpuprofile] [--under <substring>]   frame rate,
+//                                                       the top JS self time, then the top total (inclusive)
+//                                                       time: a function's total is the time of samples
+//                                                       whose stack contains it, counted once per sample
+//                                                       even when it recurses. --under counts only samples
+//                                                       whose stack contains a function whose key includes
+//                                                       <substring> (e.g. --under render: what is under the
+//                                                       renderer) (read-only)
 //   node tools/theater.mjs trace [seconds] [out.json]   frame rate and the main thread's script, style, layout,
 //                                                       paint and composite time (one timeline trace, read-only)
 //                                                       --deep adds Skia's program builds and shader sources and the
@@ -99,6 +106,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { selfRows, totalRows } from './profileLib.mjs'
 
 const argv = process.argv.slice(2)
 const flag = (name, def) => {
@@ -124,6 +132,9 @@ const profileOpt = flag('profile', null)
 const traceOpt = flag('trace', null)
 // readycheck: start the trace and profile at this scene phase (warmup, assets, ...) instead of the countdown.
 const traceFromOpt = flag('trace-from', null)
+// profile's total table: count only samples whose stack contains a function whose key includes
+// this substring (e.g. --under render: what is under the renderer).
+const underOpt = flag('under', null)
 // compare's ad hoc mode: a reference frame with no docs/references.json entry.
 const videoOpt = flag('video', null)
 const tOpt = flag('t', null)
@@ -894,8 +905,9 @@ switch (cmd) {
   }
   case 'profile': {
     // The page's main-thread JS over <seconds>: the frame rate, then the functions with the most
-    // self time (the sampling profiler, read-only). <out.cpuprofile> keeps the raw profile. Up to
-    // 180 s, so a whole match open fits (a long one samples every 1 ms instead of 0.2 ms).
+    // self time and the most total (inclusive) time (the sampling profiler, read-only).
+    // <out.cpuprofile> keeps the raw profile. Up to 180 s, so a whole match open fits (a long one
+    // samples every 1 ms instead of 0.2 ms).
     const secs = Math.min(180, Math.max(1, Number(rest[0] ?? 5)))
     await send('Profiler.enable')
     await send('Profiler.setSamplingInterval', { interval: secs > 30 ? 1000 : 200 })
@@ -910,21 +922,18 @@ switch (cmd) {
     if (rest[1]) fs.writeFileSync(rest[1], JSON.stringify(prof))
     const dts = ((await evaluate('window.__it3dFrames')) ?? []).slice().sort((a, b) => a - b)
     const q = (p) => (dts.length ? dts[Math.min(dts.length - 1, Math.floor(p * dts.length))].toFixed(1) : '-')
-    const dt = new Map()
-    for (let i = 0; i < prof.samples.length; i++) dt.set(prof.samples[i], (dt.get(prof.samples[i]) ?? 0) + (prof.timeDeltas[i] ?? 0) / 1000)
-    const self = new Map()
+    const selfTable = selfRows(prof)
     let total = 0
-    for (const n of prof.nodes) {
-      const ms = dt.get(n.id) ?? 0
-      total += ms
-      const f = n.callFrame
-      const key = `${f.functionName || '(anonymous)'} ${f.url ? `${f.url.split('/').pop()}:${f.lineNumber + 1}` : ''}`.trim()
-      self.set(key, (self.get(key) ?? 0) + ms)
-    }
-    const idle = (self.get('(idle)') ?? 0) + (self.get('(program)') ?? 0)
-    const top = [...self.entries()].sort((a, b) => b[1] - a[1]).slice(0, 30)
+    for (const [, ms] of selfTable) total += ms
+    const selfOf = (key) => selfTable.find(([k]) => k === key)?.[1] ?? 0
+    const idle = selfOf('(idle)') + selfOf('(program)')
     console.log(`${(dts.length / secs).toFixed(1)} fps over ${secs} s (frame ms p50 ${q(0.5)}, p90 ${q(0.9)}, max ${q(1)}); JS busy ${(((total - idle) / total) * 100).toFixed(0)}% of the main thread`)
-    for (const [k, ms] of top) console.log(`${ms.toFixed(0).padStart(6)} ms ${((ms / total) * 100).toFixed(1).padStart(5)}%  ${k}`)
+    for (const [k, ms] of selfTable.slice(0, 30)) console.log(`${ms.toFixed(0).padStart(6)} ms ${((ms / total) * 100).toFixed(1).padStart(5)}%  ${k}`)
+    // The total (inclusive) table: who OWNS the time, not just where samples landed. --under
+    // narrows it to samples whose stack contains a function whose key includes the substring
+    // (e.g. --under render: what is under the renderer). profileLib.totalRows is tested.
+    console.log(`\ntotal (inclusive) time${underOpt ? ` (samples under "${underOpt}" only)` : ''}:`)
+    for (const [k, ms] of totalRows(prof, { under: underOpt }).slice(0, 30)) console.log(`${ms.toFixed(0).padStart(6)} ms ${((ms / total) * 100).toFixed(1).padStart(5)}%  ${k}`)
     done()
   }
   case 'memdump': {
