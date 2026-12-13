@@ -23,6 +23,7 @@ import { CPU_2D, drawImageFiltered, type CanvasRegion } from './hudWarpPaint'
 import { shieldBarQuads, shieldHealthQuads, type ShieldLightQuad } from '../model/shieldScreen'
 import { hudOpacityContext } from '../model/hudOpacity'
 import { healthStripBox, healthStripShown } from '../model/shieldAlert'
+import { srgb8 } from './srgb8'
 import type { Mat, SpecPart } from '../model/reticleScreens'
 import { encodeLightRgb, rasterizeQuadsBest, type ShieldExtraLight } from './shieldLightPaint'
 
@@ -199,7 +200,6 @@ export function shieldScreenRegion(f: ShieldScreenFrame, dataAlert = false): Can
 export function paintShieldScreen(ctx: CanvasRenderingContext2D, art: ShieldScreenArt, f: ShieldScreenFrame, inks: ShieldInks, at: CanvasRegion, k: number): void {
   const ox = (SHIELD_SCREEN_X - at.x) * k, oy = (SHIELD_SCREEN_Y - at.y) * k
   const placement = { ox, oy, u: k, cx: SHIELD_QUAD_CENTER, barH: SHIELD_QUAD_H }
-  const low = f.state === 'low'
   // The empty-shield glow, under the bar (unless it is the data's light).
   if (!art.dataAlert) paintShieldGlow(ctx, art.alert, placement, f.state)
   const pw = Math.max(1, Math.round(SHIELD_QUAD_W * k)), ph = Math.max(1, Math.round(SHIELD_QUAD_H * k))
@@ -208,52 +208,7 @@ export function paintShieldScreen(ctx: CanvasRenderingContext2D, art: ShieldScre
   // the bar's own blue, shorter. Before, a low shield took a hand-picked red (#ff4b3e, its deep end
   // 65 %) at 45-90 % over the track, then desaturated to 0.55 (`saturate`): the washed red.
   const fromData = art.bar ? barFromData(art.bar, f, pw, ph) : null
-  const bar = fromData?.cover ?? document.createElement('canvas')
-  if (!fromData) { bar.width = pw; bar.height = ph }
-  const b = fromData ? null : bar.getContext('2d', CPU_2D)
-  if (b) {
-    const u = pw / SHIELD_QUAD_W
-    b.fillStyle = inks.track; b.fillRect(0, 0, pw, ph)
-    // The empty frame: the game's broken state draws no hex over it (its flash is the outline,
-    // #b45421c1 on bitmap 6a4c867b, not drawn yet).
-    const fillEnd = shieldFillEdge(f.fraction)
-    const half = SHIELD_QUAD_HALF * Math.max(0, Math.min(1, f.fraction))
-    if (half > 0) {
-      const grad = b.createLinearGradient(0, 0, pw, 0)
-      grad.addColorStop(0, inks.deep); grad.addColorStop(0.5, inks.main); grad.addColorStop(1, inks.deep)
-      b.save()
-      b.beginPath(); b.rect(0, 0, fillEnd * u, ph); b.clip()
-      b.globalAlpha = low ? 0.45 + 0.45 * f.flash : SHIELD_QUAD_FILL_OPACITY
-      b.fillStyle = grad; b.fillRect(0, 0, pw, ph)
-      b.globalAlpha = SHIELD_QUAD_HEX_OPACITY
-      drawImageFiltered(b, quadMasks(art.quad).hex as HTMLCanvasElement, 0, 0, pw, ph)
-      b.restore()
-      if (f.state === 'recharging' && half < SHIELD_QUAD_HALF) {
-        b.save()
-        b.globalAlpha = 0.9; b.strokeStyle = inks.rim; b.lineWidth = Math.max(1, 2 * u)
-        b.beginPath()
-        b.moveTo(fillEnd * u, 0); b.lineTo(fillEnd * u, ph)
-        b.stroke()
-        b.restore()
-      }
-    }
-    // The chase band: the shield just lost, from the fill's end to the lagging value, additive.
-    const chaseEnd = shieldFillEdge(f.chase)
-    if (f.chase > f.fraction && chaseEnd > fillEnd) {
-      b.save()
-      b.globalCompositeOperation = 'lighter'
-      b.beginPath()
-      b.rect(fillEnd * u, 0, (chaseEnd - fillEnd) * u, ph)
-      b.clip()
-      if (art.chase) drawImageFiltered(b, tintedChase(art.chase) as HTMLCanvasElement, 0, SHIELD_QUAD_CHASE_Y * u, pw, SHIELD_QUAD_CHASE_H * u)
-      else { b.fillStyle = SHIELD_CHASE_INK; b.fillRect(0, 0, pw, ph) }
-      b.restore()
-    }
-    // The bar's shape.
-    b.globalCompositeOperation = 'destination-in'
-    drawImageFiltered(b, quadMasks(art.quad).solid as HTMLCanvasElement, 0, 0, pw, ph)
-    b.globalCompositeOperation = 'source-over'
-  }
+  const bar = fromData?.cover ?? handBar(art, f, inks, pw, ph)
   // The bar's light past its coverage (sRGB-encoded light, `encodeLightRgb`), for the canvas add
   // and the bloom's source.
   let lightCanvas: HTMLCanvasElement | null = null
@@ -335,7 +290,18 @@ export function paintShieldScreen(ctx: CanvasRenderingContext2D, art: ShieldScre
  * sRGB-encoded at its alpha) and its linear light past it (the additive health fill and lost-health
  * band), split as the bar's (`splitCoverLight`). Null when nothing drew (bitmap still loading).
  */
+/**
+ * The last health strip rasterized from the data, kept while its inputs hold: the strip's quads
+ * (`shieldHealthQuads`) read only the shield and the health, and its canvas only `k` (the HUD
+ * Opacity is none of its inputs: the strip's group has no `hudopacity` binding), so a full or
+ * damaged bar repaints nothing of it. One entry is enough: the strip shows in one state at a time,
+ * and a state or value change rebuilds it in place.
+ */
+let healthCache: { key: string; part: SpecPart; frame: NonNullable<ReturnType<typeof healthFromData>> } | null = null
+
 function healthFromData(data: ShieldBarData, shield: number, health: number, k: number): { cover: HTMLCanvasElement; light: Float32Array; w: number; h: number; gw: number; gh: number; lit: boolean } | null {
+  const key = `${k}|${shield}|${health}|${hudOpacityContext()}`
+  if (healthCache && healthCache.key === key && healthCache.part === data.part) return healthCache.frame
   const group = shieldHealthQuads(data.part, { shield, brokenAgeMs: null, health }, data.size)
   if (!group || group.quads.length === 0) return null
   const r = rasterizeQuadsBest(group.quads, data.images, { x: 0, y: 0, w: group.w, h: group.h }, k, 'health')
@@ -357,7 +323,9 @@ function healthFromData(data: ShieldBarData, shield: number, health: number, k: 
   }
   if (!any) return null
   g.putImageData(covered, 0, 0)
-  return { cover: canvas, light, w: r.w, h: r.h, gw: group.w, gh: group.h, lit }
+  const frame = { cover: canvas, light, w: r.w, h: r.h, gw: group.w, gh: group.h, lit }
+  healthCache = { key, part: data.part, frame }
+  return frame
 }
 
 /**
@@ -407,8 +375,18 @@ function blurByScale(src: HTMLCanvasElement, sd: number): HTMLCanvasElement {
  * blurred at the three sizes, summed with their weights times `intensity`, saturated as the bar
  * is; a canvas `pad` pixels larger than `bar` on every side, to be added over it.
  */
+/**
+ * The last bloom built off `bar`, kept while its inputs hold: the blur stack (three shrinks and
+ * upscales of the bar plus the LUT pass) is a function only of the bar's pixels, its density and
+ * the intensity, and the bar is rebuilt (`barFromData`) only when its own inputs change. A steady
+ * broken or recharging bar paid it on every frame (about 0.2 ms).
+ */
+let bloomCache: { key: string; bar: HTMLCanvasElement; out: NonNullable<ReturnType<typeof bloomOf>> } | null = null
+
 function bloomOf(bar: HTMLCanvasElement, unitPx: number, intensity: number, desaturate: boolean): { canvas: HTMLCanvasElement; pad: number } | null {
   const pad = Math.ceil(3 * SHIELD_BLOOM_BLUR[SHIELD_BLOOM_BLUR.length - 1] * unitPx)
+  const key = `${bar.width}x${bar.height}|${unitPx}|${intensity}|${desaturate ? 1 : 0}|${pad}`
+  if (bloomCache && bloomCache.key === key && bloomCache.bar === bar) return bloomCache.out
   const hi = document.createElement('canvas')
   hi.width = bar.width + 2 * pad; hi.height = bar.height + 2 * pad
   const h = hi.getContext('2d', CPU_2D)
@@ -428,11 +406,12 @@ function bloomOf(bar: HTMLCanvasElement, unitPx: number, intensity: number, desa
     g.drawImage(blurByScale(hi, sd * unitPx), 0, 0)
   })
   if (desaturate) saturate(sum, SHIELD_QUAD_SATURATION)
-  return { canvas: sum, pad }
+  const out = { canvas: sum, pad }
+  bloomCache = { key, bar, out }
+  return out
 }
 
 const shiftMat = (m: Mat, dx: number, dy: number): Mat => [m[0], m[1], m[2], m[3], m[4] + dx, m[5] + dy]
-const srgb8 = (v: number) => { const c = v > 1 ? 1 : v < 0 ? 0 : v; return Math.round(255 * (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055)) }
 
 /** The last bar painted from the data, kept while its inputs hold (a paused or steady bar is not rasterized again). */
 /** The bar from the data: its covering layer, and its linear light past that coverage. */
@@ -459,6 +438,71 @@ export function splitCoverLight(rgb: Float32Array, alpha: Float32Array): { color
   return { color, light }
 }
 
+/**
+ * The last hand-made bar (the screen's data is absent), kept while its inputs hold: every pixel is
+ * a function only of the frame's drawn values, the inks and its size (the masks and the chase art
+ * are the same objects every frame). A HUD set without the quad would otherwise repaint it at every
+ * frame that `ShieldScreen3d`'s key does not hold (the bloom's fall, the flash).
+ */
+let handBarCache: { key: string; canvas: HTMLCanvasElement } | null = null
+/** What reaches the hand-made bar's pixels (nothing else: the quad's masks and the chase art are module constants). */
+function handBarKey(f: ShieldScreenFrame, inks: ShieldInks): string {
+  return `${f.fraction}|${f.chase}|${f.state}|${f.flash}|${inks.track}|${inks.main}|${inks.deep}|${inks.rim}`
+}
+/** handBar: the hand-made bar of `f` at `pw` x `ph`, repainted only when its inputs changed. */
+function handBar(art: ShieldScreenArt, f: ShieldScreenFrame, inks: ShieldInks, pw: number, ph: number): HTMLCanvasElement {
+  const key = `${pw}x${ph}|${handBarKey(f, inks)}`
+  if (handBarCache && handBarCache.key === key) return handBarCache.canvas
+  const bar = document.createElement('canvas')
+  bar.width = pw; bar.height = ph
+  const b = bar.getContext('2d', CPU_2D)
+  if (b) {
+    const low = f.state === 'low'
+    const u = pw / SHIELD_QUAD_W
+    b.fillStyle = inks.track; b.fillRect(0, 0, pw, ph)
+    // The empty frame: the game's broken state draws no hex over it (its flash is the outline,
+    // #b45421c1 on bitmap 6a4c867b, not drawn yet).
+    const fillEnd = shieldFillEdge(f.fraction)
+    const half = SHIELD_QUAD_HALF * Math.max(0, Math.min(1, f.fraction))
+    if (half > 0) {
+      const grad = b.createLinearGradient(0, 0, pw, 0)
+      grad.addColorStop(0, inks.deep); grad.addColorStop(0.5, inks.main); grad.addColorStop(1, inks.deep)
+      b.save()
+      b.beginPath(); b.rect(0, 0, fillEnd * u, ph); b.clip()
+      b.globalAlpha = low ? 0.45 + 0.45 * f.flash : SHIELD_QUAD_FILL_OPACITY
+      b.fillStyle = grad; b.fillRect(0, 0, pw, ph)
+      b.globalAlpha = SHIELD_QUAD_HEX_OPACITY
+      drawImageFiltered(b, quadMasks(art.quad).hex as HTMLCanvasElement, 0, 0, pw, ph)
+      b.restore()
+      if (f.state === 'recharging' && half < SHIELD_QUAD_HALF) {
+        b.save()
+        b.globalAlpha = 0.9; b.strokeStyle = inks.rim; b.lineWidth = Math.max(1, 2 * u)
+        b.beginPath()
+        b.moveTo(fillEnd * u, 0); b.lineTo(fillEnd * u, ph)
+        b.stroke()
+        b.restore()
+      }
+    }
+    // The chase band: the shield just lost, from the fill's end to the lagging value, additive.
+    const chaseEnd = shieldFillEdge(f.chase)
+    if (f.chase > f.fraction && chaseEnd > fillEnd) {
+      b.save()
+      b.globalCompositeOperation = 'lighter'
+      b.beginPath()
+      b.rect(fillEnd * u, 0, (chaseEnd - fillEnd) * u, ph)
+      b.clip()
+      if (art.chase) drawImageFiltered(b, tintedChase(art.chase) as HTMLCanvasElement, 0, SHIELD_QUAD_CHASE_Y * u, pw, SHIELD_QUAD_CHASE_H * u)
+      else { b.fillStyle = SHIELD_CHASE_INK; b.fillRect(0, 0, pw, ph) }
+      b.restore()
+    }
+    // The bar's shape.
+    b.globalCompositeOperation = 'destination-in'
+    drawImageFiltered(b, quadMasks(art.quad).solid as HTMLCanvasElement, 0, 0, pw, ph)
+    b.globalCompositeOperation = 'source-over'
+  }
+  handBarCache = { key, canvas: bar }
+  return bar
+}
 /**
  * barFromData: the bar's group (`shieldBarQuads`, cusc 9299c419 #cd9666b3) rasterized as the game's
  * quad programs compute it (`rasterizeQuads`) on a `pw` x `ph` canvas of the 940 x 80 quad, the
