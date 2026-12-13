@@ -3,8 +3,8 @@
  * shellMerge3d.ts — SHELLS OVER THE MERGED BODY: the player shells' doubles on the merge's meshes.
  *
  * The energy shell (`bodyShell3d`), the events' and the health passes (`shieldEventShell3d`) and
- * the translocator shell (`translocatorShell3d`) each double every skinned piece of a Spartan copy
- * with a per-player material, one draw per piece — the after-AO pass drew some 118 of them a frame
+ * the translocator shell (`translocatorShell3d`) each double every piece of a Spartan copy
+ * (skinned and rigid, `shellSources3d`) with a per-player material, one draw per piece — the after-AO pass drew some 118 of them a frame
  * on Recharge (2026-12-12 census) while the Spartan merge (`spartanMerge3d`) drew the painted
  * armor itself in a few meshes. Here a second, parallel set per shell kind: one hidden double per
  * MERGED MESH (the merged mesh's geometry and skeleton, the set's own material — the merged
@@ -33,11 +33,12 @@ import * as THREE from 'three'
 
 import { refreshBody } from './bodyCull3d'
 import type { BodyShell } from './bodyShell3d'
+import { shellSources } from './shellSources3d'
 import type { SpartanMerge } from './spartanMerge3d'
 
 /** One shell kind's per-piece set and its per-player material (the four kinds share this shape). */
 interface ShellSet {
-  meshes: THREE.SkinnedMesh[]
+  meshes: THREE.Mesh[]
   material: THREE.Material
 }
 
@@ -50,14 +51,14 @@ export interface ShellMergeDoubles {
   root: THREE.Object3D
   /** The shell's four sets, in draw order. */
   sets: readonly ShellSet[]
-  /** The per-piece doubles' sources, in the sets' traversal order (index-aligned with every set's meshes). */
-  sources: THREE.SkinnedMesh[]
+  /** The per-piece doubles' sources, in the sets' traversal order (index-aligned with every set's meshes; `shellSources3d`). */
+  sources: THREE.Mesh[]
   /** The merge the doubles were built for; null: none built. */
   merge: SpartanMerge | null
   /** The merged meshes' pieces (rigid included): the per-piece doubles the merged ones replace. */
   replaced: Set<THREE.Object3D>
   /** The merged doubles per set, one per skinned merged mesh of `merge`; hidden until the sync shows them. */
-  doubles: THREE.SkinnedMesh[][]
+  doubles: THREE.Mesh[][]
   /** Per set: its per-piece set is index-aligned with `sources` (a set another filter made is skipped). */
   mappable: boolean[]
 }
@@ -69,10 +70,8 @@ export interface ShellMergeDoubles {
  * program the warm-up links with the per-piece sets.
  */
 export function makeShellMergeDoubles(shell: BodyShell, root: THREE.Object3D, merge: SpartanMerge | null): ShellMergeDoubles {
-  const sources: THREE.SkinnedMesh[] = []
-  root.traverse((o) => {
-    if (o instanceof THREE.SkinnedMesh && !o.userData.noOutline) sources.push(o)
-  })
+  // The same sources the sets were made from (`shellSources3d`): index-aligned with every set's meshes.
+  const sources = shellSources(root)
   const sets: ShellSet[] = [
     { meshes: shell.meshes, material: shell.material },
     { meshes: shell.event.meshes, material: shell.event.material },

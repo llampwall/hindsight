@@ -9,7 +9,7 @@ import { neutralPaint } from './armorCoating3d'
 import { armorMaterial, packPaint, prepareArmorUVs, type ArmorMaps } from './armorMaterial3d'
 import type { Dress } from './armory3d'
 import { makeAvatar, placeBody, showBodyFx, showWeapon, wearSpartan } from './avatar3d'
-import type { BodyFxState } from './bodyShell3d'
+import type { BodyFxState, BodyShell } from './bodyShell3d'
 import { registerSpartanClips } from './clips3d'
 import { SPARTAN_MERGED_NAME, type SpartanMerge } from './spartanMerge3d'
 
@@ -86,6 +86,43 @@ function dressFor(s: THREE.Object3D): Dress {
   return { outfit: { bones, skinned: [chest, leg, glass], rigid: [], issues: [] }, coat }
 }
 
+/** A rigid accessory's geometry: a box with the paint's uv, no skin (it hangs under its bone). */
+function rigidGeometry(): THREE.BufferGeometry {
+  const geometry = new THREE.BoxGeometry(0.08, 0.05, 0.12)
+  prepareArmorUVs(geometry)
+  return geometry
+}
+
+/**
+ * An outfit with rigid accessories: two painted skinned pieces and two accessories hung under
+ * their bones as `dressSpartan` does — a plain belt (the merge draws it) and a cutout kneepad (the
+ * merge keeps it on its own draw). The meshes are named: `dressSpartan` carries the names over.
+ */
+function rigidDressFor(s: THREE.Object3D): Dress {
+  const bones = bonesOf(s).map((b) => b.name)
+  const rank = (name: string) => bones.indexOf(name)
+  const coat = new Map<THREE.Material, CoatPaint>()
+  const material = (setup?: (base: THREE.MeshStandardMaterial) => void) => {
+    const m = painted(maps(8, 8), setup)
+    coat.set(m, { maps: maps(8, 8), paint: packPaint(neutralPaint(), () => undefined, () => {}), gradients: GRADIENTS })
+    return m
+  }
+  const chest = new THREE.SkinnedMesh(pieceGeometry(rank('b_spine2'), rank('b_spine3')), material())
+  chest.name = 'piece-chest'
+  const leg = new THREE.SkinnedMesh(pieceGeometry(rank('b_r_thigh'), rank('b_r_calf')), material())
+  leg.name = 'piece-leg'
+  const belt = new THREE.Mesh(rigidGeometry(), material())
+  belt.name = 'piece-belt'
+  const kneepad = new THREE.Mesh(rigidGeometry(), material((m) => { m.alphaTest = 0.5 }))
+  kneepad.name = 'piece-kneepad'
+  const rest = { translation: [0, 0, 0] as [number, number, number], rotation: [0, 0, 0, 1] as [number, number, number, number] }
+  const rigid: Dress['outfit']['rigid'] = [
+    { key: 'belt', bone: 'b_spine2', instance: rest, offset: rest, meshes: [{ mesh: belt, matrix: new THREE.Matrix4().makeTranslation(0, 0, 0.06) }] },
+    { key: 'kneepad', bone: 'b_r_calf', instance: rest, offset: rest, meshes: [{ mesh: kneepad, matrix: new THREE.Matrix4() }] },
+  ]
+  return { outfit: { bones, skinned: [chest, leg], rigid, issues: [] }, coat }
+}
+
 function bodyFx(over: Partial<BodyFxState> = {}): BodyFxState {
   return {
     shield: { hit: 0, broke: 0, breakAge: -1, recharge: 0, rechargeAge: -1, value: 1 },
@@ -139,7 +176,7 @@ describe('the shells over the merged body', () => {
     const merged = mergedMeshes(copy.rig.root)[0]
     for (const set of t.doubles) {
       for (const d of set) {
-        expect([d.visible, d.geometry, d.skeleton, d.parent, d.userData.noOutline]).toEqual([false, merged.geometry, copy.skeletons[0], copy.rig.root, true])
+        expect([d.visible, d.geometry, (d as THREE.SkinnedMesh).skeleton, d.parent, d.userData.noOutline]).toEqual([false, merged.geometry, copy.skeletons[0], copy.rig.root, true])
       }
     }
     // Each set's doubles carry that set's own per-player material.
@@ -211,5 +248,111 @@ describe('the shells over the merged body', () => {
     // The per-piece set is untouched by the rebuild.
     expect(shell.meshes).toHaveLength(3)
     expect(shell.meshes.map((m) => m.visible)).toEqual([false, false, true])
+  })
+})
+
+describe('the rigid accessories in the shell sets', () => {
+  const PIECES = ['piece-chest', 'piece-leg', 'piece-belt', 'piece-kneepad']
+
+  /** Every set's doubles and their per-player materials, in draw order. */
+  function setsOf(shell: BodyShell): { meshes: THREE.Mesh[]; material: THREE.Material }[] {
+    return [
+      { meshes: shell.meshes, material: shell.material },
+      { meshes: shell.event.meshes, material: shell.event.material },
+      { meshes: shell.health.meshes, material: shell.health.material },
+      { meshes: shell.transloc.meshes, material: shell.transloc.material },
+    ]
+  }
+
+  it('a dressed Spartan with a rigid piece and a skinned piece gets a shell double for both', () => {
+    on(false)
+    const a = makeAvatar(new THREE.Scene(), 'p', RED)
+    const s = source()
+    wearSpartan(a, s, rigidDressFor(s))
+    const copy = a.spartan as NonNullable<typeof a.spartan>
+    const shell = a.shell as NonNullable<typeof a.shell>
+    // Each of the four pieces, skinned and rigid alike, carries a hidden double of every set.
+    for (const name of PIECES) {
+      const piece = copy.rig.root.getObjectByName(name) as THREE.Mesh
+      expect(piece).toBeDefined()
+      for (const set of setsOf(shell)) {
+        const double = set.meshes.find((m) => m.geometry === piece.geometry)
+        expect(double).toBeDefined()
+        expect(double!.material).toBe(set.material)
+        expect(double!.visible).toBe(false)
+        expect(double!.castShadow).toBe(false)
+        expect(double!.userData.noOutline).toBe(true)
+      }
+    }
+    // A skinned piece's double is skinned, bound to the copy's skeleton; a rigid piece's is a plain
+    // mesh under its own offset group: it follows its bone like the piece does.
+    const chest = copy.rig.root.getObjectByName('piece-chest') as THREE.SkinnedMesh
+    const belt = copy.rig.root.getObjectByName('piece-belt') as THREE.Mesh
+    const chestDouble = shell.meshes.find((m) => m.geometry === chest.geometry) as THREE.SkinnedMesh
+    const beltDouble = shell.meshes.find((m) => m.geometry === belt.geometry)!
+    expect(chestDouble instanceof THREE.SkinnedMesh).toBe(true)
+    expect(chestDouble.skeleton).toBe(copy.skeletons[0])
+    expect(beltDouble instanceof THREE.SkinnedMesh).toBe(false)
+    expect(beltDouble.parent).toBe(belt.parent)
+    expect(beltDouble.position.toArray()).toEqual(belt.position.toArray())
+    expect(beltDouble.quaternion.toArray()).toEqual(belt.quaternion.toArray())
+    expect(beltDouble.scale.toArray()).toEqual(belt.scale.toArray())
+  })
+
+  it('the merge draws the rigid pieces too: their per-piece doubles stand aside while engaged, and back with a fallback', () => {
+    on(true)
+    const a = makeAvatar(new THREE.Scene(), 'p', RED)
+    const s = source()
+    wearSpartan(a, s, rigidDressFor(s))
+    const copy = a.spartan as NonNullable<typeof a.spartan>
+    const shell = a.shell as NonNullable<typeof a.shell>
+    const t = a.shellMerge!
+    // The belt merges with the skinned pieces; the cutout kneepad keeps its own draw. The tracker's
+    // sources stay index-aligned with the sets (rigid pieces included).
+    expect(copy.merge?.parts).toHaveLength(3)
+    expect(t.sources).toHaveLength(4)
+    expect(t.mappable.every(Boolean)).toBe(true)
+    frame(a, LIT)
+    expect(copy.merge?.merged).toBe(true)
+    expect(t.doubles[0][0].visible).toBe(true)
+    const vis = (name: string) => {
+      const piece = copy.rig.root.getObjectByName(name) as THREE.Mesh
+      return shell.meshes.find((m) => m.geometry === piece.geometry)!.visible
+    }
+    // Engaged: the merged double draws the belt's surface; the belt's per-piece double stands aside
+    // with the skinned pieces'; the cutout kneepad's keeps drawing.
+    expect(vis('piece-chest')).toBe(false)
+    expect(vis('piece-leg')).toBe(false)
+    expect(vis('piece-belt')).toBe(false)
+    expect(vis('piece-kneepad')).toBe(true)
+    // Camo: the merge falls back; every per-piece double, the rigid one included, draws.
+    frame(a, bodyFx({ equip: { camo: 1, overshield: 0, overshieldAge: -1 } }))
+    expect(copy.merge?.merged).toBe(false)
+    expect(shell.meshes.every((m) => m.visible)).toBe(true)
+    expect(t.doubles.every((set) => set.every((d) => !d.visible))).toBe(true)
+  })
+
+  it('a re-dress after the shell was made leaves no piece unshelled', () => {
+    on(false)
+    const a = makeAvatar(new THREE.Scene(), 'p', RED)
+    const s = source()
+    wearSpartan(a, s, rigidDressFor(s))
+    const first = a.shell as NonNullable<typeof a.shell>
+    const old = setsOf(first).flatMap((set) => set.meshes)
+    // A second outfit arriving after the first's shell: the copy and the shell are remade with it.
+    wearSpartan(a, s, rigidDressFor(s))
+    for (const m of old) expect(m.parent).toBeNull()
+    const copy = a.spartan as NonNullable<typeof a.spartan>
+    const shell = a.shell as NonNullable<typeof a.shell>
+    expect(shell).not.toBe(first)
+    for (const name of PIECES) {
+      const piece = copy.rig.root.getObjectByName(name) as THREE.Mesh
+      expect(piece).toBeDefined()
+      for (const set of setsOf(shell)) {
+        const double = set.meshes.find((m) => m.geometry === piece.geometry)
+        expect(double).toBeDefined()
+        expect(double!.visible).toBe(false)
+      }
+    }
   })
 })

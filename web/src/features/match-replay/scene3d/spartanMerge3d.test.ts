@@ -602,12 +602,13 @@ describe('the copy\'s paths', () => {
     expect(copy.rig.root.visible).toBe(false)
     expect(merged[0].parent).toBe(copy.rig.root)
     // A new outfit with the switch on: merged in copySpartan, before the energy shell, which
-    // doubles the pieces and never the merged mesh (`noOutline`).
+    // doubles the pieces (the rigid accessory included, `shellSources3d`) and never the merged
+    // mesh (`noOutline`).
     wearSpartan(a, s, dressFor(s))
     expect(merged[0].parent).toBeNull()
     const next = mergedMeshes((a.spartan as NonNullable<typeof a.spartan>).rig.root)
     expect(next).toHaveLength(1)
-    expect(a.shell?.meshes.length).toBe(3)
+    expect(a.shell?.meshes.length).toBe(4)
     expect(a.shell?.meshes.some((m) => m.geometry === next[0].geometry)).toBe(false)
     wearSpartan(a, null)
     expect(next[0].parent).toBeNull()

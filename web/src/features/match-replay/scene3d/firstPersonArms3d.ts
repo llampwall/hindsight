@@ -1249,7 +1249,7 @@ export class FirstPersonArms3d {
           this.translocShells.set(gltf.scene, makeTranslocatorShell(gltf.scene, (m) => !Array.isArray(m.material) && isArmMaterial(this.paint.sourceMaterial(m.material))))
         }
         // The biped's health pass on the arms, hidden, in the scene before the warm-up (showHealth).
-        this.healthShells.set(gltf.scene, makeHealthShell(gltf.scene, (m) => !Array.isArray(m.material) && isArmMaterial(this.paint.sourceMaterial(m.material)), true))
+        this.healthShells.set(gltf.scene, makeHealthShell(gltf.scene, (m) => !Array.isArray(m.material) && isArmMaterial(this.paint.sourceMaterial(m.material))))
         // The S7 Sniper's hip scope lens (scopeLens3d), in the rig before the warm-up; none on other weapons.
         gltf.scene.userData.scopeLensOverlays = buildScopeLens(gltf.scene)
         const entry: NonNullable<Entry> = { root: gltf.scene, mixer, clip, rig, actions, actionList, materials: [], pivot: recoilPivot(rig.idleWeapon), leftHand: gltf.scene.getObjectByName('b_l_hand') ?? null, counters: findCounterQuads(gltf.scene), parts: new Map() }

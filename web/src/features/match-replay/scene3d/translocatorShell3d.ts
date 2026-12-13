@@ -28,6 +28,7 @@ import * as THREE from 'three'
 import { parseTranslocator, type TranslocatorShot } from './gameShotEffects3d'
 import { IndexField, libraryTexture, type FetchJson } from './indexField3d'
 import { shieldExposure, type GeneratorProperty } from './shieldGenerator3d'
+import { shellDouble, shellSources } from './shellSources3d'
 import { parseTranslocatorScreen, SCREEN_TEXTURES, type ScreenTexture, type TranslocatorScreenEntry, type TranslocatorScreenLook } from './translocatorScreen3d'
 
 /** One texture of the shell (Go `weapons.IdleTexture`). */
@@ -225,17 +226,18 @@ void main() {
   gl_FragColor = vec4(rgb * uExposure, 1.0);
 }`
 
-/** The pass over one body: its meshes (doubles of the body's skinned meshes) and its material. */
+/** The pass over one body: its meshes (doubles of the body's meshes, `shellSources3d`) and its material. */
 export interface TranslocatorShell {
-  meshes: THREE.SkinnedMesh[]
+  /** The doubles, index-aligned with the sources (`shellSources3d`): skinned and rigid. */
+  meshes: THREE.Mesh[]
   material: THREE.ShaderMaterial
 }
 
 /**
- * makeTranslocatorShell doubles `root`'s skinned meshes (those `keep` accepts; the outline's own
- * doubles excepted) with the shell's pass, hidden.
+ * makeTranslocatorShell doubles `root`'s meshes (those `keep` accepts; the outline's own doubles
+ * excepted, `shellSources3d`) with the shell's pass, hidden.
  */
-export function makeTranslocatorShell(root: THREE.Object3D, keep: (m: THREE.SkinnedMesh) => boolean = () => true): TranslocatorShell {
+export function makeTranslocatorShell(root: THREE.Object3D, keep: (m: THREE.Mesh) => boolean = () => true): TranslocatorShell {
   const material = new THREE.ShaderMaterial({
     vertexShader: VERTEX,
     fragmentShader: FRAGMENT,
@@ -262,24 +264,7 @@ export function makeTranslocatorShell(root: THREE.Object3D, keep: (m: THREE.Skin
   material.onBeforeRender = (renderer) => {
     material.uniforms.uExposure.value = shieldExposure(material.userData.exposureAmount ?? 0, renderer.toneMappingExposure)
   }
-  const sources: THREE.SkinnedMesh[] = []
-  root.traverse((o) => {
-    if (o instanceof THREE.SkinnedMesh && !o.userData.noOutline && keep(o)) sources.push(o)
-  })
-  const meshes = sources.map((src) => {
-    const m = new THREE.SkinnedMesh(src.geometry, material)
-    m.position.copy(src.position)
-    m.quaternion.copy(src.quaternion)
-    m.scale.copy(src.scale)
-    m.castShadow = false
-    m.receiveShadow = false
-    m.frustumCulled = src.frustumCulled
-    m.visible = false
-    m.userData.noOutline = true
-    src.parent?.add(m)
-    m.bind(src.skeleton, src.bindMatrix)
-    return m
-  })
+  const meshes = shellSources(root, keep).map((src) => shellDouble(src, material))
   return { meshes, material }
 }
 
