@@ -24,6 +24,7 @@ import { installGpuHeartbeat } from './gpuHeartbeat3d'
 import { installGpuRecovery } from './gpuRecovery3d'
 import { createKtx2Loader } from './ktx2Textures3d'
 import { installLateLinkWatch } from './lateLinks3d'
+import { programGroupSort, rendererProgramKey } from './opaqueSort3d'
 import { disposeSessionPmrem, prewarmSessionPrograms } from './sessionPmrem3d'
 import { installTextureUnitGuard } from './textureUnitGuard3d'
 
@@ -58,6 +59,11 @@ export function getSessionRenderer(): THREE.WebGLRenderer {
     installGpuRecovery(renderer)
     installGpuHeartbeat()
     renderer.info.autoReset = false
+    // Opaque draws grouped by the program three last used for their material (`opaqueSort3d`, the
+    // `programSort` knob): one draw run per program instead of one per material, so a frame switches
+    // programs once per run. The view's `applyKnobs` swaps in three's own painter order when the
+    // knob goes off; a renderer made here starts on the grouped order again.
+    renderer.setOpaqueSort(programGroupSort(rendererProgramKey(renderer.properties)))
     // three's shader error check reads each new program's link status and info log on first use,
     // a synchronous wait on the compile (3% of the main thread in the 2026-11-29 cold Streets
     // profile). On in dev, or live while `window.__it3dShaderChecks === true` (read at each compile);

@@ -27,3 +27,31 @@ export function setInstanceCount(mesh: THREE.InstancedMesh, n: number, shown = t
   mesh.count = n
   mesh.visible = n > 0 && shown
 }
+
+/**
+ * setGeometryInstanceCount is the same for a plain Mesh drawing an InstancedBufferGeometry (the
+ * particle generator, lit generator, prt3 GPU and GPU generator pools): three draws such a mesh
+ * instanced at `geometry.instanceCount`, and `renderBufferDirect` runs the material's full setup
+ * before the zero-sized draw, so the mesh is hidden while the count is 0 and shown again once it
+ * has instances — ANDed with `shown`, any other reason to hide. The warm-up still draws the hidden
+ * empty pools at one instance: `withOneInstance` forces `instanceCount` to 1 and
+ * `withVisibleObjects` forces them shown around it (warmup3d).
+ */
+export function setGeometryInstanceCount(mesh: THREE.Mesh, n: number, shown = true): void {
+  const g = mesh.geometry as THREE.InstancedBufferGeometry
+  g.instanceCount = n
+  mesh.visible = n > 0 && shown
+}
+
+/**
+ * setDrawRangeCount is the same for a mesh whose drawn count is its geometry's draw range (the
+ * trail, contrail, explosion and light-volume strips): `geometry.setDrawRange(0, n)` and, while
+ * the count is 0, the mesh hidden — three still runs the material's full setup for a zero-length
+ * range — ANDed with `shown`, any other reason to hide. A pool the warm-up draws through its draw
+ * range keeps a non-zero empty range of its own (the beam strips' degenerate quad) and does not
+ * use this: hiding it is the writer's, not the range's.
+ */
+export function setDrawRangeCount(mesh: THREE.Object3D, geometry: THREE.BufferGeometry, n: number, shown = true): void {
+  geometry.setDrawRange(0, n)
+  mesh.visible = n > 0 && shown
+}

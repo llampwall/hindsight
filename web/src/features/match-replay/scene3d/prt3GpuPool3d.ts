@@ -17,6 +17,7 @@
  */
 import * as THREE from 'three'
 import { warmDrawn } from './compileReady3d'
+import { setGeometryInstanceCount } from './instanceCount3d'
 import { materialOf, modeOf, PARTICLE_VERTEX, quadCenterOffsetOf, spriteQuad, spriteRectOf, type EffectFiles, type Pool } from './particleDraw3d'
 import { packPrt3, prt3Frame, prt3Instances, PRT3_CURVE_W, PRT3_GPU_GLSL, PRT3_PROPS, PRT3_REC, prt3GpuStats, type Prt3Pack } from './prt3Gpu3d'
 import type { IdleSystem } from './weaponIdleEffects3dModel'
@@ -231,8 +232,9 @@ export class Prt3GpuPools {
   end(): void {
     for (const p of this.pools.values()) {
       if (!p) continue
-      p.geometry.instanceCount = p.n * p.per
-      p.mesh.visible = p.n > 0
+      // Count and visibility together: an empty pool is out of every pass (its program's full
+      // setup per pass per frame otherwise).
+      setGeometryInstanceCount(p.mesh, p.n * p.per)
       if (p.n > 0) p.plays.needsUpdate = true
     }
   }

@@ -27,9 +27,11 @@ const pad = (s, w) => String(s).padStart(w)
 /**
  * censusLines: the `draws` output. One header line (`N draws over M passes`), then per pass a line
  * `<pass>: <draws> draws, <switches> program switches`, then the top `topN` groups of that pass by
- * draws, each indented: `<draws> draws  <materials> mat  <programs> prog  <triangles> tri  <group>`.
- * A pass with no groups prints nothing under its header. Returns an array of strings (no trailing
- * newline); the caller prints them.
+ * draws, each indented: `<draws> draws  <materials> mat  <programs> prog  <triangles> tri  <group>`,
+ * and on a group with any, `<empty> empty`: draws three submitted with nothing to draw (an empty
+ * draw range or no instances), which still cost the material's full setup (drawCensus3d's
+ * `emptyDraw`). A pass with no groups prints nothing under its header. Returns an array of strings
+ * (no trailing newline); the caller prints them.
  */
 export function censusLines(result, topN = 15) {
   if (!result || !Array.isArray(result.passes)) return ['(no census result)']
@@ -37,7 +39,8 @@ export function censusLines(result, topN = 15) {
   for (const p of result.passes) {
     lines.push(`${p.pass}: ${p.draws} draws, ${p.programSwitches} program switches`)
     for (const g of (p.groups ?? []).slice(0, topN)) {
-      lines.push(`    ${pad(g.draws, 5)} draws  ${pad(g.materials, 3)} mat  ${pad(g.programs, 3)} prog  ${pad(fmtTriangles(g.triangles), 6)} tri  ${g.group}`)
+      const empty = g.empty > 0 ? `  ${g.empty} empty` : ''
+      lines.push(`    ${pad(g.draws, 5)} draws  ${pad(g.materials, 3)} mat  ${pad(g.programs, 3)} prog  ${pad(fmtTriangles(g.triangles), 6)} tri${empty}  ${g.group}`)
     }
     const extra = (p.groups?.length ?? 0) - topN
     if (extra > 0) lines.push(`    (+${extra} more groups)`)

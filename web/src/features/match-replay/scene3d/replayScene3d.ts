@@ -80,6 +80,7 @@ import { screenFamilyState, setScreenFamily } from './screenFamily3d'
 import { buildPostFx, PASS_NAMES, type PostFx3d } from './postFx3d'
 import { armDrawCensusFrame, installDrawCensus } from './drawCensus3d'
 import { currentPerfToggles, installPerfToggles, installSceneCensus, PERF_TOGGLES_DEFAULT, type PerfToggles } from './perfToggles3d'
+import { painterSortStable, programGroupSort, rendererProgramKey, type OpaqueSortItem } from './opaqueSort3d'
 import { perfMeasurementWanted } from './perfMeasure3d'
 import { coverArrayUniforms } from './arrayUniformCache3d'
 import { PlayerHide } from './playerHide3d'
@@ -618,6 +619,13 @@ export class ReplayScene3d implements Replay3DExportSource {
   /** The single-pass sweep's last setting and frames since it ran (`singlePass3d`). */
   private singlePassOn = false
   private singlePassFrames = SINGLE_PASS_SWEEP_FRAMES
+  /**
+   * The opaque order grouped by program (the `programSort` knob's on state, `opaqueSort3d`), and the
+   * state last applied to the renderer: the knob is read each frame, so the lead can A/B the
+   * program switches against three's own painter order without a reload.
+   */
+  private readonly programSortOrder: (a: OpaqueSortItem, b: OpaqueSortItem) => number
+  private programSortApplied = true
   /** The console's outline knob as last read (with post-processing on); a script can only turn the outline off on top of it. */
   private knobOutline = true
   /** The look's glow animation (`Look3d.glowAnimation`): off, the self-lit surfaces stay still and nothing runs per frame. */
@@ -696,6 +704,9 @@ export class ReplayScene3d implements Replay3DExportSource {
     // One WebGLRenderer for the whole session (`sessionRenderer3d`): its compiled shader programs
     // and uploaded GPU buffers and textures survive this scene's own teardown, for the next match.
     this.renderer = attachRenderer(host)
+    // The grouped opaque order (the `programSort` knob's on state); the renderer already draws with
+    // it (`sessionRenderer3d`), this is the comparator the knob's off/on switch installs.
+    this.programSortOrder = programGroupSort(rendererProgramKey(this.renderer.properties))
     const canvas = this.renderer.domElement
     this.cssBox = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => { this.cssHeight = canvas.clientHeight })
     this.cssBox?.observe(canvas)
@@ -2734,6 +2745,12 @@ export class ReplayScene3d implements Replay3DExportSource {
    */
   private applyKnobs(): PerfToggles {
     const k = currentPerfToggles(this.knobs)
+    // The opaque draws grouped by program (`opaqueSort3d`): off, three's own painter order, so the
+    // lead can A/B the program switches per frame (the draw census counts them).
+    if (k.programSort !== this.programSortApplied) {
+      this.programSortApplied = k.programSort
+      this.renderer.setOpaqueSort(k.programSort ? this.programSortOrder : painterSortStable)
+    }
     // The level's Cubemap Volumes per pixel and the game's Fresnel (a uniform switch, probeAtlas3d).
     this.lighting.setProbeVolumes(k.probeVolumes)
     // Transparent double-sided materials drawn in one pass (`singlePass3d`), swept at a slow cadence.

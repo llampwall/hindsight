@@ -465,12 +465,18 @@ export interface FrameDrawRecord {
   program: string
   /** The draw's triangles (`geometry` indices/vertices over 3, times the instance count). */
   triangles: number
+  /** Whether the draw had nothing to draw (`emptyDraw`): an empty draw range, no instances, or no
+   *  indices/vertices left after the draw range. Three still ran the material's full setup for it. */
+  empty: boolean
 }
 
 /** A group row: one (pass, group) cell's counts. */
 export interface FrameCensusGroup {
   group: string
   draws: number
+  /** Of `draws`, the ones with nothing to draw (`emptyDraw`): three still ran the material's full
+   *  setup for each before the zero-sized draw. */
+  empty: number
   /** Distinct materials that drew in this group. */
   materials: number
   /** Distinct programs this group bound. */
@@ -499,15 +505,16 @@ export interface FrameCensusResult {
 /**
  * accumulateFrameCensus: the census's arithmetic, pure, on one frame's draw records: per pass the
  * draws, the program switches (each draw whose program differs from the pass's previous draw's, the
- * first not counting) and the groups, each group's draws, distinct materials, distinct programs and
- * triangles. Passes sort by draws (most first); a pass's groups sort by draws (most first).
+ * first not counting) and the groups, each group's draws, the draws with nothing to draw (`empty`,
+ * `emptyDraw`), distinct materials, distinct programs and triangles. Passes sort by draws (most
+ * first); a pass's groups sort by draws (most first).
  */
 export function accumulateFrameCensus(records: readonly FrameDrawRecord[]): FrameCensusResult {
   interface PassAgg {
     draws: number
     programSwitches: number
     lastProgram: string
-    groups: Map<string, { draws: number; materials: Set<string>; programs: Set<string>; triangles: number }>
+    groups: Map<string, { draws: number; empty: number; materials: Set<string>; programs: Set<string>; triangles: number }>
   }
   const passes = new Map<string, PassAgg>()
   for (const r of records) {
@@ -517,8 +524,9 @@ export function accumulateFrameCensus(records: readonly FrameDrawRecord[]): Fram
     p.lastProgram = r.program
     p.draws++
     let g = p.groups.get(r.group)
-    if (!g) p.groups.set(r.group, (g = { draws: 0, materials: new Set(), programs: new Set(), triangles: 0 }))
+    if (!g) p.groups.set(r.group, (g = { draws: 0, empty: 0, materials: new Set(), programs: new Set(), triangles: 0 }))
     g.draws++
+    if (r.empty) g.empty++
     g.materials.add(r.material)
     g.programs.add(r.program)
     g.triangles += r.triangles
@@ -528,7 +536,7 @@ export function accumulateFrameCensus(records: readonly FrameDrawRecord[]): Fram
     draws: p.draws,
     programSwitches: p.programSwitches,
     groups: [...p.groups.entries()].map(([group, g]) => ({
-      group, draws: g.draws, materials: g.materials.size, programs: g.programs.size, triangles: g.triangles,
+      group, draws: g.draws, empty: g.empty, materials: g.materials.size, programs: g.programs.size, triangles: g.triangles,
     })).sort((a, b) => b.draws - a.draws),
   })).sort((a, b) => b.draws - a.draws)
   return { draws: records.length, passes: out }
@@ -600,6 +608,26 @@ export function trianglesOf(geometry: THREE.BufferGeometry, object: THREE.Object
   const count = geometry.index ? geometry.index.count : (geometry.attributes.position?.count ?? 0)
   const inst = object as unknown as { isInstancedMesh?: boolean; count?: number }
   return (count / 3) * (inst.isInstancedMesh ? (inst.count ?? 1) : 1)
+}
+
+/**
+ * emptyDraw: whether three would draw nothing for this object's `renderBufferDirect` call — an
+ * instanced draw with no instances (an InstancedMesh's `count`, an InstancedBufferGeometry's
+ * `instanceCount`), or no indices/vertices left after the draw range (a zero count, or a start past
+ * the attribute). Three's `renderBufferDirect` runs the material's full setup (`setProgram`) before
+ * it returns on such a draw, so each one cost a complete per-material setup for nothing (the
+ * 2026-12-13 Recharge census: 74 empty particle-pool draws a frame in the after-AO pass alone).
+ * The same test `afterAoLayer3d`'s walk applies to leave empty leaves out of its flat list.
+ */
+export function emptyDraw(geometry: THREE.BufferGeometry, object: THREE.Object3D): boolean {
+  const g = geometry as THREE.BufferGeometry & { isInstancedBufferGeometry?: boolean; instanceCount?: number }
+  const o = object as THREE.Object3D & { isInstancedMesh?: boolean; count?: number }
+  if (o.isInstancedMesh === true && o.count === 0) return true
+  if (g.isInstancedBufferGeometry === true && g.instanceCount === 0) return true
+  const range = geometry.drawRange
+  const n = geometry.index !== null ? geometry.index.count : geometry.attributes.position !== undefined ? geometry.attributes.position.count : Infinity
+  // What is left to draw after the draw range: zero for a zero count or a start past the attribute.
+  return Math.min(range.start + range.count, n) - Math.max(range.start, 0) <= 0
 }
 
 // ---- why materials that share a program are distinct (the flag census's `--why` form) ----
@@ -912,6 +940,7 @@ export function armDrawCensusFrame(renderer: THREE.WebGLRenderer, passSource: Pa
           material: m0.uuid,
           program: programKey,
           triangles: trianglesOf(geometry, object),
+          empty: emptyDraw(geometry, object),
         })
         if (why) {
           let perProgram = whyGroups.get(pass)

@@ -57,7 +57,9 @@
 //                                                       one renders the frame, and prints per pass its total
 //                                                       draws and program switches, then the top n (default
 //                                                       15) groups by draws (scene child / material type /
-//                                                       mesh kind) with draws, materials, programs, triangles
+//                                                       mesh kind) with draws, materials, programs, triangles,
+//                                                       and on a group with any, `N empty`: draws submitted
+//                                                       with nothing to draw (drawCensus3d's emptyDraw)
 //                                                       (read-only: the frame draws exactly what it would)
 //   node tools/theater.mjs draws --why [n]              the same census, then per pass the top n (default
 //                                                       12) programs used by 2+ materials by material count:

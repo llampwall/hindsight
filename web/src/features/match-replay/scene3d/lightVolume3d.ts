@@ -20,6 +20,7 @@
  * plain addition, where the tag says add_src_times_dstalpha: what the game's frame holds in alpha
  * there is not decoded. A property whose curve was not read counts as 0 (nothing drawn for it).
  */
+import { setDrawRangeCount } from './instanceCount3d'
 import { drawOnce } from './singlePass3d'
 import * as THREE from 'three'
 
@@ -299,10 +300,11 @@ export class LightVolumeMesh {
       }
       drawn++
     }
-    this.geometry.setDrawRange(0, drawn * 6)
+    // Count and visibility together: an empty volume is out of every pass — three ran the material's
+    // full setup for the zero-length range otherwise.
+    setDrawRangeCount(this.mesh, this.geometry, drawn * 6)
     this.geometry.attributes.position.needsUpdate = true
     this.geometry.attributes.light.needsUpdate = true
-    this.mesh.visible = drawn > 0
   }
 
   dispose(): void {
