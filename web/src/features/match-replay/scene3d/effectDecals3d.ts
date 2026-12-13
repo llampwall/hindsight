@@ -34,6 +34,7 @@
 import * as THREE from 'three'
 
 import { warmDrawn, linkThenShow } from './compileReady3d'
+import { setInstanceCount } from './instanceCount3d'
 import type { EffectFiles } from './particleDraw3d'
 
 /** One decal of a decal system (`weapons.DecalEntry`). */
@@ -172,8 +173,7 @@ export class EffectDecals {
 
   end(): void {
     for (const p of this.pools.values()) {
-      p.mesh.count = p.n
-      p.mesh.visible = p.n > 0 && p.ready
+      setInstanceCount(p.mesh, p.n, p.ready)
       if (p.n > 0) {
         p.mesh.instanceMatrix.needsUpdate = true
         p.fade.needsUpdate = true
@@ -239,8 +239,7 @@ export class EffectDecals {
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage)
     mesh.frustumCulled = false
     mesh.castShadow = mesh.receiveShadow = false
-    mesh.count = 0
-    mesh.visible = false
+    setInstanceCount(mesh, 0)
     mesh.name = `${this.prefix}:${key}`
     this.root.add(mesh)
     const pool: DecalPool = { mesh, fade, n: 0, ready: true }
