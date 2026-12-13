@@ -64,7 +64,11 @@ export function whyLines(result, topN = 12, diffN = WHY_DIFF_N) {
     lines.push(`${pass}:`)
     for (const row of rows.slice(0, topN)) {
       const capped = row.compared < row.materials ? ` (${row.compared} compared)` : ''
-      lines.push(`  ${pad(row.materials, 3)} mat${capped}  ${row.program}  sample ${row.sample || '(unnamed)'}`)
+      // A program key can hold whole shader sources (an onBeforeCompile body): print its tail, where
+      // the graft names sit (`|level-fog4|baked-v8|...`), cut to one line.
+      const key = String(row.program).replace(/\s+/g, ' ')
+      const shortKey = key.length > 90 ? `…${key.slice(-89)}` : key
+      lines.push(`  ${pad(row.materials, 3)} mat${capped}  ${shortKey}  sample ${row.sample || '(unnamed)'}`)
       const diffs = (row.differences ?? []).slice(0, diffN).map((d) => `${d.name} x${d.count}`).join(', ')
       lines.push(`      ${diffs || '(no differences: materials equal on the compared fields)'}`)
       const extraNames = (row.differences?.length ?? 0) - diffN
