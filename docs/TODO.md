@@ -212,6 +212,21 @@ Spec: Library `oddball-effect-chain.md` section 14 items G and I. NOT SEEN.
   remaining freezes are 0.3 to 1.5 s and vary launch to launch; the next step needs a trace that
   catches the 1.5 s, GPU-idle kind (it started too late in each run here: begin it before the open
   and keep it under about 30 s, or the file passes 600 MB).
+- The player shells draw per armor piece even when the body is merged (Recharge 60 fps, 2026-12-12
+  census: the afterAo `Group/ShaderMaterial/SkinnedMesh` row, 118 draws). The shells are the energy
+  one (`bodyShell3d.makeShell`:263), the events' and the health pass (`shieldEventShell3d`
+  `makeEventShell`:179, `makeHealthShell`:343) and the translocator (`translocatorShell3d`:270),
+  each doubling every skinned piece with a per-player ShaderMaterial; the Spartan merge moved the
+  pieces to `MERGED_PIECE_LAYER` but the shells' doubles stayed on layer 0 and draw per piece. Plan
+  (not started): a second shell mesh set per merged group — the merged mesh's geometry and skeleton,
+  the same per-player material, hidden, made at load where the merge exists (`wearSpartan` builds
+  the merge before `makeShell`; `syncSpartanMerge` and `syncSpartanCvw` can build, release and
+  rebuild it after, so the shell must track the copy's current merge) — shown per frame while the
+  merge is engaged (`merge.merged`) and the per-piece set otherwise; `showBodyFx` calls `showShell`
+  before `syncSpartanMerge`, so the switch needs the order changed or the engaged state read
+  same-frame. Pixel-identical: the merged draw is the pieces' draw (verified 2026-11-28), so a
+  shell over the merged geometry and bind skins exactly as the per-piece ones. The census now names
+  these rows (object and material name in the group key, 2026-12-13).
 
 ### Memory after 0.2.1 (numbers from rc.8 and rc.9, `theater.mjs heap gpu` / `heap geometry`)
 
