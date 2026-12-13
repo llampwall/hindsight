@@ -352,7 +352,15 @@ export interface PassCensusSource {
 
 declare global {
   interface Window {
-    __it3dDrawCensus?: (frames?: number) => Promise<DrawCensusReport>
+    /**
+     * Two forms share this name. As a function, `installDrawCensus`'s multi-frame console census.
+     * Set to `true`, the one-frame flag census (`armDrawCensusFrame`): the next rendered frame
+     * records its draws and writes `__it3dDrawCensusResult`, then resets this to `false`. Setting
+     * the flag replaces the function form for the session (the two are not both live at once).
+     */
+    __it3dDrawCensus?: ((frames?: number) => Promise<DrawCensusReport>) | boolean
+    /** The one-frame census's result (`accumulateFrameCensus`), written when the flag census runs. */
+    __it3dDrawCensusResult?: FrameCensusResult
   }
 }
 
@@ -426,4 +434,176 @@ export function installDrawCensus(renderer: THREE.WebGLRenderer, passSource: Pas
     }
     raf = requestAnimationFrame(tick)
   })
+}
+
+// ---- the one-frame flag census (`window.__it3dDrawCensus = true`) ----
+//
+// The lead's 2026-12-12 profile of the 60 fps misses names WHAT the ~700-1,100 draws a frame are:
+// the `scene` pass at 310-550 calls and the `afterAo` pass at ~300, three's `setProgram` 19% of the
+// main thread. This census answers that in one frame, read-only: every draw three submits records
+// its pass (the pass `PassGpuTimer`'s enter/leave has open, the same boundary the meter uses — no
+// second one), a group key (the drawn object's nearest direct scene child by name, material type and
+// mesh kind), and is counted per (pass, group): draws, distinct materials, distinct programs and
+// triangles, plus per-pass program switches. The result lands on `window.__it3dDrawCensusResult`
+// (`theater.mjs draws` reads it). Off by default: with the flag unset the render loop's single
+// `=== true` check is the only cost and nothing is wrapped.
+
+/** One draw, as the flag census's wrapper sees it (a record the pure `accumulateFrameCensus` consumes). */
+export interface FrameDrawRecord {
+  /** The pass open at the draw (`PassGpuTimer.currentPass()`), or 'none'. */
+  pass: string
+  /** The group key: `<scene child label>/<material type>/<mesh kind>` (`groupKeyOf`). */
+  group: string
+  /** The material's `uuid` (distinct-material counting). */
+  material: string
+  /** The bound program's `cacheKey` (its `id` where there is no key). */
+  program: string
+  /** The draw's triangles (`geometry` indices/vertices over 3, times the instance count). */
+  triangles: number
+}
+
+/** A group row: one (pass, group) cell's counts. */
+export interface FrameCensusGroup {
+  group: string
+  draws: number
+  /** Distinct materials that drew in this group. */
+  materials: number
+  /** Distinct programs this group bound. */
+  programs: number
+  triangles: number
+}
+
+/** A pass row: the pass's totals and its groups, most draws first. */
+export interface FrameCensusPass {
+  pass: string
+  draws: number
+  /** Consecutive draws of this pass whose program differs from the previous one. */
+  programSwitches: number
+  groups: FrameCensusGroup[]
+}
+
+/** The one-frame census's report, plain JSON-able (`window.__it3dDrawCensusResult`). */
+export interface FrameCensusResult {
+  draws: number
+  passes: FrameCensusPass[]
+}
+
+/**
+ * accumulateFrameCensus: the census's arithmetic, pure, on one frame's draw records: per pass the
+ * draws, the program switches (each draw whose program differs from the pass's previous draw's, the
+ * first not counting) and the groups, each group's draws, distinct materials, distinct programs and
+ * triangles. Passes sort by draws (most first); a pass's groups sort by draws (most first).
+ */
+export function accumulateFrameCensus(records: readonly FrameDrawRecord[]): FrameCensusResult {
+  interface PassAgg {
+    draws: number
+    programSwitches: number
+    lastProgram: string
+    groups: Map<string, { draws: number; materials: Set<string>; programs: Set<string>; triangles: number }>
+  }
+  const passes = new Map<string, PassAgg>()
+  for (const r of records) {
+    let p = passes.get(r.pass)
+    if (!p) passes.set(r.pass, (p = { draws: 0, programSwitches: 0, lastProgram: '', groups: new Map() }))
+    if (p.draws > 0 && r.program !== p.lastProgram) p.programSwitches++
+    p.lastProgram = r.program
+    p.draws++
+    let g = p.groups.get(r.group)
+    if (!g) p.groups.set(r.group, (g = { draws: 0, materials: new Set(), programs: new Set(), triangles: 0 }))
+    g.draws++
+    g.materials.add(r.material)
+    g.programs.add(r.program)
+    g.triangles += r.triangles
+  }
+  const out: FrameCensusPass[] = [...passes.entries()].map(([pass, p]) => ({
+    pass,
+    draws: p.draws,
+    programSwitches: p.programSwitches,
+    groups: [...p.groups.entries()].map(([group, g]) => ({
+      group, draws: g.draws, materials: g.materials.size, programs: g.programs.size, triangles: g.triangles,
+    })).sort((a, b) => b.draws - a.draws),
+  })).sort((a, b) => b.draws - a.draws)
+  return { draws: records.length, passes: out }
+}
+
+/** The nearest ancestor of `object` whose parent is `scene` (the direct scene child); `object` itself when it is one. */
+export function sceneChildOf(object: THREE.Object3D, scene: THREE.Object3D): THREE.Object3D {
+  let n = object
+  let guard = 0
+  while (n.parent && n.parent !== scene && guard++ < 64) n = n.parent
+  return n
+}
+
+/** The scene child's label: its `name`, else a `userData.label` string, else its `type`. */
+export function sceneChildLabel(child: THREE.Object3D): string {
+  if (child.name) return child.name
+  const label = (child.userData as { label?: unknown } | undefined)?.label
+  if (typeof label === 'string' && label) return label
+  return child.type
+}
+
+/**
+ * groupKeyOf: the census's group key for a draw — `<scene child label>/<material type>/<mesh kind>`,
+ * the mesh kind named InstancedMesh/BatchedMesh/SkinnedMesh where the object is one, else its type.
+ * The scene child is the nearest ancestor that is a direct child of the scene, so a whole sub-tree
+ * (a map structure, a layer batch, a prop group) shares one key.
+ */
+export function groupKeyOf(object: THREE.Object3D, material: THREE.Material, scene: THREE.Object3D): string {
+  const kind = (object as unknown as { isSkinnedMesh?: boolean }).isSkinnedMesh ? 'SkinnedMesh'
+    : (object as unknown as { isInstancedMesh?: boolean }).isInstancedMesh ? 'InstancedMesh'
+    : (object as unknown as { isBatchedMesh?: boolean }).isBatchedMesh ? 'BatchedMesh'
+    : object.type
+  return `${sceneChildLabel(sceneChildOf(object, scene))}/${material.type}/${kind}`
+}
+
+/** A draw's triangles: the geometry's indices (or vertices) over three, times the instance count. */
+export function trianglesOf(geometry: THREE.BufferGeometry, object: THREE.Object3D): number {
+  const count = geometry.index ? geometry.index.count : (geometry.attributes.position?.count ?? 0)
+  const inst = object as unknown as { isInstancedMesh?: boolean; count?: number }
+  return (count / 3) * (inst.isInstancedMesh ? (inst.count ?? 1) : 1)
+}
+
+/**
+ * armDrawCensusFrame: the one-frame census. Called with the flag already `true` (the render loop
+ * checks), it wraps `renderer.renderBufferDirect` for the frame in progress, records one
+ * `FrameDrawRecord` per draw (the original runs first, untouched; the wrapper only reads what the
+ * draw left behind and appends a record, so the frame draws exactly what it would have), and returns
+ * the finish function: restoring the original, writing `window.__it3dDrawCensusResult` and resetting
+ * the flag to `false`. Every read is wrapped in try/catch — the census must never break the draw. A
+ * wrapper left by an interrupted earlier census is unwrapped to the true original first, so a leak
+ * can never double-wrap.
+ */
+export function armDrawCensusFrame(renderer: THREE.WebGLRenderer, passSource: PassCensusSource, scene: THREE.Object3D): () => void {
+  const original = renderer.renderBufferDirect
+  const marked = original as typeof original & { __it3dCensusOriginal?: typeof original }
+  const base = marked.__it3dCensusOriginal ?? original // a leaked wrapper's true original, if any
+  const records: FrameDrawRecord[] = []
+  renderer.renderBufferDirect = function (this: THREE.WebGLRenderer, ...args: Parameters<typeof original>) {
+    const ret = base.apply(this, args)
+    try {
+      const material = args[3] as THREE.Material | THREE.Material[] | null | undefined
+      const object = args[4] as THREE.Object3D | null | undefined
+      const geometry = args[2] as THREE.BufferGeometry | null | undefined
+      if (material && object && geometry) {
+        const m0 = Array.isArray(material) ? material[0] : material
+        const program = (renderer.properties.get(m0) as { currentProgram?: { cacheKey?: string; id?: number } } | undefined)?.currentProgram
+        records.push({
+          pass: passSource.currentPass(),
+          group: groupKeyOf(object, m0, scene),
+          material: m0.uuid,
+          program: program?.cacheKey ?? String(program?.id ?? ''),
+          triangles: trianglesOf(geometry, object),
+        })
+      }
+    } catch {
+      // the census must never break the draw
+    }
+    return ret
+  } as typeof original
+  ;(renderer.renderBufferDirect as { __it3dCensusOriginal?: typeof original }).__it3dCensusOriginal = base
+  return () => {
+    renderer.renderBufferDirect = base
+    window.__it3dDrawCensusResult = accumulateFrameCensus(records)
+    window.__it3dDrawCensus = false
+  }
 }

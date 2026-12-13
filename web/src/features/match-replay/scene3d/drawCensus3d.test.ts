@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it } from 'vitest'
 
-import { aggregateDraws, materialContentFields, materialContentHash, originOf, CONTENT_FIELDS, type DrawRecord } from './drawCensus3d'
+import {
+  accumulateFrameCensus, aggregateDraws, groupKeyOf, materialContentFields, materialContentHash,
+  originOf, sceneChildLabel, sceneChildOf, trianglesOf, CONTENT_FIELDS,
+  type DrawRecord, type FrameDrawRecord,
+} from './drawCensus3d'
 
 interface FakeMaterial {
   uuid: string
@@ -216,5 +220,89 @@ describe('originOf', () => {
     const mesh = { name: 'fallback', parent: onlyNamed }
     expect(originOf(mesh as never)).toBe('only-named')
     expect(originOf({ name: '', parent: scene } as never)).toBe('root')
+  })
+})
+
+describe('accumulateFrameCensus', () => {
+  const rec = (pass: string, group: string, material: string, program: string, triangles = 0): FrameDrawRecord =>
+    ({ pass, group, material, program, triangles })
+
+  it('counts draws, distinct materials and programs and triangles per (pass, group), passes and groups most draws first', () => {
+    const records = [
+      rec('scene', 'A', 'M1', 'P1', 100),
+      rec('scene', 'A', 'M2', 'P1', 200),
+      rec('scene', 'B', 'M1', 'P2', 50),
+      rec('afterAo', 'A', 'M1', 'P1', 10),
+    ]
+    const result = accumulateFrameCensus(records)
+    expect(result.draws).toBe(4)
+    expect(result.passes.map((p) => p.pass)).toEqual(['scene', 'afterAo'])
+    const scene = result.passes[0]
+    expect(scene.draws).toBe(3)
+    expect(scene.groups.map((g) => g.group)).toEqual(['A', 'B'])
+    expect(scene.groups[0]).toEqual({ group: 'A', draws: 2, materials: 2, programs: 1, triangles: 300 })
+    expect(scene.groups[1]).toEqual({ group: 'B', draws: 1, materials: 1, programs: 1, triangles: 50 })
+  })
+
+  it('counts a program switch only between two draws of the same pass, never the first', () => {
+    const records = [
+      rec('scene', 'A', 'M1', 'P1'),
+      rec('scene', 'A', 'M1', 'P1'),
+      rec('scene', 'A', 'M1', 'P2'),
+      rec('bloom', 'A', 'M1', 'P3'),
+    ]
+    const result = accumulateFrameCensus(records)
+    expect(result.passes.find((p) => p.pass === 'scene')!.programSwitches).toBe(1)
+    expect(result.passes.find((p) => p.pass === 'bloom')!.programSwitches).toBe(0)
+  })
+
+  it('returns no passes for no records', () => {
+    expect(accumulateFrameCensus([])).toEqual({ draws: 0, passes: [] })
+  })
+})
+
+describe('sceneChildOf, sceneChildLabel and groupKeyOf', () => {
+  it('walks up to the node whose parent is the scene', () => {
+    const scene = { name: 'scene', parent: null }
+    const map = { name: 'map', parent: scene }
+    const structure = { name: 'structure', parent: map }
+    const mesh = { name: '', parent: structure, type: 'Mesh' }
+    expect(sceneChildOf(mesh as never, scene as never)).toBe(map as never)
+    // A direct scene child is its own scene child.
+    expect(sceneChildOf(map as never, scene as never)).toBe(map as never)
+  })
+
+  it('labels a scene child by name, else userData.label, else type', () => {
+    const scene = { name: 'scene', parent: null }
+    expect(sceneChildLabel({ name: 'map', parent: scene, type: 'Group' } as never)).toBe('map')
+    expect(sceneChildLabel({ name: '', parent: scene, userData: { label: 'lbl' }, type: 'Group' } as never)).toBe('lbl')
+    expect(sceneChildLabel({ name: '', parent: scene, userData: {}, type: 'Group' } as never)).toBe('Group')
+  })
+
+  it('groups by scene child label, material type and mesh kind', () => {
+    const scene = { name: 'scene', parent: null }
+    const map = { name: 'map', parent: scene }
+    const mat = { type: 'MeshStandardMaterial', uuid: 'M1' }
+    const mesh = { name: '', parent: map, type: 'Mesh' }
+    expect(groupKeyOf(mesh as never, mat as never, scene as never)).toBe('map/MeshStandardMaterial/Mesh')
+    const inst = { name: '', parent: map, type: 'Mesh', isInstancedMesh: true }
+    expect(groupKeyOf(inst as never, mat as never, scene as never)).toBe('map/MeshStandardMaterial/InstancedMesh')
+    const skin = { name: '', parent: map, type: 'Mesh', isSkinnedMesh: true }
+    expect(groupKeyOf(skin as never, mat as never, scene as never)).toBe('map/MeshStandardMaterial/SkinnedMesh')
+    const batch = { name: '', parent: map, type: 'Mesh', isBatchedMesh: true }
+    expect(groupKeyOf(batch as never, mat as never, scene as never)).toBe('map/MeshStandardMaterial/BatchedMesh')
+  })
+})
+
+describe('trianglesOf', () => {
+  it('counts indexed geometry over three, times the instance count', () => {
+    const geo = { index: { count: 300 }, attributes: {} }
+    expect(trianglesOf(geo as never, { type: 'Mesh' } as never)).toBe(100)
+    expect(trianglesOf(geo as never, { isInstancedMesh: true, count: 4 } as never)).toBe(400)
+  })
+
+  it('falls back to the position count for non-indexed geometry', () => {
+    const geo = { index: null, attributes: { position: { count: 90 } } }
+    expect(trianglesOf(geo as never, { type: 'Mesh' } as never)).toBe(30)
   })
 })

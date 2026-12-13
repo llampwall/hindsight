@@ -52,6 +52,13 @@
 //                                                       whose stack contains a function whose key includes
 //                                                       <substring> (e.g. --under render: what is under the
 //                                                       renderer) (read-only)
+//   node tools/theater.mjs draws [n]                    the one-frame draw census (drawCensus3d): sets
+//                                                       window.__it3dDrawCensus, wakes the view so a paused
+//                                                       one renders the frame, and prints per pass its total
+//                                                       draws and program switches, then the top n (default
+//                                                       15) groups by draws (scene child / material type /
+//                                                       mesh kind) with draws, materials, programs, triangles
+//                                                       (read-only: the frame draws exactly what it would)
 //   node tools/theater.mjs trace [seconds] [out.json]   frame rate and the main thread's script, style, layout,
 //                                                       paint and composite time (one timeline trace, read-only)
 //                                                       --deep adds Skia's program builds and shader sources and the
@@ -107,6 +114,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { selfRows, totalRows } from './profileLib.mjs'
+import { censusLines } from './drawCensusLib.mjs'
 
 const argv = process.argv.slice(2)
 const flag = (name, def) => {
@@ -1957,6 +1965,25 @@ switch (cmd) {
     }
     if (!rows.length) console.log('(no rows yet: show the perf meter or run `effects --reset`, play, then ask again)')
     console.log("rows nest: a layer row (effect '*') holds its effects' rows; gen:<pool> rows sit inside the effect that played them")
+    done()
+  }
+  case 'draws': {
+    // The one-frame draw census (drawCensus3d's flag form): what the frame's draws ARE, per pass and
+    // group. Clear any earlier result, set the flag and wake: a resting paused view draws one frame on
+    // the wake and that frame is the census (`evaluate`'s own wake lands before the flag is set, harmlessly;
+    // the expression's wake is the one the census rides). Poll the result without waking (the polls are
+    // reads; waking each would keep the view drawing). Read-only: the frame draws what it would anyway.
+    const topN = Math.max(1, Number(rest[0] ?? 15))
+    await evaluate('window.__it3dDrawCensusResult = null, window.__it3dDrawCensus = true, window.__it3dWake?.(), true')
+    const peek = async (expr) => (await send('Runtime.evaluate', { expression: expr, returnByValue: true }, 4000)).result?.result?.value
+    let result = null
+    for (let i = 0; i < 20; i++) { // up to 5 s at 250 ms
+      await new Promise((r) => setTimeout(r, 250))
+      result = await peek('window.__it3dDrawCensusResult ?? null')
+      if (result) break
+    }
+    if (!result) fail(3, 'the draw census produced no result in 5 s (is a 3D view open and rendering? run `theater.mjs state`)')
+    for (const line of censusLines(result, topN)) console.log(line)
     done()
   }
   case 'readycheck': {
