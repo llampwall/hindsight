@@ -3,7 +3,13 @@ import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 
 import { warmDrawn } from './compileReady3d'
-import { BEAM_GLOW_DIM, BEAM_GLOW_MULT, BEAM_RADIUS, BEAM_SECONDS, BOLT_SPEED, IMPACT_SECONDS, TRACER_LENGTH, TRACER_SPEED, arcPools, beamFade, flightForm, impactAge, scopedNoSpray, shotLineShown, tracerSpan } from './shots3d'
+import { BEAM_GLOW_DIM, BEAM_GLOW_MULT, BEAM_RADIUS, BEAM_SECONDS, BOLT_SPEED, IMPACT_SECONDS, TRACER_LENGTH, TRACER_SPEED, appendsChangeBursts, arcPools, beamFade, flightForm, impactAge, mergeShotsByTime, scopedNoSpray, shotLineShown, tracerSpan } from './shots3d'
+import type { ShotFamily } from '../layers/shotEffects'
+import type { ShotFxEntry } from '../model/shotFx'
+
+function shot(fam: ShotFamily, time: number): ShotFxEntry {
+  return { frame: Math.floor(time), time, slot: 0, x: 0, y: 0, h: null, fam, tint: 'kinetic', seed: time, vehicleShot: null }
+}
 
 describe('the default shot looks like the game', () => {
   it('a bullet lives for the length of its flight, never suspended in the air', () => {
@@ -123,6 +129,28 @@ describe('scopedNoSpray', () => {
 
   it('the tracked player\'s scope does not remove a shot\'s spray seen from 3rd person', () => {
     expect(scopedNoSpray(false, true)).toBe(false)
+  })
+})
+
+describe('the live shot list', () => {
+  it('an append of no beam-form shot leaves the burst pairing as it was', () => {
+    expect(appendsChangeBursts([])).toBe(false)
+    expect(appendsChangeBursts([shot('ballistic', 1), shot('plasma', 2)])).toBe(false)
+  })
+
+  it('a beam-form shot may join an earlier pull, so it rebuilds the bursts', () => {
+    expect(appendsChangeBursts([shot('shock', 1)])).toBe(true)
+    expect(appendsChangeBursts([shot('ballistic', 1), shot('shock', 2)])).toBe(true)
+  })
+
+  it('merging nothing into the sorted list keeps the same order and the same lives', () => {
+    // The no-append early return rests on this: the merge of the whole into itself answers the
+    // same sequence and the same lives, so skipping it draws and reads the same.
+    const sorted = [shot('ballistic', 1), shot('shock', 2), shot('plasma', 3)]
+    const lives = new Float64Array([0.5, Number.NaN, 1.2])
+    const merged = mergeShotsByTime(sorted, lives, [])
+    expect(merged.sorted).toEqual(sorted)
+    expect(Array.from(merged.lives)).toEqual(Array.from(lives))
   })
 })
 

@@ -265,6 +265,18 @@ export function mergeShotsByTime<T extends { time: number }>(
 }
 
 /**
+ * appendsChangeBursts: do the appended shots change the burst pairing (`burstOf`)? A pull's rounds
+ * are paired by `buildBursts`, whose spec answers null for every family but `beam` (this layer's
+ * callback: `flightForm(x.fam) === 'beam' && w ? burstSpec(w) : null`), so an appended shot of any
+ * other family joins no pull and leaves the grouping, the leader and the targets as they were: the
+ * bursts need not be rebuilt. A beam-form shot may join an earlier pull (a round landing after the
+ * list was built), so it does rebuild them.
+ */
+export function appendsChangeBursts(appended: readonly ShotFxEntry[]): boolean {
+  return appended.some((e) => flightForm(e.fam) === 'beam')
+}
+
+/**
  * What a shot says of its drawing: the shot, its family, its line's persistence (s, negative:
  * off), and whether the camera is the shooter (1st person).
  */
@@ -450,11 +462,17 @@ export class Shots3dLayer implements ActionLayer3d {
     // places) has only its new entries sorted and merged in; every shot's path, weapon and life
     // stay. Anything else (an earlier entry changed or gone) is a new list: sorted whole.
     if (before && shotFx.length >= before.length && before.every((e, i) => shotFx[i] === e)) {
-      const merged = mergeShotsByTime(this.sorted, this.lives, shotFx.slice(before.length))
+      const appended = shotFx.slice(before.length)
+      // Nothing appended: the list is the same list, `sorted` and `lives` are already its merge
+      // (a merge of the whole into itself returns the same order and the same lives), so the
+      // frame's O(n) merge and its arrays are not made, and the bursts stay.
+      if (appended.length === 0) return
+      const merged = mergeShotsByTime(this.sorted, this.lives, appended)
       this.sorted = merged.sorted
       this.lives = merged.lives
-      // A new round may join an earlier pull (`buildBursts` pairs a pull's rounds): read again on use.
-      this.bursts = null
+      // A new round may join an earlier pull (`buildBursts` pairs a pull's rounds): read again on
+      // use. Only a beam-form shot can join a pull, so an append of another family leaves them.
+      if (appendsChangeBursts(appended)) this.bursts = null
       return
     }
     this.sorted = [...shotFx].sort((p, q) => p.time - q.time)
