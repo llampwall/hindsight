@@ -3,8 +3,9 @@ import { describe, expect, it } from 'vitest'
 
 import {
   accumulateFrameCensus, aggregateDraws, diffMaterialSnapshots, groupKeyOf, materialContentFields,
-  materialContentHash, materialSnapshot, namedAncestorPath, originOf, sceneChildLabel, sceneChildOf,
-  sameMaterialValue, trianglesOf, whyMaterialsDistinct, CONTENT_FIELDS,
+  materialContentHash, materialIdentOf, materialSnapshot, namedAncestorPath, objectPathOf, originOf,
+  sceneChildLabel, sceneChildOf, sameMaterialValue, trianglesOf, userDataKeysOf, whyMaterialsDistinct,
+  CONTENT_FIELDS,
   type DrawRecord, type FrameDrawRecord, type ProgramMaterialGroup,
 } from './drawCensus3d'
 
@@ -514,5 +515,95 @@ describe('whyMaterialsDistinct', () => {
     expect(rows[0].materials).toBe(70)
     expect(rows[0].compared).toBe(64)
     expect(rows[0].differences).toEqual([])
+  })
+
+  it('identifies the row sample: the object scene path, its userData keys and its material', () => {
+    const scene = { name: 'scene', parent: null }
+    const group = { name: '', parent: scene, type: 'Group' }
+    const mesh = { name: '', parent: group, type: 'Mesh', userData: { surface: 1 } }
+    const shader = {
+      uuid: 'm1', name: '', type: 'ShaderMaterial',
+      uniforms: { uB: { value: 2 }, uA: { value: 1 } }, vertexShader: 'void main(){}',
+    }
+    const group2: ProgramMaterialGroup = {
+      pass: 'scene', program: 'P1', sample: '',
+      materials: [shader as never, shader as never],
+      sampleObject: mesh as never, scene: scene as never, sampleMaterial: shader as never,
+    }
+    const rows = whyMaterialsDistinct([group2])
+    expect(rows[0].objectPath).toBe('Group/Mesh')
+    expect(rows[0].userDataKeys).toEqual(['surface'])
+    expect(rows[0].material).toEqual({ name: '', type: 'ShaderMaterial', uniformNames: ['uA', 'uB'], shaderHead: 'void main(){}' })
+  })
+
+  it('leaves the ident empty when the group carries no sample object or material', () => {
+    const rows = whyMaterialsDistinct([{ pass: 'scene', program: 'P1', sample: 'x', materials: [mat('m1', 1), mat('m2', 0)] }])
+    expect(rows[0].objectPath).toBe('')
+    expect(rows[0].userDataKeys).toEqual([])
+    expect(rows[0].material).toBeNull()
+  })
+})
+
+describe('objectPathOf, userDataKeysOf and materialIdentOf', () => {
+  it('paths the object from the scene down, unnamed nodes by type, the object last', () => {
+    const scene = { name: 'scene', parent: null }
+    const map = { name: 'map', parent: scene }
+    const unnamed = { name: '', parent: map, type: 'Group' }
+    const mesh = { name: 'leaf', parent: unnamed, type: 'Mesh' }
+    expect(objectPathOf(mesh as never, scene as never)).toBe('map/Group/leaf')
+  })
+
+  it('keeps only the 6 nearest the object on a deeper chain, top-down', () => {
+    const scene = { name: 'scene', parent: null }
+    let prev: { name: string; parent: unknown; type: string } = { name: 'n0', parent: scene, type: 'Group' }
+    for (let i = 1; i <= 8; i++) prev = { name: `n${i}`, parent: prev, type: 'Group' }
+    expect(objectPathOf(prev as never, scene as never)).toBe('n3/n4/n5/n6/n7/n8')
+  })
+
+  it('walks to the root with no scene, and is empty for the scene itself or nothing', () => {
+    expect(objectPathOf({ name: '', parent: null, type: 'Mesh' } as never)).toBe('Mesh')
+    const scene = { name: 'scene', parent: null }
+    expect(objectPathOf(scene as never, scene as never)).toBe('')
+    expect(objectPathOf(null)).toBe('')
+  })
+
+  it('lists the object userData keys sorted, at most 6', () => {
+    const obj = { userData: { c: 1, a: 2, b: 3, d: 4, e: 5, f: 6, g: 7 } }
+    expect(userDataKeysOf(obj as never)).toEqual(['a', 'b', 'c', 'd', 'e', 'f'])
+    expect(userDataKeysOf({ userData: {} } as never)).toEqual([])
+    expect(userDataKeysOf({} as never)).toEqual([])
+    expect(userDataKeysOf(null)).toEqual([])
+  })
+
+  it('identifies a shader material by name, type, sorted uniform names and the collapsed shader head', () => {
+    const mat = {
+      name: 'shield', type: 'ShaderMaterial',
+      uniforms: { uTime: { value: 1 }, uAlpha: { value: 0.5 }, uMap: { value: null } },
+      vertexShader: 'void   main() {\n  gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 );\n}',
+    }
+    const id = materialIdentOf(mat as never)
+    expect(id!.name).toBe('shield')
+    expect(id!.type).toBe('ShaderMaterial')
+    expect(id!.uniformNames).toEqual(['uAlpha', 'uMap', 'uTime'])
+    const collapsed = 'void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 ); }'
+    expect(id!.shaderHead).toBe(collapsed.slice(0, 60))
+    expect(id!.shaderHead.length).toBeLessThanOrEqual(60)
+  })
+
+  it('treats RawShaderMaterial as a shader material', () => {
+    const mat = { name: '', type: 'RawShaderMaterial', uniforms: { uX: { value: 1 } }, vertexShader: 'void main(){}' }
+    const id = materialIdentOf(mat as never)
+    expect(id!.uniformNames).toEqual(['uX'])
+    expect(id!.shaderHead).toBe('void main(){}')
+  })
+
+  it('identifies a built-in material by name and type only, no uniforms or shader', () => {
+    const id = materialIdentOf({ name: 'steel', type: 'MeshStandardMaterial' } as never)
+    expect(id).toEqual({ name: 'steel', type: 'MeshStandardMaterial', uniformNames: [], shaderHead: '' })
+  })
+
+  it('returns null for no material', () => {
+    expect(materialIdentOf(null)).toBeNull()
+    expect(materialIdentOf(undefined)).toBeNull()
   })
 })

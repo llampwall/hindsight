@@ -718,15 +718,101 @@ export function diffMaterialSnapshots(a: MaterialSnapshot, b: MaterialSnapshot):
   return diff
 }
 
-/** One (pass, program)'s distinct materials and one sample drawn object's name, for `whyMaterialsDistinct`. */
+// ---- identifying the `--why` row's sample object and material ----
+//
+// The lead's 2026-12-13 census: an after-AO group of 74 identical ShaderMaterials printed
+// `sample (unnamed)` — the drawn objects and materials had no names, so the row said nothing about
+// what it was. These helpers identify the row's sample by WHERE its object sits (a path down from
+// the scene, unnamed nodes by their type) and WHAT its material is (name, type, and for a shader
+// material its uniform names and the head of its vertex shader). Pure reads, defensive: the census
+// must never break the draw. Census frame only; with the census off none of this runs.
+
+/** The sample object's path keeps this many labels nearest the object (a deeper chain's far end is cut). */
+export const WHY_PATH_N = 6
+/** The sample object's `userData` keys line keeps at most this many. */
+export const WHY_USERDATA_N = 6
+/** A shader material's uniform names are printed this many, the rest as `+N` (formatting, in `whyLines`). */
+export const WHY_UNIFORMS_N = 20
+/** The vertex shader head is this many characters of the whitespace-collapsed source. */
+export const WHY_SHADER_HEAD_N = 60
+
+/**
+ * objectPathOf: the sample object's path from the scene down — every node on the chain from the
+ * scene's child to the object itself, each by its `name` where it has one and by its `type` where it
+ * does not, joined '/' top-down, the `WHY_PATH_N` nearest the object. Where `scene` is given the walk
+ * stops there; otherwise it runs to the root. Walked with a guard, like `sceneChildOf`: the census
+ * must never break the draw.
+ */
+export function objectPathOf(object: THREE.Object3D | null | undefined, scene?: THREE.Object3D | null): string {
+  if (!object) return ''
+  const labels: string[] = []
+  let n: THREE.Object3D | null = object
+  let guard = 0
+  while (n && n !== scene && guard++ < 64) {
+    labels.unshift(n.name || n.type)
+    n = n.parent
+  }
+  return labels.slice(-WHY_PATH_N).join('/')
+}
+
+/**
+ * userDataKeysOf: the object's `userData` key names, sorted, at most `max`. Empty where the object,
+ * its `userData` or its keys are absent.
+ */
+export function userDataKeysOf(object: THREE.Object3D | null | undefined, max = WHY_USERDATA_N): string[] {
+  const u = (object as { userData?: Record<string, unknown> } | null | undefined)?.userData
+  return u && typeof u === 'object' ? Object.keys(u).sort().slice(0, max) : []
+}
+
+/** A material's identification for a `--why` row: what it is, and for a shader material its uniforms and shader head. */
+export interface MaterialIdent {
+  /** The material's `name` (empty when unnamed). */
+  name: string
+  /** The material's `type`. */
+  type: string
+  /** Shader materials (`ShaderMaterial`/`RawShaderMaterial`) with a `uniforms` object: every uniform
+   *  name, sorted (`whyLines` prints the first `WHY_UNIFORMS_N` and `+N` for the rest). Empty for
+   *  built-in materials. */
+  uniformNames: string[]
+  /** Shader materials only: the first `WHY_SHADER_HEAD_N` characters of the whitespace-collapsed
+   *  `vertexShader`. Empty for built-in materials or where there is no shader source. */
+  shaderHead: string
+}
+
+/**
+ * materialIdentOf: the material's identification for a `--why` row — its name and type always, and
+ * for a shader material (`ShaderMaterial`/`RawShaderMaterial`) its sorted uniform names and the head
+ * of its vertex shader (whitespace collapsed, cut to `WHY_SHADER_HEAD_N`). Null where there is no
+ * material. Pure reads, defensive: the census must never break the draw.
+ */
+export function materialIdentOf(material: THREE.Material | null | undefined): MaterialIdent | null {
+  if (!material) return null
+  const m = material as unknown as Record<string, unknown>
+  const shader = material.type === 'ShaderMaterial' || material.type === 'RawShaderMaterial'
+  const u = m.uniforms as Record<string, unknown> | undefined
+  const uniformNames = shader && u && typeof u === 'object' ? Object.keys(u).sort() : []
+  const shaderHead = shader && typeof m.vertexShader === 'string'
+    ? (m.vertexShader as string).replace(/\s+/g, ' ').slice(0, WHY_SHADER_HEAD_N)
+    : ''
+  return { name: material.name, type: material.type, uniformNames, shaderHead }
+}
+
+/** One (pass, program)'s distinct materials and one sample drawn object, for `whyMaterialsDistinct`. */
 export interface ProgramMaterialGroup {
   pass: string
   /** The program's `cacheKey` (its `id` where there is no key), as the census records it. */
   program: string
   /** The distinct materials that drew under this (pass, program), first-draw order. */
   materials: readonly THREE.Material[]
-  /** One drawn object's name under this (pass, program), the first named one seen (may be empty). */
+  /** One drawn object's name under this (pass, program), the first one drawn seen (may be empty). */
   sample: string
+  /** The drawn object the row identifies: the first object drawn under this (pass, program), named
+   *  or not, with the scene to path it (`objectPathOf`) and the material drawn with it. */
+  sampleObject?: THREE.Object3D | null
+  /** The scene the sample object's path runs down from (`objectPathOf`). */
+  scene?: THREE.Object3D | null
+  /** The material drawn with `sampleObject`: the row's identified material. */
+  sampleMaterial?: THREE.Material | null
 }
 
 /** One program's row: how many materials, how many compared, and the histogram of differing names. */
@@ -742,6 +828,14 @@ export interface ProgramWhyRow {
   differences: { name: string; count: number }[]
   /** One drawn object's name under this (pass, program). */
   sample: string
+  /** The identified object (the first drawn under this (pass, program)): its path from the scene down
+   *  (`objectPathOf`, the `WHY_PATH_N` nearest it) and its sorted `userData` keys (at most
+   *  `WHY_USERDATA_N`). Empty where no object was seen. */
+  objectPath: string
+  userDataKeys: string[]
+  /** The identified material (the one drawn with the object above): its name, type, sorted uniform
+   *  names and shader head (shader materials only). Null where no material was seen. */
+  material: MaterialIdent | null
 }
 
 /**
@@ -771,6 +865,9 @@ export function whyMaterialsDistinct(groups: readonly ProgramMaterialGroup[], ca
         .sort((x, y) => y[1] - x[1] || (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0))
         .map(([name, count]) => ({ name, count })),
       sample: g.sample,
+      objectPath: g.sampleObject ? objectPathOf(g.sampleObject, g.scene) : '',
+      userDataKeys: g.sampleObject ? userDataKeysOf(g.sampleObject) : [],
+      material: materialIdentOf(g.sampleMaterial),
     })
   }
   return rows.sort((a, b) => b.materials - a.materials || a.pass.localeCompare(b.pass) || a.program.localeCompare(b.program))
@@ -793,10 +890,11 @@ export function armDrawCensusFrame(renderer: THREE.WebGLRenderer, passSource: Pa
   const records: FrameDrawRecord[] = []
   const paths = new Map<THREE.Object3D, string>() // each drawn object's group path, this frame only
   // The `--why` collection, only when asked: per (pass, program) the distinct materials (uuid →
-  // material, first-draw order) and one sample drawn object's name. Held for the frame in progress
-  // only; nothing is kept after the census finishes.
+  // material, first-draw order) and the first drawn object with the material drawn with it — the
+  // row's sample, identified by its scene path and its material's uniforms/shader (`whyMaterialsDistinct`).
+  // Held for the frame in progress only; nothing is kept after the census finishes.
   const why = typeof window !== 'undefined' && window.__it3dDrawCensusWhy === true
-  const whyGroups = new Map<string, Map<string, { materials: Map<string, THREE.Material>; sample: string }>>()
+  const whyGroups = new Map<string, Map<string, { materials: Map<string, THREE.Material>; sampleObject: THREE.Object3D | null; sampleMaterial: THREE.Material | null }>>()
   renderer.renderBufferDirect = function (this: THREE.WebGLRenderer, ...args: Parameters<typeof original>) {
     const ret = base.apply(this, args)
     try {
@@ -819,9 +917,9 @@ export function armDrawCensusFrame(renderer: THREE.WebGLRenderer, passSource: Pa
           let perProgram = whyGroups.get(pass)
           if (!perProgram) whyGroups.set(pass, (perProgram = new Map()))
           let acc = perProgram.get(programKey)
-          if (!acc) perProgram.set(programKey, (acc = { materials: new Map(), sample: '' }))
+          if (!acc) perProgram.set(programKey, (acc = { materials: new Map(), sampleObject: null, sampleMaterial: null }))
           if (!acc.materials.has(m0.uuid)) acc.materials.set(m0.uuid, m0)
-          if (!acc.sample && object.name) acc.sample = object.name
+          if (!acc.sampleObject) { acc.sampleObject = object; acc.sampleMaterial = m0 }
         }
       }
     } catch {
@@ -838,7 +936,15 @@ export function armDrawCensusFrame(renderer: THREE.WebGLRenderer, passSource: Pa
         const groups: ProgramMaterialGroup[] = []
         for (const [pass, perProgram] of whyGroups) {
           for (const [program, acc] of perProgram) {
-            groups.push({ pass, program, materials: [...acc.materials.values()], sample: acc.sample })
+            groups.push({
+              pass,
+              program,
+              materials: [...acc.materials.values()],
+              sample: acc.sampleObject?.name ?? '',
+              sampleObject: acc.sampleObject,
+              scene,
+              sampleMaterial: acc.sampleMaterial,
+            })
           }
         }
         result.why = whyMaterialsDistinct(groups)

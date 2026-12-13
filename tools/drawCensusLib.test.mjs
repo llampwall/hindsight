@@ -49,9 +49,22 @@ const whyResult = {
   draws: 10,
   passes: [],
   why: [
-    { pass: 'scene', program: 'std', materials: 38, compared: 38, differences: [{ name: 'color', count: 37 }, { name: 'roughness', count: 30 }], sample: 'Mesh_04' },
-    { pass: 'scene', program: 'glow', materials: 5, compared: 5, differences: [], sample: '' },
-    { pass: 'afterAo', program: 'ao', materials: 75, compared: 64, differences: [{ name: 'uStrength', count: 60 }], sample: 'pad' },
+    {
+      pass: 'scene', program: 'std', materials: 38, compared: 38, sample: 'Mesh_04',
+      differences: [{ name: 'color', count: 37 }, { name: 'roughness', count: 30 }],
+      objectPath: 'map/structure/Mesh_04', userDataKeys: ['surface'],
+      material: { name: 'mat_a', type: 'MeshStandardMaterial', uniformNames: [], shaderHead: '' },
+    },
+    {
+      pass: 'scene', program: 'glow', materials: 5, compared: 5, sample: '',
+      differences: [], objectPath: 'Group/Glow', userDataKeys: [],
+      material: { name: '', type: 'ShaderMaterial', uniformNames: ['uTime', 'uTex'], shaderHead: 'void main() { gl_Position' },
+    },
+    {
+      pass: 'afterAo', program: 'ao', materials: 75, compared: 64, sample: 'pad',
+      differences: [{ name: 'uStrength', count: 60 }], objectPath: 'Group/pad', userDataKeys: ['strength'],
+      material: { name: '', type: 'ShaderMaterial', uniformNames: Array.from({ length: 25 }, (_, i) => `u${i}`), shaderHead: 'void main() {' },
+    },
   ],
 }
 
@@ -67,6 +80,32 @@ test('whyLines prints a header, then per pass the programs with their sample and
   assert.ok(lines.some((l) => l.includes('(no differences:')))
   // The cap's compared count shows when it cut.
   assert.ok(lines.some((l) => l.includes('75 mat (64 compared)') && l.includes('ao') && l.includes('sample pad')))
+})
+
+test('whyLines prints the object and material identification lines under each row', () => {
+  const lines = whyLines(whyResult, 12)
+  // The object line: scene path plus userData keys when present.
+  assert.ok(lines.some((l) => l === '      obj: map/structure/Mesh_04  userData: surface'))
+  assert.ok(lines.some((l) => l === '      obj: Group/Glow')) // no userData keys: no tail
+  assert.ok(lines.some((l) => l === '      obj: Group/pad  userData: strength'))
+  // The material line: name (or unnamed), type, uniforms, shader head.
+  assert.ok(lines.some((l) => l === '      mat: mat_a MeshStandardMaterial')) // built-in: no uniforms/vert
+  assert.ok(lines.some((l) => l === '      mat: (unnamed) ShaderMaterial  uniforms: uTime, uTex  vert: void main() { gl_Position'))
+})
+
+test('whyLines cuts a shader material uniform list to 20 and notes the rest', () => {
+  const lines = whyLines(whyResult, 12)
+  const matLine = lines.find((l) => l.includes('uniforms: u0'))
+  assert.ok(matLine.includes('u0, u1, u2, u3, u4, u5, u6, u7, u8, u9, u10, u11, u12, u13, u14, u15, u16, u17, u18, u19 +5'))
+  assert.ok(!matLine.includes('u20'))
+  assert.ok(matLine.endsWith('vert: void main() {'))
+})
+
+test('whyLines prints no identification lines for a row from a build without them', () => {
+  const result = { draws: 1, passes: [], why: [{ pass: 'scene', program: 'p', materials: 2, compared: 2, sample: '', differences: [] }] }
+  const lines = whyLines(result, 12)
+  assert.ok(!lines.some((l) => l.includes('obj:')))
+  assert.ok(!lines.some((l) => l.includes('mat:')))
 })
 
 test('whyLines cuts each pass to topN programs and notes the rest', () => {

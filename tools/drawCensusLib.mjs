@@ -8,8 +8,11 @@
 // turns them into lines, so the ordering and the top-N cut are testable without a browser.
 //
 // With `--why` the result also carries `why: [{ pass, program, materials, compared, differences:
-// [{ name, count }], sample }]` (`whyMaterialsDistinct` in the same web module): per (pass, program)
-// used by 2 or more materials, which properties differ between them. `whyLines` formats that.
+// [{ name, count }], sample, objectPath, userDataKeys, material: { name, type, uniformNames,
+// shaderHead } }]` (`whyMaterialsDistinct` in the same web module): per (pass, program) used by 2 or
+// more materials, which properties differ between them, and what the row's sample object (its scene
+// path and userData keys) and material (its name, type, uniform names, shader head) are, so a group
+// of unnamed objects and materials is identifiable. `whyLines` formats that.
 
 /** A count with a K/M suffix for triangles (draws, materials and programs stay plain integers). */
 export function fmtTriangles(n) {
@@ -43,14 +46,48 @@ export function censusLines(result, topN = 15) {
 }
 
 const WHY_DIFF_N = 8
+const WHY_UNIFORMS_N = 20
+
+/**
+ * whyIdentLines: the two lines that identify a `--why` row's sample, printed under the row. The
+ * object line: the sample object's scene path (`objectPath`, unnamed nodes by type) and its sorted
+ * `userData` keys (when any). The material line: the sample material's name and type, then for a
+ * shader material its sorted uniform names (the first `WHY_UNIFORMS_N`, then `+N`) and the head of
+ * its vertex shader. Short, one line each. A row from a build without the ident fields (no
+ * `objectPath` and no `material`) prints nothing.
+ */
+function whyIdentLines(row) {
+  if (row.objectPath === undefined && row.material === undefined) return []
+  const keys = row.userDataKeys ?? []
+  const objTail = keys.length ? `  userData: ${keys.join(', ')}` : ''
+  const obj = `      obj: ${row.objectPath || '(no path)'}${objTail}`
+  const m = row.material
+  let mat
+  if (!m) {
+    mat = '      mat: (no material)'
+  } else {
+    const uniforms = m.uniformNames ?? []
+    let line = `      mat: ${m.name || '(unnamed)'} ${m.type}`
+    if (uniforms.length) {
+      const shown = uniforms.slice(0, WHY_UNIFORMS_N)
+      const extra = uniforms.length - WHY_UNIFORMS_N
+      line += `  uniforms: ${shown.join(', ')}${extra > 0 ? ` +${extra}` : ''}`
+    }
+    if (m.shaderHead) line += `  vert: ${m.shaderHead}`
+    mat = line
+  }
+  return [obj, mat]
+}
 
 /**
  * whyLines: the `draws --why` output. One header, then per pass a line `<pass>:`, then the top
  * `topN` programs of that pass by material count: `<materials> mat  <program>  sample <object name>`
- * (the compared count when the 64-material cap cut), then the top `diffN` differing names with their
- * counts, most first. Rows arrive sorted by material count (most first) from `whyMaterialsDistinct`;
- * this only groups them per pass and cuts. A result without `why` (a census run without `--why`, or
- * an older build) prints one hint line. Returns an array of strings (no trailing newline).
+ * (the compared count when the 64-material cap cut), then the two identification lines (the sample
+ * object's scene path and userData keys; the sample material's name, type, uniforms and shader head),
+ * then the top `diffN` differing names with their counts, most first. Rows arrive sorted by material
+ * count (most first) from `whyMaterialsDistinct`; this only groups them per pass and cuts. A result
+ * without `why` (a census run without `--why`, or an older build) prints one hint line. Returns an
+ * array of strings (no trailing newline).
  */
 export function whyLines(result, topN = 12, diffN = WHY_DIFF_N) {
   if (!result || !Array.isArray(result.why)) return ['(no why data: this result was recorded without --why, or by a build without it)']
@@ -69,6 +106,7 @@ export function whyLines(result, topN = 12, diffN = WHY_DIFF_N) {
       const key = String(row.program).replace(/\s+/g, ' ')
       const shortKey = key.length > 90 ? `…${key.slice(-89)}` : key
       lines.push(`  ${pad(row.materials, 3)} mat${capped}  ${shortKey}  sample ${row.sample || '(unnamed)'}`)
+      lines.push(...whyIdentLines(row))
       const diffs = (row.differences ?? []).slice(0, diffN).map((d) => `${d.name} x${d.count}`).join(', ')
       lines.push(`      ${diffs || '(no differences: materials equal on the compared fields)'}`)
       const extraNames = (row.differences?.length ?? 0) - diffN
