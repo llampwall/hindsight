@@ -255,6 +255,22 @@ const OWN = new THREE.Color()
 const FLAT = new THREE.Color()
 const POINT = new THREE.Vector3()
 
+const PASS_COLOR_TERMS = ['uEdgeCol', 'uFlatCol', 'uCenterCol', 'uPlasmaEdgeCol', 'uHitCol'] as const
+
+/**
+ * passDark: every color term the pass's fragment writes (edge, flat, plasma center, plasma edge,
+ * hit) is zero, so its output is zero whatever the plasma and bands compute — an additive draw of
+ * nothing. A pass in that state is not shown (a pure skip, no look change).
+ */
+function passDark(material: THREE.ShaderMaterial): boolean {
+  const u = material.uniforms
+  for (const name of PASS_COLOR_TERMS) {
+    const c = u[name].value as THREE.Color
+    if (c.r !== 0 || c.g !== 0 || c.b !== 0) return false
+  }
+  return true
+}
+
 /**
  * showEventShell draws `play` on the body (hidden for null or a play past its time): its
  * properties at its age, its hit centered on its point, `team` in the team color's slot.
@@ -274,6 +290,7 @@ export function showEventShell(shell: ShieldEventShell, play: ShieldEventPlay | 
   else POINT.set(0, 0, 0)
   POINT.applyMatrix4(shell.root.matrixWorld)
   ;(u.uHitPos.value as THREE.Vector3).copy(POINT)
+  if (passDark(shell.material)) for (const m of shell.meshes) m.visible = false
 }
 
 /**
@@ -382,4 +399,6 @@ export function showHealthShell(shell: HealthShell, play: HealthPlay | null, tea
   if (!on || !play) return
   const at = (p: GeneratorProperty) => propertyAt(p, healthInput(p.input, play), p.combineInput !== undefined ? healthInput(p.combineInput, play) : undefined) ?? 0
   setPass(shell.material, play.look.gen, play.look, at, (c) => healthInput(c.input, play), team, gameTime)
+  // Camo (B = 0) colors every term black: the pass outputs nothing and is not shown (a pure skip).
+  if (passDark(shell.material)) for (const m of shell.meshes) m.visible = false
 }

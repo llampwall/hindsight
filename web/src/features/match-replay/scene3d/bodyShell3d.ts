@@ -438,8 +438,10 @@ export function showShell(shell: BodyShell, fx: BodyFxState | null): void {
   showTranslocatorShell(shell.transloc, fx?.transloc ?? null)
   showHealthShell(shell.health, fx?.health ?? null, fx?.teamColor ?? WHITE_TEAM, fx?.phase ?? 0)
   const on = fx !== null && shellLit(fx)
-  for (const m of shell.meshes) m.visible = on
-  if (!on || !fx) return
+  if (!on || !fx) {
+    for (const m of shell.meshes) m.visible = false
+    return
+  }
   const u = shell.material.uniforms
   u.uPhase.value = fx.phase
   // The pickup's own decoded look (shieldEventShell3d, the weapon library's `overshield` event) is
@@ -451,6 +453,13 @@ export function showShell(shell: BodyShell, fx: BodyFxState | null): void {
   ;(u.uCamoColor.value as THREE.Color).copy(fx.camoColor)
   u.uCamo.value = fx.equip.camo
   showImpact(shell, fx)
+  // The fragment's three terms all at zero (no generator, no overshield, no camo): the shell would
+  // output black, an additive draw of nothing, and is not shown (a pure skip, no look change). The
+  // states that land here while `shellLit` holds: the overshield lit while its own event plays (the
+  // continuous shimmer stands aside, uOvershield 0) and hits the curves still light whose rays meet
+  // no front of the body (uGen 0).
+  const shows = u.uOvershield.value > 0 || u.uCamo.value > 0 || u.uGen.value > 0
+  for (const m of shell.meshes) m.visible = shows
 }
 
 /** buildSamples: every k-th vertex of the shell's skinned meshes, SAMPLE_MAX at most. */

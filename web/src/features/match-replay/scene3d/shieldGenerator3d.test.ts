@@ -282,6 +282,24 @@ describe('the shell draws the game impact generator around each hit', () => {
     showShell(shell, fx({ equip: { camo: 0, overshield: 1, overshieldAge: -1 }, shieldEvent: { look: breakLook, age: 0.1 } }))
     expect(shell.material.uniforms.uOvershield.value).toBe(1)
   })
+
+  it('the shell is not drawn when its uniforms output nothing', () => {
+    const shell = makeShell(spartan())
+    // The overshield lit while its own event plays: the shimmer stands aside (uOvershield 0), no
+    // camo, no hits — the shell would draw black; it is hidden instead of drawn.
+    const overshieldLook: ShieldEventLook = { ...look(), name: 'overshield', hitBlob: new THREE.Texture(), delay: 0, duration: 1, marker: '' }
+    showShell(shell, fx({ equip: { camo: 0, overshield: 1, overshieldAge: 0.6 }, shieldEvent: { look: overshieldLook, age: 0.6 } }))
+    expect(shell.material.uniforms.uOvershield.value).toBe(0)
+    expect(shell.meshes.every((m) => !m.visible)).toBe(true)
+    // A hit the curves still light whose ray meets no front of the body: uGen stays 0, nothing to draw.
+    const away = { origin: new THREE.Vector3(0, 0, 5), dir: new THREE.Vector3(0, 0, 1), age: 0 }
+    showShell(shell, fx({ impacts: [away] }))
+    expect(shell.material.uniforms.uGen.value).toBe(0)
+    expect(shell.meshes.every((m) => !m.visible)).toBe(true)
+    // Past the event, the continuous shimmer lights the shell again.
+    showShell(shell, fx({ equip: { camo: 0, overshield: 1, overshieldAge: -1 }, shieldEvent: null }))
+    expect(shell.meshes.every((m) => m.visible)).toBe(true)
+  })
 })
 describe('colorAt', () => {
   it('colorAt reads a constant entry and blends a function along the table', () => {
@@ -350,6 +368,17 @@ describe('shield events (infinite-library c8fdc47, the trigger table)', () => {
     showEventShell(shell, null, TEAM, 0)
     expect(shell.meshes.some((m) => m.visible)).toBe(false)
   })
+
+  it('the pass is not drawn when every color term is zero', () => {
+    const shell = makeEventShell(spartan())
+    // The hit's intensity carries the event (its curve at the event's impact time): drawn.
+    showEventShell(shell, { look: eventLook(), age: 0.1 }, TEAM, 0)
+    expect(shell.meshes.every((m) => m.visible)).toBe(true)
+    // A generator whose every intensity is 0: the pass outputs black; hidden, not drawn.
+    const dark: ShieldEventLook = { ...eventLook(), gen: { ...hitEntry(), hitIntensity: { constant: 0 } } }
+    showEventShell(shell, { look: dark, age: 0.1 }, TEAM, 0)
+    expect(shell.meshes.every((m) => !m.visible)).toBe(true)
+  })
 })
 describe('the health pass (efge 89f05d91 on the biped health attachment)', () => {
   /** The edge intensity's curve of A (250 -> 0 by the cubic), times A (combine 2). */
@@ -387,6 +416,15 @@ describe('the health pass (efge 89f05d91 on the biped health attachment)', () =>
     // Camo (B = 0): the colors are black.
     showHealthShell(shell, { look: healthLook(), a: 0.1, b: 0 }, TEAM, 0)
     expect(edge.r).toBe(0)
+  })
+
+  it('the pass is not drawn when its colors are all black (camo at B = 0)', () => {
+    const shell = makeHealthShell(spartan())
+    showHealthShell(shell, { look: healthLook(), a: 0.1, b: 0 }, TEAM, 0)
+    expect((shell.material.uniforms.uEdgeCol.value as THREE.Color).r).toBe(0)
+    expect(shell.meshes[0].visible).toBe(false)
+    showHealthShell(shell, { look: healthLook(), a: 0.1, b: 1 }, TEAM, 0)
+    expect(shell.meshes[0].visible).toBe(true)
   })
 
   it('parseShieldEvents reads the health entry, null without one', () => {

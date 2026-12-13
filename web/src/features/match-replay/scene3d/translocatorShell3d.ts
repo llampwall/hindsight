@@ -331,4 +331,10 @@ export function showTranslocatorShell(shell: TranslocatorShell, play: Translocat
   u.uStrobeBase.value = one(f.strobeBase)
   u.uEffectsBrightness.value = one(f.shieldEffectsBrightness)
   rgb('shieldBaseColor', u.uBaseColor.value)
+  // The fragment's product (glitch brightness x glitch color x the strobe term x effects
+  // brightness x base color) is zero: the pass outputs nothing and is not shown (a pure skip, no
+  // look change). The strobe term is zero only with both its brightness and its base at 0.
+  const dark = u.uGlitchBrightness.value === 0 || u.uEffectsBrightness.value === 0 ||
+    (u.uStrobeBrightness.value === 0 && u.uStrobeBase.value === 0)
+  if (dark) for (const m of shell.meshes) m.visible = false
 }
