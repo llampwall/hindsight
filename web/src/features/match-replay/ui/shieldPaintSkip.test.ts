@@ -1,33 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it } from 'vitest'
 import { splitCoverLight } from './shieldScreenPaint'
-import { SRGB8, srgb8 } from './srgb8'
+import { srgb8 } from './srgb8'
 
 const toSrgb = (c: number) => (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055)
 
 describe('shield screen paint: the per-frame pixel work is kept when its inputs hold', () => {
-  it('srgb8: the table is the sRGB encode of c/255, and the lookup matches the old per-pixel math', () => {
-    // The table samples the curve at 0, 1/255, ..., 1: the very values the bar and strip loops fed it.
-    expect(SRGB8[0]).toBe(0)
-    expect(SRGB8[255]).toBe(255)
-    expect(SRGB8[7]).toBe(Math.round(255 * toSrgb(7 / 255)))
-    expect(SRGB8[200]).toBe(Math.round(255 * toSrgb(200 / 255)))
-    // The lookup: a linear value c (0..1, as the split cover keeps it) through the table. The 8-bit
-    // table cannot hold 12.92 * c below its first step, so c in (0, 1/255) rounds to 0, as the
-    // table's sampling says; above the first step the knee is exact to the rounding.
-    expect(srgb8(0)).toBe(0)
-    expect(srgb8(1 / 255)).toBe(SRGB8[1]) // the first step of the table: 12.92 * (1/255), rounded
-    expect(srgb8(1)).toBe(255)
-    expect(srgb8(0.784)).toBe(Math.round(255 * toSrgb(0.784)))
-    // The 8-bit table quantizes c to c/255: the lookup is the table entry at floor(c * 255), which
-    // may differ from a direct encode of c by the quantization (0.1: table 88, direct 89).
-    expect(srgb8(0.1)).toBe(SRGB8[(0.1 * 255) | 0])
+  it('srgb8: the exact sRGB encode of any linear value, no 1/255 quantizing of the input', () => {
+    for (const c of [0, 0.001, 0.0031308, 1 / 255, 29 / 255, 0.1, 0.25, 0.5, 0.784, 0.9, 1]) {
+      expect(srgb8(c)).toBe(Math.round(255 * toSrgb(c)))
+    }
+    expect(srgb8(0.1)).toBe(89) // a table indexed by floor(c * 255) gave 88
+    expect(srgb8(0.002)).toBe(7) // below the first 1/255 step, still lit
     expect(srgb8(-1)).toBe(0)
     expect(srgb8(2)).toBe(255)
-    // Monotone, and the endpoints of the painted range: the bar's and strip's pixels land where
-    // they did, pixel for pixel.
-    expect(srgb8(0.5)).toBeGreaterThan(srgb8(0.25))
-    expect(srgb8(0.9)).toBeGreaterThan(srgb8(0.5))
   })
 
   it('splitCoverLight: covering layer min(P, A)/A, light P - min(P, A), scene (1 - A) + P exact', () => {
