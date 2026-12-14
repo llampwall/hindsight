@@ -157,3 +157,20 @@ info or per-cluster visibility lists (CONFIRMED by decode; the Live Fire compari
 arena maps ship this way generally, INFERRED). Reaching 60 fps by culling map draws means
 spatially splitting the export and culling cells in the viewer (plan above), or accepting the
 per-material primitive as the culling granularity.
+## Estimate (2026-12-13): the split does not cut draws
+
+`node tools/mapCullEstimate.mjs` on Recharge's served GLB (default quality), four cameras at the
+fight (512155b9: one player in third person at 33 and 35 s, two players in first person at 35.2
+and 36 s), cell sizes 16 to 128 world units. CONFIRMED:
+
+| camera | culled per primitive today | BatchedMesh per material | per-cell meshes | triangles after split |
+|---|---|---|---|---|
+| 3rd, 35 s | 872 | 868 | 1,211 to 3,289 | 2.52 to 2.69M of 2.99M |
+| 3rd, 33 s | 520 | 472 to 492 | 741 to 763 | 1.22 to 1.90M of 2.21M |
+| 1st, 35.2 s | 605 | 566 to 577 | 675 to 2,229 | 1.52 to 1.68M of 2.50M |
+| 1st, 36 s | 852 | 844 to 845 | 1,183 to 3,408 | 2.50 to 2.66M of 2.98M |
+
+The GLB carries 1,201 drawn primitives and the viewer merges them by material to about 258 draws,
+which is already below any culled count above: from the fight nearly every material has a piece
+in view. A cell split only drops triangles (GPU), and the main thread is the limit. Verdict: do
+not build the split. Fewer map draws can only come from fewer materials per draw.
