@@ -109,6 +109,46 @@ Cheaper, almost as good:
   Library, far larger than anything in the tag data path, and it produces runtime state we
   cannot prebake into the export.
 
+## Cell split design (2026-12-13, design only)
+
+Measure first: `node tools/mapCullEstimate.mjs --glb <mesh.glb> --cell 32,64,128 <pose flags>` (GLB from
+`GET /api/matches/<id>/mesh.glb`, `serve.go` handleMesh, route in `remote_routes.go`; pose from
+`window.__it3dView.camera`). It prints, per cell size, draws today, with per-cell meshes and with one
+`BatchedMesh` per material. Pick the size from those numbers; cells only pay with batching unless the
+per-cell count drops below today's.
+
+Export (himap fork, LOCAL-CHANGE; smallest change, CONFIRMED by reading the code named):
+- `OptionsCuisson.CelluleMaillage float64` (0 = off, today's file byte for byte). `internal/meshbuild`
+  sets it for native maps only (variants, weapons, pieces keep 0).
+- `GroupeMaillage` gains `Cellules map[uint32][]uint32`: one cell id per triangle, parallel to
+  `Indices[id]`. `ajoute` (`maillage_monde.go:445`) fills it from each triangle's world centroid,
+  `floor(c / size)` packed in a uint32. `Indices` keeps its type, so `probeForIndices`,
+  `retireSansDessin`, `Triangles` and the plant routing read as before.
+- `ecritIndicesGroupe` (`glb.go:914`): per material, sort its triangles by cell (stable) and write one
+  index accessor per (material, cell) run; `meshGroupeSondes` writes one primitive per run with the same
+  shared `attributes` and the same material/probe rank, and `extras: {cell: [ix,iy,iz], min, max}`
+  (bounds in the GLB frame). Only `structure` and `decor` split; `structureTerrain`, `ombre`, plants,
+  mobiles stay whole. The rtgo-bucket alternative (128 sbsp buckets) needs the instance-to-bucket map
+  threaded through `ParcourtInstances`; the grid needs nothing from the tag and is sized by measurement.
+- `BuildFormat` 156 -> 157 (`internal/mapmesh/mapmesh.go`): every native map rebuilds once. The BVH
+  sidecar needs no revision (stale by mtime against the GLB, `serve_bvh.go`; its header checks counts).
+  `geocompress` needs nothing (more, smaller index views). Commit needs a `Library-Finding: none`.
+
+Viewer (primitive extras land in `geometry.userData`, GLTFLoader r170 `assignExtrasToUserData(geometry,
+primitiveDef)`):
+- `layeredBatch3d` groups by node + material + attributes and concatenates indices into ONE mesh
+  (`drawOnce`), which would merge the cells back. With cells: each group becomes a `THREE.BatchedMesh`,
+  one geometry per cell (the attributes compacted, as `layerBatch3d` does for the variant layer), one
+  identity instance each, `perObjectFrustumCulled` and `sortObjects` on: one multi-draw per material,
+  nothing when every cell is out of view.
+- The map's merge then plans with `BATCHED_LIMITS` instead of `WEBGL2_LIMITS` (`mapModel.ts:684`; the
+  batching program takes two more texture units, see `mapModel.ts:1361`). A composition the tighter plan
+  refuses keeps its classic layered material and draws per cell (or whole) as an ordinary mesh.
+- Already batch-ready (CONFIRMED): the baked-light graft (`bakedLightShader.ts:545`, `USE_BATCHING`),
+  back faces (`backFaces3d.ts:65`), the depth prepass (`depthPrepass3d.ts:97` `batchedSibling`), the
+  r170 color-texture workaround (`batchedColorTexture3d.ts`). Decal prints (`decalBatch3d`, own
+  `onBeforeRender` per merged mesh) and see-through glows stay as they are.
+
 ## Verdict
 
 The premise "use the game's precomputed visibility to skip map pieces" does not hold for
@@ -117,3 +157,20 @@ info or per-cluster visibility lists (CONFIRMED by decode; the Live Fire compari
 arena maps ship this way generally, INFERRED). Reaching 60 fps by culling map draws means
 spatially splitting the export and culling cells in the viewer (plan above), or accepting the
 per-material primitive as the culling granularity.
+## Estimate (2026-12-13): the split does not cut draws
+
+`node tools/mapCullEstimate.mjs` on Recharge's served GLB (default quality), four cameras at the
+fight (512155b9: one player in third person at 33 and 35 s, two players in first person at 35.2
+and 36 s), cell sizes 16 to 128 world units. CONFIRMED:
+
+| camera | culled per primitive today | BatchedMesh per material | per-cell meshes | triangles after split |
+|---|---|---|---|---|
+| 3rd, 35 s | 872 | 868 | 1,211 to 3,289 | 2.52 to 2.69M of 2.99M |
+| 3rd, 33 s | 520 | 472 to 492 | 741 to 763 | 1.22 to 1.90M of 2.21M |
+| 1st, 35.2 s | 605 | 566 to 577 | 675 to 2,229 | 1.52 to 1.68M of 2.50M |
+| 1st, 36 s | 852 | 844 to 845 | 1,183 to 3,408 | 2.50 to 2.66M of 2.98M |
+
+The GLB carries 1,201 drawn primitives and the viewer merges them by material to about 258 draws,
+which is already below any culled count above: from the fight nearly every material has a piece
+in view. A cell split only drops triangles (GPU), and the main thread is the limit. Verdict: do
+not build the split. Fewer map draws can only come from fewer materials per draw.
