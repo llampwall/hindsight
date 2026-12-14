@@ -109,6 +109,46 @@ Cheaper, almost as good:
   Library, far larger than anything in the tag data path, and it produces runtime state we
   cannot prebake into the export.
 
+## Cell split design (2026-12-13, design only)
+
+Measure first: `node tools/mapCullEstimate.mjs --glb <mesh.glb> --cell 32,64,128 <pose flags>` (GLB from
+`GET /api/matches/<id>/mesh.glb`, `serve.go` handleMesh, route in `remote_routes.go`; pose from
+`window.__it3dView.camera`). It prints, per cell size, draws today, with per-cell meshes and with one
+`BatchedMesh` per material. Pick the size from those numbers; cells only pay with batching unless the
+per-cell count drops below today's.
+
+Export (himap fork, LOCAL-CHANGE; smallest change, CONFIRMED by reading the code named):
+- `OptionsCuisson.CelluleMaillage float64` (0 = off, today's file byte for byte). `internal/meshbuild`
+  sets it for native maps only (variants, weapons, pieces keep 0).
+- `GroupeMaillage` gains `Cellules map[uint32][]uint32`: one cell id per triangle, parallel to
+  `Indices[id]`. `ajoute` (`maillage_monde.go:445`) fills it from each triangle's world centroid,
+  `floor(c / size)` packed in a uint32. `Indices` keeps its type, so `probeForIndices`,
+  `retireSansDessin`, `Triangles` and the plant routing read as before.
+- `ecritIndicesGroupe` (`glb.go:914`): per material, sort its triangles by cell (stable) and write one
+  index accessor per (material, cell) run; `meshGroupeSondes` writes one primitive per run with the same
+  shared `attributes` and the same material/probe rank, and `extras: {cell: [ix,iy,iz], min, max}`
+  (bounds in the GLB frame). Only `structure` and `decor` split; `structureTerrain`, `ombre`, plants,
+  mobiles stay whole. The rtgo-bucket alternative (128 sbsp buckets) needs the instance-to-bucket map
+  threaded through `ParcourtInstances`; the grid needs nothing from the tag and is sized by measurement.
+- `BuildFormat` 156 -> 157 (`internal/mapmesh/mapmesh.go`): every native map rebuilds once. The BVH
+  sidecar needs no revision (stale by mtime against the GLB, `serve_bvh.go`; its header checks counts).
+  `geocompress` needs nothing (more, smaller index views). Commit needs a `Library-Finding: none`.
+
+Viewer (primitive extras land in `geometry.userData`, GLTFLoader r170 `assignExtrasToUserData(geometry,
+primitiveDef)`):
+- `layeredBatch3d` groups by node + material + attributes and concatenates indices into ONE mesh
+  (`drawOnce`), which would merge the cells back. With cells: each group becomes a `THREE.BatchedMesh`,
+  one geometry per cell (the attributes compacted, as `layerBatch3d` does for the variant layer), one
+  identity instance each, `perObjectFrustumCulled` and `sortObjects` on: one multi-draw per material,
+  nothing when every cell is out of view.
+- The map's merge then plans with `BATCHED_LIMITS` instead of `WEBGL2_LIMITS` (`mapModel.ts:684`; the
+  batching program takes two more texture units, see `mapModel.ts:1361`). A composition the tighter plan
+  refuses keeps its classic layered material and draws per cell (or whole) as an ordinary mesh.
+- Already batch-ready (CONFIRMED): the baked-light graft (`bakedLightShader.ts:545`, `USE_BATCHING`),
+  back faces (`backFaces3d.ts:65`), the depth prepass (`depthPrepass3d.ts:97` `batchedSibling`), the
+  r170 color-texture workaround (`batchedColorTexture3d.ts`). Decal prints (`decalBatch3d`, own
+  `onBeforeRender` per merged mesh) and see-through glows stay as they are.
+
 ## Verdict
 
 The premise "use the game's precomputed visibility to skip map pieces" does not hold for
