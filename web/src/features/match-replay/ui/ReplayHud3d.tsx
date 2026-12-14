@@ -126,6 +126,32 @@ function useRepaintOnResize(ref: RefObject<HTMLElement | null>, paint: RefObject
   }, [ref, paint, mounted])
 }
 
+/**
+ * cachedClientSize: `el`'s CSS size held in a box a ResizeObserver refreshes (one observer per
+ * element, `replayScene3d`'s `cssHeight` pattern), so a paint that reads the size never forces a
+ * layout after the page's DOM writes. The observer's first answer is not a box change (it reports
+ * the current size on observe), so it never repaints; a mount mid-size with no later resize keeps
+ * the direct read the observer never fires for. -1 until the first answer (the reader falls back
+ * to the direct read there).
+ */
+export function cachedClientSize(el: HTMLElement): { w: number; h: number } {
+  return sizeBox(el)
+}
+/** The observer each element's cached size is refreshed by, made with it. */
+const sizeObservers = new WeakMap<HTMLElement, ResizeObserver>()
+const sizeCache = new WeakMap<HTMLElement, { w: number; h: number }>()
+
+function sizeBox(el: HTMLElement): { w: number; h: number } {
+  let box = sizeCache.get(el)
+  if (!box) { box = { w: -1, h: -1 }; sizeCache.set(el, box) }
+  if (!sizeObservers.has(el) && typeof ResizeObserver !== 'undefined') {
+    const ro = new ResizeObserver(() => { box.w = el.clientWidth; box.h = el.clientHeight })
+    sizeObservers.set(el, ro)
+    ro.observe(el)
+  }
+  return box.w < 0 || box.h < 0 ? { w: el.clientWidth, h: el.clientHeight } : box
+}
+
 function ScoreBanner({locale, frame, doc, playWindow, timeLimitMs, leftSide, rightSide, objectives }: { locale: ReplayLocale; frame: number; doc: ReplayDocumentReady; playWindow: ReplayWindowBounds | null; timeLimitMs: number | null; leftSide: ScoreBarSide | null; rightSide: ScoreBarSide | null; objectives: readonly ScoreBarObjective[] }) {
   // The game's score bar screen, warped (`ScoreBar3d`); its box carries `data-map-inset` (the 2D view's map fits over it).
   return <ScoreBar3d left={leftSide} right={rightSide} clock={formatClock(hudClock(timeLimitMs, displayClockMs(frameToMs(frame, doc), playWindow)))} label={REPLAY_TEXT[locale].scoreBannerLabel} clockLabel={REPLAY_TEXT[locale].scoreBannerClock} objectives={objectives} />
@@ -233,8 +259,8 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
     const canvas = reticleCanvasRef.current
     if (!canvas) { sceneRef?.current?.hudLight('reticle', null, null, 0); return }
     const dpr = window.devicePixelRatio || 1
-    const w = canvas.clientWidth
-    const h = canvas.clientHeight
+    // The view's box from the observer's cache, not a forced layout at every render (`cachedClientSize`).
+    const { w, h } = cachedClientSize(canvas)
     if (w === 0 || h === 0) return
     const bw = Math.round(w * dpr)
     const bh = Math.round(h * dpr)
@@ -263,8 +289,8 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
     const canvas = scopeCanvasRef.current
     if (!canvas) { sceneRef?.current?.hudLight('scope', null, null, 0); return }
     const dpr = window.devicePixelRatio || 1
-    const w = canvas.clientWidth
-    const h = canvas.clientHeight
+    // The view's box from the observer's cache, not a forced layout at every render (`cachedClientSize`).
+    const { w, h } = cachedClientSize(canvas)
     if (w === 0 || h === 0) return
     const bw = Math.round(w * dpr)
     const bh = Math.round(h * dpr)
@@ -354,22 +380,27 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
   // Repaint the damage-arc ring when the frame moves (the arcs derive from it). The canvas is
   // only mounted under the shield bar's condition, so the ref is null otherwise and this no-ops.
   const damageArcs = ath?.damageArcs ?? []
+  const damageArcPaint = useRef<() => void>(() => {})
+  useRepaintOnResize(damageArcCanvasRef, damageArcPaint, !!ath?.shieldState)
   useEffect(() => {
-    const canvas = damageArcCanvasRef.current
-    if (!canvas) return
-    const dpr = window.devicePixelRatio || 1
-    const w = canvas.clientWidth
-    const h = canvas.clientHeight
-    if (w === 0 || h === 0) return
-    const bw = Math.round(w * dpr)
-    const bh = Math.round(h * dpr)
-    if (canvas.width !== bw) canvas.width = bw
-    if (canvas.height !== bh) canvas.height = bh
-    const ctx = canvas.getContext('2d')
-    if (!ctx) return
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    ctx.clearRect(0, 0, w, h)
-    paintDamageArcs(ctx, damageArcs, { x: w / 2, y: h / 2 }, h, damageArcReady ? damageArcImage : null)
+    damageArcPaint.current = () => {
+      const canvas = damageArcCanvasRef.current
+      if (!canvas) return
+      const dpr = window.devicePixelRatio || 1
+      // The view's box from the observer's cache, not a forced layout at every render (`cachedClientSize`).
+      const { w, h } = cachedClientSize(canvas)
+      if (w === 0 || h === 0) return
+      const bw = Math.round(w * dpr)
+      const bh = Math.round(h * dpr)
+      if (canvas.width !== bw) canvas.width = bw
+      if (canvas.height !== bh) canvas.height = bh
+      const ctx = canvas.getContext('2d')
+      if (!ctx) return
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      ctx.clearRect(0, 0, w, h)
+      paintDamageArcs(ctx, damageArcs, { x: w / 2, y: h / 2 }, h, damageArcReady ? damageArcImage : null)
+    }
+    damageArcPaint.current()
   }, [frame, damageArcs, damageArcReady])
   const icon = ath?.label?.img ? weaponLineIcon(ath.label.img) : null
   // The away weapon (small, dimmed, left of the upper row) and the selected grenade's label.

@@ -356,6 +356,29 @@ export class PadNavpoints3dLayer implements ActionLayer3d {
   private readonly frameMs: number
   /** The last update's time (performance.now), for the AutoFade step. */
   private lastNow: number | null = null
+  /** The marker host's CSS size, read once per box change (a ResizeObserver) instead of every
+   *  frame: `clientWidth`/`clientHeight` in `viewAspect` forced a layout per marker per frame.
+   *  -1 until the observer's first answer (the read then goes direct). */
+  private hostW = -1
+  private hostH = -1
+  private hostEl: HTMLElement | null = null
+  private hostBox: ResizeObserver | null = null
+  private hostAspect(): number {
+    const el = this.hostEl
+    if (el && this.hostW > 0 && this.hostH > 0) return this.hostW / this.hostH
+    if (el && el.clientHeight > 0) return el.clientWidth / el.clientHeight
+    return 16 / 9
+  }
+  private bindHost(el: HTMLElement): void {
+    if (this.hostEl === el) return
+    this.hostEl = el
+    this.hostW = -1; this.hostH = -1
+    this.hostBox?.disconnect(); this.hostBox = null
+    if (typeof ResizeObserver !== 'undefined') {
+      this.hostBox = new ResizeObserver(() => { this.hostW = el.clientWidth; this.hostH = el.clientHeight })
+      this.hostBox.observe(el)
+    }
+  }
 
   constructor(ctx: ActionContext, pickups: Pickups3dLayer) {
     this.ctx = ctx
@@ -671,7 +694,8 @@ export class PadNavpoints3dLayer implements ActionLayer3d {
     const exported = this.ctx.exportAspect?.()
     if (exported) return exported
     const host = m.obj.element.parentElement
-    return host && host.clientHeight > 0 ? host.clientWidth / host.clientHeight : 16 / 9
+    if (host) this.bindHost(host)
+    return this.hostAspect()
   }
 
   /**
@@ -835,5 +859,8 @@ export class PadNavpoints3dLayer implements ActionLayer3d {
       m.obj.removeFromParent()
     }
     this.markers.length = 0
+    this.hostBox?.disconnect()
+    this.hostBox = null
+    this.hostEl = null
   }
 }

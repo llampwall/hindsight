@@ -201,23 +201,36 @@ export const LOUDNESS_WINDOW_S = 0.05
  * loudnessEnvelope — a decoded file's peak per `LOUDNESS_WINDOW_S` over its channels, normalized to
  * 1 at its loudest window, so `level x envelope` is the voice's level at that moment of the file: a
  * shot's 4 s tail reads far below its onset. Absent when the buffer has no samples to read.
+ *
+ * A decoded file's samples never change, so the envelope is memoized per buffer (the WeakMap holds
+ * `undefined` too, as the "no samples" answer): a fight asks for the same handful of buffers over
+ * and over (every event of the busiest 30 s is one of them), and each fresh pass over the samples
+ * is the file's whole length (0.45 ms a frame in a 4 v 4, profiles 2026-12-13). The player's own
+ * cache (`loudnessOf`) and the export's (`mixReplayAudio`) are the same memo keyed by the stem;
+ * this is the one all callers share.
  */
+const envelopeCache = new WeakMap<AudioBuffer, Float32Array | undefined>()
 export function loudnessEnvelope(buf: AudioBuffer): Float32Array | undefined {
-  if (typeof buf.getChannelData !== 'function' || !(buf.sampleRate > 0) || !(buf.length > 0)) return undefined
-  const win = Math.max(1, Math.round(buf.sampleRate * LOUDNESS_WINDOW_S))
-  const out = new Float32Array(Math.ceil(buf.length / win))
-  for (let c = 0; c < buf.numberOfChannels; c++) {
-    const d = buf.getChannelData(c)
-    for (let i = 0; i < d.length; i++) {
-      const a = Math.abs(d[i])
-      const w = (i / win) | 0
-      if (a > out[w]) out[w] = a
+  const hit = envelopeCache.get(buf)
+  if (hit !== undefined || envelopeCache.has(buf)) return hit
+  let out: Float32Array | undefined
+  if (typeof buf.getChannelData === 'function' && buf.sampleRate > 0 && buf.length > 0) {
+    const win = Math.max(1, Math.round(buf.sampleRate * LOUDNESS_WINDOW_S))
+    out = new Float32Array(Math.ceil(buf.length / win))
+    for (let c = 0; c < buf.numberOfChannels; c++) {
+      const d = buf.getChannelData(c)
+      for (let i = 0; i < d.length; i++) {
+        const a = Math.abs(d[i])
+        const w = (i / win) | 0
+        if (a > out[w]) out[w] = a
+      }
     }
+    let max = 0
+    for (const v of out) if (v > max) max = v
+    if (max <= 0) out = undefined
+    else for (let i = 0; i < out.length; i++) out[i] /= max
   }
-  let max = 0
-  for (const v of out) if (v > max) max = v
-  if (max <= 0) return undefined
-  for (let i = 0; i < out.length; i++) out[i] /= max
+  envelopeCache.set(buf, out)
   return out
 }
 

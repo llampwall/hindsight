@@ -694,11 +694,13 @@ export class ReplayScene3d implements Replay3DExportSource {
   private depthPrepass: THREE.Object3D[] = []
   private depthPrepassShown = true
   /**
-   * The canvas's CSS height, read once per box change (a ResizeObserver) instead of every frame:
-   * `clientHeight` in applyKnobs forced a layout each frame after the page's DOM writes. -1 until
-   * the observer's first answer (applyKnobs then reads it directly).
+   * The canvas's CSS size, read once per box change (a ResizeObserver) instead of every frame:
+   * `clientHeight` in applyKnobs and `viewSize` in the action context forced a layout each frame
+   * after the page's DOM writes. -1 until the observer's first answer (the readers then read it
+   * directly).
    */
-  private cssHeight = -1
+  private cssW = -1
+  private cssH = -1
   private readonly cssBox: ResizeObserver | null
   constructor(host: HTMLElement) {
     // One WebGLRenderer for the whole session (`sessionRenderer3d`): its compiled shader programs
@@ -708,7 +710,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     // it (`sessionRenderer3d`), this is the comparator the knob's off/on switch installs.
     this.programSortOrder = programGroupSort(rendererProgramKey(this.renderer.properties))
     const canvas = this.renderer.domElement
-    this.cssBox = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => { this.cssHeight = canvas.clientHeight })
+    this.cssBox = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => { this.cssW = canvas.clientWidth; this.cssH = canvas.clientHeight })
     this.cssBox?.observe(canvas)
     // During an export, the canvas renders at the file's format without changing box (full image on screen).
     this.renderer.domElement.style.objectFit = 'contain'
@@ -1129,7 +1131,9 @@ export class ReplayScene3d implements Replay3DExportSource {
       },
       // The file's aspect while a video export holds the view (`ReplayExportScene3d.held`), else none.
       exportAspect: () => (this.exportScene?.held ? this.camera.aspect : null),
-      viewSize: () => [this.renderer.domElement.clientWidth || this.renderer.domElement.width, this.renderer.domElement.clientHeight || this.renderer.domElement.height],
+      // The box from the observer's cache (`cssW`/`cssH`): the navpoints' `viewAspect` read it every
+      // frame, a forced layout after the DOM writes.
+      viewSize: () => [this.cssW >= 0 ? this.cssW : this.renderer.domElement.clientWidth || this.renderer.domElement.width, this.cssH >= 0 ? this.cssH : this.renderer.domElement.clientHeight || this.renderer.domElement.height],
       screenToWorld: (sx, sy, distance, out) => {
         // Convert normalised screen to NDC.
         const ndcX = sx * 2 - 1
@@ -2794,7 +2798,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     // drawer's Resolution setting then caps the result to its height, composing with the knob
     // rather than overriding it (`resolutionPixelRatio`, never raises the ratio).
     const screenRatio = screenPixelRatio(k.pixelRatio, window.devicePixelRatio)
-    const cssHeight = (this.cssHeight >= 0 ? this.cssHeight : this.renderer.domElement.clientHeight) || this.renderer.domElement.height
+    const cssHeight = (this.cssH >= 0 ? this.cssH : this.renderer.domElement.clientHeight) || this.renderer.domElement.height
     const ratio = resolutionPixelRatio(cssHeight, screenRatio, this.resolutionCapHeight)
     if (ratio !== this.renderer.getPixelRatio()) {
       this.renderer.setPixelRatio(ratio)
