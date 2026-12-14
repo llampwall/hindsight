@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 import * as THREE from 'three'
 
-import { exposureShare, LightVolumeMesh, type LightVolume, volumeMaterialKey, withColorOverride } from './lightVolume3d'
+import { batchLightVolumes, exposureShare, LightVolumeMesh, type LightVolume, volumeMaterialKey, withColorOverride } from './lightVolume3d'
 import { shieldExposure } from './shieldGenerator3d'
 
 const volume = (extra: Partial<LightVolume>) => ({ ...extra }) as LightVolume
@@ -75,6 +75,103 @@ describe('LightVolumeMesh materials', () => {
     expect(disposed).toBe(0)
     expect(b.mesh.material).toBe(material)
     b.dispose()
+    expect(disposed).toBe(1)
+  })
+})
+
+describe('LightVolumeBatch', () => {
+  const cone = (extra: Partial<LightVolume> = {}) =>
+    volume({
+      maxCount: 8,
+      length: { constant: 2 },
+      profileLength: { constant: 0.5 },
+      profileDensity: { constant: 2 },
+      profileThickness: { constant: 0.2 },
+      profileColor: { from: [1, 0.5, 0.25], to: [0.2, 0.4, 0.8], constant: 0.3 },
+      profileAlpha: { constant: 0.7 },
+      profileIntensity: { constant: 1.5 },
+      profileOffset: { constant: 0.1 },
+      centerOffset: 1,
+      volumeFalloff: 2,
+      brightnessRatio: 0.9,
+      farFade: [5, 50],
+      additive: true,
+      ...extra,
+    })
+  const axis = new THREE.Vector3(0, 1, 0)
+  const cones = [
+    { volume: cone(), origin: new THREE.Vector3(1, 0, 2), axis },
+    { volume: cone({ length: { constant: 1 } }), origin: new THREE.Vector3(-4, 1, 3), axis },
+    { volume: cone({ profileColor: { from: [0, 1, 0], to: [0, 1, 0], constant: 0 } }), origin: new THREE.Vector3(10, 0, -6), axis },
+  ]
+  const eye = new THREE.Vector3(3, 2, 9)
+  const inputs = { systemAge: 1.5 }
+  const range = (m: THREE.Mesh) => m.geometry.drawRange.count
+
+  it('draws N cones of one material as one mesh, and each material in its own', () => {
+    const groups = batchLightVolumes([...cones, { volume: cone({ volumeFalloff: 3 }), origin: new THREE.Vector3(), axis }])
+    expect(groups).toHaveLength(2)
+    expect(groups[0].members).toEqual([0, 1, 2])
+    expect(groups[0].batch.size).toBe(3)
+    expect(groups[1].members).toEqual([3])
+    expect(groups[0].batch.mesh.material).not.toBe(groups[1].batch.mesh.material)
+    for (const g of groups) g.batch.dispose()
+  })
+
+  it('writes each cone the quads, corners and light the per-cone mesh wrote', () => {
+    const [{ batch }] = batchLightVolumes(cones)
+    batch.update(eye, inputs)
+    const pos = batch.mesh.geometry.attributes.position.array as Float32Array
+    const light = batch.mesh.geometry.attributes.light.array as Float32Array
+    let at = 0
+    for (const [i, c] of cones.entries()) {
+      const one = new LightVolumeMesh(c.volume, c.origin, c.axis)
+      one.updateAt(eye, inputs)
+      const n = range(one.mesh) / 6
+      expect(n).toBeGreaterThan(0)
+      expect(batch.drawn[i]).toBe(n)
+      const p = one.mesh.geometry.attributes.position.array as Float32Array
+      const l = one.mesh.geometry.attributes.light.array as Float32Array
+      expect(Array.from(pos.subarray(at * 12, (at + n) * 12))).toEqual(Array.from(p.subarray(0, n * 12)))
+      expect(Array.from(light.subarray(at * 12, (at + n) * 12))).toEqual(Array.from(l.subarray(0, n * 12)))
+      at += n
+      one.dispose()
+    }
+    expect(range(batch.mesh)).toBe(at * 6)
+    expect(batch.mesh.visible).toBe(true)
+    // The bounding sphere covers every corner written, so the batch is never culled while a cone shows.
+    const sphere = batch.mesh.geometry.boundingSphere!
+    for (let o = 0; o < at * 12; o += 3) {
+      expect(sphere.distanceToPoint(new THREE.Vector3(pos[o], pos[o + 1], pos[o + 2]))).toBeLessThanOrEqual(1e-5)
+    }
+    batch.dispose()
+  })
+
+  it('a hidden cone adds nothing, and the batch hides when no cone draws', () => {
+    const [{ batch }] = batchLightVolumes(cones)
+    batch.update(eye, inputs)
+    const all = range(batch.mesh)
+    const middle = batch.drawn[1]
+    batch.update(eye, inputs, (c) => c !== 1)
+    expect(batch.drawn[1]).toBe(0)
+    expect(range(batch.mesh)).toBe(all - middle * 6)
+    batch.update(eye, inputs, () => false)
+    expect(range(batch.mesh)).toBe(0)
+    expect(batch.mesh.visible).toBe(false)
+    batch.update(eye, inputs)
+    expect(batch.mesh.visible).toBe(true)
+    batch.dispose()
+  })
+
+  it('holds the shared material once and releases it once', () => {
+    const [{ batch }] = batchLightVolumes(cones)
+    const other = new LightVolumeMesh(cone(), new THREE.Vector3(), axis)
+    expect(other.mesh.material).toBe(batch.mesh.material)
+    let disposed = 0
+    ;(batch.mesh.material as THREE.ShaderMaterial).addEventListener('dispose', () => { disposed += 1 })
+    batch.dispose()
+    expect(disposed).toBe(0)
+    other.dispose()
     expect(disposed).toBe(1)
   })
 })

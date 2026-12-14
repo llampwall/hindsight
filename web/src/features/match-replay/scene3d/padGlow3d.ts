@@ -34,7 +34,7 @@ import * as THREE from 'three'
 
 import { linkThenShow } from './compileReady3d'
 import { type FetchJson, IndexField, libraryTexture } from './indexField3d'
-import { type LightVolume, LightVolumeMesh, parseLightVolume } from './lightVolume3d'
+import { type BatchedVolume, batchLightVolumes, type LightVolume, type LightVolumeBatch, parseLightVolume } from './lightVolume3d'
 import { emissionLevel } from './lighting'
 
 /**
@@ -526,9 +526,14 @@ export class PadGlow3d {
   private readonly textures = new Map<string, THREE.Texture>()
   private readonly materials: THREE.SpriteMaterial[] = []
   private drawn: Drawn[] = []
-  private volumes: LightVolumeMesh[] = []
-  /** Per volume, the weapon pad index whose spawned state shows it (-1: a Forge pad's). */
-  private volumePads: number[] = []
+  /**
+   * The cones, one batch per material (`batchLightVolumes`): every cone of a material draws in one
+   * draw (the Recharge census, 2026-12-13: 32 cone meshes, one material, 32 draws). Per batch, per
+   * cone, the weapon pad index whose spawned state shows it (-1: a Forge pad's).
+   */
+  private volumes: { batch: LightVolumeBatch; pads: number[] }[] = []
+  /** The cones `buildKind` collects, batched once every kind is built (`batchVolumes`). */
+  private pendingCones: { cone: BatchedVolume; pad: number }[] = []
   /** Per weapon pad index, whether its weapon is spawned this frame (`setWeaponPadsShown`). */
   private weaponShown: readonly boolean[] = []
   private objects: unknown = null
@@ -587,8 +592,9 @@ export class PadGlow3d {
     }
     this.sources = this.kinds.flatMap((k) => k.sources)
     for (const [kind, k] of this.kinds.entries()) this.buildKind(kind, k)
+    this.batchVolumes()
     // Made at load, before the warm-up: hidden until its pad's weapon is spawned, never linked late.
-    for (const v of this.volumes) v.mesh.visible = false
+    for (const v of this.volumes) v.batch.mesh.visible = false
     return this.drawn.length > 0 || this.volumes.length > 0 ? this.root : null
   }
 
@@ -617,11 +623,13 @@ export class PadGlow3d {
     return this.weaponPadKinds.map((k, i) => {
       let volumes = 0
       let visible = 0
-      this.volumePads.forEach((pad, v) => {
-        if (pad !== i) return
-        volumes++
-        if (this.volumes[v].mesh.visible) visible++
-      })
+      for (const { batch, pads } of this.volumes) {
+        pads.forEach((pad, c) => {
+          if (pad !== i) return
+          volumes++
+          if (batch.mesh.visible && batch.drawn[c] > 0) visible++
+        })
+      }
       return { ...k, volumes, visible, shown: this.weaponShown[i] === true }
     })
   }
@@ -658,11 +666,8 @@ export class PadGlow3d {
       this.build(glows)
     }
     const active = this.kinds.map((k) => activeEvents(k.data, seconds))
-    this.volumes.forEach((m, i) => {
-      const shown = this.padShown(this.volumePads[i] ?? -1)
-      m.mesh.visible = shown
-      if (shown) m.update(camera, { systemAge: seconds })
-    })
+    const inputs = { systemAge: seconds }
+    for (const { batch, pads } of this.volumes) batch.update(camera.position, inputs, (c) => this.padShown(pads[c]))
     camera.getWorldDirection(this.forward)
     const visible = new Map<THREE.Vector3, number>()
     this.tick++
@@ -719,6 +724,7 @@ export class PadGlow3d {
     }
     this.sources = this.kinds.flatMap((k) => k.sources)
     for (const [kind, k] of this.kinds.entries()) this.buildKind(kind, k)
+    this.batchVolumes()
     // Built at its first update, after the load's warm-up: its programs link off the main thread
     // and the glows show once they are ready, instead of linking inside a draw (the flare sprite
     // held the first frames after ready for 1.9 s on Empyrean, 2026-11-30). Built at load
@@ -731,11 +737,7 @@ export class PadGlow3d {
     // the game shows the cone steadily), so they are drawn whatever event plays.
     for (const [s, source] of sources.entries()) {
       for (const e of data.events) for (const v of e.volumes) {
-        const m = new LightVolumeMesh(v, source, CONE_AXIS)
-        m.mesh.renderOrder = FLARE_RENDER_ORDER - 1
-        this.root.add(m.mesh)
-        this.volumes.push(m)
-        this.volumePads.push(pads?.[s] ?? -1)
+        this.pendingCones.push({ cone: { volume: v, origin: source, axis: CONE_AXIS }, pad: pads?.[s] ?? -1 })
       }
     }
     if (!flares) return
@@ -760,6 +762,22 @@ export class PadGlow3d {
     }
   }
 
+  /**
+   * batchVolumes draws the cones every kind collected (`buildKind`) as one mesh per material, all
+   * kinds together (cones of different kinds with one material key share one material already).
+   * Each batch keeps the `pad-glow` name, so the draw census names it.
+   */
+  private batchVolumes(): void {
+    const pending = this.pendingCones
+    this.pendingCones = []
+    for (const { batch, members } of batchLightVolumes(pending.map((p) => p.cone))) {
+      batch.mesh.name = 'pad-glow'
+      batch.mesh.renderOrder = FLARE_RENDER_ORDER - 1
+      this.root.add(batch.mesh)
+      this.volumes.push({ batch, pads: members.map((i) => pending[i].pad) })
+    }
+  }
+
   private texture(file: string, srgb: boolean): THREE.Texture {
     let tex = this.textures.get(file)
     if (!tex) {
@@ -772,12 +790,12 @@ export class PadGlow3d {
 
   private clear(): void {
     this.occlusion.clear()
-    for (const m of this.volumes) {
-      this.root.remove(m.mesh)
-      m.dispose()
+    for (const { batch } of this.volumes) {
+      this.root.remove(batch.mesh)
+      batch.dispose()
     }
     this.volumes = []
-    this.volumePads = []
+    this.pendingCones = []
     for (const d of this.drawn) this.root.remove(d.sprite)
     for (const m of this.materials) m.dispose()
     this.materials.length = 0
