@@ -2,7 +2,8 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 
-import { PICKUP_OUTLINE_STYLES, PICKUP_STENCIL, addPickupOutline, composite, outlineColorScale, outlineMaterial, ringAlpha, ringCount } from './itemOutline3d'
+import { PICKUP_OUTLINE_STYLES, PICKUP_STENCIL, PickupHull, addPickupOutline, composite, outlineColorScale, outlineMaterial, releasePickupOutline, ringAlpha, ringCount } from './itemOutline3d'
+import { CHARM_NAME } from './weaponCharm3d'
 
 function item(material: THREE.Material): { root: THREE.Group; mesh: THREE.Mesh } {
   const root = new THREE.Group()
@@ -11,16 +12,23 @@ function item(material: THREE.Material): { root: THREE.Group; mesh: THREE.Mesh }
   return { root, mesh }
 }
 
-function hullsOf(mesh: THREE.Mesh): THREE.Mesh[] {
+function hullsOf(mesh: THREE.Object3D): THREE.Mesh[] {
   return mesh.children.filter((c): c is THREE.Mesh => c instanceof THREE.Mesh && c.userData.pickupOutlineHull === true)
 }
 
+/** The merged rings under an item root. */
+function mergedOf(root: THREE.Object3D): PickupHull[] {
+  return root.children.filter((c): c is PickupHull => c instanceof PickupHull)
+}
+
 describe('addPickupOutline', () => {
-  it('gives each mesh a hull and makes its material mark the stencil', () => {
+  it('gives the item a hull and makes its material mark the stencil', () => {
     const { root, mesh } = item(new THREE.MeshStandardMaterial())
     // Blue weight 2 at 540 lines: one pixel, one ring.
     addPickupOutline(root, 'standard', 540)
-    expect(hullsOf(mesh)).toHaveLength(1)
+    expect(hullsOf(mesh)).toHaveLength(0)
+    expect(hullsOf(root)).toHaveLength(1)
+    expect(mergedOf(root)).toHaveLength(1)
     const m = mesh.material as THREE.Material
     expect(m.stencilWrite).toBe(true)
     expect(m.stencilRef).toBe(PICKUP_STENCIL)
@@ -63,8 +71,8 @@ describe('addPickupOutline', () => {
     const gold = item(new THREE.MeshStandardMaterial())
     addPickupOutline(blue.root)
     addPickupOutline(gold.root, 'power')
-    const blueHull = hullsOf(blue.mesh)[0].material as THREE.ShaderMaterial
-    const goldHull = hullsOf(gold.mesh)[0].material as THREE.ShaderMaterial
+    const blueHull = hullsOf(blue.root)[0].material as THREE.ShaderMaterial
+    const goldHull = hullsOf(gold.root)[0].material as THREE.ShaderMaterial
     expect(blueHull).toBe(outlineMaterial('standard'))
     expect(goldHull).toBe(outlineMaterial('power'))
     expect(goldHull).not.toBe(blueHull)
@@ -86,10 +94,10 @@ describe('addPickupOutline', () => {
   })
 
   it('draws one hull per ring, inner first, each marking what it draws', () => {
-    const { root, mesh } = item(new THREE.MeshStandardMaterial())
+    const { root } = item(new THREE.MeshStandardMaterial())
     addPickupOutline(root, 'standard', 2160)
     // Blue weight 1.5 at 2160 lines: 3 px, three rings.
-    const hulls = hullsOf(mesh)
+    const hulls = hullsOf(root)
     expect(hulls).toHaveLength(3)
     expect(hulls.map((h) => h.renderOrder)).toEqual([1, 2, 3])
     expect(hulls.map((h) => (h.material as THREE.ShaderMaterial).uniforms.uRing.value)).toEqual([0, 1, 2])
@@ -99,6 +107,224 @@ describe('addPickupOutline', () => {
     expect(m.blending).toBe(THREE.CustomBlending)
     expect(m.blendSrc).toBe(THREE.OneFactor)
     expect(m.blendDst).toBe(THREE.OneMinusSrcAlphaFactor)
+  })
+})
+
+/**
+ * The hull's vertex shader in JS: the clip position of vertex `p` (normal `n`) of ring `ring` drawn
+ * with world matrix `world` (`modelMatrix`, and three's `normalMatrix` of `view x world`).
+ */
+function hullClip(camera: THREE.PerspectiveCamera, world: THREE.Matrix4, p: THREE.Vector3, n: THREE.Vector3, ring: number, viewport: THREE.Vector2): THREE.Vector4 {
+  const mv = new THREE.Matrix4().multiplyMatrices(camera.matrixWorldInverse, world)
+  const clip = new THREE.Vector4(p.x, p.y, p.z, 1).applyMatrix4(mv).applyMatrix4(camera.projectionMatrix)
+  const nv = n.clone().applyMatrix3(new THREE.Matrix3().getNormalMatrix(mv)).normalize()
+  const dir = new THREE.Vector4(nv.x, nv.y, nv.z, 0).applyMatrix4(camera.projectionMatrix)
+  const len = Math.hypot(dir.x, dir.y)
+  clip.x += (dir.x / len) * (ring + 1) * 2 / viewport.x * clip.w
+  clip.y += (dir.y / len) * (ring + 1) * 2 / viewport.y * clip.w
+  return clip
+}
+
+/** The screen winding of a triangle, as three's culling reads it (flipped when the world determinant is negative). */
+function facing(a: THREE.Vector4, b: THREE.Vector4, c: THREE.Vector4, world: THREE.Matrix4): number {
+  const area = (b.x / b.w - a.x / a.w) * (c.y / c.w - a.y / a.w) - (c.x / c.w - a.x / a.w) * (b.y / b.w - a.y / a.w)
+  return Math.sign(area) * (world.determinant() < 0 ? -1 : 1)
+}
+
+/** An item of static pieces under nested, rotated, scaled and one mirrored transform. */
+function piecesItem(): { root: THREE.Group; pieces: THREE.Mesh[] } {
+  const material = new THREE.MeshStandardMaterial()
+  const root = new THREE.Group()
+  root.position.set(3, 1, -2)
+  root.rotation.set(0.2, 0.9, -0.1)
+  root.scale.setScalar(1.3)
+  const a = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.2, 1), material)
+  a.position.set(0.1, 0.2, 0)
+  a.rotation.set(0.3, 0, 0.5)
+  const holder = new THREE.Group()
+  holder.position.set(-0.2, 0, 0.3)
+  holder.scale.set(1, 2, 0.5)
+  const b = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.5, 8), material)
+  b.rotation.set(0, 0.7, 0.2)
+  holder.add(b)
+  const c = new THREE.Mesh(new THREE.SphereGeometry(0.2, 6, 4).toNonIndexed(), material)
+  c.position.set(0, -0.3, 0.1)
+  c.scale.set(-1, 1, 1)
+  root.add(a, holder, c)
+  return { root, pieces: [a, b, c] }
+}
+
+describe('the merged hull', () => {
+  const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 100)
+  camera.position.set(5, 3, 4)
+  camera.lookAt(3, 1, -2)
+  camera.updateMatrixWorld()
+  const viewport = new THREE.Vector2(3840, 2160)
+
+  it('draws one hull per ring over every static piece, at the clip positions and facing of the pieces own hulls', () => {
+    const { root, pieces } = piecesItem()
+    addPickupOutline(root, 'standard', 2160)
+    root.updateMatrixWorld(true)
+    const hulls = mergedOf(root)
+    expect(hulls).toHaveLength(3)
+    for (const p of pieces) expect(hullsOf(p)).toHaveLength(0)
+    expect(hulls.map((h) => h.renderOrder)).toEqual([1, 2, 3])
+    for (const [ring, hull] of hulls.entries()) {
+      expect(hull.material).toBe(outlineMaterial('standard', ring))
+      expect(hull.castShadow).toBe(false)
+      expect(hull.receiveShadow).toBe(false)
+      const g = hull.geometry
+      const pos = g.getAttribute('position')
+      const nrm = g.getAttribute('normal')
+      const index = g.index!
+      let vertex = 0
+      let at = 0
+      for (const piece of pieces) {
+        const pg = piece.geometry
+        const ppos = pg.getAttribute('position')
+        const pnrm = pg.getAttribute('normal')
+        // Every vertex: the same clip position (widened along the same screen normal).
+        for (let k = 0; k < ppos.count; k++) {
+          const before = hullClip(camera, piece.matrixWorld, new THREE.Vector3().fromBufferAttribute(ppos, k), new THREE.Vector3().fromBufferAttribute(pnrm, k), ring, viewport)
+          const after = hullClip(camera, hull.matrixWorld, new THREE.Vector3().fromBufferAttribute(pos, vertex + k), new THREE.Vector3().fromBufferAttribute(nrm, vertex + k), ring, viewport)
+          for (const c of ['x', 'y', 'z', 'w'] as const) expect(after[c]).toBeCloseTo(before[c], 4)
+        }
+        // Every triangle: the same vertices, facing the same way for three's culling.
+        const count = pg.index ? pg.index.count : ppos.count
+        for (let t = 0; t < count; t += 3) {
+          const old = [0, 1, 2].map((j) => (pg.index ? pg.index.getX(t + j) : t + j))
+          const now = [0, 1, 2].map((j) => index.getX(at + t + j) - vertex)
+          expect([...now].sort()).toEqual([...old].sort())
+          const clip = (w: THREE.Matrix4, a: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, n: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, i: number, off: number) =>
+            hullClip(camera, w, new THREE.Vector3().fromBufferAttribute(a, off + i), new THREE.Vector3().fromBufferAttribute(n, off + i), ring, viewport)
+          const fo = facing(clip(piece.matrixWorld, ppos, pnrm, old[0], 0), clip(piece.matrixWorld, ppos, pnrm, old[1], 0), clip(piece.matrixWorld, ppos, pnrm, old[2], 0), piece.matrixWorld)
+          const fn = facing(clip(hull.matrixWorld, pos, nrm, now[0], vertex), clip(hull.matrixWorld, pos, nrm, now[1], vertex), clip(hull.matrixWorld, pos, nrm, now[2], vertex), hull.matrixWorld)
+          expect(fn).toBe(fo)
+        }
+        vertex += ppos.count
+        at += count
+      }
+      expect(at).toBe(index.count)
+      // The bounds cover every piece.
+      const sphere = g.boundingSphere!
+      for (let k = 0; k < pos.count; k++) expect(sphere.distanceToPoint(new THREE.Vector3().fromBufferAttribute(pos, k))).toBeLessThanOrEqual(1e-5)
+    }
+  })
+
+  it('drops exactly a hidden piece and restores it when shown, a copy on its own', () => {
+    const { root, pieces } = piecesItem()
+    addPickupOutline(root, 'standard', 1080)
+    const [hull] = mergedOf(root)
+    const full = hull.geometry.index!
+    const triangles = (h: PickupHull) => {
+      const out: string[] = []
+      const idx = h.geometry.index!
+      const end = Math.min(idx.count, h.geometry.drawRange.start + h.geometry.drawRange.count)
+      for (let t = h.geometry.drawRange.start; t < end; t += 3) out.push(`${idx.getX(t)},${idx.getX(t + 1)},${idx.getX(t + 2)}`)
+      return out
+    }
+    const all = triangles(hull)
+    expect(hull.sync()).toBe(false)
+    // The second piece hangs under a holder: hiding the holder hides it too.
+    const span = pieces[1].geometry.index!.count
+    const start = pieces[0].geometry.index!.count
+    const own = all.slice(start / 3, (start + span) / 3)
+    const copy = root.clone()
+    const [copyHull] = mergedOf(copy)
+    pieces[1].parent!.visible = false
+    expect(hull.sync()).toBe(true)
+    expect(triangles(hull)).toEqual(all.filter((_, i) => i < start / 3 || i >= (start + span) / 3))
+    for (const t of own) expect(triangles(hull)).not.toContain(t)
+    // The copy has its own pieces and its own geometry: still whole.
+    expect(copyHull.geometry).not.toBe(hull.geometry)
+    expect(copyHull.sync()).toBe(false)
+    expect(triangles(copyHull)).toEqual(all)
+    // Shown again: the full shared index.
+    pieces[1].parent!.visible = true
+    expect(hull.sync()).toBe(true)
+    expect(hull.geometry.index).toBe(full)
+    expect(triangles(hull)).toEqual(all)
+    // Every piece hidden: nothing drawn.
+    for (const p of pieces) p.visible = false
+    hull.sync()
+    expect(hull.geometry.drawRange.count).toBe(0)
+  })
+
+  it('leaves a moving piece its own hulls', () => {
+    const { root, pieces } = piecesItem()
+    const charm = new THREE.Group()
+    charm.name = CHARM_NAME
+    const swinging = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1), new THREE.MeshStandardMaterial())
+    charm.add(swinging)
+    root.add(charm)
+    addPickupOutline(root, 'standard', 2160)
+    expect(hullsOf(swinging)).toHaveLength(3)
+    expect(hullsOf(swinging).every((h) => !(h instanceof PickupHull) && h.geometry === swinging.geometry)).toBe(true)
+    const [hull] = mergedOf(root)
+    const merged = pieces.reduce((s, p) => s + (p.geometry.index ? p.geometry.index.count : p.geometry.getAttribute('position').count), 0)
+    expect(hull.geometry.index!.count).toBe(merged)
+  })
+
+  it('releases a copy without the buffers others draw, and frees them once with the last', () => {
+    // Three's dispose path (`WebGLGeometries.onGeometryDispose`, r170): a geometry three drew frees
+    // the buffer of its index and of every attribute it carries.
+    const freed: THREE.BufferAttribute[] = []
+    const known = new Set<THREE.BufferGeometry>()
+    const draw = (h: PickupHull) => {
+      if (!known.has(h.geometry)) {
+        known.add(h.geometry)
+        const g = h.geometry
+        g.addEventListener('dispose', () => {
+          if (g.index) freed.push(g.index)
+          for (const a of Object.values(g.attributes)) freed.push(a as THREE.BufferAttribute)
+        })
+      }
+      h.onBeforeRender()
+    }
+    const { root } = piecesItem()
+    addPickupOutline(root, 'standard', 540)
+    const a = root.clone()
+    const b = root.clone()
+    const c = root.clone()
+    const [hr, ha, hb, hc] = [root, a, b, c].map((o) => mergedOf(o)[0])
+    const base = hr.base!
+    const shared = [base.geometry.getAttribute('position'), base.geometry.getAttribute('normal'), base.geometry.index!] as THREE.BufferAttribute[]
+    let baseDisposed = 0
+    base.geometry.addEventListener('dispose', () => { baseDisposed++ })
+    expect(base.users).toBe(4)
+    // b draws with a piece hidden: its own index.
+    b.children[0].visible = false
+    for (const h of [hr, ha, hb]) draw(h)
+    const ownB = hb.geometry.index!
+    expect(shared).not.toContain(ownB)
+
+    releasePickupOutline(a)
+    releasePickupOutline(b)
+    // The others' buffers are untouched; b's own index went with its geometry.
+    for (const s of shared) expect(freed).not.toContain(s)
+    expect(freed).toContain(ownB)
+    expect(hr.geometry.getAttribute('position')).toBe(shared[0])
+    expect(hr.geometry.index).toBe(shared[2])
+    expect(hc.geometry.getAttribute('normal')).toBe(shared[1])
+    releasePickupOutline(b)
+    expect(base.users).toBe(2)
+
+    releasePickupOutline(root)
+    for (const s of shared) expect(freed).not.toContain(s)
+    // The last never drew: the buffers go with the kept drawn geometry, each once.
+    releasePickupOutline(c)
+    expect(base.users).toBe(0)
+    for (const s of shared) expect(freed.filter((f) => f === s)).toHaveLength(1)
+    expect(baseDisposed).toBe(1)
+  })
+
+  it('is made once: a second call adds nothing', () => {
+    const { root } = piecesItem()
+    addPickupOutline(root, 'standard', 2160)
+    const n = root.children.length
+    addPickupOutline(root, 'standard', 2160)
+    expect(root.children.length).toBe(n)
+    expect(mergedOf(root)).toHaveLength(3)
   })
 })
 
