@@ -63,7 +63,7 @@ import type { ReplayWeaponPadReady } from '@/lib/replay/replayNormalize'
 
 import { dispenserGrenadeAlive, type DispenserGrenade } from '../model/dispenserGrenades'
 import { padOccupancyAt, padRespawnAt, padStateAt } from '../model/weaponPadTime'
-import { addPickupOutline } from './itemOutline3d'
+import { addPickupOutline, releasePickupOutline } from './itemOutline3d'
 import { assignPlayerProbes } from './playerProbe3d'
 import { carrySourceGlow, lightCopyMaterials, modelCenter, type PoolLight } from './weaponModels3d'
 import { STATE_GLOW_KEY } from './objectGlow3d'
@@ -921,6 +921,10 @@ export function socketJoint(prop: THREE.Object3D, name: string): THREE.Object3D 
 
 /** clearGrenades detaches `p`'s grenade copies, so a provider change or a detach starts clean. */
 function clearGrenades(p: Prop): void {
-  for (const g of p.grenades) g.removeFromParent()
+  for (const g of p.grenades) {
+    g.removeFromParent()
+    // Its merged outline hulls' geometries (`itemOutline3d`); the copy is not used again.
+    releasePickupOutline(g)
+  }
   p.grenades.length = 0
 }

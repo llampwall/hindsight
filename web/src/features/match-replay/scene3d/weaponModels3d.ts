@@ -39,6 +39,7 @@ import { drawShieldMaterials } from './dropWallMaterial3d'
 import { FlagBanners } from './flagBanner3d'
 import { driveModelGlow, GlowAnimator } from './glowAnimation3d'
 import { graftHeroLights } from './heroLightShader3d'
+import { releasePickupOutline } from './itemOutline3d'
 import { copyPerProbe, giveFiniteNormal, shadesFaceted } from './lighting'
 import type { BakedLight } from './bakedLightShader'
 import { assignPlayerProbes, type CarriedReflection } from './playerProbe3d'
@@ -606,6 +607,8 @@ export class WeaponModelPool {
     this.merges?.releaseAll()
     // The lit copies' own materials go with the pool (their textures are the source's, kept).
     for (const o of [...[...this.free.values()].flat(), ...this.used]) for (const m of this.litMaterials(o)) m.dispose()
+    // An outlined item's copies carry their merged hulls' geometries (`itemOutline3d`).
+    for (const o of [...[...this.free.values()].flat(), ...this.used]) releasePickupOutline(o)
     for (const list of this.free.values()) for (const o of list) this.root.remove(o)
     for (const o of this.used) this.root.remove(o)
     this.free.clear()

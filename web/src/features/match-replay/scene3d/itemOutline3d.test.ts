@@ -2,7 +2,7 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 
-import { PICKUP_OUTLINE_STYLES, PICKUP_STENCIL, PickupHull, addPickupOutline, composite, outlineColorScale, outlineMaterial, ringAlpha, ringCount } from './itemOutline3d'
+import { PICKUP_OUTLINE_STYLES, PICKUP_STENCIL, PickupHull, addPickupOutline, composite, outlineColorScale, outlineMaterial, releasePickupOutline, ringAlpha, ringCount } from './itemOutline3d'
 import { CHARM_NAME } from './weaponCharm3d'
 
 function item(material: THREE.Material): { root: THREE.Group; mesh: THREE.Mesh } {
@@ -263,6 +263,59 @@ describe('the merged hull', () => {
     const [hull] = mergedOf(root)
     const merged = pieces.reduce((s, p) => s + (p.geometry.index ? p.geometry.index.count : p.geometry.getAttribute('position').count), 0)
     expect(hull.geometry.index!.count).toBe(merged)
+  })
+
+  it('releases a copy without the buffers others draw, and frees them once with the last', () => {
+    // Three's dispose path (`WebGLGeometries.onGeometryDispose`, r170): a geometry three drew frees
+    // the buffer of its index and of every attribute it carries.
+    const freed: THREE.BufferAttribute[] = []
+    const known = new Set<THREE.BufferGeometry>()
+    const draw = (h: PickupHull) => {
+      if (!known.has(h.geometry)) {
+        known.add(h.geometry)
+        const g = h.geometry
+        g.addEventListener('dispose', () => {
+          if (g.index) freed.push(g.index)
+          for (const a of Object.values(g.attributes)) freed.push(a as THREE.BufferAttribute)
+        })
+      }
+      h.onBeforeRender()
+    }
+    const { root } = piecesItem()
+    addPickupOutline(root, 'standard', 540)
+    const a = root.clone()
+    const b = root.clone()
+    const c = root.clone()
+    const [hr, ha, hb, hc] = [root, a, b, c].map((o) => mergedOf(o)[0])
+    const base = hr.base!
+    const shared = [base.geometry.getAttribute('position'), base.geometry.getAttribute('normal'), base.geometry.index!] as THREE.BufferAttribute[]
+    let baseDisposed = 0
+    base.geometry.addEventListener('dispose', () => { baseDisposed++ })
+    expect(base.users).toBe(4)
+    // b draws with a piece hidden: its own index.
+    b.children[0].visible = false
+    for (const h of [hr, ha, hb]) draw(h)
+    const ownB = hb.geometry.index!
+    expect(shared).not.toContain(ownB)
+
+    releasePickupOutline(a)
+    releasePickupOutline(b)
+    // The others' buffers are untouched; b's own index went with its geometry.
+    for (const s of shared) expect(freed).not.toContain(s)
+    expect(freed).toContain(ownB)
+    expect(hr.geometry.getAttribute('position')).toBe(shared[0])
+    expect(hr.geometry.index).toBe(shared[2])
+    expect(hc.geometry.getAttribute('normal')).toBe(shared[1])
+    releasePickupOutline(b)
+    expect(base.users).toBe(2)
+
+    releasePickupOutline(root)
+    for (const s of shared) expect(freed).not.toContain(s)
+    // The last never drew: the buffers go with the kept drawn geometry, each once.
+    releasePickupOutline(c)
+    expect(base.users).toBe(0)
+    for (const s of shared) expect(freed.filter((f) => f === s)).toHaveLength(1)
+    expect(baseDisposed).toBe(1)
   })
 
   it('is made once: a second call adds nothing', () => {

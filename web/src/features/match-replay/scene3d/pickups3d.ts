@@ -59,7 +59,7 @@ import { padStateAt, type PadState } from '../model/weaponPadTime'
 import { InstancePool, type Ground } from './actionKit'
 import type { ActionContext, ActionLayer3d } from './actionScene3d'
 import { grappleCarryAt, grappleHandAt, itemPadOf } from './grapple3d_logic'
-import { addPickupOutline, type PickupOutlineTier } from './itemOutline3d'
+import { addPickupOutline, releasePickupOutline, type PickupOutlineTier } from './itemOutline3d'
 import { linkThenShow } from './compileReady3d'
 import { toThree } from './tracks3d'
 import { WeaponModelPool, weaponModelKey } from './weaponModels3d'
@@ -1197,6 +1197,10 @@ export class Pickups3dLayer implements ActionLayer3d {
     this.solidBoxes.dispose()
     this.ghostBoxes.dispose()
     this.models.dispose()
+    // The outlined items the pool copied: their merged hulls' geometries (`itemOutline3d`).
+    for (const item of [...this.glows.values(), ...this.outlined.values()]) releasePickupOutline(item)
+    this.glows.clear()
+    this.outlined.clear()
     for (const m of this.glowMaterials) m.dispose()
     this.glowMaterials.length = 0
     // The painted models (and their placed copies) are ours; the painted materials too (the pool

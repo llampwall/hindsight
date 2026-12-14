@@ -301,7 +301,18 @@ interface HullBase {
   /** Each merged piece's span in the index. */
   starts: readonly number[]
   counts: readonly number[]
+  /** The hulls drawing these buffers and not released yet (every ring, the item and its copies). */
+  users: number
+  /**
+   * A released hull's geometry kept whole: the first one released after it drew, while other hulls
+   * still draw the buffers. It is known to three (drawn), so its dispose at the last release frees
+   * the shared buffers even when the last hull itself never drew (see `PickupHull.release`).
+   */
+  carrier: THREE.BufferGeometry | null
 }
+
+/** The attribute name a released hull's own index rides under at its dispose (three frees every attribute of a disposed geometry). */
+const OWN_INDEX = 'pickupHullOwnIndex'
 
 /** hullGeometry: a geometry of its own over `base`'s attributes and full index (one GPU buffer each, shared). */
 function hullGeometry(base: HullBase): THREE.BufferGeometry {
@@ -335,33 +346,97 @@ export class PickupHull extends THREE.Mesh {
   private piecesOf: THREE.Object3D | null = null
   private shown: Uint8Array
   private own: THREE.BufferAttribute | null = null
+  /** This hull drew (three knows its geometry: its dispose reaches the renderer). */
+  private drawn = false
+  private released = false
 
   constructor(base?: HullBase, material?: THREE.Material) {
     super(base ? hullGeometry(base) : undefined, material)
     this.base = base ?? null
+    if (base) base.users++
     this.shown = new Uint8Array(base?.paths.length ?? 0).fill(1)
   }
 
   override copy(source: this, recursive?: boolean): this {
     super.copy(source, recursive)
     this.base = source.base
-    if (source.base) this.geometry = hullGeometry(source.base)
+    if (source.base) {
+      this.geometry = hullGeometry(source.base)
+      source.base.users++
+    }
     this.pieces = null
     this.piecesOf = null
     this.own = null
+    this.drawn = false
+    this.released = false
     this.shown = new Uint8Array(source.base?.paths.length ?? 0).fill(1)
     return this
   }
 
   override onBeforeRender(): void {
+    this.drawn = true
     this.sync()
+  }
+
+  /**
+   * release frees this hull's geometry (once; the item or copy it belongs to is gone). Three's
+   * geometry dispose deletes the buffer of EVERY attribute and index the geometry carries
+   * (`WebGLGeometries.onGeometryDispose`), so while other hulls still draw the shared buffers a hull's
+   * geometry is disposed without them (its draw state and its own index go); the first one released
+   * after it drew is kept whole instead (`HullBase.carrier`). The last release disposes a drawn
+   * geometry carrying the shared buffers (its own, or the carrier's) and so frees them once.
+   */
+  release(): void {
+    const base = this.base
+    if (this.released || !base) return
+    this.released = true
+    base.users--
+    const g = this.geometry
+    const full = base.geometry.index!
+    if (this.own) {
+      g.setIndex(full)
+      g.setAttribute(OWN_INDEX, this.own)
+      this.own = null
+    }
+    const detach = (x: THREE.BufferGeometry) => {
+      x.deleteAttribute('position')
+      x.deleteAttribute('normal')
+      x.setIndex(null)
+    }
+    const whole = (x: THREE.BufferGeometry) => {
+      x.setAttribute('position', base.geometry.getAttribute('position'))
+      x.setAttribute('normal', base.geometry.getAttribute('normal'))
+      x.setIndex(full)
+    }
+    if (base.users > 0) {
+      if (this.drawn && !base.carrier) {
+        base.carrier = g
+        return
+      }
+      detach(g)
+      g.dispose()
+      return
+    }
+    // The last: the shared buffers go with a geometry three knows.
+    const carrier = base.carrier
+    base.carrier = null
+    if (this.drawn || !carrier) {
+      whole(g)
+      if (carrier) detach(carrier)
+    } else {
+      detach(g)
+      whole(carrier)
+    }
+    g.dispose()
+    carrier?.dispose()
+    base.geometry.dispose()
   }
 
   /** sync draws exactly the visible pieces' spans (see the class head); true when that set changed. */
   sync(): boolean {
     const base = this.base
     const root = this.parent
-    if (!base || !root) return false
+    if (!base || !root || this.released) return false
     if (this.piecesOf !== root || !this.pieces) {
       this.pieces = base.paths.map((path, i) => {
         let o: THREE.Object3D | undefined = root
@@ -492,7 +567,21 @@ function mergeHulls(root: THREE.Object3D, pieces: readonly { mesh: THREE.Mesh; m
     geometries: pieces.map(({ mesh }) => mesh.geometry),
     starts,
     counts,
+    users: 0,
+    carrier: null,
   }
+}
+
+/**
+ * releasePickupOutline frees the merged hulls' geometries under `item` (an outlined item or a copy
+ * of one that is gone for good: its layer disposed, its pool released, its dispenser cleared). The
+ * shared buffers go with the last hull released (`PickupHull.release`). The pieces' own hulls draw
+ * the pieces' geometries, freed with them.
+ */
+export function releasePickupOutline(item: THREE.Object3D): void {
+  item.traverse((o) => {
+    if (o instanceof PickupHull) o.release()
+  })
 }
 
 /**
