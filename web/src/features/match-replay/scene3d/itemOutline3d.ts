@@ -51,6 +51,7 @@
 import * as THREE from 'three'
 
 import { distanceRamp, weightPx } from './outline3d'
+import { CHARM_NAME } from './weaponCharm3d'
 
 /** The two outline looks a pad item takes: `standard` (blue) or `power` (gold). */
 export type PickupOutlineTier = 'standard' | 'power'
@@ -280,11 +281,230 @@ function markStencil(m: THREE.Material): void {
   m.stencilZPass = THREE.ReplaceStencilOp
 }
 
+/** The merged hull's name (the census, the console). */
+export const PICKUP_HULL_NAME = 'pickup-outline-hull'
+
+/**
+ * One item's static pieces in one geometry, in the item root's frame: each piece's positions by its
+ * transform under the root, its normals by that transform's normal matrix (the inverse transpose,
+ * not renormalized: the hull's `normalize(normalMatrix * normal)` then reads the same direction it
+ * read under the piece, (MV_root M_piece)^-T = MV_root^-T M_piece^-T), a mirrored piece's triangles
+ * turned back (three turned its front face by the piece's world determinant). Every ring's hull of
+ * the item draws it; each piece is a span of the index.
+ */
+interface HullBase {
+  geometry: THREE.BufferGeometry
+  /** Each merged piece: its child-index path from the item root (a copy finds its own pieces by it). */
+  paths: readonly (readonly number[])[]
+  /** Each merged piece's geometry: a path that reaches another geometry is not that piece any more. */
+  geometries: readonly THREE.BufferGeometry[]
+  /** Each merged piece's span in the index. */
+  starts: readonly number[]
+  counts: readonly number[]
+}
+
+/** hullGeometry: a geometry of its own over `base`'s attributes and full index (one GPU buffer each, shared). */
+function hullGeometry(base: HullBase): THREE.BufferGeometry {
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', base.geometry.getAttribute('position'))
+  g.setAttribute('normal', base.geometry.getAttribute('normal'))
+  g.setIndex(base.geometry.index)
+  g.boundingSphere = base.geometry.boundingSphere
+  g.boundingBox = base.geometry.boundingBox
+  return g
+}
+
+/** shownUnder: `o` and every node from it up to (not including) `root` is visible, and the chain reaches `root`. */
+function shownUnder(o: THREE.Object3D | null, root: THREE.Object3D): boolean {
+  for (let p: THREE.Object3D | null = o; p !== root; p = p.parent) if (!p || !p.visible) return false
+  return true
+}
+
+/**
+ * PickupHull — one ring of an item's outline over all its static pieces, one draw instead of one
+ * per piece. A piece's hull used to be its child, drawn exactly while the piece and every node up to
+ * the item root were visible; this one checks the same per piece before each draw (`onBeforeRender`,
+ * no allocation) and, only when that set changes, draws the visible pieces' spans of the index
+ * (its own index then; the shared full one again when all are back). A copy (`clone`, the pickup
+ * pool's) gets a geometry of its own over the same buffers, finds its own pieces by their paths,
+ * and starts from all visible.
+ */
+export class PickupHull extends THREE.Mesh {
+  base: HullBase | null
+  private pieces: (THREE.Object3D | null)[] | null = null
+  private piecesOf: THREE.Object3D | null = null
+  private shown: Uint8Array
+  private own: THREE.BufferAttribute | null = null
+
+  constructor(base?: HullBase, material?: THREE.Material) {
+    super(base ? hullGeometry(base) : undefined, material)
+    this.base = base ?? null
+    this.shown = new Uint8Array(base?.paths.length ?? 0).fill(1)
+  }
+
+  override copy(source: this, recursive?: boolean): this {
+    super.copy(source, recursive)
+    this.base = source.base
+    if (source.base) this.geometry = hullGeometry(source.base)
+    this.pieces = null
+    this.piecesOf = null
+    this.own = null
+    this.shown = new Uint8Array(source.base?.paths.length ?? 0).fill(1)
+    return this
+  }
+
+  override onBeforeRender(): void {
+    this.sync()
+  }
+
+  /** sync draws exactly the visible pieces' spans (see the class head); true when that set changed. */
+  sync(): boolean {
+    const base = this.base
+    const root = this.parent
+    if (!base || !root) return false
+    if (this.piecesOf !== root || !this.pieces) {
+      this.pieces = base.paths.map((path, i) => {
+        let o: THREE.Object3D | undefined = root
+        for (const k of path) o = o?.children[k]
+        return o instanceof THREE.Mesh && o.geometry === base.geometries[i] ? o : null
+      })
+      this.piecesOf = root
+    }
+    const pieces = this.pieces
+    const shown = this.shown
+    let changed = false
+    let all = true
+    for (let i = 0; i < pieces.length; i++) {
+      const s = shownUnder(pieces[i], root) ? 1 : 0
+      if (s !== shown[i]) {
+        shown[i] = s
+        changed = true
+      }
+      if (s === 0) all = false
+    }
+    if (!changed) return false
+    const g = this.geometry
+    const full = base.geometry.index!
+    if (all) {
+      g.setIndex(full)
+      g.setDrawRange(0, Infinity)
+      return true
+    }
+    const src = full.array as Uint16Array | Uint32Array
+    if (!this.own) this.own = new THREE.BufferAttribute(src instanceof Uint32Array ? new Uint32Array(src.length) : new Uint16Array(src.length), 1)
+    const dst = this.own.array as Uint16Array | Uint32Array
+    let n = 0
+    for (let i = 0; i < pieces.length; i++) {
+      if (shown[i] === 0) continue
+      dst.set(src.subarray(base.starts[i], base.starts[i] + base.counts[i]), n)
+      n += base.counts[i]
+    }
+    this.own.needsUpdate = true
+    g.setIndex(this.own)
+    g.setDrawRange(0, n)
+    return true
+  }
+}
+
+/** movingPiece: `o` moves under `root` after the outline is made (it hangs in a weapon charm, which swings: `charmSwing3d`). */
+function movingPiece(o: THREE.Object3D, root: THREE.Object3D): boolean {
+  for (let p: THREE.Object3D | null = o; p && p !== root; p = p.parent) if (p.name === CHARM_NAME) return true
+  return false
+}
+
+/** pieceMatrix: `o`'s transform in `root`'s frame (its local matrices up the chain, updated), null when not under it. */
+function pieceMatrix(o: THREE.Object3D, root: THREE.Object3D): THREE.Matrix4 | null {
+  const out = new THREE.Matrix4()
+  for (let p: THREE.Object3D | null = o; p !== root; p = p.parent) {
+    if (!p) return null
+    if (p.matrixAutoUpdate) p.updateMatrix()
+    out.premultiply(p.matrix)
+  }
+  return out
+}
+
+/** pathOf: `o`'s child-index path from `root`. */
+function pathOf(o: THREE.Object3D, root: THREE.Object3D): number[] {
+  const path: number[] = []
+  for (let p = o; p !== root; p = p.parent!) path.unshift(p.parent!.children.indexOf(p))
+  return path
+}
+
+/**
+ * mergeHulls: `pieces` (in traversal order, the order their hulls drew in) in one geometry in
+ * `root`'s frame (`HullBase`), each with its matrix under `root`.
+ */
+function mergeHulls(root: THREE.Object3D, pieces: readonly { mesh: THREE.Mesh; matrix: THREE.Matrix4 }[]): HullBase {
+  let vertices = 0
+  let indices = 0
+  const ranges = pieces.map(({ mesh }) => {
+    const g = mesh.geometry
+    const pos = g.getAttribute('position')
+    const total = g.index ? g.index.count : pos.count
+    const start = Math.max(0, g.drawRange.start)
+    const end = Math.min(total, g.drawRange.start + g.drawRange.count)
+    const count = Math.max(0, end - start)
+    const r = { vertex: vertices, start, count }
+    vertices += pos.count
+    indices += count
+    return r
+  })
+  const position = new Float32Array(vertices * 3)
+  const normal = new Float32Array(vertices * 3)
+  const index = vertices > 0xffff ? new Uint32Array(indices) : new Uint16Array(indices)
+  const v = new THREE.Vector3()
+  const nm = new THREE.Matrix3()
+  const starts: number[] = []
+  const counts: number[] = []
+  let at = 0
+  pieces.forEach(({ mesh, matrix }, i) => {
+    const g = mesh.geometry
+    const pos = g.getAttribute('position')
+    const nrm = g.getAttribute('normal')
+    const { vertex, start, count } = ranges[i]
+    nm.getNormalMatrix(matrix)
+    for (let k = 0; k < pos.count; k++) {
+      v.fromBufferAttribute(pos, k).applyMatrix4(matrix).toArray(position, (vertex + k) * 3)
+      v.fromBufferAttribute(nrm, k).applyMatrix3(nm).toArray(normal, (vertex + k) * 3)
+    }
+    const mirrored = matrix.determinant() < 0
+    for (let k = 0; k < count; k++) {
+      // A mirrored piece's triangle (a, b, c) as (a, c, b): three turned its front face by the
+      // piece's world determinant, the merged mesh by the root's.
+      const corner = k % 3
+      const src = mirrored && corner > 0 && k - corner + 2 < count ? k - corner + (corner === 1 ? 2 : 1) : k
+      const e = start + src
+      index[at + k] = vertex + (g.index ? g.index.getX(e) : e)
+    }
+    starts.push(at)
+    counts.push(count)
+    at += count
+  })
+  const geometry = new THREE.BufferGeometry()
+  geometry.setAttribute('position', new THREE.BufferAttribute(position, 3))
+  geometry.setAttribute('normal', new THREE.BufferAttribute(normal, 3))
+  geometry.setIndex(new THREE.BufferAttribute(index, 1))
+  geometry.computeBoundingSphere()
+  geometry.computeBoundingBox()
+  return {
+    geometry,
+    paths: pieces.map(({ mesh }) => pathOf(mesh, root)),
+    geometries: pieces.map(({ mesh }) => mesh.geometry),
+    starts,
+    counts,
+  }
+}
+
 /**
  * addPickupOutline gives every mesh of `model` its outline hulls in the `tier` look, one per ring
  * the tallest drawing buffer this screen gives needs (once; a second call is a no-op). The meshes'
  * materials mark the stencil; they are the painted model's own, so every copy of that item marks it
  * too, which only ever keeps an outline off an item's pixels.
+ *
+ * The static pieces' hulls are one `PickupHull` per ring under `model` (one draw per ring, not one
+ * per piece per ring: 145 of the scene pass's 452 draws at Recharge's 4v4 fight were hulls). A piece
+ * that moves under the root (`movingPiece`), has morph targets, or a singular transform keeps its own
+ * hull as its child, as every piece had before.
  */
 export function addPickupOutline(model: THREE.Object3D, tier: PickupOutlineTier = 'standard', heightPx = screenHeightPx()): void {
   if (model.userData.pickupOutline) return
@@ -294,6 +514,7 @@ export function addPickupOutline(model: THREE.Object3D, tier: PickupOutlineTier 
   model.traverse((o) => {
     if (o instanceof THREE.Mesh && !(o instanceof THREE.SkinnedMesh) && o.geometry.getAttribute('normal')) meshes.push(o)
   })
+  const merged: { mesh: THREE.Mesh; matrix: THREE.Matrix4 }[] = []
   for (const m of meshes) {
     const mats = Array.isArray(m.material) ? m.material : [m.material]
     for (const mat of mats) markStencil(mat)
@@ -308,6 +529,11 @@ export function addPickupOutline(model: THREE.Object3D, tier: PickupOutlineTier 
       m.add(marker)
       continue
     }
+    const matrix = movingPiece(m, model) || Object.keys(m.geometry.morphAttributes).length > 0 ? null : pieceMatrix(m, model)
+    if (matrix && matrix.determinant() !== 0) {
+      merged.push({ mesh: m, matrix })
+      continue
+    }
     for (let ring = 0; ring < rings; ring++) {
       const hull = new THREE.Mesh(m.geometry, outlineMaterial(tier, ring))
       hull.castShadow = false
@@ -316,5 +542,18 @@ export function addPickupOutline(model: THREE.Object3D, tier: PickupOutlineTier 
       hull.userData.pickupOutlineHull = true
       m.add(hull)
     }
+  }
+  if (merged.length === 0) return
+  // The merged rings, made here like the pieces' hulls were (before the copy's link and the load's
+  // warm-up); the same materials, so the same program.
+  const base = mergeHulls(model, merged)
+  for (let ring = 0; ring < rings; ring++) {
+    const hull = new PickupHull(base, outlineMaterial(tier, ring))
+    hull.name = PICKUP_HULL_NAME
+    hull.castShadow = false
+    hull.receiveShadow = false
+    hull.renderOrder = HULL_RENDER_ORDER + ring
+    hull.userData.pickupOutlineHull = true
+    model.add(hull)
   }
 }
