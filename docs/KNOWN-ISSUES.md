@@ -35,8 +35,7 @@ engineering backlog; this page keeps only the user-visible parts of it.
 
 ## Oddball
 
-- The ball's marker draws on the skull itself (and over the carrier's own skull in first
-  person); in the game it floats above the ball and the carrier sees none.
+- The ball's marker draws on the skull itself; in the game it floats above the ball.
 
 ## Sounds
 
@@ -124,6 +123,12 @@ engineering backlog; this page keeps only the user-visible parts of it.
 
 - There is no dedicated sway for a backward strafe. Some movement overlays (a fall, a grapple
   deploy) are not played yet.
+- The death screen's HUD (who killed you, the respawn countdown) is not drawn.
+
+## Frame rate
+
+- The busiest 4v4 fights (Recharge's in particular) can still drop below 60 fps on some PCs.
+  Most of the remaining cost is the main thread's per-draw work; this is being worked on.
 
 ## Film files
 

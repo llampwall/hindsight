@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.2.11
+
+Frame rate:
+
+- Busy fights draw faster. Pickup outlines draw once per item instead of once per piece, the
+  pad glows draw once per state, empty effects and empty shells are no longer drawn, and
+  opaque surfaces are grouped by shader. On Recharge's busiest 4v4 fight the scene went from
+  about 450 draws a frame to about 310.
+- The shield bar and health strip no longer stall the frame waiting on the graphics card,
+  and their paint is skipped while nothing on them changes.
+- Less per-frame work in the HUD, the markers, the sound, the shot effects and the pad
+  timers.
+
+First person:
+
+- Your own arms and weapon draw with the game's first-person depth, so they no longer cut
+  into walls you stand against. Effects on the held weapon (the Oddball's flames) draw the
+  same way.
+- The held Oddball shows from the moment it is picked up until it is dropped, with no empty
+  hand in between, and its carrier no longer sees the ball's marker over it.
+- Opening an event in orbit from first person no longer leaves your arms and weapon floating
+  in view.
+
+Viewer:
+
+- The timeline's K / D / A plate counts up to the playhead, matching the scoreboard, instead
+  of showing the whole match's totals.
+- Every armor piece (kneepads, belts, shoulder pads) carries the shield shell; some showed
+  their armor through it.
+- The Oddball carrier's marker follows the carrier after their first life.
+- Weapons rebuild once, the first time the app starts after the update.
+
+Diagnostics:
+
+- With **Record diagnostics** on, closing the app by force no longer leaves a GPU monitor
+  running in the background.
+
 ## 0.2.10
 
 Install and uninstall:
