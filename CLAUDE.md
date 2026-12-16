@@ -30,7 +30,9 @@ Every visual change follows this loop (Jordan, 2026-11-24, after a night of regr
 3. Look at it, and have Jordan look. A scene census or a passing test is not "seen" — and neither is looking at our own render alone: it counts as seen only with a `node tools/theater.mjs compare <key>` side-by-side against a real-game reference (`docs/references.json`, theater skill), naming what still differs.
 4. Only then commit, package and install. One item at a time, in Jordan's order.
 
-The current state, who is working on what, and every open item are in `docs/TODO.md` (read it first). `docs/handoff/` holds older dated snapshots only.
+The current state, who is working on what, and every open item are in `docs/TODO.md` (read it first). A doc that opens with a "Snapshot from" note is a dated record, not current guidance.
+
+`docs/sys/lookup.json` is generated (gitignored, one per checkout) by `strap map`, which the post-commit hook runs in merge mode. Merge mode never drops a path, so after files are removed or a branch switch, rebuild it: move the file aside and run `strap map <checkout path>`.
 
 ## Builder agents: time-boxed, work and report, the lead looks
 
