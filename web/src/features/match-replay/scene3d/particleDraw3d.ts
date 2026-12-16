@@ -14,12 +14,10 @@
  *
  * BILLBOARDS (the emitter's `particle billboard style`, plugin enum): screen and camera facing (0, 1)
  * face the view; perpendicular to direction (3) lies across the particle's direction; parallel to
- * direction (2) keeps its up (the texture's top) along the direction and turns about it to face the
- * camera (the Shock Rifle projectile's electric sprite, whose texture is a plume rising from a bright
- * base: its rotation of half a turn trails the plume behind the projectile); vertical (4) stands up
+ * direction (2) lays its side (the texture's x) along the direction and turns about it to face the
+ * camera (`parallelQuadAxes`, read from the sprite vertex program); vertical (4) stands up
  * along world up and turns about it to face the camera (the equipment pad item's line, prt3
- * dd5be119; `verticalQuadHalf`). A mesh particle draws its mesh. INFERRED, not read: which of the quad's axes "parallel" aligns (the plume's trailing under
- * the tag's half-turn rotation is the evidence).
+ * dd5be119; `verticalQuadHalf`). A mesh particle draws its mesh.
  *
  * INFERRED, not read: a mesh's normals (smooth, by position: the exported meshes carry none).
  *
@@ -331,13 +329,18 @@ void main() {
     vViewW = cameraPosition - w;
     gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
   } else if (uFacing > 1.5) {
+    // Billboard style 2 "parallel to direction" (uFacing 2), parallelQuadAxes: the side (the quad's
+    // x) is the particle's direction v, the up (its y) is normalize(cross(cameraPos - at, v)). Sprite
+    // vertex 8b9fc04d (e478aa64) case billboardType == 2, lines 989-1011: Right = normalize(v),
+    // Up = normalize(cross(v, at - cameraPos)); Right is the basis slot the vertex x scales
+    // (lines 1339-1347), the slot style 10 fills with emitterToWorldMatrix register 1.
     vec3 at = center + camShift;
-    vec3 d = normalize(mat3(m) * vec3(0.0, 0.0, 1.0));
-    vec3 side = cross(d, cameraPosition - at);
-    float l = length(side);
-    side = l > 1e-6 ? side / l : normalize(cross(d, abs(d.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
-    vec3 w = at + side * r.x + d * r.y;
-    vNormalW = normalize(cross(side, d));
+    vec3 v = normalize(mat3(m) * vec3(0.0, 0.0, 1.0));
+    vec3 up = cross(cameraPosition - at, v);
+    float l = length(up);
+    up = l > 1e-6 ? up / l : normalize(cross(abs(v.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), v));
+    vec3 w = at + v * r.x + up * r.y;
+    vNormalW = normalize(cross(v, up));
     vViewW = cameraPosition - w;
     gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
   } else if (uFacing > 0.5) {
@@ -1139,6 +1142,26 @@ export function uploadedSpriteRect(s: IdleSystem): [number, number, number, numb
   const c = s.emitter.particleCenterOffset
   if (!r || !c) return r
   return [-(c[0] + 0.5) * r[2], 2 * c[1] - 1, r[2], r[3]]
+}
+
+/**
+ * parallelQuadAxes: a billboard style 2 ("parallel to direction") quad's side (the quad's x) and up
+ * (its y), world axes, for the particle's direction `v` and the vector from the particle to the
+ * camera `toCamera`; the VERTEX shader's uFacing 2 branch computes the same. Sprite vertex program
+ * 8b9fc04d (shdv e478aa64), case billboardType == 2 (lines 989-1011), CONFIRMED: Right =
+ * normalize(v), Up = normalize(cross(v, at - cameraPos)), and Right is the basis slot the vertex x
+ * scales (lines 1339-1347; style 10 fills the same slot with emitterToWorldMatrix register 1, the
+ * side). v is the record's +16 vector through emitterRenderMatrix: the particle's direction
+ * (`LiveParticle.dir`, its velocity when it moves). The degenerate case (camera on the direction
+ * line) has no answer in the program; it takes any up across v.
+ */
+export function parallelQuadAxes(v: THREE.Vector3, toCamera: THREE.Vector3, side = new THREE.Vector3(), up = new THREE.Vector3()): { side: THREE.Vector3; up: THREE.Vector3 } {
+  side.copy(v).normalize()
+  up.crossVectors(toCamera, side)
+  const l = up.length()
+  if (l > 1e-6) up.divideScalar(l)
+  else up.crossVectors(Math.abs(side.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0), side).normalize()
+  return { side, up }
 }
 
 /**
