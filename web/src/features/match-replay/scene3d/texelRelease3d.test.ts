@@ -52,6 +52,26 @@ it('keeps a texture not on the GPU yet', () => {
   expect(level(t, 0).byteLength).toBe(64)
 })
 
+it('a clone uploaded after its levels left gets them back at the next run', async () => {
+  const t = compressed(64)
+  const clone = t.clone()
+  const fresh = compressed(64)
+  ;(level(fresh, 0) as Uint8Array).fill(9)
+  const fetchMock = vi.fn(async () => new Response(new ArrayBuffer(64), { status: 206 }))
+  vi.stubGlobal('fetch', fetchMock)
+  const root = meshWith(t, clone)
+  // First run: only `t` is on the GPU; the levels both share are emptied.
+  releaseUploadedTexels(root, rendererFor([t]), async () => fresh)
+  expect(level(clone, 0).byteLength).toBe(0)
+  expect(fetchMock).not.toHaveBeenCalled()
+  // Second run: the clone has been uploaded since, with the empty levels.
+  const before = clone.version
+  releaseUploadedTexels(root, rendererFor([t, clone]), async () => fresh)
+  await vi.waitFor(() => expect(clone.version).toBe(before + 1))
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+  expect((level(clone, 0) as Uint8Array)[0]).toBe(9)
+})
+
 it('an upload of a released texture fetches its bytes by range and uploads them again', async () => {
   const t = compressed(64)
   const fresh = compressed(64)

@@ -45,7 +45,12 @@ interface Group {
   mips: Mip[]
   textures: Set<THREE.Texture>
   restoring: Promise<void> | null
+  /** The `releaseUploadedTexels` call that emptied the levels (`passes`). */
+  pass: number
 }
+
+/** How many times `releaseUploadedTexels` has run: a group's `pass` names the run that emptied it. */
+let passes = 0
 
 const EMPTY = new Uint8Array(0)
 /** Released level sets, by their first level object (shared by every clone of one image). */
@@ -84,6 +89,7 @@ export function releaseUploadedTexels(
   })
   let images = 0
   let bytes = 0
+  const pass = ++passes
   for (const t of textures) {
     const source = t.userData?.[TEXEL_SOURCE] as TexelSource | undefined
     const mips = (t as THREE.CompressedTexture).mipmaps as Mip[] | undefined
@@ -93,7 +99,7 @@ export function releaseUploadedTexels(
     let group = groups.get(mips[0])
     if (!group) {
       if (mips.every((m) => !m.data || m.data.byteLength === 0)) continue
-      group = { source, mips: mips.slice(), textures: new Set(), restoring: null }
+      group = { source, mips: mips.slice(), textures: new Set(), restoring: null, pass }
       groups.set(mips[0], group)
       for (const m of group.mips) {
         bytes += m.data?.byteLength ?? 0
@@ -109,6 +115,10 @@ export function releaseUploadedTexels(
       before?.call(t)
       if (g.mips[0].data === EMPTY) restore(g, reparse)
     }
+    // A clone first seen on the GPU in a later run than the one that emptied its levels was
+    // uploaded after they left (it was not on the GPU, or did not exist, then): what it holds is
+    // the empty levels, and no further upload would call its `onUpdate`. Its bytes come back now.
+    if (g.pass < pass && g.mips[0].data === EMPTY) restore(g, reparse)
   }
   return { images, bytes }
 }
