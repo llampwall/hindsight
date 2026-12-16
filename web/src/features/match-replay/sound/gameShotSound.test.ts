@@ -87,14 +87,21 @@ describe('withGameShots', () => {
     expect(n).toMatchObject({ stem: 'foot_21', gainDb: 0 })
   })
 
-  it('plays a placed shot as its three layers, takes drawn at playback, balance kept with the shot\'s peak at 0 dB', () => {
-    const shot: ReplaySoundEvent = { ms: 100, stem: 'hinf_bandit', at: { x: 5, y: 0 }, gainDb: -4 }
+  it('plays another player\'s shot as its three layers, takes drawn at playback, at their authored volumes (not anchored)', () => {
+    const shot: ReplaySoundEvent = { ms: 100, stem: 'hinf_bandit', at: { x: 5, y: 0 } }
     const out = withGameShots([shot], MANIFEST)
     expect(out).toHaveLength(3)
-    expect(out[0]).toMatchObject({ ms: 100, stem: 'foot_1', variants: ['foot_1', 'foot_2'], weapon: 'hinf_bandit', gainDb: -3.5, falloff: FAR, at: { x: 5, y: 0 } })
-    expect(out[1]).toMatchObject({ stem: 'foot_3', variants: ['foot_3', 'foot_4'], gainDb: -4, falloff: NEAR })
+    expect(out[0]).toMatchObject({ ms: 100, stem: 'foot_1', variants: ['foot_1', 'foot_2'], weapon: 'hinf_bandit', gainDb: -4.5, falloff: FAR, at: { x: 5, y: 0 } })
+    expect(out[1]).toMatchObject({ stem: 'foot_3', variants: ['foot_3', 'foot_4'], gainDb: -5, falloff: NEAR })
     expect(out[2].variants).toBeUndefined()
-    expect(out[2]).toMatchObject({ stem: 'foot_5', gainDb: -7.5, falloff: MID })
+    expect(out[2]).toMatchObject({ stem: 'foot_5', gainDb: -8.5, falloff: MID })
+  })
+
+  it('plays another player\'s shot at authored volume plus bus path', () => {
+    const m: FootstepManifest = { ...MANIFEST, shots: { hinf_bandit: { takes: [{ ...take(3, -9.27, 'near'), busDb: -5 }] } } }
+    const [e] = withGameShots([{ ms: 0, stem: 'hinf_bandit', at: { x: 5, y: 0 } }], m)
+    // The viewer's level domain sits GAME_BUS_CHAIN_DB under the master (masterBus.busPathDb).
+    expect(e.gainDb! + GAME_BUS_CHAIN_DB).toBeCloseTo(-14.27, 9)
   })
 
   it('without a first-person event, plays the followed player\'s own shot at distance zero: only the near layer, no falloff', () => {
@@ -286,16 +293,22 @@ describe('Sound Tails on shots (footsteps.json 22)', () => {
     staiTailsFirstPerson: { '048492f2': { takes: [take(31, 6, '')], layers: [[0]] } },
   }
 
-  it('adds one event per tail sound with the stai indexes that name it, at its own level against the shot\'s anchor', () => {
+  it('adds one event per tail sound with the stai indexes that name it, at its own authored level plus bus path', () => {
     const out = withGameShots([{ ms: 0, stem: 'hinf_bandit', at: { x: 10, y: 0 } }], STAI)
     const tails = out.filter((e) => e.stai)
     expect(tails.map((e) => [e.stem, e.stai, e.weapon])).toEqual([['foot_21', [0, 9], 'hinf_bandit'], ['foot_23', [1], 'hinf_bandit'], ['foot_24', [8], 'hinf_bandit']])
     expect(tails[0].variants).toEqual(['foot_21', 'foot_22'])
     expect(tails[0].maxRadius).toBe(100)
-    // The shot's own layers are anchored at their peak: the tail takes the same shift.
+    // Another player's shot is not anchored, so neither is its tail.
+    expect(tails[0].gainDb).toBeCloseTo(4 + (-16 - GAME_BUS_CHAIN_DB), 9)
+    expect(tails[1].gainDb).toBeCloseTo(2, 9)
+  })
+
+  it('keeps the shot\'s anchor on the tail of the own shot heard through its third-person layers', () => {
+    const out = withGameShots([{ ms: 0, stem: 'hinf_bandit' }], STAI)
+    const tail = out.find((e) => e.stem === 'foot_23')
     const peak = authoredPeakDb(STAI, STAI.shots?.hinf_bandit) ?? 0
-    expect(tails[0].gainDb).toBeCloseTo(4 + (-16 - GAME_BUS_CHAIN_DB) - peak, 9)
-    expect(tails[1].gainDb).toBeCloseTo(2 - peak, 9)
+    expect(tail?.gainDb).toBeCloseTo(2 - peak + 20 * Math.log10(falloffGain(NEAR, 0)), 9)
   })
 
   it('plays the tail\'s first-person event for the shooter\'s own shot when it has one', () => {

@@ -47,6 +47,7 @@ import (
 	"log/slog"
 	"math"
 	"slices"
+	"strconv"
 
 	"github.com/JGtm/halo-infinite-files-reader/mapvar"
 	"github.com/JGtm/halo-infinite-map-images/himap"
@@ -736,6 +737,11 @@ func (r shotReader) weapon(ctx context.Context, weap uint32, shot weaponicons.Ba
 					extra = append(extra, light.LocationID)
 				}
 			}
+			// The systems the Library's read filled in (fx.Skipped, `effect`) are not in himap's
+			// fx.Systems, so their markers must be asked for too: without them the BR75's and
+			// MA40's third-person muzzle systems at 4372ce4c and 7da24021, and every third-person
+			// system of the Sidekick's, had no marker and were never drawn.
+			extra = append(extra, systemLocations(effects[fmt.Sprintf("%08x", shot.FiringEffect)].Systems)...)
 			if ws.Markers, ws.MarkerRotations, err = r.w.modelMarkers(mode, fx, extra...); err != nil {
 				return WeaponShot{}, err
 			}
@@ -1255,6 +1261,20 @@ func (r shotReader) eventStarts(e *ShotEffect, id uint32) {
 		return
 	}
 	withEventStarts(e.Systems, pe)
+}
+
+// systemLocations lists the marker StringIDs the systems emit at (their `location`, 8 hex digits),
+// each once; a location that does not parse is left out.
+func systemLocations(systems []IdleSystem) []uint32 {
+	var out []uint32
+	for _, s := range systems {
+		v, err := strconv.ParseUint(s.Location, 16, 32)
+		if err != nil || slices.Contains(out, uint32(v)) {
+			continue
+		}
+		out = append(out, uint32(v))
+	}
+	return out
 }
 
 // generators reads effect `id`'s particle generators (none without the Library's readers).

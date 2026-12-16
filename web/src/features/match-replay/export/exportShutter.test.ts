@@ -14,6 +14,7 @@ import {
   subframeOffsets,
   type ShutterStep,
 } from './exportShutter'
+import { scriptPovAt, type CameraScript } from '../scene3d/cameraScript3d'
 
 const rendered = (steps: readonly ShutterStep[]) => steps.filter((s) => s.render)
 const centers = (steps: readonly ShutterStep[]) => steps.filter((s) => s.center)
@@ -107,6 +108,30 @@ describe('scriptShutterSteps', () => {
     const a = scriptShutterSteps(100 * step, 0, blur, fps, 10_000, frameAt)
     const b = scriptShutterSteps(101 * step, 0, blur, fps, 10_000, frameAt)
     expect(a[a.length - 1].scriptMs!).toBeLessThan(b[0].scriptMs!)
+  })
+
+  // A script whose shot ends with a POV segment: every subframe of an output frame must take the
+  // camera the script gives at ITS OWN time, so a blurred frame never averages two cameras. The
+  // clamp to the script's range and the last frame's exact time at the length are where a
+  // segment's exclusive end used to drop subframes past it (the free camera's held last key).
+  it('every subframe of a blurred frame lands on the camera at its own time across the key-to-povs boundary', () => {
+    const seg = { from: 9000, to: 10_000, xuid: 'A', mode: 'tp' as const }
+    // scriptPovAt reads only keys (their last time) and povs; the shapes here are all it needs.
+    const script = { version: 2, keys: [{ t: 8000 }], povs: [seg] } as unknown as CameraScript
+    const blur = { subframes: 8, shutterDeg: 180 }
+    const at = (sMs: number) => scriptShutterSteps(sMs, frameAt(sMs), blur, fps, 10_000, frameAt)
+    // The last output frame sits exactly at the script's length: every subframe, clamped or not,
+    // is still inside the segment.
+    for (const s of at(10_000)) expect(scriptPovAt(script, s.scriptMs!)).toEqual(seg)
+    // A frame inside the segment: every subframe too.
+    for (const s of at(9500)) expect(scriptPovAt(script, s.scriptMs!)).toEqual(seg)
+    // A frame in the free-key stretch, clear of the boundary: every subframe on the keys.
+    for (const s of at(8500)) expect(scriptPovAt(script, s.scriptMs!)).toBeNull()
+    // The one frame straddling the real cut at the segment's start is the only blend: its
+    // subframes split between the keys and the segment, and that is the accepted single frame.
+    const cut = at(9000 + 0.1)
+    expect(cut.some((s) => scriptPovAt(script, s.scriptMs!) === null)).toBe(true)
+    expect(cut.some((s) => scriptPovAt(script, s.scriptMs!) !== null)).toBe(true)
   })
 })
 
