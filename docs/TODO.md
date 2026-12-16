@@ -72,6 +72,8 @@ Test match: 491c8ccc (Forge CTF).
 - Live Fire's sky clouds read much weaker than the game's. Find the cause in the sky and cloud data.
 - Map fidelity gaps, each needing a cause from the game data: terrain material-layer blending and its hole mask, cut-out materials drawn alpha-cut whatever their blend field says, the Aquarius table side color, and stronger light and shadow contrast. Live Fire grass and palms were parked on 2026-11-17 and have no commit since.
 - Equipment: thruster and drop wall are built but never seen; the shroud screen has no ground band, no deploy or retract animation, and an opaque inside view.
+- Sprite generator emission count is the game's own rule (CONFIRMED, 410cd8eb): n = fptoui(rate x (accumulated - last)), and the last-emission time moves only when a dispatch emits, so a fraction carries only through dispatches that emit nothing and is dropped at each emitting one. At our 1/60 s dispatch (`GEN_DISPATCH`, a stand-in: the game's cadence is not in the data) a 230/s emitter emits 3 a tick, so 180/s; kept as the game's rule.
+- Sprite generator random chain, still open: b0475d60 (899, 915) hands the update its input 1 as the raw chain word with no 2^-32 scale where ours passes it as a unit, and `fixedRandomSeed`'s GameTime term is not reproduced. How 410cd8eb is dispatched and how emitterSeed is made are unread (`libtool exe xrefs` on the code that fills cbGeneratorComputeConstants). The GPU generator path (`genGpuStep3d.ts`) still draws from the stand-in hash in `particleRandom3d.ts`.
 
 ## HUD and viewer UI
 
@@ -86,6 +88,7 @@ Test match: 491c8ccc (Forge CTF).
 - Trace in the exe widget update whether the shield screen's `prop_position_y` (row #5274dfaf 42, bar #cd9666b3 -120) is used by the layout.
 - Re-derive `SHIELD_BURST_TOP_ABOVE_CENTER` (`shieldAlert.ts:99`, the no-data path) for the bar middle 112; the data puts burst quad #a06468e2's top at 120.
 - The red reticle's zoomed range is INFERRED as unscoped range times magnification; confirm it from the weapon tags or the exe with libtool.
+- Damage arc: the game tints friendly-fire arcs blue (`isfriendlyfire` #bd6baec3 -> #835c0245, 0.553 0.784 1), but the replay document has no friendly-fire flag per damage, so every arc draws red. The arc's lifetime fade is applied after the program's saturation where the game multiplies it in before, so it is exact only where the opacity-3 core is unsaturated.
 - The HUD's bottom strip (score, kill feed, ammo) and the 2D map's framing sit under the control bar while it shows. Make them read `--bc-chrome-bottom` / `--bc-chrome-top` (published by `usePlayerChromeInsets.ts`), as the shield does.
 - "Back to my view" after an event click made from Orbit leaves the orbit riding the event: only `placeAround` clears `orbitObject` (`replayScene3d.ts:2221`). If wanted, give the scene host a call to drop it so the orbit returns where it was.
 - Fullscreen has only unit tests (a synthetic click is refused). Check it once in the real app (F11 or a trusted input over CDP), including the button label and the in-player layout.
@@ -165,12 +168,8 @@ Work that never reached main, as of 2026-12-16. Each has a worktree under `.work
 
 The 125 local branches with commits not on main and no worktree were reviewed on 2026-12-16. 69 hold nothing main lacks. These hold work or findings that exist nowhere else on main:
 
-- A memory fix was left behind at the public cut: "map texture levels leave the CPU once uploaded" (45212882, `texelRelease3d.ts`, up to about 2.3 GB of system memory) is on the private downstream branch and not on main, and nothing records a decision to leave it out. Port it and check the reopen peak in the Frame rate, memory and load section.
-- `fix/camo-ramp`: active camo fades in over the decoded 2.0 s activation; main still uses a guessed 0.4 s. Finished, never seen.
-- `fix/damage-arc`: the damage arc placed and shaded from the game's own indicator screen, with tests. Finished, never seen.
 - `fix/grenade-resting-sparks`: shot and attached generators read the camera distance, the check the dispenser grenade resting effect entry asks for. Finished, never seen.
 - `wip/hud-marker-warm` (0855dca4): the marker warm-up named in the first-play stall entry.
-- `perf/gpu-step0` (also copied on `perf/gpu-check1` to `perf/gpu-check3`): the game's random order for sprite particles and a fixed 1/60 s update grid. `particleRandom3d.ts` on main says it uses a stand-in until this lands.
 - `perf/lod-export`: names each LOD instance by its game identity; `docs/PERFORMANCE.md` 7.2 points at this branch as the source of the level columns for the distance-LOD plan.
 - `onyx/load-grind`: two ideas from upstream pull requests that are still open: an awaited build should stop a running library build, and the GLB build buffer could spill to a temp file to cut peak memory.
 - `backup/handoff-skill`: the only copy of the handoff skill in git.
@@ -192,6 +191,10 @@ The 125 local branches with commits not on main and no worktree were reviewed on
 - Pad item outline from the passive ping (90bdbac9): a grenade dispenser near and far against `game-pad.png`, and a gold power pad.
 - Recharge bottom-mid rotor (2823c5b0): it and the roof fan against footage, with Map effects on; the 1x rate is INFERRED.
 - Threat Sensor on the backpack between uses (dae7cb78): the place is INFERRED (`bloc 6193bc83` unread).
+- Map texture levels leave the CPU once uploaded (ce2e3668, `texelRelease3d.ts`, ported from the private line, up to about 2.3 GB): the console line at ready and 30 s later, every map surface still textured after the release, `window.__it3dTexelRestores` staying 0, and the renderer's working set and reopen peak on Live Fire High against the numbers under Frame rate, memory and load.
+- Active camo fading in over the decoded 2.0 s activation (64a47882; the fade-out stays 0.4 s): a camo pickup in third and first person.
+- Damage arc placed and shaded from the indicator screen `cusc 0583f411` (8b258d4d): a hit in first person against the game references; check whether it still crosses the hip reticle (the old center was only 13.6 texels off the data, so a crossing that remains is not the arc's placement).
+- Sprite generators in the game's random chain order on a fixed 1/60 s dispatch grid (59da84b9, 4fb319fb): every sprite effect's spread, size and lifetime draws move; look at frag blasts, shield-break sparks and a looping map effect, paused, scrubbed and playing.
 
 ## Unsettled
 
