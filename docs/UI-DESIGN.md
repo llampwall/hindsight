@@ -1,5 +1,9 @@
 # UI design
 
+> Snapshot from 2026-11-13. Kept as a record: it is not current guidance. The home, match-select
+> and pre-game screens this draft called missing are now built, and the app has since been
+> renamed to Hindsight with a shipped logo.
+
 The look and layout of the app's pages. This is the reference for the page redesign: what
 each page is, how it behaves, and what it needs from the server. Sections are numbered so a
 later discussion can point at one and drill into it.

@@ -1,5 +1,9 @@
 # Generic alpha-cutout rule (onyx/cutout-generic)
 
+Landed: this branch merged (db0de10f via ec22f7a7). The BuildFormat number below is the one this
+branch bumped to at the time; the repo's current BuildFormat (`internal/mapmesh/mapmesh.go:544`)
+has since moved on to 156.
+
 Replaces the per-shader hand list (`decoupe.go`'s `rolesDecoupe`, 10 shader IDs) with ONE rule,
 `decoupeGenerique` (`third_party/map-images/himap/decoupe.go`), keyed on the shader DECLARING one
 of the engine's four generic alpha-cutout threshold fields (`ac_threshold`, `tod_threshold`,
@@ -97,8 +101,9 @@ triangles newly reached:
 | `1fe32543` | `macro_transparency_map` | green | 840 | uncut | **cut** |
 
 The six texture families now in `famillesDecoupeGenerique` (`surface_color_map`, `alpha_map`,
-`macro_coh_texture`, `macrocoh`, `macro_transparency_map`, `grayscale_map`) account, per
-sweep-cutout.md's five-map table, for: `surface_color_map` 4,963,297 + `grayscale_map` 4,601,523 +
+`macro_coh_texture`, `macrocoh`, `macro_transparency_map`, `grayscale_map`) account, per the
+Library's cutout-sweep five-map table (not present in this checkout), for: `surface_color_map`
+4,963,297 + `grayscale_map` 4,601,523 +
 `alpha_map` 1,718,786 + `macro_transparency_map` 840 = **11,284,446** five-map triangles now
 reached by the generic rule (`layer1_color_map`, 334,036, stays with `decoupeParNoms`, already
 fixed for `4c8f46d6` and now structurally reachable for its siblings through that same function).
@@ -110,20 +115,20 @@ fixed for `4c8f46d6` and now structurally reachable for its siblings through tha
   `((t1*t1)*(3-(t1*2)) - ac_threshold) < 0` — a smoothstep-shaped remap of the sampled value
   before the compare (an SDF edge, not a bare alpha test). Cutting on the raw channel against the
   same threshold would land the edge in the wrong place. Needs that remap term read and inverted
-  before it is safe to generalize (sweep-cutout.md row 6's own caution).
+  before it is safe to generalize (the Library's cutout-sweep notes, row 6's own caution).
 - **`Dissolve_Mask` / `DissolveTexture2` / the `Diffuse_Map` and `UV_Distortion` rows with a
   `SoftClip_forHair` term** (dissolve VFX reveal progress, hair rendering): these are an animated
   gameplay progress threshold or a hair-specific soft-clip blend, not a static material look
   question (sweep-cutout.md row 10). Cutting them from the tag's own baked `ac_threshold` would
   show whatever reveal-progress state the tag happened to have at export time, not the game's
-  actual static look.
+  actual static look (the Library's cutout-sweep notes, row 10).
 - **`layer1_control_map`, `slot_0_color_map`, `slot_2_color_map`, `slot_3_color_map`**: some rows
   blend in a second Forge overlay layer's own opacity (`slot_3_forge_layer_opacity`,
   `layer2_heightBlendRange`, …) before comparing to the threshold — the discard is on a
   layer-blended value, not a bare texture channel. Left out until that blend term is read.
 - **`tod_noise_map`/`tod_threshold`**: the one family that currently declares `tod_threshold` has
   a time-of-day-blended formula (`sat(alpha_add + pow(...))`, a day/night frac term), not a plain
-  compare; sweep-cutout.md flags it "not traced past the leaf." `tod_threshold` stays in
+  compare; the Library's cutout-sweep notes flag it "not traced past the leaf." `tod_threshold` stays in
   `nomsSeuilsGeneriques` (the rule recognizes the field structurally) but has no texture paired to
   it in `famillesDecoupeGenerique`, so nothing is cut through it yet — this is intentional, not a
   bug, and should be revisited once that family's full slice is read.
@@ -140,12 +145,13 @@ fixed for `4c8f46d6` and now structurally reachable for its siblings through tha
 - **Streets' posters**: unchanged behavior (still `decoupeParNoms`), confirm no regression from
   the `Canal` field's default (0) on that path.
 - **The Aquarius `grayscale_map` family** (`c406a4d4`/`dd26a1d3`, 4.3M tris on Aquarius alone per
-  sweep-cutout.md's five-map table): the biggest single visual change this branch makes; watch
+  the Library's cutout-sweep five-map table): the biggest single visual change this branch makes; watch
   for the blue-channel mask producing the wrong cutout shape if the CSV's channel read is
   mismeasured on this family specifically (not independently re-verified against a real export
   this session — read-only against CSV + synthetic unit data, no gamefiles slot taken).
 
 ## BuildFormat
 
-Bumped to **68** (coordinator correction: 67 was taken meanwhile by `fable-fps`'s sign fix on
-main, 27ed957c).
+Bumped to **68** at the time this branch merged (coordinator correction: 67 was taken meanwhile
+by `fable-fps`'s sign fix on main, 27ed957c). The repo's current BuildFormat
+(`internal/mapmesh/mapmesh.go:544`) is 156; later work has bumped it further since.

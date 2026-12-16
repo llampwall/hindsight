@@ -2,8 +2,11 @@
 
 # Particles: the whole lifecycle on the GPU
 
-Status: DESIGN, not built. Written 2026-12-04 on perf/fx2 after both GPU ports measured net
-negative. Every claim is marked CONFIRMED (evidence named) or INFERRED (what would confirm it).
+Status: built. Written 2026-12-04 on perf/fx2 after both GPU ports measured net negative; the
+"Order of work" plan below (GPU looping generators, GPU collision against scene depth, the
+depth-collision surface check, emission rate curves) has since shipped in
+`web/src/features/match-replay/scene3d/genGpuStep3d.ts`, whose header cites this doc's sections
+as implemented. Every claim is marked CONFIRMED (evidence named) or INFERRED (what would confirm it).
 
 ## 0. Why the two ports lost
 

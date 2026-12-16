@@ -1,5 +1,9 @@
 # Look audit: the game's look parameters against the viewer (2026-12-04)
 
+> Snapshot from 2026-12-04. Kept as a record: it is not current guidance. The described code
+> (PROBE_GAIN_FORGE, forgeSun, readSkyLight, and the rest) exists; the history rewrite for the
+> public cut makes the cited commit hashes unreachable from current branches.
+
 A static data-against-code audit (branch `fix/look-audit`), no app, no renders. Game side: the
 Library's `libtool look <map>` (every DWS look parameter a map's `dwsg` holds; offsets from
 `internal/libtool/exe/dws_look_table.go`) and `docs/research/look-by-map.md` (all 31 maps and

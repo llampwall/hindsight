@@ -1,5 +1,9 @@
 # New-user audit (0.2.1)
 
+> Snapshot from 2026-12-09. Kept as a record: it is not current guidance. At least four findings
+> (film export/import errors, the stale serve string, raw server errors on match fetch, and the
+> export save dialog blocker) were fixed within hours of this audit.
+
 A walkthrough of Hindsight as a Halo player who just downloaded it, done before the launch posts.
 Audit only: nothing here is fixed yet.
 

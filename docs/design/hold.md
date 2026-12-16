@@ -1,6 +1,7 @@
 # Hold: a player leaves the film to pose
 
-Status: planned 2026-11-19. Builds on `docs/design/camera-scripts.md` (units 1 and 3 there come
+Status: built (H1, H3, H4; H5 unverified in this pass). Planned 2026-11-19. Builds on
+`docs/design/camera-scripts.md` (units 1 and 3 there come
 first). Owner: lead session; units go to a Qwen worker.
 
 ## What it is
@@ -128,14 +129,15 @@ A Hold section under the key list:
 Same rules as the camera script units: run only the touched test files with `--maxWorkers=2`; the
 lead runs full suites before merge and sees each visual change in the viewer.
 
-- **H1. Format and hold state** (pure): `scene3d/hold3d.ts` with the hold types,
+- **H1. Format and hold state** (pure, BUILT): `scene3d/hold3d.ts` with the hold types,
   `parseHolds` (called from `parseCameraScript`) and
   `holdStateAt(hold, sMs)` returning `{ active, sinceMs, clipTime, blendIn, heading, pitch }`
   (heading turned along the shorter arc). Plus `hold3d.test.ts`. Needs camera unit 1.
 - **H2. Scene integration**: the playhead read in the three entries above, the held
   branch in `placeAvatars`, the crossfaded mix, the resolver change, and tests in the files
   touched. Needs camera unit 3 and H1.
-- **H3. Pose catalog** (Go, independent of H1 and H2): `GET /api/spartan/poses` lists the
+- **H3. Pose catalog** (Go, independent of H1 and H2, BUILT: `serve_poses.go`, the route, and
+  `scene3d/poseClips3d.ts`): `GET /api/spartan/poses` lists the
   idle, emote and stance clips of the Spartan's animation graphs, classified by path as the Library
   does (ported from `classifyPose` and `armorPoses`), with names from the clip's resolved
   name. `GET /api/spartan/poses/{name}` decodes one clip on the body's skeleton and serves it in
@@ -144,7 +146,8 @@ lead runs full suites before merge and sees each visual change in the viewer.
   (`gs.Tous()`, `entry.Chemin()`, `gs.Resout`) and decoded. The serving format (a GLB holding one
   animation, or JSON tracks matching `ClipTrack`) is the worker's first finding to report before
   building. This plan does not confirm that `himap` can write an animation-only GLB.
-- **H4. Hold UI**: the Hold section of the camera panel. Needs camera unit 4, H2 and H3.
+- **H4. Hold UI** (BUILT): the Hold section of the camera panel
+  (`camera-script/CameraScriptPanel.tsx`). Needs camera unit 4, H2 and H3.
 - **H5. Export sound under a freeze** (small): while the world is frozen, the export's sound mix
   stops at `at` and does not play the film's later shots. Read how the export mixes sound on the
   match axis first (`export/useReplayExport.ts`).

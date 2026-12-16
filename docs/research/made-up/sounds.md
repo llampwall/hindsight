@@ -1,5 +1,9 @@
 # Made-up audit: SOUNDS (census only, 2026-12-01)
 
+> Snapshot from 2026-12-01 (plus a 2026-12-07 addendum). Kept as a record: it is not current
+> guidance. Many rows are marked OPEN/unchecked and are weeks old in a fast-moving area; no row
+> should be trusted without re-running the check.
+
 Paths are under `web/src/features/match-replay/sound/` unless noted. "Pack" = the 140 hand-produced
 LevelUp files embedded in `internal/sounds/files/halo_infinite/` (NOTICE.md:40: "decoded, assembled
 and picked by ear"; one mixed file per gesture, renormalized to -16 LUFS, replaySound.ts:33-52).

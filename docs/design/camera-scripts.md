@@ -1,6 +1,8 @@
 # Camera scripts
 
-Status: planned 2026-11-19. Owner: lead session; units 1 to 5 go to a Qwen worker.
+Status: built. Planned 2026-11-19; the panel, event-shot, export sidecar, lens/DOF, shake and
+film look described below have since shipped end to end. Owner: lead session; units 1 to 5 went
+to a Qwen worker.
 
 ## What it is
 
@@ -631,8 +633,8 @@ visual change in the viewer before reporting it done.
    `ReplayExportDialog.tsx`, `useReplayExport.ts`, `replayExportPlan.ts`, `export3dFrame.ts`;
    plus their tests.
 
-Units 1 and 2 are independent and done. 1b is next. Unit 3 needs 1b. Unit 4 needs 2 and 3 and
-waits on where the maneuver layer lives. Unit 5 needs 3.
+All five units are done: `CameraScriptPanel.tsx` (unit 4) and the export additions in
+`ReplayExportDialog.tsx`/`useReplayExport.ts` (unit 5) have since shipped.
 
 ## Acceptance
 

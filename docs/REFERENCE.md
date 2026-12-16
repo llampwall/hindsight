@@ -1,6 +1,6 @@
 # Reference
 
-How Installation 08 works underneath: its commands, the one-time builds, the local
+How Hindsight works underneath: its commands, the one-time builds, the local
 server's routes, where data lives, and how the sounds and coatings are extracted from the game.
 For installing and using the app, see the [README](../README.md).
 
@@ -20,7 +20,7 @@ rather than falling back to the default and splitting the store. A saved folder 
 (a drive not connected) is never created: the app opens with no matches and the home screen names
 the folder with Retry and Choose another folder, and the command-line commands stop with an error
 naming it. The server logs the resolved folder at start (`matches=` on the
-`Installation 08 serving` line).
+`Hindsight serving` line).
 
 File, Match storage (also a row on the home menu) shows the folder, its match count and size
 (from the match index), and the free space on its drive. Change opens the folder picker: an
@@ -71,10 +71,10 @@ token.
 The same steps the viewer takes are available without it:
 
 ```powershell
-.\installation-08.exe login
-.\installation-08.exe matches --count 10
-.\installation-08.exe fetch --match <match-id>
-.\installation-08.exe fetch-game-variant --match <match-id>
+.\hindsight.exe login
+.\hindsight.exe matches --count 10
+.\hindsight.exe fetch --match <match-id>
+.\hindsight.exe fetch-game-variant --match <match-id>
 ```
 
 - `serve`: the local server and viewer (see [serve](#serve)). Running the exe with no
@@ -248,7 +248,7 @@ play.
 ## serve
 
 ```powershell
-.\installation-08.exe serve [--addr <host:port>] [--web <dir>] [--data <dir>] [--game <deploy-root>] [--map <module-key>] [--read-only]
+.\hindsight.exe serve [--addr <host:port>] [--web <dir>] [--data <dir>] [--game <deploy-root>] [--map <module-key>] [--read-only]
 ```
 
 - `--addr` is the listen address (loopback by default, `127.0.0.1:8177`).

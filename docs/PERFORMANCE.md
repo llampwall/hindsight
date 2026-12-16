@@ -1,5 +1,9 @@
 # Performance
 
+> Snapshot from 2026-12-04. Kept as a record: it is not current guidance. At least five more
+> performance commits have landed since (pickup hulls, pad glow, HUD/marker caching, bodyfx
+> indexing), not reflected in section 1 or the change log.
+
 The record of every performance measurement on onyx: where the app stands now, how it got there,
 what was tried, and what is left. Jordan, 2026-12-04: "do you have an overall performance tracking
 document? because we obviously need one at this point."

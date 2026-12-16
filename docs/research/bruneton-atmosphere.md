@@ -4,7 +4,9 @@
 `Sky` (Preetham, `rayleigh` 2, `ciel3d.ts`), deep blue where the game's is pale warm gray
 (Jordan's reference shot of Vacancy's Hotel Kijani courtyard: sky about (178, 169, 170) on screen,
 ours (87, 107, 138)). The game's haze on these maps is the composite's Bruneton term (onyx
-depth-fog.md section 1: Forge fields 31 and 34-40 act on it by register), which onyx does not draw.
+depth-fog.md section 1: Forge fields 31 and 34-40 act on it by register). This term is now drawn
+(`web/src/features/match-replay/scene3d/bruneton3d.ts`, `atmosphere3d.ts`) on Vacancy and every
+other map that has it.
 
 ## 1. The precompute is Bruneton's 2008 reference, stage for stage (CONFIRMED)
 

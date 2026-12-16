@@ -1,5 +1,10 @@
 # Made-up audit: vehicles (census only, 2026-12-01)
 
+> Snapshot from 2026-12-01. Kept as a record: it is not current guidance. Nearly every row
+> cascades from the empty vehicle weapon registry row; that row was not re-verified here, so the
+> whole table may be obsolete if it has since been filled. Re-check that row before trusting
+> anything else in it.
+
 Paths: `v3d` = `web/src/features/match-replay/scene3d/vehicles3d.ts`, `v3m` = `.../scene3d/vehicles3dModel.ts`,
 `s3d` = `.../scene3d/shots3d.ts`, `f3d` = `.../scene3d/flights3d.ts`, `vm3d` = `.../scene3d/vehicleMuzzle3d.ts`,
 `lib.go` = `internal/weapons/library.go`, SOLVED = `P:\software\infinite-library\docs\SOLVED.md`.

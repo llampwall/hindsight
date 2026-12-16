@@ -1,5 +1,8 @@
 # Camera scripts: audit and improvement plan
 
+> Snapshot from 2026-12-09. Kept as a record: it is not current guidance. Both headline bugs
+> (B1, B2) were fixed the same day; B3 (camera path through walls) got a partial, flag-only fix.
+
 Date: 2026-12-09. Scope: the camera script panel and its export path on `main` (fff391f4), used
 on the public build the way a new user would. Design reference: `docs/design/camera-scripts.md`.
 

@@ -1,6 +1,6 @@
 # Exceptions: values not from game data
 
-Everything Installation 08 draws comes from the game's own data. Each entry below breaks that rule
+Everything Hindsight draws comes from the game's own data. Each entry below breaks that rule
 on purpose, with Jordan's say-so: a value set by eye, a fallback, or a stand-in. Every one is
 marked `EXCEPTION (docs/EXCEPTIONS.md)` in the code. Remove an entry when the real value is decoded.
 

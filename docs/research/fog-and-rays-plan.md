@@ -1,5 +1,9 @@
 # Fog, haze and god rays: plan (onyx line)
 
+> Snapshot from 2026-11-24. Kept as a record: it is not current guidance. God rays, onyx/fog-tints
+> and onyx/forge-light-rays have all since shipped; the cited uncommitted/in-progress state no
+> longer applies.
+
 Lead: the fog lead session, 2026-11-24. Branch `onyx/fog-glitches` (from `onyx/atmosphere`, main
 3055508b merged in). Target: Installation 08's match theater looks like the game on every map,
 from the decoded data, with no eye-tuned constant and no per-map or per-light tuning.

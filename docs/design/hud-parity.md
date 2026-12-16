@@ -1,5 +1,9 @@
 # In-view HUD parity with the game
 
+> Snapshot from 2026-12-01. Kept as a record: it is not current guidance. The summary table's
+> "Game font: not extracted" row is superseded by the doc's own later entry: fonts are extracted
+> via GAME_TEXT/ui/hudFonts.ts.
+
 What the game's in-view HUD shows, compared with what the viewer draws today. Source: owner's
 notes of 2026-11-18 on two consecutive frames of a first-person Halo Infinite clip (Live Fire,
 TOP NEST), the second taken just after the player swapped weapons. The screenshots are local

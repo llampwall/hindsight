@@ -1,5 +1,8 @@
 # Forge lighting layers (per-layer ledger)
 
+> Snapshot from 2026-12-02. Kept as a record: it is not current guidance. The per-map numeric
+> table predates fix/origin-sun and does not reflect current values.
+
 Written 2026-12-02 for the scrims on Lattice, Vacancy, Solitude and Origin. Jordan: all four
 are too bright or wrong in the sun and sky, and every layer must come from the data. Two wrong
 layers can cancel on one map and not on another, so this is a ledger of every layer that reaches a
