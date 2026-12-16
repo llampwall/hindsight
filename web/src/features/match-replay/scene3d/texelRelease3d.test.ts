@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+/** texelRelease3d: uploaded map texture levels leave the CPU, and come back by range when uploaded again. */
+import * as THREE from 'three'
+import { afterEach, expect, it, vi } from 'vitest'
+
+import { TEXEL_SOURCE, glbBinStart, releaseUploadedTexels, texelRestores } from './texelRelease3d'
+
+afterEach(() => vi.unstubAllGlobals())
+
+function compressed(bytes: number): THREE.CompressedTexture {
+  const mips = [{ data: new Uint8Array(bytes), width: 4, height: 4 }, { data: new Uint8Array(bytes / 4), width: 2, height: 2 }]
+  const t = new THREE.CompressedTexture(mips, 4, 4, THREE.RGBA_BPTC_Format)
+  t.userData[TEXEL_SOURCE] = { path: '/api/matches/m/mesh.glb', start: 100, length: 64 }
+  t.needsUpdate = true
+  return t
+}
+
+const level = (t: THREE.Texture, i: number) => ((t as THREE.CompressedTexture).mipmaps as { data: ArrayBufferView }[])[i].data
+
+const meshWith = (...maps: THREE.Texture[]) => {
+  const root = new THREE.Group()
+  for (const map of maps) root.add(new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ map })))
+  return root
+}
+
+/** A renderer whose properties say every texture in `uploaded` is on the GPU in its current version. */
+const rendererFor = (uploaded: THREE.Texture[]) => ({
+  properties: { get: (t: THREE.Texture) => (uploaded.includes(t) ? { __webglTexture: {}, __version: t.version } : {}) },
+}) as unknown as Pick<THREE.WebGLRenderer, 'properties'>
+
+it('reads where a GLB binary chunk data starts', () => {
+  const glb = new ArrayBuffer(40)
+  const v = new DataView(glb)
+  v.setUint32(0, 0x46546c67, true)
+  v.setUint32(12, 16, true) // JSON chunk length
+  expect(glbBinStart(glb)).toBe(12 + 8 + 16 + 8)
+  expect(glbBinStart(new ArrayBuffer(40))).toBeNull()
+})
+
+it('drops the levels of an uploaded texture once, for every clone sharing them', () => {
+  const t = compressed(64)
+  const clone = t.clone()
+  const out = releaseUploadedTexels(meshWith(t, clone), rendererFor([t, clone]), async () => t)
+  expect(out).toEqual({ images: 1, bytes: 64 + 16 })
+  expect(level(t, 0).byteLength).toBe(0)
+  expect(level(clone, 1).byteLength).toBe(0)
+})
+
+it('keeps a texture not on the GPU yet', () => {
+  const t = compressed(64)
+  expect(releaseUploadedTexels(meshWith(t), rendererFor([]), async () => t).images).toBe(0)
+  expect(level(t, 0).byteLength).toBe(64)
+})
+
+it('an upload of a released texture fetches its bytes by range and uploads them again', async () => {
+  const t = compressed(64)
+  const fresh = compressed(64)
+  ;(level(fresh, 0) as Uint8Array).fill(7)
+  const reparse = vi.fn(async () => fresh)
+  const fetchMock = vi.fn(async () => new Response(new ArrayBuffer(64), { status: 206 }))
+  vi.stubGlobal('fetch', fetchMock)
+  releaseUploadedTexels(meshWith(t), rendererFor([t]), reparse)
+  const before = t.version
+  const restores = texelRestores.count
+  t.onUpdate?.()
+  await vi.waitFor(() => expect(t.version).toBe(before + 1))
+  expect((fetchMock.mock.calls[0] as unknown[])[1]).toEqual({ headers: { Range: 'bytes=100-163' } })
+  expect((level(t, 0) as Uint8Array)[0]).toBe(7)
+  expect(texelRestores.count).toBe(restores + 1)
+  // Restored: a later upload fetches nothing.
+  t.onUpdate?.()
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+})

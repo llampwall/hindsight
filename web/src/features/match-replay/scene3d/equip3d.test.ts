@@ -19,12 +19,19 @@ describe('equipFxAt', () => {
     expect(equipFxAt(episodes, 9, 150, FPS, fresh())).toEqual(NO_EQUIP_FX)
   })
 
-  it('camouflage fades in at the start, holds, then fades back at the end of the episode', () => {
+  it('camouflage fades in over the 2.0 s activation ramp, holds, then fades back over 0.4 s at the end', () => {
+    // CAMO_ACTIVATION_SECONDS = 2.0 s (bipd ce809021 "interpolation time", 0xc28, CONFIRMED;
+    // see equip3d.ts file header). At FPS=10 that's 20 frames; episode starts at t0=100.
     const at = (f: number) => equipFxAt(episodes, 3, f, FPS, fresh()).camo
     expect(at(100)).toBe(0)
-    expect(at(102)).toBeCloseTo(0.5)
-    expect(at(104)).toBe(1)
+    // +0.15 s into the ramp (1.5 frames @ FPS=10): 1.5 / 20 = 0.075.
+    expect(at(101.5)).toBeCloseTo(0.075)
+    // +1 s into the ramp (10 frames): halfway.
+    expect(at(110)).toBeCloseTo(0.5)
+    // End of the 2.0 s ramp (20 frames): fully camouflaged.
+    expect(at(120)).toBe(1)
     expect(at(150)).toBe(1)
+    // CAMO_DEACTIVATION_SECONDS = 0.4 s (unchanged, no decoded duration found) = 4 frames @ FPS=10.
     expect(at(198)).toBeCloseTo(0.5)
     expect(at(200)).toBe(0)
     expect(equipFxAt(episodes, 3, 150, FPS, fresh()).overshield).toBe(0)

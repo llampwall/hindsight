@@ -388,7 +388,8 @@ export function cpuRowReference(gen: GeneratorEntry, row: PlayRow, frames: Reado
       bySlot.set(s, {
         age: 0, inv: sp.inv, rate: sp.rate, rot: sp.rot, sx: 1, sy: 1,
         pos: new THREE.Vector3(...sp.pos), local: new THREE.Vector3(...sp.local), spawn: new THREE.Vector3(...sp.pos), vel: new THREE.Vector3(...sp.vel),
-        size: sp.size, rand: sp.rand, color: [1, 1, 1, 1], frame: 0, intensity: 0, alphaFrame: 0, hits: 0, stuck: false,
+        // index: its emission index; dispatch -1: the hashed spawn has no dispatch chain (particleRandom3d).
+        size: sp.size, rand: sp.rand, index: cand, dispatch: -1, color: [1, 1, 1, 1], frame: 0, intensity: 0, alphaFrame: 0, hits: 0, stuck: false,
         castLeft: 0, castSlot: -1, planeP: null, planeN: null, planeT: null, planeTri: false, planeOk: false,
       })
     }

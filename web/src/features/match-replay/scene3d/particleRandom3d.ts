@@ -7,18 +7,17 @@
  * particle's spawn from its index with no value crossing from JS. seedOf is FNV-1a over the keys and
  * unitHash the integer mix of weaponIdleEffects3dModel.ts (the level effects' draws).
  *
- * STAND-IN: this is the design's hash, not the game's scheme. Step 0 (branch perf/gpu-step0) moves the
- * CPU generators' draws to the final scheme; it replaces the two bodies below (and keeps the twin in
- * step), and every user of genDraw follows.
- *
- * Step 0 CONFIRMED the game's scheme: one sequential LCG chain per generator (x' = ((x x 279470273)
- * mod 2^32) mod 4294967291), one draw per step plus D per particle in a fixed order, no jump-ahead.
- * Its `drawAt(seed, chainPosition(stepOfBirth, indexInStep, j, D))` walks the chain, so on the GPU
- * only a newborn may pay for it: the pass must store a particle's spawn constants (spawn pos, inv,
- * rate, rand, size) at birth instead of recomputing them per step as genGpuStep3d does today with
- * this cheap hash (docs/TODO.md, Frame rate and load). Done on perf/gpu-step1: the pass writes them
- * once at birth (spawn A/B attachments). When the chain lands, the GPU's chain position is computed
- * on step 0's exported dispatch grid (GEN_DISPATCH: floor(age / GEN_DISPATCH)), never a literal here.
+ * STAND-IN for the GPU path only: this is the design's hash, not the game's scheme. The CPU sprite
+ * generators (`particleGenerators3d.ts`, step 0) already draw in the game's scheme: one sequential
+ * LCG chain per generator (x' = ((x x 279470273) mod 2^32) mod 4294967291), one draw per dispatch
+ * plus D per particle in a fixed order, no jump-ahead, dispatched on a fixed age grid
+ * (`GEN_DISPATCH`, 1/60 s). Its `drawAt(seed, chainPosition(dispatchOfBirth, index, j, D))` walks
+ * the chain, so on the GPU only a newborn may pay for it: the pass must store a particle's spawn
+ * constants (spawn pos, inv, rate, rand, size) at birth instead of recomputing them per step as
+ * genGpuStep3d does today with this cheap hash (docs/TODO.md, Frame rate and load). When the GPU
+ * path takes the chain, it replaces the two bodies below (and keeps the twin in step), every user of
+ * genDraw follows, and the chain position is computed on `GEN_DISPATCH`'s grid
+ * (floor(age / GEN_DISPATCH)), never a literal here.
  *
  * Float32 note: the GLSL returns float(h) * 2^-32, which rounds h to 24 bits (an absolute difference
  * below 2^-24 against the JS value). Every user is held to 2e-4 against the CPU, far above it.
