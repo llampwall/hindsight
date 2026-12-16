@@ -163,7 +163,18 @@ Work that never reached main, as of 2026-12-16. Each has a worktree under `.work
 - Findings only, already folded into this file, safe to delete: `fix/aquarius-beam`, `fix/mesh-particle-basis`, `fix/plasma-grenade-glow`, `fix/headshot-tick`, `fix/flag-stand-glow`.
 - `.worktrees\onyx` (`onyx-main`): the line from before the public release, fully contained downstream. It holds three uncommitted edits (`internal/mapmesh/mapmesh.go`, `internal/weapons/index.go`, `flagBanner3d.ts`) and 66 untracked files that nobody has claimed.
 
-About 125 more local branches have commits not on main and no worktree. Most are one-commit notes from before the public release; none has been reviewed.
+The 125 local branches with commits not on main and no worktree were reviewed on 2026-12-16. 69 hold nothing main lacks. These hold work or findings that exist nowhere else on main:
+
+- A memory fix was left behind at the public cut: "map texture levels leave the CPU once uploaded" (45212882, `texelRelease3d.ts`, up to about 2.3 GB of system memory) is on the private downstream branch and not on main, and nothing records a decision to leave it out. Port it and check the reopen peak in the Frame rate, memory and load section.
+- `fix/camo-ramp`: active camo fades in over the decoded 2.0 s activation; main still uses a guessed 0.4 s. Finished, never seen.
+- `fix/damage-arc`: the damage arc placed and shaded from the game's own indicator screen, with tests. Finished, never seen.
+- `fix/grenade-resting-sparks`: shot and attached generators read the camera distance, the check the dispenser grenade resting effect entry asks for. Finished, never seen.
+- `wip/hud-marker-warm` (0855dca4): the marker warm-up named in the first-play stall entry.
+- `perf/gpu-step0` (also copied on `perf/gpu-check1` to `perf/gpu-check3`): the game's random order for sprite particles and a fixed 1/60 s update grid. `particleRandom3d.ts` on main says it uses a stand-in until this lands.
+- `perf/lod-export`: names each LOD instance by its game identity; `docs/PERFORMANCE.md` 7.2 points at this branch as the source of the level columns for the distance-LOD plan.
+- `onyx/load-grind`: two ideas from upstream pull requests that are still open: an awaited build should stop a running library build, and the GLB build buffer could spill to a temp file to cut peak memory.
+- `backup/handoff-skill`: the only copy of the handoff skill in git.
+- Map-look findings from before the public release (Lattice, Overlook, the Streets bar floor, shadow softness, rig light and others) are on the downstream branch's list only. Nine branches hold findings recorded on neither line: `fix/albedo-tint`, `fix/lamp-color`, `fix/lamp-budget`, `fix/blue-film`, `fix/fog-start-edge`, `fix/reticle-evo`, `fix/breaker-atlas-masks`, `onyx/exposure`, `feat/levelup-host`. Bring each still-true finding into this file before its branch is deleted.
 
 ## Ideas and parked
 
