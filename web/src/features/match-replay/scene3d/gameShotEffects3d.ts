@@ -57,7 +57,7 @@ import { IndexField, type FetchJson } from './indexField3d'
 import { blendIsAdditive, EffectFiles, meshAxisRule, nearFarOf, ParticlePools } from './particleDraw3d'
 // A cycle (levelEffects3d imports cameraInput from here): only functions, called after both load.
 import { emitterFrame, emitterTurn, type EmitterTurn } from './levelEffects3d'
-import { GEN_PLAY_MAX, generatorSeconds, genSeed, GeneratorPools, type GeneratorEntry } from './particleGenerators3d'
+import { GEN_PLAY_MAX, generatorSeconds, genSeed, GeneratorPools, type GeneratorEntry, type GenPlayOptions } from './particleGenerators3d'
 import { Trails } from './trailGenerators3d'
 import { Contrails } from './contrailGenerators3d'
 import type { ContrailEntry } from './contrailGenerators3d'
@@ -1024,6 +1024,26 @@ const AT = new THREE.Vector3()
 const DEBUG_COUNTS = { spawned: 0 }
 const AXIS = new THREE.Vector3()
 const CAM = new THREE.Vector3()
+/** The camera and the anchor of a generators play (`genPlayOptions`); apart from CAM, which a caller may still hold. */
+const GEN_CAM = new THREE.Vector3()
+const GEN_ANCHOR = new THREE.Vector3()
+/** A play's options without a camera (no `cameraPosition`): input 6 at 0. */
+const GEN_NO_CAMERA: GenPlayOptions = {}
+
+/**
+ * genPlayOptions: the options of a particle generator play at `anchor` (world space) seen from
+ * `camera` (world space, null when the scene has none): the camera's distance to the anchor, which
+ * the pool turns into input 6, cameraDistanceNormalized (`genCameraInput`, the rule the shield
+ * sparks' plays already follow). Without it input 6 stayed 0 on every shot, attached and grenade
+ * generator, so a property of input 6 held its near value at any distance: the Plasma grenade's
+ * resting sparks (effe e633fce7, overallInstanceScale on input 6, a cubic from 1 to 5) stayed at
+ * their smallest size, 0.005 +- 0.0035 u. A new object per play: a GPU pool keeps a play's options
+ * until its frame's update.
+ */
+export function genPlayOptions(anchor: THREE.Matrix4, camera: THREE.Vector3 | null): GenPlayOptions {
+  if (!camera) return GEN_NO_CAMERA
+  return { cameraDistance: camera.distanceTo(GEN_ANCHOR.setFromMatrixPosition(anchor)) }
+}
 const LIGHT_POS = new THREE.Vector3()
 const LIGHT_COLOR = new THREE.Color()
 /** A trail generator's scale inputs (A, B): 1, the shots' (INFERRED, as `lights`). */
@@ -2112,6 +2132,8 @@ export class GameShotEffects {
 
   private generatorsTimed(fx: ShotEffect, role: GameShotDebugRow['role'], age: number, seed: number, rank: number, anchor: THREE.Matrix4, loop: boolean, scales: Readonly<{ scaleA: number; scaleB: number }>, firstPerson: boolean | null = null): void {
     const gens = fx.generators!
+    // Input 6 of its particle generators: the camera's distance to the anchor (`genPlayOptions`), made at the first one.
+    let opts: GenPlayOptions | null = null
     // A plain loop, no closure per play (hundreds of plays a frame: the MA40's impact 24279432 313).
     for (let gi = 0; gi < gens.length; gi++) {
       const gen = gens[gi]
@@ -2155,7 +2177,8 @@ export class GameShotEffects {
         continue
       }
       const before = this.gens.count
-      this.gens.play(this.playKey(fx, role, gi, seed, rank), gen, this.files!, anchor, at, genSeed(seed, gi, rank), loop, scales.scaleA, scales.scaleB)
+      opts ??= genPlayOptions(anchor, this.ctx.cameraPosition?.(GEN_CAM) ?? null)
+      this.gens.play(this.playKey(fx, role, gi, seed, rank), gen, this.files!, anchor, at, genSeed(seed, gi, rank), loop, scales.scaleA, scales.scaleB, opts)
       if (this.debugWatched) this.debugRows.push({ effect: fx.effect, system: -1, generator: gi, role, particles: this.gens.count - before })
     }
   }
