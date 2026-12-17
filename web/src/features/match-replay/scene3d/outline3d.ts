@@ -27,9 +27,11 @@
  *  - the occlusion fade: the style's occlusion mode 1 draws where the player is seen and fades
  *    the line out over 7 u (from 0.15 u) behind whatever is in front of it; here a hidden
  *    player's line is drawn whole;
- *  - the fill's occlusion term and its near-depth skip (c6e4eae7: scene device depth > 0.15): the
- *    fill is drawn un-occluded (`PLAYER_FILL`), the term 1 everywhere, so a hidden player's fill
- *    does not take mode 0's x 2.25 behind a wall;
+ *  - the fill's occlusion term behind a wall: drawn as 1 everywhere (`PLAYER_FILL`), which is the
+ *    kernel's own value on a visible pixel (occ = saturate(bias / range) = 0, Library `libtool
+ *    outline` "fill occlusion"), but a hidden player's fill does not rise to mode 0's x 2.25;
+ *    the near-depth skip (scene device depth > 0.15, INFERRED reversed-Z) drops only
+ *    view-model-near pixels, so no player at play distance;
  *  - "Scale Outline Distance With Zoom" (the style's flag 1): the thinning reads the player's
  *    depth without the zoom.
  * THE FILL (`shbc c6e4eae7`, Library `libtool outline` "Composite"), inside the silhouette, in the
