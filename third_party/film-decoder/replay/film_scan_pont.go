@@ -111,7 +111,9 @@ func (s *filmScan) balayerPont() {
 	s.in.Pings, _ = grammar.ScanPlayerCallouts(s.fc)
 	s.opt.observe(s.ctx, "pings", s.in.Pings)
 	// LOCAL-CHANGE (infinite-theater-3d): the equipment activations (genre 30), read only, same regime.
-	s.in.EquipmentActivations = grammar.ScanEquipmentActivations(s.fc)
+	var actStats types.EquipmentActivationStats
+	s.in.EquipmentActivations, actStats = grammar.ScanEquipmentActivations(s.fc)
+	slog.InfoContext(s.ctx, "replay: equipment activations", "listed", actStats.Listed, "read", actStats.Read, "match_id", s.matchID)
 	s.opt.observe(s.ctx, "equipmentActivations", s.in.EquipmentActivations)
 	// LOCAL-CHANGE (infinite-theater-3d): the attach reads of the projectiles that stick, which the Log and error strings translated to English.
 	// frame walk already collected. Absence non fatale : the grenades keep their last position.

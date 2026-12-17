@@ -5,6 +5,11 @@ package types
 // (grammar.ScanEquipmentActivations). Its apply (0x142f10cb8 -> 0x1407e590c) is the call that plays
 // an ability's activate effect, so its instant is the activation's instant for every equipment.
 
+// EquipmentActivationStats counts genre 30 in a film's view-A lists: Listed, every genre 30 selector
+// the lists name (the one that stopped a list included); Read, the messages read whole. Listed >
+// Read means lists stop on it; Listed == 0 means no readable list reaches one.
+type EquipmentActivationStats struct{ Listed, Read int }
+
 // EquipmentActivation is one `biped_equipment_activation` message.
 type EquipmentActivation struct {
 	// TimestampUS is the tick's instant.
