@@ -486,6 +486,7 @@ func (h serverHandlers) buildMux() *http.ServeMux {
 	mux.HandleFunc("GET /api/nameplates/{theme}/{palette}/emblem", h.handleNameplateEmblem)
 	mux.HandleFunc("GET /api/matches/{id}/context", h.handleContext)
 	mux.HandleFunc("GET /api/matches/{id}/ledger", h.handleLedger)
+	mux.HandleFunc("GET /api/matches/{id}/intro-cameras", h.handleIntroCameras)
 	mux.HandleFunc("GET /api/matches/{id}/mesh.glb", h.handleMesh)
 	mux.HandleFunc("GET /api/matches/{id}/mesh/fx/{file}", h.handleMeshEffect)
 	mux.HandleFunc("GET /api/matches/{id}/ambience.ogg", h.handleAmbience)
