@@ -5,7 +5,9 @@
 // (BuildFormat 128); since BuildFormat 133 every repeated mesh goes, whatever its category, and the
 // "plant" names (Plante, plante* nodes, extras.levelupPlant) stand for any instanced mesh.
 //
-// Which meshes: a (rtgo, mesh) that the structure places at least SeuilPlantesInstanciees times.
+// Which meshes: a (rtgo, mesh) that the structure places at least SeuilPlantesInstanciees times,
+// and (since BuildFormat 157) one placed fewer times that is heavy: its finest level holds at least
+// SeuilTrianglesLourd triangles and it has a coarser level (estLourde), so it gets the distance pick.
 // The rtgo `asset category name` is still read, to tell the plants apart (Feuillage): the viewer
 // leaves the plants out of its ray index as before, and gives every other instanced mesh its rays.
 // The category is the rtgo root's StringID at +0x18C (infinite-library
@@ -35,6 +37,19 @@ const CategorieFeuillage uint32 = 0xf5d153f3
 // SeuilPlantesInstanciees is the fewest placements a mesh needs to go instanced (7.2 item 1); a
 // mesh placed fewer times stays baked into the merged map.
 const SeuilPlantesInstanciees = 16
+
+// SeuilTrianglesLourd is the fewest finest-level triangles (per placement) that send a mesh placed
+// fewer than SeuilPlantesInstanciees times to the instanced route anyway, when it has a coarser
+// level: baked at its finest level it costs the merged map that many triangles at every distance,
+// instanced it gets the game's distance pick (onyx docs/PERFORMANCE.md sections 14 and 15; on
+// Aquarius such meshes hold about 6.5 M finest triangles of the merged map, libtool lod -rank).
+const SeuilTrianglesLourd = 4000
+
+// estLourde is the heavy-mesh rule: a mesh whose finest level holds at least SeuilTrianglesLourd
+// triangles and that has a coarser level (resumeNiveaux) goes instanced whatever its count.
+func estLourde(fin int, grossier bool) bool {
+	return grossier && fin >= SeuilTrianglesLourd
+}
 
 // CategorieAsset returns the rtgo root's `asset category name` StringID, 0 when unreadable.
 func (a *RuntimeGeoAsset) CategorieAsset() uint32 {
@@ -95,10 +110,13 @@ func (t TablePlantes) Contient(in Instance) bool {
 }
 
 // ChoisitPlantes builds the instanced table of a structure: every (rtgo, mesh) placed at least
-// SeuilPlantesInstanciees times. categorie returns an rtgo's asset category StringID (0 when the tag
-// is unreadable), read once per rtgo, for Feuillage. Skipped like the world collection skips them
-// (ParcourtInstances): placements deleted in editing and custom shadow casters.
-func ChoisitPlantes(bsp BSPInstances, categorie func(rtgo uint32) uint32) TablePlantes {
+// SeuilPlantesInstanciees times, and every one placed fewer times that is heavy (estLourde).
+// categorie returns an rtgo's asset category StringID (0 when the tag is unreadable), read once per
+// rtgo, for Feuillage. niveaux sums up a mesh's levels (RuntimeGeoAsset.ResumeNiveauxPlante); it is
+// asked once per mesh under the count, in rtgo then mesh order, and nil leaves the heavy rule out.
+// Skipped like the world collection skips them (ParcourtInstances): placements deleted in editing
+// and custom shadow casters.
+func ChoisitPlantes(bsp BSPInstances, categorie func(rtgo uint32) uint32, niveaux func(ClePlante) (fin int, grossier bool, ok bool)) TablePlantes {
 	parCle := map[ClePlante][]InstancePlante{}
 	cats := map[uint32]uint32{}
 	for _, in := range bsp.Instances {
@@ -119,21 +137,38 @@ func ChoisitPlantes(bsp BSPInstances, categorie func(rtgo uint32) uint32) TableP
 		})
 	}
 	t := TablePlantes{Instances: map[ClePlante][]InstancePlante{}, Feuillage: map[ClePlante]bool{}}
+	var rares []ClePlante
 	for k, v := range parCle {
 		if len(v) < SeuilPlantesInstanciees {
+			rares = append(rares, k)
 			continue
 		}
 		t.Cles = append(t.Cles, k)
-		t.Instances[k] = v
+	}
+	if niveaux != nil {
+		trieCles(rares) // one rtgo's meshes in a row: the caller can keep its asset open between them
+		for _, k := range rares {
+			if fin, grossier, ok := niveaux(k); ok && estLourde(fin, grossier) {
+				t.Cles = append(t.Cles, k)
+			}
+		}
+	}
+	for _, k := range t.Cles {
+		t.Instances[k] = parCle[k]
 		t.Feuillage[k] = cats[k.RTGO] == CategorieFeuillage
 	}
-	sort.Slice(t.Cles, func(i, j int) bool {
-		if t.Cles[i].RTGO != t.Cles[j].RTGO {
-			return t.Cles[i].RTGO < t.Cles[j].RTGO
-		}
-		return t.Cles[i].Mesh < t.Cles[j].Mesh
-	})
+	trieCles(t.Cles)
 	return t
+}
+
+// trieCles sorts keys by rtgo, then mesh.
+func trieCles(c []ClePlante) {
+	sort.Slice(c, func(i, j int) bool {
+		if c[i].RTGO != c[j].RTGO {
+			return c[i].RTGO < c[j].RTGO
+		}
+		return c[i].Mesh < c[j].Mesh
+	})
 }
 
 // GroupePlante is one mesh drawn as instances: its finest level in object space (Halo axes,

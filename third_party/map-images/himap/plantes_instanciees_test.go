@@ -41,7 +41,7 @@ func TestChoisitPlantesSeuilEtCategorie(t *testing.T) {
 			return CategorieFeuillage
 		}
 		return 0x12345678
-	})
+	}, nil)
 	cleMur, clePlante := ClePlante{RTGO: mur, Mesh: 0}, ClePlante{RTGO: plante, Mesh: 1}
 	if len(tab.Cles) != 2 || tab.Cles[0] != cleMur || tab.Cles[1] != clePlante {
 		t.Fatalf("keys %v, want %08x/0 and %08x/1", tab.Cles, mur, plante)
@@ -63,6 +63,79 @@ func TestChoisitPlantesSeuilEtCategorie(t *testing.T) {
 	}
 }
 
+// TestChoisitPlantesLourdes: a mesh placed fewer than 16 times goes instanced when its finest level
+// holds SeuilTrianglesLourd+ triangles and it has a coarser level; a light one, one with no coarser
+// level and one whose levels are unreadable stay baked; the 16+ rule is unchanged.
+func TestChoisitPlantesLourdes(t *testing.T) {
+	const lourd, leger, plat, illisible, mur = 0x78fa0598, 0x11111111, 0x22222222, 0x33333333, 0x386fcb20
+	bsp := BSPInstances{GlobalID: 0x9ef5277f}
+	place := func(rtgo uint32, n int) {
+		for i := 0; i < n; i++ {
+			bsp.Instances = append(bsp.Instances, instancePlanteTest(rtgo, 1, len(bsp.Instances)))
+		}
+	}
+	place(lourd, 10)
+	place(leger, 10)
+	place(plat, 10)
+	place(illisible, 10)
+	place(mur, SeuilPlantesInstanciees)
+	type resume struct {
+		fin          int
+		grossier, ok bool
+	}
+	resumes := map[uint32]resume{
+		lourd:     {22200, true, true},
+		leger:     {SeuilTrianglesLourd - 1, true, true},
+		plat:      {23336, false, true},
+		illisible: {0, false, false},
+		mur:       {10, false, true},
+	}
+	var demandes []ClePlante
+	tab := ChoisitPlantes(bsp, func(uint32) uint32 { return 0 }, func(c ClePlante) (int, bool, bool) {
+		demandes = append(demandes, c)
+		r := resumes[c.RTGO]
+		return r.fin, r.grossier, r.ok
+	})
+	want := []ClePlante{{RTGO: leger}, {RTGO: plat}, {RTGO: illisible}, {RTGO: mur}, {RTGO: lourd}}
+	for i := range want {
+		want[i].Mesh = 1
+	}
+	if len(demandes) != 4 || demandes[0] != want[0] || demandes[1] != want[1] || demandes[2] != want[2] || demandes[3] != want[4] {
+		t.Fatalf("asked %v, want the four meshes under the count in rtgo order", demandes)
+	}
+	cleLourd, cleMur := ClePlante{RTGO: lourd, Mesh: 1}, ClePlante{RTGO: mur, Mesh: 1}
+	if len(tab.Cles) != 2 || tab.Cles[0] != cleMur || tab.Cles[1] != cleLourd {
+		t.Fatalf("keys %v, want %v and %v", tab.Cles, cleMur, cleLourd)
+	}
+	if len(tab.Instances[cleLourd]) != 10 || tab.Total() != 10+SeuilPlantesInstanciees {
+		t.Fatalf("heavy placements %d, total %d", len(tab.Instances[cleLourd]), tab.Total())
+	}
+}
+
+// TestResumeNiveaux: today's record's triangles and whether a level draws fewer (a coarser set, or
+// nothing); a mesh whose every level draws today's record has no coarser level.
+func TestResumeNiveaux(t *testing.T) {
+	cas := []struct {
+		flags    []uint16
+		tris     []int
+		choisi   int
+		fin      int
+		grossier bool
+	}{
+		{[]uint16{0b001, 0b010, 0b100}, []int{22200, 5000, 392}, 0, 22200, true}, // three ranked levels
+		{[]uint16{0b111}, []int{20000}, 0, 20000, false},                         // one record serves every level
+		{[]uint16{0b001}, []int{20000}, 0, 20000, false},                         // a single level
+		{[]uint16{0b011, 0b000}, []int{9000, 100}, 0, 9000, false},               // the other record serves no level
+		{[]uint16{0b001, 0b100}, []int{9000, 300}, 0, 9000, true},                // level 1 draws nothing
+	}
+	for i, c := range cas {
+		fin, grossier := resumeNiveaux(c.flags, c.tris, c.choisi)
+		if fin != c.fin || grossier != c.grossier {
+			t.Errorf("case %d: (%d, %v), want (%d, %v)", i, fin, grossier, c.fin, c.grossier)
+		}
+	}
+}
+
 // The instance matrix must place a vertex where the merged map bakes it: LocalToWorld, then the
 // glTF axes (x, z, -y).
 func TestChoisitPlantesMatriceCommeLaCuisson(t *testing.T) {
@@ -76,7 +149,7 @@ func TestChoisitPlantesMatriceCommeLaCuisson(t *testing.T) {
 	for i := 0; i < SeuilPlantesInstanciees; i++ {
 		bsp.Instances = append(bsp.Instances, in)
 	}
-	tab := ChoisitPlantes(bsp, func(uint32) uint32 { return CategorieFeuillage })
+	tab := ChoisitPlantes(bsp, func(uint32) uint32 { return CategorieFeuillage }, nil)
 	p := tab.Instances[tab.Cles[0]][0]
 	if len(p.Debuts) != 3 || p.Debuts[1] != 3.5 {
 		t.Fatalf("lod starts %v", p.Debuts)

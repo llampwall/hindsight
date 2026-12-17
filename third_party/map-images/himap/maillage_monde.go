@@ -277,6 +277,22 @@ func CollecteMaillageMonde(ctx context.Context, opts OptionsCuisson) (*MaillageM
 		}
 		return a.NiveauxPlante(c.Mesh)
 	}
+	// The heavy-mesh rule (estLourde) sums up each mesh placed fewer than 16 times; ChoisitPlantes
+	// asks in rtgo order, so one open asset serves all of an rtgo's meshes.
+	var resumeID uint32
+	var resumeAsset *RuntimeGeoAsset
+	resume := func(c ClePlante) (int, bool, bool) {
+		if c.RTGO != resumeID {
+			resumeID, resumeAsset = c.RTGO, nil
+			if g, _, ok := idx.Lookup(c.RTGO); ok && g == GroupeRtgo {
+				resumeAsset = ouvreAsset(ctx, idx, c.RTGO, GroupeRtgo)
+			}
+		}
+		if resumeAsset == nil {
+			return 0, false, false
+		}
+		return resumeAsset.ResumeNiveauxPlante(c.Mesh)
+	}
 	var plantes TablePlantes
 	var sbspCourant uint32
 	ajoute := func(m *Mesh, in Instance, estDecor, horsPasse bool) {
@@ -305,8 +321,8 @@ func CollecteMaillageMonde(ctx context.Context, opts OptionsCuisson) (*MaillageM
 		out.HorsBoite += g.ajoute(m, in, MargeBornageInstance)
 		progresTick() // LOCAL-CHANGE (infinite-theater-3d, onyx)
 	}
-	plantes, sbspCourant = ChoisitPlantes(bsp, categorie), bsp.GlobalID // LOCAL-CHANGE (onyx)
-	ParcourtInstances(ctx, idx, bsp, out.avecNormales, ajoute) // LOCAL-CHANGE (infinite-theater-3d): geometry_normales.go
+	plantes, sbspCourant = ChoisitPlantes(bsp, categorie, resume), bsp.GlobalID // LOCAL-CHANGE (onyx)
+	ParcourtInstances(ctx, idx, bsp, out.avecNormales, ajoute)                  // LOCAL-CHANGE (infinite-theater-3d): geometry_normales.go
 	// Collecter les autres structures nommees par le scenario.
 	nommes, err := structuresNommees(ctx, opts)
 	if err != nil {
@@ -321,9 +337,9 @@ func CollecteMaillageMonde(ctx context.Context, opts OptionsCuisson) (*MaillageM
 			continue
 		}
 		autre, _ = autre.dansCadre(opts.CadreMaillage)
-		plantes, sbspCourant = ChoisitPlantes(autre, categorie), autre.GlobalID // LOCAL-CHANGE (onyx)
-		ParcourtInstances(ctx, idx, autre, out.avecNormales, ajoute) // LOCAL-CHANGE (infinite-theater-3d): geometry_normales.go
-		progresTick() // LOCAL-CHANGE (infinite-theater-3d, onyx)
+		plantes, sbspCourant = ChoisitPlantes(autre, categorie, resume), autre.GlobalID // LOCAL-CHANGE (onyx)
+		ParcourtInstances(ctx, idx, autre, out.avecNormales, ajoute)                    // LOCAL-CHANGE (infinite-theater-3d): geometry_normales.go
+		progresTick()                                                                   // LOCAL-CHANGE (infinite-theater-3d, onyx)
 	}
 	out.posePlacements(ctx, idx, opts)
 	// LOCAL-CHANGE (infinite-theater-3d, onyx): the scenario's sky dome, ciel_objet.go.

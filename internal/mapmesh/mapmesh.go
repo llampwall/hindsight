@@ -541,7 +541,11 @@ const (
 	// 156 (fix/streets-signs): a holo sign (shader 6eb5a1b6) with enable_stereoscopic off goes
 	// out as its picture's RGB, not RGB times alpha, so Streets' GAUSS ad 8767c413 lights; every
 	// native map rebuilds once.
-	BuildFormat                = 156
+	// 157 (perf/heavy-lod): a mesh placed fewer than 16 times goes instanced, with its coarser
+	// levels, when its finest level holds 4,000+ triangles and it has a coarser level (himap
+	// estLourde), so Aquarius's 20k-triangle architecture leaves the merged map; every native map
+	// rebuilds once.
+	BuildFormat                = 157
 	BuildFormatKey             = "buildFormat"
 	BreakerMaterialRevisionKey = "breakerMaterialRevision"
 	// ForgeProbesKey (onyx): true in a Forge map's asset.extras when its light probes are the map's
