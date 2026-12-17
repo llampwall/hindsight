@@ -19,7 +19,8 @@
  * seeking draws the same look at the same frame.
  *
  * INFERRED (The Library's stand-ins, kept): impactTime in seconds, systemAge normalized; the shield
- * vitality fed per event (0 at the break and the recharge's start, 1 otherwise); damage inputs 0;
+ * vitality fed per event (0 at the break and the recharge's start, 1 otherwise; no event generator on
+ * the Spartan reads it, only the impact efge 70e04608 does, `bodyShell3d`); damage inputs 0;
  * effect scales 1; the event's point: the body's center for fx_root (the break; the marker is not
  * in the view's Spartan models), else the biped's origin.
  */

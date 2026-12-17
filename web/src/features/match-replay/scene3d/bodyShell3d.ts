@@ -556,7 +556,10 @@ function showImpact(shell: BodyShell, fx: BodyFxState): void {
   u.uGen.value = n > 0 ? 1 : 0
   u.uExtrude.value = 0
   if (!look || n === 0) return
-  setGenerator(shell.material, look, fx.teamColor, null)
+  // The engine's shieldVitality is the object's shield at the frame (INFERRED: the current value, not
+  // the value when each hit landed). On efge 70e04608 the hit term is team color replacing its own
+  // (tint off, mode 3), so impactColor does not reach the screen there (libtool shieldgen ce809021).
+  setGenerator(shell.material, look, fx.teamColor, null, fx.shield.value)
 }
 
 const OWN = new THREE.Color()
@@ -565,15 +568,17 @@ const FLAT = new THREE.Color()
 /**
  * setGenerator: the generator's bands, noise, plasma, color terms and exposure. `input` is the
  * system age its function properties read; null reads only constants, a function property drawing
- * 0 (the impact: its only functions are the hit's intensity and radius, set per hit).
+ * 0 (the impact: its only functions are the hit's intensity and radius, set per hit). `vitality`
+ * is the film's shield (0..1) at the frame, which a color reading shieldVitality takes (the impact's
+ * impactColor, efge 70e04608).
  */
-function setGenerator(material: THREE.ShaderMaterial, look: ShieldHitLook, team: THREE.Color, input: number | null): void {
+function setGenerator(material: THREE.ShaderMaterial, look: ShieldHitLook, team: THREE.Color, input: number | null, vitality = 0): void {
   const u = material.uniforms
   const g = look.gen
   material.userData.exposureAmount = g.exposureAmount
   const at = (p: GeneratorProperty) => (input === null ? constantOf(p, 0) : propertyAt(p, input) ?? 0)
   const table = g.colors ?? []
-  const own = (c: GeneratorColor | undefined) => (c ? colorAt(c, table, input ?? 0, OWN) : null)
+  const own = (c: GeneratorColor | undefined) => (c ? colorAt(c, table, c.input === 'shieldVitality' ? vitality : input ?? 0, OWN) : null)
   u.uExtrude.value = at(g.extrusionDistance)
   u.uNoise1.value = look.noise1
   u.uNoise2.value = look.noise2
