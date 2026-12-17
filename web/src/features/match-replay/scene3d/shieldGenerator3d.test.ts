@@ -375,6 +375,24 @@ describe('shield events (infinite-library c8fdc47, the trigger table)', () => {
     expect(shell.meshes.some((m) => m.visible)).toBe(false)
   })
 
+  it('centers an fx_root event on the posed b_pelvis bone when the copy has one', () => {
+    const root = spartan()
+    const pelvis = new THREE.Bone()
+    pelvis.name = 'b_pelvis'
+    pelvis.position.set(0.1, 0.33, -0.2)
+    root.add(pelvis)
+    root.position.set(5, 0, 2)
+    const shell = makeEventShell(root)
+    expect(shell.pelvis).toBe(pelvis)
+    showEventShell(shell, { look: { ...eventLook(), marker: 'fx_root' }, age: 0.1 }, TEAM, 0)
+    const at = shell.material.uniforms.uHitPos.value as THREE.Vector3
+    expect(at.distanceTo(new THREE.Vector3(5.1, 0.33, 1.8))).toBeLessThan(1e-6)
+    // The pose moves the hit with it.
+    pelvis.position.y = 0.2
+    showEventShell(shell, { look: { ...eventLook(), marker: 'fx_root' }, age: 0.1 }, TEAM, 0)
+    expect(at.y).toBeCloseTo(0.2, 9)
+  })
+
   it('the overshield holds for its whole episode, looping its 1 s part', () => {
     const over = { delay: 0, duration: 1 }
     expect(overshieldLoopAge(over, -1)).toBe(-1)

@@ -139,9 +139,18 @@ export interface ShieldEventShell {
   meshes: THREE.Mesh[]
   material: THREE.ShaderMaterial
   root: THREE.Object3D
-  /** The body's center in the root's frame (its rest bounds): fx_root's stand-in. */
+  /** The body's center in the root's frame (its rest bounds): fx_root's stand-in on a copy with no `b_pelvis`. */
   center: THREE.Vector3
+  /**
+   * The copy's `b_pelvis` bone, null without one: the Spartan's fx_root marker (infinite-library
+   * equipment-activate-effects.md section 7, CONFIRMED), where an event placed at fx_root centers
+   * its hit, following the animated pose.
+   */
+  pelvis?: THREE.Object3D | null
 }
+
+/** The bone the Spartan's fx_root marker sits on. */
+export const FX_ROOT_BONE = 'b_pelvis'
 
 const VERTEX = /* glsl */ `
 #include <common>
@@ -279,7 +288,11 @@ export function makeEventShell(root: THREE.Object3D): ShieldEventShell {
   }
   const meshes = sources.map((src) => shellDouble(src, material))
   for (const m of meshes) m.renderOrder = EVENT_SHELL_ORDER
-  return { meshes, material, root, center: bounds.isEmpty() ? new THREE.Vector3() : bounds.getCenter(new THREE.Vector3()) }
+  return {
+    meshes, material, root,
+    center: bounds.isEmpty() ? new THREE.Vector3() : bounds.getCenter(new THREE.Vector3()),
+    pelvis: root.getObjectByName(FX_ROOT_BONE) ?? null,
+  }
 }
 
 /** releaseEventShell removes the pass and disposes its material (the geometry belongs to the source). */
@@ -410,10 +423,16 @@ export function showEventShell(shell: ShieldEventShell, play: ShieldEventPlay | 
   const inputs = eventInputs(g, look.name, age, gameTime, look.duration)
   const at = (p: GeneratorProperty) => propertyAt(p, inputOf(p, inputs)) ?? 0
   const u = setPass(shell.material, g, look, at, (c) => inputOf(c, inputs), team, gameTime)
-  shell.root.updateWorldMatrix(true, false)
-  if (look.marker === 'fx_root') POINT.copy(shell.center)
-  else POINT.set(0, 0, 0)
-  POINT.applyMatrix4(shell.root.matrixWorld)
+  if (look.marker === 'fx_root' && shell.pelvis) {
+    // fx_root is the pelvis bone: its posed world position (ancestors updated, children not).
+    shell.pelvis.updateWorldMatrix(true, false)
+    POINT.setFromMatrixPosition(shell.pelvis.matrixWorld)
+  } else {
+    shell.root.updateWorldMatrix(true, false)
+    if (look.marker === 'fx_root') POINT.copy(shell.center)
+    else POINT.set(0, 0, 0)
+    POINT.applyMatrix4(shell.root.matrixWorld)
+  }
   ;(u.uHitPos.value as THREE.Vector3).copy(POINT)
   if (passDark(shell.material)) for (const m of shell.meshes) m.visible = false
   noteCamo(shell, play)
