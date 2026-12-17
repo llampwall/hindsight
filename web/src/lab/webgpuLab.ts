@@ -49,7 +49,15 @@ export interface LabResult {
   adapterInfo?: Record<string, string> | null
   drawCalls?: number
   triangles?: number
-  meshes?: { plain: number; instanced: number; batched: number; skipped: number; materials: number }
+  meshes?: { plain: number; instanced: number; batched: number; skipped: number; noNormal: number; materials: number }
+  /** Each BatchedMesh rebuilt as plain / instanced meshes over float32 data: batches in, draws out. */
+  batchedRebuilt?: { batches: number; instances: number; draws: number }
+  /** Base color textures on (&textures=on) or off (the default: both renderers draw untextured). */
+  textures?: boolean
+  /** Textures dropped on both renderers because r170's WebGPU backend has no format for them (BC7, BC5...). */
+  texturesDropped?: number
+  /** Uncaptured GPU errors and the renderer's console errors and warnings during the run (deduplicated, counted). */
+  errors?: string[]
   firstFrameMs?: number
   compileMs?: number
   cpuRenderMs?: Spread
@@ -98,6 +106,20 @@ export class FloatAttributes {
   bytes = 0
   private readonly done = new Map<ArrayLike<number>, Map<string, THREE.BufferAttribute>>()
 
+  private readonly indices = new Map<ArrayLike<number>, THREE.BufferAttribute>()
+
+  /** index: `a` as it is, or a uint8 index widened to uint16 once (WebGPU takes uint16 / uint32 only). */
+  index(a: THREE.BufferAttribute): THREE.BufferAttribute {
+    if (!(a.array instanceof Uint8Array)) return a
+    let out = this.indices.get(a.array)
+    if (!out) {
+      const data = Uint16Array.from(a.array)
+      this.bytes += data.byteLength
+      this.indices.set(a.array, out = new THREE.BufferAttribute(data, 1))
+    }
+    return out
+  }
+
   of(a: AnyAttribute): THREE.BufferAttribute {
     const interleaved = (a as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute === true
     if (!interleaved && (a as THREE.BufferAttribute).array instanceof Float32Array) return a as THREE.BufferAttribute
@@ -132,13 +154,35 @@ export function floatGeometry(geometry: THREE.BufferGeometry, floats: FloatAttri
     const a = geometry.getAttribute(name) as AnyAttribute | undefined
     if (a) out.setAttribute(name, floats.of(a))
   }
-  if (geometry.index) out.setIndex(geometry.index)
+  if (geometry.index) out.setIndex(floats.index(geometry.index))
   for (const g of geometry.groups) out.addGroup(g.start, g.count, g.materialIndex)
   out.setDrawRange(geometry.drawRange.start, geometry.drawRange.count)
   out.boundingBox = geometry.boundingBox?.clone() ?? null
   out.boundingSphere = geometry.boundingSphere?.clone() ?? null
   return out
 }
+
+/** The compressed formats r170's WebGPU backend maps (WebGPUTextureUtils): S3TC, ETC2 and ASTC. */
+const WEBGPU_COMPRESSED: ReadonlySet<number> = new Set([
+  THREE.RGBA_S3TC_DXT1_Format, THREE.RGBA_S3TC_DXT3_Format, THREE.RGBA_S3TC_DXT5_Format, THREE.RGB_ETC2_Format, THREE.RGBA_ETC2_EAC_Format,
+  THREE.RGBA_ASTC_4x4_Format, THREE.RGBA_ASTC_5x4_Format, THREE.RGBA_ASTC_5x5_Format, THREE.RGBA_ASTC_6x5_Format, THREE.RGBA_ASTC_6x6_Format,
+  THREE.RGBA_ASTC_8x5_Format, THREE.RGBA_ASTC_8x6_Format, THREE.RGBA_ASTC_8x8_Format, THREE.RGBA_ASTC_10x5_Format, THREE.RGBA_ASTC_10x6_Format,
+  THREE.RGBA_ASTC_10x8_Format, THREE.RGBA_ASTC_10x10_Format, THREE.RGBA_ASTC_12x10_Format, THREE.RGBA_ASTC_12x12_Format,
+])
+
+/** webgpuDrawable: three r170's WebGPU backend can upload the texture (uncompressed, or a format it maps). */
+export function webgpuDrawable(t: THREE.Texture): boolean {
+  return !(t as THREE.CompressedTexture).isCompressedTexture || WEBGPU_COMPRESSED.has(t.format as number)
+}
+
+/** withTimeout: `p`, or an error naming `label` after `ms` (a GPU wait never hangs the lab). */
+export function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const out = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`${label}: no answer in ${ms / 1000} s`)), ms) })
+  return Promise.race([p, out]).finally(() => clearTimeout(timer))
+}
+
+const GPU_TIMEOUT_MS = 90_000
 
 /** baseColorOf: the material's base color texture, when it has a plain one. */
 function baseColorOf(m: THREE.Material): THREE.Texture | null {
@@ -157,6 +201,8 @@ interface LabRendererApi {
   /** The two lights, from the renderer's own three build (WebGPU maps a light to its node by constructor). */
   makeLights: () => THREE.Object3D[]
   ktx2Host: Ktx2Renderer
+  /** The WebGPU device, for its uncaptured errors; null on WebGL. */
+  device: EventTarget | null
   dispose: () => void
 }
 
@@ -207,6 +253,7 @@ async function webglRenderer(canvas: HTMLCanvasElement, width: number, height: n
     makeScene: () => ({ scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(70, width / height, 0.1, 5000) }),
     makeLights: () => lights(THREE),
     ktx2Host: renderer,
+    device: null,
     dispose: () => { renderer.dispose() },
   }
 }
@@ -216,7 +263,7 @@ async function webgpuRenderer(canvas: HTMLCanvasElement, width: number, height: 
   const renderer = new W.WebGPURenderer({ canvas, antialias: false, trackTimestamp: true })
   renderer.setPixelRatio(1)
   renderer.setSize(width, height, false)
-  await renderer.init()
+  await withTimeout(renderer.init(), GPU_TIMEOUT_MS, 'WebGPURenderer.init')
   const backend = (renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend ? 'WebGPU' : 'WebGL2 (WebGPURenderer fallback)'
   return {
     backend,
@@ -243,6 +290,7 @@ async function webgpuRenderer(canvas: HTMLCanvasElement, width: number, height: 
     }),
     makeLights: () => lights(W as unknown as typeof THREE),
     ktx2Host: renderer as unknown as Ktx2Renderer,
+    device: ((renderer.backend as unknown as { device?: EventTarget }).device) ?? null,
     dispose: () => { renderer.dispose() },
   }
 }
@@ -254,6 +302,8 @@ export interface LabOptions {
   meshPath: string
   canvas: HTMLCanvasElement
   signal: AbortSignal
+  /** Draw base color textures (off by default: both renderers then draw the same untextured surfaces). */
+  textures?: boolean
 }
 
 /** runLab loads the map, draws the orbit and publishes the result on `window.__it3dLab`. */
@@ -262,6 +312,15 @@ export async function runLab(o: LabOptions): Promise<LabResult> {
   const step = (stage: string) => { result.stage = stage; publish(result) }
   let api: LabRendererApi | null = null
   let dispose: (() => void) | null = null
+  // Every GPU error and every console error or warning during the run (three reports pipeline and
+  // texture-format failures there), deduplicated with a count.
+  const seen = new Map<string, number>()
+  const note = (text: string) => { const k = text.slice(0, 300); seen.set(k, (seen.get(k) ?? 0) + 1) }
+  const flushErrors = () => { result.errors = [...seen].map(([k, n]) => (n > 1 ? `${n}x ${k}` : k)) }
+  const { error: origError, warn: origWarn } = console
+  console.error = (...args: unknown[]) => { note(args.map(String).join(' ')); origError.apply(console, args) }
+  console.warn = (...args: unknown[]) => { note(args.map(String).join(' ')); origWarn.apply(console, args) }
+  const onGpuError = (e: Event) => note(`GPU uncaptured: ${(e as Event & { error?: { message?: string } }).error?.message ?? 'unknown'}`)
   try {
     const gpu = (navigator as Navigator & { gpu?: { requestAdapter(o?: object): Promise<{ info?: Record<string, string> } | null> } }).gpu
     result.gpuAvailable = gpu !== undefined
@@ -277,6 +336,7 @@ export async function runLab(o: LabOptions): Promise<LabResult> {
     step('renderer')
     api = o.renderer === 'webgpu' ? await webgpuRenderer(o.canvas, width, height) : await webglRenderer(o.canvas, width, height)
     result.backend = api.backend
+    api.device?.addEventListener('uncapturederror', onGpuError)
 
     step('download')
     const ktx2 = createKtx2Loader(api.ktx2Host)
@@ -290,9 +350,14 @@ export async function runLab(o: LabOptions): Promise<LabResult> {
     step('materials')
     const { scene, camera } = api.makeScene()
     const materials = new Map<string, THREE.Material>()
-    const counts = { plain: 0, instanced: 0, batched: 0, skipped: 0, materials: 0 }
+    const counts = { plain: 0, instanced: 0, batched: 0, skipped: 0, noNormal: 0, materials: 0 }
+    const rebuilt = { batches: 0, instances: 0, draws: 0 }
+    result.textures = o.textures === true
+    const dropped = new Set<string>()
     const simple = (m: THREE.Material): THREE.Material => {
-      const map = baseColorOf(m)
+      let map = o.textures === true ? baseColorOf(m) : null
+      // Dropped on both renderers alike, so both draw the same thing.
+      if (map && !webgpuDrawable(map)) { dropped.add(map.uuid); map = null }
       const key = `${map?.uuid ?? 'none'}:${m.side}`
       let out = materials.get(key)
       if (!out) materials.set(key, out = api!.makeMaterial(map, m.side))
@@ -312,13 +377,49 @@ export async function runLab(o: LabOptions): Promise<LabResult> {
       if (!mesh.visible || isShadowOnlyNode(mesh) || (mesh as THREE.Mesh & { isSkinnedMesh?: boolean }).isSkinnedMesh) { counts.skipped++; return }
       const batched = (mesh as unknown as { isBatchedMesh?: boolean }).isBatchedMesh === true
       const instanced = (mesh as THREE.InstancedMesh).isInstancedMesh === true
+      // No normal: the lit material cannot draw it (TSL NormalNode). Skipped on both renderers.
+      if (!mesh.geometry.getAttribute('normal')) { counts.noNormal++; return }
       const mats = Array.isArray(mesh.material) ? mesh.material.map(simple) : simple(mesh.material)
       let draw: THREE.Mesh
       if (batched) {
-        // A BatchedMesh keeps its own geometry storage: drawn as it is, its material swapped.
-        draw = mesh
-        draw.material = mats
+        // A BatchedMesh's storage keeps the source vertex formats (three-component 8-bit ones WebGPU
+        // refuses): each of its geometries is rebuilt over the float32 data, one plain mesh per
+        // instance, or one InstancedMesh for a geometry placed several times.
         counts.batched++
+        rebuilt.batches++
+        const batch = mesh as unknown as THREE.BatchedMesh & { _instanceInfo: unknown[] }
+        const byGeometry = new Map<number, THREE.Matrix4[]>()
+        for (let i = 0; i < batch._instanceInfo.length; i++) {
+          if (!batch.getVisibleAt(i)) continue
+          const gid = batch.getGeometryIdAt(i)
+          const m = batch.getMatrixAt(i, new THREE.Matrix4()).premultiply(batch.matrixWorld)
+          let list = byGeometry.get(gid)
+          if (!list) byGeometry.set(gid, list = [])
+          list.push(m)
+          rebuilt.instances++
+        }
+        const base = floatGeometry(batch.geometry, floats)
+        for (const [gid, matrices] of byGeometry) {
+          const range = batch.getGeometryRangeAt(gid)
+          if (!range) continue
+          const g = new THREE.BufferGeometry()
+          for (const [name, a] of Object.entries(base.attributes)) g.setAttribute(name, a)
+          if (base.index) g.setIndex(base.index)
+          g.setDrawRange(range.start, range.count)
+          g.boundingBox = batch.getBoundingBoxAt(gid, new THREE.Box3())
+          g.boundingSphere = batch.getBoundingSphereAt(gid, new THREE.Sphere())
+          const one = matrices.length === 1
+          const d = one ? new THREE.Mesh(g, mats) : new THREE.InstancedMesh(g, mats, matrices.length)
+          if (!one) {
+            matrices.forEach((m, k) => (d as THREE.InstancedMesh).setMatrixAt(k, m))
+            ;(d as THREE.InstancedMesh).computeBoundingSphere()
+          }
+          d.matrixAutoUpdate = false
+          if (one) { d.matrix.copy(matrices[0]); d.matrixWorld.copy(matrices[0]) }
+          drawn.push(d)
+          rebuilt.draws++
+        }
+        return
       } else {
         let geometry = geometries.get(mesh.geometry)
         if (!geometry) geometries.set(mesh.geometry, geometry = floatGeometry(mesh.geometry, floats))
@@ -345,6 +446,8 @@ export async function runLab(o: LabOptions): Promise<LabResult> {
     }
     counts.materials = materials.size
     result.geometryBytes = floats.bytes
+    result.batchedRebuilt = rebuilt
+    result.texturesDropped = dropped.size
     result.meshes = counts
     for (const light of api.makeLights()) scene.add(light)
     // The meshes' matrices are fixed (the camera updates its own): no per-frame world-matrix walk.
@@ -372,11 +475,11 @@ export async function runLab(o: LabOptions): Promise<LabResult> {
 
     step('compile')
     const compileStart = performance.now()
-    await api.compile(scene, camera)
+    await withTimeout(api.compile(scene, camera), GPU_TIMEOUT_MS, 'compileAsync')
     result.compileMs = round(performance.now() - compileStart)
     const firstStart = performance.now()
     api.frame(scene, camera)
-    await nextFrame()
+    await withTimeout(nextFrame(), GPU_TIMEOUT_MS, 'first frame')
     result.firstFrameMs = round(performance.now() - firstStart)
 
     step('orbit')
@@ -388,7 +491,7 @@ export async function runLab(o: LabOptions): Promise<LabResult> {
     let last = start
     let info = api.info()
     for (;;) {
-      const now = await nextFrame()
+      const now = await withTimeout(nextFrame(), GPU_TIMEOUT_MS, 'orbit frame')
       if (o.signal.aborted) throw new Error('aborted')
       const t = (performance.now() - start) / 1000
       if (t >= o.seconds) break
@@ -417,6 +520,10 @@ export async function runLab(o: LabOptions): Promise<LabResult> {
     result.done = true
     result.stage = 'failed'
   } finally {
+    console.error = origError
+    console.warn = origWarn
+    api?.device?.removeEventListener('uncapturederror', onGpuError)
+    flushErrors()
     try { dispose?.() } catch { /* best effort */ }
     try { api?.dispose() } catch { /* best effort */ }
   }
