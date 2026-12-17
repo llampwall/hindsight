@@ -356,8 +356,12 @@ export function placedPart(object: THREE.Object3D, part: SightPart): THREE.Objec
  * from the animations and the GLB's JSON (`clips3d`), sync phases measured on a copy of the bones.
  */
 function registerClips(gltf: GLTF): void {
-  const json = gltf.parser.json as { animations?: GltfAnimationJson[]; asset?: { extras?: { weaponClips?: WeaponClips } } }
-  const clips = clipsOf(gltf.animations, json.animations ?? [], json.asset?.extras?.weaponClips)
+  const json = gltf.parser.json as {
+    animations?: GltfAnimationJson[]
+    asset?: { extras?: { weaponClips?: WeaponClips; equipmentActivation?: Record<string, string> } }
+  }
+  const extras = json.asset?.extras
+  const clips = clipsOf(gltf.animations, json.animations ?? [], extras?.weaponClips, extras?.equipmentActivation)
   measureSyncPhases(gltf.scene, clips)
   registerSpartanClips(gltf.scene, clips)
 }
