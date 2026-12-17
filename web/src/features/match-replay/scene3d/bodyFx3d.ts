@@ -15,7 +15,8 @@ import * as THREE from 'three'
 
 import type { ActionContext } from './actionScene3d'
 import { NO_IMPACTS, type BodyFxState } from './bodyShell3d'
-import { camoRevealAt, equipFxAt, indexEpisodesBySlot, NO_EQUIP_FX, type Episode } from './equip3d'
+import { camoRule, camoDing } from './activeCamo3d'
+import { camoAmountAt, camoEpisodesBySlot, camoShotsBySlot, equipFxAt, indexEpisodesBySlot, NO_EQUIP_FX, type CamoShots, type Episode } from './equip3d'
 import { eventLive, type BodyEventName, type HealthPlay, type ShieldEventPlay } from './shieldEventShell3d'
 import { ShieldEventAssets, ShieldHitAssets, type ShieldEventLook, type ShieldHealthLook, type ShieldHitLook } from './shieldGenerator3d'
 import { ShieldImpacts, type FlightLine } from './shieldImpacts3d'
@@ -26,6 +27,7 @@ import { TranslocatorShellAssets, type TranslocatorShellPlay } from './transloca
 import { riftStations } from '../model/riftStations'
 import { anchorLives, lifeAt, type AnchorLife } from '../model/translocatorLives'
 import { functionValue } from './weaponIdleEffects3dModel'
+import { weaponModelKey } from './weaponModels3d'
 
 /** The overshield: the theme's ink paled toward white (a light shell, not a team tint). */
 const OVERSHIELD_WHITE = 0.45
@@ -66,8 +68,8 @@ export class BodyFx3d {
   private episodesBySlot: Map<number, readonly Episode[]> | null = null
   /** Each slot's camo use frames, ascending (carriedEquipment[].uses of the camo family), indexed on first use. */
   private camoUsesBySlot: Map<number, number[]> | null = null
-  /** Each slot's shot frames, ascending (the document's shots), indexed on first use: they reveal a cloaked wearer. */
-  private shotsBySlot: Map<number, number[]> | null = null
+  /** The camo amounts (`CamoAmounts`): the slots' camo episodes and shots, indexed on first use. */
+  private readonly camoAmounts = new CamoAmounts()
   /** The game's shield impact generator, from the weapon library (created once it is known). */
   private hitAssets: ShieldHitAssets | null = null
   /** The shield events' generators, from the weapon library (created once it is known). */
@@ -107,7 +109,7 @@ export class BodyFx3d {
     this.lives = null
     this.episodesBySlot = null
     this.camoUsesBySlot = null
-    this.shotsBySlot = null
+    this.camoAmounts.reset()
   }
 
   dispose(): void {
@@ -150,12 +152,9 @@ export class BodyFx3d {
     else {
       if (!this.episodesBySlot) this.episodesBySlot = indexEpisodesBySlot(this.ctx.doc.equipmentEpisodes)
       equipFxAt(this.episodesBySlot.get(slot) ?? NO_EPISODES, slot, frame, fps, s.equip)
-      // The wearer's own shots drop the camo at once and it climbs back (`camoRevealAt`).
-      if (s.equip.camo > 0) {
-        if (!this.shotsBySlot) this.shotsBySlot = shotFramesBySlot(this.ctx.doc)
-        const shots = this.shotsBySlot.get(slot)
-        if (shots) s.equip.camo *= camoRevealAt(shots, frame, fps)
-      }
+      // The camo amount: toward the episode's goal at the wearer's rate, dinged by his shots (`camoAmountAt`).
+      const camo = this.camoAmounts.at(this.ctx.doc, slot, frame, fps)
+      if (camo !== null) s.equip.camo = camo
     }
     s.phase = frame / fps
     // Team as seen by the page's player, not the tracked player: switching viewpoint or camera
@@ -333,6 +332,37 @@ export function overshieldLoopAge(look: Pick<ShieldEventLook, 'delay' | 'duratio
   const t = age - look.delay
   if (t < 0 || !(look.duration > 0)) return age
   return look.delay + (t % look.duration)
+}
+
+/**
+ * CamoAmounts: each slot's camo amount at a frame (`camoAmountAt`) with the library's camo rule and
+ * dings (`activeCamo3d.camoRule`, `camoDing`), from the slot's camo episodes and shots, indexed once
+ * per document. The body (`BodyFx3d.at`) and the weapon effects' camo gate read the same answer.
+ */
+export class CamoAmounts {
+  private doc: unknown = null
+  private camoBySlot: Map<number, Episode[]> = new Map()
+  private shotsBySlot: Map<number, CamoShots> | null = null
+
+  /** reset: the next read indexes the document again. */
+  reset(): void {
+    this.doc = null
+  }
+
+  /** at: slot `slot`'s amount at frame `f`; null before the library's rule is read (the caller keeps the episode's goal). */
+  at(doc: Pick<ActionContext['doc'], 'equipmentEpisodes' | 'shots'>, slot: number, f: number, fps: number): number | null {
+    const rule = camoRule()
+    if (!rule) return null
+    if (this.doc !== doc) {
+      this.doc = doc
+      this.camoBySlot = camoEpisodesBySlot(doc.equipmentEpisodes)
+      this.shotsBySlot = null
+    }
+    const camo = this.camoBySlot.get(slot)
+    if (!camo) return 0
+    if (!this.shotsBySlot) this.shotsBySlot = camoShotsBySlot(doc.shots, (w) => camoDing(w ? weaponModelKey(w) : null))
+    return camoAmountAt(camo, this.shotsBySlot.get(slot), f, fps, rule)
+  }
 }
 
 /** shotFramesBySlot: each slot's shot frames (the document's shots, the shot effects' source), ascending. */

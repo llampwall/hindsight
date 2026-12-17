@@ -22,13 +22,19 @@
  *
  * The distortion is bitm 2178e580, exported by the weapon library (Go `weapons.ActiveCamo`, schema 80,
  * matching the Library's export pixel for pixel) and read by `loadCamoDistortion`; a flat texture
- * stands in until it arrives. The amount is the episode's strength (`equip3d.equipFxAt`) dinged by
- * the wearer's own shots (`equip3d.camoRevealAt`). NOT YET: the sprint collapse (speed curve) and
- * the per-weapon ding. docs/TODO.md.
+ * stands in until it arrives. The same entry carries the Spartan's camo rule (`camoRule`, the
+ * amount's ramp and the weapons' dings, `equip3d.camoAmountAt`) and his glgo row's three look curves
+ * (`camoLook`, exe 0x1409b4a08 in the Library, `libtool camo`): the amount becomes the cbuffer's
+ * activeCamoFactor, .x = saturate(ValueToTransparency) the share of the body replaced by the
+ * distorted scene (the overlay's alpha), .y/.z = saturate(ValueToDistortion) and .w = TextureStrength
+ * scaling the distortion texture's offset. NOT YET: the sprint collapse (speed curve) and the
+ * distortion's second term (the pixel's third input). docs/TODO.md.
  */
 import * as THREE from 'three'
 
+import type { CamoRule } from './equip3d'
 import { IndexField, libraryTexture, type FetchJson } from './indexField3d'
+import { propertyAt, type ParticleFunction } from './weaponIdleEffects3dModel'
 
 /** The level's distortion texture, bitm 2178e580 (glgo level 2), exported as fx-2178e580.png (schema 80). */
 export const CAMO_DISTORT_BITM = '2178e580'
@@ -36,8 +42,6 @@ export const CAMO_DISTORT_BITM = '2178e580'
 export const CAMO_LEVEL_SPARTAN = { row: 2, distortionScale: [0.5, 0.5] as const, distortionTranslateSpeed: [0.05, 0] as const }
 /** The Elite's row (values not ported: no Elite wearer in the theater). */
 export const CAMO_ROW_ELITE = 4
-/** INFERRED (Library stand-in, OPEN there): the UV offset strength of the distortion term. */
-export const CAMO_OFFSET_STRENGTH = 0.05
 
 /** The trigger's place in the opaque pass: after the level and everything else, before a camo'd body. */
 export const CAMO_GRAB_ORDER = 5
@@ -65,25 +69,27 @@ void main() {
   #include <logdepthbuf_vertex>
 }`
 
-// The gradient term (activeCamoFactor.y/.z) is OPEN in the Library and not drawn.
+// camoFactor is the game's activeCamoFactor (`camoLook`): .x the overlay's alpha (the body's share
+// replaced by the distorted scene, shbc a8648a5b's lerp), .yz times .w the distortion texture's offset
+// (Library active-camo.md 3.0b, L497-538). Not drawn: the offset's other term, (.y, .z) times the
+// pixel's third input (docs/TODO.md). The texture's 0.5 center is this viewer's reading (INFERRED).
 const FRAG = /* glsl */ `
 #include <logdepthbuf_pars_fragment>
 uniform sampler2D sceneTex;
 uniform sampler2D distortTex;
 uniform vec2 distortScale;
 uniform vec2 distortSpeed;
-uniform float offsetStrength;
 uniform float time;
-uniform float camoAmount;
+uniform vec4 camoFactor;
 varying vec2 vUv;
 varying vec4 vClip;
 void main() {
   #include <logdepthbuf_fragment>
   vec2 screenUV = (vClip.xy / vClip.w) * 0.5 + 0.5;
   vec2 duv = vUv * distortScale + distortSpeed * time;
-  vec2 off = (texture2D(distortTex, duv).rg - 0.5) * offsetStrength;
+  vec2 off = (texture2D(distortTex, duv).rg - 0.5) * camoFactor.yz * camoFactor.w;
   vec3 col = texture2D(sceneTex, clamp(screenUV + off, 0.0, 1.0)).rgb;
-  gl_FragColor = vec4(col, camoAmount);
+  gl_FragColor = vec4(col, camoFactor.x);
 }`
 
 /** The level's distortion texture once the library's is read (`loadCamoDistortion`). */
@@ -99,8 +105,11 @@ let distortBase: string | null = null
 export function loadCamoDistortion(base: string, fetchJson?: FetchJson): void {
   if (distortBase === base) return
   distortBase = base
+  camo = null
   void new IndexField(base, parseActiveCamo, fetchJson).read().then((t) => {
     if (!t || distortBase !== base) return
+    camo = t
+    if (!t.file) return
     const tex = libraryTexture(`${base}/${t.file}`, (err) => console.warn('replay 3D: active camo distortion unavailable', t.file, err))
     // D3D's convention, as the other effect textures: v = 0 is the first row.
     tex.flipY = false
@@ -114,11 +123,81 @@ export function loadCamoDistortion(base: string, fetchJson?: FetchJson): void {
   })
 }
 
-/** parseActiveCamo: the distortion texture of the library index's `active_camo`, null without one. */
-export function parseActiveCamo(doc: unknown): { file: string; srgb: boolean } | null {
-  const d = (doc as { active_camo?: { distortion?: { file?: unknown; srgb?: unknown } } | null } | null)?.active_camo?.distortion
-  if (!d || typeof d.file !== 'string') return null
-  return { file: d.file, srgb: d.srgb === true }
+/** The library index's `active_camo` (Go `weapons.ActiveCamo`) as the view reads it. */
+export interface ActiveCamoData {
+  /** The distortion texture's file, null without one. */
+  file: string | null
+  srgb: boolean
+  /** The Spartan's camo rule (bipd +0xc18), null from a library without it (schema < 129). */
+  rule: CamoRule | null
+  /** The glgo row's curves on the amount: transparency (.x), distortion (.y/.z), texture strength (.w). */
+  transparency: ParticleFunction | null
+  distortion: ParticleFunction | null
+  textureStrength: ParticleFunction | null
+  /** Each weapon key's "active camo ding" (weap +0xb78). */
+  dings: Readonly<Record<string, number>>
+}
+
+function particleFunction(v: unknown): ParticleFunction | null {
+  const f = v as Partial<ParticleFunction> | null | undefined
+  return f && typeof f.type === 'number' && typeof f.min === 'number' && typeof f.max === 'number' ? (f as ParticleFunction) : null
+}
+
+/** parseActiveCamo: the library index's `active_camo`, null without one. */
+export function parseActiveCamo(doc: unknown): ActiveCamoData | null {
+  const c = (doc as { active_camo?: Record<string, unknown> | null } | null)?.active_camo
+  if (!c || typeof c !== 'object') return null
+  const d = c.distortion as { file?: unknown; srgb?: unknown } | undefined
+  const time = c.interpolationTime
+  const min = c.minimumDinged
+  const dings: Record<string, number> = {}
+  if (c.dings && typeof c.dings === 'object') {
+    for (const [k, v] of Object.entries(c.dings as Record<string, unknown>)) if (typeof v === 'number' && Number.isFinite(v)) dings[k] = v
+  }
+  return {
+    file: d && typeof d.file === 'string' ? d.file : null,
+    srgb: d?.srgb === true,
+    rule: typeof time === 'number' && time > 0 && typeof min === 'number' ? { interpolationTime: time, minimumDinged: min } : null,
+    transparency: particleFunction(c.transparency),
+    distortion: particleFunction(c.distortionCurve),
+    textureStrength: particleFunction(c.textureStrength),
+    dings,
+  }
+}
+
+/** The library's camo entry once read (`loadCamoDistortion`). */
+let camo: ActiveCamoData | null = null
+
+/** camoRule: the Spartan's camo rule from the weapon library, null until read or without it. */
+export function camoRule(): CamoRule | null {
+  return camo?.rule ?? null
+}
+
+/**
+ * camoDing: weapon key `key`'s "active camo ding" (weap +0xb78), 0 for a weapon the library does not
+ * list (a vehicle weapon, an unknown key): its shot then takes only the minimum dinged amount.
+ */
+export function camoDing(key: string | null | undefined): number {
+  return (key ? camo?.dings[key] : undefined) ?? 0
+}
+
+const saturate = (v: number): number => Math.min(1, Math.max(0, v))
+
+/**
+ * camoLook: the game's activeCamoFactor for camo amount `amount` (Library `libtool camo`, exe
+ * 0x1409b4a08): x = saturate(ValueToTransparency), y = z = saturate(ValueToDistortion), w =
+ * TextureStrength, each min + (max - min) x f(amount). Until the curves are read: x = the amount,
+ * no distortion.
+ */
+export function camoLook(amount: number, out: THREE.Vector4 = new THREE.Vector4()): THREE.Vector4 {
+  const at = () => amount
+  const t = camo?.transparency
+  const d = camo?.distortion
+  const s = camo?.textureStrength
+  const x = t ? saturate(propertyAt(t, at)) : saturate(amount)
+  const y = d ? saturate(propertyAt(d, at)) : 0
+  const w = s ? propertyAt(s, at) : 0
+  return out.set(x, y, y, w)
 }
 
 /** A flat distortion (no offset) until the library's is read. */
@@ -244,9 +323,8 @@ function camoMaterial(): THREE.ShaderMaterial {
       distortTex: { value: distortTexture() },
       distortScale: { value: new THREE.Vector2(lvl.distortionScale[0], lvl.distortionScale[1]) },
       distortSpeed: { value: new THREE.Vector2(lvl.distortionTranslateSpeed[0], lvl.distortionTranslateSpeed[1]) },
-      offsetStrength: { value: CAMO_OFFSET_STRENGTH },
       time: { value: 0 },
-      camoAmount: { value: 0 },
+      camoFactor: { value: new THREE.Vector4() },
     },
     vertexShader: VERT,
     fragmentShader: FRAG,
@@ -375,7 +453,8 @@ function overlayParts(
 
 /**
  * showCamo sets the player's camo amount this frame (0: none, 1: fully camouflaged): the overlay
- * and the trigger draw while it is above zero, and his own meshes draw after the copy.
+ * and the trigger draw while it is above zero, and his own meshes draw after the copy; the overlay
+ * draws the amount's look (`camoLook`).
  */
 export function showCamo(c: CamoOverlay, amount: number, timeSec: number): void {
   const on = amount > 0
@@ -386,7 +465,7 @@ export function showCamo(c: CamoOverlay, amount: number, timeSec: number): void 
   }
   c.amount = amount
   const u = c.material.uniforms
-  u.camoAmount!.value = amount
+  camoLook(amount, u.camoFactor!.value as THREE.Vector4)
   u.time!.value = timeSec
   if (grab.texture && u.sceneTex!.value !== grab.texture) u.sceneTex!.value = grab.texture
 }

@@ -225,12 +225,13 @@ describe('wearSpartan', () => {
     showBodyFx(a, bodyFx(0.5))
     expect(camo.material.visible).toBe(true)
     expect(camo.triggerMaterial.visible).toBe(true)
-    expect(camo.material.uniforms.camoAmount!.value).toBe(0.5)
+    // Before the library's curves are read, the look's .x is the amount itself (camoLook).
+    expect((camo.material.uniforms.camoFactor!.value as THREE.Vector4).x).toBe(0.5)
     expect(camo.bodies.every((b) => b.mesh.renderOrder === CAMO_BODY_ORDER)).toBe(true)
     // The armor's own material is left as it is: no new program.
     expect([m.transparent, m.depthWrite, m.opacity, m.version]).toEqual([false, true, 1, version])
     showBodyFx(a, bodyFx(1))
-    expect(camo.material.uniforms.camoAmount!.value).toBe(1)
+    expect((camo.material.uniforms.camoFactor!.value as THREE.Vector4).x).toBe(1)
     expect(a.shell?.material.uniforms.uCamo.value).toBe(1)
     showBodyFx(a, null)
     expect(camo.material.visible).toBe(false)

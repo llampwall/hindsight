@@ -13,6 +13,7 @@ import (
 	"context"
 	"image"
 	"image/png"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -35,9 +36,31 @@ func TestActiveCamoDistortionFromGame(t *testing.T) {
 	}
 	defer func() { _ = a.Close() }()
 	dir := t.TempDir()
-	c := readActiveCamo(context.Background(), a, dir)
+	c := readActiveCamo(context.Background(), a, dir, []string{"00008593", "2d9b38f8"})
 	if c == nil {
 		t.Fatal("no active camo distortion")
+	}
+	// The Library's `libtool camo` (CONFIRMED): Spartan level 2, 2.0 s, minimum 0; BR75 ding 1.0,
+	// Energy Sword 0.1; the level-2 curves at amount 0.5: transparency 0.490, distortion 0.395,
+	// texture strength 0.305.
+	if c.Level != 2 || c.InterpolationTime != 2 || c.MinimumDinged != 0 {
+		t.Errorf("Spartan camo: level %d, %v s, minimum %v", c.Level, c.InterpolationTime, c.MinimumDinged)
+	}
+	if c.Dings["00008593"] != 1 || math.Abs(float64(c.Dings["2d9b38f8"])-0.1) > 1e-6 {
+		t.Errorf("dings %v", c.Dings)
+	}
+	for name, want := range map[string]struct {
+		f *himap.FonctionParticule
+		v float64
+	}{"transparency": {c.Transparency, 0.490}, "distortion": {c.DistortionCurve, 0.395}, "texture strength": {c.TextureStrength, 0.305}} {
+		if want.f == nil || len(want.f.Curves) == 0 {
+			t.Errorf("%s: no curve", name)
+			continue
+		}
+		got := float64(want.f.Min) + float64(want.f.Max-want.f.Min)*curveAtForTest(want.f.Curves[0], 0.5)
+		if math.Abs(got-want.v) > 0.002 {
+			t.Errorf("%s at 0.5: %.4f, Library %.3f", name, got, want.v)
+		}
 	}
 	if c.Distortion.File != "fx-2178e580.png" {
 		t.Errorf("file %s", c.Distortion.File)
@@ -71,6 +94,22 @@ func TestActiveCamoDistortionFromGame(t *testing.T) {
 	if diff > 0 {
 		t.Errorf("export differs from the Library's on %d pixels (max %d)", diff, max)
 	}
+}
+
+// curveAtForTest evaluates a multi-spline at x: the first piece ending at or past x, its
+// coefficients from the highest degree (himap courbesMultiSpline). Kind-10 pieces are not read.
+func curveAtForTest(segs []himap.SegmentCourbe, x float64) float64 {
+	for _, s := range segs {
+		if x > float64(s.End) {
+			continue
+		}
+		v := 0.0
+		for _, c := range s.Coefs {
+			v = v*x + float64(c)
+		}
+		return v
+	}
+	return math.NaN()
 }
 
 func decodePNG(t *testing.T, path string) image.Image {
