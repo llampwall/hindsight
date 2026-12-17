@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { EQUIP_FAMILY_CAMO, EQUIP_FAMILY_OVERSHIELD } from '../model/equipmentFx'
-import { equipFxAt, indexEpisodesBySlot, NO_EQUIP_FX, type EquipFx } from './equip3d'
+import { camoRevealAt, equipFxAt, indexEpisodesBySlot, NO_EQUIP_FX, type EquipFx } from './equip3d'
 
 const FPS = 10
 const fresh = (): EquipFx => ({ ...NO_EQUIP_FX })
@@ -72,5 +72,23 @@ describe('indexEpisodesBySlot', () => {
         expect(indexed).toEqual(whole)
       }
     }
+  })
+})
+
+describe('camoRevealAt', () => {
+  // FPS 10: the 2 s ramp is 20 frames.
+  it('is whole with no shot in reach', () => {
+    expect(camoRevealAt([], 100, FPS)).toBe(1)
+    expect(camoRevealAt([50], 100, FPS)).toBe(1)
+    expect(camoRevealAt([150], 100, FPS)).toBe(1)
+  })
+  it('drops to the floor on the shot and climbs back over the interpolation time', () => {
+    expect(camoRevealAt([100], 100, FPS)).toBe(0)
+    expect(camoRevealAt([100], 110, FPS)).toBeCloseTo(0.5)
+    expect(camoRevealAt([100], 120, FPS)).toBe(1)
+  })
+  it('a burst holds it down from its last shot', () => {
+    expect(camoRevealAt([100, 102, 104], 104, FPS)).toBe(0)
+    expect(camoRevealAt([100, 102, 104], 114, FPS)).toBeCloseTo(0.5)
   })
 })

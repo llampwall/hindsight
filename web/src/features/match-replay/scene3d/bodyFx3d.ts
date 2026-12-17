@@ -15,7 +15,7 @@ import * as THREE from 'three'
 
 import type { ActionContext } from './actionScene3d'
 import { NO_IMPACTS, type BodyFxState } from './bodyShell3d'
-import { equipFxAt, indexEpisodesBySlot, NO_EQUIP_FX, type Episode } from './equip3d'
+import { camoRevealAt, equipFxAt, indexEpisodesBySlot, NO_EQUIP_FX, type Episode } from './equip3d'
 import { eventLive, type BodyEventName, type HealthPlay, type ShieldEventPlay } from './shieldEventShell3d'
 import { ShieldEventAssets, ShieldHitAssets, type ShieldEventLook, type ShieldHealthLook, type ShieldHitLook } from './shieldGenerator3d'
 import { ShieldImpacts, type FlightLine } from './shieldImpacts3d'
@@ -66,6 +66,8 @@ export class BodyFx3d {
   private episodesBySlot: Map<number, readonly Episode[]> | null = null
   /** Each slot's camo use frames, ascending (carriedEquipment[].uses of the camo family), indexed on first use. */
   private camoUsesBySlot: Map<number, number[]> | null = null
+  /** Each slot's shot frames, ascending (the document's shots), indexed on first use: they reveal a cloaked wearer. */
+  private shotsBySlot: Map<number, number[]> | null = null
   /** The game's shield impact generator, from the weapon library (created once it is known). */
   private hitAssets: ShieldHitAssets | null = null
   /** The shield events' generators, from the weapon library (created once it is known). */
@@ -105,6 +107,7 @@ export class BodyFx3d {
     this.lives = null
     this.episodesBySlot = null
     this.camoUsesBySlot = null
+    this.shotsBySlot = null
   }
 
   dispose(): void {
@@ -147,6 +150,12 @@ export class BodyFx3d {
     else {
       if (!this.episodesBySlot) this.episodesBySlot = indexEpisodesBySlot(this.ctx.doc.equipmentEpisodes)
       equipFxAt(this.episodesBySlot.get(slot) ?? NO_EPISODES, slot, frame, fps, s.equip)
+      // The wearer's own shots drop the camo at once and it climbs back (`camoRevealAt`).
+      if (s.equip.camo > 0) {
+        if (!this.shotsBySlot) this.shotsBySlot = shotFramesBySlot(this.ctx.doc)
+        const shots = this.shotsBySlot.get(slot)
+        if (shots) s.equip.camo *= camoRevealAt(shots, frame, fps)
+      }
     }
     s.phase = frame / fps
     // Team as seen by the page's player, not the tracked player: switching viewpoint or camera
@@ -324,6 +333,18 @@ export function overshieldLoopAge(look: Pick<ShieldEventLook, 'delay' | 'duratio
   const t = age - look.delay
   if (t < 0 || !(look.duration > 0)) return age
   return look.delay + (t % look.duration)
+}
+
+/** shotFramesBySlot: each slot's shot frames (the document's shots, the shot effects' source), ascending. */
+export function shotFramesBySlot(doc: Pick<ActionContext['doc'], 'shots'>): Map<number, number[]> {
+  const out = new Map<number, number[]>()
+  for (const s of doc.shots ?? []) {
+    const list = out.get(s.slot)
+    if (list) list.push(s.t)
+    else out.set(s.slot, [s.t])
+  }
+  for (const list of out.values()) list.sort((a, b) => a - b)
+  return out
 }
 
 /** camoUsesBySlot: each slot's camo use frames, ascending (the uses `Equipment3d` plays the activate effect from). */

@@ -22,8 +22,9 @@
  *
  * The distortion is bitm 2178e580, exported by the weapon library (Go `weapons.ActiveCamo`, schema 80,
  * matching the Library's export pixel for pixel) and read by `loadCamoDistortion`; a flat texture
- * stands in until it arrives. NOT YET: the sprint collapse (speed curve) and the per-weapon fire
- * ding: the amount is the episode's strength (`equip3d.equipFxAt`). docs/TODO.md.
+ * stands in until it arrives. The amount is the episode's strength (`equip3d.equipFxAt`) dinged by
+ * the wearer's own shots (`equip3d.camoRevealAt`). NOT YET: the sprint collapse (speed curve) and
+ * the per-weapon ding. docs/TODO.md.
  */
 import * as THREE from 'three'
 
@@ -37,8 +38,6 @@ export const CAMO_LEVEL_SPARTAN = { row: 2, distortionScale: [0.5, 0.5] as const
 export const CAMO_ROW_ELITE = 4
 /** INFERRED (Library stand-in, OPEN there): the UV offset strength of the distortion term. */
 export const CAMO_OFFSET_STRENGTH = 0.05
-/** INFERRED (Library stand-in, OPEN there: no regrowth field in the tags): amount recovered per second after a ding. */
-export const CAMO_RECOVERY_PER_SEC = 0.5
 
 /** The trigger's place in the opaque pass: after the level and everything else, before a camo'd body. */
 export const CAMO_GRAB_ORDER = 5
