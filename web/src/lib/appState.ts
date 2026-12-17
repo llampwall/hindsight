@@ -22,7 +22,7 @@ export type MatchStage =
   | { stage: 'error'; message: string }
 
 export interface AppState {
-  route: 'home' | 'list' | 'match'
+  route: 'home' | 'list' | 'match' | 'lab'
   matchId?: string
   setup?: string
   match?: MatchStage
