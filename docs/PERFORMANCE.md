@@ -920,3 +920,24 @@ The lamp loop is about 1.5 ms at this view on this build (section 12 read 5 ms o
 884; the atlas read without an integer divide is the change between, INFERRED to be most of the
 difference). The lamp shadow and gobo taps cost little: replacing them is not worth it. Unpaired reads
 this session swung 19 to 22 ms on the same paused frame; paired reads are the ones to trust.
+
+## 16. Fewer map triangles from the game's own levels (hindsight-opus, 2026-12-17)
+
+Aquarius 139134df, the app at its defaults, paused at 28.9 s (the first-person view of sections 14-15).
+Triangles are exact; the scene GPU is three reads of 40 frames each and only good to about 1 ms
+across loads. `libtool lod ctf_aquarius -rank`: the bake is 18.3 M finest triangles (4.2 M at every
+mesh's coarsest): foliage 5.3 M (Jordan's coarsest mark), meshes placed 16+ times (instanced, the
+game's distance pick) 6.5 M, meshes placed fewer times (baked at the finest into the merged map) about
+6.5 M. CONFIRMED as measured.
+
+| Build / rows | Scene triangles | Scene GPU ms |
+|---|---|---|
+| main c726aedd | 34.56 M | 23.84, 23.71, 23.32 |
+| main + trial rows: 8 heaviest instanced meshes at coarsest (`bfc38c84`, `ad65ee7c`, `24353a02`, `6602cb8a`, `61d6d83d`, `962b2b4d`, `7d38b5ff`, `db7458a1`) | 30.35 M | 22.01, 23.09, 22.64 |
+| branch `worktree-agent-ac6a5421cacdc035f` (ead28f6d: a mesh under 16 placements with 4,000+ finest triangles and a coarser level goes instanced; BuildFormat 157) | 30.19 M | 21.62, 22.73, 23.18 |
+
+The export change moved 451 of the 1,373 merged source meshes out (922 left); 28 instanced nodes are
+kept at their finest because their layered material has its own texture list and a level batch needs
+two more texture units (`plantBatch3d.ts:402`, `layerBatch3d.ts:131-134`). The 8 pins cut 4.2 M and the
+export change 4.4 M: each about 1 ms. Neither is merged: the export change has not had its look, and
+the pins are Jordan's call (the trial rows were cleared).
