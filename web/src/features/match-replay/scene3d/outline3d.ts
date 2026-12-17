@@ -27,11 +27,21 @@
  *  - the occlusion fade: the style's occlusion mode 1 draws where the player is seen and fades
  *    the line out over 7 u (from 0.15 u) behind whatever is in front of it; here a hidden
  *    player's line is drawn whole;
- *  - the composite: the game adds the line in its HDR target before the post pass, its color the
- *    team color x the style's intensity 2; here it is added over the image already in screen
- *    colors, at the team color itself (x 2 would clip there);
+ *  - the fill's occlusion term and its near-depth skip (c6e4eae7: scene device depth > 0.15): the
+ *    fill is drawn un-occluded (`PLAYER_FILL`), the term 1 everywhere, so a hidden player's fill
+ *    does not take mode 0's x 2.25 behind a wall;
  *  - "Scale Outline Distance With Zoom" (the style's flag 1): the thinning reads the player's
  *    depth without the zoom.
+ * THE FILL (`shbc c6e4eae7`, Library `libtool outline` "Composite"), inside the silhouette, in the
+ * line's pass: team color x fill intensity 0.3 at A = opacity x distance fade (to 0 by 30 u) x the
+ * four osgd 023bc98e patterns (`outlinePatterns3d`, written into the mask by the player's own mask
+ * material), composited as color A + scene (1 - A (1 - additiveness)). Line and fill go on after
+ * tone mapping and grading, in linear light where 1 is paper white, as both kernels do (they decode
+ * and re-encode their PQ output); the image here is in screen colors, so the pass decodes and
+ * re-encodes it. The line's color is the team color x the style's intensity (`LINE_INTENSITY`).
+ * The pass is the compositor's last but the HUD light: the shells (shield effects, camo) are in the
+ * scene under it, as the game's kernels run after its scene and its tone map.
+ *
  * Nothing is kept from one frame to the next: the scene re-adds the players every frame (`begin`,
  * `add`).
  */
@@ -45,6 +55,7 @@ import { disposeVariants, kindVariant } from './kindVariant3d'
 import { drawStamp } from './matrixWalk3d'
 import type { BodyFxState } from './bodyShell3d'
 import { LINE_FRAGMENT, QUAD_VERTEX, SUBJECT_FRAGMENT, SUBJECT_VERTEX } from './outlineShaders3d'
+import { patternUniforms, setPatternTime } from './outlinePatterns3d'
 import { skeletonOf, StandFigure } from './outlineStand3d'
 import { seeOccluded } from './playerHide3d'
 
@@ -68,6 +79,33 @@ export const SPECTATOR_OUTLINE = {
   distanceThinEnd: 15,
   distanceThinEndValue: 0.25,
 } as const
+/**
+ * The line's intensity on the team color: the ally style's (ostd 32f668d4) 2, the enemy's 1.6
+ * (`ocPerOutlineData.color = Color x Intensity`, exe 0x14055a0b5).
+ */
+export const LINE_INTENSITY = { ally: 2, enemy: 1.6 } as const
+
+/**
+ * The player fill. INFERRED (the lead's decision, docs/TODO.md): which ostd style the Theater gives a
+ * player is not settled (the spectator style 32f668d4 has fill occlusion mode 3, "do not draw", yet
+ * Theater footage shows a fill on every player), so the fill takes the player styles' common values
+ * (fill intensity 0.3 on every player style; fill opacity 1, which the request's opacity replaces;
+ * fill distance fade 0 to 30 u down to 0; additiveness the line style's 0.5) and is drawn
+ * un-occluded as the non-occluded friendly style ostd 2e3488db (fill occlusion mode 0) draws a
+ * visible player. Vertical fade off (2e3488db flags 0x2: bit 0 clear).
+ */
+export const PLAYER_FILL = {
+  intensity: 0.3,
+  distanceFadeStart: 0,
+  distanceFadeEnd: 30,
+  distanceFadeEndValue: 0,
+} as const
+
+/** fillAlpha: the fill's A for a player at `depth` with pattern factor `p` under opacity `opacity` (the TS mirror of LINE_FRAGMENT's fill). */
+export function fillAlpha(depth: number, p: number, opacity: number = SPECTATOR_OUTLINE.opacity): number {
+  return opacity * distanceRamp(depth, PLAYER_FILL.distanceFadeStart, PLAYER_FILL.distanceFadeEnd, PLAYER_FILL.distanceFadeEndValue) * p
+}
+
 /** The kernel's cap on a weight in pixels (`min(weight x scale, 6)`, b928f0b9). */
 export const MAX_WEIGHT_PX = 6
 
@@ -177,7 +215,7 @@ export class Outline3d {
   /** The frame's whole players' roots, listed (not adopted) for their one mask render (`drawMask`). */
   private readonly wholes = new THREE.Object3D()
   private readonly clear = new THREE.Color()
-  /** The team colors, in screen colors (the compositor has already converted them). */
+  /** The team colors, linear (the pass composites in linear light). */
   private readonly ally = new THREE.Color()
   private readonly enemy = new THREE.Color()
   private readonly frustum = new THREE.Frustum()
@@ -199,7 +237,9 @@ export class Outline3d {
           uWeight: { value: new THREE.Vector2(1, 0.1) },
           uThin: { value: new THREE.Vector3(SPECTATOR_OUTLINE.distanceThinStart, SPECTATOR_OUTLINE.distanceThinEnd, SPECTATOR_OUTLINE.distanceThinEndValue) },
           uFade: { value: new THREE.Vector3(SPECTATOR_OUTLINE.distanceFadeStart, SPECTATOR_OUTLINE.distanceFadeEnd, SPECTATOR_OUTLINE.distanceFadeEndValue) },
+          uFillFade: { value: new THREE.Vector3(PLAYER_FILL.distanceFadeStart, PLAYER_FILL.distanceFadeEnd, PLAYER_FILL.distanceFadeEndValue) },
           uBlend: { value: new THREE.Vector2(SPECTATOR_OUTLINE.opacity, SPECTATOR_OUTLINE.additiveness) },
+          uIntensity: { value: new THREE.Vector3(LINE_INTENSITY.ally, LINE_INTENSITY.enemy, PLAYER_FILL.intensity) },
           uAlly: { value: this.ally },
           uEnemy: { value: this.enemy },
         },
@@ -226,9 +266,18 @@ export class Outline3d {
     this.linePass.enabled = on
   }
 
-  /** begin empties the frame's player list. */
-  begin(): void {
+  /** begin empties the frame's player list and sets the fill patterns' clock to game time `timeSec` (s). */
+  begin(timeSec = 0): void {
     this.count = 0
+    setPatternTime(timeSec)
+  }
+
+  /**
+   * setOpacity sets the outline request's opacity, which replaces both the line's and the fill's
+   * (exe 0x1404a48c8: request +0x20 into rec 0x14 and rec 0x5c).
+   */
+  setOpacity(opacity: number): void {
+    ;((this.lineQuad.material as THREE.ShaderMaterial).uniforms.uBlend.value as THREE.Vector2).x = opacity
   }
 
   /**
@@ -239,8 +288,8 @@ export class Outline3d {
    */
   add(root: THREE.Object3D, fx: BodyFxState): void {
     if (fx.ally === null) return
-    // The team's screen color: the chosen disposition entry's outline color (linear, to sRGB).
-    ;(fx.ally ? this.ally : this.enemy).copy(fx.outlineColor).convertLinearToSRGB()
+    // The team's color: the chosen disposition entry's outline color, linear.
+    ;(fx.ally ? this.ally : this.enemy).copy(fx.outlineColor)
     const s = this.subjects[this.count] ?? (this.subjects[this.count] = { root, skeleton: null, ally: false })
     s.root = root
     s.skeleton = null
@@ -360,6 +409,7 @@ export class Outline3d {
     seeOccluded(this.camera.layers)
     try {
       const plan = this.plan(read.height)
+      maskHeight.value = read.height
       let stands = 0
       // The whole players are dressed in their mask materials and drawn together, in one render of a
       // holder that lists their roots as its children (`wholes`: it does not adopt them, their
@@ -375,6 +425,10 @@ export class Outline3d {
           if (plan[i] === 'skip') continue
           const s = this.subjects[i]
           const m = this.materialOf(i)
+          // The player's screenPos (exe 0x14055a1cc): its center through the view-projection, as
+          // (-0.5 ndc.x width, 0.5 ndc.y height); the group's origin is the body's center (`AVATAR_RADIUS`).
+          this.center.setFromMatrixPosition(s.root.matrixWorld).applyMatrix4(this.viewProj)
+          ;(m.uniforms.uScreenPos.value as THREE.Vector2).set(-0.5 * this.center.x * read.width, 0.5 * this.center.y * read.height)
           if (plan[i] === 'stand') {
             this.placeStand(stands++, s.skeleton as THREE.Skeleton, m)
             continue
@@ -484,13 +538,19 @@ export class Outline3d {
   }
 }
 
-/** subjectMaterial: a player's mask material (bones and poses of the frame). */
+/** The mask's height in pixels, shared by every mask material (the pattern pixel's y is from the top, as D3D's). */
+const maskHeight = { value: 1 }
+
+/** subjectMaterial: a player's mask material (bones and poses of the frame), with the fill's pattern samplers. */
 function subjectMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     vertexShader: SUBJECT_VERTEX,
     fragmentShader: SUBJECT_FRAGMENT,
     uniforms: {
       uSide: { value: new THREE.Vector3() },
+      uScreenPos: { value: new THREE.Vector2() },
+      uMaskHeight: maskHeight,
+      ...patternUniforms,
     },
     side: THREE.DoubleSide,
     blending: THREE.NoBlending,

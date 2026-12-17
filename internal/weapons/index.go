@@ -155,6 +155,9 @@ type Index struct {
 	// ActiveCamo: the camo level's distortion texture (active_camo.go, glgo 003ef767 level 2, bitm
 	// 2178e580); nil when unreadable (the view draws the camo undistorted).
 	ActiveCamo *ActiveCamo `json:"active_camo"`
+	// OutlinePatterns: the Outline Service Globals' pattern bitmaps (outline_patterns.go, osgd 023bc98e)
+	// with their sizes, for the player outline fill; nil when unreadable (the fill draws unpatterned).
+	OutlinePatterns *OutlinePatterns `json:"outline_patterns"`
 	// Equipment: per equipment family of the title's manifest whose pad items share one model, the
 	// model key of that model (equipment.go), for the items a power-up or equipment pad publishes
 	// by family. Always written, empty included: an index without the field predates it and is
@@ -554,7 +557,9 @@ const EquipmentRuleCurrent = 2
 // 126 (feat/equipment-overlays): the Spartan body carries every carried equipment's third-person
 // activation animation (eqip abilities[0] +0x328, baked as `<mode>:<class>:<action>`) and the asset
 // extras' equipmentActivation (family -> action); a 125 library plays no third-person activation.
-const SchemaCurrent = 126
+// 127 (fix/shield-fill): outline_patterns, the osgd 023bc98e pattern bitmaps (10e083fe, e97972df,
+// 50724b27) with their sizes; a 126 library has none, so the player outline fill draws unpatterned.
+const SchemaCurrent = 127
 
 // NewIndex builds the library index for the built model keys (weapon families only; the Spartan
 // is always present by its fixed key).
