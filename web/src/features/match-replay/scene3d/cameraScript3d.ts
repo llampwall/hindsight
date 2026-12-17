@@ -18,7 +18,8 @@
  * The LENS: a key's optional `aperture` (f-number) and `focus` point give the pose a focus
  * distance and an f-number for the depth of field pass (`dof3d.ts`); no aperture on any key, no
  * depth of field. The optional top-level `shakes` add a deterministic jolt (`shakeAt`) on top of
- * the pose's orientation. Both are pure functions of script time, like the rest of the pose.
+ * the pose's orientation, and the optional `noise` the game's steady OpenSimplex rotation noise
+ * (`noiseAt`, the map intro's). All are pure functions of script time, like the rest of the pose.
  * A key's optional `near` cuts the map nearer than it away (a cutaway through a wall, `mapCut3d`;
  * players and effects are never cut), and
  * the top-level `outlines: false` takes the team outline out of the shot (`scriptOutlines`), and
@@ -34,6 +35,7 @@ import { parseHolds, type Hold } from './hold3d'
 import { AIDS3D_ORDER, type Aids3d } from './aids3d'
 import { parseFilmLook, type FilmLook } from './filmLook3d'
 import { parseHeroLights, type HeroLight } from './heroLights3d'
+import { openSimplex2d, type OpenSimplex2d } from './openSimplex2d'
 import {
   CAMERA_WEIGHT_MIN_S,
   CAMERA_WEIGHT_STEP_MS,
@@ -126,6 +128,17 @@ export interface CameraShake {
   decay: number
   freq?: number
 }
+/**
+ * The game's camera rotation noise (`Cage_TransformOSNSetRotationOffsetScale`): a steady wobble
+ * whose peak offsets are these degrees, each lane one 2D OpenSimplex field (`openSimplex2d`,
+ * seeded by `seed`) read at (lane, script seconds). Lane 0 is yaw, 1 pitch, 2 roll (`noiseAt`).
+ */
+export interface CameraNoise {
+  yawDeg: number
+  pitchDeg: number
+  rollDeg: number
+  seed: number
+}
 export type PovMode = 'fp' | 'tp'
 export interface CameraPov { from: number; to: number; xuid: string; mode: PovMode }
 
@@ -138,6 +151,8 @@ export interface CameraScript {
   clock?: ScriptClock
   holds?: Hold[]
   shakes?: CameraShake[]
+  /** The game's steady rotation noise (`noiseAt`), added on top of the pose like `shakes`. */
+  noise?: CameraNoise
   /** An opt-in film look for the shot (`filmLook3d`); absent, the view's default look. */
   look?: FilmLook
   /** Hero light rigs on players while the script plays (`heroLights3d`). */
@@ -209,6 +224,8 @@ export const CAMERA_SHAKE_DECAY_MAX = 10000
 /** A shake's main frequency (Hz) is in (0, CAMERA_SHAKE_FREQ_MAX]; absent, CAMERA_SHAKE_FREQ_DEFAULT. */
 export const CAMERA_SHAKE_FREQ_MAX = 60
 export const CAMERA_SHAKE_FREQ_DEFAULT = 12
+/** A noise lane's peak offset (degrees) is in [0, CAMERA_NOISE_DEG_MAX]. */
+export const CAMERA_NOISE_DEG_MAX = 10
 /** A script's `deathHoldMs` (document ms) is in [0, CAMERA_SCRIPT_DEATH_HOLD_MAX_MS]. */
 export const CAMERA_SCRIPT_DEATH_HOLD_MAX_MS = 30000
 /** A key's `near` (world units): from 0.01 u (3 cm) to 10 u (30 m). */
@@ -469,6 +486,13 @@ export function parseCameraScript(raw: unknown, expectedMatchId?: string): Parse
     shakes = parsed.shakes
   }
 
+  let noise: CameraNoise | undefined
+  if (r.noise !== undefined) {
+    const parsed = parseNoise(r.noise)
+    if ('error' in parsed) return { ok: false, error: parsed.error }
+    noise = parsed.noise
+  }
+
   let look: FilmLook | undefined
   if (r.look !== undefined) {
     const parsed = parseFilmLook(r.look)
@@ -494,6 +518,7 @@ export function parseCameraScript(raw: unknown, expectedMatchId?: string): Parse
   if (clock !== undefined) script.clock = clock
   if (holds !== undefined) script.holds = holds
   if (shakes !== undefined) script.shakes = shakes
+  if (noise !== undefined) script.noise = noise
   if (look !== undefined) script.look = look
   if (lights !== undefined) script.lights = lights
   if (aids !== undefined) script.aids = aids
@@ -561,6 +586,49 @@ function parseShakes(raw: unknown): { shakes: CameraShake[] } | { error: string 
     shakes.push(out)
   }
   return { shakes }
+}
+
+/** Validates a raw `noise` object; returns a clean copy with only the known fields, or a short reason. */
+function parseNoise(raw: unknown): { noise: CameraNoise } | { error: string } {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return { error: 'noise must be an object' }
+  const r = raw as Record<string, unknown>
+  const out: CameraNoise = { yawDeg: 0, pitchDeg: 0, rollDeg: 0, seed: 0 }
+  for (const field of ['yawDeg', 'pitchDeg', 'rollDeg'] as const) {
+    const v = r[field]
+    if (!isFiniteNumber(v) || v < 0 || v > CAMERA_NOISE_DEG_MAX) {
+      return { error: `noise.${field} must be degrees in [0, ${CAMERA_NOISE_DEG_MAX}]` }
+    }
+    out[field] = v
+  }
+  if (!isFiniteNumber(r.seed) || !Number.isSafeInteger(r.seed)) return { error: 'noise.seed must be a safe integer' }
+  out.seed = r.seed
+  return { noise: out }
+}
+
+/** The OpenSimplex field per noise seed (its permutation is built once). */
+const noiseFields = new Map<number, OpenSimplex2d>()
+
+/**
+ * The game's camera rotation noise at script ms `sMs`, in degrees about the camera's own axes:
+ * lane i's offset is its peak times `noise2(i, t)` with t in script seconds (the game advances
+ * t by 1.0 * dt: one noise unit per second). CONFIRMED (the Library, exe static reads): the
+ * OpenSimplex 2D field, x = lane, y = t, peaks in degrees. INFERRED: lane 0 is yaw (about game Z),
+ * lane 1 pitch (about Y), lane 2 roll (about X), from the engine's Euler-to-quaternion taking
+ * the offsets in (z, y, x) order with Halo's +X forward and Z up.
+ */
+export function noiseAt(noise: CameraNoise | undefined, sMs: number): ShakeAngles {
+  if (!noise) return { yawDeg: 0, pitchDeg: 0, rollDeg: 0 }
+  let field = noiseFields.get(noise.seed)
+  if (!field) {
+    field = openSimplex2d(noise.seed)
+    noiseFields.set(noise.seed, field)
+  }
+  const t = sMs / 1000
+  return {
+    yawDeg: noise.yawDeg * field.noise2(0, t),
+    pitchDeg: noise.pitchDeg * field.noise2(1, t),
+    rollDeg: noise.rollDeg * field.noise2(2, t),
+  }
 }
 
 /** A shake's rotations at one time, in degrees about the camera's own axes (zero: no shake). */
@@ -1002,7 +1070,14 @@ function rawPose(script: CameraScript, sMs: number, subjects: ScriptSubjects, ba
   let b = k
   while (b + 1 < keys.length && !isCut(b + 1)) b++
 
-  const shake = shakeAt(script.shakes, sMs)
+  const jolt = shakeAt(script.shakes, sMs)
+  const wobble = noiseAt(script.noise, sMs)
+  // The camera turns by the sum of the jolts and the steady noise (both small offsets about its own axes).
+  const shake: ShakeAngles = {
+    yawDeg: jolt.yawDeg + wobble.yawDeg,
+    pitchDeg: jolt.pitchDeg + wobble.pitchDeg,
+    rollDeg: jolt.rollDeg + wobble.rollDeg,
+  }
   const apertures = apertureTrack(keys)
   const nears = nearTrack(keys, a, b)
   // A key's focus point: its own `focus`, else (or unresolved) its look point.

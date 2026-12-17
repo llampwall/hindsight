@@ -131,7 +131,7 @@ Test match: 491c8ccc (Forge CTF).
 - A whole-match export with sound sits in "Preparing" for minutes while the offline mix renders the whole range, and Cancel waits for the mix (`ReplayExportDialog.tsx` shows only an indeterminate pulse). Add mix progress and make the mix interruptible.
 - Camera scripts (`docs/design/camera-scripts-audit.md`) still need: "Raise path" and "Add cutaway" fixes for a flagged move, "Look at" centering the subject (6), keys and range on the timeline (7), retiming a key in place (8), the export panel (9), undo (10), shot presets (11), and folding the panel while a script plays.
 - Map intro flythrough (`web/src/features/match-replay/intro/`): fade lengths are not decoded, so `fade` is read but nothing fades; pending from the Library's new-decoder-manager.
-- Map intro flythrough: the game's rotation noise (OSN) on the intro cameras is not decoded; no wobble is added.
+- Map intro flythrough: the rotation noise's lane-to-axis order (lane 0 yaw, 1 pitch, 2 roll) and the 4 s floor holding the last pose are INFERRED (`mapIntro.ts`, `noiseAt`); not looked at on the app yet.
 - Map intro flythrough: not looked at yet on Jordan's app (Recharge: Start cut, End 5 s blend, three times, 15 s); the corner minimap stays shown during it, and players stand drawn at their spawns (the film frozen at the playback start); whether the game draws them during its flyby is OPEN with the Library.
 
 ## Decoder and match data
