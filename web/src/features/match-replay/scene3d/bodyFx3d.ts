@@ -17,7 +17,7 @@ import type { ActionContext } from './actionScene3d'
 import { NO_IMPACTS, type BodyFxState } from './bodyShell3d'
 import { equipFxAt, indexEpisodesBySlot, NO_EQUIP_FX, type Episode } from './equip3d'
 import { eventLive, type BodyEventName, type HealthPlay, type ShieldEventPlay } from './shieldEventShell3d'
-import { ShieldEventAssets, ShieldHitAssets, type ShieldHitLook } from './shieldGenerator3d'
+import { ShieldEventAssets, ShieldHitAssets, type ShieldEventLook, type ShieldHitLook } from './shieldGenerator3d'
 import { ShieldImpacts, type FlightLine } from './shieldImpacts3d'
 import { NO_SHIELD_FX } from './shields3d'
 import { toThree } from './tracks3d'
@@ -162,6 +162,8 @@ export class BodyFx3d {
       s.teamColor.setRGB(team.fx[0], team.fx[1], team.fx[2])
       s.outlineColor.setRGB(team.outline[0], team.outline[1], team.outline[2])
     }
+    // Read only by the body shell's continuous shimmer, which stands aside while the overshield's own
+    // generator holds (`overshieldLoopAge`); the generator draws in its own white colors.
     s.overshieldColor.copy(this.ctx.ink.of(inputs.inks.body.overshield)).lerp(WHITE, OVERSHIELD_WHITE)
     s.camoColor.copy(this.ctx.ink.of(inputs.inks.fx.core))
     this.makeAssets()
@@ -222,7 +224,7 @@ export class BodyFx3d {
     if (!assets) return live
     this.consider(assets, 'break', s.shield.breakAge, slot)
     this.consider(assets, 'recharge', s.shield.rechargeAge, slot)
-    this.consider(assets, 'overshield', s.equip.overshieldAge, slot)
+    this.consider(assets, 'overshield', overshieldLoopAge(assets.get('overshield'), s.equip.overshieldAge), slot)
     this.consider(assets, 'camo', camoAge, slot)
     return live
   }
@@ -298,6 +300,22 @@ export class BodyFx3d {
     if (!this.lives) this.lives = anchorLives(this.ctx.doc, riftStations(this.ctx.doc), (tl.warmup ?? 0) * fps)
     return lifeAt(this.lives, slot, frame) !== null
   }
+}
+
+/**
+ * overshieldLoopAge: the overshield effect's age (s) at episode age `age` (`EquipFx.overshieldAge`,
+ * -1 outside an episode). The game loops the overshield effect (pbfx b2024569 -> effe 83b65e01, part
+ * duration 1 s) for as long as the overshield property holds, so its generator (efge 5567ff61) draws
+ * through the whole episode: past its delay the age wraps on the part's duration. Its colors are the
+ * generator's own white table (color modes 0), not an ink. Its scales A and B stay at the events'
+ * stand-in 1 (`inputOf`; INFERRED): the document carries the overshield only as a binary episode, not
+ * its amount or its decay, so the decay through scale A is not drawn.
+ */
+export function overshieldLoopAge(look: Pick<ShieldEventLook, 'delay' | 'duration'> | null, age: number): number {
+  if (age < 0 || !look) return age
+  const t = age - look.delay
+  if (t < 0 || !(look.duration > 0)) return age
+  return look.delay + (t % look.duration)
 }
 
 /** camoUsesBySlot: each slot's camo use frames, ascending (the uses `Equipment3d` plays the activate effect from). */

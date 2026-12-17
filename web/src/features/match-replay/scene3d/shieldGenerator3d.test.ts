@@ -2,7 +2,7 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 
-import { camoUsesBySlot } from './bodyFx3d'
+import { camoUsesBySlot, overshieldLoopAge } from './bodyFx3d'
 import { frontPoint, litImpacts, makeShell, showShell, type BodyFxState } from './bodyShell3d'
 import {
   bandMask, colorAt, constantOf, evalCurve, parseShieldEvents, parseShieldHit, plasmaExponent, propertyAt, shieldExposure, slotColor, termColor,
@@ -369,6 +369,15 @@ describe('shield events (infinite-library c8fdc47, the trigger table)', () => {
     expect(shell.meshes.some((m) => m.visible)).toBe(false)
     showEventShell(shell, null, TEAM, 0)
     expect(shell.meshes.some((m) => m.visible)).toBe(false)
+  })
+
+  it('the overshield holds for its whole episode, looping its 1 s part', () => {
+    const over = { delay: 0, duration: 1 }
+    expect(overshieldLoopAge(over, -1)).toBe(-1)
+    expect(overshieldLoopAge(over, 0.4)).toBeCloseTo(0.4)
+    expect(overshieldLoopAge(over, 7.25)).toBeCloseTo(0.25)
+    expect(eventLive({ look: { ...eventLook(), name: 'overshield', duration: 1 }, age: overshieldLoopAge(over, 12.5) })).toBe(true)
+    expect(overshieldLoopAge(null, 3)).toBe(3)
   })
 
   it('a break under a running camo activation draws both, each on its own pass', () => {
