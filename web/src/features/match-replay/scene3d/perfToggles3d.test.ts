@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { afterEach, describe, expect, it } from 'vitest'
 
+import { MAP_TERM_UNIFORMS, setMapTerms } from './mapTerms3d'
 import { PERF_TOGGLES_DEFAULT, currentPerfToggles, installPerfToggles, readPerfToggles, type PerfToggles } from './perfToggles3d'
 
 const fresh = (): PerfToggles => ({ ...PERF_TOGGLES_DEFAULT })
@@ -19,6 +20,21 @@ describe('perfToggles3d', () => {
     expect(t).toEqual({ ...PERF_TOGGLES_DEFAULT, variant: false, shadows: false, pixelRatio: 0.5 })
     expect(readPerfToggles({ pixelRatio: 10 }, fresh()).pixelRatio).toBeNull()
     expect(readPerfToggles({ pixelRatio: NaN }, fresh()).pixelRatio).toBeNull()
+  })
+
+  it('reads the map shading knobs, on by default, into the shared uniforms', () => {
+    const keys = ['mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat'] as const
+    for (const k of keys) expect(PERF_TOGGLES_DEFAULT[k]).toBe(true)
+    const t = readPerfToggles({ mapLamps: false, mapLayers: false, mapFog: false, mapFlat: 'no' }, fresh())
+    expect(t).toEqual({ ...PERF_TOGGLES_DEFAULT, mapLamps: false, mapLayers: false, mapFog: false })
+    const a = MAP_TERM_UNIFORMS.uMapTermsA.value
+    const b = MAP_TERM_UNIFORMS.uMapTermsB.value
+    setMapTerms(t)
+    expect(MAP_TERM_UNIFORMS.uMapTermsA.value).toBe(a)
+    expect(a.toArray()).toEqual([0, 1, 0, 1])
+    expect(b.toArray()).toEqual([1, 0, 1, 1])
+    setMapTerms(fresh())
+    expect([...a.toArray(), ...b.toArray()]).toEqual([1, 1, 1, 1, 1, 1, 1, 1])
   })
 
   it('returns a field to its default once the console deletes it', () => {

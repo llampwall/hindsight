@@ -24,6 +24,7 @@ import { isSignedNormal, releaseTexels } from './ktx2Textures3d'
 import { LAYER_COMPOSE, LAYER_CUT_ALPHA, LAYER_INJECTIONS, LAYER_ROWS, LAYER_STRETCH_VERTEX, LAYER_VERTEX_HEAD, MAX_LAYERS } from './layeredMaterial'
 import { CHANNEL_STRIDE, CLIP_TEXEL, WET_HEIGHT_TEXEL, WET_HXFORM_TEXEL, COH_BASE_TEXEL, COH_TEXEL, COH_XFORM_TEXEL, CTL_UV2_TEXEL, CTL_UV2_XFORM_TEXEL, GLOW_TEXEL, HEAD_TEXEL, KEEP_METAL_TEXEL, KEEP_ROUGH_TEXEL, MACRO_CTL_K_TEXEL, MACRO_CTL_TEXEL, MACRO_CTL_XFORM_TEXEL, METER_GLOW_TEXEL, ROW_TEXELS, SAMPLE_ROLES, SLOT_TEXEL, WET_MXFORM_TEXEL, WET_NXFORM_TEXEL, WET_PUDDLE_TEXEL, WET_SLOT_TEXEL, WET_TEXEL, WET_TINT_TEXEL, type PlannedArray, type RoleArrays, type SampleRole } from './layeredPlan3d'
 import { LEVEL_HEIGHT_GLSL } from './levelHeight3d'
+import { MAP_SHADOW_GATE, MAP_TERM_UNIFORMS, MAP_TERMS_HEAD } from './mapTerms3d'
 
 /** The `userData` key that flags a merged material (probe copies included, which share it). */
 const MERGED_KEY = 'layersMerged'
@@ -312,6 +313,8 @@ export function fragmentHead(arrays: number, signed: readonly boolean[] = [], ro
 ${samplers}
 uniform highp sampler2D uParams;
 varying float vRow;
+// The console's map shading knobs (mapTerms3d): uniforms, never a new program.
+${MAP_TERMS_HEAD}
 // The coh texture's coordinates, vCoh: mesh UV0 (cCoh, layeredMaterial's prepareLayerUVs),
 // declared by LAYER_COMPOSE.
 #define LAYER_ROWS ${LAYER_ROWS}
@@ -374,7 +377,8 @@ vec3 layerColor(int k) {
 }
 
 vec3 layerNormal(int k) {
-  if (L_HAS_NRM(k) < 0.5) return vec3(0.0, 0.0, 1.0);
+  // mapDetail off (uMapTermsA.w 0): flat normals, no normal map read.
+  if (L_HAS_NRM(k) < 0.5 || uMapTermsA.w < 0.5) return vec3(0.0, 0.0, 1.0);
   return normalOf(layerSampleOnN(P_TEXEL(${SLOT_TEXEL} + 2 * k).zw, L_NXFORM(k), L_HAS_NRM(k)).rg, k);
 }
 
@@ -476,11 +480,13 @@ Surface layered() {
   // A Forge style row's own normal map rides the detail block's normal slot (a Forge row has no
   // detail block; layeredMerge3d's slotsOf), on the mask's coordinates.
   vec4 baseSlot = P_TEXEL(${SLOT_TEXEL} + 2 * DETAIL_LAYER);
-  gForgeHasBase = gForge && baseSlot.z > -0.5;
+  gForgeHasBase = gForge && baseSlot.z > -0.5 && uMapTermsA.w > 0.5;
   gForgeBase = gForgeHasBase ? forgeBaseOf(fromArrayN(baseSlot.zw, vMacro, mdx, mdy).rg) : vec3(0.0, 0.0, 1.0);
   lhRunning = 0.5;
   vec4 cohT = P_TEXEL(${COH_TEXEL});
-  if (cohT.a > 0.5) {
+  // mapLayers off (uMapTermsA.z 0): the base layer alone, no blend weights or upper layers read.
+  if (uMapTermsA.z < 0.5) {
+  } else if (cohT.a > 0.5) {
     // The base layer's coh height (levelHeight3d's LEVEL_HEIGHT_GLSL, the game's level blend):
     // its weights replace the mask x opacity ones of the template layers 1 to 3.
     vec4 ct1 = layerSampleK(P_TEXEL(${SLOT_TEXEL} + 3).xy, L_CXFORM(1));
@@ -531,7 +537,7 @@ Surface layered() {
     // height plus each layer's t^2 x accumulation step), not the neutral 0.5.
     if (byDefault) lhRunning = run.x;
   }
-  if (hasDetail()) {
+  if (hasDetail() && uMapTermsA.w > 0.5) {
     int d = DETAIL_LAYER;
     vec4 slots = P_TEXEL(${SLOT_TEXEL} + 2 * DETAIL_LAYER);
     applyDetail(s, layerSampleC(slots.xy, L_XFORM(d)), layerSampleOnN(slots.zw, L_NXFORM(d), L_HAS_NRM(d)).rg, layerSampleOnK(P_TEXEL(${SLOT_TEXEL} + 2 * DETAIL_LAYER + 1).xy, L_CXFORM(d), L_HAS_CTL(d)).rgb);
@@ -551,6 +557,18 @@ Surface layered() {
 
 // The composition's own light replaces the material's (set after the layers' surface).
 const GLOW_INJECTION = ['#include <emissivemap_fragment>', `#include <emissivemap_fragment>\ntotalEmissiveRadiance = P_TEXEL(${GLOW_TEXEL}).rgb;`] as const
+
+/**
+ * mapFlat (uMapTermsB.z 0, mapTerms3d): the fragment does the row's alpha cut as the cut depth
+ * program does (mergedCutDepth) and writes a constant grey before any layer is read: the raster
+ * and quad cost of the merged surfaces with no shading. Placed ahead of the layers' surface (the
+ * map_fragment injection, which follows it); the shadow gate goes after three's shadow functions.
+ */
+const MAP_FLAT_INJECTION = [
+  '#include <map_fragment>',
+  `if (uMapTermsB.z < 0.5) {\ngRow = int(vRow + 0.5);\nstretchLayers(P_TEXEL(${CLIP_TEXEL}).z > 0.5);\ngDx = dFdx(vCouche) * gStretch;\ngDy = dFdy(vCouche) * gStretch;\ngMx = dFdx(vMacro);\ngMy = dFdy(vMacro);\n#ifdef USE_ALPHATEST\nif (mergedCutAlpha() < alphaTest) discard;\n#endif\ngl_FragColor = vec4(0.5, 0.5, 0.5, 1.0);\nreturn;\n}\n#include <map_fragment>`,
+] as const
+const MAP_SHADOW_INJECTION = ['#include <clipping_planes_pars_fragment>', `${MAP_SHADOW_GATE}#include <clipping_planes_pars_fragment>`] as const
 
 /** isLayersMerged: whether `material` is a merged layered material (`mergedMaterial`). */
 export function isLayersMerged(material: THREE.Material): boolean {
@@ -597,12 +615,13 @@ export function mergedMaterial(base: THREE.MeshStandardMaterial, atlas: LayeredA
   const head = `${fragmentHead(atlas.arrays.length, signed, atlas.roles)}\n#define METER_GLOW_K ( P_TEXEL(${METER_GLOW_TEXEL}).w )\n`
   m.onBeforeCompile = (shader, renderer) => {
     if (renderer instanceof THREE.WebGLRenderer) atlas.upload(renderer)
-    Object.assign(shader.uniforms, uniforms)
+    // The map shading knobs (mapTerms3d): the same two uniform objects on every merged material.
+    Object.assign(shader.uniforms, uniforms, MAP_TERM_UNIFORMS)
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>${VERTEX_HEAD}`)
       .replace('#include <uv_vertex>', '#include <uv_vertex>\nvMacro = cMacro;\nvCouche = cUv;\nvRow = cRow;\nvCoh = cCoh;')
       .replace(...LAYER_STRETCH_VERTEX)
-    shader.fragmentShader = [...injections, GLOW_INJECTION].reduce(
+    shader.fragmentShader = [...injections, GLOW_INJECTION, MAP_FLAT_INJECTION, MAP_SHADOW_INJECTION].reduce(
       (s, [from, to]) => s.replace(from, to),
       shader.fragmentShader.replace('#include <common>', `#include <common>${head}`),
     )

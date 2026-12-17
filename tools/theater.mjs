@@ -107,6 +107,13 @@
 //                                                       thread from the countdown, --trace records the browser
 //                                                       (GPU process included) from the countdown and names the
 //                                                       GPU process's longest work (stalls with the main thread idle)
+//   node tools/theater.mjs lab <matchId> [--renderer webgl|webgpu|both] [--seconds 10] [--textures on|off]
+//                                                       the WebGPU measurement lab (web/src/lab/webgpuLab.ts):
+//                                                       loads the match's map as the viewer does, draws it with one
+//                                                       simple material per texture on a fixed orbit and prints
+//                                                       window.__it3dLab per renderer (draw calls, compile, first
+//                                                       frame, render call CPU ms, frame ms, GPU ms), then puts the
+//                                                       page back where it was. Leaves an open match (it reloads after)
 //   node tools/theater.mjs compare <key> [outDir]      a visual change is "seen" only against real game footage:
 //                                                       looks up <key> in docs/references.json, reaches that moment
 //                                                       in our own viewer (open/follow/view/seek, never a hand wait),
@@ -159,6 +166,10 @@ const tOpt = flag('t', null)
 // Which app window: the main one, or the broadcast output window (read here, before the command's
 // own arguments are taken, so `--page output` works anywhere on the line).
 const pageOpt = flag('page', 'main')
+// lab: which renderer(s) draw the map (webgl, webgpu or both).
+const rendererOpt = flag('renderer', 'both')
+// lab: base color textures on or off (off: both renderers draw untextured, the same work).
+const texturesOpt = flag('textures', 'off')
 const allOpt = argv.includes('--all') ? (argv.splice(argv.indexOf('--all'), 1), true) : false
 // eval: wake the resting view even though the expression has no assignment (a call that changes the picture).
 const wakeFlag = argv.includes('--wake') ? (argv.splice(argv.indexOf('--wake'), 1), true) : false
@@ -2062,6 +2073,44 @@ switch (cmd) {
     }
     if (!result) fail(3, 'the draw census produced no result in 5 s (is a 3D view open and rendering? run `theater.mjs state`)')
     for (const line of why ? whyLines(result, topN) : censusLines(result, topN)) console.log(line)
+    done()
+  }
+  case 'lab': {
+    // The WebGPU measurement lab (web/src/lab/webgpuLab.ts): the match's map drawn with one simple
+    // material per texture on a fixed orbit, by WebGLRenderer and/or WebGPURenderer, each in a fresh
+    // lab route; prints each renderer's window.__it3dLab, then puts the page back where it was.
+    const [matchId] = rest
+    if (!matchId) fail(1, 'lab <matchId> [--renderer webgl|webgpu|both] [--seconds 10] [--textures on|off]')
+    const which = rendererOpt === 'both' ? ['webgl', 'webgpu'] : [rendererOpt]
+    if (which.some((r) => r !== 'webgl' && r !== 'webgpu')) fail(1, `--renderer must be webgl, webgpu or both, not ${rendererOpt}`)
+    const seconds = process.argv.includes('--seconds') ? Math.max(1, Number(secondsOpt)) : 10
+    const peek = async (expression) => (await send('Runtime.evaluate', { expression, returnByValue: true }, 4000)).result?.result?.value
+    const before = await evaluate('location.hash')
+    const results = {}
+    for (const r of which) {
+      await evaluate(`window.__it3dLab = undefined, location.hash = '#/lab/webgpu?match=${encodeURIComponent(matchId)}&renderer=${r}&seconds=${seconds}&textures=${texturesOpt === 'on' ? 'on' : 'off'}', true`)
+      console.log(`lab ${r}: ${matchId}, ${seconds} s orbit`)
+      // The map load is the long part (download, decode, ray index): 10 minutes, then give up.
+      let last = ''
+      let lab = null
+      for (let i = 0; ; i++) {
+        if (i > 600 + seconds && lab) console.log(JSON.stringify(lab, null, 1))
+        if (i > 600 + seconds) fail(4, `lab ${r}: no result in ${600 + seconds} s (last stage: ${last || 'none'})`)
+        await new Promise((res) => setTimeout(res, 1000))
+        lab = await peek('window.__it3dLab ?? null')
+        if (!lab) continue
+        const line = `${lab.stage}${lab.frames ? ` ${lab.frames} frames` : ''}`
+        if (line !== last) console.log(`  ${i + 1}s ${line}`)
+        last = line
+        if (lab.done) break
+      }
+      results[r] = lab
+      console.log(JSON.stringify(lab, null, 1))
+    }
+    await evaluate(`location.hash = ${JSON.stringify(before || '#/')}, true`)
+    console.log(`page back at ${before || '#/'}`)
+    const failed = Object.values(results).some((x) => x?.error)
+    if (failed) fail(2, `lab: ${Object.entries(results).filter(([, x]) => x?.error).map(([k, x]) => `${k}: ${x.error}`).join('; ')}`)
     done()
   }
   case 'readycheck': {

@@ -80,6 +80,7 @@ import { screenFamilyState, setScreenFamily } from './screenFamily3d'
 import { buildPostFx, PASS_NAMES, type PostFx3d } from './postFx3d'
 import { armDrawCensusFrame, installDrawCensus } from './drawCensus3d'
 import { currentPerfToggles, installPerfToggles, installSceneCensus, PERF_TOGGLES_DEFAULT, type PerfToggles } from './perfToggles3d'
+import { setMapTerms } from './mapTerms3d'
 import { painterSortStable, programGroupSort, rendererProgramKey, type OpaqueSortItem } from './opaqueSort3d'
 import { perfMeasurementWanted } from './perfMeasure3d'
 import { coverArrayUniforms } from './arrayUniformCache3d'
@@ -2791,6 +2792,8 @@ export class ReplayScene3d implements Replay3DExportSource {
     }
     // The level's Cubemap Volumes per pixel and the game's Fresnel (a uniform switch, probeAtlas3d).
     this.lighting.setProbeVolumes(k.probeVolumes)
+    // The map's shading terms (mapTerms3d): two shared uniforms written in place, no program change.
+    setMapTerms(k)
     // Transparent double-sided materials drawn in one pass (`singlePass3d`), swept at a slow cadence.
     if (k.singlePass !== this.singlePassOn || ++this.singlePassFrames >= SINGLE_PASS_SWEEP_FRAMES) {
       sweepSinglePass(this.scene, k.singlePass)
