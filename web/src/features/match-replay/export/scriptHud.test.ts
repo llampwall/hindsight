@@ -27,9 +27,7 @@ describe('script HUD selection', () => {
     expect(scriptHudAt(script, 300)).toEqual({ xuid: 'b', aim: false })
     expect(scriptHudAt(script, 200)).toEqual({ xuid: 'a', aim: false })
     expect(scriptHudAt(script, 0)).toEqual({ xuid: 'a', aim: false })
-    // At the script's own end the last segment ends the script, so the camera holds it there
-    // (scriptPovAt's inclusive end) and the HUD names it with its aim.
-    expect(scriptHudAt(script, 600)).toEqual({ xuid: 'a', aim: true })
+    expect(scriptHudAt(script, 600)).toEqual({ xuid: 'a', aim: false })
     expect(scriptHudAt({ ...script, povs: [] }, 0)).toBeNull()
   })
 

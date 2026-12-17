@@ -665,25 +665,9 @@ function easeIntegral(ease: Ease, u: number): number {
   }
 }
 
-/**
- * The POV active at script time. A segment's end is exclusive — the moment after a segment is
- * the free camera again — EXCEPT the script's own end: when the last segment ends the script
- * (no key after it), the script's length belongs to that segment, so a time at the script's end
- * keeps its camera. The export clamps every subframe time to the script's range
- * (`exportShutter.scriptShutterSteps`) and its last output frame sits exactly at the length:
- * without this, those clamped times fall past the segment's exclusive end and the shot's last
- * frames average the segment's camera with the free camera's held last key.
- */
+/** The POV active at script time, with an exclusive end. */
 export function scriptPovAt(script: CameraScript, sMs: number): CameraPov | null {
-  const povs = script.povs
-  if (!povs || povs.length === 0) return null
-  const found = povs.find(p => p.from <= sMs && sMs < p.to)
-  if (found) return found
-  const last = povs[povs.length - 1]
-  if (sMs !== last.to) return null
-  // The segment ends the script only when nothing follows it: no key past its end.
-  const lastKeyT = script.keys.length > 0 ? script.keys[script.keys.length - 1].t : 0
-  return last.to >= lastKeyT ? last : null
+  return script.povs?.find(p => p.from <= sMs && sMs < p.to) ?? null
 }
 
 /**
