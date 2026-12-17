@@ -15,6 +15,9 @@
  *     `first_person:grapple_hook_deploy` (in every FP graph).
  *   - third person, thruster: `combat:<class>:dodge_front|back|left|right`, already in the Spartan
  *     library (`internal/mapmesh/spartan.go` BodyAnimations).
+ *   - third person, carried equipment: the activation the eqip names (abilities +0x328), baked as
+ *     `<mode>:<class>:<action>` with the family's action in the GLB's `equipmentActivation`
+ *     (`internal/mapmesh/spartan_activation.go`), played by `clipSelect3d` from each use's frame.
  *
  * THE FRAMES are the document's: `carriedEquipment[].uses` (the activations of a carried object,
  * family from `abilityLabels[r].family`), `grappleLines[].t0` (the hook leaves the hand), and the
@@ -63,6 +66,27 @@ export interface UseShot {
 export interface DodgeShot {
   t: number
   dir: EvadeDir
+}
+
+/** One carried equipment use that plays its third-person activation: its frame and the equipment family. */
+export interface ActivationShot {
+  t: number
+  family: string
+}
+
+/**
+ * activationShots — every carried equipment use, by slot, sorted by frame, with its family
+ * (`abilityLabels[r].family`). Which clip plays is the Spartan library's (`equipmentActivation`,
+ * the eqip's own +0x328 field), so no family is singled out here.
+ */
+export function activationShots(doc: Pick<ReplayDocumentReady, 'carriedEquipment' | 'abilityLabels'>): Map<number, ActivationShot[]> {
+  const out = new Map<number, ActivationShot[]>()
+  for (const c of doc.carriedEquipment) {
+    const family = doc.abilityLabels?.[String(c.r)]?.family ?? ''
+    if (family) for (const t of c.uses) push(out, c.slot, { t, family })
+  }
+  for (const list of out.values()) list.sort((a, b) => a.t - b.t)
+  return out
 }
 
 /** The first-person clip of a thruster push in direction `dir`. */

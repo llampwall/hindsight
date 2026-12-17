@@ -35,7 +35,7 @@ import {
   type WeaponSwap,
 } from './clipSelect3d'
 import { drawRecorder, killIdsOf, ledgerId } from './drawRecorder3d'
-import { dodgeShots, firstPersonUses, type DodgeShot, type UseShot } from './equipmentUse3d_logic'
+import { activationShots, dodgeShots, firstPersonUses, type ActivationShot, type DodgeShot, type UseShot } from './equipmentUse3d_logic'
 import { fallKindOf } from './fall3d'
 import { bracketAt, gaitAt, headingAt, smoothAt, type Bracket, type Gait } from './gait3d'
 import { heldWeaponAt, type HeldWeapon3d } from './heldWeapon3d'
@@ -47,6 +47,7 @@ import { weaponModelKey } from './weaponModels3d'
 const NO_FRAMES: readonly number[] = []
 const NO_SWAPS: readonly WeaponSwap[] = []
 const NO_DODGES: readonly DodgeShot[] = []
+const NO_ACTIVATIONS: readonly ActivationShot[] = []
 const NO_USES: readonly UseShot[] = []
 
 export class Motion3d {
@@ -74,6 +75,8 @@ export class Motion3d {
   }
   private readonly scratch = newClipMix()
   private uses: { fps: number; dodges: Map<number, DodgeShot[]>; fp: Map<number, UseShot[]> } | null = null
+  /** The carried equipment uses by slot (`activationShots`), read on first use. */
+  private activations: Map<number, ActivationShot[]> | null = null
 
   /** `held`: the weapon held by a slot at a frame (the one the scene shows). */
   constructor(ctx: ActionContext, held: (slot: number, frame: number) => HeldWeapon3d | null) {
@@ -117,6 +120,8 @@ export class Motion3d {
     this.events.swaps = this.swapsOf(life.slot)
     this.events.reload = this.reloadAt(xuid, life, frame)
     this.events.dodges = this.usesAt(q.fps).dodges.get(life.slot) ?? NO_DODGES
+    this.activations ??= activationShots(this.ctx.doc)
+    this.events.activations = this.activations.get(life.slot) ?? NO_ACTIVATIONS
     q.reloadClip = this.reloadClip(clips, life.slot, frame, q.weapon)
     q.played = drawRecorder.on ? (kind, t) => this.recordPlayed(xuid, life.slot, kind, t) : undefined
     return selectClips(q, clips, out)
