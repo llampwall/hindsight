@@ -559,7 +559,9 @@ const EquipmentRuleCurrent = 2
 // extras' equipmentActivation (family -> action); a 125 library plays no third-person activation.
 // 127 (fix/shield-fill): outline_patterns, the osgd 023bc98e pattern bitmaps (10e083fe, e97972df,
 // 50724b27) with their sizes; a 126 library has none, so the player outline fill draws unpatterned.
-const SchemaCurrent = 127
+// 128 (feat/equipment-overlays): the activation clips are read from the sets' overlay tables (set
+// record +0x1c); a 127 library baked none (it looked for them among the actions).
+const SchemaCurrent = 128
 
 // NewIndex builds the library index for the built model keys (weapon families only; the Spartan
 // is always present by its fixed key).

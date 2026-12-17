@@ -1331,6 +1331,10 @@ These two modules are modified copies. The changes come from the LevelUp 3D repl
     member's list at +216, its curves in blob section 16) and `Arsenal.ReloadFunctions`
     those a weapon's own graph sets through its `reload_1` animations (the Heatwave's
     `animation_event_function_variant_switch`, 1). Covered by `himap/animation_functions_test.go`.
+  - `himap/animations_modes.go`, `animations.go` (LOCAL-CHANGE): `GrapheAnimation.Surcouches`, each
+    set record's overlay table (+0x1c, 12-byte records in the action layout, ported from The
+    Library's `clip_refs.go`), beside the actions in `Entrees`. The equipment activations live
+    there. Covered by `internal/mapmesh/equipment_activation_gamefiles_test.go`.
   - `himap/cuisson.go`, `maillage_monde.go`, `glb.go` (LOCAL-CHANGE): `OptionsCuisson.AccepteSansStructure`
     (carried as `MaillageMonde.SansStructure`) lets `CollecteMaillageMonde` and the GLB writer
     produce a world mesh with no structure or terrain triangle (only its sky and sun) instead of
