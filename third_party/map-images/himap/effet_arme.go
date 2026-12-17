@@ -33,6 +33,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+
+	"github.com/JGtm/halo-infinite-map-images/bitmapdecode"
 )
 
 // ErrSansEffet: the effect has no readable particle system.
@@ -64,6 +66,7 @@ const (
 	emetOffRelativeA      = 284 // emitter: relative direction Euler A (3 x f32: yaw, pitch, roll); LOCAL-CHANGE (infinite-theater-3d), levl-effect-matrix.md
 	emetOffRelativeB      = 296 // emitter: relative direction Euler B (3 x f32); LOCAL-CHANGE (infinite-theater-3d)
 	emetOffCenterOffset   = 404 // emitter: particle center offset (2 x f32, +0x194); LOCAL-CHANGE (infinite-theater-3d fix/oddball-fp-flame-fade)
+	emetOffAngleFade      = 220 // emitter: angle fade range (+0xdc) and angle fade cutoff (+0xe0), f32 degrees; LOCAL-CHANGE (infinite-theater-3d fix/particle-edge-fade)
 	proprieteOffDonnees   = 4   // property: the mapping function's data reference
 	prt3OffApparence      = 16  // particle root: appearance flags (u32: bit 0 double-sided, bit 1 no depth test)
 	prt3OffShader         = 40  // particle root: material shader GlobalID (tagref at +32)
@@ -293,6 +296,7 @@ type EmetteurParticules struct {
 	Movement       uint32                       `json:"-"`
 	RelativeAngles [2][3]float32                `json:"-"` // LOCAL-CHANGE (infinite-theater-3d): relative direction Euler A and B (yaw, pitch, roll)
 	CenterOffset   [2]float32                   `json:"-"` // LOCAL-CHANGE (infinite-theater-3d fix/oddball-fp-flame-fade): emitter "particle center offset" +0x194 (cx, cy), the sprite rect's x, y source
+	AngleFade      [2]float32                   `json:"-"` // LOCAL-CHANGE (infinite-theater-3d fix/particle-edge-fade): emitter "angle fade range" +0xdc and "angle fade cutoff" +0xe0, degrees
 	Properties     map[string]FonctionParticule `json:"properties"`
 }
 
@@ -470,6 +474,7 @@ func litEmetteur(ti tagInfo, em, abs int) (EmetteurParticules, error) {
 		Movement:       uint32(u32(ti.tag, abs+emetOffGabarit)),
 		RelativeAngles: [2][3]float32{vec(emetOffRelativeA), vec(emetOffRelativeB)},
 		CenterOffset:   [2]float32{f32Brut(ti.tag, abs+emetOffCenterOffset), f32Brut(ti.tag, abs+emetOffCenterOffset+4)},
+		AngleFade:      [2]float32{f32Brut(ti.tag, abs+emetOffAngleFade), f32Brut(ti.tag, abs+emetOffAngleFade+4)},
 		Properties:     map[string]FonctionParticule{},
 	}
 	donnees := ti.donneesDuChamp(em)
@@ -821,7 +826,18 @@ func (a *Arsenal) EspaceBitmap(id uint32) (srgb, signe bool, err error) {
 		if abs < 0 || size < bitmapStride || abs+size > len(tag) {
 			continue
 		}
-		return courbeEnSRGB(int(tag[abs+bitmapOffCourbe])), formatsSignes[int(u16(tag, abs+bitmapOffFormat))], nil
+		format := int(u16(tag, abs+bitmapOffFormat))
+		return courbeEnSRGB(int(tag[abs+bitmapOffCourbe])) || formatTonemappe(format), formatsSignes[format], nil
 	}
 	return false, false, fmt.Errorf("himap: unreadable tag %s", GroupeBitmap)
+}
+
+// formatTonemappe says whether the decoder writes format `f` tone mapped to sRGB (the float and BC6H
+// formats, bitmapdecode `ToneMapped`): every caller of EspaceBitmap flags the 8-bit image it wrote,
+// whose bytes are then sRGB codes even on a linear curve. LOCAL-CHANGE (infinite-theater-3d,
+// fix/particle-hdr-blend): the BR75 flash's heat palette f7a6e819 (r16g16b16a16_float, curve 3)
+// was read as linear, its stored (0.502, 0.278, 0.039) drawn as its codes (0.737, 0.565, 0.218).
+func formatTonemappe(f int) bool {
+	d, ok := bitmapdecode.Lookup(f)
+	return ok && d.ToneMapped()
 }

@@ -118,6 +118,13 @@ export interface IdleEmitter {
    */
   particleCenterOffset?: [number, number]
   /**
+   * The emitter's "angle fade range" (+0xdc) and "angle fade cutoff" (+0xe0), DEGREES as the tag
+   * stores them (weapons schema 132); absent when 0. With `APPEARANCE_EDGE_FADE` set they drive the
+   * edge-on fade (particleDraw3d `edgeFadeOf`, vertex program 8b9fc04d L1461-L1484).
+   */
+  angleFadeRange?: number
+  angleFadeCutoff?: number
+  /**
    * The motion fields an emitter read through the Library carries (internal/weapons/lib_effects.go
    * `emitterMotion`; infinite-library docs/research/particle-motion.md, 46731893), absent from older
    * data and himap's reader: Z-15's "emitter flags" (+0x78, `EMITTER_INSIDE_SHAPE`,
@@ -1739,6 +1746,13 @@ export interface WeaponFxState {
    * (`IdleEffect.charge`) are on. Absent: not charging, they are off.
    */
   charging?: boolean
+  /**
+   * The carrier biped's `fx_camo` (bipd ce809021 function 9: 1 - active_camouflage), fed to an object
+   * attached to it: the camo module's bloc d2939254 scales both its glows by 2bfb7ae0, which turns off
+   * with fx_camo, so they go dark once the carrier is fully cloaked (that the attached bloc reads its
+   * parent biped's export is INFERRED). Absent: not fed (a held weapon's functions never named it).
+   */
+  carrierFxCamo?: number
 }
 
 /**
@@ -1773,7 +1787,7 @@ export function effectScales(e: IdleEffect, w: WeaponFxState): { scaleA: number;
   // during the hold is INFERRED (the hold is the fully charged state; the trigger's charge fraction
   // as scale A is not traced in the exe).
   if (e.charge) return w.charging ? { scaleA: 1, scaleB: 1 } : { scaleA: 0, scaleB: 0 }
-  const imports = { ...ENGINE_CONSTANT_IMPORTS, ...(w.reloading ? e.reloadFunctions : undefined), ready: w.ready ? 1 : 0, is_reloading: w.reloading ? 1 : 0, primary_ammunition: w.ammo ?? 1, camo: 0, ...WEAPON_RUNTIME_IMPORTS, ...WEAPON_OBJECT_IMPORTS, active_camouflage: w.camo ?? 0 }
+  const imports = { ...ENGINE_CONSTANT_IMPORTS, ...(w.reloading ? e.reloadFunctions : undefined), ready: w.ready ? 1 : 0, is_reloading: w.reloading ? 1 : 0, primary_ammunition: w.ammo ?? 1, camo: 0, ...WEAPON_RUNTIME_IMPORTS, ...WEAPON_OBJECT_IMPORTS, active_camouflage: w.camo ?? 0, ...(w.carrierFxCamo === undefined ? undefined : { fx_camo: w.carrierFxCamo }) }
   return { scaleA: functionValue(e.functions, imports, e.scaleA), scaleB: functionValue(e.functions, imports, e.scaleB) }
 }
 

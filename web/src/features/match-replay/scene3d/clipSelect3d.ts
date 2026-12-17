@@ -17,7 +17,9 @@
  *   - clamber: entry then exit stretched over the interval; slide and jump: time since the
  *     interval's start; land: time since the jump's end.
  * OVER (replace the bones they animate): thruster (the game's dodge in the push direction
- * relative to heading, from the push frame), melee (impact timed to the hit's frame), grenade
+ * relative to heading, from the push frame), equipment activation (the clip the used eqip names,
+ * `<mode>:<class>:<action>` by `ClipCatalog.equipmentActivation`, crouched or standing at the use
+ * frame, the held class, from that frame), melee (impact timed to the hit's frame), grenade
  * throw (release timed to the throw's frame), reload (from its frame), put-away (finished at the
  * weapon-change frame, old class) and ready (from that frame, new class).
  *
@@ -25,7 +27,7 @@
  */
 import type { SpartanClip } from './clips3d'
 import type { ClipLayer, ClipMix } from './clipSample3d'
-import { lastStartedAt, type DodgeShot, type EvadeDir } from './equipmentUse3d_logic'
+import { lastStartedAt, type ActivationShot, type DodgeShot, type EvadeDir } from './equipmentUse3d_logic'
 import { DEFAULT_WEAPON_CLASS, type WeaponClass } from './weaponClass3d'
 
 /** A film stance interval, closed at both ends (`replaySpans.covers`). */
@@ -62,6 +64,8 @@ export interface MotionEvents {
   swaps: readonly WeaponSwap[]
   /** The thruster's pushes: their frame and their direction relative to heading. */
   dodges?: readonly DodgeShot[]
+  /** The carried equipment uses: their frame and family (`activationShots`). */
+  activations?: readonly ActivationShot[]
 }
 
 /** Gait: ground speed (u/s), direction relative to heading (degrees, + = left), phase (cycles). */
@@ -94,6 +98,8 @@ export type MotionActionKind = 'melee' | 'meleeStart' | 'grenade' | 'swap'
 
 export interface ClipCatalog {
   get(name: string): SpartanClip | undefined
+  /** Equipment family -> the action label of its third-person activation (the Spartan GLB's extras). */
+  readonly equipmentActivation?: Readonly<Record<string, string>>
 }
 
 /** Below this speed (u/s), the player stands (published positions' jitter stays under it). */
@@ -496,6 +502,7 @@ function actions(q: MotionInput, cat: ClipCatalog, c: ClassClips, out: ClipMix):
     const time = (q.frame - shot.t) / q.fps
     if (clip) pushOver(out, clip, time, actionWeight(time, clip.once))
   }
+  activation(q, cat, out)
   oneAction(out, c.melee, ev.melee, q, MELEE_IMPACT, 'melee')
   oneAction(out, c.melee, ev.meleeStart ?? [], q, 0, 'meleeStart')
   oneAction(out, c.grenade, ev.grenade, q, THROW_RELEASE, 'grenade')
@@ -517,6 +524,41 @@ function actions(q: MotionInput, cat: ClipCatalog, c: ClassClips, out: ClipMix):
     if (ready) pushOver(out, ready, since, actionWeight(since, ready.once))
     if (q.played && ((away && actionWeight(since + away.once, away.once) > 0) || (ready && actionWeight(since, ready.once) > 0))) q.played('swap', s.t)
   }
+}
+
+/**
+ * activationClip: the activation clip of action `action` for class `cls`, crouched or not: the
+ * mode tree's `<mode>:<class>`, then the rifle's, then the class-agnostic `any:any` (the
+ * repulsor's only entry); standing when the crouched mode has none.
+ */
+export function activationClip(cat: ClipCatalog, action: string, cls: WeaponClass, crouched: boolean): SpartanClip | null {
+  const modes = crouched ? ['crouch', 'combat'] : ['combat']
+  for (const m of modes) {
+    const c = cat.get(`${m}:${cls}:${action}`) ?? cat.get(`${m}:${DEFAULT_WEAPON_CLASS}:${action}`)
+    if (c) return c
+  }
+  return cat.get(`any:any:${action}`) ?? null
+}
+
+/**
+ * activation: the latest carried equipment use's third-person activation, from its frame, for its
+ * length (the game starts it with the activate effect, one call). Played as an over action: the
+ * graph's slot is overlay, type replacement (`docs/research/equipment-activation.md`).
+ */
+function activation(q: MotionInput, cat: ClipCatalog, out: ClipMix): void {
+  const list = q.events.activations
+  const byFamily = cat.equipmentActivation
+  if (!list || !byFamily) return
+  const i = lastStartedAt(list, q.frame, (s) => s.t)
+  if (i < 0) return
+  const shot = list[i]
+  const action = byFamily[shot.family]
+  if (!action) return
+  const crouched = spanWeight(q.stances.crouch, shot.t, q.fps, STANCE_FADE, STANCE_FADE) >= 0.5
+  const clip = activationClip(cat, action, q.weapon, crouched)
+  if (!clip) return
+  const time = (q.frame - shot.t) / q.fps
+  pushOver(out, clip, time, actionWeight(time, clip.once))
 }
 
 /** mixStride: the stride (u per cycle) of the moving base layers, averaged at their weight; 0 without them. */

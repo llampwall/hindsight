@@ -32,10 +32,13 @@
 package weapons
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"image"
+	"image/png"
 	"log/slog"
 	"math"
 
@@ -58,6 +61,8 @@ const generatorConstantsSize = 448
 const (
 	efgeOffGenerators   = 0x38
 	efgeGeneratorStride = 0x148
+	genOffFlags         = 0x04 // the generator's flags (Library beam.go beamGenOffFlags)
+	genFlagDoubleSided  = 1 << 1
 	genOffPostProcess   = 0x3C
 	genOffAlphaBlend    = 0x64
 	postStride          = 0xA0
@@ -184,6 +189,39 @@ func readCurve(props []byte, f int) *GeneratorCurve {
 	return c
 }
 
+// bitmapFormatA8 is the bitm format code of a8_unorm (bitmapdecode's table, libtool `bitmap`).
+const bitmapFormatA8 = 0
+
+// alphaOnlyTexture writes the a8_unorm bitmap `id` as the GPU samples it, (0, 0, 0, a), as
+// fx-<id>-a8.png. The shield generator's pixel program (shbc f863791a) reads component 0 of each
+// noise; an a8_unorm view answers 0 there, where the decoder's single-channel image (himap
+// Texture.Monocanal) copies the value into R, G and B. efge cae7b355's second noise is bitm
+// 00003b45, 1x1 a8_unorm at 1.0: read as white it made the plasma term p1^(4..8), about 0.
+func (w effectWriter) alphaOnlyTexture(id uint32) (string, error) {
+	file := fmt.Sprintf("fx-%08x-a8.png", id)
+	t, _, err := w.a.BitmapParticule(id, 0, effectTextureSide)
+	if err != nil {
+		return "", fmt.Errorf("bitmap %08x: %w", id, err)
+	}
+	if w.written[file] {
+		return file, nil
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, alphaOnly(t.Image)); err != nil {
+		return "", err
+	}
+	return file, w.write(file, buf.Bytes())
+}
+
+// alphaOnly is a single-channel image `img` (its value in R) as an a8 view samples it: rgb 0, alpha the value.
+func alphaOnly(img *image.NRGBA) *image.NRGBA {
+	out := image.NewNRGBA(img.Bounds())
+	for i := 0; i+3 < len(img.Pix); i += 4 {
+		out.Pix[i+3] = img.Pix[i]
+	}
+	return out
+}
+
 // GeneratorTexture is one texture of the generator, a library file read as the shader reads it.
 type GeneratorTexture struct {
 	File string `json:"file"`
@@ -195,6 +233,10 @@ type GeneratorTexture struct {
 type ShieldGenerator struct {
 	Generator string `json:"generator"`
 	Additive  bool   `json:"additive"`
+	// AlphaBlendMode is the generator material's alpha blend mode (efge generator +0x64: 1 additive,
+	// 9 add source times source alpha); DoubleSided its "Double sided" flag (generator +0x04 bit 1).
+	AlphaBlendMode int  `json:"alphaBlendMode"`
+	DoubleSided    bool `json:"doubleSided"`
 	// TintInsteadOfReplace: a color slot tints the property's color instead of replacing it.
 	TintInsteadOfReplace bool `json:"tintInsteadOfReplace"`
 	// The color slots (0: the property's own color; 1..4: the engine's override colors).
@@ -264,8 +306,9 @@ type ShieldGenerator struct {
 // generatorTag is what a generator tag holds for the view: its blend mode, its material constants
 // (the shader's $Globals), its textures by the register they bind.
 type generatorTag struct {
-	additive   bool
-	alphaMode  uint8 // the generator material's alpha blend mode (1 additive, 8 add_src_times_dstalpha, ...)
+	additive    bool
+	alphaMode   uint8 // the generator material's alpha blend mode (1 additive, 8 add_src_times_dstalpha, ...)
+	doubleSided bool  // the generator's "Double sided" flag
 	constants  []byte
 	properties []byte         // cbPropertiesConstants, raw registers (empty when the tag has none)
 	textures   map[int]uint32 // $Globals register offset -> bitm id
@@ -318,7 +361,11 @@ func readGeneratorAt(raw []byte, k, size int) (generatorTag, error) {
 	if err != nil {
 		return generatorTag{}, err
 	}
-	out := generatorTag{additive: alpha == alphaBlendAdditive, alphaMode: alpha, constants: c, textures: map[int]uint32{}}
+	flags, err := g.U32(genOffFlags)
+	if err != nil {
+		return generatorTag{}, err
+	}
+	out := generatorTag{additive: alpha == alphaBlendAdditive, alphaMode: alpha, doubleSided: flags&genFlagDoubleSided != 0, constants: c, textures: map[int]uint32{}}
 	if props, err := p.Block(postOffProperties, postConstantStride); err == nil && props.Len() > 0 {
 		if out.properties, err = props.At(0).Bytes(0, props.Len()*postConstantStride); err != nil {
 			return generatorTag{}, err
@@ -515,6 +562,8 @@ func readShieldGenerator(ctx context.Context, a *himap.Arsenal, gameRoot, module
 	}
 	g.Generator = fmt.Sprintf("%08x", id)
 	g.Additive = gt.additive
+	g.AlphaBlendMode = int(gt.alphaMode)
+	g.DoubleSided = gt.doubleSided
 	w := effectWriter{a: a, dir: dir, written: map[string]bool{}}
 	for reg, slot := range map[int]*GeneratorTexture{regNoise1: &g.Noise1, regNoise2: &g.Noise2, regHitBlob: &g.HitBlob} {
 		tid, ok := gt.textures[reg]
@@ -522,7 +571,12 @@ func readShieldGenerator(ctx context.Context, a *himap.Arsenal, gameRoot, module
 			slog.WarnContext(ctx, "shield generator texture missing", "efge", fmt.Sprintf("%08x", id), "register", reg)
 			return nil, nil
 		}
-		file, _, _, err := w.texture(tid)
+		var file string
+		if format, ok := a.FormatBitmap(tid); ok && format == bitmapFormatA8 {
+			file, err = w.alphaOnlyTexture(tid)
+		} else {
+			file, _, _, err = w.texture(tid)
+		}
 		if err != nil {
 			slog.WarnContext(ctx, "shield generator texture unreadable", "bitm", fmt.Sprintf("%08x", tid), "err", err)
 			return nil, nil

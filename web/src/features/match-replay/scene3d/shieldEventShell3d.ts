@@ -19,7 +19,8 @@
  * seeking draws the same look at the same frame.
  *
  * INFERRED (The Library's stand-ins, kept): impactTime in seconds, systemAge normalized; the shield
- * vitality fed per event (0 at the break and the recharge's start, 1 otherwise); damage inputs 0;
+ * vitality fed per event (0 at the break and the recharge's start, 1 otherwise; no event generator on
+ * the Spartan reads it, only the impact efge 70e04608 does, `bodyShell3d`); damage inputs 0;
  * effect scales 1; the event's point: the body's center for fx_root (the break; the marker is not
  * in the view's Spartan models), else the biped's origin.
  */
@@ -33,15 +34,104 @@ import {
   type GeneratorColor,
   type GeneratorProperty,
   type ShieldEventLook,
+  type ShieldEventName,
   type ShieldGenerator,
   type ShieldHealthLook,
 } from './shieldGenerator3d'
+import { CAMO_OVERLAY_ORDER } from './activeCamo3d'
 import { shellDouble, shellSources } from './shellSources3d'
+
+/**
+ * The events' pass draws after a cloaking body's camo overlay (`CAMO_OVERLAY_ORDER`), which writes the
+ * scene copy taken before any transparent pass over the body at alpha = the camo amount: drawn
+ * before it, the camo activate effect's flood (effe b6c254ee event 3, played while the cloak ramps
+ * in) was covered by it. In the game the flood shows over the cloaking body (the 2026-12-16 clip);
+ * that the game's generator pass draws after its camo pass is INFERRED from that.
+ */
+export const EVENT_SHELL_ORDER = CAMO_OVERLAY_ORDER + 1
 
 /** One event playing on a body: its look and its age (s) since the event began. */
 export interface ShieldEventPlay {
   look: ShieldEventLook
   age: number
+  /** The body's life slot (the camo readout's key; absent in tests that do not need it). */
+  slot?: number
+}
+
+/**
+ * One body in the camo activate effect's shield event, on `window.__it3dCamoShield` for the theater
+ * tool (as `__it3dPings`; never infer it from pixels): its slot, the age (s) since the camo use, the
+ * shell's visibility, and what the pass sent the shader: each color term's largest channel (before
+ * the exposure term) and the generator's exposure amount.
+ */
+export interface CamoShieldRow {
+  slot: number
+  age: number
+  visible: boolean
+  edge: number
+  flat: number
+  center: number
+  plasmaEdge: number
+  hit: number
+  exposureAmount: number
+  /** What else decides whether the pass reaches the screen: its noise inputs, hit sphere and draw state. */
+  pass: Record<string, unknown>
+}
+
+const loaded = (t: unknown): boolean => Boolean((t as THREE.Texture | null)?.image)
+
+/** passReadout: the pass's noise, hit and draw state, for the `__it3dCamoShield` row. */
+function passReadout(shell: ShieldEventShell): Record<string, unknown> {
+  const u = shell.material.uniforms
+  const first = shell.meshes[0]
+  const at = new THREE.Vector3()
+  if (first) new THREE.Box3().setFromObject(first).getCenter(at)
+  let shown = true
+  for (let o: THREE.Object3D | null = first ?? null; o; o = o.parent) shown &&= o.visible
+  return {
+    blendMode: u.uBlendMode.value,
+    noise1: loaded(u.uNoise1.value), noise2: loaded(u.uNoise2.value),
+    hitBlob: loaded(u.uHitBlob.value), useHitBlob: u.uUseHitBlob.value,
+    plasma: (u.uPlasma.value as THREE.Vector4).toArray(),
+    plasmaShape: (u.uPlasmaShape.value as THREE.Vector4).toArray(),
+    plasmaBand: (u.uPlasmaBand.value as THREE.Vector4).toArray(),
+    hitRadius: u.uHitRadius.value, hitPos: (u.uHitPos.value as THREE.Vector3).toArray(),
+    exposure: u.uExposure.value, extrude: u.uExtrude.value,
+    meshes: shell.meshes.length, meshCenter: at.toArray(), shownWithParents: shown,
+    renderOrder: first?.renderOrder, layers: first?.layers.mask, inScene: Boolean(first?.parent),
+  }
+}
+
+const camoRows = new Map<ShieldEventShell, CamoShieldRow>()
+
+/** publishCamoRows: the bodies in a camo shield event now, on `window.__it3dCamoShield`. */
+function publishCamoRows(): void {
+  if (typeof window === 'undefined') return
+  ;(window as { __it3dCamoShield?: CamoShieldRow[] }).__it3dCamoShield = [...camoRows.values()]
+}
+
+const peak = (c: THREE.Color): number => Math.max(c.r, c.g, c.b)
+
+/** noteCamo: records (a camo play) or drops (anything else) `shell`'s readout row. */
+function noteCamo(shell: ShieldEventShell, play: ShieldEventPlay | null): void {
+  if (play?.look.name !== 'camo') {
+    if (camoRows.delete(shell)) publishCamoRows()
+    return
+  }
+  const u = shell.material.uniforms
+  camoRows.set(shell, {
+    slot: play.slot ?? -1,
+    age: play.age,
+    visible: shell.meshes.some((m) => m.visible),
+    edge: peak(u.uEdgeCol.value as THREE.Color),
+    flat: peak(u.uFlatCol.value as THREE.Color),
+    center: peak(u.uCenterCol.value as THREE.Color),
+    plasmaEdge: peak(u.uPlasmaEdgeCol.value as THREE.Color),
+    hit: peak(u.uHitCol.value as THREE.Color),
+    exposureAmount: (shell.material.userData.exposureAmount as number | undefined) ?? 1,
+    pass: passReadout(shell),
+  })
+  publishCamoRows()
 }
 
 export interface ShieldEventShell {
@@ -49,9 +139,18 @@ export interface ShieldEventShell {
   meshes: THREE.Mesh[]
   material: THREE.ShaderMaterial
   root: THREE.Object3D
-  /** The body's center in the root's frame (its rest bounds): fx_root's stand-in. */
+  /** The body's center in the root's frame (its rest bounds): fx_root's stand-in on a copy with no `b_pelvis`. */
   center: THREE.Vector3
+  /**
+   * The copy's `b_pelvis` bone, null without one: the Spartan's fx_root marker (infinite-library
+   * equipment-activate-effects.md section 7, CONFIRMED), where an event placed at fx_root centers
+   * its hit, following the animated pose.
+   */
+  pelvis?: THREE.Object3D | null
 }
+
+/** The bone the Spartan's fx_root marker sits on. */
+export const FX_ROOT_BONE = 'b_pelvis'
 
 const VERTEX = /* glsl */ `
 #include <common>
@@ -144,8 +243,8 @@ void main() {
 }`
 
 /**
- * passMaterial: a generator pass's material (the events' and the health pass's: one program, the
- * generator shader a1a016e3's traced vertex and pixel programs).
+ * passMaterial: a generator pass's material (the events' and the health pass's: one
+ * program, the generator shader a1a016e3's traced vertex and pixel programs).
  */
 function passMaterial(): THREE.ShaderMaterial {
   const material = new THREE.ShaderMaterial({
@@ -188,13 +287,61 @@ export function makeEventShell(root: THREE.Object3D): ShieldEventShell {
     if (src.geometry.boundingBox) bounds.union(src.geometry.boundingBox)
   }
   const meshes = sources.map((src) => shellDouble(src, material))
-  return { meshes, material, root, center: bounds.isEmpty() ? new THREE.Vector3() : bounds.getCenter(new THREE.Vector3()) }
+  for (const m of meshes) m.renderOrder = EVENT_SHELL_ORDER
+  return {
+    meshes, material, root,
+    center: bounds.isEmpty() ? new THREE.Vector3() : bounds.getCenter(new THREE.Vector3()),
+    pelvis: root.getObjectByName(FX_ROOT_BONE) ?? null,
+  }
 }
 
 /** releaseEventShell removes the pass and disposes its material (the geometry belongs to the source). */
 export function releaseEventShell(shell: ShieldEventShell): void {
+  if (camoRows.delete(shell)) publishCamoRows()
   for (const m of shell.meshes) m.removeFromParent()
   shell.material.dispose()
+}
+
+/**
+ * The events a living body draws a pass for, one pass each. In the game every shield effect is its
+ * own pass (docs/research/player-shield-effects.md), so a break under a running camo activation or
+ * overshield draws both. The despawn (Rez Out, effe 12ee4054) has no pass here: the living body is
+ * hidden at death and the corpse copy (`corpses3d`) carries no shell (docs/TODO.md).
+ */
+export const BODY_EVENTS = ['break', 'recharge', 'overshield', 'camo'] as const satisfies readonly ShieldEventName[]
+export type BodyEventName = (typeof BODY_EVENTS)[number]
+
+/** The events' passes over one body: one `ShieldEventShell` per `BODY_EVENTS` entry, index-aligned. */
+export interface ShieldEventShells {
+  root: THREE.Object3D
+  passes: ShieldEventShell[]
+}
+
+/**
+ * makeEventShells: one hidden events pass per `BODY_EVENTS` entry over `root` (a Spartan copy).
+ * Made with the body, so the warm-up links their one program (CLAUDE.md, "Anything new that
+ * draws"); each pass doubles only the body's own pieces (the others' doubles carry noOutline).
+ */
+export function makeEventShells(root: THREE.Object3D): ShieldEventShells {
+  return { root, passes: BODY_EVENTS.map(() => makeEventShell(root)) }
+}
+
+/** releaseEventShells releases every pass of `shells`. */
+export function releaseEventShells(shells: ShieldEventShells): void {
+  for (const p of shells.passes) releaseEventShell(p)
+}
+
+/**
+ * showEventShells draws each live play of `plays` on its kind's pass, at the same time; a pass whose
+ * kind has no play is hidden. At most one play per kind is expected (`BodyFx3d.eventsAt`); a second
+ * of the same kind is ignored.
+ */
+export function showEventShells(shells: ShieldEventShells, plays: readonly ShieldEventPlay[], team: THREE.Color, gameTime: number): void {
+  for (let i = 0; i < BODY_EVENTS.length; i++) {
+    let play: ShieldEventPlay | null = null
+    for (const p of plays) if (p.look.name === BODY_EVENTS[i]) { play = p; break }
+    showEventShell(shells.passes[i], play, team, gameTime)
+  }
 }
 
 /** The engine's generator inputs (Go `generatorInputs` order) by name. */
@@ -266,19 +413,46 @@ function passDark(material: THREE.ShaderMaterial): boolean {
 export function showEventShell(shell: ShieldEventShell, play: ShieldEventPlay | null, team: THREE.Color, gameTime: number): void {
   const on = play !== null && eventLive(play)
   for (const m of shell.meshes) m.visible = on
-  if (!on || !play) return
+  if (!on || !play) {
+    noteCamo(shell, null)
+    return
+  }
   const { look } = play
   const g = look.gen
   const age = play.age - look.delay
   const inputs = eventInputs(g, look.name, age, gameTime, look.duration)
   const at = (p: GeneratorProperty) => propertyAt(p, inputOf(p, inputs)) ?? 0
   const u = setPass(shell.material, g, look, at, (c) => inputOf(c, inputs), team, gameTime)
-  shell.root.updateWorldMatrix(true, false)
-  if (look.marker === 'fx_root') POINT.copy(shell.center)
-  else POINT.set(0, 0, 0)
-  POINT.applyMatrix4(shell.root.matrixWorld)
+  if (look.marker === 'fx_root' && shell.pelvis) {
+    // fx_root is the pelvis bone: its posed world position (ancestors updated, children not).
+    shell.pelvis.updateWorldMatrix(true, false)
+    POINT.setFromMatrixPosition(shell.pelvis.matrixWorld)
+  } else {
+    shell.root.updateWorldMatrix(true, false)
+    if (look.marker === 'fx_root') POINT.copy(shell.center)
+    else POINT.set(0, 0, 0)
+    POINT.applyMatrix4(shell.root.matrixWorld)
+  }
   ;(u.uHitPos.value as THREE.Vector3).copy(POINT)
   if (passDark(shell.material)) for (const m of shell.meshes) m.visible = false
+  noteCamo(shell, play)
+}
+
+/**
+ * generatorBlend sets `material`'s blend to generator `g`'s alpha blend mode (efge generator +0x64;
+ * an older library's `additive` stands for mode 1): 1 additive (one, one), 9 add source times source
+ * alpha (source alpha, one). The pixel program (shbc f863791a, the shader's only one) stores alpha
+ * 1.0 as a constant, so the two draw the same; the factors follow the data anyway. Any other mode is
+ * not one this shader's generators use here: the material keeps its additive blend. Blending is draw
+ * state, not part of the program: no new link.
+ */
+export function generatorBlend(material: THREE.Material, g: ShieldGenerator): void {
+  const mode = g.alphaBlendMode ?? (g.additive ? 1 : -1)
+  if (mode !== 1 && mode !== 9) return
+  material.blending = THREE.CustomBlending
+  material.blendEquation = THREE.AddEquation
+  material.blendSrc = mode === 9 ? THREE.SrcAlphaFactor : THREE.OneFactor
+  material.blendDst = THREE.OneFactor
 }
 
 /**
@@ -292,6 +466,7 @@ function setPass(material: THREE.ShaderMaterial, g: ShieldGenerator, look: { noi
   const own = (c: GeneratorColor | undefined) => (c ? colorAt(c, table, colorInput(c), OWN) : null)
   const u = material.uniforms
   material.userData.exposureAmount = g.exposureAmount
+  generatorBlend(material, g)
   u.uExtrude.value = at(g.extrusionDistance)
   u.uOscillation.value = at(g.oscillationAmplitude)
   u.uOscScale.value = g.oscillationTextureScale ?? 0
@@ -308,11 +483,12 @@ function setPass(material: THREE.ShaderMaterial, g: ShieldGenerator, look: { noi
   ;(u.uPlasmaShape.value as THREE.Vector4).set(g.plasmaTileScale, g.plasmaScrollSpeed, g.plasmaCenterSharpness, g.plasmaEdgeSharpness)
   u.uBlendMode.value = g.noiseBlendMode
   u.uHitRadius.value = Math.max(1e-6, at(g.hitRadius))
-  termColor(g, g.edgeColorMode, at(g.edgeGlowIntensity), team, u.uEdgeCol.value as THREE.Color, own(g.edgeGlowColor))
-  termColor(g, g.plasmaCenterColorMode, at(g.plasmaCenterIntensity), team, u.uCenterCol.value as THREE.Color, own(g.plasmaColor))
-  termColor(g, g.plasmaEdgeColorMode, at(g.plasmaEdgeIntensity), team, u.uPlasmaEdgeCol.value as THREE.Color, own(g.plasmaEdgeColor))
-  termColor(g, g.hitColorMode, at(g.hitIntensity), team, u.uHitCol.value as THREE.Color, own(g.impactColor))
-  termColor(g, g.flatColorMode, at(g.flatColorIntensity), team, u.uFlatCol.value as THREE.Color, FLAT.fromArray(g.flatColor))
+  const desat = at(g.colorOverrideDesaturation)
+  termColor(g, g.edgeColorMode, at(g.edgeGlowIntensity), team, u.uEdgeCol.value as THREE.Color, own(g.edgeGlowColor), desat)
+  termColor(g, g.plasmaCenterColorMode, at(g.plasmaCenterIntensity), team, u.uCenterCol.value as THREE.Color, own(g.plasmaColor), desat)
+  termColor(g, g.plasmaEdgeColorMode, at(g.plasmaEdgeIntensity), team, u.uPlasmaEdgeCol.value as THREE.Color, own(g.plasmaEdgeColor), desat)
+  termColor(g, g.hitColorMode, at(g.hitIntensity), team, u.uHitCol.value as THREE.Color, own(g.impactColor), desat)
+  termColor(g, g.flatColorMode, at(g.flatColorIntensity), team, u.uFlatCol.value as THREE.Color, FLAT.fromArray(g.flatColor), desat)
   return u
 }
 

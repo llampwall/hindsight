@@ -90,6 +90,13 @@ export interface GeneratorTexture {
 export interface ShieldGenerator {
   generator: string
   additive: boolean
+  /**
+   * The generator material's alpha blend mode (efge generator +0x64; schema 125): 1 additive, 9 add
+   * source times source alpha. Absent from an older library (`additive` then says 1 or not).
+   */
+  alphaBlendMode?: number
+  /** The generator's "Double sided" flag (generator +0x04 bit 1; schema 125). */
+  doubleSided?: boolean
   tintInsteadOfReplace: boolean
   edgeColorMode: number
   plasmaCenterColorMode: number
@@ -239,10 +246,18 @@ export interface ShieldEventsEntry {
   events: Record<string, ShieldEventEntry>
   /** The biped's health attachment, null in a library before schema 77. */
   health: ShieldHealthEntry | null
+  /**
+   * The biped's always-on attachment (Go `ShieldEvents.Fill`, schema 125): effe 661d5f3e, efge
+   * 29e3893e, scale A a function with no import (its default, 1); null in an older library.
+   */
+  fill: ShieldHealthEntry | null
 }
 
-/** The events the body draws a generator for (the depleted loop is particles only). */
-export const SHIELD_EVENTS = ['break', 'recharge', 'overshield', 'despawn'] as const
+/**
+ * The events the body draws a generator for (the depleted loop is particles only); camo is the Active
+ * Camo activate effect's (effe b6c254ee, Go `weapons.ShieldEventCamo`), played from each camo use.
+ */
+export const SHIELD_EVENTS = ['break', 'recharge', 'overshield', 'despawn', 'camo'] as const
 export type ShieldEventName = (typeof SHIELD_EVENTS)[number]
 
 const isPair = (v: unknown): v is [number, number] => Array.isArray(v) && v.length === 2 && v.every((k) => typeof k === 'number')
@@ -261,7 +276,7 @@ export function parseShieldEvents(doc: unknown): ShieldEventsEntry | null {
     if (generators.some((g) => g === null)) return null
     events[name] = { effect: e.effect, marker: e.marker, generators: generators as ShieldGenerator[], delay: e.delay, duration: e.duration }
   }
-  return { stunTime: s.stunTime, stunDuration: s.stunDuration, rechargeTime: s.rechargeTime, events, health: healthOf(s.health) }
+  return { stunTime: s.stunTime, stunDuration: s.stunDuration, rechargeTime: s.rechargeTime, events, health: healthOf(s.health), fill: healthOf(s.fill) }
 }
 
 /**
@@ -399,13 +414,18 @@ export function colorAt(p: GeneratorColor, table: readonly (readonly number[])[]
 }
 
 /**
- * termColor: one of the vertex shader's color terms (66fd2829 lines 1116-1144, the Library's
- * shield.js `termColor`): its slot's color (`slotColor`) times its intensity, times the property's
- * own color `own` unless the slot replaces it (a slot above 0 on a generator that does not tint).
- * `own` null is white (a library before schema 26 carries no colors).
+ * termColor: one of the vertex shader's color terms (66fd2829 lines 1116-1252, the same for all
+ * five; the Library's `libtool shieldgen` prints each term's meaning per generator):
+ * colorOverrides[mode] x intensity x lerp(own, 1, tint ? 0 : saturate(mode)). So mode 0 keeps the
+ * property's own color, a mode above 0 without the tint flag REPLACES it with the slot's color (the
+ * own color, an impactColor table included, is not read), and with the tint flag multiplies it.
+ * `own` null is white (a library before schema 26 carries no colors). `desaturation` is the
+ * evaluated colorOverrideDesaturation property (instance byte 80, lines 1032-1077); its constant
+ * when not given.
  */
-export function termColor(g: ShieldGenerator, mode: number, intensity: number, team: THREE.Color, out: THREE.Color, own: THREE.Color | null = null): THREE.Color {
-  slotColor(mode, team, constantOf(g.colorOverrideDesaturation, 0), out).multiplyScalar(intensity)
+export function termColor(g: ShieldGenerator, mode: number, intensity: number, team: THREE.Color, out: THREE.Color, own: THREE.Color | null = null,
+  desaturation = constantOf(g.colorOverrideDesaturation, 0)): THREE.Color {
+  slotColor(mode, team, desaturation, out).multiplyScalar(intensity)
   const replace = !g.tintInsteadOfReplace && mode > SLOT_NONE
   if (!replace && own) out.multiply(own)
   return out
@@ -496,12 +516,15 @@ export class ShieldEventAssets {
     if (this.healthLook !== undefined) return this.healthLook
     const entry = this.field.get()
     if (!entry) return null
-    const h = entry.health
+    this.healthLook = this.attachmentLook(entry.health)
+    return this.healthLook
+  }
+
+  private attachmentLook(h: ShieldHealthEntry | null): ShieldHealthLook | null {
     const gen = h?.generators[0]
-    this.healthLook = h && gen
+    return h && gen
       ? { gen, noise1: this.texture(gen.noise1), noise2: this.texture(gen.noise2), hitBlob: this.texture(gen.hitBlob), scaleA: h.scaleA, scaleB: h.scaleB, functions: h.functions }
       : null
-    return this.healthLook
   }
 
   private texture(t: GeneratorTexture): THREE.Texture {

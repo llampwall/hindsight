@@ -152,9 +152,13 @@ type Index struct {
 	// as proj<id>.glb); a family whose model does not read is absent. Always written, empty included.
 	DeployedModels map[string]string `json:"deployed_models"`
 	PadGlows       []PadGlow         `json:"pad_glows"`
-	// ActiveCamo: the camo level's distortion texture (active_camo.go, glgo 003ef767 level 2, bitm
+	// ActiveCamo: the camo level's distortion texture, the Spartan's camo rule, his level's look
+	// curves and the weapons' dings (active_camo.go, glgo 003ef767 level 2, bitm
 	// 2178e580); nil when unreadable (the view draws the camo undistorted).
 	ActiveCamo *ActiveCamo `json:"active_camo"`
+	// OutlinePatterns: the Outline Service Globals' pattern bitmaps (outline_patterns.go, osgd 023bc98e)
+	// with their sizes, for the player outline fill; nil when unreadable (the fill draws unpatterned).
+	OutlinePatterns *OutlinePatterns `json:"outline_patterns"`
 	// Equipment: per equipment family of the title's manifest whose pad items share one model, the
 	// model key of that model (equipment.go), for the items a power-up or equipment pad publishes
 	// by family. Always written, empty included: an index without the field predates it and is
@@ -539,7 +543,44 @@ const EquipmentRuleCurrent = 2
 // 121 (fix/shot-distance): a weapon's shot markers include the locations of the firing systems the
 // Library's read filled in; a 120 library has no marker for the BR75's and MA40's third-person
 // muzzle systems at 4372ce4c and 7da24021, nor for any of the Sidekick's, so they never draw.
-const SchemaCurrent = 121
+// 122 (fix/camo-activation): shield_events.events.camo, the Active Camo activate effect's (effe
+// b6c254ee) shield generator efge cae7b355 at its event 3 (delay 1.1 s, 1.5 s); a 121 library has
+// no camo event, so the white shield flood on activation never draws.
+// 123 (fix/camo-activation): the camo event carries its generator part's location (efge cae7b355 at
+// c510bc96 fx_root); a 122 library centers its hit on the biped's origin, at the feet.
+// 124 (fix/camo-activation): a shield generator's a8_unorm texture is written as the GPU samples it,
+// (0, 0, 0, a), as fx-<id>-a8.png; a 123 library has efge cae7b355's second noise (bitm 00003b45,
+// 1x1 a8 at 1.0) white, so its plasma term is about 0 and the camo flood draws nothing.
+// 125 (fix/shield-fill): shield_events.fill, the biped's always-on shield generator attachment (bipd
+// ce809021 attachment 2, effe 661d5f3e, efge 29e3893e, scale A function 32: no import, default 1),
+// and every shield generator's alphaBlendMode and doubleSided; a 124 library has no fill, so no
+// Spartan draws its scanlines.
+// 126 (feat/equipment-overlays): the Spartan body carries every carried equipment's third-person
+// activation animation (eqip abilities[0] +0x328, baked as `<mode>:<class>:<action>`) and the asset
+// extras' equipmentActivation (family -> action); a 125 library plays no third-person activation.
+// 127 (fix/shield-fill): outline_patterns, the osgd 023bc98e pattern bitmaps (10e083fe, e97972df,
+// 50724b27) with their sizes; a 126 library has none, so the player outline fill draws unpatterned.
+// 128 (feat/equipment-overlays): the activation clips are read from the sets' overlay tables (set
+// record +0x1c); a 127 library baked none (it looked for them among the actions).
+// 129 (fix/firing-effects): a Library-read system whose texture has a pixel format the writer does
+// not convert is left out alone (lib_effects.go libSystems); a 128 library dropped every system of
+// that effect, so the S7's firing effect cf6e9c21 and four others drew their lights alone.
+// 130 (fix/br75-heat-flash): heat particle looks (881b405d, d6b89d52, 16d89a79) carry
+// useExposureOverride/exposureAmount and the heat black/white point; a 129 library drew the BR75's
+// heat flash (prt3 18ee4639, exposureAmount 0.5) at the full view exposure.
+// 131 (fix/camo-look-curves): active_camo carries the Spartan's camo rule (bipd ce809021 level,
+// interpolation time, minimum dinged amount), his glgo 003ef767 row's three look curves and every
+// weapon's "active camo ding"; a 130 library has none, so the camo amount keeps the episode's goal
+// with no ramp or ding and the overlay draws the amount as its alpha.
+// 132 (fix/particle-edge-fade): every emitter carries its angle fade range and cutoff (emitter
+// +0xdc, +0xe0, degrees) when non-zero; the view's edge-on fade is the game's 8b9fc04d rule from
+// them, so a 131 library fades an emitter whose angles are set as if both were 0.
+// 133 (fix/particle-hdr-blend): a texture of a float or BC6H format (written tone mapped to sRGB
+// codes by bitmapdecode) is flagged sRGB whatever its curve (himap EspaceBitmap); a 132 library
+// read the BR75 heat palette f7a6e819's codes as linear, its orange drawn as a pale tan.
+// 134 (fix/camo-hold-cmoe): an equipment activate effect carries its camo effect (cmoe) parts,
+// camoParts, which the view adds to the wearer's own camo amount (cmoe fa9b5489 on the Active Camo).
+const SchemaCurrent = 134
 
 // NewIndex builds the library index for the built model keys (weapon families only; the Spartan
 // is always present by its fixed key).

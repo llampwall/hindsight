@@ -43,10 +43,10 @@ describe('teamColorsByTeam', () => {
     expect(drawn(byTeam, EAGLE)).toEqual({ [COBRA]: 'light_blue', [EAGLE]: 'light_red' })
   })
 
-  it('in his own match, free camera: the observer pair, Team 1 on Eagle', () => {
+  it('in his own match, free camera: still his team friendly and the other enemy, as Theater draws his own film', () => {
     const byTeam = rule({ ownTeam: COBRA, freeCamera: true })
-    expect(byTeam).toEqual(new Map([[EAGLE, OBS1], [COBRA, OBS2]]))
-    expect(drawn(byTeam, COBRA)).toEqual({ [EAGLE]: 'purple', [COBRA]: 'yellow' })
+    expect(byTeam).toEqual(new Map([[EAGLE, ENEMY], [COBRA, FRIENDLY]]))
+    expect(drawn(byTeam, COBRA)).toEqual({ [COBRA]: 'light_blue', [EAGLE]: 'light_red' })
   })
 
   it('not in the match: the observer pair, following either team or free camera', () => {

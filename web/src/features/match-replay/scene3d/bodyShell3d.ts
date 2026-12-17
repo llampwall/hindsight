@@ -49,7 +49,7 @@ import {
 } from './shieldGenerator3d'
 import { refreshBody } from './bodyCull3d'
 import { drawLate } from './compileReady3d'
-import { eventLive, makeEventShell, makeHealthShell, releaseEventShell, releaseHealthShell, showEventShell, showHealthShell, type HealthPlay, type HealthShell, type ShieldEventPlay, type ShieldEventShell } from './shieldEventShell3d'
+import { eventLive, makeEventShells, makeHealthShell, releaseEventShells, releaseHealthShell, showEventShells, showHealthShell, type HealthPlay, type HealthShell, type ShieldEventPlay, type ShieldEventShells } from './shieldEventShell3d'
 import { MAX_SHIELD_IMPACTS, type ShieldImpact } from './shieldImpacts3d'
 import { shellDouble, shellSources } from './shellSources3d'
 import type { TranslocatorScreenPlay } from './translocatorScreen3d'
@@ -80,8 +80,8 @@ export interface BodyFxState {
   shieldHit: ShieldHitLook | null
   /** The hits on the shield at this frame, the youngest first (`shieldImpacts3d`). */
   impacts: readonly ShieldImpact[]
-  /** The shield event playing at this frame (break, recharge, overshield, despawn), null for none. */
-  shieldEvent: ShieldEventPlay | null
+  /** The shield events playing at this frame (break, recharge, overshield, camo), each on its own pass; empty for none. */
+  shieldEvents: readonly ShieldEventPlay[]
   /** The Quantum Translocator's carrier shell at this frame (`translocatorShell3d`), null or absent for none. */
   transloc?: TranslocatorShellPlay | null
   /** The translocator's screen effect over this player's own view (`translocatorScreen3d`), null or absent for none. */
@@ -94,6 +94,7 @@ export interface BodyFxState {
 }
 
 const WHITE_TEAM = new THREE.Color(1, 1, 1)
+const NO_EVENTS: readonly ShieldEventPlay[] = []
 
 /** No hit. */
 export const NO_IMPACTS: readonly ShieldImpact[] = []
@@ -104,8 +105,8 @@ export interface BodyShell {
   material: THREE.ShaderMaterial
   /** The body's sample points (built on the first hit). */
   samples: BodySamples | null
-  /** The shield events' pass (`shieldEventShell3d`). */
-  event: ShieldEventShell
+  /** The shield events' passes, one per event kind (`shieldEventShell3d`). */
+  event: ShieldEventShells
   /** The translocator's carrier shell pass (`translocatorShell3d`). */
   transloc: TranslocatorShell
   /** The biped's health pass (`showHealthShell`). */
@@ -267,7 +268,7 @@ void main() {
  */
 export function makeShell(root: THREE.Object3D): BodyShell {
   // The events' pass first: it doubles the body's own meshes, not this shell's.
-  const event = makeEventShell(root)
+  const event = makeEventShells(root)
   // The translocator's shell too (its doubles carry noOutline: the other passes skip them).
   const transloc = makeTranslocatorShell(root)
   // The biped's health pass: hidden, in the scene before the warm-up (one program with the events').
@@ -380,7 +381,7 @@ export function drawShellOnce(shell: BodyShell): boolean {
 export function releaseShell(shell: BodyShell): void {
   for (const m of shell.meshes) m.removeFromParent()
   shell.material.dispose()
-  releaseEventShell(shell.event)
+  releaseEventShells(shell.event)
   releaseTranslocatorShell(shell.transloc)
   releaseHealthShell(shell.health)
   refreshBody(shell.event.root)
@@ -423,7 +424,7 @@ export function shellLit(fx: BodyFxState): boolean {
 
 /** showShell sets the frame's intensities `fx` on the shell, or turns it off (null, or nothing lit). */
 export function showShell(shell: BodyShell, fx: BodyFxState | null): void {
-  showEventShell(shell.event, fx?.shieldEvent ?? null, fx?.teamColor ?? WHITE_TEAM, fx?.phase ?? 0)
+  showEventShells(shell.event, fx?.shieldEvents ?? NO_EVENTS, fx?.teamColor ?? WHITE_TEAM, fx?.phase ?? 0)
   showTranslocatorShell(shell.transloc, fx?.transloc ?? null)
   showHealthShell(shell.health, fx?.health ?? null, fx?.teamColor ?? WHITE_TEAM, fx?.phase ?? 0)
   const on = fx !== null && shellLit(fx)
@@ -436,7 +437,7 @@ export function showShell(shell: BodyShell, fx: BodyFxState | null): void {
   // The pickup's own decoded look (shieldEventShell3d, the weapon library's `overshield` event) is
   // the game's effect for this instant; this shell's own invented continuous shimmer (not read from
   // game data) stands aside while it plays, rather than stacking an un-decoded guess on top of it.
-  const overshieldEventLive = fx.shieldEvent !== null && fx.shieldEvent.look.name === 'overshield' && eventLive(fx.shieldEvent)
+  const overshieldEventLive = fx.shieldEvents.some((e) => e.look.name === 'overshield' && eventLive(e))
   ;(u.uOvershieldColor.value as THREE.Color).copy(fx.overshieldColor)
   u.uOvershield.value = overshieldEventLive ? 0 : fx.equip.overshield
   ;(u.uCamoColor.value as THREE.Color).copy(fx.camoColor)
@@ -555,7 +556,12 @@ function showImpact(shell: BodyShell, fx: BodyFxState): void {
   u.uGen.value = n > 0 ? 1 : 0
   u.uExtrude.value = 0
   if (!look || n === 0) return
-  setGenerator(shell.material, look, fx.teamColor, null)
+  // The engine's shieldVitality is the object's shield at the frame (INFERRED: the current value, not
+  // the value when each hit landed). On efge 70e04608 the hit term is team color replacing its own
+  // (tint off, mode 3: lerp(own, 1, saturate(3)) = 1, vertex 66fd2829 lines 1116-1144), so its
+  // impactColor table by shieldVitality is never read by the game either (libtool shieldgen
+  // ce809021 prints "REPLACED"). The value is kept for a generator that tints or uses mode 0.
+  setGenerator(shell.material, look, fx.teamColor, null, fx.shield.value)
 }
 
 const OWN = new THREE.Color()
@@ -564,15 +570,17 @@ const FLAT = new THREE.Color()
 /**
  * setGenerator: the generator's bands, noise, plasma, color terms and exposure. `input` is the
  * system age its function properties read; null reads only constants, a function property drawing
- * 0 (the impact: its only functions are the hit's intensity and radius, set per hit).
+ * 0 (the impact: its only functions are the hit's intensity and radius, set per hit). `vitality`
+ * is the film's shield (0..1) at the frame, which a color reading shieldVitality takes (the impact's
+ * impactColor, efge 70e04608).
  */
-function setGenerator(material: THREE.ShaderMaterial, look: ShieldHitLook, team: THREE.Color, input: number | null): void {
+function setGenerator(material: THREE.ShaderMaterial, look: ShieldHitLook, team: THREE.Color, input: number | null, vitality = 0): void {
   const u = material.uniforms
   const g = look.gen
   material.userData.exposureAmount = g.exposureAmount
   const at = (p: GeneratorProperty) => (input === null ? constantOf(p, 0) : propertyAt(p, input) ?? 0)
   const table = g.colors ?? []
-  const own = (c: GeneratorColor | undefined) => (c ? colorAt(c, table, input ?? 0, OWN) : null)
+  const own = (c: GeneratorColor | undefined) => (c ? colorAt(c, table, c.input === 'shieldVitality' ? vitality : input ?? 0, OWN) : null)
   u.uExtrude.value = at(g.extrusionDistance)
   u.uNoise1.value = look.noise1
   u.uNoise2.value = look.noise2
@@ -584,9 +592,10 @@ function setGenerator(material: THREE.ShaderMaterial, look: ShieldHitLook, team:
   u.uBlendMode.value = g.noiseBlendMode
   // The hit's color is its slot's (or its own, slot 0); its strength is per hit (uImpactGlow). The
   // flat term's own color is the generator's flatColor.
-  termColor(g, g.edgeColorMode, at(g.edgeGlowIntensity), team, u.uEdgeCol.value as THREE.Color, own(g.edgeGlowColor))
-  termColor(g, g.plasmaCenterColorMode, at(g.plasmaCenterIntensity), team, u.uCenterCol.value as THREE.Color, own(g.plasmaColor))
-  termColor(g, g.plasmaEdgeColorMode, at(g.plasmaEdgeIntensity), team, u.uPlasmaEdgeCol.value as THREE.Color, own(g.plasmaEdgeColor))
-  termColor(g, g.hitColorMode, 1, team, u.uHitCol.value as THREE.Color, own(g.impactColor))
-  termColor(g, g.flatColorMode, at(g.flatColorIntensity), team, u.uFlatCol.value as THREE.Color, FLAT.fromArray(g.flatColor))
+  const desat = at(g.colorOverrideDesaturation)
+  termColor(g, g.edgeColorMode, at(g.edgeGlowIntensity), team, u.uEdgeCol.value as THREE.Color, own(g.edgeGlowColor), desat)
+  termColor(g, g.plasmaCenterColorMode, at(g.plasmaCenterIntensity), team, u.uCenterCol.value as THREE.Color, own(g.plasmaColor), desat)
+  termColor(g, g.plasmaEdgeColorMode, at(g.plasmaEdgeIntensity), team, u.uPlasmaEdgeCol.value as THREE.Color, own(g.plasmaEdgeColor), desat)
+  termColor(g, g.hitColorMode, 1, team, u.uHitCol.value as THREE.Color, own(g.impactColor), desat)
+  termColor(g, g.flatColorMode, at(g.flatColorIntensity), team, u.uFlatCol.value as THREE.Color, FLAT.fromArray(g.flatColor), desat)
 }

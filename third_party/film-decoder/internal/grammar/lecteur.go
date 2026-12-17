@@ -83,6 +83,9 @@ type Lecteur struct {
 	// [chargeAppelDeJoueur]) ; la lecture de la vue A le recueille avec ses references de message.
 	// LOCAL-CHANGE (infinite-theater-3d) : champ ajoute pour publier le ping, jusqu'ici jete.
 	calloutLu lecture.MessagePlayerCallout
+	// activationLue: the payload of the last `biped_equipment_activation` (genre 30,
+	// [chargeActivationDEquipement]). LOCAL-CHANGE (infinite-theater-3d, 2026-12-16).
+	activationLue lecture.MessageDActivation
 	// evenementLu: the last `PlayerGameEventSmall` read whole (genre 82), and proprietesLues the
 	// property bag the last game event header read. LOCAL-CHANGE (infinite-theater-3d).
 	evenementLu    lecture.EvenementCourt

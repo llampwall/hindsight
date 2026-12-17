@@ -11,7 +11,8 @@ import { scriptOutlines, type CameraScript } from './cameraScript3d'
 import { BodyFx3d } from './bodyFx3d'
 import { buildBodyShadow, maskMergeOf } from './bodyShadow3d'
 import type { BodyFxState } from './bodyShell3d'
-import { distanceRamp, lineAlpha, maskDrawOf, MAX_WEIGHT_PX, Outline3d, projectedHeightPx, SPECTATOR_OUTLINE, STAND_BELOW_PX, weightPx } from './outline3d'
+import { distanceRamp, fillAlpha, LINE_INTENSITY, lineAlpha, maskDrawOf, MAX_WEIGHT_PX, Outline3d, PLAYER_FILL, projectedHeightPx, OBSERVER_OUTLINE, STAND_BELOW_PX, weightPx } from './outline3d'
+import { OUTLINE_PATTERN_SLOTS, parseOutlinePatterns, patternOffset, patternScale } from './outlinePatterns3d'
 import { LINE_FRAGMENT, SUBJECT_FRAGMENT } from './outlineShaders3d'
 import { skeletonOf, STAND_LIMBS, StandFigure } from './outlineStand3d'
 import { PlayerHide } from './playerHide3d'
@@ -32,23 +33,24 @@ function fx(ally: boolean | null, over: Partial<BodyFxState> = {}): BodyFxState 
     camoColor: new THREE.Color(),
     shieldHit: null,
     impacts: [],
-    shieldEvent: null,
+    shieldEvents: [],
     ...over,
   }
 }
 
 describe('Outline3d — the players drawn in one frame', () => {
-  it('every player with a team, at its team; neither with no team nor under camo', () => {
+  it('every player with a team, at its team, under camo too; none with no team', () => {
     const o = new Outline3d(new THREE.PerspectiveCamera())
     const [a, b, c, d] = [new THREE.Group(), new THREE.Group(), new THREE.Group(), new THREE.Group()]
     o.begin()
     o.add(a, fx(true))
     o.add(b, fx(false))
     o.add(c, fx(null))
-    o.add(d, fx(false, { equip: { camo: 0.4, overshield: 0, overshieldAge: -1 } }))
+    o.add(d, fx(false, { equip: { camo: 1, overshield: 0, overshieldAge: -1 } }))
     expect(o.subjectsOf()).toEqual([
       { root: a, ally: true },
       { root: b, ally: false },
+      { root: d, ally: false },
     ])
     o.begin()
     expect(o.subjectsOf()).toEqual([])
@@ -56,9 +58,13 @@ describe('Outline3d — the players drawn in one frame', () => {
   })
 })
 
-describe("the spectator outline style (ostd 32f668d4) through the game's resolve (b928f0b9)", () => {
-  it('carries the tag values', () => {
-    expect(SPECTATOR_OUTLINE).toMatchObject({ outlineWeight: 1, inlineWeight: 0.1, distanceThinEnd: 15, distanceThinEndValue: 0.25, distanceFadeEndValue: 2, additiveness: 0.5 })
+describe("the observer outline style (ostd 747b452e, INFERRED choice) through the game's resolve (b928f0b9)", () => {
+  it('carries the tag values (libtool outline 747b452e)', () => {
+    expect(OBSERVER_OUTLINE).toEqual({
+      opacity: 1, additiveness: 0.25, intensity: 0.8, outlineWeight: 2.5, inlineWeight: 0.2,
+      distanceFadeStart: 0, distanceFadeEnd: 35, distanceFadeEndValue: 1.6,
+      distanceThinStart: 2, distanceThinEnd: 7, distanceThinEndValue: 0.25,
+    })
   })
 
   it('weighs one pixel at 1080 lines, two at 2160, never past 6', () => {
@@ -68,27 +74,26 @@ describe("the spectator outline style (ostd 32f668d4) through the game's resolve
     expect(weightPx(10, 2160)).toBe(MAX_WEIGHT_PX)
   })
 
-  it('a near player: the first ring past the seeds full, falling to nothing over the weight', () => {
+  it('a near player: the first ring past the seeds full, falling to nothing over the 2.5 px weight', () => {
     expect(lineAlpha(0, 0, 1080)).toBe(1)
-    expect(lineAlpha(0.5, 0, 1080)).toBeCloseTo(0.5)
-    expect(lineAlpha(1.01, 0, 1080)).toBe(0)
-    expect(lineAlpha(1, 0, 2160)).toBeCloseTo(0.5)
+    expect(lineAlpha(1.25, 0, 1080)).toBeCloseTo(0.5)
+    expect(lineAlpha(2.51, 0, 1080)).toBe(0)
+    expect(lineAlpha(2.5, 0, 2160)).toBeCloseTo(0.5)
   })
 
-  it('thins with depth to a quarter by 15 u, the fade doubling there, so a far line is a faint half', () => {
-    expect(distanceRamp(0, 0, 15, 0.25)).toBe(1)
-    expect(distanceRamp(7.5, 0, 15, 0.25)).toBeCloseTo(0.625)
-    expect(distanceRamp(40, 0, 15, 0.25)).toBe(0.25)
-    // 1080 lines, 15 u: w = 0.25 (alpha x w under a pixel), fade 2.
-    expect(lineAlpha(0, 15, 1080)).toBeCloseTo(0.5)
-    expect(lineAlpha(0.3, 15, 1080)).toBe(0)
+  it('thins from 2 u to a quarter by 7 u, the fade rising to 1.6 by 35 u', () => {
+    expect(distanceRamp(2, 2, 7, 0.25)).toBe(1)
+    expect(distanceRamp(4.5, 2, 7, 0.25)).toBeCloseTo(0.625)
+    expect(distanceRamp(40, 2, 7, 0.25)).toBe(0.25)
+    // 1080 lines, 35 u: w = 0.625 (alpha x w under a pixel), fade 1.6.
+    expect(lineAlpha(0, 35, 1080)).toBeCloseTo(1)
+    expect(lineAlpha(0.7, 35, 1080)).toBe(0)
   })
 
   it('inside, only the seed pixels take the inline weight', () => {
-    expect(lineAlpha(0, 0, 1080, true)).toBeCloseTo(0.1)
-    expect(lineAlpha(0.2, 0, 1080, true)).toBe(0)
+    expect(lineAlpha(0, 0, 1080, true)).toBeCloseTo(0.2)
+    expect(lineAlpha(0.21, 0, 1080, true)).toBe(0)
   })
-
   it('the shader carries the same ramps, alpha and composite', () => {
     expect(LINE_FRAGMENT).toContain('uBlend.x * (1.0 - max(s, 0.0) / w)')
     expect(LINE_FRAGMENT).toContain('1.0 - a * (1.0 - uBlend.y)')
@@ -150,6 +155,39 @@ describe('Outline3d — who enters the mask, and how', () => {
     for (const g of [behind, near, far, capsule]) o.add(g, fx(false))
     expect(o.plan(440)).toEqual(['skip', 'whole', 'stand', 'whole'])
     o.dispose()
+  })
+})
+
+describe('the player fill (shbc c6e4eae7)', () => {
+  it('A is opacity x the 0..15 u fade to 0 x the pattern factor (ostd 747b452e)', () => {
+    expect(fillAlpha(0, 1)).toBe(1)
+    expect(fillAlpha(7.5, 1)).toBeCloseTo(0.5)
+    expect(fillAlpha(15, 1)).toBe(0)
+    expect(fillAlpha(0, 0.8, 0.5)).toBeCloseTo(0.4)
+    expect(PLAYER_FILL.intensity).toBe(0.05)
+    expect(LINE_INTENSITY).toEqual({ ally: 0.8, enemy: 0.8 })
+  })
+
+  it('the patterns are the osgd slots, their uv per pixel scale / the bitmap size, the scroll velocity / size x time modulo 1', () => {
+    expect(OUTLINE_PATTERN_SLOTS.map((s) => s.bitmap)).toEqual(['10e083fe', 'e97972df', '10e083fe', '50724b27'])
+    const files = parseOutlinePatterns({ outline_patterns: { textures: [
+      { id: '10e083fe', file: 'fx-10e083fe.png', srgb: false, width: 64, height: 64 },
+      { id: 'e97972df', file: 'fx-e97972df.png', srgb: false, width: 64, height: 64 },
+      { id: '50724b27', file: 'fx-50724b27.png', srgb: true, width: 256, height: 256 },
+    ] } })
+    expect(files?.get('50724b27')).toMatchObject({ srgb: true, width: 256 })
+    expect(parseOutlinePatterns({ outline_patterns: null })).toBeNull()
+    // Before the library's bitmaps arrive each slot is a 1 x 1 white texel.
+    expect(patternScale(0)).toEqual([0.1, 0.1])
+    expect(patternOffset(2, 0.5)).toEqual([0, 0])
+  })
+
+  it('the mask carries the pattern factor; the line pass composites the fill in linear light before the line', () => {
+    expect(SUBJECT_FRAGMENT).toContain('gl_FragColor = vec4(uSide.xy, p, vDepth)')
+    expect(SUBJECT_FRAGMENT).toContain('1.0 + influence * (textureLod(t, q * scale + offset, 0.0).r - 1.0)')
+    expect(LINE_FRAGMENT).toContain('uBlend.x * ramp(here.a, uFillFade) * here.b')
+    expect(LINE_FRAGMENT).toContain('inkOf(here) * uIntensity.z')
+    expect(LINE_FRAGMENT).toContain('toScreen(lin)')
   })
 })
 

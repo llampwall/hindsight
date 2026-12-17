@@ -350,3 +350,17 @@ func TestFloats(t *testing.T) {
 	// NaN and +Inf: NaN reads 0, +Inf the largest half (then the white point, 255).
 	wantPix(t, "specials", pixel(t, 25, u16s(0x7E00, 0x7C00, 0, 0x3C00), 1, 1), 0, 255, 0, 255)
 }
+
+// TestToneMappedFormats: the float and BC6H formats are written tone mapped to sRGB codes
+// (LOCAL-CHANGE, fix/particle-hdr-blend); the 8-bit ones are not.
+func TestToneMappedFormats(t *testing.T) {
+	for v, want := range map[int]bool{24: true, 25: true, 51: true, 47: true, 48: true, 14: false, 30: false, 49: false} {
+		f, ok := Lookup(v)
+		if !ok {
+			t.Fatalf("format %d not read", v)
+		}
+		if f.ToneMapped() != want {
+			t.Errorf("format %d (%s): ToneMapped %v, want %v", v, f.Name, f.ToneMapped(), want)
+		}
+	}
+}

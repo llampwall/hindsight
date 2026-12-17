@@ -150,6 +150,7 @@ func (r shotReader) equipmentActivate(ctx context.Context, out *ShotTable) error
 		}
 		// Its lens flares play at their own locations too (the camo's 9e681ef4), mapped the same way.
 		body.Flares = r.activateFlares(ctx, id)
+		body.CamoParts = r.activateCamoParts(ctx, id)
 		for _, f := range body.Flares {
 			v, err := strconv.ParseUint(f.Location, 16, 32)
 			if _, named := body.Locations[f.Location]; named || err != nil || v == 0 {
@@ -206,6 +207,75 @@ func (r shotReader) activateFlares(ctx context.Context, id uint32) []IdleFlare {
 			ShotFlare: ShotFlare{Start: start, Duration: p.Duration[0], PadFlare: f}})
 	}
 	return out
+}
+
+// CamoPart is one camo effect (`cmoe`) part of an activate effect, as the engine plays it (third_party
+// library color_modulation.go; infinite-library 1f78f4cf, `libtool cmoe`): while it plays, Amount
+// (min + (max - min) x f of its Input, quantized round(255 x v)) is ADDED to the wearer's own camo
+// amount, the sum saturating at 1 before the glgo look curves (exe 0x140527dec); a tick whose
+// Amount and Gate are both 0 writes nothing. Start and Duration are its event's, seconds from the
+// activation. Input c14aac55 is INFERRED to be the event's age / duration.
+type CamoPart struct {
+	Cmoe       string                   `json:"cmoe"`
+	Start      float32                  `json:"start"`
+	Duration   float32                  `json:"duration"`
+	Input      string                   `json:"input"`
+	RangeInput string                   `json:"rangeInput,omitempty"`
+	Children   bool                     `json:"children,omitempty"`
+	Amount     himap.FonctionParticule  `json:"amount"`
+	Gate       *himap.FonctionParticule `json:"gate,omitempty"`
+}
+
+// activateCamoParts reads activate effect `id`'s `cmoe` parts, each with its event's start (as
+// activateFlares times them) and duration. Nil without the Library's readers or when it has none.
+func (r shotReader) activateCamoParts(ctx context.Context, id uint32) []CamoPart {
+	if r.gm == nil {
+		return nil
+	}
+	pe, err := r.gm.ParticleEffect(id)
+	if pe == nil || (err != nil && !errors.Is(err, library.ErrNoParticles)) {
+		return nil
+	}
+	starts := eventStarts(pe)
+	var out []CamoPart
+	for _, p := range pe.Parts {
+		if p.Group != "cmoe" {
+			continue
+		}
+		raw, err := r.ix.Extract(p.ID)
+		if err != nil {
+			slog.InfoContext(ctx, "equipment activate: cmoe unreadable", "effe", fmt.Sprintf("%08x", id), "cmoe", fmt.Sprintf("%08x", p.ID), "err", err)
+			continue
+		}
+		cm, err := library.ReadColorModulation(p.ID, raw)
+		if err != nil || len(cm.Functions) == 0 {
+			slog.InfoContext(ctx, "equipment activate: cmoe layout", "cmoe", fmt.Sprintf("%08x", p.ID), "err", err)
+			continue
+		}
+		out = append(out, camoPartOf(cm, p, starts))
+	}
+	return out
+}
+
+// camoPartOf is cmoe cm played as part p of an effect whose event starts are `starts` (eventStarts;
+// an event without a system starts at its own delay).
+func camoPartOf(cm *library.ColorModulation, p library.EffectPart, starts map[int]float32) CamoPart {
+	start := max(0, p.Delay[0])
+	if s, ok := starts[p.Event]; ok {
+		start = s
+	}
+	f0 := cm.Functions[0]
+	part := CamoPart{Cmoe: fmt.Sprintf("%08x", cm.ID), Start: start, Duration: p.Duration[0],
+		Input: fmt.Sprintf("%08x", f0.Input), Children: cm.Flags&library.CmoeFlagChildren != 0,
+		Amount: particleFunctions(map[string]library.MappingFunction{"a": f0.Function})["a"]}
+	if f0.RangeInput != 0 {
+		part.RangeInput = fmt.Sprintf("%08x", f0.RangeInput)
+	}
+	if len(cm.Functions) > 1 {
+		g := particleFunctions(map[string]library.MappingFunction{"g": cm.Functions[1].Function})["g"]
+		part.Gate = &g
+	}
+	return part
 }
 
 // familyRepulsor is the Repulsor's equipment family.

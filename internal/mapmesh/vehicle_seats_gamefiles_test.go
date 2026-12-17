@@ -29,7 +29,7 @@ func TestVehicleSeatAnimationsGameFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	clips := bodyAnimationClips(context.Background(), a, m.Noeuds)
+	clips := bodyAnimationClips(context.Background(), a, m.Noeuds, nil)
 	names := map[string]bool{}
 	for _, clip := range clips {
 		names[clip.Nom] = true

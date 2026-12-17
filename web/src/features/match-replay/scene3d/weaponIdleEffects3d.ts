@@ -43,6 +43,7 @@ import { bannerDrawsSystem, flagVariantOf, objectiveVariants } from './objective
 import type { PlacedObjective } from './objectives3d'
 import { expectedDuration, naturalEnd, type ReloadEpisode } from './firstPersonReload3d'
 import { emitterFrame, emitterTurn, haloEulerQuaternion, type EmitterTurn } from './levelEffects3d'
+import { CamoAmounts } from './bodyFx3d'
 import { equipFxAt, type EquipFx } from './equip3d'
 import { equipmentUseEffectsOn } from './equipmentFx3d'
 import { EffectFiles, meshAxisRule, ParticlePools, type Pool } from './particleDraw3d'
@@ -513,7 +514,7 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
       }
       if (drawn) drawn.model.updateWorldMatrix(true, false)
       // The holder's camo (ctive_camouflage, per instance): his weapon's camo-gated glows go dark.
-      const camo = equipFxAt(this.ctx.doc.equipmentEpisodes, track.slot, f, fps, CAMO_SCRATCH).camo
+      const camo = this.camoAt(track.slot, f, fps)
       // A held charge of the weapon in hand (the Plasma Pistol's): its charging effects are on, from
       // the drain's start to the release frame (`chargeHeldAt`; the charge-up before it is not in the film).
       const charging = !!hand && chargeHeldAt(this.chargesOf(), track.slot, hand.weaponSlot, atMs)
@@ -533,7 +534,7 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
         },
       })
     }
-    if (equipmentUseEffectsOn()) this.drawGadgets(t, fpSlot, scoped)
+    if (equipmentUseEffectsOn()) this.drawGadgets(t, f, fps, fpSlot, scoped)
     this.drawObjectives(t, scoped)
   }
 
@@ -561,12 +562,26 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
     })
   }
 
+  /** The camo amounts, as the body reads them (`CamoAmounts`). */
+  private readonly camoAmounts = new CamoAmounts()
+
+  /**
+   * camoAt: slot `slot`'s camo amount at frame `f`, as the body draws it (`BodyFx3d.at`): the
+   * library's camo rule over the slot's episodes and shots (`CamoAmounts`), the episode's goal
+   * (`equipFxAt`) before the rule is read.
+   */
+  private camoAt(slot: number, f: number, fps: number): number {
+    const doc = this.ctx.doc
+    return this.camoAmounts.at(doc, slot, f, fps) ?? equipFxAt(doc.equipmentEpisodes, slot, f, fps, CAMO_SCRATCH).camo
+  }
+
   /**
    * drawGadgets: the effects each drawn equipment gadget attaches (`gadget_effects`: the camo
    * device's blue glow), at the effect's markers of the gadget copy, in both views (the first-person
-   * rig holds its own copy). A gadget's effects are on while it is drawn: ready, never reloading.
+   * rig holds its own copy). A gadget's effects are on while it is drawn: ready, never reloading,
+   * its carrier's fx_camo fed (the camo module's glows go dark once he is fully cloaked).
    */
-  private drawGadgets(t: number, fpSlot: number | null, scoped: boolean): void {
+  private drawGadgets(t: number, f: number, fps: number, fpSlot: number | null, scoped: boolean): void {
     for (const track of this.ctx.doc.tracks) {
       if (!track.xuid) continue
       const firstPerson = fpSlot === track.slot
@@ -574,11 +589,14 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
       const effects = gadget ? this.assets!.gadgetEffects(gadget.key) : null
       if (!gadget || !effects) continue
       gadget.object.updateWorldMatrix(true, false)
+      // The wearer's camo amount, as his held weapon's (equipFxAt): the module's glows turn off with
+      // his fx_camo, 1 - the amount (`WeaponFxState.carrierFxCamo`).
+      const fxCamo = 1 - this.camoAt(track.slot, f, fps)
       this.drawEffects({
         key: gadget.key, effects, firstPerson, scoped, t, seed: this.slotSeed?.get(track.slot) ?? 0, slot: track.slot, xuid: track.xuid,
         // The family's own variant: the camo module's blue glow, not the overshield's amber one.
         variant: this.assets!.gadgetVariant(gadget.family),
-        scales: (e) => effectScales(e, { ready: true, reloading: false }),
+        scales: (e) => effectScales(e, { ready: true, reloading: false, carrierFxCamo: fxCamo }),
         anchor: (_location, _m, at, q, out) => markerFrame(gadget.object, at, q, out),
       })
     }

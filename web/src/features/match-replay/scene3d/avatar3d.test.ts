@@ -83,7 +83,7 @@ function bodyFx(camo = 0): BodyFxState {
     camoColor: new THREE.Color(1, 1, 1),
     shieldHit: null,
     impacts: [],
-    shieldEvent: null,
+    shieldEvents: [],
   }
 }
 
@@ -94,7 +94,7 @@ describe('wearSpartan', () => {
     const source = spartanSource()
     wearSpartan(a, source)
     expect(a.spartan?.rig.root.parent).toBe(a.group)
-    const meshes = skinned(a.group).filter((m) => m.material !== a.shell?.material && m.material !== a.shell?.event.material && m.material !== a.shell?.transloc.material && m.material !== a.shell?.health.material && !m.userData.camoOverlay)
+    const meshes = skinned(a.group).filter((m) => m.material !== a.shell?.material && !a.shell?.event.passes.some((p) => p.material === m.material) && m.material !== a.shell?.transloc.material && m.material !== a.shell?.health.material && !m.userData.camoOverlay)
     expect(meshes).toHaveLength(2)
     const m = meshes[0].material as THREE.MeshStandardMaterial
     expect(m).not.toBe(skinned(source)[0].material)
@@ -195,7 +195,7 @@ describe('wearSpartan', () => {
     showBodyFx(a, { ...fx, shield: { ...fx.shield, hit: 0.5 } })
     expect(shell?.meshes.some((m) => m.visible)).toBe(false)
     expect(shell?.meshes.every((m) => m.userData.noOutline)).toBe(true)
-    // A recharge alone draws nothing on the hit's shell: its play (`shieldEvent`) draws on the events' pass.
+    // A recharge alone draws nothing on the hit's shell: its play (`shieldEvents`) draws on the events' pass.
     showBodyFx(a, { ...fx, shield: { ...fx.shield, recharge: 1, rechargeAge: 0.2 } })
     expect(shell?.meshes.some((m) => m.visible)).toBe(false)
     showBodyFx(a, { ...fx, equip: { camo: 0, overshield: 1, overshieldAge: -1 } })
@@ -225,12 +225,13 @@ describe('wearSpartan', () => {
     showBodyFx(a, bodyFx(0.5))
     expect(camo.material.visible).toBe(true)
     expect(camo.triggerMaterial.visible).toBe(true)
-    expect(camo.material.uniforms.camoAmount!.value).toBe(0.5)
+    // Before the library's curves are read, the look's .x is the amount itself (camoLook).
+    expect((camo.material.uniforms.camoFactor!.value as THREE.Vector4).x).toBe(0.5)
     expect(camo.bodies.every((b) => b.mesh.renderOrder === CAMO_BODY_ORDER)).toBe(true)
     // The armor's own material is left as it is: no new program.
     expect([m.transparent, m.depthWrite, m.opacity, m.version]).toEqual([false, true, 1, version])
     showBodyFx(a, bodyFx(1))
-    expect(camo.material.uniforms.camoAmount!.value).toBe(1)
+    expect((camo.material.uniforms.camoFactor!.value as THREE.Vector4).x).toBe(1)
     expect(a.shell?.material.uniforms.uCamo.value).toBe(1)
     showBodyFx(a, null)
     expect(camo.material.visible).toBe(false)

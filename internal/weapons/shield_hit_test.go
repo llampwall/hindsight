@@ -5,6 +5,7 @@ package weapons
 import (
 	"encoding/binary"
 	"encoding/json"
+	"image"
 	"math"
 	"testing"
 )
@@ -260,5 +261,18 @@ func TestGeneratorPropertyCombine(t *testing.T) {
 	put(8, float32(uint32(0<<17|7<<2|3)))
 	if p := generatorProperty(c, 0, hitProperties(), generatorInputs[:]); p.Curve != nil || p.Combine != 0 {
 		t.Fatalf("operation 3 read: %+v", p)
+	}
+}
+// TestAlphaOnly: an a8_unorm texture as the GPU samples it, (0, 0, 0, a): efge cae7b355's second
+// noise, bitm 00003b45 (1x1 a8 at 1.0), reads 0 in the generator's component-0 sample, not 1.
+func TestAlphaOnly(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(0, 0, 2, 1))
+	copy(img.Pix, []byte{255, 255, 255, 255, 64, 64, 64, 255})
+	got := alphaOnly(img).Pix
+	want := []byte{0, 0, 0, 255, 0, 0, 0, 64}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("alphaOnly pix %v, want %v", got, want)
+		}
 	}
 }

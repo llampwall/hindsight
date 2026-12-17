@@ -247,13 +247,20 @@ var (
 // base reads, frac(particle buffer +64 .z + .w)) scaled by the heat map's own frame count
 // (heatMap_texture_frameCount, read by the pixel program tracer, docs/SOLVED.md "Pixel program
 // tracer"; d6b89d52 with oflowAffectsHeat reads it on the flow map's frames instead, not drawn).
-// NOT traced: the optional HEAT_BLACK_WHITE_POINT contrast-pivot
-// remap of the heat color's luminance before that addition (a secondary grading step, skipped here
-// the same way the shaders' own depth fade is skipped).
+// LOCAL-CHANGE (fix/br75-heat-flash): the three lists carry the exposure override
+// (useExposureOverride 24, exposureAmount 28) and the heat black/white point (HEAT_BLACK_WHITE_POINT,
+// heatTextureBlackPoint/WhitePoint/MidPoint), each at its shader's own $Globals offset. Every heat
+// pixel program reads both: 881b405d bf4bc711 lines 1061-1105 remap the heat color by its
+// luminance's black/white/mid points (0.2125, 0.7154, 0.0721 weights) before the heatIntensity
+// scale, and lines 1218-1234 apply out = c + exposureAmount x (c x pvExposure - c) when the
+// override is set (the same $Globals reg 1 loads in d6b89d52 0d906c56 and 16d89a79 4abfb355).
+// Without them a heat particle drew at the full view exposure (the BR75's prt3 18ee4639 sets the
+// override at amount 0.5).
 var (
 	// heatSpriteConstants: 881b405d (base, alpha, palette, heatMap, heatPaletteTexture).
 	heatSpriteConstants = []shaderConstant{
-		{"ConstantScreenSize", 0, constInt}, {"texcoordRotation", 32, constInt},
+		{"ConstantScreenSize", 0, constInt}, {"useExposureOverride", 24, constInt},
+		{"exposureAmount", 28, constFloat}, {"texcoordRotation", 32, constInt},
 		{"baseTexture_texture_textureIndex", 36, constInt}, {"baseTexture_texture_frameCount", 44, constInt},
 		{"baseTexture_texture_transform", 48, constVector}, {"baseTextureInvert", 64, constInt},
 		{"baseTextureDesaturation", 68, constFloat}, {"ALBEDO_BLACK_WHITE_POINT", 72, constInt},
@@ -270,11 +277,14 @@ var (
 		{"heatMap_texture_transform", 192, constVector},
 		{"heatPaletteTexture_texture_textureIndex", 208, constInt}, {"heatAffectsAlpha", 220, constInt},
 		{"heatIntensity", 224, constFloat}, {"heatFalloff", 228, constFloat},
+		{"HEAT_BLACK_WHITE_POINT", 232, constInt}, {"heatTextureBlackPoint", 236, constFloat},
+		{"heatTextureWhitePoint", 240, constFloat}, {"heatTextureMidPoint", 244, constFloat},
 		{"DepthFadeRange", 272, constFloat}, {"DepthFadeInvert", 276, constInt}, {"DepthFadeExponent", 280, constFloat},
 	}
 	// heatFlowConstants: d6b89d52 (base, alpha, palette, oflowmap, heatMap, heatPaletteTexture).
 	heatFlowConstants = []shaderConstant{
-		{"ConstantScreenSize", 0, constInt}, {"texcoordRotation", 32, constInt},
+		{"ConstantScreenSize", 0, constInt}, {"useExposureOverride", 24, constInt},
+		{"exposureAmount", 28, constFloat}, {"texcoordRotation", 32, constInt},
 		{"baseTexture_texture_textureIndex", 36, constInt}, {"baseTexture_texture_frameCount", 44, constInt},
 		{"baseTexture_texture_transform", 48, constVector}, {"baseTextureInvert", 64, constInt},
 		{"baseTextureDesaturation", 68, constFloat}, {"ALBEDO_BLACK_WHITE_POINT", 72, constInt},
@@ -293,12 +303,15 @@ var (
 		{"heatMap_texture_transform", 256, constVector},
 		{"heatPaletteTexture_texture_textureIndex", 272, constInt}, {"heatAffectsAlpha", 284, constInt},
 		{"heatIntensity", 288, constFloat}, {"heatFalloff", 292, constFloat},
+		{"HEAT_BLACK_WHITE_POINT", 296, constInt}, {"heatTextureBlackPoint", 300, constFloat},
+		{"heatTextureWhitePoint", 304, constFloat}, {"heatTextureMidPoint", 308, constFloat},
 		{"DepthFadeRange", 336, constFloat}, {"DepthFadeInvert", 340, constInt}, {"DepthFadeExponent", 344, constFloat},
 	}
 	// heatSpriteNoAlphaConstants: 16d89a79 (base, palette, heatMap, heatPaletteTexture; no alpha map,
 	// alpha falls back to the base texture's own alpha channel, the existing uHasTex.x rule).
 	heatSpriteNoAlphaConstants = []shaderConstant{
-		{"ConstantScreenSize", 0, constInt}, {"texcoordRotation", 32, constInt},
+		{"ConstantScreenSize", 0, constInt}, {"useExposureOverride", 24, constInt},
+		{"exposureAmount", 28, constFloat}, {"texcoordRotation", 32, constInt},
 		{"baseTexture_texture_textureIndex", 36, constInt}, {"baseTexture_texture_frameCount", 44, constInt},
 		{"baseTexture_texture_transform", 48, constVector}, {"baseTextureInvert", 64, constInt},
 		{"baseTextureDesaturation", 68, constFloat}, {"ALBEDO_BLACK_WHITE_POINT", 72, constInt},
@@ -310,6 +323,8 @@ var (
 		{"heatMap_texture_transform", 128, constVector},
 		{"heatPaletteTexture_texture_textureIndex", 144, constInt}, {"heatAffectsAlpha", 156, constInt},
 		{"heatIntensity", 160, constFloat}, {"heatFalloff", 164, constFloat},
+		{"HEAT_BLACK_WHITE_POINT", 168, constInt}, {"heatTextureBlackPoint", 172, constFloat},
+		{"heatTextureWhitePoint", 176, constFloat}, {"heatTextureMidPoint", 180, constFloat},
 		{"DepthFadeRange", 208, constFloat}, {"DepthFadeInvert", 212, constInt}, {"DepthFadeExponent", 216, constFloat},
 	}
 	// flowCustomNamesConstants: eba5df59 (Tex_001, Color_Pallete_Tex, UV_Dist_Tex at the byte offsets

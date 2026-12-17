@@ -2,7 +2,7 @@
 /**
  * camouflageRig3d.ts — ACTIVE CAMO ON THE FIRST-PERSON ARMS AND WEAPON.
  *
- * The followed player's camo episode (`equipmentEpisodes`, strength by `equip3d.equipFxAt`) fades
+ * The followed player's camo amount (`equipmentEpisodes` and his shots, `equip3d.camoAmountAt`) fades
  * his own arms and weapon as it fades his Spartan seen from outside (`avatar3d.cloak`, same
  * opacity rule): the rig's materials turn translucent while the strength is above zero, and get
  * back their own state (transparency, depth writing, opacity) when it falls to zero or another rig

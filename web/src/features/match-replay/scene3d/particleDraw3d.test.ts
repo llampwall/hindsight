@@ -9,6 +9,8 @@ import {
   blackWhiteOf,
   cameraOffsetOf,
   cameraOffsetShift,
+  edgeFadeAt,
+  edgeFadeOf,
   type EffectFiles,
   firstPersonPool,
   litEnv,
@@ -510,12 +512,56 @@ describe('materialOf: appearance bits 5/6 and the prt3 look\'s own double-sided 
   const files = { texture: () => new THREE.Texture() } as unknown as EffectFiles
   const tex = (name: string): IdleTexture => ({ name, file: `fx-${name}.png`, layers: 1, srgb: false, signed: false })
 
-  it('uEdgeFade is 1 only when the emitter carries appearance bit 5', () => {
+  it('uEdgeFade is on only when the emitter carries appearance bit 5, its angles in radians', () => {
     const s = system('4391da18', 'sprite', 1)
     s.render.textures = [tex('baseTexture')]
-    expect(materialOf(s, files, 'facing')?.uniforms.uEdgeFade.value).toBe(0)
+    expect((materialOf(s, files, 'facing')?.uniforms.uEdgeFade.value as THREE.Vector4).x).toBe(0)
     s.emitter.appearance = APPEARANCE_EDGE_FADE
-    expect(materialOf(s, files, 'facing')?.uniforms.uEdgeFade.value).toBe(1)
+    // Absent angles are 0: cutoff 0, invRange 1 / 1e-4 (8b9fc04d's max(range, 1e-4)).
+    const u0 = materialOf(s, files, 'facing')?.uniforms.uEdgeFade.value as THREE.Vector4
+    expect([u0.x, u0.y, u0.z]).toEqual([1, 0, 1e4])
+    s.emitter.angleFadeRange = 30
+    s.emitter.angleFadeCutoff = 10
+    const u = edgeFadeOf(s)
+    expect(u.y).toBeCloseTo((10 * Math.PI) / 180, 6)
+    expect(u.z).toBeCloseTo(180 / (30 * Math.PI), 6)
+  })
+
+  it('edge fade: 8b9fc04d\'s saturate((pi/2 - cutoff - acos|dot(view, N)|) x invRange)', () => {
+    const s = system('4391da18', 'sprite', 2)
+    s.emitter.appearance = APPEARANCE_EDGE_FADE
+    const eye = new THREE.Vector3(0, 0, 0)
+    const n = new THREE.Vector3(0, 0, 1)
+    const at = (deg: number) => new THREE.Vector3(Math.sin((deg * Math.PI) / 180), 0, Math.cos((deg * Math.PI) / 180))
+    // The BR75's heat cards (54e44bf4, style 2): range 0, cutoff 0, so seen 45 or 89.9 degrees off
+    // the normal they are not faded; only within ~0.006 degrees of edge-on.
+    const u0 = edgeFadeOf(s)
+    expect(edgeFadeAt(at(45), eye, n, u0)).toBe(1)
+    expect(edgeFadeAt(at(89.9), eye, n, u0)).toBe(1)
+    expect(edgeFadeAt(at(90), eye, n, u0)).toBeLessThan(1e-3)
+    // Range 30, cutoff 10 degrees: full up to 50 degrees off the normal, 0 from 80, linear between.
+    s.emitter.angleFadeRange = 30
+    s.emitter.angleFadeCutoff = 10
+    const u = edgeFadeOf(s)
+    expect(edgeFadeAt(at(40), eye, n, u)).toBe(1)
+    expect(edgeFadeAt(at(65), eye, n, u)).toBeCloseTo(0.5, 5)
+    expect(edgeFadeAt(at(85), eye, n, u)).toBe(0)
+    // Off: no fade at all.
+    s.emitter.appearance = 0
+    expect(edgeFadeAt(at(90), eye, n, edgeFadeOf(s))).toBe(1)
+  })
+
+  it('the edge fade is a vertex term on the alpha only (vNearFar), never the fragment\'s view dot', () => {
+    expect(PARTICLE_VERTEX).toContain('vNearFar *= clamp((1.5707963 - uEdgeFade.y - edgeA) * uEdgeFade.z, 0.0, 1.0);')
+    expect(PARTICLE_VERTEX).toContain('vec3 eyeToP = center + camShift - cameraPosition;')
+  })
+
+  it('style 0 (screen) takes the camera back axis as its normal; style 1 does not', () => {
+    const s = system('4391da18', 'sprite', 0)
+    s.emitter.appearance = APPEARANCE_EDGE_FADE
+    expect(edgeFadeOf(s).w).toBe(1)
+    s.emitter.billboard = 1
+    expect(edgeFadeOf(s).w).toBe(0)
   })
 
   it('draws single-sided unless the emitter\'s bit 6 OR the prt3 look\'s own bit 0 says double-sided', () => {

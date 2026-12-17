@@ -88,6 +88,7 @@ import { PlayerHide } from './playerHide3d'
 import { FREE_CAMERA_SETTLE_FRAMES, glOcclusionOps, PlayerQueries } from './playerQuery3d'
 import { CAPSULE_POINT_COUNT, MAX_SAMPLE_POINTS, OcclusionTrack, resetCensusSums, samplePoints, weaponFarEnd, type OcclusionCensus, type OcclusionRayStats } from './playerOcclusion3d'
 import { AVATAR_RADIUS } from './outline3d'
+import { loadOutlinePatterns } from './outlinePatterns3d'
 import { resolutionPixelRatio, screenPixelRatio, SettledResize } from './settledResize3d'
 import { GpuTimer } from './gpuTimer3d'
 import { BACK_FACE_NAME } from './backFaces3d'
@@ -1816,6 +1817,8 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.padGlow = new PadGlow3d(this.scene, base)
     // The active camo's distortion texture (`activeCamo3d`), from the same library.
     loadCamoDistortion(base)
+    // The outline fill's pattern textures (outlinePatterns3d), from the same library; counted by the index reads the load waits for.
+    loadOutlinePatterns(base)
     // Every equipment pad of the map, resolved from map.mvar and the game variant (Go internal/placed).
     this.padGlow.setEquipmentPads(this.doc?.mapWeaponPads?.equipmentPads ?? [])
     this.padGlow.setObjects(this.layer ? layerObjects(this.layer.root) : null)
@@ -3390,7 +3393,8 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.arms?.hide()
     this.translocScreen?.show(null)
     this.post.setScreenFlood(null)
-    this.post.outline.begin()
+    // The outline fill's patterns scroll with game time (outlinePatterns3d): the film's.
+    this.post.outline.begin((f * this.msPerFrame) / 1000)
     this.topPlayers.length = 0
     this.topDead.length = 0
     this.drawnSlots.clear()

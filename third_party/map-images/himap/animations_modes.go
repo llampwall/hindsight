@@ -80,6 +80,12 @@ func (g *GrapheAnimation) litNiveau(n *navigateurTag, proprio, champ, niv int, c
 	premiers := premierChampParEnregistrement(n.blocs[bloc], pas)
 	for k := 0; k < nb; k++ {
 		chemin[niv] = uint32(u32(b, k*pas))
+		// LOCAL-CHANGE (infinite-theater-3d): a set record's overlays (Surcouches), read below.
+		if niv == NiveauxModes-2 && pas >= jeuOffSurcouches+tagBlockTaille {
+			if err := g.litSurcouches(n, bloc, k*pas+jeuOffSurcouches, chemin); err != nil {
+				return err
+			}
+		}
 		c, ok := premiers[k]
 		if !ok {
 			continue
@@ -87,6 +93,37 @@ func (g *GrapheAnimation) litNiveau(n *navigateurTag, proprio, champ, niv int, c
 		if err := g.litNiveau(n, bloc, c, niv+1, chemin); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// LOCAL-CHANGE (infinite-theater-3d): a set record's overlay table. The set record (108 bytes)
+// holds its actions at +0x8 (read above as Entrees) and its overlays at +0x1c: 12-byte records in
+// the action layout (label +0, graph i16 +8, animation i16 +10), the replacement and overlay clips
+// laid over the base action (equipment activations, among others). Layout from the Library's
+// clip_refs.go (measured on the Spartan's root graph 000033ce).
+const (
+	jeuOffSurcouches = 0x1c
+	tagBlockTaille   = 20
+)
+
+// litSurcouches appends the overlays of the set record whose overlay TagBlock field is `champ` of
+// block `proprio` to g.Surcouches, levels `chemin` (mode, class, type, set) and the overlay's label.
+func (g *GrapheAnimation) litSurcouches(n *navigateurTag, proprio, champ int, chemin *[NiveauxModes]uint32) error {
+	bloc, nb := n.tagBlock(proprio, champ), n.compte(proprio, champ)
+	if bloc < 0 || nb == 0 {
+		return nil
+	}
+	b := n.octets(bloc)
+	if len(b)%nb != 0 || len(b)/nb < actionPasMin {
+		return nil // not the measured layout: the set's overlays are left unread, its actions still are
+	}
+	pas := len(b) / nb
+	for k := 0; k < nb; k++ {
+		o := k * pas
+		e := EntreeMode{Etiquettes: *chemin, Graphe: int(int16(u16(b, o+actionOffGraphe))), Animation: int(int16(u16(b, o+actionOffAnimation)))}
+		e.Etiquettes[NiveauxModes-1] = uint32(u32(b, o))
+		g.Surcouches = append(g.Surcouches, e)
 	}
 	return nil
 }

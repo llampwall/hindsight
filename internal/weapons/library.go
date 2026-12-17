@@ -681,7 +681,9 @@ func readTagFields(ctx context.Context, a *himap.Arsenal, src tagSource, idx *In
 	announce("reading the pad glows")
 	idx.PadGlows = readPadGlows(ctx, a, src.dir)
 	announce("reading the active camo distortion")
-	idx.ActiveCamo = readActiveCamo(ctx, a, src.dir)
+	idx.ActiveCamo = readActiveCamo(ctx, a, src.dir, idx.WeapKeys)
+	announce("reading the outline patterns")
+	idx.OutlinePatterns = readOutlinePatterns(ctx, a, src.dir)
 	announce("reading pad offsets")
 	keys := append([]string{}, idx.WeapKeys...)
 	for _, k := range idx.Equipment {

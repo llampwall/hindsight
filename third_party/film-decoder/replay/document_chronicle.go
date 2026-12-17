@@ -4668,3 +4668,28 @@ package replay
 //	AVEC ELLE       `grammar.Rev` -> `grammar-2026-12-12` (the grammar's output gains the value).
 //
 //	LE PARC         un artefact 154 : verdict `a republier` (no hit region).
+//
+// v156 (2026-12-16, LOCAL-CHANGE infinite-theater-3d) : the film's own equipment activations.
+//
+//	`equipmentActivations[]`  new, optional: every `biped_equipment_activation` (genre 30 of view A)
+//	                 the film records, raw (document_equipment_activations.go): frame, the three
+//	                 message references as lives, the +0x00 handle, the variant-name StringId, the
+//	                 mode (0 activation, 1 translocator, 2 and 3 ability events), the raw unknown
+//	                 fields, the +0x38 value as three R(16). No filter.
+//
+//	CE QUI MONTE    `SchemaVersion` 155 -> 156.
+//
+//	LE PARC         un artefact 155 : verdict `a republier` (no equipment activation).
+//
+// v157 (2026-12-16, LOCAL-CHANGE infinite-theater-3d) : a gap is not a death of a player who never dies.
+//
+//	`tracks[]`      a NAMED player's replication gap over `lifeGapUS` with no written death, no body
+//	                creation inside it and no round boundary stays ONE life (a lacuna, `g` on the
+//	                reopening point) when the film writes his slot's body creation before the gap
+//	                (lives_decoupe.go `causeDeLaCoupure`). The fallback `repli_vie_coupee_au_trou_de_replication`
+//	                cut it before whenever the film wrote no death of that player at all (e67b8f52:
+//	                a solo custom game, the player standing cloaked on a pad, cut at 70.6 s).
+//
+//	CE QUI MONTE    `SchemaVersion` 156 -> 157.
+//
+//	LE PARC         un artefact 156 : verdict `a republier` (a life cut at a gap of a deathless player).

@@ -264,6 +264,15 @@ uniform vec4 uNearFar;
 // +20, cbParticleRenderConstants.sizeScale +104; sprite e49f1516/9b1c511e vertex 8b9fc04d lines
 // 875-899, mesh 96db07b6 vertex 8807794a lines 971-996): a negative offset moves it toward the camera.
 uniform float uCameraOffset;
+// uEdgeFade (edgeFadeOf): the edge-on fade of sprite vertex program 8b9fc04d L1461-L1484 (infinite-
+// library camera-distance-curve.md, 2026-12-16, CONFIRMED): x on (emitter appearance bit 5, "fade
+// when viewed edge-on"), y edgeFadeCutoff (radians), z invEdgeFadeRange = 1 / max(range, 1e-4)
+// (radians), w 1 for billboard style 0 (screen), whose quad normal is the camera's back axis.
+// fade = saturate((pi/2 - cutoff - acos(|dot(normalize(P' - eye), N)|)) x invRange), P' the particle
+// center after the camera offset, N the quad's normal for its billboard style (vNormalW: the
+// particle's in-plane rotation leaves it unchanged). It multiplies the alpha only, with the near and
+// far fades (vNearFar), per vertex as the game's COLOR0.w.
+uniform vec4 uEdgeFade;
 varying float vNearFar;
 varying vec2 vUv;
 varying vec4 vColor;
@@ -371,6 +380,14 @@ void main() {
   vNearFar = 1.0;
   if (uNearFar.y > 0.0) vNearFar *= clamp((depth - uNearFar.x) / uNearFar.y, 0.0, 1.0);
   if (uNearFar.w > 0.0) vNearFar *= clamp((uNearFar.z - depth) / uNearFar.w, 0.0, 1.0);
+  if (uEdgeFade.x > 0.5) {
+    vec3 eyeToP = center + camShift - cameraPosition;
+    vec3 edgeN = uEdgeFade.w > 0.5 ? vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]) : vNormalW;
+    if (dot(eyeToP, eyeToP) > 1e-12 && dot(edgeN, edgeN) > 1e-12) {
+      float edgeA = acos(clamp(abs(dot(normalize(eyeToP), normalize(edgeN))), 0.0, 1.0));
+      vNearFar *= clamp((1.5707963 - uEdgeFade.y - edgeA) * uEdgeFade.z, 0.0, 1.0);
+    }
+  }
 }`
 
 const FRAGMENT = /* glsl */ `
@@ -406,11 +423,6 @@ uniform vec2 uHasTex;
 // base's alpha is its channel. The library writes mono formats as R=G=B=value, A=255, so the value
 // is read from base4.r here; a base with a real alpha channel keeps base4.a.
 uniform float uBaseMono;
-// uEdgeFade: emitter.appearance bit 5, "fade when viewed edge-on" (set per pool, not per particle,
-// from EmitterInfo.FadeEdgeOn / APPEARANCE_EDGE_FADE): fades the billboard's alpha toward 0 as the
-// view angle approaches edge-on, the same vNormalW/vViewW dot product MESH_FRESNEL already reads
-// for a mesh's own fresnel, but unconditional (every program draws a billboard, not just mesh).
-uniform float uEdgeFade;
 // RECIPES traced by the Library's pixel program tracer (docs/SOLVED.md "Pixel program tracer";
 // effects.js at infinite-library 0facd51), all refuting what this shader drew before:
 // - the palette index is the base's red, inverted only (listing d1b154e1 line 818); the black and
@@ -617,6 +629,7 @@ uniform sampler2D uHeat;
 uniform sampler2D uHeatPalette;
 uniform vec4 uHeatXf;
 uniform vec4 uHeatParams;
+uniform vec4 uHeatBW; // x HEAT_BLACK_WHITE_POINT, y heatTextureBlackPoint, z WhitePoint, w MidPoint
 uniform float uHeatLayers;
 uniform float uHeatFrames;
 #endif
@@ -785,6 +798,10 @@ void main() {
   float heatRaw = layerAt(uHeat, uHeatLayers, fract(baseUV) * uHeatXf.xy + uHeatXf.zw, floor(fract(frame) * uHeatFrames)).r;
   float heatPow = pow(max(heatRaw, 0.0), max(uHeatParams.x, 1e-4));
   vec3 heatColor = texture2D(uHeatPalette, vec2(heatPow, vParams.x)).rgb * heatPow;
+  // HEAT_BLACK_WHITE_POINT: the heat color scaled by its luminance's black/white/mid remap, before
+  // the heatIntensity scale and the alpha term (881b405d pixel bf4bc711 lines 1061-1105).
+  float heatLuma = dot(heatColor, vec3(0.2125, 0.7154, 0.0721));
+  if (uHeatBW.x > 0.5 && heatLuma > 0.0) heatColor *= blackWhite(heatLuma, uHeatBW) / heatLuma;
   if (uHeatParams.z > 0.5) alpha += uHeatParams.y * dot(heatColor, vec3(0.2126, 0.7152, 0.0722));
 #endif
   vec3 color;
@@ -806,9 +823,6 @@ void main() {
 #endif
   float o = alpha * vColor.a;
   bool bwDone = false;
-  if (uEdgeFade > 0.5) {
-    o *= clamp(abs(dot(normalize(vViewW), normalize(vNormalW))), 0.0, 1.0);
-  }
 #ifdef LIT_SHADER
   vec3 N = normalize(vNormalW);
   vec3 V = normalize(vViewW);
@@ -1287,6 +1301,37 @@ export function cameraOffsetShift(center: THREE.Vector3, camera: THREE.Vector3, 
   return out.normalize().multiplyScalar(-offset)
 }
 
+/**
+ * edgeFadeOf is system `s`'s uEdgeFade (VERTEX): x 1 when its emitter sets appearance bit 5 ("fade
+ * when viewed edge-on"), y edgeFadeCutoff and z invEdgeFadeRange in radians from the emitter's
+ * "angle fade cutoff" (+0xe0) and "angle fade range" (+0xdc), stored in degrees:
+ * invEdgeFadeRange = 1 / max(range x pi/180, 1e-4), edgeFadeCutoff = cutoff x pi/180 (fill
+ * 0x1408300b8..0x1408300f4; infinite-library camera-distance-curve.md, 2026-12-16, CONFIRMED); w 1
+ * for a billboard style 0 sprite, whose quad normal is the camera's back axis. Absent angles are 0
+ * (range 0, cutoff 0: no fade but within about 0.006 degrees of exactly edge-on).
+ */
+export function edgeFadeOf(s: IdleSystem): THREE.Vector4 {
+  const em = s.emitter
+  if (!(em.appearance & APPEARANCE_EDGE_FADE)) return new THREE.Vector4(0, 0, 0, 0)
+  const deg = Math.PI / 180
+  const range = Number.isFinite(em.angleFadeRange) ? em.angleFadeRange! * deg : 0
+  const cutoff = Number.isFinite(em.angleFadeCutoff) ? em.angleFadeCutoff! * deg : 0
+  return new THREE.Vector4(1, cutoff, 1 / Math.max(range, 1e-4), em.billboard === BILLBOARD_SCREEN && !s.render.model ? 1 : 0)
+}
+
+/**
+ * edgeFadeAt is VERTEX's edge-on fade (its math, for tests): the factor on the alpha for a particle
+ * whose center after the camera offset is `center`, seen from `eye`, its quad normal `normal`, under
+ * uEdgeFade `u` (edgeFadeOf).
+ */
+export function edgeFadeAt(center: THREE.Vector3, eye: THREE.Vector3, normal: THREE.Vector3, u: THREE.Vector4): number {
+  if (u.x <= 0.5) return 1
+  const d = new THREE.Vector3().subVectors(center, eye)
+  if (d.lengthSq() <= 1e-12 || normal.lengthSq() <= 1e-12) return 1
+  const a = Math.acos(Math.min(1, Math.abs(d.normalize().dot(normal.clone().normalize()))))
+  return Math.min(1, Math.max(0, (Math.PI / 2 - u.y - a) * u.z))
+}
+
 /** materialOf builds the shader material of system `s` (null while a texture is missing from it). */
 export function materialOf(s: IdleSystem, files: EffectFiles, mode: Pool['mode']): THREE.ShaderMaterial | null {
   const r = s.render
@@ -1342,7 +1387,7 @@ export function materialOf(s: IdleSystem, files: EffectFiles, mode: Pool['mode']
     uPalette: { value: files.texture(paletteTex.file, paletteTex.srgb) },
     uHasTex: { value: new THREE.Vector2(alpha ? 1 : 0, palette ? 1 : 0) },
     uBaseMono: { value: base.mono ? 1 : 0 },
-    uEdgeFade: { value: s.emitter.appearance & APPEARANCE_EDGE_FADE ? 1 : 0 },
+    uEdgeFade: { value: edgeFadeOf(s) },
     uLayers: { value: new THREE.Vector2(Math.max(1, base.layers), Math.max(1, alphaTex.layers)) },
     uFrames: { value: new THREE.Vector2(Math.max(1, num(c, 'baseTexture_texture_frameCount', 0, 1)), Math.max(1, num(c, `${alphaName}_texture_frameCount`, 0, 1))) },
     uBaseXf: { value: vec4Of(c, 'baseTexture_texture_transform') },
@@ -1478,6 +1523,14 @@ export function materialOf(s: IdleSystem, files: EffectFiles, mode: Pool['mode']
     uniforms.uHeatLayers = { value: Math.max(1, heatMap.layers) }
     uniforms.uHeatFrames = { value: Math.max(1, num(c, 'heatMap_texture_frameCount', 0, 1)) }
     uniforms.uHeatParams = { value: new THREE.Vector4(num(c, 'heatFalloff', 0, 1) || 1, num(c, 'heatIntensity'), num(c, 'heatAffectsAlpha'), 0) }
+    uniforms.uHeatBW = {
+      value: new THREE.Vector4(
+        num(c, 'HEAT_BLACK_WHITE_POINT'),
+        num(c, 'heatTextureBlackPoint'),
+        num(c, 'heatTextureWhitePoint', 0, 1),
+        num(c, 'heatTextureMidPoint', 0, 0.5),
+      ),
+    }
   }
   const additive = blendIsAdditive(r.blendMode)
   // doubleSided: either the emitter's own appearance bit 6, or the particle look's (prt3,

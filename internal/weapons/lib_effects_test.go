@@ -118,6 +118,25 @@ func TestParticleCenterOffsetEntry(t *testing.T) {
 	}
 }
 
+// TestAngleFadeEntry: the emitter's angle fade range and cutoff (+0xdc, +0xe0, degrees) are written
+// when set and left out when 0 (the drawer reads absent as 0, the same edge-on rule).
+func TestAngleFadeEntry(t *testing.T) {
+	b, err := json.Marshal(IdleEmitter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "angleFade") {
+		t.Errorf("zero angle fade written: %s", b)
+	}
+	b, err = json.Marshal(IdleEmitter{AngleFadeRange: 30, AngleFadeCutoff: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"angleFadeRange":30,"angleFadeCutoff":10`) {
+		t.Errorf("angle fade JSON: %s", b)
+	}
+}
+
 // TestLibRenderCenterOffsetZeroOmitted: the zero offset (the 86.8% majority per
 // particle_look.go's header) round-trips as the zero value, so IdleRender's omitempty JSON tag
 // drops it as the Library's own server_effects.go does.

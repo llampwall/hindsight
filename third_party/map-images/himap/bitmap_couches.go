@@ -48,6 +48,13 @@ func (a *Arsenal) profondeurBitmap(id uint32) (prof, format int, ok bool) {
 	return e.prof, e.format, true
 }
 
+// FormatBitmap is the pixel format code of bitmap `id` (bitmapdecode's table: 0 is a8_unorm),
+// false when its header is unreadable. LOCAL-CHANGE (infinite-theater-3d, fix/camo-activation).
+func (a *Arsenal) FormatBitmap(id uint32) (int, bool) {
+	_, format, ok := a.profondeurBitmap(id)
+	return format, ok
+}
+
 // LitCoucheBitmap decode la couche `couche` du premier bitmap d'un tableau de textures, a son plus
 // grand niveau, reduite sous la cote.
 func LitCoucheBitmap(idx *ModuleIndex, id uint32, couche, cote int) (Texture, error) {

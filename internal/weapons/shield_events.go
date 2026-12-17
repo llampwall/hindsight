@@ -42,6 +42,9 @@ type ShieldEvents struct {
 	// Health: the biped's attachment whose effect holds a shield generator (shield_health.go); nil
 	// when the biped has none.
 	Health *ShieldHealth `json:"health"`
+	// Fill: the biped's always-on generator attachment (scale A a function with no import, its
+	// default; effe 661d5f3e, efge 29e3893e), drawn on every living Spartan; nil when it has none.
+	Fill *ShieldHealth `json:"fill"`
 }
 
 // ShieldEvent is one event: its effect, the marker it plays at ("" the biped's origin; a name the
@@ -57,6 +60,55 @@ type ShieldEvent struct {
 	// break's team-colored sparks (effe 85659616 event 2, efge 309c8665; infinite-library
 	// shield-break.md).
 	Particles []GeneratorEntry `json:"particles,omitempty"`
+}
+
+// ShieldEventCamo is the Active Camo activate effect's shield event: the MP camo's carried eqip
+// aceaf8f2 abilities[0] +0x2d4 names effe b6c254ee (equipment_activate.go), whose event 3 (delay
+// 1.1 s, 1.5 s) holds the third-person shield generator efge cae7b355 (shdv a1a016e3) beside sefc
+// 181d0646 and drdf 1c373ad0; event 4 (1.1 s, 2 s) holds cmoe fa9b5489 (camo controls). Its
+// particles are drawn as shot_effects.equipmentActivate.camo, so the event carries none here.
+const (
+	ShieldEventCamo           = "camo"
+	camoActivateEffect uint32 = 0xb6c254ee
+)
+
+// readCamoActivateEvent reads the camo activate effect's shield generators as a shield event; nil
+// when the effect holds none.
+func readCamoActivateEvent(ctx context.Context, a *himap.Arsenal, gameRoot, module, dir string, gm *library.Game) (*ShieldEvent, error) {
+	gens, why, err := gm.ShieldEventGenerators(camoActivateEffect)
+	if err != nil {
+		slog.WarnContext(ctx, "shield event effect unreadable", "event", ShieldEventCamo, "effe", fmt.Sprintf("%08x", camoActivateEffect), "err", err)
+	}
+	for _, w := range why {
+		slog.DebugContext(ctx, "shield event: generator left out", "event", ShieldEventCamo, "why", w)
+	}
+	if len(gens.Generators) == 0 {
+		return nil, nil
+	}
+	e := &ShieldEvent{Effect: fmt.Sprintf("%08x", camoActivateEffect), Generators: []*ShieldGenerator{}, Delay: gens.Delay, Duration: gens.Duration}
+	// The generator plays at its part's own location: efge cae7b355's part (event 3) is at c510bc96
+	// fx_root, the hit's origin its radius shrinks toward (2 -> 0 over the event).
+	if fx, _ := gm.ParticleEffect(camoActivateEffect); fx != nil {
+		for _, p := range fx.Parts {
+			if p.ID == gens.Generators[0] {
+				e.Marker = markerName(p.Location)
+				break
+			}
+		}
+	}
+	for _, id := range gens.Generators {
+		g, err := readShieldGenerator(ctx, a, gameRoot, module, dir, id)
+		if err != nil {
+			return nil, fmt.Errorf("shield %s generator %08x: %w", ShieldEventCamo, id, err)
+		}
+		if g != nil {
+			e.Generators = append(e.Generators, g)
+		}
+	}
+	if len(e.Generators) == 0 {
+		return nil, nil
+	}
+	return e, nil
 }
 
 // knownMarkers names the markers the shield events play at.
@@ -128,7 +180,12 @@ func readShieldEvents(ctx context.Context, a *himap.Arsenal, gameRoot, module, d
 		}
 		out.Events[ev.Name] = e
 	}
-	if out.Health, err = readShieldHealth(ctx, a, gameRoot, module, dir, gm); err != nil {
+	if e, err := readCamoActivateEvent(ctx, a, gameRoot, module, dir, gm); err != nil {
+		return nil, err
+	} else if e != nil {
+		out.Events[ShieldEventCamo] = e
+	}
+	if out.Health, out.Fill, err = readShieldHealth(ctx, a, gameRoot, module, dir, gm); err != nil {
 		return nil, err
 	}
 	return out, nil

@@ -1,9 +1,9 @@
 # EMPREINTE DE FORME DU DOCUMENT DE REJEU — fige par document_shape_test.go.
 # Ne s'edite JAMAIS a la main : regeneration decrite en tete de ce test.
-schema 155
-empreinte-stockee 566f6b25c625764f
-empreinte-servie 566f6b25c625764f
-empreinte-cuite ce7bbaf6ee278010
+schema 157
+empreinte-stockee 715a34d92c6f0099
+empreinte-servie 715a34d92c6f0099
+empreinte-cuite 99e029f70ff9135a
 empreinte-cuite-regle 4
 
 AbilityCharge
@@ -415,6 +415,19 @@ EntityDamage
   Ent json:"ent,omitempty" *uint32
   Src json:"src,omitempty" *uint32
   T json:"t" int
+EquipmentActivation
+  F16 json:"f16,omitempty" bool
+  Handle json:"handle,omitempty" *uint32
+  Mode json:"mode" uint8
+  PosQ json:"posQ,omitempty" *[3]uint16
+  Refs json:"refs" [3]*PingRef
+  T json:"t" int
+  Target json:"target,omitempty" bool
+  V0C json:"v0c" uint8
+  V10 json:"v10" uint16
+  V15 json:"v15" uint8
+  V17 json:"v17" uint8
+  Variant json:"variant" uint32
 EquipmentChange
   From json:"from" int
   Gap json:"gap,omitempty" int
@@ -1124,6 +1137,7 @@ ReplayDocument
   DrawnWeapons json:"drawnWeapons,omitempty" []DrawnWeapon
   DurationMS json:"durationMs,omitempty" int
   EntityDamages json:"entityDamages,omitempty" []EntityDamage
+  EquipmentActivations json:"equipmentActivations,omitempty" []EquipmentActivation
   EquipmentChanges json:"equipmentChanges,omitempty" []EquipmentChange
   EquipmentEpisodes json:"equipmentEpisodes,omitempty" []EquipmentEpisode
   EquipmentPlacements json:"equipmentPlacements,omitempty" []EquipmentPlacement

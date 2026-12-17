@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it } from 'vitest'
 
-import { motionCatalog } from '../test/spartanClips'
-import type { SpartanClip } from './clips3d'
+import { fakeClip, motionCatalog } from '../test/spartanClips'
+import { SpartanClips, type SpartanClip } from './clips3d'
 import { newClipMix, type ClipMix } from './clipSample3d'
 import {
   ACTION_FADE_IN,
@@ -256,5 +256,37 @@ describe('selectClips : over actions', () => {
   it('thruster: a class without its own dodge takes the rifle one', () => {
     const m = over(select(input({ frame: 501, weapon: 'pistol', events: { melee: [], grenade: [], reload: [], swaps: [], dodges: [{ t: 500, dir: 'front' }] } })))
     expect(m[0]?.name).toBe('combat:rifle:dodge_front')
+  })
+})
+
+describe('selectClips : equipment activation', () => {
+  const cat = new SpartanClips(
+    [
+      fakeClip('combat:rifle:#e0878928', 70),
+      fakeClip('combat:pistol:#e0878928', 70),
+      fakeClip('crouch:rifle:#e0878928', 70),
+      fakeClip('any:any:#99f9e4fd', 25),
+    ],
+    undefined,
+    { powerup_camo: '#e0878928', repulsor: '#99f9e4fd' },
+  )
+  const ev = (activations: { t: number; family: string }[]) => ({ melee: [], grenade: [], reload: [], swaps: [], activations })
+  const at = (q: Partial<MotionInput>) => over(selectClips(input(q), cat, newClipMix()))
+
+  it('plays the clip the family names for the held class, from the use frame, for its length', () => {
+    expect(at({ frame: 505, weapon: 'pistol', events: ev([{ t: 500, family: 'powerup_camo' }]) })[0]).toMatchObject({ name: 'combat:pistol:#e0878928', time: expect.closeTo(0.5, 9), weight: 1 })
+    expect(at({ frame: 500 + 70 * (FPS / 30), events: ev([{ t: 500, family: 'powerup_camo' }]) })).toEqual([])
+    expect(at({ frame: 499, events: ev([{ t: 500, family: 'powerup_camo' }]) })).toEqual([])
+  })
+
+  it('a class without its own clip takes the rifle one, then the class-agnostic one; crouched takes the crouch mode', () => {
+    expect(at({ frame: 501, weapon: 'sword', events: ev([{ t: 500, family: 'powerup_camo' }]) })[0]?.name).toBe('combat:rifle:#e0878928')
+    expect(at({ frame: 501, events: ev([{ t: 500, family: 'repulsor' }]) })[0]?.name).toBe('any:any:#99f9e4fd')
+    const crouch = { ...NONE, crouch: [{ t0: 400, t1: 600 }] }
+    expect(at({ frame: 501, stances: crouch, events: ev([{ t: 500, family: 'powerup_camo' }]) })[0]?.name).toBe('crouch:rifle:#e0878928')
+  })
+
+  it('a family the library names no activation for plays nothing', () => {
+    expect(at({ frame: 501, events: ev([{ t: 500, family: 'grapple' }]) })).toEqual([])
   })
 })
