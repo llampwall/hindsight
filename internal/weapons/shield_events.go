@@ -59,6 +59,45 @@ type ShieldEvent struct {
 	Particles []GeneratorEntry `json:"particles,omitempty"`
 }
 
+// ShieldEventCamo is the Active Camo activate effect's shield event: the MP camo's carried eqip
+// aceaf8f2 abilities[0] +0x2d4 names effe b6c254ee (equipment_activate.go), whose event 3 (delay
+// 1.1 s, 1.5 s) holds the third-person shield generator efge cae7b355 (shdv a1a016e3) beside sefc
+// 181d0646 and drdf 1c373ad0; event 4 (1.1 s, 2 s) holds cmoe fa9b5489 (camo controls). Its
+// particles are drawn as shot_effects.equipmentActivate.camo, so the event carries none here.
+const (
+	ShieldEventCamo           = "camo"
+	camoActivateEffect uint32 = 0xb6c254ee
+)
+
+// readCamoActivateEvent reads the camo activate effect's shield generators as a shield event; nil
+// when the effect holds none.
+func readCamoActivateEvent(ctx context.Context, a *himap.Arsenal, gameRoot, module, dir string, gm *library.Game) (*ShieldEvent, error) {
+	gens, why, err := gm.ShieldEventGenerators(camoActivateEffect)
+	if err != nil {
+		slog.WarnContext(ctx, "shield event effect unreadable", "event", ShieldEventCamo, "effe", fmt.Sprintf("%08x", camoActivateEffect), "err", err)
+	}
+	for _, w := range why {
+		slog.DebugContext(ctx, "shield event: generator left out", "event", ShieldEventCamo, "why", w)
+	}
+	if len(gens.Generators) == 0 {
+		return nil, nil
+	}
+	e := &ShieldEvent{Effect: fmt.Sprintf("%08x", camoActivateEffect), Generators: []*ShieldGenerator{}, Delay: gens.Delay, Duration: gens.Duration}
+	for _, id := range gens.Generators {
+		g, err := readShieldGenerator(ctx, a, gameRoot, module, dir, id)
+		if err != nil {
+			return nil, fmt.Errorf("shield %s generator %08x: %w", ShieldEventCamo, id, err)
+		}
+		if g != nil {
+			e.Generators = append(e.Generators, g)
+		}
+	}
+	if len(e.Generators) == 0 {
+		return nil, nil
+	}
+	return e, nil
+}
+
 // knownMarkers names the markers the shield events play at.
 var knownMarkers = map[uint32]string{library.HashName("fx_root"): "fx_root"}
 
@@ -127,6 +166,11 @@ func readShieldEvents(ctx context.Context, a *himap.Arsenal, gameRoot, module, d
 			}
 		}
 		out.Events[ev.Name] = e
+	}
+	if e, err := readCamoActivateEvent(ctx, a, gameRoot, module, dir, gm); err != nil {
+		return nil, err
+	} else if e != nil {
+		out.Events[ShieldEventCamo] = e
 	}
 	if out.Health, err = readShieldHealth(ctx, a, gameRoot, module, dir, gm); err != nil {
 		return nil, err

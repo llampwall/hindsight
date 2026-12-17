@@ -23,6 +23,7 @@ import { NO_SHIELD_FX } from './shields3d'
 import { toThree } from './tracks3d'
 import type { TranslocatorScreenPlay } from './translocatorScreen3d'
 import { TranslocatorShellAssets, type TranslocatorShellPlay } from './translocatorShell3d'
+import { EQUIP_FAMILY_CAMO } from '../model/equipmentFx'
 import { riftStations } from '../model/riftStations'
 import { anchorLives, lifeAt, type AnchorLife } from '../model/translocatorLives'
 import { functionValue } from './weaponIdleEffects3dModel'
@@ -57,6 +58,8 @@ export class BodyFx3d {
   /** The equipment episodes by slot (`indexEpisodesBySlot`), indexed on first use: `equipFxAt`
    * scanned the whole list — every use of every player — once per player per frame. */
   private episodesBySlot: Map<number, readonly Episode[]> | null = null
+  /** Each slot's camo use frames, ascending (carriedEquipment[].uses of the camo family), indexed on first use. */
+  private camoUsesBySlot: Map<number, number[]> | null = null
   /** The game's shield impact generator, from the weapon library (created once it is known). */
   private hitAssets: ShieldHitAssets | null = null
   /** The shield events' generators, from the weapon library (created once it is known). */
@@ -88,6 +91,7 @@ export class BodyFx3d {
     this.hits = null
     this.lives = null
     this.episodesBySlot = null
+    this.camoUsesBySlot = null
   }
 
   dispose(): void {
@@ -149,7 +153,7 @@ export class BodyFx3d {
     s.camoColor.copy(this.ctx.ink.of(inputs.inks.fx.core))
     this.makeAssets()
     s.shieldHit = this.hitAssets?.get() ?? null
-    s.shieldEvent = this.eventAt(s)
+    s.shieldEvent = this.eventAt(s, slot === undefined ? -1 : this.camoUseAge(slot, frame, fps))
     s.health = this.healthAt(s)
     s.transloc = slot === undefined ? null : this.translocAt(slot, frame, fps)
     s.translocScreen = slot === undefined ? null : this.screenAt(slot, frame, fps)
@@ -192,9 +196,12 @@ export class BodyFx3d {
   /**
    * eventAt: the shield event `s` plays, the youngest live one of its film ages (the trigger table:
    * the break when the shield reached 0, the recharge when its rise began, the overshield when its
-   * episode began); null for none.
+   * episode began, the camo activate effect's shield generator from each camo use); null for none.
+   * camoAge (s, -1 for none) is aged from the use frame as the effect's particles are
+   * (Equipment3d.paintEquipmentActivate), so both parts of the one effect run on one clock and the
+   * generator draws at its event's own delay (1.1 s, effe b6c254ee event 3).
    */
-  private eventAt(s: BodyFxState): ShieldEventPlay | null {
+  private eventAt(s: BodyFxState, camoAge: number): ShieldEventPlay | null {
     const assets = this.eventAssets
     if (!assets) return null
     let best: ShieldEventPlay | null = null
@@ -209,8 +216,22 @@ export class BodyFx3d {
     consider('break', s.shield.breakAge)
     consider('recharge', s.shield.rechargeAge)
     consider('overshield', s.equip.overshieldAge)
+    consider('camo', camoAge)
     if (best === null) return null
     return best
+  }
+
+  /** camoUseAge: seconds since slot `slot`'s latest camo use at or before `frame` (-1 for none). */
+  private camoUseAge(slot: number, frame: number, fps: number): number {
+    if (!this.camoUsesBySlot) this.camoUsesBySlot = camoUsesBySlot(this.ctx.doc)
+    const uses = this.camoUsesBySlot.get(slot)
+    if (!uses) return -1
+    let latest = -1
+    for (const u of uses) {
+      if (u > frame) break
+      latest = u
+    }
+    return latest < 0 ? -1 : (frame - latest) / fps
   }
 
   /**
@@ -259,4 +280,17 @@ export class BodyFx3d {
     if (!this.lives) this.lives = anchorLives(this.ctx.doc, riftStations(this.ctx.doc), (tl.warmup ?? 0) * fps)
     return lifeAt(this.lives, slot, frame) !== null
   }
+}
+
+/** camoUsesBySlot: each slot's camo use frames, ascending (the uses `Equipment3d` plays the activate effect from). */
+export function camoUsesBySlot(doc: Pick<ActionContext['doc'], 'carriedEquipment' | 'abilityLabels'>): Map<number, number[]> {
+  const out = new Map<number, number[]>()
+  for (const c of doc.carriedEquipment ?? []) {
+    if (doc.abilityLabels?.[String(c.r)]?.family !== EQUIP_FAMILY_CAMO) continue
+    const list = out.get(c.slot) ?? []
+    list.push(...c.uses)
+    out.set(c.slot, list)
+  }
+  for (const list of out.values()) list.sort((a, b) => a - b)
+  return out
 }

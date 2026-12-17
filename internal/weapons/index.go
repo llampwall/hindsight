@@ -539,7 +539,10 @@ const EquipmentRuleCurrent = 2
 // 121 (fix/shot-distance): a weapon's shot markers include the locations of the firing systems the
 // Library's read filled in; a 120 library has no marker for the BR75's and MA40's third-person
 // muzzle systems at 4372ce4c and 7da24021, nor for any of the Sidekick's, so they never draw.
-const SchemaCurrent = 121
+// 122 (fix/camo-activation): shield_events.events.camo, the Active Camo activate effect's (effe
+// b6c254ee) shield generator efge cae7b355 at its event 3 (delay 1.1 s, 1.5 s); a 121 library has
+// no camo event, so the white shield flood on activation never draws.
+const SchemaCurrent = 122
 
 // NewIndex builds the library index for the built model keys (weapon families only; the Spartan
 // is always present by its fixed key).

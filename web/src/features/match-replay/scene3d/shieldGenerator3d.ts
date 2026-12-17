@@ -241,8 +241,11 @@ export interface ShieldEventsEntry {
   health: ShieldHealthEntry | null
 }
 
-/** The events the body draws a generator for (the depleted loop is particles only). */
-export const SHIELD_EVENTS = ['break', 'recharge', 'overshield', 'despawn'] as const
+/**
+ * The events the body draws a generator for (the depleted loop is particles only); camo is the Active
+ * Camo activate effect's (effe b6c254ee, Go `weapons.ShieldEventCamo`), played from each camo use.
+ */
+export const SHIELD_EVENTS = ['break', 'recharge', 'overshield', 'despawn', 'camo'] as const
 export type ShieldEventName = (typeof SHIELD_EVENTS)[number]
 
 const isPair = (v: unknown): v is [number, number] => Array.isArray(v) && v.length === 2 && v.every((k) => typeof k === 'number')
