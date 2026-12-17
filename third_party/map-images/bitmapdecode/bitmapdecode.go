@@ -91,10 +91,18 @@ type Format struct {
 	bc         bcn.Format // viaBCn
 	signed     bool       // viaBC6H
 	raw        func(px []byte, w, h int) *image.NRGBA
+	float      bool // viaRaw: a float.go decoder (linear floats, tone mapped)
 }
 
 // Mono says whether the format holds one channel, copied into R, G and B on decode.
 func (f Format) Mono() bool { return f.mono }
+
+// ToneMapped says whether Decode writes the format through toneMap (the float and BC6H formats):
+// its 8-bit image then holds sRGB-encoded values whatever the bitmap's own curve, so a consumer must
+// read those bytes through an sRGB view to get the stored linear values back (exactly for values in
+// [0, 1], where the Reinhard white point is 1 and the operator is the identity).
+// LOCAL-CHANGE (infinite-theater-3d, fix/particle-hdr-blend).
+func (f Format) ToneMapped() bool { return f.float || f.k == viaBC6H }
 
 // BC6H reports whether f is a BC6H format and, when ok, whether it is the signed variant — for a
 // caller that wants DecodeLinearBC6H/ToneMapShared's shared-white-point path instead of Decode's
@@ -147,8 +155,8 @@ var formats = map[int]Format{
 	15: bcnFormat("bc2_unorm", bcn.FormatBC2, false, 16),
 	16: bcnFormat("bc3_unorm", bcn.FormatBC3, false, 16),
 	22: bcnFormat("r8g8_snorm", bcn.FormatRG8S, false, 2),
-	24: rawFormat("r32g32b32a32_float", 16, false, decodeRGBA32F),
-	25: rawFormat("r16g16b16a16_float", 8, false, decodeRGBA16F),
+	24: floatFormat("r32g32b32a32_float", 16, decodeRGBA32F),
+	25: floatFormat("r16g16b16a16_float", 8, decodeRGBA16F),
 	28: rawFormat("r8g8b8a8_snorm", 4, false, decodeRGBA8S),
 	29: bcnFormat("r10g10b10a2_unorm", bcn.FormatRGB10A2, false, 4),
 	30: rawFormat("r16g16b16a16_unorm", 8, false, decodeRGBA16),
@@ -165,7 +173,7 @@ var formats = map[int]Format{
 	47: {Name: "bc6h_uf16", compressed: true, bytes: 16, k: viaBC6H},
 	48: {Name: "bc6h_sf16", compressed: true, bytes: 16, k: viaBC6H, signed: true},
 	49: bcnFormat("bc7_unorm", bcn.FormatBC7, false, 16),
-	51: rawFormat("r11g11b10_float", 4, false, decodeR11G11B10F),
+	51: floatFormat("r11g11b10_float", 4, decodeR11G11B10F),
 }
 
 // bcnSafe are the bcn formats bcn.DecodeImage decodes without an error its parallel path could
@@ -186,6 +194,13 @@ func bcnFormat(name string, f bcn.Format, mono bool, bytes int) Format {
 
 func rawFormat(name string, bytes int, mono bool, fn func(px []byte, w, h int) *image.NRGBA) Format {
 	return Format{Name: name, mono: mono, bytes: bytes, k: viaRaw, raw: fn}
+}
+
+// floatFormat is a raw float format (float.go): its decoder tone maps to sRGB (`ToneMapped`).
+func floatFormat(name string, bytes int, fn func(px []byte, w, h int) *image.NRGBA) Format {
+	f := rawFormat(name, bytes, false, fn)
+	f.float = true
+	return f
 }
 
 // Lookup returns the decoder of engine format v, false when the format is not read.
