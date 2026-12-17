@@ -72,6 +72,32 @@ export interface CamoShieldRow {
   plasmaEdge: number
   hit: number
   exposureAmount: number
+  /** What else decides whether the pass reaches the screen: its noise inputs, hit sphere and draw state. */
+  pass: Record<string, unknown>
+}
+
+const loaded = (t: unknown): boolean => Boolean((t as THREE.Texture | null)?.image)
+
+/** passReadout: the pass's noise, hit and draw state, for the `__it3dCamoShield` row. */
+function passReadout(shell: ShieldEventShell): Record<string, unknown> {
+  const u = shell.material.uniforms
+  const first = shell.meshes[0]
+  const at = new THREE.Vector3()
+  if (first) new THREE.Box3().setFromObject(first).getCenter(at)
+  let shown = true
+  for (let o: THREE.Object3D | null = first ?? null; o; o = o.parent) shown &&= o.visible
+  return {
+    blendMode: u.uBlendMode.value,
+    noise1: loaded(u.uNoise1.value), noise2: loaded(u.uNoise2.value),
+    hitBlob: loaded(u.uHitBlob.value), useHitBlob: u.uUseHitBlob.value,
+    plasma: (u.uPlasma.value as THREE.Vector4).toArray(),
+    plasmaShape: (u.uPlasmaShape.value as THREE.Vector4).toArray(),
+    plasmaBand: (u.uPlasmaBand.value as THREE.Vector4).toArray(),
+    hitRadius: u.uHitRadius.value, hitPos: (u.uHitPos.value as THREE.Vector3).toArray(),
+    exposure: u.uExposure.value, extrude: u.uExtrude.value,
+    meshes: shell.meshes.length, meshCenter: at.toArray(), shownWithParents: shown,
+    renderOrder: first?.renderOrder, layers: first?.layers.mask, inScene: Boolean(first?.parent),
+  }
 }
 
 const camoRows = new Map<ShieldEventShell, CamoShieldRow>()
@@ -101,6 +127,7 @@ function noteCamo(shell: ShieldEventShell, play: ShieldEventPlay | null): void {
     plasmaEdge: peak(u.uPlasmaEdgeCol.value as THREE.Color),
     hit: peak(u.uHitCol.value as THREE.Color),
     exposureAmount: (shell.material.userData.exposureAmount as number | undefined) ?? 1,
+    pass: passReadout(shell),
   })
   publishCamoRows()
 }
