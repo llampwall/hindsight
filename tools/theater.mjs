@@ -32,6 +32,7 @@
 //   node tools/theater.mjs play | pause | speed <x>
 //   node tools/theater.mjs shot <out.jpg> [<w>x<h>]          with a size: laid out at that viewport for this picture only
 //   node tools/theater.mjs record <dir> <seconds> [--from <docSeconds>] [--speed <x>] [--mp4 <out.mp4>]
+//   node tools/theater.mjs intro <dir> [--mp4 <out.mp4>]   (replays the map intro flythrough and records it; frames.txt times are intro seconds)
 //   node tools/theater.mjs sheet <dir> <out.jpg> [first] [step]   a 4x4 contact sheet of recorded frames
 //   node tools/theater.mjs eval "<js>"
 //   node tools/theater.mjs inspect <x> <y> [...]        the surface inspector (Alt+click) at fractions of the
@@ -1938,6 +1939,67 @@ switch (cmd) {
     const fps = n / (ms / 1000)
     console.log(`recorded ${n} frames in ${ms} ms (${fps.toFixed(1)} fps), from ${start.replace(/^at /, '')} to ${(await nowLine()).replace(/^at /, '')}`)
     if (fps < 10) console.log('WARN under 10 fps: too few frames to judge motion')
+    if (mp4) {
+      const r = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-framerate', fps.toFixed(2), '-i', path.join(dir, 'c-%04d.jpg'), '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '20', mp4], { windowsHide: true, stdio: 'inherit' })
+      console.log(r.status === 0 ? `mp4 ${mp4}` : `FAIL ffmpeg exit ${r.status}`)
+    }
+    done()
+  }
+  case 'intro': {
+    // The map intro flythrough (useMapIntro), replayed from its first camera and recorded to its
+    // end; each frame is timed in intro seconds (the intro freezes the film, so game time is flat).
+    const [dir] = rest
+    if (!dir) fail(1, 'intro <dir> [--mp4 <out.mp4>]')
+    await needPlayer()
+    if (!(await evaluate('typeof window.__it3dIntro?.replay === "function"'))) fail(6, 'this build has no window.__it3dIntro.replay (older than the map intro replay); package a current build')
+    fs.mkdirSync(dir, { recursive: true })
+    for (const f of fs.readdirSync(dir)) if (/^c-\d+\.jpg$/.test(f)) fs.unlinkSync(path.join(dir, f))
+    let n = 0
+    const wall = []
+    const clock = []
+    const sample = async () => {
+      const v = await evaluate('[Date.now(), window.__it3dIntro?.time() ?? null]')
+      if (Array.isArray(v) && v[1] !== null) clock.push([v[0], v[1] / 1000])
+      return Array.isArray(v) ? v[1] : null
+    }
+    listeners.set('Page.screencastFrame', (p) => {
+      fs.writeFileSync(path.join(dir, `c-${String(n).padStart(4, '0')}.jpg`), Buffer.from(p.data, 'base64'))
+      wall.push(p.metadata?.timestamp ? p.metadata.timestamp * 1000 : Date.now())
+      n++
+      ws.send(JSON.stringify({ id: ++nextId, method: 'Page.screencastFrameAck', params: { sessionId: p.sessionId } }))
+    })
+    await send('Page.startScreencast', { format: 'jpeg', quality: 80, maxWidth: 1280, maxHeight: 800, everyNthFrame: 1 })
+    const t0 = Date.now()
+    if (!(await evaluate('window.__it3dIntro.replay()'))) {
+      await send('Page.stopScreencast')
+      fail(2, 'this map has no intro cameras (GET /api/matches/<id>/intro-cameras is empty)')
+    }
+    // Poll its clock until it ends (the page's 40 s ceiling bounds it; 60 s is the tool's own stop).
+    while (Date.now() - t0 < 60000) {
+      if ((await sample()) === null && clock.length) break
+      await new Promise((r) => setTimeout(r, 100))
+    }
+    await send('Page.stopScreencast')
+    const ms = Date.now() - t0
+    const timeAt = (w) => {
+      if (!clock.length) return NaN
+      if (w <= clock[0][0]) return clock[0][1]
+      for (let i = 1; i < clock.length; i++) {
+        const [w1, s1] = clock[i]
+        if (w <= w1) {
+          const [w0, s0] = clock[i - 1]
+          return w1 > w0 ? s0 + ((s1 - s0) * (w - w0)) / (w1 - w0) : s1
+        }
+      }
+      return clock[clock.length - 1][1]
+    }
+    const times = wall.slice(0, n).map(timeAt)
+    fs.writeFileSync(path.join(dir, 'frames.txt'), ['# frame  intro seconds', ...times.map((t, i) => `c-${String(i).padStart(4, '0')}.jpg  ${t.toFixed(3)}`)].join('\n'))
+    fs.writeFileSync(path.join(dir, 'frames.json'), JSON.stringify(times))
+    const fps = n / (ms / 1000)
+    console.log(`recorded the intro: ${n} frames in ${ms} ms (${fps.toFixed(1)} fps), intro clock ${clock.length ? clock[clock.length - 1][1].toFixed(2) : '?'} s at the last sample`)
+    if (fps < 10) console.log('WARN under 10 fps: too few frames to judge motion')
+    sheet(dir, `${dir.replace(/[\\/]+$/, '')}-sheet.jpg`)
     if (mp4) {
       const r = spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-framerate', fps.toFixed(2), '-i', path.join(dir, 'c-%04d.jpg'), '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '20', mp4], { windowsHide: true, stdio: 'inherit' })
       console.log(r.status === 0 ? `mp4 ${mp4}` : `FAIL ffmpeg exit ${r.status}`)

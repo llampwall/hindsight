@@ -31,8 +31,12 @@ import type { ReplayDocumentReady } from '../../../lib/replay/replayNormalize'
 
 declare global {
   interface Window {
-    /** The map intro, for tools: `skip()` ends a playing intro, or stops one from starting this open. */
-    __it3dIntro?: { skip: () => void; playing: () => boolean }
+    /**
+     * The map intro, for tools: `skip()` ends a playing intro, or stops one from starting this
+     * open; `replay()` plays it again from its first camera (`theater.mjs intro`), false when the
+     * map has none; `time()` is the playing intro's script ms, null when none plays.
+     */
+    __it3dIntro?: { skip: () => void; playing: () => boolean; replay: () => Promise<boolean>; time: () => number | null }
   }
 }
 
@@ -98,24 +102,43 @@ export function useMapIntro({ matchId, doc, held, enabled, camera, frameRef, sho
     }
   }, [])
 
+  // The compiled intro of this open, kept for `replay()`.
+  const compiled = useRef<CameraScript | null>(null)
+  const load = useCallback(async (): Promise<CameraScript | null> => {
+    const r = await fetch(`/api/matches/${encodeURIComponent(matchId)}/intro-cameras`)
+    const body = (r.ok ? await r.json() : null) as { cameras?: IntroCamera[] } | null
+    compiled.current = compileMapIntro(body?.cameras ?? [], matchId, frameToMs(frameRef.current, docRef.current))
+    return compiled.current
+  }, [matchId, frameRef])
+  const begin = useCallback((script: CameraScript) => {
+    intro.current = { script, mode: cameraRef.current.mode, frame: frameRef.current }
+    startScript(script, 0)
+    cameraRef.current.setMode('free')
+    setPlayingRef.current(true)
+    setIntroPlaying(true)
+  }, [frameRef])
+
   useEffect(() => {
     if (held || !enabled || host === null || done.current) return
     done.current = true
-    fetch(`/api/matches/${encodeURIComponent(matchId)}/intro-cameras`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((body: { cameras?: IntroCamera[] } | null) => {
+    load()
+      .then((script) => {
         if (!mounted.current || intro.current !== null) return
-        const script = compileMapIntro(body?.cameras ?? [], matchId, frameToMs(frameRef.current, docRef.current))
         // Nothing to play, or something else already drives the camera.
         if (script === null || scriptPlayback() !== null) return
-        intro.current = { script, mode: cameraRef.current.mode, frame: frameRef.current }
-        startScript(script, 0)
-        cameraRef.current.setMode('free')
-        setPlayingRef.current(true)
-        setIntroPlaying(true)
+        begin(script)
       })
       .catch((e: unknown) => console.warn('it3d: map intro not played', e))
-  }, [held, enabled, host, matchId, frameRef])
+  }, [held, enabled, host, load, begin])
+
+  const replay = useCallback(async (): Promise<boolean> => {
+    if (intro.current !== null) finish('skip')
+    const script = compiled.current ?? (await load())
+    if (script === null || !mounted.current) return false
+    if (scriptPlayback() !== null) stopScript()
+    begin(script)
+    return true
+  }, [finish, load, begin])
 
   // While it plays: its end, an outside stop, and the skips.
   useEffect(() => {
@@ -151,13 +174,22 @@ export function useMapIntro({ matchId, doc, held, enabled, camera, frameRef, sho
     publishAppState({ intro: playing ? 'playing' : null })
   }, [playing])
   useEffect(() => {
-    const api = { skip, playing: () => intro.current !== null }
+    const api = {
+      skip,
+      replay,
+      playing: () => intro.current !== null,
+      time: () => {
+        const run = intro.current
+        const pb = scriptPlayback()
+        return run !== null && pb !== null && pb.script === run.script ? pb.sMs : null
+      },
+    }
     window.__it3dIntro = api
     return () => {
       if (window.__it3dIntro === api) delete window.__it3dIntro
       publishAppState({ intro: null })
     }
-  }, [skip])
+  }, [skip, replay])
 
   return { playing, skip }
 }
