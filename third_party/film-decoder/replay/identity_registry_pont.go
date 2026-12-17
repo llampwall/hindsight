@@ -2,8 +2,24 @@ package replay
 
 import (
 	"context"
+	"log/slog"
 	"maps"
 )
+
+// logCoupures logs each replication gap of a named player's life that did NOT close on a written
+// death: what closed it (a body creation, a round boundary, the no-death fallback) or why it
+// stayed one life. A life end the ledger shows with cause "unread" is one of these lines.
+// LOCAL-CHANGE (infinite-theater-3d).
+func logCoupures(ctx context.Context, matchID string, coupures []coupureLue) {
+	for _, c := range coupures {
+		if c.motif == motifCoupureMort || c.motif == motifLacune {
+			continue
+		}
+		slog.InfoContext(ctx, "replay: life gap decision", "match_id", matchID, "slot", c.slot,
+			"xuid", c.xuid, "gap_from_us", c.de, "gap_to_us", c.a, "decision", c.motif,
+			"slot_creations", c.creations)
+	}
+}
 
 // identity_registry_pont.go — LA CONSTRUCTION DU PONT BRUT, ET SES DEUX ACCESSEURS GARDES.
 //
@@ -60,12 +76,15 @@ func buildOwnersFromTracks(ctx context.Context, tracks map[uint32]slotTrack,
 	// LA DECOUPE PUBLIEE VIENT DE CE QUE LE FILM ECRIT (lot 1.9.13) : une vie finit a une mort
 	// ecrite, a une apparition de corps, a une fin de manche ou a la fin du film ; un trou de
 	// replication devient une LACUNE de la meme vie. Le seuil ne survit qu'en repli compte.
+	var coupures []coupureLue // LOCAL-CHANGE (infinite-theater-3d): the gap decisions, logged below
 	lives = decouperAuxFaitsEcrits(lives, faitsQuiBornentUneVie{
 		creations:      in.BipedCreations,
 		manches:        manchesEnFilmUS(in.Statborg.Records, off),
 		mortsParJoueur: mortsParJoueur(deaths, off),
 		fb:             in.Fallbacks,
+		coupures:       &coupures,
 	})
+	logCoupures(ctx, in.MatchID, coupures)
 	rep.LivesTotal = len(lives)
 	rep.lives = lives
 	// LES DEUX LECTURES REPASSENT SUR LA DECOUPE FINALE : le record de creation ouvre desormais

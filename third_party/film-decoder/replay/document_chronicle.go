@@ -4680,3 +4680,16 @@ package replay
 //	CE QUI MONTE    `SchemaVersion` 155 -> 156.
 //
 //	LE PARC         un artefact 155 : verdict `a republier` (no equipment activation).
+//
+// v157 (2026-12-16, LOCAL-CHANGE infinite-theater-3d) : a gap is not a death of a player who never dies.
+//
+//	`tracks[]`      a NAMED player's replication gap over `lifeGapUS` with no written death, no body
+//	                creation inside it and no round boundary stays ONE life (a lacuna, `g` on the
+//	                reopening point) when the film writes his slot's body creation before the gap
+//	                (lives_decoupe.go `causeDeLaCoupure`). The fallback `repli_vie_coupee_au_trou_de_replication`
+//	                cut it before whenever the film wrote no death of that player at all (e67b8f52:
+//	                a solo custom game, the player standing cloaked on a pad, cut at 70.6 s).
+//
+//	CE QUI MONTE    `SchemaVersion` 156 -> 157.
+//
+//	LE PARC         un artefact 156 : verdict `a republier` (a life cut at a gap of a deathless player).
