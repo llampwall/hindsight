@@ -2,11 +2,10 @@
 /**
  * outline3d.ts — THE TEAM OUTLINE: a thin line, in the team's color (ally or enemy as seen
  * from the page's player), around each living player's whole silhouette, weapon in hand
- * included, drawn through the map, as the game draws a player "when viewed by spectators":
- * `glpa 003c79d2` player representation [2] names the outline style `ostd 32f668d4`
- * (SPECTATOR_OUTLINE), which the game's outline resolve (`shbc b928f0b9`) draws one pixel wide
- * at 1080 lines, thinning to a quarter by 15 u away (infinite-library SOLVED.md "The
- * outline/highlight engine subsystem", "Player outlines").
+ * included, drawn through the map, in the style `OBSERVER_OUTLINE` (`ostd 747b452e`, the
+ * non-occluded enemy style; INFERRED, see there), which the game's outline resolve
+ * (`shbc b928f0b9`) draws 2.5 pixels wide at 1080 lines, thinning from 2 u to a quarter by 7 u
+ * away (infinite-library SOLVED.md "The outline/highlight engine subsystem", "Player outlines").
  *
  * Two compositor passes:
  *  1. THE MASK, right after the scene renders: its own target at the screen's resolution, one
@@ -24,18 +23,13 @@
  *     ring of pixels touching the silhouette. A wall in front does not stop it.
  *
  * NOT drawn as the game does (stated, not guessed):
- *  - the occlusion fade: the style's occlusion mode 1 draws where the player is seen and fades
- *    the line out over 7 u (from 0.15 u) behind whatever is in front of it; here a hidden
- *    player's line is drawn whole;
- *  - the fill's occlusion term behind a wall: drawn as 1 everywhere (`PLAYER_FILL`), which is the
- *    kernel's own value on a visible pixel (occ = saturate(bias / range) = 0, Library `libtool
- *    outline` "fill occlusion"), but a hidden player's fill does not rise to mode 0's x 2.25;
- *    the near-depth skip (scene device depth > 0.15, INFERRED reversed-Z) drops only
- *    view-model-near pixels, so no player at play distance;
+ *  - the fill's near-depth skip (scene device depth > 0.15, INFERRED reversed-Z, Library `libtool
+ *    outline` "near-depth skip"): it drops only view-model-near pixels, so no player at play
+ *    distance (the occlusion terms need no scene depth: 1 everywhere under `OBSERVER_OUTLINE`);
  *  - "Scale Outline Distance With Zoom" (the style's flag 1): the thinning reads the player's
  *    depth without the zoom.
  * THE FILL (`shbc c6e4eae7`, Library `libtool outline` "Composite"), inside the silhouette, in the
- * line's pass: team color x fill intensity 0.3 at A = opacity x distance fade (to 0 by 30 u) x the
+ * line's pass: team color x fill intensity 0.05 at A = opacity x distance fade (to 0 by 15 u) x the
  * four osgd 023bc98e patterns (`outlinePatterns3d`, written into the mask by the player's own mask
  * material), composited as color A + scene (1 - A (1 - additiveness)). Line and fill go on after
  * tone mapping and grading, in linear light where 1 is paper white, as both kernels do (they decode
@@ -62,49 +56,56 @@ import { skeletonOf, StandFigure } from './outlineStand3d'
 import { seeOccluded } from './playerHide3d'
 
 /**
- * The game's outline style for a player seen by a spectator, `ostd 32f668d4` (Z-15 `ostd.xml`
- * fields, offsets CONFIRMED against the exe's reads at 0x1404a4380 and 0x140559ee8; the values read
- * with `libtool tag 32f668d4`). Its color (1, 0, 1) is the engine's placeholder: the caller's
- * request replaces it (0x1404a48c8), here the team color. Distances are world units of the player's
- * depth; weights are pixels at 1080 lines (`ocWeightResolutionScale = height / 1080`, 0x14055a002).
+ * The outline style every player gets in the viewer's free and observer views: `ostd 747b452e`, the
+ * NON-OCCLUDED ENEMY style (`glpa 003c79d2` player representation [2] +0x14c; representation [13]'s
+ * `8bf0b377` has the same values). INFERRED (the lead's decision, 2026-12-16, docs/TODO.md): the
+ * Theater's free camera has no team, so players read as non-friendly, and this style's faint fill
+ * matches the game's Theater footage where the friendly `2e3488db`'s 0.3 drew a flat blue; the exe
+ * trace of the style the spectator view requests is open. The values are the tag's, as printed by
+ * `libtool outline 747b452e` (Z-15 `ostd.xml` offsets, CONFIRMED against the exe's reads at
+ * 0x1404a4380 and 0x140559ee8): Opacity 0x30, Additiveness 0x34, Intensity 0x38, Outline Weight
+ * 0x3c, Inline Weight 0x40, Distance Fade 0x44..0x4c, Distance Thin 0x50..0x58. Its color (1, 0, 1)
+ * is the engine's placeholder: the caller's request replaces it and the fill color (0x1404a48c8),
+ * here the team color. Distances are world units of the player's depth; weights are pixels at 1080
+ * lines (`ocWeightResolutionScale = height / 1080`, 0x14055a002). Occlusion Mode 0 with Occlusion
+ * Fade Multiplier 1 (0x5c, 0x68): the occlusion factor (1 - occ) + 1 x occ is 1 everywhere, so the
+ * line and the fill are drawn whole through walls, as the game draws this style.
  */
-export const SPECTATOR_OUTLINE = {
+export const OBSERVER_OUTLINE = {
   opacity: 1,
-  additiveness: 0.5,
-  intensity: 2,
-  outlineWeight: 1,
-  inlineWeight: 0.1,
+  additiveness: 0.25,
+  intensity: 0.8,
+  outlineWeight: 2.5,
+  inlineWeight: 0.2,
   distanceFadeStart: 0,
-  distanceFadeEnd: 15,
-  distanceFadeEndValue: 2,
-  distanceThinStart: 0,
-  distanceThinEnd: 15,
+  distanceFadeEnd: 35,
+  distanceFadeEndValue: 1.6,
+  distanceThinStart: 2,
+  distanceThinEnd: 7,
   distanceThinEndValue: 0.25,
 } as const
 /**
- * The line's intensity on the team color: the ally style's (ostd 32f668d4) 2, the enemy's 1.6
- * (`ocPerOutlineData.color = Color x Intensity`, exe 0x14055a0b5).
+ * The line's intensity on the team color, by side: one style for every player, so both are
+ * `OBSERVER_OUTLINE.intensity` (`ocPerOutlineData.color = Color x Intensity`, exe 0x14055a0b5).
  */
-export const LINE_INTENSITY = { ally: 2, enemy: 1.6 } as const
+export const LINE_INTENSITY = { ally: OBSERVER_OUTLINE.intensity, enemy: OBSERVER_OUTLINE.intensity } as const
 
 /**
- * The player fill. INFERRED (the lead's decision, docs/TODO.md): which ostd style the Theater gives a
- * player is not settled (the spectator style 32f668d4 has fill occlusion mode 3, "do not draw", yet
- * Theater footage shows a fill on every player), so the fill takes the player styles' common values
- * (fill intensity 0.3 on every player style; fill opacity 1, which the request's opacity replaces;
- * fill distance fade 0 to 30 u down to 0; additiveness the line style's 0.5) and is drawn
- * un-occluded as the non-occluded friendly style ostd 2e3488db (fill occlusion mode 0) draws a
- * visible player. Vertical fade off (2e3488db flags 0x2: bit 0 clear).
+ * The player fill, from the same style `ostd 747b452e` (INFERRED choice, see `OBSERVER_OUTLINE`):
+ * Fill Intensity 0x7c 0.05, Fill Opacity 0x78 1 (which the request's opacity replaces), Fill
+ * Distance Fade 0x80..0x88 0 to 15 u down to 0, Fill Occlusion Mode 0x8c 0 (with the multiplier 1,
+ * the term is 1 everywhere), additiveness the style's 0.25. Vertical fade off (flags 0x14 0x2: bit
+ * 0 clear).
  */
 export const PLAYER_FILL = {
-  intensity: 0.3,
+  intensity: 0.05,
   distanceFadeStart: 0,
-  distanceFadeEnd: 30,
+  distanceFadeEnd: 15,
   distanceFadeEndValue: 0,
 } as const
 
 /** fillAlpha: the fill's A for a player at `depth` with pattern factor `p` under opacity `opacity` (the TS mirror of LINE_FRAGMENT's fill). */
-export function fillAlpha(depth: number, p: number, opacity: number = SPECTATOR_OUTLINE.opacity): number {
+export function fillAlpha(depth: number, p: number, opacity: number = OBSERVER_OUTLINE.opacity): number {
   return opacity * distanceRamp(depth, PLAYER_FILL.distanceFadeStart, PLAYER_FILL.distanceFadeEnd, PLAYER_FILL.distanceFadeEndValue) * p
 }
 
@@ -128,7 +129,7 @@ export function distanceRamp(depth: number, start: number, end: number, endValue
  * reads the inline weight. 0 past the thinned weight. The TS mirror of LINE_FRAGMENT's `lineAlpha`.
  */
 export function lineAlpha(s: number, depth: number, heightPx: number, inside = false): number {
-  const o = SPECTATOR_OUTLINE
+  const o = OBSERVER_OUTLINE
   const w = weightPx(inside ? o.inlineWeight : o.outlineWeight, heightPx) * distanceRamp(depth, o.distanceThinStart, o.distanceThinEnd, o.distanceThinEndValue)
   if (w <= 1e-6 || s > w) return 0
   const a = o.opacity * (1 - Math.max(s, 0) / w) * (w < 1 ? w : 1)
@@ -237,10 +238,10 @@ export class Outline3d {
           tDiffuse: { value: null },
           tMask: { value: this.mask.texture },
           uWeight: { value: new THREE.Vector2(1, 0.1) },
-          uThin: { value: new THREE.Vector3(SPECTATOR_OUTLINE.distanceThinStart, SPECTATOR_OUTLINE.distanceThinEnd, SPECTATOR_OUTLINE.distanceThinEndValue) },
-          uFade: { value: new THREE.Vector3(SPECTATOR_OUTLINE.distanceFadeStart, SPECTATOR_OUTLINE.distanceFadeEnd, SPECTATOR_OUTLINE.distanceFadeEndValue) },
+          uThin: { value: new THREE.Vector3(OBSERVER_OUTLINE.distanceThinStart, OBSERVER_OUTLINE.distanceThinEnd, OBSERVER_OUTLINE.distanceThinEndValue) },
+          uFade: { value: new THREE.Vector3(OBSERVER_OUTLINE.distanceFadeStart, OBSERVER_OUTLINE.distanceFadeEnd, OBSERVER_OUTLINE.distanceFadeEndValue) },
           uFillFade: { value: new THREE.Vector3(PLAYER_FILL.distanceFadeStart, PLAYER_FILL.distanceFadeEnd, PLAYER_FILL.distanceFadeEndValue) },
-          uBlend: { value: new THREE.Vector2(SPECTATOR_OUTLINE.opacity, SPECTATOR_OUTLINE.additiveness) },
+          uBlend: { value: new THREE.Vector2(OBSERVER_OUTLINE.opacity, OBSERVER_OUTLINE.additiveness) },
           uIntensity: { value: new THREE.Vector3(LINE_INTENSITY.ally, LINE_INTENSITY.enemy, PLAYER_FILL.intensity) },
           uAlly: { value: this.ally },
           uEnemy: { value: this.enemy },
@@ -461,7 +462,7 @@ export class Outline3d {
     const u = (this.lineQuad.material as THREE.ShaderMaterial).uniforms
     u.tDiffuse.value = read.texture
     // The style's weights in pixels of this target (device pixels: its height / 1080, as the game).
-    ;(u.uWeight.value as THREE.Vector2).set(weightPx(SPECTATOR_OUTLINE.outlineWeight, read.height), weightPx(SPECTATOR_OUTLINE.inlineWeight, read.height))
+    ;(u.uWeight.value as THREE.Vector2).set(weightPx(OBSERVER_OUTLINE.outlineWeight, read.height), weightPx(OBSERVER_OUTLINE.inlineWeight, read.height))
     renderer.setRenderTarget(screen ? null : write)
     this.lineQuad.render(renderer)
   }
