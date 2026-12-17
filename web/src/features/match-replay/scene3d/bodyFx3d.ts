@@ -56,7 +56,6 @@ export class BodyFx3d {
     transloc: null,
     translocScreen: null,
     health: null,
-    fill: null,
   }
   private readonly ctx: ActionContext
   private readonly flightLine: FlightLine | undefined
@@ -90,8 +89,6 @@ export class BodyFx3d {
   private readonly live: ShieldEventPlay[] = []
   /** The frame's health pass play (one per call, overwritten). */
   private readonly healthPlay: HealthPlay = { look: null as never, a: 0, b: 0 }
-  /** The frame's always-on fill play (one per call, overwritten). */
-  private readonly fillPlay: HealthPlay = { look: null as never, a: 0, b: 0 }
   /** The imports the health pass's scales read (overwritten per call). */
   private readonly healthImports: Record<string, number> = {}
 
@@ -173,7 +170,6 @@ export class BodyFx3d {
     s.shieldHit = this.hitAssets?.get() ?? null
     s.shieldEvents = this.eventsAt(s, slot ?? -1, slot === undefined ? -1 : this.camoUseAge(slot, frame, fps))
     s.health = this.healthAt(s)
-    s.fill = this.attachmentAt(this.eventAssets?.fill() ?? null, s, this.fillPlay)
     s.transloc = slot === undefined ? null : this.translocAt(slot, frame, fps)
     s.translocScreen = slot === undefined ? null : this.screenAt(slot, frame, fps)
 
@@ -202,9 +198,9 @@ export class BodyFx3d {
   }
 
   /**
-   * attachmentAt: a biped generator attachment's play for `s` (the health pass, the always-on fill),
+   * attachmentAt: a biped generator attachment's play for `s` (the health pass),
    * its scales resolved as `healthAt` says, written in `play`; null without a look or at a scale A
-   * of 0. The fill's scale A is a function with no import: its default (1), whatever the frame.
+   * of 0.
    */
   private attachmentAt(look: ShieldHealthLook | null, s: BodyFxState, play: HealthPlay): HealthPlay | null {
     if (!look) return null

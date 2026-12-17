@@ -477,8 +477,6 @@ export class ShieldEventAssets {
   private readonly looks = new Map<ShieldEventName, ShieldEventLook | null>()
   /** The health pass's look: undefined until the entry is read. */
   private healthLook: ShieldHealthLook | null | undefined = undefined
-  /** The always-on fill's look: undefined until the entry is read. */
-  private fillLook: ShieldHealthLook | null | undefined = undefined
 
   constructor(base: string, fetchJson?: FetchJson) {
     this.base = base
@@ -517,18 +515,6 @@ export class ShieldEventAssets {
     return this.healthLook
   }
 
-  /**
-   * fill: the biped's always-on pass (efge 29e3893e), as `health`; null until the entry is read, or
-   * for a library without one (before schema 125).
-   */
-  fill(): ShieldHealthLook | null {
-    if (this.fillLook !== undefined) return this.fillLook
-    const entry = this.field.get()
-    if (!entry) return null
-    this.fillLook = this.attachmentLook(entry.fill)
-    return this.fillLook
-  }
-
   private attachmentLook(h: ShieldHealthEntry | null): ShieldHealthLook | null {
     const gen = h?.generators[0]
     return h && gen
@@ -552,7 +538,6 @@ export class ShieldEventAssets {
     this.byFile.clear()
     this.looks.clear()
     this.healthLook = undefined
-    this.fillLook = undefined
   }
 }
 
