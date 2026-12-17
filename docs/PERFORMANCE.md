@@ -939,5 +939,7 @@ game's distance pick) 6.5 M, meshes placed fewer times (baked at the finest into
 The export change moved 451 of the 1,373 merged source meshes out (922 left); 28 instanced nodes are
 kept at their finest because their layered material has its own texture list and a level batch needs
 two more texture units (`plantBatch3d.ts:402`, `layerBatch3d.ts:131-134`). The 8 pins cut 4.2 M and the
-export change 4.4 M: each about 1 ms. Neither is merged: the export change has not had its look, and
-the pins are Jordan's call (the trial rows were cleared).
+export change 4.4 M: each about 1 ms. The export change was then seen against the Aquarius tour film (`theater.mjs compare --video aquarius_tour.mp4`, match
+43cbb810, video 15, 40, 65 and 90 s, the film 0.68 s earlier): every distant object drawn in place, no hole or gap;
+the differences are the lighting and material tone already open. Merged to main. The pins stay Jordan's call (the
+trial rows were cleared).

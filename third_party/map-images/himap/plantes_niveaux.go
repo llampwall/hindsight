@@ -73,24 +73,9 @@ func choixCuit(flags []uint16, tris []int, choisi, k int) []int {
 // NiveauxPlante returns a mesh's level geometries (niveauxParRangs) with each coarser set's
 // records decoded with the game's normals. ok=false when the mesh has no readable LOD.
 func (a *RuntimeGeoAsset) NiveauxPlante(meshIndex int) (geo []int, niveaux [][]*Mesh, ok bool) {
-	lods := a.lods(meshIndex)
-	choisi, ok := a.chooseLOD(meshIndex)
+	flags, tris, rangChoisi, ok := a.rangsPlante(meshIndex)
 	if !ok {
 		return nil, nil, false
-	}
-	flags := make([]uint16, len(lods))
-	tris := make([]int, len(lods))
-	rangChoisi := -1
-	for k, l := range lods {
-		if l.abs >= 0 && l.abs+lodStride <= len(a.info.tag) {
-			flags[k] = u16(a.info.tag, l.abs+lodOffLodFlags)
-		}
-		if l.indexBuf < len(a.indexDescs) {
-			tris[k] = a.indexDescs[l.indexBuf].Count / 3
-		}
-		if l.rang == choisi.rang {
-			rangChoisi = k
-		}
 	}
 	geo, sets := niveauxParRangs(flags, tris, rangChoisi)
 	for _, s := range sets {
@@ -103,6 +88,66 @@ func (a *RuntimeGeoAsset) NiveauxPlante(meshIndex int) (geo []int, niveaux [][]*
 		niveaux = append(niveaux, ms)
 	}
 	return geo, niveaux, true
+}
+
+// rangsPlante reads a mesh's LOD records without decoding them: each record's `lod flags`, its
+// triangle count, and the rank of today's record (chooseLOD). ok=false when the mesh has no
+// readable LOD.
+func (a *RuntimeGeoAsset) rangsPlante(meshIndex int) (flags []uint16, tris []int, rangChoisi int, ok bool) {
+	lods := a.lods(meshIndex)
+	choisi, ok := a.chooseLOD(meshIndex)
+	if !ok {
+		return nil, nil, -1, false
+	}
+	flags = make([]uint16, len(lods))
+	tris = make([]int, len(lods))
+	rangChoisi = -1
+	for k, l := range lods {
+		if l.abs >= 0 && l.abs+lodStride <= len(a.info.tag) {
+			flags[k] = u16(a.info.tag, l.abs+lodOffLodFlags)
+		}
+		if l.indexBuf < len(a.indexDescs) {
+			tris[k] = a.indexDescs[l.indexBuf].Count / 3
+		}
+		if l.rang == choisi.rang {
+			rangChoisi = k
+		}
+	}
+	return flags, tris, rangChoisi, true
+}
+
+// ResumeNiveauxPlante sums up a mesh's levels without decoding any geometry, for the heavy-mesh
+// rule (plantes_instanciees.go estLourde): fin is today's record's triangle count (what the merged
+// map bakes), grossier says whether some level draws fewer triangles than it (resumeNiveaux).
+func (a *RuntimeGeoAsset) ResumeNiveauxPlante(meshIndex int) (fin int, grossier bool, ok bool) {
+	flags, tris, rangChoisi, ok := a.rangsPlante(meshIndex)
+	if !ok || rangChoisi < 0 {
+		return 0, false, false
+	}
+	fin, grossier = resumeNiveaux(flags, tris, rangChoisi)
+	return fin, grossier, true
+}
+
+// resumeNiveaux: today's record's triangles, and whether a level the records serve draws fewer
+// (a coarser record set, or nothing at all) under niveauxParRangs.
+func resumeNiveaux(flags []uint16, tris []int, choisi int) (fin int, grossier bool) {
+	fin = tris[choisi]
+	geo, sets := niveauxParRangs(flags, tris, choisi)
+	for _, g := range geo {
+		switch {
+		case g < 0:
+			grossier = true
+		case g > 0:
+			n := 0
+			for _, r := range sets[g-1] {
+				n += tris[r]
+			}
+			if n < fin {
+				grossier = true
+			}
+		}
+	}
+	return fin, grossier
 }
 
 // MeshDuRang decodes the LOD record of rank `rang` with the game's normals, like MeshAvecNormales
