@@ -617,6 +617,7 @@ uniform sampler2D uHeat;
 uniform sampler2D uHeatPalette;
 uniform vec4 uHeatXf;
 uniform vec4 uHeatParams;
+uniform vec4 uHeatBW; // x HEAT_BLACK_WHITE_POINT, y heatTextureBlackPoint, z WhitePoint, w MidPoint
 uniform float uHeatLayers;
 uniform float uHeatFrames;
 #endif
@@ -785,6 +786,10 @@ void main() {
   float heatRaw = layerAt(uHeat, uHeatLayers, fract(baseUV) * uHeatXf.xy + uHeatXf.zw, floor(fract(frame) * uHeatFrames)).r;
   float heatPow = pow(max(heatRaw, 0.0), max(uHeatParams.x, 1e-4));
   vec3 heatColor = texture2D(uHeatPalette, vec2(heatPow, vParams.x)).rgb * heatPow;
+  // HEAT_BLACK_WHITE_POINT: the heat color scaled by its luminance's black/white/mid remap, before
+  // the heatIntensity scale and the alpha term (881b405d pixel bf4bc711 lines 1061-1105).
+  float heatLuma = dot(heatColor, vec3(0.2125, 0.7154, 0.0721));
+  if (uHeatBW.x > 0.5 && heatLuma > 0.0) heatColor *= blackWhite(heatLuma, uHeatBW) / heatLuma;
   if (uHeatParams.z > 0.5) alpha += uHeatParams.y * dot(heatColor, vec3(0.2126, 0.7152, 0.0722));
 #endif
   vec3 color;
@@ -1478,6 +1483,14 @@ export function materialOf(s: IdleSystem, files: EffectFiles, mode: Pool['mode']
     uniforms.uHeatLayers = { value: Math.max(1, heatMap.layers) }
     uniforms.uHeatFrames = { value: Math.max(1, num(c, 'heatMap_texture_frameCount', 0, 1)) }
     uniforms.uHeatParams = { value: new THREE.Vector4(num(c, 'heatFalloff', 0, 1) || 1, num(c, 'heatIntensity'), num(c, 'heatAffectsAlpha'), 0) }
+    uniforms.uHeatBW = {
+      value: new THREE.Vector4(
+        num(c, 'HEAT_BLACK_WHITE_POINT'),
+        num(c, 'heatTextureBlackPoint'),
+        num(c, 'heatTextureWhitePoint', 0, 1),
+        num(c, 'heatTextureMidPoint', 0, 0.5),
+      ),
+    }
   }
   const additive = blendIsAdditive(r.blendMode)
   // doubleSided: either the emitter's own appearance bit 6, or the particle look's (prt3,

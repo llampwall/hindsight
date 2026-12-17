@@ -564,7 +564,10 @@ const EquipmentRuleCurrent = 2
 // 129 (fix/firing-effects): a Library-read system whose texture has a pixel format the writer does
 // not convert is left out alone (lib_effects.go libSystems); a 128 library dropped every system of
 // that effect, so the S7's firing effect cf6e9c21 and four others drew their lights alone.
-const SchemaCurrent = 129
+// 130 (fix/br75-heat-flash): heat particle looks (881b405d, d6b89d52, 16d89a79) carry
+// useExposureOverride/exposureAmount and the heat black/white point; a 129 library drew the BR75's
+// heat flash (prt3 18ee4639, exposureAmount 0.5) at the full view exposure.
+const SchemaCurrent = 130
 
 // NewIndex builds the library index for the built model keys (weapon families only; the Spartan
 // is always present by its fixed key).
