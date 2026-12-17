@@ -572,7 +572,10 @@ const EquipmentRuleCurrent = 2
 // interpolation time, minimum dinged amount), his glgo 003ef767 row's three look curves and every
 // weapon's "active camo ding"; a 130 library has none, so the camo amount keeps the episode's goal
 // with no ramp or ding and the overlay draws the amount as its alpha.
-const SchemaCurrent = 131
+// 132 (fix/particle-edge-fade): every emitter carries its angle fade range and cutoff (emitter
+// +0xdc, +0xe0, degrees) when non-zero; the view's edge-on fade is the game's 8b9fc04d rule from
+// them, so a 131 library fades an emitter whose angles are set as if both were 0.
+const SchemaCurrent = 132
 
 // NewIndex builds the library index for the built model keys (weapon families only; the Spartan
 // is always present by its fixed key).

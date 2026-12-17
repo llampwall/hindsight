@@ -118,6 +118,13 @@ export interface IdleEmitter {
    */
   particleCenterOffset?: [number, number]
   /**
+   * The emitter's "angle fade range" (+0xdc) and "angle fade cutoff" (+0xe0), DEGREES as the tag
+   * stores them (weapons schema 132); absent when 0. With `APPEARANCE_EDGE_FADE` set they drive the
+   * edge-on fade (particleDraw3d `edgeFadeOf`, vertex program 8b9fc04d L1461-L1484).
+   */
+  angleFadeRange?: number
+  angleFadeCutoff?: number
+  /**
    * The motion fields an emitter read through the Library carries (internal/weapons/lib_effects.go
    * `emitterMotion`; infinite-library docs/research/particle-motion.md, 46731893), absent from older
    * data and himap's reader: Z-15's "emitter flags" (+0x78, `EMITTER_INSIDE_SHAPE`,

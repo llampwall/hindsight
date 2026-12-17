@@ -195,6 +195,13 @@ type IdleEmitter struct {
 	// and y = 2 cy - 1 (0x14082ffe8; infinite-library oddball-materials.md section 4, CONFIRMED); the
 	// prt3's own center offset (IdleRender.CenterOffset) does not move the quad.
 	ParticleCenterOffset [2]float32 `json:"particleCenterOffset"`
+	// AngleFadeRange and AngleFadeCutoff: the emitter's "angle fade range" (+0xdc) and "angle fade
+	// cutoff" (+0xe0), degrees as stored (schema 132), absent when 0. With appearance bit 5 the sprite
+	// vertex program 8b9fc04d (L1461-L1484) multiplies the particle's alpha by
+	// saturate((pi/2 - cutoff - acos(|dot(normalize(P' - eye), N)|)) / max(range, 1e-4)), both in
+	// radians (infinite-library camera-distance-curve.md, 2026-12-16, CONFIRMED).
+	AngleFadeRange  float32 `json:"angleFadeRange,omitempty"`
+	AngleFadeCutoff float32 `json:"angleFadeCutoff,omitempty"`
 	// The motion fields an emitter read through the Library carries (infinite-library
 	// docs/research/particle-motion.md, 46731893); absent for himap's reader, which reads none:
 	// EmitterFlags, Z-15's "emitter flags" (+0x78: 0x04 emitted inside the shape, 0x08 override
@@ -955,6 +962,7 @@ func (w effectWriter) system(s himap.SystemeParticules) (IdleSystem, error) {
 			StartingInterpolant: gltf32(em.StartingOffset),
 			Billboard:           em.Billboard, Properties: em.Properties,
 			RelativeAngles: relativeAnglesOf(em.RelativeAngles), ParticleCenterOffset: em.CenterOffset,
+			AngleFadeRange: em.AngleFade[0], AngleFadeCutoff: em.AngleFade[1],
 		},
 		Render:      r,
 		CameraRange: s.CameraRange,
