@@ -544,7 +544,10 @@ const EquipmentRuleCurrent = 2
 // no camo event, so the white shield flood on activation never draws.
 // 123 (fix/camo-activation): the camo event carries its generator part's location (efge cae7b355 at
 // c510bc96 fx_root); a 122 library centers its hit on the biped's origin, at the feet.
-const SchemaCurrent = 123
+// 124 (fix/camo-activation): a shield generator's a8_unorm texture is written as the GPU samples it,
+// (0, 0, 0, a), as fx-<id>-a8.png; a 123 library has efge cae7b355's second noise (bitm 00003b45,
+// 1x1 a8 at 1.0) white, so its plasma term is about 0 and the camo flood draws nothing.
+const SchemaCurrent = 124
 
 // NewIndex builds the library index for the built model keys (weapon families only; the Spartan
 // is always present by its fixed key).

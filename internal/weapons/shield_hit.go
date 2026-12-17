@@ -32,10 +32,13 @@
 package weapons
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"image"
+	"image/png"
 	"log/slog"
 	"math"
 
@@ -182,6 +185,39 @@ func readCurve(props []byte, f int) *GeneratorCurve {
 		}
 	}
 	return c
+}
+
+// bitmapFormatA8 is the bitm format code of a8_unorm (bitmapdecode's table, libtool `bitmap`).
+const bitmapFormatA8 = 0
+
+// alphaOnlyTexture writes the a8_unorm bitmap `id` as the GPU samples it, (0, 0, 0, a), as
+// fx-<id>-a8.png. The shield generator's pixel program (shbc f863791a) reads component 0 of each
+// noise; an a8_unorm view answers 0 there, where the decoder's single-channel image (himap
+// Texture.Monocanal) copies the value into R, G and B. efge cae7b355's second noise is bitm
+// 00003b45, 1x1 a8_unorm at 1.0: read as white it made the plasma term p1^(4..8), about 0.
+func (w effectWriter) alphaOnlyTexture(id uint32) (string, error) {
+	file := fmt.Sprintf("fx-%08x-a8.png", id)
+	t, _, err := w.a.BitmapParticule(id, 0, effectTextureSide)
+	if err != nil {
+		return "", fmt.Errorf("bitmap %08x: %w", id, err)
+	}
+	if w.written[file] {
+		return file, nil
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, alphaOnly(t.Image)); err != nil {
+		return "", err
+	}
+	return file, w.write(file, buf.Bytes())
+}
+
+// alphaOnly is a single-channel image `img` (its value in R) as an a8 view samples it: rgb 0, alpha the value.
+func alphaOnly(img *image.NRGBA) *image.NRGBA {
+	out := image.NewNRGBA(img.Bounds())
+	for i := 0; i+3 < len(img.Pix); i += 4 {
+		out.Pix[i+3] = img.Pix[i]
+	}
+	return out
 }
 
 // GeneratorTexture is one texture of the generator, a library file read as the shader reads it.
@@ -522,7 +558,12 @@ func readShieldGenerator(ctx context.Context, a *himap.Arsenal, gameRoot, module
 			slog.WarnContext(ctx, "shield generator texture missing", "efge", fmt.Sprintf("%08x", id), "register", reg)
 			return nil, nil
 		}
-		file, _, _, err := w.texture(tid)
+		var file string
+		if format, ok := a.FormatBitmap(tid); ok && format == bitmapFormatA8 {
+			file, err = w.alphaOnlyTexture(tid)
+		} else {
+			file, _, _, err = w.texture(tid)
+		}
 		if err != nil {
 			slog.WarnContext(ctx, "shield generator texture unreadable", "bitm", fmt.Sprintf("%08x", tid), "err", err)
 			return nil, nil

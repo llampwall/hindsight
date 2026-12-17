@@ -40,6 +40,9 @@ func TestShieldEventCamoFromGame(t *testing.T) {
 	if e == nil || e.Effect != "b6c254ee" || len(e.Generators) != 1 || e.Generators[0].Generator != "cae7b355" {
 		t.Fatalf("camo event %+v", e)
 	}
+	if n2 := e.Generators[0].Noise2.File; n2 != "fx-00003b45-a8.png" {
+		t.Errorf("camo generator noise2 %q, want the a8 view of bitm 00003b45", n2)
+	}
 	if e.Marker != "fx_root" {
 		t.Errorf("camo event marker %q, want fx_root (part location c510bc96)", e.Marker)
 	}
