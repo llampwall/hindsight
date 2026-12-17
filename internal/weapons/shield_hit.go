@@ -61,6 +61,8 @@ const generatorConstantsSize = 448
 const (
 	efgeOffGenerators   = 0x38
 	efgeGeneratorStride = 0x148
+	genOffFlags         = 0x04 // the generator's flags (Library beam.go beamGenOffFlags)
+	genFlagDoubleSided  = 1 << 1
 	genOffPostProcess   = 0x3C
 	genOffAlphaBlend    = 0x64
 	postStride          = 0xA0
@@ -231,6 +233,10 @@ type GeneratorTexture struct {
 type ShieldGenerator struct {
 	Generator string `json:"generator"`
 	Additive  bool   `json:"additive"`
+	// AlphaBlendMode is the generator material's alpha blend mode (efge generator +0x64: 1 additive,
+	// 9 add source times source alpha); DoubleSided its "Double sided" flag (generator +0x04 bit 1).
+	AlphaBlendMode int  `json:"alphaBlendMode"`
+	DoubleSided    bool `json:"doubleSided"`
 	// TintInsteadOfReplace: a color slot tints the property's color instead of replacing it.
 	TintInsteadOfReplace bool `json:"tintInsteadOfReplace"`
 	// The color slots (0: the property's own color; 1..4: the engine's override colors).
@@ -300,8 +306,9 @@ type ShieldGenerator struct {
 // generatorTag is what a generator tag holds for the view: its blend mode, its material constants
 // (the shader's $Globals), its textures by the register they bind.
 type generatorTag struct {
-	additive   bool
-	alphaMode  uint8 // the generator material's alpha blend mode (1 additive, 8 add_src_times_dstalpha, ...)
+	additive    bool
+	alphaMode   uint8 // the generator material's alpha blend mode (1 additive, 8 add_src_times_dstalpha, ...)
+	doubleSided bool  // the generator's "Double sided" flag
 	constants  []byte
 	properties []byte         // cbPropertiesConstants, raw registers (empty when the tag has none)
 	textures   map[int]uint32 // $Globals register offset -> bitm id
@@ -354,7 +361,11 @@ func readGeneratorAt(raw []byte, k, size int) (generatorTag, error) {
 	if err != nil {
 		return generatorTag{}, err
 	}
-	out := generatorTag{additive: alpha == alphaBlendAdditive, alphaMode: alpha, constants: c, textures: map[int]uint32{}}
+	flags, err := g.U32(genOffFlags)
+	if err != nil {
+		return generatorTag{}, err
+	}
+	out := generatorTag{additive: alpha == alphaBlendAdditive, alphaMode: alpha, doubleSided: flags&genFlagDoubleSided != 0, constants: c, textures: map[int]uint32{}}
 	if props, err := p.Block(postOffProperties, postConstantStride); err == nil && props.Len() > 0 {
 		if out.properties, err = props.At(0).Bytes(0, props.Len()*postConstantStride); err != nil {
 			return generatorTag{}, err
@@ -551,6 +562,8 @@ func readShieldGenerator(ctx context.Context, a *himap.Arsenal, gameRoot, module
 	}
 	g.Generator = fmt.Sprintf("%08x", id)
 	g.Additive = gt.additive
+	g.AlphaBlendMode = int(gt.alphaMode)
+	g.DoubleSided = gt.doubleSided
 	w := effectWriter{a: a, dir: dir, written: map[string]bool{}}
 	for reg, slot := range map[int]*GeneratorTexture{regNoise1: &g.Noise1, regNoise2: &g.Noise2, regHitBlob: &g.HitBlob} {
 		tid, ok := gt.textures[reg]

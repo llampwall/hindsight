@@ -547,7 +547,11 @@ const EquipmentRuleCurrent = 2
 // 124 (fix/camo-activation): a shield generator's a8_unorm texture is written as the GPU samples it,
 // (0, 0, 0, a), as fx-<id>-a8.png; a 123 library has efge cae7b355's second noise (bitm 00003b45,
 // 1x1 a8 at 1.0) white, so its plasma term is about 0 and the camo flood draws nothing.
-const SchemaCurrent = 124
+// 125 (fix/shield-fill): shield_events.fill, the biped's always-on shield generator attachment (bipd
+// ce809021 attachment 2, effe 661d5f3e, efge 29e3893e, scale A function 32: no import, default 1),
+// and every shield generator's alphaBlendMode and doubleSided; a 124 library has no fill, so no
+// Spartan draws its scanlines.
+const SchemaCurrent = 125
 
 // NewIndex builds the library index for the built model keys (weapon families only; the Spartan
 // is always present by its fixed key).

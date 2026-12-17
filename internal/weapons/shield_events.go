@@ -42,6 +42,9 @@ type ShieldEvents struct {
 	// Health: the biped's attachment whose effect holds a shield generator (shield_health.go); nil
 	// when the biped has none.
 	Health *ShieldHealth `json:"health"`
+	// Fill: the biped's always-on generator attachment (scale A a function with no import, its
+	// default; effe 661d5f3e, efge 29e3893e), drawn on every living Spartan; nil when it has none.
+	Fill *ShieldHealth `json:"fill"`
 }
 
 // ShieldEvent is one event: its effect, the marker it plays at ("" the biped's origin; a name the
@@ -182,7 +185,7 @@ func readShieldEvents(ctx context.Context, a *himap.Arsenal, gameRoot, module, d
 	} else if e != nil {
 		out.Events[ShieldEventCamo] = e
 	}
-	if out.Health, err = readShieldHealth(ctx, a, gameRoot, module, dir, gm); err != nil {
+	if out.Health, out.Fill, err = readShieldHealth(ctx, a, gameRoot, module, dir, gm); err != nil {
 		return nil, err
 	}
 	return out, nil
