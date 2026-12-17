@@ -209,3 +209,5 @@ The 125 local branches with commits not on main and no worktree were reviewed on
 - The first-launch Streets load in the window took 39.5 s on 2026-11-17, about twice Chrome's cold load. That predates the warm-up and load-gate rework; settle with `theater.mjs loads` on a first-launch Streets load of the current build.
 - Ambience bed loops froze the view about 750 ms each after ready late in a heavy Aquarius session (0.2.0-rc.7, noted only on branch `fix/rc8-null-texture-audio`, f0c87776). Check `theater.mjs freezes` on a second-open Aquarius.
 - Bandit Evo hit tick (branch `fix/headshot-tick`, 1c679d55): against the Lattice footage the game's ring was 40 units, ours 33.5 (an aim cone about 1.2 times ours). Whether main still differs is unchecked: check the capture's field of view and `reticleCones`.
+
+- WebGPU lab (spike/webgpu-lab): run `node tools/theater.mjs lab <arena matchId>` on the app and read the numbers; unverified in WebView2 so far (three r170 WebGPU + KTX2 BC textures, BatchedMesh under WebGPU, the r170 renderAsync sync-part timing are INFERRED from the source, not run).
