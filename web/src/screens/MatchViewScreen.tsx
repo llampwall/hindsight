@@ -398,7 +398,7 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
   const [resumingAtMount] = useState(() => hasGpuResume(matchId))
   const intro = useMapIntro({
     matchId, doc, held, enabled: mapIntroOn && !resumingAtMount && autoExport.state === null,
-    camera, frameRef, showFrame, setPlaying, scopeRef: viewerRef,
+    camera, frameRef, playing, showFrame, setPlaying, scopeRef: viewerRef,
   })
   const skipIntro = intro.skip
 

@@ -53,6 +53,8 @@ export interface MapIntroDeps {
   enabled: boolean
   camera: { mode: CameraMode3d; setMode: (mode: CameraMode3d) => void }
   frameRef: { current: number }
+  /** Whether the film plays now: the intro hands this state back when it ends or is skipped. */
+  playing: boolean
   showFrame: (frame: number) => void
   setPlaying: (on: boolean) => void
   /** The player element: a pointer press on it skips. */
@@ -64,9 +66,11 @@ export interface MapIntro {
   skip: () => void
 }
 
-export function useMapIntro({ matchId, doc, held, enabled, camera, frameRef, showFrame, setPlaying, scopeRef }: MapIntroDeps): MapIntro {
+export function useMapIntro({ matchId, doc, held, enabled, camera, frameRef, playing: filmPlaying, showFrame, setPlaying, scopeRef }: MapIntroDeps): MapIntro {
   const docRef = useRef(doc)
   docRef.current = doc
+  const filmPlayingRef = useRef(filmPlaying)
+  filmPlayingRef.current = filmPlaying
   const host = useCameraScriptHost()
   const [playing, setIntroPlaying] = useState(false)
   const cameraRef = useRef(camera)
@@ -78,7 +82,7 @@ export function useMapIntro({ matchId, doc, held, enabled, camera, frameRef, sho
   // Once per open: set when the fetch starts, or when a skip comes first.
   const done = useRef(false)
   const mounted = useRef(true)
-  const intro = useRef<{ script: CameraScript; mode: CameraMode3d; frame: number } | null>(null)
+  const intro = useRef<{ script: CameraScript; mode: CameraMode3d; frame: number; wasPlaying: boolean } | null>(null)
 
   const finish = useCallback((how: 'end' | 'skip' | 'outside') => {
     done.current = true
@@ -89,7 +93,9 @@ export function useMapIntro({ matchId, doc, held, enabled, camera, frameRef, sho
     cameraRef.current.setMode(run.mode)
     if (how !== 'outside') {
       showFrameRef.current(run.frame)
-      setPlayingRef.current(true)
+      // The play state it found: playing on a fresh open (the page plays at ready), paused when a
+      // tool replays it on a paused film.
+      setPlayingRef.current(run.wasPlaying)
     }
     if (mounted.current) setIntroPlaying(false)
   }, [])
@@ -111,7 +117,7 @@ export function useMapIntro({ matchId, doc, held, enabled, camera, frameRef, sho
     return compiled.current
   }, [matchId, frameRef])
   const begin = useCallback((script: CameraScript) => {
-    intro.current = { script, mode: cameraRef.current.mode, frame: frameRef.current }
+    intro.current = { script, mode: cameraRef.current.mode, frame: frameRef.current, wasPlaying: filmPlayingRef.current }
     startScript(script, 0)
     cameraRef.current.setMode('free')
     setPlayingRef.current(true)
