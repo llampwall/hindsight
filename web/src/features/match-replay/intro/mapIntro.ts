@@ -23,11 +23,13 @@
  *    (it comes to rest). Inside the run the distance-over-time curve passes every sample at its time,
  *    so the sampled EaseOutQuad speed carries through.
  *  - A hold is a `cut` key on the same pose at its end: the previous key holds until then.
+ *  - The game's rotation noise rides on top of the path (`INTRO_NOISE`, the script's `noise`).
+ *  - The length is clamped to the game's intro screen sequence: at most INTRO_MAX_MS, at least
+ *    INTRO_MIN_MS.
  *
- * Not decoded yet (docs/TODO.md): the fades (`fade` is read but nothing fades) and the rotation
- * noise the game adds on top of the path; no wobble is added.
+ * Not decoded yet (docs/TODO.md): the fades (`fade` is read but nothing fades).
  */
-import type { CameraKey, CameraScript, Ease, ScriptVec3 } from '../scene3d/cameraScript3d'
+import type { CameraKey, CameraNoise, CameraScript, Ease, ScriptVec3 } from '../scene3d/cameraScript3d'
 import {
   CAMERA_SCRIPT_APERTURE_MAX,
   CAMERA_SCRIPT_APERTURE_MIN,
@@ -58,6 +60,24 @@ export interface IntroCamera {
  * between samples on that arc stays within about 1e-5 of the radius.
  */
 export const INTRO_SAMPLE_MS = CAMERA_SCRIPT_MIN_KEY_GAP_MS
+/**
+ * The intro's ceiling (script ms): the game's map intro screen sequence (wgtz 5292074c) ends at
+ * 40 s (its endTime). CONFIRMED by the Library.
+ */
+export const INTRO_MAX_MS = 40000
+/**
+ * The intro's floor (script ms): the setting IngameScreenSequences_MinMapIntroTime, 4 s.
+ * CONFIRMED by the Library.
+ */
+export const INTRO_MIN_MS = 4000
+/**
+ * The game's rotation noise on every intro camera: `Cage_TransformOSNSetRotationOffsetScale(
+ * transform, (0.5, 0.5, 0.25))`, peak offsets in degrees (the native code multiplies by pi/180),
+ * one OpenSimplex unit per second, position noise off. CONFIRMED by the Library (exe static
+ * reads, 0x140b98bdc). The game seeds it from game time, so any seed is faithful: 0 keeps the
+ * intro deterministic. The lane-to-axis order (yaw, pitch, roll) is INFERRED (`noiseAt`).
+ */
+export const INTRO_NOISE: Readonly<CameraNoise> = { yawDeg: 0.5, pitchDeg: 0.5, rollDeg: 0.25, seed: 0 }
 /** Below this focus distance (world units) the camera has no usable focus: the look point uses INTRO_LOOK_FALLBACK_U and no focus is set. */
 const MIN_FOCUS_U = 0.05
 /** The look point's distance along forward when the camera has no focus distance (direction only). */
@@ -215,14 +235,30 @@ function keyOf(p: IntroPose, t: number, ease: Ease): CameraKey {
 /**
  * compileMapIntro: the intro cameras (in play order) as a camera script for `matchId`, with the
  * film frozen at document ms `startMs`; null when there is no camera (the map has no intro).
- * The first camera is a cut (there is no camera to blend from).
+ * The first camera is a cut (there is no camera to blend from). The script is clamped to the
+ * game's intro length: it ends at INTRO_MAX_MS and lasts at least INTRO_MIN_MS. It carries the
+ * game's rotation noise (INTRO_NOISE).
  */
 export function compileMapIntro(cameras: readonly IntroCamera[], matchId: string, startMs = 0): CameraScript | null {
   if (cameras.length === 0) return null
   const keys: CameraKey[] = []
   let t = 0
   let prev: IntroPose | null = null
-  for (const cam of cameras) {
+  // Whether the last key is a hold's end (a cut on the pose already shown): it can move in time freely.
+  let lastIsHold = false
+  /** Ends the script at INTRO_MAX_MS on `pose` (still moving: `linear`), keeping the key gap. */
+  const endAtCeiling = (pose: IntroPose, ease: Ease): void => {
+    let last = keys[keys.length - 1]
+    // A blend sample closer than the gap is dropped: the ceiling key sits on the same path.
+    if (INTRO_MAX_MS - last.t < CAMERA_SCRIPT_MIN_KEY_GAP_MS && last.ease === 'linear') {
+      keys.pop()
+      last = keys[keys.length - 1]
+    }
+    // Under a gap after a cut, the script ends on that cut (less than 250 ms short of the ceiling).
+    if (INTRO_MAX_MS - last.t >= CAMERA_SCRIPT_MIN_KEY_GAP_MS) keys.push(keyOf(pose, INTRO_MAX_MS, ease))
+  }
+  compile: for (const cam of cameras) {
+    if (t >= INTRO_MAX_MS) break
     const target = poseOf(cam)
     const blendMs = Math.max(0, (Number.isFinite(cam.blendS) ? cam.blendS : 0) * 1000)
     if (prev === null || blendMs <= 0) {
@@ -234,16 +270,40 @@ export function compileMapIntro(cameras: readonly IntroCamera[], matchId: string
       const n = Math.max(1, Math.floor(blendMs / INTRO_SAMPLE_MS))
       for (let i = 1; i <= n; i++) {
         const u = i / n
-        keys.push(keyOf(blendPose(prev, target, easeOutQuad(u)), t + blendMs * u, i === n ? 'out' : 'linear'))
+        const at = t + blendMs * u
+        if (at >= INTRO_MAX_MS) {
+          // The ceiling cuts the blend: its pose at the ceiling, still moving unless the blend ends there.
+          const uc = (INTRO_MAX_MS - t) / blendMs
+          endAtCeiling(blendPose(prev, target, easeOutQuad(uc)), at === INTRO_MAX_MS && i === n ? 'out' : 'linear')
+          lastIsHold = false
+          break compile
+        }
+        keys.push(keyOf(blendPose(prev, target, easeOutQuad(u)), at, i === n ? 'out' : 'linear'))
       }
       t += blendMs
     }
+    lastIsHold = false
     const holdMs = Math.max(0, (Number.isFinite(cam.holdS) ? cam.holdS : 0) * 1000)
     if (holdMs > 0) {
+      if (t + holdMs >= INTRO_MAX_MS) {
+        endAtCeiling(target, 'cut')
+        lastIsHold = true
+        break
+      }
       t += holdMs
       keys.push(keyOf(target, t, 'cut'))
+      lastIsHold = true
     }
     prev = target
+  }
+  // The floor: a shorter intro holds its last pose until INTRO_MIN_MS. INFERRED: the game's minimum
+  // map intro time keeps the intro screen up that long; that the camera holds its last pose (rather
+  // than, say, the sequence looping) is not decoded.
+  const last = keys[keys.length - 1]
+  if (last.t < INTRO_MIN_MS) {
+    if (INTRO_MIN_MS - last.t >= CAMERA_SCRIPT_MIN_KEY_GAP_MS) keys.push({ ...last, t: INTRO_MIN_MS, ease: 'cut' })
+    else if (lastIsHold && keys.length > 1) last.t = INTRO_MIN_MS // a hold's end moves to the floor
+    else keys.push({ ...last, t: last.t + CAMERA_SCRIPT_MIN_KEY_GAP_MS, ease: 'cut' }) // under 250 ms past the floor
   }
   return {
     version: 1,
@@ -252,6 +312,7 @@ export function compileMapIntro(cameras: readonly IntroCamera[], matchId: string
     keys,
     // The world waits: film time stays at startMs for the whole intro.
     clock: { startMs: Math.max(0, startMs), rates: [{ s: 0, rate: 0, ease: 'cut' }] },
+    noise: { ...INTRO_NOISE },
   }
 }
 
