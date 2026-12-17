@@ -152,7 +152,8 @@ type Index struct {
 	// as proj<id>.glb); a family whose model does not read is absent. Always written, empty included.
 	DeployedModels map[string]string `json:"deployed_models"`
 	PadGlows       []PadGlow         `json:"pad_glows"`
-	// ActiveCamo: the camo level's distortion texture (active_camo.go, glgo 003ef767 level 2, bitm
+	// ActiveCamo: the camo level's distortion texture, the Spartan's camo rule, his level's look
+	// curves and the weapons' dings (active_camo.go, glgo 003ef767 level 2, bitm
 	// 2178e580); nil when unreadable (the view draws the camo undistorted).
 	ActiveCamo *ActiveCamo `json:"active_camo"`
 	// OutlinePatterns: the Outline Service Globals' pattern bitmaps (outline_patterns.go, osgd 023bc98e)
@@ -561,7 +562,11 @@ const EquipmentRuleCurrent = 2
 // 50724b27) with their sizes; a 126 library has none, so the player outline fill draws unpatterned.
 // 128 (feat/equipment-overlays): the activation clips are read from the sets' overlay tables (set
 // record +0x1c); a 127 library baked none (it looked for them among the actions).
-const SchemaCurrent = 128
+// 129 (fix/camo-look-curves): active_camo carries the Spartan's camo rule (bipd ce809021 level,
+// interpolation time, minimum dinged amount), his glgo 003ef767 row's three look curves and every
+// weapon's "active camo ding"; a 128 library has none, so the camo amount keeps the episode's goal
+// with no ramp or ding and the overlay draws the amount as its alpha.
+const SchemaCurrent = 129
 
 // NewIndex builds the library index for the built model keys (weapon families only; the Spartan
 // is always present by its fixed key).
