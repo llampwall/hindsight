@@ -10,7 +10,7 @@
  * the game's outline stencil holds an object index per pixel.
  *
  * The line is the game's outline resolve (`shbc b928f0b9`, Library SOLVED.md "The outline/highlight
- * engine subsystem") on the spectator outline style (`ostd 32f668d4`, `outline3d` SPECTATOR_OUTLINE).
+ * engine subsystem") on the observer outline style (`ostd 747b452e`, `outline3d` OBSERVER_OUTLINE).
  * The resolve reads, per pixel, a whole-pixel vector to its nearest seed (signed 4-bit fields) and
  * its distance; s = that distance - 1 outside the silhouette, the distance itself inside; drawn
  * while s <= w, the weight w in pixels thinned by the player's depth, with alpha opacity
