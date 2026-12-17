@@ -56,6 +56,43 @@ export function indexEpisodesBySlot(episodes: readonly Episode[]): Map<number, r
   return out
 }
 
+/**
+ * What a shot takes from a cloaked wearer (Library `libtool camo`, bipd +0xc18 "Active Camouflage
+ * Malleable Properties" and the weapon's "active camo ding"). CONFIRMED values:
+ * - ding: 1.0 per shot on every ranged weapon sampled (BR75 00008593, S7 00008594, Skewer 0d20c469,
+ *   M41 71ab0a2c); the Energy Sword 2d9b38f8 alone reads 0.1 (not applied per weapon yet, docs/TODO.md).
+ * - floor: "minimum dinged amount" 0.0 on the Spartan bipd ce809021.
+ * - recovery: "interpolation time" 2.0 s on ce809021, read as the ramp the amount moves back on
+ *   (INFERRED: the tags carry no other regrowth figure; the Library's own render used the same 2 s).
+ */
+export const CAMO_DING_PER_SHOT = 1
+export const CAMO_MIN_DINGED = 0
+export const CAMO_INTERPOLATION_SECONDS = 2
+
+/**
+ * camoRevealAt: the share of the camo left at frame `f` after the wearer's own shots `shots` (frames,
+ * ascending): each shot dings the amount by `CAMO_DING_PER_SHOT` down to `CAMO_MIN_DINGED`, and it
+ * climbs back at 1 / `CAMO_INTERPOLATION_SECONDS` per second. 1 with no shot in reach.
+ */
+export function camoRevealAt(shots: readonly number[], f: number, fps: number): number {
+  const rise = 1 / (CAMO_INTERPOLATION_SECONDS * fps)
+  // Only the shots that can still hold the amount down matter: a ding is gone after a full ramp.
+  const reach = f - CAMO_INTERPOLATION_SECONDS * fps
+  let hi = shots.length
+  while (hi > 0 && shots[hi - 1] > f) hi--
+  let lo = hi
+  while (lo > 0 && shots[lo - 1] >= reach) lo--
+  if (lo === hi) return 1
+  let amount = 1
+  let at = shots[lo]
+  for (let i = lo; i < hi; i++) {
+    amount = Math.min(1, amount + (shots[i] - at) * rise)
+    amount = Math.max(CAMO_MIN_DINGED, amount - CAMO_DING_PER_SHOT)
+    at = shots[i]
+  }
+  return Math.min(1, amount + (f - at) * rise)
+}
+
 /** equipFxAt: the camouflage and overshield of life `slot` at frame `f`; written into `out`. */
 export function equipFxAt(episodes: readonly Episode[], slot: number, f: number, fps: number, out: EquipFx): EquipFx {
   out.camo = 0
