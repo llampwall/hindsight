@@ -280,6 +280,21 @@ function halfFloatTarget(format: THREE.PixelFormat, filter: THREE.MagnificationT
   return new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, format, minFilter: filter, magFilter: filter, depthBuffer: false })
 }
 
+let warmTemplate: DofPass | null = null
+
+/**
+ * dofWarmMaterials: the materials of one DofPass kept for the session, for the warm-up to compile
+ * (`warmup3d` `passExtras`). The real pass is made only when a camera script sets a lens, after the
+ * warm-up: its programs then linked inside its first draws (the map intro on Recharge 512155b9,
+ * 2026-12-16: 14 links, 1.3 s of freeze, the CoC program alone 907 ms). three shares a program
+ * between materials of the same shader, so the real pass finds them built; the template is never
+ * disposed, or its programs would go with it.
+ */
+export function dofWarmMaterials(): THREE.Material[] {
+  warmTemplate ??= new DofPass(new THREE.PerspectiveCamera(), () => null)
+  return warmTemplate.materials()
+}
+
 /**
  * DofPass — the depth of field pass (see the module comment). `depth` gives the scene's depth
  * texture for the frame (the compositor's scene pass records it); `focusDistance` (world units)
@@ -413,9 +428,14 @@ export class DofPass extends Pass {
     this.quad.render(renderer)
   }
 
+  /** The pass's seven programs' materials (`dofWarmMaterials`). */
+  materials(): THREE.Material[] {
+    return [this.cocMaterial, this.prefilterMaterial, this.tileMaterial, this.dilateMaterial, this.farMaterial, this.nearMaterial, this.compositeMaterial]
+  }
+
   dispose(): void {
     for (const t of [this.cocTarget, this.halfTarget, this.tileTarget, this.dilatedTarget, this.farTarget, this.nearTarget]) t.dispose()
-    for (const m of [this.cocMaterial, this.prefilterMaterial, this.tileMaterial, this.dilateMaterial, this.farMaterial, this.nearMaterial, this.compositeMaterial]) m.dispose()
+    for (const m of this.materials()) m.dispose()
     this.quad.dispose()
   }
 }

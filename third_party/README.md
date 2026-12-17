@@ -525,6 +525,13 @@ after upstream schema 115; see [the rebase inventory](REBASE-v1.3.6.md). Kept ca
   Enum 3 with +0x20 set reads its target (`lireCibleDActivation`: kind and handle as `consume140c9e990`, the +0x2C
   vector as `consume140c9e738` with record state 1), so the list no longer stops there: `grammar-2026-12-05.2`,
   `killsource-2026-12-05.2`, `objectives-2026-12-05.2`, goldens regenerated.
+  2026-12-16: the reader keeps each value it reads (`br.activationLue`, `lecture.MessageDActivation`, same bits),
+  view A collects each message with its references (`VueA.Activations`), and `grammar.ScanEquipmentActivations`
+  publishes them raw (`types.EquipmentActivation`, new files `internal/grammar/activations.go`,
+  `internal/grammar/lecture/paquet_activations.go`, `types/equipment_activation.go`); no existing output changes,
+  so no Rev bump; test `TestChargeActivationDEquipementGardeSesValeurs`.
+  The replay document publishes them raw as `equipmentActivations[]` (`replay/document_equipment_activations.go`,
+  FilmInputs/Options field, scan bridge, layer `equipmentActivations`), `SchemaVersion` 155 -> 156, shape golden regenerated.
 - Pings read from their game events (schema 133, LOCAL-CHANGE, onyx): none of the stored films
   carries a genre-120 request; a ping is two `PlayerGameEventSmall` (genre 82) of one packet, the
   feed line (text 0xfa73402f, or 0x34078605 for "Enemy at"; pinger in text sub-type 1, location

@@ -447,6 +447,26 @@ func TestLedgerEquipmentUses(t *testing.T) {
 	}
 }
 
+// TestLedgerEquipmentActivations: every genre 30 message is an equipmentActivation at its own frame,
+// typed by its mode, on reference 0 read as a slot; one with no reference is still listed.
+func TestLedgerEquipmentActivations(t *testing.T) {
+	doc, events, t0 := ledgerPlaces()
+	doc.EquipmentActivations = []replay.EquipmentActivation{
+		{T: 13040, Refs: [3]*replay.PingRef{{Index: 604}}, Variant: 0x734ac9f4, Mode: 0},
+		{T: 13060, Mode: 1},
+	}
+	out := buildLedger(doc, events, t0)
+	out.window(nil, nil)
+	e := ledgerByID(t, out, "activation/0")
+	if e.Kind != "equipmentActivation" || e.Type != "activation" || e.Frame != 13040 || e.Actor == nil ||
+		e.Actor.Gamertag != "Shawn8" || e.Facts["variant"] != "734ac9f4" {
+		t.Fatalf("activation/0 = %+v", e)
+	}
+	if e := ledgerByID(t, out, "activation/1"); e.Type != "translocator" || e.Actor != nil {
+		t.Fatalf("activation/1 = %+v", e)
+	}
+}
+
 func TestLedgerMoreKinds(t *testing.T) {
 	doc, events, t0 := ledgerPlaces()
 	doc.EquipmentEpisodes = []replay.EquipmentEpisode{{Slot: 604, Fam: "camo", T0: 13020, T1: 13080, EndRead: true, K: 2}, {Slot: 613, Fam: "overshield", T0: 13100, T1: 13195}}

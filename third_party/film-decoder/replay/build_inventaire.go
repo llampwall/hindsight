@@ -117,6 +117,8 @@ func (a *assemblage) poserCapacitesEtTranslocations() {
 	a.doc.Pings, pingCov = buildPings(a.opt.Pings, a.origin, a.step)
 	a.doc.Coverage.Pings = &pingCov
 	logPingCoverage(a.ctx, pingCov)
+	// LOCAL-CHANGE (infinite-theater-3d): the film's equipment activations (genre 30), published raw.
+	a.doc.EquipmentActivations = buildEquipmentActivations(a.opt.EquipmentActivations, a.origin, a.step)
 	a.palette = classifyAbilityPalette(a.doc.Abilities, a.opt.Labels.Abilities)
 	a.doc.AbilityLabels = abilityLabelsUsed(a.doc.Abilities, a.palette)
 	slog.InfoContext(a.ctx, "replay: a.ability palette",

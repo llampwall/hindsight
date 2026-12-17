@@ -4668,3 +4668,15 @@ package replay
 //	AVEC ELLE       `grammar.Rev` -> `grammar-2026-12-12` (the grammar's output gains the value).
 //
 //	LE PARC         un artefact 154 : verdict `a republier` (no hit region).
+//
+// v156 (2026-12-16, LOCAL-CHANGE infinite-theater-3d) : the film's own equipment activations.
+//
+//	`equipmentActivations[]`  new, optional: every `biped_equipment_activation` (genre 30 of view A)
+//	                 the film records, raw (document_equipment_activations.go): frame, the three
+//	                 message references as lives, the +0x00 handle, the variant-name StringId, the
+//	                 mode (0 activation, 1 translocator, 2 and 3 ability events), the raw unknown
+//	                 fields, the +0x38 value as three R(16). No filter.
+//
+//	CE QUI MONTE    `SchemaVersion` 155 -> 156.
+//
+//	LE PARC         un artefact 155 : verdict `a republier` (no equipment activation).
