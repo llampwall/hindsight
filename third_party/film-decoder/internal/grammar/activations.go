@@ -16,18 +16,27 @@ import (
 
 // ScanEquipmentActivations reads the equipment activations of an ALREADY LOADED film, in the heads
 // pass, sorted by instant.
-func ScanEquipmentActivations(fc *FilmContext) []types.EquipmentActivation {
+func ScanEquipmentActivations(fc *FilmContext) ([]types.EquipmentActivation, types.EquipmentActivationStats) {
 	c := &canalDesActivations{}
 	distribuerLesTetesSeules(fc, []Canal{c})
-	return c.out
+	return c.out, c.st
 }
 
 // canalDesActivations collects each frame's genre 30 messages of view A.
-type canalDesActivations struct{ out []types.EquipmentActivation }
+type canalDesActivations struct {
+	out []types.EquipmentActivation
+	st  types.EquipmentActivationStats
+}
 
 func (*canalDesActivations) Interets() []Interet { return nil }
 
 func (c *canalDesActivations) Tete(p *lecture.Paquet) {
+	for _, g := range p.VueA.Genres {
+		if g == GenreActivationDEquipement {
+			c.st.Listed++
+		}
+	}
+	c.st.Read += len(p.VueA.Activations)
 	for _, m := range p.VueA.Activations {
 		c.out = append(c.out, activationDuMessage(p.TS, m))
 	}
