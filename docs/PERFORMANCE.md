@@ -833,3 +833,55 @@ port's work: 3-wide 8-bit vertex attributes (WebGPU needs 4-byte strides), 8-bit
 textures unsupported by r170's WebGPU backend, two copies of three when `three/webgpu` sits beside
 `three`. Not measured: a newer three (its WebGPU renderer has changed since r170), and a hand-written
 WebGPU renderer with render bundles.
+
+## 14. The map's flat bound is triangle count; the lamp loop's atlas reads (hindsight-opus, 2026-12-16)
+
+Build: main 6073d2d3 (the lamp atlas read without an integer divide, `mapCut` knob,
+`window.__it3dLampGrid`), the app on Jordan's PC at AboveNormal priority, 1920x1080, Aquarius 139134df
+paused at 29.54 s (frame 895), `__it3dPerfOn`. Each row: knobs set, 70 woken frames, the median of the
+last 45 `passes.scene.gpuMs`, knobs back. Second of two runs (the first drifted 21 to 18.6 ms); its
+base held 20.6 to 20.8 ms until a `map` off/on. CONFIRMED as measured.
+
+| Knobs off | Scene pass GPU ms | Against base 20.7 |
+|---|---|---|
+| `mapLamps` | 17.50 | -3.25 |
+| `mapFlat` | 13.02 | -7.7 (shading) |
+| `mapFlat` + `mapCut` | 12.06 | -1 more (the alpha cut) |
+| `mapFlat` + `depthPrepass` | 9.01 | -4 more |
+| `mapFlat` + `backFaces` | 8.89 | -4.1 more |
+| `mapFlat` + `mapCut` + `depthPrepass` + `backFaces` | 7.06 | |
+| `depthPrepass` (full shading) | 19.29 | -1.5: the prepass costs more than it saves |
+| `backFaces` (full shading) | 17.24 | -3.5 |
+| `map` | 3.60 | -17.1 |
+| pixel ratio 0.5 / 0.5 with `map` off | 11.92 / 3.71 | the map 8.2 ms at a quarter of the pixels |
+| pixel ratio 0.25 / 0.25 with `map` off | 10.23 / 3.84 | the map 6.4 ms at a sixteenth |
+
+Triangles (`passes.scene.triangles`): 34.6 M in 217 calls: the map's front faces 11.7 M, the depth
+prepass 10.8 M, the back faces 10.8 M, everything else 1.1 M. The map's 1,373 source meshes are merged
+into 7 meshes (`__it3dLayersMerge`), each with a bounding sphere over the whole map, so frustum culling
+drops none of them.
+
+The camera moved to one spot (Halo 1.25, 8.5, 6.4) and pointed three ways, the same reads:
+
+| View | base | `mapFlat` off | `map` off |
+|---|---|---|---|
+| Horizontal | 17.25 | 11.53 | 3.62 |
+| Up (sky, some structure overhead) | 11.49 | 7.85 | 1.00 |
+| Down at the floor | 15.18 | 8.46 | 1.74 |
+
+What it says: about 6.5 to 7 ms of the map's cost is vertex work on its 33 M triangles, paid whatever
+is on screen (down at a bare floor, the unshaded map still costs 6.7 ms). That is most of section 12's
+9.5 ms flat bound. The lever is culling: the merged meshes split into spatial chunks so the frustum
+drops the triangles behind the camera, in all three passes and the shadow passes (INFERRED gain:
+the share of the map outside a 70 to 90 degree frustum). Second: the back faces redraw the whole map
+to plug gaps (3.5 ms), and the prepass now costs more than it saves (1.5 ms).
+
+Lamp grid (`__it3dLampGrid`): 462 lamps, 2 m cells, 4,873 lit cells of 16,320, 4.05 lamps per lit cell,
+at most 25, none dropped; 66 lamps with a static shadow, read as 6 taps x 4 atlas texels each. The
+lamp term read -5 ms in section 12 (main 0d265bbe, frame 884) and -3.25 ms here (frame 895): INFERRED
+that the atlas read without an integer divide saved about 1.5 to 2 ms, not shown on one frame and one
+build.
+
+The scene pass reading 2.5 to 3 ms lower after `map` goes off and on (section 12) did not hold: the
+same base read 20.8 ms again a minute later with all 34.6 M triangles drawn. A transient, not a state
+the viewer can keep.
