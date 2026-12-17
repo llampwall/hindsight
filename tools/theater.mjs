@@ -107,7 +107,7 @@
 //                                                       thread from the countdown, --trace records the browser
 //                                                       (GPU process included) from the countdown and names the
 //                                                       GPU process's longest work (stalls with the main thread idle)
-//   node tools/theater.mjs lab <matchId> [--renderer webgl|webgpu|both] [--seconds 10]
+//   node tools/theater.mjs lab <matchId> [--renderer webgl|webgpu|both] [--seconds 10] [--textures on|off]
 //                                                       the WebGPU measurement lab (web/src/lab/webgpuLab.ts):
 //                                                       loads the match's map as the viewer does, draws it with one
 //                                                       simple material per texture on a fixed orbit and prints
@@ -168,6 +168,8 @@ const tOpt = flag('t', null)
 const pageOpt = flag('page', 'main')
 // lab: which renderer(s) draw the map (webgl, webgpu or both).
 const rendererOpt = flag('renderer', 'both')
+// lab: base color textures on or off (off: both renderers draw untextured, the same work).
+const texturesOpt = flag('textures', 'off')
 const allOpt = argv.includes('--all') ? (argv.splice(argv.indexOf('--all'), 1), true) : false
 // eval: wake the resting view even though the expression has no assignment (a call that changes the picture).
 const wakeFlag = argv.includes('--wake') ? (argv.splice(argv.indexOf('--wake'), 1), true) : false
@@ -2078,7 +2080,7 @@ switch (cmd) {
     // material per texture on a fixed orbit, by WebGLRenderer and/or WebGPURenderer, each in a fresh
     // lab route; prints each renderer's window.__it3dLab, then puts the page back where it was.
     const [matchId] = rest
-    if (!matchId) fail(1, 'lab <matchId> [--renderer webgl|webgpu|both] [--seconds 10]')
+    if (!matchId) fail(1, 'lab <matchId> [--renderer webgl|webgpu|both] [--seconds 10] [--textures on|off]')
     const which = rendererOpt === 'both' ? ['webgl', 'webgpu'] : [rendererOpt]
     if (which.some((r) => r !== 'webgl' && r !== 'webgpu')) fail(1, `--renderer must be webgl, webgpu or both, not ${rendererOpt}`)
     const seconds = process.argv.includes('--seconds') ? Math.max(1, Number(secondsOpt)) : 10
@@ -2086,12 +2088,13 @@ switch (cmd) {
     const before = await evaluate('location.hash')
     const results = {}
     for (const r of which) {
-      await evaluate(`window.__it3dLab = undefined, location.hash = '#/lab/webgpu?match=${encodeURIComponent(matchId)}&renderer=${r}&seconds=${seconds}', true`)
+      await evaluate(`window.__it3dLab = undefined, location.hash = '#/lab/webgpu?match=${encodeURIComponent(matchId)}&renderer=${r}&seconds=${seconds}&textures=${texturesOpt === 'on' ? 'on' : 'off'}', true`)
       console.log(`lab ${r}: ${matchId}, ${seconds} s orbit`)
       // The map load is the long part (download, decode, ray index): 10 minutes, then give up.
       let last = ''
       let lab = null
       for (let i = 0; ; i++) {
+        if (i > 600 + seconds && lab) console.log(JSON.stringify(lab, null, 1))
         if (i > 600 + seconds) fail(4, `lab ${r}: no result in ${600 + seconds} s (last stage: ${last || 'none'})`)
         await new Promise((res) => setTimeout(res, 1000))
         lab = await peek('window.__it3dLab ?? null')

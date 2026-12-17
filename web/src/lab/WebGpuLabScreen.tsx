@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
  * WebGpuLabScreen — the WebGPU measurement lab (`webgpuLab.ts`) at
- * `#/lab/webgpu?match=<matchId>&renderer=webgl|webgpu&seconds=10`. Reached only by that hash
+ * `#/lab/webgpu?match=<matchId>&renderer=webgl|webgpu&seconds=10&textures=on|off` (textures off
+ * by default). Reached only by that hash
  * (`tools/theater.mjs lab`), linked from no UI, and loaded lazily by `App.tsx`.
  */
 import { useEffect, useRef, useState } from 'react'
@@ -10,14 +11,14 @@ import { meshUrl } from '../lib/api/standalone'
 import { useTextureQuality } from '../features/match-replay/settings/useTextureQuality'
 import { runLab, type LabRenderer, type LabResult } from './webgpuLab'
 
-export interface LabParams { matchId: string; renderer: LabRenderer; seconds: number }
+export interface LabParams { matchId: string; renderer: LabRenderer; seconds: number; textures: boolean }
 
 /** parseLabQuery reads the lab's query (the part of the hash after `?`). */
 export function parseLabQuery(query: string): LabParams {
   const q = new URLSearchParams(query)
   const renderer: LabRenderer = q.get('renderer') === 'webgpu' ? 'webgpu' : 'webgl'
   const seconds = Number(q.get('seconds'))
-  return { matchId: q.get('match') ?? '', renderer, seconds: Number.isFinite(seconds) && seconds > 0 ? Math.min(120, seconds) : 10 }
+  return { matchId: q.get('match') ?? '', renderer, textures: q.get('textures') === 'on', seconds: Number.isFinite(seconds) && seconds > 0 ? Math.min(120, seconds) : 10 }
 }
 
 export default function WebGpuLabScreen({ query }: { query: string }) {
@@ -25,7 +26,7 @@ export default function WebGpuLabScreen({ query }: { query: string }) {
   const [result, setResult] = useState<LabResult | null>(null)
   const { quality } = useTextureQuality()
   const params = parseLabQuery(query)
-  const key = `${params.matchId}|${params.renderer}|${params.seconds}|${quality}`
+  const key = `${params.matchId}|${params.renderer}|${params.seconds}|${params.textures}|${quality}`
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return

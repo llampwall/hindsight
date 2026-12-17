@@ -2,7 +2,23 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 
-import { FloatAttributes, floatGeometry } from './webgpuLab'
+import { FloatAttributes, floatGeometry, webgpuDrawable, withTimeout } from './webgpuLab'
+
+describe('webgpuDrawable', () => {
+  it('drops BC7 (r170 WebGPU has no format for it) and keeps DXT and plain textures', () => {
+    const bc7 = new THREE.CompressedTexture([], 4, 4, THREE.RGBA_BPTC_Format)
+    const dxt = new THREE.CompressedTexture([], 4, 4, THREE.RGBA_S3TC_DXT5_Format)
+    expect(webgpuDrawable(bc7)).toBe(false)
+    expect(webgpuDrawable(dxt)).toBe(true)
+    expect(webgpuDrawable(new THREE.Texture())).toBe(true)
+  })
+})
+
+describe('withTimeout', () => {
+  it('rejects with the label when the wait runs out', async () => {
+    await expect(withTimeout(new Promise(() => {}), 5, 'compileAsync')).rejects.toThrow('compileAsync')
+  })
+})
 
 describe('floatGeometry', () => {
   it('converts a shared vertex buffer once and keeps each surface its own index and range', () => {
@@ -18,6 +34,16 @@ describe('floatGeometry', () => {
     expect(fa.getAttribute('position').getX(1)).toBeCloseTo(1)
     expect(fb.index).toBe(b.index)
     expect(fb.drawRange.count).toBe(3)
+  })
+
+  it('widens a uint8 index to uint16 once', () => {
+    const position = new THREE.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 0, 1, 0], 3)
+    const index = new THREE.BufferAttribute(new Uint8Array([0, 1, 2]), 1)
+    const floats = new FloatAttributes()
+    const a = floatGeometry(new THREE.BufferGeometry().setAttribute('position', position).setIndex(index), floats)
+    const b = floatGeometry(new THREE.BufferGeometry().setAttribute('position', position).setIndex(index), floats)
+    expect(a.index?.array).toBeInstanceOf(Uint16Array)
+    expect(a.index).toBe(b.index)
   })
 
   it('uses a plain float32 attribute as it is', () => {
