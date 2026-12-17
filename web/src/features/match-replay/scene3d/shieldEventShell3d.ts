@@ -33,6 +33,7 @@ import {
   type GeneratorColor,
   type GeneratorProperty,
   type ShieldEventLook,
+  type ShieldEventName,
   type ShieldGenerator,
   type ShieldHealthLook,
 } from './shieldGenerator3d'
@@ -285,6 +286,48 @@ export function releaseEventShell(shell: ShieldEventShell): void {
   if (camoRows.delete(shell)) publishCamoRows()
   for (const m of shell.meshes) m.removeFromParent()
   shell.material.dispose()
+}
+
+/**
+ * The events a living body draws a pass for, one pass each. In the game every shield effect is its
+ * own pass (docs/research/player-shield-effects.md), so a break under a running camo activation or
+ * overshield draws both. The despawn (Rez Out, effe 12ee4054) has no pass here: the living body is
+ * hidden at death and the corpse copy (`corpses3d`) carries no shell (docs/TODO.md).
+ */
+export const BODY_EVENTS = ['break', 'recharge', 'overshield', 'camo'] as const satisfies readonly ShieldEventName[]
+export type BodyEventName = (typeof BODY_EVENTS)[number]
+
+/** The events' passes over one body: one `ShieldEventShell` per `BODY_EVENTS` entry, index-aligned. */
+export interface ShieldEventShells {
+  root: THREE.Object3D
+  passes: ShieldEventShell[]
+}
+
+/**
+ * makeEventShells: one hidden events pass per `BODY_EVENTS` entry over `root` (a Spartan copy).
+ * Made with the body, so the warm-up links their one program (CLAUDE.md, "Anything new that
+ * draws"); each pass doubles only the body's own pieces (the others' doubles carry noOutline).
+ */
+export function makeEventShells(root: THREE.Object3D): ShieldEventShells {
+  return { root, passes: BODY_EVENTS.map(() => makeEventShell(root)) }
+}
+
+/** releaseEventShells releases every pass of `shells`. */
+export function releaseEventShells(shells: ShieldEventShells): void {
+  for (const p of shells.passes) releaseEventShell(p)
+}
+
+/**
+ * showEventShells draws each live play of `plays` on its kind's pass, at the same time; a pass whose
+ * kind has no play is hidden. At most one play per kind is expected (`BodyFx3d.eventsAt`); a second
+ * of the same kind is ignored.
+ */
+export function showEventShells(shells: ShieldEventShells, plays: readonly ShieldEventPlay[], team: THREE.Color, gameTime: number): void {
+  for (let i = 0; i < BODY_EVENTS.length; i++) {
+    let play: ShieldEventPlay | null = null
+    for (const p of plays) if (p.look.name === BODY_EVENTS[i]) { play = p; break }
+    showEventShell(shells.passes[i], play, team, gameTime)
+  }
 }
 
 /** The engine's generator inputs (Go `generatorInputs` order) by name. */

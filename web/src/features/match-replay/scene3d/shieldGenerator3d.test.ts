@@ -9,7 +9,7 @@ import {
   type GeneratorColor, type GeneratorCurve, type ShieldEventLook, type ShieldGenerator, type ShieldHitLook,
 } from './shieldGenerator3d'
 import { CAMO_OVERLAY_ORDER } from './activeCamo3d'
-import { eventInputs, eventLive, inputOf, makeEventShell, makeHealthShell, showEventShell, showHealthShell, type CamoShieldRow } from './shieldEventShell3d'
+import { BODY_EVENTS, eventInputs, eventLive, inputOf, makeEventShell, makeHealthShell, showEventShell, showHealthShell, type CamoShieldRow } from './shieldEventShell3d'
 import type { ShieldImpact } from './shieldImpacts3d'
 import { NO_SHIELD_FX } from './shields3d'
 
@@ -71,7 +71,7 @@ function fx(over: Partial<BodyFxState> = {}): BodyFxState {
     camoColor: new THREE.Color(),
     shieldHit: look(),
     impacts: [],
-    shieldEvent: null,
+    shieldEvents: [],
     ...over,
   }
 }
@@ -274,14 +274,14 @@ describe('the shell draws the game impact generator around each hit', () => {
   it('while the pickup\'s own decoded overshield event plays, the invented continuous shimmer stands aside (no double stack)', () => {
     const shell = makeShell(spartan())
     const overshieldLook: ShieldEventLook = { ...look(), name: 'overshield', hitBlob: new THREE.Texture(), delay: 0, duration: 1, marker: '' }
-    showShell(shell, fx({ equip: { camo: 0, overshield: 1, overshieldAge: 0.6 }, shieldEvent: { look: overshieldLook, age: 0.6 } }))
+    showShell(shell, fx({ equip: { camo: 0, overshield: 1, overshieldAge: 0.6 }, shieldEvents: [{ look: overshieldLook, age: 0.6 }] }))
     expect(shell.material.uniforms.uOvershield.value).toBe(0)
     // Past the event's duration, the continuous shimmer is the only look left and resumes.
-    showShell(shell, fx({ equip: { camo: 0, overshield: 1, overshieldAge: -1 }, shieldEvent: null }))
+    showShell(shell, fx({ equip: { camo: 0, overshield: 1, overshieldAge: -1 }, shieldEvents: [] }))
     expect(shell.material.uniforms.uOvershield.value).toBe(1)
     // An unrelated live event (break) does not suppress the overshield shimmer.
     const breakLook: ShieldEventLook = { ...look(), name: 'break', hitBlob: new THREE.Texture(), delay: 0, duration: 0.75, marker: 'fx_root' }
-    showShell(shell, fx({ equip: { camo: 0, overshield: 1, overshieldAge: -1 }, shieldEvent: { look: breakLook, age: 0.1 } }))
+    showShell(shell, fx({ equip: { camo: 0, overshield: 1, overshieldAge: -1 }, shieldEvents: [{ look: breakLook, age: 0.1 }] }))
     expect(shell.material.uniforms.uOvershield.value).toBe(1)
   })
 
@@ -290,7 +290,7 @@ describe('the shell draws the game impact generator around each hit', () => {
     // The overshield lit while its own event plays: the shimmer stands aside (uOvershield 0), no
     // camo, no hits — the shell would draw black; it is hidden instead of drawn.
     const overshieldLook: ShieldEventLook = { ...look(), name: 'overshield', hitBlob: new THREE.Texture(), delay: 0, duration: 1, marker: '' }
-    showShell(shell, fx({ equip: { camo: 0, overshield: 1, overshieldAge: 0.6 }, shieldEvent: { look: overshieldLook, age: 0.6 } }))
+    showShell(shell, fx({ equip: { camo: 0, overshield: 1, overshieldAge: 0.6 }, shieldEvents: [{ look: overshieldLook, age: 0.6 }] }))
     expect(shell.material.uniforms.uOvershield.value).toBe(0)
     expect(shell.meshes.every((m) => !m.visible)).toBe(true)
     // A hit the curves still light whose ray meets no front of the body: uGen stays 0, nothing to draw.
@@ -299,7 +299,7 @@ describe('the shell draws the game impact generator around each hit', () => {
     expect(shell.material.uniforms.uGen.value).toBe(0)
     expect(shell.meshes.every((m) => !m.visible)).toBe(true)
     // Past the event, the continuous shimmer lights the shell again.
-    showShell(shell, fx({ equip: { camo: 0, overshield: 1, overshieldAge: -1 }, shieldEvent: null }))
+    showShell(shell, fx({ equip: { camo: 0, overshield: 1, overshieldAge: -1 }, shieldEvents: [] }))
     expect(shell.meshes.every((m) => m.visible)).toBe(true)
   })
 })
@@ -369,6 +369,20 @@ describe('shield events (infinite-library c8fdc47, the trigger table)', () => {
     expect(shell.meshes.some((m) => m.visible)).toBe(false)
     showEventShell(shell, null, TEAM, 0)
     expect(shell.meshes.some((m) => m.visible)).toBe(false)
+  })
+
+  it('a break under a running camo activation draws both, each on its own pass', () => {
+    const shell = makeShell(spartan())
+    const camo: ShieldEventLook = { ...eventLook(), name: 'camo', delay: 1.1, duration: 1.5, marker: '' }
+    const passOf = (name: string) => shell.event.passes[BODY_EVENTS.indexOf(name as (typeof BODY_EVENTS)[number])]
+    showShell(shell, fx({ shieldEvents: [{ look: camo, age: 1.3 }, { look: eventLook(), age: 0.1 }] }))
+    expect(passOf('camo').meshes.every((m) => m.visible)).toBe(true)
+    expect(passOf('break').meshes.every((m) => m.visible)).toBe(true)
+    expect(passOf('recharge').meshes.some((m) => m.visible)).toBe(false)
+    // The break ends: the camo pass keeps drawing.
+    showShell(shell, fx({ shieldEvents: [{ look: camo, age: 1.3 }] }))
+    expect(passOf('camo').meshes.every((m) => m.visible)).toBe(true)
+    expect(passOf('break').meshes.some((m) => m.visible)).toBe(false)
   })
 
   it('the pass is not drawn when every color term is zero', () => {

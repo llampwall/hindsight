@@ -49,7 +49,7 @@ import {
 } from './shieldGenerator3d'
 import { refreshBody } from './bodyCull3d'
 import { drawLate } from './compileReady3d'
-import { eventLive, makeEventShell, makeHealthShell, releaseEventShell, releaseHealthShell, showEventShell, showHealthShell, type HealthPlay, type HealthShell, type ShieldEventPlay, type ShieldEventShell } from './shieldEventShell3d'
+import { eventLive, makeEventShells, makeHealthShell, releaseEventShells, releaseHealthShell, showEventShells, showHealthShell, type HealthPlay, type HealthShell, type ShieldEventPlay, type ShieldEventShells } from './shieldEventShell3d'
 import { MAX_SHIELD_IMPACTS, type ShieldImpact } from './shieldImpacts3d'
 import { shellDouble, shellSources } from './shellSources3d'
 import type { TranslocatorScreenPlay } from './translocatorScreen3d'
@@ -80,8 +80,8 @@ export interface BodyFxState {
   shieldHit: ShieldHitLook | null
   /** The hits on the shield at this frame, the youngest first (`shieldImpacts3d`). */
   impacts: readonly ShieldImpact[]
-  /** The shield event playing at this frame (break, recharge, overshield, despawn), null for none. */
-  shieldEvent: ShieldEventPlay | null
+  /** The shield events playing at this frame (break, recharge, overshield, camo), each on its own pass; empty for none. */
+  shieldEvents: readonly ShieldEventPlay[]
   /** The Quantum Translocator's carrier shell at this frame (`translocatorShell3d`), null or absent for none. */
   transloc?: TranslocatorShellPlay | null
   /** The translocator's screen effect over this player's own view (`translocatorScreen3d`), null or absent for none. */
@@ -94,6 +94,7 @@ export interface BodyFxState {
 }
 
 const WHITE_TEAM = new THREE.Color(1, 1, 1)
+const NO_EVENTS: readonly ShieldEventPlay[] = []
 
 /** No hit. */
 export const NO_IMPACTS: readonly ShieldImpact[] = []
@@ -104,8 +105,8 @@ export interface BodyShell {
   material: THREE.ShaderMaterial
   /** The body's sample points (built on the first hit). */
   samples: BodySamples | null
-  /** The shield events' pass (`shieldEventShell3d`). */
-  event: ShieldEventShell
+  /** The shield events' passes, one per event kind (`shieldEventShell3d`). */
+  event: ShieldEventShells
   /** The translocator's carrier shell pass (`translocatorShell3d`). */
   transloc: TranslocatorShell
   /** The biped's health pass (`showHealthShell`). */
@@ -267,7 +268,7 @@ void main() {
  */
 export function makeShell(root: THREE.Object3D): BodyShell {
   // The events' pass first: it doubles the body's own meshes, not this shell's.
-  const event = makeEventShell(root)
+  const event = makeEventShells(root)
   // The translocator's shell too (its doubles carry noOutline: the other passes skip them).
   const transloc = makeTranslocatorShell(root)
   // The biped's health pass: hidden, in the scene before the warm-up (one program with the events').
@@ -380,7 +381,7 @@ export function drawShellOnce(shell: BodyShell): boolean {
 export function releaseShell(shell: BodyShell): void {
   for (const m of shell.meshes) m.removeFromParent()
   shell.material.dispose()
-  releaseEventShell(shell.event)
+  releaseEventShells(shell.event)
   releaseTranslocatorShell(shell.transloc)
   releaseHealthShell(shell.health)
   refreshBody(shell.event.root)
@@ -423,7 +424,7 @@ export function shellLit(fx: BodyFxState): boolean {
 
 /** showShell sets the frame's intensities `fx` on the shell, or turns it off (null, or nothing lit). */
 export function showShell(shell: BodyShell, fx: BodyFxState | null): void {
-  showEventShell(shell.event, fx?.shieldEvent ?? null, fx?.teamColor ?? WHITE_TEAM, fx?.phase ?? 0)
+  showEventShells(shell.event, fx?.shieldEvents ?? NO_EVENTS, fx?.teamColor ?? WHITE_TEAM, fx?.phase ?? 0)
   showTranslocatorShell(shell.transloc, fx?.transloc ?? null)
   showHealthShell(shell.health, fx?.health ?? null, fx?.teamColor ?? WHITE_TEAM, fx?.phase ?? 0)
   const on = fx !== null && shellLit(fx)
@@ -436,7 +437,7 @@ export function showShell(shell: BodyShell, fx: BodyFxState | null): void {
   // The pickup's own decoded look (shieldEventShell3d, the weapon library's `overshield` event) is
   // the game's effect for this instant; this shell's own invented continuous shimmer (not read from
   // game data) stands aside while it plays, rather than stacking an un-decoded guess on top of it.
-  const overshieldEventLive = fx.shieldEvent !== null && fx.shieldEvent.look.name === 'overshield' && eventLive(fx.shieldEvent)
+  const overshieldEventLive = fx.shieldEvents.some((e) => e.look.name === 'overshield' && eventLive(e))
   ;(u.uOvershieldColor.value as THREE.Color).copy(fx.overshieldColor)
   u.uOvershield.value = overshieldEventLive ? 0 : fx.equip.overshield
   ;(u.uCamoColor.value as THREE.Color).copy(fx.camoColor)

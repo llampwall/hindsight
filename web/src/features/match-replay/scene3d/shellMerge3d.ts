@@ -49,7 +49,7 @@ interface ShellSet {
 export interface ShellMergeDoubles {
   /** The copy's rig root (the doubles live under the merged meshes' parent). */
   root: THREE.Object3D
-  /** The shell's four sets, in draw order. */
+  /** The shell's sets (body, each event pass, health, translocator), in draw order. */
   sets: readonly ShellSet[]
   /** The per-piece doubles' sources, in the sets' traversal order (index-aligned with every set's meshes; `shellSources3d`). */
   sources: THREE.Mesh[]
@@ -64,7 +64,7 @@ export interface ShellMergeDoubles {
 }
 
 /**
- * makeShellMergeDoubles: the tracker over `shell`'s four sets under `root` (a Spartan copy), the
+ * makeShellMergeDoubles: the tracker over `shell`'s sets under `root` (a Spartan copy), the
  * doubles built for `merge` (null: none; `syncShellMergeDoubles` builds them when a merge appears).
  * Hidden where built (CLAUDE.md, "Anything new that draws"): they share their set's material, whose
  * program the warm-up links with the per-piece sets.
@@ -74,7 +74,8 @@ export function makeShellMergeDoubles(shell: BodyShell, root: THREE.Object3D, me
   const sources = shellSources(root)
   const sets: ShellSet[] = [
     { meshes: shell.meshes, material: shell.material },
-    { meshes: shell.event.meshes, material: shell.event.material },
+    // One set per event pass (`BODY_EVENTS`): several events draw at once.
+    ...shell.event.passes.map((p) => ({ meshes: p.meshes, material: p.material })),
     { meshes: shell.health.meshes, material: shell.health.material },
     { meshes: shell.transloc.meshes, material: shell.transloc.material },
   ]
