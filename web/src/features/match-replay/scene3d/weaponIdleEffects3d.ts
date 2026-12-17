@@ -43,7 +43,8 @@ import { bannerDrawsSystem, flagVariantOf, objectiveVariants } from './objective
 import type { PlacedObjective } from './objectives3d'
 import { expectedDuration, naturalEnd, type ReloadEpisode } from './firstPersonReload3d'
 import { emitterFrame, emitterTurn, haloEulerQuaternion, type EmitterTurn } from './levelEffects3d'
-import { camoRevealAt, equipFxAt, type EquipFx } from './equip3d'
+import { CamoAmounts } from './bodyFx3d'
+import { equipFxAt, type EquipFx } from './equip3d'
 import { equipmentUseEffectsOn } from './equipmentFx3d'
 import { EffectFiles, meshAxisRule, ParticlePools, type Pool } from './particleDraw3d'
 import { GeneratorPools, genSeed, type GeneratorEntry } from './particleGenerators3d'
@@ -561,29 +562,17 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
     })
   }
 
-  /** Each slot's shot frames, ascending (`doc.shots`), for the document they were read from. */
-  private shotFrames: { doc: unknown; bySlot: Map<number, number[]> } | null = null
+  /** The camo amounts, as the body reads them (`CamoAmounts`). */
+  private readonly camoAmounts = new CamoAmounts()
 
   /**
    * camoAt: slot `slot`'s camo amount at frame `f`, as the body draws it (`BodyFx3d.at`): the
-   * episode's strength (`equipFxAt`) dinged by the wearer's own shots (`camoRevealAt`).
+   * library's camo rule over the slot's episodes and shots (`CamoAmounts`), the episode's goal
+   * (`equipFxAt`) before the rule is read.
    */
   private camoAt(slot: number, f: number, fps: number): number {
     const doc = this.ctx.doc
-    const camo = equipFxAt(doc.equipmentEpisodes, slot, f, fps, CAMO_SCRATCH).camo
-    if (camo <= 0) return camo
-    if (this.shotFrames?.doc !== doc) {
-      const bySlot = new Map<number, number[]>()
-      for (const s of doc.shots ?? []) {
-        const list = bySlot.get(s.slot)
-        if (list) list.push(s.t)
-        else bySlot.set(s.slot, [s.t])
-      }
-      for (const list of bySlot.values()) list.sort((a, b) => a - b)
-      this.shotFrames = { doc, bySlot }
-    }
-    const shots = this.shotFrames.bySlot.get(slot)
-    return shots ? camo * camoRevealAt(shots, f, fps) : camo
+    return this.camoAmounts.at(doc, slot, f, fps) ?? equipFxAt(doc.equipmentEpisodes, slot, f, fps, CAMO_SCRATCH).camo
   }
 
   /**

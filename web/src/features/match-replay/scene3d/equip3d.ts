@@ -3,15 +3,19 @@
  * equip3d.ts — CAMOUFLAGE AND OVERSHIELD ON THE BODY: their strength at a frame, read from the
  * document's equipment episodes (`equipmentEpisodes`, per life).
  *
- * The episode IS the effect's duration (`model/equipmentFx.ts`): nothing is shown outside
- * [t0, t1]. Inside it, camouflage fades in over `CAMO_FADE_SECONDS` at its start and fades back
- * at the end (the body vanishes then reappears, as in the game); overshield lights up over
- * `OVERSHIELD_FADE_SECONDS` then holds. A pure function of the frame alone.
+ * The episode IS the effect's duration (`model/equipmentFx.ts`). Camouflage: `equipFxAt` gives the
+ * camo's goal (1 inside a camo episode, 0 outside) and `camoAmountAt` the game's camo amount, which
+ * moves toward that goal at the wearer's interpolation rate and is dinged by his shots (the
+ * Library's exe rule, `libtool camo`). Overshield lights up over `OVERSHIELD_FADE_SECONDS` then
+ * holds. Pure functions of the frame alone.
  */
 import { EQUIP_FAMILY_CAMO, EQUIP_FAMILY_OVERSHIELD } from '../model/equipmentFx'
 
 export interface EquipFx {
-  /** 0 visible, 1 camouflaged. */
+  /**
+   * The camo: from `equipFxAt`, its goal (1 inside a camo episode, 0 outside); the callers that
+   * draw it replace it with the amount (`camoAmountAt`), 0 visible, 1 camouflaged.
+   */
   camo: number
   /** 0 off, 1 full overshield. */
   overshield: number
@@ -21,7 +25,6 @@ export interface EquipFx {
 
 export const NO_EQUIP_FX: Readonly<EquipFx> = Object.freeze({ camo: 0, overshield: 0, overshieldAge: -1 })
 
-const CAMO_FADE_SECONDS = 0.4
 const OVERSHIELD_FADE_SECONDS = 0.2
 
 export interface Episode {
@@ -57,53 +60,145 @@ export function indexEpisodesBySlot(episodes: readonly Episode[]): Map<number, r
 }
 
 /**
- * What a shot takes from a cloaked wearer (Library `libtool camo`, bipd +0xc18 "Active Camouflage
- * Malleable Properties" and the weapon's "active camo ding"). CONFIRMED values:
- * - ding: 1.0 per shot on every ranged weapon sampled (BR75 00008593, S7 00008594, Skewer 0d20c469,
- *   M41 71ab0a2c); the Energy Sword 2d9b38f8 alone reads 0.1 (not applied per weapon yet, docs/TODO.md).
- * - floor: "minimum dinged amount" 0.0 on the Spartan bipd ce809021.
- * - recovery: "interpolation time" 2.0 s on ce809021, read as the ramp the amount moves back on
- *   (INFERRED: the tags carry no other regrowth figure; the Library's own render used the same 2 s).
+ * The wearer's camo rule, from the weapon library (`activeCamo3d.camoRule`, Go `weapons.ActiveCamo`:
+ * bipd ce809021 +0xc18 and every weapon's "active camo ding", weap +0xb78).
  */
-export const CAMO_DING_PER_SHOT = 1
-export const CAMO_MIN_DINGED = 0
-export const CAMO_INTERPOLATION_SECONDS = 2
-
-/**
- * camoRevealAt: the share of the camo left at frame `f` after the wearer's own shots `shots` (frames,
- * ascending): each shot dings the amount by `CAMO_DING_PER_SHOT` down to `CAMO_MIN_DINGED`, and it
- * climbs back at 1 / `CAMO_INTERPOLATION_SECONDS` per second. 1 with no shot in reach.
- */
-export function camoRevealAt(shots: readonly number[], f: number, fps: number): number {
-  const rise = 1 / (CAMO_INTERPOLATION_SECONDS * fps)
-  // Only the shots that can still hold the amount down matter: a ding is gone after a full ramp.
-  const reach = f - CAMO_INTERPOLATION_SECONDS * fps
-  let hi = shots.length
-  while (hi > 0 && shots[hi - 1] > f) hi--
-  let lo = hi
-  while (lo > 0 && shots[lo - 1] >= reach) lo--
-  if (lo === hi) return 1
-  let amount = 1
-  let at = shots[lo]
-  for (let i = lo; i < hi; i++) {
-    amount = Math.min(1, amount + (shots[i] - at) * rise)
-    amount = Math.max(CAMO_MIN_DINGED, amount - CAMO_DING_PER_SHOT)
-    at = shots[i]
-  }
-  return Math.min(1, amount + (f - at) * rise)
+export interface CamoRule {
+  /** "interpolation time" (s): the amount moves 1 / it per second toward its goal, up and down. */
+  interpolationTime: number
+  /** "minimum dinged amount": the least one ding takes. */
+  minimumDinged: number
 }
 
-/** equipFxAt: the camouflage and overshield of life `slot` at frame `f`; written into `out`. */
+/** A slot's shots for the camo: frames ascending and each shot's weapon ding, side by side. */
+export interface CamoShots {
+  frames: readonly number[]
+  dings: readonly number[]
+}
+
+/** camoEpisodesBySlot: each slot's camo episodes, by start (`camoAmountAt` reads them in order). */
+export function camoEpisodesBySlot(episodes: readonly Episode[]): Map<number, Episode[]> {
+  const out = new Map<number, Episode[]>()
+  for (const e of episodes) {
+    if (e.fam !== EQUIP_FAMILY_CAMO) continue
+    const list = out.get(e.slot)
+    if (list) list.push(e)
+    else out.set(e.slot, [e])
+  }
+  for (const list of out.values()) list.sort((a, b) => a.t0 - b.t0)
+  return out
+}
+
+/**
+ * camoShotsBySlot: each slot's shots for the camo (`camoAmountAt`), by frame, each with its weapon's
+ * ding (`dingOf`, the shot's weapon id `w`).
+ */
+export function camoShotsBySlot(shots: readonly { slot: number; t: number; w?: string }[] | undefined, dingOf: (w: string | undefined) => number): Map<number, CamoShots> {
+  const bySlot = new Map<number, { t: number; d: number }[]>()
+  for (const s of shots ?? []) {
+    const list = bySlot.get(s.slot) ?? []
+    if (list.length === 0) bySlot.set(s.slot, list)
+    list.push({ t: s.t, d: dingOf(s.w) })
+  }
+  const out = new Map<number, CamoShots>()
+  for (const [slot, list] of bySlot) {
+    list.sort((a, b) => a.t - b.t)
+    out.set(slot, { frames: list.map((x) => x.t), dings: list.map((x) => x.d) })
+  }
+  return out
+}
+
+/** The amount a ding leaves at least (exe 0x140a19cdc, Library `libtool camo`): max(amount - d, 0.01). */
+const CAMO_DINGED_FLOOR = 0.01
+
+/** firstAtOrAfter: the index of the first of `xs` (ascending) at or after `x`. */
+function firstAtOrAfter(xs: readonly number[], x: number): number {
+  let lo = 0
+  let hi = xs.length
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (xs[mid] < x) lo = mid + 1
+    else hi = mid
+  }
+  return lo
+}
+
+/**
+ * camoAmountAt: the game's camo amount of a wearer at frame `f` (Library `libtool camo`, exe tick
+ * 0x1405d09e0 and ding 0x140a19cdc, CONFIRMED there): it moves linearly toward its goal (1 inside one
+ * of the camo episodes `camo`, 0 outside) at 1 / `rule.interpolationTime` per second, with no delay,
+ * up and down alike; each of the wearer's shots (`shots`), while the goal or the amount is above 0,
+ * takes max(its weapon's ding, `rule.minimumDinged`) off the amount, never below 0.01. The
+ * simulation starts where the amount was last 0 (an episode start more than a full ramp after every
+ * earlier episode ended). Not read: the goal's speed curve (glgo "speed to maximum camo") and the
+ * grenade and melee penalties (docs/TODO.md).
+ */
+export function camoAmountAt(camo: readonly Episode[], shots: CamoShots | undefined, f: number, fps: number, rule: CamoRule): number {
+  const rampFrames = Math.max(rule.interpolationTime, 1 / fps) * fps
+  const step = 1 / rampFrames
+  // The chain of episodes the amount at f still carries: from the last start after a full fall.
+  let start = -1
+  let reach = -Infinity
+  let first = 0
+  for (let i = 0; i < camo.length; i++) {
+    const e = camo[i]
+    if (e.t0 > f) break
+    if (e.t0 > reach) {
+      start = e.t0
+      first = i
+    }
+    reach = Math.max(reach, e.t1 + rampFrames)
+  }
+  if (start < 0 || f >= reach) return 0
+  let last = first
+  while (last < camo.length && camo[last].t0 <= f) last++
+  const on = (t: number): boolean => {
+    for (let i = first; i < last; i++) if (camo[i].t0 <= t && t < camo[i].t1) return true
+    return false
+  }
+  /** The next episode edge after t, at most `to`. */
+  const edge = (t: number, to: number): number => {
+    let b = to
+    for (let i = first; i < last; i++) {
+      const e = camo[i]
+      if (e.t0 > t && e.t0 < b) b = e.t0
+      if (e.t1 > t && e.t1 < b) b = e.t1
+    }
+    return b
+  }
+  let amount = 0
+  let t = start
+  const advance = (to: number) => {
+    while (t < to) {
+      const b = edge(t, to)
+      amount = on(t) ? Math.min(1, amount + (b - t) * step) : Math.max(0, amount - (b - t) * step)
+      t = b
+    }
+  }
+  if (shots) {
+    for (let i = firstAtOrAfter(shots.frames, start); i < shots.frames.length && shots.frames[i] <= f; i++) {
+      advance(shots.frames[i])
+      if (on(t) || amount > 0) amount = Math.max(amount - Math.max(shots.dings[i], rule.minimumDinged), CAMO_DINGED_FLOOR)
+    }
+  }
+  advance(f)
+  return amount
+}
+
+/**
+ * equipFxAt: the camouflage goal and the overshield of life `slot` at frame `f`; written into `out`.
+ * The camo is the goal, 1 inside a camo episode (`camoAmountAt` ramps the amount toward it).
+ */
 export function equipFxAt(episodes: readonly Episode[], slot: number, f: number, fps: number, out: EquipFx): EquipFx {
   out.camo = 0
   out.overshield = 0
   out.overshieldAge = -1
-  const camoFade = CAMO_FADE_SECONDS * fps
   const overFade = OVERSHIELD_FADE_SECONDS * fps
   for (const e of episodes) {
     if (e.slot !== slot) continue
-    if (e.fam === EQUIP_FAMILY_CAMO) out.camo = Math.max(out.camo, ramp(e, f, camoFade, camoFade))
-    else if (e.fam === EQUIP_FAMILY_OVERSHIELD) {
+    if (e.fam === EQUIP_FAMILY_CAMO) {
+      if (f >= e.t0 && f < e.t1) out.camo = 1
+    } else if (e.fam === EQUIP_FAMILY_OVERSHIELD) {
       out.overshield = Math.max(out.overshield, ramp(e, f, overFade, 0))
       if (f >= e.t0 && f <= e.t1) out.overshieldAge = (f - e.t0) / fps
     }

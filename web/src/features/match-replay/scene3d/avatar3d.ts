@@ -26,7 +26,7 @@ import { Label } from './labelRenderer3d'
 import { TAG_CLASS } from './actionKit'
 import type { Coat } from './armorCoat3d'
 import { armorMaterial } from './armorMaterial3d'
-import { buildCamo, buildHeldCamo, releaseCamo, releaseHeldCamo, showCamo, showHeldCamo, type CamoOverlay, type HeldCamo } from './activeCamo3d'
+import { buildCamo, buildHeldCamo, camoLook, releaseCamo, releaseHeldCamo, showCamo, showHeldCamo, type CamoOverlay, type HeldCamo } from './activeCamo3d'
 import { energyCopy, energyTintOf, isEnergized } from './energyField3d'
 import type { Dress } from './armory3d'
 import { bakedLightOf, type BakedLight } from './bakedLightShader'
@@ -355,9 +355,15 @@ export function cloak(materials: readonly THREE.Material[], camo: number): void 
   }
 }
 
-/** cloakOpacity: the armor's opacity under camo strength `camo` (0 visible, 1 full). */
+const CLOAK_LOOK = new THREE.Vector4()
+
+/**
+ * cloakOpacity: the armor's opacity under camo amount `camo` (0 visible, 1 full): it fades by the
+ * game's body replacement, activeCamoFactor.x (`camoLook`, the glgo row's ValueToTransparency), so
+ * the armor stays whole until the curve lifts.
+ */
 export function cloakOpacity(camo: number): number {
-  return 1 - (1 - CAMO_OPACITY) * camo
+  return 1 - (1 - CAMO_OPACITY) * camoLook(camo, CLOAK_LOOK).x
 }
 
 /**
