@@ -26,6 +26,7 @@ import { METER_GLOW_UNIFORM, METER_LUMA_GLSL, meterGlowUniform } from './emitter
 import { LIGHT_TERM_FILL_PARS, LIGHT_TERM_UNIFORMS } from './lightTerms3d'
 import { LAYER_VIEW_BEFORE_LIGHTS, LAYER_VIEW_PARS, LAYER_VIEW_UNIFORMS, layerViewApply } from './layerView3d'
 import { isLayersMerged, LAYERED_PROBE_SLOT } from './layeredArrays3d'
+import { mapTermGate } from './mapTerms3d'
 import { ATLAS_ENVMAP_STATEMENTS, ATLAS_FRESNEL_STATEMENT, ATLAS_MAIN_STATEMENT, atlasCacheKey, atlasReflectionChunk, liveProbeAtlas, probeSlotOf, probeTables, probeTableSlots } from './probeAtlas3d'
 
 import { appendMoments, MAX_REGIONS, MOMENTS_COLUMNS, MOMENTS_INNER, MOMENTS_TILE, packAtlas, readBakedRegions, readSkyLight, PROBE_INNER, PROBE_TILE, type BakedAtlas, type BakedRegion, type CvwControls, type CvwDirect, type DepthRamp, type SkyLight } from './bakedLight'
@@ -862,7 +863,8 @@ vec3 bakedIrradiance(vec3 pThree, vec3 nThree, out float rest, out vec3 extra, o
 
 const FRAGMENT_APPLY = /* glsl */ `
 #if defined( RE_IndirectDiffuse )
-if (uBakedOn > 0.5) {
+${mapTermGate('MAP_BAKED_ON', 'uMapTermsA.y')}
+if (uBakedOn > 0.5 && MAP_BAKED_ON) {
   float bakedRest;
   vec3 bakedExtra;
   float bakedSkyVis;
