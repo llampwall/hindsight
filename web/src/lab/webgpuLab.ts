@@ -59,6 +59,8 @@ export interface LabResult {
   /** Which call `cpuRenderMs` timed. */
   renderCall?: string
   loadMs?: number
+  /** Bytes the lab allocated converting vertex attributes to float32 (`FloatAttributes`). */
+  geometryBytes?: number
 }
 
 declare global {
@@ -82,23 +84,55 @@ function round(v: number): number {
 
 const nextFrame = () => new Promise<number>((resolve) => requestAnimationFrame(resolve))
 
-/** floatGeometry: a copy of `geometry` with only position / normal / uv, as plain float32 arrays. */
-export function floatGeometry(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
+type AnyAttribute = THREE.BufferAttribute | THREE.InterleavedBufferAttribute
+
+/**
+ * FloatAttributes converts attributes to plain float32 once per underlying data: a map GLB's
+ * surfaces share one vertex buffer (`mapModel.ts` `tightenBounds`, each surface an index over it)
+ * and `geometryPerMaterial`'s copies share attributes and index, so a conversion per geometry
+ * copied the whole shared buffer for every mesh ("Array buffer allocation failed" on Aquarius and
+ * Recharge). Keyed by the source array (and, interleaved, its offset and size). A plain
+ * non-interleaved Float32 attribute is used as it is. `bytes` counts what was allocated.
+ */
+export class FloatAttributes {
+  bytes = 0
+  private readonly done = new Map<ArrayLike<number>, Map<string, THREE.BufferAttribute>>()
+
+  of(a: AnyAttribute): THREE.BufferAttribute {
+    const interleaved = (a as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute === true
+    if (!interleaved && (a as THREE.BufferAttribute).array instanceof Float32Array) return a as THREE.BufferAttribute
+    const source = interleaved ? (a as THREE.InterleavedBufferAttribute).data.array : (a as THREE.BufferAttribute).array
+    const key = interleaved ? `${(a as THREE.InterleavedBufferAttribute).offset}:${a.itemSize}:${a.normalized}` : `${a.itemSize}:${a.normalized}`
+    let bySource = this.done.get(source)
+    if (!bySource) this.done.set(source, bySource = new Map())
+    let out = bySource.get(key)
+    if (!out) {
+      const size = a.itemSize
+      const data = new Float32Array(a.count * size)
+      for (let i = 0; i < a.count; i++) {
+        data[i * size] = a.getX(i)
+        if (size > 1) data[i * size + 1] = a.getY(i)
+        if (size > 2) data[i * size + 2] = a.getZ(i)
+        if (size > 3) data[i * size + 3] = a.getW(i)
+      }
+      this.bytes += data.byteLength
+      bySource.set(key, out = new THREE.BufferAttribute(data, size))
+    }
+    return out
+  }
+}
+
+/**
+ * floatGeometry: a geometry over `geometry`'s position / normal / uv as float32 (`floats`, shared
+ * across geometries), its own index, groups and draw range kept as they are.
+ */
+export function floatGeometry(geometry: THREE.BufferGeometry, floats: FloatAttributes): THREE.BufferGeometry {
   const out = new THREE.BufferGeometry()
   for (const name of ['position', 'normal', 'uv']) {
-    const a = geometry.getAttribute(name) as THREE.BufferAttribute | THREE.InterleavedBufferAttribute | undefined
-    if (!a) continue
-    const size = a.itemSize
-    const data = new Float32Array(a.count * size)
-    for (let i = 0; i < a.count; i++) {
-      data[i * size] = a.getX(i)
-      if (size > 1) data[i * size + 1] = a.getY(i)
-      if (size > 2) data[i * size + 2] = a.getZ(i)
-      if (size > 3) data[i * size + 3] = a.getW(i)
-    }
-    out.setAttribute(name, new THREE.BufferAttribute(data, size))
+    const a = geometry.getAttribute(name) as AnyAttribute | undefined
+    if (a) out.setAttribute(name, floats.of(a))
   }
-  if (geometry.index) out.setIndex(new THREE.BufferAttribute(geometry.index.array.slice(), 1))
+  if (geometry.index) out.setIndex(geometry.index)
   for (const g of geometry.groups) out.addGroup(g.start, g.count, g.materialIndex)
   out.setDrawRange(geometry.drawRange.start, geometry.drawRange.count)
   out.boundingBox = geometry.boundingBox?.clone() ?? null
@@ -265,6 +299,7 @@ export async function runLab(o: LabOptions): Promise<LabResult> {
       return out
     }
     const geometries = new Map<THREE.BufferGeometry, THREE.BufferGeometry>()
+    const floats = new FloatAttributes()
     const drawn: THREE.Object3D[] = []
     model.root.updateMatrixWorld(true)
     model.root.traverse((obj) => {
@@ -286,7 +321,7 @@ export async function runLab(o: LabOptions): Promise<LabResult> {
         counts.batched++
       } else {
         let geometry = geometries.get(mesh.geometry)
-        if (!geometry) geometries.set(mesh.geometry, geometry = floatGeometry(mesh.geometry))
+        if (!geometry) geometries.set(mesh.geometry, geometry = floatGeometry(mesh.geometry, floats))
         if (instanced) {
           const src = mesh as THREE.InstancedMesh
           const inst = new THREE.InstancedMesh(geometry, mats, src.count)
@@ -309,6 +344,7 @@ export async function runLab(o: LabOptions): Promise<LabResult> {
       scene.add(d)
     }
     counts.materials = materials.size
+    result.geometryBytes = floats.bytes
     result.meshes = counts
     for (const light of api.makeLights()) scene.add(light)
     // The meshes' matrices are fixed (the camera updates its own): no per-frame world-matrix walk.
