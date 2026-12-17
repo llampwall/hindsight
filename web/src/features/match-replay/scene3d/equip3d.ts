@@ -186,6 +186,84 @@ export function camoAmountAt(camo: readonly Episode[], shots: CamoShots | undefi
 }
 
 /**
+ * A camo effect (`cmoe`) part of an equipment's activate effect (Go `weapons.CamoPart`, the Active
+ * Camo's effe b6c254ee event 4, cmoe fa9b5489): its event's start and duration (s from the use), its
+ * amount function's input StringID and the function, as served.
+ */
+export interface CamoPart<F = unknown> {
+  cmoe: string
+  start: number
+  duration: number
+  input: string
+  amount: F
+}
+
+/** The cmoe input the view plays: the event's age / duration (INFERRED, Library `libtool cmoe`). */
+export const CAMO_PART_AGE_INPUT = 'c14aac55'
+
+/** Each family's activate camo parts (the shot table's `equipmentActivate[family].camoParts`), set when the table is read. */
+let activateCamoParts: ReadonlyMap<string, readonly CamoPart[]> = new Map()
+
+/** setActivateCamoParts: the shot table's activate camo parts by equipment family (`parseShotTable`). */
+export function setActivateCamoParts(byFamily: ReadonlyMap<string, readonly CamoPart[]>): void {
+  activateCamoParts = byFamily
+}
+
+/** activateCamoPartsTable: the current parts table (a new one each time the shot table is read; callers key their indexes on it). */
+export function activateCamoPartsTable(): ReadonlyMap<string, readonly CamoPart[]> {
+  return activateCamoParts
+}
+
+/** activateCamoPartsOf: family `family`'s activate camo parts (empty before the table is read or without any). */
+export function activateCamoPartsOf(family: string): readonly CamoPart[] {
+  return activateCamoParts.get(family) ?? []
+}
+
+/** One use of an equipment whose activate effect carries camo parts: its frame and those parts. */
+export interface CamoPartUse {
+  frame: number
+  parts: readonly CamoPart[]
+}
+
+/**
+ * camoPartByte: the camo byte the activate effects' camo parts write at frame `f` (exe 0x1405827a0,
+ * Library `libtool cmoe`): each part live at f (its use frame plus its start, for its duration)
+ * writes round(255 x amount(age / duration)) to the wearer's camo record; the record holds one write
+ * per tick, so the latest-starting live part's byte is the one the draw reads (INFERRED order among
+ * parts that overlap). 0 for none. `uses` ascending; only age-driven parts play (`CAMO_PART_AGE_INPUT`).
+ * The part's second function only gates a zero write, which adds nothing, so it is not read.
+ */
+export function camoPartByte(uses: readonly CamoPartUse[] | undefined, f: number, fps: number, valueAt: (part: CamoPart, x: number) => number): number {
+  if (!uses) return 0
+  let byte = 0
+  let latest = -Infinity
+  for (const u of uses) {
+    if (u.frame > f) break
+    const age = (f - u.frame) / fps
+    for (const p of u.parts) {
+      if (p.input !== CAMO_PART_AGE_INPUT || !(p.duration > 0)) continue
+      const t = age - p.start
+      if (t < 0 || t >= p.duration) continue
+      const begin = u.frame + p.start * fps
+      if (begin < latest) continue
+      latest = begin
+      byte = Math.trunc(255 * valueAt(p, t / p.duration) + 0.5)
+    }
+  }
+  return byte
+}
+
+/**
+ * camoWithPart: the amount the camo draw reads (exe 0x140527dec): with a part's byte above 0 it is
+ * min(trunc(255 x saturate(own)) + byte, 255) / 255, the effect ADDED to the wearer's own amount and
+ * saturating, then the same glgo look curves; with none, the own amount.
+ */
+export function camoWithPart(own: number, byte: number): number {
+  if (!(byte > 0)) return own
+  return Math.min(255, Math.trunc(255 * Math.min(1, Math.max(0, own))) + byte) / 255
+}
+
+/**
  * equipFxAt: the camouflage goal and the overshield of life `slot` at frame `f`; written into `out`.
  * The camo is the goal, 1 inside a camo episode (`camoAmountAt` ramps the amount toward it).
  */

@@ -69,6 +69,7 @@ import { parsePadFlare, type FlareOccluded, type PadFlare } from './padGlow3d'
 import { cameraFadeFactor } from './clusteredLights'
 import { decalAlpha, decalSeconds, decalSide, decalUnit, EffectDecals, type ShotDecal } from './effectDecals3d'
 import { ShotTracers, tracerLifespan, type ShotTracer } from './shotTracers3d'
+import { setActivateCamoParts, type CamoPart } from './equip3d'
 import {
   attachedScales,
   type AttachedScales,
@@ -489,6 +490,25 @@ export interface ShieldBodyEffect {
    * dc653bba, da05e795); absent for a shield effect or an older library.
    */
   flares?: ActivateFlare[]
+  /**
+   * An equipment activate effect's camo effect (`cmoe`) parts (Go `camoParts`, equipment_activate.go
+   * `activateCamoParts`: the camo's b6c254ee event 4, cmoe fa9b5489), added to the wearer's camo
+   * amount while they play (`equip3d.camoPartByte`); absent for a shield effect or an older library.
+   */
+  camoParts?: CamoPart<ParticleFunction>[]
+}
+
+/** camoPartsOf keeps the served camo parts whose shape holds. */
+export function camoPartsOf(v: unknown): CamoPart<ParticleFunction>[] {
+  if (!Array.isArray(v)) return []
+  const out: CamoPart<ParticleFunction>[] = []
+  for (const raw of v as Record<string, unknown>[]) {
+    const amount = raw?.amount as ParticleFunction | undefined
+    if (!raw || typeof raw.cmoe !== 'string' || typeof raw.input !== 'string' || !amount || typeof amount.type !== 'number') continue
+    if (typeof raw.start !== 'number' || !Number.isFinite(raw.start) || typeof raw.duration !== 'number' || !Number.isFinite(raw.duration)) continue
+    out.push({ cmoe: raw.cmoe, start: raw.start, duration: raw.duration, input: raw.input, amount })
+  }
+  return out
 }
 
 /**
@@ -565,6 +585,8 @@ export function parseShieldBody(raw: unknown): ShieldBodyEffect | null {
   if (arms.size > 0) out.armsMarkers = arms
   const flares = activateFlaresOf((raw as { flares?: unknown }).flares)
   if (flares.length > 0) out.flares = flares
+  const camoParts = camoPartsOf((raw as { camoParts?: unknown }).camoParts)
+  if (camoParts.length > 0) out.camoParts = camoParts
   return out
 }
 
@@ -605,10 +627,14 @@ export function parseShotEffects(doc: unknown): ShotTable | null {
   const shieldBreak = parseShieldBody((raw as { shieldBreak?: unknown }).shieldBreak)
   const padItems = parsePadItems((raw as { padItems?: unknown }).padItems)
   const equipmentActivate: Record<string, ShieldBodyEffect> = {}
+  const camoParts = new Map<string, CamoPart[]>()
   for (const [family, v] of Object.entries((raw as { equipmentActivate?: Record<string, unknown> | null }).equipmentActivate ?? {})) {
     const e = parseShieldBody(v)
     if (e && effects[e.effect]) equipmentActivate[family] = e
+    // Its camo effect parts add to the wearer's camo amount (`equip3d.camoPartByte`, `CamoAmounts`).
+    if (e?.camoParts?.length) camoParts.set(family, e.camoParts)
   }
+  setActivateCamoParts(camoParts)
   const knockbackBiped = parseShieldBody((raw as { knockbackBiped?: unknown }).knockbackBiped)
   const thrusterEvade = parseShieldBody((raw as { thrusterEvade?: unknown }).thrusterEvade)
   const equipmentClipEffects = parseDeviceClips((raw as { equipmentClipEffects?: unknown }).equipmentClipEffects, effects)

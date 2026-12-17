@@ -16,7 +16,7 @@ import * as THREE from 'three'
 import type { ActionContext } from './actionScene3d'
 import { NO_IMPACTS, type BodyFxState } from './bodyShell3d'
 import { camoRule, camoDing } from './activeCamo3d'
-import { camoAmountAt, camoEpisodesBySlot, camoShotsBySlot, equipFxAt, indexEpisodesBySlot, NO_EQUIP_FX, type CamoShots, type Episode } from './equip3d'
+import { activateCamoPartsOf, activateCamoPartsTable, camoAmountAt, camoEpisodesBySlot, camoPartByte, camoShotsBySlot, camoWithPart, equipFxAt, indexEpisodesBySlot, NO_EQUIP_FX, type CamoPart, type CamoPartUse, type CamoShots, type Episode } from './equip3d'
 import { eventLive, type BodyEventName, type HealthPlay, type ShieldEventPlay } from './shieldEventShell3d'
 import { ShieldEventAssets, ShieldHitAssets, type ShieldEventLook, type ShieldHealthLook, type ShieldHitLook } from './shieldGenerator3d'
 import { ShieldImpacts, type FlightLine } from './shieldImpacts3d'
@@ -26,7 +26,7 @@ import type { TranslocatorScreenPlay } from './translocatorScreen3d'
 import { TranslocatorShellAssets, type TranslocatorShellPlay } from './translocatorShell3d'
 import { riftStations } from '../model/riftStations'
 import { anchorLives, lifeAt, type AnchorLife } from '../model/translocatorLives'
-import { functionValue } from './weaponIdleEffects3dModel'
+import { functionValue, propertyAt, type ParticleFunction } from './weaponIdleEffects3dModel'
 import { weaponModelKey } from './weaponModels3d'
 
 /** The overshield: the theme's ink paled toward white (a light shell, not a team tint). */
@@ -349,20 +349,59 @@ export class CamoAmounts {
     this.doc = null
   }
 
-  /** at: slot `slot`'s amount at frame `f`; null before the library's rule is read (the caller keeps the episode's goal). */
-  at(doc: Pick<ActionContext['doc'], 'equipmentEpisodes' | 'shots'>, slot: number, f: number, fps: number): number | null {
+  /**
+   * at: slot `slot`'s amount at frame `f` as the camo draw reads it: his own amount (`camoAmountAt`)
+   * plus the byte his equipment activations' camo parts write (`camoPartByte`, `camoWithPart`: the
+   * Active Camo's cmoe fa9b5489 holds the body cloaked from the activation's 1.1 s); null before the
+   * library's rule is read (the caller keeps the episode's goal).
+   */
+  at(doc: Pick<ActionContext['doc'], 'equipmentEpisodes' | 'shots'> & Partial<Pick<ActionContext['doc'], 'carriedEquipment' | 'abilityLabels'>>, slot: number, f: number, fps: number): number | null {
     const rule = camoRule()
     if (!rule) return null
     if (this.doc !== doc) {
       this.doc = doc
       this.camoBySlot = camoEpisodesBySlot(doc.equipmentEpisodes)
       this.shotsBySlot = null
+      this.partUses = null
     }
+    if (!this.partUses || this.partsTable !== activateCamoPartsTable()) {
+      this.partsTable = activateCamoPartsTable()
+      this.partUses = camoPartUsesBySlot(doc)
+    }
+    const byte = camoPartByte(this.partUses.get(slot), f, fps, camoPartValue)
     const camo = this.camoBySlot.get(slot)
-    if (!camo) return 0
+    if (!camo) return camoWithPart(0, byte)
     if (!this.shotsBySlot) this.shotsBySlot = camoShotsBySlot(doc.shots, (w) => camoDing(w ? weaponModelKey(w) : null))
-    return camoAmountAt(camo, this.shotsBySlot.get(slot), f, fps, rule)
+    return camoWithPart(camoAmountAt(camo, this.shotsBySlot.get(slot), f, fps, rule), byte)
   }
+
+  /** Each slot's uses of equipment with activate camo parts (`camoPartUsesBySlot`), indexed on first use once the shot table is read. */
+  private partUses: Map<number, CamoPartUse[]> | null = null
+  /** The parts table `partUses` was indexed from (the shot table may be read after the first frame). */
+  private partsTable: unknown = null
+}
+
+/** camoPartValue: a camo part's amount at x (its event's age / duration), as an effect property (`propertyAt`). */
+function camoPartValue(part: CamoPart, x: number): number {
+  return propertyAt(part.amount as ParticleFunction, () => x)
+}
+
+/**
+ * camoPartUsesBySlot: each slot's equipment uses (`carriedEquipment[].uses`, the frames the activate
+ * effect plays from) whose family's activate effect carries camo parts (`activateCamoPartsOf`), ascending.
+ */
+export function camoPartUsesBySlot(doc: Partial<Pick<ActionContext['doc'], 'carriedEquipment' | 'abilityLabels'>>): Map<number, CamoPartUse[]> {
+  const out = new Map<number, CamoPartUse[]>()
+  for (const c of doc.carriedEquipment ?? []) {
+    const family = doc.abilityLabels?.[String(c.r)]?.family
+    const parts = family ? activateCamoPartsOf(family) : []
+    if (parts.length === 0) continue
+    const list = out.get(c.slot) ?? []
+    for (const frame of c.uses) list.push({ frame, parts })
+    out.set(c.slot, list)
+  }
+  for (const list of out.values()) list.sort((a, b) => a.frame - b.frame)
+  return out
 }
 
 /** shotFramesBySlot: each slot's shot frames (the document's shots, the shot effects' source), ascending. */

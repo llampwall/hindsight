@@ -2,7 +2,30 @@
 import { describe, expect, it } from 'vitest'
 
 import { EQUIP_FAMILY_CAMO, EQUIP_FAMILY_OVERSHIELD } from '../model/equipmentFx'
-import { camoAmountAt, camoEpisodesBySlot, camoShotsBySlot, equipFxAt, indexEpisodesBySlot, NO_EQUIP_FX, type CamoRule, type EquipFx } from './equip3d'
+import { CAMO_PART_AGE_INPUT, camoAmountAt, camoEpisodesBySlot, camoPartByte, camoShotsBySlot, camoWithPart, equipFxAt, indexEpisodesBySlot, NO_EQUIP_FX, type CamoPart, type CamoRule, type EquipFx } from './equip3d'
+
+describe('camo effect parts (cmoe, exe 0x1405827a0 / 0x140527dec)', () => {
+  // The Active Camo's cmoe fa9b5489: event 4 at 1.1 s for 2 s, amount 1 - 1.296 x^2 + 0.296 x^3.
+  const part: CamoPart = { cmoe: 'fa9b5489', start: 1.1, duration: 2, input: CAMO_PART_AGE_INPUT, amount: null }
+  const curve = (_p: CamoPart, x: number): number => 0.29629612 * x ** 3 - 1.2962961 * x ** 2 + 1
+  const uses = [{ frame: 100, parts: [part] }]
+
+  it('writes round(255 x amount(age / duration)) only while the part plays', () => {
+    expect(camoPartByte(uses, 110, FPS, curve)).toBe(0) // +1.0 s: before the event
+    expect(camoPartByte(uses, 111, FPS, curve)).toBe(255) // +1.1 s
+    expect(camoPartByte(uses, 121, FPS, curve)).toBe(Math.trunc(255 * curve(part, 0.5) + 0.5)) // +2.1 s
+    expect(camoPartByte(uses, 135, FPS, curve)).toBe(0) // +3.5 s: over
+    expect(camoPartByte([{ frame: 100, parts: [{ ...part, input: '0fe33d37' }] }], 111, FPS, curve)).toBe(0) // not age-driven: not played
+  })
+
+  it('adds the byte to the own amount, saturating (the wearer stays cloaked from +1.1 s)', () => {
+    expect(camoWithPart(0.3, 0)).toBe(0.3)
+    expect(camoWithPart(0, 255)).toBe(1)
+    expect(camoWithPart(0.25, camoPartByte(uses, 116, FPS, curve))).toBe(1) // +1.6 s
+    expect(camoWithPart(0.5, camoPartByte(uses, 121, FPS, curve))).toBe(1) // +2.1 s
+    expect(camoWithPart(0.1, 20)).toBeCloseTo((25 + 20) / 255)
+  })
+})
 
 const FPS = 10
 const fresh = (): EquipFx => ({ ...NO_EQUIP_FX })

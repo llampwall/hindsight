@@ -57,6 +57,10 @@ type ShieldBodyEffect struct {
 	// with its location (a key of Locations, "" for `replace`), its camera mode, and its event's
 	// start and duration as the effect's lights carry them. Absent for a shield effect.
 	Flares []IdleFlare `json:"flares,omitempty"`
+	// CamoParts: for an equipment activate effect, its camo effect (`cmoe`) parts (activateCamoParts:
+	// the Active Camo's b6c254ee event 4, cmoe fa9b5489), each added to the wearer's own camo amount
+	// while it plays. Absent for a shield effect.
+	CamoParts []CamoPart `json:"camoParts,omitempty"`
 }
 
 // shieldBodyEffects reads the Spartan's depleted loop and break effect into out (each nil, logged,
