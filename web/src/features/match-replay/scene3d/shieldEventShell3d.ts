@@ -232,10 +232,10 @@ void main() {
 }`
 
 /**
- * passMaterial: a generator pass's material (the events' and the health pass's: one program, the
- * generator shader a1a016e3's traced vertex and pixel programs).
+ * passMaterial: a generator pass's material (the events', the health pass's and the fill's: one
+ * program, the generator shader a1a016e3's traced vertex and pixel programs).
  */
-function passMaterial(): THREE.ShaderMaterial {
+export function passMaterial(): THREE.ShaderMaterial {
   const material = new THREE.ShaderMaterial({
     vertexShader: VERTEX,
     fragmentShader: FRAGMENT,
@@ -376,6 +376,23 @@ export function showEventShell(shell: ShieldEventShell, play: ShieldEventPlay | 
 }
 
 /**
+ * generatorBlend sets `material`'s blend to generator `g`'s alpha blend mode (efge generator +0x64;
+ * an older library's `additive` stands for mode 1): 1 additive (one, one), 9 add source times source
+ * alpha (source alpha, one). The pixel program (shbc f863791a, the shader's only one) stores alpha
+ * 1.0 as a constant, so the two draw the same; the factors follow the data anyway. Any other mode is
+ * not one this shader's generators use here: the material keeps its additive blend. Blending is draw
+ * state, not part of the program: no new link.
+ */
+export function generatorBlend(material: THREE.Material, g: ShieldGenerator): void {
+  const mode = g.alphaBlendMode ?? (g.additive ? 1 : -1)
+  if (mode !== 1 && mode !== 9) return
+  material.blending = THREE.CustomBlending
+  material.blendEquation = THREE.AddEquation
+  material.blendSrc = mode === 9 ? THREE.SrcAlphaFactor : THREE.OneFactor
+  material.blendDst = THREE.OneFactor
+}
+
+/**
  * setPass sets the generator `g`'s uniforms on a pass `material`: its textures, bands, noise and
  * plasma, its extrusion and oscillation, and its color terms, each property's value from `at`, each
  * color property's input from `colorInput`. Answers the uniforms (the caller places the hit).
@@ -386,6 +403,7 @@ function setPass(material: THREE.ShaderMaterial, g: ShieldGenerator, look: { noi
   const own = (c: GeneratorColor | undefined) => (c ? colorAt(c, table, colorInput(c), OWN) : null)
   const u = material.uniforms
   material.userData.exposureAmount = g.exposureAmount
+  generatorBlend(material, g)
   u.uExtrude.value = at(g.extrusionDistance)
   u.uOscillation.value = at(g.oscillationAmplitude)
   u.uOscScale.value = g.oscillationTextureScale ?? 0

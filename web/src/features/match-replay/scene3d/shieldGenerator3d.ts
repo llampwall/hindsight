@@ -90,6 +90,13 @@ export interface GeneratorTexture {
 export interface ShieldGenerator {
   generator: string
   additive: boolean
+  /**
+   * The generator material's alpha blend mode (efge generator +0x64; schema 125): 1 additive, 9 add
+   * source times source alpha. Absent from an older library (`additive` then says 1 or not).
+   */
+  alphaBlendMode?: number
+  /** The generator's "Double sided" flag (generator +0x04 bit 1; schema 125). */
+  doubleSided?: boolean
   tintInsteadOfReplace: boolean
   edgeColorMode: number
   plasmaCenterColorMode: number
@@ -239,6 +246,11 @@ export interface ShieldEventsEntry {
   events: Record<string, ShieldEventEntry>
   /** The biped's health attachment, null in a library before schema 77. */
   health: ShieldHealthEntry | null
+  /**
+   * The biped's always-on attachment (Go `ShieldEvents.Fill`, schema 125): effe 661d5f3e, efge
+   * 29e3893e, scale A a function with no import (its default, 1); null in an older library.
+   */
+  fill: ShieldHealthEntry | null
 }
 
 /**
@@ -264,7 +276,7 @@ export function parseShieldEvents(doc: unknown): ShieldEventsEntry | null {
     if (generators.some((g) => g === null)) return null
     events[name] = { effect: e.effect, marker: e.marker, generators: generators as ShieldGenerator[], delay: e.delay, duration: e.duration }
   }
-  return { stunTime: s.stunTime, stunDuration: s.stunDuration, rechargeTime: s.rechargeTime, events, health: healthOf(s.health) }
+  return { stunTime: s.stunTime, stunDuration: s.stunDuration, rechargeTime: s.rechargeTime, events, health: healthOf(s.health), fill: healthOf(s.fill) }
 }
 
 /**
@@ -465,6 +477,8 @@ export class ShieldEventAssets {
   private readonly looks = new Map<ShieldEventName, ShieldEventLook | null>()
   /** The health pass's look: undefined until the entry is read. */
   private healthLook: ShieldHealthLook | null | undefined = undefined
+  /** The always-on fill's look: undefined until the entry is read. */
+  private fillLook: ShieldHealthLook | null | undefined = undefined
 
   constructor(base: string, fetchJson?: FetchJson) {
     this.base = base
@@ -499,12 +513,27 @@ export class ShieldEventAssets {
     if (this.healthLook !== undefined) return this.healthLook
     const entry = this.field.get()
     if (!entry) return null
-    const h = entry.health
+    this.healthLook = this.attachmentLook(entry.health)
+    return this.healthLook
+  }
+
+  /**
+   * fill: the biped's always-on pass (efge 29e3893e), as `health`; null until the entry is read, or
+   * for a library without one (before schema 125).
+   */
+  fill(): ShieldHealthLook | null {
+    if (this.fillLook !== undefined) return this.fillLook
+    const entry = this.field.get()
+    if (!entry) return null
+    this.fillLook = this.attachmentLook(entry.fill)
+    return this.fillLook
+  }
+
+  private attachmentLook(h: ShieldHealthEntry | null): ShieldHealthLook | null {
     const gen = h?.generators[0]
-    this.healthLook = h && gen
+    return h && gen
       ? { gen, noise1: this.texture(gen.noise1), noise2: this.texture(gen.noise2), hitBlob: this.texture(gen.hitBlob), scaleA: h.scaleA, scaleB: h.scaleB, functions: h.functions }
       : null
-    return this.healthLook
   }
 
   private texture(t: GeneratorTexture): THREE.Texture {
@@ -523,6 +552,7 @@ export class ShieldEventAssets {
     this.byFile.clear()
     this.looks.clear()
     this.healthLook = undefined
+    this.fillLook = undefined
   }
 }
 
