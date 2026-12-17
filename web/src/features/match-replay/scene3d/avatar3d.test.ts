@@ -94,7 +94,7 @@ describe('wearSpartan', () => {
     const source = spartanSource()
     wearSpartan(a, source)
     expect(a.spartan?.rig.root.parent).toBe(a.group)
-    const meshes = skinned(a.group).filter((m) => m.material !== a.shell?.material && !a.shell?.event.passes.some((p) => p.material === m.material) && m.material !== a.shell?.transloc.material && m.material !== a.shell?.health.material && m.material !== a.shell?.fill.material && !m.userData.camoOverlay)
+    const meshes = skinned(a.group).filter((m) => m.material !== a.shell?.material && !a.shell?.event.passes.some((p) => p.material === m.material) && m.material !== a.shell?.transloc.material && m.material !== a.shell?.health.material && !m.userData.camoOverlay)
     expect(meshes).toHaveLength(2)
     const m = meshes[0].material as THREE.MeshStandardMaterial
     expect(m).not.toBe(skinned(source)[0].material)

@@ -234,10 +234,10 @@ void main() {
 }`
 
 /**
- * passMaterial: a generator pass's material (the events', the health pass's and the fill's: one
+ * passMaterial: a generator pass's material (the events' and the health pass's: one
  * program, the generator shader a1a016e3's traced vertex and pixel programs).
  */
-export function passMaterial(): THREE.ShaderMaterial {
+function passMaterial(): THREE.ShaderMaterial {
   const material = new THREE.ShaderMaterial({
     vertexShader: VERTEX,
     fragmentShader: FRAGMENT,
