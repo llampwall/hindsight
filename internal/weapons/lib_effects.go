@@ -115,6 +115,15 @@ func (w effectWriter) libSystems(ctx context.Context, gm *library.Game, effect s
 		return nil, false, nil
 	}
 	r, err := w.libRender(gm, look)
+	if errors.Is(err, himap.ErrFormatBitmap) {
+		// One texture in a pixel format the writer does not convert leaves this system out, never the
+		// effect: returned, it dropped every system of the S7's firing effect cf6e9c21 (bitmap
+		// e3990ba9, format 2) and of 0000d526, 0000b0fc, f705ecc1 and f91d9f6a (00426056/00426057),
+		// which then drew their lights alone.
+		slog.WarnContext(ctx, "shot effect system left out (texture format)", "effect", effect,
+			"particle", fmt.Sprintf("%08x", s.Particle), "err", err)
+		return nil, false, nil
+	}
 	if err != nil {
 		return nil, false, err
 	}
