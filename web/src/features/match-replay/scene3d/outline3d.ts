@@ -27,9 +27,12 @@
  *  - the occlusion fade: the style's occlusion mode 1 draws where the player is seen and fades
  *    the line out over 7 u (from 0.15 u) behind whatever is in front of it; here a hidden
  *    player's line is drawn whole;
- *  - the composite: the game adds the line in its HDR target before the post pass, its color the
- *    team color x the style's intensity 2; here it is added over the image already in screen
+ *  - the composite: the game adds the line after tone mapping and grading, in linear light where
+ *    1 is paper white (the kernel decodes and re-encodes its PQ output), its color the team color
+ *    x the style's intensity 2; here it is added over the image already in screen (sRGB-encoded)
  *    colors, at the team color itself (x 2 would clip there);
+ *  - the fill (`shbc c6e4eae7`, Library `libtool outline` "Composite"): not drawn while the
+ *    theater's style is unsettled (this style's fill mode is 3, "do not draw");
  *  - "Scale Outline Distance With Zoom" (the style's flag 1): the thinning reads the player's
  *    depth without the zoom.
  * Nothing is kept from one frame to the next: the scene re-adds the players every frame (`begin`,
