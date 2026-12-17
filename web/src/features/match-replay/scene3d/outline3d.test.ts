@@ -38,17 +38,18 @@ function fx(ally: boolean | null, over: Partial<BodyFxState> = {}): BodyFxState 
 }
 
 describe('Outline3d — the players drawn in one frame', () => {
-  it('every player with a team, at its team; neither with no team nor under camo', () => {
+  it('every player with a team, at its team, under camo too; none with no team', () => {
     const o = new Outline3d(new THREE.PerspectiveCamera())
     const [a, b, c, d] = [new THREE.Group(), new THREE.Group(), new THREE.Group(), new THREE.Group()]
     o.begin()
     o.add(a, fx(true))
     o.add(b, fx(false))
     o.add(c, fx(null))
-    o.add(d, fx(false, { equip: { camo: 0.4, overshield: 0, overshieldAge: -1 } }))
+    o.add(d, fx(false, { equip: { camo: 1, overshield: 0, overshieldAge: -1 } }))
     expect(o.subjectsOf()).toEqual([
       { root: a, ally: true },
       { root: b, ally: false },
+      { root: d, ally: false },
     ])
     o.begin()
     expect(o.subjectsOf()).toEqual([])

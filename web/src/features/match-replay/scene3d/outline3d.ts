@@ -232,12 +232,13 @@ export class Outline3d {
   }
 
   /**
-   * add draws the player with root `root` at state `fx`; with no team or under camo, nothing
-   * (the game doesn't draw an invisible player). The player must be visible: a hidden group
-   * draws nothing.
+   * add draws the player with root `root` at state `fx`; with no team, nothing. Under camo the
+   * line stays: the game keeps a cloaked player's spectator outline on for the whole camo (Jordan's
+   * Theater clip of match b89a996c, 2026-12-16). The player must be visible: a hidden group draws
+   * nothing.
    */
   add(root: THREE.Object3D, fx: BodyFxState): void {
-    if (fx.ally === null || fx.equip.camo > 0) return
+    if (fx.ally === null) return
     // The team's screen color: the chosen disposition entry's outline color (linear, to sRGB).
     ;(fx.ally ? this.ally : this.enemy).copy(fx.outlineColor).convertLinearToSRGB()
     const s = this.subjects[this.count] ?? (this.subjects[this.count] = { root, skeleton: null, ally: false })
