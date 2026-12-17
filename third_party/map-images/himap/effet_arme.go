@@ -33,6 +33,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+
+	"github.com/JGtm/halo-infinite-map-images/bitmapdecode"
 )
 
 // ErrSansEffet: the effect has no readable particle system.
@@ -824,7 +826,18 @@ func (a *Arsenal) EspaceBitmap(id uint32) (srgb, signe bool, err error) {
 		if abs < 0 || size < bitmapStride || abs+size > len(tag) {
 			continue
 		}
-		return courbeEnSRGB(int(tag[abs+bitmapOffCourbe])), formatsSignes[int(u16(tag, abs+bitmapOffFormat))], nil
+		format := int(u16(tag, abs+bitmapOffFormat))
+		return courbeEnSRGB(int(tag[abs+bitmapOffCourbe])) || formatTonemappe(format), formatsSignes[format], nil
 	}
 	return false, false, fmt.Errorf("himap: unreadable tag %s", GroupeBitmap)
+}
+
+// formatTonemappe says whether the decoder writes format `f` tone mapped to sRGB (the float and BC6H
+// formats, bitmapdecode `ToneMapped`): every caller of EspaceBitmap flags the 8-bit image it wrote,
+// whose bytes are then sRGB codes even on a linear curve. LOCAL-CHANGE (infinite-theater-3d,
+// fix/particle-hdr-blend): the BR75 flash's heat palette f7a6e819 (r16g16b16a16_float, curve 3)
+// was read as linear, its stored (0.502, 0.278, 0.039) drawn as its codes (0.737, 0.565, 0.218).
+func formatTonemappe(f int) bool {
+	d, ok := bitmapdecode.Lookup(f)
+	return ok && d.ToneMapped()
 }

@@ -575,7 +575,10 @@ const EquipmentRuleCurrent = 2
 // 132 (fix/particle-edge-fade): every emitter carries its angle fade range and cutoff (emitter
 // +0xdc, +0xe0, degrees) when non-zero; the view's edge-on fade is the game's 8b9fc04d rule from
 // them, so a 131 library fades an emitter whose angles are set as if both were 0.
-const SchemaCurrent = 132
+// 133 (fix/particle-hdr-blend): a texture of a float or BC6H format (written tone mapped to sRGB
+// codes by bitmapdecode) is flagged sRGB whatever its curve (himap EspaceBitmap); a 132 library
+// read the BR75 heat palette f7a6e819's codes as linear, its orange drawn as a pale tan.
+const SchemaCurrent = 133
 
 // NewIndex builds the library index for the built model keys (weapon families only; the Spartan
 // is always present by its fixed key).
