@@ -885,3 +885,38 @@ build.
 The scene pass reading 2.5 to 3 ms lower after `map` goes off and on (section 12) did not hold: the
 same base read 20.8 ms again a minute later with all 34.6 M triangles drawn. A transient, not a state
 the viewer can keep.
+
+## 15. Spatial chunks and the lamp taps, measured (hindsight-opus, 2026-12-17)
+
+Build: main b6c3163e plus branch `worktree-agent-aafcf75f492e23048` (32d01929: the 7 merged map meshes
+and the back-face meshes split into at most 24 spatial chunks each, `spatialChunks3d.ts`; 62 chunks on
+Aquarius), the app at AboveNormal, Aquarius 139134df paused at 29.49 s (frame 894, the first-person
+follow view of section 14, inside Blue Base). CONFIRMED as measured.
+
+Triangles in the scene pass, before (section 14) and with the chunks:
+
+| View | Before | Chunks | Scene GPU ms before / chunks |
+|---|---|---|---|
+| The paused first-person view | 34.55 M, 217 calls | 34.55 M, 322 calls | about 20.7 / 19.1 to 22.0 (noise) |
+| Free camera horizontal (Halo 1.25, 8.5, 6.4 toward +x) | 34.2 M | 25.8 M | 17.25, 15.48 / 14.56, 13.30 |
+| Free camera up | 33.7 M | 21.0 M | 11.49 / 9.82 |
+
+From inside a room the frustum still crosses most of the coarse chunks, so the view that matters drew
+every triangle while the chunks added about 100 draws (scene CPU 4.2 to about 5 ms). The branch is not
+merged. What would cut the first-person view's triangles is visibility: almost all of the map is behind
+the walls of the room the camera is in.
+
+Knobs in alternating pairs (base, knob off, knob back; four pairs each, median of the off minus on):
+
+| Knob | Deltas, ms | Median |
+|---|---|---|
+| `mapLamps` | -1.86 -1.48 -1.60 -0.66 | -1.5 |
+| `mapLampShadows` | -0.29 -0.71 0.34 -0.72 | -0.3 |
+| `mapLampGobos` | -0.32 0.07 -0.59 0.61 | 0.1 |
+| `depthPrepass` | -1.87 -1.16 -0.62 -0.43 | -0.6 |
+| `backFaces` | -1.03 -2.26 -0.56 -1.14 | -1.0 |
+
+The lamp loop is about 1.5 ms at this view on this build (section 12 read 5 ms on main 0d265bbe at frame
+884; the atlas read without an integer divide is the change between, INFERRED to be most of the
+difference). The lamp shadow and gobo taps cost little: replacing them is not worth it. Unpaired reads
+this session swung 19 to 22 ms on the same paused frame; paired reads are the ones to trust.
