@@ -802,3 +802,34 @@ For the API question (WebGPU or native D3D12): none of these terms gets cheaper 
 (INFERRED: the same fragment work on the same GPU). The 9.5 ms with flat shading is where a different
 architecture could matter (a visibility buffer, or GPU culling of the dense surfaces), which WebGL2
 limits and WebGPU or D3D12 would allow.
+
+## 13. WebGPU against WebGL in the app's WebView2: the lab (hindsight-opus, 2026-12-16)
+
+Build: main 19a1d659, Jordan's app, `theater.mjs lab <match> --renderer both --seconds 10`
+(`web/src/lab/webgpuLab.ts`). The lab loads the match's map through the viewer's own loader, converts
+every geometry to float32 position / normal / uv, rebuilds BatchedMesh draws as plain and instanced
+meshes (no viewer batching, so many more draws than the viewer's 300 to 430), and draws them unlit
+with no textures (three r170's WebGPU backend cannot upload BC7/BC5, and the merged surfaces carry no
+normal attribute), on a fixed orbit. Both renderers draw the same scene. CONFIRMED as measured, one run.
+
+WebGPU is exposed in WebView2 158 on Jordan's PC: backend WebGPU, adapter nvidia / lovelace.
+
+| Map | Renderer | Draws | Triangles | Compile | Frames in 10 s | `render` CPU ms median / p90 | Frame ms median / p90 |
+|---|---|---|---|---|---|---|---|
+| Recharge 9220185c | WebGL2 | 3,796 | 10.6 M | 1.6 s | 979 | 0.8 / 13.8 | 8.4 / 16.7 |
+| Recharge | WebGPU (three r170) | 3,842 | 10.8 M | 2.2 s | 791 | 1.3 / 25.3 | 8.4 / 25.0 |
+| Aquarius 139134df | WebGL2 | 7,991 | 32.2 M | 0.1 s | 316 | 31.3 / 34.5 | 33.3 / 33.5 |
+| Aquarius | WebGPU (three r170) | 8,121 | 38.6 M | 2.6 s | 1 | 63.1 (one frame) | none |
+
+WebGPU's `render` time is the synchronous part of `renderAsync`. Its GPU timestamps (0.4 ms median on
+Recharge against WebGL's own timer) are not trusted. On Aquarius the WebGPU run drew one frame in 10 s
+and no error was raised; why it stalled is not known.
+
+What it says: through three r170's WebGPURenderer, our scene's submission is slower than WebGL, not
+faster (Recharge 1.6x the median and 1.8x the p90), and at Aquarius's draw count it stalls. INFERRED:
+three's per-draw work in its WebGPU renderer (render objects, node materials, bind group bookkeeping)
+outweighs what the API saves, at this three version. The porting gaps met on the way, each a real
+port's work: 3-wide 8-bit vertex attributes (WebGPU needs 4-byte strides), 8-bit indices, BC7/BC5
+textures unsupported by r170's WebGPU backend, two copies of three when `three/webgpu` sits beside
+`three`. Not measured: a newer three (its WebGPU renderer has changed since r170), and a hand-written
+WebGPU renderer with render bundles.
