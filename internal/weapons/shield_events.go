@@ -83,6 +83,16 @@ func readCamoActivateEvent(ctx context.Context, a *himap.Arsenal, gameRoot, modu
 		return nil, nil
 	}
 	e := &ShieldEvent{Effect: fmt.Sprintf("%08x", camoActivateEffect), Generators: []*ShieldGenerator{}, Delay: gens.Delay, Duration: gens.Duration}
+	// The generator plays at its part's own location: efge cae7b355's part (event 3) is at c510bc96
+	// fx_root, the hit's origin its radius shrinks toward (2 -> 0 over the event).
+	if fx, _ := gm.ParticleEffect(camoActivateEffect); fx != nil {
+		for _, p := range fx.Parts {
+			if p.ID == gens.Generators[0] {
+				e.Marker = markerName(p.Location)
+				break
+			}
+		}
+	}
 	for _, id := range gens.Generators {
 		g, err := readShieldGenerator(ctx, a, gameRoot, module, dir, id)
 		if err != nil {

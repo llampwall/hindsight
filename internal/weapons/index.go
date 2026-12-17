@@ -542,7 +542,9 @@ const EquipmentRuleCurrent = 2
 // 122 (fix/camo-activation): shield_events.events.camo, the Active Camo activate effect's (effe
 // b6c254ee) shield generator efge cae7b355 at its event 3 (delay 1.1 s, 1.5 s); a 121 library has
 // no camo event, so the white shield flood on activation never draws.
-const SchemaCurrent = 122
+// 123 (fix/camo-activation): the camo event carries its generator part's location (efge cae7b355 at
+// c510bc96 fx_root); a 122 library centers its hit on the biped's origin, at the feet.
+const SchemaCurrent = 123
 
 // NewIndex builds the library index for the built model keys (weapon families only; the Spartan
 // is always present by its fixed key).
