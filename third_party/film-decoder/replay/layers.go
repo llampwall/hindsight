@@ -135,50 +135,51 @@ var couchesDesCalques = map[string]string{
 	// --- LA GRAMMAIRE : les calques dont les lignes sortent d une lecture de bits du film.
 	// L HORLOGE ET LES BORNES en font partie : elles se calculent sur le nuage de positions, donc
 	// elles bougent avec la grammaire qui le decode.
-	"frameCount":          grammar.Rev, // build.go `ouvrir` <- `frameSpan` sur les positions
-	"durationMs":          grammar.Rev, // build.go `ouvrir` <- frameCount x pas de temps
-	"bounds":              grammar.Rev, // tracks_publication.go `poserLesTraces` <- positions
-	"tracks":              grammar.Rev, // tracks_publication.go `poserLesTraces` <- FilmInputs.Positions
-	"originMs":            grammar.Rev, // build_pistes.go `resolveOriginMs` <- FilmInputs.FilmClockOriginUS + fil des morts
-	"t0FilmMs":            grammar.Rev, // build_pistes.go `DetectT0Film` <- pistes publiees
-	"shots":               grammar.Rev, // build_pistes.go + vehicle_shots.go <- FilmInputs.Fire
-	"bursts":              grammar.Rev, // build_calques.go `buildFireBursts` <- FilmInputs.ContinuousFire (vue C)
-	"loadouts":            grammar.Rev, // build_pistes.go <- FilmInputs.Loadouts
-	"projectiles":         grammar.Rev, // build_pistes.go <- FilmInputs.Projectiles
-	"grenades":            grammar.Rev, // build_pistes.go <- FilmInputs.Grenades
-	"inventory":           grammar.Rev, // build_inventaire.go <- FilmInputs.Inventory
-	"ammoReads":           grammar.Rev,
-	"grenadeReads":        grammar.Rev, // build_inventaire.go <- FilmInputs.Inventory + InventoryDeltas
-	"abilities":           grammar.Rev, // build_inventaire.go <- FilmInputs.AbilityRanks + Inventory
-	"equipmentChanges":    grammar.Rev, // build_inventaire.go <- FilmInputs.EquipmentChanges
-	"translocations":      grammar.Rev, // build_inventaire.go <- FilmInputs.Translocations
-	"knockbacks":          grammar.Rev, // build_inventaire.go <- FilmInputs.Knockbacks
-	"pings":               grammar.Rev, // build_inventaire.go <- FilmInputs.Pings (LOCAL-CHANGE infinite-theater-3d)
-	"drawnWeapons":        grammar.Rev, // build_inventaire.go `poserActionsDuJoueur` <- FilmInputs.DrawnWeapons (i42 par trame)
-	"damages":             grammar.Rev, // build_inventaire.go `poserActionsDuJoueur` <- FilmInputs.Actions (damage_aftermath, vue A)
-	"entityDamages":       grammar.Rev, // build_inventaire.go `poserActionsDuJoueur` <- FilmInputs.Actions (LOCAL-CHANGE infinite-theater-3d)
-	"actions":             grammar.Rev, // build_inventaire.go `poserActionsDuJoueur` <- FilmInputs.Actions (genres 38, 39, 40, vue A) ; build_postures.go <- FilmInputs.ControlInputs (sauts)
-	"carriedEquipment":    grammar.Rev, // build_inventaire.go <- FilmInputs.CarriedEquipment
-	"riftPoses":           grammar.Rev, // build_inventaire.go <- FilmInputs.CarriedEquipment
-	"grenadeItems":        grammar.Rev, // grenade_items.go <- FilmInputs.CarriedEquipment + Pads.Powerups + Detonations (LOCAL-CHANGE infinite-theater-3d)
-	"abilityImpulses":     grammar.Rev, // build_inventaire.go <- FilmInputs.AbilityImpulses
-	"abilityCharges":      grammar.Rev, // build_inventaire.go <- FilmInputs.AbilityCharges
-	"weaponLabels":        grammar.Rev, // build_inventaire.go `buildWeaponLabels` <- les identifiants d armes de loadouts / shots / weaponPads
-	"abilityLabels":       grammar.Rev, // build_inventaire.go `abilityLabelsUsed` <- les rangs i48 de `abilities`
-	"grappleLines":        grammar.Rev, // build_calques.go <- FilmInputs.GrappleReads
-	"equipmentPlacements": grammar.Rev, // build_calques.go <- FilmInputs.Placements + SpawnEvents + CarriedEquipment (la fin lue, `LifeEnd`)
-	"weaponChanges":       grammar.Rev, // build_calques.go <- FilmInputs.WeaponChanges
-	"pickups":             grammar.Rev, // build_calques.go <- FilmInputs.Pickups
-	"weaponPads":          grammar.Rev, // build_ground_weapons.go <- FilmInputs.Pads (ti=42 et ti=37)
-	"padCandidates":       grammar.Rev, // build_ground_weapons.go <- FilmInputs.Pads (ti=42 et ti=37), LOCAL-CHANGE (infinite-theater-3d)
-	"padPickups":          grammar.Rev, // build_ground_weapons.go <- FilmInputs.Pads
-	"padCandidatePicks":   grammar.Rev, // build_calques.go `daterLesCandidats` (pad_pickup_dating.go) <- FilmInputs.Pads + Pickups, LOCAL-CHANGE (infinite-theater-3d)
-	"groundWeapons":       grammar.Rev, // build_calques.go `buildGroundWeaponItems` <- FilmInputs.Pads + WeaponChanges
-	"objectiveObjects":    grammar.Rev, // build_objective_objects.go <- FilmInputs.Pads.Weapons SEUL : son en-tete mesure « aucune lecture de film ajoutee », ni statborg ni morts
-	"vehicles":            grammar.Rev, // build_vehicles.go <- FilmInputs.Vehicles
-	"vehicleCycles":       grammar.Rev, // vehicle_cycles.go <- `doc.Vehicles` SEUL : une couche d ANALYSE sur les vies deja publiees, donc la MEME revision que le calque dont elle derive
-	"stances":             grammar.Rev, // document_stances.go <- FilmInputs.MovementStates (i29/i62/i54, lot 5.3.6) ; build_postures.go <- FilmInputs.ControlInputs
-	"zoneStates":          grammar.Rev, // build_zones.go <- FilmInputs.ZoneReads, ZoneKeyReads (le catalogue de zones vient de l appelant, il ne decode rien)
+	"frameCount":           grammar.Rev, // build.go `ouvrir` <- `frameSpan` sur les positions
+	"durationMs":           grammar.Rev, // build.go `ouvrir` <- frameCount x pas de temps
+	"bounds":               grammar.Rev, // tracks_publication.go `poserLesTraces` <- positions
+	"tracks":               grammar.Rev, // tracks_publication.go `poserLesTraces` <- FilmInputs.Positions
+	"originMs":             grammar.Rev, // build_pistes.go `resolveOriginMs` <- FilmInputs.FilmClockOriginUS + fil des morts
+	"t0FilmMs":             grammar.Rev, // build_pistes.go `DetectT0Film` <- pistes publiees
+	"shots":                grammar.Rev, // build_pistes.go + vehicle_shots.go <- FilmInputs.Fire
+	"bursts":               grammar.Rev, // build_calques.go `buildFireBursts` <- FilmInputs.ContinuousFire (vue C)
+	"loadouts":             grammar.Rev, // build_pistes.go <- FilmInputs.Loadouts
+	"projectiles":          grammar.Rev, // build_pistes.go <- FilmInputs.Projectiles
+	"grenades":             grammar.Rev, // build_pistes.go <- FilmInputs.Grenades
+	"inventory":            grammar.Rev, // build_inventaire.go <- FilmInputs.Inventory
+	"ammoReads":            grammar.Rev,
+	"grenadeReads":         grammar.Rev, // build_inventaire.go <- FilmInputs.Inventory + InventoryDeltas
+	"abilities":            grammar.Rev, // build_inventaire.go <- FilmInputs.AbilityRanks + Inventory
+	"equipmentChanges":     grammar.Rev, // build_inventaire.go <- FilmInputs.EquipmentChanges
+	"translocations":       grammar.Rev, // build_inventaire.go <- FilmInputs.Translocations
+	"knockbacks":           grammar.Rev, // build_inventaire.go <- FilmInputs.Knockbacks
+	"pings":                grammar.Rev, // build_inventaire.go <- FilmInputs.Pings (LOCAL-CHANGE infinite-theater-3d)
+	"equipmentActivations": grammar.Rev, // build_inventaire.go <- FilmInputs.EquipmentActivations (LOCAL-CHANGE infinite-theater-3d)
+	"drawnWeapons":         grammar.Rev, // build_inventaire.go `poserActionsDuJoueur` <- FilmInputs.DrawnWeapons (i42 par trame)
+	"damages":              grammar.Rev, // build_inventaire.go `poserActionsDuJoueur` <- FilmInputs.Actions (damage_aftermath, vue A)
+	"entityDamages":        grammar.Rev, // build_inventaire.go `poserActionsDuJoueur` <- FilmInputs.Actions (LOCAL-CHANGE infinite-theater-3d)
+	"actions":              grammar.Rev, // build_inventaire.go `poserActionsDuJoueur` <- FilmInputs.Actions (genres 38, 39, 40, vue A) ; build_postures.go <- FilmInputs.ControlInputs (sauts)
+	"carriedEquipment":     grammar.Rev, // build_inventaire.go <- FilmInputs.CarriedEquipment
+	"riftPoses":            grammar.Rev, // build_inventaire.go <- FilmInputs.CarriedEquipment
+	"grenadeItems":         grammar.Rev, // grenade_items.go <- FilmInputs.CarriedEquipment + Pads.Powerups + Detonations (LOCAL-CHANGE infinite-theater-3d)
+	"abilityImpulses":      grammar.Rev, // build_inventaire.go <- FilmInputs.AbilityImpulses
+	"abilityCharges":       grammar.Rev, // build_inventaire.go <- FilmInputs.AbilityCharges
+	"weaponLabels":         grammar.Rev, // build_inventaire.go `buildWeaponLabels` <- les identifiants d armes de loadouts / shots / weaponPads
+	"abilityLabels":        grammar.Rev, // build_inventaire.go `abilityLabelsUsed` <- les rangs i48 de `abilities`
+	"grappleLines":         grammar.Rev, // build_calques.go <- FilmInputs.GrappleReads
+	"equipmentPlacements":  grammar.Rev, // build_calques.go <- FilmInputs.Placements + SpawnEvents + CarriedEquipment (la fin lue, `LifeEnd`)
+	"weaponChanges":        grammar.Rev, // build_calques.go <- FilmInputs.WeaponChanges
+	"pickups":              grammar.Rev, // build_calques.go <- FilmInputs.Pickups
+	"weaponPads":           grammar.Rev, // build_ground_weapons.go <- FilmInputs.Pads (ti=42 et ti=37)
+	"padCandidates":        grammar.Rev, // build_ground_weapons.go <- FilmInputs.Pads (ti=42 et ti=37), LOCAL-CHANGE (infinite-theater-3d)
+	"padPickups":           grammar.Rev, // build_ground_weapons.go <- FilmInputs.Pads
+	"padCandidatePicks":    grammar.Rev, // build_calques.go `daterLesCandidats` (pad_pickup_dating.go) <- FilmInputs.Pads + Pickups, LOCAL-CHANGE (infinite-theater-3d)
+	"groundWeapons":        grammar.Rev, // build_calques.go `buildGroundWeaponItems` <- FilmInputs.Pads + WeaponChanges
+	"objectiveObjects":     grammar.Rev, // build_objective_objects.go <- FilmInputs.Pads.Weapons SEUL : son en-tete mesure « aucune lecture de film ajoutee », ni statborg ni morts
+	"vehicles":             grammar.Rev, // build_vehicles.go <- FilmInputs.Vehicles
+	"vehicleCycles":        grammar.Rev, // vehicle_cycles.go <- `doc.Vehicles` SEUL : une couche d ANALYSE sur les vies deja publiees, donc la MEME revision que le calque dont elle derive
+	"stances":              grammar.Rev, // document_stances.go <- FilmInputs.MovementStates (i29/i62/i54, lot 5.3.6) ; build_postures.go <- FilmInputs.ControlInputs
+	"zoneStates":           grammar.Rev, // build_zones.go <- FilmInputs.ZoneReads, ZoneKeyReads (le catalogue de zones vient de l appelant, il ne decode rien)
 
 	// --- LES FAITS : les calques dont les lignes sortent du decodage killsource ou du statborg,
 	// tous deux faits PAR L APPELANT (`internal/replaybuild`) et passes par des options que

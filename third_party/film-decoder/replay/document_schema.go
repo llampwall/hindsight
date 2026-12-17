@@ -91,4 +91,6 @@ package replay
 // skullDropAfter); a 153 artifact ends every carry by the tick estimate, 66 to 231 ms late on 512155b9.
 // LOCAL-CHANGE (infinite-theater-3d, hit-region): 154 -> 155, each hit carries the body region it
 // landed on (`damages[].region`, document_actions_joueur.go); a 154 artifact has none.
-const SchemaVersion = 155
+// LOCAL-CHANGE (infinite-theater-3d, equipment-activation): 155 -> 156, `equipmentActivations`, every
+// genre 30 `biped_equipment_activation` the film records, raw; a 155 artifact has none.
+const SchemaVersion = 156
