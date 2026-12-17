@@ -14,8 +14,10 @@ import {
   scriptPovAt,
   scriptOutlines,
   scriptShockLook,
+  noiseAt,
   shakeAt,
   type CameraKey,
+  type CameraNoise,
   type CameraShake,
   type CameraScript,
   type ClockRate,
@@ -28,6 +30,7 @@ import {
 import { GAME_FOV_DEFAULT, verticalFovOf } from '../model/fovLogic'
 import { BODY_CENTER } from './body3d'
 import { CAMERA_WEIGHT_DAMPING } from './cameraWeight3d'
+import { openSimplex2d } from './openSimplex2d'
 
 // Player 'A' runs along +x at 10 u/s from x = 0 at t = 0, heading 0. Player 'B' stands at
 // (20, 5, 0), heading 90. Player 'H' stands at (0, 0, 0), heading 90 (for the heading frame).
@@ -881,6 +884,52 @@ describe('shakeAt', () => {
   it('reaches the pose from the script', () => {
     const s: CameraScript = { ...script([key(0, w([0, 0, 0]), w([1, 0, 0]))]), shakes }
     expect(eval_(s, 1123)!.shake).toEqual(shakeAt(shakes, 1123))
+  })
+})
+
+describe('noise (the game rotation noise)', () => {
+  const noise: CameraNoise = { yawDeg: 0.5, pitchDeg: 0.5, rollDeg: 0.25, seed: 0 }
+
+  it('is zero without noise, and each lane is its peak times OpenSimplex (lane, seconds)', () => {
+    expect(noiseAt(undefined, 500)).toEqual({ yawDeg: 0, pitchDeg: 0, rollDeg: 0 })
+    const field = openSimplex2d(0)
+    const n = noiseAt(noise, 3700)
+    expect(n.yawDeg).toBeCloseTo(0.5 * field.noise2(0, 3.7), 12)
+    expect(n.pitchDeg).toBeCloseTo(0.5 * field.noise2(1, 3.7), 12)
+    expect(n.rollDeg).toBeCloseTo(0.25 * field.noise2(2, 3.7), 12)
+    // Seed 0, (1, 3.7): the reference's -0.6407435872307015.
+    expect(n.pitchDeg).toBeCloseTo(0.5 * -0.6407435872307015, 12)
+  })
+
+  it('stays within the peaks', () => {
+    for (let sMs = 0; sMs < 60000; sMs += 37) {
+      const n = noiseAt(noise, sMs)
+      expect(Math.abs(n.yawDeg)).toBeLessThanOrEqual(0.5)
+      expect(Math.abs(n.pitchDeg)).toBeLessThanOrEqual(0.5)
+      expect(Math.abs(n.rollDeg)).toBeLessThanOrEqual(0.25)
+    }
+  })
+
+  it('adds to the shakes in the pose', () => {
+    const shakes: CameraShake[] = [{ at: 1000, amp: 3, decay: 200 }]
+    const s: CameraScript = { ...script([key(0, w([0, 0, 0]), w([1, 0, 0]))]), shakes, noise }
+    const pose = eval_(s, 1123)!
+    const jolt = shakeAt(shakes, 1123)
+    const wobble = noiseAt(noise, 1123)
+    expect(pose.shake.yawDeg).toBeCloseTo(jolt.yawDeg + wobble.yawDeg, 12)
+    expect(pose.shake.pitchDeg).toBeCloseTo(jolt.pitchDeg + wobble.pitchDeg, 12)
+    expect(pose.shake.rollDeg).toBeCloseTo(jolt.rollDeg + wobble.rollDeg, 12)
+  })
+
+  it('round-trips through the parser and rejects malformed noise', () => {
+    const base = script([key(0, w([0, 0, 0]), w([1, 0, 0]))])
+    expect(accepts(JSON.parse(JSON.stringify({ ...base, noise: { ...noise, junk: 1 } }))).noise).toEqual(noise)
+    expect('noise' in accepts(base)).toBe(false)
+    expect(rejects({ ...base, noise: [] })).toContain('noise must be an object')
+    expect(rejects({ ...base, noise: { ...noise, yawDeg: -0.1 } })).toContain('noise.yawDeg')
+    expect(rejects({ ...base, noise: { ...noise, rollDeg: 11 } })).toContain('noise.rollDeg')
+    expect(rejects({ ...base, noise: { ...noise, pitchDeg: undefined } })).toContain('noise.pitchDeg')
+    expect(rejects({ ...base, noise: { ...noise, seed: 1.5 } })).toContain('noise.seed')
   })
 })
 

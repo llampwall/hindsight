@@ -173,6 +173,9 @@ type FilmInputs struct {
 	// infinite-theater-3d, grammar.ScanPlayerCallouts) : publies tels que lus, jamais relabelises
 	// "pinger"/"target" (voir types.PlayerCallout).
 	Pings []types.PlayerCallout
+	// EquipmentActivations are the `biped_equipment_activation` messages (genre 30) read in view A
+	// (LOCAL-CHANGE infinite-theater-3d, grammar.ScanEquipmentActivations), published raw.
+	EquipmentActivations []types.EquipmentActivation
 	// ProjectileAttaches are the attach reads of the projectiles that stick (LOCAL-CHANGE
 	// infinite-theater-3d, grammar.ScanProjectileAttaches).
 	ProjectileAttaches []grammar.ProjectileAttach
@@ -275,6 +278,7 @@ func (in FilmInputs) applyTo(opt *Options) {
 	opt.Projectiles = in.Projectiles
 	opt.Detonations = in.Detonations
 	opt.Pings = in.Pings
+	opt.EquipmentActivations = in.EquipmentActivations // LOCAL-CHANGE (infinite-theater-3d)
 	opt.ProjectileAttaches = in.ProjectileAttaches
 	opt.Actions = in.Actions
 	opt.Deaths = in.Deaths

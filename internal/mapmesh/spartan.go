@@ -99,9 +99,17 @@ func BuildSpartan(ctx context.Context, gameRoot string, t SpartanTarget, path, g
 	if err != nil {
 		return Summary{}, err
 	}
-	clips := bodyAnimationClips(ctx, a, m.Noeuds)
+	activations := equipmentActivations(ctx, a)
+	clips := bodyAnimationClips(ctx, a, m.Noeuds, activations)
 	announce(StepWriting)
 	extras := map[string]any{"model": "spartan-body", axesGLBKey: axesGLB}
+	if len(activations) > 0 {
+		byFamily := map[string]string{}
+		for family, id := range activations {
+			byFamily[family] = himap.NomEtiquette(id)
+		}
+		extras[equipmentActivationKey] = byFamily
+	}
 	n, err := writeFile(path, func(w io.Writer) error { return himap.EcritGLBPeauAnime(w, m, clips, generator, extras) })
 	if err != nil {
 		return Summary{}, err
@@ -114,7 +122,8 @@ func BuildSpartan(ctx context.Context, gameRoot string, t SpartanTarget, path, g
 // bodyAnimationClips decodes BodyAnimations from the Spartan's animation graph chain, on its
 // model's skeleton (nodes). A missing animation, or one from a graph whose skeleton does not
 // match (himap.GrapheAnimation.MemeSquelette), is logged and dropped; the model is still written.
-func bodyAnimationClips(ctx context.Context, a *himap.Arsenal, nodes []himap.Noeud) []himap.ClipGLB {
+// The equipment activation animations (`activations`, spartan_activation.go) are baked after them.
+func bodyAnimationClips(ctx context.Context, a *himap.Arsenal, nodes []himap.Noeud, activations map[string]uint32) []himap.ClipGLB {
 	gs, err := a.GraphesDuSpartan(ctx)
 	if err != nil {
 		slog.WarnContext(ctx, "spartan animation graphs unreadable: body written without animation", "err", err)
@@ -160,5 +169,14 @@ func bodyAnimationClips(ctx context.Context, a *himap.Arsenal, nodes []himap.Noe
 		out = append(out, himap.ClipGLB{Nom: name, Clip: c, Chemin: name, Cadence: himap.CadenceAnimation(c.Animation)})
 	}
 	slog.InfoContext(ctx, "spartan body animations", "baked", len(out), "missing", missing)
+	actions := map[uint32]bool{}
+	for _, id := range activations {
+		actions[id] = true
+	}
+	if len(actions) > 0 {
+		act := activationClips(ctx, gs, skeletonMatch, actions)
+		slog.InfoContext(ctx, "spartan equipment activation animations", "actions", len(actions), "baked", len(act))
+		out = append(out, act...)
+	}
 	return out
 }

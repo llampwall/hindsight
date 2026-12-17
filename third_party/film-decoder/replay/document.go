@@ -211,6 +211,9 @@ type ReplayDocument struct {
 	// infinite-theater-3d) ; ce que ce calque ne tranche pas, et que le client ne doit pas supposer,
 	// est dit en tête de document_pings.go. Absent si le film n'écrit aucun ping (`coverage.pings`).
 	Pings []Ping `json:"pings,omitempty"`
+	// EquipmentActivations: every `biped_equipment_activation` (genre 30 of view A) the film records,
+	// raw (document_equipment_activations.go). LOCAL-CHANGE (infinite-theater-3d, schema 156).
+	EquipmentActivations []EquipmentActivation `json:"equipmentActivations,omitempty"`
 	// DrawnWeapons, Damages, KillCauses : les ACTIONS DU JOUEUR (schema 107, document_actions_joueur.go).
 	DrawnWeapons []DrawnWeapon `json:"drawnWeapons,omitempty"`
 	Damages      []Damage      `json:"damages,omitempty"`

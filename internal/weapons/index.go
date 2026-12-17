@@ -551,7 +551,10 @@ const EquipmentRuleCurrent = 2
 // ce809021 attachment 2, effe 661d5f3e, efge 29e3893e, scale A function 32: no import, default 1),
 // and every shield generator's alphaBlendMode and doubleSided; a 124 library has no fill, so no
 // Spartan draws its scanlines.
-const SchemaCurrent = 125
+// 126 (feat/equipment-overlays): the Spartan body carries every carried equipment's third-person
+// activation animation (eqip abilities[0] +0x328, baked as `<mode>:<class>:<action>`) and the asset
+// extras' equipmentActivation (family -> action); a 125 library plays no third-person activation.
+const SchemaCurrent = 126
 
 // NewIndex builds the library index for the built model keys (weapon families only; the Spartan
 // is always present by its fixed key).

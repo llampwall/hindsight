@@ -80,6 +80,9 @@ type Options struct {
 	// infinite-theater-3d, cf. document_pings.go). Absente = le film n'en ecrit aucun, ou le
 	// decodage s'arrete avant d'en lire un.
 	Pings []types.PlayerCallout
+	// EquipmentActivations (LOCAL-CHANGE infinite-theater-3d): the view-A genre 30 messages
+	// (grammar.ScanEquipmentActivations, document_equipment_activations.go).
+	EquipmentActivations []types.EquipmentActivation
 	// ProjectileAttaches (LOCAL-CHANGE infinite-theater-3d): the attach reads of the projectiles that
 	// stick (grammar.ScanProjectileAttaches). Absent = no projectile publishes an attach.
 	ProjectileAttaches []grammar.ProjectileAttach

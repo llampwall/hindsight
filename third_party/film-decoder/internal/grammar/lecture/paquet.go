@@ -225,6 +225,9 @@ type VueA struct {
 	// (aucun champ n'existait) ; voir [MessagePlayerCallout] pour ce que la forme etablit et ce
 	// qu'elle n'etablit pas.
 	Pings []MessagePlayerCallout
+	// Activations are the `biped_equipment_activation` messages read (genre 30,
+	// [MessageDActivation]), in order. LOCAL-CHANGE (infinite-theater-3d, 2026-12-16).
+	Activations []MessageDActivation
 	// Evenements are the `PlayerGameEventSmall` messages read (genre 82, [EvenementCourt]), in
 	// order, whatever their participants. LOCAL-CHANGE (infinite-theater-3d): only the killer and
 	// victim pairs ([EvenementDeFil]) were kept before; a ping is a one-player event.
