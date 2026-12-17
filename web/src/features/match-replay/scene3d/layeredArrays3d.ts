@@ -563,10 +563,11 @@ const GLOW_INJECTION = ['#include <emissivemap_fragment>', `#include <emissivema
  * program does (mergedCutDepth) and writes a constant grey before any layer is read: the raster
  * and quad cost of the merged surfaces with no shading. Placed ahead of the layers' surface (the
  * map_fragment injection, which follows it); the shadow gate goes after three's shadow functions.
+ * mapCut off (uMapTermsB.w 0) skips the cut on this path as well: the raster alone.
  */
 const MAP_FLAT_INJECTION = [
   '#include <map_fragment>',
-  `if (uMapTermsB.z < 0.5) {\ngRow = int(vRow + 0.5);\nstretchLayers(P_TEXEL(${CLIP_TEXEL}).z > 0.5);\ngDx = dFdx(vCouche) * gStretch;\ngDy = dFdy(vCouche) * gStretch;\ngMx = dFdx(vMacro);\ngMy = dFdy(vMacro);\n#ifdef USE_ALPHATEST\nif (mergedCutAlpha() < alphaTest) discard;\n#endif\ngl_FragColor = vec4(0.5, 0.5, 0.5, 1.0);\nreturn;\n}\n#include <map_fragment>`,
+  `if (uMapTermsB.z < 0.5) {\nif (uMapTermsB.w > 0.5) {\ngRow = int(vRow + 0.5);\nstretchLayers(P_TEXEL(${CLIP_TEXEL}).z > 0.5);\ngDx = dFdx(vCouche) * gStretch;\ngDy = dFdy(vCouche) * gStretch;\ngMx = dFdx(vMacro);\ngMy = dFdy(vMacro);\n#ifdef USE_ALPHATEST\nif (mergedCutAlpha() < alphaTest) discard;\n#endif\n}\ngl_FragColor = vec4(0.5, 0.5, 0.5, 1.0);\nreturn;\n}\n#include <map_fragment>`,
 ] as const
 const MAP_SHADOW_INJECTION = ['#include <clipping_planes_pars_fragment>', `${MAP_SHADOW_GATE}#include <clipping_planes_pars_fragment>`] as const
 

@@ -120,8 +120,16 @@ const float LAMP_SHADOW_BIAS = ${LAMP_SHADOW_BIAS.toFixed(6)};
 const float LAMP_SHADOW_RADIUS = ${(FORGE_SHADOW_FILTER_WIDTH / FORGE_STATIC_SHADOW_RESOLUTION).toFixed(8)};
 const vec2 LAMP_GOBO_FADE = vec2(${FORGE_STATIC_GOBO_FADE[0].toFixed(1)}, ${FORGE_STATIC_GOBO_FADE[1].toFixed(1)});
 const vec2 LAMP_DYNAMIC_SHADOW_FADE = vec2(${DYNAMIC_SHADOW_FADE[0].toFixed(1)}, ${DYNAMIC_SHADOW_FADE[1].toFixed(1)});
+// The atlas texel at a linear offset. Its row and column come without an integer divide or
+// modulo, which Direct3D under ANGLE emulates in many instructions (and this runs for every record
+// texel, index texel, gobo tap and shadow tap of every lamp, per pixel): a float quotient, exact to
+// within one row below 2^24 texels (the atlas's ATLAS_MAX_TEXELS), then one exact correction.
+// lampAtlasCoord in clusteredLights.ts is its CPU twin.
 vec4 lampTexelIn(int offset, int width) {
-  return texelFetch(uBakedIrr, ivec2(offset % width, offset / width), 0);
+  int row = int(float(offset) / float(width));
+  int col = offset - row * width;
+  if (col < 0) { row -= 1; col += width; } else if (col >= width) { row += 1; col -= width; }
+  return texelFetch(uBakedIrr, ivec2(col, row), 0);
 }
 vec4 lampTexel(int offset) {
   return lampTexelIn(offset, int(uBakedSize.x));

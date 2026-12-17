@@ -22,7 +22,8 @@ import type { PerfToggles } from './perfToggles3d'
  *  uMapTermsA: x lamps (clustered lamp loop), y baked (indirect light lookup), z layers (blend
  *              beyond the first layer), w detail (normal maps and the detail block)
  *  uMapTermsB: x shadow sample (three's getShadow), y fog (the material's level fog), z flat
- *              (constant color right after the alpha cut), w unused
+ *              (constant color right after the alpha cut), w cut (0: the flat path skips its alpha
+ *              cut as well; read only on the flat path)
  */
 
 export const MAP_TERM_UNIFORMS = {
@@ -33,9 +34,9 @@ export const MAP_TERM_UNIFORMS = {
 const on = (b: boolean) => (b ? 1 : 0)
 
 /** setMapTerms writes the knobs into the shared uniforms (in place: no new value objects). */
-export function setMapTerms(k: Pick<PerfToggles, 'mapLamps' | 'mapBaked' | 'mapLayers' | 'mapDetail' | 'mapShadowSample' | 'mapFog' | 'mapFlat'>): void {
+export function setMapTerms(k: Pick<PerfToggles, 'mapLamps' | 'mapBaked' | 'mapLayers' | 'mapDetail' | 'mapShadowSample' | 'mapFog' | 'mapFlat' | 'mapCut'>): void {
   MAP_TERM_UNIFORMS.uMapTermsA.value.set(on(k.mapLamps), on(k.mapBaked), on(k.mapLayers), on(k.mapDetail))
-  MAP_TERM_UNIFORMS.uMapTermsB.value.set(on(k.mapShadowSample), on(k.mapFog), on(k.mapFlat), 1)
+  MAP_TERM_UNIFORMS.uMapTermsB.value.set(on(k.mapShadowSample), on(k.mapFog), on(k.mapFlat), on(k.mapCut))
 }
 
 /** The merged program's declarations (fragmentHead): the uniforms and the MAP_TERMS switch the shared chunks test. */

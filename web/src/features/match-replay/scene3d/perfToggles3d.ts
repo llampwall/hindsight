@@ -44,6 +44,8 @@ import { readStoredFlag, subscribePreference, subscribeReset } from '../settings
  *    shading (mapTerms3d, uniforms the merged program branches on, never a new program): the clustered lamp loop,
  *    the baked indirect light, the layer blend beyond the first layer, the normal maps and detail block (flat normals),
  *    three's shadow map lookups, the material's level fog, and (mapFlat off) a constant color right after the alpha cut
+ *  - mapCut: with mapFlat off only, off skips that alpha cut too (mapTerms3d uMapTermsB.w), so the flat bound splits into
+ *    the cut and the raster under it; with mapFlat on it changes nothing
  *  - pixelRatio: a number forces the drawing buffer's pixel ratio; null keeps the view's own
  */
 
@@ -80,6 +82,7 @@ export interface PerfToggles {
   mapShadowSample: boolean
   mapFog: boolean
   mapFlat: boolean
+  mapCut: boolean
   pixelRatio: number | null
 }
 
@@ -118,10 +121,11 @@ export const PERF_TOGGLES_DEFAULT: Readonly<PerfToggles> = Object.freeze({
   mapShadowSample: true,
   mapFog: true,
   mapFlat: true,
+  mapCut: true,
   pixelRatio: null,
 })
 
-const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat'] as const
+const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut'] as const
 
 /** The pixel ratios accepted from the console. */
 const RATIO_MIN = 0.25

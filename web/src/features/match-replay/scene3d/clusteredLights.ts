@@ -306,6 +306,67 @@ export function fitLampGrid(lamps: readonly PlacedLight[], width: number, base: 
   return null
 }
 
+/**
+ * lampAtlasCoord: the CPU twin of the shader's `lampTexelIn` row and column, for its tests. The
+ * quotient goes through float32 as the GPU's does (`quotientError` adds the GPU's own rounding, up
+ * to one row either way), then one exact correction.
+ */
+export function lampAtlasCoord(offset: number, width: number, quotientError = 0): [number, number] {
+  let row = Math.trunc(Math.fround(Math.fround(offset) / Math.fround(width))) + quotientError
+  let col = offset - row * width
+  if (col < 0) { row -= 1; col += width } else if (col >= width) { row += 1; col -= width }
+  return [col, row]
+}
+
+/** What the lamp grid holds, for `window.__it3dLampGrid` (lamp loop cost work, PERFORMANCE.md). */
+export interface LampGridStats {
+  lamps: number
+  cellSize: number
+  dims: [number, number, number]
+  cells: number
+  nonEmpty: number
+  meanPerNonEmpty: number
+  maxPerCell: number
+  maxBeforeCap: number
+  overflow: number
+  shadowTiles: number
+  /** Cells by list length: [1-4, 5-8, 9-16, 17-32]. */
+  histogram: [number, number, number, number]
+}
+
+export function lampGridStats(grid: LampGrid, lamps: number, shadowTiles: number): LampGridStats {
+  const histogram: [number, number, number, number] = [0, 0, 0, 0]
+  let nonEmpty = 0, entries = 0, maxPerCell = 0
+  for (const cell of grid.cells) {
+    const n = cell.length
+    if (!n) continue
+    nonEmpty++
+    entries += n
+    maxPerCell = Math.max(maxPerCell, n)
+    histogram[n <= 4 ? 0 : n <= 8 ? 1 : n <= 16 ? 2 : 3]++
+  }
+  return {
+    lamps,
+    cellSize: grid.size,
+    dims: [grid.dims.x, grid.dims.y, grid.dims.z],
+    cells: grid.cells.length,
+    nonEmpty,
+    meanPerNonEmpty: nonEmpty ? Math.round((entries / nonEmpty) * 100) / 100 : 0,
+    maxPerCell,
+    maxBeforeCap: grid.maxBeforeCap,
+    overflow: grid.overflow,
+    shadowTiles,
+    histogram,
+  }
+}
+
+declare global {
+  interface Window {
+    /** The current map's lamp grid (`lampGridStats`), written when its light is built. */
+    __it3dLampGrid?: LampGridStats
+  }
+}
+
 /** Returns the indices of the cell containing a world point. */
 export function cellLamps(grid: LampGrid, point: THREE.Vector3): number[] {
   const p = point.clone().sub(grid.min).divideScalar(grid.size).floor()

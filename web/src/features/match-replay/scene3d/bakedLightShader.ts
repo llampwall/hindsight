@@ -17,7 +17,7 @@
  */
 import * as THREE from 'three'
 import { trackArrayValue } from './arrayUniformCache3d'
-import { appendLampData, buildLampGrid, fitLampGrid, LAMP_CELL_MAX, LAMP_CELL_SIZE } from './clusteredLights'
+import { appendLampData, buildLampGrid, fitLampGrid, LAMP_CELL_MAX, LAMP_CELL_SIZE, lampGridStats } from './clusteredLights'
 import { renderLampShadows, shadowNearFar, type LampShadowTile } from './lampShadows3d'
 import { DIRECT_SPECULAR_STATEMENT, GAME_LOBE_HEAD, GAME_METAL_STATEMENT, LAMP_APPLY, LAMP_HEAD, LIGHTS_PHYSICAL_FRAGMENT } from './clusteredLightShader'
 import type { PlacedLight } from './placedLights'
@@ -1147,6 +1147,7 @@ export class BakedLight {
     this.hasLamps = offsets !== null
     this.lamps = lamps
     this.shadowTiles = offsets?.shadows ?? []
+    if (typeof window !== 'undefined') window.__it3dLampGrid = lampGridStats(grid, offsets ? lamps.length : 0, this.shadowTiles.length)
     // The moments go below the lamp data (its offsets and row budget unchanged); when they cannot,
     // every region keeps the plain path.
     const moments = appendMoments(atlas, regions)
