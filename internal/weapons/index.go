@@ -561,7 +561,10 @@ const EquipmentRuleCurrent = 2
 // 50724b27) with their sizes; a 126 library has none, so the player outline fill draws unpatterned.
 // 128 (feat/equipment-overlays): the activation clips are read from the sets' overlay tables (set
 // record +0x1c); a 127 library baked none (it looked for them among the actions).
-const SchemaCurrent = 128
+// 129 (fix/firing-effects): a Library-read system whose texture has a pixel format the writer does
+// not convert is left out alone (lib_effects.go libSystems); a 128 library dropped every system of
+// that effect, so the S7's firing effect cf6e9c21 and four others drew their lights alone.
+const SchemaCurrent = 129
 
 // NewIndex builds the library index for the built model keys (weapon families only; the Spartan
 // is always present by its fixed key).
