@@ -94,6 +94,9 @@ type FluxVueA struct {
 	// l ordre ([messageAppelDeJoueur]). LOCAL-CHANGE (infinite-theater-3d) : jusqu ici lus pour
 	// rester alignes puis jetes ; voir [lecture.MessagePlayerCallout] pour ce qui est etabli.
 	Pings []lecture.MessagePlayerCallout
+	// Activations: the `biped_equipment_activation` messages read (genre 30), in order
+	// ([messageDActivation]). LOCAL-CHANGE (infinite-theater-3d, 2026-12-16).
+	Activations []lecture.MessageDActivation
 	// Evenements: every `PlayerGameEventSmall` read (genre 82), whatever its participants.
 	// LOCAL-CHANGE (infinite-theater-3d): the pings live there (grammar/pings.go).
 	Evenements []lecture.EvenementCourt
@@ -191,6 +194,8 @@ func recueillirLeMessage(br *Lecteur, out *FluxVueA, genre, debut int) {
 		out.Actions = append(out.Actions, messageDAction(br, genre, debut))
 	case genre == GenreAppelDeJoueur:
 		out.Pings = append(out.Pings, messageAppelDeJoueur(br, debut))
+	case genre == GenreActivationDEquipement: // LOCAL-CHANGE (infinite-theater-3d)
+		out.Activations = append(out.Activations, messageDActivation(br, debut))
 	}
 }
 

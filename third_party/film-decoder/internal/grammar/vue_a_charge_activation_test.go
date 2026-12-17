@@ -115,3 +115,32 @@ func TestChargeActivationDEquipementLitSaLargeur(t *testing.T) {
 		t.Error("genre 30 has no payload reader")
 	}
 }
+
+// TestChargeActivationDEquipementGardeSesValeurs: the reader keeps every value it reads, and the
+// collected message carries the message references as lives under genre 30's domains (4, 8, 7).
+// Constructed bytes (activationBits), not a real film.
+func TestChargeActivationDEquipementGardeSesValeurs(t *testing.T) {
+	br := LecteurSur(activationBits(true, 0, 0, false, true))
+	if !chargeActivationDEquipement(br) {
+		t.Fatal("payload refused")
+	}
+	m := br.activationLue
+	if !m.HasHandle || m.Handle != 0xdeadbeef || m.Variant != 0x734ac9f4 || m.Mode != 0 ||
+		m.Valeur10 != 0x3fff || m.Drapeau16 || m.Valeur17 != 5 || m.Valeur0C != 9 || m.Valeur15 != 3 ||
+		m.Cible || !m.HasPosition || m.Position != [3]uint16{0x1234, 0x5678, 0x9abc} {
+		t.Fatalf("kept values %+v", m)
+	}
+
+	br = LecteurSur(activationBits(false, 3, 1, true, false, activationTarget{kind: 2}))
+	chargeActivationDEquipement(br)
+	if m := br.activationLue; m.HasHandle || m.Mode != 3 || !m.Drapeau16 || m.Valeur17 != 0xFF || !m.Cible || m.HasPosition {
+		t.Fatalf("mode 3 kept values %+v", m)
+	}
+
+	br.refsDuMessage = [3]refDeMessage{{presente: true, index: 7, gen: 1}, {}, {presente: true, index: 3}}
+	got := activationDuMessage(42, messageDActivation(br, 100))
+	if got.TimestampUS != 42 || !got.HasRef[0] || got.HasRef[1] || !got.HasRef[2] ||
+		got.Refs[0].Slot != 7+baseDuDomaine(4) || got.Refs[0].Gen != 1 || got.Refs[2].Slot != 3 || got.Mode != 3 {
+		t.Fatalf("published %+v", got)
+	}
+}
