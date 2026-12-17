@@ -106,7 +106,30 @@ type faitsQuiBornentUneVie struct {
 	mortsParJoueur map[uint64][]int64
 	// fb : le compteur de replis de la cuisson (nil-safe).
 	fb *fallback.Compteur
+	// coupures: when non-nil, every gap decision of a NAMED life is appended here (what closed
+	// it, or why it stayed one life), for the decode log. LOCAL-CHANGE (infinite-theater-3d).
+	coupures *[]coupureLue
 }
+
+// coupureLue is one gap decision of a named life: the slot, the player, the gap on the film's
+// clock (microseconds) and its motif (motifCoupure*). LOCAL-CHANGE (infinite-theater-3d).
+type coupureLue struct {
+	slot      uint32
+	xuid      uint64
+	de, a     int64
+	motif     string
+	creations int // the slot's creation records read in the whole film
+}
+
+// The motifs of a gap decision. LOCAL-CHANGE (infinite-theater-3d).
+const (
+	motifCoupureMort       = "written_death"
+	motifCoupureApparition = "body_creation"
+	motifCoupureManche     = "round_boundary"
+	motifCoupureRepli      = "fallback_no_death_of_player"
+	motifLacune            = "gap_same_life"
+	motifLacuneMemeCorps   = "gap_same_body_no_creation"
+)
 
 // decouperAuxFaitsEcrits relit l'echafaudage de [buildLifeSpans] et ne garde que les coupures
 // que le film ECRIT. Les sejours d'une coupure refermee fusionnent en UNE vie.
@@ -128,7 +151,11 @@ func decouperAuxFaitsEcrits(lives []lifeSpan, in faitsQuiBornentUneVie) []lifeSp
 		l := lives[i]
 		n := len(out)
 		if n > 0 && out[n-1].slot == l.slot {
-			cause := causeDeLaCoupure(out[n-1], l, creaParSlot[l.slot], in)
+			cause, motif := causeDeLaCoupure(out[n-1], l, creaParSlot[l.slot], in)
+			if in.coupures != nil && out[n-1].xuid != 0 {
+				*in.coupures = append(*in.coupures, coupureLue{slot: l.slot, xuid: out[n-1].xuid,
+					de: out[n-1].to, a: l.from, motif: motif, creations: len(creaParSlot[l.slot])})
+			}
 			if cause == "" {
 				// LA COUPURE N'EST PAS ECRITE : le trou devient une LACUNE de la MEME vie. Le
 				// sejour qui suit prolonge celui qui precede — meme corps, meme vie.
@@ -156,31 +183,42 @@ func decouperAuxFaitsEcrits(lives []lifeSpan, in faitsQuiBornentUneVie) []lifeSp
 // L'ORDRE EST FIXE (D14 b) : les trois lectures d'abord, le repli ensuite — et ce repli-ci ne
 // s'ouvre que sur un SILENCE mesure (aucune mort ecrite de ce joueur dans tout le film), jamais
 // sur un desaccord avec une lecture.
-func causeDeLaCoupure(prec, suiv lifeSpan, creations []uint64, in faitsQuiBornentUneVie) string {
+func causeDeLaCoupure(prec, suiv lifeSpan, creations []uint64, in faitsQuiBornentUneVie) (string, string) {
 	if mortEcriteDansLeTrou(prec, suiv, in) {
-		return CauseVieMort
+		return CauseVieMort, motifCoupureMort
 	}
+	creeAvant := false
 	for _, t := range creations {
 		// APPARITION ECRITE : un corps NEUF commence dans le trou. Le record precede la premiere
 		// position repliquee du sejour qu'il ouvre (mesure du lot E2), il tombe donc dans le trou.
 		if int64(t) > prec.to && int64(t) <= suiv.from {
-			return CauseVieCoupure
+			return CauseVieCoupure, motifCoupureApparition
 		}
+		creeAvant = creeAvant || int64(t) <= prec.to
 	}
 	for _, m := range in.manches {
 		// FIN DE MANCHE : tout le monde reapparait SANS qu'aucune mort soit ecrite.
 		if m >= prec.to && m <= suiv.from {
-			return CauseVieCoupure
+			return CauseVieCoupure, motifCoupureManche
 		}
 	}
 	if len(in.mortsParJoueur[prec.xuid]) == 0 {
+		// LOCAL-CHANGE (infinite-theater-3d): a NAMED player whose slot's body creation the film
+		// writes before the gap, and no new creation inside it, keeps the same body across the
+		// gap: no death is written, no new body is written, so nothing ends the life. The gap
+		// stays a lacuna. Without this a player who never dies in the film (a solo custom game)
+		// lost his life at every replication silence over 5 s, e.g. standing still cloaked on a
+		// pad (e67b8f52, doc 70.6 s to about 78 s), and the ledger listed it as a death.
+		if prec.xuid != 0 && creeAvant {
+			return "", motifLacuneMemeCorps
+		}
 		// REPLI NOMME ET COMPTE (D14) : le film n'ecrit AUCUNE mort de ce joueur — rien ne borne
 		// ses vies, et le seuil de trou reste la seule voie. Une vie SANS identite lue tombe ici
 		// aussi, et pour la meme raison : sans joueur, pas de mort a lui rapporter.
 		in.fb.Declenche(fallback.NomVieCoupeeAuTrouDeReplication)
-		return CauseVieCoupure
+		return CauseVieCoupure, motifCoupureRepli
 	}
-	return ""
+	return "", motifLacune
 }
 
 // mortEcriteDansLeTrou dit si le fil des morts porte une mort DU JOUEUR DE CETTE VIE dans la

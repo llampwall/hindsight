@@ -93,4 +93,7 @@ package replay
 // landed on (`damages[].region`, document_actions_joueur.go); a 154 artifact has none.
 // LOCAL-CHANGE (infinite-theater-3d, equipment-activation): 155 -> 156, `equipmentActivations`, every
 // genre 30 `biped_equipment_activation` the film records, raw; a 155 artifact has none.
-const SchemaVersion = 156
+// LOCAL-CHANGE (infinite-theater-3d, false-death): 156 -> 157, a named player's replication gap with
+// no written death and no new body creation in it stays one life when his slot's creation is read
+// (lives_decoupe.go); a 156 artifact cut such a life at the gap (cause unread in the ledger).
+const SchemaVersion = 157
