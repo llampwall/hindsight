@@ -414,13 +414,18 @@ export function colorAt(p: GeneratorColor, table: readonly (readonly number[])[]
 }
 
 /**
- * termColor: one of the vertex shader's color terms (66fd2829 lines 1116-1144, the Library's
- * shield.js `termColor`): its slot's color (`slotColor`) times its intensity, times the property's
- * own color `own` unless the slot replaces it (a slot above 0 on a generator that does not tint).
- * `own` null is white (a library before schema 26 carries no colors).
+ * termColor: one of the vertex shader's color terms (66fd2829 lines 1116-1252, the same for all
+ * five; the Library's `libtool shieldgen` prints each term's meaning per generator):
+ * colorOverrides[mode] x intensity x lerp(own, 1, tint ? 0 : saturate(mode)). So mode 0 keeps the
+ * property's own color, a mode above 0 without the tint flag REPLACES it with the slot's color (the
+ * own color, an impactColor table included, is not read), and with the tint flag multiplies it.
+ * `own` null is white (a library before schema 26 carries no colors). `desaturation` is the
+ * evaluated colorOverrideDesaturation property (instance byte 80, lines 1032-1077); its constant
+ * when not given.
  */
-export function termColor(g: ShieldGenerator, mode: number, intensity: number, team: THREE.Color, out: THREE.Color, own: THREE.Color | null = null): THREE.Color {
-  slotColor(mode, team, constantOf(g.colorOverrideDesaturation, 0), out).multiplyScalar(intensity)
+export function termColor(g: ShieldGenerator, mode: number, intensity: number, team: THREE.Color, out: THREE.Color, own: THREE.Color | null = null,
+  desaturation = constantOf(g.colorOverrideDesaturation, 0)): THREE.Color {
+  slotColor(mode, team, desaturation, out).multiplyScalar(intensity)
   const replace = !g.tintInsteadOfReplace && mode > SLOT_NONE
   if (!replace && own) out.multiply(own)
   return out
