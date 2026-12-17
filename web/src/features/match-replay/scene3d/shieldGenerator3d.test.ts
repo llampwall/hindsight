@@ -186,6 +186,10 @@ describe('the generator shader helpers', () => {
     termColor(hitEntry(), 0, 2, TEAM, out, own)
     expect([out.r, out.g, out.b]).toEqual([1, 2, 0.5])
     expect(termColor(hitEntry(), 3, 0, TEAM, out).getHex()).toBe(0)
+    // The evaluated desaturation, when given, wins over the property's constant.
+    termColor(hitEntry(), 3, 1, TEAM, out, own, 1)
+    const grey = +(0.2125 + 0.0721).toFixed(4)
+    expect([out.r, out.g, out.b].map((v) => +v.toFixed(4))).toEqual([grey, grey, grey])
   })
 
   it('shieldExposure: lerp(1, alt, amount) over the view exposure, 1 with the view standing in', () => {

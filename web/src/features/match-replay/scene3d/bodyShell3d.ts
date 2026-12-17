@@ -570,7 +570,9 @@ function showImpact(shell: BodyShell, fx: BodyFxState): void {
   if (!look || n === 0) return
   // The engine's shieldVitality is the object's shield at the frame (INFERRED: the current value, not
   // the value when each hit landed). On efge 70e04608 the hit term is team color replacing its own
-  // (tint off, mode 3), so impactColor does not reach the screen there (libtool shieldgen ce809021).
+  // (tint off, mode 3: lerp(own, 1, saturate(3)) = 1, vertex 66fd2829 lines 1116-1144), so its
+  // impactColor table by shieldVitality is never read by the game either (libtool shieldgen
+  // ce809021 prints "REPLACED"). The value is kept for a generator that tints or uses mode 0.
   setGenerator(shell.material, look, fx.teamColor, null, fx.shield.value)
 }
 
@@ -602,9 +604,10 @@ function setGenerator(material: THREE.ShaderMaterial, look: ShieldHitLook, team:
   u.uBlendMode.value = g.noiseBlendMode
   // The hit's color is its slot's (or its own, slot 0); its strength is per hit (uImpactGlow). The
   // flat term's own color is the generator's flatColor.
-  termColor(g, g.edgeColorMode, at(g.edgeGlowIntensity), team, u.uEdgeCol.value as THREE.Color, own(g.edgeGlowColor))
-  termColor(g, g.plasmaCenterColorMode, at(g.plasmaCenterIntensity), team, u.uCenterCol.value as THREE.Color, own(g.plasmaColor))
-  termColor(g, g.plasmaEdgeColorMode, at(g.plasmaEdgeIntensity), team, u.uPlasmaEdgeCol.value as THREE.Color, own(g.plasmaEdgeColor))
-  termColor(g, g.hitColorMode, 1, team, u.uHitCol.value as THREE.Color, own(g.impactColor))
-  termColor(g, g.flatColorMode, at(g.flatColorIntensity), team, u.uFlatCol.value as THREE.Color, FLAT.fromArray(g.flatColor))
+  const desat = at(g.colorOverrideDesaturation)
+  termColor(g, g.edgeColorMode, at(g.edgeGlowIntensity), team, u.uEdgeCol.value as THREE.Color, own(g.edgeGlowColor), desat)
+  termColor(g, g.plasmaCenterColorMode, at(g.plasmaCenterIntensity), team, u.uCenterCol.value as THREE.Color, own(g.plasmaColor), desat)
+  termColor(g, g.plasmaEdgeColorMode, at(g.plasmaEdgeIntensity), team, u.uPlasmaEdgeCol.value as THREE.Color, own(g.plasmaEdgeColor), desat)
+  termColor(g, g.hitColorMode, 1, team, u.uHitCol.value as THREE.Color, own(g.impactColor), desat)
+  termColor(g, g.flatColorMode, at(g.flatColorIntensity), team, u.uFlatCol.value as THREE.Color, FLAT.fromArray(g.flatColor), desat)
 }
