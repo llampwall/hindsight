@@ -42,6 +42,7 @@ import { DEPTH_FOG_BEGIN, DEPTH_FOG_END, DEPTH_FOG_PARS, DEPTH_FOG_UNIFORMS, wit
 import { ATMO_UNIFORMS } from './atmosphere3d'
 import { LIGHT_TERM_FILL_APPLY, LIGHT_TERM_FILL_PARS, LIGHT_TERM_UNIFORMS, syncLightTerms } from './lightTerms3d'
 import { sessionBlankProbe, sessionPmrem } from './sessionPmrem3d'
+import { mapTermGate } from './mapTerms3d'
 
 const SHADOW_SIZE = 4096
 // Environment probes: at most PROBE_MAX, spaced at least PROBE_SPACING (u) apart.
@@ -692,6 +693,7 @@ function graftLevelFog(fragment: string): string {
     .replace(
       '#include <fog_pars_fragment>',
       `#include <fog_pars_fragment>
+${mapTermGate('MAP_FOG_ON', 'uMapTermsB.y')}
 uniform float levelFogDensity;
 uniform float levelFogNear;
 uniform float levelFogFar;
@@ -744,7 +746,7 @@ ${LEVEL_FOG_AIR}
 ${DEPTH_FOG_BEGIN}
   // The fog start plane (depthFogPast, DEPTH_FOG_BEGIN) cuts this fog too: the game's one plane
   // gates the height and the volumetric fog together (0x140ac03c7, 0x140ac03e1).
-  if (levelFogEnabled > 0.5 && depthFogParams.w > 0.5 && depthFogPast) {
+  if (MAP_FOG_ON && levelFogEnabled > 0.5 && depthFogParams.w > 0.5 && depthFogPast) {
     // The game's froxel slices are view-depth planes from near to far (262d576b:584-623), the
     // composite fades by view depth (54a97903:490-512), while the light ramps read the ray's own
     // distance (262d576b:667-672, 860-884) and the extinction its length (7c94a8b3:291-307). So
@@ -793,7 +795,7 @@ ${DEPTH_FOG_END}
     .replace(
       '#include <fog_fragment>',
       `#ifdef USE_FOG
-  if (levelFogEnabled <= 0.5 && depthFogParams.w > 0.5) {
+  if (MAP_FOG_ON && levelFogEnabled <= 0.5 && depthFogParams.w > 0.5) {
     #ifdef FOG_EXP2
     float fogFactor = 1.0 - exp(-fogDensity * fogDensity * vFogDepth * vFogDepth);
     #else

@@ -40,6 +40,10 @@ import { readStoredFlag, subscribePreference, subscribeReset } from '../settings
  *  - casterVerify: off by default; on, every sight cast of the surface caster (surfaceCaster3d)
  *    also runs the old path (never lists a cube), returns that answer and records any difference on
  *    `window.__it3dCasterVerify` (`casterVerifyOn`, read at each sight cast)
+ *  - mapLamps, mapBaked, mapLayers, mapDetail, mapShadowSample, mapFog, mapFlat: one term each of the map's merged-surface
+ *    shading (mapTerms3d, uniforms the merged program branches on, never a new program): the clustered lamp loop,
+ *    the baked indirect light, the layer blend beyond the first layer, the normal maps and detail block (flat normals),
+ *    three's shadow map lookups, the material's level fog, and (mapFlat off) a constant color right after the alpha cut
  *  - pixelRatio: a number forces the drawing buffer's pixel ratio; null keeps the view's own
  */
 
@@ -69,6 +73,13 @@ export interface PerfToggles {
   probeVolumes: boolean
   rayVerify: boolean
   casterVerify: boolean
+  mapLamps: boolean
+  mapBaked: boolean
+  mapLayers: boolean
+  mapDetail: boolean
+  mapShadowSample: boolean
+  mapFog: boolean
+  mapFlat: boolean
   pixelRatio: number | null
 }
 
@@ -100,10 +111,17 @@ export const PERF_TOGGLES_DEFAULT: Readonly<PerfToggles> = Object.freeze({
   probeVolumes: true,
   rayVerify: false,
   casterVerify: false,
+  mapLamps: true,
+  mapBaked: true,
+  mapLayers: true,
+  mapDetail: true,
+  mapShadowSample: true,
+  mapFog: true,
+  mapFlat: true,
   pixelRatio: null,
 })
 
-const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify'] as const
+const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat'] as const
 
 /** The pixel ratios accepted from the console. */
 const RATIO_MIN = 0.25

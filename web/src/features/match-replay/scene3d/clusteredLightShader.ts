@@ -2,6 +2,7 @@
 import { DYNAMIC_SHADOW_FADE, FORGE_SHADOW_FILTER_WIDTH, FORGE_STATIC_GOBO_FADE, FORGE_STATIC_SHADOW_RESOLUTION, LAMP_SHADOW_BIAS, LAMP_SHADOW_DISC } from './lampShadows3d'
 import { LAMP_RECORD_TEXELS, MAX_CELL_LAMPS } from './clusteredLights'
 import { AO_OMNI_WEIGHT, AO_SPOT_WEIGHT } from './indirectAo3d'
+import { mapTermGate } from './mapTerms3d'
 
 /**
  * The game's direct-light lobe, shared by the sun and every local light (forward pass f4a173c7: the
@@ -199,7 +200,8 @@ export const LAMP_FOLIAGE = /* glsl */ `
 
 export const LAMP_APPLY = /* glsl */ `
 #if defined( RE_Direct )
-if (uBakedOn > 0.5) {
+${mapTermGate('MAP_LAMPS_ON', 'uMapTermsA.x')}
+if (uBakedOn > 0.5 && MAP_LAMPS_ON) {
   ivec3 lampCell = ivec3(floor((vBakedWorld - uLampMin) / uLampCellSize));
   if (all(greaterThanEqual(lampCell, ivec3(0))) && all(lessThan(lampCell, uLampDims))) {
     int lampCellIndex = lampCell.x + uLampDims.x * (lampCell.y + uLampDims.y * lampCell.z);
