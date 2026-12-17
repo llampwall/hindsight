@@ -11,7 +11,8 @@ import { scriptOutlines, type CameraScript } from './cameraScript3d'
 import { BodyFx3d } from './bodyFx3d'
 import { buildBodyShadow, maskMergeOf } from './bodyShadow3d'
 import type { BodyFxState } from './bodyShell3d'
-import { distanceRamp, lineAlpha, maskDrawOf, MAX_WEIGHT_PX, Outline3d, projectedHeightPx, SPECTATOR_OUTLINE, STAND_BELOW_PX, weightPx } from './outline3d'
+import { distanceRamp, fillAlpha, LINE_INTENSITY, lineAlpha, maskDrawOf, MAX_WEIGHT_PX, Outline3d, PLAYER_FILL, projectedHeightPx, SPECTATOR_OUTLINE, STAND_BELOW_PX, weightPx } from './outline3d'
+import { OUTLINE_PATTERN_SLOTS, parseOutlinePatterns, patternOffset, patternScale } from './outlinePatterns3d'
 import { LINE_FRAGMENT, SUBJECT_FRAGMENT } from './outlineShaders3d'
 import { skeletonOf, STAND_LIMBS, StandFigure } from './outlineStand3d'
 import { PlayerHide } from './playerHide3d'
@@ -151,6 +152,39 @@ describe('Outline3d — who enters the mask, and how', () => {
     for (const g of [behind, near, far, capsule]) o.add(g, fx(false))
     expect(o.plan(440)).toEqual(['skip', 'whole', 'stand', 'whole'])
     o.dispose()
+  })
+})
+
+describe('the player fill (shbc c6e4eae7)', () => {
+  it('A is opacity x the 0..30 u fade to 0 x the pattern factor', () => {
+    expect(fillAlpha(0, 1)).toBe(1)
+    expect(fillAlpha(15, 1)).toBeCloseTo(0.5)
+    expect(fillAlpha(30, 1)).toBe(0)
+    expect(fillAlpha(0, 0.8, 0.5)).toBeCloseTo(0.4)
+    expect(PLAYER_FILL.intensity).toBe(0.3)
+    expect(LINE_INTENSITY).toEqual({ ally: 2, enemy: 1.6 })
+  })
+
+  it('the patterns are the osgd slots, their uv per pixel scale / the bitmap size, the scroll velocity / size x time modulo 1', () => {
+    expect(OUTLINE_PATTERN_SLOTS.map((s) => s.bitmap)).toEqual(['10e083fe', 'e97972df', '10e083fe', '50724b27'])
+    const files = parseOutlinePatterns({ outline_patterns: { textures: [
+      { id: '10e083fe', file: 'fx-10e083fe.png', srgb: false, width: 64, height: 64 },
+      { id: 'e97972df', file: 'fx-e97972df.png', srgb: false, width: 64, height: 64 },
+      { id: '50724b27', file: 'fx-50724b27.png', srgb: true, width: 256, height: 256 },
+    ] } })
+    expect(files?.get('50724b27')).toMatchObject({ srgb: true, width: 256 })
+    expect(parseOutlinePatterns({ outline_patterns: null })).toBeNull()
+    // Before the library's bitmaps arrive each slot is a 1 x 1 white texel.
+    expect(patternScale(0)).toEqual([0.1, 0.1])
+    expect(patternOffset(2, 0.5)).toEqual([0, 0])
+  })
+
+  it('the mask carries the pattern factor; the line pass composites the fill in linear light before the line', () => {
+    expect(SUBJECT_FRAGMENT).toContain('gl_FragColor = vec4(uSide.xy, p, vDepth)')
+    expect(SUBJECT_FRAGMENT).toContain('1.0 + influence * (textureLod(t, q * scale + offset, 0.0).r - 1.0)')
+    expect(LINE_FRAGMENT).toContain('uBlend.x * ramp(here.a, uFillFade) * here.b')
+    expect(LINE_FRAGMENT).toContain('inkOf(here) * uIntensity.z')
+    expect(LINE_FRAGMENT).toContain('toScreen(lin)')
   })
 })
 
