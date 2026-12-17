@@ -8,6 +8,7 @@ import {
   bandMask, colorAt, constantOf, evalCurve, parseShieldEvents, parseShieldHit, plasmaExponent, propertyAt, shieldExposure, slotColor, termColor,
   type GeneratorColor, type GeneratorCurve, type ShieldEventLook, type ShieldGenerator, type ShieldHitLook,
 } from './shieldGenerator3d'
+import { CAMO_OVERLAY_ORDER } from './activeCamo3d'
 import { eventInputs, eventLive, inputOf, makeEventShell, makeHealthShell, showEventShell, showHealthShell, type CamoShieldRow } from './shieldEventShell3d'
 import type { ShieldImpact } from './shieldImpacts3d'
 import { NO_SHIELD_FX } from './shields3d'
@@ -380,6 +381,12 @@ describe('shield events (infinite-library c8fdc47, the trigger table)', () => {
     showEventShell(shell, { look: dark, age: 0.1 }, TEAM, 0)
     expect(shell.meshes.every((m) => !m.visible)).toBe(true)
   })
+  it('draws after a cloaking body\'s camo overlay, which would cover it', () => {
+    const shell = makeEventShell(spartan())
+    expect(shell.meshes.length).toBeGreaterThan(0)
+    expect(shell.meshes.every((m) => m.renderOrder > CAMO_OVERLAY_ORDER)).toBe(true)
+  })
+
   it('plays the camo activate event from a powerup_camo ability use, lit inside its window', () => {
     // b89a996c's shape: the carried object's label family is powerup_camo (the ledger's abilityUse type).
     const doc = { carriedEquipment: [{ slot: 3, r: 8, uses: [2524] }], abilityLabels: { '8': { family: 'powerup_camo' } } }

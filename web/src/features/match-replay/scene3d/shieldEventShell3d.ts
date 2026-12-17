@@ -36,7 +36,17 @@ import {
   type ShieldGenerator,
   type ShieldHealthLook,
 } from './shieldGenerator3d'
+import { CAMO_OVERLAY_ORDER } from './activeCamo3d'
 import { shellDouble, shellSources } from './shellSources3d'
+
+/**
+ * The events' pass draws after a cloaking body's camo overlay (`CAMO_OVERLAY_ORDER`), which writes the
+ * scene copy taken before any transparent pass over the body at alpha = the camo amount: drawn
+ * before it, the camo activate effect's flood (effe b6c254ee event 3, played while the cloak ramps
+ * in) was covered by it. In the game the flood shows over the cloaking body (the 2026-12-16 clip);
+ * that the game's generator pass draws after its camo pass is INFERRED from that.
+ */
+export const EVENT_SHELL_ORDER = CAMO_OVERLAY_ORDER + 1
 
 /** One event playing on a body: its look and its age (s) since the event began. */
 export interface ShieldEventPlay {
@@ -239,6 +249,7 @@ export function makeEventShell(root: THREE.Object3D): ShieldEventShell {
     if (src.geometry.boundingBox) bounds.union(src.geometry.boundingBox)
   }
   const meshes = sources.map((src) => shellDouble(src, material))
+  for (const m of meshes) m.renderOrder = EVENT_SHELL_ORDER
   return { meshes, material, root, center: bounds.isEmpty() ? new THREE.Vector3() : bounds.getCenter(new THREE.Vector3()) }
 }
 
