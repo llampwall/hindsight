@@ -8,7 +8,8 @@
  * `loadMapModel`, the renderer's own KTX2 loader), then draws the meshes as they come out of the
  * load (the exported merged meshes and the instanced draws; the viewer's later `batchDraws` is not
  * run, it needs the scene's lighting) with ONE simple material per base color texture: a
- * MeshStandardMaterial on WebGL, a MeshStandardNodeMaterial on WebGPU. Every mesh's geometry is
+ * MeshBasicMaterial on WebGL, a MeshBasicNodeMaterial on WebGPU (unlit: the merged surfaces carry
+ * no normal attribute). Every mesh's geometry is
  * reduced to float32 position / normal / uv, on both renderers alike, so both draw the same
  * vertices and WebGPU never meets a vertex format it lacks (three-component 8/16-bit).
  *
@@ -249,7 +250,7 @@ async function webglRenderer(canvas: HTMLCanvasElement, width: number, height: n
       if (timer && query) gl.endQuery(timer.TIME_ELAPSED_EXT)
       return { cpu, gpu }
     },
-    makeMaterial: (map, side) => new THREE.MeshStandardMaterial({ map, side, roughness: 0.8, metalness: 0 }),
+    makeMaterial: (map, side) => new THREE.MeshBasicMaterial({ map, side, color: 0xb0b0b0 }),
     makeScene: () => ({ scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(70, width / height, 0.1, 5000) }),
     makeLights: () => lights(THREE),
     ktx2Host: renderer,
@@ -280,7 +281,9 @@ async function webgpuRenderer(canvas: HTMLCanvasElement, width: number, height: 
       return { cpu, gpu }
     },
     makeMaterial: (map, side) => {
-      const m = new W.MeshStandardNodeMaterial({ side, roughness: 0.8, metalness: 0 })
+      // Unlit, as on WebGL: the map's merged surfaces carry no normal attribute, and this measures
+      // submission and pipelines, not lighting.
+      const m = new W.MeshBasicNodeMaterial({ side, color: 0xb0b0b0 })
       if (map) m.map = map as unknown as typeof m.map
       return m as unknown as THREE.Material
     },
@@ -377,8 +380,8 @@ export async function runLab(o: LabOptions): Promise<LabResult> {
       if (!mesh.visible || isShadowOnlyNode(mesh) || (mesh as THREE.Mesh & { isSkinnedMesh?: boolean }).isSkinnedMesh) { counts.skipped++; return }
       const batched = (mesh as unknown as { isBatchedMesh?: boolean }).isBatchedMesh === true
       const instanced = (mesh as THREE.InstancedMesh).isInstancedMesh === true
-      // No normal: the lit material cannot draw it (TSL NormalNode). Skipped on both renderers.
-      if (!mesh.geometry.getAttribute('normal')) { counts.noNormal++; return }
+      // No normal: counted only; the unlit materials draw it on both renderers.
+      if (!mesh.geometry.getAttribute('normal')) counts.noNormal++
       const mats = Array.isArray(mesh.material) ? mesh.material.map(simple) : simple(mesh.material)
       let draw: THREE.Mesh
       if (batched) {
