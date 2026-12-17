@@ -771,3 +771,34 @@ Same reads as above (`perfread.ps1`, `theater.mjs effects`, CPU profiles), app t
 - **Lamp loop (L, Aquarius 28.9 s paused, two rounds):** uLampDims 0 takes the scene pass from 31.5 to 29.6 ms, about 2 ms, as in section 8: perf/lamp-loop did not shrink it.
 - **Where the GPU goes now (INFERRED, nearby frames):** the scene pass costs more per triangle than on pkg93: section 8 had about 52 M scene triangles at 18.6 to 20.3 ms; L at 28.9 s draws 35.2 M at 31.3 ms. Map off takes the scene pass to about 2.5 ms (from 19.5 at a 14 s frame), so the map's shading is the cost, not its geometry. Next: split the map shader's terms (probe volumes read about 2.7 ms, noisy; AO-on-indirect, placed-light terms, fog) on one paused frame with the same seek path.
 - **Measurement rule learned:** a paused comparison across builds needs the same seek path (seek to the time, then pause), and a frame with an effect in view (a grenade fire at 28.9 s after one seek path) is not comparable to one without.
+
+## 12. The map's shading split by term (hindsight-opus, 2026-12-16)
+
+Build: main 0d265bbe (the `mapTerms3d` knobs), Jordan's app, 1920x1080, pixel ratio 1, Aquarius
+139134df seeked to 28.9 s then paused (29.18 s, frame 884), `__it3dPerfOn`. Each row: one knob off,
+70 woken frames, the median of the last 45 of `__it3dPerf.passes.scene.gpuMs`, then the knob back on;
+two runs of the same script (scratchpad `terms.js`, not checked in). Flipping every knob linked nothing
+(`theater.mjs links`: 0 while shown). CONFIRMED as measured.
+
+| Knob off | Scene pass GPU ms, run 1 / run 2 | Against base (about 24.4) |
+|---|---|---|
+| none (base, four reads per run) | 25.1, 24.3, 25.1, 21.4 / 23.5, 24.3, 23.9, 21.8 | |
+| `map` (the whole map) | 5.1 / 5.3 | -19 |
+| `mapFlat` (constant color after the alpha cut) | 13.9 / 14.6 | -10 |
+| `mapLamps` (clustered lamp loop) | 18.9 / 19.5 | -5 |
+| `mapBaked` (baked indirect light) | 21.5 / 21.4 | -3 |
+| `mapLayers` (base layer only) | 22.3 / 21.8 | -2.3 |
+| `mapDetail` (flat normals, no detail) | 21.2 / 24.0 | -3 / 0, unsettled |
+| `probeVolumes` | 24.3 / 23.5 | within noise |
+| `mapShadowSample`, `mapFog` | 24.1 to 24.5 | within noise |
+
+What it says: of the map's about 19 ms, about 10 ms is shading and about 9.5 ms stays with no shading
+at all (the dense front surfaces' raster, partly empty 2x2 quads, the depth prepass and back faces,
+the alpha cut). The lamp loop is the largest shading term, 2.5 times section 11.1's 2 ms. Shadows, fog
+and probe volumes cost nothing measurable here. The last base of each run, read after `map` went off
+and on, is about 2.5 ms lower than the others, both times: not explained (TODO).
+
+For the API question (WebGPU or native D3D12): none of these terms gets cheaper by changing the API
+(INFERRED: the same fragment work on the same GPU). The 9.5 ms with flat shading is where a different
+architecture could matter (a visibility buffer, or GPU culling of the dense surfaces), which WebGL2
+limits and WebGPU or D3D12 would allow.
