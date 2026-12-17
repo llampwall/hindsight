@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+/**
+ * useMapIntro — plays the map's intro flythrough once per open of a stored match, as a matchmade
+ * game shows it before it starts (`mapIntro.ts` compiles the cameras into a camera script).
+ *
+ * When the viewer is released (the match is ready) and the 3D view has lent its camera
+ * (`cameraScriptHost`), it fetches `/api/matches/{id}/intro-cameras`; with any camera, it switches
+ * to the free camera and starts the intro script. The intro ends at its last key, or on a skip:
+ * any key, any pointer press on the player, the "Skip intro" button, or `window.__it3dIntro.skip()`
+ * (tools). Then the camera mode goes back to the page's choice from before, the film to the frame
+ * it was on, and playback runs. A script stopped by anything else (a scrub, a seek, a camera
+ * choice) only puts the camera mode back.
+ *
+ * The film is frozen at document time 0 for the intro. INFERRED: no player has spawned there (the
+ * film opens before anyone is on the map, `playbackStart.ts`), so no player is drawn, as in the
+ * game's flyby before anyone spawns. The page hides the HUD while it plays.
+ *
+ * Only HTML is added (the button): the intro uses the existing camera and draws nothing new.
+ */
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
+
+import { publishAppState } from '../../../lib/appState'
+import type { CameraMode3d } from '../scene3d/replayScene3d'
+import { scriptPlayback, startScript, stopScript, useCameraScriptHost } from '../scene3d/cameraScriptStore'
+import type { CameraScript } from '../scene3d/cameraScript3d'
+import { compileMapIntro, type IntroCamera } from './mapIntro'
+
+declare global {
+  interface Window {
+    /** The map intro, for tools: `skip()` ends a playing intro, or stops one from starting this open. */
+    __it3dIntro?: { skip: () => void; playing: () => boolean }
+  }
+}
+
+/** How often a playing intro is checked for its end or an outside stop (ms). */
+const INTRO_WATCH_MS = 100
+
+export interface MapIntroDeps {
+  matchId: string
+  /** The viewer is held (the match is not ready yet): the intro waits. */
+  held: boolean
+  /** The setting and the page allow an intro this open (a stored match, not a resumed one). */
+  enabled: boolean
+  camera: { mode: CameraMode3d; setMode: (mode: CameraMode3d) => void }
+  frameRef: { current: number }
+  showFrame: (frame: number) => void
+  setPlaying: (on: boolean) => void
+  /** The player element: a pointer press on it skips. */
+  scopeRef: RefObject<HTMLElement | null>
+}
+
+export interface MapIntro {
+  playing: boolean
+  skip: () => void
+}
+
+export function useMapIntro({ matchId, held, enabled, camera, frameRef, showFrame, setPlaying, scopeRef }: MapIntroDeps): MapIntro {
+  const host = useCameraScriptHost()
+  const [playing, setIntroPlaying] = useState(false)
+  const cameraRef = useRef(camera)
+  cameraRef.current = camera
+  const showFrameRef = useRef(showFrame)
+  showFrameRef.current = showFrame
+  const setPlayingRef = useRef(setPlaying)
+  setPlayingRef.current = setPlaying
+  // Once per open: set when the fetch starts, or when a skip comes first.
+  const done = useRef(false)
+  const mounted = useRef(true)
+  const intro = useRef<{ script: CameraScript; mode: CameraMode3d; frame: number } | null>(null)
+
+  const finish = useCallback((how: 'end' | 'skip' | 'outside') => {
+    done.current = true
+    const run = intro.current
+    if (run === null) return
+    intro.current = null
+    if (scriptPlayback()?.script === run.script) stopScript()
+    cameraRef.current.setMode(run.mode)
+    if (how !== 'outside') {
+      showFrameRef.current(run.frame)
+      setPlayingRef.current(true)
+    }
+    if (mounted.current) setIntroPlaying(false)
+  }, [])
+  const skip = useCallback(() => finish('skip'), [finish])
+
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    if (held || !enabled || host === null || done.current) return
+    done.current = true
+    fetch(`/api/matches/${encodeURIComponent(matchId)}/intro-cameras`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((body: { cameras?: IntroCamera[] } | null) => {
+        if (!mounted.current || intro.current !== null) return
+        const script = compileMapIntro(body?.cameras ?? [], matchId, 0)
+        // Nothing to play, or something else already drives the camera.
+        if (script === null || scriptPlayback() !== null) return
+        intro.current = { script, mode: cameraRef.current.mode, frame: frameRef.current }
+        startScript(script, 0)
+        cameraRef.current.setMode('free')
+        setPlayingRef.current(true)
+        setIntroPlaying(true)
+      })
+      .catch((e: unknown) => console.warn('it3d: map intro not played', e))
+  }, [held, enabled, host, matchId, frameRef])
+
+  // While it plays: its end, an outside stop, and the skips.
+  useEffect(() => {
+    if (!playing) return
+    const watch = window.setInterval(() => {
+      const run = intro.current
+      if (run === null) return
+      const pb = scriptPlayback()
+      if (pb === null || pb.script !== run.script) finish('outside')
+      else if (pb.sMs >= pb.clock.lengthMs) finish('end')
+    }, INTRO_WATCH_MS)
+    const onKey = (e: KeyboardEvent) => {
+      // The key that skips does nothing else (a space would pause the film it hands back).
+      e.preventDefault()
+      e.stopPropagation()
+      finish('skip')
+    }
+    const onPointer = () => finish('skip')
+    const scope = scopeRef.current
+    window.addEventListener('keydown', onKey, { capture: true })
+    scope?.addEventListener('pointerdown', onPointer, { capture: true })
+    return () => {
+      window.clearInterval(watch)
+      window.removeEventListener('keydown', onKey, { capture: true })
+      scope?.removeEventListener('pointerdown', onPointer, { capture: true })
+    }
+  }, [playing, finish, scopeRef])
+
+  // Leaving the match ends a playing intro (its script is stopped by the page's own unmount).
+  useEffect(() => () => { intro.current = null }, [])
+
+  useEffect(() => {
+    publishAppState({ intro: playing ? 'playing' : null })
+  }, [playing])
+  useEffect(() => {
+    const api = { skip, playing: () => intro.current !== null }
+    window.__it3dIntro = api
+    return () => {
+      if (window.__it3dIntro === api) delete window.__it3dIntro
+      publishAppState({ intro: null })
+    }
+  }, [skip])
+
+  return { playing, skip }
+}
