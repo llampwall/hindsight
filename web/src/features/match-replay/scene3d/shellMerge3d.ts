@@ -36,7 +36,7 @@ import type { BodyShell } from './bodyShell3d'
 import { shellSources } from './shellSources3d'
 import type { SpartanMerge } from './spartanMerge3d'
 
-/** One shell kind's per-piece set and its per-player material (the four kinds share this shape). */
+/** One shell kind's per-piece set and its per-player material (the kinds share this shape). */
 interface ShellSet {
   meshes: THREE.Mesh[]
   material: THREE.Material
@@ -49,7 +49,7 @@ interface ShellSet {
 export interface ShellMergeDoubles {
   /** The copy's rig root (the doubles live under the merged meshes' parent). */
   root: THREE.Object3D
-  /** The shell's four sets, in draw order. */
+  /** The shell's sets (energy, events, health, fill, translocator), in draw order. */
   sets: readonly ShellSet[]
   /** The per-piece doubles' sources, in the sets' traversal order (index-aligned with every set's meshes; `shellSources3d`). */
   sources: THREE.Mesh[]
@@ -64,7 +64,7 @@ export interface ShellMergeDoubles {
 }
 
 /**
- * makeShellMergeDoubles: the tracker over `shell`'s four sets under `root` (a Spartan copy), the
+ * makeShellMergeDoubles: the tracker over `shell`'s sets under `root` (a Spartan copy), the
  * doubles built for `merge` (null: none; `syncShellMergeDoubles` builds them when a merge appears).
  * Hidden where built (CLAUDE.md, "Anything new that draws"): they share their set's material, whose
  * program the warm-up links with the per-piece sets.
@@ -76,6 +76,7 @@ export function makeShellMergeDoubles(shell: BodyShell, root: THREE.Object3D, me
     { meshes: shell.meshes, material: shell.material },
     { meshes: shell.event.meshes, material: shell.event.material },
     { meshes: shell.health.meshes, material: shell.health.material },
+    { meshes: shell.fill.meshes, material: shell.fill.material },
     { meshes: shell.transloc.meshes, material: shell.transloc.material },
   ]
   const tracker: ShellMergeDoubles = {
@@ -111,6 +112,8 @@ export function rebuildShellMergeDoubles(tracker: ShellMergeDoubles, merge: Spar
       double.castShadow = false
       double.receiveShadow = false
       double.visible = false
+      // The set's draw order (the events' and the fill's draw after the camo overlay).
+      double.renderOrder = tracker.sets[s].meshes[0]?.renderOrder ?? 0
       double.userData.noOutline = true
       mesh.parent?.add(double)
       double.bind(mesh.skeleton, mesh.bindMatrix)

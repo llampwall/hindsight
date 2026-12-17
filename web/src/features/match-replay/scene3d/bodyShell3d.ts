@@ -53,6 +53,7 @@ import { eventLive, makeEventShell, makeHealthShell, releaseEventShell, releaseH
 import { MAX_SHIELD_IMPACTS, type ShieldImpact } from './shieldImpacts3d'
 import { shellDouble, shellSources } from './shellSources3d'
 import type { TranslocatorScreenPlay } from './translocatorScreen3d'
+import { makeFillShell, showFillShell } from './shieldFillShell3d'
 import { makeTranslocatorShell, releaseTranslocatorShell, showTranslocatorShell, type TranslocatorShell, type TranslocatorShellPlay } from './translocatorShell3d'
 import type { ShieldFx } from './shields3d'
 
@@ -91,6 +92,11 @@ export interface BodyFxState {
    * from the shield; null or absent for none (no library entry, or a full or empty shield).
    */
   health?: HealthPlay | null
+  /**
+   * The biped's always-on fill at this frame (`shieldFillShell3d`): its scales from the biped's
+   * functions (A is function 32's default, 1); null or absent for none (no library entry).
+   */
+  fill?: HealthPlay | null
 }
 
 const WHITE_TEAM = new THREE.Color(1, 1, 1)
@@ -110,6 +116,8 @@ export interface BodyShell {
   transloc: TranslocatorShell
   /** The biped's health pass (`showHealthShell`). */
   health: HealthShell
+  /** The biped's always-on fill (`shieldFillShell3d`). */
+  fill: HealthShell
 }
 
 /**
@@ -272,6 +280,8 @@ export function makeShell(root: THREE.Object3D): BodyShell {
   const transloc = makeTranslocatorShell(root)
   // The biped's health pass: hidden, in the scene before the warm-up (one program with the events').
   const health = makeHealthShell(root)
+  // The always-on fill: hidden, in the scene before the warm-up (its own program: double sided).
+  const fill = makeFillShell(root)
   const material = new THREE.ShaderMaterial({
     vertexShader: VERTEX,
     fragmentShader: FRAGMENT,
@@ -318,7 +328,7 @@ export function makeShell(root: THREE.Object3D): BodyShell {
   const meshes = shellSources(root).map((src) => shellDouble(src, material))
   // The shell's meshes follow the body's culling sphere (`bodyCull3d`).
   refreshBody(root)
-  return { meshes, material, samples: null, event, transloc, health }
+  return { meshes, material, samples: null, event, transloc, health, fill }
 }
 
 /** The impact's look the shells are drawn with at load (`setShellWarmLook`), null until known. */
@@ -383,6 +393,7 @@ export function releaseShell(shell: BodyShell): void {
   releaseEventShell(shell.event)
   releaseTranslocatorShell(shell.transloc)
   releaseHealthShell(shell.health)
+  releaseHealthShell(shell.fill)
   refreshBody(shell.event.root)
 }
 
@@ -426,6 +437,7 @@ export function showShell(shell: BodyShell, fx: BodyFxState | null): void {
   showEventShell(shell.event, fx?.shieldEvent ?? null, fx?.teamColor ?? WHITE_TEAM, fx?.phase ?? 0)
   showTranslocatorShell(shell.transloc, fx?.transloc ?? null)
   showHealthShell(shell.health, fx?.health ?? null, fx?.teamColor ?? WHITE_TEAM, fx?.phase ?? 0)
+  showFillShell(shell.fill, fx?.fill ?? null, fx?.teamColor ?? WHITE_TEAM, fx?.phase ?? 0)
   const on = fx !== null && shellLit(fx)
   if (!on || !fx) {
     for (const m of shell.meshes) m.visible = false

@@ -42,31 +42,34 @@ type ShieldHealth struct {
 	Generators []*ShieldGenerator `json:"generators"`
 }
 
-// readShieldHealth reads the Spartan biped's shield generator attachment, its generators' textures
-// written into dir; nil (logged) when the biped holds none.
-func readShieldHealth(ctx context.Context, a *himap.Arsenal, gameRoot, module, dir string, gm *library.Game) (*ShieldHealth, error) {
+// readShieldHealth reads the Spartan biped's shield generator attachments, their generators'
+// textures written into dir: the health pass (scale A imports shield_effects_vitality) and the
+// always-on fill (scale A a function with no import, so its value is the function's default; bipd
+// ce809021 attachment 2, effe 661d5f3e at fx_root, efge 29e3893e, scale A function 32, export
+// 0fe33d37, default 1, no turn-off). Either is nil (logged) when the biped holds none. An attachment
+// scaled by any other import, or by a name no biped function exports (attachment 7, effe f737a1ba at
+// the head, scale e2472ce1), is left out, logged: the view has no value for it.
+func readShieldHealth(ctx context.Context, a *himap.Arsenal, gameRoot, module, dir string, gm *library.Game) (health, fill *ShieldHealth, err error) {
 	raw, err := gm.Extract(spartanBiped)
 	if err != nil {
 		slog.WarnContext(ctx, "shield health: biped unreadable", "err", err)
-		return nil, nil
+		return nil, nil, nil
 	}
 	scales, err := attachedScales(spartanBiped, raw)
 	if err != nil {
-		return nil, fmt.Errorf("shield health: biped attachments: %w", err)
+		return nil, nil, fmt.Errorf("shield health: biped attachments: %w", err)
 	}
 	if scales == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
-	// The view feeds the shield's own value (the film's shield fraction): an attachment scaled by
-	// any other import is left out, logged (the biped's second generator attachment, effe 661d5f3e,
-	// efge 29e3893e, with a cmoe part).
-	importOf := func(export string) string {
+	// The function exporting a name (the last one, as the view's functionValue resolves it).
+	functionOf := func(export string) (IdleFunction, bool) {
 		for i := len(scales.Functions) - 1; i >= 0; i-- {
 			if scales.Functions[i].Export == export {
-				return scales.Functions[i].Import
+				return scales.Functions[i], true
 			}
 		}
-		return ""
+		return IdleFunction{}, false
 	}
 	for _, at := range scales.Effects {
 		id, err := strconv.ParseUint(at.Effect, 16, 32)
@@ -77,8 +80,19 @@ func readShieldHealth(ctx context.Context, a *himap.Arsenal, gameRoot, module, d
 		if err != nil || len(gens.Generators) == 0 {
 			continue
 		}
-		if imp := importOf(at.ScaleA); imp != importShieldEffectsVitality {
-			slog.InfoContext(ctx, "shield health: generator attachment not scaled by the shield, left out", "effe", at.Effect, "scaleA", at.ScaleA, "import", imp)
+		f, known := functionOf(at.ScaleA)
+		var slot **ShieldHealth
+		switch {
+		case known && f.Import == importShieldEffectsVitality:
+			slot = &health
+		case known && f.Import == "":
+			slot = &fill
+		default:
+			slog.InfoContext(ctx, "shield health: generator attachment not scaled by the shield nor by a default, left out", "effe", at.Effect, "scaleA", at.ScaleA, "known", known, "import", f.Import)
+			continue
+		}
+		if *slot != nil {
+			slog.WarnContext(ctx, "shield health: a second attachment of the same kind, left out", "effe", at.Effect, "kept", (*slot).Effect)
 			continue
 		}
 		for _, w := range why {
@@ -88,15 +102,20 @@ func readShieldHealth(ctx context.Context, a *himap.Arsenal, gameRoot, module, d
 		for _, gid := range gens.Generators {
 			g, err := readShieldGenerator(ctx, a, gameRoot, module, dir, gid)
 			if err != nil {
-				return nil, fmt.Errorf("shield health generator %08x: %w", gid, err)
+				return nil, nil, fmt.Errorf("shield attachment generator %08x: %w", gid, err)
 			}
 			if g != nil {
 				out.Generators = append(out.Generators, g)
 			}
 		}
-		slog.InfoContext(ctx, "shield health read", "effe", out.Effect, "generators", len(out.Generators), "scaleA", out.ScaleA, "scaleB", out.ScaleB)
-		return out, nil
+		slog.InfoContext(ctx, "shield attachment read", "effe", out.Effect, "fill", slot == &fill, "generators", len(out.Generators), "scaleA", out.ScaleA, "scaleB", out.ScaleB)
+		*slot = out
 	}
-	slog.WarnContext(ctx, "shield health: no biped attachment holds a shield generator")
-	return nil, nil
+	if health == nil {
+		slog.WarnContext(ctx, "shield health: no biped attachment holds a shield-scaled generator")
+	}
+	if fill == nil {
+		slog.WarnContext(ctx, "shield health: no biped attachment holds an always-on generator")
+	}
+	return health, fill, nil
 }
