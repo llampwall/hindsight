@@ -2,12 +2,13 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 
+import { camoUsesBySlot } from './bodyFx3d'
 import { frontPoint, litImpacts, makeShell, showShell, type BodyFxState } from './bodyShell3d'
 import {
   bandMask, colorAt, constantOf, evalCurve, parseShieldEvents, parseShieldHit, plasmaExponent, propertyAt, shieldExposure, slotColor, termColor,
   type GeneratorColor, type GeneratorCurve, type ShieldEventLook, type ShieldGenerator, type ShieldHitLook,
 } from './shieldGenerator3d'
-import { eventInputs, eventLive, inputOf, makeEventShell, makeHealthShell, showEventShell, showHealthShell } from './shieldEventShell3d'
+import { eventInputs, eventLive, inputOf, makeEventShell, makeHealthShell, showEventShell, showHealthShell, type CamoShieldRow } from './shieldEventShell3d'
 import type { ShieldImpact } from './shieldImpacts3d'
 import { NO_SHIELD_FX } from './shields3d'
 
@@ -378,6 +379,26 @@ describe('shield events (infinite-library c8fdc47, the trigger table)', () => {
     const dark: ShieldEventLook = { ...eventLook(), gen: { ...hitEntry(), hitIntensity: { constant: 0 } } }
     showEventShell(shell, { look: dark, age: 0.1 }, TEAM, 0)
     expect(shell.meshes.every((m) => !m.visible)).toBe(true)
+  })
+  it('plays the camo activate event from a powerup_camo ability use, lit inside its window', () => {
+    // b89a996c's shape: the carried object's label family is powerup_camo (the ledger's abilityUse type).
+    const doc = { carriedEquipment: [{ slot: 3, r: 8, uses: [2524] }], abilityLabels: { '8': { family: 'powerup_camo' } } }
+    const uses = camoUsesBySlot(doc as unknown as Parameters<typeof camoUsesBySlot>[0])
+    expect(uses.get(3)).toEqual([2524])
+    const fps = 30
+    const camo: ShieldEventLook = { ...eventLook(), name: 'camo', delay: 1.1, duration: 1.5, marker: '' }
+    const shell = makeEventShell(spartan())
+    const ageAt = (frame: number) => (frame - uses.get(3)![0]) / fps
+    // 1.2 s after the use: 0.1 s into effe b6c254ee event 3.
+    showEventShell(shell, { look: camo, age: ageAt(2524 + 36), slot: 3 }, TEAM, 0)
+    expect(shell.meshes.every((m) => m.visible)).toBe(true)
+    const row = (window as { __it3dCamoShield?: CamoShieldRow[] }).__it3dCamoShield?.find((r) => r.slot === 3)
+    expect(row?.visible).toBe(true)
+    expect(Math.max(row!.edge, row!.flat, row!.center, row!.plasmaEdge, row!.hit)).toBeGreaterThan(0)
+    // Before its 1.1 s delay: not drawn, and off the readout.
+    showEventShell(shell, { look: camo, age: ageAt(2524 + 15), slot: 3 }, TEAM, 0)
+    expect(shell.meshes.some((m) => m.visible)).toBe(false)
+    expect((window as { __it3dCamoShield?: CamoShieldRow[] }).__it3dCamoShield?.some((r) => r.slot === 3)).toBe(false)
   })
 })
 describe('the health pass (efge 89f05d91 on the biped health attachment)', () => {

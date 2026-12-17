@@ -42,6 +42,57 @@ import { shellDouble, shellSources } from './shellSources3d'
 export interface ShieldEventPlay {
   look: ShieldEventLook
   age: number
+  /** The body's life slot (the camo readout's key; absent in tests that do not need it). */
+  slot?: number
+}
+
+/**
+ * One body in the camo activate effect's shield event, on `window.__it3dCamoShield` for the theater
+ * tool (as `__it3dPings`; never infer it from pixels): its slot, the age (s) since the camo use, the
+ * shell's visibility, and what the pass sent the shader: each color term's largest channel (before
+ * the exposure term) and the generator's exposure amount.
+ */
+export interface CamoShieldRow {
+  slot: number
+  age: number
+  visible: boolean
+  edge: number
+  flat: number
+  center: number
+  plasmaEdge: number
+  hit: number
+  exposureAmount: number
+}
+
+const camoRows = new Map<ShieldEventShell, CamoShieldRow>()
+
+/** publishCamoRows: the bodies in a camo shield event now, on `window.__it3dCamoShield`. */
+function publishCamoRows(): void {
+  if (typeof window === 'undefined') return
+  ;(window as { __it3dCamoShield?: CamoShieldRow[] }).__it3dCamoShield = [...camoRows.values()]
+}
+
+const peak = (c: THREE.Color): number => Math.max(c.r, c.g, c.b)
+
+/** noteCamo: records (a camo play) or drops (anything else) `shell`'s readout row. */
+function noteCamo(shell: ShieldEventShell, play: ShieldEventPlay | null): void {
+  if (play?.look.name !== 'camo') {
+    if (camoRows.delete(shell)) publishCamoRows()
+    return
+  }
+  const u = shell.material.uniforms
+  camoRows.set(shell, {
+    slot: play.slot ?? -1,
+    age: play.age,
+    visible: shell.meshes.some((m) => m.visible),
+    edge: peak(u.uEdgeCol.value as THREE.Color),
+    flat: peak(u.uFlatCol.value as THREE.Color),
+    center: peak(u.uCenterCol.value as THREE.Color),
+    plasmaEdge: peak(u.uPlasmaEdgeCol.value as THREE.Color),
+    hit: peak(u.uHitCol.value as THREE.Color),
+    exposureAmount: (shell.material.userData.exposureAmount as number | undefined) ?? 1,
+  })
+  publishCamoRows()
 }
 
 export interface ShieldEventShell {
@@ -193,6 +244,7 @@ export function makeEventShell(root: THREE.Object3D): ShieldEventShell {
 
 /** releaseEventShell removes the pass and disposes its material (the geometry belongs to the source). */
 export function releaseEventShell(shell: ShieldEventShell): void {
+  if (camoRows.delete(shell)) publishCamoRows()
   for (const m of shell.meshes) m.removeFromParent()
   shell.material.dispose()
 }
@@ -266,7 +318,10 @@ function passDark(material: THREE.ShaderMaterial): boolean {
 export function showEventShell(shell: ShieldEventShell, play: ShieldEventPlay | null, team: THREE.Color, gameTime: number): void {
   const on = play !== null && eventLive(play)
   for (const m of shell.meshes) m.visible = on
-  if (!on || !play) return
+  if (!on || !play) {
+    noteCamo(shell, null)
+    return
+  }
   const { look } = play
   const g = look.gen
   const age = play.age - look.delay
@@ -279,6 +334,7 @@ export function showEventShell(shell: ShieldEventShell, play: ShieldEventPlay | 
   POINT.applyMatrix4(shell.root.matrixWorld)
   ;(u.uHitPos.value as THREE.Vector3).copy(POINT)
   if (passDark(shell.material)) for (const m of shell.meshes) m.visible = false
+  noteCamo(shell, play)
 }
 
 /**

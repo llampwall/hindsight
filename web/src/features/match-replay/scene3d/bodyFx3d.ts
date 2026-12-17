@@ -23,7 +23,6 @@ import { NO_SHIELD_FX } from './shields3d'
 import { toThree } from './tracks3d'
 import type { TranslocatorScreenPlay } from './translocatorScreen3d'
 import { TranslocatorShellAssets, type TranslocatorShellPlay } from './translocatorShell3d'
-import { EQUIP_FAMILY_CAMO } from '../model/equipmentFx'
 import { riftStations } from '../model/riftStations'
 import { anchorLives, lifeAt, type AnchorLife } from '../model/translocatorLives'
 import { functionValue } from './weaponIdleEffects3dModel'
@@ -31,6 +30,13 @@ import { functionValue } from './weaponIdleEffects3dModel'
 /** The overshield: the theme's ink paled toward white (a light shell, not a team tint). */
 const OVERSHIELD_WHITE = 0.45
 const WHITE = new THREE.Color(1, 1, 1)
+/**
+ * Active Camo's family in the ability labels' vocabulary (`abilityLabels[r].family`, refdata
+ * replay_labels.json; the ledger's `abilityUse` type): `powerup_camo`. The equipment episodes'
+ * `fam` vocabulary names it `camo` (`EQUIP_FAMILY_CAMO`), which no carried object's label carries.
+ */
+export const CAMO_ABILITY_FAMILY = 'powerup_camo'
+
 /** A slot with no equipment episodes: `equipFxAt` over it answers the zero state. */
 const NO_EPISODES: readonly Episode[] = []
 
@@ -153,7 +159,7 @@ export class BodyFx3d {
     s.camoColor.copy(this.ctx.ink.of(inputs.inks.fx.core))
     this.makeAssets()
     s.shieldHit = this.hitAssets?.get() ?? null
-    s.shieldEvent = this.eventAt(s, slot === undefined ? -1 : this.camoUseAge(slot, frame, fps))
+    s.shieldEvent = this.eventAt(s, slot ?? -1, slot === undefined ? -1 : this.camoUseAge(slot, frame, fps))
     s.health = this.healthAt(s)
     s.transloc = slot === undefined ? null : this.translocAt(slot, frame, fps)
     s.translocScreen = slot === undefined ? null : this.screenAt(slot, frame, fps)
@@ -201,7 +207,7 @@ export class BodyFx3d {
    * (Equipment3d.paintEquipmentActivate), so both parts of the one effect run on one clock and the
    * generator draws at its event's own delay (1.1 s, effe b6c254ee event 3).
    */
-  private eventAt(s: BodyFxState, camoAge: number): ShieldEventPlay | null {
+  private eventAt(s: BodyFxState, slot: number, camoAge: number): ShieldEventPlay | null {
     const assets = this.eventAssets
     if (!assets) return null
     let best: ShieldEventPlay | null = null
@@ -211,6 +217,7 @@ export class BodyFx3d {
       if (!look) return
       this.play.look = look
       this.play.age = age
+      this.play.slot = slot
       if (eventLive(this.play)) best = this.play
     }
     consider('break', s.shield.breakAge)
@@ -286,7 +293,7 @@ export class BodyFx3d {
 export function camoUsesBySlot(doc: Pick<ActionContext['doc'], 'carriedEquipment' | 'abilityLabels'>): Map<number, number[]> {
   const out = new Map<number, number[]>()
   for (const c of doc.carriedEquipment ?? []) {
-    if (doc.abilityLabels?.[String(c.r)]?.family !== EQUIP_FAMILY_CAMO) continue
+    if (doc.abilityLabels?.[String(c.r)]?.family !== CAMO_ABILITY_FAMILY) continue
     const list = out.get(c.slot) ?? []
     list.push(...c.uses)
     out.set(c.slot, list)
