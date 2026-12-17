@@ -17,7 +17,8 @@
  * the game draws players during its flyby is OPEN (Library map-intro-cameras.md); nothing is
  * hidden until that is settled. The page hides the HUD while it plays.
  *
- * Only HTML is added (the button): the intro uses the existing camera and draws nothing new.
+ * Only HTML is added (the button and the fades' black overlay): the intro uses the existing
+ * camera and draws nothing new in 3D.
  */
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 
@@ -25,7 +26,7 @@ import { publishAppState } from '../../../lib/appState'
 import type { CameraMode3d } from '../scene3d/replayScene3d'
 import { scriptPlayback, startScript, stopScript, useCameraScriptHost } from '../scene3d/cameraScriptStore'
 import type { CameraScript } from '../scene3d/cameraScript3d'
-import { compileMapIntro, type IntroCamera } from './mapIntro'
+import { compileMapIntro, INTRO_FADES_DEFAULT, introBlackAt, introFadeWindowsOf, type IntroCamera, type IntroFades } from './mapIntro'
 import { frameToMs } from '../../../lib/replay/replayLogic'
 import type { ReplayDocumentReady } from '../../../lib/replay/replayNormalize'
 
@@ -34,11 +35,26 @@ declare global {
     /**
      * The map intro, for tools: `skip()` ends a playing intro, or stops one from starting this
      * open; `replay()` plays it again from its first camera (`theater.mjs intro`), false when the
-     * map has none; `time()` is the playing intro's script ms, null when none plays.
+     * map has none; `time()` is the playing intro's script ms, null when none plays;
+     * `setFades(partial)` sets the fade lengths for this session (seconds, `IntroFades`; the next
+     * `replay()` uses them) and `fades()` reads them.
      */
-    __it3dIntro?: { skip: () => void; playing: () => boolean; replay: () => Promise<boolean>; time: () => number | null }
+    __it3dIntro?: {
+      skip: () => void
+      playing: () => boolean
+      replay: () => Promise<boolean>
+      time: () => number | null
+      setFades: (f: Partial<IntroFades>) => IntroFades
+      fades: () => IntroFades
+    }
   }
 }
+
+/**
+ * The fade lengths the intro plays with. Straight cuts until Jordan has set them by eye against
+ * his VOD (`INTRO_FADES_DEFAULT`); `__it3dIntro.setFades` changes them for the session.
+ */
+let sessionFades: IntroFades = { ...INTRO_FADES_DEFAULT }
 
 /** How often a playing intro is checked for its end or an outside stop (ms). */
 const INTRO_WATCH_MS = 100
@@ -64,6 +80,8 @@ export interface MapIntroDeps {
 export interface MapIntro {
   playing: boolean
   skip: () => void
+  /** The black overlay over the 3D view while the intro plays; its opacity follows the fades. */
+  blackRef: RefObject<HTMLDivElement | null>
 }
 
 export function useMapIntro({ matchId, doc, held, enabled, camera, frameRef, playing: filmPlaying, showFrame, setPlaying, scopeRef }: MapIntroDeps): MapIntro {
@@ -108,13 +126,16 @@ export function useMapIntro({ matchId, doc, held, enabled, camera, frameRef, pla
     }
   }, [])
 
-  // The compiled intro of this open, kept for `replay()`.
-  const compiled = useRef<CameraScript | null>(null)
+  // The cameras of this open and the film ms they freeze on, kept for `replay()`, which compiles
+  // them again with the fades of the moment.
+  const loaded = useRef<{ cameras: IntroCamera[]; startMs: number } | null>(null)
   const load = useCallback(async (): Promise<CameraScript | null> => {
-    const r = await fetch(`/api/matches/${encodeURIComponent(matchId)}/intro-cameras`)
-    const body = (r.ok ? await r.json() : null) as { cameras?: IntroCamera[] } | null
-    compiled.current = compileMapIntro(body?.cameras ?? [], matchId, frameToMs(frameRef.current, docRef.current))
-    return compiled.current
+    if (loaded.current === null) {
+      const r = await fetch(`/api/matches/${encodeURIComponent(matchId)}/intro-cameras`)
+      const body = (r.ok ? await r.json() : null) as { cameras?: IntroCamera[] } | null
+      loaded.current = { cameras: body?.cameras ?? [], startMs: frameToMs(frameRef.current, docRef.current) }
+    }
+    return compileMapIntro(loaded.current.cameras, matchId, loaded.current.startMs, sessionFades)
   }, [matchId, frameRef])
   const begin = useCallback((script: CameraScript) => {
     intro.current = { script, mode: cameraRef.current.mode, frame: frameRef.current, wasPlaying: filmPlayingRef.current }
@@ -139,7 +160,7 @@ export function useMapIntro({ matchId, doc, held, enabled, camera, frameRef, pla
 
   const replay = useCallback(async (): Promise<boolean> => {
     if (intro.current !== null) finish('skip')
-    const script = compiled.current ?? (await load())
+    const script = await load()
     if (script === null || !mounted.current) return false
     if (scriptPlayback() !== null) stopScript()
     begin(script)
@@ -173,6 +194,23 @@ export function useMapIntro({ matchId, doc, held, enabled, camera, frameRef, pla
     }
   }, [playing, finish, scopeRef])
 
+  // The black overlay follows the fades on the intro's own clock, once a display frame (a style
+  // write on one element: no React render per frame).
+  const blackRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (!playing) return
+    let raf = 0
+    const paint = () => {
+      const run = intro.current
+      const pb = scriptPlayback()
+      const el = blackRef.current
+      if (el) el.style.opacity = run !== null && pb !== null && pb.script === run.script ? String(introBlackAt(introFadeWindowsOf(run.script), pb.sMs)) : '0'
+      raf = requestAnimationFrame(paint)
+    }
+    raf = requestAnimationFrame(paint)
+    return () => cancelAnimationFrame(raf)
+  }, [playing])
+
   // Leaving the match ends a playing intro (its script is stopped by the page's own unmount).
   useEffect(() => () => { intro.current = null }, [])
 
@@ -189,6 +227,16 @@ export function useMapIntro({ matchId, doc, held, enabled, camera, frameRef, pla
         const pb = scriptPlayback()
         return run !== null && pb !== null && pb.script === run.script ? pb.sMs : null
       },
+      setFades: (f: Partial<IntroFades>): IntroFades => {
+        const next = { ...sessionFades }
+        for (const k of Object.keys(INTRO_FADES_DEFAULT) as (keyof IntroFades)[]) {
+          const v = f[k]
+          if (typeof v === 'number' && Number.isFinite(v) && v >= 0) next[k] = v
+        }
+        sessionFades = next
+        return { ...sessionFades }
+      },
+      fades: (): IntroFades => ({ ...sessionFades }),
     }
     window.__it3dIntro = api
     return () => {
@@ -197,5 +245,5 @@ export function useMapIntro({ matchId, doc, held, enabled, camera, frameRef, pla
     }
   }, [skip, replay])
 
-  return { playing, skip }
+  return { playing, skip, blackRef }
 }

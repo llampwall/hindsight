@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { evaluateCameraScript, parseCameraScript, scriptClockOf, type ScriptVec3 } from '../scene3d/cameraScript3d'
-import { compileMapIntro, easeOutQuad, INTRO_MAX_MS, INTRO_MIN_MS, introLengthMs, rollOf, type IntroCamera } from './mapIntro'
+import { compileMapIntro, easeOutQuad, INTRO_MAX_MS, INTRO_MIN_MS, introBlackAt, introFadeWindowsOf, introLengthMs, rollOf, type IntroCamera } from './mapIntro'
 
 function cam(over: Partial<IntroCamera>): IntroCamera {
   return {
@@ -119,5 +119,39 @@ describe('compileMapIntro', () => {
     expect(headingOf(held)).toBeCloseTo(headingOf(end), 6)
     // A 6 s intro is left as it is.
     expect(introLengthMs(compileMapIntro([cam({ holdS: 6 })], 'm')!)).toBe(6000)
+  })
+})
+
+describe('the intro fades (tuned by eye, straight cuts by default)', () => {
+  const start = cam({ type: 'start', fade: 'in', pos: [0, 0, 10] })
+  const end = cam({ type: 'end', fade: 'out', pos: [5, 0, 10], blendS: 5 })
+  const pairs = [start, end, start, end]
+
+  it('draws no black and keeps the 5 s shots with the defaults', () => {
+    const script = compileMapIntro(pairs, 'm')!
+    expect(introFadeWindowsOf(script)).toEqual([])
+    expect(introLengthMs(script)).toBe(10000)
+    for (const s of [0, 2500, 5000, 9999]) expect(introBlackAt(introFadeWindowsOf(script), s)).toBe(0)
+  })
+
+  it('fades in at each Start, out at each End, with the hold and black between', () => {
+    const script = compileMapIntro(pairs, 'm', 0, { fadeInS: 0.5, fadeOutS: 0.4, holdS: 0.2, blackS: 0.3 })!
+    const w = introFadeWindowsOf(script)
+    // Shot 1: 5 s blend + 0.2 s hold ends at 5200, black to 5500, shot 2 cuts in at 5500.
+    expect(introLengthMs(script)).toBe(2 * 5500)
+    expect(script.keys.filter((k) => k.ease === 'cut').map((k) => k.t)).toContain(5500)
+    const at = (s: number) => introBlackAt(w, s)
+    expect(at(0)).toBeCloseTo(1)
+    expect(at(250)).toBeCloseTo(0.5)
+    expect(at(500)).toBeCloseTo(0)
+    expect(at(4800)).toBeCloseTo(0)
+    expect(at(5000)).toBeCloseTo(0.5)
+    expect(at(5200)).toBeCloseTo(1)
+    expect(at(5400)).toBe(1)
+    expect(at(5500)).toBeCloseTo(1)
+    expect(at(5750)).toBeCloseTo(0.5)
+    expect(at(8000)).toBeCloseTo(0)
+    expect(at(11000)).toBeCloseTo(1)
+    expect(parseCameraScript(JSON.parse(JSON.stringify(script)), 'm').ok).toBe(true)
   })
 })

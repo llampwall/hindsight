@@ -575,6 +575,7 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
               />
             )}
             <canvas ref={exportCanvasRef} hidden />
+            {intro.playing && <div ref={intro.blackRef} className="pointer-events-none absolute inset-0 bg-black" style={{ opacity: 0 }} />}
             {intro.playing && (
               <button
                 type="button"

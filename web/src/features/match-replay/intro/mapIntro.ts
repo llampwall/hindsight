@@ -27,7 +27,8 @@
  *  - The length is clamped to the game's intro screen sequence: at most INTRO_MAX_MS, at least
  *    INTRO_MIN_MS.
  *
- * Not decoded yet (docs/TODO.md): the fades (`fade` is read but nothing fades).
+ * The fades are not decoded: `IntroFades` holds lengths Jordan sets by eye (straight cuts by
+ * default), drawn as a black overlay (`introBlackAt`, `useMapIntro`).
  */
 import type { CameraKey, CameraNoise, CameraScript, Ease, ScriptVec3 } from '../scene3d/cameraScript3d'
 import {
@@ -75,9 +76,54 @@ export const INTRO_MIN_MS = 4000
  * transform, (0.5, 0.5, 0.25))`, peak offsets in degrees (the native code multiplies by pi/180),
  * one OpenSimplex unit per second, position noise off. CONFIRMED by the Library (exe static
  * reads, 0x140b98bdc). The game seeds it from game time, so any seed is faithful: 0 keeps the
- * intro deterministic. The lane-to-axis order (yaw, pitch, roll) is INFERRED (`noiseAt`).
+ * intro deterministic. The lane-to-axis order is CONFIRMED by the Library (4db7d4c0: 0x140cdda78
+ * reverses the lanes, 0x14048ec0c builds Rz(o0) Ry(-o1) Rx(o2)): lane 0 yaw, 1 pitch, 2 roll.
  */
 export const INTRO_NOISE: Readonly<CameraNoise> = { yawDeg: 0.5, pitchDeg: 0.5, rollDeg: 0.25, seed: 0 }
+/**
+ * The fades between shots, in seconds. Not decoded: the game's fade lengths live in client script
+ * the installed files do not carry (Library, 2026-12-16), so Jordan sets them by eye against his
+ * VOD (his call, replacing the no-fitted-values rule for these values only). All 0: straight cuts.
+ *  - `fadeInS`: from black at each Start camera (a camera whose `fade` is 'in').
+ *  - `fadeOutS`: to black over the last seconds of each End camera's shot (`fade` 'out').
+ *  - `holdS`: the End camera rests on its pose this long after its blend, before its shot ends.
+ *  - `blackS`: full black after each End camera's shot, the camera still on its pose.
+ */
+export interface IntroFades {
+  fadeInS: number
+  fadeOutS: number
+  holdS: number
+  blackS: number
+}
+export const INTRO_FADES_DEFAULT: Readonly<IntroFades> = { fadeInS: 0, fadeOutS: 0, holdS: 0, blackS: 0 }
+
+/** One stretch of the black overlay (script ms): 'in' fades from black, 'out' to black, 'black' stays black. */
+export interface IntroFadeWindow {
+  fromMs: number
+  toMs: number
+  kind: 'in' | 'out' | 'black'
+}
+
+/** The fade windows each compiled intro carries (`introFadeWindowsOf`), kept off the script's own fields. */
+const fadeWindows = new WeakMap<CameraScript, IntroFadeWindow[]>()
+
+/** introFadeWindowsOf: the black overlay's windows of a script `compileMapIntro` made; [] for any other. */
+export function introFadeWindowsOf(script: CameraScript): readonly IntroFadeWindow[] {
+  return fadeWindows.get(script) ?? []
+}
+
+/** introBlackAt: the black overlay's opacity (0 to 1) at script ms `sMs`. */
+export function introBlackAt(windows: readonly IntroFadeWindow[], sMs: number): number {
+  let a = 0
+  for (const w of windows) {
+    if (sMs < w.fromMs || sMs > w.toMs) continue
+    const span = w.toMs - w.fromMs
+    const u = span > 0 ? (sMs - w.fromMs) / span : 1
+    a = Math.max(a, w.kind === 'black' ? 1 : w.kind === 'out' ? u : 1 - u)
+  }
+  return Math.min(1, Math.max(0, a))
+}
+
 /** Below this focus distance (world units) the camera has no usable focus: the look point uses INTRO_LOOK_FALLBACK_U and no focus is set. */
 const MIN_FOCUS_U = 0.05
 /** The look point's distance along forward when the camera has no focus distance (direction only). */
@@ -239,8 +285,19 @@ function keyOf(p: IntroPose, t: number, ease: Ease): CameraKey {
  * game's intro length: it ends at INTRO_MAX_MS and lasts at least INTRO_MIN_MS. It carries the
  * game's rotation noise (INTRO_NOISE).
  */
-export function compileMapIntro(cameras: readonly IntroCamera[], matchId: string, startMs = 0): CameraScript | null {
+export function compileMapIntro(
+  cameras: readonly IntroCamera[],
+  matchId: string,
+  startMs = 0,
+  fades: Readonly<IntroFades> = INTRO_FADES_DEFAULT,
+): CameraScript | null {
   if (cameras.length === 0) return null
+  const secs = (v: number) => (Number.isFinite(v) && v > 0 ? v * 1000 : 0)
+  const fadeInMs = secs(fades.fadeInS)
+  const fadeOutMs = secs(fades.fadeOutS)
+  const endHoldMs = secs(fades.holdS)
+  const blackMs = secs(fades.blackS)
+  const windows: IntroFadeWindow[] = []
   const keys: CameraKey[] = []
   let t = 0
   let prev: IntroPose | null = null
@@ -263,6 +320,7 @@ export function compileMapIntro(cameras: readonly IntroCamera[], matchId: string
     const blendMs = Math.max(0, (Number.isFinite(cam.blendS) ? cam.blendS : 0) * 1000)
     if (prev === null || blendMs <= 0) {
       keys.push(keyOf(target, t, 'cut'))
+      if (cam.fade === 'in' && fadeInMs > 0) windows.push({ fromMs: t, toMs: t + fadeInMs, kind: 'in' })
     } else {
       // The run starts on the pose it leaves (a cut onto the same pose: nothing jumps).
       const last = keys[keys.length - 1]
@@ -283,7 +341,16 @@ export function compileMapIntro(cameras: readonly IntroCamera[], matchId: string
       t += blendMs
     }
     lastIsHold = false
-    const holdMs = Math.max(0, (Number.isFinite(cam.holdS) ? cam.holdS : 0) * 1000)
+    // An End camera's shot (`fade` 'out'): its own hold plus the tuned hold, fading out over its
+    // last `fadeOutMs`, then `blackMs` of black on the same pose.
+    const fadesOut = cam.fade === 'out'
+    const ownHoldMs = Math.max(0, (Number.isFinite(cam.holdS) ? cam.holdS : 0) * 1000)
+    const holdMs = ownHoldMs + (fadesOut ? endHoldMs + blackMs : 0)
+    if (fadesOut) {
+      const shotEnd = t + ownHoldMs + endHoldMs
+      if (fadeOutMs > 0) windows.push({ fromMs: Math.max(0, shotEnd - fadeOutMs), toMs: shotEnd, kind: 'out' })
+      if (blackMs > 0) windows.push({ fromMs: shotEnd, toMs: shotEnd + blackMs, kind: 'black' })
+    }
     if (holdMs > 0) {
       if (t + holdMs >= INTRO_MAX_MS) {
         endAtCeiling(target, 'cut')
@@ -305,7 +372,7 @@ export function compileMapIntro(cameras: readonly IntroCamera[], matchId: string
     else if (lastIsHold && keys.length > 1) last.t = INTRO_MIN_MS // a hold's end moves to the floor
     else keys.push({ ...last, t: last.t + CAMERA_SCRIPT_MIN_KEY_GAP_MS, ease: 'cut' }) // under 250 ms past the floor
   }
-  return {
+  const script: CameraScript = {
     version: 1,
     matchId,
     name: 'map-intro',
@@ -314,6 +381,8 @@ export function compileMapIntro(cameras: readonly IntroCamera[], matchId: string
     clock: { startMs: Math.max(0, startMs), rates: [{ s: 0, rate: 0, ease: 'cut' }] },
     noise: { ...INTRO_NOISE },
   }
+  fadeWindows.set(script, windows)
+  return script
 }
 
 /** introLengthMs: how long a compiled intro plays (script ms). */

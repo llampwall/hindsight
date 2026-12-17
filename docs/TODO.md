@@ -130,9 +130,9 @@ Test match: 491c8ccc (Forge CTF).
 - Film export has not been run end to end since the UI redesign. Run a `.film` export once in the redesigned viewer and file anything broken.
 - A whole-match export with sound sits in "Preparing" for minutes while the offline mix renders the whole range, and Cancel waits for the mix (`ReplayExportDialog.tsx` shows only an indeterminate pulse). Add mix progress and make the mix interruptible.
 - Camera scripts (`docs/design/camera-scripts-audit.md`) still need: "Raise path" and "Add cutaway" fixes for a flagged move, "Look at" centering the subject (6), keys and range on the timeline (7), retiming a key in place (8), the export panel (9), undo (10), shot presets (11), and folding the panel while a script plays.
-- Map intro flythrough (`web/src/features/match-replay/intro/`): fade lengths are not decoded, so `fade` is read but nothing fades; pending from the Library's new-decoder-manager.
-- Map intro flythrough: the rotation noise's lane-to-axis order (lane 0 yaw, 1 pitch, 2 roll) and the 4 s floor holding the last pose are INFERRED (`mapIntro.ts`, `noiseAt`); not looked at on the app yet.
-- Map intro flythrough: not looked at yet on Jordan's app (Recharge: Start cut, End 5 s blend, three times, 15 s); the corner minimap stays shown during it, and players stand drawn at their spawns (the film frozen at the playback start); whether the game draws them during its flyby is OPEN with the Library.
+- Map intro flythrough (`web/src/features/match-replay/intro/`): the fades are straight cuts until Jordan sets them by eye against his VOD (not in the installed files, per the Library): try values with `window.__it3dIntro.setFades({ fadeInS, fadeOutS, holdS, blackS })` then `node tools/theater.mjs intro <dir>`, and commit the chosen ones as `INTRO_FADES_DEFAULT` (`mapIntro.ts`).
+- Map intro flythrough: the 4 s floor holding the last pose is INFERRED (`mapIntro.ts`); the noise lanes are CONFIRMED (Library 4db7d4c0: lane 0 yaw, 1 pitch, 2 roll). Shot 1 measured about 13% wider than the VOD at 4.0 s (AXYS logo and turbine door) while shot 2's wall screens matched in size; whether hFOV 90 is horizontal at 16:9 is OPEN with the Library.
+- Map intro flythrough: the corner minimap and the world-space distance markers (objective waypoints) still draw during it; the VOD's shot 1 frames (Library `map-intro-ref`) show neither.
 
 ## Decoder and match data
 
