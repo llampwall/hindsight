@@ -554,7 +554,9 @@ const EquipmentRuleCurrent = 2
 // 126 (feat/equipment-overlays): the Spartan body carries every carried equipment's third-person
 // activation animation (eqip abilities[0] +0x328, baked as `<mode>:<class>:<action>`) and the asset
 // extras' equipmentActivation (family -> action); a 125 library plays no third-person activation.
-const SchemaCurrent = 126
+// 127 (feat/equipment-overlays): the activation clips are read from the sets' overlay tables (set
+// record +0x1c); a 126 library baked none (it looked for them among the actions).
+const SchemaCurrent = 127
 
 // NewIndex builds the library index for the built model keys (weapon families only; the Spartan
 // is always present by its fixed key).

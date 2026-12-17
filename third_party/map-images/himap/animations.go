@@ -153,6 +153,9 @@ type GrapheAnimation struct {
 	Animations []AnimationGraphe
 	// Entrees : l'arbre des modes aplati (animations_modes.go).
 	Entrees []EntreeMode
+	// LOCAL-CHANGE (infinite-theater-3d): Surcouches are the sets' overlays (set record +0x1c), level
+	// 4 being the overlay's label (animations_modes.go litSurcouches).
+	Surcouches []EntreeMode
 
 	rotationsPartagees    [][4]float64
 	translationsPartagees [][3]float64

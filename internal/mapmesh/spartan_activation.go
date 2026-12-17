@@ -11,7 +11,8 @@ package mapmesh
 // and Repair Field -> 0f7afa75, Translocator 10bea582 -> 33d4078e). That StringID is the action
 // label of mode-tree entries `<mode> / <class> / any / any / <action>` in the Spartan graph chain
 // (one per weapon class, combat and crouch, overlay slot, type `replacement`). Each entry is baked
-// as `<mode>:<class>:<action>` (action in its `#<8 hex>` form when its text is unknown), and the
+// as `<mode>:<class>:<action>` from the set's overlay table (action in its `#<8 hex>` form when
+// its text is unknown), and the
 // GLB's asset extras map each equipment family to its action (`equipmentActivation`), so the view
 // picks the clip by the family used and the class held.
 
@@ -102,13 +103,15 @@ func activationClipName(labels [himap.NiveauxModes]uint32) string {
 	return himap.NomEtiquette(labels[0]) + ":" + himap.NomEtiquette(labels[1]) + ":" + himap.NomEtiquette(labels[4])
 }
 
-// activationClips decodes every mode-tree entry whose action is one of `actions`, first graph of
-// the chain wins per name; a graph whose skeleton does not match is skipped.
+// activationClips decodes every set overlay (himap GrapheAnimation.Surcouches, set record +0x1c)
+// whose label is one of `actions`, first graph of the chain wins per name; a graph whose skeleton
+// does not match is skipped. The activations are overlays, never actions: the Spartan graphs carry
+// no action labeled e0878928 (gamefiles test, 2026-12-16), so reading Entrees baked none.
 func activationClips(ctx context.Context, gs *himap.GraphesAnimation, skeletonMatch map[uint32]error, actions map[uint32]bool) []himap.ClipGLB {
 	var out []himap.ClipGLB
 	seen := map[string]bool{}
 	for _, graph := range gs.Tous() {
-		for _, entry := range graph.Entrees {
+		for _, entry := range graph.Surcouches {
 			if !actions[entry.Etiquettes[himap.NiveauxModes-1]] {
 				continue
 			}
