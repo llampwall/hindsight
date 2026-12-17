@@ -49,7 +49,7 @@ interface ShellSet {
 export interface ShellMergeDoubles {
   /** The copy's rig root (the doubles live under the merged meshes' parent). */
   root: THREE.Object3D
-  /** The shell's sets (energy, events, health, fill, translocator), in draw order. */
+  /** The shell's sets (body, each event pass, health, fill, translocator), in draw order. */
   sets: readonly ShellSet[]
   /** The per-piece doubles' sources, in the sets' traversal order (index-aligned with every set's meshes; `shellSources3d`). */
   sources: THREE.Mesh[]
@@ -74,7 +74,8 @@ export function makeShellMergeDoubles(shell: BodyShell, root: THREE.Object3D, me
   const sources = shellSources(root)
   const sets: ShellSet[] = [
     { meshes: shell.meshes, material: shell.material },
-    { meshes: shell.event.meshes, material: shell.event.material },
+    // One set per event pass (`BODY_EVENTS`): several events draw at once.
+    ...shell.event.passes.map((p) => ({ meshes: p.meshes, material: p.material })),
     { meshes: shell.health.meshes, material: shell.health.material },
     { meshes: shell.fill.meshes, material: shell.fill.material },
     { meshes: shell.transloc.meshes, material: shell.transloc.material },

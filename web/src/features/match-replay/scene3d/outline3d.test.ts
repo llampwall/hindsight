@@ -32,7 +32,7 @@ function fx(ally: boolean | null, over: Partial<BodyFxState> = {}): BodyFxState 
     camoColor: new THREE.Color(),
     shieldHit: null,
     impacts: [],
-    shieldEvent: null,
+    shieldEvents: [],
     ...over,
   }
 }

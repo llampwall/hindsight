@@ -129,7 +129,7 @@ function bodyFx(over: Partial<BodyFxState> = {}): BodyFxState {
     equip: { camo: 0, overshield: 0, overshieldAge: -1 },
     phase: 0, ally: true, teamColor: new THREE.Color(0, 1, 0.3), outlineColor: new THREE.Color(0, 1, 0.3),
     overshieldColor: new THREE.Color(0.6, 1, 0.6), camoColor: new THREE.Color(1, 1, 1),
-    shieldHit: null, impacts: [], shieldEvent: null,
+    shieldHit: null, impacts: [], shieldEvents: [],
     ...over,
   }
 }
@@ -172,7 +172,7 @@ describe('the shells over the merged body', () => {
     expect(shell.meshes).toHaveLength(3)
     const t = a.shellMerge!
     expect(t.sources).toHaveLength(3)
-    expect(t.doubles.map((d) => d.length)).toEqual([1, 1, 1, 1, 1])
+    expect(t.doubles.map((d) => d.length)).toEqual([1, 1, 1, 1, 1, 1, 1, 1])
     const merged = mergedMeshes(copy.rig.root)[0]
     for (const set of t.doubles) {
       for (const d of set) {
@@ -180,16 +180,16 @@ describe('the shells over the merged body', () => {
       }
     }
     // Each set's doubles carry that set's own per-player material.
-    expect(t.doubles.map((d) => d[0].material)).toEqual([shell.material, shell.event.material, shell.health.material, shell.fill.material, shell.transloc.material])
+    expect(t.doubles.map((d) => d[0].material)).toEqual([shell.material, ...shell.event.passes.map((p) => p.material), shell.health.material, shell.fill.material, shell.transloc.material])
 
     frame(a, LIT)
     expect(copy.merge?.merged).toBe(true)
     // The energy set is lit: its merged double draws, the painted pieces' per-piece doubles stand
     // aside (the merge draws those surfaces), the see-through piece's keeps drawing.
     expect(shell.meshes.map((m) => m.visible)).toEqual([false, false, true])
-    expect(t.doubles.map((d) => d[0].visible)).toEqual([true, false, false, false, false])
+    expect(t.doubles.map((d) => d[0].visible)).toEqual([true, false, false, false, false, false, false, false])
     // The events', health and translocator sets are unlit this frame: their doubles stay hidden.
-    expect(shell.event.meshes.every((m) => !m.visible)).toBe(true)
+    expect(shell.event.passes.every((p) => p.meshes.every((m) => !m.visible))).toBe(true)
     expect(shell.health.meshes.every((m) => !m.visible)).toBe(true)
     expect(shell.fill.meshes.every((m) => !m.visible)).toBe(true)
     expect(shell.transloc.meshes.every((m) => !m.visible)).toBe(true)
@@ -245,7 +245,7 @@ describe('the shells over the merged body', () => {
     expect(merged).toHaveLength(1)
     for (const d of oldDoubles) expect(d.parent).toBeNull()
     for (const set of t.doubles) for (const d of set) expect(d.geometry).toBe(merged[0].geometry)
-    expect(t.doubles.map((d) => d[0].visible)).toEqual([true, false, false, false, false])
+    expect(t.doubles.map((d) => d[0].visible)).toEqual([true, false, false, false, false, false, false, false])
     // The per-piece set is untouched by the rebuild.
     expect(shell.meshes).toHaveLength(3)
     expect(shell.meshes.map((m) => m.visible)).toEqual([false, false, true])
@@ -259,7 +259,7 @@ describe('the rigid accessories in the shell sets', () => {
   function setsOf(shell: BodyShell): { meshes: THREE.Mesh[]; material: THREE.Material }[] {
     return [
       { meshes: shell.meshes, material: shell.material },
-      { meshes: shell.event.meshes, material: shell.event.material },
+      ...shell.event.passes.map((p) => ({ meshes: p.meshes, material: p.material })),
       { meshes: shell.health.meshes, material: shell.health.material },
       { meshes: shell.fill.meshes, material: shell.fill.material },
       { meshes: shell.transloc.meshes, material: shell.transloc.material },

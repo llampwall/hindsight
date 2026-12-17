@@ -16,8 +16,8 @@ import * as THREE from 'three'
 import type { ActionContext } from './actionScene3d'
 import { NO_IMPACTS, type BodyFxState } from './bodyShell3d'
 import { equipFxAt, indexEpisodesBySlot, NO_EQUIP_FX, type Episode } from './equip3d'
-import { eventLive, type HealthPlay, type ShieldEventPlay } from './shieldEventShell3d'
-import { ShieldEventAssets, ShieldHitAssets, type ShieldEventName, type ShieldHealthLook, type ShieldHitLook } from './shieldGenerator3d'
+import { eventLive, type BodyEventName, type HealthPlay, type ShieldEventPlay } from './shieldEventShell3d'
+import { ShieldEventAssets, ShieldHitAssets, type ShieldEventLook, type ShieldHealthLook, type ShieldHitLook } from './shieldGenerator3d'
 import { ShieldImpacts, type FlightLine } from './shieldImpacts3d'
 import { NO_SHIELD_FX } from './shields3d'
 import { toThree } from './tracks3d'
@@ -52,7 +52,7 @@ export class BodyFx3d {
     camoColor: new THREE.Color(),
     shieldHit: null,
     impacts: NO_IMPACTS,
-    shieldEvent: null,
+    shieldEvents: [],
     transloc: null,
     translocScreen: null,
     health: null,
@@ -79,8 +79,15 @@ export class BodyFx3d {
   private readonly translocPlay: TranslocatorShellPlay = { look: null as never, gameTime: 0, emitter: new THREE.Vector3() }
   /** The frame's screen effect play (one per call, overwritten). */
   private readonly screenPlay: TranslocatorScreenPlay = { look: null as never, gameTime: 0 }
-  /** The frame's event play (one per call, overwritten). */
-  private readonly play: ShieldEventPlay = { look: null as never, age: 0 }
+  /** The frame's event plays, one per kind (overwritten per call). */
+  private readonly plays: Record<BodyEventName, ShieldEventPlay> = {
+    break: { look: null as never, age: 0 },
+    recharge: { look: null as never, age: 0 },
+    overshield: { look: null as never, age: 0 },
+    camo: { look: null as never, age: 0 },
+  }
+  /** The frame's live plays (overwritten per call). */
+  private readonly live: ShieldEventPlay[] = []
   /** The frame's health pass play (one per call, overwritten). */
   private readonly healthPlay: HealthPlay = { look: null as never, a: 0, b: 0 }
   /** The frame's always-on fill play (one per call, overwritten). */
@@ -158,11 +165,13 @@ export class BodyFx3d {
       s.teamColor.setRGB(team.fx[0], team.fx[1], team.fx[2])
       s.outlineColor.setRGB(team.outline[0], team.outline[1], team.outline[2])
     }
+    // Read only by the body shell's continuous shimmer, which stands aside while the overshield's own
+    // generator holds (`overshieldLoopAge`); the generator draws in its own white colors.
     s.overshieldColor.copy(this.ctx.ink.of(inputs.inks.body.overshield)).lerp(WHITE, OVERSHIELD_WHITE)
     s.camoColor.copy(this.ctx.ink.of(inputs.inks.fx.core))
     this.makeAssets()
     s.shieldHit = this.hitAssets?.get() ?? null
-    s.shieldEvent = this.eventAt(s, slot ?? -1, slot === undefined ? -1 : this.camoUseAge(slot, frame, fps))
+    s.shieldEvents = this.eventsAt(s, slot ?? -1, slot === undefined ? -1 : this.camoUseAge(slot, frame, fps))
     s.health = this.healthAt(s)
     s.fill = this.attachmentAt(this.eventAssets?.fill() ?? null, s, this.fillPlay)
     s.transloc = slot === undefined ? null : this.translocAt(slot, frame, fps)
@@ -212,32 +221,36 @@ export class BodyFx3d {
   }
 
   /**
-   * eventAt: the shield event `s` plays, the youngest live one of its film ages (the trigger table:
-   * the break when the shield reached 0, the recharge when its rise began, the overshield when its
-   * episode began, the camo activate effect's shield generator from each camo use); null for none.
-   * camoAge (s, -1 for none) is aged from the use frame as the effect's particles are
-   * (Equipment3d.paintEquipmentActivate), so both parts of the one effect run on one clock and the
-   * generator draws at its event's own delay (1.1 s, effe b6c254ee event 3).
+   * eventsAt: every shield event `s` plays at once, each live one of its film ages on its own pass
+   * (the trigger table: the break when the shield reached 0, the recharge when its rise began, the
+   * overshield held while its episode lasts, the camo activate effect's shield generator from each
+   * camo use); empty for none. In the game each is its own pass, so a break under a running camo or
+   * overshield draws both. camoAge (s, -1 for none) is aged from the use frame as the effect's
+   * particles are (Equipment3d.paintEquipmentActivate), so both parts of the one effect run on one
+   * clock and the generator draws at its event's own delay (1.1 s, effe b6c254ee event 3).
    */
-  private eventAt(s: BodyFxState, slot: number, camoAge: number): ShieldEventPlay | null {
+  private eventsAt(s: BodyFxState, slot: number, camoAge: number): readonly ShieldEventPlay[] {
+    const live = this.live
+    live.length = 0
     const assets = this.eventAssets
-    if (!assets) return null
-    let best: ShieldEventPlay | null = null
-    const consider = (name: ShieldEventName, age: number) => {
-      if (age < 0 || (best && best.age <= age)) return
-      const look = assets.get(name)
-      if (!look) return
-      this.play.look = look
-      this.play.age = age
-      this.play.slot = slot
-      if (eventLive(this.play)) best = this.play
-    }
-    consider('break', s.shield.breakAge)
-    consider('recharge', s.shield.rechargeAge)
-    consider('overshield', s.equip.overshieldAge)
-    consider('camo', camoAge)
-    if (best === null) return null
-    return best
+    if (!assets) return live
+    this.consider(assets, 'break', s.shield.breakAge, slot)
+    this.consider(assets, 'recharge', s.shield.rechargeAge, slot)
+    this.consider(assets, 'overshield', overshieldLoopAge(assets.get('overshield'), s.equip.overshieldAge), slot)
+    this.consider(assets, 'camo', camoAge, slot)
+    return live
+  }
+
+  /** consider: event `name` at `age` (s, -1 for none) joins the frame's live plays when it draws. */
+  private consider(assets: ShieldEventAssets, name: BodyEventName, age: number, slot: number): void {
+    if (age < 0) return
+    const look = assets.get(name)
+    if (!look) return
+    const play = this.plays[name]
+    play.look = look
+    play.age = age
+    play.slot = slot
+    if (eventLive(play)) this.live.push(play)
   }
 
   /** camoUseAge: seconds since slot `slot`'s latest camo use at or before `frame` (-1 for none). */
@@ -299,6 +312,22 @@ export class BodyFx3d {
     if (!this.lives) this.lives = anchorLives(this.ctx.doc, riftStations(this.ctx.doc), (tl.warmup ?? 0) * fps)
     return lifeAt(this.lives, slot, frame) !== null
   }
+}
+
+/**
+ * overshieldLoopAge: the overshield effect's age (s) at episode age `age` (`EquipFx.overshieldAge`,
+ * -1 outside an episode). The game loops the overshield effect (pbfx b2024569 -> effe 83b65e01, part
+ * duration 1 s) for as long as the overshield property holds, so its generator (efge 5567ff61) draws
+ * through the whole episode: past its delay the age wraps on the part's duration. Its colors are the
+ * generator's own white table (color modes 0), not an ink. Its scales A and B stay at the events'
+ * stand-in 1 (`inputOf`; INFERRED): the document carries the overshield only as a binary episode, not
+ * its amount or its decay, so the decay through scale A is not drawn.
+ */
+export function overshieldLoopAge(look: Pick<ShieldEventLook, 'delay' | 'duration'> | null, age: number): number {
+  if (age < 0 || !look) return age
+  const t = age - look.delay
+  if (t < 0 || !(look.duration > 0)) return age
+  return look.delay + (t % look.duration)
 }
 
 /** camoUsesBySlot: each slot's camo use frames, ascending (the uses `Equipment3d` plays the activate effect from). */
