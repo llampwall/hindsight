@@ -136,6 +136,7 @@ func (w effectWriter) libSystems(ctx context.Context, gm *library.Game, effect s
 			StartingInterpolant: gltf32(em.Interpolant),
 			Billboard:           em.Billboard, Properties: particleFunctions(em.Properties),
 			RelativeAngles: relativeAnglesOf(em.RelativeAngles), ParticleCenterOffset: em.CenterOffset,
+			AngleFadeRange: em.AngleFadeRange, AngleFadeCutoff: em.AngleFadeCutoff,
 		}
 		emitterMotion(&emitter, em)
 		if em.Movement != 0 {
