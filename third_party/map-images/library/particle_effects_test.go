@@ -573,10 +573,20 @@ func TestReadParticleLookExposureOverride(t *testing.T) {
 	if v := l.Constants["exposureAmount"]; len(v) != 1 || v[0] != 0 {
 		t.Errorf("exposureAmount = %v, want [0]", v)
 	}
-	for _, shader := range []uint32{0x9b1c511e, 0x0461c4a7, 0x96db07b6} {
+	// LOCAL-CHANGE (fix/br75-heat-flash): the heat programs 881b405d, d6b89d52, 16d89a79 too.
+	for _, shader := range []uint32{0x9b1c511e, 0x0461c4a7, 0x96db07b6, 0x881b405d, 0xd6b89d52, 0x16d89a79} {
 		c, _ := ParticleShaderConstants(shader)
 		if c["useExposureOverride"] != 24 || c["exposureAmount"] != 28 {
 			t.Errorf("%08x: override at %d, amount at %d, want 24, 28", shader, c["useExposureOverride"], c["exposureAmount"])
+		}
+	}
+	// The heat black/white point, each at its shader's own $Globals offset (libtool shader -head).
+	for shader, at := range map[uint32]int{0x881b405d: 232, 0xd6b89d52: 296, 0x16d89a79: 168} {
+		c, _ := ParticleShaderConstants(shader)
+		if c["HEAT_BLACK_WHITE_POINT"] != at || c["heatTextureBlackPoint"] != at+4 ||
+			c["heatTextureWhitePoint"] != at+8 || c["heatTextureMidPoint"] != at+12 {
+			t.Errorf("%08x: heat black/white point at %d %d %d %d, want from %d", shader, c["HEAT_BLACK_WHITE_POINT"],
+				c["heatTextureBlackPoint"], c["heatTextureWhitePoint"], c["heatTextureMidPoint"], at)
 		}
 	}
 }
