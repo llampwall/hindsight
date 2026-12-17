@@ -11,9 +11,11 @@
  * it was on, and playback runs. A script stopped by anything else (a scrub, a seek, a camera
  * choice) only puts the camera mode back.
  *
- * The film is frozen at document time 0 for the intro. INFERRED: no player has spawned there (the
- * film opens before anyone is on the map, `playbackStart.ts`), so no player is drawn, as in the
- * game's flyby before anyone spawns. The page hides the HUD while it plays.
+ * The film is frozen for the intro at the frame the page opened on (the playback start,
+ * `playbackStart.ts`): every track opens at frames 0 to 2 and stands frozen at its spawn through
+ * the pre-match stretch, so the players are drawn at their spawns, as the film has them. Whether
+ * the game draws players during its flyby is OPEN (Library map-intro-cameras.md); nothing is
+ * hidden until that is settled. The page hides the HUD while it plays.
  *
  * Only HTML is added (the button): the intro uses the existing camera and draws nothing new.
  */
@@ -24,6 +26,8 @@ import type { CameraMode3d } from '../scene3d/replayScene3d'
 import { scriptPlayback, startScript, stopScript, useCameraScriptHost } from '../scene3d/cameraScriptStore'
 import type { CameraScript } from '../scene3d/cameraScript3d'
 import { compileMapIntro, type IntroCamera } from './mapIntro'
+import { frameToMs } from '../../../lib/replay/replayLogic'
+import type { ReplayDocumentReady } from '../../../lib/replay/replayNormalize'
 
 declare global {
   interface Window {
@@ -37,6 +41,8 @@ const INTRO_WATCH_MS = 100
 
 export interface MapIntroDeps {
   matchId: string
+  /** The match document: the frame the intro freezes on, in document ms. */
+  doc: ReplayDocumentReady
   /** The viewer is held (the match is not ready yet): the intro waits. */
   held: boolean
   /** The setting and the page allow an intro this open (a stored match, not a resumed one). */
@@ -54,7 +60,9 @@ export interface MapIntro {
   skip: () => void
 }
 
-export function useMapIntro({ matchId, held, enabled, camera, frameRef, showFrame, setPlaying, scopeRef }: MapIntroDeps): MapIntro {
+export function useMapIntro({ matchId, doc, held, enabled, camera, frameRef, showFrame, setPlaying, scopeRef }: MapIntroDeps): MapIntro {
+  const docRef = useRef(doc)
+  docRef.current = doc
   const host = useCameraScriptHost()
   const [playing, setIntroPlaying] = useState(false)
   const cameraRef = useRef(camera)
@@ -97,7 +105,7 @@ export function useMapIntro({ matchId, held, enabled, camera, frameRef, showFram
       .then((r) => (r.ok ? r.json() : null))
       .then((body: { cameras?: IntroCamera[] } | null) => {
         if (!mounted.current || intro.current !== null) return
-        const script = compileMapIntro(body?.cameras ?? [], matchId, 0)
+        const script = compileMapIntro(body?.cameras ?? [], matchId, frameToMs(frameRef.current, docRef.current))
         // Nothing to play, or something else already drives the camera.
         if (script === null || scriptPlayback() !== null) return
         intro.current = { script, mode: cameraRef.current.mode, frame: frameRef.current }
