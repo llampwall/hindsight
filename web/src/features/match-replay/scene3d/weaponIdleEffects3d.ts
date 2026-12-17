@@ -533,7 +533,7 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
         },
       })
     }
-    if (equipmentUseEffectsOn()) this.drawGadgets(t, fpSlot, scoped)
+    if (equipmentUseEffectsOn()) this.drawGadgets(t, f, fps, fpSlot, scoped)
     this.drawObjectives(t, scoped)
   }
 
@@ -564,9 +564,10 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
   /**
    * drawGadgets: the effects each drawn equipment gadget attaches (`gadget_effects`: the camo
    * device's blue glow), at the effect's markers of the gadget copy, in both views (the first-person
-   * rig holds its own copy). A gadget's effects are on while it is drawn: ready, never reloading.
+   * rig holds its own copy). A gadget's effects are on while it is drawn: ready, never reloading,
+   * its carrier's fx_camo fed (the camo module's glows go dark once he is fully cloaked).
    */
-  private drawGadgets(t: number, fpSlot: number | null, scoped: boolean): void {
+  private drawGadgets(t: number, f: number, fps: number, fpSlot: number | null, scoped: boolean): void {
     for (const track of this.ctx.doc.tracks) {
       if (!track.xuid) continue
       const firstPerson = fpSlot === track.slot
@@ -574,11 +575,14 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
       const effects = gadget ? this.assets!.gadgetEffects(gadget.key) : null
       if (!gadget || !effects) continue
       gadget.object.updateWorldMatrix(true, false)
+      // The wearer's camo amount, as his held weapon's (equipFxAt): the module's glows turn off with
+      // his fx_camo, 1 - the amount (`WeaponFxState.carrierFxCamo`).
+      const fxCamo = 1 - equipFxAt(this.ctx.doc.equipmentEpisodes, track.slot, f, fps, CAMO_SCRATCH).camo
       this.drawEffects({
         key: gadget.key, effects, firstPerson, scoped, t, seed: this.slotSeed?.get(track.slot) ?? 0, slot: track.slot, xuid: track.xuid,
         // The family's own variant: the camo module's blue glow, not the overshield's amber one.
         variant: this.assets!.gadgetVariant(gadget.family),
-        scales: (e) => effectScales(e, { ready: true, reloading: false }),
+        scales: (e) => effectScales(e, { ready: true, reloading: false, carrierFxCamo: fxCamo }),
         anchor: (_location, _m, at, q, out) => markerFrame(gadget.object, at, q, out),
       })
     }
