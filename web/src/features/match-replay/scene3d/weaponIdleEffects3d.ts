@@ -43,7 +43,7 @@ import { bannerDrawsSystem, flagVariantOf, objectiveVariants } from './objective
 import type { PlacedObjective } from './objectives3d'
 import { expectedDuration, naturalEnd, type ReloadEpisode } from './firstPersonReload3d'
 import { emitterFrame, emitterTurn, haloEulerQuaternion, type EmitterTurn } from './levelEffects3d'
-import { equipFxAt, type EquipFx } from './equip3d'
+import { camoRevealAt, equipFxAt, type EquipFx } from './equip3d'
 import { equipmentUseEffectsOn } from './equipmentFx3d'
 import { EffectFiles, meshAxisRule, ParticlePools, type Pool } from './particleDraw3d'
 import { GeneratorPools, genSeed, type GeneratorEntry } from './particleGenerators3d'
@@ -513,7 +513,7 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
       }
       if (drawn) drawn.model.updateWorldMatrix(true, false)
       // The holder's camo (ctive_camouflage, per instance): his weapon's camo-gated glows go dark.
-      const camo = equipFxAt(this.ctx.doc.equipmentEpisodes, track.slot, f, fps, CAMO_SCRATCH).camo
+      const camo = this.camoAt(track.slot, f, fps)
       // A held charge of the weapon in hand (the Plasma Pistol's): its charging effects are on, from
       // the drain's start to the release frame (`chargeHeldAt`; the charge-up before it is not in the film).
       const charging = !!hand && chargeHeldAt(this.chargesOf(), track.slot, hand.weaponSlot, atMs)
@@ -561,6 +561,31 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
     })
   }
 
+  /** Each slot's shot frames, ascending (`doc.shots`), for the document they were read from. */
+  private shotFrames: { doc: unknown; bySlot: Map<number, number[]> } | null = null
+
+  /**
+   * camoAt: slot `slot`'s camo amount at frame `f`, as the body draws it (`BodyFx3d.at`): the
+   * episode's strength (`equipFxAt`) dinged by the wearer's own shots (`camoRevealAt`).
+   */
+  private camoAt(slot: number, f: number, fps: number): number {
+    const doc = this.ctx.doc
+    const camo = equipFxAt(doc.equipmentEpisodes, slot, f, fps, CAMO_SCRATCH).camo
+    if (camo <= 0) return camo
+    if (this.shotFrames?.doc !== doc) {
+      const bySlot = new Map<number, number[]>()
+      for (const s of doc.shots ?? []) {
+        const list = bySlot.get(s.slot)
+        if (list) list.push(s.t)
+        else bySlot.set(s.slot, [s.t])
+      }
+      for (const list of bySlot.values()) list.sort((a, b) => a - b)
+      this.shotFrames = { doc, bySlot }
+    }
+    const shots = this.shotFrames.bySlot.get(slot)
+    return shots ? camo * camoRevealAt(shots, f, fps) : camo
+  }
+
   /**
    * drawGadgets: the effects each drawn equipment gadget attaches (`gadget_effects`: the camo
    * device's blue glow), at the effect's markers of the gadget copy, in both views (the first-person
@@ -577,7 +602,7 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
       gadget.object.updateWorldMatrix(true, false)
       // The wearer's camo amount, as his held weapon's (equipFxAt): the module's glows turn off with
       // his fx_camo, 1 - the amount (`WeaponFxState.carrierFxCamo`).
-      const fxCamo = 1 - equipFxAt(this.ctx.doc.equipmentEpisodes, track.slot, f, fps, CAMO_SCRATCH).camo
+      const fxCamo = 1 - this.camoAt(track.slot, f, fps)
       this.drawEffects({
         key: gadget.key, effects, firstPerson, scoped, t, seed: this.slotSeed?.get(track.slot) ?? 0, slot: track.slot, xuid: track.xuid,
         // The family's own variant: the camo module's blue glow, not the overshield's amber one.
