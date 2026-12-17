@@ -208,7 +208,7 @@ export const LAMP_FOLIAGE = /* glsl */ `
 
 export const LAMP_APPLY = /* glsl */ `
 #if defined( RE_Direct )
-${mapTermGate('MAP_LAMPS_ON', 'uMapTermsA.x')}
+${mapTermGate('MAP_LAMPS_ON', 'uMapTermsA.x')}${mapTermGate('MAP_LAMP_SHADOWS_ON', 'uMapTermsC.x')}${mapTermGate('MAP_LAMP_GOBOS_ON', 'uMapTermsC.y')}
 if (uBakedOn > 0.5 && MAP_LAMPS_ON) {
   ivec3 lampCell = ivec3(floor((vBakedWorld - uLampMin) / uLampCellSize));
   if (all(greaterThanEqual(lampCell, ivec3(0))) && all(lessThan(lampCell, uLampDims))) {
@@ -282,8 +282,8 @@ if (uBakedOn > 0.5 && MAP_LAMPS_ON) {
         // 76c8ae9) and its static shadow (lampShadows3d): the game's spot shadow camera carries both.
         // A negative range flags a static shadow tile (clusteredLights.appendLampData), so a lamp
         // without one reads no more texels than before.
-        bool lampHasShadow = lampPosition.w < 0.0;
-        bool lampHasGobo = lampNearGobo.w > 0.5 && uLampOffsets.w > 0;
+        bool lampHasShadow = lampPosition.w < 0.0 && MAP_LAMP_SHADOWS_ON;
+        bool lampHasGobo = lampNearGobo.w > 0.5 && uLampOffsets.w > 0 && MAP_LAMP_GOBOS_ON;
         if (lampHasGobo || lampHasShadow) {
           vec4 lampUp = lampTexelIn(lampRecord + 4, lampWidth);
           vec2 lampUv;

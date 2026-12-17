@@ -46,6 +46,7 @@ import { readStoredFlag, subscribePreference, subscribeReset } from '../settings
  *    three's shadow map lookups, the material's level fog, and (mapFlat off) a constant color right after the alpha cut
  *  - mapCut: with mapFlat off only, off skips that alpha cut too (mapTerms3d uMapTermsB.w), so the flat bound splits into
  *    the cut and the raster under it; with mapFlat on it changes nothing
+ *  - mapLampShadows, mapLampGobos: the lamp loop's static shadow tile taps and gobo taps (mapTerms3d uMapTermsC.x, .y)
  *  - pixelRatio: a number forces the drawing buffer's pixel ratio; null keeps the view's own
  */
 
@@ -83,6 +84,8 @@ export interface PerfToggles {
   mapFog: boolean
   mapFlat: boolean
   mapCut: boolean
+  mapLampShadows: boolean
+  mapLampGobos: boolean
   pixelRatio: number | null
 }
 
@@ -122,10 +125,12 @@ export const PERF_TOGGLES_DEFAULT: Readonly<PerfToggles> = Object.freeze({
   mapFog: true,
   mapFlat: true,
   mapCut: true,
+  mapLampShadows: true,
+  mapLampGobos: true,
   pixelRatio: null,
 })
 
-const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut'] as const
+const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos'] as const
 
 /** The pixel ratios accepted from the console. */
 const RATIO_MIN = 0.25

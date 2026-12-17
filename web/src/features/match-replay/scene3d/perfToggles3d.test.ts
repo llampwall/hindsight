@@ -23,18 +23,20 @@ describe('perfToggles3d', () => {
   })
 
   it('reads the map shading knobs, on by default, into the shared uniforms', () => {
-    const keys = ['mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat'] as const
+    const keys = ['mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos'] as const
     for (const k of keys) expect(PERF_TOGGLES_DEFAULT[k]).toBe(true)
-    const t = readPerfToggles({ mapLamps: false, mapLayers: false, mapFog: false, mapFlat: 'no' }, fresh())
-    expect(t).toEqual({ ...PERF_TOGGLES_DEFAULT, mapLamps: false, mapLayers: false, mapFog: false })
+    const t = readPerfToggles({ mapLamps: false, mapLayers: false, mapFog: false, mapFlat: 'no', mapCut: false, mapLampGobos: false }, fresh())
+    expect(t).toEqual({ ...PERF_TOGGLES_DEFAULT, mapLamps: false, mapLayers: false, mapFog: false, mapCut: false, mapLampGobos: false })
     const a = MAP_TERM_UNIFORMS.uMapTermsA.value
     const b = MAP_TERM_UNIFORMS.uMapTermsB.value
+    const c = MAP_TERM_UNIFORMS.uMapTermsC.value
     setMapTerms(t)
     expect(MAP_TERM_UNIFORMS.uMapTermsA.value).toBe(a)
     expect(a.toArray()).toEqual([0, 1, 0, 1])
-    expect(b.toArray()).toEqual([1, 0, 1, 1])
+    expect(b.toArray()).toEqual([1, 0, 1, 0])
+    expect(c.toArray()).toEqual([1, 0, 1, 1])
     setMapTerms(fresh())
-    expect([...a.toArray(), ...b.toArray()]).toEqual([1, 1, 1, 1, 1, 1, 1, 1])
+    expect([...a.toArray(), ...b.toArray(), ...c.toArray()]).toEqual(Array(12).fill(1))
   })
 
   it('returns a field to its default once the console deletes it', () => {
