@@ -21,6 +21,7 @@ var moreKinds = []string{
 	"equipmentOn", "equipmentOff", "abilityUse", "grapple", "knockback", "equipmentPlaced", "itemDropped",
 	"flagTaken", "flagDropped", "flagHome", "zoneActivated", "zoneCaptured", "zoneLost",
 	"vipStart", "vipEnd", "bombPickup", "bombDrop", "bombPlant", "vehicleSpawn", "shieldBreak",
+	"equipmentActivation",
 }
 
 func init() {
@@ -34,6 +35,7 @@ func (b *ledgerBuilder) moreEvents() {
 	b.equipmentEpisodes()
 	b.abilityImpulses()
 	b.equipmentUses()
+	b.equipmentActivations()
 	b.grapples()
 	b.knockbacks()
 	b.equipmentPlacements()
@@ -434,5 +436,36 @@ func (b *ledgerBuilder) deathCauses() {
 			}
 			break
 		}
+	}
+}
+
+// activationModes names genre 30's +0x14 mode as the apply 0x142f10cb8 switches on it (0x142f10ef0).
+var activationModes = [4]string{"activation", "translocator", "abilityEvent", "abilityTarget"}
+
+// equipmentActivations: every `biped_equipment_activation` (genre 30 of view A) the film records
+// (`equipmentActivations[]`, schema 156), at its own frame, typed by its mode. The actor is the
+// message's reference 0 read as a biped slot (INFERRED); facts carry the raw variant-name StringId,
+// the three references and the payload. Nothing filters a message out.
+func (b *ledgerBuilder) equipmentActivations() {
+	for i, a := range b.doc.EquipmentActivations {
+		facts := map[string]any{
+			"mode": a.Mode, "variant": fmt.Sprintf("%08x", a.Variant), "refs": a.Refs,
+			"v10": a.V10, "f16": a.F16, "v17": a.V17, "v0c": a.V0C, "v15": a.V15,
+		}
+		if a.Handle != nil {
+			facts["handle"] = fmt.Sprintf("%08x", *a.Handle)
+		}
+		if a.Target {
+			facts["target"] = true
+		}
+		if a.PosQ != nil {
+			facts["posQ"] = *a.PosQ
+		}
+		var actor *ledgerPlayer
+		if r := a.Refs[0]; r != nil {
+			actor = b.player(uint32(r.Index), a.T) //nolint:gosec // a slot index
+		}
+		e := b.add(fmt.Sprintf("activation/%d", i), "equipmentActivation", a.T, actor, nil, "", facts)
+		e.Type = activationModes[a.Mode&3]
 	}
 }
