@@ -67,6 +67,8 @@ import { useFilmExport } from './useFilmFiles'
 import { createFrameStore, useFrame, type PlaybackFrameStore } from './playbackFrameStore'
 import { usePlayerChromeVisibility } from './usePlayerChromeVisibility'
 import { cleanMapName, playerTopParts } from './matchSelectModel'
+import { useMapIntro } from '../features/match-replay/intro/useMapIntro'
+import { useMapIntroSetting } from '../features/match-replay/settings/useMapIntroSetting'
 
 /** The arrow/J/L seek step, in seconds. */
 const SKIP_SECONDS = 10
@@ -390,6 +392,16 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
   // back to the xuid itself (a display name is always a string).
   const cameraNameOfXuid = (xuid: string): string => action.nameOfXuid(xuid) ?? xuid
 
+  // The map intro flythrough, once per open when the match is ready (`useMapIntro`): not on a
+  // match reloaded after a lost WebGL context (it goes back to its place), nor in a driven export.
+  const [mapIntroOn] = useMapIntroSetting()
+  const [resumingAtMount] = useState(() => hasGpuResume(matchId))
+  const intro = useMapIntro({
+    matchId, doc, held, enabled: mapIntroOn && !resumingAtMount && autoExport.state === null,
+    camera, frameRef, showFrame, setPlaying, scopeRef: viewerRef,
+  })
+  const skipIntro = intro.skip
+
   // The playback loop lives here (it did in the old PlaybackBar).
   usePlaybackLoop({ doc, playing, speed, fps, frameRef, setFrame, setPlaying, tick: sound.tick, seek: sound.seek, onEnded: sound.endMatch })
 
@@ -421,18 +433,20 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
   // of the match's ledger events (its lead seek and, in the 3D view, the orbit camera on its
   // object).
   useEffect(() => {
+    // A tool's camera or time move first skips the map intro, so the intro never fights it.
     window.__it3dPlayer = {
-      seek: (seconds: number) => stepFrames(Math.round(seconds * fps) - frameRef.current),
+      seek: (seconds: number) => { skipIntro(); stepFrames(Math.round(seconds * fps) - frameRef.current) },
       play: (on: boolean) => { if (on !== playing) togglePlay() },
       speed: (x: number) => setSpeed(x),
       now: () => ({ seconds: frameRef.current / fps, frame: frameRef.current, playing, speed }),
       // The viewpoint, as a viewer's pick sets it, without the transport's menu.
-      follow: (xuid) => userSetViewpoint(xuid),
+      follow: (xuid) => { skipIntro(); userSetViewpoint(xuid) },
       // The free camera's direct jump (`theater.mjs goto`), GAME coordinates (z up). With
       // `opts.look`, `pos` IS the camera's place, looking at `opts.look`. Without it, `pos` is
       // the TARGET to frame: `gotoFramePose` puts the camera `opts.dist` away (default
       // GOTO_DEFAULT_DIST), on the side the free camera is already on so the jump does not flip.
       goto: (pos, opts) => {
+        skipIntro()
         const host = cameraScriptHost()
         if (!host?.setFreePose || !host.capture) return { error: 'this build cannot jump the free camera' }
         if (opts?.look) { host.setFreePose(pos, opts.look); return { position: pos, target: opts.look } }
@@ -443,6 +457,7 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
       },
       frameLedgerEvent: (event) => {
         if (view !== '3d') return 'the view is 2D'
+        skipIntro()
         // The tool sends the ledger's own JSON; the ref type is the page's minimal reading of it.
         const e = event as unknown as LedgerEvent
         const nameOf = (xuid: string, fallback?: string) => displayPlayerName((xuid ? action.nameOfXuid(xuid) : null) ?? fallback, xuid)
@@ -454,7 +469,7 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
       },
     }
     return () => { delete window.__it3dPlayer }
-  }, [stepFrames, togglePlay, playing, speed, fps, view, marks, action, userSetViewpoint])
+  }, [stepFrames, togglePlay, playing, speed, fps, view, marks, action, userSetViewpoint, skipIntro])
   useReplayShortcuts({
     togglePlay,
     seekBy,
@@ -544,6 +559,7 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
                 view={view}
                 onMinimapClick={onMinimapClick}
                 cameraMode={camera.mode}
+                hideHud={intro.playing}
               />
             ) : (
               <MeshBuildGate line={buildLine} build={gate.build} cancel={gate.cancel} cancelling={gate.cancelling} />
@@ -559,6 +575,16 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
               />
             )}
             <canvas ref={exportCanvasRef} hidden />
+            {intro.playing && (
+              <button
+                type="button"
+                data-testid="skip-intro"
+                onClick={intro.skip}
+                className="absolute bottom-4 right-4 rounded-md border border-border bg-card/80 px-3 py-1.5 text-xs font-medium text-foreground hover:bg-card"
+              >
+                Skip intro
+              </button>
+            )}
           </div>
 
           {(settingsOpen || cameraOpen || (exportOpen && exportScene)) && (

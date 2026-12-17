@@ -139,6 +139,9 @@ for (;;) {
       // that a compile ahead would have taken off it.
       const l = await evaluate(`(() => { const l = window.__it3dLateLinks; if (!l) return null; const a = l.list.filter((x) => x.matchId === ${JSON.stringify(matchId)} && x.at >= ${linksSince}); return [a.filter((x) => !x.shown).length, Math.round(a.filter((x) => !x.shown).reduce((t, x) => t + x.ms, 0)), a.filter((x) => x.shown).length] })()`)
       if (Array.isArray(l) && (l[0] || l[2])) console.log(`${secs()} s  linked inside draws: ${l[0]} while loading (${l[1]} ms), ${l[2]} while shown; list: node tools/theater.mjs links --all`)
+      // The map intro flythrough (useMapIntro) would fight a tool's camera: skip it, and stop one
+      // whose cameras are still being fetched from starting.
+      await evaluate('(() => { window.__it3dIntro?.skip(); return true })()')
       done(0, `READY ${matchId} after ${secs()} s`)
     }
     if (onMatch && s.match?.stage === 'error') done(2, `FAIL ${s.match.message} (after ${secs()} s)`)

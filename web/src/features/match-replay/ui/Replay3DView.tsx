@@ -196,10 +196,12 @@ export interface Replay3DViewProps {
   /** Called with each load state (download, decoding, assets, warm-up, ready, error), so a
    *  page can show the scene's real progress and know when it is ready. */
   onLoadState?: (load: LoadState) => void
+  /** Hides the HUD (the map intro flythrough, `intro/useMapIntro`). */
+  hideHud?: boolean
 }
 
 export const Replay3DView = memo(function Replay3DView({
-  meshPath, variantPath, variantPending = false, variantProgress, weaponsPath, armor, doc, frameRef, viewpoint, colorOfXuid, locale, width, height, compact = false, fill = false, active = true, action, playWindow, timeLimitMs, soundListenerRef, onLoadState, view = '3d', onMinimapClick, cameraMode: mode,
+  meshPath, variantPath, variantPending = false, variantProgress, weaponsPath, armor, doc, frameRef, viewpoint, colorOfXuid, locale, width, height, compact = false, fill = false, active = true, action, playWindow, timeLimitMs, soundListenerRef, onLoadState, view = '3d', onMinimapClick, cameraMode: mode, hideHud = false,
 }: Replay3DViewProps) {
   const t = SCENE3D_TEXT[locale]
   const hostRef = useRef<HTMLDivElement>(null)
@@ -895,7 +897,8 @@ export const Replay3DView = memo(function Replay3DView({
       >
         <div ref={hostRef} className="absolute inset-0" onClick={surface.onClick} />
         {/* How much of the HUD each view draws: `hudLevelOf` (first person all, third person no aim, free view score and feed, 2D score). */}
-        {ready && active && pov && <ReplayHud3d doc={doc} xuid={pov} frameRef={frameRef} locale={locale} kills={action.kills} nameOfXuid={action.nameOfXuid} playWindow={playWindow} timeLimitMs={timeLimitMs} sceneRef={sceneRef} hud={hudLevelOf(view, mode)} callouts={callouts} />}
+        {/* `hideHud` hides it with CSS and keeps it mounted: nothing it draws is made again after. */}
+        {ready && active && pov && <div style={{ display: hideHud ? 'none' : 'contents' }}><ReplayHud3d doc={doc} xuid={pov} frameRef={frameRef} locale={locale} kills={action.kills} nameOfXuid={action.nameOfXuid} playWindow={playWindow} timeLimitMs={timeLimitMs} sceneRef={sceneRef} hud={hudLevelOf(view, mode)} callouts={callouts} /></div>}
         {surface.probe && (
           <button
             type="button"

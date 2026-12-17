@@ -29,6 +29,7 @@ import { SOUND_CATEGORIES } from '../sound/replaySound'
 import type { ReplaySound } from '../sound/useReplaySound'
 import { TEXTURE_QUALITIES, useTextureQuality } from './useTextureQuality'
 import { useReplayOverlays } from './useReplayOverlays'
+import { useMapIntroSetting } from './useMapIntroSetting'
 
 const PANEL_WIDTH = 360
 
@@ -70,6 +71,16 @@ function OverlaysSection({ scoreboard }: { scoreboard?: { on: boolean; toggle: (
           onChange={(next) => { if ((next === 'top') !== o.nameplateTop) o.toggleNameplateTop() }}
         />
       )}
+    </section>
+  )
+}
+
+/** The map intro flythrough on open (`intro/useMapIntro`). */
+function MapIntroSection() {
+  const [on, toggle] = useMapIntroSetting()
+  return (
+    <section className="space-y-1">
+      <SettingsToggle label="Play map intro when a match opens" pressed={on} onToggle={toggle} />
     </section>
   )
 }
@@ -181,6 +192,7 @@ export function ReplaySettingsDrawer({ locale, onClose, show, toggle, triggerRef
         </button>
       </div>
       <OverlaysSection scoreboard={scoreboard} />
+      <MapIntroSection />
       <LayersSection locale={locale} show={show} toggle={toggle} />
       <TeamColorsSection />
       <Look3dSection locale={locale} />

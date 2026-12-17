@@ -276,6 +276,8 @@ async function needPlayer() {
     if (s?.route === 'match' && s.match?.stage === 'ready') fail(6, 'the match is open but this build predates window.__it3dPlayer; package a current build')
     fail(2, s ? `no match player on the page (state: route ${s.route}${s.match ? `, ${s.match.stage}` : ''}); run: node tools/theater.mjs open <matchId>` : 'this build has no window.__it3dState either; package a current build')
   }
+  // The map intro flythrough (useMapIntro) would fight a tool's camera and seeks: skip it.
+  await evaluate('(() => { window.__it3dIntro?.skip(); return true })()')
 }
 // ---- the GPU process in a trace ----
 // A stall with the main thread idle and no animation frame (Vacancy's countdown, 2026-11-30: 5 to

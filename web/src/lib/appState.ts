@@ -26,6 +26,8 @@ export interface AppState {
   matchId?: string
   setup?: string
   match?: MatchStage
+  /** The map intro flythrough (`intro/useMapIntro`): 'playing' while it plays, else null. */
+  intro?: 'playing' | null
   /** When anything in this state last changed (ms since epoch). */
   at: number
 }
