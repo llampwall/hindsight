@@ -164,6 +164,37 @@ func chargeJoueurTue(br *Lecteur) bool {
 	return true
 }
 
+// chargeTeleportationDuTranslocateur porte `FUN_140f04fb8` (genre 117,
+// `EquipmentTranslocatorTeleportEffects`, the Library's exe read, CONFIRMED). LOCAL-CHANGE
+// (infinite-theater-3d, 2026-12-18): without this case `chargeDuGenre` returned nil for 117 and
+// [lireLaVueA] stopped the whole tick at its head ([lireUnMessage]) — the Library measured 62 real
+// 117 messages over 97 films, 46 followed in the same tick by a genre 15 Script message lost today,
+// and 2 mid-tick 117 messages missed entirely (those two still are: this only keeps the LIST
+// reading past the 117 head; see transloc_events.go for why they are not yet collected into
+// [types.TranslocatorTeleport]).
+//
+// The three references (domains 2, 0, 7 of [tableDesGenresVueA]) are already read generically by
+// [lireUnMessage] before this charge runs; what follows is the charge itself, read in order: 1 bit
+// `g` ; if g, R(32) the `eqip` tag id (an equipment tag id, NOT an "effect id" — mesured constant
+// 0xa1344fc2 on every film seen so far, transloc_events.go) ; then two quantized positions
+// (departure, arrival) at [niveauPosition], on the grammar's own position tables
+// ([grammaireDeLaVueA.positions]), exactly as [chargeEffetsDeTeleportation] above reads its own —
+// the same catalog the head-of-tick reader in transloc_events.go is handed explicitly by its
+// caller. A tag id of 0 is a read the game never writes (never observed non-zero elsewhere): the
+// message is treated as unreadable, the same way an unknown genre is.
+func chargeTeleportationDuTranslocateur(br *Lecteur) bool {
+	if br.ReadBit() { // FUN_14080d69c : la porte du mot d effet (l identifiant de tag eqip)
+		if br.ReadBits(translocEffectWordBits) == 0 {
+			return false // jamais ecrit par le jeu : lecture desynchronisee
+		}
+	}
+	if _, ok := lireE494Sur(br, niveauPosition, br.vueA.positions); !ok { // depart
+		return false
+	}
+	_, ok := lireE494Sur(br, niveauPosition, br.vueA.positions) // arrivee
+	return ok
+}
+
 // chargeEffetsDeTeleportation porte `FUN_142ef93e0` (`teleport_effects`).
 func chargeEffetsDeTeleportation(br *Lecteur) bool {
 	if br.ReadBit() {

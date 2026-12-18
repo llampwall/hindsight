@@ -74,6 +74,8 @@ func chargeDuGenre(genre int, g grammaireDeLaVueA) func(*Lecteur) bool { //nolin
 		return chargeJoueurTue
 	case 116:
 		return chargeEffetsDeTeleportation
+	case 117: // LOCAL-CHANGE (infinite-theater-3d): EquipmentTranslocatorTeleportEffects
+		return chargeTeleportationDuTranslocateur
 	case GenreAppelDeJoueur:
 		return chargeAppelDeJoueur
 	}

@@ -539,6 +539,18 @@ after upstream schema 115; see [the rebase inventory](REBASE-v1.3.6.md). Kept ca
   can change document values on a film that carries genre 13, so `grammar.Rev`/goldens are left unbumped for the
   lead to sequence. Test `TestChargeInterruptionMoteurLitSaLargeur`, `TestChargeInterruptionMoteurGardeSesValeurs`,
   `TestChargeInterruptionMoteurCleHorsPlageEstRefusee`, `TestGenre13NEteintPlusLaLectureDeLaVueA`.
+- Genre 117 payload (`EquipmentTranslocatorTeleportEffects`, LOCAL-CHANGE, infinite-theater-3d, 2026-12-18): ported
+  from reader 0x140f04fb8 (descriptor 0x144724c48, apply 0x140998434) with the Library's exe read (CONFIRMED) in
+  `internal/grammar/vue_a_charges_execution.go` (`chargeTeleportationDuTranslocateur`); the view-A list no longer
+  stops at it. 1 bit gate, if set R(32) the `eqip` tag id (not an "effect id"; a present id of 0 is refused like
+  an unknown genre), then two quantized positions (departure, arrival) at `niveauPosition` on the grammar's own
+  position tables, the same read `chargeEffetsDeTeleportation` (genre 116) already uses. Values are not kept on
+  the reader and not exported: this only keeps the list reading past the 117 head so a following message (genre
+  15 Script, most often) is no longer dropped; `grammar.Rev`/goldens unbumped. The two mid-tick 117 messages the
+  Library measured still do not reach `types.TranslocatorTeleport` (only the head-of-tick scanner in
+  `transloc_events.go` does) — `docs/TODO.md`. Test `TestChargeTeleportationDuTranslocateurLitLaBorneParDefaut`,
+  `TestChargeTeleportationDuTranslocateurSansIdentifiant`,
+  `TestChargeTeleportationDuTranslocateurIdentifiantNulEstRefuse`, `TestGenre117NEteintPlusLaLectureDeLaVueA`.
   2026-12-16: the reader keeps each value it reads (`br.activationLue`, `lecture.MessageDActivation`, same bits),
   view A collects each message with its references (`VueA.Activations`), and `grammar.ScanEquipmentActivations`
   publishes them raw (`types.EquipmentActivation`, new files `internal/grammar/activations.go`,
