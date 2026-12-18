@@ -96,6 +96,7 @@ import { BACK_FACE_NAME } from './backFaces3d'
 import { buildDepthPrepass, DEPTH_PREPASS_NAME, type DepthPrepass } from './depthPrepass3d'
 import { setLiveUploads } from './liveUpload3d'
 import { batchCulling, batchLayer, type LayerBatches } from './layerBatch3d'
+import { mapCullState } from './mapCull3d'
 import { drawnBy } from './surfaceProbe3d'
 import { warmUp3d } from './warmup3d'
 import { gameBloomWarmMaterials } from './gameBloom3d'
@@ -713,6 +714,8 @@ export class ReplayScene3d implements Replay3DExportSource {
   /** The map's depth prepass meshes (the `depthPrepass` knob, `depthPrepass3d`), found with the back faces. */
   private depthPrepass: THREE.Object3D[] = []
   private depthPrepassShown = true
+  /** The console's `mapCull` knob (`mapCull3d`), applied to the perspective view's scene pass only. */
+  private mapCullKnob = false
   /**
    * The canvas's CSS size, read once per box change (a ResizeObserver) instead of every frame:
    * `clientHeight` in applyKnobs and `viewSize` in the action context forced a layout each frame
@@ -2647,6 +2650,8 @@ export class ReplayScene3d implements Replay3DExportSource {
     if (wantMeasure && !timePasses) this.gpu.begin()
     const minimap = this.minimapCost
     minimap.calls = minimap.triangles = 0
+    // The batches' own draw list (`mapCull3d`) serves the perspective view's scene pass, never the top-down view.
+    mapCullState.enabled = this.mapCullKnob && !top
     if (top) top.draw({ composer: this.post.composer, players: this.topPlayers, dead: this.topDead, followed: this.topFollowed })
     else {
       this.top?.idle()
@@ -2821,6 +2826,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.lighting.shadowUpdates = k.shadows
     this.lighting.split.split = k.shadowSplit
     batchCulling.fog = k.fogCull
+    this.mapCullKnob = k.mapCull
     if (this.model && this.model.root.visible !== k.map) { this.model.root.visible = k.map; this.lighting.invalidateStaticShadows() }
     if (this.layer && this.layer.root.visible !== k.variant) { this.layer.root.visible = k.variant; this.lighting.invalidateStaticShadows() }
     if (k.backFaces !== this.backFacesShown) {

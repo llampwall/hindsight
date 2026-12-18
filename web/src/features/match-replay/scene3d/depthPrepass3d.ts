@@ -86,7 +86,7 @@ interface BatchedState {
  * batchedSibling: a BatchedMesh that draws `source`'s instances from `source`'s own storage, with no
  * copy and no per-frame work of its own. It shares the source's geometry (one vertex and index
  * buffer), its matrices, indirect and color textures, its instance and geometry tables and its draw
- * list (`_multiDrawStarts`, `_multiDrawCounts`; the list's length is read through from the source).
+ * list (`_multiDrawStarts`, `_multiDrawCounts`; the counts and the list's length are read through from the source).
  * Its `onBeforeRender` runs the source's (the source's own cull and sort, `layerBatch3d` cullOnce
  * included) for this camera; the source, drawn next in the same render from the same camera, finds
  * the list already built and skips its own walk. The cull moves to the sibling: it is not doubled.
@@ -110,7 +110,8 @@ export function batchedSibling(source: THREE.BatchedMesh, material: THREE.Materi
   own._indirectTexture = from._indirectTexture
   own._colorsTexture = from._colorsTexture
   own._multiDrawStarts = from._multiDrawStarts
-  own._multiDrawCounts = from._multiDrawCounts
+  // Read through, like the list's length: a map batch answers the main scene pass with its culled counts (`mapCull3d`).
+  Object.defineProperty(mesh, '_multiDrawCounts', { get: () => from._multiDrawCounts, set: () => {}, configurable: true })
   Object.defineProperty(mesh, '_multiDrawCount', { get: () => from._multiDrawCount, set: () => {}, configurable: true })
   Object.defineProperty(mesh, '_multiDrawInstances', { get: () => from._multiDrawInstances, set: () => {}, configurable: true })
   if (source.boundingSphere === null) source.computeBoundingSphere()

@@ -22,6 +22,8 @@
  */
 import * as THREE from 'three'
 
+import { culledCounts, cullUnits, swapActive, type CullTarget } from './mapCull3d'
+
 /** A map node the export wrote as instanced plants (himap glb_plantes.go NoeudPlante*Prefixe). */
 export function isPlantNode(name: string): boolean {
   return name.startsWith('plante') || name.startsWith('decorPlante')
@@ -46,14 +48,81 @@ export function geometryForLevel(level: number, levelGeometry: readonly number[]
   return levelGeometry[Math.min(level, levelGeometry.length - 1)]
 }
 
-/** A BatchedMesh whose geometry swaps reach the draw list (three r170 gap, see the file head). */
-export class LevelBatch extends THREE.BatchedMesh {
+/** three r170's BatchedMesh fields the map cull reads (`mapCull3d`). */
+interface BatchedInner {
+  _visibilityChanged: boolean
+  _multiDrawCount: number
+  _indirectTexture: THREE.DataTexture | null
+  /** three's own counts, kept behind the `_multiDrawCounts` accessor below. */
+  __threeCounts: Int32Array
+}
+
+/**
+ * A BatchedMesh whose geometry swaps reach the draw list (three r170 gap, see the file head), and
+ * whose draw counts are our culled ones for the main scene pass (`mapCull3d`).
+ */
+export class LevelBatch extends THREE.BatchedMesh implements CullTarget {
+  /** A main-list onBeforeRender ran for this batch in this main pass (`mapCull3d` swapActive). */
+  armed = false
+  /** Bumped whenever three rebuilt its list (our counts follow it). */
+  listVersion = 0
+  /** Instance id to unit (`registerCullBatch`); null: not covered, three's list always. */
+  cullUnitOf: Int32Array | null = null
+  private culled: Int32Array | null = null
+  private culledList = -1
+  private culledUnits = -1
+
   override setGeometryIdAt(instanceId: number, geometryId: number): this {
     const done = super.setGeometryIdAt(instanceId, geometryId)
     if (done) (this as unknown as { _visibilityChanged: boolean })._visibilityChanged = true
     return done as this
   }
+
+  /**
+   * three's rebuild (which writes three's counts: disarmed while it runs), then armed for the main
+   * list. A shadow render reaches here with no scene (three's `onBeforeShadow`, `attachLevelPick`):
+   * left disarmed, so the shadow draw reads three's list.
+   */
+  override onBeforeRender(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, geometry: THREE.BufferGeometry, material: THREE.Material, group: THREE.Group): void {
+    this.armed = false
+    const rebuilds = (this as unknown as BatchedInner)._visibilityChanged || this.perObjectFrustumCulled || this.sortObjects
+    super.onBeforeRender(renderer, scene, camera, geometry, material, group)
+    if (rebuilds) this.listVersion++
+    this.armed = scene !== null && scene !== undefined
+  }
+
+  /** The counts a draw reads now: ours inside the main pass with the knob on, three's otherwise. */
+  drawCounts(): Int32Array {
+    const inner = this as unknown as BatchedInner
+    const three = inner.__threeCounts
+    const unitOf = this.cullUnitOf
+    if (!unitOf || !swapActive(this)) return three
+    if (!this.culled || this.culled.length !== three.length) {
+      this.culled = new Int32Array(three.length)
+      this.culledList = -1
+    }
+    if (this.culledList !== this.listVersion || this.culledUnits !== cullUnits.version) {
+      const indirect = inner._indirectTexture?.image.data as ArrayLike<number> | undefined
+      if (!indirect) return three
+      culledCounts(three, indirect, inner._multiDrawCount, unitOf, cullUnits.visible, this.culled)
+      this.culledList = this.listVersion
+      this.culledUnits = cullUnits.version
+    }
+    return this.culled
+  }
 }
+
+// three assigns `_multiDrawCounts` in its constructor and on a resize: the setter keeps three's array,
+// the getter answers each draw (and three's own rebuild, which runs disarmed) with `drawCounts`.
+Object.defineProperty(LevelBatch.prototype, '_multiDrawCounts', {
+  configurable: true,
+  get(this: LevelBatch) {
+    return this.drawCounts()
+  },
+  set(this: LevelBatch, v: Int32Array) {
+    ;(this as unknown as BatchedInner).__threeCounts = v
+  },
+})
 
 /** One instance in a cell: its batch instance id, its level starts, and its mesh's level geometries. */
 export interface LevelInstance {

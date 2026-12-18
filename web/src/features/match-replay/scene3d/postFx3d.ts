@@ -69,6 +69,7 @@ import { clipLuminance } from './highlightCeiling3d'
 import { HighlightMeter3d, makeMeterProbe } from './highlightMeter3d'
 import { PLAYER_QUERY_LAYER } from './playerQuery3d'
 import { DEPTH_PREPASS_LAYER } from './depthPrepass3d'
+import { withMainScenePass } from './mapCull3d'
 import { GTAO_FINAL_INTENSITY, type IndirectAo } from './indirectAo3d'
 import { Outline3d } from './outline3d'
 import { VolumetricPass, type FogLampTile } from './volumetric3d'
@@ -509,7 +510,9 @@ export function buildPostFx(renderer: THREE.WebGLRenderer, scene: THREE.Scene, c
     camera.layers.enable(PLAYER_QUERY_LAYER)
     camera.layers.enable(DEPTH_PREPASS_LAYER)
     try {
-      sceneRender(r, writeBuffer, readBuffer, deltaTime, maskActive)
+      // The main scene pass, marked for the instanced batches' own draw list (`mapCull3d`): this
+      // render alone, never another render with the same camera (outline mask, exposure meter).
+      withMainScenePass(() => sceneRender(r, writeBuffer, readBuffer, deltaTime, maskActive))
     } finally {
       camera.layers.mask = queryMask
       armed = null
