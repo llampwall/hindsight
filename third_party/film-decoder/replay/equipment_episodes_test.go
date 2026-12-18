@@ -493,6 +493,32 @@ func TestOvershieldEpisodeClampedToLifeWindowRedatesT0(t *testing.T) {
 	}
 }
 
+// TestOvershieldEpisodeToppedUpKeepsTheRepeatedQuantum — a quantum that returns inside the
+// window to the value held at T0 (a second overshield taken while the first drains) is a
+// change like any other and keeps its pair.
+func TestOvershieldEpisodeToppedUpKeepsTheRepeatedQuantum(t *testing.T) {
+	tracks := []Track{{Slot: 700, StartFrame: 10, EndFrame: 100}}
+	pos := []grammar.BipedPosition{
+		shieldPos(700, 5, 180),  // before the life's first frame: the value held at T0
+		shieldPos(700, 20, 150), // drained
+		shieldPos(700, 25, 180), // topped up to the value held at T0
+		shieldPos(700, 30, 60),  // sub-threshold: closes the episode
+	}
+	eps, _ := buildEquipmentEpisodes(pos, nil, eqOrigin, eqStep, tracks, nil)
+	if len(eps) != 1 {
+		t.Fatalf("want 1 episode, got %d: %+v", len(eps), eps)
+	}
+	want := [][2]int{{10, 180}, {20, 150}, {25, 180}}
+	if got := eps[0].Q; len(got) != len(want) {
+		t.Fatalf("Q = %v, want %v", got, want)
+	}
+	for i := range want {
+		if eps[0].Q[i] != want[i] {
+			t.Errorf("Q[%d] = %v, want %v", i, eps[0].Q[i], want[i])
+		}
+	}
+}
+
 // TestCamoEpisodeCarriesNoQuantum — the camo path stays byte-identical: a camo episode
 // carries no Q pairs (the field stays empty).
 func TestCamoEpisodeCarriesNoQuantum(t *testing.T) {

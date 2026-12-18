@@ -311,19 +311,20 @@ func (a *episodeAccum) close(endFrame int, endRead bool) {
 	// dropped but the last of them is re-dated to t0 so a consumer knows the shield
 	// value at the start of the published episode.
 	var q [][2]int
-	var lastBefore int
+	atT0 := 0 // the quantum held at t0: the last pair at or before it
 	for _, pr := range a.qPairs {
-		if pr[0] < t0 {
-			lastBefore = pr[1]
-		} else if pr[0] <= t1 && pr[1] != lastBefore {
-			if len(q) == 0 && lastBefore > 0 {
-				q = append(q, [2]int{t0, lastBefore})
+		switch {
+		case pr[0] <= t0:
+			atT0 = pr[1]
+		case pr[0] <= t1:
+			if q == nil && atT0 > 0 {
+				q = append(q, [2]int{t0, atT0})
 			}
 			q = append(q, pr)
 		}
 	}
-	if len(q) == 0 && lastBefore > 0 {
-		q = [][2]int{{t0, lastBefore}}
+	if q == nil && atT0 > 0 {
+		q = [][2]int{{t0, atT0}}
 	}
 	*a.out = append(*a.out, EquipmentEpisode{Slot: a.slot, Fam: a.fam, T0: t0, T1: t1, EndRead: endRead, Q: q})
 }
