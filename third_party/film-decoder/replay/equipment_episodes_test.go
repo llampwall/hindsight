@@ -469,8 +469,8 @@ func TestOvershieldEpisodeOpenAtDeathKeepsItsOwnPairs(t *testing.T) {
 func TestOvershieldEpisodeClampedToLifeWindowRedatesT0(t *testing.T) {
 	tracks := []Track{{Slot: 700, StartFrame: 10, EndFrame: 100}}
 	pos := []grammar.BipedPosition{
-		shieldPos(700, 2, 224), // before the life's first frame (10): pair (2, 224), dropped
-		shieldPos(700, 5, 180), // before the life's first frame: pair (5, 180), re-dated to T0
+		shieldPos(700, 2, 224),  // before the life's first frame (10): pair (2, 224), dropped
+		shieldPos(700, 5, 180),  // before the life's first frame: pair (5, 180), re-dated to T0
 		shieldPos(700, 20, 150), // inside the window: pair (20, 150)
 		shieldPos(700, 30, 60),  // sub-threshold: closes the episode at frame 30 (EndRead=true)
 	}
