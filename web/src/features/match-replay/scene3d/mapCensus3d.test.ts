@@ -2,7 +2,72 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 
-import { BackSeen, buildCellGrid, buildCellGridYielding, cellKeyOf, censusCamera, censusSize, CensusGate, decodeId, encodeId, groupItemsByCell, idsInPixels, instanceRangeOf, TriangleChunker, withTimeout } from './mapCensus3d'
+import { BackSeen, buildCellGrid, buildCellGridYielding, cellKeyOf, censusCamera, censusSize, CensusGate, CensusHide, decodeId, encodeId, groupItemsByCell, idsInPixels, instanceRangeOf, instancesToHide, recordVisibility, restoreVisibility, TriangleChunker, withTimeout } from './mapCensus3d'
+
+/** A fake batch: three r170's setVisibleAt/getVisibleAt semantics on a plain array, counting writes. */
+function fakeBatch(visible: boolean[]) {
+  const state = [...visible]
+  let writes = 0
+  return {
+    state,
+    get writes() { return writes },
+    getVisibleAt: (i: number) => state[i] ?? false,
+    setVisibleAt: (i: number, v: boolean) => { if (state[i] !== v) { state[i] = v; writes++ } },
+  }
+}
+
+describe('mapCensus3d census hide', () => {
+  it('hides the instances visible now and outside the set', () => {
+    const b = fakeBatch([true, false, true, true, false])
+    expect(instancesToHide(b, 5, new Set([2]))).toEqual([0, 3])
+  })
+
+  it('records and restores the recorded visibility, not all visible', () => {
+    const b = fakeBatch([true, false, true])
+    const rec = recordVisibility(b, 3)
+    b.setVisibleAt(0, false)
+    b.setVisibleAt(1, true)
+    restoreVisibility(rec)
+    expect(b.state).toEqual([true, false, true])
+  })
+
+  it('applies per batch with triangle totals, restores once, and restores first on a second apply', () => {
+    const a = fakeBatch([true, true, false, true])
+    const c = fakeBatch([true, true])
+    const hide = new CensusHide()
+    expect(hide.restore()).toBe(false)
+    const tri = (i: number) => (i + 1) * 10
+    const totals = hide.apply([
+      { target: a, count: 4, keep: new Set([1, 2]), trianglesOf: tri },
+      { target: c, count: 2, keep: new Set([0, 1]), trianglesOf: tri },
+    ])
+    expect(totals).toEqual({ batches: 2, hidden: 2, hiddenTriangles: 10 + 40, keptTriangles: 20 + 10 + 20 })
+    expect(a.state).toEqual([false, true, false, false])
+    expect(hide.applied).toBe(true)
+    // A second apply puts the first back before hiding again.
+    const again = hide.apply([{ target: a, count: 4, keep: new Set([0]), trianglesOf: tri }])
+    expect(again.hidden).toBe(2)
+    expect(a.state).toEqual([true, false, false, false])
+    expect(hide.restore()).toBe(true)
+    expect(a.state).toEqual([true, true, false, true])
+    expect(c.state).toEqual([true, true])
+    expect(hide.restore()).toBe(false)
+    expect(hide.applied).toBe(false)
+  })
+
+  it('puts back what it hid when a batch throws mid-apply', () => {
+    const a = fakeBatch([true, true])
+    const c = fakeBatch([true])
+    const hide = new CensusHide()
+    expect(() => hide.apply([
+      { target: a, count: 2, keep: new Set(), trianglesOf: () => 1 },
+      { target: c, count: 1, keep: new Set(), trianglesOf: () => { throw new Error('boom') } },
+    ])).toThrow('boom')
+    expect(a.state).toEqual([true, true])
+    expect(c.state).toEqual([true])
+    expect(hide.applied).toBe(false)
+  })
+})
 
 function surface(points: number[][], index: number[], matrix = new THREE.Matrix4()) {
   return { position: new THREE.BufferAttribute(new Float32Array(points.flat()), 3), index, matrixWorld: matrix }
