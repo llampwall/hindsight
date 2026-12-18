@@ -4698,11 +4698,14 @@ package replay
 //
 //	`weaponPads[].presence[]` / `padPickups[]`  a creation immediately followed by another of the
 //	                same tag id on the same pad no longer starts its own occupancy unless its
-//	                removal is proven before the follower was created (ground_weapon_pads.go,
-//	                gwDropPlaceholderMembers): the placeholder the film creates about 30 s before
-//	                each item really appears on a fixed-schedule pad no longer reads as occupying it.
-//	                Gated off for matches with more than one round (multiRound), which can read a
-//	                round reset the same way (docs/TODO.md).
+//	                removal is proven before the follower was created, OR the follower's creation
+//	                falls within 1.0 s of one of the match's round-reset instants
+//	                (ground_weapon_pads.go, gwDropPlaceholderMembers, gwNearRoundReset): the
+//	                placeholder the film creates about 30 s before each item really appears on a
+//	                fixed-schedule pad no longer reads as occupying it, and a round reset's
+//	                re-creation of a real, untaken item is no longer misread as that item's
+//	                placeholder. Known limit (docs/TODO.md): a placeholder waiting when a round
+//	                resets is still read as a real item until the reset.
 //
 //	CE QUI MONTE    `SchemaVersion` 157 -> 158.
 //
