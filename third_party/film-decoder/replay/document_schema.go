@@ -96,4 +96,7 @@ package replay
 // LOCAL-CHANGE (infinite-theater-3d, false-death): 156 -> 157, a named player's replication gap with
 // no written death and no new body creation in it stays one life when his slot's creation is read
 // (lives_decoupe.go); a 156 artifact cut such a life at the gap (cause unread in the ledger).
-const SchemaVersion = 157
+// LOCAL-CHANGE (infinite-theater-3d, overshield-value): 157 -> 158, an overshield episode carries
+// `q`, its raw shield quantum over the episode as [frame, quantum] pairs (equipment_episodes.go,
+// EquipmentEpisode.Q); a 157 artifact has no overshield values, only the held interval.
+const SchemaVersion = 158

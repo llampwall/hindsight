@@ -4693,3 +4693,16 @@ package replay
 //	CE QUI MONTE    `SchemaVersion` 156 -> 157.
 //
 //	LE PARC         un artefact 156 : verdict `a republier` (a life cut at a gap of a deathless player).
+
+// v158 (2026-12-18, LOCAL-CHANGE infinite-theater-3d) : the overshield episode carries its value.
+//
+//	`equipmentEpisodes[]`   an overshield episode carries `q`: its raw shield quantum over the
+//	                episode as [frame, quantum] pairs (EquipmentEpisode.Q), one at T0 and one at
+//	                every later frame where the quantum differs (equipment_episodes.go,
+//	                `sampleQuantum`). Raw quantum, not a fraction: a consumer divides by 64
+//	                (`grammar.OvershieldFullQ`). Camo episodes leave it empty. An episode split
+//	                or closed by a life window keeps only its own pairs.
+//
+//	CE QUI MONTE    `SchemaVersion` 157 -> 158.
+//
+//	LE PARC         un artefact 157 : verdict `a republier` (no overshield values, only the held interval).

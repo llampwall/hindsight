@@ -68,6 +68,12 @@ type EquipmentEpisode struct {
 	// dit si la jointure a eu lieu pour ce match.
 	K int `json:"k,omitempty"`
 	A int `json:"a,omitempty"`
+	// Q (LOCAL-CHANGE, infinite-theater-3d): the raw shield quantum i5, per episode.
+	// Pairs [frame, q] in time order, on the same axis as T0/T1, one at T0 and one at
+	// every later frame where the quantum differs from the previous pair. Only overshield
+	// episodes carry it (the camo episodes leave it empty); a consumer divides by 64 to get
+	// the fraction of the standard shield (grammar.OvershieldFullQ).
+	Q [][2]int `json:"q,omitempty"`
 }
 
 // EquipmentCoverage dit combien de vies publiées portent au moins un épisode, par
@@ -264,7 +270,10 @@ type episodeAccum struct {
 	windows   []lifeWindow
 	openFrame int
 	open      bool
-	out       *[]EquipmentEpisode
+	// qPairs (LOCAL-CHANGE, infinite-theater-3d): the quantum-over-time pairs of the open
+	// episode, overshield only (the camo path leaves them empty).
+	qPairs [][2]int
+	out    *[]EquipmentEpisode
 }
 
 // sample avance la machine : active ouvre (au premier instant actif), inactive ferme
@@ -297,7 +306,35 @@ func (a *episodeAccum) close(endFrame int, endRead bool) {
 	if t1 < t0 {
 		return
 	}
-	*a.out = append(*a.out, EquipmentEpisode{Slot: a.slot, Fam: a.fam, T0: t0, T1: t1, EndRead: endRead})
+	// Q keeps only the pairs whose frame falls inside the window-clamped episode: an
+	// overshield active before the first published life publishes its value from that
+	// life's first frame onward.
+	var q [][2]int
+	for _, pr := range a.qPairs {
+		if pr[0] >= t0 && pr[0] <= t1 {
+			q = append(q, pr)
+		}
+	}
+	*a.out = append(*a.out, EquipmentEpisode{Slot: a.slot, Fam: a.fam, T0: t0, T1: t1, EndRead: endRead, Q: q})
+}
+
+// sampleQuantum is the overshield path of sample: it also records the raw quantum i5 of
+// the episode (LOCAL-CHANGE, infinite-theater-3d) — one pair per distinct quantum above
+// the threshold, at the frame of the read that brought it. Sub-threshold reads never get
+// a pair (the episode closes at the first such read, and its value is not part of the
+// held interval), so an episode split or closed by a life window keeps only its own pairs.
+func (a *episodeAccum) sampleQuantum(frame int, q int) {
+	active := q > grammar.OvershieldFullQ
+	switch {
+	case active && !a.open:
+		a.open, a.openFrame, a.qPairs = true, frame, [][2]int{{frame, q}}
+	case active && a.open:
+		if n := len(a.qPairs); n == 0 || a.qPairs[n-1][1] != q {
+			a.qPairs = append(a.qPairs, [2]int{frame, q})
+		}
+	case !active && a.open:
+		a.close(frame, true)
+	}
 }
 
 // finish ferme un épisode resté ouvert À LA FIN DE LA VIE : la fin de piste date la mort
@@ -409,7 +446,7 @@ func buildOvershieldEpisodes(
 			accs[p.Slot] = a
 			order = append(order, p.Slot)
 		}
-		a.sample(frameOf(p.TimestampUS, origin, step), p.Shield.Q > grammar.OvershieldFullQ)
+		a.sampleQuantum(frameOf(p.TimestampUS, origin, step), int(p.Shield.Q))
 	}
 	for _, s := range order {
 		accs[s].finish()
