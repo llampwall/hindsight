@@ -223,6 +223,37 @@ CONFIRMED as measured, one view:
   about 2.5 min. A third call (28.9 s view) ended with the page reloaded (hook gone, match back at
   ready, no context-lost line in the console): cause unknown, the census's GPU load is the suspect.
 
+## Step 1, with the instanced batches (2026-12-17 6:13 to 6:19 PM, same match, view and build)
+
+Census `68d96d8e` injected live: id renders in 500k-triangle chunks, the instanced batches counted
+and drawn as occluders. Each call took about 86 s with the page answering between chunks (busy
+stretches up to about 40 s). The 25.5 s and 28.9 s first-person views turned out to be the same
+place (camera within 1.5 m): this is one view, the busiest fight inside Blue Base. CONFIRMED as
+measured; 4 m cells; shares of triangles:
+
+| | Triangles a pass | In the frustum | Seen (exact) | Conservative | Seen per instance |
+|---|---|---|---|---|---|
+| Merged map, 25.5 s / 28.9 s | 2.30 M (943 surfaces) | 85% / 85% | 38% / 45% | 59% / 64% | |
+| Instanced batches, 25.5 s / 28.9 s | 7.6 M (40 batches, 18,573 instances) | 75% / 79% | 42% / 50% | 64% / 63% | 14% / 15% (1,427 / 1,311 instances) |
+| The level pick's own 8 m cells (441) | 7.6 M | 93% / 91% | 60% / 65% | | |
+
+What it says (INFERRED from the shares and section 14's roughly 7 ms of map triangle cost):
+- **Cell culling at 4 m (conservative):** about 6.2 M of 9.9 M triangles kept a pass, about 37% fewer,
+  roughly 2.5 ms. It passes the gate (2 ms at the busiest fight) narrowly, and only if the cost is linear
+  in triangles.
+- **Per-instance visibility is the real prize:** only 14 to 15% of the instanced triangles belong to an
+  instance with a visible pixel. Merged map seen per 4 m cell plus instances seen is about 2.1 M a pass,
+  about 79% fewer, roughly 5.5 ms. The instanced batches already draw from three's BatchedMesh lists
+  (`setVisibleAt` per instance, multi-draw), so for them the culling needs no three patch: the work
+  is deciding visibility per instance cheaply (queries per level cell first, then per instance inside
+  the cells that pass), or on the GPU (WebGPU, item 3).
+- Frustum alone (4 m cells) keeps about 79% here: the busiest fight looks across the open middle.
+
+Back faces (plain surfaces only, 2.38 M; the 21 instanced back batches are not counted yet), with
+every batch as an occluder, accumulated over two cube points at that one place: 73 of 958 surfaces,
+13.5% of the triangles. One place is not "ever visible from inside"; the share will rise with more
+points.
+
 ## What it might save
 
 Unknown until step 1. INFERRED: if the room view sees only 10 to 20% of the map, most of the map's
