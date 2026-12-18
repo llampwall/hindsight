@@ -303,6 +303,26 @@ Reviewed by fable-release-helper the same day; its points are folded in.
    - **Queries stop here.** Next: the depth pyramid test above. Round 2 and 3 code stays behind the off
      knob until it is replaced.
 
+   **Depth pyramid, read on the app 2026-12-17 8:55 PM** (`mapCullPyramid3d.ts`, hindsight-hook's build
+   d347f25d5 = feat/hook-all + main aa8c01904, aids off; same view). CONFIRMED as measured:
+
+   - Paused at 25.7 s: settles in 8 to 16 frames to 2,917 kept units (5.54 M finest), scene 29.19 to
+     15.40 M. Knob paired deltas -4.60 -1.87 -1.91 -2.56, median **-1.91 ms**. Freeze paired (running
+     vs frozen, same set): +0.55 -1.50 +0.17 +0.90, median +0.55 ms: the pyramid's own GPU cost is
+     within noise. Latency about 2 frames, 7 levels, level 0 488 x 275.
+   - Motion, 20 to 29 s at 1x, off/on/off/on: on 15.10 and 14.00 ms scene GPU median at 18.5 and 18.4 M;
+     off 18.37 and 17.93 ms at 29.0 and 29.2 M: **3.3 to 3.9 ms saved**. Frames 309 and 377 on, 200 and
+     342 off (the first off run after opening is slow again, as in round 3). CPU (pyramid plus
+     readback) median 0.5 ms, p90 2.0 to 2.2 ms (readback spikes). **Passes the gate** on GPU, CPU
+     median and frames; the p90 CPU spikes are to bring down.
+   - The set is looser than the ideal (15.4 M against 11.3 M paused): quarter-size level 0 and the 2 by
+     2 span keep near-occluded units. A finer level 0 is the lever if more is wanted.
+   - **Defect:** the pyramid's third program (`map-cull-pyramid`, drawn into a 244 x 138 level) is not
+     warmed at load and linked at its first draw: an 838 ms freeze when the knob turns on. Fix before
+     anything else.
+   - Pop-in: one clip with the knob on (20 to 23 s at 0.5x, 267 frames), five frames read at grid size,
+     no hole seen. Not yet the full check (full-size frames, knob-off comparison, cut, respawn, 4x).
+
    **Built (the depth pyramid test, `mapCullPyramid3d.ts`), not yet read on the app.** The flags'
    default source behind the same knob (`__it3dMapCull.source('queries')` brings round 3 back). The
    depth: the scene target already has a depth texture (DEPTH24_STENCIL8), but it is attached while the
