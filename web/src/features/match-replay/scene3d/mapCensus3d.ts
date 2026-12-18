@@ -10,7 +10,15 @@
  *     occludes itself, nothing else does);
  *   - `conservative`: cells whose box, grown by `inflate` metres, passes an occlusion query
  *     (ANY_SAMPLES_PASSED_CONSERVATIVE) against that render's depth, or holds the camera.
- * Each figure is a cell count and the merged-map front triangles in those cells.
+ * Each figure is a cell count and the merged-map front triangles in those cells. The instanced map
+ * batches (every visible BatchedMesh but the prepass, back and shadow siblings) are counted beside
+ * them (`instanced*`): each visible instance at the level it draws now is an item on the same grid,
+ * and they occlude in both the id render and the queries. `levelCells` gives the same for the level
+ * pick's own 8 m cells.
+ *
+ * The id renders draw world-space, de-indexed triangles with the id on each vertex, in chunks of
+ * 500k triangles (one draw each, freed after), never a draw per surface or cell: those renders froze
+ * the app for 113 s and 148 s (its freeze records, 2026-12-17).
  *
  * `window.__it3dBackCensus({ cube })`: draws `structure-back` (backFaces3d) with a source-surface
  * id from the main camera's pose (six 90-degree views at its position with `cube: true`), with
@@ -296,6 +304,98 @@ export class BackSeen {
   }
 }
 
+/**
+ * The tables three r170's BatchedMesh keeps per instance and per geometry, read directly (a census
+ * copy run live bundles its own three, so the app's batches are read through their fields).
+ */
+export interface BatchTables {
+  _instanceInfo: readonly { active: boolean; visible: boolean; geometryIndex: number }[]
+  _geometryInfo: readonly { active?: boolean; start: number; count: number }[]
+}
+
+/**
+ * instanceRangeOf: the index range (in index entries of the batch's shared index) instance `i` draws
+ * NOW (its current geometry, the level the pick chose), or null when it draws nothing (inactive,
+ * hidden, or an empty or removed geometry).
+ */
+export function instanceRangeOf(t: BatchTables, i: number): { geometryId: number; start: number; count: number } | null {
+  const info = t._instanceInfo[i]
+  if (!info || !info.active || !info.visible) return null
+  const g = t._geometryInfo[info.geometryIndex]
+  if (!g || g.active === false || g.start < 0) return null
+  const count = g.count - (g.count % 3)
+  return count > 0 ? { geometryId: info.geometryIndex, start: g.start, count } : null
+}
+
+/** An item with a world box and a triangle count (one instance drawing its current geometry). */
+export interface BoxItem {
+  min: [number, number, number]
+  max: [number, number, number]
+  triangles: number
+}
+
+/**
+ * groupItemsByCell gives every item the cell of its box centre (`cellKeyOf`; `prefix` keeps groups
+ * apart, as each level batch has its own cells) and grows each cell's box over its items' boxes.
+ */
+export function groupItemsByCell(items: readonly BoxItem[], size: number, prefix?: (i: number) => string): { cells: Cell[]; cellOf: Int32Array } {
+  const cells: Cell[] = []
+  const byKey = new Map<string, number>()
+  const cellOf = new Int32Array(items.length)
+  items.forEach((it, i) => {
+    const key = (prefix ? `${prefix(i)}|` : '') + cellKeyOf((it.min[0] + it.max[0]) / 2, (it.min[1] + it.max[1]) / 2, (it.min[2] + it.max[2]) / 2, size)
+    let ci = byKey.get(key)
+    if (ci === undefined) {
+      ci = cells.length
+      byKey.set(key, ci)
+      cells.push({ key, min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity], triangles: 0 })
+    }
+    const c = cells[ci]
+    c.triangles += it.triangles
+    for (let k = 0; k < 3; k++) {
+      if (it.min[k] < c.min[k]) c.min[k] = it.min[k]
+      if (it.max[k] > c.max[k]) c.max[k] = it.max[k]
+    }
+    cellOf[i] = ci
+  })
+  return { cells, cellOf }
+}
+
+/**
+ * TriangleChunker: world-space triangles, de-indexed, each vertex carrying its id as RGB bytes, in
+ * fixed buffers of `maxTriangles`. A chunk is ONE draw: the id renders were one draw group per
+ * surface per cell (and one mesh per back surface), and the app froze for 113 s and 148 s inside
+ * them (its freeze records, 2026-12-17). A full chunk is drawn and the buffers reused (`reset`).
+ */
+export class TriangleChunker {
+  readonly position: Float32Array
+  readonly color: Uint8Array
+  triangles = 0
+  readonly maxTriangles: number
+  constructor(maxTriangles: number) {
+    this.maxTriangles = maxTriangles
+    this.position = new Float32Array(maxTriangles * 9)
+    this.color = new Uint8Array(maxTriangles * 9)
+  }
+  get full(): boolean {
+    return this.triangles >= this.maxTriangles
+  }
+  /** add one triangle (three world-space vertices) drawn in `id`. */
+  add(ax: number, ay: number, az: number, bx: number, by: number, bz: number, cx: number, cy: number, cz: number, id: number): void {
+    const o = this.triangles * 9
+    const p = this.position
+    p[o] = ax; p[o + 1] = ay; p[o + 2] = az
+    p[o + 3] = bx; p[o + 4] = by; p[o + 5] = bz
+    p[o + 6] = cx; p[o + 7] = cy; p[o + 8] = cz
+    const [r, g, b] = encodeId(id)
+    for (let v = 0; v < 9; v += 3) { this.color[o + v] = r; this.color[o + v + 1] = g; this.color[o + v + 2] = b }
+    this.triangles++
+  }
+  reset(): void {
+    this.triangles = 0
+  }
+}
+
 // ---- the hooks ----
 
 export interface CellCensusRow {
@@ -311,6 +411,35 @@ export interface CellCensusRow {
   conservativeTriangles: number
   /** Occlusion queries with no answer after the wait (counted visible). */
   unresolvedQueries: number
+  /**
+   * The instanced map batches (`instancedItems`): each visible instance at its current level is an
+   * item, gridded by its box centre on the same cells; the same four figures in cells and triangles.
+   */
+  instancedCells: number
+  instancedTriangles: number
+  instancedFrustumCells: number
+  instancedFrustumTriangles: number
+  instancedExactCells: number
+  instancedExactTriangles: number
+  instancedConservativeCells: number
+  instancedConservativeTriangles: number
+  /** Instances with at least one pixel in the id render, and their triangles. */
+  instancesSeen: number
+  instancesSeenTriangles: number
+}
+
+/**
+ * The level batches' own pick cells (`plantBatch3d` buildLevelBatch: 8 m, per batch, by instance box
+ * centre), the culling unit the plan would use. Rebuilt from the scene: the pick's `LevelCells` are not
+ * reachable from it. INFERRED close: the pick boxes the finest geometry, this its current level.
+ */
+export interface LevelCellFigures {
+  cells: number
+  triangles: number
+  frustumCells: number
+  frustumTriangles: number
+  exactCells: number
+  exactTriangles: number
 }
 
 /**
@@ -333,6 +462,10 @@ export interface CellCensusResult {
   height: number
   camera: { position: [number, number, number]; direction: [number, number, number] }
   rows: CellCensusRow[]
+  /** The instanced map batches read (visible, not a sibling), their drawn instances, and batches skipped (no readable index). */
+  instanced: { batches: number; instances: number; triangles: number; unreadableBatches: number }
+  /** The level batches' pick cells, from the first row's render (null without level batches). */
+  levelCells: LevelCellFigures | null
   ms: number
 }
 
@@ -363,33 +496,214 @@ declare global {
   }
 }
 
-const ID_VERTEX = 'void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }'
-const ID_FRAGMENT = 'uniform vec3 idColor; void main() { gl_FragColor = vec4(idColor, 1.0); }'
+// The id rides on each vertex (`TriangleChunker`: bytes, normalized), so one material draws every id.
+const ID_VERTEX = 'attribute vec3 idColor; varying vec3 vId; void main() { vId = idColor; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }'
+const ID_FRAGMENT = 'varying vec3 vId; void main() { gl_FragColor = vec4(vId, 1.0); }'
 
-function idMaterial(id: number, side: THREE.Side): THREE.ShaderMaterial {
-  const [r, g, b] = encodeId(id)
-  return new THREE.ShaderMaterial({
-    vertexShader: ID_VERTEX, fragmentShader: ID_FRAGMENT, side, toneMapped: false, fog: false,
-    uniforms: { idColor: { value: new THREE.Vector3(r / 255, g / 255, b / 255) } },
-  })
+function idMaterial(side: THREE.Side): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({ vertexShader: ID_VERTEX, fragmentShader: ID_FRAGMENT, side, toneMapped: false, fog: false })
+}
+
+/** The back faces' id material: behind the fronts' depth at the same place (`polygonOffset`). */
+function backIdMaterial(): THREE.ShaderMaterial {
+  const m = idMaterial(THREE.BackSide)
+  m.polygonOffset = true
+  m.polygonOffsetFactor = 1
+  m.polygonOffsetUnits = 1
+  return m
+}
+
+/** The world positions of a surface's vertices, and whether its matrix mirrors (winding flips). */
+function worldPositions(position: PositionLike, matrix: THREE.Matrix4): { world: Float32Array; mirrored: boolean } {
+  const n = position.count
+  const world = new Float32Array(n * 3)
+  const v = new THREE.Vector3()
+  for (let i = 0; i < n; i++) {
+    v.set(position.getX(i), position.getY(i), position.getZ(i)).applyMatrix4(matrix)
+    world[i * 3] = v.x; world[i * 3 + 1] = v.y; world[i * 3 + 2] = v.z
+  }
+  return { world, mirrored: matrix.determinant() < 0 }
+}
+
+/** Temp GPU memory per chunk: 500k triangles, 1.5 M vertices of 12 + 3 bytes (about 22 MB). */
+const CHUNK_TRIANGLES = 500_000
+
+/**
+ * IdDrawer: triangles fed per side into chunkers, each full chunk drawn at once (one draw) into every
+ * target from its camera, on top of what the targets hold, then its GPU copy freed. The renderer's
+ * state is put back after every chunk and the main thread handed back, so the app's frames run
+ * between chunks. One chunker per side at most (two, about 45 MB of CPU buffers).
+ */
+class IdDrawer {
+  private readonly chunkers = new Map<THREE.Side, TriangleChunker>()
+  draws = 0
+  private readonly renderer: THREE.WebGLRenderer
+  private readonly views: readonly { camera: THREE.Camera; target: THREE.WebGLRenderTarget }[]
+  private readonly saved: Saved
+  private materialFor: (side: THREE.Side) => THREE.Material
+  constructor(renderer: THREE.WebGLRenderer, views: readonly { camera: THREE.Camera; target: THREE.WebGLRenderTarget }[], saved: Saved, materialFor: (side: THREE.Side) => THREE.Material) {
+    this.renderer = renderer
+    this.views = views
+    this.saved = saved
+    this.materialFor = materialFor
+  }
+  /** Draws with other materials from now on (the chunks pending are drawn first). */
+  async use(materialFor: (side: THREE.Side) => THREE.Material): Promise<void> {
+    await this.flushAll()
+    this.materialFor = materialFor
+  }
+  chunker(side: THREE.Side): TriangleChunker {
+    let c = this.chunkers.get(side)
+    if (!c) this.chunkers.set(side, (c = new TriangleChunker(CHUNK_TRIANGLES)))
+    return c
+  }
+  async flush(side: THREE.Side): Promise<void> {
+    const c = this.chunkers.get(side)
+    if (!c || c.triangles === 0) return
+    const n = c.triangles * 9
+    const geometry = new THREE.BufferGeometry()
+    geometry.setAttribute('position', new THREE.BufferAttribute(c.position.subarray(0, n), 3))
+    geometry.setAttribute('idColor', new THREE.BufferAttribute(c.color.subarray(0, n), 3, true))
+    const mesh = new THREE.Mesh(geometry, this.materialFor(side))
+    mesh.frustumCulled = false
+    const scene = new THREE.Scene()
+    scene.add(mesh)
+    try {
+      this.renderer.autoClear = false
+      for (const { camera, target } of this.views) {
+        this.renderer.setRenderTarget(target)
+        this.renderer.render(scene, camera)
+        this.draws++
+      }
+    } finally {
+      restore(this.renderer, this.saved)
+      scene.clear()
+      geometry.dispose()
+      c.reset()
+    }
+    await macrotask()
+  }
+  async flushAll(): Promise<void> {
+    for (const side of [...this.chunkers.keys()]) await this.flush(side)
+  }
+  /** Feeds triangles `index[start .. start + count)` of world-space vertices, in `id`. */
+  async feed(side: THREE.Side, world: Float32Array, index: ArrayLike<number>, start: number, count: number, id: number, mirrored: boolean): Promise<void> {
+    const c = this.chunker(side)
+    for (let k = start; k + 2 < start + count; k += 3) {
+      const a = index[k] * 3
+      let b = index[k + 1] * 3, d = index[k + 2] * 3
+      if (mirrored) { const t = b; b = d; d = t }
+      c.add(world[a], world[a + 1], world[a + 2], world[b], world[b + 1], world[b + 2], world[d], world[d + 1], world[d + 2], id)
+      if (c.full) await this.flush(side)
+    }
+  }
+}
+
+/** Clears targets (color and depth) and puts the renderer back. */
+function clearTargets(renderer: THREE.WebGLRenderer, targets: readonly THREE.WebGLRenderTarget[], saved: Saved): void {
+  for (const t of targets) {
+    renderer.setRenderTarget(t)
+    renderer.setClearColor(0x000000, 0)
+    renderer.clear(true, true, true)
+  }
+  restore(renderer, saved)
+}
+
+/** Names of meshes that share a batch's storage but are not more map (the prepass, the backs, the shadow casters). */
+const SIBLING_NAMES = new Set([BACK_FACE_NAME, 'depth-prepass', 'instanced-shadow' /* plantBatch3d INSTANCED_SHADOW_NAME */])
+
+/** The layer batches' name (`layerBatch3d` LAYER_BATCH_NAME): no level pick of their own. */
+const LAYER_BATCH = 'layer-batch'
+
+/** The level pick's cell side (`plantBatch3d` PLANT_CELL_SIZE). */
+const LEVEL_CELL_SIZE = 8
+
+interface InstancedBatch {
+  batch: THREE.BatchedMesh
+  side: THREE.Side
+  position: PositionLike
+  index: ArrayLike<number>
+  leveled: boolean
+}
+
+/** One instance drawing its current geometry: its batch, index range, world matrix and box. */
+interface InstancedItem extends BoxItem {
+  batch: number
+  start: number
+  count: number
+  matrix: THREE.Matrix4
 }
 
 /**
- * cellIdMaterial: ONE material that draws each draw group in the id `materialIndex + 1` (the
- * group's cell), set per group in three's per-group `onBeforeRender` and re-uploaded through
- * `uniformsNeedUpdate`. One material per cell meant tens of thousands of materials for three to
- * set up at the first draw: the main thread blocked for minutes on Aquarius (2026-12-17).
+ * instancedItems: every visible instance of every visible map BatchedMesh (siblings skipped by name),
+ * at the geometry it draws now. Read through the scene and three's BatchedMesh fields only.
  */
-function cellIdMaterial(side: THREE.Side): THREE.ShaderMaterial {
-  const m = idMaterial(1, side)
-  const color = m.uniforms.idColor.value as THREE.Vector3
-  // three passes the draw group ({ start, count, materialIndex }); its typings say `Group`.
-  m.onBeforeRender = (_r, _s, _c, _g, _o, group) => {
-    const [r, g, b] = encodeId(((group as unknown as { materialIndex?: number } | null)?.materialIndex ?? 0) + 1)
-    color.set(r / 255, g / 255, b / 255)
-    m.uniformsNeedUpdate = true
+async function instancedItems(root: THREE.Object3D): Promise<{ batches: InstancedBatch[]; items: InstancedItem[]; unreadable: number }> {
+  const found: THREE.BatchedMesh[] = []
+  root.traverse((o) => {
+    const b = o as unknown as THREE.BatchedMesh
+    if (b.isBatchedMesh && !SIBLING_NAMES.has(o.name) && chainVisible(o)) found.push(b)
+  })
+  const batches: InstancedBatch[] = []
+  const items: InstancedItem[] = []
+  let unreadable = 0
+  const local = new THREE.Matrix4()
+  const box = new THREE.Box3()
+  const v = new THREE.Vector3()
+  for (const batch of found) {
+    const position = batch.geometry.getAttribute('position') as PositionLike | undefined
+    const index = batch.geometry.index
+    if (!position || !index || index.array.length < index.count) { unreadable++; continue }
+    const bi = batches.length
+    batches.push({ batch, side: sideOf(batch as unknown as THREE.Mesh), position, index: index.array, leveled: batch.name !== LAYER_BATCH })
+    const tables = batch as unknown as BatchTables
+    // Each geometry's local box, from its index range (three's own `getBoundingBoxAt` caches on the batch).
+    const bounds = new Map<number, THREE.Box3>()
+    for (let i = 0; i < tables._instanceInfo.length; i++) {
+      const range = instanceRangeOf(tables, i)
+      if (!range) continue
+      let lb = bounds.get(range.geometryId)
+      if (!lb) {
+        lb = new THREE.Box3()
+        for (let k = range.start; k < range.start + range.count; k++) {
+          const p = index.array[k]
+          lb.expandByPoint(v.set(position.getX(p), position.getY(p), position.getZ(p)))
+        }
+        bounds.set(range.geometryId, lb)
+      }
+      batch.getMatrixAt(i, local)
+      const matrix = new THREE.Matrix4().multiplyMatrices(batch.matrixWorld, local)
+      box.copy(lb).applyMatrix4(matrix)
+      items.push({ batch: bi, start: range.start, count: range.count, matrix, min: box.min.toArray(), max: box.max.toArray(), triangles: range.count / 3 })
+      if (items.length % 20_000 === 0) await macrotask()
+    }
   }
-  return m
+  return { batches, items, unreadable }
+}
+
+/** Feeds every instanced item (its batch's vertices through its world matrix) to `drawer`, in `idOf(item)`. */
+async function feedInstanced(drawer: IdDrawer, batches: readonly InstancedBatch[], items: readonly InstancedItem[], idOf: (i: number) => number): Promise<void> {
+  const e = new Float32Array(16)
+  const xyz = new Float32Array(9)
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i]
+    const { position, index, side } = batches[it.batch]
+    for (let k = 0; k < 16; k++) e[k] = it.matrix.elements[k]
+    const mirrored = it.matrix.determinant() < 0
+    const c = drawer.chunker(side)
+    const id = idOf(i)
+    for (let k = it.start; k + 2 < it.start + it.count; k += 3) {
+      for (let j = 0; j < 3; j++) {
+        const p = index[k + (mirrored && j > 0 ? 3 - j : j)]
+        const x = position.getX(p), y = position.getY(p), z = position.getZ(p)
+        xyz[j * 3] = e[0] * x + e[4] * y + e[8] * z + e[12]
+        xyz[j * 3 + 1] = e[1] * x + e[5] * y + e[9] * z + e[13]
+        xyz[j * 3 + 2] = e[2] * x + e[6] * y + e[10] * z + e[14]
+      }
+      c.add(xyz[0], xyz[1], xyz[2], xyz[3], xyz[4], xyz[5], xyz[6], xyz[7], xyz[8], id)
+      if (c.full) await drawer.flush(side)
+    }
+  }
 }
 
 function chainVisible(o: THREE.Object3D | null): boolean {
@@ -483,24 +797,6 @@ function mergedSources(scene: THREE.Object3D): { sources: THREE.Mesh[]; breakdow
   return { sources: out, breakdown }
 }
 
-/**
- * A temporary mesh over a surface's vertices with its own index. Only `position` is shared, and
- * `disposeTemp` takes it off before `dispose` (which would free its GPU buffer, the merged map's
- * too). The index is always a COPY: an attribute over the source's own array would still be a new
- * attribute (its own GPU buffer), but a copy rules out anything later done to that array.
- */
-function tempMesh(source: THREE.Mesh, index: ArrayLike<number>, material: THREE.Material | THREE.Material[], owned = false): THREE.Mesh {
-  const geometry = new THREE.BufferGeometry()
-  geometry.setAttribute('position', source.geometry.getAttribute('position'))
-  geometry.setIndex(new THREE.BufferAttribute(owned && index instanceof Uint32Array ? index : Uint32Array.from(index), 1))
-  const mesh = new THREE.Mesh(geometry, material)
-  mesh.matrixAutoUpdate = false
-  mesh.matrix.copy(source.matrixWorld)
-  mesh.frustumCulled = false
-  mesh.userData.censusShared = true
-  return mesh
-}
-
 function disposeTemp(scene: THREE.Scene): void {
   const materials = new Set<THREE.Material>()
   const geometries = new Set<THREE.BufferGeometry>()
@@ -538,7 +834,8 @@ function newTarget(w: number, h: number): THREE.WebGLRenderTarget {
 async function compileCensus(renderer: THREE.WebGLRenderer, camera: THREE.Camera): Promise<void> {
   const scene = new THREE.Scene()
   const g = new THREE.BoxGeometry()
-  for (const m of [idMaterial(1, THREE.FrontSide), idMaterial(1, THREE.DoubleSide), idMaterial(1, THREE.BackSide), depthOnlyMaterial(THREE.FrontSide), boxMaterial()]) scene.add(new THREE.Mesh(g, m))
+  g.setAttribute('idColor', new THREE.BufferAttribute(new Uint8Array(g.getAttribute('position').count * 3), 3, true))
+  for (const m of [idMaterial(THREE.FrontSide), idMaterial(THREE.DoubleSide), backIdMaterial(), depthOnlyMaterial(THREE.FrontSide), boxMaterial()]) scene.add(new THREE.Mesh(g, m))
   try {
     // compileAsync never settled once on the app; past the limit the first draw links them instead.
     await withTimeout(renderer.compileAsync(scene, camera), 10_000, 'census compile').catch((e: unknown) => console.warn(`3D replay: ${String(e)}; linking at first draw`))
@@ -556,13 +853,64 @@ function boxMaterial(): THREE.MeshBasicMaterial {
   return new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide })
 }
 
-function renderIds(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, target: THREE.WebGLRenderTarget, pixels: Uint8Array): Set<number> {
-  renderer.setRenderTarget(target)
-  renderer.setClearColor(0x000000, 0)
-  renderer.clear(true, true, true)
-  renderer.render(scene, camera)
+function readIds(renderer: THREE.WebGLRenderer, target: THREE.WebGLRenderTarget, pixels: Uint8Array): Set<number> {
   renderer.readRenderTargetPixels(target, 0, 0, target.width, target.height, pixels)
   return idsInPixels(pixels)
+}
+
+/** Occlusion-query boxes per render: a few thousand draws at most before the thread is handed back. */
+const BOXES_PER_RENDER = 2000
+
+/**
+ * queryBoxes: each box (grown already) tested against `target`'s depth with an occlusion query, in
+ * renders of `BOXES_PER_RENDER`; returns the visible keys and how many queries never answered.
+ */
+async function queryBoxes(renderer: THREE.WebGLRenderer, gl: WebGL2RenderingContext, cam: THREE.Camera, target: THREE.WebGLRenderTarget, saved: Saved, boxes: readonly { key: number; box: THREE.Box3 }[]): Promise<{ visible: Set<number>; unresolved: number }> {
+  const visible = new Set<number>()
+  const geometry = new THREE.BoxGeometry(1, 1, 1)
+  const material = boxMaterial()
+  let pending: { key: number; query: WebGLQuery }[] = []
+  try {
+    for (let from = 0; from < boxes.length; from += BOXES_PER_RENDER) {
+      const scene = new THREE.Scene()
+      for (const { key, box } of boxes.slice(from, from + BOXES_PER_RENDER)) {
+        const query = gl.createQuery()
+        if (!query) { visible.add(key); continue }
+        const m = new THREE.Mesh(geometry, material)
+        box.getCenter(m.position)
+        box.getSize(m.scale).max(new THREE.Vector3(1e-3, 1e-3, 1e-3))
+        m.frustumCulled = false
+        pending.push({ key, query })
+        m.onBeforeRender = () => gl.beginQuery(gl.ANY_SAMPLES_PASSED_CONSERVATIVE, query)
+        m.onAfterRender = () => gl.endQuery(gl.ANY_SAMPLES_PASSED_CONSERVATIVE)
+        scene.add(m)
+      }
+      try {
+        // Against the depth already laid (no clear; the box material writes neither color nor depth).
+        renderer.autoClear = false
+        renderer.setRenderTarget(target)
+        renderer.render(scene, cam)
+      } finally {
+        restore(renderer, saved)
+        scene.clear()
+      }
+      await macrotask()
+    }
+    for (let tries = 0; pending.length > 0 && tries < 300; tries++) {
+      await nextFrame()
+      pending = pending.filter(({ key, query }) => {
+        if (!gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE)) return true
+        if (gl.getQueryParameter(query, gl.QUERY_RESULT)) visible.add(key)
+        gl.deleteQuery(query)
+        return false
+      })
+    }
+    for (const { key, query } of pending) { visible.add(key); gl.deleteQuery(query) }
+    return { visible, unresolved: pending.length }
+  } finally {
+    geometry.dispose()
+    material.dispose()
+  }
 }
 
 const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()))
@@ -579,7 +927,10 @@ async function cellCensus(renderer: THREE.WebGLRenderer, root: THREE.Object3D, c
   const eye = cam.getWorldPosition(new THREE.Vector3())
   const dir = cam.getWorldDirection(new THREE.Vector3())
   const pose = { position: eye.toArray(), direction: dir.toArray() }
-  if (sources.length === 0) return { surfaces: 0, sourceBreakdown: breakdown, width: w, height: h, camera: pose, rows: [], ms: Math.round(performance.now() - start) }
+  stage('cells: instanced batches')
+  const inst = await instancedItems(root)
+  const instanced = { batches: inst.batches.length, instances: inst.items.length, triangles: inst.items.reduce((t, it) => t + it.triangles, 0), unreadableBatches: inst.unreadable }
+  if (sources.length === 0 && inst.items.length === 0) return { surfaces: 0, sourceBreakdown: breakdown, width: w, height: h, camera: pose, rows: [], instanced, levelCells: null, ms: Math.round(performance.now() - start) }
   stage('cells: compile')
   await compileCensus(renderer, cam)
   const saved = save(renderer)
@@ -587,90 +938,101 @@ async function cellCensus(renderer: THREE.WebGLRenderer, root: THREE.Object3D, c
   const pixels = new Uint8Array(w * h * 4)
   const frustum = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse))
   const rows: CellCensusRow[] = []
-  const boxGeometry = new THREE.BoxGeometry(1, 1, 1)
+  const materials = new Map<THREE.Side, THREE.Material>()
+  const material = (side: THREE.Side) => materials.get(side) ?? materials.set(side, idMaterial(side)).get(side)!
+  // The level pick's own cells (per leveled batch, 8 m): independent of the row's cell size.
+  const leveled = inst.items.map((it, i) => (inst.batches[it.batch].leveled ? i : -1)).filter((i) => i >= 0)
+  const levelGroups = groupItemsByCell(leveled.map((i) => inst.items[i]), LEVEL_CELL_SIZE, (k) => String(inst.items[leveled[k]].batch))
+  const levelCellOf = new Int32Array(inst.items.length).fill(-1)
+  leveled.forEach((i, k) => { levelCellOf[i] = levelGroups.cellOf[k] })
+  let levelCells: LevelCellFigures | null = null
+  const box = new THREE.Box3()
+  const inFrustum = (c: Cell) => frustum.intersectsBox(box.set(box.min.fromArray(c.min), box.max.fromArray(c.max)))
   try {
     for (const cellSize of cellSizes) {
       await macrotask()
       stage(`cells ${cellSize} m: grid`)
       const grid = await buildCellGridYielding(sources.map((s) => ({ position: s.geometry.getAttribute('position'), index: readableIndex(s) as ArrayLike<number>, matrixWorld: s.matrixWorld })), cellSize, macrotask)
+      const instCells = groupItemsByCell(inst.items, cellSize)
+      // Ids: merged-map cell c is c + 1, instanced item i is base + i.
+      const base = grid.cells.length + 1
+      if (base + inst.items.length >= 1 << 24) throw new Error('census: more ids than an RGB8 pixel holds')
       await macrotask()
-      const scene = new THREE.Scene()
-      scene.matrixWorldAutoUpdate = true
-      // One id material per side, the same in every slot (a group's slot is its cell).
-      const bySide = new Map<THREE.Side, THREE.Material[]>()
-      grid.surfaces.forEach((sr, i) => {
-        const side = sideOf(sources[i])
-        let mats = bySide.get(side)
-        if (!mats) bySide.set(side, (mats = new Array<THREE.Material>(grid.cells.length).fill(cellIdMaterial(side))))
-        const mesh = tempMesh(sources[i], sr.index, mats, true)
-        for (const r of sr.ranges) mesh.geometry.addGroup(r.start, r.count, r.cell)
-        scene.add(mesh)
-      })
+      clearTargets(renderer, [target], saved)
+      const drawer = new IdDrawer(renderer, [{ camera: cam, target }], saved, material)
+      stage(`cells ${cellSize} m: id render, merged map (${grid.cells.length} cells)`)
+      for (let i = 0; i < sources.length; i++) {
+        const { world, mirrored } = worldPositions(sources[i].geometry.getAttribute('position'), sources[i].matrixWorld)
+        const sr = grid.surfaces[i]
+        for (const r of sr.ranges) await drawer.feed(sideOf(sources[i]), world, sr.index, r.start, r.count, r.cell + 1, mirrored)
+      }
+      stage(`cells ${cellSize} m: id render, instanced (${inst.items.length} instances)`)
+      await feedInstanced(drawer, inst.batches, inst.items, (i) => base + i)
+      await drawer.flushAll()
       const seen = new Set<number>()
-      stage(`cells ${cellSize} m: id render (${grid.cells.length} cells)`)
-      renderIds(renderer, scene, cam, target, pixels).forEach((id) => seen.add(id - 1))
-      stage(`cells ${cellSize} m: boxes`)
-      // Frustum and conservative figures, from each cell's box.
-      const box = new THREE.Box3()
+      const seenItems = new Set<number>()
+      for (const id of readIds(renderer, target, pixels)) {
+        if (id < base) seen.add(id - 1)
+        else seenItems.add(id - base)
+      }
+      restore(renderer, saved)
+      stage(`cells ${cellSize} m: boxes (${drawer.draws} id draws)`)
+      // Frustum and conservative figures, from each cell's box, against the depth of both.
+      const boxes: { key: number; box: THREE.Box3 }[] = []
       const visible = new Set<number>()
-      const queries: { cell: number; query: WebGLQuery }[] = []
-      const boxes = new THREE.Scene()
-      const material = boxMaterial()
-      let frustumCells = 0, frustumTriangles = 0
+      const instVisible = new Set<number>()
+      let frustumCells = 0, frustumTriangles = 0, instFrustumCells = 0, instFrustumTriangles = 0
+      const consider = (c: Cell, key: number, near: Set<number>, id: number) => {
+        const b = new THREE.Box3().set(new THREE.Vector3().fromArray(c.min), new THREE.Vector3().fromArray(c.max)).expandByScalar(inflate)
+        if (b.distanceToPoint(eye) <= cam.near * 4) near.add(id)
+        else boxes.push({ key, box: b })
+      }
       grid.cells.forEach((c, i) => {
-        box.min.fromArray(c.min); box.max.fromArray(c.max)
-        if (!frustum.intersectsBox(box)) return
+        if (!inFrustum(c)) return
         frustumCells++
         frustumTriangles += c.triangles
-        box.expandByScalar(inflate)
-        if (box.distanceToPoint(eye) <= cam.near * 4) { visible.add(i); return }
-        const m = new THREE.Mesh(boxGeometry, material)
-        box.getCenter(m.position)
-        box.getSize(m.scale).max(new THREE.Vector3(1e-3, 1e-3, 1e-3))
-        m.frustumCulled = false
-        const query = gl.createQuery()
-        if (!query) { visible.add(i); return }
-        queries.push({ cell: i, query })
-        m.onBeforeRender = () => gl.beginQuery(gl.ANY_SAMPLES_PASSED_CONSERVATIVE, query)
-        m.onAfterRender = () => gl.endQuery(gl.ANY_SAMPLES_PASSED_CONSERVATIVE)
-        boxes.add(m)
+        consider(c, i, visible, i)
       })
-      // The boxes against the map's depth just laid (no clear, no color or depth write).
-      renderer.autoClear = false
-      renderer.setRenderTarget(target)
-      renderer.render(boxes, cam)
-      renderer.autoClear = saved.autoClear
-      restore(renderer, saved)
-      let pending = queries
-      stage(`cells ${cellSize} m: ${queries.length} queries`)
-      for (let tries = 0; pending.length > 0 && tries < 300; tries++) {
-        await nextFrame()
-        pending = pending.filter(({ cell, query }) => {
-          if (!gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE)) return true
-          if (gl.getQueryParameter(query, gl.QUERY_RESULT)) visible.add(cell)
-          gl.deleteQuery(query)
-          return false
-        })
-      }
-      for (const { cell, query } of pending) { visible.add(cell); gl.deleteQuery(query) }
-      boxes.clear()
-      material.dispose()
-      disposeTemp(scene)
-      const sum = (ids: Iterable<number>) => { let t = 0; for (const i of ids) t += grid.cells[i]?.triangles ?? 0; return t }
+      instCells.cells.forEach((c, i) => {
+        if (!inFrustum(c)) return
+        instFrustumCells++
+        instFrustumTriangles += c.triangles
+        consider(c, -1 - i, instVisible, i)
+      })
+      stage(`cells ${cellSize} m: ${boxes.length} queries`)
+      const { visible: answered, unresolved } = await queryBoxes(renderer, gl, cam, target, saved, boxes)
+      for (const k of answered) (k >= 0 ? visible.add(k) : instVisible.add(-1 - k))
+      const sum = (cells: readonly Cell[], ids: Iterable<number>) => { let t = 0; for (const i of ids) t += cells[i]?.triangles ?? 0; return t }
+      const instSeenCells = new Set<number>()
+      let seenItemTriangles = 0
+      for (const i of seenItems) { instSeenCells.add(instCells.cellOf[i]); seenItemTriangles += inst.items[i].triangles }
       rows.push({
         cellSize, inflate, totalCells: grid.cells.length, totalTriangles: grid.triangles,
         frustumCells, frustumTriangles,
-        exactCells: seen.size, exactTriangles: sum(seen),
-        conservativeCells: visible.size, conservativeTriangles: sum(visible),
-        unresolvedQueries: pending.length,
+        exactCells: seen.size, exactTriangles: sum(grid.cells, seen),
+        conservativeCells: visible.size, conservativeTriangles: sum(grid.cells, visible),
+        unresolvedQueries: unresolved,
+        instancedCells: instCells.cells.length, instancedTriangles: instanced.triangles,
+        instancedFrustumCells: instFrustumCells, instancedFrustumTriangles: instFrustumTriangles,
+        instancedExactCells: instSeenCells.size, instancedExactTriangles: sum(instCells.cells, instSeenCells),
+        instancedConservativeCells: instVisible.size, instancedConservativeTriangles: sum(instCells.cells, instVisible),
+        instancesSeen: seenItems.size, instancesSeenTriangles: seenItemTriangles,
       })
+      if (!levelCells && levelGroups.cells.length > 0) {
+        const lc = levelGroups.cells
+        const seenLevel = new Set<number>()
+        for (const i of seenItems) if (levelCellOf[i] >= 0) seenLevel.add(levelCellOf[i])
+        let fc = 0, ft = 0
+        for (const c of lc) if (inFrustum(c)) { fc++; ft += c.triangles }
+        levelCells = { cells: lc.length, triangles: lc.reduce((t, c) => t + c.triangles, 0), frustumCells: fc, frustumTriangles: ft, exactCells: seenLevel.size, exactTriangles: sum(lc, seenLevel) }
+      }
     }
   } finally {
-    boxGeometry.dispose()
+    for (const m of materials.values()) m.dispose()
     target.dispose()
     restore(renderer, saved)
   }
-  return { surfaces: sources.length, sourceBreakdown: breakdown, width: w, height: h, camera: pose, rows, ms: Math.round(performance.now() - start) }
+  return { surfaces: sources.length, sourceBreakdown: breakdown, width: w, height: h, camera: pose, rows, instanced, levelCells, ms: Math.round(performance.now() - start) }
 }
 
 /** The back faces present now: every source surface of a drawn `structure-back` mesh. */
@@ -719,44 +1081,52 @@ async function backCensus(renderer: THREE.WebGLRenderer, root: THREE.Object3D, c
       cameras.push(c)
     }
   } else cameras.push(cam)
+  stage('back: instanced batches')
+  const inst = await instancedItems(root)
   stage('back: compile')
   await compileCensus(renderer, cam)
-  stage(`back: ${cameras.length} renders`)
   const saved = save(renderer)
-  const target = newTarget(w, h)
+  // One target per view: every chunk is built once and drawn into all of them.
+  const views = cameras.map((camera) => ({ camera, target: newTarget(w, h) }))
   const pixels = new Uint8Array(w * h * 4)
-  const scene = new THREE.Scene()
   const present = new Map<string, number>()
+  const depth = new Map<THREE.Side, THREE.Material>()
+  const back = backIdMaterial()
   try {
-    const depth = new Map<THREE.Side, THREE.Material>()
+    clearTargets(renderer, views.map((v) => v.target), saved)
+    const drawer = new IdDrawer(renderer, views, saved, (side) => depth.get(side) ?? depth.set(side, depthOnlyMaterial(side)).get(side)!)
+    // The occluders first, in depth only: the map's fronts, the back sources' fronts, the instanced batches.
+    stage(`back: occluders (${fronts.size} surfaces, ${inst.items.length} instances)`)
     for (const f of fronts) {
-      const side = sideOf(f)
-      let m = depth.get(side)
-      if (!m) depth.set(side, (m = depthOnlyMaterial(side)))
-      const mesh = tempMesh(f, readableIndex(f) as ArrayLike<number>, m)
-      mesh.renderOrder = -1
-      scene.add(mesh)
+      const index = readableIndex(f) as ArrayLike<number>
+      const { world, mirrored } = worldPositions(f.geometry.getAttribute('position'), f.matrixWorld)
+      await drawer.feed(sideOf(f), world, index, 0, index.length, 0, mirrored)
     }
-    sources.forEach((s, i) => {
-      const m = idMaterial(i + 1, THREE.BackSide)
-      m.polygonOffset = true
-      m.polygonOffsetFactor = 1
-      m.polygonOffsetUnits = 1
-      const mesh = tempMesh(s, readableIndex(s) as ArrayLike<number>, m)
-      scene.add(mesh)
+    await feedInstanced(drawer, inst.batches, inst.items, () => 0)
+    // Then the back faces, each in its source's id.
+    await drawer.use(() => back)
+    stage(`back: back faces (${sources.length} surfaces, ${views.length} views)`)
+    for (let i = 0; i < sources.length; i++) {
+      const s = sources[i]
+      const index = readableIndex(s) as ArrayLike<number>
+      const { world, mirrored } = worldPositions(s.geometry.getAttribute('position'), s.matrixWorld)
+      // Every back source draws BackSide (the back mesh's own side), whatever the front's.
+      await drawer.feed(THREE.BackSide, world, index, 0, index.length, i + 1, mirrored)
       present.set(s.uuid, Math.floor((s.geometry.index as THREE.BufferAttribute).count / 3))
-    })
+    }
+    await drawer.flushAll()
     const seen: [string, number][] = []
-    for (const c of cameras) {
-      for (const id of renderIds(renderer, scene, c, target, pixels)) {
+    for (const { target } of views) {
+      for (const id of readIds(renderer, target, pixels)) {
         const s = sources[id - 1]
         if (s) seen.push([s.uuid, present.get(s.uuid) ?? 0])
       }
     }
     backSeen.add(seen)
   } finally {
-    disposeTemp(scene)
-    target.dispose()
+    for (const m of depth.values()) m.dispose()
+    back.dispose()
+    for (const { target } of views) target.dispose()
     restore(renderer, saved)
   }
   return { ...backSeen.summary(present), batchBacksSkipped: batchBacks, unreadable }

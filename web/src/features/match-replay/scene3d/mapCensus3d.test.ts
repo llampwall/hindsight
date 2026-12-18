@@ -2,11 +2,73 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 
-import { BackSeen, buildCellGrid, buildCellGridYielding, cellKeyOf, censusCamera, censusSize, CensusGate, decodeId, encodeId, idsInPixels, withTimeout } from './mapCensus3d'
+import { BackSeen, buildCellGrid, buildCellGridYielding, cellKeyOf, censusCamera, censusSize, CensusGate, decodeId, encodeId, groupItemsByCell, idsInPixels, instanceRangeOf, TriangleChunker, withTimeout } from './mapCensus3d'
 
 function surface(points: number[][], index: number[], matrix = new THREE.Matrix4()) {
   return { position: new THREE.BufferAttribute(new Float32Array(points.flat()), 3), index, matrixWorld: matrix }
 }
+
+describe('mapCensus3d instanced parts', () => {
+  const tables = {
+    _instanceInfo: [
+      { active: true, visible: true, geometryIndex: 1 },
+      { active: true, visible: false, geometryIndex: 0 },
+      { active: false, visible: true, geometryIndex: 0 },
+      { active: true, visible: true, geometryIndex: 2 },
+      { active: true, visible: true, geometryIndex: 0 },
+    ],
+    _geometryInfo: [
+      { active: true, start: 0, count: 36 },
+      { active: true, start: 36, count: 12 },
+      { active: false, start: 48, count: 6 },
+    ],
+  }
+
+  it('reads the range an instance draws now from its current geometry', () => {
+    expect(instanceRangeOf(tables, 0)).toEqual({ geometryId: 1, start: 36, count: 12 })
+    expect(instanceRangeOf(tables, 4)).toEqual({ geometryId: 0, start: 0, count: 36 })
+  })
+
+  it('skips hidden and inactive instances and removed geometries', () => {
+    expect(instanceRangeOf(tables, 1)).toBeNull()
+    expect(instanceRangeOf(tables, 2)).toBeNull()
+    expect(instanceRangeOf(tables, 3)).toBeNull()
+    expect(instanceRangeOf(tables, 9)).toBeNull()
+  })
+
+  it('groups items by their box centre and bounds each cell on its items', () => {
+    const items = [
+      { min: [0, 0, 0] as [number, number, number], max: [1, 1, 1] as [number, number, number], triangles: 10 },
+      { min: [1, 1, 1] as [number, number, number], max: [5, 2, 2] as [number, number, number], triangles: 4 }, // centre 3,1.5,1.5
+      { min: [4, 0, 0] as [number, number, number], max: [6, 1, 1] as [number, number, number], triangles: 7 }, // centre 5,.5,.5
+    ]
+    const { cells, cellOf } = groupItemsByCell(items, 4)
+    expect(cells.map((c) => c.key)).toEqual(['0,0,0', '1,0,0'])
+    expect([...cellOf]).toEqual([0, 0, 1])
+    expect(cells[0]).toMatchObject({ min: [0, 0, 0], max: [5, 2, 2], triangles: 14 })
+    expect(cells[1].triangles).toBe(7)
+  })
+
+  it('keeps prefixed groups apart (each level batch has its own cells)', () => {
+    const it0 = { min: [0, 0, 0] as [number, number, number], max: [1, 1, 1] as [number, number, number], triangles: 1 }
+    const { cells, cellOf } = groupItemsByCell([it0, it0, it0], 8, (i) => (i === 2 ? 'b' : 'a'))
+    expect(cells.map((c) => c.key)).toEqual(['a|0,0,0', 'b|0,0,0'])
+    expect([...cellOf]).toEqual([0, 0, 1])
+  })
+
+  it('chunks triangles with the id on every vertex', () => {
+    const c = new TriangleChunker(2)
+    c.add(0, 0, 0, 1, 0, 0, 0, 1, 0, 0x010203)
+    expect(c.full).toBe(false)
+    c.add(0, 0, 1, 1, 0, 1, 0, 1, 1, 5)
+    expect(c.full).toBe(true)
+    expect([...c.position.subarray(9, 18)]).toEqual([0, 0, 1, 1, 0, 1, 0, 1, 1])
+    expect([...c.color.subarray(0, 9)]).toEqual([1, 2, 3, 1, 2, 3, 1, 2, 3])
+    expect(decodeId(c.color[15], c.color[16], c.color[17])).toBe(5)
+    c.reset()
+    expect(c.triangles).toBe(0)
+  })
+})
 
 describe('mapCensus3d pure parts', () => {
   it('encodes and decodes ids through RGB bytes', () => {
