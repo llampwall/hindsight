@@ -56,6 +56,8 @@ func chargeDuGenre(genre int, g grammaireDeLaVueA) func(*Lecteur) bool { //nolin
 		return chargeActivationDEquipement
 	case TypeTirArme:
 		return chargeTirArme
+	case 93: // LOCAL-CHANGE (infinite-theater-3d): activate_spartan_ability (deactivate and slot 0/1/-1 forms only)
+		return chargeActivationSpartan
 	case 38:
 		return chargeRechargement
 	case 39:

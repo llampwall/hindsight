@@ -551,6 +551,18 @@ after upstream schema 115; see [the rebase inventory](REBASE-v1.3.6.md). Kept ca
   `transloc_events.go` does) — `docs/TODO.md`. Test `TestChargeTeleportationDuTranslocateurLitLaBorneParDefaut`,
   `TestChargeTeleportationDuTranslocateurSansIdentifiant`,
   `TestChargeTeleportationDuTranslocateurIdentifiantNulEstRefuse`, `TestGenre117NEteintPlusLaLectureDeLaVueA`.
+- Genre 93 payload (`activate_spartan_ability`, LOCAL-CHANGE, infinite-theater-3d, 2026-12-18): ported from reader
+  0x142ef8d94 (descriptor 0x144724c78, apply 0x142ef7510) with the Library's exe read (CONFIRMED,
+  lan-film-format.md "Genre 93") in `internal/grammar/vue_a_charge_spartan.go`; the view-A list no longer stops
+  at it for the deactivate form or slots -1/0/1. 15-bit sequence number, 1-bit deactivate flag (if set, nothing
+  more is read), else a 2-bit slot minus 1 (-1..2); slots -1 and 1 read nothing further; slot 0 adds a 2-bit
+  value (+0x18) and a 24-bit unit direction (+0x0c). Slot 2's target sub-struct has no single exact width in the
+  doc ("from 20 bits up", conditional fields) and is not ported: it is refused like an unknown genre. In the
+  stored films all 11 real genre 93 messages are the deactivate form. Kept on `br.activationSpartanLue`
+  (`lecture.MessageDActivationSpartan`), not yet exported to `FluxVueA` or the document; `grammar.Rev`/goldens
+  left unbumped. Test `TestChargeActivationSpartanDeactivate`, `TestChargeActivationSpartanSlotMoins1Et1`,
+  `TestChargeActivationSpartanSlot0`, `TestChargeActivationSpartanSlot2EstRefusee`,
+  `TestGenre93NEteintPlusLaLectureDeLaVueA`.
   2026-12-16: the reader keeps each value it reads (`br.activationLue`, `lecture.MessageDActivation`, same bits),
   view A collects each message with its references (`VueA.Activations`), and `grammar.ScanEquipmentActivations`
   publishes them raw (`types.EquipmentActivation`, new files `internal/grammar/activations.go`,
