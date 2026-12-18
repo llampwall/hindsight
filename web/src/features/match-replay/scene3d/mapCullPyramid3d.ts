@@ -4,9 +4,8 @@
  * (docs/design/hidden-map-culling.md, 2a, the depth pyramid test after round 3's queries failed on fill).
  *
  * Same knob (`mapCull`, off by default), same units and flags (`cullUnits`), same draw-list swap
- * (`mapCull3d`) as the query loop; this replaces the loop as the flags' source while
- * `mapCullState.source` is 'pyramid' (the default; `__it3dMapCull.source('queries')` brings the
- * round 3 loop back).
+ * (`mapCull3d`) as rounds 2 and 3's query loop, which it replaced (the queries failed on fill and were
+ * removed, 2026-12-17); it is the flags' only source.
  *
  * PER FRAME, three steps, every unit tested singly, no budget:
  * 1. THE DEPTH. A hook mesh on the prepass layer at render order -0.5 (right after the depth prepass,
@@ -31,7 +30,7 @@
  *    synchronous `readRenderTargetPixels` in between (the highlight meter, the minimap) would write
  *    into it; ours is unbound before the call returns. One answer in flight at a time.
  *
- * THE RULES (the query loop's, `mapCullLoop3d`). A unit is dropped after HIDE_AFTER hidden answers in
+ * THE RULES (the query loop's, kept in `mapCullLoop3d`). A unit is dropped after HIDE_AFTER hidden answers in
  * a row; one visible answer shows it at once. Boxes are inflated by INFLATE_FLOOR plus the camera's
  * travel times the measured latency (frames from test to answer), and the screen rectangle by the
  * camera's turn times the latency. A cut (travel above 2 m or a turn above 30 degrees in a frame)
@@ -416,7 +415,7 @@ export class MapCullPyramid {
     }
     this.offAfterPass = onAfterMainPass(() => this.afterPass())
     this.report = this.emptyReport()
-    setLoopReport('pyramid', () => this.report)
+    setLoopReport(() => this.report)
   }
 
   private makeBoxTexture(data: Float32Array<ArrayBuffer>, width: number, height: number): THREE.DataTexture {
@@ -516,7 +515,7 @@ export class MapCullPyramid {
   /** blit: the hook's turn in the scene pass, right after the prepass: its depth into ours. */
   private blit(renderer: THREE.WebGLRenderer, camera: THREE.Camera): void {
     const gl = this.gl
-    if (!gl || !this.armed || !mapCullState.mainPass || mapCullState.source !== 'pyramid') return
+    if (!gl || !this.armed || !mapCullState.mainPass) return
     const t0 = performance.now()
     const rt = renderer.getRenderTarget()
     const dt = rt?.depthTexture
@@ -688,7 +687,7 @@ export class MapCullPyramid {
 
   dispose(): void {
     this.offAfterPass()
-    setLoopReport('pyramid', null)
+    setLoopReport(null)
     const gl = this.gl
     if (gl && this.inFlight) gl.deleteSync(this.inFlight.sync)
     this.inFlight = null
