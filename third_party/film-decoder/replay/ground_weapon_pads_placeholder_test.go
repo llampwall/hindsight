@@ -32,7 +32,7 @@ func TestGwBuildPadDropsPlaceholderBeforeRealItem(t *testing.T) {
 		gwTestPlaceholderObj(31_000_000, gwPickupStatusDated, 45_000_000, true), // B: real item, taken later
 	}
 	cov := &GroundWeaponCoverage{}
-	pad, picks := gwBuildPad(gwPadCluster{}, objs, []int{0, 1}, gwTestClock(), cov, false)
+	pad, picks := gwBuildPad(gwPadCluster{}, objs, []int{0, 1}, gwTestClock(), cov, nil)
 
 	if len(pad.Spawns) != 1 {
 		t.Fatalf("1 spawn expected (the placeholder drops), got %d: %+v", len(pad.Spawns), pad.Spawns)
@@ -61,7 +61,7 @@ func TestGwBuildPadKeepsBothAfterRealPickup(t *testing.T) {
 		gwTestPlaceholderObj(31_000_000, gwPickupStatusNever, 0, false),        // B: last, still present
 	}
 	cov := &GroundWeaponCoverage{}
-	pad, picks := gwBuildPad(gwPadCluster{}, objs, []int{0, 1}, gwTestClock(), cov, false)
+	pad, picks := gwBuildPad(gwPadCluster{}, objs, []int{0, 1}, gwTestClock(), cov, nil)
 
 	if len(pad.Spawns) != 2 {
 		t.Fatalf("2 spawns expected (both are real), got %d: %+v", len(pad.Spawns), pad.Spawns)
@@ -77,31 +77,103 @@ func TestGwBuildPadKeepsBothAfterRealPickup(t *testing.T) {
 	}
 }
 
-// TestGwBuildPadKeepsBothAcrossRoundReset (LOCAL-CHANGE (infinite-theater-3d)) : case 4, the
-// round-reset amendment. A is `never` (untaken) and is followed by B of the same tag id — the
-// exact placeholder signature of case 1 — but the match has more than one round
-// (multiRound=true), so the rule is gated off: a round reset re-creates an item on a pad while
-// the previous round's real, untaken item still sits there (CONFIRMED by the Library over 84
-// films), and this file has no round-reset boundary yet to tell that apart from a true
-// placeholder (gwBuildPad's multiRound comment, docs/TODO.md). TWO occupancies are expected: A
-// from its creation to whatever bounds it, B from its own creation.
-func TestGwBuildPadKeepsBothAcrossRoundReset(t *testing.T) {
+// TestGwBuildPadKeepsRealItemAcrossRoundReset (LOCAL-CHANGE (infinite-theater-3d)) : case (a),
+// the round-reset amendment. A is `never` (untaken) and is followed by B of the same tag id —
+// the exact placeholder signature of case 1 — but B's creation lands within 0.1 s of a round
+// reset the match supplies: A is a real item whose follower is the reset re-creating the item,
+// not A's placeholder follower (CONFIRMED by the Library over 12 resets in 8 films), so A keeps
+// its occupancy. TWO occupancies are expected: A capped at the reset (status `never` has no
+// other removal proof — gwBuildPad's capAtUS), B from its own creation.
+func TestGwBuildPadKeepsRealItemAcrossRoundReset(t *testing.T) {
 	objs := []gwPickupObject{
 		gwTestPlaceholderObj(1_000_000, gwPickupStatusNever, 0, false),  // A: untaken, same as case 1
 		gwTestPlaceholderObj(31_000_000, gwPickupStatusNever, 0, false), // B: the round reset's creation
 	}
+	resetUS := uint64(31_100_000) // 0.1 s from B's creation: within gwRoundResetMarginUS
 	cov := &GroundWeaponCoverage{}
-	pad, _ := gwBuildPad(gwPadCluster{}, objs, []int{0, 1}, gwTestClock(), cov, true) // multiRound=true
+	pad, picks := gwBuildPad(gwPadCluster{}, objs, []int{0, 1}, gwTestClock(), cov, []uint64{resetUS})
 
 	if len(pad.Spawns) != 2 {
-		t.Fatalf("2 spawns expected (the round-mode gate keeps A), got %d: %+v", len(pad.Spawns), pad.Spawns)
+		t.Fatalf("2 spawns expected (the reset keeps A), got %d: %+v", len(pad.Spawns), pad.Spawns)
 	}
 	wantA := gwFrameOf(1_000_000, gwTestClock())
 	if len(pad.Presence) != 2 || pad.Presence[0].T0 != wantA {
 		t.Fatalf("A's occupancy starting at its own creation (frame %d) expected, got %+v", wantA, pad.Presence)
 	}
-	if cov.Occupancies != 2 || cov.Never != 2 {
-		t.Fatalf("coverage: 2 occupancies, 2 never expected, got %+v", cov)
+	wantCap := gwFrameOf(resetUS, gwTestClock())
+	if pad.Presence[0].THigh != wantCap {
+		t.Fatalf("A's occupancy capped at the reset (frame %d) expected, got %+v", wantCap, pad.Presence[0])
+	}
+	// A is capped (status `unknown`, counted), B is still `never` (last, untaken): both occupy
+	// the denominator, A alone completes.
+	if cov.Occupancies != 2 || cov.Unknown != 1 || cov.Never != 1 {
+		t.Fatalf("coverage: 2 occupancies, 1 unknown (A, capped), 1 never (B) expected, got %+v", cov)
+	}
+	if len(picks) != 1 {
+		t.Fatalf("1 completed occupancy expected (A, capped at the reset), got %d: %+v", len(picks), picks)
+	}
+	if !cov.Balanced() {
+		t.Fatalf("unbalanced coverage: %+v", cov)
+	}
+}
+
+// TestGwBuildPadDropsPlaceholderAwayFromAnyReset (LOCAL-CHANGE (infinite-theater-3d)) : case (b),
+// the case the old whole-match `multiRound` boolean wrongly left unfixed. In a multi-round match
+// (resets supplied), a placeholder P followed by the real item I, with I's creation far from any
+// reset: P is still dropped exactly as in the mono-round case (case 1) — the resets must not
+// blunt the rule away from an actual reset.
+func TestGwBuildPadDropsPlaceholderAwayFromAnyReset(t *testing.T) {
+	objs := []gwPickupObject{
+		gwTestPlaceholderObj(1_000_000, gwPickupStatusNever, 0, false),       // P: placeholder
+		gwTestPlaceholderObj(31_000_000, gwPickupStatusDated, 45_000_000, true), // I: real item, taken later
+	}
+	// A reset far from I's creation (60 s away): it must not be read as explaining I's creation.
+	resetUS := uint64(300_000_000)
+	cov := &GroundWeaponCoverage{}
+	pad, picks := gwBuildPad(gwPadCluster{}, objs, []int{0, 1}, gwTestClock(), cov, []uint64{resetUS})
+
+	if len(pad.Spawns) != 1 {
+		t.Fatalf("1 spawn expected (P drops, away from any reset), got %d: %+v", len(pad.Spawns), pad.Spawns)
+	}
+	wantI := gwFrameOf(31_000_000, gwTestClock())
+	if len(pad.Presence) != 1 || pad.Presence[0].T0 != wantI {
+		t.Fatalf("1 presence starting at I's creation (frame %d) expected, got %+v", wantI, pad.Presence)
+	}
+	if len(picks) != 1 {
+		t.Fatalf("1 completed occupancy expected (I, dated), got %d: %+v", len(picks), picks)
+	}
+	if cov.Occupancies != 1 || cov.Never != 0 || cov.Dated != 1 {
+		t.Fatalf("coverage: 1 occupancy, 0 never, 1 dated expected, got %+v", cov)
+	}
+	if !cov.Balanced() {
+		t.Fatalf("unbalanced coverage: %+v", cov)
+	}
+}
+
+// TestGwBuildPadDropsPlaceholderCreatedAtReset (LOCAL-CHANGE (infinite-theater-3d)) : case (c).
+// The round reset creates a placeholder P (same signature as any other placeholder: `never`,
+// untaken), and the real item I follows about 30 s later IN THE SAME ROUND, far from any reset:
+// P is dropped, exactly as case 1 — a creation being near a reset does not, by itself, make it
+// real; only a FOLLOWER near a reset does (gwDropPlaceholderMembers reads the follower's TUS,
+// never the creation's own).
+func TestGwBuildPadDropsPlaceholderCreatedAtReset(t *testing.T) {
+	objs := []gwPickupObject{
+		gwTestPlaceholderObj(31_000_000, gwPickupStatusNever, 0, false),       // P: created at the reset
+		gwTestPlaceholderObj(61_000_000, gwPickupStatusDated, 75_000_000, true), // I: real item, 30s later
+	}
+	resetUS := uint64(31_050_000) // near P's OWN creation, not I's: must not save P
+	cov := &GroundWeaponCoverage{}
+	pad, picks := gwBuildPad(gwPadCluster{}, objs, []int{0, 1}, gwTestClock(), cov, []uint64{resetUS})
+
+	if len(pad.Spawns) != 1 {
+		t.Fatalf("1 spawn expected (P drops: I's creation is far from the reset), got %d: %+v", len(pad.Spawns), pad.Spawns)
+	}
+	wantI := gwFrameOf(61_000_000, gwTestClock())
+	if len(pad.Presence) != 1 || pad.Presence[0].T0 != wantI {
+		t.Fatalf("1 presence starting at I's creation (frame %d) expected, got %+v", wantI, pad.Presence)
+	}
+	if len(picks) != 1 {
+		t.Fatalf("1 completed occupancy expected (I, dated), got %d: %+v", len(picks), picks)
 	}
 	if !cov.Balanced() {
 		t.Fatalf("unbalanced coverage: %+v", cov)
@@ -115,7 +187,7 @@ func TestGwBuildPadKeepsSingleCreationWithNoFollower(t *testing.T) {
 		gwTestPlaceholderObj(5_000_000, gwPickupStatusNever, 0, false),
 	}
 	cov := &GroundWeaponCoverage{}
-	pad, picks := gwBuildPad(gwPadCluster{}, objs, []int{0}, gwTestClock(), cov, false)
+	pad, picks := gwBuildPad(gwPadCluster{}, objs, []int{0}, gwTestClock(), cov, nil)
 
 	if len(pad.Spawns) != 1 {
 		t.Fatalf("1 spawn expected (no follower, never dropped), got %d: %+v", len(pad.Spawns), pad.Spawns)

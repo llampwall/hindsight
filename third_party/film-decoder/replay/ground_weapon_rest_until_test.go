@@ -39,7 +39,7 @@ func TestGwBuildPadKnockedWeaponWindowStaysOpen(t *testing.T) {
 		Bounds:      gwPickupBounds{NeverPicked: true},
 		Status:      gwPickupStatusNever,
 	}
-	pad, picks := gwBuildPad(gwPadCluster{TS: []uint64{0}}, []gwPickupObject{o}, []int{0}, clock, &GroundWeaponCoverage{}, false)
+	pad, picks := gwBuildPad(gwPadCluster{TS: []uint64{0}}, []gwPickupObject{o}, []int{0}, clock, &GroundWeaponCoverage{}, nil)
 	p := pad.Presence[0]
 	if p.THigh != 2283 || p.TLow != 2282 {
 		t.Fatalf("presence = %+v, want tLow 2282, tHigh 2283", p)

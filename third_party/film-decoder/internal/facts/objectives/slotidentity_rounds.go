@@ -364,6 +364,26 @@ func (ri RoundIdentity) AtRound(round, slot int) string {
 // rend `{manche: pont plat}` — donc `byRound` non vide EST la marque d'une resolution.
 func (ri RoundIdentity) Resolved() bool { return len(ri.byRound) > 0 }
 
+// ResetStartsMS (LOCAL-CHANGE (infinite-theater-3d)) rend les instants de RESET DE MANCHE
+// credibles, en millisecondes de l'horloge des enregistrements / du match, tries croissants —
+// c'est-a-dire les memes frontieres que [RoundBounds.Starts], mais lues sur CE resolveur (`ri`),
+// celui que les calques indexes par slot consultent deja (StatborgIdentity).
+//
+// LE DEBUT DE LA PREMIERE MANCHE N'EN EST PAS UN RESET : son bord gauche est le debut du match,
+// pas une re-creation en cours de partie (meme raison que [RoundBounds.Starts]). Mono-manche ou
+// resolveur sans bornes : liste vide, aucun reset a comparer.
+func (ri RoundIdentity) ResetStartsMS() []int {
+	if len(ri.starts) <= 1 {
+		return nil
+	}
+	out := make([]int, 0, len(ri.starts)-1)
+	for _, s := range ri.starts[1:] {
+		out = append(out, s.startMS)
+	}
+	sort.Ints(out)
+	return out
+}
+
 // Rounds rend la liste triee des manches resolues.
 func (ri RoundIdentity) Rounds() []int {
 	out := make([]int, 0, len(ri.byRound))
