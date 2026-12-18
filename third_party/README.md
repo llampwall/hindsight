@@ -386,6 +386,20 @@ after upstream schema 115; see [the rebase inventory](REBASE-v1.3.6.md). Kept ca
   taken once, kept their weapon drawn without them). Chronicle v135, `structure_test.go` reason,
   regenerated `document_shape.golden`; covered by `TestBuildWeaponPadsPorteLOccupationDuCandidat`
   and `TestLesCandidatsSeDatentApresLesSocles`.
+  `gwDropPlaceholderMembers` (new, 2026-12-18) drops the PLACEHOLDER the film creates about 30 s
+  before each item really appears on a pad (same tag id, same position, both spawned at rest,
+  neither ever picked up — CONFIRMED by the Library's film-item-economy.md section 1b; the
+  placeholder's in-game meaning, the placement script's "incoming" object, is INFERRED): within a
+  pad, a creation immediately followed by another of the same tag id is the placeholder unless its
+  removal is proven before the follower was created, so the pad's occupancy starts at the real
+  item instead. `multiRound` (`attachWeaponPads`, `buildWeaponPadsAndCandidates`, `buildPadChain`,
+  `gwBuildPad`, from `len(opt.StatborgIdentity.Rounds()) > 1` in `build_calques.go`) gates the rule
+  off for matches with more than one round: a round reset re-creates an item while the previous
+  round's real, untaken item still sits there (also CONFIRMED, over 84 films), and this code has
+  no round-reset boundary yet to tell the two apart — see `docs/TODO.md`. No document field, no
+  schema bump (a value correction, not a shape change). Covered by
+  `ground_weapon_pads_placeholder_test.go` (new) and the keyframe adjusted in
+  `TestBuildWeaponPadsPublieLesEcartsQuIlNAPasPuPrendre`.
 - The dispensers' grenades and the detonation of a shot one (schema 136, onyx):
   `replay/grenade_items.go` (new) publishes `ReplayDocument.GrenadeItems` (`grenadeItems[]`: `t0`,
   `t1`, `x`/`y`/`z`, rank `r`, `family`, the dispenser's object `holder`, and `deto` when shot) and

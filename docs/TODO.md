@@ -185,6 +185,7 @@ Test match: 491c8ccc (Forge CTF).
 - On Recharge 205e48d5 the `adeee6d8` Grenade row at (3.10, 5.20, 2.20) has no `SpawnKindGrenade` point in `mapvar.SpawnPoints(variant)`; the film's grenades cover it today. Find why.
 - Shot doubling: match 205e48d5 has one Bandit Evo pair 34 ms apart at 283.07 s (two distinct fire records, far under the gun's 368 ms floor). Settle whether the game fired twice, and check the Purging Shock Rifle (burst 5) against `WHOLE_BURST_RECORDINGS`' cap of 3.
 - Sticky blast height, low priority: in `flights3d.ts` `buildBlasts`, a Plasma or Spike with under two flight points and no published height still takes the floor cast; 0 of 156 in a sample, so unproven it happens.
+- Pad placeholder rule (`ground_weapon_pads.go` `gwDropPlaceholderMembers`, 2026-12-18): gated off for round-mode matches (`multiRound`, from `len(opt.StatborgIdentity.Rounds()) > 1`) because a round reset can re-create an item while the previous round's real, untaken item still sits there, and the rule has no round-reset boundary to tell that apart from a true placeholder. Needs a round-start frame/time list reachable at `gwBuildPad` (candidate: `objectives.RoundStartsMS`/`ResolveRoundIdentity`, already used nearby in `score_timeline_players.go`, `flag_carries.go`) so round-mode matches get the fix too, comparing each creation against the nearest round start instead of gating the whole match off.
 
 ## App, installer, tools and release
 

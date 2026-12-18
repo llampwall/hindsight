@@ -164,6 +164,14 @@ type padChainInputs struct {
 	lives     map[uint32][]equipLife
 	positions []grammar.BipedPosition
 	clock     replayClock
+	// multiRound (LOCAL-CHANGE (infinite-theater-3d)) is true when the match has more than one
+	// round (objectives.RoundIdentity.Rounds(), resolved by the caller). A round reset re-creates
+	// an item on a pad while the previous round's real, untaken item still sits there — a creation
+	// the placeholder rule (gwDropPlaceholderMembers) cannot yet tell apart from a true
+	// placeholder, since it has no round boundary to compare against. Gated off (CONFIRMED: the
+	// Library measured this over 84 films) until a round-reset boundary is plumbed in; see
+	// docs/TODO.md.
+	multiRound bool
 }
 
 // padChainCounts porte les comptes d'UNE voie. La couverture les VENTILE ensuite : les armes
@@ -200,15 +208,19 @@ type padChainCounts struct {
 func buildWeaponPads(
 	scans PadScans, positions []grammar.BipedPosition, clock replayClock, cat padCatalogs,
 ) ([]WeaponPad, []PadPickup, *GroundWeaponCoverage, []gwPickupObject) {
-	pads, picks, cov, objs, _, _ := buildWeaponPadsAndCandidates(scans, positions, clock, cat)
+	// `multiRound=false`: every existing caller of this single-round-shaped wrapper is a test on
+	// a mono-round film; `buildWeaponPadsAndCandidates` carries the real flag for production.
+	pads, picks, cov, objs, _, _ := buildWeaponPadsAndCandidates(scans, positions, clock, cat, false)
 	return pads, picks, cov, objs
 }
 
 // buildWeaponPadsAndCandidates (LOCAL-CHANGE (infinite-theater-3d)) is buildWeaponPads that also
 // returns the two voies' pad candidates (`gwPadCandidates`) and their completed occupations,
-// weapons first.
+// weapons first. `multiRound` (LOCAL-CHANGE (infinite-theater-3d)) gates the placeholder rule off
+// for matches with more than one round (padChainInputs.multiRound).
 func buildWeaponPadsAndCandidates(
 	scans PadScans, positions []grammar.BipedPosition, clock replayClock, cat padCatalogs,
+	multiRound bool,
 ) ([]WeaponPad, []PadPickup, *GroundWeaponCoverage, []gwPickupObject, []WeaponPad, []PadPickup) {
 	cov := &GroundWeaponCoverage{
 		Scanned: scans.Weapons.Scanned, Slots: scans.Weapons.Stats.Slots,
@@ -218,7 +230,9 @@ func buildWeaponPadsAndCandidates(
 	if clock.step == 0 {
 		return nil, nil, cov, nil, nil, nil
 	}
-	in := padChainInputs{lives: equipmentLives(positions), positions: positions, clock: clock}
+	in := padChainInputs{
+		lives: equipmentLives(positions), positions: positions, clock: clock, multiRound: multiRound,
+	}
 	pads, picks, wc, wObjs := buildPadChain(scans.Weapons, weaponPadRule(cat.ObjectiveObjects), in, cov)
 	cov.Kept, cov.Rejected, cov.Objectives = wc.kept, wc.rejected, wc.objectives
 	cov.Dropped, cov.Spawned, cov.AtRest = wc.dropped, wc.spawned, wc.atRest
@@ -276,14 +290,14 @@ func buildPadChain(
 	out := make([]WeaponPad, 0, len(keep))
 	var picks []PadPickup
 	for p := range keep {
-		pad, padPicks := gwBuildPad(keep[p], objs, members[padSrc[p]], in.clock, cov)
+		pad, padPicks := gwBuildPad(keep[p], objs, members[padSrc[p]], in.clock, cov, in.multiRound)
 		for i := range padPicks {
 			padPicks[i].Pad = len(out)
 		}
 		out, picks = append(out, pad), append(picks, padPicks...)
 	}
 	n.pads = len(out)
-	n.candidates, n.candidatePicks = gwPadCandidates(pads, objs, members, in.clock)
+	n.candidates, n.candidatePicks = gwPadCandidates(pads, objs, members, in.clock, in.multiRound)
 	return out, picks, n, objs
 }
 
@@ -297,14 +311,17 @@ func buildPadChain(
 // promeut. Sans elles, un candidat
 // promu perdait sa prise et son arme restait dessinee sur son socle (constat du 2026-12-01,
 // socles 6 et 9 de deb8c6b1).
-func gwPadCandidates(clusters []gwPadCluster, objs []gwPickupObject, members map[int][]int, clock replayClock) ([]WeaponPad, []PadPickup) {
+func gwPadCandidates(
+	clusters []gwPadCluster, objs []gwPickupObject, members map[int][]int, clock replayClock,
+	multiRound bool,
+) ([]WeaponPad, []PadPickup) {
 	var out []WeaponPad
 	var picks []PadPickup
 	for i, c := range clusters {
 		if len(c.TS) >= gwPadMinHits {
 			continue
 		}
-		pad, padPicks := gwBuildPad(c, objs, members[i], clock, &GroundWeaponCoverage{})
+		pad, padPicks := gwBuildPad(c, objs, members[i], clock, &GroundWeaponCoverage{}, multiRound)
 		for j := range padPicks {
 			padPicks[j].Pad = len(out)
 		}
@@ -344,11 +361,80 @@ func gwAtRestOf(objs []gwPickupObject, n *padChainCounts) ([]gwPadApparition, []
 	return app, src
 }
 
+// gwDropPlaceholderMembers (LOCAL-CHANGE (infinite-theater-3d)) drops a pad's PLACEHOLDER
+// creations before anything builds occupancies from `members`.
+//
+// THE FILM PLACES A PLACEHOLDER ABOUT 30 S BEFORE EACH ITEM REALLY APPEARS: an at-rest creation
+// identical to the real item (same tag id — already guaranteed here, since `gwPadsClusterAssign`
+// only clusters apparitions of the same kind and family — same position to the millimeter, both
+// created spawned and at rest), that stays listed in the keyframe census until the real item is
+// created and is gone by the keyframe after, and is never picked up. The placeholder's in-game
+// meaning (the placement script's "incoming" object) is INFERRED; the lifetime rule below is
+// CONFIRMED by the Library's film-item-economy.md section 1b.
+//
+// THE RULE IS STRUCTURAL, NOT A TIME WINDOW: within this pad, a creation A immediately followed
+// (by time) by another creation B of the same tag id is a placeholder UNLESS A's removal is
+// PROVEN before B was created — never (status `never`: still listed, or no later keyframe to
+// disprove it) is always a placeholder when a follower exists; dated or bounded (`dated` /
+// `unknown`) is compared to B's creation at the best instant the census or a passerby proves,
+// including the RestUntilUS override for an object an explosion knocks off its pad before any
+// player reaches it. A creation PROVEN removed before its follower (a rack that respawns after a
+// real pickup) keeps its occupancy. A creation with no follower is never dropped.
+func gwDropPlaceholderMembers(objs []gwPickupObject, members []int) []int {
+	ms := gwMembersByTime(objs, members)
+	keep := make(map[int]bool, len(ms))
+	for i, idx := range ms {
+		keep[idx] = true
+		if i+1 >= len(ms) {
+			continue
+		}
+		o := objs[idx]
+		// `removedUS` is the best-known instant A's occupancy proves ended: the PRECISE dated
+		// pickup when one is proven (`Dated`); otherwise the outer census bound (`Unknown`'s
+		// `Bounds.HighUS`) — the loosest proof available, used so a removal the census can only
+		// bound coarsely (TestBuildWeaponPadsPublieLesEcartsQuIlNAPasPuPrendre's second
+		// occupancy) is not mistaken for a placeholder just because nobody was tracked nearby.
+		// `Never` has NO such proof at all (still listed, or no later keyframe to disprove it) —
+		// it is always a placeholder when a follower exists, independent of this comparison.
+		if o.Status == gwPickupStatusNever {
+			keep[idx] = false
+			continue
+		}
+		removedUS := o.Bounds.HighUS
+		if o.Status == gwPickupStatusDated {
+			removedUS = o.Picker.TUS
+		}
+		if o.RestUntilUS > 0 { // left the pad when it first moved: a real, dated removal
+			removedUS = o.RestUntilUS
+		}
+		if removedUS >= objs[ms[i+1]].Appar.TUS {
+			keep[idx] = false // no removal proven before its follower was created: a placeholder
+		}
+	}
+	out := make([]int, 0, len(members))
+	for _, idx := range members {
+		if keep[idx] {
+			out = append(out, idx)
+		}
+	}
+	return out
+}
+
 // gwBuildPad rend UN socle publié et les occupations achevées qui lui appartiennent.
+//
+// `multiRound` (LOCAL-CHANGE (infinite-theater-3d)) gates `gwDropPlaceholderMembers` off: a round
+// reset re-creates an item on a pad while the previous round's real, untaken item still sits
+// there (CONFIRMED by the Library over 84 films), a creation the placeholder rule cannot yet
+// tell apart from a true placeholder without a round-reset boundary. See docs/TODO.md.
 func gwBuildPad(
 	pad gwPadCluster, objs []gwPickupObject, members []int, clock replayClock,
-	cov *GroundWeaponCoverage,
+	cov *GroundWeaponCoverage, multiRound bool,
 ) (WeaponPad, []PadPickup) {
+	// LOCAL-CHANGE (infinite-theater-3d): drop this pad's placeholder creations before the
+	// published weapon id, spawns, presences and cycle are built from `members`.
+	if !multiRound {
+		members = gwDropPlaceholderMembers(objs, members)
+	}
 	out := WeaponPad{X: pad.X, Y: pad.Y, Z: pad.Z, Weapon: gwPadWeaponID(objs, members)}
 	picks := make([]PadPickup, 0, len(members))
 	ms := gwMembersByTime(objs, members)

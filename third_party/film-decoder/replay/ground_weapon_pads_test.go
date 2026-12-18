@@ -175,6 +175,14 @@ func TestBuildWeaponPadsPublieLeCycleQuandIlEstEtabli(t *testing.T) {
 // confiance que la mesure n'a pas — c'est le correctif de revue du 2026-08-17.
 func TestBuildWeaponPadsPublieLesEcartsQuIlNAPasPuPrendre(t *testing.T) {
 	scan, _ := gwTestPadScan(t)
+	// LOCAL-CHANGE (infinite-theater-3d): a 50 s keyframe is inserted so the SECOND occupation's
+	// disappearance (proven absent by the first keyframe after its last sighting) is proven BEFORE
+	// the third occupation is created, same as an ordinary respawn whose picker is simply unknown.
+	// Without it, that occupation's disappearance bound (60 s, the next 20 s-spaced keyframe) would
+	// straddle the third creation (51 s) — the exact placeholder signature gwDropPlaceholderMembers
+	// now drops — and this test would stop measuring what it means to: an UNDATED gap, not a
+	// placeholder.
+	scan.Keyframes.TimesUS = []uint64{0, 20_000_000, 40_000_000, 50_000_000, 60_000_000, 80_000_000}
 	// Le joueur ne passe plus pres du socle apres la DEUXIEME occupation : sa disparition
 	// reste bornee sans etre datee, et l'ecart qui la suivait est perdu.
 	pos := gwTestPositions([]uint64{25_000_000, 65_000_000}, 10, 10)
@@ -457,7 +465,7 @@ func TestBuildWeaponPadsGardeLApparitionUniqueEnCandidat(t *testing.T) {
 	scan, _ := gwTestPadScan(t)
 	scan.Creations = scan.Creations[:1]
 	pos := gwTestPositions(nil, 10, 10)
-	pads, picks, cov, _, cands, _ := buildWeaponPadsAndCandidates(PadScans{Weapons: scan}, pos, gwTestClock(), padCatalogs{})
+	pads, picks, cov, _, cands, _ := buildWeaponPadsAndCandidates(PadScans{Weapons: scan}, pos, gwTestClock(), padCatalogs{}, false)
 	if len(pads) != 0 || len(picks) != 0 {
 		t.Fatalf("aucun socle attendu : %+v %+v", pads, picks)
 	}
@@ -469,7 +477,7 @@ func TestBuildWeaponPadsGardeLApparitionUniqueEnCandidat(t *testing.T) {
 	}
 	// La voie a deux apparitions ne rend aucun candidat.
 	full, _ := gwTestPadScan(t)
-	if _, _, _, _, c, cp := buildWeaponPadsAndCandidates(PadScans{Weapons: full}, pos, gwTestClock(), padCatalogs{}); len(c) != 0 || len(cp) != 0 {
+	if _, _, _, _, c, cp := buildWeaponPadsAndCandidates(PadScans{Weapons: full}, pos, gwTestClock(), padCatalogs{}, false); len(c) != 0 || len(cp) != 0 {
 		t.Fatalf("un socle recurrent sort aussi en candidat : %+v %+v", c, cp)
 	}
 }
@@ -482,7 +490,7 @@ func TestBuildWeaponPadsPorteLOccupationDuCandidat(t *testing.T) {
 	scan.Creations = []types.EquipmentCreation{gwTestCreation(11, 0, 1_000_000, gwTestFamily(t, 0), 40, 40), scan.Creations[0]}
 	scan.Keyframes.SeenUS = map[types.LifeKey][]uint64{{Slot: 10}: {20_000_000}, {Slot: 11}: {40_000_000, 60_000_000, 80_000_000}}
 	pos := gwTestPositions([]uint64{25_000_000}, 10, 10)
-	pads, _, _, _, cands, candPicks := buildWeaponPadsAndCandidates(PadScans{Weapons: scan}, pos, gwTestClock(), padCatalogs{})
+	pads, _, _, _, cands, candPicks := buildWeaponPadsAndCandidates(PadScans{Weapons: scan}, pos, gwTestClock(), padCatalogs{}, false)
 	if len(pads) != 0 || len(cands) != 2 || len(candPicks) != 1 || cands[candPicks[0].Pad].X != 10 {
 		t.Fatalf("one occupation of the taken candidate expected: %+v %+v", candPicks, cands)
 	}
