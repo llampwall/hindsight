@@ -199,6 +199,9 @@ func grammaireSousFilm(g GrammaireBalayage, p profile.Profile) (GrammaireBalayag
 	g.MoteurUnPossible = moteurUnPossible(p)
 	g.CreationParPorte = p.Ecriture().CreationParPorte
 	g.ProprieteGereeComplete = p.Ecriture().ProprieteGereeComplete
+	// HitKindAbsent comes from the film's MAJOR VERSION (`chunk_00+0`), not from its identity
+	// section: it must be set even when the identity section is absent (the early return below).
+	g.HitKindAbsent = hitKindAbsent(p)
 	if !p.IdentityRead() {
 		return g, false
 	}
@@ -300,6 +303,13 @@ type GrammaireBalayage struct {
 	// porte pas son drapeau final (lu a 1407efeba) — le film declare la version majeure 0x25
 	// ([malleableSansDrapeauFinal]). IL VIENT DU FILM, comme les deux champs ci-dessus.
 	MalleableSansDrapeauFinal bool
+	// HitKindAbsent is true when the film's major version is CONFIRMED to omit the 3-bit hit
+	// kind field inside a single-component weapon-fire hit (genre 36, `action_weapon_fire`):
+	// majors 37 to 39 (HI_1_8_0, HI_1_9_0, HI_1_10_0). LOCAL-CHANGE (infinite-theater-3d,
+	// 2026-12-18): comes from the film's major version, like the fields above
+	// ([hitKindAbsent]); see [maxMajorVersionWithoutHitKind] for the threshold and what is
+	// INFERRED about it.
+	HitKindAbsent bool
 	// CorpsActionMobilite : le corps de FUN_1408f02c8 (i54) est-il decode ? Defaut TRUE.
 	CorpsActionMobilite bool
 	// CorpsAncrageCapacite : le corps tag==3 d i59 est-il decode ? Defaut TRUE.

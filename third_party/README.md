@@ -569,6 +569,19 @@ after upstream schema 115; see [the rebase inventory](REBASE-v1.3.6.md). Kept ca
   left unbumped. Test `TestChargeActivationSpartanDeactivate`, `TestChargeActivationSpartanSlotMoins1Et1`,
   `TestChargeActivationSpartanSlot0`, `TestChargeActivationSpartanSlot2EstRefusee`,
   `TestGenre93NEteintPlusLaLectureDeLaVueA`.
+- Genre 36 old-build hit kind gate (`action_weapon_fire`, LOCAL-CHANGE, infinite-theater-3d, 2026-12-18): a fire
+  message with one component (a HIT on an object) reads a 3-bit hit kind field in `lireCiblesEtComposantes`
+  (`internal/grammar/vue_a_charges_tir.go`) that films of major version 37, 38 and 39 (HI_1_8_0, HI_1_9_0,
+  HI_1_10_0) do not write (CONFIRMED by the Library from the exe and a walk over real films, lan-film-format.md),
+  misreading every field after it for the rest of the tick. `GrammaireBalayage.HitKindAbsent`
+  (`internal/grammar/profil_balayage.go`), derived per film from its major version
+  (`hitKindAbsent`/`maxMajorVersionWithoutHitKind`, never from the genre's own declared version), skips the read
+  and treats the hit kind as 0 (no composite block) on those majors; the current build (1.13) is unaffected. The
+  boundary between 39 (field absent) and the first major that writes it is INFERRED at 40 (no major-40 film in
+  the cache). Known limit, not handled: the one stored major-37 film (HI_1_8_0) still fails after 17 hits, its
+  hits followed by genre 30 where later builds have none. Test `TestHitAncienneFormeLueSousMajeureAncienne`,
+  `TestHitAncienneFormeLueSousMajeureActuelleDesaligne`, `TestHitFormeActuelleLueSansLeGate`,
+  `TestTickAvecHitAncienSuiviDUnGenreDejaSupporte`.
   2026-12-16: the reader keeps each value it reads (`br.activationLue`, `lecture.MessageDActivation`, same bits),
   view A collects each message with its references (`VueA.Activations`), and `grammar.ScanEquipmentActivations`
   publishes them raw (`types.EquipmentActivation`, new files `internal/grammar/activations.go`,

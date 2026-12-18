@@ -1,6 +1,9 @@
 package grammar
 
-import "github.com/JGtm/halo-infinite-film-decoder/internal/source"
+import (
+	"github.com/JGtm/halo-infinite-film-decoder/internal/profile"
+	"github.com/JGtm/halo-infinite-film-decoder/internal/source"
+)
 
 // vue_a_charges_tir.go — LA CHARGE DU TIR `action_weapon_fire` (genre 36), PORTEE DEPUIS SON
 // LECTEUR `FUN_14080c1f8` (lot LN de la campagne de grammaire).
@@ -10,6 +13,27 @@ import "github.com/JGtm/halo-infinite-film-decoder/internal/source"
 // deja portes sont appeles, jamais recopies : [consume142f26740] (`FUN_140c9e4d8`, troisieme
 // argument 0), [consume1408eff64], [consume140c1e9d4], [lireVecteur1431a0cbc], [consumeOpt1431a0abc],
 // [lireE494].
+//
+// # OLD-BUILD FILMS OMIT THE HIT KIND FIELD (LOCAL-CHANGE, infinite-theater-3d, 2026-12-18)
+//
+// A fire message with one component is a HIT on an object. Inside [lireCiblesEtComposantes],
+// the per-component loop reads a 3-bit "hit kind" field (`FUN_1406d310c(6)`, CONFIRMED by the
+// Library from the game's exe and a walk over real films, lan-film-format.md) that decides
+// whether a composite/aim block follows. Films of major version 37, 38 and 39 (game builds
+// HI_1_8_0, HI_1_9_0, HI_1_10_0) do NOT write this field: reading it from their stream misreads
+// every field after it (target index, node, offset, tail, position) for the rest of the tick.
+// Measured on two such films: 1,823 hits misread, 49 fire messages never reached, 6,492 later
+// messages lost, among them 1,748 damage_aftermath and 185 PlayerKilledEvent. Reading those
+// films WITHOUT the 3 bits, treating the hit kind as 0 (no composite block), makes every hit
+// read clean: the tail fields then match the same film's no-component messages 714 of 714.
+//
+// The gate is [GrammaireBalayage.HitKindAbsent], derived once per film from its MAJOR VERSION
+// ([hitKindAbsent], [maxMajorVersionWithoutHitKind]) — never from the genre's own declared
+// version ([versionNative]), which these old builds still write as the current one.
+//
+// KNOWN LIMIT, not handled here: the one stored major-37 film (HI_1_8_0) still fails after 17
+// hits even with this gate, and its hits are followed by genre 30, where later builds have
+// none; the Library infers that build numbers genres differently.
 
 // largeurTirCourt est l immediat `R9D = 0xa` de `FUN_14076dc04` sur la branche courte du tir
 // (14080c465).
@@ -85,7 +109,13 @@ func lireCiblesEtComposantes(br *Lecteur) bool {
 		if !br.ReadBit() {
 			continue
 		}
-		suite = br.ReadBits(uint(bitLen(6))) != 0 // FUN_1406d310c(6)
+		if br.p.Grammaire.HitKindAbsent {
+			// LOCAL-CHANGE (infinite-theater-3d): old-build films (majors 37-39) do not write
+			// this field. Treat the hit kind as 0: no composite block follows.
+			suite = false
+		} else {
+			suite = br.ReadBits(uint(bitLen(6))) != 0 // FUN_1406d310c(6)
+		}
 		largeurIndex := uint(largeurIndexCibleLong)
 		if nCib < ciblesAIndexCourt {
 			largeurIndex = largeurIndexCibleCourt
@@ -146,4 +176,23 @@ func lireQueueDuTir(br *Lecteur, bloc, horodatage bool) {
 	if br.ReadBit() {
 		lireE494(br, niveauPosition) // FUN_14076e494(..., 0x10, 0, 1, 0)
 	}
+}
+
+// maxMajorVersionWithoutHitKind is the last film major version CONFIRMED to omit the 3-bit hit
+// kind field of a weapon-fire hit component (majors 37, 38, 39 — measured on two films of these
+// majors, Library finding lan-film-format.md, 2026-12-18). The installed game (1.13) reader and
+// writer carry NO version gate for this field at all: the gate exists only for OLD-BUILD films.
+// No film of major 40 is in the cache, so the boundary between 39 (field absent) and the first
+// major that writes the field is INFERRED to sit at 40, not measured directly.
+//
+// LOCAL-CHANGE (infinite-theater-3d, 2026-12-18).
+const maxMajorVersionWithoutHitKind = 39
+
+// hitKindAbsent is true when a film's major version is read and is at or below
+// [maxMajorVersionWithoutHitKind]. An unread major version (older films without a readable
+// `chunk_00` header) reads as present, like the current build, since the gate must not be
+// guessed from a version we never saw. LOCAL-CHANGE (infinite-theater-3d, 2026-12-18).
+func hitKindAbsent(p profile.Profile) bool {
+	h := p.Highlight() // same u32 as the film's major version header ([profile.FilmMajorVersion])
+	return h.Lue && h.MajorVersion <= maxMajorVersionWithoutHitKind
 }
