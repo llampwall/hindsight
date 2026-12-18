@@ -314,6 +314,27 @@ instanced batches are hidden; the merged map stays. Every placement restored aft
   lies between 1.5 and 4.5 ms; the census can measure that figure next (each instance's inflated box
   against the map's depth), and it decides whether 2a is built.
 
+## Per-instance conservative, measured (2026-12-17 6:39 to 6:50 PM, same build)
+
+Census `8948c5c7` injected live: each instance in the frustum gets an occlusion query on its own box,
+inflated 0.25 m, against the map's depth (merged map plus instanced batches); then
+`__it3dCensusHide({ mode: 'instanceConservative' })` in four alternating pairs. Every placement
+restored afterwards. CONFIRMED as measured:
+
+| View | Instances in the frustum | Kept (conservative, per instance) | Scene triangles | Scene GPU deltas | Median |
+|---|---|---|---|---|---|
+| Busiest fight, 25.7 s (Blue Base, first person) | 10,563 | 2,320 (1.49 M of 7.6 M, 20%) | 29.19 to 11.29 M | -4.69 -5.09 -4.32 -3.30 | **-4.32 ms** |
+| Same, exact (pixel seen) for comparison | | 1,100 (0.90 M) | 29.19 to 9.84 M | -4.32 -4.07 -4.91 -4.67 | -4.32 ms |
+| 120 s, another part of the map (death camera) | 8,954 | 1,002 (1.12 M of 9.05 M, 12%) | 32.13 to 9.94 M | -6.53 -9.48 -4.22 -3.36 | **-4.22 ms** |
+
+- **Per-instance conservative culling passes the 2 ms gate with room: about 4.2 to 4.3 ms** at both
+  views, as much as the exact set (the inflation and the extra 1,200 instances cost nothing measurable).
+- This is the paused steady state. Step 2a's realized figure in motion (hold frames, query budget,
+  convergence after cuts) is still to be measured, and query cost (about 10,000 instances in the frustum,
+  clustered to 1,000 to 2,000 units) is not in these numbers.
+- Decision: 2a is worth building, per instance (clustered small props, structural pieces alone), with
+  our own draw list for the main pass.
+
 ## What it might save
 
 Unknown until step 1. INFERRED: if the room view sees only 10 to 20% of the map, most of the map's
