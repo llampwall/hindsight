@@ -1,7 +1,8 @@
 # Hidden-map culling: a plan
 
-Status: proposed, 2026-12-17 (hindsight-opus). Item 1 of "Frame rate, GPU side" in `docs/TODO.md`.
-Numbers are from `docs/PERFORMANCE.md` sections 8 and 14 to 16 unless marked otherwise.
+Status: proposed, 2026-12-17 (hindsight-opus); reviewed by fable-release-helper the same day, its
+points folded in below. Item 1 of "Frame rate, GPU side" in `docs/TODO.md`. Numbers are from
+`docs/PERFORMANCE.md` sections 8 and 14 to 16 unless marked otherwise.
 
 ## The problem
 
@@ -37,6 +38,14 @@ So we build our own visibility.
   program at a later first draw; the load report must not gain a long task.
 - **Draw count.** The chunk branch's lesson: more draws cost CPU. The design keeps about 7 draw calls
   per pass from three's side.
+- **What we judge and publish draws everything.** `record`, `clip`, `shot`, `compare` and every video
+  export force culling off: a hole there is worse than a slow frame.
+- **Ships off.** Steps 2 and 3 land behind `mapCull`, default off. The default flips only after step 4
+  passes on several maps and the switch has run a while, and not in the release it lands in.
+
+The back faces stay too: they plug gaps where the sky would show through from inside the map (a ceiling
+slab seen from below through a lattice, `backFaces3d.ts`), so they cannot be skipped while the camera is
+inside the playable volume.
 
 ## Steps, each gated on the one before
 
@@ -48,12 +57,23 @@ A dev hook, for example `window.__it3dCellCensus(cellSize)`, that:
 - draws the merged map once into an offscreen target, from the main camera, with a cell-id material;
 - reads the target back and counts the distinct cells and the triangles in them.
 
+It also reports the conservative figure step 3 can actually reach: the cells whose box, inflated as in
+step 3, passes a depth test against the map's own depth. The render and readback are written so a baked
+table (step 3's alternative) can reuse them.
+
 The lead runs it at three views (the room view of sections 14 to 16, the busiest fight of section 8,
 top-down), for 2, 4 and 8 m cells.
 
-Output: the share of triangles in visible cells per view and cell size. **Gate:** if the room view sees
-more than about a third of the triangles at the best cell size, stop here and write it in
-PERFORMANCE.md. That is the most this design can save.
+Output: per view and cell size, the exact and conservative shares of triangles, and the projected saving
+in ms (the share times the map's measured triangle cost at that view). A 1080p readback misses cells
+seen only through sub-pixel gaps, so the exact share reads slightly low; the result says so.
+
+**Gate, on the conservative figure:**
+- The busiest fight sets the minimum frame rate. If its projected saving is 2 ms or more, go on.
+- If only the room view gains, the minimum frame rate does not move and the queries cost something at
+  the fight. That trade (a higher typical frame rate, not a higher minimum) goes to Jordan with both
+  numbers.
+- If neither gains 2 ms, stop and write it in PERFORMANCE.md.
 
 ### 2. The merged map drawn by cell (the main build work)
 
@@ -65,11 +85,16 @@ PERFORMANCE.md. That is the most this design can save.
   cells are joined into one, so a mostly visible map stays a few ranges.
 - How to multi-draw a plain `Mesh` in three r170: its `renderBufferDirect` uses
   `WEBGL_multi_draw` only for `isBatchedMesh`, and flagging the mesh as batched changes its program
-  (`USE_BATCHING`). The likely route is a small, marked patch in the style of
-  `batchedColorTexture3d.ts`: a flagged mesh draws its range list with `multiDrawElementsWEBGL`, with
-  no program change. Converting the merged meshes to a real `BatchedMesh` is the fallback; it copies
-  the vertices (they are shared with the hidden surfaces for raycasts) and adds the batching shader
-  chunk.
+  (`USE_BATCHING`). The route is a small patch in the style of `batchedColorTexture3d.ts`: a flagged
+  mesh draws its range list with `multiDrawElementsWEBGL`, with no program change. Marked and listed
+  like that file, with a test that fails when three's `renderBufferDirect` changes shape, so an upgrade
+  cannot drop it silently. A real `BatchedMesh` is ruled out: `USE_BATCHING` is a new program for every
+  map material variant (warm-up and late-link exposure), it copies the vertices (shared with the hidden
+  surfaces for raycasts), and it brings its own per-frame loop.
+- **The range list is per render.** The same meshes are drawn by the probe captures, the minimap, the
+  outline mask, the exposure meter and the shadow passes, some with override materials. The list is set
+  for the main camera's scene pass only and cleared after it, never left on the mesh; a test covers it.
+- The cell structure serves any source of visibility: frustum, queries or a baked table.
 - The prepass sibling and the back-face mesh read the same visible-cell list. The back faces have their
   own index (`backFaces3d.ts`), so they get their own per-cell ranges on the same grid.
 - Frustum culling per cell comes with this step at no extra cost.
@@ -85,29 +110,49 @@ BuildFormat bump, which costs Jordan a rebuild, so only if the load report shows
 
 ### 3. Occlusion (the step that removes the hidden map)
 
-- WebGL2 occlusion queries (`ANY_SAMPLES_PASSIVE_CONSERVATIVE`), one per cell in the frustum: the
-  cell's bounds drawn with no color or depth write, tested against the depth the prepass just laid.
-  The prepass draws the cells visible last frame, so those are the occluders.
-- WebGL2 returns a query's answer at a later frame at the earliest, so each frame uses older answers.
-  The rules that keep the delay from showing as missing geometry:
-  - a camera cut (seek, follow switch, view change, a jump of the free camera) draws every cell in the
-    frustum that frame, then queries start again;
+Two sources of visibility, chosen after step 1:
+
+- **Queries** (below): smaller to build, but their failures depend on timing and camera speed.
+- **A baked table:** per cell, the cells visible from sample points in it (cell ids rendered into cube
+  maps on the GPU, at load or first open, cached by map build, dilated to neighbors so nothing slips
+  through a gap). No latency and no per-frame cost; its misses come from sampling, are the same every
+  run, and can be tested offline. The bigger job. It is weighed against the queries, not only kept as a
+  fallback for them.
+
+The queries:
+
+- WebGL2 occlusion queries (`ANY_SAMPLES_PASSIVE_CONSERVATIVE`), one per cell in the frustum, shared by
+  the 7 meshes, the prepass and the back faces (not one per mesh and cell): the cell's bounds drawn with
+  no color or depth write, tested against the depth the prepass just laid. The prepass draws the cells
+  visible last frame, so those are the occluders.
+- The depth they test against holds only opaque map geometry: no glass, no cutout drawn without its
+  alpha test, no first-person arms or weapon, no players. Any of those would hide cells that are in
+  fact visible.
+- WebGL2 returns a query's answer at a later frame at the earliest (on ANGLE perhaps 2 to 3), so each
+  frame uses older answers. The rules that keep the delay from showing as missing geometry:
+  - a camera cut is detected from the camera's own jump (position or rotation change per frame), not
+    from a list of user actions: in first person a respawn, a death, a translocator or a kill cam
+    teleports the camera with no seek and no follow switch. A cut draws every cell in the frustum that
+    frame, then queries start again;
   - a cell entering the frustum is drawn until a query says otherwise;
   - a cell is dropped only after N frames reported hidden (start at 3);
+  - the boxes are inflated by the camera's travel per frame times the measured query latency (not a
+    fixed size), which also covers 4x and 8x playback and frame stepping; above a set travel per frame,
+    every cell in the frustum is drawn;
   - a hidden cell is queried every frame; a visible one can be queried every few frames (staggered) to
     cap the query count;
-  - the boxes are inflated a little (start at 0.25 m).
+  - only result-available is ever polled; nothing blocks on a result, and nothing waits on one while
+    the view is paused.
+- Top-down and orbit see the whole map, so the queries are pure cost there: culling is off in those
+  views.
 - Queries are issued with raw GL inside the scene pass, after the prepass, with three's state reset
   around them; or as small three meshes whose `onBeforeRender` and `onAfterRender` begin and end the
   query. The builder picks one and states the CPU cost per query in the report.
 - ANGLE on D3D11 has no native multi-draw. INFERRED: it lowers a multi-draw to a loop of draws in the
   GPU process, so a fragmented visible list costs real CPU there. Joining consecutive ranges (step 2)
-  is the first answer; the query step reports the D3D draw count it produces.
-- **Fallback if pop-in shows anyway:** a per-cell visibility table baked on the GPU, at load or on
-  first open, cached by map build: from sample points in each cell, render cell ids into cube maps and
-  record which cells show. That has no frame of delay, but it is a much bigger job (sampling density,
-  dilation to neighbors so nothing slips through a gap, bake time) and is only built if step 3's rules
-  fail.
+  is the first answer; the query step reports the D3D draw count it produces. If that is still costly,
+  one dynamic index buffer compacted when visibility changes, drawn with a plain draw, replaces the
+  multi-draw.
 
 ### 4. Check (the lead)
 
@@ -115,9 +160,9 @@ BuildFormat bump, which costs Jordan a rebuild, so only if the load report shows
   and one more arena map.
 - `theater.mjs readycheck` on one match: no late links, no new long load task.
 - Pop-in: a moving-camera clip at 10 fps or more through doors and around corners (first person and
-  free camera), a seek, and a follow switch; every frame read. Then `theater.mjs compare` against the
+  free camera), a seek, a follow switch, a respawn, and 4x playback; every frame read. Then `theater.mjs compare` against the
   Aquarius tour film (match 43cbb810) at the export change's four moments.
-- A console knob (`mapCull`, default on) for the A/B.
+- The `mapCull` switch (default off until the default flip above) for the A/B.
 
 ## What it might save
 
