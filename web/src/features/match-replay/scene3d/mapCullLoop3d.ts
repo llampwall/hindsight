@@ -251,6 +251,7 @@ export function pickQueries(hidden: ArrayLike<number>, hiddenN: number, visible:
 
 /** The loop's last frame, for the console (`window.__it3dMapCull.loop()`): plain numbers only. */
 export interface LoopReport {
+  source: 'queries'
   on: boolean
   units: number
   cells: number
@@ -336,7 +337,7 @@ export class MapCullLoop {
       this.boxes.onIssued = (count, ms) => this.issuedNow(count, ms)
       scene.add(this.boxes.hook)
     }
-    setLoopReport(() => this.report)
+    setLoopReport('queries', () => this.report)
   }
 
   /** issuedNow: the hook drew this frame's armed queries; they are in flight from here. */
@@ -532,6 +533,7 @@ export class MapCullLoop {
     this.totalMs += loopMs + drawMs
     this.totalQueries += queriesLastFrame
     this.report = {
+      source: 'queries',
       on: true,
       units: cullUnits.size,
       cells: cells.cells,
@@ -588,13 +590,13 @@ export class MapCullLoop {
     this.free.length = 0
     this.inFlight = []
     this.boxes?.dispose()
-    setLoopReport(null)
+    setLoopReport('queries', null)
   }
 }
 
 function emptyReport(): LoopReport {
   return {
-    on: false, units: 0, cells: 0, structuralNodes: 0, clusters: 0, queriesLastFrame: 0, keptUnits: 0, keptTriangles: 0,
+    source: 'queries', on: false, units: 0, cells: 0, structuralNodes: 0, clusters: 0, queriesLastFrame: 0, keptUnits: 0, keptTriangles: 0,
     hiddenUnits: 0, latencyFrames: LATENCY_START, framesSinceCut: 0, loopMs: 0, drawMs: 0, msPer1000Queries: 0, cutsSeen: 0,
     frozen: false, nodes: 0, boxScreens: 0,
   }
