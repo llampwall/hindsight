@@ -44,8 +44,9 @@
  * point is behind the farthest prepass depth over its whole rectangle: conservative.
  *
  * MADE AT LOAD. The three programs (reduce from depth, reduce 2 x 2, test) are compiled and drawn
- * once at construction (with the view, before the warm-up). A window resize or a new map makes new
- * targets and textures only, never a program.
+ * once at construction (`warm`, with the view, before the warm-up), each into a target of the kind
+ * it draws to later. A window resize or a new map makes new targets and textures only, never a
+ * program.
  *
  * `window.__it3dMapCull.loop()`: the last frame's `PyramidReport` (pyramidMs: CPU in the blit, the
  * pyramid and the test draws; readbackMs: CPU in readPixels, the fence poll and the buffer read).
@@ -411,8 +412,7 @@ export class MapCullPyramid {
     // Warm: every program drawn once now (load), on 1 x 1 targets, so none links after ready.
     if (this.gl) {
       this.withTarget(this.copy, () => {})
-      this.runPyramid()
-      this.runTest()
+      this.warm()
     }
     this.offAfterPass = onAfterMainPass(() => this.afterPass())
     this.report = this.emptyReport()
@@ -439,6 +439,26 @@ export class MapCullPyramid {
     } finally {
       r.setRenderTarget(prev, face, level)
     }
+  }
+
+  /**
+   * warm: each of the three programs drawn once, into a target of the kind it draws to later (R32F
+   * levels, the RGBA8 result). Not `runPyramid`: the level count is 1 until the first resize, so the
+   * 2 x 2 reduction would never draw here and would link at its first real draw (838 ms on the app,
+   * 2026-12-17, `map-cull-pyramid` into the 244 x 138 level 1).
+   */
+  private warm(): void {
+    this.quad.material = this.reduceDepth
+    this.withTarget(this.levels[0], () => this.quad.render(this.renderer))
+    this.reduce2.uniforms.tPrev.value = this.levels[0].texture
+    this.quad.material = this.reduce2
+    this.withTarget(this.levels[1], () => this.quad.render(this.renderer))
+    this.runTest()
+  }
+
+  /** The three programs (reduce from depth, reduce 2 x 2, test): what `warm` draws (tests). */
+  get programs(): THREE.ShaderMaterial[] {
+    return [this.reduceDepth, this.reduce2, this.test]
   }
 
   private runPyramid(): void {
