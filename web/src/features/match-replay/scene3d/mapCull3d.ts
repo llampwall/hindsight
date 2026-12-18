@@ -38,6 +38,8 @@ export const mapCullState = {
   mainPass: false,
   /** The console forced the flags (`__it3dMapCull.force`): the query loop rests until `clear()`. */
   forced: false,
+  /** The console froze the loop (`__it3dMapCull.freeze`): flags kept, no queries, until `unfreeze()`. */
+  frozen: false,
 }
 
 /** A batch the swap covers (the part of `LevelBatch` this file drives; a stub in tests). */
@@ -299,6 +301,10 @@ declare global {
     __it3dMapCull?: {
       force: (f: { hideAll?: boolean; hideIds?: number[] }) => { units: number; hidden: number }
       clear: () => { units: number; hidden: number }
+      /** Keep the current flags and stop issuing queries (a paired read of the queries' own GPU cost). */
+      freeze: () => { units: number; hidden: number; frozen: boolean }
+      /** Hand the flags back to the query loop. */
+      unfreeze: () => { units: number; hidden: number; frozen: boolean }
       state: () => { enabled: boolean; units: number; hidden: number; batches: number }
       /** The query loop's last frame (`mapCullLoop3d`); null before the loop exists. */
       loop: () => import('./mapCullLoop3d').LoopReport | null
@@ -325,6 +331,14 @@ function installHooks(): void {
     clear: () => {
       mapCullState.forced = false
       return { units: cullUnits.size, hidden: applyForce(cullUnits, {}) }
+    },
+    freeze: () => {
+      mapCullState.frozen = true
+      return { units: cullUnits.size, hidden: hiddenNow(), frozen: true }
+    },
+    unfreeze: () => {
+      mapCullState.frozen = false
+      return { units: cullUnits.size, hidden: hiddenNow(), frozen: false }
     },
     state: () => ({ enabled: mapCullState.enabled, units: cullUnits.size, hidden: hiddenNow(), batches: entries.size }),
     loop: () => loopReport?.() ?? null,

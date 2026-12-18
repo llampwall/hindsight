@@ -276,6 +276,17 @@ Reviewed by fable-release-helper the same day; its points are folded in.
      Programs and targets made at load.
    - The baked table moves to last: it needs the never-seen cut's sampling plus per-cell storage, and the
      pyramid test, if it works, makes it unnecessary.
+
+   **Built (round 3, `mapCullGl3d.ts` + `mapCullLoop3d.ts`), not yet read on the app.** Every node's
+   box in one static buffer (36 vertices a node, corner plus sign; inflation is one uniform), one raw
+   GL program linked and warm-drawn at construction, issued from one hook mesh's `onAfterRender` at
+   render order -0.5 on the prepass layer (one drawArrays per query). GL state: masks, depth, cull,
+   blend, stencil, polygon offset and program through three's `renderer.state` (its cache stays
+   true); VAO and ARRAY_BUFFER read and bound back; viewport and framebuffer untouched, no
+   `resetState()`. Budget 128 a frame, visible nodes rechecked about every 16 frames; a piece stays
+   alone only when its largest side exceeds 4 m, everything else joins its cell's 4 m cluster.
+   Hook: `__it3dMapCull.freeze()` / `.unfreeze()`; `loop()` adds `frozen`, `nodes`, `boxScreens`
+   (summed screen-rect fraction of last frame's queried boxes: fill against call cost).
 3. **Polish and the step 4 checks**, then the Recharge and Live Fire tables.
 
 The merged map (2.3 M) follows as step 2b, below, unchanged.
