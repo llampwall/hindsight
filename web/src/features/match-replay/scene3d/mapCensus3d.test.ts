@@ -2,7 +2,7 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 
-import { BackSeen, buildCellGrid, buildCellGridYielding, cellKeyOf, censusCamera, censusSize, CensusGate, decodeId, encodeId, idsInPixels } from './mapCensus3d'
+import { BackSeen, buildCellGrid, buildCellGridYielding, cellKeyOf, censusCamera, censusSize, CensusGate, decodeId, encodeId, idsInPixels, withTimeout } from './mapCensus3d'
 
 function surface(points: number[][], index: number[], matrix = new THREE.Matrix4()) {
   return { position: new THREE.BufferAttribute(new Float32Array(points.flat()), 3), index, matrixWorld: matrix }
@@ -103,6 +103,17 @@ describe('mapCensus3d pure parts', () => {
     release()
     await expect(first).resolves.toBe(1)
     await expect(gate.run(async () => 3)).resolves.toBe(3)
+  })
+
+  it('frees the gate when a call never settles', async () => {
+    const gate = new CensusGate(20)
+    await expect(gate.run(() => new Promise<number>(() => {}))).rejects.toThrow('census timed out')
+    await expect(gate.run(async () => 4)).resolves.toBe(4)
+  })
+
+  it('times out a wait with its label', async () => {
+    await expect(withTimeout(new Promise(() => {}), 10, 'census compile')).rejects.toThrow('census compile timed out after 10 ms')
+    await expect(withTimeout(Promise.resolve(5), 10, 'x')).resolves.toBe(5)
   })
 
   it('accumulates back faces seen across calls, in triangles', () => {

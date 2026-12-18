@@ -29,7 +29,10 @@ const { chromium } = require('playwright')
 async function bundleEntry(entry, call) {
   const web = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'web')
   const { rolldown } = await import(pathToFileURL(createRequire(path.join(web, 'package.json')).resolve('rolldown')).href)
-  const bundle = await rolldown({ input: path.resolve(entry), resolve: { alias: { '@': path.join(web, 'src') } }, platform: 'browser', logLevel: 'silent' })
+  // Vite fills `import.meta.env` in the app's build; a module that reads it at load (the API base,
+  // DEV) would throw in a live bundle without it, so it is the production build's: no base, not DEV.
+  const env = JSON.stringify({ DEV: false, PROD: true, MODE: 'production', BASE_URL: '/', VITE_API_BASE_URL: '' })
+  const bundle = await rolldown({ input: path.resolve(entry), resolve: { alias: { '@': path.join(web, 'src') } }, transform: { define: { 'import.meta.env': env } }, platform: 'browser', logLevel: 'silent' })
   const { output } = await bundle.generate({ format: 'iife', name: '__it3dLiveBundle' })
   return `${output[0].code}\nreturn (${call ?? 'undefined'})`
 }
