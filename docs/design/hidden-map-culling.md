@@ -117,15 +117,36 @@ of them belong to an instance with a visible pixel at the busiest fight. They al
 BatchedMesh draw list (one multi-draw per batch, `setVisibleAt` per instance, the prepass and back-face
 siblings sharing the list: `depthPrepass3d` `batchedSibling`), so culling them needs no three patch:
 
-- Unit: the level pick's own cells (`levelBatch3d`, 8 m, about 440 on Aquarius), then single instances
-  inside the cells that pass. Frustum per cell first (cheap, no query); then one occlusion query per
-  cell in the frustum; then, only inside cells that pass, queries per instance (bounded per frame,
-  staggered) with the same conservative rules as step 3.
-- Visibility is applied with `setVisibleAt` on the batch, for the main camera's scene pass only, and
-  restored for every other render (the per-render rule below applies here too: three rebuilds the list
-  from the instances' visibility, so the other cameras must see every instance).
-- Shadows, probe captures, minimap and top-down are unaffected; `mapCull` default off.
-- Gate: identical picture with every instance visible; then the step 4 checks.
+Reviewed by fable-release-helper the same day; its points are folded in.
+
+- **Measure the prize first (before any build):** a diagnostic hook hides, for one paused view, every
+  instance outside the census's exact visible set (then outside the conservative cell set), and paired
+  scene-pass reads give the real saving. That replaces the INFERRED 5.5 ms and 2.5 ms, which assume
+  the cost is linear in triangles. The hook records each instance's visibility first and puts it back
+  (the level pick owns it).
+- **Units, bounded:** about 1,000 to 2,000 query units in all, not one per instance: the level pick's
+  8 m cells (about 440 on Aquarius), then inside the cells that pass, large instances singly and small
+  ones clustered in 2 to 4 m sub-cells. Each query is a draw call through ANGLE. Find out first what the
+  40 batches hold: a large structural piece is always its own unit under the full conservative rules
+  (a late one is a missing wall), never clustered with props.
+- **The realistic figure is conservative and in motion:** the 14 to 15% is exact visibility. With N hidden
+  frames before a drop and a bounded query budget, thousands of instances take on the order of a second
+  to converge after a cut or a step forward. Step 4 reports the share actually realized while the
+  camera moves, not only paused.
+- **Mechanism: our own draw list for the main scene pass, not `setVisibleAt`.** Flipping and restoring
+  instance visibility each render would write about 17,000 instances twice a frame, make three rebuild
+  the list for every later camera, share one flag with the level pick, and leak the culled state to the
+  minimap, probes and shadows on any exception. Instead: keep our own starts and counts (level-visible
+  AND in the frustum AND not occluded), updated only when an answer changes; install them in the main
+  pass's `onBeforeRender` after three built its list and put three's back in `onAfterRender`, in a
+  try/finally (`batchedSibling` already shares lists between meshes). Other cameras see no changed state.
+  Check `perObjectFrustumCulled` and `sortObjects` on those batches: either makes three rebuild the list
+  every render.
+- Shadows, probe captures, minimap and top-down are unaffected; `mapCull` default off; every rule from
+  the first review (cuts from camera jumps, inflation scaled by travel, culling off for record, clip,
+  shot, compare, top-down and orbit) applies.
+- Gate: identical picture with every instance drawn; then the step 4 checks, and the same step 1 table on
+  Recharge and Live Fire before the default ever flips.
 
 The merged map (2.3 M) follows as step 2b, below, unchanged.
 
