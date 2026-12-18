@@ -236,6 +236,33 @@ Reviewed by fable-release-helper the same day; its points are folded in.
    orbit; `force()` pauses the loop until `clear()`. Hook: `__it3dMapCull.loop()` (units, cells,
    structuralNodes, clusters, queriesLastFrame, keptUnits, keptTriangles, hiddenUnits, latencyFrames,
    framesSinceCut, loopMs, drawMs, msPer1000Queries, cutsSeen). All thresholds INFERRED.
+
+   **Read on the app, 2026-12-17 8:05 PM** (hindsight-hook's build b0c4c77c6 = feat/hook-all + main
+   48c09b9ac, aids off; Aquarius, first person following 2533274851996701). CONFIRMED as measured:
+
+   - Paused at 25.7 s: settles in about 40 frames (from 13,021 units drawn to 3,718 kept, 4.40 M finest
+     triangles); scene pass 29.19 to 13.39 M. Nodes: 51 cells, 1,256 structural, 265 clusters.
+     Paired GPU deltas (knob off to on, 35 frames each after 35 to settle): 3.77 -1.98 -1.96 -2.19,
+     median **-1.96 ms**. The census hide of the conservative per-instance set gave -4.32 ms at 11.29 M
+     with no queries running, so about 2 ms goes to the queries themselves (GPU), INFERRED until a
+     frozen-set read isolates it.
+   - CPU: loop plus box draws 1.3 to 1.9 ms a frame paused, **7.46 ms per 1,000 queries**.
+   - In motion, 20 to 29 s at 1x (unpaired, 9 s each): knob on 18.79 M median triangles (p90 21.81 M),
+     scene GPU median 17.4 ms (p90 23.0); knob off 29.16 M, 16.9 ms (p90 22.2). The budget is full
+     (512 queries every frame) and the loop costs 2.3 ms CPU (p90 3.4). 301 frames against 361 in the
+     same 9 s: **a net loss in motion.**
+   - No cut was detected in the stretch; no pop-in clip taken (moot until the loop pays).
+
+   **Decision:** queries as built cost more than they save. One round 3 attempt at query cost, with a
+   hard gate, before switching to the baked table (step 3's other source):
+   - `freeze()` on the hook: keep the flags, stop the queries, so a paired read isolates the queries'
+     GPU cost.
+   - Cheaper queries: every box in one buffer drawn with raw GL in one place (no three per-object
+     overhead), a budget near 128, visible nodes rechecked every 16 frames or so, structural pieces
+     grouped into their cell's clusters unless a piece is larger than a cluster.
+   - Gate, in motion at the busiest fight: scene GPU at least 2 ms better than knob off, loop CPU under
+     0.7 ms a frame. Fails: the queries stop here and the baked table (with the never-seen-from-play cut
+     below) takes over.
 3. **Polish and the step 4 checks**, then the Recharge and Live Fire tables.
 
 The merged map (2.3 M) follows as step 2b, below, unchanged.
