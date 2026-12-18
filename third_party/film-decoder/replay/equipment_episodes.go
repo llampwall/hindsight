@@ -306,14 +306,24 @@ func (a *episodeAccum) close(endFrame int, endRead bool) {
 	if t1 < t0 {
 		return
 	}
-	// Q keeps only the pairs whose frame falls inside the window-clamped episode: an
-	// overshield active before the first published life publishes its value from that
-	// life's first frame onward.
+	// Q keeps the pairs whose frame falls inside the window-clamped episode. When the
+	// episode opened before the window (t0 was clamped up), the pairs before t0 are
+	// dropped but the last of them is re-dated to t0 so a consumer knows the shield
+	// value at the start of the published episode.
 	var q [][2]int
+	var lastBefore int
 	for _, pr := range a.qPairs {
-		if pr[0] >= t0 && pr[0] <= t1 {
+		if pr[0] < t0 {
+			lastBefore = pr[1]
+		} else if pr[0] <= t1 && pr[1] != lastBefore {
+			if len(q) == 0 && lastBefore > 0 {
+				q = append(q, [2]int{t0, lastBefore})
+			}
 			q = append(q, pr)
 		}
+	}
+	if len(q) == 0 && lastBefore > 0 {
+		q = [][2]int{{t0, lastBefore}}
 	}
 	*a.out = append(*a.out, EquipmentEpisode{Slot: a.slot, Fam: a.fam, T0: t0, T1: t1, EndRead: endRead, Q: q})
 }

@@ -6976,9 +6976,6 @@ export interface components {
             fam: string;
             /** Format: int64 */
             k?: number;
-            // Overshield episodes only: the raw shield quantum over the episode as [frame, quantum]
-            // pairs (a consumer divides by 64).
-            q?: [number, number][];
             /** Format: int32 */
             slot: number;
             /** Format: int64 */
