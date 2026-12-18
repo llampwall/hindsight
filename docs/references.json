@@ -514,5 +514,12 @@
       "note": "Dynamo blast: a brief orange-white flash, then a grey puff with dark chunks, gone by about 13.9 s (and 8.0-8.6 s for the far one). Ours: e44e60c3 (flash 3b034390, puff 31ad75ac, chunks 323ad2b0); its generator dd02e9b2 (shader f45bd0ca) is not exported. Match moment: ec3a25f8 detonation/projectile/7 at 47.29 s.",
       "unsure": true
     }
-  ]
+  ],
+  "pad.camo-preview-inbound": {
+    "video": "C:\\Users\\Jordan\\Videos\\halo\\map_reference\\live_fire_equip_pads.mp4",
+    "t": 134.5,
+    "note": "Live Fire, Yard, scoped on the Active Camo pad while the item is incoming (\"Active Camo inbound\"): the game shows the item's hologram preview, a dark floating orb with blue specks, for the 30 s before it spawns. Ours draws an empty pad in that window (the preview spans are in weaponPads[].previews, not drawn). The moment below is a preview window on a different camo pad placement (Ranked Strongholds), so the camera cannot be matched to this shot: find or record a match with the Yard placement before judging the hologram's look.",
+    "ours": { "match": "19628ee2-51b3-4dc2-a865-393378cb528b", "t": 300, "follow": "free", "view": "free" },
+    "unsure": true
+  }
 }
