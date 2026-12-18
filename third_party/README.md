@@ -386,6 +386,26 @@ after upstream schema 115; see [the rebase inventory](REBASE-v1.3.6.md). Kept ca
   taken once, kept their weapon drawn without them). Chronicle v135, `structure_test.go` reason,
   regenerated `document_shape.golden`; covered by `TestBuildWeaponPadsPorteLOccupationDuCandidat`
   and `TestLesCandidatsSeDatentApresLesSocles`.
+  `gwDropPlaceholderMembers` (new, 2026-12-18) drops the PLACEHOLDER the film creates about 30 s
+  before each item really appears on a pad (same tag id, same position, both spawned at rest,
+  neither ever picked up — CONFIRMED by the Library's film-item-economy.md section 1b; the
+  placeholder's in-game meaning, the placement script's "incoming" object, is INFERRED): within a
+  pad, a creation immediately followed by another of the same tag id is the placeholder unless its
+  removal is proven before the follower was created, so the pad's occupancy starts at the real
+  item instead. `resetsUS` (2026-12-18, `attachWeaponPads`, `buildWeaponPadsAndCandidates`,
+  `buildPadChain`, `gwBuildPad`, built by `gwRoundResetInstantsUS` from
+  `objectives.RoundIdentity.ResetStartsMS` in `build_calques.go`) replaced the earlier whole-match
+  `multiRound` boolean: a round reset re-creates an item on a pad while the previous round's real,
+  untaken item still sits there (CONFIRMED by the Library over 12 resets in 8 films), and
+  `gwDropPlaceholderMembers` now reads a creation within 1.0 s (`gwRoundResetMarginUS`, a margin
+  over the Library's measured 0.17 s spread) of a reset as that reset's re-creation — per
+  creation, not gated off for the whole match. A real item kept only this way (status `never`,
+  no other removal proof) has its occupancy capped at the reset instead of running unbounded
+  (`gwBuildPad`'s `capAtUS`). Known limit, left in `docs/TODO.md`: a placeholder that happens to
+  be waiting when a round resets is read as a real item until the reset. No document field, no
+  schema bump (a value correction, not a shape change). Covered by
+  `ground_weapon_pads_placeholder_test.go` and the keyframe adjusted in
+  `TestBuildWeaponPadsPublieLesEcartsQuIlNAPasPuPrendre`.
 - The dispensers' grenades and the detonation of a shot one (schema 136, onyx):
   `replay/grenade_items.go` (new) publishes `ReplayDocument.GrenadeItems` (`grenadeItems[]`: `t0`,
   `t1`, `x`/`y`/`z`, rank `r`, `family`, the dispenser's object `holder`, and `deto` when shot) and

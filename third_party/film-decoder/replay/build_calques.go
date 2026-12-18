@@ -112,8 +112,12 @@ func (a *assemblage) poserPrisesEtSocles() {
 		"beforeOrigin", pkCov.BeforeOrigin, "multiEvent", pkCov.MultiEvent,
 		"refused", pkCov.Refused)
 	// Les SOCLES — armes au sol ET power-ups —, sur le meme nuage NON decime (build_ground_weapons.go).
+	// LOCAL-CHANGE (infinite-theater-3d): the pad placeholder rule reads each creation against
+	// the match's round-reset instants (gwRoundResetInstantsUS) instead of gating off the whole
+	// rule for round-mode matches (gwDropPlaceholderMembers, docs/TODO.md).
 	a.gwObjs = attachWeaponPads(a.ctx, &a.doc, a.opt.Pads, a.sorted,
-		replayClock{origin: a.origin, step: a.step, frames: a.doc.FrameCount, fb: a.opt.Fallbacks}, a.opt.Labels)
+		replayClock{origin: a.origin, step: a.step, frames: a.doc.FrameCount, fb: a.opt.Fallbacks}, a.opt.Labels,
+		gwRoundResetInstantsUS(a.opt.StatborgIdentity, a.doc.OriginMs, a.origin))
 	// DATATION DES OCCUPATIONS DE SOCLE par l'evenement natif : l'intervalle de vingt secondes
 	// devient un instant, et `xuid` cesse d'etre `null`, QUAND un ramassage natif de la meme
 	// famille tombe seul dans la fenetre (la lecture) — ou, quand plusieurs y tombent, quand la

@@ -96,4 +96,8 @@ package replay
 // LOCAL-CHANGE (infinite-theater-3d, false-death): 156 -> 157, a named player's replication gap with
 // no written death and no new body creation in it stays one life when his slot's creation is read
 // (lives_decoupe.go); a 156 artifact cut such a life at the gap (cause unread in the ledger).
-const SchemaVersion = 157
+// LOCAL-CHANGE (infinite-theater-3d, pad-placeholder): 157 -> 158, a pad's placeholder creation (same
+// tag id and position as the real item, created at rest, never taken) no longer starts the pad's
+// occupancy (ground_weapon_pads.go, gwDropPlaceholderMembers); a 157 artifact starts the occupancy
+// about 30 s early on fixed-schedule pads.
+const SchemaVersion = 158

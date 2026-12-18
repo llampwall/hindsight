@@ -4693,3 +4693,20 @@ package replay
 //	CE QUI MONTE    `SchemaVersion` 156 -> 157.
 //
 //	LE PARC         un artefact 156 : verdict `a republier` (a life cut at a gap of a deathless player).
+//
+// v158 (2026-12-18, LOCAL-CHANGE infinite-theater-3d) : a pad's placeholder creation is not an item.
+//
+//	`weaponPads[].presence[]` / `padPickups[]`  a creation immediately followed by another of the
+//	                same tag id on the same pad no longer starts its own occupancy unless its
+//	                removal is proven before the follower was created, OR the follower's creation
+//	                falls within 1.0 s of one of the match's round-reset instants
+//	                (ground_weapon_pads.go, gwDropPlaceholderMembers, gwNearRoundReset): the
+//	                placeholder the film creates about 30 s before each item really appears on a
+//	                fixed-schedule pad no longer reads as occupying it, and a round reset's
+//	                re-creation of a real, untaken item is no longer misread as that item's
+//	                placeholder. Known limit (docs/TODO.md): a placeholder waiting when a round
+//	                resets is still read as a real item until the reset.
+//
+//	CE QUI MONTE    `SchemaVersion` 157 -> 158.
+//
+//	LE PARC         un artefact 157 : verdict `a republier` (a pad reads occupied about 30 s early).

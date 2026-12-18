@@ -44,6 +44,7 @@ import (
 	"slices"
 
 	"github.com/JGtm/halo-infinite-film-decoder/internal/facts/fallback"
+	"github.com/JGtm/halo-infinite-film-decoder/internal/facts/objectives"
 	"github.com/JGtm/halo-infinite-film-decoder/internal/grammar"
 )
 
@@ -164,6 +165,15 @@ type padChainInputs struct {
 	lives     map[uint32][]equipLife
 	positions []grammar.BipedPosition
 	clock     replayClock
+	// resetsUS (LOCAL-CHANGE (infinite-theater-3d)) are the match's round-reset instants, on the
+	// SAME clock as a creation's `Appar.TUS` (built by [gwRoundResetInstantsUS] from
+	// `objectives.RoundIdentity.ResetStartsMS`). A round reset re-creates an item on a pad while
+	// the previous round's real, untaken item still sits there — [gwDropPlaceholderMembers] reads
+	// a creation within [gwRoundResetMarginUS] of one of these instants as that re-creation, not
+	// a true placeholder's follower. Empty: mono-round film, or the round boundaries could not be
+	// placed on this axis (origin unresolved) — the rule then runs exactly as it did before this
+	// change (CONFIRMED by the Library over 84 films that a reset can otherwise be misread).
+	resetsUS []uint64
 }
 
 // padChainCounts porte les comptes d'UNE voie. La couverture les VENTILE ensuite : les armes
@@ -200,15 +210,20 @@ type padChainCounts struct {
 func buildWeaponPads(
 	scans PadScans, positions []grammar.BipedPosition, clock replayClock, cat padCatalogs,
 ) ([]WeaponPad, []PadPickup, *GroundWeaponCoverage, []gwPickupObject) {
-	pads, picks, cov, objs, _, _ := buildWeaponPadsAndCandidates(scans, positions, clock, cat)
+	// `resetsUS=nil`: every existing caller of this single-round-shaped wrapper is a test on
+	// a mono-round film; `buildWeaponPadsAndCandidates` carries the real instants for production.
+	pads, picks, cov, objs, _, _ := buildWeaponPadsAndCandidates(scans, positions, clock, cat, nil)
 	return pads, picks, cov, objs
 }
 
 // buildWeaponPadsAndCandidates (LOCAL-CHANGE (infinite-theater-3d)) is buildWeaponPads that also
 // returns the two voies' pad candidates (`gwPadCandidates`) and their completed occupations,
-// weapons first.
+// weapons first. `resetsUS` (LOCAL-CHANGE (infinite-theater-3d)) are the match's round-reset
+// instants on the creations' TUS axis (padChainInputs.resetsUS); nil runs the placeholder rule
+// exactly as on a mono-round film.
 func buildWeaponPadsAndCandidates(
 	scans PadScans, positions []grammar.BipedPosition, clock replayClock, cat padCatalogs,
+	resetsUS []uint64,
 ) ([]WeaponPad, []PadPickup, *GroundWeaponCoverage, []gwPickupObject, []WeaponPad, []PadPickup) {
 	cov := &GroundWeaponCoverage{
 		Scanned: scans.Weapons.Scanned, Slots: scans.Weapons.Stats.Slots,
@@ -218,7 +233,9 @@ func buildWeaponPadsAndCandidates(
 	if clock.step == 0 {
 		return nil, nil, cov, nil, nil, nil
 	}
-	in := padChainInputs{lives: equipmentLives(positions), positions: positions, clock: clock}
+	in := padChainInputs{
+		lives: equipmentLives(positions), positions: positions, clock: clock, resetsUS: resetsUS,
+	}
 	pads, picks, wc, wObjs := buildPadChain(scans.Weapons, weaponPadRule(cat.ObjectiveObjects), in, cov)
 	cov.Kept, cov.Rejected, cov.Objectives = wc.kept, wc.rejected, wc.objectives
 	cov.Dropped, cov.Spawned, cov.AtRest = wc.dropped, wc.spawned, wc.atRest
@@ -276,14 +293,14 @@ func buildPadChain(
 	out := make([]WeaponPad, 0, len(keep))
 	var picks []PadPickup
 	for p := range keep {
-		pad, padPicks := gwBuildPad(keep[p], objs, members[padSrc[p]], in.clock, cov)
+		pad, padPicks := gwBuildPad(keep[p], objs, members[padSrc[p]], in.clock, cov, in.resetsUS)
 		for i := range padPicks {
 			padPicks[i].Pad = len(out)
 		}
 		out, picks = append(out, pad), append(picks, padPicks...)
 	}
 	n.pads = len(out)
-	n.candidates, n.candidatePicks = gwPadCandidates(pads, objs, members, in.clock)
+	n.candidates, n.candidatePicks = gwPadCandidates(pads, objs, members, in.clock, in.resetsUS)
 	return out, picks, n, objs
 }
 
@@ -297,14 +314,17 @@ func buildPadChain(
 // promeut. Sans elles, un candidat
 // promu perdait sa prise et son arme restait dessinee sur son socle (constat du 2026-12-01,
 // socles 6 et 9 de deb8c6b1).
-func gwPadCandidates(clusters []gwPadCluster, objs []gwPickupObject, members map[int][]int, clock replayClock) ([]WeaponPad, []PadPickup) {
+func gwPadCandidates(
+	clusters []gwPadCluster, objs []gwPickupObject, members map[int][]int, clock replayClock,
+	resetsUS []uint64,
+) ([]WeaponPad, []PadPickup) {
 	var out []WeaponPad
 	var picks []PadPickup
 	for i, c := range clusters {
 		if len(c.TS) >= gwPadMinHits {
 			continue
 		}
-		pad, padPicks := gwBuildPad(c, objs, members[i], clock, &GroundWeaponCoverage{})
+		pad, padPicks := gwBuildPad(c, objs, members[i], clock, &GroundWeaponCoverage{}, resetsUS)
 		for j := range padPicks {
 			padPicks[j].Pad = len(out)
 		}
@@ -344,11 +364,126 @@ func gwAtRestOf(objs []gwPickupObject, n *padChainCounts) ([]gwPadApparition, []
 	return app, src
 }
 
+// gwRoundResetMarginUS (LOCAL-CHANGE (infinite-theater-3d)) is the window around a round-reset
+// instant within which a pad creation is read as that reset re-creating the item, not a true
+// placeholder's follower. 1.0 s is a MARGIN over the Library's measured spread between a pad's
+// re-creation and the statborg round change (0.17 s across 12 resets in 8 films, CONFIRMED) —
+// not a value fitted to any one film.
+const gwRoundResetMarginUS = 1_000_000
+
+// gwNearRoundReset (LOCAL-CHANGE (infinite-theater-3d)) dit si `tUS` tombe a moins de
+// [gwRoundResetMarginUS] d'un instant de `resetsUS`, et rend cet instant. `resetsUS` est trie,
+// mais la liste est courte (un reset par manche) : un parcours simple suffit.
+func gwNearRoundReset(tUS uint64, resetsUS []uint64) (uint64, bool) {
+	for _, r := range resetsUS {
+		d := tUS - r
+		if tUS < r {
+			d = r - tUS
+		}
+		if d <= gwRoundResetMarginUS {
+			return r, true
+		}
+	}
+	return 0, false
+}
+
+// gwDropPlaceholderMembers (LOCAL-CHANGE (infinite-theater-3d)) drops a pad's PLACEHOLDER
+// creations before anything builds occupancies from `members`, and rends, for the creations it
+// keeps ONLY because a round reset explains their follower, the reset instant their occupancy
+// must not outlive (`capAtUS`; see [gwBuildPad]).
+//
+// THE FILM PLACES A PLACEHOLDER ABOUT 30 S BEFORE EACH ITEM REALLY APPEARS: an at-rest creation
+// identical to the real item (same tag id — already guaranteed here, since `gwPadsClusterAssign`
+// only clusters apparitions of the same kind and family — same position to the millimeter, both
+// created spawned and at rest), that stays listed in the keyframe census until the real item is
+// created and is gone by the keyframe after, and is never picked up. The placeholder's in-game
+// meaning (the placement script's "incoming" object) is INFERRED; the lifetime rule below is
+// CONFIRMED by the Library's film-item-economy.md section 1b.
+//
+// THE RULE IS STRUCTURAL, NOT A TIME WINDOW: within this pad, a creation A immediately followed
+// (by time) by another creation B of the same tag id is a placeholder UNLESS A's removal is
+// PROVEN before B was created, OR B's creation is itself a ROUND RESET (LOCAL-CHANGE
+// (infinite-theater-3d), `resetsUS`, gated per creation rather than off for the whole match: a
+// round reset re-creates an item on a pad while the previous round's real, untaken item still
+// sits there, which B being A's reset — not A's placeholder — settles without reading A as a
+// placeholder at all). Otherwise: never (status `never`: still listed, or no later keyframe to
+// disprove it) is always a placeholder when a follower exists; dated or bounded (`dated` /
+// `unknown`) is compared to B's creation at the best instant the census or a passerby proves,
+// including the RestUntilUS override for an object an explosion knocks off its pad before any
+// player reaches it. A creation PROVEN removed before its follower (a rack that respawns after a
+// real pickup) keeps its occupancy. A creation with no follower is never dropped.
+//
+// KNOWN LIMIT (LOCAL-CHANGE (infinite-theater-3d)): a placeholder that happens to be waiting
+// when a round resets is read as a real item until the reset, not dropped — this rule has no way
+// to tell "B is a reset" from "B is a reset AND A was already a placeholder" apart.
+func gwDropPlaceholderMembers(objs []gwPickupObject, members []int, resetsUS []uint64) ([]int, map[int]uint64) {
+	ms := gwMembersByTime(objs, members)
+	keep := make(map[int]bool, len(ms))
+	capAtUS := map[int]uint64{}
+	for i, idx := range ms {
+		keep[idx] = true
+		if i+1 >= len(ms) {
+			continue
+		}
+		o := objs[idx]
+		followerUS := objs[ms[i+1]].Appar.TUS
+		if resetUS, ok := gwNearRoundReset(followerUS, resetsUS); ok {
+			// B is the round's reset, not A's placeholder's follower: A is real. If nothing else
+			// bounds A's removal (status `never`), its occupancy must still end no later than
+			// the reset ([gwBuildPad] reads `capAtUS`); a proven removal (dated, bounded, or
+			// RestUntilUS) already ends on its own and needs no cap.
+			if o.Status == gwPickupStatusNever {
+				capAtUS[idx] = resetUS
+			}
+			continue
+		}
+		// `removedUS` is the best-known instant A's occupancy proves ended: the PRECISE dated
+		// pickup when one is proven (`Dated`); otherwise the outer census bound (`Unknown`'s
+		// `Bounds.HighUS`) — the loosest proof available, used so a removal the census can only
+		// bound coarsely (TestBuildWeaponPadsPublieLesEcartsQuIlNAPasPuPrendre's second
+		// occupancy) is not mistaken for a placeholder just because nobody was tracked nearby.
+		// `Never` has NO such proof at all (still listed, or no later keyframe to disprove it) —
+		// it is always a placeholder when a follower exists, independent of this comparison.
+		if o.Status == gwPickupStatusNever {
+			keep[idx] = false
+			continue
+		}
+		removedUS := o.Bounds.HighUS
+		if o.Status == gwPickupStatusDated {
+			removedUS = o.Picker.TUS
+		}
+		if o.RestUntilUS > 0 { // left the pad when it first moved: a real, dated removal
+			removedUS = o.RestUntilUS
+		}
+		if removedUS >= followerUS {
+			keep[idx] = false // no removal proven before its follower was created: a placeholder
+		}
+	}
+	out := make([]int, 0, len(members))
+	for _, idx := range members {
+		if keep[idx] {
+			out = append(out, idx)
+		}
+	}
+	return out, capAtUS
+}
+
 // gwBuildPad rend UN socle publié et les occupations achevées qui lui appartiennent.
+//
+// `resetsUS` (LOCAL-CHANGE (infinite-theater-3d)) are the match's round-reset instants, read by
+// [gwDropPlaceholderMembers] per creation instead of gating the whole rule off for round-mode
+// matches: a round reset re-creates an item on a pad while the previous round's real, untaken
+// item still sits there, and a creation within [gwRoundResetMarginUS] of a reset is read as that
+// re-creation (CONFIRMED by the Library over 12 resets in 8 films). See docs/TODO.md for the
+// known limit this still leaves.
 func gwBuildPad(
 	pad gwPadCluster, objs []gwPickupObject, members []int, clock replayClock,
-	cov *GroundWeaponCoverage,
+	cov *GroundWeaponCoverage, resetsUS []uint64,
 ) (WeaponPad, []PadPickup) {
+	// LOCAL-CHANGE (infinite-theater-3d): drop this pad's placeholder creations before the
+	// published weapon id, spawns, presences and cycle are built from `members`. `capAtUS` caps
+	// the occupancy of a creation kept only because its follower is a round reset, read below.
+	members, capAtUS := gwDropPlaceholderMembers(objs, members, resetsUS)
 	out := WeaponPad{X: pad.X, Y: pad.Y, Z: pad.Z, Weapon: gwPadWeaponID(objs, members)}
 	picks := make([]PadPickup, 0, len(members))
 	ms := gwMembersByTime(objs, members)
@@ -360,6 +495,7 @@ func gwBuildPad(
 	for _, i := range ms {
 		o := objs[i]
 		lowUS, highUS, status := o.Bounds.LowUS, o.Bounds.HighUS, o.Status
+		resetCapped := false
 		if o.RestUntilUS > 0 {
 			// LOCAL-CHANGE (infinite-theater-3d): the object left the pad when it first moved
 			// (gwRestUntil); the rest of its life is the ground weapon layer's. The window is the
@@ -368,6 +504,16 @@ func gwBuildPad(
 			// sentinel (weaponPadTime.ts padStateAt), and a collapsed window drew the pad stocked
 			// for the rest of the film (eb7f2f94, the Shock Rifle pad after the 75.3 s blast).
 			lowUS, highUS, status = gwRestLastOnPad(o.Appar.TUS, o.RestUntilUS, clock.step), o.RestUntilUS, gwPickupStatusDated
+		} else if capUS, capped := capAtUS[i]; capped {
+			// LOCAL-CHANGE (infinite-theater-3d): this creation's follower is a round reset
+			// ([gwDropPlaceholderMembers]), so the reset proves it is gone by then even though
+			// the keyframe census never caught the removal (`never`): end its occupancy there
+			// instead of letting it run past a round boundary it did not survive.
+			highUS, status = capUS, gwPickupStatusUnknown
+			// `resetCapped` (LOCAL-CHANGE (infinite-theater-3d)): this bound is the reset, not a
+			// proven pickup window, so pad_pickup_dating.go must not search it for a native
+			// pickup to attribute (fix, see PadPickup.resetCapped).
+			resetCapped = true
 		}
 		low, high := gwFrameOf(lowUS, clock), gwFrameOf(highUS, clock)
 		out.Spawns = append(out.Spawns, gwFrameOf(o.Appar.TUS, clock))
@@ -384,7 +530,9 @@ func gwBuildPad(
 		case gwPickupStatusUnknown:
 			cov.Unknown++
 		}
-		picks = append(picks, PadPickup{TLow: low, THigh: high, tLowUS: lowUS, tHighUS: highUS})
+		picks = append(picks, PadPickup{
+			TLow: low, THigh: high, tLowUS: lowUS, tHighUS: highUS, resetCapped: resetCapped,
+		})
 	}
 	// `manques` VOYAGE AVEC LES ÉCARTS : ce sont les réapparitions dont la disparition
 	// précédente n'est pas datée, c'est-à-dire les écarts que ce socle offrait et que la mesure
@@ -435,6 +583,44 @@ func gwPadWeaponID(objs []gwPickupObject, members []int) string {
 		return o.Appar.Family
 	}
 	return formatWeaponFamily(objs[ms[0]].FamilyID)
+}
+
+// gwRoundResetInstantsUS (LOCAL-CHANGE (infinite-theater-3d)) converts the round identity's
+// reset instants ([objectives.RoundIdentity.ResetStartsMS], milliseconds on the records'/match
+// clock) to the replay's TUS axis — the same clock as a pad creation's `Appar.TUS` — so
+// [gwDropPlaceholderMembers] can compare them directly.
+//
+// `originMs` is the frame-0 instant on the records clock (`ReplayDocument.OriginMs`); `originUS`
+// is frame 0's own TUS (`replayClock.origin`, `a.origin` in build.go). The two axes agree by
+// construction (`frameOfFilmMS`'s `(timeMS - originMs) / frameIntervalMS` and `frameOf`'s
+// `(ts - origin) / step` name the SAME frame, and `step == frameIntervalMS * 1000`), so
+// `TUS = originUS + (timeMS - originMs) * 1000`.
+//
+// `originMs` NIL (the origin could not be resolved on this film) rends no reset at all: the
+// placeholder rule then runs exactly as it did before this change (CONFIRMED gate, docs/TODO.md)
+// rather than guess an offset with nothing to anchor it.
+func gwRoundResetInstantsUS(identity objectives.RoundIdentity, originMs *int64, originUS uint64) []uint64 {
+	if originMs == nil {
+		return nil
+	}
+	starts := identity.ResetStartsMS()
+	if len(starts) == 0 {
+		return nil
+	}
+	out := make([]uint64, 0, len(starts))
+	for _, ms := range starts {
+		deltaUS := (int64(ms) - *originMs) * 1000
+		if deltaUS >= 0 {
+			out = append(out, originUS+uint64(deltaUS))
+			continue
+		}
+		back := uint64(-deltaUS)
+		if back > originUS {
+			continue // before frame 0 on this axis: cannot be expressed as a TUS, drop it
+		}
+		out = append(out, originUS-back)
+	}
+	return out
 }
 
 // gwFrameOf projette un instant sur l'axe de frames du document, en le RAMENANT dans l'axe.
