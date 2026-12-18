@@ -287,6 +287,21 @@ Reviewed by fable-release-helper the same day; its points are folded in.
    alone only when its largest side exceeds 4 m, everything else joins its cell's 4 m cluster.
    Hook: `__it3dMapCull.freeze()` / `.unfreeze()`; `loop()` adds `frozen`, `nodes`, `boxScreens`
    (summed screen-rect fraction of last frame's queried boxes: fill against call cost).
+
+   **Read on the app, 2026-12-17 8:30 PM** (hindsight-hook's build b618141ed = feat/hook-all + main
+   f7ffbe8c3, aids off; same view). CONFIRMED as measured:
+
+   - Nodes 532 (51 cells, 202 alone, 279 clusters). CPU 0.2 to 0.5 ms a frame (passes the 0.7 ms line).
+   - Paused: settles slowly, 80 frames in still at 18.3 M (round 2 reached 13.4 M); the queried boxes
+     cover up to 30 screens a frame (`boxScreens`). Freeze paired read (running vs frozen, same set,
+     16.81 M): -0.85 -0.64 -0.6 +0.14, median -0.6 ms of query GPU at about 5 screens covered.
+   - Motion, 20 to 29 s at 1x, off/on/off/on: knob on 23.2 and 24.3 M median triangles, scene GPU 16.97
+     and 16.64 ms, 378 and 380 frames; knob off 29.25 and 29.2 M, 16.81 and 16.94 ms, 289 and 394
+     frames (the first off run was slow for another reason). Boxes cover 20 screens median (p90 26 to
+     30). **Fails the gate**: no GPU gain in motion. The cost is fill (boxes rasterized across the
+     screen), and the coarser grouping plus a budget of 128 leaves most of the map drawn while moving.
+   - **Queries stop here.** Next: the depth pyramid test above. Round 2 and 3 code stays behind the off
+     knob until it is replaced.
 3. **Polish and the step 4 checks**, then the Recharge and Live Fire tables.
 
 The merged map (2.3 M) follows as step 2b, below, unchanged.
