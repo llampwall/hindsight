@@ -22,8 +22,9 @@
  *    the unit's inflated finest-level world box (a float texture packed at rebuild), takes its screen
  *    rectangle and nearest window depth, picks the level where the rectangle covers at most 2 x 2
  *    texels (`pickLevel`), and writes visible when the nearest depth is at most the farthest there
- *    (`occluded`). A box crossing the near plane, off the screen or past the far plane is written
- *    visible (three's per-instance frustum cull owns those).
+ *    (`occluded`). A box crossing the near plane is written visible. A box wholly behind the camera,
+ *    off the (turn-grown) screen rectangle or past the far plane is written hidden: the map batches
+ *    run with `perObjectFrustumCulled` off on purpose, so this test is their frustum cull too.
  * 3. THE ANSWER. `readPixels` into our own PIXEL_PACK buffer, unbound at once, plus a fence, polled
  *    (never waited) at each next frame; the answer is read when the fence has passed. r170 has
  *    `readRenderTargetPixelsAsync`, but it leaves its pack buffer bound until the answer lands, so any
@@ -253,11 +254,18 @@ void main() {
   vec2 rmin = vec2(1e9);
   vec2 rmax = vec2(-1e9);
   float nearest = 1.0;
+  int behind = 0;
+  vec4 qs[8];
   for (int i = 0; i < 8; i++) {
     vec3 k = vec3((i & 1) == 0 ? lo.x : hi.x, (i & 2) == 0 ? lo.y : hi.y, (i & 4) == 0 ? lo.z : hi.z);
-    vec4 q = uViewProj * vec4(k, 1.0);
-    // Crossing the near plane: drawn.
-    if (q.w <= 1e-5 || q.z < -q.w) return;
+    qs[i] = uViewProj * vec4(k, 1.0);
+    if (qs[i].w <= 1e-5 || qs[i].z < -qs[i].w) behind++;
+  }
+  // Wholly behind the near plane: hidden (the batches have no per-object frustum cull). Crossing it: drawn.
+  if (behind == 8) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
+  if (behind > 0) return;
+  for (int i = 0; i < 8; i++) {
+    vec4 q = qs[i];
     vec3 n = q.xyz / q.w;
     rmin = min(rmin, n.xy);
     rmax = max(rmax, n.xy);
@@ -265,8 +273,8 @@ void main() {
   }
   rmin -= uRectGrow;
   rmax += uRectGrow;
-  // Off the screen or past the far plane: three's per-instance frustum cull owns it.
-  if (rmax.x < -1.0 || rmin.x > 1.0 || rmax.y < -1.0 || rmin.y > 1.0 || nearest >= 1.0) return;
+  // Off the (turn-grown) screen or past the far plane: hidden, this is the batches' frustum cull.
+  if (rmax.x < -1.0 || rmin.x > 1.0 || rmax.y < -1.0 || rmin.y > 1.0 || nearest >= 1.0) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
   ivec2 top = ivec2(uScreen) - 1;
   ivec2 p0 = clamp(ivec2(floor((clamp(rmin, -1.0, 1.0) * 0.5 + 0.5) * uScreen)), ivec2(0), top);
   ivec2 p1 = clamp(ivec2(floor((clamp(rmax, -1.0, 1.0) * 0.5 + 0.5) * uScreen)), ivec2(0), top);
