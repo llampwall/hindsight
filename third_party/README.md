@@ -549,6 +549,69 @@ after upstream schema 115; see [the rebase inventory](REBASE-v1.3.6.md). Kept ca
   Enum 3 with +0x20 set reads its target (`lireCibleDActivation`: kind and handle as `consume140c9e990`, the +0x2C
   vector as `consume140c9e738` with record state 1), so the list no longer stops there: `grammar-2026-12-05.2`,
   `killsource-2026-12-05.2`, `objectives-2026-12-05.2`, goldens regenerated.
+- Genre 13 payload (`motor_system_interruption`, LOCAL-CHANGE, infinite-theater-3d, 2026-12-18): ported from reader
+  0x142ef8f44 -> 0x142ef47c8 (descriptor 0x144724ce0, apply 0x142ef7848) with the Library's exe read (CONFIRMED
+  static read; a walk over real films was still running on the Library's side at port time) in
+  `internal/grammar/vue_a_charge_interruption.go`; the view-A list no longer stops at it. 1 bit `sel`: set reads a
+  7-bit action key (0..99, else the message is refused like an unknown genre) and the slot is -1; clear reads a
+  2-bit motor slot index and the key is -1; then 1 bit `flag`. Kept on `br.interruptionMoteurLue`
+  (`lecture.MessageDInterruptionMoteur`), not yet exported to `FluxVueA` or the document; reading more of a tick
+  can change document values on a film that carries genre 13, so `grammar.Rev`/goldens are left unbumped for the
+  lead to sequence. Test `TestChargeInterruptionMoteurLitSaLargeur`, `TestChargeInterruptionMoteurGardeSesValeurs`,
+  `TestChargeInterruptionMoteurCleHorsPlageEstRefusee`, `TestGenre13NEteintPlusLaLectureDeLaVueA`.
+- Genre 117 payload (`EquipmentTranslocatorTeleportEffects`, LOCAL-CHANGE, infinite-theater-3d, 2026-12-18): ported
+  from reader 0x140f04fb8 (descriptor 0x144724c48, apply 0x140998434) with the Library's exe read (CONFIRMED) in
+  `internal/grammar/vue_a_charges_execution.go` (`chargeTeleportationDuTranslocateur`); the view-A list no longer
+  stops at it. 1 bit gate, if set R(32) the `eqip` tag id (not an "effect id"; a present id of 0 is refused like
+  an unknown genre), then two quantized positions (departure, arrival) at `niveauPosition` on the grammar's own
+  position tables, the same read `chargeEffetsDeTeleportation` (genre 116) already uses. Values are not kept on
+  the reader and not exported: this only keeps the list reading past the 117 head so a following message (genre
+  15 Script, most often) is no longer dropped; `grammar.Rev`/goldens unbumped. 2026-12-18: the reader now
+  keeps the two positions it reads (`br.translocListeLu`, `lecture.MessageDeTranslocateurListe`); a mid-tick
+  message (`len(out.Genres) > 1`, the same test genre 36's fire messages already use) is collected with its
+  first reference into `FluxVueA.Translocations` -> `p.VueA.Translocations` (`vue_a_lecture.go`,
+  `distribuer_tetes.go`), and `canalDesTeleportations.Tete` (`transloc_events.go`) now publishes each one as a
+  `types.TranslocatorTeleport` alongside the head-of-tick scan's own; the head itself is never collected
+  twice (the mid-tick condition excludes it). No existing output changes for a film with no mid-tick 117
+  (no Rev bump). Test `TestChargeTeleportationDuTranslocateurLitLaBorneParDefaut`,
+  `TestChargeTeleportationDuTranslocateurSansIdentifiant`,
+  `TestChargeTeleportationDuTranslocateurIdentifiantNulEstRefuse`, `TestGenre117NEteintPlusLaLectureDeLaVueA`,
+  `TestGenre117MiTickRejointLaSortie`, `TestGenre117TeteNEstPublieeQuUneFois`.
+- Genre 93 payload (`activate_spartan_ability`, LOCAL-CHANGE, infinite-theater-3d, 2026-12-18): ported from reader
+  0x142ef8d94 (descriptor 0x144724c78, apply 0x142ef7510) with the Library's exe read (CONFIRMED,
+  lan-film-format.md "Genre 93") in `internal/grammar/vue_a_charge_spartan.go`; the view-A list no longer stops
+  at it for the deactivate form or slots -1/0/1. 15-bit sequence number, 1-bit deactivate flag (if set, nothing
+  more is read), else a 2-bit slot minus 1 (-1..2); slots -1 and 1 read nothing further; slot 0 adds a 2-bit
+  value (+0x18) and a 24-bit unit direction (+0x0c). Slot 2's target sub-struct has no single exact width in the
+  doc ("from 20 bits up", conditional fields) and is not ported: it is refused like an unknown genre. In the
+  stored films all 11 real genre 93 messages are the deactivate form. Kept on `br.activationSpartanLue`
+  (`lecture.MessageDActivationSpartan`), not yet exported to `FluxVueA` or the document; `grammar.Rev`/goldens
+  left unbumped. Test `TestChargeActivationSpartanDeactivate`, `TestChargeActivationSpartanSlotMoins1Et1`,
+  `TestChargeActivationSpartanSlot0`, `TestChargeActivationSpartanSlot2EstRefusee`,
+  `TestGenre93NEteintPlusLaLectureDeLaVueA`.
+- Genre 36 old-build hit kind gate (`action_weapon_fire`, LOCAL-CHANGE, infinite-theater-3d, 2026-12-18): a fire
+  message with one component (a HIT on an object) reads a 3-bit hit kind field in `lireCiblesEtComposantes`
+  (`internal/grammar/vue_a_charges_tir.go`) that films of major version 37, 38 and 39 (HI_1_8_0, HI_1_9_0,
+  HI_1_10_0) do not write (CONFIRMED by the Library from the exe and a walk over real films, lan-film-format.md),
+  misreading every field after it for the rest of the tick. `GrammaireBalayage.HitKindAbsent`
+  (`internal/grammar/profil_balayage.go`), derived per film from its major version
+  (`hitKindAbsent`/`maxMajorVersionWithoutHitKind`, never from the genre's own declared version), skips the read
+  and treats the hit kind as 0 (no composite block) on those majors; the current build (1.13) is unaffected. The
+  boundary between 39 (field absent) and the first major that writes it is INFERRED at 40 (no major-40 film in
+  the cache). Test `TestHitAncienneFormeLueSousMajeureAncienne`,
+  `TestHitAncienneFormeLueSousMajeureActuelleDesaligne`, `TestHitFormeActuelleLueSansLeGate`,
+  `TestTickAvecHitAncienSuiviDUnGenreDejaSupporte`.
+- Genre 36 old-build position tail gate (LOCAL-CHANGE, infinite-theater-3d, 2026-12-18): major-37 films (HI_1_8_0)
+  also omit the message's position tail in `lireQueueDuTir` (`internal/grammar/vue_a_charges_tir.go`): no 1-bit
+  "position present" gate and no position after `consumeGateR(7)`; majors 38-39 write this tail (only the hit
+  kind above is missing). CONFIRMED by the Library from the exe and a walk of the stored major-37 film
+  (lan-film-format.md): with both gates it reads 20,898 of 20,962 ticks to their end marker with zero desync.
+  `GrammaireBalayage.FireTailAbsent` (`fireTailAbsent`/`maxMajorVersionWithoutFireTail` = 37), derived per film
+  from its major version like `HitKindAbsent`. This replaces the earlier "known limit" note (hits followed by
+  genre 30 after 17 hits, suspected build-specific genre renumbering): the cause was this missing tail
+  misaligning the reader into the next message, not a renumbering. `lireEnteteTir36`/`lireCorpsTir36`
+  (`internal/grammar/fire_events.go`) stop at the head's flags `i`/`j` and never reach this tail, so they need no
+  gate. Test `TestHitAncienneFormeSuiviDUnGenreAvecLaQueueAbsente`.
   2026-12-16: the reader keeps each value it reads (`br.activationLue`, `lecture.MessageDActivation`, same bits),
   view A collects each message with its references (`VueA.Activations`), and `grammar.ScanEquipmentActivations`
   publishes them raw (`types.EquipmentActivation`, new files `internal/grammar/activations.go`,
