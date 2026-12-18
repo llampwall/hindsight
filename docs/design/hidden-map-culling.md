@@ -223,6 +223,19 @@ Reviewed by fable-release-helper the same day; its points are folded in.
    The loop's state is on a hook (units, queried this frame, kept, frames to settle after a cut), and
    the lead reads the realized triangles while playing in first person as soon as it exists, before
    any polish: if motion keeps most of the map drawn, the budget, N and cluster size change.
+
+   **Built (round 2, `web/src/features/match-replay/scene3d/mapCullLoop3d.ts`), not yet read on the
+   app.** Nodes: 8 m cells by each placed object's center; inside, structural objects alone and small
+   props in 4 m clusters. Queries are a pool of 512 box meshes made with the view (in the scene before
+   the warm-up), on the prepass layer at render order -0.5, so three draws them right after the
+   prepass and they test against its depth only; `onBeforeRender`/`onAfterRender` begin and end an
+   ANY_SAMPLES_PASSED_CONSERVATIVE query; only result-available is polled. Rules: N = 3; inflation
+   0.25 m + travel x measured latency; cut at 2 m or 30 degrees in a frame; above 1 m a frame
+   everything in the frustum draws; a box holding the camera (near + 1 m) draws unqueried; budget 512 a
+   frame, hidden nodes first, visible ones round robin about one in 4 frames. Off in top-down and
+   orbit; `force()` pauses the loop until `clear()`. Hook: `__it3dMapCull.loop()` (units, cells,
+   structuralNodes, clusters, queriesLastFrame, keptUnits, keptTriangles, hiddenUnits, latencyFrames,
+   framesSinceCut, loopMs, drawMs, msPer1000Queries, cutsSeen). All thresholds INFERRED.
 3. **Polish and the step 4 checks**, then the Recharge and Live Fire tables.
 
 The merged map (2.3 M) follows as step 2b, below, unchanged.

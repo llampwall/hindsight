@@ -36,6 +36,8 @@ export const mapCullState = {
   enabled: false,
   /** Inside the main scene pass's render (`withMainScenePass`). */
   mainPass: false,
+  /** The console forced the flags (`__it3dMapCull.force`): the query loop rests until `clear()`. */
+  forced: false,
 }
 
 /** A batch the swap covers (the part of `LevelBatch` this file drives; a stub in tests). */
@@ -155,12 +157,16 @@ export interface CullEntry {
 
 const entries = new Map<CullTarget, CullEntry>()
 
+/** Bumped when a batch registers or goes: the query loop rebuilds its cells when it moved. */
+export let cullRegistrations = 0
+
 /** registerCullBatch: `target`'s instances join the units (`placements.keys`); returns the instance-to-unit map. */
 export function registerCullBatch(target: CullTarget, name: string, placements: BatchPlacements): Int32Array {
   const unitOf = new Int32Array(placements.keys.length)
   for (let i = 0; i < placements.keys.length; i++) unitOf[i] = cullUnits.unitOf(placements.keys[i])
   entries.set(target, { name, unitOf, placements })
   targets.add(target)
+  cullRegistrations++
   installHooks()
   return unitOf
 }
@@ -169,7 +175,37 @@ export function registerCullBatch(target: CullTarget, name: string, placements: 
 export function unregisterCullBatch(target: CullTarget): void {
   entries.delete(target)
   targets.delete(target)
+  cullRegistrations++
   if (entries.size === 0) cullUnits.clear()
+}
+
+/** Per unit: its world box (the union over the batches it joined, 6 floats) and finest triangles (summed). */
+export interface UnitBounds {
+  boxes: Float32Array
+  triangles: Float64Array
+}
+
+/** unitBounds: each unit's box and triangles from the registered batches (a unit no batch holds keeps an empty box). */
+export function unitBounds(list: Iterable<CullEntry> = entries.values(), units = cullUnits.size): UnitBounds {
+  const boxes = new Float32Array(units * 6)
+  for (let u = 0; u < units; u++) {
+    boxes.fill(Infinity, u * 6, u * 6 + 3)
+    boxes.fill(-Infinity, u * 6 + 3, u * 6 + 6)
+  }
+  const triangles = new Float64Array(units)
+  for (const e of list) {
+    const { boxes: b, triangles: t } = e.placements
+    for (let i = 0; i < e.unitOf.length; i++) {
+      const u = e.unitOf[i]
+      if (u < 0 || u >= units) continue
+      for (let a = 0; a < 3; a++) {
+        boxes[u * 6 + a] = Math.min(boxes[u * 6 + a], b[i * 6 + a])
+        boxes[u * 6 + a + 3] = Math.max(boxes[u * 6 + a + 3], b[i * 6 + a + 3])
+      }
+      triangles[u] += t[i]
+    }
+  }
+  return { boxes, triangles }
 }
 
 /** A placed object wider than a 2 to 4 m cluster sub-cell, or dense, is its own query unit (structural). */
@@ -264,6 +300,8 @@ declare global {
       force: (f: { hideAll?: boolean; hideIds?: number[] }) => { units: number; hidden: number }
       clear: () => { units: number; hidden: number }
       state: () => { enabled: boolean; units: number; hidden: number; batches: number }
+      /** The query loop's last frame (`mapCullLoop3d`); null before the loop exists. */
+      loop: () => import('./mapCullLoop3d').LoopReport | null
     }
   }
 }
@@ -279,8 +317,22 @@ function installHooks(): void {
   }
   window.__it3dBatchInventory = () => batchInventory(entries.values())
   window.__it3dMapCull = {
-    force: (f) => ({ units: cullUnits.size, hidden: applyForce(cullUnits, f ?? {}) }),
-    clear: () => ({ units: cullUnits.size, hidden: applyForce(cullUnits, {}) }),
+    // A forced set pauses the query loop (it would overwrite the flags); clear() hands them back to it.
+    force: (f) => {
+      mapCullState.forced = true
+      return { units: cullUnits.size, hidden: applyForce(cullUnits, f ?? {}) }
+    },
+    clear: () => {
+      mapCullState.forced = false
+      return { units: cullUnits.size, hidden: applyForce(cullUnits, {}) }
+    },
     state: () => ({ enabled: mapCullState.enabled, units: cullUnits.size, hidden: hiddenNow(), batches: entries.size }),
+    loop: () => loopReport?.() ?? null,
   }
+}
+
+/** The query loop's report (`mapCullLoop3d` sets it). */
+let loopReport: (() => import('./mapCullLoop3d').LoopReport) | null = null
+export function setLoopReport(report: (() => import('./mapCullLoop3d').LoopReport) | null): void {
+  loopReport = report
 }

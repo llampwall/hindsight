@@ -97,6 +97,7 @@ import { buildDepthPrepass, DEPTH_PREPASS_NAME, type DepthPrepass } from './dept
 import { setLiveUploads } from './liveUpload3d'
 import { batchCulling, batchLayer, type LayerBatches } from './layerBatch3d'
 import { mapCullState } from './mapCull3d'
+import { MapCullLoop } from './mapCullLoop3d'
 import { drawnBy } from './surfaceProbe3d'
 import { warmUp3d } from './warmup3d'
 import { gameBloomWarmMaterials } from './gameBloom3d'
@@ -716,6 +717,8 @@ export class ReplayScene3d implements Replay3DExportSource {
   private depthPrepassShown = true
   /** The console's `mapCull` knob (`mapCull3d`), applied to the perspective view's scene pass only. */
   private mapCullKnob = false
+  /** The query loop that sets the batches' visible flags (`mapCullLoop3d`); its boxes are in the scene from construction. */
+  private readonly mapCullLoop: MapCullLoop
   /**
    * The canvas's CSS size, read once per box change (a ResizeObserver) instead of every frame:
    * `clientHeight` in applyKnobs and `viewSize` in the action context forced a layout each frame
@@ -762,6 +765,8 @@ export class ReplayScene3d implements Replay3DExportSource {
     ;(window as unknown as { __it3dHeldGadgetDebug?: unknown }).__it3dHeldGadgetDebug = () => this.arms?.heldGadgetDebug() ?? null
     ;(window as unknown as { __it3dView?: unknown }).__it3dView = { scene: this.scene, renderer: this.renderer, camera: this.camera, orbit: this.orbit, lighting: this.lighting, autoExposure: () => this.autoExposure, post: () => this.post, matchStart: () => this.matchStartSeconds, motion: () => this.motion }
     this.post = buildPostFx(this.renderer, this.scene, this.camera)
+    // The map cull's query boxes: in the scene (hidden) before any warm-up compiles it.
+    this.mapCullLoop = new MapCullLoop(this.renderer, this.scene)
     // The first-person rig stays out of the ambient occlusion (`graftRigExclusion`).
     this.post.gtao.rigReach = () => this.arms?.viewReach(this.camera) ?? 0
     // The TAA's moving objects (their own velocity, `taaMovers3d`): the players, the shown
@@ -2650,8 +2655,11 @@ export class ReplayScene3d implements Replay3DExportSource {
     if (wantMeasure && !timePasses) this.gpu.begin()
     const minimap = this.minimapCost
     minimap.calls = minimap.triangles = 0
-    // The batches' own draw list (`mapCull3d`) serves the perspective view's scene pass, never the top-down view.
-    mapCullState.enabled = this.mapCullKnob && !top
+    // The batches' own draw list (`mapCull3d`) serves the perspective view's scene pass, never the
+    // top-down view or the orbit (both see the whole map: the queries would be pure cost). The query
+    // loop (`mapCullLoop3d`) sets its flags for this frame's camera, before the draw.
+    mapCullState.enabled = this.mapCullKnob && !top && this.mode !== 'orbit'
+    this.mapCullLoop.frame(this.camera, mapCullState.enabled)
     if (top) top.draw({ composer: this.post.composer, players: this.topPlayers, dead: this.topDead, followed: this.topFollowed })
     else {
       this.top?.idle()
@@ -3354,6 +3362,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.top = null
     this.doc = null
     this.dropPlayerQueries()
+    this.mapCullLoop.dispose()
     this.lighting.dispose()
     this.post.dispose()
     this.gpu.dispose()
