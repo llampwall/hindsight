@@ -299,6 +299,12 @@ effects 1,037 to 755-835 (TODO d6432a83).
   as a normal open, and check the load report before trusting an early READY.
 - Before any check, record the state: driver, WebView2, window size, pixel ratio, what else runs
   (FreeFileSync, other sessions).
+- A pass that trades work in one place for work in another (the depth prepass, back faces, culling,
+  chunking) is read at two views at least: the first-person view inside a room (sections 14-16) and the
+  open busiest fight it was built for (section 8). One view can read a net cost where the other reads a
+  net saving: section 14's "the prepass costs more than it saves" came from the room view alone, while
+  the prepass went in for the busiest fight (126808c4, 28 to 23 ms there).
+- Read why a pass was added (its commit) before calling it a cost.
 
 ## 6. Aquarius coarsest LOD (2026-12-04, fable-fps)
 
