@@ -4694,19 +4694,33 @@ package replay
 //
 //	LE PARC         un artefact 156 : verdict `a republier` (a life cut at a gap of a deathless player).
 //
-// v158 (2026-12-18, LOCAL-CHANGE infinite-theater-3d) : a pad's placeholder creation is not an item.
+// v158 (2026-12-18, LOCAL-CHANGE infinite-theater-3d) : three fixes land on the same schema bump.
 //
-//	`weaponPads[].presence[]` / `padPickups[]`  a creation immediately followed by another of the
-//	                same tag id on the same pad no longer starts its own occupancy unless its
-//	                removal is proven before the follower was created, OR the follower's creation
-//	                falls within 1.0 s of one of the match's round-reset instants
-//	                (ground_weapon_pads.go, gwDropPlaceholderMembers, gwNearRoundReset): the
-//	                placeholder the film creates about 30 s before each item really appears on a
-//	                fixed-schedule pad no longer reads as occupying it, and a round reset's
+//	`weaponPads[].presence[]` / `padPickups[]`  a pad's placeholder creation (same tag id and
+//	                position as the real item, created at rest, never taken) no longer starts its
+//	                own occupancy unless its removal is proven before the follower was created, OR
+//	                the follower's creation falls within 1.0 s of one of the match's round-reset
+//	                instants (ground_weapon_pads.go, gwDropPlaceholderMembers, gwNearRoundReset):
+//	                the placeholder the film creates about 30 s before each item really appears on
+//	                a fixed-schedule pad no longer reads as occupying it, and a round reset's
 //	                re-creation of a real, untaken item is no longer misread as that item's
 //	                placeholder. Known limit (docs/TODO.md): a placeholder waiting when a round
 //	                resets is still read as a real item until the reset.
 //
+//	`equipmentEpisodes[]`   an overshield episode carries `q`: its raw shield quantum over the
+//	                episode as [frame, quantum] pairs (EquipmentEpisode.Q), one at T0 and one at
+//	                every later frame where the quantum differs (equipment_episodes.go,
+//	                `sampleQuantum`). Raw quantum, not a fraction: a consumer divides by 64
+//	                (`grammar.OvershieldFullQ`). Camo episodes leave it empty. An episode split
+//	                or closed by a life window keeps only its own pairs.
+//
+//	(no new document field) view-A list readers for genres 13, 117 and 93, mid-tick genre 117
+//	                teleports published, and genre 36 hits read in films of major version 39 and
+//	                below (no hit kind) and 37 (no position tail); a 157 artifact dropped the rest
+//	                of a tick after those messages.
+//
 //	CE QUI MONTE    `SchemaVersion` 157 -> 158.
 //
-//	LE PARC         un artefact 157 : verdict `a republier` (a pad reads occupied about 30 s early).
+//	LE PARC         un artefact 157 : verdict `a republier` (a pad reads occupied about 30 s early;
+//	                no overshield values, only the held interval; and, for films hitting the view-A
+//	                genres above, a tick dropped after those messages).
