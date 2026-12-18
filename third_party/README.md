@@ -529,6 +529,16 @@ after upstream schema 115; see [the rebase inventory](REBASE-v1.3.6.md). Kept ca
   Enum 3 with +0x20 set reads its target (`lireCibleDActivation`: kind and handle as `consume140c9e990`, the +0x2C
   vector as `consume140c9e738` with record state 1), so the list no longer stops there: `grammar-2026-12-05.2`,
   `killsource-2026-12-05.2`, `objectives-2026-12-05.2`, goldens regenerated.
+- Genre 13 payload (`motor_system_interruption`, LOCAL-CHANGE, infinite-theater-3d, 2026-12-18): ported from reader
+  0x142ef8f44 -> 0x142ef47c8 (descriptor 0x144724ce0, apply 0x142ef7848) with the Library's exe read (CONFIRMED
+  static read; a walk over real films was still running on the Library's side at port time) in
+  `internal/grammar/vue_a_charge_interruption.go`; the view-A list no longer stops at it. 1 bit `sel`: set reads a
+  7-bit action key (0..99, else the message is refused like an unknown genre) and the slot is -1; clear reads a
+  2-bit motor slot index and the key is -1; then 1 bit `flag`. Kept on `br.interruptionMoteurLue`
+  (`lecture.MessageDInterruptionMoteur`), not yet exported to `FluxVueA` or the document; reading more of a tick
+  can change document values on a film that carries genre 13, so `grammar.Rev`/goldens are left unbumped for the
+  lead to sequence. Test `TestChargeInterruptionMoteurLitSaLargeur`, `TestChargeInterruptionMoteurGardeSesValeurs`,
+  `TestChargeInterruptionMoteurCleHorsPlageEstRefusee`, `TestGenre13NEteintPlusLaLectureDeLaVueA`.
   2026-12-16: the reader keeps each value it reads (`br.activationLue`, `lecture.MessageDActivation`, same bits),
   view A collects each message with its references (`VueA.Activations`), and `grammar.ScanEquipmentActivations`
   publishes them raw (`types.EquipmentActivation`, new files `internal/grammar/activations.go`,

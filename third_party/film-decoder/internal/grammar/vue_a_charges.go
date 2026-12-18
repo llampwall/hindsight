@@ -32,6 +32,8 @@ const largeurDirection = 19
 // que sur un film dont le build les etablit ([grammaireDeLaVueA.chargesMesurees]).
 func chargeDuGenre(genre int, g grammaireDeLaVueA) func(*Lecteur) bool { //nolint:gocyclo // un case par genre de message porte (aiguillage)
 	switch genre {
+	case 13: // LOCAL-CHANGE (infinite-theater-3d): motor_system_interruption
+		return chargeInterruptionMoteur
 	case 0:
 		return chargeDegatsApres
 	case 1:
