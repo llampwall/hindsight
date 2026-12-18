@@ -44,6 +44,7 @@ import { activeLevelOverrides, levelOverrideFor, pinnedLevel, type LevelOverride
 import { tagInstances } from './surfaceProbe3d'
 import { surfaceFamily } from './surfaceProbe3d'
 import { LevelBatch, LevelCells, type LevelInstance } from './levelBatch3d'
+import { registerCullBatch, unregisterCullBatch, type BatchPlacements } from './mapCull3d'
 
 /** The side of a pick cell, in world units (meters): cells take the nearest point of their box. */
 export const PLANT_CELL_SIZE = 8
@@ -95,6 +96,14 @@ export interface PlantBatch {
   cells: LevelCells | null
   /** levelGeometry in batch geometry ids (-1 nothing). */
   levelIds: number[]
+  /** Per instance id: its placed object's key, finest triangles and world box (`mapCull3d`). */
+  placements: BatchPlacements
+}
+
+/** The key of placement `index` of `inst`'s node: the node group carrying the levels (all its primitives share it), else the mesh. */
+function placementKey(inst: THREE.InstancedMesh, index: number): string {
+  const node = inst.parent?.userData?.levelupPlant ? inst.parent : inst
+  return `${node.uuid}#${index}`
 }
 
 /**
@@ -192,16 +201,25 @@ export function buildLevelBatch(parts: readonly BatchPart[], pinFinest: boolean,
   batch.userData = { ...first.userData }
   delete batch.userData.levelupPlant
   const levelIds = levelIdsOf[0]
-  if (pinFinest) return { batch, cells: null, levelIds }
-
-  // Cells by placement position, in world space (the camera's frame).
   const box = new THREE.Box3()
-  const center = new THREE.Vector3()
-  const cells = new Map<string, { box: THREE.Box3; instances: LevelInstance[] }>()
   const bounds = parts.map(({ inst }) => {
     if (!inst.geometry.boundingBox) inst.geometry.computeBoundingBox()
     return inst.geometry.boundingBox as THREE.Box3
   })
+  // Each instance's placed object, finest triangles and world box at the finest (the map cull's units and inventory).
+  const finestTris = parts.map(({ inst }) => Math.floor((inst.geometry.index?.count ?? 0) / 3))
+  const placed: BatchPlacements = { keys: [], triangles: new Uint32Array(count), boxes: new Float32Array(count * 6) }
+  for (const { id, part, index, world: m } of placements) {
+    placed.keys[id] = placementKey(parts[part].inst, index)
+    placed.triangles[id] = finestTris[part]
+    box.copy(bounds[part]).applyMatrix4(m)
+    placed.boxes.set([box.min.x, box.min.y, box.min.z, box.max.x, box.max.y, box.max.z], id * 6)
+  }
+  if (pinFinest) return { batch, cells: null, levelIds, placements: placed }
+
+  // Cells by placement position, in world space (the camera's frame).
+  const center = new THREE.Vector3()
+  const cells = new Map<string, { box: THREE.Box3; instances: LevelInstance[] }>()
   for (const { id, part, index, world: m } of placements) {
     if (pinnedIds[part] >= 0) continue
     box.copy(bounds[part]).applyMatrix4(m)
@@ -213,10 +231,10 @@ export function buildLevelBatch(parts: readonly BatchPart[], pinFinest: boolean,
     cell.instances.push({ instanceId: id, starts: parts[part].plant.starts[index] ?? [], levelGeometry: levelIdsOf[part] })
   }
   // Every part pinned: nothing to pick.
-  if (cells.size === 0) return { batch, cells: null, levelIds }
+  if (cells.size === 0) return { batch, cells: null, levelIds, placements: placed }
   const pick = new LevelCells()
   for (const c of cells.values()) pick.addCell(c.box, c.instances)
-  return { batch, cells: pick, levelIds }
+  return { batch, cells: pick, levelIds, placements: placed }
 }
 
 const objectIds = new WeakMap<object, number>()
@@ -317,6 +335,7 @@ function freeWithGeometry(batch: LevelBatch): void {
   batch.geometry.addEventListener('dispose', () => {
     if (disposed) return
     disposed = true
+    unregisterCullBatch(batch)
     batch.dispose()
   })
 }
@@ -453,6 +472,8 @@ export async function batchPlants(plants: readonly PlantEntry[], parser: GltfPar
       continue
     }
     if (built.cells) attachLevelPick(built.batch, built.cells)
+    // The map cull's units (`mapCull3d`): its own counts for the main scene pass, all visible until told otherwise.
+    built.batch.cullUnitOf = registerCullBatch(built.batch, built.batch.name, built.placements)
     frame.add(built.batch)
     for (const { entry } of group) entry.mesh.removeFromParent()
     freeWithGeometry(built.batch)

@@ -47,6 +47,8 @@ import { readStoredFlag, subscribePreference, subscribeReset } from '../settings
  *  - mapCut: with mapFlat off only, off skips that alpha cut too (mapTerms3d uMapTermsB.w), so the flat bound splits into
  *    the cut and the raster under it; with mapFlat on it changes nothing
  *  - mapLampShadows, mapLampGobos: the lamp loop's static shadow tile taps and gobo taps (mapTerms3d uMapTermsC.x, .y)
+ *  - mapCull: off by default; on, the instanced map batches and their prepass and back siblings draw the main scene
+ *    pass from their own list, the hidden placed objects' entries at 0 (`mapCull3d`); off, three's list
  *  - pixelRatio: a number forces the drawing buffer's pixel ratio; null keeps the view's own
  */
 
@@ -86,6 +88,7 @@ export interface PerfToggles {
   mapCut: boolean
   mapLampShadows: boolean
   mapLampGobos: boolean
+  mapCull: boolean
   pixelRatio: number | null
 }
 
@@ -127,10 +130,12 @@ export const PERF_TOGGLES_DEFAULT: Readonly<PerfToggles> = Object.freeze({
   mapCut: true,
   mapLampShadows: true,
   mapLampGobos: true,
+  // Off by default: the instanced batches' own draw list (`mapCull3d`, hidden-map-culling 2a round 1).
+  mapCull: false,
   pixelRatio: null,
 })
 
-const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos'] as const
+const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'mapCull'] as const
 
 /** The pixel ratios accepted from the console. */
 const RATIO_MIN = 0.25

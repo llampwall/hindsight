@@ -164,6 +164,42 @@ Reviewed by fable-release-helper the same day; its points are folded in.
      maps to whichever instance is current when the list is built.
    - Gate, two cases: switch off gives the same picture, triangles and frame time; switch on with every
      unit forced visible gives the same picture and the same triangle count through our own list.
+
+   **Built (round 1, `web/src/features/match-replay/scene3d/mapCull3d.ts`).** The knob is
+   `__it3dPerfToggles.mapCull` (off by default; the perspective view only, never top-down). Our list
+   keeps three's starts and length and sets the count of each hidden unit's entry to 0: three's list
+   has a parallel indirect texture (draw k to instance, read through gl_DrawID), so a compacted list
+   would draw the wrong matrices. Nothing of three's is written: `LevelBatch` keeps three's counts
+   behind a `_multiDrawCounts` accessor and returns ours only inside `withMainScenePass` (set by
+   `postFx3d`'s scene pass around its one render, try/finally), with the knob on, and after a
+   main-list `onBeforeRender` ran for the batch (a shadow call has no scene and stays on three's; the
+   shadow map renders before any main draw). The prepass and back siblings read the counts through
+   from their source (`batchedSibling`). A unit is a placed object (the node carrying the levels and
+   its placement index), mapped to one instance per batch it joined. Size class: structural when the
+   finest world box's largest side is at least 4 m or the finest has 2,000 or more triangles (wider
+   than a 2 to 4 m cluster sub-cell, or dense), else small prop. INFERRED thresholds; the inventory
+   shows how they split.
+
+   Hooks: `__it3dBatchInventory()` (per batch: instances, finest triangles, structural and small
+   counts; totals; placed objects and their classes), `__it3dMapCull.force({ hideAll })` or
+   `.force({ hideIds: [unit, ...] })`, `.clear()`, `.state()`.
+
+   Inventory table (the lead fills it on the app, Aquarius 139134df):
+
+   | | batches | instances | finest triangles | placed objects | structural | small |
+   |---|---|---|---|---|---|---|
+   | all | | | | | | |
+   | top 5 batches by triangles (name: instances, triangles, structural/small) | | | | | | |
+
+   Gate the lead runs, same view as step 1 (paused, first person at 26 s), scene-pass GPU read with
+   `renderer.info` triangles:
+   1. `mapCull` off: picture, triangles and frame time match the build before this round.
+   2. `mapCull` on, `__it3dMapCull.clear()` (all visible): identical picture, identical triangle count
+      through our list.
+   3. `mapCull` on, `force({ hideAll: true })`: the instanced batches vanish from the view, and the
+      triangle drop equals the batches' front plus their prepass and back siblings' triangles (not only the front's),
+      while the minimap, shadows and top-down still show them.
+
 2. **The query loop.** Its first read reports CPU ms per 1,000 queries before any tuning (each query is
    its own draw call through ANGLE; the frame has 4 to 5 ms of CPU today). The hierarchy keeps the count
    down: a hidden 8 m cell is one query for everything in it, only passing cells open their units.
