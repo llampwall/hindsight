@@ -110,7 +110,26 @@ seen only through sub-pixel gaps, so the exact share reads slightly low; the res
   numbers.
 - If neither gains 2 ms, stop and write it in PERFORMANCE.md.
 
-### 2. The merged map drawn by cell (the main build work)
+### 2a. The instanced batches first (revised 2026-12-17 after step 1's numbers)
+
+The instanced batches hold about 7.6 of the 9.9 M map triangles a pass on Aquarius, and only 14 to 15%
+of them belong to an instance with a visible pixel at the busiest fight. They already draw from three's
+BatchedMesh draw list (one multi-draw per batch, `setVisibleAt` per instance, the prepass and back-face
+siblings sharing the list: `depthPrepass3d` `batchedSibling`), so culling them needs no three patch:
+
+- Unit: the level pick's own cells (`levelBatch3d`, 8 m, about 440 on Aquarius), then single instances
+  inside the cells that pass. Frustum per cell first (cheap, no query); then one occlusion query per
+  cell in the frustum; then, only inside cells that pass, queries per instance (bounded per frame,
+  staggered) with the same conservative rules as step 3.
+- Visibility is applied with `setVisibleAt` on the batch, for the main camera's scene pass only, and
+  restored for every other render (the per-render rule below applies here too: three rebuilds the list
+  from the instances' visibility, so the other cameras must see every instance).
+- Shadows, probe captures, minimap and top-down are unaffected; `mapCull` default off.
+- Gate: identical picture with every instance visible; then the step 4 checks.
+
+The merged map (2.3 M) follows as step 2b, below, unchanged.
+
+### 2b. The merged map drawn by cell
 
 - At merge time (`batchLayered` / `concatIndices`), sort each merged mesh's triangles by cell, with
   cells in Morton order so neighbors are close in the buffer. Keep per-cell index ranges and tight
