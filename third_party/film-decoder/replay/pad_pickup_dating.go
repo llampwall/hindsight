@@ -311,6 +311,15 @@ func candidatsDeDatation(pads []WeaponPad, picks []PadPickup, pickups []Pickup, 
 			st.Uncovered++
 			continue
 		}
+		// resetCapped (LOCAL-CHANGE (infinite-theater-3d), fix): this window's `THigh` is a round
+		// reset, not a proven disappearance — searching it for a native pickup would credit
+		// whoever happened to pick up the same weapon family elsewhere in the window with taking
+		// an item the reset removed, nobody touching this pad. Left uncovered, like a window the
+		// native channel does not reach.
+		if k.resetCapped {
+			st.Uncovered++
+			continue
+		}
 		var candidats []int
 		if key, ok := PadWeaponFamilyKey(pads[k.Pad].Weapon); ok {
 			candidats = byFamily[key]

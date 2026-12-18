@@ -495,6 +495,7 @@ func gwBuildPad(
 	for _, i := range ms {
 		o := objs[i]
 		lowUS, highUS, status := o.Bounds.LowUS, o.Bounds.HighUS, o.Status
+		resetCapped := false
 		if o.RestUntilUS > 0 {
 			// LOCAL-CHANGE (infinite-theater-3d): the object left the pad when it first moved
 			// (gwRestUntil); the rest of its life is the ground weapon layer's. The window is the
@@ -509,6 +510,10 @@ func gwBuildPad(
 			// the keyframe census never caught the removal (`never`): end its occupancy there
 			// instead of letting it run past a round boundary it did not survive.
 			highUS, status = capUS, gwPickupStatusUnknown
+			// `resetCapped` (LOCAL-CHANGE (infinite-theater-3d)): this bound is the reset, not a
+			// proven pickup window, so pad_pickup_dating.go must not search it for a native
+			// pickup to attribute (fix, see PadPickup.resetCapped).
+			resetCapped = true
 		}
 		low, high := gwFrameOf(lowUS, clock), gwFrameOf(highUS, clock)
 		out.Spawns = append(out.Spawns, gwFrameOf(o.Appar.TUS, clock))
@@ -525,7 +530,9 @@ func gwBuildPad(
 		case gwPickupStatusUnknown:
 			cov.Unknown++
 		}
-		picks = append(picks, PadPickup{TLow: low, THigh: high, tLowUS: lowUS, tHighUS: highUS})
+		picks = append(picks, PadPickup{
+			TLow: low, THigh: high, tLowUS: lowUS, tHighUS: highUS, resetCapped: resetCapped,
+		})
 	}
 	// `manques` VOYAGE AVEC LES ÉCARTS : ce sont les réapparitions dont la disparition
 	// précédente n'est pas datée, c'est-à-dire les écarts que ce socle offrait et que la mesure

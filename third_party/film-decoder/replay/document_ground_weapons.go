@@ -174,4 +174,13 @@ type PadPickup struct {
 	// ramasseur, sans inférence — `512 + sa référence` vaut le slot du ramasseur sur 32/32
 	// paires de vérité terrain. Quand il date une occupation, `xuid` cesse d'être `null`.
 	T *int `json:"t,omitempty"`
+	// resetCapped (LOCAL-CHANGE (infinite-theater-3d)) is true when this occupancy's `THigh` is
+	// not a proven removal but [gwBuildPad]'s capAtUS: a round reset re-creating the item on this
+	// pad while the previous round's real item was never taken. It does not publish — nothing
+	// about the window's own bounds changes — but it tells pad_pickup_dating.go to leave this
+	// occupancy uncovered: the window is wide (creation to the reset, not a census-proven
+	// disappearance), and a native pickup of the same weapon family elsewhere on the map falling
+	// inside it would otherwise be credited as taking THIS item, when the reset removed it with
+	// nobody touching the pad.
+	resetCapped bool
 }

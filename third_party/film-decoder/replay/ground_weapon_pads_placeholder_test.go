@@ -202,3 +202,39 @@ func TestGwBuildPadKeepsSingleCreationWithNoFollower(t *testing.T) {
 		t.Fatalf("unbalanced coverage: %+v", cov)
 	}
 }
+
+// TestGwBuildPadResetCapNotDatedByUnrelatedPickup (LOCAL-CHANGE (infinite-theater-3d), fix) : a
+// real item A kept across a round reset (TestGwBuildPadKeepsRealItemAcrossRoundReset's scenario)
+// gets a `resetCapped` occupancy whose window is wide (creation to the reset, not a census-proven
+// disappearance). A native pickup of the SAME weapon family, timed inside that window but at a
+// DIFFERENT pad (someone else picking up the same weapon elsewhere on the map), must NOT be
+// attributed to A: the reset removed it, nobody touched this pad. Before the fix,
+// candidatsDeDatation searched every occupation's window by family and time alone and would have
+// dated and named A from this unrelated pickup.
+func TestGwBuildPadResetCapNotDatedByUnrelatedPickup(t *testing.T) {
+	const fam = uint32(0xABCD1234)
+	a := gwTestPlaceholderObj(1_000_000, gwPickupStatusNever, 0, false)
+	a.FamilyID = fam
+	b := gwTestPlaceholderObj(31_000_000, gwPickupStatusNever, 0, false)
+	b.FamilyID = fam
+	objs := []gwPickupObject{a, b}
+	resetUS := uint64(31_100_000) // 0.1 s from B's creation: within gwRoundResetMarginUS
+	cov := &GroundWeaponCoverage{}
+	pad, picks := gwBuildPad(gwPadCluster{}, objs, []int{0, 1}, gwTestClock(), cov, []uint64{resetUS})
+
+	if len(picks) != 1 || !picks[0].resetCapped {
+		t.Fatalf("1 resetCapped occupancy expected (A, capped at the reset), got %+v", picks)
+	}
+	// A native pickup of the same family, well inside A's [1_000_000, 31_100_000] window, but
+	// from an unrelated pad elsewhere on the map.
+	pickups := []Pickup{{T: 10, tUS: 20_000_000, W: pickupWeaponForm(fam), Kind: PickupWeapon, XUID: "elsewhere"}}
+	pads := []WeaponPad{pad}
+	d := lireLesOccupations(pads, picks, pickups)
+
+	if picks[0].XUID != nil || picks[0].T != nil {
+		t.Fatalf("resetCapped occupancy must stay undated, got xuid=%v t=%v", picks[0].XUID, picks[0].T)
+	}
+	if d.st.Dated != 0 || d.st.Uncovered != 1 {
+		t.Fatalf("1 uncovered, 0 dated expected, got %+v", d.st)
+	}
+}
