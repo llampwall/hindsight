@@ -181,16 +181,15 @@ func TestGwBuildPadDropsPlaceholderCreatedAtReset(t *testing.T) {
 }
 
 // TestGwBuildPadDropsPlaceholderWithFalsePasserbyProof (LOCAL-CHANGE (infinite-theater-3d), fix) :
-// a placeholder A whose follower B arrives at the placeholder's own measured lifetime (919 frames
-// at 60 fps, CONFIRMED, see gwPlaceholderLifetimeUS) is dropped even when A carries a `dated`
+// a placeholder A whose follower B arrives at the placeholder's own measured lead (919 document
+// frames of 33 ms, CONFIRMED, see gwPlaceholderLeadUS) is dropped even when A carries a `dated`
 // status from a biped merely passing near the pad before B's creation — a passerby proves nothing
 // about a placeholder's removal, since the placeholder is never a pickable item. Real frame
 // numbers from match 19628ee2-51b3 (Live Fire, Ranked Strongholds), pad 4 (powerup_camo): A at
 // frame 675, B at frame 1594, gap 919 frames — the same pad's 8865->9784 pair (also 919 frames,
 // A `never`) already dropped correctly before this fix; this is the pair the old code kept.
 func TestGwBuildPadDropsPlaceholderWithFalsePasserbyProof(t *testing.T) {
-	const fps = 60
-	frameUS := func(f uint64) uint64 { return f * 1_000_000 / fps }
+	frameUS := func(f uint64) uint64 { return f * uint64(DefaultFrameIntervalMS) * 1000 }
 	aUS, bUS := frameUS(675), frameUS(1594)
 	objs := []gwPickupObject{
 		// A: a passerby's nearest pass dated just before B's creation — the false proof that
@@ -210,6 +209,79 @@ func TestGwBuildPadDropsPlaceholderWithFalsePasserbyProof(t *testing.T) {
 	}
 	if len(picks) != 1 {
 		t.Fatalf("1 completed occupancy expected (B), got %d: %+v", len(picks), picks)
+	}
+	if !cov.Balanced() {
+		t.Fatalf("unbalanced coverage: %+v", cov)
+	}
+}
+
+// TestGwBuildPadDropsPlaceholderAt911Frames (LOCAL-CHANGE (infinite-theater-3d)) : the measured
+// range's other edge. One of the 13 measured pairs has a gap of 911 document frames (30.06 s), not
+// the 918/919 the other tests use — this must drop too, or the margin does not really cover the
+// Library's own measured spread.
+func TestGwBuildPadDropsPlaceholderAt911Frames(t *testing.T) {
+	frameUS := func(f uint64) uint64 { return f * uint64(DefaultFrameIntervalMS) * 1000 }
+	aUS, bUS := frameUS(675), frameUS(675+911)
+	objs := []gwPickupObject{
+		gwTestPlaceholderObj(aUS, gwPickupStatusNever, 0, false),
+		gwTestPlaceholderObj(bUS, gwPickupStatusDated, bUS+1_000_000, true),
+	}
+	cov := &GroundWeaponCoverage{}
+	pad, picks := gwBuildPad(gwPadCluster{}, objs, []int{0, 1}, gwTestClock(), cov, nil)
+
+	if len(pad.Spawns) != 1 {
+		t.Fatalf("1 spawn expected (A drops at 911 frames), got %d: %+v", len(pad.Spawns), pad.Spawns)
+	}
+	if len(picks) != 1 {
+		t.Fatalf("1 completed occupancy expected (B), got %d: %+v", len(picks), picks)
+	}
+	if !cov.Balanced() {
+		t.Fatalf("unbalanced coverage: %+v", cov)
+	}
+}
+
+// TestGwBuildPadKeepsRealRespawnWellPastTheLead (LOCAL-CHANGE (infinite-theater-3d)) : a real item
+// A, proven taken (dated) before its same-tag follower B is created 60 s later — a grenade
+// dispenser's own respawn cycle, far outside the placeholder's ~30.2 s lead and its 0.18 s margin
+// — must NOT be read as a placeholder: both keep their occupancy.
+func TestGwBuildPadKeepsRealRespawnWellPastTheLead(t *testing.T) {
+	objs := []gwPickupObject{
+		gwTestPlaceholderObj(1_000_000, gwPickupStatusDated, 5_000_000, true), // A: taken at 5s, before B
+		gwTestPlaceholderObj(61_000_000, gwPickupStatusNever, 0, false),       // B: 60s later, still present
+	}
+	cov := &GroundWeaponCoverage{}
+	pad, picks := gwBuildPad(gwPadCluster{}, objs, []int{0, 1}, gwTestClock(), cov, nil)
+
+	if len(pad.Spawns) != 2 {
+		t.Fatalf("2 spawns expected (both are real), got %d: %+v", len(pad.Spawns), pad.Spawns)
+	}
+	if len(picks) != 1 {
+		t.Fatalf("1 completed occupancy expected (A, dated; B still present), got %d: %+v", len(picks), picks)
+	}
+	if !cov.Balanced() {
+		t.Fatalf("unbalanced coverage: %+v", cov)
+	}
+}
+
+// TestGwBuildPadWouldHaveMisreadOldFifteenThreeSecondConstant (LOCAL-CHANGE (infinite-theater-3d))
+// : a same-tag follower 15.3 s after A, with A proven taken (dated) before it — a real respawn, not
+// a placeholder pair, since the placeholder's lead is about 30.2 s, not 15.32 s. The OLD constant
+// (919 frames at a wrongly assumed 60 fps, ~15.32 s) would have misread this gap as the
+// placeholder's own signature and dropped A; the corrected ~30.2 s lead does not, so both items
+// keep their occupancy.
+func TestGwBuildPadWouldHaveMisreadOldFifteenThreeSecondConstant(t *testing.T) {
+	objs := []gwPickupObject{
+		gwTestPlaceholderObj(1_000_000, gwPickupStatusDated, 5_000_000, true),      // A: taken at 5s, before B
+		gwTestPlaceholderObj(16_320_000, gwPickupStatusNever, 0, false),            // B: 15.32s later
+	}
+	cov := &GroundWeaponCoverage{}
+	pad, picks := gwBuildPad(gwPadCluster{}, objs, []int{0, 1}, gwTestClock(), cov, nil)
+
+	if len(pad.Spawns) != 2 {
+		t.Fatalf("2 spawns expected (both are real, not a placeholder pair), got %d: %+v", len(pad.Spawns), pad.Spawns)
+	}
+	if len(picks) != 1 {
+		t.Fatalf("1 completed occupancy expected (A, dated; B still present), got %d: %+v", len(picks), picks)
 	}
 	if !cov.Balanced() {
 		t.Fatalf("unbalanced coverage: %+v", cov)

@@ -387,16 +387,27 @@ func gwNearRoundReset(tUS uint64, resetsUS []uint64) (uint64, bool) {
 	return 0, false
 }
 
-// gwPlaceholderLifetimeUS (LOCAL-CHANGE (infinite-theater-3d)) is the placeholder's own measured
-// lifetime: about 919 frames at 60 fps between a placeholder's creation and the real item's that
-// follows it (CONFIRMED by the Library's film-item-economy.md section 1b — the same fact that
-// motivates this whole rule, see [gwDropPlaceholderMembers]'s doc comment). gwPlaceholderGapMarginUS
-// is a margin over it: wide enough for the fact's own "about", far short of a real item's own
-// respawn cycle (tens of seconds in every measured match, e.g. the rack-respawn case this rule
-// also has to keep). Neither value is fitted to any one film; both come from the fact itself.
+// gwPlaceholderLeadUS (LOCAL-CHANGE (infinite-theater-3d)) is the placeholder's own measured
+// lead: about 30 s between a placeholder's creation and the real item's that follows it, per the
+// Library's film-item-economy.md section 1b (the same fact that motivates this whole rule, see
+// [gwDropPlaceholderMembers]'s doc comment) — the exact game constant behind "about 30 s" is not
+// yet decoded (INFERRED), and this is the Library's open question. Measured directly, on the
+// document's own 33 ms frames ([DefaultFrameIntervalMS]), over 13 placeholder-to-item pairs in
+// two Live Fire films (19628ee2, 343ac86b): eleven gaps of 918 or 919 frames (30.29 to 30.33 s)
+// and two of 911 or 912 frames (30.06 to 30.10 s) — CONFIRMED range 30.06 s to 30.33 s.
+//
+// gwPlaceholderGapMarginUS is a margin over the lead, sized from the measured spread (30.06 s to
+// 30.33 s, so up to 0.14 s either side of the 30.2 s center) plus one document frame of sampling
+// tolerance on each side (0.033 s) — about 0.17 s, rounded up to 0.18 s. It must stay well short
+// of a real item's OWN respawn cycle (tens of seconds in every measured match: 30.5 s for a
+// grenade dispenser, 60 s and more for a pad — and those are the gap from a real item to the NEXT
+// PLACEHOLDER, at the earliest, which is exactly the gap this rule reads) — 0.18 s clears the
+// grenade dispenser's 30.5 s by 0.32 s, and clears the rack-respawn case's own 30.0 s test gap
+// (TestGwBuildPadKeepsBothAfterRealPickup) by 0.02 s, without needing to reach 1.0 s. Neither
+// value is fitted to any one film; both come from the measured fact and its own data spread.
 const (
-	gwPlaceholderLifetimeUS  = 919 * 1_000_000 / 60 // ~15.32 s
-	gwPlaceholderGapMarginUS = 2_000_000            // 2 s
+	gwPlaceholderLeadUS      = 30_200_000 // 30.2 s, about 919 document frames of 33 ms
+	gwPlaceholderGapMarginUS = 180_000    // 0.18 s
 )
 
 // gwIsPlaceholderGap (LOCAL-CHANGE (infinite-theater-3d)) reports whether a follower arriving
@@ -414,9 +425,9 @@ const (
 // pass, dropped correctly). The gap check runs first and settles the follower-at-reset case
 // first, so it only applies to a true pair of the placeholder's own tag.
 func gwIsPlaceholderGap(gapUS uint64) bool {
-	d := gapUS - gwPlaceholderLifetimeUS
-	if gapUS < gwPlaceholderLifetimeUS {
-		d = gwPlaceholderLifetimeUS - gapUS
+	d := gapUS - gwPlaceholderLeadUS
+	if gapUS < gwPlaceholderLeadUS {
+		d = gwPlaceholderLeadUS - gapUS
 	}
 	return d <= gwPlaceholderGapMarginUS
 }
