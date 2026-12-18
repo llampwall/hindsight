@@ -148,6 +148,30 @@ Reviewed by fable-release-helper the same day; its points are folded in.
 - Gate: identical picture with every instance drawn; then the step 4 checks, and the same step 1 table on
   Recharge and Live Fire before the default ever flips.
 
+**Rounds for 2a** (after the measured numbers; fable-release-helper's third review folded in):
+
+1. **Inventory and the swap, no queries.** List what the 40 batches hold (structural pieces vs small
+   props, triangles and bounds per object). Build the draw-list swap:
+   - The main scene pass is marked by an explicit flag set by the code that drives the passes, around
+     that one render. The swap never keys on `camera === main`: the outline mask and the exposure meter
+     may render with the main camera too.
+   - The swap covers the front batch, its prepass sibling and its back-face sibling inside that pass, or
+     the saving is a third of the measured one. Three may rebuild its list in each sibling's
+     `onBeforeRender`, so our list goes in after that for each one, and three's goes back after the last.
+   - Visibility state is kept per placed object (or cluster), never per batch instance id: the level
+     pick moves an object between detail-level batches, and a state on the instance id would reset or
+     go stale on a level switch. Each unit's box comes from the object at its finest level, and the state
+     maps to whichever instance is current when the list is built.
+   - Gate, two cases: switch off gives the same picture, triangles and frame time; switch on with every
+     unit forced visible gives the same picture and the same triangle count through our own list.
+2. **The query loop.** Its first read reports CPU ms per 1,000 queries before any tuning (each query is
+   its own draw call through ANGLE; the frame has 4 to 5 ms of CPU today). The hierarchy keeps the count
+   down: a hidden 8 m cell is one query for everything in it, only passing cells open their units.
+   The loop's state is on a hook (units, queried this frame, kept, frames to settle after a cut), and
+   the lead reads the realized triangles while playing in first person as soon as it exists, before
+   any polish: if motion keeps most of the map drawn, the budget, N and cluster size change.
+3. **Polish and the step 4 checks**, then the Recharge and Live Fire tables.
+
 The merged map (2.3 M) follows as step 2b, below, unchanged.
 
 ### 2b. The merged map drawn by cell
