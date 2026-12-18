@@ -312,7 +312,10 @@ instanced batches are hidden; the merged map stays. Every placement restored aft
 - **Per-instance visibility is worth up to about 4.5 ms** for the instanced batches at this view (the
   exact ceiling: no inflation, no hold frames, paused). What a conservative per-instance system realizes
   lies between 1.5 and 4.5 ms; the census can measure that figure next (each instance's inflated box
-  against the map's depth), and it decides whether 2a is built.
+  against the map's depth), and it decides whether 2a is built. The census reports it per row as
+  `instancedConservativeInstances` / `instancedConservativeInstanceTriangles` (of
+  `instancedFrustumInstances`), and `__it3dCensusHide({ mode: 'instanceConservative' })` hides outside it
+  for the paired scene-pass read. Not yet read on the app.
 
 ## What it might save
 

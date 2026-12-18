@@ -14,7 +14,12 @@
  * batches (every visible BatchedMesh but the prepass, back and shadow siblings) are counted beside
  * them (`instanced*`): each visible instance at the level it draws now is an item on the same grid,
  * and they occlude in both the id render and the queries. `levelCells` gives the same for the level
- * pick's own 8 m cells.
+ * pick's own 8 m cells. Per instance (once per census, on the first row's depth, the same on every
+ * row): `instancedFrustumInstances` (instance boxes in the frustum) and, of those,
+ * `instancedConservativeInstances` / `...InstanceTriangles`: each instance's own world box (its current
+ * level's bounds under its instance matrix, `instanceWorldBox`) grown by `inflate`, queried against the
+ * map's depth like the cell boxes (renders of 2000, answers polled across frames, unresolved counted
+ * visible: `instancedConservativeUnresolved`), or holding the camera.
  *
  * The id renders draw world-space, de-indexed triangles with the id on each vertex, in chunks of
  * 500k triangles (one draw each, freed after), never a draw per surface or cell: those renders froze
@@ -38,11 +43,12 @@
  * The cell census reports how the source filter went (`sourceBreakdown`), so 0 sources says which
  * test failed. Results also land on `window.__it3dCensusLast`.
  *
- * `window.__it3dCensusHide({ mode: 'exact' | 'conservative', cellSize? })` measures the prize of
- * culling the instanced batches (the plan's 2a) on a paused view: for every batch the LAST cell census
- * counted, it records each instance's visibility, then hides every instance visible now and outside the
- * chosen set: `exact`, instances with a pixel in the id render; `conservative`, instances in a cell that
- * passed (the row of `cellSize`, or the last row). Returns { batches, hidden, hiddenTriangles,
+ * `window.__it3dCensusHide({ mode: 'exact' | 'conservative' | 'instanceConservative', cellSize? })`
+ * measures the prize of culling the instanced batches (the plan's 2a) on a paused view: for every batch
+ * the LAST cell census counted, it records each instance's visibility, then hides every instance visible
+ * now and outside the chosen set: `exact`, instances with a pixel in the id render; `conservative`,
+ * instances in a cell that passed (the row of `cellSize`, or the last row); `instanceConservative`,
+ * instances whose own inflated box passed (no cell size). Returns { batches, hidden, hiddenTriangles,
  * keptTriangles }. `.restore()` puts back exactly the recorded visibility (the level pick owns it) and
  * does nothing when no hide is applied; a second hide, or a new cell census, restores first.
  * `setVisibleAt` raises three r170's `_visibilityChanged`, so each batch rebuilds its draw list on the
@@ -377,6 +383,29 @@ export function groupItemsByCell(items: readonly BoxItem[], size: number, prefix
 }
 
 /**
+ * instanceWorldBox: an instance's world-space box, from its current geometry's local bounds under its
+ * world matrix (the instance matrix times the batch's `matrixWorld`; the eight corners transformed),
+ * grown by `inflate` metres on every side. An empty local box stays empty.
+ */
+export function instanceWorldBox(local: THREE.Box3, matrix: THREE.Matrix4, inflate = 0, out = new THREE.Box3()): THREE.Box3 {
+  out.copy(local).applyMatrix4(matrix)
+  return inflate > 0 && !out.isEmpty() ? out.expandByScalar(inflate) : out
+}
+
+/**
+ * setsByBatch: the picked items (indexes into `items`) as one set of instance ids per batch, the shape
+ * `__it3dCensusHide` keeps (every mode hides the instances visible now and outside its batch's set).
+ */
+export function setsByBatch(batchCount: number, items: readonly { batch: number; instance: number }[], picked: Iterable<number>): Set<number>[] {
+  const sets = Array.from({ length: batchCount }, () => new Set<number>())
+  for (const i of picked) {
+    const it = items[i]
+    if (it) sets[it.batch].add(it.instance)
+  }
+  return sets
+}
+
+/**
  * TriangleChunker: world-space triangles, de-indexed, each vertex carrying its id as RGB bytes, in
  * fixed buffers of `maxTriangles`. A chunk is ONE draw: the id renders were one draw group per
  * surface per cell (and one mesh per back surface), and the app froze for 113 s and 148 s inside
@@ -540,6 +569,17 @@ export interface CellCensusRow {
   /** Instances with at least one pixel in the id render, and their triangles. */
   instancesSeen: number
   instancesSeenTriangles: number
+  /**
+   * Per instance (independent of the row's cell size: one set of queries per census, against the same
+   * depth every row lays): instances whose box intersects the frustum; of those, the ones whose own
+   * world box grown by `inflate` passes an occlusion query against the map's depth (merged map and
+   * instanced batches) or holds the camera, and their triangles; and their queries never answered
+   * (counted visible). The figure that decides culling step 2a.
+   */
+  instancedFrustumInstances: number
+  instancedConservativeInstances: number
+  instancedConservativeInstanceTriangles: number
+  instancedConservativeUnresolved: number
 }
 
 /**
@@ -598,13 +638,18 @@ export interface BackCensusResult {
 
 type BackCensusFn = ((opts?: { cube?: boolean }) => Promise<BackCensusResult>) & { reset(): void }
 
-/** What `__it3dCensusHide` did: the totals, the set used, and the cell size of a conservative set. */
+/** The sets `__it3dCensusHide` keeps visible. */
+export type CensusHideMode = 'exact' | 'conservative' | 'instanceConservative'
+
+const HIDE_MODES: readonly CensusHideMode[] = ['exact', 'conservative', 'instanceConservative']
+
+/** What `__it3dCensusHide` did: the totals, the set used, and the cell size of a conservative cell set. */
 export interface CensusHideResult extends HideTotals {
-  mode: 'exact' | 'conservative'
+  mode: CensusHideMode
   cellSize: number | null
 }
 
-type CensusHideFn = ((opts: { mode: 'exact' | 'conservative'; cellSize?: number }) => CensusHideResult) & { restore(): boolean }
+type CensusHideFn = ((opts: { mode: CensusHideMode; cellSize?: number }) => CensusHideResult) & { restore(): boolean }
 
 declare global {
   interface Window {
@@ -757,6 +802,8 @@ interface InstancedItem extends BoxItem {
   start: number
   count: number
   matrix: THREE.Matrix4
+  /** Its current geometry's local bounds (shared by the instances drawing that geometry). */
+  local: THREE.Box3
 }
 
 /**
@@ -798,8 +845,8 @@ async function instancedItems(root: THREE.Object3D): Promise<{ batches: Instance
       }
       batch.getMatrixAt(i, local)
       const matrix = new THREE.Matrix4().multiplyMatrices(batch.matrixWorld, local)
-      box.copy(lb).applyMatrix4(matrix)
-      items.push({ batch: bi, instance: i, start: range.start, count: range.count, matrix, min: box.min.toArray(), max: box.max.toArray(), triangles: range.count / 3 })
+      instanceWorldBox(lb, matrix, 0, box)
+      items.push({ batch: bi, instance: i, start: range.start, count: range.count, matrix, local: lb, min: box.min.toArray(), max: box.max.toArray(), triangles: range.count / 3 })
       if (items.length % 20_000 === 0) await macrotask()
     }
   }
@@ -1053,6 +1100,8 @@ interface RowSets {
 interface CensusSets {
   batches: THREE.BatchedMesh[]
   rows: RowSets[]
+  /** Per batch, the instances whose own inflated box passed its query or holds the camera. */
+  instanceConservative: Set<number>[]
 }
 
 let censusSets: CensusSets | null = null
@@ -1062,12 +1111,12 @@ const censusHide = new CensusHide()
  * hideOutsideSet: `__it3dCensusHide` (see the header). The conservative set is the row of `cellSize`,
  * or the last row's. Each batch is read through three's fields (`_instanceInfo`), so a live copy works.
  */
-function hideOutsideSet(mode: 'exact' | 'conservative', cellSize?: number): CensusHideResult {
+function hideOutsideSet(mode: CensusHideMode, cellSize?: number): CensusHideResult {
   const sets = censusSets
   if (!sets || sets.rows.length === 0) throw new Error('census hide: no cell census with instanced batches yet')
-  const row = cellSize === undefined ? sets.rows[sets.rows.length - 1] : sets.rows.find((r) => r.cellSize === cellSize)
+  const row = cellSize === undefined || mode === 'instanceConservative' ? sets.rows[sets.rows.length - 1] : sets.rows.find((r) => r.cellSize === cellSize)
   if (!row) throw new Error(`census hide: no row of ${cellSize} m (rows: ${sets.rows.map((r) => r.cellSize).join(', ')})`)
-  const keep = mode === 'exact' ? row.exact : row.conservative
+  const keep = mode === 'exact' ? row.exact : mode === 'conservative' ? row.conservative : sets.instanceConservative
   const totals = censusHide.apply(sets.batches.map((batch, b) => {
     const tables = batch as unknown as BatchTables
     return {
@@ -1111,6 +1160,7 @@ async function cellCensus(renderer: THREE.WebGLRenderer, root: THREE.Object3D, c
   leveled.forEach((i, k) => { levelCellOf[i] = levelGroups.cellOf[k] })
   let levelCells: LevelCellFigures | null = null
   const hideSets: RowSets[] = []
+  let perInstance: { frustumInstances: number; passed: Set<number>[]; count: number; triangles: number; unresolved: number } | null = null
   const box = new THREE.Box3()
   const inFrustum = (c: Cell) => frustum.intersectsBox(box.set(box.min.fromArray(c.min), box.max.fromArray(c.max)))
   try {
@@ -1173,11 +1223,32 @@ async function cellCensus(renderer: THREE.WebGLRenderer, root: THREE.Object3D, c
       for (const i of seenItems) { instSeenCells.add(instCells.cellOf[i]); seenItemTriangles += inst.items[i].triangles }
       // The sets `__it3dCensusHide` keeps: per batch, the instances with a pixel, and those in a
       // conservative cell of this row's size.
-      const exact = inst.batches.map(() => new Set<number>())
-      for (const i of seenItems) exact[inst.items[i].batch].add(inst.items[i].instance)
-      const conservative = inst.batches.map(() => new Set<number>())
-      inst.items.forEach((it, i) => { if (instVisible.has(instCells.cellOf[i])) conservative[it.batch].add(it.instance) })
+      const exact = setsByBatch(inst.batches.length, inst.items, seenItems)
+      const conservative = setsByBatch(inst.batches.length, inst.items, inst.items.map((_, i) => i).filter((i) => instVisible.has(instCells.cellOf[i])))
       hideSets.push({ cellSize, exact, conservative })
+      // Per instance, once: every row lays the same depth (only the ids differ), so the first row's serves.
+      if (!perInstance) {
+        const near: number[] = []
+        const instBoxes: { key: number; box: THREE.Box3 }[] = []
+        let frustumInstances = 0
+        inst.items.forEach((it, i) => {
+          if (!frustum.intersectsBox(box.set(box.min.fromArray(it.min), box.max.fromArray(it.max)))) return
+          frustumInstances++
+          const b = instanceWorldBox(it.local, it.matrix, inflate)
+          if (b.distanceToPoint(eye) <= cam.near * 4) near.push(i)
+          else instBoxes.push({ key: i, box: b })
+        })
+        stage(`instances: ${instBoxes.length} queries (${frustumInstances} in the frustum)`)
+        const q = await queryBoxes(renderer, gl, cam, target, saved, instBoxes)
+        const passed = [...near, ...q.visible]
+        perInstance = {
+          frustumInstances,
+          passed: setsByBatch(inst.batches.length, inst.items, passed),
+          count: passed.length,
+          triangles: passed.reduce((t, i) => t + inst.items[i].triangles, 0),
+          unresolved: q.unresolved,
+        }
+      }
       rows.push({
         cellSize, inflate, totalCells: grid.cells.length, totalTriangles: grid.triangles,
         frustumCells, frustumTriangles,
@@ -1189,6 +1260,10 @@ async function cellCensus(renderer: THREE.WebGLRenderer, root: THREE.Object3D, c
         instancedExactCells: instSeenCells.size, instancedExactTriangles: sum(instCells.cells, instSeenCells),
         instancedConservativeCells: instVisible.size, instancedConservativeTriangles: sum(instCells.cells, instVisible),
         instancesSeen: seenItems.size, instancesSeenTriangles: seenItemTriangles,
+        instancedFrustumInstances: perInstance.frustumInstances,
+        instancedConservativeInstances: perInstance.count,
+        instancedConservativeInstanceTriangles: perInstance.triangles,
+        instancedConservativeUnresolved: perInstance.unresolved,
       })
       if (!levelCells && levelGroups.cells.length > 0) {
         const lc = levelGroups.cells
@@ -1204,7 +1279,7 @@ async function cellCensus(renderer: THREE.WebGLRenderer, root: THREE.Object3D, c
     target.dispose()
     restore(renderer, saved)
   }
-  censusSets = { batches: inst.batches.map((b) => b.batch), rows: hideSets }
+  censusSets = { batches: inst.batches.map((b) => b.batch), rows: hideSets, instanceConservative: perInstance?.passed ?? inst.batches.map(() => new Set<number>()) }
   return { surfaces: sources.length, sourceBreakdown: breakdown, width: w, height: h, camera: pose, rows, instanced, levelCells, ms: Math.round(performance.now() - start) }
 }
 
@@ -1314,6 +1389,8 @@ export function installMapCensus(renderer: THREE.WebGLRenderer, scene: THREE.Obj
   // The app build publishes its lookups; a live copy (`live`, see `deps`) never does: its own module
   // state is empty, so it reads the app's, or rebuilds them from the scene on a build without them.
   if (!live) window.__it3dCensusDeps = { drawersOf, drawnBy, backSourcesOf }
+  // A hide applied by an earlier copy is put back before its handle is replaced (only it holds the record).
+  window.__it3dCensusHide?.restore()
   window.__it3dCellCensus = (opts = {}) => censusGate.run(async () => {
     // The census reads the instances visible now: a hide still applied is put back first.
     censusHide.restore()
@@ -1330,9 +1407,9 @@ export function installMapCensus(renderer: THREE.WebGLRenderer, scene: THREE.Obj
   })) as BackCensusFn
   back.reset = () => backSeen.reset()
   window.__it3dBackCensus = back
-  const hide = ((opts: { mode: 'exact' | 'conservative'; cellSize?: number }) => {
+  const hide = ((opts: { mode: CensusHideMode; cellSize?: number }) => {
     if (censusGate.running) throw new Error('census busy')
-    if (opts?.mode !== 'exact' && opts?.mode !== 'conservative') throw new Error("census hide: mode is 'exact' or 'conservative'")
+    if (!HIDE_MODES.includes(opts?.mode)) throw new Error(`census hide: mode is one of ${HIDE_MODES.join(', ')}`)
     return hideOutsideSet(opts.mode, opts.cellSize)
   }) as CensusHideFn
   hide.restore = () => censusHide.restore()

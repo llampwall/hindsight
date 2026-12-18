@@ -2,7 +2,7 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 
-import { BackSeen, buildCellGrid, buildCellGridYielding, cellKeyOf, censusCamera, censusSize, CensusGate, CensusHide, decodeId, encodeId, groupItemsByCell, idsInPixels, instanceRangeOf, instancesToHide, recordVisibility, restoreVisibility, TriangleChunker, withTimeout } from './mapCensus3d'
+import { BackSeen, buildCellGrid, buildCellGridYielding, cellKeyOf, censusCamera, censusSize, CensusGate, CensusHide, decodeId, encodeId, groupItemsByCell, idsInPixels, instanceRangeOf, instancesToHide, instanceWorldBox, recordVisibility, restoreVisibility, setsByBatch, TriangleChunker, withTimeout } from './mapCensus3d'
 
 /** A fake batch: three r170's setVisibleAt/getVisibleAt semantics on a plain array, counting writes. */
 function fakeBatch(visible: boolean[]) {
@@ -55,6 +55,20 @@ describe('mapCensus3d census hide', () => {
     expect(hide.applied).toBe(false)
   })
 
+  it('keeps one set per batch from picked items (the instanceConservative hide set)', () => {
+    const items = [{ batch: 0, instance: 4 }, { batch: 1, instance: 0 }, { batch: 0, instance: 2 }, { batch: 1, instance: 7 }]
+    const sets = setsByBatch(3, items, [0, 3, 2])
+    expect(sets.map((s) => [...s].sort())).toEqual([[2, 4], [7], []])
+    // Hiding against it: visible instances outside the batch's set go, the recorded state comes back.
+    const a = fakeBatch([true, true, true, false, true])
+    const hide = new CensusHide()
+    const totals = hide.apply([{ target: a, count: 5, keep: sets[0], trianglesOf: () => 1 }])
+    expect(totals.hidden).toBe(2)
+    expect(a.state).toEqual([false, false, true, false, true])
+    hide.restore()
+    expect(a.state).toEqual([true, true, true, false, true])
+  })
+
   it('puts back what it hid when a batch throws mid-apply', () => {
     const a = fakeBatch([true, true])
     const c = fakeBatch([true])
@@ -72,6 +86,31 @@ describe('mapCensus3d census hide', () => {
 function surface(points: number[][], index: number[], matrix = new THREE.Matrix4()) {
   return { position: new THREE.BufferAttribute(new Float32Array(points.flat()), 3), index, matrixWorld: matrix }
 }
+
+describe('mapCensus3d instance boxes', () => {
+  const local = new THREE.Box3(new THREE.Vector3(-1, 0, -2), new THREE.Vector3(1, 3, 2))
+
+  it('moves the local bounds by the instance matrix and inflates every side', () => {
+    const m = new THREE.Matrix4().makeTranslation(10, 20, 30)
+    const b = instanceWorldBox(local, m, 0.25)
+    expect(b.min.toArray()).toEqual([8.75, 19.75, 27.75])
+    expect(b.max.toArray()).toEqual([11.25, 23.25, 32.25])
+    expect(local.min.toArray()).toEqual([-1, 0, -2])
+  })
+
+  it('bounds every corner under rotation and scale', () => {
+    // A quarter turn about Y swaps x and z extents; scale 2 doubles them.
+    const m = new THREE.Matrix4().compose(new THREE.Vector3(), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2), new THREE.Vector3(2, 2, 2))
+    const b = instanceWorldBox(local, m)
+    for (const [got, want] of [[b.min.toArray(), [-4, 0, -2]], [b.max.toArray(), [4, 6, 2]]] as const) {
+      got.forEach((v, k) => expect(v).toBeCloseTo(want[k], 6))
+    }
+  })
+
+  it('leaves an empty box empty', () => {
+    expect(instanceWorldBox(new THREE.Box3(), new THREE.Matrix4(), 0.25).isEmpty()).toBe(true)
+  })
+})
 
 describe('mapCensus3d instanced parts', () => {
   const tables = {
