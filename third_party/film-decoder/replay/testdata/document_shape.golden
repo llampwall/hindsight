@@ -1,9 +1,9 @@
 # EMPREINTE DE FORME DU DOCUMENT DE REJEU — fige par document_shape_test.go.
 # Ne s'edite JAMAIS a la main : regeneration decrite en tete de ce test.
 schema 158
-empreinte-stockee 715a34d92c6f0099
-empreinte-servie 715a34d92c6f0099
-empreinte-cuite 99e029f70ff9135a
+empreinte-stockee 4143218936b21c15
+empreinte-servie 4143218936b21c15
+empreinte-cuite f40a31e4e933ca66
 empreinte-cuite-regle 4
 
 AbilityCharge
@@ -461,6 +461,7 @@ EquipmentEpisode
   EndRead json:"endRead,omitempty" bool
   Fam json:"fam" string
   K json:"k,omitempty" int
+  Q json:"q,omitempty" [][2]int
   Slot json:"slot" uint32
   T0 json:"t0" int
   T1 json:"t1" int
