@@ -231,14 +231,41 @@ export function censusCamera(live: CameraLike): THREE.PerspectiveCamera {
   return cam
 }
 
-/** One census at a time: a call while another runs rejects at once with "census busy". */
+/**
+ * withTimeout settles with `promise`, or rejects with `<label> timed out` after `ms`. A census wait
+ * that never settles (on the app, 2026-12-17, one call waited more than 10 minutes with the page
+ * otherwise responsive) must fail with its stage named, never hang.
+ */
+export function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms} ms`)), ms) })
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer))
+}
+
+/** The census stage in progress (`window.__it3dCensusStage`), for a reader polling a long call. */
+function stage(name: string): void {
+  if (typeof window !== 'undefined') window.__it3dCensusStage = `${name} ${Math.round(performance.now())}`
+}
+
+/** A whole census call's limit: past it the call fails and the gate opens again. */
+const CENSUS_LIMIT_MS = 240_000
+
+/**
+ * One census at a time: a call while another runs rejects at once with "census busy". A call that
+ * outlives `limitMs` rejects and frees the gate (its work may still finish in the background; its
+ * result is dropped).
+ */
 export class CensusGate {
   private busy = false
+  private readonly limitMs: number
+  constructor(limitMs = CENSUS_LIMIT_MS) {
+    this.limitMs = limitMs
+  }
   async run<T>(fn: () => Promise<T>): Promise<T> {
     if (this.busy) throw new Error('census busy')
     this.busy = true
     try {
-      return await fn()
+      return await withTimeout(fn(), this.limitMs, 'census')
     } finally {
       this.busy = false
     }
@@ -329,6 +356,10 @@ declare global {
     __it3dCellCensus?: (opts?: { cellSizes?: number[]; inflate?: number }) => Promise<CellCensusResult>
     __it3dBackCensus?: BackCensusFn
     __it3dCensusLast?: CellCensusResult | BackCensusResult
+    /** The stage a census call is in, with the page clock (ms) when it began. */
+    __it3dCensusStage?: string
+    /** The app's lookups, for a census copy run live (see `deps`). */
+    __it3dCensusDeps?: CensusDeps
   }
 }
 
@@ -376,8 +407,61 @@ function readableIndex(mesh: THREE.Mesh): ArrayLike<number> | null {
   return index && index.array.length >= index.count && index.count > 0 ? index.array : null
 }
 
+/**
+ * The app's own lookups the census reads (which merged mesh draws a surface, which surfaces a back
+ * mesh covers). The app build publishes them on `window.__it3dCensusDeps` at install; a copy of this
+ * module bundled and run live (`node tools/live-scene.mjs mapCensus3d.ts "..."`) has its own, empty
+ * module state, so it reads the app's through that handle. That lets the census be changed and rerun
+ * on the running app without a rebuild.
+ */
+interface CensusDeps {
+  drawersOf: typeof drawersOf
+  drawnBy: typeof drawnBy
+  backSourcesOf: typeof backSourcesOf
+}
+
+function deps(): CensusDeps {
+  return (typeof window !== 'undefined' ? window.__it3dCensusDeps : undefined) ?? attributeDeps
+}
+
+/**
+ * The lookups rebuilt from the scene alone, for a live copy run on a build that publishes none: a
+ * merged mesh and a back mesh read their surfaces' own `position` attribute (`layeredBatch3d`
+ * `drawOnce`, `backFaces3d`: grouped by that attribute), so a mesh drawing a surface is one that shares
+ * it. Set by `scanByAttribute` before each call.
+ */
+let attributeScan: { merged: Map<unknown, THREE.Object3D[]>; backs: Map<unknown, THREE.Mesh[]> } | null = null
+
+function scanByAttribute(root: THREE.Object3D): void {
+  const merged = new Map<unknown, THREE.Object3D[]>()
+  const backsByAttr = new Map<unknown, THREE.Object3D[]>()
+  const surfaces: THREE.Mesh[] = []
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh
+    if (!mesh.isMesh) return
+    const position = mesh.geometry?.getAttribute('position')
+    if (!position) return
+    if (mesh.name === MERGED_MAP_NAME) merged.set(position, [...(merged.get(position) ?? []), mesh])
+    else if (mesh.name === BACK_FACE_NAME) backsByAttr.set(position, [...(backsByAttr.get(position) ?? []), mesh])
+    else if (mesh.name !== 'depth-prepass') surfaces.push(mesh)
+  })
+  const backs = new Map<unknown, THREE.Mesh[]>()
+  for (const s of surfaces) {
+    for (const b of backsByAttr.get(s.geometry.getAttribute('position')) ?? []) backs.set(b, [...(backs.get(b) ?? []), s])
+  }
+  attributeScan = { merged, backs }
+}
+
+const attributeDeps: CensusDeps = {
+  drawersOf: (mesh) => attributeScan?.merged.get((mesh as THREE.Mesh).geometry?.getAttribute('position')) ?? [],
+  drawnBy: () => null,
+  backSourcesOf: (mesh) => attributeScan?.backs.get(mesh),
+}
+
 /** The hidden surfaces a visible merged-map mesh draws (one traversal per call), and how the filter went. */
 function mergedSources(scene: THREE.Object3D): { sources: THREE.Mesh[]; breakdown: SourceBreakdown } {
+  if (deps() === attributeDeps) scanByAttribute(scene)
+  const { drawersOf } = deps()
   const out: THREE.Mesh[] = []
   const breakdown: SourceBreakdown = { hiddenMeshes: 0, withDrawers: 0, withMergedDrawer: 0, chainVisible: 0, readableIndex: 0 }
   scene.traverse((o) => {
@@ -456,7 +540,8 @@ async function compileCensus(renderer: THREE.WebGLRenderer, camera: THREE.Camera
   const g = new THREE.BoxGeometry()
   for (const m of [idMaterial(1, THREE.FrontSide), idMaterial(1, THREE.DoubleSide), idMaterial(1, THREE.BackSide), depthOnlyMaterial(THREE.FrontSide), boxMaterial()]) scene.add(new THREE.Mesh(g, m))
   try {
-    await renderer.compileAsync(scene, camera)
+    // compileAsync never settled once on the app; past the limit the first draw links them instead.
+    await withTimeout(renderer.compileAsync(scene, camera), 10_000, 'census compile').catch((e: unknown) => console.warn(`3D replay: ${String(e)}; linking at first draw`))
   } finally {
     disposeTemp(scene)
     g.dispose()
@@ -495,6 +580,7 @@ async function cellCensus(renderer: THREE.WebGLRenderer, root: THREE.Object3D, c
   const dir = cam.getWorldDirection(new THREE.Vector3())
   const pose = { position: eye.toArray(), direction: dir.toArray() }
   if (sources.length === 0) return { surfaces: 0, sourceBreakdown: breakdown, width: w, height: h, camera: pose, rows: [], ms: Math.round(performance.now() - start) }
+  stage('cells: compile')
   await compileCensus(renderer, cam)
   const saved = save(renderer)
   const target = newTarget(w, h)
@@ -505,6 +591,7 @@ async function cellCensus(renderer: THREE.WebGLRenderer, root: THREE.Object3D, c
   try {
     for (const cellSize of cellSizes) {
       await macrotask()
+      stage(`cells ${cellSize} m: grid`)
       const grid = await buildCellGridYielding(sources.map((s) => ({ position: s.geometry.getAttribute('position'), index: readableIndex(s) as ArrayLike<number>, matrixWorld: s.matrixWorld })), cellSize, macrotask)
       await macrotask()
       const scene = new THREE.Scene()
@@ -520,7 +607,9 @@ async function cellCensus(renderer: THREE.WebGLRenderer, root: THREE.Object3D, c
         scene.add(mesh)
       })
       const seen = new Set<number>()
+      stage(`cells ${cellSize} m: id render (${grid.cells.length} cells)`)
       renderIds(renderer, scene, cam, target, pixels).forEach((id) => seen.add(id - 1))
+      stage(`cells ${cellSize} m: boxes`)
       // Frustum and conservative figures, from each cell's box.
       const box = new THREE.Box3()
       const visible = new Set<number>()
@@ -553,6 +642,7 @@ async function cellCensus(renderer: THREE.WebGLRenderer, root: THREE.Object3D, c
       renderer.autoClear = saved.autoClear
       restore(renderer, saved)
       let pending = queries
+      stage(`cells ${cellSize} m: ${queries.length} queries`)
       for (let tries = 0; pending.length > 0 && tries < 300; tries++) {
         await nextFrame()
         pending = pending.filter(({ cell, query }) => {
@@ -586,6 +676,8 @@ async function cellCensus(renderer: THREE.WebGLRenderer, root: THREE.Object3D, c
 /** The back faces present now: every source surface of a drawn `structure-back` mesh. */
 function backSources(root: THREE.Object3D): { sources: THREE.Mesh[]; batchBacks: number; unreadable: number } {
   const sources = new Set<THREE.Mesh>()
+  if (deps() === attributeDeps) scanByAttribute(root)
+  const { backSourcesOf, drawnBy } = deps()
   let batchBacks = 0, unreadable = 0
   root.traverse((o) => {
     if (o.name !== BACK_FACE_NAME) return
@@ -627,7 +719,9 @@ async function backCensus(renderer: THREE.WebGLRenderer, root: THREE.Object3D, c
       cameras.push(c)
     }
   } else cameras.push(cam)
+  stage('back: compile')
   await compileCensus(renderer, cam)
+  stage(`back: ${cameras.length} renders`)
   const saved = save(renderer)
   const target = newTarget(w, h)
   const pixels = new Uint8Array(w * h * 4)
@@ -672,16 +766,21 @@ async function backCensus(renderer: THREE.WebGLRenderer, root: THREE.Object3D, c
  * installMapCensus: `window.__it3dCellCensus` and `window.__it3dBackCensus` (see the header) on
  * this renderer, scene and main camera. Nothing runs until one is called.
  */
-export function installMapCensus(renderer: THREE.WebGLRenderer, scene: THREE.Object3D, camera: THREE.PerspectiveCamera): void {
+export function installMapCensus(renderer: THREE.WebGLRenderer, scene: THREE.Object3D, camera: THREE.PerspectiveCamera, live = false): void {
   if (typeof window === 'undefined') return
+  // The app build publishes its lookups; a live copy (`live`, see `deps`) never does: its own module
+  // state is empty, so it reads the app's, or rebuilds them from the scene on a build without them.
+  if (!live) window.__it3dCensusDeps = { drawersOf, drawnBy, backSourcesOf }
   window.__it3dCellCensus = (opts = {}) => censusGate.run(async () => {
     const result = await cellCensus(renderer, scene, camera, opts.cellSizes ?? [2, 4, 8], opts.inflate ?? 0.25)
     window.__it3dCensusLast = result
+    stage('done')
     return result
   })
   const back = ((opts: { cube?: boolean } = {}) => censusGate.run(async () => {
     const result = await backCensus(renderer, scene, camera, opts.cube === true)
     window.__it3dCensusLast = result
+    stage('done')
     return result
   })) as BackCensusFn
   back.reset = () => backSeen.reset()
