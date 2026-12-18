@@ -368,6 +368,20 @@ Unknown until step 1. INFERRED: if the room view sees only 10 to 20% of the map,
 roughly 7 ms of triangle cost goes away across the front faces, the prepass and the back faces, plus
 some of the shading. The busiest fight, which looks across open space, will gain less.
 
+## Never seen from play (Jordan, 2026-12-17)
+
+Jordan: Aquarius is surrounded by geometry nobody sees from inside; only a few skylights high up show
+the sky. That geometry is a static cut, cheaper than any per-frame query and additive to it:
+
+- Measure first: run the exact census from a spread of points players actually stand at (positions from
+  the match ledger across stored Aquarius films, plus spawns), union the seen sets, and report the
+  triangles never seen from any of them, by batch and by merged surface.
+- If that share is large, those pieces are drawn hidden (kept for the warm-up, raycasts and shadows as
+  the data needs) rather than deleted, from a per-map list built from the game's playable area (its
+  kill and soft-ceiling volumes, through libtool), never from a list picked by eye.
+- The same census settles the back-face question: back faces seen only through the skylights or through
+  gaps in our own geometry.
+
 ## Connections
 
 - The pins and the 28 instanced nodes at their finest (TODO item 1) are separate and add to this.
