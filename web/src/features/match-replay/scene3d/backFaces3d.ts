@@ -121,7 +121,17 @@ function backMesh(group: readonly THREE.Mesh[], geometry: THREE.BufferGeometry, 
   mesh.receiveShadow = false
   mesh.raycast = () => {}
   mesh.userData.noOutline = true
+  sourcesOfBack.set(mesh, group)
   return mesh
+}
+
+// The surfaces each back mesh covers, for the back-face census (mapCensus3d). A WeakMap, not
+// userData: `Object3D.copy` deep-copies userData through JSON.
+const sourcesOfBack = new WeakMap<THREE.Object3D, readonly THREE.Mesh[]>()
+
+/** backSourcesOf: the surfaces a plain back mesh covers (none for an instanced batch's back). */
+export function backSourcesOf(mesh: THREE.Object3D): readonly THREE.Mesh[] | undefined {
+  return sourcesOfBack.get(mesh)
 }
 
 /**

@@ -79,6 +79,7 @@ import type { MapModel, SurfaceModel } from './mapModel'
 import { screenFamilyState, setScreenFamily } from './screenFamily3d'
 import { buildPostFx, PASS_NAMES, type PostFx3d } from './postFx3d'
 import { armDrawCensusFrame, installDrawCensus } from './drawCensus3d'
+import { installMapCensus } from './mapCensus3d'
 import { currentPerfToggles, installPerfToggles, installSceneCensus, PERF_TOGGLES_DEFAULT, type PerfToggles } from './perfToggles3d'
 import { setMapTerms } from './mapTerms3d'
 import { painterSortStable, programGroupSort, rendererProgramKey, type OpaqueSortItem } from './opaqueSort3d'
@@ -853,6 +854,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.lighting.split.gpu = this.post.gpu // the shadow updates timed apart from the render they run in
     installPerfToggles()
     installSceneCensus(this.scene)
+    installMapCensus(this.renderer, this.scene, this.camera)
     installDrawCensus(this.renderer, this.post.gpu)
     // The knobs as read at the frame's start (bodyCull: the perf switch).
     installBodyCull(this.scene, () => this.knobs.bodyCull)
