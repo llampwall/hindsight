@@ -387,6 +387,40 @@ func gwNearRoundReset(tUS uint64, resetsUS []uint64) (uint64, bool) {
 	return 0, false
 }
 
+// gwPlaceholderLifetimeUS (LOCAL-CHANGE (infinite-theater-3d)) is the placeholder's own measured
+// lifetime: about 919 frames at 60 fps between a placeholder's creation and the real item's that
+// follows it (CONFIRMED by the Library's film-item-economy.md section 1b — the same fact that
+// motivates this whole rule, see [gwDropPlaceholderMembers]'s doc comment). gwPlaceholderGapMarginUS
+// is a margin over it: wide enough for the fact's own "about", far short of a real item's own
+// respawn cycle (tens of seconds in every measured match, e.g. the rack-respawn case this rule
+// also has to keep). Neither value is fitted to any one film; both come from the fact itself.
+const (
+	gwPlaceholderLifetimeUS  = 919 * 1_000_000 / 60 // ~15.32 s
+	gwPlaceholderGapMarginUS = 2_000_000            // 2 s
+)
+
+// gwIsPlaceholderGap (LOCAL-CHANGE (infinite-theater-3d)) reports whether a follower arriving
+// `gapUS` after a creation matches the placeholder's own measured lifetime rather than a real
+// item's respawn cycle.
+//
+// WHY THIS MUST OUTRANK THE DATED/UNKNOWN COMPARISON BELOW: a placeholder is never a pickable
+// item (the game fact this whole rule stands on), so a biped passing within [originDropMaxDist]
+// of it proves nothing about its removal — it is a player standing at the pad waiting for the
+// real item, which is exactly where and when a placeholder sits. That false "proof" previously
+// let a placeholder's `dated` status beat the comparison below and survive (19628ee2-51b3,
+// Live Fire Ranked Strongholds, pad 4: the placeholders at frame 675 and 4315 each had a nearby
+// pass before their followers at 1594 and 5234, 919 frames later — the placeholder's own
+// signature — while the 8865→9784 and 13415→14334 pairs of the SAME pad, with no such nearby
+// pass, dropped correctly). The gap check runs first and settles the follower-at-reset case
+// first, so it only applies to a true pair of the placeholder's own tag.
+func gwIsPlaceholderGap(gapUS uint64) bool {
+	d := gapUS - gwPlaceholderLifetimeUS
+	if gapUS < gwPlaceholderLifetimeUS {
+		d = gwPlaceholderLifetimeUS - gapUS
+	}
+	return d <= gwPlaceholderGapMarginUS
+}
+
 // gwDropPlaceholderMembers (LOCAL-CHANGE (infinite-theater-3d)) drops a pad's PLACEHOLDER
 // creations before anything builds occupancies from `members`, and rends, for the creations it
 // keeps ONLY because a round reset explains their follower, the reset instant their occupancy
@@ -435,6 +469,14 @@ func gwDropPlaceholderMembers(objs []gwPickupObject, members []int, resetsUS []u
 			if o.Status == gwPickupStatusNever {
 				capAtUS[idx] = resetUS
 			}
+			continue
+		}
+		// LOCAL-CHANGE (infinite-theater-3d): the follower arrives at the placeholder's own
+		// measured lifetime — its signature, not a removal proof the census or a passerby could
+		// contest. This check runs before the Dated/Unknown comparison below for exactly that
+		// reason: see [gwIsPlaceholderGap].
+		if gwIsPlaceholderGap(followerUS - o.Appar.TUS) {
+			keep[idx] = false
 			continue
 		}
 		// `removedUS` is the best-known instant A's occupancy proves ended: the PRECISE dated

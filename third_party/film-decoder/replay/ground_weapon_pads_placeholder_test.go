@@ -28,7 +28,7 @@ func gwTestPlaceholderObj(tUS uint64, status string, pickerTUS uint64, pickerFou
 // id — A is the placeholder: one occupancy only, starting at B's creation.
 func TestGwBuildPadDropsPlaceholderBeforeRealItem(t *testing.T) {
 	objs := []gwPickupObject{
-		gwTestPlaceholderObj(1_000_000, gwPickupStatusNever, 0, false),       // A: placeholder
+		gwTestPlaceholderObj(1_000_000, gwPickupStatusNever, 0, false),          // A: placeholder
 		gwTestPlaceholderObj(31_000_000, gwPickupStatusDated, 45_000_000, true), // B: real item, taken later
 	}
 	cov := &GroundWeaponCoverage{}
@@ -124,7 +124,7 @@ func TestGwBuildPadKeepsRealItemAcrossRoundReset(t *testing.T) {
 // blunt the rule away from an actual reset.
 func TestGwBuildPadDropsPlaceholderAwayFromAnyReset(t *testing.T) {
 	objs := []gwPickupObject{
-		gwTestPlaceholderObj(1_000_000, gwPickupStatusNever, 0, false),       // P: placeholder
+		gwTestPlaceholderObj(1_000_000, gwPickupStatusNever, 0, false),          // P: placeholder
 		gwTestPlaceholderObj(31_000_000, gwPickupStatusDated, 45_000_000, true), // I: real item, taken later
 	}
 	// A reset far from I's creation (60 s away): it must not be read as explaining I's creation.
@@ -158,7 +158,7 @@ func TestGwBuildPadDropsPlaceholderAwayFromAnyReset(t *testing.T) {
 // never the creation's own).
 func TestGwBuildPadDropsPlaceholderCreatedAtReset(t *testing.T) {
 	objs := []gwPickupObject{
-		gwTestPlaceholderObj(31_000_000, gwPickupStatusNever, 0, false),       // P: created at the reset
+		gwTestPlaceholderObj(31_000_000, gwPickupStatusNever, 0, false),         // P: created at the reset
 		gwTestPlaceholderObj(61_000_000, gwPickupStatusDated, 75_000_000, true), // I: real item, 30s later
 	}
 	resetUS := uint64(31_050_000) // near P's OWN creation, not I's: must not save P
@@ -174,6 +174,42 @@ func TestGwBuildPadDropsPlaceholderCreatedAtReset(t *testing.T) {
 	}
 	if len(picks) != 1 {
 		t.Fatalf("1 completed occupancy expected (I, dated), got %d: %+v", len(picks), picks)
+	}
+	if !cov.Balanced() {
+		t.Fatalf("unbalanced coverage: %+v", cov)
+	}
+}
+
+// TestGwBuildPadDropsPlaceholderWithFalsePasserbyProof (LOCAL-CHANGE (infinite-theater-3d), fix) :
+// a placeholder A whose follower B arrives at the placeholder's own measured lifetime (919 frames
+// at 60 fps, CONFIRMED, see gwPlaceholderLifetimeUS) is dropped even when A carries a `dated`
+// status from a biped merely passing near the pad before B's creation — a passerby proves nothing
+// about a placeholder's removal, since the placeholder is never a pickable item. Real frame
+// numbers from match 19628ee2-51b3 (Live Fire, Ranked Strongholds), pad 4 (powerup_camo): A at
+// frame 675, B at frame 1594, gap 919 frames — the same pad's 8865->9784 pair (also 919 frames,
+// A `never`) already dropped correctly before this fix; this is the pair the old code kept.
+func TestGwBuildPadDropsPlaceholderWithFalsePasserbyProof(t *testing.T) {
+	const fps = 60
+	frameUS := func(f uint64) uint64 { return f * 1_000_000 / fps }
+	aUS, bUS := frameUS(675), frameUS(1594)
+	objs := []gwPickupObject{
+		// A: a passerby's nearest pass dated just before B's creation — the false proof that
+		// used to beat the placeholder rule.
+		gwTestPlaceholderObj(aUS, gwPickupStatusDated, bUS-1_000_000, true),
+		gwTestPlaceholderObj(bUS, gwPickupStatusDated, bUS+1_000_000, true), // B: the real item
+	}
+	cov := &GroundWeaponCoverage{}
+	pad, picks := gwBuildPad(gwPadCluster{}, objs, []int{0, 1}, gwTestClock(), cov, nil)
+
+	if len(pad.Spawns) != 1 {
+		t.Fatalf("1 spawn expected (A drops as the placeholder), got %d: %+v", len(pad.Spawns), pad.Spawns)
+	}
+	wantB := gwFrameOf(bUS, gwTestClock())
+	if len(pad.Presence) != 1 || pad.Presence[0].T0 != wantB {
+		t.Fatalf("1 presence starting at B's creation (frame %d) expected, got %+v", wantB, pad.Presence)
+	}
+	if len(picks) != 1 {
+		t.Fatalf("1 completed occupancy expected (B), got %d: %+v", len(picks), picks)
 	}
 	if !cov.Balanced() {
 		t.Fatalf("unbalanced coverage: %+v", cov)
