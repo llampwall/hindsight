@@ -314,3 +314,44 @@ package grammar
 // `damage_aftermath` keeps its R(4) `FUN_1407f1f24` ([chargeDegatsApres]), the hit part (the victim model's
 // runtime damage part of the hit node + 1, 0 for no node), on [lecture.MessageDAction.PartieTouchee] and
 // `FilmActionMessage.HitPart`. No bit read changes: the same width was read and skipped.
+//
+// ENTREE `grammar-2026-12-18` (2026-12-18, LOCAL-CHANGE infinite-theater-3d : batch/decoder-158).
+// THE OUTPUT CHANGES by five reads, bundled into one rank because batch/decoder-158 bumped
+// SchemaVersion to 158 without bumping this constant:
+//   - View-A genre 13 (motor_system_interruption) now has a reader (chargeInterruptionMoteur): a
+//     tick carrying it no longer loses every later view-A message. Values are kept on
+//     br.interruptionMoteurLue, not yet exported.
+//   - View-A genre 93 (activate_spartan_ability) now has a reader (chargeDuGenre, slot/direction
+//     forms; slot 2's target sub-struct is refused, unknown form): same effect, a tick carrying it
+//     keeps reading. Values are kept on br.activationSpartanLue, not yet exported.
+//   - View-A genre 117 (EquipmentTranslocatorTeleportEffects) is now read inside the message list
+//     (chargeTeleportationDuTranslocateur) instead of stopping the tick, AND a mid-tick occurrence
+//     (rank > 1 in the tick) is now published to FluxVueA.Translocations / types.TranslocatorTeleport
+//     (canalDesTeleportations.Tete), deduplicated against the head-of-tick scan by the same rank
+//     check.
+//   - Genre 36 (action_weapon_fire) hit kind: majors 37-39 (HI_1_8_0 to HI_1_10_0) do not write the
+//     3-bit hit kind field (GrammaireBalayage.HitKindAbsent, keyed on major version); reading it
+//     unconditionally misaligned every later field of the tick on those builds (1,823 hits misread
+//     on two measured films).
+//   - Genre 36 fire tail: major 37 (HI_1_8_0) also omits the whole position tail
+//     (GrammaireBalayage.FireTailAbsent); with both gates the one stored major-37 film reads 20,898
+//     of 20,962 ticks to their end marker with zero desync.
+//   - A film's per-genre version table (chunk_00+0xCB208) no longer refuses the whole view A when
+//     one entry differs from native (classeDesGenres): only an empty or too-long table stays
+//     unreadable. A registered old form (genre 36 at the version HI_1_8_0 declares) is read at that
+//     form; any other differing entry becomes that film's exception (genresExceptions), and
+//     chargeDuGenre reads no charge for it, stopping the tick there instead of refusing the film.
+//     FireTailAbsent is now keyed on the film's own declared version of genre 36 (fireTailAbsent
+//     reads the table), not the major-version test.
+// Reading further into a tick that previously stopped at genre 13, 93 or an old-build exception can
+// surface later messages of that same tick (fire, translocation, damage) that a shorter read lost;
+// this is a genuine output change for any consumer of FluxVueA, not only the two reads exported
+// directly. `killsource.Rev` hashes this constant's VALUE and is bumped in the same batch
+// (killsource/rev_chronique.go, killsource-2026-12-18) because it consumes weapon-fire and hit
+// records. `objectives.Rev` is left at a constant revision (objectives/rev.go, COMPLEMENT DU
+// 2026-12-18): the objectives package's production imports never reach genres 13, 93, 117 or 36 (no
+// file under internal/facts/objectives imports grammar symbols outside its own rev machinery), so
+// its output is unchanged by construction. `replay.SchemaVersion` is unchanged here: it already
+// moved to 158 earlier on this branch for the ground-weapon-pad and overshield fixes
+// (838846531, 3f78c09bc), and the published layer-revision hash (which this bump changes) is what
+// keys cached documents apart, not a second schema bump.
