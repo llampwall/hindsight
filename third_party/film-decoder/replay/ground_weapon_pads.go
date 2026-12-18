@@ -501,10 +501,23 @@ func gwIsCensusProvenBeforeFollower(o gwPickupObject, followerUS uint64) bool {
 // KNOWN LIMIT (LOCAL-CHANGE (infinite-theater-3d)): a hologram preview that happens to be waiting
 // when a round resets is read as a real item until the reset, not dropped — this rule has no way
 // to tell "B is a reset" from "B is a reset AND A was already a preview" apart.
-func gwDropPlaceholderMembers(objs []gwPickupObject, members []int, resetsUS []uint64) ([]int, map[int]uint64) {
+// gwPreviewDrop (LOCAL-CHANGE (infinite-theater-3d)) pairs ONE creation [gwDropPlaceholderMembers]
+// drops as a hologram preview with the TUS of the follower creation that proves it — the real
+// item replacing it. `idx` is the creation's own index in `objs`.
+type gwPreviewDrop struct {
+	idx        int
+	followerUS uint64
+}
+
+func gwDropPlaceholderMembers(objs []gwPickupObject, members []int, resetsUS []uint64) ([]int, map[int]uint64, []gwPreviewDrop) {
 	ms := gwMembersByTime(objs, members)
 	keep := make(map[int]bool, len(ms))
 	capAtUS := map[int]uint64{}
+	// previews (LOCAL-CHANGE (infinite-theater-3d)) collects a span for EVERY creation this loop
+	// drops: the three `keep[idx] = false` paths below are the function's only drop paths, and its
+	// own doc comment names all three the same thing — a hologram preview a follower proves. `ms`
+	// is walked in time order, so previews is already sorted by T0 and needs no further sort.
+	var previews []gwPreviewDrop
 	for i, idx := range ms {
 		keep[idx] = true
 		if i+1 >= len(ms) {
@@ -513,10 +526,10 @@ func gwDropPlaceholderMembers(objs []gwPickupObject, members []int, resetsUS []u
 		o := objs[idx]
 		followerUS := objs[ms[i+1]].Appar.TUS
 		if resetUS, ok := gwNearRoundReset(followerUS, resetsUS); ok {
-			// B is the round's reset, not A's placeholder's follower: A is real. If nothing else
-			// bounds A's removal (status `never`), its occupancy must still end no later than
-			// the reset ([gwBuildPad] reads `capAtUS`); a proven removal (dated, bounded, or
-			// RestUntilUS) already ends on its own and needs no cap.
+			// B is the round's reset, not A's placeholder's follower: A is real, so no preview
+			// publishes here. If nothing else bounds A's removal (status `never`), its occupancy
+			// must still end no later than the reset ([gwBuildPad] reads `capAtUS`); a proven
+			// removal (dated, bounded, or RestUntilUS) already ends on its own and needs no cap.
 			if o.Status == gwPickupStatusNever {
 				capAtUS[idx] = resetUS
 			}
@@ -528,6 +541,7 @@ func gwDropPlaceholderMembers(objs []gwPickupObject, members []int, resetsUS []u
 		// reason: see [gwIsPlaceholderGap].
 		if gwIsPlaceholderGap(followerUS-o.Appar.TUS) && !gwIsCensusProvenBeforeFollower(o, followerUS) {
 			keep[idx] = false
+			previews = append(previews, gwPreviewDrop{idx: idx, followerUS: followerUS})
 			continue
 		}
 		// `removedUS` is the best-known instant A's occupancy proves ended: the PRECISE dated
@@ -539,6 +553,7 @@ func gwDropPlaceholderMembers(objs []gwPickupObject, members []int, resetsUS []u
 		// it is always a placeholder when a follower exists, independent of this comparison.
 		if o.Status == gwPickupStatusNever {
 			keep[idx] = false
+			previews = append(previews, gwPreviewDrop{idx: idx, followerUS: followerUS})
 			continue
 		}
 		removedUS := o.Bounds.HighUS
@@ -550,6 +565,7 @@ func gwDropPlaceholderMembers(objs []gwPickupObject, members []int, resetsUS []u
 		}
 		if removedUS >= followerUS {
 			keep[idx] = false // no removal proven before its follower was created: a placeholder
+			previews = append(previews, gwPreviewDrop{idx: idx, followerUS: followerUS})
 		}
 	}
 	out := make([]int, 0, len(members))
@@ -558,7 +574,7 @@ func gwDropPlaceholderMembers(objs []gwPickupObject, members []int, resetsUS []u
 			out = append(out, idx)
 		}
 	}
-	return out, capAtUS
+	return out, capAtUS, previews
 }
 
 // gwBuildPad rend UN socle publié et les occupations achevées qui lui appartiennent.
@@ -576,8 +592,16 @@ func gwBuildPad(
 	// LOCAL-CHANGE (infinite-theater-3d): drop this pad's placeholder creations before the
 	// published weapon id, spawns, presences and cycle are built from `members`. `capAtUS` caps
 	// the occupancy of a creation kept only because its follower is a round reset, read below.
-	members, capAtUS := gwDropPlaceholderMembers(objs, members, resetsUS)
+	members, capAtUS, previewDrops := gwDropPlaceholderMembers(objs, members, resetsUS)
 	out := WeaponPad{X: pad.X, Y: pad.Y, Z: pad.Z, Weapon: gwPadWeaponID(objs, members)}
+	// LOCAL-CHANGE (infinite-theater-3d): publish the dropped creations as the pad's hologram
+	// preview spans instead of letting them vanish — `previewDrops` is already in T0 order
+	// ([gwDropPlaceholderMembers]'s own comment).
+	for _, pd := range previewDrops {
+		out.Previews = append(out.Previews, PadPreview{
+			T0: gwFrameOf(objs[pd.idx].Appar.TUS, clock), T1: gwFrameOf(pd.followerUS, clock),
+		})
+	}
 	picks := make([]PadPickup, 0, len(members))
 	ms := gwMembersByTime(objs, members)
 	// LE DÉNOMINATEUR SE COMPTE À PART DES TERMES, et le `switch` qui suit n'a PAS de branche

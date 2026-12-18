@@ -4707,6 +4707,11 @@ package replay
 //	                placeholder. Known limit (docs/TODO.md): a placeholder waiting when a round
 //	                resets is still read as a real item until the reset.
 //
+//	`weaponPads[].previews[]`  each creation the rule above drops publishes as a preview span
+//	                instead of vanishing: `t0` its own creation, `t1` the real item's creation
+//	                that replaced it, sorted by `t0`, absent when the pad kept none (ground_weapon_pads.go,
+//	                gwDropPlaceholderMembers's new return, gwBuildPad). A 157 artifact has no previews.
+//
 //	`equipmentEpisodes[]`   an overshield episode carries `q`: its raw shield quantum over the
 //	                episode as [frame, quantum] pairs (EquipmentEpisode.Q), one at T0 and one at
 //	                every later frame where the quantum differs (equipment_episodes.go,

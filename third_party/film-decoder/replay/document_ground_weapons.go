@@ -77,6 +77,28 @@ type WeaponPad struct {
 	// est donc la vérité publiée, et c'est elle que la note UI et le client doivent lire —
 	// `cycle == null` en TypeScript couvre les deux, `cycle?.medianS` aussi.
 	Cycle *PadCycle `json:"cycle,omitempty"`
+	// Previews (LOCAL-CHANGE (infinite-theater-3d)) are the item's HOLOGRAM PREVIEW spans this pad
+	// carried before a real item replaced each one — the creations [gwDropPlaceholderMembers]
+	// dropped from `Presence`/`Spawns`, published here instead so the viewer can draw the preview
+	// during its own span. Sorted by T0. ABSENT when the pad has none, not an empty list: most
+	// pads (every creation but the first on a fixed-schedule pad) carry one per occupancy, but a
+	// pad whose only creations were proven real (a rack, or the match's last round) carries none.
+	Previews []PadPreview `json:"previews,omitempty"`
+}
+
+// PadPreview (LOCAL-CHANGE (infinite-theater-3d)) is ONE hologram preview span a pad carried: the
+// item's own tag, created `T0`, not pickable, replaced by the real item at `T1`.
+//
+// `T1` IS THE REAL ITEM'S CREATION, NOT THE PREVIEW'S OWN REMOVAL INSTANT: the film has no record
+// of the preview being deleted (`StockContainer` deletes it in the same tick it creates the real
+// item), so the only instant the film proves is the one that ALSO opens the pad's first published
+// occupancy ([PadPresence.T0]) — a reader draws the preview from T0 to T1 and the real item from
+// T1 on, with no gap and no overlap.
+type PadPreview struct {
+	// T0 : the preview's own creation, in frames (same axis as Point.T).
+	T0 int `json:"t0"`
+	// T1 : the real item's creation that replaced this preview, in frames.
+	T1 int `json:"t1"`
 }
 
 // PadPresence est UNE occupation du socle : de l'apparition de l'arme à sa disparition, telle

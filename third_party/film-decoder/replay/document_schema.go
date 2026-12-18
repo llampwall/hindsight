@@ -99,7 +99,8 @@ package replay
 // LOCAL-CHANGE (infinite-theater-3d, pad-placeholder): 157 -> 158, a pad's placeholder creation (same
 // tag id and position as the real item, created at rest, never taken) no longer starts the pad's
 // occupancy (ground_weapon_pads.go, gwDropPlaceholderMembers); a 157 artifact starts the occupancy
-// about 30 s early on fixed-schedule pads.
+// about 30 s early on fixed-schedule pads. The same change publishes each dropped creation as a
+// `weaponPads[].previews[]` span (T0 its own creation, T1 the real item's); a 157 artifact has none.
 // LOCAL-CHANGE (infinite-theater-3d, overshield-value): 157 -> 158, an overshield episode carries
 // `q`, its raw shield quantum over the episode as [frame, quantum] pairs (equipment_episodes.go,
 // EquipmentEpisode.Q); a 157 artifact has no overshield values, only the held interval.

@@ -406,6 +406,70 @@ func TestGwBuildPadKeepsSingleCreationWithNoFollower(t *testing.T) {
 	}
 }
 
+// TestGwBuildPadPublishesOnePreviewForTheCamoCase (LOCAL-CHANGE (infinite-theater-3d)) : the camo
+// case from TestGwBuildPadDropsPreviewWhenCensusBoundAfterFollower, re-read for `Previews` — A at
+// frame 675 drops as the preview and B at frame 1594 starts the pad's one presence, so the pad
+// publishes exactly one preview span {675, 1594}.
+func TestGwBuildPadPublishesOnePreviewForTheCamoCase(t *testing.T) {
+	frameUS := func(f uint64) uint64 { return f * uint64(DefaultFrameIntervalMS) * 1000 }
+	a := gwTestPlaceholderObj(frameUS(675), gwPickupStatusUnknown, 0, false)
+	a.Bounds.LowUS, a.Bounds.HighUS = frameUS(1108), frameUS(1714)
+	objs := []gwPickupObject{
+		a,
+		gwTestPlaceholderObj(frameUS(1594), gwPickupStatusDated, frameUS(1594)+1_000_000, true), // B: the real item
+	}
+	cov := &GroundWeaponCoverage{}
+	pad, _ := gwBuildPad(gwPadCluster{}, objs, []int{0, 1}, gwTestClock(), cov, nil)
+
+	wantT0, wantT1 := gwFrameOf(frameUS(675), gwTestClock()), gwFrameOf(frameUS(1594), gwTestClock())
+	if len(pad.Previews) != 1 || pad.Previews[0].T0 != wantT0 || pad.Previews[0].T1 != wantT1 {
+		t.Fatalf("1 preview {%d, %d} expected, got %+v", wantT0, wantT1, pad.Previews)
+	}
+	if len(pad.Presence) != 1 || pad.Presence[0].T0 != wantT1 {
+		t.Fatalf("1 presence starting at B's creation (frame %d) expected, got %+v", wantT1, pad.Presence)
+	}
+}
+
+// TestGwBuildPadPublishesNoPreviewForARealItemTakenAtOnce (LOCAL-CHANGE (infinite-theater-3d)) :
+// the rack case from TestGwBuildPadKeepsRackWeaponTakenAtOnce — the census shows A gone before its
+// follower, so it is a real item, not a preview: the pad publishes no preview at all.
+func TestGwBuildPadPublishesNoPreviewForARealItemTakenAtOnce(t *testing.T) {
+	a := gwTestPlaceholderObj(0, gwPickupStatusDated, 200_000, true)
+	a.Bounds.LowUS, a.Bounds.HighUS = 0, 10_000_000
+	objs := []gwPickupObject{
+		a,
+		gwTestPlaceholderObj(30_200_000, gwPickupStatusNever, 0, false), // B: the respawn, still present
+	}
+	cov := &GroundWeaponCoverage{}
+	pad, _ := gwBuildPad(gwPadCluster{}, objs, []int{0, 1}, gwTestClock(), cov, nil)
+
+	if len(pad.Previews) != 0 {
+		t.Fatalf("0 previews expected (A is a real item, taken at once), got %+v", pad.Previews)
+	}
+}
+
+// TestGwBuildPadPublishesTwoPreviewsInOrder (LOCAL-CHANGE (infinite-theater-3d)) : a pad with two
+// preview/item pairs publishes two previews, sorted by T0.
+func TestGwBuildPadPublishesTwoPreviewsInOrder(t *testing.T) {
+	frameUS := func(f uint64) uint64 { return f * uint64(DefaultFrameIntervalMS) * 1000 }
+	objs := []gwPickupObject{
+		gwTestPlaceholderObj(frameUS(675), gwPickupStatusNever, 0, false),             // P1: preview
+		gwTestPlaceholderObj(frameUS(1594), gwPickupStatusDated, frameUS(1700), true), // I1: real, taken before P2
+		gwTestPlaceholderObj(frameUS(5234), gwPickupStatusNever, 0, false),            // P2: preview
+		gwTestPlaceholderObj(frameUS(9784), gwPickupStatusDated, frameUS(9784)+1_000_000, true), // I2: real item
+	}
+	cov := &GroundWeaponCoverage{}
+	pad, _ := gwBuildPad(gwPadCluster{}, objs, []int{0, 1, 2, 3}, gwTestClock(), cov, nil)
+
+	want := []PadPreview{
+		{T0: gwFrameOf(frameUS(675), gwTestClock()), T1: gwFrameOf(frameUS(1594), gwTestClock())},
+		{T0: gwFrameOf(frameUS(5234), gwTestClock()), T1: gwFrameOf(frameUS(9784), gwTestClock())},
+	}
+	if len(pad.Previews) != 2 || pad.Previews[0] != want[0] || pad.Previews[1] != want[1] {
+		t.Fatalf("2 previews in order %+v expected, got %+v", want, pad.Previews)
+	}
+}
+
 // TestGwBuildPadResetCapNotDatedByUnrelatedPickup (LOCAL-CHANGE (infinite-theater-3d), fix) : a
 // real item A kept across a round reset (TestGwBuildPadKeepsRealItemAcrossRoundReset's scenario)
 // gets a `resetCapped` occupancy whose window is wide (creation to the reset, not a census-proven
