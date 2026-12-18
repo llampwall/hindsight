@@ -43,9 +43,35 @@ So we build our own visibility.
 - **Ships off.** Steps 2 and 3 land behind `mapCull`, default off. The default flips only after step 4
   passes on several maps and the switch has run a while, and not in the release it lands in.
 
-The back faces stay too: they plug gaps where the sky would show through from inside the map (a ceiling
-slab seen from below through a lattice, `backFaces3d.ts`), so they cannot be skipped while the camera is
-inside the playable volume.
+The back faces plug gaps where the sky would show through from inside the map (a ceiling slab seen from
+below through a lattice, `backFaces3d.ts`), so they cannot simply be skipped while the camera is inside
+the playable volume. Whether every map triangle needs one is a separate question (Jordan, 2026-12-17):
+see "The back faces" below.
+
+## The back faces (Jordan, 2026-12-17)
+
+`structure-back` draws the back of every opaque, front-facing map surface: about 10 M triangles a frame
+on Aquarius, about 1 ms in paired reads at the room view. It has been there since the first viewer commit
+(57330766, 2026-11-13); nobody has asked why the gaps exist. Before the depth prepass, dropping it cost
+15 to 24 ms, because the dark back faces drawn first were the map's only early depth (PERFORMANCE.md
+change log, "refuted: structure-back is the partial occluder"). With the prepass that role is gone (section
+14: back faces off now saves 1 to 3.5 ms). It is already cheap per pixel: one dark unlit material, and not
+in the prepass (`hasPrepass` takes front-facing surfaces only).
+
+1. **Why the gaps exist (game data, libtool).** The game culls back faces too. Either it marks some map
+   surfaces two-sided (a cull mode in the material or render method), or something we dropped sat behind
+   the gaps (the far backdrop, deliberately not drawn). If the data names the two-sided surfaces, only
+   those get a back face and the rest go: that is the real answer. `libtool know` has nothing on it yet
+   (2026-12-17); a builder asks the tags with libtool.
+2. **How many are ever seen (with step 1's census).** The hook also draws `structure-back` with a
+   triangle-id material, from the three views plus a handful of other points inside the playable area,
+   and reports the share of back-face triangles that ever show: "X% of back faces are ever visible from
+   inside". If it is small, the export keeps only those back faces (or the surfaces they belong to) and
+   drops the rest: most of a third of the map's triangles gone, with no per-frame visibility system. A few
+   cameras give a first number, not a guarantee: keeping a back face is decided from many sample points,
+   and the check is the step 4 pop-in clip plus sky gaps.
+3. A six-sided box around the map would block real sky on any map open to it; it only suits a fully
+   indoor map, so it is not pursued.
 
 ## Steps, each gated on the one before
 
