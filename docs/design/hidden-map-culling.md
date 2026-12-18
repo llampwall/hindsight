@@ -199,6 +199,30 @@ The queries:
   Aquarius tour film (match 43cbb810) at the export change's four moments.
 - The `mapCull` switch (default off until the default flip above) for the A/B.
 
+## Step 1, first numbers (2026-12-17, Aquarius 139134df, first person following 2533274851996701 at 26 s, paused, app at its defaults)
+
+Run with the census injected live (`tools/live-scene.mjs` on `mapCensus3d.ts`, surfaces found by
+shared position attributes), on hindsight-hook's combined build (no map changes against main).
+CONFIRMED as measured, one view:
+
+| Cell size | Merged-map triangles | In the frustum | Seen (exact) | Conservative |
+|---|---|---|---|---|
+| 4 m | 2.30 M in 303 cells (943 surfaces) | 40.3% (112 cells) | 31.0% (56 cells) | 36.7% (76 cells) |
+
+- **The merged map is now only 2.3 M of the roughly 10 M triangles a pass.** After the export change
+  (72d51195) most map triangles are instanced (`plantBatch3d` level batches, BatchedMesh). The plan
+  as written covers the merged map only, so its ceiling here is about 1.5 M triangles a pass. The
+  instanced batches are where the triangles are, and they already sit in spatial cells (`levelBatch3d`
+  picks levels per cell) with three's per-instance frustum culling switched off on purpose (no
+  per-frame walk over instances, `plantBatch3d.ts` 181). Next: count the instanced triangles per view
+  the same way, and cull the level cells (frustum first, then visibility) rather than single instances.
+- The back-face census read 24% of the plain back-face triangles (203 of 958 surfaces, 2.38 M) seen
+  from one cube point; NOT trusted: the instanced batches are not drawn as occluders in it, so back
+  faces they would hide count as seen. 21 instanced back batches are not counted at all.
+- The 4 m cell call took 113 s with the page busy (the per-cell id render); the back-face cube call
+  about 2.5 min. A third call (28.9 s view) ended with the page reloaded (hook gone, match back at
+  ready, no context-lost line in the console): cause unknown, the census's GPU load is the suspect.
+
 ## What it might save
 
 Unknown until step 1. INFERRED: if the room view sees only 10 to 20% of the map, most of the map's
