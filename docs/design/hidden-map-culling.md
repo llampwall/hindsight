@@ -294,6 +294,26 @@ every batch as an occluder, accumulated over two cube points at that one place: 
 13.5% of the triangles. One place is not "ever visible from inside"; the share will rise with more
 points.
 
+## The prize, measured (2026-12-17 6:30 PM, same view, hindsight-hook's combined build 3266a0c2)
+
+Census `b5c6609e` injected live, then `__it3dCensusHide` in four alternating pairs per mode (base,
+hidden, restored; scene pass GPU, median of 35 woken frames each; the app at normal priority). Only the
+instanced batches are hidden; the merged map stays. Every placement restored afterwards (scene back at
+29.59 M triangles). CONFIRMED as measured, one view; absolute ms are that build's, the pairs are valid:
+
+| Hidden | Placements hidden | Scene triangles | Scene pass GPU, deltas | Median |
+|---|---|---|---|---|
+| Every instance with no visible pixel (exact) | 17,401 of 18,573 (6.61 M a pass) | 29.59 to 10.53 M | -6.01 -6.40 -3.71 -4.45 | **-4.45 ms** |
+| Every instance outside the conservative 4 m cells | 7,187 (2.88 M a pass) | 29.59 to 21.13 M | -1.73 -1.51 -3.99 -0.70 | **-1.51 ms** |
+
+- The cost is roughly linear in triangles here (about 0.2 ms per million drawn, across the three passes).
+- **Cell-level culling at 4 m fails the 2 ms gate** at the busiest fight (-1.5 ms), even before any query
+  cost. The 8 m level cells would cull less.
+- **Per-instance visibility is worth up to about 4.5 ms** for the instanced batches at this view (the
+  exact ceiling: no inflation, no hold frames, paused). What a conservative per-instance system realizes
+  lies between 1.5 and 4.5 ms; the census can measure that figure next (each instance's inflated box
+  against the map's depth), and it decides whether 2a is built.
+
 ## What it might save
 
 Unknown until step 1. INFERRED: if the room view sees only 10 to 20% of the map, most of the map's
