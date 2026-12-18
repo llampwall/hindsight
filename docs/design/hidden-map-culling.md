@@ -332,6 +332,15 @@ Reviewed by fable-release-helper the same day; its points are folded in.
    or query hook mesh is made at load any more. `mapCullLoop3d.ts` keeps only the cut, fast-travel and
    inflation rules the pyramid uses; `freeze()` / `unfreeze()` stay (the pyramid honors them).
 
+   **Follow-up read, 2026-12-17 9:15 PM** (hindsight-hook's build d2d469c58 = feat/hook-all + main
+   14fd61d11). CONFIRMED: turning the knob on links nothing (`links`: 0 while shown). Pop-in: clips
+   with the knob on and off over 20 to 23 s at 0.5x (four matched moments compared side by side),
+   the death at 31.7 s through the respawn at 1x, and 40 to 56 s at 4x (nine frames each at third
+   size): no hole or missing piece seen. Six cuts were detected over the clips. Pyramid CPU 0.2 to
+   0.3 ms, readback 0.4 to 0.5 ms a frame at rest. Open: recording ran at 35.5 fps with the knob on
+   against 43.4 off (record must switch culling off anyway); the readback p90 spikes are not split
+   yet.
+
    **Built (the depth pyramid test, `mapCullPyramid3d.ts`), not yet read on the app.** The flags'
    default source behind the same knob (`__it3dMapCull.source('queries')` brings round 3 back). The
    depth: the scene target already has a depth texture (DEPTH24_STENCIL8), but it is attached while the
