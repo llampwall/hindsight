@@ -386,6 +386,26 @@ after upstream schema 115; see [the rebase inventory](REBASE-v1.3.6.md). Kept ca
   taken once, kept their weapon drawn without them). Chronicle v135, `structure_test.go` reason,
   regenerated `document_shape.golden`; covered by `TestBuildWeaponPadsPorteLOccupationDuCandidat`
   and `TestLesCandidatsSeDatentApresLesSocles`.
+  `gwDropPlaceholderMembers` (new, 2026-12-18) drops the PLACEHOLDER the film creates about 30 s
+  before each item really appears on a pad (same tag id, same position, both spawned at rest,
+  neither ever picked up — CONFIRMED by the Library's film-item-economy.md section 1b; the
+  placeholder's in-game meaning, the placement script's "incoming" object, is INFERRED): within a
+  pad, a creation immediately followed by another of the same tag id is the placeholder unless its
+  removal is proven before the follower was created, so the pad's occupancy starts at the real
+  item instead. `resetsUS` (2026-12-18, `attachWeaponPads`, `buildWeaponPadsAndCandidates`,
+  `buildPadChain`, `gwBuildPad`, built by `gwRoundResetInstantsUS` from
+  `objectives.RoundIdentity.ResetStartsMS` in `build_calques.go`) replaced the earlier whole-match
+  `multiRound` boolean: a round reset re-creates an item on a pad while the previous round's real,
+  untaken item still sits there (CONFIRMED by the Library over 12 resets in 8 films), and
+  `gwDropPlaceholderMembers` now reads a creation within 1.0 s (`gwRoundResetMarginUS`, a margin
+  over the Library's measured 0.17 s spread) of a reset as that reset's re-creation — per
+  creation, not gated off for the whole match. A real item kept only this way (status `never`,
+  no other removal proof) has its occupancy capped at the reset instead of running unbounded
+  (`gwBuildPad`'s `capAtUS`). Known limit, left in `docs/TODO.md`: a placeholder that happens to
+  be waiting when a round resets is read as a real item until the reset. No document field, no
+  schema bump (a value correction, not a shape change). Covered by
+  `ground_weapon_pads_placeholder_test.go` and the keyframe adjusted in
+  `TestBuildWeaponPadsPublieLesEcartsQuIlNAPasPuPrendre`.
 - The dispensers' grenades and the detonation of a shot one (schema 136, onyx):
   `replay/grenade_items.go` (new) publishes `ReplayDocument.GrenadeItems` (`grenadeItems[]`: `t0`,
   `t1`, `x`/`y`/`z`, rank `r`, `family`, the dispenser's object `holder`, and `deto` when shot) and
@@ -529,6 +549,81 @@ after upstream schema 115; see [the rebase inventory](REBASE-v1.3.6.md). Kept ca
   Enum 3 with +0x20 set reads its target (`lireCibleDActivation`: kind and handle as `consume140c9e990`, the +0x2C
   vector as `consume140c9e738` with record state 1), so the list no longer stops there: `grammar-2026-12-05.2`,
   `killsource-2026-12-05.2`, `objectives-2026-12-05.2`, goldens regenerated.
+- Genre 13 payload (`motor_system_interruption`, LOCAL-CHANGE, infinite-theater-3d, 2026-12-18): ported from reader
+  0x142ef8f44 -> 0x142ef47c8 (descriptor 0x144724ce0, apply 0x142ef7848) with the Library's exe read (CONFIRMED
+  static read; a walk over real films was still running on the Library's side at port time) in
+  `internal/grammar/vue_a_charge_interruption.go`; the view-A list no longer stops at it. 1 bit `sel`: set reads a
+  7-bit action key (0..99, else the message is refused like an unknown genre) and the slot is -1; clear reads a
+  2-bit motor slot index and the key is -1; then 1 bit `flag`. Kept on `br.interruptionMoteurLue`
+  (`lecture.MessageDInterruptionMoteur`), not yet exported to `FluxVueA` or the document; reading more of a tick
+  can change document values on a film that carries genre 13, so `grammar.Rev`/goldens are left unbumped for the
+  lead to sequence. Test `TestChargeInterruptionMoteurLitSaLargeur`, `TestChargeInterruptionMoteurGardeSesValeurs`,
+  `TestChargeInterruptionMoteurCleHorsPlageEstRefusee`, `TestGenre13NEteintPlusLaLectureDeLaVueA`.
+- Genre 117 payload (`EquipmentTranslocatorTeleportEffects`, LOCAL-CHANGE, infinite-theater-3d, 2026-12-18): ported
+  from reader 0x140f04fb8 (descriptor 0x144724c48, apply 0x140998434) with the Library's exe read (CONFIRMED) in
+  `internal/grammar/vue_a_charges_execution.go` (`chargeTeleportationDuTranslocateur`); the view-A list no longer
+  stops at it. 1 bit gate, if set R(32) the `eqip` tag id (not an "effect id"; a present id of 0 is refused like
+  an unknown genre), then two quantized positions (departure, arrival) at `niveauPosition` on the grammar's own
+  position tables, the same read `chargeEffetsDeTeleportation` (genre 116) already uses. Values are not kept on
+  the reader and not exported: this only keeps the list reading past the 117 head so a following message (genre
+  15 Script, most often) is no longer dropped; `grammar.Rev`/goldens unbumped. 2026-12-18: the reader now
+  keeps the two positions it reads (`br.translocListeLu`, `lecture.MessageDeTranslocateurListe`); a mid-tick
+  message (`len(out.Genres) > 1`, the same test genre 36's fire messages already use) is collected with its
+  first reference into `FluxVueA.Translocations` -> `p.VueA.Translocations` (`vue_a_lecture.go`,
+  `distribuer_tetes.go`), and `canalDesTeleportations.Tete` (`transloc_events.go`) now publishes each one as a
+  `types.TranslocatorTeleport` alongside the head-of-tick scan's own; the head itself is never collected
+  twice (the mid-tick condition excludes it). No existing output changes for a film with no mid-tick 117
+  (no Rev bump). Test `TestChargeTeleportationDuTranslocateurLitLaBorneParDefaut`,
+  `TestChargeTeleportationDuTranslocateurSansIdentifiant`,
+  `TestChargeTeleportationDuTranslocateurIdentifiantNulEstRefuse`, `TestGenre117NEteintPlusLaLectureDeLaVueA`,
+  `TestGenre117MiTickRejointLaSortie`, `TestGenre117TeteNEstPublieeQuUneFois`.
+- Genre 93 payload (`activate_spartan_ability`, LOCAL-CHANGE, infinite-theater-3d, 2026-12-18): ported from reader
+  0x142ef8d94 (descriptor 0x144724c78, apply 0x142ef7510) with the Library's exe read (CONFIRMED,
+  lan-film-format.md "Genre 93") in `internal/grammar/vue_a_charge_spartan.go`; the view-A list no longer stops
+  at it for the deactivate form or slots -1/0/1. 15-bit sequence number, 1-bit deactivate flag (if set, nothing
+  more is read), else a 2-bit slot minus 1 (-1..2); slots -1 and 1 read nothing further; slot 0 adds a 2-bit
+  value (+0x18) and a 24-bit unit direction (+0x0c). Slot 2's target sub-struct has no single exact width in the
+  doc ("from 20 bits up", conditional fields) and is not ported: it is refused like an unknown genre. In the
+  stored films all 11 real genre 93 messages are the deactivate form. Kept on `br.activationSpartanLue`
+  (`lecture.MessageDActivationSpartan`), not yet exported to `FluxVueA` or the document; `grammar.Rev`/goldens
+  left unbumped. Test `TestChargeActivationSpartanDeactivate`, `TestChargeActivationSpartanSlotMoins1Et1`,
+  `TestChargeActivationSpartanSlot0`, `TestChargeActivationSpartanSlot2EstRefusee`,
+  `TestGenre93NEteintPlusLaLectureDeLaVueA`.
+- Genre 36 old-build hit kind gate (`action_weapon_fire`, LOCAL-CHANGE, infinite-theater-3d, 2026-12-18): a fire
+  message with one component (a HIT on an object) reads a 3-bit hit kind field in `lireCiblesEtComposantes`
+  (`internal/grammar/vue_a_charges_tir.go`) that films of major version 37, 38 and 39 (HI_1_8_0, HI_1_9_0,
+  HI_1_10_0) do not write (CONFIRMED by the Library from the exe and a walk over real films, lan-film-format.md),
+  misreading every field after it for the rest of the tick. `GrammaireBalayage.HitKindAbsent`
+  (`internal/grammar/profil_balayage.go`), derived per film from its major version
+  (`hitKindAbsent`/`maxMajorVersionWithoutHitKind`, never from the genre's own declared version), skips the read
+  and treats the hit kind as 0 (no composite block) on those majors; the current build (1.13) is unaffected. The
+  boundary between 39 (field absent) and the first major that writes it is INFERRED at 40 (no major-40 film in
+  the cache). Test `TestHitAncienneFormeLueSousMajeureAncienne`,
+  `TestHitAncienneFormeLueSousMajeureActuelleDesaligne`, `TestHitFormeActuelleLueSansLeGate`,
+  `TestTickAvecHitAncienSuiviDUnGenreDejaSupporte`.
+- Genre 36 old-build position tail gate (LOCAL-CHANGE, infinite-theater-3d, 2026-12-18): major-37 films (HI_1_8_0)
+  also omit the message's position tail in `lireQueueDuTir` (`internal/grammar/vue_a_charges_tir.go`): no 1-bit
+  "position present" gate and no position after `consumeGateR(7)`; majors 38-39 write this tail (only the hit
+  kind above is missing). CONFIRMED by the Library from the exe and a walk of the stored major-37 film
+  (lan-film-format.md): with both gates it reads 20,898 of 20,962 ticks to their end marker with zero desync.
+  `GrammaireBalayage.FireTailAbsent` (`fireTailAbsent`) is derived from the film's OWN PER-GENRE VERSION TABLE
+  (genre 36 declared at version 2, `versionTirArmeFormeAncienne`), not its major version — unlike `HitKindAbsent`,
+  which the table cannot carry (the hit kind field was added without a version bump). This replaces the earlier
+  "known limit" note (hits followed by genre 30 after 17 hits, suspected build-specific genre renumbering): the
+  cause was this missing tail misaligning the reader into the next message, not a renumbering.
+  `lireEnteteTir36`/`lireCorpsTir36` (`internal/grammar/fire_events.go`) stop at the head's flags `i`/`j` and
+  never reach this tail, so they need no gate. Test `TestHitMajeure37SuiviDUnGenreAvecLaQueueAbsente`,
+  `TestFireTailAbsentVientDeLaTableDuFilm`.
+- Per-genre view-A readability, replacing all-or-nothing (LOCAL-CHANGE, infinite-theater-3d, 2026-12-18): a film's
+  per-genre version table no longer refuses the WHOLE view A when one entry differs from native
+  (`classeDesGenres`, `internal/grammar/vue_a_versions.go`) — only a cardinal of 0 or over the native 123 does.
+  A differing entry is read at its KNOWN OLD FORM when registered (`genresDeFormeAncienneConnue`: genre 36 at
+  version 2, the fire-tail form above); any other differing entry becomes that film's EXCEPTION for its genre
+  (`genresExceptions`), and `chargeDuGenre` (`internal/grammar/vue_a_charges.go`) reads no charge for it, so a
+  message of that genre stops the tick where it is met, same as a genre the reader has no charge for at all
+  (confirmed on HI_1_8_0: genre 35, `request_weapon_fire`, differs and is unregistered; genre 36 does not,
+  once its old form is registered). Test `TestGenresExceptions`, `TestChargeDuGenreRefuseUnGenreException`,
+  `TestLectureSArreteSurUnGenreExceptionSansLireLaSuite`, `TestLectureSArreteSurUnGenreAuDelaDuCardinal`.
   2026-12-16: the reader keeps each value it reads (`br.activationLue`, `lecture.MessageDActivation`, same bits),
   view A collects each message with its references (`VueA.Activations`), and `grammar.ScanEquipmentActivations`
   publishes them raw (`types.EquipmentActivation`, new files `internal/grammar/activations.go`,
@@ -1471,3 +1566,4 @@ because its game-derived fixtures are not shipped here.
 - A deathless player's gap is not a life end (LOCAL-CHANGE, fix/false-death, 2026-12-16): `film-decoder/replay/lives_decoupe.go` `causeDeLaCoupure` keeps a NAMED life whole across a replication gap with no written death, no body creation and no round boundary in it when the film writes the slot's body creation before the gap (the no-death fallback cut it before; e67b8f52, a solo custom game, cut at doc 70.6 s); every gap decision of a named life is logged (`identity_registry_pont.go` `logCoupures`, `replay: life gap decision`). Tests `lives_decoupe_meme_corps_test.go` (new); `identity_registry_creation_test.go`'s two propagation tests get a written death in the gap (`filmDeuxCorpsMortDansLeTrou`). SchemaVersion 156 -> 157.
 - `map-images/library/particle_effects.go` and `map-images/himap/effet_arme.go` (LOCAL-CHANGE, fix/particle-edge-fade): both emitter readers read the "angle fade range" (+0xdc) and "angle fade cutoff" (+0xe0), degrees (`ParticleEmitter.AngleFadeRange`/`AngleFadeCutoff`, `EmetteurParticules.AngleFade`), the constants of sprite vertex program 8b9fc04d's edge-on fade (infinite-library camera-distance-curve.md, 2026-12-16).
 - Heavy meshes under 16 placements get the detail levels (LOCAL-CHANGE, perf/heavy-lod, 2026-12-17): `map-images/himap/plantes_instanciees.go` `ChoisitPlantes` also routes a (rtgo, mesh) placed fewer than `SeuilPlantesInstanciees` times to the instanced route when `estLourde` (finest level `SeuilTrianglesLourd` = 4000+ triangles and a coarser level); `plantes_niveaux.go` `rangsPlante`, `ResumeNiveauxPlante`, `resumeNiveaux` read the levels without decoding geometry; `maillage_monde.go` passes the summary (one open rtgo at a time). BuildFormat 157.
+- The overshield episode carries its value (LOCAL-CHANGE, fix/overshield-value, 2026-12-18): `film-decoder/replay/equipment_episodes.go` `EquipmentEpisode.Q` and `episodeAccum.qPairs` (new), `sampleQuantum` (new) records the raw shield quantum i5 per overshield episode as [frame, q] pairs, one at T0 and one at every later frame where the quantum differs; sub-threshold reads close the episode and get no pair. When the episode opened before the life's first published frame the last pre-window pair is re-dated to T0 (`close`). `document_schema.go` SchemaVersion 157 -> 158; chronicle v158. Tests `equipment_episodes_test.go` (`TestOvershieldEpisodeCarriesTheQuantumOverTime`, `TestOvershieldEpisodeOpenAtDeathKeepsItsOwnPairs`, `TestOvershieldEpisodeClampedToLifeWindowRedatesT0`, `TestCamoEpisodeCarriesNoQuantum`).

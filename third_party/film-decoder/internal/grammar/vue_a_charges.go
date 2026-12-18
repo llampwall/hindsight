@@ -26,12 +26,24 @@ import "github.com/JGtm/halo-infinite-film-decoder/internal/grammar/lecture"
 // direction unitaire quantifiee (`FUN_1406d8288` la decode sans lire de bit).
 const largeurDirection = 19
 
+// GenreTeleportationDuTranslocateur is the genre `EquipmentTranslocatorTeleportEffects` (117).
+// LOCAL-CHANGE (infinite-theater-3d, 2026-12-18).
+const GenreTeleportationDuTranslocateur = 117
+
 // chargeDuGenre rend le lecteur de la charge d un genre ; nil : charge non portee. La version d un
 // genre (`FUN_141102ed0`) y est la version native : la vue A ne se lit que sur un film qui la
 // declare ([classeDesGenres]). Les trois genres de disposition mesuree ([chargeMesuree]) ne sont portes
 // que sur un film dont le build les etablit ([grammaireDeLaVueA.chargesMesurees]).
 func chargeDuGenre(genre int, g grammaireDeLaVueA) func(*Lecteur) bool { //nolint:gocyclo // un case par genre de message porte (aiguillage)
+	if g.genresIllisibles[genre] {
+		// LOCAL-CHANGE (infinite-theater-3d, 2026-12-18): this genre's version, declared by the
+		// film, differs from native and is not a known old form ([genresExceptions]); nil, comme
+		// un genre que le lecteur ne porte pas du tout.
+		return nil
+	}
 	switch genre {
+	case 13: // LOCAL-CHANGE (infinite-theater-3d): motor_system_interruption
+		return chargeInterruptionMoteur
 	case 0:
 		return chargeDegatsApres
 	case 1:
@@ -54,6 +66,8 @@ func chargeDuGenre(genre int, g grammaireDeLaVueA) func(*Lecteur) bool { //nolin
 		return chargeActivationDEquipement
 	case TypeTirArme:
 		return chargeTirArme
+	case 93: // LOCAL-CHANGE (infinite-theater-3d): activate_spartan_ability (deactivate and slot 0/1/-1 forms only)
+		return chargeActivationSpartan
 	case 38:
 		return chargeRechargement
 	case 39:
@@ -72,6 +86,8 @@ func chargeDuGenre(genre int, g grammaireDeLaVueA) func(*Lecteur) bool { //nolin
 		return chargeJoueurTue
 	case 116:
 		return chargeEffetsDeTeleportation
+	case GenreTeleportationDuTranslocateur: // LOCAL-CHANGE (infinite-theater-3d): EquipmentTranslocatorTeleportEffects
+		return chargeTeleportationDuTranslocateur
 	case GenreAppelDeJoueur:
 		return chargeAppelDeJoueur
 	}

@@ -374,3 +374,14 @@ package killsource
 // `grammar-2026-12-12` (`damage_aftermath` keeps its hit part, `FilmActionMessage.HitPart`). Aucune source de
 // cette couche ne change et aucune de ses lectures ne consomme les messages d action. Golden regenere a revision
 // constante.
+//
+// ENTREE `killsource-2026-12-18` (2026-12-18, LOCAL-CHANGE infinite-theater-3d, batch/decoder-158) :
+// `grammar.Rev` monte a `grammar-2026-12-18` (view-A genres 13 and 93 ported so a tick no longer stops
+// reading at them; view-A genre 117 read in the message list and its mid-tick occurrences published;
+// genre 36 hit kind and fire tail read under per-major and per-film-table gates on old-build films).
+// THE OUTPUT CAN CHANGE: a tick that used to stop at genre 13, 93 or an old-build exception before
+// reaching a fire or damage message now reads that message, and killsource's weapon-fire and hit
+// reads (fire_events.go, vue_a_charges_tir.go consumers) take the newly-read or newly-aligned form on
+// major 37-39 films instead of the misaligned one c63876f2f and 347ec3c91 measured. No film in the
+// killsource test corpus carries genre 13, 93 or 117 today, so no fixture line moves; the backlog
+// opens on signal (D6) because the grammar this layer consumes genuinely reads more of some ticks.

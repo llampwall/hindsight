@@ -406,3 +406,132 @@ func TestEpisodeNeSArretePasSurUnNomMaisSurUneMort(t *testing.T) {
 			span.from, span.to)
 	}
 }
+
+// TestOvershieldEpisodeCarriesTheQuantumOverTime — the overshield episode's Q pairs
+// (LOCAL-CHANGE, infinite-theater-3d, schema 158): one pair at T0 and one at every later
+// frame where the raw quantum differs, on the same frame axis as T0/T1, none after T1.
+func TestOvershieldEpisodeCarriesTheQuantumOverTime(t *testing.T) {
+	tracks := []Track{{Slot: 700, StartFrame: 0, EndFrame: 100}}
+	pos := []grammar.BipedPosition{
+		shieldPos(700, 3, 60),   // normal shield, no episode
+		shieldPos(700, 10, 224), // overshield opens: pair (10, 224)
+		shieldPos(700, 14, 224), // same quantum: no pair
+		shieldPos(700, 20, 190), // step down: pair (20, 190)
+		shieldPos(700, 30, 128), // step down: pair (30, 128)
+		shieldPos(700, 40, 64),  // spent back to full: episode closes, no pair at 40 (sub-threshold)
+	}
+	eps, _ := buildEquipmentEpisodes(pos, nil, eqOrigin, eqStep, tracks, nil)
+	if len(eps) != 1 {
+		t.Fatalf("attendu 1 épisode, obtenu %d : %+v", len(eps), eps)
+	}
+	e := eps[0]
+	if e.Fam != EquipFamilyOvershield || e.T0 != 10 || e.T1 != 40 || !e.EndRead {
+		t.Fatalf("épisode mal borné : %+v (attendu slot 700, t0=10, t1=40, endRead)", e)
+	}
+	want := [][2]int{{10, 224}, {20, 190}, {30, 128}}
+	if len(e.Q) != len(want) {
+		t.Fatalf("Q = %d paires, attendu %d : %v", len(e.Q), len(want), e.Q)
+	}
+	for i := range want {
+		if e.Q[i] != want[i] {
+			t.Errorf("Q[%d] = %v, attendu %v", i, e.Q[i], want[i])
+		}
+	}
+}
+
+// TestOvershieldEpisodeOpenAtDeathKeepsItsOwnPairs — an episode still open at the end of
+// the life closes at the life's end (EndRead false) and carries only its own pairs; the
+// quantum read that closes it (q <= 64) is not part of the episode and gets no pair.
+func TestOvershieldEpisodeOpenAtDeathKeepsItsOwnPairs(t *testing.T) {
+	tracks := []Track{{Slot: 700, StartFrame: 0, EndFrame: 60}}
+	pos := []grammar.BipedPosition{
+		shieldPos(700, 20, 200), // pair (20, 200)
+		shieldPos(700, 35, 160), // pair (35, 160)
+	}
+	eps, _ := buildEquipmentEpisodes(pos, nil, eqOrigin, eqStep, tracks, nil)
+	if len(eps) != 1 {
+		t.Fatalf("attendu 1 épisode, obtenu %d : %+v", len(eps), eps)
+	}
+	e := eps[0]
+	if e.T0 != 20 || e.T1 != 60 || e.EndRead {
+		t.Fatalf("épisode [%d..%d] endRead=%v, attendu [20..60] endRead=false", e.T0, e.T1, e.EndRead)
+	}
+	want := [][2]int{{20, 200}, {35, 160}}
+	if len(e.Q) != len(want) || e.Q[0] != want[0] || e.Q[1] != want[1] {
+		t.Errorf("Q = %v, attendu %v", e.Q, want)
+	}
+}
+
+// TestOvershieldEpisodeClampedToLifeWindowRedatesT0 — when the episode opened before
+// the life's first published frame and ends by a sub-threshold read inside it, the pairs
+// before T0 are dropped but the last one is re-dated to T0 so a consumer knows the shield
+// value at the start of the published episode (LOCAL-CHANGE, infinite-theater-3d, schema 158).
+func TestOvershieldEpisodeClampedToLifeWindowRedatesT0(t *testing.T) {
+	tracks := []Track{{Slot: 700, StartFrame: 10, EndFrame: 100}}
+	pos := []grammar.BipedPosition{
+		shieldPos(700, 2, 224),  // before the life's first frame (10): pair (2, 224), dropped
+		shieldPos(700, 5, 180),  // before the life's first frame: pair (5, 180), re-dated to T0
+		shieldPos(700, 20, 150), // inside the window: pair (20, 150)
+		shieldPos(700, 30, 60),  // sub-threshold: closes the episode at frame 30 (EndRead=true)
+	}
+	eps, _ := buildEquipmentEpisodes(pos, nil, eqOrigin, eqStep, tracks, nil)
+	if len(eps) != 1 {
+		t.Fatalf("attendu 1 épisode, obtenu %d : %+v", len(eps), eps)
+	}
+	e := eps[0]
+	if e.T0 != 10 || e.T1 != 30 || !e.EndRead {
+		t.Fatalf("épisode [%d..%d] endRead=%v, attendu [10..30] endRead=true", e.T0, e.T1, e.EndRead)
+	}
+	want := [][2]int{{10, 180}, {20, 150}}
+	if len(e.Q) != len(want) {
+		t.Fatalf("Q = %d paires, attendu %d : %v", len(e.Q), len(want), e.Q)
+	}
+	for i := range want {
+		if e.Q[i] != want[i] {
+			t.Errorf("Q[%d] = %v, attendu %v", i, e.Q[i], want[i])
+		}
+	}
+}
+
+// TestOvershieldEpisodeToppedUpKeepsTheRepeatedQuantum — a quantum that returns inside the
+// window to the value held at T0 (a second overshield taken while the first drains) is a
+// change like any other and keeps its pair.
+func TestOvershieldEpisodeToppedUpKeepsTheRepeatedQuantum(t *testing.T) {
+	tracks := []Track{{Slot: 700, StartFrame: 10, EndFrame: 100}}
+	pos := []grammar.BipedPosition{
+		shieldPos(700, 5, 180),  // before the life's first frame: the value held at T0
+		shieldPos(700, 20, 150), // drained
+		shieldPos(700, 25, 180), // topped up to the value held at T0
+		shieldPos(700, 30, 60),  // sub-threshold: closes the episode
+	}
+	eps, _ := buildEquipmentEpisodes(pos, nil, eqOrigin, eqStep, tracks, nil)
+	if len(eps) != 1 {
+		t.Fatalf("want 1 episode, got %d: %+v", len(eps), eps)
+	}
+	want := [][2]int{{10, 180}, {20, 150}, {25, 180}}
+	if got := eps[0].Q; len(got) != len(want) {
+		t.Fatalf("Q = %v, want %v", got, want)
+	}
+	for i := range want {
+		if eps[0].Q[i] != want[i] {
+			t.Errorf("Q[%d] = %v, want %v", i, eps[0].Q[i], want[i])
+		}
+	}
+}
+
+// TestCamoEpisodeCarriesNoQuantum — the camo path stays byte-identical: a camo episode
+// carries no Q pairs (the field stays empty).
+func TestCamoEpisodeCarriesNoQuantum(t *testing.T) {
+	tracks := []Track{{Slot: 512, StartFrame: 0, EndFrame: 100}}
+	camo := []types.CamoRead{
+		camoRead(512, 10, grammar.CamoActiveQ),
+		camoRead(512, 34, grammar.CamoInactiveQ),
+	}
+	eps, _ := buildEquipmentEpisodes(nil, camo, eqOrigin, eqStep, tracks, nil)
+	if len(eps) != 1 {
+		t.Fatalf("attendu 1 épisode, obtenu %d : %+v", len(eps), eps)
+	}
+	if e := eps[0]; e.Fam != EquipFamilyCamo || len(e.Q) != 0 {
+		t.Errorf("un épisode camo ne porte aucun quantum : %+v", e)
+	}
+}

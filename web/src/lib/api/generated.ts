@@ -10656,6 +10656,12 @@ export interface components {
             /** Format: int64 */
             tLow: number;
         };
+        PadPreview: {
+            /** Format: int64 */
+            t0: number;
+            /** Format: int64 */
+            t1: number;
+        };
         PaginatedMatchHistoryResponse: {
             freshness?: components["schemas"]["FreshnessInfo"] | null;
             items: components["schemas"]["MatchHistoryRow"][];
@@ -14955,6 +14961,7 @@ export interface components {
         WeaponPad: {
             cycle?: components["schemas"]["PadCycle"];
             presence: components["schemas"]["PadPresence"][] | null;
+            previews?: components["schemas"]["PadPreview"][] | null;
             spawns: number[] | null;
             weapon: string;
             /** Format: float */

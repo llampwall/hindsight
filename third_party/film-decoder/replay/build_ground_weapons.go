@@ -182,15 +182,19 @@ func gwInstallMPPWidths(fc *grammar.FilmContext, w profile.MPPWidths) func() {
 // sol (schéma 27) les consomme après coup — même chaîne, deux publications.
 func attachWeaponPads(ctx context.Context,
 	doc *ReplayDocument, scans PadScans, positions []grammar.BipedPosition, clock replayClock,
-	cat LabelCatalog,
+	cat LabelCatalog, resetsUS []uint64,
 ) []gwPickupObject {
 	// L ADAPTATION DU CATALOGUE SE FAIT ICI, PAS DANS L ASSEMBLAGE : `buildWeaponPads` est PUR
 	// et ne prend que les deux tables qu il consomme, jamais le catalogue entier du titre.
+	//
+	// `resetsUS` (LOCAL-CHANGE (infinite-theater-3d)) are the match's round-reset instants
+	// ([gwRoundResetInstantsUS]): the placeholder rule reads a creation near one of them as that
+	// reset's re-creation instead of a true placeholder's follower (docs/TODO.md).
 	var objs []gwPickupObject
 	doc.WeaponPads, doc.PadPickups, doc.Coverage.GroundWeapons, objs, doc.PadCandidates, doc.PadCandidatePicks = buildWeaponPadsAndCandidates(
 		scans, positions, clock,
 		padCatalogs{ObjectiveObjects: cat.ObjectiveObjects, EquipmentFamilies: cat.EquipmentFamilies,
-			DeployedEquipment: cat.DeployedEquipment}) // LOCAL-CHANGE (infinite-theater-3d)
+			DeployedEquipment: cat.DeployedEquipment}, resetsUS) // LOCAL-CHANGE (infinite-theater-3d)
 	logGroundWeaponCoverage(ctx, doc.Coverage.GroundWeapons)
 	return objs
 }

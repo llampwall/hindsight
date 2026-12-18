@@ -133,6 +133,19 @@ type canalDesTeleportations struct {
 func (*canalDesTeleportations) Interets() []Interet { return nil }
 
 func (c *canalDesTeleportations) Tete(p *lecture.Paquet) {
+	// LOCAL-CHANGE (infinite-theater-3d, 2026-12-18): a genre 117 message anywhere else in the
+	// tick's list (never the head: that one is decodeTranslocHead's job, just below) is read by the
+	// list reader (vue_a_lecture.go recueillirLeMessage) and collected on p.VueA.Translocations.
+	for _, m := range p.VueA.Translocations {
+		if !m.Ref0Presente {
+			continue // pas d'unite designee : pas de slot, pas d'evenement (meme regle que la tete)
+		}
+		ev := types.TranslocatorTeleport{TimestampUS: p.TS, Slot: uint32(m.Ref0) + translocSlotBase}
+		if m.HasPositions {
+			ev.From, ev.To, ev.HasPositions = m.From, m.To, true
+		}
+		c.out = append(c.out, ev)
+	}
 	if len(p.Payload) < 2 || p.Payload[0] != translocFamilyByte {
 		return
 	}

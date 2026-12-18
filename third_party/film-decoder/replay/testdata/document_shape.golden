@@ -1,9 +1,9 @@
 # EMPREINTE DE FORME DU DOCUMENT DE REJEU — fige par document_shape_test.go.
 # Ne s'edite JAMAIS a la main : regeneration decrite en tete de ce test.
-schema 157
-empreinte-stockee 715a34d92c6f0099
-empreinte-servie 715a34d92c6f0099
-empreinte-cuite 99e029f70ff9135a
+schema 158
+empreinte-stockee dab9e3912bec6507
+empreinte-servie dab9e3912bec6507
+empreinte-cuite 458311fb155e0e4a
 empreinte-cuite-regle 4
 
 AbilityCharge
@@ -461,6 +461,7 @@ EquipmentEpisode
   EndRead json:"endRead,omitempty" bool
   Fam json:"fam" string
   K json:"k,omitempty" int
+  Q json:"q,omitempty" [][2]int
   Slot json:"slot" uint32
   T0 json:"t0" int
   T1 json:"t1" int
@@ -990,6 +991,9 @@ PadPresence
   T0 json:"t0" int
   THigh json:"tHigh" int
   TLow json:"tLow" int
+PadPreview
+  T0 json:"t0" int
+  T1 json:"t1" int
 Pickup
   Class json:"class" int
   Family json:"family,omitempty" string
@@ -1651,6 +1655,7 @@ WeaponLabel
 WeaponPad
   Cycle json:"cycle,omitempty" *PadCycle
   Presence json:"presence" []PadPresence
+  Previews json:"previews,omitempty" []PadPreview
   Spawns json:"spawns" []int
   Weapon json:"weapon" string
   X json:"x" float32

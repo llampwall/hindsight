@@ -96,4 +96,16 @@ package replay
 // LOCAL-CHANGE (infinite-theater-3d, false-death): 156 -> 157, a named player's replication gap with
 // no written death and no new body creation in it stays one life when his slot's creation is read
 // (lives_decoupe.go); a 156 artifact cut such a life at the gap (cause unread in the ledger).
-const SchemaVersion = 157
+// LOCAL-CHANGE (infinite-theater-3d, pad-placeholder): 157 -> 158, a pad's placeholder creation (same
+// tag id and position as the real item, created at rest, never taken) no longer starts the pad's
+// occupancy (ground_weapon_pads.go, gwDropPlaceholderMembers); a 157 artifact starts the occupancy
+// about 30 s early on fixed-schedule pads. The same change publishes each dropped creation as a
+// `weaponPads[].previews[]` span (T0 its own creation, T1 the real item's); a 157 artifact has none.
+// LOCAL-CHANGE (infinite-theater-3d, overshield-value): 157 -> 158, an overshield episode carries
+// `q`, its raw shield quantum over the episode as [frame, quantum] pairs (equipment_episodes.go,
+// EquipmentEpisode.Q); a 157 artifact has no overshield values, only the held interval.
+// LOCAL-CHANGE (infinite-theater-3d, genre13-reader): 157 -> 158, view-A list readers for genres 13,
+// 117 and 93, mid-tick genre 117 teleports published, and genre 36 hits read in films of major
+// version 39 and below (no hit kind) and 37 (no position tail); a 157 artifact dropped the rest of a
+// tick after those messages.
+const SchemaVersion = 158

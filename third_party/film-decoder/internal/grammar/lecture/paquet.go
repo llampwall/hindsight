@@ -237,6 +237,10 @@ type VueA struct {
 	// (infinite-theater-3d): the fire channel read only the head message, and a fire record anywhere
 	// else in the list was lost (1 729 of 5 511 on ec3a25f8, 178 of 2 455 on 0d4244de).
 	Tirs []uint32
+	// Translocations are the genre 117 messages read at a rank other than the head of the tick
+	// ([MessageDeTranslocateurListe]), in order. LOCAL-CHANGE (infinite-theater-3d, 2026-12-18): the
+	// head is already published by the separate head-of-tick scan (filmdec/transloc_events.go).
+	Translocations []MessageDeTranslocateurListe
 }
 
 // MessageDePoussee est un message de poussée d'équipement de la vue A, avec ses deux premières

@@ -103,6 +103,10 @@ type FluxVueA struct {
 	// Tirs: the fire messages (genre 36) read after the head, with their rank in Genres and their
 	// first bit. LOCAL-CHANGE (infinite-theater-3d): see [lecture.VueA.Tirs].
 	Tirs []messageDeTirLu
+	// Translocations: the genre 117 messages read at a rank other than the head of the tick (the
+	// head is published by the separate head-of-tick scan, transloc_events.go), in order. LOCAL-CHANGE
+	// (infinite-theater-3d, 2026-12-18).
+	Translocations []lecture.MessageDeTranslocateurListe
 }
 
 // messageDeTirLu is a fire message (genre 36) read in full by [lireLaVueA] after the head: its rank
@@ -173,6 +177,17 @@ func lireLaVueA(pay []byte, debut int, bal ProfilDeBalayage, g grammaireDeLaVueA
 func recueillirLeMessage(br *Lecteur, out *FluxVueA, genre, debut int) {
 	if genre == TypeTirArme && len(out.Genres) > 1 { // LOCAL-CHANGE (infinite-theater-3d): the head is read by its channel
 		out.Tirs = append(out.Tirs, messageDeTirLu{rang: len(out.Genres) - 1, debut: debut})
+	}
+	// LOCAL-CHANGE (infinite-theater-3d, 2026-12-18): a genre 117 message at a rank other than the
+	// head (len(out.Genres) > 1, the same test [TypeTirArme] above uses) is not published by the
+	// head-of-tick scan (transloc_events.go), so it is collected here instead.
+	if genre == GenreTeleportationDuTranslocateur && len(out.Genres) > 1 {
+		m := br.translocListeLu
+		m.Debut = uint32(debut) //nolint:gosec // position dans un payload
+		if r := br.refsDuMessage[0]; r.presente {
+			m.Ref0, m.Ref0Gen, m.Ref0Presente = uint16(r.index), uint8(r.gen), true //nolint:gosec // index 13 bits at most; generation 2 bits
+		}
+		out.Translocations = append(out.Translocations, m)
 	}
 	switch {
 	case genre == GenreJoueurTue:

@@ -315,4 +315,16 @@ package objectives
 // A REVISION CONSTANTE (2026-12-12, LOCAL-CHANGE infinite-theater-3d, hit-region) : `grammar.Rev` monte a
 // `grammar-2026-12-12` (the hit part of `damage_aftermath`) ; aucune source de cette couche ne change et aucune
 // de ses lectures ne consomme les messages d action. L empreinte du golden est recopiee au meme rang.
+//
+// COMPLEMENT DU 2026-12-18 (LOCAL-CHANGE infinite-theater-3d, batch/decoder-158, REVISION CONSTANTE) :
+// `grammar.Rev` monte a `grammar-2026-12-18` (view-A genres 13 and 93 ported, genre 117 read in the
+// message list and its mid-tick occurrences published, genre 36 hit kind and fire tail read on
+// old-build films). No source of this package changes, and no production file under
+// internal/facts/objectives imports any symbol these reads touch (grammar/signaux, the only grammar
+// surface this layer consumes, reads the statborg, foot and burst channels, none of genres 13, 93,
+// 117 or 36): the objectives output is unchanged by construction. `ResetStartsMS`
+// (slotidentity_rounds.go, same batch) is a pure accessor over round-start instants this package
+// already resolves; its only caller is replay/ground_weapon_pads.go (schema 158), and it adds no new
+// field to any objectives-published layer or fact. The golden is regenerated at this constant
+// revision.
 const Rev = "objectives-2026-12-05.2"

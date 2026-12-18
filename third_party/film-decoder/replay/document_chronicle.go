@@ -4693,3 +4693,39 @@ package replay
 //	CE QUI MONTE    `SchemaVersion` 156 -> 157.
 //
 //	LE PARC         un artefact 156 : verdict `a republier` (a life cut at a gap of a deathless player).
+//
+// v158 (2026-12-18, LOCAL-CHANGE infinite-theater-3d) : three fixes land on the same schema bump.
+//
+//	`weaponPads[].presence[]` / `padPickups[]`  a pad's placeholder creation (same tag id and
+//	                position as the real item, created at rest, never taken) no longer starts its
+//	                own occupancy unless its removal is proven before the follower was created, OR
+//	                the follower's creation falls within 1.0 s of one of the match's round-reset
+//	                instants (ground_weapon_pads.go, gwDropPlaceholderMembers, gwNearRoundReset):
+//	                the placeholder the film creates about 30 s before each item really appears on
+//	                a fixed-schedule pad no longer reads as occupying it, and a round reset's
+//	                re-creation of a real, untaken item is no longer misread as that item's
+//	                placeholder. Known limit (docs/TODO.md): a placeholder waiting when a round
+//	                resets is still read as a real item until the reset.
+//
+//	`weaponPads[].previews[]`  each creation the rule above drops publishes as a preview span
+//	                instead of vanishing: `t0` its own creation, `t1` the real item's creation
+//	                that replaced it, sorted by `t0`, absent when the pad kept none (ground_weapon_pads.go,
+//	                gwDropPlaceholderMembers's new return, gwBuildPad). A 157 artifact has no previews.
+//
+//	`equipmentEpisodes[]`   an overshield episode carries `q`: its raw shield quantum over the
+//	                episode as [frame, quantum] pairs (EquipmentEpisode.Q), one at T0 and one at
+//	                every later frame where the quantum differs (equipment_episodes.go,
+//	                `sampleQuantum`). Raw quantum, not a fraction: a consumer divides by 64
+//	                (`grammar.OvershieldFullQ`). Camo episodes leave it empty. An episode split
+//	                or closed by a life window keeps only its own pairs.
+//
+//	(no new document field) view-A list readers for genres 13, 117 and 93, mid-tick genre 117
+//	                teleports published, and genre 36 hits read in films of major version 39 and
+//	                below (no hit kind) and 37 (no position tail); a 157 artifact dropped the rest
+//	                of a tick after those messages.
+//
+//	CE QUI MONTE    `SchemaVersion` 157 -> 158.
+//
+//	LE PARC         un artefact 157 : verdict `a republier` (a pad reads occupied about 30 s early;
+//	                no overshield values, only the held interval; and, for films hitting the view-A
+//	                genres above, a tick dropped after those messages).

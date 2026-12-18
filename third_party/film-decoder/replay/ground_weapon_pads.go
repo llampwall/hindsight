@@ -44,6 +44,7 @@ import (
 	"slices"
 
 	"github.com/JGtm/halo-infinite-film-decoder/internal/facts/fallback"
+	"github.com/JGtm/halo-infinite-film-decoder/internal/facts/objectives"
 	"github.com/JGtm/halo-infinite-film-decoder/internal/grammar"
 )
 
@@ -164,6 +165,15 @@ type padChainInputs struct {
 	lives     map[uint32][]equipLife
 	positions []grammar.BipedPosition
 	clock     replayClock
+	// resetsUS (LOCAL-CHANGE (infinite-theater-3d)) are the match's round-reset instants, on the
+	// SAME clock as a creation's `Appar.TUS` (built by [gwRoundResetInstantsUS] from
+	// `objectives.RoundIdentity.ResetStartsMS`). A round reset re-creates an item on a pad while
+	// the previous round's real, untaken item still sits there — [gwDropPlaceholderMembers] reads
+	// a creation within [gwRoundResetMarginUS] of one of these instants as that re-creation, not
+	// a true placeholder's follower. Empty: mono-round film, or the round boundaries could not be
+	// placed on this axis (origin unresolved) — the rule then runs exactly as it did before this
+	// change (CONFIRMED by the Library over 84 films that a reset can otherwise be misread).
+	resetsUS []uint64
 }
 
 // padChainCounts porte les comptes d'UNE voie. La couverture les VENTILE ensuite : les armes
@@ -200,15 +210,20 @@ type padChainCounts struct {
 func buildWeaponPads(
 	scans PadScans, positions []grammar.BipedPosition, clock replayClock, cat padCatalogs,
 ) ([]WeaponPad, []PadPickup, *GroundWeaponCoverage, []gwPickupObject) {
-	pads, picks, cov, objs, _, _ := buildWeaponPadsAndCandidates(scans, positions, clock, cat)
+	// `resetsUS=nil`: every existing caller of this single-round-shaped wrapper is a test on
+	// a mono-round film; `buildWeaponPadsAndCandidates` carries the real instants for production.
+	pads, picks, cov, objs, _, _ := buildWeaponPadsAndCandidates(scans, positions, clock, cat, nil)
 	return pads, picks, cov, objs
 }
 
 // buildWeaponPadsAndCandidates (LOCAL-CHANGE (infinite-theater-3d)) is buildWeaponPads that also
 // returns the two voies' pad candidates (`gwPadCandidates`) and their completed occupations,
-// weapons first.
+// weapons first. `resetsUS` (LOCAL-CHANGE (infinite-theater-3d)) are the match's round-reset
+// instants on the creations' TUS axis (padChainInputs.resetsUS); nil runs the placeholder rule
+// exactly as on a mono-round film.
 func buildWeaponPadsAndCandidates(
 	scans PadScans, positions []grammar.BipedPosition, clock replayClock, cat padCatalogs,
+	resetsUS []uint64,
 ) ([]WeaponPad, []PadPickup, *GroundWeaponCoverage, []gwPickupObject, []WeaponPad, []PadPickup) {
 	cov := &GroundWeaponCoverage{
 		Scanned: scans.Weapons.Scanned, Slots: scans.Weapons.Stats.Slots,
@@ -218,7 +233,9 @@ func buildWeaponPadsAndCandidates(
 	if clock.step == 0 {
 		return nil, nil, cov, nil, nil, nil
 	}
-	in := padChainInputs{lives: equipmentLives(positions), positions: positions, clock: clock}
+	in := padChainInputs{
+		lives: equipmentLives(positions), positions: positions, clock: clock, resetsUS: resetsUS,
+	}
 	pads, picks, wc, wObjs := buildPadChain(scans.Weapons, weaponPadRule(cat.ObjectiveObjects), in, cov)
 	cov.Kept, cov.Rejected, cov.Objectives = wc.kept, wc.rejected, wc.objectives
 	cov.Dropped, cov.Spawned, cov.AtRest = wc.dropped, wc.spawned, wc.atRest
@@ -276,14 +293,14 @@ func buildPadChain(
 	out := make([]WeaponPad, 0, len(keep))
 	var picks []PadPickup
 	for p := range keep {
-		pad, padPicks := gwBuildPad(keep[p], objs, members[padSrc[p]], in.clock, cov)
+		pad, padPicks := gwBuildPad(keep[p], objs, members[padSrc[p]], in.clock, cov, in.resetsUS)
 		for i := range padPicks {
 			padPicks[i].Pad = len(out)
 		}
 		out, picks = append(out, pad), append(picks, padPicks...)
 	}
 	n.pads = len(out)
-	n.candidates, n.candidatePicks = gwPadCandidates(pads, objs, members, in.clock)
+	n.candidates, n.candidatePicks = gwPadCandidates(pads, objs, members, in.clock, in.resetsUS)
 	return out, picks, n, objs
 }
 
@@ -297,14 +314,17 @@ func buildPadChain(
 // promeut. Sans elles, un candidat
 // promu perdait sa prise et son arme restait dessinee sur son socle (constat du 2026-12-01,
 // socles 6 et 9 de deb8c6b1).
-func gwPadCandidates(clusters []gwPadCluster, objs []gwPickupObject, members map[int][]int, clock replayClock) ([]WeaponPad, []PadPickup) {
+func gwPadCandidates(
+	clusters []gwPadCluster, objs []gwPickupObject, members map[int][]int, clock replayClock,
+	resetsUS []uint64,
+) ([]WeaponPad, []PadPickup) {
 	var out []WeaponPad
 	var picks []PadPickup
 	for i, c := range clusters {
 		if len(c.TS) >= gwPadMinHits {
 			continue
 		}
-		pad, padPicks := gwBuildPad(c, objs, members[i], clock, &GroundWeaponCoverage{})
+		pad, padPicks := gwBuildPad(c, objs, members[i], clock, &GroundWeaponCoverage{}, resetsUS)
 		for j := range padPicks {
 			padPicks[j].Pad = len(out)
 		}
@@ -344,12 +364,244 @@ func gwAtRestOf(objs []gwPickupObject, n *padChainCounts) ([]gwPadApparition, []
 	return app, src
 }
 
+// gwRoundResetMarginUS (LOCAL-CHANGE (infinite-theater-3d)) is the window around a round-reset
+// instant within which a pad creation is read as that reset re-creating the item, not a true
+// placeholder's follower. 1.0 s is a MARGIN over the Library's measured spread between a pad's
+// re-creation and the statborg round change (0.17 s across 12 resets in 8 films, CONFIRMED) —
+// not a value fitted to any one film.
+const gwRoundResetMarginUS = 1_000_000
+
+// gwNearRoundReset (LOCAL-CHANGE (infinite-theater-3d)) dit si `tUS` tombe a moins de
+// [gwRoundResetMarginUS] d'un instant de `resetsUS`, et rend cet instant. `resetsUS` est trie,
+// mais la liste est courte (un reset par manche) : un parcours simple suffit.
+func gwNearRoundReset(tUS uint64, resetsUS []uint64) (uint64, bool) {
+	for _, r := range resetsUS {
+		d := tUS - r
+		if tUS < r {
+			d = r - tUS
+		}
+		if d <= gwRoundResetMarginUS {
+			return r, true
+		}
+	}
+	return 0, false
+}
+
+// gwHologramPreviewLeadUS (LOCAL-CHANGE (infinite-theater-3d)) is the script's own CONFIRMED
+// lead for the item's hologram preview: `parcel_mp_item_placement` (hsc c2cf3cf4)'s
+// `DelayedMessagingRoutine` sleeps `incomingDuration - 30`, then `StockContainerPreview` creates
+// the hologram; at spawn, `StockContainer` deletes it and creates the REAL item. The 30 is the
+// script CONST `defaultNavpointDisplayDuration` / `hologramDisplayDuration` (both 30.0), the same
+// for every pad kind and variant — the Library's finding behind this whole rule (see
+// [gwDropPlaceholderMembers]'s doc comment).
+//
+// gwHologramPreviewExtraMaxUS is the measured EXTRA delay past the 30.0 s script constant, over
+// the Library's 84-film corpus: weapon pads run 30.06 to 30.16 s (222 of 227 pairs, 911 to 914
+// document frames of 33 ms), power-up and equipment pads 30.29 to 30.39 s (209 of 213 pairs, 918
+// to 921 frames). CONFIRMED why the two ranges differ (Library, same corpus): power-up and
+// equipment dispensers play an opening animation before stocking the item
+// (`PlayOpenAnimation`, `CONFIG.stockAnimDelay`), measured about 0.23 s in the films, and the
+// preview is created before that animation while weapon pads have none of it — so the preview's
+// OWN lead is still exactly 30.0 s on every pad kind, and the extra is this per-kind animation
+// delay on the real item's side, not on the preview's. 0.45 s is a margin over the measured
+// 0.39 s ceiling, kept well under the grenade dispenser's own 30.5 s respawn (0.05 s of
+// clearance) so the window never reads a real item's quick respawn as a hologram.
+const (
+	gwHologramPreviewLeadUS     = 30_000_000 // 30.0 s, the script's own CONST
+	gwHologramPreviewExtraMaxUS = 450_000    // 0.45 s, margin over the measured 0.06-0.39 s extra
+)
+
+// gwIsPlaceholderGap (LOCAL-CHANGE (infinite-theater-3d)) reports whether a follower arriving
+// `gapUS` after a creation matches the hologram preview's own CONFIRMED window
+// ([gwHologramPreviewLeadUS], [gwHologramPreviewExtraMaxUS]) rather than a real item's respawn
+// cycle.
+//
+// WHY THIS MUST OUTRANK THE DATED/UNKNOWN COMPARISON BELOW: a hologram preview is never a
+// pickable item (`StockContainerPreview` puts it in hologram state, "cannot be interacted with"
+// — the game fact this whole rule stands on), so a biped passing within [originDropMaxDist] of
+// it proves nothing about its removal — it is a player standing at the pad waiting for the real
+// item, which is exactly where and when a preview sits. That false "proof" previously let a
+// preview's `dated` status beat the comparison below and survive (19628ee2-51b3, Live Fire Ranked
+// Strongholds, pad 4: the previews at frame 675 and 4315 each had a nearby pass before their
+// followers at 1594 and 5234, 919 frames later — the preview's own signature — while the
+// 8865→9784 and 13415→14334 pairs of the SAME pad, with no such nearby pass, dropped correctly).
+// The gap check runs first and settles the follower-at-reset case first, so it only applies to a
+// true pair of the preview's own tag.
+func gwIsPlaceholderGap(gapUS uint64) bool {
+	if gapUS < gwHologramPreviewLeadUS {
+		return false
+	}
+	return gapUS-gwHologramPreviewLeadUS <= gwHologramPreviewExtraMaxUS
+}
+
+// gwIsCensusProvenBeforeFollower (LOCAL-CHANGE (infinite-theater-3d)) reports whether the
+// KEYFRAME CENSUS ITSELF — not a proximity pass — already shows `o` gone before `followerUS`.
+//
+// THE PROOF IS THE CENSUS BOUND ALONE, FOR `unknown` AND `dated` ALIKE: `o.Bounds.HighUS` is the
+// first keyframe that no longer lists the object ([gwPickupBoundsFrom]), whatever the status. A
+// `dated` object carries that same bound plus a nearby biped pass ([gwPickupNearestPass]); the
+// pass (`o.Picker.TUS`) is the false proof [gwIsPlaceholderGap] exists to override (a player
+// standing at the pad waiting for the real item), so it is NOT read here, but the bound under it
+// is as good as an `unknown` object's. Reading it for `dated` too is what keeps a real weapon
+// taken the moment it spawns on a 30 s rack: it is `dated` by its real picker, its follower lands
+// 30.0 to 30.45 s after its own creation, and a keyframe (they come about every 20 s) shows it
+// gone long before that follower. `never` has no census proof of removal at all. CONFIRMED by the
+// Library (84-film check): 431 of 440 hologram previews fall inside the window and a preview stays
+// listed until its item is created, so none has this proof; 9 real pairs fall inside the window,
+// 8 with an engine pickup record and one (a BR75 on a 30 s rack, gap 30.43 s) without, and a
+// keyframe shows that one gone before its follower.
+func gwIsCensusProvenBeforeFollower(o gwPickupObject, followerUS uint64) bool {
+	return o.Status != gwPickupStatusNever && o.Bounds.HighUS < followerUS
+}
+
+// gwDropPlaceholderMembers (LOCAL-CHANGE (infinite-theater-3d)) drops a pad's HOLOGRAM PREVIEW
+// creations before anything builds occupancies from `members`, and rends, for the creations it
+// keeps ONLY because a round reset explains their follower, the reset instant their occupancy
+// must not outlive (`capAtUS`; see [gwBuildPad]).
+//
+// THE FILM PLACES THE ITEM'S HOLOGRAM PREVIEW ABOUT 30 S BEFORE IT REALLY APPEARS: an at-rest
+// creation identical to the real item (same tag id — already guaranteed here, since
+// `gwPadsClusterAssign` only clusters apparitions of the same kind and family — same position to
+// the millimeter, both created spawned and at rest), that stays listed in the keyframe census
+// until the real item is created and is gone by the keyframe after, and is never picked up. The
+// placement script, `parcel_mp_item_placement` (hsc c2cf3cf4), names this object itself:
+// `StockContainerPreview` creates it in hologram state (cannot be interacted with, opacity fades
+// 0 to 0.9 over 30 s, looping sound) `hologramDisplayDuration` (30.0, a script CONST) before
+// `StockContainer` deletes it and creates the real item — CONFIRMED by the Library from the
+// script and 84 stored films (see [gwHologramPreviewLeadUS]'s doc comment for the measured
+// window).
+//
+// THE RULE IS STRUCTURAL, NOT A TIME WINDOW ALONE: within this pad, a creation A immediately
+// followed (by time) by another creation B of the same tag id is a hologram preview UNLESS A's
+// removal is PROVEN before B was created, OR B's creation is itself a ROUND RESET (LOCAL-CHANGE
+// (infinite-theater-3d), `resetsUS`, gated per creation rather than off for the whole match: a
+// round reset re-creates an item on a pad while the previous round's real, untaken item still
+// sits there, which B being A's reset — not A's preview — settles without reading A as a
+// preview at all). Otherwise: never (status `never`: still listed, or no later keyframe to
+// disprove it) is always a hologram preview when a follower exists; dated or bounded (`dated` /
+// `unknown`) is compared to B's creation at the best instant the census or a passerby proves,
+// including the RestUntilUS override for an object an explosion knocks off its pad before any
+// player reaches it. A creation PROVEN removed before its follower (a rack that respawns after a
+// real pickup) keeps its occupancy. A creation with no follower is never dropped.
+//
+// THE WINDOW OVERRIDES A PROXIMITY PROOF, NEVER A CENSUS PROOF (Library, 84-film check): `dated`
+// is a PROXIMITY reading only — a creation's `Status`/`Picker` comes from `gwPickupNearestPass`
+// (ground_weapon_bounds.go), the first biped to pass within [originDropMaxDist] of it, never a
+// native pickup event (the native `Pickup` channel is joined only downstream of this whole chain,
+// against the already-built `PadPickup` windows, pad_pickup_dating.go). A preview triggers that
+// proximity pass just as readily as a real pickup (a player standing at the pad waiting), so the
+// window overrides it. But `unknown`'s `Bounds.HighUS` is the KEYFRAME CENSUS'S OWN bound: a true
+// preview stays LISTED in the census until the real item is created, so the census can never show
+// one gone before its follower — a creation the census already proves gone before B is a real
+// item, in or out of the window. Checked over the Library's 84-film corpus: 431 of 440 previews
+// fall in the window with no such census proof; the one exception (a real BR75 on a 30 s rack,
+// gap 30.43 s, no proximity pass, census high bound before its follower) needs exactly this
+// override to stay kept. See [gwIsCensusProvenBeforeFollower].
+//
+// KNOWN LIMIT (LOCAL-CHANGE (infinite-theater-3d)): a hologram preview that happens to be waiting
+// when a round resets is read as a real item until the reset, not dropped — this rule has no way
+// to tell "B is a reset" from "B is a reset AND A was already a preview" apart.
+// gwPreviewDrop (LOCAL-CHANGE (infinite-theater-3d)) pairs ONE creation [gwDropPlaceholderMembers]
+// drops as a hologram preview with the TUS of the follower creation that proves it — the real
+// item replacing it. `idx` is the creation's own index in `objs`.
+type gwPreviewDrop struct {
+	idx        int
+	followerUS uint64
+}
+
+func gwDropPlaceholderMembers(objs []gwPickupObject, members []int, resetsUS []uint64) ([]int, map[int]uint64, []gwPreviewDrop) {
+	ms := gwMembersByTime(objs, members)
+	keep := make(map[int]bool, len(ms))
+	capAtUS := map[int]uint64{}
+	// previews (LOCAL-CHANGE (infinite-theater-3d)) collects a span for EVERY creation this loop
+	// drops: the three `keep[idx] = false` paths below are the function's only drop paths, and its
+	// own doc comment names all three the same thing — a hologram preview a follower proves. `ms`
+	// is walked in time order, so previews is already sorted by T0 and needs no further sort.
+	var previews []gwPreviewDrop
+	for i, idx := range ms {
+		keep[idx] = true
+		if i+1 >= len(ms) {
+			continue
+		}
+		o := objs[idx]
+		followerUS := objs[ms[i+1]].Appar.TUS
+		if resetUS, ok := gwNearRoundReset(followerUS, resetsUS); ok {
+			// B is the round's reset, not A's placeholder's follower: A is real, so no preview
+			// publishes here. If nothing else bounds A's removal (status `never`), its occupancy
+			// must still end no later than the reset ([gwBuildPad] reads `capAtUS`); a proven
+			// removal (dated, bounded, or RestUntilUS) already ends on its own and needs no cap.
+			if o.Status == gwPickupStatusNever {
+				capAtUS[idx] = resetUS
+			}
+			continue
+		}
+		// LOCAL-CHANGE (infinite-theater-3d): the follower arrives at the placeholder's own
+		// measured lifetime — its signature, not a removal proof the census or a passerby could
+		// contest. This check runs before the Dated/Unknown comparison below for exactly that
+		// reason: see [gwIsPlaceholderGap].
+		if gwIsPlaceholderGap(followerUS-o.Appar.TUS) && !gwIsCensusProvenBeforeFollower(o, followerUS) {
+			keep[idx] = false
+			previews = append(previews, gwPreviewDrop{idx: idx, followerUS: followerUS})
+			continue
+		}
+		// `removedUS` is the best-known instant A's occupancy proves ended: the PRECISE dated
+		// pickup when one is proven (`Dated`); otherwise the outer census bound (`Unknown`'s
+		// `Bounds.HighUS`) — the loosest proof available, used so a removal the census can only
+		// bound coarsely (TestBuildWeaponPadsPublieLesEcartsQuIlNAPasPuPrendre's second
+		// occupancy) is not mistaken for a placeholder just because nobody was tracked nearby.
+		// `Never` has NO such proof at all (still listed, or no later keyframe to disprove it) —
+		// it is always a placeholder when a follower exists, independent of this comparison.
+		if o.Status == gwPickupStatusNever {
+			keep[idx] = false
+			previews = append(previews, gwPreviewDrop{idx: idx, followerUS: followerUS})
+			continue
+		}
+		removedUS := o.Bounds.HighUS
+		if o.Status == gwPickupStatusDated {
+			removedUS = o.Picker.TUS
+		}
+		if o.RestUntilUS > 0 { // left the pad when it first moved: a real, dated removal
+			removedUS = o.RestUntilUS
+		}
+		if removedUS >= followerUS {
+			keep[idx] = false // no removal proven before its follower was created: a placeholder
+			previews = append(previews, gwPreviewDrop{idx: idx, followerUS: followerUS})
+		}
+	}
+	out := make([]int, 0, len(members))
+	for _, idx := range members {
+		if keep[idx] {
+			out = append(out, idx)
+		}
+	}
+	return out, capAtUS, previews
+}
+
 // gwBuildPad rend UN socle publié et les occupations achevées qui lui appartiennent.
+//
+// `resetsUS` (LOCAL-CHANGE (infinite-theater-3d)) are the match's round-reset instants, read by
+// [gwDropPlaceholderMembers] per creation instead of gating the whole rule off for round-mode
+// matches: a round reset re-creates an item on a pad while the previous round's real, untaken
+// item still sits there, and a creation within [gwRoundResetMarginUS] of a reset is read as that
+// re-creation (CONFIRMED by the Library over 12 resets in 8 films). See docs/TODO.md for the
+// known limit this still leaves.
 func gwBuildPad(
 	pad gwPadCluster, objs []gwPickupObject, members []int, clock replayClock,
-	cov *GroundWeaponCoverage,
+	cov *GroundWeaponCoverage, resetsUS []uint64,
 ) (WeaponPad, []PadPickup) {
+	// LOCAL-CHANGE (infinite-theater-3d): drop this pad's placeholder creations before the
+	// published weapon id, spawns, presences and cycle are built from `members`. `capAtUS` caps
+	// the occupancy of a creation kept only because its follower is a round reset, read below.
+	members, capAtUS, previewDrops := gwDropPlaceholderMembers(objs, members, resetsUS)
 	out := WeaponPad{X: pad.X, Y: pad.Y, Z: pad.Z, Weapon: gwPadWeaponID(objs, members)}
+	// LOCAL-CHANGE (infinite-theater-3d): publish the dropped creations as the pad's hologram
+	// preview spans instead of letting them vanish — `previewDrops` is already in T0 order
+	// ([gwDropPlaceholderMembers]'s own comment).
+	for _, pd := range previewDrops {
+		out.Previews = append(out.Previews, PadPreview{
+			T0: gwFrameOf(objs[pd.idx].Appar.TUS, clock), T1: gwFrameOf(pd.followerUS, clock),
+		})
+	}
 	picks := make([]PadPickup, 0, len(members))
 	ms := gwMembersByTime(objs, members)
 	// LE DÉNOMINATEUR SE COMPTE À PART DES TERMES, et le `switch` qui suit n'a PAS de branche
@@ -360,6 +612,7 @@ func gwBuildPad(
 	for _, i := range ms {
 		o := objs[i]
 		lowUS, highUS, status := o.Bounds.LowUS, o.Bounds.HighUS, o.Status
+		resetCapped := false
 		if o.RestUntilUS > 0 {
 			// LOCAL-CHANGE (infinite-theater-3d): the object left the pad when it first moved
 			// (gwRestUntil); the rest of its life is the ground weapon layer's. The window is the
@@ -368,6 +621,16 @@ func gwBuildPad(
 			// sentinel (weaponPadTime.ts padStateAt), and a collapsed window drew the pad stocked
 			// for the rest of the film (eb7f2f94, the Shock Rifle pad after the 75.3 s blast).
 			lowUS, highUS, status = gwRestLastOnPad(o.Appar.TUS, o.RestUntilUS, clock.step), o.RestUntilUS, gwPickupStatusDated
+		} else if capUS, capped := capAtUS[i]; capped {
+			// LOCAL-CHANGE (infinite-theater-3d): this creation's follower is a round reset
+			// ([gwDropPlaceholderMembers]), so the reset proves it is gone by then even though
+			// the keyframe census never caught the removal (`never`): end its occupancy there
+			// instead of letting it run past a round boundary it did not survive.
+			highUS, status = capUS, gwPickupStatusUnknown
+			// `resetCapped` (LOCAL-CHANGE (infinite-theater-3d)): this bound is the reset, not a
+			// proven pickup window, so pad_pickup_dating.go must not search it for a native
+			// pickup to attribute (fix, see PadPickup.resetCapped).
+			resetCapped = true
 		}
 		low, high := gwFrameOf(lowUS, clock), gwFrameOf(highUS, clock)
 		out.Spawns = append(out.Spawns, gwFrameOf(o.Appar.TUS, clock))
@@ -384,7 +647,9 @@ func gwBuildPad(
 		case gwPickupStatusUnknown:
 			cov.Unknown++
 		}
-		picks = append(picks, PadPickup{TLow: low, THigh: high, tLowUS: lowUS, tHighUS: highUS})
+		picks = append(picks, PadPickup{
+			TLow: low, THigh: high, tLowUS: lowUS, tHighUS: highUS, resetCapped: resetCapped,
+		})
 	}
 	// `manques` VOYAGE AVEC LES ÉCARTS : ce sont les réapparitions dont la disparition
 	// précédente n'est pas datée, c'est-à-dire les écarts que ce socle offrait et que la mesure
@@ -435,6 +700,44 @@ func gwPadWeaponID(objs []gwPickupObject, members []int) string {
 		return o.Appar.Family
 	}
 	return formatWeaponFamily(objs[ms[0]].FamilyID)
+}
+
+// gwRoundResetInstantsUS (LOCAL-CHANGE (infinite-theater-3d)) converts the round identity's
+// reset instants ([objectives.RoundIdentity.ResetStartsMS], milliseconds on the records'/match
+// clock) to the replay's TUS axis — the same clock as a pad creation's `Appar.TUS` — so
+// [gwDropPlaceholderMembers] can compare them directly.
+//
+// `originMs` is the frame-0 instant on the records clock (`ReplayDocument.OriginMs`); `originUS`
+// is frame 0's own TUS (`replayClock.origin`, `a.origin` in build.go). The two axes agree by
+// construction (`frameOfFilmMS`'s `(timeMS - originMs) / frameIntervalMS` and `frameOf`'s
+// `(ts - origin) / step` name the SAME frame, and `step == frameIntervalMS * 1000`), so
+// `TUS = originUS + (timeMS - originMs) * 1000`.
+//
+// `originMs` NIL (the origin could not be resolved on this film) rends no reset at all: the
+// placeholder rule then runs exactly as it did before this change (CONFIRMED gate, docs/TODO.md)
+// rather than guess an offset with nothing to anchor it.
+func gwRoundResetInstantsUS(identity objectives.RoundIdentity, originMs *int64, originUS uint64) []uint64 {
+	if originMs == nil {
+		return nil
+	}
+	starts := identity.ResetStartsMS()
+	if len(starts) == 0 {
+		return nil
+	}
+	out := make([]uint64, 0, len(starts))
+	for _, ms := range starts {
+		deltaUS := (int64(ms) - *originMs) * 1000
+		if deltaUS >= 0 {
+			out = append(out, originUS+uint64(deltaUS))
+			continue
+		}
+		back := uint64(-deltaUS)
+		if back > originUS {
+			continue // before frame 0 on this axis: cannot be expressed as a TUS, drop it
+		}
+		out = append(out, originUS-back)
+	}
+	return out
 }
 
 // gwFrameOf projette un instant sur l'axe de frames du document, en le RAMENANT dans l'axe.
