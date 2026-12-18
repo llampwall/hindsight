@@ -11,10 +11,22 @@
 //   node tools/theater.mjs install <exe> [--match <id>] close the installed app (its own close, else by PID after
 //                                                       10 s), wait for it to exit and its
 //                                                       ports to free, swap the exe in dist (old one to .exe~),
-//                                                       launch with the dev port, wait for its rebuilds to
+//                                                       launch with the dev port at BelowNormal priority
+//                                                       (its whole tree: the Go server and its
+//                                                       msedgewebview2.exe children; --priority overrides,
+//                                                       default below), wait for its rebuilds to
 //                                                       finish (as `builds`), open the match
 //   node tools/theater.mjs builds                       wait until the app's build queue is idle, printing
 //                                                       each change (never hand-write a wait on /api/builds)
+//   node tools/theater.mjs priority <idle|below|normal|above>   sets that Windows priority class on the
+//                                                       whole process tree of the app already running on
+//                                                       the dev port (found by the PID listening on it,
+//                                                       walked to its descendants); for an app a check left
+//                                                       at Normal while Jordan is using the PC
+//   node tools/theater.mjs close                        closes the whole tree of the app on the dev port
+//                                                       (its own close, else taskkill /F by PID, every
+//                                                       descendant included); what to close a checked app
+//                                                       with, never Stop-Process on the main PID alone
 //   node tools/theater.mjs state                        where the page is (window.__it3dState)
 //   node tools/theater.mjs event <matchId> <eventId>    the event finder reaches it: 2 s lead, paused, orbit riding its object
 //   node tools/theater.mjs open <matchId>               open the match and return when ready (tools/open-match.mjs)
@@ -125,13 +137,17 @@
 //   node tools/theater.mjs compare --list              lists the reference index's keys
 //
 // Options: --port <cdp port, 9333>, --server <app url, http://127.0.0.1:8177>, --page <main|output>
-// (which app window: the main one, or the broadcast output window).
+// (which app window: the main one, or the broadcast output window). --priority <idle|below|normal|above>
+// (default below): the Windows priority class `install` launches the app's whole tree at; raise it
+// (--priority normal or above) for frame-rate measurement work.
 import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import os from 'node:os'
 import { selfRows, totalRows } from './profileLib.mjs'
 import { censusLines, whyLines } from './drawCensusLib.mjs'
+import { validatePriority, priorityConstant, parsePidPpidRows, descendantPids, priorityReportLine } from './priorityLib.mjs'
 
 const argv = process.argv.slice(2)
 const flag = (name, def) => {
@@ -152,6 +168,18 @@ const viewOpt = flag('view', null)
 const atOpt = flag('at', null)
 const matchOpt = flag('match', null)
 const distOpt = flag('dist', null)
+// install (and its own match open) launches the app at this Windows priority class by default, so a
+// match load (shader warm-up, document rebuild, asset rebuilds) never pegs Jordan's PC while he is
+// using it (Jordan, 2026-12-18). Frame-rate measurement work overrides it (never change a priority
+// raise already in this file for measuring).
+const priorityOpt = (() => {
+  const v = flag('priority', 'below')
+  try {
+    return validatePriority(v)
+  } catch (e) {
+    fail(1, e.message)
+  }
+})()
 const watchOpt = flag('watch', '60')
 const profileOpt = flag('profile', null)
 const traceOpt = flag('trace', null)
@@ -802,6 +830,102 @@ if (cmd === 'builds') {
   await waitBuilds(null)
   process.exit(0)
 }
+// setTreePriority sets the Windows priority class of rootPid and its whole descendant tree (the Go
+// server plus its msedgewebview2.exe children: a browser process, a GPU process, per-renderer
+// processes). One hidden `Get-CimInstance Win32_Process` call lists every process's parent so the
+// tree can be walked (priorityLib.mjs's descendantPids); os.setPriority() by PID does the actual
+// setting (no console program spawned for that part). A PID that already exited by the time this
+// runs (os.setPriority throws ESRCH) is skipped, not fatal. Prints theater.mjs's one summary line.
+async function setTreePriority(rootPid, name) {
+  const sh = (script) => spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, encoding: 'utf8' })
+  const r = sh(`Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId),$($_.ParentProcessId)" }`)
+  const rows = parsePidPpidRows(r.stdout)
+  const pids = descendantPids(rows, rootPid)
+  const constant = priorityConstant(name)
+  let n = 0
+  for (const pid of pids) {
+    try {
+      os.setPriority(pid, constant)
+      n++
+    } catch {
+      // Exited between the listing and here, or no permission (not our process) - skip it.
+    }
+  }
+  console.log(priorityReportLine(name, pids, rootPid) + (n < pids.size ? ` (${pids.size - n} already gone)` : ''))
+}
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+// closeTree closes rootPid's whole descendant tree (collected by a parent-PID walk BEFORE anything
+// is killed, so the WebView2 host's browser/GPU/renderer children are in the set even if the root
+// exits first). Tries the app's own close (WM_CLOSE to its main window) on the root, which saves
+// window placement and flushes the page's last localStorage writes; whatever of the whole tree is
+// still alive after that (the root if WM_CLOSE failed or timed out, AND any child the root's own
+// exit did not take with it, such as a WebView2 GPU process left running) gets taskkill /F by PID.
+// Jordan, 2026-12-18: a hand-run Stop-Process on the main PID alone left the GPU process running,
+// 490 CPU-seconds of shader compiles, and froze the PC; this is the one path every command uses.
+async function closeTree(rootPid) {
+  const sh = (script) => spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, encoding: 'utf8' })
+  const treeOut = sh(`Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId),$($_.ParentProcessId)" }`).stdout
+  const pids = descendantPids(parsePidPpidRows(treeOut), rootPid)
+  const posted = sh(`Add-Type -Namespace It3dInstall -Name W -MemberDefinition @'
+public delegate bool EnumProc(System.IntPtr h, System.IntPtr l);
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc f, System.IntPtr l);
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr h, out uint pid);
+[System.Runtime.InteropServices.DllImport("user32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode)] public static extern int GetClassNameW(System.IntPtr h, System.Text.StringBuilder s, int n);
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool PostMessageW(System.IntPtr h, uint m, System.IntPtr w, System.IntPtr l);
+'@
+$hits = [System.Collections.Generic.List[int]]::new()
+[It3dInstall.W]::EnumWindows({ param($h, $l) $p = 0; [void][It3dInstall.W]::GetWindowThreadProcessId($h, [ref]$p); if ($p -eq ${rootPid}) { $sb = New-Object System.Text.StringBuilder 64; [void][It3dInstall.W]::GetClassNameW($h, $sb, 64); if ($sb.ToString() -eq 'webview') { [void][It3dInstall.W]::PostMessageW($h, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero); $hits.Add(1) } }; $true }, [IntPtr]::Zero) | Out-Null
+$hits.Count`).stdout.trim()
+  if (Number(posted) > 0) {
+    const t0 = Date.now()
+    while (alive(rootPid) && Date.now() - t0 < 10000) await new Promise((r) => setTimeout(r, 250))
+  }
+  const left = [...pids].filter(alive)
+  if (left.length) {
+    spawnSync('taskkill', ['/F', ...left.flatMap((p) => ['/PID', String(p)])], { windowsHide: true })
+    const t0 = Date.now()
+    while (left.some(alive) && Date.now() - t0 < 10000) await new Promise((r) => setTimeout(r, 250))
+  }
+  const survivors = [...pids].filter(alive)
+  return { pids, survivors }
+}
+if (cmd === 'close') {
+  // Standalone: close the app already running, found by the PID that owns the dev port's CDP
+  // listener, the same way `priority` finds it. This is what an agent closes a check's app with
+  // (never Stop-Process on the main PID alone: see closeTree).
+  const sh = (script) => spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, encoding: 'utf8' })
+  const pidOut = sh(`(Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty OwningProcess)`).stdout.trim()
+  const rootPid = Number(pidOut)
+  if (!rootPid) fail(5, `no process is listening on CDP port ${port} (is the app running with IT3D_DEVTOOLS_PORT=${port}?)`)
+  const { pids, survivors } = await closeTree(rootPid)
+  if (survivors.length) fail(3, `after close, ${survivors.length} of ${pids.size} process(es) still running: PID ${survivors.join(', ')}`)
+  console.log(`CLOSED pid ${rootPid} and ${pids.size - 1} children`)
+  process.exit(0)
+}
+if (cmd === 'priority') {
+  // Standalone: lower (or raise) an app already running, found by the PID that owns the dev port's
+  // CDP listener (the same port every other command connects to), never by process name.
+  const name = (() => {
+    try {
+      return validatePriority(rest[0])
+    } catch (e) {
+      fail(1, `priority <idle|below|normal|above>  (${e.message})`)
+    }
+  })()
+  const sh = (script) => spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, encoding: 'utf8' })
+  const pidOut = sh(`(Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty OwningProcess)`).stdout.trim()
+  const rootPid = Number(pidOut)
+  if (!rootPid) fail(5, `no process is listening on CDP port ${port} (is the app running with IT3D_DEVTOOLS_PORT=${port}?)`)
+  await setTreePriority(rootPid, name)
+  process.exit(0)
+}
 if (cmd === 'install') {
   // Close the installed copy (its own close, else by PID with its WebView tree), wait until it is gone and its ports
   // are free, swap in the new exe (the old one kept as <name>.exe~), launch it with the dev port,
@@ -822,38 +946,13 @@ if (cmd === 'install') {
     : []
   const paths = [dist, ...legacyBases.map((n) => path.join(path.dirname(dist), n))]
   const pids = sh(`Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -in @(${paths.map(quoted).join(', ')}) } | ForEach-Object { $_.ProcessId }`).stdout.split(/\s+/).filter(Boolean).map(Number)
-  const alive = (pid) => {
-    try {
-      process.kill(pid, 0)
-      return true
-    } catch {
-      return false
-    }
-  }
-  // First the app's own close (WM_CLOSE to its main window, found by its PID): it saves the window
-  // placement and closes WebView2 cleanly, so the page's last localStorage writes reach disk (a PID
-  // stop lost them, 2026-12-04). The PID stop is the fallback.
+  // Each matching root's whole descendant tree (its own close, else taskkill /F by PID): see
+  // closeTree. A survivor (e.g. a WebView2 GPU process the root's own exit did not take with it) is
+  // named, never silently left running.
   for (const pid of pids) {
-    const posted = sh(`Add-Type -Namespace It3dInstall -Name W -MemberDefinition @'
-public delegate bool EnumProc(System.IntPtr h, System.IntPtr l);
-[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc f, System.IntPtr l);
-[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr h, out uint pid);
-[System.Runtime.InteropServices.DllImport("user32.dll", CharSet=System.Runtime.InteropServices.CharSet.Unicode)] public static extern int GetClassNameW(System.IntPtr h, System.Text.StringBuilder s, int n);
-[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool PostMessageW(System.IntPtr h, uint m, System.IntPtr w, System.IntPtr l);
-'@
-$hits = [System.Collections.Generic.List[int]]::new()
-[It3dInstall.W]::EnumWindows({ param($h, $l) $p = 0; [void][It3dInstall.W]::GetWindowThreadProcessId($h, [ref]$p); if ($p -eq ${pid}) { $sb = New-Object System.Text.StringBuilder 64; [void][It3dInstall.W]::GetClassNameW($h, $sb, 64); if ($sb.ToString() -eq 'webview') { [void][It3dInstall.W]::PostMessageW($h, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero); $hits.Add(1) } }; $true }, [IntPtr]::Zero) | Out-Null
-$hits.Count`).stdout.trim()
-    let how = 'closed'
-    if (Number(posted) > 0) {
-      const t0 = Date.now()
-      while (alive(pid) && Date.now() - t0 < 10000) await new Promise((r) => setTimeout(r, 250))
-    }
-    if (alive(pid)) {
-      spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true })
-      how = Number(posted) > 0 ? 'stopped by PID (it did not close within 10 s)' : 'stopped by PID (no app window to close)'
-    }
-    console.log(`${how}: ${dist} (PID ${pid})`)
+    const { pids: treePids, survivors } = await closeTree(pid)
+    if (survivors.length) fail(3, `${dist} (PID ${pid}): ${survivors.length} of ${treePids.size} process(es) still running after close: PID ${survivors.join(', ')}`)
+    console.log(`closed: ${dist} (PID ${pid} and ${treePids.size - 1} children)`)
   }
   if (!pids.length) console.log(`${dist} was not running`)
   const answers = async (url) => {
@@ -886,6 +985,9 @@ $hits.Count`).stdout.trim()
   const pid = Number(launched.stdout.trim())
   if (!pid) fail(2, `launch failed: ${launched.stderr.trim()}`)
   console.log(`installed ${dist} (old one at ${dist}~), launched PID ${pid}`)
+  // Set right after launch (Jordan, 2026-12-18: a match load should never peg his PC while he's
+  // using it). --priority normal keeps the old behavior for frame-rate measurement work.
+  await setTreePriority(pid, priorityOpt)
   for (const t0 = Date.now(); !(await answers(cdpUrl)); ) {
     if (!alive(pid)) fail(2, `the app (PID ${pid}) exited ${((Date.now() - t0) / 1000).toFixed(0)} s after launch, before opening port ${port}`)
     if (Date.now() - t0 > 60000) fail(4, `no port ${port} 60 s after launch (PID ${pid} still running)`)
@@ -897,6 +999,10 @@ $hits.Count`).stdout.trim()
   // hand-written loop read the wrong field and sat on an idle app).
   await waitBuilds(pid)
   if (!matchOpt) process.exit(0)
+  // Set again right before the match open: the WebView2 host and its browser/GPU/renderer
+  // processes may not have existed at the first pass, and a later child inherits its live parent's
+  // class anyway, but this covers any that started between launch and now.
+  await setTreePriority(pid, priorityOpt)
   const r = spawnSync(process.execPath, [path.join(here, 'open-match.mjs'), matchOpt, '--port', String(port)], { windowsHide: true, stdio: 'inherit' })
   process.exit(r.status ?? 1)
 }
