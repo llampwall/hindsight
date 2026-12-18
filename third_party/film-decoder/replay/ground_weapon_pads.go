@@ -387,80 +387,116 @@ func gwNearRoundReset(tUS uint64, resetsUS []uint64) (uint64, bool) {
 	return 0, false
 }
 
-// gwPlaceholderLeadUS (LOCAL-CHANGE (infinite-theater-3d)) is the placeholder's own measured
-// lead: about 30 s between a placeholder's creation and the real item's that follows it, per the
-// Library's film-item-economy.md section 1b (the same fact that motivates this whole rule, see
-// [gwDropPlaceholderMembers]'s doc comment) — the exact game constant behind "about 30 s" is not
-// yet decoded (INFERRED), and this is the Library's open question. Measured directly, on the
-// document's own 33 ms frames ([DefaultFrameIntervalMS]), over 13 placeholder-to-item pairs in
-// two Live Fire films (19628ee2, 343ac86b): eleven gaps of 918 or 919 frames (30.29 to 30.33 s)
-// and two of 911 or 912 frames (30.06 to 30.10 s) — CONFIRMED range 30.06 s to 30.33 s.
+// gwHologramPreviewLeadUS (LOCAL-CHANGE (infinite-theater-3d)) is the script's own CONFIRMED
+// lead for the item's hologram preview: `parcel_mp_item_placement` (hsc c2cf3cf4)'s
+// `DelayedMessagingRoutine` sleeps `incomingDuration - 30`, then `StockContainerPreview` creates
+// the hologram; at spawn, `StockContainer` deletes it and creates the REAL item. The 30 is the
+// script CONST `defaultNavpointDisplayDuration` / `hologramDisplayDuration` (both 30.0), the same
+// for every pad kind and variant — the Library's finding behind this whole rule (see
+// [gwDropPlaceholderMembers]'s doc comment).
 //
-// gwPlaceholderGapMarginUS is a margin over the lead, sized from the measured spread (30.06 s to
-// 30.33 s, so up to 0.14 s either side of the 30.2 s center) plus one document frame of sampling
-// tolerance on each side (0.033 s) — about 0.17 s, rounded up to 0.18 s. It must stay well short
-// of a real item's OWN respawn cycle (tens of seconds in every measured match: 30.5 s for a
-// grenade dispenser, 60 s and more for a pad — and those are the gap from a real item to the NEXT
-// PLACEHOLDER, at the earliest, which is exactly the gap this rule reads) — 0.18 s clears the
-// grenade dispenser's 30.5 s by 0.32 s, and clears the rack-respawn case's own 30.0 s test gap
-// (TestGwBuildPadKeepsBothAfterRealPickup) by 0.02 s, without needing to reach 1.0 s. Neither
-// value is fitted to any one film; both come from the measured fact and its own data spread.
+// gwHologramPreviewExtraMaxUS is the measured EXTRA delay past the 30.0 s script constant, over
+// the Library's 84-film corpus: weapon pads run 30.06 to 30.16 s (222 of 227 pairs, 911 to 914
+// document frames of 33 ms), power-up and equipment pads 30.29 to 30.39 s (209 of 213 pairs, 918
+// to 921 frames). CONFIRMED why the two ranges differ (Library, same corpus): power-up and
+// equipment dispensers play an opening animation before stocking the item
+// (`PlayOpenAnimation`, `CONFIG.stockAnimDelay`), measured about 0.23 s in the films, and the
+// preview is created before that animation while weapon pads have none of it — so the preview's
+// OWN lead is still exactly 30.0 s on every pad kind, and the extra is this per-kind animation
+// delay on the real item's side, not on the preview's. 0.45 s is a margin over the measured
+// 0.39 s ceiling, kept well under the grenade dispenser's own 30.5 s respawn (0.05 s of
+// clearance) so the window never reads a real item's quick respawn as a hologram.
 const (
-	gwPlaceholderLeadUS      = 30_200_000 // 30.2 s, about 919 document frames of 33 ms
-	gwPlaceholderGapMarginUS = 180_000    // 0.18 s
+	gwHologramPreviewLeadUS     = 30_000_000 // 30.0 s, the script's own CONST
+	gwHologramPreviewExtraMaxUS = 450_000    // 0.45 s, margin over the measured 0.06-0.39 s extra
 )
 
 // gwIsPlaceholderGap (LOCAL-CHANGE (infinite-theater-3d)) reports whether a follower arriving
-// `gapUS` after a creation matches the placeholder's own measured lifetime rather than a real
-// item's respawn cycle.
+// `gapUS` after a creation matches the hologram preview's own CONFIRMED window
+// ([gwHologramPreviewLeadUS], [gwHologramPreviewExtraMaxUS]) rather than a real item's respawn
+// cycle.
 //
-// WHY THIS MUST OUTRANK THE DATED/UNKNOWN COMPARISON BELOW: a placeholder is never a pickable
-// item (the game fact this whole rule stands on), so a biped passing within [originDropMaxDist]
-// of it proves nothing about its removal — it is a player standing at the pad waiting for the
-// real item, which is exactly where and when a placeholder sits. That false "proof" previously
-// let a placeholder's `dated` status beat the comparison below and survive (19628ee2-51b3,
-// Live Fire Ranked Strongholds, pad 4: the placeholders at frame 675 and 4315 each had a nearby
-// pass before their followers at 1594 and 5234, 919 frames later — the placeholder's own
-// signature — while the 8865→9784 and 13415→14334 pairs of the SAME pad, with no such nearby
-// pass, dropped correctly). The gap check runs first and settles the follower-at-reset case
-// first, so it only applies to a true pair of the placeholder's own tag.
+// WHY THIS MUST OUTRANK THE DATED/UNKNOWN COMPARISON BELOW: a hologram preview is never a
+// pickable item (`StockContainerPreview` puts it in hologram state, "cannot be interacted with"
+// — the game fact this whole rule stands on), so a biped passing within [originDropMaxDist] of
+// it proves nothing about its removal — it is a player standing at the pad waiting for the real
+// item, which is exactly where and when a preview sits. That false "proof" previously let a
+// preview's `dated` status beat the comparison below and survive (19628ee2-51b3, Live Fire Ranked
+// Strongholds, pad 4: the previews at frame 675 and 4315 each had a nearby pass before their
+// followers at 1594 and 5234, 919 frames later — the preview's own signature — while the
+// 8865→9784 and 13415→14334 pairs of the SAME pad, with no such nearby pass, dropped correctly).
+// The gap check runs first and settles the follower-at-reset case first, so it only applies to a
+// true pair of the preview's own tag.
 func gwIsPlaceholderGap(gapUS uint64) bool {
-	d := gapUS - gwPlaceholderLeadUS
-	if gapUS < gwPlaceholderLeadUS {
-		d = gwPlaceholderLeadUS - gapUS
+	if gapUS < gwHologramPreviewLeadUS {
+		return false
 	}
-	return d <= gwPlaceholderGapMarginUS
+	return gapUS-gwHologramPreviewLeadUS <= gwHologramPreviewExtraMaxUS
 }
 
-// gwDropPlaceholderMembers (LOCAL-CHANGE (infinite-theater-3d)) drops a pad's PLACEHOLDER
+// gwIsCensusProvenBeforeFollower (LOCAL-CHANGE (infinite-theater-3d)) reports whether the
+// KEYFRAME CENSUS ITSELF — not a proximity pass — already shows `o` gone before `followerUS`.
+//
+// ONLY `unknown` CARRIES THIS PROOF: `dated` is the census PLUS a nearby biped pass
+// ([gwPickupNearestPass]), and that pass is exactly the false proof [gwIsPlaceholderGap] exists
+// to override (a player standing at the pad waiting for the real item). `o.Bounds.HighUS` is the
+// outer census bound regardless of status, but for `dated` it is not the tightest proof available
+// and mixing the two would let the same proximity pass back in through this door. `never` has no
+// census proof of removal at all. CONFIRMED by the Library (84-film check): 431 of 440 hologram
+// previews fall inside the window with no such census proof; the one exception that needs this
+// override is a real BR75 on a 30 s rack (gap 30.43 s, no proximity pass, census high bound before
+// its follower) — without it, that real item would be dropped as a preview.
+func gwIsCensusProvenBeforeFollower(o gwPickupObject, followerUS uint64) bool {
+	return o.Status == gwPickupStatusUnknown && o.Bounds.HighUS < followerUS
+}
+
+// gwDropPlaceholderMembers (LOCAL-CHANGE (infinite-theater-3d)) drops a pad's HOLOGRAM PREVIEW
 // creations before anything builds occupancies from `members`, and rends, for the creations it
 // keeps ONLY because a round reset explains their follower, the reset instant their occupancy
 // must not outlive (`capAtUS`; see [gwBuildPad]).
 //
-// THE FILM PLACES A PLACEHOLDER ABOUT 30 S BEFORE EACH ITEM REALLY APPEARS: an at-rest creation
-// identical to the real item (same tag id — already guaranteed here, since `gwPadsClusterAssign`
-// only clusters apparitions of the same kind and family — same position to the millimeter, both
-// created spawned and at rest), that stays listed in the keyframe census until the real item is
-// created and is gone by the keyframe after, and is never picked up. The placeholder's in-game
-// meaning (the placement script's "incoming" object) is INFERRED; the lifetime rule below is
-// CONFIRMED by the Library's film-item-economy.md section 1b.
+// THE FILM PLACES THE ITEM'S HOLOGRAM PREVIEW ABOUT 30 S BEFORE IT REALLY APPEARS: an at-rest
+// creation identical to the real item (same tag id — already guaranteed here, since
+// `gwPadsClusterAssign` only clusters apparitions of the same kind and family — same position to
+// the millimeter, both created spawned and at rest), that stays listed in the keyframe census
+// until the real item is created and is gone by the keyframe after, and is never picked up. The
+// placement script, `parcel_mp_item_placement` (hsc c2cf3cf4), names this object itself:
+// `StockContainerPreview` creates it in hologram state (cannot be interacted with, opacity fades
+// 0 to 0.9 over 30 s, looping sound) `hologramDisplayDuration` (30.0, a script CONST) before
+// `StockContainer` deletes it and creates the real item — CONFIRMED by the Library from the
+// script and 84 stored films (see [gwHologramPreviewLeadUS]'s doc comment for the measured
+// window).
 //
-// THE RULE IS STRUCTURAL, NOT A TIME WINDOW: within this pad, a creation A immediately followed
-// (by time) by another creation B of the same tag id is a placeholder UNLESS A's removal is
-// PROVEN before B was created, OR B's creation is itself a ROUND RESET (LOCAL-CHANGE
+// THE RULE IS STRUCTURAL, NOT A TIME WINDOW ALONE: within this pad, a creation A immediately
+// followed (by time) by another creation B of the same tag id is a hologram preview UNLESS A's
+// removal is PROVEN before B was created, OR B's creation is itself a ROUND RESET (LOCAL-CHANGE
 // (infinite-theater-3d), `resetsUS`, gated per creation rather than off for the whole match: a
 // round reset re-creates an item on a pad while the previous round's real, untaken item still
-// sits there, which B being A's reset — not A's placeholder — settles without reading A as a
-// placeholder at all). Otherwise: never (status `never`: still listed, or no later keyframe to
-// disprove it) is always a placeholder when a follower exists; dated or bounded (`dated` /
+// sits there, which B being A's reset — not A's preview — settles without reading A as a
+// preview at all). Otherwise: never (status `never`: still listed, or no later keyframe to
+// disprove it) is always a hologram preview when a follower exists; dated or bounded (`dated` /
 // `unknown`) is compared to B's creation at the best instant the census or a passerby proves,
 // including the RestUntilUS override for an object an explosion knocks off its pad before any
 // player reaches it. A creation PROVEN removed before its follower (a rack that respawns after a
 // real pickup) keeps its occupancy. A creation with no follower is never dropped.
 //
-// KNOWN LIMIT (LOCAL-CHANGE (infinite-theater-3d)): a placeholder that happens to be waiting
+// THE WINDOW OVERRIDES A PROXIMITY PROOF, NEVER A CENSUS PROOF (Library, 84-film check): `dated`
+// is a PROXIMITY reading only — a creation's `Status`/`Picker` comes from `gwPickupNearestPass`
+// (ground_weapon_bounds.go), the first biped to pass within [originDropMaxDist] of it, never a
+// native pickup event (the native `Pickup` channel is joined only downstream of this whole chain,
+// against the already-built `PadPickup` windows, pad_pickup_dating.go). A preview triggers that
+// proximity pass just as readily as a real pickup (a player standing at the pad waiting), so the
+// window overrides it. But `unknown`'s `Bounds.HighUS` is the KEYFRAME CENSUS'S OWN bound: a true
+// preview stays LISTED in the census until the real item is created, so the census can never show
+// one gone before its follower — a creation the census already proves gone before B is a real
+// item, in or out of the window. Checked over the Library's 84-film corpus: 431 of 440 previews
+// fall in the window with no such census proof; the one exception (a real BR75 on a 30 s rack,
+// gap 30.43 s, no proximity pass, census high bound before its follower) needs exactly this
+// override to stay kept. See [gwIsCensusProvenBeforeFollower].
+//
+// KNOWN LIMIT (LOCAL-CHANGE (infinite-theater-3d)): a hologram preview that happens to be waiting
 // when a round resets is read as a real item until the reset, not dropped — this rule has no way
-// to tell "B is a reset" from "B is a reset AND A was already a placeholder" apart.
+// to tell "B is a reset" from "B is a reset AND A was already a preview" apart.
 func gwDropPlaceholderMembers(objs []gwPickupObject, members []int, resetsUS []uint64) ([]int, map[int]uint64) {
 	ms := gwMembersByTime(objs, members)
 	keep := make(map[int]bool, len(ms))
@@ -486,7 +522,7 @@ func gwDropPlaceholderMembers(objs []gwPickupObject, members []int, resetsUS []u
 		// measured lifetime — its signature, not a removal proof the census or a passerby could
 		// contest. This check runs before the Dated/Unknown comparison below for exactly that
 		// reason: see [gwIsPlaceholderGap].
-		if gwIsPlaceholderGap(followerUS - o.Appar.TUS) {
+		if gwIsPlaceholderGap(followerUS-o.Appar.TUS) && !gwIsCensusProvenBeforeFollower(o, followerUS) {
 			keep[idx] = false
 			continue
 		}

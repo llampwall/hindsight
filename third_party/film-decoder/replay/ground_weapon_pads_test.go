@@ -183,6 +183,13 @@ func TestBuildWeaponPadsPublieLesEcartsQuIlNAPasPuPrendre(t *testing.T) {
 	// now drops — and this test would stop measuring what it means to: an UNDATED gap, not a
 	// placeholder.
 	scan.Keyframes.TimesUS = []uint64{0, 20_000_000, 40_000_000, 50_000_000, 60_000_000, 80_000_000}
+	// LOCAL-CHANGE (infinite-theater-3d): move the first creation off the fixture's default 1 s so
+	// its gap to the second (31 s) is 25.5 s, clear of the hologram preview's own window (30.0 to
+	// 30.45 s, gwHologramPreviewLeadUS). At the fixture's default 1 s this gap is exactly 30.0 s —
+	// now inside the window — and gwDropPlaceholderMembers would read the first creation as the
+	// second's preview, the same signature this test's OTHER comment already routes around for the
+	// second/third pair.
+	scan.Creations[0].TimestampUS = 5_500_000
 	// Le joueur ne passe plus pres du socle apres la DEUXIEME occupation : sa disparition
 	// reste bornee sans etre datee, et l'ecart qui la suivait est perdu.
 	pos := gwTestPositions([]uint64{25_000_000, 65_000_000}, 10, 10)

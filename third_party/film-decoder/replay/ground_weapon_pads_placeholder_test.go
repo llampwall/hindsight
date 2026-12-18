@@ -54,11 +54,15 @@ func TestGwBuildPadDropsPlaceholderBeforeRealItem(t *testing.T) {
 
 // TestGwBuildPadKeepsBothAfterRealPickup : case 2. A is `dated`, proven taken BEFORE B is
 // created (a rack that respawns after a real pickup) — A is a real item, not a placeholder, and
-// both A and B keep their occupancy.
+// both A and B keep their occupancy. The gap (20 s) is kept clear of the hologram preview's own
+// window ([gwHologramPreviewLeadUS], 30.0 to 30.45 s): a `dated` proof is a PROXIMITY pass, which
+// the window overrides on purpose when the gap matches the preview's lead (see
+// [gwIsCensusProvenBeforeFollower]'s doc comment) — a real pickup whose respawn gap lands inside
+// that window is the rule's known, accepted limit (docs/TODO.md), not what this test checks.
 func TestGwBuildPadKeepsBothAfterRealPickup(t *testing.T) {
 	objs := []gwPickupObject{
 		gwTestPlaceholderObj(1_000_000, gwPickupStatusDated, 15_000_000, true), // A: taken at 15s, before B
-		gwTestPlaceholderObj(31_000_000, gwPickupStatusNever, 0, false),        // B: last, still present
+		gwTestPlaceholderObj(21_000_000, gwPickupStatusNever, 0, false),        // B: last, still present
 	}
 	cov := &GroundWeaponCoverage{}
 	pad, picks := gwBuildPad(gwPadCluster{}, objs, []int{0, 1}, gwTestClock(), cov, nil)
@@ -282,6 +286,69 @@ func TestGwBuildPadWouldHaveMisreadOldFifteenThreeSecondConstant(t *testing.T) {
 	}
 	if len(picks) != 1 {
 		t.Fatalf("1 completed occupancy expected (A, dated; B still present), got %d: %+v", len(picks), picks)
+	}
+	if !cov.Balanced() {
+		t.Fatalf("unbalanced coverage: %+v", cov)
+	}
+}
+
+// TestGwBuildPadKeepsCensusProvenRackPickupInsideWindow (LOCAL-CHANGE (infinite-theater-3d)) : the
+// Library's one exception in its 84-film check (gwIsCensusProvenBeforeFollower's doc comment) — a
+// real BR75 on a 30 s rack, taken with no biped tracked nearby (status `unknown`, not `dated`),
+// whose keyframe census already shows it gone (`Bounds.HighUS`) before its follower is created.
+// The gap (30.43 s) falls inside the hologram preview's own window, but the CENSUS proof (not a
+// proximity pass) overrides the window: A is real and keeps its occupancy.
+func TestGwBuildPadKeepsCensusProvenRackPickupInsideWindow(t *testing.T) {
+	a := gwTestPlaceholderObj(0, gwPickupStatusUnknown, 0, false)
+	a.Bounds.HighUS = 20_000_000 // census: gone by 20s, well before B's creation
+	objs := []gwPickupObject{
+		a,
+		gwTestPlaceholderObj(30_430_000, gwPickupStatusNever, 0, false), // B: 30.43s later, still present
+	}
+	cov := &GroundWeaponCoverage{}
+	pad, picks := gwBuildPad(gwPadCluster{}, objs, []int{0, 1}, gwTestClock(), cov, nil)
+
+	if len(pad.Spawns) != 2 {
+		t.Fatalf("2 spawns expected (the census proof keeps A real), got %d: %+v", len(pad.Spawns), pad.Spawns)
+	}
+	if len(picks) != 1 {
+		t.Fatalf("1 completed occupancy expected (A, census-bounded; B still present), got %d: %+v", len(picks), picks)
+	}
+	if cov.Occupancies != 2 || cov.Unknown != 1 || cov.Never != 1 {
+		t.Fatalf("coverage: 2 occupancies, 1 unknown (A), 1 never (B) expected, got %+v", cov)
+	}
+	if !cov.Balanced() {
+		t.Fatalf("unbalanced coverage: %+v", cov)
+	}
+}
+
+// TestGwBuildPadDropsPreviewWhenCensusBoundAfterFollower (LOCAL-CHANGE (infinite-theater-3d)) :
+// the camo case from match 19628ee2-51b3 (Live Fire Ranked Strongholds, pad 4), re-read with
+// `unknown`/census standing in for the proximity pass of
+// TestGwBuildPadDropsPlaceholderWithFalsePasserbyProof. A at frame 675 (census low 1108, high
+// 1714 — AFTER B's creation at frame 1594), gap 919 frames (about 30.33 s, inside the window): the
+// census does NOT prove A gone before B, so [gwIsCensusProvenBeforeFollower] does not fire and A
+// drops as the hologram preview, exactly as the proximity-pass version does.
+func TestGwBuildPadDropsPreviewWhenCensusBoundAfterFollower(t *testing.T) {
+	frameUS := func(f uint64) uint64 { return f * uint64(DefaultFrameIntervalMS) * 1000 }
+	a := gwTestPlaceholderObj(frameUS(675), gwPickupStatusUnknown, 0, false)
+	a.Bounds.LowUS, a.Bounds.HighUS = frameUS(1108), frameUS(1714)
+	objs := []gwPickupObject{
+		a,
+		gwTestPlaceholderObj(frameUS(1594), gwPickupStatusDated, frameUS(1594)+1_000_000, true), // B: the real item
+	}
+	cov := &GroundWeaponCoverage{}
+	pad, picks := gwBuildPad(gwPadCluster{}, objs, []int{0, 1}, gwTestClock(), cov, nil)
+
+	if len(pad.Spawns) != 1 {
+		t.Fatalf("1 spawn expected (A drops as the preview: census high bound is after B), got %d: %+v", len(pad.Spawns), pad.Spawns)
+	}
+	wantB := gwFrameOf(frameUS(1594), gwTestClock())
+	if len(pad.Presence) != 1 || pad.Presence[0].T0 != wantB {
+		t.Fatalf("1 presence starting at B's creation (frame %d) expected, got %+v", wantB, pad.Presence)
+	}
+	if len(picks) != 1 {
+		t.Fatalf("1 completed occupancy expected (B), got %d: %+v", len(picks), picks)
 	}
 	if !cov.Balanced() {
 		t.Fatalf("unbalanced coverage: %+v", cov)
