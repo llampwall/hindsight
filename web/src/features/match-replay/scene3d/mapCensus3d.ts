@@ -20,9 +20,15 @@
  *
  * Both draw the hidden source surfaces (their CPU index is kept for raycasts; the merged meshes'
  * and back meshes' indexes are released after upload) into a temporary RGBA8 target at the
- * drawing-buffer size and read it back synchronously. Every temporary geometry, material and
- * target is disposed, and the renderer's target, viewport, clear color and autoClear are put back.
- * Results also land on `window.__it3dCensusLast`.
+ * drawing-buffer size (the context's own `drawingBufferWidth/Height`: the app sizes the canvas
+ * itself, so three's `getDrawingBufferSize` reads its 300x150 default) and read it back
+ * synchronously, from a fresh camera at the live camera's world matrix and projection as they
+ * stand (`censusCamera`; the live camera is never touched). Every temporary geometry, material and
+ * target is disposed (shared vertex buffers taken off first), and the renderer's target,
+ * viewport, clear color and autoClear are put back. The grid is built in slices that hand the
+ * main thread back, and one census runs at a time (another call rejects with "census busy").
+ * The cell census reports how the source filter went (`sourceBreakdown`), so 0 sources says which
+ * test failed. Results also land on `window.__it3dCensusLast`.
  */
 import * as THREE from 'three'
 
@@ -98,12 +104,42 @@ export function cellKeyOf(x: number, y: number, z: number, size: number): string
  * index by cell into contiguous ranges.
  */
 export function buildCellGrid(surfaces: readonly GridSurface[], size: number): CellGrid {
-  const cells: Cell[] = []
-  const byKey = new Map<string, number>()
-  const v = new THREE.Vector3()
-  const out: SurfaceRanges[] = []
-  let triangles = 0
+  const builder = new CellGridBuilder(size)
+  for (const s of surfaces) builder.add(s)
+  return builder.grid()
+}
+
+/**
+ * buildCellGridYielding: `buildCellGrid`, handing the main thread back (`pause`) every
+ * `yieldEvery` triangles, so a page driven over CDP stays responsive on a multi-million-triangle map.
+ */
+export async function buildCellGridYielding(surfaces: readonly GridSurface[], size: number, pause: () => Promise<void>, yieldEvery = 250_000): Promise<CellGrid> {
+  const builder = new CellGridBuilder(size)
+  let since = 0
   for (const s of surfaces) {
+    builder.add(s)
+    since += Math.floor(s.index.length / 3)
+    if (since >= yieldEvery) { since = 0; await pause() }
+  }
+  return builder.grid()
+}
+
+/** The grid, one surface at a time (see `buildCellGrid`). */
+class CellGridBuilder {
+  private readonly cells: Cell[] = []
+  private readonly byKey = new Map<string, number>()
+  private readonly v = new THREE.Vector3()
+  private readonly out: SurfaceRanges[] = []
+  private triangles = 0
+  private readonly size: number
+  constructor(size: number) { this.size = size }
+
+  grid(): CellGrid {
+    return { cells: this.cells, surfaces: this.out, triangles: this.triangles }
+  }
+
+  add(s: GridSurface): void {
+    const { cells, byKey, v, size } = this
     const n = s.position.count
     const world = new Float32Array(n * 3)
     for (let i = 0; i < n; i++) {
@@ -111,7 +147,7 @@ export function buildCellGrid(surfaces: readonly GridSurface[], size: number): C
       world[i * 3] = v.x; world[i * 3 + 1] = v.y; world[i * 3 + 2] = v.z
     }
     const tris = Math.floor(s.index.length / 3)
-    triangles += tris
+    this.triangles += tris
     const cellOf = new Int32Array(tris)
     for (let t = 0; t < tris; t++) {
       const a = s.index[t * 3] * 3, b = s.index[t * 3 + 1] * 3, c = s.index[t * 3 + 2] * 3
@@ -133,19 +169,80 @@ export function buildCellGrid(surfaces: readonly GridSurface[], size: number): C
       }
       cellOf[t] = ci
     }
-    // The surface's triangles sorted by cell, so each cell is one range.
-    const order = Array.from({ length: tris }, (_, t) => t).sort((p, q) => cellOf[p] - cellOf[q])
-    const index = new Uint32Array(tris * 3)
+    // The surface's triangles grouped by cell (a counting sort over the surface's own cells, in
+    // order of first appearance), so each cell is one range.
+    const local = new Map<number, number>()
+    const localOf = new Int32Array(tris)
+    for (let t = 0; t < tris; t++) {
+      let l = local.get(cellOf[t])
+      if (l === undefined) { l = local.size; local.set(cellOf[t], l) }
+      localOf[t] = l
+    }
+    const counts = new Uint32Array(local.size)
+    for (let t = 0; t < tris; t++) counts[localOf[t]]++
     const ranges: SurfaceRanges['ranges'] = []
-    order.forEach((t, k) => {
-      index[k * 3] = s.index[t * 3]; index[k * 3 + 1] = s.index[t * 3 + 1]; index[k * 3 + 2] = s.index[t * 3 + 2]
-      const last = ranges[ranges.length - 1]
-      if (last && last.cell === cellOf[t]) last.count += 3
-      else ranges.push({ cell: cellOf[t], start: k * 3, count: 3 })
-    })
-    out.push({ index, ranges })
+    const next = new Uint32Array(local.size)
+    let start = 0
+    for (const [cell, l] of local) {
+      ranges.push({ cell, start: start * 3, count: counts[l] * 3 })
+      next[l] = start
+      start += counts[l]
+    }
+    const index = new Uint32Array(tris * 3)
+    for (let t = 0; t < tris; t++) {
+      const k = next[localOf[t]]++ * 3
+      index[k] = s.index[t * 3]; index[k + 1] = s.index[t * 3 + 1]; index[k + 2] = s.index[t * 3 + 2]
+    }
+    this.out.push({ index, ranges })
   }
-  return { cells, surfaces: out, triangles }
+}
+
+/** The size of the drawing buffer the census draws at: the context's own, never three's `_width`/`_height`. */
+export function censusSize(gl: { drawingBufferWidth: number; drawingBufferHeight: number }): { width: number; height: number } {
+  return { width: Math.max(1, Math.floor(gl.drawingBufferWidth)), height: Math.max(1, Math.floor(gl.drawingBufferHeight)) }
+}
+
+/** The camera facts the census reads (a live PerspectiveCamera is one). */
+export interface CameraLike {
+  fov: number
+  aspect: number
+  near: number
+  far: number
+  projectionMatrix: THREE.Matrix4
+  projectionMatrixInverse: THREE.Matrix4
+  matrixWorld: THREE.Matrix4
+}
+
+/**
+ * censusCamera: a fresh camera at the live camera's pose and projection AS THEY STAND (its
+ * `matrixWorld` and `projectionMatrix`, which the app may write itself, as the first-person rig
+ * does). Nothing on the live camera is read through `updateMatrixWorld`, written, or cloned.
+ */
+export function censusCamera(live: CameraLike): THREE.PerspectiveCamera {
+  const cam = new THREE.PerspectiveCamera(live.fov, live.aspect, live.near, live.far)
+  cam.projectionMatrix.copy(live.projectionMatrix)
+  cam.projectionMatrixInverse.copy(live.projectionMatrixInverse)
+  cam.matrixAutoUpdate = false
+  cam.matrix.copy(live.matrixWorld)
+  cam.matrix.decompose(cam.position, cam.quaternion, cam.scale)
+  cam.matrixWorld.copy(live.matrixWorld)
+  cam.matrixWorldInverse.copy(live.matrixWorld).invert()
+  cam.layers.enableAll()
+  return cam
+}
+
+/** One census at a time: a call while another runs rejects at once with "census busy". */
+export class CensusGate {
+  private busy = false
+  async run<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.busy) throw new Error('census busy')
+    this.busy = true
+    try {
+      return await fn()
+    } finally {
+      this.busy = false
+    }
+  }
 }
 
 /** The back-face accumulation: every source surface seen from any sampled pose. */
@@ -189,8 +286,22 @@ export interface CellCensusRow {
   unresolvedQueries: number
 }
 
+/**
+ * How the source-surface filter went (each figure passes every test before it): hidden meshes,
+ * those with drawers, those with a `merged-map` drawer, those with such a drawer whose chain is
+ * visible, and those with a readable CPU index (the sources).
+ */
+export interface SourceBreakdown {
+  hiddenMeshes: number
+  withDrawers: number
+  withMergedDrawer: number
+  chainVisible: number
+  readableIndex: number
+}
+
 export interface CellCensusResult {
   surfaces: number
+  sourceBreakdown: SourceBreakdown
   width: number
   height: number
   camera: { position: [number, number, number]; direction: [number, number, number] }
@@ -232,6 +343,24 @@ function idMaterial(id: number, side: THREE.Side): THREE.ShaderMaterial {
   })
 }
 
+/**
+ * cellIdMaterial: ONE material that draws each draw group in the id `materialIndex + 1` (the
+ * group's cell), set per group in three's per-group `onBeforeRender` and re-uploaded through
+ * `uniformsNeedUpdate`. One material per cell meant tens of thousands of materials for three to
+ * set up at the first draw: the main thread blocked for minutes on Aquarius (2026-12-17).
+ */
+function cellIdMaterial(side: THREE.Side): THREE.ShaderMaterial {
+  const m = idMaterial(1, side)
+  const color = m.uniforms.idColor.value as THREE.Vector3
+  // three passes the draw group ({ start, count, materialIndex }); its typings say `Group`.
+  m.onBeforeRender = (_r, _s, _c, _g, _o, group) => {
+    const [r, g, b] = encodeId(((group as unknown as { materialIndex?: number } | null)?.materialIndex ?? 0) + 1)
+    color.set(r / 255, g / 255, b / 255)
+    m.uniformsNeedUpdate = true
+  }
+  return m
+}
+
 function chainVisible(o: THREE.Object3D | null): boolean {
   for (let n = o; n; n = n.parent) if (!n.visible) return false
   return o !== null
@@ -247,40 +376,59 @@ function readableIndex(mesh: THREE.Mesh): ArrayLike<number> | null {
   return index && index.array.length >= index.count && index.count > 0 ? index.array : null
 }
 
-/** The hidden surfaces a visible merged-map mesh draws (one traversal per call). */
-function mergedSources(scene: THREE.Object3D): THREE.Mesh[] {
+/** The hidden surfaces a visible merged-map mesh draws (one traversal per call), and how the filter went. */
+function mergedSources(scene: THREE.Object3D): { sources: THREE.Mesh[]; breakdown: SourceBreakdown } {
   const out: THREE.Mesh[] = []
+  const breakdown: SourceBreakdown = { hiddenMeshes: 0, withDrawers: 0, withMergedDrawer: 0, chainVisible: 0, readableIndex: 0 }
   scene.traverse((o) => {
     const mesh = o as THREE.Mesh
     if (!mesh.isMesh || mesh.visible) return
-    if (!drawersOf(mesh).some((d) => d.name === MERGED_MAP_NAME && chainVisible(d))) return
-    if (readableIndex(mesh)) out.push(mesh)
+    breakdown.hiddenMeshes++
+    const drawers = drawersOf(mesh)
+    if (drawers.length === 0) return
+    breakdown.withDrawers++
+    const merged = drawers.filter((d) => d.name === MERGED_MAP_NAME)
+    if (merged.length === 0) return
+    breakdown.withMergedDrawer++
+    if (!merged.some(chainVisible)) return
+    breakdown.chainVisible++
+    if (!readableIndex(mesh)) return
+    breakdown.readableIndex++
+    out.push(mesh)
   })
-  return out
+  return { sources: out, breakdown }
 }
 
-/** A temporary mesh over a surface's vertices with its own index (the vertices are not freed with it). */
-function tempMesh(source: THREE.Mesh, index: ArrayLike<number>, material: THREE.Material | THREE.Material[]): THREE.Mesh {
+/**
+ * A temporary mesh over a surface's vertices with its own index. Only `position` is shared, and
+ * `disposeTemp` takes it off before `dispose` (which would free its GPU buffer, the merged map's
+ * too). The index is always a COPY: an attribute over the source's own array would still be a new
+ * attribute (its own GPU buffer), but a copy rules out anything later done to that array.
+ */
+function tempMesh(source: THREE.Mesh, index: ArrayLike<number>, material: THREE.Material | THREE.Material[], owned = false): THREE.Mesh {
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', source.geometry.getAttribute('position'))
-  geometry.setIndex(new THREE.BufferAttribute(index instanceof Uint32Array ? index : Uint32Array.from(index), 1))
+  geometry.setIndex(new THREE.BufferAttribute(owned && index instanceof Uint32Array ? index : Uint32Array.from(index), 1))
   const mesh = new THREE.Mesh(geometry, material)
   mesh.matrixAutoUpdate = false
   mesh.matrix.copy(source.matrixWorld)
   mesh.frustumCulled = false
+  mesh.userData.censusShared = true
   return mesh
 }
 
 function disposeTemp(scene: THREE.Scene): void {
   const materials = new Set<THREE.Material>()
+  const geometries = new Set<THREE.BufferGeometry>()
   scene.traverse((o) => {
     const mesh = o as THREE.Mesh
     if (!mesh.isMesh) return
     // The vertices belong to the source surface: removed before `dispose` so their GPU copy stays.
-    if (mesh.geometry.getAttribute('position') && mesh.userData.censusShared) mesh.geometry.deleteAttribute('position')
-    mesh.geometry.dispose()
+    if (mesh.userData.censusShared) for (const name of Object.keys(mesh.geometry.attributes)) mesh.geometry.deleteAttribute(name)
+    geometries.add(mesh.geometry)
     for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) if (m) materials.add(m)
   })
+  for (const g of geometries) g.dispose()
   for (const m of materials) m.dispose()
   scene.clear()
 }
@@ -296,17 +444,6 @@ function restore(renderer: THREE.WebGLRenderer, s: Saved): void {
   renderer.setRenderTarget(s.target, s.face, s.level)
   renderer.setClearColor(s.clear, s.alpha)
   renderer.autoClear = s.autoClear
-}
-
-function viewCamera(camera: THREE.PerspectiveCamera): THREE.PerspectiveCamera {
-  camera.updateMatrixWorld()
-  const cam = camera.clone()
-  // The world pose, whatever the camera's parent.
-  camera.matrixWorld.decompose(cam.position, cam.quaternion, cam.scale)
-  cam.clearViewOffset() // no TAA jitter in a census
-  cam.layers.enableAll()
-  cam.updateMatrixWorld(true)
-  return cam
 }
 
 function newTarget(w: number, h: number): THREE.WebGLRenderTarget {
@@ -344,36 +481,41 @@ function renderIds(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: TH
 }
 
 const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()))
+/** A macrotask: the main thread is handed back (CDP evaluations and input run). */
+const macrotask = () => new Promise<void>((r) => setTimeout(r, 0))
 
 /** cellCensus: see the header. */
 async function cellCensus(renderer: THREE.WebGLRenderer, root: THREE.Object3D, camera: THREE.PerspectiveCamera, cellSizes: readonly number[], inflate: number): Promise<CellCensusResult> {
   const start = performance.now()
-  const sources = mergedSources(root)
-  const cam = viewCamera(camera)
-  const size = renderer.getDrawingBufferSize(new THREE.Vector2())
-  const w = Math.max(1, Math.floor(size.x)), h = Math.max(1, Math.floor(size.y))
+  const { sources, breakdown } = mergedSources(root)
+  const cam = censusCamera(camera)
+  const gl = renderer.getContext() as WebGL2RenderingContext
+  const { width: w, height: h } = censusSize(gl)
+  const eye = cam.getWorldPosition(new THREE.Vector3())
+  const dir = cam.getWorldDirection(new THREE.Vector3())
+  const pose = { position: eye.toArray(), direction: dir.toArray() }
+  if (sources.length === 0) return { surfaces: 0, sourceBreakdown: breakdown, width: w, height: h, camera: pose, rows: [], ms: Math.round(performance.now() - start) }
   await compileCensus(renderer, cam)
   const saved = save(renderer)
   const target = newTarget(w, h)
   const pixels = new Uint8Array(w * h * 4)
-  const gl = renderer.getContext() as WebGL2RenderingContext
   const frustum = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse))
-  const eye = cam.getWorldPosition(new THREE.Vector3())
   const rows: CellCensusRow[] = []
   const boxGeometry = new THREE.BoxGeometry(1, 1, 1)
   try {
     for (const cellSize of cellSizes) {
-      const grid = buildCellGrid(sources.map((s) => ({ position: s.geometry.getAttribute('position'), index: readableIndex(s) as ArrayLike<number>, matrixWorld: s.matrixWorld })), cellSize)
+      await macrotask()
+      const grid = await buildCellGridYielding(sources.map((s) => ({ position: s.geometry.getAttribute('position'), index: readableIndex(s) as ArrayLike<number>, matrixWorld: s.matrixWorld })), cellSize, macrotask)
+      await macrotask()
       const scene = new THREE.Scene()
       scene.matrixWorldAutoUpdate = true
+      // One id material per side, the same in every slot (a group's slot is its cell).
       const bySide = new Map<THREE.Side, THREE.Material[]>()
       grid.surfaces.forEach((sr, i) => {
         const side = sideOf(sources[i])
         let mats = bySide.get(side)
-        if (!mats) bySide.set(side, (mats = []))
-        for (const r of sr.ranges) mats[r.cell] ??= idMaterial(r.cell + 1, side)
-        const mesh = tempMesh(sources[i], sr.index, mats)
-        mesh.userData.censusShared = true
+        if (!mats) bySide.set(side, (mats = new Array<THREE.Material>(grid.cells.length).fill(cellIdMaterial(side))))
+        const mesh = tempMesh(sources[i], sr.index, mats, true)
         for (const r of sr.ranges) mesh.geometry.addGroup(r.start, r.count, r.cell)
         scene.add(mesh)
       })
@@ -438,8 +580,7 @@ async function cellCensus(renderer: THREE.WebGLRenderer, root: THREE.Object3D, c
     target.dispose()
     restore(renderer, saved)
   }
-  const dir = cam.getWorldDirection(new THREE.Vector3())
-  return { surfaces: sources.length, width: w, height: h, camera: { position: eye.toArray(), direction: dir.toArray() }, rows, ms: Math.round(performance.now() - start) }
+  return { surfaces: sources.length, sourceBreakdown: breakdown, width: w, height: h, camera: pose, rows, ms: Math.round(performance.now() - start) }
 }
 
 /** The back faces present now: every source surface of a drawn `structure-back` mesh. */
@@ -460,6 +601,7 @@ function backSources(root: THREE.Object3D): { sources: THREE.Mesh[]; batchBacks:
 }
 
 const backSeen = new BackSeen()
+const censusGate = new CensusGate()
 
 // The six 90-degree views of a cube at a point (direction, up), as a cube camera's.
 const CUBE_VIEWS: readonly [THREE.Vector3Tuple, THREE.Vector3Tuple][] = [
@@ -469,10 +611,9 @@ const CUBE_VIEWS: readonly [THREE.Vector3Tuple, THREE.Vector3Tuple][] = [
 
 async function backCensus(renderer: THREE.WebGLRenderer, root: THREE.Object3D, camera: THREE.PerspectiveCamera, cube: boolean): Promise<BackCensusResult> {
   const { sources, batchBacks, unreadable } = backSources(root)
-  const fronts = new Set<THREE.Mesh>([...mergedSources(root), ...sources])
-  const cam = viewCamera(camera)
-  const size = renderer.getDrawingBufferSize(new THREE.Vector2())
-  let w = Math.max(1, Math.floor(size.x)), h = Math.max(1, Math.floor(size.y))
+  const fronts = new Set<THREE.Mesh>([...mergedSources(root).sources, ...sources])
+  const cam = censusCamera(camera)
+  let { width: w, height: h } = censusSize(renderer.getContext())
   const cameras: THREE.PerspectiveCamera[] = []
   if (cube) {
     w = h = Math.min(w, h)
@@ -499,7 +640,6 @@ async function backCensus(renderer: THREE.WebGLRenderer, root: THREE.Object3D, c
       let m = depth.get(side)
       if (!m) depth.set(side, (m = depthOnlyMaterial(side)))
       const mesh = tempMesh(f, readableIndex(f) as ArrayLike<number>, m)
-      mesh.userData.censusShared = true
       mesh.renderOrder = -1
       scene.add(mesh)
     }
@@ -509,7 +649,6 @@ async function backCensus(renderer: THREE.WebGLRenderer, root: THREE.Object3D, c
       m.polygonOffsetFactor = 1
       m.polygonOffsetUnits = 1
       const mesh = tempMesh(s, readableIndex(s) as ArrayLike<number>, m)
-      mesh.userData.censusShared = true
       scene.add(mesh)
       present.set(s.uuid, Math.floor((s.geometry.index as THREE.BufferAttribute).count / 3))
     })
@@ -535,16 +674,16 @@ async function backCensus(renderer: THREE.WebGLRenderer, root: THREE.Object3D, c
  */
 export function installMapCensus(renderer: THREE.WebGLRenderer, scene: THREE.Object3D, camera: THREE.PerspectiveCamera): void {
   if (typeof window === 'undefined') return
-  window.__it3dCellCensus = async (opts = {}) => {
+  window.__it3dCellCensus = (opts = {}) => censusGate.run(async () => {
     const result = await cellCensus(renderer, scene, camera, opts.cellSizes ?? [2, 4, 8], opts.inflate ?? 0.25)
     window.__it3dCensusLast = result
     return result
-  }
-  const back = (async (opts: { cube?: boolean } = {}) => {
+  })
+  const back = ((opts: { cube?: boolean } = {}) => censusGate.run(async () => {
     const result = await backCensus(renderer, scene, camera, opts.cube === true)
     window.__it3dCensusLast = result
     return result
-  }) as BackCensusFn
+  })) as BackCensusFn
   back.reset = () => backSeen.reset()
   window.__it3dBackCensus = back
 }
