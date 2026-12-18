@@ -35,6 +35,12 @@ const GenreTeleportationDuTranslocateur = 117
 // declare ([classeDesGenres]). Les trois genres de disposition mesuree ([chargeMesuree]) ne sont portes
 // que sur un film dont le build les etablit ([grammaireDeLaVueA.chargesMesurees]).
 func chargeDuGenre(genre int, g grammaireDeLaVueA) func(*Lecteur) bool { //nolint:gocyclo // un case par genre de message porte (aiguillage)
+	if g.genresIllisibles[genre] {
+		// LOCAL-CHANGE (infinite-theater-3d, 2026-12-18): this genre's version, declared by the
+		// film, differs from native and is not a known old form ([genresExceptions]); nil, comme
+		// un genre que le lecteur ne porte pas du tout.
+		return nil
+	}
 	switch genre {
 	case 13: // LOCAL-CHANGE (infinite-theater-3d): motor_system_interruption
 		return chargeInterruptionMoteur

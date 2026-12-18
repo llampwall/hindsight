@@ -100,6 +100,12 @@ type grammaireDeLaVueA struct {
 	// ([classeDesGenres]) ; [vueAIllisible] : la vue A ne se lit que jusqu a sa tete.
 	classe classeDeLaVueA
 	genres int
+	// genresIllisibles : les genres dont la version declaree differe de la native et n est pas une
+	// FORME ANCIENNE CONNUE ([genresExceptions], [genresDeFormeAncienneConnue]). [chargeDuGenre] n en
+	// rend pas la charge : un message de ce genre arrete la lecture ou il est rencontre, comme un
+	// genre que le lecteur ne porte pas du tout. nil pour un film EGALE ou PREFIXE sans exception.
+	// LOCAL-CHANGE (infinite-theater-3d, 2026-12-18).
+	genresIllisibles map[int]bool
 	// script : ce que le film declare du prefixe du message Script ([scriptDuFilm]).
 	script etatDuScript
 	// positions : les tables de position de la region jouee de la carte du match, pour les
@@ -121,6 +127,12 @@ func grammaireDeLaVueASousFilm(p profile.Profile) grammaireDeLaVueA {
 	g := grammaireDeLaVueA{script: scriptDuFilm(p), positions: tablesDeLaRegionJouee(p.Map()),
 		variante: varianteDuFilm(p), chargesMesurees: p.Ecriture().ChargesDeVueAMesurees}
 	g.classe, g.genres = tableDesGenresDuFilm(p)
+	// LOCAL-CHANGE (infinite-theater-3d, 2026-12-18): a readable table (EGALE or PREFIXE) may still
+	// differ from native at some genres; genresExceptions names the ones that are neither native nor
+	// a known old form, so their charge is not read ([chargeDuGenre]).
+	if g.classe != vueAIllisible && p.IdentityRead() {
+		g.genresIllisibles = genresExceptions(p.Identity().TypeVersions)
+	}
 	return g
 }
 
@@ -164,18 +176,48 @@ func premierGenrePresume(classe classeDeLaVueA, genres []int) int {
 }
 
 // classeDesGenres est la regle sur la table que le film declare (`film + 0xCB208`) : sa classe et
-// son cardinal.
+// son cardinal. LOCAL-CHANGE (infinite-theater-3d, 2026-12-18) : une version qui differe de la
+// native N ARRETE PLUS de classer le film ILLISIBLE — elle ne fait qu exclure son genre de la
+// lecture ([genresExceptions]), sauf une FORME ANCIENNE CONNUE ([genresDeFormeAncienneConnue]),
+// lue comme native. Seuls un cardinal nul ou plus long que la table native restent illisibles
+// (CONFIRMED par la Library sur 97 bobines : HI_1_8_0 ne differe que de deux genres, 35 et 36, et
+// se lit sans eux ; lan-film-format.md).
 func classeDesGenres(declarees []uint32) (classeDeLaVueA, int) {
 	if len(declarees) == 0 || len(declarees) > GenresVueA {
 		return vueAIllisible, 0
-	}
-	for genre, v := range declarees {
-		if v != versionNative(genre) {
-			return vueAIllisible, 0
-		}
 	}
 	if len(declarees) == GenresVueA {
 		return vueAEgale, GenresVueA
 	}
 	return vueAPrefixe, len(declarees)
+}
+
+// genresDeFormeAncienneConnue registre les FORMES ANCIENNES CONNUES qu une entree differant de la
+// native peut declarer : {genre: version}, chacune CONFIRMED lisible par la Library (lecture de
+// l exe et marche d un film, lan-film-format.md). Une entree qui differe de la native et n est PAS
+// ici devient une EXCEPTION pour ce film ([genresExceptions]) : son genre n a plus de charge
+// ([chargeDuGenre]), et un message de ce genre arrete la lecture ou il est rencontre. LOCAL-CHANGE
+// (infinite-theater-3d, 2026-12-18).
+var genresDeFormeAncienneConnue = map[int]uint32{
+	TypeTirArme: versionTirArmeFormeAncienne, // action_weapon_fire sans sa queue de position (FireTailAbsent)
+}
+
+// genresExceptions rend les genres de `declarees` dont la version differe de la native et n est pas
+// une forme ancienne connue ([genresDeFormeAncienneConnue]) : nil si aucun. LOCAL-CHANGE
+// (infinite-theater-3d, 2026-12-18).
+func genresExceptions(declarees []uint32) map[int]bool {
+	var out map[int]bool
+	for genre, v := range declarees {
+		if v == versionNative(genre) {
+			continue
+		}
+		if ancienne, ok := genresDeFormeAncienneConnue[genre]; ok && v == ancienne {
+			continue
+		}
+		if out == nil {
+			out = make(map[int]bool)
+		}
+		out[genre] = true
+	}
+	return out
 }

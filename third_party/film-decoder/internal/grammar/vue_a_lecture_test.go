@@ -200,10 +200,12 @@ func TestLeControleDeCorruptionSuitLaCharge(t *testing.T) {
 
 // TestLaTableDuFilmSeRangeEnDeuxClasses : la table du film EGALE a la table native (film recent),
 // PREFIXE STRICT de la table native (film ancien), et les tables que la grammaire de l executable ne
-// lit pas — une version differente, plus longue, vide. Les versions des dix genres dont le lecteur
-// consulte la sienne, et les deux plus hautes, sont celles de `DAT_14474cd90`. MUTATIONS : egalite
-// lue comme un prefixe, comparaison de version retiree, table native reduite a la version du genre
-// 0 -> ROUGE.
+// lit pas — une table plus longue, vide. LOCAL-CHANGE (infinite-theater-3d, 2026-12-18) : une
+// version qui differe de la native N ARRETE PLUS de classer le film ILLISIBLE ([classeDesGenres]) —
+// seul son cardinal decide desormais ; le genre qui differe devient une exception a part
+// ([genresExceptions], TestGenresExceptions). Les versions des dix genres dont le lecteur consulte
+// la sienne, et les deux plus hautes, sont celles de `DAT_14474cd90`. MUTATIONS : egalite lue comme
+// un prefixe, table native reduite a la version du genre 0 -> ROUGE.
 func TestLaTableDuFilmSeRangeEnDeuxClasses(t *testing.T) {
 	for genre, v := range map[int]uint32{35: 4, 36: 3, 40: 2, 48: 2, 61: 6, 81: 5, 89: 2, 90: 3, 91: 3, 93: 2, 97: 4, 114: 1} {
 		if got := versionNative(genre); got != v {
@@ -225,8 +227,8 @@ func TestLaTableDuFilmSeRangeEnDeuxClasses(t *testing.T) {
 		{"table native", natives, vueAEgale, GenresVueA},
 		{"prefixe de 122 genres", natives[:122], vueAPrefixe, 122},
 		{"prefixe de 121 genres", natives[:121], vueAPrefixe, 121},
-		{"version differente du genre 36", autre, vueAIllisible, 0},
-		{"prefixe a version differente", autre[:121], vueAIllisible, 0},
+		{"version differente du genre 36 (forme ancienne connue)", autre, vueAEgale, GenresVueA},
+		{"prefixe a version differente", autre[:121], vueAPrefixe, 121},
 		{"table de 124 genres", append(slices.Clone(natives), 1), vueAIllisible, 0},
 		{"table vide", nil, vueAIllisible, 0},
 	} {

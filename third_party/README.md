@@ -606,12 +606,24 @@ after upstream schema 115; see [the rebase inventory](REBASE-v1.3.6.md). Kept ca
   "position present" gate and no position after `consumeGateR(7)`; majors 38-39 write this tail (only the hit
   kind above is missing). CONFIRMED by the Library from the exe and a walk of the stored major-37 film
   (lan-film-format.md): with both gates it reads 20,898 of 20,962 ticks to their end marker with zero desync.
-  `GrammaireBalayage.FireTailAbsent` (`fireTailAbsent`/`maxMajorVersionWithoutFireTail` = 37), derived per film
-  from its major version like `HitKindAbsent`. This replaces the earlier "known limit" note (hits followed by
-  genre 30 after 17 hits, suspected build-specific genre renumbering): the cause was this missing tail
-  misaligning the reader into the next message, not a renumbering. `lireEnteteTir36`/`lireCorpsTir36`
-  (`internal/grammar/fire_events.go`) stop at the head's flags `i`/`j` and never reach this tail, so they need no
-  gate. Test `TestHitAncienneFormeSuiviDUnGenreAvecLaQueueAbsente`.
+  `GrammaireBalayage.FireTailAbsent` (`fireTailAbsent`) is derived from the film's OWN PER-GENRE VERSION TABLE
+  (genre 36 declared at version 2, `versionTirArmeFormeAncienne`), not its major version — unlike `HitKindAbsent`,
+  which the table cannot carry (the hit kind field was added without a version bump). This replaces the earlier
+  "known limit" note (hits followed by genre 30 after 17 hits, suspected build-specific genre renumbering): the
+  cause was this missing tail misaligning the reader into the next message, not a renumbering.
+  `lireEnteteTir36`/`lireCorpsTir36` (`internal/grammar/fire_events.go`) stop at the head's flags `i`/`j` and
+  never reach this tail, so they need no gate. Test `TestHitMajeure37SuiviDUnGenreAvecLaQueueAbsente`,
+  `TestFireTailAbsentVientDeLaTableDuFilm`.
+- Per-genre view-A readability, replacing all-or-nothing (LOCAL-CHANGE, infinite-theater-3d, 2026-12-18): a film's
+  per-genre version table no longer refuses the WHOLE view A when one entry differs from native
+  (`classeDesGenres`, `internal/grammar/vue_a_versions.go`) — only a cardinal of 0 or over the native 123 does.
+  A differing entry is read at its KNOWN OLD FORM when registered (`genresDeFormeAncienneConnue`: genre 36 at
+  version 2, the fire-tail form above); any other differing entry becomes that film's EXCEPTION for its genre
+  (`genresExceptions`), and `chargeDuGenre` (`internal/grammar/vue_a_charges.go`) reads no charge for it, so a
+  message of that genre stops the tick where it is met, same as a genre the reader has no charge for at all
+  (confirmed on HI_1_8_0: genre 35, `request_weapon_fire`, differs and is unregistered; genre 36 does not,
+  once its old form is registered). Test `TestGenresExceptions`, `TestChargeDuGenreRefuseUnGenreException`,
+  `TestLectureSArreteSurUnGenreExceptionSansLireLaSuite`, `TestLectureSArreteSurUnGenreAuDelaDuCardinal`.
   2026-12-16: the reader keeps each value it reads (`br.activationLue`, `lecture.MessageDActivation`, same bits),
   view A collects each message with its references (`VueA.Activations`), and `grammar.ScanEquipmentActivations`
   publishes them raw (`types.EquipmentActivation`, new files `internal/grammar/activations.go`,

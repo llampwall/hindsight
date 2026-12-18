@@ -158,11 +158,12 @@ func TestLesOptionsDePartieSeLisentEnTeteDuCorps(t *testing.T) {
 }
 
 // TestLesBobinesDeclarentLeurTableEtLeurSimulation : sur les sept bobines par build, la classe de la
-// table des genres (egale sur HI_1_12_0 et HI_1_13_0, prefixe sur HI_1_9_0 a HI_1_11_0, illisible sur
-// HI_1_8_0 et HI_1_4_1 dont une version differe) et la simulation de l enregistreur (dist-server,
-// donc le prefixe du Script).
+// table des genres (egale sur HI_1_12_0 et HI_1_13_0, prefixe sur HI_1_4_1, HI_1_8_0 et HI_1_9_0 a
+// HI_1_11_0 -- LOCAL-CHANGE (infinite-theater-3d, 2026-12-18) : une version qui differe de la
+// native n arrete plus de classer le film illisible, [classeDesGenres] -- et la simulation de
+// l enregistreur (dist-server, donc le prefixe du Script).
 func TestLesBobinesDeclarentLeurTableEtLeurSimulation(t *testing.T) {
-	attendu := map[string]classeDeLaVueA{"a521164d": vueAIllisible, "60ae07c4": vueAIllisible,
+	attendu := map[string]classeDeLaVueA{"a521164d": vueAPrefixe, "60ae07c4": vueAPrefixe,
 		"11de8353": vueAPrefixe, "111fa685": vueAPrefixe, "e5adf7b2": vueAPrefixe, "bcb6d393": vueAEgale,
 		"fb1a1a72": vueAEgale}
 	for _, b := range bobinesIdentite() {

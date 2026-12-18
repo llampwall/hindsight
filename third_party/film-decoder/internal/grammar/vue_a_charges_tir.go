@@ -31,7 +31,7 @@ import (
 // ([hitKindAbsent], [maxMajorVersionWithoutHitKind]) — never from the genre's own declared
 // version ([versionNative]), which these old builds still write as the current one.
 //
-// # MAJOR-37 FILMS ALSO OMIT THE POSITION TAIL (LOCAL-CHANGE, infinite-theater-3d, 2026-12-18)
+// # OLD-BUILD FILMS CAN ALSO OMIT THE POSITION TAIL (LOCAL-CHANGE, infinite-theater-3d, 2026-12-18)
 //
 // CONFIRMED by the Library (exe read plus a walk of the stored film, lan-film-format.md): by
 // major version, [lireQueueDuTir]'s very last fields (the 1-bit "position present" gate after
@@ -49,9 +49,11 @@ import (
 // which misaligned the reader into the next message's bits ("genre 30 after every hit" was that
 // artifact), not a renumbering. There is no renumbering.
 //
-// The gate is [GrammaireBalayage.FireTailAbsent] ([fireTailAbsent],
-// [maxMajorVersionWithoutFireTail] = 37), set the same way as [HitKindAbsent]: from the film's
-// major version, never from [versionNative].
+// Unlike [HitKindAbsent], this one IS the film's own signal: genre 36's version table entry is 2
+// on a major-37 film (no tail) and 3 on 38, 39 and 41 (tail present) — the table carries no bit for
+// the hit kind, which was added without a version bump, but it DOES carry one for the tail. The
+// gate is [GrammaireBalayage.FireTailAbsent] ([fireTailAbsent]): the film's own declared version of
+// genre 36 ([versionTirArmeFormeAncienne]), never the film's major version.
 
 // largeurTirCourt est l immediat `R9D = 0xa` de `FUN_14076dc04` sur la branche courte du tir
 // (14080c465).
@@ -214,25 +216,38 @@ const maxMajorVersionWithoutHitKind = 39
 // hitKindAbsent is true when a film's major version is read and is at or below
 // [maxMajorVersionWithoutHitKind]. An unread major version (older films without a readable
 // `chunk_00` header) reads as present, like the current build, since the gate must not be
-// guessed from a version we never saw. LOCAL-CHANGE (infinite-theater-3d, 2026-12-18).
+// guessed from a version we never saw. Keyed on the major version, NOT on the film's own
+// per-genre version table (unlike [fireTailAbsent]): the 3-bit hit kind field was added to
+// genre 36 WITHOUT a version bump, so the installed reader carries no version test before it at
+// all, and the table cannot say whether a film writes it. LOCAL-CHANGE (infinite-theater-3d,
+// 2026-12-18).
 func hitKindAbsent(p profile.Profile) bool {
 	h := p.Highlight() // same u32 as the film's major version header ([profile.FilmMajorVersion])
 	return h.Lue && h.MajorVersion <= maxMajorVersionWithoutHitKind
 }
 
-// maxMajorVersionWithoutFireTail is the last film major version CONFIRMED to omit the position
-// tail of a genre-36 `action_weapon_fire` message entirely (the 1-bit "position present" gate
-// in [lireQueueDuTir] and the position that follows it): major 37 (HI_1_8_0) only. Majors 38 and
-// 39 omit the hit kind field ([maxMajorVersionWithoutHitKind]) but DO write this tail. No film of
-// major 40 is in the cache, so an unread or unknown major reads as present (today's form), like
-// [hitKindAbsent].
+// versionTirArmeFormeAncienne is the version genre 36 (`action_weapon_fire`, [TypeTirArme])
+// declares in a film's own per-genre version table when its position tail (the 1-bit "position
+// present" gate in [lireQueueDuTir] and the position that follows it) is OMITTED entirely:
+// measured on the stored major-37 film (HI_1_8_0). Majors 38 and 39 omit the hit kind field
+// ([maxMajorVersionWithoutHitKind]) but declare genre 36 at version 3 (today's tail-bearing form)
+// — the table has no bit for the hit kind (added without a version bump) but does have one for
+// this tail, which is why [fireTailAbsent] reads the table and [hitKindAbsent] cannot.
 //
 // LOCAL-CHANGE (infinite-theater-3d, 2026-12-18).
-const maxMajorVersionWithoutFireTail = 37
+const versionTirArmeFormeAncienne = 2
 
-// fireTailAbsent is true when a film's major version is read and is at or below
-// [maxMajorVersionWithoutFireTail]. LOCAL-CHANGE (infinite-theater-3d, 2026-12-18).
+// fireTailAbsent is true when the film's identity is read and its own per-genre version table
+// declares genre 36 at [versionTirArmeFormeAncienne]. False when the table declares genre 36 at
+// its native version (today's form, [versionNative]) or when the identity is unread — an unread
+// or unknown table must not be guessed, like [hitKindAbsent]'s unread major version. LOCAL-CHANGE
+// (infinite-theater-3d, 2026-12-18): replaces the earlier major-version test
+// (`maxMajorVersionWithoutFireTail` = 37, removed) now that the table is known to be the game's
+// own signal for this tail (CONFIRMED by the Library, lan-film-format.md).
 func fireTailAbsent(p profile.Profile) bool {
-	h := p.Highlight()
-	return h.Lue && h.MajorVersion <= maxMajorVersionWithoutFireTail
+	if !p.IdentityRead() {
+		return false
+	}
+	tv := p.Identity().TypeVersions
+	return TypeTirArme < len(tv) && tv[TypeTirArme] == versionTirArmeFormeAncienne
 }

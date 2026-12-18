@@ -46,9 +46,12 @@ func profilDeMajeure(majeure int, lue bool) profile.Profile {
 
 // TestLaClasseDUnFilmNeDependQueDeSaTable : une table native rend la classe EGALE, cardinal 123, sous
 // toute version majeure — 0x28 des films HI_1_12_0 et 0x29 comprises, majeure non lue comprise ; un
-// prefixe strict de la table native (122 genres) reste PREFIXE, une version differente ou une
-// identite non lue restent ILLISIBLES, sous 0x28 comme sous 0x29. MUTATION — une garde de version
-// majeure reintroduite dans [tableDesGenresDuFilm] : ROUGE.
+// prefixe strict de la table native (122 genres) reste PREFIXE ; une table vide ou une identite non
+// lue restent ILLISIBLES, sous 0x28 comme sous 0x29. LOCAL-CHANGE (infinite-theater-3d,
+// 2026-12-18) : une table de longueur native avec une version qui differe n est plus ILLISIBLE —
+// la classe depend du seul cardinal desormais ([classeDesGenres]), et le genre qui differe devient
+// une exception portee a part ([genresExceptions], voir vue_a_versions_test.go). MUTATION — une
+// garde de version majeure reintroduite dans [tableDesGenresDuFilm] : ROUGE.
 func TestLaClasseDUnFilmNeDependQueDeSaTable(t *testing.T) {
 	autre := tableNative()
 	autre[35]++
@@ -66,7 +69,7 @@ func TestLaClasseDUnFilmNeDependQueDeSaTable(t *testing.T) {
 		{"table native, majeure non lue", tableNative(), 0, false, vueAEgale, GenresVueA},
 		{"table de 122 genres, majeure 0x29", tableNative()[:122], majeureJouee, true, vueAPrefixe, 122},
 		{"table de 122 genres, majeure 0x28", tableNative()[:122], majeureHI1120, true, vueAPrefixe, 122},
-		{"version differente, majeure 0x28", autre, majeureHI1120, true, vueAIllisible, 0},
+		{"version differente, majeure 0x28", autre, majeureHI1120, true, vueAEgale, GenresVueA},
 		{"table vide, majeure 0x29", nil, majeureJouee, true, vueAIllisible, 0},
 	} {
 		if classe, genres := tableDesGenresDuFilm(profilDeTable(c.table, c.majeure, c.lue)); classe != c.classe ||
