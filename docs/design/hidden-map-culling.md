@@ -61,8 +61,17 @@ in the prepass (`hasPrepass` takes front-facing surfaces only).
 1. **Why the gaps exist (game data, libtool).** The game culls back faces too. Either it marks some map
    surfaces two-sided (a cull mode in the material or render method), or something we dropped sat behind
    the gaps (the far backdrop, deliberately not drawn). If the data names the two-sided surfaces, only
-   those get a back face and the rest go: that is the real answer. `libtool know` has nothing on it yet
-   (2026-12-17); a builder asks the tags with libtool.
+   those get a back face and the rest go: that is the real answer.
+   **Answered 2026-12-17 (libtool, CONFIRMED): no Aquarius surface is two-sided.** The game's flag is the
+   `shdv` root flags bit 27 `is_two_sided_shader` (himap `shaders.go:78`; 24 of 1,679 shaders game-wide).
+   Aquarius's one structure (`9ef5277f`, 18.29 M triangles) uses 107 shaders and none sets it (`libtool
+   faces ctf_aquarius` plus `libtool tag <shdv> -grep flags` on each). The material, mesh-part and
+   instance flags carry no render cull bit; the sbsp surface "two sided" flag is collision only. The far
+   backdrop does not apply either: Aquarius's scenario names only that structure and every instance falls
+   inside the export frame. Our export writes `DoubleSided: true` on every map material regardless
+   (himap `glb.go:805`). INFERRED: the back faces we fill are mostly sides the game never shows from
+   playable space; the census below is the check. Also open: 184,811 triangles in 93 groups `faces`
+   labels `hidden` (whether we drop them is unread), and the exe string `DisableBackfaceCulling`.
 2. **How many are ever seen (with step 1's census).** The hook also draws `structure-back` with a
    triangle-id material, from the three views plus a handful of other points inside the playable area,
    and reports the share of back-face triangles that ever show: "X% of back faces are ever visible from
