@@ -91,3 +91,59 @@ export function priorityReportLine(name, pidSet, rootPid) {
   const childCount = n - 1
   return `PRIORITY ${name}: ${n} process${n === 1 ? '' : 'es'} (pid ${rootPid} and ${childCount} child${childCount === 1 ? '' : 'ren'}) set to ${className}`
 }
+
+/**
+ * True for the app's own host process name (the Go server that owns the CDP port and launches the
+ * WebView2 tree): hindsight.exe / hindsight-broadcast.exe, or the pre-rename installation-08*.exe.
+ * Matches with or without a trailing ".exe" since Win32_Process.Name and ExecutablePath basenames
+ * both appear in the wild depending on the caller's query.
+ */
+export function isHostProcessName(name) {
+  return /^(hindsight|installation-08)(-broadcast)?(\.exe)?$/i.test(String(name ?? '').trim())
+}
+
+/**
+ * Parses "pid,ppid,name" lines (as printed by a `Get-CimInstance Win32_Process | Select ProcessId,
+ * ParentProcessId, Name` -> CSV-ish projection) into { pid, ppid, name } rows. Blank or malformed
+ * lines are skipped, as in parsePidPpidRows.
+ */
+export function parsePidPpidNameRows(text) {
+  const rows = []
+  for (const line of String(text ?? '').split(/\r?\n/)) {
+    const m = line.match(/^(\d+),(\d+),(.*)$/)
+    if (!m) continue
+    rows.push({ pid: Number(m[1]), ppid: Number(m[2]), name: m[3].trim() })
+  }
+  return rows
+}
+
+/**
+ * Walks UP the parent chain from startPid (as CDP's port owner, a WebView2 process, hands us) until
+ * it finds the app's own host process (isHostProcessName), and returns that PID. Returns null when
+ * the walk reaches a PID not in the table (or loops) without ever finding a host: either startPid
+ * belongs to another program's WebView2 tree, or the table is stale. Cycle-safe.
+ */
+export function findHostPid(rows, startPid) {
+  const byPid = new Map(rows.map((r) => [r.pid, r]))
+  let cur = startPid
+  const seen = new Set()
+  while (byPid.has(cur) && !seen.has(cur)) {
+    seen.add(cur)
+    const row = byPid.get(cur)
+    if (isHostProcessName(row.name)) return cur
+    cur = row.ppid
+  }
+  return null
+}
+
+/**
+ * Whether the app's page looks busy loading: `state` is window.__it3dState (or null/undefined when
+ * CDP did not answer, which is treated as busy since a load in progress is one reason it would not
+ * answer in time). A match whose stage is not "ready" is busy; any other route (or state with no
+ * match stage) is not.
+ */
+export function isBusy(state) {
+  if (!state) return true
+  if (state.route !== 'match') return false
+  return (state.match?.stage ?? null) !== 'ready'
+}
