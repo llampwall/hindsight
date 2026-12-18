@@ -188,8 +188,25 @@ Reviewed by fable-release-helper the same day; its points are folded in.
 
    | | batches | instances | finest triangles | placed objects | structural | small |
    |---|---|---|---|---|---|---|
-   | all | | | | | | |
-   | top 5 batches by triangles (name: instances, triangles, structural/small) | | | | | | |
+   | all (2026-12-17) | 37 | 18,619 | 16.10 M | 13,021 | 1,256 | 11,765 |
+
+   Per-batch rows not read yet (the next loan, with round 2).
+
+   **Gate run, 2026-12-17 7:40 PM** (hindsight-hook's build 3b80cde61 = feat/hook-all + main e20b8d76c,
+   aids off; Aquarius, first person following 2533274851996701 at 25.7 s, paused; four alternating
+   pairs, median of the deltas). CONFIRMED as measured:
+
+   | Case | Scene triangles | Draw calls | Scene GPU deltas | Median | Picture |
+   |---|---|---|---|---|---|
+   | 1-2. knob off to on, all visible | 29.19 to 29.19 M | 230 to 230 | -2.21 -1.96 -0.09 -0.25 | -0.25 ms (drift) | byte-identical shots |
+   | 3. knob on, `hideAll` | 29.19 to 7.77 M | 230 to 239 | -5.20 -5.40 -3.94 -6.58 | **-5.20 ms** | props, panels, plants gone; merged map stays |
+   | `hideAll` with the knob off | 29.19 to 29.19 M | 230 to 231 | 0.07 0.23 -0.13 -0.64 | 0.07 ms | unchanged |
+
+   - The drop of 21.4 M is about three times the batches' front triangles, so the prepass and back
+     siblings follow the swap.
+   - After `clear()` and the knob off, the picture comes back byte-identical once the view settles (the
+     first frame after differs, auto exposure settling).
+   - Shadows, minimap and top-down keeping every instance is covered by the tests, not read on the app.
 
    Gate the lead runs, same view as step 1 (paused, first person at 26 s), scene-pass GPU read with
    `renderer.info` triangles:
