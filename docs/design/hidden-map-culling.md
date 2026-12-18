@@ -315,7 +315,7 @@ instanced batches are hidden; the merged map stays. Every placement restored aft
   against the map's depth), and it decides whether 2a is built. The census reports it per row as
   `instancedConservativeInstances` / `instancedConservativeInstanceTriangles` (of
   `instancedFrustumInstances`), and `__it3dCensusHide({ mode: 'instanceConservative' })` hides outside it
-  for the paired scene-pass read. Not yet read on the app.
+  for the paired scene-pass read: read below.
 
 ## Per-instance conservative, measured (2026-12-17 6:39 to 6:50 PM, same build)
 
