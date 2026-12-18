@@ -437,17 +437,21 @@ func gwIsPlaceholderGap(gapUS uint64) bool {
 // gwIsCensusProvenBeforeFollower (LOCAL-CHANGE (infinite-theater-3d)) reports whether the
 // KEYFRAME CENSUS ITSELF — not a proximity pass — already shows `o` gone before `followerUS`.
 //
-// ONLY `unknown` CARRIES THIS PROOF: `dated` is the census PLUS a nearby biped pass
-// ([gwPickupNearestPass]), and that pass is exactly the false proof [gwIsPlaceholderGap] exists
-// to override (a player standing at the pad waiting for the real item). `o.Bounds.HighUS` is the
-// outer census bound regardless of status, but for `dated` it is not the tightest proof available
-// and mixing the two would let the same proximity pass back in through this door. `never` has no
-// census proof of removal at all. CONFIRMED by the Library (84-film check): 431 of 440 hologram
-// previews fall inside the window with no such census proof; the one exception that needs this
-// override is a real BR75 on a 30 s rack (gap 30.43 s, no proximity pass, census high bound before
-// its follower) — without it, that real item would be dropped as a preview.
+// THE PROOF IS THE CENSUS BOUND ALONE, FOR `unknown` AND `dated` ALIKE: `o.Bounds.HighUS` is the
+// first keyframe that no longer lists the object ([gwPickupBoundsFrom]), whatever the status. A
+// `dated` object carries that same bound plus a nearby biped pass ([gwPickupNearestPass]); the
+// pass (`o.Picker.TUS`) is the false proof [gwIsPlaceholderGap] exists to override (a player
+// standing at the pad waiting for the real item), so it is NOT read here, but the bound under it
+// is as good as an `unknown` object's. Reading it for `dated` too is what keeps a real weapon
+// taken the moment it spawns on a 30 s rack: it is `dated` by its real picker, its follower lands
+// 30.0 to 30.45 s after its own creation, and a keyframe (they come about every 20 s) shows it
+// gone long before that follower. `never` has no census proof of removal at all. CONFIRMED by the
+// Library (84-film check): 431 of 440 hologram previews fall inside the window and a preview stays
+// listed until its item is created, so none has this proof; 9 real pairs fall inside the window,
+// 8 with an engine pickup record and one (a BR75 on a 30 s rack, gap 30.43 s) without, and a
+// keyframe shows that one gone before its follower.
 func gwIsCensusProvenBeforeFollower(o gwPickupObject, followerUS uint64) bool {
-	return o.Status == gwPickupStatusUnknown && o.Bounds.HighUS < followerUS
+	return o.Status != gwPickupStatusNever && o.Bounds.HighUS < followerUS
 }
 
 // gwDropPlaceholderMembers (LOCAL-CHANGE (infinite-theater-3d)) drops a pad's HOLOGRAM PREVIEW

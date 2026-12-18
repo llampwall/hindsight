@@ -195,10 +195,14 @@ func TestGwBuildPadDropsPlaceholderCreatedAtReset(t *testing.T) {
 func TestGwBuildPadDropsPlaceholderWithFalsePasserbyProof(t *testing.T) {
 	frameUS := func(f uint64) uint64 { return f * uint64(DefaultFrameIntervalMS) * 1000 }
 	aUS, bUS := frameUS(675), frameUS(1594)
+	// A: a passerby's nearest pass dated just before B's creation — the false proof that used to
+	// beat the placeholder rule. Its census bounds are the film's own (last listed at frame 1108,
+	// first keyframe without it at 1714, AFTER B's creation): the census does not show it gone
+	// before B, so nothing but the pass speaks for a removal.
+	a := gwTestPlaceholderObj(aUS, gwPickupStatusDated, bUS-1_000_000, true)
+	a.Bounds.LowUS, a.Bounds.HighUS = frameUS(1108), frameUS(1714)
 	objs := []gwPickupObject{
-		// A: a passerby's nearest pass dated just before B's creation — the false proof that
-		// used to beat the placeholder rule.
-		gwTestPlaceholderObj(aUS, gwPickupStatusDated, bUS-1_000_000, true),
+		a,
 		gwTestPlaceholderObj(bUS, gwPickupStatusDated, bUS+1_000_000, true), // B: the real item
 	}
 	cov := &GroundWeaponCoverage{}
@@ -316,6 +320,30 @@ func TestGwBuildPadKeepsCensusProvenRackPickupInsideWindow(t *testing.T) {
 	}
 	if cov.Occupancies != 2 || cov.Unknown != 1 || cov.Never != 1 {
 		t.Fatalf("coverage: 2 occupancies, 1 unknown (A), 1 never (B) expected, got %+v", cov)
+	}
+	if !cov.Balanced() {
+		t.Fatalf("unbalanced coverage: %+v", cov)
+	}
+}
+
+// TestGwBuildPadKeepsRackWeaponTakenAtOnce (LOCAL-CHANGE (infinite-theater-3d)) : a real weapon on
+// a 30 s rack, taken 0.2 s after it spawns by a player standing there (status `dated`, a true
+// pass this time), whose follower is created 30.2 s after its own creation: inside the hologram
+// preview's window. The census shows it gone at the next keyframe (10 s in), long before the
+// follower, so it is a real item and keeps its occupancy. The Library's 84-film check found 8
+// such real pairs; reading the census bound only for `unknown` objects dropped them.
+func TestGwBuildPadKeepsRackWeaponTakenAtOnce(t *testing.T) {
+	a := gwTestPlaceholderObj(0, gwPickupStatusDated, 200_000, true)
+	a.Bounds.LowUS, a.Bounds.HighUS = 0, 10_000_000
+	objs := []gwPickupObject{
+		a,
+		gwTestPlaceholderObj(30_200_000, gwPickupStatusNever, 0, false), // B: the respawn, still present
+	}
+	cov := &GroundWeaponCoverage{}
+	pad, _ := gwBuildPad(gwPadCluster{}, objs, []int{0, 1}, gwTestClock(), cov, nil)
+
+	if len(pad.Spawns) != 2 {
+		t.Fatalf("2 spawns expected (the census shows A gone before its follower: a real item), got %d: %+v", len(pad.Spawns), pad.Spawns)
 	}
 	if !cov.Balanced() {
 		t.Fatalf("unbalanced coverage: %+v", cov)
