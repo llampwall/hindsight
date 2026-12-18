@@ -302,6 +302,21 @@ Reviewed by fable-release-helper the same day; its points are folded in.
      screen), and the coarser grouping plus a budget of 128 leaves most of the map drawn while moving.
    - **Queries stop here.** Next: the depth pyramid test above. Round 2 and 3 code stays behind the off
      knob until it is replaced.
+
+   **Built (the depth pyramid test, `mapCullPyramid3d.ts`), not yet read on the app.** The flags'
+   default source behind the same knob (`__it3dMapCull.source('queries')` brings round 3 back). The
+   depth: the scene target already has a depth texture (DEPTH24_STENCIL8), but it is attached while the
+   pass draws, so the prepass hook (order -0.5) blits its depth (DEPTH_BUFFER_BIT only, same size,
+   NEAREST) into our own DEPTH24_STENCIL8 target; cost risk: one full-size depth copy a frame, and ANGLE
+   may take a slow path for depth blits (pyramidMs shows the CPU side). After the pass: level 0 is the
+   max of 4 x 4 (R32F), then 2 x 2 maxes down to 8 px; one full-screen draw tests every unit into a
+   128-wide RGBA8 grid (boxes from a float texture packed at rebuild); `readPixels` into our own pack
+   buffer plus a fence polled each frame (r170's `readRenderTargetPixelsAsync` exists but leaves its
+   pack buffer bound until it lands, which would break the synchronous reads of the highlight meter
+   and the minimap). Depth is three's standard (0 near, 1 far, no log or reversed buffer). N = 2; the
+   loop's cut, fast-travel and inflation rules, plus the rect grown by turn x latency. Off-screen boxes
+   answer visible (three's per-instance frustum cull owns them). Hook `loop()`: `source`, `pyramidMs`,
+   `readbackMs`, `latencyFrames`, `keptUnits`, `keptTriangles`, `levels`, `level0`, `tests`, `answers`.
 3. **Polish and the step 4 checks**, then the Recharge and Live Fire tables.
 
 The merged map (2.3 M) follows as step 2b, below, unchanged.

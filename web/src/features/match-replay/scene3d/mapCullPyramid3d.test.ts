@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+import * as THREE from 'three'
+import { describe, expect, it } from 'vitest'
+
+import { applyAnswer, HIDE_AFTER, HideCounts, MAX_LEVELS, occluded, packUnitBoxes, pickLevel, PYRAMID_MIN, pyramidSizes, RESULT_COLS, resultLayout, windowDepth } from './mapCullPyramid3d'
+
+describe('pyramidSizes', () => {
+  it('starts at a quarter (rounded up) and halves (rounded up) down to 8 px', () => {
+    const s = pyramidSizes(1920, 1080)
+    expect(s[0]).toEqual([480, 270])
+    expect(s[1]).toEqual([240, 135])
+    expect(s[2]).toEqual([120, 68])
+    const last = s[s.length - 1]
+    expect(Math.max(...last)).toBeLessThanOrEqual(PYRAMID_MIN)
+    expect(s.length).toBeLessThanOrEqual(MAX_LEVELS)
+  })
+  it('stops at MAX_LEVELS on a very large screen', () => {
+    expect(pyramidSizes(7680, 4320).length).toBe(MAX_LEVELS)
+  })
+  it('every full-size pixel lands inside every level (pixel >> (k + 2) < size)', () => {
+    for (const [w, h] of [[1920, 1080], [1366, 767], [5, 3]]) {
+      const s = pyramidSizes(w, h)
+      s.forEach(([lw, lh], k) => {
+        expect((w - 1) >> (k + 2)).toBeLessThan(lw)
+        expect((h - 1) >> (k + 2)).toBeLessThan(lh)
+      })
+    }
+  })
+})
+
+describe('pickLevel', () => {
+  it('a rect inside one 4 x 4 block reads level 0', () => {
+    expect(pickLevel(0, 3, 0, 3, 8)).toBe(0)
+    // Across a block edge still at most 2 texels a side.
+    expect(pickLevel(3, 4, 3, 4, 8)).toBe(0)
+  })
+  it('picks the finest level where the rect covers at most 2 x 2 texels', () => {
+    // 20 px wide: level 0 spans 5 texels (0..4), level 1 (8 px) 0..2 = 3, level 2 (16 px) 0..1 = 2.
+    expect(pickLevel(0, 19, 0, 3, 8)).toBe(2)
+    // The larger side decides: 64 px tall is 2 texels of 32 px at level 3.
+    expect(pickLevel(0, 3, 0, 63, 8)).toBe(3)
+  })
+  it('the coarsest when none fits', () => {
+    expect(pickLevel(0, 1919, 0, 1079, 3)).toBe(2)
+  })
+})
+
+describe('the compare (three standard depth: 0 near, 1 far)', () => {
+  it('window depth of the near and far planes', () => {
+    const cam = new THREE.PerspectiveCamera(70, 16 / 9, 0.1, 1000)
+    cam.updateProjectionMatrix()
+    const m = cam.projectionMatrix
+    const clip = (z: number) => new THREE.Vector4(0, 0, -z, 1).applyMatrix4(m)
+    const n = clip(0.1)
+    const f = clip(1000)
+    expect(windowDepth(n.z, n.w)).toBeCloseTo(0, 6)
+    expect(windowDepth(f.z, f.w)).toBeCloseTo(1, 6)
+    const a = clip(10)
+    const b = clip(20)
+    expect(windowDepth(a.z, a.w)).toBeLessThan(windowDepth(b.z, b.w))
+  })
+  it('hidden only when the nearest point is behind the farthest depth', () => {
+    expect(occluded(0.9, 0.8)).toBe(true)
+    expect(occluded(0.8, 0.9)).toBe(false)
+    expect(occluded(0.8, 0.8)).toBe(false)
+    // The cleared depth (1, nothing drawn) hides nothing.
+    expect(occluded(0.999999, 1)).toBe(false)
+  })
+})
+
+describe('packUnitBoxes', () => {
+  it('two RGBA texels per unit on its result row; an empty box answers visible (w 0)', () => {
+    const units = RESULT_COLS + 2
+    const boxes = new Float32Array(units * 6)
+    for (let u = 0; u < units; u++) boxes.set([u, 1, 2, u + 1, 3, 4], u * 6)
+    // Unit 1 empty.
+    boxes.set([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity], 6)
+    const p = packUnitBoxes(boxes, units)
+    expect(p.width).toBe(RESULT_COLS * 2)
+    expect(p.height).toBe(2)
+    expect(resultLayout(units)).toEqual({ cols: RESULT_COLS, rows: 2 })
+    expect(Array.from(p.data.subarray(0, 8))).toEqual([0, 1, 2, 1, 1, 3, 4, 0])
+    expect(p.data[8 + 3]).toBe(0)
+    // Unit RESULT_COLS + 1 is on row 1, column 1: texels (2, 1) and (3, 1).
+    const at = (p.width + 2) * 4
+    expect(Array.from(p.data.subarray(at, at + 8))).toEqual([RESULT_COLS + 1, 1, 2, 1, RESULT_COLS + 2, 3, 4, 0])
+  })
+})
+
+describe('HideCounts (N = 2)', () => {
+  it('drops a unit after two hidden answers in a row; one visible answer shows it at once', () => {
+    expect(HIDE_AFTER).toBe(2)
+    const c = new HideCounts(1)
+    expect(c.answer(0, false)).toBe(true)
+    expect(c.answer(0, false)).toBe(false)
+    expect(c.answer(0, false)).toBe(false)
+    expect(c.answer(0, true)).toBe(true)
+    expect(c.answer(0, false)).toBe(true)
+    c.reset()
+    expect(c.answer(0, false)).toBe(true)
+  })
+  it('applyAnswer reads R above 127 as visible', () => {
+    const c = new HideCounts(3)
+    const bytes = new Uint8Array([255, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255])
+    const flags: boolean[] = []
+    const set = (u: number, on: boolean) => { flags[u] = on }
+    applyAnswer(bytes, 3, c, set)
+    expect(flags).toEqual([true, true, true])
+    applyAnswer(bytes, 3, c, set)
+    expect(flags).toEqual([true, false, false])
+  })
+})

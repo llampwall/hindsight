@@ -40,6 +40,19 @@ export const mapCullState = {
   forced: false,
   /** The console froze the loop (`__it3dMapCull.freeze`): flags kept, no queries, until `unfreeze()`. */
   frozen: false,
+  /** The flags' source with the knob on: the depth pyramid test (`mapCullPyramid3d`, default) or round 3's queries (`mapCullLoop3d`). */
+  source: 'pyramid' as MapCullSource,
+}
+
+/** The two visibility sources behind the `mapCull` knob. */
+export type MapCullSource = 'pyramid' | 'queries'
+
+const afterMainPass = new Set<() => void>()
+
+/** onAfterMainPass: `fn` runs after each main scene pass's render (the pyramid test's draws); returns its removal. */
+export function onAfterMainPass(fn: () => void): () => void {
+  afterMainPass.add(fn)
+  return () => afterMainPass.delete(fn)
 }
 
 /** A batch the swap covers (the part of `LevelBatch` this file drives; a stub in tests). */
@@ -54,12 +67,15 @@ const targets = new Set<CullTarget>()
 export function withMainScenePass<T>(render: () => T): T {
   for (const t of targets) t.armed = false
   mapCullState.mainPass = true
+  let out: T
   try {
-    return render()
+    out = render()
   } finally {
     mapCullState.mainPass = false
     for (const t of targets) t.armed = false
   }
+  for (const fn of afterMainPass) fn()
+  return out
 }
 
 /** swapActive: whether `target`'s draw now reads our list. */
@@ -306,8 +322,10 @@ declare global {
       /** Hand the flags back to the query loop. */
       unfreeze: () => { units: number; hidden: number; frozen: boolean }
       state: () => { enabled: boolean; units: number; hidden: number; batches: number }
-      /** The query loop's last frame (`mapCullLoop3d`); null before the loop exists. */
-      loop: () => import('./mapCullLoop3d').LoopReport | null
+      /** The chosen source's last frame (`mapCullPyramid3d` or `mapCullLoop3d`); null before it exists. */
+      loop: () => import('./mapCullLoop3d').LoopReport | import('./mapCullPyramid3d').PyramidReport | null
+      /** The flags' source ('pyramid' default, or round 3's 'queries'); with an argument, switches to it. */
+      source: (s?: MapCullSource) => MapCullSource
     }
   }
 }
@@ -341,12 +359,19 @@ function installHooks(): void {
       return { units: cullUnits.size, hidden: hiddenNow(), frozen: false }
     },
     state: () => ({ enabled: mapCullState.enabled, units: cullUnits.size, hidden: hiddenNow(), batches: entries.size }),
-    loop: () => loopReport?.() ?? null,
+    loop: () => loopReports.get(mapCullState.source)?.() ?? null,
+    source: (s) => {
+      if (s === 'pyramid' || s === 'queries') mapCullState.source = s
+      return mapCullState.source
+    },
   }
 }
 
-/** The query loop's report (`mapCullLoop3d` sets it). */
-let loopReport: (() => import('./mapCullLoop3d').LoopReport) | null = null
-export function setLoopReport(report: (() => import('./mapCullLoop3d').LoopReport) | null): void {
-  loopReport = report
+type SourceReport = import('./mapCullLoop3d').LoopReport | import('./mapCullPyramid3d').PyramidReport
+
+/** Each source's report (`mapCullLoop3d`, `mapCullPyramid3d` set theirs). */
+const loopReports = new Map<MapCullSource, () => SourceReport>()
+export function setLoopReport(source: MapCullSource, report: (() => SourceReport) | null): void {
+  if (report) loopReports.set(source, report)
+  else loopReports.delete(source)
 }
