@@ -10,19 +10,20 @@
  *
  * THE UNITS (built once per set of registered batches, `buildCullCells`). Each placed object's
  * world box (its finest level, the union over the batches it joined) puts it in an 8 m cell by its
- * center (the level pick's cell, `PLANT_CELL_SIZE`). Inside a cell, a structural object (`sizeClass`)
- * is its own query node; small props join a 4 m cluster (CLUSTER_SIZE, nested in the 8 m grid).
- * A cell's box and a cluster's box are the union of their objects' boxes. A dropped (hidden) cell is
- * ONE query for everything in it; only a cell that passes opens its nodes.
+ * center (the level pick's cell, `PLANT_CELL_SIZE`). Inside a cell, an object whose box's largest
+ * side exceeds the cluster size is its own query node; every other object (round 3: structural or
+ * small) joins a 4 m cluster (CLUSTER_SIZE, nested in the 8 m grid). A cell's box and a cluster's box
+ * are the union of their objects' boxes. A dropped (hidden) cell is ONE query for everything in it;
+ * only a cell that passes opens its nodes.
  *
- * THE QUERIES. A pool of QUERY_BUDGET box meshes, made at construction (in the scene before the
- * warm-up, hidden), on `DEPTH_PREPASS_LAYER` alone (the scene pass's own render is the only one that
- * sees it) at a render order between the depth prepass (-1) and the map (0): three draws them right
- * after the prepass, so they test against the opaque map depth it laid and nothing else (no glass,
- * no players, no first-person rig). The material writes no color and no depth. Each armed box's
- * `onBeforeRender` begins an ANY_SAMPLES_PASSED_CONSERVATIVE query and its `onAfterRender` ends it.
- * Only QUERY_RESULT_AVAILABLE is polled, at the next frames; nothing ever blocks. A box armed in a
- * frame whose scene pass did not draw (a paused, idle view) gives its query back unissued.
+ * THE QUERIES (round 3, `mapCullGl3d`). Every node's box in one static buffer, one raw-GL program
+ * linked at load, and one hook in the scene pass right after the depth prepass that issues the
+ * frame's queries, one ANY_SAMPLES_PASSED_CONSERVATIVE query and one drawArrays each; they test
+ * against the opaque map depth the prepass laid and nothing else (no glass, no players, no
+ * first-person rig). Only QUERY_RESULT_AVAILABLE is polled, at the next frames; nothing ever blocks.
+ * A query armed in a frame whose scene pass did not draw (a paused, idle view) is given back unissued.
+ * `__it3dMapCull.freeze()` keeps the flags and issues nothing until `unfreeze()` (a paired read of
+ * the queries' own GPU cost).
  *
  * THE RULES. A node entering the frustum is drawn until a query says hidden; it is dropped only after
  * HIDE_AFTER hidden answers in a row (one passing answer shows it at once). Boxes are inflated by
@@ -31,15 +32,15 @@
  * respawn, a teleport, a seek, a follow switch) shows everything in the frustum that frame and starts
  * every node over; travel above FAST_TRAVEL draws everything in the frustum. A node whose box holds the
  * camera is drawn without a query. Per frame: every hidden node in the frustum is queried (up to the
- * budget), visible ones round robin, about one in VISIBLE_EVERY per frame. Flags are written through
+ * budget, QUERY_BUDGET), visible ones round robin, about one in VISIBLE_EVERY per frame. Flags are written through
  * `cullUnits.setVisible`, only on change. The console's `force` pauses the loop (`mapCullState.forced`).
  *
  * `window.__it3dMapCull.loop()`: the last frame's numbers (`LoopReport`).
  */
 import * as THREE from 'three'
 
-import { DEPTH_PREPASS_LAYER, DEPTH_PREPASS_ORDER } from './depthPrepass3d'
-import { cullRegistrations, cullUnits, mapCullState, setLoopReport, sizeClass, unitBounds } from './mapCull3d'
+import { cullRegistrations, cullUnits, mapCullState, setLoopReport, unitBounds } from './mapCull3d'
+import { boxScreenArea, QueryBoxes, type QueryDraw } from './mapCullGl3d'
 
 /** The cell side (m): the level pick's (`plantBatch3d` PLANT_CELL_SIZE). */
 export const CELL_SIZE = 8
@@ -55,17 +56,14 @@ export const CUT_TURN_DEGREES = 30
 export const FAST_TRAVEL = 1
 /** The boxes' inflation floor (m): the measured conservative margin (0.25 m saved as much as exact). */
 export const INFLATE_FLOOR = 0.25
-/** Queries a frame at most (also the box pool's size). */
-export const QUERY_BUDGET = 512
-/** A visible node is queried about once in this many frames. */
-export const VISIBLE_EVERY = 4
+/** Queries a frame at most (round 3: 128, was 512). */
+export const QUERY_BUDGET = 128
+/** A visible node is queried about once in this many frames (round 3: 16, was 4). */
+export const VISIBLE_EVERY = 16
 /** The latency (frames) assumed before the first answer is measured. */
 export const LATENCY_START = 3
 /** Around the camera (m, plus the near plane): a node whose box holds this is drawn without a query. */
 export const NEAR_MARGIN = 1
-/** The query boxes' name (a census or the inspector skips them). */
-export const QUERY_BOX_NAME = 'map-cull-query-box'
-
 const CUT_TURN_COS = Math.cos((CUT_TURN_DEGREES * Math.PI) / 180)
 
 /**
@@ -76,6 +74,7 @@ const CUT_TURN_COS = Math.cos((CUT_TURN_DEGREES * Math.PI) / 180)
 export interface CullCells {
   cells: number
   nodes: number
+  /** Nodes holding one unit larger than a cluster (`aloneNode`). */
   structural: number
   clusters: number
   /** Tight world box per node, 6 floats. */
@@ -95,8 +94,13 @@ function cellKey(x: number, y: number, z: number, size: number): string {
   return `${Math.floor(x / size)},${Math.floor(y / size)},${Math.floor(z / size)}`
 }
 
-/** buildCullCells: the cells, structural nodes and clusters of `unitCount` units (boxes 6 floats each); a unit with an empty box is left out. */
-export function buildCullCells(boxes: ArrayLike<number>, triangles: ArrayLike<number>, unitCount: number, cellSize = CELL_SIZE, clusterSize = CLUSTER_SIZE): CullCells {
+/** aloneNode: a unit whose box's largest side exceeds the cluster size is its own node; every other one joins its cluster. */
+export function aloneNode(boxes: ArrayLike<number>, o: number, clusterSize = CLUSTER_SIZE): boolean {
+  return Math.max(boxes[o + 3] - boxes[o], boxes[o + 4] - boxes[o + 1], boxes[o + 5] - boxes[o + 2]) > clusterSize
+}
+
+/** buildCullCells: the cells, alone nodes (`structural`) and clusters of `unitCount` units (boxes 6 floats each); a unit with an empty box is left out. */
+export function buildCullCells(boxes: ArrayLike<number>, unitCount: number, cellSize = CELL_SIZE, clusterSize = CLUSTER_SIZE): CullCells {
   const byCell = new Map<string, { structural: number[]; clusters: Map<string, number[]> }>()
   for (let u = 0; u < unitCount; u++) {
     const o = u * 6
@@ -107,7 +111,7 @@ export function buildCullCells(boxes: ArrayLike<number>, triangles: ArrayLike<nu
     const key = cellKey(cx, cy, cz, cellSize)
     let cell = byCell.get(key)
     if (!cell) byCell.set(key, (cell = { structural: [], clusters: new Map() }))
-    if (sizeClass(boxes, o, triangles[u]) === 'structural') cell.structural.push(u)
+    if (aloneNode(boxes, o, clusterSize)) cell.structural.push(u)
     else {
       const ck = cellKey(cx, cy, cz, clusterSize)
       const list = cell.clusters.get(ck)
@@ -267,13 +271,16 @@ export interface LoopReport {
   /** Running (loop + draw) CPU ms per 1,000 queries. */
   msPer1000Queries: number
   cutsSeen: number
+  /** `freeze()` holds the flags: no queries issued, nothing polled. */
+  frozen: boolean
+  /** Query nodes (cells + alone nodes + clusters). */
+  nodes: number
+  /** Sum over the last frame's armed queries of each inflated box's screen rectangle, as a fraction of the screen (a box with a corner behind the camera counts 1). */
+  boxScreens: number
 }
 
-interface Slot {
-  mesh: THREE.Mesh
-  node: number
+interface Armed extends QueryDraw {
   epoch: number
-  query: WebGLQuery | null
 }
 
 interface InFlight {
@@ -283,14 +290,11 @@ interface InFlight {
   frame: number
 }
 
-/** The loop: one per view, made with the scene (its boxes in the scene before the warm-up). */
+/** The loop: one per view, made with the scene (its hook and program in the scene before the warm-up). */
 export class MapCullLoop {
   private readonly gl: WebGL2RenderingContext | null
-  private readonly root = new THREE.Group()
-  private readonly geometry = new THREE.BoxGeometry(1, 1, 1)
-  private readonly material = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false })
-  private readonly slots: Slot[] = []
-  private armed = 0
+  private readonly boxes: QueryBoxes | null
+  private armed: Armed[] = []
   private readonly free: WebGLQuery[] = []
   private inFlight: InFlight[] = []
   private nodeBusy = new Uint8Array(0)
@@ -317,8 +321,8 @@ export class MapCullLoop {
   private readonly projScreen = new THREE.Matrix4()
   private readonly box = new THREE.Box3()
   private issued = 0
-  private drawStart = 0
-  private drawEnd = 0
+  private drawMsLast = 0
+  private boxScreens = 0
   private totalMs = 0
   private totalQueries = 0
   private report: LoopReport = emptyReport()
@@ -326,65 +330,41 @@ export class MapCullLoop {
   constructor(renderer: THREE.WebGLRenderer, scene: THREE.Object3D) {
     const ctx = renderer.getContext()
     this.gl = ctx && 'createQuery' in ctx ? (ctx as WebGL2RenderingContext) : null
-    this.root.name = 'map-cull-queries'
-    this.root.matrixAutoUpdate = false
-    for (let i = 0; i < QUERY_BUDGET; i++) {
-      const mesh = new THREE.Mesh(this.geometry, this.material)
-      mesh.name = QUERY_BOX_NAME
-      mesh.layers.set(DEPTH_PREPASS_LAYER)
-      mesh.renderOrder = DEPTH_PREPASS_ORDER + 0.5
-      mesh.frustumCulled = false
-      mesh.matrixAutoUpdate = false
-      mesh.visible = false
-      mesh.castShadow = mesh.receiveShadow = false
-      mesh.raycast = () => {}
-      const slot: Slot = { mesh, node: -1, epoch: 0, query: null }
-      mesh.onBeforeRender = () => this.begin(slot)
-      mesh.onAfterRender = () => this.end(slot)
-      this.slots.push(slot)
-      this.root.add(mesh)
+    this.boxes = this.gl ? new QueryBoxes(renderer, this.gl) : null
+    if (this.boxes) {
+      this.boxes.gate = () => mapCullState.mainPass
+      this.boxes.onIssued = (count, ms) => this.issuedNow(count, ms)
+      scene.add(this.boxes.hook)
     }
-    scene.add(this.root)
     setLoopReport(() => this.report)
   }
 
-  private begin(slot: Slot): void {
-    const gl = this.gl
-    if (!gl || !slot.query) return
-    if (this.issued === 0) this.drawStart = performance.now()
-    gl.beginQuery(gl.ANY_SAMPLES_PASSED_CONSERVATIVE, slot.query)
-  }
-
-  private end(slot: Slot): void {
-    const gl = this.gl
-    if (!gl || !slot.query) return
-    gl.endQuery(gl.ANY_SAMPLES_PASSED_CONSERVATIVE)
-    this.inFlight.push({ node: slot.node, epoch: slot.epoch, query: slot.query, frame: this.frameNo })
-    slot.query = null
-    slot.mesh.visible = false
-    this.issued++
-    this.drawEnd = performance.now()
-  }
-
-  /** disarm: boxes armed last frame and never drawn give their query back. */
-  private disarm(): void {
-    for (let i = 0; i < this.armed; i++) {
-      const s = this.slots[i]
-      if (s.query) {
-        this.free.push(s.query)
-        if (s.node >= 0 && s.node < this.nodeBusy.length) this.nodeBusy[s.node] = 0
-        s.query = null
-      }
-      s.mesh.visible = false
-      s.node = -1
+  /** issuedNow: the hook drew this frame's armed queries; they are in flight from here. */
+  private issuedNow(count: number, ms: number): void {
+    for (let i = 0; i < count && i < this.armed.length; i++) {
+      const a = this.armed[i]
+      this.inFlight.push({ node: a.node, epoch: a.epoch, query: a.query, frame: this.frameNo })
     }
-    this.armed = 0
+    this.armed.length = 0
+    this.issued += count
+    this.drawMsLast += ms
+  }
+
+  /** disarm: queries armed last frame and never drawn are given back. */
+  private disarm(): void {
+    for (const a of this.armed) {
+      this.free.push(a.query)
+      if (a.node >= 0 && a.node < this.nodeBusy.length) this.nodeBusy[a.node] = 0
+    }
+    this.armed.length = 0
+    if (this.boxes) this.boxes.pending.length = 0
   }
 
   private rebuild(): void {
     const units = cullUnits.size
     const b = unitBounds()
-    this.cells = buildCullCells(b.boxes, b.triangles, units)
+    this.cells = buildCullCells(b.boxes, units)
+    this.boxes?.upload(this.cells.box, this.cells.nodes)
     this.triangles = b.triangles
     this.tracks = new NodeTracks(this.cells.nodes)
     this.nodeBusy = new Uint8Array(this.cells.nodes)
@@ -449,19 +429,27 @@ export class MapCullLoop {
   /**
    * frame: one step, before the frame's draw. `on`: the knob is on and the view is the perspective
    * one, not orbit. Off (or forced from the console), every unit goes back to drawn once and the
-   * boxes rest.
+   * queries rest. Frozen (`__it3dMapCull.freeze()`), the flags stay as they are and nothing is issued
+   * or polled.
    */
   frame(camera: THREE.Camera, on: boolean): void {
     const t0 = performance.now()
     const queriesLastFrame = this.issued
-    const drawMs = queriesLastFrame > 0 ? this.drawEnd - this.drawStart : 0
+    const drawMs = this.drawMsLast
+    const boxScreens = queriesLastFrame > 0 ? this.boxScreens : 0
     this.issued = 0
+    this.drawMsLast = 0
+    this.boxScreens = 0
     this.disarm()
     this.frameNo++
     if (!on || mapCullState.forced || !this.gl) {
       if (this.wasOn && !mapCullState.forced) cullUnits.setAll(true)
       this.wasOn = false
-      this.report = { ...this.report, on: false, queriesLastFrame, drawMs }
+      this.report = { ...this.report, on: false, frozen: mapCullState.frozen, queriesLastFrame, drawMs, boxScreens }
+      return
+    }
+    if (mapCullState.frozen && this.wasOn) {
+      this.report = { ...this.report, on: true, frozen: true, queriesLastFrame, drawMs, boxScreens, loopMs: 0 }
       return
     }
     let cut = !this.wasOn
@@ -559,30 +547,35 @@ export class MapCullLoop {
       drawMs: Math.round(drawMs * 1000) / 1000,
       msPer1000Queries: this.totalQueries > 0 ? Math.round((this.totalMs / this.totalQueries) * 1e6) / 1000 : 0,
       cutsSeen: this.report.cutsSeen,
+      frozen: false,
+      nodes: cells.nodes,
+      boxScreens: Math.round(boxScreens * 1000) / 1000,
     }
   }
 
-  /** arm: the picked nodes' boxes, each with a fresh query, drawn by this frame's scene pass. */
+  /** arm: the picked nodes, each with a fresh query, issued by this frame's scene pass (the hook). */
   private arm(count: number, grow: number): void {
     const gl = this.gl!
-    let s = 0
-    for (let i = 0; i < count && s < this.slots.length; i++) {
+    const boxes = this.boxes
+    if (!boxes) return
+    boxes.grow = grow
+    const m = this.projScreen.elements
+    const box = this.cells!.box
+    for (let i = 0; i < count; i++) {
       const n = this.picked[i]
       const query = this.free.pop() ?? gl.createQuery()
       if (!query) break
-      const slot = this.slots[s++]
-      slot.node = n
-      slot.epoch = this.tracks.epoch[n]
-      slot.query = query
+      const a: Armed = { node: n, epoch: this.tracks.epoch[n], query }
+      this.armed.push(a)
+      boxes.pending.push(a)
       this.nodeBusy[n] = 1
-      const b = this.setBox(n, grow)
-      const m = slot.mesh.matrix
-      m.makeScale(Math.max(1e-3, b.max.x - b.min.x), Math.max(1e-3, b.max.y - b.min.y), Math.max(1e-3, b.max.z - b.min.z))
-      m.setPosition((b.min.x + b.max.x) / 2, (b.min.y + b.max.y) / 2, (b.min.z + b.max.z) / 2)
-      slot.mesh.matrixWorld.copy(m)
-      slot.mesh.visible = true
+      this.boxScreens += boxScreenArea(box, n * 6, grow, m, false)
     }
-    this.armed = s
+  }
+
+  /** armedCount: queries waiting for this frame's scene pass (tests). */
+  get armedCount(): number {
+    return this.armed.length
   }
 
   dispose(): void {
@@ -594,9 +587,7 @@ export class MapCullLoop {
     }
     this.free.length = 0
     this.inFlight = []
-    this.root.removeFromParent()
-    this.geometry.dispose()
-    this.material.dispose()
+    this.boxes?.dispose()
     setLoopReport(null)
   }
 }
@@ -605,5 +596,6 @@ function emptyReport(): LoopReport {
   return {
     on: false, units: 0, cells: 0, structuralNodes: 0, clusters: 0, queriesLastFrame: 0, keptUnits: 0, keptTriangles: 0,
     hiddenUnits: 0, latencyFrames: LATENCY_START, framesSinceCut: 0, loopMs: 0, drawMs: 0, msPer1000Queries: 0, cutsSeen: 0,
+    frozen: false, nodes: 0, boxScreens: 0,
   }
 }
