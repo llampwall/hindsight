@@ -2,7 +2,35 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 
-import { applyAnswer, HIDE_AFTER, HideCounts, MAX_LEVELS, occluded, packUnitBoxes, pickLevel, PYRAMID_MIN, pyramidSizes, RESULT_COLS, resultLayout, windowDepth } from './mapCullPyramid3d'
+import { applyAnswer, HIDE_AFTER, HideCounts, MapCullPyramid, MAX_LEVELS, occluded, packUnitBoxes, pickLevel, PYRAMID_MIN, pyramidSizes, RESULT_COLS, resultLayout, windowDepth } from './mapCullPyramid3d'
+
+describe('MapCullPyramid made at load', () => {
+  it('draws every program once at construction, each into a target of the kind it draws to later', () => {
+    const drawn: { material: THREE.Material; target: THREE.WebGLRenderTarget | null }[] = []
+    let target: THREE.WebGLRenderTarget | null = null
+    const gl = { fenceSync: () => null, createBuffer: () => ({}), deleteBuffer: () => {} }
+    const renderer = {
+      getContext: () => gl,
+      getRenderTarget: () => target,
+      getActiveCubeFace: () => 0,
+      getActiveMipmapLevel: () => 0,
+      setRenderTarget: (t: THREE.WebGLRenderTarget | null) => { target = t },
+      render: (mesh: THREE.Mesh) => { drawn.push({ material: mesh.material as THREE.Material, target }) },
+    } as unknown as THREE.WebGLRenderer
+    const p = new MapCullPyramid(renderer, new THREE.Scene())
+    try {
+      const [reduceDepth, reduce2, test] = p.programs
+      expect(new Set(drawn.map((d) => d.material))).toEqual(new Set([reduceDepth, reduce2, test]))
+      const into = (m: THREE.Material) => drawn.find((d) => d.material === m)!.target!.texture.type
+      expect(into(reduceDepth)).toBe(THREE.FloatType)
+      expect(into(reduce2)).toBe(THREE.FloatType)
+      expect(into(test)).toBe(THREE.UnsignedByteType)
+      expect(target).toBeNull()
+    } finally {
+      p.dispose()
+    }
+  })
+})
 
 describe('pyramidSizes', () => {
   it('starts at a quarter (rounded up) and halves (rounded up) down to 8 px', () => {

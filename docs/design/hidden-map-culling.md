@@ -323,6 +323,15 @@ Reviewed by fable-release-helper the same day; its points are folded in.
    - Pop-in: one clip with the knob on (20 to 23 s at 0.5x, 267 frames), five frames read at grid size,
      no hole seen. Not yet the full check (full-size frames, knob-off comparison, cut, respawn, 4x).
 
+   **After the read (2026-12-17).** The late link's cause: the construction warm ran the same pyramid
+   step as a frame, with the level count still 1 (it is set at the first resize), so the 2 x 2
+   reduction never drew at load; reduce-from-depth and the test did (the two programs the load
+   counted). `warm()` now draws each of the three into a target of its kind (R32F level, RGBA8
+   result); not yet read on the app. The query path is removed: `mapCullGl3d.ts`, the loop class,
+   cells, clusters, budget and its report, and `__it3dMapCull.source()`; no query program, box buffer
+   or query hook mesh is made at load any more. `mapCullLoop3d.ts` keeps only the cut, fast-travel and
+   inflation rules the pyramid uses; `freeze()` / `unfreeze()` stay (the pyramid honors them).
+
    **Built (the depth pyramid test, `mapCullPyramid3d.ts`), not yet read on the app.** The flags'
    default source behind the same knob (`__it3dMapCull.source('queries')` brings round 3 back). The
    depth: the scene target already has a depth texture (DEPTH24_STENCIL8), but it is attached while the
