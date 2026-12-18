@@ -64,8 +64,8 @@ in the prepass (`hasPrepass` takes front-facing surfaces only).
    those get a back face and the rest go: that is the real answer.
    **Answered 2026-12-17 (libtool, CONFIRMED): no Aquarius surface is two-sided.** The game's flag is the
    `shdv` root flags bit 27 `is_two_sided_shader` (himap `shaders.go:78`; 24 of 1,679 shaders game-wide).
-   Aquarius's one structure (`9ef5277f`, 18.29 M triangles) uses 107 shaders and none sets it (`libtool
-   faces ctf_aquarius` plus `libtool tag <shdv> -grep flags` on each). The material, mesh-part and
+   Aquarius's one structure (`9ef5277f`, 18.29 M triangles) uses 108 shaders and none sets it (`libtool
+   shadercensus ctf_aquarius`, Library 4cfef1fb: each shader's triangles, parts and named flag bits). The material, mesh-part and
    instance flags carry no render cull bit; the sbsp surface "two sided" flag is collision only. The far
    backdrop does not apply either: Aquarius's scenario names only that structure and every instance falls
    inside the export frame. Our export writes `DoubleSided: true` on every map material regardless
