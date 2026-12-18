@@ -578,10 +578,20 @@ after upstream schema 115; see [the rebase inventory](REBASE-v1.3.6.md). Kept ca
   (`hitKindAbsent`/`maxMajorVersionWithoutHitKind`, never from the genre's own declared version), skips the read
   and treats the hit kind as 0 (no composite block) on those majors; the current build (1.13) is unaffected. The
   boundary between 39 (field absent) and the first major that writes it is INFERRED at 40 (no major-40 film in
-  the cache). Known limit, not handled: the one stored major-37 film (HI_1_8_0) still fails after 17 hits, its
-  hits followed by genre 30 where later builds have none. Test `TestHitAncienneFormeLueSousMajeureAncienne`,
+  the cache). Test `TestHitAncienneFormeLueSousMajeureAncienne`,
   `TestHitAncienneFormeLueSousMajeureActuelleDesaligne`, `TestHitFormeActuelleLueSansLeGate`,
   `TestTickAvecHitAncienSuiviDUnGenreDejaSupporte`.
+- Genre 36 old-build position tail gate (LOCAL-CHANGE, infinite-theater-3d, 2026-12-18): major-37 films (HI_1_8_0)
+  also omit the message's position tail in `lireQueueDuTir` (`internal/grammar/vue_a_charges_tir.go`): no 1-bit
+  "position present" gate and no position after `consumeGateR(7)`; majors 38-39 write this tail (only the hit
+  kind above is missing). CONFIRMED by the Library from the exe and a walk of the stored major-37 film
+  (lan-film-format.md): with both gates it reads 20,898 of 20,962 ticks to their end marker with zero desync.
+  `GrammaireBalayage.FireTailAbsent` (`fireTailAbsent`/`maxMajorVersionWithoutFireTail` = 37), derived per film
+  from its major version like `HitKindAbsent`. This replaces the earlier "known limit" note (hits followed by
+  genre 30 after 17 hits, suspected build-specific genre renumbering): the cause was this missing tail
+  misaligning the reader into the next message, not a renumbering. `lireEnteteTir36`/`lireCorpsTir36`
+  (`internal/grammar/fire_events.go`) stop at the head's flags `i`/`j` and never reach this tail, so they need no
+  gate. Test `TestHitAncienneFormeSuiviDUnGenreAvecLaQueueAbsente`.
   2026-12-16: the reader keeps each value it reads (`br.activationLue`, `lecture.MessageDActivation`, same bits),
   view A collects each message with its references (`VueA.Activations`), and `grammar.ScanEquipmentActivations`
   publishes them raw (`types.EquipmentActivation`, new files `internal/grammar/activations.go`,

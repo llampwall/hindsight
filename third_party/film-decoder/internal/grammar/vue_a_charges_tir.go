@@ -31,9 +31,27 @@ import (
 // ([hitKindAbsent], [maxMajorVersionWithoutHitKind]) — never from the genre's own declared
 // version ([versionNative]), which these old builds still write as the current one.
 //
-// KNOWN LIMIT, not handled here: the one stored major-37 film (HI_1_8_0) still fails after 17
-// hits even with this gate, and its hits are followed by genre 30, where later builds have
-// none; the Library infers that build numbers genres differently.
+// # MAJOR-37 FILMS ALSO OMIT THE POSITION TAIL (LOCAL-CHANGE, infinite-theater-3d, 2026-12-18)
+//
+// CONFIRMED by the Library (exe read plus a walk of the stored film, lan-film-format.md): by
+// major version, [lireQueueDuTir]'s very last fields (the 1-bit "position present" gate after
+// [consumeGateR](7), then [lireE494] when it is set) are present or absent as follows:
+//
+//	37 (HI_1_8_0)  : no hit kind, AND the message ends right after that gate ; no present bit,
+//	                 no position.
+//	38, 39         : no hit kind, but the present bit and the position tail ARE there.
+//	41 (HI_1_13_0) : hit kind present, position tail present (today's form).
+//	40             : no film of this major is in the cache.
+//
+// With this rule the one stored major-37 film reads 20,898 of 20,962 ticks to their end marker
+// with zero desync. The previous "known limit" note here (hits followed by genre 30 after 17
+// hits, suspected build-specific genre renumbering) was wrong: the cause was this missing tail,
+// which misaligned the reader into the next message's bits ("genre 30 after every hit" was that
+// artifact), not a renumbering. There is no renumbering.
+//
+// The gate is [GrammaireBalayage.FireTailAbsent] ([fireTailAbsent],
+// [maxMajorVersionWithoutFireTail] = 37), set the same way as [HitKindAbsent]: from the film's
+// major version, never from [versionNative].
 
 // largeurTirCourt est l immediat `R9D = 0xa` de `FUN_14076dc04` sur la branche courte du tir
 // (14080c465).
@@ -173,6 +191,11 @@ func lireQueueDuTir(br *Lecteur, bloc, horodatage bool) {
 	}
 	br.Skip(6)
 	consumeGateR(br, 7) // R(1) ; si 1 : FUN_1406d84b4 a 7 bits
+	if br.p.Grammaire.FireTailAbsent {
+		// LOCAL-CHANGE (infinite-theater-3d): major-37 films end the message HERE (+0x314) :
+		// no "position present" bit and no position follow.
+		return
+	}
 	if br.ReadBit() {
 		lireE494(br, niveauPosition) // FUN_14076e494(..., 0x10, 0, 1, 0)
 	}
@@ -195,4 +218,21 @@ const maxMajorVersionWithoutHitKind = 39
 func hitKindAbsent(p profile.Profile) bool {
 	h := p.Highlight() // same u32 as the film's major version header ([profile.FilmMajorVersion])
 	return h.Lue && h.MajorVersion <= maxMajorVersionWithoutHitKind
+}
+
+// maxMajorVersionWithoutFireTail is the last film major version CONFIRMED to omit the position
+// tail of a genre-36 `action_weapon_fire` message entirely (the 1-bit "position present" gate
+// in [lireQueueDuTir] and the position that follows it): major 37 (HI_1_8_0) only. Majors 38 and
+// 39 omit the hit kind field ([maxMajorVersionWithoutHitKind]) but DO write this tail. No film of
+// major 40 is in the cache, so an unread or unknown major reads as present (today's form), like
+// [hitKindAbsent].
+//
+// LOCAL-CHANGE (infinite-theater-3d, 2026-12-18).
+const maxMajorVersionWithoutFireTail = 37
+
+// fireTailAbsent is true when a film's major version is read and is at or below
+// [maxMajorVersionWithoutFireTail]. LOCAL-CHANGE (infinite-theater-3d, 2026-12-18).
+func fireTailAbsent(p profile.Profile) bool {
+	h := p.Highlight()
+	return h.Lue && h.MajorVersion <= maxMajorVersionWithoutFireTail
 }

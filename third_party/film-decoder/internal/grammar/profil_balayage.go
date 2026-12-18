@@ -202,6 +202,9 @@ func grammaireSousFilm(g GrammaireBalayage, p profile.Profile) (GrammaireBalayag
 	// HitKindAbsent comes from the film's MAJOR VERSION (`chunk_00+0`), not from its identity
 	// section: it must be set even when the identity section is absent (the early return below).
 	g.HitKindAbsent = hitKindAbsent(p)
+	// FireTailAbsent, same source and same reason: it must be set even when the identity
+	// section is absent.
+	g.FireTailAbsent = fireTailAbsent(p)
 	if !p.IdentityRead() {
 		return g, false
 	}
@@ -310,6 +313,12 @@ type GrammaireBalayage struct {
 	// ([hitKindAbsent]); see [maxMajorVersionWithoutHitKind] for the threshold and what is
 	// INFERRED about it.
 	HitKindAbsent bool
+	// FireTailAbsent is true when the film's major version is CONFIRMED to omit the position
+	// tail of a genre-36 `action_weapon_fire` message entirely (no "position present" bit, no
+	// position): major 37 (HI_1_8_0) only. LOCAL-CHANGE (infinite-theater-3d, 2026-12-18): comes
+	// from the film's major version, like [HitKindAbsent] ([fireTailAbsent]); see
+	// [maxMajorVersionWithoutFireTail] for the threshold.
+	FireTailAbsent bool
 	// CorpsActionMobilite : le corps de FUN_1408f02c8 (i54) est-il decode ? Defaut TRUE.
 	CorpsActionMobilite bool
 	// CorpsAncrageCapacite : le corps tag==3 d i59 est-il decode ? Defaut TRUE.
