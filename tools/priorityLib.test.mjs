@@ -11,6 +11,10 @@ import {
   parsePidPpidRows,
   descendantPids,
   priorityReportLine,
+  isHostProcessName,
+  parsePidPpidNameRows,
+  findHostPid,
+  isBusy,
 } from './priorityLib.mjs'
 
 test('validatePriority accepts the four names case-insensitively', () => {
@@ -72,4 +76,60 @@ test('priorityReportLine formats the one-line summary', () => {
 test('priorityReportLine singularizes for a lone process', () => {
   const line = priorityReportLine('idle', new Set([77]), 77)
   assert.equal(line, 'PRIORITY idle: 1 process (pid 77 and 0 children) set to IDLE')
+})
+
+test('isHostProcessName matches hindsight and installation-08, with or without .exe, broadcast included', () => {
+  assert.ok(isHostProcessName('hindsight.exe'))
+  assert.ok(isHostProcessName('Hindsight'))
+  assert.ok(isHostProcessName('hindsight-broadcast.exe'))
+  assert.ok(isHostProcessName('installation-08.exe'))
+  assert.ok(isHostProcessName('installation-08-broadcast.exe'))
+  assert.ok(!isHostProcessName('msedgewebview2.exe'))
+  assert.ok(!isHostProcessName('hindsight-launcher.exe'))
+})
+
+test('parsePidPpidNameRows parses "pid,ppid,name" lines and skips junk', () => {
+  const rows = parsePidPpidNameRows('100,1,hindsight.exe\n101,100,msedgewebview2.exe\n\nnot a row\n')
+  assert.deepEqual(rows, [{ pid: 100, ppid: 1, name: 'hindsight.exe' }, { pid: 101, ppid: 100, name: 'msedgewebview2.exe' }])
+})
+
+test('findHostPid walks up from a WebView2 grandchild (the CDP owner) to the host', () => {
+  const rows = [
+    { pid: 5000, ppid: 1, name: 'hindsight.exe' },
+    { pid: 5010, ppid: 5000, name: 'msedgewebview2.exe' },
+    { pid: 5011, ppid: 5010, name: 'msedgewebview2.exe' }, // CDP owner: a renderer, grandchild of the host
+  ]
+  assert.equal(findHostPid(rows, 5011), 5000)
+})
+
+test('findHostPid: two apps running at once, each walk stays inside its own tree', () => {
+  const rows = [
+    { pid: 5000, ppid: 1, name: 'hindsight.exe' },
+    { pid: 5010, ppid: 5000, name: 'msedgewebview2.exe' },
+    { pid: 6000, ppid: 1, name: 'installation-08.exe' },
+    { pid: 6010, ppid: 6000, name: 'msedgewebview2.exe' },
+  ]
+  assert.equal(findHostPid(rows, 5010), 5000)
+  assert.equal(findHostPid(rows, 6010), 6000)
+})
+
+test('findHostPid: a WebView2 tree belonging to another program finds no host', () => {
+  const rows = [
+    { pid: 7000, ppid: 1, name: 'someotherapp.exe' },
+    { pid: 7010, ppid: 7000, name: 'msedgewebview2.exe' },
+  ]
+  assert.equal(findHostPid(rows, 7010), null)
+})
+
+test('findHostPid: no host anywhere in a stale/empty table returns null, never throws', () => {
+  assert.equal(findHostPid([], 12345), null)
+  assert.equal(findHostPid([{ pid: 1, ppid: 0, name: 'System' }], 1), null)
+})
+
+test('isBusy: a match not yet ready is busy, ready is not, CDP not answering is busy', () => {
+  assert.equal(isBusy({ route: 'match', match: { stage: 'warmup' } }), true)
+  assert.equal(isBusy({ route: 'match', match: { stage: 'ready' } }), false)
+  assert.equal(isBusy({ route: 'matchList' }), false)
+  assert.equal(isBusy(null), true)
+  assert.equal(isBusy(undefined), true)
 })
