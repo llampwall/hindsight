@@ -305,3 +305,101 @@ U4), each merging the previous into its branch, or expect conflicts. U1 is indep
 2. **One Forge edit on Solitude**: give a point light and a spot light distinct round values (range
    37, brightness 3.3, fog intensity 0.7, angles 61/13, source size 4.4), save the variant, capture
    the page with the position showing. That pins the light bag for the Forge light export.
+
+## 7. Addendum: surface brightness, exposure and the skylight bloom (2026-11-24, `onyx/exposure`)
+
+Jordan's report (Recharge, Batteries): in the game the room is dark and only the shaft under the
+skylight is lit; the glass blows out to white and the clouds show only when the camera looks away.
+Ours is evenly bright, and the skylight shows the sky plainly with weak bloom.
+
+**Frames.** Game: `map_reference\recharge.mp4` at 47.0 s (clock 11:22, Batteries) and 78 s (10:52,
+Long Hall). Ours: Jordan's onyx app (the build running before 7:00 PM, whose GLBs carried the onyx
+extras; settings: level exposure, level grade, level bloom, haze, volumetric and sky light on, FOV
+108) on the same match (1ed01f55), first person, film frames 1536 and 2450, read over CDP 9333 and
+registered on the game frame by scale and shift (NCC 0.45 and 0.20). Luminance is display-linear
+(sRGB decode), 8 x 8 px blocks, the HUD and weapon masked; no tone curve is inverted.
+
+**Caveat.** The exe in `dist` at 7:00 PM was packaged from the public-main checkout (Go buildinfo
+`vcs.revision=2b783f4a`, modified): its map exporter lacks the onyx decoders, so any GLB it exports
+(light lists, `levelupFog`, `levelupCameraFX`, material flags, lightmap scales) is suspect. Nothing
+below was measured on GLBs exported by it; decoded values come from the worktree's Go code
+(scratch probe `zz_exposure_gamefiles_test.go`, not committed).
+
+### 7a. Surface brightness
+
+| quantile of block luminance | ours | game | ours / game |
+|---|---|---|---|
+| Batteries p10 / p25 / p50 | 0.020 / 0.040 / 0.105 | 0.006 / 0.016 / 0.044 | 3.4 / 2.5 / 2.4 |
+| Batteries p75 / p90 / p97 | 0.26 / 0.54 / 0.86 | 0.23 / 0.48 / 0.76 | 1.1 / 1.1 / 1.1 |
+
+Matched blocks binned by our luminance: the game is 0.38 to 0.57 of ours over the darker six eighths,
+0.67 to 0.82 over the brightest two. **Measured: our shadowed and mid surfaces are 1.8 to 2.6 times
+the game's (about 1.2 stops); the sunlit and sky pixels are within 1.1 to 1.5 times.** The range
+from the median to p97 is 8 x in ours and 17 x in the game. Long Hall (registration poor, NCC 0.20,
+and its windows draw opaque, see 7d): mids 2 to 8 times the game's, the darkest blocks darker.
+
+Where it comes from (CONFIRMED in code unless marked):
+
+1. **Two light scales tuned for a different tone map.** `BAKED_INTENSITY = 2.5 pi`, `SUN_INTENSITY =
+   3.2` and `EXPOSURE = 1.15` (`lighting.ts` 46-57) were tuned so that the frame's median matched the
+   game's captures under three's ACES at 1.15 ("0.23 against 0.21"). With the level exposure and
+   grade on (Jordan's settings), `applyExposure` (`lighting.ts` 789-793) sets the exposure to
+   2^stops = 2 (Recharge's `cfxs` exposure is +1) and the game grade replaces ACES with the game's
+   knee tone map, linear up to 4 (`gameTonemap3d.ts` `DEFAULT_PRE_GRADE`), and the LUT. The same
+   view-unit light then goes through 1.74 times the exposure and no ACES toe: the mids rise by about
+   the measured factor. The median match it was tuned on held only under ACES 1.15.
+2. **The sun-to-indirect balance is not the game's** (INFERRED; the units need one check). The game
+   declares Recharge's sun at 9 (`levelupSun.intensity`); the view draws it at 3.2 (`ciel3d.ts`
+   `intensiteSoleil` normalizes every daylight map to full strength), while the probes stay in game
+   units times 2.5 pi. If the game's sun and its static light enter the same Lambert term, the game's
+   sun is 9 per unit of baked irradiance and ours about 0.4 (3.2 against 2.5 pi), so the indirect
+   stands about 20 times too strong against the sun. That is the shape measured: shadows too bright,
+   the sun pool barely above them. The check is the forward shader's sun and static-lighting terms
+   (`pvSunIntensity`, `pvStaticLightingTint`) in one DXC listing: whether both carry 1/pi.
+3. Not decoded and unused (no value we ignore was found in the stack for the surfaces themselves):
+   `pvStaticLightingTint` (per-view, CPU-filled: not on disk); the `cfxs` self-illumination scale
+   (+0x178, 1 on Recharge, exported, matches).
+
+### 7b. Auto exposure
+
+Recharge's `cfxs` 1a6b8b19 exposure block (decoded by `exposition.go`, CONFIRMED by the probe):
+flags 0x50 (bit 4 "fixed" and bit 6; "auto-adjust target", bit 2, clear), exposure +1, maximum change
+0.005, blend speed 0.05, minimum -5, maximum +5, auto-exposure screen luminance 0.1, offset 0, sky
+offset 0. The auto-exposure block at +0x38 has flags 0x0003, "use default": its values come from the
+globals' default `cfxs` (0000005d). The GLB exports only exposure, offset, min, max and the auto
+target bit (`extrasExposition`); max change, blend speed, screen luminance and sky offset are decoded
+and dropped.
+
+- Does the game adapt? INFERRED yes: Jordan sees the clouds only when not looking at the glass, and
+  the block carries a target luminance, bounds of +-5 stops and a blend speed. Against it, all 33
+  `cfxs` set "fixed" (census), whose meaning is not decoded. Settling it: measure a fixed surface's
+  luminance across footage frames as the skylight enters and leaves the view (the 44 to 49 s pan).
+- Do we adapt? No (CONFIRMED): `toneMappingExposure` is fixed per map (`applyExposure`); the
+  metered highlight ceiling (`highlightCeiling3d`) only darkens, and is off under the game grade
+  (`postFx3d.ts` 303).
+
+### 7c. The skylight bloom
+
+The game's bloom (`gameBloom3d.ts`, from the `cfxs` blocks; Recharge: highlight 0.1, threshold 1
+"stored", intensity 1, layers 0.3 / 0.5 / 0.7, tint white) extracts `0.1 x (m - 1) / m x c` from
+every pixel whose brightest channel m passes 1 in **game units after exposure**. The port says so:
+"NOT CALIBRATED HERE: the view's light is its own ... not the game's exposed radiance". Our sky is
+compressed to the scene's scale on purpose (`ciel3d.ts` `SKY_EXPOSURE = 0.3`, `CLOUD_GLOW = 0.95`),
+so through the glass it reaches about 2 after exposure and the extraction keeps about 5 % of it; a
+sky of tens of game units keeps nearly 10 % of a value 10 to 50 times larger, spread by layers that
+sum to 1.5: the white-out. CONFIRMED: the threshold arithmetic and the sky compression; INFERRED:
+the game's sky radiance in its own units (the sky's own intensity, not read). Exposure adaptation
+adds to it in the game (7b). Whether the skylight is glass at all is the seeThrough question (7d).
+
+### 7d. Ranked fixes
+
+| # | fix | files and fields | owner |
+|---|---|---|---|
+| 1 | One light scale in game units when the level exposure and grade are on: the sun at `levelupSun.intensity` in the game's convention, the probes and lamps without the 2.5 pi tuning, the sky at its own radiance (no `SKY_EXPOSURE` compression), so exposure 2^stops, the knee tone map, the LUT and the bloom threshold all see the game's numbers | `lighting.ts` `BAKED_INTENSITY`, `SUN_INTENSITY`, `applyExposure`; `ciel3d.ts` `intensiteSoleil`, `bakedLightScale`, `SKY_EXPOSURE`, `CLOUD_GLOW`; `gameBloom3d.ts` | needs one decode first (the 1/pi convention of the sun and static terms in a forward shader listing: Sonnet or Neon), then a bounded unit (Sonnet), checked on these two matched frames |
+| 2 | Export the dropped exposure fields (max change, blend speed, screen luminance, sky offset) and resolve the "use default" auto-exposure block against `cfxs` 0000005d | `himap/exposition.go` `extrasExposition`, `ReglagesExposition`; BuildFormat bump (ask for a number) | bounded (Qwen) |
+| 3 | Auto exposure: meter the frame and blend toward the target within the bounds | new pass beside `highlightMeter3d.ts`; `lighting.ts` `applyExposure` | needs decoding (the game's exposure compute pass and the "fixed" bit) and a footage measurement (7b) before code |
+| 4 | Skylight glass and Long Hall windows drawn as glass | the seeThrough decision (next task) | after #1; it changes what the bloom sees |
+| stopgap | A measured exposure trim under the game grade, about -1.2 stops from 7a | `lighting.ts` `applyExposure` | not recommended: the data has the values (#1); it would only move the median, not the sun-to-shadow balance |
+
+No fix here is both small and clearly correct, so none is implemented on this branch: #1 changes
+every map's light and needs the convention check, and #2 needs a BuildFormat number.
