@@ -261,8 +261,21 @@ Reviewed by fable-release-helper the same day; its points are folded in.
      overhead), a budget near 128, visible nodes rechecked every 16 frames or so, structural pieces
      grouped into their cell's clusters unless a piece is larger than a cluster.
    - Gate, in motion at the busiest fight: scene GPU at least 2 ms better than knob off, loop CPU under
-     0.7 ms a frame. Fails: the queries stop here and the baked table (with the never-seen-from-play cut
-     below) takes over.
+     0.7 ms a frame, and more frames delivered over the same 20 to 29 s stretch than knob off (round 2
+     lost 60 of 361 while its GPU number looked nearly even). The freeze() paired read plus the boxes'
+     screen coverage (`boxScreens`) tell fill cost from call cost: if the queries still cost near 2 ms
+     GPU with one buffer and 128 a frame, it is fill, and larger clusters make it worse.
+   - Fails: queries stop here. Next is a **depth pyramid test** (fable-release-helper, 2026-12-17), not
+     the baked table: after the prepass, a small max-depth mip chain from its depth (from a quarter-size
+     copy); one draw tests every unit as a point into an N-wide strip (project the box, pick the mip where
+     it covers about 2 by 2 texels, compare its nearest depth with the farthest there); the strip read
+     back without blocking (`readRenderTargetPixelsAsync`) and used one or two frames later. Cost does
+     not grow with units or box size, so every instance is tested singly each frame with no budget and
+     N drops to 1 or 2; conservative because the pyramid keeps the farthest depth; same cut and travel
+     rules. Risk to measure: a hidden stall on ANGLE in the depth copy or the readback (CPU around both).
+     Programs and targets made at load.
+   - The baked table moves to last: it needs the never-seen cut's sampling plus per-cell storage, and the
+     pyramid test, if it works, makes it unnecessary.
 3. **Polish and the step 4 checks**, then the Recharge and Live Fire tables.
 
 The merged map (2.3 M) follows as step 2b, below, unchanged.
@@ -472,6 +485,12 @@ the sky. That geometry is a static cut, cheaper than any per-frame query and add
 - If that share is large, those pieces are drawn hidden (kept for the warm-up, raycasts and shadows as
   the data needs) rather than deleted, from a per-map list built from the game's playable area (its
   kill and soft-ceiling volumes, through libtool), never from a list picked by eye.
+- Runs in parallel with the runtime culling, whichever method wins: it has no per-frame cost and adds
+  to it.
+- A draw list for player views only (first and third person), never a deletion: the free camera,
+  top-down, orbit and recordings from outside the play space keep everything.
+- Sample points cover the whole play space at standing, crouching and jumping heights, the seen set is
+  dilated, and it fails safe: anything unsampled counts as seen.
 - The same census settles the back-face question: back faces seen only through the skylights or through
   gaps in our own geometry.
 
