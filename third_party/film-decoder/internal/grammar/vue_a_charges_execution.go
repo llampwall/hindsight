@@ -1,6 +1,9 @@
 package grammar
 
-import "github.com/JGtm/halo-infinite-film-decoder/internal/profile"
+import (
+	"github.com/JGtm/halo-infinite-film-decoder/internal/grammar/lecture"
+	"github.com/JGtm/halo-infinite-film-decoder/internal/profile"
+)
 
 // vue_a_charges_execution.go — LES CHARGES DE LA VUE A GARDEES PAR UNE VALEUR D EXECUTION, ET CE QUI
 // LA FIXE (lot VA de la campagne de grammaire, recherche R2 du 2026-10-04 et etape V3) : Script (15),
@@ -183,16 +186,30 @@ func chargeJoueurTue(br *Lecteur) bool {
 // caller. A tag id of 0 is a read the game never writes (never observed non-zero elsewhere): the
 // message is treated as unreadable, the same way an unknown genre is.
 func chargeTeleportationDuTranslocateur(br *Lecteur) bool {
+	br.translocListeLu = lecture.MessageDeTranslocateurListe{}
 	if br.ReadBit() { // FUN_14080d69c : la porte du mot d effet (l identifiant de tag eqip)
 		if br.ReadBits(translocEffectWordBits) == 0 {
 			return false // jamais ecrit par le jeu : lecture desynchronisee
 		}
 	}
-	if _, ok := lireE494Sur(br, niveauPosition, br.vueA.positions); !ok { // depart
+	depart, ok := lireE494Sur(br, niveauPosition, br.vueA.positions) // depart
+	if !ok {
 		return false
 	}
-	_, ok := lireE494Sur(br, niveauPosition, br.vueA.positions) // arrivee
-	return ok
+	arrivee, ok := lireE494Sur(br, niveauPosition, br.vueA.positions) // arrivee
+	if !ok {
+		return false
+	}
+	// LOCAL-CHANGE (infinite-theater-3d, 2026-12-18): keep the two positions, read exactly the same
+	// bits, so a mid-tick message (recueillirLeMessage) can publish the same jump a head-of-tick
+	// message does (transloc_events.go decodeTranslocJump).
+	m := &br.translocListeLu
+	m.From[0], m.From[1], m.From[2], m.HasPositions = dequantPositionDeMessageSur(depart, br.vueA.positions)
+	if !m.HasPositions {
+		return true // position read, but no bounds to dequantify with: no jump kept
+	}
+	m.To[0], m.To[1], m.To[2], m.HasPositions = dequantPositionDeMessageSur(arrivee, br.vueA.positions)
+	return true
 }
 
 // chargeEffetsDeTeleportation porte `FUN_142ef93e0` (`teleport_effects`).

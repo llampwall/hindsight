@@ -186,7 +186,6 @@ Test match: 491c8ccc (Forge CTF).
 - On Recharge 205e48d5 the `adeee6d8` Grenade row at (3.10, 5.20, 2.20) has no `SpawnKindGrenade` point in `mapvar.SpawnPoints(variant)`; the film's grenades cover it today. Find why.
 - Shot doubling: match 205e48d5 has one Bandit Evo pair 34 ms apart at 283.07 s (two distinct fire records, far under the gun's 368 ms floor). Settle whether the game fired twice, and check the Purging Shock Rifle (burst 5) against `WHOLE_BURST_RECORDINGS`' cap of 3.
 - Sticky blast height, low priority: in `flights3d.ts` `buildBlasts`, a Plasma or Spike with under two flight points and no published height still takes the floor cast; 0 of 156 in a sample, so unproven it happens.
-- Genre 117 (translocator teleport) list reading no longer drops a tick, but the 2 mid-tick 117 messages the Library measured over 97 films still do not reach `types.TranslocatorTeleport`; only the head-of-tick scanner in `transloc_events.go` publishes one. Route `recueillirLeMessage`'s mid-tick 117 case into the same output without duplicating a head-of-tick message that `canalDesTeleportations` already reads.
 
 ## App, installer, tools and release
 

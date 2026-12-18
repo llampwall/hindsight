@@ -546,11 +546,17 @@ after upstream schema 115; see [the rebase inventory](REBASE-v1.3.6.md). Kept ca
   an unknown genre), then two quantized positions (departure, arrival) at `niveauPosition` on the grammar's own
   position tables, the same read `chargeEffetsDeTeleportation` (genre 116) already uses. Values are not kept on
   the reader and not exported: this only keeps the list reading past the 117 head so a following message (genre
-  15 Script, most often) is no longer dropped; `grammar.Rev`/goldens unbumped. The two mid-tick 117 messages the
-  Library measured still do not reach `types.TranslocatorTeleport` (only the head-of-tick scanner in
-  `transloc_events.go` does) — `docs/TODO.md`. Test `TestChargeTeleportationDuTranslocateurLitLaBorneParDefaut`,
+  15 Script, most often) is no longer dropped; `grammar.Rev`/goldens unbumped. 2026-12-18: the reader now
+  keeps the two positions it reads (`br.translocListeLu`, `lecture.MessageDeTranslocateurListe`); a mid-tick
+  message (`len(out.Genres) > 1`, the same test genre 36's fire messages already use) is collected with its
+  first reference into `FluxVueA.Translocations` -> `p.VueA.Translocations` (`vue_a_lecture.go`,
+  `distribuer_tetes.go`), and `canalDesTeleportations.Tete` (`transloc_events.go`) now publishes each one as a
+  `types.TranslocatorTeleport` alongside the head-of-tick scan's own; the head itself is never collected
+  twice (the mid-tick condition excludes it). No existing output changes for a film with no mid-tick 117
+  (no Rev bump). Test `TestChargeTeleportationDuTranslocateurLitLaBorneParDefaut`,
   `TestChargeTeleportationDuTranslocateurSansIdentifiant`,
-  `TestChargeTeleportationDuTranslocateurIdentifiantNulEstRefuse`, `TestGenre117NEteintPlusLaLectureDeLaVueA`.
+  `TestChargeTeleportationDuTranslocateurIdentifiantNulEstRefuse`, `TestGenre117NEteintPlusLaLectureDeLaVueA`,
+  `TestGenre117MiTickRejointLaSortie`, `TestGenre117TeteNEstPublieeQuUneFois`.
 - Genre 93 payload (`activate_spartan_ability`, LOCAL-CHANGE, infinite-theater-3d, 2026-12-18): ported from reader
   0x142ef8d94 (descriptor 0x144724c78, apply 0x142ef7510) with the Library's exe read (CONFIRMED,
   lan-film-format.md "Genre 93") in `internal/grammar/vue_a_charge_spartan.go`; the view-A list no longer stops

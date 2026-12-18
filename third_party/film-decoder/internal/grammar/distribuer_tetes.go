@@ -53,6 +53,8 @@ func rangerLaVueA(p *lecture.Paquet, a *FluxVueA) {
 			p.VueA.Tirs = append(p.VueA.Tirs, uint32(t.debut)) //nolint:gosec // position dans un payload
 		}
 	}
+	// LOCAL-CHANGE (infinite-theater-3d, 2026-12-18).
+	p.VueA.Translocations = append(p.VueA.Translocations[:0], a.Translocations...)
 }
 
 // listeAnnoncee dit que la continuation de la vue A annonce une liste de messages — un paquet a

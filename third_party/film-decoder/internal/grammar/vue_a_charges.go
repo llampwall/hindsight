@@ -26,6 +26,10 @@ import "github.com/JGtm/halo-infinite-film-decoder/internal/grammar/lecture"
 // direction unitaire quantifiee (`FUN_1406d8288` la decode sans lire de bit).
 const largeurDirection = 19
 
+// GenreTeleportationDuTranslocateur is the genre `EquipmentTranslocatorTeleportEffects` (117).
+// LOCAL-CHANGE (infinite-theater-3d, 2026-12-18).
+const GenreTeleportationDuTranslocateur = 117
+
 // chargeDuGenre rend le lecteur de la charge d un genre ; nil : charge non portee. La version d un
 // genre (`FUN_141102ed0`) y est la version native : la vue A ne se lit que sur un film qui la
 // declare ([classeDesGenres]). Les trois genres de disposition mesuree ([chargeMesuree]) ne sont portes
@@ -76,7 +80,7 @@ func chargeDuGenre(genre int, g grammaireDeLaVueA) func(*Lecteur) bool { //nolin
 		return chargeJoueurTue
 	case 116:
 		return chargeEffetsDeTeleportation
-	case 117: // LOCAL-CHANGE (infinite-theater-3d): EquipmentTranslocatorTeleportEffects
+	case GenreTeleportationDuTranslocateur: // LOCAL-CHANGE (infinite-theater-3d): EquipmentTranslocatorTeleportEffects
 		return chargeTeleportationDuTranslocateur
 	case GenreAppelDeJoueur:
 		return chargeAppelDeJoueur

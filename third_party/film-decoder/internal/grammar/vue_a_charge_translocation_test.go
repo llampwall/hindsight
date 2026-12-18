@@ -8,6 +8,7 @@ package grammar
 import (
 	"testing"
 
+	"github.com/JGtm/halo-infinite-film-decoder/internal/grammar/lecture"
 	"github.com/JGtm/halo-infinite-film-decoder/internal/profile"
 )
 
@@ -93,5 +94,75 @@ func TestGenre117NEteintPlusLaLectureDeLaVueA(t *testing.T) {
 	}
 	if len(out.Genres) != 2 || out.Genres[0] != 117 || out.Genres[1] != 21 {
 		t.Fatalf("expected genres [117 21], got %v", out.Genres)
+	}
+}
+
+// translocAvecRef0 ecrit un message genre 117 avec sa premiere reference OUVERTE (domaine 2,
+// dom2RefWidth bits d index, 2 bits de generation), les references 1 et 2 fermees, sans
+// identifiant d'equipement, deux positions par defaut.
+func translocAvecRef0(idx uint64) func(*bitWriter) {
+	return func(w *bitWriter) {
+		w.bit(1)       // continuation
+		w.bits(117, 7) // genre
+		w.bit(1)       // ref0 : porte ouverte
+		w.bits(idx, dom2RefWidth)
+		w.bits(0, 2) // ref0 : generation
+		w.bit(0)     // ref1 : fermee
+		w.bit(0)     // ref2 : fermee
+		w.bit(0)     // pas d identifiant d equipement
+		larg := profile.LargeursAxeParDefautDuBuild(niveauPosition)
+		for range 2 { // depart, arrivee
+			w.bit(1) // porte=1 : table DEFAUT, pas d index
+			for _, x := range larg {
+				w.bits(0, int(x))
+			}
+		}
+	}
+}
+
+// canalEtPaquet range la tete du payload `pay` (meme passe que [distribuerLesTetes]) et rend le
+// canal des teleportations apres l avoir donne le paquet.
+func canalEtPaquet(t *testing.T, pay []byte) *canalDesTeleportations {
+	t.Helper()
+	g := grammaireDeScript(vueAEgale, GenresVueA)
+	cfg := cadreDeCarte()
+	p := &lecture.Paquet{Type: PacketTypeDelta, Payload: pay}
+	rangerLaTete(p, cfg.Profil, g)
+	c := &canalDesTeleportations{}
+	c.Tete(p)
+	return c
+}
+
+// TestGenre117MiTickRejointLaSortie : un message genre 117 ailleurs qu'en tete de tick (ici en
+// second, apres un zoom) rejoint la meme sortie [types.TranslocatorTeleport] qu'une tete publie,
+// avec le slot de sa premiere reference et son va-et-vient.
+func TestGenre117MiTickRejointLaSortie(t *testing.T) {
+	pay, _ := paquetVueA(1, func(w *bitWriter) {
+		zoomCourt(w)
+		translocAvecRef0(7)(w)
+	}, vueBFermee)
+	c := canalEtPaquet(t, pay)
+	if len(c.out) != 1 {
+		t.Fatalf("expected exactly one teleport, got %d: %+v", len(c.out), c.out)
+	}
+	if got, want := c.out[0].Slot, uint32(7)+translocSlotBase; got != want {
+		t.Fatalf("slot %d, want %d", got, want)
+	}
+	if !c.out[0].HasPositions {
+		t.Fatal("expected the mid-tick message's jump to be kept")
+	}
+}
+
+// TestGenre117TeteNEstPublieeQuUneFois : une tete de tick genre 117 (le cas deja mesure) ne doit
+// toujours produire qu'UNE teleportation — le canal de tete et la collecte de liste ne la publient
+// pas deux fois (la collecte de liste exige len(Genres) > 1, donc n y touche pas).
+func TestGenre117TeteNEstPublieeQuUneFois(t *testing.T) {
+	pay, _ := paquetVueA(1, func(w *bitWriter) {
+		translocAvecRef0(9)(w)
+		zoomCourt(w)
+	}, vueBFermee)
+	c := canalEtPaquet(t, pay)
+	if len(c.out) != 1 {
+		t.Fatalf("expected exactly one teleport for a head-of-tick message, got %d: %+v", len(c.out), c.out)
 	}
 }
