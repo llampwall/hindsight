@@ -159,6 +159,11 @@ const (
 	// program 8b9fc04d L1461-L1484; infinite-library camera-distance-curve.md, 2026-12-16).
 	emitterOffAngleFadeRange  = 0xdc
 	emitterOffAngleFadeCutoff = 0xe0
+	// LOCAL-CHANGE (infinite-theater-3d feat/emitter-child-effects): the emitter's effect list
+	// TagBlock (+0xe4, 0x24 records, the effe reference at +0x04; infinite-library particle_effects.go).
+	emitterOffEffects        = 0xe4
+	effeEffectRecordSize     = 0x24
+	effeEffectOffRef         = 0x04
 	emitterOffAccelStart     = 0x394
 	emitterOffAccelEnd       = 0x3a0
 	// LodEventsParallel: the level's flags bit for events that start together (else in turn).
@@ -249,7 +254,11 @@ type ParticleEmitter struct {
 	// cutoff" (+0xe0), degrees, read when particle appearance bit 5 ("fade when viewed edge-on") is
 	// set. LOCAL-CHANGE (infinite-theater-3d fix/particle-edge-fade).
 	AngleFadeRange, AngleFadeCutoff float32
-	Properties                      map[string]MappingFunction
+	// Effects are the effects (`effe`) the emitter's list names, in record order: each particle
+	// carries them. LOCAL-CHANGE (infinite-theater-3d feat/emitter-child-effects), from
+	// infinite-library ParticleEmitter.Effects.
+	Effects        []uint32
+	Properties     map[string]MappingFunction
 	propertyErrors                  []string
 }
 
@@ -486,6 +495,18 @@ func (out *ParticleEffect) readSystem(n *tagNavigator, sysBlock, s int, rec []by
 		// unreadable block leaves them nil (the template stands in), never the emitter out.
 		if mv, err := readMovements(n, block, k*EmitterSize+emitterOffMovements); err == nil {
 			em.Movements = mv
+		}
+		// LOCAL-CHANGE (infinite-theater-3d feat/emitter-child-effects): the emitter's effect list,
+		// ported from infinite-library readEmitter (0x24 records at +0xe4, the effe reference at
+		// each record's +0x04; a record of another group is none).
+		fx, nfx, err := n.records(block, k*EmitterSize+emitterOffEffects, effeEffectRecordSize)
+		if err != nil {
+			return sp, fmt.Errorf("emitter %d: effect list: %w", k, err)
+		}
+		for j := 0; j < nfx; j++ {
+			if id, g := tagRef(fx, j*effeEffectRecordSize+effeEffectOffRef); id != 0 && g == groupEffect {
+				em.Effects = append(em.Effects, id)
+			}
 		}
 		sp.Emitters = append(sp.Emitters, em)
 	}

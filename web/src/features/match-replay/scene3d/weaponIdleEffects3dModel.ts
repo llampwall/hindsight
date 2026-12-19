@@ -125,6 +125,11 @@ export interface IdleEmitter {
   angleFadeRange?: number
   angleFadeCutoff?: number
   /**
+   * The child effects (8 hex digits) the emitter's effect list names (+0xe4, weapons schema 135),
+   * in record order: each particle the emitter spawns carries them (`carrierSystem`). Absent: none.
+   */
+  effects?: string[]
+  /**
    * The motion fields an emitter read through the Library carries (internal/weapons/lib_effects.go
    * `emitterMotion`; infinite-library docs/research/particle-motion.md, 46731893), absent from older
    * data and himap's reader: Z-15's "emitter flags" (+0x78, `EMITTER_INSIDE_SHAPE`,
@@ -395,9 +400,8 @@ export const SYSTEM_DONT_RENDER = 1 << 7
  * the same array when none is. Applied where each effect index is parsed (shot and grenade effects,
  * level and Forge object effects, weapon idle effects, the Shroud's shell), so no pool, GPU
  * simulation or warm-up draw is ever made for them and every system index downstream is the kept one.
- * Dropping the whole system loses nothing drawn today: the export carries no emitter child effects
- * (library ParticleEmitter has no effect list in third_party/map-images) and the view plays none.
- * Once child effects are played, a flagged system must stay as a hidden, simulated carrier instead.
+ * A flagged system whose emitter names child effects (`carrierSystem`) is not lost: `withRenderedSystems`
+ * keeps it apart as a carrier.
  */
 export function renderedSystems<T extends { flags?: number }>(systems: T[]): T[] {
   return systems.some((s) => ((s?.flags ?? 0) & SYSTEM_DONT_RENDER) !== 0)
@@ -405,10 +409,28 @@ export function renderedSystems<T extends { flags?: number }>(systems: T[]): T[]
     : systems
 }
 
-/** withRenderedSystems: effect `e` with its systems through `renderedSystems` (the same object when none is dropped). */
-export function withRenderedSystems<E extends { systems: { flags?: number }[] }>(e: E): E {
+/**
+ * carrierSystem: `s` is flagged "don't render system" and its emitter names child effects (weapons
+ * schema 135, `IdleEmitter.effects`): the game simulates its particles and draws only the effects
+ * each particle carries. That the children still spawn under the flag is INFERRED (the update job
+ * never reads the bit; the child-spawn code is not located; infinite-library effect-system-flags.md).
+ */
+export function carrierSystem(s: { flags?: number; emitter?: { effects?: readonly string[] } } | null | undefined): boolean {
+  return !!s && ((s.flags ?? 0) & SYSTEM_DONT_RENDER) !== 0 && (s.emitter?.effects?.length ?? 0) > 0
+}
+
+/**
+ * withRenderedSystems: effect `e` with its systems through `renderedSystems` (the same object when
+ * none is dropped), and its carriers (`carrierSystem`) kept apart in `carriers`, out of `systems`:
+ * no draw pool, program or warm-up draw is ever made for a carrier's own sprites, and only a path
+ * that plays child effects (gameShotEffects3d `playCarried`) reads them. A flagged system without
+ * children is dropped.
+ */
+export function withRenderedSystems<E extends { systems: { flags?: number }[] }>(e: E): E & { carriers?: E['systems'] } {
   const kept = renderedSystems(e.systems)
-  return kept === e.systems ? e : { ...e, systems: kept }
+  if (kept === e.systems) return e
+  const carriers = e.systems.filter((s) => carrierSystem(s as Parameters<typeof carrierSystem>[0]))
+  return carriers.length > 0 ? { ...e, systems: kept, carriers } : { ...e, systems: kept }
 }
 
 /** Emission shapes (plugin enum) whose routines are decoded (`shapeSpawn`). */
@@ -1338,7 +1360,11 @@ function particleAt(s: IdleSystem, input: (k: number) => number, age: number, rn
   const emission = v('emissionRadius', 0)
   const flags = s.emitter.emitterFlags ?? 0
   const shaped = SHAPES_DECODED.has(s.emitter.shape) ? shapeSpawn(s.emitter.shape, emission, v('emissionAngle', 0), flags, s.emitter.axisScale, rnd, PA_SHAPE) : null
-  const dir0 = shaped && (flags & EMITTER_OVERRIDE_DIRECTION) === 0 ? shaped.dir : unitInto(s.emitter.direction[0], s.emitter.direction[1], s.emitter.direction[2], PA_DIR)
+  let dir0 = shaped && (flags & EMITTER_OVERRIDE_DIRECTION) === 0 ? shaped.dir : unitInto(s.emitter.direction[0], s.emitter.direction[1], s.emitter.direction[2], PA_DIR)
+  if (sprayer && (flags & EMITTER_OVERRIDE_DIRECTION) === 0) {
+    const angle = v('emissionAngle', 0)
+    if (angle !== 0) dir0 = sprayerCone(dir0, angle, rnd, PA_DIR)
+  }
   const dx = dir0[0]
   const dy = dir0[1]
   const dz = dir0[2]
@@ -1618,6 +1644,49 @@ export function shapeSpawn(shape: number, r: number, angleDeg: number, flags: nu
   o.pos[2] = -p1 * axisScale[2]
   unitInto(d0, d2, -d1, o.dir)
   return o
+}
+
+/**
+ * sprayerCone: a sprayer's (shape 0) direction for emission angle `angleDeg` (degrees), a cone about
+ * its emission direction `axis` (unit, GLB axes), written in `out` (which may be `axis`). The exe's
+ * sprayer routine 0x14099eccc (read 2026-12-19 with libtool exe func): θ = rand × 2π, φ = rand × A
+ * (A the angle, either sign), direction (cos φ, sin φ sin θ, sin φ cos θ) about the axis, the same
+ * cone as the line's (`shapeSpawn`); position radius × direction (`particleAt`'s `along`). An angle
+ * of 0 keeps the emission direction (infinite-library particle-motion.md 3, CONFIRMED). INFERRED:
+ * the call 0x140475500 the routine makes on φ for a positive angle leaves it unchanged, and the
+ * roll of the cone about the axis (θ's zero) is not read: θ is uniform, so no draw depends on it.
+ * The Spike blast's lit streaks ab351e9c system 5 (60 degrees) flew in one line straight up without it.
+ */
+export function sprayerCone(axis: readonly number[], angleDeg: number, rnd: (j: number) => number, out: [number, number, number]): [number, number, number] {
+  const ax = axis[0]
+  const ay = axis[1]
+  const az = axis[2]
+  const phi = rnd(222) * angleDeg * 0.0174533
+  const th = rnd(220) * Math.PI * 2
+  // A unit vector u perpendicular to the axis, and w = axis × u.
+  let ux: number
+  let uy: number
+  let uz: number
+  if (Math.abs(ax) < 0.9) {
+    ux = 0
+    uy = az
+    uz = -ay
+  } else {
+    ux = -az
+    uy = 0
+    uz = ax
+  }
+  const ul = Math.hypot(ux, uy, uz) || 1
+  ux /= ul
+  uy /= ul
+  uz /= ul
+  const wx = ay * uz - az * uy
+  const wy = az * ux - ax * uz
+  const wz = ax * uy - ay * ux
+  const c = Math.cos(phi)
+  const sa = Math.sin(phi) * Math.sin(th)
+  const sb = Math.sin(phi) * Math.cos(th)
+  return unitInto(ax * c + ux * sa + wx * sb, ay * c + uy * sa + wy * sb, az * c + uz * sa + wz * sb, out)
 }
 
 /** shapeSpawn's answer: the spawn offset and the shape's own direction. */

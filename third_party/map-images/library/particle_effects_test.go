@@ -150,7 +150,13 @@ func synthEffect() []byte {
 	putF32(em, emitterOffAccelStart+8, 1.25)
 	putF32(em, emitterOffAccelEnd+4, 1)
 	putF32(em, emitterOffAccelEnd+8, -0.5)
-	blocks := [][]byte{root, lod, locs, ev, sys, em, part}
+	// LOCAL-CHANGE (infinite-theater-3d feat/emitter-child-effects): the effect list, the Spike
+	// carrier's child 187ef3ed and a record of another group (none).
+	fx := make([]byte, 2*effeEffectRecordSize)
+	putTagRef(fx, effeEffectOffRef, 0x187ef3ed, groupEffect)
+	putTagRef(fx, effeEffectRecordSize+effeEffectOffRef, 0x5f5f5f5f, "jpt!")
+	putBlockCount(em, emitterOffEffects, 2)
+	blocks := [][]byte{root, lod, locs, ev, sys, em, part, fx}
 	var refs []synthRef
 	for k, p := range emitterProperties {
 		em[p.Offset+fnVariablesInput] = byte(k % 15)
@@ -167,7 +173,8 @@ func synthEffect() []byte {
 		synthStruct{typ: 1, target: 3, parent: 1, field: effeLodOffEvents},
 		synthStruct{typ: 1, target: 6, parent: 3, field: effeEventOffParts},
 		synthStruct{typ: 1, target: 4, parent: 3, field: effeEventOffSystems},
-		synthStruct{typ: 1, target: 5, parent: 4, field: effeSystemOffEmitters})
+		synthStruct{typ: 1, target: 5, parent: 4, field: effeSystemOffEmitters},
+		synthStruct{typ: 1, target: 7, parent: 5, field: emitterOffEffects})
 }
 
 func TestReadParticleEffect(t *testing.T) {
@@ -200,6 +207,9 @@ func TestReadParticleEffect(t *testing.T) {
 	if em.EmitterFlags != 0x08 || em.Interpolant != [3]float32{0, 10, 0} || em.InterpolantEnd != [3]float32{0, -10, 0} ||
 		em.AccelerationStart != [3]float32{1, -2, 1.25} || em.AccelerationEnd != [3]float32{0, 1, -0.5} {
 		t.Errorf("emitter motion fields %+v", em)
+	}
+	if len(em.Effects) != 1 || em.Effects[0] != 0x187ef3ed {
+		t.Errorf("emitter effects %08x", em.Effects)
 	}
 	for k, p := range emitterProperties {
 		f, ok := em.Properties[p.Name]
