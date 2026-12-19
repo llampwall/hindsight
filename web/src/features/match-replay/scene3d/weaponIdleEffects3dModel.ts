@@ -375,11 +375,14 @@ export const SYSTEM_NO_VELOCITY = 1 << 13
 export const SYSTEM_NO_ADS = 1 << 16
 export const SYSTEM_KILLED_WITH_EVENT = 1 << 19
 /**
- * System flags bit 7, "don't render system" (Z-15 effe.xml "particle systems/flags"; the tag bit is
- * CONFIRMED, e.g. system 0 of the Spike's ab351e9c and of the Frag's ground blast 61b3e97b, flags
- * 0x00400080, prt3 c862e267). No exe reader of the bit is found, so that the game draws nothing for
- * such a system is INFERRED from the field's name, which the owner's capture of the Spike blast
- * agrees with (infinite-library grenade-theater.md 625).
+ * System flags bit 7, "don't render system" (Z-15 effe.xml "particle systems/flags"). CONFIRMED from
+ * the exe (infinite-library effect-system-flags.md section 1): its one reader is the per-frame draw
+ * collection (0x14052c155), which returns before building the system's particle render objects;
+ * system creation and the update job never read it, so the system is created and simulated and
+ * only never drawn. 94 systems carry it (53 effects, 14 prt3, all GPU, one emitter each), and 89 of
+ * them are CARRIERS: the emitter names a child effect each particle carries (the Spike's ab351e9c
+ * event 2 system 0, prt3 c862e267, carries 187ef3ed, a trail generator d0470cae plus a sprite
+ * system a3d0cb5c; that the children still spawn for a flagged system is INFERRED).
  */
 export const SYSTEM_DONT_RENDER = 1 << 7
 
@@ -388,6 +391,9 @@ export const SYSTEM_DONT_RENDER = 1 << 7
  * the same array when none is. Applied where each effect index is parsed (shot and grenade effects,
  * level and Forge object effects, weapon idle effects, the Shroud's shell), so no pool, GPU
  * simulation or warm-up draw is ever made for them and every system index downstream is the kept one.
+ * Dropping the whole system loses nothing drawn today: the export carries no emitter child effects
+ * (library ParticleEmitter has no effect list in third_party/map-images) and the view plays none.
+ * Once child effects are played, a flagged system must stay as a hidden, simulated carrier instead.
  */
 export function renderedSystems<T extends { flags?: number }>(systems: T[]): T[] {
   return systems.some((s) => ((s?.flags ?? 0) & SYSTEM_DONT_RENDER) !== 0)

@@ -133,7 +133,8 @@ describe('level effects', () => {
     expect(parseLevelEffects({ effects: {}, placements: 'bad' })).toBeNull()
   })
   it('drops the systems flagged "don\'t render system" (bit 7) when the index is parsed', () => {
-    // System 0 of the Frag's ground blast 61b3e97b: flags 0x00400080 (use gpu, don't render).
+    // System 0 of the Frag's ground blast 61b3e97b: flags 0x00400080 (use gpu, don't render; the
+    // game simulates it as a child-effect carrier and never draws it, CONFIRMED from the exe).
     const effect = { systems: [{ particle: 'c862e267', flags: 0x00400080 }, { particle: '9abe1a85', flags: 0x00400000 }], cameraRange: [0, 1] }
     const placement = { effect: '61b3e97b', position: [1, 2, 3], orientation: [0, 0, 0] }
     const parsed = parseLevelEffects({ effects: { '61b3e97b': effect }, placements: [placement] })

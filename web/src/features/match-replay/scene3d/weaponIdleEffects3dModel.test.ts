@@ -1007,7 +1007,9 @@ describe('renderedSystems', () => {
     expect(SYSTEM_DONT_RENDER).toBe(0x80)
     const kept = [{ flags: 0x00400000 }, { flags: 0 }]
     expect(renderedSystems(kept)).toBe(kept)
-    // System 0 of the Spike's ab351e9c: flags 0x00400080 (use gpu, don't render), prt3 c862e267.
+    // System 0 of the Spike's ab351e9c: flags 0x00400080 (use gpu, don't render), prt3 c862e267, a
+    // carrier of child effect 187ef3ed. The game simulates it and never draws it (the draw collection
+    // is the bit's one reader, CONFIRMED); the view plays no child effects, so it is dropped whole.
     expect(renderedSystems([{ flags: 0x00400080, particle: 'c862e267' }, { flags: 0, particle: 'x' }]).map((s) => s.particle)).toEqual(['x'])
     const fx = { effect: 'ab351e9c', systems: [{ flags: 0x80 }] }
     expect(withRenderedSystems(fx).systems).toEqual([])
