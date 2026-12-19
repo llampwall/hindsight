@@ -42,7 +42,7 @@ import {
   CURVE_TABLE_STEPS, EMITTER_INSIDE_SHAPE, EMITTER_OVERRIDE_DIRECTION, FN_CONSTANT, FN_IDENTITY, FN_MULTI_SPLINE, IN_CAMERA_DISTANCE, IN_EMISSION_TIME,
   IN_GAME_TIME, IN_PARTICLE_AGE, IN_PARTICLE_VELOCITY, IN_SCALE_A, IN_SCALE_B, IN_SYSTEM_AGE, IN_SYSTEM_RANDOM, MAX_LIVE_PER_SYSTEM, MAX_LOOKBACK_LOOPS,
   MAX_PER_SYSTEM, OVERRIDE_TEAM, SHAPE_CUBE, SYSTEM_KILLED_WITH_EVENT, SYSTEM_LIVE_FOREVER, SYSTEM_NO_VELOCITY, curveAt, curveTable,
-  eventSeconds, movementDrag, seedOf3, unitHash, type CurveSegment, type EffectInputs, type IdleSystem, type LiveParticle, type ParticleFunction,
+  eventSeconds, movementDrag, movementRotationalDrag, seedOf3, unitHash, type CurveSegment, type EffectInputs, type IdleSystem, type LiveParticle, type ParticleFunction,
 } from './weaponIdleEffects3dModel'
 
 /** The property slots the port evaluates, in record order, with particleAt's fallback when absent. */
@@ -234,6 +234,10 @@ export function prt3GpuReasons(s: IdleSystem, once: boolean): string[] {
   if (mc && !(mc.type === FN_CONSTANT && Math.max(mc.min, mc.ranged ? mc.max : mc.min) <= 0 && !mc.modifier)) out.push('maxCount')
   if (SHAPES_NOT_PORTED.has(e.shape)) out.push(`shape${e.shape}`)
   if (e.accelerationStart && e.accelerationEnd && !(s.flags & SYSTEM_NO_VELOCITY)) out.push('selfAcceleration')
+  // The physics movement's gravity and rotational drag run in particleAt only (gravityOffset,
+  // movementRotationalDrag); the GPU step has the drag alone.
+  if (e.movementGravity && !(s.flags & SYSTEM_NO_VELOCITY)) out.push('movementGravity')
+  if (movementRotationalDrag(s) > 0) out.push('rotationalDrag')
   if (e.tintOverrideMode === OVERRIDE_TEAM || e.tint2OverrideMode === OVERRIDE_TEAM) out.push('teamTint')
   for (const [name] of PRT3_PROPS) {
     const f = p[name]

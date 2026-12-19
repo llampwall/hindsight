@@ -580,7 +580,10 @@ const EquipmentRuleCurrent = 2
 // read the BR75 heat palette f7a6e819's codes as linear, its orange drawn as a pale tan.
 // 134 (fix/camo-hold-cmoe): an equipment activate effect carries its camo effect (cmoe) parts,
 // camoParts, which the view adds to the wearer's own camo amount (cmoe fa9b5489 on the Active Camo).
-const SchemaCurrent = 134
+// 135 (fix/particle-near-fade): an emitter's movement gravity, drag and rotational drag come from
+// its own inline movement struct (emitter +0x3cc, movements +0x400), the template pmov only as
+// fallback; a 134 library gave every Frag and Spike blast system pmov 7b6b8e9a's gravity 1, drag 2.
+const SchemaCurrent = 135
 
 // NewIndex builds the library index for the built model keys (weapon families only; the Spartan
 // is always present by its fixed key).

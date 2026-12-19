@@ -177,16 +177,39 @@ func TestEmitterMotion(t *testing.T) {
 func TestEmitterMovement(t *testing.T) {
 	c := func(v float32) library.MappingFunction { return library.MappingFunction{Type: mappingConstant, Min: v, Max: v} }
 	var out IdleEmitter
-	emitterMovement(&out, &library.MovementTemplate{Movements: []library.Movement{{Type: library.MovementPhysics, Parameters: []library.MovementParameter{
-		{ID: library.PhysicsGravity, Function: c(1)}, {ID: library.PhysicsDrag, Function: c(2)}, {ID: 2, Function: c(0)}}}}})
-	if out.MovementGravity == nil || out.MovementGravity.Min != 1 || out.MovementDrag == nil || out.MovementDrag.Min != 2 {
-		t.Errorf("gravity/drag: %+v %+v", out.MovementGravity, out.MovementDrag)
+	emitterMovement(&out, []library.Movement{{Type: library.MovementPhysics, Parameters: []library.MovementParameter{
+		{ID: library.PhysicsGravity, Function: c(1)}, {ID: library.PhysicsDrag, Function: c(2)}, {ID: 2, Function: c(0)}}}})
+	if out.MovementGravity == nil || out.MovementGravity.Min != 1 || out.MovementDrag == nil || out.MovementDrag.Min != 2 || out.MovementRotationalDrag != nil {
+		t.Errorf("gravity/drag: %+v %+v %+v", out.MovementGravity, out.MovementDrag, out.MovementRotationalDrag)
 	}
 	var zero IdleEmitter
-	emitterMovement(&zero, &library.MovementTemplate{Movements: []library.Movement{{Type: library.MovementPhysics, Parameters: []library.MovementParameter{
-		{ID: library.PhysicsGravity, Function: c(0)}, {ID: library.PhysicsDrag, Function: c(0)}}}}})
-	emitterMovement(&zero, &library.MovementTemplate{Movements: []library.Movement{{Type: 4}}})
+	emitterMovement(&zero, []library.Movement{{Type: library.MovementPhysics, Parameters: []library.MovementParameter{
+		{ID: library.PhysicsGravity, Function: c(0)}, {ID: library.PhysicsDrag, Function: c(0)}}}})
+	emitterMovement(&zero, []library.Movement{{Type: 4}})
 	if zero.MovementGravity != nil || zero.MovementDrag != nil {
 		t.Errorf("zero wrote fields: %+v", zero)
+	}
+}
+
+// TestEmitterInlineMovement: the emitter's own inline movements carry per-system values (Frag
+// 61b3e97b system 5: gravity 0, drag 4, rotational drag 3; system 3: gravity ranged -0.2..-0.5,
+// drag 2) and reach the entry with both ends of a range kept.
+func TestEmitterInlineMovement(t *testing.T) {
+	c := func(v float32) library.MappingFunction { return library.MappingFunction{Type: mappingConstant, Min: v, Max: v} }
+	phys := func(ps ...library.MovementParameter) []library.Movement {
+		return []library.Movement{{Type: library.MovementPhysics, Parameters: ps}}
+	}
+	var s5 IdleEmitter
+	emitterMovement(&s5, phys(library.MovementParameter{ID: library.PhysicsGravity, Function: c(0)},
+		library.MovementParameter{ID: library.PhysicsDrag, Function: c(4)}, library.MovementParameter{ID: library.PhysicsRotationalDrag, Function: c(3)}))
+	if s5.MovementGravity != nil || s5.MovementDrag == nil || s5.MovementDrag.Min != 4 || s5.MovementRotationalDrag == nil || s5.MovementRotationalDrag.Min != 3 {
+		t.Errorf("system 5: %+v %+v %+v", s5.MovementGravity, s5.MovementDrag, s5.MovementRotationalDrag)
+	}
+	var s3 IdleEmitter
+	g := library.MappingFunction{Type: mappingConstant, Min: -0.2, Max: -0.5, Ranged: true, RangeInput: 24}
+	emitterMovement(&s3, phys(library.MovementParameter{ID: library.PhysicsGravity, Function: g},
+		library.MovementParameter{ID: library.PhysicsDrag, Function: c(2)}))
+	if s3.MovementGravity == nil || s3.MovementGravity.Min != -0.2 || s3.MovementGravity.Max != -0.5 || !s3.MovementGravity.Ranged || s3.MovementGravity.RangeInput != 24 {
+		t.Errorf("system 3 gravity: %+v", s3.MovementGravity)
 	}
 }

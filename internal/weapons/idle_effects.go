@@ -222,13 +222,15 @@ type IdleEmitter struct {
 	// "tintOverrideMode/tint2OverrideMode resolved"). Absent when 0.
 	TintOverrideMode  int `json:"tintOverrideMode,omitempty"`
 	Tint2OverrideMode int `json:"tint2OverrideMode,omitempty"`
-	// MovementGravity and MovementDrag: the physics movement of the emitter's movement template
-	// (`pmov` at emitter +0x3dc, parameters 0 and 1; library pmov.go), the GPU update's property
-	// slots p17 and p18: v += dt * (... - drag * v - gravity * k * z_hat) (infinite-library
-	// particle-motion.md section 4). Read through the Library reader only; absent when the emitter
-	// has no pmov or the value is a constant 0, so an emitter without them writes the same entry.
-	MovementGravity *himap.FonctionParticule `json:"movementGravity,omitempty"`
-	MovementDrag    *himap.FonctionParticule `json:"movementDrag,omitempty"`
+	// MovementGravity, MovementDrag and MovementRotationalDrag: the physics movement (parameters 0,
+	// 1 and 2; library pmov.go) of the emitter's own inline movement struct (emitter +0x3cc, its
+	// movements at +0x400), else of its movement template (`pmov` at +0x3dc). Each step the game
+	// does v.z -= dt gravity 4.1712594, v *= 1 - dt drag, rotation rate *= 1 - dt rotationalDrag
+	// (infinite-library effects-gaps.md "Particle gravity", CONFIRMED). Absent when the value is a
+	// constant 0 or the emitter has no physics movement.
+	MovementGravity        *himap.FonctionParticule `json:"movementGravity,omitempty"`
+	MovementDrag           *himap.FonctionParticule `json:"movementDrag,omitempty"`
+	MovementRotationalDrag *himap.FonctionParticule `json:"movementRotationalDrag,omitempty"`
 }
 
 // relativeAnglesOf is an emitter's RelativeAngles entry: nil when every angle is 0.

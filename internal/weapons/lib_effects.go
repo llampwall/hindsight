@@ -139,12 +139,16 @@ func (w effectWriter) libSystems(ctx context.Context, gm *library.Game, effect s
 			AngleFadeRange: em.AngleFadeRange, AngleFadeCutoff: em.AngleFadeCutoff,
 		}
 		emitterMotion(&emitter, em)
-		if em.Movement != 0 {
+		// The emitter's own inline movement block first (its per-system values); the shared
+		// template only when the inline block has no physics movement.
+		if _, _, _, ok := library.PhysicsTerms(em.Movements); ok {
+			emitterMovement(&emitter, em.Movements)
+		} else if em.Movement != 0 {
 			mt, err := gm.MovementTemplate(em.Movement)
 			if err != nil {
 				slog.WarnContext(ctx, "particle movement template unread", "effect", effect, "pmov", fmt.Sprintf("%08x", em.Movement), "err", err)
 			} else {
-				emitterMovement(&emitter, mt)
+				emitterMovement(&emitter, mt.Movements)
 			}
 		}
 		out = append(out, IdleSystem{
@@ -178,21 +182,22 @@ func emitterMotion(out *IdleEmitter, em library.ParticleEmitter) {
 	}
 }
 
-// emitterMovement copies a movement template's physics gravity and drag into the entry
-// (IdleEmitter.MovementGravity, MovementDrag); a constant 0 is left out.
-func emitterMovement(out *IdleEmitter, mt *library.MovementTemplate) {
-	g, d, ok := mt.Physics()
+// emitterMovement copies a physics movement's gravity, drag and rotational drag (the emitter's
+// inline movements, or its template's) into the entry (IdleEmitter.MovementGravity, MovementDrag,
+// MovementRotationalDrag); a constant 0 is left out.
+func emitterMovement(out *IdleEmitter, moves []library.Movement) {
+	g, d, r, ok := library.PhysicsTerms(moves)
 	if !ok {
 		return
 	}
 	pick := func(f *library.MappingFunction) *himap.FonctionParticule {
-		if f.Type == mappingConstant && f.Min == 0 && (!f.Ranged || f.Max == 0) && f.Modifier == 0 {
+		if f == nil || f.Type == mappingConstant && f.Min == 0 && (!f.Ranged || f.Max == 0) && f.Modifier == 0 {
 			return nil
 		}
 		v := particleFunctions(map[string]library.MappingFunction{"m": *f})["m"]
 		return &v
 	}
-	out.MovementGravity, out.MovementDrag = pick(g), pick(d)
+	out.MovementGravity, out.MovementDrag, out.MovementRotationalDrag = pick(g), pick(d), pick(r)
 }
 
 // libRender writes a look's textures and mesh and returns its entry.

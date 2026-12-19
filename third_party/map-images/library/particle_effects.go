@@ -124,6 +124,11 @@ const (
 	emitterOffBillboard   = 0xd4
 	emitterOffInterpolant = 0x17c
 	emitterOffMovement    = 0x3dc
+	// LOCAL-CHANGE (infinite-theater-3d fix/particle-near-fade): the emitter's own "particle
+	// movement" struct starts at +0x3cc and is a pmov root inline (its "template" reference is the
+	// +0x3dc above = +0x10, flags +0x3f8 = +0x2c); its "movements" block is +0x400 = +0x34, laid out
+	// as a pmov's (pmov.go readMovements). It carries per-system values and filled runtime fields.
+	emitterOffMovements = 0x400
 	// LOCAL-CHANGE (infinite-theater-3d): the relative direction's two Euler triples (yaw, pitch,
 	// roll, radians, Halo's object convention), A at +0x11c and B at +0x128, inside the
 	// relativeDirection property struct (+0xf8); the engine blends A to B by that property's output
@@ -226,8 +231,12 @@ type ParticleEmitter struct {
 	Billboard         int
 	// Movement is the emitter's particle movement template (`pmov`), 0 for none: read as a tag
 	// reference like every other in the package (GlobalID at the tag reference's +0x08, not the
-	// 8-byte header's word). Listed, not applied: the templates are physics force settings.
+	// 8-byte header's word). The fallback for Movements (the inline struct's own copy).
 	Movement uint32
+	// Movements: the movements of the emitter's own inline particle movement struct
+	// (emitterOffMovements), nil when it has none or it did not read. LOCAL-CHANGE
+	// (infinite-theater-3d fix/particle-near-fade).
+	Movements []Movement
 	// RelativeAngles: the relative direction's Euler triples A and B (yaw, pitch, roll, radians).
 	// LOCAL-CHANGE (infinite-theater-3d).
 	RelativeAngles [2][3]float32
@@ -472,6 +481,11 @@ func (out *ParticleEffect) readSystem(n *tagNavigator, sysBlock, s int, rec []by
 		em, err := readEmitter(ems[k*EmitterSize:(k+1)*EmitterSize], k*EmitterSize, data)
 		if err != nil {
 			return sp, fmt.Errorf("emitter %d: %w", k, err)
+		}
+		// LOCAL-CHANGE (infinite-theater-3d fix/particle-near-fade): the inline movements; an
+		// unreadable block leaves them nil (the template stands in), never the emitter out.
+		if mv, err := readMovements(n, block, k*EmitterSize+emitterOffMovements); err == nil {
+			em.Movements = mv
 		}
 		sp.Emitters = append(sp.Emitters, em)
 	}

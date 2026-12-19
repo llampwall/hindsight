@@ -147,12 +147,16 @@ export interface IdleEmitter {
   accelerationStart?: [number, number, number]
   accelerationEnd?: [number, number, number]
   /**
-   * The movement template's physics gravity and drag (`pmov` parameters 0 and 1;
-   * internal/weapons/lib_effects.go `emitterMovement`), absent when 0 or from older data. Drag is
-   * applied (`movementDrag`); gravity is carried, not applied (its constant is OPEN).
+   * The physics movement's gravity, drag and rotational drag (`pmov` parameters 0, 1 and 2; the
+   * emitter's own inline movement block, else its template; internal/weapons/lib_effects.go
+   * `emitterMovement`), absent when 0 or from older data. Each step the game does
+   * v.z -= dt gravity GRAVITY_SCALE, v *= 1 - dt drag, rotation rate *= 1 - dt rotationalDrag
+   * (infinite-library effects-gaps.md "Particle gravity", CONFIRMED): `gravityOffset`,
+   * `movementDrag`, `movementRotationalDrag`.
    */
   movementGravity?: ParticleFunction
   movementDrag?: ParticleFunction
+  movementRotationalDrag?: ParticleFunction
 }
 
 export interface IdleTexture {
@@ -1152,15 +1156,63 @@ export function blendIntegrals(f: ParticleFunction, input: (k: number) => number
 }
 
 /**
- * movementDrag is the emitter's movement-template drag (1/s; `pmov` physics parameter 1, the GPU
- * update 87d4e118's p18: v += dt * (... - p18 * v), infinite-library particle-motion.md section 4)
+ * movementDrag is the emitter's physics movement drag (1/s; `pmov` physics parameter 1, the GPU
+ * update 87d4e118's p18: v *= 1 - dt p18, infinite-library effects-gaps.md "Particle gravity")
  * when it is a plain constant, else 0. A drag function that varies (none seen) is not modeled.
- * Gravity (p17) is exported but not applied: its constant k (update data +2512.w) is OPEN.
  */
 export function movementDrag(s: IdleSystem): number {
-  const f = s.emitter.movementDrag
+  return plainConstant(s.emitter.movementDrag)
+}
+
+/**
+ * movementRotationalDrag is the physics movement's rotational drag (1/s; `pmov` physics parameter 2:
+ * rotation rate *= 1 - dt p2 each step, effects-gaps.md "Particle gravity") when it is a plain
+ * constant, else 0.
+ */
+export function movementRotationalDrag(s: IdleSystem): number {
+  return plainConstant(s.emitter.movementRotationalDrag)
+}
+
+function plainConstant(f: ParticleFunction | undefined): number {
   if (!f || f.type !== FN_CONSTANT || f.modifier || (f.ranged && f.max !== f.min)) return 0
   return Math.max(0, f.min)
+}
+
+/**
+ * GRAVITY_SCALE: the world units per second squared one unit of a physics movement's gravity adds
+ * downward (v.z -= dt p0 GRAVITY_SCALE each step; infinite-library effects-gaps.md "Particle
+ * gravity", CONFIRMED).
+ */
+export const GRAVITY_SCALE = 4.1712594
+
+/**
+ * gravityOffset is the displacement (GLB axes, the location's frame) the physics movement's gravity
+ * has carried a particle by at `age`, under the same drag as the rest of its velocity: dv/dt =
+ * -GRAVITY_SCALE g(s) up - drag v, so its position gains -GRAVITY_SCALE up ∫ (1 - e^(-drag (age - s))) / drag g(s) ds
+ * (∫ (age - s) g(s) ds without drag), its velocity -GRAVITY_SCALE up ∫ e^(-drag (age - s)) g(s) ds.
+ * The gravity's range (Frag 61b3e97b system 3: -0.2..-0.5 by range input 24) resolves as every
+ * ranged property does here (`propertyAt`). Null when there is no gravity, and for a world-coordinate
+ * system whose location's world rotation is not given (as `motionOffset`).
+ *
+ * INFERRED: "up" is the simulation frame's z (Halo z, GLB y): world up for a world-coordinate
+ * system, the location's own up for a local one, the frame the self-acceleration runs in.
+ */
+export function gravityOffset(s: IdleSystem, input: (k: number) => number, age: number, life: number, seed: number, worldToEmitter: readonly number[] | null, out?: [number, number, number], velOut?: [number, number, number]): [number, number, number] | null {
+  const f = s.emitter.movementGravity
+  if (!f || (s.flags & SYSTEM_NO_VELOCITY) !== 0) return null
+  const drag = movementDrag(s)
+  const [i1, i2] = drag > 0 ? dragIntegrals(f, input, age, life, seed, drag) : blendIntegrals(f, input, age, life, seed)
+  // Halo z up is GLB +y.
+  const dy = -GRAVITY_SCALE * i2
+  const vy = -GRAVITY_SCALE * i1
+  if (s.coordinateSystem !== 0) {
+    if (velOut) vec3(velOut, 0, vy, 0)
+    return vec3(out, 0, dy, 0)
+  }
+  const m = worldToEmitter
+  if (!m) return null
+  if (velOut) vec3(velOut, m[1] * vy, m[4] * vy, m[7] * vy)
+  return vec3(out, m[1] * dy, m[4] * dy, m[7] * dy)
 }
 
 /**
@@ -1312,18 +1364,22 @@ function particleAt(s: IdleSystem, input: (k: number) => number, age: number, rn
   const cz = c[2]
   const mo = motionOffset(s, input, age, life, seedFor('selfAcceleration'), worldToEmitter, PA_MOTION, PA_ACCVEL) ?? ZERO3
   const av = mo === ZERO3 ? ZERO3 : PA_ACCVEL
-  const mx = mo[0]
-  const my = mo[1]
-  const mz = mo[2]
-  // The live velocity: the launch speed along the direction plus what the self-acceleration has
-  // added. Input 18 is 0.1 x its length (CONFIRMED, GPU update 87d4e118 lines 1163-1173: k == 18
+  // The physics movement's gravity (`gravityOffset`), under the same drag.
+  const go = gravityOffset(s, input, age, life, paGravitySeed(s), worldToEmitter, PA_GRAVITY, PA_GRAVVEL)
+  const gv = go ? PA_GRAVVEL : ZERO3
+  const gp = go ?? ZERO3
+  const mx = mo[0] + gp[0]
+  const my = mo[1] + gp[1]
+  const mz = mo[2] + gp[2]
+  // The live velocity: the launch speed along the direction plus what the self-acceleration and
+  // gravity have added. Input 18 is 0.1 x its length (CONFIRMED, GPU update 87d4e118 lines 1163-1173: k == 18
   // returns sqrt(v.v) * 0.1 of the record's +16 velocity; infinite-library forge-objects.md
   // "Solitude's spark streaks"), and a velocity-aligned billboard lies along it (billboard 2:
-  // Right = normalize(v), coverage-billboard-type.md section 4). The movement template's drag is in
-  // both terms (`movementDrag`); its gravity is NOT MODELED (its constant k is OPEN).
-  const lvx = dx * launch + av[0]
-  const lvy = dy * launch + av[1]
-  const lvz = dz * launch + av[2]
+  // Right = normalize(v), coverage-billboard-type.md section 4). The physics movement's drag is in
+  // every term (`movementDrag`), its gravity the last (`gravityOffset`).
+  const lvx = dx * launch + av[0] + gv[0]
+  const lvy = dy * launch + av[1] + gv[1]
+  const lvz = dz * launch + av[2] + gv[2]
   const lv = Math.sqrt(lvx * lvx + lvy * lvy + lvz * lvz)
   PA_SPEED = 0.1 * lv
   const x = si[0] + cx + mx + dx * (along + travel) + radius * (ux * Math.cos(ra) + wx * Math.sin(ra))
@@ -1355,7 +1411,11 @@ function particleAt(s: IdleSystem, input: (k: number) => number, age: number, rn
   // randomRotation (bit 2): an extra, per-particle-fixed random turn added to the authored
   // rotation/rotationRate curve, from the particle's own seed (rnd(302): the next free random
   // index after rand0/rand1 at 300/301).
-  const rotation = v('rotation', 0) + v('rotationRate', 0) * age + (appearance & APPEARANCE_RANDOM_ROTATION ? rnd(302) : 0)
+  // The physics movement's rotational drag damps the rate (rate e^(-r age)), so the turn the rate
+  // has added by `age` is rate (1 - e^(-r age)) / r (`movementRotationalDrag`).
+  const rotDrag = movementRotationalDrag(s)
+  const turned = rotDrag > 0 ? dragKernels(rotDrag, age)[0] : age
+  const rotation = v('rotation', 0) + v('rotationRate', 0) * turned + (appearance & APPEARANCE_RANDOM_ROTATION ? rnd(302) : 0)
   // randomMirrorU/V (bits 0/1): a per-particle random flip of the billboard's U/V, chosen once per
   // particle (rnd(303)/rnd(304), fixed for its life) and packed as one 0-3 code (bit 0 U, bit 1 V)
   // for the instanced aBill.w slot (particleDraw3d's Pools.write/VERTEX decode it).
@@ -1416,6 +1476,12 @@ const PA_SPAWN: [number, number, number] = [0, 0, 0]
 const PA_CUBE: [number, number, number] = [0, 0, 0]
 const PA_MOTION: [number, number, number] = [0, 0, 0]
 const PA_ACCVEL: [number, number, number] = [0, 0, 0]
+const PA_GRAVITY: [number, number, number] = [0, 0, 0]
+const PA_GRAVVEL: [number, number, number] = [0, 0, 0]
+/** The gravity function's seed: drawn like a property's (`paSeedFor`), only when it is periodic. */
+function paGravitySeed(s: IdleSystem): number {
+  return s.emitter.movementGravity?.type === FN_PERIODIC ? Math.floor(PA_RND(500 + nameCode('movementGravity')) * 0x7fffffff) : 0
+}
 const PA_TINT: [number, number, number] = [0, 0, 0]
 const PA_TINT2: [number, number, number] = [0, 0, 0]
 const ZERO3: readonly number[] = Object.freeze([0, 0, 0])
