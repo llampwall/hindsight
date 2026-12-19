@@ -100,11 +100,17 @@ var trailUV = map[uint32]string{
 	// LOCAL-CHANGE (onyx, infinite-library docs/research/lit-generators.md section 2): 544876ba, the
 	// Spike's lit trail: vertex e9c42001 is 6cff38e3 with its registers 48 bytes lower, U +64.
 	0x544876ba: TrailUVDistance,
+	// LOCAL-CHANGE (fix/streak-trails): 8e501074, the lit trail of the Frag and Spike blast carriers'
+	// child effe 187ef3ed (efge d0470cae): vertex 040ae66e has no +64 load and its TEXCOORD3.x is
+	// `%502 = fdiv %141, %169`, the +60 high half over the shared +8 total, the same instruction as
+	// 3f3024a7's 6b407424 (U +60 / total).
+	0x8e501074: TrailUVLength,
 }
 
 // trailLit are the traced trail shaders whose forward pixel program lights the strip (LOCAL-CHANGE,
 // onyx): 544876ba's ca01c245, no specular, the sun times constantSunShadow, the irradiance at N.
-var trailLit = map[uint32]bool{0x544876ba: true}
+// 8e501074 binds the same pixel programs (ca01c245, 22b5cdbf, 1ad855e2, 48a3d1c5; fix/streak-trails).
+var trailLit = map[uint32]bool{0x544876ba: true, 0x8e501074: true}
 
 // trailLitFields are the lit trails' own fields (TrailMaterial.Lit), read with trailFields.
 var trailLitFields = map[string]genField{
