@@ -6,7 +6,7 @@ import { readScoreBanner, type ScoreBannerReading } from './scoreBannerLogic'
 import { frameToMs } from '@/lib/replay/replayLogic'
 import { changedIndexes } from '@/lib/replay/docChange'
 import { vitalsOfLife } from '@/lib/replay/replayFullRate'
-import type { ReplayDocumentReady, ReplayTrackReady } from '@/lib/replay/replayNormalize'
+import type { ReplayDocumentReady, ReplayRoundClockPointReady, ReplayRoundClockReady, ReplayTrackReady } from '@/lib/replay/replayNormalize'
 import { damageArcsAt } from './damageArcs'
 import { shieldHudAt, shieldHudTrackOf, type ShieldHudTrack } from './shieldHud'
 import { REPLAY_TEXT, type ReplayLocale } from '../i18n/i18n'
@@ -34,6 +34,63 @@ export function impactMark(ageMs: number, durationMs: number): number {
  * like the timeline. */
 export function hudClock(limitMs: number | null, elapsedMs: number): number {
   return limitMs == null ? elapsedMs : Math.max(0, limitMs - elapsedMs)
+}
+
+/**
+ * roundClockPointAt: the last of the sorted `points` (`ReplayRoundClockReady.points` or
+ * `.overtime`) at or before document frame `frame`; before the first point, the first point
+ * itself (the game shows the limit, not nothing, before the clock starts). Null on an empty
+ * list. A binary search, no per-frame allocation.
+ */
+function roundClockPointAt(points: readonly ReplayRoundClockPointReady[], frame: number): ReplayRoundClockPointReady | null {
+  if (points.length === 0) return null
+  let start = 0
+  let end = points.length
+  while (start < end) {
+    const mid = (start + end) >> 1
+    if (points[mid].t <= frame) start = mid + 1
+    else end = mid
+  }
+  return start > 0 ? points[start - 1] : points[0]
+}
+
+/**
+ * roundClockMsAt: the HUD round clock to display at document frame `frame`, read from the
+ * film's own `roundClock` layer (schema 159) rather than computed from the time limit and
+ * elapsed time. The main clock's `remainingS` of the last point at or before `frame`, in
+ * milliseconds (the first point's, before it starts).
+ *
+ * The overtime clock (CONFIRMED on the one stored CTF-3-Captures film that goes to overtime,
+ * id prefix `4cfc34a9`, ending regulation 2-2) is shown instead of the main clock when BOTH:
+ * an overtime point exists at or before `frame`, AND the main clock is not running at `frame`
+ * (its last point at or before `frame` has `rate` 1, stopped). On that film the main clock runs
+ * 720 down to 0 at frame 22504, stops (`rem 0, rate 1`) at 22519, then at frame 23725 jumps back
+ * to `rem 720, limit 720, rate 1` and stays there, PARKED, for the rest of the film, while the
+ * overtime clock's first point lands at the same frame 23725 (`rem 300, rate 1`) and starts
+ * running (`rate` 6) at 23819. Showing the main clock's `rem 0` through the whole bonus round
+ * (the old rule: overtime only once the main clock reads exactly 0) would freeze the HUD at
+ * 0:00 from 23725 on. Between 22519 and 23725 this still reads 0:00 (no overtime point yet); a
+ * later round whose main clock runs again (`rate` 6) reads the main clock again, not overtime.
+ * INFERRED: that the game's own HUD presents overtime this way (main clock parked while the
+ * overtime clock runs) is not itself read from the data, only that the document carries a
+ * separate overtime clock for the HUD to show while the main one is parked.
+ *
+ * Films without overtime carry no overtime points at all (confirmed on two films), and
+ * `roundClock.overtime` may be null, absent, or an empty array: all three are handled the same
+ * (no overtime point before `frame`, so the main clock shows). Null when `roundClock` carries no
+ * main points (caller falls back to the computed clock).
+ */
+export function roundClockMsAt(roundClock: ReplayRoundClockReady | undefined, frame: number): number | null {
+  if (!roundClock) return null
+  const main = roundClockPointAt(roundClock.points, frame)
+  if (!main) return null
+  const otPoints = roundClock.overtime ?? []
+  // `roundClockPointAt` returns the FIRST point even before `frame` reaches it (the "before the
+  // first point, the first point's value" rule); here that would make overtime show before it
+  // actually opens, so its presence is checked explicitly against its own first point's frame.
+  const overtimeOpen = otPoints.length > 0 && frame >= otPoints[0].t
+  if (overtimeOpen && main.rate === 1) return roundClockPointAt(otPoints, frame)!.remainingS * 1000
+  return main.remainingS * 1000
 }
 
 /**
@@ -951,7 +1008,7 @@ export function allyOnLeft(allyId: number | null | undefined, enemyId: number | 
 
 /** The reading of the 3D HUD score banner: the two camps, and which camp sits on the left. */
 export function readScoreHud(source: ReturnType<typeof prepareHud>, frame: number): (ScoreBannerReading & { allyOnLeft: boolean }) | null {
-  const reading = readScoreBanner(source.score, source.allegiance, frame)
+  const reading = readScoreBanner(source.score, source.allegiance, frame, source.doc.roundClock)
   if (!reading) return null
   return { ...reading, allyOnLeft: allyOnLeft(reading.ally.teamId, reading.enemy.teamId) }
 }

@@ -80,10 +80,128 @@
  * variant), and the error would be AHEAD by a few seconds, not by thirty. One does not correct
  * what one has not measured: the day a film shows it, it is here that one will have to come back.
  */
+import type { ReplayRoundClockReady } from '@/lib/replay/replayNormalize'
 import {
   teamRoundScoreAtFrame,
   type ReplayScoreTimelineReady,
 } from '@/lib/replay/scoreTimeline'
+
+/**
+ * Per-document cache of the round clock's reset frames (`resetFramesOf`): the main clock's own
+ * `t` of each point whose `remainingS` is greater than the PREVIOUS point's — the instant the
+ * game parks the previous round's clock and starts the new one's (defect 2026-12-18: the
+ * scoreTimeline's `ScoreRound` carries no start-frame field of its own, generated.ts, so without
+ * this the round only "opens" once someone scores in it). Memoized on the `roundClock` object
+ * (one per document), computed once, never per frame.
+ */
+const resetFramesCache = new WeakMap<ReplayRoundClockReady, readonly number[]>()
+
+function resetFramesOf(roundClock: ReplayRoundClockReady): readonly number[] {
+  let frames = resetFramesCache.get(roundClock)
+  if (frames) return frames
+  const out: number[] = []
+  const points = roundClock.points
+  for (let i = 1; i < points.length; i++) {
+    if (points[i].remainingS > points[i - 1].remainingS) out.push(points[i].t)
+  }
+  frames = out
+  resetFramesCache.set(roundClock, frames)
+  return frames
+}
+
+/**
+ * mainClockRoundAt: the round index (0-based) the main round clock is in at `frame` — the count
+ * of resets (`resetFramesOf`) at or before `frame`. Binary search over the memoized list, no
+ * per-frame allocation. Null without a usable round clock (absent, or no points at all).
+ * INFERRED: the clock's reset count lines up 1:1 with the scoreTimeline's own `round` numbering
+ * (round 0 before the first reset, round 1 from the first reset, and so on).
+ */
+export function mainClockRoundAt(roundClock: ReplayRoundClockReady | undefined, frame: number): number | null {
+  if (!roundClock || roundClock.points.length === 0) return null
+  const resets = resetFramesOf(roundClock)
+  let lo = 0
+  let hi = resets.length
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (resets[mid] <= frame) lo = mid + 1
+    else hi = mid
+  }
+  return lo
+}
+
+/**
+ * resetClassOf classifies each reset (`resetFramesOf`) as opening a genuine new scoring round or
+ * a BONUS round (defect 2026-12-18, the CTF-with-overtime witness): a reset opens a new scoring
+ * round when the main clock RUNS again before the next reset (some point in that span has
+ * `rate !== 1`); a reset after which the main clock stays parked — rate 1 throughout, while only
+ * the overtime clock runs — never opens a round of its own. It is the previous scoring round's
+ * bonus round instead. `bonus[i]` describes the round opened by `resets[i]` (segment `i + 1`).
+ * Memoized per document, computed once.
+ */
+interface ResetClassification {
+  readonly bonus: readonly boolean[]
+}
+
+const resetClassCache = new WeakMap<ReplayRoundClockReady, ResetClassification>()
+
+function resetClassOf(roundClock: ReplayRoundClockReady): ResetClassification {
+  let cls = resetClassCache.get(roundClock)
+  if (cls) return cls
+  const resets = resetFramesOf(roundClock)
+  const points = roundClock.points
+  const bonus: boolean[] = []
+  for (let i = 0; i < resets.length; i++) {
+    const start = resets[i]
+    const end = i + 1 < resets.length ? resets[i + 1] : Infinity
+    let runsAgain = false
+    for (const p of points) {
+      if (p.t <= start) continue
+      if (p.t >= end) break
+      if (p.rate !== 1) {
+        runsAgain = true
+        break
+      }
+    }
+    bonus.push(!runsAgain)
+  }
+  cls = { bonus }
+  resetClassCache.set(roundClock, cls)
+  return cls
+}
+
+/**
+ * chainStartOf: for each clock segment (0-based reset count, cf. `mainClockRoundAt`), the
+ * earliest segment of its bonus chain — itself on a genuine scoring round (segment 0, or any
+ * segment whose opening reset is classified `runsAgain`), or the previous segment's own chain
+ * start when the segment is a bonus round (chained resets, e.g. two parked resets in a row, all
+ * fold back to the same chain start). Memoized per document alongside the classification.
+ */
+const chainStartCache = new WeakMap<ReplayRoundClockReady, readonly number[]>()
+
+function chainStartOf(roundClock: ReplayRoundClockReady): readonly number[] {
+  let starts = chainStartCache.get(roundClock)
+  if (starts) return starts
+  const { bonus } = resetClassOf(roundClock)
+  const out: number[] = [0]
+  for (let s = 1; s <= bonus.length; s++) {
+    out.push(bonus[s - 1] ? out[s - 1] : s)
+  }
+  starts = out
+  chainStartCache.set(roundClock, starts)
+  return starts
+}
+
+/**
+ * roundChainAt returns the clock segments (0-based reset counts, cf. `mainClockRoundAt`) from the
+ * chain start through `segment`, inclusive — `[segment]` alone on a genuine scoring round, or
+ * several when `segment` is a bonus round chained onto the scoring round(s) before it.
+ */
+function roundChainAt(roundClock: ReplayRoundClockReady, segment: number): number[] {
+  const start = chainStartOf(roundClock)[segment] ?? segment
+  const out: number[] = []
+  for (let s = start; s <= segment; s++) out.push(s)
+  return out
+}
 
 /** The winning camp of a round, from the point of view of the player of the page. */
 export type RoundWinner = 'ally' | 'enemy'
@@ -162,6 +280,14 @@ export interface CurrentRound {
   index: number
   /** Number of PLAYED rounds. */
   count: number
+  /**
+   * The scoreTimeline round numbers to SUM for the banner's score, in order from the chain's
+   * scoring round through the round in progress (INFERRED HUD presentation, decision
+   * 2026-12-18: a bonus round shows the previous scoring round's final points plus its own
+   * points so far — see `roundsLogic.ts` header and `roundChainAt`). `[round]` alone except on
+   * a bonus round, where it also lists the scoring round(s) chained before it.
+   */
+  chainRounds: readonly number[]
 }
 
 /**
@@ -175,19 +301,39 @@ export interface CurrentRound {
  * counter). In the inter-round window — between the end of a round and the beginning of the
  * next — it is still the PREVIOUS round: its counter holds until the resume.
  * A single-round mode returns `{index: 1, count: 1}`.
+ *
+ * `roundClock` (optional), WHEN the document has one, takes over: the round the frame is in is
+ * `mainClockRoundAt`'s reset count, not the round of the last started step. This opens a new
+ * round the instant the game parks the previous clock and starts the next one, instead of
+ * waiting for either side's first score in it; otherwise (no `roundClock`, or no per-round data
+ * in `timeline`, both covered by `rounds.length === 0` above) behavior is exactly the prior,
+ * score-step-based reading. The scoreTimeline carries no round start-frame field of its own
+ * (`ScoreRound`, generated.ts) to prefer instead.
  */
 export function currentRoundAtFrame(
   timeline: ReplayScoreTimelineReady | undefined,
   frame: number,
+  roundClock?: ReplayRoundClockReady,
 ): CurrentRound | null {
   if (!timeline) return null
   const rounds = orderedRounds(timeline)
   if (rounds.length === 0) return null
+  const clockRound = mainClockRoundAt(roundClock, frame)
+  if (clockRound !== null) {
+    const count = Math.max(clockRound + 1, rounds.length)
+    if (count <= 1) return null
+    // The round's own number, from the played round at that index when it has started scoring
+    // yet (rounds[].round may differ from its position if a round is skipped in the published
+    // list); else the clock's own index, for a round with no points at all so far.
+    const round = rounds[clockRound]?.round ?? clockRound
+    const chainRounds = roundChainAt(roundClock!, clockRound).map((s) => rounds[s]?.round ?? s)
+    return { round, index: clockRound + 1, count, chainRounds }
+  }
   let idx = 0
   for (let i = 0; i < rounds.length; i++) {
     if (rounds[i].start <= frame) idx = i
   }
-  return { round: rounds[idx].round, index: idx + 1, count: rounds.length }
+  return { round: rounds[idx].round, index: idx + 1, count: rounds.length, chainRounds: [rounds[idx].round] }
 }
 
 /**

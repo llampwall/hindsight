@@ -15,6 +15,23 @@
 import type { ReplayContractIssue } from '@/lib/replay/replayDocumentSchema'
 import type { ReplayFullRateFlightReady, ReplayFullRateReady, ReplayVitalPoint } from '@/lib/replay/replayFullRate'
 import { type ReplayScoreTimelineReady } from '@/lib/replay/scoreTimeline'
+
+/** One change point of the round clock layer (schema 159), kept whole: `t` the document frame,
+ * `remainingS`/`limitS` whole seconds, `rate` 1 stopped / 6 running at 1.0x / other codes other
+ * speeds (not interpreted here). */
+export interface ReplayRoundClockPointReady {
+  t: number
+  remainingS: number
+  limitS: number
+  rate: number
+}
+
+/** The round clock layer (schema 159): the main timer's change points, and the separate
+ * overtime clock's, each sorted by frame. Either array may be empty (no samples of that kind). */
+export interface ReplayRoundClockReady {
+  points: ReplayRoundClockPointReady[]
+  overtime: ReplayRoundClockPointReady[]
+}
 import type {
   ReplayDocument,
   ReplayFlagCarry,
@@ -450,6 +467,14 @@ export type ReplayDocumentReady = Omit<
    * the same grid as the tracks.
    */
   scoreTimeline?: ReplayScoreTimelineReady
+  /**
+   * THE ROUND CLOCK LAYER (schema 159, LOCAL-CHANGE round-clock): the film's own round timer
+   * and overtime clock, as change points (`points`, `overtime`). SAME REGIME as `scoreTimeline`:
+   * the object keeps the right to be absent — artifact predating schema 159, or a film without
+   * this component — and its two arrays are filled in when the object is present, each point
+   * KEPT WHOLE (malformed points are dropped rather than crashing the HUD on a bad one).
+   */
+  roundClock?: ReplayRoundClockReady
   /**
    * THE IDENTITY REGISTRY (schema 50): what each name the document serves rests on.
    * Absent = artifact predating schema 50 — the client can then say nothing about

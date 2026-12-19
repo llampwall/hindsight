@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /** hud3d_logic.test.ts — HUD 3D: ammo, kill feed, score banner, and reticle logic. */
 import { describe, expect, it } from 'vitest'
-import { COMBO_SCORE_MS, KILL_POPUP_SECONDS, NAME_TAG_HOLD_MS, comboScoreAt, NAME_TAG_TOTAL_MS, allyOnLeft, nameTagOpacity, hudClock, readHud, readKillFeed, readKillPopups, readScoreHud, impactMark, prepareHud, exportHudEm, hudEmPx, HUD_EM_CSS, HUD_CORNER, HUD_CORNER_UNITS_PER_EM, WEAPON_SLOT_ICON, awayWeaponLayout, weaponArtSize, ABILITY_SLOT, cornerEm, grenadeMarkersFrom, grenadeHudFrom } from './hud3d_logic'
+import { COMBO_SCORE_MS, KILL_POPUP_SECONDS, NAME_TAG_HOLD_MS, comboScoreAt, NAME_TAG_TOTAL_MS, allyOnLeft, nameTagOpacity, hudClock, roundClockMsAt, readHud, readKillFeed, readKillPopups, readScoreHud, impactMark, prepareHud, exportHudEm, hudEmPx, HUD_EM_CSS, HUD_CORNER, HUD_CORNER_UNITS_PER_EM, WEAPON_SLOT_ICON, awayWeaponLayout, weaponArtSize, ABILITY_SLOT, cornerEm, grenadeMarkersFrom, grenadeHudFrom } from './hud3d_logic'
+import type { ReplayRoundClockReady } from '@/lib/replay/replayNormalize'
 import { handChangeAt, weaponAway, weaponInHand } from './weaponInHand'
 import { testReplayDoc } from '../test/testDoc'
 import { buildExportPlan } from '../export/replayExportPlan'
@@ -698,6 +699,81 @@ describe('comboScoreAt (the personal feed score)', () => {
   })
   it('starts a new combo after a gap', () => {
     expect(comboScoreAt(pts, 9100, msOf)).toEqual({ total: 100, opacity: 1 })
+  })
+})
+
+describe('roundClockMsAt (the HUD round clock read from the film\'s own roundClock layer)', () => {
+  // Points at document frames 0, 300, 600 (frame interval does not matter here, t is the raw frame axis).
+  const pt = (t: number, remainingS: number, limitS: number, rate: number) => ({ t, remainingS, limitS, rate })
+  it('without roundClock, falls back to the computed clock (caller handles the null)', () => {
+    expect(roundClockMsAt(undefined, 0)).toBeNull()
+    expect(roundClockMsAt({ points: [], overtime: [] }, 0)).toBeNull()
+  })
+  it('running: counts down between change points, held at the last known value', () => {
+    const rc: ReplayRoundClockReady = { points: [pt(0, 180, 180, 6), pt(600, 120, 180, 6)], overtime: [] }
+    expect(roundClockMsAt(rc, 0)).toBe(180_000)
+    expect(roundClockMsAt(rc, 300)).toBe(180_000) // held until the next point, no interpolation
+    expect(roundClockMsAt(rc, 600)).toBe(120_000)
+  })
+  it('stopped: the value holds across a stopped span (rate 1)', () => {
+    const rc: ReplayRoundClockReady = { points: [pt(0, 150, 180, 6), pt(200, 100, 180, 1), pt(400, 100, 180, 1), pt(600, 90, 180, 6)], overtime: [] }
+    expect(roundClockMsAt(rc, 300)).toBe(100_000)
+    expect(roundClockMsAt(rc, 599)).toBe(100_000)
+  })
+  it('before the first point: the first point\'s limit (as remaining)', () => {
+    const rc: ReplayRoundClockReady = { points: [pt(100, 180, 180, 6)], overtime: [] }
+    expect(roundClockMsAt(rc, 0)).toBe(180_000)
+  })
+  it('a new round: the value jumps back up to the limit', () => {
+    const rc: ReplayRoundClockReady = { points: [pt(0, 5, 180, 6), pt(50, 0, 180, 6), pt(60, 180, 180, 6)], overtime: [] }
+    expect(roundClockMsAt(rc, 50)).toBe(0)
+    expect(roundClockMsAt(rc, 60)).toBe(180_000)
+  })
+  it('overtime: shown only once the main clock STOPS (rate 1), not merely while it reads 0 running', () => {
+    // The main clock parks at rate 1 once it hits 0 (CONFIRMED pattern, the CTF overtime film below);
+    // while it is still rate 6 at 0 (should not happen on a real film, but the rule is rate-gated,
+    // not value-gated) the overtime clock does not show yet.
+    const rc: ReplayRoundClockReady = { points: [pt(0, 60, 60, 6), pt(100, 0, 60, 1)], overtime: [pt(100, 60, 60, 6), pt(130, 45, 60, 6)] }
+    expect(roundClockMsAt(rc, 99)).toBe(60_000) // main still counting, no overtime yet
+    expect(roundClockMsAt(rc, 100)).toBe(60_000) // main stopped at 0, overtime's first point shown
+    expect(roundClockMsAt(rc, 130)).toBe(45_000)
+  })
+  it('main at 0, stopped, with no overtime points: shows 0', () => {
+    const rc: ReplayRoundClockReady = { points: [pt(0, 0, 60, 1)], overtime: [] }
+    expect(roundClockMsAt(rc, 0)).toBe(0)
+  })
+  it('main RUNNING at a value: never shows overtime even if an overtime point exists at or before the frame (a later round after overtime)', () => {
+    const rc: ReplayRoundClockReady = { points: [pt(0, 60, 60, 1), pt(10, 300, 300, 6)], overtime: [pt(0, 60, 60, 6)] }
+    expect(roundClockMsAt(rc, 10)).toBe(300_000)
+  })
+  describe('the CTF 3-Captures overtime film (id prefix 4cfc34a9, ending regulation 2-2, CONFIRMED frames)', () => {
+    const rc: ReplayRoundClockReady = {
+      points: [
+        pt(0, 720, 720, 6),
+        pt(22504, 0, 720, 6),
+        pt(22519, 0, 720, 1), // main stops, parked at 0
+        pt(23725, 720, 720, 1), // main jumps back to the limit and stays parked (rate 1) for the rest of the film
+      ],
+      overtime: [
+        pt(23725, 300, 300, 1), // overtime's first point, same frame as the main's park-at-limit jump
+        pt(23819, 300, 300, 6), // overtime starts running
+      ],
+    }
+    it('main clock, still running, before it hits 0', () => {
+      expect(roundClockMsAt(rc, 22000)).toBe(720_000 - 0) // held at the last point (0, 720) until 22504
+    })
+    it('main clock reads 0 and is stopped, before overtime opens', () => {
+      expect(roundClockMsAt(rc, 22600)).toBe(0)
+    })
+    it('at the park/overtime-open frame: overtime is shown (300), not the parked main (720)', () => {
+      expect(roundClockMsAt(rc, 23725)).toBe(300_000)
+    })
+    it('overtime running value after it starts', () => {
+      expect(roundClockMsAt(rc, 23900)).toBe(300_000) // held at the 23819 point until the next overtime step
+    })
+    it('a later overtime value (near end of film, about frame 30000: still the overtime clock)', () => {
+      expect(roundClockMsAt(rc, 30000)).toBe(300_000) // no further overtime points in this synthetic series: held
+    })
   })
 })
 

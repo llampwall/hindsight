@@ -108,4 +108,11 @@ package replay
 // 117 and 93, mid-tick genre 117 teleports published, and genre 36 hits read in films of major
 // version 39 and below (no hit kind) and 37 (no position tail); a 157 artifact dropped the rest of a
 // tick after those messages.
-const SchemaVersion = 158
+// LOCAL-CHANGE (infinite-theater-3d, round-clock): 158 -> 159, `roundClock` (document_round_clock.go):
+// the film's own round timer (game-engine-round-timer-component, i5) and overtime clock
+// (game-engine-sudden-death-time-left-component, i6), published as change points of remaining,
+// limit and the raw rate code — the decoder already read and dropped these bits
+// (internal/grammar/vitality.go decodeGameEngineRoundTimer); a 158 artifact has no roundClock.
+// The field is a layer for a future caller to feed: nothing in this repo's build pipeline wires
+// samples into it yet (docs/TODO.md).
+const SchemaVersion = 159

@@ -355,3 +355,22 @@ package grammar
 // moved to 158 earlier on this branch for the ground-weapon-pad and overshield fixes
 // (838846531, 3f78c09bc), and the published layer-revision hash (which this bump changes) is what
 // keys cached documents apart, not a second schema bump.
+//
+// ENTREE `grammar-2026-12-18.2` (2026-12-18, LOCAL-CHANGE infinite-theater-3d: round clock
+// production scanner). THE OUTPUT CHANGES: `signaux.ScanRoundClock` (new file, roundclock.go) is
+// the first production reader of the game engine entity's own record — the archetype 0/2 entity
+// that replicates game-engine-round-timer-component (i5) and
+// game-engine-sudden-death-time-left-component (i6). It was previously read only by the full
+// archetype walk (`vitality.go` decodeGameEngineRoundTimer, consumed by capture.go but published
+// nowhere) and by the Library's own `cmd/libtool/filmclock.go`, never by a production walk
+// (`traverse.go`'s full walk runs only for killsource and tests). The new file anchors the SAME
+// header grammar as the statborg entity record ([matchRecordHeader], [statIDBits], [statGenValue])
+// because the game engine entity's generation is CONFIRMED 1 in every stored film, then decodes
+// only i5/i6 and skips every other index's known width (i0..i4, i7, i8) to keep the cursor
+// aligned. No existing reader's bits move; this is new production coverage of bits the grammar
+// could already decode (vitality.go), not a changed decode of bits already published, so
+// `facts.Rev` (killsource) and `objectives.Rev` are left unmoved: neither package's production
+// imports reach this new file. `replay.SchemaVersion` is unchanged (already 159 on this branch,
+// cf. document_round_clock.go): `replay.AttachRoundClock` (build_round_clock.go) is the first
+// caller that turns these records into the document's RoundClock layer, wired into
+// `BuildFromFilmAvecFaits`.

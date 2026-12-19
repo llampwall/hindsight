@@ -48,7 +48,30 @@ import {
   normalizeWeaponPadElement,
   normalizeZoneStateElement,
 } from './replayNormalizeElements'
-import type { ReplayDocumentReady } from './replayReadyTypes'
+import type { ReplayDocumentReady, ReplayRoundClockPointReady, ReplayRoundClockReady } from './replayReadyTypes'
+
+/**
+ * normalizeRoundClockPoint — one change point of the round clock layer (schema 159), kept only
+ * whole: a point missing any of its four numeric fields is dropped (malformed, not invented).
+ */
+function normalizeRoundClockPoint(raw: unknown): ReplayRoundClockPointReady | null {
+  const p = raw as { t?: number; remainingS?: number; limitS?: number; rate?: number } | null | undefined
+  if (!p || typeof p.t !== 'number' || typeof p.remainingS !== 'number' || typeof p.limitS !== 'number' || typeof p.rate !== 'number') return null
+  return { t: p.t, remainingS: p.remainingS, limitS: p.limitS, rate: p.rate }
+}
+
+/**
+ * normalizeRoundClock — the round clock layer (schema 159, LOCAL-CHANGE round-clock). SAME
+ * REGIME as `scoreTimeline`: the object keeps the right to be absent (artifact predating schema
+ * 159, or a film without this component); its two arrays are filled in when present, and each
+ * array is dropped rather than thrown on a malformed point.
+ */
+function normalizeRoundClock(raw: ReplayDocument['roundClock']): ReplayRoundClockReady | undefined {
+  if (!raw) return undefined
+  const points = (raw.points ?? []).map(normalizeRoundClockPoint).filter((p): p is ReplayRoundClockPointReady => p != null)
+  const overtime = (raw.overtime ?? []).map(normalizeRoundClockPoint).filter((p): p is ReplayRoundClockPointReady => p != null)
+  return { points, overtime }
+}
 
 /**
  * THE `*Ready` TYPES ARE RE-EXPORTED HERE, and this is not a courtesy barrel: they live
@@ -68,6 +91,8 @@ export type {
   ReplayObjectiveObjectReady,
   ReplayProjectileReady,
   ReplayRosterEntryReady,
+  ReplayRoundClockPointReady,
+  ReplayRoundClockReady,
   ReplaySkullCarry,
   ReplaySurfaceReady,
   ReplayTrackReady,
@@ -282,6 +307,8 @@ export function normalizeReplayDocument(raw: ReplayDocument): ReplayDocumentRead
     // SCORE OVER TIME (schema 12): four tiers of nullable arrays filled in at
     // once (see normalizeScoreTimeline). The OBJECT, though, keeps the right to be absent.
     scoreTimeline: normalizeTopLevelValue('scoreTimeline', raw.scoreTimeline) as ReplayDocumentReady['scoreTimeline'],
+    // THE ROUND CLOCK LAYER (schema 159, LOCAL-CHANGE round-clock): see `normalizeRoundClock`.
+    roundClock: normalizeRoundClock(raw.roundClock),
     // `o` (schema 116) is filled in to 0 as everywhere: absent from documents baked before
     // schema 116, and also from the JSON of a shot sitting right on its frame's boundary.
     shots: (raw.shots ?? []).map(normalizeShotElement),

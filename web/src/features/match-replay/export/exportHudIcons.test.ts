@@ -45,6 +45,7 @@ vi.mock('../model/hud3d_logic', async (importOriginal) => ({
   readComboScore: () => null,
   KILL_POPUP_SECONDS: 3,
   hudClock: () => 0,
+  roundClockMsAt: () => null,
   readHud: () => readHudMock.current,
   readKillFeed: () => [
     { kill: { xuid: 'a', victimXuid: 'b', victimGamertag: 'Bravo', weaponImageUrl: '/weapon.png', weaponTinted: true }, opacity: 1, killer: true, victim: false },

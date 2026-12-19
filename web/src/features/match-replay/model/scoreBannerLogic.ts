@@ -70,6 +70,7 @@
  * PURE module: no React, no DOM, no color.
  */
 import type { FilmAllegiance } from '@/lib/replay/filmAllegiance'
+import type { ReplayRoundClockReady } from '@/lib/replay/replayNormalize'
 import {
   scoreAtFrame,
   teamRoundScoreAtFrame,
@@ -138,6 +139,7 @@ export function readScoreBanner(
   timeline: ReplayScoreTimelineReady | undefined,
   film: ScoreBannerFilm,
   frame: number,
+  roundClock?: ReplayRoundClockReady,
 ): ScoreBannerReading | null {
   if (!timeline || timeline.teams.length === 0) return null
   if (timeline.teams.some((t) => t.teamId == null)) return null
@@ -150,12 +152,17 @@ export function readScoreBanner(
   // The current round commands the WHOLE banner: the numerator (round score, reset to
   // zero at each round) AND the denominator (round ceiling). `cur === null` — no
   // round ventilated — falls back to the total of the match: graceful degradation, not a misreading.
-  const cur = currentRoundAtFrame(timeline, frame)
+  const cur = currentRoundAtFrame(timeline, frame, roundClock)
+  // On a bonus round (`cur.chainRounds` holding more than the one in-progress round), the shown
+  // score is the SUM over the chain: the scoring round(s) before it, already closed (their
+  // `teamRoundScoreAtFrame` reading is their final, frozen score), plus the bonus round's own
+  // points so far. A genuine round has `chainRounds === [cur.round]`, so the sum is exactly
+  // today's single read.
   const allyScore = cur
-    ? teamRoundScoreAtFrame(timeline, allyId, cur.round, frame)
+    ? cur.chainRounds.reduce((sum, r) => sum + teamRoundScoreAtFrame(timeline, allyId, r, frame), 0)
     : teamScoreAtFrame(timeline, allyId, frame)
   const enemyScore = cur
-    ? teamRoundScoreAtFrame(timeline, enemyId, cur.round, frame)
+    ? cur.chainRounds.reduce((sum, r) => sum + teamRoundScoreAtFrame(timeline, enemyId, r, frame), 0)
     : teamScoreAtFrame(timeline, enemyId, frame)
   const target = cur ? roundTargetOf(timeline) : victoryTarget(timeline, allyId, enemyId)
   // A hill mode (King of the Hill) whose artifact carries the hold series: the bar is the

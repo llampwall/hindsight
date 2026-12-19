@@ -11600,6 +11600,10 @@ export interface components {
             pickups?: components["schemas"]["Pickup"][] | null;
             projectiles?: components["schemas"]["Projectile"][] | null;
             riftPoses?: components["schemas"]["RiftPose"][] | null;
+            /** @description The film's own round clock (game-engine-round-timer-component / i5) and overtime
+             *     clock (game-engine-sudden-death-time-left-component / i6), as change points. Absent when
+             *     no caller has supplied samples, or the film has no component. LOCAL-CHANGE (infinite-theater-3d, round-clock, schema 159). */
+            roundClock?: components["schemas"]["RoundClock"];
             roster?: components["schemas"]["RosterEntry"][] | null;
             /** Format: int64 */
             schemaVersion: number;
@@ -11692,6 +11696,27 @@ export interface components {
             y?: number;
             /** Format: float */
             z?: number;
+        };
+        /** @description The round clock layer (document_round_clock.go, schema 159): the film's own round
+         *     timer and overtime clock, as change points. LOCAL-CHANGE (infinite-theater-3d, round-clock). */
+        RoundClock: {
+            /** @description game-engine-sudden-death-time-left-component (i6)'s change points. Absent when the
+             *     caller supplied no overtime samples. */
+            overtime?: components["schemas"]["RoundClockPoint"][] | null;
+            /** @description game-engine-round-timer-component (i5)'s change points. */
+            points?: components["schemas"]["RoundClockPoint"][] | null;
+        };
+        /** @description One change point of a round-clock-shaped component. */
+        RoundClockPoint: {
+            /** @description Whole-second round limit (dequantized). Format: int64 */
+            limitS: number;
+            /** @description Whole-second time remaining (dequantized). Format: int64 */
+            remainingS: number;
+            /** @description Raw R(5) tail code: 1 stopped, 6 running at 1.0x, other codes other speeds (not
+             *     interpreted by the decoder). Format: int64 */
+            rate: number;
+            /** @description Document frame, same axis as Point.t. Format: int64 */
+            t: number;
         };
         RosterEntry: {
             bid?: string;
