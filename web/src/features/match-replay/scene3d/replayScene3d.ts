@@ -31,7 +31,6 @@ import { framesPerSecond, frameToMs } from '@/lib/replay/replayLogic'
 import { loadScopeLensBitmaps, setScopeLensSubjects } from './scopeLens3d'
 import { FirstPersonArms3d, type GadgetInUse } from './firstPersonArms3d'
 import { firstPersonUseFamilies } from './equipmentUse3d_logic'
-import { FP_SQUISH_MARK } from './fpDepth3d'
 import { activationPlaying, boneNamed, carriedFamilies, HeldGadget, markerFor, ORIGIN_MARKER, placementOf, staysOnUseMarker, type ArmorChoice, type GadgetLook, type HeldTables } from './heldEquipment3d'
 import { firstPersonFolder } from './firstPersonRig3d'
 import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
@@ -105,7 +104,7 @@ import { warmUp3d } from './warmup3d'
 import { gameBloomWarmMaterials } from './gameBloom3d'
 import { volumetricWarmMaterials } from './volumetric3d'
 import { dofWarmMaterials } from './dof3d'
-import { clearCachedCompiler, clearLateCompiler, clearLateDrawer, compileLate, compileReady, setCachedCompiler, setLateCompiler, setLateDrawer } from './compileReady3d'
+import { clearCachedCompiler, clearLateCompiler, clearLateDrawer, compileReady, setCachedCompiler, setLateCompiler, setLateDrawer } from './compileReady3d'
 import { parseKtx2Bytes } from './ktx2Textures3d'
 import { releaseUploadedTexels } from './texelRelease3d'
 import { clearPlayerReflectionVariant, setPlayerReflectionVariant } from './playerProbe3d'
@@ -277,9 +276,6 @@ export function husk(target: object): void {
     else if (v !== null && typeof v === 'object') self[k] = null
   }
 }
-
-/** The name prefix of `prepareGadgets`' first-person hand copies (compiled again in the live state). */
-const FP_WARM_PREFIX = 'gadget-warm-fp:'
 
 export class ReplayScene3d implements Replay3DExportSource {
   private readonly renderer: THREE.WebGLRenderer
@@ -472,15 +468,7 @@ export class ReplayScene3d implements Replay3DExportSource {
       void this.weaponModels?.gate?.track(shellLoad)
       setShellWarmLook(await timed('shield-shell', () => Promise.race([shellLoad, new Promise<null>((resolve) => setTimeout(() => resolve(null), EFFECT_POOLS_WAIT_MS))])))
       try {
-        await warmUp3d(this.renderer, this.scene, this.camera, { roots: [...Array.from(this.avatars.values(), (a) => a.group), ...(markersRoot ? [markersRoot] : []),...(this.arms?.loadedRoots() ?? []), ...gadgets, ...litModels, ...(this.translocScreen ? [this.translocScreen.mesh] : []), ...(padGlowRoot ? [padGlowRoot] : []), ...(forgePadGlowRoot ? [forgePadGlowRoot] : [])], detaches: this.weaponModels?.loadedSources() ?? [], composer: this.post.composer, passExtras: [...(this.post.meter?.materials?.() ?? []), ...atmosphereMeterMaterials(), ...gameBloomWarmMaterials(), ...volumetricWarmMaterials(), ...dofWarmMaterials(), ], stateCompiles: [() => this.compileSkyMeter(), () => this.lighting.split.compileMerge(), () => this.arms?.compileCharmStates() ?? Promise.resolve()], avatars: [...this.avatars.values()], outline: this.post.outline, onProgress: (done, total) => this.onWarmProgress?.(done, total), playerReflection: this.lighting.playerReflectionVariant(), playerAtlas: this.lighting.playerAtlasVariant(), atlasRoots: litModels, withLit: (render) => withShellsLit(Array.from(this.avatars.values(), (a) => a.shell).filter((s): s is BodyShell => s !== null), render) })
-        // The first-person hand copies (`prepareGadgets`, FP_WARM_PREFIX) once more, in the live
-        // state through the late compiler (only the holder forced visible). The warm-up compile skips
-        // a hidden holder (three compiles the visible tree), and its render shows every root at once:
-        // another state, so the hand's opaque program still linked in the exposure meter's draw
-        // (e67b8f52, 2026-12-18: mat_28f4f7ce into rt 192x108, 36 ms). Its cloaked program, compiled
-        // the same way (`compileCloaked` when the copy is made), never linked late.
-        const handCopies = gadgets.filter((h) => h.name.startsWith(FP_WARM_PREFIX)).map((h) => compileLate(h)).filter((p): p is Promise<void> => p !== null)
-        if (handCopies.length > 0) await timed('gadgets-fp-live', () => Promise.race([Promise.all(handCopies), new Promise((resolve) => setTimeout(resolve, EFFECT_POOLS_WAIT_MS))]))
+        await warmUp3d(this.renderer, this.scene, this.camera, { roots: [...Array.from(this.avatars.values(), (a) => a.group), ...(markersRoot ? [markersRoot] : []),...(this.arms?.loadedRoots() ?? []), ...gadgets, ...litModels, ...(this.translocScreen ? [this.translocScreen.mesh] : []), ...(padGlowRoot ? [padGlowRoot] : []), ...(forgePadGlowRoot ? [forgePadGlowRoot] : [])], detaches: this.weaponModels?.loadedSources() ?? [], composer: this.post.composer, passExtras: [...(this.post.meter?.materials?.() ?? []), ...atmosphereMeterMaterials(), ...gameBloomWarmMaterials(), ...volumetricWarmMaterials(), ...dofWarmMaterials(), ], stateCompiles: [() => this.compileSkyMeter(), () => this.lighting.split.compileMerge(), () => this.arms?.compileCharmStates() ?? Promise.resolve(), () => this.arms?.compileGadgetStates() ?? Promise.resolve()], avatars: [...this.avatars.values()], outline: this.post.outline, onProgress: (done, total) => this.onWarmProgress?.(done, total), playerReflection: this.lighting.playerReflectionVariant(), playerAtlas: this.lighting.playerAtlasVariant(), atlasRoots: litModels, withLit: (render) => withShellsLit(Array.from(this.avatars.values(), (a) => a.shell).filter((s): s is BodyShell => s !== null), render) })
       } finally {
         // Off the scene, not disposed: a disposed material releases its program, which the carried
         // copies (other materials with the same program key) then link again.
@@ -1608,21 +1596,14 @@ export class ReplayScene3d implements Replay3DExportSource {
           new HeldGadget(() => this.camoInMatch()).show(model, holder, ORIGIN_MARKER, 0, this.gadgetLook(family, tables))
           holders.push(holder)
         }
-        // The first-person copy (`FirstPersonArms3d.showGadget`, in the left hand during its use clip)
-        // is the same copy with the rig's depth squish (`fpDepth3d`), a program of its own: a holder
-        // marked as the first-person view makes `HeldGadget` squish it, so the warm-up links it
-        // (seen 2026-12-18: the camo module's mat_28f4f7ce linked in a draw, 3.35 s).
-        const placement = placementOf(tables, family)
-        if (placement?.use && (used.includes(family) || staysOnUseMarker(placement))) {
-          const fp = new THREE.Group()
-          fp.name = `${FP_WARM_PREFIX}${family}`
-          fp.visible = false
-          fp.userData[FP_SQUISH_MARK] = true
-          this.scene.add(fp)
-          new HeldGadget(() => this.camoInMatch()).show(model, fp, ORIGIN_MARKER, 0, this.gadgetLook(family, tables))
-          holders.push(fp)
-        }
       }
+      // The first-person hand's copies hang on the loaded rigs themselves (`FirstPersonArms3d
+      // .prepareGadgets`, compiled with `loadedRoots`): a squished copy on a holder of its own was
+      // still another program from the hand's (e67b8f52, 2026-12-18: mat_28f4f7ce, 0.96 s).
+      this.arms?.prepareGadgets(families.filter((f) => {
+        const placement = placementOf(tables, f)
+        return !!placement?.use && (used.includes(f) || staysOnUseMarker(placement))
+      }))
       return holders
     } catch (error) {
       console.warn('3D replay: carried gadgets not warmed', error)

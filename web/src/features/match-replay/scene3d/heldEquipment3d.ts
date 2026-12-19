@@ -349,6 +349,15 @@ export class HeldGadget {
   }
 
   /**
+   * setVisible shows or hides the copy where it hangs, keeping it attached: a copy prepared at load
+   * on a first-person rig (`FirstPersonArms3d.prepareGadgets`) stays on its bone, hidden, so the
+   * warm-up's compile of the rig links its exact programs.
+   */
+  setVisible(visible: boolean): void {
+    if (this.copy) this.copy.visible = visible
+  }
+
+  /**
    * debug: plain values for `window.__it3dHeldGadgetDebug` (read-only, no scene traversal): whether
    * a copy exists and is attached, its parent's name, the visible flag up its parent chain (closest
    * first), its world position when attached, its first material's transparent/opacity, the camo
