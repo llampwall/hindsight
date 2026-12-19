@@ -110,20 +110,58 @@ What it says:
   standard refresh 6%, the record check 5%; the full upload of each program's first draw (12 to 13 a block)
   carries the large shared tables.
 
+**Piece 1b: replay in place** (`perf/retained`, "retained draws replay in place, in three's own order", and the
+debug switches after it). The app's opaque sort already groups by program, so keeping items out of three's list
+bought little and made the order a GPU risk. Each recorded standard mesh is now replayed at the point three
+reaches it, in three's own order, which also takes transparent, depth-write-off, polygon offset, stencil and
+render-ordered materials. Same match, moment and settings, minified build, a faster session than piece 1's
+(three's `renderBufferDirect` 7.4 to 8 ms a frame here against 13.6 in section 17). CONFIRMED as measured:
+
+| | Knob off | Knob on |
+|---|---|---|
+| Draws replayed a frame | 0 | 124 to 131, 0 by three's fallback |
+| Those draws' CPU | three: 2.1 to 2.2 ms, 17 us a draw (timed live, knob off) | replay: 1.5 to 1.9 ms, 12 to 15 us a draw |
+| Scene pass CPU ms (alternating windows) | 10.43, 7.88, 7.75, 7.17 | 9.10, 7.43, 7.47 |
+| Picture at 33 s, paused, 3 shots each, alternating | off/off 64 to 76 dB | off/on 64 dB to identical (one pair bit-identical); the low pairs are all the first shot after the seek |
+
+**The GL census of a replayed draw** (the context's calls counted while a replay draws, 30 frames): 16 GL calls a
+draw. Bind texture and active texture 7 (about 3.5 texture changes), matrices 2.8, other uniforms 4.5, program
+0.5, the draw 1. Nearly every draw is a material switch (117 switches over 131 draws: the map has one material
+per mesh), each uploading 35 entries through three's setters.
+
+**What it says about plan A** (the 8 to 12 ms estimate in "Why" is withdrawn):
+- The replay is close to the cost of the GL state it changes. The lean floor of PERFORMANCE.md 18 set 3
+  matrices, 8 binds and one uniform-buffer range; our materials change textures and 10 or so uniforms on
+  every draw, which a replay must still send. Three itself costs 17 us on these draws and 10 to 11 us on the
+  other 520 a frame in this session, not 25 to 30.
+- Taking every family the same way would save about 2 to 4 ms of `draw` (INFERRED: 4 to 5 us on each lit draw,
+  less on the cheap ones). Worth having, not the unlock.
+- The CPU unlock is fewer state changes per frame, not a cheaper path through the same ones:
+  - **Material tables and texture arrays for the map's own materials.** The layered materials are already
+    drawn this way (`layers merge`: 1,155 materials to 5, 1,311 meshes to 8); the 77 non-layered structure
+    materials still draw one mesh each. Folding them in takes about 70 draws a frame, with their texture binds
+    and uniform switches, down to a few.
+  - **WebGPU render bundles (plan B)**: static draws recorded once and replayed with no per-draw script.
+- In this session the GPU (21.7 to 24.9 ms) is as large as the main thread (script 20 to 25 ms). Both must come
+  down for 60 fps, and nothing on the main thread changes the GPU's share.
+
 ### Next steps (in order)
 
-1. **Coverage.** The block takes only opaque plain standard meshes. Next by cost a frame (PERFORMANCE.md 17's
-   per-draw table): skinned standard meshes (Spartans, racks, power-ups: about 1.5 ms over 60 draws at 25 to 37
-   us), the batched layer meshes (21 draws, 27 us), basic depth-prepass draws (77 draws at 4 to 14 us), shader
-   materials (100 draws at 6 to 11 us). Each family needs its own per-draw uniforms (bone texture, batching
-   textures) in the record. The transparent standard draws (63 a frame) need the block inside the transparent
-   list, in three's back-to-front order.
-2. **Per-draw cost (piece 5).** Shared tables checked once per block, not once per program; a material's own
-   values as a flat array refreshed only when it changes.
-3. **The rest of the `draw` stage** (about 6.5 ms that is not `renderBufferDirect`): three's scene walk per
-   pass and the post chain.
-4. **The GPU (20 to 22 ms) is as large as the main thread.** Retained draws do not change it. Its own plan
-   (PERFORMANCE.md 17: scene 12.5, AO 2.4, shadow 2.3, exposure 1.7) is needed for 60 fps whatever the API.
+As of the 1b census, in the order they pay:
+
+1. **The GPU (21 to 25 ms).** As large as the main thread, and no main-thread work moves it. PERFORMANCE.md 17's
+   split: scene 12.5, AO 2.4, shadow 2.3, exposure 1.7, bloom 0.9, outline 0.7.
+2. **The map's own materials into tables and texture arrays** (the layer merge's method for the 77 non-layered
+   structure materials): about 70 draws a frame with their state changes down to a few; helps both sides.
+3. **Retained replay for the other families** (skinned 25 to 37 us a draw under the slower session, batched,
+   shader, basic): about 2 to 4 ms of `draw` in all (INFERRED). Each family needs its own per-draw uniforms
+   (bone texture, batching textures) in the record.
+4. **The rest of the `draw` stage** that is not `renderBufferDirect`: three's scene walk per pass and the post
+   chain.
+5. **Plan B (WebGPU)**: render bundles remove per-draw script for static draws; the large port.
+
+The replay as built (knob off) is the same picture and about 0.5 ms; it stays on the branch until one of the
+above makes it worth turning on by default.
 
 ## Levers outside the plan
 
@@ -154,3 +192,7 @@ The same retained design on WebGPU, which this WebView2 (version 158) exposes on
 - 2026-12-19: Jordan picks plan A, with B to follow. This record started; piece 1 begun on `perf/retained`.
 - 2026-12-19: piece 1 works (60 to 64 draws a frame, 0 fallbacks, the same picture, about 16 us a draw against
   three's 25 to 30), but its gain is inside the noise at this coverage. Next: coverage, then per-draw cost.
+- 2026-12-19: replay in place: 124 to 131 draws a frame, the same picture, about 0.5 ms saved. The GL census
+  (16 calls a replayed draw) sets plan A's ceiling at about 2 to 4 ms of `draw`; the 8 to 12 ms estimate is
+  withdrawn. The bigger CPU levers are fewer state changes (the map's materials into tables and texture
+  arrays, or WebGPU render bundles), and the GPU is as large a limit as the main thread.

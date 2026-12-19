@@ -37,6 +37,9 @@ import { drawSpan, indexType, LIGHT_UNIFORMS, refreshStandard, type MatProps, ty
 export const retainedState = {
   enabled: false,
   camera: null as THREE.Camera | null,
+  /** debug (`window.__it3dRetainedDebug`): own-entries uploads (off: every material switch uploads in full), and transparent draws */
+  subset: true,
+  transparent: true,
 }
 
 export interface RetainedFrameStats {
@@ -270,6 +273,7 @@ export function installRetained(renderer: THREE.WebGLRenderer): void {
   const internals = marker.__it3dInternals ?? null
   retainedCounters.patched = internals !== null
   if (typeof window !== 'undefined') {
+    ;(window as unknown as { __it3dRetainedDebug?: typeof retainedState }).__it3dRetainedDebug = retainedState
     window.__it3dRetained = Object.assign(retainedCounters, {
       reset: () => { retainedCounters.drawn = 0; retainedCounters.fallback = {} },
     })
@@ -320,7 +324,7 @@ export function installRetained(renderer: THREE.WebGLRenderer): void {
     const replaying = calls.length > 0 && calls[calls.length - 1] && camera === retainedState.camera && scene !== null
     let eligible = false
     if (replaying) {
-      eligible = retainedEligible(object, material, geometry) === null
+      eligible = retainedEligible(object, material, geometry) === null && (retainedState.transparent || material.transparent !== true)
       if (eligible) {
         const rec = recs.get(object)?.get(group ?? material)
         if (rec === undefined || rec.geometry !== geometry) fallbackCount('record')
@@ -539,7 +543,7 @@ export function installRetained(renderer: THREE.WebGLRenderer): void {
         mp.clippingState = dst
       }
       refreshStandard(mU, m, mp)
-      if (first) {
+      if (first || !retainedState.subset) {
         // the program's first draw in the render call: everything, the lights and the shared entries too
         if (mp.needsLights) for (const k of LIGHT_UNIFORMS) mU[k].needsUpdate = true
         uploadCtor.upload(gl, rec.list, mU, textures)
