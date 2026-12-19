@@ -8,10 +8,12 @@ or INFERRED (reasoned, with what would confirm it). The detail stays in the sour
 
 ## 0. Status (update this first)
 
-- **Milestone:** Round 1 done (section 9, main 51c69cd99): the HUD is the winner. Round 2 started: the shield
-  screen's thrown-away paints.
-- **Next action:** stop `ShieldScreen3d` from painting rasters it throws away (no picture change), measure it
-  against `hudHold` as the ceiling on Live Fire 343ac86b 30 s and 84057a7d 159 s, both at a 1080p buffer.
+- **Milestone:** Round 1 done (section 9): the HUD is the winner. Round 2 done (section 10): two
+  picture-identical trims of the shield paint (`shieldRepaintSkip`, `shieldFastEncode`, both off) did not clear
+  the decision rule.
+- **Next action:** Round 3, the shield bar drawn on the renderer's GPU context and handed to
+  `HudLightPass.setSurface` (no readback, no CPU conversion, no upload). It needs a reference compare and Jordan's
+  look (section 10).
 - **Held:** retained replay 1b (`perf/retained`, knob off, not merged); more replay families; the structure
   material table (Round 1: no large mergeable group); instanced multi-draw (the main thread holds the frame); any
   broad port.
@@ -388,3 +390,41 @@ lever (CONFIRMED for these three moments).
 The HUD goes first (section 6's rule: it shortens stalls, confirmed in two windows). Round 2: stop the shield
 screen's thrown-away paints without changing what it draws; then measure it with the same A/B against the HUD
 hold as the ceiling.
+
+## 10. Round 2 (2026-12-19, from 06:40 Pacific), branch `perf/frame-measure`
+
+**`shieldRepaintSkip` (ad2e41ba6, off by default): no winner.** On, the shield screen skips a repaint whose key
+and landed GPU rasters are both those of its last paint (the same pixels), and the frame start polls the fences.
+Live Fire 84057a7d 159 s, 1080p buffer, six ABBA pairs plus two A/A: HUD time 5.0 to 3.4 ms a frame (117 to 163
+skips a window), but script p50 +1.4 ms (worse in 5 of 6 pairs), late frames -5 points median (4 of 6, A/A spread
+21 points), gap p95 -1.4 ms (4 of 6). Fails the decision rule. A raster of the current inputs completed once a
+window either way: during a recharge the key changes every frame (it holds the state's age), so the paint is
+never caught up and the skip only removes the same-frame duplicates. Kept off; not proposed.
+
+**Where the paint's time goes** (CONFIRMED, `theater.mjs profile 5`, unminified build of 9b3e9138c, the same moment,
+32 fps): the shield paint is 29% of the main thread (1,617 ms in 5 s, about 10 ms a frame). Self time inside it:
+`srgb8` 488 ms (8.8%, a pow per channel per pixel of the bar's covering layer, `barFromData`), the landing's
+`getBufferSubData` 205 ms, `barFromData`'s loop 177 ms, `splitCoverLight` 158 ms, `texSubImage2D` 142 ms (the
+HUD light pass's canvas uploads), `encodeLightRgb` 114 ms, `drawImage` 78 ms, `putImageData` 61 ms. Raw profile:
+scratchpad `r2\lf840-recharge.cpuprofile`.
+
+**`shieldFastEncode` (5db74648c, off by default):** on, the covering layer is encoded with `srgb8Steps`, a table of
+`srgb8`'s own steps bisected at load to adjacent doubles and searched in 8 comparisons: the same byte for every
+input (`srgb8.test.ts`: 200k float32 inputs and 129 neighbors of every step), so no picture change. **Not
+confirmed.** Live Fire 84057a7d 159 s: gap p95 -5.3 ms and main thread p95 -4.6 ms, 6 of 6 pairs, beyond the
+A/A spread (1.6); late frames -6 points (4 of 6, A/A spread 31). Second window, Live Fire 343ac86b 30 s: 3 of 6
+on every tail metric, inside the A/A spread. Kept off.
+
+**What this says.** The HUD hold's ceiling is large (late frames -45 points at the recharge) but the two
+picture-identical trims each took 1 to 2 ms off a 10 ms paint and did not clear the rule. The paint's cost is
+its shape: during a recharge or a break the bar's key changes every frame, and each paint takes a GPU raster,
+reads it back as float32 (`getBufferSubData`), converts it on the CPU (`splitCoverLight`, the encode, an
+ImageData, a canvas), then the HUD light pass uploads that canvas and the full-view light canvas back to the GPU
+(`texSubImage2D`). `HudLightPass.setSurface` already takes a GPU-drawn surface (a render target, no canvas, no
+readback).
+
+**Next (Round 3, needs a look):** draw the shield bar's covering layer and light into a render target on the
+renderer's own context and hand it to `setSurface`, so a recharge frame does no readback, no CPU conversion and
+no upload. It moves the bar from one paint path to another, so it follows the visual loop: a side-by-side against
+a game reference of the recharge and Jordan's look before any default changes. Measure it against `hudHold` as
+the ceiling with the same two windows.
