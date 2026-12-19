@@ -162,6 +162,28 @@ type IdleSystem struct {
 	// cheap lights start); set on shot effects (withEventStarts), absent when 0. The view starts a
 	// one-shot play of the system then (simulateOnce).
 	EventStart float32 `json:"eventStart,omitempty"`
+	// EffectScale: the system's effect's instance scale, effect +0x34 = the effe root's global size
+	// scale (+0x3c) x the creation scale (1.0, INFERRED for every spawn the view plays); absent when
+	// 1. The vertex program divides the near-fade depth by it (effectSizeScaleInverse, 0x14057f1aa)
+	// and multiplies the camera offset shift by it (sizeScale = effect +0x34 x system +0x3c,
+	// 0x14057f196): infinite-library effect-placement-flags.md 7b, 7c. Spike ab351e9c 0.5, Frag
+	// 61b3e97b 1 (withEffectScale).
+	EffectScale float32 `json:"effectScale,omitempty"`
+}
+
+// withEffectScale sets each system's EffectScale from `pe`'s global size scale; a scale that is
+// not positive, or is 1, is left out (the view reads absent as 1).
+func withEffectScale(systems []IdleSystem, pe *library.ParticleEffect) {
+	if pe == nil {
+		return
+	}
+	s := pe.GlobalSizeScale
+	if !(s > 0) || s == 1 {
+		s = 0
+	}
+	for i := range systems {
+		systems[i].EffectScale = s
+	}
 }
 
 // fadeOf is a system's {cutoff, range} fade, nil when both are zero.
@@ -893,7 +915,8 @@ func lodCutoffOf(fx *library.ParticleEffect) float32 {
 	return 0
 }
 
-// setLodCutoff sets e's LodCutoff from effect `id` read through the Library (none without it).
+// setLodCutoff sets e's LodCutoff and its systems' EffectScale (withEffectScale) from effect `id`
+// read through the Library (none without it).
 func (w effectWriter) setLodCutoff(e *IdleEffect, id uint32) {
 	if w.gm == nil {
 		return
@@ -903,6 +926,7 @@ func (w effectWriter) setLodCutoff(e *IdleEffect, id uint32) {
 		return
 	}
 	e.LodCutoff = lodCutoffOf(fx)
+	withEffectScale(e.Systems, fx)
 }
 
 // attachmentLocation is where a system at location `loc` of an effect attached at `marker` plays:

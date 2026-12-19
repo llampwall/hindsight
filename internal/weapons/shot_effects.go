@@ -1318,6 +1318,7 @@ func (r shotReader) eventStarts(e *ShotEffect, id uint32) {
 		return
 	}
 	withEventStarts(e.Systems, pe)
+	withEffectScale(e.Systems, pe)
 }
 
 // systemLocations lists the marker StringIDs the systems emit at (their `location`, 8 hex digits),

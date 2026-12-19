@@ -260,7 +260,9 @@ uniform vec2 uSpriteShift;
 // carry. HaloInfinite.exe 0x14057ee40 fills them (CONFIRMED): effectSizeScaleInverse = 1 / the
 // effect instance's scale (+0x34, m_effectSizeScale, default 1 at 0x140144e74), fadeDepthMultiplier = 1 / max(view
 // +0x17a20, 0.0001), where view +0x17a20 = 1 / max(0.001, verticalAngle / 0.86) (0x1405571e0):
-// uFadeDepth (nearFadeDepth3d). pvFovScale 1 unzoomed, effectSizeScaleInverse 1; taken as 1 here.
+// uFadeDepth (nearFadeDepth3d). pvFovScale 1 unzoomed; taken as 1 here. effectSizeScaleInverse is
+// folded into uNearFar.xy (nearFarOf): sat((d x k / s - c) / r) = sat((d x k - c s) / (r s)), s
+// the effect scale (effectScaleOf; Spike ab351e9c 0.5), so no uniform or program variant is added.
 uniform vec4 uNearFar;
 // uFadeDepth: fadeDepthMultiplier, the drawing camera's vertical angle (radians) / 0.86, one shared
 // uniform set at each render of the scene (nearFadeDepth3d.PARTICLE_FADE_DEPTH). Near fade only.
@@ -1260,7 +1262,19 @@ export const SYSTEM_DISABLE_NEAR_FADE = 1 << 21
 export function nearFarOf(s: IdleSystem): THREE.Vector4 {
   const near = s.nearFade && !(s.flags & SYSTEM_DISABLE_NEAR_FADE) ? s.nearFade : [0, 0]
   const far = s.farFade ?? [0, 0]
-  return new THREE.Vector4(near[0], near[1], far[0], far[1])
+  // The near-fade depth is divided by the effect scale (effectSizeScaleInverse, CONFIRMED 0x14057f1aa,
+  // Library effect-placement-flags.md 7b/7c): the same fade with its cutoff and range times the scale.
+  const k = effectScaleOf(s)
+  return new THREE.Vector4(near[0] * k, near[1] * k, far[0], far[1])
+}
+
+/**
+ * effectScaleOf is system `s`'s effect instance scale (effect +0x34: the effe root's global size scale
+ * x the creation scale, IdleSystem.effectScale); 1 when absent, zero, negative or not finite.
+ */
+export function effectScaleOf(s: Pick<IdleSystem, 'effectScale'>): number {
+  const k = s.effectScale
+  return typeof k === 'number' && Number.isFinite(k) && k > 0 ? k : 1
 }
 
 /**
@@ -1278,7 +1292,10 @@ export function nearFarOf(s: IdleSystem): THREE.Vector4 {
  */
 export function cameraOffsetOf(s: IdleSystem): number {
   const o = s.cameraOffset
-  return typeof o === 'number' && Number.isFinite(o) ? o * (s.sizeScale || 1) : 0
+  // cbParticleRenderConstants.sizeScale = effect +0x34 x system +0x3c (CONFIRMED 0x14057f196, Library
+  // effect-placement-flags.md 7b line "sizeScale"; libtool nearfade's rule), so the effect scale
+  // enters the shift too.
+  return typeof o === 'number' && Number.isFinite(o) ? o * (s.sizeScale || 1) * effectScaleOf(s) : 0
 }
 
 /** particleSwitch: a live A/B switch on window (`window.<name> = false` turns it off); on by default. */

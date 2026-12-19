@@ -588,7 +588,10 @@ const EquipmentRuleCurrent = 2
 // its own inline movement struct (emitter +0x3cc, movements +0x400), the template pmov only as
 // fallback; a 135 library gave every Frag and Spike blast system pmov 7b6b8e9a's gravity 1, drag 2.
 // Bumped once more on merging the two branches, which had both claimed 135.
-const SchemaCurrent = 136
+// 137 (fix/near-fade-effect-scale): every system read with the Library carries its effect's instance
+// scale (effectScale, the effe root's global size scale +0x3c), which the view divides the near-fade
+// depth by; a 136 library has none, so the Spike's ab351e9c (0.5) faded out at twice the distance.
+const SchemaCurrent = 137
 
 // NewIndex builds the library index for the built model keys (weapon families only; the Spartan
 // is always present by its fixed key).
