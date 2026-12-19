@@ -14,7 +14,7 @@ or INFERRED (reasoned, with what would confirm it). The detail stays in the sour
 - **Found 2026-12-19 afternoon:** Rounds 1 and 2 ran on Jordan's Halo settings (UI Bloom off). With the bloom at
   its default (on), the shield's CPU bloom (`bloomOf` 647 ms, `linearLightOf` 303 ms in 5 s of the Live Fire
   recharge) halves the frame rate under the profiler (12.8 against 22.8 fps). Every window now runs on the app's
-  defaults (section 7). First step of Round 3: the bloom on the shield GPU context.
+  defaults (section 7). First step of Round 3, the bloom on the shield GPU context (`shieldBloomGpu`, off by default), measured: the recharge from about 28 to 47 fps at the defaults (section 10). Next: its second window, the side-by-side against the game, Jordan's look, then on by default.
 - **Next action:** Round 3 (section 6's HUD branch, justified by section 10's traces): the shield screen drawn
   on the renderer's own context and handed to `HudLightPass.setSurface` (no readback, no CPU conversion, no
   canvas uploads), behind a knob that is off by default. Then the reference compare of break, recharge, aiming,
@@ -504,3 +504,18 @@ superseded by the GPU bloom below.
 each layer's sd, the stand-in's stated intent, `blurByScale`), the weighted sum clamped at 1 and the decode to
 linear, kept as a float texture the extra-light pass binds instead of uploading. A picture change (the kernel),
 so behind a knob that is off by default, a game-reference compare of the recharge and Jordan's look.
+
+**GPU bloom (`shieldBloomGpu`, 90d1c9e57, off by default), measured 2026-12-19 about 16:00 Pacific** on the app's
+defaults (`theater.mjs defaults on`: 1080p, FOV 104, Halo files skipped, so UI Bloom on), Live Fire 84057a7d at
+the recharge (159 s, first person), three ABBA pairs and one A/A, 6 s windows, other load 0.6 to 0.8 cores
+(the A/A's second window 1.04, CONFOUNDED) (CONFIRMED, scratchpad `r3b\ab`): 26.7 to 29.5 fps with the knob
+off, 46.3 to 48.6 on. Gap p50 -15.6 ms (3 of 3, A/A spread 3.2), gap p95 -18.7 (spread 2.6), late frames -40.5
+points (spread 4.2), main thread p50 -14.8 (spread 2.2), GPU p50 -2.5 (spread 0.23). A 5 s profile with it on: 33.0
+fps against 12.8 for main under the profiler. The decision rule's second window is still to run (343ac86b).
+
+**The picture** (shots of the bar at 160 s, knob off, on, off; scratchpad `r3b\bar-*`): GPU against CPU, a mean
+of 0.65 levels in 255 over the bar's crop, at most 21, all in the bloom's falloff (the lower edge by the fill end,
+the right shoulder); the repeat CPU shot against the first, 0.006 (at most 5). The Gaussian's falloff differs a
+little from the shrink-and-upscale stand-in's. Before the knob goes on by default: a side-by-side of the full bar
+against the game (Halopedia's HUD frame, `infinite-library/references/web/hud/shield-health-bar/hud-overview-1.png`,
+a full bar on black at the game's defaults) for both paths, and Jordan's look.
