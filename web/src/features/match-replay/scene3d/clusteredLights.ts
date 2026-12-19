@@ -51,8 +51,18 @@ export function nearWindow(distance: number, near: readonly [number, number]): n
  * - scale x start; 0 where it falls to 0 or below (the pass skips the light). Flat at 1 / start^2
  * inside `start`. The guard c^2 >= 0.01 (start 0, a surface on the lamp) is the viewer's.
  * Mirrored in `LAMP_APPLY` (`lampFar`).
+ *
+ * 0 at and past `range`, the light's bounding sphere (the volume `intersects` lists it by). For
+ * F0 < F1 the formula is already 0 there (-0.0001 / F1^2 at c = F1), so this changes nothing. For
+ * F0 = F1 (the fill caps F0 at F1 and floors the span at 0.0001, Library forge-light-bag.md
+ * `0x1422d38d0`) the clamp holds c at F1 and the formula stays (1 - 0.0001) / F1^2 at every
+ * distance: such a light is bounded only by its cull volume, which the game tests per froxel and
+ * the lamp grid per cell (2 m or coarser). Without this test every surface in the cells around it
+ * took the full 1 / F1^2 (Serenity's light cube, objects 4655-4659: Brightness 1000, .19 = .20 =
+ * 0.2, a glowing square of the cells it touches).
  */
 export function lampFalloff(distance: number, range: number, farStart = 0): number {
+  if (!(distance < range)) return 0
   const start = Math.min(Math.max(farStart, 0), range)
   const c = THREE.MathUtils.clamp(distance, start, range)
   const end2 = range * range
