@@ -92,12 +92,14 @@ export function retainedEligible(object: THREE.Object3D, material: THREE.Materia
   if (material.depthWrite !== true || material.depthTest !== true) return 'depth'
   if (material.colorWrite !== true) return 'colorWrite'
   if (material.polygonOffset === true) return 'polygonOffset'
-  if (material.stencilWrite === true) return 'stencil'
+  // A stencil writer that always writes (the pickup items' mark, `itemOutline3d`) only needs to come
+  // before its readers (the hulls, later in three's list); a stencil test depends on its place.
+  if (material.stencilWrite === true && material.stencilFunc !== THREE.AlwaysStencilFunc) return 'stencil'
   if (material.alphaToCoverage === true) return 'alphaToCoverage'
   if (object.renderOrder !== 0) return 'renderOrder'
   if (object.onBeforeRender !== defaultObjectHook || object.onAfterRender !== defaultObjectAfter) return 'objectHook'
   if (material.onBeforeRender !== defaultMaterialHook) return 'materialHook'
-  if (material.clippingPlanes !== null && material.clippingPlanes.length > 0) return 'clipPlanes'
+  if (material.clipIntersection === true) return 'clipIntersection'
   return null
 }
 
@@ -121,6 +123,12 @@ export function holdsSampler(e: UniformEntry): boolean {
 }
 
 const LIGHT_IDS = new Set<string | number>(LIGHT_UNIFORMS)
+/**
+ * Entries every material uploads whatever their uniform object: three gives every material the one
+ * clipping uniform object (WebGLClipping's `uniform`) and points its value at that material's own
+ * projected planes before each upload.
+ */
+const ALWAYS_IDS = new Set<string | number>(['clippingPlanes'])
 
 interface ProgPlan {
   mats: Map<object, { uniforms: Record<string, unknown>; list: readonly UniformEntry[] }>
@@ -175,7 +183,7 @@ export class ProgramPlans {
     if (!p) return list.slice()
     const c = this.mats.get(material)
     if (c && c.program === program && c.gen === p.gen && c.list === list) return c.out
-    const out = list.filter((e) => holdsSampler(e) || (!LIGHT_IDS.has(e.id) && (p.shared.get(e.id) ?? null) === null))
+    const out = list.filter((e) => holdsSampler(e) || ALWAYS_IDS.has(e.id) || (!LIGHT_IDS.has(e.id) && (p.shared.get(e.id) ?? null) === null))
     this.mats.set(material, { program, gen: p.gen, list, out })
     return out
   }
@@ -238,6 +246,8 @@ interface Call {
 }
 
 const _v3 = new THREE.Vector3()
+const _plane = new THREE.Plane()
+const _viewNormal = new THREE.Matrix3()
 
 /**
  * installRetained wraps the renderer's `render`, `renderBufferDirect` and render lists' `push`, and the
@@ -396,7 +406,9 @@ export function installRetained(renderer: THREE.WebGLRenderer): void {
     if (envSrc !== rec.envSrc || (envSrc !== null && (envSrc.version !== rec.envVer || pmrem))) return 'env'
     if (mp.envMap !== rec.envMap) return 'env'
     if (m.fog === true && mp.fog !== scene.fog) return 'fog'
-    if (mp.numClippingPlanes !== undefined && mp.numClippingPlanes !== 0) return 'clip'
+    const planes = m.clippingPlanes
+    const nPlanes = renderer.localClippingEnabled && planes !== null && planes.length > 0 ? planes.length : 0
+    if (mp.numClippingPlanes !== undefined && (mp.numClippingPlanes !== nPlanes || mp.numIntersection !== 0)) return 'clip'
     const g = it.geometry
     if (g.index !== rec.index) return 'geometry'
     const attrs = g.attributes as Record<string, unknown>
@@ -482,6 +494,24 @@ export function installRetained(renderer: THREE.WebGLRenderer): void {
         if (fog && m.fog === true) {
           fog.color.getRGB(mU.fogColor.value as THREE.Color, unlitSpace)
           if ((fog as THREE.Fog).isFog) { mU.fogNear.value = (fog as THREE.Fog).near; mU.fogFar.value = (fog as THREE.Fog).far } else if ((fog as THREE.FogExp2).isFogExp2) mU.fogDensity.value = (fog as THREE.FogExp2).density
+        }
+        const planes = m.clippingPlanes
+        if (renderer.localClippingEnabled && planes !== null && planes.length > 0) {
+          // WebGLClipping.setState + projectPlanes, for a material with its own planes and no global ones
+          const n = planes.length
+          let dst = mp.clippingState ?? null
+          if (dst === null || dst.length < n * 4) dst = new Float32Array(n * 4)
+          const view = camera.matrixWorldInverse
+          _viewNormal.getNormalMatrix(view)
+          for (let p = 0, p4 = 0; p !== n; ++p, p4 += 4) {
+            _plane.copy(planes[p]).applyMatrix4(view, _viewNormal)
+            _plane.normal.toArray(dst, p4)
+            dst[p4 + 3] = _plane.constant
+          }
+          const u = mU.clippingPlanes
+          u.value = dst
+          u.needsUpdate = true
+          mp.clippingState = dst
         }
         refreshStandard(mU, m, mp)
         if (first) {

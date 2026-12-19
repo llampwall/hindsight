@@ -85,7 +85,13 @@ describe('retainedEligible', () => {
     const mh = m(); mh.onBeforeRender = () => {}
     expect(retainedEligible(mesh, mh, geo)).toBe('materialHook')
     const clip = m(); clip.clippingPlanes = [new THREE.Plane()]
-    expect(retainedEligible(mesh, clip, geo)).toBe('clipPlanes')
+    expect(retainedEligible(mesh, clip, geo)).toBeNull()
+    clip.clipIntersection = true
+    expect(retainedEligible(mesh, clip, geo)).toBe('clipIntersection')
+    const writer = m(); writer.stencilWrite = true; writer.stencilFunc = THREE.AlwaysStencilFunc
+    expect(retainedEligible(mesh, writer, geo)).toBeNull()
+    const tester = m(); tester.stencilWrite = true; tester.stencilFunc = THREE.NotEqualStencilFunc
+    expect(retainedEligible(mesh, tester, geo)).toBe('stencil')
     const t = m(); t.transparent = true
     expect(retainedEligible(mesh, t, geo)).toBe('transparent')
   })
