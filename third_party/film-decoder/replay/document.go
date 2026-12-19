@@ -496,4 +496,10 @@ type ReplayDocument struct {
 	// seconde que la recuisson selective (lot 4.4) interroge — un artefact dont seule la
 	// `publication` a bouge se republie depuis les faits au lieu de se redecoder.
 	Layers map[string]string `json:"layers,omitempty"`
+	// RoundClock is the round clock the film itself replicates (game-engine-round-timer-component,
+	// and the overtime clock under the same shape), published as change points (cf.
+	// document_round_clock.go). LOCAL-CHANGE (infinite-theater-3d, round-clock): absent when the
+	// caller provides no samples (a film without the component, or a caller that has not wired this
+	// layer yet) — never reconstructed from objective carries or any other derived signal.
+	RoundClock *RoundClock `json:"roundClock,omitempty"`
 }

@@ -4729,3 +4729,24 @@ package replay
 //	LE PARC         un artefact 157 : verdict `a republier` (a pad reads occupied about 30 s early;
 //	                no overshield values, only the held interval; and, for films hitting the view-A
 //	                genres above, a tick dropped after those messages).
+//
+// v159 (2026-12-18, LOCAL-CHANGE infinite-theater-3d, round-clock) : the film's own round clock.
+//
+//	`roundClock`    the game engine entity's round timer (game-engine-round-timer-component, i5)
+//	                and overtime clock (game-engine-sudden-death-time-left-component, i6),
+//	                published as change points (document_round_clock.go, `BuildRoundClock`):
+//	                a frame, the remaining and limit seconds (already dequantized) and the raw
+//	                R(5) rate code (1 stopped, 6 running at 1.0x, other codes other speeds not
+//	                interpreted here). The decoder already reads and drops these bits
+//	                (internal/grammar/vitality.go decodeGameEngineRoundTimer,
+//	                internal/grammar/components_game_engine.go consumeGameEngineSuddenDeath) —
+//	                this change only republishes them, through `CompResult.RoundTimerOf()` and
+//	                `GameEngineHook`. Absent when the caller passes no samples: no caller in this
+//	                repo's build pipeline is wired to `BuildRoundClock` yet (docs/TODO.md);
+//	                a film without the component also publishes nothing.
+//
+//	CE QUI MONTE    `SchemaVersion` 158 -> 159.
+//
+//	LE PARC         un artefact 158 : verdict `a republier` une fois un appelant branche sur
+//	                `BuildRoundClock` (aucun ne l'est a ce schema) — jusque-la, tous les artefacts
+//	                republient simplement sans `roundClock`, comme avant.
