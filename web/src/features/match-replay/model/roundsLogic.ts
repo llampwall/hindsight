@@ -80,10 +80,54 @@
  * variant), and the error would be AHEAD by a few seconds, not by thirty. One does not correct
  * what one has not measured: the day a film shows it, it is here that one will have to come back.
  */
+import type { ReplayRoundClockReady } from '@/lib/replay/replayNormalize'
 import {
   teamRoundScoreAtFrame,
   type ReplayScoreTimelineReady,
 } from '@/lib/replay/scoreTimeline'
+
+/**
+ * Per-document cache of the round clock's reset frames (`resetFramesOf`): the main clock's own
+ * `t` of each point whose `remainingS` is greater than the PREVIOUS point's — the instant the
+ * game parks the previous round's clock and starts the new one's (defect 2026-12-18: the
+ * scoreTimeline's `ScoreRound` carries no start-frame field of its own, generated.ts, so without
+ * this the round only "opens" once someone scores in it). Memoized on the `roundClock` object
+ * (one per document), computed once, never per frame.
+ */
+const resetFramesCache = new WeakMap<ReplayRoundClockReady, readonly number[]>()
+
+function resetFramesOf(roundClock: ReplayRoundClockReady): readonly number[] {
+  let frames = resetFramesCache.get(roundClock)
+  if (frames) return frames
+  const out: number[] = []
+  const points = roundClock.points
+  for (let i = 1; i < points.length; i++) {
+    if (points[i].remainingS > points[i - 1].remainingS) out.push(points[i].t)
+  }
+  frames = out
+  resetFramesCache.set(roundClock, frames)
+  return frames
+}
+
+/**
+ * mainClockRoundAt: the round index (0-based) the main round clock is in at `frame` — the count
+ * of resets (`resetFramesOf`) at or before `frame`. Binary search over the memoized list, no
+ * per-frame allocation. Null without a usable round clock (absent, or no points at all).
+ * INFERRED: the clock's reset count lines up 1:1 with the scoreTimeline's own `round` numbering
+ * (round 0 before the first reset, round 1 from the first reset, and so on).
+ */
+export function mainClockRoundAt(roundClock: ReplayRoundClockReady | undefined, frame: number): number | null {
+  if (!roundClock || roundClock.points.length === 0) return null
+  const resets = resetFramesOf(roundClock)
+  let lo = 0
+  let hi = resets.length
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (resets[mid] <= frame) lo = mid + 1
+    else hi = mid
+  }
+  return lo
+}
 
 /** The winning camp of a round, from the point of view of the player of the page. */
 export type RoundWinner = 'ally' | 'enemy'
@@ -175,14 +219,33 @@ export interface CurrentRound {
  * counter). In the inter-round window — between the end of a round and the beginning of the
  * next — it is still the PREVIOUS round: its counter holds until the resume.
  * A single-round mode returns `{index: 1, count: 1}`.
+ *
+ * `roundClock` (optional), WHEN the document has one, takes over: the round the frame is in is
+ * `mainClockRoundAt`'s reset count, not the round of the last started step. This opens a new
+ * round the instant the game parks the previous clock and starts the next one, instead of
+ * waiting for either side's first score in it; otherwise (no `roundClock`, or no per-round data
+ * in `timeline`, both covered by `rounds.length === 0` above) behavior is exactly the prior,
+ * score-step-based reading. The scoreTimeline carries no round start-frame field of its own
+ * (`ScoreRound`, generated.ts) to prefer instead.
  */
 export function currentRoundAtFrame(
   timeline: ReplayScoreTimelineReady | undefined,
   frame: number,
+  roundClock?: ReplayRoundClockReady,
 ): CurrentRound | null {
   if (!timeline) return null
   const rounds = orderedRounds(timeline)
   if (rounds.length === 0) return null
+  const clockRound = mainClockRoundAt(roundClock, frame)
+  if (clockRound !== null) {
+    const count = Math.max(clockRound + 1, rounds.length)
+    if (count <= 1) return null
+    // The round's own number, from the played round at that index when it has started scoring
+    // yet (rounds[].round may differ from its position if a round is skipped in the published
+    // list); else the clock's own index, for a round with no points at all so far.
+    const round = rounds[clockRound]?.round ?? clockRound
+    return { round, index: clockRound + 1, count }
+  }
   let idx = 0
   for (let i = 0; i < rounds.length; i++) {
     if (rounds[i].start <= frame) idx = i

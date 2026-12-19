@@ -70,6 +70,7 @@
  * PURE module: no React, no DOM, no color.
  */
 import type { FilmAllegiance } from '@/lib/replay/filmAllegiance'
+import type { ReplayRoundClockReady } from '@/lib/replay/replayNormalize'
 import {
   scoreAtFrame,
   teamRoundScoreAtFrame,
@@ -138,6 +139,7 @@ export function readScoreBanner(
   timeline: ReplayScoreTimelineReady | undefined,
   film: ScoreBannerFilm,
   frame: number,
+  roundClock?: ReplayRoundClockReady,
 ): ScoreBannerReading | null {
   if (!timeline || timeline.teams.length === 0) return null
   if (timeline.teams.some((t) => t.teamId == null)) return null
@@ -150,7 +152,7 @@ export function readScoreBanner(
   // The current round commands the WHOLE banner: the numerator (round score, reset to
   // zero at each round) AND the denominator (round ceiling). `cur === null` — no
   // round ventilated — falls back to the total of the match: graceful degradation, not a misreading.
-  const cur = currentRoundAtFrame(timeline, frame)
+  const cur = currentRoundAtFrame(timeline, frame, roundClock)
   const allyScore = cur
     ? teamRoundScoreAtFrame(timeline, allyId, cur.round, frame)
     : teamScoreAtFrame(timeline, allyId, frame)

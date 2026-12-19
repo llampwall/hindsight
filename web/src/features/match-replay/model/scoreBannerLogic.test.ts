@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it } from 'vitest'
 import { normalizeScoreTimeline, type ReplayScoreTimelineReady } from '@/lib/replay/scoreTimeline'
+import type { ReplayRoundClockReady } from '@/lib/replay/replayNormalize'
 import { hillHoldFill, readScoreBanner, type ScoreBannerFilm } from './scoreBannerLogic'
 
 // Camp 0 is the watched player's, camp 1 the opponent.
@@ -98,5 +99,72 @@ describe('score bar fill per mode', () => {
       teams: [{ teamId: 0, total: steps([[100, 2]]), rounds: [] }, { teamId: 1, total: [], rounds: [] }],
     })
     expect(readScoreBanner(tl, film, 100)!.ally.fill).toBe(0.5)
+  })
+})
+
+describe('readScoreBanner with roundClock (defect 2026-12-18: the round number does not wait for either side\'s first score in it)', () => {
+  const clockPt = (t: number, remainingS: number, limitS: number, rate: number) => ({ t, remainingS, limitS, rate })
+
+  it('a document without roundClock gives exactly today\'s (score-step-based) banner values', () => {
+    // Round 1 (0) is published for both teams; round 2 (1) opens only once team 1 scores,
+    // at frame 200 — the old, pre-fix rule, which `readScoreBanner` must still produce without
+    // a roundClock argument.
+    const tl = timeline({
+      teams: [
+        { teamId: 0, total: steps([[10, 10], [50, 100]]), rounds: [{ round: 0, points: steps([[10, 10], [50, 100]]) }] },
+        { teamId: 1, total: steps([[20, 5], [200, 30]]), rounds: [{ round: 0, points: steps([[20, 5]]) }, { round: 1, points: steps([[200, 30]]) }] },
+      ],
+    })
+    // Before round 2 opens (no roundClock passed): still round 1, frozen at its last step.
+    let r = readScoreBanner(tl, film, 150)!
+    expect(r.ally).toEqual({ teamId: 0, score: 100, fill: 1 })
+    expect(r.enemy.score).toBe(5)
+    expect(r.round).toEqual({ index: 1, count: 2 })
+    // Round 2 opens the instant team 1's first round-2 step lands.
+    r = readScoreBanner(tl, film, 210)!
+    expect(r.ally.score).toBe(0) // ally has no round-2 points
+    expect(r.enemy.score).toBe(30)
+    expect(r.round).toEqual({ index: 2, count: 2 })
+  })
+
+  it('two-round timeline with roundClock: a frame just after the reset shows 0 to 0, not round 1\'s stale final', () => {
+    const roundClock: ReplayRoundClockReady = {
+      points: [clockPt(0, 300, 300, 6), clockPt(1000, 141, 300, 6), clockPt(10065, 300, 300, 1)],
+      overtime: [],
+    }
+    const tl = timeline({
+      teams: [
+        { teamId: 0, total: steps([[100, 50], [200, 100]]), rounds: [{ round: 0, points: steps([[100, 50], [200, 100]]) }] },
+        { teamId: 1, total: steps([[150, 30], [250, 80]]), rounds: [{ round: 0, points: steps([[150, 30], [250, 80]]) }] },
+      ],
+    })
+    // Before the reset: round 1, as before.
+    let r = readScoreBanner(tl, film, 5000, roundClock)!
+    expect(r.ally.score).toBe(100)
+    expect(r.enemy.score).toBe(80)
+    // Just after the reset (frame 10100): round 2 is open (the clock says so), but neither
+    // side has scored in it yet — 0 to 0, not round 1's frozen 100/80.
+    r = readScoreBanner(tl, film, 10100, roundClock)!
+    expect(r.ally).toEqual({ teamId: 0, score: 0, fill: 0 })
+    expect(r.enemy).toEqual({ teamId: 1, score: 0, fill: 0 })
+    expect(r.round).toEqual({ index: 2, count: 2 })
+  })
+
+  it('two-round timeline with roundClock: a later frame shows round 2\'s own points only, never round 1\'s', () => {
+    const roundClock: ReplayRoundClockReady = {
+      points: [clockPt(0, 300, 300, 6), clockPt(5000, 150, 300, 6), clockPt(10065, 300, 300, 1)],
+      overtime: [],
+    }
+    const tl = timeline({
+      teams: [
+        { teamId: 0, total: steps([[100, 50], [200, 100], [11000, 125]]), rounds: [{ round: 0, points: steps([[100, 50], [200, 100]]) }, { round: 1, points: steps([[11000, 25]]) }] },
+        // Team 1 has not scored at all in round 2 yet.
+        { teamId: 1, total: steps([[150, 30], [250, 80]]), rounds: [{ round: 0, points: steps([[150, 30], [250, 80]]) }] },
+      ],
+    })
+    const r = readScoreBanner(tl, film, 11500, roundClock)!
+    expect(r.ally).toEqual({ teamId: 0, score: 25, fill: 0.25 }) // round 2's own 25, never round 1's 100
+    expect(r.enemy).toEqual({ teamId: 1, score: 0, fill: 0 }) // silent in round 2 so far: 0, not round 1's 80
+    expect(r.round).toEqual({ index: 2, count: 2 })
   })
 })
