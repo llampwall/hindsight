@@ -153,11 +153,16 @@ export function readScoreBanner(
   // zero at each round) AND the denominator (round ceiling). `cur === null` — no
   // round ventilated — falls back to the total of the match: graceful degradation, not a misreading.
   const cur = currentRoundAtFrame(timeline, frame, roundClock)
+  // On a bonus round (`cur.chainRounds` holding more than the one in-progress round), the shown
+  // score is the SUM over the chain: the scoring round(s) before it, already closed (their
+  // `teamRoundScoreAtFrame` reading is their final, frozen score), plus the bonus round's own
+  // points so far. A genuine round has `chainRounds === [cur.round]`, so the sum is exactly
+  // today's single read.
   const allyScore = cur
-    ? teamRoundScoreAtFrame(timeline, allyId, cur.round, frame)
+    ? cur.chainRounds.reduce((sum, r) => sum + teamRoundScoreAtFrame(timeline, allyId, r, frame), 0)
     : teamScoreAtFrame(timeline, allyId, frame)
   const enemyScore = cur
-    ? teamRoundScoreAtFrame(timeline, enemyId, cur.round, frame)
+    ? cur.chainRounds.reduce((sum, r) => sum + teamRoundScoreAtFrame(timeline, enemyId, r, frame), 0)
     : teamScoreAtFrame(timeline, enemyId, frame)
   const target = cur ? roundTargetOf(timeline) : victoryTarget(timeline, allyId, enemyId)
   // A hill mode (King of the Hill) whose artifact carries the hold series: the bar is the
