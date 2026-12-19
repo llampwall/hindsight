@@ -30,6 +30,7 @@ import type { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
 import { framesPerSecond, frameToMs } from '@/lib/replay/replayLogic'
 import { loadScopeLensBitmaps, setScopeLensSubjects } from './scopeLens3d'
 import { FirstPersonArms3d, type GadgetInUse } from './firstPersonArms3d'
+import { firstPersonUseFamilies } from './equipmentUse3d_logic'
 import { FP_SQUISH_MARK } from './fpDepth3d'
 import { boneNamed, carriedFamilies, HeldGadget, markerFor, ORIGIN_MARKER, placementOf, staysOnUseMarker, type ArmorChoice, type GadgetLook, type HeldTables } from './heldEquipment3d'
 import { firstPersonFolder } from './firstPersonRig3d'
@@ -1565,7 +1566,12 @@ export class ReplayScene3d implements Replay3DExportSource {
     const doc = this.doc
     if (!models || !doc) return []
     try {
-      const families = carriedFamilies(doc)
+      const carried = carriedFamilies(doc)
+      // The families whose use clip shows the gadget in the first-person hand. Not the carried list:
+      // a power-up (`powerup_camo`) is carried equipment, never in `abilities` (628442198 warmed
+      // nothing for it, and the hand copy still linked in a draw: e67b8f52, 649 ms).
+      const used = firstPersonUseFamilies(doc)
+      const families = [...new Set([...carried, ...used])]
       if (families.length === 0) return []
       const deadline = performance.now() + EFFECT_POOLS_WAIT_MS
       const left = () => Math.max(0, deadline - performance.now())
@@ -1579,17 +1585,20 @@ export class ReplayScene3d implements Replay3DExportSource {
         const key = models.modelKey(family)
         if (!model || !key) continue
         if (this.armory) await Promise.race([this.armory.paintObject(key, model), new Promise((resolve) => setTimeout(resolve, left()))])
-        const holder = new THREE.Group()
-        holder.name = `gadget-warm:${family}`
-        holder.visible = false
-        this.scene.add(holder)
-        new HeldGadget(() => this.camoInMatch()).show(model, holder, ORIGIN_MARKER, 0, this.gadgetLook(family, tables))
-        holders.push(holder)
+        if (carried.includes(family)) {
+          const holder = new THREE.Group()
+          holder.name = `gadget-warm:${family}`
+          holder.visible = false
+          this.scene.add(holder)
+          new HeldGadget(() => this.camoInMatch()).show(model, holder, ORIGIN_MARKER, 0, this.gadgetLook(family, tables))
+          holders.push(holder)
+        }
         // The first-person copy (`FirstPersonArms3d.showGadget`, in the left hand during its use clip)
         // is the same copy with the rig's depth squish (`fpDepth3d`), a program of its own: a holder
         // marked as the first-person view makes `HeldGadget` squish it, so the warm-up links it
         // (seen 2026-12-18: the camo module's mat_28f4f7ce linked in a draw, 3.35 s).
-        if (placementOf(tables, family)?.use) {
+        const placement = placementOf(tables, family)
+        if (placement?.use && (used.includes(family) || staysOnUseMarker(placement))) {
           const fp = new THREE.Group()
           fp.name = `gadget-warm-fp:${family}`
           fp.visible = false

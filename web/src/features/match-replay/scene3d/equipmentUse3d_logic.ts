@@ -146,6 +146,27 @@ export function firstPersonUses(
   return out
 }
 
+/**
+ * firstPersonUseFamilies — the equipment families whose use plays a first-person clip in this match
+ * (`firstPersonUses`: carried equipment with a clip, and the grapple), deduplicated in first-seen
+ * order. Their gadget hangs in the first-person hand (`FirstPersonArms3d.showGadget`), so the load
+ * warms its first-person copy. Power-ups (`powerup_camo`) are here: they are carried equipment, not
+ * the `abilities` `carriedFamilies` reads.
+ */
+export function firstPersonUseFamilies(doc: {
+  readonly carriedEquipment?: readonly { readonly r: number; readonly uses: readonly number[] }[]
+  readonly abilityLabels?: Readonly<Record<string, { readonly family?: string } | undefined>>
+  readonly grappleLines?: readonly unknown[]
+}): string[] {
+  const out = new Set<string>()
+  for (const c of doc.carriedEquipment ?? []) {
+    const family = doc.abilityLabels?.[String(c.r)]?.family ?? ''
+    if (FP_USE_ACTION[family] && c.uses.length > 0) out.add(family)
+  }
+  if ((doc.grappleLines?.length ?? 0) > 0) out.add('grapple')
+  return [...out]
+}
+
 /** lastStartedAt — the index of the last entry of `list` (sorted by `key`) at or before `frame`, -1 when none. */
 export function lastStartedAt<T>(list: readonly T[], frame: number, key: (v: T) => number): number {
   let lo = 0

@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import {
   dodgeShots,
   evadeDirection,
+  firstPersonUseFamilies,
   firstPersonUses,
   FP_GRAPPLE_FIRE_ACTION,
   FP_USE_ACTION,
@@ -46,6 +47,18 @@ describe('dodgeShots', () => {
     const out = dodgeShots(bursts, (slot) => (slot === 4 ? null : 0))
     expect(out.get(2)).toEqual([{ t: 10, dir: 'front' }, { t: 40, dir: 'left' }])
     expect(out.has(4)).toBe(false)
+  })
+})
+
+describe('firstPersonUseFamilies', () => {
+  it('lists carried families with a clip and at least one use, plus the grapple when it fired', () => {
+    const d = {
+      carriedEquipment: [{ r: 1, uses: [10] }, { r: 2, uses: [] }, { r: 1, uses: [20] }, { r: 3, uses: [5] }],
+      abilityLabels: { '1': { family: 'powerup_camo' }, '2': { family: 'repulsor' }, '3': { family: 'no_clip' } },
+      grappleLines: [{}],
+    }
+    expect(firstPersonUseFamilies(d)).toEqual(['powerup_camo', 'grapple'])
+    expect(firstPersonUseFamilies({ carriedEquipment: [], abilityLabels: {} })).toEqual([])
   })
 })
 
