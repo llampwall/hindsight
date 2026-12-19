@@ -155,6 +155,11 @@ export class WeaponModels {
     return this.held.get()
   }
 
+  /** heldTablesRead: `heldTables` once the index is read (null when absent). */
+  heldTablesRead(): Promise<HeldTables | null> {
+    return this.held.read()
+  }
+
   /** padOffset: how a pad holds the model of weapon or equipment family id, null when not known (yet). */
   padOffset(id: string): PadOffset | null {
     const key = this.modelKey(id)
