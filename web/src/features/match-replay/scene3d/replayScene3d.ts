@@ -2027,7 +2027,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.arms?.glowAnimation.update(seconds)
   }
 
-  /** setFovPreference applies the game's field-of-view setting (horizontal degrees at 16:9): the camera's base vertical field. */
+  /** setFovPreference applies the game's field-of-view setting (degrees, the camera's horizontal angle at 4:3): the camera's base vertical field. */
   setFovPreference(gameFovDeg: number): void {
     this.gameFovDeg = gameFovDeg
     this.scopeView.setBaseFov(this.camera, verticalFovOf(gameFovDeg))
