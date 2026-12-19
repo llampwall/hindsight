@@ -37,6 +37,7 @@ import { setInstanceCount } from './instanceCount3d'
 import { FP_DEPTH_SCALE, squishMaterial } from './fpDepth3d'
 import { indexReads, libraryTexture } from './indexField3d'
 import { markLive } from './liveUpload3d'
+import { PARTICLE_FADE_DEPTH } from './nearFadeDepth3d'
 import { shieldExposure } from './shieldGenerator3d'
 import { makeWaterProbe, sharedWaterSnapshot } from './water3d'
 import {
@@ -258,8 +259,12 @@ uniform vec2 uSpriteShift;
 // effectSizeScaleInverse and pvFovScale (near) or lodScale (far), engine values the tags do not
 // carry. HaloInfinite.exe 0x14057ee40 fills them (CONFIRMED): effectSizeScaleInverse = 1 / the
 // effect instance's scale (+0x34, m_effectSizeScale, default 1 at 0x140144e74), fadeDepthMultiplier = 1 / max(view
-// +0x17a20, 0.0001) (writer not traced, docs/TODO.md), pvFovScale 1 unzoomed; taken as 1 here.
+// +0x17a20, 0.0001), where view +0x17a20 = 1 / max(0.001, verticalAngle / 0.86) (0x1405571e0):
+// uFadeDepth (nearFadeDepth3d). pvFovScale 1 unzoomed, effectSizeScaleInverse 1; taken as 1 here.
 uniform vec4 uNearFar;
+// uFadeDepth: fadeDepthMultiplier, the drawing camera's vertical angle (radians) / 0.86, one shared
+// uniform set at each render of the scene (nearFadeDepth3d.PARTICLE_FADE_DEPTH). Near fade only.
+uniform float uFadeDepth;
 // uCameraOffset: the system's camera offset times its size scale (cameraOffsetOf). The particle vertex
 // programs move each particle's world center P to P - normalize(cameraPos - P) * cameraOffset *
 // sizeScale before the billboard or mesh is built around it (cbParticleCachedConstants.cameraOffset
@@ -380,7 +385,7 @@ void main() {
   // gl_Position.w is the vertex's view depth under the perspective camera (uNearFar).
   float depth = gl_Position.w;
   vNearFar = 1.0;
-  if (uNearFar.y > 0.0) vNearFar *= clamp((depth - uNearFar.x) / uNearFar.y, 0.0, 1.0);
+  if (uNearFar.y > 0.0) vNearFar *= clamp((depth * uFadeDepth - uNearFar.x) / uNearFar.y, 0.0, 1.0);
   if (uNearFar.w > 0.0) vNearFar *= clamp((uNearFar.z - depth) / uNearFar.w, 0.0, 1.0);
   if (uEdgeFade.x > 0.5) {
     vec3 eyeToP = center + camShift - cameraPosition;
@@ -1411,6 +1416,7 @@ export function materialOf(s: IdleSystem, files: EffectFiles, mode: Pool['mode']
     uPaletteDepth: { value: Math.max(1, paletteTex.layers) },
     uSingleChannel: { value: num(c, 'singleChannelColor') },
     uNearFar: nearFarUniform(s),
+    uFadeDepth: PARTICLE_FADE_DEPTH,
     uCameraOffset: cameraOffsetUniform(s),
     uExposure: { value: 1 },
   }
