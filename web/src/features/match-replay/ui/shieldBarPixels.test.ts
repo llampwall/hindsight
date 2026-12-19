@@ -63,9 +63,10 @@ describe.skipIf(!served?.hud?.[SHIELD_SCREEN])('the full-shield bar, pixel for p
     keys.set(b, key)
     return key as unknown as CanvasImageSource & { width: number; height: number }
   }
-  const quads = barQuadsOnQuad(shieldBarQuads(part, { shield: 1, brokenAgeMs: null, chase: 1 }, size)!)
+  // A skipped suite's body still runs when the tests are collected: with no served set, build nothing.
+  const quads = part ? barQuadsOnQuad(shieldBarQuads(part, { shield: 1, brokenAgeMs: null, chase: 1 }, size)!) : []
   // One pixel a unit over the 940 x 80 quad.
-  const r = rasterizeQuads(quads, images, { x: 0, y: 0, w: 940, h: 80 }, 1)
+  const r = part ? rasterizeQuads(quads, images, { x: 0, y: 0, w: 940, h: 80 }, 1) : (null as never)
 
   /** A native-size quad's program output at the quad's pixel (px, py), texel-exact: premultiplied rgb and a. */
   const programAt = (q: ShieldLightQuad, px: number, py: number): [number, number, number, number] => {
