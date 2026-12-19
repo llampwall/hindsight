@@ -51,6 +51,8 @@ import { readStoredFlag, subscribePreference, subscribeReset } from '../settings
  *    pass from their own list, the hidden placed objects' entries at 0 (`mapCull3d`); off, three's list
  *  - fastDraw: off by default; on, eligible opaque MeshStandardMaterial draws of the main camera skip three's
  *    generic per-draw setup and issue the same GL work through a lean path (`fastDraw3d`); off, three's own
+ *  - retained: off by default; on, recorded opaque MeshStandardMaterial meshes of the main camera's render calls are
+ *    replayed from our own sorted list (`retained3d`, docs/RETAINED-RENDERER.md); off, three draws them
  *  - pixelRatio: a number forces the drawing buffer's pixel ratio; null keeps the view's own
  */
 
@@ -92,6 +94,7 @@ export interface PerfToggles {
   mapLampGobos: boolean
   mapCull: boolean
   fastDraw: boolean
+  retained: boolean
   pixelRatio: number | null
 }
 
@@ -138,10 +141,12 @@ export const PERF_TOGGLES_DEFAULT: Readonly<PerfToggles> = Object.freeze({
   mapCull: true,
   // Off by default: the prototype of our own per-draw path (`fastDraw3d`), measured live by the lead first.
   fastDraw: false,
+  // Off by default: plan A's retained draw block (`retained3d`), measured live by the lead first.
+  retained: false,
   pixelRatio: null,
 })
 
-const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'mapCull', 'fastDraw'] as const
+const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'mapCull', 'fastDraw', 'retained'] as const
 
 /** The pixel ratios accepted from the console. */
 const RATIO_MIN = 0.25

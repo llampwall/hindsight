@@ -19,6 +19,7 @@ import * as THREE from 'three'
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
 import { installEmissionMarks } from './emissionMark3d'
 import { installFastDraw } from './fastDraw3d'
+import { installRetained } from './retained3d'
 import { installFirstDrawWatch } from './firstDraws3d'
 import { installFirstPersonSquish } from './fpDepth3d'
 import { installGpuHeartbeat } from './gpuHeartbeat3d'
@@ -84,6 +85,9 @@ export function getSessionRenderer(): THREE.WebGLRenderer {
     // Our own per-draw path for eligible opaque MeshStandardMaterial draws (`fastDraw3d`, the `fastDraw`
     // knob, off by default). Installed last so it is the outermost wrapper of `renderBufferDirect`.
     installFastDraw(renderer)
+    // The retained draw block (`retained3d`, the `retained` knob, off by default; docs/RETAINED-RENDERER.md).
+    // Installed after fastDraw so it is the outermost wrapper of `renderBufferDirect`.
+    installRetained(renderer)
     // The one-time programs of every map's probe capture start linking now, while the map downloads.
     prewarmSessionPrograms(renderer)
   }

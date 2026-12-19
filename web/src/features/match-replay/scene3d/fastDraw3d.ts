@@ -130,13 +130,13 @@ export function drawSpan(geometry: THREE.BufferGeometry, group: { start: number;
   return [start, count]
 }
 
-interface Uniform { value: unknown; needsUpdate?: boolean }
-type Uniforms = Record<string, Uniform>
+export interface Uniform { value: unknown; needsUpdate?: boolean }
+export type Uniforms = Record<string, Uniform>
 interface ProgramUniforms { setValue(gl: WebGL2RenderingContext, name: string, value: unknown, textures?: unknown): void; seq: unknown[] }
 interface Program { program: WebGLProgram; getUniforms(): ProgramUniforms }
 interface UploadCtor { upload(gl: WebGL2RenderingContext, seq: unknown[], values: Uniforms, textures: unknown): void }
 interface Textures { resetTextureUnits(): void }
-interface MatProps {
+export interface MatProps {
   currentProgram?: Program
   __version?: number
   needsLights?: boolean
@@ -178,7 +178,7 @@ interface Entry {
   geoGen: number
 }
 
-const LIGHT_UNIFORMS = ['ambientLightColor', 'lightProbe', 'directionalLights', 'directionalLightShadows', 'pointLights', 'pointLightShadows', 'spotLights', 'spotLightShadows', 'rectAreaLights', 'hemisphereLights']
+export const LIGHT_UNIFORMS = ['ambientLightColor', 'lightProbe', 'directionalLights', 'directionalLightShadows', 'pointLights', 'pointLightShadows', 'spotLights', 'spotLightShadows', 'rectAreaLights', 'hemisphereLights']
 
 const _e1 = new THREE.Euler()
 const _m1 = new THREE.Matrix4()
@@ -191,7 +191,7 @@ function refreshTransform(map: THREE.Texture, u: Uniform): void {
 }
 
 /** refreshStandard: r170 WebGLMaterials `refreshUniformsCommon` + `refreshUniformsStandard`, for a MeshStandardMaterial. */
-function refreshStandard(u: Uniforms, m: THREE.MeshStandardMaterial, mp: MatProps): void {
+export function refreshStandard(u: Uniforms, m: THREE.MeshStandardMaterial, mp: MatProps): void {
   u.opacity.value = m.opacity
   if (m.color) (u.diffuse.value as THREE.Color).copy(m.color)
   if (m.emissive) (u.emissive.value as THREE.Color).copy(m.emissive).multiplyScalar(m.emissiveIntensity)

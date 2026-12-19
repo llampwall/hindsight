@@ -38,11 +38,47 @@ function basisTranscoder(): Plugin {
   }
 }
 
+// three r170's WebGLRenderer keeps its parts in closure variables. The retained draw path
+// (src/features/match-replay/scene3d/retained3d.ts) needs a few of them: the current render state (its
+// lights version), the textures, and the current material id. This build-time patch adds one accessor
+// object after the renderer's first initGLContext(); nothing else in three changes. Listed in
+// third_party/README.md. A three upgrade that moves the anchor fails the build here rather than
+// turning the path off unseen. The dev server pre-bundles three without it and the tests load three
+// unbundled: there `__it3dInternals` is absent and the retained path stays off (three draws everything).
+const THREE_FILE = /[\\/]three[\\/]build[\\/]three\.module\.js$/
+const THREE_ANCHOR = '\t\tinitGLContext();\n\n\t\t// xr\n'
+const THREE_PATCH = [
+  '\t\tinitGLContext();',
+  '',
+  '\t\t// it3d (web/vite.config.ts threeInternals): the renderer parts our retained draw path reads.',
+  '\t\tthis.__it3dInternals = {',
+  '\t\t\tget renderState() { return currentRenderState; },',
+  '\t\t\tget textures() { return textures; },',
+  '\t\t\tget currentMaterialId() { return _currentMaterialId; },',
+  '\t\t\tset currentMaterialId( v ) { _currentMaterialId = v; },',
+  '\t\t};',
+  '',
+  '\t\t// xr',
+  '',
+].join('\n')
+
+function threeInternals(): Plugin {
+  return {
+    name: 'it3d-three-internals',
+    enforce: 'pre',
+    transform(code, id) {
+      if (!THREE_FILE.test(id.split('?')[0])) return null
+      if (code.split(THREE_ANCHOR).length !== 2) this.error('it3d-three-internals: the WebGLRenderer anchor is not in three.module.js exactly once (three upgraded?)')
+      return { code: code.replace(THREE_ANCHOR, THREE_PATCH), map: null }
+    },
+  }
+}
+
 // The server the dev proxy forwards to; IT3D_API_TARGET points a second dev server at another one.
 const apiTarget = process.env.IT3D_API_TARGET ?? 'http://127.0.0.1:8177'
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), basisTranscoder()],
+  plugins: [react(), tailwindcss(), basisTranscoder(), threeInternals()],
   // Opt-in perf build: IT3D_PERF_BUILD=1 at build time (tools/package.ps1 passes it through)
   // leaves the production bundle unminified, so function names survive for CPU profiles
   // (`node tools/theater.mjs profile`). Default builds stay minified as before.

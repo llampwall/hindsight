@@ -100,6 +100,7 @@ import { batchCulling, batchLayer, type LayerBatches } from './layerBatch3d'
 import { beginMapCullCapture, endMapCullCapture, mapCullState, mapCullWanted } from './mapCull3d'
 import { MapCullPyramid } from './mapCullPyramid3d'
 import { fastDrawFrame } from './fastDraw3d'
+import { retainedFrame } from './retained3d'
 import { drawnBy } from './surfaceProbe3d'
 import { warmUp3d } from './warmup3d'
 import { gameBloomWarmMaterials } from './gameBloom3d'
@@ -721,6 +722,8 @@ export class ReplayScene3d implements Replay3DExportSource {
   private mapCullKnob = true
   /** The console's `fastDraw` knob (`fastDraw3d`), applied to the perspective view's camera only. */
   private fastDrawKnob = false
+  /** The console's `retained` knob (`retained3d`), applied to the perspective view's camera only. */
+  private retainedKnob = false
   /** The depth pyramid test (`mapCullPyramid3d`), the flags' only source; its hook and programs are made with the scene. */
   private readonly mapCullPyramid: MapCullPyramid
   /**
@@ -2715,6 +2718,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     mapCullState.enabled = mapCullWanted(this.mapCullKnob, !top && this.mode !== 'orbit')
     this.mapCullPyramid.frame(this.camera, mapCullState.enabled)
     fastDrawFrame(this.fastDrawKnob, top ? null : this.camera)
+    retainedFrame(this.retainedKnob, top ? null : this.camera)
     if (top) top.draw({ composer: this.post.composer, players: this.topPlayers, dead: this.topDead, followed: this.topFollowed })
     else {
       this.top?.idle()
@@ -2891,6 +2895,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     batchCulling.fog = k.fogCull
     this.mapCullKnob = k.mapCull
     this.fastDrawKnob = k.fastDraw
+    this.retainedKnob = k.retained
     if (this.model && this.model.root.visible !== k.map) { this.model.root.visible = k.map; this.lighting.invalidateStaticShadows() }
     if (this.layer && this.layer.root.visible !== k.variant) { this.layer.root.visible = k.variant; this.lighting.invalidateStaticShadows() }
     if (k.backFaces !== this.backFacesShown) {
