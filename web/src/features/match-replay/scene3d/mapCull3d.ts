@@ -40,6 +40,37 @@ export const mapCullState = {
   forced: false,
   /** The console froze the test (`__it3dMapCull.freeze`): flags kept, nothing tested, until `unfreeze()`. */
   frozen: false,
+  /**
+   * The clip export is rendering (`beginMapCullCapture` .. `endMapCullCapture`, held by the scene's
+   * `beginExport` .. `endExport`): culling is off whatever the knob says, every placed object draws
+   * from three's full list. The export recomputes each frame at a fixed time, so an answer two frames
+   * old (the pyramid's readback) is wrong there and would drop geometry from the clip.
+   */
+  capturing: false,
+  /** Bumped at each capture's end: the pyramid treats its next frame as a cut (no answer from before is applied). */
+  captureEnds: 0,
+}
+
+/** mapCullWanted: culling for this frame: the knob is on, the view is one the test serves, and no export is rendering. */
+export function mapCullWanted(knob: boolean, view: boolean): boolean {
+  return knob && view && !mapCullState.capturing
+}
+
+/** beginMapCullCapture: the clip export starts rendering; culling is off until `endMapCullCapture`. The knob is untouched. */
+export function beginMapCullCapture(): void {
+  mapCullState.capturing = true
+  mapCullState.enabled = false
+}
+
+/**
+ * endMapCullCapture: the export ended (done, cancelled or failed). Every unit is drawn again and the
+ * pyramid starts fresh at its next frame, as after a cut: everything visible until a new answer lands.
+ */
+export function endMapCullCapture(): void {
+  if (!mapCullState.capturing) return
+  mapCullState.capturing = false
+  mapCullState.captureEnds++
+  cullUnits.setAll(true)
 }
 
 const afterMainPass = new Set<() => void>()
@@ -75,7 +106,7 @@ export function withMainScenePass<T>(render: () => T): T {
 
 /** swapActive: whether `target`'s draw now reads our list. */
 export function swapActive(target: CullTarget): boolean {
-  return mapCullState.enabled && mapCullState.mainPass && target.armed
+  return mapCullState.enabled && !mapCullState.capturing && mapCullState.mainPass && target.armed
 }
 
 /** The placed objects (units) and their visible flags, shared by every batch of the loaded map. */

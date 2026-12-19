@@ -96,7 +96,7 @@ import { BACK_FACE_NAME } from './backFaces3d'
 import { buildDepthPrepass, DEPTH_PREPASS_NAME, type DepthPrepass } from './depthPrepass3d'
 import { setLiveUploads } from './liveUpload3d'
 import { batchCulling, batchLayer, type LayerBatches } from './layerBatch3d'
-import { mapCullState } from './mapCull3d'
+import { beginMapCullCapture, endMapCullCapture, mapCullState, mapCullWanted } from './mapCull3d'
 import { MapCullPyramid } from './mapCullPyramid3d'
 import { drawnBy } from './surfaceProbe3d'
 import { warmUp3d } from './warmup3d'
@@ -2658,7 +2658,8 @@ export class ReplayScene3d implements Replay3DExportSource {
     // The batches' own draw list (`mapCull3d`) serves the perspective view's scene pass, never the
     // top-down view or the orbit (both see the whole map: the test would be pure cost). The depth
     // pyramid test (`mapCullPyramid3d`) sets its flags for this frame's camera, before the draw.
-    mapCullState.enabled = this.mapCullKnob && !top && this.mode !== 'orbit'
+    // Off while the clip export renders (`mapCullState.capturing`, `beginExport` .. `endExport`).
+    mapCullState.enabled = mapCullWanted(this.mapCullKnob, !top && this.mode !== 'orbit')
     this.mapCullPyramid.frame(this.camera, mapCullState.enabled)
     if (top) top.draw({ composer: this.post.composer, players: this.topPlayers, dead: this.topDead, followed: this.topFollowed })
     else {
@@ -2945,6 +2946,9 @@ export class ReplayScene3d implements Replay3DExportSource {
       this.povRestore = null
       this.cameraPlacement.povSegment = null
     }
+    // The export's frames are recomputed at fixed times: the hidden-map culling's late answers are
+    // wrong there, so every placed object draws until `endExport` (the export's `finally`).
+    beginMapCullCapture()
   }
   /**
    * hudLight: the HUD's additive light for `source` (`hudLight3d`), added over the view in linear
@@ -3220,7 +3224,12 @@ export class ReplayScene3d implements Replay3DExportSource {
       this.povRestore = null
       this.cameraPlacement.povSegment = null
     }
-    this.exportScene.endExport()
+    try {
+      this.exportScene.endExport()
+    } finally {
+      // Culling resumes fresh: everything drawn until the pyramid's first answer after the export.
+      endMapCullCapture()
+    }
   }
 
   /** The published origin's height above the floor for `xuid` (`measureOriginAboveFloor`), measured once per player. */
