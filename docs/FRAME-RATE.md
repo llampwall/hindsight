@@ -335,7 +335,7 @@ Recharge windows.
 | Window | fps, HUD painted | fps, HUD held | Late frames (gap over 2 refreshes), median pair delta (A/A spread) | Gap p95 | Main thread incl. HUD, p50 / p95 | Script p50 | Pairs in favor |
 |---|---|---|---|---|---|---|---|
 | Live Fire 343ac86b, 30 s (quiet rerun) | 42.5 to 48.4 | 50.0 to 55.2 | -24.9 points (7.3) | -12.8 ms (1.7) | -0.8 (0.6) / -11.2 ms (1.0) | -0.6 (0.6) | 6/6 on late, p95, streak |
-| Live Fire 84057a7d, 159 s (shield recharge, Dihil) | 44.5 to 54.0 | 64.2 to 72.6 | -44.8 points (9.2) | -12.7 ms (1.5) | -5.2 (2.0) / -12.0 ms (1.1) | -1.3 (1.1) | 6/6 on all but script (5/6) |
+| Live Fire 84057a7d, 159 s (shield recharge, the player who scored the 159.5 s kill) | 44.5 to 54.0 | 64.2 to 72.6 | -44.8 points (9.2) | -12.7 ms (1.5) | -5.2 (2.0) / -12.0 ms (1.1) | -1.3 (1.1) | 6/6 on all but script (5/6) |
 | Recharge 512155b9, 649 s (one pair, indicative) | 45.7 | 62.3 | 46.6% to 5.7% | 35.4 to 21.4 ms | 17.3 to 13.2 ms p50 | 15.7 to 13.2 | 1/1 |
 
 GPU p50 moved by 0.1 to 0.3 ms (inside the A/A spread). CONFIRMED: on both Live Fire windows the HUD hold clears the
