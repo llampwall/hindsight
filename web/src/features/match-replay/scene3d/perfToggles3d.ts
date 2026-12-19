@@ -55,6 +55,8 @@ import { readStoredFlag, subscribePreference, subscribeReset } from '../settings
  *  - shieldRepaintSkip: off by default, the Round 2 experiment (docs/FRAME-RATE.md); on, the shield
  *    screen skips a repaint whose inputs and landed GPU rasters are both those of its last paint (the
  *    same pixels), and the frame start polls the rasters' fences so they land without a paint
+ *  - shieldFastEncode: off by default, Round 2's second experiment; on, the shield screen's covering
+ *    layer is encoded with `srgb8Steps` (the same bytes as `srgb8`, without its pow per channel)
  *  - pixelRatio: a number forces the drawing buffer's pixel ratio; null keeps the view's own
  */
 
@@ -97,6 +99,7 @@ export interface PerfToggles {
   mapCull: boolean
   hudHold: boolean
   shieldRepaintSkip: boolean
+  shieldFastEncode: boolean
   pixelRatio: number | null
 }
 
@@ -143,10 +146,11 @@ export const PERF_TOGGLES_DEFAULT: Readonly<PerfToggles> = Object.freeze({
   mapCull: true,
   hudHold: false,
   shieldRepaintSkip: false,
+  shieldFastEncode: false,
   pixelRatio: null,
 })
 
-const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'mapCull', 'hudHold', 'shieldRepaintSkip'] as const
+const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'mapCull', 'hudHold', 'shieldRepaintSkip', 'shieldFastEncode'] as const
 
 /** The pixel ratios accepted from the console. */
 const RATIO_MIN = 0.25
@@ -186,6 +190,11 @@ export function hudHoldOn(): boolean {
 /** shieldRepaintSkipOn: the console's `shieldRepaintSkip` knob now (read at each shield paint and readback landing). */
 export function shieldRepaintSkipOn(): boolean {
   return typeof window !== 'undefined' && window.__it3dPerfToggles?.shieldRepaintSkip === true
+}
+
+/** shieldFastEncodeOn: the console's `shieldFastEncode` knob now (read once per shield raster encode). */
+export function shieldFastEncodeOn(): boolean {
+  return typeof window !== 'undefined' && window.__it3dPerfToggles?.shieldFastEncode === true
 }
 
 /** casterVerifyOn: the console's `casterVerify` knob now (read at each sight cast, without a full read of the knobs). */
