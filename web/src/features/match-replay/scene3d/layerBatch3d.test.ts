@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { BACK_FACE_NAME } from './backFaces3d'
 import { batchCulling, batchLayer, compactGeometry, fogCullDistance, kindOf, LAYER_BATCH_NAME } from './layerBatch3d'
+import { LevelBatch } from './levelBatch3d'
+import { applyForce, cullUnits, mapCullState, unitBounds, withMainScenePass } from './mapCull3d'
 import { drawnBy } from './surfaceProbe3d'
 
 /** A geometry reading `count` triangles out of a shared vertex buffer of 100 vertices, from `first`. */
@@ -189,6 +191,59 @@ describe('layerBatch3d', () => {
       expect(second.batched).toBe(firstBatched)
       expect(second.meshes.length).toBe(firstMeshCount)
       second.dispose()
+    } finally {
+      info.mockRestore()
+    }
+  })
+
+  it('registers a batch\'s instances with the map cull: one unit per source surface, its triangles and world box', () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+    try {
+      const root = new THREE.Group()
+      const { position, uv } = buffers()
+      const a = sharedGeometry(position, uv, 0, 4) // vertices 0..11: x 0..33
+      const b = sharedGeometry(position, uv, 12, 2) // vertices 12..17: x 36..51
+      const plain = new THREE.MeshStandardMaterial()
+      const placed = [place(root, a, plain, 0), place(root, a, plain, 100), place(root, b, plain, 200)]
+      const result = batchLayer(root)
+      const batch = result.meshes.find((m) => m.name === LAYER_BATCH_NAME) as LevelBatch
+      expect(batch).toBeInstanceOf(LevelBatch)
+      expect(batch.cullUnitOf).not.toBeNull()
+      expect(batch.cullUnitOf!.length).toBe(3)
+      expect(cullUnits.size).toBe(3)
+      for (const m of placed) expect(cullUnits.keys).toContain(m.uuid)
+      const unit = (m: THREE.Mesh) => cullUnits.keys.indexOf(m.uuid)
+      const { boxes, triangles } = unitBounds()
+      // The box is the compacted surface's, not the shared buffer's, placed where the surface stood.
+      expect(boxes[unit(placed[1]) * 6]).toBe(100)
+      expect(boxes[unit(placed[1]) * 6 + 3]).toBe(133)
+      expect(boxes[unit(placed[2]) * 6]).toBe(236)
+      expect(triangles[unit(placed[0])]).toBe(4)
+      expect(triangles[unit(placed[2])]).toBe(2)
+
+      // The main scene pass with the knob on draws our counts: a hidden unit's entry drops, three's list stays.
+      const inner = batch as unknown as { _multiDrawCounts: Int32Array; _multiDrawCount: number }
+      const counts = () => Array.from(inner._multiDrawCounts.subarray(0, inner._multiDrawCount))
+      const scene = new THREE.Scene()
+      const camera = new THREE.PerspectiveCamera()
+      const draw = () => batch.onBeforeRender({ info: { render: { frame: 0 } } } as unknown as THREE.WebGLRenderer, scene, camera, batch.geometry, batch.material as THREE.Material, null as unknown as THREE.Group)
+      applyForce(cullUnits, { hideIds: [unit(placed[1])] })
+      mapCullState.enabled = true
+      try {
+        withMainScenePass(() => {
+          draw()
+          expect(counts()).toEqual([12, 0, 6])
+        })
+        mapCullState.enabled = false // the knob off: everything draws
+        withMainScenePass(() => {
+          draw()
+          expect(counts()).toEqual([12, 12, 6])
+        })
+      } finally {
+        mapCullState.enabled = false
+      }
+      result.dispose()
+      expect(cullUnits.size).toBe(0)
     } finally {
       info.mockRestore()
     }

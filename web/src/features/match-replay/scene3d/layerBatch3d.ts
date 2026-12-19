@@ -29,6 +29,11 @@
  * their materials (probes, reflections, game light apply to the shared material). The batches answer
  * no ray. Every surface's vertices are copied compacted into its batch (the GLB's surfaces share large
  * vertex buffers), only the attributes its material reads.
+ *
+ * The batches join the hidden-map culling (`mapCull3d`): each is a `LevelBatch` (no level pick here,
+ * only its culled draw counts for the main scene pass) and registers every instance as a unit, keyed
+ * by its source surface, with its triangles and world box. The instanced meshes do not join yet (an
+ * InstancedMesh draws no multi-draw list the cull could zero; docs/TODO.md).
  */
 import * as THREE from 'three'
 
@@ -38,6 +43,8 @@ import { motionNodeOf } from './mapMotion3d'
 import { BACK_FACE_NAME } from './backFaces3d'
 import { shareShadowDepth } from './bodyShadow3d'
 import { isMergedMaterial } from './layeredArrays3d'
+import { LevelBatch } from './levelBatch3d'
+import { registerCullBatch, unregisterCullBatch, type BatchPlacements } from './mapCull3d'
 import { clearDrawnBy, drawnBy, markDrawnBy, surfaceFamily } from './surfaceProbe3d'
 
 /** The attributes a merged layered material reads (`layeredArrays3d`); `normal` too when it is smooth. */
@@ -220,10 +227,13 @@ export function batchLayer(root: THREE.Object3D): LayerBatches {
   const hidden: THREE.Mesh[] = [] // every original surface this pass hides, so `dispose` can undo it
   const compacted = new Map<string, THREE.BufferGeometry>()
   const matrix = new THREE.Matrix4()
+  const box = new THREE.Box3()
+  const culled: LevelBatch[] = [] // the batches registered with the map cull, unregistered by `dispose`
   let batched = 0
   for (const { kind, members } of groups.values()) {
     const first = members[0].mesh
     let drawer: THREE.Mesh
+    let placements: BatchPlacements | null = null
     if (kind === 'batch') {
       const geometries = new Map<THREE.BufferGeometry, THREE.BufferGeometry>()
       for (const { mesh, names } of members) {
@@ -238,19 +248,31 @@ export function batchLayer(root: THREE.Object3D): LayerBatches {
         vertices += c.getAttribute('position').count
         indices += (c.index as THREE.BufferAttribute).count
       }
-      const batch = new THREE.BatchedMesh(members.length, vertices, indices, first.material)
+      const batch = new LevelBatch(members.length, vertices, indices, first.material)
       const ids = new Map<THREE.BufferGeometry, number>()
-      for (const [g, c] of geometries) ids.set(g, batch.addGeometry(c))
+      // Each geometry's own box, from its compacted vertices (the source's shared buffer would give the whole buffer's).
+      const bounds = new Map<THREE.BufferGeometry, THREE.Box3>()
+      for (const [g, c] of geometries) {
+        ids.set(g, batch.addGeometry(c))
+        if (!c.boundingBox) c.computeBoundingBox()
+        bounds.set(g, (c.boundingBox as THREE.Box3).clone())
+      }
+      // Each instance's unit (its source surface), finest triangles and world box: the map cull's units and inventory.
+      placements = { keys: [], triangles: new Uint32Array(members.length), boxes: new Float32Array(members.length * 6) }
       for (const { mesh } of members) {
         const id = batch.addInstance(ids.get(mesh.geometry) as number)
         batch.setMatrixAt(id, matrix.multiplyMatrices(toRoot, mesh.matrixWorld))
+        placements.keys[id] = mesh.uuid
+        placements.triangles[id] = Math.floor((mesh.geometry.index as THREE.BufferAttribute).count / 3)
+        box.copy(bounds.get(mesh.geometry) as THREE.Box3).applyMatrix4(mesh.matrixWorld)
+        placements.boxes.set([box.min.x, box.min.y, box.min.z, box.max.x, box.max.y, box.max.z], id * 6)
       }
       // Culled against the fog's distance as well as the view (the shadow pass passes no scene: unchanged).
       // An opaque batch draws its instances unsorted (the depth test orders them; three sorts every
       // render by default). A batch culls once per view: the passes that draw the scene again from the
       // same camera (occlusion, outline mask) reuse its draw list (`cullOnce`).
       if (!first.material.transparent) batch.sortObjects = false
-      cullOnce(batch, !first.material.transparent && members.length <= STATIC_BATCH_MAX)
+      cullOnce(batch as unknown as THREE.BatchedMesh, !first.material.transparent && members.length <= STATIC_BATCH_MAX)
       drawer = batch
     } else {
       const inst = new THREE.InstancedMesh(first.geometry, first.material, members.length)
@@ -268,6 +290,11 @@ export function batchLayer(root: THREE.Object3D): LayerBatches {
     shareShadowDepth(drawer)
     drawer.raycast = () => {}
     if (first.userData.noOutline) drawer.userData.noOutline = true
+    if (placements && drawer instanceof LevelBatch) {
+      // The map cull's units (`mapCull3d`): its own counts for the main scene pass, all visible until told otherwise.
+      drawer.cullUnitOf = registerCullBatch(drawer, drawer.name, placements)
+      culled.push(drawer)
+    }
     root.add(drawer)
     meshes.push(drawer)
     for (const { mesh } of members) {
@@ -287,6 +314,8 @@ export function batchLayer(root: THREE.Object3D): LayerBatches {
     before,
     after,
     dispose() {
+      for (const b of culled) unregisterCullBatch(b)
+      culled.length = 0
       for (const m of meshes) {
         m.removeFromParent()
         if ((m as THREE.BatchedMesh).isBatchedMesh) (m as THREE.BatchedMesh).dispose()
