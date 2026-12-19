@@ -2,7 +2,7 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 
-import { holdsSampler, itemOrder, ProgramPlans, retainedEligible, type UniformEntry } from './retained3d'
+import { holdsSampler, ProgramPlans, retainedEligible, type UniformEntry } from './retained3d'
 
 const SAMPLER_2D = 0x8b5e
 const FLOAT_VEC3 = 0x8b51
@@ -20,15 +20,16 @@ describe('holdsSampler', () => {
 describe('ProgramPlans', () => {
   const prog = {}
   const shared = { value: 1 }
-  const list = [e('map', SAMPLER_2D), e('uShared'), e('diffuse'), e('atlas', SAMPLER_2D), e('directionalLights')]
-  const mat = (diffuse: object) => ({ map: { value: null }, uShared: shared, diffuse, atlas: { value: null }, directionalLights: { value: [] } })
+  const clip = { value: null }
+  const list = [e('map', SAMPLER_2D), e('uShared'), e('diffuse'), e('atlas', SAMPLER_2D), e('directionalLights'), e('clippingPlanes')]
+  const mat = (diffuse: object) => ({ map: { value: null }, uShared: shared, diffuse, atlas: { value: null }, directionalLights: { value: [] }, clippingPlanes: clip })
 
-  it('a material uploads its own entries and every sampler, in list order, never the shared or light entries', () => {
+  it('a material uploads its own entries, every sampler and the clip planes, in list order, never the shared or light entries', () => {
     const plans = new ProgramPlans()
     const a = {}, b = {}
     plans.join(prog, a, mat({ value: 1 }), list)
     plans.join(prog, b, mat({ value: 2 }), list)
-    expect(plans.subset(prog, b, list).map((x) => x.id)).toEqual(['map', 'diffuse', 'atlas'])
+    expect(plans.subset(prog, b, list).map((x) => x.id)).toEqual(['map', 'diffuse', 'atlas', 'clippingPlanes'])
   })
 
   it('an entry stops being shared when a material joins with its own object', () => {
@@ -50,49 +51,50 @@ describe('ProgramPlans', () => {
     expect(plans.subset(prog, b, [...list, e('uExtra')]).map((x) => x.id)).toContain('uExtra')
   })
 
-  it('a program with one material uploads only its samplers after a switch back', () => {
+  it('a rejoin with the same uniforms and a rebuilt list keeps the shared set', () => {
+    const plans = new ProgramPlans()
+    const a = {}, b = {}
+    const ua = mat({ value: 1 })
+    plans.join(prog, a, ua, list)
+    plans.join(prog, b, mat({ value: 2 }), list)
+    const rebuilt = [...list]
+    plans.join(prog, a, ua, rebuilt)
+    expect(plans.subset(prog, a, rebuilt).map((x) => x.id)).toEqual(['map', 'diffuse', 'atlas', 'clippingPlanes'])
+  })
+
+  it('a program with one material uploads only its samplers and clip planes after a switch back', () => {
     const plans = new ProgramPlans()
     const a = {}
     plans.join(prog, a, mat({ value: 1 }), list)
-    expect(plans.subset(prog, a, list).map((x) => x.id)).toEqual(['map', 'atlas'])
+    expect(plans.subset(prog, a, list).map((x) => x.id)).toEqual(['map', 'atlas', 'clippingPlanes'])
     expect(plans.size(prog)).toBe(1)
-  })
-})
-
-describe('itemOrder', () => {
-  it('sorts by program, then material, then z near first', () => {
-    const items = [{ prog: 2, mat: 1, z: 0 }, { prog: 1, mat: 9, z: 5 }, { prog: 1, mat: 9, z: 2 }, { prog: 1, mat: 3, z: 9 }]
-    expect(items.sort(itemOrder)).toEqual([{ prog: 1, mat: 3, z: 9 }, { prog: 1, mat: 9, z: 2 }, { prog: 1, mat: 9, z: 5 }, { prog: 2, mat: 1, z: 0 }])
   })
 })
 
 describe('retainedEligible', () => {
   const geo = new THREE.BoxGeometry()
-  it('takes a plain opaque standard mesh', () => {
-    expect(retainedEligible(new THREE.Mesh(geo, new THREE.MeshStandardMaterial()), new THREE.MeshStandardMaterial(), geo)).toBeNull()
-  })
-  it('leaves what depends on its place in the opaque list, or on hooks the block skips', () => {
-    const m = () => new THREE.MeshStandardMaterial()
+  const m = () => new THREE.MeshStandardMaterial()
+  it('takes standard meshes whatever their place in three order: transparent, depth, offset, stencil, clipped, ordered', () => {
     const mesh = new THREE.Mesh(geo, m())
-    const dw = m(); dw.depthWrite = false
-    expect(retainedEligible(mesh, dw, geo)).toBe('depth')
-    const po = m(); po.polygonOffset = true
-    expect(retainedEligible(mesh, po, geo)).toBe('polygonOffset')
+    expect(retainedEligible(mesh, m(), geo)).toBeNull()
+    const t = m(); t.transparent = true; t.depthWrite = false; t.polygonOffset = true; t.stencilWrite = true
+    t.clippingPlanes = [new THREE.Plane()]
+    expect(retainedEligible(mesh, t, geo)).toBeNull()
     const ordered = new THREE.Mesh(geo, m()); ordered.renderOrder = 2
-    expect(retainedEligible(ordered, m(), geo)).toBe('renderOrder')
+    expect(retainedEligible(ordered, m(), geo)).toBeNull()
+  })
+  it('leaves other kinds, and anything with render hooks of its own', () => {
+    const mesh = new THREE.Mesh(geo, m())
+    expect(retainedEligible(new THREE.InstancedMesh(geo, m(), 2), m(), geo)).toBe('meshKind')
+    expect(retainedEligible(mesh, new THREE.MeshPhysicalMaterial(), geo)).toBe('physical')
+    expect(retainedEligible(mesh, new THREE.MeshBasicMaterial(), geo)).toBe('materialType')
+    const w = m(); w.wireframe = true
+    expect(retainedEligible(mesh, w, geo)).toBe('wireframe')
+    const ci = m(); ci.clippingPlanes = [new THREE.Plane()]; ci.clipIntersection = true
+    expect(retainedEligible(mesh, ci, geo)).toBe('clipIntersection')
     const hooked = new THREE.Mesh(geo, m()); hooked.onBeforeRender = () => {}
     expect(retainedEligible(hooked, m(), geo)).toBe('objectHook')
     const mh = m(); mh.onBeforeRender = () => {}
     expect(retainedEligible(mesh, mh, geo)).toBe('materialHook')
-    const clip = m(); clip.clippingPlanes = [new THREE.Plane()]
-    expect(retainedEligible(mesh, clip, geo)).toBeNull()
-    clip.clipIntersection = true
-    expect(retainedEligible(mesh, clip, geo)).toBe('clipIntersection')
-    const writer = m(); writer.stencilWrite = true; writer.stencilFunc = THREE.AlwaysStencilFunc
-    expect(retainedEligible(mesh, writer, geo)).toBeNull()
-    const tester = m(); tester.stencilWrite = true; tester.stencilFunc = THREE.NotEqualStencilFunc
-    expect(retainedEligible(mesh, tester, geo)).toBe('stencil')
-    const t = m(); t.transparent = true
-    expect(retainedEligible(mesh, t, geo)).toBe('transparent')
   })
 })
