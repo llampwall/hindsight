@@ -264,6 +264,13 @@ describe('lampAttenuation (the game pass: spot^2 x begin^3 x far, d in game unit
     expect(lampFalloff(0, 4.6)).toBeCloseTo(100, 3)
   })
 
+  it('bounds a light whose far start equals its end at its range (Serenity light cube, .19 = .20 = 0.2)', () => {
+    // The formula alone holds c at 0.2 and stays (1 - 0.0001) / 0.04 at every distance.
+    expect(lampFalloff(0.1, 0.2, 0.2)).toBeCloseTo((1 - 1e-4) / 0.04, 6)
+    expect(lampFalloff(0.2, 0.2, 0.2)).toBe(0)
+    expect(lampFalloff(1.5, 0.2, 0.2)).toBe(0)
+  })
+
   it('squares the spot ramp as the game does, 0 at the outer half-angle', () => {
     const spot: PlacedLight = { ...omni(), kind: 'spot', direction: new THREE.Vector3(1, 0, 0), cone: [0, 90] }
     const [cosOuter, cosInner] = coneCosines(spot.cone)
