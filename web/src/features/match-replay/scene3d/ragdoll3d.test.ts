@@ -127,6 +127,35 @@ describe('ragdoll body solver', () => {
     }
   })
 
+  it('a ledge: the parts of a body that fall past a raised plate rest on the street below, not at the plate\'s height', () => {
+    // A curb-high plate (top 0.05 u) for x < 0.3, the street (0) past it; the body stands on the
+    // plate by its edge and is shoved off it (Streets, the trade by the LAUNDRY shutter).
+    const plate = 0.05
+    const edge = 0.3
+    const quad = (x0: number, x1: number, h: number) => [x0, h, -20, x1, h, 20, x1, h, -20, x0, h, -20, x0, h, 20, x1, h, 20]
+    const riser = [edge, 0, -20, edge, plate, 20, edge, plate, -20, edge, 0, -20, edge, 0, 20, edge, plate, 20]
+    const tris = Float32Array.from([...quad(-20, edge, plate), ...riser, ...quad(edge, 20, 0)])
+    const world: TriangleSource = { trianglesIn: () => tris }
+    const s = standing(new THREE.Vector3(edge - 0.1, plate, 0))
+    const x0 = particlesOf(s.bones) as Float64Array
+    const st = createRagdoll(x0)
+    kickRagdoll(st, kickVelocities({ ...NONE, kind: 'melee', from: [edge - 2, plate + 0.62, 0] }, x0))
+    const box = new THREE.Box3(new THREE.Vector3(-6, -3, -6), new THREE.Vector3(6, 3, 6))
+    const patch = new TrianglePatch(world.trianglesIn(box), box)
+    for (let k = 0; k < 4 * 120; k++) stepRagdoll(st, patch)
+    // Clear of the edge (more than its radius past it), the body's lowest particle touches the
+    // street (the others lie on top of it: a body has thickness), never the plate's height.
+    let past = 0
+    let lowest = Infinity
+    for (let i = 0; i < PARTICLES.length; i++) {
+      if (st.x[3 * i] <= edge + st.r[i] + 0.01) continue
+      past++
+      lowest = Math.min(lowest, st.x[3 * i + 1] - st.r[i])
+    }
+    expect(past).toBeGreaterThan(PARTICLES.length / 2)
+    expect(lowest).toBeLessThan(0.01)
+  })
+
   it('a step: the body stays above the floor and the step', () => {
     const { st } = run('melee', floor(0, 0.25))
     for (let i = 0; i < PARTICLES.length; i++) {
