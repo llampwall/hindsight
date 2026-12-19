@@ -102,6 +102,12 @@ export interface ShotEffect {
   /** Seconds the effect lives on once its owner (the projectile) is gone. */
   deathDelay: number
   systems: IdleSystem[]
+  /**
+   * Its carriers (`carrierSystem`, kept apart by `withRenderedSystems`): "don't render system"
+   * systems simulated for their particles alone, each particle carrying the emitter's child effects
+   * (`playCarried`); never drawn themselves. Absent: none, or a library before schema 135.
+   */
+  carriers?: IdleSystem[]
   /** Its GPU particle generators (`weapons.GeneratorEntry`, `particleGenerators3d`); absent in an older library. */
   generators?: GeneratorEntry[]
   lights?: ShotLight[]
@@ -604,6 +610,13 @@ export function parseTranslocator(raw: unknown): TranslocatorShot | null {
 }
 
 /** parseShotEffects reads the table out of an index document; null when the field is absent. */
+/** carriedIds: the child effects `fx`'s carriers carry (`ShotEffect.carriers`), each once, in order. */
+export function carriedIds(fx: ShotEffect): string[] {
+  const out: string[] = []
+  for (const c of fx.carriers ?? []) for (const id of c.emitter.effects ?? []) if (!out.includes(id)) out.push(id)
+  return out
+}
+
 export function parseShotEffects(doc: unknown): ShotTable | null {
   const raw = (doc as { shot_effects?: unknown } | null)?.shot_effects as Partial<ShotTable> | null | undefined
   if (!raw || typeof raw !== 'object' || !raw.weapons || !raw.effects) return null
@@ -682,10 +695,13 @@ export function flightDrawn(t: ShotTable, w: WeaponShot): boolean {
   return constantSpeed(w) && w.flight.some((id) => (t.effects[id]?.systems.length ?? 0) + (t.effects[id]?.generators?.length ?? 0) + (t.effects[id]?.lights?.length ?? 0) + (t.effects[id]?.tracers?.length ?? 0) > 0)
 }
 
-/** effectSeconds: how long effect `e` can show particles once started (its systems and its generators). */
+/**
+ * effectSeconds: how long effect `e` can show particles once started (its systems, its carriers,
+ * whose particles carry child effects for their lives (`playCarried`), and its generators).
+ */
 export function effectSeconds(e: ShotEffect | undefined): number {
   if (!e) return 0
-  const systems = e.systems.reduce((m, s) => Math.max(m, oneShotSeconds(s)), 0)
+  const systems = [...e.systems, ...(e.carriers ?? [])].reduce((m, s) => Math.max(m, oneShotSeconds(s)), 0)
   const gens = (e.generators ?? []).reduce((m, g) => Math.max(m, generatorSeconds(g)), systems)
   return (e.lights ?? []).reduce((m, l) => Math.max(m, l.start + Math.max(1e-3, l.duration[0] || 1)), gens)
 }
@@ -1047,6 +1063,12 @@ const SHIFTED = new THREE.Matrix4()
 const MARKER_Q = new THREE.Quaternion()
 const ROOT_INV = new THREE.Matrix4()
 const AT = new THREE.Vector3()
+/** How deep carried effects nest (a child's own carriers), against a cycle in the data. */
+const MAX_CARRIED_DEPTH = 3
+/** `playCarried`'s scratch per nesting depth: a carrier's emitter frame and a carried particle's point (world space), and that point in the action root's space. */
+const CARRIER_FRAME = Array.from({ length: MAX_CARRIED_DEPTH }, () => new THREE.Matrix4())
+const CARRIED_AT = Array.from({ length: MAX_CARRIED_DEPTH }, () => new THREE.Vector3())
+const CARRIED_LOCAL = Array.from({ length: MAX_CARRIED_DEPTH }, () => new THREE.Vector3())
 /** The effect debug instrument's spawn count (`simulateOnce` `counts`), armed only. */
 const DEBUG_COUNTS = { spawned: 0 }
 const AXIS = new THREE.Vector3()
@@ -1204,6 +1226,8 @@ export class GameShotEffects {
   /** Per flight start (the shots layer keeps one per shot and view), its hit. */
   private readonly hits = new WeakMap<THREE.Vector3, Hit | null>()
   private readonly particles: LiveParticle[] = []
+  /** The carriers' particles, one array per nesting depth (`playCarried`), apart from `particles`, which each child's systems fill. */
+  private readonly carried: LiveParticle[][] = Array.from({ length: MAX_CARRIED_DEPTH }, () => [])
   private readonly debugRows: GameShotDebugRow[] = []
   /** Per pool id, the most live particles it has carried since this instance was made (`window.__it3dShotFlightDebug`'s `peakAlive`). */
   private readonly peakAlive = new Map<string, number>()
@@ -1947,7 +1971,7 @@ export class GameShotEffects {
    * detonation's with its cloud exception, as `drawGrenadeDetonation` draws it. `thirdPerson`: the
    * effect is drawn in the third-person view only (a grenade's), so a first-person system is not.
    */
-  private async prepareEffect(fx: ShotEffect, detonation: boolean, thirdPerson = false): Promise<void> {
+  private async prepareEffect(fx: ShotEffect, detonation: boolean, thirdPerson = false, seen: Set<ShotEffect> = new Set()): Promise<void> {
     const files = this.effectFiles()
     if (!files) return
     const shown = fx.systems.filter((s) => !thirdPerson || systemShown(s, false, false))
@@ -1968,6 +1992,15 @@ export class GameShotEffects {
     }
     for (const d of fx.decals ?? []) for (const e of d.decals) this.decals.prepare(e, files)
     for (const tr of fx.tracers ?? []) this.tracers.prepare(tr, files)
+    // The child effects its carriers' particles carry (`playCarried`) get their pools now too, as
+    // every played effect's: made at their first play, each would be a late pool. `seen` ends a cycle.
+    const t = fx.carriers?.length ? this.shotTable() : null
+    if (!t) return
+    seen.add(fx)
+    for (const id of carriedIds(fx)) {
+      const child = t.effects[id]
+      if (child && !seen.has(child)) await this.prepareEffect(child, false, thirdPerson, seen)
+    }
   }
 
   /** has: the library has a shot for weapon `key` (starts reading it). */
@@ -2801,6 +2834,66 @@ export class GameShotEffects {
       if (fx.generators?.length) this.generators(fx, 'impact', age, seed | 0, slot, this.onceFrame(fx.systems[0]?.location ?? LOC_NORMAL), false)
       if (fx.lights?.length) this.lights(fx, age, seed | 0, this.onceFrame(fx.systems[0]?.location ?? LOC_NORMAL), false, false)
       if (fx.decals?.length) this.stampDecals(fx.decals, at, age, seed + k, into)
+      if (fx.carriers?.length) this.playCarried(fx, age, seed | 0, slot, camera, 0)
+    }
+  }
+
+  /**
+   * playCarried plays the child effects `fx`'s carriers' particles carry (`carrierSystem`), `age`
+   * seconds into `fx`, at the detonation `playOnce` places. Each carrier is simulated as any system
+   * is (`simulateOnce`: its spawn count, velocity, emission angle and lifespan), and nothing of its
+   * own is written; every particle alive then plays each child effect once, `particle.age` seconds
+   * in (it starts when the particle spawns), anchored at the particle's point, so the child follows
+   * the particle for its life: its systems through `system`, its generators through `generators`
+   * (a trail draws behind its moving anchor, the path a grenade's flight trail takes), its lights
+   * through `lights`. Each particle's child plays under its own rank (`slot`, the particle's rank in
+   * the carrier's spawn order), so a trail keeps its history from frame to frame. INFERRED: a child
+   * stops with its particle (the game's child-spawn code is not located); the pools are the ones
+   * `prepareEffect` made at load.
+   */
+  private playCarried(fx: ShotEffect, age: number, seed: number, slot: number, camera: THREE.Vector3 | null, depth: number): void {
+    const t = this.shotTable()
+    const carriers = fx.carriers
+    if (!t || !carriers || depth >= MAX_CARRIED_DEPTH) return
+    const out = this.carried[depth]
+    for (let ci = 0; ci < carriers.length; ci++) {
+      const c = carriers[ci]
+      const ids = c.emitter.effects ?? []
+      const rank = (slot + 1) * 1024 + ci * 64
+      const distance = camera ? camera.distanceTo(AT.setFromMatrixPosition(this.onceFrame(c.location))) : 0
+      simulateOnce(c, age, seed, rank, simInputs(1, 1, cameraInput(fx, distance, c)), out)
+      const frame = CARRIER_FRAME[depth].copy(shotEmitterFrame(c, this.onceFrame(c.location)))
+      for (let k = 0; k < out.length; k++) {
+        const p = out[k]
+        for (let fi = 0; fi < ids.length; fi++) {
+          const child = t.effects[ids[fi]]
+          if (!child) continue
+          CARRIED_AT[depth].set(p.x, p.y, p.z).applyMatrix4(frame)
+          this.playChild(child, p.age, seed, rank + k * 8 + fi, camera, depth)
+        }
+      }
+    }
+  }
+
+  /** playChild plays carried effect `fx` once, `age` seconds in, anchored at `CARRIED_AT[depth]` (world space) (`playCarried`). */
+  private playChild(fx: ShotEffect, age: number, seed: number, rank: number, camera: THREE.Vector3 | null, depth: number): void {
+    const at = CARRIED_AT[depth]
+    const place = (): THREE.Matrix4 => ANCHOR.makeTranslation(at.x, at.y, at.z)
+    const systems = fx.systems
+    for (let si = 0; si < systems.length; si++) {
+      const s = systems[si]
+      if (!systemShown(s, false, false)) continue
+      place()
+      this.system(fx, s, si, 'impact', age, Infinity, seed, rank, camera)
+    }
+    if (fx.generators?.length) this.generators(fx, 'impact', age, seed, rank, place(), false)
+    if (fx.lights?.length) this.lights(fx, age, seed, place(), false, false)
+    if (fx.carriers?.length) {
+      // A child's own carriers play at the particle, the child's place; the outer place is put back.
+      const outer = this.onceAt
+      this.onceAt = CARRIED_LOCAL[depth].copy(at).applyMatrix4(ROOT_INV)
+      this.playCarried(fx, age, seed, rank, camera, depth + 1)
+      this.onceAt = outer
     }
   }
 

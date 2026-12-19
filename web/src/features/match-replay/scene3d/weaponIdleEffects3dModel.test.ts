@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it } from 'vitest'
-import { renderedSystems, SYSTEM_DONT_RENDER, withRenderedSystems } from './weaponIdleEffects3dModel'
+import { carrierSystem, renderedSystems, SYSTEM_DONT_RENDER, withRenderedSystems } from './weaponIdleEffects3dModel'
 
 import {
   APPEARANCE_DOUBLE_SIDED,
@@ -1009,10 +1009,26 @@ describe('renderedSystems', () => {
     expect(renderedSystems(kept)).toBe(kept)
     // System 0 of the Spike's ab351e9c: flags 0x00400080 (use gpu, don't render), prt3 c862e267, a
     // carrier of child effect 187ef3ed. The game simulates it and never draws it (the draw collection
-    // is the bit's one reader, CONFIRMED); the view plays no child effects, so it is dropped whole.
+    // is the bit's one reader, CONFIRMED). Without an effect list it is dropped whole.
     expect(renderedSystems([{ flags: 0x00400080, particle: 'c862e267' }, { flags: 0, particle: 'x' }]).map((s) => s.particle)).toEqual(['x'])
     const fx = { effect: 'ab351e9c', systems: [{ flags: 0x80 }] }
     expect(withRenderedSystems(fx).systems).toEqual([])
     expect(fx.systems).toHaveLength(1)
+  })
+
+  it('keeps a flagged system with child effects apart as a carrier, never among the drawn systems', () => {
+    // The Spike's ab351e9c system 0 (weapons schema 135): its emitter names child effect 187ef3ed.
+    const carrier = { flags: 0x00400080, particle: 'c862e267', emitter: { effects: ['187ef3ed'] } }
+    const drawn = { flags: 0, particle: 'a3d0cb5c', emitter: {} }
+    expect(carrierSystem(carrier)).toBe(true)
+    expect(carrierSystem({ flags: 0x80, emitter: {} })).toBe(false)
+    expect(carrierSystem({ flags: 0, emitter: { effects: ['187ef3ed'] } })).toBe(false)
+    const fx = withRenderedSystems({ effect: 'ab351e9c', systems: [carrier, drawn] })
+    expect(fx.systems).toEqual([drawn])
+    expect(fx.carriers).toEqual([carrier])
+    // A flagged system without children is dropped, not carried.
+    const plain = withRenderedSystems({ effect: 'x', systems: [{ flags: 0x80, emitter: {} }, drawn] })
+    expect(plain.systems).toEqual([drawn])
+    expect(plain.carriers).toBeUndefined()
   })
 })
