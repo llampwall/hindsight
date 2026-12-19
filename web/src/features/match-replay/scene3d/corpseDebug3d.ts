@@ -2,7 +2,9 @@
 /**
  * corpseDebug3d.ts — A READOUT OF THE RAGDOLL BAKES NEAR A POINT, for tools
  * (`window.__it3dCorpseDebug(near?, radius?)`): why a body sinks, rests in the air, or goes
- * through a wall. Nothing runs until it is called; a call reads the bakery's kept bakes and, for
+ * through a wall. It answers `{ ragdoll, queue, deaths }`: the bakery's counters, its queue (what
+ * the next bake waits on, `gate`; how many wait; the head), and the deaths near the point.
+ * Nothing runs until it is called; a call reads the bakery's kept bakes and, for
  * the deaths asked only, re-poses the working skeleton (`startOf`, to place the pelvis track in
  * the world) and reads the body surfaces' triangles in a thin column under the pelvis.
  *
@@ -20,6 +22,7 @@ import type { ActionContext } from './actionScene3d'
 import type { Death3d } from './deaths3d'
 import type { Motion3d } from './motion3d'
 import { SAMPLE_RATE, type RagdollBake } from './ragdollBake3d'
+import type { BakeryQueue, RagdollReadout } from './ragdollBakery3d'
 import { readDeathFrame } from './ragdollBones3d'
 import { startOf, type Scratch } from './ragdollStart3d'
 import type { TriangleSource } from './ragdollPatch3d'
@@ -283,6 +286,13 @@ function readAt(src: CorpseDebugSource, world: Float32Array, i: number): NonNull
 declare global {
   interface Window {
     /** The ragdoll bakes near a point (Halo axes), `corpseDebug3d`; installed by the bakery. */
-    __it3dCorpseDebug?: (near?: readonly number[], radius?: number) => CorpseDebugEntry[]
+    __it3dCorpseDebug?: (near?: readonly number[], radius?: number) => CorpseDebugReadout
   }
+}
+
+/** The hook's answer: the bakery's counters (`window.__it3dRagdoll`), its queue, and the deaths near the point. */
+export interface CorpseDebugReadout {
+  ragdoll: RagdollReadout | null
+  queue: BakeryQueue
+  deaths: CorpseDebugEntry[]
 }

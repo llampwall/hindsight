@@ -69,6 +69,24 @@ interface Body {
    * and that frame is settled (`add`), and every copy no death claimed is cleared here (`end`).
    */
   settledFor: Corpse | null
+  /** Every bone of the copy (`bonesOf`, read once), for the stopgap's ground hold. */
+  allBones?: THREE.Bone[]
+}
+
+const lowest = new THREE.Vector3()
+
+/**
+ * holdAboveGround raises `holder` (its position, three axes) so that no bone in `bones` (posed
+ * under it) is below height `groundY`; a body already above it is left as it is. Updates the
+ * holder's world matrices.
+ */
+export function holdAboveGround(holder: THREE.Object3D, bones: readonly THREE.Bone[], groundY: number): void {
+  holder.updateMatrixWorld(true)
+  let min = Infinity
+  for (const b of bones) min = Math.min(min, lowest.setFromMatrixPosition(b.matrixWorld).y)
+  if (!(min < groundY)) return
+  holder.position.y += groundY - min
+  holder.updateMatrixWorld(true)
 }
 
 export class Corpses3d {
@@ -216,6 +234,11 @@ export class Corpses3d {
     const mix = clips ? deathMix(t, c.kind, backward, clips, this.mix) : null
     poseSpartan(body.copy.rig, { h: fallHeading(c.h, c.dir, backward, p.u), p: 0, mix })
     fallPlacement(c.at, c.dir, p, body.holder.position)
+    // The root never goes below the death spot (`fallPlacement`: a horizontal slide and a hop),
+    // but the landing clip lowers the bones under it: no bone of the stopgap goes below the
+    // death spot's ground height.
+    body.allBones ??= bonesOf(body.copy.rig.root)
+    holdAboveGround(body.holder, body.allBones, c.at.y)
   }
 
   /** end hides the copies no death claimed this frame, clearing the settled state they carried. */

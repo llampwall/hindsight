@@ -10,7 +10,7 @@ import { BakedLight } from './bakedLightShader'
 import { BODY_CENTER } from './body3d'
 import { probeSlotOf } from './probeAtlas3d'
 import { registerSpartanClips } from './clips3d'
-import { Corpses3d, type Corpse } from './corpses3d'
+import { Corpses3d, holdAboveGround, type Corpse } from './corpses3d'
 import { fallSeconds } from './fall3d'
 import type { RagdollBake } from './ragdollBake3d'
 
@@ -60,6 +60,38 @@ describe('Corpses3d', () => {
     expect(flat.y - corpse.at.y).toBeLessThan(0.15)
     expect(corpse.at.z - flat.z).toBeGreaterThan(0.15)
     expect(Math.abs(flat.x - corpse.at.x)).toBeLessThan(0.1)
+  })
+
+  it('an unbaked body never has a bone below the death spot, through the fall and long after it', () => {
+    const parent = new THREE.Group()
+    const pool = new Corpses3d(parent)
+    const source = animatedSource()
+    for (const kind of ['shot', 'headshot', 'melee', 'blast', 'splatter'] as const) {
+      for (const t of [0, 0.3, fallSeconds(kind), fallSeconds(kind) + 0.5, 1.2, 5]) {
+        pool.begin(source)
+        pool.add({ ...corpse, kind }, t, RED, 'red')
+        pool.end()
+        parent.updateMatrixWorld(true)
+        let min = Infinity
+        parent.traverse((o) => { if ((o as THREE.Bone).isBone) min = Math.min(min, o.getWorldPosition(new THREE.Vector3()).y) })
+        expect(min).toBeGreaterThanOrEqual(corpse.at.y - 1e-6)
+      }
+    }
+  })
+
+  it('holdAboveGround lifts a body whose lowest bone is under the ground, and leaves one above it', () => {
+    const holder = new THREE.Group()
+    const hip = new THREE.Bone()
+    const foot = new THREE.Bone()
+    foot.position.set(0, -0.5, 0)
+    hip.add(foot)
+    holder.add(hip)
+    holder.position.set(1, 2, 3)
+    holdAboveGround(holder, [hip, foot], 2)
+    expect(holder.position.y).toBeCloseTo(2.5)
+    expect(foot.getWorldPosition(new THREE.Vector3()).y).toBeCloseTo(2)
+    holdAboveGround(holder, [hip, foot], 1)
+    expect(holder.position.y).toBeCloseTo(2.5)
   })
 
   it('reports the drawn body pelvis for its own fall only, kept once the body is not drawn, and hides its head on request', () => {
