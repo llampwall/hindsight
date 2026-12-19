@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it } from 'vitest'
 import type { ReplayFlagCarryReady } from '@/lib/replay/replayNormalize'
-import { FLAG_SPAWN_LABEL, flagHomeSince, flagSpawnGates, parseForgeObjectEffects } from './levelEffects3d'
+import { FLAG_SPAWN_LABEL, flagAwaySince, flagSpawnGates, parseForgeObjectEffects } from './levelEffects3d'
 
 const carry = (team: number, x: number, spans: { t0: number; t1: number; state: string }[]) =>
   ({ team, spans: spans.map((s) => ({ ...s, x, y: 0, xuid: null })) }) as unknown as ReplayFlagCarryReady
@@ -44,10 +44,51 @@ describe('flag spawn gate', () => {
     expect(kept.map((p) => p.effect)).toEqual(['be3a4833'])
   })
 
-  it('is on from the frame the flag came home, off while it is away', () => {
-    expect(flagHomeSince(blue, 50)).toBe(0)
-    expect(flagHomeSince(blue, 150)).toBeNull()
-    expect(flagHomeSince(blue, 250)).toBe(201)
-    expect(flagHomeSince(blue, 400)).toBeNull()
+  it('is off while home, on from the frame the flag left (`flag_missing`)', () => {
+    expect(flagAwaySince(blue, 50)).toBeNull()
+    expect(flagAwaySince(blue, 150)).toBe(101)
+    expect(flagAwaySince(blue, 250)).toBeNull()
+    // No span covers 400 (the film ends at 300): off, same as before the round's first take.
+    expect(flagAwaySince(blue, 400)).toBeNull()
+  })
+})
+
+describe('flag_missing absence rule (flagAwaySince)', () => {
+  // A round with a gap before the first take, a drop in the middle of the first away run,
+  // a reset to home, then a second take.
+  const green = carry(0, 15.9, [
+    { t0: 10, t1: 50, state: 'carried' },
+    { t0: 51, t1: 150, state: 'dropped' },
+    { t0: 151, t1: 160, state: 'carried_open' },
+    { t0: 161, t1: 500, state: 'home' },
+    { t0: 501, t1: 600, state: 'carried' },
+  ])
+
+  it('is off before the round\'s first take', () => {
+    expect(flagAwaySince(green, 0)).toBeNull()
+    expect(flagAwaySince(green, 9)).toBeNull()
+  })
+
+  it('is on from the take, looping continuously through a drop (still away, not home)', () => {
+    expect(flagAwaySince(green, 10)).toBe(10)
+    expect(flagAwaySince(green, 100)).toBe(10) // dropped, still away since the original take
+    expect(flagAwaySince(green, 155)).toBe(10) // carried again after the drop, same away run
+  })
+
+  it('is off again the instant the flag resets to home (no ramp input reachable here)', () => {
+    expect(flagAwaySince(green, 161)).toBeNull()
+    expect(flagAwaySince(green, 300)).toBeNull()
+  })
+
+  it('is on again at the second take, independent of the first run', () => {
+    expect(flagAwaySince(green, 501)).toBe(501)
+    expect(flagAwaySince(green, 550)).toBe(501)
+  })
+
+  it('is a pure function: a fresh round (a new carry) never sees another flag\'s state', () => {
+    const freshRound = carry(1, -15.9, [{ t0: 0, t1: 50, state: 'home' }, { t0: 51, t1: 90, state: 'carried' }])
+    expect(flagAwaySince(freshRound, 70)).toBe(51)
+    // The earlier carry's away-run math is untouched by evaluating a different carry in between.
+    expect(flagAwaySince(green, 100)).toBe(10)
   })
 })
