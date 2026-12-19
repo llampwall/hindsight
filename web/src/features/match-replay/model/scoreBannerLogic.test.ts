@@ -129,7 +129,10 @@ describe('readScoreBanner with roundClock (defect 2026-12-18: the round number d
 
   it('two-round timeline with roundClock: a frame just after the reset shows 0 to 0, not round 1\'s stale final', () => {
     const roundClock: ReplayRoundClockReady = {
-      points: [clockPt(0, 300, 300, 6), clockPt(1000, 141, 300, 6), clockPt(10065, 300, 300, 1)],
+      // The point at 10080 (rate 6, running) after the 10065 reset is what tells the bonus-round
+      // classifier (roundsLogic.ts, defect 2026-12-18) this is a genuine round 2, not a bonus
+      // round chained onto round 1: the main clock runs again before the frame read.
+      points: [clockPt(0, 300, 300, 6), clockPt(1000, 141, 300, 6), clockPt(10065, 300, 300, 1), clockPt(10080, 299, 300, 6)],
       overtime: [],
     }
     const tl = timeline({
@@ -152,7 +155,9 @@ describe('readScoreBanner with roundClock (defect 2026-12-18: the round number d
 
   it('two-round timeline with roundClock: a later frame shows round 2\'s own points only, never round 1\'s', () => {
     const roundClock: ReplayRoundClockReady = {
-      points: [clockPt(0, 300, 300, 6), clockPt(5000, 150, 300, 6), clockPt(10065, 300, 300, 1)],
+      // Same reasoning as the previous test: the 10080 running point marks this as a genuine
+      // round 2, not a bonus round.
+      points: [clockPt(0, 300, 300, 6), clockPt(5000, 150, 300, 6), clockPt(10065, 300, 300, 1), clockPt(10080, 299, 300, 6)],
       overtime: [],
     }
     const tl = timeline({
