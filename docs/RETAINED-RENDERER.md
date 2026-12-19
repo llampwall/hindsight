@@ -64,7 +64,7 @@ same paused moment before the next starts.
 | # | Piece | Status |
 |---|---|---|
 | 0 | Measurement: per-draw timing (`drawtime.js`), same-moment A/B windows, the lean floor | DONE (PERFORMANCE.md 17, 18) |
-| 1 | Three's internals exposed by a build-time patch; records on three's draws; replay inside three's draw loop for plain meshes of any material type, with the shared/per-material uniform split | in progress |
+| 1 | The block: records on three's draws, recorded opaque MeshStandardMaterial meshes kept back from three's opaque list and replayed from our own sorted list, with the shared/per-material uniform split; a build-time patch exposing three's render state, textures and current material id | DONE on `perf/retained` (knob off), measured below |
 | 2 | Our own list for the scene pass: retained objects skipped by three's scene walk, drawn by us after three's opaque list, sorted at load by program and material, frustum-culled from bounds kept in flat arrays | open |
 | 3 | Families: InstancedMesh, SkinnedMesh (bone texture), BatchedMesh (multi-draw), ShaderMaterial effects | open |
 | 4 | The other passes: after-AO, shadow, outline mask, depth prepass (one override program each, per draw only matrices) | open |
@@ -83,8 +83,47 @@ same paused moment before the next starts.
 
 ### Results by piece
 
-(None yet beyond piece 0. Each piece adds its row: commit, draws taken, us a draw off and on, draw ms, fps,
-picture.)
+**Piece 1** (`perf/retained` f39a22417, 6d29def76, fd739ec9a, 2fe04979d; `retained3d.ts`). Live Fire 343ac86b at 30 s, first person, AboveNormal, unminified build. CONFIRMED as
+measured on 2026-12-19:
+
+| | Knob off (4 windows) | Knob on (3 windows) |
+|---|---|---|
+| Items the block draws a frame | 0 | 60 to 64 (0 drawn by three's fallback, 12 switched back to their program) |
+| Block CPU | n/a | 1.0 to 1.1 ms, about 16 us a draw with the sort and checks (three: 25 to 30 us for these draws, section 18 of PERFORMANCE.md) |
+| Scene pass CPU ms | 7.48, 8.77, 7.29, 8.04 | 7.39, 8.57, 7.69 |
+| `draw` stage ms | 13.6, 16.2, 13.6, 14.8 | 14.5, 16.6, 14.4 |
+| GPU ms | 19.7, 21.5, 20.3, 20.6 | 20.8, 20.7, 21.0 |
+| Picture at 33 s, paused | two shots off: 58.7 dB (TAA noise) | off against on: 77.7 dB (the same frame) |
+
+What it says:
+- The replay works and draws the same picture, at about half three's cost per draw. At 62 of about 694 draws a
+  frame, the saving (about 0.5 to 1 ms INFERRED) is inside the session's spread: coverage is the lever now.
+- Which draws are eligible was not what the census by family suggested. Of the map's opaque standard draws a
+  frame, 46.6 carry the map cut's clip plane and 20.9 always write the pickup stencil; only 4.6 are plain;
+  62.7 standard draws are transparent; 7.2 carry their own render hooks. The block now takes the first two.
+- The block's place in the opaque order matters on the GPU: drawn ahead of the depth prepass and the map base,
+  the map's shaders lost their early depth rejection (GPU 22 to 28 ms). It now sorts at render order -0.5.
+- Materials shared with an instanced or batched sibling switch programs within a frame (three pays a
+  `getProgram` each time). The block switches them back as three's program cache hit does (`adopt`) instead
+  of handing them to three.
+- The block's own profile now: three's `upload` 19%, the array uniform compare (`sameAndStore`) 9%, the
+  standard refresh 6%, the record check 5%; the full upload of each program's first draw (12 to 13 a block)
+  carries the large shared tables.
+
+### Next steps (in order)
+
+1. **Coverage.** The block takes only opaque plain standard meshes. Next by cost a frame (PERFORMANCE.md 17's
+   per-draw table): skinned standard meshes (Spartans, racks, power-ups: about 1.5 ms over 60 draws at 25 to 37
+   us), the batched layer meshes (21 draws, 27 us), basic depth-prepass draws (77 draws at 4 to 14 us), shader
+   materials (100 draws at 6 to 11 us). Each family needs its own per-draw uniforms (bone texture, batching
+   textures) in the record. The transparent standard draws (63 a frame) need the block inside the transparent
+   list, in three's back-to-front order.
+2. **Per-draw cost (piece 5).** Shared tables checked once per block, not once per program; a material's own
+   values as a flat array refreshed only when it changes.
+3. **The rest of the `draw` stage** (about 6.5 ms that is not `renderBufferDirect`): three's scene walk per
+   pass and the post chain.
+4. **The GPU (20 to 22 ms) is as large as the main thread.** Retained draws do not change it. Its own plan
+   (PERFORMANCE.md 17: scene 12.5, AO 2.4, shadow 2.3, exposure 1.7) is needed for 60 fps whatever the API.
 
 ## Levers outside the plan
 
@@ -113,3 +152,5 @@ The same retained design on WebGPU, which this WebView2 (version 158) exposes on
 - 2026-12-18: frame split, profile and per-draw timing (PERFORMANCE.md 17); `fastDraw` and `frameUniforms`
   prototypes and the lean floor (PERFORMANCE.md 18).
 - 2026-12-19: Jordan picks plan A, with B to follow. This record started; piece 1 begun on `perf/retained`.
+- 2026-12-19: piece 1 works (60 to 64 draws a frame, 0 fallbacks, the same picture, about 16 us a draw against
+  three's 25 to 30), but its gain is inside the noise at this coverage. Next: coverage, then per-draw cost.
