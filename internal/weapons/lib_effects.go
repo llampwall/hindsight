@@ -49,6 +49,7 @@ func (w effectWriter) libEffect(ctx context.Context, gm *library.Game, id uint32
 		}
 	}
 	withEventStarts(e.Systems, fx)
+	withEffectScale(e.Systems, fx)
 	return e, len(e.Systems) > 0, nil
 }
 
@@ -96,6 +97,7 @@ func (w effectWriter) libIdleEffect(ctx context.Context, gm *library.Game, at we
 			e.Systems = append(e.Systems, sys...)
 		}
 	}
+	withEffectScale(e.Systems, fx)
 	return e, len(e.Systems) > 0, nil
 }
 

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/JGtm/halo-infinite-map-images/library"
@@ -142,6 +143,30 @@ func TestAttachmentLocationReplace(t *testing.T) {
 	if attachmentMarkers(0) != nil || len(attachmentMarkers(0xc510bc96)) != 1 {
 		t.Fatal("attachmentMarkers")
 	}
+}
+
+// The Spike detonation ab351e9c's global size scale 0.5 (effe root +0x3c) reaches every exported
+// system as effectScale; the Frag 61b3e97b's 1 (and an unread 0) is left out, read as 1.
+func TestWithEffectScaleExport(t *testing.T) {
+	systems := []IdleSystem{{Event: 1}, {Event: 2}}
+	withEffectScale(systems, &library.ParticleEffect{GlobalSizeScale: 0.5})
+	for i, s := range systems {
+		b, err := json.Marshal(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), `"effectScale":0.5`) {
+			t.Fatalf("system %d: %s lacks effectScale 0.5", i, b)
+		}
+	}
+	for _, scale := range []float32{1, 0, -1} {
+		withEffectScale(systems, &library.ParticleEffect{GlobalSizeScale: scale})
+		b, _ := json.Marshal(systems[0])
+		if strings.Contains(string(b), "effectScale") {
+			t.Fatalf("scale %v: %s carries effectScale", scale, b)
+		}
+	}
+	withEffectScale(systems, nil) // no Library read: unchanged
 }
 
 // The Oddball effects' levels (bfcde6cd, 1bd5f740): 0 at 0, 1 at 15, 2 at 30 non-rendering, global

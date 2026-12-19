@@ -231,6 +231,13 @@ export interface IdleSystem {
   nearFade?: [number, number]
   farFade?: [number, number]
   /**
+   * effectScale: the effect's instance scale, effect +0x34 = the effe root's global size scale
+   * (+0x3c) x the creation scale (`internal/weapons` IdleSystem.EffectScale); absent: 1. The vertex
+   * program divides the near-fade depth by it and multiplies the camera offset shift by it
+   * (`effectScaleOf`, infinite-library effect-placement-flags.md 7b/7c). Spike ab351e9c 0.5.
+   */
+  effectScale?: number
+  /**
    * eventStart: seconds after its effect starts that this system's event starts (its event's delay
    * minimum, after the earlier events' delays and durations for a sequential level of detail; the
    * start the effect's cheap lights take, internal/weapons `eventStarts`, schema 102). One-shot plays

@@ -145,6 +145,7 @@ func (w effectWriter) levelEffect(ctx context.Context, gm *library.Game, shaders
 				e.Systems = append(e.Systems, sys...)
 			}
 		}
+		withEffectScale(e.Systems, fx)
 		var err error
 		e.Generators, err = w.libGenerators(ctx, gm, shaders, id, fx.Parts)
 		if err != nil {

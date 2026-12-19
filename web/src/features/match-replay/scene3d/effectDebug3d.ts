@@ -11,7 +11,8 @@
  *
  * The fades, as the particle vertex program applies them (particleDraw3d VERTEX):
  * - nearFade = sat((d x fadeDepth - cutoff) / range), farFade = sat((cutoff - d) / range), from the pool
- *   material's live uNearFar and uFadeDepth (fadeDepthMultiplier, nearFadeDepth3d) (so the `__it3dParticleNearFade` switch shows here), d the particle's
+ *   material's live uNearFar and uFadeDepth (fadeDepthMultiplier, nearFadeDepth3d) (so the `__it3dParticleNearFade` switch shows here;
+ *   uNearFar's near cutoff and range already carry the effect scale, nearFarOf), d the particle's
  *   distance plus its camera offset (the shift moves the center along the view ray). The program
  *   uses the view depth of that shifted center, which is at most this distance: off the screen's center
  *   the program's near fade is a little stronger than the one listed.

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { verticalFovOf } from '../model/fovLogic'
 import { nearFadeAt } from './effectDebug3d'
 import { fadeDepthMultiplierOf, fadeDepthOfCamera, installParticleFadeDepth, PARTICLE_FADE_DEPTH } from './nearFadeDepth3d'
-import { cameraOffsetOf, cameraOffsetShift, PARTICLE_VERTEX } from './particleDraw3d'
+import { cameraOffsetOf, cameraOffsetShift, nearFarOf, PARTICLE_VERTEX } from './particleDraw3d'
 import type { IdleSystem } from './weaponIdleEffects3dModel'
 
 describe('fadeDepthMultiplier', () => {
@@ -59,6 +59,33 @@ describe('fadeDepthMultiplier', () => {
     expect(shifted.distanceTo(eye)).toBeCloseTo(2.42, 6)
     const k = fadeDepthMultiplierOf(verticalFovOf(108))
     expect(nearFadeAt(shifted.distanceTo(eye), { x: 2, y: 2.5 }, k)).toBeCloseTo(0.616, 3)
+  })
+
+  it('divides the near-fade depth by the effect scale: Spike ab351e9c system 4 at scale 0.5 (Library 7c)', () => {
+    // libtool nearfade ab351e9c -fov 108 -d 1,1.5,2.5 -scale 0.5, system 4: cutoff 2, range 2.5,
+    // camera offset -0.5, system size scale 1: 0.078 / 0.663 / 1.000, whole from 1.79.
+    const k = 1.463
+    const spike = { cameraOffset: -0.5, sizeScale: 1, nearFade: [2, 2.5], flags: 0x00400800, effectScale: 0.5 } as IdleSystem
+    const nf = nearFarOf(spike)
+    const offset = cameraOffsetOf(spike)
+    expect(offset).toBe(-0.25)
+    const at = (d: number) => nearFadeAt(d + offset, nf, k)
+    expect(at(1.0)).toBeCloseTo(0.078, 3)
+    expect(at(1.5)).toBeCloseTo(0.663, 3)
+    expect(at(2.5)).toBe(1)
+    expect(at(1.78)).toBeLessThan(1)
+    expect(at(1.80)).toBe(1)
+    // Scale 1 (absent, or the Frag 61b3e97b's own 1) leaves today's values: system 5 0 / 0 / 0.370.
+    for (const effectScale of [undefined, 1, 0]) {
+      const frag = { cameraOffset: -0.5, sizeScale: 1, nearFade: [2, 2.5], flags: 0, effectScale } as IdleSystem
+      const f = nearFarOf(frag)
+      expect([f.x, f.y]).toEqual([2, 2.5])
+      expect(cameraOffsetOf(frag)).toBe(-0.5)
+      const kk = fadeDepthMultiplierOf(verticalFovOf(108))
+      expect(nearFadeAt(1.0 - 0.5, f, kk)).toBe(0)
+      expect(nearFadeAt(1.5 - 0.5, f, kk)).toBe(0)
+      expect(nearFadeAt(2.5 - 0.5, f, kk)).toBeCloseTo(0.370, 3)
+    }
   })
 
   it('the fades read the view depth of the shifted center, not each vertex\'s own depth', () => {
