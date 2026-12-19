@@ -1,0 +1,115 @@
+# The retained renderer (plan A), and what comes after it (plan B)
+
+The living record of the frame-rate play that started on 2026-12-18: why we are building our own draw path, how
+it is built, what each piece measured, and what is next. Update it with every piece: its status, its commit, its
+numbers (CONFIRMED as measured, or INFERRED with what would confirm it).
+
+## Why
+
+Measured on Live Fire 343ac86b at 30 s, first person, 1080p, the app at AboveNormal (PERFORMANCE.md sections 17 and
+18): 28 to 32 fps. The main thread spends 27 to 31 ms a frame, of it 20 ms in the `draw` stage; the GPU spends 20 to
+22 ms. Both are over the 16.6 ms budget, and the main thread is the larger.
+
+- `renderBufferDirect`: 694 calls a frame, 13.6 ms, 19.5 us a call. Lit materials cost 20 to 37 us a draw, basic
+  and shader materials 5 to 14 us. No family dominates (the map's plain meshes are the largest at 77 draws and
+  2.3 ms).
+- The rest of `draw` (about 6.5 ms) is three's scene walks (13 passes over a 13,000-object scene), sorting, the
+  post chain's own work.
+- A lean WebGL draw in this WebView2 (switch program every 4th draw, bind a VAO, 8 textures and a uniform-buffer
+  range, set 3 matrices, draw) costs 2 to 7 us of main thread. So WebGL is not the limit at our draw count. Three's
+  per-draw design is: its checks, uniform walks and object-graph lookups, cold in the CPU cache in a real frame.
+- Trimming three piece by piece gains little: our own per-draw path (`fastDraw`) saved 2.5 of 32 us a draw; the
+  shared light terms in one uniform buffer (`frameUniforms`) gave no measurable gain. Three's material upload alone
+  is 4 to 10 us of a lit draw. No single part is large enough to cut.
+
+So the unlock is to stop asking three to work out each draw every frame: resolve each draw's GL state once, keep it
+in flat lists, and issue only the GL calls. INFERRED gain from the floor: 8 to 12 ms of the 20 ms `draw` stage, the
+main thread from 27 to 31 ms to about 15 to 18 ms.
+
+## Plan A: retained draws on WebGL, three's compiled programs reused
+
+Decided by Jordan on 2026-12-19 ("go with A. probably gonna follow up with B"). Branch `perf/retained`
+(worktree `.worktrees/retained`), off main, with the `fastDraw` prototype (perf/fast-draw) merged in as its
+starting hook.
+
+### Shape
+
+- **Three stays in charge of everything except the draw loop of moved families**: loading, the scene graph,
+  animation, matrices, shader compiling and our shader patches. No GLSL is rewritten; the programs are the ones
+  three compiled at the warm-up.
+- **A record per draw**, built from what three left after its own first draw of that object and material: the GL
+  program, the VAO, the draw call and range, the material's render state, the uniform entries split into those every
+  material of the program shares and those that differ per material, and the texture units three assigned.
+- **Per program, once per render call**: the camera uniforms, the light uniforms and the shared entries. Per
+  material change: only that material's own entries (19 to 40 instead of 72 to 116). Per draw: the object's
+  matrices, the VAO and the draw.
+- **Three's state cache stays true**: program, material state and textures go through `renderer.state`; the VAO
+  three believes bound is restored after our draws; three's current-material id is reset so its next draw refreshes
+  in full.
+- **Fallback is three**: anything a record cannot prove still valid (a new program, a material version bump, a
+  changed environment, fog, light count or target colour space, a disposed geometry) is drawn by three, which
+  records it again.
+- **A build-time patch exposes three's internals** to our path (its `WebGLMaterials` refresh, binding states,
+  textures, current render state, current material id), so the path works for every material type without porting
+  three's refresh code. Listed in `third_party/README.md` like any upstream change. Without the patch (dev server,
+  tests) the path stays off and three draws everything.
+- **Behind a knob** (`retained`, `perfToggles3d.ts`) until it is measured and the picture is pixel-identical to three
+  at the same moment; then on by default, the knob kept as the way back.
+
+### Pieces
+
+Each piece is measured live with the same-moment A/B (below) and has its picture checked against three's at the
+same paused moment before the next starts.
+
+| # | Piece | Status |
+|---|---|---|
+| 0 | Measurement: per-draw timing (`drawtime.js`), same-moment A/B windows, the lean floor | DONE (PERFORMANCE.md 17, 18) |
+| 1 | Three's internals exposed by a build-time patch; records on three's draws; replay inside three's draw loop for plain meshes of any material type, with the shared/per-material uniform split | in progress |
+| 2 | Our own list for the scene pass: retained objects skipped by three's scene walk, drawn by us after three's opaque list, sorted at load by program and material, frustum-culled from bounds kept in flat arrays | open |
+| 3 | Families: InstancedMesh, SkinnedMesh (bone texture), BatchedMesh (multi-draw), ShaderMaterial effects | open |
+| 4 | The other passes: after-AO, shadow, outline mask, depth prepass (one override program each, per draw only matrices) | open |
+| 5 | Static materials as flat value arrays (no refresh walk per material change), when a material's values are shown not to change | open |
+| 6 | On by default; `fastDraw` deleted | open |
+
+### How each piece is measured
+
+- Live Fire 343ac86b, follow the same player in first person, the app at AboveNormal, diagnostics as Jordan has
+  them.
+- Same moment for both sides: seek to 30 s, play, time from 1 s after play, knob off then on then off then on in the
+  same session (per-draw times hold to about 1 us inside a session and drift 20 to 30% between sessions).
+- Read `renderBufferDirect` ms and calls a frame, `__it3dPerf` script ms, `draw` ms and scene-pass CPU ms, fps.
+- Picture: paused shot at 33 s with the knob off and on, PSNR between them (two shots with the knob off give the
+  noise floor).
+
+### Results by piece
+
+(None yet beyond piece 0. Each piece adds its row: commit, draws taken, us a draw off and on, draw ms, fps,
+picture.)
+
+## Levers outside the plan
+
+- Our diagnostic wrappers on `renderBufferDirect` and the GL calls (`firstDraws3d`, `lateLinks3d`, the array uniform
+  cache) are about 20% of the scene pass's CPU (PERFORMANCE.md 17). They feed the late-link and first-draw records
+  the project's rules require. Recording them only while diagnostics are on would give back maybe 1 to 2 ms
+  (INFERRED). Jordan's call; not started. The retained path's own draws do not go through them.
+- The GPU side (20 to 22 ms) is the next limit once the main thread is under budget: scene 12.5 ms, AO 2.4, shadow
+  2.3, auto exposure 1.7, bloom 0.9, outline 0.7.
+
+## Plan B: WebGPU (after A)
+
+The same retained design on WebGPU, which this WebView2 (version 158) exposes on the 4080:
+
+- Render bundles record the static draws once and replay them with almost no per-frame script.
+- Uniform buffers and bind groups replace per-draw uniform calls; compute passes for culling and the post chain;
+  shader compiles off the main thread.
+- Cost: every shader rewritten in WGSL (59 files, plus the parts of three's lighting we use), and the loading and
+  render-target plumbing moved off three's WebGL renderer. Three r170's own WebGPURenderer measured slower than its
+  WebGL renderer here (PERFORMANCE.md 13), so B is our own renderer, not three's.
+- A carries straight into B: the records, the shared/per-material split and the per-program frame data are the
+  bind-group layout B needs. B starts when A is on by default and the frame is GPU-bound again.
+
+## Log
+
+- 2026-12-18: frame split, profile and per-draw timing (PERFORMANCE.md 17); `fastDraw` and `frameUniforms`
+  prototypes and the lean floor (PERFORMANCE.md 18).
+- 2026-12-19: Jordan picks plan A, with B to follow. This record started; piece 1 begun on `perf/retained`.

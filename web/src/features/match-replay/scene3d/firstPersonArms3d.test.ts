@@ -2,8 +2,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
 import type { Dress } from './armory3d'
-import { verticalFovOf, viewmodelScale } from '../model/fovLogic'
-import { FirstPersonArms3d, isArmMaterial, isPaintedMaterial, linkLateRig, samePaint, paintArmMaterial } from './firstPersonArms3d'
+import { verticalFovOf, viewmodelScale, zoomedVerticalFovOf } from '../model/fovLogic'
+import { FirstPersonArms3d, isArmMaterial, isPaintedMaterial, linkLateRig, samePaint, paintArmMaterial, VIEWMODEL_FOV } from './firstPersonArms3d'
 import { clearLateCompiler, setLateCompiler } from './compileReady3d'
 import { LoadGate } from './loadGate3d'
 import type { FirstPersonFrameEvents } from './firstPersonActions3d'
@@ -44,13 +44,13 @@ describe('isArmMaterial', () => {
 
 
 describe('counter-scaling the holder to the camera field', () => {
-  it('keeps the projection tuned at 55° and does not scale depth', () => {
+  it('keeps the projection tuned at VIEWMODEL_FOV and does not scale depth', () => {
     // The arm catalog is unreachable in tests: silence the fallback warning.
     const silence = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const scene = new THREE.Scene()
     const arms = new FirstPersonArms3d(scene, '/first-person')
     const holder = scene.children[0]
-    const camera = new THREE.PerspectiveCamera(55, 16 / 9)
+    const camera = new THREE.PerspectiveCamera(VIEWMODEL_FOV, 16 / 9)
     arms.place(camera)
     expect(holder.scale.x).toBe(1)
     expect(holder.scale.y).toBe(1)
@@ -58,10 +58,36 @@ describe('counter-scaling the holder to the camera field', () => {
     const large = verticalFovOf(120)
     camera.fov = large
     arms.place(camera)
-    const scale = viewmodelScale(large, 55)
+    const scale = viewmodelScale(large, VIEWMODEL_FOV)
     expect(holder.scale.x).toBeCloseTo(scale, 6)
     expect(holder.scale.y).toBeCloseTo(scale, 6)
     expect(holder.scale.z).toBe(1)
+    arms.dispose()
+    silence.mockRestore()
+  })
+
+  it("is invariant to the FOV setting and the scope zoom: the rig's on-screen size does not move", () => {
+    const silence = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const scene = new THREE.Scene()
+    const arms = new FirstPersonArms3d(scene, '/first-person')
+    const holder = scene.children[0]
+    const camera = new THREE.PerspectiveCamera(verticalFovOf(78), 16 / 9)
+    arms.place(camera)
+    const scaleAt78 = holder.scale.x
+    camera.fov = verticalFovOf(108)
+    arms.place(camera)
+    const scaleAt108 = holder.scale.x
+    camera.fov = zoomedVerticalFovOf(108, 1.6, 16 / 9)
+    arms.place(camera)
+    const scaleZoomed = holder.scale.x
+    // The projected size at fixed distance is holder.scale x tan(VIEWMODEL_FOV/2) / tan(camera.fov/2)
+    // (viewmodelScale's own ratio, inverted): it must come out the same no matter the setting or zoom.
+    const sizeAt = (scale: number, fov: number) => scale * Math.tan((VIEWMODEL_FOV * Math.PI) / 360) / Math.tan((fov * Math.PI) / 360)
+    const a = sizeAt(scaleAt78, verticalFovOf(78))
+    const b = sizeAt(scaleAt108, verticalFovOf(108))
+    const c = sizeAt(scaleZoomed, zoomedVerticalFovOf(108, 1.6, 16 / 9))
+    expect(b).toBeCloseTo(a, 6)
+    expect(c).toBeCloseTo(a, 6)
     arms.dispose()
     silence.mockRestore()
   })

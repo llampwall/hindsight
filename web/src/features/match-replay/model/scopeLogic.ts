@@ -303,13 +303,3 @@ export function zoomAt(doc: ReplayDocumentReady, xuid: string, frame: number, ma
   const amount = c === null ? 1 : before === 0 ? smooth((frame - c) / framesOf(timing?.inMs ?? ZOOM_SMOOTHING_MS)) : 1
   return { level, shownLevel: level, amount, mag: 1 + (target - 1) * amount, levelMag: target }
 }
-
-/**
- * zoomedFov brings the vertical field of view `baseFovDeg` to the magnification `magnification`: a
- * vertical field of view θ becomes 2·atan(tan(θ/2) / magnification), in degrees.
- */
-export function zoomedFov(baseFovDeg: number, magnification: number): number {
-  if (magnification <= 1) return baseFovDeg
-  const half = (baseFovDeg * Math.PI) / 360
-  return (2 * Math.atan(Math.tan(half) / magnification) * 180) / Math.PI
-}

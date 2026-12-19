@@ -112,15 +112,17 @@ export function scriptTimeNow({ script, frame, doc, cursorMs }: ScriptTimeNowArg
 }
 
 /**
- * gameFovOfVertical is the inverse of `verticalFovOf` (`model/fovLogic.ts`): it gives the
- * horizontal field in degrees at 16:9 of a VERTICAL field `verticalDeg`. The half-fields compare
- * by tangent, with the half-field ratio 9:16, so the inverse multiplies by 16/9. Rounded to the
- * nearest 0.1 degree, a script `fov` (the game's own convention) round-trips from the camera's
- * vertical field.
+ * gameFovOfVertical is the inverse of `verticalFovOf` (`model/fovLogic.ts`): it gives the game
+ * field setting in degrees (a 4:3 horizontal angle) that draws a VERTICAL field `verticalDeg`.
+ * Inverting `verticalFovOf`: the drawn vertical is 0.785 of the camera's own vertical angle, and
+ * the camera's half-field compares to the setting's half-field by tangent at a 4:3 ratio.
+ * Rounded to the nearest 0.1 degree, a script `fov` (the game's own convention, a setting) round-
+ * trips from the camera's drawn vertical field.
  */
 export function gameFovOfVertical(verticalDeg: number): number {
-  const demi = (verticalDeg * Math.PI) / 360
-  const gameDeg = (2 * Math.atan(Math.tan(demi) * (16 / 9)) * 180) / Math.PI
+  const drawnDemi = (verticalDeg * Math.PI) / 360
+  const cameraDemi = drawnDemi / 0.785
+  const gameDeg = (2 * Math.atan(Math.tan(cameraDemi) / 0.75) * 180) / Math.PI
   return Math.round(gameDeg * 10) / 10
 }
 

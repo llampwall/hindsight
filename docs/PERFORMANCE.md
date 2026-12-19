@@ -1033,3 +1033,9 @@ about 20 us average over 700 calls (13.6 ms), a renderer that resolves each draw
 the GL calls leaves about 8 to 12 ms of the draw stage on the table at this draw count (INFERRED from the floor;
 not built). WebGL's own cost per GL call (about 0.2 to 0.5 us through the command buffer) bounds it; WebGPU's
 render bundles record the static draws once and replay them with no per-draw script.
+
+## 19. The decision: a retained renderer of our own (2026-12-19)
+
+From sections 17 and 18, Jordan chose plan A: our own retained draw lists on WebGL, reusing three's compiled
+programs, with three drawing whatever is not moved yet; WebGPU (plan B) to follow. The design, the pieces, their
+measurements and the next steps are in [RETAINED-RENDERER.md](RETAINED-RENDERER.md).
