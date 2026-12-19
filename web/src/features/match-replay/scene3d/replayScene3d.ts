@@ -52,6 +52,7 @@ import type { SoundListener } from '../sound/soundSpatial'
 import { LabelRenderer } from './labelRenderer3d'
 import { withMatricesOnce } from './matrixWalk3d'
 import { installBodyCull } from './bodyCull3d'
+import { installParticleFadeDepth } from './nearFadeDepth3d'
 import { SINGLE_PASS_SWEEP_FRAMES, sweepSinglePass } from './singlePass3d'
 import { ownTagHidden, placeTag } from './nameTags3d'
 import { gameTagLook, setMark, type TeamMark } from './teamMarks3d'
@@ -873,6 +874,8 @@ export class ReplayScene3d implements Replay3DExportSource {
     installDrawCensus(this.renderer, this.post.gpu)
     // The knobs as read at the frame's start (bodyCull: the perf switch).
     installBodyCull(this.scene, () => this.knobs.bodyCull)
+    // The particle near fade's fadeDepthMultiplier from each render's own camera (nearFadeDepth3d).
+    installParticleFadeDepth(this.scene)
     const self = this
     this.cameraPlacement = new ReplayCamera3d({
       get tracks() { return self.tracks }, get povXuid() { return self.povXuid }, get mode() { return self.mode },

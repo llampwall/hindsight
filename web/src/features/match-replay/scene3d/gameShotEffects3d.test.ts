@@ -41,6 +41,7 @@ import {
   type ShotTable,
   type WeaponShot,
 } from './gameShotEffects3d'
+import { carriedIds, parseShotEffects as parseShotEffectsCarried } from './gameShotEffects3d'
 import { genCameraInput, genProperty, type GeneratorParticles } from './particleGenerators3d'
 
 describe('genPlayOptions', () => {
@@ -1114,5 +1115,22 @@ describe('parseShieldBody armsMarkers', () => {
     expect(camo.armsMarkers?.has('broken')).toBe(false)
     // A shield body effect carries none.
     expect(parseShieldBody({ effect: '85659616', locations: {} })!.armsMarkers).toBeUndefined()
+  })
+})
+
+describe('carried child effects (schema 135)', () => {
+  it('parses a carrier apart from the drawn systems and lists the children each once', () => {
+    const sys = (flags: number, effects?: string[]) => ({
+      location: '00000000', event: 2, eventFlags: 0, eventDuration: [1, 1], coordinateSystem: 0, cameraMode: 0, flags, sizeScale: 1,
+      emitter: { flags: 0, appearance: 0, particleFlags: 0, shape: 0, axisScale: [0, 0, 0], direction: [0, 0, 1], startingInterpolant: [0, 0, 0], billboard: 0, properties: {}, ...(effects ? { effects } : {}) },
+      render: { appearance: 0, blendMode: 0, shader: '', program: '', constants: {}, textures: [] }, particle: 'c862e267',
+    })
+    const t = parseShotEffectsCarried({ shot_effects: { weapons: {}, grenades: {}, effects: {
+      ab351e9c: { effect: 'ab351e9c', cameraRange: [0, 100], deathDelay: 0, systems: [sys(0x00400080, ['187ef3ed', '187ef3ed']), sys(0)] },
+    } } })
+    const fx = t?.effects.ab351e9c
+    expect(fx?.systems).toHaveLength(1)
+    expect(fx?.carriers).toHaveLength(1)
+    expect(carriedIds(fx!)).toEqual(['187ef3ed'])
   })
 })

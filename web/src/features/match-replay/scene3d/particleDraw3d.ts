@@ -37,6 +37,7 @@ import { setInstanceCount } from './instanceCount3d'
 import { FP_DEPTH_SCALE, squishMaterial } from './fpDepth3d'
 import { indexReads, libraryTexture } from './indexField3d'
 import { markLive } from './liveUpload3d'
+import { PARTICLE_FADE_DEPTH } from './nearFadeDepth3d'
 import { shieldExposure } from './shieldGenerator3d'
 import { makeWaterProbe, sharedWaterSnapshot } from './water3d'
 import {
@@ -251,13 +252,19 @@ uniform float uFacing;
 uniform vec2 uSpriteShift;
 // uNearFar: the system's near fade (x cutoff, y range) and far fade (z cutoff, w range), world
 // units; a range of 0 leaves that fade off (nearFadeOf). The particle vertex programs fade each
-// vertex by its view depth d (e49f1516 vertex 422b6e85 lines 1435-1458, cbParticleCachedConstants
+// vertex by the view depth d of its particle's shifted center (e49f1516 vertex 422b6e85 lines 1435-1458, cbParticleCachedConstants
 // nearFadeCutoff +36, nearFadeRange +32, farFadeCutoff +28, farFadeRange +24):
 // near = sat((d - cutoff) / range), skipped when cbParticleRenderConstants.disableNearFade is set;
 // far = sat((cutoff - d) / range). The listing scales d by fadeDepthMultiplier,
 // effectSizeScaleInverse and pvFovScale (near) or lodScale (far), engine values the tags do not
-// carry; they are taken as 1 here (INFERRED).
+// carry. HaloInfinite.exe 0x14057ee40 fills them (CONFIRMED): effectSizeScaleInverse = 1 / the
+// effect instance's scale (+0x34, m_effectSizeScale, default 1 at 0x140144e74), fadeDepthMultiplier = 1 / max(view
+// +0x17a20, 0.0001), where view +0x17a20 = 1 / max(0.001, verticalAngle / 0.86) (0x1405571e0):
+// uFadeDepth (nearFadeDepth3d). pvFovScale 1 unzoomed, effectSizeScaleInverse 1; taken as 1 here.
 uniform vec4 uNearFar;
+// uFadeDepth: fadeDepthMultiplier, the drawing camera's vertical angle (radians) / 0.86, one shared
+// uniform set at each render of the scene (nearFadeDepth3d.PARTICLE_FADE_DEPTH). Near fade only.
+uniform float uFadeDepth;
 // uCameraOffset: the system's camera offset times its size scale (cameraOffsetOf). The particle vertex
 // programs move each particle's world center P to P - normalize(cameraPos - P) * cameraOffset *
 // sizeScale before the billboard or mesh is built around it (cbParticleCachedConstants.cameraOffset
@@ -375,10 +382,14 @@ void main() {
   // viewport-size uniform needed (the Library's effects.js reads gl_FragCoord.xy / the drawing
   // buffer size instead; both compute the same normalized screen position).
   vClipPos = gl_Position;
-  // gl_Position.w is the vertex's view depth under the perspective camera (uNearFar).
-  float depth = gl_Position.w;
+  // The fades' depth is the view depth of the particle's shifted center P' = center + camShift, the
+  // same for every vertex of the particle: e49f1516 vertex 422b6e85 lines 1423-1434,
+  // depth = |dot(pvCameraBack, eye - P')| (infinite-library effect-placement-flags.md 7b). Not the
+  // vertex's own depth (gl_Position.w): a mesh or a quad that does not face the camera reaches
+  // toward it by its size, which faded a grown smoke cloud early.
+  float depth = abs((viewMatrix * vec4(center + camShift, 1.0)).z);
   vNearFar = 1.0;
-  if (uNearFar.y > 0.0) vNearFar *= clamp((depth - uNearFar.x) / uNearFar.y, 0.0, 1.0);
+  if (uNearFar.y > 0.0) vNearFar *= clamp((depth * uFadeDepth - uNearFar.x) / uNearFar.y, 0.0, 1.0);
   if (uNearFar.w > 0.0) vNearFar *= clamp((uNearFar.z - depth) / uNearFar.w, 0.0, 1.0);
   if (uEdgeFade.x > 0.5) {
     vec3 eyeToP = center + camShift - cameraPosition;
@@ -1409,6 +1420,7 @@ export function materialOf(s: IdleSystem, files: EffectFiles, mode: Pool['mode']
     uPaletteDepth: { value: Math.max(1, paletteTex.layers) },
     uSingleChannel: { value: num(c, 'singleChannelColor') },
     uNearFar: nearFarUniform(s),
+    uFadeDepth: PARTICLE_FADE_DEPTH,
     uCameraOffset: cameraOffsetUniform(s),
     uExposure: { value: 1 },
   }

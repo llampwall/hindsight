@@ -108,6 +108,11 @@ func (w effectWriter) libSystems(ctx context.Context, gm *library.Game, effect s
 	if len(s.Emitters) == 0 {
 		return nil, false, nil
 	}
+	// A carrier (carrierSystem) draws nothing of its own, so its look is neither read nor written:
+	// its entry keeps an empty render and the view simulates it for its children alone.
+	if carrierSystem(s) {
+		return w.libEntries(ctx, gm, effect, s, IdleRender{}), true, nil
+	}
 	look, err := gm.ParticleLook(s.Particle)
 	if err != nil {
 		slog.WarnContext(ctx, "shot effect system left out (library look)", "effect", effect,
@@ -127,6 +132,40 @@ func (w effectWriter) libSystems(ctx context.Context, gm *library.Game, effect s
 	if err != nil {
 		return nil, false, err
 	}
+	return w.libEntries(ctx, gm, effect, s, r), true, nil
+}
+
+// systemDontRender is effect system flags bit 7, "don't render system": the game creates and
+// simulates the system and never draws its own particles (infinite-library
+// effect-system-flags.md, CONFIRMED from the per-frame draw collection).
+const systemDontRender = 1 << 7
+
+// carrierSystem: s is flagged "don't render system" and an emitter of it names child effects. Its
+// particles carry those effects; that the children still spawn under the flag is INFERRED (the
+// update job never reads the bit; the child-spawn code is not located).
+func carrierSystem(s library.ParticleSystem) bool {
+	if s.Flags&systemDontRender == 0 {
+		return false
+	}
+	for _, em := range s.Emitters {
+		if len(em.Effects) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// effectIDs writes effect ids as 8 hex digits (nil for none).
+func effectIDs(ids []uint32) []string {
+	var out []string
+	for _, id := range ids {
+		out = append(out, fmt.Sprintf("%08x", id))
+	}
+	return out
+}
+
+// libEntries builds a system's entries, one per emitter (libSystems), all with the render r.
+func (w effectWriter) libEntries(ctx context.Context, gm *library.Game, effect string, s library.ParticleSystem, r IdleRender) []IdleSystem {
 	out := make([]IdleSystem, 0, len(s.Emitters))
 	for _, em := range s.Emitters {
 		emitter := IdleEmitter{
@@ -137,14 +176,19 @@ func (w effectWriter) libSystems(ctx context.Context, gm *library.Game, effect s
 			Billboard:           em.Billboard, Properties: particleFunctions(em.Properties),
 			RelativeAngles: relativeAnglesOf(em.RelativeAngles), ParticleCenterOffset: em.CenterOffset,
 			AngleFadeRange: em.AngleFadeRange, AngleFadeCutoff: em.AngleFadeCutoff,
+			Effects: effectIDs(em.Effects),
 		}
 		emitterMotion(&emitter, em)
-		if em.Movement != 0 {
+		// The emitter's own inline movement block first (its per-system values); the shared
+		// template only when the inline block has no physics movement.
+		if _, _, _, ok := library.PhysicsTerms(em.Movements); ok {
+			emitterMovement(&emitter, em.Movements)
+		} else if em.Movement != 0 {
 			mt, err := gm.MovementTemplate(em.Movement)
 			if err != nil {
 				slog.WarnContext(ctx, "particle movement template unread", "effect", effect, "pmov", fmt.Sprintf("%08x", em.Movement), "err", err)
 			} else {
-				emitterMovement(&emitter, mt)
+				emitterMovement(&emitter, mt.Movements)
 			}
 		}
 		out = append(out, IdleSystem{
@@ -159,7 +203,7 @@ func (w effectWriter) libSystems(ctx context.Context, gm *library.Game, effect s
 			NearFade: fadeOf(s.NearFade), FarFade: fadeOf(s.FarFade),
 		})
 	}
-	return out, true, nil
+	return out
 }
 
 // emitterMotion copies the Library emitter's motion fields into the entry, its vectors in GLB axes
@@ -178,21 +222,22 @@ func emitterMotion(out *IdleEmitter, em library.ParticleEmitter) {
 	}
 }
 
-// emitterMovement copies a movement template's physics gravity and drag into the entry
-// (IdleEmitter.MovementGravity, MovementDrag); a constant 0 is left out.
-func emitterMovement(out *IdleEmitter, mt *library.MovementTemplate) {
-	g, d, ok := mt.Physics()
+// emitterMovement copies a physics movement's gravity, drag and rotational drag (the emitter's
+// inline movements, or its template's) into the entry (IdleEmitter.MovementGravity, MovementDrag,
+// MovementRotationalDrag); a constant 0 is left out.
+func emitterMovement(out *IdleEmitter, moves []library.Movement) {
+	g, d, r, ok := library.PhysicsTerms(moves)
 	if !ok {
 		return
 	}
 	pick := func(f *library.MappingFunction) *himap.FonctionParticule {
-		if f.Type == mappingConstant && f.Min == 0 && (!f.Ranged || f.Max == 0) && f.Modifier == 0 {
+		if f == nil || f.Type == mappingConstant && f.Min == 0 && (!f.Ranged || f.Max == 0) && f.Modifier == 0 {
 			return nil
 		}
 		v := particleFunctions(map[string]library.MappingFunction{"m": *f})["m"]
 		return &v
 	}
-	out.MovementGravity, out.MovementDrag = pick(g), pick(d)
+	out.MovementGravity, out.MovementDrag, out.MovementRotationalDrag = pick(g), pick(d), pick(r)
 }
 
 // libRender writes a look's textures and mesh and returns its entry.

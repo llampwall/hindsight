@@ -31,10 +31,12 @@ const GroupMovement = "pmov"
 // MovementPhysics is the "physics" movement type (INFERRED name, pmov-decode.md).
 const MovementPhysics = 0
 
-// Physics movement parameter ids (INFERRED names; see the header).
+// Physics movement parameter ids (INFERRED names; see the header). Rotational drag (2) damps the
+// rotation rate each step, rate *= 1 - dt p2 (infinite-library effects-gaps.md "Particle gravity").
 const (
-	PhysicsGravity = 0
-	PhysicsDrag    = 1
+	PhysicsGravity        = 0
+	PhysicsDrag           = 1
+	PhysicsRotationalDrag = 2
 )
 
 const (
@@ -71,7 +73,15 @@ type MovementTemplate struct {
 // Physics returns the template's physics movement's gravity and drag functions; ok false when
 // it has no physics movement or the movement lacks either parameter.
 func (t *MovementTemplate) Physics() (gravity, drag *MappingFunction, ok bool) {
-	for _, m := range t.Movements {
+	g, d, _, ok := PhysicsTerms(t.Movements)
+	return g, d, ok
+}
+
+// PhysicsTerms returns the first physics movement's gravity, drag and rotational drag functions
+// (parameters 0, 1, 2; rotational drag nil when absent); ok false when there is no physics movement
+// or it lacks gravity or drag. LOCAL-CHANGE (infinite-theater-3d fix/particle-near-fade).
+func PhysicsTerms(moves []Movement) (gravity, drag, rotationalDrag *MappingFunction, ok bool) {
+	for _, m := range moves {
 		if m.Type != MovementPhysics {
 			continue
 		}
@@ -81,11 +91,13 @@ func (t *MovementTemplate) Physics() (gravity, drag *MappingFunction, ok bool) {
 				gravity = &m.Parameters[i].Function
 			case PhysicsDrag:
 				drag = &m.Parameters[i].Function
+			case PhysicsRotationalDrag:
+				rotationalDrag = &m.Parameters[i].Function
 			}
 		}
-		return gravity, drag, gravity != nil && drag != nil
+		return gravity, drag, rotationalDrag, gravity != nil && drag != nil
 	}
-	return nil, nil, false
+	return nil, nil, nil, false
 }
 
 // ReadMovementTemplate reads the decompressed `pmov` tag `tag` (GlobalID id).
@@ -101,33 +113,45 @@ func ReadMovementTemplate(id uint32, tag []byte) (*MovementTemplate, error) {
 	if rb := n.bytes(root); len(rb) != pmovRootSize {
 		return nil, fmt.Errorf("library: movement template %08x: root of %d bytes, %d measured", id, len(rb), pmovRootSize)
 	}
-	out := &MovementTemplate{ID: id}
-	moves, nm, err := n.records(root, pmovOffMovements, pmovMovementSize)
+	moves, err := readMovements(n, root, pmovOffMovements)
 	if err != nil {
-		return nil, fmt.Errorf("library: movement template %08x movements: %w", id, err)
+		return nil, fmt.Errorf("library: movement template %08x %w", id, err)
 	}
-	moveBlock := n.tagBlock(root, pmovOffMovements)
+	return &MovementTemplate{ID: id, Movements: moves}, nil
+}
+
+// readMovements reads the "movements" block at `field` of block `owner`: a pmov root's (+0x34),
+// or the copy of that root inlined in an emitter (particle_effects.go emitterOffMovements).
+// LOCAL-CHANGE (infinite-theater-3d fix/particle-near-fade): split out of ReadMovementTemplate so
+// the emitter's inline block is read by the same code.
+func readMovements(n *tagNavigator, owner, field int) ([]Movement, error) {
+	moves, nm, err := n.records(owner, field, pmovMovementSize)
+	if err != nil {
+		return nil, fmt.Errorf("movements: %w", err)
+	}
+	var out []Movement
+	moveBlock := n.tagBlock(owner, field)
 	for m := 0; m < nm; m++ {
 		rec := moves[m*pmovMovementSize : (m+1)*pmovMovementSize]
 		mv := Movement{Type: int(u16(rec, pmovMovementType))}
 		params, np, err := n.records(moveBlock, m*pmovMovementSize+pmovMovementParam, pmovParamSize)
 		if err != nil {
-			return nil, fmt.Errorf("library: movement template %08x movement %d parameters: %w", id, m, err)
+			return nil, fmt.Errorf("movement %d parameters: %w", m, err)
 		}
 		data := n.dataFields(n.tagBlock(moveBlock, m*pmovMovementSize+pmovMovementParam))
 		for p := 0; p < np; p++ {
 			prec := params[p*pmovParamSize : (p+1)*pmovParamSize]
 			db, ok := data[p*pmovParamSize+pmovParamOffData]
 			if !ok {
-				return nil, fmt.Errorf("library: movement template %08x movement %d parameter %d: no mapping data", id, m, p)
+				return nil, fmt.Errorf("movement %d parameter %d: no mapping data", m, p)
 			}
 			f, err := DecodeMappingFunction(prec[pmovParamOffVars:pmovParamOffVars+fnVariablesBytes], db)
 			if err != nil {
-				return nil, fmt.Errorf("library: movement template %08x movement %d parameter %d: %w", id, m, p, err)
+				return nil, fmt.Errorf("movement %d parameter %d: %w", m, p, err)
 			}
 			mv.Parameters = append(mv.Parameters, MovementParameter{ID: uint32(u32(prec, pmovParamOffID)), Function: f})
 		}
-		out.Movements = append(out.Movements, mv)
+		out = append(out, mv)
 	}
 	return out, nil
 }

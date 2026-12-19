@@ -1013,6 +1013,9 @@ func (r shotReader) libDetonations(ctx context.Context, p projectileShot, roles 
 		}
 		effects[e.Effect] = e
 		roles[role] = e.Effect
+		if err := r.childEffects(ctx, e, effects); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -1115,6 +1118,9 @@ func (r shotReader) surfaceDetonation(ctx context.Context, p projectileShot, eff
 		}
 		effects[e.Effect] = e
 		out = append(out, e.Effect)
+		if err := r.childEffects(ctx, e, effects); err != nil {
+			return nil, err
+		}
 	}
 	return out, nil
 }
@@ -1183,6 +1189,9 @@ func (r shotReader) effect(ctx context.Context, id uint32, effects map[string]Sh
 		} else if ok {
 			if _, seen := effects[key]; !seen {
 				effects[key] = e
+				if cerr := r.childEffects(ctx, e, effects); cerr != nil {
+					return nil, cerr
+				}
 			}
 			return &himap.EffetParticules{CameraRange: e.CameraRange}, nil
 		}
@@ -1213,11 +1222,13 @@ func (r shotReader) effect(ctx context.Context, id uint32, effects map[string]Sh
 		return nil, fmt.Errorf("effect %s: %w", key, err)
 	}
 	e := ShotEffect{Effect: key, CameraRange: fx.CameraRange, CameraCurve: fx.CameraCurve, DeathDelay: delay, Systems: []IdleSystem{}}
+	children := r.libChildren(id)
 	for _, s := range fx.Systems {
 		sys, err := r.w.system(s)
 		if err != nil {
 			return nil, err
 		}
+		sys.Emitter.Effects = children[[2]int{s.Event, s.Index}]
 		e.Systems = append(e.Systems, sys)
 	}
 	// himap reads part of some effects and the rest was dropped from the export; the Library's
@@ -1246,7 +1257,53 @@ func (r shotReader) effect(ctx context.Context, id uint32, effects map[string]Sh
 	e.Lights = r.lights(ctx, id)
 	e.Flares = shotFlares(ctx, r.w, id)
 	effects[key] = e
+	if err := r.childEffects(ctx, e, effects); err != nil {
+		return nil, err
+	}
 	return fx, nil
+}
+
+// libChildren: the child effects of effect `id`'s systems by (event, rank in the event), from the
+// Library's read (himap's reader reads no emitter effect list). A system's first emitter names
+// them: every "don't render system" carrier has a single emitter (infinite-library
+// effect-system-flags.md). Nil without the Library.
+func (r shotReader) libChildren(id uint32) map[[2]int][]string {
+	if r.gm == nil {
+		return nil
+	}
+	pe, err := r.gm.ParticleEffect(id)
+	if pe == nil || (err != nil && !errors.Is(err, library.ErrNoParticles)) {
+		return nil
+	}
+	out := map[[2]int][]string{}
+	for _, s := range pe.Systems {
+		if len(s.Emitters) > 0 && len(s.Emitters[0].Effects) > 0 {
+			out[[2]int{s.Event, s.Index}] = effectIDs(s.Emitters[0].Effects)
+		}
+	}
+	return out
+}
+
+// childEffects reads into `effects` every child effect that e's emitters name (IdleEmitter.Effects),
+// each the way any played effect is read (effect), so the view can make its pools at load. The
+// read recurses through the children's own children; an effect already in `effects` is not read
+// again, which also ends a cycle (effect stores an effect before reading its children).
+func (r shotReader) childEffects(ctx context.Context, e ShotEffect, effects map[string]ShotEffect) error {
+	for _, s := range e.Systems {
+		for _, c := range s.Emitter.Effects {
+			if _, seen := effects[c]; seen {
+				continue
+			}
+			id, err := strconv.ParseUint(c, 16, 32)
+			if err != nil {
+				continue
+			}
+			if _, err := r.effect(ctx, uint32(id), effects); err != nil {
+				return fmt.Errorf("child effect %s of %s: %w", c, e.Effect, err)
+			}
+		}
+	}
+	return nil
 }
 
 // eventStarts sets the start of each of `e`'s systems (himap's reader reads no event delay) from
