@@ -230,6 +230,11 @@ export class HeldEquipmentTables {
     return this.field.get()
   }
 
+  /** read: the tables once read (null when absent from an older library or unreadable). */
+  read(): Promise<HeldTables | null> {
+    return this.field.read()
+  }
+
   dispose(): void {
     this.field.dispose()
   }

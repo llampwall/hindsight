@@ -1334,10 +1334,54 @@ export class ReplayScene3d implements Replay3DExportSource {
   preparePlayerRigs(): void {
     const arms = this.arms
     if (!arms || !this.doc) return
+    // Before the rigs: their gadget families, so each rig's load hangs them as it arrives.
+    this.prepareHandGadgets()
     arms.preloadGated(clesRigsRejeu(this.doc))
     const xuid = this.povXuid
     if (xuid) arms.preparePlayer(xuid, this.armory)
     this.paintCarriedWeapons()
+  }
+
+  /**
+   * prepareHandGadgets: during the load, with the rigs (`preparePlayerRigs`), the equipment whose
+   * gadget the first-person hand shows (a use clip plays for it, `firstPersonUseFamilies`, or it
+   * stays on its use marker while carried): its model, the held tables and its paint are requested
+   * now and, once there, handed to the rigs (`FirstPersonArms3d.prepareGadgets`), which hang a
+   * hidden copy on every loaded rig and on each rig still loading before it joins. Tracked by the
+   * load gate, so the warm-up compiles them with `loadedRoots`. A copy made at its first show
+   * linked inside the draw (e67b8f52, 2026-12-18: the camo module's mat_28f4f7ce under b_l_grip).
+   */
+  private prepareHandGadgets(): void {
+    const arms = this.arms
+    const models = this.weaponModels
+    const doc = this.doc
+    if (!arms || !models || !doc) return
+    const used = firstPersonUseFamilies(doc)
+    const candidates = [...new Set([...used, ...carriedFamilies(doc)])]
+    if (candidates.length === 0) return
+    for (const family of candidates) models.model(family)
+    const ready = (async () => {
+      const tables = await models.heldTablesRead()
+      const families = candidates.filter((f) => {
+        const placement = placementOf(tables, f)
+        return !!placement?.use && (used.includes(f) || staysOnUseMarker(placement))
+      })
+      await Promise.all(families.map((f) => models.modelLoaded(f)))
+      // The paint the shown copy wears (`gadgetLook`'s coat): a copy made bare is made again at its show.
+      const armory = this.armory
+      if (armory) {
+        await Promise.race([
+          Promise.all(families.map((f) => {
+            const key = models.modelKey(f)
+            const model = models.model(f)
+            return key && model ? armory.paintObject(key, model) : null
+          })),
+          new Promise((resolve) => setTimeout(resolve, EFFECT_POOLS_WAIT_MS)),
+        ])
+      }
+      if (this.arms === arms && !this.disposed) arms.prepareGadgets(families)
+    })().catch((error: unknown) => console.warn('3D replay: first-person gadgets not prepared', error))
+    void models.gate?.track(ready)
   }
 
   /**
@@ -1565,12 +1609,8 @@ export class ReplayScene3d implements Replay3DExportSource {
     const doc = this.doc
     if (!models || !doc) return []
     try {
-      const carried = carriedFamilies(doc)
-      // The families whose use clip shows the gadget in the first-person hand. Not the carried list:
-      // a power-up (`powerup_camo`) is carried equipment, never in `abilities` (628442198 warmed
-      // nothing for it, and the hand copy still linked in a draw: e67b8f52, 649 ms).
-      const used = firstPersonUseFamilies(doc)
-      const families = [...new Set([...carried, ...used])]
+      // The first-person hand's copies are the rigs' own (`prepareHandGadgets`); these are the carried ones.
+      const families = carriedFamilies(doc)
       if (families.length === 0) return []
       const deadline = performance.now() + EFFECT_POOLS_WAIT_MS
       const left = () => Math.max(0, deadline - performance.now())
@@ -1584,22 +1624,13 @@ export class ReplayScene3d implements Replay3DExportSource {
         const key = models.modelKey(family)
         if (!model || !key) continue
         if (this.armory) await Promise.race([this.armory.paintObject(key, model), new Promise((resolve) => setTimeout(resolve, left()))])
-        if (carried.includes(family)) {
-          const holder = new THREE.Group()
-          holder.name = `gadget-warm:${family}`
-          holder.visible = false
-          this.scene.add(holder)
-          new HeldGadget(() => this.camoInMatch()).show(model, holder, ORIGIN_MARKER, 0, this.gadgetLook(family, tables))
-          holders.push(holder)
-        }
+        const holder = new THREE.Group()
+        holder.name = `gadget-warm:${family}`
+        holder.visible = false
+        this.scene.add(holder)
+        new HeldGadget(() => this.camoInMatch()).show(model, holder, ORIGIN_MARKER, 0, this.gadgetLook(family, tables))
+        holders.push(holder)
       }
-      // The first-person hand's copies hang on the loaded rigs themselves (`FirstPersonArms3d
-      // .prepareGadgets`, compiled with `loadedRoots`): a squished copy on a holder of its own was
-      // still another program from the hand's (e67b8f52, 2026-12-18: mat_28f4f7ce, 0.96 s).
-      this.arms?.prepareGadgets(families.filter((f) => {
-        const placement = placementOf(tables, f)
-        return !!placement?.use && (used.includes(f) || staysOnUseMarker(placement))
-      }))
       return holders
     } catch (error) {
       console.warn('3D replay: carried gadgets not warmed', error)

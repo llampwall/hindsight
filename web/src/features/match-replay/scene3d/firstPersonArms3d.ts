@@ -85,6 +85,12 @@ export interface HeldGadgetDebugFrame {
   source: 'use' | 'carried' | 'none'
   /** The drawing camera's layer mask this frame (against the copy's meshes' `layersMasks`). */
   cameraLayers?: number
+  /** The families the load handed to the rigs (`prepareGadgets`). */
+  gadgetFamilies?: string[]
+  /** The families with a prepared copy on the shown rig (`hangPreparedGadgets`). */
+  preparedFamilies?: string[]
+  /** Is the shown copy the prepared one (false: the late fallback, or none)? */
+  preparedShown?: boolean
   /** `gadgets(family)` returned non-null (a marker was found, `heldEquipment3d.markerFor`). */
   resolved: boolean
   /** `GadgetInUse.model` was non-null (`weaponModels.model(family)`, loaded and resolved). */
@@ -833,6 +839,9 @@ export class FirstPersonArms3d {
     const prepared = this.preparedGadgets.get(entry.root)
     const shown = family && gadget?.model && bone && gadget.marker ? prepared?.get(family) ?? null : null
     if (prepared) for (const g of prepared.values()) if (g !== shown) g.setVisible(false)
+    this.gadgetDebug.gadgetFamilies = [...this.gadgetFamilies]
+    this.gadgetDebug.preparedFamilies = prepared ? [...prepared.keys()] : []
+    this.gadgetDebug.preparedShown = !!shown
     if (shown) {
       this.gadget.hide()
       shown.show(gadget!.model, bone, gadget!.marker, camo, gadget!.look)
@@ -868,7 +877,11 @@ export class FirstPersonArms3d {
     for (const entry of this.entries.values()) if (entry) this.hangPreparedGadgets(entry.root)
   }
 
-  /** hangPreparedGadgets hangs, hidden, a copy of each prepared family's gadget not yet on rig `root`, on its use marker's bone; answers the copies it hung. */
+  /**
+   * hangPreparedGadgets hangs, hidden, a copy of each prepared family's gadget not yet on rig `root`,
+   * on its use marker's bone; a family whose model or marker is not there yet is skipped (the next
+   * `prepareGadgets` call, when they arrive, hangs it). Answers the copies it hung.
+   */
   private hangPreparedGadgets(root: THREE.Object3D): THREE.Object3D[] {
     const hung: THREE.Object3D[] = []
     if (this.gadgetFamilies.length === 0 || !this.gadgets) return hung
@@ -1370,16 +1383,10 @@ export class FirstPersonArms3d {
         // while the new paint computes, never the raw materials (`RigPaint3d.prepareBaked`).
         const bakedLinking = this.paint.prepareBaked(gltf.scene)
         if (bakedLinking) await bakedLinking
-        // The gadgets once more: `prepareGadgets` hangs them on the rigs in `entries`, and this rig is
-        // not there until the line below. One whose families arrived during the awaits above (the
-        // gated loads run while the load prepares) got none and its first use made the copy at show
-        // (e67b8f52, 2026-12-18: [first-person-gadget] under b_l_grip, made while shown). After the
-        // warm-up, the new copies link before the entry exists, as the rig did.
-        const lateGadgets = this.hangPreparedGadgets(gltf.scene)
-        if (lateGadgets.length > 0 && this.warmed) {
-          const gadgetLinks = lateGadgets.map((copy) => compileLate(copy)).filter((p): p is Promise<void> => p !== null)
-          if (gadgetLinks.length > 0) await Promise.all(gadgetLinks)
-        }
+        // Before the warm-up, the gadgets once more, without waiting: `prepareGadgets` hangs them on
+        // the rigs in `entries`, which this rig joins only below, so gadgets whose model or tables
+        // arrived during the awaits above hang here; the warm-up compiles them with `loadedRoots`.
+        if (!this.warmed) this.hangPreparedGadgets(gltf.scene)
         if (this.abort.signal.aborted) {
           this.detachSightParts(entry)
           this.release(gltf.scene)
