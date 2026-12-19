@@ -156,6 +156,16 @@ instead, which declares PerMonitorV2 itself and handles `WM_DPICHANGED`/`WM_GETD
   against an unplanned folder (see the global operating rules). The app sets
   `WEBVIEW2_USER_DATA_FOLDER` itself (`cmd/infinite-theater-3d/window_windows.go`) to its one
   fixed folder before creating the window; this change only makes the library honor it.
+- `libs/webview/include/webview.h` (LOCAL-CHANGE, fix/webview-args): `win32_edge_engine::embed`
+  reads `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` (via `GetEnvironmentVariableW`) and, when it is
+  set, passes it to `create_environment_with_options` in a minimal `ICoreWebView2EnvironmentOptions`
+  (`it3d_env_options`: AdditionalBrowserArguments, null Language, TargetCompatibleBrowserVersion
+  `1.0.1150.38`, AllowSingleSignOnUsingOSPrimaryAccount false). Microsoft's `WebView2Loader.dll`
+  reads that variable itself, but the built-in loader (used when no loader DLL is on PATH, the
+  normal case for users) calls `CreateWebViewEnvironmentWithOptionsInternal` with a null options
+  pointer, so the browser process got none of the app's arguments (shader cache sizes, throttling
+  flags, the debug port). The options go to both loader paths; with the real DLL the variable
+  overrides the options value with the same string. Unset variable: null options, as upstream.
 - `libs/webview/include/webview.h` (LOCAL-CHANGE): `webview2_com_handler` also handles
   `ProcessFailed` (a constexpr `IID_ICoreWebView2ProcessFailedEventHandler`, its `QueryInterface`
   case, `add_ProcessFailed`, and the handler). When the page's render process exits (out of

@@ -3020,6 +3020,92 @@ inline bool host(ICoreWebView2Environment *env, ICoreWebView2NewWindowRequestedE
 }
 } // namespace it3d_output
 
+// LOCAL-CHANGE (infinite-theater-3d): a minimal ICoreWebView2EnvironmentOptions that carries
+// only AdditionalBrowserArguments, so the browser arguments the host set in
+// WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS reach the runtime when the built-in loader runs.
+// Microsoft's WebView2Loader.dll reads that variable itself; the built-in loader calls
+// CreateWebViewEnvironmentWithOptionsInternal directly, which does not, so without this the
+// browser process got none of the arguments on a PC with no loader DLL on PATH.
+class it3d_env_options : public ICoreWebView2EnvironmentOptions {
+public:
+  explicit it3d_env_options(std::wstring args) : m_args(std::move(args)) {}
+  virtual ~it3d_env_options() = default;
+
+  ULONG STDMETHODCALLTYPE AddRef() { return ++m_ref; }
+  ULONG STDMETHODCALLTYPE Release() {
+    if (m_ref > 1) return --m_ref;
+    delete this;
+    return 0;
+  }
+  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, LPVOID *ppv) {
+    if (!ppv) return E_POINTER;
+    // IUnknown's IID, as a constant: mingw does not link IID_IUnknown without -luuid.
+    static constexpr IID iid_unknown{0x00000000, 0x0000, 0x0000, {0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
+    // The value of WebView2.h's IID_ICoreWebView2EnvironmentOptions, as a constant.
+    static constexpr IID iid_options{0x2fde08a8, 0x1e9a, 0x4766, {0x8c, 0x05, 0x95, 0xa9, 0xce, 0xb9, 0xd1, 0xc5}};
+    if (IsEqualIID(riid, iid_unknown) || IsEqualIID(riid, iid_options)) {
+      *ppv = static_cast<ICoreWebView2EnvironmentOptions *>(this);
+      AddRef();
+      return S_OK;
+    }
+    *ppv = nullptr;
+    return E_NOINTERFACE;
+  }
+
+  HRESULT STDMETHODCALLTYPE get_AdditionalBrowserArguments(LPWSTR *value) {
+    return copy_out(m_args.c_str(), value);
+  }
+  HRESULT STDMETHODCALLTYPE put_AdditionalBrowserArguments(LPCWSTR value) {
+    m_args = value ? value : L"";
+    return S_OK;
+  }
+  // Unset, as in Microsoft's own options object: null means the default language.
+  HRESULT STDMETHODCALLTYPE get_Language(LPWSTR *value) {
+    if (!value) return E_POINTER;
+    *value = nullptr;
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE put_Language(LPCWSTR) { return S_OK; }
+  // The vendored SDK's version (libs/mswebview2/version.txt, loader::api_version 1150): lower
+  // than any runtime the built-in loader accepts, so it never narrows the runtime choice.
+  HRESULT STDMETHODCALLTYPE get_TargetCompatibleBrowserVersion(LPWSTR *value) {
+    return copy_out(L"1.0.1150.38", value);
+  }
+  HRESULT STDMETHODCALLTYPE put_TargetCompatibleBrowserVersion(LPCWSTR) { return S_OK; }
+  HRESULT STDMETHODCALLTYPE get_AllowSingleSignOnUsingOSPrimaryAccount(BOOL *allow) {
+    if (!allow) return E_POINTER;
+    *allow = FALSE;
+    return S_OK;
+  }
+  HRESULT STDMETHODCALLTYPE put_AllowSingleSignOnUsingOSPrimaryAccount(BOOL) { return S_OK; }
+
+  // The host's WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS, read with GetEnvironmentVariableW (the C
+  // runtime's getenv does not see a variable the Go host set after start). Empty when unset.
+  static std::wstring browser_arguments_from_env() {
+    DWORD size = GetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", nullptr, 0);
+    if (size == 0) return std::wstring();
+    std::wstring buf(size, L'\0');
+    DWORD len = GetEnvironmentVariableW(L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", &buf[0], size);
+    if (len == 0 || len >= size) return std::wstring();
+    buf.resize(len);
+    return buf;
+  }
+
+private:
+  static HRESULT copy_out(LPCWSTR src, LPWSTR *value) {
+    if (!value) return E_POINTER;
+    size_t bytes = (wcslen(src) + 1) * sizeof(wchar_t);
+    auto out = static_cast<LPWSTR>(CoTaskMemAlloc(bytes));
+    if (!out) return E_OUTOFMEMORY;
+    CopyMemory(out, src, bytes);
+    *value = out;
+    return S_OK;
+  }
+
+  std::wstring m_args;
+  std::atomic<ULONG> m_ref{1};
+};
+
 class webview2_com_handler
     : public ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler,
       public ICoreWebView2CreateCoreWebView2ControllerCompletedHandler,
@@ -3627,9 +3713,22 @@ private:
           flag.clear();
         });
 
+    // LOCAL-CHANGE (infinite-theater-3d): pass the host's WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
+    // as an options object (see it3d_env_options), on both loader paths so the result does not
+    // depend on whether a WebView2Loader.dll happens to be on PATH. With the real loader DLL the
+    // variable overrides the options value with the same string, so nothing is applied twice.
+    // No variable: no options object, exactly as upstream.
+    it3d_env_options *envOptions = nullptr;
+    {
+      auto browserArgs = it3d_env_options::browser_arguments_from_env();
+      if (!browserArgs.empty()) {
+        envOptions = new it3d_env_options(std::move(browserArgs));
+      }
+    }
+
     m_com_handler->set_attempt_handler([&] {
       return m_webview2_loader.create_environment_with_options(
-          nullptr, userDataFolder, nullptr, m_com_handler);
+          nullptr, userDataFolder, envOptions, m_com_handler);
     });
     m_com_handler->try_create_environment();
 
@@ -3643,6 +3742,10 @@ private:
       }
       TranslateMessage(&msg);
       DispatchMessageW(&msg);
+    }
+    // LOCAL-CHANGE (infinite-theater-3d): our reference; the runtime holds its own if it kept one.
+    if (envOptions) {
+      envOptions->Release();
     }
     if (got_quit_msg) {
       return false;
