@@ -1377,8 +1377,8 @@ export class LevelEffects3dLayer implements ActionLayer3d {
         const generators = fx.generators ?? []
         for (let j = 0; j < generators.length; j++) {
           const g = generators[j]
-          if (g.kind === 'particles' && g.camera !== 1) this.gens.play(`${i}:${j}`, g, files, anchor, fxAge - Math.max(0, g.delay?.[0] ?? 0), genSeed(seed, j, 0), once === null)
-          else if (g.kind === 'trail' && g.camera !== 1) this.trails.play(`${i}:${j}`, g, anchor, fxAge, { scaleA: 1, scaleB: 1 }, genSeed(seed, j, 0))
+          if (g.kind === 'particles' && g.camera !== 1) this.gens.play(`${i}:${j}`, g, files, anchor, fxAge - Math.max(0, g.delay?.[0] ?? 0), genSeed(seed, j, 0), once === null, 1, 1, { colorOverrides: p.colorOverrides })
+          else if (g.kind === 'trail' && g.camera !== 1) this.trails.play(`${i}:${j}`, g, anchor, fxAge, { scaleA: 1, scaleB: 1, colorOverrides: p.colorOverrides }, genSeed(seed, j, 0))
         }
         // The effects' cheap lights are held back (`it3d.levelEffectLights` = '1' draws them): drawn as
         // inverse-square point lights, Recharge's battery light f84feaa1 (up to 20, 0.5 unit radius,

@@ -451,6 +451,78 @@ describe('GeneratorPools', () => {
     pools.end()
     expect(pools.count).toBe(0)
   })
+
+  // Forge FX colors (Color Override 1 and 2): fed as the owner object's own colors from
+  // GenPlayOptions.colorOverrides into override slots 1 and 2 (aColor), the same place the team
+  // slot (3) is fed. Absent or null: white, as before (a Spartan or weapon owner with no FX
+  // component). GPU disabled so the CPU writer (write()) runs.
+  describe('owner Color Override 1 and 2 (Forge FX colors) in aColor', () => {
+    afterEach(() => { delete (window as { __it3dGenGpuOff?: boolean }).__it3dGenGpuOff })
+    // particleTint: [1, 1, 1] is the authored tint a real generator always carries (white, no
+    // tint); the synthetic `gen()` fixture has none, and the write() tint multiply (particleTint x
+    // its slots) would zero the color without it, masking the override slots under test.
+    const mode = (particleColorOverrideMode: number) => gen({
+      ints: { max_count: 16, initialParticleCount: 1, emitterShape: 6, particleColorOverrideMode },
+      floats: { lifetime: [2], initialSize: [0.1], initialVelocity: [0, 0, 0], globalVelocityScale: [1], particleOpacity: [1], particleTint: [1, 1, 1] },
+    })
+    it('replaces slot 1 with the owner\'s first FX color when the generator reads it', () => {
+      (window as { __it3dGenGpuOff?: boolean }).__it3dGenGpuOff = true
+      const root = new THREE.Group()
+      const pools = new GeneratorPools(root, 'test')
+      pools.begin()
+      pools.play('owner1', mode(1), files, new THREE.Matrix4(), 0, 1, false, 1, 1, { colorOverrides: [[0.2, 0.4, 0.6], null] })
+      pools.end()
+      const mesh = root.children[0] as THREE.Mesh
+      const c = mesh.geometry.getAttribute('aColor') as THREE.InstancedBufferAttribute
+      expect(c.getX(0)).toBeCloseTo(0.2)
+      expect(c.getY(0)).toBeCloseTo(0.4)
+      expect(c.getZ(0)).toBeCloseTo(0.6)
+      pools.dispose()
+    })
+    it('replaces slot 2 with the owner\'s second FX color', () => {
+      (window as { __it3dGenGpuOff?: boolean }).__it3dGenGpuOff = true
+      const root = new THREE.Group()
+      const pools = new GeneratorPools(root, 'test')
+      pools.begin()
+      pools.play('owner2', mode(2), files, new THREE.Matrix4(), 0, 1, false, 1, 1, { colorOverrides: [null, [0.9, 0.1, 0.5]] })
+      pools.end()
+      const mesh = root.children[0] as THREE.Mesh
+      const c = mesh.geometry.getAttribute('aColor') as THREE.InstancedBufferAttribute
+      expect(c.getX(0)).toBeCloseTo(0.9)
+      expect(c.getY(0)).toBeCloseTo(0.1)
+      expect(c.getZ(0)).toBeCloseTo(0.5)
+      pools.dispose()
+    })
+    it('keeps white for slot 1 or 2 when the play has no owner colors', () => {
+      (window as { __it3dGenGpuOff?: boolean }).__it3dGenGpuOff = true
+      const root = new THREE.Group()
+      const pools = new GeneratorPools(root, 'test')
+      pools.begin()
+      pools.play('noOwner', mode(1), files, new THREE.Matrix4(), 0, 1, false)
+      pools.end()
+      const mesh = root.children[0] as THREE.Mesh
+      const c = mesh.geometry.getAttribute('aColor') as THREE.InstancedBufferAttribute
+      expect(c.getX(0)).toBeCloseTo(1)
+      expect(c.getY(0)).toBeCloseTo(1)
+      expect(c.getZ(0)).toBeCloseTo(1)
+      pools.dispose()
+    })
+    it('leaves the team slot (3) unchanged by colorOverrides', () => {
+      (window as { __it3dGenGpuOff?: boolean }).__it3dGenGpuOff = true
+      const root = new THREE.Group()
+      const pools = new GeneratorPools(root, 'test')
+      pools.begin()
+      pools.play('team', mode(3), files, new THREE.Matrix4(), 0, 1, false, 1, 1,
+        { team: new THREE.Color(0.3, 0.7, 0.9), colorOverrides: [[0.2, 0.4, 0.6], null] })
+      pools.end()
+      const mesh = root.children[0] as THREE.Mesh
+      const c = mesh.geometry.getAttribute('aColor') as THREE.InstancedBufferAttribute
+      expect(c.getX(0)).toBeCloseTo(0.3)
+      expect(c.getY(0)).toBeCloseTo(0.7)
+      expect(c.getZ(0)).toBeCloseTo(0.9)
+      pools.dispose()
+    })
+  })
 })
 
 describe('genCameraInput (input 6, INFERRED normalization)', () => {
