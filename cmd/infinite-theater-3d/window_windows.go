@@ -58,12 +58,6 @@ const webviewAdditionalBrowserArguments = "--disable-background-timer-throttling
 // else redone). The memory cache stays at 256 MB: it lives in the GPU process's RAM.
 const webviewShaderCacheArguments = "--gpu-disk-cache-size-kb=1048576 --gpu-program-cache-size-kb=262144"
 
-// devToolsPortEnv names the variable that opens the window's DevTools protocol port, for a
-// developer who drives or inspects the running app (a CDP connection to 127.0.0.1:<port>).
-// It is the app's own variable, not WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS, which every
-// WebView2 application of the user would read and then fight over the same port.
-const devToolsPortEnv = "IT3D_DEVTOOLS_PORT"
-
 // applyWebViewEnvDefaults sets the WebView2 environment variables the app window needs
 // (the runtime reads them when it starts). A value the user already set is never
 // overwritten.

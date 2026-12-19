@@ -48,13 +48,19 @@ func variantSuffix() string {
 	return ""
 }
 
-// variantEnv reads an environment override: name itself for the default build, name_<ID> for a
-// variant, so one user variable set for the default build does not steer the variant too.
-func variantEnv(name string) string {
+// variantEnvName is the environment variable name an override is read from: name itself for the
+// default build, name_<ID> for a variant, so one user variable set for the default build does
+// not steer the variant too.
+func variantEnvName(name string) string {
 	if id := strings.TrimSpace(VariantID); id != "" {
-		return os.Getenv(name + "_" + strings.ToUpper(strings.ReplaceAll(id, "-", "_")))
+		return name + "_" + strings.ToUpper(strings.ReplaceAll(id, "-", "_"))
 	}
-	return os.Getenv(name)
+	return name
+}
+
+// variantEnv reads an environment override under variantEnvName.
+func variantEnv(name string) string {
+	return os.Getenv(variantEnvName(name))
 }
 
 // appTitleName is the window's name: the variant's title, else appDisplayName.

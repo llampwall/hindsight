@@ -231,7 +231,7 @@ async function connect() {
   try {
     pages = await (await fetch(`http://127.0.0.1:${port}/json`, { signal: AbortSignal.timeout(3000) })).json()
   } catch {
-    fail(5, `no app answers CDP on port ${port} (start it with IT3D_DEVTOOLS_PORT=${port})`)
+    fail(5, `no app answers CDP on port ${port} (start it with IT3D_DEVTOOLS_PORT=${port}, or its own --devtools-port ${port})`)
   }
   // The app's own page, not another tab it opened (a video export opens edge://downloads first).
   // The main window by default; `--page output` the broadcast output window (an about:blank popup
@@ -893,7 +893,7 @@ function hostPidOnPort(p) {
   const sh = (script) => spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, encoding: 'utf8' })
   const pidOut = sh(`(Get-NetTCPConnection -LocalPort ${p} -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty OwningProcess)`).stdout.trim()
   const cdpPid = Number(pidOut)
-  if (!cdpPid) fail(5, `no process is listening on CDP port ${p} (is the app running with IT3D_DEVTOOLS_PORT=${p}?)`)
+  if (!cdpPid) fail(5, `no process is listening on CDP port ${p} (is the app running with IT3D_DEVTOOLS_PORT=${p} or --devtools-port ${p}?)`)
   const rows = processTableWithNames()
   const hostPid = findHostPid(rows, cdpPid)
   if (!hostPid) fail(2, `could not find the app's host process (hindsight*.exe / installation-08*.exe) walking up from the CDP port's owner, PID ${cdpPid}; pass --pid <host> to name it directly`)
