@@ -11,10 +11,10 @@ or INFERRED (reasoned, with what would confirm it). The detail stays in the sour
 - **Milestone:** Round 1 done (section 9): the HUD is the winner. Round 2 done (section 10): the shield
   cover's fused exact encode (`coverPixels`) is on main, the same pixels, frame-time tail -4 to -6 ms in both
   windows; the repaint skip did not clear the rule and is deleted.
-- **Next action:** Round 3. First a browser trace at the Live Fire recharge with the HUD painting and held
-  (`theater.mjs trace`, GPU categories) for the shield's cost on the GPU process's main thread; then the shield
-  bar drawn on the renderer's GPU context and handed to `HudLightPass.setSurface` (no readback, no CPU
-  conversion, no upload), which needs a reference compare and Jordan's look (section 10).
+- **Next action:** Round 3 (section 6's HUD branch, justified by section 10's traces): the shield screen drawn
+  on the renderer's own context and handed to `HudLightPass.setSurface` (no readback, no CPU conversion, no
+  canvas uploads), behind a knob that is off by default. Then the reference compare of break, recharge, aiming,
+  seeking, opacity and export, and Jordan's look.
 - **Held:** retained replay 1b (`perf/retained`, knob off, not merged); more replay families; the structure
   material table (Round 1: no large mergeable group); instanced multi-draw (the main thread holds the frame); any
   broad port.
@@ -451,7 +451,16 @@ recharge profile (unminified, 160 frames in 5 s) by subtree: the frame's `render
 with the profiler on), of it `cutMap` 1,841 (`composer.render` 1,619, `scenePass.render` 1,214, three's
 `renderObjects` 730, `renderBufferDirect` 608, `setProgram` 465, `projectObject` 146, the shadow map 131),
 `placeAvatars` 321, the frame's `update` 275, `landShieldReadbacks` 208 (`getBufferSubData` 175, the shield's
-float readback), `updateVisibleMatrices` 97. The census at 343ac86b: 465 scene-pass draws, 79 program switches. The paint's cost is
+float readback), `updateVisibleMatrices` 97. The census at 343ac86b: 465 scene-pass draws, 79 program switches.
+
+**Browser traces at the recharge** (main 9e57e9afc unminified, Live Fire 84057a7d 159 s, 1080p, 5 s each; CONFIRMED,
+`theater.mjs trace`, scratchpad `r3\`): the renderer's main thread is 99 to 100% busy in both; the GPU process's
+main thread 56% with the HUD painting and 63% with it held (more frames). The frame is held on the main thread.
+With the HUD held, script went from 24.5 to 19.8 ms a frame under the trace (37.6 to 46.2 fps). The renderer's
+second-busiest thread, unnamed in Round 1, is the Realtime AudioWorklet thread (22 to 31%); a DedicatedWorker ran
+4% (`HandlePostMessage`). A profile of Live Fire 343ac86b 30 s with the HUD held puts three's `setProgram` at 1,174
+ms inclusive in 5 s (texture uniforms 180, `getProgram` 97, `refreshMaterialUniforms` 89), the frame's effects
+`update` 803 (`drawProjectileGame` 165), `placeAvatars` 617, and caught one 758 ms frame. The paint's cost is
 its shape: during a recharge or a break the bar's key changes every frame, and each paint takes a GPU raster,
 reads it back as float32 (`getBufferSubData`), converts it on the CPU (`splitCoverLight`, the encode, an
 ImageData, a canvas), then the HUD light pass uploads that canvas and the full-view light canvas back to the GPU
