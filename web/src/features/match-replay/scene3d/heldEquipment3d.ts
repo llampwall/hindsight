@@ -385,6 +385,7 @@ export class HeldGadget {
     meshes: number
     layersMasks: number[]
     frustumCulled: boolean[]
+    meshVisible: boolean[]
     boundingRadius: number | null
     meshWorldAuto: boolean[]
     /** Each drawn mesh material: its uuid, does it carry the squish define, its version, is it one this gadget made. */
@@ -408,6 +409,7 @@ export class HeldGadget {
     // The copy's own meshes (a few: no scene traversal): what a draw needs from each.
     const layersMasks: number[] = []
     const frustumCulled: boolean[] = []
+    const meshVisible: boolean[] = []
     const meshWorldAuto: boolean[] = []
     let boundingRadius: number | null = null
     const drawnMaterials: { uuid: string; squished: boolean; version: number; own: boolean }[] = []
@@ -418,6 +420,7 @@ export class HeldGadget {
         drawnMaterials.push({ uuid: dm.uuid, squished: FP_SQUISH_DEFINE in defines, version: dm.version, own: this.materials.includes(dm) })
       }
       layersMasks.push(o.layers.mask)
+      meshVisible.push(o.visible)
       frustumCulled.push(o.frustumCulled)
       meshWorldAuto.push(o.matrixWorldAutoUpdate)
       const g = o.geometry as THREE.BufferGeometry
@@ -442,6 +445,7 @@ export class HeldGadget {
       meshes: layersMasks.length,
       layersMasks,
       frustumCulled,
+      meshVisible,
       boundingRadius,
       meshWorldAuto,
       drawnMaterials,
@@ -485,6 +489,9 @@ export class HeldGadget {
     this.camo = 0
     // On a first-person rig the copy keeps its own materials: the rig's paint passes it by (`rigPaint3d`).
     if (firstPerson) copy.userData[FP_OWN_MATERIALS_MARK] = true
+    // Drawn like the rig's own meshes (`firstPersonArms3d` loadRig: frustumCulled off): the hand is
+    // nearer than the camera's near plane before the squish, where the CPU cull drops it.
+    if (firstPerson) copy.traverse((o) => { if (o instanceof THREE.Mesh) o.frustumCulled = false })
     this.copy = copy
     // Its programs are NOT the pads': its coat and the map's baked light (`look.prepare`) change
     // them. The load warms each carried family's copy (replayScene3d `prepareGadgets`; Live Fire
