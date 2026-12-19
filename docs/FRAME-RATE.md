@@ -443,7 +443,15 @@ the worst frames down by 4 to 6 ms and the rest of the paint is still there.
 | `shieldReuseRaster` (a paint that gets the same landed arrays as the last takes its converted bar) | gap p95 -4.4 ms 6/6 (spread 0.6), main thread p95 -4.0 6/6 (0.2), script p50 -0.8 6/6 (1.0) | 3/6 on every tail metric | not confirmed |
 | `shieldRepaintSkip`, second version (the skipped paint polls the fences itself) | late frames -20.1 points 5/6 (spread 9.6), gap p95 -4.3 6/6 (3.6), script p50 -1.0 6/6 (0.3) | script p50 -1.8 5/6 (1.1), late -15.8 4/6 (10.1), gap p95 -1.5 6/6 (6.4), 11 of 16 windows under 1.1 to 2.4 cores of other load; quiet rerun: late +3.9 points 0/6 better (spread 5.7), GPU p50 +0.32 ms 0/6 (0.24), gap p95 -4.3 4/6 (5.0) | not confirmed |
 
-Both knobs reverted (the branch's code is main 9e57e9afc again). The paint's cost is
+Both knobs reverted (the branch's code is main 9e57e9afc again).
+
+**The 3D frame without the HUD.** Under the HUD hold, Live Fire 343ac86b 30 s ran 50 to 55 fps with script p50
+15.9 to 17.1 ms (Round 1's B windows): the 3D frame's own main thread misses 60 there whatever the HUD does. The
+recharge profile (unminified, 160 frames in 5 s) by subtree: the frame's `render` 2,854 ms (about 18 ms a frame
+with the profiler on), of it `cutMap` 1,841 (`composer.render` 1,619, `scenePass.render` 1,214, three's
+`renderObjects` 730, `renderBufferDirect` 608, `setProgram` 465, `projectObject` 146, the shadow map 131),
+`placeAvatars` 321, the frame's `update` 275, `landShieldReadbacks` 208 (`getBufferSubData` 175, the shield's
+float readback), `updateVisibleMatrices` 97. The census at 343ac86b: 465 scene-pass draws, 79 program switches. The paint's cost is
 its shape: during a recharge or a break the bar's key changes every frame, and each paint takes a GPU raster,
 reads it back as float32 (`getBufferSubData`), converts it on the CPU (`splitCoverLight`, the encode, an
 ImageData, a canvas), then the HUD light pass uploads that canvas and the full-view light canvas back to the GPU
