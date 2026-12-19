@@ -229,6 +229,11 @@ type IdleEmitter struct {
 	// has no pmov or the value is a constant 0, so an emitter without them writes the same entry.
 	MovementGravity *himap.FonctionParticule `json:"movementGravity,omitempty"`
 	MovementDrag    *himap.FonctionParticule `json:"movementDrag,omitempty"`
+	// Effects: the child effects (`effe`, 8 hex digits) the emitter's effect list names (+0xe4,
+	// library ParticleEmitter.Effects), in record order, schema 135: each particle the emitter spawns
+	// carries them. A system flagged "don't render system" (systemDontRender) with children is a
+	// carrier: the game simulates its particles and draws only what they carry. Absent when empty.
+	Effects []string `json:"effects,omitempty"`
 }
 
 // relativeAnglesOf is an emitter's RelativeAngles entry: nil when every angle is 0.

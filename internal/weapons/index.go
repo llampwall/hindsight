@@ -580,7 +580,11 @@ const EquipmentRuleCurrent = 2
 // read the BR75 heat palette f7a6e819's codes as linear, its orange drawn as a pale tan.
 // 134 (fix/camo-hold-cmoe): an equipment activate effect carries its camo effect (cmoe) parts,
 // camoParts, which the view adds to the wearer's own camo amount (cmoe fa9b5489 on the Active Camo).
-const SchemaCurrent = 134
+// 135 (feat/emitter-child-effects): every emitter carries its child effect list (+0xe4,
+// IdleEmitter.Effects), a "don't render system" carrier keeps its entry with an empty render, and
+// the shot table holds each child effect (read recursively, shotReader.childEffects); a 134 library
+// has no children, so the view drops carriers as before.
+const SchemaCurrent = 135
 
 // NewIndex builds the library index for the built model keys (weapon families only; the Spartan
 // is always present by its fixed key).

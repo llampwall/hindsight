@@ -190,3 +190,35 @@ func TestEmitterMovement(t *testing.T) {
 		t.Errorf("zero wrote fields: %+v", zero)
 	}
 }
+
+// TestCarrierSystemEntries: a "don't render system" system whose emitter names child effects is a
+// carrier; libSystems keeps it with an empty render (no look read, ctx and gm unused) and its
+// emitter's entry lists the children, so the JSON carries "effects". A flagged system without
+// children, or an unflagged one with children, is not a carrier.
+func TestCarrierSystemEntries(t *testing.T) {
+	carrier := library.ParticleSystem{Flags: systemDontRender, Particle: 0xc862e267, Location: 1,
+		Emitters: []library.ParticleEmitter{{Effects: []uint32{0x187ef3ed}}}}
+	if !carrierSystem(carrier) {
+		t.Fatal("flagged system with children not a carrier")
+	}
+	if carrierSystem(library.ParticleSystem{Flags: systemDontRender, Emitters: []library.ParticleEmitter{{}}}) {
+		t.Error("flagged system without children is a carrier")
+	}
+	if carrierSystem(library.ParticleSystem{Emitters: carrier.Emitters}) {
+		t.Error("unflagged system with children is a carrier")
+	}
+	out, ok, err := effectWriter{}.libSystems(t.Context(), nil, "ab351e9c", carrier)
+	if err != nil || !ok || len(out) != 1 {
+		t.Fatalf("libSystems = %d entries, %v, %v", len(out), ok, err)
+	}
+	if got := out[0].Emitter.Effects; len(got) != 1 || got[0] != "187ef3ed" || out[0].Render.Shader != "" {
+		t.Errorf("carrier entry effects %v, render %+v", got, out[0].Render)
+	}
+	b, err := json.Marshal(out[0].Emitter)
+	if err != nil || !strings.Contains(string(b), `"effects":["187ef3ed"]`) {
+		t.Errorf("emitter JSON %s, %v", b, err)
+	}
+	if b, _ := json.Marshal(IdleEmitter{}); strings.Contains(string(b), `"effects"`) {
+		t.Errorf("empty effect list written: %s", b)
+	}
+}
