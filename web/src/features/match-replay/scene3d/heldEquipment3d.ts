@@ -21,7 +21,7 @@ import * as THREE from 'three'
 import type { Coat } from './armorCoat3d'
 import { applyWeaponCoating, cloakOpacity } from './avatar3d'
 import type { ClipMix } from './clipSample3d'
-import { FP_SQUISH_DEFINE, isFirstPersonView, squishMaterial } from './fpDepth3d'
+import { FP_OWN_MATERIALS_MARK, FP_SQUISH_DEFINE, isFirstPersonView, squishMaterial } from './fpDepth3d'
 import { IndexField, type FetchJson } from './indexField3d'
 import { parsePadOffsets, type PadOffset } from './padOffsets3d'
 import { drawOnce } from './singlePass3d'
@@ -387,6 +387,8 @@ export class HeldGadget {
     frustumCulled: boolean[]
     boundingRadius: number | null
     meshWorldAuto: boolean[]
+    /** Each drawn mesh material: its uuid, does it carry the squish define, its version, is it one this gadget made. */
+    drawnMaterials: { uuid: string; squished: boolean; version: number; own: boolean }[]
   } {
     const copy = this.copy
     const attached = !!copy?.parent
@@ -408,8 +410,13 @@ export class HeldGadget {
     const frustumCulled: boolean[] = []
     const meshWorldAuto: boolean[] = []
     let boundingRadius: number | null = null
+    const drawnMaterials: { uuid: string; squished: boolean; version: number; own: boolean }[] = []
     copy?.traverse((o) => {
       if (!(o instanceof THREE.Mesh)) return
+      for (const dm of Array.isArray(o.material) ? o.material : [o.material]) {
+        const defines = (dm as THREE.Material & { defines?: Record<string, unknown> }).defines ?? {}
+        drawnMaterials.push({ uuid: dm.uuid, squished: FP_SQUISH_DEFINE in defines, version: dm.version, own: this.materials.includes(dm) })
+      }
       layersMasks.push(o.layers.mask)
       frustumCulled.push(o.frustumCulled)
       meshWorldAuto.push(o.matrixWorldAutoUpdate)
@@ -437,6 +444,7 @@ export class HeldGadget {
       frustumCulled,
       boundingRadius,
       meshWorldAuto,
+      drawnMaterials,
     }
   }
 
@@ -475,6 +483,8 @@ export class HeldGadget {
     if (firstPerson) for (const m of this.materials) squishMaterial(m)
     this.own = this.materials.map((m) => ({ transparent: m.transparent, depthWrite: m.depthWrite, opacity: m.opacity }))
     this.camo = 0
+    // On a first-person rig the copy keeps its own materials: the rig's paint passes it by (`rigPaint3d`).
+    if (firstPerson) copy.userData[FP_OWN_MATERIALS_MARK] = true
     this.copy = copy
     // Its programs are NOT the pads': its coat and the map's baked light (`look.prepare`) change
     // them. The load warms each carried family's copy (replayScene3d `prepareGadgets`; Live Fire

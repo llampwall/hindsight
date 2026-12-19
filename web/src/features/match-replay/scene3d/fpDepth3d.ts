@@ -39,6 +39,21 @@ gl_Position.z = ${FP_DEPTH_SCALE.toFixed(2)} * gl_Position.z - ${FP_DEPTH_BIAS.t
 /** The userData key marking a subtree as the first-person view (the holder, each rig root). */
 export const FP_SQUISH_MARK = 'firstPersonSquish'
 
+/**
+ * The userData key marking a subtree hung on a first-person rig that keeps its own materials (a held
+ * gadget, `HeldGadget`): the rig's paint (`rigPaint3d`: baked, painted and energy copies of every
+ * mesh under the rig root) leaves it alone. Swapped for the rig's baked copies, the gadget drew with
+ * materials its owner neither squished nor fades (e67b8f52, 2026-12-18: the camo module hidden by
+ * the hand it sits in).
+ */
+export const FP_OWN_MATERIALS_MARK = 'firstPersonOwnMaterials'
+
+/** ownMaterialsUnder: is `object` inside a subtree marked `FP_OWN_MATERIALS_MARK` (`object` itself included)? */
+export function ownMaterialsUnder(object: THREE.Object3D): boolean {
+  for (let o: THREE.Object3D | null = object; o; o = o.parent) if (o.userData[FP_OWN_MATERIALS_MARK]) return true
+  return false
+}
+
 let installed = false
 
 /**

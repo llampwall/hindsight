@@ -19,6 +19,7 @@
  */
 import * as THREE from 'three'
 import { compileIfCached, compileLate } from './compileReady3d'
+import { ownMaterialsUnder } from './fpDepth3d'
 import { measureSince, now } from './perf3d'
 import type { LoadGate } from './loadGate3d'
 
@@ -176,7 +177,7 @@ export class RigPaint3d {
       return copy
     }
     root.traverse((object) => {
-      if (!(object instanceof THREE.Mesh)) return
+      if (!(object instanceof THREE.Mesh) || ownMaterialsUnder(object)) return
       before.push([object, object.material])
       object.material = Array.isArray(object.material) ? object.material.map(shared) : shared(object.material)
     })
@@ -193,7 +194,7 @@ export class RigPaint3d {
       return this.bakedShared.get(original) ?? original
     }
     rig.root.traverse((object) => {
-      if (!(object instanceof THREE.Mesh)) return
+      if (!(object instanceof THREE.Mesh) || ownMaterialsUnder(object)) return
       object.material = Array.isArray(object.material) ? object.material.map(onSwitch) : onSwitch(object.material)
     })
     this.retired.push(...rig.copies.keys())
@@ -328,7 +329,7 @@ export class RigPaint3d {
     rig.applying = null // a paint still linking never lands
     const original = (m: THREE.Material) => rig.copies.get(m) ?? m
     rig.root.traverse((object) => {
-      if (!(object instanceof THREE.Mesh)) return
+      if (!(object instanceof THREE.Mesh) || ownMaterialsUnder(object)) return
       object.material = Array.isArray(object.material) ? object.material.map(original) : original(object.material)
     })
     for (const copy of rig.copies.keys()) { this.copies.delete(copy); copy.dispose() }
@@ -352,7 +353,7 @@ export class RigPaint3d {
     const bakedCopies = new Map<THREE.Material, THREE.Material>()
     const baked = this.source.baked ?? null
     rig.root.traverse((object) => {
-      if (!(object instanceof THREE.Mesh)) return
+      if (!(object instanceof THREE.Mesh) || ownMaterialsUnder(object)) return
       before.push([object, object.material])
       const paint = (m: THREE.Material) => {
         // The rig may carry the previous coating: the coating is read against the original
@@ -527,7 +528,7 @@ export function bakedRigCopy(original: THREE.MeshStandardMaterial, baked: BakedL
 function paintableMaterials(root: THREE.Object3D, source: (m: THREE.Material) => THREE.Material = (m) => m): THREE.Material[] {
   const result: THREE.Material[] = []
   root.traverse((object) => {
-    if (!(object instanceof THREE.Mesh) || !(object.visible || object.userData[AWAITING_PAINT] === true)) return
+    if (!(object instanceof THREE.Mesh) || !(object.visible || object.userData[AWAITING_PAINT] === true) || ownMaterialsUnder(object)) return
     for (const m of Array.isArray(object.material) ? object.material : [object.material]) {
       const original = source(m)
       if (isPaintedMaterial(original) && original.userData.style && !result.includes(original)) result.push(original)
