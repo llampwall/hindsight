@@ -2,7 +2,8 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 
-import { applyAnswer, HIDE_AFTER, HideCounts, MapCullPyramid, MAX_LEVELS, occluded, packUnitBoxes, pickLevel, PYRAMID_MIN, pyramidSizes, RESULT_COLS, resultLayout, windowDepth } from './mapCullPyramid3d'
+import { beginMapCullCapture, cullUnits, endMapCullCapture, mapCullWanted } from './mapCull3d'
+import { applyAnswer, HIDE_AFTER, HideCounts, MapCullPyramid, MAX_LEVELS, occluded, packUnitBoxes, pickLevel, PYRAMID_MIN, pyramidSizes, RESULT_COLS, resultLayout, windowDepth, type PyramidReport } from './mapCullPyramid3d'
 
 describe('MapCullPyramid made at load', () => {
   it('draws every program once at construction, each into a target of the kind it draws to later', () => {
@@ -27,6 +28,56 @@ describe('MapCullPyramid made at load', () => {
       expect(into(test)).toBe(THREE.UnsignedByteType)
       expect(target).toBeNull()
     } finally {
+      p.dispose()
+    }
+  })
+})
+
+describe('MapCullPyramid around a clip export', () => {
+  it('rests while the export renders and resumes as after a cut, every unit drawn', () => {
+    let target: THREE.WebGLRenderTarget | null = null
+    const gl = {
+      PIXEL_PACK_BUFFER: 0x88eb, STREAM_READ: 0x88e1,
+      fenceSync: () => null, createBuffer: () => ({}), deleteBuffer: () => {}, bindBuffer: () => {}, bufferData: () => {},
+    }
+    const renderer = {
+      getContext: () => gl,
+      getRenderTarget: () => target,
+      getActiveCubeFace: () => 0,
+      getActiveMipmapLevel: () => 0,
+      setRenderTarget: (t: THREE.WebGLRenderTarget | null) => { target = t },
+      render: () => {},
+    } as unknown as THREE.WebGLRenderer
+    const p = new MapCullPyramid(renderer, new THREE.Scene())
+    const report = () => (p as unknown as { report: PyramidReport }).report
+    const camera = new THREE.PerspectiveCamera()
+    const unit = cullUnits.unitOf('pyramid-test#0')
+    try {
+      p.frame(camera, true)
+      p.frame(camera, true)
+      expect(report().on).toBe(true)
+      const cuts = report().cutsSeen
+      // An answer hid the unit before the export.
+      cullUnits.setVisible(unit, false)
+      beginMapCullCapture()
+      // The page's frame step during the export: culling off whatever the knob, no test.
+      p.frame(camera, mapCullWanted(true, true))
+      expect(report().on).toBe(false)
+      endMapCullCapture()
+      expect(cullUnits.visible[unit]).toBe(1)
+      // Back on: the first frame is a cut (a fresh start, no answer from before applied).
+      p.frame(camera, true)
+      expect(report().on).toBe(true)
+      expect(report().cutsSeen).toBe(cuts + 1)
+      expect(report().framesSinceCut).toBe(0)
+      // A capture the page never stepped through (the export renders without `frame`) is a cut too.
+      p.frame(camera, true)
+      beginMapCullCapture()
+      endMapCullCapture()
+      p.frame(camera, true)
+      expect(report().cutsSeen).toBe(cuts + 2)
+    } finally {
+      endMapCullCapture()
       p.dispose()
     }
   })

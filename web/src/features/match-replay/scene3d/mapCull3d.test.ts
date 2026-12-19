@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { batchedSibling } from './depthPrepass3d'
 import { LevelBatch } from './levelBatch3d'
-import { applyForce, batchInventory, culledCounts, cullUnits, mapCullState, registerCullBatch, sizeClass, unregisterCullBatch, withMainScenePass, type BatchPlacements } from './mapCull3d'
+import { applyForce, batchInventory, beginMapCullCapture, culledCounts, cullUnits, endMapCullCapture, mapCullState, mapCullWanted, registerCullBatch, sizeClass, unregisterCullBatch, withMainScenePass, type BatchPlacements } from './mapCull3d'
 
 type Inner = { _multiDrawCounts: Int32Array; _multiDrawStarts: Int32Array; _multiDrawCount: number; _indirectTexture: THREE.DataTexture }
 
@@ -144,6 +144,56 @@ describe('LevelBatch draw counts', () => {
     })).toThrow('boom')
     expect(mapCullState.mainPass).toBe(false)
     expect(counts(batch)).toEqual([12, 12, 12])
+  })
+})
+
+describe('the clip export capture', () => {
+  afterEach(() => endMapCullCapture())
+
+  it('culling is wanted only with the knob on, a served view, and no export rendering', () => {
+    expect(mapCullWanted(true, true)).toBe(true)
+    expect(mapCullWanted(false, true)).toBe(false)
+    expect(mapCullWanted(true, false)).toBe(false)
+    beginMapCullCapture()
+    expect(mapCullWanted(true, true)).toBe(false)
+    expect(mapCullState.enabled).toBe(false)
+    endMapCullCapture()
+    expect(mapCullWanted(true, true)).toBe(true)
+  })
+
+  it('every placed object draws while capturing, even with enabled left on; culling is back after', () => {
+    const { batch } = setup()
+    applyForce(cullUnits, { hideAll: true })
+    beginMapCullCapture()
+    // A stale `enabled` (the export renders without the scene's frame step) still draws three's list.
+    mapCullState.enabled = true
+    withMainScenePass(() => {
+      before(batch)
+      expect(counts(batch)).toEqual([12, 12, 12])
+    })
+    endMapCullCapture()
+    expect(mapCullState.capturing).toBe(false)
+    applyForce(cullUnits, { hideAll: true })
+    withMainScenePass(() => {
+      before(batch)
+      expect(counts(batch)).toEqual([0, 0, 0])
+    })
+  })
+
+  it('the end draws every unit again and counts one capture end; a second end is a no-op', () => {
+    const { batch } = setup()
+    applyForce(cullUnits, { hideAll: true })
+    const ends = mapCullState.captureEnds
+    beginMapCullCapture()
+    endMapCullCapture()
+    expect(mapCullState.captureEnds).toBe(ends + 1)
+    expect(Array.from(cullUnits.visible.subarray(0, cullUnits.size)).every((v) => v === 1)).toBe(true)
+    withMainScenePass(() => {
+      before(batch)
+      expect(counts(batch)).toEqual([12, 12, 12])
+    })
+    endMapCullCapture()
+    expect(mapCullState.captureEnds).toBe(ends + 1)
   })
 })
 

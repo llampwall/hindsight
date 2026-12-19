@@ -358,6 +358,8 @@ export class MapCullPyramid {
   private framesSinceCut = 0
   private cutsSeen = 0
   private wasOn = false
+  /** The clip export captures this test has seen end (`mapCullState.captureEnds`): a new one is a cut. */
+  private captureEnds = mapCullState.captureEnds
   private pyramidMs = 0
   private readbackMs = 0
   private tests = 0
@@ -515,7 +517,8 @@ export class MapCullPyramid {
   /** blit: the hook's turn in the scene pass, right after the prepass: its depth into ours. */
   private blit(renderer: THREE.WebGLRenderer, camera: THREE.Camera): void {
     const gl = this.gl
-    if (!gl || !this.armed || !mapCullState.mainPass) return
+    // Never while the clip export renders: its frames are not the screen's, no test runs on them.
+    if (!gl || !this.armed || !mapCullState.mainPass || mapCullState.capturing) return
     const t0 = performance.now()
     const rt = renderer.getRenderTarget()
     const dt = rt?.depthTexture
@@ -614,7 +617,13 @@ export class MapCullPyramid {
       this.resize(this.wantSize[0], this.wantSize[1])
       this.wantSize = null
     }
-    if (!on || mapCullState.forced || !this.gl) {
+    // A clip export ran since the last frame (its frames render without this step): resume as after
+    // a cut, so no answer from before the export, nor one tested on its frames, is ever applied.
+    if (this.captureEnds !== mapCullState.captureEnds) {
+      this.captureEnds = mapCullState.captureEnds
+      this.wasOn = false
+    }
+    if (!on || mapCullState.forced || !this.gl || mapCullState.capturing) {
       if (this.wasOn && !mapCullState.forced) cullUnits.setAll(true)
       this.wasOn = false
       this.report = { ...this.report, on: false, frozen: mapCullState.frozen, pyramidMs, readbackMs }
