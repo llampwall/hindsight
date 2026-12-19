@@ -11,6 +11,10 @@ or INFERRED (reasoned, with what would confirm it). The detail stays in the sour
 - **Milestone:** Round 1 done (section 9): the HUD is the winner. Round 2 done (section 10): the shield
   cover's fused exact encode (`coverPixels`) is on main, the same pixels, frame-time tail -4 to -6 ms in both
   windows; the repaint skip did not clear the rule and is deleted.
+- **Found 2026-12-19 afternoon:** Rounds 1 and 2 ran on Jordan's Halo settings (UI Bloom off). With the bloom at
+  its default (on), the shield's CPU bloom (`bloomOf` 647 ms, `linearLightOf` 303 ms in 5 s of the Live Fire
+  recharge) halves the frame rate under the profiler (12.8 against 22.8 fps). Every window now runs on the app's
+  defaults (section 7). First step of Round 3: the bloom on the shield GPU context.
 - **Next action:** Round 3 (section 6's HUD branch, justified by section 10's traces): the shield screen drawn
   on the renderer's own context and handed to `HudLightPass.setSurface` (no readback, no CPU conversion, no
   canvas uploads), behind a knob that is off by default. Then the reference compare of break, recharge, aiming,
@@ -269,8 +273,15 @@ workload whose savings would survive the handoff is isolated.
 
 - Section 6's decision rule governs every A/B. Arena matches only; app tree at AboveNormal
   (`theater.mjs install --priority above`, `theater.mjs priority above`); `window.__it3dPerfOn = true` for the GPU
-  timers; look settings at defaults; tell the other sessions before a timing window; close the app you open; dist
-  holds main's build.
+  timers; tell the other sessions before a timing window; close the app you open; dist holds main's build.
+- **Settings: the app's own defaults, enforced.** `node tools/theater.mjs defaults on` (before the first window)
+  backs up the stored settings, clears them, sets only Resolution 1080p and FOV 104 (the most common player
+  setting, Jordan 2026-12-19; the app's own default 108 is the owner's), skips the player's Halo files for the page
+  session, reloads and reopens the match; `defaults off` (or any app restart) restores them. `frames.ps1` refuses
+  to record unless `theater.mjs defaults` passes. Rounds 1 and 2 ran on Jordan's own settings: native resolution
+  until his 1080p note, and his Halo files throughout (UI Bloom OFF, FOV 108, HUD Opacity 170), so they never ran
+  the shield bloom, which is on by default (section 10, "UI Bloom"). Their deltas hold for the code they measured;
+  their absolute costs are not the default app's.
 - Round 1's instruments (all off by default, `perf/frame-measure`):
   - `window.__it3dFrames` (`frameRecord3d.ts`): `start(frames)`, `stop()`, `json()`. One raw row per drawn frame:
     callback gap, script, render, readback (inside script), HUD shield / reticle / scope paint time and counts
@@ -472,3 +483,24 @@ renderer's own context and hand it to `setSurface`, so a recharge frame does no 
 no upload. It moves the bar from one paint path to another, so it follows the visual loop: a side-by-side against
 a game reference of the recharge and Jordan's look before any default changes. Measure it against `hudHold` as
 the ceiling with the same two windows.
+
+### UI Bloom: the measurements ran without it (found 2026-12-19, about 14:30 Pacific)
+
+Jordan's app takes his Halo settings files as its defaults (`haloSettings.ts`), and his UI Bloom is off, so
+Rounds 1 and 2 never ran the shield bar's bloom, which the game and the app have on by default
+(`UI_BLOOM_DEFAULT`). Profiles of the Live Fire recharge (84057a7d 159 s, 1080p, unminified main, 5 s each;
+CONFIRMED, scratchpad `r3\lf840-bloom-*.cpuprofile`): with his setting 22.8 fps, the shield paint 400 ms; with
+UI Bloom on 12.8 fps, the shield paint 1,168 ms, of which `bloomOf` 647 (its 2D-canvas shrink-and-upscale
+blurs) and `linearLightOf` 303 (`getImageData` and a pow per channel per pixel, 477 ms self). Both run every
+recharge frame: the bloom's source is a new canvas each paint, so its cache never hits.
+
+**Pair-table decode (`shieldLightLut`, b031c8ad1, off by default):** the same values as the pow loop (all 65,536
+byte pairs, bit for bit). UI Bloom on, six ABBA pairs plus two A/A in each window, both windows CONFOUNDED
+(1.2 to 1.4 cores of other load): main thread p50 -2.1 ms (6/6, A/A spread 2.5) and gap p50 -2.6 (6/6, spread
+2.3) at 84057a7d; main p50 -1.0 (6/6, spread 2.1) at 343ac86b. Inside or at the spread: not confirmed, and
+superseded by the GPU bloom below.
+
+**Next:** the bloom on the shield GPU context (`shieldLightGpu`): the same curve, three blurs (a true Gaussian at
+each layer's sd, the stand-in's stated intent, `blurByScale`), the weighted sum clamped at 1 and the decode to
+linear, kept as a float texture the extra-light pass binds instead of uploading. A picture change (the kernel),
+so behind a knob that is off by default, a game-reference compare of the recharge and Jordan's look.
