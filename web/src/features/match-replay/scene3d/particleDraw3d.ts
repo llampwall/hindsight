@@ -86,8 +86,8 @@ export interface ParticleBlendEntry {
  * fixed at Zero/One (rather than switching them per rank to the game's own alpha blend) keeps the
  * render target's own alpha channel untouched regardless of which particle drew last; the viewer
  * composites to an opaque canvas and never reads that alpha back. Rank 0 (opaque) is not a row
- * here: the particle material never disables blending (every particle is `transparent: true`), so
- * rank 0 falls back to the alpha_blend row (rank 3) exactly as before this table existed.
+ * here: `particleBlendState` below draws it with blending off instead (so the table's fallback to
+ * rank 3's factors, used for any rank not listed, never actually applies to rank 0).
  */
 export const particleBlendTable: Record<number, ParticleBlendEntry> = {
   // 1 additive: color One / One, Add.
@@ -119,6 +119,20 @@ export const particleBlendTable: Record<number, ParticleBlendEntry> = {
  */
 export function particleBlendOf(blendMode: number): ParticleBlendEntry {
   return particleBlendTable[blendMode] ?? particleBlendTable[3]
+}
+
+/**
+ * particleBlendState: the three.js transparency/depth/blend-function state for a blend rank.
+ * Rank 0 (opaque) draws with blending off, depth written, in the ordinary (non-transparent) pass,
+ * exactly like any other opaque scene mesh — census-confirmed on 81 particle looks and 30
+ * generators (25 of them beams). Every other rank keeps the prior state: blended, depth-tested but
+ * not depth-written, drawn in the transparent pass (its own color factors come from
+ * `particleBlendOf`; the canvas alpha channel stays fixed at Zero/One regardless, see
+ * `particleBlendTable`'s header).
+ */
+export function particleBlendState(blendMode: number): { transparent: boolean; depthWrite: boolean; blending: THREE.Blending } {
+  const opaque = blendMode === 0
+  return { transparent: !opaque, depthWrite: opaque, blending: opaque ? THREE.NoBlending : THREE.CustomBlending }
 }
 /** The two particle shaders the view draws. */
 export const SHADER_SPRITE = '9b1c511e'
@@ -495,6 +509,11 @@ uniform float uSingleChannel;
 // The exposure override's factor on the final color (particleExposureShare, set per draw by the
 // material's onBeforeRender): 1 for a particle the scene exposes as every other light.
 uniform float uExposure;
+// uAlphaScale: a_out = saturate(a x lerp(1, premultiplied_alpha_scale, ecEnablePreMultipliedAlpha))
+// (CONFIRMED, pixel program tail, see the header's rank-5 note): 1 for every rank but 5
+// (pre_multiplied_alpha), where it is the particle look's own premultiplied_alpha_scale (set per
+// draw from the game-exported constant, not a new program).
+uniform float uAlphaScale;
 // PLASMA_SHADER (7094f70e, told apart by its plasmaNoiseTextureB): the palette index is
 // |noiseA.r - noiseB.r| (listing 84848ca3 lines 862, 879); noise B reuses noise A's transform.
 #ifdef PLASMA_SHADER
@@ -1016,6 +1035,7 @@ void main() {
   // fresnel (9c8f6a88 189b6342 L1146-1163) never pushes the alpha past 1. A float render target
   // would not clamp it.
   o = min(o, 1.0);
+  o = min(o * uAlphaScale, 1.0);
   if (o <= 0.0) discard;
   gl_FragColor = vec4(color * uExposure, o);
 }`
@@ -1458,6 +1478,7 @@ export function materialOf(s: IdleSystem, files: EffectFiles, mode: Pool['mode']
     uNearFar: nearFarUniform(s),
     uCameraOffset: cameraOffsetUniform(s),
     uExposure: { value: 1 },
+    uAlphaScale: { value: r.blendMode === 5 ? num(c, 'premultiplied_alpha_scale', 0, 1) : 1 },
   }
   if (selfPalette) uniforms.uSelfPaletteXf = { value: vec4Of(c, 'paletteTexture_texture_transform') }
   if (radial && base) {
@@ -1626,15 +1647,16 @@ export function materialOf(s: IdleSystem, files: EffectFiles, mode: Pool['mode']
     uniforms.uFlowXf = { value: vec4Of(c, 'oflowmap_texture_transform') }
     uniforms.uFlowSigned = { value: flowMap.signed ? 1 : 0 }
   }
+  const blendState = particleBlendState(r.blendMode)
   const material = drawOnce(new THREE.ShaderMaterial({
     vertexShader: VERTEX,
     fragmentShader: FRAGMENT,
     defines,
     uniforms,
-    transparent: true,
-    depthWrite: false,
+    transparent: blendState.transparent,
+    depthWrite: blendState.depthWrite,
     side: doubleSided ? THREE.DoubleSide : THREE.FrontSide,
-    blending: THREE.CustomBlending,
+    blending: blendState.blending,
     blendEquation: blendEntry.equation,
     blendSrc: blendEntry.src,
     blendDst: blendEntry.dst,
@@ -1643,8 +1665,11 @@ export function materialOf(s: IdleSystem, files: EffectFiles, mode: Pool['mode']
     blendDstAlpha: THREE.OneFactor,
   }))
   // The material's exposure override: a uniform of the one program, its value from the view's
-  // exposure at each draw (no new program per effect).
-  const share = particleExposureShare(c)
+  // exposure at each draw (no new program per effect). disableExposure ranks (2 multiply, 4
+  // double_multiply, 7 multiply_add; CONFIRMED, infinite-library sweep-blend.md postprocess byte)
+  // skip the auto-exposure multiply outright regardless of the look's own useExposureOverride tag:
+  // a multiply blend must darken the same amount at any view exposure.
+  const share = DISABLE_EXPOSURE_RANKS.has(r.blendMode) ? 0 : particleExposureShare(c)
   if (share !== 1) {
     material.onBeforeRender = (renderer) => {
       material.uniforms.uExposure.value = shieldExposure(share, renderer.toneMappingExposure)
@@ -1703,6 +1728,14 @@ export function colorDepthFades(shader: string | undefined, c: Record<string, nu
 export function particleExposureShare(c: Record<string, number[]>): number {
   return num(c, 'useExposureOverride') !== 0 ? num(c, 'exposureAmount') : 1
 }
+
+/**
+ * DISABLE_EXPOSURE_RANKS: the blend ranks whose color skips the view's auto-exposure multiply
+ * (CONFIRMED, infinite-library sweep-blend.md, the postprocess disableExposure bit): multiply (2),
+ * double_multiply (4) and multiply_add (7). `materialOf` forces their exposure share to 0
+ * (shieldExposure's raw-color case) regardless of the look's own useExposureOverride tag.
+ */
+const DISABLE_EXPOSURE_RANKS: ReadonlySet<number> = new Set([2, 4, 7])
 
 /** The scene's light a lit particle program reads (LIT_SHADER): its sun and its probe at a point. */
 export interface ParticleLight {
