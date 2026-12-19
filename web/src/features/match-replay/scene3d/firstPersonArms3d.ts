@@ -264,6 +264,14 @@ export class FirstPersonArms3d {
   /** The equipment gadget in the left hand or on the forearm during its use clip (`showGadget`). */
   private readonly gadget = new HeldGadget(() => this.camoInMatch?.() ?? false)
   private gadgets: ((family: string) => GadgetInUse | null) | null = null
+  /** The families whose gadget the hand can show (`prepareGadgets`): each loaded rig carries a hidden copy of each. */
+  private gadgetFamilies: readonly string[] = []
+  /** The gadget copies made at load on each rig root, by family (`prepareGadgets`): compiled by the warm-up, shown by `showGadget`. */
+  private readonly preparedGadgets = new WeakMap<THREE.Object3D, Map<string, HeldGadget>>()
+  /** The gadget `showGadget` drew last: a prepared one, or the late fallback (`gadget`). */
+  private shownGadget: HeldGadget | null = null
+  /** The fallback's copy last sent to `linkThenShow`: a new copy links before it shows. */
+  private fallbackCopy: THREE.Object3D | null = null
   /** The last `showGadget` resolution, plain values for `window.__it3dHeldGadgetDebug` (`heldGadgetDebug`). */
   private gadgetDebug: HeldGadgetDebugFrame | null = null
   /** The followed player's charm on a weapon (`useCharms`, `weaponCharm3d`), null: none. */
@@ -816,12 +824,96 @@ export class FirstPersonArms3d {
       markerBone: gadget?.marker?.bone ?? null,
       boneFound: !!bone,
     }
+    // Made at load (CLAUDE.md, "Anything new that draws"): the copy shown is the one `prepareGadgets`
+    // hung hidden on this rig before the warm-up, its own materials compiled with the rig. A copy made
+    // here at its first show linked inside the draw (e67b8f52, 2026-12-18: the camo module's
+    // mat_28f4f7ce under b_l_grip, 0.6 to 3.4 s), even with a squished copy warmed on a holder of its
+    // own. A family the load did not prepare links off the main thread, hidden until then.
+    const family = gadget ? (source === 'use' ? usage!.family! : events.carried!) : null
+    const prepared = this.preparedGadgets.get(entry.root)
+    const shown = family && gadget?.model && bone && gadget.marker ? prepared?.get(family) ?? null : null
+    if (prepared) for (const g of prepared.values()) if (g !== shown) g.setVisible(false)
+    if (shown) {
+      this.gadget.hide()
+      shown.show(gadget!.model, bone, gadget!.marker, camo, gadget!.look)
+      shown.setVisible(true)
+      this.shownGadget = shown
+      return
+    }
     this.gadget.show(gadget?.model ?? null, bone, gadget?.marker ?? null, camo, gadget?.look)
+    this.shownGadget = this.gadget
+    const copy = this.gadget.object
+    if (copy && copy !== this.fallbackCopy) {
+      this.fallbackCopy = copy
+      copy.visible = false
+      copy.visible = linkThenShow(copy, () => { if (this.fallbackCopy === copy) copy.visible = true }, false, 'first-person-gadget')
+    }
   }
 
   /** gadgetDrawn: the gadget the visible rig holds this frame and its model key, null when none (HeldGadget.drawn). */
   gadgetDrawn(): { key: string; object: THREE.Object3D; family?: string | null } | null {
-    return this.visible ? this.gadget.drawn() : null
+    return this.visible ? this.shownGadget?.drawn() ?? null : null
+  }
+
+  /**
+   * prepareGadgets: the equipment families whose gadget the first-person hand can show (each one's
+   * model, marker and look from `useGadgets`' resolver), called before the load's warm-up. Each
+   * loaded rig gets a hidden copy of each on its use marker's bone (`hangPreparedGadgets`), squished
+   * as the rig is, so the warm-up's compile of `loadedRoots` links the exact programs `showGadget`
+   * shows; a rig loaded later gets them before its own compile (`linkLateRig`). The charms' scheme
+   * (`prepareCharms`).
+   */
+  prepareGadgets(families: readonly string[]): void {
+    this.gadgetFamilies = [...families]
+    for (const entry of this.entries.values()) if (entry) this.hangPreparedGadgets(entry.root)
+  }
+
+  /** hangPreparedGadgets hangs, hidden, a copy of each prepared family's gadget not yet on rig `root`, on its use marker's bone. */
+  private hangPreparedGadgets(root: THREE.Object3D): void {
+    if (this.gadgetFamilies.length === 0 || !this.gadgets) return
+    let copies = this.preparedGadgets.get(root)
+    if (!copies) this.preparedGadgets.set(root, (copies = new Map()))
+    for (const family of this.gadgetFamilies) {
+      if (copies.has(family)) continue
+      const use = this.gadgets(family)
+      const bone = use?.model && use.marker ? boneNamed(root, use.marker.bone, this.gadgetBones) : null
+      if (!use?.model || !bone) continue
+      const g = new HeldGadget(() => this.camoInMatch?.() ?? false)
+      g.show(use.model, bone, use.marker, 0, use.look)
+      g.setVisible(false)
+      copies.set(family, g)
+    }
+  }
+
+  /**
+   * compileGadgetStates links, for the load's warm-up (its `stateCompiles`), every prepared gadget
+   * copy under active camo (`compileCloaked`, the translucent program `HeldGadget.fade` and the rig's
+   * camo switch it to) and that again under the level probe when it is another size, as
+   * `compileCharmStates` does for the charms. The opaque state is the warm-up's compile of
+   * `loadedRoots`. Null when the match has no camo or no copy hangs.
+   */
+  compileGadgetStates(): Promise<void> | null {
+    if (!(this.camoInMatch?.() ?? false)) return null
+    const copies: THREE.Object3D[] = []
+    for (const entry of this.entries.values()) {
+      if (!entry) continue
+      for (const g of this.preparedGadgets.get(entry.root)?.values() ?? []) if (g.object) copies.push(g.object)
+    }
+    if (copies.length === 0) return null
+    const all: (Promise<void> | null)[] = copies.map((copy) => compileCloaked(copy))
+    const variant = playerReflectionVariant()
+    if (variant) withReflection(standardMaterials(copies), variant, () => { for (const copy of copies) all.push(compileCloaked(copy)) })
+    const linking = all.filter((p): p is Promise<void> => p !== null)
+    return linking.length > 0 ? Promise.all(linking).then(() => undefined) : null
+  }
+
+  /** detachGadgets takes every prepared gadget copy off rig `root` and frees their own materials. */
+  private detachGadgets(root: THREE.Object3D): void {
+    for (const g of this.preparedGadgets.get(root)?.values() ?? []) {
+      if (this.shownGadget === g) this.shownGadget = null
+      g.dispose()
+    }
+    this.preparedGadgets.delete(root)
   }
 
   /**
@@ -832,7 +924,7 @@ export class FirstPersonArms3d {
    */
   heldGadgetDebug(): (HeldGadgetDebugFrame & ReturnType<HeldGadget['debug']>) | null {
     if (!this.visible || !this.gadgetDebug) return null
-    return { ...this.gadgetDebug, ...this.gadget.debug() }
+    return { ...this.gadgetDebug, ...(this.shownGadget ?? this.gadget).debug() }
   }
 
   hide(): void {
@@ -1124,6 +1216,8 @@ export class FirstPersonArms3d {
   private release(root: THREE.Object3D): void {
     // Off first: a charm's geometry and textures belong to the weapon library, not the rig.
     this.detachCharms(root)
+    // The prepared gadget copies too: their geometry is the weapon library's.
+    this.detachGadgets(root)
     releaseScopeLens((root.userData.scopeLensOverlays as THREE.Mesh[] | undefined) ?? [])
     root.traverse((object) => {
       if (!(object instanceof THREE.Mesh)) return
@@ -1263,6 +1357,8 @@ export class FirstPersonArms3d {
         await this.attachSightParts(rig, entry)
         // The match's charms, hidden on the rig's charm bone, so the compile below links them too.
         this.hangPreparedCharms(rig.file, gltf.scene)
+        // The match's hand gadgets likewise, hidden on the rig's use marker bones (`prepareGadgets`).
+        this.hangPreparedGadgets(gltf.scene)
         // Arrived after the warm-up's compile: linked off the main thread before the entry exists
         // (`show` finds no entry until then, as while it loads), with its sight parts and shells.
         const linking = linkLateRig(gltf.scene, this.warmed)
