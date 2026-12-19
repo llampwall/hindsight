@@ -24,6 +24,7 @@ import { shieldBarQuads, shieldHealthQuads, type ShieldLightQuad } from '../mode
 import { hudOpacityContext } from '../model/hudOpacity'
 import { healthStripBox, healthStripShown } from '../model/shieldAlert'
 import { srgb8Steps } from './srgb8'
+import { shieldLightLutOn } from '../scene3d/perfToggles3d'
 import type { Mat, SpecPart } from '../model/reticleScreens'
 import { encodeLightRgb, rasterizeQuadsBest, type ShieldExtraLight } from './shieldLightPaint'
 
@@ -157,13 +158,43 @@ function linearLightOf(c: HTMLCanvasElement): Float32Array | null {
   if (!g || typeof g.getImageData !== 'function' || !c.width || !c.height) return null
   const d = g.getImageData(0, 0, c.width, c.height).data
   const out = new Float32Array(c.width * c.height * 3)
+  decodeLightPixels(d, out, shieldLightLutOn())
+  return out
+}
+
+/**
+ * decodeLightPixels: straight RGBA bytes of sRGB-encoded light (`getImageData`) as linear RGB into
+ * `out`: each channel's stored (premultiplied) value is the straight color times alpha, decoded
+ * with `toLinear`. With `table`, each (channel byte, alpha byte) pair is read from a table of the
+ * same expression (`lightPairTable`): the same values without a pow per channel (FRAME-RATE.md
+ * Round 2: the pow loop was 477 ms in 5 s of a recharge with UI Bloom on).
+ */
+export function decodeLightPixels(d: Uint8ClampedArray, out: Float32Array, table: boolean): void {
+  if (table) {
+    const t = lightPairTable()
+    for (let i = 0, o = 0; i < d.length; i += 4, o += 3) {
+      const a = d[i + 3]
+      if (a === 0) continue
+      out[o] = t[d[i] * 256 + a]; out[o + 1] = t[d[i + 1] * 256 + a]; out[o + 2] = t[d[i + 2] * 256 + a]
+    }
+    return
+  }
   for (let i = 0, o = 0; i < d.length; i += 4, o += 3) {
     const a = d[i + 3] / 255
     if (a <= 0) continue
     // getImageData answers straight color; the stored (premultiplied) value is it times alpha.
     out[o] = toLinear((d[i] / 255) * a); out[o + 1] = toLinear((d[i + 1] / 255) * a); out[o + 2] = toLinear((d[i + 2] / 255) * a)
   }
-  return out
+}
+
+/** toLinear((c / 255) * (a / 255)) for every channel byte c and alpha byte a, at index c * 256 + a; built at its first use. */
+let lightPairs: Float64Array | null = null
+function lightPairTable(): Float64Array {
+  if (lightPairs) return lightPairs
+  const t = new Float64Array(256 * 256)
+  for (let c = 0; c < 256; c++) for (let a = 0; a < 256; a++) t[c * 256 + a] = toLinear((c / 255) * (a / 255))
+  lightPairs = t
+  return t
 }
 
 /** The bloom's source curve on 8-bit sRGB values, run in linear light (`model/shieldBloom`). */
