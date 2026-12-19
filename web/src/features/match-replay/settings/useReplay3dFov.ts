@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
- * useReplay3dFov — the game's FIELD OF VIEW setting for the 3D view (70 to 120, horizontal
- * degrees at 16:9), persisted like the lighting settings (`useReplay3dLook`) and shared by
- * key: the drawer changes it, the 3D view reads it on its own side and turns it into a base
- * vertical field (`model/fovLogic`).
+ * useReplay3dFov — the game's FIELD OF VIEW setting for the 3D view (65 to 120 degrees, the
+ * camera's horizontal angle at 4:3), persisted like the lighting settings (`useReplay3dLook`)
+ * and shared by key: the drawer changes it, the 3D view reads it on its own side and turns it
+ * into a drawn vertical field (`model/fovLogic`).
  */
 import { useCallback, useEffect, useState } from 'react'
 
@@ -18,7 +18,7 @@ function isGameFov(value: number): boolean {
 }
 
 export interface Replay3dFov {
-  /** The game's field of view setting, in horizontal degrees at 16:9. */
+  /** The game's field of view setting, in degrees (the camera's horizontal angle at 4:3). */
   fov: number
   setFov: (fov: number) => void
 }

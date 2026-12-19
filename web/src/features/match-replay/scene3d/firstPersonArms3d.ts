@@ -127,9 +127,16 @@ type StMuzzle = {
 }
 type Entry = { materials: THREE.Material[]; root: THREE.Object3D; mixer: THREE.AnimationMixer; rig: FirstPersonRig; actions: Map<string, THREE.AnimationAction>; actionList: THREE.AnimationAction[]; clip: FirstPersonClip; muzzle?: StMuzzle; pivot: THREE.Vector3 | null; leftHand: THREE.Object3D | null; counters: CounterQuad[]; parts: Map<string, THREE.Object3D[]> } | null
 
-// The vertical field (degrees) the grips and the rig's muzzle were tuned at: the holder
+// The vertical field (degrees) the grips and the rig's muzzle were tuned at: the game's own
+// first-person render camera. CONFIRMED (exe): Camera Globals (glca) +0xcc (64 deg) times 0.6908.
+// The FOV setting and the scope zoom both cancel out of this second camera, so it does not move
+// with either. INFERRED: that this second camera is the one the weapon and arms are drawn with
+// (every input is first-person data; the render pass that reads it is not traced). The holder
 // counter-scales to this field (viewmodelScale) to keep its projection.
-const VIEWMODEL_FOV = 55
+const VIEWMODEL_FOV_BASE_DEG = 64
+const VIEWMODEL_FOV_FRACTION = 0.6908
+/** 44.2 deg, fixed: exported only so tests can check against the exact built value. */
+export const VIEWMODEL_FOV = VIEWMODEL_FOV_BASE_DEG * VIEWMODEL_FOV_FRACTION
 /** The index is re-read at most this often when the held weapon has no rig entry in it (the full build may have written one since). */
 const INDEX_REFRESH_MIN_MS = 30_000
 const FORWARD_AXIS = new THREE.Vector3(0, 0, -1)
