@@ -88,6 +88,7 @@ import {
   type IdleSystem,
   type LiveParticle,
   type ParticleFunction,
+  withRenderedSystems,
 } from './weaponIdleEffects3dModel'
 
 
@@ -608,7 +609,7 @@ export function parseShotEffects(doc: unknown): ShotTable | null {
   if (!raw || typeof raw !== 'object' || !raw.weapons || !raw.effects) return null
   const effects: Record<string, ShotEffect> = {}
   for (const [k, e] of Object.entries(raw.effects)) {
-    if (e && Array.isArray(e.systems) && Array.isArray(e.cameraRange) && typeof e.deathDelay === 'number') effects[k] = e
+    if (e && Array.isArray(e.systems) && Array.isArray(e.cameraRange) && typeof e.deathDelay === 'number') effects[k] = withRenderedSystems(e)
   }
   const weapons: Record<string, WeaponShot> = {}
   for (const [k, w] of Object.entries(raw.weapons)) {

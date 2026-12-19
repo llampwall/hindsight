@@ -9,6 +9,7 @@ import * as THREE from 'three'
 
 import type { ShotEffect } from './gameShotEffects3d'
 import { IndexField, libraryTexture, type FetchJson } from './indexField3d'
+import { withRenderedSystems } from './weaponIdleEffects3dModel'
 
 export interface ShroudTexture {
   file: string
@@ -177,7 +178,7 @@ export function parseShroudMaterial(doc: unknown): ShroudMaterial | null {
   if (typeof g.useFGSetup !== 'boolean' || typeof g.useMidSetup !== 'boolean' || typeof g.useBGSetup !== 'boolean') return null
   if (!Array.isArray(g.functions)) return null
   const out = g as unknown as ShroudMaterial
-  out.shellEffect = isShellEffectLike(g.shellEffect) ? g.shellEffect : undefined
+  out.shellEffect = isShellEffectLike(g.shellEffect) ? withRenderedSystems(g.shellEffect) : undefined
   return out
 }
 
