@@ -54,9 +54,6 @@ import { readStoredFlag, subscribePreference, subscribeReset } from '../settings
  *    paints (and so their uploads and shield readbacks) while the replay goes on: the HUD freezes
  *  - shieldReuseRaster: off by default, Round 2's next experiment; on, a shield bar paint that gets the
  *    same landed GPU raster as the last one takes that one's converted cover and light (the same pixels)
- *  - shieldRepaintSkip: off by default, the Round 2 experiment (docs/FRAME-RATE.md); on, the shield
- *    screen skips a repaint whose inputs and landed GPU rasters are both those of its last paint (the
- *    same pixels); the skipped paint still polls the rasters' fences, so they land as before
  *  - pixelRatio: a number forces the drawing buffer's pixel ratio; null keeps the view's own
  */
 
@@ -99,7 +96,6 @@ export interface PerfToggles {
   mapCull: boolean
   hudHold: boolean
   shieldReuseRaster: boolean
-  shieldRepaintSkip: boolean
   pixelRatio: number | null
 }
 
@@ -146,11 +142,10 @@ export const PERF_TOGGLES_DEFAULT: Readonly<PerfToggles> = Object.freeze({
   mapCull: true,
   hudHold: false,
   shieldReuseRaster: false,
-  shieldRepaintSkip: false,
   pixelRatio: null,
 })
 
-const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'mapCull', 'hudHold', 'shieldReuseRaster', 'shieldRepaintSkip'] as const
+const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'mapCull', 'hudHold', 'shieldReuseRaster'] as const
 
 /** The pixel ratios accepted from the console. */
 const RATIO_MIN = 0.25
@@ -190,11 +185,6 @@ export function hudHoldOn(): boolean {
 /** shieldReuseRasterOn: the console's `shieldReuseRaster` knob now (read at each shield bar paint). */
 export function shieldReuseRasterOn(): boolean {
   return typeof window !== 'undefined' && window.__it3dPerfToggles?.shieldReuseRaster === true
-}
-
-/** shieldRepaintSkipOn: the console's `shieldRepaintSkip` knob now (read at each shield paint). */
-export function shieldRepaintSkipOn(): boolean {
-  return typeof window !== 'undefined' && window.__it3dPerfToggles?.shieldRepaintSkip === true
 }
 
 /** casterVerifyOn: the console's `casterVerify` knob now (read at each sight cast, without a full read of the knobs). */

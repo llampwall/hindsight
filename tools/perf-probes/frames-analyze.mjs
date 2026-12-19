@@ -90,7 +90,6 @@ function analyze(rec, name) {
       shieldPaints: idx.reduce((a, i) => a + (c.hudShieldN[i] ?? 0), 0),
       shieldDone: idx.reduce((a, i) => a + (c.hudShieldDone[i] ?? 0), 0),
       shieldBehind: idx.reduce((a, i) => a + (c.hudShieldBehind[i] ?? 0), 0),
-      shieldSkip: idx.reduce((a, i) => a + (c.hudShieldSkip?.[i] ?? 0), 0),
       reticlePaints: idx.reduce((a, i) => a + (c.hudReticleN[i] ?? 0), 0),
       scopePaints: idx.reduce((a, i) => a + (c.hudScopeN[i] ?? 0), 0),
       held: idx.some((i) => c.hudHold[i] === 1),
@@ -122,7 +121,7 @@ const line = (w) => [
   `late ${w.lateShare}% streak ${w.worstLateStreak} missed ${w.missedRefreshes}`,
   `script ${w.script.p50}/${w.script.p95}`,
   `main+hud ${w.mainThread.p50}/${w.mainThread.p95}`,
-  `hud ${w.hud.msPerFrame} ms/f (${w.hud.shieldPaints} shield, ${w.hud.shieldBehind} behind, ${w.hud.shieldSkip} skip, ${w.hud.shieldDone} done, ${w.hud.reticlePaints} ret)`,
+  `hud ${w.hud.msPerFrame} ms/f (${w.hud.shieldPaints} shield, ${w.hud.shieldBehind} behind, ${w.hud.shieldDone} done, ${w.hud.reticlePaints} ret)`,
   `gpu ${w.gpu.p50}/${w.gpu.p95}`,
   w.linkedFrames > 0 ? `LINKED ${w.linkedFrames}` : '',
 ].join(' | ')
