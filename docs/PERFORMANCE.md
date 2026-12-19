@@ -1005,3 +1005,31 @@ What it says:
 its WebGL renderer, and the API question was then set aside. It answered whether three's WebGPU renderer is
 faster. It did not test whether a renderer that keeps its draw lists between frames, which WebGPU's render bundles
 and uniform buffers allow, is faster.
+
+## 18. Trimming three's per-draw path, and the floor of a lean WebGL draw (hindsight-opus, 2026-12-18 to 12-19)
+
+Same match, moment and settings as section 17 (Live Fire 343ac86b, 30 s, first person, AboveNormal); per-draw
+times from `renderBufferDirect` wrapped live (scratch `drawtime.js`), which held to about 1 us across windows of
+one session and drifted 20 to 30% between sessions (warm-up, other load). CONFIRMED as measured.
+
+| Change (branch, local, not merged) | What it skips | Map draws (MeshStandardMaterial, plain Mesh), us a draw | Picture |
+|---|---|---|---|
+| `fastDraw` (perf/fast-draw 165f260a9): our own per-draw path for plain opaque MeshStandardMaterial draws, three's checks re-done, its VAO bound directly, the material upload through three's own `WebGLUniforms.upload` | setProgram's checks, VAO setup, camera and light walks | 32.1 / 31.8 off, 29.9 / 29.3 on (55 draws a frame taken); all draws 15.3 to 13.4 ms a frame (two pairs, order effect not excluded) | PSNR 99.6 dB on against off (two shots off: 75.6 dB) |
+| `frameUniforms` (perf/frame-uniforms dfa03b91d): 26 shared light terms in one std140 block, removed from three's lists (154 shaders rewritten) | 26 of 72 to 116 entries a lit material uploads | not separable from session spread (20 to 22 us off, 27 us on, with unaffected families 25% slower in that session too) | PSNR 54.4 dB across two loads (TAA history differs; not settled) |
+
+Three's material upload alone, in a tight loop on two real map materials that share a program
+(`uploadbench.js`): 4.1 to 9.6 us per upload for 72 to 93 entries (3 to 16 samplers); only the entries whose
+uniform object differs between the two materials (19 to 40): 2.3 to 7.5 us; samplers alone 0.3 to 1.9 us. So the
+upload is a quarter to a third of a lit draw's 20 to 30 us, and the checks and VAO about a tenth. The rest is
+spread: our diagnostic wrappers on `renderBufferDirect` and the GL calls (`firstDraws3d`, `lateLinks3d`, the
+array uniform cache) about 20% of the scene pass's CPU in section 17's profile, and three walking its object
+graph for each draw (property lookups per material, texture, geometry and program, cold in the CPU cache in a
+real frame, warm in the tight loop). No single part is large enough to cut.
+
+**The floor** (`leanfloor.js`, the app's own context, our GL wrappers still in place): a draw that switches
+program every 4th draw, binds a VAO, 8 textures and a uniform-buffer range, sets 3 mat4 uniforms and draws costs
+2.1 to 7.6 us of main thread (rising with the count: 700 draws 1.5 to 5 ms, 3,000 draws 22.8 ms). Against three's
+about 20 us average over 700 calls (13.6 ms), a renderer that resolves each draw's GL state at load and issues only
+the GL calls leaves about 8 to 12 ms of the draw stage on the table at this draw count (INFERRED from the floor;
+not built). WebGL's own cost per GL call (about 0.2 to 0.5 us through the command buffer) bounds it; WebGPU's
+render bundles record the static draws once and replay them with no per-draw script.
