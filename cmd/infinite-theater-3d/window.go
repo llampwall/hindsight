@@ -12,8 +12,30 @@ import (
 	"flag"
 	"fmt"
 	"net/url"
+	"os"
 	"runtime"
 )
+
+// devToolsPortEnv names the variable that opens the window's DevTools protocol port, for a
+// developer who drives or inspects the running app (a CDP connection to 127.0.0.1:<port>).
+// It is the app's own variable, not WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS, which every
+// WebView2 application of the user would read and then fight over the same port. Read by
+// applyWebViewEnvDefaults (window_windows.go, the real window); applyDevToolsPortFlag below
+// lets the --devtools-port flag win over a variable the user already set.
+const devToolsPortEnv = "IT3D_DEVTOOLS_PORT"
+
+// applyDevToolsPortFlag makes --devtools-port win over the environment variable: it sets the
+// variant-aware IT3D_DEVTOOLS_PORT variable to the flag's value, which the real window
+// (window_windows.go) reads the same way it reads a variable the user set. A rig panel passes
+// a literal argument list and cannot set environment variables or a process priority, which is
+// why this and --priority exist. An empty port leaves the environment exactly as the user set
+// it (unchanged behavior with neither the flag nor the variable).
+func applyDevToolsPortFlag(port string) {
+	if port == "" {
+		return
+	}
+	_ = os.Setenv(variantEnvName(devToolsPortEnv), port)
+}
 
 // uiMode is what a launch opens on a double-click: the app's own window, or the default
 // browser.

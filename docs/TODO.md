@@ -207,6 +207,7 @@ Test match: 491c8ccc (Forge CTF).
 
 ## App, installer, tools and release
 
+- `serve`/no-subcommand launch now takes `--devtools-port <n>` (wins over `IT3D_DEVTOOLS_PORT`) and `--priority <idle|below|normal|above>` (sets this process's own priority class at startup, so WebView2's children inherit it) for a rig panel that passes only a literal argument list. On branch `feat/launch-flags`, not merged, not yet run against the app.
 - `theater.mjs install` keeps one backup (`dist\hindsight.exe~`): a second install in a row overwrites the build that was there before the first (2026-12-18, a peer's review build was saved only by a hand copy). Keep the backup when it is not a build this session installed, or name backups by exe hash.
 - On a real `hindsight-setup.exe` install (0.2.10 or later), click the uninstall form through with both the keep-films and keep-sign-in answers, and check what stays under `%LOCALAPPDATA%\infinite-theater-3d`. Its silent paths are already walked (7626a24a).
 - `web/src/features/match-replay/ui/shieldBarPixels.test.ts` fails at collection when `RETICLE_SCREENS_JSON` is unset: it calls `shieldBarQuads` on a null part (about line 66). Guard it.
