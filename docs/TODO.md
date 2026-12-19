@@ -25,6 +25,9 @@ Nobody is assigned as of 2026-12-16. Add a line here when you take an item, remo
 
 ## Game modes
 
+- The HUD round clock ignores the objective's pauses: `hudClock` (`hud3d_logic.ts:35`) is the time limit minus elapsed display time (`ReplayHud3d.tsx:157`, `exportHud.ts:280`), so it runs through every carry and every held hill. The game's rule (Library mode-rules.md 6.5 to 6.7 and 8, main e835e128): Team Oddball's round clock stops while the ball is carried (oddball.lua `useObjectiveTimer`: pickup pauses, drop restarts), so a 300 s round is 300 s with the ball loose or at home; KOTH's round clock runs only while the hill is empty and not incoming, and a hill moves only when it is scored, on the next frame, in a fixed per-map order that repeats. Check values: 343ac86b round 1 reached 300 s on its clock at 438.5 s of real time and ended on time at 85/33 (not overtime); 266b135f, 719.7 s real is 300.1 s of clock. Overtime: mode 0 disabled, 1 regulation time extension (default; Oddball 60 s, KOTH 120 s, only on a tied score at clock-out, on the same pausable clock), 2 bonus round (CTF: next capture wins, 4cfc34a9 agrees); last chance off by default, 10 s when on; no stored film checks the Oddball or KOTH extension. Extraction's script travels in the match's variant, so a stored Extraction match is needed to read it.
+- Recoil is in the recorded aim (Library reticle-states.md 2a): BR75 +0.28 / +0.47 degrees at burst rounds 1 and 2 (n 2,319), MA40 +0.65 / +1.63; the fire record carries the aim before spread, so a film cannot show bloom. Nothing to change unless a first-person view adds its own recoil on top of the recorded aim: check that it does not.
+
 ### Oddball
 
 Spec: Library `oddball-effect-chain.md` section 14, items G and I. Test films: Recharge 512155b9 (carrier in first person 456.3 to 462.4 s) and Live Fire 7d798138 (44 to 52 s).
