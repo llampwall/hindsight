@@ -105,7 +105,7 @@ import { warmUp3d } from './warmup3d'
 import { gameBloomWarmMaterials } from './gameBloom3d'
 import { volumetricWarmMaterials } from './volumetric3d'
 import { dofWarmMaterials } from './dof3d'
-import { clearCachedCompiler, clearLateCompiler, clearLateDrawer, compileReady, setCachedCompiler, setLateCompiler, setLateDrawer } from './compileReady3d'
+import { clearCachedCompiler, clearLateCompiler, clearLateDrawer, compileLate, compileReady, setCachedCompiler, setLateCompiler, setLateDrawer } from './compileReady3d'
 import { parseKtx2Bytes } from './ktx2Textures3d'
 import { releaseUploadedTexels } from './texelRelease3d'
 import { clearPlayerReflectionVariant, setPlayerReflectionVariant } from './playerProbe3d'
@@ -277,6 +277,9 @@ export function husk(target: object): void {
     else if (v !== null && typeof v === 'object') self[k] = null
   }
 }
+
+/** The name prefix of `prepareGadgets`' first-person hand copies (compiled again in the live state). */
+const FP_WARM_PREFIX = 'gadget-warm-fp:'
 
 export class ReplayScene3d implements Replay3DExportSource {
   private readonly renderer: THREE.WebGLRenderer
@@ -470,6 +473,14 @@ export class ReplayScene3d implements Replay3DExportSource {
       setShellWarmLook(await timed('shield-shell', () => Promise.race([shellLoad, new Promise<null>((resolve) => setTimeout(() => resolve(null), EFFECT_POOLS_WAIT_MS))])))
       try {
         await warmUp3d(this.renderer, this.scene, this.camera, { roots: [...Array.from(this.avatars.values(), (a) => a.group), ...(markersRoot ? [markersRoot] : []),...(this.arms?.loadedRoots() ?? []), ...gadgets, ...litModels, ...(this.translocScreen ? [this.translocScreen.mesh] : []), ...(padGlowRoot ? [padGlowRoot] : []), ...(forgePadGlowRoot ? [forgePadGlowRoot] : [])], detaches: this.weaponModels?.loadedSources() ?? [], composer: this.post.composer, passExtras: [...(this.post.meter?.materials?.() ?? []), ...atmosphereMeterMaterials(), ...gameBloomWarmMaterials(), ...volumetricWarmMaterials(), ...dofWarmMaterials(), ], stateCompiles: [() => this.compileSkyMeter(), () => this.lighting.split.compileMerge(), () => this.arms?.compileCharmStates() ?? Promise.resolve()], avatars: [...this.avatars.values()], outline: this.post.outline, onProgress: (done, total) => this.onWarmProgress?.(done, total), playerReflection: this.lighting.playerReflectionVariant(), playerAtlas: this.lighting.playerAtlasVariant(), atlasRoots: litModels, withLit: (render) => withShellsLit(Array.from(this.avatars.values(), (a) => a.shell).filter((s): s is BodyShell => s !== null), render) })
+        // The first-person hand copies (`prepareGadgets`, FP_WARM_PREFIX) once more, in the live
+        // state through the late compiler (only the holder forced visible). The warm-up compile skips
+        // a hidden holder (three compiles the visible tree), and its render shows every root at once:
+        // another state, so the hand's opaque program still linked in the exposure meter's draw
+        // (e67b8f52, 2026-12-18: mat_28f4f7ce into rt 192x108, 36 ms). Its cloaked program, compiled
+        // the same way (`compileCloaked` when the copy is made), never linked late.
+        const handCopies = gadgets.filter((h) => h.name.startsWith(FP_WARM_PREFIX)).map((h) => compileLate(h)).filter((p): p is Promise<void> => p !== null)
+        if (handCopies.length > 0) await timed('gadgets-fp-live', () => Promise.race([Promise.all(handCopies), new Promise((resolve) => setTimeout(resolve, EFFECT_POOLS_WAIT_MS))]))
       } finally {
         // Off the scene, not disposed: a disposed material releases its program, which the carried
         // copies (other materials with the same program key) then link again.
@@ -1600,7 +1611,7 @@ export class ReplayScene3d implements Replay3DExportSource {
         const placement = placementOf(tables, family)
         if (placement?.use && (used.includes(family) || staysOnUseMarker(placement))) {
           const fp = new THREE.Group()
-          fp.name = `gadget-warm-fp:${family}`
+          fp.name = `${FP_WARM_PREFIX}${family}`
           fp.visible = false
           fp.userData[FP_SQUISH_MARK] = true
           this.scene.add(fp)
