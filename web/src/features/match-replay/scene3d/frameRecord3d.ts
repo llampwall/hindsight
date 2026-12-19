@@ -33,7 +33,7 @@ export type HudPaintKind = 'shield' | 'reticle' | 'scope'
 const BASE_COLUMNS = [
   'id', 'raf', 'gap', 'callbacks', 'film', 'script', 'render', 'readback',
   ...PROFILE_STEPS.map((s) => `step.${s}`),
-  'hudShieldMs', 'hudShieldN', 'hudShieldDone', 'hudShieldBehind', 'hudReticleMs', 'hudReticleN', 'hudScopeMs', 'hudScopeN', 'hudHold',
+  'hudShieldMs', 'hudShieldN', 'hudShieldDone', 'hudShieldBehind', 'hudShieldSkip', 'hudReticleMs', 'hudReticleN', 'hudScopeMs', 'hudScopeN', 'hudHold',
   'metered', 'tick', 'seeked', 'calls', 'tris', 'newPrograms', 'bufW', 'bufH', 'gpu',
 ] as const
 

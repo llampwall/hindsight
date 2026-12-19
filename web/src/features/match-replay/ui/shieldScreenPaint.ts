@@ -23,7 +23,8 @@ import { CPU_2D, drawImageFiltered, type CanvasRegion } from './hudWarpPaint'
 import { shieldBarQuads, shieldHealthQuads, type ShieldLightQuad } from '../model/shieldScreen'
 import { hudOpacityContext } from '../model/hudOpacity'
 import { healthStripBox, healthStripShown } from '../model/shieldAlert'
-import { srgb8 } from './srgb8'
+import { srgb8, srgb8Steps } from './srgb8'
+import { shieldFastEncodeOn } from '../scene3d/perfToggles3d'
 import type { Mat, SpecPart } from '../model/reticleScreens'
 import { encodeLightRgb, rasterizeQuadsBest, type ShieldExtraLight } from './shieldLightPaint'
 
@@ -311,11 +312,12 @@ function healthFromData(data: ShieldBarData, shield: number, health: number, k: 
   if (!g || typeof g.createImageData !== 'function') return null
   const { color, light } = splitCoverLight(r.rgb, r.alpha)
   const covered = g.createImageData(r.w, r.h)
+  const enc = coverEncode()
   let any = false, lit = false
   for (let i = 0; i < r.alpha.length; i++) {
     const o = i * 4
     for (let ch = 0; ch < 3; ch++) {
-      covered.data[o + ch] = srgb8(color[i * 3 + ch])
+      covered.data[o + ch] = enc(color[i * 3 + ch])
       if (light[i * 3 + ch] > 0) lit = true
     }
     if (r.alpha[i] > 0 || r.rgb[i * 3] > 0) any = true
@@ -425,6 +427,11 @@ let barCache: { key: string; part: SpecPart; frame: BarFrame } | null = null
  * past it P - min(P, A). Together they give scene (1 - A) + P exactly, the game's UI composite
  * (shbc f41d7c88: scene x (1 - ui.a) + ui.rgb, in linear light).
  */
+/** coverEncode: the covering layer's 8-bit sRGB encode: `srgb8Steps` (the same bytes, no pow) with `shieldFastEncode` on, else `srgb8`. */
+function coverEncode(): (v: number) => number {
+  return shieldFastEncodeOn() ? srgb8Steps : srgb8
+}
+
 export function splitCoverLight(rgb: Float32Array, alpha: Float32Array): { color: Float32Array; light: Float32Array } {
   const color = new Float32Array(rgb.length), light = new Float32Array(rgb.length)
   for (let i = 0; i < alpha.length; i++) {
@@ -531,11 +538,12 @@ function barFromData(data: ShieldBarData, f: ShieldScreenFrame, pw: number, ph: 
   if (!g || typeof g.createImageData !== 'function') return null
   const { color, light } = splitCoverLight(r.rgb, r.alpha)
   const covered = g.createImageData(r.w, r.h)
+  const enc = coverEncode()
   let any = false, lit = false
   for (let i = 0; i < r.alpha.length; i++) {
     const o = i * 4
     for (let ch = 0; ch < 3; ch++) {
-      covered.data[o + ch] = srgb8(color[i * 3 + ch])
+      covered.data[o + ch] = enc(color[i * 3 + ch])
       if (r.rgb[i * 3 + ch] > 0) any = true
       if (light[i * 3 + ch] > 0) lit = true
     }

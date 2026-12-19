@@ -37,6 +37,7 @@
  * thread on the whole frame's GPU work (never a blocking readPixels).
  */
 import type { ShieldLightQuad } from '../model/shieldScreen'
+import { shieldRepaintSkipOn } from '../scene3d/perfToggles3d'
 import type { CanvasRegion } from './hudWarpPaint'
 import type { Level, Prepared, ShieldExtraLight } from './shieldLightPaint'
 
@@ -371,6 +372,15 @@ let readback = new Float32Array(0)
 // start, before the 3D scene queues its draws.
 let landPasses = 0
 
+// Advanced whenever a slot's landed raster or the in-flight ring loses an entry (a landing, a failed
+// fence): a paint with the same inputs and the same generation answers the same rasters.
+let rasterGeneration = 0
+
+/** shieldRasterGeneration: the landed rasters' generation (`rasterGeneration`); equal means nothing landed or dropped since. */
+export function shieldRasterGeneration(): number {
+  return rasterGeneration
+}
+
 /**
  * readbackMayRead: whether an in-flight raster whose fence was first seen signaled on pass
  * `signaledPass` (stamped by `pollFences` with the last frame's landing pass) may have its buffer
@@ -428,7 +438,7 @@ function pollFences(g: Gpu): void {
     const s = gl.clientWaitSync(f.sync, 0, 0)
     if (s === gl.TIMEOUT_EXPIRED) { inFlight[write++] = f; continue }
     gl.deleteSync(f.sync)
-    if (s === gl.WAIT_FAILED) { g.freeBufs.push(f.buf); continue }
+    if (s === gl.WAIT_FAILED) { g.freeBufs.push(f.buf); rasterGeneration++; continue }
     // First seen signaled: the state is latched, the sync is done. The read waits for the next
     // frame's start; this paint must not queue its synchronous round trip behind the GPU.
     f.signaledPass = landPasses
@@ -469,8 +479,12 @@ export function landShieldReadbacks(): void {
       rgb[i * 3] = px[o]; rgb[i * 3 + 1] = px[o + 1]; rgb[i * 3 + 2] = px[o + 2]; alpha[i] = px[o + 3]
     }
     g.landed.set(f.slot, { key: f.key, r: { w: f.w, h: f.h, rgb, alpha } })
+    rasterGeneration++
   }
   inFlight.length = write
+  // With the shield's repaint skip on, a skipped paint polls no fence, so the landing polls them
+  // here: a fence seen now is read at the next frame's start, as one seen by a paint this frame.
+  if (shieldRepaintSkipOn()) pollFences(g)
 }
 
 /**
