@@ -11,9 +11,10 @@ or INFERRED (reasoned, with what would confirm it). The detail stays in the sour
 - **Milestone:** Round 1 done (section 9): the HUD is the winner. Round 2 done (section 10): the shield
   cover's fused exact encode (`coverPixels`) is on main, the same pixels, frame-time tail -4 to -6 ms in both
   windows; the repaint skip did not clear the rule and is deleted.
-- **Next action:** Round 3, the shield bar drawn on the renderer's GPU context and handed to
-  `HudLightPass.setSurface` (no readback, no CPU conversion, no upload). It needs a reference compare and Jordan's
-  look (section 10).
+- **Next action:** rerun `shieldRepaintSkip` (branch `perf/frame-measure`, off by default) on Live Fire
+  343ac86b 30 s in a quiet window; if it holds, make it the only path (the same pixels). Then Round 3, the
+  shield bar drawn on the renderer's GPU context and handed to `HudLightPass.setSurface` (no readback, no CPU
+  conversion, no upload), which needs a reference compare and Jordan's look (section 10).
 - **Held:** retained replay 1b (`perf/retained`, knob off, not merged); more replay families; the structure
   material table (Round 1: no large mergeable group); instanced multi-draw (the main thread holds the frame); any
   broad port.
@@ -433,7 +434,17 @@ The tail clears the rule in both windows; the medians and the late share move th
 noise. No picture change, so no look is needed; the knob was removed (and `shieldRepaintSkip` deleted).
 
 **What this says.** The HUD hold's ceiling is large (late frames -45 points at the recharge); the encode took
-the worst frames down by 4 to 6 ms and the rest of the paint is still there. The paint's cost is
+the worst frames down by 4 to 6 ms and the rest of the paint is still there.
+
+**On top of the fused encode (branch build 1aea6d8e1, two knobs, both off by default):**
+
+| Knob | Live Fire 84057a7d 159 s | Live Fire 343ac86b 30 s | Verdict |
+|---|---|---|---|
+| `shieldReuseRaster` (a paint that gets the same landed arrays as the last takes its converted bar) | gap p95 -4.4 ms 6/6 (spread 0.6), main thread p95 -4.0 6/6 (0.2), script p50 -0.8 6/6 (1.0) | 3/6 on every tail metric | not confirmed |
+| `shieldRepaintSkip`, second version (the skipped paint polls the fences itself) | late frames -20.1 points 5/6 (spread 9.6), gap p95 -4.3 6/6 (3.6), script p50 -1.0 6/6 (0.3) | script p50 -1.8 5/6 (1.1), late -15.8 4/6 (10.1), gap p95 -1.5 6/6 (6.4) | pending: 11 of the 16 windows on 343ac86b ran under 1.1 to 2.4 cores of other load (`pythonw` from the fleet panel's scan helper, Node); rerun in a quiet window |
+
+The skip's first version moved the fence poll into the frame's landing and script time rose 1.4 ms; with the
+poll back in the (skipped) paint, script time falls in both windows. The paint's cost is
 its shape: during a recharge or a break the bar's key changes every frame, and each paint takes a GPU raster,
 reads it back as float32 (`getBufferSubData`), converts it on the CPU (`splitCoverLight`, the encode, an
 ImageData, a canvas), then the HUD light pass uploads that canvas and the full-view light canvas back to the GPU
