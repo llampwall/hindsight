@@ -13,6 +13,7 @@
 import * as THREE from 'three'
 import { heldWeaponAt } from './heldWeapon3d'
 import type { ActionContext } from './actionScene3d'
+import { corpseDebug, type CorpseDebugSource } from './corpseDebug3d'
 import { bodyShown } from './corpseLife3d'
 import type { Death3d } from './deaths3d'
 import { Motion3d } from './motion3d'
@@ -83,6 +84,8 @@ export class RagdollBakery {
   private version = -1
   private scratch: Scratch | null = null
   private world: MeshTriangleSource | null = null
+  /** The body surfaces `world` was made from (kept for `window.__it3dCorpseDebug`). */
+  private surfaces: readonly THREE.Mesh[] = []
   private playhead = 0
   private hold = 1
   private idle: IdleHandle | null = null
@@ -198,6 +201,28 @@ export class RagdollBakery {
     this.worker = null
     this.inflight = null
     this.forget()
+    if (typeof window !== 'undefined' && window.__it3dCorpseDebug === this.debugHook) delete window.__it3dCorpseDebug
+  }
+
+  /** The readout hook (`corpseDebug3d`), installed by `publish`; it does nothing until a tool calls it. */
+  private readonly debugHook = (near?: readonly number[], radius?: number) => {
+    this.validate()
+    return corpseDebug(this.debugSource(), near, radius)
+  }
+
+  /** debugSource: what `corpseDebug` reads (the kept bakes, the working skeleton, the body surfaces). */
+  private debugSource(): CorpseDebugSource {
+    return {
+      ctx: this.ctx,
+      motion: this.motion,
+      scratch: this.scratch,
+      world: this.world,
+      surfaces: this.surfaces,
+      deaths: this.deaths,
+      keyOf: (d) => this.keys.get(d) ?? deathKey(d),
+      bakeOf: (k) => this.bakes.get(k),
+      inFlight: this.inflight?.key ?? null,
+    }
   }
 
   private advance(d: Death3d, deadline: number): void {
@@ -341,6 +366,7 @@ export class RagdollBakery {
       this.version = version
       this.scratch = source ? makeScratch(source) : null
       const surfaces = bodySurfaces(this.ctx.ground.surfaces())
+      this.surfaces = surfaces
       this.world = new MeshTriangleSource(surfaces)
       this.beginWorld(surfaces)
       this.wake()
@@ -432,6 +458,7 @@ export class RagdollBakery {
   /** publish: the readout for the tools (`window.__it3dRagdoll`), only when a bake settles. */
   private publish(): void {
     if (typeof window === 'undefined') return
+    window.__it3dCorpseDebug = this.debugHook
     window.__it3dRagdoll = {
       worker: this.workerOk,
       baked: this.totals.baked,
