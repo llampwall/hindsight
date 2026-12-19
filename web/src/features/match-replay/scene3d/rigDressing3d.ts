@@ -13,6 +13,7 @@ import type { LoadGate } from './loadGate3d'
 
 import { ArmPieces3d, attachPiece, armPlan, type ArmIndex } from './armPieces3d'
 import { isArmMaterial } from './firstPersonArms3d'
+import { ownMaterialsUnder } from './fpDepth3d'
 import { AWAITING_PAINT } from './rigPaint3d'
 import type { SpartanArmory } from './armory3d'
 
@@ -131,6 +132,9 @@ export class RigDressing3d {
   private hideBuiltInArms(root: THREE.Object3D, hidden: THREE.Object3D[]): void {
     root.traverse((object) => {
       if (!(object instanceof THREE.Mesh) || !object.visible) return
+      // A hand gadget hung on the rig (`HeldGadget`, painted with its own coat) is not an arm: hidden
+      // here at the pieces' reveal, the camo module never drew in the hand (e67b8f52, 2026-12-18).
+      if (ownMaterialsUnder(object)) return
       const materials = Array.isArray(object.material) ? object.material : [object.material]
       if (!materials.some((m) => isArmMaterial(this.source.sourceMaterial(m)))) return
       object.visible = false

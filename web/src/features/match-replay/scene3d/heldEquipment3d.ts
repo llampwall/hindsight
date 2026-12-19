@@ -20,6 +20,8 @@ import * as THREE from 'three'
 
 import type { Coat } from './armorCoat3d'
 import { applyWeaponCoating, cloakOpacity } from './avatar3d'
+import type { ClipMix } from './clipSample3d'
+import { FP_OWN_MATERIALS_MARK, FP_SQUISH_DEFINE, isFirstPersonView, squishMaterial } from './fpDepth3d'
 import { IndexField, type FetchJson } from './indexField3d'
 import { parsePadOffsets, type PadOffset } from './padOffsets3d'
 import { drawOnce } from './singlePass3d'
@@ -111,6 +113,23 @@ export const INFERRED_HELD: Readonly<Record<string, HeldPlacement>> = {
  */
 export function staysOnUseMarker(p: HeldPlacement | null): boolean {
   return !!p && !!p.use && p.carried === p.use
+}
+
+/**
+ * activationPlaying: does the frame's mix play third-person activation `action` (an over layer of
+ * weight above 0 whose clip is `<mode>:<class>:<action>` or `any:any:<action>`, `clipSelect3d.activationClip`)?
+ * While it plays, the sofa moves the gadget to its secondary parent marker (`HeldPlacement.use`:
+ * Camo `2bfccb4a` and Overshield `06e8fb6c` from the belt to `left_grip`, docs/EQUIPMENT-HELD.md),
+ * as the first-person rig does for its use clip (`FirstPersonArms3d.showGadget`).
+ */
+export function activationPlaying(mix: Pick<ClipMix, 'over' | 'overCount'> | null | undefined, action: string | null | undefined): boolean {
+  if (!mix || !action) return false
+  const tail = `:${action}`
+  for (let i = 0; i < mix.overCount; i++) {
+    const l = mix.over[i]
+    if (l.weight > 0 && l.clip && l.clip.name.endsWith(tail)) return true
+  }
+  return false
 }
 
 const HEX = /^[0-9a-f]{8}$/
@@ -229,6 +248,11 @@ export class HeldEquipmentTables {
     return this.field.get()
   }
 
+  /** read: the tables once read (null when absent from an older library or unreadable). */
+  read(): Promise<HeldTables | null> {
+    return this.field.read()
+  }
+
   dispose(): void {
     this.field.dispose()
   }
@@ -249,6 +273,8 @@ export class HeldGadget {
   private own: { transparent: boolean; depthWrite: boolean; opacity: number }[] = []
   /** The camo strength the materials are at. */
   private camo = 0
+  /** Was the copy made for the first-person view (its materials squished, `fpDepth3d`)? */
+  private firstPerson = false
   /** Does the match have active camo? Then each copy is also linked translucent when made (`compileCloaked`). */
   private readonly cloakable: () => boolean
 
@@ -290,7 +316,12 @@ export class HeldGadget {
       this.copy?.removeFromParent()
       return
     }
-    if (model !== this.source || look.coat !== this.coat) this.replace(model, look)
+    // A copy hung in the first-person view (the rig's grip) draws with the rig's depth squish
+    // (`fpDepth3d`), given before its programs are built. Checked on the bone: `replace` runs
+    // before the copy is attached, so the compile doors' own walk (`squishFirstPersonIn`) never saw
+    // it under the rig and the gadget drew unsquished, behind the squished hand (15fb77e59).
+    const firstPerson = isFirstPersonView(bone)
+    if (model !== this.source || look.coat !== this.coat || firstPerson !== this.firstPerson) this.replace(model, look, firstPerson)
     const copy = this.copy!
     if (copy.parent !== bone) bone.add(copy)
     gadgetPose(marker, look.attach, copy.position, copy.quaternion)
@@ -323,6 +354,15 @@ export class HeldGadget {
   }
 
   /**
+   * setVisible shows or hides the copy where it hangs, keeping it attached: a copy prepared at load
+   * on a first-person rig (`FirstPersonArms3d.prepareGadgets`) stays on its bone, hidden, so the
+   * warm-up's compile of the rig links its exact programs.
+   */
+  setVisible(visible: boolean): void {
+    if (this.copy) this.copy.visible = visible
+  }
+
+  /**
    * debug: plain values for `window.__it3dHeldGadgetDebug` (read-only, no scene traversal): whether
    * a copy exists and is attached, its parent's name, the visible flag up its parent chain (closest
    * first), its world position when attached, its first material's transparent/opacity, the camo
@@ -339,18 +379,54 @@ export class HeldGadget {
     camo: number
     key: string | null
     family: string | null
+    firstPersonView: boolean
+    squished: boolean
+    worldScale: readonly [number, number, number] | null
+    meshes: number
+    layersMasks: number[]
+    frustumCulled: boolean[]
+    meshVisible: boolean[]
+    boundingRadius: number | null
+    meshWorldAuto: boolean[]
+    /** Each drawn mesh material: its uuid, does it carry the squish define, its version, is it one this gadget made. */
+    drawnMaterials: { uuid: string; squished: boolean; version: number; own: boolean }[]
   } {
     const copy = this.copy
     const attached = !!copy?.parent
     const visibleChain: boolean[] = []
     for (let o: THREE.Object3D | null = copy; o; o = o.parent) visibleChain.push(o.visible)
     let worldPosition: readonly [number, number, number] | null = null
+    let worldScale: readonly [number, number, number] | null = null
     if (attached && copy) {
       copy.updateWorldMatrix(true, false)
       const p = new THREE.Vector3()
       copy.getWorldPosition(p)
       worldPosition = [p.x, p.y, p.z]
+      const s = new THREE.Vector3()
+      copy.getWorldScale(s)
+      worldScale = [s.x, s.y, s.z]
     }
+    // The copy's own meshes (a few: no scene traversal): what a draw needs from each.
+    const layersMasks: number[] = []
+    const frustumCulled: boolean[] = []
+    const meshVisible: boolean[] = []
+    const meshWorldAuto: boolean[] = []
+    let boundingRadius: number | null = null
+    const drawnMaterials: { uuid: string; squished: boolean; version: number; own: boolean }[] = []
+    copy?.traverse((o) => {
+      if (!(o instanceof THREE.Mesh)) return
+      for (const dm of Array.isArray(o.material) ? o.material : [o.material]) {
+        const defines = (dm as THREE.Material & { defines?: Record<string, unknown> }).defines ?? {}
+        drawnMaterials.push({ uuid: dm.uuid, squished: FP_SQUISH_DEFINE in defines, version: dm.version, own: this.materials.includes(dm) })
+      }
+      layersMasks.push(o.layers.mask)
+      meshVisible.push(o.visible)
+      frustumCulled.push(o.frustumCulled)
+      meshWorldAuto.push(o.matrixWorldAutoUpdate)
+      const g = o.geometry as THREE.BufferGeometry
+      if (!g.boundingSphere) g.computeBoundingSphere()
+      boundingRadius = Math.max(boundingRadius ?? 0, g.boundingSphere?.radius ?? 0)
+    })
     const m = this.materials[0] ?? null
     return {
       hasCopy: !!copy,
@@ -363,6 +439,16 @@ export class HeldGadget {
       camo: this.camo,
       key: this.key,
       family: this.family,
+      firstPersonView: !!copy?.parent && isFirstPersonView(copy),
+      squished: !!m && FP_SQUISH_DEFINE in ((m as THREE.Material & { defines?: Record<string, unknown> }).defines ?? {}),
+      worldScale,
+      meshes: layersMasks.length,
+      layersMasks,
+      frustumCulled,
+      meshVisible,
+      boundingRadius,
+      meshWorldAuto,
+      drawnMaterials,
     }
   }
 
@@ -376,10 +462,11 @@ export class HeldGadget {
     this.coat = null
   }
 
-  private replace(model: THREE.Object3D, look: GadgetLook): void {
+  private replace(model: THREE.Object3D, look: GadgetLook, firstPerson = false): void {
     this.dispose()
     this.source = model
     this.coat = look.coat
+    this.firstPerson = firstPerson
     const copy = model.clone()
     // The painted zones get the coat's own copies (`applyWeaponCoating`), the rest a plain copy:
     // every material of the copy is this gadget's.
@@ -397,8 +484,14 @@ export class HeldGadget {
     })
     this.materials = [...painted, ...own.values()]
     for (const m of this.materials) look.prepare?.(m)
+    if (firstPerson) for (const m of this.materials) squishMaterial(m)
     this.own = this.materials.map((m) => ({ transparent: m.transparent, depthWrite: m.depthWrite, opacity: m.opacity }))
     this.camo = 0
+    // On a first-person rig the copy keeps its own materials: the rig's paint passes it by (`rigPaint3d`).
+    if (firstPerson) copy.userData[FP_OWN_MATERIALS_MARK] = true
+    // Drawn like the rig's own meshes (`firstPersonArms3d` loadRig: frustumCulled off): the hand is
+    // nearer than the camera's near plane before the squish, where the CPU cull drops it.
+    if (firstPerson) copy.traverse((o) => { if (o instanceof THREE.Mesh) o.frustumCulled = false })
     this.copy = copy
     // Its programs are NOT the pads': its coat and the map's baked light (`look.prepare`) change
     // them. The load warms each carried family's copy (replayScene3d `prepareGadgets`; Live Fire

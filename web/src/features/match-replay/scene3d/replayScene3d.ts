@@ -30,7 +30,8 @@ import type { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
 import { framesPerSecond, frameToMs } from '@/lib/replay/replayLogic'
 import { loadScopeLensBitmaps, setScopeLensSubjects } from './scopeLens3d'
 import { FirstPersonArms3d, type GadgetInUse } from './firstPersonArms3d'
-import { boneNamed, carriedFamilies, HeldGadget, markerFor, ORIGIN_MARKER, placementOf, staysOnUseMarker, type ArmorChoice, type GadgetLook, type HeldTables } from './heldEquipment3d'
+import { firstPersonUseFamilies } from './equipmentUse3d_logic'
+import { activationPlaying, boneNamed, carriedFamilies, HeldGadget, markerFor, ORIGIN_MARKER, placementOf, staysOnUseMarker, type ArmorChoice, type GadgetLook, type HeldTables } from './heldEquipment3d'
 import { firstPersonFolder } from './firstPersonRig3d'
 import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 import type { Export3dSetup, ExportCamera3d, ExportExposure3d, ExportNavMark3d, ExportPicture3d, ExportSubframe3d, ExportTag3d, Replay3DExportSource } from '../export/replay3dExportStore'
@@ -467,7 +468,7 @@ export class ReplayScene3d implements Replay3DExportSource {
       void this.weaponModels?.gate?.track(shellLoad)
       setShellWarmLook(await timed('shield-shell', () => Promise.race([shellLoad, new Promise<null>((resolve) => setTimeout(() => resolve(null), EFFECT_POOLS_WAIT_MS))])))
       try {
-        await warmUp3d(this.renderer, this.scene, this.camera, { roots: [...Array.from(this.avatars.values(), (a) => a.group), ...(markersRoot ? [markersRoot] : []),...(this.arms?.loadedRoots() ?? []), ...gadgets, ...litModels, ...(this.translocScreen ? [this.translocScreen.mesh] : []), ...(padGlowRoot ? [padGlowRoot] : []), ...(forgePadGlowRoot ? [forgePadGlowRoot] : [])], detaches: this.weaponModels?.loadedSources() ?? [], composer: this.post.composer, passExtras: [...(this.post.meter?.materials?.() ?? []), ...atmosphereMeterMaterials(), ...gameBloomWarmMaterials(), ...volumetricWarmMaterials(), ...dofWarmMaterials(), ], stateCompiles: [() => this.compileSkyMeter(), () => this.lighting.split.compileMerge(), () => this.arms?.compileCharmStates() ?? Promise.resolve()], avatars: [...this.avatars.values()], outline: this.post.outline, onProgress: (done, total) => this.onWarmProgress?.(done, total), playerReflection: this.lighting.playerReflectionVariant(), playerAtlas: this.lighting.playerAtlasVariant(), atlasRoots: litModels, withLit: (render) => withShellsLit(Array.from(this.avatars.values(), (a) => a.shell).filter((s): s is BodyShell => s !== null), render) })
+        await warmUp3d(this.renderer, this.scene, this.camera, { roots: [...Array.from(this.avatars.values(), (a) => a.group), ...(markersRoot ? [markersRoot] : []),...(this.arms?.loadedRoots() ?? []), ...gadgets, ...litModels, ...(this.translocScreen ? [this.translocScreen.mesh] : []), ...(padGlowRoot ? [padGlowRoot] : []), ...(forgePadGlowRoot ? [forgePadGlowRoot] : [])], detaches: this.weaponModels?.loadedSources() ?? [], composer: this.post.composer, passExtras: [...(this.post.meter?.materials?.() ?? []), ...atmosphereMeterMaterials(), ...gameBloomWarmMaterials(), ...volumetricWarmMaterials(), ...dofWarmMaterials(), ], stateCompiles: [() => this.compileSkyMeter(), () => this.lighting.split.compileMerge(), () => this.arms?.compileCharmStates() ?? Promise.resolve(), () => this.arms?.compileGadgetStates() ?? Promise.resolve()], avatars: [...this.avatars.values()], outline: this.post.outline, onProgress: (done, total) => this.onWarmProgress?.(done, total), playerReflection: this.lighting.playerReflectionVariant(), playerAtlas: this.lighting.playerAtlasVariant(), atlasRoots: litModels, withLit: (render) => withShellsLit(Array.from(this.avatars.values(), (a) => a.shell).filter((s): s is BodyShell => s !== null), render) })
       } finally {
         // Off the scene, not disposed: a disposed material releases its program, which the carried
         // copies (other materials with the same program key) then link again.
@@ -1333,10 +1334,54 @@ export class ReplayScene3d implements Replay3DExportSource {
   preparePlayerRigs(): void {
     const arms = this.arms
     if (!arms || !this.doc) return
+    // Before the rigs: their gadget families, so each rig's load hangs them as it arrives.
+    this.prepareHandGadgets()
     arms.preloadGated(clesRigsRejeu(this.doc))
     const xuid = this.povXuid
     if (xuid) arms.preparePlayer(xuid, this.armory)
     this.paintCarriedWeapons()
+  }
+
+  /**
+   * prepareHandGadgets: during the load, with the rigs (`preparePlayerRigs`), the equipment whose
+   * gadget the first-person hand shows (a use clip plays for it, `firstPersonUseFamilies`, or it
+   * stays on its use marker while carried): its model, the held tables and its paint are requested
+   * now and, once there, handed to the rigs (`FirstPersonArms3d.prepareGadgets`), which hang a
+   * hidden copy on every loaded rig and on each rig still loading before it joins. Tracked by the
+   * load gate, so the warm-up compiles them with `loadedRoots`. A copy made at its first show
+   * linked inside the draw (e67b8f52, 2026-12-18: the camo module's mat_28f4f7ce under b_l_grip).
+   */
+  private prepareHandGadgets(): void {
+    const arms = this.arms
+    const models = this.weaponModels
+    const doc = this.doc
+    if (!arms || !models || !doc) return
+    const used = firstPersonUseFamilies(doc)
+    const candidates = [...new Set([...used, ...carriedFamilies(doc)])]
+    if (candidates.length === 0) return
+    for (const family of candidates) models.model(family)
+    const ready = (async () => {
+      const tables = await models.heldTablesRead()
+      const families = candidates.filter((f) => {
+        const placement = placementOf(tables, f)
+        return !!placement?.use && (used.includes(f) || staysOnUseMarker(placement))
+      })
+      await Promise.all(families.map((f) => models.modelLoaded(f)))
+      // The paint the shown copy wears (`gadgetLook`'s coat): a copy made bare is made again at its show.
+      const armory = this.armory
+      if (armory) {
+        await Promise.race([
+          Promise.all(families.map((f) => {
+            const key = models.modelKey(f)
+            const model = models.model(f)
+            return key && model ? armory.paintObject(key, model) : null
+          })),
+          new Promise((resolve) => setTimeout(resolve, EFFECT_POOLS_WAIT_MS)),
+        ])
+      }
+      if (this.arms === arms && !this.disposed) arms.prepareGadgets(families)
+    })().catch((error: unknown) => console.warn('3D replay: first-person gadgets not prepared', error))
+    void models.gate?.track(ready)
   }
 
   /**
@@ -1481,8 +1526,10 @@ export class ReplayScene3d implements Replay3DExportSource {
 
   /**
    * showCarried hangs the equipment life `slot` carries at frame `f` on player `xuid`'s Spartan, at
-   * its carried marker (`heldEquipment3d`), faded at camo `camo`; nothing in first person (the body
-   * is not drawn), without a Spartan, or without a known marker.
+   * its carried marker (`heldEquipment3d`), or at its use marker while the frame's mix plays the
+   * family's third-person activation (`activationPlaying`: the Active Camo from the belt to the left
+   * hand), faded at camo `camo`; nothing in first person (the body is not drawn), without a
+   * Spartan, or without a known marker.
    */
   private showCarried(xuid: string, a: Avatar, slot: number | null, f: number, firstPerson: boolean, camo: number): void {
     const family = slot !== null && !firstPerson && a.spartan ? this.action?.carriedFamily(slot, f) ?? null : null
@@ -1492,7 +1539,9 @@ export class ReplayScene3d implements Replay3DExportSource {
       return
     }
     const tables = this.weaponModels?.heldTables() ?? null
-    const marker = markerFor(tables, placementOf(tables, family)?.carried ?? '', this.armorChoice(xuid))
+    const placement = placementOf(tables, family)
+    const using = !!placement?.use && activationPlaying(a.mix, a.spartan?.rig.clips?.clips.equipmentActivation?.[family])
+    const marker = markerFor(tables, (using ? placement?.use : placement?.carried) ?? '', this.armorChoice(xuid))
     const bone = marker && a.spartan ? boneNamed(a.spartan.rig.root, marker.bone, this.gadgetBones) : null
     if (!gadget) this.gadgets.set(xuid, (gadget = new HeldGadget(() => this.camoInMatch())))
     gadget.show(this.weaponModels?.model(family) ?? null, bone, marker, camo, this.gadgetLook(family, tables))
@@ -1564,6 +1613,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     const doc = this.doc
     if (!models || !doc) return []
     try {
+      // The first-person hand's copies are the rigs' own (`prepareHandGadgets`); these are the carried ones.
       const families = carriedFamilies(doc)
       if (families.length === 0) return []
       const deadline = performance.now() + EFFECT_POOLS_WAIT_MS

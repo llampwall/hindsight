@@ -2,8 +2,10 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 
+import type { SpartanClip } from './clips3d'
 import { clearLateCompiler, setLateCompiler } from './compileReady3d'
-import { carriedFamilies, gadgetPose, HeldGadget, markerFor, parseHeldTables, placementOf, staysOnUseMarker, wornInstances } from './heldEquipment3d'
+import { FP_SQUISH_DEFINE, FP_SQUISH_MARK } from './fpDepth3d'
+import { activationPlaying, carriedFamilies, gadgetPose, HeldGadget, markerFor, parseHeldTables, placementOf, staysOnUseMarker, wornInstances } from './heldEquipment3d'
 
 const doc = {
   body_markers: {
@@ -60,6 +62,22 @@ describe('staysOnUseMarker', () => {
     expect(staysOnUseMarker({ carried: 'backpack', use: '' })).toBe(false)
     expect(staysOnUseMarker({ carried: '', use: '' })).toBe(false)
     expect(staysOnUseMarker(null)).toBe(false)
+  })
+})
+
+describe('activationPlaying', () => {
+  const layer = (name: string, weight: number) => ({ clip: { name } as SpartanClip, time: 0, weight, loop: false })
+  it('finds the family activation among the over layers, at any mode and class', () => {
+    const mix = { over: [layer('combat:rifle:reload', 1), layer('combat:rifle:ability_camo', 0.5)], overCount: 2 }
+    expect(activationPlaying(mix, 'ability_camo')).toBe(true)
+    expect(activationPlaying({ over: [layer('any:any:ability_camo', 1)], overCount: 1 }, 'ability_camo')).toBe(true)
+  })
+  it('is false when the layer is faded out, past the count, another action, or unknown', () => {
+    expect(activationPlaying({ over: [layer('combat:rifle:ability_camo', 0)], overCount: 1 }, 'ability_camo')).toBe(false)
+    expect(activationPlaying({ over: [layer('combat:rifle:ability_camo', 1)], overCount: 0 }, 'ability_camo')).toBe(false)
+    expect(activationPlaying({ over: [layer('combat:rifle:not_ability_camo', 1)], overCount: 1 }, 'ability_camo')).toBe(false)
+    expect(activationPlaying({ over: [layer('combat:rifle:ability_camo', 1)], overCount: 1 }, undefined)).toBe(false)
+    expect(activationPlaying(null, 'ability_camo')).toBe(false)
   })
 })
 
@@ -170,6 +188,30 @@ describe('HeldGadget', () => {
       seen.length = 0
       new HeldGadget().show(model, new THREE.Object3D(), marker, 0)
       expect(seen).toEqual([])
+    } finally { clearLateCompiler(compiler) }
+  })
+
+  it('squishes a copy hung in the first-person view before its link, and only there', () => {
+    const squished: boolean[] = []
+    const compiler = (object: THREE.Object3D) => {
+      object.traverse((o) => { if (o instanceof THREE.Mesh) squished.push(FP_SQUISH_DEFINE in ((o.material as THREE.Material & { defines?: object }).defines ?? {})) })
+      return Promise.resolve()
+    }
+    setLateCompiler(compiler)
+    try {
+      const rig = new THREE.Object3D()
+      rig.userData[FP_SQUISH_MARK] = true
+      const grip = new THREE.Object3D()
+      rig.add(grip)
+      const fp = new HeldGadget(() => true)
+      fp.show(model, grip, marker, 0)
+      expect(squished).toEqual([true])
+      expect(fp.debug().squished).toBe(true)
+      expect(fp.debug().firstPersonView).toBe(true)
+      const tp = new HeldGadget()
+      tp.show(model, new THREE.Object3D(), marker, 0)
+      expect(tp.debug().squished).toBe(false)
+      expect('defines' in (model.material as THREE.Material) && FP_SQUISH_DEFINE in ((model.material as THREE.Material & { defines?: object }).defines ?? {})).toBe(false)
     } finally { clearLateCompiler(compiler) }
   })
 })
