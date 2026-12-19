@@ -868,9 +868,10 @@ export class FirstPersonArms3d {
     for (const entry of this.entries.values()) if (entry) this.hangPreparedGadgets(entry.root)
   }
 
-  /** hangPreparedGadgets hangs, hidden, a copy of each prepared family's gadget not yet on rig `root`, on its use marker's bone. */
-  private hangPreparedGadgets(root: THREE.Object3D): void {
-    if (this.gadgetFamilies.length === 0 || !this.gadgets) return
+  /** hangPreparedGadgets hangs, hidden, a copy of each prepared family's gadget not yet on rig `root`, on its use marker's bone; answers the copies it hung. */
+  private hangPreparedGadgets(root: THREE.Object3D): THREE.Object3D[] {
+    const hung: THREE.Object3D[] = []
+    if (this.gadgetFamilies.length === 0 || !this.gadgets) return hung
     let copies = this.preparedGadgets.get(root)
     if (!copies) this.preparedGadgets.set(root, (copies = new Map()))
     for (const family of this.gadgetFamilies) {
@@ -882,7 +883,9 @@ export class FirstPersonArms3d {
       g.show(use.model, bone, use.marker, 0, use.look)
       g.setVisible(false)
       copies.set(family, g)
+      if (g.object) hung.push(g.object)
     }
+    return hung
   }
 
   /**
@@ -1367,6 +1370,16 @@ export class FirstPersonArms3d {
         // while the new paint computes, never the raw materials (`RigPaint3d.prepareBaked`).
         const bakedLinking = this.paint.prepareBaked(gltf.scene)
         if (bakedLinking) await bakedLinking
+        // The gadgets once more: `prepareGadgets` hangs them on the rigs in `entries`, and this rig is
+        // not there until the line below. One whose families arrived during the awaits above (the
+        // gated loads run while the load prepares) got none and its first use made the copy at show
+        // (e67b8f52, 2026-12-18: [first-person-gadget] under b_l_grip, made while shown). After the
+        // warm-up, the new copies link before the entry exists, as the rig did.
+        const lateGadgets = this.hangPreparedGadgets(gltf.scene)
+        if (lateGadgets.length > 0 && this.warmed) {
+          const gadgetLinks = lateGadgets.map((copy) => compileLate(copy)).filter((p): p is Promise<void> => p !== null)
+          if (gadgetLinks.length > 0) await Promise.all(gadgetLinks)
+        }
         if (this.abort.signal.aborted) {
           this.detachSightParts(entry)
           this.release(gltf.scene)
