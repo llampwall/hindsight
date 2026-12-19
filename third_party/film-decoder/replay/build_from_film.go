@@ -114,7 +114,12 @@ func BuildFromFilmAvecFaits(ctx context.Context, matchID, titleSlug string, film
 	// LES FAITS SE CAPTURENT ICI, ENTRE LE BALAYAGE ET L ASSEMBLAGE, et pas apres : le rapport
 	// de replis ne doit porter que les declenchements DU BALAYAGE (cf. `build_from_facts.go`).
 	faits := faitsDuBalayage(matchID, fc, opt, s.in)
-	return s.assembler(titleSlug, opt), faits, nil
+	doc := s.assembler(titleSlug, opt)
+	// LOCAL-CHANGE (infinite-theater-3d): the round clock layer (build_round_clock.go) reads the
+	// game engine entity's own round-timer record straight from the film; it needs the document's
+	// frame grid (FrameIntervalMS/FrameCount/OriginMs), already set by the assembler above.
+	AttachRoundClock(ctx, &doc, film, matchID)
+	return doc, faits, nil
 }
 
 // assembler est L ETAGE D ASSEMBLAGE du decodage d un film : les entrees balayees, verdict du fil
