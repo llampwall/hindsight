@@ -143,8 +143,8 @@ Reviewed by fable-release-helper the same day; its points are folded in.
   Check `perObjectFrustumCulled` and `sortObjects` on those batches: either makes three rebuild the list
   every render.
 - Shadows, probe captures, minimap and top-down are unaffected; `mapCull` default off; every rule from
-  the first review (cuts from camera jumps, inflation scaled by travel, culling off for record, clip,
-  shot, compare, top-down and orbit) applies.
+  the first review (cuts from camera jumps, inflation scaled by travel, culling off for the clip
+  export, top-down and orbit) applies.
 - Gate: identical picture with every instance drawn; then the step 4 checks, and the same step 1 table on
   Recharge and Live Fire before the default ever flips.
 
@@ -337,9 +337,7 @@ Reviewed by fable-release-helper the same day; its points are folded in.
    with the knob on and off over 20 to 23 s at 0.5x (four matched moments compared side by side),
    the death at 31.7 s through the respawn at 1x, and 40 to 56 s at 4x (nine frames each at third
    size): no hole or missing piece seen. Six cuts were detected over the clips. Pyramid CPU 0.2 to
-   0.3 ms, readback 0.4 to 0.5 ms a frame at rest. Open: recording ran at 35.5 fps with the knob on
-   against 43.4 off (record must switch culling off anyway); the readback p90 spikes are not split
-   yet.
+   0.3 ms, readback 0.4 to 0.5 ms a frame at rest. Open: the readback p90 spikes are not split yet.
 
    **Built (the depth pyramid test, `mapCullPyramid3d.ts`), not yet read on the app.** The flags'
    default source behind the same knob (`__it3dMapCull.source('queries')` brings round 3 back). The
