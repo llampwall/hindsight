@@ -256,7 +256,9 @@ uniform vec2 uSpriteShift;
 // near = sat((d - cutoff) / range), skipped when cbParticleRenderConstants.disableNearFade is set;
 // far = sat((cutoff - d) / range). The listing scales d by fadeDepthMultiplier,
 // effectSizeScaleInverse and pvFovScale (near) or lodScale (far), engine values the tags do not
-// carry; they are taken as 1 here (INFERRED).
+// carry. HaloInfinite.exe 0x14057ee40 fills them (CONFIRMED): effectSizeScaleInverse = 1 / the
+// effect instance's scale (+0x34, m_effectSizeScale, default 1 at 0x140144e74), fadeDepthMultiplier = 1 / max(view
+// +0x17a20, 0.0001) (writer not traced, docs/TODO.md), pvFovScale 1 unzoomed; taken as 1 here.
 uniform vec4 uNearFar;
 // uCameraOffset: the system's camera offset times its size scale (cameraOffsetOf). The particle vertex
 // programs move each particle's world center P to P - normalize(cameraPos - P) * cameraOffset *
