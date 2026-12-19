@@ -60,9 +60,9 @@ describe('ProgramPlans', () => {
 })
 
 describe('itemOrder', () => {
-  it('sorts by program, then material', () => {
-    const items = [{ prog: 2, mat: 1 }, { prog: 1, mat: 9 }, { prog: 1, mat: 3 }]
-    expect(items.sort(itemOrder)).toEqual([{ prog: 1, mat: 3 }, { prog: 1, mat: 9 }, { prog: 2, mat: 1 }])
+  it('sorts by program, then material, then z near first', () => {
+    const items = [{ prog: 2, mat: 1, z: 0 }, { prog: 1, mat: 9, z: 5 }, { prog: 1, mat: 9, z: 2 }, { prog: 1, mat: 3, z: 9 }]
+    expect(items.sort(itemOrder)).toEqual([{ prog: 1, mat: 3, z: 9 }, { prog: 1, mat: 9, z: 2 }, { prog: 1, mat: 9, z: 5 }, { prog: 2, mat: 1, z: 0 }])
   })
 })
 

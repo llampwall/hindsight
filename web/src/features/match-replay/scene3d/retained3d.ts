@@ -194,9 +194,9 @@ export class ProgramPlans {
   }
 }
 
-/** sortItems' order: program first (fewest full uploads), then material (fewest material switches). Pure. */
-export function itemOrder(a: { prog: number; mat: number }, b: { prog: number; mat: number }): number {
-  return a.prog - b.prog || a.mat - b.mat
+/** The block's order: program (fewest full uploads), material (fewest switches), then three's z (near first). Pure. */
+export function itemOrder(a: { prog: number; mat: number; z: number }, b: { prog: number; mat: number; z: number }): number {
+  return a.prog - b.prog || a.mat - b.mat || a.z - b.z
 }
 
 interface ProgramUniforms {
@@ -236,6 +236,7 @@ interface Item {
   rec: Rec
   prog: number
   mat: number
+  z: number
 }
 
 /** One render call of the main camera, as the block sees it. */
@@ -303,6 +304,9 @@ export function installRetained(renderer: THREE.WebGLRenderer): void {
   sentinel.name = 'it3d-retained-block'
   sentinel.layers.enableAll()
   sentinel.frustumCulled = false
+  // After the depth prepass (render order -1), the map base (-1000) and the sky (-1003 and up), before every
+  // render order 0 draw: where three's opaque sort would put the block's items.
+  sentinel.renderOrder = -0.5
 
   const fallbackCount = (why: string) => {
     retainedCounters.fallback[why] = (retainedCounters.fallback[why] ?? 0) + 1
@@ -322,10 +326,10 @@ export function installRetained(renderer: THREE.WebGLRenderer): void {
         if (call !== null && call.divert && groupOrder === 0) {
           const rec = recs.get(object)?.get(group ?? material)
           if (rec !== undefined && rec.geometry === geometry && rec.group === (group ?? null) && retainedEligible(object, material, geometry) === null) {
-            call.items.push({ object: object as THREE.Mesh, geometry, material: material as THREE.MeshStandardMaterial, group: (group ?? null) as Item['group'], rec, prog: rec.program.id, mat: material.id })
+            call.items.push({ object: object as THREE.Mesh, geometry, material: material as THREE.MeshStandardMaterial, group: (group ?? null) as Item['group'], rec, prog: rec.program.id, mat: material.id, z })
             if (!call.sentinel) {
               call.sentinel = true
-              push.call(this, sentinel, sentinelGeo, sentinel.material, -1e15, 0, null)
+              push.call(this, sentinel, sentinelGeo, sentinel.material, 0, 0, null)
             }
             return
           }
