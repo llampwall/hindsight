@@ -55,6 +55,10 @@ Test match: 491c8ccc (Forge CTF).
 
 ## Effects, weapons and map look
 
+- NOT LOOKED AT: `particleDraw3d.ts` ranks 1 (color factors changed from SrcAlpha/One to One/One), 2, 4, 5, 6, 7, 8 and 10 now draw with the game's own COLOR blend state (`particleBlendTable`, libtool blendstate) instead of the plain alpha blend every non-additive rank drew before; this has not been looked at against a game reference and must not merge to main before a side-by-side (side-by-side candidates: rank 1 additive particles, rank 2/4 multiply-style effects, rank 5/7 pre-multiplied-alpha effects if any system uses them).
+- `libtool blendstate`'s per-rank exposure and fog flags were not read into `particleBlendTable` (brief said not to act on them, only list this): check whether any rank needs its own exposure/fog handling beyond what `particleExposureShare`/`uExposure` already does.
+- `gameShotEffects3d.ts:1331` still classifies a shot's blend as only `'additive' | 'alpha'` via `blendIsAdditive` for its debug readout; it is a diagnostic tag, not a three.js blend factor, so it was left as-is rather than converted to the full rank table.
+
 - BR75 heat flash (prt3 18ee4639) after schema 133 (heat palette f7a6e819 now read as sRGB codes): look whether it is still faint. The viewer's chain was read clean (HalfFloat composer targets, no clamp on color, straight alpha into the HDR image before exposure and tone map); if it stays faint, read the live heatPow and heatColor (heatFalloff, HEAT_BLACK_WHITE_POINT values of 881b405d) on the card.
 - A particle's exposure override share uses `renderer.toneMappingExposure` alone (`particleDraw3d.ts` onBeforeRender), while the frame is exposed by it times 2^(film look stops + screen flood stops) (`postFx3d.ts` output and gameExposure passes): with a film look's exposure or a flood on, the share is taken from the wrong exposure.
 

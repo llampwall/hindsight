@@ -17,6 +17,8 @@ import {
   litSun,
   localFacingOf,
   materialOf,
+  particleBlendOf,
+  particleBlendTable,
   type MeshAxisRule,
   meshAxisRule,
   modeOf,
@@ -444,6 +446,45 @@ describe('materialOf: the tint program (Library 7882650)', () => {
 
   it('draws nothing for a tint system without its texture', () => {
     expect(materialOf(system('2aed88e9', 'tint', 1), files, 'facing')).toBeNull()
+  })
+})
+
+describe('particleBlendTable: the game\'s per-rank COLOR blend (libtool blendstate, exe 0x140bb7db0)', () => {
+  it('rank 1 additive is One / One with the Add equation', () => {
+    expect(particleBlendOf(1)).toEqual({ equation: THREE.AddEquation, src: THREE.OneFactor, dst: THREE.OneFactor })
+  })
+  it('rank 2 multiply is DestColor / Zero', () => {
+    expect(particleBlendOf(2)).toEqual({ equation: THREE.AddEquation, src: THREE.DstColorFactor, dst: THREE.ZeroFactor })
+  })
+  it('rank 3 alpha_blend is SrcAlpha / InvSrcAlpha', () => {
+    expect(particleBlendOf(3)).toEqual({ equation: THREE.AddEquation, src: THREE.SrcAlphaFactor, dst: THREE.OneMinusSrcAlphaFactor })
+  })
+  it('rank 4 double_multiply is DestColor / SrcColor', () => {
+    expect(particleBlendOf(4)).toEqual({ equation: THREE.AddEquation, src: THREE.DstColorFactor, dst: THREE.SrcColorFactor })
+  })
+  it('rank 5 pre_multiplied_alpha is One / InvSrcAlpha', () => {
+    expect(particleBlendOf(5)).toEqual({ equation: THREE.AddEquation, src: THREE.OneFactor, dst: THREE.OneMinusSrcAlphaFactor })
+  })
+  it('rank 6 maximum is One / One with the Max equation', () => {
+    expect(particleBlendOf(6)).toEqual({ equation: THREE.MaxEquation, src: THREE.OneFactor, dst: THREE.OneFactor })
+  })
+  it('rank 7 multiply_add is One / InvSrcAlpha', () => {
+    expect(particleBlendOf(7)).toEqual({ equation: THREE.AddEquation, src: THREE.OneFactor, dst: THREE.OneMinusSrcAlphaFactor })
+  })
+  it('rank 8 add_src_times_dstalpha is DestAlpha / One', () => {
+    expect(particleBlendOf(8)).toEqual({ equation: THREE.AddEquation, src: THREE.DstAlphaFactor, dst: THREE.OneFactor })
+  })
+  it('rank 9 add_src_times_srcalpha is SrcAlpha / One', () => {
+    expect(particleBlendOf(9)).toEqual({ equation: THREE.AddEquation, src: THREE.SrcAlphaFactor, dst: THREE.OneFactor })
+  })
+  it('rank 10 inv_alpha_blend is InvSrcAlpha / SrcAlpha', () => {
+    expect(particleBlendOf(10)).toEqual({ equation: THREE.AddEquation, src: THREE.OneMinusSrcAlphaFactor, dst: THREE.SrcAlphaFactor })
+  })
+  it('rank 0 (opaque, never disabled on this material) falls back to the alpha_blend row', () => {
+    expect(particleBlendOf(0)).toEqual(particleBlendTable[3])
+  })
+  it('an unknown rank falls back to the alpha_blend row', () => {
+    expect(particleBlendOf(99)).toEqual(particleBlendTable[3])
   })
 })
 
