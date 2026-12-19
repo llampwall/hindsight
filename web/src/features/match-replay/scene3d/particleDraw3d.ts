@@ -1021,6 +1021,16 @@ const num = (c: Record<string, number[]>, name: string, i = 0, d = 0) => c[name]
 const vec4Of = (c: Record<string, number[]>, name: string) => new THREE.Vector4(num(c, name, 0, 1), num(c, name, 1, 1), num(c, name, 2, 0), num(c, name, 3, 0))
 
 /** The program families the view draws (the Library's `ParticleProgram`, `particle_look.go`). */
+// LIT_LIGHT_MULTIPLY_ONLY: lit shaders with a normal map whose forward pixel program applies the
+// light as ONE multiply on the albedo, with nothing added that the albedo does not scale. ece67da0
+// (the Frag and Spike blast smoke and streaks, prt3 9abe1a85), forward pixel 4a37d315 lines
+// 1190-1215: rgb = base x COLOR0 (tint x intensity) x (1 - overrideMetallic) x the particle's
+// lighting sample (sampleLevel at line 1202), + heatIntensity x heatColor; then the inscatter
+// (COLOR1) and exposure. No specular and no probe term outside the albedo multiply, so 3bdf674a's
+// added sun specular and probe specular (uLitFlags.z) and (1 - F) ambient (w) stay off: with them,
+// overrideRoughness 1 added the whole probe radiance unscaled by the tint, drawing a dark tint white.
+const LIT_LIGHT_MULTIPLY_ONLY: ReadonlySet<string> = new Set(['ece67da0'])
+
 export type ParticleProgram = 'sprite' | 'flow' | 'mesh' | 'heat' | 'selfpalette' | 'tint' | 'lit' | 'radial'
 const DRAWN_PROGRAMS: ReadonlySet<string> = new Set(['sprite', 'flow', 'mesh', 'heat', 'selfpalette', 'tint', 'lit', 'radial'])
 /** The program of the three shaders himap lays out, for its entries (which name none). */
@@ -1522,8 +1532,10 @@ export function materialOf(s: IdleSystem, files: EffectFiles, mode: Pool['mode']
     const normalMap = tex('normalMap')
     const n = normalMap ?? base
     uniforms.uLitMat = { value: new THREE.Vector4(num(c, 'overrideMetallic'), num(c, 'overrideRoughness', 0, 1), num(c, 'nonMetalIor', 0, 1.45), 0) }
-    // z and w on with a normal map: 3bdf674a's listing (the sun's specular, the (1 - F) ambient).
-    uniforms.uLitFlags = { value: new THREE.Vector4(normalMap ? 1 : 0, num(c, 'flipNormalMapY'), normalMap ? 1 : 0, normalMap ? 1 : 0) }
+    // z and w on with a normal map: 3bdf674a's listing (the sun's specular, the (1 - F) ambient),
+    // except on a shader whose forward listing has no added term (LIT_LIGHT_MULTIPLY_ONLY).
+    const addTerms = normalMap && !LIT_LIGHT_MULTIPLY_ONLY.has(r.shader) ? 1 : 0
+    uniforms.uLitFlags = { value: new THREE.Vector4(normalMap ? 1 : 0, num(c, 'flipNormalMapY'), addTerms, addTerms) }
     // Kept current by ParticlePools.end from the scene's sun and the effect's nearest probe.
     uniforms.uSunDir = { value: new THREE.Vector3(0, 1, 0) }
     uniforms.uSun = { value: new THREE.Vector3(1, 1, 1) }

@@ -422,6 +422,24 @@ describe('materialOf: the tint program (Library 7882650)', () => {
     expect(m.defines.CUBEUV_MAX_MIP).toBeUndefined()
   })
 
+  it('lights ece67da0 (blast smoke 9abe1a85) by one multiply on the tinted albedo, no added probe or specular', () => {
+    // Forward pixel 4a37d315: rgb = base x COLOR0 x (1 - overrideMetallic) x light + heat. With the
+    // added terms off, the Spike cloud's tint (0.198, 0.227, 0.202) scales all of its light: under
+    // a white probe of 1 and no sun its color is the tint, not the probe's white.
+    const s = system('ece67da0', 'lit', 1)
+    s.render.textures = [tex('baseTexture'), tex('normalMap'), tex('heatMap'), tex('heatPaletteTexture')]
+    s.render.constants = { overrideMetallic: [0], overrideRoughness: [1], nonMetalIor: [0.04], heatIntensity: [1000], heatFalloff: [6] }
+    const m = materialOf(s, files, 'facing') as THREE.ShaderMaterial
+    const f = (m.uniforms.uLitFlags.value as THREE.Vector4).toArray()
+    expect(f).toEqual([1, 0, 0, 0])
+    const tint = [0.198, 0.227, 0.202]
+    const amb = 1
+    // The shader's line with z = w = 0: color = 0 + (amb x 1 + sun x kernel x (1 - F)) x albedo.
+    const out = tint.map((t) => (f[2] > 0.5 ? amb : 0) + amb * t)
+    expect(out).toEqual(tint)
+    expect((m.uniforms.uHeatParams.value as THREE.Vector4).toArray()).toEqual([6, 1000, 0, 0])
+  })
+
   it('lights a lit material by the sun, from the surface toward the light', () => {
     const s = system('cd761c37', 'lit', 1)
     s.render.textures = [tex('baseTexture')]
