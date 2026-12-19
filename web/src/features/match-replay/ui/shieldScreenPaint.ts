@@ -310,18 +310,24 @@ function healthFromData(data: ShieldBarData, shield: number, health: number, k: 
   canvas.width = r.w; canvas.height = r.h
   const g = canvas.getContext('2d', CPU_2D)
   if (!g || typeof g.createImageData !== 'function') return null
-  const { color, light } = splitCoverLight(r.rgb, r.alpha)
   const covered = g.createImageData(r.w, r.h)
-  const enc = coverEncode()
-  let any = false, lit = false
-  for (let i = 0; i < r.alpha.length; i++) {
-    const o = i * 4
-    for (let ch = 0; ch < 3; ch++) {
-      covered.data[o + ch] = enc(color[i * 3 + ch])
-      if (light[i * 3 + ch] > 0) lit = true
+  let light: Float32Array, any = false, lit = false
+  if (shieldFastEncodeOn()) {
+    const p = coverPixels(r.rgb, r.alpha, covered.data)
+    light = p.light; any = p.anyCover; lit = p.lit
+  } else {
+    const split = splitCoverLight(r.rgb, r.alpha)
+    const color = split.color
+    light = split.light
+    for (let i = 0; i < r.alpha.length; i++) {
+      const o = i * 4
+      for (let ch = 0; ch < 3; ch++) {
+        covered.data[o + ch] = srgb8(color[i * 3 + ch])
+        if (light[i * 3 + ch] > 0) lit = true
+      }
+      if (r.alpha[i] > 0 || r.rgb[i * 3] > 0) any = true
+      covered.data[o + 3] = Math.round(255 * Math.min(1, r.alpha[i]))
     }
-    if (r.alpha[i] > 0 || r.rgb[i * 3] > 0) any = true
-    covered.data[o + 3] = Math.round(255 * Math.min(1, r.alpha[i]))
   }
   if (!any) return null
   g.putImageData(covered, 0, 0)
@@ -427,11 +433,6 @@ let barCache: { key: string; part: SpecPart; frame: BarFrame } | null = null
  * past it P - min(P, A). Together they give scene (1 - A) + P exactly, the game's UI composite
  * (shbc f41d7c88: scene x (1 - ui.a) + ui.rgb, in linear light).
  */
-/** coverEncode: the covering layer's 8-bit sRGB encode: `srgb8Steps` (the same bytes, no pow) with `shieldFastEncode` on, else `srgb8`. */
-function coverEncode(): (v: number) => number {
-  return shieldFastEncodeOn() ? srgb8Steps : srgb8
-}
-
 export function splitCoverLight(rgb: Float32Array, alpha: Float32Array): { color: Float32Array; light: Float32Array } {
   const color = new Float32Array(rgb.length), light = new Float32Array(rgb.length)
   for (let i = 0; i < alpha.length; i++) {
@@ -443,6 +444,38 @@ export function splitCoverLight(rgb: Float32Array, alpha: Float32Array): { color
     }
   }
   return { color, light }
+}
+
+/**
+ * coverPixels: `splitCoverLight` and the covering layer's 8-bit encode in one pass, with
+ * `shieldFastEncode` on (FRAME-RATE.md Round 2): the same values (the color rounded to float32 as
+ * `splitCoverLight` stores it, then `srgb8Steps`, the same byte as `srgb8`), without the color
+ * array, the second loop or a pow per channel, and a clear pixel (no coverage, no light) written
+ * at once. `out` takes the straight RGBA; `light` is the light past the cover (as `splitCoverLight`'s).
+ * `anyRgb`: some channel of `rgb` above 0 (the bar's test); `anyCover`: some pixel with coverage or
+ * red light (the health strip's); `lit`: some light past the cover.
+ */
+export function coverPixels(rgb: Float32Array, alpha: Float32Array, out: Uint8ClampedArray): { light: Float32Array; anyRgb: boolean; anyCover: boolean; lit: boolean } {
+  const light = new Float32Array(rgb.length)
+  let anyRgb = false, anyCover = false, lit = false
+  for (let i = 0; i < alpha.length; i++) {
+    const o = i * 4, j = i * 3
+    const a = alpha[i]
+    const P0 = rgb[j], P1 = rgb[j + 1], P2 = rgb[j + 2]
+    if (a > 0 || P0 > 0) anyCover = true
+    // A clear pixel (most of the raster): color 0 and alpha 0, the light P - min(P, A) = 0 (the array's own zero).
+    if (a === 0 && P0 === 0 && P1 === 0 && P2 === 0) { out[o] = 0; out[o + 1] = 0; out[o + 2] = 0; out[o + 3] = 0; continue }
+    const A = Math.min(1, a)
+    for (let ch = 0; ch < 3; ch++) {
+      const P = rgb[j + ch], n = Math.min(P, A)
+      light[j + ch] = P - n
+      out[o + ch] = srgb8Steps(A > 0 ? Math.fround(n / A) : 0)
+      if (P > 0) anyRgb = true
+      if (light[j + ch] > 0) lit = true
+    }
+    out[o + 3] = Math.round(255 * A)
+  }
+  return { light, anyRgb, anyCover, lit }
 }
 
 /**
@@ -536,18 +569,24 @@ function barFromData(data: ShieldBarData, f: ShieldScreenFrame, pw: number, ph: 
   canvas.width = r.w; canvas.height = r.h
   const g = canvas.getContext('2d', CPU_2D)
   if (!g || typeof g.createImageData !== 'function') return null
-  const { color, light } = splitCoverLight(r.rgb, r.alpha)
   const covered = g.createImageData(r.w, r.h)
-  const enc = coverEncode()
-  let any = false, lit = false
-  for (let i = 0; i < r.alpha.length; i++) {
-    const o = i * 4
-    for (let ch = 0; ch < 3; ch++) {
-      covered.data[o + ch] = enc(color[i * 3 + ch])
-      if (r.rgb[i * 3 + ch] > 0) any = true
-      if (light[i * 3 + ch] > 0) lit = true
+  let light: Float32Array, any = false, lit = false
+  if (shieldFastEncodeOn()) {
+    const p = coverPixels(r.rgb, r.alpha, covered.data)
+    light = p.light; any = p.anyRgb; lit = p.lit
+  } else {
+    const split = splitCoverLight(r.rgb, r.alpha)
+    const color = split.color
+    light = split.light
+    for (let i = 0; i < r.alpha.length; i++) {
+      const o = i * 4
+      for (let ch = 0; ch < 3; ch++) {
+        covered.data[o + ch] = srgb8(color[i * 3 + ch])
+        if (r.rgb[i * 3 + ch] > 0) any = true
+        if (light[i * 3 + ch] > 0) lit = true
+      }
+      covered.data[o + 3] = Math.round(255 * Math.min(1, r.alpha[i]))
     }
-    covered.data[o + 3] = Math.round(255 * Math.min(1, r.alpha[i]))
   }
   if (!any) return null
   g.putImageData(covered, 0, 0)

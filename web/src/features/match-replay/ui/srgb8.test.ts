@@ -20,6 +20,22 @@ describe('srgb8Steps', () => {
     expect(Number.isNaN(srgb8Steps(NaN))).toBe(true)
   })
 
+  it('answers srgb8 on the float32 values at and around every bucket edge, and on doubles between float32s', () => {
+    const f = new Float32Array(1), u = new Uint32Array(f.buffer)
+    for (let b = 0; b <= 0x3f800000 >>> 14; b++) {
+      for (const d of [-2, -1, 0, 1, 2]) {
+        const bits = (b << 14) + d
+        if (bits < 0 || bits > 0x3f800000) continue
+        u[0] = bits
+        const v = f[0]
+        if (srgb8Steps(v) !== srgb8(v)) expect([b, d, v, srgb8Steps(v)]).toEqual([b, d, v, srgb8(v)])
+        // A double just above the float32 (it buckets with its float32 neighbor).
+        const w = v + v * 2 ** -30
+        if (w <= 1 && srgb8Steps(w) !== srgb8(w)) expect([b, d, w, srgb8Steps(w)]).toEqual([b, d, w, srgb8(w)])
+      }
+    }
+  })
+
   it('answers srgb8 on the float32 values around every step', () => {
     const f = new Float32Array(1), u = new Uint32Array(f.buffer)
     for (let k = 1; k < 256; k++) {
