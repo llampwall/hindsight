@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { coverPixels, splitCoverLight } from './shieldScreenPaint'
 import { srgb8 } from './srgb8'
 
-/** The paths `shieldFastEncode` replaces: `splitCoverLight`, then the bar's and the health strip's loops. */
+/** The paths `coverPixels` replaced (FRAME-RATE.md Round 2): `splitCoverLight`, then the bar's and the health strip's loops. */
 function reference(rgb: Float32Array, alpha: Float32Array) {
   const { color, light } = splitCoverLight(rgb, alpha)
   const out = new Uint8ClampedArray(alpha.length * 4)

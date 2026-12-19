@@ -23,8 +23,7 @@ import { CPU_2D, drawImageFiltered, type CanvasRegion } from './hudWarpPaint'
 import { shieldBarQuads, shieldHealthQuads, type ShieldLightQuad } from '../model/shieldScreen'
 import { hudOpacityContext } from '../model/hudOpacity'
 import { healthStripBox, healthStripShown } from '../model/shieldAlert'
-import { srgb8, srgb8Steps } from './srgb8'
-import { shieldFastEncodeOn } from '../scene3d/perfToggles3d'
+import { srgb8Steps } from './srgb8'
 import type { Mat, SpecPart } from '../model/reticleScreens'
 import { encodeLightRgb, rasterizeQuadsBest, type ShieldExtraLight } from './shieldLightPaint'
 
@@ -311,24 +310,7 @@ function healthFromData(data: ShieldBarData, shield: number, health: number, k: 
   const g = canvas.getContext('2d', CPU_2D)
   if (!g || typeof g.createImageData !== 'function') return null
   const covered = g.createImageData(r.w, r.h)
-  let light: Float32Array, any = false, lit = false
-  if (shieldFastEncodeOn()) {
-    const p = coverPixels(r.rgb, r.alpha, covered.data)
-    light = p.light; any = p.anyCover; lit = p.lit
-  } else {
-    const split = splitCoverLight(r.rgb, r.alpha)
-    const color = split.color
-    light = split.light
-    for (let i = 0; i < r.alpha.length; i++) {
-      const o = i * 4
-      for (let ch = 0; ch < 3; ch++) {
-        covered.data[o + ch] = srgb8(color[i * 3 + ch])
-        if (light[i * 3 + ch] > 0) lit = true
-      }
-      if (r.alpha[i] > 0 || r.rgb[i * 3] > 0) any = true
-      covered.data[o + 3] = Math.round(255 * Math.min(1, r.alpha[i]))
-    }
-  }
+  const { light, anyCover: any, lit } = coverPixels(r.rgb, r.alpha, covered.data)
   if (!any) return null
   g.putImageData(covered, 0, 0)
   const frame = { cover: canvas, light, w: r.w, h: r.h, gw: group.w, gh: group.h, lit }
@@ -447,11 +429,11 @@ export function splitCoverLight(rgb: Float32Array, alpha: Float32Array): { color
 }
 
 /**
- * coverPixels: `splitCoverLight` and the covering layer's 8-bit encode in one pass, with
- * `shieldFastEncode` on (FRAME-RATE.md Round 2): the same values (the color rounded to float32 as
- * `splitCoverLight` stores it, then `srgb8Steps`, the same byte as `srgb8`), without the color
- * array, the second loop or a pow per channel, and a clear pixel (no coverage, no light) written
- * at once. `out` takes the straight RGBA; `light` is the light past the cover (as `splitCoverLight`'s).
+ * coverPixels: `splitCoverLight` and the covering layer's 8-bit encode in one pass (FRAME-RATE.md
+ * Round 2): the same values (the color rounded to float32 as `splitCoverLight` stores it, then
+ * `srgb8Steps`, the same byte as `srgb8`), without the color array, the second loop or a pow per
+ * channel, and a clear pixel (no coverage, no light) written at once. Before, the split and a pow
+ * per channel were 64% of the shield paint during a recharge. `out` takes the straight RGBA; `light` is the light past the cover (as `splitCoverLight`'s).
  * `anyRgb`: some channel of `rgb` above 0 (the bar's test); `anyCover`: some pixel with coverage or
  * red light (the health strip's); `lit`: some light past the cover.
  */
@@ -570,24 +552,7 @@ function barFromData(data: ShieldBarData, f: ShieldScreenFrame, pw: number, ph: 
   const g = canvas.getContext('2d', CPU_2D)
   if (!g || typeof g.createImageData !== 'function') return null
   const covered = g.createImageData(r.w, r.h)
-  let light: Float32Array, any = false, lit = false
-  if (shieldFastEncodeOn()) {
-    const p = coverPixels(r.rgb, r.alpha, covered.data)
-    light = p.light; any = p.anyRgb; lit = p.lit
-  } else {
-    const split = splitCoverLight(r.rgb, r.alpha)
-    const color = split.color
-    light = split.light
-    for (let i = 0; i < r.alpha.length; i++) {
-      const o = i * 4
-      for (let ch = 0; ch < 3; ch++) {
-        covered.data[o + ch] = srgb8(color[i * 3 + ch])
-        if (r.rgb[i * 3 + ch] > 0) any = true
-        if (light[i * 3 + ch] > 0) lit = true
-      }
-      covered.data[o + 3] = Math.round(255 * Math.min(1, r.alpha[i]))
-    }
-  }
+  const { light, anyRgb: any, lit } = coverPixels(r.rgb, r.alpha, covered.data)
   if (!any) return null
   g.putImageData(covered, 0, 0)
   const frame = { cover: canvas, light, w: r.w, h: r.h, lit }

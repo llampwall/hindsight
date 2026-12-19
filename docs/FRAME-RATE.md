@@ -8,9 +8,9 @@ or INFERRED (reasoned, with what would confirm it). The detail stays in the sour
 
 ## 0. Status (update this first)
 
-- **Milestone:** Round 1 done (section 9): the HUD is the winner. Round 2 done (section 10): two
-  picture-identical trims of the shield paint (`shieldRepaintSkip`, `shieldFastEncode`, both off) did not clear
-  the decision rule.
+- **Milestone:** Round 1 done (section 9): the HUD is the winner. Round 2 done (section 10): the shield
+  cover's fused exact encode (`coverPixels`) is on main, the same pixels, frame-time tail -4 to -6 ms in both
+  windows; the repaint skip did not clear the rule and is deleted.
 - **Next action:** Round 3, the shield bar drawn on the renderer's GPU context and handed to
   `HudLightPass.setSurface` (no readback, no CPU conversion, no upload). It needs a reference compare and Jordan's
   look (section 10).
@@ -408,15 +408,32 @@ never caught up and the skip only removes the same-frame duplicates. Kept off; n
 HUD light pass's canvas uploads), `encodeLightRgb` 114 ms, `drawImage` 78 ms, `putImageData` 61 ms. Raw profile:
 scratchpad `r2\lf840-recharge.cpuprofile`.
 
-**`shieldFastEncode` (5db74648c, off by default):** on, the covering layer is encoded with `srgb8Steps`, a table of
-`srgb8`'s own steps bisected at load to adjacent doubles and searched in 8 comparisons: the same byte for every
-input (`srgb8.test.ts`: 200k float32 inputs and 129 neighbors of every step), so no picture change. **Not
-confirmed.** Live Fire 84057a7d 159 s: gap p95 -5.3 ms and main thread p95 -4.6 ms, 6 of 6 pairs, beyond the
-A/A spread (1.6); late frames -6 points (4 of 6, A/A spread 31). Second window, Live Fire 343ac86b 30 s: 3 of 6
-on every tail metric, inside the A/A spread. Kept off.
+The same profile by subtree: `barFromData` is 1,023 ms of the paint's 1,610 (64%): `srgb8` 473, `shieldBarQuads`
+150, `splitCoverLight` 143, its own loop about 200. The rest: `encodeLightRgb` 114, the warp's upload 108, the light
+pass 85, `healthFromData` 58.
 
-**What this says.** The HUD hold's ceiling is large (late frames -45 points at the recharge) but the two
-picture-identical trims each took 1 to 2 ms off a 10 ms paint and did not clear the rule. The paint's cost is
+**`shieldFastEncode`, first cut (5db74648c): not confirmed.** A binary search of `srgb8`'s own steps behind a
+knob (an indirect call per channel): Live Fire 84057a7d gap p95 -5.3 ms 6 of 6, but 343ac86b 3 of 6 on every tail
+metric.
+
+**`coverPixels` and the bucketed `srgb8Steps` (53e91213f): the winner, now the only path.** One pass does the
+split and the encode (no color array, clear pixels written at once, a direct call), and `srgb8Steps` reads its
+level from the input's float32 bucket (2^-9 relative width, at most one step) and checks the one step. A
+bar-sized raster: 22.5 to 7.5 ms in Node. Exact: `shieldCoverPixels.test.ts` (50k adversarial pixels: bytes,
+light and flags against `splitCoverLight` plus `srgb8`) and `srgb8.test.ts` (every bucket edge and step), and in
+the app the shield screen's canvas hashed the same with it on and off at 161.2, 162, 164, 165.5 (recharging 48%),
+166.5 (97%) and 167.5 s (full), off/on/off/on each. A/B at a 1080p buffer, six ABBA pairs plus two A/A:
+
+| Window | Gap p95 (A/A spread) | Main thread p95 (spread) | Late frames (spread) | Worst streak (spread) |
+|---|---|---|---|---|
+| Live Fire 84057a7d 159 s | -6.0 ms, 6/6 (2.8) | -6.0 ms, 6/6 (2.6) | -9.3 points, 5/6 (9.1) | -48, 6/6 (51) |
+| Live Fire 343ac86b 30 s | -3.7 ms, 6/6 (2.3) | -3.5 ms, 5/6 (2.9) | -8.8 points, 4/6 (21) | -44, 4/6 (36) |
+
+The tail clears the rule in both windows; the medians and the late share move the same way but sit inside the
+noise. No picture change, so no look is needed; the knob was removed (and `shieldRepaintSkip` deleted).
+
+**What this says.** The HUD hold's ceiling is large (late frames -45 points at the recharge); the encode took
+the worst frames down by 4 to 6 ms and the rest of the paint is still there. The paint's cost is
 its shape: during a recharge or a break the bar's key changes every frame, and each paint takes a GPU raster,
 reads it back as float32 (`getBufferSubData`), converts it on the CPU (`splitCoverLight`, the encode, an
 ImageData, a canvas), then the HUD light pass uploads that canvas and the full-view light canvas back to the GPU
