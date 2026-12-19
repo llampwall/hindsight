@@ -39,6 +39,7 @@ import {
   type ShieldHealthLook,
 } from './shieldGenerator3d'
 import { CAMO_OVERLAY_ORDER } from './activeCamo3d'
+import { particleBlendOf } from './particleDraw3d'
 import { shellDouble, shellSources } from './shellSources3d'
 
 /**
@@ -440,19 +441,29 @@ export function showEventShell(shell: ShieldEventShell, play: ShieldEventPlay | 
 
 /**
  * generatorBlend sets `material`'s blend to generator `g`'s alpha blend mode (efge generator +0x64;
- * an older library's `additive` stands for mode 1): 1 additive (one, one), 9 add source times source
- * alpha (source alpha, one). The pixel program (shbc f863791a, the shader's only one) stores alpha
- * 1.0 as a constant, so the two draw the same; the factors follow the data anyway. Any other mode is
- * not one this shader's generators use here: the material keeps its additive blend. Blending is draw
- * state, not part of the program: no new link.
+ * an older library's `additive` stands for mode 1), using the game's own per-rank table
+ * (`particleBlendOf`, particleDraw3d.ts) rather than a hand-picked pair of ranks: the census found 63
+ * shield generators at rank 1 (additive, One / One, Add) and one armor shield shell at rank 4
+ * (double_multiply, DestColor / SrcColor, Add). A generator with no known mode (`g.alphaBlendMode`
+ * undefined and `g.additive` false) keeps the material's existing blend untouched — unknown is not
+ * the same as opaque. Blending is draw state, not part of the program: no new link.
+ *
+ * Rank 1 unchanged from before this table: the prior code already used One / One for mode 1 (its
+ * only documented factors; no SrcAlpha term was ever used here for rank 1). Rank 4 is the one real
+ * change this table makes to a shield generator: before, any mode other than 1 or 9 fell through and
+ * kept the material's additive (One / One) blend, so the armor shield shell's rank 4 generator drew
+ * additive instead of its own DestColor / SrcColor multiply. The pixel program (shbc f863791a, the
+ * shader's only one) stores alpha 1.0 as a constant, so no alpha-channel fade term is lost by this
+ * change; rank 1 and 9 draw identically either way since SrcAlpha == 1 there too.
  */
 export function generatorBlend(material: THREE.Material, g: ShieldGenerator): void {
   const mode = g.alphaBlendMode ?? (g.additive ? 1 : -1)
-  if (mode !== 1 && mode !== 9) return
+  if (mode < 0) return
+  const entry = particleBlendOf(mode)
   material.blending = THREE.CustomBlending
-  material.blendEquation = THREE.AddEquation
-  material.blendSrc = mode === 9 ? THREE.SrcAlphaFactor : THREE.OneFactor
-  material.blendDst = THREE.OneFactor
+  material.blendEquation = entry.equation
+  material.blendSrc = entry.src
+  material.blendDst = entry.dst
 }
 
 /**

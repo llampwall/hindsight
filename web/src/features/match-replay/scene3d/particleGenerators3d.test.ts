@@ -3,6 +3,7 @@ import * as THREE from 'three'
 import { afterEach, describe, expect, it, onTestFinished } from 'vitest'
 
 import type { EffectFiles } from './particleDraw3d'
+import { particleBlendOf } from './particleDraw3d'
 import {
   advancePlay,
   chainPosition,
@@ -554,5 +555,67 @@ describe('the game\'s random chain (e5af2dbb, 410cd8eb)', () => {
     expect(spawns(grid(1 / 30))).toEqual(at60)
     expect(spawns([0, 0.013, 0.071, 0.072, 0.2, 0.33, end])).toEqual(at60)
     expect(spawns([end])).toEqual(at60)
+  })
+})
+
+describe('materialOf: the generator\'s COLOR blend by rank (particleBlendTable), not the old two-case rule', () => {
+  // materialOf is private; drive it through GeneratorPools.prepare and read the pool it makes.
+  function materialFor(blend: number): THREE.ShaderMaterial {
+    const pools = new GeneratorPools(new THREE.Object3D(), 'test')
+    const g = gen({}, 1, 1)
+    g.blend = blend
+    pools.prepare(g, files)
+    const pool = (pools as unknown as {
+      pools: Map<GeneratorEntry, { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial> } | null>
+    }).pools.get(g)
+    if (!pool) throw new Error('pool not built')
+    return pool.mesh.material
+  }
+
+  it('rank 1 additive: color One/One, Add (not the old SrcAlpha/One)', () => {
+    const m = materialFor(1)
+    const want = particleBlendOf(1)
+    expect(m.blendEquation).toBe(want.equation)
+    expect(m.blendSrc).toBe(want.src)
+    expect(m.blendDst).toBe(want.dst)
+  })
+
+  it('rank 9 add_src_times_srcalpha: color SrcAlpha/One (the old additive path)', () => {
+    const m = materialFor(9)
+    const want = particleBlendOf(9)
+    expect(m.blendEquation).toBe(want.equation)
+    expect(m.blendSrc).toBe(want.src)
+    expect(m.blendDst).toBe(want.dst)
+  })
+
+  it('rank 2 multiply: color DestColor/Zero (the old two-case rule drew this as plain alpha_blend)', () => {
+    const m = materialFor(2)
+    expect(m.blendEquation).toBe(THREE.AddEquation)
+    expect(m.blendSrc).toBe(THREE.DstColorFactor)
+    expect(m.blendDst).toBe(THREE.ZeroFactor)
+  })
+
+  it('rank 6 maximum: the Max equation, color One/One', () => {
+    const m = materialFor(6)
+    expect(m.blendEquation).toBe(THREE.MaxEquation)
+    expect(m.blendSrc).toBe(THREE.OneFactor)
+    expect(m.blendDst).toBe(THREE.OneFactor)
+  })
+
+  it('rank 3 alpha_blend (and rank 0 opaque, which falls back to it): color SrcAlpha/InvSrcAlpha', () => {
+    const m3 = materialFor(3)
+    expect(m3.blendSrc).toBe(THREE.SrcAlphaFactor)
+    expect(m3.blendDst).toBe(THREE.OneMinusSrcAlphaFactor)
+    const m0 = materialFor(0)
+    expect(m0.blendSrc).toBe(THREE.SrcAlphaFactor)
+    expect(m0.blendDst).toBe(THREE.OneMinusSrcAlphaFactor)
+  })
+
+  it('the canvas ALPHA channel factors stay fixed at Zero/One whatever the rank', () => {
+    for (const blend of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) {
+      const m = materialFor(blend)
+      expect(m.blendSrcAlpha).toBe(THREE.ZeroFactor)
+      expect(m.blendDstAlpha).toBe(THREE.OneFactor)
+    }
   })
 })

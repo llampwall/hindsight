@@ -2,7 +2,7 @@
 /** Trail replay compromise: a backward step or jump of 0.25 seconds or more restarts an empty trail at the emitter, since seeking does not preserve its path. This is not game behavior. */
 import * as THREE from 'three'
 import { genProperty, GEN_STEP_MAX } from './particleGenerators3d'
-import { BLEND_ADD_SRC_ALPHA, litEnv, litSun, type ParticleLight } from './particleDraw3d'
+import { litEnv, litSun, particleBlendOf, type ParticleLight } from './particleDraw3d'
 import { compileLate } from './compileReady3d'
 import { setDrawRangeCount } from './instanceCount3d'
 import { drawOnce } from './singlePass3d'
@@ -475,6 +475,9 @@ export class Trails {
     const palette = tex.paletteMap || tex.baseMap; // unbound: unused (uMode.z 0)
     const xf = (k: string) => (m.floats[k] ? new THREE.Vector4(F(k, 0), F(k, 1), F(k, 2), F(k, 3)) : new THREE.Vector4(1, 1, 0, 0));
     const override = genSat(I.tintInsteadOfReplace ? 0 : I.colorOverrideMode | 0); // 34aed96f L1179
+    // gen.blend is the same efgeAlphaBlendModes rank as a particle or beam generator's (same +0x64
+    // offset, same beamGenAlphaBlends-named rank order).
+    const blendEntry = particleBlendOf(gen.blend)
     const material = new THREE.ShaderMaterial({
       vertexShader: TRAIL_VERTEX, fragmentShader: TRAIL_FRAGMENT,
       uniforms: {
@@ -500,8 +503,8 @@ export class Trails {
         uBaseBwp: { value: new THREE.Vector4(m.floats.baseMapBlackPoint ? 1 : 0, F('baseMapBlackPoint'), F('baseMapMidPoint'), F('baseMapWhitePoint')) },
       },
       transparent: true, depthTest: true, depthWrite: false, side: THREE.DoubleSide,
-      blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
-      blendSrc: THREE.SrcAlphaFactor, blendDst: gen.blend === BLEND_ADD_SRC_ALPHA ? THREE.OneFactor : THREE.OneMinusSrcAlphaFactor,
+      blending: THREE.CustomBlending, blendEquation: blendEntry.equation,
+      blendSrc: blendEntry.src, blendDst: blendEntry.dst,
       blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
     });
     if (m.lit) trailLitMaterial(material, F('inputMetallic'), F('inputRoughness'), F('inputNonMetalIor'), m.floats.constantSunShadow ? F('constantSunShadow') : 1);

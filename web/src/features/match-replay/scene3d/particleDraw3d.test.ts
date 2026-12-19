@@ -18,6 +18,9 @@ import {
   litSun,
   localFacingOf,
   materialOf,
+  particleBlendOf,
+  particleBlendState,
+  particleBlendTable,
   type MeshAxisRule,
   meshAxisRule,
   modeOf,
@@ -163,6 +166,73 @@ describe('materialOf: the exposure override (useExposureOverride, exposureAmount
     const m = materialOf(crackle({}), files, 'facing')
     expect(m?.uniforms.uExposure.value).toBe(1)
     expect(exposureAt(m, 4)).toBe(1)
+  })
+
+  it('disableExposure ranks (2 multiply, 4 double_multiply, 7 multiply_add) skip the exposure multiply even without the look\'s own override', () => {
+    for (const rank of [2, 4, 7]) {
+      const s = crackle({})
+      s.render.blendMode = rank
+      // share 0 -> shieldExposure(0, view) = 1 / view, which the output pass's own x view cancels.
+      expect(exposureAt(materialOf(s, files, 'facing'), 4)).toBeCloseTo(0.25)
+    }
+  })
+
+  it('a non-disableExposure rank is unaffected by this override', () => {
+    const s = crackle({})
+    s.render.blendMode = 3
+    const m = materialOf(s, files, 'facing')
+    expect(m?.uniforms.uExposure.value).toBe(1)
+  })
+})
+
+describe('materialOf: rank 0 draws opaque (blending off, depth written, outside the transparent pass)', () => {
+  const files = { texture: () => new THREE.Texture() } as unknown as EffectFiles
+
+  it('rank 0 disables blending and writes depth', () => {
+    const s = system('4391da18', 'sprite', 1)
+    s.render.blendMode = 0
+    s.render.textures = [{ name: 'baseTexture', file: 'fx-base.png', layers: 1, srgb: false, signed: false }]
+    const m = materialOf(s, files, 'facing')
+    expect(m?.transparent).toBe(false)
+    expect(m?.depthWrite).toBe(true)
+    expect(m?.blending).toBe(THREE.NoBlending)
+  })
+
+  it('every other rank keeps blending on, depth unwritten, in the transparent pass', () => {
+    const s = system('4391da18', 'sprite', 1)
+    s.render.blendMode = 9
+    s.render.textures = [{ name: 'baseTexture', file: 'fx-base.png', layers: 1, srgb: false, signed: false }]
+    const m = materialOf(s, files, 'facing')
+    expect(m?.transparent).toBe(true)
+    expect(m?.depthWrite).toBe(false)
+    expect(m?.blending).toBe(THREE.CustomBlending)
+  })
+})
+
+describe('materialOf: rank 5 (pre_multiplied_alpha) scales the written alpha by the look\'s own premultiplied_alpha_scale', () => {
+  const files = { texture: () => new THREE.Texture() } as unknown as EffectFiles
+
+  it('rank 5 reads premultiplied_alpha_scale into uAlphaScale', () => {
+    const s = system('4391da18', 'sprite', 1)
+    s.render.blendMode = 5
+    s.render.textures = [{ name: 'baseTexture', file: 'fx-base.png', layers: 1, srgb: false, signed: false }]
+    s.render.constants = { premultiplied_alpha_scale: [0.4] }
+    expect(materialOf(s, files, 'facing')?.uniforms.uAlphaScale.value).toBe(0.4)
+  })
+
+  it('rank 5 without the constant defaults to 1 (identity)', () => {
+    const s = system('4391da18', 'sprite', 1)
+    s.render.blendMode = 5
+    s.render.textures = [{ name: 'baseTexture', file: 'fx-base.png', layers: 1, srgb: false, signed: false }]
+    expect(materialOf(s, files, 'facing')?.uniforms.uAlphaScale.value).toBe(1)
+  })
+
+  it('a non-rank-5 look ignores premultiplied_alpha_scale (uAlphaScale stays 1)', () => {
+    const s = system('4391da18', 'sprite', 1)
+    s.render.blendMode = 9
+    s.render.textures = [{ name: 'baseTexture', file: 'fx-base.png', layers: 1, srgb: false, signed: false }]
+    s.render.constants = { premultiplied_alpha_scale: [0.4] }
+    expect(materialOf(s, files, 'facing')?.uniforms.uAlphaScale.value).toBe(1)
   })
 })
 
@@ -499,6 +569,56 @@ describe('materialOf: the tint program (Library 7882650)', () => {
 
   it('draws nothing for a tint system without its texture', () => {
     expect(materialOf(system('2aed88e9', 'tint', 1), files, 'facing')).toBeNull()
+  })
+})
+
+describe('particleBlendTable: the game\'s per-rank COLOR blend (libtool blendstate, exe 0x140bb7db0)', () => {
+  it('rank 1 additive is One / One with the Add equation', () => {
+    expect(particleBlendOf(1)).toEqual({ equation: THREE.AddEquation, src: THREE.OneFactor, dst: THREE.OneFactor })
+  })
+  it('rank 2 multiply is DestColor / Zero', () => {
+    expect(particleBlendOf(2)).toEqual({ equation: THREE.AddEquation, src: THREE.DstColorFactor, dst: THREE.ZeroFactor })
+  })
+  it('rank 3 alpha_blend is SrcAlpha / InvSrcAlpha', () => {
+    expect(particleBlendOf(3)).toEqual({ equation: THREE.AddEquation, src: THREE.SrcAlphaFactor, dst: THREE.OneMinusSrcAlphaFactor })
+  })
+  it('rank 4 double_multiply is DestColor / SrcColor', () => {
+    expect(particleBlendOf(4)).toEqual({ equation: THREE.AddEquation, src: THREE.DstColorFactor, dst: THREE.SrcColorFactor })
+  })
+  it('rank 5 pre_multiplied_alpha is One / InvSrcAlpha', () => {
+    expect(particleBlendOf(5)).toEqual({ equation: THREE.AddEquation, src: THREE.OneFactor, dst: THREE.OneMinusSrcAlphaFactor })
+  })
+  it('rank 6 maximum is One / One with the Max equation', () => {
+    expect(particleBlendOf(6)).toEqual({ equation: THREE.MaxEquation, src: THREE.OneFactor, dst: THREE.OneFactor })
+  })
+  it('rank 7 multiply_add is One / InvSrcAlpha', () => {
+    expect(particleBlendOf(7)).toEqual({ equation: THREE.AddEquation, src: THREE.OneFactor, dst: THREE.OneMinusSrcAlphaFactor })
+  })
+  it('rank 8 add_src_times_dstalpha is DestAlpha / One', () => {
+    expect(particleBlendOf(8)).toEqual({ equation: THREE.AddEquation, src: THREE.DstAlphaFactor, dst: THREE.OneFactor })
+  })
+  it('rank 9 add_src_times_srcalpha is SrcAlpha / One', () => {
+    expect(particleBlendOf(9)).toEqual({ equation: THREE.AddEquation, src: THREE.SrcAlphaFactor, dst: THREE.OneFactor })
+  })
+  it('rank 10 inv_alpha_blend is InvSrcAlpha / SrcAlpha', () => {
+    expect(particleBlendOf(10)).toEqual({ equation: THREE.AddEquation, src: THREE.OneMinusSrcAlphaFactor, dst: THREE.SrcAlphaFactor })
+  })
+  it('rank 0 (opaque) still falls back to the alpha_blend row in particleBlendOf; particleBlendState is what turns its blending off', () => {
+    expect(particleBlendOf(0)).toEqual(particleBlendTable[3])
+  })
+  it('an unknown rank falls back to the alpha_blend row', () => {
+    expect(particleBlendOf(99)).toEqual(particleBlendTable[3])
+  })
+})
+
+describe('particleBlendState: rank 0 (opaque) draws depth-written with blending off', () => {
+  it('rank 0 is opaque: depth written, not in the transparent pass, blending off', () => {
+    expect(particleBlendState(0)).toEqual({ transparent: false, depthWrite: true, blending: THREE.NoBlending })
+  })
+  it('every other rank keeps the prior blended, depth-tested-but-not-written state', () => {
+    for (const rank of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 99]) {
+      expect(particleBlendState(rank)).toEqual({ transparent: true, depthWrite: false, blending: THREE.CustomBlending })
+    }
   })
 })
 

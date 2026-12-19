@@ -27,6 +27,7 @@ import * as THREE from 'three'
 
 import { parseTranslocator, type TranslocatorShot } from './gameShotEffects3d'
 import { IndexField, libraryTexture, type FetchJson } from './indexField3d'
+import { particleBlendOf } from './particleDraw3d'
 import { shieldExposure, type GeneratorProperty } from './shieldGenerator3d'
 import { shellDouble, shellSources } from './shellSources3d'
 import { parseTranslocatorScreen, SCREEN_TEXTURES, type ScreenTexture, type TranslocatorScreenEntry, type TranslocatorScreenLook } from './translocatorScreen3d'
@@ -252,7 +253,16 @@ export function makeTranslocatorShell(root: THREE.Object3D, keep: (m: THREE.Mesh
       uEffectsBrightness: { value: 0 }, uBaseColor: { value: new THREE.Color() }, uExposure: { value: 1 },
     },
     transparent: true,
-    blending: THREE.AdditiveBlending,
+    // The Quantum Translocator carrier shell's own generator (efge e55a25f8, shader f8c345aa) is
+    // CONFIRMED rank 9 (add_src_times_srcalpha, SrcAlpha / One, Add; infinite-library SOLVED.md
+    // "Carrier shell beam e55a25f8 ... additive (blend 9)"), a fixed value for this one shell, not a
+    // per-draw look field, so it is set once here from the table rather than through a new export.
+    // Numerically identical to the material's prior AdditiveBlending (One / One): this shader's own
+    // fragment always writes alpha 1.0 (gl_FragColor above), so SrcAlpha == One here too.
+    blending: THREE.CustomBlending,
+    blendEquation: particleBlendOf(9).equation,
+    blendSrc: particleBlendOf(9).src,
+    blendDst: particleBlendOf(9).dst,
     depthWrite: false,
     depthFunc: THREE.LessEqualDepth,
     // Over the armor and the body's other shells (bodyShell3d, shieldEventShell3d carry the same).

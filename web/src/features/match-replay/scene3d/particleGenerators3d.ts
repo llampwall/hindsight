@@ -46,7 +46,7 @@ import { setGeometryInstanceCount } from './instanceCount3d'
 import * as THREE from 'three'
 
 import type { EffectFiles } from './particleDraw3d'
-import { BLEND_ADD_SRC_ALPHA } from './particleDraw3d'
+import { BLEND_ADD_SRC_ALPHA, particleBlendOf } from './particleDraw3d'
 import type { IdleTexture } from './weaponIdleEffects3dModel'
 
 /** One GPU property (library.GeneratorProperty): a constant, or functions of an input. */
@@ -1429,6 +1429,11 @@ export class GeneratorPools {
     const t = (x: IdleTexture) => files.texture(x.file, x.srgb)
     const xf = (k: string) => (pg.floats?.[k] ? new THREE.Vector4(flt(pg, k, 0), flt(pg, k, 1), flt(pg, k, 2), flt(pg, k, 3)) : new THREE.Vector4(1, 1, 0, 0))
     const I = (k: string) => ints(pg, k) | 0
+    // gen.blend is weapons.GeneratorEntry.Blend, read from the generator's own efge +0x64
+    // (lib_generators.go: `Blend: g.AlphaBlend`), the same efgeAlphaBlendModes rank the particle
+    // table below carries (beam.go's beamGenOffBlend is the same 0x64 offset and beamGenAlphaBlends
+    // names the same ranks in the same order: opaque, additive, multiply, alpha_blend, ...).
+    const blendEntry = particleBlendOf(gen.blend)
     const material = new THREE.ShaderMaterial({
       vertexShader: GEN_VERTEX,
       fragmentShader: GEN_FRAGMENT,
@@ -1455,9 +1460,9 @@ export class GeneratorPools {
       depthWrite: false,
       side: THREE.DoubleSide,
       blending: THREE.CustomBlending,
-      blendEquation: THREE.AddEquation,
-      blendSrc: THREE.SrcAlphaFactor,
-      blendDst: gen.blend === BLEND_ADD_SRC_ALPHA ? THREE.OneFactor : THREE.OneMinusSrcAlphaFactor,
+      blendEquation: blendEntry.equation,
+      blendSrc: blendEntry.src,
+      blendDst: blendEntry.dst,
       blendSrcAlpha: THREE.ZeroFactor,
       blendDstAlpha: THREE.OneFactor,
     })
