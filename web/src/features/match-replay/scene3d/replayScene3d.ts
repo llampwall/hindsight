@@ -3961,7 +3961,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     // else the hand table. The Shock Rifle and both Bandits carry [1] in the index, so reading the
     // raw values left the camera unzoomed while the HUD showed 1.6x / 2.5x.
     const mags = magsForWeapon(key, key ? this.weaponModels?.reticles.magnifications(key) ?? null : null)
-    if (this.scopeView.apply(this.camera, doc, this.povXuid, f, mags, key ? this.weaponModels?.reticles.timing(key) ?? null : null)) this.arms?.hide()
+    if (this.scopeView.apply(this.camera, doc, this.povXuid, f, mags, key ? this.weaponModels?.reticles.timing(key) ?? null : null, this.gameFovDeg)) this.arms?.hide()
   }
 
   /** mapRoots: the posed map's root and its layer's. */

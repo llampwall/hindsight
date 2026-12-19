@@ -49,3 +49,23 @@ export function verticalFovOf(gameFovDeg: number): number {
 export function viewmodelScale(cameraFovDeg: number, viewmodelFovDeg: number): number {
   return Math.tan((cameraFovDeg * Math.PI) / 360) / Math.tan((viewmodelFovDeg * Math.PI) / 360)
 }
+
+/**
+ * The exe's clamp on the ZOOMED camera's horizontal angle (CONFIRMED, scope-zoom.md "Zoomed field
+ * of view"): the setting divided by the magnification never leaves this range before it is drawn.
+ */
+const ZOOM_HORIZONTAL_MIN_DEG = 1.8
+const ZOOM_HORIZONTAL_MAX_DEG = 178.2
+
+/**
+ * zoomedVerticalFovOf gives the drawn VERTICAL field when the game field setting `gameFovDeg` is
+ * zoomed by `magnification` (1 = no zoom): THE ZOOM IS LINEAR IN THE ANGLE (CONFIRMED, exe), not
+ * tangent-based. The zoomed camera's horizontal angle (the 4:3 base, before the drawn fraction)
+ * is `gameFovDeg / magnification`, held to the exe's clamp; the drawn vertical then follows the
+ * same `verticalFovOf` rule from that zoomed horizontal angle.
+ */
+export function zoomedVerticalFovOf(gameFovDeg: number, magnification: number): number {
+  const m = magnification > 0 ? magnification : 1
+  const zoomedHorizontal = Math.min(ZOOM_HORIZONTAL_MAX_DEG, Math.max(ZOOM_HORIZONTAL_MIN_DEG, gameFovDeg / m))
+  return verticalFovOf(zoomedHorizontal)
+}

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 
 import { listenerOfCamera } from './soundListener3d'
 import { ScopeView3d } from './scopeView3d'
-import { zoomedFov } from '../model/scopeLogic'
+import { zoomedVerticalFovOf } from '../model/fovLogic'
 import { emitterPlacementAt } from '../sound/ambienceBed'
 import type { AmbienceEmitter, AmbienceFalloff } from '../sound/ambienceZones'
 
@@ -24,7 +24,7 @@ describe('listenerOfCamera', () => {
     cam.lookAt(10, 9, -12)
     cam.updateMatrixWorld()
     const hip = listenerOfCamera(cam)
-    new ScopeView3d(70).hold(cam, zoomedFov(70, 1.6))
+    new ScopeView3d(70).hold(cam, zoomedVerticalFovOf(70, 1.6))
     expect(cam.fov).toBeLessThan(70)
     const zoomed = listenerOfCamera(cam)
     expect(zoomed).toEqual(hip)

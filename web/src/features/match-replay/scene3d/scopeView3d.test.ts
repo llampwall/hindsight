@@ -9,6 +9,7 @@ import * as THREE from 'three'
 import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 
 import type { ScopeTiming } from '../model/scopeLogic'
+import { zoomedVerticalFovOf } from '../model/fovLogic'
 import { ScopeView3d } from './scopeView3d'
 
 /** The Bandit Evo's sight (west 9b219167): instant zoom here (no timing smoothing), hides the weapon, fov scale 0.72. */
@@ -37,15 +38,15 @@ describe('ScopeView3d', () => {
   it("hides the arms and zooms with the Bandit Evo's sight", () => {
     const camera = new THREE.PerspectiveCamera(55, 16 / 9)
     const view = new ScopeView3d(55)
-    expect(view.apply(camera, docWithNotch(), 'A', 6, [1.6], EVO)).toBe(true)
-    expect(camera.fov).toBeCloseTo(2 * Math.atan(Math.tan(55 * Math.PI / 360) / 1.6) * 180 / Math.PI)
+    expect(view.apply(camera, docWithNotch(), 'A', 6, [1.6], EVO, 55)).toBe(true)
+    expect(camera.fov).toBeCloseTo(zoomedVerticalFovOf(55, 1.6))
   })
 
   it('mounted follows the pose: true when the scope hides the arms, folded otherwise', () => {
     const camera = new THREE.PerspectiveCamera(55, 16 / 9)
     const view = new ScopeView3d(55)
     expect(view.mounted).toBe(false)
-    expect(view.apply(camera, docWithNotch(), 'A', 6, [1.6], EVO)).toBe(true)
+    expect(view.apply(camera, docWithNotch(), 'A', 6, [1.6], EVO, 55)).toBe(true)
     expect(view.mounted).toBe(true)
     view.reset(camera)
     expect(view.mounted).toBe(false)
@@ -54,7 +55,7 @@ describe('ScopeView3d', () => {
   it('a sight without the hide flag zooms without taking the weapon off, and narrows its field', () => {
     const camera = new THREE.PerspectiveCamera(55, 16 / 9)
     const view = new ScopeView3d(55)
-    view.apply(camera, docWithNotch(), 'A', 6, [1.4], SMART_LINK)
+    view.apply(camera, docWithNotch(), 'A', 6, [1.4], SMART_LINK, 55)
     expect(view.mounted).toBe(false)
     expect(view.weaponFov).toBeCloseTo(0.72)
     view.reset(camera)
@@ -64,7 +65,7 @@ describe('ScopeView3d', () => {
   it('without the sight (index loading, or an index before the flag) nothing hides', () => {
     const camera = new THREE.PerspectiveCamera(55, 16 / 9)
     const view = new ScopeView3d(55)
-    expect(view.apply(camera, docWithNotch(), 'A', 6, [1.6], null)).toBe(false)
+    expect(view.apply(camera, docWithNotch(), 'A', 6, [1.6], null, 55)).toBe(false)
     expect(view.weaponFov).toBe(1)
   })
 
@@ -80,7 +81,7 @@ describe('ScopeView3d', () => {
   it('hold poses a script field of view and folds the scope', () => {
     const camera = new THREE.PerspectiveCamera(55, 16 / 9)
     const view = new ScopeView3d(55)
-    view.apply(camera, docWithNotch(), 'A', 6, [1.6], EVO)
+    view.apply(camera, docWithNotch(), 'A', 6, [1.6], EVO, 55)
     expect(view.mounted).toBe(true)
     view.hold(camera, 40)
     expect(camera.fov).toBeCloseTo(40)
@@ -101,7 +102,7 @@ describe('ScopeView3d', () => {
     const view = new ScopeView3d(55)
     view.setBaseFov(camera, 67.5)
     // The zoom is smoothed over six frames: by the sixth it's at full magnification.
-    view.apply(camera, docWithNotch(), 'A', 6, [1.4], SMART_LINK)
+    view.apply(camera, docWithNotch(), 'A', 6, [1.4], SMART_LINK, 67.5)
     expect(camera.fov).toBeLessThan(67.5)
     expect(camera.fov).toBeGreaterThan(55 / 2)
   })
