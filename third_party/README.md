@@ -156,6 +156,31 @@ instead, which declares PerMonitorV2 itself and handles `WM_DPICHANGED`/`WM_GETD
   against an unplanned folder (see the global operating rules). The app sets
   `WEBVIEW2_USER_DATA_FOLDER` itself (`cmd/infinite-theater-3d/window_windows.go`) to its one
   fixed folder before creating the window; this change only makes the library honor it.
+- `libs/webview/include/webview.h` (LOCAL-CHANGE, fix/webview-args): `win32_edge_engine::embed`
+  reads `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` (via `GetEnvironmentVariableW`) and, when it is
+  set, passes it to `create_environment_with_options` in a minimal `ICoreWebView2EnvironmentOptions`
+  (`it3d_env_options`: AdditionalBrowserArguments, null Language, TargetCompatibleBrowserVersion
+  `1.0.1150.38`, AllowSingleSignOnUsingOSPrimaryAccount false). Microsoft's `WebView2Loader.dll`
+  reads that variable itself, but the built-in loader (used when no loader DLL is on PATH, the
+  normal case for users) calls `CreateWebViewEnvironmentWithOptionsInternal` with a null options
+  pointer, so the browser process got none of the app's arguments (shader cache sizes, throttling
+  flags, the debug port). The options go to both loader paths; with the real DLL the variable
+  overrides the options value with the same string. Unset variable: null options, as upstream.
+  The target compatible version is a browser version (`100.0.1150.38`); the first cut returned
+  the SDK version `1.0.1150.38`. An elevated host ignores the `WEBVIEW2_*` overrides, so the
+  options object is the only way the arguments arrive there.
+- `libs/webview/include/webview.h` (LOCAL-CHANGE, fix/webview-args): `mswebview2::loader::m_lib`
+  is an empty `native_library`, so no `WebView2Loader.dll` is ever loaded and the built-in loader
+  always runs. Upstream loaded one by name from the DLL search path and preferred it (an unrelated
+  SDK's copy on the developer PC). The header has no flag for this: `WEBVIEW_MSWEBVIEW2_BUILTIN_IMPL`
+  requires `WEBVIEW_MSWEBVIEW2_EXPLICIT_LINK`, which is what loads the DLL.
+- `libs/webview/include/webview.h` and `webview.go` (LOCAL-CHANGE, fix/webview-args): a failed
+  WebView2 creation no longer crashes. The engine constructor ignored `embed()`'s result, so
+  `webview_create` returned a window with a null webview, and `NewWindow` wrapped even a null
+  handle in a non-nil interface, so the app's `w == nil` check never fired; the first call
+  crashed the process silently. Now `embed()` prints the last failed HRESULT on stderr,
+  `webview_create` returns null, and `NewWindow` returns nil. `webview.cc` carries a revision
+  line bumped with every header edit (Go's build cache does not see the header).
 - `libs/webview/include/webview.h` (LOCAL-CHANGE): `webview2_com_handler` also handles
   `ProcessFailed` (a constexpr `IID_ICoreWebView2ProcessFailedEventHandler`, its `QueryInterface`
   case, `add_ProcessFailed`, and the handler). When the page's render process exits (out of
