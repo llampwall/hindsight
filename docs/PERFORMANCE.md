@@ -949,3 +949,53 @@ export change 4.4 M: each about 1 ms. The export change was then seen against th
 43cbb810, video 15, 40, 65 and 90 s, the film 0.68 s earlier): every distant object drawn in place, no hole or gap;
 the differences are the lighting and material tone already open. Merged to main. The pins stay Jordan's call (the
 trial rows were cleared).
+
+## 17. With culling on, the main thread holds the frame: what the draw stage is made of (hindsight-opus, 2026-12-18)
+
+Build: main cf16f3ea9 (hidden-map culling on by default), dist package, launched fresh at AboveNormal (whole tree),
+look settings at their defaults, 1920x1080 view, pixel ratio 1. Live Fire Ranked Oddball 343ac86b, first open of
+that match on the build (ready in 222 s), first viewing, first person following the first fight's top killer, film 30 to 45 s (the first
+fight). Other load on the PC: about 25% of 20 cores from other sessions (two C++ compiles, node, eight Library
+decode agents at BelowNormal); the busy sessions were asked to hold builds and tests and did. CONFIRMED as measured.
+
+**The frame.** Playing, profiler off (`__it3dPerf`): 28 to 32 fps; script 27 to 31 ms, of it `draw` 20 to 21, `av`
+2 to 5, `act` 2 to 4; GPU 20 to 22 ms (scene 12.5, ao 2.4, shadow 2.3, autoExposure 1.7, bloom 0.9, outlineLine
+0.7, smaa 0.3). Both sides are over the 16.6 ms budget; the main thread is the larger. Per pass, main thread: scene
+10 to 11 ms (347 calls), afterAo 2.9 (92), autoExposure 2.0 (no draws; its readback), shadow 1.9 (35), outlineMask
+1.1 (21). `theater.mjs draws`: 452 draws over 13 passes. GL calls counted on the context prototype (60 frames):
+5,289 a frame, of them bindTexture 1,284, activeTexture 1,201, uniformMatrix4fv 557, uniform3f 469, uniform1f 254,
+uniform4fv 199; about 24,000 uniform floats a frame.
+
+**The profile** (`theater.mjs profile 10`, 23 fps under the profiler, main thread 85% busy; minified names read
+from the bundle text at each position, scratch `profname.mjs` and `profline.mjs`): three's WebGLRenderer
+(setProgram `nt` 25% inclusive and 7.7% self, `renderBufferDirect` 33% inclusive, `projectObject` 6.4%, the render
+lists) and three's core math (`updateMatrixWorld`, `multiplyMatrices`) and uniform setters together about 44% of
+the samples as self time; native time (GL calls into the command buffer, GC) 14 to 19%; our own code about 25%
+(effects `update` 10.6% inclusive, `placeAvatars` 6.3%, the after-AO walk 2.4% self, React 4%).
+
+**One plain material for every draw** (`scene.overrideMaterial` = one MeshBasicMaterial, alternating 3.5 s
+windows while playing, scratch `override.js`; the two settled pairs):
+
+| Materials | fps | script ms | draw ms | scene pass CPU ms, calls | GPU ms |
+|---|---|---|---|---|---|
+| normal | 31.6, 29.8 | 27.1, 27.0 | 20.5, 20.2 | 11.2, 11.3 (355, 362) | 21.4, 22.8 |
+| one plain material | 43.6 | 19.4 | 13.3 | 7.1 (352) | 17.1 |
+
+What it says:
+- About 7 ms of `draw` is our materials' state: their uniforms and texture binds on each material switch.
+- The other 13 ms remains with a trivial material, the same draws and the same 13 passes. That is three's
+  per-render structure: each of the 13 render calls walks the scene again (13,088 objects under the matrix walk,
+  11,008 of them hidden, 3,104 bones, `__it3dWalkCensus`), builds and sorts its render list, and computes the
+  matrices of each draw. Our per-pass wrappers add to it (light zeroing, the after-AO walk, hide and restore).
+- WebGL is not the limit at this draw count. The lab (section 13) drew 3,796 plain draws through the same three
+  and WebView2 at a 0.8 ms median `render`; here about 450 draws cost 13 ms with a plain material. The per-draw
+  cost comes from how three's renderer is used, 13 times a frame over a 13,000-object scene.
+- On the GPU, the plain material took 4 to 5 ms off; the rest is geometry and the post chain, about 8 ms of fixed
+  passes at 1080p (AO, shadow, the exposure meter, bloom, outline).
+- The switch linked two programs inside draws (451 ms of freeze): that was the test's own new material, not a
+  product bug.
+
+**Correction to the reading in section 13.** That lab measured three r170's WebGPURenderer, which was slower than
+its WebGL renderer, and the API question was then set aside. It answered whether three's WebGPU renderer is
+faster. It did not test whether a renderer that keeps its draw lists between frames, which WebGPU's render bundles
+and uniform buffers allow, is faster.
