@@ -30,6 +30,7 @@ import type { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
 import { framesPerSecond, frameToMs } from '@/lib/replay/replayLogic'
 import { loadScopeLensBitmaps, setScopeLensSubjects } from './scopeLens3d'
 import { FirstPersonArms3d, type GadgetInUse } from './firstPersonArms3d'
+import { FP_SQUISH_MARK } from './fpDepth3d'
 import { activationPlaying, boneNamed, carriedFamilies, HeldGadget, markerFor, ORIGIN_MARKER, placementOf, staysOnUseMarker, type ArmorChoice, type GadgetLook, type HeldTables } from './heldEquipment3d'
 import { firstPersonFolder } from './firstPersonRig3d'
 import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
@@ -1588,6 +1589,19 @@ export class ReplayScene3d implements Replay3DExportSource {
         this.scene.add(holder)
         new HeldGadget(() => this.camoInMatch()).show(model, holder, ORIGIN_MARKER, 0, this.gadgetLook(family, tables))
         holders.push(holder)
+        // The first-person copy (`FirstPersonArms3d.showGadget`, in the left hand during its use clip)
+        // is the same copy with the rig's depth squish (`fpDepth3d`), a program of its own: a holder
+        // marked as the first-person view makes `HeldGadget` squish it, so the warm-up links it
+        // (seen 2026-12-18: the camo module's mat_28f4f7ce linked in a draw, 3.35 s).
+        if (placementOf(tables, family)?.use) {
+          const fp = new THREE.Group()
+          fp.name = `gadget-warm-fp:${family}`
+          fp.visible = false
+          fp.userData[FP_SQUISH_MARK] = true
+          this.scene.add(fp)
+          new HeldGadget(() => this.camoInMatch()).show(model, fp, ORIGIN_MARKER, 0, this.gadgetLook(family, tables))
+          holders.push(fp)
+        }
       }
       return holders
     } catch (error) {
