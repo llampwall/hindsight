@@ -76,6 +76,14 @@ describe('ragdoll body bake', () => {
     expect(b.rested).toBe(true)
   })
 
+  it('a body that travels far still lands on the floor: the map is reread wherever it goes', () => {
+    // Dropped 14 u: about a dozen rereads of the 3 u chunk on the way down. A cap on the reads
+    // left the body with no surface past the last chunk read, and it fell through the floor.
+    const b = bake('none', floor(-14))
+    expect(b.stats.patches).toBeGreaterThan(12)
+    expect(b.pelvis[3 * (b.count - 1) + 1]).toBeGreaterThan(-14)
+  })
+
   it('replays forward and backward: same instant, same pose; beyond it, the last pose holds', () => {
     const b = bake('blast')
     const s = standing()
