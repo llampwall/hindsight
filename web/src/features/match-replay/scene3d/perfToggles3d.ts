@@ -49,6 +49,8 @@ import { readStoredFlag, subscribePreference, subscribeReset } from '../settings
  *  - mapLampShadows, mapLampGobos: the lamp loop's static shadow tile taps and gobo taps (mapTerms3d uMapTermsC.x, .y)
  *  - mapCull: on by default; on, the instanced map batches and their prepass and back siblings draw the main scene
  *    pass from their own list, the hidden placed objects' entries at 0 (`mapCull3d`); off, three's list
+ *  - fastDraw: off by default; on, eligible opaque MeshStandardMaterial draws of the main camera skip three's
+ *    generic per-draw setup and issue the same GL work through a lean path (`fastDraw3d`); off, three's own
  *  - pixelRatio: a number forces the drawing buffer's pixel ratio; null keeps the view's own
  */
 
@@ -89,6 +91,7 @@ export interface PerfToggles {
   mapLampShadows: boolean
   mapLampGobos: boolean
   mapCull: boolean
+  fastDraw: boolean
   pixelRatio: number | null
 }
 
@@ -133,10 +136,12 @@ export const PERF_TOGGLES_DEFAULT: Readonly<PerfToggles> = Object.freeze({
   // On by default from 2026-12-18 (Jordan): the instanced batches' own draw list (`mapCull3d`), every map's
   // batches registered (plants, Forge layer batches); off draws three's list.
   mapCull: true,
+  // Off by default: the prototype of our own per-draw path (`fastDraw3d`), measured live by the lead first.
+  fastDraw: false,
   pixelRatio: null,
 })
 
-const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'mapCull'] as const
+const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'mapCull', 'fastDraw'] as const
 
 /** The pixel ratios accepted from the console. */
 const RATIO_MIN = 0.25
