@@ -47,7 +47,13 @@ describe('translocatorShell3d', () => {
     showTranslocatorShell(shell, { look, gameTime: 12, emitter: new THREE.Vector3(1, 2, 3) })
     const u = shell.material.uniforms
     expect(shell.meshes[0].visible).toBe(true)
-    expect(shell.material.blending).toBe(THREE.AdditiveBlending)
+    // ENTRY's own blend (9, add_src_times_srcalpha) drawn from the table: SrcAlpha / One, Add --
+    // numerically identical to the old plain AdditiveBlending (One / One) since the shader's own
+    // alpha is always 1.0, but now the game's own rank rather than a hand-picked additive default.
+    expect(shell.material.blending).toBe(THREE.CustomBlending)
+    expect(shell.material.blendEquation).toBe(THREE.AddEquation)
+    expect(shell.material.blendSrc).toBe(THREE.SrcAlphaFactor)
+    expect(shell.material.blendDst).toBe(THREE.OneFactor)
     expect((u.uProjection.value as THREE.Vector3).toArray()).toEqual([4, 5, -1])
     expect(u.uStrobeBrightness.value).toBe(400)
     expect((u.uGlitchXf.value as THREE.Vector4).toArray()).toEqual([8, 2, 0, 0])

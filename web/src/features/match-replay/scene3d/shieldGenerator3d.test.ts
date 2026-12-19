@@ -9,7 +9,7 @@ import {
   type GeneratorColor, type GeneratorCurve, type ShieldEventLook, type ShieldGenerator, type ShieldHitLook,
 } from './shieldGenerator3d'
 import { CAMO_OVERLAY_ORDER } from './activeCamo3d'
-import { BODY_EVENTS, eventInputs, eventLive, inputOf, makeEventShell, makeHealthShell, showEventShell, showHealthShell, type CamoShieldRow } from './shieldEventShell3d'
+import { BODY_EVENTS, eventInputs, eventLive, generatorBlend, inputOf, makeEventShell, makeHealthShell, showEventShell, showHealthShell, type CamoShieldRow } from './shieldEventShell3d'
 import type { ShieldImpact } from './shieldImpacts3d'
 import { NO_SHIELD_FX } from './shields3d'
 
@@ -507,5 +507,48 @@ describe('the health pass (efge 89f05d91 on the biped health attachment)', () =>
     const h = parseShieldEvents(doc)?.health
     expect(h?.effect).toBe('e38f201a')
     expect(h?.generators[0].edgeGlowIntensity.combine).toBe(2)
+  })
+})
+
+describe('generatorBlend: the game\'s per-rank table (particleBlendOf), not a hand-picked pair of ranks', () => {
+  const material = () => new THREE.ShaderMaterial()
+
+  it('rank 1 (additive, 63 of the census\'s shield generators): One / One, Add -- unchanged from before this table', () => {
+    const m = material()
+    generatorBlend(m, { ...hitEntry(), alphaBlendMode: 1 })
+    expect(m.blending).toBe(THREE.CustomBlending)
+    expect(m.blendEquation).toBe(THREE.AddEquation)
+    expect(m.blendSrc).toBe(THREE.OneFactor)
+    expect(m.blendDst).toBe(THREE.OneFactor)
+  })
+
+  it('rank 4 (the one census armor shield shell): DestColor / SrcColor, Add -- the real change (used to fall through to additive)', () => {
+    const m = material()
+    generatorBlend(m, { ...hitEntry(), alphaBlendMode: 4 })
+    expect(m.blending).toBe(THREE.CustomBlending)
+    expect(m.blendEquation).toBe(THREE.AddEquation)
+    expect(m.blendSrc).toBe(THREE.DstColorFactor)
+    expect(m.blendDst).toBe(THREE.SrcColorFactor)
+  })
+
+  it('rank 9 (add_src_times_srcalpha): SrcAlpha / One, same factors as before', () => {
+    const m = material()
+    generatorBlend(m, { ...hitEntry(), alphaBlendMode: 9 })
+    expect(m.blendSrc).toBe(THREE.SrcAlphaFactor)
+    expect(m.blendDst).toBe(THREE.OneFactor)
+  })
+
+  it('additive=true with no alphaBlendMode reads as rank 1, same as before', () => {
+    const m = material()
+    generatorBlend(m, { ...hitEntry(), alphaBlendMode: undefined, additive: true })
+    expect(m.blendSrc).toBe(THREE.OneFactor)
+    expect(m.blendDst).toBe(THREE.OneFactor)
+  })
+
+  it('no known mode (additive=false, no alphaBlendMode) leaves the material\'s existing blend untouched', () => {
+    const m = material()
+    m.blending = THREE.NormalBlending
+    generatorBlend(m, { ...hitEntry(), alphaBlendMode: undefined, additive: false })
+    expect(m.blending).toBe(THREE.NormalBlending)
   })
 })

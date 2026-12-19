@@ -49,7 +49,7 @@ import {
 } from './shieldGenerator3d'
 import { refreshBody } from './bodyCull3d'
 import { drawLate } from './compileReady3d'
-import { eventLive, makeEventShells, makeHealthShell, releaseEventShells, releaseHealthShell, showEventShells, showHealthShell, type HealthPlay, type HealthShell, type ShieldEventPlay, type ShieldEventShells } from './shieldEventShell3d'
+import { eventLive, generatorBlend, makeEventShells, makeHealthShell, releaseEventShells, releaseHealthShell, showEventShells, showHealthShell, type HealthPlay, type HealthShell, type ShieldEventPlay, type ShieldEventShells } from './shieldEventShell3d'
 import { MAX_SHIELD_IMPACTS, type ShieldImpact } from './shieldImpacts3d'
 import { shellDouble, shellSources } from './shellSources3d'
 import type { TranslocatorScreenPlay } from './translocatorScreen3d'
@@ -303,6 +303,9 @@ export function makeShell(root: THREE.Object3D): BodyShell {
       uExposure: { value: 1 },
     },
     transparent: true,
+    // Additive (One / One) is this material's state before any look is set (`setGenerator` below
+    // overrides it per draw, with `generatorBlend`, to the shown generator's own rank; draw state,
+    // not the program, so no new link).
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     depthFunc: THREE.LessEqualDepth,
@@ -578,6 +581,7 @@ function setGenerator(material: THREE.ShaderMaterial, look: ShieldHitLook, team:
   const u = material.uniforms
   const g = look.gen
   material.userData.exposureAmount = g.exposureAmount
+  generatorBlend(material, g)
   const at = (p: GeneratorProperty) => (input === null ? constantOf(p, 0) : propertyAt(p, input) ?? 0)
   const table = g.colors ?? []
   const own = (c: GeneratorColor | undefined) => (c ? colorAt(c, table, c.input === 'shieldVitality' ? vitality : input ?? 0, OWN) : null)
