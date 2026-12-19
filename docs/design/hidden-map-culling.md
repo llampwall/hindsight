@@ -42,6 +42,8 @@ So we build our own visibility.
   export force culling off: a hole there is worse than a slow frame.
 - **Ships off.** Steps 2 and 3 land behind `mapCull`, default off. The default flips only after step 4
   passes on several maps and the switch has run a while, and not in the release it lands in.
+  (Superseded 2026-12-18: Jordan turned the default on after Aquarius, Recharge, Live Fire and
+  Empyrean read clean; the rest of the ranked maps are checked with it on.)
 
 The back faces plug gaps where the sky would show through from inside the map (a ceiling slab seen from
 below through a lattice, `backFaces3d.ts`), so they cannot simply be skipped while the camera is inside

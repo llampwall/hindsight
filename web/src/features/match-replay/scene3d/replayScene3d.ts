@@ -717,7 +717,7 @@ export class ReplayScene3d implements Replay3DExportSource {
   private depthPrepass: THREE.Object3D[] = []
   private depthPrepassShown = true
   /** The console's `mapCull` knob (`mapCull3d`), applied to the perspective view's scene pass only. */
-  private mapCullKnob = false
+  private mapCullKnob = true
   /** The depth pyramid test (`mapCullPyramid3d`), the flags' only source; its hook and programs are made with the scene. */
   private readonly mapCullPyramid: MapCullPyramid
   /**

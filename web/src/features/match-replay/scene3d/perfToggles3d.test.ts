@@ -22,11 +22,11 @@ describe('perfToggles3d', () => {
     expect(readPerfToggles({ pixelRatio: NaN }, fresh()).pixelRatio).toBeNull()
   })
 
-  it('reads the map cull knob, off by default', () => {
-    expect(PERF_TOGGLES_DEFAULT.mapCull).toBe(false)
-    expect(readPerfToggles({}, fresh()).mapCull).toBe(false)
-    expect(readPerfToggles({ mapCull: true }, fresh()).mapCull).toBe(true)
-    expect(readPerfToggles({ mapCull: 'yes' }, fresh()).mapCull).toBe(false)
+  it('reads the map cull knob, on by default', () => {
+    expect(PERF_TOGGLES_DEFAULT.mapCull).toBe(true)
+    expect(readPerfToggles({}, fresh()).mapCull).toBe(true)
+    expect(readPerfToggles({ mapCull: false }, fresh()).mapCull).toBe(false)
+    expect(readPerfToggles({ mapCull: 'no' }, fresh()).mapCull).toBe(true)
   })
 
   it('reads the map shading knobs, on by default, into the shared uniforms', () => {

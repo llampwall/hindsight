@@ -7,7 +7,7 @@
  * draw k (gl_DrawID) to its instance. The level pick owns that list (`setVisibleAt`, `setGeometryIdAt`)
  * and every camera draws from it: shadows, probes, minimap, top-down, the outline mask, the exposure meter.
  *
- * For the main scene pass alone, with the console's `mapCull` knob on (`perfToggles3d`, off by default),
+ * For the main scene pass alone, with the console's `mapCull` knob on (`perfToggles3d`, on by default),
  * each batch and its prepass and back-face siblings (`batchedSibling`, which reads the counts through
  * from the source) draw from OUR counts instead: three's list, entry for entry, with the count of every
  * entry whose placed object is hidden set to 0. Same starts, same length, same indirect texture, so

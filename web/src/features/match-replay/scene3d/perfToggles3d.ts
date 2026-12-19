@@ -47,7 +47,7 @@ import { readStoredFlag, subscribePreference, subscribeReset } from '../settings
  *  - mapCut: with mapFlat off only, off skips that alpha cut too (mapTerms3d uMapTermsB.w), so the flat bound splits into
  *    the cut and the raster under it; with mapFlat on it changes nothing
  *  - mapLampShadows, mapLampGobos: the lamp loop's static shadow tile taps and gobo taps (mapTerms3d uMapTermsC.x, .y)
- *  - mapCull: off by default; on, the instanced map batches and their prepass and back siblings draw the main scene
+ *  - mapCull: on by default; on, the instanced map batches and their prepass and back siblings draw the main scene
  *    pass from their own list, the hidden placed objects' entries at 0 (`mapCull3d`); off, three's list
  *  - pixelRatio: a number forces the drawing buffer's pixel ratio; null keeps the view's own
  */
@@ -130,8 +130,9 @@ export const PERF_TOGGLES_DEFAULT: Readonly<PerfToggles> = Object.freeze({
   mapCut: true,
   mapLampShadows: true,
   mapLampGobos: true,
-  // Off by default: the instanced batches' own draw list (`mapCull3d`, hidden-map-culling 2a round 1).
-  mapCull: false,
+  // On by default from 2026-12-18 (Jordan): the instanced batches' own draw list (`mapCull3d`), every map's
+  // batches registered (plants, Forge layer batches); off draws three's list.
+  mapCull: true,
   pixelRatio: null,
 })
 

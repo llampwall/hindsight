@@ -3,7 +3,7 @@
  * mapCullPyramid3d.ts — THE DEPTH PYRAMID TEST THAT HIDES THE INSTANCED BATCHES' UNSEEN PLACED OBJECTS
  * (docs/design/hidden-map-culling.md, 2a, the depth pyramid test after round 3's queries failed on fill).
  *
- * Same knob (`mapCull`, off by default), same units and flags (`cullUnits`), same draw-list swap
+ * Same knob (`mapCull`, on by default), same units and flags (`cullUnits`), same draw-list swap
  * (`mapCull3d`) as rounds 2 and 3's query loop, which it replaced (the queries failed on fill and were
  * removed, 2026-12-17); it is the flags' only source.
  *
