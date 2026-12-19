@@ -455,9 +455,10 @@ uniform float uPlasmaNoiseBFrames;
 // opaque pass (uWaterDepth, uWaterSnap, uWaterCam: near, far, ortho); without one this render, fade
 // is 1 (no surface known behind: the crackle as drawn away from geometry).
 #endif
-// COLOR_DEPTH_FADE (c8fefad4, the flame flipbook: 98683624 pixel L459-L512): the color is multiplied
-// by the same fade (%171 into %477-%483, with ecInscatterScale 0, INFERRED for a game view); the
-// Oddball's first-person flames 029c944c fade over 1.0 wu, the third-person b6946b1f over 0.125.
+// COLOR_DEPTH_FADE (c8fefad4, the flame flipbook: 98683624 pixel L459-L512; e478aa64, the sprite
+// program: 1e0b2286 L684-735, L913-926; colorDepthFades): the color is multiplied by the same fade
+// (%171 into %477-%483, with ecInscatterScale 0, INFERRED for a game view); the Oddball's
+// first-person flames 029c944c fade over 1.0 wu, the third-person b6946b1f over 0.125.
 #if defined(PLASMA_SHADER) || defined(COLOR_DEPTH_FADE)
 uniform vec4 uPlasmaFade;
 #endif
@@ -1625,14 +1626,30 @@ export function depthFadeEnabled(appearance: number | undefined): boolean {
 /** The flame flipbook shader (flipbook read through a 2D palette, flow map). */
 export const FLAME_SHADER = 'c8fefad4'
 
+/** The common sprite shader (base, alpha map and palette; the Spike's red glow c862e267, the Oddball starburst c18204c9). */
+export const SPRITE_SHADER = 'e478aa64'
+
 /**
- * colorDepthFades: a flame flipbook material (c8fefad4) multiplies its color by the scene-depth fade
- * (COLOR_DEPTH_FADE; pixel 98683624 L459-L512, the fade %171 lerped in by 1 - ecInscatterScale, 0 in
- * a game view, INFERRED) when its DepthFadeRange is above 0: the Oddball's flames 029c944c (1.0 wu)
- * and b6946b1f (0.125 wu).
+ * The shaders whose pixel programs end with the same depth-fade lerp: rgb = lerp(rgb, rgb x fade,
+ * 1 - ecInscatterScale), a = lerp(a, a x fade, ecInscatterScale), fade = sat((sceneDepth -
+ * particleDepth) / DepthFadeRange) (inverted by DepthFadeInvert) ^ DepthFadeExponent, 1 while the
+ * prt3's depth fade is off (infinite-library oddball-effect-chain.md 13.1). c8fefad4: pixel 98683624
+ * L459-L512. e478aa64: pixel 1e0b2286 L684-735 (the fade, cbEngineConstants.ecInscatterScale is
+ * reg 0 .y) and L913-926 (the lerps), CONFIRMED from the listing. ecInscatterScale is taken as 0 in a
+ * game view (INFERRED, as for the flames), so the color fades and the alpha does not.
+ */
+const COLOR_DEPTH_FADE_SHADERS: ReadonlySet<string> = new Set([FLAME_SHADER, SPRITE_SHADER])
+
+/**
+ * colorDepthFades: a material of a COLOR_DEPTH_FADE_SHADERS shader multiplies its color by the
+ * scene-depth fade (COLOR_DEPTH_FADE) when its prt3 turns the fade on and its DepthFadeRange is above
+ * 0: the Oddball's flames 029c944c (1.0 wu) and b6946b1f (0.125 wu), the Spike's red glow c862e267
+ * (0.1 wu). e478aa64's DepthFadeAsVCoord ($Globals byte 16, 1e0b2286 L728-731) forces the fade to 1.
  */
 export function colorDepthFades(shader: string | undefined, c: Record<string, number[]>, appearance?: number): boolean {
-  return shader === FLAME_SHADER && depthFadeEnabled(appearance) && num(c, 'DepthFadeRange') > 0
+  if (shader === undefined || !COLOR_DEPTH_FADE_SHADERS.has(shader)) return false
+  if (shader === SPRITE_SHADER && num(c, 'DepthFadeAsVCoord') !== 0) return false
+  return depthFadeEnabled(appearance) && num(c, 'DepthFadeRange') > 0
 }
 
 /**

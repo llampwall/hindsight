@@ -221,6 +221,30 @@ describe('materialOf: the traced recipes (Library 0facd51)', () => {
     expect(materialOf(flame, files, 'facing')?.defines.COLOR_DEPTH_FADE).toBeUndefined()
   })
 
+  it('fades the sprite program e478aa64 color by its DepthFadeRange (the Spike glow c862e267, 1e0b2286 L684-735)', () => {
+    const glow = system('e478aa64', 'sprite', 3)
+    glow.render.textures = [tex('baseTexture')]
+    glow.render.constants = { DepthFadeRange: [0.1], DepthFadeExponent: [1] }
+    glow.render.appearance = 0x80
+    expect(materialOf(glow, files, 'facing')?.defines.COLOR_DEPTH_FADE).toBeUndefined()
+    glow.render.appearance = 0x84
+    const m = materialOf(glow, files, 'facing')
+    expect(m?.defines.COLOR_DEPTH_FADE).toBe('')
+    expect(m?.uniforms.uPlasmaFade.value.toArray()).toEqual([expect.closeTo(0.1, 9), 0, 1, 1])
+    expect(m?.uniforms.uWaterDepth).toBe(sharedWaterSnapshot().uniforms.uWaterDepth)
+    // DepthFadeAsVCoord forces e478aa64's fade to 1; a range of 0 (the starburst c18204c9) has none.
+    glow.render.constants = { DepthFadeRange: [0.1], DepthFadeAsVCoord: [1] }
+    expect(materialOf(glow, files, 'facing')?.defines.COLOR_DEPTH_FADE).toBeUndefined()
+    glow.render.constants = { DepthFadeRange: [0] }
+    expect(materialOf(glow, files, 'facing')?.defines.COLOR_DEPTH_FADE).toBeUndefined()
+    // Another sprite-core shader keeps no fade.
+    const other = system('9b1c511e', 'sprite', 3)
+    other.render.textures = [tex('baseTexture')]
+    other.render.constants = { DepthFadeRange: [0.1] }
+    other.render.appearance = 0x84
+    expect(materialOf(other, files, 'facing')?.defines.COLOR_DEPTH_FADE).toBeUndefined()
+  })
+
   it('draws a first-person-only system squished on the idle layer, fading by its unsquished depth (oddball-fp-depth.md 1.4-1.5)', () => {
     const flame = system('c8fefad4', 'sprite', 1)
     flame.render.textures = [tex('baseTexture', 16), tex('alphaMap', 16), tex('paletteTexture')]
