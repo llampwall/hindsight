@@ -16,11 +16,13 @@ import { paintShieldScreen, shieldInks, shieldScreenRegion } from './shieldScree
 import { canvasUnitPx, CPU_2D, paintWarped } from './hudWarpPaint'
 import { useReplay3dUiBloom } from '../settings/useReplay3dUiBloom'
 import { frameColumn, frameRecorder, hudPaintEnd, hudPaintStart } from '../scene3d/frameRecord3d'
-import { hudHoldOn } from '../scene3d/perfToggles3d'
+import { hudHoldOn, shieldRepaintSkipOn } from '../scene3d/perfToggles3d'
+import { pollShieldFences, shieldRasterGeneration } from './shieldLightGpu'
 
 /** The frame record's shield columns (`frameRecord3d`): paints that completed, and those whose GPU raster was behind. */
 const RECORD_SHIELD_DONE = frameColumn('hudShieldDone')
 const RECORD_SHIELD_BEHIND = frameColumn('hudShieldBehind')
+const RECORD_SHIELD_SKIP = frameColumn('hudShieldSkip')
 
 /** A bitmap loaded once for every shield bar. */
 function loadOnce(url: string): HTMLImageElement {
@@ -142,6 +144,10 @@ export function ShieldScreen3d({ fraction, state, flash, chase, label, health = 
   const flatRef = useRef<HTMLCanvasElement | null>(null)
   // The frame a repaint is queued for while a GPU composite is behind (`takeShieldRasterBehind`).
   const behindFrameRef = useRef(0)
+  // The last paint that answered an older raster: its key and the landed rasters' generation then
+  // (`shieldRasterGeneration`). With `shieldRepaintSkip` on, a repaint of the same key at the same
+  // generation would draw the same pixels, so it waits for a landing instead.
+  const behindRef = useRef<{ key: readonly unknown[]; gen: number } | null>(null)
   // The frame record times every paint (`frameRecord3d`, outside the frame loop's script time); the
   // `hudHold` diagnostic keeps the last completed paint and skips new ones (FRAME-RATE.md, Round 1).
   paintRef.current = () => {
@@ -168,6 +174,16 @@ export function ShieldScreen3d({ fraction, state, flash, chase, label, health = 
     // failed or unserved one) repainted the whole screen at every render.
     const key = shieldPaintKey({ vw, vh, dpr, left: box.left, top: box.top, fraction, chase, state, flash, stateAgeMs, health, bloom, hudAlpha, chaseReady, alert, images: reticleImagesGen(), part: barPart, scene: sceneRef?.current ?? null })
     if (sameShieldPaint(paintedRef.current, key)) return
+    const behind = behindRef.current
+    if (behind && shieldRepaintSkipOn() && behind.gen === shieldRasterGeneration() && sameShieldPaint(behind.key, key)) {
+      if (frameRecorder.active) frameRecorder.add(RECORD_SHIELD_SKIP, 1)
+      pollShieldFences()
+      if (!behindFrameRef.current && typeof requestAnimationFrame === 'function') {
+        behindFrameRef.current = requestAnimationFrame(() => { behindFrameRef.current = 0; paintRef.current() })
+      }
+      return
+    }
+    behindRef.current = null
     paintedRef.current = null
     takeShieldRasterBehind()
     const images = bitmapImage
@@ -213,6 +229,7 @@ export function ShieldScreen3d({ fraction, state, flash, chase, label, health = 
     // painted, but not kept, and painted again next frame until the raster of these inputs lands.
     if (takeShieldRasterBehind()) {
       if (frameRecorder.active) frameRecorder.add(RECORD_SHIELD_BEHIND, 1)
+      behindRef.current = { key, gen: shieldRasterGeneration() }
       if (!behindFrameRef.current && typeof requestAnimationFrame === 'function') {
         behindFrameRef.current = requestAnimationFrame(() => { behindFrameRef.current = 0; paintRef.current() })
       }
