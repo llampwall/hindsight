@@ -51,7 +51,7 @@ import * as THREE from 'three'
 import type { ShotFxEntry } from '../model/shotFx'
 import type { ActionContext } from './actionScene3d'
 import { costEnd, costRow, costStart, type CostRow } from './effectCost3d'
-import { effectDebugArmed, noteOnceEffect, noteSystemTotals, registerEffectDebug, systemRow, type EffectDebugSystem } from './effectDebug3d'
+import { billHalfOf, effectDebugArmed, noteOnceEffect, noteSystemTotals, registerEffectDebug, systemRow, type EffectDebugSystem } from './effectDebug3d'
 import { parseBodyMarkerMap, parseHeldTables, type BodyMarker } from './heldEquipment3d'
 import { IndexField, type FetchJson } from './indexField3d'
 import { blendIsAdditive, EffectFiles, meshAxisRule, nearFarOf, ParticlePools } from './particleDraw3d'
@@ -2421,9 +2421,14 @@ export class GameShotEffects {
     const input = cameraInput(fx, distance, s)
     simulateOnce(s, age, seed, rank * 32 + si, simInputs(scales.scaleA, scales.scaleB, input), this.particles, killAt, armed ? DEBUG_COUNTS : null)
     const frame = shotEmitterFrame(s, ANCHOR)
+    const from = pool.n
     for (const p of this.particles) this.pools.write(pool, p, frame, ROOT_INV)
     if (armed) {
-      this.fadeRows.push(systemRow(fx.effect, si, role, this.particles, frame, camera, camera ? distance : NaN, input, pool.ready, pool.mesh.material as THREE.ShaderMaterial))
+      // The detonation and shot systems draw from the CPU simulation (simulateOnce, Pools.write).
+      const row = systemRow(fx.effect, si, role, this.particles, frame, camera, camera ? distance : NaN, input, pool.ready, pool.mesh.material as THREE.ShaderMaterial, 'cpu')
+      row.billHalf = billHalfOf(pool.bill, from, pool.n)
+      row.particle = s.particle
+      this.fadeRows.push(row)
       noteSystemTotals(fx.effect, si, role, seed, age, this.particles.length, DEBUG_COUNTS.spawned)
     }
     if (cost) costEnd(this.costOf(fx, role), cost, this.particles.length, undefined, camera ? distance : NaN)
