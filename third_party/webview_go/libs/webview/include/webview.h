@@ -2809,7 +2809,13 @@ private:
 #endif /* WEBVIEW_MSWEBVIEW2_BUILTIN_IMPL */
 
 #if WEBVIEW_MSWEBVIEW2_EXPLICIT_LINK == 1
-  native_library m_lib{L"WebView2Loader.dll"};
+  // LOCAL-CHANGE (infinite-theater-3d): never load a WebView2Loader.dll. Upstream loads one by
+  // name and prefers it, so any copy on the DLL search path (an unrelated SDK's, on the developer
+  // PC) changed how the window was created. The app ships as one exe and uses the built-in loader
+  // on every PC. The header has no switch for this: BUILTIN_IMPL requires EXPLICIT_LINK (above),
+  // and EXPLICIT_LINK is what loads the DLL. An empty library is never loaded, so
+  // create_environment_with_options always takes the built-in path.
+  native_library m_lib{};
 #endif
 };
 
@@ -3066,10 +3072,11 @@ public:
     return S_OK;
   }
   HRESULT STDMETHODCALLTYPE put_Language(LPCWSTR) { return S_OK; }
-  // The vendored SDK's version (libs/mswebview2/version.txt, loader::api_version 1150): lower
-  // than any runtime the built-in loader accepts, so it never narrows the runtime choice.
+  // A browser version, as the SDK's CORE_WEBVIEW_TARGET_PRODUCT_VERSION is (major.0.build.patch
+  // for SDK 1.0.1150.38, libs/mswebview2/version.txt); "1.0.1150.38" was the SDK version, which
+  // is not a browser version. Lower than any runtime the built-in loader accepts.
   HRESULT STDMETHODCALLTYPE get_TargetCompatibleBrowserVersion(LPWSTR *value) {
-    return copy_out(L"1.0.1150.38", value);
+    return copy_out(L"100.0.1150.38", value);
   }
   HRESULT STDMETHODCALLTYPE put_TargetCompatibleBrowserVersion(LPCWSTR) { return S_OK; }
   HRESULT STDMETHODCALLTYPE get_AllowSingleSignOnUsingOSPrimaryAccount(BOOL *allow) {
@@ -3163,6 +3170,9 @@ public:
     return E_NOINTERFACE;
   }
   HRESULT STDMETHODCALLTYPE Invoke(HRESULT res, ICoreWebView2Environment *env) {
+    if (FAILED(res)) {
+      m_last_error = res; // LOCAL-CHANGE (infinite-theater-3d)
+    }
     if (SUCCEEDED(res)) {
       // LOCAL-CHANGE (infinite-theater-3d): kept for it3d_output (same environment required).
       if (env && !m_env) {
@@ -3173,6 +3183,7 @@ public:
       if (SUCCEEDED(res)) {
         return S_OK;
       }
+      m_last_error = res; // LOCAL-CHANGE (infinite-theater-3d)
     }
     try_create_environment();
     return S_OK;
@@ -3180,6 +3191,7 @@ public:
   HRESULT STDMETHODCALLTYPE Invoke(HRESULT res,
                                    ICoreWebView2Controller *controller) {
     if (FAILED(res)) {
+      m_last_error = res; // LOCAL-CHANGE (infinite-theater-3d)
       // See try_create_environment() regarding
       // HRESULT_FROM_WIN32(ERROR_INVALID_STATE).
       // The result is E_ABORT if the parent window has been destroyed already.
@@ -3294,6 +3306,7 @@ public:
       if (SUCCEEDED(res)) {
         return;
       }
+      m_last_error = res; // LOCAL-CHANGE (infinite-theater-3d)
       // Not entirely sure if this error code only applies to
       // CreateCoreWebView2Controller so we check here as well.
       if (res == HRESULT_FROM_WIN32(ERROR_INVALID_STATE)) {
@@ -3321,7 +3334,11 @@ public:
       m_env = nullptr;
     }
   }
+  // LOCAL-CHANGE (infinite-theater-3d): the last failed HRESULT of environment or controller
+  // creation, printed by embed() when the window gets no webview.
+  HRESULT last_error() const { return m_last_error; }
 private:
+  HRESULT m_last_error = S_OK;
   std::function<HRESULT()> m_attempt_handler;
   unsigned int m_max_attempts = 5;
   unsigned int m_attempts = 0;
@@ -3539,8 +3556,14 @@ public:
     auto cb =
         std::bind(&win32_edge_engine::on_message, this, std::placeholders::_1);
 
-    embed(m_widget, debug, cb);
+    // LOCAL-CHANGE (infinite-theater-3d): upstream ignored embed()'s result, so a failed WebView2
+    // creation left m_webview null and the first navigate or eval crashed the process with no
+    // message. webview_create now returns null instead (the host's no-window path).
+    m_it3d_embedded = embed(m_widget, debug, cb);
   }
+
+  // LOCAL-CHANGE (infinite-theater-3d): see the constructor.
+  bool it3d_embedded() const { return m_it3d_embedded; }
 
   virtual ~win32_edge_engine() {
     // LOCAL-CHANGE (infinite-theater-3d): close the controller and release the kept environment,
@@ -3751,6 +3774,10 @@ private:
       return false;
     }
     if (!m_controller || !m_webview) {
+      // LOCAL-CHANGE (infinite-theater-3d): say why on stderr (the launcher logs it).
+      fprintf(stderr, "webview: WebView2 creation failed, last HRESULT 0x%08lX\n",
+              static_cast<unsigned long>(m_com_handler->last_error()));
+      fflush(stderr);
       return false;
     }
     ICoreWebView2Settings *settings = nullptr;
@@ -3871,6 +3898,7 @@ private:
   ICoreWebView2Controller *m_controller = nullptr;
   webview2_com_handler *m_com_handler = nullptr;
   mswebview2::loader m_webview2_loader;
+  bool m_it3d_embedded = false; // LOCAL-CHANGE (infinite-theater-3d): see the constructor
   int m_dpi{};
   bool m_owns_window{};
 };
@@ -3893,6 +3921,13 @@ WEBVIEW_API webview_t webview_create(int debug, void *wnd) {
     delete w;
     return nullptr;
   }
+#if defined(WEBVIEW_EDGE)
+  // LOCAL-CHANGE (infinite-theater-3d): a window whose WebView2 was never created is no window.
+  if (!w->it3d_embedded()) {
+    delete w;
+    return nullptr;
+  }
+#endif
   return w;
 }
 

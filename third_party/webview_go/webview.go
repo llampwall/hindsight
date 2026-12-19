@@ -155,6 +155,12 @@ func New(debug bool) WebView { return NewWindow(debug, nil) }
 func NewWindow(debug bool, window unsafe.Pointer) WebView {
 	w := &webview{}
 	w.w = C.webview_create(boolToInt(debug), window)
+	// LOCAL-CHANGE (infinite-theater-3d): return a nil interface when no window was made, so a
+	// caller's `w == nil` check works; upstream returned a wrapper around a null handle, and the
+	// first call on it crashed the process.
+	if w.w == nil {
+		return nil
+	}
 	return w
 }
 
