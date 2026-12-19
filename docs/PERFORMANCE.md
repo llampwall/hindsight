@@ -983,10 +983,16 @@ windows while playing, scratch `override.js`; the two settled pairs):
 
 What it says:
 - About 7 ms of `draw` is our materials' state: their uniforms and texture binds on each material switch.
-- The other 13 ms remains with a trivial material, the same draws and the same 13 passes. That is three's
-  per-render structure: each of the 13 render calls walks the scene again (13,088 objects under the matrix walk,
-  11,008 of them hidden, 3,104 bones, `__it3dWalkCensus`), builds and sorts its render list, and computes the
-  matrices of each draw. Our per-pass wrappers add to it (light zeroing, the after-AO walk, hide and restore).
+- The other 13 ms remains with a trivial material, the same draws and the same 13 passes. A first reading
+  called that three's per-render structure (13 scene walks over 13,088 objects, 11,008 hidden, 3,104 bones,
+  `__it3dWalkCensus`). The profile's scene-pass subtree corrects it: projectObject is 14% of the pass, three's
+  `setProgram` 51% (its own checks 15%, uniform setValue loops about 20 to 25%, texture units and binds about
+  15%), VAO setup 7.6%, the shadow map render inside the pass 11%. A plain material still pays most of
+  setProgram's checks, texture and VAO work, so the per-draw path is the cost either way.
+- Per-draw timing (`renderBufferDirect` wrapped live for 60 frames, the same moment, scratch `drawtime.js`):
+  694 calls and 13.6 ms a frame, 19.5 us a call. No family dominates: plain map meshes with
+  MeshStandardMaterial 77 draws, 2.33 ms (30 us each); lit materials generally 20 to 37 us a draw, basic and
+  shader materials 5 to 14 us. The lever is a cheaper per-draw path for every draw, not one family.
 - WebGL is not the limit at this draw count. The lab (section 13) drew 3,796 plain draws through the same three
   and WebView2 at a 0.8 ms median `render`; here about 450 draws cost 13 ms with a plain material. The per-draw
   cost comes from how three's renderer is used, 13 times a frame over a 13,000-object scene.
