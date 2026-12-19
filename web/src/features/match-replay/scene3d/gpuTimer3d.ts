@@ -9,6 +9,8 @@
  */
 import type * as THREE from 'three'
 
+import { frameRecorder } from './frameRecord3d'
+
 /** How many queries may be in flight; a frame finding none free is not measured. */
 const POOL = 4
 const SMOOTHING = 0.2
@@ -25,6 +27,9 @@ export class GpuTimer {
   private readonly ext: TimerExt | null
   private readonly free: WebGLQuery[] = []
   private readonly pending: WebGLQuery[] = []
+  /** The frame record's id of the frame each pending query timed (`frameRecord3d`), in `pending`'s order. */
+  private readonly pendingIds: number[] = []
+  private activeId = -1
   private active: WebGLQuery | null = null
 
   constructor(renderer: THREE.WebGLRenderer) {
@@ -42,6 +47,7 @@ export class GpuTimer {
     if (!q) return
     gl.beginQuery(this.ext.TIME_ELAPSED_EXT, q)
     this.active = q
+    this.activeId = frameRecorder.active ? frameRecorder.currentId : -1
   }
 
   /** end stops timing; the result is read at a later frame. */
@@ -50,6 +56,7 @@ export class GpuTimer {
     if (!gl || !this.ext || !this.active) return
     gl.endQuery(this.ext.TIME_ELAPSED_EXT)
     this.pending.push(this.active)
+    this.pendingIds.push(this.activeId)
     this.active = null
   }
 
@@ -58,7 +65,7 @@ export class GpuTimer {
     if (!gl) return
     if (this.active && this.ext) gl.endQuery(this.ext.TIME_ELAPSED_EXT)
     for (const q of [...this.free, ...this.pending, ...(this.active ? [this.active] : [])]) gl.deleteQuery(q)
-    this.free.length = this.pending.length = 0
+    this.free.length = this.pending.length = this.pendingIds.length = 0
     this.active = null
   }
 
@@ -71,10 +78,12 @@ export class GpuTimer {
       const q = this.pending[0]
       if (!gl.getQueryParameter(q, gl.QUERY_RESULT_AVAILABLE)) break
       this.pending.shift()
+      const id = this.pendingIds.shift() ?? -1
       const ns = gl.getQueryParameter(q, gl.QUERY_RESULT) as number
       this.free.push(q)
       if (disjoint) continue
       const ms = ns / 1e6
+      if (id >= 0) frameRecorder.gpuFrame(id, ms)
       this.ms = this.ms === null ? ms : this.ms + (ms - this.ms) * SMOOTHING
     }
   }

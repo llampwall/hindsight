@@ -32,6 +32,9 @@ import { registerOverviewSource, useOverviewShown } from './overviewSource'
 import { registerCameraScriptHost } from '../scene3d/cameraScriptStore'
 import { sixteenByNineBox } from '../model/aspectLockLogic'
 import { newPlaybackMeter, recordFrame, recordScript } from '../model/playbackMeter_logic'
+import { frameColumn, frameRecorder } from '../scene3d/frameRecord3d'
+import { hudHoldOn } from '../scene3d/perfToggles3d'
+
 import { IDLE_WAKE_EVENTS, IdleDraw } from './idleDraw'
 import { LOAD_STALL_MS, LoadProgress3d, phaseSeconds, sceneLoadSignal, type LearnedCosts3d, type LoadState } from '../model/loading3d_logic'
 import { reportClientError } from '@/lib/clientLog'
@@ -85,6 +88,10 @@ import { useMinimap3d } from './useMinimap3d'
 import { useSurfaceProbe } from './useSurfaceProbe'
 import { useViewGripTuner } from './useViewGripTuner'
 import { useVariantLayer } from './useVariantLayer'
+
+/** The frame record's columns the frame loop writes (`frameRecord3d`). */
+const RECORD_SCRIPT = frameColumn('script')
+const RECORD_HUD_HOLD = frameColumn('hudHold')
 
 const NEUTRAL = new THREE.Color(0.8, 0.8, 0.8)
 const MB = 1024 * 1024
@@ -847,9 +854,13 @@ export const Replay3DView = memo(function Replay3DView({
       raf = requestFrame(step)
       const filmFrame = frameRef.current ?? 0
       watch?.frame(instantMs, filmFrame, sceneRef.current?.frameMs ?? 0)
+      frameRecorder.callback()
       if (!idle.shouldDraw(filmFrame)) return
       if (idle.isResting) sceneRef.current?.noteRest()
       recordFrame(meterRef.current, instantMs, filmFrame, metered)
+      // The raw frame record (`frameRecord3d`, off unless started): this frame's row opens here.
+      const recording = frameRecorder.beginFrame(instantMs, filmFrame) >= 0
+      if (recording) frameRecorder.set(RECORD_HUD_HOLD, hudHoldOn() ? 1 : 0)
       const start = performance.now()
       let status: PovStatus = shown
       try {
@@ -862,6 +873,7 @@ export const Replay3DView = memo(function Replay3DView({
       if (sceneRef.current) idle.drawn(filmFrame, sceneRef.current.viewKey(viewKey), performance.now())
       if (soundListenerRef && sceneRef.current) soundListenerRef.current = listenerOfCamera(sceneRef.current.camera)
       recordScript(meterRef.current, performance.now() - start)
+      if (recording) frameRecorder.set(RECORD_SCRIPT, performance.now() - start)
       if (status !== shown) {
         shown = status
         setPovStatus(status)

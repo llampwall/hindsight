@@ -62,19 +62,46 @@ export interface PlainFacts {
  * may merge.
  */
 export function plainCandidate(o: THREE.Object3D): o is PlainMesh {
+  return plainRejection(o) === null
+}
+
+/**
+ * plainRejection: why `o` is not a `plainCandidate`, the first test it fails (null when it is one). The
+ * residual-material census (`drawCensus3d`, FRAME-RATE.md Round 1) reads it for the draws left alone.
+ */
+export function plainRejection(o: THREE.Object3D): string | null {
   const mesh = o as THREE.Mesh
-  if (!mesh.isMesh || (mesh as THREE.InstancedMesh).isInstancedMesh || (mesh as THREE.SkinnedMesh).isSkinnedMesh || (mesh as THREE.BatchedMesh).isBatchedMesh) return false
-  if (!mesh.visible || mesh.onBeforeRender !== THREE.Object3D.prototype.onBeforeRender) return false
+  if (!mesh.isMesh) return 'not a mesh'
+  if ((mesh as THREE.InstancedMesh).isInstancedMesh || (mesh as THREE.SkinnedMesh).isSkinnedMesh || (mesh as THREE.BatchedMesh).isBatchedMesh) return 'instanced, skinned or batched'
+  if (!mesh.visible) return 'hidden'
+  if (mesh.onBeforeRender !== THREE.Object3D.prototype.onBeforeRender) return 'own onBeforeRender'
   const m = mesh.material
-  if (Array.isArray(m) || !(m instanceof THREE.MeshStandardMaterial) || m instanceof THREE.MeshPhysicalMaterial || !m.visible) return false
-  if (m.transparent || m.alphaTest !== 0 || m.alphaHash || m.stencilWrite) return false
-  if (!m.map || !plainPicture(m.map) || !m.emissiveMap || !plainPicture(m.emissiveMap)) return false
-  if (m.normalMap || m.bumpMap || m.displacementMap || m.roughnessMap || m.metalnessMap || m.aoMap || m.lightMap || m.alphaMap) return false
-  if (m.vertexColors || m.wireframe || m.userData.armorUniforms) return false
+  if (Array.isArray(m)) return 'material array'
+  if (!(m instanceof THREE.MeshStandardMaterial)) return 'not MeshStandardMaterial'
+  if (m instanceof THREE.MeshPhysicalMaterial) return 'physical'
+  if (!m.visible) return 'material hidden'
+  if (m.transparent) return 'transparent'
+  if (m.alphaTest !== 0 || m.alphaHash) return 'alpha cut'
+  if (m.stencilWrite) return 'stencil'
+  if (!m.map) return 'no color map'
+  if (!plainPicture(m.map)) return 'color map not plain'
+  if (!m.emissiveMap) return 'no emissive map'
+  if (!plainPicture(m.emissiveMap)) return 'emissive map not plain'
+  if (m.normalMap) return 'normal map'
+  if (m.bumpMap || m.displacementMap) return 'bump or displacement map'
+  if (m.roughnessMap || m.metalnessMap) return 'roughness or metalness map'
+  if (m.aoMap || m.lightMap || m.alphaMap) return 'ao, light or alpha map'
+  if (m.vertexColors) return 'vertex colors'
+  if (m.wireframe) return 'wireframe'
+  if (m.userData.armorUniforms) return 'armor uniforms'
   const g = mesh.geometry
-  if (!g.index || g.groups.length > 0 || g.drawRange.start !== 0 || g.drawRange.count !== Infinity) return false
-  if (Object.keys(g.morphAttributes).length > 0) return false
-  return g.hasAttribute('position') && !g.hasAttribute('cMacro')
+  if (!g.index) return 'not indexed'
+  if (g.groups.length > 0) return 'geometry groups'
+  if (g.drawRange.start !== 0 || g.drawRange.count !== Infinity) return 'draw range'
+  if (Object.keys(g.morphAttributes).length > 0) return 'morph attributes'
+  if (!g.hasAttribute('position')) return 'no position'
+  if (g.hasAttribute('cMacro')) return 'cMacro attribute'
+  return null
 }
 
 /** attributeSignature: an attribute's layout (size, normalization, array type), null when absent. */

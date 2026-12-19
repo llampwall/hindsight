@@ -265,6 +265,26 @@ workload whose savings would survive the handoff is isolated.
   (`theater.mjs install --priority above`, `theater.mjs priority above`); `window.__it3dPerfOn = true` for the GPU
   timers; look settings at defaults; tell the other sessions before a timing window; close the app you open; dist
   holds main's build.
+- Round 1's instruments (all off by default, `perf/frame-measure`):
+  - `window.__it3dFrames` (`frameRecord3d.ts`): `start(frames)`, `stop()`, `json()`. One raw row per drawn frame:
+    callback gap, script, render, readback (inside script), HUD shield / reticle / scope paint time and counts
+    (outside script), metered, film tick, a shader link, draws, drawing buffer, and the GPU frame or pass times
+    written back to the frame that issued them (the two timers alternate frames). `meta` holds the adapter, the
+    drawing buffer, the composer targets, every canvas's size and the knobs.
+  - `tools/perf-probes/frames.ps1` (one window: pause, follow, view, seek, variant, play, settle, record, save the
+    raw JSON and the late links), `frames-ab.ps1` (six ABBA pairs plus A/A repeats), `frames-analyze.mjs` (per
+    window: gap p50/p95/p99, late frames past two refreshes, the longest late streak, missed refreshes, script and
+    script plus HUD, GPU; per pair: deltas, the direction count, the A/A spread). Callback gaps are a proxy for
+    presentation.
+  - `window.__it3dPerfToggles.hudHold = true`: the shield, reticle and scope keep their last completed paint
+    (diagnostic only; the HUD freezes).
+  - `window.__it3dMultiDrawCensus = true`: the next frame's multi-draw calls per pass and batch, into
+    `__it3dMultiDrawCensusResult`: whether the extension is active, entries, nonzero, runs of equal ranges, runs
+    with consecutive instance ids, distinct ranges, the call's time, and whether the meter drew that frame.
+  - `window.__it3dDrawCensusMerge = true` with `window.__it3dDrawCensus = true`: the flag census also groups every
+    draw by merge key (pass, material type, program, render state, mesh kind, attribute layout, each map's
+    layout) with the group's draw time and why its meshes are not plain-batch candidates (`plainRejection`), in
+    the result's `merge`.
 - Picture: paused shots alternating off and on, every pair's PSNR (`tools/perf-probes/rpix3.ps1`); the first shot
   after a seek is still settling.
 - Older probes (`tools/perf-probes/`): `drawtime.js` (every `renderBufferDirect` by family, no pass key),

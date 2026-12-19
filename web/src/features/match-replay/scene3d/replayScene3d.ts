@@ -86,6 +86,8 @@ import { currentPerfToggles, installPerfToggles, installSceneCensus, PERF_TOGGLE
 import { setMapTerms } from './mapTerms3d'
 import { painterSortStable, programGroupSort, rendererProgramKey, type OpaqueSortItem } from './opaqueSort3d'
 import { perfMeasurementWanted } from './perfMeasure3d'
+import { frameColumn, frameRecorder, installFrameRecord } from './frameRecord3d'
+import { armMultiDrawCensus } from './multiDrawCensus3d'
 import { coverArrayUniforms } from './arrayUniformCache3d'
 import { PlayerHide } from './playerHide3d'
 import { FREE_CAMERA_SETTLE_FRAMES, glOcclusionOps, PlayerQueries } from './playerQuery3d'
@@ -199,6 +201,17 @@ export type PovStatus = 'alive' | 'dead' | 'unspawned' | 'none'
 // Free camera start: behind and above the followed player (u).
 /** Wall ms a screen frame gives the particle plays catching up after a seek (`beginGenCatchUp`). */
 const GEN_CATCH_UP_MS = 4
+/** The frame record's columns this scene writes (`frameRecord3d`). */
+const RECORD_READBACK = frameColumn('readback')
+const RECORD_RENDER = frameColumn('render')
+const RECORD_METERED = frameColumn('metered')
+const RECORD_TICK = frameColumn('tick')
+const RECORD_SEEKED = frameColumn('seeked')
+const RECORD_CALLS = frameColumn('calls')
+const RECORD_TRIS = frameColumn('tris')
+const RECORD_NEW_PROGRAMS = frameColumn('newPrograms')
+const RECORD_BUF_W = frameColumn('bufW')
+const RECORD_BUF_H = frameColumn('bufH')
 /** The free or orbit camera's step inside `act` (`effectCost3d`). */
 const CAMERA_COST = costRow('Camera', '*', 'free/orbit camera step')
 const FREE_BACK = 3
@@ -903,6 +916,9 @@ export class ReplayScene3d implements Replay3DExportSource {
         slow: { get: () => this.slowFrames.slow },
       })
       window.__it3dSlowFrames = this.slowWindow
+      // The raw frame record (`frameRecord3d`, `window.__it3dFrames`), off until started.
+      installFrameRecord()
+      frameRecorder.setMetaSource(() => this.frameRecordMeta())
     }
     this.exportScene = new ReplayExportScene3d({
       renderer: this.renderer, camera: this.camera, orbit: this.orbit, labels: this.labels,
@@ -2591,7 +2607,10 @@ export class ReplayScene3d implements Replay3DExportSource {
     // only after every command queued before it, so a read inside the HUD's paint, after this
     // scene's draws, waits on the whole frame's GPU work; a read here waits only on the previous
     // frame's, already run.
+    const recording = frameRecorder.active
+    const renderAt = recording ? performance.now() : 0
     landShieldReadbacks()
+    if (recording) frameRecorder.set(RECORD_READBACK, performance.now() - renderAt)
     if (this.exportScene.held) return this.lastStatus
     // The slow-frame log (`slowFrames3d`): the whole call is timed below (at every return), against
     // the previous call's start. The screen's frames only — the export's `render` returns above.
@@ -2679,6 +2698,12 @@ export class ReplayScene3d implements Replay3DExportSource {
     const finishDrawCensus = typeof window !== 'undefined' && window.__it3dDrawCensus === true
       ? armDrawCensusFrame(this.renderer, this.post.gpu, this.scene)
       : null
+    // The one-frame multi-draw census (`window.__it3dMultiDrawCensus = true`, `multiDrawCensus3d`): the
+    // batches' multi-draw entries per pass. Armed after the draw census and finished before it, so the
+    // two wrappers unwind in order when both run.
+    const finishMultiDrawCensus = typeof window !== 'undefined' && window.__it3dMultiDrawCensus === true
+      ? armMultiDrawCensus(this.renderer, this.post.gpu, () => this.lastFrameMetered)
+      : null
     if (filmTick && !top) this.lighting.updateShadows(frame) // the dynamic shadow pass redraws on ticks only (it already no-ops on a repeated frame)
     this.placePadGlow(top !== null, (frame * this.msPerFrame) / 1000, frame)
     const conesVisible = !top && knobs.lightCones
@@ -2754,6 +2779,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     }
     this.gpu.end()
     passGpu.endFrame()
+    finishMultiDrawCensus?.()
     finishDrawCensus?.() // the census frame is over: restore renderBufferDirect, write the result, reset the flag
     t = markStep(p, 4, t)
     this.labels.domElement.style.display = knobs.labels ? '' : 'none'
@@ -2772,8 +2798,57 @@ export class ReplayScene3d implements Replay3DExportSource {
     p.width = this.renderer.domElement.width
     p.height = this.renderer.domElement.height
     this.lastStatus = status
+    if (recording) this.noteRecordedFrame(renderAt, filmTick, slowSeeked)
     this.noteSlowFrame(slowAt, slowGap, frame, filmTick, slowSeeked)
     return status
+  }
+
+  /**
+   * noteRecordedFrame writes this frame's own numbers into the frame record's current row
+   * (`frameRecord3d`): the whole `render` call from its first line (the readback landing included),
+   * the raw steps, the meter and the film tick, the draws, a shader link, the drawing buffer. Called
+   * only while the record runs; before `noteSlowFrame`, which moves the program count on.
+   */
+  private noteRecordedFrame(renderAt: number, filmTick: boolean, seeked: boolean): void {
+    const r = frameRecorder
+    const info = this.renderer.info
+    r.set(RECORD_RENDER, performance.now() - renderAt)
+    r.steps(this.profile.raw)
+    r.set(RECORD_METERED, this.lastFrameMetered ? 1 : 0)
+    r.set(RECORD_TICK, filmTick ? 1 : 0)
+    r.set(RECORD_SEEKED, seeked ? 1 : 0)
+    r.set(RECORD_CALLS, info.render.calls)
+    r.set(RECORD_TRIS, info.render.triangles)
+    r.set(RECORD_NEW_PROGRAMS, (info.programs?.length ?? 0) - this.slowPrevPrograms)
+    r.set(RECORD_BUF_W, this.renderer.domElement.width)
+    r.set(RECORD_BUF_H, this.renderer.domElement.height)
+  }
+
+  /** The facts the frame record keeps from its start (`frameRecord3d`): the drawing buffer, the composer's targets, the adapter. */
+  private frameRecordMeta(): Record<string, unknown> {
+    const gl = this.renderer.getContext()
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info') as { UNMASKED_RENDERER_WEBGL: number } | null
+    const target = (t: THREE.WebGLRenderTarget | null | undefined) => (t ? { w: t.width, h: t.height, samples: t.samples, type: t.texture.type } : null)
+    const composer = this.post.composer as unknown as { renderTarget1?: THREE.WebGLRenderTarget; renderTarget2?: THREE.WebGLRenderTarget }
+    const canvases = typeof document === 'undefined' ? [] : Array.from(document.querySelectorAll('canvas'), (c) => ({
+      w: c.width, h: c.height, cssW: c.clientWidth, cssH: c.clientHeight, label: c.getAttribute('aria-label') ?? c.dataset.shieldScreen ?? c.className ?? '',
+    }))
+    return {
+      adapter: dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : null,
+      multiDraw: this.renderer.extensions.has('WEBGL_multi_draw'),
+      timerQuery: this.renderer.extensions.has('EXT_disjoint_timer_query_webgl2'),
+      pixelRatio: this.renderer.getPixelRatio(),
+      devicePixelRatio: typeof window === 'undefined' ? null : window.devicePixelRatio,
+      drawingBuffer: { w: gl.drawingBufferWidth, h: gl.drawingBufferHeight },
+      canvas: { w: this.renderer.domElement.width, h: this.renderer.domElement.height, cssW: this.renderer.domElement.clientWidth, cssH: this.renderer.domElement.clientHeight },
+      composerTargets: [target(composer.renderTarget1), target(composer.renderTarget2)],
+      canvases,
+      view: this.view,
+      mode: this.mode,
+      perfOn: perfMeasurementWanted(),
+      toggles: typeof window === 'undefined' ? null : { ...window.__it3dPerfToggles },
+      userAgent: typeof navigator === 'undefined' ? null : navigator.userAgent,
+    }
   }
 
   /** The view key's exposure step, held with hysteresis (`viewKey`). */
@@ -3351,6 +3426,8 @@ export class ReplayScene3d implements Replay3DExportSource {
 
   dispose(): void {
     if (this.disposed) return
+    frameRecorder.stop()
+    frameRecorder.setMetaSource(null) // the source holds this scene: a closed match must not stay reachable through it
     this.releaseHudWarm()
     this.disposeParts() // before the flag: it calls the setters below with null itself
     this.disposed = true

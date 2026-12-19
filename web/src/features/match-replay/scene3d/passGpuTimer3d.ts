@@ -16,6 +16,7 @@
  */
 import type * as THREE from 'three'
 
+import { frameRecorder } from './frameRecord3d'
 import { PASS_COST_NAMES, type PassCostName } from './renderProfile3d'
 
 /** The query operations the book needs (WebGL2's, or a test's stand-in). */
@@ -56,6 +57,14 @@ export class PassTimeBook<Q> {
   private segCount = 0
   private readonly frameSegs: Int16Array
   private readonly frameBroken: Uint8Array
+  /** Each frame in flight's tag (`beginFrame`'s, the frame record's id; -1 untagged). */
+  private readonly frameTag: Int32Array
+  private curTag = -1
+  /**
+   * Called with each kept frame's raw sums (ms per slot, `seen` 1 where timed) before they are
+   * smoothed, and its tag: the frame record's (`frameRecord3d`) per-frame GPU columns.
+   */
+  onFrame: ((tag: number, sums: Float64Array, seen: Uint8Array) => void) | null = null
   private frameHead = 0
   private frameCount = 0
   private readonly stack = new Int16Array(DEPTH)
@@ -77,6 +86,7 @@ export class PassTimeBook<Q> {
     this.segSlot = new Int16Array(PASS_GPU_SEGMENTS)
     this.frameSegs = new Int16Array(PASS_GPU_FRAMES)
     this.frameBroken = new Uint8Array(PASS_GPU_FRAMES)
+    this.frameTag = new Int32Array(PASS_GPU_FRAMES).fill(-1)
   }
 
   /** The smoothed time of `slot` (ms), undefined until it is first timed or after `forget`. */
@@ -90,12 +100,13 @@ export class PassTimeBook<Q> {
     this.avg[slot] = Number.NaN
   }
 
-  /** beginFrame reads the finished frames, then times this one when `on` (and a frame slot is free). */
-  beginFrame(on: boolean): void {
+  /** beginFrame reads the finished frames, then times this one when `on` (and a frame slot is free); `tag` is handed back with its sums (`onFrame`). */
+  beginFrame(on: boolean, tag = -1): void {
     if (this.timing) this.endFrame()
     this.collect()
     if (!on || this.frameCount >= PASS_GPU_FRAMES) return
     this.timing = true
+    this.curTag = tag
     this.broken = false
     this.curSegs = 0
     this.depth = 0
@@ -110,6 +121,7 @@ export class PassTimeBook<Q> {
     const i = (this.frameHead + this.frameCount) % PASS_GPU_FRAMES
     this.frameSegs[i] = this.curSegs
     this.frameBroken[i] = this.broken ? 1 : 0
+    this.frameTag[i] = this.curTag
     this.frameCount++
     this.timing = false
   }
@@ -209,8 +221,10 @@ export class PassTimeBook<Q> {
       }
       this.segHead = (this.segHead + segs) % PASS_GPU_SEGMENTS
       this.segCount -= segs
+      const tag = this.frameTag[this.frameHead]
       this.frameHead = (this.frameHead + 1) % PASS_GPU_FRAMES
       this.frameCount--
+      if (keep && this.onFrame) this.onFrame(tag, this.sum, this.seen)
       if (keep) this.average()
     }
   }
@@ -241,6 +255,9 @@ export class PassCpuBook {
   private depth = 0
   private since = 0
   private timing = false
+
+  /** Called at each timed frame's end with its raw sums (ms per slot, `seen` 1 where timed), before smoothing. */
+  onFrame: ((sums: Float64Array, seen: Uint8Array) => void) | null = null
 
   constructor(slots: number) {
     this.avg = new Float64Array(slots).fill(Number.NaN)
@@ -281,6 +298,7 @@ export class PassCpuBook {
     this.charge(now)
     this.depth = 0
     this.timing = false
+    if (this.onFrame) this.onFrame(this.sum, this.seen)
     for (let s = 0; s < this.avg.length; s++) {
       const a = this.avg[s]
       if (this.seen[s]) this.avg[s] = Number.isNaN(a) ? this.sum[s] : a + (this.sum[s] - a) * PASS_GPU_SMOOTHING
@@ -342,12 +360,19 @@ export class PassGpuTimer {
           remove: (q) => gl.deleteQuery(q),
         }, PASS_COST_NAMES.length)
       : null
+    // The frame record (`frameRecord3d`): each kept frame's raw GPU sums by the id of the frame that
+    // issued them, and each recorded frame's CPU sums.
+    if (this.book) this.book.onFrame = (tag, sums, seen) => { if (tag >= 0) frameRecorder.gpuPasses(tag, sums, seen) }
+    this.cpu.onFrame = (sums, seen) => { if (frameRecorder.active) frameRecorder.cpuPasses(sums, seen) }
   }
 
-  /** beginFrame: `on`, this frame's passes are timed. */
+  /**
+   * beginFrame: `on`, this frame's passes are timed on the GPU (and the main thread). While the frame
+   * record runs, the main thread's pass times are taken on every frame (they need no query).
+   */
   beginFrame(on: boolean): void {
-    this.book?.beginFrame(on)
-    this.cpu.beginFrame(on, performance.now())
+    this.book?.beginFrame(on, on && frameRecorder.active ? frameRecorder.currentId : -1)
+    this.cpu.beginFrame(on || frameRecorder.active, performance.now())
   }
 
   endFrame(): void {

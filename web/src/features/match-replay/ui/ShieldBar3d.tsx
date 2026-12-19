@@ -15,6 +15,12 @@ import { alertArtOf, type ShieldAlertArt } from './shieldAlertPaint'
 import { paintShieldScreen, shieldInks, shieldScreenRegion } from './shieldScreenPaint'
 import { canvasUnitPx, CPU_2D, paintWarped } from './hudWarpPaint'
 import { useReplay3dUiBloom } from '../settings/useReplay3dUiBloom'
+import { frameColumn, frameRecorder, hudPaintEnd, hudPaintStart } from '../scene3d/frameRecord3d'
+import { hudHoldOn } from '../scene3d/perfToggles3d'
+
+/** The frame record's shield columns (`frameRecord3d`): paints that completed, and those whose GPU raster was behind. */
+const RECORD_SHIELD_DONE = frameColumn('hudShieldDone')
+const RECORD_SHIELD_BEHIND = frameColumn('hudShieldBehind')
 
 /** A bitmap loaded once for every shield bar. */
 function loadOnce(url: string): HTMLImageElement {
@@ -136,7 +142,14 @@ export function ShieldScreen3d({ fraction, state, flash, chase, label, health = 
   const flatRef = useRef<HTMLCanvasElement | null>(null)
   // The frame a repaint is queued for while a GPU composite is behind (`takeShieldRasterBehind`).
   const behindFrameRef = useRef(0)
+  // The frame record times every paint (`frameRecord3d`, outside the frame loop's script time); the
+  // `hudHold` diagnostic keeps the last completed paint and skips new ones (FRAME-RATE.md, Round 1).
   paintRef.current = () => {
+    if (paintedRef.current && hudHoldOn()) return
+    const t0 = hudPaintStart()
+    try { paint() } finally { hudPaintEnd('shield', t0) }
+  }
+  const paint = () => {
     const canvas = ref.current
     if (!canvas) return
     const dpr = window.devicePixelRatio || 1
@@ -199,12 +212,14 @@ export function ShieldScreen3d({ fraction, state, flash, chase, label, health = 
     // The bar's or the strip's GPU composite answered an older raster (its readback is asynchronous):
     // painted, but not kept, and painted again next frame until the raster of these inputs lands.
     if (takeShieldRasterBehind()) {
+      if (frameRecorder.active) frameRecorder.add(RECORD_SHIELD_BEHIND, 1)
       if (!behindFrameRef.current && typeof requestAnimationFrame === 'function') {
         behindFrameRef.current = requestAnimationFrame(() => { behindFrameRef.current = 0; paintRef.current() })
       }
       return
     }
     paintedRef.current = key
+    if (frameRecorder.active) frameRecorder.add(RECORD_SHIELD_DONE, 1)
   }
   useEffect(() => () => {
     if (behindFrameRef.current && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(behindFrameRef.current)

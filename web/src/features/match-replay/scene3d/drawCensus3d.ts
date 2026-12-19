@@ -38,6 +38,7 @@
 import type * as THREE from 'three'
 
 import { levelReflectionValue } from './bakedLightShader'
+import { plainRejection } from './plainBatch3d'
 
 /** The hash's fields, in order: what two materials must match for their content to be equal. */
 export const CONTENT_FIELDS = [
@@ -364,6 +365,9 @@ declare global {
     /** With the flag census running, `true` also records why the materials sharing a program are
      *  distinct (`whyMaterialsDistinct`, `theater.mjs draws --why`). Reset to `false` when it finishes. */
     __it3dDrawCensusWhy?: boolean
+    /** With the flag census running, `true` also groups the draws by merge key and prices each group
+     *  (`aggregateMerge`, the result's `merge`). Reset to `false` when it finishes. */
+    __it3dDrawCensusMerge?: boolean
   }
 }
 
@@ -500,6 +504,118 @@ export interface FrameCensusResult {
   /** Per (pass, program) used by 2 or more materials: what differs between them (`whyMaterialsDistinct`).
    *  Present only when the census ran with `window.__it3dDrawCensusWhy = true` (`theater.mjs draws --why`). */
   why?: ProgramWhyRow[]
+  /** The draws grouped by everything that decides whether they could merge (`mergeKeyOf`), each group
+   *  priced by its draws' CPU time. Present only with `window.__it3dDrawCensusMerge = true`. */
+  merge?: MergeGroupRow[]
+}
+
+// ---- the residual-material census (the flag census's merge form, FRAME-RATE.md Round 1) ----
+//
+// "77 plain map MeshStandardMaterial draws" was a family count with no pass or program in its key. This
+// form groups every draw by what decides whether two draws could share one merged draw: the pass, the
+// material type and program, the render state (side, blend, depth, alpha cut, stencil, clipping, order),
+// the mesh kind and attribute layout, and each bound map's layout (format, type, size, color space,
+// sampler). Draws with the same key differ only in values a table could carry. Each group is priced
+// by its draws' own `renderBufferDirect` time on the census frame (the census's wrapper adds to that
+// time evenly, so the ranking holds; the absolute figure is an upper bound), and names why its meshes
+// stayed out of the plain batch (`plainRejection`).
+
+/** The map slots whose layout enters the merge key. */
+export const MERGE_MAP_SLOTS = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap', 'alphaMap', 'lightMap', 'envMap', 'specularMap', 'bumpMap'] as const
+
+/** textureLayout: a texture's layout as the key compares it (not its content): kind, format, type, size, color space, sampler. */
+export function textureLayout(t: THREE.Texture | null | undefined): string {
+  if (!t) return ''
+  const x = t as THREE.Texture & { isCompressedTexture?: boolean; isDataArrayTexture?: boolean; isCompressedArrayTexture?: boolean; isCubeTexture?: boolean; mipmaps?: { width?: number; height?: number }[] }
+  const img = (t.image ?? {}) as { width?: number; height?: number; depth?: number }
+  const w = img.width ?? x.mipmaps?.[0]?.width ?? 0
+  const h = img.height ?? x.mipmaps?.[0]?.height ?? 0
+  const kind = x.isCubeTexture ? 'cube' : x.isCompressedArrayTexture ? 'carray' : x.isDataArrayTexture ? 'array' : x.isCompressedTexture ? 'comp' : '2d'
+  return `${kind}:${t.format}:${t.type}:${w}x${h}${img.depth ? `x${img.depth}` : ''}:${t.colorSpace}:${t.wrapS}/${t.wrapT}:${t.minFilter}/${t.magFilter}:${t.anisotropy}`
+}
+
+/**
+ * mergeKeyOf: the key two draws must share to be drawn by one merged draw with a value table: the
+ * pass, the material type, the bound program, the render state, the mesh kind, the attribute layout
+ * and each map slot's texture layout. Defensive reads: the census must never break the draw.
+ */
+export function mergeKeyOf(pass: string, program: string, object: THREE.Object3D, material: THREE.Material, geometry: THREE.BufferGeometry): string {
+  const m = material as THREE.Material & Record<string, unknown>
+  const kind = (object as { isSkinnedMesh?: boolean }).isSkinnedMesh ? 'skinned' : (object as { isInstancedMesh?: boolean }).isInstancedMesh ? 'instanced' : (object as { isBatchedMesh?: boolean }).isBatchedMesh ? 'batched' : object.type
+  const state = [
+    material.side, material.transparent, material.blending, material.depthTest, material.depthWrite, material.depthFunc,
+    material.alphaTest > 0, (m.alphaHash as boolean | undefined) ?? false, material.stencilWrite, material.clippingPlanes?.length ?? 0,
+    material.polygonOffset, material.colorWrite, object.renderOrder, (m.vertexColors as boolean | undefined) ?? false,
+  ].join(',')
+  const attrs = Object.keys(geometry.attributes).sort().map((n) => {
+    const a = geometry.getAttribute(n) as THREE.BufferAttribute
+    return `${n}:${a.itemSize}:${a.normalized}:${(a.array as { constructor: { name: string } } | undefined)?.constructor.name ?? '?'}`
+  }).join(',')
+  const maps = MERGE_MAP_SLOTS.map((slot) => {
+    const t = m[slot] as THREE.Texture | null | undefined
+    return t ? `${slot}=${textureLayout(t)}` : ''
+  }).filter(Boolean).join(';')
+  return `${pass}|${material.type}|${program}|${state}|${kind}|${attrs}|${maps}`
+}
+
+/** One draw of the merge census. */
+export interface MergeDrawRecord {
+  pass: string
+  key: string
+  material: string
+  object: string
+  name: string
+  triangles: number
+  /** The draw's own `renderBufferDirect` time on the census frame, ms. */
+  ms: number
+  /** Why the mesh is not a plain-batch candidate (`plainRejection`), 'candidate' when it is one. */
+  plain: string
+}
+
+/** One group of the merge census: draws that share a merge key. */
+export interface MergeGroupRow {
+  pass: string
+  materialType: string
+  draws: number
+  materials: number
+  objects: number
+  triangles: number
+  ms: number
+  /** The plain batch's verdicts on the group's draws, most first. */
+  plain: { reason: string; draws: number }[]
+  examples: string[]
+  key: string
+}
+
+/** The merge census keeps this many groups, costliest first. */
+export const MERGE_TOP_N = 60
+
+/** aggregateMerge: the merge census's arithmetic, pure: groups by key, costliest first. */
+export function aggregateMerge(records: readonly MergeDrawRecord[], top = MERGE_TOP_N): MergeGroupRow[] {
+  const groups = new Map<string, { pass: string; materials: Set<string>; objects: Set<string>; draws: number; triangles: number; ms: number; plain: Map<string, number>; names: Map<string, number> }>()
+  for (const r of records) {
+    let g = groups.get(r.key)
+    if (!g) groups.set(r.key, (g = { pass: r.pass, materials: new Set(), objects: new Set(), draws: 0, triangles: 0, ms: 0, plain: new Map(), names: new Map() }))
+    g.draws++
+    g.materials.add(r.material)
+    g.objects.add(r.object)
+    g.triangles += r.triangles
+    g.ms += r.ms
+    g.plain.set(r.plain, (g.plain.get(r.plain) ?? 0) + 1)
+    if (r.name) g.names.set(r.name, (g.names.get(r.name) ?? 0) + 1)
+  }
+  return [...groups.entries()].map(([key, g]) => ({
+    pass: g.pass,
+    materialType: key.split('|')[1] ?? '',
+    draws: g.draws,
+    materials: g.materials.size,
+    objects: g.objects.size,
+    triangles: Math.round(g.triangles),
+    ms: Math.round(g.ms * 1000) / 1000,
+    plain: [...g.plain.entries()].sort((a, b) => b[1] - a[1]).map(([reason, draws]) => ({ reason, draws })),
+    examples: [...g.names.entries()].sort((a, b) => b[1] - a[1]).slice(0, EXAMPLES_N).map(([n]) => n),
+    key,
+  })).sort((a, b) => b.ms - a.ms).slice(0, top)
 }
 
 /**
@@ -923,8 +1039,37 @@ export function armDrawCensusFrame(renderer: THREE.WebGLRenderer, passSource: Pa
   // Held for the frame in progress only; nothing is kept after the census finishes.
   const why = typeof window !== 'undefined' && window.__it3dDrawCensusWhy === true
   const whyGroups = new Map<string, Map<string, { materials: Map<string, THREE.Material>; sampleObject: THREE.Object3D | null; sampleMaterial: THREE.Material | null }>>()
+  // The merge form, only when asked: each draw's merge key, its own time and the plain batch's verdict.
+  const merge = typeof window !== 'undefined' && window.__it3dDrawCensusMerge === true
+  const mergeRecords: MergeDrawRecord[] = []
   renderer.renderBufferDirect = function (this: THREE.WebGLRenderer, ...args: Parameters<typeof original>) {
+    const t0 = merge ? performance.now() : 0
     const ret = base.apply(this, args)
+    const ms = merge ? performance.now() - t0 : 0
+    if (merge) {
+      try {
+        const material = args[3] as THREE.Material | THREE.Material[] | null | undefined
+        const object = args[4] as THREE.Object3D | null | undefined
+        const geometry = args[2] as THREE.BufferGeometry | null | undefined
+        if (material && object && geometry) {
+          const m0 = Array.isArray(material) ? material[0] : material
+          const pass = passSource.currentPass()
+          const program = (renderer.properties.get(m0) as { currentProgram?: { cacheKey?: string; id?: number } } | undefined)?.currentProgram
+          mergeRecords.push({
+            pass,
+            key: mergeKeyOf(pass, String(program?.id ?? ''), object, m0, geometry),
+            material: m0.uuid,
+            object: object.uuid,
+            name: object.name || m0.name,
+            triangles: trianglesOf(geometry, object),
+            ms,
+            plain: plainRejection(object) ?? 'candidate',
+          })
+        }
+      } catch {
+        // the census must never break the draw
+      }
+    }
     try {
       const material = args[3] as THREE.Material | THREE.Material[] | null | undefined
       const object = args[4] as THREE.Object3D | null | undefined
@@ -981,6 +1126,10 @@ export function armDrawCensusFrame(renderer: THREE.WebGLRenderer, passSource: Pa
         // the census must never break the draw
       }
       window.__it3dDrawCensusWhy = false
+    }
+    if (merge) {
+      try { result.merge = aggregateMerge(mergeRecords) } catch { /* the census must never break the draw */ }
+      window.__it3dDrawCensusMerge = false
     }
     window.__it3dDrawCensusResult = result
     window.__it3dDrawCensus = false

@@ -46,6 +46,8 @@ import { useReplay3dReticleOutline } from '../settings/useReplay3dReticleOutline
 import { useReplay3dHudOpacity } from '../settings/useReplay3dHudOpacity'
 import { useKillFeedShown, useScoreBarShown } from '../settings/useReplayOverlays'
 import { FollowedNameplate3d } from './FollowedNameplate3d'
+import { hudPaintEnd, hudPaintStart } from '../scene3d/frameRecord3d'
+import { hudHoldOn } from '../scene3d/perfToggles3d'
 
 
 // The game's HUD faces (Normative Pro by default), registered once; until they load, and on
@@ -257,8 +259,11 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
   const reticleLightRef = useRef<HTMLCanvasElement | null>(null)
   const reticlePaint = useRef<() => void>(() => {})
   useRepaintOnResize(reticleCanvasRef, reticlePaint, !!gameReticle)
+  // The frame record times each paint (`frameRecord3d`, outside the frame loop's script time); the
+  // `hudHold` diagnostic keeps the last paint and skips new ones (FRAME-RATE.md, Round 1).
+  const reticleHeld = useRef(false)
   useEffect(() => {
-    reticlePaint.current = () => {
+    const paintReticle = () => {
     const canvas = reticleCanvasRef.current
     if (!canvas) { sceneRef?.current?.hudLight('reticle', null, null, 0); return }
     const dpr = window.devicePixelRatio || 1
@@ -277,6 +282,12 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
     const lit = gameReticle ? paintReticleScreen(ctx, gameReticle.prims, w / 2, h / 2, gameReticleScale(h), reticleImage, light) : false
     // The reticle's added light goes to the 3D view (`hudLight3d`), at the HUD Opacity.
     sceneRef?.current?.hudLight('reticle', lit ? reticleLightRef.current : null, canvas, hudAlpha)
+    reticleHeld.current = true
+    }
+    reticlePaint.current = () => {
+      if (reticleHeld.current && hudHoldOn()) return
+      const t0 = hudPaintStart()
+      try { paintReticle() } finally { hudPaintEnd('reticle', t0) }
     }
     reticlePaint.current()
   }, [gameReticle, hudAlpha, sceneRef, hudAssets, scene])
@@ -287,8 +298,9 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
   const scopeLightRef = useRef<HTMLCanvasElement | null>(null)
   const scopePaint = useRef<() => void>(() => {})
   useRepaintOnResize(scopeCanvasRef, scopePaint, !!gameScope)
+  const scopeHeld = useRef(false)
   useEffect(() => {
-    scopePaint.current = () => {
+    const paintScope = () => {
     const canvas = scopeCanvasRef.current
     if (!canvas) { sceneRef?.current?.hudLight('scope', null, null, 0); return }
     const dpr = window.devicePixelRatio || 1
@@ -309,6 +321,12 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
     // canvas (hidden) is its covering layer, laid under the light there, so it never paints over light
     // already added. The scope screen keeps its full opacity under the HUD Opacity setting, as in the game.
     sceneRef?.current?.hudLight('scope', gameScope ? scopeLightRef.current : null, canvas, 1, gameScope ? canvas : null)
+    scopeHeld.current = true
+    }
+    scopePaint.current = () => {
+      if (scopeHeld.current && hudHoldOn()) return
+      const t0 = hudPaintStart()
+      try { paintScope() } finally { hudPaintEnd('scope', t0) }
     }
     scopePaint.current()
   }, [gameScope, sceneRef, hudAssets, scene])

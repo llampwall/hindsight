@@ -49,6 +49,9 @@ import { readStoredFlag, subscribePreference, subscribeReset } from '../settings
  *  - mapLampShadows, mapLampGobos: the lamp loop's static shadow tile taps and gobo taps (mapTerms3d uMapTermsC.x, .y)
  *  - mapCull: on by default; on, the instanced map batches and their prepass and back siblings draw the main scene
  *    pass from their own list, the hidden placed objects' entries at 0 (`mapCull3d`); off, three's list
+ *  - hudHold: off by default, a diagnostic only (docs/FRAME-RATE.md, Round 1's HUD ceiling); on, the
+ *    shield screen, the reticle and the scope sight screen keep their last completed paint and skip new
+ *    paints (and so their uploads and shield readbacks) while the replay goes on: the HUD freezes
  *  - pixelRatio: a number forces the drawing buffer's pixel ratio; null keeps the view's own
  */
 
@@ -89,6 +92,7 @@ export interface PerfToggles {
   mapLampShadows: boolean
   mapLampGobos: boolean
   mapCull: boolean
+  hudHold: boolean
   pixelRatio: number | null
 }
 
@@ -133,10 +137,11 @@ export const PERF_TOGGLES_DEFAULT: Readonly<PerfToggles> = Object.freeze({
   // On by default from 2026-12-18 (Jordan): the instanced batches' own draw list (`mapCull3d`), every map's
   // batches registered (plants, Forge layer batches); off draws three's list.
   mapCull: true,
+  hudHold: false,
   pixelRatio: null,
 })
 
-const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'mapCull'] as const
+const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'mapCull', 'hudHold'] as const
 
 /** The pixel ratios accepted from the console. */
 const RATIO_MIN = 0.25
@@ -166,6 +171,11 @@ export function installPerfToggles(): void {
 /** rayVerifyOn: the console's `rayVerify` knob now (read at each map ray cast, without a full read of the knobs). */
 export function rayVerifyOn(): boolean {
   return typeof window !== 'undefined' && window.__it3dPerfToggles?.rayVerify === true
+}
+
+/** hudHoldOn: the console's `hudHold` knob now (read at each HUD paint, without a full read of the knobs). */
+export function hudHoldOn(): boolean {
+  return typeof window !== 'undefined' && window.__it3dPerfToggles?.hudHold === true
 }
 
 /** casterVerifyOn: the console's `casterVerify` knob now (read at each sight cast, without a full read of the knobs). */
