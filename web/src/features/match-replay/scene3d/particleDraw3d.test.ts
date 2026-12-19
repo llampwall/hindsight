@@ -9,6 +9,7 @@ import {
   blackWhiteOf,
   cameraOffsetOf,
   cameraOffsetShift,
+  depthFadeInscatterOf,
   edgeFadeAt,
   edgeFadeOf,
   type EffectFiles,
@@ -214,29 +215,41 @@ describe('materialOf: the traced recipes (Library 0facd51)', () => {
     flame.render.appearance = 0x85
     const m = materialOf(flame, files, 'facing')
     expect(m?.defines.COLOR_DEPTH_FADE).toBe('')
-    expect(m?.defines.PLASMA_DEPTH_FADE).toBeUndefined()
-    expect(m?.uniforms.uPlasmaFade.value.toArray()).toEqual([1, 0, 1, 1])
+    expect(m?.defines.PLASMA_DEPTH_FADE).toBe(undefined)
+    // Blend 9 binds engine-constants entry 2 (ecInscatterScale 0): the color fades (w 0).
+    expect(m?.uniforms.uPlasmaFade.value.toArray()).toEqual([1, 0, 1, 0])
     expect(m?.uniforms.uWaterDepth).toBe(sharedWaterSnapshot().uniforms.uWaterDepth)
     flame.render.constants = {}
     expect(materialOf(flame, files, 'facing')?.defines.COLOR_DEPTH_FADE).toBeUndefined()
   })
 
   it('fades the sprite program e478aa64 color by its DepthFadeRange (the Spike glow c862e267, 1e0b2286 L684-735)', () => {
-    const glow = system('e478aa64', 'sprite', 3)
+    const glow = system('e478aa64', 'sprite', 1)
+    glow.render.blendMode = 3
     glow.render.textures = [tex('baseTexture')]
-    glow.render.constants = { DepthFadeRange: [0.1], DepthFadeExponent: [1] }
+    glow.render.constants = { DepthFadeRange: [0.8], DepthFadeExponent: [1] }
     glow.render.appearance = 0x80
     expect(materialOf(glow, files, 'facing')?.defines.COLOR_DEPTH_FADE).toBeUndefined()
     glow.render.appearance = 0x84
     const m = materialOf(glow, files, 'facing')
     expect(m?.defines.COLOR_DEPTH_FADE).toBe('')
-    expect(m?.uniforms.uPlasmaFade.value.toArray()).toEqual([expect.closeTo(0.1, 9), 0, 1, 1])
+    // The tag's own range (0.8 wu); blend 3 binds entry 1 (ecInscatterScale 1): the alpha fades (w 1).
+    expect(m?.uniforms.uPlasmaFade.value.toArray()).toEqual([expect.closeTo(0.8, 6), 0, 1, 1])
+    // The same shader drawn additive (rank 9) fades its color instead.
+    glow.render.blendMode = 9
+    expect(materialOf(glow, files, 'facing')?.uniforms.uPlasmaFade.value.w).toBe(0)
+    glow.render.blendMode = 3
     expect(m?.uniforms.uWaterDepth).toBe(sharedWaterSnapshot().uniforms.uWaterDepth)
     // DepthFadeAsVCoord forces e478aa64's fade to 1; a range of 0 (the starburst c18204c9) has none.
     glow.render.constants = { DepthFadeRange: [0.1], DepthFadeAsVCoord: [1] }
     expect(materialOf(glow, files, 'facing')?.defines.COLOR_DEPTH_FADE).toBeUndefined()
     glow.render.constants = { DepthFadeRange: [0] }
     expect(materialOf(glow, files, 'facing')?.defines.COLOR_DEPTH_FADE).toBeUndefined()
+    // The lerp pair of the listings: rgb x lerp(1, fade, 1 - k), a x lerp(1, fade, k).
+    expect(m?.fragmentShader).toContain('color *= mix(1.0, depthFade, 1.0 - uPlasmaFade.w);')
+    expect(m?.fragmentShader).toContain('o *= mix(1.0, depthFade, uPlasmaFade.w);')
+    // ecInscatterScale per rank (sweep-blend.md section 4): 0 on the additive ranks 1 and 9 only.
+    expect([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(depthFadeInscatterOf)).toEqual([1, 0, 1, 1, 1, 1, 1, 1, 1, 0, 1])
     // Another sprite-core shader keeps no fade.
     const other = system('9b1c511e', 'sprite', 3)
     other.render.textures = [tex('baseTexture')]
