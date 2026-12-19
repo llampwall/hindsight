@@ -42,6 +42,7 @@ export const retainedState = {
 
 export interface RetainedFrameStats {
   drawn: number
+  adopted: number
   fallback: number
   diverted: number
   programs: number
@@ -57,7 +58,7 @@ export interface RetainedCounters {
   patched: boolean
 }
 
-const emptyStats = (): RetainedFrameStats => ({ drawn: 0, fallback: 0, diverted: 0, programs: 0, blockMs: 0 })
+const emptyStats = (): RetainedFrameStats => ({ drawn: 0, adopted: 0, fallback: 0, diverted: 0, programs: 0, blockMs: 0 })
 
 export const retainedCounters: RetainedCounters = { drawn: 0, fallback: {}, blocks: 0, lastFrame: emptyStats(), frame: emptyStats(), patched: false }
 
@@ -158,8 +159,10 @@ export class ProgramPlans {
   join(program: object, material: object, uniforms: Record<string, unknown>, list: readonly UniformEntry[]): void {
     let p = this.progs.get(program)
     if (!p) this.progs.set(program, (p = { mats: new Map(), shared: new Map(), gen: 0 }))
+    // three rebuilds a material's list on every program switch; for one program and one uniforms object
+    // it holds the same entries, so only a new member or new uniforms change the shared set
     const had = p.mats.get(material)
-    if (had && had.uniforms === uniforms && had.list === list) return
+    if (had && had.uniforms === uniforms) { had.list = list; return }
     p.mats.set(material, { uniforms, list })
     const seen = new Map<string | number, number>()
     const shared = new Map<string | number, unknown>()
@@ -206,16 +209,46 @@ interface ProgramUniforms {
 interface Program { id: number; program: WebGLProgram; getUniforms(): ProgramUniforms }
 interface UploadCtor { upload(gl: WebGL2RenderingContext, seq: readonly unknown[], values: Uniforms, textures: unknown): void }
 interface Textures { resetTextureUnits(): void }
+/** three's WebGLLights state: the arrays its `getProgram` points a lit material's light uniforms at. */
+type LightsState = { version: number } & Record<string, unknown>
 interface Internals {
-  readonly renderState: { state: { lights: { state: { version: number } } } } | null
+  readonly renderState: { state: { lights: { state: LightsState } } } | null
   readonly textures: Textures
   currentMaterialId: number
 }
 interface RenderList { push: (...a: unknown[]) => void; __it3dRetained?: boolean }
 
-/** What three left for one (object, material or group) at its last own draw. */
+/** three's `getProgram` light wiring: material uniform -> lights state field. */
+const LIGHT_WIRING: readonly [string, string][] = [
+  ['ambientLightColor', 'ambient'], ['lightProbe', 'probe'], ['directionalLights', 'directional'],
+  ['directionalLightShadows', 'directionalShadow'], ['spotLights', 'spot'], ['spotLightShadows', 'spotShadow'],
+  ['rectAreaLights', 'rectArea'], ['ltc_1', 'rectAreaLTC1'], ['ltc_2', 'rectAreaLTC2'], ['pointLights', 'point'],
+  ['pointLightShadows', 'pointShadow'], ['hemisphereLights', 'hemi'], ['directionalShadowMap', 'directionalShadowMap'],
+  ['directionalShadowMatrix', 'directionalShadowMatrix'], ['spotShadowMap', 'spotShadowMap'], ['spotLightMatrix', 'spotLightMatrix'],
+  ['spotLightMap', 'spotLightMap'], ['pointShadowMap', 'pointShadowMap'], ['pointShadowMatrix', 'pointShadowMatrix'],
+]
+
+/**
+ * What three left for one (object, material or group) at its last own draw: the program and everything
+ * three's `needsProgramChange` compares, as they were then. A material three switches to another
+ * program for another object (an instanced or batched sibling sharing it) is switched back to this one,
+ * as three's own program cache hit does (`adopt`), when the inputs still match.
+ */
 interface Rec {
   program: Program
+  uniforms: Uniforms
+  list: UniformEntry[]
+  matVersion: number
+  needsLights: boolean
+  lightsVersion: number
+  colorSpace: string
+  toneMapping: number
+  fog: unknown
+  environment: unknown
+  envMapRotation: unknown
+  numClippingPlanes: number
+  vertexAlphas: boolean
+  vertexTangents: boolean
   geometry: THREE.BufferGeometry
   group: unknown
   vao: WebGLVertexArrayObject | null
@@ -379,8 +412,22 @@ export function installRetained(renderer: THREE.WebGLRenderer): void {
     const attrNames = Object.keys(geometry.attributes)
     let per = recs.get(object)
     if (!per) recs.set(object, (per = new Map()))
+    const x = mp as MatProps & { environment?: unknown; envMapRotation?: unknown }
     per.set(group ?? material, {
       program,
+      uniforms: mp.uniforms,
+      list: mp.uniformsList,
+      matVersion: mp.__version ?? -1,
+      needsLights: mp.needsLights === true,
+      lightsVersion: mp.lightsStateVersion ?? -1,
+      colorSpace: mp.outputColorSpace ?? '',
+      toneMapping: mp.toneMapping ?? -1,
+      fog: mp.fog ?? null,
+      environment: x.environment ?? null,
+      envMapRotation: x.envMapRotation,
+      numClippingPlanes: mp.numClippingPlanes ?? 0,
+      vertexAlphas: mp.vertexAlphas === true,
+      vertexTangents: mp.vertexTangents === true,
       geometry,
       group: group ?? null,
       vao: threeVao,
@@ -395,34 +442,73 @@ export function installRetained(renderer: THREE.WebGLRenderer): void {
     plans.join(program, material, mp.uniforms as unknown as Record<string, unknown>, mp.uniformsList)
   }
 
-  /** Why three must draw this item now, or null when the record holds. */
-  function check(it: Item, mp: MatProps & { uniformsList?: UniformEntry[] | null }, scene: THREE.Scene, colorSpace: string, toneMapTarget: number, lightsVersion: number): string | null {
+  /**
+   * Why three must draw this item now, or null when its record holds: three's `needsProgramChange`
+   * inputs now, against what they were when three drew it with the recorded program.
+   */
+  function check(it: Item, mp: MatProps, scene: THREE.Scene, colorSpace: string, toneMapTarget: number, lightsVersion: number): string | null {
     const m = it.material
     const rec = it.rec
-    if (mp.currentProgram !== (rec.program as unknown)) return 'program'
-    if (m.version !== mp.__version) return 'version'
-    if (!mp.uniforms || !mp.uniformsList) return 'uniformList'
-    if (mp.needsLights && mp.lightsStateVersion !== lightsVersion) return 'lights'
-    if (mp.outputColorSpace !== colorSpace) return 'colorSpace'
-    if (mp.toneMapping !== (m.toneMapped ? toneMapTarget : THREE.NoToneMapping)) return 'toneMapping'
+    if (m.version !== rec.matVersion || m.version !== mp.__version) return 'version'
+    if (mp.uniforms !== rec.uniforms) return 'uniforms'
+    if (rec.needsLights && rec.lightsVersion !== lightsVersion) return 'lights'
+    if (rec.colorSpace !== colorSpace) return 'colorSpace'
+    if (rec.toneMapping !== (m.toneMapped ? toneMapTarget : THREE.NoToneMapping)) return 'toneMapping'
     const envSrc = m.envMap || scene.environment || null
     const pmrem = envSrc !== null && (envSrc as { isRenderTargetTexture?: boolean }).isRenderTargetTexture === true && (envSrc as { needsPMREMUpdate?: boolean }).needsPMREMUpdate === true
     if (envSrc !== rec.envSrc || (envSrc !== null && (envSrc.version !== rec.envVer || pmrem))) return 'env'
-    if (mp.envMap !== rec.envMap) return 'env'
-    if (m.fog === true && mp.fog !== scene.fog) return 'fog'
+    if (rec.fog !== scene.fog) return 'fog'
     const planes = m.clippingPlanes
     const nPlanes = renderer.localClippingEnabled && planes !== null && planes.length > 0 ? planes.length : 0
-    if (mp.numClippingPlanes !== undefined && (mp.numClippingPlanes !== nPlanes || mp.numIntersection !== 0)) return 'clip'
+    if (rec.numClippingPlanes !== nPlanes) return 'clip'
     const g = it.geometry
     if (g.index !== rec.index) return 'geometry'
     const attrs = g.attributes as Record<string, unknown>
     const names = rec.attrNames
     for (let i = 0; i < names.length; i++) if (attrs[names[i]] !== rec.attrs[i]) return 'geometry'
     const color = attrs.color as THREE.BufferAttribute | undefined
-    if (mp.vertexAlphas !== (m.vertexColors === true && !!color && color.itemSize === 4)) return 'vertexAlphas'
-    if (mp.vertexTangents !== (!!attrs.tangent && (!!m.normalMap || (m as unknown as { anisotropy?: number }).anisotropy! > 0))) return 'vertexTangents'
+    if (rec.vertexAlphas !== (m.vertexColors === true && !!color && color.itemSize === 4)) return 'vertexAlphas'
+    if (rec.vertexTangents !== (!!attrs.tangent && (!!m.normalMap || (m as unknown as { anisotropy?: number }).anisotropy! > 0))) return 'vertexTangents'
     if (rec.vao === null || rec.geoGen !== geoGen.get(g)) return 'vao'
     return null
+  }
+
+  /**
+   * adopt: three last left this material on another program (for a sibling object of another kind) or
+   * another lights state; switch it back to the recorded program as three's `getProgram` does on a
+   * program cache hit, so three's own checks stay true for its next draw of the material.
+   */
+  function adopt(mp: MatProps, rec: Rec, lightsVersion: number): void {
+    const x = mp as MatProps & Record<string, unknown>
+    x.currentProgram = rec.program as unknown as MatProps['currentProgram']
+    x.uniformsList = rec.list
+    x.outputColorSpace = rec.colorSpace
+    x.batching = false
+    x.batchingColor = false
+    x.instancing = false
+    x.instancingColor = false
+    x.instancingMorph = false
+    x.skinning = false
+    x.morphTargets = false
+    x.morphNormals = false
+    x.morphColors = false
+    x.morphTargetsCount = 0
+    x.numClippingPlanes = rec.numClippingPlanes
+    x.numIntersection = 0
+    x.vertexAlphas = rec.vertexAlphas
+    x.vertexTangents = rec.vertexTangents
+    x.toneMapping = rec.toneMapping
+    x.environment = rec.environment
+    x.fog = rec.fog as MatProps['fog']
+    x.envMap = rec.envMap
+    x.envMapRotation = rec.envMapRotation as MatProps['envMapRotation']
+    x.needsLights = rec.needsLights
+    if (rec.needsLights && mp.lightsStateVersion !== lightsVersion) {
+      const ls = internals!.renderState?.state.lights.state
+      if (ls) for (const [u, f] of LIGHT_WIRING) { const uu = rec.uniforms[u]; if (uu) uu.value = ls[f] }
+    }
+    x.lightsStateVersion = lightsVersion
+    retainedCounters.frame.adopted++
   }
 
   function fallback(it: Item, camera: THREE.Camera, scene: THREE.Scene, why: string): void {
@@ -467,12 +553,14 @@ export function installRetained(renderer: THREE.WebGLRenderer): void {
         lastMatId = m.id
         continue
       }
+      const rec = it.rec
+      if (mp.currentProgram !== (rec.program as unknown) || (rec.needsLights && mp.lightsStateVersion !== lightsVersion)) adopt(mp, rec, lightsVersion)
       const o = it.object
       o.modelViewMatrix.multiplyMatrices(camera.matrixWorldInverse, o.matrixWorld)
       o.normalMatrix.getNormalMatrix(o.modelViewMatrix)
-      const program = it.rec.program
+      const program = rec.program
       const pU = program.getUniforms()
-      const mU = mp.uniforms!
+      const mU = rec.uniforms
       textures.resetTextureUnits()
       const switched = state.useProgram(program.program)
       const first = programEpoch.get(program) !== blockEpoch
@@ -521,16 +609,16 @@ export function installRetained(renderer: THREE.WebGLRenderer): void {
         if (first) {
           // the program's first draw in the block: everything, the lights and the shared entries too
           if (mp.needsLights) for (const k of LIGHT_UNIFORMS) mU[k].needsUpdate = true
-          uploadCtor!.upload(gl, mp.uniformsList!, mU, textures)
+          uploadCtor!.upload(gl, rec.list, mU, textures)
         } else {
-          uploadCtor!.upload(gl, plans.subset(program, m, mp.uniformsList!), mU, textures)
+          uploadCtor!.upload(gl, plans.subset(program, m, rec.list), mU, textures)
         }
       }
       pU.setValue(gl, 'modelViewMatrix', o.modelViewMatrix)
       pU.setValue(gl, 'normalMatrix', o.normalMatrix)
       pU.setValue(gl, 'modelMatrix', o.matrixWorld)
       state.setMaterial(m, o.matrixWorld.determinant() < 0)
-      const vao = it.rec.vao
+      const vao = rec.vao
       if (glVao !== vao) { bindVao.call(gl, vao); glVao = vao }
       const [start, count] = span
       if (type !== null) gl.drawElements(gl.TRIANGLES, count, type[0], start * type[1])
