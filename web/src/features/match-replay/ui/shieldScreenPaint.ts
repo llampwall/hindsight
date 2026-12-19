@@ -24,6 +24,7 @@ import { shieldBarQuads, shieldHealthQuads, type ShieldLightQuad } from '../mode
 import { hudOpacityContext } from '../model/hudOpacity'
 import { healthStripBox, healthStripShown } from '../model/shieldAlert'
 import { srgb8Steps } from './srgb8'
+import { shieldReuseRasterOn } from '../scene3d/perfToggles3d'
 import type { Mat, SpecPart } from '../model/reticleScreens'
 import { encodeLightRgb, rasterizeQuadsBest, type ShieldExtraLight } from './shieldLightPaint'
 
@@ -407,6 +408,13 @@ const shiftMat = (m: Mat, dx: number, dy: number): Mat => [m[0], m[1], m[2], m[3
 /** The bar from the data: its covering layer, and its linear light past that coverage. */
 interface BarFrame { cover: HTMLCanvasElement; light: Float32Array; w: number; h: number; lit: boolean }
 let barCache: { key: string; part: SpecPart; frame: BarFrame } | null = null
+/**
+ * The last raster converted and what it gave (null: nothing drew). The GPU composite answers the same
+ * landed arrays until the next raster lands, while the bar's key changes every frame of a recharge, so
+ * several paints convert the same raster; with `shieldReuseRaster` on they take the first one's frame
+ * (FRAME-RATE.md Round 2). The CPU raster is fresh arrays every time and never matches.
+ */
+let barConverted: { rgb: Float32Array; alpha: Float32Array; frame: BarFrame | null } | null = null
 
 /**
  * splitCoverLight: a composite (premultiplied linear `rgb`, coverage `alpha`) as the HUD pass takes
@@ -547,6 +555,22 @@ function barFromData(data: ShieldBarData, f: ShieldScreenFrame, pw: number, ph: 
   const key = `${pw}x${ph}|${f.fraction}|${f.chase}|${f.state}|${moving ? Math.round(f.stateAgeMs) : ''}|${loaded}|${hudOpacityContext()}`
   if (barCache && barCache.key === key && barCache.part === data.part) return barCache.frame
   const r = rasterizeQuadsBest(barQuadsOnQuad(group), data.images, { x: 0, y: 0, w: SHIELD_QUAD_W, h: SHIELD_QUAD_H }, pw / SHIELD_QUAD_W, 'bar')
+  const reuse = shieldReuseRasterOn()
+  if (reuse && barConverted && barConverted.rgb === r.rgb && barConverted.alpha === r.alpha) {
+    const same = barConverted.frame
+    if (same && !r.behind) barCache = { key, part: data.part, frame: same }
+    return same
+  }
+  const frame = convertBar(r)
+  barConverted = reuse ? { rgb: r.rgb, alpha: r.alpha, frame } : null
+  if (!frame) return null
+  // A GPU raster still behind its inputs (async readback) is shown but never kept for them.
+  if (!r.behind) barCache = { key, part: data.part, frame }
+  return frame
+}
+
+/** convertBar: a bar raster as its covering layer (a canvas) and the light past it; null when nothing drew. */
+function convertBar(r: { w: number; h: number; rgb: Float32Array; alpha: Float32Array }): BarFrame | null {
   const canvas = document.createElement('canvas')
   canvas.width = r.w; canvas.height = r.h
   const g = canvas.getContext('2d', CPU_2D)
@@ -555,10 +579,7 @@ function barFromData(data: ShieldBarData, f: ShieldScreenFrame, pw: number, ph: 
   const { light, anyRgb: any, lit } = coverPixels(r.rgb, r.alpha, covered.data)
   if (!any) return null
   g.putImageData(covered, 0, 0)
-  const frame = { cover: canvas, light, w: r.w, h: r.h, lit }
-  // A GPU raster still behind its inputs (async readback) is shown but never kept for them.
-  if (!r.behind) barCache = { key, part: data.part, frame }
-  return frame
+  return { cover: canvas, light, w: r.w, h: r.h, lit }
 }
 
 /** barQuadsOnQuad: the group's quads (and their cmasks) moved onto the 940 x 80 quad, the group's box centered on it. */
