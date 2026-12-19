@@ -16,7 +16,7 @@ import type { ShieldLightQuad } from '../model/shieldScreen'
 import { quadAlpha } from '../model/reticleScreens'
 import { hudWarpGpuReady } from './hudWarpGpu'
 import { CPU_2D, paintWarped, type CanvasRegion } from './hudWarpPaint'
-import { GPU_MAX_CLIPS, rasterizeLightGpu, rasterizeQuadsGpu, shieldLightGpuReady, type GpuLightQuad } from './shieldLightGpu'
+import { extraRgbGpu, GPU_MAX_CLIPS, rasterizeLightGpu, rasterizeQuadsGpu, shieldLightGpuReady, type GpuLightQuad } from './shieldLightGpu'
 
 /** One mip level of a bitmap's raw channels (RGBA 0..1, row-major). */
 export interface Level { w: number; h: number; px: Float32Array }
@@ -275,8 +275,23 @@ let flat: HTMLCanvasElement | null = null
 const lightScratch: RasterScratch = { rgb: new Float32Array(0), cover: new Float32Array(0) }
 let lightPixels: ImageData | null = null
 
-/** Linear light (RGB, row-major, `w` x `h` pixels) laid over `at` of the HUD canvas: the bar's light past its coverage. */
-export interface ShieldExtraLight { at: CanvasRegion; w: number; h: number; rgb: Float32Array }
+/**
+ * Linear light (RGB, row-major, `w` x `h` pixels) laid over `at` of the HUD canvas: the bar's light
+ * past its coverage, or its bloom. With `tex`, the light is that float texture on the shield GPU
+ * context (`shieldLightGpu.bloomLightGpu`) and `rgb` may be empty (read back for a CPU raster).
+ */
+export interface ShieldExtraLight { at: CanvasRegion; w: number; h: number; rgb: Float32Array; tex?: WebGLTexture }
+
+/** The extras as the CPU raster takes them: a GPU-only one read back (`extraRgbGpu`), else dropped. */
+function cpuExtras(extra: readonly ShieldExtraLight[]): ShieldExtraLight[] {
+  const out: ShieldExtraLight[] = []
+  for (const e of extra) {
+    if (!e.tex || e.rgb.length >= e.w * e.h * 3) { out.push(e); continue }
+    const rgb = extraRgbGpu(e)
+    if (rgb) out.push({ at: e.at, w: e.w, h: e.h, rgb })
+  }
+  return out
+}
 
 const unionRegion = (a: CanvasRegion, b: CanvasRegion): CanvasRegion => {
   const x0 = Math.min(a.x, b.x), y0 = Math.min(a.y, b.y), x1 = Math.max(a.x + a.w, b.x + b.w), y1 = Math.max(a.y + a.h, b.y + b.h)
@@ -324,10 +339,10 @@ export function paintShieldLight(light: HTMLCanvasElement, quads: readonly Shiel
   const onGpu = gpuLight(quads, images, at, k, extra ?? [])
   if (onGpu) {
     paintWarped(ctx, onGpu, at, HUD_WARP_SHIELD, viewW, viewH, dpr)
-    if (gateOn()) gateCompare(light, ctx, quads, images, viewW, viewH, dpr, at, k, extra ?? [])
+    if (gateOn()) gateCompare(light, ctx, quads, images, viewW, viewH, dpr, at, k, cpuExtras(extra ?? []))
     return true
   }
-  return paintLightCpu(ctx, quads, images, at, k, extra ?? [], viewW, viewH, dpr)
+  return paintLightCpu(ctx, quads, images, at, k, cpuExtras(extra ?? []), viewW, viewH, dpr)
 }
 
 /** The CPU path: raster, extras, encode into the flat canvas, warp onto `ctx`. Whether any light was painted. */

@@ -54,6 +54,10 @@ import { readStoredFlag, subscribePreference, subscribeReset } from '../settings
  *    paints (and so their uploads and shield readbacks) while the replay goes on: the HUD freezes
  *  - shieldLightLut: off by default, Round 2's bloom experiment; on, the shield bloom's light is
  *    decoded through a table of the same expression (`decodeLightPixels`), the same values
+ *  - shieldBloomGpu: off by default, Round 3's first step; on, the shield bar's bloom is drawn on the
+ *    shield GPU context (`shieldLightGpu.bloomLightGpu`, a true Gaussian per layer) and handed to the
+ *    light raster as a texture: no 2D-canvas blurs, no getImageData decode, no float upload. A
+ *    picture change (the kernel): stays off until compared against the game and looked at
  *  - pixelRatio: a number forces the drawing buffer's pixel ratio; null keeps the view's own
  */
 
@@ -96,6 +100,7 @@ export interface PerfToggles {
   mapCull: boolean
   hudHold: boolean
   shieldLightLut: boolean
+  shieldBloomGpu: boolean
   pixelRatio: number | null
 }
 
@@ -142,10 +147,11 @@ export const PERF_TOGGLES_DEFAULT: Readonly<PerfToggles> = Object.freeze({
   mapCull: true,
   hudHold: false,
   shieldLightLut: false,
+  shieldBloomGpu: false,
   pixelRatio: null,
 })
 
-const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'mapCull', 'hudHold', 'shieldLightLut'] as const
+const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'mapCull', 'hudHold', 'shieldLightLut', 'shieldBloomGpu'] as const
 
 /** The pixel ratios accepted from the console. */
 const RATIO_MIN = 0.25
@@ -180,6 +186,11 @@ export function rayVerifyOn(): boolean {
 /** hudHoldOn: the console's `hudHold` knob now (read at each HUD paint, without a full read of the knobs). */
 export function hudHoldOn(): boolean {
   return typeof window !== 'undefined' && window.__it3dPerfToggles?.hudHold === true
+}
+
+/** shieldBloomGpuOn: the console's `shieldBloomGpu` knob now (read at each shield screen paint). */
+export function shieldBloomGpuOn(): boolean {
+  return typeof window !== 'undefined' && window.__it3dPerfToggles?.shieldBloomGpu === true
 }
 
 /** shieldLightLutOn: the console's `shieldLightLut` knob now (read at each shield bloom decode). */

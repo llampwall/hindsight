@@ -39,6 +39,7 @@
 import type { ShieldLightQuad } from '../model/shieldScreen'
 import type { CanvasRegion } from './hudWarpPaint'
 import type { Level, Prepared, ShieldExtraLight } from './shieldLightPaint'
+import { SHIELD_BLOOM_AMBIENT, SHIELD_BLOOM_BLUR, SHIELD_BLOOM_HIGHLIGHT, SHIELD_BLOOM_LAYERS, SHIELD_BLOOM_THRESHOLD } from '../model/shieldBloom'
 
 /** shieldLightPaint.SHIELD_LIGHT_MAX_K (not imported: that module imports this one). */
 const SHIELD_LIGHT_TARGET_MAX_K = 0.5
@@ -198,7 +199,74 @@ void main() {
 }
 `
 
+const glf = (n: number) => (Number.isInteger(n) ? n.toFixed(1) : String(n))
+const SRGB_GLSL = `
+float lin1(float c) { return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4); }
+float enc1(float c) { return c <= 0.0031308 ? 12.92 * c : 1.055 * pow(c, 1.0 / 2.4) - 0.055; }
+`
+
+/**
+ * The bloom's source curve (`shieldScreenPaint.bloomOf`'s BLOOM_LUT, without its 8-bit rounding) on
+ * the straight bytes of the bloom source (uploaded unpremultiplied, as `getImageData` reads them),
+ * kept premultiplied as the canvas stores the LUT's output: e = srgb(source(linear(c))) x a, into a
+ * target `u_pad` texels larger on every side. Canvas row r is target row r throughout the bloom.
+ */
+export const BLOOM_CURVE_FRAGMENT = `${HEAD}${SRGB_GLSL}
+uniform sampler2D u_src;
+uniform int u_pad;
+float curve(float v) { float c = lin1(v); return enc1(min(1.0, ${glf(SHIELD_BLOOM_AMBIENT)} * c + ${glf(SHIELD_BLOOM_HIGHLIGHT)} * max(0.0, c - ${glf(SHIELD_BLOOM_THRESHOLD)}))); }
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy) - ivec2(u_pad);
+  ivec2 sz = textureSize(u_src, 0);
+  if (p.x < 0 || p.y < 0 || p.x >= sz.x || p.y >= sz.y) { o = vec4(0.0); return; }
+  vec4 s = texelFetch(u_src, p, 0);
+  o = s.a > 0.0 ? vec4(vec3(curve(s.r), curve(s.g), curve(s.b)) * s.a, s.a) : vec4(0.0);
+}
+`
+
+/**
+ * One direction of a layer's blur: a normalized Gaussian of standard deviation `u_sd` texels out to
+ * 3 sd (the CPU stand-in, `blurByScale`, aims at this Gaussian by shrinking and upscaling), times
+ * `u_w` (the layer's weight times the intensity, the canvas path's globalAlpha). Outside the target
+ * is transparent, as the canvas path's padding.
+ */
+export const BLOOM_BLUR_FRAGMENT = `${HEAD}
+uniform sampler2D u_in;
+uniform ivec2 u_dir;
+uniform float u_sd;
+uniform float u_w;
+void main() {
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  ivec2 sz = textureSize(u_in, 0);
+  int r = int(ceil(3.0 * u_sd));
+  float inv = -0.5 / (u_sd * u_sd);
+  vec3 sum = vec3(0.0);
+  float wsum = 0.0;
+  for (int i = 0; i < 2048; i++) {
+    if (i > 2 * r) break;
+    int j = i - r;
+    float w = exp(float(j * j) * inv);
+    wsum += w;
+    ivec2 q = p + u_dir * j;
+    if (q.x >= 0 && q.y >= 0 && q.x < sz.x && q.y < sz.y) sum += texelFetch(u_in, q, 0).rgb * w;
+  }
+  o = vec4(sum * (u_w / wsum), 0.0);
+}
+`
+
+/** The layers' sum saturated as 'lighter' saturates, decoded to linear light (`linearLightOf`). */
+export const BLOOM_OUT_FRAGMENT = `${HEAD}${SRGB_GLSL}
+uniform sampler2D u_sum;
+void main() {
+  vec3 e = min(texelFetch(u_sum, ivec2(gl_FragCoord.xy), 0).rgb, vec3(1.0));
+  o = vec4(lin1(e.r), lin1(e.g), lin1(e.b), 0.0);
+}
+`
+
 interface Prog { program: WebGLProgram; u: (name: string) => WebGLUniformLocation | null }
+
+/** The bloom's programs, its own framebuffer, the source texture and four float targets (curve, one direction, sum, out). */
+interface Bloom { curve: Prog; blur: Prog; out: Prog; fbo: WebGLFramebuffer; src: WebGLTexture; t: WebGLTexture[]; w: number; h: number; key: unknown; keyS: string }
 interface Gpu {
   canvas: HTMLCanvasElement
   gl: WebGL2RenderingContext
@@ -217,6 +285,8 @@ interface Gpu {
   landed: Map<string, { key: string; r: QuadRaster }>
   freeBufs: WebGLBuffer[]
   bufBytes: WeakMap<WebGLBuffer, number>
+  /** The bloom (`bloomLightGpu`), made at its first call (the warm-up); null when it cannot run. */
+  bloom?: Bloom | null
 }
 
 let gpu: Gpu | null | undefined
@@ -341,7 +411,12 @@ export function rasterizeLightGpu(at: CanvasRegion, k: number, W: number, H: num
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D, g.extraTex)
     for (const e of extra) {
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB32F, e.w, e.h, 0, gl.RGB, gl.FLOAT, e.rgb)
+      // A bloom drawn here already (`bloomLightGpu`) is bound as it is; any other extra is uploaded.
+      if (e.tex) gl.bindTexture(gl.TEXTURE_2D, e.tex)
+      else {
+        gl.bindTexture(gl.TEXTURE_2D, g.extraTex)
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB32F, e.w, e.h, 0, gl.RGB, gl.FLOAT, e.rgb)
+      }
       gl.uniform4f(ep.u('u_eat'), e.at.x, e.at.y, e.at.w, e.at.h)
       gl.uniform2f(ep.u('u_es'), e.w / e.at.w, e.h / e.at.h)
       gl.drawArrays(gl.TRIANGLES, 0, 3)
@@ -576,10 +651,127 @@ function drawQuads(g: Gpu, at: CanvasRegion, k: number, W: number, H: number, qu
   return true
 }
 
+function bloomNow(g: Gpu): Bloom | null {
+  if (g.bloom !== undefined) return g.bloom
+  g.bloom = null
+  const { gl } = g
+  const curve = program(gl, BLOOM_CURVE_FRAGMENT), blur = program(gl, BLOOM_BLUR_FRAGMENT), out = program(gl, BLOOM_OUT_FRAGMENT)
+  const fbo = gl.createFramebuffer(), src = floatTexture(gl)
+  const t = [floatTexture(gl), floatTexture(gl), floatTexture(gl), floatTexture(gl)]
+  if (!curve || !blur || !out || !fbo || !src || t.some((x) => !x)) return null
+  g.bloom = { curve, blur, out, fbo, src, t: t as WebGLTexture[], w: 0, h: 0, key: null, keyS: '' }
+  return g.bloom
+}
+
+const attach = (gl: WebGL2RenderingContext, fbo: WebGLFramebuffer, tex: WebGLTexture) => {
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo)
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0)
+}
+
+/** A bloom on the shield GPU context: its linear light, `w` x `h` texels, canvas row r at texel row r. */
+export interface BloomGpu { tex: WebGLTexture; w: number; h: number }
+
 /**
- * warmShieldLightGpu: makes the context and its three programs and draws them once (a small quad,
- * a cmask and an extra), so the first shield paint after ready links nothing. Answers its canvas
- * (for the caller to warp once too), or null when the GPU path is off.
+ * bloomLightGpu: `shieldScreenPaint.bloomOf` plus `linearLightOf` on this module's context (the
+ * `shieldBloomGpu` knob, FRAME-RATE.md section 10 "UI Bloom"): the source canvas (`source`, called
+ * only when the bloom is drawn again) through the curve, blurred at each layer's size (`unitPx`
+ * pixels a quad unit), the layers summed with min(1, intensity x weight) and saturated, decoded to
+ * linear light, into a float texture `pad` pixels larger than the source on every side. The
+ * extra-light pass binds it (`ShieldExtraLight.tex`), so nothing is read back or uploaded but the
+ * source. Kept while `key` (the bar's frame) and `keyS` (the intensity, density, pad) hold. Null
+ * where it cannot run (the caller blooms on the CPU).
+ */
+export function bloomLightGpu(source: () => HTMLCanvasElement | null, pad: number, unitPx: number, intensity: number, key: object, keyS: string): BloomGpu | null {
+  const g = gpuNow()
+  if (!g || g.gl.isContextLost()) return null
+  const b = bloomNow(g)
+  if (!b) return null
+  if (b.w && b.key === key && b.keyS === keyS) return { tex: b.t[3], w: b.w, h: b.h }
+  const src = source()
+  if (!src || !src.width || !src.height) return null
+  const { gl } = g
+  const W = src.width + 2 * pad, H = src.height + 2 * pad
+  if (b.w !== W || b.h !== H) {
+    for (const t of b.t) { gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, W, H, 0, gl.RGBA, gl.FLOAT, null) }
+    attach(gl, b.fbo, b.t[0])
+    // Only at a size change (a view resize), never per paint.
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) { gl.bindFramebuffer(gl.FRAMEBUFFER, null); b.w = 0; return null }
+    b.w = W; b.h = H
+  }
+  b.key = null
+  gl.activeTexture(gl.TEXTURE0)
+  gl.bindTexture(gl.TEXTURE_2D, b.src)
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src)
+  gl.bindVertexArray(g.vao)
+  gl.viewport(0, 0, W, H)
+  gl.disable(gl.SCISSOR_TEST)
+  gl.disable(gl.BLEND)
+  // The curve, into t0.
+  attach(gl, b.fbo, b.t[0])
+  gl.useProgram(b.curve.program)
+  gl.uniform1i(b.curve.u('u_src'), 0)
+  gl.uniform1i(b.curve.u('u_pad'), pad)
+  gl.drawArrays(gl.TRIANGLES, 0, 3)
+  // Each layer: across into t1, then down, added into the sum (t2).
+  attach(gl, b.fbo, b.t[2])
+  gl.clearColor(0, 0, 0, 0)
+  gl.clear(gl.COLOR_BUFFER_BIT)
+  gl.useProgram(b.blur.program)
+  gl.uniform1i(b.blur.u('u_in'), 0)
+  gl.blendEquation(gl.FUNC_ADD)
+  gl.blendFunc(gl.ONE, gl.ONE)
+  SHIELD_BLOOM_BLUR.forEach((sd, i) => {
+    gl.uniform1f(b.blur.u('u_sd'), Math.max(0.5, sd * unitPx))
+    attach(gl, b.fbo, b.t[1])
+    gl.disable(gl.BLEND)
+    gl.uniform2i(b.blur.u('u_dir'), 1, 0)
+    gl.uniform1f(b.blur.u('u_w'), 1)
+    gl.bindTexture(gl.TEXTURE_2D, b.t[0])
+    gl.drawArrays(gl.TRIANGLES, 0, 3)
+    attach(gl, b.fbo, b.t[2])
+    gl.enable(gl.BLEND)
+    gl.uniform2i(b.blur.u('u_dir'), 0, 1)
+    gl.uniform1f(b.blur.u('u_w'), Math.min(1, intensity * SHIELD_BLOOM_LAYERS[i]))
+    gl.bindTexture(gl.TEXTURE_2D, b.t[1])
+    gl.drawArrays(gl.TRIANGLES, 0, 3)
+  })
+  gl.disable(gl.BLEND)
+  // The rest of this context blends premultiplied (`drawQuads` sets it too; restored for any reader).
+  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+  // Saturate and decode, into t3.
+  attach(gl, b.fbo, b.t[3])
+  gl.useProgram(b.out.program)
+  gl.uniform1i(b.out.u('u_sum'), 0)
+  gl.bindTexture(gl.TEXTURE_2D, b.t[2])
+  gl.drawArrays(gl.TRIANGLES, 0, 3)
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+  gl.bindVertexArray(null)
+  b.key = key; b.keyS = keyS
+  return { tex: b.t[3], w: W, h: H }
+}
+
+/**
+ * extraRgbGpu: an extra drawn on this context (`tex`) read back as RGB linear light, row-major, for
+ * the CPU raster (a fallback paint or the gate's compare); null when it cannot be read.
+ */
+export function extraRgbGpu(e: ShieldExtraLight): Float32Array | null {
+  const g = gpuNow()
+  const b = g?.bloom
+  if (!g || !b || !e.tex || g.gl.isContextLost()) return null
+  const { gl } = g
+  attach(gl, b.fbo, e.tex)
+  const px = new Float32Array(e.w * e.h * 4)
+  gl.readPixels(0, 0, e.w, e.h, gl.RGBA, gl.FLOAT, px)
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+  const out = new Float32Array(e.w * e.h * 3)
+  for (let i = 0, o = 0; i < px.length; i += 4, o += 3) { out[o] = px[i]; out[o + 1] = px[i + 1]; out[o + 2] = px[i + 2] }
+  return out
+}
+
+/**
+ * warmShieldLightGpu: makes the context and its programs (the bloom's too) and draws them once (a
+ * small quad, a cmask, a bloom and both kinds of extra), so the first shield paint after ready links
+ * nothing. Answers its canvas (for the caller to warp once too), or null when the GPU path is off.
  */
 export function warmShieldLightGpu(unitPx?: number): HTMLCanvasElement | null {
   const g = gpuNow()
@@ -595,8 +787,17 @@ export function warmShieldLightGpu(unitPx?: number): HTMLCanvasElement | null {
   const q = { bitmap: 'warm', m: [1, 0, 0, 1, 0, 0], w: 4, h: 4, flipX: false, flipY: false, tint: [1, 1, 1], opacity: 1 } as unknown as ShieldLightQuad
   const p: Prepared = { q, L, ia: 1, ib: 0, ic: 0, id: 1, op: 1 }
   const at = { x: 0, y: 0, w: 4, h: 4 }
-  const extra: ShieldExtraLight = { at, w: 1, h: 1, rgb: new Float32Array(3) }
+  const extra: ShieldExtraLight[] = [{ at, w: 1, h: 1, rgb: new Float32Array(3) }]
   // The bar's composite (a covering quad, its pixel-pack copy and fence) once too.
   rasterizeQuadsGpu('warm', 'warm', at, 1, 4, 4, [{ p, clips: [p], xs: 0, xe: 4, ys: 0, ye: 4, cover: true }])
-  return rasterizeLightGpu(at, 1, 4, 4, [{ p, clips: [p], xs: 0, xe: 4, ys: 0, ye: 4 }], [extra])
+  // The bloom's programs, drawn on a small source; its texture as the second extra.
+  if (typeof document !== 'undefined') {
+    const src = document.createElement('canvas')
+    src.width = 8; src.height = 4
+    const c = src.getContext('2d')
+    if (c) { c.fillStyle = '#4cf'; c.fillRect(0, 0, 8, 4) }
+    const bloom = bloomLightGpu(() => src, 2, 0.1, 0.8, src, 'warm')
+    if (bloom) extra.push({ at, w: bloom.w, h: bloom.h, rgb: new Float32Array(0), tex: bloom.tex })
+  }
+  return rasterizeLightGpu(at, 1, 4, 4, [{ p, clips: [p], xs: 0, xe: 4, ys: 0, ye: 4 }], extra)
 }

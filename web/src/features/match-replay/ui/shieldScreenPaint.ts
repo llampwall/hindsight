@@ -24,7 +24,11 @@ import { shieldBarQuads, shieldHealthQuads, type ShieldLightQuad } from '../mode
 import { hudOpacityContext } from '../model/hudOpacity'
 import { healthStripBox, healthStripShown } from '../model/shieldAlert'
 import { srgb8Steps } from './srgb8'
-import { shieldLightLutOn } from '../scene3d/perfToggles3d'
+import { shieldBloomGpuOn, shieldLightLutOn } from '../scene3d/perfToggles3d'
+import { bloomLightGpu } from './shieldLightGpu'
+
+/** The empty RGB of an extra that is only a GPU texture. */
+const NO_RGB = new Float32Array(0)
 import type { Mat, SpecPart } from '../model/reticleScreens'
 import { encodeLightRgb, rasterizeQuadsBest, type ShieldExtraLight } from './shieldLightPaint'
 
@@ -242,36 +246,57 @@ export function paintShieldScreen(ctx: CanvasRenderingContext2D, art: ShieldScre
   const bar = fromData?.cover ?? handBar(art, f, inks, pw, ph)
   // The bar's light past its coverage (sRGB-encoded light, `encodeLightRgb`), for the canvas add
   // and the bloom's source.
-  let lightCanvas: HTMLCanvasElement | null = null
-  if (fromData?.lit) {
-    const lc = document.createElement('canvas')
-    lc.width = fromData.w; lc.height = fromData.h
-    const lg = lc.getContext('2d', CPU_2D)
-    const img = lg && typeof lg.createImageData === 'function' ? lg.createImageData(fromData.w, fromData.h) : null
-    if (lg && img && encodeLightRgb(fromData.light, img.data)) { lg.putImageData(img, 0, 0); lightCanvas = lc }
+  // Made only when something reads it (the bloom's source, the canvas add without a HUD pass).
+  let lightCanvas: HTMLCanvasElement | null | undefined
+  const lightCanvasOf = (): HTMLCanvasElement | null => {
+    if (lightCanvas !== undefined) return lightCanvas
+    lightCanvas = null
+    if (fromData?.lit) {
+      const lc = document.createElement('canvas')
+      lc.width = fromData.w; lc.height = fromData.h
+      const lg = lc.getContext('2d', CPU_2D)
+      const img = lg && typeof lg.createImageData === 'function' ? lg.createImageData(fromData.w, fromData.h) : null
+      if (lg && img && encodeLightRgb(fromData.light, img.data)) { lg.putImageData(img, 0, 0); lightCanvas = lc }
+    }
+    return lightCanvas
   }
   // The bloom reads the bar before its saturation (the old filter's order: bloom, then saturate),
   // the whole bar: its covering layer with its light added, as the bar canvas held it before the
   // light went to the HUD pass.
-  let bloomSource = bar
-  if (lightCanvas) {
-    bloomSource = document.createElement('canvas')
-    bloomSource.width = bar.width; bloomSource.height = bar.height
-    const sg = bloomSource.getContext('2d', CPU_2D)
-    if (sg) { sg.drawImage(bar, 0, 0); sg.globalCompositeOperation = 'lighter'; sg.drawImage(lightCanvas, 0, 0, bar.width, bar.height) }
+  const bloomSourceOf = (): HTMLCanvasElement => {
+    const lc = lightCanvasOf()
+    if (!lc) return bar
+    const s = document.createElement('canvas')
+    s.width = bar.width; s.height = bar.height
+    const sg = s.getContext('2d', CPU_2D)
+    if (sg) { sg.drawImage(bar, 0, 0); sg.globalCompositeOperation = 'lighter'; sg.drawImage(lc, 0, 0, bar.width, bar.height) }
+    return s
   }
-  const glow = f.bloom > 0 ? bloomOf(bloomSource, k, f.bloom, !fromData) : null
+  // With the `shieldBloomGpu` knob, the bloom on the shield GPU context, handed to the light raster
+  // as a texture (only the data's bar, whose light goes to the HUD pass; FRAME-RATE.md section 10).
+  const bloomPad = Math.ceil(3 * SHIELD_BLOOM_BLUR[SHIELD_BLOOM_BLUR.length - 1] * k)
+  const gpuBloom = f.bloom > 0 && fromData && art.lightOut && shieldBloomGpuOn()
+    ? bloomLightGpu(bloomSourceOf, bloomPad, k, f.bloom, fromData, `${k}|${f.bloom}|${bloomPad}`)
+    : null
+  const glow = f.bloom > 0 && !gpuBloom ? bloomOf(bloomSourceOf(), k, f.bloom, !fromData) : null
   if (!fromData) saturate(bar, SHIELD_QUAD_SATURATION)
   ctx.drawImage(bar, ox, oy, SHIELD_QUAD_W * k, SHIELD_QUAD_H * k)
   // The bar's light and its bloom: to the HUD pass's linear light when there is one, else added on
   // the canvas ('lighter' on sRGB-encoded values, the live preview's approximation).
   if (fromData?.lit) {
     if (art.lightOut) art.lightOut({ at: { x: SHIELD_SCREEN_X, y: SHIELD_SCREEN_Y, w: SHIELD_QUAD_W, h: SHIELD_QUAD_H }, w: fromData.w, h: fromData.h, rgb: fromData.light })
-    else if (lightCanvas) {
-      ctx.save(); ctx.globalCompositeOperation = 'lighter'
-      ctx.drawImage(lightCanvas, ox, oy, SHIELD_QUAD_W * k, SHIELD_QUAD_H * k)
-      ctx.restore()
+    else {
+      const lc = lightCanvasOf()
+      if (lc) {
+        ctx.save(); ctx.globalCompositeOperation = 'lighter'
+        ctx.drawImage(lc, ox, oy, SHIELD_QUAD_W * k, SHIELD_QUAD_H * k)
+        ctx.restore()
+      }
     }
+  }
+  if (gpuBloom && art.lightOut) {
+    const u = pw / SHIELD_QUAD_W
+    art.lightOut({ at: { x: SHIELD_SCREEN_X - bloomPad / u, y: SHIELD_SCREEN_Y - bloomPad / u, w: gpuBloom.w / u, h: gpuBloom.h / u }, w: gpuBloom.w, h: gpuBloom.h, rgb: NO_RGB, tex: gpuBloom.tex })
   }
   if (glow) {
     const scale = (SHIELD_QUAD_W * k) / pw
