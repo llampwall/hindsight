@@ -13,7 +13,7 @@
  * - nearFade = sat((d x fadeDepth - cutoff) / range), farFade = sat((cutoff - d) / range), from the pool
  *   material's live uNearFar and uFadeDepth (fadeDepthMultiplier, nearFadeDepth3d) (so the `__it3dParticleNearFade` switch shows here), d the particle's
  *   distance plus its camera offset (the shift moves the center along the view ray). The program
- *   uses the view depth (gl_Position.w), which is at most this distance: off the screen's center
+ *   uses the view depth of that shifted center, which is at most this distance: off the screen's center
  *   the program's near fade is a little stronger than the one listed.
  * - cameraInput: input 11 the simulation fed the system (`cameraInput`), read by the properties
  *   whose input is 11 (size `in=11`) or whose modifier is 1 (add) or 2 (multiply) with modifier

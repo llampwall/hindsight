@@ -4,7 +4,8 @@ import { describe, expect, it } from 'vitest'
 import { verticalFovOf } from '../model/fovLogic'
 import { nearFadeAt } from './effectDebug3d'
 import { fadeDepthMultiplierOf, fadeDepthOfCamera, installParticleFadeDepth, PARTICLE_FADE_DEPTH } from './nearFadeDepth3d'
-import { PARTICLE_VERTEX } from './particleDraw3d'
+import { cameraOffsetOf, cameraOffsetShift, PARTICLE_VERTEX } from './particleDraw3d'
+import type { IdleSystem } from './weaponIdleEffects3dModel'
 
 describe('fadeDepthMultiplier', () => {
   it('is the drawn vertical angle (radians) / 0.86 (Library effect-placement-flags.md 7b)', () => {
@@ -45,5 +46,23 @@ describe('fadeDepthMultiplier', () => {
     expect(seen).toBeCloseTo(1.670, 3)
     scene.onBeforeRender(null as never, scene, new THREE.OrthographicCamera(), null as never, null as never, null as never)
     expect(PARTICLE_FADE_DEPTH.value).toBe(1)
+  })
+
+  it('shifts the Frag smoke by cameraOffset x the system size scale, not by the particle size (Library 7b)', () => {
+    // 61b3e97b system 5 (libtool nearfade): camera offset -0.5, system +0x3c size scale 1; the
+    // lead's reading: free camera 2.92 wu from the particle, setting 108.
+    const offset = cameraOffsetOf({ cameraOffset: -0.5, sizeScale: 1 } as IdleSystem)
+    expect(offset).toBe(-0.5)
+    const center = new THREE.Vector3(0, 0, 0)
+    const eye = new THREE.Vector3(0, 0, 2.92)
+    const shifted = center.clone().add(cameraOffsetShift(center, eye, offset))
+    expect(shifted.distanceTo(eye)).toBeCloseTo(2.42, 6)
+    const k = fadeDepthMultiplierOf(verticalFovOf(108))
+    expect(nearFadeAt(shifted.distanceTo(eye), { x: 2, y: 2.5 }, k)).toBeCloseTo(0.616, 3)
+  })
+
+  it('the fades read the view depth of the shifted center, not each vertex\'s own depth', () => {
+    expect(PARTICLE_VERTEX).toContain('float depth = abs((viewMatrix * vec4(center + camShift, 1.0)).z);')
+    expect(PARTICLE_VERTEX).not.toContain('float depth = gl_Position.w;')
   })
 })

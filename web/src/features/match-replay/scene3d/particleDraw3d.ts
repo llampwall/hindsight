@@ -252,7 +252,7 @@ uniform float uFacing;
 uniform vec2 uSpriteShift;
 // uNearFar: the system's near fade (x cutoff, y range) and far fade (z cutoff, w range), world
 // units; a range of 0 leaves that fade off (nearFadeOf). The particle vertex programs fade each
-// vertex by its view depth d (e49f1516 vertex 422b6e85 lines 1435-1458, cbParticleCachedConstants
+// vertex by the view depth d of its particle's shifted center (e49f1516 vertex 422b6e85 lines 1435-1458, cbParticleCachedConstants
 // nearFadeCutoff +36, nearFadeRange +32, farFadeCutoff +28, farFadeRange +24):
 // near = sat((d - cutoff) / range), skipped when cbParticleRenderConstants.disableNearFade is set;
 // far = sat((cutoff - d) / range). The listing scales d by fadeDepthMultiplier,
@@ -382,8 +382,12 @@ void main() {
   // viewport-size uniform needed (the Library's effects.js reads gl_FragCoord.xy / the drawing
   // buffer size instead; both compute the same normalized screen position).
   vClipPos = gl_Position;
-  // gl_Position.w is the vertex's view depth under the perspective camera (uNearFar).
-  float depth = gl_Position.w;
+  // The fades' depth is the view depth of the particle's shifted center P' = center + camShift, the
+  // same for every vertex of the particle: e49f1516 vertex 422b6e85 lines 1423-1434,
+  // depth = |dot(pvCameraBack, eye - P')| (infinite-library effect-placement-flags.md 7b). Not the
+  // vertex's own depth (gl_Position.w): a mesh or a quad that does not face the camera reaches
+  // toward it by its size, which faded a grown smoke cloud early.
+  float depth = abs((viewMatrix * vec4(center + camShift, 1.0)).z);
   vNearFar = 1.0;
   if (uNearFar.y > 0.0) vNearFar *= clamp((depth * uFadeDepth - uNearFar.x) / uNearFar.y, 0.0, 1.0);
   if (uNearFar.w > 0.0) vNearFar *= clamp((uNearFar.z - depth) / uNearFar.w, 0.0, 1.0);
