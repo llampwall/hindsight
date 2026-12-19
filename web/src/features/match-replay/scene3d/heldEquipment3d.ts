@@ -20,6 +20,7 @@ import * as THREE from 'three'
 
 import type { Coat } from './armorCoat3d'
 import { applyWeaponCoating, cloakOpacity } from './avatar3d'
+import type { ClipMix } from './clipSample3d'
 import { IndexField, type FetchJson } from './indexField3d'
 import { parsePadOffsets, type PadOffset } from './padOffsets3d'
 import { drawOnce } from './singlePass3d'
@@ -111,6 +112,23 @@ export const INFERRED_HELD: Readonly<Record<string, HeldPlacement>> = {
  */
 export function staysOnUseMarker(p: HeldPlacement | null): boolean {
   return !!p && !!p.use && p.carried === p.use
+}
+
+/**
+ * activationPlaying: does the frame's mix play third-person activation `action` (an over layer of
+ * weight above 0 whose clip is `<mode>:<class>:<action>` or `any:any:<action>`, `clipSelect3d.activationClip`)?
+ * While it plays, the sofa moves the gadget to its secondary parent marker (`HeldPlacement.use`:
+ * Camo `2bfccb4a` and Overshield `06e8fb6c` from the belt to `left_grip`, docs/EQUIPMENT-HELD.md),
+ * as the first-person rig does for its use clip (`FirstPersonArms3d.showGadget`).
+ */
+export function activationPlaying(mix: Pick<ClipMix, 'over' | 'overCount'> | null | undefined, action: string | null | undefined): boolean {
+  if (!mix || !action) return false
+  const tail = `:${action}`
+  for (let i = 0; i < mix.overCount; i++) {
+    const l = mix.over[i]
+    if (l.weight > 0 && l.clip && l.clip.name.endsWith(tail)) return true
+  }
+  return false
 }
 
 const HEX = /^[0-9a-f]{8}$/
