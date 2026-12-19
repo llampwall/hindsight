@@ -29,9 +29,23 @@ $before = node $t eval "(window.__it3dLateLinks?.list?.length ?? null)"
 node $t play | Out-Null
 Start-Sleep -Milliseconds ([int]($Settle * 1000))
 $frames = [int][Math]::Ceiling($Seconds * 130)
+# The machine's other load during the window: CPU of every process outside the app's tree, in cores
+# (a backup, a build, another app). A window above 1 core of other load is marked CONFOUNDED.
+$app = Get-CimInstance Win32_Process -Filter "Name='hindsight.exe'" | Select-Object -First 1
+$all = Get-CimInstance Win32_Process
+$tree = @($app.ProcessId)
+for ($k = 0; $k -lt 5; $k++) { $tree = @($tree + ($all | Where-Object { $tree -contains $_.ParentProcessId } | ForEach-Object ProcessId)) | Select-Object -Unique }
+$cpu0 = @{}; foreach ($p in Get-Process) { try { $cpu0[$p.Id] = $p.TotalProcessorTime.TotalMilliseconds } catch {} }
+$w0 = [Environment]::TickCount64
 node $t eval "window.__it3dFrames.start($frames, { label: '$Label', at: $At })" | Out-Null
 Start-Sleep -Milliseconds ([int]($Seconds * 1000))
 node $t eval 'window.__it3dFrames.stop()' | Out-Null
+$wall = [Environment]::TickCount64 - $w0
+$others = foreach ($p in Get-Process) { if ($tree -notcontains $p.Id -and $cpu0.ContainsKey($p.Id)) { try { [pscustomobject]@{ Name = $p.ProcessName; Cores = ($p.TotalProcessorTime.TotalMilliseconds - $cpu0[$p.Id]) / $wall } } catch {} } }
+$otherCores = [Math]::Round(($others | Measure-Object Cores -Sum).Sum, 2)
+$top = ($others | Sort-Object Cores -Descending | Select-Object -First 4 | ForEach-Object { '{0} {1:N2}' -f $_.Name, $_.Cores }) -join ', '
+$loadLine = "other load $otherCores cores ($top)" + $(if ($otherCores -gt 1) { ' CONFOUNDED' } else { '' })
+[IO.File]::WriteAllText((Join-Path $Out "$Label.load.txt"), $loadLine)
 node $t pause | Out-Null
 $json = node $t eval 'window.__it3dFrames.json()'
 $after = node $t eval "(window.__it3dLateLinks?.list?.length ?? null)"
@@ -40,4 +54,4 @@ $file = Join-Path $Out "$Label.json"
 [IO.File]::WriteAllText($file, $json)
 $links = node $t links 2>&1 | Out-String
 [IO.File]::WriteAllText((Join-Path $Out "$Label.links.txt"), "before=$before after=$after`n$links")
-"$Label saved ($((Get-Item $file).Length) bytes), late links before $before after $after"
+"$Label saved ($((Get-Item $file).Length) bytes), late links before $before after $after, $loadLine"

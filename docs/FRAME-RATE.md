@@ -8,12 +8,15 @@ or INFERRED (reasoned, with what would confirm it). The detail stays in the sour
 
 ## 0. Status (update this first)
 
-- **Milestone:** Round 1, the measurement build (section 6). Branch `perf/frame-measure`, from main.
-- **Next action:** build the per-frame record, the multi-draw and residual-material censuses and the HUD-hold
-  diagnostic (all off by default), merge to main, take the shared build, run Round 1 on the four replays.
+- **Milestone:** Round 1 done (section 9, main 51c69cd99): the HUD is the winner. Round 2 started: the shield
+  screen's thrown-away paints.
+- **Next action:** stop `ShieldScreen3d` from painting rasters it throws away (no picture change), measure it
+  against `hudHold` as the ceiling on Live Fire 343ac86b 30 s and 84057a7d 159 s, both at a 1080p buffer.
 - **Held:** retained replay 1b (`perf/retained`, knob off, not merged); more replay families; the structure
-  material table; any broad port. Each waits for Round 1's evidence.
-- **Results so far:** none from Round 1 yet. Record them in section 9 as they land.
+  material table (Round 1: no large mergeable group); instanced multi-draw (the main thread holds the frame); any
+  broad port.
+- **Open, Jordan's:** the app renders 2380x1339 at the default Resolution (Native) on this display; 1080p is a
+  setting away (section 9).
 
 ## 1. The goal
 
@@ -304,6 +307,84 @@ workload whose savings would survive the handoff is isolated.
   `window.__it3dPerf`), `Replay3DView.tsx` (frame timing), `mapCull3d.ts`, `plantBatch3d.ts`, `plainBatch3d.ts`,
   `depthPrepass3d.ts`, `autoExposure3d.ts`, `hudLight3d.ts`, `drawCensus3d.ts`.
 
-## 9. Round 1 results
+## 9. Round 1 results (2026-12-19, 06:07 to 06:40 Pacific)
 
-None yet.
+Build: main 51c69cd99 (the measurement build), packaged, installed as dist, app tree at AboveNormal, look settings
+at defaults, first person, GPU timers on (`__it3dPerfOn`). Raw windows (one JSON each, with `.load.txt` and
+`.links.txt`) and `summary.json` per folder are in the session scratchpad `r1\` (local, not checked in).
+
+**The drawing buffer was not 1080p.** The window sits on a 5120x2160 display at 150% scaling (120 Hz): the view is
+1587x893 CSS pixels at device pixel ratio 1.5, so the app draws 2380x1339 (3.19 M pixels, 1.54x 1080p) at the
+default Resolution setting (Native). Earlier rounds assumed 1920x1080 at pixel ratio 1. Every A/B below forces a
+1920x1080 buffer with the console's `pixelRatio` knob (1080 / view height, the same ratio as the Resolution
+setting's 1080p, `resolutionPixelRatio`; the knob does not write the saved setting). The HUD canvases stay at the
+screen's 1.5 ratio either way (2381x1340). One reference window at Native: Live Fire 343ac86b 30 s, 35.2 fps, GPU
+p50 20.6 ms, script p50 21.0 ms.
+
+**Machine load.** The first HUD A/B on Live Fire ran while FreeFileSync was copying a backup (Jordan paused it at
+about 06:20); it read about 6 fps lower on both sides and is not used. From then on every window records the CPU
+of processes outside the app's tree (`.load.txt`); the reruns read 0.5 to 0.9 cores of other load (terminal
+multiplexers, the AllMind backend, this session's own tools). Aquarius's baseline window read 1.46 cores (an
+Electron app and a BackgroundDownload process) and is marked confounded. A screen saver was running during the
+Recharge windows.
+
+### HUD hold (`hudHold`), six ABBA pairs plus two A/A pairs, 6 s windows
+
+| Window | fps, HUD painted | fps, HUD held | Late frames (gap over 2 refreshes), median pair delta (A/A spread) | Gap p95 | Main thread incl. HUD, p50 / p95 | Script p50 | Pairs in favor |
+|---|---|---|---|---|---|---|---|
+| Live Fire 343ac86b, 30 s (quiet rerun) | 42.5 to 48.4 | 50.0 to 55.2 | -24.9 points (7.3) | -12.8 ms (1.7) | -0.8 (0.6) / -11.2 ms (1.0) | -0.6 (0.6) | 6/6 on late, p95, streak |
+| Live Fire 84057a7d, 159 s (shield recharge, Dihil) | 44.5 to 54.0 | 64.2 to 72.6 | -44.8 points (9.2) | -12.7 ms (1.5) | -5.2 (2.0) / -12.0 ms (1.1) | -1.3 (1.1) | 6/6 on all but script (5/6) |
+| Recharge 512155b9, 649 s (one pair, indicative) | 45.7 | 62.3 | 46.6% to 5.7% | 35.4 to 21.4 ms | 17.3 to 13.2 ms p50 | 15.7 to 13.2 | 1/1 |
+
+GPU p50 moved by 0.1 to 0.3 ms (inside the A/A spread). CONFIRMED: on both Live Fire windows the HUD hold clears the
+decision rule (beyond the A/A spread, 5 of 6 or better, confirmed in a second window). With the HUD held, the
+recharge window holds 60 fps at 1080p (0.2 to 5% late frames).
+
+**Why, from the record's counts** (Live Fire 343ac86b, a 242-frame window): the shield screen was asked to paint 289
+times; 3 paints completed, 118 were full paints whose GPU raster was behind (`takeShieldRasterBehind`), painted and
+thrown away, then painted again the next frame, and the rest returned at the key check (0.3 ms). A full paint costs
+about 11 ms (p95 11.4). While the bar animates, the readback never catches the inputs, so the screen does an 11 ms
+paint on about half of all frames and almost never keeps one (CONFIRMED counts; the reason the readback never
+catches up is INFERRED from `ShieldScreen3d`'s retry rule). The reticle painted about 100 times in the same window
+at about 0.4 ms each.
+
+### Delivery against the main thread and the GPU (Live Fire 343ac86b, 1080p)
+
+- The renderer's main thread ran 4,969 ms of CPU in 5 s (99% busy); the GPU process's busiest thread 2,688 ms
+  (54%), its next 1,234 ms. Aquarius 25 s: renderer 4,516 ms (90%), GPU process 3,250 ms (65%). CONFIRMED per-thread
+  CPU; INFERRED that the main thread holds the frame (no trace taken: no elevated GPUView, no Chrome trace this round).
+- GPU per frame at 1080p: Live Fire p50 about 16 ms; Aquarius 17.3 ms (scene pass 13.2). Below the main thread's
+  frame time on both.
+- The recorder's own cost: three alternations of a plain rAF probe with the record off and on read 41.7 / 41.4,
+  37.5 / 40.9, 46.4 / 45.8 fps: inside the noise.
+
+### Multi-draw census (one frame each, `__it3dMultiDrawCensus`)
+
+| Map | Extension | Scene-pass entries | Nonzero after the cull | Runs of equal ranges | Runs with consecutive ids | Distinct ranges |
+|---|---|---|---|---|---|---|
+| Live Fire 343ac86b, 30 s (6 frames) | active | 28,580 to 28,640 | 2,900 to 8,600 | 1,530 to 3,290 | 2,030 to 4,480 (all passes) | 1,480 to 2,670 |
+| Aquarius 139134df, 25 s (8 frames) | active | 54,000 | 8,900 to 34,600 | 2,400 to 6,500 | 3,370 to 8,240 (all passes) | 2,230 to 5,650 |
+| Recharge 512155b9, 649 s | active | 8,405 (all passes) | 1,423 | 807 | | |
+
+The call itself costs under 0.2 ms of main thread a frame. No census frame caught a shadow update or a meter frame.
+Grouping equal ranges would cut Aquarius's submitted entries 3 to 5 times; whether that matters depends on ANGLE's
+per-entry cost in the GPU process, whose busiest thread had headroom (65%). Not the first lever: the main thread
+holds the frame on both maps.
+
+### Exposure meter
+
+Aquarius 25 s, 19 metered frames in a 6 s window: the meter's own pass took 12.8 ms of GPU (median) on its
+frames. CONFIRMED a spike every 250 to 350 ms, not a flat 1.7 ms.
+
+### Residual materials (`__it3dDrawCensusMerge`)
+
+The costliest mergeable groups are small. Live Fire: 46 instanced plant draws (0.9 ms on the census frame, which
+the wrapper inflates), 23 structure draws with no color map (0.3 ms), every other group 0.3 ms or less. Aquarius
+and Recharge: no group above 0.5 ms. No large compatible group misses `plainBatch3d`: the material table is not a
+lever (CONFIRMED for these three moments).
+
+### Decision
+
+The HUD goes first (section 6's rule: it shortens stalls, confirmed in two windows). Round 2: stop the shield
+screen's thrown-away paints without changing what it draws; then measure it with the same A/B against the HUD
+hold as the ceiling.
