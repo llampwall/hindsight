@@ -211,6 +211,9 @@ func resolveObjects(objs []mapvar.Object, over map[int][]mapvar.PropSetting, set
 	sorted := append([]mapvar.Object(nil), objs...)
 	sort.Slice(sorted, func(a, b int) bool { return sorted[a].Index < sorted[b].Index })
 	for _, o := range sorted {
+		if o.DeletedAtStart { // the variant's script deletes it at round start (mapvar)
+			continue
+		}
 		k, ok := Kind(""), false
 		if opts.KindOf != nil {
 			k, ok = opts.KindOf(uint32(o.TypeID))

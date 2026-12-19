@@ -315,6 +315,9 @@ func ForgeObjectAttachments(gm *library.Game, objs []mapvar.Object, fns map[stri
 	tags := map[uint32]tagInfo{}
 	var out []ForgeObjectEffect
 	for i, o := range objs {
+		if o.DeletedAtStart { // the variant's script deletes it at round start (mapvar)
+			continue
+		}
 		k := repKey{o.TypeID, -1}
 		if o.RepresentationID != nil {
 			k.rep = int64(uint32(*o.RepresentationID))

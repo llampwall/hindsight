@@ -82,6 +82,9 @@ type ForgeLampe struct {
 func LumieresForge(objs []mapvar.Object, objects, lighting [][3]float64) []Lumiere {
 	var out []Lumiere
 	for _, o := range objs {
+		if o.DeletedAtStart { // LOCAL-CHANGE (infinite-theater-3d): its script deletes it at start
+			continue
+		}
 		l := forgeLumiere(o, objects, lighting)
 		if l != nil {
 			out = append(out, *l)

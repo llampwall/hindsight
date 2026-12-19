@@ -106,6 +106,9 @@ type BilanVariante struct {
 	Reperes int
 	// HorsMode : objets que le mode de la partie ne cree pas (ecartHorsMode).
 	HorsMode int
+	// Scriptes (LOCAL-CHANGE (infinite-theater-3d)): objects the variant's script deletes at round
+	// start (ecartScript).
+	Scriptes int
 	// SansPalette : objets poses dont le modele `rtgo` n'a pas de palette lisible ; ils sortent
 	// au materiau inconnu.
 	SansPalette int
@@ -150,6 +153,9 @@ const (
 	// ecartHorsMode : les filtres de mode de l'objet l'ecartent du mode de la partie
 	// (FiltresMode.ecarte).
 	ecartHorsMode
+	// ecartScript (LOCAL-CHANGE (infinite-theater-3d)): the variant's own Forge script deletes the
+	// object at round start (mapvar.Object.DeletedAtStart).
+	ecartScript
 )
 
 // drapeauRepere : le bit des drapeaux d'objet (`.mvar` #7) que portent les seuls reperes de
@@ -170,6 +176,9 @@ func ecartDeVariante(o mapvar.Object, f FiltresMode) ecartVariante {
 	}
 	if f.ecarte(o) {
 		return ecartHorsMode
+	}
+	if o.DeletedAtStart { // LOCAL-CHANGE (infinite-theater-3d)
+		return ecartScript
 	}
 	return posable
 }
@@ -433,6 +442,8 @@ func compteEcart(e ecartVariante, b *BilanVariante) bool {
 		b.Reperes++
 	case ecartHorsMode:
 		b.HorsMode++
+	case ecartScript:
+		b.Scriptes++
 	default:
 		return true
 	}
