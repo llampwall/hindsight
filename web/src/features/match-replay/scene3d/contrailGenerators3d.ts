@@ -20,7 +20,7 @@ import * as THREE from 'three'
 import { genProperty, GEN_STEP_MAX } from './particleGenerators3d'
 import type { GeneratorColorProperty, GeneratorFunction, GeneratorProperty } from './particleGenerators3d'
 import type { EffectFiles } from './particleDraw3d'
-import { BLEND_ADD_SRC_ALPHA } from './particleDraw3d'
+import { particleBlendOf } from './particleDraw3d'
 import { compileLate } from './compileReady3d'
 import { setDrawRangeCount } from './instanceCount3d'
 import { drawOnce } from './singlePass3d'
@@ -446,11 +446,14 @@ export class Contrails {
     u.uAnim.value.set(F(m, 'basemap_animrate'), F(m, 'alphamap_animrate'), 1, 0)
     u.uLook.value.set(F(m, 'intensity'), I.alphamap_use_red_channel ? 1 : 0, F(m, 'depth_fade_out_range', 0), F(m, 'depth_fade_out_range', 1))
     u.uDepth.value.set(F(m, 'depth_fade_in_range', 0), F(m, 'depth_fade_in_range', 1), 0, 1)
+    // gen.blend is the same efgeAlphaBlendModes rank as every other generator kind's (lib_generators.go
+    // sets Blend: g.AlphaBlend identically for particle, trail, beam, lit and contrail generators).
+    const blendEntry = particleBlendOf(gen.blend)
     return drawOnce(new THREE.ShaderMaterial({
       vertexShader: CONTRAIL_VERTEX, fragmentShader: CONTRAIL_FRAGMENT, uniforms: u,
       transparent: true, depthTest: true, depthWrite: false, side: THREE.DoubleSide,
-      blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
-      blendSrc: THREE.SrcAlphaFactor, blendDst: gen.blend === BLEND_ADD_SRC_ALPHA ? THREE.OneFactor : THREE.OneMinusSrcAlphaFactor,
+      blending: THREE.CustomBlending, blendEquation: blendEntry.equation,
+      blendSrc: blendEntry.src, blendDst: blendEntry.dst,
       blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
     }))
   }

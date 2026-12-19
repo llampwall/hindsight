@@ -52,7 +52,7 @@ import * as THREE from 'three'
 
 import { linkThenShow, warmDrawn } from './compileReady3d'
 import type { EffectFiles } from './particleDraw3d'
-import { BLEND_ADD_SRC_ALPHA } from './particleDraw3d'
+import { particleBlendOf } from './particleDraw3d'
 import { genExposure, genProperty, GEN_STEP_MAX, type GeneratorColorProperty, type GeneratorFunction, type GeneratorProperty } from './particleGenerators3d'
 import { drawOnce } from './singlePass3d'
 import { markLive } from './liveUpload3d'
@@ -416,6 +416,10 @@ export function beamMaterial(gen: BeamEntry, files: Pick<EffectFiles, 'texture'>
   const palette = tex.paletteMap ?? tex.baseMap // unbound: unused (uMode.x 0)
   const t = (x: IdleTexture) => files.texture(x.file, x.srgb)
   const xf = (k: string) => (m.floats?.[k] ? new THREE.Vector4(flt(m, k, 0), flt(m, k, 1), flt(m, k, 2), flt(m, k, 3)) : new THREE.Vector4(1, 1, 0, 0))
+  // gen.blend is the same efgeAlphaBlendModes rank as a particle generator's (beam.go's
+  // beamGenOffBlend is the same 0x64 offset as particles' generator Blend field, and
+  // beamGenAlphaBlends names the same ranks in the same order: opaque, additive, multiply, ...).
+  const blendEntry = particleBlendOf(gen.blend)
   const material = new THREE.ShaderMaterial({
     vertexShader: BEAM_VERTEX, fragmentShader: BEAM_FRAGMENT,
     uniforms: {
@@ -442,8 +446,8 @@ export function beamMaterial(gen: BeamEntry, files: Pick<EffectFiles, 'texture'>
       uExposure: { value: 1 },
     },
     transparent: true, depthTest: true, depthWrite: false, side: THREE.DoubleSide,
-    blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
-    blendSrc: THREE.SrcAlphaFactor, blendDst: gen.blend === BLEND_ADD_SRC_ALPHA ? THREE.OneFactor : THREE.OneMinusSrcAlphaFactor,
+    blending: THREE.CustomBlending, blendEquation: blendEntry.equation,
+    blendSrc: blendEntry.src, blendDst: blendEntry.dst,
     blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
   })
   drawOnce(material)
