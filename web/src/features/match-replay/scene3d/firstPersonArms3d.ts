@@ -83,6 +83,8 @@ export interface HeldGadgetDebugFrame {
   carriedStays: boolean
   /** Which source resolved the shown gadget: the playing use, the carried fallback, or none. */
   source: 'use' | 'carried' | 'none'
+  /** The drawing camera's layer mask this frame (against the copy's meshes' `layersMasks`). */
+  cameraLayers?: number
   /** `gadgets(family)` returned non-null (a marker was found, `heldEquipment3d.markerFor`). */
   resolved: boolean
   /** `GadgetInUse.model` was non-null (`weaponModels.model(family)`, loaded and resolved). */
@@ -540,6 +542,7 @@ export class FirstPersonArms3d {
     showRounds(entry.counters, rounds, this.magazines.get(weaponKey!) ?? null, heat)
     // After the rig's camo (which would take the gadget's materials as the rig's): the gadget fades itself.
     this.showGadget(entry, events, camo)
+    if (this.gadgetDebug) this.gadgetDebug.cameraLayers = camera.layers.mask
     const pose = firstPersonPose(entry.rig, events, this.pose)
     for (let i = 0; i < entry.actionList.length; i++) entry.actionList[i].weight = 0
     const idle = entry.actions.get(entry.clip.name)!
