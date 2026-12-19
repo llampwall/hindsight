@@ -30,7 +30,7 @@ import type { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
 import { framesPerSecond, frameToMs } from '@/lib/replay/replayLogic'
 import { loadScopeLensBitmaps, setScopeLensSubjects } from './scopeLens3d'
 import { FirstPersonArms3d, type GadgetInUse } from './firstPersonArms3d'
-import { boneNamed, carriedFamilies, HeldGadget, markerFor, ORIGIN_MARKER, placementOf, staysOnUseMarker, type ArmorChoice, type GadgetLook, type HeldTables } from './heldEquipment3d'
+import { activationPlaying, boneNamed, carriedFamilies, HeldGadget, markerFor, ORIGIN_MARKER, placementOf, staysOnUseMarker, type ArmorChoice, type GadgetLook, type HeldTables } from './heldEquipment3d'
 import { firstPersonFolder } from './firstPersonRig3d'
 import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 import type { Export3dSetup, ExportCamera3d, ExportExposure3d, ExportNavMark3d, ExportPicture3d, ExportSubframe3d, ExportTag3d, Replay3DExportSource } from '../export/replay3dExportStore'
@@ -1481,8 +1481,10 @@ export class ReplayScene3d implements Replay3DExportSource {
 
   /**
    * showCarried hangs the equipment life `slot` carries at frame `f` on player `xuid`'s Spartan, at
-   * its carried marker (`heldEquipment3d`), faded at camo `camo`; nothing in first person (the body
-   * is not drawn), without a Spartan, or without a known marker.
+   * its carried marker (`heldEquipment3d`), or at its use marker while the frame's mix plays the
+   * family's third-person activation (`activationPlaying`: the Active Camo from the belt to the left
+   * hand), faded at camo `camo`; nothing in first person (the body is not drawn), without a
+   * Spartan, or without a known marker.
    */
   private showCarried(xuid: string, a: Avatar, slot: number | null, f: number, firstPerson: boolean, camo: number): void {
     const family = slot !== null && !firstPerson && a.spartan ? this.action?.carriedFamily(slot, f) ?? null : null
@@ -1492,7 +1494,9 @@ export class ReplayScene3d implements Replay3DExportSource {
       return
     }
     const tables = this.weaponModels?.heldTables() ?? null
-    const marker = markerFor(tables, placementOf(tables, family)?.carried ?? '', this.armorChoice(xuid))
+    const placement = placementOf(tables, family)
+    const using = !!placement?.use && activationPlaying(a.mix, a.spartan?.rig.clips?.clips.equipmentActivation?.[family])
+    const marker = markerFor(tables, (using ? placement?.use : placement?.carried) ?? '', this.armorChoice(xuid))
     const bone = marker && a.spartan ? boneNamed(a.spartan.rig.root, marker.bone, this.gadgetBones) : null
     if (!gadget) this.gadgets.set(xuid, (gadget = new HeldGadget(() => this.camoInMatch())))
     gadget.show(this.weaponModels?.model(family) ?? null, bone, marker, camo, this.gadgetLook(family, tables))
