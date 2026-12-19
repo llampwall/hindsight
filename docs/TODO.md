@@ -143,6 +143,8 @@ Test match: 491c8ccc (Forge CTF).
 
 ## Frame rate, memory and load
 
+- (fastDraw prototype, 2026-12-18) `fastDraw` knob (`fastDraw3d.ts`, off by default) is unmeasured: the lead to turn it on in the app, check the picture is identical and read `window.__it3dFastDraw` (fast count, slow reasons). Its `vitest related` run was not done (the worktree had no node_modules); only tsc was checked.
+
 - (fix/held-merge, 2026-12-03) Ready-stage held weapon merge: still one `[merge:weapon-merged]` left under b_r_grip at ready on Solitude eb7f2f94 with b9edfe3a (0 late links). INFERRED cause: stage `ready` is the live viewer, which starts playback (`MatchViewScreen.tsx` wasHeld effect), and every held-weapon change during play clones a new copy (`avatar3d.holdModel`) and builds its merge (`syncWeaponMerge`); restage cannot reach it. Fix left: keep each player's held copies per weapon model and make them (clone, coat, merge) at load for every weapon the film puts in his hands; confirm first with the record's `at` against the live time.
 - (onyx/load-grind, 2026-12-02) cbf3c949 (Solitude pad weapons' merged coat linked under the probe atlas at the countdown) SEEN by fable-fps (Solitude de4e1bc4, cold fresh install on base 34983f87, 2026-12-02 evening): 21 links while loading (160 ms), 0 while shown, no mat_ line.
 - (onyx/load-grind, 2026-12-02) Jordan's cold play of Lattice 5cdb5a55 on the downstream build 993f4c07 (2026-12-02 evening, 0:57 to 7:46) recorded no late pools, links or objects; the worst was 1.9 s at 0:57 with no cause seen (CPU 23%, GPU 14%: a GPU-process D3D load, INFERRED), then 0.6 s and 0.5 s script frames and five under 290 ms. Lattice is off the demo.
