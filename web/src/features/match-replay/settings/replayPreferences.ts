@@ -22,6 +22,55 @@ import { DEFAULT_EXPORT_FORMAT_ID, EXPORT_FORMAT_IDS, type ExportFormatId } from
  */
 const haloDefaults = new Map<string, string>()
 
+/**
+ * MEASURING ON THE APP'S OWN DEFAULTS (docs/FRAME-RATE.md; Jordan, 2026-12-19, after two rounds
+ * measured with his Halo files' UI Bloom off): `node tools/theater.mjs defaults on` sets the session
+ * flag below and reloads; for that page session the player's Halo settings are not applied, so every
+ * reader sees the app's own default where nothing is stored. A session flag: a restart of the app
+ * is always back on the player's settings. Nothing in the app sets it.
+ */
+export const APP_DEFAULTS_FLAG = 'it3d.appDefaults'
+const appDefaultsOnly = ((): boolean => {
+  try {
+    return typeof sessionStorage !== 'undefined' && sessionStorage.getItem(APP_DEFAULTS_FLAG) === '1'
+  } catch {
+    return false
+  }
+})()
+
+/**
+ * The player's stored settings while `defaults on` has them cleared (JSON of every `replay-` key).
+ * A page that starts without the session flag (the app restarted, `defaults off`) puts them back
+ * here, so a measurement never leaves the player on the app's defaults.
+ */
+export const PREFS_BACKUP_KEY = 'it3d.prefsBackup'
+if (!appDefaultsOnly) {
+  try {
+    const backup = typeof localStorage !== 'undefined' ? localStorage.getItem(PREFS_BACKUP_KEY) : null
+    if (backup !== null) {
+      const saved = JSON.parse(backup) as Record<string, string>
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const k = localStorage.key(i)
+        if (k && k.startsWith('replay-')) localStorage.removeItem(k)
+      }
+      for (const [k, v] of Object.entries(saved)) if (k.startsWith('replay-') && typeof v === 'string') localStorage.setItem(k, v)
+      localStorage.removeItem(PREFS_BACKUP_KEY)
+    }
+  } catch { /* storage refused or a bad backup: leave storage as it is */ }
+}
+
+/** Every stored `replay-` preference (the player's own settings), by key. */
+function storedPreferences(): Record<string, string> {
+  const out: Record<string, string> = {}
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i)
+      if (k && k.startsWith('replay-')) out[k] = localStorage.getItem(k) ?? ''
+    }
+  } catch { /* storage refused: nothing stored */ }
+  return out
+}
+
 /** The value the user stored for `key`, null when none (or storage unavailable). */
 function storedPreference(key: string): string | null {
   try {
@@ -182,6 +231,7 @@ export function subscribePreferenceSource(fn: () => void): () => void {
  * being stored: the user's own choice stays the only thing written.
  */
 export function applyHaloDefaults(values: ReadonlyMap<string, string>): void {
+  if (appDefaultsOnly) return
   for (const [key, value] of values) {
     haloDefaults.set(key, value)
     if (storedPreference(key) === null) for (const fn of subscribers.get(key) ?? []) fn(value)
@@ -202,8 +252,19 @@ export function clearHaloDefaults(): void {
 
 declare global {
   interface Window {
-    /** Live tooling (footage-compare, theater.mjs): a preference set or reset as the drawer does, no reload. */
-    __it3dPrefs?: { set: (key: string, value: string) => void; reset: (key: string) => void; get: (key: string) => string | null }
+    /**
+     * Live tooling (footage-compare, theater.mjs): a preference set or reset as the drawer does, no
+     * reload; and what the readers see (`theater.mjs defaults` checks it before a measurement): the
+     * session's app-defaults flag, the Halo settings applied, the stored preferences.
+     */
+    __it3dPrefs?: {
+      set: (key: string, value: string) => void
+      reset: (key: string) => void
+      get: (key: string) => string | null
+      appDefaultsOnly: boolean
+      halo: () => Record<string, string>
+      stored: () => Record<string, string>
+    }
   }
 }
 if (typeof window !== 'undefined') {
@@ -213,6 +274,9 @@ if (typeof window !== 'undefined') {
     get: (key) => {
       try { return localStorage.getItem(key) } catch { return null }
     },
+    appDefaultsOnly,
+    halo: () => Object.fromEntries(haloDefaults),
+    stored: storedPreferences,
   }
 }
 

@@ -39,6 +39,13 @@
 //                                                       --pid names the host directly instead of looking
 //                                                       it up from the CDP port
 //   node tools/theater.mjs state                        where the page is (window.__it3dState)
+//   node tools/theater.mjs defaults [on|off] [--resolution <native|1440p|1080p>] [--fov <deg, 104>]
+//                                                       every measurement runs on the app's own defaults:
+//                                                       no check fails on anything else (exit 7); `on` backs
+//                                                       up the stored settings, clears them, sets only the
+//                                                       resolution (1080p) and fov (104), skips the Halo files for
+//                                                       the page session, reloads and reopens the match;
+//                                                       `off` restores them (an app restart restores too)
 //   node tools/theater.mjs event <matchId> <eventId>    the event finder reaches it: 2 s lead, paused, orbit riding its object
 //   node tools/theater.mjs open <matchId>               open the match and return when ready (tools/open-match.mjs)
 //   node tools/theater.mjs follow <gamertag|xuid>       the viewpoint ("free" for the free camera)
@@ -2198,6 +2205,83 @@ switch (cmd) {
       console.log(r.status === 0 ? `mp4 ${mp4}` : `FAIL ffmpeg exit ${r.status}`)
     }
     done()
+  }
+  case 'defaults': {
+    // Every measurement on the app's own defaults (docs/FRAME-RATE.md; Jordan, 2026-12-19, after
+    // rounds measured at native resolution and then with his Halo files' UI Bloom off). The page
+    // side is `replayPreferences` (window.__it3dPrefs, the session flag, the backup it restores).
+    const sub = rest[0] && !rest[0].startsWith('--') ? rest[0] : 'check'
+    const ri = rest.indexOf('--resolution')
+    const resolution = ri >= 0 ? rest[ri + 1] : '1080p'
+    if (!['native', '1440p', '1080p'].includes(resolution)) fail(1, 'defaults [on|off] [--resolution <native|1440p|1080p>] [--fov <deg>]')
+    // The measurement field of view: 104, the most common player setting (Jordan, 2026-12-19); the
+    // app's own default is 108 (the owner's setting, `fovLogic.GAME_FOV_DEFAULT`).
+    const fi = rest.indexOf('--fov')
+    const fov = fi >= 0 ? Number(rest[fi + 1]) : 104
+    if (!Number.isInteger(fov) || fov < 65 || fov > 120) fail(1, '--fov takes a whole number of degrees')
+    const SET = new Set(['replay-3d-resolution', 'replay-3d-fov'])
+    if (!(await evaluate("typeof window.__it3dPrefs?.stored === 'function'"))) fail(6, 'this build predates the defaults check (window.__it3dPrefs.stored); package a current build')
+    const FLAG = 'it3d.appDefaults', BACKUP = 'it3d.prefsBackup'
+    const reloadAndReopen = async (matchId) => {
+      await send('Page.enable')
+      const loaded = new Promise((r) => listeners.set('Page.loadEventFired', r))
+      await send('Page.reload', { ignoreCache: false })
+      await Promise.race([loaded, new Promise((r) => setTimeout(r, 30000))])
+      if (!matchId) return 0
+      const r = spawnSync(process.execPath, [path.join(here, 'open-match.mjs'), matchId, '--port', String(port)], { windowsHide: true, stdio: 'inherit' })
+      return r.status ?? 1
+    }
+    if (sub === 'check') {
+      const s = await evaluate('({ only: window.__it3dPrefs.appDefaultsOnly, halo: window.__it3dPrefs.halo(), stored: window.__it3dPrefs.stored() })')
+      const others = Object.entries(s.stored).filter(([k]) => !SET.has(k))
+      const halo = Object.keys(s.halo)
+      const line = `resolution ${s.stored['replay-3d-resolution'] ?? 'native (default)'}, fov ${s.stored['replay-3d-fov'] ?? '108 (default)'}; Halo files ${s.only ? 'skipped' : `applied (${halo.join(', ') || 'none mapped'})`}; other stored settings ${others.map(([k, v]) => `${k}=${v}`).join(', ') || 'none'}`
+      if (!s.only || others.length || halo.length) {
+        console.log(`NOT ON DEFAULTS: ${line}`)
+        fail(7, 'run: node tools/theater.mjs defaults on --resolution 1080p')
+      }
+      done(`DEFAULTS ok: ${line}`)
+    }
+    if (sub === 'on') {
+      const matchId = await evaluate('window.__it3dState?.matchId ?? null')
+      // The backup is the player's own settings: never overwritten by a second `on`.
+      const saved = await evaluate(`(() => {
+        if (localStorage.getItem('${BACKUP}') === null) localStorage.setItem('${BACKUP}', JSON.stringify(window.__it3dPrefs.stored()))
+        const b = localStorage.getItem('${BACKUP}')
+        for (const k of Object.keys(window.__it3dPrefs.stored())) localStorage.removeItem(k)
+        localStorage.setItem('replay-3d-resolution', '${resolution}')
+        localStorage.setItem('replay-3d-fov', '${fov}')
+        sessionStorage.setItem('${FLAG}', '1')
+        return b
+      })()`)
+      const file = path.join(os.tmpdir(), 'hindsight-prefs-backup.json')
+      fs.writeFileSync(file, saved)
+      console.log(`DEFAULTS on: ${Object.keys(JSON.parse(saved)).length} stored settings backed up (page and ${file}), resolution ${resolution}, fov ${fov}, Halo files skipped; reloading`)
+      const status = await reloadAndReopen(matchId)
+      const s = await evaluate('({ only: window.__it3dPrefs?.appDefaultsOnly, halo: window.__it3dPrefs?.halo() ?? {}, stored: window.__it3dPrefs?.stored() ?? {} })')
+      const bad = !s.only || Object.keys(s.halo).length || Object.keys(s.stored).some((k) => !SET.has(k))
+      if (bad) fail(7, `defaults did not hold after the reload: ${JSON.stringify(s)}`)
+      ws?.close()
+      process.exit(status)
+    }
+    if (sub === 'off') {
+      const matchId = await evaluate('window.__it3dState?.matchId ?? null')
+      const n = await evaluate(`(() => {
+        sessionStorage.removeItem('${FLAG}')
+        const b = localStorage.getItem('${BACKUP}')
+        if (b === null) return null
+        for (const k of Object.keys(window.__it3dPrefs.stored())) localStorage.removeItem(k)
+        const saved = JSON.parse(b)
+        for (const [k, v] of Object.entries(saved)) localStorage.setItem(k, v)
+        localStorage.removeItem('${BACKUP}')
+        return Object.keys(saved).length
+      })()`)
+      console.log(n === null ? 'DEFAULTS off: no backup on the page (nothing was cleared); reloading' : `DEFAULTS off: ${n} stored settings restored; reloading`)
+      const status = await reloadAndReopen(matchId)
+      ws?.close()
+      process.exit(status)
+    }
+    fail(1, 'defaults [on|off] [--resolution <native|1440p|1080p>]')
   }
   case 'links': {
     if (briefOpt) {

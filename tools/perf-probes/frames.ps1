@@ -18,6 +18,10 @@ param(
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force $Out | Out-Null
 $t = 'tools/theater.mjs'
+# Never a window off the app's own defaults (`theater.mjs defaults on` sets 1080p and fov 104 and
+# skips the player's Halo files; Jordan, 2026-12-19).
+$defaults = node $t defaults 2>&1 | Out-String
+if ($LASTEXITCODE -ne 0) { throw "frames.ps1: $($defaults.Trim())" }
 node $t pause | Out-Null
 if ($Follow) { node $t follow $Follow | Out-Null }
 if ($View) { node $t view $View | Out-Null }
