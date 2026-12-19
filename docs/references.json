@@ -515,11 +515,11 @@
       "unsure": true
     }
   ],
-  "pad.camo-preview-inbound": {
+  "pad.camo-prespawn": {
     "video": "C:\\Users\\Jordan\\Videos\\halo\\map_reference\\live_fire_equip_pads.mp4",
-    "t": 134.5,
-    "note": "Live Fire, Yard, scoped on the Active Camo pad while the item is incoming (\"Active Camo inbound\"): the game shows the item's hologram preview, a dark floating orb with blue specks, for the 30 s before it spawns. Ours draws an empty pad in that window (the preview spans are in weaponPads[].previews, not drawn). The moment below is a preview window on a different camo pad placement (Ranked Strongholds), so the camera cannot be matched to this shot: find or record a match with the Yard placement before judging the hologram's look.",
-    "ours": { "match": "19628ee2-51b3-4dc2-a865-393378cb528b", "t": 300, "follow": "free", "view": "free" },
+    "t": 20.5,
+    "note": "Live Fire, the Active Camo dispenser at Turbine (the round grate on the white cylinder, orange doors behind), scoped at 1.6x from about 29 m, game clock 11:31, 1 s before the camo spawns. Identified by the pad itself, not by the announcement: the marker over this pad reads ACTIVE CAMO with a countdown (0:03 at 18.5 s to 0:00 at 22 s), \"Active camo available\" follows at 22 s with the orb above the dispenser at 22.5 s, and the player takes it at 26 s. What the game shows before the spawn (18.5 to 22 s): the closed dispenser, no item and no hologram above it, the marker with distance, name and countdown; at 0:00 the dispenser opens with a small puff. Ours draws the closed dispenser with no item in that window (schema 158); the countdown marker and the opening puff are not checked. The same pad is in the match below, so the camera can be matched: do that before judging detail. The moment below is 1 s before the pad's third item (frame 9784), INFERRED to be this pad. Withdrawn 2026-12-18: an earlier entry here used 134.5 s of this clip, which is a plasma grenade on a grenade pad at Yard seen through an S7 scope (its second grenade just shot, hence the blue sparks) while the camo announcement was on screen; it showed nothing about the camo pad.",
+    "ours": { "match": "19628ee2-51b3-4dc2-a865-393378cb528b", "t": 321.8, "follow": "free", "view": "free" },
     "unsure": true
   }
 }
