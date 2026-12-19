@@ -43,6 +43,7 @@ import {
   type LiveParticle,
   type ObjectColorOverrides,
   type ParticleFunction,
+  withRenderedSystems,
   type PeriodicPart,
 } from './weaponIdleEffects3dModel'
 
@@ -249,7 +250,7 @@ export function parseLevelEffects(raw: unknown): LevelEffects | null {
   const vec = (x: unknown): x is Vec => Array.isArray(x) && x.length === 3 && x.every(n => typeof n === 'number' && Number.isFinite(n))
   const effects: Record<string, ShotEffect> = {}
   for (const [key, e] of Object.entries(v.effects)) {
-    if (/^[0-9a-f]{8}$/.test(key) && e && Array.isArray(e.systems) && Array.isArray(e.cameraRange) && e.cameraRange.length === 2 && e.cameraRange.every(Number.isFinite)) effects[key] = e
+    if (/^[0-9a-f]{8}$/.test(key) && e && Array.isArray(e.systems) && Array.isArray(e.cameraRange) && e.cameraRange.length === 2 && e.cameraRange.every(Number.isFinite)) effects[key] = withRenderedSystems(e)
   }
   const placements = v.placements.filter(p => p && typeof p.effect === 'string' && effects[p.effect] && vec(p.position) && vec(p.orientation))
   return { effects, placements }

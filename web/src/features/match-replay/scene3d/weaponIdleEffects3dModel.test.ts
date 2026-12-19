@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it } from 'vitest'
+import { renderedSystems, SYSTEM_DONT_RENDER, withRenderedSystems } from './weaponIdleEffects3dModel'
 
 import {
   APPEARANCE_DOUBLE_SIDED,
@@ -998,5 +999,18 @@ describe('curve tables', () => {
     expect(prepareCurveTables(doc)).toEqual({ tabled: 1, exact: 1 })
     const segs = doc.systems[0].a!.curves[0]
     expect(curveTableError(segs, curveTable(segs)!)).toBeLessThan(CURVE_TABLE_TOLERANCE)
+  })
+})
+
+describe('renderedSystems', () => {
+  it('drops the systems flagged "don\'t render system" (bit 7) and keeps the array when none is', () => {
+    expect(SYSTEM_DONT_RENDER).toBe(0x80)
+    const kept = [{ flags: 0x00400000 }, { flags: 0 }]
+    expect(renderedSystems(kept)).toBe(kept)
+    // System 0 of the Spike's ab351e9c: flags 0x00400080 (use gpu, don't render), prt3 c862e267.
+    expect(renderedSystems([{ flags: 0x00400080, particle: 'c862e267' }, { flags: 0, particle: 'x' }]).map((s) => s.particle)).toEqual(['x'])
+    const fx = { effect: 'ab351e9c', systems: [{ flags: 0x80 }] }
+    expect(withRenderedSystems(fx).systems).toEqual([])
+    expect(fx.systems).toHaveLength(1)
   })
 })

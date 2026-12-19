@@ -374,6 +374,32 @@ export const SYSTEM_LIVE_FOREVER = 1 << 12
 export const SYSTEM_NO_VELOCITY = 1 << 13
 export const SYSTEM_NO_ADS = 1 << 16
 export const SYSTEM_KILLED_WITH_EVENT = 1 << 19
+/**
+ * System flags bit 7, "don't render system" (Z-15 effe.xml "particle systems/flags"; the tag bit is
+ * CONFIRMED, e.g. system 0 of the Spike's ab351e9c and of the Frag's ground blast 61b3e97b, flags
+ * 0x00400080, prt3 c862e267). No exe reader of the bit is found, so that the game draws nothing for
+ * such a system is INFERRED from the field's name, which the owner's capture of the Spike blast
+ * agrees with (infinite-library grenade-theater.md 625).
+ */
+export const SYSTEM_DONT_RENDER = 1 << 7
+
+/**
+ * renderedSystems: `systems` without the ones flagged "don't render system" (SYSTEM_DONT_RENDER),
+ * the same array when none is. Applied where each effect index is parsed (shot and grenade effects,
+ * level and Forge object effects, weapon idle effects, the Shroud's shell), so no pool, GPU
+ * simulation or warm-up draw is ever made for them and every system index downstream is the kept one.
+ */
+export function renderedSystems<T extends { flags?: number }>(systems: T[]): T[] {
+  return systems.some((s) => ((s?.flags ?? 0) & SYSTEM_DONT_RENDER) !== 0)
+    ? systems.filter((s) => ((s?.flags ?? 0) & SYSTEM_DONT_RENDER) === 0)
+    : systems
+}
+
+/** withRenderedSystems: effect `e` with its systems through `renderedSystems` (the same object when none is dropped). */
+export function withRenderedSystems<E extends { systems: { flags?: number }[] }>(e: E): E {
+  const kept = renderedSystems(e.systems)
+  return kept === e.systems ? e : { ...e, systems: kept }
+}
 
 /** Emission shapes (plugin enum) whose routines are decoded (`shapeSpawn`). */
 export const SHAPE_GLOBE = 1
@@ -427,7 +453,7 @@ export function parseIdleEffects(doc: unknown): IdleEffectTable | null {
     const effects = list.filter((e): e is IdleEffect => {
       const x = e as Partial<IdleEffect> | null
       return !!x && typeof x.scaleA === 'string' && Array.isArray(x.systems) && (Array.isArray(x.functions) || x.functions == null) && !!x.markers
-    }).map((e) => (Array.isArray(e.functions) ? e : { ...e, functions: [] }))
+    }).map((e) => withRenderedSystems(Array.isArray(e.functions) ? e : { ...e, functions: [] }))
     if (effects.length > 0) out[key] = effects
   }
   prepareCurveTables(out)
