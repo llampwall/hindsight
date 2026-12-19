@@ -38,6 +38,7 @@ import {
   parseIdleEffects,
   propertyAt,
   shapeSpawn,
+  sprayerCone,
   EMITTER_INSIDE_SHAPE,
   EMITTER_OVERRIDE_DIRECTION,
   EMITTER_OVERRIDE_AS_TINT,
@@ -857,6 +858,18 @@ describe('shapeSpawn (decoded shape routines, dispatcher 0x14099e27c)', () => {
     const d = shapeSpawn(7, 0.05, 0, 0, [1, 1, 1], fixed({})).dir
     expect(d[0]).toBeCloseTo(1)
     expect(Math.hypot(d[1], d[2])).toBeCloseTo(0)
+  })
+
+  it('sprayer: a cone of the emission angle about the emission direction (0x14099eccc)', () => {
+    // phi = rand(222) x A: at rand 1 the direction sits on the cone's edge, 60 degrees off the axis.
+    const edge = sprayerCone([0, 1, 0], 60, fixed({ 222: 1, 220: 0.25 }), [0, 0, 0])
+    expect(Math.hypot(...edge)).toBeCloseTo(1)
+    expect(edge[1]).toBeCloseTo(Math.cos(Math.PI / 3))
+    // rand 0, or an angle of 0: the emission direction itself.
+    expect(sprayerCone([1, 0, 0], 60, fixed({ 222: 0 }), [0, 0, 0])[0]).toBeCloseTo(1)
+    // In place: the axis array may be the output.
+    const io: [number, number, number] = [0, 0, 1]
+    expect(sprayerCone(io, 30, fixed({ 222: 1 }), io)[2]).toBeCloseTo(Math.cos(Math.PI / 6))
   })
 
   it('ring: a circle of radius r in local YZ, its direction tilted by the emission angle', () => {

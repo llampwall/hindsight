@@ -1308,7 +1308,11 @@ function particleAt(s: IdleSystem, input: (k: number) => number, age: number, rn
   const emission = v('emissionRadius', 0)
   const flags = s.emitter.emitterFlags ?? 0
   const shaped = SHAPES_DECODED.has(s.emitter.shape) ? shapeSpawn(s.emitter.shape, emission, v('emissionAngle', 0), flags, s.emitter.axisScale, rnd, PA_SHAPE) : null
-  const dir0 = shaped && (flags & EMITTER_OVERRIDE_DIRECTION) === 0 ? shaped.dir : unitInto(s.emitter.direction[0], s.emitter.direction[1], s.emitter.direction[2], PA_DIR)
+  let dir0 = shaped && (flags & EMITTER_OVERRIDE_DIRECTION) === 0 ? shaped.dir : unitInto(s.emitter.direction[0], s.emitter.direction[1], s.emitter.direction[2], PA_DIR)
+  if (sprayer && (flags & EMITTER_OVERRIDE_DIRECTION) === 0) {
+    const angle = v('emissionAngle', 0)
+    if (angle !== 0) dir0 = sprayerCone(dir0, angle, rnd, PA_DIR)
+  }
   const dx = dir0[0]
   const dy = dir0[1]
   const dz = dir0[2]
@@ -1574,6 +1578,49 @@ export function shapeSpawn(shape: number, r: number, angleDeg: number, flags: nu
   o.pos[2] = -p1 * axisScale[2]
   unitInto(d0, d2, -d1, o.dir)
   return o
+}
+
+/**
+ * sprayerCone: a sprayer's (shape 0) direction for emission angle `angleDeg` (degrees), a cone about
+ * its emission direction `axis` (unit, GLB axes), written in `out` (which may be `axis`). The exe's
+ * sprayer routine 0x14099eccc (read 2026-12-19 with libtool exe func): θ = rand × 2π, φ = rand × A
+ * (A the angle, either sign), direction (cos φ, sin φ sin θ, sin φ cos θ) about the axis, the same
+ * cone as the line's (`shapeSpawn`); position radius × direction (`particleAt`'s `along`). An angle
+ * of 0 keeps the emission direction (infinite-library particle-motion.md 3, CONFIRMED). INFERRED:
+ * the call 0x140475500 the routine makes on φ for a positive angle leaves it unchanged, and the
+ * roll of the cone about the axis (θ's zero) is not read: θ is uniform, so no draw depends on it.
+ * The Spike blast's lit streaks ab351e9c system 5 (60 degrees) flew in one line straight up without it.
+ */
+export function sprayerCone(axis: readonly number[], angleDeg: number, rnd: (j: number) => number, out: [number, number, number]): [number, number, number] {
+  const ax = axis[0]
+  const ay = axis[1]
+  const az = axis[2]
+  const phi = rnd(222) * angleDeg * 0.0174533
+  const th = rnd(220) * Math.PI * 2
+  // A unit vector u perpendicular to the axis, and w = axis × u.
+  let ux: number
+  let uy: number
+  let uz: number
+  if (Math.abs(ax) < 0.9) {
+    ux = 0
+    uy = az
+    uz = -ay
+  } else {
+    ux = -az
+    uy = 0
+    uz = ax
+  }
+  const ul = Math.hypot(ux, uy, uz) || 1
+  ux /= ul
+  uy /= ul
+  uz /= ul
+  const wx = ay * uz - az * uy
+  const wy = az * ux - ax * uz
+  const wz = ax * uy - ay * ux
+  const c = Math.cos(phi)
+  const sa = Math.sin(phi) * Math.sin(th)
+  const sb = Math.sin(phi) * Math.cos(th)
+  return unitInto(ax * c + ux * sa + wx * sb, ay * c + uy * sa + wy * sb, az * c + uz * sa + wz * sb, out)
 }
 
 /** shapeSpawn's answer: the spawn offset and the shape's own direction. */
