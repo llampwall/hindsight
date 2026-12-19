@@ -43,6 +43,10 @@ export const retainedState = {
 export interface RetainedFrameStats {
   drawn: number
   adopted: number
+  /** material refreshes (a program or material switch), full uploads among them, uniform entries uploaded */
+  switches: number
+  full: number
+  entries: number
   fallback: number
   diverted: number
   programs: number
@@ -58,7 +62,7 @@ export interface RetainedCounters {
   patched: boolean
 }
 
-const emptyStats = (): RetainedFrameStats => ({ drawn: 0, adopted: 0, fallback: 0, diverted: 0, programs: 0, blockMs: 0 })
+const emptyStats = (): RetainedFrameStats => ({ drawn: 0, adopted: 0, switches: 0, full: 0, entries: 0, fallback: 0, diverted: 0, programs: 0, blockMs: 0 })
 
 export const retainedCounters: RetainedCounters = { drawn: 0, fallback: {}, blocks: 0, lastFrame: emptyStats(), frame: emptyStats(), patched: false }
 
@@ -525,6 +529,9 @@ export function installRetained(renderer: THREE.WebGLRenderer): void {
     const call = calls.length > 0 ? calls[calls.length - 1] : null
     if (call === null || call.items.length === 0 || scene === null) return
     const t0 = performance.now()
+    const stats = retainedCounters.frame
+    // read by live GL call counts (a scratch census): the GL calls issued while the block draws
+    ;(globalThis as { __it3dInBlock?: boolean }).__it3dInBlock = true
     blockEpoch++
     retainedCounters.blocks++
     const items = call.items
@@ -582,6 +589,7 @@ export function installRetained(renderer: THREE.WebGLRenderer): void {
       }
       if (m.envMap === null && scene.environment !== null) mU.envMapIntensity.value = scene.environmentIntensity
       if (refresh) {
+        stats.switches++
         pU.setValue(gl, 'toneMappingExposure', renderer.toneMappingExposure)
         if (fog && m.fog === true) {
           fog.color.getRGB(mU.fogColor.value as THREE.Color, unlitSpace)
@@ -610,8 +618,12 @@ export function installRetained(renderer: THREE.WebGLRenderer): void {
           // the program's first draw in the block: everything, the lights and the shared entries too
           if (mp.needsLights) for (const k of LIGHT_UNIFORMS) mU[k].needsUpdate = true
           uploadCtor!.upload(gl, rec.list, mU, textures)
+          stats.full++
+          stats.entries += rec.list.length
         } else {
-          uploadCtor!.upload(gl, plans.subset(program, m, rec.list), mU, textures)
+          const sub = plans.subset(program, m, rec.list)
+          uploadCtor!.upload(gl, sub, mU, textures)
+          stats.entries += sub.length
         }
       }
       pU.setValue(gl, 'modelViewMatrix', o.modelViewMatrix)
@@ -631,6 +643,7 @@ export function installRetained(renderer: THREE.WebGLRenderer): void {
     // three's next draw refreshes its material in full, with its own VAO belief true
     internals!.currentMaterialId = -1
     restoreVao()
+    ;(globalThis as { __it3dInBlock?: boolean }).__it3dInBlock = false
     const f = retainedCounters.frame
     f.diverted += items.length
     f.programs += programs
