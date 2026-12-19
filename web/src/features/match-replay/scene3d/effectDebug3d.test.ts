@@ -97,6 +97,24 @@ describe('window.__it3dEffectDebug', () => {
     }
   })
 
+  it('reports the first particle as the draw gets it: world position, size, flipbook layer, life fraction and path', () => {
+    const pools = new ParticlePools(new THREE.Object3D(), 'test')
+    const material = pools.poolOf('5251a763:3', fireball(), files)!.mesh.material as THREE.ShaderMaterial
+    const frames = (material.uniforms.uFrames.value as THREE.Vector2).x
+    const layers = (material.uniforms.uLayers.value as THREE.Vector2).x
+    const frame = new THREE.Matrix4().makeTranslation(1, 2, 3)
+    const ps = [{ x: 0, y: 1, z: 0, alpha: 0.75, size: 1.4, scaleX: 1, scaleY: 0.5, frame: 0.42, age: 0.5, life: 1.5 }]
+    const row = systemRow('61b3e97b', 5, 'impact', ps, frame, null, NaN, 1, true, material, 'cpu')
+    expect(row.path).toBe('cpu')
+    expect(row.first).toEqual({
+      pos: [1, 3, 3], size: 1.4, half: [1.4, 0.7], frame: 0.42, frames, layers,
+      layer: Math.min(layers - 1, Math.floor(0.42 * frames)), age: 0.5, life: 1.5, lifeFraction: 0.5 / 1.5, alpha: 0.75,
+    })
+    // Without a path the row keeps its old shape (sources that do not record it).
+    expect(systemRow('61b3e97b', 5, 'impact', ps, frame, null, NaN, 1, true, material).first).toBeUndefined()
+    expect(systemRow('61b3e97b', 5, 'impact', [], frame, null, NaN, 1, true, material, 'cpu').first).toBeNull()
+  })
+
   it('keeps per play totals over the armed window: spawned, peak alive, first spawn, last death', () => {
     noteSystemTotals('61b3e97b', 3, 'impact', 7, 0, 2, 2)
     expect(effectDebug().totals).toEqual([]) // not armed yet: the arming call clears and answers none
