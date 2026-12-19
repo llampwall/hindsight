@@ -386,14 +386,17 @@ export function installFastDraw(renderer: THREE.WebGLRenderer): void {
     // three's needsProgramChange inputs, as `setProgram` reads them.
     if (m.version !== mp.__version) return 'version'
     if (mp.needsLights && (lightsEpoch !== epochs.current() || mp.lightsStateVersion !== lightsVersion)) return 'lights'
+    // The compositor alternates two targets frame to frame: what three's checks read from the target
+    // (its colour space and tone mapping) is compared below, not the target itself.
     const target = renderer.getRenderTarget()
-    if (target !== entry.target) return 'target'
     const xr = target !== null && (target as { isXRRenderTarget?: boolean }).isXRRenderTarget === true
     const colorSpace = target === null ? renderer.outputColorSpace : xr ? target.texture.colorSpace : THREE.LinearSRGBColorSpace
     if (mp.outputColorSpace !== colorSpace) return 'colorSpace'
     if (mp.batching || mp.instancing || mp.skinning || mp.morphTargets || mp.morphNormals || mp.morphColors || mp.morphTargetsCount) return 'programKind'
     const envSrc = m.envMap || scene.environment || null
-    if (envSrc !== entry.envSrc || (envSrc !== null && (envSrc.version !== entry.envVer || (envSrc as { isRenderTargetTexture?: boolean }).isRenderTargetTexture === true))) return 'env'
+    // three's cube-UV map lookup returns a render-target env map as it is unless it awaits a PMREM update.
+    const pmrem = envSrc !== null && (envSrc as { isRenderTargetTexture?: boolean }).isRenderTargetTexture === true && (envSrc as { needsPMREMUpdate?: boolean }).needsPMREMUpdate === true
+    if (envSrc !== entry.envSrc || (envSrc !== null && (envSrc.version !== entry.envVer || pmrem))) return 'env'
     if (mp.envMap !== entry.envMap) return 'env'
     if (m.fog === true && mp.fog !== scene.fog) return 'fog'
     if (renderer.clippingPlanes.length !== 0) return 'globalClip'
