@@ -70,10 +70,12 @@ export const DIRECT_SPECULAR_STATEMENT: readonly [string, string] = [
  * The game's far window (clusteredLights.lampFalloff): c = clamp(d, start, end), 1 / c^2 minus a
  * line reaching 0 at the end (the record builder 0x1405b24a4's scale and offset); 0 beyond. Shared
  * by the surfaces' lamp loop and the volumetric fog's lamps (volumetric3d), as the game's light
- * record feeds both.
+ * record feeds both. 0 at and past the end, the light's bounding sphere: a no-op for start < end,
+ * the bound for a light whose start equals its end (lampFalloff).
  */
 export const LAMP_FAR_GLSL = /* glsl */ `
 float lampFar(float d, float start, float end) {
+  if (d >= end) return 0.0;
   float s = min(max(start, 0.0), end);
   float c = clamp(d, s, end);
   float end2 = end * end;
