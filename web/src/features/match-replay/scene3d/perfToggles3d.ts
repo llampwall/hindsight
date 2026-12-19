@@ -314,6 +314,8 @@ declare global {
     __it3dWalkCensus?: () => ReturnType<typeof walkCensus>
     __it3dMaterialChurn?: () => { name: string; type: string; bumps: number }[]
     __it3dMaterialTrap?: (ms: number) => Promise<{ stack: string; n: number }[]>
+    /** The HUD over black (the scene's top-level groups hidden); answers how many it hid. */
+    __it3dHudOnly?: (on: boolean) => number
   }
 }
 
@@ -325,6 +327,25 @@ export function installSceneCensus(scene: THREE.Object3D): void {
   const versions = new WeakMap<THREE.Material, number>()
   window.__it3dMaterialChurn = () => materialChurn(scene, versions)
   window.__it3dMaterialTrap = materialTrap
+  // The HUD over black, for a side-by-side with a game HUD frame shot on black (FRAME-RATE.md
+  // section 10, the shield bloom): the scene's top-level groups hidden and its background black, no
+  // walk below them; false puts back exactly what it hid.
+  let hidden: { o: THREE.Object3D; was: boolean }[] | null = null
+  let background: THREE.Scene['background'] = null
+  window.__it3dHudOnly = (on: boolean) => {
+    const s = scene as THREE.Scene
+    if (on && !hidden) {
+      hidden = scene.children.map((o) => ({ o, was: o.visible }))
+      for (const h of hidden) h.o.visible = false
+      background = s.background ?? null
+      s.background = new THREE.Color(0, 0, 0)
+    } else if (!on && hidden) {
+      for (const h of hidden) h.o.visible = h.was
+      hidden = null
+      s.background = background
+    }
+    return hidden ? hidden.length : 0
+  }
 }
 
 /**
