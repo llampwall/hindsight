@@ -591,7 +591,10 @@ const EquipmentRuleCurrent = 2
 // 137 (fix/near-fade-effect-scale): every system read with the Library carries its effect's instance
 // scale (effectScale, the effe root's global size scale +0x3c), which the view divides the near-fade
 // depth by; a 136 library has none, so the Spike's ab351e9c (0.5) faded out at twice the distance.
-const SchemaCurrent = 137
+// 138 (fix/streak-trails): the lit trail shader 8e501074 is read (length U, lit), so the Frag and
+// Spike blast carriers' child effe 187ef3ed carries its smoke trail efge d0470cae; a 137 library
+// left it out ("shader 8e501074's forward program is not traced").
+const SchemaCurrent = 138
 
 // NewIndex builds the library index for the built model keys (weapon families only; the Spartan
 // is always present by its fixed key).

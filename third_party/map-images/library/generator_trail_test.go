@@ -129,6 +129,11 @@ func TestReadLitTrailMaterial(t *testing.T) {
 	if !m.Lit || m.UV != TrailUVDistance || m.Floats["inputRoughness"][0] != 0.8 || m.Floats["constantSunShadow"][0] != 1 || m.Floats["inputMetallic"][0] != 0 {
 		t.Errorf("lit trail %+v", m)
 	}
+	// LOCAL-CHANGE (fix/streak-trails): 8e501074, the blast carriers' lit trail, U along the length.
+	g.Shader = 0x8e501074
+	if m, err = ReadTrailMaterial(g, declared); err != nil || !m.Lit || m.UV != TrailUVLength || m.Floats["inputRoughness"][0] != 0.8 {
+		t.Errorf("8e501074 trail %+v err %v", m, err)
+	}
 	g.Shader = 0xf021d4cb
 	if m, err = ReadTrailMaterial(g, declared); err != nil || m.Lit || m.Floats["inputRoughness"] != nil {
 		t.Errorf("unlit trail lit %v floats %v err %v", m.Lit, m.Floats, err)

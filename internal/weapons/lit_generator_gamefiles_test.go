@@ -5,6 +5,7 @@
 package weapons
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -75,5 +76,33 @@ func TestLitGeneratorFromGame(t *testing.T) {
 	}
 	if trail == nil || !trail.Trail.Lit || trail.Trail.UV != library.TrailUVDistance || trail.Trail.Floats["inputRoughness"][0] != 0.8 || trail.Trail.Floats["constantSunShadow"][0] != 1 {
 		t.Fatalf("the Spike's lit trail: %+v", trail)
+	}
+	// The Frag and Spike blast carriers' child 187ef3ed (efge d0470cae, shader 8e501074): the wavy smoke
+	// trail behind each blast streak, lit, at length U.
+	var smoke *GeneratorEntry
+	if fx, ok := tab.Effects["187ef3ed"]; ok {
+		for i := range fx.Generators {
+			if g := &fx.Generators[i]; g.Kind == library.GeneratorTrail && g.Shader == "8e501074" {
+				t.Logf("blast smoke trail: generator %s floats %v ints %v textures %v", g.Name, g.Trail.Floats, g.Trail.Ints, g.Trail.Textures)
+				for k, p := range g.Trail.Properties {
+					b, _ := json.Marshal(p)
+					t.Logf("blast smoke trail property %s: %s", k, b)
+				}
+				for k, p := range g.Trail.ColorProps {
+					b, _ := json.Marshal(p)
+					t.Logf("blast smoke trail color property %s: %s", k, b)
+				}
+				t.Logf("blast smoke trail colors %v functions %+v", g.Trail.Colors, g.Trail.Functions)
+				t.Logf("blast smoke trail blend %d delay %v duration %v location %s", g.Blend, g.Delay, g.Duration, g.Location)
+				for si, s := range fx.Systems {
+					b, _ := json.Marshal(s.Render)
+					t.Logf("187ef3ed system %d particle %s flags %#x render %s", si, s.Particle, s.Flags, b)
+				}
+				smoke = g
+			}
+		}
+	}
+	if smoke == nil || !smoke.Trail.Lit || smoke.Trail.UV != library.TrailUVLength {
+		t.Fatalf("the blast carriers' smoke trail: %+v", smoke)
 	}
 }

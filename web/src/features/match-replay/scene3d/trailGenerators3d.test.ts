@@ -18,6 +18,45 @@ describe('trail replay', () => {
     expect(st.segs.every((s: any) => s.age > 1)).toBe(true)
   })
 
+  // efge d0470cae generator b37bf530 (the Frag/Spike blast carriers' smoke trail, shader 8e501074), as
+  // the weapons export writes it (schema 138): width(u) = initialSegmentWidth x segmentWidthProperty(u)
+  // in world units (infinite-library lit-generators.md section 5), u the arc distance over the trail's
+  // length (input 7); the intensity constant 2 and segmentBaseColor carried into each segment.
+  it('gives the blast smoke trail its tag width, intensity and color', () => {
+    const fn = (type: number, domainMax: number, rangeMin: number, rangeMax: number, flags: number, coefs: number[]) =>
+      ({ type, domainMax, rangeMin, rangeMax, flags, exclusionMin: flags ? 0.001 : 0, exclusionMax: flags ? 0.002 : 0, coefs: [...coefs, 0, 0, 0, 0] })
+    const m: any = {
+      ints: { max_count: 6, trailPrimitiveShape: 0, clampScreenWidth: 0, useAlphaBlackWhitePoint: 1 },
+      floats: { lifetime: [0.5], maxSegmentLength: [2], maxTrailLength: [0], initialSegmentWidth: [0.15], segmentBaseColor: [0.8307701, 0.69387203, 0.658375] },
+      properties: {
+        segmentWidthProperty: { input: 7, function: 0 }, segmentAlphaProperty: { input: 4, function: 2 },
+        segmentAlphaProperty2: { input: 7, function: 4 }, segmentIntensityProperty: { constant: 2 },
+        alphaBlackPoint: { constant: 0.05 }, alphaWhitePoint: { constant: 1 },
+      },
+      colorProperties: { segmentColorProperty: { constant: 0, from: 0, to: 0 } },
+      colors: [[1, 1, 1]],
+      functions: [
+        fn(7, 0.305, 0.5, 3, 52, [-28.566881, 13.012825, 0, 0]), fn(7, 3.4028235e38, 0, 0, 0, [-3.645984, 7.1618204, -3.3856907, 0.86985344]),
+        fn(7, 0.7033333, 0, 1, 52, [5.7483926, -6.064554, 0, 1]), fn(7, 3.4028235e38, 0, 0, 0, [0, 0, 0, 0]),
+        fn(4, 0.50166667, 0, 1, 52, [0, 1, 0, 0]), fn(7, 3.4028235e38, 0, 0, 0, [2.1247966, -8.283477, 6.706849, -0.548169]),
+      ],
+      uv: 'length', textures: {},
+    }
+    const st: any = { seed: 1, age: 0 }
+    trailStart(m, st, new THREE.Vector3(), inputs)
+    trailUpdate(m, st, 0, inputs)
+    trailEmit(m, st, new THREE.Vector3(1.5, 0, 0), inputs) // under maxSegmentLength: the root follows, no new segment
+    trailUpdate(m, st, 1 / 60, inputs)
+    const [head, tail] = st.segs
+    expect(st.segs).toHaveLength(2)
+    expect(head.width).toBeCloseTo(0.075, 5) // u 0: 0.15 x 0.5
+    expect(tail.width).toBeCloseTo(0.45, 3) // u 1: 0.15 x 3
+    expect(tail.alpha).toBeCloseTo(0, 2) // segmentAlphaProperty2 at u 1
+    expect(head.intensity).toBe(2)
+    expect(head.color[0]).toBeCloseTo(0.8307701, 3)
+    expect(head.color[2]).toBeCloseTo(0.658375, 3)
+  })
+
   it('restarts at the emitter on a backward seek or a large jump', () => {
     const tex = new THREE.Texture(); tex.image = { width: 1, height: 1 }
     const trails = new Trails(new THREE.Group(), { texture: () => tex })
