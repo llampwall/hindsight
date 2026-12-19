@@ -8,7 +8,7 @@ import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 import { REPLAY_TEXT, type ReplayLocale } from '../i18n/i18n'
 import { catalogText } from '../i18n/catalogLabel'
 import type { ReplayKill } from '../model/killFeedLogic'
-import { hudClock, readComboScore, readHud, readKillFeed, readKillPopups, readScoreHud, prepareHudLive, type HudLiveState, HUD_CORNER, HUD_CORNER_BOX, HUD_EM_CSS, HUD_RULE_ALPHA, NAME_TAG, NAME_TAG_EM, NAME_TAG_PAD_X, NAME_TAG_PAD_Y, WEAPON_SLOT_ICON, weaponArtSize, type IconPx, ABILITY_SLOT, cornerEm, GRENADE_MARKER, type GrenadeMarker } from '../model/hud3d_logic'
+import { hudClock, roundClockMsAt, readComboScore, readHud, readKillFeed, readKillPopups, readScoreHud, prepareHudLive, type HudLiveState, HUD_CORNER, HUD_CORNER_BOX, HUD_EM_CSS, HUD_RULE_ALPHA, NAME_TAG, NAME_TAG_EM, NAME_TAG_PAD_X, NAME_TAG_PAD_Y, WEAPON_SLOT_ICON, weaponArtSize, type IconPx, ABILITY_SLOT, cornerEm, GRENADE_MARKER, type GrenadeMarker } from '../model/hud3d_logic'
 import { ammoText } from '../model/batteryGauge'
 import { magsForWeapon } from '../model/scopeLogic'
 import { gameReticleScale, inkArgb, memoGameReticle, memoGameScope } from '../model/aimHud'
@@ -154,7 +154,10 @@ function sizeBox(el: HTMLElement): { w: number; h: number } {
 
 function ScoreBanner({locale, frame, doc, playWindow, timeLimitMs, leftSide, rightSide, objectives }: { locale: ReplayLocale; frame: number; doc: ReplayDocumentReady; playWindow: ReplayWindowBounds | null; timeLimitMs: number | null; leftSide: ScoreBarSide | null; rightSide: ScoreBarSide | null; objectives: readonly ScoreBarObjective[] }) {
   // The game's score bar screen, warped (`ScoreBar3d`); its box carries `data-map-inset` (the 2D view's map fits over it).
-  return <ScoreBar3d left={leftSide} right={rightSide} clock={formatClock(hudClock(timeLimitMs, displayClockMs(frameToMs(frame, doc), playWindow)))} label={REPLAY_TEXT[locale].scoreBannerLabel} clockLabel={REPLAY_TEXT[locale].scoreBannerClock} objectives={objectives} />
+  // The film's own round clock (`roundClock`, schema 159) wins when the document has it; older
+  // documents and films without the component keep the computed clock unchanged.
+  const clockMs = roundClockMsAt(doc.roundClock, frame) ?? hudClock(timeLimitMs, displayClockMs(frameToMs(frame, doc), playWindow))
+  return <ScoreBar3d left={leftSide} right={rightSide} clock={formatClock(clockMs)} label={REPLAY_TEXT[locale].scoreBannerLabel} clockLabel={REPLAY_TEXT[locale].scoreBannerClock} objectives={objectives} />
 }
 
 export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, playWindow, timeLimitMs, sceneRef, hud = 'full', callouts = null }: { doc: ReplayDocumentReady; xuid: string; frameRef: RefObject<number>; locale: ReplayLocale; kills: readonly ReplayKill[]; nameOfXuid?: (xuid: string) => string | null; playWindow: ReplayWindowBounds | null; timeLimitMs: number | null; sceneRef?: RefObject<ReplayScene3d | null>; hud?: HudLevel; callouts?: PreparedCallouts | null }) {

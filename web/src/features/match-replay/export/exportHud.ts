@@ -11,7 +11,7 @@ import { paintWarpedCpu } from '../ui/hudWarpPaint'
 import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 import type { ReplayLocale } from '../i18n/i18n'
 import { paintMedalFeed } from './exportMedalFeed'
-import { hudClock, readComboScore, readHud, readKillFeed, readKillPopups, readScoreHud, prepareHud, exportHudEm, HUD_CORNER, HUD_CORNER_BOX, hudCornerRows, HUD_RULE_ALPHA, KILL_FEED_ROW, killFeedRowHeight, killFeedRowTop, NAME_TAG, NAME_TAG_EM, NAME_TAG_PAD_X, NAME_TAG_PAD_Y, WEAPON_SLOT_ICON, weaponArtSize, type IconPx, ABILITY_SLOT, cornerEm, GRENADE_MARKER } from '../model/hud3d_logic'
+import { hudClock, roundClockMsAt, readComboScore, readHud, readKillFeed, readKillPopups, readScoreHud, prepareHud, exportHudEm, HUD_CORNER, HUD_CORNER_BOX, hudCornerRows, HUD_RULE_ALPHA, KILL_FEED_ROW, killFeedRowHeight, killFeedRowTop, NAME_TAG, NAME_TAG_EM, NAME_TAG_PAD_X, NAME_TAG_PAD_Y, WEAPON_SLOT_ICON, weaponArtSize, type IconPx, ABILITY_SLOT, cornerEm, GRENADE_MARKER } from '../model/hud3d_logic'
 import { ammoText } from '../model/batteryGauge'
 import { FEED_PLATE_GRAY_LINEAR, feedPlateAlpha, feedPlateShown } from '../model/feedBackground'
 import { hudOpacityContext, quadBoostFilter } from '../model/hudOpacity'
@@ -277,7 +277,10 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
       ctx.shadowColor = 'transparent'
       ctx.globalAlpha = 1
       const image = (url: string) => images.get(url) ?? null
-      paintScoreBarScreen(ctx, scoreSideOf(sides.left, image), scoreSideOf(sides.right, image), formatClock(hudClock(timeLimitMs, displayClockMs(frameToMs(frame, doc), playWindow))), w, h, dpr, paintWarpedCpu)
+      // The film's own round clock (`roundClock`, schema 159) wins when the document has it; older
+      // documents and films without the component keep the computed clock unchanged.
+      const clockMs = roundClockMsAt(doc.roundClock, frame) ?? hudClock(timeLimitMs, displayClockMs(frameToMs(frame, doc), playWindow))
+      paintScoreBarScreen(ctx, scoreSideOf(sides.left, image), scoreSideOf(sides.right, image), formatClock(clockMs), w, h, dpr, paintWarpedCpu)
       if (drawRecorder.on) for (const side of [sides.left, sides.right]) if (side) drawRecorder.mark(ledgerId.score(side.teamId, side.score), 'exportHud/score')
       if (score && scoreObjectives) {
         const objectives = scoreBarObjectivesAt(doc, Math.floor(frame), source.allegiance.ofTeam, score.allyOnLeft, msToFrames(ZONE_GAUGE_HOLD_MS, doc))

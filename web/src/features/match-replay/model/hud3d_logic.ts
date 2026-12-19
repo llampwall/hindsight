@@ -6,7 +6,7 @@ import { readScoreBanner, type ScoreBannerReading } from './scoreBannerLogic'
 import { frameToMs } from '@/lib/replay/replayLogic'
 import { changedIndexes } from '@/lib/replay/docChange'
 import { vitalsOfLife } from '@/lib/replay/replayFullRate'
-import type { ReplayDocumentReady, ReplayTrackReady } from '@/lib/replay/replayNormalize'
+import type { ReplayDocumentReady, ReplayRoundClockPointReady, ReplayRoundClockReady, ReplayTrackReady } from '@/lib/replay/replayNormalize'
 import { damageArcsAt } from './damageArcs'
 import { shieldHudAt, shieldHudTrackOf, type ShieldHudTrack } from './shieldHud'
 import { REPLAY_TEXT, type ReplayLocale } from '../i18n/i18n'
@@ -34,6 +34,42 @@ export function impactMark(ageMs: number, durationMs: number): number {
  * like the timeline. */
 export function hudClock(limitMs: number | null, elapsedMs: number): number {
   return limitMs == null ? elapsedMs : Math.max(0, limitMs - elapsedMs)
+}
+
+/**
+ * roundClockPointAt: the last of the sorted `points` (`ReplayRoundClockReady.points` or
+ * `.overtime`) at or before document frame `frame`; before the first point, the first point
+ * itself (the game shows the limit, not nothing, before the clock starts). Null on an empty
+ * list. A binary search, no per-frame allocation.
+ */
+function roundClockPointAt(points: readonly ReplayRoundClockPointReady[], frame: number): ReplayRoundClockPointReady | null {
+  if (points.length === 0) return null
+  let start = 0
+  let end = points.length
+  while (start < end) {
+    const mid = (start + end) >> 1
+    if (points[mid].t <= frame) start = mid + 1
+    else end = mid
+  }
+  return start > 0 ? points[start - 1] : points[0]
+}
+
+/**
+ * roundClockMsAt: the HUD round clock to display at document frame `frame`, read from the
+ * film's own `roundClock` layer (schema 159) rather than computed from the time limit and
+ * elapsed time. The main clock's `remainingS` of the last point at or before `frame`, in
+ * milliseconds (the first point's, before it starts). WHEN the main clock reads 0 and the
+ * overtime series has a point at or before `frame`, that point's `remainingS` is shown instead
+ * — INFERRED: this is how the HUD presents overtime is not itself read from the data, only that
+ * the document carries a separate overtime clock for it to show. Null when `roundClock` carries
+ * no main points (caller falls back to the computed clock).
+ */
+export function roundClockMsAt(roundClock: ReplayRoundClockReady | undefined, frame: number): number | null {
+  const main = roundClock ? roundClockPointAt(roundClock.points, frame) : null
+  if (!main) return null
+  if (main.remainingS !== 0) return main.remainingS * 1000
+  const overtime = roundClockPointAt(roundClock?.overtime ?? [], frame)
+  return (overtime ? overtime.remainingS : main.remainingS) * 1000
 }
 
 /**

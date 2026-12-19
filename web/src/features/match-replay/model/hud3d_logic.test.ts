@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /** hud3d_logic.test.ts — HUD 3D: ammo, kill feed, score banner, and reticle logic. */
 import { describe, expect, it } from 'vitest'
-import { COMBO_SCORE_MS, KILL_POPUP_SECONDS, NAME_TAG_HOLD_MS, comboScoreAt, NAME_TAG_TOTAL_MS, allyOnLeft, nameTagOpacity, hudClock, readHud, readKillFeed, readKillPopups, readScoreHud, impactMark, prepareHud, exportHudEm, hudEmPx, HUD_EM_CSS, HUD_CORNER, HUD_CORNER_UNITS_PER_EM, WEAPON_SLOT_ICON, awayWeaponLayout, weaponArtSize, ABILITY_SLOT, cornerEm, grenadeMarkersFrom, grenadeHudFrom } from './hud3d_logic'
+import { COMBO_SCORE_MS, KILL_POPUP_SECONDS, NAME_TAG_HOLD_MS, comboScoreAt, NAME_TAG_TOTAL_MS, allyOnLeft, nameTagOpacity, hudClock, roundClockMsAt, readHud, readKillFeed, readKillPopups, readScoreHud, impactMark, prepareHud, exportHudEm, hudEmPx, HUD_EM_CSS, HUD_CORNER, HUD_CORNER_UNITS_PER_EM, WEAPON_SLOT_ICON, awayWeaponLayout, weaponArtSize, ABILITY_SLOT, cornerEm, grenadeMarkersFrom, grenadeHudFrom } from './hud3d_logic'
+import type { ReplayRoundClockReady } from '@/lib/replay/replayNormalize'
 import { handChangeAt, weaponAway, weaponInHand } from './weaponInHand'
 import { testReplayDoc } from '../test/testDoc'
 import { buildExportPlan } from '../export/replayExportPlan'
@@ -698,6 +699,45 @@ describe('comboScoreAt (the personal feed score)', () => {
   })
   it('starts a new combo after a gap', () => {
     expect(comboScoreAt(pts, 9100, msOf)).toEqual({ total: 100, opacity: 1 })
+  })
+})
+
+describe('roundClockMsAt (the HUD round clock read from the film\'s own roundClock layer)', () => {
+  // Points at document frames 0, 300, 600 (frame interval does not matter here, t is the raw frame axis).
+  const pt = (t: number, remainingS: number, limitS: number, rate: number) => ({ t, remainingS, limitS, rate })
+  it('without roundClock, falls back to the computed clock (caller handles the null)', () => {
+    expect(roundClockMsAt(undefined, 0)).toBeNull()
+    expect(roundClockMsAt({ points: [], overtime: [] }, 0)).toBeNull()
+  })
+  it('running: counts down between change points, held at the last known value', () => {
+    const rc: ReplayRoundClockReady = { points: [pt(0, 180, 180, 6), pt(600, 120, 180, 6)], overtime: [] }
+    expect(roundClockMsAt(rc, 0)).toBe(180_000)
+    expect(roundClockMsAt(rc, 300)).toBe(180_000) // held until the next point, no interpolation
+    expect(roundClockMsAt(rc, 600)).toBe(120_000)
+  })
+  it('stopped: the value holds across a stopped span (rate 1)', () => {
+    const rc: ReplayRoundClockReady = { points: [pt(0, 150, 180, 6), pt(200, 100, 180, 1), pt(400, 100, 180, 1), pt(600, 90, 180, 6)], overtime: [] }
+    expect(roundClockMsAt(rc, 300)).toBe(100_000)
+    expect(roundClockMsAt(rc, 599)).toBe(100_000)
+  })
+  it('before the first point: the first point\'s limit (as remaining)', () => {
+    const rc: ReplayRoundClockReady = { points: [pt(100, 180, 180, 6)], overtime: [] }
+    expect(roundClockMsAt(rc, 0)).toBe(180_000)
+  })
+  it('a new round: the value jumps back up to the limit', () => {
+    const rc: ReplayRoundClockReady = { points: [pt(0, 5, 180, 6), pt(50, 0, 180, 6), pt(60, 180, 180, 6)], overtime: [] }
+    expect(roundClockMsAt(rc, 50)).toBe(0)
+    expect(roundClockMsAt(rc, 60)).toBe(180_000)
+  })
+  it('overtime: once the main clock reads 0, shows the overtime clock\'s point instead', () => {
+    const rc: ReplayRoundClockReady = { points: [pt(0, 60, 60, 6), pt(100, 0, 60, 6)], overtime: [pt(100, 60, 60, 6), pt(130, 45, 60, 6)] }
+    expect(roundClockMsAt(rc, 99)).toBe(60_000) // main still counting, no overtime yet
+    expect(roundClockMsAt(rc, 100)).toBe(60_000) // main hit 0, overtime's first point shown
+    expect(roundClockMsAt(rc, 130)).toBe(45_000)
+  })
+  it('main at 0 with no overtime points: shows 0', () => {
+    const rc: ReplayRoundClockReady = { points: [pt(0, 0, 60, 1)], overtime: [] }
+    expect(roundClockMsAt(rc, 0)).toBe(0)
   })
 })
 
