@@ -7,11 +7,28 @@ import { describe, expect, it } from 'vitest'
 
 import { GAME_FOV_DEFAULT, GAME_FOV_MAX, GAME_FOV_MIN, verticalFovOf, zoomedVerticalFovOf } from './fovLogic'
 
+const ASPECT_16_9 = 16 / 9
+const ASPECT_4_3 = 4 / 3
+
 /** picture magnification: the ratio of the half-field tangents, unzoomed over zoomed (what the eye sees grow). */
-function pictureMagnification(settingDeg: number, m: number): number {
+function pictureMagnification(settingDeg: number, m: number, aspect: number): number {
   const unzoomed = (verticalFovOf(settingDeg) * Math.PI) / 360
-  const zoomed = (zoomedVerticalFovOf(settingDeg, m) * Math.PI) / 360
+  const zoomed = (zoomedVerticalFovOf(settingDeg, m, aspect) * Math.PI) / 360
   return Math.tan(unzoomed) / Math.tan(zoomed)
+}
+
+/**
+ * The corrected closed form, written out independently of `zoomedVerticalFovOf` (a second,
+ * from-scratch implementation of the same spec), used to check the clamp without relying on the
+ * function under test to mark its own homework.
+ */
+function expectedZoomedVertical(settingDeg: number, m: number, aspect: number): number {
+  const sDemi = (settingDeg * Math.PI) / 360
+  const hCamDeg = (2 * Math.atan(Math.tan(sDemi) * aspect * 0.75) * 180) / Math.PI
+  const hZDeg = Math.min(178.2, Math.max(1.8, hCamDeg / m))
+  const hZDemi = (hZDeg * Math.PI) / 360
+  const vZ = 2 * Math.atan(Math.tan(hZDemi) / aspect)
+  return (0.785 * vZ * 180) / Math.PI
 }
 
 /** The horizontal angle (degrees) a drawn vertical field `vDeg` makes at an `aspect` (w/h) window. */
@@ -59,27 +76,34 @@ describe('verticalFovOf', () => {
 })
 
 describe('zoomedVerticalFovOf', () => {
-  // NOT REPRODUCED: the brief's own closed form ("0.785 x 2 atan(0.75 x tan((s / m) / 2))"),
-  // implemented here letter for letter and checked by hand three times, gives 1.91x at 108 and
-  // 1.74x at 78 for a 1.6x sight -- not the 2.13x / 1.85x the brief states as the check values
-  // (both closer to the ruled-out tangent rule's trivial m = 1.6 than to the footage's 2.08-2.09).
-  // Asserting the formula's own output here rather than the stated check numbers, which this
-  // closed form cannot produce; flagged in docs/TODO.md for the Library to recheck.
-  it('a 1.6x sight magnifies the picture 1.91x at 108 and 1.74x at 78, per the stated closed form', () => {
-    expect(Math.abs(pictureMagnification(108, 1.6) - 1.91)).toBeLessThan(0.02)
-    expect(Math.abs(pictureMagnification(78, 1.6) - 1.74)).toBeLessThan(0.02)
+  // The zoom is linear in the camera's horizontal angle AT THE VIEWPORT'S ASPECT (the Hor+
+  // widened angle), not the 4:3 setting: reproduces both of the Library's check values.
+  it('a 1.6x sight magnifies the picture 2.13x at setting 108 and 1.85x at 78, at 16:9', () => {
+    expect(Math.abs(pictureMagnification(108, 1.6, ASPECT_16_9) - 2.13)).toBeLessThan(0.02)
+    expect(Math.abs(pictureMagnification(78, 1.6, ASPECT_16_9) - 1.85)).toBeLessThan(0.02)
   })
 
-  it('m = 1 gives the unzoomed drawn vertical', () => {
-    expect(zoomedVerticalFovOf(108, 1)).toBeCloseTo(verticalFovOf(108), 6)
-    expect(zoomedVerticalFovOf(78, 1)).toBeCloseTo(verticalFovOf(78), 6)
+  it('the same sight magnifies less at 4:3 than at 16:9 (the zoom depends on the aspect)', () => {
+    const at43 = pictureMagnification(108, 1.6, ASPECT_4_3)
+    const at169 = pictureMagnification(108, 1.6, ASPECT_16_9)
+    expect(at43).toBeLessThan(at169)
+    // Cross-checked against the rule written out independently, for the 4:3 case.
+    const unzoomed = (verticalFovOf(108) * Math.PI) / 360
+    const zoomed43 = (expectedZoomedVertical(108, 1.6, ASPECT_4_3) * Math.PI) / 360
+    expect(Math.tan(unzoomed) / Math.tan(zoomed43)).toBeCloseTo(at43, 6)
   })
 
-  it('clamps the zoomed camera horizontal angle to 1.8..178.2 deg before drawing it', () => {
-    // At an extreme magnification the zoomed horizontal (s / m) would fall under 1.8: held there.
-    expect(zoomedVerticalFovOf(108, 1000)).toBeCloseTo(verticalFovOf(1.8), 6)
+  it('m = 1 gives the unzoomed drawn vertical (verticalFovOf) at any aspect', () => {
+    expect(zoomedVerticalFovOf(108, 1, ASPECT_16_9)).toBeCloseTo(verticalFovOf(108), 6)
+    expect(zoomedVerticalFovOf(78, 1, ASPECT_16_9)).toBeCloseTo(verticalFovOf(78), 6)
+    expect(zoomedVerticalFovOf(108, 1, ASPECT_4_3)).toBeCloseTo(verticalFovOf(108), 6)
+  })
+
+  it('clamps the zoomed camera horizontal angle (at the viewport aspect) to 1.8..178.2 deg', () => {
+    // At an extreme magnification the zoomed horizontal would fall under 1.8: held there.
+    expect(zoomedVerticalFovOf(108, 1000, ASPECT_16_9)).toBeCloseTo(expectedZoomedVertical(108, 1000, ASPECT_16_9), 6)
     // At m under 1 (never produced by the sight ramp today, but the function does not assume it)
     // the zoomed horizontal would exceed 178.2: held there.
-    expect(zoomedVerticalFovOf(108, 0.01)).toBeCloseTo(verticalFovOf(178.2), 6)
+    expect(zoomedVerticalFovOf(108, 0.01, ASPECT_16_9)).toBeCloseTo(expectedZoomedVertical(108, 0.01, ASPECT_16_9), 6)
   })
 })

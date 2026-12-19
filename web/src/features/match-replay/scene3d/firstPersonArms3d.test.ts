@@ -77,7 +77,7 @@ describe('counter-scaling the holder to the camera field', () => {
     camera.fov = verticalFovOf(108)
     arms.place(camera)
     const scaleAt108 = holder.scale.x
-    camera.fov = zoomedVerticalFovOf(108, 1.6)
+    camera.fov = zoomedVerticalFovOf(108, 1.6, 16 / 9)
     arms.place(camera)
     const scaleZoomed = holder.scale.x
     // The projected size at fixed distance is holder.scale x tan(VIEWMODEL_FOV/2) / tan(camera.fov/2)
@@ -85,7 +85,7 @@ describe('counter-scaling the holder to the camera field', () => {
     const sizeAt = (scale: number, fov: number) => scale * Math.tan((VIEWMODEL_FOV * Math.PI) / 360) / Math.tan((fov * Math.PI) / 360)
     const a = sizeAt(scaleAt78, verticalFovOf(78))
     const b = sizeAt(scaleAt108, verticalFovOf(108))
-    const c = sizeAt(scaleZoomed, zoomedVerticalFovOf(108, 1.6))
+    const c = sizeAt(scaleZoomed, zoomedVerticalFovOf(108, 1.6, 16 / 9))
     expect(b).toBeCloseTo(a, 6)
     expect(c).toBeCloseTo(a, 6)
     arms.dispose()

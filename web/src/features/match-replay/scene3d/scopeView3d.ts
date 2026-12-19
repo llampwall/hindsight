@@ -34,12 +34,13 @@ export class ScopeView3d {
    * magnification) and says whether the arms must leave the screen: the sight's own answer
    * (`timing.hideWeapon`, `weaponHiddenAt`). It also keeps the weapon's field factor (`weaponFov`).
    * `gameFovDeg` is the game's own field-of-view SETTING (not the drawn vertical): the zoom is
-   * linear in that setting's angle (`zoomedVerticalFovOf`, `model/fovLogic.ts`), not in the
-   * drawn vertical this class otherwise carries.
+   * linear in the camera's horizontal angle AT THE LIVE VIEWPORT ASPECT (`camera.aspect`), not
+   * the 4:3 setting (`zoomedVerticalFovOf`, `model/fovLogic.ts`), so it is read fresh from the
+   * camera on every call (a resize changes it, and nothing here caches it).
    */
   apply(camera: THREE.PerspectiveCamera, doc: ReplayDocumentReady, xuid: string, frame: number, mags: number[] | null, timing: ScopeTiming | null | undefined, gameFovDeg: number): boolean {
     const zoom = zoomAt(doc, xuid, frame, mags, timing)
-    const fov = zoom.mag > 1 ? zoomedVerticalFovOf(gameFovDeg, zoom.mag) : this.baseFov
+    const fov = zoom.mag > 1 ? zoomedVerticalFovOf(gameFovDeg, zoom.mag, camera.aspect) : this.baseFov
     this.poseFov(camera, fov)
     this.mounted = weaponHiddenAt(zoom, timing)
     this.weaponFov = weaponFovScaleAt(zoom, timing)

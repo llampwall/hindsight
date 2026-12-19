@@ -39,7 +39,7 @@ describe('ScopeView3d', () => {
     const camera = new THREE.PerspectiveCamera(55, 16 / 9)
     const view = new ScopeView3d(55)
     expect(view.apply(camera, docWithNotch(), 'A', 6, [1.6], EVO, 55)).toBe(true)
-    expect(camera.fov).toBeCloseTo(zoomedVerticalFovOf(55, 1.6))
+    expect(camera.fov).toBeCloseTo(zoomedVerticalFovOf(55, 1.6, 16 / 9))
   })
 
   it('mounted follows the pose: true when the scope hides the arms, folded otherwise', () => {

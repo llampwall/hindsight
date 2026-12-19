@@ -59,13 +59,24 @@ const ZOOM_HORIZONTAL_MAX_DEG = 178.2
 
 /**
  * zoomedVerticalFovOf gives the drawn VERTICAL field when the game field setting `gameFovDeg` is
- * zoomed by `magnification` (1 = no zoom): THE ZOOM IS LINEAR IN THE ANGLE (CONFIRMED, exe), not
- * tangent-based. The zoomed camera's horizontal angle (the 4:3 base, before the drawn fraction)
- * is `gameFovDeg / magnification`, held to the exe's clamp; the drawn vertical then follows the
- * same `verticalFovOf` rule from that zoomed horizontal angle.
+ * zoomed by `magnification` (1 = no zoom) at window `aspect` (width / height): THE ZOOM IS LINEAR
+ * IN THE ANGLE (CONFIRMED, exe), not tangent-based, but in the camera's horizontal angle AT THE
+ * VIEWPORT'S ASPECT (the Hor+ widened angle), not the 4:3 setting:
+ *   hCam = 2 atan(tan(s/2) x aspect x 3/4)   -- the camera's own horizontal, widened for the window
+ *   hZ   = clamp(hCam / magnification, 1.8, 178.2)   -- the exe's clamp (CONFIRMED)
+ *   vZ   = 2 atan(tan(hZ/2) / aspect)   -- back to vertical at the same aspect
+ *   drawn vertical = DRAWN_VFOV_FRACTION x vZ
+ * At magnification 1 this reduces to `verticalFovOf(gameFovDeg)` at any aspect (hCam/aspect
+ * recovers the 4:3 half-field exactly). The zoom therefore depends on the window's aspect: the
+ * same sight magnifies less at 4:3 than at 16:9.
  */
-export function zoomedVerticalFovOf(gameFovDeg: number, magnification: number): number {
+export function zoomedVerticalFovOf(gameFovDeg: number, magnification: number, aspect: number): number {
   const m = magnification > 0 ? magnification : 1
-  const zoomedHorizontal = Math.min(ZOOM_HORIZONTAL_MAX_DEG, Math.max(ZOOM_HORIZONTAL_MIN_DEG, gameFovDeg / m))
-  return verticalFovOf(zoomedHorizontal)
+  const sDemi = (gameFovDeg * Math.PI) / 360
+  const hCam = 2 * Math.atan(Math.tan(sDemi) * aspect * 0.75)
+  const hCamDeg = (hCam * 180) / Math.PI
+  const hZDeg = Math.min(ZOOM_HORIZONTAL_MAX_DEG, Math.max(ZOOM_HORIZONTAL_MIN_DEG, hCamDeg / m))
+  const hZDemi = (hZDeg * Math.PI) / 360
+  const vZ = 2 * Math.atan(Math.tan(hZDemi) / aspect)
+  return (DRAWN_VFOV_FRACTION * vZ * 180) / Math.PI
 }
