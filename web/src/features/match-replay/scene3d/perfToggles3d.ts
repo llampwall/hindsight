@@ -52,6 +52,12 @@ import { readStoredFlag, subscribePreference, subscribeReset } from '../settings
  *  - hudHold: off by default, a diagnostic only (docs/FRAME-RATE.md, Round 1's HUD ceiling); on, the
  *    shield screen, the reticle and the scope sight screen keep their last completed paint and skip new
  *    paints (and so their uploads and shield readbacks) while the replay goes on: the HUD freezes
+ *  - shieldSurface: off by default (docs/FRAME-RATE.md section 6, the second step); on, and when the
+ *    renderer's context has the needed extension, the recharging shield bar is produced as one
+ *    view-sized texture on the main renderer's own context (`shieldSurfaceGpu`) and handed to
+ *    `HudLightPass.setSurface`, instead of the CPU-cover-into-canvas plus two side WebGL contexts plus
+ *    canvas re-upload path (`shieldScreenPaint`, `hudWarpGpu`). Unimplemented as of this knob's
+ *    introduction (docs/TODO.md): it always falls back to the canvas path for now.
  *  - pixelRatio: a number forces the drawing buffer's pixel ratio; null keeps the view's own
  */
 
@@ -93,6 +99,7 @@ export interface PerfToggles {
   mapLampGobos: boolean
   mapCull: boolean
   hudHold: boolean
+  shieldSurface: boolean
   pixelRatio: number | null
 }
 
@@ -138,10 +145,11 @@ export const PERF_TOGGLES_DEFAULT: Readonly<PerfToggles> = Object.freeze({
   // batches registered (plants, Forge layer batches); off draws three's list.
   mapCull: true,
   hudHold: false,
+  shieldSurface: false,
   pixelRatio: null,
 })
 
-const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'mapCull', 'hudHold'] as const
+const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'mapCull', 'hudHold', 'shieldSurface'] as const
 
 /** The pixel ratios accepted from the console. */
 const RATIO_MIN = 0.25
@@ -176,6 +184,11 @@ export function rayVerifyOn(): boolean {
 /** hudHoldOn: the console's `hudHold` knob now (read at each HUD paint, without a full read of the knobs). */
 export function hudHoldOn(): boolean {
   return typeof window !== 'undefined' && window.__it3dPerfToggles?.hudHold === true
+}
+
+/** shieldSurfaceOn: the console's `shieldSurface` knob now (read at each shield paint, without a full read of the knobs). */
+export function shieldSurfaceOn(): boolean {
+  return typeof window !== 'undefined' && window.__it3dPerfToggles?.shieldSurface === true
 }
 
 /** casterVerifyOn: the console's `casterVerify` knob now (read at each sight cast, without a full read of the knobs). */

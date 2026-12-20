@@ -152,7 +152,7 @@ import { WeaponCharms } from './weaponCharm3d'
 import { indexReads } from './indexField3d'
 import { beginGenCatchUp, endGenCatchUp } from './particleGenerators3d'
 import { readRedReticle, type HeldWeapon } from './redReticle3d'
-import { containedBox, uvRectOf, type HudLightSource } from './hudLight3d'
+import { containedBox, uvRectOf, type HudLightSource, type UvRect } from './hudLight3d'
 import type { FilmAllegiance } from '@/lib/replay/filmAllegiance'
 import { ExposureStep } from '../ui/idleDraw'
 import { landShieldReadbacks } from '../ui/shieldLightGpu'
@@ -3093,6 +3093,17 @@ export class ReplayScene3d implements Replay3DExportSource {
     else this.hudLightArgs.delete(source)
     const was = this.post.hudLight.active
     this.post.hudLight.set(source, canvas, rect, gain, cover)
+    if (was || this.post.hudLight.active) window.__it3dWake?.()
+  }
+  /**
+   * hudLightSurface: `source`'s whole UI surface as a GPU-made texture of this renderer's own
+   * context (`HudLightPass.setSurface`; shieldSurfaceGpu.ts), laid over the whole view at `gain`; a
+   * null texture clears the slot. Unlike `hudLight`, there is no canvas and no cover layer: the
+   * surface already carries its own coverage (alpha).
+   */
+  hudLightSurface(source: HudLightSource, texture: THREE.Texture | null, rect: UvRect | null, gain: number): void {
+    const was = this.post.hudLight.active
+    this.post.hudLight.setSurface(source, texture, rect, gain)
     if (was || this.post.hudLight.active) window.__it3dWake?.()
   }
   redReticle(frame: number, allegiance: Pick<FilmAllegiance, 'ofXuid'>, held: HeldWeapon | null): boolean {

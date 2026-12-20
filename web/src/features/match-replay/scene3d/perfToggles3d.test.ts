@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { MAP_TERM_UNIFORMS, setMapTerms } from './mapTerms3d'
-import { PERF_TOGGLES_DEFAULT, currentPerfToggles, installPerfToggles, readPerfToggles, type PerfToggles } from './perfToggles3d'
+import { PERF_TOGGLES_DEFAULT, currentPerfToggles, installPerfToggles, readPerfToggles, shieldSurfaceOn, type PerfToggles } from './perfToggles3d'
 
 const fresh = (): PerfToggles => ({ ...PERF_TOGGLES_DEFAULT })
 
@@ -51,6 +51,20 @@ describe('perfToggles3d', () => {
     readPerfToggles({ outline: false }, out)
     readPerfToggles({}, out)
     expect(out.outline).toBe(true)
+  })
+
+  it('reads the shield surface knob, off by default', () => {
+    expect(PERF_TOGGLES_DEFAULT.shieldSurface).toBe(false)
+    expect(readPerfToggles({}, fresh()).shieldSurface).toBe(false)
+    expect(readPerfToggles({ shieldSurface: true }, fresh()).shieldSurface).toBe(true)
+    expect(readPerfToggles({ shieldSurface: 'yes' }, fresh()).shieldSurface).toBe(false)
+  })
+
+  it('shieldSurfaceOn reads the console knob directly, off by default', () => {
+    expect(shieldSurfaceOn()).toBe(false)
+    installPerfToggles()
+    window.__it3dPerfToggles!.shieldSurface = true
+    expect(shieldSurfaceOn()).toBe(true)
   })
 
   it('installs the defaults on window without overwriting what the console set', () => {
