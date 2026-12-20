@@ -78,7 +78,7 @@ describe('cameraLook3d', () => {
     let posed: LookVec3 | null = null
     const v = await runLook({
       probe: (cam) => (cam[2] > 0.5 ? clear : { ...clear, floorDrop: null }),
-      project: (points) => ({ points: points.map((p, i) => ({ x: 400 + i * 300, y: 300, inFrustum: true })), width: 1000, height: 600, vfov: 60, aspect: 1000 / 600 }),
+      project: (points) => ({ points: points.map((_p, i) => ({ x: 400 + i * 300, y: 300, inFrustum: true })), width: 1000, height: 600, vfov: 60, aspect: 1000 / 600 }),
       currentCamera: () => null,
       seekPaused: (s) => seeks.push(s),
       pose: (p) => { posed = p },
