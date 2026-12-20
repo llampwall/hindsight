@@ -24,6 +24,12 @@ describe('shotTracers3d', () => {
     expect(tracerSpan(90, 600, 1.7, 1.5)).toBeNull()
   })
 
+  it('draws the first frame\'s length at age 0, so a seek to the shot\'s own ms shows it', () => {
+    expect(tracerSpan(90, 600, 0, 1.5)).toEqual({ tail: 0, head: 10 })
+    expect(tracerSpan(5, 600, 0, 1.5)).toEqual({ tail: 0, head: 5 })
+    expect(tracerSpan(90, 600, 0.05, 1.5)).toEqual({ tail: 0, head: 30 })
+  })
+
   it('draws nothing without a speed or a lifespan', () => {
     expect(tracerSpan(90, 0, 0.1, 1.5)).toBeNull()
     expect(tracerSpan(90, 600, 0.1, 0)).toBeNull()

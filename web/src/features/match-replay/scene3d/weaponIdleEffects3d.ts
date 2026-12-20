@@ -51,7 +51,9 @@ import { GeneratorPools, genSeed, type GeneratorEntry } from './particleGenerato
 import { LevelLensFlares3d, particleCastOccluded } from './levelLensFlares3d'
 import { parsePadFlare, type FlareOccluded, type PadFlare } from './padGlow3d'
 import { lightAge, lightAt, lightSeed } from './shotLights3d'
-import { Trails } from './trailGenerators3d'
+import { carriedPath, Trails } from './trailGenerators3d'
+import type { CarrierTrack } from './gameShotEffects3d'
+import { toThree } from './tracks3d'
 import {
   effectScales,
   idleEffectShown,
@@ -532,6 +534,15 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
           if (firstPerson) return this.ctx.firstPersonEffectAnchor?.(key, location, out, m) ?? false
           return markerFrame(drawn!.model, at, q, out)
         },
+        // The holder's own track, only where this model is in his hand (a trail starts at its pickup).
+        track: (a, out) => {
+          const h = this.held.at(track.slot, Math.floor(a * fps))
+          if (!h || weaponModelKey(h.id) !== key) return false
+          const s = this.ctx.slotState(track.slot, a * fps)
+          if (!s) return false
+          out.set(...toThree(s.x, s.y, s.z))
+          return true
+        },
       })
     }
     if (equipmentUseEffectsOn()) this.drawGadgets(t, f, fps, fpSlot, scoped)
@@ -642,6 +653,8 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
     xuid: string
     scales: (e: IdleEffect) => ReturnType<typeof effectScales>
     anchor: (location: string, m: number, at: readonly number[], q: readonly number[] | undefined, out: THREE.Matrix4) => boolean
+    /** The holder's point at an earlier age (root space), where he held this model: its trails re-lay along it on a seek. */
+    track?: CarrierTrack | null
   }): void {
     const { key, firstPerson, scoped, t, seed } = o
     const drawOne = (e: IdleEffect, ei: number): void => {
@@ -669,7 +682,7 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
           const playKey = `${o.slot}:${key}:${ei}:${gi}:${m}:${firstPerson}`
           const seedValue = genSeed(seed, gi, m)
           if (gen.kind === 'particles') this.generators.play(playKey, gen, this.assets!, ANCHOR, t, seedValue, true, scales.scaleA, scales.scaleB)
-          else if (gen.kind === 'trail') this.trails.play(playKey, gen, ANCHOR, t, scales, seedValue)
+          else if (gen.kind === 'trail') this.trails.play(playKey, gen, ANCHOR, t, scales, seedValue, o.track ? carriedPath(ANCHOR, this.ctx.root.matrixWorld, t, o.track) : null)
         })
       })
       // The effect instrument's named id (`__it3dEffectDebug`): this effect's or one of its systems' particle.

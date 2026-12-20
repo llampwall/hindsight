@@ -58,7 +58,7 @@ import { blendIsAdditive, EffectFiles, meshAxisRule, nearFarOf, ParticlePools } 
 // A cycle (levelEffects3d imports cameraInput from here): only functions, called after both load.
 import { emitterFrame, emitterTurn, type EmitterTurn } from './levelEffects3d'
 import { GEN_PLAY_MAX, generatorSeconds, genSeed, GeneratorPools, type GeneratorEntry, type GenPlayOptions } from './particleGenerators3d'
-import { Trails, type EmitterPath } from './trailGenerators3d'
+import { carriedPath, Trails, type EmitterPath } from './trailGenerators3d'
 import { Contrails } from './contrailGenerators3d'
 import type { ContrailEntry } from './contrailGenerators3d'
 import { LitGenerators, type LitEntry } from './litGenerators3d'
@@ -866,6 +866,17 @@ const SIDE = new THREE.Vector3(1, 0, 0)
 const FX = new THREE.Vector3()
 const FY = new THREE.Vector3()
 const FZ = new THREE.Vector3()
+
+/**
+ * CarrierTrack: where an effect's carrier (a projectile, a player) was at effect age `age`, written in
+ * `out` in the action root's space; false where it is not known. Its strips re-lay along it on a seek.
+ */
+export type CarrierTrack = (age: number, out: THREE.Vector3) => boolean
+
+/** hasStrips: effect `fx` has a trail or contrail generator (one that needs an emitter path). */
+function hasStrips(fx: ShotEffect | undefined): boolean {
+  return !!fx?.generators?.some((x) => x.kind === 'trail' || x.kind === 'contrail')
+}
 
 /**
  * frameAlong writes in `out` the frame at `at` whose X is `x` (unit), its Y the world up made
@@ -1801,7 +1812,7 @@ export class GameShotEffects {
    * the game's ribbon behind the carrier as he moves. A generator whose camera mode is the other
    * view's is not played (mode 1 first person only, 2 third person only). False without it.
    */
-  drawThrusterEvade(age: number, seed: number, firstPerson: boolean, frames: (location: string) => readonly THREE.Matrix4[]): boolean {
+  drawThrusterEvade(age: number, seed: number, firstPerson: boolean, frames: (location: string) => readonly THREE.Matrix4[], track: CarrierTrack | null = null): boolean {
     const t = this.shotTable()
     const id = t?.thrusterEvade?.effect
     const fx = id ? t?.effects[id] : undefined
@@ -1815,7 +1826,11 @@ export class GameShotEffects {
     const loc = gens[0].location
     const anchor = (loc ? frames(loc)[0] : undefined) ?? frames(LOC_REPLACE)[0]
     if (!anchor) return true
-    this.generatorsTimed(fx, 'flight', age, seed | 0, 0, anchor, false, UNIT_SCALES, firstPerson)
+    // The carrier's track as the contrail's emitter path (a seek re-lays it, `EmitterPath`).
+    const root = this.ctx.root
+    root.updateWorldMatrix(true, false)
+    const path = track ? carriedPath(anchor, root.matrixWorld, age, track) : null
+    this.generatorsTimed(fx, 'flight', age, seed | 0, 0, anchor, false, UNIT_SCALES, firstPerson, path)
     return true
   }
 
@@ -2073,7 +2088,7 @@ export class GameShotEffects {
     // made only for a shot whose flight lays a trail or contrail.
     let flightPath: EmitterPath | null = null
     const pathOf = (fx: ShotEffect | undefined): EmitterPath | null => {
-      if (!fx?.generators?.some((x) => x.kind === 'trail' || x.kind === 'contrail')) return null
+      if (!hasStrips(fx)) return null
       if (!flightPath) {
         const from = g.from.clone(), dir = g.dir.clone(), world = root.matrixWorld.clone(), v = w.initialVelocity
         const at = new THREE.Vector3(), marker = new THREE.Matrix4()
@@ -2471,11 +2486,11 @@ export class GameShotEffects {
    * projectile's own orientation is not in the film); its particles move with the projectile (the
    * systems are local to it). False when the library has nothing for the rank.
    */
-  drawGrenade(rank: number, at: THREE.Vector3, age: number, seed: number): boolean {
+  drawGrenade(rank: number, at: THREE.Vector3, age: number, seed: number, track: CarrierTrack | null = null): boolean {
     const t = this.shotTable()
     const g = t?.grenades[String(rank)]
     if (!t || !g || g.flight.length === 0) return false
-    this.drawAttached(t, g.flight, at, age, seed, 300, (id) => attachedScales(g.flightScales, id))
+    this.drawAttached(t, g.flight, at, age, seed, 300, (id) => attachedScales(g.flightScales, id), null, track)
     return true
   }
 
@@ -2617,7 +2632,7 @@ export class GameShotEffects {
    * flight's heading, as the shots layer's `frameAlong`; world axes when null). False when the
    * library has no flight effect for the weapon: the flights layer then keeps its own head.
    */
-  drawShotFlight(key: string, at: THREE.Vector3, dir: THREE.Vector3 | null, age: number, seed: number, charged = false, frame = -1): boolean {
+  drawShotFlight(key: string, at: THREE.Vector3, dir: THREE.Vector3 | null, age: number, seed: number, charged = false, frame = -1, track: CarrierTrack | null = null): boolean {
     const t = this.shotTable()
     const w = t?.weapons[key]
     if (!t || !w) return false
@@ -2632,7 +2647,7 @@ export class GameShotEffects {
       frameAlong(AT.set(0, 0, 0), FLIGHT_DIR.copy(dir).normalize(), FLIGHT_FRAME)
       turn = FLIGHT_TURN.setFromRotationMatrix(FLIGHT_FRAME)
     }
-    this.drawAttached(t, ids, at, age, seed, 600, (id) => attachedScales(scalesOf, id), turn)
+    this.drawAttached(t, ids, at, age, seed, 600, (id) => attachedScales(scalesOf, id), turn, track)
     {
       // Recorded unconditionally (round 2, fix/pp-core2): see `draw`'s own call for why.
       const barrelIndex = chargedBarrel ? (w.chargedBarrel ?? 0) : 0
@@ -2685,7 +2700,7 @@ export class GameShotEffects {
    * drawAttached plays the looping attached effects `ids` at `at` (the action root's space), at the
    * attachment's A and B scales (`scales`, default 1 and 1).
    */
-  private drawAttached(t: ShotTable, ids: readonly string[], at: THREE.Vector3, age: number, seed: number, slot: number, scalesOf: Readonly<{ scaleA: number; scaleB: number }> | ((id: string) => Readonly<{ scaleA: number; scaleB: number }>) = UNIT_SCALES, turn: THREE.Quaternion | null = null): void {
+  private drawAttached(t: ShotTable, ids: readonly string[], at: THREE.Vector3, age: number, seed: number, slot: number, scalesOf: Readonly<{ scaleA: number; scaleB: number }> | ((id: string) => Readonly<{ scaleA: number; scaleB: number }>) = UNIT_SCALES, turn: THREE.Quaternion | null = null, track: CarrierTrack | null = null): void {
     const root = this.ctx.root
     root.updateWorldMatrix(true, false)
     ROOT_INV.copy(root.matrixWorld).invert()
@@ -2706,8 +2721,10 @@ export class GameShotEffects {
         const frame = shotEmitterFrame(s, ANCHOR)
         for (const p of this.particles) this.pools.write(pool, p, frame, ROOT_INV)
       })
-      // Its generators loop for as long as the owner lives, as its systems do.
-      this.generators(fx, 'flight', Math.max(0, age), seed | 0, slot + fi, ANCHOR, true, scales)
+      // Its generators loop for as long as the owner lives, as its systems do. A strip among them
+      // gets the owner's track as its emitter path (a seek re-lays it, `EmitterPath`).
+      const path = track && hasStrips(fx) ? carriedPath(ANCHOR, root.matrixWorld, Math.max(0, age), track) : null
+      this.generators(fx, 'flight', Math.max(0, age), seed | 0, slot + fi, ANCHOR, true, scales, path)
       this.lights(fx, Math.max(0, age), seed | 0, ANCHOR, true, false)
     })
   }
