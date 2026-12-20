@@ -18,6 +18,7 @@ import {
   FORGE_SHADOW_MIN_BRIGHTNESS,
   insideRender,
   lampFrustumUv,
+  packShadowNeighbors,
   renderLampShadows,
   tileTexelOfPixel,
   unpackRGBAToDepth,
@@ -195,7 +196,43 @@ describe('lamp shadow selection and record', () => {
     expect(rec(1)).toEqual([tile.offset, 512, Math.fround(15 * FORGE_SHADOW_NEAR_OF_RANGE), 15])
     expect(data[tile.offset * 4]).toBe(1)
     expect(data[(tile.offset + 512 * 512 - 1) * 4]).toBe(1)
+    // An undrawn tile is lit in all four packed channels.
+    expect(Array.from(data.slice(tile.offset * 4, tile.offset * 4 + 4))).toEqual([1, 1, 1, 1])
+    expect(Array.from(data.slice((tile.offset + 512 * 512 - 1) * 4, (tile.offset + 512 * 512) * 4))).toEqual([1, 1, 1, 1])
     atlas.irradiance.dispose()
+  })
+
+  it('packs each tile texel with its +x, +y, +x+y neighbours, so one fetch is the four-fetch tap (packShadowNeighbors)', () => {
+    const side = 7
+    const offset = 3
+    const data = new Float32Array((offset + side * side + 2) * 4).fill(-9)
+    let seed = 1
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647)
+    // Depths with ties: a few distinct values, so equality comparisons are exercised.
+    for (let t = 0; t < side * side; t++) data[(offset + t) * 4] = [0.2, 0.5, 0.5, 0.9, 1][Math.floor(rnd() * 5)]
+    const r = Array.from({ length: side * side }, (_, t) => data[(offset + t) * 4])
+    packShadowNeighbors(data, offset, side)
+    // r unchanged, the texels outside the tile untouched.
+    expect(Array.from({ length: side * side }, (_, t) => data[(offset + t) * 4])).toEqual(r)
+    expect(data[(offset - 1) * 4 + 1]).toBe(-9)
+    expect(data[(offset + side * side) * 4 + 1]).toBe(-9)
+    const step = (edge: number, x: number) => (x < edge ? 0 : 1)
+    const mix = (a: number, b: number, t: number) => a * (1 - t) + b * t
+    // The shader's tap both ways (lampShadowTap), at random uv and depth, edges included.
+    for (let k = 0; k < 4000; k++) {
+      const uv = [rnd() * 1.2 - 0.1, rnd() * 1.2 - 0.1]
+      const d = [0.2, 0.5, 0.9, rnd()][k % 4]
+      const p = uv.map((u) => Math.min(Math.max(u, 0), 1) * side - 0.5)
+      const f = p.map((v) => Math.min(Math.max(v - Math.floor(v), 0), 1))
+      const p0 = p.map((v) => Math.min(Math.max(Math.floor(v), 0), side - 1))
+      const p1 = p0.map((v) => Math.min(v + 1, side - 1))
+      const at = (x: number, y: number) => offset + y * side + x
+      const four = mix(mix(step(d, r[at(p0[0], p0[1]) - offset]), step(d, r[at(p1[0], p0[1]) - offset]), f[0]), mix(step(d, r[at(p0[0], p1[1]) - offset]), step(d, r[at(p1[0], p1[1]) - offset]), f[0]), f[1])
+      const o = at(p0[0], p0[1]) * 4
+      const s = [0, 1, 2, 3].map((c) => step(d, data[o + c]))
+      const one = mix(mix(s[0], s[1], f[0]), mix(s[2], s[3], f[0]), f[1])
+      expect(one).toBe(four)
+    }
   })
 })
 

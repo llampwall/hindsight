@@ -30,12 +30,16 @@ import type { PerfToggles } from './perfToggles3d'
  *              way, `lampRangeFirst`), w lamp facing first (1: a lamp the surface faces away from
  *              is skipped before its color, gobo and shadow taps, foliage excepted; the same
  *              picture either way, `lampFacingFirst`)
+ *  uMapTermsD: x lamp shadow packed (1: a shadow tap's four depths in one fetch from the tile texel's
+ *              packed neighbours, lampShadows3d packShadowNeighbors; 0: four fetches of r as before;
+ *              the same depths, `lampShadowPacked`), y, z, w unused
  */
 
 export const MAP_TERM_UNIFORMS = {
   uMapTermsA: { value: new THREE.Vector4(1, 1, 1, 1) },
   uMapTermsB: { value: new THREE.Vector4(1, 1, 1, 1) },
   uMapTermsC: { value: new THREE.Vector4(1, 1, 1, 1) },
+  uMapTermsD: { value: new THREE.Vector4(1, 1, 1, 1) },
 } as const
 
 /**
@@ -51,7 +55,8 @@ export const BAKED_PROBE_FILTER = { uBakedHwProbe: { value: 0 } }
 const on = (b: boolean) => (b ? 1 : 0)
 
 /** setMapTerms writes the knobs into the shared uniforms (in place: no new value objects). */
-export function setMapTerms(k: Pick<PerfToggles, 'mapLamps' | 'mapBaked' | 'mapLayers' | 'mapDetail' | 'mapShadowSample' | 'mapFog' | 'mapFlat' | 'mapCut' | 'mapLampShadows' | 'mapLampGobos' | 'lampRangeFirst' | 'lampFacingFirst'>): void {
+export function setMapTerms(k: Pick<PerfToggles, 'mapLamps' | 'mapBaked' | 'mapLayers' | 'mapDetail' | 'mapShadowSample' | 'mapFog' | 'mapFlat' | 'mapCut' | 'mapLampShadows' | 'mapLampGobos' | 'lampRangeFirst' | 'lampFacingFirst' | 'lampShadowPacked'>): void {
+  MAP_TERM_UNIFORMS.uMapTermsD.value.set(on(k.lampShadowPacked), 1, 1, 1)
   MAP_TERM_UNIFORMS.uMapTermsA.value.set(on(k.mapLamps), on(k.mapBaked), on(k.mapLayers), on(k.mapDetail))
   MAP_TERM_UNIFORMS.uMapTermsB.value.set(on(k.mapShadowSample), on(k.mapFog), on(k.mapFlat), on(k.mapCut))
   MAP_TERM_UNIFORMS.uMapTermsC.value.set(on(k.mapLampShadows), on(k.mapLampGobos), on(k.lampRangeFirst), on(k.lampFacingFirst))
@@ -63,6 +68,7 @@ export const MAP_TERMS_HEAD = /* glsl */ `
 uniform vec4 uMapTermsA;
 uniform vec4 uMapTermsB;
 uniform vec4 uMapTermsC;
+uniform vec4 uMapTermsD;
 `
 
 /**

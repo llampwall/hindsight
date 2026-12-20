@@ -171,7 +171,7 @@ describe('convertLayered', () => {
     }
     ;(a.material as THREE.Material).onBeforeCompile(shader as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer)
     // uMapTermsA / B: the console's map shading knobs (mapTerms3d), one pair shared by every merged material.
-    expect(Object.keys(shader.uniforms).sort()).toEqual(['uArr0', 'uArr1', 'uArr2', 'uMapTermsA', 'uMapTermsB', 'uMapTermsC', 'uParams'])
+    expect(Object.keys(shader.uniforms).sort()).toEqual(['uArr0', 'uArr1', 'uArr2', 'uMapTermsA', 'uMapTermsB', 'uMapTermsC', 'uMapTermsD', 'uParams'])
     expect(shader.fragmentShader).toContain('uniform highp sampler2DArray uArr2;')
     expect(shader.fragmentShader).not.toContain('uLayer')
     // The merged shader reads the row's own roughness / metal switch texels (layeredPlan3d); a

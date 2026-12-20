@@ -156,6 +156,18 @@ float lampShadowTap(int base, int side, vec2 uv, float d) {
   vec2 f = clamp(p - floor(p), vec2(0.0), vec2(1.0));
   ivec2 p0 = clamp(ivec2(floor(p)), ivec2(0), ivec2(side - 1));
   ivec2 p1 = min(p0 + ivec2(1), ivec2(side - 1));
+#ifdef MAP_TERMS
+  bool packedTap = uMapTermsD.x > 0.5;
+#else
+  bool packedTap = true;
+#endif
+  // Each tile texel holds its own depth in r and its +x, +y and +x+y neighbours' (clamped at the tile's
+  // edge, as p1 is) in g, b and a (lampShadows3d packShadowNeighbors; Codex, Round 6): one fetch for the
+  // four, the same depths, comparisons and blend (lampShadowPacked).
+  if (packedTap) {
+    vec4 s = step(vec4(d), lampTexel(base + p0.y * side + p0.x));
+    return mix(mix(s.r, s.g, f.x), mix(s.b, s.a, f.x), f.y);
+  }
   float s00 = step(d, lampTexel(base + p0.y * side + p0.x).r);
   float s10 = step(d, lampTexel(base + p0.y * side + p1.x).r);
   float s01 = step(d, lampTexel(base + p1.y * side + p0.x).r);

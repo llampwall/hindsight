@@ -53,6 +53,9 @@ import { readStoredFlag, subscribePreference, subscribeReset } from '../settings
  *  - lampFacingFirst: on by default; the lamp loop skips a lamp the surface faces away from (N.L <= 0, so its diffuse
  *    and specular are 0) before its color, gobo and shadow taps, foliage excepted (mapTerms3d uMapTermsC.w), the same
  *    picture; off goes on as before (the A/B of docs/FRAME-RATE.md section 14)
+ *  - lampShadowPacked: on by default; a lamp shadow tap reads its four depths in one fetch, from a tile texel that
+ *    packs its +x, +y and +x+y neighbours in g, b, a (lampShadows3d packShadowNeighbors, mapTerms3d uMapTermsD.x),
+ *    the same depths and blend; off reads the four texels' r as before (the A/B of docs/FRAME-RATE.md section 14)
  *  - pyramidBlitGate: on by default; the depth pyramid copies the prepass depth only on a frame that can start a test
  *    (no answer in flight, `pyramidEvery` allowing), the only frames that use the copy (mapCullPyramid3d); off copies
  *    it every armed frame as before
@@ -138,6 +141,7 @@ export interface PerfToggles {
   mapLampGobos: boolean
   lampRangeFirst: boolean
   lampFacingFirst: boolean
+  lampShadowPacked: boolean
   pyramidBlitGate: boolean
   bakedHwProbe: boolean
   mapCull: boolean
@@ -192,6 +196,7 @@ export const PERF_TOGGLES_DEFAULT: Readonly<PerfToggles> = Object.freeze({
   mapLampGobos: true,
   lampRangeFirst: true,
   lampFacingFirst: true,
+  lampShadowPacked: true,
   pyramidBlitGate: true,
   bakedHwProbe: false,
   // On by default from 2026-12-18 (Jordan): the instanced batches' own draw list (`mapCull3d`), every map's
@@ -208,7 +213,7 @@ export const PERF_TOGGLES_DEFAULT: Readonly<PerfToggles> = Object.freeze({
   pixelRatio: null,
 })
 
-const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'lampRangeFirst', 'lampFacingFirst', 'pyramidBlitGate', 'bakedHwProbe', 'mapCull', 'meterCull', 'hudHold', 'scopeHold', 'scopeLinear', 'drawFamilies', 'exposureFreeze', 'exposureDiscard', 'shieldSurface'] as const
+const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'lampRangeFirst', 'lampFacingFirst', 'lampShadowPacked', 'pyramidBlitGate', 'bakedHwProbe', 'mapCull', 'meterCull', 'hudHold', 'scopeHold', 'scopeLinear', 'drawFamilies', 'exposureFreeze', 'exposureDiscard', 'shieldSurface'] as const
 
 /** The pixel ratios accepted from the console. */
 const RATIO_MIN = 0.25

@@ -213,6 +213,27 @@ export function unpackRGBAToDepth(r: number, g: number, b: number, a: number): n
 }
 
 /** One shadowed lamp's tile in the lamp atlas (`appendLampData`). */
+/**
+ * packShadowNeighbors: each texel of the tile at `offset` (`side` square, in tile uv order: texel y * side + x)
+ * keeps its depth in r and takes its +x, +y and +x+y neighbours' r in g, b and a, clamped at the tile's last
+ * column and row as the shader's `p1 = min(p0 + 1, side - 1)` is, so a tap reads its four depths in one fetch
+ * (clusteredLightShader lampShadowTap, `lampShadowPacked`; Codex, Round 6). r is unchanged (the fog's
+ * fogLampShadow reads it). Run after the tile's r is final, in place.
+ */
+export function packShadowNeighbors(data: Float32Array, offset: number, side: number): void {
+  if ((offset + side * side) * 4 > data.length) return
+  for (let y = 0; y < side; y++) {
+    const y1 = Math.min(y + 1, side - 1)
+    for (let x = 0; x < side; x++) {
+      const x1 = Math.min(x + 1, side - 1)
+      const o = (offset + y * side + x) * 4
+      data[o + 1] = data[(offset + y * side + x1) * 4]
+      data[o + 2] = data[(offset + y1 * side + x) * 4]
+      data[o + 3] = data[(offset + y1 * side + x1) * 4]
+    }
+  }
+}
+
 export interface LampShadowTile {
   lamp: number
   /** The tile's first texel in the atlas, and its side. */
@@ -314,6 +335,7 @@ export function renderLampShadows(
             if (t >= 0 && t * 4 < data.length) data[t * 4] = nearest[py * tile.side + px]
           }
         }
+        packShadowNeighbors(data, tile.offset, tile.side)
         drawn++
       }
     })

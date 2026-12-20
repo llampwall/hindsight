@@ -531,7 +531,8 @@ export function appendLampData(atlas: import('./bakedLight').BakedAtlas, grid: L
     const [near, far] = shadowNearFar(lamps[tile.lamp])
     data.set([tile.offset, tile.side, near, far], (records + tile.lamp * LAMP_RECORD_TEXELS + 5) * 4)
     data[(records + tile.lamp * LAMP_RECORD_TEXELS) * 4 + 3] = -lamps[tile.lamp].range
-    for (let p = 0; p < tile.side * tile.side; p++) data[(tile.offset + p) * 4] = 1
+    // Lit (depth 1) in r and in the packed neighbours g, b, a (lampShadows3d packShadowNeighbors).
+    data.fill(1, tile.offset * 4, (tile.offset + tile.side * tile.side) * 4)
   }
   atlas.irradiance.dispose()
   const texture = new THREE.DataTexture(data, image.width, height, THREE.RGBAFormat, THREE.FloatType)
