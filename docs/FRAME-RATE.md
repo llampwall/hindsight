@@ -54,8 +54,11 @@ or INFERRED (reasoned, with what would confirm it). The detail stays in the sour
   - Step 2 done (section 14): skipping the blocking read saves 1.35 to 3.5 ms of main thread and cuts late frames
     on the heavy view, but adds no fps alone (GPU-limited, 1.7 ms of margin); kept open as headroom.
   - Step 3 done (section 14): the map's shading is about 7 ms of the 14.5 ms scene; lamps 3.6, baked 1.9,
-    layers 1.3 to 1.8 are the GPU candidates. The read at the frame's start (`pyramidLand`, 39a9333f7) is in its
-    A/B, alone and with a GPU cut stand-in.
+    layers 1.3 to 1.8 are the GPU candidates.
+  - The read placed (section 14): issuing it at the frame's start or a frame later (`pyramidLand`) changes
+    nothing; with a deep GPU cut stand-in (main-limited) skipping it gains about 3.5 fps in 5/6 pairs, inside
+    the A/A spread. Check-in with Codex written (section 14). Next: build `pyramidEvery` (0403db1fa) and A/B
+    every-1 against every-2, then the lamp loop's work.
 
 ### Round 5 plan (joint with Codex, 2026-12-20; supersedes the Round 4 plan and the check-in below)
 
@@ -1252,5 +1255,54 @@ Attribution screens, not ship decisions: a knob off is not a candidate, the work
 the read inside the frame step costs 10 to 14 ms (4.4 ms a frame); the shield readback, read the same way at the
 frame's start, sits at the timer's floor (0.1 ms). The read in the step runs after the frame's shadow pass and
 uploads are queued. `pyramidLand` 'start' polls and reads at the frame's start, 'latch' one frame after the
-fence was seen passed; the step applies the answer in every mode. A/B running: 'mid' against 'start' and
-'latch', and against 'start' with `mapLamps` off in both arms (the stand-in for a GPU cut).
+fence was seen passed; the step applies the answer in every mode. A/A + 6 ABBA pairs + A/A on `aq139h` [758, 940),
+A = 'mid' (CONFIRMED, `r6\aq139h-land`):
+
+| B | fps B - A | main + HUD mean | late (A/A) | long gaps (A/A) | gap p95 (A/A) |
+|---|---:|---:|---:|---:|---:|
+| 'start' | -0.46, 3/6 | -0.04, 3/6 | -3.3, 5/6 (2.4) | -5, 4/6 (4) | -2.6, 3/6 (3.4) |
+| 'latch' | -0.8, 3/6 | -0.09, 4/6 | -4.8, 6/6 (9.2) | +3, worse 5/6 (7) | +4.3, worse 5/6 (5.1) |
+| 'start', `mapLamps` off in both | +0.01, 4/6 | +0.16, worse 4/6 | -0.1, 4/6 (1.2) | +4, worse 5/6 (1) | +2.4, worse 6/6 (0.4) |
+
+- **Where the read is issued does not change its cost (CONFIRMED):** the read is 2 to 5 ms a frame in every
+  placement, and main + HUD and fps do not move. 'start' cuts late frames by 3.3 points in 5/6 on the heavy view,
+  one window, not confirmed; with the lamps off (a lighter GPU) it is worse in 6/6 at gap p95 and 5/6 at long
+  gaps. 'latch' is null. INFERRED: `getBufferSubData` waits behind the GPU process's whole queue, so moving it
+  inside the frame only moves the wait. `pyramidLand` stays 'mid'; the knob stays for rechecks.
+
+**The read once the main thread is the limit (CONFIRMED in direction, inside the A/A spread; `r6\aq139h-pace-deep`).**
+Step 2's arms (visibility replayed, 221 misses in 18942 replayed frames) with a deep GPU cut stand-in in both
+arms and the record: `mapLamps` off and pixel ratio 0.6 (buffer 952x535). GPU 9.2 to 11.4 ms, gap 12.2 to 16.1 ms,
+main + HUD 10.6 to 14.1 ms: the main thread is the limit. B = 'skip' against A = 'read':
+
+| fps | gap p50 | gap p95 | main + HUD mean | script p50 | long gaps | GPU mean |
+|---:|---:|---:|---:|---:|---:|---:|
+| +3.5, 5/6 (A/A 12.0) | -1.3, 5/6 (2.7) | -2.1, 5/6 (4.9) | -1.23, 5/6 (2.24) | -1.2, 6/6 (2.4) | +1, worse 4/6 (4) | -0.47, 4/6 (1.5) |
+
+- **The read arm's spread is the read.** Its windows run 0.38 to 1.29 ms of read a frame, and their mean gap
+  follows it: 12.2 ms at 0.38, 12.7 at 0.51 to 0.57, 13.2 to 13.7 at 0.63 to 0.71, 14.4 at 0.93, 15.6 at 1.15,
+  16.1 at 1.29. Every 'skip' window is 12.2 to 13.2 ms. The two slowest read windows also have the highest GPU
+  (11.2, 11.4 ms; skip's highest is 10.5). INFERRED: the read is how a heavier GPU stretch reaches the main thread.
+- **Against the decision rule:** about 1 ms in 5/6 pairs on the gap and main + HUD, but inside the A/A spread,
+  because the read arm's own swing sets that spread. The same shift of a few long gaps as the light window.
+- **Verdict:** with the GPU cut deep enough, the read costs frames. `pyramidEvery` (main 0403db1fa: a new test at
+  most every N frames, inflation grown to cover the older answer) is the shippable form. Next is its build and an
+  A/B of 1 against 2 on this stand-in and on the heavy view, watching triangles and GPU for the cost of the older
+  answer.
+
+### Check-in, 2026-12-20 08:40 Pacific (for Jordan and Codex)
+
+- **Done since the last check-in:** steps 1 to 3 (above). The heavy view `aq139h` is GPU-limited at 18.6 ms
+  against 16.9 ms of main + HUD. The blocking pyramid read costs main thread in proportion to GPU load (4.4 ms a
+  frame heavy, 2.3 with the lamps off, about 1 with the lamps off and 0.6 pixel ratio). Moving it within the
+  frame changes nothing. Once the main thread is the limit, skipping it gains about 3.5 fps in 5/6 pairs, inside
+  the A/A spread.
+- **The GPU side:** the map's shading is about 7 of the 14.5 ms scene: the lamp loop 3.6 (its shadow taps 1.0 to
+  1.4), the baked term 1.9, the layer blend 1.3 to 1.8. The heavy view needs about 1.7 ms of GPU cut before the
+  main thread limits it; the lamp loop alone covers that if half of it can go without changing the picture.
+- **Proposed next, in order:** (1) package main with `pyramidEvery` and A/B every-1 against every-2 on the
+  stand-in and the heavy view (scored on fps, gap, late, and GPU and triangles for the older answer's cost);
+  (2) find the work behind the lamp term (lamps per pixel from the 2 m clustered grid, the shadow taps, the
+  atlas fetches) and make it cheaper with the same picture, scored alone and combined with (1); (3) step 4's CPU
+  bundle on Live Fire and Recharge, which the Round 5 recheck found CPU-limited.
+- **Open:** `scopeLinear` waits on Jordan's look. The `aq139h` GPU is 2.5 to 3 ms under r16's, not explained.
