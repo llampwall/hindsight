@@ -42,7 +42,8 @@ describe('tracerSpan', () => {
   })
 
   it('starts from the muzzle: the tail never goes back behind it', () => {
-    expect(tracerSpan(30, 0)).toEqual({ tail: 0, head: 0 })
+    // At age 0 the head is the first frame's length (a pause on the shot's own ms shows it).
+    expect(tracerSpan(30, 0)).toEqual({ tail: 0, head: Math.min(30, TRACER_SPEED / 60) })
   })
 
   it('retracts into the impact point then goes out', () => {

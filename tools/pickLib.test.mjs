@@ -2,7 +2,8 @@
 // pickLib.test.mjs — node --test tools/pickLib.test.mjs
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { pickExpression, pixelToNdc, rayFromCamera, raySphere, rayTriangle, unproject } from './pickLib.mjs'
+import { pickExpression, pixelToNdc, rayFromCamera, rayRibbonTriangle, raySegment, raySphere, rayTriangle, ribbonSphere, unproject } from './pickLib.mjs'
+import * as THREE from '../web/node_modules/three/build/three.module.js'
 
 const close = (a, b, eps = 1e-6) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < eps, `${a} vs ${b}`))
 
@@ -60,4 +61,72 @@ test('pickExpression is one self-contained expression', () => {
   assert.doesNotThrow(() => new Function(`return ${expr}`))
   assert.match(expr, /"cap":30/)
   assert.match(expr, /"budgetMs":200/)
+})
+
+
+test('raySegment: closest approach of a ray to a segment, clamped to its ends', () => {
+  const hit = raySegment([0, 0.1, 0], [0, 0, -1], [-1, 0, -5], [1, 0, -5])
+  close([hit.t, hit.s, hit.dist], [5, 0.5, 0.1])
+  const end = raySegment([3, 0, 0], [0, 0, -1], [-1, 0, -5], [1, 0, -5])
+  close([end.s, end.dist], [1, 2])
+  assert.equal(raySegment([0, 0, -10], [0, 0, -1], [-1, 0, -5], [1, 0, -5]), null)
+})
+
+test('rayRibbonTriangle hits a zero-area strip triangle within its half width', () => {
+  // A trail's triangle (2i, 2i+1, 2i+2): two vertices on one center, the third on the next.
+  const a = [-1, 0, -5], b = [1, 0, -5]
+  assert.equal(rayTriangle([0, 0.05, 0], [0, 0, -1], a, a, b), null) // no CPU area
+  const hit = rayRibbonTriangle([0, 0.05, 0], [0, 0, -1], a, a, b, 0.1, 0.1, 0.1)
+  assert.ok(hit)
+  close([hit.t, hit.along, hit.dist], [5, 0.5, 0.05])
+  assert.equal(rayRibbonTriangle([0, 0.2, 0], [0, 0, -1], a, a, b, 0.1, 0.1, 0.1), null)
+  assert.equal(rayRibbonTriangle([0, 0, 0], [0, 0, -1], a, a, a, 1, 1, 1), null) // one center: nothing laid
+})
+
+test('ribbonSphere bounds the live points, widened by the half width', () => {
+  const pts = [[0, 0, 0], [0, 0, 0], [4, 0, 0], [4, 0, 0], [99, 99, 99]]
+  const s = ribbonSphere([0, 1, 2, 3], (i) => pts[i], () => 1)
+  close([...s.center, s.radius], [2, 0, 0, 2.5])
+})
+
+test('pickPage hits a strip whose width is in its vertex shader, with a stale bounding sphere', () => {
+  const cap = 4
+  const g = new THREE.BufferGeometry()
+  const center = new Float32Array(cap * 2 * 3)
+  const xs = [-2, -0.5, 0.5, 2]
+  xs.forEach((x, i) => { for (let side = 0; side < 2; side++) center.set([x, 0, -5], (2 * i + side) * 3) })
+  const pos = new THREE.BufferAttribute(center, 3)
+  g.setAttribute('aCenter', pos)
+  g.setAttribute('position', pos)
+  g.setAttribute('aDir', new THREE.BufferAttribute(new Float32Array(cap * 2 * 3).fill(1), 3))
+  const seg = new Float32Array(cap * 2 * 4)
+  for (let v = 0; v < cap * 2; v++) seg[v * 4] = 0.2
+  g.setAttribute('aSeg', new THREE.BufferAttribute(seg, 4))
+  const index = []
+  for (let i = 0; i + 1 < cap; i++) { const a = 2 * i; index.push(a, a + 1, a + 2, a + 2, a + 1, a + 3) }
+  g.setIndex(index)
+  g.boundingSphere = new THREE.Sphere(new THREE.Vector3(100, 100, 100), 0.1) // stale: never recomputed
+  const mesh = new THREE.Mesh(g, new THREE.ShaderMaterial())
+  mesh.name = 'trail flight:ab1598f8:0:7:100'
+  mesh.frustumCulled = false
+  const scene = new THREE.Scene()
+  scene.add(mesh)
+  scene.updateMatrixWorld(true)
+  const camera = new THREE.PerspectiveCamera(60, 2, 0.1, 100)
+  camera.updateMatrixWorld(true)
+  const rect = { left: 0, top: 0, width: 200, height: 100, right: 200, bottom: 100 }
+  globalThis.window = { __it3dView: { camera, scene, renderer: { domElement: { getBoundingClientRect: () => rect } } } }
+  try {
+    const out = new Function(`return ${pickExpression(100, 50)}`)()
+    assert.equal(out.error, undefined)
+    assert.equal(out.hits.length > 0, true)
+    assert.match(out.hits[0].object, /^trail flight:ab1598f8/)
+    close([out.hits[0].distance], [5], 1e-3)
+    assert.ok(out.hits[0].ribbon)
+    // Off the strip (above its half width at 5 units): no hit.
+    const miss = new Function(`return ${pickExpression(100, 40)}`)()
+    assert.equal(miss.hits.length, 0)
+  } finally {
+    delete globalThis.window
+  }
 })

@@ -80,6 +80,8 @@ export interface MapIntroDeps {
 export interface MapIntro {
   playing: boolean
   skip: () => void
+  /** A tool's skip (`finish('tool')`): the mode goes back, the frame and play state are the tool's. */
+  skipForTool: () => void
   /** The black overlay over the 3D view while the intro plays; its opacity follows the fades. */
   blackRef: RefObject<HTMLDivElement | null>
 }
@@ -102,14 +104,17 @@ export function useMapIntro({ matchId, doc, held, enabled, camera, frameRef, pla
   const mounted = useRef(true)
   const intro = useRef<{ script: CameraScript; mode: CameraMode3d; frame: number; wasPlaying: boolean } | null>(null)
 
-  const finish = useCallback((how: 'end' | 'skip' | 'outside') => {
+  // 'tool': a tool's camera or time move (`__it3dPlayer.seek`, `goto`, `look`, `__it3dIntro.skip`)
+  // ends it: the mode goes back, but never the frame or the play state the intro found, which would
+  // undo the tool's seek and start playback; the tool sets those itself.
+  const finish = useCallback((how: 'end' | 'skip' | 'outside' | 'tool') => {
     done.current = true
     const run = intro.current
     if (run === null) return
     intro.current = null
     if (scriptPlayback()?.script === run.script) stopScript()
     cameraRef.current.setMode(run.mode)
-    if (how !== 'outside') {
+    if (how === 'end' || how === 'skip') {
       showFrameRef.current(run.frame)
       // The play state it found: playing on a fresh open (the page plays at ready), paused when a
       // tool replays it on a paused film.
@@ -118,6 +123,7 @@ export function useMapIntro({ matchId, doc, held, enabled, camera, frameRef, pla
     if (mounted.current) setIntroPlaying(false)
   }, [])
   const skip = useCallback(() => finish('skip'), [finish])
+  const skipForTool = useCallback(() => finish('tool'), [finish])
 
   useEffect(() => {
     mounted.current = true
@@ -219,7 +225,7 @@ export function useMapIntro({ matchId, doc, held, enabled, camera, frameRef, pla
   }, [playing])
   useEffect(() => {
     const api = {
-      skip,
+      skip: skipForTool,
       replay,
       playing: () => intro.current !== null,
       time: () => {
@@ -243,7 +249,7 @@ export function useMapIntro({ matchId, doc, held, enabled, camera, frameRef, pla
       if (window.__it3dIntro === api) delete window.__it3dIntro
       publishAppState({ intro: null })
     }
-  }, [skip, replay])
+  }, [skipForTool, replay])
 
-  return { playing, skip, blackRef }
+  return { playing, skip, skipForTool, blackRef }
 }

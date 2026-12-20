@@ -1,0 +1,227 @@
+// SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+import { describe, expect, it } from 'vitest'
+
+import {
+  chooseLook, flightSamples, headingOf, LOOK_DIST_STEPS, LOOK_FLIGHT_RULE, LOOK_MIN_DIST, LOOK_MIN_EXTENT, lookCandidates, lookDistance, lookObjectsOf,
+  probeReasons, runLook, screenVerdict, sightPasses, subjectFrame, surfaceClear,
+  LOOK_DETONATION_EXTENT, LOOK_MAX_FRACTION, LOOK_SHELL_DIRS, lookFraction, poseFit, projectPose, shellInside,
+  type LookProbe, type LookVec3,
+} from './cameraLook3d'
+
+const clear: LookProbe = { blocked: [null], floorDrop: 1, inside: false, nearCover: 0 }
+
+describe('cameraLook3d', () => {
+  it('frames a lone point at the minimum extent and a set by its farthest point', () => {
+    expect(subjectFrame([[1, 2, 3]])).toEqual({ center: [1, 2, 3], extent: LOOK_MIN_EXTENT })
+    const f = subjectFrame([[0, 0, 0], [10, 0, 0]])
+    expect(f.center).toEqual([5, 0, 0])
+    expect(f.extent).toBeCloseTo(5)
+  })
+
+  it('puts the camera where the extent fills half the smaller side', () => {
+    // vfov 90: tan 45 = 1, so extent 1 fills half at distance 2.
+    expect(lookDistance(1, 90, 16 / 9)).toBeCloseTo(2)
+    // Portrait: the width is the smaller side.
+    expect(lookDistance(1, 90, 0.5)).toBeCloseTo(4)
+  })
+
+  it('tries an explicit from point first, then the side of the heading', () => {
+    const c = lookCandidates([0, 0, 0], 2, [5, 5, 5], 0, null)
+    expect(c[0]).toEqual([5, 5, 5])
+    const side = lookCandidates([0, 0, 0], 2, 'side', 0, null)[0]
+    // Heading 0 (+x): the first side is +90 (+y), elevated 25 degrees, at the full distance.
+    expect(side[0]).toBeCloseTo(0)
+    expect(side[1]).toBeGreaterThan(0)
+    expect(Math.hypot(...side)).toBeCloseTo(2)
+    const behind = lookCandidates([0, 0, 0], 2, 'behind', 0, null)[0]
+    expect(behind[0]).toBeLessThan(0)
+    const above = lookCandidates([0, 0, 0], 2, 'above', 0, null)[0]
+    expect(above[2]).toBeGreaterThan(1.9)
+  })
+
+  it('keeps the side the camera is on when the subject has no heading', () => {
+    const first = lookCandidates([0, 0, 0], 2, undefined, null, [0, -10, 3])[0]
+    expect(first[1]).toBeLessThan(0)
+    expect(Math.abs(first[0])).toBeLessThan(1e-9)
+  })
+
+  it('rejects blocked, floorless, inside and covered poses, and keeps the first clear one', () => {
+    expect(probeReasons(clear)).toEqual([])
+    expect(probeReasons({ blocked: [3, null], floorDrop: null, inside: true, nearCover: 0.5 })).toHaveLength(4)
+    const cams: LookVec3[] = [[0, 0, 0], [1, 0, 0], [2, 0, 0]]
+    const asked: number[] = []
+    const r = chooseLook(cams, (c) => { asked.push(c[0]); return c[0] === 1 ? clear : { ...clear, blocked: [2] } })
+    expect(r?.camera).toEqual([1, 0, 0])
+    expect(r?.reasons).toEqual([])
+    expect(asked).toEqual([0, 1])
+    const none = chooseLook(cams, () => ({ ...clear, inside: true }))
+    expect(none?.reasons.length).toBe(1)
+    expect(none?.tried).toBe(3)
+  })
+
+  it('judges the screen: off screen and the size against the smaller side', () => {
+    const v = screenVerdict([{ x: 100, y: 100, inFrustum: true }, { x: 400, y: 300, inFrustum: true }], 1000, 500)
+    expect(v.fraction).toBeCloseTo(0.6)
+    expect(v.reasons).toEqual([])
+    expect(screenVerdict([{ x: 0, y: 0, inFrustum: false }], 1000, 500).reasons[0]).toMatch(/off screen/)
+  })
+
+  it('reads a heading in game degrees', () => {
+    expect(headingOf([0, 0, 0], [0, 1, 0])).toBeCloseTo(90)
+    expect(headingOf([0, 0, 0], [0, 0, 5])).toBeNull()
+  })
+
+  it('lists weapon pads with a z', () => {
+    expect(lookObjectsOf({ weaponPads: [{ x: 1, y: 2, z: 3 }, { x: 0, y: 0 }] }).weaponPad).toHaveLength(1)
+  })
+
+  it('runs a look: seek paused, the first clear pose, a verdict on what is drawn', async () => {
+    const seeks: number[] = []
+    let posed: LookVec3 | null = null
+    const v = await runLook({
+      probe: (cam) => (cam[2] > 0.5 ? clear : { ...clear, floorDrop: null }),
+      project: (points) => ({ points: points.map((_p, i) => ({ x: 400 + i * 300, y: 300, inFrustum: true })), width: 1000, height: 600, vfov: 60, aspect: 1000 / 600 }),
+      currentCamera: () => null,
+      seekPaused: (s) => seeks.push(s),
+      pose: (p) => { posed = p },
+      resolve: () => ({ points: [[0, 0, 0], [0, 0, 0.69]], heading: 0 }),
+      settle: async () => {},
+    }, 12.5, {})
+    expect(seeks).toEqual([12.5])
+    expect('error' in v).toBe(false)
+    if ('error' in v) return
+    expect(v.ok).toBe(true)
+    expect(posed).toEqual(v.camera.position)
+    expect(v.camera.target).toEqual([0, 0, 0.345])
+  })
+
+  it('takes a hit at the point\'s own surface as clear', () => {
+    const cam: LookVec3 = [0, 0, 0]
+    // 10 u away: the slack is max(0.15, 0.2) = 0.2. A hit at 9.85 is the wall the point is on; 9.5 is a wall before it.
+    expect(surfaceClear(cam, [[10, 0, 0], [10, 0, 0], [10, 0, 0]], [9.85, 9.5, null])).toEqual([null, 9.5, null])
+    // 2 u away: the slack is the 0.15 floor.
+    expect(surfaceClear(cam, [[2, 0, 0], [2, 0, 0]], [1.9, 1.8])).toEqual([null, 1.8])
+  })
+
+  it('sights a flight at five samples and passes on the muzzle and 60% of them', () => {
+    const s = flightSamples([0, 0, 0], [10, 0, 0])
+    expect(s).toHaveLength(5)
+    expect(s[0][0]).toBeCloseTo(0.5)
+    expect(s[4][0]).toBeCloseTo(9.5)
+    expect(sightPasses([null, null, null, 3, 4], LOOK_FLIGHT_RULE)).toBe(true)
+    expect(sightPasses([null, null, 2, 3, 4], LOOK_FLIGHT_RULE)).toBe(false)
+    expect(sightPasses([1, null, null, null, null], LOOK_FLIGHT_RULE)).toBe(false)
+    expect(probeReasons({ ...clear, blocked: [1, null, null, null, null] }, LOOK_FLIGHT_RULE)[0]).toMatch(/muzzle/)
+    expect(sightPasses([null, 1])).toBe(false)
+  })
+
+  it('walks the distance ladder both ways, never under the minimum distance', () => {
+    const per = lookCandidates([0, 0, 0], 4, undefined, 0, null).length / LOOK_DIST_STEPS.length
+    const dists = lookCandidates([0, 0, 0], 4, undefined, 0, null).filter((_c, i) => i % per === 0).map((c) => Math.hypot(...c))
+    expect(dists.map((d) => +d.toFixed(3))).toEqual([4, 3, 5.4, 2, 7, 1.4, 10])
+    // A short framing clamps at LOOK_MIN_DIST and drops the rungs that would repeat it.
+    const near = lookCandidates([0, 0, 0], 1, undefined, 0, null).map((c) => +Math.hypot(...c).toFixed(3))
+    expect([...new Set(near)]).toEqual([1, 0.75, 1.35, LOOK_MIN_DIST, 1.75, 2.5])
+  })
+
+  const view = { width: 1000, height: 1000, vfov: 60, aspect: 1 }
+
+  it('projects a pose without a render and sizes coincident points by their floor extent', () => {
+    const [p] = projectPose([0, -5, 0], [0, 0, 0], [[0, 0, 0]], 60, 1, 1000, 1000)
+    expect(p.x).toBeCloseTo(500)
+    expect(p.y).toBeCloseTo(500)
+    expect(p.inFrustum).toBe(true)
+    expect(projectPose([0, -5, 0], [0, 0, 0], [[0, -10, 0]], 60, 1, 1000, 1000)[0].inFrustum).toBe(false)
+    // +x is to the right seen from -y; +z is up.
+    const [r, u] = projectPose([0, -5, 0], [0, 0, 0], [[1, 0, 0], [0, 0, 1]], 60, 1, 1000, 1000)
+    expect(r.x).toBeGreaterThan(500)
+    expect(u.y).toBeLessThan(500)
+    // Two coincident points: a 1.5 u blast at 0.9 u fills the view (> 85%), never 0%.
+    const blast = poseFit([0, -0.9, 0], [0, 0, 0], [[0, 0, 0], [0, 0, 0]], LOOK_DETONATION_EXTENT, view)
+    expect(blast.fraction).toBeGreaterThan(LOOK_MAX_FRACTION)
+    expect(blast.reasons.join()).toMatch(/> 85%/)
+    const far = lookFraction(projectPose([0, -100, 0], [0, 0, 0], [[0, 0, 0]], 60, 1, 1000, 1000), 1000, 1000, LOOK_DETONATION_EXTENT, 100, 60, 1)
+    expect(far).toBeGreaterThan(0)
+    expect(poseFit([0, -100, 0], [0, 0, 0], [[0, 0, 0]], LOOK_DETONATION_EXTENT, view).reasons.join()).toMatch(/< 15%/)
+  })
+
+  it('rejects an end-on pose of a line and takes the side one', () => {
+    const line: LookVec3[] = [[-2, 0, 0], [2, 0, 0]]
+    expect(poseFit([-6, 0, 0], [0, 0, 0], line, LOOK_MIN_EXTENT, view).reasons.join()).toMatch(/< 15%/)
+    expect(poseFit([0, -6, 0], [0, 0, 0], line, LOOK_MIN_EXTENT, view).reasons).toEqual([])
+    const cams: LookVec3[] = [[-6, 0, 0], [0, -6, 0]]
+    const asked: LookVec3[] = []
+    const r = chooseLook(cams, (c) => { asked.push(c); return clear }, undefined, (c) => poseFit(c, [0, 0, 0], line, LOOK_MIN_EXTENT, view))
+    expect(r?.camera).toEqual([0, -6, 0])
+    expect(asked).toEqual([[0, -6, 0]]) // the misfit is never probed
+    // Side views come first in each rung for a line subject.
+    const first = lookCandidates([0, 0, 0], 6, undefined, 0, null, [1, 0, 0])[0]
+    expect(Math.abs(first[0]) / Math.hypot(...first)).toBeLessThan(0.05)
+  })
+
+  it('prefers the fitting pose nearest half the view, and drops one too close', () => {
+    const pts: LookVec3[] = [[0, 0, -1], [0, 0, 1]]
+    const fit = (c: LookVec3) => poseFit(c, [0, 0, 0], pts, LOOK_MIN_EXTENT, view)
+    // 1.2 u: the 2 u body overflows; 10 u: about 17%; 3.5 u: about 50%.
+    const r = chooseLook([[0, -1.2, 0], [0, -10, 0], [0, -3.5, 0]], () => clear, undefined, fit)
+    expect(r?.camera).toEqual([0, -3.5, 0])
+    expect(fit([0, -1.2, 0]).reasons.length).toBeGreaterThan(0)
+  })
+
+  it('rejects a camera inside a box whose sight reads clear, and one against a surface', () => {
+    // Inside a closed box every first hit is a back face; the sight casts skip them.
+    const inBox: LookProbe = { ...clear, shell: Array.from({ length: 8 }, () => ({ dist: 0.5, back: true })) }
+    expect(shellInside(inBox.shell)).toBe(true)
+    expect(probeReasons(inBox)).toEqual(['camera inside or against geometry'])
+    // Out in a room: front faces only.
+    expect(shellInside(Array.from({ length: 8 }, (_v, i) => (i < 4 ? { dist: 2, back: false } : null)))).toBe(false)
+    // One stray back face (a thin decal's far side) is not enough.
+    expect(shellInside([{ dist: 1, back: true }, null, null, null, null, null, null, null])).toBe(false)
+    // Against a wall: a front face within LOOK_INSIDE_REACH.
+    expect(shellInside([{ dist: 0.05, back: false }, null, null, null, null, null, null, null])).toBe(true)
+    expect(LOOK_SHELL_DIRS).toHaveLength(8)
+  })
+
+  it('starts a placed object from its placement front', () => {
+    const o = lookObjectsOf({ weaponPads: [{ x: 0, y: 0 }, { x: 1, y: 2, z: 3 }], mapWeaponPads: { pads: [{ pad: 1, forward: [0, -1, 0] }] } }).weaponPad
+    expect(o).toHaveLength(1)
+    expect(o[0].heading).toBeCloseTo(-90)
+    const first = lookCandidates([1, 2, 3], 2, 'front', o[0].heading, null)[0]
+    expect(first[1]).toBeLessThan(2) // on the -y side, the rack's front
+  })
+
+  it('frames a detonation for its blast extent', async () => {
+    const v = await runLook({
+      probe: () => clear,
+      project: (points) => ({ points: points.map(() => ({ x: 500, y: 500, inFrustum: true })), width: 1000, height: 1000, vfov: 60, aspect: 1 }),
+      currentCamera: () => null, seekPaused: () => {}, pose: () => {},
+      resolve: () => ({ points: [[0, 0, 0], [0, 0, 0]], heading: null, extent: LOOK_DETONATION_EXTENT }),
+      settle: async () => {},
+    }, 1, {})
+    if ('error' in v) throw new Error(v.error)
+    expect(v.subject.extent).toBe(LOOK_DETONATION_EXTENT)
+    expect(v.screen.fraction).toBeGreaterThan(0.3)
+    expect(v.ok).toBe(true)
+  })
+
+  it('frames a shot\'s muzzle half when no pose sees its whole flight', async () => {
+    const from: LookVec3 = [0, 0, 0]
+    const to: LookVec3 = [10, 0, 0]
+    // Every sample past 4 u is behind a wall at 5 u along x; the cameras stand off to the side, so
+    // block by the sample's x: the whole flight never reaches 60%, the muzzle half always does.
+    const v = await runLook({
+      probe: (_cam, _t, points) => ({ ...clear, blocked: points.map((p) => (p[0] > 4 ? 0.5 : null)) }),
+      project: (points) => ({ points: points.map((_p, i) => ({ x: 300 + i * 300, y: 300, inFrustum: true })), width: 1000, height: 600, vfov: 60, aspect: 1000 / 600 }),
+      currentCamera: () => null,
+      seekPaused: () => {},
+      pose: () => {},
+      resolve: () => ({ points: [from, to], heading: 0, flight: { from, to } }),
+      settle: async () => {},
+    }, 1, {})
+    if ('error' in v) throw new Error(v.error)
+    expect(v.part).toBe('muzzle half')
+    expect(v.ok).toBe(true)
+    expect(v.subject.points[1]).toEqual([5, 0, 0])
+    expect(v.tried).toBeGreaterThan(1) // the whole flight's fitting poses, then the half's
+  })
+})

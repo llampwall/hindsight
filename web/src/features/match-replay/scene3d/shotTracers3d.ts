@@ -163,13 +163,19 @@ export function tracerLifespan(t: ShotTracer): number {
 }
 
 /**
+ * A shot's first frame draws its tracer this far along (seconds of flight), never a zero length: a
+ * seek or a pause exactly on the shot's ledger ms shows the shot (a 60 fps frame, INFERRED cadence).
+ */
+export const TRACER_FIRST_SECONDS = 1 / 60
+
+/**
  * tracerSpan: the part of a flight of `length` units at `speed` units a second still drawn `age`
  * seconds after the shot, as distances from the muzzle (the FILL above: a profile laid at distance s
  * at s / speed lives `life` seconds); null when nothing is.
  */
 export function tracerSpan(length: number, speed: number, age: number, life: number): { tail: number; head: number } | null {
   if (!(speed > 0) || !(life > 0) || age < 0) return null
-  const head = Math.min(length, age * speed)
+  const head = Math.min(length, Math.max(age, TRACER_FIRST_SECONDS) * speed)
   const tail = Math.max(0, (age - life) * speed)
   return head > tail ? { tail, head } : null
 }

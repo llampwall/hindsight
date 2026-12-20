@@ -65,7 +65,7 @@ import { drawRecorder, ledgerId } from './drawRecorder3d'
 import { blastLight, blastStyleOf } from './explosionFx3d'
 import { BLAST_LIFT, blastLiftOver, Explosions3d } from './explosions3d'
 import { stuckGrenadesOf, stuckPointAt, type StuckGrenade } from './stuckGrenades3d'
-import { GameShotEffects } from './gameShotEffects3d'
+import { GameShotEffects, type CarrierTrack } from './gameShotEffects3d'
 import { WeaponModelPool, weaponModelKey } from './weaponModels3d'
 import type { ActionContext, ActionLayer3d } from './actionScene3d'
 import type { SceneObject } from './cameraScript3d'
@@ -413,10 +413,10 @@ export class Flights3dLayer implements ActionLayer3d {
     if (f.attach && frame >= f.attach.from && frame <= f.detoT && this.drawAttached(f, frame, model, color, fps)) return
     if (frame > f.end) {
       // Placed before it detonates: the grenade waits for the explosion at the end of its flight.
-      if (f.look === 'orb' && f.grenade !== null) this.drawPlasmaOrb(f, f.pts[f.pts.length - 1], frame, fps, carriedOf(f, frame, fps))
+      if (f.look === 'orb' && f.grenade !== null) this.drawPlasmaOrb(f, f.pts[f.pts.length - 1], frame, fps, this.carried(f, frame, fps))
       else if (model && frame <= f.detoT) {
         this.models.add(model, f.pts[f.pts.length - 1], this.spin(f.dist[f.dist.length - 1]), 1, f)
-        this.carryGameEffects(carriedOf(f, frame, fps), f.pts[f.pts.length - 1])
+        this.carryGameEffects(this.carried(f, frame, fps), f.pts[f.pts.length - 1])
       }
       return
     }
@@ -430,7 +430,7 @@ export class Flights3dLayer implements ActionLayer3d {
     // rockets), its +X along the heading (the game's object forward, kept by the GLB's axes).
     if (f.grenade === null && f.weapon) {
       const heading = headingAt(f.at, f.pts, frame, this.dir)
-      const drew = this.game.drawShotFlight(f.weapon, head, heading, (frame - f.t0) / fps, f.index, f.charged, frame)
+      const drew = this.game.drawShotFlight(f.weapon, head, heading, (frame - f.t0) / fps, f.index, f.charged, frame, this.flightTrack(f, fps))
       const mk = this.game.shotModelKey(f.weapon)
       const shotModel = mk ? this.ctx.projectileModel?.(mk) ?? null : null
       if (shotModel) {
@@ -439,10 +439,55 @@ export class Flights3dLayer implements ActionLayer3d {
       }
       if (drew || shotModel) return
     }
-    if (f.look === 'orb') this.drawPlasmaOrb(f, head, frame, fps, carriedOf(f, frame, fps))
+    if (f.look === 'orb') this.drawPlasmaOrb(f, head, frame, fps, this.carried(f, frame, fps))
     else if (model) this.models.add(model, head, this.spin(flightValueAt(f.at, f.dist, frame)), 1, f)
     else this.heads.add(head, null, HEAD_RADIUS, color)
-    if (f.look !== 'orb') this.carryGameEffects(carriedOf(f, frame, fps), head)
+    if (f.look !== 'orb') this.carryGameEffects(this.carried(f, frame, fps), head)
+  }
+
+  /** carried: `carriedOf` flight `f` at `frame`, with the flight's own track (`flightTrack`). */
+  private carried(f: Flight, frame: number, fps: number): Carried | null {
+    const c = carriedOf(f, frame, fps)
+    if (c) c.track = this.flightTrack(f, fps)
+    return c
+  }
+
+  private readonly carrierTracks = new WeakMap<object, CarrierTrack>()
+
+  /**
+   * flightTrack: flight `f`'s point at an effect age (its age is `(frame - t0) / fps`, as
+   * `carriedOf` and `drawShotFlight` count it): along its points, then at its last one (INFERRED:
+   * a stuck flight's bone at an earlier frame is not re-posed). Made once per flight.
+   */
+  private flightTrack(f: Flight, fps: number): CarrierTrack {
+    let tr = this.carrierTracks.get(f)
+    if (!tr) {
+      tr = (age, out) => {
+        const fr = f.t0 + age * fps
+        if (!(fr >= f.t0) || f.pts.length === 0) return false
+        if (fr >= f.end) out.copy(f.pts[f.pts.length - 1])
+        else flightPointAt(f.at, f.pts, fr, out)
+        return true
+      }
+      this.carrierTracks.set(f, tr)
+    }
+    return tr
+  }
+
+  /** stuckTrack: stuck grenade `s`'s point on its body at an effect age (counted from `s.from`), from the body's track. */
+  private stuckTrack(s: StuckGrenade, fps: number): CarrierTrack {
+    let tr = this.carrierTracks.get(s)
+    if (!tr) {
+      tr = (age, out) => {
+        const body = this.ctx.slotState(s.slot, s.from + age * fps)
+        if (!body) return false
+        const w = stuckPointAt(s, body)
+        out.set(...toThree(w.x, w.y, w.z))
+        return true
+      }
+      this.carrierTracks.set(s, tr)
+    }
+    return tr
   }
 
   /**
@@ -453,7 +498,7 @@ export class Flights3dLayer implements ActionLayer3d {
    */
   private carryGameEffects(carried: Carried | null, at: THREE.Vector3): void {
     if (!carried) return
-    this.game.drawGrenade(carried.rank, at, carried.since, carried.seed)
+    this.game.drawGrenade(carried.rank, at, carried.since, carried.seed, carried.track ?? null)
     if (carried.started !== null) this.game.drawGrenadeStarted(carried.rank, at, carried.started, carried.seed)
   }
 
@@ -470,10 +515,10 @@ export class Flights3dLayer implements ActionLayer3d {
     if (where === 'hidden') return true
     this.bone.decompose(this.boneAt, this.boneQ, this.boneScale)
     const at = this.p.copy(a.pose).applyMatrix4(this.bone)
-    if (f.look === 'orb' && f.grenade !== null) this.drawPlasmaOrb(f, at, frame, fps, carriedOf(f, frame, fps))
+    if (f.look === 'orb' && f.grenade !== null) this.drawPlasmaOrb(f, at, frame, fps, this.carried(f, frame, fps))
     else if (model) this.models.add(model, at, this.boneQ.multiply(this.spin(f.dist[f.dist.length - 1])), 1, f)
     else this.heads.add(at, null, HEAD_RADIUS, color)
-    if (f.look !== 'orb') this.carryGameEffects(carriedOf(f, frame, fps), at)
+    if (f.look !== 'orb') this.carryGameEffects(this.carried(f, frame, fps), at)
     return true
   }
 
@@ -490,7 +535,7 @@ export class Flights3dLayer implements ActionLayer3d {
     // A thrown grenade with the game's effects in the library: they play on it, the core glows past
     // the bloom threshold, and a light falls on what is around it (`PLASMA_GLOW_*`, header).
     if (carried && carried.started !== null) this.game.drawGrenadeStarted(carried.rank, at, carried.started, carried.seed)
-    if (carried && this.game.drawGrenade(carried.rank, at, carried.since, carried.seed)) {
+    if (carried && this.game.drawGrenade(carried.rank, at, carried.since, carried.seed, carried.track ?? null)) {
       this.orbCore.multiplyScalar(PLASMA_CORE_HDR)
       if (!this.game.hasGrenadeFlightLight(carried.rank)) this.ctx.flashes.add(at, this.glowInk.copy(this.orbTint).lerp(this.ctx.ink.of(fx.core), PLASMA_CORE_MIX), PLASMA_GLOW_LIGHT * gain, PLASMA_GLOW_RANGE)
     }
@@ -510,12 +555,12 @@ export class Flights3dLayer implements ActionLayer3d {
     const at = this.p.set(...toThree(w.x, w.y, w.z))
     const look = grenadeLookOf(s.rank)
     if (look.flight === 'orb') {
-      this.drawPlasmaOrb({ tint: look.tint, orbRadius: PLASMA_CORE_RADIUS }, at, frame, fps, { rank: s.rank, since: (frame - s.from) / fps, seed: s.grenade, started: (frame - s.from) / fps })
+      this.drawPlasmaOrb({ tint: look.tint, orbRadius: PLASMA_CORE_RADIUS }, at, frame, fps, { rank: s.rank, since: (frame - s.from) / fps, seed: s.grenade, started: (frame - s.from) / fps, track: this.stuckTrack(s, fps) })
       return
     }
     const model = this.ctx.grenadeModel(s.rank)
     if (model) this.models.add(model, at, this.q.identity(), 1, s)
-    this.carryGameEffects({ rank: s.rank, since: (frame - s.from) / fps, seed: s.grenade, started: (frame - s.from) / fps }, at)
+    this.carryGameEffects({ rank: s.rank, since: (frame - s.from) / fps, seed: s.grenade, started: (frame - s.from) / fps, track: this.stuckTrack(s, fps) }, at)
   }
 
   /** spin : the grenade's orientation once it has travelled `dist` units. */
@@ -544,6 +589,8 @@ interface Carried {
   since: number
   seed: number
   started: number | null
+  /** Where the carrier was at an earlier effect age (`CarrierTrack`): its strips re-lay along it on a seek. */
+  track?: CarrierTrack | null
 }
 
 /**

@@ -852,7 +852,14 @@ const formationS = SHROUD_FORMATION_FALLBACK_S
       if (p.t > frame) break
       if (frame > p.t + span) continue
       const cost = costStart()
-      fx.drawThrusterEvade((frame - p.t) / fps, p.slot * 157 + p.t, viewer === p.slot, (loc) => this.activeFrames(p.slot, body.locations[loc]))
+      // The carrier's own track from the push (`CarrierTrack`), for the contrail on a seek.
+      const track = (a: number, out: THREE.Vector3): boolean => {
+        const s = this.ctx.slotState(p.slot, p.t + a * fps)
+        if (!s) return false
+        out.set(...toThree(s.x, s.y, s.z))
+        return true
+      }
+      fx.drawThrusterEvade((frame - p.t) / fps, p.slot * 157 + p.t, viewer === p.slot, (loc) => this.activeFrames(p.slot, body.locations[loc]), track)
       costEnd(THRUSTER_EVADE_COST, cost)
     }
   }
