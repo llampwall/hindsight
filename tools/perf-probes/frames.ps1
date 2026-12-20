@@ -79,6 +79,22 @@ if ($followBad -or $viewBad) {
   throw "frames.ps1: $Label asked follow '$Follow' view '$View' but the page has follow '$($who.name)' ($($who.follow)) mode '$($who.mode)'"
 }
 Write-Host "$($Label): follow $($who.name) ($($who.follow)), mode $($who.mode)"
+# The GPU's other users over the window: each process's 3D engine use (the GPU Engine counters), sampled
+# about once a second on a thread until the window ends. CPU load alone missed two GPU spikes in Round 6's
+# split (an A/A window at +9 ms of gpu.scene with no outside CPU).
+$gpuFlag = [hashtable]::Synchronized(@{ stop = $false })
+$gpuJob = Start-ThreadJob -ArgumentList $gpuFlag -ScriptBlock {
+  param($flag)
+  $acc = @{}; $n = 0
+  while (-not $flag.stop) {
+    try {
+      $s = (Get-Counter '\GPU Engine(*engtype_3D)\Utilization Percentage' -ErrorAction Stop).CounterSamples
+      $n++
+      foreach ($x in $s) { if ($x.InstanceName -match 'pid_(\d+)_') { $p = [int]$matches[1]; $acc[$p] = ($acc[$p] ?? 0) + $x.CookedValue } }
+    } catch { Start-Sleep -Milliseconds 500 }
+  }
+  [pscustomobject]@{ N = $n; Acc = $acc }
+}
 node $t play | Out-Null
 # Nothing slow between play and done: the poll is one node call per second.
 $deadline = (Get-Date).AddSeconds($TimeoutS)
@@ -90,12 +106,15 @@ while ($true) {
   Write-Host "$($Label): frames $($status.frames) lastFilm $($status.lastFilm) draining $($status.draining) done $($status.done)"
   if ($status.done) { break }
   if ((Get-Date) -ge $deadline) {
+    $gpuFlag.stop = $true
     node $t eval 'window.__it3dFrames.stop()' | Out-Null
     node $t pause | Out-Null
     throw "frames.ps1: $Label did not reach film frame $UntilFrame within ${TimeoutS}s (last status $raw)"
   }
 }
 node $t pause | Out-Null
+$gpuFlag.stop = $true
+$gpu = Receive-Job $gpuJob -Wait -AutoRemoveJob
 $snap1 = Get-LoadSnapshot
 $wall = $snap1.Ticks - $snap0.Ticks
 if ($wall -le 0) { $wall = 1 }
@@ -110,6 +129,19 @@ $top = ($others | Sort-Object Cores -Descending | Select-Object -First 4 | ForEa
 # half a core or more over the window (a compile, a script), which frames-ab.ps1 retakes.
 $oneMax = ($others | Measure-Object Cores -Maximum).Maximum
 $loadLine = "other load $otherCores cores ($top)" + $(if ($otherCores -gt 1) { ' CONFOUNDED' } else { '' }) + $(if ($oneMax -ge 0.5) { ' DISTURBED' } else { '' })
+# The GPU's other users: mean 3D engine percent per outside process (by name) over the samples; one at 10% or
+# more marks the window DISTURBED(gpu), which frames-ab.ps1 retakes like a CPU disturbance.
+$gpuUse = @{}
+if ($gpu -and $gpu.N -gt 0) {
+  foreach ($p in $gpu.Acc.Keys) {
+    if ($snap0.Tree -contains $p) { continue }
+    $name = (Get-Process -Id $p -ErrorAction SilentlyContinue).ProcessName ?? "pid$p"
+    $gpuUse[$name] = ($gpuUse[$name] ?? 0) + $gpu.Acc[$p] / $gpu.N
+  }
+}
+$gpuTop = ($gpuUse.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 3 | ForEach-Object { '{0} {1:N1}%' -f $_.Key, $_.Value }) -join ', '
+$gpuMax = ($gpuUse.Values | Measure-Object -Maximum).Maximum
+$loadLine += "; other gpu ($(if ($gpu) { $gpu.N } else { 0 }) samples) $gpuTop" + $(if ($gpuMax -ge 10) { ' DISTURBED(gpu)' } else { '' })
 Save-State (Join-Path $Out "$Label.state-after.txt")
 $json = node $t eval 'window.__it3dFrames.json()'
 $after = node $t eval "(window.__it3dLateLinks?.list?.length ?? null)"
