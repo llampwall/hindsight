@@ -66,6 +66,16 @@ func TestProIndexMatchRows(t *testing.T) {
 	}
 }
 
+func TestLatestGamertags(t *testing.T) {
+	got := latestGamertags(map[string][]nameSeen{
+		"1": {{"2026-03-01T00:00:00Z", "Old Name"}, {"2026-11-01T00:00:00Z", "New Name"}, {"2026-06-01T00:00:00Z", "Mid Name"}},
+		"2": {{"2026-01-01T00:00:00Z", "Only"}},
+	})
+	if got["1"] != "New Name" || got["2"] != "Only" || len(got) != 2 {
+		t.Fatalf("latestGamertags = %v", got)
+	}
+}
+
 func TestProIndexHelpers(t *testing.T) {
 	for in, want := range map[string]string{"PersonalScore": "personal_score", "KDA": "kda", "EmpAssists": "emp_assists", "Score": "score"} {
 		if got := snakeCase(in); got != want {

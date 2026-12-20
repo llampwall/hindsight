@@ -7,9 +7,11 @@
 //
 //   - matches.csv: one row per match (times, map and mode ids and names, playlist, team scores,
 //     film chunk count);
-//   - player_matches.csv: one row per player per match: the CoreStats scalars, the medal count,
-//     the participation scalars and the mode block's scalars as mode_<field> columns;
-//   - players.csv: every xuid seen, with the gamertag of the tracked pros;
+//   - player_matches.csv: one row per player per match: the gamertag the match's film gives him
+//     (pro_index_names.go), the CoreStats scalars, the medal count, the participation scalars and
+//     the mode block's scalars as mode_<field> columns;
+//   - players.csv: every xuid seen with his gamertag: the listed name for the tracked pros, else
+//     the name in his newest named match;
 //   - build-db.sql: a sqlite3 CLI script that loads the three CSVs (column types inferred from
 //     the values), then pros.db when sqlite3 is on PATH.
 //
@@ -163,14 +165,22 @@ func runProIndex(args []string) error {
 		"playable_duration_seconds", "map_asset_id", "map_version_id", "map_name", "mode_asset_id",
 		"mode_version_id", "mode_name", "game_variant_category", "playlist_id", "is_custom",
 		"teams_enabled", "team0_score", "team1_score", "team_scores", "player_count", "bot_count", "film_chunks")
-	players := newProIndexTable("player_matches", "match_id", "xuid", "is_bot", "team_id", "outcome", "rank", "medal_count")
+	players := newProIndexTable("player_matches", "match_id", "xuid", "gamertag", "is_bot", "team_id", "outcome", "rank", "medal_count")
 	counts := map[string]int{}
 	bots := map[string]bool{}
+	seen := map[string][]nameSeen{}
 
 	entries, err := os.ReadDir(filepath.Join(*out, "matches"))
 	if err != nil {
 		return err
 	}
+	var dirs []string
+	for _, e := range entries {
+		if e.IsDir() {
+			dirs = append(dirs, e.Name())
+		}
+	}
+	tags := matchGamertags(filepath.Join(*out, "matches"), filepath.Join(indexDir, "gamertags.json"), dirs, say)
 	skipped := 0
 	for _, e := range entries {
 		if !e.IsDir() {
@@ -196,7 +206,12 @@ func runProIndex(args []string) error {
 		}
 		row["film_chunks"] = strconv.Itoa(countFiles(filepath.Join(dir, "chunks")))
 		matches.add(row, nil)
+		gts := tags[e.Name()]
 		for _, pr := range prows {
+			if gt := gts[pr.row["xuid"]]; gt != "" {
+				pr.row["gamertag"] = gt
+				seen[pr.row["xuid"]] = append(seen[pr.row["xuid"]], nameSeen{row["start_time"], gt})
+			}
 			players.add(pr.row, pr.order)
 			counts[pr.row["xuid"]]++
 			if pr.row["is_bot"] == "1" {
@@ -228,11 +243,21 @@ func runProIndex(args []string) error {
 		}
 		return ids[i] < ids[j]
 	})
+	latest := latestGamertags(seen)
+	named := 0
 	for _, x := range ids {
 		gt := byXUID[x]
-		playersT.add(map[string]string{"xuid": x, "gamertag": gt, "is_tracked": boolDigit(gt != ""),
+		tracked := gt != ""
+		if !tracked {
+			gt = latest[x]
+		}
+		if gt != "" {
+			named++
+		}
+		playersT.add(map[string]string{"xuid": x, "gamertag": gt, "is_tracked": boolDigit(tracked),
 			"is_bot": boolDigit(bots[x]), "match_count": strconv.Itoa(counts[x])}, nil)
 	}
+	say("%d of %d players named", named, len(ids))
 	for gt := range tracked {
 		if xuids[gt] == "" {
 			say("tracked player %q has no xuid (not resolved)", gt)
