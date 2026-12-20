@@ -49,6 +49,8 @@
  */
 import type * as THREE from 'three'
 
+import type { ReplayScreenOptions, ReplayScreenResult } from './replayScreen3d'
+
 /** The pass a call fell in (`PassGpuTimer.currentPass()`). */
 export interface CapturePassSource {
   currentPass(): string
@@ -481,6 +483,18 @@ interface CaptureSession {
 }
 
 let session: CaptureSession | null = null
+
+/**
+ * installReplayScreenHook: `window.__it3dReplayScreen.run(opts)`, the step 6 screen
+ * (`replayScreen3d`). The module loads by a dynamic import on the first run, so the viewer's own
+ * bundle path is unchanged.
+ */
+export function installReplayScreenHook(): void {
+  if (typeof window === 'undefined') return
+  window.__it3dReplayScreen = {
+    run: (opts?: ReplayScreenOptions): Promise<ReplayScreenResult> => import('./replayScreen3d').then((m) => m.runReplayScreen(opts)),
+  }
+}
 
 /**
  * armDrawCaptureFrame: called by the render loop when `window.__it3dDrawCapture` is set. Wraps the

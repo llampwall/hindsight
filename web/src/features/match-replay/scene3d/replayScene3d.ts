@@ -89,7 +89,7 @@ import { painterSortStable, programGroupSort, rendererProgramKey, type OpaqueSor
 import { perfMeasurementWanted } from './perfMeasure3d'
 import { frameColumn, frameRecorder, installFrameRecord } from './frameRecord3d'
 import { armMultiDrawCensus } from './multiDrawCensus3d'
-import { armDrawCaptureFrame } from './drawCapture3d'
+import { armDrawCaptureFrame, installReplayScreenHook } from './drawCapture3d'
 import { coverArrayUniforms } from './arrayUniformCache3d'
 import { PlayerHide } from './playerHide3d'
 import { FREE_CAMERA_SETTLE_FRAMES, glOcclusionOps, PlayerQueries } from './playerQuery3d'
@@ -897,6 +897,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     installSceneCensus(this.scene)
     installMapCensus(this.renderer, this.scene, this.camera)
     installDrawCensus(this.renderer, this.post.gpu)
+    installReplayScreenHook() // `window.__it3dReplayScreen.run`, the step 6 screen (loaded on first run)
     // The knobs as read at the frame's start (bodyCull: the perf switch).
     installBodyCull(this.scene, () => this.knobs.bodyCull)
     // The particle near fade's fadeDepthMultiplier from each render's own camera (nearFadeDepth3d).
