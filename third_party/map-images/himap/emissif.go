@@ -423,10 +423,10 @@ type formeEmissive struct {
 	couleur, intensite, quantite uint32
 	// teinte (LOCAL-CHANGE (infinite-theater-3d)): a second color constant the light is multiplied
 	// by (the surface-color glow's surface_color_tint); 0 for none.
-	teinte uint32
-	carte  uint32
-	scanBlanc, scanNoir          uint32
-	image                        bool
+	teinte              uint32
+	carte               uint32
+	scanBlanc, scanNoir uint32
+	image               bool
 	// ecran (LOCAL-CHANGE (infinite-theater-3d, onyx)): the amount is a blend weight (Montant),
 	// not a multiplier of the force; the picture is on UV2; the scanline term is read.
 	ecran bool
