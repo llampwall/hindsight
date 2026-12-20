@@ -71,6 +71,30 @@ describe('trail replay', () => {
     trails.dispose()
   })
 
+  it('re-simulates along the emitter path on a seek to what playing through shows', () => {
+    const tex = new THREE.Texture(); tex.image = { width: 1, height: 1 }
+    const gen = { trail: { ...material(), floats: { ...material().floats, maxSegmentLength: [0.5] } }, blend: 0 }
+    const at = (t: number) => new THREE.Matrix4().makeTranslation(10 * t, 2 * t * t, 0)
+    const path = (a: number, out: THREE.Matrix4) => { out.copy(at(a)); return true }
+    const played = new Trails(new THREE.Group(), { texture: () => tex })
+    const end = 90
+    for (let f = 0; f <= end; f++) played.play('one', gen, at(f / 60), f / 60, inputs, 7, path)
+    const seeked = new Trails(new THREE.Group(), { texture: () => tex })
+    seeked.play('one', gen, at(0.2), 0.2, inputs, 7, path) // somewhere else first, then a jump
+    seeked.play('one', gen, at(end / 60), end / 60, inputs, 7, path)
+    const a = (played as any).plays.get('one').st, b = (seeked as any).plays.get('one').st
+    expect(b.segs.length).toBeGreaterThan(2)
+    expect(b.segs.length).toBe(a.segs.length)
+    a.segs.forEach((s: any, i: number) => {
+      const t = b.segs[i]
+      expect(t.pos.distanceTo(s.pos)).toBeLessThan(1e-6)
+      expect(t.age).toBeCloseTo(s.age, 9)
+      expect(t.rand).toBe(s.rand)
+    })
+    expect(b.total).toBeCloseTo(a.total, 6)
+    played.dispose(); seeked.dispose()
+  })
+
   it('keeps a strip with the plays\' program key, outside the scene, after every play has ended', () => {
     const tex = new THREE.Texture(); tex.image = { width: 1, height: 1 }
     const root = new THREE.Group()

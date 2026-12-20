@@ -7,8 +7,9 @@
  * the CPU once a frame, in the game's axes (z up) at the play's first anchor, and is written into its
  * own strip mesh drawn by the forward programs ported here (db603d2b, 83b37c12).
  *
- * FILLS (not game behavior, INFERRED): a backward step or a jump of 0.25 s or more restarts an empty
- * contrail at the emitter (`trailMustReset`, as the trails: a seek does not keep the path); the
+ * FILLS (not game behavior, INFERRED): a backward step or a jump of 0.25 s or more re-simulates the
+ * contrail along its emitter's path when the play gives one (`EmitterPath`), else restarts an empty
+ * contrail at the emitter (`trailMustReset`, as the trails); the
  * emitter and effect size scales are 1 (no grenade tag sets either); the random chain's order in the
  * initial state is the trail template's (it feeds only the segments' velocities, 0 on both grenades);
  * when the projectile is gone its contrail goes with it (the play is not seen; the engine's kill
@@ -25,7 +26,7 @@ import { compileLate } from './compileReady3d'
 import { setDrawRangeCount } from './instanceCount3d'
 import { drawOnce } from './singlePass3d'
 import { markLive } from './liveUpload3d'
-import { trailMustReset } from './trailGenerators3d'
+import { stripResim, trailMustReset, type EmitterPath } from './trailGenerators3d'
 import type { IdleTexture } from './weaponIdleEffects3dModel'
 
 /** A contrail generator's material (`weapons.GeneratorContrail`, library.ContrailMaterial). */
@@ -385,6 +386,29 @@ interface ContrailPlay {
 }
 
 /** Contrails draws the contrail-kind generators: each play simulated once a frame into its own strip mesh. */
+/**
+ * contrailAdvance steps contrail state `st` (a new one at world `pos` when null) to `now`: the
+ * initial state and an update the first time, then the emission and the update.
+ */
+function contrailAdvance(m: ContrailMaterial, st: ContrailState | null, pos: THREE.Vector3, scale: THREE.Vector3, now: number, seed: number): ContrailState {
+  if (!st) {
+    st = {
+      world: pos.clone(), k: Math.max(scale.x, scale.y, scale.z) || 1, time: now, age: 0, seed: seed >>> 0, chain: 0, sysRand: 0,
+      segs: [], laid: 0, last: new THREE.Vector3(), total: 0, scale: 1, step: 0, width: 0, color: [1, 1, 1], alpha: 1, points: [0, 1],
+    }
+    const emitter = pos.clone().sub(st.world).divideScalar(st.k).applyQuaternion(GEN_HINV)
+    contrailStart(m, st, emitter)
+    contrailUpdate(m, st, emitter, 0)
+    return st
+  }
+  const emitter = pos.clone().sub(st.world).divideScalar(st.k).applyQuaternion(GEN_HINV)
+  const dt = Math.min(Math.max(now - st.time, 0), GEN_STEP_MAX)
+  st.time = now
+  contrailEmit(m, st, emitter, dt)
+  contrailUpdate(m, st, emitter, dt)
+  return st
+}
+
 export class Contrails {
   private readonly root: THREE.Object3D
   private files: EffectFiles | null = null
@@ -463,7 +487,7 @@ export class Contrails {
    * effect's clock): the initial state the first frame, then the emission and the update each frame;
    * false when it cannot draw.
    */
-  play(key: string, gen: ContrailEntry, anchor: THREE.Matrix4, now: number, seed: number): boolean {
+  play(key: string, gen: ContrailEntry, anchor: THREE.Matrix4, now: number, seed: number, path: EmitterPath | null = null): boolean {
     const m = gen.contrail
     if (!m) return false
     let p = this.plays.get(key)
@@ -475,30 +499,31 @@ export class Contrails {
       mesh.frustumCulled = false
       mesh.renderOrder = 10
       mesh.visible = false
-      mesh.name = 'contrail'
+      mesh.name = `contrail ${key}` // the play key names its effect (`pick` reports it)
       this.root.add(mesh)
       p = { st: null, mesh, seen: true }
       this.plays.set(key, p)
     }
     p.seen = true
     const pos = new THREE.Vector3(), rot = new THREE.Quaternion(), scale = new THREE.Vector3()
-    anchor.decompose(pos, rot, scale)
-    let st = p.st
-    if (!st || trailMustReset(st.time, now)) {
-      st = p.st = {
-        world: pos.clone(), k: Math.max(scale.x, scale.y, scale.z) || 1, time: now, age: 0, seed: seed >>> 0, chain: 0, sysRand: 0,
-        segs: [], laid: 0, last: new THREE.Vector3(), total: 0, scale: 1, step: 0, width: 0, color: [1, 1, 1], alpha: 1, points: [0, 1],
+    let st: ContrailState | null = p.st
+    const reset = !st || trailMustReset(st.time, now)
+    if (reset && path) {
+      // Re-simulated along the path from the play's start (EmitterPath), the anchor at `now` last.
+      const ages = stripResim(now), at = new THREE.Matrix4()
+      st = null
+      for (let i = 0; i < ages.length; i++) {
+        const last = i === ages.length - 1
+        if (!last && !path(ages[i], at)) continue
+        ;(last ? anchor : at).decompose(pos, rot, scale)
+        st = contrailAdvance(m, st, pos, scale, ages[i], seed)
       }
-      const emitter = pos.clone().sub(st.world).divideScalar(st.k).applyQuaternion(GEN_HINV)
-      contrailStart(m, st, emitter)
-      contrailUpdate(m, st, emitter, 0)
+      p.st = st
     } else {
-      const emitter = pos.clone().sub(st.world).divideScalar(st.k).applyQuaternion(GEN_HINV)
-      const dt = Math.min(Math.max(now - st.time, 0), GEN_STEP_MAX)
-      st.time = now
-      contrailEmit(m, st, emitter, dt)
-      contrailUpdate(m, st, emitter, dt)
+      anchor.decompose(pos, rot, scale)
+      st = p.st = contrailAdvance(m, reset ? null : st, pos, scale, now, seed)
     }
+    if (!st) return true
     const u = p.mesh.material.uniforms
     if (!u.uBase.value?.image || !u.uAlpha.value?.image) { p.mesh.visible = false; return true }
     this.write(p, m, st)

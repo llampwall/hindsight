@@ -116,6 +116,8 @@ const ENERGY_CORE_MIX = 0.1
 const CAPACITY = 512
 /** Wall ms a screen frame gives new shot paths after a seek (newest first, one at least). */
 const SHOT_PATH_MS = 3
+/** At most this many shots alive without their paths are all given theirs in one frame (SHOT_PATH_MS spreads more). */
+const SHOT_PATH_ALL = 64
 // The arc look's batches: a 30 u bolt is 128 pieces, its 32 forks 8 each, the impact 16 (~400
 // a shot): room for ten shots alive at once.
 const ARC_CAPACITY = 4096
@@ -386,7 +388,7 @@ export class Shots3dLayer implements ActionLayer3d {
       // each, 130-230 ms on a Streets seek, 2026-11-29). On the screen, newest first, new paths are
       // computed for at most SHOT_PATH_MS a frame (one at least); the others draw from the next
       // frames on. The export and the first draw compute them all (`catchUpBounded`).
-      const until = catchUpBounded() ? performance.now() + SHOT_PATH_MS : Number.POSITIVE_INFINITY
+      let until = catchUpBounded() ? performance.now() + SHOT_PATH_MS : Number.POSITIVE_INFINITY
       let fresh = 0
       const first = firstFrom(this.sorted, (e) => e.time, frame - window)
       let last = first - 1
@@ -395,6 +397,9 @@ export class Shots3dLayer implements ActionLayer3d {
         this.lives.fill(NaN)
         this.livesOf = gameLife
       }
+      // A few shots alive without their paths (SHOT_PATH_ALL or fewer, a paused seek on a quiet
+      // moment): all of them this frame, so the shown time has every shot alive at it.
+      if (until !== Number.POSITIVE_INFINITY && this.missingPaths(first, last, frame, hold, fps, firstPerson) <= SHOT_PATH_ALL) until = Number.POSITIVE_INFINITY
       for (let i = last; i >= first; i--) {
         const e = this.sorted[i]
         // Past its own weapon's life (the window is the longest weapon's): nothing left to draw.
@@ -414,6 +419,20 @@ export class Shots3dLayer implements ActionLayer3d {
       }
     }
     for (const pool of this.pools) pool.end()
+  }
+
+  /**
+   * missingPaths: how many shots of window [first, last] alive at `frame` have no path yet, counted
+   * up to SHOT_PATH_ALL + 1 (the same life test as the drawing loop in `update`).
+   */
+  private missingPaths(first: number, last: number, frame: number, hold: number, fps: number, firstPerson: ReturnType<ActionContext['firstPersonSlot']>): number {
+    let n = 0
+    for (let i = last; i >= first && n <= SHOT_PATH_ALL; i--) {
+      const e = this.sorted[i]
+      if (frame - e.time > Math.max(this.lifeOf(i, e), hold) * fps) continue
+      if (!this.hasPath(e, e.slot === firstPerson)) n++
+    }
+    return n
   }
 
   dispose(): void {

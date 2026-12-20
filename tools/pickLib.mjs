@@ -68,6 +68,86 @@ export function raySphere(o, d, center, radius) {
 }
 
 /**
+ * Ray vs segment a-b: { t, s, dist } at the ray's closest approach to the segment (hit point o + t d,
+ * the segment's point a + s (b - a), s in [0, 1], `dist` between them), null when that point is
+ * behind the ray's origin. `d` need not be unit: t is in units of `d`, dist in the points' units.
+ */
+export function raySegment(o, d, a, b) {
+  const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
+  const w = [o[0] - a[0], o[1] - a[1], o[2] - a[2]]
+  const dd = d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
+  const du = d[0] * u[0] + d[1] * u[1] + d[2] * u[2]
+  const uu = u[0] * u[0] + u[1] * u[1] + u[2] * u[2]
+  const dw = d[0] * w[0] + d[1] * w[1] + d[2] * w[2]
+  const uw = u[0] * w[0] + u[1] * w[1] + u[2] * w[2]
+  const den = dd * uu - du * du
+  let s = uu > 0 ? (den > 1e-12 * dd * uu ? (dd * uw - du * dw) / den : 0) : 0
+  s = Math.min(1, Math.max(0, s))
+  // The ray's parameter for that segment point, then the segment's for that ray point (clamped).
+  const p = [a[0] + u[0] * s, a[1] + u[1] * s, a[2] + u[2] * s]
+  const t = ((p[0] - o[0]) * d[0] + (p[1] - o[1]) * d[1] + (p[2] - o[2]) * d[2]) / dd
+  if (!(t > 0)) return null
+  const q = [o[0] + d[0] * t, o[1] + d[1] * t, o[2] + d[2] * t]
+  if (uu > 0) {
+    s = Math.min(1, Math.max(0, ((q[0] - a[0]) * u[0] + (q[1] - a[1]) * u[1] + (q[2] - a[2]) * u[2]) / uu))
+  }
+  const r = [a[0] + u[0] * s - q[0], a[1] + u[1] * s - q[1], a[2] + u[2] * s - q[2]]
+  return { t, s, dist: Math.hypot(r[0], r[1], r[2]) }
+}
+
+/**
+ * isRibbon: a geometry the vertex shader widens (the shot tracers, the trail and contrail strips:
+ * `aDir` and `aSeg`, aSeg.x the full width, each pair of vertices one CPU center). Its triangles have
+ * no area on the CPU, so `pick` tests its centerline within half the width instead.
+ */
+export function isRibbon(attributes) {
+  return !!(attributes?.aSeg && attributes?.aDir && attributes?.position)
+}
+
+/**
+ * ribbonSphere: the live bounds of a ribbon (its bounding sphere is never recomputed as it moves):
+ * { center, radius } over the vertices `ids` (positions by `at(i)`, widths by `width(i)`), the
+ * radius widened by the largest half width; null for no vertex.
+ */
+export function ribbonSphere(ids, at, width) {
+  if (ids.length === 0) return null
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]
+  let wide = 0
+  for (const i of ids) {
+    const p = at(i)
+    for (let c = 0; c < 3; c++) { lo[c] = Math.min(lo[c], p[c]); hi[c] = Math.max(hi[c], p[c]) }
+    wide = Math.max(wide, Math.abs(width(i)) / 2)
+  }
+  const center = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2]
+  let r = 0
+  for (const i of ids) {
+    const p = at(i)
+    r = Math.max(r, Math.hypot(p[0] - center[0], p[1] - center[1], p[2] - center[2]))
+  }
+  return { center, radius: r + wide }
+}
+
+/**
+ * rayRibbonTriangle: a ribbon triangle's hit (`isRibbon`): the segment from its first center to its
+ * other distinct one as the centerline, hit within the largest of its vertices' half widths:
+ * { t, u, v } as rayTriangle's (u, v the barycentrics of the second and third vertices at the
+ * segment point), plus `along` and `dist` (from the centerline); null otherwise.
+ */
+export function rayRibbonTriangle(o, d, p0, p1, p2, half0, half1, half2) {
+  const same = (x, y) => x[0] === y[0] && x[1] === y[1] && x[2] === y[2]
+  const pts = [p0, p1, p2], halves = [half0, half1, half2]
+  let j = 1
+  while (j < 3 && same(pts[j], p0)) j++
+  if (j === 3) return null
+  const hit = raySegment(o, d, p0, pts[j])
+  if (!hit) return null
+  const half = Math.max(...halves)
+  if (!(hit.dist <= half)) return null
+  // Barycentrics: weight on vertex j by s (vertex 0's side keeps 1 - s).
+  return { t: hit.t, u: j === 1 ? hit.s : 0, v: j === 2 ? hit.s : 0, along: hit.s, dist: hit.dist }
+}
+
+/**
  * pickPage runs in the page (its source is injected, so it uses nothing outside its arguments): the
  * nearest `n` hits under client pixel (x, y) of the shown 3D view, with what draws them.
  */
@@ -91,6 +171,7 @@ export function pickPage(x, y, opts, h) {
   const xform = (e, p, w) => [e[0] * p[0] + e[4] * p[1] + e[8] * p[2] + e[12] * w, e[1] * p[0] + e[5] * p[1] + e[9] * p[2] + e[13] * w, e[2] * p[0] + e[6] * p[1] + e[10] * p[2] + e[14] * w]
   // One placement of `geo` (vertex range `range`) under world matrix `world`: its triangles.
   const testPlacement = (mesh, geo, world, range, instance) => {
+    if (h.isRibbon(geo.attributes)) return testRibbon(mesh, geo, world, instance)
     let bs = range?.sphere ?? geo.boundingSphere
     if (!bs) {
       geo.computeBoundingSphere()
@@ -121,6 +202,42 @@ export function pickPage(x, y, opts, h) {
       const t = h.rayTriangle(o, d, vert(ia), vert(ib), vert(ic))
       if (!t || t.t > cap) continue
       hits.push({ mesh, geo, t: t.t, u: t.u, v: t.v, tri: [ia, ib, ic], k, instance })
+    }
+  }
+  // A ribbon (`isRibbon`): its live triangles (the draw range), bounded by their own live points
+  // (`ribbonSphere`), each tested as its centerline within its half width (`rayRibbonTriangle`).
+  const testRibbon = (mesh, geo, world, instance) => {
+    const pos = geo.attributes.position
+    const seg = geo.attributes.aSeg
+    const index = geo.index
+    const total = index ? index.count : pos.count
+    const first = Math.max(0, geo.drawRange.start)
+    const count = Math.min(total - first, geo.drawRange.count)
+    if (!(count > 0)) return
+    const id = (k) => (index ? index.getX(k) : k)
+    const ids = []
+    for (let k = first; k < first + count; k++) ids.push(id(k))
+    const vert = (i) => [pos.getX(i), pos.getY(i), pos.getZ(i)]
+    const width = (i) => seg.getX(i)
+    const bs = h.ribbonSphere(ids, vert, width)
+    if (!bs) return
+    const e = world.elements
+    const c = xform(e, bs.center, 1)
+    const radius = bs.radius * scaleOf(e)
+    const s = h.raySphere(ray.origin, ray.dir, c, radius)
+    if (s.miss > 0 || s.along + radius < 0 || s.along - radius > cap) return
+    const inv = new M4().copy(world).invert().elements
+    const o = xform(inv, ray.origin, 1)
+    const d = xform(inv, ray.dir, 0)
+    for (let k = first; k + 2 < first + count; k += 3) {
+      if (++tested % 1024 === 0 && late()) {
+        cut = true
+        return
+      }
+      const ia = id(k), ib = id(k + 1), ic = id(k + 2)
+      const t = h.rayRibbonTriangle(o, d, vert(ia), vert(ib), vert(ic), Math.abs(width(ia)) / 2, Math.abs(width(ib)) / 2, Math.abs(width(ic)) / 2)
+      if (!t || t.t > cap) continue
+      hits.push({ mesh, geo, t: t.t, u: t.u, v: t.v, tri: [ia, ib, ic], k, instance, ribbon: { along: t.along, offset: t.dist } })
     }
   }
   const visit = (o) => {
@@ -221,6 +338,8 @@ export function pickPage(x, y, opts, h) {
       mergedTextures: merged,
       object: `${mesh.name || '(no name)'} [${mesh.isBatchedMesh ? 'BatchedMesh' : mesh.isInstancedMesh ? 'InstancedMesh' : mesh.type}]`,
       parents: chain,
+      // A ribbon hit (`isRibbon`): where along its hit segment (0..1) and how far off its centerline.
+      ribbon: hit.ribbon ? { along: +hit.ribbon.along.toFixed(3), offset: +hit.ribbon.offset.toFixed(4) } : undefined,
       instanced: mesh.isInstancedMesh || mesh.isBatchedMesh ? `${mesh.isBatchedMesh ? 'BatchedMesh' : 'InstancedMesh'} instance ${hit.instance}` : 'no',
       material: mat ? `${mat.name || '(no name)'} [${mat.type}]${mat.userData?.shader !== undefined ? ` shader ${short(mat.userData.shader)}` : ''}` : '(none)',
       textures,
@@ -236,6 +355,6 @@ export function pickPage(x, y, opts, h) {
 /** The page expression `pick` evaluates: the helpers' own source and pickPage, run on (x, y). */
 export function pickExpression(x, y, opts = {}) {
   const o = { cap: opts.cap ?? 60, budgetMs: opts.budgetMs ?? 200, n: opts.n ?? 3 }
-  const helpers = [pixelToNdc, unproject, rayFromCamera, rayTriangle, raySphere].map((f) => `${f.name}: ${f.toString()}`).join(',\n')
-  return `(() => { const unproject = ${unproject.toString()}; const h = {\n${helpers}\n}; return (${pickPage.toString()})(${Number(x)}, ${Number(y)}, ${JSON.stringify(o)}, h) })()`
+  const helpers = [pixelToNdc, unproject, rayFromCamera, rayTriangle, raySphere, raySegment, isRibbon, ribbonSphere, rayRibbonTriangle].map((f) => `${f.name}: ${f.toString()}`).join(',\n')
+  return `(() => { const unproject = ${unproject.toString()}; const raySegment = ${raySegment.toString()}; const h = {\n${helpers}\n}; return (${pickPage.toString()})(${Number(x)}, ${Number(y)}, ${JSON.stringify(o)}, h) })()`
 }
