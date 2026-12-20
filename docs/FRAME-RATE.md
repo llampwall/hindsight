@@ -1354,6 +1354,20 @@ for the A/B:
   float-linear exists (`window.__it3dBakedHwProbe` logs the mode). Off by default until a pixel diff and Jordan's
   look; the moments stay manual.
 
+**The three exact levers, off against on (main b8d185ee2 build, `aq139h` [758, 940), A/A + 6 ABBA pairs + A/A, no
+screensaver, two windows retaken for outside GPU use; `r6\aq139h-exact3`):**
+
+| GPU mean | GPU p50 | `gpu.scene` by pair | long gaps | gap p95 | main + HUD p95 | fps |
+|---:|---:|---:|---:|---:|---:|---:|
+| -1.61, 6/6 (A/A 1.06) | -1.49, 6/6 (0.87) | -0.8 to -2.75, 6/6 | -13, 5/6 (9) | -7.2, 5/6 (5.2) | -7.3, 5/6 (4.2) | +3.8, 6/6 (5.1) |
+
+- **A GPU win beyond the A/A spread in 6/6 pairs, with fewer long gaps (CONFIRMED in one window):** the heavy view's
+  GPU from about 19.8 to 18.3 ms, near its main + HUD (about 17). Second window running.
+- **`bakedHwProbe` on top of them: nothing (`r6\aq139h-hwprobe`, mode logged effective, linear float store).**
+  INCONCLUSIVE by the new rule (Brave on the GPU disturbed five windows), and the four clean pairs show no gain:
+  GPU mean -0.25 (2/4), `gpu.scene` +0.4, +0.3, -0.4, +0.05. The probe fetches are not the baked term's cost.
+  Off; not exact and no saving, so it is a candidate to delete.
+
 ### Check-in, 2026-12-20 08:40 Pacific (for Jordan and Codex)
 
 - **Done since the last check-in:** steps 1 to 3 (above). The heavy view `aq139h` is GPU-limited at 18.6 ms
