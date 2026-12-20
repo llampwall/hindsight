@@ -608,5 +608,33 @@ profiles above stand for it). The profile is flat: the costliest self time is th
 the main thread, and three's per-draw path as a whole about a quarter. Under the profiler, per frame at
 343ac86b: the scene pass 10 ms (254 draws), the effects `update` 6.3 ms, the after-occlusion pass and its walk 5.5
 ms (128 draws), `placeAvatars` 3.6 ms. Cheaper draws were tried three times (section 4's table: `fastDraw`,
-`frameUniforms`, retained draws) with no end-to-end gain, so the next lever is fewer draws: first the
-after-occlusion pass (the densest cost per draw), from a census of what its 128 draws are.
+`frameUniforms`, retained draws) with no end-to-end gain, so the next lever is fewer draws.
+
+**The frame at 343ac86b 30 s with the HUD fixed, unprofiled** (the per-frame record, five knob-on windows, 1,551
+frames, CONFIRMED, scratchpad `r5\lf343-ceiling2`, `passes.mjs`): script 16.7 ms a frame, of which the draw step
+11.3 (the scene pass 5.7, after-occlusion 2.1, shadow 0.8, outline mask 0.6, the meter 0.4 on average), avatars
+2.4, effects 2.3. The GPU (`r6\lf343-prepass`, the A windows): 16.6 ms mean, p50 16.0, of which the scene pass
+11.7, after-occlusion 1.3, AO 1.1, shadow 0.9, volumetric 0.6. **Both the main thread and the GPU sit at the
+16.7 ms budget here**: 60 fps needs headroom on both, not only fewer draws.
+
+- **The meter.** On 6% of frames (every 250 to 350 ms) the meter draws the scene once more as its lighting-only
+  image: +180 to 200 draws, script +3 to 4.5 ms, GPU 5.8 to 6.9 ms for the pass. The main pass does not produce
+  that image, so reusing it needs a second target in every material; not a quick change.
+- **The depth prepass stays.** Off (`depthPrepass`, three ABBA pairs plus an A/A): GPU +2.4 ms (3/3, A/A 1.1),
+  gap p95 +3.2 ms (3/3): the GPU becomes the limit. Its ~36 draws save more GPU than they cost CPU.
+- **GPU attribution, one pair each** (rough: 1 to 2 cores of other load): the map's shading off (`mapFlat`) 16.8
+  to 12.5 ms; baked light off about -2, layers off about -1, detail off about -0.4, lamps off no change. So about
+  4 ms of the scene pass is the map's shading and about 7 ms its geometry (the census counts 3.3 to 3.8 M
+  triangles in each of the depth prepass, the back faces and the map draw, before the multi-draw cull: what is
+  drawn after the cull is the next count to take).
+- **Spartan merge fallback (fixed, 45c57cce2).** At Recharge 640 s one or two Spartan copies fell back to their
+  pieces' draws on about 40% of third-person frames (`__it3dSpartanMergeStats`: `non-uniform-scale`), each about
+  120 more draws (its pieces, its three shells' pieces in the after-occlusion pass: 91 there on the census
+  frame). The cause: the clavicles' scale is 1 up to float noise (1.0000004700, 1.0000159106, 1.0000157720) and
+  the check compared exactly. After the fix: 0 fallbacks in 40 samples on both maps, both views.
+- **Resting Forge props (`propBatch`, off by default, `propRestBatch3d`).** On Live Fire 56 scene-pass draws are
+  prop pieces (five racks of 9 pieces, dispensers, power-ups), each a SkinnedMesh; resting props are baked at their
+  pose into BatchedMesh containers. First working build (c39a3ae3f): 80 pieces of 14 props into 17 containers,
+  the props' scene draws 53 to 35; three pairs at 343ac86b: gap p50 -0.5 ms (3/3, A/A 1.0), script -0.2: inside the
+  spread. Its bakes (15 ms a prop at each rest) and one container per piece are being reworked (bakes shared
+  across identical racks, one container per material).
