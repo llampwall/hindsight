@@ -18,8 +18,59 @@ or INFERRED (reasoned, with what would confirm it). The detail stays in the sour
 - **Round 3 done (section 11):** the shield screen drawn on the renderer's own context (`shieldSurface`, on by
   default): the Live Fire recharge from 44 to 51 fps to 65 to 72 at 1080p, within 1.3 ms of the HUD-frozen
   ceiling, the same picture. The HUD is no longer the limit at the recharge.
-- **Next action:** fewer draws in the 3D frame, where 343ac86b 30 s and Recharge 649 s stay near 50 fps with the
-  HUD fixed (section 11): first a census of the after-occlusion pass's 128 draws.
+
+### Check-in, 2026-12-19 21:30 Pacific (for Jordan and Codex)
+
+**Against the plan (section 6).** Round 1 (measure) done. Round 2's chosen branch, the HUD, done end to end:
+every HUD step the plan named (drop redundant paints, then the shield texture on the scene's own context through
+`setSurface`) is built, measured and on main. The materials branch was checked twice (Round 1, and again tonight
+on the after-occlusion pass) and stays closed: no large mergeable group. Repeated-draw multi-draw stays held.
+
+**On main (origin), in order:**
+
+| Commit | Change | Measured |
+|---|---|---|
+| (Round 2) | shield cover fused exact encode | p95 -4 to -6 ms, same pixels |
+| (Round 3 step 1) | shield bloom on the shield's GPU context | recharge about 28 to 47 fps at the defaults |
+| 717f39ed0, 7fcf9e1b7, 8d8fd31e8 | the whole shield screen on the 3D context, on by default | recharge 44-51 to 65-72 fps; 343ac86b gap p95 -8.3 ms; 9 moments pixel-equal |
+| 45c57cce2 | Spartan merge no longer dropped by float noise on a bone's scale | 0 fallbacks where 1 to 2 copies fell back on ~40% of frames (each ~120 draws) |
+
+**On the branch, not on main:** `propBatch` (resting Forge props baked into BatchedMesh containers, knob off),
+built by a qwen worker over four rounds; working since c39a3ae3f but worth only about 0.2 to 0.5 ms so far
+(inside the A/A spread); a fifth round (shared bakes, one container per material, a faster bake) is running.
+Its build also broke a material: a container's copy of a prop material plus BatchedMesh's own data textures needs
+16 to 17 texture units on a 16-unit GPU (three's warning 500 times a load, the app's "Rendering error" banner;
+main is clean on the same match). It stays off main until a container never exceeds the GPU's units.
+
+**Tried tonight and rejected:** the depth prepass off (GPU +2.4 ms, worse); grouping after-occlusion draws by
+program (blend order, and three re-uploads each material anyway); cheaper per-draw work (already failed three
+times, section 4).
+
+**Where the frame stands** (343ac86b 30 s, the hardest arena control, HUD fixed, section 11): 50 to 55 fps. The
+main thread runs 16.7 ms a frame (draw submission 11.3 of it: about 290 scene-pass draws at about 20 us each,
+plus the after-occlusion, shadow and outline passes) and the GPU 16.6 ms (the scene pass 11.7: about 4 ms map
+shading, about 7 ms map geometry). Both sit at the 16.7 ms budget, so cutting one alone cannot hold 60. Every
+remaining CPU cut found is 0.3 to 1 ms (props, the meter's 6% of frames, the outline mask's per-piece weapon
+draws), each a few hours, and each below what the decision rule can resolve one at a time.
+
+**The moves, with the lead's recommendation:**
+
+1. **Recommended: bring section 6's WebGPU trial forward.** Its own entry rule ("the best WebGL path still
+   spends several milliseconds submitting work") now holds: about 11 ms of the main thread is draw submission
+   after every WebGL lever the plan named. The slice as specified (Aquarius's merged structure and one heavy
+   batch, real compressed textures, baked light, lamps, depth, back faces, render bundles, then GPU visibility
+   with indirect draws), measured against the best WebGL path in the same session. This is days, not hours.
+2. Keep stacking WebGL cuts and prove them together: finish `propBatch`, the meter's draws spread over frames,
+   the weapon pieces in the outline mask, then one cumulative A/B of all of them. Likely 1.5 to 2.5 ms of CPU,
+   nothing on the GPU, so probably not enough at 343ac86b by itself.
+3. On the GPU side in WebGL: the map's geometry (about 7 ms) through three passes (depth prepass, main, back
+   faces); count the triangles that survive the multi-draw cull first, then see whether the back faces can share
+   the main pass (their depth bias is per draw today).
+
+**Questions for Codex:** do you agree the WebGPU entry rule is met, or is there a WebGL lever for draw
+submission the plan has not tried (a renderer in a worker is held until a CPU workload is isolated: is draw
+submission that workload)? And is 343ac86b 30 s the right bar, or should the goal read "the arena controls hold
+60 except the heaviest moments"?
 - **Held:** retained replay 1b (`perf/retained`, knob off, not merged); more replay families; the structure
   material table (Round 1: no large mergeable group); instanced multi-draw (the main thread holds the frame); any
   broad port.
