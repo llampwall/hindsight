@@ -49,7 +49,7 @@
  */
 import type * as THREE from 'three'
 
-import type { ReplayScreenOptions, ReplayScreenResult } from './replayScreen3d'
+import type { ReplayScreenAll, ReplayScreenOptions, ReplayScreenResult } from './replayScreen3d'
 
 /** The pass a call fell in (`PassGpuTimer.currentPass()`). */
 export interface CapturePassSource {
@@ -492,7 +492,7 @@ let session: CaptureSession | null = null
 export function installReplayScreenHook(): void {
   if (typeof window === 'undefined') return
   window.__it3dReplayScreen = {
-    run: (opts?: ReplayScreenOptions): Promise<ReplayScreenResult> => import('./replayScreen3d').then((m) => m.runReplayScreen(opts)),
+    run: (opts?: ReplayScreenOptions): Promise<ReplayScreenResult | ReplayScreenAll> => import('./replayScreen3d').then((m) => m.runReplayScreen(opts)),
   }
 }
 
