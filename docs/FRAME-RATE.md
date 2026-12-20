@@ -539,6 +539,25 @@ every 250 to 350 ms), each 3.3 ms of CPU and about 5 ms of GPU (17 ms GPU agains
 frame after it is slower (gap p50 24 to 26 ms against 20). About 0.3 ms a frame averaged: one late frame per
 metering, not the bulk.
 
-**Next:** `setProgram`, the largest single piece: a census of what changes between consecutive scene draws
-(material, program, textures) and why three's same-material skip rarely holds, then the biggest cause. After
-it, the meter's draws spread over frames (no picture change).
+### Cumulative control rerun on main 518440dc8 (2026-12-19, evening)
+
+The decision rule's rerun of the controls in the same build after the accepted changes (the cover encode, the GPU
+bloom), `theater.mjs defaults on` (1080p, FOV 104, UI Bloom on), AboveNormal, first person, HUD painted (A)
+against held (B), two ABBA pairs plus one A/A per control, 6 s windows, other load 0.9 to 2.1 cores (most windows
+CONFOUNDED) (CONFIRMED, scratchpad `r4\`):
+
+| Control | A fps | B fps | gap p50 | gap p95 | late % | main+hud p50 |
+|---|---|---|---|---|---|---|
+| Live Fire 84057a7d 159 s (recharge) | 44.4 to 47.0 | 63.4 to 71.6 | -6.6 (2/2, A/A 1.2) | -17.3 | -55 | -6.5 |
+| Live Fire 343ac86b 30 s | 38.8 to 46.3 | 52.1 to 52.8 | -1.8 (2/2, A/A 3.2) | -18.8 | -25 | -1.4 |
+| Aquarius 139134df 25 s | 59.9 to 65.0 | 67.3 to 73.4 | -1.2 (2/2, A/A 2.1) | -7.6 (A/A 0.1) | -8 | -1.3 |
+| Recharge 512155b9 649 s | 45.0 to 48.8 | 50.1 to 52.1 | +0.7 (0/2) | -13.4 (A/A 1.8) | -5 | +0.3 |
+
+The HUD still costs about 20 fps at the recharge and is behind most of the p95 tail in every control (-7.6 to
+-18.8 ms). At Recharge 649 s and Live Fire 30 s the frame without the HUD is still near 50 fps: the 3D frame's own
+main thread (section 10's profile) is the next limit there.
+
+**Next (by the plan):** section 6's HUD branch, the shield screen on the renderer's own context through
+`setSurface` (knob `shieldSurface`, off by default), measured against the current path and `hudHold` at 84057a7d
+159 s and 343ac86b 30 s. After it, `setProgram` (the materials branch) and the meter's draws spread over frames,
+chosen by the same rule.
