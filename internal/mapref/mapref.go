@@ -77,6 +77,32 @@ func GeometryOverride(module string) (string, error) {
 	return settings.Maps[module].GeometryModule, nil
 }
 
+// FondSettings are the per-map background bake settings of map_fond_reglages.json that a
+// top-down render needs (the gated recipe of each map's published background).
+type FondSettings struct {
+	Style        string  `json:"style"`
+	Scale        float64 `json:"scale"`
+	ClipRoofs    bool    `json:"clipRoofs"`
+	ArenaCeiling float64 `json:"arenaCeiling"`
+	ExcludeWater bool    `json:"excludeWater"`
+}
+
+// BackgroundSettings reports the background bake settings of `module`; zero values when the map
+// has no entry.
+func BackgroundSettings(module string) (FondSettings, error) {
+	blob, err := data.ReadFile("data/map_fond_reglages.json")
+	if err != nil {
+		return FondSettings{}, fmt.Errorf("mapref: map settings: %w", err)
+	}
+	var settings struct {
+		Maps map[string]FondSettings `json:"maps"`
+	}
+	if err := json.Unmarshal(blob, &settings); err != nil {
+		return FondSettings{}, fmt.Errorf("mapref: map settings: %w", err)
+	}
+	return settings.Maps[module], nil
+}
+
 // DefaultForgeMaterials returns the embedded Forge material tints catalog (JSON), copied
 // unmodified from LevelUp's data/titles/halo_infinite/reference/forge_materials.json (see
 // NOTICE.md). Used by build-variant when --forge-materials is not given.

@@ -25,6 +25,7 @@ const usage = `usage: hindsight <command> [flags]
   pro-index --out <archive> [--no-resolve] [--data <dir>]
   pro-decode --out <archive> [--match <id>...] [--player <gt> [--map <s>] [--mode <s>]] [--jobs N] [--limit N] [--data <dir>]
   pro-extract --out <archive> [--force] [--data <dir>]
+  pro-report heatmap|speed --out <archive> --player <gt> [--map <s>] [--mode <s>] [--data <dir>]
   fetch-game-variant --match <id> [--list] [--data <dir>] [--matches <dir>]
   version
   decode-info <chunk-dir>
@@ -58,6 +59,7 @@ var commands = map[string]func([]string) error{
 	"pro-index":                 runProIndex,
 	"pro-decode":                runProDecode,
 	"pro-extract":               runProExtract,
+	"pro-report":                runProReport,
 	"fetch-game-variant":        runFetchGameVariant,
 	"decode-info":               runDecodeInfo,
 	"decode":                    runDecode,
