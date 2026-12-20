@@ -330,6 +330,20 @@ export function idleEffectShown(effect: IdleEffect, variant = effect.drawnVarian
 export type IdleEffectTable = Readonly<Record<string, readonly IdleEffect[]>>
 
 /** Function types the index carries (`himap/effet_arme.go`). */
+/**
+ * PARTICLE_BW_POINT_SCALE and particleBWPoint: the particle update compute (shbc 87d4e118, lines
+ * 3667-3682 and the store at 3771) writes a particle's alphaBlackPoint and alphaWhitePoint to its
+ * buffer's +112 pair as saturate(value) x 0x3FEFFFEB (0.99999), CONFIRMED; the pixel programs read
+ * that pair raw (c8fefad4 pixel 98683624 L1142-1168). A curve that dips below 0 (kill effect
+ * 80fa893c system 0: black point min 0 max 0.5, -0.07 at mid life) is therefore 0 in the game; taken
+ * raw, its remap lifted alpha 0 to about 0.06 over the whole quad, and at intensity 500 the
+ * additive quads drew solid orange.
+ */
+export const PARTICLE_BW_POINT_SCALE = 0.99999
+export function particleBWPoint(v: number): number {
+  return Math.min(1, Math.max(0, v)) * PARTICLE_BW_POINT_SCALE
+}
+
 export const FN_IDENTITY = 0
 export const FN_CONSTANT = 1
 export const FN_PERIODIC = 3
@@ -1433,8 +1447,8 @@ function particleAt(s: IdleSystem, input: (k: number) => number, age: number, rn
   // particleBlackWhite). The particle's own alpha is not remapped here: remapping it at the vertex
   // (the earlier port of the Library's effects-model.js) left an alpha of 1 at 1 whatever the points,
   // so no emitter ever eroded.
-  const alphaBlack = v('alphaBlackPoint', 0)
-  const alphaWhite = v('alphaWhitePoint', 1)
+  const alphaBlack = particleBWPoint(v('alphaBlackPoint', 0))
+  const alphaWhite = particleBWPoint(v('alphaWhitePoint', 1))
   const alphaRaw = Math.min(1, Math.max(0, v('alpha', 1) * v('alpha2', 1)))
   let alpha = alphaRaw
   // intensityAffectsAlpha (bit 4, appearance-bits-wired.md): on top of the glow color term above,
