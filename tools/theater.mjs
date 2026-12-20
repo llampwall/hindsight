@@ -73,6 +73,9 @@
 //   node tools/theater.mjs intro <dir> [--mp4 <out.mp4>]   (replays the map intro flythrough and records it; frames.txt times are intro seconds)
 //   node tools/theater.mjs sheet <dir> <out.jpg> [first] [step]   a 4x4 contact sheet of recorded frames
 //   node tools/theater.mjs eval "<js>"
+//   node tools/theater.mjs autoexport <matchId> <script name | script.json> [blur=8] [ss=2] [clean=1] [sound=0] [format=1080p] [out=<name>] [stills=<ms>,...] [--data <dir>] [--stall 300]
+//                                                       upload a camera script (a .json), render it through the page's URL export
+//                                                       (useAutoExport.ts; the match reloads), poll every 3 s, print the saved path
 //   node tools/theater.mjs inspect <x> <y> [...]        the surface inspector (Alt+click) at fractions of the
 //                                                       3D view: game material, shader, family, position
 //   node tools/theater.mjs reload-with "<js>"           reload the page with <js> run before its first script
@@ -219,6 +222,9 @@ const underOpt = flag('under', null)
 // compare's ad hoc mode: a reference frame with no docs/references.json entry.
 const videoOpt = flag('video', null)
 const tOpt = flag('t', null)
+// autoexport: give up after this many seconds with no change; where the app keeps its data (the clip's folder).
+const stallOpt = flag('stall', '300')
+const dataOpt = flag('data', null)
 // Which app window: the main one, or the broadcast output window (read here, before the command's
 // own arguments are taken, so `--page output` works anywhere on the line).
 const pageOpt = flag('page', 'main')
@@ -1106,6 +1112,73 @@ if (cmd === 'open') {
 
 await connect()
 switch (cmd) {
+  case 'autoexport': {
+    // Render a camera script to <data>\matches\<id>\exports\<out>.mp4 (+ .camera.json) through the
+    // page's own URL export (useAutoExport.ts), with no hand-written CDP. A `.json` argument is
+    // uploaded first (PUT /api/matches/<id>/camera-scripts/<its name>). The page reads the request
+    // once, when the match screen mounts, so the page leaves for the match list and comes back with
+    // the query: the match loads again. Polls every 3 s, prints each change, stops on a failure, a
+    // page that left the match, or no change for --stall s (default 300).
+    const [matchId, scriptArg, ...kv] = rest
+    if (!matchId || !scriptArg) fail(1, 'autoexport <matchId> <script name | script.json> [blur=8] [shutter=180] [ss=1|2] [clean=1] [sound=1] [format=1080p] [out=<name>] [stills=<ms>,<ms>]')
+    let name = scriptArg
+    if (scriptArg.endsWith('.json')) {
+      const doc = JSON.parse(fs.readFileSync(scriptArg, 'utf8'))
+      name = doc.name ?? path.basename(scriptArg, '.json')
+      const r = await fetch(`${server}/api/matches/${matchId}/camera-scripts/${name}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(doc) })
+      const body = await r.text()
+      if (!r.ok) fail(2, `script upload refused (${r.status}): ${body}`)
+      console.log(`uploaded script ${name}: ${body}`)
+    }
+    const params = new URLSearchParams({ autoexport: name })
+    for (const p of kv) {
+      const i = p.indexOf('=')
+      if (i < 1) fail(1, `option '${p}' is not k=v`)
+      params.set(p.slice(0, i), p.slice(i + 1))
+    }
+    const out = params.get('out') ?? name
+    const stallS = Number(stallOpt) || 300
+    const t0 = Date.now()
+    const secs = () => ((Date.now() - t0) / 1000).toFixed(0)
+    await evaluate(`location.hash = '#/matches'`)
+    for (let i = 0; i < 20 && (await evaluate('window.__it3dState?.route ?? null')) === 'match'; i++) await new Promise((r) => setTimeout(r, 250))
+    await evaluate(`location.hash = ${JSON.stringify(`#/matches/${matchId}?${params}`)}`)
+    console.log(`0 s  asked: #/matches/${matchId}?${params}`)
+    let last = ''
+    let lastChange = Date.now()
+    for (;;) {
+      await new Promise((r) => setTimeout(r, 3000))
+      const m = await send('Runtime.evaluate', { expression: `(() => { const s = window.__it3dState ?? null; const pill = document.querySelector('[data-autoexport-state]'); return { route: s?.route, matchId: s?.matchId, stage: s?.match?.stage, phase: s?.match?.phase, fraction: s?.match?.fraction, status: pill?.dataset.autoexportState ?? null, text: pill?.textContent ?? null, title: document.title } })()`, returnByValue: true }, 8000)
+      if (m.timeout) {
+        console.log(`${secs()} s  page busy (no answer in 8 s)`)
+        if (Date.now() - lastChange > stallS * 1000) fail(3, `STALLED busy for ${stallS} s`)
+        continue
+      }
+      const v = m.result?.result?.value ?? {}
+      if (v.route !== 'match' || v.matchId !== matchId) fail(2, `the page left the match (route ${v.route}, match ${v.matchId}) after ${secs()} s`)
+      if (v.stage === 'quality-choice') {
+        await evaluate(`(() => { const b = document.querySelector('.bc-quality-option.on') ?? document.querySelector('[data-testid^="build-quality-"]'); b?.click() })()`)
+      }
+      if (v.stage === 'error') fail(2, `the match failed to load after ${secs()} s`)
+      const now = v.status ? v.text : `${v.stage ?? 'no stage'}${v.phase ? ` ${v.phase} ${Math.round((v.fraction ?? 0) * 100)}%` : ''}`
+      if (now !== last) {
+        console.log(`${secs()} s  ${now}`)
+        last = now
+        lastChange = Date.now()
+      }
+      if (v.status === 'failed') fail(2, `${v.text} after ${secs()} s`)
+      if (v.status === 'done') {
+        // Drop the query from the address (no hashchange, the match stays as it is): a later reload
+        // of the page would otherwise render the clip again.
+        await evaluate(`history.replaceState(null, '', location.pathname + location.search + ${JSON.stringify(`#/matches/${matchId}`)})`)
+        // The server's own path (the pill's "saved <path>"); --data <app data folder> also checks the file.
+        const file = dataOpt ? path.join(dataOpt, 'matches', matchId, 'exports', `${out}.mp4`) : null
+        const size = file ? (fs.existsSync(file) ? ` ${file} ${(fs.statSync(file).size / 1e6).toFixed(1)} MB` : ` NOT FOUND: ${file}`) : ''
+        done(`DONE ${out} in ${secs()} s: ${v.text}${size}; camera track <data>\\matches\\${matchId}\\exports\\${out}.camera.json`)
+      }
+      if (Date.now() - lastChange > stallS * 1000) fail(3, `STALLED at "${now}" for ${stallS} s`)
+    }
+  }
   case 'event': {
     // The finder's own step: the 3D view, then the ledger event framed (the 2 s lead seek, the
     // orbit camera riding the event's object, whatever the viewer's Event follow checkbox says).
