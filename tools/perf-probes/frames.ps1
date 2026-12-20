@@ -54,6 +54,11 @@ function Save-State([string]$path) {
   if ($LASTEXITCODE -ne 0) { throw "frames.ps1: state failed: $($s.Trim())" }
   [IO.File]::WriteAllText($path, $s)
 }
+# A screensaver draws on the GPU (Ribbons.scr ran through Round 5's recheck and part of Round 6, 5% of the 3D
+# engine with the compositor's use doubled, about 2 ms of the heavy view's GPU; Codex found it): no window starts
+# under one.
+$saver = Get-Process | Where-Object { $_.Path -like '*.scr' } | Select-Object -First 1
+if ($saver) { throw "frames.ps1: $Label refused: a screensaver is running ($($saver.ProcessName), pid $($saver.Id))" }
 $snap0 = Get-LoadSnapshot
 Save-State (Join-Path $Out "$Label.state.txt")
 # Arm the record BEFORE play: it ends at the first drawn frame at or after $UntilFrame (no row for
@@ -129,19 +134,26 @@ $top = ($others | Sort-Object Cores -Descending | Select-Object -First 4 | ForEa
 # half a core or more over the window (a compile, a script), which frames-ab.ps1 retakes.
 $oneMax = ($others | Measure-Object Cores -Maximum).Maximum
 $loadLine = "other load $otherCores cores ($top)" + $(if ($otherCores -gt 1) { ' CONFOUNDED' } else { '' }) + $(if ($oneMax -ge 0.5) { ' DISTURBED' } else { '' })
-# The GPU's other users: mean 3D engine percent per outside process (by name) over the samples; one at 10% or
-# more marks the window DISTURBED(gpu), which frames-ab.ps1 retakes like a CPU disturbance.
+# The GPU's other users: mean 3D engine percent per outside process (by name) over the samples. DISTURBED(gpu),
+# which frames-ab.ps1 retakes like a CPU disturbance, marks one at 10% or more, a sum over GPU_OTHER_MAX (the
+# compositor alone idles near 3%; with the screensaver the two came to 11%, neither at 10), or any screensaver.
+$GPU_OTHER_MAX = 6
 $gpuUse = @{}
+$gpuSaver = $false
 if ($gpu -and $gpu.N -gt 0) {
   foreach ($p in $gpu.Acc.Keys) {
     if ($snap0.Tree -contains $p) { continue }
-    $name = (Get-Process -Id $p -ErrorAction SilentlyContinue).ProcessName ?? "pid$p"
+    $proc = Get-Process -Id $p -ErrorAction SilentlyContinue
+    if ($proc.Path -like '*.scr') { $gpuSaver = $true }
+    $name = $proc.ProcessName ?? "pid$p"
     $gpuUse[$name] = ($gpuUse[$name] ?? 0) + $gpu.Acc[$p] / $gpu.N
   }
 }
 $gpuTop = ($gpuUse.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 3 | ForEach-Object { '{0} {1:N1}%' -f $_.Key, $_.Value }) -join ', '
 $gpuMax = ($gpuUse.Values | Measure-Object -Maximum).Maximum
-$loadLine += "; other gpu ($(if ($gpu) { $gpu.N } else { 0 }) samples) $gpuTop" + $(if ($gpuMax -ge 10) { ' DISTURBED(gpu)' } else { '' })
+$gpuSum = [Math]::Round(($gpuUse.Values | Measure-Object -Sum).Sum, 1)
+$gpuBad = $gpuMax -ge 10 -or $gpuSum -gt $GPU_OTHER_MAX -or $gpuSaver
+$loadLine += "; other gpu ($(if ($gpu) { $gpu.N } else { 0 }) samples, sum $gpuSum%) $gpuTop" + $(if ($gpuBad) { ' DISTURBED(gpu)' } else { '' })
 Save-State (Join-Path $Out "$Label.state-after.txt")
 $json = node $t eval 'window.__it3dFrames.json()'
 $after = node $t eval "(window.__it3dLateLinks?.list?.length ?? null)"
