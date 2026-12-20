@@ -10,9 +10,21 @@
  * the projectile's path as it passes, each living `profileLifespan` seconds from then, drawn as one
  * camera-facing ribbon `profileSize` wide, the bitmap tiled along it every `length` world units,
  * its alpha `profileAlpha` over each profile's normalized age (engine input 0), its color
- * `profileColor` x `profileIntensity`, added (the material's alpha blend byte is 0 on every tracer,
- * read as additive as the Library's viewer does). The camera range, the origin and edge fades and
- * the profile offset, rotation and self acceleration are not applied.
+ * `profileColor` x `profileIntensity`. The camera range, the origin and edge fades and the profile
+ * offset, rotation and self acceleration are not applied.
+ *
+ * Blend (CONFIRMED, fix/s7-tracer): the record's alpha blend mode byte +0x1bc (Z-15 trac.xml; its
+ * postprocess definition +0x54 agrees) is 3, `alpha_blend`, on both of 5bd7f9a7's tracers: straight
+ * alpha over the scene, not added. The runtime byte the export read before was 0 on every tracer.
+ *
+ * Inputs (Z-15 trac.xml enum): 0 profile age, 1 profile position, 2 profile random, 7 game time,
+ * 11 tracer speed, 12 tracer length, 13 system age, 14 camera distance. `profileAlpha` is input 0
+ * ranged by input 1 (position), `profileAlpha2` input 0 ranged by input 2 (random); both are read at
+ * range input 0 here and alpha2 is not applied: BLOCKED, the vertex program f46f7843/05aeb4fa
+ * evaluates them on the GPU from a per-profile state buffer (`tracerStateBufferIndex`,
+ * `cbTracerParametersConstants`) and how it combines them, and which end position 0 is, is not
+ * traced. `uv tiling` (0.1, 1), `uv scrolling` (-0.1, 0) and `profile black point` 0.2 are read by
+ * that program too and not applied for the same reason.
  *
  * One ribbon program for every tracer: a keeper mesh links it at construction (as `Contrails`), so a
  * first S7 shot draws without a late link.
@@ -107,13 +119,26 @@ void main() {
   #include <colorspace_fragment>
 }`
 
-function ribbonMaterial(map: THREE.Texture | null, layers: number): THREE.ShaderMaterial {
+/** The alpha blend mode rank `alpha_blend` (Z-15 trac.xml enum; `libtool blendstate 3`: SrcAlpha / InvSrcAlpha). */
+const BLEND_ALPHA = 3
+
+/**
+ * tracerBlendDst: the destination color factor for a tracer's alpha blend mode: straight alpha
+ * (rank 3, `alpha_blend`) keeps 1 - alpha of what is behind; anything else draws additive as
+ * before (no other rank is read on a tracer yet).
+ */
+export function tracerBlendDst(alphaBlend: number): THREE.BlendingDstFactor {
+  return alphaBlend === BLEND_ALPHA ? THREE.OneMinusSrcAlphaFactor : THREE.OneFactor
+}
+
+// Blend factors are pipeline state, not program state: every tracer still shares one ribbon program.
+function ribbonMaterial(map: THREE.Texture | null, layers: number, alphaBlend = 1): THREE.ShaderMaterial {
   return drawOnce(new THREE.ShaderMaterial({
     vertexShader: VERTEX, fragmentShader: FRAGMENT,
     uniforms: { uMap: { value: map }, uLayers: { value: layers }, uColor: { value: new THREE.Color(1, 1, 1) } },
     transparent: true, depthTest: true, depthWrite: false, side: THREE.DoubleSide,
     blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
-    blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+    blendSrc: THREE.SrcAlphaFactor, blendDst: tracerBlendDst(alphaBlend), blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
   }))
 }
 
@@ -196,7 +221,7 @@ export class ShotTracers {
     let r = list[ti]
     if (!r) {
       this.holdProgram()
-      const mesh = new THREE.Mesh(ribbonGeometry(), ribbonMaterial(map, Math.max(1, t.texture.layers)))
+      const mesh = new THREE.Mesh(ribbonGeometry(), ribbonMaterial(map, Math.max(1, t.texture.layers), t.alphaBlend))
       mesh.frustumCulled = false
       mesh.renderOrder = 10
       mesh.name = 'shot-tracer'

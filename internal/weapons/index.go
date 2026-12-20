@@ -594,7 +594,10 @@ const EquipmentRuleCurrent = 2
 // 138 (fix/streak-trails): the lit trail shader 8e501074 is read (length U, lit), so the Frag and
 // Spike blast carriers' child effe 187ef3ed carries its smoke trail efge d0470cae; a 137 library
 // left it out ("shader 8e501074's forward program is not traced").
-const SchemaCurrent = 138
+// 139 (fix/s7-tracer): a shot tracer's alphaBlend is the trac record's alpha blend mode +0x1bc (3,
+// alpha_blend, on the S7's 5bd7f9a7); a 138 library wrote the runtime byte 0 and the view added the
+// smoke trail as light.
+const SchemaCurrent = 139
 
 // NewIndex builds the library index for the built model keys (weapon families only; the Spartan
 // is always present by its fixed key).

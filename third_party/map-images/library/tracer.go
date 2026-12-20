@@ -131,6 +131,8 @@ const (
 	tracMatOffRT  = 0x58
 
 	tracRTSize = 0x40
+	// tracOffBlendMode: the record's alpha blend mode byte (LOCAL-CHANGE fix/s7-tracer).
+	tracOffBlendMode = 0x1bc
 )
 
 // The texture block's bitmap references. The block's first reference is a standard tagRef at
@@ -280,6 +282,13 @@ func readTracer(n *tagNavigator, tBlock, k int, t []byte, id uint32) (Tracer, er
 			return Tracer{}, err
 		}
 		tr.Material = m
+	}
+	// LOCAL-CHANGE (fix/s7-tracer): the material's alpha blend mode is the record's own byte +0x1bc
+	// (Z-15 trac.xml "actual material/alpha blend mode", the same value its postprocess definition
+	// carries at +0x54, the prt3 convention). trac 5bd7f9a7 reads 3 (alpha_blend) on both tracers;
+	// the runtime block's byte above reads 0.
+	if tr.Material != nil && len(t) > tracOffBlendMode {
+		tr.Material.AlphaBlend = int(t[tracOffBlendMode])
 	}
 	return tr, nil
 }

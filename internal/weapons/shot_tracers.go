@@ -31,8 +31,8 @@ type ShotTracer struct {
 	EdgeFadeCutoff   float32                            `json:"edgeFadeCutoff"`
 	Functions        map[string]himap.FonctionParticule `json:"functions"`
 	// Texture: the material's primary bitmap (its texture block's base reference), written as an
-	// idle texture; AlphaBlend: the material's runtime alpha blend byte (0 on every tracer of the
-	// Library's census).
+	// idle texture; AlphaBlend: the record's alpha blend mode (+0x1bc, Z-15 trac.xml; 3 alpha_blend
+	// on 5bd7f9a7).
 	Texture    *IdleTexture `json:"texture,omitempty"`
 	AlphaBlend int          `json:"alphaBlend"`
 }
