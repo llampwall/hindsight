@@ -62,6 +62,43 @@ export function weaponModelKey(id: string): string | null {
   return m[1].toLowerCase()
 }
 
+/** The separator of a weapon model's library key, the server's `weapons.WeaponModelPair.Key`. */
+const WEAPON_MODEL_SEP = '@model-'
+
+/**
+ * weaponModelVariantKey — the library key of weapon `key` drawn as weapon model `weaponModel`
+ * (a player's cosmetic "Weapon Model", StringID hex): `<key>@model-<hex>`, served as
+ * `GET /api/weapons/<key>@model-<hex>.glb`. A weapon model id means something only in its own
+ * weapon's list, so the key is always the pair.
+ */
+export function weaponModelVariantKey(key: string, weaponModel: string): string {
+  return `${key}${WEAPON_MODEL_SEP}${weaponModel}`
+}
+
+/**
+ * One player's carried weapon as the load made its held copy (`ReplayScene3d.prepareCarriedCopies`),
+ * read as `window.__it3dHeldWeapons`: the weapon key, the weapon model his film names for it (null:
+ * the default), and the library key the copy was made from (null: no model loaded, the bar).
+ */
+export interface HeldWeaponRecord {
+  xuid: string
+  weapon: string
+  weaponModel: string | null
+  drawn: string | null
+}
+
+/** publishHeldWeapons sets `window.__it3dHeldWeapons` (plain records, no scene references). */
+export function publishHeldWeapons(records: readonly HeldWeaponRecord[]): void {
+  if (typeof window === 'undefined') return
+  ;(window as { __it3dHeldWeapons?: readonly HeldWeaponRecord[] }).__it3dHeldWeapons = Object.freeze(records.map((r) => Object.freeze({ ...r })))
+}
+
+/** baseKey: the weapon key of a library key (a weapon model's key loses its `@model-` part). */
+function baseKey(key: string): string {
+  const i = key.indexOf(WEAPON_MODEL_SEP)
+  return i < 0 ? key : key.slice(0, i)
+}
+
 function noProgress(): void {}
 
 type Entry = { model: THREE.Object3D } | { loading: Promise<void> } | { absentUntil: number }
@@ -260,6 +297,20 @@ export class WeaponModels {
     return out
   }
 
+  /**
+   * weaponModel: weapon `key` drawn as weapon model `weaponModel` (the player's film's choice),
+   * null while loading or when the server has none for that pair (404 `weapon_model_not_found`,
+   * logged once and never asked again): the caller then draws the default model.
+   */
+  weaponModel(key: string, weaponModel: string): THREE.Object3D | null {
+    return /^[0-9a-f]{8}$/.test(key) && /^[0-9a-f]{8}$/.test(weaponModel) ? this.byKey(weaponModelVariantKey(key, weaponModel)) : null
+  }
+
+  /** weaponModelLoaded: `grenadeLoaded` for `weaponModel(key, weaponModel)`. */
+  async weaponModelLoaded(key: string, weaponModel: string): Promise<THREE.Object3D | null> {
+    return /^[0-9a-f]{8}$/.test(key) && /^[0-9a-f]{8}$/.test(weaponModel) ? this.keyLoaded(weaponModelVariantKey(key, weaponModel)) : null
+  }
+
   /** keyLoaded: the model of library key `key` once its load settles (requested if it was not); null when absent. */
   private async keyLoaded(key: string): Promise<THREE.Object3D | null> {
     const model = this.byKey(key)
@@ -330,12 +381,19 @@ export class WeaponModels {
         if (gltf.animations.length > 0) registerClips(gltf)
         // What the weapon's sight puts on it (the Bandit Evo's Holopoint), a child of the source at
         // its marker, so every copy carries it and the warm-up compiles it with the weapon.
-        for (const { object, part } of await this.sightParts(key)) gltf.scene.add(placedPart(object.clone(), part))
+        for (const { object, part } of await this.sightParts(baseKey(key))) gltf.scene.add(placedPart(object.clone(), part))
         this.owned.push(gltf.scene)
         this.entries.set(key, { model: gltf.scene })
         this.onGrowth?.()
       } catch (err) {
         if (this.abort.signal.aborted) return
+        if (baseKey(key) !== key) {
+          // A weapon model the server does not have (or could not build) is not asked again: the
+          // player's weapon draws its default model.
+          console.warn('3D replay: weapon model unavailable, default model drawn', key, isNotFound(err) ? 'weapon_model_not_found' : err)
+          this.entries.set(key, { absentUntil: Number.POSITIVE_INFINITY })
+          return
+        }
         if (!isNotFound(err)) console.warn('3D replay: weapon model failed to load', key, err)
         this.entries.set(key, { absentUntil: performance.now() + RETRY_MS })
       }

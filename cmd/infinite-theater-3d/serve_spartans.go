@@ -17,9 +17,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/llampwall/infinite-theater-3d/internal/armor"
+	"github.com/llampwall/infinite-theater-3d/internal/filmlook"
 	"github.com/llampwall/infinite-theater-3d/internal/haloapi"
 	"github.com/llampwall/infinite-theater-3d/internal/spartanpieces"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
@@ -49,10 +51,76 @@ func (h serverHandlers) handleMatchSpartans(w http.ResponseWriter, r *http.Reque
 // default armor with their reason, the rest are served.
 func matchSpartans(root *store.Root, id string, labelCat weapons.LabelCatalog, players []store.Player, now time.Time) armor.Spartans {
 	out := armor.Spartans{MatchID: id, Players: make([]armor.Spartan, 0, len(players))}
+	looks := map[string]*filmlook.Look{}
+	for _, l := range filmLooks(root, id) {
+		looks[strings.ToLower(l.Gamertag)] = &l
+	}
 	for _, p := range players {
-		out.Players = append(out.Players, spartanOf(root, id, labelCat, p, now))
+		s := withFilmWeapons(spartanOf(root, id, labelCat, p, now), looks[strings.ToLower(p.Name)])
+		for i := range s.WeaponCoatings {
+			s.WeaponCoatings[i].WeaponKey = labelCat.FamilyToKey[s.WeaponCoatings[i].ModelKey]
+		}
+		out.Players = append(out.Players, s)
 	}
 	return out
+}
+
+// weaponModelRecordFor is the weapon whose film weapon table record weapon weap wears
+// (weapons.WeaponModelRecordFor: the ranked Bandit Evo wears the M392's, CONFIRMED by Jordan).
+func weaponModelRecordFor(weap uint32) uint32 { return weapons.WeaponModelRecordFor(weap) }
+
+// filmHex is a film id as 8 lowercase hex digits, "" for none (zero or ffffffff).
+func filmHex(v uint32) string {
+	if v == 0 || v == filmlook.NoWeaponModel {
+		return ""
+	}
+	return fmt.Sprintf("%08x", v)
+}
+
+// withFilmWeapons sets each weapon's weapon model and kill effect from the player's film weapon
+// table (look; nil without a customization block, and the entries stay as they are). The film is
+// the source, never the API's current loadout. A weapon the film names that the API's cores did
+// not resolve gets an entry of its own, and the Bandit Evo one from the M392's record
+// (weaponModelRecordFor), since the replay may hold either.
+func withFilmWeapons(s armor.Spartan, look *filmlook.Look) armor.Spartan {
+	if look == nil || len(look.Weapons) == 0 {
+		return s
+	}
+	records := map[uint32]filmlook.Weapon{}
+	for _, w := range look.Weapons {
+		records[w.Weap] = w
+	}
+	covered := map[string]bool{}
+	apply := func(e *armor.WeaponCoating, weap uint32) {
+		if w, ok := records[weaponModelRecordFor(weap)]; ok {
+			e.WeaponModel, e.KillEffect = filmHex(w.WeaponModel), filmHex(w.KillEffect)
+		}
+	}
+	for i := range s.WeaponCoatings {
+		e := &s.WeaponCoatings[i]
+		covered[e.ModelKey] = true
+		if weap, ok := parseHex8(e.ModelKey); ok {
+			apply(e, weap)
+		}
+	}
+	add := func(weap uint32) {
+		key := fmt.Sprintf("%08x", weap)
+		if covered[key] {
+			return
+		}
+		e := armor.WeaponCoating{ModelKey: key}
+		apply(&e, weap)
+		if e.WeaponModel == "" && e.KillEffect == "" {
+			return
+		}
+		covered[key] = true
+		s.WeaponCoatings = append(s.WeaponCoatings, e)
+	}
+	for _, w := range look.Weapons {
+		add(w.Weap)
+	}
+	add(weapons.WeapBanditEvo)
+	return s
 }
 
 // spartanOf resolves one player's armor from the fetched customization and the

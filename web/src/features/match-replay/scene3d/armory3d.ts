@@ -77,9 +77,12 @@ export class SpartanArmory {
    */
   private weaponLibrary: ArmorLibrary | null
   private readonly ownsWeaponLibrary: boolean
-  /** Weapon paint in progress, by player and model key. */
+  /**
+   * Weapon paint in progress, by player, model key and drawn model (`weaponPaintKey`): a weapon
+   * model (`<key>@model-<hex>`) has its own materials, so it never shares the default model's paint.
+   */
   private readonly weaponsPending = new Map<string, Promise<Coat | null>>()
-  /** Weapon paint, ready, by player and model key (null: no coating). */
+  /** Weapon paint, ready, by `weaponPaintKey` (null: no coating). */
   private readonly weaponsCache = new Map<string, Coat | null>()
   /** Map object paint (stands, racks, ground): each list's default style (no player wears a
    * coating on it), once per model key. */
@@ -126,6 +129,31 @@ export class SpartanArmory {
   /** charmKey: the charm (`ocad`) player `xuid` hangs on weapon model `modelKey`, null without one (`weaponCharm3d`). */
   charmKey(xuid: string, modelKey: string): string | null {
     return this.weaponCoatings.get(xuid)?.find((e) => e.model_key === modelKey)?.charm_key || null
+  }
+
+  /** weaponModelOf: the weapon model (StringID hex) player `xuid`'s film names for weapon `modelKey`, null for the default model. */
+  weaponModelOf(xuid: string, modelKey: string): string | null {
+    return this.weaponCoatings.get(xuid)?.find((e) => e.model_key === modelKey)?.weapon_model || null
+  }
+
+  /** killEffectOf: the kill effect (`effe` hex) player `xuid`'s film names for weapon `modelKey`, null without one. */
+  killEffectOf(xuid: string, modelKey: string): string | null {
+    return this.weaponCoatings.get(xuid)?.find((e) => e.model_key === modelKey)?.kill_effect || null
+  }
+
+  /**
+   * killEffectForWeaponKey: the kill effect (`effe` hex) player `xuid` wears on the weapon a kill
+   * names by its title weapon_key (`weapon_coatings[].weapon_key`), null without one.
+   */
+  killEffectForWeaponKey(xuid: string, weaponKey: string): string | null {
+    return this.weaponCoatings.get(xuid)?.find((e) => e.weapon_key === weaponKey && e.kill_effect)?.kill_effect || null
+  }
+
+  /** killEffects: every kill effect (`effe` hex) the match's players carry on a weapon, each once. */
+  killEffects(): string[] {
+    const out = new Set<string>()
+    for (const list of this.weaponCoatings.values()) for (const e of list) if (e.kill_effect) out.add(e.kill_effect)
+    return [...out]
   }
 
   /** charmKeys: every charm (`ocad`) the match's players hang on a weapon, each once. */
@@ -222,7 +250,7 @@ export class SpartanArmory {
    * default style of each list; null without the weapon library (all neutral).
    */
   paintWeapon(xuid: string, modelKey: string, model: THREE.Object3D): Promise<Coat | null> {
-    const key = `${xuid}:${modelKey}`
+    const key = weaponPaintKey(xuid, modelKey, model)
     let p = this.weaponsPending.get(key)
     if (!p) {
       p = this.paintWeaponAsync(xuid, modelKey, model).catch((error: unknown) => {
@@ -239,7 +267,7 @@ export class SpartanArmory {
 
   /** weaponCoat: weapon `modelKey`'s paint, ready and covering the model; null while pending. */
   weaponCoat(xuid: string, modelKey: string, model: THREE.Object3D): Coat | null {
-    const coat = this.weaponsCache.get(`${xuid}:${modelKey}`)
+    const coat = this.weaponsCache.get(weaponPaintKey(xuid, modelKey, model))
     if (coat == null) return null
     return weaponMaterialsOf(model).every((m) => coat.has(m)) ? coat : null
   }
@@ -293,7 +321,7 @@ export class SpartanArmory {
   }
 
   private async paintWeaponAsync(xuid: string, modelKey: string, model: THREE.Object3D): Promise<Coat | null> {
-    const key = `${xuid}:${modelKey}`
+    const key = weaponPaintKey(xuid, modelKey, model)
     const entry = this.weaponCoatings.get(xuid)?.find((e) => e.model_key === modelKey) ?? null
     const weaponLib = this.weaponLibrary ?? this.ownWeaponLibrary()
     if (!weaponLib) {
@@ -400,6 +428,17 @@ function skinnedOf(root: THREE.Object3D | null, index: ArmorIndex, key: string, 
 }
 
 /** weaponMaterialsOf: a weapon model's painted materials (loaded raw masks), each once. */
+/**
+ * weaponPaintKey: the weapon paint's cache key, by player, weapon key and the drawn model's object.
+ * A weapon model draws other materials than the default model: keyed by weapon key alone, the
+ * default model painted first (a frame drawn while the weapon model still loads,
+ * `ReplayScene3d.playerWeapon`'s fallback) kept its paint for the weapon model, which `weaponCoat`
+ * then never covers, and the weapon model drew unpainted.
+ */
+function weaponPaintKey(xuid: string, modelKey: string, model: THREE.Object3D): string {
+  return `${xuid}:${modelKey}:${model.uuid}`
+}
+
 function weaponMaterialsOf(model: THREE.Object3D): THREE.Material[] {
   const out = new Set<THREE.Material>()
   model.traverse((o) => {

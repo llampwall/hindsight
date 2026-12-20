@@ -267,6 +267,11 @@ export interface ShotTable {
    * and burst 22e2ca4b); absent in a library before schema 97.
    */
   equipmentClipEffects?: Readonly<Record<string, readonly DeviceClipEffects[]>>
+  /**
+   * Per `effe`, each weapon kill effect of the customization globals (Go kill_effects.go, ocgd root
+   * +0x88), played on a kill's victim; absent in a library before schema 143.
+   */
+  killEffects?: Readonly<Record<string, ShieldBodyEffect>>
 }
 
 /** One activation clip of an equipment device (Go `DeviceClipEffects`): its weapon class and the effects it fires. */
@@ -652,7 +657,13 @@ export function parseShotEffects(doc: unknown): ShotTable | null {
   const knockbackBiped = parseShieldBody((raw as { knockbackBiped?: unknown }).knockbackBiped)
   const thrusterEvade = parseShieldBody((raw as { thrusterEvade?: unknown }).thrusterEvade)
   const equipmentClipEffects = parseDeviceClips((raw as { equipmentClipEffects?: unknown }).equipmentClipEffects, effects)
+  const killEffects: Record<string, ShieldBodyEffect> = {}
+  for (const v of Object.values((raw as { killEffects?: Record<string, unknown> | null }).killEffects ?? {})) {
+    const e = parseShieldBody(v)
+    if (e && effects[e.effect]) killEffects[e.effect] = e
+  }
   return {
+    ...(Object.keys(killEffects).length > 0 ? { killEffects } : {}),
     ...(Object.keys(equipmentClipEffects).length > 0 ? { equipmentClipEffects } : {}),
     ...(thrusterEvade && effects[thrusterEvade.effect] ? { thrusterEvade } : {}),
     ...(knockbackBiped && effects[knockbackBiped.effect] ? { knockbackBiped } : {}),
@@ -1831,6 +1842,38 @@ export class GameShotEffects {
     root.updateWorldMatrix(true, false)
     const path = track ? carriedPath(anchor, root.matrixWorld, age, track) : null
     this.generatorsTimed(fx, 'flight', age, seed | 0, 0, anchor, false, UNIT_SCALES, firstPerson, path)
+    return true
+  }
+
+  /** prepareKillEffects makes, at load, the pools of the kill effects `ids` (`effe` hex) the film's kills play. */
+  async prepareKillEffects(ids: readonly string[]): Promise<void> {
+    const t = await this.readTable()
+    if (!t) return
+    await Promise.all(ids.map((id) => (t.killEffects?.[id] && t.effects[id] ? this.prepareEffect(t.effects[id], false) : null)))
+  }
+
+  /** killEffect: kill effect `id`'s body effect, null before the table is read or when the library has none for it. */
+  killEffect(id: string): ShieldBodyEffect | null {
+    return this.shotTable()?.killEffects?.[id] ?? null
+  }
+
+  /** killEffectSeconds: how long kill effect `id` can show anything once played (0 without it). */
+  killEffectSeconds(id: string): number {
+    const fx = this.shotTable()?.killEffects?.[id] ? this.shotTable()?.effects[id] : undefined
+    return fx ? effectSeconds(fx) + fx.deathDelay : 0
+  }
+
+  /**
+   * drawKillEffect plays kill effect `id` ONCE, `age` seconds after the kill, at the victim's frames
+   * (`frames`, per location); its world-coordinate systems stay where they were made. False when the
+   * effect or the library's files are not there.
+   */
+  drawKillEffect(id: string, age: number, seed: number, firstPerson: boolean, frames: (location: string) => readonly THREE.Matrix4[]): boolean {
+    const t = this.shotTable()
+    const fx = t?.killEffects?.[id] ? t.effects[id] : undefined
+    if (!fx || !this.effectFiles()) return false
+    if (age < 0 || age > effectSeconds(fx) + fx.deathDelay) return true
+    this.drawOnBody(fx, null, age, seed, firstPerson, null, frames, 800, null, { shift: null })
     return true
   }
 

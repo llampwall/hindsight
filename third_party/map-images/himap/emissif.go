@@ -421,9 +421,12 @@ func emissifDuShader(shader uint32, constantes []byte) *Emissif {
 type formeEmissive struct {
 	exige                        []uint32
 	couleur, intensite, quantite uint32
-	carte                        uint32
-	scanBlanc, scanNoir          uint32
-	image                        bool
+	// teinte (LOCAL-CHANGE (infinite-theater-3d)): a second color constant the light is multiplied
+	// by (the surface-color glow's surface_color_tint); 0 for none.
+	teinte              uint32
+	carte               uint32
+	scanBlanc, scanNoir uint32
+	image               bool
 	// ecran (LOCAL-CHANGE (infinite-theater-3d, onyx)): the amount is a blend weight (Montant),
 	// not a multiplier of the force; the picture is on UV2; the scanline term is read.
 	ecran bool
@@ -482,6 +485,15 @@ const (
 	nomSelfillumMapSamp    = 0x8b08694b // selfillum_map's sampler entry (octet 32), measured on sgh_streets, shader 0x6e92ea13
 	nomSiColor             = 0x687e0d19 // si_color, measured on sgh_streets, shader 0x6e92ea13
 	nomSiIntensity         = 0x652e3d19 // si_intensity, measured on sgh_streets, shader 0x6e92ea13
+	// The surface-color glow family (LOCAL-CHANGE (infinite-theater-3d)): shader c1505561, the
+	// Inferno Bandit's lava (material 42b09267). Hashes from libtool hash; the sampler entry is the
+	// type-2 record declared right before surface_color_map_texture (libtool tag c1505561, record
+	// [8], register offset 0x14 = slot 20).
+	nomSiColorTint            = 0x5821ce99 // si_color_tint
+	nomSiAmount               = 0xacfc2163 // si_amount
+	nomSurfaceColorTint       = 0xf6746e7b // surface_color_tint
+	nomSurfaceColorMapTexture = 0x9d92f94d // surface_color_map_texture
+	nomSurfaceColorMapSamp    = 0xca775400 // its sampler entry, unresolved
 )
 
 // formesEmissives (LOCAL-CHANGE (infinite-theater-3d)): measured on Streets (sgh_streets), a night
@@ -532,6 +544,14 @@ var formesEmissives = []formeEmissive{
 	// shadersEmissifs first, so it never reaches here (materiaux.go).
 	{exige: []uint32{nomSelfillumMap, nomSiIntensity}, couleur: nomSiColor, intensite: nomSiIntensity,
 		carte: nomSelfillumMapSamp},
+	// Surface-color glow (c1505561, the Inferno Bandit's lava 42b09267). Pixel program 098691ef
+	// (libtool dxil listing, lines 658-664, 731-740, 2773-2793): with a = surface_color_map.a,
+	// E = si_color_tint x surface_color_tint x surface_color_map.rgb x si_intensity x a and
+	// m = min(1, si_amount), out = lit (1 - a) + m (lit a + E). The light is m x E: the color map
+	// itself, masked by its alpha (an opaque emitter's imageCouleur writes RGB x alpha, glb_couches.go),
+	// times both tints. The lit term's (1 - a + m a) dimming is not applied.
+	{exige: []uint32{nomSiColorTint, nomSiAmount, nomSurfaceColorMapTexture}, couleur: nomSiColorTint,
+		teinte: nomSurfaceColorTint, intensite: nomSiIntensity, quantite: nomSiAmount, carte: nomSurfaceColorMapSamp},
 }
 
 // emissifParNoms (LOCAL-CHANGE (infinite-theater-3d)): the light of a shader outside
@@ -553,8 +573,13 @@ func emissifParNoms(params ParametresShader, pp postprocessLu) *Emissif {
 		c := lecteurConstantes(pp.constantes)
 		var e Emissif
 		allume := false
+		ot, teinte := octetParam(params, f.teinte)
+		teinte = teinte && ot+12 <= len(pp.constantes)
 		for k := range 3 {
 			e.Couleur[k] = max(c.f(oc+4*k), 0)
+			if teinte {
+				e.Couleur[k] *= max(c.f(ot+4*k), 0)
+			}
 			allume = allume || e.Couleur[k] > 0
 		}
 		e.Force = c.f(oi)
@@ -572,7 +597,8 @@ func emissifParNoms(params ParametresShader, pp postprocessLu) *Emissif {
 				// and the other forms' multipliers are left raw; the tabletop holo form clamps its
 				// opacity too (fa3ea30f: saturate(opacity * mask)) and keeps it in Opacite for the
 				// viewer's coverage alpha.
-				if f.quantite == nomBaseEmissiveAmount || f.masqueVert {
+				// The surface-color glow takes min(1, si_amount) too (098691ef:2784).
+				if f.quantite == nomBaseEmissiveAmount || f.quantite == nomSiAmount || f.masqueVert {
 					q = min(max(q, 0), 1)
 					if f.masqueVert {
 						e.Opacite = q

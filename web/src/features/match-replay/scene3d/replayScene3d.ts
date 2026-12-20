@@ -150,7 +150,7 @@ import { clesRigsRejeu, playerRigKeys } from './riggedWeapons3d'
 import { EQUIP_FAMILY_CAMO } from '../model/equipmentFx'
 import { GAME_FOV_DEFAULT, verticalFovOf } from '../model/fovLogic'
 import { magsForWeapon, type ScopeTiming } from '../model/scopeLogic'
-import { weaponModelKey, type WeaponModels } from './weaponModels3d'
+import { publishHeldWeapons, weaponModelKey, weaponModelVariantKey, type HeldWeaponRecord, type WeaponModels } from './weaponModels3d'
 import { WeaponCharms } from './weaponCharm3d'
 import { indexReads } from './indexField3d'
 import { beginGenCatchUp, endGenCatchUp } from './particleGenerators3d'
@@ -662,6 +662,8 @@ export class ReplayScene3d implements Replay3DExportSource {
   private lookVolumetricLight = false
   /** The level effects' look flags (`setLook`), kept for a match whose layers are built later (`applyLevelEffects`). */
   private lookLevelEffects = LOOK3D_DEFAULT.levelEffects ?? false
+  /** The "Kill effects" switch (`Look3d.killEffects`), read by the kill effects layer at its load and each frame. */
+  private lookKillEffects = LOOK3D_DEFAULT.killEffects ?? true
   /** The drawer's Level sky light setting (`Look3d.levelSkyLight`). */
   private lookLevelSkyLight = false
   /** The drawer's Resolution setting: caps the drawing buffer's height (device px); null (Native) leaves it to the screen. */
@@ -1113,12 +1115,14 @@ export class ReplayScene3d implements Replay3DExportSource {
   }
 
   /** enableAction poses the action layers (shots, flights, deaths, objects, vehicles); `inputs` is re-read each frame. */
-  enableAction(doc: ReplayDocumentReady, inputs: () => Action3dInputs, meshPath?: string, mapEffects?: boolean): void {
+  enableAction(doc: ReplayDocumentReady, inputs: () => Action3dInputs, meshPath?: string, mapEffects?: boolean, killEffects?: boolean): void {
     const tracks = this.tracks
     if (!tracks || !this.model || this.action) return
     // The "Map effects" switch as the match opens (`setLook` arrives after this call): it decides
     // whether the level effects layer is built at all (`ActionContext.levelEffectsEnabled`).
     if (mapEffects !== undefined) this.lookLevelEffects = mapEffects
+    // The "Kill effects" switch as the match opens, for the same reason (the layer's pools are made at load).
+    if (killEffects !== undefined) this.lookKillEffects = killEffects
     this.actionArgs = { inputs, meshPath }
     this.doc = doc
     this.fps = framesPerSecond(doc)
@@ -1129,6 +1133,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.action = buildActionScene({
       levelEffectsUrl: meshPath,
       levelEffectsEnabled: this.lookLevelEffects,
+      killEffectsEnabled: () => this.lookKillEffects,
       // `sight`: the lens flares' sight rays (levelLensFlares3d particleCastOccluded) list and build no cube.
       particleCast: (from: THREE.Vector3, dir: THREE.Vector3, length: number, sight?: boolean, triangle: THREE.Triangle | null = null) =>
         this.particleCast(from, dir, length, sight, triangle),
@@ -1423,6 +1428,25 @@ export class ReplayScene3d implements Replay3DExportSource {
   }
 
   /**
+   * playerWeapon: the model player `xuid` holds weapon `key` in: his film's weapon model for it
+   * (`weapon_models`, loaded during the load and in the warm-up's sources), else `fallback` (the
+   * weapon's default model) when he has none, it is not loaded, or the server has none (404).
+   */
+  private playerWeapon(xuid: string, key: string, fallback: THREE.Object3D | null): THREE.Object3D | null {
+    const weaponModel = this.armory?.weaponModelOf(xuid, key) ?? null
+    return (weaponModel ? this.weaponModels?.weaponModel(key, weaponModel) : null) ?? fallback
+  }
+
+  /** playerWeaponLoaded: `playerWeapon` once its load settles (the default model's when the weapon model is absent). */
+  private async playerWeaponLoaded(xuid: string, key: string): Promise<THREE.Object3D | null> {
+    const models = this.weaponModels
+    if (!models) return null
+    const weaponModel = this.armory?.weaponModelOf(xuid, key) ?? null
+    const own = weaponModel ? await models.weaponModelLoaded(key, weaponModel) : null
+    return own ?? models.modelLoaded(key)
+  }
+
+  /**
    * paintCarriedWeapons: during the load, the third-person model and paint (gated) of every weapon
    * each player carries in the film (`playerRigKeys`), so `restageAvatars` finds them ready and
    * makes each player's copy of each (`prepareHeldCopy`) before the warm-up.
@@ -1434,7 +1458,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     if (!models || !armory || !doc) return
     for (const xuid of this.avatars.keys()) {
       for (const key of playerRigKeys(doc, xuid)) {
-        const painted = models.modelLoaded(key).then((model) => (model ? armory.paintWeapon(xuid, key, model) : null)).catch(() => null)
+        const painted = this.playerWeaponLoaded(xuid, key).then((model) => (model ? armory.paintWeapon(xuid, key, model) : null)).catch(() => null)
         void (models.gate?.track(painted) ?? painted)
       }
     }
@@ -1452,14 +1476,19 @@ export class ReplayScene3d implements Replay3DExportSource {
     const doc = this.doc
     if (!models || !doc) return 0
     let made = 0
+    const held: HeldWeaponRecord[] = []
     for (const [xuid, a] of this.avatars) {
       for (const key of playerRigKeys(doc, xuid)) {
-        const model = models.model(key)
+        const model = this.playerWeapon(xuid, key, models.model(key))
+        const weaponModel = this.armory?.weaponModelOf(xuid, key) ?? null
+        const ownKey = weaponModel && model && models.weaponModel(key, weaponModel) === model ? weaponModelVariantKey(key, weaponModel) : null
+        held.push({ xuid, weapon: key, weaponModel, drawn: model ? ownKey ?? key : null })
         if (!model) continue
         const coat = this.armory?.weaponCoat(xuid, key, model) ?? null
         if (prepareHeldCopy(a, model, coat, this.charms?.charmFor(xuid, key) ?? null)) made++
       }
     }
+    publishHeldWeapons(held)
     return made
   }
 
@@ -2036,6 +2065,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.lookVolumetricLight = look.volumetricLight ?? false
     this.lookLevelEffects = look.levelEffects ?? LOOK3D_DEFAULT.levelEffects ?? false
     this.applyLevelEffects()
+    this.lookKillEffects = look.killEffects ?? LOOK3D_DEFAULT.killEffects ?? true
     this.lighting.setLevelHaze(this.lookLevelHaze)
     this.applyVolumetric()
     this.applyLevelGrade()
@@ -3842,8 +3872,8 @@ export class ReplayScene3d implements Replay3DExportSource {
         // Camo and overshield are the player's own state and are kept.
         const filmFx = this.action?.bodyFx(p.xuid, atFrame) ?? null
         const fx = filmFx ? { ...filmFx, shield: NO_SHIELD_FX, impacts: NO_IMPACTS } : null
-        const weaponModel = heldWeapon?.model ?? null
         const weaponKey = heldWeapon?.key ? weaponModelKey(heldWeapon.key) : null
+        const weaponModel = weaponKey ? this.playerWeapon(p.xuid, weaponKey, heldWeapon?.model ?? null) : null
         if (weaponModel && weaponKey && this.armory) void this.armory.paintWeapon(p.xuid, weaponKey, weaponModel)
         const weaponCoat = weaponModel && weaponKey ? (this.armory?.weaponCoat(p.xuid, weaponKey, weaponModel) ?? null) : null
         showWeapon(a, heldWeapon, weaponModel, firstPerson ? viewGripOf(heldWeapon?.key ?? null) : null, weaponCoat, false, this.charms?.charmFor(p.xuid, weaponKey) ?? null)
@@ -3909,8 +3939,8 @@ export class ReplayScene3d implements Replay3DExportSource {
       if (firstPerson && p.xuid === this.povXuid) this.showScreenLayers(fx, !rider && this.doc && carriedObjectAt(this.doc, p.xuid, f) === 'skull' ? f / this.fps : null)
       // With the first-person rig shown, the third-person copy is kept on the hidden body
       // (`showWeapon`'s `kept`): a switch to another player finds it made and warmed.
-      const weaponModel = held?.model ?? null
       const weaponKey = held?.key ? weaponModelKey(held.key) : null
+      const weaponModel = weaponKey ? this.playerWeapon(p.xuid, weaponKey, held?.model ?? null) : null
       if (weaponModel && weaponKey && this.armory) void this.armory.paintWeapon(p.xuid, weaponKey, weaponModel)
       const weaponCoat = weaponModel && weaponKey ? (this.armory?.weaponCoat(p.xuid, weaponKey, weaponModel) ?? null) : null
       showWeapon(a, held, weaponModel, firstPerson && !rigVisible ? viewGripOf(held?.key ?? null) : null, weaponCoat, rigVisible, this.charms?.charmFor(p.xuid, weaponKey) ?? null)

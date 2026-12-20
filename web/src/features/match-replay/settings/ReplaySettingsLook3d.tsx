@@ -37,7 +37,7 @@ import { RESOLUTION_3D_CHOICES, type Resolution3d } from '../scene3d/settledResi
 export function Look3dSection({ locale }: { locale: ReplayLocale }) {
   const t = SCENE3D_TEXT[locale]
   const loaded = useReplay3DExport() !== null
-  const { look, toggleShadows, toggleReflections, toggleOcclusion, toggleGameLight, toggleBloom, toggleGlowAnimation, toggleLevelExposure, toggleLevelGrade, toggleLevelBloom, toggleLevelHaze, toggleVolumetricLight, toggleLevelSkyLight, toggleLevelEffects } = useReplay3dLook()
+  const { look, toggleShadows, toggleReflections, toggleOcclusion, toggleGameLight, toggleBloom, toggleGlowAnimation, toggleLevelExposure, toggleLevelGrade, toggleLevelBloom, toggleLevelHaze, toggleVolumetricLight, toggleLevelSkyLight, toggleLevelEffects, toggleKillEffects } = useReplay3dLook()
   const { fov, setFov } = useReplay3dFov()
   const { sharpening, setSharpening } = useReplay3dSharpening()
   const { hudOpacity, setHudOpacity } = useReplay3dHudOpacity()
@@ -112,6 +112,12 @@ export function Look3dSection({ locale }: { locale: ReplayLocale }) {
           pressed={look.levelEffects ?? LOOK3D_DEFAULT.levelEffects ?? false}
           onToggle={toggleLevelEffects}
           hint={t.lookLevelEffectsHint}
+        />
+        <SettingsToggle
+          label={t.lookKillEffects}
+          pressed={look.killEffects ?? LOOK3D_DEFAULT.killEffects ?? true}
+          onToggle={toggleKillEffects}
+          hint={t.lookKillEffectsHint}
         />
         <SettingsToggle
           label={t.lookGlowAnimation}

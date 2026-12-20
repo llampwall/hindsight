@@ -107,7 +107,9 @@ export class Corpses3d {
   /** The map's baked light, grafted onto copies when they are created (`copySpartan`). */
   private readonly baked: BakedLight | null
   /** Per body key, the last body drawn: its fall and its pelvis (world), read by the death camera. */
-  private readonly centers = new Map<string, { fall: Corpse | null; center: THREE.Vector3 }>()
+  private readonly centers = new Map<string, { fall: Corpse | null; center: THREE.Vector3; body?: Body }>()
+  /** Per body copy, its bones by name (`boneOf`), read once per name. */
+  private readonly bonesByName = new WeakMap<Body, Map<string, THREE.Bone | null>>()
   private readonly probePoint = new THREE.Vector3()
 
   constructor(parent: THREE.Object3D, probeAt?: (position: THREE.Vector3) => THREE.Texture | CarriedReflection | null, baked: BakedLight | null = null) {
@@ -180,6 +182,7 @@ export class Corpses3d {
       if (body.pelvis) body.pelvis.getWorldPosition(entry.center)
       else entry.center.copy(body.holder.position)
       entry.fall = c
+      entry.body = body
     } else if (!entry.fall) entry.fall = c
     this.centers.set(key, entry)
   }
@@ -194,6 +197,24 @@ export class Corpses3d {
   centerOf(key: string, c: Corpse, out: THREE.Vector3): THREE.Vector3 | null {
     const e = this.centers.get(key)
     return e && e.fall === c ? out.copy(e.center) : null
+  }
+
+  /**
+   * boneOf: the world matrix of bone `name` of the last body drawn under `key` for the fall `c`, as
+   * posed this frame (or at its settled pose), written to `out`; false when that body was not drawn
+   * this frame or has no such bone.
+   */
+  boneOf(key: string, c: Corpse, name: string, out: THREE.Matrix4): boolean {
+    const e = this.centers.get(key)
+    const body = e?.fall === c ? e.body : undefined
+    if (!body || !(this.used.get(key) ?? 0) || !body.holder.visible) return false
+    let names = this.bonesByName.get(body)
+    if (!names) this.bonesByName.set(body, (names = new Map()))
+    let bone = names.get(name)
+    if (bone === undefined) names.set(name, (bone = findBone(body.copy.rig.root, name)))
+    if (!bone) return false
+    out.copy(bone.matrixWorld)
+    return true
   }
 
   private placeBody(body: Body, c: Corpse, t: number, bake: RagdollBake | null): void {

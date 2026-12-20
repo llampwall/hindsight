@@ -31,6 +31,8 @@ const LEVEL_SKY_LIGHT_KEY = 'replay-3d-level-sky-light'
  * the new default from applying.
  */
 export const LEVEL_EFFECTS_KEY = 'replay-3d-map-effects'
+/** The "Kill effects" switch (`Look3d.killEffects`, on by default). */
+export const KILL_EFFECTS_KEY = 'replay-3d-kill-effects'
 
 export interface Replay3dLook {
   look: Look3d
@@ -47,6 +49,7 @@ export interface Replay3dLook {
   toggleLevelHaze: () => void
   toggleLevelSkyLight: () => void
   toggleLevelEffects: () => void
+  toggleKillEffects: () => void
 }
 
 export function useReplay3dLook(): Replay3dLook {
@@ -63,9 +66,10 @@ export function useReplay3dLook(): Replay3dLook {
   const [levelHaze, toggleLevelHaze] = usePersistedFlag(LEVEL_HAZE_KEY, LOOK3D_DEFAULT.levelHaze ?? false)
   const [levelSkyLight, toggleLevelSkyLight] = usePersistedFlag(LEVEL_SKY_LIGHT_KEY, LOOK3D_DEFAULT.levelSkyLight ?? false)
   const [levelEffects, toggleLevelEffects] = usePersistedFlag(LEVEL_EFFECTS_KEY, LOOK3D_DEFAULT.levelEffects ?? false)
+  const [killEffects, toggleKillEffects] = usePersistedFlag(KILL_EFFECTS_KEY, LOOK3D_DEFAULT.killEffects ?? true)
   const look = useMemo(
-    () => ({ shadows, reflections, ambientOcclusion, gameLight, bloom, glowAnimation, levelExposure, levelGrade, levelBloom, levelHaze, volumetricLight, levelSkyLight, levelEffects }),
-    [shadows, reflections, ambientOcclusion, gameLight, bloom, glowAnimation, levelExposure, levelGrade, levelBloom, levelHaze, volumetricLight, levelSkyLight, levelEffects],
+    () => ({ shadows, reflections, ambientOcclusion, gameLight, bloom, glowAnimation, levelExposure, levelGrade, levelBloom, levelHaze, volumetricLight, levelSkyLight, levelEffects, killEffects }),
+    [shadows, reflections, ambientOcclusion, gameLight, bloom, glowAnimation, levelExposure, levelGrade, levelBloom, levelHaze, volumetricLight, levelSkyLight, levelEffects, killEffects],
   )
-  return { look, toggleShadows, toggleReflections, toggleOcclusion, toggleGameLight, toggleBloom, toggleGlowAnimation, toggleLevelExposure, toggleLevelGrade, toggleLevelBloom, toggleLevelHaze, toggleVolumetricLight, toggleLevelSkyLight, toggleLevelEffects }
+  return { look, toggleShadows, toggleReflections, toggleOcclusion, toggleGameLight, toggleBloom, toggleGlowAnimation, toggleLevelExposure, toggleLevelGrade, toggleLevelBloom, toggleLevelHaze, toggleVolumetricLight, toggleLevelSkyLight, toggleLevelEffects, toggleKillEffects }
 }
