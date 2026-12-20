@@ -32,7 +32,10 @@ or INFERRED (reasoned, with what would confirm it). The detail stays in the sour
 - **Round 5 (now, from 2026-12-20; owner hindsight-opus):** the plan below, agreed with Codex and started
   on Jordan's go. Results go in section 13. **Resume here:** the step in progress and its next action are the
   last line of this list.
-  - Step 1 (the scope hitch): measurement build in progress (branch `perf/round5`).
+  - Step 1 (the scope hitch): measurement build done (7e3536859); the scope paint is about 80% canvas readback
+    (section 13). The hold's first A/B ran under heavy other load and is being repeated; the no-readback
+    prototype (`scopeLinear`) is being built. Next: score the repeat, then the prototype's A/B in both windows and
+    the confirmation window, then step 2's `drawFamilies` profile.
 
 ### Round 5 plan (joint with Codex, 2026-12-20; supersedes the Round 4 plan and the check-in below)
 
@@ -992,4 +995,22 @@ cheap, so the cost is script. How much of that script flat values can remove is 
 
 ## 13. Round 5 results (from 2026-12-20)
 
-The plan is section 0. Nothing measured yet.
+The plan is section 0. Scratchpad `r14`; the measurement build is `perf/round5` 7e3536859 (knobs `scopeHold`,
+`drawFamilies`; record columns `scope*Ms`, `scopeBoxPx`, `up.<source>.ms/px`, `pyramidIssueMs/PollMs/ReadMs`;
+`frames-analyze.mjs` now prints long gaps (over 33.33 ms) and the scope paint split). Live Fire 343ac86b, followed
+player's scope-in at film frames 940 to 984; the independent aiming transition is its scope-ins at 2315 to 2351 and
+2369 to 2389 (seek 75 s, scored [2305, 2395)).
+
+**Step 1, the scope hitch.**
+- **Attribution (CONFIRMED, `r14\lf343-scope`, the A windows, film [930, 990)):** the scope paint is 131 to 161 ms
+  per window; its light layer's `getImageData` 105 to 136 ms of it (about 80%), `encodeLight` 8 to 10, the
+  writes and the draw under 1.5, the scope canvases' main-thread upload 0.3 to 1.4 ms. The light box is only
+  about 1 Mpx per window (7 to 11 paints), so each read costs about 13 ms for about 0.15 Mpx: a readback stall,
+  not volume (INFERRED). The windows ran with 4 to 6.6 cores of other load (a backup and an archive job), so
+  their delivery verdicts are not read; the split is within each window.
+- **The float16 probe (`tools/perf-probes/f16upload.js`, 900x620, medians of 8, same load):** the layer as
+  made today (float16, `willReadFrequently`) reads in 9.3 ms and uploads directly in 8.7; a GPU-backed float16
+  canvas reads in 28.3 ms but uploads into an RGBA16F half-float texture in 0.1 ms (with a finish), and with
+  premultiplied upload its texels match the read within 0.0005. The prototype route is therefore that layer
+  uploaded as it is, with `encodeLight`'s clamp done in the light pass's shader and no readback (`scopeLinear`,
+  being built).
