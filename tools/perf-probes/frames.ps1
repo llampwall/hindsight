@@ -135,9 +135,11 @@ $top = ($others | Sort-Object Cores -Descending | Select-Object -First 4 | ForEa
 $oneMax = ($others | Measure-Object Cores -Maximum).Maximum
 $loadLine = "other load $otherCores cores ($top)" + $(if ($otherCores -gt 1) { ' CONFOUNDED' } else { '' }) + $(if ($oneMax -ge 0.5) { ' DISTURBED' } else { '' })
 # The GPU's other users: mean 3D engine percent per outside process (by name) over the samples. DISTURBED(gpu),
-# which frames-ab.ps1 retakes like a CPU disturbance, marks one at 10% or more, a sum over GPU_OTHER_MAX (the
-# compositor alone idles near 3%; with the screensaver the two came to 11%, neither at 10), or any screensaver.
-$GPU_OTHER_MAX = 6
+# which frames-ab.ps1 retakes like a CPU disturbance, marks one at 10% or more, a sum over GPU_OTHER_MAX, or any
+# screensaver (caught by its .scr path, so the sum only has to catch heavy use). 15: the compositor idles near 3%
+# and a browser tab in use adds about 3 to 4% (Jordan, 2026-12-20: light use of the PC is fine; ABBA pairs carry
+# a steady load on both arms).
+$GPU_OTHER_MAX = 15
 $gpuUse = @{}
 $gpuSaver = $false
 if ($gpu -and $gpu.N -gt 0) {
