@@ -77,6 +77,9 @@ type WeaponCoating struct {
 	// KillEffect is the kill effect's `effe` TagId (8 lowercase hex digits) from the same film
 	// record; "" without one.
 	KillEffect string `json:"kill_effect,omitempty"`
+	// WeaponKey is the title's weapon_key of ModelKey (the weapon tables' family -> key), the key
+	// a kill names its weapon by; "" when the tables do not know the family.
+	WeaponKey string `json:"weapon_key,omitempty"`
 }
 
 // Manifest is a set of armor pieces, to assemble on a skeleton.

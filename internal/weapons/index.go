@@ -602,7 +602,9 @@ const EquipmentRuleCurrent = 2
 // 142 (fix/s7-streak): a shot tracer's bitmaps by their material shader's texture slots, and its
 // palette ramp (372f7b60's palette_textureIndex): the S7's second tracer of 5bd7f9a7 carries
 // palette 82482d69 beside its base 5828aa9d; a 141 library drew that base as the color.
-const SchemaCurrent = 142
+// 143 (feat/weapon-models-wire): shot_effects.killEffects, every weapon kill effect of the
+// customization globals (ocgd root +0x88, kill_effects.go), played on a kill's victim.
+const SchemaCurrent = 143
 
 // NewIndex builds the library index for the built model keys (weapon families only; the Spartan
 // is always present by its fixed key).

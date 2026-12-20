@@ -56,7 +56,11 @@ func matchSpartans(root *store.Root, id string, labelCat weapons.LabelCatalog, p
 		looks[strings.ToLower(l.Gamertag)] = &l
 	}
 	for _, p := range players {
-		out.Players = append(out.Players, withFilmWeapons(spartanOf(root, id, labelCat, p, now), looks[strings.ToLower(p.Name)]))
+		s := withFilmWeapons(spartanOf(root, id, labelCat, p, now), looks[strings.ToLower(p.Name)])
+		for i := range s.WeaponCoatings {
+			s.WeaponCoatings[i].WeaponKey = labelCat.FamilyToKey[s.WeaponCoatings[i].ModelKey]
+		}
+		out.Players = append(out.Players, s)
 	}
 	return out
 }
