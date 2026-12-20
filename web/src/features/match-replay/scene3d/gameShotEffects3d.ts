@@ -58,7 +58,7 @@ import { blendIsAdditive, EffectFiles, meshAxisRule, nearFarOf, ParticlePools } 
 // A cycle (levelEffects3d imports cameraInput from here): only functions, called after both load.
 import { emitterFrame, emitterTurn, type EmitterTurn } from './levelEffects3d'
 import { GEN_PLAY_MAX, generatorSeconds, genSeed, GeneratorPools, type GeneratorEntry, type GenPlayOptions } from './particleGenerators3d'
-import { Trails } from './trailGenerators3d'
+import { Trails, type EmitterPath } from './trailGenerators3d'
 import { Contrails } from './contrailGenerators3d'
 import type { ContrailEntry } from './contrailGenerators3d'
 import { LitGenerators, type LitEntry } from './litGenerators3d'
@@ -2069,6 +2069,24 @@ export class GameShotEffects {
     AT.copy(g.from).addScaledVector(g.dir, travel)
     frameAlong(AT, g.dir, MARKER)
     ANCHOR.multiplyMatrices(root.matrixWorld, MARKER)
+    // The projectile's frame at an earlier age, for a strip's re-simulation on a seek (EmitterPath):
+    // made only for a shot whose flight lays a trail or contrail.
+    let flightPath: EmitterPath | null = null
+    const pathOf = (fx: ShotEffect | undefined): EmitterPath | null => {
+      if (!fx?.generators?.some((x) => x.kind === 'trail' || x.kind === 'contrail')) return null
+      if (!flightPath) {
+        const from = g.from.clone(), dir = g.dir.clone(), world = root.matrixWorld.clone(), v = w.initialVelocity
+        const at = new THREE.Vector3(), marker = new THREE.Matrix4()
+        flightPath = (a, out) => {
+          if (a < 0) return false
+          at.copy(from).addScaledVector(dir, Math.min(length, a * v))
+          frameAlong(at, dir, marker)
+          out.multiplyMatrices(world, marker)
+          return true
+        }
+      }
+      return flightPath
+    }
     for (let fi = 0; fi < flightIds.length; fi++) {
       const id = flightIds[fi]
       const fx = t.effects[id]
@@ -2080,7 +2098,7 @@ export class GameShotEffects {
       // Its A and B scales: the projectile's functions its attachment names (`attachedScales`).
       const scales = attachedScales(flightScales, id)
       this.effect(fx, 'flight', g.age, arrive + fx.deathDelay, seed, 100 + fi, camera, g.firstPerson, scoped, anchorFrame, scales)
-      this.generators(fx, 'flight', g.age, seed, 100 + fi, ANCHOR, false, scales)
+      this.generators(fx, 'flight', g.age, seed, 100 + fi, ANCHOR, false, scales, pathOf(fx))
       if (g.age < arrive + fx.deathDelay) this.lights(fx, g.age, seed, ANCHOR, false, g.firstPerson)
     }
     // The charged barrel's own white-hot core (chargedVisual), alongside its flight above, at the
@@ -2090,7 +2108,7 @@ export class GameShotEffects {
       if (fx && !g.flightElsewhere) {
         const scales = attachedScales(flightScales, chargedBarrel.chargedVisual)
         this.effect(fx, 'flight', g.age, arrive + fx.deathDelay, seed, 100 + flightIds.length, camera, g.firstPerson, scoped, anchorFrame, scales)
-        this.generators(fx, 'flight', g.age, seed, 100 + flightIds.length, ANCHOR, false, scales)
+        this.generators(fx, 'flight', g.age, seed, 100 + flightIds.length, ANCHOR, false, scales, pathOf(fx))
         if (g.age < arrive + fx.deathDelay) this.lights(fx, g.age, seed, ANCHOR, false, g.firstPerson)
       }
     }
@@ -2166,12 +2184,12 @@ export class GameShotEffects {
    * (genCollide) and read as fine sparks only with the bloom's firefly pre-filter (gameBloom3d.ts,
    * on since 2026-11-26, its place in the game's chain INFERRED).
    */
-  private generators(fx: ShotEffect, role: GameShotDebugRow['role'], age: number, seed: number, rank: number, anchor: THREE.Matrix4, loop: boolean, scales = UNIT_SCALES): void {
+  private generators(fx: ShotEffect, role: GameShotDebugRow['role'], age: number, seed: number, rank: number, anchor: THREE.Matrix4, loop: boolean, scales = UNIT_SCALES, path: EmitterPath | null = null): void {
     if (!fx.generators?.length || !this.files) return
     const cost = costStart()
-    if (!cost) return this.generatorsTimed(fx, role, age, seed, rank, anchor, loop, scales)
+    if (!cost) return this.generatorsTimed(fx, role, age, seed, rank, anchor, loop, scales, null, path)
     const before = this.gens.count
-    this.generatorsTimed(fx, role, age, seed, rank, anchor, loop, scales)
+    this.generatorsTimed(fx, role, age, seed, rank, anchor, loop, scales, null, path)
     costEnd(this.costOf(fx, role), cost, this.gens.count - before)
   }
 
@@ -2190,8 +2208,11 @@ export class GameShotEffects {
     return row
   }
 
-  private generatorsTimed(fx: ShotEffect, role: GameShotDebugRow['role'], age: number, seed: number, rank: number, anchor: THREE.Matrix4, loop: boolean, scales: Readonly<{ scaleA: number; scaleB: number }>, firstPerson: boolean | null = null): void {
+  private generatorsTimed(fx: ShotEffect, role: GameShotDebugRow['role'], age: number, seed: number, rank: number, anchor: THREE.Matrix4, loop: boolean, scales: Readonly<{ scaleA: number; scaleB: number }>, firstPerson: boolean | null = null, path: EmitterPath | null = null): void {
     const gens = fx.generators!
+    // The strips' emitter path in their own clock (t, the effect's age less the generator's delay).
+    let delay = 0
+    const stripPath: EmitterPath | null = path ? (a, out) => path(a + delay, out) : null
     // Input 6 of its particle generators: the camera's distance to the anchor (`genPlayOptions`), made at the first one.
     let opts: GenPlayOptions | null = null
     // A plain loop, no closure per play (hundreds of plays a frame: the MA40's impact 24279432 313).
@@ -2206,7 +2227,8 @@ export class GameShotEffects {
         // idle trails do (weaponIdleEffects3d). Its scales are 1, as the shots' (`lights`).
         if (at < 0) continue
         this.trails.setFiles(this.files)
-        this.trails.play(this.playKey(fx, role, gi, seed, rank), gen, anchor, at, TRAIL_SCALES, genSeed(seed, gi, rank))
+        delay = age - at
+        this.trails.play(this.playKey(fx, role, gi, seed, rank), gen, anchor, at, TRAIL_SCALES, genSeed(seed, gi, rank), stripPath)
         if (this.debugWatched) this.debugRows.push({ effect: fx.effect, system: -1, generator: gi, role, particles: 0 })
         continue
       }
@@ -2216,7 +2238,8 @@ export class GameShotEffects {
         // docs/research/contrail-generator.md).
         if (at < 0) continue
         this.contrails.setFiles(this.files!)
-        if (this.contrails.play(this.playKey(fx, role, gi, seed, rank), gen as unknown as ContrailEntry, anchor, at, genSeed(seed, gi, rank))) {
+        delay = age - at
+        if (this.contrails.play(this.playKey(fx, role, gi, seed, rank), gen as unknown as ContrailEntry, anchor, at, genSeed(seed, gi, rank), stripPath)) {
           if (this.debugWatched) this.debugRows.push({ effect: fx.effect, system: -1, generator: gi, role, particles: 0 })
         }
         continue

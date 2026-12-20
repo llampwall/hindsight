@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
-/** Trail replay compromise: a backward step or jump of 0.25 seconds or more restarts an empty trail at the emitter, since seeking does not preserve its path. This is not game behavior. */
+/** Trail replay: a backward step or jump of 0.25 seconds or more re-simulates the trail along its emitter's path when the play gives one (EmitterPath), else restarts an empty trail at the emitter. The restart is not game behavior. */
 import * as THREE from 'three'
 import { genProperty, GEN_STEP_MAX } from './particleGenerators3d'
 import { litEnv, litSun, particleBlendOf, type ParticleLight } from './particleDraw3d'
@@ -15,6 +15,35 @@ const GEN_H = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().m
 const GEN_HINV = GEN_H.clone().invert()
 export function trailMustReset(previous: number | undefined, now: number): boolean {
   return previous === undefined || now < previous || now - previous >= 0.25
+}
+
+/**
+ * EmitterPath: a play's emitter frame (world) at effect age `age`, written into `out`; false when the
+ * emitter is not known then. Given to a trail or contrail play, a reset (a seek, a step back, the first
+ * frame of a play already under way) re-simulates the strip from the play's start (at most
+ * STRIP_RESIM_MAX seconds back) at STRIP_RESIM_STEP steps along the path, so a paused seek shows what
+ * playing through at 60 frames a second would. Without one, the strip restarts empty at the emitter.
+ */
+export type EmitterPath = (age: number, out: THREE.Matrix4) => boolean
+export const STRIP_RESIM_STEP = 1 / 60
+export const STRIP_RESIM_MAX = 4
+
+/**
+ * stripResim: the ages a strip play reset at `now` re-simulates (its start, then each step, `now`
+ * last), [now] alone when `now` is at or before the start. Bounded: at most STRIP_RESIM_MAX /
+ * STRIP_RESIM_STEP + 1 ages.
+ */
+export function stripResim(now: number): number[] {
+  if (!(now > 0)) return [now]
+  const t0 = Math.max(0, now - STRIP_RESIM_MAX)
+  const out = [t0]
+  for (let i = 1; ; i++) {
+    const t = t0 + i * STRIP_RESIM_STEP
+    if (t >= now - 1e-9) break
+    out.push(t)
+  }
+  out.push(now)
+  return out
 }
 const genColor = (m: any, ins: number[], p: any): number[] => {
   const colors = m.colors ?? []; const at = (n: number) => colors[n] ?? [1, 1, 1]
@@ -537,7 +566,7 @@ export class Trails {
   // frame, its contents in Halo axes) at `now` (the viewer's clock): the initial state and an update
   // the first frame, then the emission and the update each frame (the header's dispatch order); false
   // when the trail cannot draw.
-  play(key: string, gen: any, anchor: THREE.Matrix4, now: number, inputs: any, seed: number) {
+  play(key: string, gen: any, anchor: THREE.Matrix4, now: number, inputs: any, seed: number, path: EmitterPath | null = null) {
     const m = gen.trail;
     if (!m) return false;
     let p = this.plays.get(key);
@@ -549,18 +578,40 @@ export class Trails {
       mesh.frustumCulled = false;
       mesh.renderOrder = 10;
       mesh.visible = false;
+      mesh.name = `trail ${key}`; // the play key names its effect (`pick` reports it)
       this.root.add(mesh);
       p = { st: null, mesh };
       this.plays.set(key, p);
     }
     p.seen = true;
     const pos = new THREE.Vector3(), rot = new THREE.Quaternion(), scale = new THREE.Vector3();
-    anchor.decompose(pos, rot, scale);
     let st = p.st;
-    if (trailMustReset(st?.time, now)) {
-      // The simulation's frame: world-aligned game axes (z up) at the play's first anchor, game units.
-      st = p.st = { world: pos.clone(), k: Math.max(scale.x, scale.y, scale.z) || 1, age: 0, time: now, seed: seed >>> 0 };
+    if (trailMustReset(st?.time, now) && path) {
+      // Re-simulated along the path from the play's start (EmitterPath), the anchor at `now` last.
+      const ages = stripResim(now), at = new THREE.Matrix4();
+      st = p.st = null;
+      for (let i = 0; i < ages.length; i++) {
+        const last = i === ages.length - 1;
+        if (!last && !path(ages[i], at)) continue;
+        (last ? anchor : at).decompose(pos, rot, scale);
+        st = p.st = this.advance(m, st, pos, scale, ages[i], inputs, seed);
+      }
+    } else {
+      anchor.decompose(pos, rot, scale);
+      st = p.st = this.advance(m, trailMustReset(st?.time, now) ? null : st, pos, scale, now, inputs, seed);
     }
+    const material = p.mesh.material;
+    if (!material.uniforms.uBase.value.image || (material.uniforms.uMode.value.z > 0.5 && !material.uniforms.uPalette.value.image)) { p.mesh.visible = false; return true; }
+    this.write(p, m, st);
+    this.lightPlay(p, st.world);
+    return true;
+  }
+
+  // advance steps state `st` (a new one when null) to `now` with its emitter at world `pos`: the
+  // initial state and an update the first time, then the emission and the update.
+  private advance(m: any, st: any, pos: THREE.Vector3, scale: THREE.Vector3, now: number, inputs: any, seed: number) {
+    // The simulation's frame: world-aligned game axes (z up) at the play's first anchor, game units.
+    if (!st) st = { world: pos.clone(), k: Math.max(scale.x, scale.y, scale.z) || 1, age: 0, time: now, seed: seed >>> 0 };
     const emitter = pos.clone().sub(st.world).divideScalar(st.k).applyQuaternion(GEN_HINV);
     if (!st.segs) {
       trailStart(m, st, emitter, inputs);
@@ -572,11 +623,7 @@ export class Trails {
       trailEmit(m, st, emitter, inputs);
       trailUpdate(m, st, dt, inputs);
     }
-    const material = p.mesh.material;
-    if (!material.uniforms.uBase.value.image || (material.uniforms.uMode.value.z > 0.5 && !material.uniforms.uPalette.value.image)) { p.mesh.visible = false; return true; }
-    this.write(p, m, st);
-    this.lightPlay(p, st.world);
-    return true;
+    return st;
   }
 
   // write fills play p's strip: two vertices a segment (sides 0 and 1), in index order, and the
