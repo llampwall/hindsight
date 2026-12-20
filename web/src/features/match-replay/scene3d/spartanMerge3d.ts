@@ -166,10 +166,21 @@ export interface BodySurvey {
 
 const IDENTITY = new THREE.Matrix4()
 
-/** uniformScale: `o`'s scale is the same positive factor on its three axes. */
-function uniformScale(o: THREE.Object3D): boolean {
+/**
+ * The relative spread of a bone's three scale factors still read as one factor. The clips' scale is
+ * 1 up to float noise: Recharge 512155b9 at 640 s, the clavicles read 1.0000004700, 1.0000159106,
+ * 1.0000157720, and an exact compare dropped that Spartan's merge (about 120 more draws: its pieces
+ * and its shells' pieces) on about 40% of third-person frames. 1e-4 of the scale is 0.1 mm a meter
+ * from the bone.
+ */
+export const UNIFORM_SCALE_TOLERANCE = 1e-4
+
+/** uniformScale: `o`'s scale is one positive factor on its three axes (within `UNIFORM_SCALE_TOLERANCE` of it). */
+export function uniformScale(o: THREE.Object3D): boolean {
   const s = o.scale
-  return s.x === s.y && s.y === s.z && s.x > 0
+  const lo = Math.min(s.x, s.y, s.z)
+  const hi = Math.max(s.x, s.y, s.z)
+  return lo > 0 && hi - lo <= hi * UNIFORM_SCALE_TOLERANCE
 }
 
 /** uniformChain: every node from `bone` up to `root` (excluded) scales uniformly (their product is a similarity). */

@@ -423,6 +423,12 @@ describe('SpartanMerge', () => {
     merge.update()
     expect(merge.merged).toBe(true)
     expect(r['non-uniform-scale'] ?? 0).toBe(scale0)
+    // A clip's float noise on a scale of 1 (Recharge 512155b9 640 s, a clavicle) still reads as one factor.
+    head.scale.set(1.0000004700236353, 1.0000159105527953, 1.0000157720300533)
+    merge.update()
+    expect(merge.merged).toBe(true)
+    expect(r['non-uniform-scale'] ?? 0).toBe(scale0)
+    head.scale.setScalar(1.2)
     // A piece bound again.
     b.chest.bind(b.skeleton, new THREE.Matrix4().makeTranslation(0, 0.1, 0))
     merge.update()
