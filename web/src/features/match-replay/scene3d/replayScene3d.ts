@@ -89,6 +89,7 @@ import { painterSortStable, programGroupSort, rendererProgramKey, type OpaqueSor
 import { perfMeasurementWanted } from './perfMeasure3d'
 import { frameColumn, frameRecorder, installFrameRecord } from './frameRecord3d'
 import { armMultiDrawCensus } from './multiDrawCensus3d'
+import { armDrawCaptureFrame } from './drawCapture3d'
 import { coverArrayUniforms } from './arrayUniformCache3d'
 import { PlayerHide } from './playerHide3d'
 import { FREE_CAMERA_SETTLE_FRAMES, glOcclusionOps, PlayerQueries } from './playerQuery3d'
@@ -2798,6 +2799,11 @@ export class ReplayScene3d implements Replay3DExportSource {
     const finishMultiDrawCensus = typeof window !== 'undefined' && window.__it3dMultiDrawCensus === true
       ? armMultiDrawCensus(this.renderer, this.post.gpu, () => this.lastFrameMetered)
       : null
+    // The GL stream capture (`window.__it3dDrawCapture = { frames: n }`, `drawCapture3d`): off, this
+    // check is the only cost. Armed after the censuses and finished before them (wrappers unwind in order).
+    const finishDrawCapture = typeof window !== 'undefined' && window.__it3dDrawCapture
+      ? armDrawCaptureFrame(this.renderer, this.post.gpu)
+      : null
     if (filmTick && !top) this.lighting.updateShadows(frame) // the dynamic shadow pass redraws on ticks only (it already no-ops on a repeated frame)
     this.placePadGlow(top !== null, (frame * this.msPerFrame) / 1000, frame)
     const conesVisible = !top && knobs.lightCones
@@ -2895,6 +2901,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     }
     this.gpu.end()
     passGpu.endFrame()
+    finishDrawCapture?.()
     finishMultiDrawCensus?.()
     finishDrawCensus?.() // the census frame is over: restore renderBufferDirect, write the result, reset the flag
     t = markStep(p, 4, t)
