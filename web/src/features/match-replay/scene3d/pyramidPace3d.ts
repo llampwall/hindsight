@@ -33,6 +33,28 @@ export function pyramidPaceNow(): PyramidPace {
   return PACES.includes(v as PyramidPace) ? (v as PyramidPace) : 'off'
 }
 
+/**
+ * Where the pyramid's answer is read (`__it3dPerfToggles.pyramidLand`, Round 6, docs/FRAME-RATE.md section 14). Chromium's
+ * `getBufferSubData` answers only after every command queued before it; on a heavy view the read inside the frame's step
+ * (after the frame's shadow pass and uploads are queued) cost 10 to 14 ms on the frames that read.
+ *  - 'mid' (default): polled and read inside the frame's step (`MapCullPyramid.frame`), as before.
+ *  - 'start': polled and read at the frame's start (`MapCullPyramid.land`, beside `landShieldReadbacks`), before any of
+ *    the frame's GL work is queued.
+ *  - 'latch': polled at the frame's start; a fence first seen passed is read at the next frame's start (the shield
+ *    readback's rule, `readbackMayRead`): one frame more latency.
+ * The answer is applied in the frame's step in every mode.
+ */
+export type PyramidLand = 'mid' | 'start' | 'latch'
+
+const LANDS: readonly PyramidLand[] = ['mid', 'start', 'latch']
+
+/** pyramidLandNow: the console's `pyramidLand` knob now, 'mid' when unset or malformed. */
+export function pyramidLandNow(): PyramidLand {
+  if (typeof window === 'undefined') return 'mid'
+  const v = (window.__it3dPerfToggles as { pyramidLand?: unknown } | undefined)?.pyramidLand
+  return LANDS.includes(v as PyramidLand) ? (v as PyramidLand) : 'mid'
+}
+
 /** The recorded flags by integer film frame, for the map's units at the time (cleared on `clear`). */
 export const paceMasks = new Map<number, Uint8Array>()
 

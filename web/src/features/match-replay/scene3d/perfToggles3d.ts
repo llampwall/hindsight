@@ -81,6 +81,9 @@ import { readStoredFlag, subscribePreference, subscribeReset } from '../settings
  *  - pyramidPace: unset ('off') by default, a diagnostic only (docs/FRAME-RATE.md, Round 6 step 2): 'record'
  *    keeps each film frame's cull flags, 'read' and 'skip' replay them with the pyramid's answer read and
  *    discarded or not read at all (`pyramidPace3d`, read there, not by `readPerfToggles`)
+ *  - pyramidLand: unset ('mid') by default, a Round 6 candidate: where the pyramid's answer is read, 'mid' inside
+ *    the frame's step, 'start' at the frame's start, 'latch' at the start after the fence was seen passed
+ *    (`pyramidPace3d`, read there, not by `readPerfToggles`)
  */
 
 export interface PerfToggles {

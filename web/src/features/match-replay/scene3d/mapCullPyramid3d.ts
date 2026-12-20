@@ -25,7 +25,8 @@
  *    off the (turn-grown) screen rectangle or past the far plane is written hidden: the map batches
  *    run with `perObjectFrustumCulled` off on purpose, so this test is their frustum cull too.
  * 3. THE ANSWER. `readPixels` into our own PIXEL_PACK buffer, unbound at once, plus a fence, polled
- *    (never waited) at each next frame; the answer is read when the fence has passed. r170 has
+ *    (never waited) at each next frame; the answer is read when the fence has passed, inside the frame's
+ *    step by default or at the frame's start (`land`, the `pyramidLand` knob, `pyramidPace3d`). r170 has
  *    `readRenderTargetPixelsAsync`, but it leaves its pack buffer bound until the answer lands, so any
  *    synchronous `readRenderTargetPixels` in between (the highlight meter, the minimap) would write
  *    into it; ours is unbound before the call returns. One answer in flight at a time.
@@ -57,7 +58,7 @@ import { DEPTH_PREPASS_LAYER, DEPTH_PREPASS_ORDER } from './depthPrepass3d'
 import { cullRegistrations, cullUnits, mapCullState, onAfterMainPass, setLoopReport, unitBounds } from './mapCull3d'
 import { cameraMove, inflation } from './mapCullLoop3d'
 import { frameColumn, frameRecorder } from './frameRecord3d'
-import { applyMask, installPyramidPace, paceMasks, paceStats, pickMask, pyramidPaceNow, recordMask, type PyramidPace } from './pyramidPace3d'
+import { applyMask, installPyramidPace, paceMasks, paceStats, pickMask, pyramidLandNow, pyramidPaceNow, recordMask, type PyramidPace } from './pyramidPace3d'
 
 const RECORD_PYRAMID_ISSUE = frameColumn('pyramidIssueMs')
 const RECORD_PYRAMID_POLL = frameColumn('pyramidPollMs')
@@ -326,6 +327,8 @@ interface InFlight {
   frame: number
   epoch: number
   units: number
+  /** The fence was seen passed (and deleted); the buffer is not read yet ('latch', `pyramidLand`). */
+  passed: boolean
 }
 
 /** The pyramid source: one per view, made with the scene (its hook and programs before the warm-up). */
@@ -346,6 +349,8 @@ export class MapCullPyramid {
   private packBytes = 0
   private answer = new Uint8Array(4)
   private inFlight: InFlight | null = null
+  /** An answer read into `answer`, not applied yet (`fetch` reads, `applyLanded` applies in `frame`). */
+  private landed: InFlight | null = null
   private counts = new HideCounts(0)
   private triangles: ArrayLike<number> = new Float64Array(0)
   private builtFor = -1
@@ -573,25 +578,46 @@ export class MapCullPyramid {
     })
     const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
     gl.flush()
-    if (sync) this.inFlight = { sync, frame: this.frameNo, epoch: this.epoch, units: this.units }
+    if (sync) this.inFlight = { sync, frame: this.frameNo, epoch: this.epoch, units: this.units, passed: false }
     this.tests++
     this.pyramidMs += t1 - t0
     this.issueMs += performance.now() - t1
   }
 
-  /** poll: the answer in flight, if its fence has passed (never waits). */
-  private poll(pace: PyramidPace): void {
+  /**
+   * land: the frame's start (`ReplayScene3d.render`, beside `landShieldReadbacks`), before any of this frame's GL
+   * work is queued. With `pyramidLand` 'start' or 'latch' the answer in flight is polled and read here instead of
+   * inside `frame` (`getBufferSubData` answers only after every command queued before it); `frame` applies it.
+   * 'mid' (default): nothing here.
+   */
+  land(): void {
+    const mode = pyramidLandNow()
+    if (mode !== 'mid') this.fetch(pyramidPaceNow(), mode === 'latch')
+  }
+
+  /**
+   * fetch: the answer in flight, if its fence has passed (never waits), read into `answer` and kept in `landed`.
+   * `latch`: a fence first seen passed now is read at the next call (the shield readback's rule).
+   */
+  private fetch(pace: PyramidPace, latch: boolean): void {
     const gl = this.gl
     const f = this.inFlight
-    if (!gl || !f || !this.pack) return
-    const t0 = performance.now()
-    const status = gl.clientWaitSync(f.sync, 0, 0)
+    if (!gl || !f || !this.pack || this.landed) return
+    if (!f.passed) {
+      const t0 = performance.now()
+      const status = gl.clientWaitSync(f.sync, 0, 0)
+      this.pollMs += performance.now() - t0
+      if (status === gl.TIMEOUT_EXPIRED) return
+      gl.deleteSync(f.sync)
+      if (status === gl.WAIT_FAILED) {
+        this.inFlight = null
+        return
+      }
+      f.passed = true
+      if (latch) return
+    }
     const t1 = performance.now()
-    this.pollMs += t1 - t0
-    if (status === gl.TIMEOUT_EXPIRED) return
-    gl.deleteSync(f.sync)
     this.inFlight = null
-    if (status === gl.WAIT_FAILED) return
     // The pacing experiment's 'skip' arm: the fence passed, the read is not made (`pyramidPace3d`).
     if (pace !== 'skip') {
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pack)
@@ -599,6 +625,14 @@ export class MapCullPyramid {
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
     }
     this.readMs += performance.now() - t1
+    this.landed = f
+  }
+
+  /** applyLanded: the answer `fetch` read, applied to the flags (unless from before a cut, or the pacing arms). */
+  private applyLanded(pace: PyramidPace): void {
+    const f = this.landed
+    if (!f) return
+    this.landed = null
     this.latency += (this.frameNo - f.frame - this.latency) * 0.2
     // Both arms show the recorded flags instead of any answer.
     if (pace === 'read' || pace === 'skip') return
@@ -676,7 +710,10 @@ export class MapCullPyramid {
     } else this.framesSinceCut++
     const pace = film === undefined ? 'off' : pyramidPaceNow()
     if (move.fast) this.restart()
-    else this.poll(pace)
+    else {
+      if (pyramidLandNow() === 'mid') this.fetch(pace, false)
+      this.applyLanded(pace)
+    }
     if (film !== undefined && pace === 'record') recordMask(paceMasks, film, cullUnits.visible, this.units)
     else if (film !== undefined && (pace === 'read' || pace === 'skip')) {
       const { mask, sizeMiss } = pickMask(paceMasks, film, this.units)
@@ -730,8 +767,9 @@ export class MapCullPyramid {
     this.offAfterPass()
     setLoopReport(null)
     const gl = this.gl
-    if (gl && this.inFlight) gl.deleteSync(this.inFlight.sync)
+    if (gl && this.inFlight && !this.inFlight.passed) gl.deleteSync(this.inFlight.sync)
     this.inFlight = null
+    this.landed = null
     if (gl && this.pack) gl.deleteBuffer(this.pack)
     this.hook.removeFromParent()
     this.hook.geometry.dispose()

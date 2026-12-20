@@ -83,6 +83,82 @@ describe('MapCullPyramid around a clip export', () => {
   })
 })
 
+describe('MapCullPyramid answer landing (pyramidLand)', () => {
+  const setup = () => {
+    const calls: string[] = []
+    let target: THREE.WebGLRenderTarget | null = null
+    const gl = {
+      PIXEL_PACK_BUFFER: 0x88eb, STREAM_READ: 0x88e1, TIMEOUT_EXPIRED: 0x911b, WAIT_FAILED: 0x911d, ALREADY_SIGNALED: 0x911a,
+      fenceSync: () => null, createBuffer: () => ({}), deleteBuffer: () => {}, bindBuffer: () => {}, bufferData: () => {},
+      clientWaitSync: () => { calls.push('poll'); return 0x911a },
+      deleteSync: () => { calls.push('deleteSync') },
+      getBufferSubData: () => { calls.push('read') },
+    }
+    const renderer = {
+      getContext: () => gl,
+      getRenderTarget: () => target,
+      getActiveCubeFace: () => 0,
+      getActiveMipmapLevel: () => 0,
+      setRenderTarget: (t: THREE.WebGLRenderTarget | null) => { target = t },
+      render: () => {},
+    } as unknown as THREE.WebGLRenderer
+    const p = new MapCullPyramid(renderer, new THREE.Scene())
+    const inner = p as unknown as { inFlight: unknown; epoch: number; units: number; report: PyramidReport }
+    const camera = new THREE.PerspectiveCamera()
+    // Two frames on (the first is a cut), then an answer in flight from this epoch.
+    p.frame(camera, true)
+    p.frame(camera, true)
+    inner.inFlight = { sync: {}, frame: 0, epoch: inner.epoch, units: inner.units, passed: false }
+    calls.length = 0
+    return { p, calls, camera, inner }
+  }
+  const withLand = (land: string | undefined, run: () => void) => {
+    const was = window.__it3dPerfToggles
+    window.__it3dPerfToggles = (land ? { pyramidLand: land } : {}) as never
+    try { run() } finally { window.__it3dPerfToggles = was }
+  }
+
+  it("'mid' (unset): the frame's start does nothing; the frame step polls, reads and applies", () => withLand(undefined, () => {
+    const { p, calls, camera, inner } = setup()
+    try {
+      p.land()
+      expect(calls).toEqual([])
+      const answers = inner.report.answers
+      p.frame(camera, true)
+      expect(calls).toEqual(['poll', 'deleteSync', 'read'])
+      expect(inner.report.answers).toBe(answers + 1)
+    } finally { p.dispose() }
+  }))
+
+  it("'start': polled and read at the frame's start, applied by the frame step with no second read", () => withLand('start', () => {
+    const { p, calls, camera, inner } = setup()
+    try {
+      p.land()
+      expect(calls).toEqual(['poll', 'deleteSync', 'read'])
+      const answers = inner.report.answers
+      p.frame(camera, true)
+      expect(calls).toEqual(['poll', 'deleteSync', 'read'])
+      expect(inner.report.answers).toBe(answers + 1)
+      expect(inner.inFlight).toBeNull()
+    } finally { p.dispose() }
+  }))
+
+  it("'latch': a fence first seen passed is read only at the next frame's start", () => withLand('latch', () => {
+    const { p, calls, camera, inner } = setup()
+    try {
+      p.land()
+      expect(calls).toEqual(['poll', 'deleteSync'])
+      const answers = inner.report.answers
+      p.frame(camera, true)
+      expect(inner.report.answers).toBe(answers)
+      p.land()
+      expect(calls).toEqual(['poll', 'deleteSync', 'read'])
+      p.frame(camera, true)
+      expect(inner.report.answers).toBe(answers + 1)
+    } finally { p.dispose() }
+  }))
+})
+
 describe('pyramidSizes', () => {
   it('starts at a quarter (rounded up) and halves (rounded up) down to 8 px', () => {
     const s = pyramidSizes(1920, 1080)

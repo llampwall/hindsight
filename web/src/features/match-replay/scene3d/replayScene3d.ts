@@ -2736,6 +2736,8 @@ export class ReplayScene3d implements Replay3DExportSource {
     const renderAt = recording ? performance.now() : 0
     landShieldReadbacks()
     if (recording) frameRecorder.set(RECORD_READBACK, performance.now() - renderAt)
+    // The depth pyramid's answer, read here too when `pyramidLand` asks (its own frame columns; `mapCullPyramid3d.land`).
+    this.mapCullPyramid.land()
     if (this.exportScene.held) return this.lastStatus
     // The slow-frame log (`slowFrames3d`): the whole call is timed below (at every return), against
     // the previous call's start. The screen's frames only — the export's `render` returns above.
