@@ -18,7 +18,12 @@ or INFERRED (reasoned, with what would confirm it). The detail stays in the sour
 - **Round 3 done (section 11):** the shield screen drawn on the renderer's own context (`shieldSurface`, on by
   default): the Live Fire recharge from 44 to 51 fps to 65 to 72 at 1080p, within 1.3 ms of the HUD-frozen
   ceiling, the same picture. The HUD is no longer the limit at the recharge.
-- **Round 4 (now):** the joint plan below. Step 1 (film-bounded windows) done; step 2 (rebaseline) next.
+- **Round 4 (now):** the joint plan below; results in section 12. Step 1 (film-bounded windows) done. Step 2's
+  rebaseline done: the main thread is the limit at 1080p (half the pixels cuts GPU 2.5 to 4.6 ms and barely moves
+  the frame), and one window swings by up to 8 ms of main thread from run to run. Step 3 done: `meterCull` on by
+  default (the meter pass's GPU -40% Live Fire, -80% Aquarius, the metered answer identical; Aquarius fps +4.75,
+  gap p95 -5.5 ms). Step 4 stopped (instanced runs: 77% fewer entries, no gain). Next: the trace for the
+  run-to-run swing and the unplaced ~3 ms, then step 5's profiles.
 
 ### Round 4 plan (joint with Codex, 2026-12-19 about 23:00 Pacific; supersedes the check-in's moves below)
 
@@ -744,7 +749,8 @@ frames, CONFIRMED, scratchpad `r5\lf343-ceiling2`, `passes.mjs`): script 16.7 ms
 
 - **The meter.** On 6% of frames (every 250 to 350 ms) the meter draws the scene once more as its lighting-only
   image: +180 to 200 draws, script +3 to 4.5 ms, GPU 5.8 to 6.9 ms for the pass. The main pass does not produce
-  that image, so reusing it needs a second target in every material; not a quick change.
+  that image, so reusing it needs a second target in every material; not a quick change. (Round 4 instead
+  gave the meter the main pass's map cull, `meterCull`, section 12.)
 - **The depth prepass stays.** Off (`depthPrepass`, three ABBA pairs plus an A/A): GPU +2.4 ms (3/3, A/A 1.1),
   gap p95 +3.2 ms (3/3): the GPU becomes the limit. Its ~36 draws save more GPU than they cost CPU.
 - **GPU attribution, one pair each** (rough: 1 to 2 cores of other load): the map's shading off (`mapFlat`) 16.8
@@ -763,3 +769,55 @@ frames, CONFIRMED, scratchpad `r5\lf343-ceiling2`, `passes.mjs`): script 16.7 ms
   the props' scene draws 53 to 35; three pairs at 343ac86b: gap p50 -0.5 ms (3/3, A/A 1.0), script -0.2: inside the
   spread. Its bakes (15 ms a prop at each rest) and one container per piece are being reworked (bakes shared
   across identical racks, one container per material).
+
+## 12. Round 4 results (2026-12-19 night to 2026-12-20)
+
+Every run: film-bounded windows (section 7's `frames.ps1 -UntilFrame`), the defaults (1080p, FOV 104), AboveNormal,
+the schedule of section 0 (A/A, six ABBA pairs, A/A, one load), scored by film segment. Scratchpad `r9` (main
+1a184ed04), `r10` (the runs trial), `r11` (the meter cull). A window with other load above 1 core is marked
+CONFOUNDED in its log and read with that in mind.
+
+**Rebaseline (step 2, CONFIRMED, `r9\*-base`, `r9\lf343-*` A windows).** Alive, every window's main thread plus
+HUD sits above its GPU:
+
+| Window | main+hud mean | GPU mean | late % |
+|---|---|---|---|
+| Live Fire 343ac86b fight [970, 1138) | 15.5 to 20.3 | 15.1 to 15.7 | 15 to 62 |
+| Aquarius 139134df [25 s, 31 s) | 12.5 to 16.8 | 13.8 to 15.0 | 7 to 40 |
+| Recharge 512155b9 first person [649 s, 655 s) | 16.1 to 23.8 | 11.9 to 15.2 | 26 to 90 |
+| Recharge 512155b9 third person [640 s, 646 s) | 12.9 to 13.9 | 10.6 to 10.8 | 0.5 to 7 |
+| Live Fire 84057a7d recharge [159 s, 166 s) | 13.9 to 16.8 | 11.5 to 12.9 | 8 to 30 |
+
+- **Fill is not the limit.** `pixelRatio 0.6` (about 540p, three pairs at 343ac86b, `r9\lf343-half`): GPU -4.6 ms
+  in the fight and -2.5 in the stress segment (3/3), the gap's p50 -2.8 (A/A 4.9) and in the stress segment +0.6:
+  halving the pixels barely moves the frame. The main thread is the limit at 1080p.
+- **The same window swings by up to 8 ms of main thread from one run to the next** (the ranges above; other load
+  under 1 core). Unexplained; the next trace is for it (section 0).
+
+**Exposure (step 3).**
+- Diagnostic (CONFIRMED, `r9\lf343-exp-discard`, exposure held both ways, the meter discarded against stopped):
+  the meter's work costs main+hud +1.0 ms mean (4/6, A/A 2.3) and late frames +9.7 points (4/6, A/A 23) in the
+  fight; within each window a metered frame's gap is 3 to 7 ms longer than a plain one and the next frame's about
+  2 ms. On metered frames the pass takes 6.6 ms of GPU and 4.2 ms of CPU (`meter-pass.mjs`), the frame 744 calls
+  against about 540. The gate (3 late points or 0.5 ms) passes. (`r9\lf343-exp-freeze` ran with a stray process at
+  1 core through most pairs: not read.)
+- **`meterCull` (on by default from this round, perf/round4-meter):** the meter's draw reads the instanced map
+  batches' culled list for this frame's camera (`mapCull3d` `withMeterPass`: the counts only, no pyramid, no
+  after-pass hooks). The pyramid tests the prepass depth, which holds no players (`mapCullPyramid3d.ts` blit at
+  render order -0.5), so the players the meter hides cannot uncover a culled object. The keep gate:
+
+| | Meter pass GPU, metered frames (A to B) | `__it3dMeterCompare` | Whole frame (B - A, six pairs) |
+|---|---|---|---|
+| Live Fire 343ac86b | 5.9 to 3.5 ms (-40%) | 6 moments: target and all 77 regions 0 stops apart | inside the A/A spread on every metric |
+| Aquarius 139134df | 12.3 to 2.5 ms (-80%) | 6 moments: 0 | fps +4.75, gap p95 -5.5, late -4.1, main+hud -1.0, GPU -1.2 (6/6 each, all beyond the A/A) |
+| Recharge 512155b9 649 s (control) | 3.8 to 3.3 ms (-14%) | 3 moments: 0 | no regression (main+hud -0.2, gap p95 -2.1) |
+
+  The exposure trace was not recorded frame by frame; with the target identical at every compared moment it is
+  INFERRED within 0.02 stops. No window added a late link.
+
+**Instanced runs (step 4): stopped (CONFIRMED, `r10`, branch `perf/round4-runs`, unmerged).** Collapsing equal
+consecutive multi-draw entries into instanced draws took Live Fire's scene-pass entries from 10,776 to 2,429 and
+Aquarius's from 29,378 to 5,398, and gained nothing: C against A, main+hud +0.67 / -0.06 ms and GPU +0.28 / -0.27
+ms (Live Fire / Aquarius, inside the spread); the lookup alone (B) costs GPU +1.77 ms on Live Fire (6/6). Both
+under the 0.5 ms bar with no tail gain. ANGLE's per-entry cost is not what limits the frame. The trial build's
+warm-up also took 210 s (one 85 s task, 14.6 GB peak) against about 8 s on main, from compiling the variants.
