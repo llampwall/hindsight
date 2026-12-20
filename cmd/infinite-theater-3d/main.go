@@ -22,6 +22,7 @@ const usage = `usage: hindsight <command> [flags]
   matches [--count N] [--data <dir>]
   fetch --match <id> [--data <dir>]
   fetch-player --gamertag <gt> --out <dir> [--count N] [--build] [--data <dir>]
+  pro-index --out <archive> [--no-resolve] [--data <dir>]
   fetch-game-variant --match <id> [--list] [--data <dir>] [--matches <dir>]
   version
   decode-info <chunk-dir>
@@ -52,6 +53,7 @@ var commands = map[string]func([]string) error{
 	"matches":                   runMatches,
 	"fetch":                     runFetch,
 	"fetch-player":              runFetchPlayer,
+	"pro-index":                 runProIndex,
 	"fetch-game-variant":        runFetchGameVariant,
 	"decode-info":               runDecodeInfo,
 	"decode":                    runDecode,
