@@ -51,7 +51,7 @@ import * as THREE from 'three'
 import type { ShotFxEntry } from '../model/shotFx'
 import type { ActionContext } from './actionScene3d'
 import { costEnd, costRow, costStart, type CostRow } from './effectCost3d'
-import { billHalfOf, effectDebugArmed, noteOnceEffect, noteSystemTotals, registerEffectDebug, systemRow, type EffectDebugSystem } from './effectDebug3d'
+import { billHalfOf, effectDebugArmed, effectSystemHidden, noteOnceEffect, noteSystemTotals, registerEffectDebug, systemRow, type EffectDebugSystem } from './effectDebug3d'
 import { parseBodyMarkerMap, parseHeldTables, type BodyMarker } from './heldEquipment3d'
 import { IndexField, type FetchJson } from './indexField3d'
 import { blendIsAdditive, EffectFiles, meshAxisRule, nearFarOf, ParticlePools } from './particleDraw3d'
@@ -2492,7 +2492,7 @@ export class GameShotEffects {
     if (!pool) return
     // A one-shot system already over (or not started) draws nothing: not simulated (`onceDone`, exact).
     const armed = effectDebugArmed()
-    if (onceDone(s, age, rank * 32 + si, killAt)) {
+    if (onceDone(s, age, rank * 32 + si, killAt) || effectSystemHidden(fx.effect, si)) {
       if (this.debugWatched) this.debugRows.push({ effect: fx.effect, system: si, role, particles: 0 })
       if (armed) noteSystemTotals(fx.effect, si, role, seed, age, 0, -1)
       return

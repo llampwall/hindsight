@@ -224,6 +224,20 @@ export function noteOnceEffect(effect: string): void {
   if (armed) lastOnce = effect
 }
 
+/**
+ * effectSystemHidden: the lead's per-system hide switch, `window.__it3dEffectHide`, an array or Set
+ * of 'effect:system' strings (`['61b3e97b:6']`). A listed system of a one-shot effect (detonations,
+ * impacts) is not simulated or written, so its pool draws nothing: no scene traversal and no new
+ * program. Unset (the default) costs one global read.
+ */
+export function effectSystemHidden(effect: string, system: number): boolean {
+  const hide = (globalThis as { __it3dEffectHide?: unknown }).__it3dEffectHide
+  if (!hide) return false
+  const key = `${effect}:${system}`
+  if (hide instanceof Set) return hide.has(key)
+  return Array.isArray(hide) && hide.includes(key)
+}
+
 /** registerEffectDebug adds a row source (one per effect layer); the answer removes it. */
 export function registerEffectDebug(source: () => readonly EffectDebugSystem[]): () => void {
   sources.add(source)

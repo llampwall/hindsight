@@ -2,7 +2,7 @@
 import * as THREE from 'three'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { billHalfOf, effectDebug, effectDebugArmed, effectDebugReset, farFadeAt, nearFadeAt, noteOnceEffect, noteSystemTotals, registerEffectDebug, systemRow } from './effectDebug3d'
+import { billHalfOf, effectDebug, effectDebugArmed, effectDebugReset, effectSystemHidden, farFadeAt, nearFadeAt, noteOnceEffect, noteSystemTotals, registerEffectDebug, systemRow } from './effectDebug3d'
 import { ParticlePools, type EffectFiles } from './particleDraw3d'
 import { FN_CONSTANT, simulateOnce, type IdleSystem } from './weaponIdleEffects3dModel'
 
@@ -161,5 +161,27 @@ describe('billHalfOf', () => {
     const bill = new THREE.InstancedBufferAttribute(new Float32Array([9, 9, 0, 0, 0.02, 0.03, 0, 0, 0.05, 0.01, 0, 0]), 4)
     expect(billHalfOf(bill, 1, 3)).toEqual([expect.closeTo(0.02, 6), expect.closeTo(0.05, 6), expect.closeTo(0.01, 6), expect.closeTo(0.03, 6)])
     expect(billHalfOf(bill, 2, 2)).toBeNull()
+  })
+})
+describe('effectSystemHidden: the per-system hide switch window.__it3dEffectHide', () => {
+  const g = globalThis as { __it3dEffectHide?: unknown }
+  afterEach(() => {
+    delete g.__it3dEffectHide
+  })
+  it('hides nothing while unset', () => {
+    expect(effectSystemHidden('61b3e97b', 6)).toBe(false)
+  })
+  it('hides exactly the listed effect:system pairs, as an array or a Set', () => {
+    g.__it3dEffectHide = ['61b3e97b:6']
+    expect(effectSystemHidden('61b3e97b', 6)).toBe(true)
+    expect(effectSystemHidden('61b3e97b', 5)).toBe(false)
+    expect(effectSystemHidden('ab351e9c', 6)).toBe(false)
+    g.__it3dEffectHide = new Set(['61b3e97b:5'])
+    expect(effectSystemHidden('61b3e97b', 5)).toBe(true)
+    expect(effectSystemHidden('61b3e97b', 6)).toBe(false)
+  })
+  it('ignores a value that is neither an array nor a Set', () => {
+    g.__it3dEffectHide = '61b3e97b:6'
+    expect(effectSystemHidden('61b3e97b', 6)).toBe(false)
   })
 })
