@@ -76,6 +76,39 @@ func TestFindReadsEveryField(t *testing.T) {
 	}
 }
 
+func TestFindReadsTheWeaponTable(t *testing.T) {
+	d := block("Fake Tag 2x", 0, 1, bodyPairs)
+	put := func(o int, v uint32) { binary.LittleEndian.PutUint32(d[o:], v) }
+	rec := func(i int, w Weapon) {
+		r := offWeapons + weaponRecordSize*i
+		put(r, w.Weap)
+		put(r+0x04, w.Variant)
+		put(r+0x08, w.Coating)
+		put(r+0x0c, w.Emblem[0])
+		put(r+0x10, w.Emblem[1])
+		put(r+0x14, w.Emblem[2])
+		put(r+0x18, w.KillEffect)
+		put(r+0x1c, w.Charm)
+		put(r+0x20, w.WeaponModel)
+	}
+	s7 := Weapon{Weap: 0x0a1992bc, Variant: 0x42c9679f, Coating: 0x11, Emblem: [3]uint32{0x21, 0x22, 0x23}, KillEffect: 0x31, Charm: 0x41, WeaponModel: 0x988a28d1}
+	br := Weapon{Weap: 0x2b1824d5, Variant: 0x42c9679f, WeaponModel: NoWeaponModel}
+	rec(0, s7)
+	rec(1, Weapon{Weap: 0xffffffff, WeaponModel: NoWeaponModel}) // an empty slot
+	rec(weaponRecords-1, br)
+	got := Find(d)
+	if len(got) != 1 {
+		t.Fatalf("Find found %d blocks, want 1", len(got))
+	}
+	want := []Weapon{s7, br}
+	if !reflect.DeepEqual(got[0].Weapons, want) {
+		t.Fatalf("Weapons:\n got %+v\nwant %+v", got[0].Weapons, want)
+	}
+	if !got[0].Weapons[0].HasWeaponModel() || got[0].Weapons[1].HasWeaponModel() {
+		t.Errorf("HasWeaponModel: S7 %v, BR %v; want true, false", got[0].Weapons[0].HasWeaponModel(), got[0].Weapons[1].HasWeaponModel())
+	}
+}
+
 func TestFindRejectsNonBlocks(t *testing.T) {
 	cases := map[string]func(d []byte){
 		"too few regions":     func(d []byte) { binary.LittleEndian.PutUint32(d, minRegions-1) },
