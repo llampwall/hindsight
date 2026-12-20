@@ -60,7 +60,9 @@ or INFERRED (reasoned, with what would confirm it). The detail stays in the sour
     the A/A spread. Check-in with Codex written (section 14).
   - `pyramidEvery` 2 (section 14): +5.3 fps, -1.4 ms main + HUD on the main-limited stand-in (5/6, beyond A/A);
     nothing on the heavy view (its answer already takes over two frames). Headroom, off by default, rescored
-    with the GPU cut. Next: the work behind the lamp term (3.6 ms).
+    with the GPU cut.
+  - The lamp loop tests a lamp's range before its other texels (`lampRangeFirst`, 19011fb94, on): about 0.5 ms
+    of GPU, 6/6, the same picture. Next: the rest of the lamp term (about 3.1 ms; shadow taps 1.0 to 1.4).
 
 ### Round 5 plan (joint with Codex, 2026-12-20; supersedes the Round 4 plan and the check-in below)
 
@@ -1308,6 +1310,23 @@ main + HUD 10.6 to 14.1 ms: the main thread is the limit. B = 'skip' against A =
 - **Verdict:** kept open as headroom, not on by default: one window, and the heavy view needs a GPU cut first.
   Once a GPU cut lands, score it in combination, and with a larger N on views where the answer is slow (the
   read count falls only when N exceeds the answer's latency).
+
+**The lamp loop, range first (main 19011fb94, knob `lampRangeFirst`, on by default).** Aquarius's grid: 462
+lamps, 2 m cells, 4.05 lamps per non-empty cell (max 25, none over the cap), 66 with a static shadow tile. The loop
+read each listed lamp's terms and near/gobo texels before its bounding-sphere test, which needs only the position
+texel; now the range is tested first. The same lamps are skipped: a paused frame hashes the same with the knob on
+and off (it alternates between two images, and the knob-off frames are those two). A/A + 6 ABBA pairs + A/A on
+`aq139h` [758, 940), A off, B on (`r6\aq139h-range`):
+
+| `gpu.scene` B - A | GPU p50 | GPU mean | main + HUD mean | fps | long gaps |
+|---:|---:|---:|---:|---:|---:|
+| -0.2 to -1.0, 6/6 (A/A 0.02, 0.71) | -0.61, 6/6 (0.47) | -0.44, 5/6 (1.45) | -0.62, 6/6 (0.96) | +0.61, 6/6 (7.1) | -7, 4/6 (3) |
+
+- **About 0.5 ms of GPU for nothing (CONFIRMED, one window):** under the 1 ms rule alone, but exact and free, so it
+  stays on. The lamp term is about 3.1 ms after it.
+- **The heavy view's GPU ran 20.3 to 22.6 ms this run** (18.2 to 18.9 at step 1, 19.5 to 22 in the `pyramidEvery`
+  run), with no outside GPU use marked; pairs are back to back, so the deltas hold. INFERRED: the GPU's clocks or
+  heat, not the build (the A/A windows drift too).
 
 ### Check-in, 2026-12-20 08:40 Pacific (for Jordan and Codex)
 
