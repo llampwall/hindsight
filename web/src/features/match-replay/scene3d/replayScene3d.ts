@@ -40,7 +40,8 @@ import { resolveExportAids, type Aids3d } from './aids3d'
 import { Ground, InkCache, TAG_CLASS } from './actionKit'
 import { buildActionScene } from './actionLayers3d'
 import type { ActionScene3d } from './actionScene3d'
-import { AutoExposure3d, viewPvExposure } from './autoExposure3d'
+import { AutoExposure3d, METER_H, METER_W, viewPvExposure } from './autoExposure3d'
+import { meterRegionMeans } from './autoExposure3d_logic'
 import { FILM_TICK_JUMP, filmTickDue, filmTickForce, filmTickState } from './filmTick3d'
 import type { SpartanArmory } from './armory3d'
 import { attachBoneNamedOf, attachBoneOf, drawnWeapon, makeAvatar, placeBody, placePlayer, prepareHeldCopy, refreshPoseMatrices, releaseWeapon, showBodyFx, showWeapon, wearSpartan, type Avatar } from './avatar3d'
@@ -100,7 +101,7 @@ import { BACK_FACE_NAME } from './backFaces3d'
 import { buildDepthPrepass, DEPTH_PREPASS_NAME, type DepthPrepass } from './depthPrepass3d'
 import { setLiveUploads } from './liveUpload3d'
 import { batchCulling, batchLayer, type LayerBatches } from './layerBatch3d'
-import { beginMapCullCapture, endMapCullCapture, mapCullState, mapCullWanted } from './mapCull3d'
+import { beginMapCullCapture, endMapCullCapture, mapCullState, mapCullWanted, withMeterPass } from './mapCull3d'
 import { MapCullPyramid } from './mapCullPyramid3d'
 import { drawnBy } from './surfaceProbe3d'
 import { warmUp3d } from './warmup3d'
@@ -742,6 +743,8 @@ export class ReplayScene3d implements Replay3DExportSource {
   private depthPrepassShown = true
   /** The console's `mapCull` knob (`mapCull3d`), applied to the perspective view's scene pass only. */
   private mapCullKnob = true
+  /** The console's `meterCull` knob: the exposure meter's draw reads the culled list too (`mapCull3d` `withMeterPass`, docs/FRAME-RATE.md section 0, Round 4). */
+  private meterCullKnob = false
   /** The depth pyramid test (`mapCullPyramid3d`), the flags' only source; its hook and programs are made with the scene. */
   private readonly mapCullPyramid: MapCullPyramid
   /**
@@ -789,6 +792,9 @@ export class ReplayScene3d implements Replay3DExportSource {
     ;(window as unknown as { __it3dPadGlowDebug?: unknown }).__it3dPadGlowDebug = () => this.padGlowDebug()
     ;(window as unknown as { __it3dHeldGadgetDebug?: unknown }).__it3dHeldGadgetDebug = () => this.arms?.heldGadgetDebug() ?? null
     ;(window as unknown as { __it3dView?: unknown }).__it3dView = { scene: this.scene, renderer: this.renderer, camera: this.camera, orbit: this.orbit, lighting: this.lighting, autoExposure: () => this.autoExposure, post: () => this.post, matchStart: () => this.matchStartSeconds, motion: () => this.motion }
+    // The `meterCull` keep gate's read (docs/FRAME-RATE.md section 0, Round 4): meters the current
+    // view twice, full list and culled list, and reports the difference (see `meterCompare`).
+    ;(window as unknown as { __it3dMeterCompare?: unknown }).__it3dMeterCompare = () => this.meterCompare()
     this.post = buildPostFx(this.renderer, this.scene, this.camera)
     // The depth pyramid test: its hook in the scene and its three programs drawn once now, before any warm-up.
     this.mapCullPyramid = new MapCullPyramid(this.renderer, this.scene)
@@ -2771,7 +2777,15 @@ export class ReplayScene3d implements Replay3DExportSource {
           // `exposureFreeze`: the meter does nothing at all (its pass timer then times nothing), and
           // `lastFrameMetered` stays false.
           if (!expFreeze) {
-            this.meterHide.draw(this.meterRoots(), () => auto.meter(this.renderer, this.scene, this.camera, (on) => this.lighting.setLightingOnly(on), filmTick, performance.now(), this.ciel))
+            this.meterHide.draw(this.meterRoots(), () => {
+              const draw = () => auto.meter(this.renderer, this.scene, this.camera, (on) => this.lighting.setLightingOnly(on), filmTick, performance.now(), this.ciel)
+              // `meterCull` (docs/FRAME-RATE.md section 0, Round 4): the meter's draw reads the
+              // batches' culled list, this frame's camera's answer (the flags the main pass draws
+              // from), instead of three's full one. The meter pass flag is up for this render alone
+              // (`mapCull3d` `withMeterPass`: no after-pass hooks, the pyramid untouched).
+              if (this.meterCullKnob && mapCullState.enabled) withMeterPass(draw)
+              else draw()
+            })
             this.lastFrameMetered = auto.justMetered
           }
           passGpu.leave('autoExposure')
@@ -2989,6 +3003,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.lighting.split.split = k.shadowSplit
     batchCulling.fog = k.fogCull
     this.mapCullKnob = k.mapCull
+    this.meterCullKnob = k.meterCull
     if (this.model && this.model.root.visible !== k.map) { this.model.root.visible = k.map; this.lighting.invalidateStaticShadows() }
     if (this.layer && this.layer.root.visible !== k.variant) { this.layer.root.visible = k.variant; this.lighting.invalidateStaticShadows() }
     if (k.backFaces !== this.backFacesShown) {
@@ -3040,6 +3055,51 @@ export class ReplayScene3d implements Replay3DExportSource {
     const self = this.mode === 'fp' ? this.povXuid : null
     for (const [xuid, a] of this.avatars) if (xuid !== self) out.push(a.group)
     return out
+  }
+
+  /**
+   * meterCompare — the `window.__it3dMeterCompare()` keep gate (docs/FRAME-RATE.md section 0, Round
+   * 4's `meterCull` knob): meters the current view twice, synchronously, with the meter's blocking
+   * read (`AutoExposure3d.debugMeter`): once from three's full draw list and once with the batches'
+   * culled list (`withMeterPass`, the cull enabled whatever the knob says, given back after). The
+   * meter's own state is untouched: no target pushed, `lastMeterMs` unmoved, any read in flight
+   * undisturbed. The answer: the two targets in stops, their difference, and the largest
+   * |log2(culled / full)| over the 11 x 7 regions' mean metered light (`meterRegionMeans`; a region
+   * with no metered light in either reading carries no ratio and is skipped). Null: no auto exposure.
+   */
+  private meterCompare(): { fullStops: number | null; culledStops: number | null; targetDiffStops: number | null; regionMaxDiffStops: number; regions: number } | null {
+    const auto = this.lighting.autoExposureActive ? this.autoExposure : null
+    if (!auto) return null
+    const meter = (): { stops: number | null; lum: Float32Array } | undefined => {
+      let out: { stops: number | null; lum: Float32Array } | undefined
+      // The players hidden from the meter leave the draw, as on the screen's frame.
+      this.meterHide.draw(this.meterRoots(), () => { out = auto.debugMeter(this.renderer, this.scene, this.camera, (on) => this.lighting.setLightingOnly(on), this.ciel) })
+      return out
+    }
+    const full = meter()
+    const wasEnabled = mapCullState.enabled
+    mapCullState.enabled = true // the gate's question: what enabling the swap does to the meter's answer
+    let culled: { stops: number | null; lum: Float32Array } | undefined
+    try {
+      culled = withMeterPass(meter)
+    } finally {
+      mapCullState.enabled = wasEnabled
+    }
+    let regionMaxDiffStops = 0
+    let regions = 0
+    if (full && culled) {
+      const a = meterRegionMeans(full.lum, METER_W, METER_H)
+      const b = meterRegionMeans(culled.lum, METER_W, METER_H)
+      regions = a.length
+      for (let r = 0; r < regions; r++) {
+        if (!(a[r] > 0) || !(b[r] > 0)) continue // no metered light in either: no ratio
+        const d = Math.abs(Math.log2(b[r] / a[r]))
+        if (Number.isFinite(d) && d > regionMaxDiffStops) regionMaxDiffStops = d
+      }
+    }
+    const fullStops = full?.stops ?? null
+    const culledStops = culled?.stops ?? null
+    return { fullStops, culledStops, targetDiffStops: fullStops !== null && culledStops !== null ? Math.abs(culledStops - fullStops) : null, regionMaxDiffStops, regions }
   }
 
   /**

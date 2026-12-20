@@ -49,6 +49,10 @@ import { readStoredFlag, subscribePreference, subscribeReset } from '../settings
  *  - mapLampShadows, mapLampGobos: the lamp loop's static shadow tile taps and gobo taps (mapTerms3d uMapTermsC.x, .y)
  *  - mapCull: on by default; on, the instanced map batches and their prepass and back siblings draw the main scene
  *    pass from their own list, the hidden placed objects' entries at 0 (`mapCull3d`); off, three's list
+ *  - meterCull: off by default (docs/FRAME-RATE.md section 0, Round 4); on, the exposure meter's draw
+ *    (`autoExposure3d`'s 192 x 108 lighting-only image) reads the instanced batches' culled list for
+ *    this frame's camera (`mapCull3d` `withMeterPass`) instead of three's full one, so the metered
+ *    frame's ~200 extra calls and ~20M extra triangles drop to the main pass's culled ones
  *  - hudHold: off by default, a diagnostic only (docs/FRAME-RATE.md, Round 1's HUD ceiling); on, the
  *    shield screen, the reticle and the scope sight screen keep their last completed paint and skip new
  *    paints (and so their uploads and shield readbacks) while the replay goes on: the HUD freezes
@@ -103,6 +107,7 @@ export interface PerfToggles {
   mapLampShadows: boolean
   mapLampGobos: boolean
   mapCull: boolean
+  meterCull: boolean
   hudHold: boolean
   exposureFreeze: boolean
   exposureDiscard: boolean
@@ -151,6 +156,7 @@ export const PERF_TOGGLES_DEFAULT: Readonly<PerfToggles> = Object.freeze({
   // On by default from 2026-12-18 (Jordan): the instanced batches' own draw list (`mapCull3d`), every map's
   // batches registered (plants, Forge layer batches); off draws three's list.
   mapCull: true,
+  meterCull: false,
   hudHold: false,
   exposureFreeze: false,
   exposureDiscard: false,
@@ -158,7 +164,7 @@ export const PERF_TOGGLES_DEFAULT: Readonly<PerfToggles> = Object.freeze({
   pixelRatio: null,
 })
 
-const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'mapCull', 'hudHold', 'exposureFreeze', 'exposureDiscard', 'shieldSurface'] as const
+const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'mapCull', 'meterCull', 'hudHold', 'exposureFreeze', 'exposureDiscard', 'shieldSurface'] as const
 
 /** The pixel ratios accepted from the console. */
 const RATIO_MIN = 0.25

@@ -29,6 +29,13 @@ describe('perfToggles3d', () => {
     expect(readPerfToggles({ mapCull: 'no' }, fresh()).mapCull).toBe(true)
   })
 
+  it('reads the meter cull knob, off by default', () => {
+    expect(PERF_TOGGLES_DEFAULT.meterCull).toBe(false)
+    expect(readPerfToggles({}, fresh()).meterCull).toBe(false)
+    expect(readPerfToggles({ meterCull: true }, fresh()).meterCull).toBe(true)
+    expect(readPerfToggles({ meterCull: 'no' }, fresh()).meterCull).toBe(false)
+  })
+
   it('reads the map shading knobs, on by default, into the shared uniforms', () => {
     const keys = ['mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos'] as const
     for (const k of keys) expect(PERF_TOGGLES_DEFAULT[k]).toBe(true)

@@ -115,6 +115,39 @@ export function meterTargetStops(lum: ArrayLike<number>, width: number, height: 
   return { stops: m.target / Math.LN2, lnGeo: m.lnGeo - s * Math.LN2 }
 }
 
+/**
+ * meterRegionMeans — the mean of the metered light per region of the meter's 11 x 7 grid, from the
+ * same `lum` array and the same region split `meterExposure` uses (row 0 at the top, its `Math.floor`
+ * boundaries). Pixels that are not finite are skipped, as `meterExposure` skips them; a region with no
+ * metered pixel is NaN. The means are in the array's own unit (no pixel scale): the
+ * `__it3dMeterCompare` keep gate compares two meterings of one view (docs/FRAME-RATE.md section 0,
+ * Round 4), whose ratio a global scale does not move.
+ */
+export function meterRegionMeans(lum: ArrayLike<number>, width: number, height: number): Float64Array {
+  const { cols, rows } = EXPOSURE_GRID
+  const out = new Float64Array(cols * rows)
+  for (let row = 0; row < rows; row++) {
+    const y0 = Math.floor((row * height) / rows)
+    const y1 = Math.floor(((row + 1) * height) / rows)
+    for (let col = 0; col < cols; col++) {
+      const x0 = Math.floor((col * width) / cols)
+      const x1 = Math.floor(((col + 1) * width) / cols)
+      let sum = 0
+      let n = 0
+      for (let y = y0; y < y1; y++) {
+        for (let x = x0; x < x1; x++) {
+          const v = lum[y * width + x]
+          if (!Number.isFinite(v)) continue
+          sum += v
+          n++
+        }
+      }
+      out[row * cols + col] = n === 0 ? Number.NaN : sum / n
+    }
+  }
+  return out
+}
+
 const LAST = EXPOSURE_BUCKETS - 1
 
 /** The luminance at fraction `p` of a region's cumulative histogram, interpolated in its bucket. */

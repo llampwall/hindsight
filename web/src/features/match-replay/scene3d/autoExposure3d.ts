@@ -46,9 +46,9 @@ import { meterSkyLayer } from './atmosphere3d'
 import { clampTarget, FluctuationWindow, meterTargetStops, stepExposure, TargetEase, type ExposureLaw } from './autoExposure3d_logic'
 import { isSkyDome, setSkyDomeMeter } from './skyDome3d'
 
-/** The metered image: 16:9, 192 x 108 (about 17 x 15 pixels per region). */
-const METER_W = 192
-const METER_H = 108
+/** The metered image: 16:9, 192 x 108 (about 17 x 15 pixels per region). Exported for the region grid's readers (`meterRegionMeans`, `__it3dMeterCompare`). */
+export const METER_W = 192
+export const METER_H = 108
 /**
  * One metering at most every this many ms of wall time (was every 6th drawn frame, 100 ms at 60 Hz):
  * on the wall clock so a faster display does not meter more often, and a paused, orbited view still
@@ -361,6 +361,74 @@ export class AutoExposure3d {
    */
   landRead(): void {
     if (this.sync) this.land(this.sync)
+  }
+
+  /**
+   * debugMeter — the `window.__it3dMeterCompare` keep gate's read (docs/FRAME-RATE.md section 0,
+   * Round 4): draws this frame's lighting-only image and reads it back with a blocking read
+   * (`getBufferSubData` before the copy passes stalls until it is done, as `landRead` waits),
+   * metering it with the same `meterTargetStops` the screen's meter uses. The meter's own state is
+   * never touched: no target pushed, `lastMeterMs` unmoved, the draw numbering and any read in flight
+   * (its pixel buffer and fence) left alone — the read goes through a pixel buffer made and freed
+   * here. Returns the stops (null when nothing meters, as `meterTargetStops`) and the metered light
+   * per pixel in this view's unit, row 0 at the top, as `measure` fills `lum`.
+   */
+  debugMeter(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, lightingOnly: (on: boolean) => void, sky: THREE.Object3D | null = null): { stops: number | null; lum: Float32Array } {
+    const gl = renderer.getContext() as WebGL2RenderingContext
+    const previousTarget = renderer.getRenderTarget()
+    const clearAlpha = renderer.getClearAlpha()
+    const background = scene.background
+    const skyShown = sky?.visible ?? false
+    const dome = sky !== null && isSkyDome(sky)
+    const pixels = new Float32Array(METER_W * METER_H * 4)
+    const lum = new Float32Array(METER_W * METER_H)
+    let pbo: WebGLBuffer | null = null
+    lightingOnly(true)
+    try {
+      scene.background = null
+      if (dome) setSkyDomeMeter(sky, true)
+      else if (sky) sky.visible = false
+      renderer.setClearAlpha(0)
+      renderer.setRenderTarget(this.target3d)
+      renderer.clear()
+      renderer.render(scene, camera)
+      meterSkyLayer(renderer, camera)
+      pbo = gl.createBuffer()
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo)
+      gl.bufferData(gl.PIXEL_PACK_BUFFER, pixels.byteLength, gl.STREAM_READ)
+      gl.readPixels(0, 0, METER_W, METER_H, gl.RGBA, gl.FLOAT, 0)
+      gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, pixels) // the blocking read: stalls until the copy is done
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
+    } finally {
+      lightingOnly(false)
+      if (dome) setSkyDomeMeter(sky, false)
+      if (sky) sky.visible = skyShown
+      scene.background = background
+      renderer.setClearAlpha(clearAlpha)
+      renderer.setRenderTarget(previousTarget)
+      if (pbo) gl.deleteBuffer(pbo)
+    }
+    for (let y = 0; y < METER_H; y++) {
+      // Rows come bottom first; the meter wants row 0 at the top (as `measure`).
+      const src = (METER_H - 1 - y) * METER_W
+      for (let x = 0; x < METER_W; x++) {
+        const i = (src + x) * 4
+        lum[y * METER_W + x] = meteredLight(pixels[i], pixels[i + 3])
+      }
+    }
+    let stops: number | null
+    if (this.fixedTarget !== null) stops = this.fixedTarget / Math.LN2 // the level runs no meter (`measure`)
+    else {
+      // The same S the screen's meter would use (`measure`): the exposure the view is drawn at, NaN
+      // on a snap's first fresh meter (the fixed point iterates from 0).
+      const S = this.snapOnFresh ? Number.NaN : this.current / Math.LN2
+      const k = Math.exp(UNIT_OFFSET)
+      const gameLum = new Float32Array(lum.length)
+      for (let i = 0; i < lum.length; i++) gameLum[i] = lum[i] * k
+      const m = meterTargetStops(gameLum, METER_W, METER_H, S, this.sensitivity, this.screenBrightness)
+      stops = m && Number.isFinite(m.stops) ? m.stops : null
+    }
+    return { stops, lum }
   }
 
   /**

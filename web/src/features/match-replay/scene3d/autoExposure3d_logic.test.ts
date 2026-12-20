@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it } from 'vitest'
 
-import { clampTarget, FLUCTUATION_RING, FluctuationWindow, fluctuationAllows, GLOBAL_AUTO_EXPOSURE_OFFSET, meterExposure, meterTargetStops, smoothEase, stepExposure, TargetEase, type ExposureMeterParams } from './autoExposure3d_logic'
+import { clampTarget, FLUCTUATION_RING, FluctuationWindow, fluctuationAllows, GLOBAL_AUTO_EXPOSURE_OFFSET, meterExposure, meterRegionMeans, meterTargetStops, smoothEase, stepExposure, TargetEase, type ExposureMeterParams } from './autoExposure3d_logic'
 
 const W = 44
 const H = 28
@@ -93,6 +93,37 @@ describe('meterTargetStops — the game\'s law (material 0017f091, cfxs sensitiv
     // Sensitivity 0 meters the geometric mean; the screen brightness adds its stops.
     expect(Math.abs(meterTargetStops(img, MW, MH, Number.NaN, 0)!.stops - geo)).toBeLessThan(0.3)
     expect(meterTargetStops(img, MW, MH, m.stops, 1, 0.25)!.stops).toBeCloseTo(meterTargetStops(img, MW, MH, m.stops, 1, 0)!.stops + 0.25, 9)
+  })
+})
+
+describe('meterRegionMeans — the keep gate\'s per-region means', () => {
+  const MW = 192
+  const MH = 108
+
+  it('a uniform image gives 77 equal means', () => {
+    const means = meterRegionMeans(new Float32Array(MW * MH).fill(0.25), MW, MH)
+    expect(means).toHaveLength(77)
+    for (let r = 0; r < means.length; r++) expect(means[r]).toBeCloseTo(0.25, 12)
+  })
+
+  it('skips NaN pixels, as meterExposure skips them; an empty region is NaN', () => {
+    const img = new Float32Array(MW * MH).fill(2)
+    img[0] = Number.NaN // one pixel of region 0
+    const means = meterRegionMeans(img, MW, MH)
+    expect(means[0]).toBeCloseTo(2, 12) // the NaN pixel is skipped, the rest all meter 2
+    const none = meterRegionMeans(new Float32Array(MW * MH).fill(Number.NaN), MW, MH)
+    for (let r = 0; r < none.length; r++) expect(none[r]).toBeNaN()
+  })
+
+  it('splits by meterExposure\'s own boundaries', () => {
+    // Column 0 spans [0, floor(192/11)); light it at 1, the rest at 4: every region's mean is its column's.
+    const x0 = Math.floor(MW / 11)
+    const img = Float32Array.from({ length: MW * MH }, (_, i) => (i % MW < x0 ? 1 : 4))
+    const means = meterRegionMeans(img, MW, MH)
+    for (let row = 0; row < 7; row++) {
+      expect(means[row * 11]).toBeCloseTo(1, 12)
+      for (let col = 1; col < 11; col++) expect(means[row * 11 + col]).toBeCloseTo(4, 12)
+    }
   })
 })
 

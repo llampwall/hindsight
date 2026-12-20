@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 
 import { batchedSibling } from './depthPrepass3d'
 import { LevelBatch } from './levelBatch3d'
-import { applyForce, batchInventory, beginMapCullCapture, culledCounts, cullUnits, endMapCullCapture, mapCullState, mapCullWanted, registerCullBatch, sizeClass, unregisterCullBatch, withMainScenePass, type BatchPlacements } from './mapCull3d'
+import { applyForce, batchInventory, beginMapCullCapture, culledCounts, cullUnits, endMapCullCapture, mapCullState, mapCullWanted, onAfterMainPass, registerCullBatch, sizeClass, unregisterCullBatch, withMainScenePass, withMeterPass, type BatchPlacements } from './mapCull3d'
 
 type Inner = { _multiDrawCounts: Int32Array; _multiDrawStarts: Int32Array; _multiDrawCount: number; _indirectTexture: THREE.DataTexture }
 
@@ -46,6 +46,7 @@ afterEach(() => {
   for (const b of made.splice(0)) unregisterCullBatch(b)
   mapCullState.enabled = false
   mapCullState.mainPass = false
+  mapCullState.meterPass = false
 })
 
 function setup() {
@@ -144,6 +145,75 @@ describe('LevelBatch draw counts', () => {
     })).toThrow('boom')
     expect(mapCullState.mainPass).toBe(false)
     expect(counts(batch)).toEqual([12, 12, 12])
+  })
+})
+
+describe('the exposure meter pass (withMeterPass)', () => {
+  afterEach(() => endMapCullCapture())
+
+  it('arms the swap for an armed target: the meter draws the culled list', () => {
+    const { batch } = setup()
+    applyForce(cullUnits, { hideAll: true })
+    withMeterPass(() => {
+      before(batch)
+      expect(counts(batch)).toEqual([0, 0, 0])
+    })
+    // Three's list is untouched outside the pass.
+    expect(counts(batch)).toEqual([12, 12, 12])
+  })
+
+  it('disarms after: the flag is down and the next draw reads three\'s list', () => {
+    const { batch } = setup()
+    applyForce(cullUnits, { hideAll: true })
+    withMeterPass(() => {
+      before(batch)
+      expect(counts(batch)).toEqual([0, 0, 0])
+    })
+    expect(mapCullState.meterPass).toBe(false)
+    before(batch) // armed again by its own onBeforeRender, but no pass flag: three's list
+    expect(counts(batch)).toEqual([12, 12, 12])
+  })
+
+  it('never runs the after-main-pass hooks, and leaves mainPass down', () => {
+    applyForce(cullUnits, {})
+    const { batch } = setup()
+    let afterPasses = 0
+    const off = onAfterMainPass(() => { afterPasses++ })
+    try {
+      withMeterPass(() => {
+        before(batch)
+        expect(mapCullState.mainPass).toBe(false)
+        expect(counts(batch)).toEqual([12, 12, 12])
+      })
+      expect(afterPasses).toBe(0)
+      withMainScenePass(() => {})
+      expect(afterPasses).toBe(1)
+    } finally {
+      off()
+    }
+  })
+
+  it('restores the flag and three\'s list after a throw', () => {
+    const { batch } = setup()
+    applyForce(cullUnits, { hideAll: true })
+    expect(() => withMeterPass(() => {
+      before(batch)
+      expect(counts(batch)).toEqual([0, 0, 0])
+      throw new Error('boom')
+    })).toThrow('boom')
+    expect(mapCullState.meterPass).toBe(false)
+    expect(counts(batch)).toEqual([12, 12, 12])
+  })
+
+  it('never swaps while the clip export captures', () => {
+    const { batch } = setup()
+    applyForce(cullUnits, { hideAll: true })
+    beginMapCullCapture()
+    withMeterPass(() => {
+      before(batch)
+      expect(counts(batch)).toEqual([12, 12, 12])
+    })
+    endMapCullCapture()
   })
 })
 

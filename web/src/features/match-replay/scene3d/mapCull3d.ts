@@ -14,11 +14,14 @@
  * gl_DrawID still finds the right instance; only the hidden objects' triangles drop.
  *
  * Nothing of three's is ever written: `LevelBatch` keeps three's counts behind an accessor and hands
- * ours out only while (a) `withMainScenePass` runs (the pass driver, `postFx3d`'s scene pass, sets it
- * around that one render, try/finally), (b) the knob is on, and (c) a main-list `onBeforeRender` ran
- * for the batch in this pass (`armed`: a shadow render calls it with no scene, and the shadow map
- * renders before any main draw, so a shadow draw inside the pass still reads three's list). An
- * exception anywhere leaves three's list untouched: there is nothing to restore.
+ * ours out only while (a) `withMainScenePass` or `withMeterPass` runs (the pass driver, `postFx3d`'s
+ * scene pass, sets it around that one render, try/finally; the exposure meter's own render sets the
+ * meter pass around its one render with the console's `meterCull` knob on), (b) the knob is on, and
+ * (c) a main-list `onBeforeRender` ran for the batch in this pass (`armed`: a shadow render calls it
+ * with no scene, and the shadow map renders before any main draw, so a shadow draw inside the pass
+ * still reads three's list). An exception anywhere leaves three's list untouched: there is nothing to
+ * restore. Only the counts swap: the pyramid test's draws (`onAfterMainPass`) run after the main pass
+ * alone, never after the meter's.
  *
  * Visibility is per placed object (a unit), never per instance id: a placed object is one instance in
  * each batch its primitives joined, and the level pick changes its geometry or hides it there; our
@@ -36,6 +39,12 @@ export const mapCullState = {
   enabled: false,
   /** Inside the main scene pass's render (`withMainScenePass`). */
   mainPass: false,
+  /**
+   * Inside the exposure meter's render (`withMeterPass`, the console's `meterCull` knob): the same
+   * count swap as the main pass, so the meter draws this frame's camera's culled list. The
+   * after-main-pass hooks (the pyramid test's draws) never run for it, and the pyramid is not touched.
+   */
+  meterPass: false,
   /** The console forced the flags (`__it3dMapCull.force`): the pyramid test rests until `clear()`. */
   forced: false,
   /** The console froze the test (`__it3dMapCull.freeze`): flags kept, nothing tested, until `unfreeze()`. */
@@ -104,9 +113,30 @@ export function withMainScenePass<T>(render: () => T): T {
   return out
 }
 
+/**
+ * withMeterPass runs `render` (the exposure meter's one render, `autoExposure3d`'s `drawMeter`) with
+ * the meter pass flag up: the batches' counts swap exactly as in the main scene pass (`swapActive`),
+ * so the meter draws this frame's camera's culled list instead of three's full one. The after-main-pass
+ * hooks (the pyramid test's draws) never run here and the pyramid is not touched: the meter's render
+ * draws on the meter target alone, on the camera's own layers (never the prepass layer the depth
+ * prepass and the pyramid's hook live on, so its blit cannot run for it either).
+ */
+export function withMeterPass<T>(render: () => T): T {
+  for (const t of targets) t.armed = false
+  mapCullState.meterPass = true
+  let out: T
+  try {
+    out = render()
+  } finally {
+    mapCullState.meterPass = false
+    for (const t of targets) t.armed = false
+  }
+  return out
+}
+
 /** swapActive: whether `target`'s draw now reads our list. */
 export function swapActive(target: CullTarget): boolean {
-  return mapCullState.enabled && !mapCullState.capturing && mapCullState.mainPass && target.armed
+  return mapCullState.enabled && !mapCullState.capturing && (mapCullState.mainPass || mapCullState.meterPass) && target.armed
 }
 
 /** The placed objects (units) and their visible flags, shared by every batch of the loaded map. */

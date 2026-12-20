@@ -62,7 +62,7 @@ interface BatchedInner {
  * whose draw counts are our culled ones for the main scene pass (`mapCull3d`).
  */
 export class LevelBatch extends THREE.BatchedMesh implements CullTarget {
-  /** A main-list onBeforeRender ran for this batch in this main pass (`mapCull3d` swapActive). */
+  /** A main-list onBeforeRender ran for this batch in this pass, main or meter (`mapCull3d` swapActive). */
   armed = false
   /** Bumped whenever three rebuilt its list (our counts follow it). */
   listVersion = 0
