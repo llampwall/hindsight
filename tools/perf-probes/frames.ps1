@@ -106,7 +106,10 @@ $others = foreach ($p in Get-Process) {
 }
 $otherCores = [Math]::Round(($others | Measure-Object Cores -Sum).Sum, 2)
 $top = ($others | Sort-Object Cores -Descending | Select-Object -First 4 | ForEach-Object { '{0} {1:N2}' -f $_.Name, $_.Cores }) -join ', '
-$loadLine = "other load $otherCores cores ($top)" + $(if ($otherCores -gt 1) { ' CONFOUNDED' } else { '' })
+# CONFOUNDED is the total (this PC idles near 1 core of other load); DISTURBED is one outside process at
+# half a core or more over the window (a compile, a script), which frames-ab.ps1 retakes.
+$oneMax = ($others | Measure-Object Cores -Maximum).Maximum
+$loadLine = "other load $otherCores cores ($top)" + $(if ($otherCores -gt 1) { ' CONFOUNDED' } else { '' }) + $(if ($oneMax -ge 0.5) { ' DISTURBED' } else { '' })
 Save-State (Join-Path $Out "$Label.state-after.txt")
 $json = node $t eval 'window.__it3dFrames.json()'
 $after = node $t eval "(window.__it3dLateLinks?.list?.length ?? null)"
