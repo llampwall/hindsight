@@ -155,7 +155,7 @@ import { WeaponCharms } from './weaponCharm3d'
 import { indexReads } from './indexField3d'
 import { beginGenCatchUp, endGenCatchUp } from './particleGenerators3d'
 import { readRedReticle, type HeldWeapon } from './redReticle3d'
-import { containedBox, uvRectOf, type HudLightSource } from './hudLight3d'
+import { containedBox, lightRectOf, uvRectOf, type HudLightSource, type LinearPlacement } from './hudLight3d'
 import type { FilmAllegiance } from '@/lib/replay/filmAllegiance'
 import { ExposureStep } from '../ui/idleDraw'
 import { landShieldReadbacks } from '../ui/shieldLightGpu'
@@ -2625,9 +2625,9 @@ export class ReplayScene3d implements Replay3DExportSource {
     },
   )
   /** The last `hudLight` call of each source, so a settled resize can lay it again. */
-  private readonly hudLightArgs = new Map<HudLightSource, { canvas: HTMLCanvasElement; over: Element; gain: number; cover: HTMLCanvasElement | null }>()
+  private readonly hudLightArgs = new Map<HudLightSource, { canvas: HTMLCanvasElement; over: Element; gain: number; cover: HTMLCanvasElement | null; linear: LinearPlacement | null }>()
   private refreshHudLight(): void {
-    for (const [source, a] of this.hudLightArgs) this.hudLight(source, a.canvas, a.over, a.gain, a.cover)
+    for (const [source, a] of this.hudLightArgs) this.hudLight(source, a.canvas, a.over, a.gain, a.cover, a.linear)
   }
 
   /** holdSize: an on-screen size reported during an export, applied when the export ends. */
@@ -3288,15 +3288,17 @@ export class ReplayScene3d implements Replay3DExportSource {
    * canvas it belongs to), at `gain` (the HUD Opacity); a null canvas clears it. `cover`: the source's
    * covering layer, laid on the scene under its light in the same pass (the sight screen composited as
    * the game's UI surface, `paintReticleScreen`'s `inOrder`); null: none. A resting view is woken to
-   * draw the change.
+   * draw the change. `linear`: `canvas` is a float16 layer of premultiplied linear light placed there
+   * in `over`'s device pixels (the `scopeLinear` knob, `HudLightPass.set`'s linear mode).
    */
-  hudLight(source: HudLightSource, canvas: HTMLCanvasElement | null, over: Element | null, gain: number, cover: HTMLCanvasElement | null = null): void {
+  hudLight(source: HudLightSource, canvas: HTMLCanvasElement | null, over: Element | null, gain: number, cover: HTMLCanvasElement | null = null, linear: LinearPlacement | null = null): void {
     const gl = this.renderer.domElement
     const rect = canvas && over ? uvRectOf(over.getBoundingClientRect(), containedBox(gl.getBoundingClientRect(), gl.width, gl.height)) : null
-    if (canvas && over) this.hudLightArgs.set(source, { canvas, over, gain, cover })
+    const lightRect = rect && canvas && linear ? lightRectOf(rect, linear.x, linear.y, linear.viewW, linear.viewH, canvas.width, canvas.height) : null
+    if (canvas && over) this.hudLightArgs.set(source, { canvas, over, gain, cover, linear })
     else this.hudLightArgs.delete(source)
     const was = this.post.hudLight.active
-    this.post.hudLight.set(source, canvas, rect, gain, cover)
+    this.post.hudLight.set(source, canvas, rect, gain, cover, lightRect)
     if (was || this.post.hudLight.active) window.__it3dWake?.()
   }
   /**

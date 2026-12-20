@@ -19,7 +19,13 @@
  *  - the GPU results matched to the frame that ISSUED them (`gpu`, and `gpu.<pass>`), written when the
  *    queries land a few frames later. The frame timer and the pass timer alternate frames (one
  *    TIME_ELAPSED query at a time), so a row has one or the other, never both; a disjoint or broken
- *    frame stays blank. `cpu.<pass>`: the main thread's own time per pass on every recorded frame.
+ *    frame stays blank. `cpu.<pass>`: the main thread's own time per pass on every recorded frame;
+ *  - Round 5's attribution (docs/FRAME-RATE.md): `scopeHold` (the knob, 1/0); the scope paint's light
+ *    layer steps summed over the frame's scope paints (`scopeReadMs`, `scopeEncodeMs`, `scopePutMs`,
+ *    `scopeDrawMs`, `scopeBoxPx`: `paintReticleScreen`'s `LightStats`); the depth pyramid's readback
+ *    parts as its `frame()` step takes them (`pyramidIssueMs`, `pyramidPollMs`, `pyramidReadMs`: what
+ *    ran since the previous step, so the readPixels issue and the fence poll land one row after the
+ *    frame that ran them); the HUD light pass's canvas uploads per slot (`up.<source>.ms`, `.px`).
  *
  * Off by default: the hooks cost one boolean check each and nothing is allocated. `start(frames)`
  * allocates the columns once (NaN = blank), the record stops by itself when full, `data()` returns it
@@ -31,6 +37,7 @@
  * landing (`atId` never checks `active`); `status()` says when the record is `done`. `data().meta`
  * carries `firstFilm`, `lastFilm`, `untilFilm` and `drained`.
  */
+import { HUD_LIGHT_SOURCES } from './hudLightSources3d'
 import { PASS_COST_NAMES, PROFILE_STEPS, type PassCostName } from './renderProfile3d'
 
 /** The HUD paints the record times apart. */
@@ -40,14 +47,17 @@ const BASE_COLUMNS = [
   'id', 'raf', 'gap', 'callbacks', 'film', 'script', 'render', 'readback',
   ...PROFILE_STEPS.map((s) => `step.${s}`),
   'hudShieldMs', 'hudShieldN', 'hudShieldDone', 'hudShieldBehind', 'hudReticleMs', 'hudReticleN', 'hudScopeMs', 'hudScopeN', 'hudHold',
+  'scopeHold', 'scopeReadMs', 'scopeEncodeMs', 'scopePutMs', 'scopeDrawMs', 'scopeBoxPx',
+  'pyramidIssueMs', 'pyramidPollMs', 'pyramidReadMs',
   'metered', 'tick', 'seeked', 'calls', 'tris', 'newPrograms', 'bufW', 'bufH', 'gpu',
 ] as const
 
-/** Every column, in order: the base ones, then `gpu.<pass>` and `cpu.<pass>` for each pass. */
+/** Every column, in order: the base ones, `gpu.<pass>` and `cpu.<pass>` for each pass, then `up.<source>.ms` and `.px` for each HUD light slot. */
 export const FRAME_COLUMNS: readonly string[] = [
   ...BASE_COLUMNS,
   ...PASS_COST_NAMES.map((p) => `gpu.${p}`),
   ...PASS_COST_NAMES.map((p) => `cpu.${p}`),
+  ...HUD_LIGHT_SOURCES.flatMap((s) => [`up.${s}.ms`, `up.${s}.px`]),
 ]
 
 const COL = Object.fromEntries(FRAME_COLUMNS.map((c, i) => [c, i])) as Record<string, number>

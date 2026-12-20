@@ -1510,19 +1510,47 @@ export function encodeLight(src: ArrayLike<number>, scale: number, out: Uint8Cla
   }
 }
 
-type Layer = { c: HTMLCanvasElement; g: CanvasRenderingContext2D; f16: boolean }
+export type Layer = { c: HTMLCanvasElement; g: CanvasRenderingContext2D; f16: boolean }
 let lightLayer: Layer | null = null
 let lightOut: Layer | null = null
-const layerOf = (prev: Layer | null, w: number, h: number, f16: boolean): Layer | null => {
+/** layerOf: a grow-only canvas of at least `w` x `h`; `readable` false makes it GPU-backed (no `willReadFrequently`), never to be read back. */
+const layerOf = (prev: Layer | null, w: number, h: number, f16: boolean, readable = true): Layer | null => {
   if (prev && prev.c.width >= w && prev.c.height >= h) return prev
   const c = prev?.c ?? document.createElement('canvas')
   c.width = Math.max(w, prev?.c.width ?? 0)
   c.height = Math.max(h, prev?.c.height ?? 0)
-  const settings = { willReadFrequently: true, ...(f16 ? { colorType: 'float16' } : {}) } as CanvasRenderingContext2DSettings
+  const settings = { ...(readable ? { willReadFrequently: true } : {}), ...(f16 ? { colorType: 'float16' } : {}) } as CanvasRenderingContext2DSettings
   const g = c.getContext('2d', settings)
   if (!g) return null
   const attrs = g.getContextAttributes() as CanvasRenderingContext2DSettings & { colorType?: string }
   return { c, g, f16: attrs.colorType === 'float16' }
+}
+
+/** What `paintReticleScreen` adds its light layer's step times to when given one (`stats`). */
+export interface LightStats {
+  readMs: number
+  encodeMs: number
+  putMs: number
+  drawMs: number
+  boxPx: number
+}
+
+/**
+ * A caller-owned linear light layer (`paintReticleScreen`'s `linear`, the `scopeLinear` knob, docs/FRAME-RATE.md
+ * Round 5 step 1): a float16 canvas WITHOUT `willReadFrequently` (GPU-backed, never read back), grow-only, its
+ * own instance. After a paint, `box` is where the layer's top-left sits in `ctx`'s device pixels (the whole
+ * layer canvas holds the light: premultiplied linear light, cleared outside the box), or null without light.
+ * `unsupported`: the browser gave no float16 context; the paint then takes the readback path.
+ */
+export interface LinearLight {
+  layer: Layer | null
+  unsupported: boolean
+  box: { x: number; y: number; w: number; h: number } | null
+}
+
+/** linearLight: an empty caller-owned linear light layer (`LinearLight`). */
+export function linearLight(): LinearLight {
+  return { layer: null, unsupported: false, box: null }
 }
 
 /**
@@ -1547,8 +1575,16 @@ const layerOf = (prev: Layer | null, w: number, h: number, f16: boolean): Layer 
  * rgb, Library hud-reticle.md): a covering primitive drawn after an additive one takes that light
  * away by its alpha, one drawn before it leaves it whole. `ctx` then holds the covering layer alone,
  * for the 3D pass to lay under the light (`hudLight3d`), never over it.
+ *
+ * `stats`: when given (the frame record, docs/FRAME-RATE.md Round 5), the light layer's steps are timed
+ * and ADDED to it: the layer's read (`readMs`), its encode (`encodeMs`), the encoded put (`putMs`), the
+ * draw into `light` (`drawMs`) and the box's pixels (`boxPx`). Without it, no timing call is made.
+ *
+ * `linear`: the light goes into the caller's own float16 layer (`LinearLight`) and stays there for the
+ * 3D pass to take as a half-float texture (`hudLight3d`'s linear mode): no read, encode, put or draw into
+ * `light`. `light` must still be given (it gets the light if the browser has no float16 context).
  */
-export function paintReticleScreen(ctx: CanvasRenderingContext2D, prims: readonly ReticlePrim[], cx: number, cy: number, k: number, images: (bitmap: string) => (CanvasImageSource & { width: number; height: number }) | null | undefined, light?: CanvasRenderingContext2D | null, inOrder = false): boolean {
+export function paintReticleScreen(ctx: CanvasRenderingContext2D, prims: readonly ReticlePrim[], cx: number, cy: number, k: number, images: (bitmap: string) => (CanvasImageSource & { width: number; height: number }) | null | undefined, light?: CanvasRenderingContext2D | null, inOrder = false, stats?: LightStats, linear?: LinearLight): boolean {
   const path = (g: CanvasRenderingContext2D, pts: readonly number[], closed: boolean) => {
     g.beginPath()
     for (let i = 0; i < pts.length; i += 2) {
@@ -1645,21 +1681,32 @@ export function paintReticleScreen(ctx: CanvasRenderingContext2D, prims: readonl
   }
   const additive = prims.some((p) => p.additive)
   const box = lightBox(prims, cx, cy, k, images, ctx.getTransform(), ctx.canvas.width, ctx.canvas.height)
-  const layer = box && typeof document !== 'undefined' ? (lightLayer = layerOf(lightLayer, box.w, box.h, true)) : null
-  const out = layer && box ? (lightOut = layerOf(lightOut, box.w, box.h, false)) : null
+  // The caller's own float16 layer (`linear`), GPU-backed; without float16 the readback path below.
+  let own: Layer | null = null
+  if (linear) {
+    linear.box = null
+    if (box && !linear.unsupported && typeof document !== 'undefined') {
+      own = linear.layer = layerOf(linear.layer, box.w, box.h, true, false)
+      if (!own?.f16) { linear.unsupported = true; linear.layer = own = null }
+    }
+  }
+  const layer = own ?? (box && typeof document !== 'undefined' ? (lightLayer = layerOf(lightLayer, box.w, box.h, true)) : null)
+  const out = own ? null : layer && box ? (lightOut = layerOf(lightOut, box.w, box.h, false)) : null
   for (const p of prims) if (!p.additive) draw(ctx, p, false)
-  if (!layer || !out) {
+  if (!layer || (!out && !own)) {
     if (light) { light.save(); light.setTransform(ctx.getTransform()) }
     for (const p of prims) if (p.additive) draw(light ?? ctx, p, false)
     light?.restore()
   }
-  if (layer && out && box) {
+  if (layer && (out || own) && box) {
     // The layer has the canvas's transform, moved to the light's box.
     const t = ctx.getTransform()
     const g = layer.g
     g.setTransform(1, 0, 0, 1, 0, 0)
     g.globalCompositeOperation = 'source-over'
-    g.clearRect(0, 0, box.w, box.h)
+    // The caller's layer is taken whole as a texture: all of it cleared, not only the box.
+    if (own) g.clearRect(0, 0, own.c.width, own.c.height)
+    else g.clearRect(0, 0, box.w, box.h)
     g.setTransform(t.a, t.b, t.c, t.d, t.e - box.x, t.f - box.y)
     g.lineJoin = 'round'
     g.lineCap = 'butt'
@@ -1668,12 +1715,24 @@ export function paintReticleScreen(ctx: CanvasRenderingContext2D, prims: readonl
       if (p.additive) draw(g, p, true)
       else if (inOrder && !p.multiply) drawPrim(g, p, true, 'destination-out')
     }
+    if (own && linear) {
+      // Left in the caller's layer for the 3D pass (`hudLight3d` linear mode): no readback.
+      g.setTransform(1, 0, 0, 1, 0, 0)
+      linear.box = box
+      ctx.restore()
+      return additive
+    }
+    if (!out) { ctx.restore(); return additive }
+    let ts = stats ? performance.now() : 0
     const read = layer.f16
       ? (g.getImageData(0, 0, box.w, box.h, { pixelFormat: 'rgba-float16' } as ImageDataSettings).data as ArrayLike<number>)
       : g.getImageData(0, 0, box.w, box.h).data
+    if (stats) { const n = performance.now(); stats.readMs += n - ts; ts = n }
     const px = out.g.createImageData(box.w, box.h)
     encodeLight(read, layer.f16 ? 1 : 255, px.data)
+    if (stats) { const n = performance.now(); stats.encodeMs += n - ts; ts = n }
     out.g.putImageData(px, 0, 0)
+    if (stats) { const n = performance.now(); stats.putMs += n - ts; ts = n; stats.boxPx += box.w * box.h }
     if (light) {
       // The caller adds it over the scene (the viewer's 3D output pass, `hudLight3d`).
       light.save()
@@ -1682,6 +1741,7 @@ export function paintReticleScreen(ctx: CanvasRenderingContext2D, prims: readonl
       light.globalAlpha = 1
       light.drawImage(out.c, 0, 0, box.w, box.h, box.x, box.y, box.w, box.h)
       light.restore()
+      if (stats) stats.drawMs += performance.now() - ts
     } else {
       // Onto the frame (the export): added in linear light, as the game's composite does.
       const frame = ctx.getImageData(box.x, box.y, box.w, box.h)

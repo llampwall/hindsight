@@ -85,6 +85,28 @@ test('the metered groups split the scored rows: metered, right after a metered o
   assert.deepEqual(s.plain, { count: 1, gapMean: 10, lateShare: 0 })
 })
 
+test('long gaps and the scope paint sums: gaps over 33.33 ms counted, scope columns summed over scored rows, absent columns read 0', () => {
+  // Rows 0..4 scored; row i carries gap[i+1].
+  const rec = recOf(6, {
+    gap: [null, 10, 34, 40, 33.3, 50],
+    hudScopeMs: [0, 6, 2, 0, 12, 99],
+    scopeReadMs: [0, 4, 1, 0, 8, 99],
+    'up.scope.ms': [0, 1, 0, 0, 1, 99],
+    'up.scope.px': [0, 2e6, 0, 0, 2e6, 99],
+    scopeHold: [0, 0, 0, 0, 0, 0],
+  })
+  const s = analyzeSegment(rec, { name: 'all', from: 0, until: 7 })
+  assert.equal(s.scored, 5)
+  assert.equal(s.longGaps, 3) // 34, 40, 50 (33.3 is not over 33.33)
+  assert.equal(s.scope.paintMs, 20) // row 5 is not scored
+  assert.equal(s.scope.bigPaints, 2)
+  assert.equal(s.scope.readMs, 13)
+  assert.equal(s.scope.encodeMs, 0)
+  assert.equal(s.scope.uploadMs, 2)
+  assert.equal(s.scope.uploadMpx, 4)
+  assert.equal(s.scope.held, false)
+})
+
 test('pairVerdicts: median delta, the direction count (fps higher is better) and the A/A spread', () => {
   const mk = (name, fps, gapP50) => ({
     name,

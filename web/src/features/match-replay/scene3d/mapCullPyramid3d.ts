@@ -56,6 +56,11 @@ import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
 import { DEPTH_PREPASS_LAYER, DEPTH_PREPASS_ORDER } from './depthPrepass3d'
 import { cullRegistrations, cullUnits, mapCullState, onAfterMainPass, setLoopReport, unitBounds } from './mapCull3d'
 import { cameraMove, inflation } from './mapCullLoop3d'
+import { frameColumn, frameRecorder } from './frameRecord3d'
+
+const RECORD_PYRAMID_ISSUE = frameColumn('pyramidIssueMs')
+const RECORD_PYRAMID_POLL = frameColumn('pyramidPollMs')
+const RECORD_PYRAMID_READ = frameColumn('pyramidReadMs')
 
 /** Hidden answers in a row before a unit is dropped (the pyramid answers every unit every test). */
 export const HIDE_AFTER = 2
@@ -361,7 +366,10 @@ export class MapCullPyramid {
   /** The clip export captures this test has seen end (`mapCullState.captureEnds`): a new one is a cut. */
   private captureEnds = mapCullState.captureEnds
   private pyramidMs = 0
-  private readbackMs = 0
+  /** The readback's three parts since the last frame (`readbackMs` is their sum): the readPixels issue, the fence poll, the buffer read. */
+  private issueMs = 0
+  private pollMs = 0
+  private readMs = 0
   private tests = 0
   private answers = 0
   private readonly prevPos = new THREE.Vector3()
@@ -566,7 +574,7 @@ export class MapCullPyramid {
     if (sync) this.inFlight = { sync, frame: this.frameNo, epoch: this.epoch, units: this.units }
     this.tests++
     this.pyramidMs += t1 - t0
-    this.readbackMs += performance.now() - t1
+    this.issueMs += performance.now() - t1
   }
 
   /** poll: the answer in flight, if its fence has passed (never waits). */
@@ -576,17 +584,16 @@ export class MapCullPyramid {
     if (!gl || !f || !this.pack) return
     const t0 = performance.now()
     const status = gl.clientWaitSync(f.sync, 0, 0)
-    if (status === gl.TIMEOUT_EXPIRED) {
-      this.readbackMs += performance.now() - t0
-      return
-    }
+    const t1 = performance.now()
+    this.pollMs += t1 - t0
+    if (status === gl.TIMEOUT_EXPIRED) return
     gl.deleteSync(f.sync)
     this.inFlight = null
     if (status === gl.WAIT_FAILED) return
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pack)
     gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, this.answer)
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
-    this.readbackMs += performance.now() - t0
+    this.readMs += performance.now() - t1
     this.latency += (this.frameNo - f.frame - this.latency) * 0.2
     if (f.epoch !== this.epoch || f.units !== this.units) return
     applyAnswer(this.answer, this.units, this.counts, (u, on) => cullUnits.setVisible(u, on))
@@ -607,9 +614,16 @@ export class MapCullPyramid {
    */
   frame(camera: THREE.Camera, on: boolean): void {
     const pyramidMs = this.pyramidMs
-    const readbackMs = this.readbackMs
+    const readbackMs = this.issueMs + this.pollMs + this.readMs
+    if (frameRecorder.active) {
+      frameRecorder.set(RECORD_PYRAMID_ISSUE, this.issueMs)
+      frameRecorder.set(RECORD_PYRAMID_POLL, this.pollMs)
+      frameRecorder.set(RECORD_PYRAMID_READ, this.readMs)
+    }
     this.pyramidMs = 0
-    this.readbackMs = 0
+    this.issueMs = 0
+    this.pollMs = 0
+    this.readMs = 0
     this.frameNo++
     this.armed = false
     this.blitted = false

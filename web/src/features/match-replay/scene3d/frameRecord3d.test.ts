@@ -2,9 +2,30 @@
 import { describe, expect, it } from 'vitest'
 
 import { FRAME_COLUMNS, FrameRecorder, frameColumn } from './frameRecord3d'
+import { HUD_LIGHT_SOURCES } from './hudLightSources3d'
 import { PASS_COST_NAMES } from './renderProfile3d'
 
 describe('FrameRecorder', () => {
+  it('has the Round 5 attribution columns, the scope ones right after hudHold', () => {
+    const at = FRAME_COLUMNS.indexOf('hudHold')
+    expect(FRAME_COLUMNS.slice(at + 1, at + 10)).toEqual(['scopeHold', 'scopeReadMs', 'scopeEncodeMs', 'scopePutMs', 'scopeDrawMs', 'scopeBoxPx', 'pyramidIssueMs', 'pyramidPollMs', 'pyramidReadMs'])
+    for (const s of HUD_LIGHT_SOURCES) {
+      expect(frameColumn(`up.${s}.ms`)).toBeGreaterThan(0)
+      expect(frameColumn(`up.${s}.px`)).toBe(frameColumn(`up.${s}.ms`) + 1)
+    }
+    expect(frameColumn('up.scope.ms')).toBe(FRAME_COLUMNS.indexOf('up.scope.ms'))
+  })
+
+  it('adds the scope paints of one frame into its row', () => {
+    const r = new FrameRecorder()
+    r.start(4)
+    r.beginFrame(0, 0)
+    r.add(frameColumn('scopeReadMs'), 1.5)
+    r.add(frameColumn('scopeReadMs'), 2)
+    r.beginFrame(8, 1)
+    expect(r.data().columns.scopeReadMs).toEqual([3.5, null])
+  })
+
   it('records nothing until started, and the hooks are inert', () => {
     const r = new FrameRecorder()
     expect(r.beginFrame(10, 1)).toBe(-1)

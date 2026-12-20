@@ -38,6 +38,7 @@
 import type * as THREE from 'three'
 
 import { levelReflectionValue } from './bakedLightShader'
+import { drawFamily, type DrawFamily } from './drawFamilies3d'
 import { plainRejection } from './plainBatch3d'
 
 /** The hash's fields, in order: what two materials must match for their content to be equal. */
@@ -507,6 +508,10 @@ export interface FrameCensusResult {
   /** The draws grouped by everything that decides whether they could merge (`mergeKeyOf`), each group
    *  priced by its draws' CPU time. Present only with `window.__it3dDrawCensusMerge = true`. */
   merge?: MergeGroupRow[]
+  /** Per (pass, family) over every merge record, before the top-N cut (`aggregateFamilies`); present when `merge` is. */
+  families?: FamilyRow[]
+  /** Per family over every pass (`familyTotals`); present when `merge` is. */
+  familyTotals?: FamilyTotal[]
 }
 
 // ---- the residual-material census (the flag census's merge form, FRAME-RATE.md Round 1) ----
@@ -570,6 +575,8 @@ export interface MergeDrawRecord {
   ms: number
   /** Why the mesh is not a plain-batch candidate (`plainRejection`), 'candidate' when it is one. */
   plain: string
+  /** The draw's family (`drawFamily`, the retained renderer's eligibility rule). */
+  family: DrawFamily
 }
 
 /** One group of the merge census: draws that share a merge key. */
@@ -616,6 +623,50 @@ export function aggregateMerge(records: readonly MergeDrawRecord[], top = MERGE_
     examples: [...g.names.entries()].sort((a, b) => b[1] - a[1]).slice(0, EXAMPLES_N).map(([n]) => n),
     key,
   })).sort((a, b) => b.ms - a.ms).slice(0, top)
+}
+
+/** One (pass, family) row of the merge census, over all its draws. */
+export interface FamilyRow {
+  pass: string
+  family: DrawFamily
+  draws: number
+  ms: number
+  triangles: number
+}
+
+/** One family's total over every pass. */
+export interface FamilyTotal {
+  family: DrawFamily
+  draws: number
+  ms: number
+}
+
+const roundMs = (ms: number) => Math.round(ms * 1000) / 1000
+
+/** aggregateFamilies: the merge records per (pass, family), every record counted (no top-N cut), costliest first. */
+export function aggregateFamilies(records: readonly MergeDrawRecord[]): FamilyRow[] {
+  const rows = new Map<string, FamilyRow>()
+  for (const r of records) {
+    const key = `${r.pass}|${r.family}`
+    let row = rows.get(key)
+    if (!row) rows.set(key, (row = { pass: r.pass, family: r.family, draws: 0, ms: 0, triangles: 0 }))
+    row.draws++
+    row.ms += r.ms
+    row.triangles += r.triangles
+  }
+  return [...rows.values()].map((r) => ({ ...r, ms: roundMs(r.ms), triangles: Math.round(r.triangles) })).sort((a, b) => b.ms - a.ms)
+}
+
+/** familyTotals: the merge records per family over every pass, costliest first. */
+export function familyTotals(records: readonly MergeDrawRecord[]): FamilyTotal[] {
+  const rows = new Map<DrawFamily, FamilyTotal>()
+  for (const r of records) {
+    let row = rows.get(r.family)
+    if (!row) rows.set(r.family, (row = { family: r.family, draws: 0, ms: 0 }))
+    row.draws++
+    row.ms += r.ms
+  }
+  return [...rows.values()].map((r) => ({ ...r, ms: roundMs(r.ms) })).sort((a, b) => b.ms - a.ms)
 }
 
 /**
@@ -1064,6 +1115,7 @@ export function armDrawCensusFrame(renderer: THREE.WebGLRenderer, passSource: Pa
             triangles: trianglesOf(geometry, object),
             ms,
             plain: plainRejection(object) ?? 'candidate',
+            family: drawFamily(object, m0, geometry),
           })
         }
       } catch {
@@ -1128,7 +1180,11 @@ export function armDrawCensusFrame(renderer: THREE.WebGLRenderer, passSource: Pa
       window.__it3dDrawCensusWhy = false
     }
     if (merge) {
-      try { result.merge = aggregateMerge(mergeRecords) } catch { /* the census must never break the draw */ }
+      try {
+        result.merge = aggregateMerge(mergeRecords)
+        result.families = aggregateFamilies(mergeRecords)
+        result.familyTotals = familyTotals(mergeRecords)
+      } catch { /* the census must never break the draw */ }
       window.__it3dDrawCensusMerge = false
     }
     window.__it3dDrawCensusResult = result

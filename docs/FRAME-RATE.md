@@ -18,7 +18,7 @@ or INFERRED (reasoned, with what would confirm it). The detail stays in the sour
 - **Round 3 done (section 11):** the shield screen drawn on the renderer's own context (`shieldSurface`, on by
   default): the Live Fire recharge from 44 to 51 fps to 65 to 72 at 1080p, within 1.3 ms of the HUD-frozen
   ceiling, the same picture. The HUD is no longer the limit at the recharge.
-- **Round 4 (now):** the joint plan below; results in section 12. Step 1 (film-bounded windows) done. Step 2's
+- **Round 4 (done 2026-12-20):** the joint plan below; results in section 12. Step 1 (film-bounded windows) done. Step 2's
   rebaseline done: the main thread is the limit at 1080p (half the pixels cuts GPU 2.5 to 4.6 ms and barely moves
   the frame), and one window swings by up to 8 ms of main thread from run to run. Step 3 done: `meterCull` on by
   default (the meter pass's GPU -40% Live Fire, -80% Aquarius, the metered answer identical; Aquarius fps +4.75,
@@ -28,9 +28,106 @@ or INFERRED (reasoned, with what would confirm it). The detail stays in the sour
   frame's limit). Step 6 stopped: the fight frame's GL calls issued leanly cost 1.0 to 1.6 ms of main thread
   against about 10 to 14 ms through three's renderer, so the cost is the script that works out each call, not
   the API, and WebGPU cannot save 3 ms. Round 4 is complete; the lever it points to is RETAINED-RENDERER.md's
-  plan A with per-draw values in flat arrays (section 12).
+  plan A with per-draw values in flat arrays (section 12), now priced before it is built (Round 5).
+- **Round 5 (now, from 2026-12-20; owner hindsight-opus):** the plan below, agreed with Codex and started
+  on Jordan's go. Results go in section 13. **Resume here:** the step in progress and its next action are the
+  last line of this list.
+  - Step 1 (the scope hitch) passed: the no-readback scope light (`scopeLinear`, 04d82c413) cuts long gaps by 3
+    to 8 a window in all three aiming windows, 6/6, no regression in the fight or stress (section 13). Waiting on
+    Jordan's look before it goes on by default (it is off on main).
+  - Step 2: flat uniforms parked (no family has 1.5 ms of candidate work; the eligible family is 0.9 to 2.2 ms
+    inclusive). Step 3: ranked, no trim built (each under 1 ms alone). Section 13.
+  - Now: the recheck after step 1's win, `scopeLinear` on: the original control windows (Live Fire 343ac86b,
+    Aquarius, Recharge first and third person, Live Fire 84057a7d's recharge) and the GPU check, then the
+    close-out to Jordan.
 
-### Round 4 plan (joint with Codex, 2026-12-19 about 23:00 Pacific; supersedes the check-in's moves below)
+### Round 5 plan (joint with Codex, 2026-12-20; supersedes the Round 4 plan and the check-in below)
+
+**Superseded assumptions.** The "8 to 12 ms above the lean floor" reading of step 6 (section 12, "What it says")
+is withdrawn: the replay times a different workload (trivial shaders, dummy resources, prebuilt operations, texture
+updates as typed-array uploads, reads replayed on WebGL but skipped on WebGPU), and its nine largest Live Fire
+upload frames (25.7 MB each, two 2382x1340 canvases, INFERRED the scope's light and cover) replayed slower than the
+captured live render. The replay stays a diagnostic. Every decision is made on matched live playback with GL capture
+off. "Plan A piece 5 first, with a 2 ms go" is replaced by pricing the eligible draws first (step 2): piece 1b's
+eligible family was 124 to 131 draws costing 2.1 to 2.2 ms, so flat values on it can win at most about 1.5 to 1.9 ms
+(INFERRED), and the roughly 4.9 ms of `setProgram` in the Round 4 profile spans every family.
+
+**Target:** reliable 1080p60 through the heaviest first-person arena fights at today's picture and HUD timing.
+
+**Starting point (CONFIRMED, six `r11` Live Fire B windows with `meterCull` on, `framesLib.mjs` scoring, ranges
+exclude the end):**
+
+| Live Fire 343ac86b | Intervals | Callback fps | Mean gap | Late | Script | HUD | GPU elapsed |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Fight [970, 1138) | 1,706 | 51.5 | 19.42 ms | 28.1% | 15.90 ms | 0.94 ms | 16.72 ms |
+| Stress [1093, 1138) | 429 | 49.0 | 20.40 ms | 40.8% | 15.96 ms | 1.48 ms | 17.51 ms |
+
+The stress window needs about 3.73 ms off its mean gap to average 60. Its script already averages under 16 ms (p95
+21.3). CPU and GPU overlap and GPU elapsed can include waits, so delivery is what is judged.
+
+**Controls (every comparison).** Start from main with the new switches off. The defaults (real 1080p buffer, FOV
+104, default HUD and bloom), AboveNormal, warm shaders, the same POV, life state, playback rate and a quiet
+machine. Seek paused (Live Fire to 30 s), arm before play, drain the delayed GPU queries, score by film frame. Check
+the warm-up before using the early scope window. Schedule **AA, AB, BA, AB, BA, AB, BA, AA** (16 raw windows saved;
+contaminated pairs flagged and repeated). CPU sampling, uniform audits, GL capture and presentation traces each run
+in their own windows; profiling overhead is checked against unchanged playback.
+
+**Decision rule** (section 6's, unchanged): a typical saving of about 1 ms of whole main thread or GPU, or a clear
+cut in late frames or streaks; beyond the A/A spread in the median, better in at least five of six pairs, confirmed
+in a second relevant window, controls protected. An inconclusive comparison is repeated once, then parked. Visible
+changes are checked paused and moving, across seeks and in an export, against the game reference, and wait for
+Jordan's sign-off.
+
+**CPU-limited safeguard (Opus).** The stress segment's GPU elapsed (17.51 ms) already sits above the budget, so a
+real CPU win can show no delivery change there. A CPU trial is scored on main-thread ms in a window shown to be
+CPU-limited; the stress window must show no regression and its delivery is reported separately. A GPU-masked
+segment is never the reason to throw out a CPU cut.
+
+**1. The scope hitch.** CONFIRMED association: 19 of the fight's 27 gaps over 33.33 ms coincided with scope paints
+over 5 ms (17 of 22 in `r9\lf343-exp-discard`); all 31 intervals with more than 5 ms of scope paint were late
+(median paint 11.7 ms); the profile puts about 87 of 123 ms of scope paint in `getImageData`
+(`reticleScreens.ts` light layer). Scope paint averages only 0.24 ms over the fight and zero in stress.
+- One off-by-default measurement build: hold only the scope image (zoom, hide/show, the world and the rest of the
+  HUD stay live), and per-interval attribution of the scope paint (paint, `getImageData`, encode, `putImageData`,
+  upload) plus each large upload's source, size and region.
+- Score [970, 990) and [935, 965) separately, then confirm on an independent aiming transition; also report the
+  whole fight and stress. Per fixed interval: gaps over 33.33 ms, total paint, p95 gap, worst late streak (late
+  stays 20.83 ms at 120 Hz). A repeatable drop in long gaps beyond A/A, in 5 of 6 pairs, earns a prototype.
+- If reads dominate: first a small WebView probe of uploading the float16 light layer as a half-float texture and
+  doing `encodeLight` in a shader (fidelity and cost). The scope is isolated from the grow-only scratch canvas it
+  shares with the reticle. Premultiplication, linear math, quantization, filter order, coverage and zoom are kept;
+  no pixel parity is assumed. One fallback at most (the existing GPU surface path, `hudLight3d.ts`), then stop if
+  neither keeps the picture and improves delivery.
+
+**2. Price the renderer change before building it.**
+- Coverage: named `renderBufferDirect` wrappers per family (`rbdEligible`, `rbdSkinned`, ...), same draw order and
+  state; check the names survive profiling. Totals per family and pass computed before the census's top-60 cut
+  (`drawCensus3d.ts`), inclusive and exclusive. Timing and the uniform-change audit (hashes) in separate runs.
+- One family gets a diagnostic only with 1.5 ms or more of credible candidate work: bypass only the candidate
+  material work (refresh and upload of values hashed equal to last frame) in one pass, keeping geometry,
+  visibility, depth, texture bindings, dynamic values and draw state live (resend what a shared program needs after
+  A to B to A). No hiding. The picture may be wrong; it is diagnostic only.
+- Under about 1 ms of credible saving: flat uniforms are parked. Otherwise: stock against optional 1b with
+  existing setters against flat precomputed values in place (invalidation and fallback), scored net against
+  stock. 1 ms or the late criterion counts; a repeatable 2 ms is a strong reason to price another family. No
+  expansion without its own evidence.
+
+**3. Recheck the limit and stop on evidence.** Read the pyramid's aggregate `readbackMs` (`mapCullPyramid3d.ts`:
+issue, poll and copy, reported a frame late) first and split it only if material. Rank it against shield hit
+sampling (`bodyShell3d` `skinSamples`), remaining matrix work, nameplates and effects; at most two profile-ranked
+trims, about a working session each, keeping motion, hit placement and visibility. After the first confirmed CPU
+win of 1 ms or more, or at round end if none, rerun the controls and the GPU check (Aquarius, Recharge first and
+third person, Live Fire's shield recharge): callback fps, p50/p95/p99 gaps, late share, worst streak, missed
+refreshes, main + HUD and GPU; presentation verified on a separate trace before calling 60 reliable.
+- GPU limits delivery: check occupancy and process saturation, separate shading from geometry one change at a
+  time; reopen the visibility trial only if controlled changes to surviving geometry explain the time.
+- CPU still limits: an OffscreenCanvas worker is a later option only with headroom on both sides and overlap that
+  survives state transfer, sync, HUD composition and input latency. Moving work earns no credit by itself.
+
+**Stop** after the bounded trials, or earlier if the limiting work changes, and bring Jordan the measured gains,
+the remaining gap and the next decision. No broad renderer port, worker migration or Rust rewrite in Round 5.
+
+### Round 4 plan (joint with Codex, 2026-12-19 about 23:00 Pacific; done, kept as the record; superseded by Round 5)
 
 **Corrections first.** The 343ac86b bar mixed workloads: the followed player's shield breaks at film frame 1114
 (36.762 s) and the player dies at 1138 (37.554 s). Alive, the fight runs about 46.5 fps with main thread plus HUD 18.5 ms
@@ -893,3 +990,99 @@ in flat arrays that change only when the data changes (RETAINED-RENDERER.md plan
 graphics API. This revises plan A's 2 to 4 ms ceiling, which assumed the replayed state changes themselves were
 the cost (INFERRED: up to about 8 to 12 ms of the render window is above the lean floor; what a real path must
 still compute, moving objects' matrices and changing uniforms, comes out of that).
+
+**Revised in Round 5 (2026-12-20, with Codex):** the 8 to 12 ms reading is withdrawn. The replay is a different
+workload (trivial shaders, dummy resources, prebuilt operations), the live column carries the capture's own
+wrapping, and the nine large-upload Live Fire frames replayed slower than live. What stands: lean GL submission is
+cheap, so the cost is script. How much of that script flat values can remove is measured per family first (section
+0, Round 5 step 2).
+
+## 13. Round 5 results (from 2026-12-20)
+
+The plan is section 0. Scratchpad `r14`; the measurement build is `perf/round5` 7e3536859 (knobs `scopeHold`,
+`drawFamilies`; record columns `scope*Ms`, `scopeBoxPx`, `up.<source>.ms/px`, `pyramidIssueMs/PollMs/ReadMs`;
+`frames-analyze.mjs` now prints long gaps (over 33.33 ms) and the scope paint split). Live Fire 343ac86b, followed
+player's scope-in at film frames 940 to 984; the independent aiming transition is its scope-ins at 2315 to 2351 and
+2369 to 2389 (seek 75 s, scored [2305, 2395)).
+
+**Step 1, the scope hitch.**
+- **Attribution (CONFIRMED, `r14\lf343-scope`, the A windows, film [930, 990)):** the scope paint is 131 to 161 ms
+  per window; its light layer's `getImageData` 105 to 136 ms of it (about 80%), `encodeLight` 8 to 10, the
+  writes and the draw under 1.5, the scope canvases' main-thread upload 0.3 to 1.4 ms. The light box is only
+  about 1 Mpx per window (7 to 11 paints), so each read costs about 13 ms for about 0.15 Mpx: a readback stall,
+  not volume (INFERRED). The windows ran with 4 to 6.6 cores of other load (a backup and an archive job), so
+  their delivery verdicts are not read; the split is within each window.
+- **The float16 probe (`tools/perf-probes/f16upload.js`, 900x620, medians of 8, same load):** the layer as
+  made today (float16, `willReadFrequently`) reads in 9.3 ms and uploads directly in 8.7; a GPU-backed float16
+  canvas reads in 28.3 ms but uploads into an RGBA16F half-float texture in 0.1 ms (with a finish), and with
+  premultiplied upload its texels match the read within 0.0005. The prototype route is therefore that layer
+  uploaded as it is, with `encodeLight`'s clamp done in the light pass's shader and no readback (`scopeLinear`,
+  being built).
+- **Scope-only hold (`scopeHold`, CONFIRMED, `r14\lf343-scope3`, other load 0.8 to 1.1 cores except two windows at
+  about 2 during a builder's tests):** [970, 990) long gaps -4 a window (6/6, A/A 1), gap p95 -27.6 ms (6/6, A/A
+  2.1); [935, 965) long gaps -2 (6/6, at its A/A 2), gap p95 -25.3 (6/6, A/A 9.1). The gate for a prototype
+  (a repeatable drop in long gaps beyond A/A, 5 of 6 pairs) passes in the primary window. The whole fight read
+  worse with the hold (fps -3.8, 5/6) but the gap sits in [990, 1093), after the scope is down, inside that
+  segment's A/A (6.2 fps) with single windows from 36 to 50 fps: the run-to-run swing, not the hold (INFERRED; the
+  hold does nothing there). (`r14\lf343-scope`, the first set, ran at 4 to 6.6 cores and is not read.)
+- **The prototype (`scopeLinear`, 04d82c413, CONFIRMED, `r14\lf343-linear`, other load 0.4 to 0.6 cores, no late
+  link added):** with the knob on, the scope paint reads 0 ms of readback and encode and its half-float upload
+  0.4 ms a window (`r14\lin-check`). Against stock, 6 of 6 pairs better on every metric in both windows:
+
+| | [970, 990) | [935, 965) | A/A spread |
+|---|---:|---:|---:|
+| long gaps a window | -3 | -3 | 1 / 1 |
+| gap p95 | -13.3 ms | -12.9 ms | 6.1 / 3.6 |
+| late frames | -9.2 points | -7.0 points | 4.2 / 2.3 |
+| fps | +4.6 | +3.6 | 1.8 / 2.6 |
+| main + HUD mean | -1.27 ms | -1.04 ms | 0.68 / 0.85 |
+| scope paint | -62 ms | -53 ms | |
+
+  Fight and stress: no change beyond the A/A spread (fight fps -0.76 against an A/A of 0.68 from two pairs, main +
+  HUD +0.14 against 0.2; stress inside on every metric). The picture: a paused shot in the scope at 31.6 s with
+  the knob off and on is PSNR 54.8 dB, the difference image flat but for a few specks at the reticle's center (the
+  old path's 8-bit rounding of the light, dropped).
+- **Confirmed in the independent aiming window (CONFIRMED, `r14\lf343-linear75`, seek 75 s, [2305, 2395), other
+  load 0.5 to 1.4 cores):** long gaps -8 a window (6/6, A/A 3), fps +3.7 (6/6, A/A 1.6), gap p95 -13 ms (6/6, A/A
+  1.6), late -8.8 points (6/6, A/A 1.9), main + HUD -2.07 ms (6/6, A/A 0.46), GPU -1.38 (6/6, A/A 0.35); each of
+  its two scope-ins alone also better (long gaps -2 and -3, gap p95 -13.8 and -12.8). **Step 1 passes its gate.**
+- **The game side-by-side (`r14\cmp-linear\compare.jpg`, ad hoc: `live_fire_equip_pads.mp4` 20.5 s, the game's
+  1.6x sight, against 343ac86b 31.6 s first person with the knob on):** the same screen (frame, MAG 1.6X, AMMO,
+  ring reticle). Still differs, on both paths alike (they are equal within rounding): the game's frame rim is a
+  crisper, brighter pale-blue line, and its faint horizontal light bands to the left of the frame are not
+  clearly in ours. Those are existing look items, not this change. **Pending: Jordan's look**, then `scopeLinear`
+  on by default; until then it stays off.
+
+**Step 2, the eligible draws priced: flat uniforms parked.**
+- The named wrappers (`drawFamilies`) do not survive the profiler: V8 inlines the tiny `rbd*` methods and the
+  family switch, so the samples land on the wrapper's own frame and three's (CONFIRMED, `r15\fight-families.cpuprofile`:
+  no `rbd*` node; the bundle holds the names). The census's per-draw times give the family totals instead.
+- **Family totals (CONFIRMED, five census frames playing the fight from 32 s, `r15\census-families.jsonl`;
+  inclusive `renderBufferDirect` ms of one frame, the census's own wrapper included, so upper bounds):** eligible
+  85 to 134 draws, 0.9 to 2.2 ms (median 1.5); batched 91 to 157, 1.2 to 2.6 (1.4); skinned 86 to 190, 1.0 to 2.7
+  (1.5); shader materials 107 to 143, 0.4 to 1.0; hooked meshes 59 to 110, 0.3 to 1.0; instanced 25 to 42, 0.2 to
+  0.4. The candidate work (refreshing and uploading values that did not change) is a part of a family's
+  inclusive cost: `setProgram` is 4.77 of 6.46 ms of `renderBufferDirect` in the profile, and not all of it is
+  static values. No family has the 1.5 ms of credible candidate work the step requires (INFERRED from those
+  totals and that share), so the diagnostic is not run and flat uniforms are parked. The draw cost is spread
+  across families; no one family can buy much back.
+- **The profile mapped to source (`r15`, a sourcemap built from the same commit, byte-identical code;
+  `prof-map.mjs`; 250 frames at about 42 fps under the profiler):** per frame, inclusive, `setProgram` 4.77,
+  `placeAvatars` 3.52, effects `update` 2.52, React's commit about 2.0 (mostly the HUD's own render 0.54 and its
+  paints: shield 0.46, scope 0.34), three's `projectObject` 1.52 (the main pass 0.86, the after-occlusion pass
+  0.35, the outline mask 0.19), three's `updateMatrixWorld` 1.19 (1.09 of it from `placeAvatars`:
+  `refreshSpartanMatrices`' full walk of each rig), the after-occlusion walk 0.52, the outline mask's dressing walk
+  (`traverseVisible`) 0.41, the depth pyramid's buffer read 0.55.
+
+**Step 3, ranked: no trim built.**
+- **Pyramid `readbackMs` (CONFIRMED, the new columns, `r14\lf343-linear` A windows, fight):** 0.39 to 0.50 ms a
+  frame, almost all of it the `getBufferSubData` read (issue 0.02, poll 0.00), p90 1.3 to 1.5, p99 1.5 to 2.1.
+  Not split further: it is one read per answer already.
+- **The candidates, by the profile:** the rigs' matrices computed twice (`refreshSpartanMatrices` walks every
+  object under a rig, then the frame walk recomputes everything under it that is not a bone; a bones-only refresh
+  saves the attachments' share, about 0.3 to 0.5 ms, INFERRED); the outline mask's per-frame dressing walk (a
+  cached list per player, about 0.3 to 0.4); the pyramid read (under 0.45). Each is under the decision rule's
+  1 ms alone (INFERRED), the same wall as Round 4's check-in, so none is built; together, measured as one change,
+  they might reach it. That is a choice for Jordan, not an earned trial.
+- **The first confirmed CPU win of 1 ms or more is step 1's** (main + HUD -1.0 to -2.1 ms in the CPU-limited
+  aiming windows, 6/6), so the original controls and the GPU check are rerun now, with `scopeLinear` on.
