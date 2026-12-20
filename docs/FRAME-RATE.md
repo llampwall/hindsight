@@ -18,6 +18,74 @@ or INFERRED (reasoned, with what would confirm it). The detail stays in the sour
 - **Round 3 done (section 11):** the shield screen drawn on the renderer's own context (`shieldSurface`, on by
   default): the Live Fire recharge from 44 to 51 fps to 65 to 72 at 1080p, within 1.3 ms of the HUD-frozen
   ceiling, the same picture. The HUD is no longer the limit at the recharge.
+- **Round 4 (now):** the joint plan below. Step 1 (film-bounded windows) done; step 2 (rebaseline) next.
+
+### Round 4 plan (joint with Codex, 2026-12-19 about 23:00 Pacific; supersedes the check-in's moves below)
+
+**Corrections first.** The 343ac86b bar mixed workloads: the followed player's shield breaks at film frame 1114
+(36.762 s) and the player dies at 1138 (37.554 s). Alive, the fight runs about 46.5 fps with main thread plus HUD 18.5 ms
+and GPU 18.3 ms; after the death 60 fps. And the old `frames.ps1` started recording after `play`, a settle and a
+WMI walk, so two windows of one pair began up to 2.4 s apart in film time (CONFIRMED in the script; Codex measured
+the first-frame mismatch in r5 and r6). Only large effects survive that (the HUD's +15 to +29 fps after trimming
+to common film time); every smaller verdict (prepass, propBatch, the merge reads) is rerun before it counts. Three
+r170's WebGPURenderer was already measured slower than its WebGL renderer here (section 4), so the check-in's
+"bring WebGPU forward" is withdrawn.
+
+**Target:** 1080p60 through alive combat: the mean first, then late frames, then headroom.
+
+**Windows (film frames from the ledger, half-open):**
+
+| Window | Seek | Scored | Notes |
+|---|---|---|---|
+| Live Fire 343ac86b, first person | 30 s | fight [970, 1138), stress [1093, 1138) | post-death [1138, 1183) diagnostic only |
+| Aquarius 139134df | | [25 s, 31 s) plus a second alive position | the followed player dies at frame 1000 (33.000 s) |
+| Recharge 512155b9 first person | | [649 s, 655 s) | control |
+| Recharge 512155b9 third person | | [640 s, 646 s) | the Spartan merge |
+| Live Fire 840, the recharge | | [159 s, 166 s) | HUD regression |
+
+Life state and point of view are checked on the running build before the first scored window.
+
+**Schedule per comparison:** an A/A pair, six counterbalanced ABBA pairs, an A/A pair (16 windows, one load,
+every trial change behind a knob). Each window: paused seek, the recorder armed with its film bound before play,
+nothing slow between play and the bound, the GPU queries drained, the other-load snapshot outside the window.
+Rows are scored by film segment: row i with the gap to row i + 1, both inside the segment. Profiles and traces
+run in their own windows. Tools: `frames.ps1 -UntilFrame`, `frames-ab.ps1`, `frames-analyze.mjs --segment`
+(section 7).
+
+**Order, with spending gates** (a gate decides where effort goes; anything shipped still passes section 6's
+whole-frame and late-frame rule):
+
+1. The measurement fix (above; done 2026-12-19, c5df8b527 and c246ac2a3).
+2. Rebaseline every window; one browser trace for the unplaced ~3 ms (21.5 ms callback interval against 18.5 ms
+   of work); the GPU process's busiest thread retaken now that the main thread is faster; one pixel-ratio pair
+   (fill against the rest; check first that the level pick reads distance, not pixels); the WebGPU adapter,
+   device and features in WebView2.
+3. Exposure, diagnostic: exposure frozen, and the meter's work kept with its output discarded against the same
+   fixed exposure. Go on to a meter that reads the main pass's existing visibility flags (read-only, the same
+   camera, never re-running the pyramid, never reaching the shadows) only if late frames drop 3 points or the mean
+   gap 0.5 ms. Keep that only with the meter pass's GPU down 30% or more, every metered region within 0.05
+   stops and the exposure trace within 0.02 stops. The cadence stays (Jordan's call). Codex's count: metered
+   frames and the frames after them are 30 of 185 late callbacks in the last 45 film frames of five windows.
+4. Instanced runs: collapse equal-range runs of the map batches' multi-draw entries into instanced draws. A =
+   today, B = the same draws through the new lookup (its own cost), C = collapsed; A against C decides. Strong
+   green: 1 ms or more on Live Fire and 1.5 ms on Aquarius. A one-map win needs a second comparable scene and no
+   control regression. Both under 0.5 ms with no tail gain: stop. Codex's counts: grouping plante_2504 removes
+   95.6% of its entries but 11.6% of Aquarius's nonzero scene entries; plante_1857 59.5% and 16.9% on Live Fire.
+5. Main-thread look-ahead, a feasibility test first: time the pure transform and track evaluation in
+   `placeAvatars` and the effects `update` apart from what reads the camera, then feed precomputed output on
+   the same path and count its application and handoff. A worker only with 1.5 ms or more removable after the
+   handoff, repeatable; under 0.75 ms, stop.
+6. WebGPU screen: one captured set of fight frames (several changing frames, live resources, transform, texture
+   and uniform updates, bundle rebuilds) replayed with trivial shaders on WebGL and on hand-written WebGPU, with
+   and without bundles. A representative slice only at 50% or less of matched WebGL's main-thread time AND 3 ms
+   or more saved; 50 to 75% park; above 75% stop. It cannot count three's JavaScript as recovered by itself.
+7. Geometry, its own trigger: a GPU-visibility slice only if after steps 3 and 4 the alive-window GPU is still
+   above 15 ms, it tracks the triangles that survive the cull, a controlled geometry change at fixed shading and
+   resolution confirms it, and the GPU process is not the bottleneck. Steps 6 and 7 do not block each other; a
+   broad port needs several net ms on real work and integrated playback.
+
+**Parked:** `propBatch` (e2215b694 on `perf/frame-measure`, unmerged, still with the texture-unit defect); the
+renderer in a worker and Rust; the outline mask's cull reuse (it draws players and stands, not map batches).
 
 ### Check-in, 2026-12-19 21:30 Pacific (for Jordan and Codex)
 
