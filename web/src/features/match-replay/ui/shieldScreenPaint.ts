@@ -24,7 +24,6 @@ import { shieldBarQuads, shieldHealthQuads, type ShieldLightQuad } from '../mode
 import { hudOpacityContext } from '../model/hudOpacity'
 import { healthStripBox, healthStripShown } from '../model/shieldAlert'
 import { srgb8Steps } from './srgb8'
-import { shieldBloomGpuOn, shieldLightLutOn } from '../scene3d/perfToggles3d'
 import { bloomLightGpu } from './shieldLightGpu'
 
 /** The empty RGB of an extra that is only a GPU texture. */
@@ -162,7 +161,7 @@ function linearLightOf(c: HTMLCanvasElement): Float32Array | null {
   if (!g || typeof g.getImageData !== 'function' || !c.width || !c.height) return null
   const d = g.getImageData(0, 0, c.width, c.height).data
   const out = new Float32Array(c.width * c.height * 3)
-  decodeLightPixels(d, out, shieldLightLutOn())
+  decodeLightPixels(d, out, true)
   return out
 }
 
@@ -272,10 +271,11 @@ export function paintShieldScreen(ctx: CanvasRenderingContext2D, art: ShieldScre
     if (sg) { sg.drawImage(bar, 0, 0); sg.globalCompositeOperation = 'lighter'; sg.drawImage(lc, 0, 0, bar.width, bar.height) }
     return s
   }
-  // With the `shieldBloomGpu` knob, the bloom on the shield GPU context, handed to the light raster
-  // as a texture (only the data's bar, whose light goes to the HUD pass; FRAME-RATE.md section 10).
+  // The bloom on the shield GPU context, handed to the light raster as a texture (the data's bar,
+  // whose light goes to the HUD pass; FRAME-RATE.md section 10: the default-settings recharge from
+  // about 28 to 47 fps). The CPU bloom below is the fallback where that context cannot run.
   const bloomPad = Math.ceil(3 * SHIELD_BLOOM_BLUR[SHIELD_BLOOM_BLUR.length - 1] * k)
-  const gpuBloom = f.bloom > 0 && fromData && art.lightOut && shieldBloomGpuOn()
+  const gpuBloom = f.bloom > 0 && fromData && art.lightOut
     ? bloomLightGpu(bloomSourceOf, bloomPad, k, f.bloom, fromData, `${k}|${f.bloom}|${bloomPad}`)
     : null
   const glow = f.bloom > 0 && !gpuBloom ? bloomOf(bloomSourceOf(), k, f.bloom, !fromData) : null

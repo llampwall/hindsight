@@ -673,7 +673,7 @@ export interface BloomGpu { tex: WebGLTexture; w: number; h: number }
 
 /**
  * bloomLightGpu: `shieldScreenPaint.bloomOf` plus `linearLightOf` on this module's context (the
- * `shieldBloomGpu` knob, FRAME-RATE.md section 10 "UI Bloom"): the source canvas (`source`, called
+ * the default path, FRAME-RATE.md section 10 "UI Bloom"): the source canvas (`source`, called
  * only when the bloom is drawn again) through the curve, blurred at each layer's size (`unitPx`
  * pixels a quad unit), the layers summed with min(1, intensity x weight) and saturated, decoded to
  * linear light, into a float texture `pad` pixels larger than the source on every side. The

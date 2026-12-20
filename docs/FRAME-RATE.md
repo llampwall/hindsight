@@ -14,7 +14,7 @@ or INFERRED (reasoned, with what would confirm it). The detail stays in the sour
 - **Found 2026-12-19 afternoon:** Rounds 1 and 2 ran on Jordan's Halo settings (UI Bloom off). With the bloom at
   its default (on), the shield's CPU bloom (`bloomOf` 647 ms, `linearLightOf` 303 ms in 5 s of the Live Fire
   recharge) halves the frame rate under the profiler (12.8 against 22.8 fps). Every window now runs on the app's
-  defaults (section 7). First step of Round 3, the bloom on the shield GPU context (`shieldBloomGpu`, off by default), measured: the recharge from about 28 to 47 fps at the defaults (section 10). Next: its second window, the side-by-side against the game, Jordan's look, then on by default.
+  defaults (section 7). First step of Round 3, the bloom on the shield GPU context, measured: the recharge from about 28 to 47 fps at the defaults (section 10). On by default since 2026-12-19 on Jordan's call (the CPU bloom stays as the fallback where the shield GPU context cannot run); the look is on his list below.
 - **Next action:** Round 3 (section 6's HUD branch, justified by section 10's traces): the shield screen drawn
   on the renderer's own context and handed to `HudLightPass.setSurface` (no readback, no CPU conversion, no
   canvas uploads), behind a knob that is off by default. Then the reference compare of break, recharge, aiming,
@@ -24,6 +24,10 @@ or INFERRED (reasoned, with what would confirm it). The detail stays in the sour
   broad port.
 - **Open, Jordan's:** the app renders 2380x1339 at the default Resolution (Native) on this display; 1080p is a
   setting away (section 9).
+- **For Jordan to look at when convenient** (no session loads a match just for these; shots are taken while the
+  app is open for other work):
+  - The shield bar's bloom, now drawn on the GPU (a true Gaussian; against the old CPU bloom a mean of 0.65 levels
+    in 255, at most 21, in the glow's falloff): a recharge and a full bar, with UI Bloom on.
 
 ## 1. The goal
 
