@@ -71,6 +71,8 @@ export interface WeaponCoating {
   weapon_model?: string
   /** The kill effect (`effe` TagId, 8 hex digits) the film names for this weapon; absent without one. */
   kill_effect?: string
+  /** The title's weapon_key of `model_key`, the key a kill names its weapon by; absent when the tables do not know it. */
+  weapon_key?: string
 }
 
 export interface ReplaySpartan {

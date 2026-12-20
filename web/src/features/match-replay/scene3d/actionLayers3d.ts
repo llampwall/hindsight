@@ -22,6 +22,7 @@ import { Shots3dLayer } from './shots3d'
 import { Vehicles3dLayer } from './vehicles3d'
 import { WeaponIdleEffects3dLayer } from './weaponIdleEffects3d'
 import { LevelEffects3dLayer } from './levelEffects3d'
+import { KillEffects3dLayer } from './killEffects3d'
 
 /** named gives layer layer its cost row's name (ActionLayer3d.costName): class names do not survive the minified build. */
 function named<T extends ActionLayer3d>(name: string, layer: T): T {
@@ -106,6 +107,8 @@ export function buildActionScene(ctx: ActionContext): ActionScene3d {
     ['WeaponIdleEffects', new WeaponIdleEffects3dLayer(ctx, undefined, held, objectivesLive)],
     ['Flights', new Flights3dLayer(ctx)],
     ['Deaths', new Deaths3dLayer(ctx)],
+    // Each killer's weapon kill effect on his victims (the drawer's "Kill effects", on by default).
+    ['KillEffects', new KillEffects3dLayer(ctx)],
     // The shield break's sparks (ShieldSparks3dLayer) are off: drawn from efge 309c8665 they came
     // out as dozens of big soft glows lasting over a second, where the game shows 4 to 8 short
     // jagged arcs gone by 0.42 s (infinite-library reference-video-equipment.md 3.2). Jordan,

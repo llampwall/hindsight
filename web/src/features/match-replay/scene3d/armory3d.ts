@@ -138,6 +138,14 @@ export class SpartanArmory {
     return this.weaponCoatings.get(xuid)?.find((e) => e.model_key === modelKey)?.kill_effect || null
   }
 
+  /**
+   * killEffectForWeaponKey: the kill effect (`effe` hex) player `xuid` wears on the weapon a kill
+   * names by its title weapon_key (`weapon_coatings[].weapon_key`), null without one.
+   */
+  killEffectForWeaponKey(xuid: string, weaponKey: string): string | null {
+    return this.weaponCoatings.get(xuid)?.find((e) => e.weapon_key === weaponKey && e.kill_effect)?.kill_effect || null
+  }
+
   /** killEffects: every kill effect (`effe` hex) the match's players carry on a weapon, each once. */
   killEffects(): string[] {
     const out = new Set<string>()

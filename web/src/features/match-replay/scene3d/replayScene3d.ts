@@ -661,6 +661,8 @@ export class ReplayScene3d implements Replay3DExportSource {
   private lookVolumetricLight = false
   /** The level effects' look flags (`setLook`), kept for a match whose layers are built later (`applyLevelEffects`). */
   private lookLevelEffects = LOOK3D_DEFAULT.levelEffects ?? false
+  /** The "Kill effects" switch (`Look3d.killEffects`), read by the kill effects layer at its load and each frame. */
+  private lookKillEffects = LOOK3D_DEFAULT.killEffects ?? true
   /** The drawer's Level sky light setting (`Look3d.levelSkyLight`). */
   private lookLevelSkyLight = false
   /** The drawer's Resolution setting: caps the drawing buffer's height (device px); null (Native) leaves it to the screen. */
@@ -1111,12 +1113,14 @@ export class ReplayScene3d implements Replay3DExportSource {
   }
 
   /** enableAction poses the action layers (shots, flights, deaths, objects, vehicles); `inputs` is re-read each frame. */
-  enableAction(doc: ReplayDocumentReady, inputs: () => Action3dInputs, meshPath?: string, mapEffects?: boolean): void {
+  enableAction(doc: ReplayDocumentReady, inputs: () => Action3dInputs, meshPath?: string, mapEffects?: boolean, killEffects?: boolean): void {
     const tracks = this.tracks
     if (!tracks || !this.model || this.action) return
     // The "Map effects" switch as the match opens (`setLook` arrives after this call): it decides
     // whether the level effects layer is built at all (`ActionContext.levelEffectsEnabled`).
     if (mapEffects !== undefined) this.lookLevelEffects = mapEffects
+    // The "Kill effects" switch as the match opens, for the same reason (the layer's pools are made at load).
+    if (killEffects !== undefined) this.lookKillEffects = killEffects
     this.actionArgs = { inputs, meshPath }
     this.doc = doc
     this.fps = framesPerSecond(doc)
@@ -1127,6 +1131,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.action = buildActionScene({
       levelEffectsUrl: meshPath,
       levelEffectsEnabled: this.lookLevelEffects,
+      killEffectsEnabled: () => this.lookKillEffects,
       // `sight`: the lens flares' sight rays (levelLensFlares3d particleCastOccluded) list and build no cube.
       particleCast: (from: THREE.Vector3, dir: THREE.Vector3, length: number, sight?: boolean, triangle: THREE.Triangle | null = null) =>
         this.particleCast(from, dir, length, sight, triangle),
@@ -2053,6 +2058,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.lookVolumetricLight = look.volumetricLight ?? false
     this.lookLevelEffects = look.levelEffects ?? LOOK3D_DEFAULT.levelEffects ?? false
     this.applyLevelEffects()
+    this.lookKillEffects = look.killEffects ?? LOOK3D_DEFAULT.killEffects ?? true
     this.lighting.setLevelHaze(this.lookLevelHaze)
     this.applyVolumetric()
     this.applyLevelGrade()
