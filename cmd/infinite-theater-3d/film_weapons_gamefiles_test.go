@@ -13,13 +13,15 @@ import (
 	"github.com/JGtm/halo-infinite-map-images/himap"
 
 	"github.com/llampwall/infinite-theater-3d/internal/store"
+	"github.com/llampwall/infinite-theater-3d/internal/weapons"
 )
 
 // TestFilmWeaponTable343ac86b reads the weapon tables of Live Fire match 343ac86b's stored film
 // (the data folder named by IT3D_TEST_DATA) and checks that every weapon model and kill effect it
 // names is real: the Library found 37 weapon models over 8 players. 11 of the 13 kill effects it
 // names are customization globals kill effects (himap.Arsenal.EffetsDeMort); 66295a3c and 9a449882
-// are not (libtool about: effe, referenced by 1 comp), so the ocgd +0x88 list is not the whole class.
+// are not (libtool about: effe, referenced by 1 comp): the GameCMS catalog's 2024 OpTic and 2024 FaZe,
+// which weapons.KillEffectClass adds.
 func TestFilmWeaponTable343ac86b(t *testing.T) {
 	data := os.Getenv("IT3D_TEST_DATA")
 	if data == "" {
@@ -54,6 +56,10 @@ func TestFilmWeaponTable343ac86b(t *testing.T) {
 	for _, id := range ids {
 		known[id] = true
 	}
+	class := map[uint32]bool{}
+	for _, id := range weapons.KillEffectClass(ids) {
+		class[id] = true
+	}
 	models, effects, players, weapons := 0, 0, 0, map[uint32]bool{}
 	distinct := map[uint32]bool{}
 	outside := map[string]bool{}
@@ -72,6 +78,9 @@ func TestFilmWeaponTable343ac86b(t *testing.T) {
 			distinct[w.KillEffect] = true
 			if !known[w.KillEffect] {
 				outside[fmt.Sprintf("%08x", w.KillEffect)] = true
+			}
+			if !class[w.KillEffect] {
+				t.Errorf("weapon %08x kill effect %08x is not in the kill effect class", w.Weap, w.KillEffect)
 			}
 		}
 		if has {
