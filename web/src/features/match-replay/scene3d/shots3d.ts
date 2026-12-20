@@ -89,6 +89,7 @@ import {
 import { ShooterRecoil } from './recoilShots3d'
 import { aimDirThree, toThree } from './tracks3d'
 import { viewGripOf } from './viewGrip3d'
+import { TRACER_FIRST_SECONDS } from './shotTracers3d'
 import { weaponModelKey } from './weaponModels3d'
 
 // A bullet's apparent speed: 300 u/s, ~900 m/s (one unit is ~3 m).
@@ -188,7 +189,8 @@ interface ShotPath {
  */
 export function tracerSpan(length: number, age: number, speed = TRACER_SPEED, trail = TRACER_LENGTH): { tail: number; head: number } | null {
   if (age < 0) return null
-  const head = Math.min(length, age * speed)
+  // The first frame's length at age 0 (`TRACER_FIRST_SECONDS`): a pause on the shot's own ms shows it.
+  const head = Math.min(length, Math.max(age, TRACER_FIRST_SECONDS) * speed)
   const tail = Math.max(0, age * speed - trail)
   return tail < length ? { tail, head } : null
 }
