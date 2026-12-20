@@ -73,10 +73,16 @@ for (const segName of segNames) {
   }
   const verdict = pairVerdicts(windows, segName)
   const segSummary = { segment: seg ? { ...seg } : { name: segName }, ...verdict }
+  if (verdict.inconclusive && !verdict.pairs.length && !verdict.aa.length) {
+    console.log(`  INCONCLUSIVE: every pair and control dropped (${verdict.dropped.length} windows: ${[...new Set(verdict.dropped.map((x) => x.why))].join(', ')})`)
+  }
   if (verdict.pairs.length > 0 || verdict.aa.length > 0) {
     console.log('  paired deltas (B - A; negative is better for B, positive for fps):')
     for (const row of verdict.pairs) {
       console.log(`    ${row.pair}: ${Object.entries(row).filter(([k]) => k !== 'pair').map(([k, v]) => `${k} ${v}`).join(' | ')}`)
+    }
+    if (verdict.inconclusive) {
+      console.log(`  INCONCLUSIVE: dropped ${verdict.dropped.map((x) => `${x.window} (${x.why})`).join(', ')}; ${verdict.pairs.length} clean pairs, ${verdict.aa.length} clean A/A`)
     }
     console.log('  per metric: median paired delta, pairs with B better, A/A max |delta|:')
     for (const [k, v] of Object.entries(verdict.verdict)) {

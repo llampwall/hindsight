@@ -9,6 +9,7 @@ import {
   parseSegment,
   pairVerdicts,
   scoredRows,
+  windowUnfit,
 } from './framesLib.mjs'
 
 /** A fake record: `n` rows, film 0..n-1, the given columns (the rest blank). */
@@ -146,6 +147,29 @@ test('pairVerdicts: median delta, the direction count (fps higher is better) and
   const empty = pairVerdicts(windows, 'fight')
   assert.equal(empty.pairs.length, 0)
   assert.equal(empty.aa.length, 0)
+  assert.equal(v.inconclusive, false)
+})
+
+test('pairVerdicts drops a disturbed or GPU-unknown window with its pair or control, and says inconclusive', () => {
+  const mk = (name, fps, load) => ({ name, segments: [{ segment: { name: 'all' }, fps, gap: { p50: 16, p95: null }, lateShare: null, worstLateStreak: 0, script: { p50: null }, mainHud: { mean: null, p50: null, p95: null }, gpu: { mean: null, p50: null }, load }] })
+  const clean = 'other load 0.5 cores (x 0.1); other gpu (9 samples, sum 3.1%) dwm 2.9%'
+  const windows = [
+    mk('00-aa0-A', 60, clean),
+    mk('01-aa0-A2', 61, 'other load 0.5 cores; other gpu (9 samples, sum 11.1%) dwm 6.0%, Ribbons 5.1% DISTURBED(gpu)'),
+    mk('02-p0-A', 60, clean),
+    mk('03-p0-B', 62, clean),
+    mk('04-p1-B', 63, 'other load 0.5 cores; other gpu (0 samples, sum 0%) '),
+    mk('05-p1-A', 60, clean),
+  ]
+  const v = pairVerdicts(windows, 'all')
+  assert.deepEqual(v.pairs.map((p) => p.pair), ['p0'])
+  assert.equal(v.aa.length, 0)
+  assert.equal(v.verdict.fps.pairs, 1)
+  assert.equal(v.inconclusive, true)
+  assert.deepEqual(v.dropped.map((d) => [d.window, d.why]), [['01-aa0-A2', 'disturbed'], ['04-p1-B', 'gpu unknown']])
+  assert.equal(windowUnfit(clean), null)
+  assert.equal(windowUnfit('other load 0.6 cores; other gpu (9 samples) dwm 5.9%, Ribbons 5.1%, System 0.1%'), 'screensaver')
+  assert.equal(windowUnfit(null), null)
 })
 
 test('analyzeWindow scores every segment and keeps the label and meta', () => {

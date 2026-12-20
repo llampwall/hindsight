@@ -230,19 +230,41 @@ export const VERDICT_METRICS = [
 ]
 
 /**
+ * windowUnfit: why a window's load line rules it out of a verdict, or null. DISTURBED (one outside process
+ * at half a core, or outside GPU use: one process at 10%, a sum over the limit, a screensaver) and a GPU
+ * sampler that took no samples (outside GPU use unknown) both rule it out; frames-ab.ps1 keeps the last
+ * try when its retakes run out, so the verdict must drop it (Codex, Round 6).
+ */
+export function windowUnfit(load) {
+  if (!load) return null
+  if (/DISTURBED/.test(load)) return 'disturbed'
+  // Windows' own screensavers by process name: load lines from before the sum and .scr checks (Round 5's
+  // recheck, early Round 6) name the process without marking it.
+  if (/other gpu .*\b(Ribbons|Mystify|Bubbles|ssText3d|PhotoScreensaver|scrnsave)\b/i.test(load)) return 'screensaver'
+  if (/other gpu \(0 samples/.test(load)) return 'gpu unknown'
+  return null
+}
+
+/**
  * pairVerdicts: the A/B verdict for one segment over analyzed windows (labels NN-pK-A / NN-pK-B and
  * NN-aaK-A / NN-aaK-A2): each AB pair's deltas (B - A), each A/A pair's spread, and per metric the
- * median delta, the direction count and the A/A max |delta|.
+ * median delta, the direction count and the A/A max |delta|. A window `windowUnfit` rules out drops its
+ * pair or A/A control (`dropped`), and `inconclusive` is set when any was dropped: a win needs every pair
+ * and both controls clean.
  */
 export function pairVerdicts(windows, segmentName) {
   const seg = (w) => w.segments?.find((s) => s.segment?.name === segmentName) ?? null
   const byPair = new Map()
+  const dropped = []
   for (const w of windows) {
     const m = /^\d+-(p\d+|aa\d+)-(A2|A|B)$/.exec(w.name)
     if (!m) continue
     const [, pair, side] = m
     if (!byPair.has(pair)) byPair.set(pair, {})
-    byPair.get(pair)[side] = seg(w)
+    const s = seg(w)
+    const why = s ? windowUnfit(s.load) : null
+    if (why) dropped.push({ window: w.name, pair, why })
+    byPair.get(pair)[side] = why ? null : s
   }
   const keys = VERDICT_METRICS.map((x) => x.key)
   const deltas = Object.fromEntries(keys.map((k) => [k, []]))
@@ -285,5 +307,5 @@ export function pairVerdicts(windows, segmentName) {
     const spread = spreads[key].length ? Math.max(...spreads[key]) : null
     verdict[key] = { median: r2(med), better, worse, pairs: d.length, aaSpread: r2(spread) }
   }
-  return { pairs, aa, verdict }
+  return { pairs, aa, verdict, dropped, inconclusive: dropped.length > 0 }
 }
