@@ -131,6 +131,15 @@ export class SpartanArmory {
     return this.weaponCoatings.get(xuid)?.find((e) => e.model_key === modelKey)?.charm_key || null
   }
 
+  /** weaponModels: every (player, weapon, weapon model) the match's films name, so the load can fetch each one's model. */
+  weaponModels(): { xuid: string; modelKey: string; weaponModel: string }[] {
+    const out: { xuid: string; modelKey: string; weaponModel: string }[] = []
+    for (const [xuid, list] of this.weaponCoatings) {
+      for (const e of list) if (e.weapon_model && e.model_key) out.push({ xuid, modelKey: e.model_key, weaponModel: e.weapon_model })
+    }
+    return out
+  }
+
   /** weaponModelOf: the weapon model (StringID hex) player `xuid`'s film names for weapon `modelKey`, null for the default model. */
   weaponModelOf(xuid: string, modelKey: string): string | null {
     return this.weaponCoatings.get(xuid)?.find((e) => e.model_key === modelKey)?.weapon_model || null
