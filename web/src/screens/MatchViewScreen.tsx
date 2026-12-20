@@ -34,7 +34,7 @@ import type { Action3dShow } from '../features/match-replay/scene3d/action3dInpu
 import { usePlaybackLoop } from './usePlaybackLoop'
 import { cameraScriptHost, scriptPlayback, setScriptPlaybackTime, stopScript } from '../features/match-replay/scene3d/cameraScriptStore'
 import { GOTO_DEFAULT_DIST, gotoFramePose } from '../features/match-replay/scene3d/replayCamera3d'
-import { headingOf, LOOK_BODY_HEIGHT, LOOK_CHEST_SHARE, LOOK_SHOT_LEAD_S, lookObjectsOf, runLook, settleFrames, type LookResolved, type LookVec3 } from '../features/match-replay/scene3d/cameraLook3d'
+import { headingOf, LOOK_BODY_HEIGHT, LOOK_CHEST_SHARE, LOOK_DETONATION_EXTENT, LOOK_DETONATION_LEAD_S, LOOK_SHOT_LEAD_S, lookObjectsOf, runLook, settleFrames, type LookResolved, type LookVec3 } from '../features/match-replay/scene3d/cameraLook3d'
 import { useScoreboardHold } from './useScoreboardHold'
 import { readReplayScoreboard } from '../features/match-replay/model/replayScoreboardLogic'
 import { ReplayScoreboardOverlay } from '../features/match-replay/ui/ReplayScoreboardOverlay'
@@ -479,7 +479,8 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
         if ('event' in subject) {
           const e = subject.event as unknown as LedgerEvent & { id?: string }
           const shot = /^shot\/(\d+)$/.exec(e.id ?? '')
-          at ??= e.ms / 1000 + (shot ? LOOK_SHOT_LEAD_S : 0)
+          const blast = e.kind === 'detonation'
+          at ??= e.ms / 1000 + (shot ? LOOK_SHOT_LEAD_S : blast ? LOOK_DETONATION_LEAD_S : 0)
           resolve = () => {
             const pos: LookVec3 | null = e.pos ? [e.pos.x, e.pos.y, e.pos.z] : null
             if (shot) {
@@ -489,7 +490,7 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
             const object = objectOf(e)
             const c = object ? host.lookObject?.(object) ?? null : null
             const points = [pos, c].filter((p): p is LookVec3 => p !== null)
-            return points.length > 0 ? { points, heading: null } : `event ${e.id ?? ''} has no place`
+            return points.length > 0 ? { points, heading: null, ...(blast ? { extent: LOOK_DETONATION_EXTENT } : {}) } : `event ${e.id ?? ''} has no place`
           }
         } else if ('player' in subject) {
           const want = subject.player.toLowerCase()
@@ -509,7 +510,7 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
           if (!list) return { error: `no object kind ${subject.object}; have: ${Object.keys(objects).join(', ')}` }
           const one = list[subject.index ?? 0]
           if (!one) return { error: `${subject.object} #${subject.index ?? 0} not found (${list.length})` }
-          resolve = () => ({ points: one, heading: null })
+          resolve = () => ({ points: one.points, heading: one.heading, ...(one.heading !== null ? { prefer: 'front' as const } : {}) })
         }
         return runLook({
           probe, project, resolve,

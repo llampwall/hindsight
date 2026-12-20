@@ -43,6 +43,8 @@ export interface LookProbe {
   inside: boolean
   /** The share of the frame covered by near map geometry (`nearCoverOf`). */
   nearCover: number
+  /** Per LOOK_SHELL_DIRS ray, its first hit (double-sided) or null; absent on scenes that cannot cast it. */
+  shell?: (LookShellHit | null)[]
 }
 
 export interface LookScreenPoint {
@@ -75,6 +77,18 @@ export interface LookResolved {
   flight?: { from: LookVec3; to: LookVec3 }
   /** Where the camera aims, when not the points' middle (a player: the chest, LOOK_CHEST_SHARE up the body). */
   aim?: LookVec3
+  /** The smallest extent the subject is framed and sized for (u), when not LOOK_MIN_EXTENT (a detonation: LOOK_DETONATION_EXTENT). */
+  extent?: number
+  /** The side tried first when the look names none (a placed object: 'front', from its placement forward). */
+  prefer?: LookFrom
+}
+
+/** One ray of a probe's inside test (`LOOK_SHELL_DIRS`): its first hit, either face, within LOOK_SHELL_REACH. */
+export interface LookShellHit {
+  /** Distance to the hit (u). */
+  dist: number
+  /** The hit face's normal points away from the ray (normal . dir > 0): the ray started behind that face. */
+  back: boolean
 }
 
 /** Which sight points a pose needs clear: every one in `must`, and at least `minShare` of them all. */
@@ -99,8 +113,8 @@ export const LOOK_INSIDE_REACH = 0.08
 export const LOOK_MAX_COVER = 0.15
 /** The verdict's smallest subject: its bbox's larger side over the view's smaller side. */
 export const LOOK_MIN_FRACTION = 0.15
-/** The distance ladder: every direction at the framed distance, then pulled in to each share of it (never under LOOK_MIN_DIST). */
-export const LOOK_DIST_STEPS = [1, 0.75, 0.5, 0.35] as const
+/** The distance ladder, both ways: every direction at the framed distance, then at each share of it (never under LOOK_MIN_DIST). */
+export const LOOK_DIST_STEPS = [1, 0.75, 1.35, 0.5, 1.75, 0.35, 2.5] as const
 /** A sight hit this near short of its subject point (u), or LOOK_SURFACE_SHARE of the distance if more, is the surface the point sits on: clear. */
 export const LOOK_SURFACE_SLACK = 0.15
 export const LOOK_SURFACE_SHARE = 0.02
@@ -108,6 +122,28 @@ export const LOOK_SURFACE_SHARE = 0.02
 export const LOOK_FLIGHT_SAMPLES = [0.05, 0.275, 0.5, 0.725, 0.95] as const
 /** The share of a flight's samples a pose needs clear (the muzzle sample always). */
 export const LOOK_FLIGHT_MIN_CLEAR = 0.6
+/** The largest subject a pose may frame: its size (`lookFraction`) over the view's smaller side. */
+export const LOOK_MAX_FRACTION = 0.85
+/** A detonation is framed for this extent (u). INFERRED: a blast's visible size, not read from the effect's tags. */
+export const LOOK_DETONATION_EXTENT = 1.5
+/** A detonation's look is this long after it (s): past the first white flash. */
+export const LOOK_DETONATION_LEAD_S = 0.25
+/** The inside test's reach (u): each LOOK_SHELL_DIRS ray's first hit within it, either face. */
+export const LOOK_SHELL_REACH = 3
+/** A camera whose first hit is a back face in this many LOOK_SHELL_DIRS directions is inside geometry. */
+export const LOOK_SHELL_MIN_BACK = 2
+/** The inside test's 8 rays (GAME, unit): the cube's corners, spread over every octant. */
+export const LOOK_SHELL_DIRS: readonly LookVec3[] = [-1, 1].flatMap((x) => [-1, 1].flatMap((y) => [-1, 1].map((z): LookVec3 => [x / Math.sqrt(3), y / Math.sqrt(3), z / Math.sqrt(3)])))
+
+/**
+ * shellInside: whether a camera's LOOK_SHELL_DIRS hits put it inside geometry: back faces first in
+ * LOOK_SHELL_MIN_BACK directions or more (the sight casts skip back faces, so a camera in a rack's
+ * solid reads a clear sight), or any first hit within LOOK_INSIDE_REACH (against a surface).
+ */
+export function shellInside(shell: readonly (LookShellHit | null)[] | undefined): boolean {
+  if (!shell) return false
+  return shell.filter((h) => h?.back).length >= LOOK_SHELL_MIN_BACK || shell.some((h) => h !== null && h.dist <= LOOK_INSIDE_REACH)
+}
 
 const ELEVATIONS_DEG = [25, 40, 10, 55, 70]
 const ABOVE_ELEVATIONS_DEG = [75, 60, 45, 30]
@@ -121,15 +157,15 @@ const AZIMUTHS_DEG: Record<LookFrom | 'keep', number[]> = {
 }
 
 /** subjectFrame: the points' center (bounding box middle) and extent (the farthest point from it, at least LOOK_MIN_EXTENT). */
-export function subjectFrame(points: readonly LookVec3[]): { center: LookVec3; extent: number } {
-  if (points.length === 0) return { center: [0, 0, 0], extent: LOOK_MIN_EXTENT }
+export function subjectFrame(points: readonly LookVec3[], minExtent = LOOK_MIN_EXTENT): { center: LookVec3; extent: number } {
+  if (points.length === 0) return { center: [0, 0, 0], extent: minExtent }
   const lo: LookVec3 = [Infinity, Infinity, Infinity]
   const hi: LookVec3 = [-Infinity, -Infinity, -Infinity]
   for (const p of points) for (let i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], p[i]); hi[i] = Math.max(hi[i], p[i]) }
   const center: LookVec3 = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2]
   let extent = 0
   for (const p of points) extent = Math.max(extent, Math.hypot(p[0] - center[0], p[1] - center[1], p[2] - center[2]))
-  return { center, extent: Math.max(LOOK_MIN_EXTENT, extent) }
+  return { center, extent: Math.max(minExtent, extent) }
 }
 
 /**
@@ -145,9 +181,11 @@ export function lookDistance(extent: number, vfovDeg: number, aspect: number): n
 /**
  * lookCandidates: the camera places to try, in preference order (GAME coordinates): an explicit
  * `from` point first, then the elevations x azimuth offsets around `headingDeg` (the subject's
- * facing; null keeps the side the camera is on, `currentCamera`) x LOOK_DIST_STEPS.
+ * facing; null keeps the side the camera is on, `currentCamera`) x LOOK_DIST_STEPS. With `line`
+ * (a shot's flight direction), each distance's poses go side views first: by how square the view
+ * is to the line (`|cos|` in 0.1 steps), the preference order kept among equals.
  */
-export function lookCandidates(center: LookVec3, dist: number, from: LookFrom | LookVec3 | undefined, headingDeg: number | null, currentCamera: LookVec3 | null): LookVec3[] {
+export function lookCandidates(center: LookVec3, dist: number, from: LookFrom | LookVec3 | undefined, headingDeg: number | null, currentCamera: LookVec3 | null, line?: LookVec3): LookVec3[] {
   const out: LookVec3[] = []
   if (Array.isArray(from)) out.push([from[0], from[1], from[2]])
   const named = Array.isArray(from) ? undefined : from
@@ -160,20 +198,90 @@ export function lookCandidates(center: LookVec3, dist: number, from: LookFrom | 
       : 0
   }
   const elevations = named === 'above' ? ABOVE_ELEVATIONS_DEG : ELEVATIONS_DEG
-  let last = -1
+  const seen: number[] = []
+  const len = line ? Math.hypot(...line) : 0
   for (const k of LOOK_DIST_STEPS) {
     const d = Math.max(LOOK_MIN_DIST, dist * k)
-    if (Math.abs(d - last) < 1e-9) continue // a rung clamped onto the one before adds nothing
-    last = d
+    if (seen.some((s) => Math.abs(d - s) < 1e-9)) continue // a rung clamped onto another adds nothing
+    seen.push(d)
+    const rung: { c: LookVec3; key: number }[] = []
     for (const e of elevations) {
       const el = (e * Math.PI) / 180
       for (const a of order) {
         const az = ((base + a) * Math.PI) / 180
-        out.push([center[0] + Math.cos(az) * Math.cos(el) * d, center[1] + Math.sin(az) * Math.cos(el) * d, center[2] + Math.sin(el) * d])
+        const v: LookVec3 = [Math.cos(az) * Math.cos(el), Math.sin(az) * Math.cos(el), Math.sin(el)]
+        const key = line && len > 1e-9 ? Math.round((Math.abs(v[0] * line[0] + v[1] * line[1] + v[2] * line[2]) / len) * 10) : 0
+        rung.push({ c: [center[0] + v[0] * d, center[1] + v[1] * d, center[2] + v[2] * d], key })
       }
     }
+    rung.sort((x, y) => x.key - y.key) // stable: the preference order holds among equals
+    for (const r of rung) out.push(r.c)
   }
   return out
+}
+
+/**
+ * projectPose: GAME points as a camera at `cam` looking at `target` (z up, `lookAt`) would show
+ * them in a `width` x `height` view of vertical fov `vfovDeg` and `aspect`: pure math, no render.
+ */
+export function projectPose(cam: LookVec3, target: LookVec3, points: readonly LookVec3[], vfovDeg: number, aspect: number, width: number, height: number): LookScreenPoint[] {
+  const sub = (a: LookVec3, b: LookVec3): LookVec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+  const cross = (a: LookVec3, b: LookVec3): LookVec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+  const dot = (a: LookVec3, b: LookVec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+  const unit = (a: LookVec3): LookVec3 => { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l, a[2] / l] }
+  const f = unit(sub(target, cam))
+  let r = cross(f, [0, 0, 1])
+  if (Math.hypot(...r) < 1e-6) r = cross(f, [1, 0, 0]) // straight down or up
+  r = unit(r)
+  const u = cross(r, f)
+  const tanV = Math.tan((vfovDeg * Math.PI) / 360)
+  const tanH = tanV * aspect
+  return points.map((p) => {
+    const d = sub(p, cam)
+    const z = dot(d, f)
+    if (z <= 1e-6) return { x: NaN, y: NaN, inFrustum: false }
+    const nx = dot(d, r) / (z * tanH)
+    const ny = dot(d, u) / (z * tanV)
+    return { x: ((nx + 1) / 2) * width, y: ((1 - ny) / 2) * height, inFrustum: Math.abs(nx) <= 1 && Math.abs(ny) <= 1 }
+  })
+}
+
+/**
+ * lookFraction: the subject's size on screen over the view's smaller side: the larger of its
+ * points' projected bbox and the projected diameter of a sphere of radius `minExtent` (the
+ * subject's floor extent, never its spread: a line keeps its own projected length) at the
+ * camera's distance `aimDist` from the aim. A lone point or coincident points never read 0%.
+ * The pose check and the verdict both use it.
+ */
+export function lookFraction(points: readonly LookScreenPoint[], width: number, height: number, minExtent: number, aimDist: number, vfovDeg: number, aspect: number): number {
+  const shown = points.filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y))
+  let box = 0
+  if (shown.length > 0) {
+    const xs = shown.map((p) => p.x)
+    const ys = shown.map((p) => p.y)
+    box = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) / Math.max(1, Math.min(width, height))
+  }
+  return Math.max(box, extentFraction(minExtent, aimDist, vfovDeg, aspect))
+}
+
+/** A pose's fit (`poseFit`): the subject's size (`lookFraction`), whether every point is in frame, and why it misfits. */
+export interface LookFit { fraction: number; inFrustum: boolean; reasons: string[] }
+
+/** fitReasons: why a size and frame misfit (empty: every point in frame, size within LOOK_MIN_FRACTION to LOOK_MAX_FRACTION). */
+export function fitReasons(fraction: number, offScreen: number, count: number): string[] {
+  const r: string[] = []
+  if (offScreen > 0) r.push(`${offScreen} of ${count} subject point(s) off screen`)
+  if (fraction < LOOK_MIN_FRACTION) r.push(`subject fills ${(fraction * 100).toFixed(0)}% of the view's smaller side (< ${LOOK_MIN_FRACTION * 100}%)`)
+  if (fraction > LOOK_MAX_FRACTION) r.push(`subject fills ${(fraction * 100).toFixed(0)}% of the view's smaller side (> ${LOOK_MAX_FRACTION * 100}%)`)
+  return r
+}
+
+/** poseFit: how the subject's `points` would fit a pose at `cam` aimed at `aim` (`projectPose`, `lookFraction`, `fitReasons`). */
+export function poseFit(cam: LookVec3, aim: LookVec3, points: readonly LookVec3[], minExtent: number, view: { width: number; height: number; vfov: number; aspect: number }): LookFit {
+  const shown = projectPose(cam, aim, points, view.vfov, view.aspect, view.width, view.height)
+  const fraction = lookFraction(shown, view.width, view.height, minExtent, Math.hypot(aim[0] - cam[0], aim[1] - cam[1], aim[2] - cam[2]), view.vfov, view.aspect)
+  const off = shown.filter((p) => !p.inFrustum).length
+  return { fraction, inFrustum: off === 0, reasons: fitReasons(fraction, off, points.length) }
 }
 
 /**
@@ -208,7 +316,7 @@ export function sightPasses(blocked: readonly (number | null)[], rule?: LookSigh
 /** probeReasons: why a candidate's probe rejects it (empty: clear); the sight is judged by `rule` (absent: every point). */
 export function probeReasons(p: LookProbe, rule?: LookSightRule): string[] {
   const r: string[] = []
-  if (p.inside) r.push('camera inside or against geometry')
+  if (p.inside || shellInside(p.shell)) r.push('camera inside or against geometry')
   if (p.floorDrop === null) r.push(`no floor within ${LOOK_MAX_DROP} u below the camera`)
   const blocked = p.blocked.filter((b) => b !== null).length
   if (!sightPasses(p.blocked, rule)) {
@@ -220,21 +328,46 @@ export function probeReasons(p: LookProbe, rule?: LookSightRule): string[] {
 }
 
 /**
- * chooseLook: the first candidate whose probe is clear (its sight judged by `rule`); with none, the
- * one with the fewest reasons (the first among equals), with its reasons. `probe` is asked in order
- * and stops at the first clear one.
+ * chooseLook: the pose to take, by the full verdict. With `fit` (pure, `poseFit`), the candidates
+ * that fit (every point in frame, size in band) are probed nearest LOOK_FILL first (|size - fill|
+ * in 5% steps, the preference order kept among equals) and the first whose probe is clear (its
+ * sight judged by `rule`) wins; the first `pinned` candidates (an explicit `from`) go first, fit or
+ * not. Misfits are probed only when no fitting pose exists. With none clear: the probed one with
+ * the fewest reasons (probe's and fit's; the first among equals). `tried` counts the probes.
  */
-export function chooseLook(candidates: readonly LookVec3[], probe: (camera: LookVec3) => LookProbe, rule?: LookSightRule): { camera: LookVec3; probe: LookProbe; reasons: string[]; tried: number } | null {
-  let best: { camera: LookVec3; probe: LookProbe; reasons: string[]; tried: number } | null = null
+export function chooseLook(
+  candidates: readonly LookVec3[],
+  probe: (camera: LookVec3) => LookProbe,
+  rule?: LookSightRule,
+  fit?: (camera: LookVec3) => LookFit,
+  pinned = 0,
+): { camera: LookVec3; probe: LookProbe; fit?: LookFit; reasons: string[]; tried: number } | null {
+  type Pick = { camera: LookVec3; probe: LookProbe; fit?: LookFit; reasons: string[]; tried: number }
+  const fits = candidates.map((c) => (fit ? fit(c) : undefined))
+  const idx = candidates.map((_c, i) => i)
+  const first = idx.slice(0, pinned)
+  const rest = idx.slice(pinned)
+  const fitting = rest.filter((i) => !fits[i] || fits[i]!.reasons.length === 0)
+  const misfit = rest.filter((i) => fits[i] && fits[i]!.reasons.length > 0)
+  const near = (i: number) => (fits[i] ? Math.round(Math.abs(fits[i]!.fraction - LOOK_FILL) / 0.05) : 0)
+  fitting.sort((a, b) => near(a) - near(b)) // stable
+  let best: Pick | null = null
   let tried = 0
-  for (const c of candidates) {
-    tried++
-    const p = probe(c)
-    const reasons = probeReasons(p, rule)
-    if (reasons.length === 0) return { camera: c, probe: p, reasons, tried }
-    if (!best || reasons.length < best.reasons.length) best = { camera: c, probe: p, reasons, tried }
+  const run = (order: number[]): Pick | null => {
+    for (const i of order) {
+      tried++
+      const c = candidates[i]
+      const p = probe(c)
+      const reasons = [...probeReasons(p, rule), ...(fits[i]?.reasons ?? [])]
+      const pick: Pick = { camera: c, probe: p, ...(fits[i] ? { fit: fits[i] } : {}), reasons, tried }
+      if (reasons.length === 0) return pick
+      if (!best || reasons.length < best.reasons.length) best = pick
+    }
+    return null
   }
-  return best ? { ...best, tried } : null
+  const won = run([...first, ...fitting]) ?? (fitting.length === 0 ? run(misfit) : null)
+  if (won) return { ...won, tried }
+  return best ? { ...(best as Pick), tried } : null
 }
 
 /**
@@ -306,19 +439,22 @@ export async function runLook(deps: LookDeps, at: number, opts: LookOpts): Promi
   if (typeof subject === 'string') return { error: subject }
   const view = deps.project([])
   const current = deps.currentCamera()
+  const minExtent = subject.extent ?? LOOK_MIN_EXTENT
   const plan = (points: LookVec3[], flight: LookResolved['flight']) => {
-    const framedBox = subjectFrame(points)
+    const framedBox = subjectFrame(points, minExtent)
     const center = subject.aim ?? framedBox.center
     const extent = framedBox.extent
     const sight = flight ? flightSamples(flight.from, flight.to) : points
     const rule = flight ? LOOK_FLIGHT_RULE : undefined
     const dist = opts.dist ?? lookDistance(extent, view.vfov, view.aspect)
-    const candidates = lookCandidates(center, dist, opts.from, subject.heading, current)
+    const line: LookVec3 | undefined = flight ? [flight.to[0] - flight.from[0], flight.to[1] - flight.from[1], flight.to[2] - flight.from[2]] : undefined
+    const candidates = lookCandidates(center, dist, opts.from ?? subject.prefer, subject.heading, current, line)
     const probe = (cam: LookVec3): LookProbe => {
       const p = deps.probe(cam, center, sight)
       return { ...p, blocked: surfaceClear(cam, sight, p.blocked) }
     }
-    return { points, center, extent, chosen: chooseLook(candidates, probe, rule) }
+    const fit = (cam: LookVec3) => poseFit(cam, center, points, minExtent, view)
+    return { points, center, extent, chosen: chooseLook(candidates, probe, rule, fit, Array.isArray(opts.from) ? 1 : 0) }
   }
   let framed = plan(subject.points, subject.flight)
   let part: LookVerdict['part']
@@ -337,10 +473,11 @@ export async function runLook(deps: LookDeps, at: number, opts: LookOpts): Promi
   const shown = deps.project(framed.points)
   const screen = screenVerdict(shown.points, shown.width, shown.height)
   const camDist = Math.hypot(chosen.camera[0] - center[0], chosen.camera[1] - center[1], chosen.camera[2] - center[2])
-  // A lone point (or a tight set) is judged on the extent it was framed for.
-  const fraction = Math.max(screen.fraction, framed.points.length > 1 ? 0 : extentFraction(extent, camDist, shown.vfov, shown.aspect))
-  const reasons = [...chosen.reasons, ...screen.reasons]
-  if (fraction < LOOK_MIN_FRACTION) reasons.push(`subject fills ${(fraction * 100).toFixed(0)}% of the view's smaller side (< ${LOOK_MIN_FRACTION * 100}%)`)
+  // The same size as the pose check (`lookFraction`): coincident points read their floor extent.
+  const fraction = lookFraction(shown.points, shown.width, shown.height, minExtent, camDist, shown.vfov, shown.aspect)
+  const drawn = fitReasons(fraction, shown.points.filter((p) => !p.inFrustum).length, shown.points.length)
+  const reasons = [...probeReasons(chosen.probe, subject.flight ? LOOK_FLIGHT_RULE : undefined), ...drawn]
+  if (framed.points.length === 0) reasons.push(...screen.reasons) // 'no subject points'
   const blockedAt = chosen.probe.blocked.find((b) => b !== null)
   return {
     ok: reasons.length === 0,
@@ -382,10 +519,26 @@ export const LOOK_PAD_RISE = 0.35
 
 /**
  * lookObjectsOf: the placed objects a look can name (`object:<kind>[#n]`), each as its points
- * (GAME coordinates), from what the replay document already carries. Supported kinds:
- * `weaponPad` (`doc.weaponPads`, the pad and its weapon above it; a pad without a z is left out).
+ * (GAME coordinates) and its heading, from what the replay document already carries. Supported
+ * kinds: `weaponPad` (`doc.weaponPads`, the pad and its weapon above it; a pad without a z is left
+ * out). A pad's heading is its placement forward (`doc.mapWeaponPads.pads[].forward`, the map
+ * spawner the film crossed to that match pad index, `crossedSlotsOf`), so the look starts from
+ * its front (a wall rack's open side); null when no spawner was crossed.
  */
-export function lookObjectsOf(doc: { weaponPads?: readonly { x: number; y: number; z?: number }[] | null }): Record<string, LookVec3[][]> {
-  const pads = (doc.weaponPads ?? []).filter((p) => typeof p.z === 'number').map((p): LookVec3[] => [[p.x, p.y, p.z as number], [p.x, p.y, (p.z as number) + LOOK_PAD_RISE]])
+export function lookObjectsOf(doc: {
+  weaponPads?: readonly { x: number; y: number; z?: number }[] | null
+  mapWeaponPads?: { pads?: readonly { pad: number; forward?: readonly number[] | null }[] | null } | null
+}): Record<string, LookObject[]> {
+  const forward = new Map<number, readonly number[]>()
+  for (const s of doc.mapWeaponPads?.pads ?? []) if (s.forward && s.forward.length >= 2 && !forward.has(s.pad)) forward.set(s.pad, s.forward)
+  const pads: LookObject[] = []
+  ;(doc.weaponPads ?? []).forEach((p, i) => {
+    if (typeof p.z !== 'number') return
+    const f = forward.get(i)
+    pads.push({ points: [[p.x, p.y, p.z], [p.x, p.y, p.z + LOOK_PAD_RISE]], heading: f ? headingOf([0, 0, 0], [f[0], f[1], 0]) : null })
+  })
   return { weaponPad: pads }
 }
+
+/** A placed object a look can name: its points, and its heading (game degrees) from its placement forward, null when unknown. */
+export interface LookObject { points: LookVec3[]; heading: number | null }

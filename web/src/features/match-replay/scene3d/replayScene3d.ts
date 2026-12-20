@@ -120,7 +120,7 @@ import { scriptClockOf, scriptOutlines, scriptPovAt, scriptShockLook, type Camer
 import type { EventShot } from './cameraScriptStore'
 import { povStep, type PovRestore } from './scriptPov3d'
 import { nearCoverOf, SIGHT_MIN_AXIS_COS, sightBlocked, sightBlockOf, type SightCast, type SightHit } from './cameraSight3d'
-import { LOOK_INSIDE_REACH, LOOK_MAX_DROP, type LookProbe, type LookScreenPoint } from './cameraLook3d'
+import { LOOK_INSIDE_REACH, LOOK_MAX_DROP, LOOK_SHELL_DIRS, LOOK_SHELL_REACH, type LookProbe, type LookScreenPoint } from './cameraLook3d'
 import { activeHoldOf, activeHolds, holdStateAt, lerpHeading, type Hold, type HoldState } from './hold3d'
 import { heroRigOf, heroRimTint, resolveHeroLight, type Vec3 as HeroVec3 } from './heroLights3d'
 import { clearHeroRigs, setHeroRigs, type HeroRigUniform } from './heroLightShader3d'
@@ -2175,7 +2175,14 @@ export class ReplayScene3d implements Replay3DExportSource {
       const caster = this.surfaceCaster()
       const axes = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]
       const inside = axes.some(([x, yy, z]) => caster.cast(c, new THREE.Vector3(x, yy, z), LOOK_INSIDE_REACH, true) !== null)
-      return { blocked, floorDrop: y === null ? null : c.y - y, inside, nearCover: this.nearCover(t, forward) }
+      // The inside test (`shellInside`): the caster's first hit is double-sided and keeps the
+      // face's own normal, so a hit whose normal points along the ray is a back face.
+      const shell = LOOK_SHELL_DIRS.map((d) => {
+        const dir = new THREE.Vector3(...toThree(d[0], d[1], d[2])).normalize()
+        const hit = caster.cast(c, dir, LOOK_SHELL_REACH)
+        return hit ? { dist: hit.point.distanceTo(c), back: hit.normal.dot(dir) > 0 } : null
+      })
+      return { blocked, floorDrop: y === null ? null : c.y - y, inside, nearCover: this.nearCover(t, forward), shell }
     } finally {
       this.camera.position.copy(savedPos)
       this.camera.quaternion.copy(savedQuat)
