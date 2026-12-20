@@ -150,7 +150,7 @@ import { clesRigsRejeu, playerRigKeys } from './riggedWeapons3d'
 import { EQUIP_FAMILY_CAMO } from '../model/equipmentFx'
 import { GAME_FOV_DEFAULT, verticalFovOf } from '../model/fovLogic'
 import { magsForWeapon, type ScopeTiming } from '../model/scopeLogic'
-import { weaponModelKey, type WeaponModels } from './weaponModels3d'
+import { publishHeldWeapons, weaponModelKey, weaponModelVariantKey, type HeldWeaponRecord, type WeaponModels } from './weaponModels3d'
 import { WeaponCharms } from './weaponCharm3d'
 import { indexReads } from './indexField3d'
 import { beginGenCatchUp, endGenCatchUp } from './particleGenerators3d'
@@ -1476,14 +1476,19 @@ export class ReplayScene3d implements Replay3DExportSource {
     const doc = this.doc
     if (!models || !doc) return 0
     let made = 0
+    const held: HeldWeaponRecord[] = []
     for (const [xuid, a] of this.avatars) {
       for (const key of playerRigKeys(doc, xuid)) {
         const model = this.playerWeapon(xuid, key, models.model(key))
+        const weaponModel = this.armory?.weaponModelOf(xuid, key) ?? null
+        const ownKey = weaponModel && model && models.weaponModel(key, weaponModel) === model ? weaponModelVariantKey(key, weaponModel) : null
+        held.push({ xuid, weapon: key, weaponModel, drawn: model ? ownKey ?? key : null })
         if (!model) continue
         const coat = this.armory?.weaponCoat(xuid, key, model) ?? null
         if (prepareHeldCopy(a, model, coat, this.charms?.charmFor(xuid, key) ?? null)) made++
       }
     }
+    publishHeldWeapons(held)
     return made
   }
 

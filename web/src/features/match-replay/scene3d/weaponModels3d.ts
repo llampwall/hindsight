@@ -75,6 +75,24 @@ export function weaponModelVariantKey(key: string, weaponModel: string): string 
   return `${key}${WEAPON_MODEL_SEP}${weaponModel}`
 }
 
+/**
+ * One player's carried weapon as the load made its held copy (`ReplayScene3d.prepareCarriedCopies`),
+ * read as `window.__it3dHeldWeapons`: the weapon key, the weapon model his film names for it (null:
+ * the default), and the library key the copy was made from (null: no model loaded, the bar).
+ */
+export interface HeldWeaponRecord {
+  xuid: string
+  weapon: string
+  weaponModel: string | null
+  drawn: string | null
+}
+
+/** publishHeldWeapons sets `window.__it3dHeldWeapons` (plain records, no scene references). */
+export function publishHeldWeapons(records: readonly HeldWeaponRecord[]): void {
+  if (typeof window === 'undefined') return
+  ;(window as { __it3dHeldWeapons?: readonly HeldWeaponRecord[] }).__it3dHeldWeapons = Object.freeze(records.map((r) => Object.freeze({ ...r })))
+}
+
 /** baseKey: the weapon key of a library key (a weapon model's key loses its `@model-` part). */
 function baseKey(key: string): string {
   const i = key.indexOf(WEAPON_MODEL_SEP)
