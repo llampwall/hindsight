@@ -18,7 +18,7 @@ or INFERRED (reasoned, with what would confirm it). The detail stays in the sour
 - **Round 3 done (section 11):** the shield screen drawn on the renderer's own context (`shieldSurface`, on by
   default): the Live Fire recharge from 44 to 51 fps to 65 to 72 at 1080p, within 1.3 ms of the HUD-frozen
   ceiling, the same picture. The HUD is no longer the limit at the recharge.
-- **Round 4 (now):** the joint plan below; results in section 12. Step 1 (film-bounded windows) done. Step 2's
+- **Round 4 (done 2026-12-20):** the joint plan below; results in section 12. Step 1 (film-bounded windows) done. Step 2's
   rebaseline done: the main thread is the limit at 1080p (half the pixels cuts GPU 2.5 to 4.6 ms and barely moves
   the frame), and one window swings by up to 8 ms of main thread from run to run. Step 3 done: `meterCull` on by
   default (the meter pass's GPU -40% Live Fire, -80% Aquarius, the metered answer identical; Aquarius fps +4.75,
@@ -28,9 +28,99 @@ or INFERRED (reasoned, with what would confirm it). The detail stays in the sour
   frame's limit). Step 6 stopped: the fight frame's GL calls issued leanly cost 1.0 to 1.6 ms of main thread
   against about 10 to 14 ms through three's renderer, so the cost is the script that works out each call, not
   the API, and WebGPU cannot save 3 ms. Round 4 is complete; the lever it points to is RETAINED-RENDERER.md's
-  plan A with per-draw values in flat arrays (section 12).
+  plan A with per-draw values in flat arrays (section 12), now priced before it is built (Round 5).
+- **Round 5 (now, from 2026-12-20; owner hindsight-opus):** the plan below, agreed with Codex and started
+  on Jordan's go. Results go in section 13. **Resume here:** the step in progress and its next action are the
+  last line of this list.
+  - Step 1 (the scope hitch): measurement build in progress (branch `perf/round5`).
 
-### Round 4 plan (joint with Codex, 2026-12-19 about 23:00 Pacific; supersedes the check-in's moves below)
+### Round 5 plan (joint with Codex, 2026-12-20; supersedes the Round 4 plan and the check-in below)
+
+**Superseded assumptions.** The "8 to 12 ms above the lean floor" reading of step 6 (section 12, "What it says")
+is withdrawn: the replay times a different workload (trivial shaders, dummy resources, prebuilt operations, texture
+updates as typed-array uploads, reads replayed on WebGL but skipped on WebGPU), and its nine largest Live Fire
+upload frames (25.7 MB each, two 2382x1340 canvases, INFERRED the scope's light and cover) replayed slower than the
+captured live render. The replay stays a diagnostic. Every decision is made on matched live playback with GL capture
+off. "Plan A piece 5 first, with a 2 ms go" is replaced by pricing the eligible draws first (step 2): piece 1b's
+eligible family was 124 to 131 draws costing 2.1 to 2.2 ms, so flat values on it can win at most about 1.5 to 1.9 ms
+(INFERRED), and the roughly 4.9 ms of `setProgram` in the Round 4 profile spans every family.
+
+**Target:** reliable 1080p60 through the heaviest first-person arena fights at today's picture and HUD timing.
+
+**Starting point (CONFIRMED, six `r11` Live Fire B windows with `meterCull` on, `framesLib.mjs` scoring, ranges
+exclude the end):**
+
+| Live Fire 343ac86b | Intervals | Callback fps | Mean gap | Late | Script | HUD | GPU elapsed |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Fight [970, 1138) | 1,706 | 51.5 | 19.42 ms | 28.1% | 15.90 ms | 0.94 ms | 16.72 ms |
+| Stress [1093, 1138) | 429 | 49.0 | 20.40 ms | 40.8% | 15.96 ms | 1.48 ms | 17.51 ms |
+
+The stress window needs about 3.73 ms off its mean gap to average 60. Its script already averages under 16 ms (p95
+21.3). CPU and GPU overlap and GPU elapsed can include waits, so delivery is what is judged.
+
+**Controls (every comparison).** Start from main with the new switches off. The defaults (real 1080p buffer, FOV
+104, default HUD and bloom), AboveNormal, warm shaders, the same POV, life state, playback rate and a quiet
+machine. Seek paused (Live Fire to 30 s), arm before play, drain the delayed GPU queries, score by film frame. Check
+the warm-up before using the early scope window. Schedule **AA, AB, BA, AB, BA, AB, BA, AA** (16 raw windows saved;
+contaminated pairs flagged and repeated). CPU sampling, uniform audits, GL capture and presentation traces each run
+in their own windows; profiling overhead is checked against unchanged playback.
+
+**Decision rule** (section 6's, unchanged): a typical saving of about 1 ms of whole main thread or GPU, or a clear
+cut in late frames or streaks; beyond the A/A spread in the median, better in at least five of six pairs, confirmed
+in a second relevant window, controls protected. An inconclusive comparison is repeated once, then parked. Visible
+changes are checked paused and moving, across seeks and in an export, against the game reference, and wait for
+Jordan's sign-off.
+
+**CPU-limited safeguard (Opus).** The stress segment's GPU elapsed (17.51 ms) already sits above the budget, so a
+real CPU win can show no delivery change there. A CPU trial is scored on main-thread ms in a window shown to be
+CPU-limited; the stress window must show no regression and its delivery is reported separately. A GPU-masked
+segment is never the reason to throw out a CPU cut.
+
+**1. The scope hitch.** CONFIRMED association: 19 of the fight's 27 gaps over 33.33 ms coincided with scope paints
+over 5 ms (17 of 22 in `r9\lf343-exp-discard`); all 31 intervals with more than 5 ms of scope paint were late
+(median paint 11.7 ms); the profile puts about 87 of 123 ms of scope paint in `getImageData`
+(`reticleScreens.ts` light layer). Scope paint averages only 0.24 ms over the fight and zero in stress.
+- One off-by-default measurement build: hold only the scope image (zoom, hide/show, the world and the rest of the
+  HUD stay live), and per-interval attribution of the scope paint (paint, `getImageData`, encode, `putImageData`,
+  upload) plus each large upload's source, size and region.
+- Score [970, 990) and [935, 965) separately, then confirm on an independent aiming transition; also report the
+  whole fight and stress. Per fixed interval: gaps over 33.33 ms, total paint, p95 gap, worst late streak (late
+  stays 20.83 ms at 120 Hz). A repeatable drop in long gaps beyond A/A, in 5 of 6 pairs, earns a prototype.
+- If reads dominate: first a small WebView probe of uploading the float16 light layer as a half-float texture and
+  doing `encodeLight` in a shader (fidelity and cost). The scope is isolated from the grow-only scratch canvas it
+  shares with the reticle. Premultiplication, linear math, quantization, filter order, coverage and zoom are kept;
+  no pixel parity is assumed. One fallback at most (the existing GPU surface path, `hudLight3d.ts`), then stop if
+  neither keeps the picture and improves delivery.
+
+**2. Price the renderer change before building it.**
+- Coverage: named `renderBufferDirect` wrappers per family (`rbdEligible`, `rbdSkinned`, ...), same draw order and
+  state; check the names survive profiling. Totals per family and pass computed before the census's top-60 cut
+  (`drawCensus3d.ts`), inclusive and exclusive. Timing and the uniform-change audit (hashes) in separate runs.
+- One family gets a diagnostic only with 1.5 ms or more of credible candidate work: bypass only the candidate
+  material work (refresh and upload of values hashed equal to last frame) in one pass, keeping geometry,
+  visibility, depth, texture bindings, dynamic values and draw state live (resend what a shared program needs after
+  A to B to A). No hiding. The picture may be wrong; it is diagnostic only.
+- Under about 1 ms of credible saving: flat uniforms are parked. Otherwise: stock against optional 1b with
+  existing setters against flat precomputed values in place (invalidation and fallback), scored net against
+  stock. 1 ms or the late criterion counts; a repeatable 2 ms is a strong reason to price another family. No
+  expansion without its own evidence.
+
+**3. Recheck the limit and stop on evidence.** Read the pyramid's aggregate `readbackMs` (`mapCullPyramid3d.ts`:
+issue, poll and copy, reported a frame late) first and split it only if material. Rank it against shield hit
+sampling (`bodyShell3d` `skinSamples`), remaining matrix work, nameplates and effects; at most two profile-ranked
+trims, about a working session each, keeping motion, hit placement and visibility. After the first confirmed CPU
+win of 1 ms or more, or at round end if none, rerun the controls and the GPU check (Aquarius, Recharge first and
+third person, Live Fire's shield recharge): callback fps, p50/p95/p99 gaps, late share, worst streak, missed
+refreshes, main + HUD and GPU; presentation verified on a separate trace before calling 60 reliable.
+- GPU limits delivery: check occupancy and process saturation, separate shading from geometry one change at a
+  time; reopen the visibility trial only if controlled changes to surviving geometry explain the time.
+- CPU still limits: an OffscreenCanvas worker is a later option only with headroom on both sides and overlap that
+  survives state transfer, sync, HUD composition and input latency. Moving work earns no credit by itself.
+
+**Stop** after the bounded trials, or earlier if the limiting work changes, and bring Jordan the measured gains,
+the remaining gap and the next decision. No broad renderer port, worker migration or Rust rewrite in Round 5.
+
+### Round 4 plan (joint with Codex, 2026-12-19 about 23:00 Pacific; done, kept as the record; superseded by Round 5)
 
 **Corrections first.** The 343ac86b bar mixed workloads: the followed player's shield breaks at film frame 1114
 (36.762 s) and the player dies at 1138 (37.554 s). Alive, the fight runs about 46.5 fps with main thread plus HUD 18.5 ms
@@ -893,3 +983,13 @@ in flat arrays that change only when the data changes (RETAINED-RENDERER.md plan
 graphics API. This revises plan A's 2 to 4 ms ceiling, which assumed the replayed state changes themselves were
 the cost (INFERRED: up to about 8 to 12 ms of the render window is above the lean floor; what a real path must
 still compute, moving objects' matrices and changing uniforms, comes out of that).
+
+**Revised in Round 5 (2026-12-20, with Codex):** the 8 to 12 ms reading is withdrawn. The replay is a different
+workload (trivial shaders, dummy resources, prebuilt operations), the live column carries the capture's own
+wrapping, and the nine large-upload Live Fire frames replayed slower than live. What stands: lean GL submission is
+cheap, so the cost is script. How much of that script flat values can remove is measured per family first (section
+0, Round 5 step 2).
+
+## 13. Round 5 results (from 2026-12-20)
+
+The plan is section 0. Nothing measured yet.
