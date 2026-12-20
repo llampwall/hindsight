@@ -41,8 +41,8 @@ import {
   APPEARANCE_INTENSITY_ALPHA, APPEARANCE_RANDOM_MIRROR_U, APPEARANCE_RANDOM_MIRROR_V, APPEARANCE_RANDOM_ROTATION,
   CURVE_TABLE_STEPS, EMITTER_INSIDE_SHAPE, EMITTER_OVERRIDE_DIRECTION, FN_CONSTANT, FN_IDENTITY, FN_MULTI_SPLINE, IN_CAMERA_DISTANCE, IN_EMISSION_TIME,
   IN_GAME_TIME, IN_PARTICLE_AGE, IN_PARTICLE_VELOCITY, IN_SCALE_A, IN_SCALE_B, IN_SYSTEM_AGE, IN_SYSTEM_RANDOM, MAX_LIVE_PER_SYSTEM, MAX_LOOKBACK_LOOPS,
-  MAX_PER_SYSTEM, OVERRIDE_TEAM, SHAPE_CUBE, SYSTEM_KILLED_WITH_EVENT, SYSTEM_LIVE_FOREVER, SYSTEM_NO_VELOCITY, curveAt, curveTable,
-  eventSeconds, movementDrag, movementRotationalDrag, seedOf3, unitHash, type CurveSegment, type EffectInputs, type IdleSystem, type LiveParticle, type ParticleFunction,
+  MAX_PER_SYSTEM, OVERRIDE_TEAM, PARTICLE_BW_POINT_SCALE, SHAPE_CUBE, SYSTEM_KILLED_WITH_EVENT, SYSTEM_LIVE_FOREVER, SYSTEM_NO_VELOCITY, curveAt, curveTable,
+  eventSeconds, movementDrag, movementRotationalDrag, particleBWPoint, seedOf3, unitHash, type CurveSegment, type EffectInputs, type IdleSystem, type LiveParticle, type ParticleFunction,
 } from './weaponIdleEffects3dModel'
 
 /** The property slots the port evaluates, in record order, with particleAt's fallback when absent. */
@@ -606,8 +606,8 @@ export function prt3GpuMirror(pack: Prt3Pack, f: Prt3Frame, i: number, o: LivePa
   o.b = t1[2] * t2[2] * intensity
   o.alphaRaw = alphaRaw
   o.alpha = app & APPEARANCE_INTENSITY_ALPHA ? alphaRaw * Math.min(1, intensity) : alphaRaw
-  o.alphaBlack = v('alphaBlackPoint')
-  o.alphaWhite = v('alphaWhitePoint')
+  o.alphaBlack = particleBWPoint(v('alphaBlackPoint'))
+  o.alphaWhite = particleBWPoint(v('alphaWhitePoint'))
   o.palette = Math.min(1, Math.max(0, v('paletteAnimation')))
   o.frame = v('frameIndex') + v('animationRate') * age
   o.age = age
@@ -844,8 +844,9 @@ bool prt3Particle(int i) {
   p3Angle = 6.283185307179586 * (p3V(${PRT3_SLOT.rotation}) + p3V(${PRT3_SLOT.rotationRate}) * age +
     ((uP3Appearance & ${APPEARANCE_RANDOM_ROTATION}) != 0 ? p3Rnd(302) : 0.0));
   p3Color = t1 * t2 * intensity;
-  p3Black = p3V(${PRT3_SLOT.alphaBlackPoint});
-  p3White = p3V(${PRT3_SLOT.alphaWhitePoint});
+  // saturate x 0.99999, as the update compute stores them (particleBWPoint).
+  p3Black = clamp(p3V(${PRT3_SLOT.alphaBlackPoint}), 0.0, 1.0) * ${PARTICLE_BW_POINT_SCALE};
+  p3White = clamp(p3V(${PRT3_SLOT.alphaWhitePoint}), 0.0, 1.0) * ${PARTICLE_BW_POINT_SCALE};
   p3Palette = clamp(p3V(${PRT3_SLOT.paletteAnimation}), 0.0, 1.0);
   p3Frame = p3V(${PRT3_SLOT.frameIndex}) + p3V(${PRT3_SLOT.animationRate}) * age;
   p3Age = age;

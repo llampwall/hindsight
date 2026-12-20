@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it } from 'vitest'
-import { carrierSystem, renderedSystems, SYSTEM_DONT_RENDER, withRenderedSystems } from './weaponIdleEffects3dModel'
+import { carrierSystem, PARTICLE_BW_POINT_SCALE, renderedSystems, SYSTEM_DONT_RENDER, withRenderedSystems } from './weaponIdleEffects3dModel'
 
 import {
   APPEARANCE_DOUBLE_SIDED,
@@ -819,7 +819,27 @@ describe('alphaBlackPoint/alphaWhitePoint (infinite-library effects-model.js par
     expect(p.alpha).toBeCloseTo(0.7, 9)
     expect(p.alphaRaw).toBeCloseTo(0.7, 9)
     expect(p.alphaBlack).toBe(0)
-    expect(p.alphaWhite).toBe(1)
+    // Stored as saturate x 0.99999, as the update compute 87d4e118 writes it (particleBWPoint).
+    expect(p.alphaWhite).toBe(PARTICLE_BW_POINT_SCALE)
+  })
+
+  it('clamps the points to [0, 1] as the update compute stores them (87d4e118 L3667-3682): a black point curve below 0 is 0, so alpha 0 stays 0 (kill effect 80fa893c)', () => {
+    const s = arcs()
+    // 80fa893c system 0 at mid life: its black point curve is -0.07, white 1.
+    s.emitter.properties.alphaBlackPoint = { type: FN_CONSTANT, input: 1, rangeInput: 3, min: -0.07, max: -0.07 }
+    s.emitter.properties.alphaWhitePoint = { type: FN_CONSTANT, input: 1, rangeInput: 3, min: 1.4, max: 1.4 }
+    const [p] = simulateSystem(s, 0, 1, 0, on, [])
+    expect(p.alphaBlack).toBe(0)
+    expect(p.alphaWhite).toBe(PARTICLE_BW_POINT_SCALE)
+    // The pixel program's remap (particleBlackWhite, c8fefad4 pixel 98683624 L1142-1168) of a texel
+    // whose alpha is 0: 0 with the stored points, about 0.06 with the raw ones (the solid quads).
+    const remap = (o: number, black: number, white: number) => {
+      const mid = 0.5 * (black + white)
+      if (o > mid) return 1 - Math.min(1, Math.max(0, white - o))
+      return Math.min(1, Math.max(0, (o - black) / (mid - black))) * (1 - white + mid)
+    }
+    expect(remap(0, p.alphaBlack, p.alphaWhite)).toBe(0)
+    expect(remap(0, -0.07, 1)).toBeGreaterThan(0.05)
   })
 
   it('a declared black/white point travels with the particle and leaves its alpha unremapped (the pixel program remaps the final alpha, particleBlackWhite)', () => {
@@ -829,7 +849,7 @@ describe('alphaBlackPoint/alphaWhitePoint (infinite-library effects-model.js par
     s.emitter.properties.alphaWhitePoint = { type: FN_CONSTANT, input: 1, rangeInput: 3, min: 0, max: 0 }
     const [p] = simulateSystem(s, 0, 1, 0, on, [])
     expect(p.alphaRaw).toBeCloseTo(1, 9)
-    expect(p.alphaBlack).toBeCloseTo(0.6, 9)
+    expect(p.alphaBlack).toBeCloseTo(0.6 * PARTICLE_BW_POINT_SCALE, 9)
     expect(p.alphaWhite).toBeCloseTo(0, 9)
     expect(p.alpha).toBeCloseTo(1, 9)
   })
