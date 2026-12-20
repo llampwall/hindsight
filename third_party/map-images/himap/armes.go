@@ -109,10 +109,16 @@ func (a *Arsenal) objet(ctx context.Context, id uint32, groupe string) (*Maillag
 // objetVariante is objet in the model variant `variante`.
 // LOCAL-CHANGE (infinite-theater-3d): split from objet for VehiculeVariante.
 func (a *Arsenal) objetVariante(ctx context.Context, id uint32, groupe string, variante uint32) (*MaillageMonde, error) {
+	return a.objetVarianteForce(ctx, id, groupe, variante, a.regionsForcees[id]) // LOCAL-CHANGE (onyx): sight_regions.go
+}
+
+// objetVarianteForce is objetVariante with the forced region permutations given (`force`, nil:
+// none). LOCAL-CHANGE (infinite-theater-3d): split for ArmeKit (weapon_kits.go).
+func (a *Arsenal) objetVarianteForce(ctx context.Context, id uint32, groupe string, variante uint32, force VarianteModele) (*MaillageMonde, error) {
 	if g, _, ok := a.geo.Lookup(id); !ok || g != groupe {
 		return nil, fmt.Errorf("%w: %08x is not a %q tag", ErrSansModele, id, groupe)
 	}
-	mp := modeleDuPlacementForce(ctx, a.geo, id, variante, a.regionsForcees[id]) // LOCAL-CHANGE (onyx): sight_regions.go
+	mp := modeleDuPlacementForce(ctx, a.geo, id, variante, force)
 	if mp == nil {
 		return nil, fmt.Errorf("%w : %08x", ErrSansModele, id)
 	}
