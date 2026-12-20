@@ -254,6 +254,10 @@ func runProIndex(args []string) error {
 		say("pros.db not built: %v", err)
 	} else {
 		say("wrote pros.db")
+		// The extract's tables (pro_extract.go) are dropped with the old db: load them again.
+		if err := runProExtractSQL(indexDir); err != nil {
+			say("extract tables not reloaded: %v", err)
+		}
 	}
 	return nil
 }

@@ -23,6 +23,8 @@ const usage = `usage: hindsight <command> [flags]
   fetch --match <id> [--data <dir>]
   fetch-player --gamertag <gt> --out <dir> [--count N] [--build] [--data <dir>]
   pro-index --out <archive> [--no-resolve] [--data <dir>]
+  pro-decode --out <archive> [--match <id>...] [--player <gt> [--map <s>] [--mode <s>]] [--jobs N] [--limit N] [--data <dir>]
+  pro-extract --out <archive> [--force] [--data <dir>]
   fetch-game-variant --match <id> [--list] [--data <dir>] [--matches <dir>]
   version
   decode-info <chunk-dir>
@@ -54,6 +56,8 @@ var commands = map[string]func([]string) error{
 	"fetch":                     runFetch,
 	"fetch-player":              runFetchPlayer,
 	"pro-index":                 runProIndex,
+	"pro-decode":                runProDecode,
+	"pro-extract":               runProExtract,
 	"fetch-game-variant":        runFetchGameVariant,
 	"decode-info":               runDecodeInfo,
 	"decode":                    runDecode,
