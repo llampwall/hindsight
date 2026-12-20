@@ -253,6 +253,18 @@ func (a *Arsenal) RegionsAbsentes(ctx context.Context, weap uint32, w WeaponMode
 	if !ok || groupe != GroupeMode {
 		return nil, fmt.Errorf("weapon %08x: unreadable model reference", weap)
 	}
+	return a.regionsAbsentesDuMode(weap, ref, w)
+}
+
+// RegionsAbsentesPremierePersonne (LOCAL-CHANGE, infinite-theater-3d) is RegionsAbsentes for the
+// model the weapon's first-person rig draws (modeleDeLArme: the third-person model when the
+// first-person block names it, else the first-person block's own `mode`).
+func (a *Arsenal) RegionsAbsentesPremierePersonne(ctx context.Context, src SourcesArme, w WeaponModel) ([]uint32, error) {
+	return a.regionsAbsentesDuMode(src.Arme, src.Mode, w)
+}
+
+// regionsAbsentesDuMode is RegionsAbsentes over render model `ref`.
+func (a *Arsenal) regionsAbsentesDuMode(weap, ref uint32, w WeaponModel) ([]uint32, error) {
 	tag, err := a.geo.Extract(ref)
 	if err != nil {
 		return nil, fmt.Errorf("weapon %08x: model %08x: %w", weap, ref, err)

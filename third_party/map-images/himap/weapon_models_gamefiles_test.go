@@ -130,3 +130,63 @@ func TestBanditEvoWearsM392WeaponModels(t *testing.T) {
 	}
 	t.Logf("%d M392 weapon models checked on the Evo", n)
 }
+
+// TestFirstPersonWeaponModelRegions checks, for every weapon with a first-person block and every
+// weapon model of its record (the Evo's from the M392's), whether the model its first-person rig
+// draws carries each region the weapon model lists with its permutation; it logs the weapons whose
+// first-person model is not the third-person one, and every missing region.
+func TestFirstPersonWeaponModelRegions(t *testing.T) {
+	racine, err := DeployRoot()
+	if err != nil {
+		t.Skip(err)
+	}
+	levels, err := LevelsDir("pc")
+	if err != nil {
+		t.Skip(err)
+	}
+	a, err := OuvreArsenal(racine, filepath.Join(levels, "sgh_blueprint", "sgh_blueprint-rtx-new.module"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = a.Close() }()
+	recs, err := a.EnregistrementsArmes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	weapons, _ := a.ArmesPremierePersonne()
+	ctx := context.Background()
+	checked, missingPairs := 0, 0
+	for _, src := range weapons {
+		enreg := src.Arme
+		if enreg == 0x6acdc44d {
+			enreg = 0x2fb21c87
+		}
+		for _, e := range recs {
+			if e.Objet != enreg {
+				continue
+			}
+			raw, _ := a.geo.Extract(src.Arme)
+			if ref, _, ok := RefModeleVehicule(ctx, a.geo, raw); ok && ref != src.Mode {
+				t.Logf("weap %08x: first-person mode %08x is not its third-person model %08x", src.Arme, src.Mode, ref)
+			}
+			for _, th := range e.Themes {
+				for _, w := range th.WeaponModels {
+					checked++
+					missing, err := a.RegionsAbsentesPremierePersonne(ctx, src, w)
+					if err != nil {
+						t.Errorf("weap %08x weapon model %08x: %v", src.Arme, w.Nom, err)
+						continue
+					}
+					if len(missing) > 0 {
+						missingPairs++
+						t.Logf("weap %08x weapon model %08x (perm %08x): first-person model %08x lacks regions %08x", src.Arme, w.Nom, w.Permutation, src.Mode, missing)
+					}
+				}
+			}
+		}
+	}
+	t.Logf("%d (weapon, weapon model) pairs checked in first person, %d lack a region", checked, missingPairs)
+	if checked == 0 {
+		t.Fatal("no first-person weapon with weapon models")
+	}
+}
