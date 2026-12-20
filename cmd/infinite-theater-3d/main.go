@@ -21,6 +21,11 @@ const usage = `usage: hindsight <command> [flags]
   logout [--data <dir>]
   matches [--count N] [--data <dir>]
   fetch --match <id> [--data <dir>]
+  fetch-player --gamertag <gt> --out <dir> [--count N] [--build] [--data <dir>]
+  pro-index --out <archive> [--no-resolve] [--data <dir>]
+  pro-decode --out <archive> [--match <id>...] [--player <gt> [--map <s>] [--mode <s>]] [--jobs N] [--limit N] [--data <dir>]
+  pro-extract --out <archive> [--force] [--data <dir>]
+  pro-report heatmap|speed --out <archive> --player <gt> [--map <s>] [--mode <s>] [--data <dir>]
   fetch-game-variant --match <id> [--list] [--data <dir>] [--matches <dir>]
   version
   decode-info <chunk-dir>
@@ -50,6 +55,11 @@ var commands = map[string]func([]string) error{
 	"logout":                    runLogout,
 	"matches":                   runMatches,
 	"fetch":                     runFetch,
+	"fetch-player":              runFetchPlayer,
+	"pro-index":                 runProIndex,
+	"pro-decode":                runProDecode,
+	"pro-extract":               runProExtract,
+	"pro-report":                runProReport,
 	"fetch-game-variant":        runFetchGameVariant,
 	"decode-info":               runDecodeInfo,
 	"decode":                    runDecode,
@@ -73,6 +83,7 @@ var commands = map[string]func([]string) error{
 	"build-id":                  runBuildID,     // hidden: writes version and commit for update-manifest
 	"window":                    runWindow,      // hidden developer command: the app window on a URL, no server
 	"build-replay":              runBuildReplay, // hidden: the decode child a fetch starts (decodechild.go)
+	"gamecms-file":              runGameCMSFile, // hidden: download GameCMS files by inventory path (research)
 }
 
 func run(args []string) error {

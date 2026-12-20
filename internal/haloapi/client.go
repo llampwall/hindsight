@@ -55,6 +55,16 @@ func (*FilmUnavailableError) Error() string { return "film is not available" }
 type httpError struct{ status int }
 
 func (e *httpError) Error() string { return fmt.Sprintf("Halo service returned HTTP %d", e.status) }
+
+// StatusOf is the HTTP status a service error carries after the client's own retries, or 0
+// for any other error (network, decode, an unavailable film).
+func StatusOf(err error) int {
+	var e *httpError
+	if errors.As(err, &e) {
+		return e.status
+	}
+	return 0
+}
 func (c *Client) wait(ctx context.Context) error {
 	c.mu.Lock()
 	now := time.Now()
