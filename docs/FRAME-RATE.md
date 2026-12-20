@@ -52,8 +52,8 @@ or INFERRED (reasoned, with what would confirm it). The detail stays in the sour
   - Step 1 done (section 14): the drift was the unset follow; the heavy Aquarius view (`aq139h`) is identified
     and reproduces the read and GPU pressure, so the gate passes.
   - Step 2 done (section 14): skipping the blocking read saves 1.35 to 3.5 ms of main thread and cuts late frames
-    on the heavy view, but adds no fps (GPU-limited); the pacing win is unconfirmed in a second window. The read
-    change moves to step 4. Step 3 (split `gpu.scene` on `aq139h`) is next.
+    on the heavy view, but adds no fps alone (GPU-limited, 1.7 ms of margin); kept open as headroom. Step 3
+    (split `gpu.scene` on `aq139h`) is running; then a non-blocking read, scored with step 3's GPU candidates.
 
 ### Round 5 plan (joint with Codex, 2026-12-20; supersedes the Round 4 plan and the check-in below)
 
@@ -1204,6 +1204,11 @@ process disturbed (713ee1245).
   next life ([1200, 2190) scan, mean gap 12 to 17 ms), so the cut is not confirmed in a second window.
 - **A small stall shift in the light window:** long gaps 1.0 to 3.4 per 400 frames with the read skipped
   (5/6 worse, A/A spread 1). INFERRED: with no read the main thread runs ahead and meets back-pressure at swap.
-- **Verdict:** a main-thread win, no throughput win, the pacing win unconfirmed. The read change goes into step 4
-  (the CPU bundle already names it), applied where a CPU limit is measured, with its long gaps checked.
-  `skip` itself is not shippable (no cull answers). Step 3 goes on with the heavy view's GPU.
+- **Verdict:** a main-thread win of 1.35 to 3.5 ms kept as headroom, no throughput win alone, the pacing win
+  unconfirmed. It stays open, not parked: on the heavy view main + HUD is 16.9 ms against 18.6 GPU, so a GPU cut
+  over about 1.7 ms from step 3 makes the main thread the limit and the read worth frames (Jordan, 2026-12-20:
+  a CPU and a GPU change can add up to fps that neither shows alone). `skip` itself is not shippable (no cull
+  answers): next is a read that does not block (the answer taken one frame later, before that frame's draws),
+  and step 3's GPU candidates are scored with and without it.
+- **Rule from here:** a measured saving with no fps change is recorded as headroom with its size and stays
+  open; it is rechecked whenever the other side's limit moves, never closed for not moving fps alone.
