@@ -33,10 +33,15 @@ const MAX_STEPS = Math.round(MAX_SECONDS / STEP_SECONDS)
 const REST_AFTER = 0.5
 const REST_STEP = 0.06 * STEP_SECONDS
 const REST_HOLD = 0.3
-/** The map chunk read around the pelvis (half-side, u), reread when a particle comes within `PATCH_MARGIN` of its edge. */
+/**
+ * The map chunk read around the pelvis (half-side, u), reread when a particle comes within
+ * `PATCH_MARGIN` of its edge. The rereads are not capped: a cap (12 once) left a body that
+ * travels further than the chunks it was allowed with no surface at all past the last one, and it
+ * fell through the floor. They are bounded anyway: a reread centers the chunk on the pelvis, and
+ * a particle moves at most `MAX_SPEED / 120` u per step, so reads are several steps apart.
+ */
 const PATCH_HALF = 1.5
 const PATCH_MARGIN = 0.3
-const MAX_PATCHES = 12
 const QUANT = 32767
 
 /** A baked death. */
@@ -209,16 +214,15 @@ export class RagdollJob {
   }
 
   /**
-   * patchBox: the box the next step must read, null when the loaded patch still holds (same
-   * rules `ensurePatch` had: first step, a particle within `PATCH_MARGIN` of its edge, at most
-   * `MAX_PATCHES` reads).
+   * patchBox: the box the next step must read, null when the loaded patch still holds (first
+   * step, or a particle within `PATCH_MARGIN` of its edge).
    */
   private patchBox(): THREE.Box3 | null {
     const x = this.state.x
     if (this.patch) {
       let inside = true
       for (let i = 0; i < PARTICLES.length && inside; i++) inside = this.patch.inside(x[3 * i], x[3 * i + 1], x[3 * i + 2], PATCH_MARGIN)
-      if (inside || this.patches >= MAX_PATCHES) return null
+      if (inside) return null
     }
     const c = new THREE.Vector3(x[3 * P('pelvis')], x[3 * P('pelvis') + 1], x[3 * P('pelvis') + 2])
     return new THREE.Box3(c.clone().subScalar(PATCH_HALF), c.clone().addScalar(PATCH_HALF))
