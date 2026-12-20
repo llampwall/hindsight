@@ -8,8 +8,8 @@
  * How the engine draws a tracer is NOT decoded (no shader, no exe trace). FILL, INFERRED from the
  * record's field names (profile lifespan, profile density, origin fade): the profiles are laid along
  * the projectile's path as it passes, each living `profileLifespan` seconds from then, drawn as one
- * camera-facing ribbon `profileSize` wide, the bitmap tiled along it every `length` world units,
- * its alpha `profileAlpha` over each profile's normalized age (engine input 0), its color
+ * camera-facing ribbon `profileSize` wide, the bitmap laid along it by the uv tiling and scrolling,
+ * its alpha over each profile's normalized age (engine input 0, see below), its color
  * `profileColor` x `profileIntensity`. The camera range, the origin and edge fades and the profile
  * offset, rotation and self acceleration are not applied.
  *
@@ -18,13 +18,24 @@
  * alpha over the scene, not added. The runtime byte the export read before was 0 on every tracer.
  *
  * Inputs (Z-15 trac.xml enum): 0 profile age, 1 profile position, 2 profile random, 7 game time,
- * 11 tracer speed, 12 tracer length, 13 system age, 14 camera distance. `profileAlpha` is input 0
- * ranged by input 1 (position), `profileAlpha2` input 0 ranged by input 2 (random); both are read at
- * range input 0 here and alpha2 is not applied: BLOCKED, the vertex program f46f7843/05aeb4fa
- * evaluates them on the GPU from a per-profile state buffer (`tracerStateBufferIndex`,
- * `cbTracerParametersConstants`) and how it combines them, and which end position 0 is, is not
- * traced. `uv tiling` (0.1, 1), `uv scrolling` (-0.1, 0) and `profile black point` 0.2 are read by
- * that program too and not applied for the same reason.
+ * 11 tracer speed, 12 tracer length, 13 system age, 14 camera distance.
+ *
+ * The game's draw (CONFIRMED from the DXIL, fix/s7-tracer round 2): each profile is a 128-byte
+ * record of a GPU state buffer. The update compute f6bd01eb/01b5d95b (exsh slot 0x92's shader; the
+ * CPU spawn pass is 0x1422bac88) runs every frame per profile: age01 (+0x0c) += dt / lifespan
+ * (+0x54), position (+0x00) += localSpaceOffset + dt x velocity (+0x10), velocity += dt x the self
+ * acceleration slerped between its interpolants x sizeScale, then evaluates the 10 per-profile
+ * functions at that profile's inputs: size -> +0x30, intensity -> +0x34, offset (interpolants) ->
+ * +0x38, rotation -> +0x40, color -> +0x60, saturate(alpha x alpha2) -> +0x6c, black point -> +0x44,
+ * palette -> +0x48, and profile position (+0x4c) = index x percentileStep, 1 for the last. The vertex
+ * program f46f7843/05aeb4fa draws the cross section at size x sizeScale x the strip shift, color x
+ * intensity x the spawn tint (+0x70) x exp(+0x7c), alpha x intensity x spawn alpha (+0x1c), u =
+ * uvTiling.x x (+0x50) + uvScroll.x x game time, and the pixel program a7ae07a1 remaps the texel
+ * alpha by the black point (blackPointAlpha). 5bd7f9a7's alpha is one cubic of age (1 to 0) and
+ * alpha2 is 1 until age 0.97, then 0 at 1: neither is ranged, so where position 0 sits does not
+ * change this trail. Applied here: the age-normalized alpha product, intensity on alpha, the black
+ * point and the uv tiling and scrolling. Not applied: the spawn velocity, spawn alpha and tint, the
+ * sizeScale and the origin and edge fades, all CPU values (see docs/TODO.md).
  *
  * One ribbon program for every tracer: a keeper mesh links it at construction (as `Contrails`), so a
  * first S7 shot draws without a late link.
@@ -50,6 +61,43 @@ export interface ShotTracer {
   functions: Record<string, ParticleFunction>
   texture?: IdleTexture
   alphaBlend: number
+  /** The record's uv tiling (+0x1c8) and scrolling (+0x1d0); absent on a library before schema 140. */
+  uvTiling?: [number, number]
+  uvScroll?: [number, number]
+}
+
+/**
+ * tracerAlpha: a profile's vertex alpha at normalized age `age01`, as the update compute
+ * f6bd01eb/01b5d95b and the vertex program f46f7843/05aeb4fa build it: saturate(profileAlpha x
+ * profileAlpha2) (record +0x6c) times profileIntensity (record +0x34.y, which scales color and
+ * alpha alike). The spawn alpha (+0x1c) and the origin and edge fades are not applied.
+ */
+export function tracerAlpha(t: ShotTracer, age01: number): number {
+  const a = tracerValue(t, 'profileAlpha', age01, 1) * tracerValue(t, 'profileAlpha2', age01, 1)
+  return Math.min(1, Math.max(0, a)) * Math.max(0, tracerValue(t, 'profileIntensity', age01, 1))
+}
+
+/**
+ * blackPointAlpha: the pixel program f46f7843/a7ae07a1's texture alpha remap by the profile's black
+ * point `bp` (TEXCOORD.z): above the midpoint m = (bp + 1) / 2 the texel is kept, below it
+ * saturate((a - bp) / (m - bp)) x m, so every texel under bp is gone.
+ */
+export function blackPointAlpha(a: number, bp: number): number {
+  if (!(bp > 0)) return a
+  const m = (bp + 1) / 2
+  return a > m ? 1 - Math.min(1, Math.max(0, 1 - a)) : Math.min(1, Math.max(0, (a - bp) / (m - bp))) * m
+}
+
+/**
+ * tracerU: a profile's texture u at distance `s` from the muzzle, `time` seconds into the shot:
+ * tiling.x x s + scroll.x x time (the vertex program's uvTilingRate and uvScrollRate; the profile
+ * record's +0x50 read as the distance it was laid at, INFERRED from its use). A library without the
+ * pair tiles every `length` units as before.
+ */
+export function tracerU(t: ShotTracer, s: number, time: number, tile: number): number {
+  const tl = t.uvTiling
+  if (!tl || !(tl[0] !== 0)) return s / tile
+  return tl[0] * s + (t.uvScroll?.[0] ?? 0) * time
 }
 
 /** Profiles a ribbon is drawn with, tail to head. */
@@ -83,7 +131,9 @@ attribute vec3 aDir;
 attribute vec3 aSeg;
 varying vec2 vUv;
 varying float vAlpha;
+varying float vBlack;
 void main() {
+  vBlack = uv.y;
   vec3 c = (modelMatrix * vec4(position, 1.0)).xyz;
   vec3 d = mat3(modelMatrix) * aDir;
   float dl = length(d);
@@ -108,9 +158,16 @@ uniform float uLayers;
 uniform vec3 uColor;
 varying vec2 vUv;
 varying float vAlpha;
+varying float vBlack;
 void main() {
   vec4 s = texture2D(uMap, vec2(fract(vUv.x), clamp(vUv.y, 0.0, 1.0) / max(uLayers, 1.0)));
-  float a = vAlpha * s.a;
+  // The black point remap of pixel program f46f7843/a7ae07a1 (blackPointAlpha), then saturate(x vertex alpha).
+  float ta = s.a;
+  if (vBlack > 0.0) {
+    float m = (vBlack + 1.0) * 0.5;
+    ta = ta > m ? 1.0 - clamp(1.0 - ta, 0.0, 1.0) : clamp((ta - vBlack) / (m - vBlack), 0.0, 1.0) * m;
+  }
+  float a = clamp(vAlpha * ta, 0.0, 1.0);
   vec3 col = uColor * s.rgb;
   // Written only finite: one NaN pixel poisons the exposure meter for good (comparisons with NaN are false).
   if (!(a > 0.0) || !(col.r >= 0.0 && col.g >= 0.0 && col.b >= 0.0) || !(max(col.r, max(col.g, col.b)) < 65504.0)) discard;
@@ -245,13 +302,15 @@ export class ShotTracers {
     for (let i = 0; i <= RIBBON_STEPS; i++) {
       const s = span.tail + (span.head - span.tail) * (i / RIBBON_STEPS)
       const age01 = Math.min(1, Math.max(0, (t0 - s / speed) / life))
-      const alpha = Math.max(0, tracerValue(t, 'profileAlpha', age01, 1))
+      const alpha = tracerAlpha(t, age01)
+      const black = Math.max(0, tracerValue(t, 'profileBlackPoint', age01, 0))
+      const u = tracerU(t, s, t0, tile)
       for (let side = 0; side < 2; side++) {
         const v = 2 * i + side
         pos.setXYZ(v, from.x + dir.x * s, from.y + dir.y * s, from.z + dir.z * s)
         dirs.setXYZ(v, dir.x, dir.y, dir.z)
-        seg.setXYZ(v, width, side - 0.5, s / tile)
-        uv.setXY(v, alpha, 0)
+        seg.setXYZ(v, width, side - 0.5, u)
+        uv.setXY(v, alpha, black)
       }
     }
     // Every vertex is written each frame: markLive skips the upload when none changed.

@@ -35,6 +35,11 @@ type ShotTracer struct {
 	// on 5bd7f9a7).
 	Texture    *IdleTexture `json:"texture,omitempty"`
 	AlphaBlend int          `json:"alphaBlend"`
+	// UVTiling, UVScroll: the record's uv tiling (+0x1c8) and scrolling (+0x1d0): the vertex
+	// program f46f7843/05aeb4fa sets u = tiling.x x distance + scroll.x x game time (5bd7f9a7:
+	// 0.1 and -0.1, one texture repeat per 10 wu, drifting 1 wu a second).
+	UVTiling [2]float32 `json:"uvTiling"`
+	UVScroll [2]float32 `json:"uvScroll"`
 }
 
 // tracers reads effect parts' tracer systems (`trac`), with their textures written; a tracer that
@@ -67,7 +72,8 @@ func (w effectWriter) tracers(ctx context.Context, gm *library.Game, effect uint
 			st := ShotTracer{Event: p.Event, Delay: p.Delay, Duration: p.Duration,
 				OriginFadeRange: t.OriginFadeRange, OriginFadeCutoff: t.OriginFadeCutoff,
 				EdgeFadeRange: t.EdgeFadeRange, EdgeFadeCutoff: t.EdgeFadeCutoff,
-				Functions: particleFunctions(t.Properties), Texture: &tex, AlphaBlend: t.Material.AlphaBlend}
+				Functions: particleFunctions(t.Properties), Texture: &tex, AlphaBlend: t.Material.AlphaBlend,
+				UVTiling: t.UVTiling, UVScroll: t.UVScroll}
 			if p.Location != 0 {
 				st.Location = fmt.Sprintf("%08x", p.Location)
 			}

@@ -133,6 +133,9 @@ const (
 	tracRTSize = 0x40
 	// tracOffBlendMode: the record's alpha blend mode byte (LOCAL-CHANGE fix/s7-tracer).
 	tracOffBlendMode = 0x1bc
+	// tracOffUVTiling, tracOffUVScroll: the record's uv tiling and scrolling pairs (LOCAL-CHANGE fix/s7-tracer).
+	tracOffUVTiling = 0x1c8
+	tracOffUVScroll = 0x1d0
 )
 
 // The texture block's bitmap references. The block's first reference is a standard tagRef at
@@ -199,6 +202,11 @@ type Tracer struct {
 	OriginFadeCutoff float32 `json:"originFadeCutoff"`
 	EdgeFadeRange    float32 `json:"edgeFadeRange"`
 	EdgeFadeCutoff   float32 `json:"edgeFadeCutoff"`
+	// UVTiling and UVScroll are the record's +0x1c8 and +0x1d0 float pairs (Z-15 "uv tiling",
+	// "uv scrolling"; LOCAL-CHANGE fix/s7-tracer). The vertex program f46f7843/05aeb4fa writes
+	// u = tiling.x x profile record +0x50 + scroll.x x game time (+ uvOffset).
+	UVTiling [2]float32 `json:"uvTiling"`
+	UVScroll [2]float32 `json:"uvScroll"`
 	// Properties are the tracer's mapping functions, by the Z-15 names (see tracFns): the
 	// shape and timing a renderer needs (length, profile size, profile lifespan, profile
 	// alpha, profile intensity, ...).
@@ -289,6 +297,10 @@ func readTracer(n *tagNavigator, tBlock, k int, t []byte, id uint32) (Tracer, er
 	// the runtime block's byte above reads 0.
 	if tr.Material != nil && len(t) > tracOffBlendMode {
 		tr.Material.AlphaBlend = int(t[tracOffBlendMode])
+	}
+	if len(t) >= tracOffUVScroll+8 {
+		tr.UVTiling = [2]float32{finite(f32At(t, tracOffUVTiling)), finite(f32At(t, tracOffUVTiling+4))}
+		tr.UVScroll = [2]float32{finite(f32At(t, tracOffUVScroll)), finite(f32At(t, tracOffUVScroll+4))}
 	}
 	return tr, nil
 }
