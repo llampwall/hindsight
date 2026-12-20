@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { applyMask, PACE_REACH, pickMask, PYRAMID_EVERY_MAX, pyramidEveryNow, pyramidLandNow, pyramidPaceNow, recordMask } from './pyramidPace3d'
+import { applyMask, PACE_REACH, pickMask, pyramidBlitGateNow, PYRAMID_EVERY_MAX, pyramidEveryNow, pyramidLandNow, pyramidPaceNow, recordMask } from './pyramidPace3d'
 
 describe('pyramidPace3d', () => {
   afterEach(() => { delete window.__it3dPerfToggles })
@@ -27,6 +27,14 @@ describe('pyramidPace3d', () => {
     }
     window.__it3dPerfToggles = { pyramidEvery: PYRAMID_EVERY_MAX } as never
     expect(pyramidEveryNow()).toBe(PYRAMID_EVERY_MAX)
+  })
+
+  it('reads pyramidBlitGate, on unless set to false', () => {
+    expect(pyramidBlitGateNow()).toBe(true)
+    window.__it3dPerfToggles = { pyramidBlitGate: false } as never
+    expect(pyramidBlitGateNow()).toBe(false)
+    window.__it3dPerfToggles = { pyramidBlitGate: 'no' } as never
+    expect(pyramidBlitGateNow()).toBe(true)
   })
 
   it('keeps a copy of the flags by integer film frame', () => {

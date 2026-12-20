@@ -210,7 +210,7 @@ export const LAMP_FOLIAGE = /* glsl */ `
 
 export const LAMP_APPLY = /* glsl */ `
 #if defined( RE_Direct )
-${mapTermGate('MAP_LAMPS_ON', 'uMapTermsA.x')}${mapTermGate('MAP_LAMP_SHADOWS_ON', 'uMapTermsC.x')}${mapTermGate('MAP_LAMP_GOBOS_ON', 'uMapTermsC.y')}${mapTermGate('MAP_LAMP_RANGE_FIRST', 'uMapTermsC.z')}
+${mapTermGate('MAP_LAMPS_ON', 'uMapTermsA.x')}${mapTermGate('MAP_LAMP_SHADOWS_ON', 'uMapTermsC.x')}${mapTermGate('MAP_LAMP_GOBOS_ON', 'uMapTermsC.y')}${mapTermGate('MAP_LAMP_RANGE_FIRST', 'uMapTermsC.z')}${mapTermGate('MAP_LAMP_FACING_FIRST', 'uMapTermsC.w')}
 if (uBakedOn > 0.5 && MAP_LAMPS_ON) {
   ivec3 lampCell = ivec3(floor((vBakedWorld - uLampMin) / uLampCellSize));
   if (all(greaterThanEqual(lampCell, ivec3(0))) && all(lessThan(lampCell, uLampDims))) {
@@ -244,6 +244,15 @@ if (uBakedOn > 0.5 && MAP_LAMPS_ON) {
       // MAP_LAMP_RANGE_FIRST (mapTerms3d uMapTermsC.z, perfToggles3d lampRangeFirst) off in the merged
       // program reads them first as before, for the A/B (docs/FRAME-RATE.md section 14).
       if (MAP_LAMP_RANGE_FIRST && lampDistance >= abs(lampPosition.w)) continue;
+      vec3 lampDir = normalize(lampVector);
+#ifndef FOLIAGE_TRANSLUCENCY
+      // A surface facing away (N.L <= 0, so lampNoL below is 0): its diffuse and lampSpecularGame both
+      // carry N.L, so the lamp adds exactly 0; skipped before its color, direction, gobo and shadow
+      // taps (Codex, Round 6). Foliage keeps every lamp: its wrap and transmission light the back.
+      // MAP_LAMP_FACING_FIRST (mapTerms3d uMapTermsC.w, perfToggles3d lampFacingFirst) off in the
+      // merged program goes on as before, for the A/B (docs/FRAME-RATE.md section 14).
+      if (MAP_LAMP_FACING_FIRST && dot(geometryNormal, lampDir) <= 0.0) continue;
+#endif
       // The record's terms (clusteredLights.appendLampData texel 6): the Camera Distance Fade, the
       // light update's (0x1404a9b48, clusteredLights.cameraFadeFactor): the color fades out
       // linearly between start and end and the light is skipped past the end (camera at the
@@ -273,7 +282,7 @@ if (uBakedOn > 0.5 && MAP_LAMPS_ON) {
       }
       vec4 lampColor = lampTexelIn(lampRecord + 1, lampWidth);
       IncidentLight clusteredLamp;
-      clusteredLamp.direction = normalize(lampVector);
+      clusteredLamp.direction = lampDir;
       // Spot: sat(linear in cos)^2, the game's form; INFERRED endpoints (outer, inner). A point
       // lamp (w -2) never reads its direction texel.
       float lampSpot = 1.0;

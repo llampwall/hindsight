@@ -27,7 +27,9 @@ import type { PerfToggles } from './perfToggles3d'
  *  uMapTermsC: x lamp shadows (the lamp loop's static shadow tile taps), y lamp gobos (the gobo
  *              taps), z lamp range first (1: a lamp out of its bounding sphere is skipped before its
  *              terms and near texels are read; 0: read first, as before; the same picture either
- *              way, `lampRangeFirst`), w unused
+ *              way, `lampRangeFirst`), w lamp facing first (1: a lamp the surface faces away from
+ *              is skipped before its color, gobo and shadow taps, foliage excepted; the same
+ *              picture either way, `lampFacingFirst`)
  */
 
 export const MAP_TERM_UNIFORMS = {
@@ -48,11 +50,11 @@ export const BAKED_PROBE_FILTER = { uBakedHwProbe: { value: 0 } }
 const on = (b: boolean) => (b ? 1 : 0)
 
 /** setMapTerms writes the knobs into the shared uniforms (in place: no new value objects). */
-export function setMapTerms(k: Pick<PerfToggles, 'mapLamps' | 'mapBaked' | 'mapLayers' | 'mapDetail' | 'mapShadowSample' | 'mapFog' | 'mapFlat' | 'mapCut' | 'mapLampShadows' | 'mapLampGobos' | 'lampRangeFirst' | 'bakedHwProbe'>): void {
+export function setMapTerms(k: Pick<PerfToggles, 'mapLamps' | 'mapBaked' | 'mapLayers' | 'mapDetail' | 'mapShadowSample' | 'mapFog' | 'mapFlat' | 'mapCut' | 'mapLampShadows' | 'mapLampGobos' | 'lampRangeFirst' | 'lampFacingFirst' | 'bakedHwProbe'>): void {
   BAKED_PROBE_FILTER.uBakedHwProbe.value = on(k.bakedHwProbe)
   MAP_TERM_UNIFORMS.uMapTermsA.value.set(on(k.mapLamps), on(k.mapBaked), on(k.mapLayers), on(k.mapDetail))
   MAP_TERM_UNIFORMS.uMapTermsB.value.set(on(k.mapShadowSample), on(k.mapFog), on(k.mapFlat), on(k.mapCut))
-  MAP_TERM_UNIFORMS.uMapTermsC.value.set(on(k.mapLampShadows), on(k.mapLampGobos), on(k.lampRangeFirst), 1)
+  MAP_TERM_UNIFORMS.uMapTermsC.value.set(on(k.mapLampShadows), on(k.mapLampGobos), on(k.lampRangeFirst), on(k.lampFacingFirst))
 }
 
 /** The merged program's declarations (fragmentHead): the uniforms and the MAP_TERMS switch the shared chunks test. */

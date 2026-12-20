@@ -37,7 +37,7 @@ describe('perfToggles3d', () => {
   })
 
   it('reads the map shading knobs, on by default, into the shared uniforms', () => {
-    const keys = ['mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'lampRangeFirst'] as const
+    const keys = ['mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'lampRangeFirst', 'lampFacingFirst'] as const
     for (const k of keys) expect(PERF_TOGGLES_DEFAULT[k]).toBe(true)
     const t = readPerfToggles({ mapLamps: false, mapLayers: false, mapFog: false, mapFlat: 'no', mapCut: false, mapLampGobos: false, lampRangeFirst: false }, fresh())
     expect(t).toEqual({ ...PERF_TOGGLES_DEFAULT, mapLamps: false, mapLayers: false, mapFog: false, mapCut: false, mapLampGobos: false, lampRangeFirst: false })

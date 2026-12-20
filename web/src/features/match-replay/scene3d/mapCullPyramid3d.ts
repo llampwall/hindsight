@@ -58,7 +58,7 @@ import { DEPTH_PREPASS_LAYER, DEPTH_PREPASS_ORDER } from './depthPrepass3d'
 import { cullRegistrations, cullUnits, mapCullState, onAfterMainPass, setLoopReport, unitBounds } from './mapCull3d'
 import { cameraMove, inflation } from './mapCullLoop3d'
 import { frameColumn, frameRecorder } from './frameRecord3d'
-import { applyMask, installPyramidPace, paceMasks, paceStats, pickMask, pyramidEveryNow, pyramidLandNow, pyramidPaceNow, recordMask, type PyramidPace } from './pyramidPace3d'
+import { applyMask, installPyramidPace, paceMasks, paceStats, pickMask, pyramidBlitGateNow, pyramidEveryNow, pyramidLandNow, pyramidPaceNow, recordMask, type PyramidPace } from './pyramidPace3d'
 
 const RECORD_PYRAMID_ISSUE = frameColumn('pyramidIssueMs')
 const RECORD_PYRAMID_POLL = frameColumn('pyramidPollMs')
@@ -531,11 +531,19 @@ export class MapCullPyramid {
     this.epoch++
   }
 
+  /** mayStartTest: no answer in flight, a pack buffer, and `pyramidEvery` frames since the last test. */
+  private mayStartTest(): boolean {
+    return !this.inFlight && !!this.pack && this.frameNo - this.lastTestFrame >= pyramidEveryNow()
+  }
+
   /** blit: the hook's turn in the scene pass, right after the prepass: its depth into ours. */
   private blit(renderer: THREE.WebGLRenderer, camera: THREE.Camera): void {
     const gl = this.gl
     // Never while the clip export renders: its frames are not the screen's, no test runs on them.
     if (!gl || !this.armed || !mapCullState.mainPass || mapCullState.capturing) return
+    // Only a frame that can start a test reads the copy (afterPass's own checks, the same this frame:
+    // nothing lands an answer between the prepass and the pass's end).
+    if (pyramidBlitGateNow() && !this.mayStartTest()) return
     const t0 = performance.now()
     const rt = renderer.getRenderTarget()
     const dt = rt?.depthTexture
@@ -568,8 +576,7 @@ export class MapCullPyramid {
     const gl = this.gl
     if (!gl || !this.blitted) return
     this.blitted = false
-    if (this.inFlight || !this.pack) return
-    if (this.frameNo - this.lastTestFrame < pyramidEveryNow()) return
+    if (!this.mayStartTest()) return
     this.lastTestFrame = this.frameNo
     const t0 = performance.now()
     this.runPyramid()

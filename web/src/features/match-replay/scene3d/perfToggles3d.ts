@@ -50,6 +50,12 @@ import { readStoredFlag, subscribePreference, subscribeReset } from '../settings
  *  - lampRangeFirst: on by default; the lamp loop skips a lamp out of its bounding sphere before reading its terms
  *    and near texels (mapTerms3d uMapTermsC.z), the same lamps skipped and the same picture; off reads them first,
  *    as before (the A/B of docs/FRAME-RATE.md section 14)
+ *  - lampFacingFirst: on by default; the lamp loop skips a lamp the surface faces away from (N.L <= 0, so its diffuse
+ *    and specular are 0) before its color, gobo and shadow taps, foliage excepted (mapTerms3d uMapTermsC.w), the same
+ *    picture; off goes on as before (the A/B of docs/FRAME-RATE.md section 14)
+ *  - pyramidBlitGate: on by default; the depth pyramid copies the prepass depth only on a frame that can start a test
+ *    (no answer in flight, `pyramidEvery` allowing), the only frames that use the copy (mapCullPyramid3d); off copies
+ *    it every armed frame as before
  *  - bakedHwProbe: off by default; on, the baked light reads a probe's irradiance with one hardware bilinear fetch
  *    instead of four texel fetches blended in the shader (mapTerms3d BAKED_PROBE_FILTER), on every grafted material;
  *    the hardware's fixed-point weights make it a near match, not bit for bit (docs/FRAME-RATE.md section 14)
@@ -131,6 +137,8 @@ export interface PerfToggles {
   mapLampShadows: boolean
   mapLampGobos: boolean
   lampRangeFirst: boolean
+  lampFacingFirst: boolean
+  pyramidBlitGate: boolean
   bakedHwProbe: boolean
   mapCull: boolean
   meterCull: boolean
@@ -183,6 +191,8 @@ export const PERF_TOGGLES_DEFAULT: Readonly<PerfToggles> = Object.freeze({
   mapLampShadows: true,
   mapLampGobos: true,
   lampRangeFirst: true,
+  lampFacingFirst: true,
+  pyramidBlitGate: true,
   bakedHwProbe: false,
   // On by default from 2026-12-18 (Jordan): the instanced batches' own draw list (`mapCull3d`), every map's
   // batches registered (plants, Forge layer batches); off draws three's list.
@@ -198,7 +208,7 @@ export const PERF_TOGGLES_DEFAULT: Readonly<PerfToggles> = Object.freeze({
   pixelRatio: null,
 })
 
-const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'lampRangeFirst', 'bakedHwProbe', 'mapCull', 'meterCull', 'hudHold', 'scopeHold', 'scopeLinear', 'drawFamilies', 'exposureFreeze', 'exposureDiscard', 'shieldSurface'] as const
+const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'lampRangeFirst', 'lampFacingFirst', 'pyramidBlitGate', 'bakedHwProbe', 'mapCull', 'meterCull', 'hudHold', 'scopeHold', 'scopeLinear', 'drawFamilies', 'exposureFreeze', 'exposureDiscard', 'shieldSurface'] as const
 
 /** The pixel ratios accepted from the console. */
 const RATIO_MIN = 0.25

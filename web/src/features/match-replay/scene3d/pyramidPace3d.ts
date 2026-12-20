@@ -70,6 +70,17 @@ export function pyramidEveryNow(): number {
   return typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= PYRAMID_EVERY_MAX ? v : 1
 }
 
+/**
+ * pyramidBlitGateNow: the console's `pyramidBlitGate` knob (Round 6, docs/FRAME-RATE.md section 14), on unless
+ * set to false: the prepass depth is copied only on a frame that can start a test, the only frames that read the
+ * copy (Codex: on the heavy view an answer is in flight about two frames in three, and each of those copied
+ * the full depth for nothing).
+ */
+export function pyramidBlitGateNow(): boolean {
+  if (typeof window === 'undefined') return true
+  return (window.__it3dPerfToggles as { pyramidBlitGate?: unknown } | undefined)?.pyramidBlitGate !== false
+}
+
 /** The recorded flags by integer film frame, for the map's units at the time (cleared on `clear`). */
 export const paceMasks = new Map<number, Uint8Array>()
 
