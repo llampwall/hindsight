@@ -61,8 +61,10 @@ or INFERRED (reasoned, with what would confirm it). The detail stays in the sour
   - `pyramidEvery` 2 (section 14): +5.3 fps, -1.4 ms main + HUD on the main-limited stand-in (5/6, beyond A/A);
     nothing on the heavy view (its answer already takes over two frames). Headroom, off by default, rescored
     with the GPU cut.
-  - The lamp loop tests a lamp's range before its other texels (`lampRangeFirst`, 19011fb94, on): about 0.5 ms
-    of GPU, 6/6, the same picture. Next: the rest of the lamp term (about 3.1 ms; shadow taps 1.0 to 1.4).
+  - A screensaver ran on the GPU in the `lampRangeFirst` run and half the `pyramidEvery` heavy run (section 14):
+    those reads are void; windows under one are now refused and dropped. Three exact levers on by default
+    (`lampRangeFirst`, `lampFacingFirst`, `pyramidBlitGate`) and `bakedHwProbe` (off, fixed to the bound texture's
+    filter) are in a clean A/B: the three off against on, then `bakedHwProbe` on top.
 
 ### Round 5 plan (joint with Codex, 2026-12-20; supersedes the Round 4 plan and the check-in below)
 
@@ -1322,11 +1324,35 @@ and off (it alternates between two images, and the knob-off frames are those two
 |---:|---:|---:|---:|---:|---:|
 | -0.2 to -1.0, 6/6 (A/A 0.02, 0.71) | -0.61, 6/6 (0.47) | -0.44, 5/6 (1.45) | -0.62, 6/6 (0.96) | +0.61, 6/6 (7.1) | -7, 4/6 (3) |
 
-- **About 0.5 ms of GPU for nothing (CONFIRMED, one window):** under the 1 ms rule alone, but exact and free, so it
-  stays on. The lamp term is about 3.1 ms after it.
-- **The heavy view's GPU ran 20.3 to 22.6 ms this run** (18.2 to 18.9 at step 1, 19.5 to 22 in the `pyramidEvery`
-  run), with no outside GPU use marked; pairs are back to back, so the deltas hold. INFERRED: the GPU's clocks or
-  heat, not the build (the A/A windows drift too).
+- **VOID: the whole run was under Windows' Ribbons screensaver** (below). The about 0.5 ms read here is not a
+  result; the clean rerun is the combined A/B below.
+
+**A screensaver on the GPU (CONFIRMED, found by Codex).** Ribbons.scr starts after 10 minutes without input and
+draws on the GPU: about 5% of the 3D engine, the compositor's share up from about 3% to 6%, and the heavy view's
+GPU about 2 ms higher (19.5 against 21.6 ms in the `pyramidEvery` heavy run, same build, before and after it
+started). It is in all 16 windows of the `lampRangeFirst` run, 8 of 16 of the `pyramidEvery` heavy run (pair 3 on,
+so that run's verdict stands on pairs 0 to 2 only), none of the other Round 6 runs, and every Round 5 recheck load
+log (none of Round 4's): INFERRED, the unexplained 2.5 to 3 ms between `aq139h` and r16 above. The old check
+marked one process at 10%; neither reached it. Since 66041d381 and 64ce4b1d0: no window starts under a
+screensaver, DISTURBED(gpu) also marks outside GPU use summing over 6% or any screensaver, and a disturbed window,
+one with no GPU samples, or one whose load line names a screensaver drops its pair or A/A control from the verdict
+(`INCONCLUSIVE`). Jordan turned the screensaver off (2026-12-20, about 09:40 Pacific).
+
+**Codex's two levers and the corrected probe read (main 618a745a9, 688478f72).** Both exact, on by default, off
+for the A/B:
+- `lampFacingFirst`: a non-foliage surface facing away from a lamp (N.L <= 0) gets exactly 0 from it, since its
+  diffuse and `lampSpecularGame` both carry N.L; the loop now skips it before its color, gobo and shadow taps.
+- `pyramidBlitGate`: the prepass depth is copied only on a frame that can start a test, the only frames that read
+  it (an answer is in flight about two frames in three on the heavy view).
+- Paused-frame hashes: two byte-identical frames come up with the three exact levers on and with them off (the
+  paused frame drifts between several states by itself), so none of them changes a lamp's light in view.
+- Off restores the old path only in the merged map program; every other program (players, rig, weapons) keeps
+  the new order (`mapTermGate` is true outside `MAP_TERMS`). A whole-app number is a matched build comparison.
+- `bakedHwProbe` fixed (Codex): the lamp atlas is a float texture left nearest, so the hardware read was nearest,
+  not bilinear. `resolveHwProbe` now sets the uniform each frame only when the bound texture (atlas or occlusion
+  store) filters linearly and the GPU can filter it, switching a nearest float atlas to linear once when
+  float-linear exists (`window.__it3dBakedHwProbe` logs the mode). Off by default until a pixel diff and Jordan's
+  look; the moments stay manual.
 
 ### Check-in, 2026-12-20 08:40 Pacific (for Jordan and Codex)
 
