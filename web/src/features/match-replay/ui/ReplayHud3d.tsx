@@ -12,7 +12,7 @@ import { hudClock, roundClockMsAt, readComboScore, readHud, readKillFeed, readKi
 import { ammoText } from '../model/batteryGauge'
 import { magsForWeapon } from '../model/scopeLogic'
 import { gameReticleScale, inkArgb, memoGameReticle, memoGameScope } from '../model/aimHud'
-import { paintReticleScreen } from '../model/reticleScreens'
+import { paintReticleScreen, type LightStats } from '../model/reticleScreens'
 import { ensureReticleImages, reticleImage, reticleImagesGen } from './reticleImages'
 import { aimHudAt, heldModelKey } from '../model/aimHud'
 import { displayClockMs, type ReplayWindowBounds } from '../model/replayWindow'
@@ -46,8 +46,15 @@ import { useReplay3dReticleOutline } from '../settings/useReplay3dReticleOutline
 import { useReplay3dHudOpacity } from '../settings/useReplay3dHudOpacity'
 import { useKillFeedShown, useScoreBarShown } from '../settings/useReplayOverlays'
 import { FollowedNameplate3d } from './FollowedNameplate3d'
-import { hudPaintEnd, hudPaintStart } from '../scene3d/frameRecord3d'
-import { hudHoldOn } from '../scene3d/perfToggles3d'
+import { frameColumn, frameRecorder, hudPaintEnd, hudPaintStart } from '../scene3d/frameRecord3d'
+import { hudHoldOn, scopeHoldOn } from '../scene3d/perfToggles3d'
+
+// The scope paint's light layer steps in the frame record (docs/FRAME-RATE.md, Round 5), summed per frame.
+const RECORD_SCOPE_READ = frameColumn('scopeReadMs')
+const RECORD_SCOPE_ENCODE = frameColumn('scopeEncodeMs')
+const RECORD_SCOPE_PUT = frameColumn('scopePutMs')
+const RECORD_SCOPE_DRAW = frameColumn('scopeDrawMs')
+const RECORD_SCOPE_BOX = frameColumn('scopeBoxPx')
 
 
 // The game's HUD faces (Normative Pro by default), registered once; until they load, and on
@@ -299,6 +306,9 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
   const scopePaint = useRef<() => void>(() => {})
   useRepaintOnResize(scopeCanvasRef, scopePaint, !!gameScope)
   const scopeHeld = useRef(false)
+  // Whether the last completed scope paint drew a sight screen (the `scopeHold` diagnostic, Round 5:
+  // a screen coming up paints once, one going away clears at once, one staying up is not repainted).
+  const scopeShownRef = useRef(false)
   useEffect(() => {
     const paintScope = () => {
     const canvas = scopeCanvasRef.current
@@ -316,15 +326,26 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     ctx.clearRect(0, 0, w, h)
     const light = prepareLight(scopeLightRef, bw, bh, dpr)
-    if (gameScope) paintReticleScreen(ctx, gameScope, w / 2, h / 2, gameReticleScale(h), reticleImage, light, true)
+    // The frame record times the light layer's steps (`LightStats`) only while it records.
+    const stats: LightStats | undefined = frameRecorder.active ? { readMs: 0, encodeMs: 0, putMs: 0, drawMs: 0, boxPx: 0 } : undefined
+    if (gameScope) paintReticleScreen(ctx, gameScope, w / 2, h / 2, gameReticleScale(h), reticleImage, light, true, stats)
+    if (stats) {
+      frameRecorder.add(RECORD_SCOPE_READ, stats.readMs)
+      frameRecorder.add(RECORD_SCOPE_ENCODE, stats.encodeMs)
+      frameRecorder.add(RECORD_SCOPE_PUT, stats.putMs)
+      frameRecorder.add(RECORD_SCOPE_DRAW, stats.drawMs)
+      frameRecorder.add(RECORD_SCOPE_BOX, stats.boxPx)
+    }
     // The whole screen is composited in the 3D pass as the game's UI surface, in its draw order: this
     // canvas (hidden) is its covering layer, laid under the light there, so it never paints over light
     // already added. The scope screen keeps its full opacity under the HUD Opacity setting, as in the game.
     sceneRef?.current?.hudLight('scope', gameScope ? scopeLightRef.current : null, canvas, 1, gameScope ? canvas : null)
     scopeHeld.current = true
+    scopeShownRef.current = !!gameScope
     }
     scopePaint.current = () => {
       if (scopeHeld.current && hudHoldOn()) return
+      if (scopeShownRef.current && gameScope && scopeHoldOn()) return
       const t0 = hudPaintStart()
       try { paintScope() } finally { hudPaintEnd('scope', t0) }
     }

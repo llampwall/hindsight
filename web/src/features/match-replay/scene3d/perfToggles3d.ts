@@ -57,6 +57,9 @@ import { readStoredFlag, subscribePreference, subscribeReset } from '../settings
  *  - hudHold: off by default, a diagnostic only (docs/FRAME-RATE.md, Round 1's HUD ceiling); on, the
  *    shield screen, the reticle and the scope sight screen keep their last completed paint and skip new
  *    paints (and so their uploads and shield readbacks) while the replay goes on: the HUD freezes
+ *  - scopeHold: off by default, a diagnostic only (docs/FRAME-RATE.md, Round 5 step 1); on, the weapon's sight
+ *    screen keeps its last paint while it stays up; showing and hiding it, the reticle, the shield and the rest of
+ *    the HUD stay live
  *  - exposureFreeze, exposureDiscard: off by default, diagnostics only (docs/FRAME-RATE.md, Round 4's
  *    exposure meter cost); on, the picture's exposure is held at the value `auto.exposure` gave when the
  *    knob turned on (`exposureHold`): freeze stops the meter entirely, discard keeps the meter running
@@ -110,6 +113,7 @@ export interface PerfToggles {
   mapCull: boolean
   meterCull: boolean
   hudHold: boolean
+  scopeHold: boolean
   exposureFreeze: boolean
   exposureDiscard: boolean
   shieldSurface: boolean
@@ -159,13 +163,14 @@ export const PERF_TOGGLES_DEFAULT: Readonly<PerfToggles> = Object.freeze({
   mapCull: true,
   meterCull: true,
   hudHold: false,
+  scopeHold: false,
   exposureFreeze: false,
   exposureDiscard: false,
   shieldSurface: true,
   pixelRatio: null,
 })
 
-const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'mapCull', 'meterCull', 'hudHold', 'exposureFreeze', 'exposureDiscard', 'shieldSurface'] as const
+const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'mapCull', 'meterCull', 'hudHold', 'scopeHold', 'exposureFreeze', 'exposureDiscard', 'shieldSurface'] as const
 
 /** The pixel ratios accepted from the console. */
 const RATIO_MIN = 0.25
@@ -200,6 +205,11 @@ export function rayVerifyOn(): boolean {
 /** hudHoldOn: the console's `hudHold` knob now (read at each HUD paint, without a full read of the knobs). */
 export function hudHoldOn(): boolean {
   return typeof window !== 'undefined' && window.__it3dPerfToggles?.hudHold === true
+}
+
+/** scopeHoldOn: the console's `scopeHold` knob now (read at each scope paint, without a full read of the knobs). */
+export function scopeHoldOn(): boolean {
+  return typeof window !== 'undefined' && window.__it3dPerfToggles?.scopeHold === true
 }
 
 /** exposureFreezeOn: the console's `exposureFreeze` knob now (read at the frame's start, before the

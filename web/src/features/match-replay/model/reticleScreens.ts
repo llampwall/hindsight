@@ -1525,6 +1525,15 @@ const layerOf = (prev: Layer | null, w: number, h: number, f16: boolean): Layer 
   return { c, g, f16: attrs.colorType === 'float16' }
 }
 
+/** What `paintReticleScreen` adds its light layer's step times to when given one (`stats`). */
+export interface LightStats {
+  readMs: number
+  encodeMs: number
+  putMs: number
+  drawMs: number
+  boxPx: number
+}
+
 /**
  * paintReticleScreen draws primitives centered at (cx, cy), `k` screen pixels per canvas unit:
  * first the outline pass (black, under every outlined primitive), then the primitives.
@@ -1547,8 +1556,12 @@ const layerOf = (prev: Layer | null, w: number, h: number, f16: boolean): Layer 
  * rgb, Library hud-reticle.md): a covering primitive drawn after an additive one takes that light
  * away by its alpha, one drawn before it leaves it whole. `ctx` then holds the covering layer alone,
  * for the 3D pass to lay under the light (`hudLight3d`), never over it.
+ *
+ * `stats`: when given (the frame record, docs/FRAME-RATE.md Round 5), the light layer's steps are timed
+ * and ADDED to it: the layer's read (`readMs`), its encode (`encodeMs`), the encoded put (`putMs`), the
+ * draw into `light` (`drawMs`) and the box's pixels (`boxPx`). Without it, no timing call is made.
  */
-export function paintReticleScreen(ctx: CanvasRenderingContext2D, prims: readonly ReticlePrim[], cx: number, cy: number, k: number, images: (bitmap: string) => (CanvasImageSource & { width: number; height: number }) | null | undefined, light?: CanvasRenderingContext2D | null, inOrder = false): boolean {
+export function paintReticleScreen(ctx: CanvasRenderingContext2D, prims: readonly ReticlePrim[], cx: number, cy: number, k: number, images: (bitmap: string) => (CanvasImageSource & { width: number; height: number }) | null | undefined, light?: CanvasRenderingContext2D | null, inOrder = false, stats?: LightStats): boolean {
   const path = (g: CanvasRenderingContext2D, pts: readonly number[], closed: boolean) => {
     g.beginPath()
     for (let i = 0; i < pts.length; i += 2) {
@@ -1668,12 +1681,16 @@ export function paintReticleScreen(ctx: CanvasRenderingContext2D, prims: readonl
       if (p.additive) draw(g, p, true)
       else if (inOrder && !p.multiply) drawPrim(g, p, true, 'destination-out')
     }
+    let ts = stats ? performance.now() : 0
     const read = layer.f16
       ? (g.getImageData(0, 0, box.w, box.h, { pixelFormat: 'rgba-float16' } as ImageDataSettings).data as ArrayLike<number>)
       : g.getImageData(0, 0, box.w, box.h).data
+    if (stats) { const n = performance.now(); stats.readMs += n - ts; ts = n }
     const px = out.g.createImageData(box.w, box.h)
     encodeLight(read, layer.f16 ? 1 : 255, px.data)
+    if (stats) { const n = performance.now(); stats.encodeMs += n - ts; ts = n }
     out.g.putImageData(px, 0, 0)
+    if (stats) { const n = performance.now(); stats.putMs += n - ts; ts = n; stats.boxPx += box.w * box.h }
     if (light) {
       // The caller adds it over the scene (the viewer's 3D output pass, `hudLight3d`).
       light.save()
@@ -1682,6 +1699,7 @@ export function paintReticleScreen(ctx: CanvasRenderingContext2D, prims: readonl
       light.globalAlpha = 1
       light.drawImage(out.c, 0, 0, box.w, box.h, box.x, box.y, box.w, box.h)
       light.restore()
+      if (stats) stats.drawMs += performance.now() - ts
     } else {
       // Onto the frame (the export): added in linear light, as the game's composite does.
       const frame = ctx.getImageData(box.x, box.y, box.w, box.h)

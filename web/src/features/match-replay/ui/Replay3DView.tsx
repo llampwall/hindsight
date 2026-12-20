@@ -33,7 +33,7 @@ import { registerCameraScriptHost } from '../scene3d/cameraScriptStore'
 import { sixteenByNineBox } from '../model/aspectLockLogic'
 import { newPlaybackMeter, recordFrame, recordScript } from '../model/playbackMeter_logic'
 import { frameColumn, frameRecorder } from '../scene3d/frameRecord3d'
-import { hudHoldOn } from '../scene3d/perfToggles3d'
+import { hudHoldOn, scopeHoldOn } from '../scene3d/perfToggles3d'
 
 import { IDLE_WAKE_EVENTS, IdleDraw } from './idleDraw'
 import { LOAD_STALL_MS, LoadProgress3d, phaseSeconds, sceneLoadSignal, type LearnedCosts3d, type LoadState } from '../model/loading3d_logic'
@@ -92,6 +92,7 @@ import { useVariantLayer } from './useVariantLayer'
 /** The frame record's columns the frame loop writes (`frameRecord3d`). */
 const RECORD_SCRIPT = frameColumn('script')
 const RECORD_HUD_HOLD = frameColumn('hudHold')
+const RECORD_SCOPE_HOLD = frameColumn('scopeHold')
 
 const NEUTRAL = new THREE.Color(0.8, 0.8, 0.8)
 const MB = 1024 * 1024
@@ -868,7 +869,10 @@ export const Replay3DView = memo(function Replay3DView({
       recordFrame(meterRef.current, instantMs, filmFrame, metered)
       // The raw frame record (`frameRecord3d`, off unless started): this frame's row opens here.
       const recording = frameRecorder.beginFrame(instantMs, filmFrame) >= 0
-      if (recording) frameRecorder.set(RECORD_HUD_HOLD, hudHoldOn() ? 1 : 0)
+      if (recording) {
+        frameRecorder.set(RECORD_HUD_HOLD, hudHoldOn() ? 1 : 0)
+        frameRecorder.set(RECORD_SCOPE_HOLD, scopeHoldOn() ? 1 : 0)
+      }
       const start = performance.now()
       let status: PovStatus = shown
       try {

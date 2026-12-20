@@ -19,12 +19,14 @@
  */
 import * as THREE from 'three'
 import { FullScreenQuad, Pass } from 'three/addons/postprocessing/Pass.js'
+import { frameColumn, frameRecorder } from './frameRecord3d'
+import { HUD_LIGHT_SOURCES, type HudLightSource } from './hudLightSources3d'
 
-/** The HUD's light sources, one slot each. */
-// 'wires' (the visor wires, `hudWiresPaint`): pure added light, so its place among the sources does
-// not change the sum; last, so the other slots keep their uniforms' numbers.
-export const HUD_LIGHT_SOURCES = ['reticle', 'scope', 'killBand', 'shield', 'corner', 'wires'] as const
-export type HudLightSource = (typeof HUD_LIGHT_SOURCES)[number]
+export { HUD_LIGHT_SOURCES, type HudLightSource }
+
+/** The frame record's upload columns per slot (`up.<source>.ms`, `up.<source>.px`). */
+const UP_MS = HUD_LIGHT_SOURCES.map((s) => frameColumn(`up.${s}.ms`))
+const UP_PX = HUD_LIGHT_SOURCES.map((s) => frameColumn(`up.${s}.px`))
 
 /** A box of the view in the pass's UV (0..1, y up): x0, y0, x1, y1. */
 export type UvRect = [number, number, number, number]
@@ -120,6 +122,9 @@ export class HudLightPass extends Pass {
   private readonly black = blackTexture()
   private readonly textures: (THREE.CanvasTexture | null)[] = new Array(SLOTS).fill(null)
   private readonly covers: (THREE.CanvasTexture | null)[] = new Array(SLOTS).fill(null)
+  /** Each slot's light and cover marked for upload since the last render (the frame record's upload timing). */
+  private readonly texturesPending: boolean[] = new Array(SLOTS).fill(false)
+  private readonly coversPending: boolean[] = new Array(SLOTS).fill(false)
   /** The canvas size each texture's storage was made at (`canvasTexture`). */
   private readonly sizes = new WeakMap<object, readonly [number, number]>()
   /** Each slot's GPU-made surface (`setSurface`), owned by its painter (not disposed here). */
@@ -190,8 +195,8 @@ export class HudLightPass extends Pass {
       this.uniforms[`uCover${i}`].value = 0
       return
     }
-    this.uniforms[`tLight${i}`].value = this.canvasTexture(this.textures, i, canvas)
-    this.uniforms[`tCover${i}`].value = cover ? this.canvasTexture(this.covers, i, cover) : this.black
+    this.uniforms[`tLight${i}`].value = this.canvasTexture(this.textures, this.texturesPending, i, canvas)
+    this.uniforms[`tCover${i}`].value = cover ? this.canvasTexture(this.covers, this.coversPending, i, cover) : this.black
     this.uniforms[`uCover${i}`].value = cover ? 1 : 0
     ;(this.uniforms[`uRect${i}`].value as THREE.Vector4).set(rect[0], rect[1], rect[2], rect[3])
     this.uniforms[`uGain${i}`].value = gain
@@ -205,7 +210,7 @@ export class HudLightPass extends Pass {
    * (two shield bars after the 16:9 box changed size, 0.2.1-rc.4); a larger canvas did not upload at
    * all. A new size therefore gets a new texture.
    */
-  private canvasTexture(list: (THREE.CanvasTexture | null)[], i: number, canvas: HTMLCanvasElement): THREE.CanvasTexture {
+  private canvasTexture(list: (THREE.CanvasTexture | null)[], pending: boolean[], i: number, canvas: HTMLCanvasElement): THREE.CanvasTexture {
     let tex = list[i]
     const sized = tex ? this.sizes.get(tex) : undefined
     if (!tex || tex.image !== canvas || !sized || sized[0] !== canvas.width || sized[1] !== canvas.height) {
@@ -221,6 +226,7 @@ export class HudLightPass extends Pass {
       this.sizes.set(tex, [canvas.width, canvas.height])
     }
     tex.needsUpdate = true
+    pending[i] = true
     return tex
   }
 
@@ -246,10 +252,34 @@ export class HudLightPass extends Pass {
     renderer.autoClear = false
     try {
       renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer)
+      if (frameRecorder.active) this.uploadTimed(renderer)
       this.quad.render(renderer)
     } finally {
       renderer.autoClear = autoClear
       if (gains) for (let i = 0; i < SLOTS; i++) this.uniforms[`uGain${i}`].value = gains[i]
+      this.texturesPending.fill(false)
+      this.coversPending.fill(false)
+    }
+  }
+
+  /**
+   * uploadTimed: while the frame record runs (docs/FRAME-RATE.md Round 5), each slot's canvas marked
+   * for upload is uploaded here (`initTexture`, the same upload three does at the quad's draw a moment
+   * later in the same frame), timed, and charged to `up.<source>.ms` with the canvas's pixels (three
+   * uploads the whole canvas) in `up.<source>.px`. With the record off, three uploads as before.
+   */
+  private uploadTimed(renderer: THREE.WebGLRenderer): void {
+    for (let i = 0; i < SLOTS; i++) {
+      for (const [list, pending] of [[this.textures, this.texturesPending], [this.covers, this.coversPending]] as const) {
+        const tex = list[i]
+        if (!pending[i] || !tex) continue
+        pending[i] = false
+        const canvas = tex.image as HTMLCanvasElement
+        const t0 = performance.now()
+        renderer.initTexture(tex)
+        frameRecorder.add(UP_MS[i], performance.now() - t0)
+        frameRecorder.add(UP_PX[i], canvas.width * canvas.height)
+      }
     }
   }
 
