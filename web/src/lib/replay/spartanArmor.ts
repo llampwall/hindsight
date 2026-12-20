@@ -64,6 +64,13 @@ export interface WeaponCoating {
   style_key?: string
   /** The charm hung on the weapon: its `ocad` (8 hex digits, the weapon index's `charms.models` key); absent without one. */
   charm_key?: string
+  /**
+   * The weapon model the player's film names for this weapon (StringID, 8 hex digits; served as
+   * `<model_key>@model-<hex>.glb`); absent for the default model. The film is its source.
+   */
+  weapon_model?: string
+  /** The kill effect (`effe` TagId, 8 hex digits) the film names for this weapon; absent without one. */
+  kill_effect?: string
 }
 
 export interface ReplaySpartan {
