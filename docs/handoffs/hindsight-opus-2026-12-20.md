@@ -1,5 +1,33 @@
 # Handoff: hindsight-opus, frame-rate lead, 2026-12-20
 
+> **PAUSED, end of Round 6 (2026-12-20, about 11:10 Pacific).** Jordan paused the frame-rate effort and moved
+> to feature work (relayed by Codex). **This block supersedes everything below:** the restart point, section 4's
+> steps, and every "next". Nothing runs until Jordan resumes it.
+>
+> - **End state:** `docs/FRAME-RATE.md` section 0's PAUSED box and section 14's "Round 6 end state" block, with
+>   the final paired results, control spreads, exactness evidence and defaults.
+> - **The shadow packing write-up:** `docs/SHADOW-TEXEL-PACKING.md`.
+> - **Local run data and scripts:** the private `FRAME-RATE-ROUND5-HANDOFF-LOCAL.md`, "Round 6 end" section.
+> - **On by default, all exact:**
+>   - `lampRangeFirst` (19011fb94)
+>   - `lampFacingFirst` and `pyramidBlitGate` (618a745a9)
+>   - `lampShadowPacked` (58e6021a8)
+> - **Off:**
+>   - `bakedHwProbe`: no gain, to delete.
+>   - `pyramidEvery` 1, `pyramidLand` 'mid', `pyramidPace` 'off'.
+>   - `scopeLinear`: Jordan's look.
+> - **Measurement tools:**
+>   - frames.ps1 refuses a window under a screensaver.
+>   - DISTURBED(gpu) marks one process at 10% or more, a sum over 15%, or a screensaver.
+>   - frames-analyze drops a disturbed or GPU-unknown pair and says INCONCLUSIVE.
+> - **On resume, as options:**
+>   1. A matched whole-app comparison against a build from before 19011fb94.
+>   2. Then measured CPU work on Live Fire and Recharge.
+> - **Deferred:**
+>   - the within-pair outside-GPU sensitivity flag (more than 3 points);
+>   - deleting `bakedHwProbe`;
+>   - `scopeLinear`.
+
 Snapshot from 2026-12-20, written when Round 5 closed and revised the same day after comparing notes with the
 Codex coordinator. A dated record: the living state is `docs/FRAME-RATE.md` (section 0 status, section 13
 results) and `docs/TODO.md` items 4b and 4c, but **two points there need correcting** (the missing `-Follow`

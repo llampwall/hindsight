@@ -8,6 +8,28 @@ or INFERRED (reasoned, with what would confirm it). The detail stays in the sour
 
 ## 0. Status (update this first)
 
+> **PAUSED (Jordan, 2026-12-20, about 11:10 Pacific; relayed by Codex). Jordan moved to feature work.** No
+> replay windows, rebuilds, experiments or cleanup until he resumes it. This supersedes every "next" and
+> "resume here" line below and in the 2026-12-20 handoff (`docs/handoffs/hindsight-opus-2026-12-20.md`).
+> The end state is section 14's "Round 6 end state" block.
+>
+> **On by default (all exact: the same picture, shown by paused-frame hash overlap):**
+> - `lampRangeFirst`
+> - `lampFacingFirst`
+> - `pyramidBlitGate`
+> - `lampShadowPacked` (docs/SHADOW-TEXEL-PACKING.md)
+>
+> **Off:**
+> - `bakedHwProbe`: nothing measured, to delete.
+> - `pyramidEvery` at 1, `pyramidLand` 'mid', `pyramidPace` 'off'.
+> - `scopeLinear`: waits on Jordan's look.
+>
+> **Future options on resume, in order:**
+> 1. A matched whole-app comparison against a build from before 19011fb94.
+> 2. Then measured CPU work on Live Fire and Recharge.
+>
+> **Deferred:** the within-pair outside-GPU sensitivity flag, deleting `bakedHwProbe`, `scopeLinear`.
+
 - **Milestone:** Round 1 done (section 9): the HUD is the winner. Round 2 done (section 10): the shield
   cover's fused exact encode (`coverPixels`) is on main, the same pixels, frame-time tail -4 to -6 ms in both
   windows; the repaint skip did not clear the rule and is deleted.
@@ -66,7 +88,9 @@ or INFERRED (reasoned, with what would confirm it). The detail stays in the sour
     (`lampRangeFirst`, `lampFacingFirst`, `pyramidBlitGate`) and `bakedHwProbe` (off, fixed to the bound texture's
     filter) scored clean: the three cut GPU 1.6 ms on the heavy view and 0.85 on a lighter one, 12/12 pairs, and
     stay on; `bakedHwProbe` gains nothing (off); `pyramidEvery` 2 on top gains nothing (the view is still
-    GPU-bound). Next: the shadow taps (about 1 to 1.4 ms) and step 4 on Live Fire and Recharge.
+    GPU-bound).
+  - Packed shadow taps (`lampShadowPacked`, 58e6021a8, on): -0.6 ms GPU p50 on the heavy view, 6/6, exact.
+    **PAUSED here** (see the box above).
 
 ### Round 5 plan (joint with Codex, 2026-12-20; supersedes the Round 4 plan and the check-in below)
 
@@ -1392,3 +1416,56 @@ screensaver, two windows retaken for outside GPU use; `r6\aq139h-exact3`):**
   atlas fetches) and make it cheaper with the same picture, scored alone and combined with (1); (3) step 4's CPU
   bundle on Live Fire and Recharge, which the Round 5 recheck found CPU-limited.
 - **Open:** `scopeLinear` waits on Jordan's look. The `aq139h` GPU is 2.5 to 3 ms under r16's, not explained.
+
+### Round 6 end state (PAUSED 2026-12-20, about 11:10 Pacific, Jordan's call relayed by Codex)
+
+This supersedes the check-in's "proposed next" above. Every A/B below is on one build and one point of view
+(Aquarius 139134df, the `aq139h` follow in first person, 1080p, app at AboveNormal), as A/A + 6 ABBA pairs +
+A/A, scored with frames-analyze. Disturbed windows were retaken or dropped (64ce4b1d0), and no screensaver ran.
+Results are B − A; the A/A max |delta| is in brackets.
+
+| A/B (B is on) | Window | GPU mean | GPU p50 | `gpu.scene` by pair | main + HUD | long gaps / tail | fps | Status |
+|---|---|---:|---:|---:|---:|---:|---:|---|
+| three exact levers off vs on | heavy [758, 940) | −1.61, 6/6 (1.06) | −1.49, 6/6 (0.87) | −0.8 to −2.75, 6/6 | p95 −7.3, 5/6 (4.2) | −13, 5/6 (9); gap p95 −7.2 (5.2) | +3.8, 6/6 (5.1) | clean |
+| the same | light [2528, 2710) | −0.85, 6/6 (0.98) | −0.6, 6/6 (0.7) | −0.5 to −1.5, 6/6 | mean −0.32, 6/6 (1.34) | 0 | +0.56, 5/6 (5.7) | clean, inside A/A |
+| `lampShadowPacked` off vs on | heavy | −0.5, 6/6 (0.91) | −0.6, 6/6 (0.36) | −0.35 to −1.0, 6/6 | mean −0.65, 6/6 (0.48) | −3, 3/6 (1) | +1.8, 6/6 (2.1) | clean |
+| the same | light | −0.52, 5/6 (0.95) | −0.43, 3/6 (0.75) | −1.05 to +0.24, 5/6 | mean −0.64, 5/6 (1.74) | −1, 3/6 (0) | +0.53, 5/6 (8.2) | clean, inside A/A |
+| `bakedHwProbe` on, the three on | heavy | −0.25, 2/4 (0.25) | −0.19, 2/4 | +0.4, +0.3, −0.4, +0.05 | about 0 | | −1.9, 2/4 | INCONCLUSIVE: 5 windows dropped |
+| `pyramidEvery` 2, the three on | heavy | +0.53, 2/6 (0.84) | +0.1, 0/6 (0.81) | | about 0 | −3, 5/6 (5) | −0.8, 2/6 (4.0) | INCONCLUSIVE: aa0 dropped |
+| lamp shadows off (a price, not a candidate; merged map only) | heavy, 4 pairs | −1.85, 4/4 (1.13) | −2.04, 4/4 (1.06) | | | −14, 4/4 (4) | +4.6, 4/4 (3.0) | clean; outside GPU differed by about 5 points between arms in its first two pairs, so it is a rough price |
+
+- **Codex's rescore of the heavy exact-three run:** GPU 19.79 → 18.27 ms, main + HUD 17.52 → 16.65, fps
+  48.65 → 53.12. With the packing on top, the heavy view's GPU is about 18.2 ms against a frame gap of about
+  18.6. It is still GPU-limited, about 1.6 ms of GPU short of 60 fps, with little CPU margin.
+- **The packing's defensible result:** GPU p50 −0.60 ms against a 0.36 ms A/A spread on the heavy view. Its
+  GPU mean is inside the spread.
+- **Exactness, by paused-frame hash sets** (Aquarius, film 27 s): the paused frame drifts between several
+  images by itself, so each check compares sets.
+  - The three levers: on and off share byte-identical frames.
+  - The packing: on and off share four identical frames; lamp shadows off matches neither set.
+  - The facing test also has a CPU-side argument: for a non-foliage surface, N·L ≤ 0 makes both of a lamp's
+    terms 0.
+  - The packing has a unit test: 4000 cases, edges and ties included.
+- **On by default:**
+  - `lampRangeFirst` (19011fb94), `lampFacingFirst` and `pyramidBlitGate` (618a745a9).
+  - `lampShadowPacked` (58e6021a8, docs/SHADOW-TEXEL-PACKING.md).
+- **Off:** `bakedHwProbe` (72402fb29, gated to the bound texture in 688478f72), `pyramidEvery` 1,
+  `pyramidLand` 'mid', `pyramidPace` 'off', `scopeLinear`.
+- **Caveats:**
+  - **One map, one follow, two windows.** The light window's gains sit inside its A/A spreads.
+  - **Outside GPU load in two pairs:** in the heavy exact-three run, the first two pairs had outside GPU use of
+    7.5/2.5% and 7.0/2.3% between arms (Codex). The other pairs still improved.
+  - **The knobs' off arm only reverts the map:** it restores the old path in the merged map program only.
+    Players, the first-person rig and weapons always run the new lamp code, so no whole-app number was taken.
+  - **The voided Round 5 recheck:** a screensaver ran through it, so its numbers stand void. The unexplained
+    `aq139h` against r16 gap is INFERRED to be that screensaver.
+- **Evidence:** run folders and scripts are local (the private `FRAME-RATE-ROUND5-HANDOFF-LOCAL.md`, "Round 6
+  end"). The tool changes are 66041d381, 64ce4b1d0 and 29f1bfbbf.
+- **Future options on resume, only on Jordan's word:**
+  1. A matched whole-app comparison against a build from before 19011fb94.
+  2. Then measured CPU work on Live Fire and Recharge.
+- **Deferred:**
+  - a within-pair outside-GPU sensitivity flag (more than 3 points), not implemented;
+  - deleting `bakedHwProbe`;
+  - `scopeLinear` (Jordan's look).
+- **Parked as before:** Rust, WebGPU and a custom renderer.
