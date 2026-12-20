@@ -33,7 +33,9 @@ import (
 // change for the same inputs. It names the folder, so a bump leaves the old files unread.
 // 2: the Bandit Evo builds from the M392's record (WeaponModelRecordFor); revision 1 cached its
 // pairs as having no weapon model.
-const WeaponModelRevision = 2
+// 3: the surface-color glow (shader c1505561, the Inferno Bandit's lava 42b09267) exports its light
+// (himap formesEmissives); revision 2 baked it with no emission.
+const WeaponModelRevision = 3
 
 // generatorWeaponModelGLB names the chain that produced a weapon model GLB, in its extras.
 const generatorWeaponModelGLB = "cmd/infinite-theater-3d build-weapons (halo-infinite-map-images, weapon model)"
