@@ -37,9 +37,18 @@ or INFERRED (reasoned, with what would confirm it). The detail stays in the sour
     Jordan's look before it goes on by default (it is off on main).
   - Step 2: flat uniforms parked (no family has 1.5 ms of candidate work; the eligible family is 0.9 to 2.2 ms
     inclusive). Step 3: ranked, no trim built (each under 1 ms alone). Section 13.
-  - The recheck is done (section 13): the CPU limits Live Fire and Recharge, the GPU limits Aquarius (fill bound
-    there: pixel ratio 0.6 takes 7 of its 21 ms). The control windows draw more than in Round 4 (unexplained, see
-    section 13). **Round 5 is closed**; the next decision is Jordan's (section 13's close-out).
+  - The recheck is done (section 13): the CPU limits Live Fire and Recharge, the GPU limits Aquarius (pixel
+    ratio 0.6 takes 7 of its 21 ms, a confounded read: the triangles and the pyramid read fell too). The control
+    windows draw more than in Round 4, and the recheck did not pass `-Follow` (CONFIRMED), so its followed player
+    is unknown; a changed POV is a hypothesis until matched reruns (section 13). **Round 5 is closed.**
+- **Round 6 (now, from 2026-12-20; owner hindsight-opus, joint with Codex, started on Jordan's go):** 0. correct
+  the records; 1. matched controls (the followed player in the record's meta, a start-of-window check in
+  `frames.ps1`, `-Follow` in every control run, rerun the four control sites against Round 4's `r9`); gate: a
+  verified heavy view reproduces the read and GPU pressure, else skip to 4; 2. the pyramid read as a pacing
+  experiment (both arms run the whole pipeline, only one calls `getBufferSubData`); 3. split `gpu.scene` on the
+  verified heavy view; 4. the CPU bundle only where a CPU limit is measured. Results go in section 14.
+  **Resume here:** the step in progress is the last line of this list.
+  - Step 0 done: section 13's POV and fill claims restated at what the evidence shows.
 
 ### Round 5 plan (joint with Codex, 2026-12-20; supersedes the Round 4 plan and the check-in below)
 
@@ -1109,21 +1118,32 @@ Means of the windows in this load:
   ratio by the records' meta) now draw more: Aquarius 320 to 407 calls and 16.0 to 21.4 M triangles (GPU 13.7-15.0
   to 21.0-21.7), Recharge third person 375 to 495 calls, Live Fire 84057a7d 350 to 434, while Recharge first person
   fell from 510 to 320. None of Round 5's knobs adds a draw, and the viewer commits between the two builds are
-  look tooling, tracers and trails. INFERRED: a different followed player or point of view (not in the records) or
-  rebuilt map data. Open: record the followed player in the frame record's meta, then rebaseline.
-- **Aquarius is fill bound here (CONFIRMED, `r16\aq139-half`, two pairs):** `pixelRatio 0.6` takes GPU -7.07 ms
+  look tooling, tracers and trails. **Harness gap (CONFIRMED in the script):** the recheck passed `-View` but not
+  `-Follow` (`frames.ps1` runs `theater.mjs follow` only when `-Follow` is given), so each window followed
+  whoever the page held, and the record's meta does not name the player. Round 4's `r9` runs did pass `-Follow`.
+  A changed point of view, rebuilt map data or anything else stays a hypothesis until matched reruns (Round 6
+  step 1). Do not read the Aquarius GPU rise as a build regression or as a POV effect yet.
+- **Aquarius at a smaller buffer (CONFIRMED, `r16\aq139-half`, two pairs):** `pixelRatio 0.6` takes GPU -7.07 ms
   (A/A 0.68), fps +13.7 (A/A 1.4), late -31 points, main + HUD -4.5 ms (the main thread was waiting on the GPU).
-  A quarter of the pixels removes 7 of 21 ms, so about 9 ms of the frame is per-pixel work and about 12 ms fixed
-  or geometry (INFERRED from the scaling). Live Fire's was the opposite in Round 4 (half the pixels barely moved
-  the frame).
+  The run is confounded: triangles fell about 5%, the mean pyramid read fell 3.47 to 0.77 ms and `gpu.scene`
+  15.94 to 11.32 ms (CONFIRMED by the coordinator's rescoring). That the smaller pyramid culled differently is
+  INFERRED. No per-pixel share of the frame can be bounded from it. Live Fire's was the opposite in Round 4 (half
+  the pixels barely moved the frame).
 
 **Round 5 close-out.** Step 1 delivered: the scope hitch is gone in all three aiming windows (long gaps -3 to -8
 a window, gap p95 about -13 ms, main + HUD -1.0 to -2.1 ms, 6/6), the same picture within rounding; it waits on
 Jordan's look before going on by default. Step 2 parked flat uniforms (no family has 1.5 ms of candidate work).
 Step 3 found no trim that the rule can see alone. The remaining gap: Live Fire's stress segment needs about 3.3 ms
 off its mean gap (main + HUD 17.4 ms against about 14 for 60), with the main thread the limit; Aquarius needs
-about 4.5 ms off a GPU frame that is about 45% fill. Next decision (Jordan's): (a) the three small CPU trims
+about 4.5 ms off its GPU frame (how much of it is fill is not bounded, see above). Next decision (Jordan's): (a) the three small CPU trims
 measured as one change (rig refresh, outline dressing, pyramid read; about 1 ms together, INFERRED); (b) the GPU
-side at fill-bound sites (Aquarius: which passes spend the per-pixel 9 ms, one change at a time); (c) the
+side at GPU-limited sites (Aquarius: which passes spend its frame, one change at a time); (c) the
 OffscreenCanvas worker study, whose entry test now needs both sides' headroom, which neither has at the stress
 segment and Aquarius; or stop at the scope fix.
+
+The close-out's options were replaced by the Round 6 plan (section 0), agreed between hindsight-opus and Codex and
+started on Jordan's go on 2026-12-20.
+
+## 14. Round 6 results
+
+Plan in section 0. Every control window passes `-Follow` and `-View`; the record's meta names both.
