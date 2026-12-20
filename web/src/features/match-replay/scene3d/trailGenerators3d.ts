@@ -318,6 +318,14 @@ vec4 sheet(sampler2D t, float layers, vec2 uv, float layer) {
   float l = clamp(floor(layer + 0.5), 0.0, layers - 1.0);
   return texture2D(t, vec2(fract(uv.x), (l + fract(uv.y)) / layers));
 }
+// ramp is the palette lookup at (u, 0) on its layer (7b8f62af: sample(paletteMap, (S.r, 0), layer)).
+// The program never wraps u, so u = 1 (a base texel of 255, the core of 693b8073) reads the ramp's
+// white end; sheet's fract read it as u = 0, the ramp's black end. Clamped here: the palette
+// sampler's address mode is not read (INFERRED clamp; a wrap would give half white at u = 1).
+vec4 ramp(sampler2D t, float layers, float u, float layer) {
+  float l = clamp(floor(layer + 0.5), 0.0, layers - 1.0);
+  return texture2D(t, vec2(clamp(u, 0.0, 1.0), l / layers));
+}
 float bwp(float x, float b, float m, float w) {
   float wp = max(b, w);
   float mp = min(max(m, b), wp);
@@ -337,7 +345,7 @@ void main() {
   // RGB (RRR single channel). Without an alphaMap (279db7f5: b206f44e/138a1402; 7b8f62af) the
   // alpha is the base's: S.g single channel, else S.a.
   vec3 base = uMode.z > 0.5
-    ? sheet(uPalette, uPalParams.x, vec2(S.r, 0.0), layerOf(uPalParams.y, uPalParams.z, uPalParams.w)).rgb
+    ? ramp(uPalette, uPalParams.x, S.r, layerOf(uPalParams.y, uPalParams.z, uPalParams.w)).rgb
     : vec3(S.r, uFlags.z > 0.5 ? S.r : S.g, uFlags.z > 0.5 ? S.r : S.b);
   vec3 col = vColor.rgb * base;
   float k = 1.0;
