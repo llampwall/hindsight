@@ -36,6 +36,11 @@ export function isLibraryFile(path: string): boolean {
   return LIBRARY_PREFIXES.some((p) => path.startsWith(p)) && !WEAPON_MODEL_FILE.test(path)
 }
 
+/** isWeaponModelFile says whether a path is a weapon model's file (`WEAPON_MODEL_FILE`). */
+export function isWeaponModelFile(path: string): boolean {
+  return WEAPON_MODEL_FILE.test(path)
+}
+
 /** libraryEntryOf strips the `/api/` prefix so the path is the `<prefix>/<name>` a bundle names. */
 export function libraryEntryOf(path: string): string {
   return path.slice('/api/'.length)
