@@ -744,7 +744,7 @@ export class ReplayScene3d implements Replay3DExportSource {
   /** The console's `mapCull` knob (`mapCull3d`), applied to the perspective view's scene pass only. */
   private mapCullKnob = true
   /** The console's `meterCull` knob: the exposure meter's draw reads the culled list too (`mapCull3d` `withMeterPass`, docs/FRAME-RATE.md section 0, Round 4). */
-  private meterCullKnob = false
+  private meterCullKnob = true
   /** The depth pyramid test (`mapCullPyramid3d`), the flags' only source; its hook and programs are made with the scene. */
   private readonly mapCullPyramid: MapCullPyramid
   /**

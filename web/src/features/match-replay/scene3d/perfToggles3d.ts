@@ -49,7 +49,8 @@ import { readStoredFlag, subscribePreference, subscribeReset } from '../settings
  *  - mapLampShadows, mapLampGobos: the lamp loop's static shadow tile taps and gobo taps (mapTerms3d uMapTermsC.x, .y)
  *  - mapCull: on by default; on, the instanced map batches and their prepass and back siblings draw the main scene
  *    pass from their own list, the hidden placed objects' entries at 0 (`mapCull3d`); off, three's list
- *  - meterCull: off by default (docs/FRAME-RATE.md section 0, Round 4); on, the exposure meter's draw
+ *  - meterCull: on by default since 2026-12-20 (docs/FRAME-RATE.md section 12: the meter pass's GPU
+ *    -40% Live Fire, -80% Aquarius, the metered answer identical; off is today's full list); on, the exposure meter's draw
  *    (`autoExposure3d`'s 192 x 108 lighting-only image) reads the instanced batches' culled list for
  *    this frame's camera (`mapCull3d` `withMeterPass`) instead of three's full one, so the metered
  *    frame's ~200 extra calls and ~20M extra triangles drop to the main pass's culled ones
@@ -156,7 +157,7 @@ export const PERF_TOGGLES_DEFAULT: Readonly<PerfToggles> = Object.freeze({
   // On by default from 2026-12-18 (Jordan): the instanced batches' own draw list (`mapCull3d`), every map's
   // batches registered (plants, Forge layer batches); off draws three's list.
   mapCull: true,
-  meterCull: false,
+  meterCull: true,
   hudHold: false,
   exposureFreeze: false,
   exposureDiscard: false,
