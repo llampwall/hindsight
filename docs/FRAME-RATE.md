@@ -346,11 +346,14 @@ workload whose savings would survive the handoff is isolated.
     (outside script), metered, film tick, a shader link, draws, drawing buffer, and the GPU frame or pass times
     written back to the frame that issued them (the two timers alternate frames). `meta` holds the adapter, the
     drawing buffer, the composer targets, every canvas's size and the knobs.
-  - `tools/perf-probes/frames.ps1` (one window: pause, follow, view, seek, variant, play, settle, record, save the
-    raw JSON and the late links), `frames-ab.ps1` (six ABBA pairs plus A/A repeats), `frames-analyze.mjs` (per
-    window: gap p50/p95/p99, late frames past two refreshes, the longest late streak, missed refreshes, script and
-    script plus HUD, GPU; per pair: deltas, the direction count, the A/A spread). Callback gaps are a proxy for
-    presentation.
+  - `tools/perf-probes/frames.ps1` (one window: pause, follow, view, seek, variant, the other-load snapshot, the
+    record armed BEFORE play to end at film frame `-UntilFrame` (draining the late GPU results), play, a status
+    poll until the record is done, then the second snapshot and the saves; `-TimeoutS` aborts a stalled window),
+    `frames-ab.ps1` (an A/A pair first, the ABBA pairs, an A/A pair last, every window bounded by the same film
+    frame), `frames-analyze.mjs` (scores per film segment, `--segment name:from:until`: a row is scored when it and
+    its successor are both inside the segment, taking the gap until the next frame as the cost of its work; per
+    segment: fps, gap p50/p95/p99, late share, main+hud, GPU, the metered split; per pair: deltas, the direction
+    count, the A/A spread). Callback gaps are a proxy for presentation.
   - `window.__it3dPerfToggles.hudHold = true`: the shield, reticle and scope keep their last completed paint
     (diagnostic only; the HUD freezes).
   - `window.__it3dMultiDrawCensus = true`: the next frame's multi-draw calls per pass and batch, into

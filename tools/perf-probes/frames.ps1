@@ -1,14 +1,17 @@
 # SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 # One recorded window of the raw frame record (frameRecord3d, docs/FRAME-RATE.md Round 1): pause, the
-# same follow, view and seek every time, the variant's setup, play, settle, record, stop, save the raw
-# record and the late links. Run from the repo root on the app at CDP 9333 (theater.mjs), the app at
-# AboveNormal. The variant and reset are JavaScript run on the page (knobs, `__it3dPerfOn`).
+# same follow, view and seek every time, the variant's setup, the other-load snapshot BEFORE play, the
+# record armed to end at film frame $UntilFrame, play, the status poll every second until the record
+# is done, pause, the second snapshot, and the saves. The window is bounded by FILM FRAMES, so every
+# window of a pair covers the same film time; nothing slow (WMI, node calls other than the 1 s status
+# poll) runs between play and done. Run from the repo root on the app at CDP 9333 (theater.mjs), the
+# app at AboveNormal. The variant and reset are JavaScript run on the page (knobs, `__it3dPerfOn`).
 param(
   [Parameter(Mandatory = $true)][string]$Out,
   [Parameter(Mandatory = $true)][string]$Label,
   [Parameter(Mandatory = $true)][double]$At,
-  [double]$Seconds = 6,
-  [double]$Settle = 1.5,
+  [Parameter(Mandatory = $true)][int]$UntilFrame,
+  [double]$TimeoutS = 60,
   [string]$Follow = '',
   [string]$View = '',
   [string]$Variant = '',
@@ -30,27 +33,57 @@ $perf = if ($NoGpuTimers) { 'false' } else { 'true' }
 node $t eval "window.__it3dPerfOn = $perf" | Out-Null
 if ($Variant) { node $t eval $Variant | Out-Null }
 $before = node $t eval "(window.__it3dLateLinks?.list?.length ?? null)"
+# The machine's other load, snapshotted BEFORE play: the app's process tree and every process's CPU
+# time. The second snapshot after the window turns the CPU deltas into cores over the window's wall
+# time (a backup, a build, another app). A window above 1 core of other load is marked CONFOUNDED.
+function Get-LoadSnapshot {
+  $app = Get-CimInstance Win32_Process -Filter "Name='hindsight.exe'" | Select-Object -First 1
+  $all = Get-CimInstance Win32_Process
+  $tree = @($app.ProcessId)
+  for ($k = 0; $k -lt 5; $k++) { $tree = @($tree + ($all | Where-Object { $tree -contains $_.ParentProcessId } | ForEach-Object ProcessId)) | Select-Object -Unique }
+  $cpu = @{}
+  foreach ($p in Get-Process) { try { $cpu[$p.Id] = $p.TotalProcessorTime.TotalMilliseconds } catch {} }
+  [pscustomobject]@{ Tree = $tree; Cpu = $cpu; Ticks = [Environment]::TickCount64 }
+}
+function Save-State([string]$path) {
+  $s = node $t state 2>&1 | Out-String
+  if ($LASTEXITCODE -ne 0) { throw "frames.ps1: state failed: $($s.Trim())" }
+  [IO.File]::WriteAllText($path, $s)
+}
+$snap0 = Get-LoadSnapshot
+Save-State (Join-Path $Out "$Label.state.txt")
+# Arm the record BEFORE play: it ends at the first drawn frame at or after $UntilFrame (no row for
+# it) and drains 16 more drawn frames, so the late GPU results of the recorded frames still land.
+node $t eval "window.__it3dFrames.start(10000, { label: '$Label', at: $At }, { untilFilm: $UntilFrame, drainFrames: 16 })" | Out-Null
 node $t play | Out-Null
-Start-Sleep -Milliseconds ([int]($Settle * 1000))
-$frames = [int][Math]::Ceiling($Seconds * 130)
-# The machine's other load during the window: CPU of every process outside the app's tree, in cores
-# (a backup, a build, another app). A window above 1 core of other load is marked CONFOUNDED.
-$app = Get-CimInstance Win32_Process -Filter "Name='hindsight.exe'" | Select-Object -First 1
-$all = Get-CimInstance Win32_Process
-$tree = @($app.ProcessId)
-for ($k = 0; $k -lt 5; $k++) { $tree = @($tree + ($all | Where-Object { $tree -contains $_.ParentProcessId } | ForEach-Object ProcessId)) | Select-Object -Unique }
-$cpu0 = @{}; foreach ($p in Get-Process) { try { $cpu0[$p.Id] = $p.TotalProcessorTime.TotalMilliseconds } catch {} }
-$w0 = [Environment]::TickCount64
-node $t eval "window.__it3dFrames.start($frames, { label: '$Label', at: $At })" | Out-Null
-Start-Sleep -Milliseconds ([int]($Seconds * 1000))
-node $t eval 'window.__it3dFrames.stop()' | Out-Null
-$wall = [Environment]::TickCount64 - $w0
-$others = foreach ($p in Get-Process) { if ($tree -notcontains $p.Id -and $cpu0.ContainsKey($p.Id)) { try { [pscustomobject]@{ Name = $p.ProcessName; Cores = ($p.TotalProcessorTime.TotalMilliseconds - $cpu0[$p.Id]) / $wall } } catch {} } }
+# Nothing slow between play and done: the poll is one node call per second.
+$deadline = (Get-Date).AddSeconds($TimeoutS)
+while ($true) {
+  Start-Sleep -Seconds 1
+  $raw = node $t eval 'JSON.stringify(window.__it3dFrames.status())'
+  if ($LASTEXITCODE -ne 0) { throw "frames.ps1: status poll failed: $($raw.Trim())" }
+  $status = $raw | ConvertFrom-Json
+  Write-Host "$($Label): frames $($status.frames) lastFilm $($status.lastFilm) draining $($status.draining) done $($status.done)"
+  if ($status.done) { break }
+  if ((Get-Date) -ge $deadline) {
+    node $t eval 'window.__it3dFrames.stop()' | Out-Null
+    node $t pause | Out-Null
+    throw "frames.ps1: $Label did not reach film frame $UntilFrame within ${TimeoutS}s (last status $raw)"
+  }
+}
+node $t pause | Out-Null
+$snap1 = Get-LoadSnapshot
+$wall = $snap1.Ticks - $snap0.Ticks
+if ($wall -le 0) { $wall = 1 }
+$others = foreach ($p in Get-Process) {
+  if ($snap0.Tree -notcontains $p.Id -and $snap0.Cpu.ContainsKey($p.Id)) {
+    try { [pscustomobject]@{ Name = $p.ProcessName; Cores = ($p.TotalProcessorTime.TotalMilliseconds - $snap0.Cpu[$p.Id]) / $wall } } catch {}
+  }
+}
 $otherCores = [Math]::Round(($others | Measure-Object Cores -Sum).Sum, 2)
 $top = ($others | Sort-Object Cores -Descending | Select-Object -First 4 | ForEach-Object { '{0} {1:N2}' -f $_.Name, $_.Cores }) -join ', '
 $loadLine = "other load $otherCores cores ($top)" + $(if ($otherCores -gt 1) { ' CONFOUNDED' } else { '' })
-[IO.File]::WriteAllText((Join-Path $Out "$Label.load.txt"), $loadLine)
-node $t pause | Out-Null
+Save-State (Join-Path $Out "$Label.state-after.txt")
 $json = node $t eval 'window.__it3dFrames.json()'
 $after = node $t eval "(window.__it3dLateLinks?.list?.length ?? null)"
 if ($Reset) { node $t eval $Reset | Out-Null }
@@ -58,4 +91,5 @@ $file = Join-Path $Out "$Label.json"
 [IO.File]::WriteAllText($file, $json)
 $links = node $t links 2>&1 | Out-String
 [IO.File]::WriteAllText((Join-Path $Out "$Label.links.txt"), "before=$before after=$after`n$links")
+[IO.File]::WriteAllText((Join-Path $Out "$Label.load.txt"), $loadLine)
 "$Label saved ($((Get-Item $file).Length) bytes), late links before $before after $after, $loadLine"
