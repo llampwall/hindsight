@@ -23,9 +23,10 @@ const LIBRARY_PREFIXES = ['/api/spartan-pieces/', '/api/first-person/', '/api/we
  * A weapon model's file (`<key>@model-<hex>.glb`, weapons and first-person): its GET route builds
  * it on the first request (`serveWeaponModelPair`, `serveFirstPersonWeaponModel`); the bundle
  * route resolves only the libraries' own built names and answered 404 for every one, so each
- * player's weapon model was marked absent and drew the default model (2026-12-20).
+ * player's weapon model was marked absent and drew the default model (2026-12-20). The `@` may
+ * come percent-encoded: a first-person rig's path is `rigUrl`'s `encodeURIComponent(file)`.
  */
-const WEAPON_MODEL_FILE = /@model-[0-9a-f]{8}\.glb$/
+const WEAPON_MODEL_FILE = /(?:@|%40)model-[0-9a-f]{8}\.glb$/i
 
 /**
  * isLibraryFile says whether a resolved path is a file under one of the library GET routes that
