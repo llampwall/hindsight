@@ -523,3 +523,22 @@ the right shoulder); the repeat CPU shot against the first, 0.006 (at most 5). T
 little from the shrink-and-upscale stand-in's. Before the knob goes on by default: a side-by-side of the full bar
 against the game (Halopedia's HUD frame, `infinite-library/references/web/hud/shield-health-bar/hud-overview-1.png`,
 a full bar on black at the game's defaults) for both paths, and Jordan's look.
+
+### At the defaults with the GPU bloom: where the frame goes now (2026-12-19, about 17:00 Pacific)
+
+Unminified main 518440dc8, `theater.mjs defaults on` (1080p, FOV 104, Halo files skipped), Live Fire 343ac86b at 30 s,
+first person, a 5 s profile (CONFIRMED, scratchpad `r3\lf343-main3.cpuprofile`): 36.2 fps under the profiler
+(frame p50 24.9 ms), the main thread 85% busy. Per frame: the 3D draw about 12.5 ms (`setProgram` 5.2 of it:
+`setValueT1` texture binds, `refreshMaterialUniforms`, matrices; `projectObject` 1.5; the shadow map 0.9),
+`placeAvatars` 3.7 (`placeBody` 1.2, the shield shell 0.8), the effects update 3.3 (projectiles 0.8), the shield
+HUD about 2.5 with its readbacks, `(program)` and GC about 4. Draws (`theater.mjs draws`, a metered frame): 688
+over 13 passes, the scene 286 with 55 program switches, the exposure meter 202.
+
+**The exposure meter** (the GPU bloom windows, `r3b\ab`, B sides; CONFIRMED): 19 of about 290 frames meter (one
+every 250 to 350 ms), each 3.3 ms of CPU and about 5 ms of GPU (17 ms GPU against 11 on other frames), and the
+frame after it is slower (gap p50 24 to 26 ms against 20). About 0.3 ms a frame averaged: one late frame per
+metering, not the bulk.
+
+**Next:** `setProgram`, the largest single piece: a census of what changes between consecutive scene draws
+(material, program, textures) and why three's same-material skip rarely holds, then the biggest cause. After
+it, the meter's draws spread over frames (no picture change).
