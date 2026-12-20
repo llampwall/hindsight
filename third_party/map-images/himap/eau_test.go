@@ -85,6 +85,48 @@ func TestEauDuShader(t *testing.T) {
 	}
 }
 
+// TestEauShadersForge (LOCAL-CHANGE (infinite-theater-3d), 2026-12-20): the Forge Water Plane
+// shader 8d3213b7 (material fb66e945) reads the water layout as is; fd9cd8a5, which lacks
+// vista_fade_distance, reads every field from byte 368 on 16 bytes lower; and the surface table no
+// longer takes waterLayer1_normal_texture (0x03157fae, register 40) for an albedo.
+func TestEauShadersForge(t *testing.T) {
+	pp := postprocessLu{constantes: eauConstantes(), textures: map[int]uint32{40: 0x2dd8bc65, 528: 0x00016aef}}
+	e := eauDuShader(0x8d3213b7, pp)
+	if e == nil || e.Couleurs["fog_color_top"] != [3]float32{0.1, 0.2, 0.3} || e.Textures["waterLayer1_normal_texture"] != 0x2dd8bc65 {
+		t.Fatalf("8d3213b7 water %+v", e)
+	}
+	if (Materiau{ID: 0x11, Shader: 0x8d3213b7, PasseTransparente: true, Melange: MelangeAlpha}).Vitre() {
+		t.Error("8d3213b7 reads as glass")
+	}
+
+	// fd9cd8a5: the same values written 16 bytes lower from byte 368.
+	c := make([]byte, 688)
+	copy(c[:352], pp.constantes[:352])
+	copy(c[352:], pp.constantes[368:])
+	f := eauDuShader(0xfd9cd8a5, postprocessLu{constantes: c, textures: map[int]uint32{40: 0x2dd8bc65, 512: 0x00016aef}})
+	if f == nil {
+		t.Fatal("fd9cd8a5 is not read as water")
+	}
+	for nom, want := range map[string]float32{"fog_top_down_modifier": 0.3, "water_roughness": 0.05, "refraction_disocclude_distance": 3, "foamOpacity": 0.7} {
+		if f.Valeurs[nom] != want {
+			t.Errorf("fd9cd8a5 %s = %v, want %v", nom, f.Valeurs[nom], want)
+		}
+	}
+	if f.Couleurs["fog_color_btm"] != [3]float32{0.02, 0.04, 0} || f.Textures["occlusion_opacity_mask_texture"] != 0x00016aef {
+		t.Errorf("fd9cd8a5 fog %v textures %v", f.Couleurs["fog_color_btm"], f.Textures)
+	}
+	if _, ok := f.Vecteurs["vista_fade_distance"]; ok {
+		t.Error("fd9cd8a5 declares no vista_fade_distance")
+	}
+	if eauDuShader(0xfd9cd8a5, postprocessLu{constantes: make([]byte, 599)}) != nil {
+		t.Error("fd9cd8a5: an array short of fog_top_down_modifier (596) read as water")
+	}
+
+	if s := couchesParNoms(ParametresShader{0x03157fae: 40}, postprocessLu{textures: map[int]uint32{40: 0x2dd8bc65}}); s != nil {
+		t.Errorf("waterLayer1_normal_texture read as a surface %+v", s)
+	}
+}
+
 // TestEauPasVitre: a water material drawn in the transparent pass without layers is not glass
 // (the placeholder that mirrored Live Fire's sky); the same material of another shader still is.
 func TestEauPasVitre(t *testing.T) {

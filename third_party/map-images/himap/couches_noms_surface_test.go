@@ -125,7 +125,6 @@ func TestSurfaceDanglingForgeFamilies(t *testing.T) {
 		{dangleC9E584DF, 0, 180, 0xd0c4e00e}, // d4e4e79d
 		{dangle2299728D, 0, 228, 0xba1313f2}, // 2a05e731
 		{dangle206FFBCC, 0, 292, 0x2b9fc2ca}, // 90eea5f1
-		{dangle03157FAE, 40, -1, 0x2dd8bc65}, // 8d3213b7, fd9cd8a5
 	}
 	for _, c := range cas {
 		params := ParametresShader{c.nomCouleur: c.regCouleur}

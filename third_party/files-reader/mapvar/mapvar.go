@@ -101,6 +101,9 @@ type Object struct {
 	// FX (LOCAL-CHANGE (infinite-theater-3d, onyx)): an FX object's FXProperties, bag field
 	// #8.25[0] (fx.go); nil on every object without one.
 	FX *FXProperties
+	// DeletedAtStart (LOCAL-CHANGE (infinite-theater-3d)): the variant's own Forge script deletes
+	// the object at round start (script_deletes.go), so it is never drawn.
+	DeletedAtStart bool
 	// lightBagValue (LOCAL-CHANGE (infinite-theater-3d)): the object's per-object property bag
 	// (#8.18[0]) itself, nil when the object carries none; the Light* methods read from it.
 	lightBagValue *Value
@@ -570,8 +573,11 @@ func Parse(buf []byte) (*Variant, error) {
 		return nil, fmt.Errorf("mapvar: root field 3 (objects) missing")
 	}
 	v.Objects = make([]Object, 0, len(objs.Items))
+	deleted := ScriptDeletedAtStart(root) // LOCAL-CHANGE (infinite-theater-3d)
 	for i, raw := range objs.Items {
-		v.Objects = append(v.Objects, parseObject(i, raw))
+		o := parseObject(i, raw)
+		o.DeletedAtStart = deleted[i]
+		v.Objects = append(v.Objects, o)
 	}
 	return v, nil
 }
