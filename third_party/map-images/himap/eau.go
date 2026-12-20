@@ -34,13 +34,42 @@ package himap
 
 // shadersEau: the water shaders whose $Globals is the forward water layout below (eauChamps).
 // Their materials are water (Materiau.Eau), never glass (Materiau.Vitre).
+//
+// LOCAL-CHANGE (infinite-theater-3d, 2026-12-20): 0278b76b is a pixel program (shbc) of shdv
+// 8d3213b7, not a shdv a material names (libtool `shader 8d3213b7` lists program 0278b76b among its
+// pixel programs; its listing is 8d3213b7_0278b76b_pixel.txt). 8d3213b7 is the shdv the Forge
+// "Water Plane Reactive" material fb66e945 names; its pixel programs' $Globals (418c8c58,
+// c1360103, f31734bc...) are line for line the layout below (CONFIRMED, 114 identical lines, size
+// 688). fd9cd8a5 is the same template without vista_fade_distance: every field from byte 368 on
+// sits 16 bytes lower (eauDecalageVista, CONFIRMED against its programs' $Globals). Before this,
+// both shaders fell to the surface table, which drew waterLayer1_normal_texture (register 40,
+// 0x03157fae = waterLayer1_normal_texture_textureIndex) as an albedo.
 var shadersEau = map[uint32]bool{
-	0x0278b76b: true, // the installation's single-pass forward water (Live Fire's Green Bend canal)
+	0x0278b76b: true, // 8d3213b7's pixel program, kept for the decode tests and any material naming it
+	0x8d3213b7: true, // Forge Water Plane (Reactive), material fb66e945
+	0xfd9cd8a5: true, // the same water without vista_fade_distance (eauDecalageVista)
 }
+
+// eauDecalageVista (LOCAL-CHANGE (infinite-theater-3d)): the shaders whose $Globals lacks
+// vista_fade_distance (bytes 352..367 of eauChamps' layout), and the shift of every later byte.
+var eauDecalageVista = map[uint32]int{0xfd9cd8a5: -16}
 
 // eauTailleMin: the constants array must reach fog_top_down_modifier (612..615), the last of the
 // fog fields the base color reads; a shorter array is not the water layout.
 const eauTailleMin = 616
+
+// eauOctet (LOCAL-CHANGE (infinite-theater-3d)): byte b of eauChamps' layout in shader s's own
+// $Globals; ok false for a field s does not declare.
+func eauOctet(s uint32, b int) (int, bool) {
+	d, ok := eauDecalageVista[s]
+	if !ok || b < 352 {
+		return b, true
+	}
+	if b < 368 {
+		return 0, false
+	}
+	return b + d, true
+}
 
 // eauSorte: how a field of the water $Globals is read.
 type eauSorte int
@@ -137,35 +166,41 @@ type Eau struct {
 // eauDuShader reads the water decode of a material of shader `shader` from its postprocess `pp`:
 // nil for a shader outside shadersEau, or a constants array too short for the fog fields.
 func eauDuShader(shader uint32, pp postprocessLu) *Eau {
-	if !shadersEau[shader] || len(pp.constantes) < eauTailleMin {
+	if !shadersEau[shader] || len(pp.constantes) < eauTailleMin+eauDecalageVista[shader] {
 		return nil
 	}
 	c := lecteurConstantes(pp.constantes)
 	e := &Eau{Shader: shader, Valeurs: map[string]float32{}, Vecteurs: map[string][2]float32{},
 		Couleurs: map[string][3]float32{}, Textures: map[string]uint32{}, Transforms: map[string]Transfo{}}
 	for _, ch := range eauChamps {
+		o, ok := eauOctet(shader, ch.octet)
+		if !ok {
+			continue
+		}
 		switch ch.sorte {
 		case eauReel:
-			e.Valeurs[ch.nom] = c.f(ch.octet)
+			e.Valeurs[ch.nom] = c.f(o)
 		case eauBool:
 			e.Valeurs[ch.nom] = 0
-			if c.u32(ch.octet) != 0 {
+			if c.u32(o) != 0 {
 				e.Valeurs[ch.nom] = 1
 			}
 		case eauVec2:
-			e.Vecteurs[ch.nom] = [2]float32{c.f(ch.octet), c.f(ch.octet + 4)}
+			e.Vecteurs[ch.nom] = [2]float32{c.f(o), c.f(o + 4)}
 		case eauCouleur:
-			e.Couleurs[ch.nom] = [3]float32{max(c.f(ch.octet), 0), max(c.f(ch.octet+4), 0), max(c.f(ch.octet+8), 0)}
+			e.Couleurs[ch.nom] = [3]float32{max(c.f(o), 0), max(c.f(o+4), 0), max(c.f(o+8), 0)}
 		}
 	}
 	for _, tx := range eauTextures {
-		id, ok := pp.textures[tx.slot]
+		slot, _ := eauOctet(shader, tx.slot)
+		id, ok := pp.textures[slot]
 		if !ok || id == 0 {
 			continue
 		}
 		e.Textures[tx.nom] = id
 		if tx.transf >= 0 {
-			e.Transforms[tx.nom] = c.transfo(tx.transf)
+			tr, _ := eauOctet(shader, tx.transf)
+			e.Transforms[tx.nom] = c.transfo(tr)
 		}
 	}
 	return e

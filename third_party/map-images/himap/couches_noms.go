@@ -130,9 +130,10 @@ var nomsSurfaces = []nomsCouche{
 	{couleur: 0xc9e584df, normale: 0x87794a55}, // shader d4e4e79d
 	{couleur: 0x2299728d, normale: 0x87794a55}, // shader 2a05e731
 	{couleur: 0x206ffbcc, normale: 0x87794a55}, // shader 90eea5f1
-	// Shaders 8d3213b7, fd9cd8a5: first bound register (40) a flat warm grey albedo (2dd8bc65), no
-	// normal bound.
-	{couleur: 0x03157fae},
+	// LOCAL-CHANGE (infinite-theater-3d, 2026-12-20): the entry {couleur: 0x03157fae} that stood
+	// here ("shaders 8d3213b7, fd9cd8a5: register 40 a flat warm grey albedo 2dd8bc65") is gone:
+	// 0x03157fae is waterLayer1_normal_texture_textureIndex (libtool hash), so it drew the water's
+	// ripple normal map as color. Both shaders are the forward water template (eau.go shadersEau).
 	// Vegetation et sol sans carte de couleur : un degrade choisi par le ROUGE de la carte de
 	// controle (nom non resolu, reconnu a la texture liee ; mesure sur Aquarius, l'alpha est
 	// constant et le rouge porte le degrade). Le shader declare aussi `surface_color_tint`, non lu.
