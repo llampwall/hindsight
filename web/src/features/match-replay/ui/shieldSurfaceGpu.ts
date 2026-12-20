@@ -40,8 +40,9 @@ import { HUD_CANVAS_H, HUD_CANVAS_W, type HudWarp } from '../model/hudWarp'
 import type { UvRect } from '../scene3d/hudLight3d'
 import { warpMeshIndices, warpMeshPlaces } from './hudWarpGpu'
 import { WARP_CELL, type CanvasRegion } from './hudWarpPaint'
-import { EXTRA_FRAGMENT, GPU_MAX_CLIPS, QUAD_FRAGMENT, type GpuLightQuad } from './shieldLightGpu'
+import { BLOOM_BLUR_FRAGMENT, BLOOM_CURVE_FRAGMENT, BLOOM_OUT_FRAGMENT, EXTRA_FRAGMENT, GPU_MAX_CLIPS, QUAD_FRAGMENT, type GpuLightQuad } from './shieldLightGpu'
 import type { Level, Prepared } from './shieldLightPaint'
+import { SHIELD_BLOOM_BLUR, SHIELD_BLOOM_LAYERS } from '../model/shieldBloom'
 
 /** The shield surface always covers the whole view: a fixed full UV rect. */
 export const SHIELD_SURFACE_RECT: UvRect = [0, 0, 1, 1]
@@ -608,6 +609,165 @@ export function warpShieldSurfaceThree(renderer: THREE.WebGLRenderer, source: TH
     renderer.clear(true, false, false)
     renderer.render(mesh, camera)
     return target
+  } finally {
+    restoreRendererState(renderer, saved)
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Stage 3: the bloom, on the renderer's own context.
+// ---------------------------------------------------------------------------------------------
+
+interface CurveUniforms { u_src: THREE.IUniform<THREE.Texture | null>; u_pad: THREE.IUniform<number> }
+interface BlurUniforms { u_in: THREE.IUniform<THREE.Texture | null>; u_dir: THREE.IUniform<THREE.Vector2>; u_sd: THREE.IUniform<number>; u_w: THREE.IUniform<number> }
+interface OutUniforms { u_sum: THREE.IUniform<THREE.Texture | null> }
+
+let curveMaterial: (THREE.RawShaderMaterial & { uniforms: CurveUniforms }) | null = null
+let blurMaterial: (THREE.RawShaderMaterial & { uniforms: BlurUniforms }) | null = null
+let outMaterial: (THREE.RawShaderMaterial & { uniforms: OutUniforms }) | null = null
+let curveQuad: FullScreenQuad | null = null
+let blurQuad: FullScreenQuad | null = null
+let outQuad: FullScreenQuad | null = null
+
+/** bloomPassesOf: the three bloom materials (curve, blur, out), made once. No blending (`curve`/`out` overwrite); `blur` toggles blending per call (`bloomShieldLightThree`: its first direction overwrites, its second adds). */
+function bloomPassesOf() {
+  if (!curveMaterial) {
+    curveMaterial = new THREE.RawShaderMaterial({
+      glslVersion: THREE.GLSL3,
+      vertexShader: FSQ_VERTEX_GLSL3,
+      fragmentShader: stripVersion(BLOOM_CURVE_FRAGMENT),
+      uniforms: { u_src: { value: null }, u_pad: { value: 0 } } as unknown as Record<string, THREE.IUniform>,
+      depthTest: false,
+      depthWrite: false,
+      blending: THREE.NoBlending,
+    }) as THREE.RawShaderMaterial & { uniforms: CurveUniforms }
+    curveQuad = new FullScreenQuad(curveMaterial)
+    blurMaterial = new THREE.RawShaderMaterial({
+      glslVersion: THREE.GLSL3,
+      vertexShader: FSQ_VERTEX_GLSL3,
+      fragmentShader: stripVersion(BLOOM_BLUR_FRAGMENT),
+      uniforms: { u_in: { value: null }, u_dir: { value: new THREE.Vector2() }, u_sd: { value: 1 }, u_w: { value: 1 } } as unknown as Record<string, THREE.IUniform>,
+      depthTest: false,
+      depthWrite: false,
+      blending: THREE.NoBlending,
+    }) as THREE.RawShaderMaterial & { uniforms: BlurUniforms }
+    blurQuad = new FullScreenQuad(blurMaterial)
+    outMaterial = new THREE.RawShaderMaterial({
+      glslVersion: THREE.GLSL3,
+      vertexShader: FSQ_VERTEX_GLSL3,
+      fragmentShader: stripVersion(BLOOM_OUT_FRAGMENT),
+      uniforms: { u_sum: { value: null } } as unknown as Record<string, THREE.IUniform>,
+      depthTest: false,
+      depthWrite: false,
+      blending: THREE.NoBlending,
+    }) as THREE.RawShaderMaterial & { uniforms: OutUniforms }
+    outQuad = new FullScreenQuad(outMaterial)
+  }
+  return { curveMaterial: curveMaterial!, curveQuad: curveQuad!, blurMaterial: blurMaterial!, blurQuad: blurQuad!, outMaterial: outMaterial!, outQuad: outQuad! }
+}
+
+interface BloomTargets { curve: THREE.WebGLRenderTarget; blurA: THREE.WebGLRenderTarget; sum: THREE.WebGLRenderTarget; out: THREE.WebGLRenderTarget; w: number; h: number; key: unknown; keyS: string }
+const bloomTargets = new WeakMap<THREE.WebGLRenderer, BloomTargets>()
+
+function makeBloomRT(w: number, h: number): THREE.WebGLRenderTarget {
+  return new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false, stencilBuffer: false, generateMipmaps: false })
+}
+
+/** bloomTargetsOf: `renderer`'s own bloom targets (curve, one blur direction, the sum, the decoded out), remade at a new padded size. */
+function bloomTargetsOf(renderer: THREE.WebGLRenderer, w: number, h: number): BloomTargets {
+  let b = bloomTargets.get(renderer)
+  if (!b || b.w !== w || b.h !== h) {
+    b?.curve.dispose(); b?.blurA.dispose(); b?.sum.dispose(); b?.out.dispose()
+    b = { curve: makeBloomRT(w, h), blurA: makeBloomRT(w, h), sum: makeBloomRT(w, h), out: makeBloomRT(w, h), w, h, key: null, keyS: '' }
+    bloomTargets.set(renderer, b)
+  }
+  return b
+}
+
+const bloomSourceTextures = new WeakMap<THREE.WebGLRenderer, THREE.CanvasTexture>()
+
+/**
+ * bloomSourceTextureOf: `src`'s texture for the curve pass, straight (unpremultiplied) alpha, as
+ * `shieldLightGpu.bloomLightGpu`'s `UNPACK_PREMULTIPLY_ALPHA_WEBGL = false` upload (`CanvasTexture`'s
+ * own default, `premultiplyAlpha = false`): reused per renderer, its image swapped each call.
+ */
+function bloomSourceTextureOf(renderer: THREE.WebGLRenderer, src: HTMLCanvasElement): THREE.CanvasTexture {
+  let t = bloomSourceTextures.get(renderer)
+  if (!t) {
+    t = new THREE.CanvasTexture(src)
+    t.minFilter = THREE.NearestFilter
+    t.magFilter = THREE.NearestFilter
+    t.wrapS = THREE.ClampToEdgeWrapping
+    t.wrapT = THREE.ClampToEdgeWrapping
+    t.generateMipmaps = false
+    t.flipY = false
+    bloomSourceTextures.set(renderer, t)
+  }
+  if (t.image !== src) t.image = src
+  t.needsUpdate = true
+  return t
+}
+
+/** The bloom's output: its linear light, `w` x `h` texels (the source's size plus `pad` on every side, as `shieldLightGpu.BloomGpu`). */
+export interface BloomSurfaceThree { texture: THREE.Texture; w: number; h: number }
+
+/**
+ * bloomShieldLightThree: `shieldLightGpu.bloomLightGpu` on `renderer`'s own context: `source`'s
+ * canvas through the curve, blurred at each `SHIELD_BLOOM_BLUR` size (`unitPx` pixels a quad unit),
+ * the layers summed with min(1, `intensity` x weight) and saturated (`lighter`-equivalent additive
+ * blend), decoded to linear light, into a target `pad` texels larger than the source on every side.
+ * Kept while `key`/`keyS` hold (the bar's frame, the intensity/density/pad), per renderer. Null when
+ * `source` has no canvas yet.
+ */
+export function bloomShieldLightThree(renderer: THREE.WebGLRenderer, source: () => HTMLCanvasElement | null, pad: number, unitPx: number, intensity: number, key: object, keyS: string): BloomSurfaceThree | null {
+  const existing = bloomTargets.get(renderer)
+  if (existing && existing.w && existing.key === key && existing.keyS === keyS) return { texture: existing.out.texture, w: existing.w, h: existing.h }
+  const src = source()
+  if (!src || !src.width || !src.height) return null
+  const W = src.width + 2 * pad, H = src.height + 2 * pad
+  const targets = bloomTargetsOf(renderer, W, H)
+  const { curveMaterial: curveMat, curveQuad: curveQ, blurMaterial: blurMat, blurQuad: blurQ, outMaterial: outMat, outQuad: outQ } = bloomPassesOf()
+  const saved = saveRendererState(renderer)
+  try {
+    renderer.setScissorTest(false)
+    renderer.setViewport(0, 0, W, H)
+    renderer.autoClear = false
+    // The curve, into `curve`.
+    renderer.setRenderTarget(targets.curve)
+    curveMat.uniforms.u_src.value = bloomSourceTextureOf(renderer, src)
+    curveMat.uniforms.u_pad.value = pad
+    curveQ.render(renderer)
+    // Each layer: across into `blurA` (overwrite), then down, added into `sum` (ONE, ONE).
+    renderer.setRenderTarget(targets.sum)
+    renderer.setClearColor(0x000000, 0)
+    renderer.clear(true, false, false)
+    for (let i = 0; i < SHIELD_BLOOM_BLUR.length; i++) {
+      const sd = Math.max(0.5, SHIELD_BLOOM_BLUR[i] * unitPx)
+      blurMat.blending = THREE.NoBlending
+      blurMat.uniforms.u_sd.value = sd
+      blurMat.uniforms.u_dir.value.set(1, 0)
+      blurMat.uniforms.u_w.value = 1
+      blurMat.uniforms.u_in.value = targets.curve.texture
+      renderer.setRenderTarget(targets.blurA)
+      blurQ.render(renderer)
+      blurMat.blending = THREE.CustomBlending
+      blurMat.blendEquation = THREE.AddEquation
+      blurMat.blendSrc = THREE.OneFactor
+      blurMat.blendDst = THREE.OneFactor
+      blurMat.transparent = true
+      blurMat.uniforms.u_dir.value.set(0, 1)
+      blurMat.uniforms.u_w.value = Math.min(1, intensity * SHIELD_BLOOM_LAYERS[i])
+      blurMat.uniforms.u_in.value = targets.blurA.texture
+      renderer.setRenderTarget(targets.sum)
+      blurQ.render(renderer)
+    }
+    // Decode to linear, into `out`.
+    renderer.setRenderTarget(targets.out)
+    outMat.uniforms.u_sum.value = targets.sum.texture
+    outQ.render(renderer)
+    targets.key = key
+    targets.keyS = keyS
+    return { texture: targets.out.texture, w: W, h: H }
   } finally {
     restoreRendererState(renderer, saved)
   }
