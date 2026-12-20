@@ -52,8 +52,10 @@ or INFERRED (reasoned, with what would confirm it). The detail stays in the sour
   - Step 1 done (section 14): the drift was the unset follow; the heavy Aquarius view (`aq139h`) is identified
     and reproduces the read and GPU pressure, so the gate passes.
   - Step 2 done (section 14): skipping the blocking read saves 1.35 to 3.5 ms of main thread and cuts late frames
-    on the heavy view, but adds no fps alone (GPU-limited, 1.7 ms of margin); kept open as headroom. Step 3
-    (split `gpu.scene` on `aq139h`) is running; then a non-blocking read, scored with step 3's GPU candidates.
+    on the heavy view, but adds no fps alone (GPU-limited, 1.7 ms of margin); kept open as headroom.
+  - Step 3 done (section 14): the map's shading is about 7 ms of the 14.5 ms scene; lamps 3.6, baked 1.9,
+    layers 1.3 to 1.8 are the GPU candidates. The read at the frame's start (`pyramidLand`, 39a9333f7) is in its
+    A/B, alone and with a GPU cut stand-in.
 
 ### Round 5 plan (joint with Codex, 2026-12-20; supersedes the Round 4 plan and the check-in below)
 
@@ -1212,3 +1214,43 @@ process disturbed (713ee1245).
   and step 3's GPU candidates are scored with and without it.
 - **Rule from here:** a measured saving with no fps change is recorded as headroom with its size and stays
   open; it is rechecked whenever the other side's limit moves, never closed for not moving fps alone.
+
+**Step 3, `gpu.scene` split on `aq139h` (main 56570e474).** Visibility replayed in both arms (`pyramidPace: 'skip'`
+over flags recorded once, 1 to 2% misses), each screen one knob off in B, A/A + 2 ABBA pairs + A/A over [758, 940).
+Attribution screens, not ship decisions: a knob off is not a candidate, the work behind it is.
+
+| Off in B | `gpu.scene` B - A (ms) | `gpu` B - A | calls / tris B - A | reads as |
+|---|---:|---:|---:|---|
+| `map` | -10.4, -10.9 | -9.3, -11.0 | -159 / -19.6 M | the map is 10.4 of the 14.5 ms scene |
+| `mapFlat` | -7.3, -7.1 | -6.1, -7.0 | about 0 | the map's per-pixel shading: about 7 ms |
+| `mapFlat` + `mapCut` | -6.4, -7.3 | -4.9, -6.3 | about 0 | the alpha cut adds nothing over flat |
+| `mapLamps` | -3.6, -3.3 | -3.8, -3.6 | -5 / -0.2 M | the lamp loop, the largest term |
+| `mapBaked` | -1.8, -2.0 | -1.9, -1.7 | 0 | the baked (lightmap) term |
+| `mapLayers` | -1.8, -1.3 | -1.9, -1.3 | 0 | the layer blend |
+| `mapLampShadows` | -1.0, -1.4 | -0.5, -1.7 | 0 | the lamps' static shadow taps (inside the lamp cost) |
+| `mapDetail` | -0.5, -0.6 | -0.6, -0.5 | 0 | detail maps |
+| `probeVolumes` | -0.6, -0.8 | -0.3, -0.7 | 0 | probe volumes |
+| `mapFog` | -0.2, -0.3 | -0.1, -0.3 | 0 | fog, small |
+| `mapShadowSample` | -0.3, +0.0 | -0.2, -0.7 | 0 | the sun shadow lookup, inside noise |
+| `mapLampGobos` | +0.4, +0.1 | +0.7, +0.4 | 0 | gobo taps, nothing |
+| `variant` | -1.0, -0.4 | +0.2, -0.2 | -8 / -0.1 M | the variant's objects, about nothing on the GPU |
+| `depthPrepass` | +1.8, +2.0 | +1.9, +2.1 | -31 / -5.9 M | the prepass saves 2 ms: keep it |
+| `pixelRatio` 0.6 | -3.7, -4.4 | -5.5, -5.6 | 0 | fill is most of the frame |
+
+- **The map's shading is about 7 ms of the 14.5 ms scene (CONFIRMED, 2/2 pairs each, A/A under 0.6 ms
+  except the two windows below).** Its terms add up to about 7.5 ms: lamps 3.6 (shadow taps 1.0 to 1.4 of it),
+  baked 1.9, layers 1.3 to 1.8, detail 0.5, probe volumes 0.6, fog 0.2, sun shadow and gobos about 0. The
+  remaining 3 ms of the map is its raster under flat color.
+- **Candidates for the GPU cut over the 1.7 ms margin:** the lamp loop (3.6 ms: fewer lamps per pixel, or
+  cheaper shadow taps), then baked and layers (about 2 ms each). Each needs the work behind its term found and
+  made cheaper without changing the picture; none is built yet.
+- **Two A/A windows jumped +6.7 and +9.2 ms of GPU** (the `mapFog` and `mapFlatCut` folders' aa1) with no
+  outside CPU load: another GPU user the CPU check cannot see. Neither is in a pair. `frames.ps1` now marks
+  outside GPU use (1a6d36e92).
+
+**The pyramid read, placed (main 39a9333f7, knob `pyramidLand`, 'mid' by default).** On the frames that read,
+the read inside the frame step costs 10 to 14 ms (4.4 ms a frame); the shield readback, read the same way at the
+frame's start, sits at the timer's floor (0.1 ms). The read in the step runs after the frame's shadow pass and
+uploads are queued. `pyramidLand` 'start' polls and reads at the frame's start, 'latch' one frame after the
+fence was seen passed; the step applies the answer in every mode. A/B running: 'mid' against 'start' and
+'latch', and against 'start' with `mapLamps` off in both arms (the stand-in for a GPU cut).
