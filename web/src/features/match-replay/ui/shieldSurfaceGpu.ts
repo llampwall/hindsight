@@ -360,15 +360,19 @@ function drawQuadsInto(renderer: THREE.WebGLRenderer, target: THREE.WebGLRenderT
   if (quads.some((x) => (x.clips?.length ?? 0) > GPU_MAX_CLIPS)) return null
   const saved = saveRendererState(renderer)
   try {
+    // A render target's own viewport and scissor are what `setRenderTarget` applies (in its texels);
+    // `renderer.setViewport` / `setScissor` set the canvas's, scaled by the pixel ratio. Before, every
+    // quad ran over the whole target unscissored (1 fps at the Live Fire recharge).
+    target.scissorTest = false
+    target.viewport.set(0, 0, target.width, target.height)
     renderer.setRenderTarget(target)
-    renderer.setScissorTest(false)
-    renderer.setViewport(0, 0, W, H)
     renderer.autoClear = false
     if (clear) {
       renderer.setClearColor(0x000000, 0)
       renderer.clear(true, false, false)
     }
-    renderer.setScissorTest(true)
+    target.viewport.set(0, 0, W, H)
+    target.scissorTest = true
     const { material, quad } = quadPass()
     material.uniforms.u_k.value = k
     for (const item of quads) {
@@ -386,11 +390,14 @@ function drawQuadsInto(renderer: THREE.WebGLRenderer, target: THREE.WebGLRenderT
         slots[i].value = c ? levelTextureThree(c.L) : tex
         if (c) setQUniform(structs[i].value, c, at)
       }
-      renderer.setScissor(item.xs, item.ys, Math.max(0, item.xe - item.xs), Math.max(0, item.ye - item.ys))
+      target.scissor.set(item.xs, item.ys, Math.max(0, item.xe - item.xs), Math.max(0, item.ye - item.ys))
+      renderer.setRenderTarget(target)
       quad.render(renderer)
     }
     return target
   } finally {
+    target.scissorTest = false
+    target.viewport.set(0, 0, target.width, target.height)
     restoreRendererState(renderer, saved)
   }
 }
@@ -405,9 +412,9 @@ export function drawShieldExtrasThree(renderer: THREE.WebGLRenderer, target: THR
   if (!extra.length) return
   const saved = saveRendererState(renderer)
   try {
+    target.scissorTest = false
+    target.viewport.set(0, 0, W, H)
     renderer.setRenderTarget(target)
-    renderer.setScissorTest(false)
-    renderer.setViewport(0, 0, W, H)
     renderer.autoClear = false
     const { material, quad } = extraPass()
     material.uniforms.u_at.value.set(at.x, at.y)
@@ -421,6 +428,7 @@ export function drawShieldExtrasThree(renderer: THREE.WebGLRenderer, target: THR
       quad.render(renderer)
     }
   } finally {
+    target.viewport.set(0, 0, target.width, target.height)
     restoreRendererState(renderer, saved)
   }
 }
