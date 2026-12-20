@@ -34,7 +34,7 @@ import type { Action3dShow } from '../features/match-replay/scene3d/action3dInpu
 import { usePlaybackLoop } from './usePlaybackLoop'
 import { cameraScriptHost, scriptPlayback, setScriptPlaybackTime, stopScript } from '../features/match-replay/scene3d/cameraScriptStore'
 import { GOTO_DEFAULT_DIST, gotoFramePose } from '../features/match-replay/scene3d/replayCamera3d'
-import { headingOf, LOOK_BODY_HEIGHT, LOOK_SHOT_LEAD_S, lookObjectsOf, runLook, settleFrames, type LookResolved, type LookVec3 } from '../features/match-replay/scene3d/cameraLook3d'
+import { headingOf, LOOK_BODY_HEIGHT, LOOK_CHEST_SHARE, LOOK_SHOT_LEAD_S, lookObjectsOf, runLook, settleFrames, type LookResolved, type LookVec3 } from '../features/match-replay/scene3d/cameraLook3d'
 import { useScoreboardHold } from './useScoreboardHold'
 import { readReplayScoreboard } from '../features/match-replay/model/replayScoreboardLogic'
 import { ReplayScoreboardOverlay } from '../features/match-replay/ui/ReplayScoreboardOverlay'
@@ -497,7 +497,7 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
           if (!xuid) return { error: `no player ${subject.player}` }
           resolve = () => {
             const s = host.subjectAt(xuid, docFrame())
-            return s ? { points: [[s.x, s.y, s.z], [s.x, s.y, s.z + LOOK_BODY_HEIGHT]], heading: s.h } : `${subject.player} has no state here`
+            return s ? { points: [[s.x, s.y, s.z], [s.x, s.y, s.z + LOOK_BODY_HEIGHT]], aim: [s.x, s.y, s.z + LOOK_BODY_HEIGHT * LOOK_CHEST_SHARE], heading: s.h } : `${subject.player} has no state here`
           }
         } else if ('point' in subject) {
           resolve = () => ({ points: [subject.point], heading: null })

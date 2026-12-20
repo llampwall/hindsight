@@ -73,6 +73,8 @@ export interface LookResolved {
   points: LookVec3[]
   heading: number | null
   flight?: { from: LookVec3; to: LookVec3 }
+  /** Where the camera aims, when not the points' middle (a player: the chest, LOOK_CHEST_SHARE up the body). */
+  aim?: LookVec3
 }
 
 /** Which sight points a pose needs clear: every one in `must`, and at least `minShare` of them all. */
@@ -305,7 +307,9 @@ export async function runLook(deps: LookDeps, at: number, opts: LookOpts): Promi
   const view = deps.project([])
   const current = deps.currentCamera()
   const plan = (points: LookVec3[], flight: LookResolved['flight']) => {
-    const { center, extent } = subjectFrame(points)
+    const framedBox = subjectFrame(points)
+    const center = subject.aim ?? framedBox.center
+    const extent = framedBox.extent
     const sight = flight ? flightSamples(flight.from, flight.to) : points
     const rule = flight ? LOOK_FLIGHT_RULE : undefined
     const dist = opts.dist ?? lookDistance(extent, view.vfov, view.aspect)
@@ -371,6 +375,8 @@ export function settleFrames(wake: (() => void) | undefined, frames = LOOK_SETTL
 
 /** A body's height (u) for a player subject's head point: twice its center (`body3d` BODY_CENTER, 0.345). */
 export const LOOK_BODY_HEIGHT = 0.69
+/** How far up the body (feet 0, head 1) a player look aims: the chest, the useful part (Jordan, 2026-12-19). */
+export const LOOK_CHEST_SHARE = 0.7
 /** A weapon pad's look point above the pad's place (u): where its weapon floats (INFERRED, about a body's half height). */
 export const LOOK_PAD_RISE = 0.35
 
