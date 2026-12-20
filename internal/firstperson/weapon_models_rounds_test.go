@@ -35,3 +35,18 @@ func TestWeaponModelRigRounds(t *testing.T) {
 		t.Fatalf("first round starts with plan %d, want the unforced 2", rounds[0][0].i)
 	}
 }
+
+// TestWeaponModelRigOrder — the dispatch takes the first job of every round before any second one.
+func TestWeaponModelRigOrder(t *testing.T) {
+	r := func(n int) []weaponModelRigPlan { return make([]weaponModelRigPlan, n) }
+	got := weaponModelRigOrder([][]weaponModelRigPlan{r(3), r(1), r(2)})
+	want := []int{0, 3, 4, 1, 5, 2}
+	if len(got) != len(want) {
+		t.Fatalf("order %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("order %v, want %v", got, want)
+		}
+	}
+}

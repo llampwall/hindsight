@@ -482,6 +482,7 @@ func (h serverHandlers) buildMux() *http.ServeMux {
 	mux.HandleFunc("DELETE /api/saved/{id}", h.handleSavedDelete)
 	mux.HandleFunc("GET /api/matches/{id}/replay", h.handleReplay)
 	mux.HandleFunc("GET /api/matches/{id}/spartans", h.handleMatchSpartans)
+	mux.HandleFunc("GET /api/matches/{id}/weapon-model-builds", h.handleMatchWeaponModelBuilds)
 	mux.HandleFunc("GET /api/matches/{id}/nameplates", h.handleMatchNameplates)
 	mux.HandleFunc("GET /api/nameplates/{theme}/{palette}/card", h.handleNameplateCard)
 	mux.HandleFunc("GET /api/nameplates/{theme}/{palette}/emblem", h.handleNameplateEmblem)

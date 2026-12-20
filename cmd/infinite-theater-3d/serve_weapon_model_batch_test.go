@@ -95,6 +95,16 @@ func TestWeaponModelBatchSharesBuilds(t *testing.T) {
 		t.Fatalf("built: %v", built)
 	}
 	mu.Unlock()
+	// The status route's counts: both kinds of both pairs built.
+	b.mu.Lock()
+	b.matches = map[string][]weapons.WeaponModelPair{"m1": pairs}
+	b.mu.Unlock()
+	if st := b.status("m1"); !st.Known || st.Total != 4 || st.Done != 4 || st.Running != 0 || st.Failed != 0 {
+		t.Fatalf("status: %+v", st)
+	}
+	if st := b.status("other"); st.Known {
+		t.Fatalf("unknown match: %+v", st)
+	}
 	// A pair outside any batch builds on its own request.
 	other := weapons.WeaponModelPair{Weapon: 0x2b1824d5, WeaponModel: 0x18a893e1}
 	if f, err := b.wait(context.Background(), weaponModelThirdPerson, "m", other); err != nil || f != "third-person/2b1824d5@model-18a893e1" {

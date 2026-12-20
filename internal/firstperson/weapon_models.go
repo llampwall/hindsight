@@ -22,6 +22,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/JGtm/halo-infinite-map-images/himap"
@@ -203,40 +204,91 @@ func BuildWeaponModelRigs(ctx context.Context, opts Options, pairs []WeaponModel
 		plans = append(plans, weaponModelRigPlan{i: i, src: src, force: force})
 	}
 	tRegions := time.Now()
-	for _, round := range weaponModelRigRounds(plans) {
-		for _, pl := range round {
-			a.ForceRegions(pairs[pl.i].Weapon, pl.force)
+	// The forced regions are per weapon on an arsenal, so each round (at most one pair per weapon)
+	// gets an arsenal of its own, the first the one already open, and every pair of every round
+	// builds on one bounded pool: a weapon carried in several weapon models no longer waits round
+	// after round.
+	rounds := weaponModelRigRounds(plans)
+	arsenals := []*himap.Arsenal{a}
+	defer func() {
+		for _, x := range arsenals[1:] {
+			_ = x.Close()
 		}
-		err := parallel.Run(ctx, parallel.Sequence(len(round)), rigPoolSize(ctx), nil, func(ctx context.Context, k int) error {
-			pl := round[k]
-			p := pairs[pl.i]
-			dep := &depot{dir: dir, seen: map[string]bool{}}
-			memo := &rigMemo{entry: map[cleFull]*rigInFlight{}}
-			file, _, err := buildRig(ctx, a, pl.src, fmt.Sprintf("%08x", p.Weapon), dir, dep, coats, memo)
+	}()
+	type job struct {
+		a  *himap.Arsenal
+		pl weaponModelRigPlan
+	}
+	var jobs []job
+	for r, round := range rounds {
+		if r >= len(arsenals) {
+			x, err := himap.OuvreArsenal(gameRoot, module)
 			if err != nil {
-				out[pl.i].Err = err
-				return nil
+				return out, err
 			}
-			if err := os.WriteFile(weaponModelRigNote(dir, p.Key), []byte(file), 0o644); err != nil { //nolint:gosec // cache note
-				out[pl.i].Err = err
-				return nil
-			}
-			out[pl.i].File = file
-			return nil
-		})
-		if err != nil {
-			return out, err
+			x.SurfaceCote(1024)
+			arsenals = append(arsenals, x)
+		}
+		for _, pl := range round {
+			arsenals[r].ForceRegions(pairs[pl.i].Weapon, pl.force)
+			jobs = append(jobs, job{a: arsenals[r], pl: pl})
 		}
 	}
-	slog.InfoContext(ctx, "first-person weapon model rigs built", "pairs", len(todo), "rigs", len(plans),
-		"arsenal_open", tOpen.Sub(t0).Round(time.Millisecond), "listings", tLists.Sub(tOpen).Round(time.Millisecond),
-		"regions", tRegions.Sub(tLists).Round(time.Millisecond), "rig_builds", time.Since(tRegions).Round(time.Millisecond))
-	return out, nil
+	// Round-robin dispatch over the rounds, so the first workers take distinct weapons.
+	order := weaponModelRigOrder(rounds)
+	tArsenals := time.Now()
+	var rigNs atomic.Int64
+	err = parallel.Run(ctx, order, rigPoolSize(ctx), nil, func(ctx context.Context, k int) error {
+		jb := jobs[k]
+		pl := jb.pl
+		p := pairs[pl.i]
+		dep := &depot{dir: dir, seen: map[string]bool{}}
+		memo := &rigMemo{entry: map[cleFull]*rigInFlight{}}
+		tr := time.Now()
+		file, _, err := buildRig(ctx, jb.a, pl.src, fmt.Sprintf("%08x", p.Weapon), dir, dep, coats, memo)
+		rigNs.Add(int64(time.Since(tr)))
+		if err != nil {
+			out[pl.i].Err = err
+			return nil
+		}
+		if err := os.WriteFile(weaponModelRigNote(dir, p.Key), []byte(file), 0o644); err != nil { //nolint:gosec // cache note
+			out[pl.i].Err = err
+			return nil
+		}
+		out[pl.i].File = file
+		return nil
+	})
+	slog.InfoContext(ctx, "first-person weapon model rigs built", "pairs", len(todo), "rigs", len(plans), "arsenals", len(arsenals),
+		"workers", rigPoolSize(ctx), "arsenal_open", tOpen.Sub(t0).Round(time.Millisecond), "listings", tLists.Sub(tOpen).Round(time.Millisecond),
+		"regions", tRegions.Sub(tLists).Round(time.Millisecond), "more_arsenals", tArsenals.Sub(tRegions).Round(time.Millisecond),
+		"rig_sum", time.Duration(rigNs.Load()).Round(time.Millisecond), "rig_wall", time.Since(tArsenals).Round(time.Millisecond))
+	return out, err
+}
+
+// weaponModelRigOrder is the dispatch order of the rounds' jobs (numbered round after round):
+// the first job of every round, then the second, and so on.
+func weaponModelRigOrder(rounds [][]weaponModelRigPlan) []int {
+	var start []int
+	n, longest := 0, 0
+	for _, r := range rounds {
+		start = append(start, n)
+		n += len(r)
+		longest = max(longest, len(r))
+	}
+	order := make([]int, 0, n)
+	for k := 0; k < longest; k++ {
+		for r, round := range rounds {
+			if k < len(round) {
+				order = append(order, start[r]+k)
+			}
+		}
+	}
+	return order
 }
 
 // weaponModelRigRounds splits plans into rounds holding at most one plan per weapon, in order. A
-// weapon's plans with no forced region go first: ForceRegions ignores an empty set, so a later
-// round would otherwise keep an earlier pair's regions where a fresh arsenal had none.
+// weapon's plans with no forced region go first (ForceRegions ignores an empty set; each round has
+// its own arsenal, so this only keeps the order stable).
 func weaponModelRigRounds(plans []weaponModelRigPlan) [][]weaponModelRigPlan {
 	ordered := append([]weaponModelRigPlan(nil), plans...)
 	sort.SliceStable(ordered, func(i, j int) bool { return len(ordered[i].force) == 0 && len(ordered[j].force) > 0 })
