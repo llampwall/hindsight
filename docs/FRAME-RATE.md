@@ -57,8 +57,10 @@ or INFERRED (reasoned, with what would confirm it). The detail stays in the sour
     layers 1.3 to 1.8 are the GPU candidates.
   - The read placed (section 14): issuing it at the frame's start or a frame later (`pyramidLand`) changes
     nothing; with a deep GPU cut stand-in (main-limited) skipping it gains about 3.5 fps in 5/6 pairs, inside
-    the A/A spread. Check-in with Codex written (section 14). Next: build `pyramidEvery` (0403db1fa) and A/B
-    every-1 against every-2, then the lamp loop's work.
+    the A/A spread. Check-in with Codex written (section 14).
+  - `pyramidEvery` 2 (section 14): +5.3 fps, -1.4 ms main + HUD on the main-limited stand-in (5/6, beyond A/A);
+    nothing on the heavy view (its answer already takes over two frames). Headroom, off by default, rescored
+    with the GPU cut. Next: the work behind the lamp term (3.6 ms).
 
 ### Round 5 plan (joint with Codex, 2026-12-20; supersedes the Round 4 plan and the check-in below)
 
@@ -1289,6 +1291,23 @@ main + HUD 10.6 to 14.1 ms: the main thread is the limit. B = 'skip' against A =
   most every N frames, inflation grown to cover the older answer) is the shippable form. Next is its build and an
   A/B of 1 against 2 on this stand-in and on the heavy view, watching triangles and GPU for the cost of the older
   answer.
+
+**`pyramidEvery` 2 against 1 (main 1ea1c965e build, real culling, A/A + 6 ABBA pairs + A/A on `aq139h`
+[758, 940); `r6\aq139h-every-deep`, `r6\aq139h-every-heavy`):**
+
+| Window | fps B - A (A/A) | main + HUD mean | gap p50 | late | GPU mean | triangles B - A | read a frame A / B |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| deep stand-in (`mapLamps` off, pixel ratio 0.6), main-limited | +5.3, 5/6 (3.5) | -1.41, 5/6 (0.64) | -1.1, 5/6 (0.9) | -5.6, 4/6 (1.7) | -0.93, 5/6 (0.45) | +0.5 M (+2.6%) | 0.81 / 0.58 |
+| heavy view, GPU-limited | -0.74, 3/6 (1.5) | +0.21, worse 4/6 (0.13) | -1.4, 5/6 (1.1) | -6.2, 3/6 (5.5) | -0.04, 4/6 (0.73) | +0.4 M (+2%) | 4.9 / 5.0 |
+
+- **On the main-limited stand-in it clears the rule (CONFIRMED in one window):** +5.3 fps and -1.4 ms of main
+  + HUD beyond the A/A spread in 5/6 pairs, for about 2% more triangles and +0.2 ms of `gpu.scene`.
+- **On the heavy view it does nothing (CONFIRMED):** the answer there already takes more than two frames, so a
+  new test cannot start sooner than every two frames anyway and the reads stay at 4.9 to 5.0 ms a frame. GPU
+  drifted from 19.5 to 22 ms in both arms from pair 3 on (no outside GPU use marked); the pairs hold.
+- **Verdict:** kept open as headroom, not on by default: one window, and the heavy view needs a GPU cut first.
+  Once a GPU cut lands, score it in combination, and with a larger N on views where the answer is slow (the
+  read count falls only when N exceeds the answer's latency).
 
 ### Check-in, 2026-12-20 08:40 Pacific (for Jordan and Codex)
 
