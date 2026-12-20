@@ -36,10 +36,20 @@ export const MAP_TERM_UNIFORMS = {
   uMapTermsC: { value: new THREE.Vector4(1, 1, 1, 1) },
 } as const
 
+/**
+ * The baked probe tiles' filter (`bakedHwProbe`, perfToggles3d): 1 reads a probe's irradiance with one hardware
+ * bilinear fetch, 0 (default) with the four texel fetches blended in the shader as before. Every grafted material
+ * (`BakedLight.apply`: map, players, first-person rig) declares it, so it is its own uniform, not a map term.
+ * The hardware's filter weights are fixed point (8 bits on Direct3D 11 class hardware), so the two differ by
+ * up to about 1/512 of the step between neighbouring texels: not the same picture bit for bit.
+ */
+export const BAKED_PROBE_FILTER = { uBakedHwProbe: { value: 0 } }
+
 const on = (b: boolean) => (b ? 1 : 0)
 
 /** setMapTerms writes the knobs into the shared uniforms (in place: no new value objects). */
-export function setMapTerms(k: Pick<PerfToggles, 'mapLamps' | 'mapBaked' | 'mapLayers' | 'mapDetail' | 'mapShadowSample' | 'mapFog' | 'mapFlat' | 'mapCut' | 'mapLampShadows' | 'mapLampGobos' | 'lampRangeFirst'>): void {
+export function setMapTerms(k: Pick<PerfToggles, 'mapLamps' | 'mapBaked' | 'mapLayers' | 'mapDetail' | 'mapShadowSample' | 'mapFog' | 'mapFlat' | 'mapCut' | 'mapLampShadows' | 'mapLampGobos' | 'lampRangeFirst' | 'bakedHwProbe'>): void {
+  BAKED_PROBE_FILTER.uBakedHwProbe.value = on(k.bakedHwProbe)
   MAP_TERM_UNIFORMS.uMapTermsA.value.set(on(k.mapLamps), on(k.mapBaked), on(k.mapLayers), on(k.mapDetail))
   MAP_TERM_UNIFORMS.uMapTermsB.value.set(on(k.mapShadowSample), on(k.mapFog), on(k.mapFlat), on(k.mapCut))
   MAP_TERM_UNIFORMS.uMapTermsC.value.set(on(k.mapLampShadows), on(k.mapLampGobos), on(k.lampRangeFirst), 1)

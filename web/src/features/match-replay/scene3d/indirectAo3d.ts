@@ -339,13 +339,15 @@ export class IndirectAo {
     const region = aoRegion(atlas.width, atlas.height, width, height, renderer.capabilities.maxTextureSize)
     if (!region) return false
     this.target?.dispose()
-    // Nearest: every reader fetches exact texels (texelFetch), and a float target stays complete
-    // without the float-linear extension.
+    // Linear where it can be: the texelFetch readers ignore the filter, and the probe read's hardware
+    // bilinear (mapTerms3d BAKED_PROBE_FILTER) needs it, as on the atlas itself. Nearest for a float
+    // target without the float-linear extension, which would otherwise be incomplete.
+    const filter = this.atlas.type !== THREE.FloatType || renderer.extensions?.has('OES_texture_float_linear') ? THREE.LinearFilter : THREE.NearestFilter
     const target = new THREE.WebGLRenderTarget(atlas.width, region.total, {
       type: this.atlas.type,
       format: THREE.RGBAFormat,
-      minFilter: THREE.NearestFilter,
-      magFilter: THREE.NearestFilter,
+      minFilter: filter,
+      magFilter: filter,
       generateMipmaps: false,
       depthBuffer: false,
       stencilBuffer: false,

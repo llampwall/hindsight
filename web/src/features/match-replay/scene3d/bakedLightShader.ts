@@ -24,6 +24,7 @@ import type { PlacedLight } from './placedLights'
 import { AO_APPLY, AO_HEAD, AO_TAKE, DIRECT_AO_HEAD, IndirectAo } from './indirectAo3d'
 import { METER_GLOW_UNIFORM, METER_LUMA_GLSL, meterGlowUniform } from './emitterMeter3d'
 import { LIGHT_TERM_FILL_PARS, LIGHT_TERM_UNIFORMS } from './lightTerms3d'
+import { BAKED_PROBE_FILTER } from './mapTerms3d'
 import { LAYER_VIEW_BEFORE_LIGHTS, LAYER_VIEW_PARS, LAYER_VIEW_UNIFORMS, layerViewApply } from './layerView3d'
 import { isLayersMerged, LAYERED_PROBE_SLOT } from './layeredArrays3d'
 import { mapTermGate } from './mapTerms3d'
@@ -569,6 +570,8 @@ uniform vec4 uBaked[BAKED_REGIONS * BAKED_ROWS];
 // The atlas's first row of moments tiles (bakedLight momentsSlot).
 uniform float uBakedMomentsRow;
 uniform float uBakedOn;
+// 1: a probe's irradiance in one hardware bilinear fetch (mapTerms3d BAKED_PROBE_FILTER, perfToggles3d bakedHwProbe).
+uniform float uBakedHwProbe;
 uniform float uLevelReflection;
 uniform float uBakedIntensity;
 // The probe factor k on the probe bounce (bakedLightShader PROBE_GAIN).
@@ -654,6 +657,10 @@ vec2 bakedOct(vec3 n) {
 vec4 bakedProbe(float k, vec2 oct) {
   vec2 tile = vec2(mod(k, uBakedColumns), floor(k / uBakedColumns));
   vec2 px = tile * ${PROBE_TILE}.0 + 1.0 + (oct * 0.5 + 0.5) * ${PROBE_INNER}.0;
+  // The atlas samples linearly (bakedLight's LinearFilter; every texelFetch reader is unaffected):
+  // the same four texels and weights, the weights in the hardware's fixed point.
+  // The bound texture's own size: the occlusion's store (indirectAo3d) is taller than the atlas.
+  if (uBakedHwProbe > 0.5) return textureLod(uBakedIrr, px / vec2(textureSize(uBakedIrr, 0)), 0.0);
   vec2 texel = px - 0.5;
   ivec2 p = ivec2(floor(texel));
   vec2 f = fract(texel);
@@ -1228,7 +1235,7 @@ export class BakedLight {
     const hasLamps = this.hasLamps
     material.onBeforeCompile = function (shader, renderer) {
       previous.call(this, shader, renderer)
-      Object.assign(shader.uniforms, uniforms, LIGHT_TERM_UNIFORMS, LAYER_VIEW_UNIFORMS, { uLevelReflection: levelReflection(this), uMeterGlow: meterGlowUniform(this), uCvwFlags: cvwFlags(this), uGlobalCubeMask: globalCubeMaskUniform })
+      Object.assign(shader.uniforms, uniforms, LIGHT_TERM_UNIFORMS, LAYER_VIEW_UNIFORMS, BAKED_PROBE_FILTER, { uLevelReflection: levelReflection(this), uMeterGlow: meterGlowUniform(this), uCvwFlags: cvwFlags(this), uGlobalCubeMask: globalCubeMaskUniform })
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', `#include <common>${VERTEX_HEAD}`)
         .replace('#include <project_vertex>', `#include <project_vertex>\n${BAKED_WORLD}`)
