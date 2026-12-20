@@ -204,6 +204,42 @@ func TestEmissifParNomsSelfIllumSi(t *testing.T) {
 	}
 }
 
+// TestEmissifParNomsSurfaceGlow (LOCAL-CHANGE (infinite-theater-3d)): the Inferno Bandit's lava,
+// material 42b09267 (shader c1505561), with its own constants (libtool material 42b09267 -shader):
+// si_color_tint (1, 1, 1) at +0, si_intensity 2 at +12, si_amount 0.87254906 at +16, the color map
+// 7a30e2ec at slot 20 with its transform in register 2, surface_color_tint (1, 1, 1) at +48. The
+// light is the color map times min(1, si_amount) x si_intensity, and its time function on +16 is
+// carried as a force animation.
+func TestEmissifParNomsSurfaceGlow(t *testing.T) {
+	params := ParametresShader{nomSiColorTint: 0, nomSiIntensity: 12, nomSiAmount: 16, nomSurfaceColorMapSamp: 20,
+		nomSurfaceColorMapTexture: 0, nomSurfaceColorTint: 48}
+	pp := postprocessLu{textures: map[int]uint32{20: 0x7a30e2ec}, transfos: map[int]int{20: 2},
+		constantes: constantesAvec(288, map[int]float32{0: 1, 4: 1, 8: 1, 12: 2, 16: 0.87254906, 32: 1, 36: 1,
+			48: 1, 52: 1, 56: 1})}
+	e := emissifParNoms(params, pp)
+	if e == nil || e.Couleur != [3]float32{1, 1, 1} || e.Bitmap != 0x7a30e2ec || e.Image || e.Ecran {
+		t.Fatalf("lava: %+v", e)
+	}
+	if want := float32(2 * 0.87254906); math.Abs(float64(e.Force-want)) > 1e-6 {
+		t.Fatalf("lava force %v, want %v", e.Force, want)
+	}
+	if e.Transfo == nil || e.Transfo.Echelle != [2]float32{1, 1} || e.octets.quantite != 16 {
+		t.Fatalf("lava transform / amount byte: %+v %+v", e.Transfo, e.octets)
+	}
+	// surface_color_tint multiplies the color; si_amount above 1 counts as 1.
+	pp.constantes = constantesAvec(288, map[int]float32{0: 1, 4: 1, 8: 1, 12: 2, 16: 3, 32: 1, 36: 1,
+		48: 0.5, 52: 1, 56: 0.25})
+	e = emissifParNoms(params, pp)
+	if e == nil || e.Couleur != [3]float32{0.5, 1, 0.25} || e.Force != 2 {
+		t.Fatalf("lava tint / amount clamp: %+v", e)
+	}
+	// Without si_amount the family is not recognized (a shader with si_color_tint alone).
+	sans := ParametresShader{nomSiColorTint: 0, nomSiIntensity: 12, nomSurfaceColorMapSamp: 20, nomSurfaceColorMapTexture: 0}
+	if o := emissifParNoms(sans, pp); o != nil {
+		t.Fatalf("without si_amount: %+v", o)
+	}
+}
+
 // TestBordureEnseigne (LOCAL-CHANGE (infinite-theater-3d, onyx)): shader 6eb5a1b6's light takes
 // min(1, opacity) and its border mask (slot 108, transform register 8, min_value +104,
 // border_edge_intensity by name); another shader of the same form is left as the form read it.
