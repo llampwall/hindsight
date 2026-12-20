@@ -65,6 +65,11 @@ export interface ActionContext {
    * at the next open). Absent: built (the layer's behavior before the switch).
    */
   readonly levelEffectsEnabled?: boolean
+  /**
+   * The "Kill effects" switch (`Look3d.killEffects`), read live: off when the match loads, the kill
+   * effects layer makes nothing; off later, it draws nothing. Absent: on.
+   */
+  killEffectsEnabled?: () => boolean
   /** The camera the level effects cull to (its frustum); null or absent: no culling. */
   levelEffectsCamera?: () => THREE.Camera | null
   /**

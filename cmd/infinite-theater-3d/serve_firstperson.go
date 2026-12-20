@@ -18,6 +18,7 @@ import (
 	"github.com/llampwall/infinite-theater-3d/internal/firstperson"
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
+	"github.com/llampwall/infinite-theater-3d/internal/weapons"
 )
 
 // firstPersonDir is the library folder inside the store's data directory.
@@ -76,6 +77,10 @@ func resolveFirstPersonFile(root *store.Root, name string) (string, bool) {
 // 404.
 func (h serverHandlers) handleFirstPersonFile(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("file")
+	if pair, ok := weaponModelPairOf(name); ok {
+		h.serveFirstPersonWeaponModel(w, r, pair)
+		return
+	}
 	full, ok := resolveFirstPersonFile(h.root, name)
 	if !ok {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "first_person_file_not_available", "file": name})
@@ -128,4 +133,43 @@ func (h serverHandlers) handleFirstPersonState(w http.ResponseWriter, r *http.Re
 		return
 	}
 	writeJSON(w, http.StatusOK, meshStateJSON(h.jobs.Snapshot(meshjobs.JobFirstPerson)))
+}
+
+// serveFirstPersonWeaponModel answers GET /api/first-person/<weap>@model-<hex>.glb: the weapon's
+// first-person rig in that weapon model (firstperson.BuildWeaponModelRig, built on the first
+// request and cached beside the library's rigs, its textures in the shared depot), its record
+// weapons.WeaponModelRecordFor's. A pair with no such rig is a clear 404 (weapon_model_not_found),
+// never the default rig.
+func (h serverHandlers) serveFirstPersonWeaponModel(w http.ResponseWriter, r *http.Request, pair weapons.WeaponModelPair) {
+	file, cached, err := firstperson.WeaponModelRigFile(h.root.Dir(), pair.Key())
+	if !cached {
+		if h.weapKeys.Map == "" {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "no_map_module"})
+			return
+		}
+		file, err = firstperson.BuildWeaponModelRig(r.Context(), firstperson.Options{DataDir: h.root.Dir(), Map: h.weapKeys.Map},
+			pair.Weapon, weapons.WeaponModelRecordFor(pair.Weapon), pair.WeaponModel, pair.Key())
+	}
+	if errors.Is(err, firstperson.ErrNoWeaponModelRig) {
+		writeJSON(w, http.StatusNotFound, weaponModelNotFound(pair))
+		return
+	}
+	if err != nil {
+		slog.Error("build first-person weapon model rig", "key", pair.Key(), "err", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	full, ok := resolveFirstPersonFile(h.root, file)
+	info, serr := os.Stat(full)
+	if !ok || serr != nil {
+		writeJSON(w, http.StatusNotFound, weaponModelNotFound(pair))
+		return
+	}
+	f, err := os.Open(full)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, weaponModelNotFound(pair))
+		return
+	}
+	defer f.Close()
+	serveLibraryContent(w, r, file, info, f)
 }

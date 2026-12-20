@@ -128,6 +128,31 @@ export class SpartanArmory {
     return this.weaponCoatings.get(xuid)?.find((e) => e.model_key === modelKey)?.charm_key || null
   }
 
+  /** weaponModelOf: the weapon model (StringID hex) player `xuid`'s film names for weapon `modelKey`, null for the default model. */
+  weaponModelOf(xuid: string, modelKey: string): string | null {
+    return this.weaponCoatings.get(xuid)?.find((e) => e.model_key === modelKey)?.weapon_model || null
+  }
+
+  /** killEffectOf: the kill effect (`effe` hex) player `xuid`'s film names for weapon `modelKey`, null without one. */
+  killEffectOf(xuid: string, modelKey: string): string | null {
+    return this.weaponCoatings.get(xuid)?.find((e) => e.model_key === modelKey)?.kill_effect || null
+  }
+
+  /**
+   * killEffectForWeaponKey: the kill effect (`effe` hex) player `xuid` wears on the weapon a kill
+   * names by its title weapon_key (`weapon_coatings[].weapon_key`), null without one.
+   */
+  killEffectForWeaponKey(xuid: string, weaponKey: string): string | null {
+    return this.weaponCoatings.get(xuid)?.find((e) => e.weapon_key === weaponKey && e.kill_effect)?.kill_effect || null
+  }
+
+  /** killEffects: every kill effect (`effe` hex) the match's players carry on a weapon, each once. */
+  killEffects(): string[] {
+    const out = new Set<string>()
+    for (const list of this.weaponCoatings.values()) for (const e of list) if (e.kill_effect) out.add(e.kill_effect)
+    return [...out]
+  }
+
   /** charmKeys: every charm (`ocad`) the match's players hang on a weapon, each once. */
   charmKeys(): string[] {
     const out = new Set<string>()

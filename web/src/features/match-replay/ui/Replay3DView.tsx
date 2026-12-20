@@ -221,6 +221,7 @@ export const Replay3DView = memo(function Replay3DView({
   // The drawer's "Map effects" switch, read as the match opens (`enableAction`): it decides whether
   // the level effects layer is built for this match; set from the look below on every render.
   const mapEffectsRef = useRef(false)
+  const killEffectsRef = useRef(true)
   // The document the scene LOADED with: the first one of this match. A later document of the same
   // match (a growing film rebuilt while it is played) extends the open scene in place
   // (`extendDocument`, below) and never reloads it; only another match does. The load-time effects
@@ -418,7 +419,7 @@ export const Replay3DView = memo(function Replay3DView({
           const base = actionRef.current
           const exportAids = scene.exportAidsNow(base.aids)
           return exportAids === null ? base : { ...base, aids: exportAids }
-        }, meshPath, mapEffectsRef.current)
+        }, meshPath, mapEffectsRef.current, killEffectsRef.current)
         sceneRef.current = scene
         setMapScene(scene)
         setFallbackPov(tracks.players[0]?.xuid ?? null)
@@ -760,6 +761,7 @@ export const Replay3DView = memo(function Replay3DView({
   // The HUD Marker Opacity setting's document token, applied while the view shows (`navpointOpacity`).
   useReplay3dNavpointOpacity()
   mapEffectsRef.current = look.levelEffects ?? false
+  killEffectsRef.current = look.killEffects ?? true
   useEffect(() => {
     mapScene?.setLook(look)
   }, [mapScene, look])

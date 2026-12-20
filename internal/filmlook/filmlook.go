@@ -70,10 +70,40 @@ type Look struct {
 	// ArmorFx is the armor effect's FxId; zero without one.
 	ArmorFx uint32
 
+	// Weapons is the player's weapon table, one record per weapon the table lists (empty slots
+	// left out), in the table's order; nil when it lists none.
+	Weapons []Weapon
+
 	// Nameplate is the emblem and palette of the player's nameplate (Location is zero).
 	Nameplate Emblem
 	Stance    uint32
 }
+
+// NoWeaponModel is the weapon model StringID of a record whose weapon wears its default model.
+const NoWeaponModel = 0xffffffff
+
+// Weapon is one record of a player's weapon table (block +0x14c, 24 records of 0x24 bytes, the
+// same weapon order for every player). Library docs/research/film-weapon-handling.md section 21.
+type Weapon struct {
+	// Weap is the weapon's `weap` TagId (CONFIRMED).
+	Weap uint32
+	// Variant is the variant StringID (INFERRED; 42c9679f "default").
+	Variant uint32
+	// Coating is the weapon coating StringID (INFERRED).
+	Coating uint32
+	// Emblem is the weapon emblem's three words at +0x0c to +0x14 (INFERRED).
+	Emblem [3]uint32
+	// KillEffect is the kill effect's `effe` TagId (CONFIRMED).
+	KillEffect uint32
+	// Charm is the charm's `ocad` TagId (CONFIRMED).
+	Charm uint32
+	// WeaponModel is the weapon model StringID, NoWeaponModel for the default model (CONFIRMED).
+	// It means something only inside its own weapon's model list: the key is (Weap, WeaponModel).
+	WeaponModel uint32
+}
+
+// HasWeaponModel says whether the record names a weapon model other than the default.
+func (w Weapon) HasWeaponModel() bool { return w.WeaponModel != NoWeaponModel && w.WeaponModel != 0 }
 
 // Byte offsets from the block's region count word.
 const (
@@ -97,6 +127,9 @@ const (
 	offCoreBase      = 316
 	offCoating       = 320
 	offArmorFx       = 324
+	offWeapons       = 0x14c
+	weaponRecords    = 24
+	weaponRecordSize = 0x24
 	offNameplate     = 1840
 	offStance        = 1848
 	offGamertag      = 1852
@@ -190,7 +223,26 @@ func at(d []byte, b int) (Look, bool) {
 	for i := range l.MythicFx {
 		l.MythicFx[i] = u32(d, b+offMythic+4*i)
 	}
+	l.Weapons = weaponTable(d, b+offWeapons)
 	return l, true
+}
+
+// weaponTable reads the weapon table at o, leaving out the empty slots (a zero or ffffffff weap).
+func weaponTable(d []byte, o int) []Weapon {
+	var out []Weapon
+	for i := range weaponRecords {
+		r := o + weaponRecordSize*i
+		w := Weapon{
+			Weap: u32(d, r), Variant: u32(d, r+0x04), Coating: u32(d, r+0x08),
+			Emblem:     [3]uint32{u32(d, r+0x0c), u32(d, r+0x10), u32(d, r+0x14)},
+			KillEffect: u32(d, r+0x18), Charm: u32(d, r+0x1c), WeaponModel: u32(d, r+0x20),
+		}
+		if w.Weap == 0 || w.Weap == 0xffffffff {
+			continue
+		}
+		out = append(out, w)
+	}
+	return out
 }
 
 // Find answers every customization block in one decompressed chunk, in file order. A block that

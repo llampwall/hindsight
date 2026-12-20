@@ -162,6 +162,10 @@ type ShotTable struct {
 	// ThrusterEvade: what the Thruster plays at each push (equipment_activate.go: effe 244caacd and its
 	// contrail generator efge 9841a91c). Absent in a library before schema 93.
 	ThrusterEvade *ShieldBodyEffect `json:"thrusterEvade,omitempty"`
+	// KillEffects: per `effe` (8 hex digits), each weapon kill effect of the customization globals
+	// (kill_effects.go), played on the victim of a kill by a player who wears it on the kill's
+	// weapon. Absent in a library before the schema that added it.
+	KillEffects map[string]*ShieldBodyEffect `json:"killEffects,omitempty"`
 	// EquipmentClipEffects: per equipment family, the effects its worn device's activation clips fire
 	// (equipment_clip_effects.go: the translocator's forearm charge fbe195c5 and burst 22e2ca4b), per
 	// clip weapon class. Absent in a library before schema 97.
@@ -662,6 +666,9 @@ func readShotEffects(ctx context.Context, a *himap.Arsenal, gameRoot, module, di
 	}
 	if err := r.equipmentClipEffects(ctx, out); err != nil {
 		slog.WarnContext(ctx, "equipment clip effects unreadable", "err", err)
+	}
+	if err := r.killEffects(ctx, out); err != nil {
+		slog.WarnContext(ctx, "kill effects unreadable", "err", err)
 	}
 	slog.InfoContext(ctx, "weapon shot effects read", "weapons", len(out.Weapons), "grenades", len(out.Grenades), "effects", len(out.Effects))
 	return out, nil

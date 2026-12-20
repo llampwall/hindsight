@@ -7,10 +7,12 @@ import (
 	"errors"
 	"net/http"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/llampwall/infinite-theater-3d/internal/armor"
+	"github.com/llampwall/infinite-theater-3d/internal/filmlook"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
 )
 
@@ -171,5 +173,29 @@ func TestMatchSpartansInvalidID(t *testing.T) {
 	rec := get(t, h, "/api/matches/not%20valid/spartans", nil)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400; body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestWithFilmWeapons — the film's weapon table sets each weapon's weapon model and kill effect;
+// a weapon the API did not resolve gets its own entry, and the Bandit Evo wears the M392's record.
+func TestWithFilmWeapons(t *testing.T) {
+	look := &filmlook.Look{Weapons: []filmlook.Weapon{
+		{Weap: 0x2b1824d5, WeaponModel: 0x988a28d1, KillEffect: 0xffffffff},
+		{Weap: 0x2fb21c87, WeaponModel: 0x11223344, KillEffect: 0x55667788},
+		{Weap: 0x48c19d2d, WeaponModel: filmlook.NoWeaponModel},
+	}}
+	s := armor.Spartan{WeaponCoatings: []armor.WeaponCoating{{ModelKey: "2b1824d5", StyleKey: "00000037"}, {ModelKey: "48c19d2d"}}}
+	got := withFilmWeapons(s, look).WeaponCoatings
+	want := []armor.WeaponCoating{
+		{ModelKey: "2b1824d5", StyleKey: "00000037", WeaponModel: "988a28d1"},
+		{ModelKey: "48c19d2d"},
+		{ModelKey: "2fb21c87", WeaponModel: "11223344", KillEffect: "55667788"},
+		{ModelKey: "6acdc44d", WeaponModel: "11223344", KillEffect: "55667788"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("withFilmWeapons:\n got %+v\nwant %+v", got, want)
+	}
+	if got := withFilmWeapons(s, nil); !reflect.DeepEqual(got, s) {
+		t.Fatalf("no film block: %+v", got)
 	}
 }

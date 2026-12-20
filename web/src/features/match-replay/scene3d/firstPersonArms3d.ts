@@ -229,6 +229,10 @@ export class FirstPersonArms3d {
   private readonly loads = new Map<string, { p: Promise<void>; gate: boolean }>()
   private readonly abort = new AbortController()
   private readonly weapons = new Map<string, FirstPersonRig>()
+  /** The weapon model rigs made so far (`rigFor`), by file (`<key>@model-<hex>.glb`). */
+  private readonly weaponModelRigs = new Map<string, FirstPersonRig>()
+  /** The weapon model rigs the server has none for, or that failed to load: the default rig is drawn. */
+  private readonly weaponModelRigFailed = new Set<string>()
   /** The weapon model key, by rig file (the weapon paints from its coating, `weaponKeyForRig`). */
   private readonly weaponFiles = new Map<string, string>()
   /** The idle-effect markers of each weapon's rig (the index's `effectMarkers`), by weapon key. */
@@ -469,7 +473,7 @@ export class FirstPersonArms3d {
   private startPreload(): void {
     if (!this.indexReady) return
     for (const key of this.gatedKeys) {
-      const rig = this.weapons.get(key)
+      const rig = this.rigFor(key)
       if (rig) this.loadRig(rig, true)
     }
     this.gatedKeys.clear()
@@ -478,8 +482,29 @@ export class FirstPersonArms3d {
     this.preloadedKeys.clear()
   }
 
+  /**
+   * rigFor: the rig weapon `key` is drawn with for the followed player: his film's weapon model for
+   * it (`armory.weaponModelOf`, served as `<key>@model-<hex>.glb`, the same clips and graph as the
+   * default rig), else the default rig; also the default when the server has no such rig (404) or
+   * it failed to load (`weaponModelRigFailed`, logged once by `loadRig`).
+   */
+  private rigFor(key: string): FirstPersonRig | undefined {
+    const base = this.weapons.get(key)
+    const model = base && this.xuid ? this.armory?.weaponModelOf?.(this.xuid, key) ?? null : null
+    if (!base || !model) return base
+    const file = `${key}@model-${model}.glb`
+    if (this.weaponModelRigFailed.has(file)) return base
+    let rig = this.weaponModelRigs.get(file)
+    if (!rig) {
+      rig = { ...base, file }
+      this.weaponModelRigs.set(file, rig)
+      this.weaponFiles.set(file, key)
+    }
+    return rig
+  }
+
   private loadRigFor(key: string): void {
-    const rig = this.weapons.get(key)
+    const rig = this.rigFor(key)
     if (!rig || this.entries.has(rig.file)) return
     this.loadRig(rig)
   }
@@ -529,7 +554,7 @@ export class FirstPersonArms3d {
    */
   show(camera: THREE.PerspectiveCamera, weaponKey: string | null, events: FirstPersonFrameEvents, recoil: Recoil | null, camo = 0, rounds: number | null = null): boolean {
     this.hide()
-    const rig = weaponKey && this.weapons.get(weaponKey)
+    const rig = weaponKey && this.rigFor(weaponKey)
     if (!rig) {
       if (weaponKey) this.maybeRefreshIndex()
       return false
@@ -658,7 +683,7 @@ export class FirstPersonArms3d {
    * loaded index or for a weapon with no rig: the shot then follows the static model, not the rig.
    */
   rigLoaded(weaponKey: string | null): boolean {
-    return !!(weaponKey && this.weapons.get(weaponKey))
+    return !!(weaponKey && this.rigFor(weaponKey))
   }
 
   /**
@@ -690,7 +715,7 @@ export class FirstPersonArms3d {
    * model). `out` is filled in, allocating nothing.
    */
   muzzleView(weaponKey: string | null, out: THREE.Vector3): boolean {
-    const rig = weaponKey ? this.weapons.get(weaponKey) : null
+    const rig = weaponKey ? this.rigFor(weaponKey) : null
     const entry = rig ? this.entries.get(rig.file) : null
     const st = entry?.muzzle
     if (!rig || !entry || !st) return false
@@ -708,7 +733,7 @@ export class FirstPersonArms3d {
    * No shot or frame allocates.
    */
   muzzleWorld(pos: THREE.Vector3, axis: THREE.Vector3): boolean {
-    const rig = this.visibleKey ? this.weapons.get(this.visibleKey) : null
+    const rig = this.visibleKey ? this.rigFor(this.visibleKey) : null
     const st = rig ? this.entries.get(rig.file)?.muzzle : null
     if (!this.visible || !st?.localHolder || !st.point || !st.localAxis) return false
     muzzleWorldPose(st.localHolder, st.point, st.localAxis, pos, axis)
@@ -721,7 +746,7 @@ export class FirstPersonArms3d {
    * estimated left hand carried by the camera the holder copies (`place`). Allocates nothing.
    */
   leftHandWorld(out: THREE.Vector3): THREE.Vector3 {
-    const rig = this.visible && this.visibleKey ? this.weapons.get(this.visibleKey) : null
+    const rig = this.visible && this.visibleKey ? this.rigFor(this.visibleKey) : null
     const hand = rig ? this.entries.get(rig.file)?.leftHand ?? null : null
     if (hand) {
       hand.updateWorldMatrix(true, false)
@@ -1412,6 +1437,11 @@ export class FirstPersonArms3d {
         if (this.xuid && this.armory && !this.armory.pending(this.xuid)) this.prepareRig()
       } catch (error) {
         if (!this.abort.signal.aborted) console.warn('3D replay: first-person rig unavailable', rig.file, error)
+        // A weapon model rig the server lacks: the default rig is drawn from now on (`rigFor`).
+        if (this.weaponModelRigs.has(rig.file)) {
+          this.weaponModelRigFailed.add(rig.file)
+          this.entries.delete(rig.file)
+        }
       } finally {
         this.loads.delete(rig.file)
       }

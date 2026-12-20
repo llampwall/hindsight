@@ -134,6 +134,10 @@ func weaponNotFound(file string) map[string]string {
 
 func (h serverHandlers) handleWeaponModel(w http.ResponseWriter, r *http.Request) {
 	file := r.PathValue("file")
+	if pair, ok := weaponModelPairOf(file); ok {
+		h.serveWeaponModelPair(w, r, file, pair)
+		return
+	}
 	full, ok := resolveWeaponFile(h.root, file)
 	if !ok {
 		writeJSON(w, http.StatusNotFound, weaponNotFound(file))
@@ -152,6 +156,52 @@ func (h serverHandlers) handleWeaponModel(w http.ResponseWriter, r *http.Request
 		}
 	}
 	h.serveWeaponFile(w, r, file, full, weaponNotFound(file))
+}
+
+// weaponModelPairOf is the (weapon, weapon model) pair of a weapon model file name
+// ("<weapon key>@model-<hex>.glb", internal/weapons/weapon_models.go), and whether file is one.
+func weaponModelPairOf(file string) (weapons.WeaponModelPair, bool) {
+	if !strings.HasSuffix(file, ".glb") {
+		return weapons.WeaponModelPair{}, false
+	}
+	return weapons.ParseWeaponModelKey(strings.TrimSuffix(file, ".glb"))
+}
+
+// weaponModelNotFound is the JSON 404 for a weapon model the game does not have for that weapon.
+func weaponModelNotFound(pair weapons.WeaponModelPair) map[string]string {
+	return map[string]string{"error": "weapon_model_not_found", "weapon": fmt.Sprintf("%08x", pair.Weapon),
+		"weapon_model": fmt.Sprintf("%08x", pair.WeaponModel)}
+}
+
+// serveWeaponModelPair answers GET /api/weapons/<weapon key>@model-<hex>.glb: the weapon drawn in
+// that weapon model, built on the first request and cached (weapons.BuildWeaponModels). A weapon
+// model the weapon does not have is a clear 404 (weapon_model_not_found), never the default model.
+func (h serverHandlers) serveWeaponModelPair(w http.ResponseWriter, r *http.Request, file string, pair weapons.WeaponModelPair) {
+	path, cached, err := weapons.WeaponModelFile(h.root.Dir(), pair)
+	if !cached {
+		if h.weapKeys.Map == "" {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "no_map_module"})
+			return
+		}
+		res, berr := weapons.BuildWeaponModels(r.Context(), weapons.WeaponModelOptions{DataDir: h.root.Dir(), Map: h.weapKeys.Map},
+			[]weapons.WeaponModelPair{pair})
+		if berr != nil {
+			slog.Error("build weapon model", "key", pair.Key(), "err", berr)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": berr.Error()})
+			return
+		}
+		path, err = res[0].Path, res[0].Err
+	}
+	if errors.Is(err, weapons.ErrNoWeaponModel) {
+		writeJSON(w, http.StatusNotFound, weaponModelNotFound(pair))
+		return
+	}
+	if err != nil {
+		slog.Error("build weapon model", "key", pair.Key(), "err", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	h.serveWeaponFile(w, r, file, path, weaponModelNotFound(pair))
 }
 
 // weaponModelKeyOf is the weapon key of a model file name (a bare "<key>.glb", not a coating,
