@@ -18,6 +18,7 @@
 import * as THREE from 'three'
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
 import { installEmissionMarks } from './emissionMark3d'
+import { installDrawFamilies } from './drawFamilies3d'
 import { installFirstDrawWatch } from './firstDraws3d'
 import { installFirstPersonSquish } from './fpDepth3d'
 import { installGpuHeartbeat } from './gpuHeartbeat3d'
@@ -80,6 +81,9 @@ export function getSessionRenderer(): THREE.WebGLRenderer {
     // (`window.__it3dFirstDraws`: the D3D executables ANGLE builds at a first draw). Off until the
     // freeze watch switches it on.
     installFirstDrawWatch(renderer)
+    // Each draw through a wrapper named for its family while the `drawFamilies` knob is on (a CPU
+    // profile's split of three's per-draw cost, docs/FRAME-RATE.md Round 5); off, the base at once.
+    installDrawFamilies(renderer)
     // The one-time programs of every map's probe capture start linking now, while the map downloads.
     prewarmSessionPrograms(renderer)
   }

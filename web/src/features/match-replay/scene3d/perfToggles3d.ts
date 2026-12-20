@@ -60,6 +60,9 @@ import { readStoredFlag, subscribePreference, subscribeReset } from '../settings
  *  - scopeHold: off by default, a diagnostic only (docs/FRAME-RATE.md, Round 5 step 1); on, the weapon's sight
  *    screen keeps its last paint while it stays up; showing and hiding it, the reticle, the shield and the rest of
  *    the HUD stay live
+ *  - drawFamilies: off by default, a diagnostic only (docs/FRAME-RATE.md, Round 5 step 2): each draw goes
+ *    through a wrapper named for its family (`rbdEligible`, `rbdSkinned`, ...) so a CPU profile splits three's
+ *    per-draw cost by family; same draws, same order, same state (`drawFamilies3d`)
  *  - exposureFreeze, exposureDiscard: off by default, diagnostics only (docs/FRAME-RATE.md, Round 4's
  *    exposure meter cost); on, the picture's exposure is held at the value `auto.exposure` gave when the
  *    knob turned on (`exposureHold`): freeze stops the meter entirely, discard keeps the meter running
@@ -114,6 +117,7 @@ export interface PerfToggles {
   meterCull: boolean
   hudHold: boolean
   scopeHold: boolean
+  drawFamilies: boolean
   exposureFreeze: boolean
   exposureDiscard: boolean
   shieldSurface: boolean
@@ -164,13 +168,14 @@ export const PERF_TOGGLES_DEFAULT: Readonly<PerfToggles> = Object.freeze({
   meterCull: true,
   hudHold: false,
   scopeHold: false,
+  drawFamilies: false,
   exposureFreeze: false,
   exposureDiscard: false,
   shieldSurface: true,
   pixelRatio: null,
 })
 
-const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'mapCull', 'meterCull', 'hudHold', 'scopeHold', 'exposureFreeze', 'exposureDiscard', 'shieldSurface'] as const
+const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'mapCull', 'meterCull', 'hudHold', 'scopeHold', 'drawFamilies', 'exposureFreeze', 'exposureDiscard', 'shieldSurface'] as const
 
 /** The pixel ratios accepted from the console. */
 const RATIO_MIN = 0.25
@@ -210,6 +215,11 @@ export function hudHoldOn(): boolean {
 /** scopeHoldOn: the console's `scopeHold` knob now (read at each scope paint, without a full read of the knobs). */
 export function scopeHoldOn(): boolean {
   return typeof window !== 'undefined' && window.__it3dPerfToggles?.scopeHold === true
+}
+
+/** drawFamiliesOn: the console's `drawFamilies` knob now (read at each draw, without a full read of the knobs). */
+export function drawFamiliesOn(): boolean {
+  return typeof window !== 'undefined' && window.__it3dPerfToggles?.drawFamilies === true
 }
 
 /** exposureFreezeOn: the console's `exposureFreeze` knob now (read at the frame's start, before the
