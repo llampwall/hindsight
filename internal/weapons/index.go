@@ -599,7 +599,10 @@ const EquipmentRuleCurrent = 2
 // smoke trail as light.
 // 140 (fix/s7-tracer): a shot tracer carries its uv tiling and scrolling (record +0x1c8, +0x1d0).
 // 141 (fix/s7-tracer): and its appearance flags (+0x160), which switch the origin and edge fades.
-const SchemaCurrent = 141
+// 142 (fix/s7-streak): a shot tracer's bitmaps by their material shader's texture slots, and its
+// palette ramp (372f7b60's palette_textureIndex): the S7's second tracer of 5bd7f9a7 carries
+// palette 82482d69 beside its base 5828aa9d; a 141 library drew that base as the color.
+const SchemaCurrent = 142
 
 // NewIndex builds the library index for the built model keys (weapon families only; the Spartan
 // is always present by its fixed key).

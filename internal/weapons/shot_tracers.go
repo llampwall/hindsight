@@ -35,6 +35,10 @@ type ShotTracer struct {
 	// on 5bd7f9a7).
 	Texture    *IdleTexture `json:"texture,omitempty"`
 	AlphaBlend int          `json:"alphaBlend"`
+	// Palette: the material's palette ramp, when its shader declares palette_textureIndex (372f7b60,
+	// pixel 46a77bf5: color = palette(base.r, profilePalette).rgb x the vertex color; 5bd7f9a7's
+	// second tracer: 82482d69, brown to yellow-white).
+	Palette *IdleTexture `json:"palette,omitempty"`
 	// UVTiling, UVScroll: the record's uv tiling (+0x1c8) and scrolling (+0x1d0): the vertex
 	// program f46f7843/05aeb4fa sets u = tiling.x x distance + scroll.x x game time (5bd7f9a7:
 	// 0.1 and -0.1, one texture repeat per 10 wu, drifting 1 wu a second).
@@ -42,6 +46,33 @@ type ShotTracer struct {
 	UVScroll [2]float32 `json:"uvScroll"`
 	// AppearanceFlags: the record's +0x160 (bit 6 origin fade, bit 7 edge fade; 5bd7f9a7 0xc2).
 	AppearanceFlags int `json:"appearanceFlags"`
+}
+
+// tracerTextureRoles names a tracer material's bitmaps by role (baseMap, paletteMap): each texture
+// record's slot against the byte offsets its shader declares for basemap_textureIndex and
+// palette_textureIndex. Without a readable shader or slots, the primary bitmap is the base.
+func tracerTextureRoles(gm *library.Game, m *library.TracerMaterial) map[string]uint32 {
+	roles := map[string]uint32{"baseMap": m.Textures[0]}
+	if m.Shader == 0 || len(m.Slots) == 0 {
+		return roles
+	}
+	declared, err := gm.ShaderParameters(m.Shader)
+	if err != nil {
+		return roles
+	}
+	names := map[string]string{"basemap_textureIndex": "baseMap", "palette_textureIndex": "paletteMap"}
+	for name, role := range names {
+		off, ok := declared[library.ShaderConstantHash(name)]
+		if !ok {
+			continue
+		}
+		for _, s := range m.Slots {
+			if s.Offset == off {
+				roles[role] = s.Bitmap
+			}
+		}
+	}
+	return roles
 }
 
 // tracers reads effect parts' tracer systems (`trac`), with their textures written; a tracer that
@@ -62,16 +93,23 @@ func (w effectWriter) tracers(ctx context.Context, gm *library.Game, effect uint
 				slog.WarnContext(ctx, "effect tracer without a bitmap", "effect", fmt.Sprintf("%08x", effect), "tracer", fmt.Sprintf("%08x", p.ID))
 				continue
 			}
-			// A bitmap the writer cannot convert leaves this tracer out, not the weapon: 5c5324ed's
-			// second tracer names e3990ba9, a format himap does not read (format 2).
-			textures, err := w.generatorTextures(map[string]uint32{"baseMap": t.Material.Textures[0]})
+			// The bitmaps by role: each texture record fills the $Globals texture index at its slot, named
+			// by the material shader's declared parameters (372f7b60: basemap 0, palette 12). A
+			// tracer whose shader is unread keeps its primary bitmap as the base.
+			roles := tracerTextureRoles(gm, t.Material)
+			// A bitmap the writer cannot convert leaves this tracer out, not the weapon.
+			textures, err := w.generatorTextures(roles)
 			if err != nil {
 				slog.WarnContext(ctx, "effect tracer bitmap unwritable", "effect", fmt.Sprintf("%08x", effect), "tracer", fmt.Sprintf("%08x", p.ID),
 					"bitmap", fmt.Sprintf("%08x", t.Material.Textures[0]), "err", err)
 				continue
 			}
 			tex := textures["baseMap"]
-			st := ShotTracer{Event: p.Event, Delay: p.Delay, Duration: p.Duration,
+			var palette *IdleTexture
+			if p, ok := textures["paletteMap"]; ok {
+				palette = &p
+			}
+			st := ShotTracer{Palette: palette,Event: p.Event, Delay: p.Delay, Duration: p.Duration,
 				OriginFadeRange: t.OriginFadeRange, OriginFadeCutoff: t.OriginFadeCutoff,
 				EdgeFadeRange: t.EdgeFadeRange, EdgeFadeCutoff: t.EdgeFadeCutoff,
 				Functions: particleFunctions(t.Properties), Texture: &tex, AlphaBlend: t.Material.AlphaBlend,

@@ -45,6 +45,16 @@
  * effect instance's scale (taken as 1 here), the origin fade pair from the record's +0x08/+0x0c x
  * that scale and the edge fade pair from +0x10/+0x14 in degrees; both fades are applied.
  *
+ * The second tracer (CONFIRMED, fix/s7-streak): its material shader (record +0x164) is 372f7b60,
+ * pixel 46a77bf5, sharing the vertex program 05aeb4fa: base 5828aa9d (r8_unorm_rrrr, a puffy band,
+ * linear) at slot 0, palette 82482d69 (bc7 sRGB, brown to yellow-white) at slot 12; color =
+ * palette(base.r, TEXCOORD0.w = record +0x48, the profile's palette value).rgb x the vertex color,
+ * alpha = saturate(blackPoint(base.r) x the vertex alpha) (paletteTextureSuppliesAlpha 0). The
+ * vertex alpha is intensity x spawn alpha x saturate(alpha x alpha2) x the fades and the color is
+ * color x intensity x tint (both CONFIRMED in 05aeb4fa), so at intensity 5 only the band's thin edge
+ * stays translucent. Not applied: the pixel program's exposure lerp by luminance (pvExposure to
+ * pvAltExposure).
+ *
  * One ribbon program for every tracer: a keeper mesh links it at construction (as `Contrails`), so a
  * first S7 shot draws without a late link.
  */
@@ -68,6 +78,8 @@ export interface ShotTracer {
   edgeFadeCutoff: number
   functions: Record<string, ParticleFunction>
   texture?: IdleTexture
+  /** The palette ramp (372f7b60: palette_textureIndex), read at (base.r, profilePalette); absent: the base's color. */
+  palette?: IdleTexture
   alphaBlend: number
   /** The record's uv tiling (+0x1c8) and scrolling (+0x1d0); absent on a library before schema 140. */
   uvTiling?: [number, number]
@@ -165,12 +177,15 @@ export function tracerSpan(length: number, speed: number, age: number, life: num
 const VERTEX = /* glsl */ `
 attribute vec3 aDir;
 attribute vec3 aSeg;
+attribute float aPal;
 varying vec2 vUv;
+varying float vPal;
 varying float vAlpha;
 varying float vBlack;
 uniform vec3 uEdge;
 void main() {
   vBlack = uv.y;
+  vPal = aPal;
   vec3 c = (modelMatrix * vec4(position, 1.0)).xyz;
   vec3 d = mat3(modelMatrix) * aDir;
   float dl = length(d);
@@ -194,21 +209,28 @@ void main() {
 
 const FRAGMENT = /* glsl */ `
 uniform sampler2D uMap;
+uniform sampler2D uPalette;
 uniform float uLayers;
 uniform vec3 uColor;
+// x: the palette is bound (372f7b60), y: the base holds one channel (r8_unorm_rrrr: A is the channel).
+uniform vec2 uMode;
 varying vec2 vUv;
+varying float vPal;
 varying float vAlpha;
 varying float vBlack;
 void main() {
   vec4 s = texture2D(uMap, vec2(fract(vUv.x), clamp(vUv.y, 0.0, 1.0) / max(uLayers, 1.0)));
   // The black point remap of pixel program f46f7843/a7ae07a1 (blackPointAlpha), then saturate(x vertex alpha).
-  float ta = s.a;
+  // The pixel programs read the texel through its format's swizzle: a one-channel base (rrrr) is its own alpha.
+  float ta = uMode.y > 0.5 ? s.r : s.a;
   if (vBlack > 0.0) {
     float m = (vBlack + 1.0) * 0.5;
     ta = ta > m ? 1.0 - clamp(1.0 - ta, 0.0, 1.0) : clamp((ta - vBlack) / (m - vBlack), 0.0, 1.0) * m;
   }
   float a = clamp(vAlpha * ta, 0.0, 1.0);
-  vec3 col = uColor * s.rgb;
+  // 372f7b60/46a77bf5: color = palette(base.r, TEXCOORD0.w = the profile's palette value).rgb x the vertex color
+  // (paletteTextureSuppliesAlpha 0 on 5bd7f9a7: the alpha stays the base's).
+  vec3 col = uColor * (uMode.x > 0.5 ? texture2D(uPalette, vec2(clamp(s.r, 0.0, 1.0), clamp(vPal, 0.0, 1.0))).rgb : s.rgb);
   // Written only finite: one NaN pixel poisons the exposure meter for good (comparisons with NaN are false).
   if (!(a > 0.0) || !(col.r >= 0.0 && col.g >= 0.0 && col.b >= 0.0) || !(max(col.r, max(col.g, col.b)) < 65504.0)) discard;
   gl_FragColor = vec4(col, min(a, 1.0));
@@ -229,10 +251,10 @@ export function tracerBlendDst(alphaBlend: number): THREE.BlendingDstFactor {
 }
 
 // Blend factors are pipeline state, not program state: every tracer still shares one ribbon program.
-function ribbonMaterial(map: THREE.Texture | null, layers: number, alphaBlend = 1): THREE.ShaderMaterial {
+function ribbonMaterial(map: THREE.Texture | null, layers: number, alphaBlend = 1, palette: THREE.Texture | null = null, mono = false): THREE.ShaderMaterial {
   return drawOnce(new THREE.ShaderMaterial({
     vertexShader: VERTEX, fragmentShader: FRAGMENT,
-    uniforms: { uMap: { value: map }, uLayers: { value: layers }, uColor: { value: new THREE.Color(1, 1, 1) }, uEdge: { value: new THREE.Vector3(0, 0, 0) } },
+    uniforms: { uMap: { value: map }, uPalette: { value: palette ?? map }, uMode: { value: new THREE.Vector2(palette ? 1 : 0, mono ? 1 : 0) }, uLayers: { value: layers }, uColor: { value: new THREE.Color(1, 1, 1) }, uEdge: { value: new THREE.Vector3(0, 0, 0) } },
     transparent: true, depthTest: true, depthWrite: false, side: THREE.DoubleSide,
     blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
     blendSrc: THREE.SrcAlphaFactor, blendDst: tracerBlendDst(alphaBlend), blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
@@ -243,7 +265,7 @@ function ribbonGeometry(): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry()
   const n = (RIBBON_STEPS + 1) * 2
   const attr = (name: string, size: number) => g.setAttribute(name, new THREE.BufferAttribute(new Float32Array(n * size), size).setUsage(THREE.DynamicDrawUsage))
-  attr('position', 3); attr('aDir', 3); attr('aSeg', 3); attr('uv', 2)
+  attr('position', 3); attr('aDir', 3); attr('aSeg', 3); attr('uv', 2); attr('aPal', 1)
   const index: number[] = []
   for (let i = 0; i < RIBBON_STEPS; i++) {
     const a = 2 * i
@@ -282,6 +304,7 @@ export class ShotTracers {
   prepare(t: ShotTracer, files: EffectFiles): void {
     this.holdProgram()
     if (t.texture?.file) files.texture(t.texture.file, t.texture.srgb)
+    if (t.palette?.file) files.texture(t.palette.file, t.palette.srgb)
   }
 
   begin(): void {
@@ -313,12 +336,14 @@ export class ShotTracers {
     if (!span || !t.texture?.file) return false
     const map = files.texture(t.texture.file, t.texture.srgb)
     if (!map.image) return false
+    const palette = t.palette?.file ? files.texture(t.palette.file, t.palette.srgb) : null
+    if (palette && !palette.image) return false
     let list = this.ribbons.get(shot)
     if (!list) this.ribbons.set(shot, (list = []))
     let r = list[ti]
     if (!r) {
       this.holdProgram()
-      const mesh = new THREE.Mesh(ribbonGeometry(), ribbonMaterial(map, Math.max(1, t.texture.layers), t.alphaBlend))
+      const mesh = new THREE.Mesh(ribbonGeometry(), ribbonMaterial(map, Math.max(1, t.texture.layers), t.alphaBlend, palette, !!t.texture.mono))
       mesh.frustumCulled = false
       mesh.renderOrder = 10
       mesh.name = 'shot-tracer'
@@ -340,6 +365,7 @@ export class ShotTracers {
     const dirs = g.getAttribute('aDir') as THREE.BufferAttribute
     const seg = g.getAttribute('aSeg') as THREE.BufferAttribute
     const uv = g.getAttribute('uv') as THREE.BufferAttribute
+    const pal = g.getAttribute('aPal') as THREE.BufferAttribute
     const t0 = age - (t.delay?.[0] ?? 0)
     for (let i = 0; i <= RIBBON_STEPS; i++) {
       const s = span.tail + (span.head - span.tail) * (i / RIBBON_STEPS)
@@ -347,16 +373,19 @@ export class ShotTracers {
       const alpha = tracerAlpha(t, age01) * tracerOriginFade(t, s)
       const black = Math.max(0, tracerValue(t, 'profileBlackPoint', age01, 0))
       const u = tracerU(t, s, t0, tile)
+      // The palette row (record +0x48 -> TEXCOORD0.w, vertex 05aeb4fa): profilePalette at the profile's age.
+      const palV = tracerValue(t, 'profilePalette', age01, 0)
       for (let side = 0; side < 2; side++) {
         const v = 2 * i + side
         pos.setXYZ(v, from.x + dir.x * s, from.y + dir.y * s, from.z + dir.z * s)
         dirs.setXYZ(v, dir.x, dir.y, dir.z)
         seg.setXYZ(v, width, side - 0.5, u)
         uv.setXY(v, alpha, black)
+        pal.setX(v, palV)
       }
     }
     // Every vertex is written each frame: markLive skips the upload when none changed.
-    for (const a of [pos, dirs, seg, uv]) markLive(a, 2 * (RIBBON_STEPS + 1))
+    for (const a of [pos, dirs, seg, uv, pal]) markLive(a, 2 * (RIBBON_STEPS + 1))
     return true
   }
 }
