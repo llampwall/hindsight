@@ -35,8 +35,11 @@ or INFERRED (reasoned, with what would confirm it). The detail stays in the sour
   - Step 1 (the scope hitch) passed: the no-readback scope light (`scopeLinear`, 04d82c413) cuts long gaps by 3
     to 8 a window in all three aiming windows, 6/6, no regression in the fight or stress (section 13). Waiting on
     Jordan's look before it goes on by default (it is off on main).
-  - Step 2 (price the eligible draws): next, a CPU profile of the fight with `drawFamilies` on, split by
-    `rbd*` wrapper (scratch `prof-under.mjs`), and the census's `familyTotals`.
+  - Step 2: flat uniforms parked (no family has 1.5 ms of candidate work; the eligible family is 0.9 to 2.2 ms
+    inclusive). Step 3: ranked, no trim built (each under 1 ms alone). Section 13.
+  - Now: the recheck after step 1's win, `scopeLinear` on: the original control windows (Live Fire 343ac86b,
+    Aquarius, Recharge first and third person, Live Fire 84057a7d's recharge) and the GPU check, then the
+    close-out to Jordan.
 
 ### Round 5 plan (joint with Codex, 2026-12-20; supersedes the Round 4 plan and the check-in below)
 
@@ -1049,3 +1052,37 @@ player's scope-in at film frames 940 to 984; the independent aiming transition i
   crisper, brighter pale-blue line, and its faint horizontal light bands to the left of the frame are not
   clearly in ours. Those are existing look items, not this change. **Pending: Jordan's look**, then `scopeLinear`
   on by default; until then it stays off.
+
+**Step 2, the eligible draws priced: flat uniforms parked.**
+- The named wrappers (`drawFamilies`) do not survive the profiler: V8 inlines the tiny `rbd*` methods and the
+  family switch, so the samples land on the wrapper's own frame and three's (CONFIRMED, `r15\fight-families.cpuprofile`:
+  no `rbd*` node; the bundle holds the names). The census's per-draw times give the family totals instead.
+- **Family totals (CONFIRMED, five census frames playing the fight from 32 s, `r15\census-families.jsonl`;
+  inclusive `renderBufferDirect` ms of one frame, the census's own wrapper included, so upper bounds):** eligible
+  85 to 134 draws, 0.9 to 2.2 ms (median 1.5); batched 91 to 157, 1.2 to 2.6 (1.4); skinned 86 to 190, 1.0 to 2.7
+  (1.5); shader materials 107 to 143, 0.4 to 1.0; hooked meshes 59 to 110, 0.3 to 1.0; instanced 25 to 42, 0.2 to
+  0.4. The candidate work (refreshing and uploading values that did not change) is a part of a family's
+  inclusive cost: `setProgram` is 4.77 of 6.46 ms of `renderBufferDirect` in the profile, and not all of it is
+  static values. No family has the 1.5 ms of credible candidate work the step requires (INFERRED from those
+  totals and that share), so the diagnostic is not run and flat uniforms are parked. The draw cost is spread
+  across families; no one family can buy much back.
+- **The profile mapped to source (`r15`, a sourcemap built from the same commit, byte-identical code;
+  `prof-map.mjs`; 250 frames at about 42 fps under the profiler):** per frame, inclusive, `setProgram` 4.77,
+  `placeAvatars` 3.52, effects `update` 2.52, React's commit about 2.0 (mostly the HUD's own render 0.54 and its
+  paints: shield 0.46, scope 0.34), three's `projectObject` 1.52 (the main pass 0.86, the after-occlusion pass
+  0.35, the outline mask 0.19), three's `updateMatrixWorld` 1.19 (1.09 of it from `placeAvatars`:
+  `refreshSpartanMatrices`' full walk of each rig), the after-occlusion walk 0.52, the outline mask's dressing walk
+  (`traverseVisible`) 0.41, the depth pyramid's buffer read 0.55.
+
+**Step 3, ranked: no trim built.**
+- **Pyramid `readbackMs` (CONFIRMED, the new columns, `r14\lf343-linear` A windows, fight):** 0.39 to 0.50 ms a
+  frame, almost all of it the `getBufferSubData` read (issue 0.02, poll 0.00), p90 1.3 to 1.5, p99 1.5 to 2.1.
+  Not split further: it is one read per answer already.
+- **The candidates, by the profile:** the rigs' matrices computed twice (`refreshSpartanMatrices` walks every
+  object under a rig, then the frame walk recomputes everything under it that is not a bone; a bones-only refresh
+  saves the attachments' share, about 0.3 to 0.5 ms, INFERRED); the outline mask's per-frame dressing walk (a
+  cached list per player, about 0.3 to 0.4); the pyramid read (under 0.45). Each is under the decision rule's
+  1 ms alone (INFERRED), the same wall as Round 4's check-in, so none is built; together, measured as one change,
+  they might reach it. That is a choice for Jordan, not an earned trial.
+- **The first confirmed CPU win of 1 ms or more is step 1's** (main + HUD -1.0 to -2.1 ms in the CPU-limited
+  aiming windows, 6/6), so the original controls and the GPU check are rerun now, with `scopeLinear` on.
