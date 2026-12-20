@@ -643,6 +643,10 @@ export const Replay3DView = memo(function Replay3DView({
       const dpr = window.devicePixelRatio || 1
       await bounded(timed('sight-warmup', () => warmSightScreens(sightKeys, Math.round(window.innerWidth * dpr), Math.round(window.innerHeight * dpr))), 15_000)
       if (abort.signal.aborted) return
+      // The shieldSurface knob's GPU materials, compiled and drawn once now, whether or not the
+      // knob is on (CLAUDE.md "Anything new that draws"; `shieldSurfaceGpu.ts`/`ReplayScene3d.warmShieldSurface`).
+      timedSync('shield-surface-warmup', () => mapScene.warmShieldSurface())
+      if (abort.signal.aborted) return
       timedSync('final-render', () => mapScene.render(frameRef.current ?? 0))
       // Two animation frames: the drawn frame has gone to the screen (bounded: a hidden tab has none).
       await bounded(timed('first-frame-wait', () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))), 500)
