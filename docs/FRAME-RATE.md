@@ -424,6 +424,9 @@ workload whose savings would survive the handoff is isolated.
     count, the A/A spread). Callback gaps are a proxy for presentation.
   - `window.__it3dPerfToggles.hudHold = true`: the shield, reticle and scope keep their last completed paint
     (diagnostic only; the HUD freezes).
+  - `window.__it3dPerfToggles.exposureFreeze = true` and `exposureDiscard = true` (diagnostic only): the
+    picture's exposure holds at the value captured when the knob turns on; freeze stops the meter entirely,
+    discard keeps the meter running and never shows its answer (Round 4 step 3).
   - `window.__it3dMultiDrawCensus = true`: the next frame's multi-draw calls per pass and batch, into
     `__it3dMultiDrawCensusResult`: whether the extension is active, entries, nonzero, runs of equal ranges, runs
     with consecutive instance ids, distinct ranges, the call's time, and whether the meter drew that frame.

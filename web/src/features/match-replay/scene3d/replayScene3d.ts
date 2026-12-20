@@ -82,7 +82,7 @@ import { screenFamilyState, setScreenFamily } from './screenFamily3d'
 import { buildPostFx, PASS_NAMES, type PostFx3d } from './postFx3d'
 import { armDrawCensusFrame, installDrawCensus } from './drawCensus3d'
 import { installMapCensus } from './mapCensus3d'
-import { currentPerfToggles, installPerfToggles, installSceneCensus, PERF_TOGGLES_DEFAULT, type PerfToggles } from './perfToggles3d'
+import { currentPerfToggles, exposureFreezeOn, exposureHold, installPerfToggles, installSceneCensus, PERF_TOGGLES_DEFAULT, type PerfToggles } from './perfToggles3d'
 import { setMapTerms } from './mapTerms3d'
 import { painterSortStable, programGroupSort, rendererProgramKey, type OpaqueSortItem } from './opaqueSort3d'
 import { perfMeasurementWanted } from './perfMeasure3d'
@@ -578,6 +578,9 @@ export class ReplayScene3d implements Replay3DExportSource {
    * frame loop (`Replay3DView`) to tag the playback meter's frame-time samples.
    */
   lastFrameMetered = false
+  /** The exposure the `exposureFreeze` / `exposureDiscard` diagnostics hold (`exposureHold`): the value
+   *  captured on the first held frame; `undefined` when neither knob is on (cleared when they turn off). */
+  private exposureHoldValue: number | null | undefined = undefined
   private readonly exportScene: ReplayExportScene3d
   private readonly cameraPlacement: ReplayCamera3d
   private action: ActionScene3d | null = null
@@ -2641,7 +2644,8 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.lastFrameMetered = false
     // The casters' build budget is per rendered frame; on a frame the exposure meter will draw,
     // the grenade warm-ups wait a frame (each costs ~5-6 ms; together they missed 60).
-    SurfaceCaster.beginFrame(this.lighting.autoExposureActive && this.autoExposure !== null && this.autoExposure.due(filmTick))
+    // `exposureFreeze` (perfToggles3d): the meter draws nothing, so no warm-up waits for it.
+    SurfaceCaster.beginFrame(this.lighting.autoExposureActive && this.autoExposure !== null && !exposureFreezeOn() && this.autoExposure.due(filmTick))
     this.syncScriptPov()
     if (filmTick) this.animateGlow((frame * this.msPerFrame) / 1000)
     let status: PovStatus = 'none'
@@ -2750,6 +2754,11 @@ export class ReplayScene3d implements Replay3DExportSource {
     else {
       this.top?.idle()
       const auto = this.lighting.autoExposureActive ? this.autoExposure : null
+      // The exposure diagnostics (perfToggles3d's `exposureFreeze` / `exposureDiscard`): on, the
+      // displayed exposure is held at the value captured on the first held frame (`exposureHold`);
+      // freeze stops the meter, discard keeps it running and never shows its answer.
+      const expFreeze = knobs.exposureFreeze
+      const expDiscard = knobs.exposureDiscard
       // The players hidden from the main camera cost no draw in the main view's renders (the
       // exposure meter's and the composer's), their shadow and outline kept (`playerHide3d`).
       this.cutMap(() => withMatricesOnce(this.scene, () => this.playerHide.draw(this.hiddenRoots(), () => {
@@ -2759,14 +2768,23 @@ export class ReplayScene3d implements Replay3DExportSource {
         if (auto) {
           passGpu.enter('autoExposure')
           // The sky is left out of the meter's draw; every other light given off is metered (autoExposure3d).
-          this.meterHide.draw(this.meterRoots(), () => auto.meter(this.renderer, this.scene, this.camera, (on) => this.lighting.setLightingOnly(on), filmTick, performance.now(), this.ciel))
+          // `exposureFreeze`: the meter does nothing at all (its pass timer then times nothing), and
+          // `lastFrameMetered` stays false.
+          if (!expFreeze) {
+            this.meterHide.draw(this.meterRoots(), () => auto.meter(this.renderer, this.scene, this.camera, (on) => this.lighting.setLightingOnly(on), filmTick, performance.now(), this.ciel))
+            this.lastFrameMetered = auto.justMetered
+          }
           passGpu.leave('autoExposure')
-          this.lastFrameMetered = auto.justMetered
+          // Held: the captured value is shown and `auto.exposure` is not called again; both knobs
+          // off, today's path. The rule, its capture and its clear, live in `exposureHold`.
+          const rule = exposureHold(expFreeze, expDiscard, this.exposureHoldValue, () => auto.exposure(performance.now(), frame * this.msPerFrame))
+          this.exposureHoldValue = rule.held
+          this.lighting.setAutoExposure(rule.show)
         }
-        if (auto) this.lighting.setAutoExposure(auto.exposure(performance.now(), frame * this.msPerFrame))
         // After a seek the exposure waits for the new place's first meter: a paused view must not
-        // rest (`IdleDraw`) before it lands, or it keeps the old place's exposure.
-        if (auto?.awaitingMeter) window.__it3dWake?.()
+        // rest (`IdleDraw`) before it lands, or it keeps the old place's exposure. An exposure knob
+        // skips the wake too (a frozen view would otherwise never rest).
+        if (auto?.awaitingMeter && !expFreeze && !expDiscard) window.__it3dWake?.()
         // The game's pvExposure for the programs that read it as a value (the Strongholds wall).
         viewPvExposure.value = auto ? auto.pvExposure : Number.NaN
         // The layer view's flat views draw at a fixed exposure; it and the lighting view draw without haze.

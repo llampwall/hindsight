@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { MAP_TERM_UNIFORMS, setMapTerms } from './mapTerms3d'
-import { PERF_TOGGLES_DEFAULT, currentPerfToggles, installPerfToggles, readPerfToggles, shieldSurfaceOn, type PerfToggles } from './perfToggles3d'
+import { PERF_TOGGLES_DEFAULT, currentPerfToggles, exposureFreezeOn, exposureHold, installPerfToggles, readPerfToggles, shieldSurfaceOn, type PerfToggles } from './perfToggles3d'
 
 const fresh = (): PerfToggles => ({ ...PERF_TOGGLES_DEFAULT })
 
@@ -58,6 +58,59 @@ describe('perfToggles3d', () => {
     expect(readPerfToggles({}, fresh()).shieldSurface).toBe(true)
     expect(readPerfToggles({ shieldSurface: false }, fresh()).shieldSurface).toBe(false)
     expect(readPerfToggles({ shieldSurface: 'no' }, fresh()).shieldSurface).toBe(true)
+  })
+
+  it('reads the exposure diagnostics knobs, off by default', () => {
+    expect(PERF_TOGGLES_DEFAULT.exposureFreeze).toBe(false)
+    expect(PERF_TOGGLES_DEFAULT.exposureDiscard).toBe(false)
+    const t = readPerfToggles({}, fresh())
+    expect(t.exposureFreeze).toBe(false)
+    expect(t.exposureDiscard).toBe(false)
+    const u = readPerfToggles({ exposureFreeze: true, exposureDiscard: 'no' }, fresh())
+    expect(u.exposureFreeze).toBe(true)
+    expect(u.exposureDiscard).toBe(false)
+  })
+
+  it('exposureFreezeOn reads the console knob directly', () => {
+    expect(exposureFreezeOn()).toBe(false)
+    window.__it3dPerfToggles = { exposureFreeze: true }
+    expect(exposureFreezeOn()).toBe(true)
+    window.__it3dPerfToggles = {}
+    expect(exposureFreezeOn()).toBe(false)
+  })
+
+  it('exposureHold: both knobs off, the frame shows the live value', () => {
+    let asked = 0
+    const r = exposureHold(false, false, 1.5, () => { asked++; return 2.5 })
+    expect(r.show).toBe(2.5)
+    expect(r.held).toBeUndefined() // the held value clears when both knobs are off
+    expect(r.meter).toBe('run')
+    expect(asked).toBe(1)
+  })
+
+  it('exposureHold: the first held frame captures, later frames hold without asking', () => {
+    let asked = 0
+    const current = () => { asked++; return 2.5 }
+    const first = exposureHold(true, false, undefined, current)
+    expect(first.show).toBe(2.5)
+    expect(first.held).toBe(2.5)
+    expect(first.meter).toBe('skip') // freeze wins: the meter does nothing
+    expect(asked).toBe(1)
+    const later = exposureHold(false, true, first.held, current)
+    expect(later.show).toBe(2.5)
+    expect(later.held).toBe(2.5)
+    expect(later.meter).toBe('run') // discard: the meter runs, its answer never reaches the screen
+    expect(asked).toBe(1) // a held frame past the capture never asks for the live value
+  })
+
+  it('exposureHold: freeze wins if both on, and a captured null holds', () => {
+    const both = exposureHold(true, true, undefined, () => 3)
+    expect(both.meter).toBe('skip')
+    expect(both.show).toBe(3)
+    const nullHold = exposureHold(false, true, null, () => { throw new Error('must not ask') })
+    expect(nullHold.show).toBeNull() // a captured null is a held value, not "not captured yet"
+    expect(nullHold.held).toBeNull()
+    expect(nullHold.meter).toBe('run')
   })
 
   it('shieldSurfaceOn reads the console knob directly, on unless set to false', () => {

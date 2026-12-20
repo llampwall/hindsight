@@ -52,6 +52,10 @@ import { readStoredFlag, subscribePreference, subscribeReset } from '../settings
  *  - hudHold: off by default, a diagnostic only (docs/FRAME-RATE.md, Round 1's HUD ceiling); on, the
  *    shield screen, the reticle and the scope sight screen keep their last completed paint and skip new
  *    paints (and so their uploads and shield readbacks) while the replay goes on: the HUD freezes
+ *  - exposureFreeze, exposureDiscard: off by default, diagnostics only (docs/FRAME-RATE.md, Round 4's
+ *    exposure meter cost); on, the picture's exposure is held at the value `auto.exposure` gave when the
+ *    knob turned on (`exposureHold`): freeze stops the meter entirely, discard keeps the meter running
+ *    and never lets its answer reach the screen
  *  - shieldSurface: on by default (docs/FRAME-RATE.md section 10, Round 3: the Live Fire recharge 44 to
  *    51 fps off, 65 to 72 on, the same picture); on, and when the renderer's context has the needed
  *    extension, the shield screen is produced as one view-sized texture on the main renderer's own
@@ -100,6 +104,8 @@ export interface PerfToggles {
   mapLampGobos: boolean
   mapCull: boolean
   hudHold: boolean
+  exposureFreeze: boolean
+  exposureDiscard: boolean
   shieldSurface: boolean
   pixelRatio: number | null
 }
@@ -146,11 +152,13 @@ export const PERF_TOGGLES_DEFAULT: Readonly<PerfToggles> = Object.freeze({
   // batches registered (plants, Forge layer batches); off draws three's list.
   mapCull: true,
   hudHold: false,
+  exposureFreeze: false,
+  exposureDiscard: false,
   shieldSurface: true,
   pixelRatio: null,
 })
 
-const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'mapCull', 'hudHold', 'shieldSurface'] as const
+const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'mapCull', 'hudHold', 'exposureFreeze', 'exposureDiscard', 'shieldSurface'] as const
 
 /** The pixel ratios accepted from the console. */
 const RATIO_MIN = 0.25
@@ -185,6 +193,28 @@ export function rayVerifyOn(): boolean {
 /** hudHoldOn: the console's `hudHold` knob now (read at each HUD paint, without a full read of the knobs). */
 export function hudHoldOn(): boolean {
   return typeof window !== 'undefined' && window.__it3dPerfToggles?.hudHold === true
+}
+
+/** exposureFreezeOn: the console's `exposureFreeze` knob now (read at the frame's start, before the
+ *  knobs are read in full, for the surface caster's build budget). */
+export function exposureFreezeOn(): boolean {
+  return typeof window !== 'undefined' && window.__it3dPerfToggles?.exposureFreeze === true
+}
+
+/**
+ * exposureHold: one frame of the exposure-hold rule (the `exposureFreeze` / `exposureDiscard`
+ * diagnostics). Both knobs off, today's path: the frame shows `current` (what `auto.exposure` gives)
+ * and the meter runs (`meter`: 'run'). Either knob on, the displayed exposure is held: `previous` is
+ * the value captured on the first held frame (`undefined`: not captured yet, so this frame captures
+ * `current` and holds it), shown from then on without calling `auto.exposure` again; the capture
+ * happens the first frame the knob is seen. `exposureFreeze` (which wins if both are on) also stops
+ * the meter (`meter`: 'skip'). `current` is asked only when the frame needs the live value (an unheld
+ * frame and the capture frame), so a held frame past the capture never calls it.
+ */
+export function exposureHold(freeze: boolean, discard: boolean, previous: number | null | undefined, current: () => number | null): { show: number | null; held: number | null | undefined; meter: 'run' | 'skip' } {
+  if (!freeze && !discard) return { show: current(), held: undefined, meter: 'run' }
+  const value = previous === undefined ? current() : previous
+  return { show: value, held: value, meter: freeze ? 'skip' : 'run' }
 }
 
 /** shieldSurfaceOn: the console's `shieldSurface` knob now (read at each shield paint, without a full read of
