@@ -334,6 +334,18 @@ describe('SpartanArmory weapons', () => {
     expect(armory.weaponCoat('1', '11111111', scene)).toBe(coat)
   })
 
+  it('paintWeapon: a weapon model painted after the default model of the same weapon gets its own coat', async () => {
+    const { io } = fakeIO(new Set(), {}, { 'coatings.json': tableArmes, 'coating-2c5251bc.json': coatingArmes })
+    const armory = new SpartanArmory(new ArmorLibrary('/b', io), weaponPlayers, undefined, '/armes', io)
+    const defaultModel = weaponScene()
+    const weaponModel = weaponScene()
+    const first = await armory.paintWeapon('1', '11111111', defaultModel)
+    const own = await armory.paintWeapon('1', '11111111', weaponModel)
+    expect(own).not.toBe(first)
+    expect(armory.weaponCoat('1', '11111111', weaponModel)).toBe(own)
+    expect(armory.weaponCoat('1', '11111111', defaultModel)).toBe(first)
+  })
+
   it('paintWeapon: without a weapon library, null', async () => {
     const { io } = fakeIO()
     const armory = new SpartanArmory(new ArmorLibrary('/b', io), weaponPlayers)
