@@ -25,7 +25,9 @@ import type { PerfToggles } from './perfToggles3d'
  *              (constant color right after the alpha cut), w cut (0: the flat path skips its alpha
  *              cut as well; read only on the flat path)
  *  uMapTermsC: x lamp shadows (the lamp loop's static shadow tile taps), y lamp gobos (the gobo
- *              taps), z and w unused
+ *              taps), z lamp range first (1: a lamp out of its bounding sphere is skipped before its
+ *              terms and near texels are read; 0: read first, as before; the same picture either
+ *              way, `lampRangeFirst`), w unused
  */
 
 export const MAP_TERM_UNIFORMS = {
@@ -37,10 +39,10 @@ export const MAP_TERM_UNIFORMS = {
 const on = (b: boolean) => (b ? 1 : 0)
 
 /** setMapTerms writes the knobs into the shared uniforms (in place: no new value objects). */
-export function setMapTerms(k: Pick<PerfToggles, 'mapLamps' | 'mapBaked' | 'mapLayers' | 'mapDetail' | 'mapShadowSample' | 'mapFog' | 'mapFlat' | 'mapCut' | 'mapLampShadows' | 'mapLampGobos'>): void {
+export function setMapTerms(k: Pick<PerfToggles, 'mapLamps' | 'mapBaked' | 'mapLayers' | 'mapDetail' | 'mapShadowSample' | 'mapFog' | 'mapFlat' | 'mapCut' | 'mapLampShadows' | 'mapLampGobos' | 'lampRangeFirst'>): void {
   MAP_TERM_UNIFORMS.uMapTermsA.value.set(on(k.mapLamps), on(k.mapBaked), on(k.mapLayers), on(k.mapDetail))
   MAP_TERM_UNIFORMS.uMapTermsB.value.set(on(k.mapShadowSample), on(k.mapFog), on(k.mapFlat), on(k.mapCut))
-  MAP_TERM_UNIFORMS.uMapTermsC.value.set(on(k.mapLampShadows), on(k.mapLampGobos), 1, 1)
+  MAP_TERM_UNIFORMS.uMapTermsC.value.set(on(k.mapLampShadows), on(k.mapLampGobos), on(k.lampRangeFirst), 1)
 }
 
 /** The merged program's declarations (fragmentHead): the uniforms and the MAP_TERMS switch the shared chunks test. */

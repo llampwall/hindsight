@@ -210,7 +210,7 @@ export const LAMP_FOLIAGE = /* glsl */ `
 
 export const LAMP_APPLY = /* glsl */ `
 #if defined( RE_Direct )
-${mapTermGate('MAP_LAMPS_ON', 'uMapTermsA.x')}${mapTermGate('MAP_LAMP_SHADOWS_ON', 'uMapTermsC.x')}${mapTermGate('MAP_LAMP_GOBOS_ON', 'uMapTermsC.y')}
+${mapTermGate('MAP_LAMPS_ON', 'uMapTermsA.x')}${mapTermGate('MAP_LAMP_SHADOWS_ON', 'uMapTermsC.x')}${mapTermGate('MAP_LAMP_GOBOS_ON', 'uMapTermsC.y')}${mapTermGate('MAP_LAMP_RANGE_FIRST', 'uMapTermsC.z')}
 if (uBakedOn > 0.5 && MAP_LAMPS_ON) {
   ivec3 lampCell = ivec3(floor((vBakedWorld - uLampMin) / uLampCellSize));
   if (all(greaterThanEqual(lampCell, ivec3(0))) && all(lessThan(lampCell, uLampDims))) {
@@ -237,6 +237,13 @@ if (uBakedOn > 0.5 && MAP_LAMPS_ON) {
       int lampRecord = uLampOffsets.z + lampIndex * ${LAMP_RECORD_TEXELS};
       vec4 lampPosition = lampTexelIn(lampRecord, lampWidth);
       vec3 lampView = (viewMatrix * vec4(lampPosition.xyz, 1.0)).xyz;
+      vec3 lampVector = lampView - geometryPosition;
+      float lampDistance = length(lampVector);
+      // The bounding sphere (|position.w|, where lampFar is 0 and the lamp skipped) before the terms and
+      // near texels are read: the same lamps skipped, two texels fewer for each one out of reach.
+      // MAP_LAMP_RANGE_FIRST (mapTerms3d uMapTermsC.z, perfToggles3d lampRangeFirst) off in the merged
+      // program reads them first as before, for the A/B (docs/FRAME-RATE.md section 14).
+      if (MAP_LAMP_RANGE_FIRST && lampDistance >= abs(lampPosition.w)) continue;
       // The record's terms (clusteredLights.appendLampData texel 6): the Camera Distance Fade, the
       // light update's (0x1404a9b48, clusteredLights.cameraFadeFactor): the color fades out
       // linearly between start and end and the light is skipped past the end (camera at the
@@ -250,8 +257,6 @@ if (uBakedOn > 0.5 && MAP_LAMPS_ON) {
       }
       vec4 lampNearGobo = lampTexelIn(lampRecord + 3, lampWidth);
       vec2 lampNear = lampNearGobo.xy;
-      vec3 lampVector = lampView - geometryPosition;
-      float lampDistance = length(lampVector);
       // The game's spot^2 x begin^3 x far (clusteredLights lampAttenuation, its GPU twin), d in
       // game units. Each factor that is 0 skips the lamp before the rest is fetched or computed:
       // its contribution is the color times that 0.
