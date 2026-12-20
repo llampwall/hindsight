@@ -83,6 +83,7 @@ var commands = map[string]func([]string) error{
 	"build-id":                  runBuildID,     // hidden: writes version and commit for update-manifest
 	"window":                    runWindow,      // hidden developer command: the app window on a URL, no server
 	"build-replay":              runBuildReplay, // hidden: the decode child a fetch starts (decodechild.go)
+	"gamecms-file":              runGameCMSFile, // hidden: download GameCMS files by inventory path (research)
 }
 
 func run(args []string) error {
