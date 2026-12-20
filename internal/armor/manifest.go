@@ -69,6 +69,14 @@ type WeaponCoating struct {
 	// cached charm file's TagId (haloapi.DecodeWeaponCharm); "" when the core carries no charm
 	// or its file is not cached.
 	CharmKey string `json:"charm_key,omitempty"`
+	// WeaponModel is the weapon model StringID (8 lowercase hex digits) the player's film
+	// weapon table names for this weapon (filmlook.Weapon); "" for the default model, or when
+	// the film has no customization block for the player. The film is the source: the API's
+	// current loadout never sets it. Served as `/api/weapons/<model_key>@model-<hex>.glb`.
+	WeaponModel string `json:"weapon_model,omitempty"`
+	// KillEffect is the kill effect's `effe` TagId (8 lowercase hex digits) from the same film
+	// record; "" without one.
+	KillEffect string `json:"kill_effect,omitempty"`
 }
 
 // Manifest is a set of armor pieces, to assemble on a skeleton.
