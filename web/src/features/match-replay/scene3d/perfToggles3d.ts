@@ -52,12 +52,13 @@ import { readStoredFlag, subscribePreference, subscribeReset } from '../settings
  *  - hudHold: off by default, a diagnostic only (docs/FRAME-RATE.md, Round 1's HUD ceiling); on, the
  *    shield screen, the reticle and the scope sight screen keep their last completed paint and skip new
  *    paints (and so their uploads and shield readbacks) while the replay goes on: the HUD freezes
- *  - shieldSurface: off by default (docs/FRAME-RATE.md section 6, the second step); on, and when the
- *    renderer's context has the needed extension, the recharging shield bar is produced as one
- *    view-sized texture on the main renderer's own context (`shieldSurfaceGpu`) and handed to
- *    `HudLightPass.setSurface`, instead of the CPU-cover-into-canvas plus two side WebGL contexts plus
- *    canvas re-upload path (`shieldScreenPaint`, `hudWarpGpu`). Unimplemented as of this knob's
- *    introduction (docs/TODO.md): it always falls back to the canvas path for now.
+ *  - shieldSurface: on by default (docs/FRAME-RATE.md section 10, Round 3: the Live Fire recharge 44 to
+ *    51 fps off, 65 to 72 on, the same picture); on, and when the renderer's context has the needed
+ *    extension, the shield screen is produced as one view-sized texture on the main renderer's own
+ *    context (`shieldSurfaceGpu`) and handed to `HudLightPass.setSurface`, instead of the
+ *    CPU-cover-into-canvas plus two side WebGL contexts plus canvas re-upload path
+ *    (`shieldScreenPaint`, `hudWarpGpu`), which stays for frames the surface cannot draw. Off (the
+ *    console) draws the canvas path on every frame.
  *  - pixelRatio: a number forces the drawing buffer's pixel ratio; null keeps the view's own
  */
 
@@ -145,7 +146,7 @@ export const PERF_TOGGLES_DEFAULT: Readonly<PerfToggles> = Object.freeze({
   // batches registered (plants, Forge layer batches); off draws three's list.
   mapCull: true,
   hudHold: false,
-  shieldSurface: false,
+  shieldSurface: true,
   pixelRatio: null,
 })
 
@@ -186,9 +187,11 @@ export function hudHoldOn(): boolean {
   return typeof window !== 'undefined' && window.__it3dPerfToggles?.hudHold === true
 }
 
-/** shieldSurfaceOn: the console's `shieldSurface` knob now (read at each shield paint, without a full read of the knobs). */
+/** shieldSurfaceOn: the console's `shieldSurface` knob now (read at each shield paint, without a full read of
+ *  the knobs); on unless the console set it to false (a knob object the console made before the defaults
+ *  were installed may not hold the field). */
 export function shieldSurfaceOn(): boolean {
-  return typeof window !== 'undefined' && window.__it3dPerfToggles?.shieldSurface === true
+  return typeof window !== 'undefined' && window.__it3dPerfToggles?.shieldSurface !== false
 }
 
 /** casterVerifyOn: the console's `casterVerify` knob now (read at each sight cast, without a full read of the knobs). */

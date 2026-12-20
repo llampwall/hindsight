@@ -53,18 +53,20 @@ describe('perfToggles3d', () => {
     expect(out.outline).toBe(true)
   })
 
-  it('reads the shield surface knob, off by default', () => {
-    expect(PERF_TOGGLES_DEFAULT.shieldSurface).toBe(false)
-    expect(readPerfToggles({}, fresh()).shieldSurface).toBe(false)
-    expect(readPerfToggles({ shieldSurface: true }, fresh()).shieldSurface).toBe(true)
-    expect(readPerfToggles({ shieldSurface: 'yes' }, fresh()).shieldSurface).toBe(false)
+  it('reads the shield surface knob, on by default', () => {
+    expect(PERF_TOGGLES_DEFAULT.shieldSurface).toBe(true)
+    expect(readPerfToggles({}, fresh()).shieldSurface).toBe(true)
+    expect(readPerfToggles({ shieldSurface: false }, fresh()).shieldSurface).toBe(false)
+    expect(readPerfToggles({ shieldSurface: 'no' }, fresh()).shieldSurface).toBe(true)
   })
 
-  it('shieldSurfaceOn reads the console knob directly, off by default', () => {
-    expect(shieldSurfaceOn()).toBe(false)
-    installPerfToggles()
-    window.__it3dPerfToggles!.shieldSurface = true
+  it('shieldSurfaceOn reads the console knob directly, on unless set to false', () => {
     expect(shieldSurfaceOn()).toBe(true)
+    window.__it3dPerfToggles = {}
+    expect(shieldSurfaceOn()).toBe(true)
+    installPerfToggles()
+    window.__it3dPerfToggles!.shieldSurface = false
+    expect(shieldSurfaceOn()).toBe(false)
   })
 
   it('installs the defaults on window without overwriting what the console set', () => {

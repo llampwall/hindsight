@@ -15,10 +15,11 @@ or INFERRED (reasoned, with what would confirm it). The detail stays in the sour
   its default (on), the shield's CPU bloom (`bloomOf` 647 ms, `linearLightOf` 303 ms in 5 s of the Live Fire
   recharge) halves the frame rate under the profiler (12.8 against 22.8 fps). Every window now runs on the app's
   defaults (section 7). First step of Round 3, the bloom on the shield GPU context, measured: the recharge from about 28 to 47 fps at the defaults (section 10). On by default since 2026-12-19 on Jordan's call (the CPU bloom stays as the fallback where the shield GPU context cannot run); the look is on his list below.
-- **Next action:** Round 3 (section 6's HUD branch, justified by section 10's traces): the shield screen drawn
-  on the renderer's own context and handed to `HudLightPass.setSurface` (no readback, no CPU conversion, no
-  canvas uploads), behind a knob that is off by default. Then the reference compare of break, recharge, aiming,
-  seeking, opacity and export, and Jordan's look.
+- **Round 3 done (section 11):** the shield screen drawn on the renderer's own context (`shieldSurface`, on by
+  default): the Live Fire recharge from 44 to 51 fps to 65 to 72 at 1080p, within 1.3 ms of the HUD-frozen
+  ceiling, the same picture. The HUD is no longer the limit at the recharge.
+- **Next action:** fewer draws in the 3D frame, where 343ac86b 30 s and Recharge 649 s stay near 50 fps with the
+  HUD fixed (section 11): first a census of the after-occlusion pass's 128 draws.
 - **Held:** retained replay 1b (`perf/retained`, knob off, not merged); more replay families; the structure
   material table (Round 1: no large mergeable group); instanced multi-draw (the main thread holds the frame); any
   broad port.
@@ -28,6 +29,8 @@ or INFERRED (reasoned, with what would confirm it). The detail stays in the sour
   app is open for other work):
   - The shield bar's bloom, now drawn on the GPU (a true Gaussian; against the old CPU bloom a mean of 0.65 levels
     in 255, at most 21, in the glow's falloff): a recharge and a full bar, with UI Bloom on.
+  - The shield screen on the 3D context (`shieldSurface`, Round 3): paused shots read the same as the old path
+    (section 11); a look while it animates (break, recharge, aiming, seeking, HUD opacity) and in an export.
 
 ## 1. The goal
 
@@ -569,7 +572,41 @@ alternate; most of them are additive particles, whose order does not change the 
 about 27 to 31 us a draw under the profiler, about 10 ms of the frame over those 380 draws: the largest repeatable
 cost left once the HUD is fixed.
 
-**Next (by the plan):** section 6's HUD branch, the shield screen on the renderer's own context through
-`setSurface` (knob `shieldSurface`, off by default), measured against the current path and `hudHold` at 84057a7d
-159 s and 343ac86b 30 s. After it, `setProgram` (the materials branch) and the meter's draws spread over frames,
-chosen by the same rule.
+## 11. Round 3: the shield screen on the renderer's own context (2026-12-19, evening)
+
+**`shieldSurface` (on by default from this round).** The whole shield screen (the bar's and the health strip's
+cover quads unsplit, the light quads added, the bloom, the warp) is drawn into one view-sized HalfFloat texture on
+the 3D renderer's own context (`ui/shieldSurfaceGpu.ts`, `composeShieldSurface`) and composited by
+`HudLightPass.setSurface`. No side WebGL contexts, no float readback, no CPU cover pass, no canvas re-upload; a
+frame it cannot draw (no capable context, no screen data) goes to the canvas path, unchanged. A first build ran
+its quads unscissored over the whole region (three applies a render target's own `viewport`/`scissor`, not
+`renderer.setViewport`/`setScissor`; 7fcf9e1b7).
+
+Main 518440dc8 plus the branch, packaged, the defaults (1080p, FOV 104), AboveNormal, first person, 6 s windows,
+knob off (A) against on (B) in three ABBA pairs plus an A/A, then on (A) against on plus `hudHold` (B, the
+ceiling) in two pairs plus an A/A (CONFIRMED, scratchpad `r5\lf840-*`, `r5\lf343-*`):
+
+| Control | off fps | on fps | gap p50 | gap p95 | late % | main+hud p95 | Pairs |
+|---|---|---|---|---|---|---|---|
+| Live Fire 84057a7d 159 s (recharge) | 43.7 to 51.0 | 65.4 to 71.9 | -5.3 (A/A 1.7) | -9.3 (A/A 5.2) | -34 (A/A 13) | -9.0 (A/A 5.9) | 3/3 on every metric, and a 4th check pair (38.5 to 62.2 fps) |
+| Live Fire 343ac86b 30 s | 43.2 to 51.3 | 50.3 to 53.3 | -1.0 (2/3, A/A 2.0) | -8.3 (3/3, A/A 3.9) | -15 (3/3, A/A 17) | -8.3 (3/3, A/A 4.4) | the tail 3/3 beyond the A/A; the median does not move |
+
+The HUD time per frame at the recharge: 5.0 to 5.9 ms off (310 to 370 paints thrown away a window, "behind"), 1.2
+ms on (none behind). Against the ceiling at the recharge the knob is within 1.3 ms gap p50 (2/2, A/A 2.0): 70 to
+72 fps on, 75 to 77 with the HUD frozen. The first 343ac86b ceiling pairs ran while a VS Code installer took 2.2 to 4.5
+cores (both sides 10 fps low, the hold reading slower) and were rerun at 0.7 to 1.1 cores: on 42.4 to 53.8 fps,
+held 54.0 to 55.7, gap p50 -0.8 (2/3, A/A 0.9), gap p95 -7.8 (3/3, A/A 3.3). The HUD's median cost is gone there
+too; what is left of it is a tail, and the frame at 343ac86b is the 3D frame's. No window added a late link (39 and 54 before and after, every window).
+
+Picture: paused shots at 9 moments from 155.5 to 162 s (full, empty, broken with the alert glow and its bloom,
+the part-full band), alternating off and on, two each (`r5-pix.ps1`): off against on reads 62.7 to 86 dB on a crop
+around the bar and inf (identical) at 4 of them, inside the off/off and on/on spread at every moment (62.8 to
+inf). The same picture (CONFIRMED).
+
+**What is left at 343ac86b and Recharge 649 s** (the frame near 50 fps with the HUD fixed; the `hudHold`
+profiles above stand for it). The profile is flat: the costliest self time is three's uniform `upload` at 4% of
+the main thread, and three's per-draw path as a whole about a quarter. Under the profiler, per frame at
+343ac86b: the scene pass 10 ms (254 draws), the effects `update` 6.3 ms, the after-occlusion pass and its walk 5.5
+ms (128 draws), `placeAvatars` 3.6 ms. Cheaper draws were tried three times (section 4's table: `fastDraw`,
+`frameUniforms`, retained draws) with no end-to-end gain, so the next lever is fewer draws: first the
+after-occlusion pass (the densest cost per draw), from a census of what its 128 draws are.
