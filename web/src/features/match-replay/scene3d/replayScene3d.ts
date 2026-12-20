@@ -2869,7 +2869,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     // pyramid test (`mapCullPyramid3d`) sets its flags for this frame's camera, before the draw.
     // Off while the clip export renders (`mapCullState.capturing`, `beginExport` .. `endExport`).
     mapCullState.enabled = mapCullWanted(this.mapCullKnob, !top && this.mode !== 'orbit')
-    this.mapCullPyramid.frame(this.camera, mapCullState.enabled)
+    this.mapCullPyramid.frame(this.camera, mapCullState.enabled, this.lastFrame)
     if (top) top.draw({ composer: this.post.composer, players: this.topPlayers, dead: this.topDead, followed: this.topFollowed })
     else {
       this.top?.idle()

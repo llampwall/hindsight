@@ -78,6 +78,9 @@ import { readStoredFlag, subscribePreference, subscribeReset } from '../settings
  *    (`shieldScreenPaint`, `hudWarpGpu`), which stays for frames the surface cannot draw. Off (the
  *    console) draws the canvas path on every frame.
  *  - pixelRatio: a number forces the drawing buffer's pixel ratio; null keeps the view's own
+ *  - pyramidPace: unset ('off') by default, a diagnostic only (docs/FRAME-RATE.md, Round 6 step 2): 'record'
+ *    keeps each film frame's cull flags, 'read' and 'skip' replay them with the pyramid's answer read and
+ *    discarded or not read at all (`pyramidPace3d`, read there, not by `readPerfToggles`)
  */
 
 export interface PerfToggles {

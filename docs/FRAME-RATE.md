@@ -49,6 +49,8 @@ or INFERRED (reasoned, with what would confirm it). The detail stays in the sour
   verified heavy view; 4. the CPU bundle only where a CPU limit is measured. Results go in section 14.
   **Resume here:** the step in progress is the last line of this list.
   - Step 0 done: section 13's POV and fill claims restated at what the evidence shows.
+  - Step 1 done (section 14): the drift was the unset follow; the heavy Aquarius view (`aq139h`) is identified
+    and reproduces the read and GPU pressure, so the gate passes. Step 2 (the read pacing knob) is next.
 
 ### Round 5 plan (joint with Codex, 2026-12-20; supersedes the Round 4 plan and the check-in below)
 

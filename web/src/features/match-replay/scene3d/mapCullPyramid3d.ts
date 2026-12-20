@@ -57,6 +57,7 @@ import { DEPTH_PREPASS_LAYER, DEPTH_PREPASS_ORDER } from './depthPrepass3d'
 import { cullRegistrations, cullUnits, mapCullState, onAfterMainPass, setLoopReport, unitBounds } from './mapCull3d'
 import { cameraMove, inflation } from './mapCullLoop3d'
 import { frameColumn, frameRecorder } from './frameRecord3d'
+import { applyMask, installPyramidPace, paceMasks, paceStats, pickMask, pyramidPaceNow, recordMask, type PyramidPace } from './pyramidPace3d'
 
 const RECORD_PYRAMID_ISSUE = frameColumn('pyramidIssueMs')
 const RECORD_PYRAMID_POLL = frameColumn('pyramidPollMs')
@@ -380,6 +381,7 @@ export class MapCullPyramid {
   private readonly offAfterPass: () => void
 
   constructor(renderer: THREE.WebGLRenderer, scene: THREE.Object3D) {
+    installPyramidPace()
     this.renderer = renderer
     const ctx = renderer.getContext()
     this.gl = ctx && 'fenceSync' in ctx ? (ctx as WebGL2RenderingContext) : null
@@ -578,7 +580,7 @@ export class MapCullPyramid {
   }
 
   /** poll: the answer in flight, if its fence has passed (never waits). */
-  private poll(): void {
+  private poll(pace: PyramidPace): void {
     const gl = this.gl
     const f = this.inFlight
     if (!gl || !f || !this.pack) return
@@ -590,11 +592,16 @@ export class MapCullPyramid {
     gl.deleteSync(f.sync)
     this.inFlight = null
     if (status === gl.WAIT_FAILED) return
-    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pack)
-    gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, this.answer)
-    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
+    // The pacing experiment's 'skip' arm: the fence passed, the read is not made (`pyramidPace3d`).
+    if (pace !== 'skip') {
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pack)
+      gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, this.answer)
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
+    }
     this.readMs += performance.now() - t1
     this.latency += (this.frameNo - f.frame - this.latency) * 0.2
+    // Both arms show the recorded flags instead of any answer.
+    if (pace === 'read' || pace === 'skip') return
     if (f.epoch !== this.epoch || f.units !== this.units) return
     applyAnswer(this.answer, this.units, this.counts, (u, on) => cullUnits.setVisible(u, on))
     this.answers++
@@ -610,9 +617,10 @@ export class MapCullPyramid {
   /**
    * frame: one step, before the frame's draw. `on`: the knob is on, the view is the perspective one
    * (not orbit), and this source is chosen. Off (or forced from the console), every unit goes back to
-   * drawn once. Frozen, the flags stay and nothing is tested.
+   * drawn once. Frozen, the flags stay and nothing is tested. `film`: the film frame this draw shows,
+   * for the read pacing experiment's masks (`pyramidPace3d`); without it the experiment does nothing.
    */
-  frame(camera: THREE.Camera, on: boolean): void {
+  frame(camera: THREE.Camera, on: boolean, film?: number): void {
     const pyramidMs = this.pyramidMs
     const readbackMs = this.issueMs + this.pollMs + this.readMs
     if (frameRecorder.active) {
@@ -666,8 +674,18 @@ export class MapCullPyramid {
       this.framesSinceCut = 0
       this.cutsSeen++
     } else this.framesSinceCut++
+    const pace = film === undefined ? 'off' : pyramidPaceNow()
     if (move.fast) this.restart()
-    else this.poll()
+    else this.poll(pace)
+    if (film !== undefined && pace === 'record') recordMask(paceMasks, film, cullUnits.visible, this.units)
+    else if (film !== undefined && (pace === 'read' || pace === 'skip')) {
+      const { mask, sizeMiss } = pickMask(paceMasks, film, this.units)
+      if (mask) {
+        applyMask(mask, cullUnits.visible, (u, v) => cullUnits.setVisible(u, v))
+        paceStats.replayed++
+      } else if (sizeMiss) paceStats.sizeMisses++
+      else paceStats.misses++
+    }
     const lat = Math.max(1, this.latency)
     this.test.uniforms.uGrow.value = inflation(cut ? 0 : move.travel, this.latency)
     // The turn over the latency, in NDC (vertical field of view; NDC x per radian is smaller).
