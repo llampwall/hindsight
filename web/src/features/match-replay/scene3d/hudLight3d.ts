@@ -55,15 +55,46 @@ export function containedBox(box: BoxLike, bw: number, bh: number): BoxLike {
   return { left: box.left + (box.width - width) / 2, top: box.top + (box.height - height) / 2, width, height }
 }
 
+/**
+ * lightRectOf: the UV box (of the view) of a light layer canvas `layerW` x `layerH` whose top-left sits
+ * at (`x`, `y`) in the device pixels of a cover canvas `viewW` x `viewH` laid over `rect` (the cover's
+ * own `uvRectOf`). The cover's UV 0..1 maps onto `rect`, y up, and the layer's top row is at `y`.
+ */
+export function lightRectOf(rect: UvRect, x: number, y: number, viewW: number, viewH: number, layerW: number, layerH: number): UvRect {
+  const sx = (rect[2] - rect[0]) / viewW, sy = (rect[3] - rect[1]) / viewH
+  return [rect[0] + x * sx, rect[3] - (y + layerH) * sy, rect[0] + (x + layerW) * sx, rect[3] - y * sy]
+}
+
+/**
+ * encodeLightTwin: the linear light the pass adds (before gain) for a linear-mode texel of premultiplied
+ * linear light `L` (`linearLightOf`), the twin of the readback path's `encodeLight` then `lightOf`
+ * decode. `encodeLight`'s `srgb` clamps each channel to 0..1 (reticleScreens.ts), so its largest channel
+ * never passes 1 and its round trip is a per-channel clamp of L.
+ */
+export function encodeLightTwin(L: readonly [number, number, number]): [number, number, number] {
+  const c = (v: number) => Math.min(1, Math.max(0, v))
+  return [c(L[0]), c(L[1]), c(L[2])]
+}
+
+/** A linear-mode light layer's place (`HudLightPass.set`'s `lightRect` from `lightRectOf`). */
+export interface LinearPlacement {
+  /** The layer's top-left in the cover canvas's device pixels. */
+  x: number
+  y: number
+  /** The cover canvas's size in device pixels. */
+  viewW: number
+  viewH: number
+}
+
 const SLOTS = HUD_LIGHT_SOURCES.length
 
-const sampleLight = (i: number) => `if (uSurface${i} > 0.5) s = surfaceOf(s, tLight${i}, uRect${i}, uGain${i});\n  else {\n    s = coverOf(s, tCover${i}, uRect${i}, uGain${i} * uCover${i});\n    s += lightOf(tLight${i}, uRect${i}, uGain${i});\n  }`
+const sampleLight = (i: number) => `if (uSurface${i} > 0.5) s = surfaceOf(s, tLight${i}, uRect${i}, uGain${i});\n  else {\n    s = coverOf(s, tCover${i}, uRect${i}, uGain${i} * uCover${i});\n    if (uLinear${i} > 0.5) s += linearLightOf(tLight${i}, uLightRect${i}, uGain${i});\n    else s += lightOf(tLight${i}, uRect${i}, uGain${i});\n  }`
 
 /** The pass's fragment: decode the displayed color, add the light, encode again. */
 export const HUD_LIGHT_FRAGMENT = `
 varying vec2 vUv;
 uniform sampler2D tDiffuse;
-${HUD_LIGHT_SOURCES.map((_, i) => `uniform sampler2D tLight${i};\nuniform sampler2D tCover${i};\nuniform float uCover${i};\nuniform float uSurface${i};\nuniform vec4 uRect${i};\nuniform float uGain${i};`).join('\n')}
+${HUD_LIGHT_SOURCES.map((_, i) => `uniform sampler2D tLight${i};\nuniform sampler2D tCover${i};\nuniform float uCover${i};\nuniform float uSurface${i};\nuniform vec4 uRect${i};\nuniform float uGain${i};\nuniform float uLinear${i};\nuniform vec4 uLightRect${i};`).join('\n')}
 vec3 toLinear(vec3 c) {
   return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
 }
@@ -75,6 +106,14 @@ vec3 lightOf(sampler2D t, vec4 r, float gain) {
   vec2 uv = (vUv - r.xy) / max(r.zw - r.xy, vec2(1e-6));
   float inside = step(0.0, uv.x) * step(0.0, uv.y) * step(uv.x, 1.0) * step(uv.y, 1.0);
   return toLinear(texture2D(t, clamp(uv, 0.0, 1.0)).rgb) * gain * inside;
+}
+// A linear-mode light (the scope's own float16 layer, scopeLinear): a half-float texture of
+// premultiplied LINEAR light L, clamped as the readback path's encodeLight does (its srgb clamps each
+// channel to 0..1, so its round trip is clamp(L, 0, 1); encodeLightTwin).
+vec3 linearLightOf(sampler2D t, vec4 r, float gain) {
+  vec2 uv = (vUv - r.xy) / max(r.zw - r.xy, vec2(1e-6));
+  float inside = step(0.0, uv.x) * step(0.0, uv.y) * step(uv.x, 1.0) * step(uv.y, 1.0);
+  return clamp(texture2D(t, clamp(uv, 0.0, 1.0)).rgb, 0.0, 1.0) * gain * inside;
 }
 // The source's covering layer (premultiplied, sRGB-encoded colors): the scene under it is kept by
 // 1 - a and its color laid on, as the game's composite does with the UI surface's alpha.
@@ -143,6 +182,8 @@ export class HudLightPass extends Pass {
       this.uniforms[`uSurface${i}`] = { value: 0 }
       this.uniforms[`uRect${i}`] = { value: new THREE.Vector4(0, 0, 1, 1) }
       this.uniforms[`uGain${i}`] = { value: 0 }
+      this.uniforms[`uLinear${i}`] = { value: 0 }
+      this.uniforms[`uLightRect${i}`] = { value: new THREE.Vector4(0, 0, 1, 1) }
     }
     this.quad = new FullScreenQuad(new THREE.ShaderMaterial({
       vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
@@ -172,6 +213,7 @@ export class HudLightPass extends Pass {
     }
     this.surfaces[i] = texture
     this.uniforms[`uSurface${i}`].value = 1
+    this.uniforms[`uLinear${i}`].value = 0
     this.uniforms[`tLight${i}`].value = texture
     this.uniforms[`tCover${i}`].value = this.black
     this.uniforms[`uCover${i}`].value = 0
@@ -182,12 +224,16 @@ export class HudLightPass extends Pass {
   /**
    * set: `source`'s light. `canvas` holds it (sRGB-encoded, premultiplied), laid over `rect` of the
    * view at `gain`; null (or no rect) clears the slot. Call it after every repaint of the canvas.
+   * `lightRect`: linear mode (the `scopeLinear` knob): `canvas` is a float16 layer of premultiplied
+   * LINEAR light, uploaded as a half-float texture and laid over `lightRect` (`lightRectOf`); the cover
+   * keeps `rect`. Null: today's sRGB-encoded light canvas over `rect`.
    */
-  set(source: HudLightSource, canvas: HTMLCanvasElement | null, rect: UvRect | null, gain: number, cover: HTMLCanvasElement | null = null): void {
+  set(source: HudLightSource, canvas: HTMLCanvasElement | null, rect: UvRect | null, gain: number, cover: HTMLCanvasElement | null = null, lightRect: UvRect | null = null): void {
     const i = HUD_LIGHT_SOURCES.indexOf(source)
     // A canvas pair (or a clear) replaces the slot's surface, if it had one.
     this.surfaces[i] = null
     this.uniforms[`uSurface${i}`].value = 0
+    this.uniforms[`uLinear${i}`].value = 0
     if (!canvas || !rect || gain <= 0) {
       this.uniforms[`uGain${i}`].value = 0
       this.uniforms[`tLight${i}`].value = this.black
@@ -195,10 +241,14 @@ export class HudLightPass extends Pass {
       this.uniforms[`uCover${i}`].value = 0
       return
     }
-    this.uniforms[`tLight${i}`].value = this.canvasTexture(this.textures, this.texturesPending, i, canvas)
+    this.uniforms[`tLight${i}`].value = this.canvasTexture(this.textures, this.texturesPending, i, canvas, !!lightRect)
     this.uniforms[`tCover${i}`].value = cover ? this.canvasTexture(this.covers, this.coversPending, i, cover) : this.black
     this.uniforms[`uCover${i}`].value = cover ? 1 : 0
     ;(this.uniforms[`uRect${i}`].value as THREE.Vector4).set(rect[0], rect[1], rect[2], rect[3])
+    if (lightRect) {
+      this.uniforms[`uLinear${i}`].value = 1
+      ;(this.uniforms[`uLightRect${i}`].value as THREE.Vector4).set(lightRect[0], lightRect[1], lightRect[2], lightRect[3])
+    }
     this.uniforms[`uGain${i}`].value = gain
   }
 
@@ -209,13 +259,22 @@ export class HudLightPass extends Pass {
    * as a scaled copy in the bottom-left of the old storage, over the old picture's leftover pixels
    * (two shield bars after the 16:9 box changed size, 0.2.1-rc.4); a larger canvas did not upload at
    * all. A new size therefore gets a new texture.
+   *
+   * `half`: a float16 canvas uploaded as an RGBA16F / HALF_FLOAT texture (linear mode), its values
+   * kept as the canvas's premultiplied ones (UNPACK_PREMULTIPLY_ALPHA, the f16upload probe).
    */
-  private canvasTexture(list: (THREE.CanvasTexture | null)[], pending: boolean[], i: number, canvas: HTMLCanvasElement): THREE.CanvasTexture {
+  private canvasTexture(list: (THREE.CanvasTexture | null)[], pending: boolean[], i: number, canvas: HTMLCanvasElement, half = false): THREE.CanvasTexture {
     let tex = list[i]
     const sized = tex ? this.sizes.get(tex) : undefined
-    if (!tex || tex.image !== canvas || !sized || sized[0] !== canvas.width || sized[1] !== canvas.height) {
+    const type = half ? THREE.HalfFloatType : THREE.UnsignedByteType
+    if (!tex || tex.image !== canvas || tex.type !== type || !sized || sized[0] !== canvas.width || sized[1] !== canvas.height) {
       tex?.dispose()
       tex = new THREE.CanvasTexture(canvas)
+      if (half) {
+        tex.type = THREE.HalfFloatType
+        tex.format = THREE.RGBAFormat
+        tex.internalFormat = 'RGBA16F'
+      }
       // The canvas keeps its pixels premultiplied: taken as they are (a light pixel is srgb(L) already).
       tex.premultiplyAlpha = true
       tex.colorSpace = THREE.NoColorSpace
