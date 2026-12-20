@@ -50,7 +50,10 @@ or INFERRED (reasoned, with what would confirm it). The detail stays in the sour
   **Resume here:** the step in progress is the last line of this list.
   - Step 0 done: section 13's POV and fill claims restated at what the evidence shows.
   - Step 1 done (section 14): the drift was the unset follow; the heavy Aquarius view (`aq139h`) is identified
-    and reproduces the read and GPU pressure, so the gate passes. Step 2 (the read pacing knob) is next.
+    and reproduces the read and GPU pressure, so the gate passes.
+  - Step 2 done (section 14): skipping the blocking read saves 1.35 to 3.5 ms of main thread and cuts late frames
+    on the heavy view, but adds no fps (GPU-limited); the pacing win is unconfirmed in a second window. The read
+    change moves to step 4. Step 3 (split `gpu.scene` on `aq139h`) is next.
 
 ### Round 5 plan (joint with Codex, 2026-12-20; supersedes the Round 4 plan and the check-in below)
 
@@ -1175,3 +1178,32 @@ its start and are in its meta. Round 4's `r9` base beside it:
   the 62 have a whole-GPU sample over 33.33 ms on issue rows i-1 to i+1. Mean read 4.03 ms, p95 17.9. The matched
   Round 4 view has 1 long gap in 1696 and a mean read of 0.86 ms. **The gate for steps 2 and 3 passes** on
   `aq139h`. Its GPU is 2.5 to 3 ms under r16's (21.0 to 21.7, `scopeLinear` on there, off here), not explained.
+
+**Step 2, the pyramid read pacing experiment (main 56570e474, knob `pyramidPace`, off by default).** Two
+`record` windows keep each film frame's cull flags; then A/A + 6 ABBA pairs + A/A with A = `read` and B =
+`skip`. Both arms run the pyramid, test, PBO issue, fence and poll and replay the recorded flags; only A calls
+`getBufferSubData`. Calls and triangles match between arms (408 against 409 calls, 21.2 M triangles), so
+visibility held. About 1 to 2% of frames found no recorded flag within 3 frames (`misses`) and kept the
+previous answer, equally in both arms. The first run is void: outside compiles drifted it from 50 to 43 fps
+and its A/A spread was 13.7 late points. `frames-ab.ps1` now waits for quiet and retakes a window one outside
+process disturbed (713ee1245).
+
+| Window (follow `aq139h`) | GPU | fps | read A (ms) | main + HUD B - A | late B - A (A/A) | long gaps B - A (A/A) | fps B - A |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| [758, 940), heavy, `aq139h-pace2` | 18.6 to 20.2 | 49 to 52 | 3.7 to 4.9, 52 to 78 over 10 ms | -3.53, 6/6 (0.4) | -12.9 points, 6/6 (3.4) | -12, 5/6 (14) | -0.17 (0.42) |
+| [2528, 2710), light, `aq139h-pace-w2` | 13.5 to 14.4 | 61 to 72 | 0.6 to 1.2, 0 to 6 over 10 ms | -1.35, 5/6 (0.79) | -2.1, 5/6 (3.1) | +2, worse 5/6 (1) | +0.98 (4.2) |
+
+- **The blocking read is main-thread time, and it grows with GPU pressure (CONFIRMED).** Skipping it cuts main +
+  HUD by 3.5 ms against a 4.4 ms mean read (heavy) and 1.35 ms against 0.9 (light), beyond A/A in 6/6 and 5/6
+  pairs. GPU and the fence poll do not move. That the read is a sync round trip waiting behind
+  queued GPU work is INFERRED from its cost tracking the GPU load (4.4 ms at 18.6 ms GPU, 0.9 at 14).
+- **No frame rate win (CONFIRMED in both windows):** the heavy view is GPU-limited, so fps and the mean gap stay
+  put; the gap median rises 15.5 to 18.3 ms while p95 falls, the same frames spread evenly at the GPU's pace.
+- **The late-frame cut holds only on the heavy view.** -12.9 points in 6/6 there; the light window has few late
+  frames to cut (4 to 11%) and stays inside its spread. No second GPU-limited stretch exists in this player's
+  next life ([1200, 2190) scan, mean gap 12 to 17 ms), so the cut is not confirmed in a second window.
+- **A small stall shift in the light window:** long gaps 1.0 to 3.4 per 400 frames with the read skipped
+  (5/6 worse, A/A spread 1). INFERRED: with no read the main thread runs ahead and meets back-pressure at swap.
+- **Verdict:** a main-thread win, no throughput win, the pacing win unconfirmed. The read change goes into step 4
+  (the CPU bundle already names it), applied where a CPU limit is measured, with its long gaps checked.
+  `skip` itself is not shippable (no cull answers). Step 3 goes on with the heavy view's GPU.
