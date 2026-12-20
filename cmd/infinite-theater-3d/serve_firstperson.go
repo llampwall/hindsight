@@ -147,8 +147,13 @@ func (h serverHandlers) serveFirstPersonWeaponModel(w http.ResponseWriter, r *ht
 			writeJSON(w, http.StatusConflict, map[string]string{"error": "no_map_module"})
 			return
 		}
-		file, err = firstperson.BuildWeaponModelRig(r.Context(), firstperson.Options{DataDir: h.root.Dir(), Map: h.weapKeys.Map},
-			pair.Weapon, weapons.WeaponModelRecordFor(pair.Weapon), pair.WeaponModel, pair.Key())
+		if h.weaponModels != nil {
+			// The match's batch may be building it (serve_weapon_model_batch.go): wait for that.
+			file, err = h.weaponModels.wait(r.Context(), weaponModelFirstPerson, h.weapKeys.Map, pair)
+		} else {
+			file, err = firstperson.BuildWeaponModelRig(r.Context(), firstperson.Options{DataDir: h.root.Dir(), Map: h.weapKeys.Map},
+				pair.Weapon, weapons.WeaponModelRecordFor(pair.Weapon), pair.WeaponModel, pair.Key())
+		}
 	}
 	if errors.Is(err, firstperson.ErrNoWeaponModelRig) {
 		writeJSON(w, http.StatusNotFound, weaponModelNotFound(pair))

@@ -8,7 +8,8 @@
 import { api } from '@/lib/api/client'
 
 import { measureSince, now } from './perf3d'
-import { createMeshBatcher, isLibraryFile, type MeshBatcher } from './meshFetchBatcher'
+import { createMeshBatcher, isLibraryFile, isWeaponModelFile, type MeshBatcher } from './meshFetchBatcher'
+import { weaponModelBuildsSettled } from './weaponModelBuilds3d'
 
 // The library files are batched; everything else (the map, the variant, the index files) stays a
 // single request. The batcher is a module-level singleton, swappable in tests.
@@ -30,6 +31,12 @@ export async function fetchMesh(
   signal: AbortSignal,
 ): Promise<ArrayBuffer> {
   if (isLibraryFile(path)) return batcher.request(path, onProgress, signal)
+  // A weapon model's file waits for the match's batch (`weaponModelBuilds3d`): asked while the
+  // batch builds it, its GET would sit open on one of the browser's few connections.
+  if (isWeaponModelFile(path)) {
+    await weaponModelBuildsSettled()
+    if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
+  }
   const start = now()
   const buffer = await download(path, onProgress, signal)
   measureSince('download', start, { path, bytes: buffer.byteLength })

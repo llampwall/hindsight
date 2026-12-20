@@ -55,6 +55,7 @@ import { mark, runWhenIdle, timed, timedSync } from '../scene3d/perf3d'
 import { cssColor } from '../scene3d/cssColor'
 import { loadMapModel } from '../scene3d/mapModel'
 import { LoadGate } from '../scene3d/loadGate3d'
+import { waitWeaponModelBuilds } from '../scene3d/weaponModelBuilds3d'
 import { applyMapOverrides } from '../scene3d/mapOverrides3d'
 import { preloadAssets3d } from '../scene3d/preloadAssets3d'
 import { fetchMesh } from '../scene3d/meshFetch'
@@ -346,6 +347,10 @@ export const Replay3DView = memo(function Replay3DView({
     gateRef.current = new LoadGate()
     setLoadId((id) => id + 1)
     const abort = new AbortController()
+    // The match's weapon models build on the server from now on (one batch per kind): the load
+    // waits on the batch, counted by the gate, and the weapon model files are fetched once it has
+    // settled (`fetchMesh`), so they answer from the cache.
+    void waitWeaponModelBuilds(loadDoc.matchId, gateRef.current, abort.signal)
     let alive = true
     const onProgress = (loaded: number, total: number) => {
       if (alive) progress.mapBytes(loaded, total)

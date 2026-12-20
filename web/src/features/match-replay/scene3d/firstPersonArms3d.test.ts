@@ -271,6 +271,30 @@ describe('gate: first-person rig loading', () => {
     silence.mockRestore()
   })
 
+  it('loads every player\'s weapon model rig of a carried weapon, gated, not only the followed player\'s', () => {
+    const silence = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const gate = new LoadGate()
+    const { arms } = armsWithWeapon(gate)
+    const models: Record<string, string> = { '1': 'aaaa0001', '2': 'bbbb0002' }
+    const armory = {
+      pending: () => true, regions: () => null, dress: () => null,
+      weaponModels: () => Object.entries(models).map(([xuid, weaponModel]) => ({ xuid, modelKey: 'weapon', weaponModel })),
+      weaponModelOf: (xuid: string, key: string) => (key === 'weapon' ? models[xuid] ?? null : null),
+    } as unknown as Parameters<FirstPersonArms3d['prepareArmory']>[0]
+    fetchMesh.mockClear()
+    const base = gate.pending
+    arms.preloadGated(['weapon'])
+    arms.prepareArmory(armory)
+    // Nobody is followed yet: the default rig and both players' weapon model rigs load, each held by the gate.
+    const paths = (fetchMesh.mock.calls as unknown as [string][]).map(([p]) => decodeURIComponent(p))
+    expect(paths.some((p) => p.endsWith('/a.glb'))).toBe(true)
+    expect(paths.some((p) => p.endsWith('weapon@model-aaaa0001.glb'))).toBe(true)
+    expect(paths.some((p) => p.endsWith('weapon@model-bbbb0002.glb'))).toBe(true)
+    expect(gate.pending - base).toBe(3)
+    arms.dispose()
+    silence.mockRestore()
+  })
+
   it('shows a rig gated, even if the preload only recorded it', () => {
     const silence = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const gate = new LoadGate()

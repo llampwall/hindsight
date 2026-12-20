@@ -38,6 +38,8 @@ export interface SourcePreparation {
   xuid(): string | null
   /** The weapon model key for file `file`'s rig, null with no loaded model for it. */
   weaponKeyFor(file: string): string | null
+  /** Does player `xuid` draw rig file `file`? A weapon model's rig only its owners (absent: every rig, every player). */
+  draws?(xuid: string, file: string): boolean
   /** The match's players with their team (none: only the tracked player is prepared). */
   players?(): readonly { xuid: string; team: number }[]
   /** The load gate: every eager preparation is tracked by it. */
@@ -146,7 +148,11 @@ export class RigPreparation3d {
   private plan(files: string[]): Item[] {
     const out: Item[] = []
     for (const xuid of this.players()) {
-      for (const file of files) if (!this.coats.get(xuid)?.has(file)) out.push({ xuid, file })
+      for (const file of files) {
+        if (this.coats.get(xuid)?.has(file)) continue
+        if (this.source.draws && !this.source.draws(xuid, file)) continue
+        out.push({ xuid, file })
+      }
     }
     return out
   }

@@ -320,6 +320,9 @@ type serverHandlers struct {
 	nameplates *nameplateSource
 	// saved is the Saved matches list (serve_saved.go).
 	saved *savedList
+	// weaponModels builds a match's weapon models together from its first spartans read
+	// (serve_weapon_model_batch.go); nil builds each pair on its own request.
+	weaponModels *weaponModelBatcher
 }
 
 // readOnlyHandler is the one middleware the read-only mode wraps the top-level handler in:

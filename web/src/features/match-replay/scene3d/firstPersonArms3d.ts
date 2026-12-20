@@ -351,6 +351,12 @@ export class FirstPersonArms3d {
       armory: () => this.armory,
       xuid: () => this.xuid,
       weaponKeyFor: (file) => this.weaponFiles.get(file) ?? null,
+      // A weapon model rig is painted only for the players whose film names that model.
+      draws: (xuid, file) => {
+        if (!this.weaponModelRigs.has(file)) return true
+        const key = this.weaponFiles.get(file)
+        return !!key && this.rigOf(xuid, key)?.file === file
+      },
       // Every player's paint, not only the tracked one's (`RigPreparation3d`'s header).
       players: () => this.players,
       gate: this.gate ?? null,
@@ -480,16 +486,18 @@ export class FirstPersonArms3d {
   }
 
   /**
-   * loadCarriedRigs: the rig the followed player draws for each carried key (`rigFor`: his weapon
-   * model's when his film names one), held by the load gate until the warm-up. `preloadGated` runs
-   * before `follow` sets the player (`preparePlayerRigs`), so it resolved every key to the default
-   * rig, and the weapon model rig was first asked for by `show`, after ready (343ac86b, 2026-12-20).
-   * After the warm-up a rig loaded here links before it can show (`linkLateRig`).
+   * loadCarriedRigs: EVERY player's weapon model rig of each carried key (`rigOf`: the model his
+   * film names for it), held by the load gate until the warm-up, so a follow of any player after
+   * ready finds his rig loaded and painted. Loading only the followed player's left another
+   * player's to his first follow: the server builds such a rig on its first request (about 60 s),
+   * and the view had no rig, no arms, until it landed (Live Fire 84057a7d, 2026-12-20). After the
+   * warm-up a rig loaded here links before it can show (`linkLateRig`).
    */
   private loadCarriedRigs(): void {
-    if (!this.indexReady || !this.xuid) return
-    for (const key of this.carriedKeys) {
-      const rig = this.rigFor(key)
+    if (!this.indexReady || !this.armory?.weaponModels) return
+    for (const { xuid, modelKey } of this.armory.weaponModels()) {
+      if (!this.carriedKeys.has(modelKey)) continue
+      const rig = this.rigOf(xuid, modelKey)
       if (rig) this.loadRig(rig, !this.warmed)
     }
   }
@@ -516,8 +524,13 @@ export class FirstPersonArms3d {
    * it failed to load (`weaponModelRigFailed`, logged once by `loadRig`).
    */
   private rigFor(key: string): FirstPersonRig | undefined {
+    return this.rigOf(this.xuid, key)
+  }
+
+  /** rigOf: the rig player `xuid` draws weapon `key` with (`rigFor`'s rule, for any player). */
+  private rigOf(xuid: string | null, key: string): FirstPersonRig | undefined {
     const base = this.weapons.get(key)
-    const model = base && this.xuid ? this.armory?.weaponModelOf?.(this.xuid, key) ?? null : null
+    const model = base && xuid ? this.armory?.weaponModelOf?.(xuid, key) ?? null : null
     if (!base || !model) return base
     const file = `${key}@model-${model}.glb`
     if (this.weaponModelRigFailed.has(file)) return base
@@ -565,6 +578,8 @@ export class FirstPersonArms3d {
   prepareArmory(armory: SpartanArmory | null): void {
     if (!armory) return
     if (!this.armory) this.armory = armory
+    // Every player's weapon model rigs, with the armory that names them (`loadCarriedRigs`).
+    this.loadCarriedRigs()
     this.preparation.replan()
   }
 
