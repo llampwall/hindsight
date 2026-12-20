@@ -156,6 +156,11 @@ import { containedBox, uvRectOf, type HudLightSource, type UvRect } from './hudL
 import type { FilmAllegiance } from '@/lib/replay/filmAllegiance'
 import { ExposureStep } from '../ui/idleDraw'
 import { landShieldReadbacks } from '../ui/shieldLightGpu'
+import { bloomShieldLightThree, drawShieldExtrasThree, drawShieldQuadsThree, warpShieldSurfaceThree, type ShieldSurfaceExtra } from '../ui/shieldSurfaceGpu'
+import type { GpuLightQuad } from '../ui/shieldLightGpu'
+import type { Level, Prepared } from '../ui/shieldLightPaint'
+import { HUD_WARP_SHIELD } from '../model/hudWarp'
+import type { ShieldLightQuad } from '../model/shieldScreen'
 declare global {
   interface Window {
     /**
@@ -3105,6 +3110,34 @@ export class ReplayScene3d implements Replay3DExportSource {
     const was = this.post.hudLight.active
     this.post.hudLight.setSurface(source, texture, rect, gain)
     if (was || this.post.hudLight.active) window.__it3dWake?.()
+  }
+  /**
+   * warmShieldSurface: the `shieldSurface` knob's GPU materials (`shieldSurfaceGpu.ts`'s quad,
+   * extra, warp and bloom RawShaderMaterials), compiled and drawn once into a tiny target before
+   * the match shows, whether or not the knob is on (CLAUDE.md "Anything new that draws"; the same
+   * rule `shieldLightGpu.warmShieldLightGpu` follows for the canvas path). Called from the HUD
+   * warm-up (`Replay3DView.tsx`, beside `warmSightScreens`).
+   */
+  warmShieldSurface(): void {
+    const L: Level = { w: 2, h: 2, px: new Float32Array(16).fill(1) }
+    const q: ShieldLightQuad = { bitmap: 'warm', m: [1, 0, 0, 1, 0, 0], w: 4, h: 4, flipX: false, flipY: false, tint: [1, 1, 1], opacity: 1 }
+    const p: Prepared = { q, L, ia: 1, ib: 0, ic: 0, id: 1, op: 1 }
+    const at = { x: 0, y: 0, w: 4, h: 4 }
+    const quads: GpuLightQuad[] = [{ p, clips: [p], xs: 0, xe: 4, ys: 0, ye: 4, cover: true }]
+    const accumulated = drawShieldQuadsThree(this.renderer, at, 1, 4, 4, quads)
+    if (!accumulated) return
+    const extras: ShieldSurfaceExtra[] = [{ at, w: 1, h: 1, rgb: new Float32Array(3) }]
+    if (typeof document !== 'undefined') {
+      const src = document.createElement('canvas')
+      src.width = 8; src.height = 4
+      const c = src.getContext('2d')
+      if (c) { c.fillStyle = '#4cf'; c.fillRect(0, 0, 8, 4) }
+      const bloom = bloomShieldLightThree(this.renderer, () => src, 2, 0.1, 0.8, src, 'warm')
+      if (bloom) extras.push({ at, w: bloom.w, h: bloom.h, texture: bloom.texture })
+    }
+    drawShieldExtrasThree(this.renderer, accumulated, at, 1, 4, 4, extras)
+    const gl = this.renderer.domElement
+    warpShieldSurfaceThree(this.renderer, accumulated, at, 4, 4, HUD_WARP_SHIELD, Math.max(1, gl.clientWidth), Math.max(1, gl.clientHeight))
   }
   redReticle(frame: number, allegiance: Pick<FilmAllegiance, 'ofXuid'>, held: HeldWeapon | null): boolean {
     if (this.mode !== 'fp') return false
