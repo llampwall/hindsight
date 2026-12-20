@@ -34,7 +34,7 @@ import type { Action3dShow } from '../features/match-replay/scene3d/action3dInpu
 import { usePlaybackLoop } from './usePlaybackLoop'
 import { cameraScriptHost, scriptPlayback, setScriptPlaybackTime, stopScript } from '../features/match-replay/scene3d/cameraScriptStore'
 import { GOTO_DEFAULT_DIST, gotoFramePose } from '../features/match-replay/scene3d/replayCamera3d'
-import { headingOf, LOOK_BODY_HEIGHT, LOOK_SHOT_LEAD_S, lookObjectsOf, runLook, settleFrames, type LookVec3 } from '../features/match-replay/scene3d/cameraLook3d'
+import { headingOf, LOOK_BODY_HEIGHT, LOOK_SHOT_LEAD_S, lookObjectsOf, runLook, settleFrames, type LookResolved, type LookVec3 } from '../features/match-replay/scene3d/cameraLook3d'
 import { useScoreboardHold } from './useScoreboardHold'
 import { readReplayScoreboard } from '../features/match-replay/model/replayScoreboardLogic'
 import { ReplayScoreboardOverlay } from '../features/match-replay/ui/ReplayScoreboardOverlay'
@@ -475,7 +475,7 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
         const project = host.lookProject.bind(host)
         const docFrame = () => frameRef.current
         let at = opts?.at
-        let resolve: () => { points: LookVec3[]; heading: number | null } | string
+        let resolve: () => LookResolved | string
         if ('event' in subject) {
           const e = subject.event as unknown as LedgerEvent & { id?: string }
           const shot = /^shot\/(\d+)$/.exec(e.id ?? '')
@@ -484,7 +484,7 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
             const pos: LookVec3 | null = e.pos ? [e.pos.x, e.pos.y, e.pos.z] : null
             if (shot) {
               const f = host.lookShot?.(Number(shot[1]))
-              if (f) return { points: [f.from, f.to], heading: headingOf(f.from, f.to) }
+              if (f) return { points: [f.from, f.to], heading: headingOf(f.from, f.to), flight: f }
             }
             const object = objectOf(e)
             const c = object ? host.lookObject?.(object) ?? null : null

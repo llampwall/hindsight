@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
  * cameraLook3d.ts — `window.__it3dPlayer.look` (`theater.mjs look`): point the free camera at a subject
- * and PROVE it is in the frame. The pose is chosen from candidate directions x elevations x two
- * distances around the subject (a generalized `placeAround`), each rejected when the sight to any
- * subject point is blocked (`sightBlockOf`, both ways, near plane honored), there is no floor
+ * and PROVE it is in the frame. The pose is chosen from candidate directions x elevations x a
+ * distance ladder around the subject (a generalized `placeAround`), each rejected when the sight to a
+ * subject point is blocked (`sightBlockOf`, both ways, near plane honored; a hit at the point's own
+ * surface is clear; a shot's flight is sighted at samples and passes on most), there is no floor
  * below the camera within LOOK_MAX_DROP, the camera sits in a surface (LOOK_INSIDE_REACH), or map
  * geometry covers the near frame (`nearCoverOf` over LOOK_MAX_COVER). The verdict projects the
  * subject's points after the frame is drawn: off screen, too small or occluded is `ok: false`
@@ -58,10 +59,26 @@ export interface LookVerdict {
   at: number
   subject: { points: LookVec3[]; extent: number }
   screen: { bbox: { x: number; y: number; w: number; h: number }; fraction: number; inFrustum: boolean }
-  sight: { clear: boolean; blockedBy?: number }
+  /** `clear`: every sight point clear; `open` of `of` sight points clear (a shot passes on LOOK_FLIGHT_RULE). */
+  sight: { clear: boolean; blockedBy?: number; open: number; of: number }
   /** How many candidate poses were probed before one passed (or all of them). */
   tried: number
+  /** Set when only part of the subject was framed (a shot's flight with no clear pose for all of it). */
+  part?: 'muzzle half'
   reasons: string[]
+}
+
+/** A resolved subject: the points framed, the heading, and for a shot its flight (sighted along samples, `flightSamples`). */
+export interface LookResolved {
+  points: LookVec3[]
+  heading: number | null
+  flight?: { from: LookVec3; to: LookVec3 }
+}
+
+/** Which sight points a pose needs clear: every one in `must`, and at least `minShare` of them all. */
+export interface LookSightRule {
+  must: readonly number[]
+  minShare: number
 }
 
 /** A shot's look is this long after the shot (s): at age 0 its tracer has no length (`shotTracers3d`). */
@@ -80,8 +97,15 @@ export const LOOK_INSIDE_REACH = 0.08
 export const LOOK_MAX_COVER = 0.15
 /** The verdict's smallest subject: its bbox's larger side over the view's smaller side. */
 export const LOOK_MIN_FRACTION = 0.15
-/** Each direction is tried at the framed distance, then pulled in to this share of it. */
-export const LOOK_DIST_STEPS = [1, 0.6] as const
+/** The distance ladder: every direction at the framed distance, then pulled in to each share of it (never under LOOK_MIN_DIST). */
+export const LOOK_DIST_STEPS = [1, 0.75, 0.5, 0.35] as const
+/** A sight hit this near short of its subject point (u), or LOOK_SURFACE_SHARE of the distance if more, is the surface the point sits on: clear. */
+export const LOOK_SURFACE_SLACK = 0.15
+export const LOOK_SURFACE_SHARE = 0.02
+/** Where a shot's flight is sighted, as shares of it from the muzzle: index 0 is the muzzle sample. */
+export const LOOK_FLIGHT_SAMPLES = [0.05, 0.275, 0.5, 0.725, 0.95] as const
+/** The share of a flight's samples a pose needs clear (the muzzle sample always). */
+export const LOOK_FLIGHT_MIN_CLEAR = 0.6
 
 const ELEVATIONS_DEG = [25, 40, 10, 55, 70]
 const ABOVE_ELEVATIONS_DEG = [75, 60, 45, 30]
@@ -134,12 +158,15 @@ export function lookCandidates(center: LookVec3, dist: number, from: LookFrom | 
       : 0
   }
   const elevations = named === 'above' ? ABOVE_ELEVATIONS_DEG : ELEVATIONS_DEG
+  let last = -1
   for (const k of LOOK_DIST_STEPS) {
+    const d = Math.max(LOOK_MIN_DIST, dist * k)
+    if (Math.abs(d - last) < 1e-9) continue // a rung clamped onto the one before adds nothing
+    last = d
     for (const e of elevations) {
       const el = (e * Math.PI) / 180
       for (const a of order) {
         const az = ((base + a) * Math.PI) / 180
-        const d = dist * k
         out.push([center[0] + Math.cos(az) * Math.cos(el) * d, center[1] + Math.sin(az) * Math.cos(el) * d, center[2] + Math.sin(el) * d])
       }
     }
@@ -147,28 +174,61 @@ export function lookCandidates(center: LookVec3, dist: number, from: LookFrom | 
   return out
 }
 
-/** probeReasons: why a candidate's probe rejects it (empty: clear). */
-export function probeReasons(p: LookProbe): string[] {
+/**
+ * surfaceClear: `blocked` (a probe's per point hits, distances from `cam`) with each hit within
+ * max(LOOK_SURFACE_SLACK, LOOK_SURFACE_SHARE x distance) short of its point taken as clear: that
+ * hit is the surface the point sits on (a shot's end is always on the wall it struck).
+ */
+export function surfaceClear(cam: LookVec3, points: readonly LookVec3[], blocked: readonly (number | null)[]): (number | null)[] {
+  return blocked.map((b, i) => {
+    const p = points[i]
+    if (b === null || !p) return b
+    const d = Math.hypot(p[0] - cam[0], p[1] - cam[1], p[2] - cam[2])
+    return d - b <= Math.max(LOOK_SURFACE_SLACK, LOOK_SURFACE_SHARE * d) ? null : b
+  })
+}
+
+/** flightSamples: the points a shot's flight is sighted at (LOOK_FLIGHT_SAMPLES, from the muzzle). */
+export function flightSamples(from: LookVec3, to: LookVec3): LookVec3[] {
+  return LOOK_FLIGHT_SAMPLES.map((t): LookVec3 => [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t, from[2] + (to[2] - from[2]) * t])
+}
+
+/** The rule for a flight's samples: the muzzle sample and LOOK_FLIGHT_MIN_CLEAR of them all. */
+export const LOOK_FLIGHT_RULE: LookSightRule = { must: [0], minShare: LOOK_FLIGHT_MIN_CLEAR }
+
+/** sightPasses: whether a probe's sight meets `rule` (absent: every point clear). */
+export function sightPasses(blocked: readonly (number | null)[], rule?: LookSightRule): boolean {
+  const open = blocked.filter((b) => b === null).length
+  if (!rule) return open === blocked.length
+  return rule.must.every((i) => blocked[i] == null) && open >= rule.minShare * blocked.length - 1e-9
+}
+
+/** probeReasons: why a candidate's probe rejects it (empty: clear); the sight is judged by `rule` (absent: every point). */
+export function probeReasons(p: LookProbe, rule?: LookSightRule): string[] {
   const r: string[] = []
   if (p.inside) r.push('camera inside or against geometry')
   if (p.floorDrop === null) r.push(`no floor within ${LOOK_MAX_DROP} u below the camera`)
   const blocked = p.blocked.filter((b) => b !== null).length
-  if (blocked > 0) r.push(`sight to ${blocked} of ${p.blocked.length} subject point(s) blocked`)
+  if (!sightPasses(p.blocked, rule)) {
+    const muzzle = rule && rule.must.some((i) => p.blocked[i] != null) ? ', the muzzle among them' : ''
+    r.push(`sight to ${blocked} of ${p.blocked.length} subject point(s) blocked${muzzle}`)
+  }
   if (p.nearCover > LOOK_MAX_COVER) r.push(`near geometry covers ${(p.nearCover * 100).toFixed(0)}% of the frame`)
   return r
 }
 
 /**
- * chooseLook: the first candidate whose probe is clear; with none, the one with the fewest reasons
- * (the first among equals), with its reasons. `probe` is asked in order and stops at the first clear one.
+ * chooseLook: the first candidate whose probe is clear (its sight judged by `rule`); with none, the
+ * one with the fewest reasons (the first among equals), with its reasons. `probe` is asked in order
+ * and stops at the first clear one.
  */
-export function chooseLook(candidates: readonly LookVec3[], probe: (camera: LookVec3) => LookProbe): { camera: LookVec3; probe: LookProbe; reasons: string[]; tried: number } | null {
+export function chooseLook(candidates: readonly LookVec3[], probe: (camera: LookVec3) => LookProbe, rule?: LookSightRule): { camera: LookVec3; probe: LookProbe; reasons: string[]; tried: number } | null {
   let best: { camera: LookVec3; probe: LookProbe; reasons: string[]; tried: number } | null = null
   let tried = 0
   for (const c of candidates) {
     tried++
     const p = probe(c)
-    const reasons = probeReasons(p)
+    const reasons = probeReasons(p, rule)
     if (reasons.length === 0) return { camera: c, probe: p, reasons, tried }
     if (!best || reasons.length < best.reasons.length) best = { camera: c, probe: p, reasons, tried }
   }
@@ -222,36 +282,59 @@ export interface LookDeps {
   seekPaused: (seconds: number) => void
   /** Puts the free camera at `position` looking at `target`, through the page's own mode state. */
   pose: (position: LookVec3, target: LookVec3) => void
-  /** Resolves the subject's points and heading once the frame is shown; a string is an error. */
-  resolve: () => { points: LookVec3[]; heading: number | null } | string
+  /** Resolves the subject's points and heading (and a shot's flight) once the frame is shown; a string is an error. */
+  resolve: () => LookResolved | string
   /** Wakes the idle draw and resolves once the frame is drawn (`settleFrames`). */
   settle: () => Promise<void>
 }
 
 /**
  * runLook: seek to `at` and stay paused, resolve the subject, choose the first clear pose
- * (`lookCandidates`, `chooseLook`), pose it, let it draw, then judge what is on screen
- * (`screenVerdict`). `ok` is false, with reasons, when no pose was clear, a subject point is off
- * screen, or the subject is under LOOK_MIN_FRACTION of the view's smaller side.
+ * (`lookCandidates` down the LOOK_DIST_STEPS ladder, `chooseLook`; a point on a surface is clear,
+ * `surfaceClear`; a shot's flight is sighted at `flightSamples` under LOOK_FLIGHT_RULE), pose it,
+ * let it draw, then judge what is on screen (`screenVerdict`). A shot with no clear pose for its
+ * whole flight is framed again on its muzzle half (`part`). `ok` is false, with reasons, when no
+ * pose was clear, a subject point is off screen, or the subject is under LOOK_MIN_FRACTION of the
+ * view's smaller side.
  */
 export async function runLook(deps: LookDeps, at: number, opts: LookOpts): Promise<LookVerdict | { error: string }> {
   deps.seekPaused(at)
   await deps.settle() // the film placed at the new frame: the shot's flight and the bodies are where they draw
   const subject = deps.resolve()
   if (typeof subject === 'string') return { error: subject }
-  const { center, extent } = subjectFrame(subject.points)
   const view = deps.project([])
-  const dist = opts.dist ?? lookDistance(extent, view.vfov, view.aspect)
-  const candidates = lookCandidates(center, dist, opts.from, subject.heading, deps.currentCamera())
-  const chosen = chooseLook(candidates, (cam) => deps.probe(cam, center, subject.points))
+  const current = deps.currentCamera()
+  const plan = (points: LookVec3[], flight: LookResolved['flight']) => {
+    const { center, extent } = subjectFrame(points)
+    const sight = flight ? flightSamples(flight.from, flight.to) : points
+    const rule = flight ? LOOK_FLIGHT_RULE : undefined
+    const dist = opts.dist ?? lookDistance(extent, view.vfov, view.aspect)
+    const candidates = lookCandidates(center, dist, opts.from, subject.heading, current)
+    const probe = (cam: LookVec3): LookProbe => {
+      const p = deps.probe(cam, center, sight)
+      return { ...p, blocked: surfaceClear(cam, sight, p.blocked) }
+    }
+    return { points, center, extent, chosen: chooseLook(candidates, probe, rule) }
+  }
+  let framed = plan(subject.points, subject.flight)
+  let part: LookVerdict['part']
+  let tried = framed.chosen?.tried ?? 0
+  const f = subject.flight
+  if (f && framed.chosen && framed.chosen.reasons.length > 0) {
+    const mid: LookVec3 = [(f.from[0] + f.to[0]) / 2, (f.from[1] + f.to[1]) / 2, (f.from[2] + f.to[2]) / 2]
+    const half = plan([f.from, mid], { from: f.from, to: mid })
+    tried += half.chosen?.tried ?? 0
+    if (half.chosen && half.chosen.reasons.length < framed.chosen.reasons.length) { framed = half; part = 'muzzle half' }
+  }
+  const { chosen, center, extent } = framed
   if (!chosen) return { error: 'no candidate pose' }
   deps.pose(chosen.camera, center)
   await deps.settle()
-  const shown = deps.project(subject.points)
+  const shown = deps.project(framed.points)
   const screen = screenVerdict(shown.points, shown.width, shown.height)
   const camDist = Math.hypot(chosen.camera[0] - center[0], chosen.camera[1] - center[1], chosen.camera[2] - center[2])
   // A lone point (or a tight set) is judged on the extent it was framed for.
-  const fraction = Math.max(screen.fraction, subject.points.length > 1 ? 0 : extentFraction(extent, camDist, shown.vfov, shown.aspect))
+  const fraction = Math.max(screen.fraction, framed.points.length > 1 ? 0 : extentFraction(extent, camDist, shown.vfov, shown.aspect))
   const reasons = [...chosen.reasons, ...screen.reasons]
   if (fraction < LOOK_MIN_FRACTION) reasons.push(`subject fills ${(fraction * 100).toFixed(0)}% of the view's smaller side (< ${LOOK_MIN_FRACTION * 100}%)`)
   const blockedAt = chosen.probe.blocked.find((b) => b !== null)
@@ -259,10 +342,16 @@ export async function runLook(deps: LookDeps, at: number, opts: LookOpts): Promi
     ok: reasons.length === 0,
     camera: { position: chosen.camera, target: center },
     at,
-    subject: { points: subject.points, extent },
+    subject: { points: framed.points, extent },
     screen: { bbox: screen.bbox, fraction, inFrustum: screen.inFrustum },
-    sight: blockedAt == null ? { clear: true } : { clear: false, blockedBy: blockedAt },
-    tried: chosen.tried,
+    sight: {
+      clear: blockedAt == null,
+      ...(blockedAt == null ? {} : { blockedBy: blockedAt }),
+      open: chosen.probe.blocked.filter((b) => b === null).length,
+      of: chosen.probe.blocked.length,
+    },
+    tried,
+    ...(part ? { part } : {}),
     reasons,
   }
 }

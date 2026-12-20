@@ -2,7 +2,8 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  chooseLook, headingOf, LOOK_MIN_EXTENT, lookCandidates, lookDistance, lookObjectsOf, probeReasons, runLook, screenVerdict, subjectFrame,
+  chooseLook, flightSamples, headingOf, LOOK_DIST_STEPS, LOOK_FLIGHT_RULE, LOOK_MIN_DIST, LOOK_MIN_EXTENT, lookCandidates, lookDistance, lookObjectsOf,
+  probeReasons, runLook, screenVerdict, sightPasses, subjectFrame, surfaceClear,
   type LookProbe, type LookVec3,
 } from './cameraLook3d'
 
@@ -91,5 +92,55 @@ describe('cameraLook3d', () => {
     expect(v.ok).toBe(true)
     expect(posed).toEqual(v.camera.position)
     expect(v.camera.target).toEqual([0, 0, 0.345])
+  })
+
+  it('takes a hit at the point\'s own surface as clear', () => {
+    const cam: LookVec3 = [0, 0, 0]
+    // 10 u away: the slack is max(0.15, 0.2) = 0.2. A hit at 9.85 is the wall the point is on; 9.5 is a wall before it.
+    expect(surfaceClear(cam, [[10, 0, 0], [10, 0, 0], [10, 0, 0]], [9.85, 9.5, null])).toEqual([null, 9.5, null])
+    // 2 u away: the slack is the 0.15 floor.
+    expect(surfaceClear(cam, [[2, 0, 0], [2, 0, 0]], [1.9, 1.8])).toEqual([null, 1.8])
+  })
+
+  it('sights a flight at five samples and passes on the muzzle and 60% of them', () => {
+    const s = flightSamples([0, 0, 0], [10, 0, 0])
+    expect(s).toHaveLength(5)
+    expect(s[0][0]).toBeCloseTo(0.5)
+    expect(s[4][0]).toBeCloseTo(9.5)
+    expect(sightPasses([null, null, null, 3, 4], LOOK_FLIGHT_RULE)).toBe(true)
+    expect(sightPasses([null, null, 2, 3, 4], LOOK_FLIGHT_RULE)).toBe(false)
+    expect(sightPasses([1, null, null, null, null], LOOK_FLIGHT_RULE)).toBe(false)
+    expect(probeReasons({ ...clear, blocked: [1, null, null, null, null] }, LOOK_FLIGHT_RULE)[0]).toMatch(/muzzle/)
+    expect(sightPasses([null, 1])).toBe(false)
+  })
+
+  it('walks the distance ladder down to the minimum distance', () => {
+    const per = lookCandidates([0, 0, 0], 4, undefined, 0, null).length / LOOK_DIST_STEPS.length
+    const dists = lookCandidates([0, 0, 0], 4, undefined, 0, null).filter((_c, i) => i % per === 0).map((c) => Math.hypot(...c))
+    expect(dists.map((d) => +d.toFixed(3))).toEqual([4, 3, 2, 1.4])
+    // A short framing clamps at LOOK_MIN_DIST and drops the rungs that would repeat it.
+    const near = lookCandidates([0, 0, 0], 1, undefined, 0, null).map((c) => +Math.hypot(...c).toFixed(3))
+    expect([...new Set(near)]).toEqual([1, 0.75, LOOK_MIN_DIST])
+  })
+
+  it('frames a shot\'s muzzle half when no pose sees its whole flight', async () => {
+    const from: LookVec3 = [0, 0, 0]
+    const to: LookVec3 = [10, 0, 0]
+    // Every sample past 4 u is behind a wall at 5 u along x; the cameras stand off to the side, so
+    // block by the sample's x: the whole flight never reaches 60%, the muzzle half always does.
+    const v = await runLook({
+      probe: (_cam, _t, points) => ({ ...clear, blocked: points.map((p) => (p[0] > 4 ? 0.5 : null)) }),
+      project: (points) => ({ points: points.map((_p, i) => ({ x: 300 + i * 300, y: 300, inFrustum: true })), width: 1000, height: 600, vfov: 60, aspect: 1000 / 600 }),
+      currentCamera: () => null,
+      seekPaused: () => {},
+      pose: () => {},
+      resolve: () => ({ points: [from, to], heading: 0, flight: { from, to } }),
+      settle: async () => {},
+    }, 1, {})
+    if ('error' in v) throw new Error(v.error)
+    expect(v.part).toBe('muzzle half')
+    expect(v.ok).toBe(true)
+    expect(v.subject.points[1]).toEqual([5, 0, 0])
+    expect(v.tried).toBeGreaterThan(lookCandidates([5, 0, 0], 1, undefined, 0, null).length)
   })
 })
