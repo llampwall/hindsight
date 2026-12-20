@@ -74,6 +74,13 @@ export function scoredRows(rec, segment) {
   return out
 }
 
+/** A gap over this is a long one (two 60 Hz frames): the scope hitch's count (Round 5 step 1). */
+export const LONG_GAP_MS = 1000 / 30
+/** A scope paint over this is a big one (FRAME-RATE.md Round 5 step 1: every such interval was late). */
+export const SCOPE_BIG_PAINT_MS = 5
+
+const sumCol = (c, k, rows) => rows.reduce((a, r) => a + (Number.isFinite(c[k]?.[r.i]) ? c[k][r.i] : 0), 0)
+
 const hudMs = (c, i) => (c.hudShieldMs?.[i] ?? 0) + (c.hudReticleMs?.[i] ?? 0) + (c.hudScopeMs?.[i] ?? 0)
 
 /**
@@ -91,7 +98,9 @@ export function analyzeSegment(rec, segment, opts = {}) {
   let streak = 0
   let worstStreak = 0
   let missed = 0
+  let long = 0
   for (const g of gaps) {
+    if (g > LONG_GAP_MS) long++
     if (g > lateMs) {
       late++
       streak++
@@ -127,6 +136,7 @@ export function analyzeSegment(rec, segment, opts = {}) {
     fps: meanGap !== null && meanGap > 0 ? r2(1000 / meanGap) : null,
     gap: { p50: r2(q(gaps, 0.5)), p95: r2(q(gaps, 0.95)), p99: r2(q(gaps, 0.99)) },
     lateShare: rows.length ? r2((100 * late) / rows.length) : null,
+    longGaps: long,
     worstLateStreak: worstStreak,
     missedRefreshes: missed,
     script: { p50: r2(q(rows.map((r) => c.script?.[r.i] ?? null), 0.5)), p95: r2(q(rows.map((r) => c.script?.[r.i] ?? null), 0.95)), p99: r2(q(rows.map((r) => c.script?.[r.i] ?? null), 0.99)) },
@@ -140,6 +150,21 @@ export function analyzeSegment(rec, segment, opts = {}) {
       reticlePaints: rows.reduce((a, r) => a + (c.hudReticleN?.[r.i] ?? 0), 0),
       scopePaints: rows.reduce((a, r) => a + (c.hudScopeN?.[r.i] ?? 0), 0),
       held: rows.some((r) => c.hudHold?.[r.i] === 1),
+    },
+    // The scope screen's paint, summed over the scored rows (Round 5 step 1): the whole paint, its
+    // light layer's read, encode, write and draw, the light box's pixels, and the uploads of the
+    // scope's canvases (`up.scope.*`, recorded only by the Round 5 build); 0 where a column is absent.
+    scope: {
+      held: rows.some((r) => c.scopeHold?.[r.i] === 1),
+      paintMs: r2(sumCol(c, 'hudScopeMs', rows)),
+      bigPaints: rows.filter((r) => (c.hudScopeMs?.[r.i] ?? 0) > SCOPE_BIG_PAINT_MS).length,
+      readMs: r2(sumCol(c, 'scopeReadMs', rows)),
+      encodeMs: r2(sumCol(c, 'scopeEncodeMs', rows)),
+      putMs: r2(sumCol(c, 'scopePutMs', rows)),
+      drawMs: r2(sumCol(c, 'scopeDrawMs', rows)),
+      boxMpx: r2(sumCol(c, 'scopeBoxPx', rows) / 1e6),
+      uploadMs: r2(sumCol(c, 'up.scope.ms', rows)),
+      uploadMpx: r2(sumCol(c, 'up.scope.px', rows) / 1e6),
     },
     gpu: { mean: r2(mean(timed)), p50: r2(q(gpuVals, 0.5)), timedShare: rows.length ? r2((100 * timed.length) / rows.length) : null },
     gpuPass,
@@ -193,6 +218,8 @@ export const VERDICT_METRICS = [
   { key: 'gap p50', get: (s) => s.gap.p50 },
   { key: 'gap p95', get: (s) => s.gap.p95 },
   { key: 'late %', get: (s) => s.lateShare },
+  { key: 'long gaps', get: (s) => s.longGaps },
+  { key: 'scope paint ms', get: (s) => s.scope?.paintMs ?? null },
   { key: 'worst streak', get: (s) => s.worstLateStreak },
   { key: 'script p50', get: (s) => s.script.p50 },
   { key: 'main+hud mean', get: (s) => s.mainHud.mean },
