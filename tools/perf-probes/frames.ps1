@@ -65,6 +65,13 @@ node $t eval "window.__it3dFrames.start(10000, { label: '$Label', at: $At, asked
 # text for the followed xuid.
 $who = node $t eval "(() => { const m = window.__it3dFrames.data().meta; const sel = document.querySelector('select[aria-label=Viewpoint]'); const o = sel ? [...sel.options].find((o) => o.value === (m.follow ?? '')) : null; return JSON.stringify({ follow: m.follow ?? null, name: o ? o.textContent.trim() : null, mode: m.mode ?? null }) })()" | ConvertFrom-Json
 $wantMode = @{ '1st' = 'fp'; '3rd' = 'tp'; 'free' = 'free'; 'orbit' = 'orbit' }[$View.ToLower()]
+if (-not $who.name -and $who.follow) {
+  # No Viewpoint menu on this page (`theater.mjs follow` then follows by the ledger): the name is the
+  # ledger's gamertag for the followed xuid, found the same way.
+  $mid = node $t eval "window.__it3dState?.matchId ?? null"
+  $led = Invoke-RestMethod "http://127.0.0.1:8177/api/matches/$mid/ledger"
+  $who.name = ($led.events | Where-Object { $_.actor.xuid -eq $who.follow } | Select-Object -First 1).actor.gamertag
+}
 $followBad = $Follow -and -not ($who.follow -eq $Follow -or ($who.name -and $who.name.ToLower() -eq $Follow.ToLower()))
 $viewBad = $wantMode -and $who.mode -ne $wantMode
 if ($followBad -or $viewBad) {
