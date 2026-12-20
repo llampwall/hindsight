@@ -372,7 +372,7 @@ function gpuLight(quads: readonly ShieldLightQuad[], images: Images, at: CanvasR
 }
 
 /** gpuItems: the quads as `rasterizeQuads` walks them (prepared, cmasks, pixel bounds, covering or not); null with a quad past GPU_MAX_CLIPS. */
-function gpuItems(quads: readonly ShieldLightQuad[], images: Images, at: CanvasRegion, k: number, W: number, H: number): GpuLightQuad[] | null {
+export function gpuItems(quads: readonly ShieldLightQuad[], images: Images, at: CanvasRegion, k: number, W: number, H: number): GpuLightQuad[] | null {
   const items: GpuLightQuad[] = []
   const clipsOf = new Map<readonly ShieldLightQuad[], Prepared[]>()
   for (const q of quads) {

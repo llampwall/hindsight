@@ -152,11 +152,13 @@ import { WeaponCharms } from './weaponCharm3d'
 import { indexReads } from './indexField3d'
 import { beginGenCatchUp, endGenCatchUp } from './particleGenerators3d'
 import { readRedReticle, type HeldWeapon } from './redReticle3d'
-import { containedBox, uvRectOf, type HudLightSource, type UvRect } from './hudLight3d'
+import { containedBox, uvRectOf, type HudLightSource } from './hudLight3d'
 import type { FilmAllegiance } from '@/lib/replay/filmAllegiance'
 import { ExposureStep } from '../ui/idleDraw'
 import { landShieldReadbacks } from '../ui/shieldLightGpu'
-import { bloomShieldLightThree, drawShieldExtrasThree, drawShieldQuadsThree, warpShieldSurfaceThree, type ShieldSurfaceExtra } from '../ui/shieldSurfaceGpu'
+import { bloomShieldLightThree, composeShieldSurface, drawShieldExtrasThree, drawShieldQuadsThree, shieldSurfaceCapable, warmShieldSurfaceSource, warpShieldSurfaceThree, type ShieldSurfaceBloom, type ShieldSurfaceExtra, type ShieldSurfaceLayer } from '../ui/shieldSurfaceGpu'
+import type { CanvasRegion } from '../ui/hudWarpPaint'
+import type { Images } from '../ui/shieldLightPaint'
 import type { GpuLightQuad } from '../ui/shieldLightGpu'
 import type { Level, Prepared } from '../ui/shieldLightPaint'
 import { HUD_WARP_SHIELD } from '../model/hudWarp'
@@ -3106,10 +3108,19 @@ export class ReplayScene3d implements Replay3DExportSource {
    * null texture clears the slot. Unlike `hudLight`, there is no canvas and no cover layer: the
    * surface already carries its own coverage (alpha).
    */
-  hudLightSurface(source: HudLightSource, texture: THREE.Texture | null, rect: UvRect | null, gain: number): void {
+  hudLightSurface(source: HudLightSource, texture: THREE.Texture | null, over: Element | null, gain: number): void {
+    const gl = this.renderer.domElement
+    const rect = texture && over ? uvRectOf(over.getBoundingClientRect(), containedBox(gl.getBoundingClientRect(), gl.width, gl.height)) : null
+    // A resize re-lays the canvas slots from their kept arguments: a surface slot has none.
+    this.hudLightArgs.delete(source)
     const was = this.post.hudLight.active
     this.post.hudLight.setSurface(source, texture, rect, gain)
     if (was || this.post.hudLight.active) window.__it3dWake?.()
+  }
+  /** shieldSurface: the shield screen composed on this renderer's own context (`composeShieldSurface`); null when it cannot draw there. */
+  shieldSurface(region: CanvasRegion, k: number, layers: readonly ShieldSurfaceLayer[], bloom: ShieldSurfaceBloom | null, images: Images, viewW: number, viewH: number): THREE.Texture | null {
+    if (!shieldSurfaceCapable(this.renderer)) return null
+    return composeShieldSurface(this.renderer, region, k, layers, bloom, images, HUD_WARP_SHIELD, viewW, viewH)
   }
   /**
    * warmShieldSurface: the `shieldSurface` knob's GPU materials (`shieldSurfaceGpu.ts`'s quad,
@@ -3138,6 +3149,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     drawShieldExtrasThree(this.renderer, accumulated, at, 1, 4, 4, extras)
     const gl = this.renderer.domElement
     warpShieldSurfaceThree(this.renderer, accumulated, at, 4, 4, HUD_WARP_SHIELD, Math.max(1, gl.clientWidth), Math.max(1, gl.clientHeight))
+    warmShieldSurfaceSource(this.renderer)
   }
   redReticle(frame: number, allegiance: Pick<FilmAllegiance, 'ofXuid'>, held: HeldWeapon | null): boolean {
     if (this.mode !== 'fp') return false

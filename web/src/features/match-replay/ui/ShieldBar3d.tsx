@@ -16,7 +16,16 @@ import { paintShieldScreen, shieldInks, shieldScreenRegion } from './shieldScree
 import { canvasUnitPx, CPU_2D, paintWarped } from './hudWarpPaint'
 import { useReplay3dUiBloom } from '../settings/useReplay3dUiBloom'
 import { frameColumn, frameRecorder, hudPaintEnd, hudPaintStart } from '../scene3d/frameRecord3d'
-import { hudHoldOn } from '../scene3d/perfToggles3d'
+import { hudHoldOn, shieldSurfaceOn } from '../scene3d/perfToggles3d'
+import { shieldBarQuads, shieldHealthQuads } from '../model/shieldScreen'
+import { healthStripBox, healthStripShown } from '../model/shieldAlert'
+import { SHIELD_BLOOM_BLUR } from '../model/shieldBloom'
+import { SHIELD_QUAD_CENTER, SHIELD_QUAD_H, SHIELD_QUAD_W } from './shieldBarGeometry'
+import { barQuadsOnQuad, SHIELD_SCREEN_X, SHIELD_SCREEN_Y, type ShieldScreenFrame } from './shieldScreenPaint'
+import { lightRegionOf } from './shieldLightPaint'
+import type { CanvasRegion } from './hudWarpPaint'
+import type { ShieldSurfaceLayer } from './shieldSurfaceGpu'
+import type * as THREE from 'three'
 
 /** The frame record's shield columns (`frameRecord3d`): paints that completed, and those whose GPU raster was behind. */
 const RECORD_SHIELD_DONE = frameColumn('hudShieldDone')
@@ -66,6 +75,43 @@ interface ShieldProps {
 /** The shield screen's data (the HUD set's `hud["9299c419"]`), null on a HUD set built before it. */
 const shieldPart = () => hudScreenPart(SHIELD_SCREEN)
 const bitmapImage = (bitmap: string) => reticleImage(bitmap)
+
+const unionOf = (a: CanvasRegion, b: CanvasRegion): CanvasRegion => {
+  const x0 = Math.min(a.x, b.x), y0 = Math.min(a.y, b.y)
+  return { x: x0, y: y0, w: Math.max(a.x + a.w, b.x + b.w) - x0, h: Math.max(a.y + a.h, b.y + b.h) - y0 }
+}
+
+/**
+ * shieldSurfaceOf: the `shieldSurface` knob's paint (FRAME-RATE.md section 6, the HUD branch): the
+ * screen's data layers as `paintShieldScreen` and `paintShieldLight` draw them (the bar's group on the
+ * 940 x 80 quad, the health strip's group centered in its box, the light quads in canvas units, the
+ * bar's bloom), composed on the 3D view's own context into one surface (`composeShieldSurface`), so
+ * the frame does no readback, no CPU split, no canvas and no upload. Null for a frame only the canvas
+ * path draws (the hand-made bar, the drawn health art, a raster past the GPU's clip count): the
+ * caller paints that frame on the canvas path.
+ */
+function shieldSurfaceOf(scene: ReplayScene3d, part: NonNullable<ReturnType<typeof shieldPart>>, f: ShieldScreenFrame, region: CanvasRegion, k: number, vw: number, vh: number): THREE.Texture | null {
+  const broken = f.state === 'broken' ? f.stateAgeMs : null
+  const group = shieldBarQuads(part, { shield: f.fraction, brokenAgeMs: broken, chase: f.chase, recharging: f.state === 'recharging' }, servedBitmapSize)
+  if (!group || group.quads.length === 0) return null
+  const barQuads = barQuadsOnQuad(group)
+  const barOrigin = { x: SHIELD_SCREEN_X, y: SHIELD_SCREEN_Y }
+  const layers: ShieldSurfaceLayer[] = [{ quads: barQuads, origin: barOrigin }]
+  if (healthStripShown(f.state, f.health)) {
+    const strip = shieldHealthQuads(part, { shield: f.fraction, brokenAgeMs: null, health: f.health }, servedBitmapSize)
+    if (!strip || strip.quads.length === 0) return null
+    const box = healthStripBox(SHIELD_QUAD_CENTER, SHIELD_QUAD_H)
+    layers.push({ quads: strip.quads, origin: { x: SHIELD_SCREEN_X + box.x + box.w / 2 - strip.w / 2, y: SHIELD_SCREEN_Y + box.y + box.h / 2 - strip.h / 2 } })
+  }
+  const light = shieldLightQuads(part, { shield: f.fraction, brokenAgeMs: broken }, servedBitmapSize)
+  const lightAt = light.length ? lightRegionOf(light) : null
+  if (light.length) layers.push({ quads: light, origin: { x: 0, y: 0 }, additive: true })
+  const pw = Math.max(1, Math.round(SHIELD_QUAD_W * k))
+  const bloom = f.bloom > 0
+    ? { quads: barQuads, origin: barOrigin, w: SHIELD_QUAD_W, h: SHIELD_QUAD_H, kq: pw / SHIELD_QUAD_W, pad: Math.ceil(3 * SHIELD_BLOOM_BLUR[SHIELD_BLOOM_BLUR.length - 1] * k), unitPx: k, intensity: f.bloom }
+    : null
+  return scene.shieldSurface(lightAt ? unionOf(region, lightAt) : region, k, layers, bloom, bitmapImage, vw, vh)
+}
 
 /** What one shield paint reads (`ShieldScreen3d`), before it is reduced to a key (`shieldPaintKey`). */
 export interface ShieldPaintInputs {
@@ -144,7 +190,11 @@ export function ShieldScreen3d({ fraction, state, flash, chase, label, health = 
   const behindFrameRef = useRef(0)
   // The frame record times every paint (`frameRecord3d`, outside the frame loop's script time); the
   // `hudHold` diagnostic keeps the last completed paint and skips new ones (FRAME-RATE.md, Round 1).
+  // The `shieldSurface` knob as the last paint saw it: a change repaints (the key does not hold it).
+  const surfaceWasRef = useRef(false)
   paintRef.current = () => {
+    const surface = shieldSurfaceOn()
+    if (surface !== surfaceWasRef.current) { surfaceWasRef.current = surface; paintedRef.current = null }
     if (paintedRef.current && hudHoldOn()) return
     const t0 = hudPaintStart()
     try { paint() } finally { hudPaintEnd('shield', t0) }
@@ -170,6 +220,20 @@ export function ShieldScreen3d({ fraction, state, flash, chase, label, health = 
     if (sameShieldPaint(paintedRef.current, key)) return
     paintedRef.current = null
     takeShieldRasterBehind()
+    // The knob's path: the whole screen on the 3D view's own context (`shieldSurfaceOf`); a frame it
+    // cannot draw goes on to the canvas path below, whose `hudLight` replaces the surface.
+    const surfaceScene = part && shieldSurfaceOn() ? sceneRef?.current ?? null : null
+    if (surfaceScene && part) {
+      const sf = { fraction, chase, state, flash, stateAgeMs, health, bloom }
+      const tex = shieldSurfaceOf(surfaceScene, part, sf, shieldScreenRegion(sf, true), Math.max(0.5, canvasUnitPx(vh, dpr)), vw, vh)
+      if (tex) {
+        surfaceScene.hudLightSurface('shield', tex, canvas, hudAlpha)
+        canvas.style.visibility = 'hidden'
+        paintedRef.current = key
+        if (frameRecorder.active) frameRecorder.add(RECORD_SHIELD_DONE, 1)
+        return
+      }
+    }
     const images = bitmapImage
     const W = Math.round(vw * dpr), H = Math.round(vh * dpr)
     if (canvas.width !== W) canvas.width = W

@@ -41,7 +41,8 @@ import type { UvRect } from '../scene3d/hudLight3d'
 import { warpMeshIndices, warpMeshPlaces } from './hudWarpGpu'
 import { WARP_CELL, type CanvasRegion } from './hudWarpPaint'
 import { BLOOM_BLUR_FRAGMENT, BLOOM_CURVE_FRAGMENT, BLOOM_OUT_FRAGMENT, EXTRA_FRAGMENT, GPU_MAX_CLIPS, QUAD_FRAGMENT, type GpuLightQuad } from './shieldLightGpu'
-import type { Level, Prepared } from './shieldLightPaint'
+import { gpuItems, rasterSize, type Images, type Level, type Prepared } from './shieldLightPaint'
+import type { ShieldLightQuad } from '../model/shieldScreen'
 import { SHIELD_BLOOM_BLUR, SHIELD_BLOOM_LAYERS } from '../model/shieldBloom'
 
 /** The shield surface always covers the whole view: a fixed full UV rect. */
@@ -351,16 +352,22 @@ function restoreRendererState(renderer: THREE.WebGLRenderer, saved: SavedRendere
  * here (save/restore around the draws); the returned target stays bound to nothing in particular.
  */
 export function drawShieldQuadsThree(renderer: THREE.WebGLRenderer, at: CanvasRegion, k: number, W: number, H: number, quads: readonly GpuLightQuad[]): THREE.WebGLRenderTarget | null {
+  return drawQuadsInto(renderer, accumulatorTarget(renderer, W, H), at, k, W, H, quads, true)
+}
+
+/** drawQuadsInto: `drawShieldQuadsThree` into `target` (its W x H corner), cleared first only with `clear` (layers in other quad spaces add into the same raster). */
+function drawQuadsInto(renderer: THREE.WebGLRenderer, target: THREE.WebGLRenderTarget, at: CanvasRegion, k: number, W: number, H: number, quads: readonly GpuLightQuad[], clear: boolean): THREE.WebGLRenderTarget | null {
   if (quads.some((x) => (x.clips?.length ?? 0) > GPU_MAX_CLIPS)) return null
-  const target = accumulatorTarget(renderer, W, H)
   const saved = saveRendererState(renderer)
   try {
     renderer.setRenderTarget(target)
     renderer.setScissorTest(false)
     renderer.setViewport(0, 0, W, H)
     renderer.autoClear = false
-    renderer.setClearColor(0x000000, 0)
-    renderer.clear(true, false, false)
+    if (clear) {
+      renderer.setClearColor(0x000000, 0)
+      renderer.clear(true, false, false)
+    }
     renderer.setScissorTest(true)
     const { material, quad } = quadPass()
     material.uniforms.u_k.value = k
@@ -548,11 +555,12 @@ function warpTargetOf(renderer: THREE.WebGLRenderer, width: number, height: numb
   let acc = warpTargets.get(renderer)
   if (!acc || acc.width !== width || acc.height !== height) {
     acc?.target.dispose()
+    // Linear: the HUD pass samples it at its own pass size (the slot's box in the 3D view).
     const target = new THREE.WebGLRenderTarget(width, height, {
       type: THREE.HalfFloatType,
       format: THREE.RGBAFormat,
-      minFilter: THREE.NearestFilter,
-      magFilter: THREE.NearestFilter,
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
       depthBuffer: false,
       stencilBuffer: false,
       generateMipmaps: false,
@@ -724,7 +732,16 @@ export function bloomShieldLightThree(renderer: THREE.WebGLRenderer, source: () 
   if (existing && existing.w && existing.key === key && existing.keyS === keyS) return { texture: existing.out.texture, w: existing.w, h: existing.h }
   const src = source()
   if (!src || !src.width || !src.height) return null
-  const W = src.width + 2 * pad, H = src.height + 2 * pad
+  return bloomFromTexture(renderer, bloomSourceTextureOf(renderer, src), src.width, src.height, pad, unitPx, intensity, key, keyS)
+}
+
+/**
+ * bloomFromTexture: the bloom's passes on a source texture of exactly `sw` x `sh` texels (the curve
+ * reads its `textureSize`): straight sRGB color and alpha, canvas row r at texel row r, as the canvas
+ * upload holds it (`bloomSourceTextureOf`) or as `BLOOM_SOURCE_FRAGMENT` writes it from the bar's raster.
+ */
+function bloomFromTexture(renderer: THREE.WebGLRenderer, srcTex: THREE.Texture, sw: number, sh: number, pad: number, unitPx: number, intensity: number, key: unknown, keyS: string): BloomSurfaceThree | null {
+  const W = sw + 2 * pad, H = sh + 2 * pad
   const targets = bloomTargetsOf(renderer, W, H)
   const { curveMaterial: curveMat, curveQuad: curveQ, blurMaterial: blurMat, blurQuad: blurQ, outMaterial: outMat, outQuad: outQ } = bloomPassesOf()
   const saved = saveRendererState(renderer)
@@ -734,7 +751,7 @@ export function bloomShieldLightThree(renderer: THREE.WebGLRenderer, source: () 
     renderer.autoClear = false
     // The curve, into `curve`.
     renderer.setRenderTarget(targets.curve)
-    curveMat.uniforms.u_src.value = bloomSourceTextureOf(renderer, src)
+    curveMat.uniforms.u_src.value = srcTex
     curveMat.uniforms.u_pad.value = pad
     curveQ.render(renderer)
     // Each layer: across into `blurA` (overwrite), then down, added into `sum` (ONE, ONE).
@@ -806,4 +823,153 @@ export function buildShieldSurface(renderer: THREE.WebGLRenderer, at: CanvasRegi
   drawShieldExtrasThree(renderer, accumulated, at, k, W, H, extra)
   const warped = warpShieldSurfaceThree(renderer, accumulated, at, W, H, warp, viewW, viewH)
   return warped?.texture ?? null
+}
+
+// ---------------------------------------------------------------------------------------------
+// The whole shield screen (ShieldBar3d's knob path).
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * The bloom's source from the bar's raster (premultiplied linear P, coverage A): what the canvas path's
+ * bloom source holds (`shieldScreenPaint`'s `bloomSourceOf`: the bar's covering layer, sRGB-encoded at
+ * its alpha, with its light canvas, `encodeLightRgb`'s srgb(L) premultiplied at the brightest channel,
+ * drawn over it 'lighter'), read back straight as `getImageData` gives the curve: the cover
+ * min(P, A) / A (`splitCoverLight`), the light P - min(P, A), the sum clamped per channel and in alpha
+ * as 'lighter' clamps, then unpremultiplied. Without the canvas's 8-bit steps.
+ */
+export const BLOOM_SOURCE_FRAGMENT = `
+precision highp float;
+precision highp int;
+precision highp sampler2D;
+out vec4 o;
+uniform sampler2D u_bar;
+float enc1(float c) { c = clamp(c, 0.0, 1.0); return c <= 0.0031308 ? 12.92 * c : 1.055 * pow(c, 1.0 / 2.4) - 0.055; }
+vec3 enc3(vec3 c) { return vec3(enc1(c.r), enc1(c.g), enc1(c.b)); }
+void main() {
+  vec4 s = texelFetch(u_bar, ivec2(gl_FragCoord.xy), 0);
+  float A = min(1.0, s.a);
+  vec3 n = min(s.rgb, vec3(A));
+  vec3 cover = A > 0.0 ? n / A : vec3(0.0);
+  vec3 le = enc3(max(s.rgb - n, vec3(0.0)));
+  float la = max(le.r, max(le.g, le.b));
+  vec3 sum = min(vec3(1.0), enc3(cover) * A + le);
+  float a = min(1.0, A + la);
+  o = a > 0.0 ? vec4(sum / a, a) : vec4(0.0);
+}
+`
+
+let sourceMaterial: (THREE.RawShaderMaterial & { uniforms: { u_bar: THREE.IUniform<THREE.Texture | null> } }) | null = null
+let sourceQuad: FullScreenQuad | null = null
+function sourcePass() {
+  if (!sourceMaterial || !sourceQuad) {
+    sourceMaterial = new THREE.RawShaderMaterial({
+      glslVersion: THREE.GLSL3,
+      vertexShader: FSQ_VERTEX_GLSL3,
+      fragmentShader: BLOOM_SOURCE_FRAGMENT,
+      uniforms: { u_bar: { value: null } } as unknown as Record<string, THREE.IUniform>,
+      depthTest: false,
+      depthWrite: false,
+      blending: THREE.NoBlending,
+    }) as THREE.RawShaderMaterial & { uniforms: { u_bar: THREE.IUniform<THREE.Texture | null> } }
+    sourceQuad = new FullScreenQuad(sourceMaterial)
+  }
+  return { material: sourceMaterial, quad: sourceQuad }
+}
+
+/** Targets of exactly one size, by name, per renderer (the bloom's curve reads its source's `textureSize`). */
+const exactTargets = new WeakMap<THREE.WebGLRenderer, Map<string, THREE.WebGLRenderTarget>>()
+function exactTarget(renderer: THREE.WebGLRenderer, name: string, w: number, h: number): THREE.WebGLRenderTarget {
+  let m = exactTargets.get(renderer)
+  if (!m) { m = new Map(); exactTargets.set(renderer, m) }
+  let t = m.get(name)
+  if (!t || t.width !== w || t.height !== h) {
+    t?.dispose()
+    t = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, format: THREE.RGBAFormat, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false, stencilBuffer: false, generateMipmaps: false })
+    m.set(name, t)
+  }
+  return t
+}
+
+/** One layer of the screen: quads in their own space, whose origin sits at `origin` of the HUD canvas (canvas units). */
+export interface ShieldSurfaceLayer { quads: readonly ShieldLightQuad[]; origin: { x: number; y: number }; additive?: boolean }
+
+/**
+ * The bar's bloom (`paintShieldScreen`'s): the bar's quads rasterized alone on the `w` x `h` unit quad at
+ * `kq` pixels a unit (`barFromData`'s raster), its source built from that raster (`BLOOM_SOURCE_FRAGMENT`),
+ * bloomed with `pad` texels of margin at `unitPx`, laid back with its origin at `origin`.
+ */
+export interface ShieldSurfaceBloom { quads: readonly ShieldLightQuad[]; origin: { x: number; y: number }; w: number; h: number; kq: number; pad: number; unitPx: number; intensity: number }
+
+/**
+ * composeShieldSurface: the whole shield screen as one premultiplied linear surface on `renderer`'s
+ * own context (FRAME-RATE.md section 6, the HUD branch's second step): every layer's quads drawn into
+ * one raster over `region` (HUD canvas units) at `k` pixels a unit, in order (the covering ones with
+ * their coverage, `additive` ones adding only), the bloom added as light, then warped through `warp`
+ * over the view (`viewW` x `viewH` CSS px). What the canvas path composites as scene x (1 - a) + cover +
+ * light: P = the covering raster's light unsplit plus the light layers and the bloom, A = coverage.
+ * Null when a layer cannot draw on the GPU (a quad past GPU_MAX_CLIPS): the caller paints the canvas path.
+ */
+export function composeShieldSurface(renderer: THREE.WebGLRenderer, region: CanvasRegion, k: number, layers: readonly ShieldSurfaceLayer[], bloom: ShieldSurfaceBloom | null, images: Images, warp: HudWarp, viewW: number, viewH: number): THREE.Texture | null {
+  const { W, H } = rasterSize(region, k)
+  const items: { at: CanvasRegion; items: GpuLightQuad[] }[] = []
+  for (const layer of layers) {
+    const at = { x: region.x - layer.origin.x, y: region.y - layer.origin.y, w: region.w, h: region.h }
+    const got = gpuItems(layer.quads, images, at, k, W, H)
+    if (!got) return null
+    items.push({ at, items: layer.additive ? got.map((x) => (x.cover ? { ...x, cover: false } : x)) : got })
+  }
+  let bloomExtra: ShieldSurfaceExtra | null = null
+  if (bloom && bloom.intensity > 0) {
+    const at = { x: 0, y: 0, w: bloom.w, h: bloom.h }
+    const { W: bw, H: bh } = rasterSize(at, bloom.kq)
+    const barItems = gpuItems(bloom.quads, images, at, bloom.kq, bw, bh)
+    if (!barItems) return null
+    const bar = drawQuadsInto(renderer, exactTarget(renderer, 'bar', bw, bh), at, bloom.kq, bw, bh, barItems, true)
+    if (!bar) return null
+    const src = exactTarget(renderer, 'bloomSource', bw, bh)
+    const saved = saveRendererState(renderer)
+    try {
+      renderer.setRenderTarget(src)
+      renderer.setScissorTest(false)
+      renderer.setViewport(0, 0, bw, bh)
+      renderer.autoClear = false
+      const { material, quad } = sourcePass()
+      material.uniforms.u_bar.value = bar.texture
+      quad.render(renderer)
+    } finally {
+      restoreRendererState(renderer, saved)
+    }
+    const out = bloomFromTexture(renderer, src.texture, bw, bh, bloom.pad, bloom.unitPx, bloom.intensity, null, '')
+    if (out) {
+      const u = bloom.kq
+      bloomExtra = { at: { x: bloom.origin.x - bloom.pad / u, y: bloom.origin.y - bloom.pad / u, w: out.w / u, h: out.h / u }, w: out.w, h: out.h, texture: out.texture }
+    }
+  }
+  const acc = accumulatorTarget(renderer, W, H)
+  let first = true
+  for (const layer of items) {
+    if (!drawQuadsInto(renderer, acc, layer.at, k, W, H, layer.items, first)) return null
+    first = false
+  }
+  if (first) drawQuadsInto(renderer, acc, region, k, W, H, [], true)
+  if (bloomExtra) drawShieldExtrasThree(renderer, acc, region, k, W, H, [bloomExtra])
+  const warped = warpShieldSurfaceThree(renderer, acc, region, W, H, warp, viewW, viewH)
+  return warped?.texture ?? null
+}
+
+/** warmShieldSurfaceSource: the bloom-source pass drawn once (the warm-up, `ReplayScene3d.warmShieldSurface`). */
+export function warmShieldSurfaceSource(renderer: THREE.WebGLRenderer): void {
+  const src = exactTarget(renderer, 'warmSource', 4, 4)
+  const saved = saveRendererState(renderer)
+  try {
+    renderer.setRenderTarget(src)
+    renderer.setScissorTest(false)
+    renderer.setViewport(0, 0, 4, 4)
+    renderer.autoClear = false
+    const { material, quad } = sourcePass()
+    material.uniforms.u_bar.value = exactTarget(renderer, 'warmBar', 4, 4).texture
+    quad.render(renderer)
+  } finally {
+    restoreRendererState(renderer, saved)
+  }
 }
