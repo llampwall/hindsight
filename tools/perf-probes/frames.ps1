@@ -16,9 +16,13 @@ param(
   [string]$View = '',
   [string]$Variant = '',
   [string]$Reset = '',
-  [switch]$NoGpuTimers
+  [switch]$NoGpuTimers,
+  # A window without -Follow keeps whatever player the page held, so it matches no baseline. Only a
+  # run that means it (a free-camera window) passes -AnyFollow.
+  [switch]$AnyFollow
 )
 $ErrorActionPreference = 'Stop'
+if (-not $Follow -and -not $AnyFollow) { throw "frames.ps1: $Label needs -Follow <gamertag|xuid> (or -AnyFollow for a window that means it)" }
 New-Item -ItemType Directory -Force $Out | Out-Null
 $t = 'tools/theater.mjs'
 # Never a window off the app's own defaults (`theater.mjs defaults on` sets 1080p and fov 104 and
@@ -54,7 +58,20 @@ $snap0 = Get-LoadSnapshot
 Save-State (Join-Path $Out "$Label.state.txt")
 # Arm the record BEFORE play: it ends at the first drawn frame at or after $UntilFrame (no row for
 # it) and drains 16 more drawn frames, so the late GPU results of the recorded frames still land.
-node $t eval "window.__it3dFrames.start(10000, { label: '$Label', at: $At }, { untilFilm: $UntilFrame, drainFrames: 16 })" | Out-Null
+node $t eval "window.__it3dFrames.start(10000, { label: '$Label', at: $At, askedFollow: '$Follow', askedView: '$View' }, { untilFilm: $UntilFrame, drainFrames: 16 })" | Out-Null
+# The window's effective follow and view, as the record's meta took them at start, checked against what
+# was asked BEFORE play: a control window that silently kept the page's previous follow is not matched
+# to its baseline (Round 5's recheck, docs/FRAME-RATE.md section 13). The name is the Viewpoint menu's
+# text for the followed xuid.
+$who = node $t eval "(() => { const m = window.__it3dFrames.data().meta; const sel = document.querySelector('select[aria-label=Viewpoint]'); const o = sel ? [...sel.options].find((o) => o.value === (m.follow ?? '')) : null; return JSON.stringify({ follow: m.follow ?? null, name: o ? o.textContent.trim() : null, mode: m.mode ?? null }) })()" | ConvertFrom-Json
+$wantMode = @{ '1st' = 'fp'; '3rd' = 'tp'; 'free' = 'free'; 'orbit' = 'orbit' }[$View.ToLower()]
+$followBad = $Follow -and -not ($who.follow -eq $Follow -or ($who.name -and $who.name.ToLower() -eq $Follow.ToLower()))
+$viewBad = $wantMode -and $who.mode -ne $wantMode
+if ($followBad -or $viewBad) {
+  node $t eval 'window.__it3dFrames.stop()' | Out-Null
+  throw "frames.ps1: $Label asked follow '$Follow' view '$View' but the page has follow '$($who.name)' ($($who.follow)) mode '$($who.mode)'"
+}
+Write-Host "$($Label): follow $($who.name) ($($who.follow)), mode $($who.mode)"
 node $t play | Out-Null
 # Nothing slow between play and done: the poll is one node call per second.
 $deadline = (Get-Date).AddSeconds($TimeoutS)

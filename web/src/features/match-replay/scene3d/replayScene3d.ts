@@ -2999,6 +2999,9 @@ export class ReplayScene3d implements Replay3DExportSource {
       canvases,
       view: this.view,
       mode: this.mode,
+      // The followed player's xuid (null on the free camera): a window's draw load depends on whose
+      // view it is, and a control run is matched to its baseline only by the same follow.
+      follow: this.povXuid,
       perfOn: perfMeasurementWanted(),
       toggles: typeof window === 'undefined' ? null : { ...window.__it3dPerfToggles },
       userAgent: typeof navigator === 'undefined' ? null : navigator.userAgent,

@@ -15,7 +15,8 @@ param(
   [int]$Pairs = 6,
   [string]$Follow = '',
   [string]$View = '',
-  [switch]$NoGpuTimers
+  [switch]$NoGpuTimers,
+  [switch]$AnyFollow
 )
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
@@ -32,6 +33,7 @@ foreach ($o in $order) {
   $label = '{0:d2}-{1}-{2}' -f $n, $pair, $side
   $common = @{ Out = $Out; Label = $label; At = $At; UntilFrame = $UntilFrame; TimeoutS = $TimeoutS; Variant = $js; Reset = $Reset; Follow = $Follow; View = $View }
   if ($NoGpuTimers) { $common.NoGpuTimers = $true }
+  if ($AnyFollow) { $common.AnyFollow = $true }
   & "$here\frames.ps1" @common
   $n++
 }
