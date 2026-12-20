@@ -6,7 +6,7 @@
  */
 import { describe, it, expect, vi, afterEach } from 'vitest'
 
-import { createMeshBatcher } from './meshFetchBatcher'
+import { createMeshBatcher, isLibraryFile } from './meshFetchBatcher'
 import { fetchMesh, setMeshBatcher, resetMeshBatcher } from './meshFetch'
 
 interface Spec {
@@ -175,5 +175,21 @@ describe('the library-file batcher', () => {
     const [url, init] = fetchSpy.mock.calls[0]
     expect(url).toBe('/api/matches/x/mesh.glb')
     expect((init as RequestInit).method).toBe('GET')
+  })
+
+  // The bundle route has no weapon model files (their GET route builds them): batched, every
+  // player's weapon model was a 404 and the default model was drawn (S7 Skulltaker, 343ac86b).
+  it('sends a weapon model file (third and first person) as its own GET, never in a bundle', async () => {
+    const fetchSpy = vi.fn(async (_url: string, _init: RequestInit) => fakeResponse(200, new TextEncoder().encode('skulltaker')) as unknown as Response)
+    vi.stubGlobal('fetch', fetchSpy)
+    const batcherSpy = vi.fn()
+    setMeshBatcher({ request: batcherSpy })
+    for (const path of ['/api/weapons/0a1992bc@model-988a28d1.glb', '/api/first-person/0a1992bc@model-988a28d1.glb']) {
+      const buf = await fetchMesh(path, () => {}, noAbort())
+      expect(new TextDecoder().decode(buf)).toBe('skulltaker')
+    }
+    expect(batcherSpy).not.toHaveBeenCalled()
+    expect(fetchSpy.mock.calls.map(([url]) => url)).toEqual(['/api/weapons/0a1992bc@model-988a28d1.glb', '/api/first-person/0a1992bc@model-988a28d1.glb'])
+    expect(isLibraryFile('/api/weapons/0a1992bc.glb')).toBe(true)
   })
 })
