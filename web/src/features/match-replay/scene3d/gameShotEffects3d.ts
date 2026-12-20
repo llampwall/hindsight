@@ -51,7 +51,7 @@ import * as THREE from 'three'
 import type { ShotFxEntry } from '../model/shotFx'
 import type { ActionContext } from './actionScene3d'
 import { costEnd, costRow, costStart, type CostRow } from './effectCost3d'
-import { billHalfOf, effectDebugArmed, noteOnceEffect, noteSystemTotals, registerEffectDebug, systemRow, type EffectDebugSystem } from './effectDebug3d'
+import { billHalfOf, effectDebugArmed, effectSystemHidden, generatorRow, noteOnceEffect, noteSystemTotals, registerEffectDebug, systemRow, type EffectDebugSystem } from './effectDebug3d'
 import { parseBodyMarkerMap, parseHeldTables, type BodyMarker } from './heldEquipment3d'
 import { IndexField, type FetchJson } from './indexField3d'
 import { blendIsAdditive, EffectFiles, meshAxisRule, nearFarOf, ParticlePools } from './particleDraw3d'
@@ -1302,7 +1302,11 @@ export class GameShotEffects {
     // shot systems are style 10: muzzle effects 57d43f00, aeb2f380, 798e1510, 4c94fd24 and the
     // translocator anchor 6f791d23 (its disk 5b759074 among them); no grenade effect. NOT SEEN LIVE.
     }, true, meshAxisRule('shot'))
-    this.gens = new GeneratorPools(ctx.root, debug ? 'game-shot-generator' : 'game-grenade-generator', ctx.particleCast ?? null, true)
+    // The lit generators (GEN_LIT_SHADERS: the Frag's surface debris 62830502) read the same light.
+    this.gens = new GeneratorPools(ctx.root, debug ? 'game-shot-generator' : 'game-grenade-generator', ctx.particleCast ?? null, true, false, {
+      sun: () => ctx.sunLight?.() ?? null,
+      envAt: (p) => ctx.probeAt?.(p) ?? null,
+    })
     this.trails = new Trails(ctx.root, null, {
       sun: () => ctx.sunLight?.() ?? null,
       envAt: (p) => ctx.probeAt?.(p) ?? null,
@@ -2278,6 +2282,10 @@ export class GameShotEffects {
       const gen = gens[gi]
       // `firstPerson` given (a body effect on its own holder): each generator only in its camera mode's view.
       if (firstPerson !== null && !cameraModeShown(gen.camera, firstPerson)) continue
+      // The lead's hide switch (`'<effect>:g<index>'`, effectSystemHidden) and the armed readout's row.
+      if (effectSystemHidden(fx.effect, `g${gi}`)) continue
+      const genRow = effectDebugArmed() ? generatorRow(fx.effect, gi, role, gen, gen.kind === 'particles' ? 0 : 1) : null
+      if (genRow) this.fadeRows.push(genRow)
       const at = age - Math.max(0, gen.delay?.[0] ?? 0)
       if (gen.kind === 'trail') {
         // A trail generator (the Dynamo's 970c6b2b, the Spike's f021d4cb and 544876ba, once the
@@ -2320,6 +2328,7 @@ export class GameShotEffects {
       const before = this.gens.count
       opts ??= genPlayOptions(anchor, this.ctx.cameraPosition?.(GEN_CAM) ?? null)
       this.gens.play(this.playKey(fx, role, gi, seed, rank), gen, this.files!, anchor, at, genSeed(seed, gi, rank), loop, scales.scaleA, scales.scaleB, opts)
+      if (genRow) genRow.particles = this.gens.count - before
       if (this.debugWatched) this.debugRows.push({ effect: fx.effect, system: -1, generator: gi, role, particles: this.gens.count - before })
     }
   }
@@ -2492,7 +2501,7 @@ export class GameShotEffects {
     if (!pool) return
     // A one-shot system already over (or not started) draws nothing: not simulated (`onceDone`, exact).
     const armed = effectDebugArmed()
-    if (onceDone(s, age, rank * 32 + si, killAt)) {
+    if (onceDone(s, age, rank * 32 + si, killAt) || effectSystemHidden(fx.effect, si)) {
       if (this.debugWatched) this.debugRows.push({ effect: fx.effect, system: si, role, particles: 0 })
       if (armed) noteSystemTotals(fx.effect, si, role, seed, age, 0, -1)
       return
@@ -2946,6 +2955,7 @@ export class GameShotEffects {
     const out = this.carried[depth]
     for (let ci = 0; ci < carriers.length; ci++) {
       const c = carriers[ci]
+      if (effectSystemHidden(fx.effect, `c${ci}`)) continue
       const ids = c.emitter.effects ?? []
       const rank = (slot + 1) * 1024 + ci * 64
       const distance = camera ? camera.distanceTo(AT.setFromMatrixPosition(this.onceFrame(c.location))) : 0

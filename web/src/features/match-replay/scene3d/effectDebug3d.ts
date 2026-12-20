@@ -79,6 +79,11 @@ export interface EffectDebugSystem {
   path?: 'cpu' | 'gpu'
   /** The first live particle as the draw gets it (`firstParticleOf`); null without particles, absent where not recorded. */
   first?: EffectDebugParticle | null
+  /** A generator's row (`generatorRow`): its index in the effect's generators, kind (particles, trail, contrail, litparticles), shader and name; `system` is -1. */
+  generator?: number
+  kind?: string
+  shader?: string
+  name?: string
 }
 
 /** One particle's draw inputs (plain numbers): what the vertex and pixel programs are handed for it. */
@@ -169,6 +174,8 @@ export interface EffectDebugAnswer {
   switches: { nearFade: boolean; cameraOffset: boolean }
   systems: EffectDebugSystem[]
   totals: EffectDebugTotals[]
+  /** One line per row (`drawLine`), keyed as `__it3dEffectHide` takes it; absent before arming. */
+  lines?: string[]
 }
 
 let armed = false
@@ -222,6 +229,35 @@ export function effectDebugTarget(): string | null {
 /** noteOnceEffect: `effect` was just played once (a detonation); the hook's default. */
 export function noteOnceEffect(effect: string): void {
   if (armed) lastOnce = effect
+}
+
+/**
+ * effectSystemHidden: the lead's per-system hide switch, `window.__it3dEffectHide`, an array or Set
+ * of 'effect:part' strings. A part is a system index (`'61b3e97b:6'`), a generator `g<index>`
+ * (`'187ef3ed:g1'`, its trail, contrail or particle generator) or a carrier system `c<index>` of
+ * `effect.carriers` (`'61b3e97b:c0'`: every child its particles carry). A listed part of a one-shot
+ * effect (detonations, impacts, carried children) is not simulated or written, so it draws
+ * nothing: no scene traversal and no new program. Unset (the default) costs one global read.
+ */
+export function effectSystemHidden(effect: string, system: number | string): boolean {
+  const hide = (globalThis as { __it3dEffectHide?: unknown }).__it3dEffectHide
+  if (!hide) return false
+  const key = `${effect}:${system}`
+  if (hide instanceof Set) return hide.has(key)
+  return Array.isArray(hide) && hide.includes(key)
+}
+
+/**
+ * generatorRow: the fade instrument's row for generator `gi` of `effect` (`EffectDebugSystem`, system
+ * -1), with `particles` the instances it drew this frame (a strip counts 1 when it played).
+ */
+export function generatorRow(
+  effect: string, gi: number, role: string, gen: Readonly<{ kind: string; shader?: string; name?: string }>, particles: number,
+): EffectDebugSystem {
+  return {
+    effect, system: -1, role, particles, ready: true, distance: NaN, cameraInput: NaN, nearFade: null, farFade: null, alpha: null,
+    uNearFar: [0, 0, 0, 0], cameraOffset: 0, softDepth: 1, generator: gi, kind: gen.kind, shader: gen.shader, name: gen.name,
+  }
 }
 
 /** registerEffectDebug adds a row source (one per effect layer); the answer removes it. */
@@ -298,13 +334,24 @@ export function effectDebug(effectId?: string, resetTotals = false): EffectDebug
     return { armed: false, effect: effectId ?? null, switches, systems: [], totals: [] }
   }
   if (effectId) target = effectId
-  const effect = effectId ?? lastOnce
+  // '*' lists every row of the frame: every effect a detonation played, its carried children and generators.
+  const effect = effectId === '*' ? null : effectId ?? lastOnce
   const systems: EffectDebugSystem[] = []
   for (const source of sources) for (const r of source()) if (!effect || r.effect === effect || r.particle === effect) systems.push({ ...r })
   const sums: EffectDebugTotals[] = []
   for (const t of totals.values()) if (!effect || t.effect === effect) sums.push({ ...t })
   if (resetTotals) totals.clear()
-  return { armed: true, effect, switches, systems, totals: sums }
+  return { armed: true, effect, switches, systems, totals: sums, lines: systems.map(drawLine) }
+}
+
+/**
+ * drawLine: one row as the line `__it3dEffectDebug('*').lines` lists, keyed as `__it3dEffectHide`
+ * takes it: `61b3e97b:6 9abe1a85 n=10`, `187ef3ed:g1 trail 8e501074 b37bf530 n=1`.
+ */
+export function drawLine(r: EffectDebugSystem): string {
+  const part = r.generator !== undefined ? `g${r.generator}` : String(r.system)
+  const what = r.generator !== undefined ? [r.kind, r.shader, r.name].filter(Boolean).join(' ') : r.particle ?? ''
+  return `${r.effect}:${part} ${what} n=${r.particles}`.replace(/\s+/g, ' ')
 }
 
 /** effectDebugReset: back to unarmed (tests). */

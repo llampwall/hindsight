@@ -2,7 +2,7 @@
 import * as THREE from 'three'
 import { afterEach, describe, expect, it, onTestFinished } from 'vitest'
 
-import type { EffectFiles } from './particleDraw3d'
+import type { EffectFiles, ParticleLight } from './particleDraw3d'
 import { particleBlendOf } from './particleDraw3d'
 import {
   advancePlay,
@@ -14,6 +14,7 @@ import {
   genCameraInput,
   genCastStats,
   genExposure,
+  genLit,
   genNoBloom,
   genProperty,
   GeneratorPools,
@@ -617,5 +618,37 @@ describe('materialOf: the generator\'s COLOR blend by rank (particleBlendTable),
       expect(m.blendSrcAlpha).toBe(THREE.ZeroFactor)
       expect(m.blendDstAlpha).toBe(THREE.OneFactor)
     }
+  })
+})
+
+describe('lit particle generators (GEN_LIT_SHADERS): the Frag debris 62830502 drawn lit, not at its texture\'s own white', () => {
+  function materialOf(shader: string, light: ParticleLight | null): THREE.ShaderMaterial {
+    const pools = new GeneratorPools(new THREE.Object3D(), 'test', null, false, false, light)
+    const g = gen({}, 1, 1)
+    g.shader = shader
+    g.blend = 3
+    pools.prepare(g, files)
+    const pool = (pools as unknown as { pools: Map<GeneratorEntry, { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial> } | null> }).pools.get(g)
+    if (!pool) throw new Error('pool not built')
+    return pool.mesh.material
+  }
+  const sun = new THREE.DirectionalLight(0xffffff, 3)
+  const light: ParticleLight = { sun: () => sun, envAt: () => null }
+
+  it('names the two debris shaders and no other', () => {
+    expect(genLit({ shader: '325f9a65' })).toBe(true)
+    expect(genLit({ shader: '41d7388d' })).toBe(true)
+    expect(genLit({ shader: '5e257145' })).toBe(false)
+  })
+  it('compiles the lit branch at load with the sun bound, for the rock chunks 325f9a65', () => {
+    const m = materialOf('325f9a65', light)
+    expect(m.defines.GEN_LIT).toBe('')
+    expect(m.defines.LIT_NO_ENV).toBe('')
+    expect((m.uniforms.uSun.value as THREE.Vector3).x).toBeCloseTo(3)
+    expect(m.fragmentShader).toContain('#ifdef GEN_LIT')
+  })
+  it('leaves an unlit shader, and a layer given no light, on the unlit program', () => {
+    expect(materialOf('5e257145', light).defines.GEN_LIT).toBeUndefined()
+    expect(materialOf('325f9a65', null).defines.GEN_LIT).toBeUndefined()
   })
 })

@@ -45,8 +45,8 @@ import { GEN_EMIT_MAX_SECONDS, genGpuCap, genGpuLoopReasons, genGpuOff, genGpuRe
 import { setGeometryInstanceCount } from './instanceCount3d'
 import * as THREE from 'three'
 
-import type { EffectFiles } from './particleDraw3d'
-import { BLEND_ADD_SRC_ALPHA, particleBlendOf } from './particleDraw3d'
+import type { EffectFiles, ParticleLight } from './particleDraw3d'
+import { BLEND_ADD_SRC_ALPHA, litEnv, litSun, particleBlendOf } from './particleDraw3d'
 import type { IdleTexture } from './weaponIdleEffects3dModel'
 
 /** One GPU property (library.GeneratorProperty): a constant, or functions of an input. */
@@ -1270,6 +1270,14 @@ void main() {
 // lerp(raw, raw x pvExposure, exposureAmount); onyx applies the view's exposure after every
 // material, so uExposure is that lerp divided by it (`genExposure`).
 export const GEN_FRAGMENT = /* glsl */ `
+#ifdef GEN_LIT
+#ifndef LIT_NO_ENV
+#include <cube_uv_reflection_fragment>
+uniform sampler2D uEnv;
+#endif
+uniform vec3 uSunDir;
+uniform vec3 uSun;
+#endif
 uniform float uExposure;
 uniform sampler2D uBase;
 uniform sampler2D uAlpha;
@@ -1320,8 +1328,37 @@ void main() {
   float alpha = clamp(a * vColor.a * uOpts.w, 0.0, 65504.0);
   if (alpha <= 0.0) discard;
   vec3 col = max(vColor.rgb * vT3.y * rgb * (1.0 - uPal.x), 0.0) * uExposure;
+#ifdef GEN_LIT
+  // GEN_LIT_SHADERS: the albedo times the light at the particle, no emissive term. The quad's normal
+  // is the camera's back (the billboard faces the eye); the probe's irradiance at it (roughness 1)
+  // and the sun's N.L, as the lit particle pools read them (particleDraw3d ParticleLight).
+  vec3 Nb = normalize(vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]));
+#ifdef LIT_NO_ENV
+  vec3 irr = vec3(0.0);
+#else
+  vec3 irr = textureCubeUV(uEnv, Nb, 1.0).rgb;
+#endif
+  col *= irr + uSun * clamp(dot(Nb, normalize(uSunDir)), 0.0, 1.0);
+#endif
   gl_FragColor = vec4(col, alpha);
 }`
+
+/**
+ * GEN_LIT_SHADERS: particle-template generator shaders whose pixel programs light the albedo, with no
+ * emissive term. CONFIRMED (`libtool dxslice <listing> -from sample:baseMap_texture_textureIndex
+ * -comp 0 -factors`): 325f9a65's ef0b4975 and 41d7388d's 2daaed5d multiply the base by point, spot
+ * and shadowed spot lights, the sun through its cascade shadow, the air probes and sky colors, then
+ * pvExposure. They are the Frag's surface debris 62830502 (generator 1, the rock chunks 569eefdc;
+ * generator 0). SUBSTITUTIONS (the lit particle pools' own): the probe at the effect for the air
+ * probes and sky, the sun unshadowed, no cluster lights, the normal map not read (the quad faces the
+ * camera), roughness 1.
+ */
+export const GEN_LIT_SHADERS: ReadonlySet<string> = new Set(['325f9a65', '41d7388d'])
+
+/** genLit: generator `gen` is drawn lit (`GEN_LIT_SHADERS`). */
+export function genLit(gen: Pick<GeneratorEntry, 'shader'>): boolean {
+  return GEN_LIT_SHADERS.has(gen.shader)
+}
 
 interface GenPool {
   mesh: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>
@@ -1333,6 +1370,8 @@ interface GenPool {
   n: number
   /** Its program is linked (`linkThenShow`): until then the pool is written but not drawn. */
   ready: boolean
+  /** A lit pool (`genLit`): its last play's anchor, where its probe is read. */
+  at: THREE.Vector3 | null
 }
 
 const NO_OPTS: GenPlayOptions = {}
@@ -1340,6 +1379,7 @@ const POS = new THREE.Vector3()
 const ROT = new THREE.Quaternion()
 const SCL = new THREE.Vector3()
 const V = new THREE.Vector3()
+const ORIGIN = new THREE.Vector3()
 
 /**
  * GeneratorPools — the particle generators a layer draws: each play (a generator started at an
@@ -1370,7 +1410,11 @@ export class GeneratorPools {
   /** Every additive generator of this layer is kept out of the bloom (`genNoBloom`; the shield break's sparks). */
   private readonly noBloom: boolean
 
-  constructor(root: THREE.Object3D, prefix: string, collide: GenCollider | null = null, loops = false, noBloom = false) {
+  /** The scene's sun and probes the lit generators (`genLit`) read; null: they draw unlit (no light given). */
+  private readonly light: ParticleLight | null
+
+  constructor(root: THREE.Object3D, prefix: string, collide: GenCollider | null = null, loops = false, noBloom = false, light: ParticleLight | null = null) {
+    this.light = light
     this.root = root
     this.prefix = prefix
     this.collide = collide
@@ -1399,6 +1443,11 @@ export class GeneratorPools {
       // Count and visibility together: an empty pool is out of every pass (its program's full
       // setup per pass per frame otherwise), the pending link keeps it hidden while it links.
       setGeometryInstanceCount(p.mesh, p.n, p.ready)
+      // A lit pool's light, every frame: its GPU pool shares these uniforms (its plays write no p.n).
+      if (p.at && this.light) {
+        litSun(p.mesh.material, this.light.sun())
+        litEnv(p.mesh.material, this.light.envAt(p.at))
+      }
       // No array per pool per frame (`end` runs every frame for every pool).
       if (p.n) p.center.needsUpdate = p.shape.needsUpdate = p.vel.needsUpdate = p.color.needsUpdate = p.extra.needsUpdate = true
     }
@@ -1434,6 +1483,7 @@ export class GeneratorPools {
     // table below carries (beam.go's beamGenOffBlend is the same 0x64 offset and beamGenAlphaBlends
     // names the same ranks in the same order: opaque, additive, multiply, alpha_blend, ...).
     const blendEntry = particleBlendOf(gen.blend)
+    const lit = genLit(gen) && !!this.light
     const material = new THREE.ShaderMaterial({
       vertexShader: GEN_VERTEX,
       fragmentShader: GEN_FRAGMENT,
@@ -1454,7 +1504,11 @@ export class GeneratorPools {
         uOpts: { value: new THREE.Vector4(alpha ? 1 : 0, palette ? 1 : 0, I('assignRandomTexture') ? 1 : 0, flt(pg, 'particleOpacity')) },
         uPal: { value: new THREE.Vector2(flt(pg, 'inputMetallic'), 0.5) },
         uExposure: { value: 1 },
+        uSunDir: { value: new THREE.Vector3(0, 1, 0) },
+        uSun: { value: new THREE.Vector3(0, 0, 0) },
+        uEnv: { value: null },
       },
+      defines: lit ? { GEN_LIT: '', LIT_NO_ENV: '' } : {},
       transparent: true,
       depthTest: true,
       depthWrite: false,
@@ -1467,6 +1521,12 @@ export class GeneratorPools {
       blendDstAlpha: THREE.OneFactor,
     })
     drawOnce(material)
+    // A lit pool takes its probe now, before its program is linked and its GPU pool clones it: the
+    // probe's cube-UV defines are part of the program (litEnv), so they are in the warm-up's link.
+    if (lit) {
+      litSun(material, this.light!.sun())
+      litEnv(material, this.light!.envAt(ORIGIN))
+    }
     // The view's exposure is known only at draw time (the auto exposure moves it every frame).
     const override = I('useExposureOverride') !== 0
     const amount = flt(pg, 'exposureAmount')
@@ -1484,7 +1544,7 @@ export class GeneratorPools {
     }
     const pool: GenPool = {
       mesh: new THREE.Mesh(g, material), center: attr('aCenter', 3), shape: attr('aShape', 4), vel: attr('aVel', 3),
-      color: attr('aColor', 4), extra: attr('aExtra', 4), n: 0, ready: true,
+      color: attr('aColor', 4), extra: attr('aExtra', 4), n: 0, ready: true, at: lit ? new THREE.Vector3() : null,
     }
     g.instanceCount = 0
     pool.mesh.frustumCulled = false
@@ -1533,6 +1593,7 @@ export class GeneratorPools {
     // LATE POOLS line says which effect and role to prepare: a generator's name is shared by many
     // effects (4a31718a by about a dozen; Lattice, nit56 2026-12-02).
     if (made) pool.mesh.name += ` (${key.split(':').slice(0, 2).join(':')})`
+    pool.at?.setFromMatrixPosition(anchor)
     // A play of a GPU generator: its row in the generator's one pass (no CPU particles); a looping
     // play in the generator's loop pool, when this layer made one.
     const gpu = loop ? this.gpuLoop.get(gen) : this.gpu.get(gen)
