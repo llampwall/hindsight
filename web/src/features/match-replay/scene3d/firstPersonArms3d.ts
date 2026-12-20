@@ -250,6 +250,13 @@ export class FirstPersonArms3d {
   anchorMiss: string | null = null
   private armory: SpartanArmory | null = null
   private xuid: string | null = null
+  /**
+   * The model keys the load asked for (`preloadGated`): when the followed player is set or
+   * changes (`follow`), his weapon model rig of each is loaded too (`loadCarriedRigs`).
+   */
+  private readonly carriedKeys = new Set<string>()
+  /** The `window.__it3dFirstPersonRig` last published (`publishShownRig`), as one string. */
+  private shownRigNote = ''
   private readonly preparation: RigPreparation3d
   /** The match's players and teams, for every player's paint (`setPlayers`). */
   private players: readonly { xuid: string; team: number }[] = []
@@ -465,8 +472,26 @@ export class FirstPersonArms3d {
    * +5.8 s on Breaker (a87aa1a4, 2026-11-30). Before the index is read, they wait for it.
    */
   preloadGated(keys: readonly string[]): void {
-    for (const key of keys) this.gatedKeys.add(key)
+    for (const key of keys) {
+      this.gatedKeys.add(key)
+      this.carriedKeys.add(key)
+    }
     this.startPreload()
+  }
+
+  /**
+   * loadCarriedRigs: the rig the followed player draws for each carried key (`rigFor`: his weapon
+   * model's when his film names one), held by the load gate until the warm-up. `preloadGated` runs
+   * before `follow` sets the player (`preparePlayerRigs`), so it resolved every key to the default
+   * rig, and the weapon model rig was first asked for by `show`, after ready (343ac86b, 2026-12-20).
+   * After the warm-up a rig loaded here links before it can show (`linkLateRig`).
+   */
+  private loadCarriedRigs(): void {
+    if (!this.indexReady || !this.xuid) return
+    for (const key of this.carriedKeys) {
+      const rig = this.rigFor(key)
+      if (rig) this.loadRig(rig, !this.warmed)
+    }
   }
 
   /** startPreload: start the gated rig loads once the index is ready, and the recorded ones once armed, once. */
@@ -477,6 +502,8 @@ export class FirstPersonArms3d {
       if (rig) this.loadRig(rig, true)
     }
     this.gatedKeys.clear()
+    // The index arrived after the player was set: his weapon model rigs too.
+    this.loadCarriedRigs()
     if (!this.preloadArmed) return
     for (const key of this.preloadedKeys) this.loadRigFor(key)
     this.preloadedKeys.clear()
@@ -501,6 +528,18 @@ export class FirstPersonArms3d {
       this.weaponFiles.set(file, key)
     }
     return rig
+  }
+
+  /**
+   * publishShownRig sets `window.__it3dFirstPersonRig` to the rig `show` draws now (`{ xuid,
+   * weapon, file }`, plain values; null when none shows), only when it changes.
+   */
+  private publishShownRig(weapon: string | null, file: string | null): void {
+    const note = file ? `${this.xuid}|${weapon}|${file}` : ''
+    if (note === this.shownRigNote || typeof window === 'undefined') return
+    this.shownRigNote = note
+    ;(window as { __it3dFirstPersonRig?: { xuid: string | null; weapon: string | null; file: string } | null }).__it3dFirstPersonRig =
+      file ? Object.freeze({ xuid: this.xuid, weapon, file }) : null
   }
 
   private loadRigFor(key: string): void {
@@ -538,6 +577,7 @@ export class FirstPersonArms3d {
     this.armory = armory
     this.xuid = xuid
     if (change) this.preparation.changePlayer()
+    if (change) this.loadCarriedRigs()
     if (xuid && armory && !armory.pending(xuid)) this.prepareRig()
   }
 
@@ -557,12 +597,17 @@ export class FirstPersonArms3d {
     const rig = weaponKey && this.rigFor(weaponKey)
     if (!rig) {
       if (weaponKey) this.maybeRefreshIndex()
+      this.publishShownRig(null, null)
       return false
     }
     // The visible rig holds the loading screen (the first frame shows one): gated.
     this.loadRig(rig, true)
     const entry = this.entries.get(rig.file)
-    if (!entry) return false
+    if (!entry) {
+      this.publishShownRig(null, null)
+      return false
+    }
+    this.publishShownRig(weaponKey, rig.file)
     this.dressing.refresh(rig.file, entry.root)
     this.paint.refresh(rig.file, entry.root)
     entry.root.visible = true
@@ -808,7 +853,7 @@ export class FirstPersonArms3d {
 
   /** clipDuration: the length (s) of the clip the rig of weapon `key` plays for `action`, null without one. */
   clipDuration(key: string, action: string): number | null {
-    const rig = this.weapons.get(key)
+    const rig = this.rigFor(key)
     return rig ? clipOfRig(rig, action)?.durationSeconds ?? null : null
   }
 
