@@ -37,9 +37,9 @@ or INFERRED (reasoned, with what would confirm it). The detail stays in the sour
     Jordan's look before it goes on by default (it is off on main).
   - Step 2: flat uniforms parked (no family has 1.5 ms of candidate work; the eligible family is 0.9 to 2.2 ms
     inclusive). Step 3: ranked, no trim built (each under 1 ms alone). Section 13.
-  - Now: the recheck after step 1's win, `scopeLinear` on: the original control windows (Live Fire 343ac86b,
-    Aquarius, Recharge first and third person, Live Fire 84057a7d's recharge) and the GPU check, then the
-    close-out to Jordan.
+  - The recheck is done (section 13): the CPU limits Live Fire and Recharge, the GPU limits Aquarius (fill bound
+    there: pixel ratio 0.6 takes 7 of its 21 ms). The control windows draw more than in Round 4 (unexplained, see
+    section 13). **Round 5 is closed**; the next decision is Jordan's (section 13's close-out).
 
 ### Round 5 plan (joint with Codex, 2026-12-20; supersedes the Round 4 plan and the check-in below)
 
@@ -1085,4 +1085,40 @@ player's scope-in at film frames 940 to 984; the independent aiming transition i
   1 ms alone (INFERRED), the same wall as Round 4's check-in, so none is built; together, measured as one change,
   they might reach it. That is a choice for Jordan, not an earned trial.
 - **The first confirmed CPU win of 1 ms or more is step 1's** (main + HUD -1.0 to -2.1 ms in the CPU-limited
-  aiming windows, 6/6), so the original controls and the GPU check are rerun now, with `scopeLinear` on.
+  aiming windows, 6/6), so the original controls and the GPU check were rerun with `scopeLinear` on.
+
+**The recheck (CONFIRMED, `r16`, build 04d82c413, `scopeLinear` on, Round 4's seeks and film bounds, A/A + A/A
+after a warm-up each, other load 0.5 to 1.0 cores; Live Fire 343ac86b from `r14\lf343-linear`'s B windows).**
+Means of the windows in this load:
+
+| Window | fps | late | gap p95 | main + HUD | GPU | limit |
+|---|---:|---:|---:|---:|---:|---|
+| Live Fire 343ac86b fight [970, 1138) | 53.8 | 18.9% | 23.3 | 16.24 | 14.99 | CPU |
+| Live Fire 343ac86b stress [1093, 1138) | 49.6 | 39.8% | 24.3 | 17.39 | 15.61 | CPU |
+| Aquarius 139134df [23 s, film 940) | 44 to 46 | 35 to 56% | 34 to 50 | 18.7 to 19.8 | 21.0 to 21.7 | GPU |
+| Recharge 512155b9 first person | 52 to 59 | 14 to 27% | 24 to 27 | 14.5 to 16.1 | 13.5 to 14.2 | CPU, narrowly |
+| Recharge 512155b9 third person | 51 to 61 | 5 to 29% | 21 to 26 | 14.7 to 17.5 | 12.2 to 13.3 | CPU |
+| Live Fire 84057a7d recharge | 48 to 62 | 6 to 39% | 22 to 35 | 14.4 to 18.9 | 13.5 to 15.7 | CPU |
+
+- **Not comparable with Round 4's rebaseline as it stands:** the same windows (the same view, buffer and pixel
+  ratio by the records' meta) now draw more: Aquarius 320 to 407 calls and 16.0 to 21.4 M triangles (GPU 13.7-15.0
+  to 21.0-21.7), Recharge third person 375 to 495 calls, Live Fire 84057a7d 350 to 434, while Recharge first person
+  fell from 510 to 320. None of Round 5's knobs adds a draw, and the viewer commits between the two builds are
+  look tooling, tracers and trails. INFERRED: a different followed player or point of view (not in the records) or
+  rebuilt map data. Open: record the followed player in the frame record's meta, then rebaseline.
+- **Aquarius is fill bound here (CONFIRMED, `r16\aq139-half`, two pairs):** `pixelRatio 0.6` takes GPU -7.07 ms
+  (A/A 0.68), fps +13.7 (A/A 1.4), late -31 points, main + HUD -4.5 ms (the main thread was waiting on the GPU).
+  A quarter of the pixels removes 7 of 21 ms, so about 9 ms of the frame is per-pixel work and about 12 ms fixed
+  or geometry (INFERRED from the scaling). Live Fire's was the opposite in Round 4 (half the pixels barely moved
+  the frame).
+
+**Round 5 close-out.** Step 1 delivered: the scope hitch is gone in all three aiming windows (long gaps -3 to -8
+a window, gap p95 about -13 ms, main + HUD -1.0 to -2.1 ms, 6/6), the same picture within rounding; it waits on
+Jordan's look before going on by default. Step 2 parked flat uniforms (no family has 1.5 ms of candidate work).
+Step 3 found no trim that the rule can see alone. The remaining gap: Live Fire's stress segment needs about 3.3 ms
+off its mean gap (main + HUD 17.4 ms against about 14 for 60), with the main thread the limit; Aquarius needs
+about 4.5 ms off a GPU frame that is about 45% fill. Next decision (Jordan's): (a) the three small CPU trims
+measured as one change (rig refresh, outline dressing, pyramid read; about 1 ms together, INFERRED); (b) the GPU
+side at fill-bound sites (Aquarius: which passes spend the per-pixel 9 ms, one change at a time); (c) the
+OffscreenCanvas worker study, whose entry test now needs both sides' headroom, which neither has at the stress
+segment and Aquarius; or stop at the scope fix.
