@@ -51,7 +51,7 @@ import * as THREE from 'three'
 import type { ShotFxEntry } from '../model/shotFx'
 import type { ActionContext } from './actionScene3d'
 import { costEnd, costRow, costStart, type CostRow } from './effectCost3d'
-import { billHalfOf, effectDebugArmed, effectSystemHidden, noteOnceEffect, noteSystemTotals, registerEffectDebug, systemRow, type EffectDebugSystem } from './effectDebug3d'
+import { billHalfOf, effectDebugArmed, effectSystemHidden, generatorRow, noteOnceEffect, noteSystemTotals, registerEffectDebug, systemRow, type EffectDebugSystem } from './effectDebug3d'
 import { parseBodyMarkerMap, parseHeldTables, type BodyMarker } from './heldEquipment3d'
 import { IndexField, type FetchJson } from './indexField3d'
 import { blendIsAdditive, EffectFiles, meshAxisRule, nearFarOf, ParticlePools } from './particleDraw3d'
@@ -2278,6 +2278,10 @@ export class GameShotEffects {
       const gen = gens[gi]
       // `firstPerson` given (a body effect on its own holder): each generator only in its camera mode's view.
       if (firstPerson !== null && !cameraModeShown(gen.camera, firstPerson)) continue
+      // The lead's hide switch (`'<effect>:g<index>'`, effectSystemHidden) and the armed readout's row.
+      if (effectSystemHidden(fx.effect, `g${gi}`)) continue
+      const genRow = effectDebugArmed() ? generatorRow(fx.effect, gi, role, gen, gen.kind === 'particles' ? 0 : 1) : null
+      if (genRow) this.fadeRows.push(genRow)
       const at = age - Math.max(0, gen.delay?.[0] ?? 0)
       if (gen.kind === 'trail') {
         // A trail generator (the Dynamo's 970c6b2b, the Spike's f021d4cb and 544876ba, once the
@@ -2320,6 +2324,7 @@ export class GameShotEffects {
       const before = this.gens.count
       opts ??= genPlayOptions(anchor, this.ctx.cameraPosition?.(GEN_CAM) ?? null)
       this.gens.play(this.playKey(fx, role, gi, seed, rank), gen, this.files!, anchor, at, genSeed(seed, gi, rank), loop, scales.scaleA, scales.scaleB, opts)
+      if (genRow) genRow.particles = this.gens.count - before
       if (this.debugWatched) this.debugRows.push({ effect: fx.effect, system: -1, generator: gi, role, particles: this.gens.count - before })
     }
   }
@@ -2946,6 +2951,7 @@ export class GameShotEffects {
     const out = this.carried[depth]
     for (let ci = 0; ci < carriers.length; ci++) {
       const c = carriers[ci]
+      if (effectSystemHidden(fx.effect, `c${ci}`)) continue
       const ids = c.emitter.effects ?? []
       const rank = (slot + 1) * 1024 + ci * 64
       const distance = camera ? camera.distanceTo(AT.setFromMatrixPosition(this.onceFrame(c.location))) : 0

@@ -2,7 +2,7 @@
 import * as THREE from 'three'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { billHalfOf, effectDebug, effectDebugArmed, effectDebugReset, effectSystemHidden, farFadeAt, nearFadeAt, noteOnceEffect, noteSystemTotals, registerEffectDebug, systemRow } from './effectDebug3d'
+import { billHalfOf, effectDebug, effectDebugArmed, effectDebugReset, effectSystemHidden, drawLine, generatorRow, farFadeAt, nearFadeAt, noteOnceEffect, noteSystemTotals, registerEffectDebug, systemRow } from './effectDebug3d'
 import { ParticlePools, type EffectFiles } from './particleDraw3d'
 import { FN_CONSTANT, simulateOnce, type IdleSystem } from './weaponIdleEffects3dModel'
 
@@ -183,5 +183,26 @@ describe('effectSystemHidden: the per-system hide switch window.__it3dEffectHide
   it('ignores a value that is neither an array nor a Set', () => {
     g.__it3dEffectHide = '61b3e97b:6'
     expect(effectSystemHidden('61b3e97b', 6)).toBe(false)
+  })
+})
+describe('the readout and hide keys for generators and carriers', () => {
+  const g = globalThis as { __it3dEffectHide?: unknown }
+  afterEach(() => {
+    delete g.__it3dEffectHide
+  })
+  it('hides a generator g<index> and a carrier c<index> apart from the system of the same number', () => {
+    g.__it3dEffectHide = ['187ef3ed:g1', '61b3e97b:c0']
+    expect(effectSystemHidden('187ef3ed', 'g1')).toBe(true)
+    expect(effectSystemHidden('187ef3ed', 1)).toBe(false)
+    expect(effectSystemHidden('187ef3ed', 'g0')).toBe(false)
+    expect(effectSystemHidden('61b3e97b', 'c0')).toBe(true)
+    expect(effectSystemHidden('61b3e97b', 0)).toBe(false)
+  })
+  it('writes one line per row, keyed as the hide switch takes it', () => {
+    const trail = generatorRow('187ef3ed', 1, 'impact', { kind: 'trail', shader: '8e501074', name: 'b37bf530' }, 1)
+    expect(trail.system).toBe(-1)
+    expect(drawLine(trail)).toBe('187ef3ed:g1 trail 8e501074 b37bf530 n=1')
+    const smoke = { ...generatorRow('61b3e97b', 0, 'impact', { kind: 'particles' }, 0), generator: undefined, system: 6, particle: '9abe1a85', particles: 10 }
+    expect(drawLine(smoke)).toBe('61b3e97b:6 9abe1a85 n=10')
   })
 })
