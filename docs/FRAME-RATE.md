@@ -1421,10 +1421,12 @@ screensaver, two windows retaken for outside GPU use; `r6\aq139h-exact3`):**
 
 This supersedes the check-in's "proposed next" above. Every A/B below is on one build and one point of view
 (Aquarius 139134df, the `aq139h` follow in first person, 1080p, app at AboveNormal), as A/A + 6 ABBA pairs +
-A/A, scored with frames-analyze. Disturbed windows were retaken or dropped (64ce4b1d0), and no screensaver ran.
-Results are B − A; the A/A max |delta| is in brackets.
+A/A, except the lamp-shadows-off screen (A/A + 4 pairs + A/A). It was scored with frames-analyze. Disturbed
+windows were retaken or dropped (64ce4b1d0), and no screensaver ran. B is the tested change: the knob on, except
+in the lamp-shadows-off screen, where B is the shadows switched off. Results are B − A; the A/A max |delta| is
+in brackets.
 
-| A/B (B is on) | Window | GPU mean | GPU p50 | `gpu.scene` by pair | main + HUD | long gaps / tail | fps | Status |
+| A/B (B is the tested change) | Window | GPU mean | GPU p50 | `gpu.scene` by pair | main + HUD | long gaps / tail | fps | Status |
 |---|---|---:|---:|---:|---:|---:|---:|---|
 | three exact levers off vs on | heavy [758, 940) | −1.61, 6/6 (1.06) | −1.49, 6/6 (0.87) | −0.8 to −2.75, 6/6 | p95 −7.3, 5/6 (4.2) | −13, 5/6 (9); gap p95 −7.2 (5.2) | +3.8, 6/6 (5.1) | clean |
 | the same | light [2528, 2710) | −0.85, 6/6 (0.98) | −0.6, 6/6 (0.7) | −0.5 to −1.5, 6/6 | mean −0.32, 6/6 (1.34) | 0 | +0.56, 5/6 (5.7) | clean, inside A/A |
@@ -1453,8 +1455,11 @@ Results are B − A; the A/A max |delta| is in brackets.
   `pyramidLand` 'mid', `pyramidPace` 'off', `scopeLinear`.
 - **Caveats:**
   - **One map, one follow, two windows.** The light window's gains sit inside its A/A spreads.
-  - **Outside GPU load in two pairs:** in the heavy exact-three run, the first two pairs had outside GPU use of
-    7.5/2.5% and 7.0/2.3% between arms (Codex). The other pairs still improved.
+  - **Outside GPU load between arms (Codex, from the `.load.txt` files):**
+    - The separate lamp-shadows-off screen (`aq139h-shadows-now`): pairs p0 and p1 had 7.5/2.5% and 7.0/2.3%,
+      so that screen is a rough price.
+    - The heavy exact-three run: its first two pairs had 2.3/2.6% and 4.8/2.6%, so its result stands.
+    - The light exact-three run (`aq139h-exact3-w2`): pairs p2 and p3 had 7.7/2.9% and 8.0/2.9%.
   - **The knobs' off arm only reverts the map:** it restores the old path in the merged map program only.
     Players, the first-person rig and weapons always run the new lamp code, so no whole-app number was taken.
   - **The voided Round 5 recheck:** a screensaver ran through it, so its numbers stand void. The unexplained
