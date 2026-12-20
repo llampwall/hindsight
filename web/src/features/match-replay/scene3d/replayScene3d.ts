@@ -77,7 +77,7 @@ import { creerCiel, levelSkyLight, setCloudClock, skyBackgroundOf } from './ciel
 import { createSkyDome, disposeSkyDome, isSkyDome, setSkyDomeMeter } from './skyDome3d'
 import { readSkyLight } from './bakedLight'
 import { LOOK3D_DEFAULT, type Look3d } from './look3d'
-import { levelReflectionValue, type BakedLight } from './bakedLightShader'
+import { levelReflectionValue, resolveHwProbe, type BakedLight } from './bakedLightShader'
 import type { MapModel, SurfaceModel } from './mapModel'
 import { screenFamilyState, setScreenFamily } from './screenFamily3d'
 import { buildPostFx, PASS_NAMES, type PostFx3d } from './postFx3d'
@@ -303,6 +303,8 @@ export function husk(target: object): void {
 
 export class ReplayScene3d implements Replay3DExportSource {
   private readonly renderer: THREE.WebGLRenderer
+  /** The GPU filters float textures linearly (the baked probe read's hardware path needs it, `resolveHwProbe`). */
+  private readonly floatLinear: boolean
   private readonly labels = new LabelRenderer()
   private readonly scene = new THREE.Scene()
   readonly camera: THREE.PerspectiveCamera
@@ -764,6 +766,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     // One WebGLRenderer for the whole session (`sessionRenderer3d`): its compiled shader programs
     // and uploaded GPU buffers and textures survive this scene's own teardown, for the next match.
     this.renderer = attachRenderer(host)
+    this.floatLinear = this.renderer.extensions.has('OES_texture_float_linear')
     // The grouped opaque order (the `programSort` knob's on state); the renderer already draws with
     // it (`sessionRenderer3d`), this is the comparator the knob's off/on switch installs.
     this.programSortOrder = programGroupSort(rendererProgramKey(this.renderer.properties))
@@ -3097,6 +3100,9 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.lighting.setProbeVolumes(k.probeVolumes)
     // The map's shading terms (mapTerms3d): two shared uniforms written in place, no program change.
     setMapTerms(k)
+    // The baked probe read's hardware filter, only where the bound atlas filters linearly (bakedLightShader).
+    const hwProbe = resolveHwProbe(k.bakedHwProbe, this.floatLinear)
+    if (typeof window !== 'undefined') window.__it3dBakedHwProbe = hwProbe
     // Transparent double-sided materials drawn in one pass (`singlePass3d`), swept at a slow cadence.
     if (k.singlePass !== this.singlePassOn || ++this.singlePassFrames >= SINGLE_PASS_SWEEP_FRAMES) {
       sweepSinglePass(this.scene, k.singlePass)

@@ -36,6 +36,8 @@ declare global {
   interface Window {
     /** The live sky-term uniforms (shared by every grafted material), for a same-frame look. */
     __it3dSkyLight?: { uSkyTint: THREE.IUniform<THREE.Vector3>; uStaticTint: THREE.IUniform<THREE.Vector3> }
+    /** The baked probe read's mode this frame (`resolveHwProbe`): asked, effective, the bound texture's filter and type. */
+    __it3dBakedHwProbe?: HwProbeMode
   }
 }
 
@@ -398,6 +400,44 @@ export function setGlobalCubeMask(on: boolean): void {
  * Uniform writes only: no program changes, nothing runs per frame.
  */
 let liveBakedLight: BakedLight | null = null
+
+/** What `bakedHwProbe` asked for and what the bound atlas lets it do (`window.__it3dBakedHwProbe`, logged by the A/B). */
+export interface HwProbeMode { asked: boolean; effective: boolean; filter: 'linear' | 'nearest' | 'none'; type: 'float' | 'half' | 'other' | 'none'; floatLinear: boolean }
+
+/**
+ * hwProbeUsable: one hardware bilinear fetch matches the shader's four only on a texture filtered linearly at both
+ * min and mag that the GPU can filter (a float texture needs OES_texture_float_linear: without it a linear float
+ * texture is incomplete and reads as nearest at best).
+ */
+export function hwProbeUsable(t: THREE.Texture | null | undefined, floatLinear: boolean): boolean {
+  if (!t) return false
+  if (t.minFilter !== THREE.LinearFilter || t.magFilter !== THREE.LinearFilter) return false
+  return t.type !== THREE.FloatType || floatLinear
+}
+
+/**
+ * resolveHwProbe: writes `BAKED_PROBE_FILTER` from the `bakedHwProbe` knob and the texture the live baked light's
+ * `uBakedIrr` holds now (the atlas, or the occlusion's store once written), each frame. The lamp atlas is a float
+ * texture made nearest (clusteredLights appendLampData), so asked with float-linear available the atlas is
+ * switched to linear (once, re-uploaded; every texelFetch reader ignores the filter); without it the knob stays
+ * on the manual path (Codex review, Round 6).
+ */
+export function resolveHwProbe(asked: boolean, floatLinear: boolean): HwProbeMode {
+  const t = liveBakedLight?.boundAtlas
+  if (asked && t && t.type === THREE.FloatType && floatLinear && t instanceof THREE.DataTexture && t.minFilter !== THREE.LinearFilter) {
+    t.minFilter = t.magFilter = THREE.LinearFilter
+    t.needsUpdate = true
+  }
+  const effective = asked && hwProbeUsable(t, floatLinear)
+  BAKED_PROBE_FILTER.uBakedHwProbe.value = effective ? 1 : 0
+  return {
+    asked,
+    effective,
+    filter: !t ? 'none' : t.minFilter === THREE.LinearFilter && t.magFilter === THREE.LinearFilter ? 'linear' : 'nearest',
+    type: !t ? 'none' : t.type === THREE.FloatType ? 'float' : t.type === THREE.HalfFloatType ? 'half' : 'other',
+    floatLinear,
+  }
+}
 const probeGainHook = { native: PROBE_GAIN_NATIVE, forge: PROBE_GAIN_FORGE }
 if (typeof window !== 'undefined') {
   Object.defineProperty(window, '__it3dProbeGain', {
@@ -1209,6 +1249,11 @@ export class BakedLight {
     // A new map starts from the data's values, whatever the diagnostic hook set before.
     probeGainHook.native = PROBE_GAIN_NATIVE
     probeGainHook.forge = PROBE_GAIN_FORGE
+  }
+
+  /** The texture the grafted materials sample as `uBakedIrr` now: the atlas, or the occlusion's store once written. */
+  get boundAtlas(): THREE.Texture {
+    return this.uniforms.uBakedIrr.value
   }
 
   /** setProbeGain writes the shared `uProbeGain` (every grafted material, players and rig included): the diagnostic hook's path. */

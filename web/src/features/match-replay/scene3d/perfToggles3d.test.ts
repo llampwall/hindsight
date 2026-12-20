@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { BAKED_PROBE_FILTER, MAP_TERM_UNIFORMS, setMapTerms } from './mapTerms3d'
+import { MAP_TERM_UNIFORMS, setMapTerms } from './mapTerms3d'
 import { PERF_TOGGLES_DEFAULT, currentPerfToggles, exposureFreezeOn, exposureHold, installPerfToggles, readPerfToggles, shieldSurfaceOn, type PerfToggles } from './perfToggles3d'
 
 const fresh = (): PerfToggles => ({ ...PERF_TOGGLES_DEFAULT })
@@ -49,12 +49,8 @@ describe('perfToggles3d', () => {
     expect(a.toArray()).toEqual([0, 1, 0, 1])
     expect(b.toArray()).toEqual([1, 0, 1, 0])
     expect(c.toArray()).toEqual([1, 0, 0, 1])
-    expect(BAKED_PROBE_FILTER.uBakedHwProbe.value).toBe(0)
-    setMapTerms(readPerfToggles({ bakedHwProbe: true }, fresh()))
-    expect(BAKED_PROBE_FILTER.uBakedHwProbe.value).toBe(1)
     setMapTerms(fresh())
     expect([...a.toArray(), ...b.toArray(), ...c.toArray()]).toEqual(Array(12).fill(1))
-    expect(BAKED_PROBE_FILTER.uBakedHwProbe.value).toBe(0)
   })
 
   it('returns a field to its default once the console deletes it', () => {

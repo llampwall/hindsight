@@ -3,7 +3,8 @@ import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 
 import { MAX_REGIONS, packAtlas, type BakedAtlas, type BakedRegion, type CvwControls, type CvwDirect } from './bakedLight'
-import { BAKED_ROWS, BakedLight, bakedDiffuseTerms, compositeRegions, CVW_FIRST_PERSON, CVW_RCP_EQUAL, cvwDirectBrdf, cvwRcp,cvwDirectStrength, cvwDirectUniforms, cvwFlagsOf, cvwScalars,PROBE_GAIN,PROBE_GAIN_FORGE,PROBE_GAIN_NATIVE,GLOBAL_CUBE_MASK_EXPONENT,globalCubeMaskValue,setGlobalCubeMask,isForgeProbeBake,probeGainOf,loadBakedLight, playerCvwFlags, momentsWeight, packBakedRegions, regionEdgeWeight, setCvwFlags, setLevelReflection } from './bakedLightShader'
+import { BAKED_ROWS, BakedLight, bakedDiffuseTerms, compositeRegions, CVW_FIRST_PERSON, CVW_RCP_EQUAL, cvwDirectBrdf, cvwRcp,cvwDirectStrength, cvwDirectUniforms, cvwFlagsOf, cvwScalars,PROBE_GAIN,PROBE_GAIN_FORGE,PROBE_GAIN_NATIVE,GLOBAL_CUBE_MASK_EXPONENT,globalCubeMaskValue,setGlobalCubeMask,isForgeProbeBake,probeGainOf,loadBakedLight, playerCvwFlags, momentsWeight, packBakedRegions, regionEdgeWeight, setCvwFlags, setLevelReflection, hwProbeUsable, resolveHwProbe } from './bakedLightShader'
+import { BAKED_PROBE_FILTER } from './mapTerms3d'
 import { DIRECT_SPECULAR_STATEMENT } from './clusteredLightShader'
 import { installGlowMeter, setMeterGlow } from './emitterMeter3d'
 import { injectPlainRows } from './plainBatch3d'
@@ -624,6 +625,41 @@ it('gives the sun (every RE_Direct light) the game lobe on every grafted physica
     expect(s).toContain('reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseColor );')
     light.dispose()
   }
+})
+
+describe('bakedHwProbe resolves against the bound texture', () => {
+  const tex = (type: THREE.TextureDataType, filter: THREE.MagnificationTextureFilter) => {
+    const t = new THREE.DataTexture(type === THREE.FloatType ? new Float32Array(4) : new Uint16Array(4), 1, 1, THREE.RGBAFormat, type)
+    t.minFilter = t.magFilter = filter
+    return t
+  }
+
+  it('needs linear min and mag, and float-linear for a float texture', () => {
+    expect(hwProbeUsable(tex(THREE.HalfFloatType, THREE.LinearFilter), false)).toBe(true)
+    expect(hwProbeUsable(tex(THREE.FloatType, THREE.LinearFilter), false)).toBe(false)
+    expect(hwProbeUsable(tex(THREE.FloatType, THREE.LinearFilter), true)).toBe(true)
+    expect(hwProbeUsable(tex(THREE.HalfFloatType, THREE.NearestFilter), true)).toBe(false)
+    expect(hwProbeUsable(null, true)).toBe(false)
+  })
+
+  it('writes the uniform from the live atlas, switching a nearest float atlas to linear only with float-linear', () => {
+    const light = new BakedLight([], packAtlas([]), 1)
+    expect(resolveHwProbe(false, true).effective).toBe(false)
+    expect(BAKED_PROBE_FILTER.uBakedHwProbe.value).toBe(0)
+    const half = resolveHwProbe(true, false)
+    expect(half).toMatchObject({ asked: true, effective: light.boundAtlas.minFilter === THREE.LinearFilter, type: 'half' })
+    const float = tex(THREE.FloatType, THREE.NearestFilter)
+    ;(light as unknown as { uniforms: { uBakedIrr: { value: THREE.Texture } } }).uniforms.uBakedIrr.value = float
+    expect(resolveHwProbe(true, false)).toMatchObject({ effective: false, filter: 'nearest', type: 'float', floatLinear: false })
+    expect(BAKED_PROBE_FILTER.uBakedHwProbe.value).toBe(0)
+    expect(float.minFilter).toBe(THREE.NearestFilter)
+    expect(resolveHwProbe(true, true)).toMatchObject({ effective: true, filter: 'linear', type: 'float' })
+    expect(BAKED_PROBE_FILTER.uBakedHwProbe.value).toBe(1)
+    resolveHwProbe(false, true)
+    expect(BAKED_PROBE_FILTER.uBakedHwProbe.value).toBe(0)
+    light.dispose()
+    expect(resolveHwProbe(true, true)).toMatchObject({ effective: false, filter: 'none' })
+  })
 })
 
 it("grafts no lamp loop when the map doesn't publish any", () => {
