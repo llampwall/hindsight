@@ -2,8 +2,8 @@
 
 Snapshot from 2026-12-20, written when Round 5 closed and revised the same day after comparing notes with the
 Codex coordinator. A dated record: the living state is `docs/FRAME-RATE.md` (section 0 status, section 13
-results) and `docs/TODO.md` items 4b and 4c, but **two claims there are wrong** (section 5 below) and fixing
-them is restart step 0. Local paths (run data, scratch scripts, the write-up) are in Jordan's private
+results) and `docs/TODO.md` items 4b and 4c, but **two points there need correcting** (the missing `-Follow`
+is not recorded, and the Aquarius fill figure is overstated; section 5) and that is restart step 0. Local paths (run data, scratch scripts, the write-up) are in Jordan's private
 hindsight-launch folder, `FRAME-RATE-ROUND5-HANDOFF-LOCAL.md`, because this repo is public.
 
 **Restart point.** Jordan gives the start signal after the clear. Until then nothing runs. On his word, begin at
@@ -36,8 +36,9 @@ section 4 step 0. Round 6 has not started, `scopeLinear` is still off, and no co
 - Learned the hard way this round:
   - Other load ruins a run. The first scope-hold run went at 4 to 6.6 cores of other load and was redone after
     Jordan closed the other programs. Every window logs other load; above 1 core it is flagged.
-  - **A control window without `-Follow` measures someone else's view.** `recheck.ps1` passed only `-View`, so
-    the recheck followed whoever the page was on (section 5). Every control run passes `-Follow`.
+  - **A control window without `-Follow` does not fix its view.** `recheck.ps1` passed only `-View`, so its
+    follow was whatever the page held, and the record does not say who that was (section 5). Every control run
+    passes `-Follow`.
   - A gamertag went into TODO.md and had to come out before the commit. Gamertags never go in docs.
   - `dist` lives in the repo's main checkout, not in this worktree.
 
@@ -57,17 +58,20 @@ section 4 step 0. Round 6 has not started, `scopeLinear` is still off, and no co
 ## 4. Next, in order (the joint proposal with the coordinator)
 
 0. **Correct the records (docs only).** In `docs/FRAME-RATE.md` section 13 and section 0, `docs/TODO.md` 4c
-   and Jordan's Round 5 write-up: the control-window changes are the missing `-Follow` (INFERRED until step 1
-   confirms), not an unexplained build change; the "about 9 ms of Aquarius is per-pixel work" figure is a
-   confounded extrapolation with no rigorous bound (section 5) and comes out.
+   and Jordan's Round 5 write-up: the recheck omitted `-Follow` (CONFIRMED); a changed POV, and whether it
+   caused the workload drift, stay hypotheses until matched reruns; the "about 9 ms of Aquarius is per-pixel
+   work" figure is a confounded extrapolation with no rigorous bound (section 5) and comes out.
 1. **Matched controls.** Add the followed player to the frame record's meta (`replayScene3d.ts`, the meta
    object around line 3000, beside `view` and `mode`), plus a check at window start in `frames.ps1` that fails
    when the effective follow and view differ from what was asked. Add `-Follow` to `recheck.ps1` with
    `r9-rebase.ps1`'s players. Rerun the four control sites (same seeks, film bounds, build, settings).
-   Bar: aq139 back near Round 4's 325 calls and 16.2 M triangles within the A/A spread; then 4c closes as the
-   harness bug. If a mismatch remains, check assets, map cache, settings and app versions before blaming a
+   Bar: aq139 back near Round 4's 325 calls and 16.2 M triangles within the A/A spread; only then is the drift
+   attributed to the POV and 4c closed. If a mismatch remains, check assets, map cache, settings and app versions before blaming a
    build, then bisect. Keep r16's heavier Aquarius view as a second GPU stress only if two or three candidate
    follows identify it (correlate the per-frame calls and tris series); otherwise drop it.
+   **Gate for steps 2 and 3:** the matched reruns must reproduce the read and GPU pressure (long reads in long
+   gaps, GPU-limited frames) in a verified heavy view, with its follow and view recorded. If no verified view
+   reproduces it, skip steps 2 and 3 and go to step 4.
 2. **The pyramid read: a pacing experiment.** Both arms run the same pyramid, test, PBO `readPixels` issue and
    fence, and apply the same visibility flags (recorded per film frame from a reference run and replayed, or a
    short fixed representative mask); only arm A calls `getBufferSubData` and discards the result. Measure fence
@@ -75,9 +79,9 @@ section 4 step 0. Round 6 has not started, `scopeLinear` is still off, and no co
    the whole pipeline. If that knob is too invasive, fall back to a bounded cadence screen (skip the read on
    alternate fence-ready frames) with explicit staleness and draw-count checks, called inconclusive if the
    workload changes. Score six pairs against A/A, plus a second window for a win. Reject a result that shifts
-   the stall elsewhere or changes visibility. Stop rule: no move beyond A/A in 5 of 6 pairs means the read is
-   GPU backlog surfacing, and the item closes.
-3. **Split `gpu.scene`** next, on the matched Aquarius control, one change at a time.
+   the stall elsewhere or changes visibility. Stop rule: no move beyond A/A in 5 of 6 pairs means no
+   demonstrated win, and the item closes; it does not prove the read is GPU backlog.
+3. **Split `gpu.scene`** next, on the verified heavy view, one change at a time.
 4. **CPU bundle** (rig bones-only refresh, outline mesh lists, pyramid read) only where a CPU bottleneck is
    measured, such as Live Fire's busiest segment.
 
@@ -87,15 +91,16 @@ Separate from the round: when Jordan approves the scope look, set `scopeLinear` 
 
 ## 5. What is written nowhere else
 
-- **The recheck's POV was wrong (CONFIRMED in the script).** `frames.ps1` runs `theater.mjs follow` only when
+- **The recheck omitted `-Follow` (CONFIRMED in the script).** `frames.ps1` runs `theater.mjs follow` only when
   `-Follow` is given (`frames.ps1:29`); `recheck.ps1` never gave it. The record's meta holds view, mode,
-  buffer, pixel ratio and toggles but not the follow, so the runs could not show it. This is why Round 5's
-  control windows "draw more" (Aquarius [758, 940): about 325 to 408 calls, 16.15 to 21.46 M triangles). Do not
-  read the Aquarius GPU rise (13.7-15.0 to 21.0-21.7 ms) as a build regression.
+  buffer, pixel ratio and toggles but not the follow, so the actual player is unrecorded. Round 5's control
+  windows draw more (Aquarius [758, 940): about 325 to 408 calls, 16.15 to 21.46 M triangles). A changed POV is
+  a hypothesis for that, and so is any other cause, until matched reruns. Do not read the Aquarius GPU rise
+  (13.7-15.0 to 21.0-21.7 ms) as a build regression or as a POV effect yet.
 - **The Aquarius fill figure is confounded.** In `aq139-half` (pixel ratio 0.6, two pairs only), triangles fell
-  about 5% and the mean pyramid read fell 3.47 to 0.77 ms besides `gpu.scene` 15.94 to 11.32 ms: a smaller
-  buffer makes a smaller pyramid that culls differently. The "about 9 ms per-pixel" figure has no rigorous
-  bound.
+  about 5% and the mean pyramid read fell 3.47 to 0.77 ms besides `gpu.scene` 15.94 to 11.32 ms (CONFIRMED by
+  the coordinator's rescoring). That a smaller buffer's smaller pyramid culls differently, and so moved the
+  triangles, is INFERRED. Either way the "about 9 ms per-pixel" figure has no rigorous bound.
 - **Pyramid read alignment (CONFIRMED in code).** `poll()` runs inside `frame()` after the entry write
   (`mapCullPyramid3d.ts:618-621`, poll at :670), so row i+1 holds the read callback i ran; `gap[i]` is
   `raf[i] - raf[i-1]` (`frameRecord3d.ts:7`), so work in callback i shows in `gap[i+1]`. Pair `read[i+1]`
