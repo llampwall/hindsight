@@ -113,7 +113,7 @@ func (a *Arsenal) objetVariante(ctx context.Context, id uint32, groupe string, v
 }
 
 // objetVarianteForce is objetVariante with the forced region permutations given (`force`, nil:
-// none). LOCAL-CHANGE (infinite-theater-3d): split for ArmeKit (weapon_kits.go).
+// none). LOCAL-CHANGE (infinite-theater-3d): split for ArmeWeaponModel (weapon_models.go).
 func (a *Arsenal) objetVarianteForce(ctx context.Context, id uint32, groupe string, variante uint32, force VarianteModele) (*MaillageMonde, error) {
 	if g, _, ok := a.geo.Lookup(id); !ok || g != groupe {
 		return nil, fmt.Errorf("%w: %08x is not a %q tag", ErrSansModele, id, groupe)

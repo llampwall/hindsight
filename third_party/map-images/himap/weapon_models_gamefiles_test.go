@@ -2,7 +2,7 @@
 
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 
-// LOCAL-CHANGE (infinite-theater-3d): new file, the check kits of weapon_kits.go.
+// LOCAL-CHANGE (infinite-theater-3d): new file, the check weapon models of weapon_models.go.
 
 package himap
 
@@ -11,11 +11,11 @@ import (
 	"testing"
 )
 
-// TestWeaponKitsCheckKits reads the customization globals' kits and checks the kits whose region
+// TestWeaponModelsCheck reads the customization globals' weapon models and checks the ones whose region
 // counts the Library CONFIRMED (docs/SOLVED.md "Weapon customization"), each keyed by (weapon,
-// kit): the S7 and BR75 by their `weap`, the Bandit by its weap (its core is b2eb2abc). It logs whether the ranked Bandit
+// weapon model): the S7 and BR75 by their `weap`, the Bandit by its weap (its core is b2eb2abc). It logs whether the ranked Bandit
 // Evo (`weap 6acdc44d`) has a record of its own.
-func TestWeaponKitsCheckKits(t *testing.T) {
+func TestWeaponModelsCheck(t *testing.T) {
 	racine, err := DeployRoot()
 	if err != nil {
 		t.Skip(err)
@@ -33,29 +33,29 @@ func TestWeaponKitsCheckKits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	kits, armes := 0, 0
+	modeles, armes := 0, 0
 	for _, e := range recs {
 		n := 0
 		for _, th := range e.Themes {
-			n += len(th.Kits)
+			n += len(th.WeaponModels)
 		}
 		if n > 0 {
 			armes++
 		}
-		kits += n
+		modeles += n
 		cores := []uint32{}
 		for _, th := range e.Themes {
 			cores = append(cores, th.Noyau)
 		}
-		t.Logf("weap %08x cores %08x kits %d", e.Objet, cores, n)
+		t.Logf("weap %08x cores %08x weapon models %d", e.Objet, cores, n)
 	}
-	if len(recs) != 24 || kits != 108 || armes != 14 {
-		t.Errorf("%d records, %d kits on %d weapons; want 24, 108 on 14", len(recs), kits, armes)
+	if len(recs) != 24 || modeles != 108 || armes != 14 {
+		t.Errorf("%d records, %d weapon models on %d weapons; want 24, 108 on 14", len(recs), modeles, armes)
 	}
 	cases := []struct {
-		nom       string
-		arme, kit uint32
-		regions   int
+		nom          string
+		arme, modele uint32
+		regions      int
 	}{
 		{"S7 The Surgeon", 0x0a1992bc, 0x8b762ab0, 14},
 		{"S7 Skulltaker", 0x0a1992bc, 0x988a28d1, 11},
@@ -65,7 +65,7 @@ func TestWeaponKitsCheckKits(t *testing.T) {
 		{"Bandit Inferno", 0x2fb21c87, 0x5e477cd6, 11},
 	}
 	for _, c := range cases {
-		k, err := KitDeLArme(recs, c.arme, c.kit)
+		k, err := WeaponModelDeLArme(recs, c.arme, c.modele)
 		if err != nil {
 			t.Errorf("%s: %v", c.nom, err)
 			continue
@@ -75,8 +75,8 @@ func TestWeaponKitsCheckKits(t *testing.T) {
 		}
 		t.Logf("%s: perm %08x regions %08x", c.nom, k.Permutation, k.Regions)
 	}
-	if _, err := KitDeLArme(recs, 0x0a1992bc, 0x18a893e1); err == nil {
-		t.Errorf("S7 drew the BR75's Hammer kit")
+	if _, err := WeaponModelDeLArme(recs, 0x0a1992bc, 0x18a893e1); err == nil {
+		t.Errorf("S7 drew the BR75's Hammer weapon model")
 	}
 	for _, e := range recs {
 		if e.Objet == 0x6acdc44d {
