@@ -272,6 +272,10 @@ Test match: 491c8ccc (Forge CTF).
 - On a real `hindsight-setup.exe` install (0.2.10 or later), click the uninstall form through with both the keep-films and keep-sign-in answers, and check what stays under `%LOCALAPPDATA%\infinite-theater-3d`. Its silent paths are already walked (7626a24a).
 - `web/src/features/match-replay/ui/shieldBarPixels.test.ts` fails at collection when `RETICLE_SCREENS_JSON` is unset: it calls `shieldBarQuads` on a null part (about line 66). Guard it.
 - A forced `WEBGL_lose_context` loss never restores and ends on the Ctrl+R message, so the host relaunch path is tested only by a real GPU-process restart. Find a way to test it.
+- `theater.mjs look` (branch `feat/look`, `cameraLook3d.ts`) is not run live yet: check a shot, a player, a point and `object:weaponPad` on an arena match, and that a look during the map intro leaves the film paused at the asked time.
+- `look`'s "inside geometry" test is a 0.08 u ray in each axis direction (a camera against a surface); a camera deep inside a solid is caught only by the two-way sight cast to the subject. A true containment test would need the caster to report the face side.
+- `look`'s `object:` kinds are only `weaponPad` (`doc.weaponPads` with a z; the weapon point is 0.35 u above the pad, INFERRED). Add equipment pads and objectives from what the page already places.
+- The theater skill (user level, not in the repo) still teaches `goto --look` for framing: point it at `theater.mjs look` and say `goto` is for an explicit pose only.
 - Last of all: translate the remaining French comments, identifiers, log lines, test names and strings in our code and changed `third_party/` code (upstream text stays; 34 files still have accented letters), then confirm a repo-wide search for French words and accents is empty outside upstream files.
 
 ## Unmerged branches
