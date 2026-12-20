@@ -1,104 +1,141 @@
 # Handoff: hindsight-opus, frame-rate lead, 2026-12-20
 
-Snapshot from 2026-12-20, written when Round 5 closed. A dated record: the living state is
-`docs/FRAME-RATE.md` (section 0 status, section 13 results) and `docs/TODO.md` items 4b and 4c. Local
-paths (run data, scratch scripts) are in Jordan's private hindsight-launch folder,
-`FRAME-RATE-ROUND5-HANDOFF-LOCAL.md`, because this repo is public.
+Snapshot from 2026-12-20, written when Round 5 closed and revised the same day after comparing notes with the
+Codex coordinator. A dated record: the living state is `docs/FRAME-RATE.md` (section 0 status, section 13
+results) and `docs/TODO.md` items 4b and 4c, but **two claims there are wrong** (section 5 below) and fixing
+them is restart step 0. Local paths (run data, scratch scripts, the write-up) are in Jordan's private
+hindsight-launch folder, `FRAME-RATE-ROUND5-HANDOFF-LOCAL.md`, because this repo is public.
+
+**Restart point.** Jordan gives the start signal after the clear. Until then nothing runs. On his word, begin at
+section 4 step 0. Round 6 has not started, `scopeLinear` is still off, and no code was changed after
+672991c19.
 
 ## 1. Role and responsibilities
 
-- **Owns:** frame-rate work on the viewer (Round 5 and whatever round Jordan picks next), the perf
-  measurement tools (`tools/perf-probes/frames.ps1`, `frames-ab.ps1`, `framesLib.mjs`,
-  `frames-analyze.mjs`, `f16upload.js`) and the perf knobs in
+- **Owns:** frame-rate work on the viewer, the perf measurement tools (`tools/perf-probes/frames.ps1`,
+  `frames-ab.ps1`, `framesLib.mjs`, `frames-analyze.mjs`, `f16upload.js`) and the perf knobs in
   `web/src/features/match-replay/scene3d/perfToggles3d.ts`.
-- **Does not own:** looks and map parity, weapons, Library decoding, releases. Peer sessions commit to
-  `main` all the time (a push was rejected once this round for that reason).
-- **Coordinator:** Jordan's Codex session ("Astra") relayed the Round 5 go and agreed the plan with
-  this session. Jordan gives the go for each round.
+- **Does not own:** looks and map parity, weapons, Library decoding, releases. Peer sessions commit to `main`
+  all the time (a push was rejected once this round for that reason).
+- **Coordinator:** Jordan's Codex session ("Astra"). It relayed the Round 5 go, agreed the plan, rescored the
+  Round 5 data and agreed the proposal in section 4. Jordan gives the go for each round.
 - **Shared resources:** Jordan's app on CDP 9333 (`dist\hindsight.exe`), one at a time. Check running
   `hindsight*` processes right before any install or launch, and close what you open with
   `node tools/theater.mjs close`.
 
 ## 2. Standing rules
 
-- Jordan's go for Round 5, relayed verbatim: "alright, can you have hindsight-opus update FRAME-RATE.md
-  with the revised plan and get started on round 5? i'd like it to just keep moving through the plan."
-- The plan's own rules: decide on matched live playback with GL capture off; keep the CPU-limited
-  window safeguard; stop a losing experiment at its gate; no broad port, worker migration or Rust
-  rewrite in this round; leave visual decisions pending and keep moving.
+- Jordan's go for Round 5, relayed verbatim: "alright, can you have hindsight-opus update FRAME-RATE.md with the
+  revised plan and get started on round 5? i'd like it to just keep moving through the plan."
+- The plan's rules: decide on matched live playback with GL capture off; keep the CPU-limited window safeguard;
+  stop a losing experiment at its gate; no broad port, worker migration or Rust rewrite; leave visual decisions
+  pending and keep moving.
 - Decision rule: about 1 ms, or a late-frame cut beyond the A/A spread, in 5 of 6 counterbalanced pairs,
-  confirmed in a second window. Schedule: A/A, six A/B pairs, A/A in one load.
+  confirmed in a second window. Schedule: A/A, six A/B pairs, A/A in one load. Judge long gaps, late share,
+  mean gap and GPU separately: a win in one that moves a stall elsewhere is not a win.
 - Learned the hard way this round:
-  - Other load ruins a run. The first scope-hold run went at 4 to 6.6 cores of other load (a backup,
-    7z) and had to be redone. Every window logs other load; above 1 core it is flagged. Jordan then
-    closed the other programs and stopped FreeFileSync, and the repeat ran at 0.4 to 1.4 cores.
+  - Other load ruins a run. The first scope-hold run went at 4 to 6.6 cores of other load and was redone after
+    Jordan closed the other programs. Every window logs other load; above 1 core it is flagged.
+  - **A control window without `-Follow` measures someone else's view.** `recheck.ps1` passed only `-View`, so
+    the recheck followed whoever the page was on (section 5). Every control run passes `-Follow`.
   - A gamertag went into TODO.md and had to come out before the commit. Gamertags never go in docs.
   - `dist` lives in the repo's main checkout, not in this worktree.
 
 ## 3. State right now
 
-- **Branch:** `perf/round5` in worktree `.worktrees/fr-measure`, equal to `origin/main` at the handoff
-  commit (CONFIRMED, `git rev-parse`). Nothing is unmerged. The tree also holds untracked `node_modules/`
-  and `web/tsconfig.check.json`, which are not this session's.
-- **dist:** `dist\hindsight.exe` is a build of main 45f172b95 (CONFIRMED, packaged and copied
-  2026-12-20 05:00 PST). The previous build is `hindsight.exe~`. No app is running (CONFIRMED,
-  `Get-Process` empty after `theater.mjs close` on PID 306652).
-- **Knobs on main, all off by default:** `scopeLinear` (the step 1 fix), `scopeHold` and
-  `drawFamilies` (measurement only). The record columns for scope paint, uploads and the pyramid read
-  are on main too.
-- **No agents or workers running.** The Qwen lane refused both times this round (BLOCKED, no coding
-  lane), so builders were Opus agents; their worktrees are merged.
-- **Environment:** nothing was changed on the machine. The app was run at AboveNormal priority for
-  measurement, as the measurement rules ask.
-- **Write-up for Jordan:** the Claude Doc "Hindsight frame rate, Round 5 results" (link in the
-  local companion).
+- **Branch:** `perf/round5` in worktree `.worktrees/fr-measure`, pushed and equal to `origin/main` at this
+  commit. Nothing is unmerged. Untracked `node_modules/` and `web/tsconfig.check.json` are not this session's.
+- **dist:** `dist\hindsight.exe` is a build of main 45f172b95 (CONFIRMED, packaged and copied 2026-12-20 05:00
+  PST); the previous build is `hindsight.exe~`. No app is running (CONFIRMED, `Get-Process` empty after
+  `theater.mjs close` on PID 306652).
+- **Knobs on main, all off by default:** `scopeLinear` (the step 1 fix), `scopeHold` and `drawFamilies`
+  (measurement only). Record columns for scope paint, uploads and the pyramid read are on main.
+- **No agents or workers running.** The Qwen lane refused both times this round (BLOCKED, no coding lane);
+  builders were Opus agents and their worktrees are merged.
+- **Environment:** nothing changed on the machine.
 
-## 4. In flight and next, in order
+## 4. Next, in order (the joint proposal with the coordinator)
 
-1. **Jordan's look at the scope (pending).** When he says it looks right, set `scopeLinear` to true in
-   `PERF_TOGGLES_DEFAULT`. Bar: no new late links on a scope-in (`theater.mjs links`), and the
-   targeted tests (`vitest related` on `perfToggles3d.ts`, `reticleScreens.ts`, `hudLight3d.ts`).
-2. **Jordan's next decision** (FRAME-RATE.md section 13 close-out): (a) the three small CPU cuts
-   measured as one change; (b) the GPU side where pixels are the limit (Aquarius); (c) the worker
-   study; (d) stop. Recommended: (b) for 60 on Aquarius, (a) if Live Fire matters more.
-3. **TODO 4c before any new baseline:** put the followed player (and camera mode) in the frame record's
-   meta (`frameRecord3d.ts`), then rebaseline the control windows. Bar: two runs of one window name the
-   same player, and the call counts agree within the A/A spread.
+0. **Correct the records (docs only).** In `docs/FRAME-RATE.md` section 13 and section 0, `docs/TODO.md` 4c
+   and Jordan's Round 5 write-up: the control-window changes are the missing `-Follow` (INFERRED until step 1
+   confirms), not an unexplained build change; the "about 9 ms of Aquarius is per-pixel work" figure is a
+   confounded extrapolation with no rigorous bound (section 5) and comes out.
+1. **Matched controls.** Add the followed player to the frame record's meta (`replayScene3d.ts`, the meta
+   object around line 3000, beside `view` and `mode`), plus a check at window start in `frames.ps1` that fails
+   when the effective follow and view differ from what was asked. Add `-Follow` to `recheck.ps1` with
+   `r9-rebase.ps1`'s players. Rerun the four control sites (same seeks, film bounds, build, settings).
+   Bar: aq139 back near Round 4's 325 calls and 16.2 M triangles within the A/A spread; then 4c closes as the
+   harness bug. If a mismatch remains, check assets, map cache, settings and app versions before blaming a
+   build, then bisect. Keep r16's heavier Aquarius view as a second GPU stress only if two or three candidate
+   follows identify it (correlate the per-frame calls and tris series); otherwise drop it.
+2. **The pyramid read: a pacing experiment.** Both arms run the same pyramid, test, PBO `readPixels` issue and
+   fence, and apply the same visibility flags (recorded per film frame from a reference run and replayed, or a
+   short fixed representative mask); only arm A calls `getBufferSubData` and discards the result. Measure fence
+   retirement and read incidence per frame. The existing `mapCullState.frozen` is not a substitute: it skips
+   the whole pipeline. If that knob is too invasive, fall back to a bounded cadence screen (skip the read on
+   alternate fence-ready frames) with explicit staleness and draw-count checks, called inconclusive if the
+   workload changes. Score six pairs against A/A, plus a second window for a win. Reject a result that shifts
+   the stall elsewhere or changes visibility. Stop rule: no move beyond A/A in 5 of 6 pairs means the read is
+   GPU backlog surfacing, and the item closes.
+3. **Split `gpu.scene`** next, on the matched Aquarius control, one change at a time.
+4. **CPU bundle** (rig bones-only refresh, outline mesh lists, pyramid read) only where a CPU bottleneck is
+   measured, such as Live Fire's busiest segment.
+
+Separate from the round: when Jordan approves the scope look, set `scopeLinear` true in `PERF_TOGGLES_DEFAULT`
+(bar: no new late links on a scope-in, `vitest related` on `perfToggles3d.ts`, `reticleScreens.ts`,
+`hudLight3d.ts`).
 
 ## 5. What is written nowhere else
 
-- **`theater.mjs eval` takes ONE expression.** A string with `;` sets nothing and reports no error.
-  Use one assignment per eval and read the knob back (`eval "window.__it3dPerfToggles.scopeLinear"`)
-  before a run. (Now also in FRAME-RATE.md section 13.)
-- **After every install the defaults check fails** until `node tools/theater.mjs defaults on
-  --resolution 1080p` is run. `recheck.ps1` does that per site.
-- **`theater.mjs profile` used to overwrite `window.__it3dFrames`**, so every recording after a
-  profile failed until a reload. Fixed in 3a1ba4296; a page opened before that build still has it.
-- **The record's meta carries the view mode, buffer size, pixel ratio and every toggle**, but not the
-  followed player. That is why the Round 4 against Round 5 control windows cannot be compared
-  (TODO 4c). Do not read the Aquarius GPU rise (13.7-15.0 to 21.0-21.7 ms) as a regression of the
-  build: it comes with 25% more triangles in the same view. INFERRED: a different followed player, not
-  shown.
-- **Draw-family names do not show in CPU profiles** (V8 inlines the wrappers). Use the census's
-  per-draw times, `drawCensus3d.ts` `familyTotals`.
-- **Mapping a profile to source:** build the same commit unminified and map each sample through its
-  `index-*.js.map`; `prof-map.mjs` in the scratch folder does it. Without that, minified names hide
-  `placeAvatars`, the rig refresh and the outline pass.
-- **The scope paint's slow part is a read-back stall, not pixels:** about 13 ms a read for about
-  0.15 Mpx. Any other float16 `willReadFrequently` layer read every frame will behave the same
-  (INFERRED from the scope numbers).
-- **Trust levels:** step 1's results are solid (6/6 in three windows, low other load). Step 3's
-  savings per cut are profile estimates, not measured (INFERRED). Recharge first person is CPU limited
-  only narrowly (main 14.5 to 16.1 against GPU 13.5 to 14.2), so a GPU change can show there.
+- **The recheck's POV was wrong (CONFIRMED in the script).** `frames.ps1` runs `theater.mjs follow` only when
+  `-Follow` is given (`frames.ps1:29`); `recheck.ps1` never gave it. The record's meta holds view, mode,
+  buffer, pixel ratio and toggles but not the follow, so the runs could not show it. This is why Round 5's
+  control windows "draw more" (Aquarius [758, 940): about 325 to 408 calls, 16.15 to 21.46 M triangles). Do not
+  read the Aquarius GPU rise (13.7-15.0 to 21.0-21.7 ms) as a build regression.
+- **The Aquarius fill figure is confounded.** In `aq139-half` (pixel ratio 0.6, two pairs only), triangles fell
+  about 5% and the mean pyramid read fell 3.47 to 0.77 ms besides `gpu.scene` 15.94 to 11.32 ms: a smaller
+  buffer makes a smaller pyramid that culls differently. The "about 9 ms per-pixel" figure has no rigorous
+  bound.
+- **Pyramid read alignment (CONFIRMED in code).** `poll()` runs inside `frame()` after the entry write
+  (`mapCullPyramid3d.ts:618-621`, poll at :670), so row i+1 holds the read callback i ran; `gap[i]` is
+  `raf[i] - raf[i-1]` (`frameRecord3d.ts:7`), so work in callback i shows in `gap[i+1]`. Pair `read[i+1]`
+  with `gap[i+1]`.
+- **Why a read takes over 10 ms after the fence passed (INFERRED).** Chrome's `clientWaitSync(…, 0, 0)` reads a
+  cached status; `getBufferSubData` is a blocking round trip to the GPU process, which first works through its
+  queue, including present backpressure when the GPU is the limit.
+- **The coordinator's rescoring of r16/aq139 [758, 940), four 1080p controls (CONFIRMED by it, not rerun
+  here):** mean read 4.44 ms, p95 24.2; 118 of 134 gaps over 33.33 ms include a read over 10 ms. Of those 118,
+  only 9 have any whole-GPU sample over 33.33 ms on issue rows i-1 to i+1; on row i itself 64 are sampled,
+  median 21.49 ms, 8 over 33.33. Gap medians around them are 14.5 / 41.7 / 14.8 ms: a late frame then an early
+  one, a pacing hiccup more than lost throughput. The GPU timer alternates frames, so spikes can be missed.
+  Across the four runs mean reads rose 2.16 to 5.71 ms while fps rose 44.2 to 45.9 (four runs; weak). Live Fire
+  fight reads are about 0.44 ms. Steady state on Aquarius leaves almost no bubble (GPU 21.0 to 21.7 ms against
+  a 22 to 23 ms gap). Reading: this supports a pacing experiment, not proof of lost throughput.
+- **A replay comparison is clean enough with caveats.** The film is deterministic: the same follow, view, seek
+  and film bounds give the same camera path by film time. What still differs: which film frames get drawn
+  depends on fps, and the cull answer's lag is counted in frames, so a slower run culls from staler answers.
+  Scoring by film segment and the A/A spread cover most of it; replayed visibility flags (step 2) remove it.
+- **`theater.mjs eval` takes ONE expression.** A string with `;` sets nothing and reports no error. Read a knob
+  back before a run. (Also in FRAME-RATE.md section 13.)
+- **After every install the defaults check fails** until `node tools/theater.mjs defaults on --resolution
+  1080p` runs. `recheck.ps1` does that per site.
+- **`theater.mjs profile` used to overwrite `window.__it3dFrames`** (fixed in 3a1ba4296; a page opened on an
+  older build still has it).
+- **Draw-family names do not show in CPU profiles** (V8 inlines the wrappers): use the census's
+  `familyTotals`. A profile names our functions only through the same commit's unminified sourcemap.
+- **Trust levels:** step 1's scope results are solid (82 to 6 long gaps pooled over the three aiming windows by
+  the coordinator's rescoring; 6/6 in each). Step 3's per-cut savings are profile estimates (INFERRED). Recharge
+  first person is CPU limited only narrowly.
 
 ## 6. Said and not done
 
-- The coordinator was not sent the Round 5 close-out by this session (INFERRED from this session's
-  record). Jordan has it in chat and in the write-up.
-- `scopeLinear` on by default waits on Jordan's look (item 1).
+- Restart step 0: the corrections to FRAME-RATE.md, TODO 4c and the write-up were held back on the
+  coordinator's instruction to change handoff docs only in this turn.
+- `scopeLinear` on by default waits on Jordan's look.
 
 ## 7. Open with Jordan
 
-- **The scope look:** sent the comparison and before/after shots. No answer yet.
-- **The next round's choice (a to d):** asked in the close-out, no answer yet. His last words on the
-  round were the go quoted in section 2.
+- **The scope look:** comparison and before/after shots sent; no answer yet.
+- **Start signal:** he clears this context, then says when to begin at section 4 step 0. Section 4 is the
+  proposal agreed between this session and the coordinator, which recommends it in place of the close-out's
+  options (a) to (d). Jordan has not approved it yet; his start signal is that approval.
