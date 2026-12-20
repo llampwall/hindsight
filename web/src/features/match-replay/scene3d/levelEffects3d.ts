@@ -17,7 +17,7 @@ import { warmDrawn } from './compileReady3d'
 import type { MotionTrigger } from './mapMotion3d'
 import { lightAge, lightAt, lightSeed } from './shotLights3d'
 import { toThree } from './tracks3d'
-import { Trails } from './trailGenerators3d'
+import { staticPath, Trails } from './trailGenerators3d'
 import type { ReplayFlagCarryReady, ReplayWeaponPadReady } from '@/lib/replay/replayNormalize'
 import { flagSpanAt, homeAnchorOf } from '../layers/flagCarriesLayer'
 import { flagBannerInk } from './flagBanner3d'
@@ -1379,7 +1379,7 @@ export class LevelEffects3dLayer implements ActionLayer3d {
         for (let j = 0; j < generators.length; j++) {
           const g = generators[j]
           if (g.kind === 'particles' && g.camera !== 1) this.gens.play(`${i}:${j}`, g, files, anchor, fxAge - Math.max(0, g.delay?.[0] ?? 0), genSeed(seed, j, 0), once === null)
-          else if (g.kind === 'trail' && g.camera !== 1) this.trails.play(`${i}:${j}`, g, anchor, fxAge, { scaleA: 1, scaleB: 1 }, genSeed(seed, j, 0))
+          else if (g.kind === 'trail' && g.camera !== 1) this.trails.play(`${i}:${j}`, g, anchor, fxAge, { scaleA: 1, scaleB: 1 }, genSeed(seed, j, 0), staticPath(anchor)) // a placed effect does not move: a seek re-lays it from the time alone
         }
         // The effects' cheap lights are held back (`it3d.levelEffectLights` = '1' draws them): drawn as
         // inverse-square point lights, Recharge's battery light f84feaa1 (up to 20, 0.5 unit radius,

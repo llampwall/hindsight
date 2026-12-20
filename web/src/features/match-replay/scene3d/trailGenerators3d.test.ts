@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
-import { trailEmit, trailStart, trailUpdate, Trails } from './trailGenerators3d'
+import { carriedPath, staticPath, trailEmit, trailStart, trailUpdate, Trails } from './trailGenerators3d'
 
 const inputs = { scaleA: 1, scaleB: 1 }
 const material = () => ({ ints: { max_count: 32 }, floats: { lifetime: [1], maxSegmentLength: [1], maxTrailLength: [100], initialSegmentWidth: [1] }, properties: {}, functions: [], colors: [], uv: 'distance', textures: { baseMap: { file: 'test', layers: 1 } } })
@@ -93,6 +93,17 @@ describe('trail replay', () => {
     })
     expect(b.total).toBeCloseTo(a.total, 6)
     played.dispose(); seeked.dispose()
+  })
+
+  it('moves a carried emitter by its carrier\'s track, and skips where the track has no point', () => {
+    const world = new THREE.Matrix4().makeTranslation(100, 0, 0)
+    const anchor = new THREE.Matrix4().makeTranslation(105, 1, 0) // the marker at age 2, 1 u above the carrier
+    const path = carriedPath(anchor, world, 2, (a, out) => { if (a < 1) return false; out.set(a, 0, 0); return true })
+    const out = new THREE.Matrix4()
+    expect(path(0.5, out)).toBe(false)
+    expect(path(1.5, out)).toBe(true)
+    expect(new THREE.Vector3().setFromMatrixPosition(out).toArray()).toEqual([104.5, 1, 0])
+    expect(staticPath(anchor)(7, out) && new THREE.Vector3().setFromMatrixPosition(out).toArray()).toEqual([105, 1, 0])
   })
 
   it('keeps a strip with the plays\' program key, outside the scene, after every play has ended', () => {

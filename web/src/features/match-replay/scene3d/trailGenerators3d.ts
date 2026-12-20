@@ -28,6 +28,31 @@ export type EmitterPath = (age: number, out: THREE.Matrix4) => boolean
 export const STRIP_RESIM_STEP = 1 / 60
 export const STRIP_RESIM_MAX = 4
 
+/** staticPath: an emitter that does not move (a level effect's): `anchor` at every age. */
+export function staticPath(anchor: THREE.Matrix4): EmitterPath {
+  const m = anchor.clone()
+  return (_age, out) => { out.copy(m); return true }
+}
+
+/**
+ * carriedPath: an emitter carried by something with a track (a player, a projectile): `anchor` (its
+ * world frame at age `now`) moved by how far the carrier's point (`at`, in the space of the world
+ * matrix `world`) is from where it is at `now`. The frame's turn is the one at `now` (INFERRED: a
+ * marker's own swing about the carrier is not re-posed). False where the carrier has no point.
+ */
+export function carriedPath(anchor: THREE.Matrix4, world: THREE.Matrix4, now: number, at: (age: number, out: THREE.Vector3) => boolean): EmitterPath {
+  const m = anchor.clone(), w = world.clone(), base = new THREE.Vector3(), p = new THREE.Vector3()
+  let known: boolean | null = null
+  return (age, out) => {
+    if (known === null) known = at(now, base) && (base.applyMatrix4(w), true)
+    if (!known || !at(age, p)) return false
+    p.applyMatrix4(w).sub(base)
+    out.copy(m)
+    out.elements[12] += p.x; out.elements[13] += p.y; out.elements[14] += p.z
+    return true
+  }
+}
+
 /**
  * stripResim: the ages a strip play reset at `now` re-simulates (its start, then each step, `now`
  * last), [now] alone when `now` is at or before the start. Bounded: at most STRIP_RESIM_MAX /
