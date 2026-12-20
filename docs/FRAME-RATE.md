@@ -557,6 +557,18 @@ The HUD still costs about 20 fps at the recharge and is behind most of the p95 t
 -18.8 ms). At Recharge 649 s and Live Fire 30 s the frame without the HUD is still near 50 fps: the 3D frame's own
 main thread (section 10's profile) is the next limit there.
 
+**The frame without the HUD at the two controls that stay near 50 fps** (unminified main 518440dc8, the
+defaults, `hudHold` on, 5 s profiles, CONFIRMED, scratchpad `r5\prof-held-*.cpuprofile`): Recharge 649 s 36.0 fps
+and Live Fire 343ac86b 30 s 29.0 fps under the profiler, main thread 80 to 83% busy. Per 5 s: the 3D draw
+(`cutMap`) 2,756 / 2,787 ms, of which the scene pass 1,453 and the after-occlusion pass (`withLightsDark`, the
+particles and see-through surfaces) 692 / 608, plus its list walk (`moveAfterAoObjects`) 136; the frame's
+effects `update` 779 / 919; `placeAvatars` 443 / 519. In the after-occlusion pass `setProgram` is 360 of 692 ms
+(the uniform `upload` 162, `getProgram` 66). The census at Live Fire 32 s: 486 draws over 12 passes, the scene 254
+with 58 program switches, after-occlusion 128 with 81 (three sorts see-through draws back to front, so programs
+alternate; most of them are additive particles, whose order does not change the sum). three's own per-draw work is
+about 27 to 31 us a draw under the profiler, about 10 ms of the frame over those 380 draws: the largest repeatable
+cost left once the HUD is fixed.
+
 **Next (by the plan):** section 6's HUD branch, the shield screen on the renderer's own context through
 `setSurface` (knob `shieldSurface`, off by default), measured against the current path and `hudHold` at 84057a7d
 159 s and 343ac86b 30 s. After it, `setProgram` (the materials branch) and the meter's draws spread over frames,
