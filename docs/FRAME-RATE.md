@@ -1057,6 +1057,11 @@ player's scope-in at film frames 940 to 984; the independent aiming transition i
 - The named wrappers (`drawFamilies`) do not survive the profiler: V8 inlines the tiny `rbd*` methods and the
   family switch, so the samples land on the wrapper's own frame and three's (CONFIRMED, `r15\fight-families.cpuprofile`:
   no `rbd*` node; the bundle holds the names). The census's per-draw times give the family totals instead.
+- `theater.mjs eval` takes one expression. A multi-statement string (`a = 1; b = 2`) fails without an error and sets
+  nothing, so the first "knob on" profile of this step ran with the knob off (CONFIRMED, rerun with one assignment
+  per eval). Read a knob back before trusting a run made with it.
+- The profile needs the bundle's own sourcemap to name our functions: build the same commit unminified, then map
+  each sample's line and column through `index-*.js.map` (the bundle bytes match, so the positions do).
 - **Family totals (CONFIRMED, five census frames playing the fight from 32 s, `r15\census-families.jsonl`;
   inclusive `renderBufferDirect` ms of one frame, the census's own wrapper included, so upper bounds):** eligible
   85 to 134 draws, 0.9 to 2.2 ms (median 1.5); batched 91 to 157, 1.2 to 2.6 (1.4); skinned 86 to 190, 1.0 to 2.7
