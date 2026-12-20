@@ -25,7 +25,10 @@ or INFERRED (reasoned, with what would confirm it). The detail stays in the sour
   gap p95 -5.5 ms). Step 4 stopped (instanced runs: 77% fewer entries, no gain). The traces place the unplaced
   time (browser frame work about 1.6 ms, GC 0.2 ms; the swing did not recur and is not GC). Step 5: no worker
   (the camera-free evaluation is at most about 1.5 ms before its handoff). Step 7 held (the GPU is not the
-  frame's limit). Next: step 6, the WebGPU screen (three's render is about 10 ms of the frame's main thread).
+  frame's limit). Step 6 stopped: the fight frame's GL calls issued leanly cost 1.0 to 1.6 ms of main thread
+  against about 10 to 14 ms through three's renderer, so the cost is the script that works out each call, not
+  the API, and WebGPU cannot save 3 ms. Round 4 is complete; the lever it points to is RETAINED-RENDERER.md's
+  plan A with per-draw values in flat arrays (section 12).
 
 ### Round 4 plan (joint with Codex, 2026-12-19 about 23:00 Pacific; supersedes the check-in's moves below)
 
@@ -858,3 +861,35 @@ warm-up also took 210 s (one 85 s task, 14.6 GB peak) against about 8 s on main,
 - **Where the main thread goes (the profile's totals, per frame):** three's `render` about 10 ms (of it
   `renderBufferDirect` 6.6 ms), `placeAvatars` 3.1, the effects `update` 2.4, the scene graph's
   `updateMatrixWorld` about 0.7 self. Step 6 is aimed at the first.
+
+**Step 6, the WebGPU screen: stopped (CONFIRMED, `r13`, trial build of `perf/round4-screen` a9a7c6a0d, the same
+sites, the defaults, AboveNormal).** `window.__it3dDrawCapture = { frames: 30 }` records the viewer's whole WebGL
+call stream for 30 playing fight frames (`drawCapture3d.ts`: every state, uniform, texture, upload and draw call,
+GL objects as ids, sizes instead of values); `window.__it3dReplayScreen.run({ renderer: 'all' })`, paused, replays
+that stream on its own 1080p canvas with trivial shaders, degenerate geometry and dummy textures three ways
+(`replayScreen3d.ts`): the same calls on lean WebGL, the same state changes translated to hand-written WebGPU
+(pipelines, bind groups, one uniform `writeBuffer` a frame with dynamic offsets, passes), and that WebGPU with
+render bundles reused while a pass segment is unchanged. Submission main-thread ms a frame, medians (p90 in the
+logs); the live column is the same render window in the viewer, with the capture's own overhead:
+
+| Capture | Draws, GL calls a frame | Live window | Lean WebGL | WebGPU | WebGPU + bundles |
+|---|---|---|---|---|---|
+| Aquarius 139134df, 3 captures | 331, about 5,000 (54,000 multi-draw entries) | 25.2, 11.7, 9.9 | 1.1, 1.6, 1.5 | 12.9, 14.6, 13.6 | 14.2, 14.3, 15.3 |
+| Live Fire 343ac86b, 2 captures | about 590, about 7,700 | 14.0, 11.1 | 1.0, 1.3 | 13.4, 9.5 | 10.5, 10.5 |
+
+No GL or GPU validation errors in any run. The gate (WebGPU at 50% or less of matched WebGL and 3 ms or more
+saved) cannot pass: the matched lean WebGL submission is itself 1.0 to 1.6 ms, so no API can save 3 ms of it. The
+WebGPU replay is slower here because the map batches' multi-draws become one `drawIndexed` per entry (about
+54,000 a frame; WebGPU has no multi-draw), and bundles rebuild on most segments (60 a frame) because the passes'
+contents change frame to frame; a real port would move those batches to GPU culling and indirect draws, which
+would not change the verdict.
+
+**What it says (the main finding of Round 4):** the GL calls a fight frame makes cost 1.0 to 1.6 ms of main thread
+when issued leanly (about 2 to 5 us a draw with all its state); the same calls cost about 10 to 14 ms coming out
+of three's renderer and our render step. So the main thread pays for the JavaScript that works out each call
+(three's per-draw lookups, uniform walks and refreshes, its scene walks), not for WebGL. The lever is a draw
+path whose per-frame script comes close to the replay's: retained draw lists with each draw's uniform values held
+in flat arrays that change only when the data changes (RETAINED-RENDERER.md plan A, its pieces 2 to 5), not a new
+graphics API. This revises plan A's 2 to 4 ms ceiling, which assumed the replayed state changes themselves were
+the cost (INFERRED: up to about 8 to 12 ms of the render window is above the lean floor; what a real path must
+still compute, moving objects' matrices and changing uniforms, comes out of that).

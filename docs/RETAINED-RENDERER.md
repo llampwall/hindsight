@@ -185,6 +185,26 @@ The same retained design on WebGPU, which this WebView2 (version 158) exposes on
 - A carries straight into B: the records, the shared/per-material split and the per-program frame data are the
   bind-group layout B needs. B starts when A is on by default and the frame is GPU-bound again.
 
+## The lean floor of a whole frame (Round 4 step 6, 2026-12-20)
+
+FRAME-RATE.md section 12 captured the viewer's whole WebGL call stream for 30 fight frames
+(`__it3dDrawCapture`, `drawCapture3d.ts`) and replayed the same calls leanly (`__it3dReplayScreen.run`,
+`replayScreen3d.ts`; trivial shaders, degenerate geometry, dummy textures): 1.0 to 1.6 ms of main thread a frame
+(about 2 to 5 us a draw with all its state) against about 10 to 14 ms for the same render window in the viewer.
+CONFIRMED as measured, five captures on Aquarius and Live Fire. What it changes here:
+- The 1b reading above ("the replay is close to the cost of the GL state it changes", the 2 to 4 ms ceiling) does
+  not hold: sending those state changes costs a few us a draw. Piece 1b's 12 to 15 us a draw is the script around
+  them (three's uniform setters, the material refresh, the record checks). Pieces 2 to 5, above all piece 5 (each
+  draw's uniform values kept in flat arrays, changed only when the data changes), are where plan A's gain is.
+  INFERRED ceiling: most of the 8 to 12 ms between the render window and its lean floor, less what must still be
+  computed per frame (moving objects' matrices, uniforms that change).
+- Plan B on the main thread: screened out. The same state changes on hand-written WebGPU took 9.5 to 15 ms (the
+  map's multi-draw entries become single draws, bundles rebuild as passes change); and with WebGL's own floor at
+  1 to 1.6 ms, no API can save 3 ms. WebGPU stays a GPU-side question (compute culling, the post chain), if the GPU
+  becomes the limit.
+- `run({ renderer: 'webgl' })` on a fresh capture is the yardstick for each piece: how far its render window
+  still sits above the lean floor.
+
 ## Log
 
 - 2026-12-18: frame split, profile and per-draw timing (PERFORMANCE.md 17); `fastDraw` and `frameUniforms`
