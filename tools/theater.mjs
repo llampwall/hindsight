@@ -56,6 +56,14 @@
 //                                                       without, <x y z> is the TARGET framed from --dist
 //                                                       away (default 4), raised by half that, from the
 //                                                       free camera's current side
+//   node tools/theater.mjs look <subject> [--at <s>] [--from side|above|behind|front|x,y,z] [--dist <u>] [--out <file.jpg>]
+//                                                       point the free camera at a subject and PROVE it is in
+//                                                       the frame: shot/<n> or any ledger id, player:<gamertag>,
+//                                                       point:x,y,z, points:x,y,z;x,y,z, object:weaponPad[#n].
+//                                                       Seeks there paused (a shot: +60 ms), picks the first pose
+//                                                       with a clear sight, a floor below and no near cover,
+//                                                       prints the verdict; exit 7 when off screen, too small
+//                                                       (< 15% of the smaller side) or occluded
 //   node tools/theater.mjs warmpass [--offsets 0.05,0.5]  the open match's dry run: draw one moment of each kind of event, so
 //                                                       first program loads (D3D, page paint) happen before anyone watches
 //   node tools/theater.mjs seek <docSeconds>           exact; doc seconds = a ledger event's ms / 1000
@@ -165,6 +173,7 @@ import { fileURLToPath } from 'node:url'
 import os from 'node:os'
 import { selfRows, totalRows } from './profileLib.mjs'
 import { censusLines, whyLines } from './drawCensusLib.mjs'
+import { parseLookSubject, verdictLines } from './lookLib.mjs'
 import { validatePriority, priorityConstant, priorityClassName, descendantPids, priorityReportLine, parsePidPpidNameRows, findHostPid, isBusy } from './priorityLib.mjs'
 
 const argv = process.argv.slice(2)
@@ -186,6 +195,7 @@ const viewOpt = flag('view', null)
 const atOpt = flag('at', null)
 const matchOpt = flag('match', null)
 const distOpt = flag('dist', null)
+const outOpt = flag('out', null)
 // install (and its own match open) launches the app at this Windows priority class by default, so a
 // match load (shader warm-up, document rebuild, asset rebuilds) never pegs Jordan's PC while he is
 // using it (Jordan, 2026-12-18). Frame-rate measurement work overrides it (never change a priority
@@ -1874,6 +1884,42 @@ switch (cmd) {
     }
     if (r.startsWith('no ')) fail(2, r)
     done(r)
+  }
+  case 'look': {
+    // Point the free camera at a subject and prove it is in the frame (`cameraLook3d.runLook`):
+    // seeks there paused, chooses a clear pose, draws, judges the screen. Exit 0 on ok, 7 on a
+    // failed verdict (reasons printed). `--out` shoots the 3D view's own rect (no page resize).
+    let subject
+    try { subject = parseLookSubject(rest.join(' ')) } catch (e) { fail(1, `look <subject> [--at <s>] [--from side|above|behind|front|x,y,z] [--dist <u>] [--out <file.jpg>]: ${e.message}`) }
+    await needPlayer()
+    if (!(await evaluate('typeof window.__it3dPlayer?.look === "function"'))) fail(6, 'this build has no __it3dPlayer.look; package a current build')
+    if (subject.ledgerId) {
+      const matchId = await evaluate('window.__it3dState?.matchId ?? null')
+      if (!matchId) fail(2, 'no match open')
+      const body = await (await fetch(`${server}/api/matches/${matchId}/ledger`, { signal: AbortSignal.timeout(10000) })).json()
+      const e = (body.events ?? []).find((x) => x.id === subject.ledgerId)
+      if (!e) fail(2, `no ledger event ${subject.ledgerId} in ${matchId} (list them: theater.mjs events ${matchId} kind=...)`)
+      subject = { event: e }
+    }
+    const opts = {}
+    if (atOpt !== null) opts.at = Number(atOpt)
+    if (distOpt !== null) opts.dist = Number(distOpt)
+    if (from !== null) opts.from = /,/.test(from) ? from.split(',').map(Number) : from
+    if (opts.from && !Array.isArray(opts.from) && !['side', 'above', 'behind', 'front'].includes(opts.from)) fail(1, '--from side|above|behind|front|x,y,z')
+    const v = await evaluate(`window.__it3dPlayer.look(${JSON.stringify(subject)}, ${JSON.stringify(opts)})`)
+    if (!v || v.error) fail(2, v?.error ?? 'look answered nothing')
+    for (const line of verdictLines(v)) console.log(line)
+    if (outOpt) {
+      const rect = await evaluate(`(() => { const c = [...document.querySelectorAll('canvas')].sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0]; if (!c) return null; const r = c.getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height } })()`)
+      if (!rect || !rect.width || !rect.height) fail(2, 'no 3D canvas on the page to shoot')
+      const m = await send('Page.captureScreenshot', { format: 'jpeg', quality: 90, clip: { x: rect.x, y: rect.y, width: rect.width, height: rect.height, scale: 1 } })
+      if (!m.result?.data) fail(3, 'no screenshot (page busy?)')
+      fs.mkdirSync(path.dirname(path.resolve(outOpt)), { recursive: true })
+      fs.writeFileSync(outOpt, Buffer.from(m.result.data, 'base64'))
+      console.log(`shot: ${path.resolve(outOpt)}`)
+    }
+    if (!v.ok) fail(7, `look failed: ${v.reasons.join('; ')}`)
+    done()
   }
   case 'goto': {
     // `--look` takes 3 numbers right after it: pull them out before the positional x y z are read.

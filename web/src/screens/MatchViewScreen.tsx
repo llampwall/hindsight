@@ -34,6 +34,7 @@ import type { Action3dShow } from '../features/match-replay/scene3d/action3dInpu
 import { usePlaybackLoop } from './usePlaybackLoop'
 import { cameraScriptHost, scriptPlayback, setScriptPlaybackTime, stopScript } from '../features/match-replay/scene3d/cameraScriptStore'
 import { GOTO_DEFAULT_DIST, gotoFramePose } from '../features/match-replay/scene3d/replayCamera3d'
+import { headingOf, LOOK_BODY_HEIGHT, LOOK_SHOT_LEAD_S, lookObjectsOf, runLook, settleFrames, type LookVec3 } from '../features/match-replay/scene3d/cameraLook3d'
 import { useScoreboardHold } from './useScoreboardHold'
 import { readReplayScoreboard } from '../features/match-replay/model/replayScoreboardLogic'
 import { ReplayScoreboardOverlay } from '../features/match-replay/ui/ReplayScoreboardOverlay'
@@ -400,7 +401,15 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
     matchId, doc, held, enabled: mapIntroOn && !resumingAtMount && autoExport.state === null,
     camera, frameRef, playing, showFrame, setPlaying, scopeRef: viewerRef,
   })
-  const skipIntro = intro.skip
+  // A tool's skip: the mode goes back, never the intro's frame or play state (the tool's own seek wins).
+  const skipIntro = intro.skipForTool
+  // The free camera's direct pose through the page's own mode (React's `mode`, the one source the
+  // scene follows), so nothing re-applies an older mode over the pose afterward.
+  const freePose = useCallback((position: LookVec3, target: LookVec3) => {
+    const host = cameraScriptHost()
+    if (camera.mode !== 'free') camera.setMode('free')
+    host?.setFreePose?.(position, target)
+  }, [camera])
 
   // The playback loop lives here (it did in the old PlaybackBar).
   usePlaybackLoop({ doc, playing, speed, fps, frameRef, setFrame, setPlaying, tick: sound.tick, seek: sound.seek, onEnded: sound.endMatch })
@@ -449,11 +458,66 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
         skipIntro()
         const host = cameraScriptHost()
         if (!host?.setFreePose || !host.capture) return { error: 'this build cannot jump the free camera' }
-        if (opts?.look) { host.setFreePose(pos, opts.look); return { position: pos, target: opts.look } }
+        if (opts?.look) { freePose(pos, opts.look); return { position: pos, target: opts.look } }
         const { position: current } = host.capture()
         const { position, target } = gotoFramePose(pos, current, opts?.dist ?? GOTO_DEFAULT_DIST)
-        host.setFreePose(position, target)
+        freePose(position, target)
         return { position, target }
+      },
+      // Point the free camera at a subject and prove it is in the frame (`theater.mjs look`,
+      // `cameraLook3d`): seek there paused, choose a clear pose, draw, judge the screen.
+      look: async (subject, opts) => {
+        if (view !== '3d') return { error: 'the view is 2D' }
+        skipIntro()
+        const host = cameraScriptHost()
+        if (!host?.setFreePose || !host.lookProbe || !host.lookProject || !host.capture) return { error: 'this build cannot look' }
+        const probe = host.lookProbe.bind(host)
+        const project = host.lookProject.bind(host)
+        const docFrame = () => frameRef.current
+        let at = opts?.at
+        let resolve: () => { points: LookVec3[]; heading: number | null } | string
+        if ('event' in subject) {
+          const e = subject.event as unknown as LedgerEvent & { id?: string }
+          const shot = /^shot\/(\d+)$/.exec(e.id ?? '')
+          at ??= e.ms / 1000 + (shot ? LOOK_SHOT_LEAD_S : 0)
+          resolve = () => {
+            const pos: LookVec3 | null = e.pos ? [e.pos.x, e.pos.y, e.pos.z] : null
+            if (shot) {
+              const f = host.lookShot?.(Number(shot[1]))
+              if (f) return { points: [f.from, f.to], heading: headingOf(f.from, f.to) }
+            }
+            const object = objectOf(e)
+            const c = object ? host.lookObject?.(object) ?? null : null
+            const points = [pos, c].filter((p): p is LookVec3 => p !== null)
+            return points.length > 0 ? { points, heading: null } : `event ${e.id ?? ''} has no place`
+          }
+        } else if ('player' in subject) {
+          const want = subject.player.toLowerCase()
+          const xuid = host.players().find((x) => x === subject.player || (action.nameOfXuid(x) ?? '').toLowerCase() === want)
+          if (!xuid) return { error: `no player ${subject.player}` }
+          resolve = () => {
+            const s = host.subjectAt(xuid, docFrame())
+            return s ? { points: [[s.x, s.y, s.z], [s.x, s.y, s.z + LOOK_BODY_HEIGHT]], heading: s.h } : `${subject.player} has no state here`
+          }
+        } else if ('point' in subject) {
+          resolve = () => ({ points: [subject.point], heading: null })
+        } else if ('points' in subject) {
+          resolve = () => (subject.points.length > 0 ? { points: subject.points, heading: null } : 'no points')
+        } else {
+          const objects = lookObjectsOf(doc)
+          const list = objects[subject.object]
+          if (!list) return { error: `no object kind ${subject.object}; have: ${Object.keys(objects).join(', ')}` }
+          const one = list[subject.index ?? 0]
+          if (!one) return { error: `${subject.object} #${subject.index ?? 0} not found (${list.length})` }
+          resolve = () => ({ points: one, heading: null })
+        }
+        return runLook({
+          probe, project, resolve,
+          currentCamera: () => host.capture().position,
+          seekPaused: (seconds) => { setPlaying(false); stepFrames(Math.round(seconds * fps) - frameRef.current) },
+          pose: (position, target) => freePose(position, target),
+          settle: () => settleFrames(window.__it3dWake),
+        }, at ?? frameRef.current / fps, opts ?? {})
       },
       frameLedgerEvent: (event) => {
         if (view !== '3d') return 'the view is 2D'
@@ -469,7 +533,7 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
       },
     }
     return () => { delete window.__it3dPlayer }
-  }, [stepFrames, togglePlay, playing, speed, fps, view, marks, action, userSetViewpoint, skipIntro])
+  }, [stepFrames, togglePlay, playing, speed, fps, view, marks, action, userSetViewpoint, skipIntro, freePose, doc, frameRef])
   useReplayShortcuts({
     togglePlay,
     seekBy,

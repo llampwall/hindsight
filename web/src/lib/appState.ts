@@ -8,6 +8,7 @@
  * stops it. Every publish stamps `at` (ms since epoch), so a reader can tell a stage that is still
  * moving from one that has stalled.
  */
+import type { LookOpts, LookVec3, LookVerdict } from '../features/match-replay/scene3d/cameraLook3d'
 
 export type MatchStage =
   | { stage: 'document' }
@@ -64,6 +65,15 @@ export interface It3dPlayer {
    * leaves alone). Says what it reached, or why not.
    */
   frameLedgerEvent: (event: LedgerEventRef) => string
+  /**
+   * Points the free camera at a subject and proves it is in the frame (`theater.mjs look`,
+   * `cameraLook3d.runLook`): seeks to `opts.at` (or the event's time) paused, chooses a clear pose,
+   * draws it, and answers the verdict. An `event` subject is the ledger's own JSON.
+   */
+  look: (
+    subject: { event: LedgerEventRef } | { player: string } | { point: LookVec3 } | { points: LookVec3[] } | { object: string; index?: number },
+    opts?: LookOpts,
+  ) => Promise<LookVerdict | { error: string }>
 }
 
 declare global {

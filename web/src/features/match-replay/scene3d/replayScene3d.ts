@@ -120,6 +120,7 @@ import { scriptClockOf, scriptOutlines, scriptPovAt, scriptShockLook, type Camer
 import type { EventShot } from './cameraScriptStore'
 import { povStep, type PovRestore } from './scriptPov3d'
 import { nearCoverOf, SIGHT_MIN_AXIS_COS, sightBlocked, sightBlockOf, type SightCast, type SightHit } from './cameraSight3d'
+import { LOOK_INSIDE_REACH, LOOK_MAX_DROP, type LookProbe, type LookScreenPoint } from './cameraLook3d'
 import { activeHoldOf, activeHolds, holdStateAt, lerpHeading, type Hold, type HoldState } from './hold3d'
 import { heroRigOf, heroRimTint, resolveHeroLight, type Vec3 as HeroVec3 } from './heroLights3d'
 import { clearHeroRigs, setHeroRigs, type HeroRigUniform } from './heroLightShader3d'
@@ -2148,7 +2149,73 @@ export class ReplayScene3d implements Replay3DExportSource {
   }
 
   /**
-   * currentHolds: the holds active at the current script time, by xuid (`activeHolds`); empty when
+   * lookProbe: what a camera at `cam` looking at `target` would face (`cameraLook3d`, `theater.mjs look`),
+   * GAME coordinates: the sight to each of `points` (`sightBlockOf`, both ways, past the map's
+   * cut), the drop to the floor below it (`floorCast`, null past LOOK_MAX_DROP), whether a
+   * surface lies within LOOK_INSIDE_REACH in an axis direction, and the near cover of that frame
+   * (`nearCover`). The camera is posed for the measure and put back after.
+   */
+  lookProbe(cam: ScriptVec3, target: ScriptVec3, points: readonly ScriptVec3[]): LookProbe {
+    const savedPos = this.camera.position.clone()
+    const savedQuat = this.camera.quaternion.clone()
+    const c = new THREE.Vector3(...toThree(cam[0], cam[1], cam[2]))
+    const t = new THREE.Vector3(...toThree(target[0], target[1], target[2]))
+    try {
+      this.camera.position.copy(c)
+      this.camera.lookAt(t)
+      this.camera.updateMatrixWorld()
+      const forward = this.camera.getWorldDirection(new THREE.Vector3())
+      const near = this.sightNear()
+      const blocked = this.withSightCast((cast) => points.map((p) => {
+        const q = toThree(p[0], p[1], p[2])
+        return sightBlockOf([c.x, c.y, c.z], q, near, [forward.x, forward.y, forward.z], cast)
+      })) ?? points.map(() => null)
+      const floor = this.floorCast()
+      const y = floor ? floor(c, LOOK_MAX_DROP) : null
+      const caster = this.surfaceCaster()
+      const axes = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]
+      const inside = axes.some(([x, yy, z]) => caster.cast(c, new THREE.Vector3(x, yy, z), LOOK_INSIDE_REACH, true) !== null)
+      return { blocked, floorDrop: y === null ? null : c.y - y, inside, nearCover: this.nearCover(t, forward) }
+    } finally {
+      this.camera.position.copy(savedPos)
+      this.camera.quaternion.copy(savedQuat)
+      this.camera.updateMatrixWorld()
+    }
+  }
+
+  /**
+   * lookProject: GAME points on the 3D view as drawn now: CSS px and whether each is in the
+   * frustum; with the view's size and the camera's vertical field of view and aspect (`cameraLook3d`).
+   */
+  lookProject(points: readonly ScriptVec3[]): { points: LookScreenPoint[]; width: number; height: number; vfov: number; aspect: number } {
+    const el = this.renderer.domElement
+    const width = this.cssW >= 0 ? this.cssW : el.clientWidth || el.width
+    const height = this.cssH >= 0 ? this.cssH : el.clientHeight || el.height
+    this.camera.updateMatrixWorld()
+    const out = points.map((p) => {
+      const v = new THREE.Vector3(...toThree(p[0], p[1], p[2])).project(this.camera)
+      const inFrustum = v.z >= -1 && v.z <= 1 && Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1
+      return { x: ((v.x + 1) / 2) * width, y: ((1 - v.y) / 2) * height, inFrustum }
+    })
+    return { points: out, width, height, vfov: this.camera.fov, aspect: this.camera.aspect }
+  }
+
+  /** lookShot: the drawn flight of the ledger's `shot/<index>` at the shown frame, GAME coordinates; null when it cannot be placed. */
+  lookShot(index: number): { from: ScriptVec3; to: ScriptVec3 } | null {
+    const f = this.action?.shotFlight(index, this.lastFrame)
+    if (!f) return null
+    const game = (v: THREE.Vector3): ScriptVec3 => [v.x, -v.z, v.y]
+    return { from: game(f.from), to: game(f.to) }
+  }
+
+  /** lookObject: a film object's center at the shown frame, GAME coordinates (`objectCenter`); null when the scene cannot place it. */
+  lookObject(object: SceneObject): ScriptVec3 | null {
+    const v = this.objectCenter(object, this.lastFrame)
+    return v ? [v.x, -v.z, v.y] : null
+  }
+
+  /**
+   * currentHolds:the holds active at the current script time, by xuid (`activeHolds`); empty when
    * the camera is not scripted. Cached on (script, time) so a frame's many reads resolve once.
    */
   private currentHolds(): Map<string, Hold> {
@@ -2254,6 +2321,9 @@ export class ReplayScene3d implements Replay3DExportSource {
         this.povRestore = null
         this.cameraPlacement.povSegment = null
       }
+      // Already free: nothing to switch. Re-applying it would pull the camera behind the followed
+      // player and undo a direct pose (`setFreePose`) when the page's mode catches up with it.
+      if (mode === 'free' && this.mode === 'free') return
       this.applyMode(mode)
     }
   }

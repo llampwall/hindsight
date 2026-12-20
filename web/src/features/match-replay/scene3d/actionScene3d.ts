@@ -548,6 +548,18 @@ export class ActionScene3d {
     return null
   }
 
+  /**
+   * shotFlight: the drawn flight of the ledger's `shot/<index>` (its `doc.shots` index) at `frame`,
+   * from the muzzle to where it ends, as the shots layer draws it (`flightLine`), three axes; null
+   * when no shot has that index or the layer cannot place it (`theater.mjs look`).
+   */
+  shotFlight(index: number, frame: number): { from: THREE.Vector3; to: THREE.Vector3 } | null {
+    const flights = this.layers.find((l) => l.flightLine)
+    if (!flights) return null
+    const e = this.ctx.inputs().shotFx.find((s) => s.index === index)
+    return e ? flights.flightLine?.(e, frame) ?? null : null
+  }
+
   /** nearFadeReach: the largest any layer asks for `object` (`ActionLayer3d.nearFadeReach`), 0 for none. */
   nearFadeReach(object: SceneObject): number {
     return this.layers.reduce((m, l) => Math.max(m, l.nearFadeReach?.(object) ?? 0), 0)
