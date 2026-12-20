@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 
 import type { Prepared } from './shieldLightPaint'
-import { freshQUniform, SHIELD_SURFACE_RECT, setQUniform, shieldSurfaceCapable, shieldSurfaceSize } from './shieldSurfaceGpu'
+import { freshQUniform, SHIELD_SURFACE_RECT, setQUniform, shieldSurfaceCapable, shieldSurfaceSize, shieldSurfaceTexcoords } from './shieldSurfaceGpu'
 
 describe('shieldSurfaceGpu', () => {
   it('covers the whole view with a fixed UV rect', () => {
@@ -80,5 +80,14 @@ describe('shieldSurfaceGpu', () => {
     expect(target.left.toArray()).toEqual([1, 0, 0, 1])
     expect(target.right.toArray()).toEqual([0, 1, 0, 1])
     expect(target.tile.toArray()).toEqual([2, 3, 1])
+  })
+
+  it('shieldSurfaceTexcoords scales by the drawn region against the accumulator\'s real (larger, grown) texture size, no border offset', () => {
+    // at.w=100 drawn at W=200 (k=2), texture grown to 300x150 by an earlier, larger paint.
+    const [sx, sy, ox, oy] = shieldSurfaceTexcoords({ x: 0, y: 0, w: 100, h: 50 }, 200, 100, 300, 150)
+    expect(sx).toBeCloseTo(200 / 300)
+    expect(sy).toBeCloseTo((50 * 2) / 150)
+    expect(ox).toBe(0)
+    expect(oy).toBe(0)
   })
 })
