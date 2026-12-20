@@ -44,7 +44,9 @@ func (h serverHandlers) handleMatchSpartans(w http.ResponseWriter, r *http.Reque
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, matchSpartans(h.root, id, h.labelCat, meta.Players, time.Now()))
+	s := matchSpartans(h.root, id, h.labelCat, meta.Players, time.Now())
+	h.startMatchWeaponModels(s)
+	writeJSON(w, http.StatusOK, s)
 }
 
 // matchSpartans reads each roster player's armor; a player that fails gets the

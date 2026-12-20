@@ -22,7 +22,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
+	"github.com/llampwall/infinite-theater-3d/internal/parallel"
 	"github.com/llampwall/infinite-theater-3d/internal/spartanpieces"
 	"github.com/llampwall/infinite-theater-3d/internal/weaponicons"
 
@@ -149,6 +152,7 @@ func BuildWeaponModels(ctx context.Context, opts WeaponModelOptions, pairs []Wea
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return out, fmt.Errorf("weapon models directory: %w", err)
 	}
+	t0 := time.Now()
 	coats, err := spartanpieces.OpenCoatingWork(spartanpieces.EkurDir(opts.DataDir))
 	if err != nil {
 		return out, err
@@ -159,37 +163,52 @@ func BuildWeaponModels(ctx context.Context, opts WeaponModelOptions, pairs []Wea
 	}
 	defer func() { _ = a.Close() }()
 	a.SurfaceCote(512) // the weapon library's own cap (Build)
+	tOpen := time.Now()
 	ids := make([]uint32, 0, len(todo))
 	for _, i := range todo {
 		ids = append(ids, pairs[i].Weapon)
 	}
 	weaponicons.ForceSightRegions(ctx, a, ids)
-	for _, i := range todo {
+	tSight := time.Now()
+	// The pairs build on a bounded pool over the one arsenal, as the weapon library's models do
+	// (buildWeapons): the forced regions are set above and only read from here on.
+	var meshNs, writeNs atomic.Int64
+	err = parallel.Run(ctx, todo, parallel.WorkersFor(ctx), nil, func(ctx context.Context, i int) error {
 		p := pairs[i]
+		tm := time.Now()
 		m, err := a.ArmeWeaponModelDe(ctx, p.Weapon, WeaponModelRecordFor(p.Weapon), p.WeaponModel)
+		meshNs.Add(int64(time.Since(tm)))
 		if errors.Is(err, himap.ErrRegionsAbsentes) {
 			slog.WarnContext(ctx, "weapon model not drawn on this weapon's render model", "pair", p.Key(), "err", err)
 		}
 		if errors.Is(err, himap.ErrSansWeaponModel) || errors.Is(err, himap.ErrRegionsAbsentes) {
 			out[i].Err = fmt.Errorf("%w: %s", ErrNoWeaponModel, p.Key())
 			if merr := os.WriteFile(noWeaponModelFile(dir, p.Key()), nil, 0o644); merr != nil { //nolint:gosec // cache marker
-				return out, merr
+				return merr
 			}
-			continue
+			return nil
 		}
 		if err != nil {
 			out[i].Err = err
-			continue
+			return nil
 		}
 		extras := map[string]any{"weap": fmt.Sprintf("%08x", p.Weapon), "weapon_model": fmt.Sprintf("%08x", p.WeaponModel),
 			"weapon_model_revision": WeaponModelRevision}
-		if _, err := writeModelGLB(ctx, dir, p.Key(), m, coats, generatorWeaponModelGLB, extras); err != nil {
+		tw := time.Now()
+		_, err = writeModelGLB(ctx, dir, p.Key(), m, coats, generatorWeaponModelGLB, extras)
+		writeNs.Add(int64(time.Since(tw)))
+		if err != nil {
 			out[i].Err = err
-			continue
+			return nil
 		}
 		out[i].Path = filepath.Join(dir, FileOf(p.Key()))
-	}
-	return out, nil
+		return nil
+	})
+	slog.InfoContext(ctx, "weapon models built", "pairs", len(todo),
+		"arsenal_open", tOpen.Sub(t0).Round(time.Millisecond), "sight_regions", tSight.Sub(tOpen).Round(time.Millisecond),
+		"mesh_sum", time.Duration(meshNs.Load()).Round(time.Millisecond), "paint_write_sum", time.Duration(writeNs.Load()).Round(time.Millisecond),
+		"wall", time.Since(t0).Round(time.Millisecond))
+	return out, err
 }
 
 // Weapon keys (`weap` TagIds) of the ranked Bandit Evo and the M392 Bandit.

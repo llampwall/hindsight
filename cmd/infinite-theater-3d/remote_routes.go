@@ -404,6 +404,7 @@ func newServerHandlers(root *store.Root, web string, jobs *meshjobs.Runner, weap
 		return apiClient(ctx, root.Dir())
 	}, fetch: fetchMatch}, scoreCache: &remoteScoreCache{}, listCache: newMatchlistCacheAt(filepath.Join(root.Dir(), "cache", "matchlist.json")), coatingsSetup: &coatingsSetupJob{}, callouts: newCalloutsSource(root.Dir()), poses: newPoseStore(root, &gamePoseSource{})}
 	h.setup = newSetupTracker(root.Dir())
+	h.weaponModels = newWeaponModelBatcher(root.Dir())
 	remote := h.remote
 	h.nameplates = newNameplateSource(func(ctx context.Context, rel string) ([]byte, error) {
 		api, _, err := remote.client(ctx)

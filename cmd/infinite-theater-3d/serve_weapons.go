@@ -183,14 +183,19 @@ func (h serverHandlers) serveWeaponModelPair(w http.ResponseWriter, r *http.Requ
 			writeJSON(w, http.StatusConflict, map[string]string{"error": "no_map_module"})
 			return
 		}
-		res, berr := weapons.BuildWeaponModels(r.Context(), weapons.WeaponModelOptions{DataDir: h.root.Dir(), Map: h.weapKeys.Map},
-			[]weapons.WeaponModelPair{pair})
-		if berr != nil {
-			slog.Error("build weapon model", "key", pair.Key(), "err", berr)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": berr.Error()})
-			return
+		if h.weaponModels != nil {
+			// The match's batch may be building it (serve_weapon_model_batch.go): wait for that.
+			path, err = h.weaponModels.wait(r.Context(), weaponModelThirdPerson, h.weapKeys.Map, pair)
+		} else {
+			res, berr := weapons.BuildWeaponModels(r.Context(), weapons.WeaponModelOptions{DataDir: h.root.Dir(), Map: h.weapKeys.Map},
+				[]weapons.WeaponModelPair{pair})
+			if berr != nil {
+				slog.Error("build weapon model", "key", pair.Key(), "err", berr)
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": berr.Error()})
+				return
+			}
+			path, err = res[0].Path, res[0].Err
 		}
-		path, err = res[0].Path, res[0].Err
 	}
 	if errors.Is(err, weapons.ErrNoWeaponModel) {
 		writeJSON(w, http.StatusNotFound, weaponModelNotFound(pair))
