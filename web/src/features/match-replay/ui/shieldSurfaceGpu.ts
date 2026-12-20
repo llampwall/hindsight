@@ -1,22 +1,47 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
- * shieldSurfaceGpu.ts — scaffolding for the `shieldSurface` perf knob (`perfToggles3d.ts`,
+ * shieldSurfaceGpu.ts — the `shieldSurface` perf knob's GPU surface (`perfToggles3d.ts`,
  * docs/FRAME-RATE.md section 6 "HUD dominates", second step).
  *
- * The goal (not yet built here, see docs/TODO.md): produce the recharging shield bar as one
- * view-sized texture on the main renderer's own WebGL2 context (premultiplied LINEAR light P with
- * coverage A), and hand it to the already-existing `HudLightPass.setSurface('shield', ...)`
- * (scene3d/hudLight3d.ts), instead of today's path (`shieldLightGpu.ts`'s separate context,
- * `shieldScreenPaint.ts`'s CPU cover, `hudWarpGpu.ts`'s separate warp context, then a canvas
- * re-upload). This module holds the pure pieces that can be built, tested and wired ahead of that
- * port: the full-view UV rect (the texture always covers the whole view, so the rect is fixed), the
- * texture's pixel size (the renderer's own drawing buffer, as `hudLight` already reads it), and the
- * capability check that lets the knob silently keep today's path when the context lacks what a float
- * render target needs.
+ * Produces the recharging shield bar as one view-sized texture on the main renderer's own WebGL2
+ * context (premultiplied LINEAR light P with coverage A), handed to the already-existing
+ * `HudLightPass.setSurface('shield', ...)` (scene3d/hudLight3d.ts), instead of today's path
+ * (`shieldLightGpu.ts`'s separate context, `shieldScreenPaint.ts`'s CPU cover, `hudWarpGpu.ts`'s
+ * separate warp context, then a canvas re-upload).
+ *
+ * Stage 1 (this file, `drawShieldQuadsThree`/`drawShieldExtrasThree`): `shieldLightGpu.ts`'s
+ * QUAD_FRAGMENT and EXTRA_FRAGMENT drawn verbatim (`#version 300 es` stripped: three's GLSL3
+ * RawShaderMaterial prepends its own) as two RawShaderMaterial passes on the renderer's own context,
+ * accumulating into a HalfFloat RGBA WebGLRenderTarget sized like `shieldLightGpu`'s accumulator
+ * (`accumulator`, W x H at the view's scale). No ENCODE_FRAGMENT port: that pass only exists to
+ * write what a 2D canvas can hold (sRGB bytes, Skia-rounded premultiply) for the old canvas-based
+ * warp; here the accumulator's raw premultiplied linear (rgb, a) is exactly the surface
+ * `HudLightPass.surfaceOf` wants, so it is handed straight to Stage 2's warp.
+ *
+ * Stage 2 (`warpShieldSurfaceThree`): `hudWarpGpu.ts`'s HUD_WARP_VERTEX/FRAGMENT drawn as a
+ * RawShaderMaterial over a mesh built from `warpMeshPlaces`/`warpMeshIndices`, sampling Stage 1's
+ * target, into a view-sized HalfFloat RGBA target. `HUD_WARP_FRAGMENT`'s one `texture2D` sample is
+ * already a straight copy (no sRGB step, no unpremultiply): ported unchanged.
+ *
+ * Stage 3 (`bloomShieldLightThree`): `shieldLightGpu.ts`'s bloom (BLOOM_CURVE/BLUR/OUT_FRAGMENT)
+ * ported the same way, its output texture handed to Stage 1 as a `ShieldSurfaceExtra`.
+ *
+ * None of this can be exercised by a test: it needs a real WebGL2 context with float render target
+ * and blending support, which jsdom/vitest do not provide and no app may be run to check here
+ * (CLAUDE.md "Builder agents"). Every drawing function below is therefore INFERRED correct from
+ * reading `shieldLightGpu.ts`/`hudWarpGpu.ts` line by line, not confirmed by running it; the lead
+ * checks it on the app. Only the pure, non-GPU pieces (uniform-struct mapping, rect/size math, the
+ * warp mesh and texcoord math already covered by `hudWarpGpu.test.ts`) are unit tested here.
  */
 import * as THREE from 'three'
+import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
 
+import { HUD_CANVAS_H, HUD_CANVAS_W, type HudWarp } from '../model/hudWarp'
 import type { UvRect } from '../scene3d/hudLight3d'
+import { warpMeshIndices, warpMeshPlaces, warpTexcoords } from './hudWarpGpu'
+import { WARP_CELL, type CanvasRegion } from './hudWarpPaint'
+import { EXTRA_FRAGMENT, GPU_MAX_CLIPS, QUAD_FRAGMENT, type GpuLightQuad } from './shieldLightGpu'
+import type { Level, Prepared } from './shieldLightPaint'
 
 /** The shield surface always covers the whole view: a fixed full UV rect. */
 export const SHIELD_SURFACE_RECT: UvRect = [0, 0, 1, 1]
@@ -25,6 +50,540 @@ export const SHIELD_SURFACE_RECT: UvRect = [0, 0, 1, 1]
 export function shieldSurfaceSize(renderer: Pick<THREE.WebGLRenderer, 'domElement'>): { width: number; height: number } {
   const gl = renderer.domElement
   return { width: Math.max(1, gl.width | 0), height: Math.max(1, gl.height | 0) }
+}
+
+/** stripVersion: drops a leading `#version ...` line; three's GLSL3 RawShaderMaterial prepends its own. */
+function stripVersion(src: string): string {
+  return src.replace(/^#version[^\n]*\n/, '')
+}
+
+/** The full-screen triangle vertex shader (GLSL3, `FullScreenQuad`'s own geometry: `position` in clip space already). */
+const FSQ_VERTEX_GLSL3 = `
+in vec3 position;
+void main() {
+  gl_Position = vec4(position.xy, 0.0, 1.0);
+}
+`
+
+/** blendOver: the premultiplied-over blend every quad and extra pass here uses (`drawQuads`' ONE, ONE_MINUS_SRC_ALPHA, both channels). */
+function blendOver(params: THREE.ShaderMaterialParameters): THREE.ShaderMaterialParameters {
+  return {
+    ...params,
+    transparent: true,
+    depthTest: false,
+    depthWrite: false,
+    blending: THREE.CustomBlending,
+    blendEquation: THREE.AddEquation,
+    blendSrc: THREE.OneFactor,
+    blendDst: THREE.OneMinusSrcAlphaFactor,
+    blendEquationAlpha: THREE.AddEquation,
+    blendSrcAlpha: THREE.OneFactor,
+    blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
+  }
+}
+
+/** One `Q` struct uniform (QUAD_FRAGMENT): a fresh, zeroed value tree three's struct-uniform reflection walks. */
+export interface QUniformValue {
+  inv: THREE.Vector4
+  rel: THREE.Vector2
+  wh: THREE.Vector2
+  flip: THREE.Vector2
+  tile: THREE.Vector3
+  op: number
+  tt0: THREE.Vector4
+  tt1: THREE.Vector4
+  left: THREE.Vector4
+  right: THREE.Vector4
+}
+
+/** freshQUniform: a zeroed `Q` struct value (`QUniformValue`), tile.z (its "on" flag) and op at the CPU path's defaults. */
+export function freshQUniform(): QUniformValue {
+  return {
+    inv: new THREE.Vector4(1, 0, 0, 1),
+    rel: new THREE.Vector2(),
+    wh: new THREE.Vector2(1, 1),
+    flip: new THREE.Vector2(),
+    tile: new THREE.Vector3(1, 1, 0),
+    op: 1,
+    tt0: new THREE.Vector4(),
+    tt1: new THREE.Vector4(),
+    left: new THREE.Vector4(),
+    right: new THREE.Vector4(),
+  }
+}
+
+/** setQUniform: `target`'s fields from `p`/`at`, exactly as `shieldLightGpu.setQuad` sets its GL uniforms. */
+export function setQUniform(target: QUniformValue, p: Prepared, at: CanvasRegion): void {
+  const q = p.q, tt = q.twoTone
+  target.inv.set(p.ia, p.ib, p.ic, p.id)
+  target.rel.set(at.x - q.m[4], at.y - q.m[5])
+  target.wh.set(q.w, q.h)
+  target.flip.set(q.flipX ? 1 : 0, q.flipY ? 1 : 0)
+  target.tile.set(q.tile?.[0] ?? 1, q.tile?.[1] ?? 1, q.tile ? 1 : 0)
+  target.op = p.op
+  target.tt0.set(tt ? 1 : 0, tt?.max ?? 0, tt?.maxEdge ?? 0, tt?.min ?? 0)
+  target.tt1.set(tt?.minEdge ?? 0, tt?.cur ?? 0, tt?.edge ?? 0, 0)
+  target.left.set(tt?.left[0] ?? 0, tt?.left[1] ?? 0, tt?.left[2] ?? 0, tt?.left[3] ?? 0)
+  target.right.set(tt?.right[0] ?? 0, tt?.right[1] ?? 0, tt?.right[2] ?? 0, tt?.right[3] ?? 0)
+}
+
+/** The quad program's uniforms shape (QUAD_FRAGMENT), one struct per clip slot (GPU_MAX_CLIPS = 4). */
+interface QuadUniforms {
+  u_k: THREE.IUniform<number>
+  u_tint: THREE.IUniform<THREE.Vector3>
+  u_cover: THREE.IUniform<number>
+  u_tex: THREE.IUniform<THREE.Texture | null>
+  u_nclip: THREE.IUniform<number>
+  u_q: THREE.IUniform<QUniformValue>
+  u_c0: THREE.IUniform<QUniformValue>
+  u_c1: THREE.IUniform<QUniformValue>
+  u_c2: THREE.IUniform<QUniformValue>
+  u_c3: THREE.IUniform<QUniformValue>
+  u_t0: THREE.IUniform<THREE.Texture | null>
+  u_t1: THREE.IUniform<THREE.Texture | null>
+  u_t2: THREE.IUniform<THREE.Texture | null>
+  u_t3: THREE.IUniform<THREE.Texture | null>
+}
+
+/** makeQuadMaterial: QUAD_FRAGMENT as a GLSL3 RawShaderMaterial, blended the same ONE, ONE_MINUS_SRC_ALPHA as `drawQuads`. */
+function makeQuadMaterial(): THREE.RawShaderMaterial & { uniforms: QuadUniforms } {
+  const uniforms: QuadUniforms = {
+    u_k: { value: 1 },
+    u_tint: { value: new THREE.Vector3(1, 1, 1) },
+    u_cover: { value: 0 },
+    u_tex: { value: null },
+    u_nclip: { value: 0 },
+    u_q: { value: freshQUniform() },
+    u_c0: { value: freshQUniform() },
+    u_c1: { value: freshQUniform() },
+    u_c2: { value: freshQUniform() },
+    u_c3: { value: freshQUniform() },
+    u_t0: { value: null },
+    u_t1: { value: null },
+    u_t2: { value: null },
+    u_t3: { value: null },
+  }
+  return new THREE.RawShaderMaterial(blendOver({
+    glslVersion: THREE.GLSL3,
+    vertexShader: FSQ_VERTEX_GLSL3,
+    fragmentShader: stripVersion(QUAD_FRAGMENT),
+    uniforms: uniforms as unknown as Record<string, THREE.IUniform>,
+  })) as THREE.RawShaderMaterial & { uniforms: QuadUniforms }
+}
+
+/** The extra-light program's uniforms shape (EXTRA_FRAGMENT). */
+interface ExtraUniforms {
+  u_at: THREE.IUniform<THREE.Vector2>
+  u_k: THREE.IUniform<number>
+  u_eat: THREE.IUniform<THREE.Vector4>
+  u_es: THREE.IUniform<THREE.Vector2>
+  u_e: THREE.IUniform<THREE.Texture | null>
+}
+
+/** makeExtraMaterial: EXTRA_FRAGMENT as a GLSL3 RawShaderMaterial. Same blend as the quad pass: its
+ * fragment writes alpha 0, so ONE, ONE_MINUS_SRC_ALPHA adds its rgb and leaves the target's alpha (its
+ * coverage) untouched, exactly as `rasterizeLightGpu` draws extras in the quads' own blend state. */
+function makeExtraMaterial(): THREE.RawShaderMaterial & { uniforms: ExtraUniforms } {
+  const uniforms: ExtraUniforms = {
+    u_at: { value: new THREE.Vector2() },
+    u_k: { value: 1 },
+    u_eat: { value: new THREE.Vector4() },
+    u_es: { value: new THREE.Vector2() },
+    u_e: { value: null },
+  }
+  return new THREE.RawShaderMaterial(blendOver({
+    glslVersion: THREE.GLSL3,
+    vertexShader: FSQ_VERTEX_GLSL3,
+    fragmentShader: stripVersion(EXTRA_FRAGMENT),
+    uniforms: uniforms as unknown as Record<string, THREE.IUniform>,
+  })) as THREE.RawShaderMaterial & { uniforms: ExtraUniforms }
+}
+
+/** One `Level`'s raw channels as a float texture, cached per `Level.px` (as `shieldLightGpu.levelTexture` caches per context). */
+const levelTextureCache = new WeakMap<Float32Array, THREE.DataTexture>()
+function levelTextureThree(L: Level): THREE.DataTexture {
+  let t = levelTextureCache.get(L.px)
+  if (!t) {
+    t = new THREE.DataTexture(L.px as unknown as Float32Array<ArrayBuffer>, L.w, L.h, THREE.RGBAFormat, THREE.FloatType)
+    t.minFilter = THREE.NearestFilter
+    t.magFilter = THREE.NearestFilter
+    t.wrapS = THREE.ClampToEdgeWrapping
+    t.wrapT = THREE.ClampToEdgeWrapping
+    t.generateMipmaps = false
+    t.flipY = false
+    t.needsUpdate = true
+    levelTextureCache.set(L.px, t)
+  }
+  return t
+}
+
+/** Each renderer's own accumulator target (HalfFloat RGBA), grown like `shieldLightGpu.accumulator`. */
+interface Accumulator { target: THREE.WebGLRenderTarget; width: number; height: number }
+const accumulators = new WeakMap<THREE.WebGLRenderer, Accumulator>()
+
+/** accumulatorTarget: `renderer`'s own W x H (or larger, kept) HalfFloat RGBA render target. */
+function accumulatorTarget(renderer: THREE.WebGLRenderer, width: number, height: number): THREE.WebGLRenderTarget {
+  let acc = accumulators.get(renderer)
+  if (!acc || acc.width < width || acc.height < height) {
+    const w = Math.max(width, acc?.width ?? 0), h = Math.max(height, acc?.height ?? 0)
+    acc?.target.dispose()
+    const target = new THREE.WebGLRenderTarget(w, h, {
+      type: THREE.HalfFloatType,
+      format: THREE.RGBAFormat,
+      minFilter: THREE.NearestFilter,
+      magFilter: THREE.NearestFilter,
+      depthBuffer: false,
+      stencilBuffer: false,
+      generateMipmaps: false,
+    })
+    acc = { target, width: w, height: h }
+    accumulators.set(renderer, acc)
+  }
+  return acc.target
+}
+
+let quadMaterial: (THREE.RawShaderMaterial & { uniforms: QuadUniforms }) | null = null
+let quadQuad: FullScreenQuad | null = null
+function quadPass(): { material: THREE.RawShaderMaterial & { uniforms: QuadUniforms }; quad: FullScreenQuad } {
+  if (!quadMaterial || !quadQuad) { quadMaterial = makeQuadMaterial(); quadQuad = new FullScreenQuad(quadMaterial) }
+  return { material: quadMaterial, quad: quadQuad }
+}
+
+let extraMaterial: (THREE.RawShaderMaterial & { uniforms: ExtraUniforms }) | null = null
+let extraQuad: FullScreenQuad | null = null
+function extraPass(): { material: THREE.RawShaderMaterial & { uniforms: ExtraUniforms }; quad: FullScreenQuad } {
+  if (!extraMaterial || !extraQuad) { extraMaterial = makeExtraMaterial(); extraQuad = new FullScreenQuad(extraMaterial) }
+  return { material: extraMaterial, quad: extraQuad }
+}
+
+/** One extra light for `drawShieldExtrasThree`: either a raw linear RGB raster (`rgb`, row-major, row 0
+ * first, as `ShieldExtraLight.rgb`) or an already-GPU texture (Stage 3's bloom output). */
+export interface ShieldSurfaceExtra { at: CanvasRegion; w: number; h: number; rgb?: Float32Array; texture?: THREE.Texture }
+
+const extraScratchCache = new WeakMap<Float32Array, THREE.DataTexture>()
+
+/** extraTextureThree: `e`'s texture (its own, or a scratch one reused up to its size, as `shieldLightGpu`'s one `extraTex`). */
+function extraTextureThree(e: ShieldSurfaceExtra): THREE.Texture | null {
+  if (e.texture) return e.texture
+  if (!e.rgb) return null
+  let t = extraScratchCache.get(e.rgb)
+  // RGB (no alpha) float data, padded to RGBA for three's texture formats; the shader never reads .a.
+  const rgba = new Float32Array(e.w * e.h * 4)
+  for (let i = 0, o = 0; i < e.w * e.h; i++, o += 4) { rgba[o] = e.rgb[i * 3]; rgba[o + 1] = e.rgb[i * 3 + 1]; rgba[o + 2] = e.rgb[i * 3 + 2]; rgba[o + 3] = 1 }
+  if (!t || t.image.width !== e.w || t.image.height !== e.h) {
+    t = new THREE.DataTexture(rgba as unknown as Float32Array<ArrayBuffer>, e.w, e.h, THREE.RGBAFormat, THREE.FloatType)
+    t.minFilter = THREE.NearestFilter
+    t.magFilter = THREE.NearestFilter
+    t.wrapS = THREE.ClampToEdgeWrapping
+    t.wrapT = THREE.ClampToEdgeWrapping
+    t.generateMipmaps = false
+    t.flipY = false
+    extraScratchCache.set(e.rgb, t)
+  } else {
+    (t.image.data as unknown as Float32Array<ArrayBuffer>).set(rgba)
+  }
+  t.needsUpdate = true
+  return t
+}
+
+/** A renderer's saved state, around our off-screen draws (`drawShieldQuadsThree`/`drawShieldExtrasThree`/`warpShieldSurfaceThree`). */
+interface SavedRendererState {
+  target: THREE.WebGLRenderTarget | null
+  autoClear: boolean
+  scissorTest: boolean
+  scissor: THREE.Vector4
+  viewport: THREE.Vector4
+  clearColor: THREE.Color
+  clearAlpha: number
+}
+
+function saveRendererState(renderer: THREE.WebGLRenderer): SavedRendererState {
+  const scissor = new THREE.Vector4(), viewport = new THREE.Vector4(), clearColor = new THREE.Color()
+  renderer.getScissor(scissor)
+  renderer.getViewport(viewport)
+  renderer.getClearColor(clearColor)
+  return {
+    target: renderer.getRenderTarget(),
+    autoClear: renderer.autoClear,
+    scissorTest: renderer.getScissorTest(),
+    scissor,
+    viewport,
+    clearColor,
+    clearAlpha: renderer.getClearAlpha(),
+  }
+}
+
+function restoreRendererState(renderer: THREE.WebGLRenderer, saved: SavedRendererState): void {
+  renderer.setRenderTarget(saved.target)
+  renderer.setViewport(saved.viewport)
+  renderer.setScissor(saved.scissor)
+  renderer.setScissorTest(saved.scissorTest)
+  renderer.autoClear = saved.autoClear
+  renderer.setClearColor(saved.clearColor, saved.clearAlpha)
+}
+
+/**
+ * drawShieldQuadsThree: `shieldLightGpu.drawQuads` on `renderer`'s own context: `renderer`'s
+ * accumulator target (grown to at least W x H, `accumulatorTarget`) cleared and every quad of
+ * `quads` drawn into it in order, blended ONE, ONE_MINUS_SRC_ALPHA (an additive quad's `cover` false
+ * writes alpha 0, so it only adds). Null when a quad has more than `GPU_MAX_CLIPS` cmask quads (the
+ * CPU path's job, as the original). Caller must restore blend-affecting renderer state is handled
+ * here (save/restore around the draws); the returned target stays bound to nothing in particular.
+ */
+export function drawShieldQuadsThree(renderer: THREE.WebGLRenderer, at: CanvasRegion, k: number, W: number, H: number, quads: readonly GpuLightQuad[]): THREE.WebGLRenderTarget | null {
+  if (quads.some((x) => (x.clips?.length ?? 0) > GPU_MAX_CLIPS)) return null
+  const target = accumulatorTarget(renderer, W, H)
+  const saved = saveRendererState(renderer)
+  try {
+    renderer.setRenderTarget(target)
+    renderer.setScissorTest(false)
+    renderer.setViewport(0, 0, W, H)
+    renderer.autoClear = false
+    renderer.setClearColor(0x000000, 0)
+    renderer.clear(true, false, false)
+    renderer.setScissorTest(true)
+    const { material, quad } = quadPass()
+    material.uniforms.u_k.value = k
+    for (const item of quads) {
+      const tex = levelTextureThree(item.p.L)
+      setQUniform(material.uniforms.u_q.value, item.p, at)
+      material.uniforms.u_tint.value.set(item.p.q.tint[0], item.p.q.tint[1], item.p.q.tint[2])
+      material.uniforms.u_cover.value = item.cover ? 1 : 0
+      material.uniforms.u_tex.value = tex
+      const clips = item.clips ?? []
+      material.uniforms.u_nclip.value = item.clips ? clips.length : 0
+      const slots = [material.uniforms.u_t0, material.uniforms.u_t1, material.uniforms.u_t2, material.uniforms.u_t3] as const
+      const structs = [material.uniforms.u_c0, material.uniforms.u_c1, material.uniforms.u_c2, material.uniforms.u_c3] as const
+      for (let i = 0; i < GPU_MAX_CLIPS; i++) {
+        const c = clips[i]
+        slots[i].value = c ? levelTextureThree(c.L) : tex
+        if (c) setQUniform(structs[i].value, c, at)
+      }
+      renderer.setScissor(item.xs, item.ys, Math.max(0, item.xe - item.xs), Math.max(0, item.ye - item.ys))
+      quad.render(renderer)
+    }
+    return target
+  } finally {
+    restoreRendererState(renderer, saved)
+  }
+}
+
+/**
+ * drawShieldExtrasThree: `shieldLightGpu.rasterizeLightGpu`'s extra loop on `renderer`'s own
+ * context, added into `target` (already drawn by `drawShieldQuadsThree`, same `at`/`k`): each
+ * extra's resample and add, in the same ONE, ONE_MINUS_SRC_ALPHA blend (its fragment's alpha is
+ * always 0, so only rgb adds and the target's own coverage alpha is kept).
+ */
+export function drawShieldExtrasThree(renderer: THREE.WebGLRenderer, target: THREE.WebGLRenderTarget, at: CanvasRegion, k: number, extra: readonly ShieldSurfaceExtra[]): void {
+  if (!extra.length) return
+  const saved = saveRendererState(renderer)
+  try {
+    renderer.setRenderTarget(target)
+    renderer.setScissorTest(false)
+    renderer.setViewport(0, 0, target.width, target.height)
+    renderer.autoClear = false
+    const { material, quad } = extraPass()
+    material.uniforms.u_at.value.set(at.x, at.y)
+    material.uniforms.u_k.value = k
+    for (const e of extra) {
+      const tex = extraTextureThree(e)
+      if (!tex) continue
+      material.uniforms.u_e.value = tex
+      material.uniforms.u_eat.value.set(e.at.x, e.at.y, e.at.w, e.at.h)
+      material.uniforms.u_es.value.set(e.w / e.at.w, e.h / e.at.h)
+      quad.render(renderer)
+    }
+  } finally {
+    restoreRendererState(renderer, saved)
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Stage 2: the warp, into a view-sized target.
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * HUD_WARP_VERTEX's math (`warpNdc`/the view placement), GLSL3 syntax (`in`/`out`, not the WebGL1
+ * `attribute`/`varying` the original uses in its own separate WebGL1 context), and the box
+ * normalized by the FULL target (`u_box.xy = 0`, `u_box.zw = target size`, density `u_view.w = 1`):
+ * `warpNdc` and the view-space placement already land in true device pixels (`view * u_view.z`, the
+ * dpr-scaled view position); normalizing those directly by the target's own size, instead of a
+ * cropped, density-reduced sub-box (`hudWarpGpu.boxOf`'s `WARP_MAX_PIXELS` budget, meant for the old
+ * small offscreen canvas this port no longer uses), places the mesh at its true position in a
+ * target already sized to the whole view. INFERRED equivalent, not run.
+ */
+function hudWarpVertexGlsl3(canvasW: number, canvasH: number): string {
+  const f = (n: number) => n.toFixed(1)
+  return `
+in vec2 a_uv;
+uniform vec4 u_region;  // x, y, w, h of the region (canvas units)
+uniform vec3 u_scale;
+uniform vec3 u_center;
+uniform vec3 u_offset;
+uniform vec4 u_view;    // view w, h (CSS px), dpr, unused (kept as hudWarpGpu's u_view shape)
+uniform vec2 u_target;  // the target's own device-pixel size (this port's target IS the whole view)
+uniform vec4 u_tex;     // texcoord scale x, y, offset x, y
+out vec2 v_st;
+vec2 warpNdc(vec2 p) {
+  vec3 d = normalize(vec3(p.x / u_scale.x, p.y / u_scale.y, 1.0 / u_scale.z));
+  float dc = dot(d, u_center);
+  float disc = dc * dc - dot(u_center, u_center) + 1.0;
+  if (!(disc > 0.0)) return p;
+  float t = dc + sqrt(disc);
+  float pz = t * d.z - u_offset.z;
+  return (t * d.xy - u_offset.xy) / pz;
+}
+void main() {
+  vec2 c = u_region.xy + u_region.zw * a_uv;
+  vec2 n = warpNdc(vec2(2.0 * c.x / ${f(canvasW)} - 1.0, 1.0 - 2.0 * c.y / ${f(canvasH)}));
+  float s = u_view.y / ${f(canvasH)};
+  // True device-pixel position in the whole view (hudWarpGpu's HUD_WARP_VERTEX "view * u_view.z",
+  // before its box-relative subtraction and density scale: this port's target already is the
+  // whole view, at device-pixel size, so no box or density is needed).
+  vec2 view = vec2(u_view.x * 0.5 + n.x * ${f(canvasW / 2)} * s, u_view.y * 0.5 - n.y * ${f(canvasH / 2)} * s);
+  vec2 px = view * u_view.z;
+  gl_Position = vec4(px.x / u_target.x * 2.0 - 1.0, 1.0 - px.y / u_target.y * 2.0, 0.0, 1.0);
+  v_st = u_tex.zw + a_uv * u_tex.xy;
+}
+`
+}
+
+/** The fragment program: one bilinear sample of Stage 1's premultiplied linear target, unchanged (`HUD_WARP_FRAGMENT`'s
+ * one `texture2D` sample, GLSL3 `in`/`out` instead of `varying`/`gl_FragColor`; no sRGB step either version has). */
+const HUD_WARP_FRAGMENT_GLSL3 = `
+precision highp float;
+uniform sampler2D u_src;
+in vec2 v_st;
+out vec4 o;
+void main() { o = texture(u_src, v_st); }
+`
+
+interface WarpUniforms {
+  u_region: THREE.IUniform<THREE.Vector4>
+  u_scale: THREE.IUniform<THREE.Vector3>
+  u_center: THREE.IUniform<THREE.Vector3>
+  u_offset: THREE.IUniform<THREE.Vector3>
+  u_view: THREE.IUniform<THREE.Vector4>
+  u_target: THREE.IUniform<THREE.Vector2>
+  u_tex: THREE.IUniform<THREE.Vector4>
+  u_src: THREE.IUniform<THREE.Texture | null>
+}
+
+let warpMaterial: (THREE.RawShaderMaterial & { uniforms: WarpUniforms }) | null = null
+let warpCamera: THREE.OrthographicCamera | null = null
+function warpPassOf(): { material: THREE.RawShaderMaterial & { uniforms: WarpUniforms }; camera: THREE.OrthographicCamera } {
+  if (!warpMaterial) {
+    const uniforms: WarpUniforms = {
+      u_region: { value: new THREE.Vector4() },
+      u_scale: { value: new THREE.Vector3() },
+      u_center: { value: new THREE.Vector3() },
+      u_offset: { value: new THREE.Vector3() },
+      u_view: { value: new THREE.Vector4() },
+      u_target: { value: new THREE.Vector2() },
+      u_tex: { value: new THREE.Vector4() },
+      u_src: { value: null },
+    }
+    warpMaterial = new THREE.RawShaderMaterial({
+      glslVersion: THREE.GLSL3,
+      vertexShader: hudWarpVertexGlsl3(HUD_CANVAS_W, HUD_CANVAS_H),
+      fragmentShader: HUD_WARP_FRAGMENT_GLSL3,
+      uniforms: uniforms as unknown as Record<string, THREE.IUniform>,
+      transparent: false,
+      depthTest: false,
+      depthWrite: false,
+      blending: THREE.NoBlending,
+    }) as THREE.RawShaderMaterial & { uniforms: WarpUniforms }
+    warpCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1)
+  }
+  return { material: warpMaterial, camera: warpCamera! }
+}
+
+const warpGeometries = new Map<string, THREE.BufferGeometry>()
+function warpGeometryOf(cols: number, rows: number): THREE.BufferGeometry {
+  const key = `${cols}x${rows}`
+  let g = warpGeometries.get(key)
+  if (g) return g
+  g = new THREE.BufferGeometry()
+  g.setAttribute('a_uv', new THREE.BufferAttribute(warpMeshPlaces(cols, rows), 2))
+  g.setIndex(new THREE.BufferAttribute(warpMeshIndices(cols, rows), 1))
+  if (warpGeometries.size > 16) { for (const old of warpGeometries.values()) old.dispose(); warpGeometries.clear() }
+  warpGeometries.set(key, g)
+  return g
+}
+
+const warpMeshes = new Map<string, THREE.Mesh>()
+function warpMeshOf(cols: number, rows: number, material: THREE.Material): THREE.Mesh {
+  const key = `${cols}x${rows}`
+  let m = warpMeshes.get(key)
+  if (!m) {
+    m = new THREE.Mesh(warpGeometryOf(cols, rows), material)
+    m.frustumCulled = false
+    if (warpMeshes.size > 16) { warpMeshes.clear() }
+    warpMeshes.set(key, m)
+  }
+  return m
+}
+
+const warpTargets = new WeakMap<THREE.WebGLRenderer, Accumulator>()
+
+/** warpTargetOf: `renderer`'s own view-sized HalfFloat RGBA target, remade on a view resize (never grow-only: this is the surface `HudLightPass.setSurface` is handed, which must match the current view). */
+function warpTargetOf(renderer: THREE.WebGLRenderer, width: number, height: number): THREE.WebGLRenderTarget {
+  let acc = warpTargets.get(renderer)
+  if (!acc || acc.width !== width || acc.height !== height) {
+    acc?.target.dispose()
+    const target = new THREE.WebGLRenderTarget(width, height, {
+      type: THREE.HalfFloatType,
+      format: THREE.RGBAFormat,
+      minFilter: THREE.NearestFilter,
+      magFilter: THREE.NearestFilter,
+      depthBuffer: false,
+      stencilBuffer: false,
+      generateMipmaps: false,
+    })
+    acc = { target, width, height }
+    warpTargets.set(renderer, acc)
+  }
+  return acc.target
+}
+
+/**
+ * warpShieldSurfaceThree: Stage 1's `source` target (drawn by `drawShieldQuadsThree`/
+ * `drawShieldExtrasThree` at `at`/`sourceW`/`sourceH`) warped (`hudWarpGpu`'s mesh warp) into a
+ * view-sized HalfFloat RGBA target (`renderer`'s own drawing buffer size, cleared to 0 first): the
+ * premultiplied linear (rgb, a) `HudLightPass.setSurface` wants. `sourceW`/`sourceH` must be the
+ * exact size `source` was drawn at (never its possibly-larger, grown-and-kept texture size: the
+ * texcoords, `warpTexcoords`, are relative to the drawn region, as `hudWarpGpu.paintWarpedGpu`'s own
+ * `src.width`/`src.height` are the flat layer's real size). Null when the view has no size yet.
+ */
+export function warpShieldSurfaceThree(renderer: THREE.WebGLRenderer, source: THREE.WebGLRenderTarget, at: CanvasRegion, sourceW: number, sourceH: number, warp: HudWarp, viewW: number, viewH: number, dpr: number): THREE.WebGLRenderTarget | null {
+  const size = shieldSurfaceSize(renderer)
+  if (size.width <= 0 || size.height <= 0 || sourceW <= 0 || sourceH <= 0) return null
+  const cols = Math.max(1, Math.ceil(at.w / WARP_CELL)), rows = Math.max(1, Math.ceil(at.h / WARP_CELL))
+  const { material, camera } = warpPassOf()
+  const mesh = warpMeshOf(cols, rows, material)
+  material.uniforms.u_region.value.set(at.x, at.y, at.w, at.h)
+  material.uniforms.u_scale.value.set(warp.scale[0], warp.scale[1], warp.scale[2])
+  material.uniforms.u_center.value.set(warp.center[0], warp.center[1], warp.center[2])
+  material.uniforms.u_offset.value.set(warp.offset[0], warp.offset[1], warp.offset[2])
+  material.uniforms.u_view.value.set(viewW, viewH, dpr, 1)
+  material.uniforms.u_target.value.set(size.width, size.height)
+  const tc = warpTexcoords(at, sourceW, sourceH)
+  material.uniforms.u_tex.value.set(tc[0], tc[1], tc[2], tc[3])
+  material.uniforms.u_src.value = source.texture
+  const target = warpTargetOf(renderer, size.width, size.height)
+  const saved = saveRendererState(renderer)
+  try {
+    renderer.setRenderTarget(target)
+    renderer.setScissorTest(false)
+    renderer.setViewport(0, 0, size.width, size.height)
+    renderer.autoClear = false
+    renderer.setClearColor(0x000000, 0)
+    renderer.clear(true, false, false)
+    renderer.render(mesh, camera)
+    return target
+  } finally {
+    restoreRendererState(renderer, saved)
+  }
 }
 
 const capableCache = new WeakMap<WebGLRenderingContext | WebGL2RenderingContext, boolean>()
@@ -46,11 +605,18 @@ export function shieldSurfaceCapable(renderer: Pick<THREE.WebGLRenderer, 'getCon
 }
 
 /**
- * buildShieldSurface: not yet implemented (docs/TODO.md). Always returns null, so the `shieldSurface`
- * knob falls back to today's canvas path for now whatever its value. The port (the quad raster +
- * bloom + warp from shieldLightGpu.ts/hudWarpGpu.ts as RawShaderMaterial passes on the main
- * renderer, see the builder brief) lands here.
+ * buildShieldSurface: Stage 1 (`drawShieldQuadsThree`/`drawShieldExtrasThree`) plus Stage 2
+ * (`warpShieldSurfaceThree`), composed: `quads`' and `extra`'s light accumulated at `at`/`k`/`W`/`H`
+ * on `renderer`'s own context, then warped through `warp` into a view-sized texture, ready for
+ * `HudLightPass.setSurface('shield', texture, SHIELD_SURFACE_RECT, gain)`. Null when any step
+ * cannot draw (too many cmask quads, or the view has no size yet): the caller falls back to today's
+ * canvas path. Stage 3's bloom is not composed here yet (docs/TODO.md): pass its extra in `extra`
+ * once `bloomShieldLightThree` lands.
  */
-export function buildShieldSurface(): THREE.Texture | null {
-  return null
+export function buildShieldSurface(renderer: THREE.WebGLRenderer, at: CanvasRegion, k: number, W: number, H: number, quads: readonly GpuLightQuad[], extra: readonly ShieldSurfaceExtra[], warp: HudWarp, viewW: number, viewH: number, dpr: number): THREE.Texture | null {
+  const accumulated = drawShieldQuadsThree(renderer, at, k, W, H, quads)
+  if (!accumulated) return null
+  drawShieldExtrasThree(renderer, accumulated, at, k, extra)
+  const warped = warpShieldSurfaceThree(renderer, accumulated, at, W, H, warp, viewW, viewH, dpr)
+  return warped?.texture ?? null
 }
