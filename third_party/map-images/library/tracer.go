@@ -136,6 +136,8 @@ const (
 	// tracOffUVTiling, tracOffUVScroll: the record's uv tiling and scrolling pairs (LOCAL-CHANGE fix/s7-tracer).
 	tracOffUVTiling = 0x1c8
 	tracOffUVScroll = 0x1d0
+	// tracOffAppearance: the record's appearance flags (LOCAL-CHANGE fix/s7-tracer).
+	tracOffAppearance = 0x160
 )
 
 // The texture block's bitmap references. The block's first reference is a standard tagRef at
@@ -207,6 +209,10 @@ type Tracer struct {
 	// u = tiling.x x profile record +0x50 + scroll.x x game time (+ uvOffset).
 	UVTiling [2]float32 `json:"uvTiling"`
 	UVScroll [2]float32 `json:"uvScroll"`
+	// AppearanceFlags is the record's u16 +0x160 (Z-15 "appearance flags"; LOCAL-CHANGE
+	// fix/s7-tracer). The vertex program applies the origin fade on bit 6 and the edge fade on bit
+	// 7; the spawn fill 0x1429a312c takes the spawn alpha from the effect on bit 2 (else 1).
+	AppearanceFlags uint16 `json:"appearanceFlags"`
 	// Properties are the tracer's mapping functions, by the Z-15 names (see tracFns): the
 	// shape and timing a renderer needs (length, profile size, profile lifespan, profile
 	// alpha, profile intensity, ...).
@@ -301,6 +307,9 @@ func readTracer(n *tagNavigator, tBlock, k int, t []byte, id uint32) (Tracer, er
 	if len(t) >= tracOffUVScroll+8 {
 		tr.UVTiling = [2]float32{finite(f32At(t, tracOffUVTiling)), finite(f32At(t, tracOffUVTiling+4))}
 		tr.UVScroll = [2]float32{finite(f32At(t, tracOffUVScroll)), finite(f32At(t, tracOffUVScroll+4))}
+	}
+	if len(t) >= tracOffAppearance+2 {
+		tr.AppearanceFlags = uint16(t[tracOffAppearance]) | uint16(t[tracOffAppearance+1])<<8
 	}
 	return tr, nil
 }

@@ -598,7 +598,8 @@ const EquipmentRuleCurrent = 2
 // alpha_blend, on the S7's 5bd7f9a7); a 138 library wrote the runtime byte 0 and the view added the
 // smoke trail as light.
 // 140 (fix/s7-tracer): a shot tracer carries its uv tiling and scrolling (record +0x1c8, +0x1d0).
-const SchemaCurrent = 140
+// 141 (fix/s7-tracer): and its appearance flags (+0x160), which switch the origin and edge fades.
+const SchemaCurrent = 141
 
 // NewIndex builds the library index for the built model keys (weapon families only; the Spartan
 // is always present by its fixed key).

@@ -34,8 +34,16 @@
  * alpha by the black point (blackPointAlpha). 5bd7f9a7's alpha is one cubic of age (1 to 0) and
  * alpha2 is 1 until age 0.97, then 0 at 1: neither is ranged, so where position 0 sits does not
  * change this trail. Applied here: the age-normalized alpha product, intensity on alpha, the black
- * point and the uv tiling and scrolling. Not applied: the spawn velocity, spawn alpha and tint, the
- * sizeScale and the origin and edge fades, all CPU values (see docs/TODO.md).
+ * point and the uv tiling and scrolling.
+ *
+ * The spawn (CONFIRMED, round 3): 0x1429a2894 fills a profile with 0x1429a312c and writes the record
+ * with 0x142d194d4 (the GPU spawn pass f6bd01eb/62926338 only copies it). Position = the tracer's
+ * origin + t x its direction (t from the caller), lifespan = profileLifespan evaluated once at the
+ * spawn, velocity = the static zero vector 0x143b61708, tint (1, 1, 1), exp scale 0, spawn alpha 1
+ * unless appearance bit 2 takes the effect's value. With 5bd7f9a7's zero self acceleration the puffs
+ * stay where they were laid, as this ribbon draws them. The fill 0x142d19dec sets sizeScale = the
+ * effect instance's scale (taken as 1 here), the origin fade pair from the record's +0x08/+0x0c x
+ * that scale and the edge fade pair from +0x10/+0x14 in degrees; both fades are applied.
  *
  * One ribbon program for every tracer: a keeper mesh links it at construction (as `Contrails`), so a
  * first S7 shot draws without a late link.
@@ -64,6 +72,34 @@ export interface ShotTracer {
   /** The record's uv tiling (+0x1c8) and scrolling (+0x1d0); absent on a library before schema 140. */
   uvTiling?: [number, number]
   uvScroll?: [number, number]
+  /** The record's appearance flags (+0x160): bit 6 the origin fade, bit 7 the edge fade. */
+  appearanceFlags?: number
+}
+
+const APPEARANCE_ORIGIN_FADE = 0x40
+const APPEARANCE_EDGE_FADE = 0x80
+const DEG = Math.PI / 180
+
+/**
+ * tracerOriginFade: the vertex program's origin fade at distance `s` from the tracer's start (bit 6
+ * of the appearance flags), saturate((s - cutoff x scale) / (range x scale)) with the cb pair the
+ * fill 0x142d19dec builds (1 / (range x scale), cutoff x scale); the effect scale is taken as 1. A
+ * range of 0 is a step at the cutoff (5bd7f9a7: nothing within 0.2 wu of the muzzle).
+ */
+export function tracerOriginFade(t: ShotTracer, s: number): number {
+  if (!((t.appearanceFlags ?? 0) & APPEARANCE_ORIGIN_FADE)) return 1
+  const d = s - t.originFadeCutoff
+  if (!(t.originFadeRange > 0)) return d > 0 ? 1 : 0
+  return Math.min(1, Math.max(0, d / t.originFadeRange))
+}
+
+/**
+ * tracerEdgeFade: the uniform pair (cutoff, range) in radians for the edge fade (bit 7), stored in
+ * degrees and turned to radians by the fill 0x142d19dec (x 0.017453292); null when the bit is off.
+ */
+export function tracerEdgeFade(t: ShotTracer): [number, number] | null {
+  if (!((t.appearanceFlags ?? 0) & APPEARANCE_EDGE_FADE)) return null
+  return [t.edgeFadeCutoff * DEG, t.edgeFadeRange * DEG]
 }
 
 /**
@@ -132,6 +168,7 @@ attribute vec3 aSeg;
 varying vec2 vUv;
 varying float vAlpha;
 varying float vBlack;
+uniform vec3 uEdge;
 void main() {
   vBlack = uv.y;
   vec3 c = (modelMatrix * vec4(position, 1.0)).xyz;
@@ -145,7 +182,10 @@ void main() {
   // Seen along its own line (the shooter's eye, the S7's scope) the ribbon is edge-on: no width and
   // no alpha. normalize(cross) there was a NaN that the exposure meter kept (the view went black).
   vec3 side = sl > 1e-6 * el ? sv / sl : vec3(0.0);
-  float edge = clamp(sl / el / 0.02, 0.0, 1.0);
+  // The edge fade (appearance bit 7): saturate((view angle off the trail axis - cutoff) / range),
+  // radians (uEdge = on, cutoff, range); without it only the edge-on guard above.
+  float edge = sl > 1e-6 * el ? 1.0 : 0.0;
+  if (uEdge.x > 0.5) edge *= clamp((asin(clamp(sl / el, 0.0, 1.0)) - uEdge.y) / max(uEdge.z, 1e-6), 0.0, 1.0);
   vec3 p = c + side * (aSeg.y * aSeg.x);
   vUv = vec2(aSeg.z, aSeg.y + 0.5);
   vAlpha = uv.x * edge;
@@ -192,7 +232,7 @@ export function tracerBlendDst(alphaBlend: number): THREE.BlendingDstFactor {
 function ribbonMaterial(map: THREE.Texture | null, layers: number, alphaBlend = 1): THREE.ShaderMaterial {
   return drawOnce(new THREE.ShaderMaterial({
     vertexShader: VERTEX, fragmentShader: FRAGMENT,
-    uniforms: { uMap: { value: map }, uLayers: { value: layers }, uColor: { value: new THREE.Color(1, 1, 1) } },
+    uniforms: { uMap: { value: map }, uLayers: { value: layers }, uColor: { value: new THREE.Color(1, 1, 1) }, uEdge: { value: new THREE.Vector3(0, 0, 0) } },
     transparent: true, depthTest: true, depthWrite: false, side: THREE.DoubleSide,
     blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
     blendSrc: THREE.SrcAlphaFactor, blendDst: tracerBlendDst(alphaBlend), blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
@@ -293,6 +333,8 @@ export class ShotTracers {
     const colorFn = t.functions.profileColor
     const [cr, cg, cb] = colorFn ? colorPropertyAt(colorFn, (k) => (k === 0 ? 0 : 0)) : [1, 1, 1]
     r.mesh.material.uniforms.uColor.value.setRGB(cr * intensity, cg * intensity, cb * intensity)
+    const edgeFade = tracerEdgeFade(t)
+    r.mesh.material.uniforms.uEdge.value.set(edgeFade ? 1 : 0, edgeFade?.[0] ?? 0, edgeFade?.[1] ?? 0)
     const g = r.mesh.geometry
     const pos = g.getAttribute('position') as THREE.BufferAttribute
     const dirs = g.getAttribute('aDir') as THREE.BufferAttribute
@@ -302,7 +344,7 @@ export class ShotTracers {
     for (let i = 0; i <= RIBBON_STEPS; i++) {
       const s = span.tail + (span.head - span.tail) * (i / RIBBON_STEPS)
       const age01 = Math.min(1, Math.max(0, (t0 - s / speed) / life))
-      const alpha = tracerAlpha(t, age01)
+      const alpha = tracerAlpha(t, age01) * tracerOriginFade(t, s)
       const black = Math.max(0, tracerValue(t, 'profileBlackPoint', age01, 0))
       const u = tracerU(t, s, t0, tile)
       for (let side = 0; side < 2; side++) {
