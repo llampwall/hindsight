@@ -1302,7 +1302,11 @@ export class GameShotEffects {
     // shot systems are style 10: muzzle effects 57d43f00, aeb2f380, 798e1510, 4c94fd24 and the
     // translocator anchor 6f791d23 (its disk 5b759074 among them); no grenade effect. NOT SEEN LIVE.
     }, true, meshAxisRule('shot'))
-    this.gens = new GeneratorPools(ctx.root, debug ? 'game-shot-generator' : 'game-grenade-generator', ctx.particleCast ?? null, true)
+    // The lit generators (GEN_LIT_SHADERS: the Frag's surface debris 62830502) read the same light.
+    this.gens = new GeneratorPools(ctx.root, debug ? 'game-shot-generator' : 'game-grenade-generator', ctx.particleCast ?? null, true, false, {
+      sun: () => ctx.sunLight?.() ?? null,
+      envAt: (p) => ctx.probeAt?.(p) ?? null,
+    })
     this.trails = new Trails(ctx.root, null, {
       sun: () => ctx.sunLight?.() ?? null,
       envAt: (p) => ctx.probeAt?.(p) ?? null,
