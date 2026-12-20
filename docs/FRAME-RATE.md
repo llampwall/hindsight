@@ -64,7 +64,9 @@ or INFERRED (reasoned, with what would confirm it). The detail stays in the sour
   - A screensaver ran on the GPU in the `lampRangeFirst` run and half the `pyramidEvery` heavy run (section 14):
     those reads are void; windows under one are now refused and dropped. Three exact levers on by default
     (`lampRangeFirst`, `lampFacingFirst`, `pyramidBlitGate`) and `bakedHwProbe` (off, fixed to the bound texture's
-    filter) are in a clean A/B: the three off against on, then `bakedHwProbe` on top.
+    filter) scored clean: the three cut GPU 1.6 ms on the heavy view and 0.85 on a lighter one, 12/12 pairs, and
+    stay on; `bakedHwProbe` gains nothing (off); `pyramidEvery` 2 on top gains nothing (the view is still
+    GPU-bound). Next: the shadow taps (about 1 to 1.4 ms) and step 4 on Live Fire and Recharge.
 
 ### Round 5 plan (joint with Codex, 2026-12-20; supersedes the Round 4 plan and the check-in below)
 
@@ -1361,8 +1363,14 @@ screensaver, two windows retaken for outside GPU use; `r6\aq139h-exact3`):**
 |---:|---:|---:|---:|---:|---:|---:|
 | -1.61, 6/6 (A/A 1.06) | -1.49, 6/6 (0.87) | -0.8 to -2.75, 6/6 | -13, 5/6 (9) | -7.2, 5/6 (5.2) | -7.3, 5/6 (4.2) | +3.8, 6/6 (5.1) |
 
-- **A GPU win beyond the A/A spread in 6/6 pairs, with fewer long gaps (CONFIRMED in one window):** the heavy view's
-  GPU from about 19.8 to 18.3 ms, near its main + HUD (about 17). Second window running.
+- **A GPU win beyond the A/A spread in 6/6 pairs, with fewer long gaps (CONFIRMED):** the heavy view's GPU from
+  about 19.8 to 18.3 ms, near its main + HUD (about 17).
+- **Second window, the lighter [2528, 2710) (`r6\aq139h-exact3-w2`): the same direction, smaller.** GPU mean -0.85
+  6/6 (A/A 0.98), GPU p50 -0.6 6/6 (0.7), `gpu.scene` -0.5 to -1.5 by pair 6/6, main + HUD mean -0.32 6/6; inside
+  that window's spread (fewer lamps in reach). All three stay on: exact, and lower GPU in 12 of 12 pairs.
+- **`pyramidEvery` 2 with the three on, heavy view (`r6\aq139h-combo-every`, 6 clean pairs): nothing.** fps -0.8
+  (2/6), GPU +0.5 (worse 4/6; the older answer draws about 0.3 M more triangles), reads still about 4.2 ms a
+  frame: the answer takes about three frames, and the view is still GPU-bound (GPU 18.3, gap about 19). Stays off.
 - **`bakedHwProbe` on top of them: nothing (`r6\aq139h-hwprobe`, mode logged effective, linear float store).**
   INCONCLUSIVE by the new rule (Brave on the GPU disturbed five windows), and the four clean pairs show no gain:
   GPU mean -0.25 (2/4), `gpu.scene` +0.4, +0.3, -0.4, +0.05. The probe fetches are not the baked term's cost.
