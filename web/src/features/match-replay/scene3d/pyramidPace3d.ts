@@ -55,6 +55,21 @@ export function pyramidLandNow(): PyramidLand {
   return LANDS.includes(v as PyramidLand) ? (v as PyramidLand) : 'mid'
 }
 
+/** The most frames `pyramidEvery` may space the tests. */
+export const PYRAMID_EVERY_MAX = 8
+
+/**
+ * pyramidEveryNow: the console's `pyramidEvery` knob (Round 6, docs/FRAME-RATE.md section 14): a new pyramid test
+ * starts at most once every this many frames, so the answer's read (`getBufferSubData`, a round trip that waits behind
+ * the GPU process's queue wherever the frame issues it) runs that much less often. 1 (unset, default) is today's
+ * path: a test whenever no answer is in flight. Whole numbers 1 to `PYRAMID_EVERY_MAX`; anything else is 1.
+ */
+export function pyramidEveryNow(): number {
+  if (typeof window === 'undefined') return 1
+  const v = (window.__it3dPerfToggles as { pyramidEvery?: unknown } | undefined)?.pyramidEvery
+  return typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= PYRAMID_EVERY_MAX ? v : 1
+}
+
 /** The recorded flags by integer film frame, for the map's units at the time (cleared on `clear`). */
 export const paceMasks = new Map<number, Uint8Array>()
 

@@ -84,6 +84,8 @@ import { readStoredFlag, subscribePreference, subscribeReset } from '../settings
  *  - pyramidLand: unset ('mid') by default, a Round 6 candidate: where the pyramid's answer is read, 'mid' inside
  *    the frame's step, 'start' at the frame's start, 'latch' at the start after the fence was seen passed
  *    (`pyramidPace3d`, read there, not by `readPerfToggles`)
+ *  - pyramidEvery: unset (1) by default, a Round 6 candidate: a new pyramid test (and so its answer's read) at most
+ *    once every this many frames, 1 to 8, the boxes grown for the older answer (`pyramidPace3d`, read there)
  */
 
 export interface PerfToggles {

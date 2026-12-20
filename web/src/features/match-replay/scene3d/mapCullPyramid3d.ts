@@ -58,7 +58,7 @@ import { DEPTH_PREPASS_LAYER, DEPTH_PREPASS_ORDER } from './depthPrepass3d'
 import { cullRegistrations, cullUnits, mapCullState, onAfterMainPass, setLoopReport, unitBounds } from './mapCull3d'
 import { cameraMove, inflation } from './mapCullLoop3d'
 import { frameColumn, frameRecorder } from './frameRecord3d'
-import { applyMask, installPyramidPace, paceMasks, paceStats, pickMask, pyramidLandNow, pyramidPaceNow, recordMask, type PyramidPace } from './pyramidPace3d'
+import { applyMask, installPyramidPace, paceMasks, paceStats, pickMask, pyramidEveryNow, pyramidLandNow, pyramidPaceNow, recordMask, type PyramidPace } from './pyramidPace3d'
 
 const RECORD_PYRAMID_ISSUE = frameColumn('pyramidIssueMs')
 const RECORD_PYRAMID_POLL = frameColumn('pyramidPollMs')
@@ -377,6 +377,8 @@ export class MapCullPyramid {
   private pollMs = 0
   private readMs = 0
   private tests = 0
+  /** The frame the last test was issued on (`pyramidEvery` spaces the next one); -Infinity after a cut. */
+  private lastTestFrame = -Infinity
   private answers = 0
   private readonly prevPos = new THREE.Vector3()
   private readonly prevDir = new THREE.Vector3()
@@ -567,6 +569,8 @@ export class MapCullPyramid {
     if (!gl || !this.blitted) return
     this.blitted = false
     if (this.inFlight || !this.pack) return
+    if (this.frameNo - this.lastTestFrame < pyramidEveryNow()) return
+    this.lastTestFrame = this.frameNo
     const t0 = performance.now()
     this.runPyramid()
     this.runTest()
@@ -646,6 +650,7 @@ export class MapCullPyramid {
     this.epoch++
     this.counts.reset()
     cullUnits.setAll(true)
+    this.lastTestFrame = -Infinity
   }
 
   /**
@@ -723,8 +728,10 @@ export class MapCullPyramid {
       } else if (sizeMiss) paceStats.sizeMisses++
       else paceStats.misses++
     }
-    const lat = Math.max(1, this.latency)
-    this.test.uniforms.uGrow.value = inflation(cut ? 0 : move.travel, this.latency)
+    // Tests spaced by `pyramidEvery` leave an answer up to that many frames older: the boxes and the rectangle grow for it.
+    const stale = this.latency + pyramidEveryNow() - 1
+    const lat = Math.max(1, stale)
+    this.test.uniforms.uGrow.value = inflation(cut ? 0 : move.travel, stale)
     // The turn over the latency, in NDC (vertical field of view; NDC x per radian is smaller).
     const fov = ((camera as THREE.PerspectiveCamera).fov ?? 60) * Math.PI / 180
     this.test.uniforms.uRectGrow.value = cut ? 0 : (2 * turn * lat) / Math.max(1e-3, fov)
