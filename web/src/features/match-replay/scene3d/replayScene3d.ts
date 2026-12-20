@@ -3092,9 +3092,13 @@ export class ReplayScene3d implements Replay3DExportSource {
       const b = meterRegionMeans(culled.lum, METER_W, METER_H)
       regions = a.length
       for (let r = 0; r < regions; r++) {
-        if (!(a[r] > 0) || !(b[r] > 0)) continue // no metered light in either: no ratio
-        const d = Math.abs(Math.log2(b[r] / a[r]))
-        if (Number.isFinite(d) && d > regionMaxDiffStops) regionMaxDiffStops = d
+        const litA = a[r] > 0
+        const litB = b[r] > 0
+        if (!litA && !litB) continue // no metered light in either: no ratio
+        // Light in one reading only (the cull dropped all a region meters, or added some): an
+        // unbounded difference, so the gate fails on it rather than skipping it.
+        const d = litA && litB ? Math.abs(Math.log2(b[r] / a[r])) : Number.POSITIVE_INFINITY
+        if (!Number.isNaN(d) && d > regionMaxDiffStops) regionMaxDiffStops = d
       }
     }
     const fullStops = full?.stops ?? null
