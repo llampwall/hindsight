@@ -19,7 +19,7 @@ import { lightAge, lightAt, lightSeed } from './shotLights3d'
 import { toThree } from './tracks3d'
 import { staticPath, Trails } from './trailGenerators3d'
 import type { ReplayFlagCarryReady, ReplayWeaponPadReady } from '@/lib/replay/replayNormalize'
-import { flagSpanAt, homeAnchorOf } from '../layers/flagCarriesLayer'
+import { homeAnchorOf } from '../layers/flagCarriesLayer'
 import { flagBannerInk } from './flagBanner3d'
 import { padIncomingEffectAt, type DeviceTargetSpan } from './forgeProps3d'
 import type { PadSpot } from './pickups3d'
@@ -62,7 +62,7 @@ interface Placement {
   /** A function-gated Forge attachment's gate function and its object's labels (ForgeObjectEffect Gate, Labels). */
   gate?: string
   labels?: string[]
-  /** The flag whose home state turns this gated placement on (`flagSpawnGates`). */
+  /** The flag whose away state turns this gated placement on (`flagSpawnGates`). */
   flag?: ReplayFlagCarryReady
   /** A gated Forge attachment's object (its mvar index, ForgeObjectEffect Object). */
   object?: number
@@ -115,8 +115,11 @@ function parseMarkerFrames(raw: unknown): Record<string, EffectFrame[]> | undefi
  * position to 0 when the flag spawns on it and to 1 when a player takes the flag from it
  * (Device_SetPosition, CONFIRMED in its bytecode: functions 0x7609 and 0x7c7c). The Flag Spawn
  * (`mach` f075ae6a) carries one attachment, the effect 8e0fadad at marker b26cbdd4, gated by its
- * function bd8059b5 (CONFIRMED, `libtool tag f075ae6a`). INFERRED from the game footage: the
- * effect is on while the flag is home, off while it is away.
+ * function bd8059b5 (CONFIRMED, `libtool tag f075ae6a`), the StringID `flag_missing`. The CTF
+ * mode script sets it to 1.0 on CTF:OnFlagTaken and 0.0 on CTF:OnFlagReset with a 0.1 s
+ * transition (CONFIRMED, the mode script): the effect is an ABSENCE marker, on while the flag
+ * is away from its stand (carried or dropped anywhere), off while it sits home. INFERRED: the
+ * value before a round's first take is 0 (effect off at round start).
  */
 export const FLAG_SPAWN_LABEL = '590852e1'
 
@@ -159,17 +162,23 @@ export function flagSpawnTargets(placements: readonly Placement[]): Map<number, 
 }
 
 /**
- * flagHomeSince: the frame the placement's flag came home and sits there at `frame` (its `home`
- * span's first frame), null while it is away or the film says nothing.
+ * flagAwaySince: the frame since which the placement's flag has been away from its stand
+ * (any state but `home`: carried, carried_open, or dropped) and still is at `frame`, walking
+ * back through any run of such away spans to the one it left home on. Null while the flag
+ * sits home at `frame`, or when the film says nothing for `frame` (including before the
+ * round's first take: `flagSpanAt`/`flag.spans` cover no interval there, matching the
+ * INFERRED "off at round start").
  */
-/** gatedFlagEffectPlays: off until the state the flag spawn's gate function reads is decoded. */
-export function gatedFlagEffectPlays(): boolean {
-  return false
-}
-
-export function flagHomeSince(flag: ReplayFlagCarryReady, frame: number): number | null {
-  const now = flagSpanAt(flag, frame)
-  return now && now.state === 'home' ? now.t0 : null
+export function flagAwaySince(flag: ReplayFlagCarryReady, frame: number): number | null {
+  const spans = flag.spans
+  let idx = -1
+  for (let i = 0; i < spans.length; i++) {
+    if (frame >= spans[i].t0 && frame <= spans[i].t1) { idx = i; break }
+  }
+  if (idx === -1 || spans[idx].state === 'home') return null
+  let since = spans[idx].t0
+  for (let i = idx - 1; i >= 0 && spans[i].state !== 'home'; i--) since = spans[i].t0
+  return since
 }
 
 /**
@@ -1239,16 +1248,17 @@ export class LevelEffects3dLayer implements ActionLayer3d {
           if (since === null) continue
           pAge = since
         }
-        // A gated attachment plays only from the state that drives it: a flag spawn's home effect
-        // while its flag is home, looping from the frame it came home (`flagSpawnGates`).
-        // The flag spawn's gated effect (8e0fadad) is a hazard band and a warning triangle: it is
-        // not what a home flag shows in the game, and the state its gate function reads is not
-        // decoded, so it stays off (Jordan, 2026-12-10). The pairing still drives the stand's clamps.
+        // A gated attachment plays only from the state that drives it: the flag spawn's
+        // absence marker (`flag_missing`, CONFIRMED) while its flag is away from the stand,
+        // looping from the frame it left (`flagSpawnGates`, `flagAwaySince`). The gate
+        // function's 0.1 s take/reset transition has no scale input reachable through this
+        // path (`ink` only multiplies the particle color), so the effect starts and stops at
+        // the take and the reset rather than ramping; see docs/TODO.md.
         let ink: THREE.Color | null = null
         if (p.gate) {
-          const home = p.flag && gatedFlagEffectPlays() ? flagHomeSince(p.flag, frame) : null
-          if (home === null) continue
-          pAge = Math.max(0, (frame - home) / fps)
+          const away = p.flag ? flagAwaySince(p.flag, frame) : null
+          if (away === null) continue
+          pAge = Math.max(0, (frame - away) / fps)
           ink = flagBannerInk(this.ctx.inputs(), p.flag!.team, this.ctx.ink)
         }
         const trigger = p.pad || p.gate ? null : (this.triggers?.[i] ?? null)
@@ -1353,7 +1363,7 @@ export class LevelEffects3dLayer implements ActionLayer3d {
           const local = turn ? emitterFrame(base, turn, this.emitterLocal) : null
           const toFrame = local ? worldToEmitter(local, this.toFrame) : ownAnchors ? worldToEmitter(base, this.markerToFrame) : toEmitter[i]
           simulateSystem(s, pAge, sysSeed, j, { scaleA: 1, scaleB: 1, cameraDistance: cameraInput(fx, distance, s), worldToEmitter: toFrame, colorOverrides: p.colorOverrides }, this.particles, sysOnce)
-          // A flag spawn's home effect takes its flag's team ink, the rule the flag's own idle
+          // A flag spawn's absence effect takes its flag's team ink, the rule the flag's own idle
           // effects use (`weaponIdleEffects3d`: particle color times the cloth's ink).
           if (ink) for (const q of this.particles) { q.r *= ink.r; q.g *= ink.g; q.b *= ink.b }
           const frame = local ? this.emitterWorld.multiplyMatrices(rootMatrix, local) : baseWorld
@@ -1378,8 +1388,8 @@ export class LevelEffects3dLayer implements ActionLayer3d {
         const generators = fx.generators ?? []
         for (let j = 0; j < generators.length; j++) {
           const g = generators[j]
-          if (g.kind === 'particles' && g.camera !== 1) this.gens.play(`${i}:${j}`, g, files, anchor, fxAge - Math.max(0, g.delay?.[0] ?? 0), genSeed(seed, j, 0), once === null)
-          else if (g.kind === 'trail' && g.camera !== 1) this.trails.play(`${i}:${j}`, g, anchor, fxAge, { scaleA: 1, scaleB: 1 }, genSeed(seed, j, 0), staticPath(anchor)) // a placed effect does not move: a seek re-lays it from the time alone
+          if (g.kind === 'particles' && g.camera !== 1) this.gens.play(`${i}:${j}`, g, files, anchor, fxAge - Math.max(0, g.delay?.[0] ?? 0), genSeed(seed, j, 0), once === null, 1, 1, { colorOverrides: p.colorOverrides })
+          else if (g.kind === 'trail' && g.camera !== 1) this.trails.play(`${i}:${j}`, g, anchor, fxAge, { scaleA: 1, scaleB: 1, colorOverrides: p.colorOverrides }, genSeed(seed, j, 0), staticPath(anchor)) // a placed effect does not move: a seek re-lays it from the time alone
         }
         // The effects' cheap lights are held back (`it3d.levelEffectLights` = '1' draws them): drawn as
         // inverse-square point lights, Recharge's battery light f84feaa1 (up to 20, 0.5 unit radius,

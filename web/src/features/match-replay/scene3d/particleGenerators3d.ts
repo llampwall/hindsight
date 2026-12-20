@@ -19,7 +19,8 @@
  *   gravity: GEN_GRAVITY (Earth's in game units, inferred);
  *   wind 0, no collision; camera distance input (6) 0, unless the play gives the camera's
  *     distance (genCameraInput, an INFERRED normalization);
- *   renderer: override colors white except the team slot (3) a play is given (GenPlayOptions),
+ *   renderer: override colors white except the team slot (3) and the owner's Color Override 1
+ *     and 2 (slots 1 and 2) a play is given (GenPlayOptions),
  *     lodScale 1, depth fade 1, scene lighting 1 (lit variants);
  *   system age (input 0): seconds, unless the play asks for the age over its emission window
  *     (the shield break's sparks, infinite-library shield-break.md bug #3);
@@ -47,7 +48,7 @@ import * as THREE from 'three'
 
 import type { EffectFiles, ParticleLight } from './particleDraw3d'
 import { BLEND_ADD_SRC_ALPHA, litEnv, litSun, particleBlendOf } from './particleDraw3d'
-import type { IdleTexture } from './weaponIdleEffects3dModel'
+import type { IdleTexture, ObjectColorOverrides } from './weaponIdleEffects3dModel'
 
 /** One GPU property (library.GeneratorProperty): a constant, or functions of an input. */
 export interface GeneratorProperty {
@@ -536,16 +537,22 @@ export interface GenPlay {
   ageScale: number
   /** The team slot's color (colorOverrides[3]); null: white. */
   team: THREE.Color | null
+  /** The owner object's Color Override 1 and 2 (colorOverrides[1], colorOverrides[2]); null: white. */
+  colorOverrides: ObjectColorOverrides | null
   /** Input 6, cameraDistanceNormalized (genCameraInput); 0 when the play is given no distance. */
   cam: number
 }
 
 /**
- * A play's engine inputs the scene knows: the team color, whether the system age is normalized,
- * and the camera's distance to the anchor (world units) for input 6.
+ * A play's engine inputs the scene knows: the team color, the owner object's own Color Override 1
+ * and 2 (a placed Forge object's FX colors; a Spartan or weapon owner has none, so this stays
+ * unset and slots 1 and 2 read white, as the game's own rule gives for an owner with no FX
+ * component), whether the system age is normalized, and the camera's distance to the anchor
+ * (world units) for input 6.
  */
 export interface GenPlayOptions {
   team?: THREE.Color | null
+  colorOverrides?: ObjectColorOverrides | null
   normalizedAge?: boolean
   cameraDistance?: number
 }
@@ -1094,10 +1101,10 @@ function genDispatch(st: GenPlay): void {
 }
 
 /** newPlay is a play of seed `seed` at world point `world`, its anchor's scale `k`. */
-export function newPlay(world: THREE.Vector3, k: number, seed: number, ageScale = 1, team: THREE.Color | null = null): GenPlay {
+export function newPlay(world: THREE.Vector3, k: number, seed: number, ageScale = 1, team: THREE.Color | null = null, colorOverrides: ObjectColorOverrides | null = null): GenPlay {
   const s = seed >>> 0 || 1
   return { world: world.clone(), k, origin: new THREE.Vector3(), q: new THREE.Quaternion(), age: -1, seed: s, rng: { x: s },
-    dispatches: 0, sysRand: 0, tick: 0, accum: 0, lastEmit: 0, burst: false, particles: [], emitted: 0, ageScale, team, cam: 0 }
+    dispatches: 0, sysRand: 0, tick: 0, accum: 0, lastEmit: 0, burst: false, particles: [], emitted: 0, ageScale, team, colorOverrides, cam: 0 }
 }
 
 /**
@@ -1611,11 +1618,12 @@ export class GeneratorPools {
     let startAtCurrentTime = false
     if (!st || age < st.age || (loop && age - st.age > RESIM_GAP)) {
       const window = emissionWindow(gen, loop)
-      st = newPlay(POS, k, seed, opts.normalizedAge && window > 0 && Number.isFinite(window) ? 1 / window : 1, opts.team ?? null)
+      st = newPlay(POS, k, seed, opts.normalizedAge && window > 0 && Number.isFinite(window) ? 1 / window : 1, opts.team ?? null, opts.colorOverrides ?? null)
       this.plays.set(key, st)
       startAtCurrentTime = loop && age > RESIM_GAP
     }
     if (opts.team) st.team = opts.team
+    if (opts.colorOverrides) st.colorOverrides = opts.colorOverrides
     st.cam = opts.cameraDistance === undefined ? 0 : genCameraInput(gen.particles, opts.cameraDistance / k)
     // The emitter in the play's frame: its offset, and its rotation in game axes.
     st.origin.copy(POS).sub(st.world).divideScalar(st.k).applyQuaternion(GEN_HINV)
@@ -1647,10 +1655,19 @@ export class GeneratorPools {
     u.uAnim.value.w = st.age
     const t74 = sat(ints(pg, 'tintInsteadOfReplace') ? 0 : ints(pg, 'particleColorOverrideMode') | 0)
     const t76 = sat(ints(pg, 'tintInsteadOfReplace') ? 0 : ints(pg, 'tintColorOverrideMode') | 0)
-    // The override slots' colors (colorOverrides[mode]): the team slot (3) the play's team, the
-    // others white. The color and the tint each multiply by their mode's slot (5128ab9a:1033-1090:
-    // a team-colored spark reads colorOverrides[3] twice).
-    const slot = (mode: number, a: number) => (mode === 3 && st.team ? [st.team.r, st.team.g, st.team.b][a] : 1)
+    // The override slots' colors (colorOverrides[mode]): the team slot (3) the play's team, slots
+    // 1 and 2 the owner object's own two Forge FX colors (null, or no owner: white, as a Spartan or
+    // weapon owner with no FX component gives for the game's own rule). The color and the tint each
+    // multiply by their mode's slot (5128ab9a:1033-1090: a team-colored spark reads
+    // colorOverrides[3] twice).
+    const slot = (mode: number, a: number) => {
+      if (mode === 3 && st.team) return [st.team.r, st.team.g, st.team.b][a]
+      if ((mode === 1 || mode === 2) && st.colorOverrides) {
+        const c = st.colorOverrides[mode - 1]
+        if (c) return c[a]
+      }
+      return 1
+    }
     const cm = ints(pg, 'particleColorOverrideMode') | 0
     const tm = ints(pg, 'tintColorOverrideMode') | 0
     const tint = [0, 1, 2].map((a) => ((1 - flt(pg, 'particleTint', a)) * t76 + flt(pg, 'particleTint', a)) * slot(tm, a) * slot(cm, a))

@@ -30,9 +30,14 @@
  * f863791a lines 732-747); the view's exposure, bloom and tone map do the rest, as for every other
  * material (infinite-library 4a6d686, docs/SOLVED.md "Shield overlay").
  *
+ * The override color slots (`slotColor`): slot 3, Team Color, takes the player's team color. The
+ * shield's owner (a Spartan) has no Forge FX component, so slots 1 and 2 (Color Override 1 and 2,
+ * a placed object's own colors) are correctly white here, by the game's own rule, not a stand-in
+ * (CONFIRMED: see infinite-theater-3d docs/TODO.md, "a placed object's Color Override 1 and 2").
+ * Slot 4 (DWS Sun Color, the view's atmosphere) is still a white stand-in: not decoded here.
+ *
  * NOT decoded (stated, not guessed):
- *  - the override color slots are engine runtime colors (`slotColor`): slot 3, Team Color, takes
- *    the player's team color; slots 1, 2 and 4 stand in as white;
+ *  - slot 4, DWS Sun Color: stands in as white;
  *  - pvAltExposure, a runtime value: the view's own exposure stands in for it (INFERRED).
  */
 import * as THREE from 'three'
