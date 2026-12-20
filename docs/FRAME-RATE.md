@@ -32,10 +32,11 @@ or INFERRED (reasoned, with what would confirm it). The detail stays in the sour
 - **Round 5 (now, from 2026-12-20; owner hindsight-opus):** the plan below, agreed with Codex and started
   on Jordan's go. Results go in section 13. **Resume here:** the step in progress and its next action are the
   last line of this list.
-  - Step 1 (the scope hitch): measurement build done (7e3536859); the scope paint is about 80% canvas readback
-    (section 13). The hold's first A/B ran under heavy other load and is being repeated; the no-readback
-    prototype (`scopeLinear`) is being built. Next: score the repeat, then the prototype's A/B in both windows and
-    the confirmation window, then step 2's `drawFamilies` profile.
+  - Step 1 (the scope hitch) passed: the no-readback scope light (`scopeLinear`, 04d82c413) cuts long gaps by 3
+    to 8 a window in all three aiming windows, 6/6, no regression in the fight or stress (section 13). Waiting on
+    Jordan's look before it goes on by default (it is off on main).
+  - Step 2 (price the eligible draws): next, a CPU profile of the fight with `drawFamilies` on, split by
+    `rbd*` wrapper (scratch `prof-under.mjs`), and the census's `familyTotals`.
 
 ### Round 5 plan (joint with Codex, 2026-12-20; supersedes the Round 4 plan and the check-in below)
 
@@ -1014,3 +1015,37 @@ player's scope-in at film frames 940 to 984; the independent aiming transition i
   premultiplied upload its texels match the read within 0.0005. The prototype route is therefore that layer
   uploaded as it is, with `encodeLight`'s clamp done in the light pass's shader and no readback (`scopeLinear`,
   being built).
+- **Scope-only hold (`scopeHold`, CONFIRMED, `r14\lf343-scope3`, other load 0.8 to 1.1 cores except two windows at
+  about 2 during a builder's tests):** [970, 990) long gaps -4 a window (6/6, A/A 1), gap p95 -27.6 ms (6/6, A/A
+  2.1); [935, 965) long gaps -2 (6/6, at its A/A 2), gap p95 -25.3 (6/6, A/A 9.1). The gate for a prototype
+  (a repeatable drop in long gaps beyond A/A, 5 of 6 pairs) passes in the primary window. The whole fight read
+  worse with the hold (fps -3.8, 5/6) but the gap sits in [990, 1093), after the scope is down, inside that
+  segment's A/A (6.2 fps) with single windows from 36 to 50 fps: the run-to-run swing, not the hold (INFERRED; the
+  hold does nothing there). (`r14\lf343-scope`, the first set, ran at 4 to 6.6 cores and is not read.)
+- **The prototype (`scopeLinear`, 04d82c413, CONFIRMED, `r14\lf343-linear`, other load 0.4 to 0.6 cores, no late
+  link added):** with the knob on, the scope paint reads 0 ms of readback and encode and its half-float upload
+  0.4 ms a window (`r14\lin-check`). Against stock, 6 of 6 pairs better on every metric in both windows:
+
+| | [970, 990) | [935, 965) | A/A spread |
+|---|---:|---:|---:|
+| long gaps a window | -3 | -3 | 1 / 1 |
+| gap p95 | -13.3 ms | -12.9 ms | 6.1 / 3.6 |
+| late frames | -9.2 points | -7.0 points | 4.2 / 2.3 |
+| fps | +4.6 | +3.6 | 1.8 / 2.6 |
+| main + HUD mean | -1.27 ms | -1.04 ms | 0.68 / 0.85 |
+| scope paint | -62 ms | -53 ms | |
+
+  Fight and stress: no change beyond the A/A spread (fight fps -0.76 against an A/A of 0.68 from two pairs, main +
+  HUD +0.14 against 0.2; stress inside on every metric). The picture: a paused shot in the scope at 31.6 s with
+  the knob off and on is PSNR 54.8 dB, the difference image flat but for a few specks at the reticle's center (the
+  old path's 8-bit rounding of the light, dropped).
+- **Confirmed in the independent aiming window (CONFIRMED, `r14\lf343-linear75`, seek 75 s, [2305, 2395), other
+  load 0.5 to 1.4 cores):** long gaps -8 a window (6/6, A/A 3), fps +3.7 (6/6, A/A 1.6), gap p95 -13 ms (6/6, A/A
+  1.6), late -8.8 points (6/6, A/A 1.9), main + HUD -2.07 ms (6/6, A/A 0.46), GPU -1.38 (6/6, A/A 0.35); each of
+  its two scope-ins alone also better (long gaps -2 and -3, gap p95 -13.8 and -12.8). **Step 1 passes its gate.**
+- **The game side-by-side (`r14\cmp-linear\compare.jpg`, ad hoc: `live_fire_equip_pads.mp4` 20.5 s, the game's
+  1.6x sight, against 343ac86b 31.6 s first person with the knob on):** the same screen (frame, MAG 1.6X, AMMO,
+  ring reticle). Still differs, on both paths alike (they are equal within rounding): the game's frame rim is a
+  crisper, brighter pale-blue line, and its faint horizontal light bands to the left of the frame are not
+  clearly in ours. Those are existing look items, not this change. **Pending: Jordan's look**, then `scopeLinear`
+  on by default; until then it stays off.
