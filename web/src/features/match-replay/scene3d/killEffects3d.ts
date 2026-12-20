@@ -14,11 +14,14 @@
  * match's open (`ActionContext.killEffectsEnabled`, the drawer's "Kill effects"), nothing is read or
  * made. Each play is a function of its age, so a paused seek shows the state at that time.
  *
- * INFERRED (placement): every location of the effect plays at the victim's body center where he
- * died (BODY_CENTER above his last feet, fx_root's stand-in, as the shield break's sparks do): the
- * victim's live body is gone at the kill, and the effect's own markers on the dead body are not
- * read. The play starts at the end of his life when it precedes the feed's kill instant by less
- * than KILL_LAG_SECONDS, else at the kill instant.
+ * Placement: each location plays at its body marker (the library's `locations`: `replace` and
+ * `c510bc96` are fx_root) on the victim's body as the deaths layer draws it (the ragdoll, or the
+ * death clips' fall until its bake is ready): the marker's first instance on its bone
+ * (`Deaths3dLayer.corpseBone`). INFERRED: the first instance stands in for the armor-bound one,
+ * as `Equipment3dLayer.activeFrames` does without an armory. Without a drawn body (not yet linked,
+ * over the corpse cap) or a marker the library lacks, the victim's body center where he died
+ * (BODY_CENTER above his last feet). The play starts at the end of his life when it precedes the
+ * feed's kill instant by less than KILL_LAG_SECONDS, else at the kill instant.
  */
 import * as THREE from 'three'
 
@@ -70,6 +73,14 @@ export function killEffectIds(plays: readonly KillEffectPlay[]): string[] {
 
 const AT = new THREE.Matrix4()
 const AT_LIST: readonly THREE.Matrix4[] = [AT]
+const BONE = new THREE.Matrix4()
+const LOCAL = new THREE.Matrix4()
+const UNIT = new THREE.Vector3(1, 1, 1)
+
+/** Where the deaths layer drew a victim's body: a bone's world matrix (`Deaths3dLayer.corpseBone`). */
+export interface CorpseBones {
+  corpseBone(xuid: string, frame: number, bone: string, out: THREE.Matrix4): boolean
+}
 
 export class KillEffects3dLayer implements ActionLayer3d {
   costName?: string
@@ -80,8 +91,13 @@ export class KillEffects3dLayer implements ActionLayer3d {
   /** Whether the pools of the plays' effects were made at load (`prepareEffects`): drawing waits for it. */
   private prepared = false
 
-  constructor(ctx: ActionContext) {
+  private readonly deaths: CorpseBones | null
+  /** One marker frame per location, reused each frame. */
+  private readonly marks = new Map<string, THREE.Matrix4[]>()
+
+  constructor(ctx: ActionContext, deaths: CorpseBones | null = null) {
     this.ctx = ctx
+    this.deaths = deaths
     this.fx = new GameShotEffects(ctx, undefined, false)
   }
 
@@ -129,8 +145,20 @@ export class KillEffects3dLayer implements ActionLayer3d {
       const [x, y, z] = toThree(place.x, place.y, place.z - ctx.originAboveFloor + BODY_CENTER)
       AT.makeTranslation(x, y, z).premultiply(root.matrixWorld)
       const seed = (start * 2654435761) ^ (p.victim.length * 7919) ^ p.killer.length
-      this.fx.drawKillEffect(p.effect, (frame - start) / fps, seed, false, () => AT_LIST)
+      const locations = this.fx.killEffect(p.effect)?.locations ?? {}
+      this.fx.drawKillEffect(p.effect, (frame - start) / fps, seed, false, (loc) => this.markerOn(p.victim, frame, locations[loc]) ?? AT_LIST)
     }
+  }
+
+  /** markerOn: body marker `name`'s frame (world) on victim `xuid`'s drawn body at `frame`, null without one. */
+  private markerOn(xuid: string, frame: number, name: string | undefined): readonly THREE.Matrix4[] | null {
+    if (!name || !this.deaths) return null
+    const m = this.fx.bodyMarkers(name)[0]
+    if (!m || !this.deaths.corpseBone(xuid, frame, m.bone, BONE)) return null
+    let list = this.marks.get(name)
+    if (!list) this.marks.set(name, (list = [new THREE.Matrix4()]))
+    list[0].multiplyMatrices(BONE, LOCAL.compose(m.p, m.q, UNIT))
+    return list
   }
 
   /** startFrame: the end of the victim's life when it precedes the kill by less than KILL_LAG_SECONDS, else the kill's frame. */

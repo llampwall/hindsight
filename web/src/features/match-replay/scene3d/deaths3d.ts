@@ -196,6 +196,17 @@ export class Deaths3dLayer implements ActionLayer3d {
     return out
   }
 
+  /**
+   * corpseBone: the world matrix of bone `bone` of victim `xuid`'s body as drawn at `frame` (the
+   * ragdoll or the death clips' fall), written into `out`; false without a drawn body or that bone.
+   * Read after this layer's update of the frame (the kill effects layer).
+   */
+  corpseBone(xuid: string, frame: number, bone: string, out: THREE.Matrix4): boolean {
+    const d = this.currentBody(xuid, frame)
+    if (!d || !d.body) return false
+    return this.corpses.boneOf(this.corpseStyle(xuid).key, d.body.fall, bone, out)
+  }
+
   /** hideCorpseHead: the head of `xuid`'s newest body is hidden (the death camera starts inside it); null: none. */
   hideCorpseHead(xuid: string | null): void {
     this.hiddenHead = xuid
