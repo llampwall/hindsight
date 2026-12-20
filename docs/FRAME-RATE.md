@@ -1147,3 +1147,29 @@ started on Jordan's go on 2026-12-20.
 ## 14. Round 6 results
 
 Plan in section 0. Every control window passes `-Follow` and `-View`; the record's meta names both.
+
+**Step 1, matched controls (CONFIRMED, `r6`, main e8910dbfe, Round 4's seeks, film bounds, players and
+toggles; warm-up, then A/A + A/A; other load 0.6 to 1.4 cores).** Every window's follow and view were checked at
+its start and are in its meta. Round 4's `r9` base beside it:
+
+| Window | calls r9 | calls r6 | tris r9 (M) | tris r6 (M) | GPU r9 | GPU r6 | fps r6 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Aquarius 139134df [758, 940) | 322 to 329 | 323 to 326 | 16.0 to 16.3 | 15.4 | 13.8 to 15.0 | 12.7 to 13.3 | 65 to 73 |
+| Recharge 512155b9 first person | 483 to 520 | 490 to 521 | 10.8 to 11.3 | 10.7 to 11.1 | 11.9 to 15.2 | 11.8 to 12.7 | 46 to 52 |
+| Recharge 512155b9 third person | 373 to 376 | 376 to 382 | 8.9 to 9.1 | 8.9 to 9.1 | 10.6 to 10.8 | 10.5 to 11.4 | 58 to 66 |
+| Live Fire 84057a7d recharge | 349 to 356 | 333 to 358 | 17.3 to 17.6 | 16.9 to 17.2 | 11.5 to 12.9 | 11.7 to 13.0 | 51 to 65 |
+
+- **The Round 5 drift was the unset follow.** With the same players the windows draw Round 4's calls again. The
+  triangles are about 5% under Round 4 at Aquarius and Live Fire 84057a7d, outside r9's A/A spread; INFERRED:
+  the per-player weapon models merged between the rounds (fa948ccff, d0f727c78, dc36628fd) change what each
+  held weapon and first-person rig draws. Open, not bisected: it is small and in the cheaper direction.
+- **r16's Aquarius view is identified (CONFIRMED by a screen of all eight players, one window each).** One player
+  matches r16's means (409.8 calls against 407.4, 20.91 M triangles against 21.40) and has the highest per-frame
+  correlation of the eight (r 0.55 calls, 0.42 triangles, against 0.47 and 0.37 between r16's own warm-up and
+  its windows); no other matches both. `aq139h` below is that follow, named in its meta.
+- **The heavy view reproduces the read and GPU pressure (CONFIRMED, `r6\aq139h`, A/A + A/A):** 407 calls, 21.1 M
+  triangles, fps 50.7 to 53.0, late 29 to 31%, main + HUD 16.8 to 17.5 ms, GPU 18.2 to 18.9 ms (the GPU is the
+  limit). Of 1242 scored gaps, 68 are over 33.33 ms and 62 of those carry a pyramid read over 10 ms; only 3 of
+  the 62 have a whole-GPU sample over 33.33 ms on issue rows i-1 to i+1. Mean read 4.03 ms, p95 17.9. The matched
+  Round 4 view has 1 long gap in 1696 and a mean read of 0.86 ms. **The gate for steps 2 and 3 passes** on
+  `aq139h`. Its GPU is 2.5 to 3 ms under r16's (21.0 to 21.7, `scopeLinear` on there, off here), not explained.
