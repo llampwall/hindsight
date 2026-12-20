@@ -65,21 +65,9 @@ func matchSpartans(root *store.Root, id string, labelCat weapons.LabelCatalog, p
 	return out
 }
 
-// Weapon keys (`weap` TagIds) of the ranked Bandit Evo and the M392 Bandit.
-const (
-	weapBanditEvo  = 0x6acdc44d
-	weapBanditM392 = 0x2fb21c87
-)
-
-// weaponModelRecordFor is the weapon whose film weapon table record weapon weap wears. The ranked
-// Bandit Evo has no record of its own; it wears the M392 Bandit's (CONFIRMED by Jordan,
-// 2026-12-20: the two share their weapon models). Every other weapon wears its own record.
-func weaponModelRecordFor(weap uint32) uint32 {
-	if weap == weapBanditEvo {
-		return weapBanditM392
-	}
-	return weap
-}
+// weaponModelRecordFor is the weapon whose film weapon table record weapon weap wears
+// (weapons.WeaponModelRecordFor: the ranked Bandit Evo wears the M392's, CONFIRMED by Jordan).
+func weaponModelRecordFor(weap uint32) uint32 { return weapons.WeaponModelRecordFor(weap) }
 
 // filmHex is a film id as 8 lowercase hex digits, "" for none (zero or ffffffff).
 func filmHex(v uint32) string {
@@ -131,7 +119,7 @@ func withFilmWeapons(s armor.Spartan, look *filmlook.Look) armor.Spartan {
 	for _, w := range look.Weapons {
 		add(w.Weap)
 	}
-	add(weapBanditEvo)
+	add(weapons.WeapBanditEvo)
 	return s
 }
 

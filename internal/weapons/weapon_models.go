@@ -16,6 +16,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -30,7 +31,9 @@ import (
 
 // WeaponModelRevision is this builder's revision: bump it when a weapon model GLB's content would
 // change for the same inputs. It names the folder, so a bump leaves the old files unread.
-const WeaponModelRevision = 1
+// 2: the Bandit Evo builds from the M392's record (WeaponModelRecordFor); revision 1 cached its
+// pairs as having no weapon model.
+const WeaponModelRevision = 2
 
 // generatorWeaponModelGLB names the chain that produced a weapon model GLB, in its extras.
 const generatorWeaponModelGLB = "cmd/infinite-theater-3d build-weapons (halo-infinite-map-images, weapon model)"
@@ -161,8 +164,11 @@ func BuildWeaponModels(ctx context.Context, opts WeaponModelOptions, pairs []Wea
 	weaponicons.ForceSightRegions(ctx, a, ids)
 	for _, i := range todo {
 		p := pairs[i]
-		m, err := a.ArmeWeaponModel(ctx, p.Weapon, p.WeaponModel)
-		if errors.Is(err, himap.ErrSansWeaponModel) {
+		m, err := a.ArmeWeaponModelDe(ctx, p.Weapon, WeaponModelRecordFor(p.Weapon), p.WeaponModel)
+		if errors.Is(err, himap.ErrRegionsAbsentes) {
+			slog.WarnContext(ctx, "weapon model not drawn on this weapon's render model", "pair", p.Key(), "err", err)
+		}
+		if errors.Is(err, himap.ErrSansWeaponModel) || errors.Is(err, himap.ErrRegionsAbsentes) {
 			out[i].Err = fmt.Errorf("%w: %s", ErrNoWeaponModel, p.Key())
 			if merr := os.WriteFile(noWeaponModelFile(dir, p.Key()), nil, 0o644); merr != nil { //nolint:gosec // cache marker
 				return out, merr
@@ -182,4 +188,21 @@ func BuildWeaponModels(ctx context.Context, opts WeaponModelOptions, pairs []Wea
 		out[i].Path = filepath.Join(dir, FileOf(p.Key()))
 	}
 	return out, nil
+}
+
+// Weapon keys (`weap` TagIds) of the ranked Bandit Evo and the M392 Bandit.
+const (
+	WeapBanditEvo  = 0x6acdc44d
+	WeapBanditM392 = 0x2fb21c87
+)
+
+// WeaponModelRecordFor is the weapon whose customization record (and film weapon table record)
+// weapon weap's weapon models come from. The ranked Bandit Evo has no record of its own; it wears
+// the M392 Bandit's (CONFIRMED by Jordan, 2026-12-20: the two share their weapon models), drawn on
+// the Evo's own render model. Every other weapon wears its own record.
+func WeaponModelRecordFor(weap uint32) uint32 {
+	if weap == WeapBanditEvo {
+		return WeapBanditM392
+	}
+	return weap
 }

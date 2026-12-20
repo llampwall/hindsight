@@ -202,13 +202,35 @@ func WeaponModelDeLArme(recs []EnregistrementArme, arme, modele uint32) (WeaponM
 // only where the render model carries that permutation (avecRegionsForcees). ErrSansWeaponModel
 // when the weapon has no such weapon model; never the default model silently.
 func (a *Arsenal) ArmeWeaponModel(ctx context.Context, weap, modele uint32) (*MaillageMonde, error) {
+	return a.ArmeWeaponModelDe(ctx, weap, weap, modele)
+}
+
+// ErrRegionsAbsentes (LOCAL-CHANGE, infinite-theater-3d): a weapon drawn in another weapon's
+// record's weapon model lacks, in its own render model, a region or permutation that weapon model
+// draws. Never drawn with the other weapon's mesh.
+var ErrRegionsAbsentes = errors.New("himap: weapon model regions absent from the render model")
+
+// ArmeWeaponModelDe (LOCAL-CHANGE, infinite-theater-3d) is ArmeWeaponModel with the weapon model
+// read from weapon `enreg`'s customization record and drawn on weapon `weap`'s own render model
+// (the ranked Bandit Evo wears the M392's record). When enreg differs from weap, every region the
+// weapon model lists must carry its permutation in weap's render model: ErrRegionsAbsentes names
+// the ones that do not.
+func (a *Arsenal) ArmeWeaponModelDe(ctx context.Context, weap, enreg, modele uint32) (*MaillageMonde, error) {
 	recs, err := a.EnregistrementsArmes()
 	if err != nil {
 		return nil, err
 	}
-	w, err := WeaponModelDeLArme(recs, weap, modele)
+	w, err := WeaponModelDeLArme(recs, enreg, modele)
 	if err != nil {
 		return nil, err
+	}
+	if enreg != weap {
+		if manquent, err := a.RegionsAbsentes(ctx, weap, w); err != nil {
+			return nil, err
+		} else if len(manquent) > 0 {
+			return nil, fmt.Errorf("%w: weapon %08x weapon model %08x (record %08x): regions %08x lack permutation %08x",
+				ErrRegionsAbsentes, weap, modele, enreg, manquent, w.Permutation)
+		}
 	}
 	force := VarianteModele{}
 	for r, p := range a.regionsForcees[weap] {
@@ -218,4 +240,40 @@ func (a *Arsenal) ArmeWeaponModel(ctx context.Context, weap, modele uint32) (*Ma
 		force[r] = p
 	}
 	return a.objetVarianteForce(ctx, weap, GroupeArme, varianteDefaut, force)
+}
+
+// RegionsAbsentes (LOCAL-CHANGE, infinite-theater-3d) returns the regions weapon model `w` lists
+// that weapon `weap`'s render model (its `mode`) lacks, or has without w's permutation.
+func (a *Arsenal) RegionsAbsentes(ctx context.Context, weap uint32, w WeaponModel) ([]uint32, error) {
+	raw, err := a.geo.Extract(weap)
+	if err != nil {
+		return nil, fmt.Errorf("weapon %08x: %w", weap, err)
+	}
+	ref, groupe, ok := RefModeleVehicule(ctx, a.geo, raw)
+	if !ok || groupe != GroupeMode {
+		return nil, fmt.Errorf("weapon %08x: unreadable model reference", weap)
+	}
+	tag, err := a.geo.Extract(ref)
+	if err != nil {
+		return nil, fmt.Errorf("weapon %08x: model %08x: %w", weap, ref, err)
+	}
+	regions, err := ModeRegions(tag)
+	if err != nil {
+		return nil, err
+	}
+	have := map[uint32]bool{}
+	for _, r := range regions {
+		for _, p := range r.Permutations {
+			if p.Name == w.Permutation {
+				have[r.Name] = true
+			}
+		}
+	}
+	var out []uint32
+	for _, r := range w.Regions {
+		if !have[r] {
+			out = append(out, r)
+		}
+	}
+	return out, nil
 }

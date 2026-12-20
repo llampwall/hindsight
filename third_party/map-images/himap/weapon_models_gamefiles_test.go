@@ -7,6 +7,7 @@
 package himap
 
 import (
+	"context"
 	"path/filepath"
 	"testing"
 )
@@ -83,4 +84,49 @@ func TestWeaponModelsCheck(t *testing.T) {
 			t.Logf("Bandit Evo 6acdc44d has its own record: %d themes", len(e.Themes))
 		}
 	}
+}
+
+// TestBanditEvoWearsM392WeaponModels checks every weapon model of the M392 Bandit's record (2fb21c87)
+// against the Bandit Evo's own render model (6acdc44d): each region it lists must carry its
+// permutation there (RegionsAbsentes), so ArmeWeaponModelDe draws it on the Evo's mesh.
+func TestBanditEvoWearsM392WeaponModels(t *testing.T) {
+	racine, err := DeployRoot()
+	if err != nil {
+		t.Skip(err)
+	}
+	levels, err := LevelsDir("pc")
+	if err != nil {
+		t.Skip(err)
+	}
+	a, err := OuvreArsenal(racine, filepath.Join(levels, "sgh_blueprint", "sgh_blueprint-rtx-new.module"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = a.Close() }()
+	recs, err := a.EnregistrementsArmes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, e := range recs {
+		if e.Objet != 0x2fb21c87 {
+			continue
+		}
+		for _, th := range e.Themes {
+			for _, w := range th.WeaponModels {
+				n++
+				missing, err := a.RegionsAbsentes(context.Background(), 0x6acdc44d, w)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(missing) > 0 {
+					t.Errorf("weapon model %08x (perm %08x): the Evo's render model lacks regions %08x of %08x", w.Nom, w.Permutation, missing, w.Regions)
+				}
+			}
+		}
+	}
+	if n == 0 {
+		t.Fatal("the M392 record lists no weapon model")
+	}
+	t.Logf("%d M392 weapon models checked on the Evo", n)
 }
