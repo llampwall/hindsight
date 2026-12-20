@@ -1141,7 +1141,7 @@ switch (cmd) {
     const secs = Math.min(180, Math.max(1, Number(rest[0] ?? 5)))
     await send('Profiler.enable')
     await send('Profiler.setSamplingInterval', { interval: secs > 30 ? 1000 : 200 })
-    await evaluate(`(() => { const w = window; w.__it3dFrames = []; let last = performance.now(); const t0 = last; const tick = (t) => { w.__it3dFrames.push(t - last); last = t; if (t - t0 < ${secs * 1000}) requestAnimationFrame(tick) }; requestAnimationFrame(tick); return true })()`)
+    await evaluate(`(() => { const w = window; w.__it3dProfileFrames = []; let last = performance.now(); const t0 = last; const tick = (t) => { w.__it3dProfileFrames.push(t - last); last = t; if (t - t0 < ${secs * 1000}) requestAnimationFrame(tick) }; requestAnimationFrame(tick); return true })()`)
     await send('Profiler.start')
     await new Promise((r) => setTimeout(r, secs * 1000))
     // A page frozen in a long task answers the stop only when the task ends (a match open's
@@ -1150,7 +1150,7 @@ switch (cmd) {
     const prof = m.result?.profile
     if (!prof) fail(3, 'no profile came back')
     if (rest[1]) fs.writeFileSync(rest[1], JSON.stringify(prof))
-    const dts = ((await evaluate('window.__it3dFrames')) ?? []).slice().sort((a, b) => a - b)
+    const dts = ((await evaluate('window.__it3dProfileFrames')) ?? []).slice().sort((a, b) => a - b)
     const q = (p) => (dts.length ? dts[Math.min(dts.length - 1, Math.floor(p * dts.length))].toFixed(1) : '-')
     const selfTable = selfRows(prof)
     let total = 0
@@ -1216,7 +1216,7 @@ switch (cmd) {
     const events = []
     listeners.set('Tracing.dataCollected', (p) => events.push(...p.value))
     const complete = new Promise((r) => listeners.set('Tracing.tracingComplete', r))
-    await evaluate(`(() => { const w = window; w.__it3dFrames = []; let last = performance.now(); const t0 = last; const tick = (t) => { w.__it3dFrames.push(t - last); last = t; if (t - t0 < ${secs * 1000}) requestAnimationFrame(tick) }; requestAnimationFrame(tick); return true })()`)
+    await evaluate(`(() => { const w = window; w.__it3dProfileFrames = []; let last = performance.now(); const t0 = last; const tick = (t) => { w.__it3dProfileFrames.push(t - last); last = t; if (t - t0 < ${secs * 1000}) requestAnimationFrame(tick) }; requestAnimationFrame(tick); return true })()`)
     // The page's added elements with their time and paint effects (a transient element whose first
     // paint stalls the GPU process is gone by the trace's end), against a user-timing mark that
     // ties page time to trace time.
@@ -1260,7 +1260,7 @@ switch (cmd) {
       count.set(e.name, (count.get(e.name) ?? 0) + 1)
       if (k.startsWith('script')) end = Math.max(end, e.ts + (e.dur ?? 0))
     }
-    const dts = ((await evaluate('window.__it3dFrames')) ?? []).slice().sort((a, b) => a - b)
+    const dts = ((await evaluate('window.__it3dProfileFrames')) ?? []).slice().sort((a, b) => a - b)
     const q = (p) => (dts.length ? dts[Math.min(dts.length - 1, Math.floor(p * dts.length))].toFixed(1) : '-')
     const span = (t1 - t0) / 1000
     const busy = [...by.values()].reduce((a, b) => a + b, 0)
