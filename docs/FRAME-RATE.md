@@ -22,8 +22,10 @@ or INFERRED (reasoned, with what would confirm it). The detail stays in the sour
   rebaseline done: the main thread is the limit at 1080p (half the pixels cuts GPU 2.5 to 4.6 ms and barely moves
   the frame), and one window swings by up to 8 ms of main thread from run to run. Step 3 done: `meterCull` on by
   default (the meter pass's GPU -40% Live Fire, -80% Aquarius, the metered answer identical; Aquarius fps +4.75,
-  gap p95 -5.5 ms). Step 4 stopped (instanced runs: 77% fewer entries, no gain). Next: the trace for the
-  run-to-run swing and the unplaced ~3 ms, then step 5's profiles.
+  gap p95 -5.5 ms). Step 4 stopped (instanced runs: 77% fewer entries, no gain). The traces place the unplaced
+  time (browser frame work about 1.6 ms, GC 0.2 ms; the swing did not recur and is not GC). Step 5: no worker
+  (the camera-free evaluation is at most about 1.5 ms before its handoff). Step 7 held (the GPU is not the
+  frame's limit). Next: step 6, the WebGPU screen (three's render is about 10 ms of the frame's main thread).
 
 ### Round 4 plan (joint with Codex, 2026-12-19 about 23:00 Pacific; supersedes the check-in's moves below)
 
@@ -821,3 +823,38 @@ Aquarius's from 29,378 to 5,398, and gained nothing: C against A, main+hud +0.67
 ms (Live Fire / Aquarius, inside the spread); the lookup alone (B) costs GPU +1.77 ms on Live Fire (6/6). Both
 under the 0.5 ms bar with no tail gain. ANGLE's per-entry cost is not what limits the frame. The trial build's
 warm-up also took 210 s (one 85 s task, 14.6 GB peak) against about 8 s on main, from compiling the variants.
+
+**Traces and profile (step 2's extras and step 5; `r12`, main 061e65f3e, Live Fire 343ac86b first person from
+31 s, playing, the defaults, AboveNormal).**
+- **WebGPU in WebView2 (CONFIRMED, `r12\webgpu.txt`):** an adapter (nvidia, lovelace) with `timestamp-query`,
+  `indirect-first-instance`, `texture-compression-bc`, `shader-f16`, `subgroups`, `float32-filterable`,
+  `dual-source-blending`; maxBindGroups 4, maxColorAttachments 8, maxBufferSize 2 GiB. Nothing step 6 needs is
+  missing. The first `requestAdapter` stalls the GPU process for about 490 ms (a Dawn worker task, trace 1).
+- **The unplaced time (CONFIRMED, three 6 s traces):** the main thread is busy 99 to 100%; the
+  requestAnimationFrame script is 19.6 ms a frame (46.8 fps), and the rest of the browser's frame (composite 0.5,
+  paint 0.3, other script 0.3, style 0.2, GC 0.2, layout 0.15) about 1.6 ms. So the gap between the callback
+  interval and the recorder's measured work is the browser's own frame work plus about 1 ms of callback script
+  outside the recorder's spans, not a hidden stall. Five rAF callbacks run per drawn frame (1389 for 281 frames).
+  Frames land on 16.7 or 25 ms (p50 24.9 in two traces): at this load, 60 fps needs the main thread under about
+  16 ms.
+- **The swing is not GC (CONFIRMED for these runs):** GC is 0.16 to 0.21 ms a frame, and the three traces read
+  19.6, 19.6 and 19.6 ms of rAF script (trace 1 at 21.6 holds the adapter stall; without it, the same). The swing
+  did not recur within one load, so its cause stays open (INFERRED: between loads, not within one).
+- **Step 5, look-ahead: no worker (the profile, `r12\fight.cpuprofile`, 6.7 s, about 260 frames, 39 fps under the
+  profiler; split with scratch `under.mjs`, functions named from the bundle, INFERRED from the minified code).**
+  `placeAvatars` is 3.1 ms a frame. Its camera-free track and clip evaluation (the motion pick, `bodyFx`, the
+  equipment sample, the clip mixer's `apply` with its blend and slerp, the weapon class) is at most about 0.87 ms;
+  the rest stays on the main thread: the scene graph's matrices (about 1.0 ms), the shield shell's hit sampling
+  (`bodyShell3d` `skinSamples`, about 0.5 ms: it re-walks each skeleton and CPU-skins every sample vertex on every
+  frame with a lit hit), the nameplates' DOM and the reflection-probe lookup. The effects `update` is 2.4 ms; most
+  of it reads the camera (the shot effects' camera position and scope state, the generators' camera filter) or
+  writes the main thread's pools and trail meshes, and its camera-free part, the emitter math, is about 0.6 to
+  0.7 ms. Together at most about 1.5 ms under the profiler (about 15% slower than the traces) and before the
+  handoff and the writes back into bones and pools: under the 1.5 ms go line, above the 0.75 ms stop line. A
+  worker is not built and the precomputed-output trial is not run, since even its ceiling misses the go line.
+- **Step 7 held:** Live Fire's alive GPU is 15.1 to 15.7 ms (above the 15 ms trigger) and the GPU process's main
+  thread is about half busy (GPUTask 3.0 s of 6 s), but the pixel-ratio pair shows GPU savings barely move the
+  frame while the main thread is the limit. It opens once the main thread drops under the GPU.
+- **Where the main thread goes (the profile's totals, per frame):** three's `render` about 10 ms (of it
+  `renderBufferDirect` 6.6 ms), `placeAvatars` 3.1, the effects `update` 2.4, the scene graph's
+  `updateMatrixWorld` about 0.7 self. Step 6 is aimed at the first.
