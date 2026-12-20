@@ -24,6 +24,12 @@
  * Off by default: the hooks cost one boolean check each and nothing is allocated. `start(frames)`
  * allocates the columns once (NaN = blank), the record stops by itself when full, `data()` returns it
  * as plain arrays (null for blank) with the start's `meta`. Console: `window.__it3dFrames`.
+ *
+ * `start`'s optional `bounds` (`{ untilFilm, drainFrames }`) bounds the record by FILM FRAMES: the
+ * first drawn frame at or after `untilFilm` adds no row and ends the record, which then drains
+ * `drainFrames` (default 16) more drawn frames so the late GPU results of the recorded frames keep
+ * landing (`atId` never checks `active`); `status()` says when the record is `done`. `data().meta`
+ * carries `firstFilm`, `lastFilm`, `untilFilm` and `drained`.
  */
 import { PASS_COST_NAMES, PROFILE_STEPS, type PassCostName } from './renderProfile3d'
 
@@ -62,6 +68,17 @@ const HUD_N: Record<HudPaintKind, number> = { shield: COL.hudShieldN, reticle: C
 /** The most frames one record may hold (about 80 s at 120 Hz). */
 export const FRAME_RECORD_MAX = 10_000
 
+/** How many drawn frames an ended record drains by default, for the late GPU results. */
+export const DEFAULT_DRAIN_FRAMES = 16
+
+/** `start`'s optional bounds: end the record at a film frame, then drain more frames for the GPU results. */
+export interface FrameRecordBounds {
+  /** The record ends at the first drawn frame whose film is >= this, with no row for it. */
+  untilFilm?: number
+  /** Drawn frames counted after that end, for the late GPU results still landing (default 16). */
+  drainFrames?: number
+}
+
 /** What the record returns: the start's facts and one array per column (null where blank). */
 export interface FrameRecordData {
   meta: Record<string, unknown>
@@ -90,13 +107,31 @@ export class FrameRecorder {
   private meta: Record<string, unknown> = {}
   /** Facts the scene adds at the start (`setMetaSource`): drawing buffer, targets, adapter. */
   private metaSource: (() => Record<string, unknown>) | null = null
+  /** The film frame the record ends at (`start`'s bounds), null when unbounded. */
+  private untilFilm: number | null = null
+  /** Drawn frames left to drain after the end (the late GPU results keep landing); 0 when not draining. */
+  private drainLeft = 0
+  /** Drawn frames to drain when the bound ends the record (`start`'s bounds). */
+  private drainLimit = DEFAULT_DRAIN_FRAMES
+  /** True once the drain completed (a bounded record is then `done`). */
+  private drained = false
+  /** True once the record has ended: stopped, full, or drained. */
+  private done = false
+  /** The first and last recorded row's film frame (null when none). */
+  private firstFilm: number | null = null
+  private lastFilm: number | null = null
 
   setMetaSource(source: (() => Record<string, unknown>) | null): void {
     this.metaSource = source
   }
 
-  /** start: a new record of at most `frames` rows (clamped to `FRAME_RECORD_MAX`); the previous one is dropped. */
-  start(frames: number, meta: Record<string, unknown> = {}): void {
+  /**
+   * start: a new record of at most `frames` rows (clamped to `FRAME_RECORD_MAX`); the previous one is
+   * dropped. With `bounds.untilFilm`, the record ends at the first drawn frame at or after that film
+   * frame (no row for it) and then drains `bounds.drainFrames` (default 16) more drawn frames, so the
+   * late GPU results of the recorded frames still land; the record is `done` when the drain completes.
+   */
+  start(frames: number, meta: Record<string, unknown> = {}, bounds: FrameRecordBounds = {}): void {
     const cap = Math.max(1, Math.min(FRAME_RECORD_MAX, Math.floor(frames)))
     this.cols = FRAME_COLUMNS.map(() => new Float64Array(cap).fill(Number.NaN))
     this.cap = cap
@@ -105,6 +140,13 @@ export class FrameRecorder {
     this.row = -1
     this.lastRaf = Number.NaN
     this.callbacks = 0
+    this.untilFilm = bounds.untilFilm ?? null
+    this.drainLimit = bounds.drainFrames === undefined ? DEFAULT_DRAIN_FRAMES : Math.max(0, Math.floor(bounds.drainFrames))
+    this.drainLeft = 0
+    this.drained = false
+    this.done = false
+    this.firstFilm = null
+    this.lastFilm = null
     let extra: Record<string, unknown> = {}
     try { extra = this.metaSource?.() ?? {} } catch (e) { extra = { metaError: String(e) } }
     this.meta = { ...meta, ...extra, columns: FRAME_COLUMNS.length }
@@ -114,6 +156,8 @@ export class FrameRecorder {
   stop(): void {
     this.active = false
     this.row = -1
+    this.drainLeft = 0
+    this.done = true
   }
 
   /** callback: an animation callback of the frame loop ran (drawn or resting). */
@@ -121,9 +165,30 @@ export class FrameRecorder {
     if (this.active) this.callbacks++
   }
 
-  /** beginFrame: a frame is about to draw; returns its id, or -1 when not recording (or full: the record stops). */
+  /** beginFrame: a frame is about to draw; returns its id, or -1 when not recording (draining, full: the record stops, or the film passed the bound). */
   beginFrame(raf: number, film: number): number {
-    if (!this.active) return -1
+    if (!this.active) {
+      // Draining: the record has ended but frames keep drawing, so the late GPU results still land.
+      if (this.drainLeft > 0) {
+        this.drainLeft--
+        if (this.drainLeft === 0) {
+          this.drained = true
+          this.done = true
+        }
+      }
+      return -1
+    }
+    if (this.untilFilm !== null && film >= this.untilFilm) {
+      // The bound: no row for this frame; the record ends and drains.
+      this.active = false
+      this.row = -1
+      this.drainLeft = this.drainLimit
+      if (this.drainLeft === 0) {
+        this.drained = true
+        this.done = true
+      }
+      return -1
+    }
     if (this.rows >= this.cap) {
       this.stop()
       return -1
@@ -138,6 +203,8 @@ export class FrameRecorder {
     c[COL.gap][r] = Number.isNaN(this.lastRaf) ? Number.NaN : raf - this.lastRaf
     c[COL.callbacks][r] = this.callbacks
     c[COL.film][r] = film
+    if (this.firstFilm === null) this.firstFilm = film
+    this.lastFilm = film
     this.lastRaf = raf
     this.callbacks = 0
     return id
@@ -202,7 +269,19 @@ export class FrameRecorder {
     return this.rows
   }
 
-  /** data: the record as plain arrays, blank as null. */
+  /** status: the record's state for the poller (`window.__it3dFrames.status`): recording, draining, done, and the rows' film span. */
+  status(): { active: boolean; frames: number; draining: boolean; done: boolean; firstFilm: number | null; lastFilm: number | null } {
+    return {
+      active: this.active,
+      frames: this.rows,
+      draining: this.drainLeft > 0,
+      done: this.done,
+      firstFilm: this.firstFilm,
+      lastFilm: this.lastFilm,
+    }
+  }
+
+  /** data: the record as plain arrays, blank as null; the meta also carries the film span and the bounds' outcome. */
   data(): FrameRecordData {
     const columns: Record<string, (number | null)[]> = {}
     for (let i = 0; i < FRAME_COLUMNS.length; i++) {
@@ -214,7 +293,17 @@ export class FrameRecorder {
       }
       columns[FRAME_COLUMNS[i]] = out
     }
-    return { meta: this.meta, frames: this.rows, columns }
+    return {
+      meta: {
+        ...this.meta,
+        firstFilm: this.firstFilm,
+        lastFilm: this.lastFilm,
+        untilFilm: this.untilFilm,
+        drained: this.drained,
+      },
+      frames: this.rows,
+      columns,
+    }
   }
 }
 
@@ -232,9 +321,9 @@ export function hudPaintEnd(kind: HudPaintKind, t0: number): void {
 
 /** The recorder's console surface (`window.__it3dFrames`). */
 export interface FrameRecordWindow {
-  start: (frames?: number, meta?: Record<string, unknown>) => string
+  start: (frames?: number, meta?: Record<string, unknown>, bounds?: FrameRecordBounds) => string
   stop: () => string
-  status: () => { active: boolean; frames: number }
+  status: () => { active: boolean; frames: number; draining: boolean; done: boolean; firstFilm: number | null; lastFilm: number | null }
   data: () => FrameRecordData
   /** The same as `data`, as one JSON string (for a CDP read). */
   json: () => string
@@ -250,15 +339,19 @@ declare global {
 export function installFrameRecord(): void {
   if (typeof window === 'undefined' || window.__it3dFrames) return
   window.__it3dFrames = {
-    start: (frames = 1200, meta = {}) => {
-      frameRecorder.start(frames, { startedAt: performance.now(), wall: new Date().toISOString(), ...meta })
-      return `recording up to ${Math.min(FRAME_RECORD_MAX, Math.floor(frames))} frames`
+    start: (frames = 1200, meta = {}, bounds = {}) => {
+      frameRecorder.start(frames, { startedAt: performance.now(), wall: new Date().toISOString(), ...meta }, bounds)
+      const cap = Math.min(FRAME_RECORD_MAX, Math.floor(frames))
+      const drain = bounds.drainFrames ?? DEFAULT_DRAIN_FRAMES
+      return bounds.untilFilm === undefined
+        ? `recording up to ${cap} frames`
+        : `recording up to ${cap} frames until film ${bounds.untilFilm}, then draining ${drain}`
     },
     stop: () => {
       frameRecorder.stop()
       return `stopped at ${frameRecorder.frames} frames`
     },
-    status: () => ({ active: frameRecorder.active, frames: frameRecorder.frames }),
+    status: () => frameRecorder.status(),
     data: () => frameRecorder.data(),
     json: () => JSON.stringify(frameRecorder.data()),
   }

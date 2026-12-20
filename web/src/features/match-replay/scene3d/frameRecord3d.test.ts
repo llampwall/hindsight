@@ -88,3 +88,91 @@ describe('FrameRecorder', () => {
     expect(() => frameColumn('nope')).toThrow()
   })
 })
+
+describe('FrameRecorder bounds', () => {
+  it('ends at untilFilm with no row for the frame at or after it, then drains and is done', () => {
+    const r = new FrameRecorder()
+    r.start(100, {}, { untilFilm: 5 })
+    expect(r.beginFrame(0, 0)).toBe(0)
+    expect(r.beginFrame(8, 1)).toBe(1)
+    expect(r.beginFrame(16, 4)).toBe(2)
+    // Film 5 is at the bound: no row for it, the record ends and drains 16 (the default).
+    expect(r.beginFrame(24, 5)).toBe(-1)
+    expect(r.active).toBe(false)
+    expect(r.frames).toBe(3)
+    let s = r.status()
+    expect(s.draining).toBe(true)
+    expect(s.done).toBe(false)
+    expect(s.firstFilm).toBe(0)
+    expect(s.lastFilm).toBe(4)
+    // The drain counts the next 16 drawn frames; the 16th makes the record done.
+    for (let i = 0; i < 15; i++) expect(r.beginFrame(32 + 8 * i, 6 + i)).toBe(-1)
+    s = r.status()
+    expect(s.draining).toBe(true)
+    expect(s.done).toBe(false)
+    expect(r.beginFrame(160, 22)).toBe(-1)
+    s = r.status()
+    expect(s.draining).toBe(false)
+    expect(s.done).toBe(true)
+    expect(r.data().meta.drained).toBe(true)
+    // Frames after the drain are inert again.
+    expect(r.beginFrame(168, 23)).toBe(-1)
+    expect(r.status().done).toBe(true)
+  })
+
+  it('a late gpuFrame for a recorded id lands during and after the drain', () => {
+    const r = new FrameRecorder()
+    r.start(100, {}, { untilFilm: 3, drainFrames: 4 })
+    const a = r.beginFrame(0, 0)
+    const b = r.beginFrame(8, 1)
+    expect(r.beginFrame(16, 2)).toBe(2)
+    expect(r.beginFrame(24, 3)).toBe(-1) // film 3 is at the bound: the record ends
+    expect(r.beginFrame(32, 4)).toBe(-1) // drain 1
+    r.gpuFrame(b, 7.5) // lands during the drain
+    expect(r.beginFrame(40, 5)).toBe(-1) // drain 2
+    expect(r.beginFrame(48, 6)).toBe(-1) // drain 3
+    expect(r.beginFrame(56, 7)).toBe(-1) // drain 4: done
+    expect(r.status().done).toBe(true)
+    r.gpuFrame(a, 4) // lands after the drain
+    const d = r.data()
+    expect(d.columns.gpu).toEqual([4, 7.5, null])
+    expect(d.meta.firstFilm).toBe(0)
+    expect(d.meta.lastFilm).toBe(2)
+    expect(d.meta.untilFilm).toBe(3)
+    expect(d.meta.drained).toBe(true)
+  })
+
+  it('a zero drain ends the record at once, and stop() ends it done without draining', () => {
+    const r = new FrameRecorder()
+    r.start(100, {}, { untilFilm: 2, drainFrames: 0 })
+    expect(r.beginFrame(0, 0)).toBe(0)
+    expect(r.beginFrame(8, 1)).toBe(1)
+    expect(r.beginFrame(16, 2)).toBe(-1) // film 2 is at the bound, drain 0: done at once
+    const s = r.status()
+    expect(s.draining).toBe(false)
+    expect(s.done).toBe(true)
+    expect(r.data().meta.drained).toBe(true)
+    r.start(100, {}, { untilFilm: 9 })
+    r.beginFrame(0, 0)
+    r.stop()
+    const stopped = r.status()
+    expect(stopped.done).toBe(true)
+    expect(stopped.draining).toBe(false)
+    expect(r.data().meta.drained).toBe(false)
+  })
+
+  it('status reports the film span, null when nothing recorded; a full record stops done', () => {
+    const r = new FrameRecorder()
+    expect(r.status()).toEqual({ active: false, frames: 0, draining: false, done: false, firstFilm: null, lastFilm: null })
+    r.start(2, {}, { untilFilm: 10 })
+    r.beginFrame(0, 0)
+    r.beginFrame(8, 1)
+    expect(r.beginFrame(16, 2)).toBe(-1) // full: the record stops
+    const s = r.status()
+    expect(s.done).toBe(true)
+    expect(s.draining).toBe(false)
+    expect(s.firstFilm).toBe(0)
+    expect(s.lastFilm).toBe(1)
+    expect(r.data().meta.untilFilm).toBe(10)
+  })
+})
