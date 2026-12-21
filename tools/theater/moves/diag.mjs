@@ -121,9 +121,9 @@ export default [
   {
     name: "readycheck",
     drives: true,
-    args: "<matchId> [--watch 60] [--profile <out.cpuprofile>] [--trace <out.json>] [--trace-from warmup]",
-    does: "reopens a match fresh, plays it and lists every late link and frame stall (on demand, not per change)",
-    verdict: "exit 7 when the shown view stalled or a late link or late pool happened",
+    args: "<matchId> [--watch 60] [--profile <out.cpuprofile>] [--trace <out.json>] [--trace-from warmup] [--script firstplay [--warm-ok]]",
+    does: "reopens a match fresh, plays it and lists every late link and frame stall (on demand, not per change); --script firstplay plays the cold first-play step table and gates every step",
+    verdict: "exit 7 when the shown view stalled or a late link or late pool happened; --script firstplay: exit 8 NO PROOF unless the load report says first open on this build (--warm-ok runs warm and says so), exit 7 when any step had a freeze of 250 ms or more (each named by class and owner, UNCLASSED included), an object made after load or a failed act, or the end check found late links or pools; one PASS / FAIL / NO CASE line per step, NO CASE rows counted",
     detail: [
       "  node tools/theater.mjs readycheck <matchId> [--watch 60] [--profile <out.cpuprofile>] [--trace <out.json>] [--trace-from warmup]",
       "                                                      on demand, not per change: reopens the match fresh, plays",
@@ -132,8 +132,28 @@ export default [
       "                                                      thread from the countdown, --trace records the browser",
       "                                                      (GPU process included) from the countdown and names the",
       "                                                      GPU process's longest work (stalls with the main thread idle)",
+      "  node tools/theater.mjs readycheck <matchId> --script firstplay [--warm-ok]",
+      "                                                      the cold first-play gate (tools/theater/firstplayLib.mjs",
+      "                                                      STEPS): reopens fresh, reads the load report's label (not",
+      "                                                      \"first open on this build\": NO PROOF, exit 8; --warm-ok runs",
+      "                                                      anyway and says so), then per step marks, acts, plays its",
+      "                                                      span from the ledger (the roster's first player is the",
+      "                                                      follow), settles 2 s and reads the freezes since its mark",
+      "                                                      and window.__it3dFreezeClasses; a step whose event the film",
+      "                                                      lacks is NO CASE. Exit 7 on any freeze >= 250 ms (late link,",
+      "                                                      late pool, first draw >= 100 ms, unwarmed:, first canvas",
+      "                                                      paint, image decoded, audio decoded, else UNCLASSED), an",
+      "                                                      object made after load, or LATE LINKS / LATE POOLS at the end",
     ],
-    drill: null,
+    // The drill's match is open already, so its reopen is warm: the gate must refuse it as NO
+    // PROOF (exit 8) from the load report's label, never PASS it.
+    drill: { needs: 'match', run: async (ctx) => {
+      const id = ctx.matchId ?? ctx.match
+      if (!id) return { ok: false, detail: 'the drill named no match' }
+      const r = await ctx.tool(['readycheck', id, '--script', 'firstplay'], { timeoutMs: 600000 })
+      const ok = r.code === 8 && /^NO PROOF not a first open on this build/m.test(r.out)
+      return { ok, detail: ok ? 'a warm reopen ends NO PROOF (exit 8) from the load label' : `exit ${r.code}: ${r.last}` }
+    } },
     legacy: true,
   },
   {

@@ -30,7 +30,7 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 
 | move | args | does | verdict | drill |
 | --- | --- | --- | --- | --- |
-| `pov` | `<player\|free> [1st\|3rd]` | sets the viewpoint (a player, or the free camera) and optionally 1st or 3rd person, and returns when the page reads it back | polls window.__it3dPov() every 100 ms up to 10 s, printing each read; exit 7 with the last read when it does not land, 2 no such player (listing the ledger roster) or an ambiguous part of a gamertag (listing the matches), 6 a build without the read | match |
+| `pov` | `<player\|free> [1st\|3rd]` | sets the viewpoint (a player, or the free camera) and optionally 1st or 3rd person (leaving 2D first for either), and returns when the page reads it back | polls window.__it3dPov() every 100 ms up to 10 s, printing each read; exit 7 with the last read when it does not land, 2 no such player (listing the ledger roster) or an ambiguous part of a gamertag (listing the matches), 6 a build without the read | match |
 | `follow` | `<player\|free> [1st\|3rd]` | an alias of pov | as pov: exit 7 with the last read when the view does not read back in 10 s | match |
 | `view` | `<1st\|3rd\|free\|orbit\|3d\|2d>` | clicks the camera button (1st, 3rd, Free, Orbit, 3D or 2D) and returns when the page reads the new view back | polls window.__it3dPov() every 100 ms up to 10 s, printing each read; exit 7 with the last read when it does not land, 2 no such button | match |
 | `seek` | `<docSeconds>` | seeks the film to exact doc seconds | no proof yet | NO CASE |
@@ -54,7 +54,7 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 | --- | --- | --- | --- | --- |
 | `click` | `<selector \| label words> [--expect <js that reads true after the click>]` | a real left click (CDP mouse press and release) at a control's center, found by CSS selector, else by its aria-label or text | exit 2 no such control (or several match the words), 7 hidden, off screen or covered at its center (names what covers it); with --expect, exit 7 unless the expression reads true within 10 s | match |
 | `drawer` | `open\|close` | opens or closes the settings drawer by a real click on its own button, returns when the page reads it so, then prints the freeze records written since the click | reads the drawer region back (exit 7 if it does not land in 10 s, or the button is hidden or covered); prints `freezes --since mark` (a page-paint row with its unwarmed names is the freeze verdict); already in that state: says so, exit 0 | match |
-| `key` | `<key> [--out <file.jpg>]` | presses and releases a key on the page (real input events) | no proof yet | NO CASE |
+| `key` | `<key> [--hold <seconds>] [--out <file.jpg>]` | presses and releases a key on the page (real input events) | no proof yet | NO CASE |
 | `eval` | `"<js>"` | evaluates JavaScript on the page and prints its value (wakes the view only when it assigns, or with --wake) | no proof yet | NO CASE |
 | `reload-with` | `"<js>"` | reloads the page with a script run before its first script (build-time switches) | no proof yet | NO CASE |
 
@@ -107,7 +107,7 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 | `logpoint` | `<urlRegex> <line> <col> "<expr>" [seconds]` | a breakpoint that never pauses, counting what an expression says at one place of the page's code | no proof yet | NO CASE |
 | `retainers` | `<constructor name> [--max 4]` | one heap snapshot, then each object of a class's shortest strong path from the GC roots | no proof yet | NO CASE |
 | `retained` |  | what the page holds after a forced GC by kind (ArrayBuffers, AudioBuffers, three.js objects), without a snapshot | no proof yet | NO CASE |
-| `readycheck` | `<matchId> [--watch 60] [--profile <out.cpuprofile>] [--trace <out.json>] [--trace-from warmup]` | reopens a match fresh, plays it and lists every late link and frame stall (on demand, not per change) | exit 7 when the shown view stalled or a late link or late pool happened | NO CASE |
+| `readycheck` | `<matchId> [--watch 60] [--profile <out.cpuprofile>] [--trace <out.json>] [--trace-from warmup] [--script firstplay [--warm-ok]]` | reopens a match fresh, plays it and lists every late link and frame stall (on demand, not per change); --script firstplay plays the cold first-play step table and gates every step | exit 7 when the shown view stalled or a late link or late pool happened; --script firstplay: exit 8 NO PROOF unless the load report says first open on this build (--warm-ok runs warm and says so), exit 7 when any step had a freeze of 250 ms or more (each named by class and owner, UNCLASSED included), an object made after load or a failed act, or the end check found late links or pools; one PASS / FAIL / NO CASE line per step, NO CASE rows counted | match |
 | `lab` | `<matchId> [--renderer webgl\|webgpu\|both] [--seconds 10] [--textures on\|off]` | the WebGPU measurement lab: draws the match's map per renderer and prints its numbers, then puts the page back | no proof yet | NO CASE |
 | `warmpass` | `[--offsets 0.05,0.5]` | the open match's dry run: draws one moment of each kind of event so first program loads happen before anyone watches | no proof yet | NO CASE |
 | `help` | `[move]` | every move by letter, or one move's usage, verdict and drill (all from the registry) | exit 1 naming the closest moves when <move> is not in the registry | none |
@@ -237,7 +237,8 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
                                                       (<player>: a gamertag or a unique part of one, an xuid, a team
                                                       slot red:2 / blue:1 / t0:2, or followed; from the match ledger)
                                                       (__it3dPlayer.follow, userSetViewpoint), then the camera
-                                                      button; returns when window.__it3dPov() reads it back
+                                                      button; from 2D, a 1st/3rd/free ask leaves 2D first (the
+                                                      3D button, read back); returns when window.__it3dPov() reads it back
                                                       (polls every 100 ms, prints each read, exit 7 after 10 s)
 ```
 
@@ -248,7 +249,8 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
                                                       (<player>: a gamertag or a unique part of one, an xuid, a team
                                                       slot red:2 / blue:1 / t0:2, or followed; from the match ledger)
                                                       (__it3dPlayer.follow, userSetViewpoint), then the camera
-                                                      button; returns when window.__it3dPov() reads it back
+                                                      button; from 2D, a 1st/3rd/free ask leaves 2D first (the
+                                                      3D button, read back); returns when window.__it3dPov() reads it back
                                                       (polls every 100 ms, prints each read, exit 7 after 10 s)
 ```
 
@@ -328,7 +330,7 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 ```
   node tools/theater.mjs key <key> [--out <file.jpg>] press and release a key on the page (Tab, Escape, B, V, a
                                                       letter); --out shoots the page while it is held (Tab: the
-                                                      scoreboard)
+                                                      scoreboard); --hold <seconds> holds it down that long first
 ```
 
 ### eval
@@ -628,6 +630,18 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
                                                       thread from the countdown, --trace records the browser
                                                       (GPU process included) from the countdown and names the
                                                       GPU process's longest work (stalls with the main thread idle)
+  node tools/theater.mjs readycheck <matchId> --script firstplay [--warm-ok]
+                                                      the cold first-play gate (tools/theater/firstplayLib.mjs
+                                                      STEPS): reopens fresh, reads the load report's label (not
+                                                      "first open on this build": NO PROOF, exit 8; --warm-ok runs
+                                                      anyway and says so), then per step marks, acts, plays its
+                                                      span from the ledger (the roster's first player is the
+                                                      follow), settles 2 s and reads the freezes since its mark
+                                                      and window.__it3dFreezeClasses; a step whose event the film
+                                                      lacks is NO CASE. Exit 7 on any freeze >= 250 ms (late link,
+                                                      late pool, first draw >= 100 ms, unwarmed:, first canvas
+                                                      paint, image decoded, audio decoded, else UNCLASSED), an
+                                                      object made after load, or LATE LINKS / LATE POOLS at the end
 ```
 
 ### lab

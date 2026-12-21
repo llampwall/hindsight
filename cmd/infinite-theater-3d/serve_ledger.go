@@ -152,10 +152,18 @@ func (h serverHandlers) handleLedger(w http.ResponseWriter, r *http.Request) {
 	}
 	events, _ := ctxRes["highlight_events"].([]contextJSON)
 	var t0 int64
+	var playable *float64
 	if header, ok := ctxRes["header"].(contextJSON); ok {
 		t0 = int64Of(header["t0_ms"])
+		if v, ok := header["playable_duration_seconds"]; ok && v != nil {
+			s := float64(int64Of(v))
+			if f, isF := v.(float64); isF {
+				s = f
+			}
+			playable = &s
+		}
 	}
-	out := buildLedger(doc, events, t0)
+	out := buildLedgerWithHeader(doc, events, t0, playable)
 	out.MatchID = id
 	out.window(from, to)
 	out.filter(ledgerFilterOf(r))
@@ -234,13 +242,24 @@ type ledgerBuilder struct {
 	teams      map[string]int
 	// t0Doc is the match's T0 on the document clock (doc ms), nil when the context has no T0.
 	t0Doc *int64
+	// headerT0 and playableS are the context header's t0_ms and playable_duration_seconds (nil:
+	// none), what the match end needs (serve_ledger_rounds.go).
+	headerT0  int64
+	playableS *float64
 }
 
 // buildLedger reads every event of the document and of the context's highlight events, in
-// order. `t0` is the context header's `t0_ms` (0 when it has none).
+// order. `t0` is the context header's `t0_ms` (0 when it has none). Without the header's playable
+// duration there is no match end (`round/match`); buildLedgerWithHeader takes it.
 func buildLedger(doc *replay.ReplayDocument, highlights []contextJSON, t0 int64) ledgerResponse {
+	return buildLedgerWithHeader(doc, highlights, t0, nil)
+}
+
+// buildLedgerWithHeader is buildLedger with the header's playable_duration_seconds.
+func buildLedgerWithHeader(doc *replay.ReplayDocument, highlights []contextJSON, t0 int64, playableS *float64) ledgerResponse {
 	b := &ledgerBuilder{doc: doc, interval: doc.FrameIntervalMS, bySlot: map[uint32]*replay.Track{}, names: map[string]string{},
-		slotTracks: map[uint32][]*replay.Track{}, xuidTracks: map[string][]*replay.Track{}, teams: map[string]int{}}
+		slotTracks: map[uint32][]*replay.Track{}, xuidTracks: map[string][]*replay.Track{}, teams: map[string]int{},
+		headerT0: t0, playableS: playableS}
 	for i := range doc.Tracks {
 		t := &doc.Tracks[i]
 		b.bySlot[t.Slot] = t
@@ -286,6 +305,7 @@ func buildLedger(doc *replay.ReplayDocument, highlights []contextJSON, t0 int64)
 	b.medals(medals, kills)
 	b.modeEvents(modes)
 	b.scores()
+	b.rounds()
 	b.objectives()
 	b.ballCarries()
 	b.translocations()

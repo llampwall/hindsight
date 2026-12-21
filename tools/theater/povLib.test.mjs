@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { parsePovArgs, parseViewArg, povLanded, readPhrase, viewLanded } from './povLib.mjs'
+import { parsePovArgs, parseViewArg, povLanded, povLeaves2d, readPhrase, viewLanded } from './povLib.mjs'
 
 test('parsePovArgs: a player with spaces, a trailing camera, free', () => {
   assert.deepEqual(parsePovArgs(['Player', 'One', '3rd']), { who: 'Player One', free: false, camera: '3rd' })
@@ -30,6 +30,18 @@ test('povLanded and viewLanded read the page back', () => {
   assert.equal(viewLanded(r, '2d'), false)
   assert.equal(viewLanded({ ...r, view: '2d' }, '2d'), true)
   assert.equal(viewLanded(r, 'orbit'), false)
+})
+
+test('povLeaves2d: a 3D ask from 2D leaves 2D first; the follow alone stays; a 3D ask lands only in 3D', () => {
+  const flat = { camera: '3rd', followed: 'x1', name: 'Player One', view: '2d' }
+  assert.equal(povLeaves2d(flat, { xuid: 'x1', camera: '1st' }), true)
+  assert.equal(povLeaves2d(flat, { free: true }), true)
+  assert.equal(povLeaves2d(flat, { xuid: 'x1', camera: null }), false)
+  assert.equal(povLeaves2d({ ...flat, view: '3d' }, { xuid: 'x1', camera: '1st' }), false)
+  assert.equal(povLeaves2d(null, { camera: '1st' }), false)
+  assert.equal(povLanded({ ...flat, camera: '1st' }, { xuid: 'x1', camera: '1st' }), false, 'still in 2D')
+  assert.equal(povLanded(flat, { xuid: 'x1' }), true, 'the follow alone lands in 2D')
+  assert.equal(povLanded({ ...flat, camera: 'free', followed: null }, { free: true }), false)
 })
 
 // The player resolver moved to playersLib.mjs (playersLib.test.mjs).

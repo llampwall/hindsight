@@ -33,9 +33,21 @@ export function parseViewArg(word) {
   return label ? { word: w, label } : { error: 'view <1st|3rd|free|orbit|2d|3d>' }
 }
 
-/** Whether the read shows `pov` landed: the free camera, or <xuid> followed (in <camera> when asked). */
+/**
+ * Whether `pov` must leave the 2D view first: the page reads view 2d and the ask is a 3D view
+ * (1st, 3rd or the free camera). The follow alone (no camera) is kept in 2D, which follows a
+ * player too. Without this, `pov <player> 1st` from 2D changed the follow and stayed in 2D, and
+ * exit 7 read "3rd, view 2d" (the firstplay cold run, 2026-12-21). It leaves 2D the way `view 3d`
+ * enters a 3D view: the transport's 3D button, then the readback.
+ */
+export function povLeaves2d(read, { free, camera }) {
+  return read?.view === '2d' && !!(free || camera)
+}
+
+/** Whether the read shows `pov` landed: the free camera, or <xuid> followed (in <camera> when asked); in the 3D view when a 3D view was asked. */
 export function povLanded(read, { free, xuid, camera }) {
   if (!read) return false
+  if ((free || camera) && read.view === '2d') return false
   if (free) return read.camera === 'free'
   return read.followed === xuid && (!camera || read.camera === camera)
 }
