@@ -22,6 +22,7 @@ import type * as THREE from 'three'
 
 import { HUD_FONT_FAMILY } from '../ui/hudFonts'
 import { Label } from './labelRenderer3d'
+import { markLabelKind } from '../ui/hudPaintKinds'
 
 /** How long after a teammate's last damage dealt or taken his "!" shows (ms). A stand-in, NOT GAME DATA. */
 export const ENGAGED_MS = 2000
@@ -109,14 +110,30 @@ export interface MarkLabel {
   shape: HTMLDivElement
 }
 
-/** makeMark creates a hidden marker label for a player of team color `color`, added to `scene`. */
-export function makeMark(scene: THREE.Object3D, color: string): MarkLabel {
-  const point = document.createElement('div')
+/** The marks a teammate can show (every kind but 'none'). */
+export const TEAM_MARK_KINDS: readonly Exclude<TeamMark, 'none'>[] = ['engaged', 'dead']
+
+/** markEls: a marker label's root (its own paint kind) and the shape under the name's center. */
+function markEls(): { point: HTMLDivElement; shape: HTMLDivElement } {
+  const point = markLabelKind(document.createElement('div'), 'teamMark')
   point.style.cssText = 'width:0;height:0;pointer-events:none;'
   const shape = document.createElement('div')
   // Under the name: the tag is centered on the same point, its text about 13 px tall.
   shape.style.cssText = 'position:absolute;left:0;top:11px;transform:translate(-50%,0);pointer-events:none;'
   point.appendChild(shape)
+  return { point, shape }
+}
+
+/** markSample: a marker's root showing `kind` in `color`, as `makeMark` and `setMark` build it, for the load's warm-up. */
+export function markSample(kind: Exclude<TeamMark, 'none'>, color: string): HTMLDivElement {
+  const { point, shape } = markEls()
+  shape.replaceChildren(markSvg(kind, color))
+  return point
+}
+
+/** makeMark creates a hidden marker label for a player of team color `color`, added to `scene`. */
+export function makeMark(scene: THREE.Object3D, color: string): MarkLabel {
+  const { point, shape } = markEls()
   const obj = new Label(point)
   obj.visible = false
   scene.add(obj)

@@ -39,6 +39,7 @@ import { navpointScaleAt } from './objectiveNavpoints3d'
 import { cq, NAV_TEXT_EM_PER_SIZE, navpointDistanceText } from './padNavpointMarkers3d'
 import { DOCK_CENTER_X, DOCK_CENTER_Y, gameClampPoint } from './padNavpointMath3d'
 import { toThree } from './tracks3d'
+import { markLabelKind } from '../ui/hudPaintKinds'
 
 const HUD_SET = '/static/weapons-assets/halo_infinite/hud/'
 
@@ -181,7 +182,7 @@ export class PingMarkers3dLayer implements ActionLayer3d {
     const style = styles.enemy
     // A ping without an enemy draws the same diamond in white (Jordan's note on shot 23).
     const tint = (c: string | undefined) => (c === 'enemy' && !enemy ? 'white' : c)
-    const point = document.createElement('div')
+    const point = markLabelKind(document.createElement('div'), 'ping')
     // The HUD Marker Opacity setting (`navpointOpacity`), live through its document token.
     point.style.cssText = `width:0;height:0;opacity:${navpointOpacityCss()};`
     const scale0 = navpointScaleAt(null)

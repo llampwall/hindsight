@@ -50,7 +50,7 @@ import { drawRecorder, ledgerId, markHeldWeapon } from './drawRecorder3d'
 import { viewGripOf } from './viewGrip3d'
 import { BODY_CENTER, EYE_HEIGHT } from './body3d'
 import type { SoundListener } from '../sound/soundSpatial'
-import { LabelRenderer } from './labelRenderer3d'
+import { LabelRenderer, warmLabels } from './labelRenderer3d'
 import { withMatricesOnce } from './matrixWalk3d'
 import { installBodyCull } from './bodyCull3d'
 import { installParticleFadeDepth } from './nearFadeDepth3d'
@@ -116,9 +116,9 @@ import { releaseUploadedTexels } from './texelRelease3d'
 import { clearPlayerReflectionVariant, setPlayerReflectionVariant } from './playerProbe3d'
 import { serialize } from './serialiser3d'
 import { now, measureDuration, timed, timedSync } from './perf3d'
-import { mountHudWarmStage } from './hudWarmStage3d'
+import { decodeImages, mountHudWarmStage } from './hudWarmStage3d'
 import { noteWarmed } from '../ui/hudPaintKinds'
-import { hudPaintSamples, type HudPaintSources } from '../ui/hudPaintWarm'
+import { hudPaintSamples, sampleImageUrls, type HudPaintSources } from '../ui/hudPaintWarm'
 import { prepareHudWires } from '../ui/hudWiresPaint'
 import { servedSlotLayers } from '../ui/slotBackdropPaint'
 import { probeSurface, type SurfaceProbe } from './surfaceProbe3d'
@@ -484,9 +484,14 @@ export class ReplayScene3d implements Replay3DExportSource {
         return wires
       })
       void this.weaponModels?.gate?.track(hudCanvases)
-      noteWarmed(samples)
+      // The markers' looks are label roots: shown in the real label layer as a label is (`warmLabels`),
+      // so their raster is a first show's; their images decoded first (bounded).
+      await Promise.race([decodeImages(sampleImageUrls(samples)).catch(() => undefined), new Promise((resolve) => setTimeout(resolve, EFFECT_POOLS_WAIT_MS))])
       this.releaseHudWarm()
-      this.hudWarmRelease = mountHudWarmStage([...samples, ...painted])
+      const unwarmLabels = warmLabels(this.labels, samples)
+      noteWarmed(samples)
+      const unstage = mountHudWarmStage(painted)
+      this.hudWarmRelease = () => { unwarmLabels(); unstage() }
       // The atmosphere's tables, drawn once their programs linked off the main thread (`setAtmosphere`).
       await timed('atmosphere', () => Promise.race([atmosphereReady(), new Promise((resolve) => setTimeout(resolve, EFFECT_POOLS_WAIT_MS))]))
       // The gadgets the players carry, as their carried copy draws them (`prepareGadgets`).

@@ -138,6 +138,32 @@ export class LabelRenderer {
   }
 }
 
+/**
+ * warmLabels: `samples` (label roots built by the layers' own code, `hudWarmSamples`) shown in
+ * `renderer`'s own layer as a label is shown there: CSS2DObject's absolute position, a 2D translate
+ * of the same form `render` writes (centered, at a pixel spot inside the layer) and a z-index, so
+ * their first raster is the one a label's first show would build. The layer lies under the
+ * pre-game page until ready. Returns the remover (each sample taken out).
+ */
+export function warmLabels(renderer: LabelRenderer, samples: readonly HTMLElement[]): () => void {
+  if (samples.length === 0) return () => {}
+  const { width, height } = renderer.getSize()
+  const w = width > 0 ? width : 1280
+  const h = height > 0 ? height : 720
+  const columns = Math.max(1, Math.ceil(Math.sqrt(samples.length)))
+  const rows = Math.ceil(samples.length / columns)
+  samples.forEach((el, i) => {
+    const x = (((i % columns) + 0.5) / columns) * w
+    const y = ((Math.floor(i / columns) + 0.5) / rows) * h
+    el.style.position = 'absolute'
+    el.style.userSelect = 'none'
+    el.style.transform = `translate(-50%,-50%)translate(${x}px,${y}px)`
+    el.style.zIndex = String(i + 1)
+    renderer.domElement.appendChild(el)
+  })
+  return () => { for (const el of samples) el.remove() }
+}
+
 /** The registered labels (tests). */
 export function liveLabelCount(): number {
   return LIVE.size
