@@ -46,6 +46,7 @@ export interface ScrubBarProps {
   markPool?: number
 }
 
+
 /** The bar's width in px, followed as it resizes; Infinity until measured (no grouping). */
 function useBarWidth(barRef: React.RefObject<HTMLDivElement | null>): number {
   const [width, setWidth] = useState(Number.POSITIVE_INFINITY)
@@ -76,19 +77,42 @@ export function laneArtSizes(rowPx: number): { medal: number; glyph: number } {
 
 type ArtSizes = ReturnType<typeof laneArtSizes>
 
+/** One art child of a mark: its class and inline style. */
+interface Art { className: string; style?: CSSProperties }
+
+/** A slot's art child while the slot's mark has fewer: kept, hidden, with no class. */
+const ART_OFF: CSSProperties = { display: 'none' }
+
 /** What a mark draws after its tick: the art of a medal (each event of a group, in a row), else
- *  its kind's glyph (a kill's reticle: the weapon is named in the hover text, not pictured). */
-function MarkArt({ mark, icon }: { mark: ScrubMark; icon: ArtSizes }) {
+ *  its kind's glyph (a kill's reticle: the weapon is named in the hover text, not pictured). A
+ *  medal's art is the element's background, so every art child is the same element. */
+function artOf(mark: ScrubMark | undefined, icon: ArtSizes): Art[] {
+  if (!mark) return []
   if (mark.style === 'medal' && mark.events.some((e) => e.medalUrl)) {
-    return (
-      <>
-        {mark.events.map((e, i) => (e.medalUrl
-          ? <img key={i} src={e.medalUrl} alt="" width={icon.medal} height={icon.medal} className="bc-lane-art" loading="lazy" decoding="async" />
-          : <i key={i} className={`bc-mark-glyph ${markGlyphClass('medal')}`} />))}
-      </>
-    )
+    return mark.events.map((e) => (e.medalUrl
+      ? { className: 'bc-lane-art', style: { width: icon.medal, height: icon.medal, backgroundImage: `url("${e.medalUrl}")`, backgroundSize: '100% 100%', backgroundRepeat: 'no-repeat' } }
+      : { className: `bc-mark-glyph ${markGlyphClass('medal')}` }))
   }
-  return <i className={`bc-mark-glyph ${markGlyphClass(mark.style)}`} />
+  return [{ className: `bc-mark-glyph ${markGlyphClass(mark.style)}` }]
+}
+
+/**
+ * MarkArt — a slot's art children, kept like the slot itself: one `<i>` each, keyed by place, as
+ * many as the slot ever drew (at least one from its first draw), the ones its mark does not use
+ * hidden. A slot that takes another mark (a lane switch) only changes their class and style.
+ */
+function MarkArt({ mark, icon }: { mark: ScrubMark | undefined; icon: ArtSizes }) {
+  const arts = artOf(mark, icon)
+  const high = useRef(1)
+  high.current = Math.max(high.current, arts.length)
+  return (
+    <>
+      {Array.from({ length: high.current }, (_, i) => {
+        const art = arts[i]
+        return <i key={i} className={art?.className} style={art ? art.style : ART_OFF} />
+      })}
+    </>
+  )
 }
 
 /** A mark slot's place: its row, of how many, and the row's own ink (`rowInk`). */
@@ -99,7 +123,13 @@ interface Placed { mark: ScrubMark; row: number; rows: number; ink?: string }
  * slot holds no mark. The slot is one element type either way, so React keeps its node.
  */
 function Mark({ placed, icon, onScrub, onPick }: { placed: Placed | undefined; icon: ArtSizes; onScrub: (frame: number) => void; onPick?: (event: PlayerEvent) => void }) {
-  if (!placed) return <button type="button" tabIndex={-1} className="bc-scrub-mark" style={{ display: 'none' }} aria-hidden="true" />
+  if (!placed) {
+    return (
+      <button type="button" tabIndex={-1} className="bc-scrub-mark" style={{ display: 'none' }} aria-hidden="true">
+        <MarkArt mark={undefined} icon={icon} />
+      </button>
+    )
+  }
   const { mark, row, rows, ink } = placed
   const death = mark.style === 'death'
   // The row's band of the lane (each row is an equal share, `.bc-tl-row`), inset as a mark sits
@@ -183,6 +213,12 @@ export function ScrubBar({ doc, frame, events, kinds = [], dead = [], rowInk, on
   const poolHigh = useRef(0)
   poolHigh.current = Math.max(poolHigh.current, markPool, placed.length)
   const slots = poolHigh.current
+  // The rows are pooled the same way: a lane switch (the free camera's per-team kill rows)
+  // refills the nodes and hides the rest. They start with one more than the checked kinds (a
+  // followed player's deaths row, or the free camera's second kill row).
+  const rowHigh = useRef(0)
+  rowHigh.current = Math.max(rowHigh.current, rows.length, kinds.length + 1)
+  const rowSlots = rowHigh.current
   const fraction = fractionAtFrame(frame, doc.frameCount)
   const pct = `${fraction * 100}%`
   const clock = formatClock(frameToMs(frame, doc))
@@ -216,9 +252,13 @@ export function ScrubBar({ doc, frame, events, kinds = [], dead = [], rowInk, on
         <div className="bc-scrub-played" style={{ width: pct }} />
       </div>
       <div className="bc-tl-lane">
-        {rows.map((row) => (
-          <div key={row.kind} className="bc-tl-row" data-kind={row.kind} style={rowInk?.[row.kind] ? { '--win': rowInk[row.kind] } as CSSProperties : undefined} />
-        ))}
+        {Array.from({ length: rowSlots }, (_, i) => {
+          const row = rows[i]
+          if (!row) return <div key={i} className="bc-tl-row" style={ART_OFF} />
+          // The last row draws no separator (`.bc-tl-row:last-child`, which the pooled nodes after it hide).
+          const style = { ...(rowInk?.[row.kind] ? { '--win': rowInk[row.kind] } : {}), ...(i === rows.length - 1 ? { boxShadow: 'none' } : {}) } as CSSProperties
+          return <div key={i} className="bc-tl-row" data-kind={row.kind} style={style} />
+        })}
         {Array.from({ length: slots }, (_, i) => <Mark key={i} placed={placed[i]} icon={icon} onScrub={onScrub} onPick={onPickEvent} />)}
         {dead.map((s) => (
           <i key={`d${s.from}`} className="bc-tl-dead" style={{ left: `${s.from * 100}%`, width: `${(s.to - s.from) * 100}%` }} />
