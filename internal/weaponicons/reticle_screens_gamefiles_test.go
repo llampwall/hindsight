@@ -117,19 +117,26 @@ func TestReticleScreensFromGame(t *testing.T) {
 	}
 	t.Logf("shield: %d binds %d anims %d states, %d bitmaps in all", len(shield.Binds), len(shield.Anims), len(shield.States), len(r.Bitmaps))
 	// The weapon corner's grenade slot (`libtool cui af8a25b4`, over the template bd9fbb75): the
-	// backdrop's three quads by name, and the bitmaps they draw.
+	// backdrop's three quads by name, and the root @e383dc whose tint and opacity the slot's states
+	// set (the viewer's SLOT_ROOT, keyed by id: the installed template names it #79a28502, an
+	// earlier one #f6def3be).
 	slot, ok := r.Hud["af8a25b4"]
 	if !ok {
 		t.Fatal("grenade slot screen missing")
 	}
 	names := map[string]bool{}
+	ids := map[string]string{}
 	for _, n := range slot.Nodes {
 		names[n.Name] = true
+		ids[n.ID] = n.Name
 	}
-	for _, k := range []string{"#a4c50876", "#ce885514", "#02fb24f6", "#f6def3be"} {
+	for _, k := range []string{"#a4c50876", "#ce885514", "#02fb24f6"} {
 		if !names[k] {
 			t.Errorf("grenade slot element %s missing", k)
 		}
+	}
+	if name, ok := ids["bd9fbb75:4de42b6148e383dc"]; !ok || name != "#79a28502" {
+		t.Errorf("grenade slot root bd9fbb75:4de42b6148e383dc: %v %q", ok, name)
 	}
 	for _, k := range []string{"dd5dbc0a", "09904c52", "3b705542"} {
 		if r.Bitmaps[k] == "" || r.BitmapSizes[k] != [2]int{160, 104} {

@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it } from 'vitest'
 import type { SpecNode, SpecPart } from './reticleScreens'
-import { SLOT_BOX, SLOT_EMPTY_STATE, slotBackdropAt, slotBackdropLayers, type BitmapPixels, type SlotSample } from './slotBackdrop'
+import { SLOT_BOX, SLOT_EMPTY_STATE, SLOT_ROOT, slotBackdropAt, slotBackdropLayers, type BitmapPixels, type SlotSample } from './slotBackdrop'
 
 const HUD_WIRES: [number, number, number, number] = [1, 0.553, 0.784, 1]
 
 /** The slot screen's backdrop path as `libtool cui af8a25b4` prints it (values the template's). */
 function slotPart(): SpecPart {
   const nodes: SpecNode[] = [
-    { id: 'root', type: 'layout_container_widget', name: '#f6def3be', screen: 'bd9fbb75', r: { prop_scale_x: 0.9 }, c: { prop_tint_color: HUD_WIRES } },
-    { id: 'box', parent: 'root', type: 'layout_container_widget', name: '#d734e251', screen: 'bd9fbb75', r: { prop_width: 150, prop_height: 94 } },
+    { id: SLOT_ROOT, type: 'layout_container_widget', name: '#79a28502', screen: 'bd9fbb75', r: { prop_scale_x: 0.9 }, c: { prop_tint_color: HUD_WIRES } },
+    { id: 'box', parent: SLOT_ROOT, type: 'layout_container_widget', name: '#d734e251', screen: 'bd9fbb75', r: { prop_width: 150, prop_height: 94 } },
     { id: 'g1', parent: 'box', type: 'layout_container_widget', name: '#26169548', screen: 'bd9fbb75', r: {} },
     { id: 'fill', parent: 'g1', type: 'fui_two_tone_gradient_quad_widget', name: '#a4c50876', screen: 'bd9fbb75', r: { prop_alpha_blend_mode: 25, prop_opacity: 0.3, prop_scale_to_bounds: 0 }, c: { prop_tint_color: [1, 0.361, 0.361, 0.361] }, t: { prop_bitmap_reference: 'bitm:dd5dbc0a' } },
     { id: 'frame', parent: 'g1', type: 'fui_two_tone_gradient_quad_widget', name: '#a41cfe10', screen: 'bd9fbb75', r: { prop_scale_to_bounds: 0, prop_additive_blend: 1, prop_opacity: 0.75, prop_current_meter_value: 0, prop_edge_filter_amount: 0.5 }, c: { prop_color_right: [1, 1, 1, 1], prop_color_left: [0, 0, 0, 0] }, t: { prop_bitmap_reference: 'bitm:3b705542' } },
