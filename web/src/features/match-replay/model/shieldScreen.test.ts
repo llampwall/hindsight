@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { cuiVertexRgb, parseReticleScreens, type ReticleScreens, type SpecTrack } from './reticleScreens'
 import { mappingCurve, SHIELD_BAR_GROUP, SHIELD_SCREEN, shieldBarQuads, shieldGroupBox, shieldHealthQuads, shieldLightQuads, trackAt } from './shieldScreen'
 import { SHIELD_GLOW_TOP } from './shieldAlert'
+import { hudOpacityContext } from './hudOpacity'
 import { SHIELD_SCREEN_CENTER_Y } from '../ui/shieldScreenPaint'
 import { SHIELD_QUAD_H } from '../ui/shieldBarGeometry'
 
@@ -58,7 +59,9 @@ describe.skipIf(!served?.hud?.[SHIELD_SCREEN])('shieldLightQuads (the served shi
     for (const q of glow) {
       expect(q.m[5]).toBeCloseTo(-122)
       expect(q.h).toBe(256)
-      expect(q.opacity).toBeCloseTo(2)
+      // The quads' own prop_opacity 2 times the root's `hudopacity` binding (the HUD Opacity setting's
+      // part above 1: 2 at the viewer's default 200, 1 at the game's 100), multiplied down unclamped.
+      expect(q.opacity).toBeCloseTo(2 * hudOpacityContext())
       // The group's red (1, 0.242, 0.242): the quads set no tint of their own. As the two-tone
       // program gets it: their white left color times it, through the CUI vertex decode.
       expect(q.tint).toEqual([1, 1, 1])
@@ -69,7 +72,8 @@ describe.skipIf(!served?.hud?.[SHIELD_SCREEN])('shieldLightQuads (the served shi
     }
     const burst = quads.find((q) => q.bitmap === '7139ad8e')
     expect(burst).toBeDefined()
-    expect(burst!.tint[1]).toBeCloseTo(0.242, 2)
+    // The group's red through the CUI vertex decode, as every textured quad's tint.
+    expect(burst!.tint[1]).toBeCloseTo(cuiVertexRgb(0.242), 3)
     expect(burst!.flipY).toBe(true)
   })
   it('ends the burst after its 766 ms and keeps the glow', () => {
@@ -103,7 +107,7 @@ describe.skipIf(!served?.hud?.[SHIELD_SCREEN])('shieldBarQuads (the served shiel
     expect(g).not.toBeNull()
     const track = g!.quads.find((q) => q.bitmap === '43cb4f34' && !q.clip)!
     expect(track.additive).toBe(false)
-    expect(track.opacity).toBeCloseTo(0.75)
+    expect(track.opacity).toBeCloseTo(0.75 * hudOpacityContext())
     expect(track.twoTone!.left[0]).toBeCloseTo(cuiVertexRgb(0.553 * 0.204), 3)
     expect(track.twoTone!.left[2]).toBeCloseTo(cuiVertexRgb(0.204), 3)
     expect([track.w, track.h]).toEqual([940, 64])
@@ -117,8 +121,9 @@ describe.skipIf(!served?.hud?.[SHIELD_SCREEN])('shieldBarQuads (the served shiel
     const tiles = fill.filter((q) => q.bitmap === '56fd7021')
     expect(tiles.length).toBe(2)
     expect(tiles[0].tile).toEqual([0.5, 0.5])
-    // The not-recharging state lerps the group's #835c0245 halfway to white.
-    expect(tiles[0].tint[0]).toBeCloseTo((0.553 + 1) / 2, 2)
+    // The not-recharging state lerps the group's #835c0245 halfway to white; a textured quad's tint
+    // reaches its program through the CUI vertex decode.
+    expect(tiles[0].tint[0]).toBeCloseTo(cuiVertexRgb((0.553 + 1) / 2), 2)
   })
   it('lays every bar quad and the cmask on one middle (the exe layout, scale_to_bounds 0 at the bitmap size)', () => {
     const g = bar(1)!
