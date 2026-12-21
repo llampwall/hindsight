@@ -18,7 +18,11 @@
  * shader warm-up (with the variant posed, so its shaders compile too) and a first drawn frame.
  * The view reports `ready` only when all of them are over.
  */
-import { warmSightScreens } from './hudWarm'
+import { guardHudScene, hudWarmFrame, warmHudMount } from './hudMountWarm'
+import { resolveToken } from '@/lib/accessibility/resolveToken'
+import { buildLivesByXuid } from '../model/livesPosition'
+import { inkArgb } from '../model/aimHud'
+import { DAMAGE_ARC_URL } from './damageArcPaint'
 import { PROBE_READOUT_CLASS, VIEW_GRIP_CLASS } from './probeChrome'
 import type { MatchScoreboardRow } from '@/lib/api/types'
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
@@ -637,6 +641,9 @@ export const Replay3DView = memo(function Replay3DView({
       abort.signal.addEventListener('abort', finish, { once: true })
       void work.then(finish, finish)
     })
+    // The in-play HUD mounts now, under the pre-game page, and stays mounted through ready
+    // (`hudMountWarm`): its canvases are built and first painted during the warm-up.
+    setHudFor(mapScene)
     void (async () => {
       mapScene.setPov(warmRef.current.pov)
       mapScene.setMode(warmRef.current.mode)
@@ -653,11 +660,21 @@ export const Replay3DView = memo(function Replay3DView({
       mapScene.onWarmProgress = null
       if (abort.signal.aborted) return
       progress.finish('warmup')
-      // Every sight screen the match's weapons can show, painted once (`hudWarm`): a 2D canvas's
-      // first paint of a new draw builds a GPU program that blocks the view for seconds.
+      // The HUD's states its opening frame does not show (`hudMountWarm`): the hip reticle's hit
+      // tick, kill marker, sprint and bloom, in the enemy ink too, the damage ring, and every sight
+      // screen the match's weapons can show. A 2D canvas's first paint of a new draw builds a GPU
+      // program that blocks the view for seconds. Gate-tracked: the load waits for it.
       const sightKeys = Object.values(loadDoc.weaponLabels ?? {}).map((l) => l.key).filter((k): k is string => !!k)
       const dpr = window.devicePixelRatio || 1
-      await bounded(timed('sight-warmup', () => warmSightScreens(sightKeys, Math.round(window.innerWidth * dpr), Math.round(window.innerHeight * dpr))), 15_000)
+      const enemyHex = resolveToken('team-enemy')
+      const arcImage = new Image()
+      arcImage.src = DAMAGE_ARC_URL
+      const hudWarm = timed('hud-mount-warm', async () => {
+        await arcImage.decode().catch(() => undefined)
+        return warmHudMount({ keys: sightKeys, width: Math.round(window.innerWidth * dpr), height: Math.round(window.innerHeight * dpr), enemyInk: enemyHex ? inkArgb(enemyHex) : null, arcImage: arcImage.naturalWidth > 0 ? arcImage : null })
+      })
+      void gateRef.current?.track(hudWarm)
+      await bounded(hudWarm, 15_000)
       if (abort.signal.aborted) return
       // The shieldSurface knob's GPU materials, compiled and drawn once now, whether or not the
       // knob is on (CLAUDE.md "Anything new that draws"; `shieldSurfaceGpu.ts`/`ReplayScene3d.warmShieldSurface`).
@@ -694,6 +711,26 @@ export const Replay3DView = memo(function Replay3DView({
     warmRef.current = { pov, mode }
   }, [pov, mode])
   const ready = load.kind === 'ready'
+  // The in-play HUD (`hudMountWarm`): mounted from the warm-up on, once. While the load runs it reads
+  // the scene through a guard that holds its light (replayed at ready), and the film frame of the
+  // follow's first living moment, at the first-person level, so its own effects paint the reticle,
+  // shield, slot backdrop, wires and weapon corner under the pre-game page.
+  const [hudFor, setHudFor] = useState<ReplayScene3d | null>(null)
+  const hudMounted = ready || (!!mapScene && hudFor === mapScene)
+  const hudGuard = useMemo(() => guardHudScene(sceneRef), [mapScene]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (ready) hudGuard.release()
+  }, [ready, hudGuard])
+  const docTracks = doc.tracks
+  const livesByXuid = useMemo(() => buildLivesByXuid(docTracks), [docTracks])
+  const readyRef = useRef(ready)
+  readyRef.current = ready
+  const hudFrameRef = useMemo(() => ({
+    get current(): number {
+      const frame = frameRef.current ?? 0
+      return readyRef.current || !pov ? frame : hudWarmFrame(livesByXuid.get(pov), frame)
+    },
+  }) as RefObject<number>, [frameRef, livesByXuid, pov])
   // The shared index reads (the 19.7 MB weapon index) stay shared for the whole load, however long
   // a rebuild makes it, and for SHARED_INDEX_MS after ready (`holdIndexReads`).
   useEffect(() => {
@@ -938,7 +975,8 @@ export const Replay3DView = memo(function Replay3DView({
         <div ref={hostRef} className="absolute inset-0" onClick={surface.onClick} />
         {/* How much of the HUD each view draws: `hudLevelOf` (first person all, third person no aim, free view score and feed, 2D score). */}
         {/* `hideHud` hides it with CSS and keeps it mounted: nothing it draws is made again after. */}
-        {ready && active && pov && <div style={{ display: hideHud ? 'none' : 'contents' }}><ReplayHud3d doc={doc} xuid={pov} frameRef={frameRef} locale={locale} kills={action.kills} nameOfXuid={action.nameOfXuid} playWindow={playWindow} timeLimitMs={timeLimitMs} sceneRef={sceneRef} hud={hudLevelOf(view, mode)} callouts={callouts} /></div>}
+        {/* Mounted from the warm-up on (`hudMounted`), under the pre-game page, at the first-person level until ready. */}
+        {hudMounted && active && pov && <div style={{ display: hideHud ? 'none' : 'contents' }}><ReplayHud3d doc={doc} xuid={pov} frameRef={hudFrameRef} locale={locale} kills={action.kills} nameOfXuid={action.nameOfXuid} playWindow={playWindow} timeLimitMs={timeLimitMs} sceneRef={hudGuard.ref} hud={ready ? hudLevelOf(view, mode) : 'full'} callouts={callouts} /></div>}
         {surface.probe && (
           <button
             type="button"
