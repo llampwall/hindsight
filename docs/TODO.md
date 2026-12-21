@@ -186,7 +186,6 @@ Test match: 491c8ccc (Forge CTF).
 - Trace in the exe widget update whether the shield screen's `prop_position_y` (row #5274dfaf 42, bar #cd9666b3 -120) is used by the layout.
 - Re-derive `SHIELD_BURST_TOP_ABOVE_CENTER` (`shieldAlert.ts:99`, the no-data path) for the bar middle 112; the data puts burst quad #a06468e2's top at 120.
 - The red reticle's zoomed range is INFERRED as unscoped range times magnification; confirm it from the weapon tags or the exe with libtool.
-- `reticleCones` projects the aim and bloom cones through the drawn vertical field (`verticalFovOf`, 72.1 degrees at 108); that the projection `0x1409b589c` takes from `0x141472040` is the drawn (0.785) one and not the camera's own vertical (91.8 at 108, 1.27 times smaller cones) is INFERRED: confirm it with libtool `exe func 0x141472040`.
 - The HUD's bottom strip (score, kill feed, ammo) and the 2D map's framing sit under the control bar while it shows. Make them read `--bc-chrome-bottom` / `--bc-chrome-top` (published by `usePlayerChromeInsets.ts`), as the shield does.
 - "Back to my view" after an event click made from Orbit leaves the orbit riding the event: only `placeAround` clears `orbitObject` (`replayScene3d.ts:2221`). If wanted, give the scene host a call to drop it so the orbit returns where it was.
 - Fullscreen has only unit tests (a synthetic click is refused). Check it once in the real app (F11 or a trusted input over CDP), including the button label and the in-player layout.

@@ -356,6 +356,15 @@ export function markerScreen(): ReticleScreen | null {
  * (aim: 0x140613c3d..0x140613c69 and 0x1422dde34; bloom: 0x14061526d..0x140615288), and scaled by
  * [0x284] = 1 / [0x28c] for x and [0x288] = 1 for y, so the bounds are canvas units.
  *
+ * CONFIRMED (HaloInfinite.exe): the field is the drawn vertical (`verticalFovOf`), not the camera's
+ * own. The projection's matrix is the render view `0x1405571e0` builds (read at view +0x78), and both
+ * of its camera paths pass the camera through `0x1405daa3c`, which scales the vertical angle (camera
+ * +0x70) by `.rdata 0x143cd8a74` 0.785 first: `0x141472040` (0x141472105) when the weapon's "Don't
+ * animate bloom" / "Don't animate Aim Assist" ui flag (bit 4 / bit 5 of +0xbe4) is clear, and
+ * `0x1414721a0` (0x141472255) when it is set, after overriding +0x70 with the unzoomed vertical
+ * 2 atan(tan(h / 2) / aspect), h the user's horizontal field `0x1405db7b0` (0x14236b3c0..0x14236b444).
+ * So a flagged cone (the BR75's aim cone, flag 0x20) is held at the unzoomed drawn field.
+ *
  * INFERRED: [0x28c] is 1 on a 16:9 viewport (the x scale is the aspect correction), and the zoomed
  * case is left out: with the ui flag `Don't animate Aim Assist` (0x20) clear the exe divides the
  * autoaim angle by 0x14049b57c (the zoom magnification, not decoded) before projecting
