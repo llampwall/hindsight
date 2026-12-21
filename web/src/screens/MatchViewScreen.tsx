@@ -627,6 +627,14 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
         const clearOf = part.kind === 'path' ? [] : otherBodies(host.players(), skip, askedFrame, (x, f) => host.subjectAt(x, f), host.lifeAt ? (x, f) => host.lifeAt!(x, f) : undefined)
         const safe = lookOpts.safe ?? LOOK_SAFE_DEFAULT
         let resolved: LookResolved | null = null
+        // The search runs in the lens the free pose draws. A first-person camera draws its scope's
+        // zoom (`scopeView3d`, `placeScope`), and the search reads the camera's field before it poses
+        // (`lookProject`'s vfov, every probe's near cover), so the same ask from first person and
+        // then from the free camera chose two poses (Streets, round 11 drill). The free camera first,
+        // where the camera is now (`setFreePose` switches the scene at once; the seek's settle draws
+        // the base field); `stable` keeps the current side out of the candidates.
+        const now = host.capture()
+        freePose(now.position, now.target)
         const v = await runLook({
           probe, project,
           // A lens ladder's chosen lens, drawn through the FOV setting's path (`setLens`); the tool restores it after.
