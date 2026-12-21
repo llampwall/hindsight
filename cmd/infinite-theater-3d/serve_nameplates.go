@@ -14,9 +14,12 @@
 // stem is used only when its ConfigurationId equals the film's palette and, when the item file
 // is readable, its ThemeName equals the film's theme.
 //
-// The images are Halo's own pre-rendered PNGs when Waypoint's emblem mapping lists the stem and
-// palette (cached under <data>\gamecms\waypoint, never shipped), else the game-file drawer
-// (nameplateDrawer, nil until it is plugged in), else 404.
+// The card is the game-file drawer's (nameplateDrawer, nil until it is plugged in), in the
+// player's own palette, whenever it can draw it; else Halo's own pre-rendered PNG when Waypoint's
+// emblem mapping lists the stem and palette (cached under <data>\gamecms\waypoint, never
+// shipped); else 404. Waypoint's card images are drawn in one fixed palette, so a stemmed card
+// in another palette came out wrong (white text on a white card). The square emblem still takes
+// Waypoint's image first. The X-Nameplate-Source header says which one was served.
 package main
 
 import (
@@ -276,15 +279,24 @@ func (s *nameplateSource) matchNameplates(ctx context.Context, root *store.Root,
 		if haloOK {
 			r.TextColor = img.TextColor
 		}
+		// The card route draws the game-data card in the player's palette whenever the drawer
+		// can (cardFromGameData), so its text color is the palette's; Waypoint's color goes with
+		// Waypoint's image only.
 		canDraw := false
-		if s.drawer != nil && theme != 0 && !(haloOK && img.Nameplate != "") {
+		if s.drawer != nil && theme != 0 {
 			var color string
 			if color, canDraw = s.drawer.NameplateInfo(theme, palette); canDraw {
 				r.TextColor = color
 			}
 		}
 		if (haloOK && img.Nameplate != "") || canDraw {
-			r.Image = base + "card" + q
+			// The card's URL carries its revision: the images are served immutable, so a browser
+			// cache holding the card from before it was drawn first would keep serving it.
+			sep := "?"
+			if q != "" {
+				sep = "&"
+			}
+			r.Image = base + "card" + q + sep + "r=" + nameplateCardRevision
 		}
 		if (haloOK && img.Emblem != "") || canDraw {
 			r.Emblem = base + "emblem" + q
@@ -411,17 +423,13 @@ func (h serverHandlers) serveNameplateImage(w http.ResponseWriter, r *http.Reque
 	}
 	s := h.nameplates
 	var png []byte
-	textColor := ""
-	if img, ok := s.waypointFor(r.Context(), h.root, stem, palette); ok {
-		p := img.Emblem
-		if card {
-			p, textColor = img.Nameplate, img.TextColor
+	textColor, source := "", ""
+	drew := false
+	draw := func() {
+		if drew || png != nil || s.drawer == nil || theme == 0 {
+			return
 		}
-		if p != "" {
-			png, _ = s.waypointImage(r.Context(), h.root, p)
-		}
-	}
-	if png == nil && s.drawer != nil && theme != 0 {
+		drew = true
 		var err error
 		if card {
 			png, textColor, err = s.drawer.Nameplate(theme, palette, nameplateCardHeight)
@@ -429,17 +437,54 @@ func (h serverHandlers) serveNameplateImage(w http.ResponseWriter, r *http.Reque
 			png, err = s.drawer.Emblem(theme, palette, nameplateEmblemSize)
 		}
 		if err != nil {
-			png = nil
+			png, textColor = nil, ""
+			if stem != "" {
+				slog.Debug("nameplates: game-file drawing failed, trying Waypoint's image", "card", card, "theme", hex8(theme), "palette", hex8(palette), "stem", stem, "err", err)
+			}
+			return
+		}
+		source = nameplateSourceDrawn
+	}
+	// A card is drawn from the game data in the player's own palette first: Waypoint's card
+	// image is drawn in one fixed palette (the esports SSG card in palette e97f57fb is white
+	// there, near-black in the game), so it is kept only for a card the drawer cannot draw.
+	if card {
+		draw()
+	}
+	if png == nil {
+		if img, ok := s.waypointFor(r.Context(), h.root, stem, palette); ok {
+			p, c := img.Emblem, ""
+			if card {
+				p, c = img.Nameplate, img.TextColor
+			}
+			if p != "" {
+				if b, ok := s.waypointImage(r.Context(), h.root, p); ok {
+					png, textColor, source = b, c, nameplateSourceWaypoint
+				}
+			}
 		}
 	}
+	draw()
 	if png == nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "nameplate_not_found"})
 		return
 	}
+	slog.Debug("nameplates: image served", "card", card, "theme", hex8(theme), "palette", hex8(palette), "stem", stem, "source", source)
 	w.Header().Set("Content-Type", "image/png")
 	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	w.Header().Set("X-Nameplate-Source", source)
 	if textColor != "" {
 		w.Header().Set("X-Nameplate-Text-Color", textColor)
 	}
 	_, _ = w.Write(png)
 }
+
+// nameplateCardRevision is the card route's revision in the cards' URLs. 2: a card is drawn from
+// the game data before Waypoint's image is used. The route itself ignores it.
+const nameplateCardRevision = "2"
+
+// Where a served nameplate image came from (the X-Nameplate-Source header).
+const (
+	nameplateSourceDrawn    = "drawn"    // the game-file drawer, in the player's palette
+	nameplateSourceWaypoint = "waypoint" // Waypoint's pre-rendered PNG
+)

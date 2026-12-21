@@ -86,8 +86,10 @@ func (d *Drawer) NameplateKey(theme uint32) (uint32, bool) {
 }
 
 // NameplateInfo says whether the game files can draw the nameplate of the square emblem theme in
-// the palette (a paired nameplate record and a known palette), with the palette's gamertag color as
-// "#rrggbb". It reads no vector art, so a list of players can ask it for each one.
+// the palette (a paired nameplate record whose vector art decodes, and a palette whose swatches
+// read), with the palette's gamertag color as "#rrggbb". It decodes the art (cached for the draw)
+// but rasterizes nothing, so a list of players can ask it for each one, and a true answer means
+// Nameplate draws it.
 func (d *Drawer) NameplateInfo(theme, palette uint32) (textColor string, ok bool) {
 	if d.load() != nil {
 		return "", false
@@ -96,11 +98,8 @@ func (d *Drawer) NameplateInfo(theme, palette uint32) (textColor string, ok bool
 	if !ok {
 		return "", false
 	}
-	if e, ok := d.list.emblems[key]; !ok || e.vectorArt == 0 {
-		return "", false
-	}
-	p, ok := d.list.palettes[palette]
-	if !ok {
+	_, p, _, err := d.artAndColors(key, palette)
+	if err != nil {
 		return "", false
 	}
 	return hexSRGB(p.text), true
