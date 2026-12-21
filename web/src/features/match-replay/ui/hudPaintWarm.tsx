@@ -36,6 +36,8 @@ import { ScoreBar3d } from './ScoreBar3d'
 import { PROBE_READOUT_CLASS, VIEW_GRIP_CLASS } from './probeChrome'
 import { SKIP_INTRO_CLASS } from '@/screens/introChrome'
 import { ensureHudFonts } from './hudFonts'
+import type { Nameplate } from '../model/nameplates'
+import { NameplateCard } from './FollowedNameplate3d'
 import { noteWarmed } from './hudPaintKinds'
 import { MedalBadges } from './MedalBadges'
 import { ReplayHudFeed3d } from './ReplayHudFeed3d'
@@ -112,6 +114,10 @@ const firstMedalArt = (s: HudPaintSources) => {
   for (const k of s.kills) for (const m of k.medals ?? []) if (m.imageUrl) return { kill: k, medal: m }
   return undefined
 }
+/** A one-pixel clear PNG: the sample nameplate's card and emblem (the match's own are fetched with its plates). */
+const BLANK_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='
+/** A sample nameplate, gamertag and service tag in the plate's text faces. */
+const SAMPLE_PLATE: Nameplate = { gamertag: 'Player', serviceTag: 'TAG', textColor: '#ffffff', image: BLANK_PNG, emblem: BLANK_PNG }
 const feedRow = (kill: ReplayKill) => [{ kill, opacity: 1, mine: true, killer: true, victim: false }] as unknown as FeedRows
 const popupOf = (kill: ReplayKill) => ({ kill, opacity: 1, ageMs: 100, victimAlly: false }) as KillPopup
 
@@ -143,6 +149,7 @@ export const HUD_PAINT_KINDS: readonly HudPaintKind[] = [
   { kind: 'lane-plate-kd', sample: () => el('div', '', 'position:fixed;left:10%;bottom:8%;width:232px;', el('div', 'bc-tl', '', el('div', 'bc-tl-plate', '', el('div', 'bc-tl-plate-foot', '', el('span', 'bc-tl-plate-team', '', 'Team'), el('span', 'bc-tl-plate-kd', '', '10 / 4 / 2'))))) },
   { kind: 'marks-pop', sample: () => el('div', 'bc-tl', 'position:fixed;right:10%;bottom:20%;', el('div', 'bc-marks-pop', '', ...MARK_KINDS.slice(0, 4).map((k) => el('div', 'bc-marks-row', '', el('i', `bc-mark-glyph ${markGlyphClass(k)}`), k)))) },
   { kind: 'countdown', sample: () => el('div', 'bc-count', 'position:fixed;left:40%;top:30%;', '3') },
+  { kind: 'nameplate', sample: () => react(<NameplateCard plate={SAMPLE_PLATE} card={null} emblemSrc={BLANK_PNG} atTop={false} />) },
 ]
 
 /**

@@ -12,8 +12,9 @@
 import { HUD_WARP_SHIELD } from '../model/hudWarp'
 import { HUD_WIRES_GROUPS, HUD_WIRES_REGION, HUD_WIRES_SCREEN, HUD_WIRES_URL, parseHudWires, rasterizeWires, type HudWireMesh } from '../model/hudWires'
 import { hudScreenPart, servedBitmapSize } from '../model/reticleScreens'
-import { screenLightQuads } from '../model/shieldScreen'
+import { screenLightQuads, type ShieldLightQuad } from '../model/shieldScreen'
 import { CPU_2D, paintWarped } from './hudWarpPaint'
+import { ensureReticleImages } from './reticleImages'
 import { bitmapPixels } from './slotBackdropPaint'
 
 /** Pixels per HUD canvas unit of the flat raster. */
@@ -22,7 +23,6 @@ const WIRES_K = 0.5
 let meshes: Record<string, HudWireMesh> | null = null
 let fetching: Promise<void> | null = null
 let flat: { part: object; canvas: HTMLCanvasElement | null } | null = null
-let warped: { key: string; canvas: HTMLCanvasElement } | null = null
 
 /** ensureHudWireMeshes: the served meshes, fetched once (a missing file leaves them null: nothing drawn). */
 export function ensureHudWireMeshes(): Promise<void> {
@@ -55,17 +55,39 @@ export function lightToRgba(light: Float32Array, n: number, out: Uint8ClampedArr
   }
 }
 
-/** flatWires: the wires rastered flat over HUD_WIRES_REGION, once per served screen; null until all is in. */
-function flatWires(): HTMLCanvasElement | null {
-  const part = hudScreenPart(HUD_WIRES_SCREEN)
-  if (!part || !meshes || typeof document === 'undefined') return null
-  if (flat?.part === part) return flat.canvas
-  const quads = HUD_WIRES_GROUPS.flatMap((g) => screenLightQuads(part, g, servedBitmapSize))
-  if (!quads.length || quads.some((q) => !bitmapPixels(q.bitmap))) return null
+/**
+ * yieldSlice: resolves in the main thread's next idle time (bounded, so a busy load still moves on),
+ * so each slice of the raster is its own short task. A timer where there is no idle callback.
+ */
+function yieldSlice(): Promise<void> {
+  return new Promise((resolve) => {
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(() => resolve(), { timeout: IDLE_TIMEOUT_MS })
+    else setTimeout(resolve, 0)
+  })
+}
+const IDLE_TIMEOUT_MS = 100
+/** The raster's slice: wire quads are drawn until this much time has passed, then it yields. */
+const SLICE_MS = 8
+
+/**
+ * buildFlat: the wires rastered flat over HUD_WIRES_REGION for the served screen `part`, quad by
+ * quad in slices of about SLICE_MS (`rasterizeWires` adds into the light, so the quads drawn one at
+ * a time sum to the same raster).
+ * It ran as one 2.1 s task at the first first-person frame (Live Fire, film 0:21): it now runs at
+ * load (`prepareHudWires`) in short slices. Null when nothing draws.
+ */
+async function buildFlat(part: object, quads: readonly ShieldLightQuad[], wireMeshes: Record<string, HudWireMesh>): Promise<HTMLCanvasElement | null> {
   const R = HUD_WIRES_REGION
   const w = Math.ceil(R.w * WIRES_K), h = Math.ceil(R.h * WIRES_K)
   const light = new Float32Array(w * h * 3)
-  const drawn = rasterizeWires(quads, meshes, bitmapPixels, light, w, h, WIRES_K, R.x, R.y)
+  let drawn = 0
+  await yieldSlice()
+  let slice = performance.now()
+  for (const q of quads) {
+    if (performance.now() - slice > SLICE_MS) { await yieldSlice(); slice = performance.now() }
+    drawn += rasterizeWires([q], wireMeshes, bitmapPixels, light, w, h, WIRES_K, R.x, R.y)
+  }
+  await yieldSlice()
   let canvas: HTMLCanvasElement | null = null
   if (drawn > 0) {
     canvas = document.createElement('canvas')
@@ -78,28 +100,86 @@ function flatWires(): HTMLCanvasElement | null {
       ctx.putImageData(img, 0, 0)
     } else canvas = null
   }
-  flat = { part, canvas }
-  warped = null
+  // A newer screen served while this ran: its own build replaces this one.
+  if (hudScreenPart(HUD_WIRES_SCREEN) === part) { flat = { part, canvas }; warped.clear() }
   return canvas
+}
+
+let flatBuild: { part: object; done: Promise<HTMLCanvasElement | null> } | null = null
+
+/** flatWires: the flat raster for the served screen, built once (in slices); null when not served or nothing draws. */
+async function flatWires(): Promise<HTMLCanvasElement | null> {
+  const part = hudScreenPart(HUD_WIRES_SCREEN)
+  if (!part || !meshes || typeof document === 'undefined') return null
+  if (flat?.part === part) return flat.canvas
+  if (flatBuild?.part === part) return flatBuild.done
+  const quads = HUD_WIRES_GROUPS.flatMap((g) => screenLightQuads(part, g, servedBitmapSize))
+  if (!quads.length || quads.some((q) => !bitmapPixels(q.bitmap))) return null
+  const build = { part, done: buildFlat(part, quads, meshes).finally(() => { if (flatBuild === build) flatBuild = null }) }
+  flatBuild = build
+  return build.done
+}
+
+/** How many view sizes keep their warped canvas (a resize and back takes the kept one). */
+const WARPED_KEEP = 4
+/** The warped canvases by `hudWiresKey`, oldest first. */
+const warped = new Map<string, HTMLCanvasElement>()
+const warping = new Map<string, Promise<HTMLCanvasElement | null>>()
+
+/** hudWiresKey: the cache key of the wires' canvas for a view `vw` x `vh` CSS pixels at `dpr`. */
+export function hudWiresKey(vw: number, vh: number, dpr: number): string {
+  return `${vw}x${vh}@${dpr}`
 }
 
 /**
  * hudWiresCanvas: the wires' light canvas for a view `vw` x `vh` CSS pixels at `dpr` (warped, covering
- * the view), null until the screen, the meshes and the bitmaps are in.
+ * the view) when it is built; null otherwise. It never rasters: `prepareHudWires` builds it.
  */
 export function hudWiresCanvas(vw: number, vh: number, dpr: number): HTMLCanvasElement | null {
-  const src = flatWires()
-  if (!src || vw <= 0 || vh <= 0) return null
-  const key = `${vw}x${vh}@${dpr}`
-  if (warped?.key === key) return warped.canvas
-  const canvas = warped?.canvas ?? document.createElement('canvas')
-  canvas.width = Math.round(vw * dpr)
-  canvas.height = Math.round(vh * dpr)
-  const ctx = canvas.getContext('2d')
-  if (!ctx) return null
-  ctx.setTransform(1, 0, 0, 1, 0, 0)
-  ctx.clearRect(0, 0, canvas.width, canvas.height)
-  paintWarped(ctx, src, HUD_WIRES_REGION, HUD_WARP_SHIELD, vw, vh, dpr)
-  warped = { key, canvas }
-  return canvas
+  return warped.get(hudWiresKey(vw, vh, dpr)) ?? null
+}
+
+/**
+ * prepareHudWires: the wires' canvas for a view `vw` x `vh` at `dpr`, built off the frame: the
+ * meshes and the HUD set's bitmaps loaded, the flat raster made in slices (once per served screen),
+ * then warped in an idle slice of its own and kept by size (`hudWiresCanvas`). The 3D load runs it
+ * for the view's box (`replayScene3d` warmUp, step `hud-wires`), so the first first-person frame
+ * takes the kept canvas; the HUD runs it for a new size and keeps the old canvas until it resolves.
+ * Null when the set serves no wires. Never rejects.
+ */
+export function prepareHudWires(vw: number, vh: number, dpr: number): Promise<HTMLCanvasElement | null> {
+  if (vw <= 0 || vh <= 0 || typeof document === 'undefined') return Promise.resolve(null)
+  const key = hudWiresKey(vw, vh, dpr)
+  const hit = warped.get(key)
+  if (hit) return Promise.resolve(hit)
+  const running = warping.get(key)
+  if (running) return running
+  const job = (async () => {
+    await Promise.all([ensureHudWireMeshes(), ensureReticleImages().catch(() => undefined)])
+    const src = await flatWires()
+    if (!src) return null
+    await yieldSlice()
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.round(vw * dpr)
+    canvas.height = Math.round(vh * dpr)
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return null
+    paintWarped(ctx, src, HUD_WIRES_REGION, HUD_WARP_SHIELD, vw, vh, dpr)
+    warped.delete(key)
+    warped.set(key, canvas)
+    while (warped.size > WARPED_KEEP) warped.delete(warped.keys().next().value as string)
+    return canvas
+  })().catch(() => null).finally(() => warping.delete(key))
+  warping.set(key, job)
+  return job
+}
+
+/** resetHudWiresForTests: the module's meshes and canvases forgotten. */
+export function resetHudWiresForTests(wireMeshes: Record<string, HudWireMesh> | null = null): void {
+  meshes = wireMeshes
+  fetching = null
+  flat = null
+  flatBuild = null
+  warped.clear()
+  warping.clear()
 }
