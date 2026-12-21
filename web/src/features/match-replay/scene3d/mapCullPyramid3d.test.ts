@@ -118,7 +118,7 @@ describe('MapCullPyramid answer landing (pyramidLand)', () => {
     try { run() } finally { window.__it3dPerfToggles = was }
   }
 
-  it("'mid' (unset): the frame's start does nothing; the frame step polls, reads and applies", () => withLand(undefined, () => {
+  it("'mid': the frame's start does nothing; the frame step polls, reads and applies", () => withLand('mid', () => {
     const { p, calls, camera, inner } = setup()
     try {
       p.land()

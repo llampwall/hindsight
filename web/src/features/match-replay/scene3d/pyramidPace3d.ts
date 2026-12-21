@@ -37,22 +37,25 @@ export function pyramidPaceNow(): PyramidPace {
  * Where the pyramid's answer is read (`__it3dPerfToggles.pyramidLand`, Round 6, docs/FRAME-RATE.md section 14). Chromium's
  * `getBufferSubData` answers only after every command queued before it; on a heavy view the read inside the frame's step
  * (after the frame's shadow pass and uploads are queued) cost 10 to 14 ms on the frames that read.
- *  - 'mid' (default): polled and read inside the frame's step (`MapCullPyramid.frame`), as before.
+ *  - 'mid': polled and read inside the frame's step (`MapCullPyramid.frame`), as before 2026-12-21. Behind the frame's own
+ *    draws, the read waited out every first draw's D3D build queued before it: 1.0 s and 0.6 s of the 2.9 s and 1.9 s
+ *    first-play freezes on Live Fire (round 6, the freeze records' JS stacks: fetch < frame < render).
  *  - 'start': polled and read at the frame's start (`MapCullPyramid.land`, beside `landShieldReadbacks`), before any of
  *    the frame's GL work is queued.
- *  - 'latch': polled at the frame's start; a fence first seen passed is read at the next frame's start (the shield
- *    readback's rule, `readbackMayRead`): one frame more latency.
+ *  - 'latch' (default since 2026-12-21): polled at the frame's start; a fence first seen passed is read at the next
+ *    frame's start (the shield readback's rule, `readbackMayRead`): one frame more latency, and nothing of the frame
+ *    queued ahead of the read.
  * The answer is applied in the frame's step in every mode.
  */
 export type PyramidLand = 'mid' | 'start' | 'latch'
 
 const LANDS: readonly PyramidLand[] = ['mid', 'start', 'latch']
 
-/** pyramidLandNow: the console's `pyramidLand` knob now, 'mid' when unset or malformed. */
+/** pyramidLandNow: the console's `pyramidLand` knob now, 'latch' when unset or malformed. */
 export function pyramidLandNow(): PyramidLand {
-  if (typeof window === 'undefined') return 'mid'
+  if (typeof window === 'undefined') return 'latch'
   const v = (window.__it3dPerfToggles as { pyramidLand?: unknown } | undefined)?.pyramidLand
-  return LANDS.includes(v as PyramidLand) ? (v as PyramidLand) : 'mid'
+  return LANDS.includes(v as PyramidLand) ? (v as PyramidLand) : 'latch'
 }
 
 /** The most frames `pyramidEvery` may space the tests. */
