@@ -443,3 +443,24 @@ export function checkTable(rows) {
 export function checkCode(rows) {
   return rows.some((r) => r.result === 'FAIL') ? 7 : 0
 }
+
+/**
+ * treeLeftovers: what a check run left in the checkout, from `git status --porcelain
+ * --untracked-files=all` before and after it. `remove`: untracked files that appeared during the run
+ * with zero bytes (`sizeOf`: a path's size, null when gone), which nothing a step writes on purpose
+ * leaves behind; `changed`: every other entry that was not there before (a check leaves the tree as
+ * it found it, so these FAIL the run, named).
+ */
+export function treeLeftovers(before, after, sizeOf) {
+  const lines = (s) => (s ?? '').split(/\r?\n/).filter(Boolean)
+  const had = new Set(lines(before))
+  const remove = []
+  const changed = []
+  for (const l of lines(after)) {
+    if (had.has(l)) continue
+    const file = l.slice(3)
+    if (l.startsWith('?? ') && sizeOf(file) === 0) remove.push(file)
+    else changed.push(l)
+  }
+  return { remove, changed }
+}

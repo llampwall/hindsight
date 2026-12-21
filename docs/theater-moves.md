@@ -687,6 +687,8 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
       and tools\theater\moves\ named one by one, when anything under tools/ changed), go (go build -o <temp>,
       go vet, and go test -run <--go-run> -count=1 only when --go-run is given, per Go module, GOMAXPROCS=4;
       a reminder when the package is game-decoding code: its commit needs a Library-Finding: trailer).
+      The tree is read before and after: an empty file a step left is removed (a tree row names it),
+      any other path changed during the run FAILs the check, named.
       Everything runs hidden at BelowNormal priority. No app.
 ```
 
