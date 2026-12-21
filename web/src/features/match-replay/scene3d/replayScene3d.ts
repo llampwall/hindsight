@@ -494,7 +494,7 @@ export class ReplayScene3d implements Replay3DExportSource {
       void this.weaponModels?.gate?.track(shellLoad)
       setShellWarmLook(await timed('shield-shell', () => Promise.race([shellLoad, new Promise<null>((resolve) => setTimeout(() => resolve(null), EFFECT_POOLS_WAIT_MS))])))
       try {
-        await warmUp3d(this.renderer, this.scene, this.camera, { roots: [...Array.from(this.avatars.values(), (a) => a.group), ...(markersRoot ? [markersRoot] : []),...(this.arms?.loadedRoots() ?? []), ...gadgets, ...litModels, ...(this.translocScreen ? [this.translocScreen.mesh] : []), ...(padGlowRoot ? [padGlowRoot] : []), ...(forgePadGlowRoot ? [forgePadGlowRoot] : [])], detaches: this.weaponModels?.loadedSources() ?? [], composer: this.post.composer, passExtras: [...(this.post.meter?.materials?.() ?? []), ...atmosphereMeterMaterials(), ...gameBloomWarmMaterials(), ...volumetricWarmMaterials(), ...dofWarmMaterials(), ], stateCompiles: [() => this.compileSkyMeter(), () => this.lighting.split.compileMerge(), () => this.arms?.compileCharmStates() ?? Promise.resolve(), () => this.arms?.compilePaintStates() ?? Promise.resolve(), () => this.arms?.compileGadgetStates() ?? Promise.resolve()], avatars: [...this.avatars.values()], outline: this.post.outline, onProgress: (done, total) => this.onWarmProgress?.(done, total), playerReflection: this.lighting.playerReflectionVariant(), playerAtlas: this.lighting.playerAtlasVariant(), atlasRoots: litModels, meterWarm: () => this.autoExposure?.warmDraw(this.renderer, this.scene, this.camera, (on) => this.lighting.setLightingOnly(on), this.ciel), withLit: (render) => withShellsLit(Array.from(this.avatars.values(), (a) => a.shell).filter((s): s is BodyShell => s !== null), render) })
+        await warmUp3d(this.renderer, this.scene, this.camera, { roots: [...Array.from(this.avatars.values(), (a) => a.group), ...(markersRoot ? [markersRoot] : []),...(this.arms?.loadedRoots() ?? []), ...gadgets, ...litModels, ...(this.translocScreen ? [this.translocScreen.mesh] : []), ...(padGlowRoot ? [padGlowRoot] : []), ...(forgePadGlowRoot ? [forgePadGlowRoot] : [])], detaches: this.weaponModels?.loadedSources() ?? [], composer: this.post.composer, passExtras: [...(this.post.meter?.materials?.() ?? []), ...atmosphereMeterMaterials(), ...gameBloomWarmMaterials(), ...volumetricWarmMaterials(), ...dofWarmMaterials(), ], stateCompiles: [() => this.compileSkyMeter(), () => this.lighting.split.compileMerge(), () => this.arms?.compileCharmStates() ?? Promise.resolve(), () => this.arms?.compilePaintStates() ?? Promise.resolve(), () => this.arms?.compileGadgetStates() ?? Promise.resolve()], avatars: [...this.avatars.values()], outline: this.post.outline, onProgress: (done, total) => this.onWarmProgress?.(done, total), playerReflection: this.lighting.playerReflectionVariant(), playerAtlas: this.lighting.playerAtlasVariant(), atlasRoots: litModels, withLens: (render) => this.withWarmLens(render), meterWarm: () => this.autoExposure?.warmDraw(this.renderer, this.scene, this.camera, (on) => this.lighting.setLightingOnly(on), this.ciel), withLit: (render) => withShellsLit(Array.from(this.avatars.values(), (a) => a.shell).filter((s): s is BodyShell => s !== null), render) })
       } finally {
         // Off the scene, not disposed: a disposed material releases its program, which the carried
         // copies (other materials with the same program key) then link again.
@@ -2710,6 +2710,17 @@ export class ReplayScene3d implements Replay3DExportSource {
     // (the current target here), three keyed the programs by the screen's tone mapping and output
     // color space, programs the scene, drawn only through the composer, never uses.
     if (compile) timedSync('prime-compile', () => this.compilePlain())
+  }
+
+  /**
+   * withWarmLens runs `render` (the warm-up's first draw) with the depth of field pass in the composer:
+   * a lens is set when none is, and taken off after. The pass's programs and targets are then drawn at
+   * load, not at a camera script's first lens (`WarmupObjects.withLens`).
+   */
+  private withWarmLens(render: () => void): void {
+    if (this.post.dof) { render(); return }
+    this.post.setLens({ focusDistance: 10, aperture: 2.8 })
+    try { render() } finally { this.post.setLens(null) }
   }
 
   /**

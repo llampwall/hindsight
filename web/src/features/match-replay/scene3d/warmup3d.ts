@@ -54,6 +54,12 @@ type WarmupObjects = {
    * has drawn into its format. Every object the warm-up draws is unculled there, so out-of-view ones count.
    */
   meterWarm?: () => void
+  /**
+   * Runs `render` with the depth of field pass in the composer (a lens set, then taken off): the real
+   * pass is made only when a camera script sets a lens, after the warm-up, and its seven programs met
+   * their targets at that first draw (Live Fire's intro, 0:21, 2026-12-20).
+   */
+  withLens?: (render: () => void) => void
 }
 
 /**
@@ -208,8 +214,9 @@ async function compileAndLoad(
         // shell into EffectComposer.rt2, Aquarius 0:08, wmxaeg9fe45ks-3: 593 ms). The second
         // render goes into the other buffer; the order is put back after.
         const first = composer.readBuffer
+        const withLens = objects.withLens ?? ((render: () => void) => render())
         withOneInstance(pools, () => {
-          composer.render()
+          withLens(() => composer.render())
           objects.meterWarm?.()
         })
         const swap = composer.readBuffer === first && typeof composer.swapBuffers === 'function'
