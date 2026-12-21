@@ -20,6 +20,7 @@ import { resolve } from '@/lib/api/client'
 import type { FirstDrawLog } from '../scene3d/firstDraws3d'
 import type { LateLinkLog } from '../scene3d/lateLinks3d'
 import { JsSampler } from './jsSampler3d'
+import { paintKindOf, unwarmedKinds } from './hudPaintKinds'
 import { stepsSince } from './loadProfile3d'
 import { gpuNameOf, pageSystem } from './systemStamp3d'
 
@@ -47,6 +48,12 @@ function postJson(path: string, body: unknown, keepalive: boolean): void {
 }
 
 const round = (ms: number) => Math.round(ms * 10) / 10
+
+/** pagePaintCause: "page paint: N new elements (top kind)", then " · unwarmed: a, b" for the kinds no warm-up painted. */
+export function pagePaintCause(count: number, top: string, unwarmed: readonly string[]): string {
+  const base = `page paint: ${count} new element${count > 1 ? 's' : ''} (${top})`
+  return unwarmed.length ? `${base} · unwarmed: ${unwarmed.slice(0, 6).join(', ')}` : base
+}
 const fileOf = (url: string) => url.split('?')[0].split('/').pop() ?? url
 
 interface Episode {
@@ -90,7 +97,7 @@ export class FreezeWatch3d {
   private readonly renew: ReturnType<typeof setInterval> | null
   private readonly loafs: Loaf[] = []
   private readonly tasks: PerformanceEntry[] = []
-  private readonly added: { at: number; kind: string }[] = []
+  private readonly added: { at: number; kind: string; paint: string }[] = []
   private loafObserver: PerformanceObserver | null = null
   private taskObserver: PerformanceObserver | null = null
   private dom: MutationObserver | null = null
@@ -132,7 +139,7 @@ export class FreezeWatch3d {
           for (const n of r.addedNodes) {
             if (!(n instanceof Element)) continue
             const cls = typeof n.className === 'string' ? n.className.split(' ')[0] : ''
-            this.added.push({ at, kind: cls ? `${n.tagName.toLowerCase()}.${cls}` : n.tagName.toLowerCase() })
+            this.added.push({ at, kind: cls ? `${n.tagName.toLowerCase()}.${cls}` : n.tagName.toLowerCase(), paint: paintKindOf(n) })
           }
         }
         if (this.added.length > DOM_KEPT) this.added.splice(0, this.added.length - DOM_KEPT)
@@ -265,7 +272,9 @@ export class FreezeWatch3d {
     if (pools.length) causes.push(`late pool ${pools[0].path}`)
     else if (objects.length) causes.push(`${objects.length} object${objects.length > 1 ? 's' : ''} made late`)
     if (newPrograms) causes.push(`${newPrograms} new program${newPrograms > 1 ? 's' : ''}`)
-    if (added.length) causes.push(`page paint: ${added.length} new element${added.length > 1 ? 's' : ''} (${[...kinds].sort((a, b) => b[1] - a[1])[0][0]})`)
+    // The added kinds the load's HUD paint warm-up never painted (`hudPaintKinds`), by name.
+    const unwarmed = unwarmedKinds(added.map((a) => a.paint))
+    if (added.length) causes.push(pagePaintCause(added.length, [...kinds].sort((a, b) => b[1] - a[1])[0][0], unwarmed))
     const top = scripts[0]
     if (top && top.duration >= 100) causes.push(`script ${top.sourceFunctionName || top.invoker || '?'} (${fileOf(top.sourceURL ?? '')}) ${Math.round(top.duration)} ms`)
     const step = Object.entries(steps)[0]
@@ -297,7 +306,7 @@ export class FreezeWatch3d {
       })),
       scripts: scripts.map((s) => ({ ms: round(s.duration), fn: s.sourceFunctionName ?? '', file: fileOf(s.sourceURL ?? ''), invoker: s.invoker ?? '', type: s.invokerType ?? '', layoutMs: round(s.forcedStyleAndLayoutDuration ?? 0) })),
       longTasks: tasks.slice(0, 8).map((t) => ({ at: round(t.startTime - e.start), ms: round(t.duration) })),
-      added: { count: added.length, kinds: Object.fromEntries([...kinds].sort((a, b) => b[1] - a[1]).slice(0, 12)) },
+      added: { count: added.length, kinds: Object.fromEntries([...kinds].sort((a, b) => b[1] - a[1]).slice(0, 12)), unwarmed: unwarmed.slice(0, 12) },
       steps,
       jsHeapMB: (() => { const m = (performance as { memory?: { usedJSHeapSize: number } }).memory; return m ? Math.round(m.usedJSHeapSize / (1 << 20)) : null })(),
     }

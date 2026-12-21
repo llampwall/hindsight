@@ -117,6 +117,8 @@ import { clearPlayerReflectionVariant, setPlayerReflectionVariant } from './play
 import { serialize } from './serialiser3d'
 import { now, measureDuration, timed, timedSync } from './perf3d'
 import { mountHudWarmStage } from './hudWarmStage3d'
+import { noteWarmed } from '../ui/hudPaintKinds'
+import { hudPaintSamples } from '../ui/hudPaintWarm'
 import { probeSurface, type SurfaceProbe } from './surfaceProbe3d'
 import { aimDirThree, buildTracks3d, toThree, type PlayerState3d, type Tracks3d } from './tracks3d'
 import { scriptClockOf, scriptOutlines, scriptPovAt, scriptShockLook, type CameraScript, type SceneObject, type ScriptClockView, type ScriptSubjects, type ScriptVec3 } from './cameraScript3d'
@@ -460,8 +462,14 @@ export class ReplayScene3d implements Replay3DExportSource {
       // Every look the HTML markers can show, drawn once under the pre-game page from now until
       // ready (`hudWarmStage3d`), so their first raster is not a mid-film freeze.
       const samples = await timed('hud-warm-samples', () => Promise.race([this.action?.hudWarmSamples() ?? Promise.resolve([]), new Promise<HTMLElement[]>((resolve) => setTimeout(() => resolve([]), EFFECT_POOLS_WAIT_MS))]))
+      // Every kind of HUD element the film can add (kill feed rows, medal feed, lane marks...), painted
+      // on the same stage (`hudPaintWarm`): a new kind's first raster built its GPU pipelines mid-film.
+      const paint = timed('hud-paint-warm', () => hudPaintSamples())
+      void this.weaponModels?.gate?.track(paint)
+      const painted = await Promise.race([paint, new Promise<HTMLElement[]>((resolve) => setTimeout(() => resolve([]), EFFECT_POOLS_WAIT_MS))])
+      noteWarmed(samples)
       this.releaseHudWarm()
-      this.hudWarmRelease = mountHudWarmStage(samples)
+      this.hudWarmRelease = mountHudWarmStage([...samples, ...painted])
       // The atmosphere's tables, drawn once their programs linked off the main thread (`setAtmosphere`).
       await timed('atmosphere', () => Promise.race([atmosphereReady(), new Promise((resolve) => setTimeout(resolve, EFFECT_POOLS_WAIT_MS))]))
       // The gadgets the players carry, as their carried copy draws them (`prepareGadgets`).
