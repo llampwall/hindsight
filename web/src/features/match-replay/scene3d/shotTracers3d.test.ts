@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it } from 'vitest'
-import { tracerLifespan, tracerSpan, type ShotTracer } from './shotTracers3d'
+import * as THREE from 'three'
+import { warmDrawn } from './compileReady3d'
+import type { EffectFiles } from './particleDraw3d'
+import { ShotTracers, tracerLifespan, tracerSpan, type ShotTracer } from './shotTracers3d'
+import { warmDrawnOf } from './warmup3d'
 
 const constant = (v: number) => ({ input: 0, rangeInput: 0, type: 1, min: v, max: v })
 
@@ -33,5 +37,24 @@ describe('shotTracers3d', () => {
   it('draws nothing without a speed or a lifespan', () => {
     expect(tracerSpan(90, 0, 0.1, 1.5)).toBeNull()
     expect(tracerSpan(90, 600, 0.1, 0)).toBeNull()
+  })
+})
+
+describe('ShotTracers warm ribbon', () => {
+  it('makes one hidden ribbon per prepared tracer, in its own material state and in warmDrawn, so the warm-up draws it into every target', () => {
+    const root = new THREE.Group()
+    const files = { texture: () => new THREE.Texture() } as unknown as EffectFiles
+    const tracers = new ShotTracers(root)
+    const t: ShotTracer = { ...s7, texture: { file: 'base', srgb: false, layers: 1 } as ShotTracer['texture'], alphaBlend: 3 }
+    tracers.prepare(t, files)
+    tracers.prepare(t, files)
+    const pools = warmDrawnOf(root)
+    expect(pools).toHaveLength(1)
+    const mesh = pools[0] as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>
+    expect([warmDrawn.has(mesh), mesh.visible, mesh.frustumCulled, mesh.parent]).toEqual([true, false, false, root])
+    // The play's ribbon state: its map bound and straight alpha (rank 3), the same program and layout.
+    expect(mesh.material.uniforms.uMap.value).toBeInstanceOf(THREE.Texture)
+    expect(mesh.material.blendDst).toBe(THREE.OneMinusSrcAlphaFactor)
+    expect(Object.keys(mesh.geometry.attributes).sort()).toEqual(['aDir', 'aPal', 'aSeg', 'position', 'uv'])
   })
 })
