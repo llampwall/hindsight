@@ -3,11 +3,16 @@
 package weaponicons
 
 import (
+	"encoding/hex"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/library"
 )
 
 // A reticle-screens.json from before the sights' screens (no version) is stale; the current one is not.
@@ -23,7 +28,7 @@ func TestReticleScreensCurrent(t *testing.T) {
 	if reticleScreensCurrent(dir) {
 		t.Fatal("a file without a version reads current")
 	}
-	if err := os.WriteFile(path, []byte(`{"version":5,"scopes":{}}`), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(`{"version":`+strconv.Itoa(ReticleScreensVersion)+`,"scopes":{}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if !reticleScreensCurrent(dir) {
@@ -39,6 +44,55 @@ func TestIsReticleBitmapFileFrames(t *testing.T) {
 	} {
 		if got := IsReticleBitmapFile(name); got != want {
 			t.Errorf("%s: %v, want %v", name, got, want)
+		}
+	}
+}
+
+// The weap root's aim assist flags byte at 0xa40 (bit 0 skips the aim cone's zoom divisor); a root
+// too short to hold it is an error, never a zero.
+func TestAimAssistFlagsOf(t *testing.T) {
+	root := make([]byte, weapOffAimAssistFlags+4)
+	root[weapOffAimAssistFlags] = 0x01
+	if f, err := aimAssistFlagsOf(root); err != nil || f != 1 {
+		t.Fatalf("flags %d, %v", f, err)
+	}
+	if _, err := aimAssistFlagsOf(root[:weapOffAimAssistFlags]); err == nil {
+		t.Fatal("a short root read")
+	}
+}
+
+// The BR75 sight's (west 00395385) "ads enabled to complete" bytes at +0x18c, as `libtool tag
+// 00395385 -grep ads` prints them: a multi-spline (type 8), header byte +1 0x34 (bit 2: clamped),
+// range 0..1. No data is no curve.
+func TestReadAdsCurveBR75(t *testing.T) {
+	b, err := hex.DecodeString("08340000000000000000803f00000000000000006f12833a6f12033b1c0000000100000007000000ffff7f7ff032493f789924c0bc4c324000000000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, clamp, err := readAdsCurve(b)
+	if err != nil || f == nil {
+		t.Fatalf("curve %v, %v", f, err)
+	}
+	if f.Type != 8 || !clamp || f.Min != 0 || f.Max != 1 || len(f.Curves) != 1 || len(f.Curves[0]) == 0 {
+		t.Fatalf("curve %+v clamp %v", *f, clamp)
+	}
+	blob, _ := json.Marshal(f)
+	t.Logf("BR75 ads curve %s", blob)
+	if f, _, err := readAdsCurve(nil); f != nil || err != nil {
+		t.Fatalf("no data: %v, %v", f, err)
+	}
+}
+
+// The zoom divisor's fields reach the viewer under the names reticleScreens.ts reads.
+func TestHipReticleZoomFieldsJSON(t *testing.T) {
+	h := HipReticle{Mags: []float64{1.6}, AdsEnabled: 0.3, AdsCurve: &library.MappingFunction{Type: 0, Max: 1}, AdsCurveClamp: true, AimAssistFlags: 1}
+	blob, err := json.Marshal(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{`"mags":[1.6]`, `"adsEnabled":0.3`, `"adsCurve":{`, `"adsCurveClamp":true`, `"aimAssistFlags":1`} {
+		if !strings.Contains(string(blob), k) {
+			t.Errorf("%s missing from %s", k, blob)
 		}
 	}
 }

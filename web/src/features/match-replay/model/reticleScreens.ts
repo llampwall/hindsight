@@ -88,6 +88,16 @@ export interface WeaponReticle {
   scope?: string
   /** Its sight's zoom levels (index = level - 1). */
   mags?: number[]
+  /**
+   * Its sight's ADS fraction fields (format 10, Go `Sight`): `adsEnabled` west +0x188 "ads state
+   * enabled fraction", `adsCurve` west +0x18c "ads enabled to complete" and `adsCurveClamp` its header
+   * byte +1 bit 2. They give the zoom divisor's t (`reticleBloom.adsEnabledFraction`).
+   */
+  adsEnabled?: number
+  adsCurve?: PenaltyFunction
+  adsCurveClamp?: boolean
+  /** weap +0xa40 "aim assist/flags": bit 0 skips the aim cone's zoom divisor (0x140613c04). */
+  aimAssistFlags?: number
   /** The rounds its first magazine holds loaded (the weap tag's `rounds loaded maximum`); absent without one. */
   magazine?: number
 }
@@ -198,7 +208,7 @@ let pending: Promise<void> | null = null
  * The file format this viewer draws (Go `weaponicons.ReticleScreensVersion`; keep the two equal). An
  * older file is the HUD set before its rebuild, which runs as a background job after an update.
  */
-export const RETICLE_SCREENS_VERSION = 9
+export const RETICLE_SCREENS_VERSION = 10
 /** How often an older file is fetched again while the HUD set rebuilds, and for how long at most. */
 const STALE_RETRY_MS = 5000
 const STALE_RETRY_LIMIT_MS = 15 * 60 * 1000
@@ -375,30 +385,35 @@ export function markerScreen(): ReticleScreen | null {
  *
  * INFERRED: [0x28c] is 1 on a 16:9 viewport (the x scale is the aspect correction).
  *
- * The zoom divisor (CONFIRMED, `libtool exe func 0x14049b57c`): d = 1 + (m - 1) x t, m the held
+ * The zoom divisor `d` (CONFIRMED, `libtool exe func 0x14049b57c`): d = 1 + (m - 1) x t, m the held
  * sight's (`west`, the object's +0x430) "weapon zoom" magnification (west +0x26c, at the zoom level
- * 0x1407f9220 gives, block [0] for level -1), t = 0x14049b808, the ADS state (object +0x398) past
- * west +0x188 "ads state enabled fraction", (s - e) / (1 - e), then the "ads enabled to complete"
- * function at west +0x18c (that last step INFERRED). The aim cone's angle is divided by d before
- * the projection (0x140613d6c) unless weap +0xbe4 bit 5 is set, weap +0xa40 "aim assist/flags" bit 0
- * is set, or the weapon object's word +0x350 is above 0. The bloom angle is divided by d too, inside
- * the error angle itself (0x1406152a4: 0x14061535e, then x the error bounds), with no ui-flag test,
- * skipped on barrel flags 0x4000, object +0x350 above 0 or object handles +0x340 / +0x2dc set, its
- * level from the caller or the byte +0x461. OPEN: those gates, t's function and the level source are
- * not in the HUD set, so the HUD passes no zoomed field yet (`aimHudAt`) and every cone draws at the
- * hip field.
+ * 0x1407f9220 gives, block [0] for level -1), t = 0x14049b808 (`reticleBloom.adsEnabledFraction`,
+ * CONFIRMED whole, the "ads enabled to complete" function at west +0x18c included). The aim cone's
+ * angle is divided by d before the projection (0x140613d6c) unless weap +0xbe4 bit 5 is set
+ * (`UI_FLAG_AIM_HELD`), weap +0xa40 "aim assist/flags" bit 0 is set (`aimAssistFlags`), d <= 0, or
+ * the weapon object's word +0x350 is above 0 (a runtime state the film does not carry: not applied).
+ * The bloom angle is divided by d too, inside the error angle itself (0x1406152a4: 0x14061535e, then x
+ * the error bounds), with no ui-flag test, so a bloom-flagged weapon keeps the unzoomed field and
+ * still shrinks by d. Its own gates (barrel flags 0x4000, object +0x350, handles +0x340 / +0x2dc) and
+ * its level source (caller r9w or byte +0x461) are INFERRED and not applied.
  */
-export function reticleCones(w: WeaponReticle, vfovRad: number, error = 0, zoomedVfovRad = vfovRad): { aim: number; bloom: number } {
+export function reticleCones(w: WeaponReticle, vfovRad: number, error = 0, zoomedVfovRad = vfovRad, d = 1): { aim: number; bloom: number } {
   const span = (halfAngle: number, held: boolean) => (CANVAS_H * Math.tan(halfAngle)) / Math.tan((held ? vfovRad : zoomedVfovRad) / 2)
   const bound = (v: number, [min, max]: [number, number]) => (min > 0 || max > 0 ? Math.min(Math.max(v, min), max) : v)
   const [lo, hi] = w.errorAngle ?? [0, 0]
   const f = Math.min(1, Math.max(0, error))
   const flags = w.uiFlags ?? 0
+  const aimHeld = (flags & UI_FLAG_AIM_HELD) !== 0
+  const aimDiv = d > 0 && !aimHeld && ((w.aimAssistFlags ?? 0) & AIM_ASSIST_FLAG_NO_ZOOM_DIVISOR) === 0 ? d : 1
+  const bloomDiv = d > 0 ? d : 1
   return {
-    aim: bound(span(w.autoaimAngle / 2, (flags & UI_FLAG_AIM_HELD) !== 0), w.aimAssistPixels),
-    bloom: bound(span(lo + (hi - lo) * f, (flags & UI_FLAG_BLOOM_HELD) !== 0), w.bloomPixels),
+    aim: bound(span(w.autoaimAngle / 2 / aimDiv, aimHeld), w.aimAssistPixels),
+    bloom: bound(span((lo + (hi - lo) * f) / bloomDiv, (flags & UI_FLAG_BLOOM_HELD) !== 0), w.bloomPixels),
   }
 }
+
+/** weap +0xa40 "aim assist/flags" bit 0: the aim cone is not divided by the zoom divisor (0x140613c04). */
+export const AIM_ASSIST_FLAG_NO_ZOOM_DIVISOR = 0x01
 
 /** weap +0xbe4 bit 4, "Don't animate bloom": the bloom cone keeps the unzoomed field (read at 0x140615140). */
 export const UI_FLAG_BLOOM_HELD = 0x10

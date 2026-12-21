@@ -72,6 +72,23 @@ func TestReticleScreensFromGame(t *testing.T) {
 			t.Errorf("%s: bloom cone flag %v, want %v (ui flags %#x)", key, got, wantBloom[key], w.UIFlags)
 		}
 	}
+	// Format 10: the zoom divisor's sight fields (BR75 west 00395385: enabled fraction 0.3, the
+	// clamped multi-spline 0..1 at +0x18c, 2.5x) and the Bandit Evo's 1.6x; the aim assist flags byte
+	// (weap +0xa40) per weapon, logged with the census.
+	if br.AdsEnabled != 0.3 || br.AdsCurve == nil || br.AdsCurve.Type != 8 || !br.AdsCurveClamp || len(br.Mags) != 1 || br.Mags[0] != 2.5 {
+		t.Errorf("BR75 zoom fields: enabled %g curve %+v clamp %v mags %v", br.AdsEnabled, br.AdsCurve, br.AdsCurveClamp, br.Mags)
+	}
+	if evo := r.Weapons["hinf_bandit_evo"]; len(evo.Mags) == 0 || evo.Mags[0] != 1.6 || evo.AdsCurve == nil {
+		t.Errorf("Bandit Evo zoom fields: mags %v curve %+v", evo.Mags, evo.AdsCurve)
+	}
+	for key, w := range r.Weapons {
+		curve := "none"
+		if w.AdsCurve != nil {
+			b, _ := json.Marshal(w.AdsCurve)
+			curve = string(b)
+		}
+		t.Logf("%s: aim assist flags %#x, ui flags %#x, mags %v, ads enabled %g, curve %s clamp %v, scope %q", key, w.AimAssistFlags, w.UIFlags, w.Mags, w.AdsEnabled, curve, w.AdsCurveClamp, w.Scope)
+	}
 	if len(br.Spec.Nodes) != 12 {
 		t.Errorf("BR75 own elements %d, want 12", len(br.Spec.Nodes))
 	}

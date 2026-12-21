@@ -31,6 +31,8 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+
+	"github.com/JGtm/halo-infinite-map-images/library"
 )
 
 const (
@@ -48,6 +50,10 @@ const (
 	westOffAdsOut       = 0x154
 	westOffFovScale     = 0x160
 	westOffScreen       = 0x1b8
+	// westOffAdsEnabled is "ads state enabled fraction" and westOffAdsCurve the "ads enabled to
+	// complete" function's data reference, both read by the zoom divisor's ADS fraction 0x14049b808.
+	westOffAdsEnabled = 0x188
+	westOffAdsCurve   = 0x18c
 	westOffAttachObj    = 0x44
 	westAttachObjStride = 0x24
 	westAttachOffWeapon = 0x1c
@@ -84,6 +90,29 @@ type Sight struct {
 	Screen uint32
 	// Attachments are the objects the sight puts on the weapon, in the tag's order.
 	Attachments []SightAttachment
+	// AdsEnabled (west +0x188 "ads state enabled fraction") and AdsCurve (west +0x18c "ads enabled to
+	// complete", nil when the tag holds no data for it) give the zoom divisor's ADS fraction t
+	// (CONFIRMED, HaloInfinite.exe 0x14049b808): x = clamp01((s - e) / (1 - e)) of the object's ADS
+	// state s (object +0x398) and e = AdsEnabled (|e - 1| < 1e-4: t = 1 when |s - 1| < 1e-4, else
+	// 0), then t = the curve's sub-function at x through the generic evaluator 0x140473ba0, clamped to
+	// [0, 1] when header byte +1 bit 2 is set (AdsCurveClamp), then Min + (Max - Min) x it when the
+	// header's byte +2 is 0 (a mapping function, not a color one).
+	AdsEnabled    float64
+	AdsCurve      *library.MappingFunction
+	AdsCurveClamp bool
+}
+
+// readAdsCurve decodes the "ads enabled to complete" function's bytes (nil: none) and its clamp
+// flag (header byte +1 bit 2, the test at 0x14049b951).
+func readAdsCurve(b []byte) (*library.MappingFunction, bool, error) {
+	if len(b) < 2 {
+		return nil, false, nil
+	}
+	f, err := library.DecodeMappingFunction(nil, b)
+	if err != nil {
+		return nil, false, err
+	}
+	return &f, b[1]&0x04 != 0, nil
 }
 
 // SightAttachment is one object a sight attaches to its weapon (`weapon attachment
@@ -275,6 +304,15 @@ func readWest(raw []byte) (Sight, error) {
 		return Sight{}, fmt.Errorf("sight flags at root %#x past the root (%d bytes)", westOffSightFlags, t.size)
 	}
 	s.HideWeapon = t.tag[t.abs+westOffSightFlags]&westFlagHideWeapon != 0
+	if s.AdsEnabled, err = t.rootF32(westOffAdsEnabled); err != nil {
+		return Sight{}, err
+	}
+	if math.IsNaN(s.AdsEnabled) || s.AdsEnabled < 0 || s.AdsEnabled > 1 {
+		return Sight{}, fmt.Errorf("ads state enabled fraction %g out of [0, 1]", s.AdsEnabled)
+	}
+	if s.AdsCurve, s.AdsCurveClamp, err = readAdsCurve(t.dataRefs(t.root)[westOffAdsCurve]); err != nil {
+		return Sight{}, fmt.Errorf("ads enabled to complete: %w", err)
+	}
 	if s.Screen, err = t.rootRef(westOffScreen, groupScreen); err != nil {
 		return Sight{}, err
 	}

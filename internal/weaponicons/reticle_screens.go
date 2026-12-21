@@ -91,7 +91,15 @@ type HipReticle struct {
 	// Scope is the weapon's sight screen (`west` 0x1b8, sight.go), a key of ReticleScreens.Scopes;
 	// empty when its sight names none. Mags are the sight's zoom levels (index = level - 1).
 	Scope string    `json:"scope,omitempty"`
-	Mags  []float64 `json:"mags,omitempty"`
+	Mags []float64 `json:"mags,omitempty"`
+	// AdsEnabled, AdsCurve and AdsCurveClamp are the sight's ADS fraction fields (Sight: west +0x188,
+	// +0x18c), which with Mags give the reticle cones' zoom divisor d = 1 + (m - 1) x t (0x14049b57c).
+	AdsEnabled    float64                  `json:"adsEnabled,omitempty"`
+	AdsCurve      *library.MappingFunction `json:"adsCurve,omitempty"`
+	AdsCurveClamp bool                     `json:"adsCurveClamp,omitempty"`
+	// AimAssistFlags is weap +0xa40 "aim assist/flags": bit 0 set skips the aim cone's zoom divisor
+	// (0x140613c04).
+	AimAssistFlags int `json:"aimAssistFlags,omitempty"`
 	// Magazine is the rounds the weapon's first magazine holds loaded (ReadMagazineSize); 0 for a
 	// weapon without one. A screen's "hudweapon" magazine fill (#fb7c58fa) is the rounds in it over this.
 	Magazine int `json:"magazine,omitempty"`
@@ -195,8 +203,23 @@ func readHipFields(tag []byte) (h HipReticle, screen uint32, ok bool, err error)
 		return h, 0, false, err
 	}
 	h.UIFlags = int(tag[w.abs+off+hipOffFlags])
+	if h.AimAssistFlags, err = aimAssistFlagsOf(tag[w.abs : w.abs+w.size]); err != nil {
+		return h, 0, false, err
+	}
 	h.Screen = fmt.Sprintf("%08x", screen)
 	return h, screen, true, nil
+}
+
+// weapOffAimAssistFlags is the weap root's "aim assist/flags" byte (`libtool tag 2b1824d5 -grep
+// "aim assist/"`: 0xa40, autoaim angle at 0xa44), the bit 0 the aim cone tests (0x140613c04).
+const weapOffAimAssistFlags = 0xa40
+
+// aimAssistFlagsOf reads the aim assist flags byte of a weap root block's bytes.
+func aimAssistFlagsOf(root []byte) (int, error) {
+	if weapOffAimAssistFlags >= len(root) {
+		return 0, fmt.Errorf("aim assist flags at root %#x past the root (%d bytes)", weapOffAimAssistFlags, len(root))
+	}
+	return int(root[weapOffAimAssistFlags]), nil
 }
 
 // penaltyMapping decodes an accuracy penalty's error function (nil bytes: none).
@@ -426,11 +449,13 @@ func buildReticleScreens(ctx context.Context, ix *tagIndex, out string) (written
 // widgets' Strings, 5 each bitmap's own size (BitmapSizes), 6 the HUD's own screens (Hud: the shield
 // bar screen and its bitmaps), 7 the grenade slot screen in Hud (the weapon corner's slot backdrop
 // and its bitmaps), 8 each weapon's live error fields (ErrorDecel, FiringPenalty, CrouchedPenalty),
-// 9 the HUD wires screen 7f222033 in Hud (and its bitmaps 11a040bc, 707fe9a9);
+// 9 the HUD wires screen 7f222033 in Hud (and its bitmaps 11a040bc, 707fe9a9), 10 each weapon's
+// sight ADS fraction fields (AdsEnabled, AdsCurve, AdsCurveClamp) and aim assist flags, for the
+// reticle cones' zoom divisor;
 // an older file (a file without it reads 0)
 // is rebuilt once. The viewer's RETICLE_SCREENS_VERSION (web reticleScreens.ts) must equal it: a page
 // that receives an older file fetches it again until the rebuilt one arrives.
-const ReticleScreensVersion = 9
+const ReticleScreensVersion = 10
 
 // hudScreens are the player HUD's screens served whole in Hud: the shield bar screen `cusc 9299c419`
 // (its data context `shieldbardc`; infinite-library docs/research/hud-shield-screen.md), and the
@@ -492,6 +517,7 @@ func (r *ReticleScreens) addScope(h *HipReticle, weap []byte, extract func(uint3
 	for i, m := range s.Magnifications {
 		h.Mags[i] = roundF32(m)
 	}
+	h.AdsEnabled, h.AdsCurve, h.AdsCurveClamp = roundF32(s.AdsEnabled), s.AdsCurve, s.AdsCurveClamp
 	if s.Screen == 0 {
 		return nil
 	}

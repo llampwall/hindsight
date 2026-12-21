@@ -260,7 +260,7 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
   const hudAssets = `${reticleImagesGen()}|${fontsIn}`
   const scene = sceneRef?.current ?? null
   const gameReticle = hud === 'full' && ath && aimState?.reticleShown
-    ? gameReticleAt(ath.label?.key, ath.hitTick, ath.killMark, ath.weaponId && onEnemy ? inkArgb(resolveToken('team-enemy')) : undefined, outline, aimState.sprint, aimState.bloom)
+    ? gameReticleAt(ath.label?.key, ath.hitTick, ath.killMark, ath.weaponId && onEnemy ? inkArgb(resolveToken('team-enemy')) : undefined, outline, aimState.sprint, aimState.bloom, undefined, aimState.coneZoom)
     : null
   const reticleCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const reticleLightRef = useRef<HTMLCanvasElement | null>(null)
