@@ -52,7 +52,7 @@ const ledgerMedalAttachMs = 500
 // ledgerKindRank orders the events of one frame: cause before effect (a throw before its
 // grenade, a detonation before the death it causes, a death before its kill line and the score).
 var ledgerKindRank = map[string]int{
-	"throwStart": 0, "melee": 1, "jump": 1, "shot": 2, "grenade": 3, "projectile": 4, "damage": 5,
+	"throwStart": 0, "melee": 1, "jump": 1, "reload": 1, "stance": 1, "shot": 2, "grenade": 3, "projectile": 4, "damage": 5,
 	"detonation": 6, "death": 7, "lifeEnd": 7, "kill": 8, "medal": 9, "modeEvent": 9, "score": 10, "weaponChange": 11, "pickup": 12,
 }
 
@@ -246,6 +246,17 @@ type ledgerBuilder struct {
 	// none), what the match end needs (serve_ledger_rounds.go).
 	headerT0  int64
 	playableS *float64
+	// hand is the weapon-in-hand reader on the placed pickups (serve_ledger_hand.go), built once
+	// per ledger on first use and shared by the zoom spans and the reloads.
+	hand *handReader
+}
+
+// handReader returns the ledger's shared weapon-in-hand reader, building it on first use.
+func (b *ledgerBuilder) handReader() *handReader {
+	if b.hand == nil {
+		_, b.hand = newHandReaders(b.doc)
+	}
+	return b.hand
 }
 
 // buildLedger reads every event of the document and of the context's highlight events, in
@@ -295,6 +306,7 @@ func buildLedgerWithHeader(doc *replay.ReplayDocument, highlights []contextJSON,
 	b.shots()
 	b.damages()
 	b.actions()
+	b.stances()
 	b.grenadesAndProjectiles()
 	b.shotGrenades()
 	b.weaponChanges()
@@ -523,11 +535,50 @@ func (b *ledgerBuilder) spawns() {
 func (b *ledgerBuilder) actions() {
 	for i, a := range b.doc.Actions {
 		// A jump is the jump button's impulse the film's control view records (schema 111,
-		// replay.PlayerAction kind `jump`); a reload stays out of the ledger.
-		if a.Kind != "melee" && a.Kind != "throwStart" && a.Kind != "jump" {
+		// replay.PlayerAction kind `jump`). A reload is listed too (it used to stay out; the
+		// screen-edge sweeps need to find reload moments): its type is the weapon in hand at that
+		// frame, named the way a zoom span's is (zoomWeapon: the HUD corner's hand rule,
+		// `weaponFrom: "held"`; only when the film cannot place the hand, the life's shots at or
+		// around that frame, marked `typeInferred`), and none when neither names it.
+		if a.Kind != "melee" && a.Kind != "throwStart" && a.Kind != "jump" && a.Kind != "reload" {
 			continue
 		}
-		b.add(fmt.Sprintf("action/%d", i), a.Kind, a.T, b.player(a.Slot, a.T), nil, "", map[string]any{"eventMs": a.Ms})
+		facts := map[string]any{"eventMs": a.Ms}
+		weapon := ""
+		if a.Kind == "reload" {
+			if t := trackAt(b.slotTracks[a.Slot], a.T); t != nil {
+				start, end := trackWindow(t)
+				key, from, _ := b.zoomWeapon(b.handReader(), t, start, end, float64(a.T), float64(a.T))
+				if from != "" {
+					weapon = key
+					facts["weaponFrom"] = from
+					if from != "held" {
+						facts["typeInferred"] = true
+					}
+				}
+			}
+		}
+		e := b.add(fmt.Sprintf("action/%d", i), a.Kind, a.T, b.player(a.Slot, a.T), nil, weapon, facts)
+		if a.Kind == "reload" {
+			e.Type = weapon
+		}
+	}
+}
+
+// stances lists each movement-state span of the document (`doc.Stances`: crouch, slide, sprint,
+// clamber read from the film, jumpDerived derived) as a `stance` event typed by its kind: `ms` the
+// span's start, facts.endMs and facts.endFrame its end (like a zoom span), the millisecond bounds
+// the control view gives crouch and slide in facts.ms0 / facts.ms1 when present.
+func (b *ledgerBuilder) stances() {
+	for i, s := range b.doc.Stances {
+		facts := map[string]any{"endFrame": s.T1, "endMs": b.frameMs(s.T1), "durationMs": b.frameMs(s.T1) - b.frameMs(s.T0)}
+		if s.Ms0 != nil {
+			facts["ms0"] = *s.Ms0
+		}
+		if s.Ms1 != nil {
+			facts["ms1"] = *s.Ms1
+		}
+		b.add(fmt.Sprintf("stance/%d", i), "stance", s.T0, b.player(s.Slot, s.T0), nil, "", facts).Type = s.Kind
 	}
 }
 
