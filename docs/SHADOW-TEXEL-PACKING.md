@@ -108,7 +108,8 @@ All on `main`:
 
 Each A/B had the same build and point of view, with the three other exact levers on in both arms, as
 A/A + 6 counterbalanced ABBA pairs + A/A on Jordan's PC (RTX 4080, 1080p, app at AboveNormal). Windows with
-outside GPU or CPU disturbance, or a screensaver, were retaken or dropped. All numbers are B − A.
+outside GPU disturbance or a screensaver were retaken or dropped. Windows with a little over one core of
+outside CPU load were kept and marked (7 of 16 in the heavy run, at 1.01 to 1.24 cores). All numbers are B − A.
 
 Times are in ms per frame and frame rate in fps. "6/6" counts the pairs where B was better.
 
@@ -132,10 +133,11 @@ Honest limits:
 
 This is a rediscovery of an established layout, not an invention, and no claim is made that it matches
 either implementation:
-- Yuri Kryachko, "Using Vertex Texture Displacement for Realistic Water Rendering", *GPU Gems 2* (2005),
-  section 18.2.4, packs a texel's 2×2 neighborhood of heights into one RGBA texel, so a manual bilinear
-  filter needs one fetch:
+- **The same layout:** Yuri Kryachko, "Using Vertex Texture Displacement for Realistic Water Rendering",
+  *GPU Gems 2* (2005), section 18.2.4, "Packing Heights for Bilinear Filtering", packs a texel's 2×2
+  neighborhood of heights into one RGBA texel, so a manual bilinear filter needs one fetch:
   https://download.nvidia.com/developer/GPU_Gems_2/GPU_Gems2_ch18.pdf#page=6
-- Louis Bavoil, MS thesis (University of Utah, 2007), section 5.5, stores four shadow depths in one RGBA
-  texel for shadow filtering:
+- **Four shadow depths per fetch, a different layout:** Louis Bavoil, MS thesis (University of Utah, 2007),
+  section 5.5. It packs the first four depth-peeled layers of one shadow-map texel into RGBA (5.5.2: "the
+  four first depths for each light beam"), not a texel's 2×2 neighbors:
   https://www.sci.utah.edu/~csilva/papers/thesis/louis-bavoil-ms-thesis.pdf#page=57
