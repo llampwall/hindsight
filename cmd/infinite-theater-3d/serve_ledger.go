@@ -136,7 +136,10 @@ func (h serverHandlers) handleLedger(w http.ResponseWriter, r *http.Request) {
 	// The built ledger is kept per match file (serve_ledger_cache.go); a match without a replay
 	// document has no key and goes to the build, which answers the error.
 	start := time.Now()
-	build := func() (ledgerResponse, error) { return h.buildLedgerFromStore(r.Context(), id, hands) }
+	// A shared build serves every ask that joins it: the asker leaving does not cancel it.
+	build := func() (ledgerResponse, error) {
+		return h.buildLedgerFromStore(context.WithoutCancel(r.Context()), id, hands)
+	}
 	var built ledgerResponse
 	var outcome ledgerOutcome
 	labelRev := h.labelRev
@@ -144,7 +147,8 @@ func (h serverHandlers) handleLedger(w http.ResponseWriter, r *http.Request) {
 		labelRev = labelCatalogRevision(h.labelCat)
 	}
 	if key, ok := ledgerInputsKey(h.root, id, labelRev, ledgerRevision); ok {
-		built, outcome, err = ledgerBuilt.get(id, key, hands, build)
+		rekey := func() string { k, _ := ledgerInputsKey(h.root, id, labelRev, ledgerRevision); return k }
+		built, outcome, err = ledgerBuilt.get(r.Context(), id, key, hands, build, rekey)
 	} else {
 		built, err = build()
 	}

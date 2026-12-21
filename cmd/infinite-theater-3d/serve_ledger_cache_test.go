@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http/httptest"
@@ -30,16 +31,16 @@ func ledgerCountingBuild(n *atomic.Int32, hands bool) func() (ledgerResponse, er
 func TestLedgerCacheHitBuildsNothing(t *testing.T) {
 	c := newLedgerCache(2)
 	var n atomic.Int32
-	if _, o, err := c.get("a1", "k", false, ledgerCountingBuild(&n, false)); err != nil || o.hit {
+	if _, o, err := c.get(context.Background(), "a1", "k", false, ledgerCountingBuild(&n, false), nil); err != nil || o.hit {
 		t.Fatalf("first ask: hit %v err %v", o.hit, err)
 	}
-	if _, o, err := c.get("a1", "k", false, ledgerCountingBuild(&n, false)); err != nil || !o.hit {
+	if _, o, err := c.get(context.Background(), "a1", "k", false, ledgerCountingBuild(&n, false), nil); err != nil || !o.hit {
 		t.Fatalf("second ask: hit %v err %v", o.hit, err)
 	}
 	if n.Load() != 1 {
 		t.Fatalf("builds = %d, want 1", n.Load())
 	}
-	if _, o, _ := c.get("a1", "k", true, ledgerCountingBuild(&n, true)); o.hit || n.Load() != 2 {
+	if _, o, _ := c.get(context.Background(), "a1", "k", true, ledgerCountingBuild(&n, true), nil); o.hit || n.Load() != 2 {
 		t.Fatalf("hands variant: hit %v builds %d", o.hit, n.Load())
 	}
 }
@@ -50,7 +51,7 @@ func TestLedgerCacheDoesNotKeepErrors(t *testing.T) {
 	var n atomic.Int32
 	fail := func() (ledgerResponse, error) { n.Add(1); return ledgerResponse{}, errors.New("no") }
 	for range 2 {
-		if _, _, err := c.get("a1", "k", false, fail); err == nil {
+		if _, _, err := c.get(context.Background(), "a1", "k", false, fail, nil); err == nil {
 			t.Fatal("want the error")
 		}
 	}
@@ -97,7 +98,7 @@ func TestLedgerCacheKeyMissesOnChangedInputs(t *testing.T) {
 	c := newLedgerCache(2)
 	var n atomic.Int32
 	ask := func(k string) ledgerOutcome {
-		_, o, err := c.get(id, k, false, ledgerCountingBuild(&n, false))
+		_, o, err := c.get(context.Background(), id, k, false, ledgerCountingBuild(&n, false), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -181,7 +182,7 @@ func TestLedgerCacheServesWhatTheBuildServes(t *testing.T) {
 	cached := func(q string) []byte {
 		r := httptest.NewRequest("GET", "/api/matches/x/ledger"+q, nil)
 		from, to, _ := ledgerWindow(r)
-		built, _, err := c.get("x", "k", false, ledgerCountingBuild(&n, false))
+		built, _, err := c.get(context.Background(), "x", "k", false, ledgerCountingBuild(&n, false), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -213,11 +214,11 @@ func TestLedgerCacheSingleFlight(t *testing.T) {
 	var wg sync.WaitGroup
 	got := make([]ledgerResponse, asks)
 	wg.Add(1)
-	go func() { defer wg.Done(); got[0], _, _ = c.get("a1", "k", false, build) }()
+	go func() { defer wg.Done(); got[0], _, _ = c.get(context.Background(), "a1", "k", false, build, nil) }()
 	<-started
 	for i := 1; i < asks; i++ {
 		wg.Add(1)
-		go func() { defer wg.Done(); got[i], _, _ = c.get("a1", "k", false, build) }()
+		go func() { defer wg.Done(); got[i], _, _ = c.get(context.Background(), "a1", "k", false, build, nil) }()
 	}
 	// Release only once every other ask has joined the running build.
 	deadline := time.Now().Add(5 * time.Second)
@@ -250,7 +251,7 @@ func TestLedgerCacheEvictsLeastRecentlyAsked(t *testing.T) {
 	c := newLedgerCache(2)
 	var n atomic.Int32
 	ask := func(id string) bool {
-		_, o, err := c.get(id, "k", false, ledgerCountingBuild(&n, false))
+		_, o, err := c.get(context.Background(), id, "k", false, ledgerCountingBuild(&n, false), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -270,5 +271,84 @@ func TestLedgerCacheEvictsLeastRecentlyAsked(t *testing.T) {
 	}
 	if n.Load() != 4 {
 		t.Fatalf("builds = %d, want 4", n.Load())
+	}
+}
+
+// A build that panics closes its flight and keeps nothing: the panic still reaches the caller (net/http
+// recovers it for that request), and the next ask builds again and answers.
+func TestLedgerCachePanicDoesNotWedge(t *testing.T) {
+	c := newLedgerCache(2)
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("the build's panic did not reach the caller")
+			}
+		}()
+		c.get(context.Background(), "a1", "k", false, func() (ledgerResponse, error) { panic("decode") }, nil)
+	}()
+	var n atomic.Int32
+	done := make(chan error, 1)
+	go func() {
+		_, o, err := c.get(context.Background(), "a1", "k", false, ledgerCountingBuild(&n, false), nil)
+		if err == nil && o.hit {
+			err = errors.New("answered from the panicked flight")
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil || n.Load() != 1 {
+			t.Fatalf("second ask: err %v, builds %d", err, n.Load())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the second ask waits forever on the panicked build")
+	}
+}
+
+// A waiter whose request ends stops waiting at once; the build it joined carries on for the others.
+func TestLedgerCacheWaiterLeavesOnItsContext(t *testing.T) {
+	c := newLedgerCache(2)
+	release := make(chan struct{})
+	started := make(chan struct{})
+	go c.get(context.Background(), "a1", "k", false, func() (ledgerResponse, error) {
+		close(started)
+		<-release
+		return ledgerResponse{MatchID: "a1"}, nil
+	}, nil)
+	<-started
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { _, _, err := c.get(ctx, "a1", "k", false, nil, nil); done <- err }()
+	time.Sleep(50 * time.Millisecond)
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("cancelled waiter: err %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a cancelled waiter is still waiting")
+	}
+	close(release)
+	got, o, err := c.get(context.Background(), "a1", "k", false, nil, nil)
+	if err != nil || !o.hit || got.MatchID != "a1" {
+		t.Fatalf("after the build: %+v %+v %v", got, o, err)
+	}
+}
+
+// A build whose files changed while it ran (rekey differs) is answered but not kept, and the next ask
+// is a first build, not a rebuild counted as work redone.
+func TestLedgerCacheFilesChangedDuringBuild(t *testing.T) {
+	c := newLedgerCache(2)
+	var n atomic.Int32
+	if _, _, err := c.get(context.Background(), "a1", "k1", false, ledgerCountingBuild(&n, false), func() string { return "k2" }); err != nil {
+		t.Fatal(err)
+	}
+	_, o, err := c.get(context.Background(), "a1", "k2", false, ledgerCountingBuild(&n, false), func() string { return "k2" })
+	if err != nil || o.hit || o.replaced || n.Load() != 2 {
+		t.Fatalf("next ask: %+v err %v builds %d", o, err, n.Load())
+	}
+	if _, o, _ := c.get(context.Background(), "a1", "k2", false, ledgerCountingBuild(&n, false), nil); !o.hit {
+		t.Fatalf("third ask not a hit: %+v", o)
 	}
 }

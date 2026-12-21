@@ -37,8 +37,10 @@ package main
 // Notes. The events' own fields (facts maps, players, positions) are only read on the way out.
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -165,8 +167,10 @@ type ledgerOutcome struct {
 
 // get answers the ledger of (id, key, hands): the stored one, the one being built, or a new build
 // by build. The returned response is the cached value itself: callers take served() before any
-// change.
-func (c *ledgerCache) get(id, key string, hands bool, build func() (ledgerResponse, error)) (ledgerResponse, ledgerOutcome, error) {
+// change. A waiter gives up when its own ctx ends. rekey (nil: none) restates the key after the
+// build: a match whose files changed while it was built is answered but not kept, and its entry is
+// dropped so the next ask builds fresh without counting as work redone.
+func (c *ledgerCache) get(ctx context.Context, id, key string, hands bool, build func() (ledgerResponse, error), rekey func() string) (ledgerResponse, ledgerOutcome, error) {
 	var o ledgerOutcome
 	c.mu.Lock()
 	m := c.touch(id)
@@ -184,7 +188,11 @@ func (c *ledgerCache) get(id, key string, hands bool, build func() (ledgerRespon
 	if f := m.variants[hands]; f != nil {
 		f.waiting++
 		c.mu.Unlock()
-		<-f.done
+		select {
+		case <-f.done:
+		case <-ctx.Done():
+			return ledgerResponse{}, o, ctx.Err()
+		}
 		o.hit = true
 		return f.out, o, f.err
 	}
@@ -192,17 +200,48 @@ func (c *ledgerCache) get(id, key string, hands bool, build func() (ledgerRespon
 	m.variants[hands] = f
 	c.mu.Unlock()
 
-	f.out, f.err = build()
-	if f.err != nil {
-		// Never keep a failure: the next ask builds again.
-		c.mu.Lock()
-		if m.variants[hands] == f {
-			delete(m.variants, hands)
+	// Whatever ends the build (an answer, an error, a panic net/http recovers for this request), the
+	// flight is closed and a failure is never kept, so no later ask waits on it forever.
+	finished := false
+	defer func() {
+		if !finished {
+			f.err = errLedgerBuildPanicked
+			c.drop(m, hands, f, false)
+			close(f.done)
 		}
-		c.mu.Unlock()
+	}()
+	f.out, f.err = build()
+	finished = true
+	switch {
+	case f.err != nil:
+		// Never keep a failure: the next ask builds again.
+		c.drop(m, hands, f, false)
+	case rekey != nil && rekey() != key:
+		// Built while its files were being written: answered, never kept under either key.
+		c.drop(m, hands, f, true)
 	}
 	close(f.done)
 	return f.out, o, f.err
+}
+
+// errLedgerBuildPanicked is a shared build's answer to its waiters when the build panicked.
+var errLedgerBuildPanicked = errors.New("the ledger build failed (panic)")
+
+// drop removes flight f of (m, hands); whole also forgets the match, so its next ask is a first build.
+func (c *ledgerCache) drop(m *ledgerMatch, hands bool, f *ledgerFlight, whole bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if m.variants[hands] == f {
+		delete(m.variants, hands)
+	}
+	if whole {
+		for i, x := range c.matches {
+			if x == m {
+				c.matches = append(c.matches[:i], c.matches[i+1:]...)
+				break
+			}
+		}
+	}
 }
 
 // touch moves the match to the front and returns it, nil when it is not cached. Under c.mu.
