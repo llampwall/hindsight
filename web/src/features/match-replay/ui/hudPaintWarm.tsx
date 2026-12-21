@@ -23,7 +23,13 @@ import { createRoot } from 'react-dom/client'
 import { MARK_KINDS, markGlyphClass } from '@/screens/markStyles'
 import type { ReplayLocale } from '../i18n/i18n'
 import type { KillPopup } from '../model/hud3d_logic'
-import type { MedalEvent } from '../model/killFeedLogic'
+import type { MedalEvent, ReplayKill } from '../model/killFeedLogic'
+import { decodeImages } from '../scene3d/hudWarmStage3d'
+import { roundTransitions } from '../model/roundsLogic'
+import { scoreTimelineOf } from '@/lib/replay/scoreTimeline'
+import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
+import { ReplayRoundBreakOverlay } from './ReplayRoundBreakOverlay'
+import { SKIP_INTRO_CLASS } from '@/screens/introChrome'
 import { ensureHudFonts } from './hudFonts'
 import { noteWarmed } from './hudPaintKinds'
 import { MedalBadges } from './MedalBadges'
@@ -69,14 +75,43 @@ const lane = (...children: Node[]) => el('div', '', 'position:fixed;left:10%;rig
 /** mark: a lane mark (`ScrubBar`'s `Mark`) carrying `art`. */
 const mark = (left: number, extra: string, ...art: Node[]) => el('button', `bc-scrub-mark bc-lane-mark${extra}`, `left:${left}%;top:2px;bottom:3px;`, ...art)
 
+/** What the open match will show, for the kinds that draw its own images. */
+export interface HudPaintSources {
+  kills: readonly ReplayKill[]
+  doc?: ReplayDocumentReady | null
+}
+
+/** The film's first round end, at its own frame, for the round break overlay; null when the film has none. */
+const firstRoundBreak = (s: HudPaintSources) => {
+  if (!s.doc) return null
+  const t = roundTransitions(scoreTimelineOf(s.doc))[0]
+  return t ? { doc: s.doc, frame: t.frame } : null
+}
+
+/** firstKillWithIcon / firstMedalArt: the film's first weapon icon and first medal art, as the HUD gets them. */
+const firstKillWithIcon = (s: HudPaintSources) => s.kills.find((k) => k.weaponImageUrl)
+const firstMedalArt = (s: HudPaintSources) => {
+  for (const k of s.kills) for (const m of k.medals ?? []) if (m.imageUrl) return { kill: k, medal: m }
+  return undefined
+}
+const feedRow = (kill: ReplayKill) => [{ kill, opacity: 1, mine: true, killer: true, victim: false }] as unknown as FeedRows
+const popupOf = (kill: ReplayKill) => ({ kill, opacity: 1, ageMs: 100, victimAlly: false }) as KillPopup
+
 export interface HudPaintKind {
   /** The kind's name, as an unwarmed record would say it. */
   kind: string
-  sample: () => HTMLElement
+  /** The sample, or null when the match has nothing of this kind to show. */
+  sample: (sources: HudPaintSources) => HTMLElement | null
 }
 
 /** Every HUD kind the film can add after ready. One line each. */
 export const HUD_PAINT_KINDS: readonly HudPaintKind[] = [
+  { kind: 'kill-feed-weapon-icon', sample: (s) => { const k = firstKillWithIcon(s); return k ? react(<ReplayHudFeed3d fil={feedRow(k)} locale={LOCALE} />) : null } },
+  { kind: 'medal-feed-art', sample: (s) => { const a = firstMedalArt(s); return a ? react(<ReplayKillPopup3d popups={[popupOf({ ...a.kill, medals: [a.medal] })]} locale={LOCALE} />) : null } },
+  { kind: 'medal-badge-art', sample: (s) => { const a = firstMedalArt(s); return a ? react(<MedalBadges medals={[a.medal]} />) : null } },
+  { kind: 'lane-medal-art', sample: (s) => { const a = firstMedalArt(s); return a ? lane(mark(50, '', el('i', 'bc-lane-art', `width:var(--bc-lane-glyph, 14px);height:var(--bc-lane-glyph, 14px);background-image:url("${a.medal.imageUrl}");background-size:100% 100%;background-repeat:no-repeat;`))) : null } },
+  { kind: 'skip-intro', sample: () => view(el('button', SKIP_INTRO_CLASS, '', 'Skip intro')) },
+  { kind: 'round-break', sample: (s) => { const r = firstRoundBreak(s); return r ? react(<ReplayRoundBreakOverlay doc={r.doc} frame={r.frame} locale={LOCALE} />) : null } },
   { kind: 'kill-feed-row', sample: () => react(<ReplayHudFeed3d fil={SAMPLE_FEED} locale={LOCALE} />) },
   { kind: 'kill-popup', sample: () => react(<ReplayKillPopup3d popups={[SAMPLE_POPUP]} combo={{ total: 100, opacity: 1 }} locale={LOCALE} />) },
   { kind: 'medal-badge', sample: () => react(<MedalBadges medals={[SAMPLE_MEDAL]} />) },
@@ -91,21 +126,50 @@ export const HUD_PAINT_KINDS: readonly HudPaintKind[] = [
 /**
  * hudPaintSamples: one sample per registered kind (a kind whose sample throws is skipped), built
  * once the HUD fonts are in so their glyphs raster in the HUD's own faces; each is marked
- * `data-it3d-paint-kind` and noted as warmed. Never rejects.
+ * `data-it3d-paint-kind` and noted as warmed. A kind the match has nothing for (null) is skipped.
+ * It resolves once every image the samples draw (each `<img>`, each inline `url(...)` of a mask or
+ * a background) is decoded, so their first raster samples the bitmap. Never rejects.
  */
-export async function hudPaintSamples(kinds: readonly HudPaintKind[] = HUD_PAINT_KINDS): Promise<HTMLElement[]> {
+export async function hudPaintSamples(sources: HudPaintSources = { kills: [] }, kinds: readonly HudPaintKind[] = HUD_PAINT_KINDS): Promise<HTMLElement[]> {
   if (typeof document === 'undefined') return []
   await ensureHudFonts().catch(() => undefined)
   const out: HTMLElement[] = []
   for (const k of kinds) {
     try {
-      const s = k.sample()
+      const s = k.sample(sources)
+      if (!s) continue
       s.dataset.it3dPaintKind = k.kind
       out.push(s)
     } catch {
       // A sample is a warm-up: the load goes on without it.
     }
   }
+  try { await decodeSampleImages(out) } catch { /* no decoder here: the samples still paint */ }
   noteWarmed(out)
   return out
 }
+
+/** sampleImageUrls: every image URL the samples draw: `<img>` sources and inline `url("...")`s. */
+export function sampleImageUrls(samples: readonly HTMLElement[]): string[] {
+  const urls: string[] = []
+  for (const s of samples) {
+    for (const e of [s, ...s.querySelectorAll('*')]) {
+      const src = e instanceof HTMLImageElement ? e.getAttribute('src') : null
+      if (src) urls.push(src)
+      for (const m of (e.getAttribute('style') ?? '').matchAll(/url\(\s*["']?([^"')]+)["']?\s*\)/g)) urls.push(m[1])
+    }
+  }
+  return [...new Set(urls)]
+}
+
+/** decodeSampleImages: the samples' own `<img>`s decoded, and every inline image URL (`decodeImages`); failures ignored. */
+async function decodeSampleImages(samples: readonly HTMLElement[]): Promise<void> {
+  const imgs = samples.flatMap((s) => [...s.querySelectorAll('img')])
+  for (const img of imgs) img.loading = 'eager'
+  const all = Promise.all([...imgs.map((img) => img.decode().catch(() => undefined)), decodeImages(sampleImageUrls(samples))]).catch(() => undefined)
+  // Bounded: an image that never answers must not keep the samples off the stage.
+  await Promise.race([all, new Promise((resolve) => setTimeout(resolve, DECODE_WAIT_MS))])
+}
+
+/** How long the samples wait for their images to decode. */
+const DECODE_WAIT_MS = 5000

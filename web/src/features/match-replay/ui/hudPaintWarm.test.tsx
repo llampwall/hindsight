@@ -1,17 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import type { ReplayKill } from '../model/killFeedLogic'
 import { pagePaintCause } from './freezeWatch3d'
 import { namedKind, noteWarmed, paintKindOf, resetWarmedForTests, unwarmedKinds } from './hudPaintKinds'
-import { HUD_PAINT_KINDS, hudPaintSamples } from './hudPaintWarm'
+import { HUD_PAINT_KINDS, hudPaintSamples, sampleImageUrls } from './hudPaintWarm'
 
 afterEach(() => resetWarmedForTests())
+
+/** The kinds that draw the match's own images (or its round ends): skipped when the match has none. */
+const SOURCE_KINDS = ['kill-feed-weapon-icon', 'medal-feed-art', 'medal-badge-art', 'lane-medal-art', 'round-break']
+
+beforeEach(() => {
+  // jsdom decodes nothing: each decode answers at once.
+  HTMLImageElement.prototype.decode = vi.fn(() => Promise.resolve())
+})
 
 it('every registered kind builds a sample, named once, and its elements count as warmed', async () => {
   const names = HUD_PAINT_KINDS.map((k) => k.kind)
   expect(new Set(names).size).toBe(names.length)
   const samples = await hudPaintSamples()
-  expect(samples.map((s) => s.dataset.it3dPaintKind)).toEqual(names)
+  expect(samples.map((s) => s.dataset.it3dPaintKind)).toEqual(names.filter((n) => !SOURCE_KINDS.includes(n)))
   // The real components and classes are what got painted.
   const all = samples.flatMap((s) => [...s.querySelectorAll('*')])
   expect(all.some((e) => e.hasAttribute('data-hud-medal-feed'))).toBe(true)
@@ -19,9 +28,26 @@ it('every registered kind builds a sample, named once, and its elements count as
   expect(unwarmedKinds(['button.bc-scrub-mark', 'i.bc-tl-dead', 'span.bc-tl-plate-kd', 'i.bc-mark-glyph', 'div.bc-count', 'hud-medal-feed'])).toEqual([])
 })
 
+it('the image kinds draw the film\'s first weapon icon and medal art, and wait for them to decode', async () => {
+  const medal = { tMs: 0, xuid: '1', gamertag: 'A', name: 'Double Kill', label: 'Double Kill', description: '', imageUrl: '/static/medals/double.png' }
+  const kills = [
+    { replayMs: 10, tMs: 10, xuid: '1', victimXuid: '2', victimGamertag: 'B', weaponImageUrl: '', weaponTinted: false, weaponLabel: '', medals: [] },
+    { replayMs: 20, tMs: 20, xuid: '1', victimXuid: '2', victimGamertag: 'B', weaponImageUrl: '/static/weapons/br.png', weaponTinted: false, weaponLabel: 'BR', medals: [medal] },
+  ] as unknown as ReplayKill[]
+  const samples = await hudPaintSamples({ kills })
+  const kinds = samples.map((s) => s.dataset.it3dPaintKind)
+  for (const k of ['kill-feed-weapon-icon', 'medal-feed-art', 'medal-badge-art', 'lane-medal-art']) expect(kinds).toContain(k)
+  const urls = sampleImageUrls(samples)
+  expect(urls).toContain('/static/medals/double.png')
+  expect(urls.some((u) => u.includes('br'))).toBe(true)
+  expect(HTMLImageElement.prototype.decode).toHaveBeenCalled()
+  expect(unwarmedKinds(['i.bc-lane-art'])).toEqual([])
+})
+
 it('a kind whose sample throws is skipped, the rest still paint', async () => {
-  const samples = await hudPaintSamples([
+  const samples = await hudPaintSamples(undefined, [
     { kind: 'broken', sample: () => { throw new Error('no') } },
+    { kind: 'nothing', sample: () => null },
     { kind: 'ok', sample: () => Object.assign(document.createElement('div'), { className: 'bc-ok' }) },
   ])
   expect(samples.map((s) => s.dataset.it3dPaintKind)).toEqual(['ok'])

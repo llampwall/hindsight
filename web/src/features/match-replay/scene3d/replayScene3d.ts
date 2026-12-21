@@ -118,7 +118,7 @@ import { serialize } from './serialiser3d'
 import { now, measureDuration, timed, timedSync } from './perf3d'
 import { mountHudWarmStage } from './hudWarmStage3d'
 import { noteWarmed } from '../ui/hudPaintKinds'
-import { hudPaintSamples } from '../ui/hudPaintWarm'
+import { hudPaintSamples, type HudPaintSources } from '../ui/hudPaintWarm'
 import { probeSurface, type SurfaceProbe } from './surfaceProbe3d'
 import { aimDirThree, buildTracks3d, toThree, type PlayerState3d, type Tracks3d } from './tracks3d'
 import { scriptClockOf, scriptOutlines, scriptPovAt, scriptShockLook, type CameraScript, type SceneObject, type ScriptClockView, type ScriptSubjects, type ScriptVec3 } from './cameraScript3d'
@@ -417,6 +417,9 @@ export class ReplayScene3d implements Replay3DExportSource {
   /** Takes down the warm-up's stage of marker looks (`mountHudWarmStage`); null when none is up. */
   private hudWarmRelease: (() => void) | null = null
 
+  /** What the film will show for the HUD paint warm-up's image kinds (`hudPaintWarm`): set by the view before `warmUp`. */
+  hudPaintSources: HudPaintSources | null = null
+
   /** releaseHudWarm takes down the warm-up's stage of marker looks: at ready, before the pre-game page lifts. */
   releaseHudWarm(): void {
     this.hudWarmRelease?.()
@@ -464,7 +467,7 @@ export class ReplayScene3d implements Replay3DExportSource {
       const samples = await timed('hud-warm-samples', () => Promise.race([this.action?.hudWarmSamples() ?? Promise.resolve([]), new Promise<HTMLElement[]>((resolve) => setTimeout(() => resolve([]), EFFECT_POOLS_WAIT_MS))]))
       // Every kind of HUD element the film can add (kill feed rows, medal feed, lane marks...), painted
       // on the same stage (`hudPaintWarm`): a new kind's first raster built its GPU pipelines mid-film.
-      const paint = timed('hud-paint-warm', () => hudPaintSamples())
+      const paint = timed('hud-paint-warm', () => hudPaintSamples(this.hudPaintSources ?? undefined))
       void this.weaponModels?.gate?.track(paint)
       const painted = await Promise.race([paint, new Promise<HTMLElement[]>((resolve) => setTimeout(() => resolve([]), EFFECT_POOLS_WAIT_MS))])
       noteWarmed(samples)

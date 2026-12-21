@@ -637,6 +637,8 @@ export const Replay3DView = memo(function Replay3DView({
       // players now, so the warm-up below compiles and draws it.
       timedSync('restage-avatars', () => mapScene.restageAvatars(frameRef.current ?? 0))
       mapScene.onWarmProgress = (done, total) => progress.step('warmup', done, total)
+      // The film's own weapon icons and medal art, for the HUD paint warm-up's image kinds.
+      mapScene.hudPaintSources = { kills: action.kills, doc: loadDoc }
       // Bounded by the compile's own limit, not 20 s: a cold warm-up runs 55 to 96 s (2026-11-30),
       // and a cut-off one left its programs to link inside the final render and the first frames
       // after ready.
