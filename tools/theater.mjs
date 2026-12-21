@@ -1567,7 +1567,7 @@ switch (cmd) {
       if (text.includes('surface inspected')) lines.push(text.replace(/^.*surface inspected\s*/, ''))
     })
     // The probe is opt-in (useSurfaceProbe: localStorage 'it3d-surface-probe' = '1'): opt it in
-    // first. Alt+click on a player is the player's (usePlayerHover), so aim at the map.
+    // first. Alt+click on a player is the player's, so aim at the map.
     await evaluate(`(() => { try { localStorage.setItem('it3d-surface-probe', '1') } catch {} })()`)
     const box = await evaluate(`(() => { const c = [...document.querySelectorAll('canvas')].sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0]; const r = c.getBoundingClientRect(); return [r.left, r.top, r.width, r.height] })()`)
     for (let i = 0; i < rest.length; i += 2) {

@@ -281,7 +281,7 @@ export function verdictLines(v) {
   const b = v.screen.bbox
   const lines = [
     `${v.ok ? 'OK' : 'NOT OK'} at ${Number(v.at).toFixed(2)} s: camera [${f(v.camera.position)}] -> [${f(v.camera.target)}] (${v.tried} pose(s) tried)`,
-    `subject: ${v.subject.points.length} point(s), extent ${Number(v.subject.extent).toFixed(2)} u; on screen ${(v.screen.fraction * 100).toFixed(0)}% of the smaller side, bbox ${Math.round(b.x)},${Math.round(b.y)} ${Math.round(b.w)}x${Math.round(b.h)} px, ${v.screen.inFrustum ? 'in frame' : 'NOT all in frame'}`,
+    `subject: ${v.subject.points.length} point(s), extent ${Number(v.subject.extent).toFixed(2)} u; on screen ${(v.screen.fraction * 100).toFixed(0)}% of the view along its tighter axis, bbox ${Math.round(b.x)},${Math.round(b.y)} ${Math.round(b.w)}x${Math.round(b.h)} px, ${v.screen.inFrustum ? 'in frame' : 'NOT all in frame'}`,
     `sight: ${v.sight.clear ? 'clear' : `blocked ${Number(v.sight.blockedBy).toFixed(2)} u from the camera`}${v.sight.of != null ? ` (${v.sight.open} of ${v.sight.of} sight point(s) clear)` : ''}`,
   ]
   if (v.part) lines.push(`framed part: ${v.part}`)

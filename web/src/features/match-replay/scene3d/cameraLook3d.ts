@@ -149,7 +149,7 @@ export interface LookSightRule {
 export const LOOK_SHOT_LEAD_S = 0.06
 /** The smallest extent a subject is framed for (u): a lone point is framed as a body's half height. */
 export const LOOK_MIN_EXTENT = 0.35
-/** The share of the view's smaller side the subject's extent is framed to fill (the 40 to 60% band's middle). */
+/** The share of the view (along its tighter axis, `lookFraction`) the subject's extent is framed to fill (the 40 to 60% band's middle). */
 export const LOOK_FILL = 0.5
 /** The nearest a camera is put to the subject's center (u). */
 export const LOOK_MIN_DIST = 0.6
@@ -159,7 +159,7 @@ export const LOOK_MAX_DROP = 15
 export const LOOK_INSIDE_REACH = 0.08
 /** A candidate whose near cover is above this share is rejected. */
 export const LOOK_MAX_COVER = 0.15
-/** The verdict's smallest subject: its bbox's larger side over the view's smaller side. */
+/** The verdict's smallest subject: its size (`lookFraction`), its share of the view along its tighter axis. */
 export const LOOK_MIN_FRACTION = 0.15
 /** The distance ladder, both ways: every direction at the framed distance, then at each share of it (never under LOOK_MIN_DIST). */
 export const LOOK_DIST_STEPS = [1, 0.75, 1.35, 0.5, 1.75, 0.35, 2.5] as const
@@ -170,7 +170,7 @@ export const LOOK_SURFACE_SHARE = 0.02
 export const LOOK_FLIGHT_SAMPLES = [0.05, 0.275, 0.5, 0.725, 0.95] as const
 /** The share of a flight's samples a pose needs clear (the muzzle sample always). */
 export const LOOK_FLIGHT_MIN_CLEAR = 0.6
-/** The largest subject a pose may frame: its size (`lookFraction`) over the view's smaller side. */
+/** The largest subject a pose may frame: its size (`lookFraction`), its share of the view along its tighter axis. */
 export const LOOK_MAX_FRACTION = 0.85
 /** A detonation is framed for this extent (u). INFERRED: a blast's visible size, not read from the effect's tags. */
 export const LOOK_DETONATION_EXTENT = 1.5
@@ -217,8 +217,9 @@ export function subjectFrame(points: readonly LookVec3[], minExtent = LOOK_MIN_E
 }
 
 /**
- * lookDistance: how far from the center a sphere of radius `extent` fills LOOK_FILL of the
- * view's smaller side: vertical field of view `vfovDeg`, width over height `aspect`.
+ * lookDistance: how far from the center a sphere of radius `extent` fills LOOK_FILL of the view
+ * along its tighter axis (`extentFraction`: a sphere's square box, so the view's smaller side):
+ * vertical field of view `vfovDeg`, width over height `aspect`.
  */
 export function lookDistance(extent: number, vfovDeg: number, aspect: number): number {
   const tanV = Math.tan((vfovDeg * Math.PI) / 360)
@@ -296,11 +297,20 @@ export function projectPose(cam: LookVec3, target: LookVec3, points: readonly Lo
 }
 
 /**
- * lookFraction: the subject's size on screen over the view's smaller side: the larger of its
- * points' projected bbox and the projected diameter of a sphere of radius `minExtent` (the
- * subject's floor extent, never its spread: a line keeps its own projected length) at the
- * camera's distance `aimDist` from the aim. A lone point or coincident points never read 0%.
- * The pose check and the verdict both use it.
+ * axisFraction: how much of the view a `w` x `h` screen box fills along its tighter axis:
+ * max(w / width, h / height). A wide subject is measured against the view's width and a tall one
+ * against its height, so at 16:9 two players side by side fill the wide axis, not the height.
+ */
+export function axisFraction(w: number, h: number, width: number, height: number): number {
+  return Math.max(w / Math.max(1, width), h / Math.max(1, height))
+}
+
+/**
+ * lookFraction: the subject's size on screen, per axis (`axisFraction`: its share of the view
+ * along its tighter axis): the larger of its points' projected bbox and the projected diameter of
+ * a sphere of radius `minExtent` (the subject's floor extent, never its spread: a line keeps its
+ * own projected length) at the camera's distance `aimDist` from the aim. A lone point or
+ * coincident points never read 0%. The pose check and the verdict both use it.
  */
 export function lookFraction(points: readonly LookScreenPoint[], width: number, height: number, minExtent: number, aimDist: number, vfovDeg: number, aspect: number): number {
   const shown = points.filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y))
@@ -308,7 +318,7 @@ export function lookFraction(points: readonly LookScreenPoint[], width: number, 
   if (shown.length > 0) {
     const xs = shown.map((p) => p.x)
     const ys = shown.map((p) => p.y)
-    box = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) / Math.max(1, Math.min(width, height))
+    box = axisFraction(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys), width, height)
   }
   return Math.max(box, extentFraction(minExtent, aimDist, vfovDeg, aspect))
 }
@@ -321,8 +331,8 @@ export function fitReasons(fraction: number, offScreen: number, count: number, o
   const r: string[] = []
   if (offScreen > 0) r.push(`${offScreen} of ${count} subject point(s) off screen`)
   if (outsideSafe > 0 && safe) r.push(`${outsideSafe} of ${count} subject point(s) outside the safe frame (x ${pct(safe.x0)}-${pct(safe.x1)}, y ${pct(safe.y0)}-${pct(safe.y1)})`)
-  if (fraction < LOOK_MIN_FRACTION) r.push(`subject fills ${(fraction * 100).toFixed(0)}% of the view's smaller side (< ${LOOK_MIN_FRACTION * 100}%)`)
-  if (fraction > LOOK_MAX_FRACTION) r.push(`subject fills ${(fraction * 100).toFixed(0)}% of the view's smaller side (> ${LOOK_MAX_FRACTION * 100}%)`)
+  if (fraction < LOOK_MIN_FRACTION) r.push(`subject fills ${(fraction * 100).toFixed(0)}% of the view along its tighter axis (< ${LOOK_MIN_FRACTION * 100}%)`)
+  if (fraction > LOOK_MAX_FRACTION) r.push(`subject fills ${(fraction * 100).toFixed(0)}% of the view along its tighter axis (> ${LOOK_MAX_FRACTION * 100}%)`)
   return r
 }
 
@@ -618,8 +628,8 @@ type Judged<C> = { pose: C; index: number; fit?: LookFit; probe?: LookProbe; rea
 
 /**
  * screenVerdict: the subject's points on screen (`LookScreenPoint`, CSS px of a `width` x `height`
- * view): their bbox, its larger side over the view's smaller side, and whether every point is in
- * the frustum; reasons when off screen or below LOOK_MIN_FRACTION.
+ * view): their bbox, its share of the view along its tighter axis (`axisFraction`), and whether
+ * every point is in the frustum; reasons when off screen.
  */
 export function screenVerdict(points: readonly LookScreenPoint[], width: number, height: number): { bbox: { x: number; y: number; w: number; h: number }; fraction: number; inFrustum: boolean; reasons: string[] } {
   const reasons: string[] = []
@@ -630,14 +640,14 @@ export function screenVerdict(points: readonly LookScreenPoint[], width: number,
   const out = points.filter((p) => !p.inFrustum).length
   if (out > 0) reasons.push(`${out} of ${points.length} subject point(s) off screen`)
   // A lone point has no size of its own: it is framed for LOOK_MIN_EXTENT and judged on that.
-  const small = Math.max(1, Math.min(width, height))
-  const fraction = Math.max(x1 - x0, y1 - y0) / small
+  const fraction = axisFraction(x1 - x0, y1 - y0, width, height)
   return { bbox: { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }, fraction, inFrustum, reasons }
 }
 
 /**
  * The extent's screen fraction (for a lone point or a tight set): the projected diameter of a
- * sphere of radius `extent` at `dist` over the view's smaller side.
+ * sphere of radius `extent` at `dist`, per axis like `lookFraction`. A sphere projects to a square
+ * box, so its share along the view's tighter axis is its diameter over the view's smaller side.
  */
 export function extentFraction(extent: number, dist: number, vfovDeg: number, aspect: number): number {
   const tanV = Math.tan((vfovDeg * Math.PI) / 360)
@@ -677,8 +687,8 @@ export interface LookDeps {
  * `surfaceClear`; a shot's flight is sighted at `flightSamples` under LOOK_FLIGHT_RULE), pose it,
  * let it draw, then judge what is on screen (`screenVerdict`). A shot with no clear pose for its
  * whole flight is framed again on its muzzle half (`part`). `ok` is false, with reasons, when no
- * pose was clear, a subject point is off screen, or the subject is under LOOK_MIN_FRACTION of the
- * view's smaller side.
+ * pose was clear, a subject point is off screen, or the subject's size (`lookFraction`) is outside
+ * LOOK_MIN_FRACTION to LOOK_MAX_FRACTION of the view along its tighter axis.
  */
 export async function runLook(deps: LookDeps, at: number, opts: LookOpts): Promise<LookVerdict | { error: string }> {
   deps.seekPaused(at)
@@ -835,8 +845,8 @@ export function poseVerdictDetail(cam: LookVec3, aim: LookVec3, subjects: readon
 }
 
 /**
- * The smallest a subject of several may be (a two-shot): its own size (`lookFraction`) over the
- * view's smaller side. NOT GAME DATA: a body still read as a body at 3%, so two players 10 u apart
+ * The smallest a subject of several may be (a two-shot): its own size (`lookFraction`), its share
+ * of the view along its tighter axis. NOT GAME DATA: a body still read as a body at 3%, so two players 10 u apart
  * frame together; the size band itself (LOOK_MIN_FRACTION to LOOK_MAX_FRACTION) goes on the union.
  */
 export const LOOK_MIN_SUBJECT_FRACTION = 0.03
@@ -855,7 +865,7 @@ export function groupFitReasons(cam: LookVec3, aim: LookVec3, subjects: readonly
     const unsafe = outsideSafe(shown, view.width, view.height, safe)
     const own = lookFraction(shown, view.width, view.height, minExtent, Math.hypot(aim[0] - cam[0], aim[1] - cam[1], aim[2] - cam[2]), view.vfov, view.aspect)
     const r = fitReasons(LOOK_MIN_FRACTION, off, pts.length, unsafe, safe) // the band is the union's: only frame and safe here
-    if (own < LOOK_MIN_SUBJECT_FRACTION) r.push(`fills ${(own * 100).toFixed(1)}% of the view's smaller side (< ${LOOK_MIN_SUBJECT_FRACTION * 100}% for one of several subjects)`)
+    if (own < LOOK_MIN_SUBJECT_FRACTION) r.push(`fills ${(own * 100).toFixed(1)}% of the view along its tighter axis (< ${LOOK_MIN_SUBJECT_FRACTION * 100}% for one of several subjects)`)
     for (const x of r) out.push(`subject ${i + 1}: ${x}`)
   })
   const union = poseFit(cam, aim, subjects.flat(), minExtent, view)

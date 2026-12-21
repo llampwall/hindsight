@@ -174,10 +174,13 @@ describe('a lens per candidate (searchPose lenses)', () => {
 
   it('tries every lens of one place before the next place (candidate-major)', () => {
     const near = { ...pose, cam: [2, 0, 0.35] as LookVec3 }
-    const found = searchPose({ poses: [near, pose], dist: 10, view, lenses: [20, 30], order: 'given', probe })
+    // 25 degrees (about 43 horizontal at 16:9) holds 7.9 u across at 10 u: the 8 u pair is off
+    // screen in both lenses at both places. (At 30 degrees the far place holds them in 84% of the
+    // width, inside the band now that the size is measured per axis.)
+    const found = searchPose({ poses: [near, pose], dist: 10, view, lenses: [20, 25], order: 'given', probe })
     // Both lenses refuse both places: the refused list is in the order tried.
     expect(found.pose).toBeNull()
-    expect(found.refused.map((x) => [x.index, x.vfov])).toEqual([[0, 20], [1, 30], [2, 20], [3, 30]])
+    expect(found.refused.map((x) => [x.index, x.vfov])).toEqual([[0, 20], [1, 25], [2, 20], [3, 25]])
     expect(found.refused.map((x) => x.pose.cam[0])).toEqual([2, 2, 0, 0])
   })
 
