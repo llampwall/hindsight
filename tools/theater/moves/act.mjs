@@ -11,13 +11,13 @@ export default [
   {
     name: "key",
     drives: true,
-    args: "<key> [--out <file.jpg>]",
+    args: "<key> [--hold <seconds>] [--out <file.jpg>]",
     does: "presses and releases a key on the page (real input events)",
     verdict: null,
     detail: [
       "  node tools/theater.mjs key <key> [--out <file.jpg>] press and release a key on the page (Tab, Escape, B, V, a",
       "                                                      letter); --out shoots the page while it is held (Tab: the",
-      "                                                      scoreboard)",
+      "                                                      scoreboard); --hold <seconds> holds it down that long first",
     ],
     drill: null,
     legacy: true,

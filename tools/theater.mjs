@@ -20,6 +20,7 @@ import * as registry from './theater/registry.mjs'
 import { dataRoot } from './theater/gaps.mjs'
 import { slotGate } from './theater/slotLib.mjs'
 import { hooksCheckJs, missingHookLine } from './theater/hooksLib.mjs'
+import { storedOffDefaults } from './theater/defaultsLib.mjs'
 import { LINKS_EXPR, SLOW_FIRST_DRAW_MS, firstDrawLine, GEN_LINK_EXPR, genLinkLine, PROGRAM_LINK_EXPR, programLinkLine, lateNote as lateNoteOf, soundNote as soundNoteOf } from './theater/notes.mjs'
 import { validatePriority, priorityConstant, priorityClassName, descendantPids, priorityReportLine, parsePidPpidNameRows, findHostPid, isBusy } from './priorityLib.mjs'
 
@@ -60,6 +61,12 @@ const profileOpt = flag('profile', null)
 const traceOpt = flag('trace', null)
 // readycheck: start the trace and profile at this scene phase (warmup, assets, ...) instead of the countdown.
 const traceFromOpt = flag('trace-from', null)
+// readycheck --script firstplay: the scripted cold first-play gate (tools/theater/firstplay.mjs);
+// --warm-ok lets it run on a warm open (for work on the script itself) and says so.
+const scriptOpt = flag('script', null)
+const warmOkOpt = argv.includes('--warm-ok') ? (argv.splice(argv.indexOf('--warm-ok'), 1), true) : false
+// key --hold <seconds>: hold the key down that long before the keyup (Tab's scoreboard).
+const holdOpt = flag('hold', null)
 // profile's total table: count only samples whose stack contains a function whose key includes
 // this substring (e.g. --under render: what is under the renderer).
 const underOpt = flag('under', null)
@@ -1626,15 +1633,18 @@ switch (cmd) {
     // One key press on the page, as the keyboard sends it (keydown, then keyup); with --out the page
     // is shot between the two, so a hold-to-show key (Tab's scoreboard) is in the picture.
     const name = rest[0]
-    if (!name) fail(1, 'key <key> [--out <file.jpg>]')
+    if (!name) fail(1, 'key <key> [--hold <seconds>] [--out <file.jpg>]')
+    const holdS = holdOpt === null ? 0 : Number(holdOpt)
+    if (!(holdS >= 0 && holdS <= 30)) fail(1, `key --hold <seconds>: 0 to 30, not "${holdOpt}"`)
     const k = keyEventOf(name)
     await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...k })
     try {
+      if (holdS) await new Promise((r) => setTimeout(r, holdS * 1000))
       if (outOpt) await heldShot(outOpt)
     } finally {
       await send('Input.dispatchKeyEvent', { type: 'keyUp', ...k })
     }
-    done(`key ${name}${outOpt ? `, shot ${outOpt}` : ''}`)
+    done(`key ${name}${holdS ? ` held ${holdS} s` : ''}${outOpt ? `, shot ${outOpt}` : ''}`)
   }
   case 'goto': {
     // `--look` takes 3 numbers right after it: pull them out before the positional x y z are read.
@@ -1894,7 +1904,6 @@ switch (cmd) {
     const fi = rest.indexOf('--fov')
     const fov = fi >= 0 ? Number(rest[fi + 1]) : 104
     if (!Number.isInteger(fov) || fov < 65 || fov > 120) fail(1, '--fov takes a whole number of degrees')
-    const SET = new Set(['replay-3d-resolution', 'replay-3d-fov'])
     if (!(await evaluate("typeof window.__it3dPrefs?.stored === 'function'"))) fail(6, 'this build predates the defaults check (window.__it3dPrefs.stored); package a current build')
     const FLAG = 'it3d.appDefaults', BACKUP = 'it3d.prefsBackup'
     const reloadAndReopen = async (matchId) => {
@@ -1919,7 +1928,7 @@ switch (cmd) {
     }
     if (sub === 'check') {
       const s = await evaluate('({ only: window.__it3dPrefs.appDefaultsOnly, halo: window.__it3dPrefs.halo(), stored: window.__it3dPrefs.stored() })')
-      const others = Object.entries(s.stored).filter(([k]) => !SET.has(k))
+      const others = storedOffDefaults(s.stored)
       const halo = Object.keys(s.halo)
       const line = `resolution ${s.stored['replay-3d-resolution'] ?? 'native (default)'}, fov ${s.stored['replay-3d-fov'] ?? '108 (default)'}; Halo files ${s.only ? 'skipped' : `applied (${halo.join(', ') || 'none mapped'})`}; other stored settings ${others.map(([k, v]) => `${k}=${v}`).join(', ') || 'none'}`
       if (!s.only || others.length || halo.length) {
@@ -1945,7 +1954,7 @@ switch (cmd) {
       console.log(`DEFAULTS on: ${Object.keys(JSON.parse(saved)).length} stored settings backed up (page and ${file}), resolution ${resolution}, fov ${fov}, Halo files skipped; reloading`)
       const status = await reloadAndReopen(matchId)
       const s = await evaluate('({ only: window.__it3dPrefs?.appDefaultsOnly, halo: window.__it3dPrefs?.halo() ?? {}, stored: window.__it3dPrefs?.stored() ?? {} })')
-      const bad = !s.only || Object.keys(s.halo).length || Object.keys(s.stored).some((k) => !SET.has(k))
+      const bad = !s.only || Object.keys(s.halo).length || storedOffDefaults(s.stored).length
       if (bad) fail(7, `defaults did not hold after the reload: ${JSON.stringify(s)}`)
       cdp.close()
       process.exit(status)
@@ -2070,7 +2079,9 @@ switch (cmd) {
     // match, which takes the match's whole load. The match is left first, so its scene and its
     // programs are torn down and the reopen loads it the way a viewer's open does.
     const [matchId] = rest
-    if (!matchId) fail(1, 'readycheck <matchId> [--watch 60]')
+    if (!matchId) fail(1, 'readycheck <matchId> [--watch 60] [--script firstplay [--warm-ok]]')
+    if (scriptOpt !== null && scriptOpt !== 'firstplay') fail(1, `readycheck --script: the only script is firstplay, not "${scriptOpt}"`)
+    if (warmOkOpt && scriptOpt === null) fail(1, 'readycheck --warm-ok goes with --script firstplay')
     const watch = Math.max(10, Number(watchOpt))
     // A long freeze can hold the page past evaluate's 10 s: these reads just come back empty.
     const peek = async (expression) => (await send('Runtime.evaluate', { expression, returnByValue: true }, 4000)).result?.result?.value
@@ -2131,6 +2142,38 @@ switch (cmd) {
     const readyS = ((Date.now() - t0) / 1000).toFixed(0)
     if (!(await evaluate('!!window.__it3dLateLinks'))) fail(6, 'this build has no window.__it3dLateLinks (older than the late-link watch); package a current build')
     await needPlayer()
+    if (scriptOpt === 'firstplay') {
+      // The scripted cold first play (tools/theater/firstplay.mjs): its steps go through the moves
+      // themselves; the end check is plain readycheck's, as failure lines for its summary.
+      const { runFirstplay } = await import('./theater/firstplay.mjs')
+      const ctx = { port, server, page: pageOpt, toolPath: fileURLToPath(import.meta.url) }
+      const emulate = async (on) => {
+        const r = on
+          ? await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 0, mobile: false })
+          : await send('Emulation.clearDeviceMetricsOverride')
+        if (r.error) throw new Error(`Emulation: ${r.error.message}`)
+        console.log(on ? '  emulated 1280x720 (the window is untouched)' : '  emulation cleared')
+      }
+      const endChecks = async () => {
+        const out = []
+        const v = await evaluate(LINKS_EXPR)
+        printLinks(v, true)
+        const shown = v.list.filter((l) => l.shown)
+        if (shown.length) out.push(`LATE LINKS: ${shown.length} programs linked inside draws while the match was shown (${Math.round(shown.reduce((t, l) => t + l.ms, 0))} ms)`)
+        const objects = v.objects ?? []
+        const latePools = objects.filter((o) => o.pool)
+        if (latePools.length) out.push(`LATE POOLS: ${latePools.length} effect pools made while the match was shown`)
+        if (objects.length > latePools.length) out.push(`${objects.length - latePools.length} objects made after load`)
+        const genLine = genLinkLine(await evaluate(GEN_LINK_EXPR))
+        if (genLine) out.push(genLine)
+        const progLine = programLinkLine(await evaluate(PROGRAM_LINK_EXPR))
+        if (progLine) out.push(progLine)
+        return out
+      }
+      const code = await runFirstplay({ ctx, matchId, warmOk: warmOkOpt, openedAt: t0, emulate, endChecks })
+      if (profiling || tracing) console.log('(--profile and --trace are not written with --script)')
+      process.exit(code)
+    }
     const priorSpeed = await evaluate('window.__it3dPlayer.now()?.speed ?? 1')
     await evaluate('window.__it3dPlayer.speed(1)')
     // Frame gaps from the page's own rAF: the stalls a viewer sees, whatever their cause.
