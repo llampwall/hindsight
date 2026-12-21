@@ -294,6 +294,9 @@ type serverHandlers struct {
 	jobs     *meshjobs.Runner
 	weapKeys weapons.Catalog
 	labelCat weapons.LabelCatalog
+	// labelRev is labelCat's revision for the ledger cache's key (labelCatalogRevision), computed
+	// once when the handlers are made; "" computes it at request.
+	labelRev string
 	mux      *http.ServeMux
 	remote   *remoteJobs
 	// scoreCache keeps the scores of not-stored matches already read (remote_scores.go).

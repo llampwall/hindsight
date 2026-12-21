@@ -22,6 +22,7 @@ package main
 // on the frame grid, rounded (`deaths3d.buildDeaths3d` places a kill at the same frame).
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -30,6 +31,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/JGtm/halo-infinite-film-decoder/replay"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
@@ -122,33 +124,90 @@ func (h serverHandlers) handleLedger(w http.ResponseWriter, r *http.Request) {
 	// document of this revision yet: the open path's own re-code builds it from the film first
 	// (handleReplay does the same), so the ledger answers a match nobody opened.
 	h.waitForRecode(r.Context(), id)
+	// The hand spans (serve_ledger_hands.go) walk every life's weapon in hand, about 70 ms on a
+	// whole match: built only for a request that asks for the kind.
+	filter := ledgerFilterOf(r)
+	hands := false
+	for _, k := range filter.kinds {
+		if k == "hand" {
+			hands = true
+		}
+	}
+	// The built ledger is kept per match file (serve_ledger_cache.go); a match without a replay
+	// document has no key and goes to the build, which answers the error.
+	start := time.Now()
+	// A shared build serves every ask that joins it: the asker leaving does not cancel it.
+	build := func() (ledgerResponse, error) {
+		return h.buildLedgerFromStore(context.WithoutCancel(r.Context()), id, hands)
+	}
+	var built ledgerResponse
+	var outcome ledgerOutcome
+	labelRev := h.labelRev
+	if labelRev == "" {
+		labelRev = labelCatalogRevision(h.labelCat)
+	}
+	if key, ok := ledgerInputsKey(h.root, id, labelRev, ledgerRevision); ok {
+		rekey := func() string { k, _ := ledgerInputsKey(h.root, id, labelRev, ledgerRevision); return k }
+		built, outcome, err = ledgerBuilt.get(r.Context(), id, key, hands, build, rekey)
+	} else {
+		built, err = build()
+	}
+	if err != nil {
+		var le *ledgerBuildError
+		if errors.As(err, &le) {
+			writeJSON(w, le.status, le.body)
+			return
+		}
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	how := "built"
+	if outcome.hit {
+		how = "hit"
+	}
+	if outcome.replaced && !outcome.hit {
+		noteRedone("ledger rebuilt", id, "its files changed")
+	}
+	slog.Info("ledger", "id", id, "cache", how, "ms", time.Since(start).Milliseconds(), "hands", hands)
+	writeJSON(w, http.StatusOK, serveLedger(built, id, from, to, filter, hands))
+}
+
+// ledgerBuildError is a build failure with the answer the route gives for it.
+type ledgerBuildError struct {
+	status int
+	body   map[string]string
+}
+
+func (e *ledgerBuildError) Error() string { return e.body["error"] }
+
+// buildLedgerFromStore builds a match's whole ledger (before window and filters) from the store:
+// the replay document as `/replay` serves it, and the context's highlight events and header.
+func (h serverHandlers) buildLedgerFromStore(ctx context.Context, id string, hands bool) (ledgerResponse, error) {
+	fail := func(status int, body map[string]string) (ledgerResponse, error) {
+		return ledgerResponse{}, &ledgerBuildError{status: status, body: body}
+	}
 	raw, err := h.root.LoadReplay(id)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			// Copied (its summary is there) but no document could be built: say so, never a bare
 			// "not found" that a caller reads as "no such event".
 			if _, merr := h.root.MatchMeta(id); merr == nil {
-				writeJSON(w, http.StatusConflict, map[string]string{"error": "not_decoded: open it first (node tools/open-match.mjs " + id + ")", "id": id})
-				return
+				return fail(http.StatusConflict, map[string]string{"error": "not_decoded: open it first (node tools/open-match.mjs " + id + ")", "id": id})
 			}
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "match_not_found", "id": id})
-			return
+			return fail(http.StatusNotFound, map[string]string{"error": "match_not_found", "id": id})
 		}
 		slog.Error("load replay for ledger", "err", err, "id", id)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
+		return fail(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	}
-	doc, err := decodeReplayDocument(replayWithEnrichments(r.Context(), h.root, id, h.labelCat, raw))
+	doc, err := decodeReplayDocument(replayWithEnrichments(ctx, h.root, id, h.labelCat, raw))
 	if err != nil {
 		slog.Error("decode replay for ledger", "err", err, "id", id)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
+		return fail(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	}
 	ctxRes, err := buildContext(h.root, id, "")
 	if err != nil {
 		slog.Error("build context for ledger", "err", err, "id", id)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "context unavailable"})
-		return
+		return fail(http.StatusInternalServerError, map[string]string{"error": "context unavailable"})
 	}
 	events, _ := ctxRes["highlight_events"].([]contextJSON)
 	var t0 int64
@@ -163,23 +222,20 @@ func (h serverHandlers) handleLedger(w http.ResponseWriter, r *http.Request) {
 			playable = &s
 		}
 	}
-	// The hand spans (serve_ledger_hands.go) walk every life's weapon in hand, about 70 ms on a
-	// whole match: built only for a request that asks for the kind.
-	filter := ledgerFilterOf(r)
-	hands := false
-	for _, k := range filter.kinds {
-		if k == "hand" {
-			hands = true
-		}
-	}
-	out := buildLedgerAsked(doc, events, t0, playable, hands)
+	return buildLedgerAsked(doc, events, t0, playable, hands), nil
+}
+
+// serveLedger is a request's answer from a built ledger: its own copy (served), the hand note,
+// the window and the filters. The cached value is never written.
+func serveLedger(built ledgerResponse, id string, from, to *int64, filter ledgerFilter, hands bool) ledgerResponse {
+	out := built.served()
 	if !hands && len(filter.kinds) == 0 {
 		out.Notes = append(out.Notes, "hand: weapon-in-hand spans are built only when asked (kind=hand)")
 	}
 	out.MatchID = id
 	out.window(from, to)
 	out.filter(filter)
-	writeJSON(w, http.StatusOK, out)
+	return out
 }
 
 // ledgerWindow reads the optional fromMs and toMs (doc ms, inclusive).
