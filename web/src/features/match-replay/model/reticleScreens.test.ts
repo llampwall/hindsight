@@ -4,6 +4,7 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import { addLinearLight, boostTexels, DEFAULT_VFOV_RAD, encodeLight, evalExpression, evalTrack, modulateTexels, parseReticleScreens, quadAlpha, quadContentSize,reticleCones, reticlePrims, reticleScreenOf, RETICLE_BODY, scopeScreenOf, setReticleScreens, sprintSettleMs, type Argb, type ReticleMoment, type ReticlePrim, type ReticleScreens, type SpecPart } from './reticleScreens'
 import { hitTickAt, killMarkAt } from './hud3d_logic'
 import { verticalFovOf } from './fovLogic'
+import { hudOpacityContext } from './hudOpacity'
 
 // The screens are read from the user's install by the HUD build (reticle-screens.json, Go
 // weaponicons.ReticleScreens); nothing of them is in the repository. RETICLE_SCREENS_JSON names a built
@@ -23,6 +24,13 @@ const reach = (p: { pts: number[] }) => {
   }
   return { near, far }
 }
+// A line fill's centerline (`linePrims`: six points, start edge pair first and last, end pair in the
+// middle): the distance of its start and of its end from the center. The polygon's own nearest point
+// is off the start by the start taper's half width (the hit tick singles' 8, the kill lines' 6).
+const axis = (p: { pts: number[] }) => {
+  const q = p.pts
+  return { near: Math.hypot((q[0] + q[10]) / 2, (q[1] + q[11]) / 2), far: Math.hypot((q[4] + q[6]) / 2, (q[5] + q[7]) / 2) }
+}
 
 describe.skipIf(!served)('reticleScreens (the served screens)', () => {
   const br75 = served ? (setReticleScreens(served), reticleScreenOf('hinf_br75')!) : (null as never)
@@ -34,23 +42,25 @@ describe.skipIf(!served)('reticleScreens (the served screens)', () => {
   })
 
   it('sizes the cones with the exe projection under the field, held to the pixel bounds', () => {
-    // BR75 at a 78-degree field: 2160 x tan(0.0384 / 2) / tan(0.854 / 2) = 91, held to its 70 maximum
+    // The field is the drawn vertical (`verticalFovOf`: the setting a 4:3 horizontal angle, 0.785 of
+    // the camera's vertical drawn): 49.1 degrees at 78, 72.1 at 108.
+    // BR75 at a 78-degree field: 2160 x tan(0.0384 / 2) / tan(0.857 / 2) = 91, held to its 70 maximum
     // (the 4K capture).
     const v78 = (verticalFovOf(78) * Math.PI) / 180
     expect(reticleCones(br75.weapon, v78)).toEqual({ aim: 70, bloom: 20 })
-    // At Jordan's 108 the half-angle spans 54, inside the bounds.
-    expect(reticleCones(br75.weapon, DEFAULT_VFOV_RAD).aim).toBeCloseTo(53.6, 1)
+    // At Jordan's 108 the half-angle spans 57, inside the bounds.
+    expect(reticleCones(br75.weapon, DEFAULT_VFOV_RAD).aim).toBeCloseTo(57.0, 1)
     // The M41 sets Don't animate Aim Assist; its capture (mk-vi-hud.png) shows a cone of about 212
     // (bars a x 0.16 = 34 units wide), inside its 150..500 bounds.
     const m41 = reticleScreenOf('hinf_m41_spnkr')!.weapon
     expect(m41.uiFlags & 0x20).toBe(0x20)
-    expect(reticleCones(m41, v78).aim).toBeCloseTo(207.0, 0)
-    // The MA40 (no bounds): its full autoaim angle 0.0524 at 108 spans 73; its rest bloom, the error
-    // angle 0.00436 as a half-angle, 12.
+    expect(reticleCones(m41, v78).aim).toBeCloseTo(206.5, 0)
+    // The MA40 (no bounds): its full autoaim angle 0.0524 at 108 spans 77.7; its rest bloom, the error
+    // angle 0.00436 as a half-angle, 13.0.
     const ma40 = reticleScreenOf('hinf_ma40_ar')!.weapon
     const c = reticleCones(ma40, DEFAULT_VFOV_RAD)
-    expect(c.aim).toBeCloseTo(73.1, 1)
-    expect(c.bloom).toBeCloseTo(12.2, 1)
+    expect(c.aim).toBeCloseTo(77.7, 1)
+    expect(c.bloom).toBeCloseTo(12.95, 1)
   })
 
   it('draws the BR75 at rest as its 4K screenshot: four 32-unit ticks 12 units out, four arcs, no hit or kill', () => {
@@ -75,16 +85,18 @@ describe.skipIf(!served)('reticleScreens (the served screens)', () => {
     expect(ticks).toHaveLength(4)
     for (const t of ticks) {
       // Each line starts on the cone container's corner (its box's origin) and runs 40 out.
-      expect(reach(t).near).toBeCloseTo(Math.SQRT2 * 35, 0)
-      expect(reach(t).far).toBeCloseTo(Math.SQRT2 * 35 + 40, 0)
+      expect(axis(t).near).toBeCloseTo(Math.SQRT2 * 35, 0)
+      expect(axis(t).far).toBeCloseTo(Math.SQRT2 * 35 + 40, 0)
       // The other-hit state sets the container's tint (#59adba6e), replacing its own.
       expect(t.rgba[0]).toBeCloseTo(0.846, 2)
-      expect(t.rgba[3]).toBeCloseTo(1, 5)
+      // Opacity 1 times the root's `hudopacity` binding (the HUD Opacity setting's part above 1: 2 at
+      // the viewer's default 200, 1 at the game's 100), multiplied down unclamped.
+      expect(t.rgba[3]).toBeCloseTo(hudOpacityContext(), 5)
     }
     const later = fills(reticlePrims(br75, { aimCone: 70, bloomCone: 20, hit: { ageMs: 166.5, kind: 'other' } })).filter((p) => reach(p).near > 45)
     expect(later).toHaveLength(4)
-    expect(later[0].rgba[3]).toBeCloseTo(0.5, 2)
-    expect(reach(later[0]).far - reach(later[0]).near).toBeCloseTo(22.5, 0)
+    expect(later[0].rgba[3]).toBeCloseTo(0.5 * hudOpacityContext(), 2)
+    expect(axis(later[0]).far - axis(later[0]).near).toBeCloseTo(22.5, 0)
   })
 
   it('draws the headshot tick as doubled, longer lines in the container\'s own tint', () => {
@@ -108,7 +120,7 @@ describe.skipIf(!served)('reticleScreens (the served screens)', () => {
     const lines = fills(at0).filter((p) => p.additive)
     expect(lines).toHaveLength(4)
     for (const l of lines) {
-      expect(reach(l).near).toBeCloseTo(Math.SQRT2 * 125, 0)
+      expect(axis(l).near).toBeCloseTo(Math.SQRT2 * 125, 0)
       expect(l.rgba[0]).toBeCloseTo(1, 5)
       expect(l.rgba[1]).toBeCloseTo(0.427, 2)
       expect(l.fade).toBeDefined()
@@ -119,8 +131,8 @@ describe.skipIf(!served)('reticleScreens (the served screens)', () => {
     const at200 = fills(reticlePrims(br75, { aimCone: 70, bloomCone: 20, kill: { ageMs: 200 } })).filter((p) => p.additive)
     // Closed to the 6 box, each 20-unit line runs out from the box's corner, never across the center.
     for (const l of at200) {
-      expect(reach(l).near).toBeCloseTo(Math.SQRT2 * 3, 0)
-      expect(reach(l).far).toBeCloseTo(Math.SQRT2 * 3 + 20, 0)
+      expect(axis(l).near).toBeCloseTo(Math.SQRT2 * 3, 0)
+      expect(axis(l).far).toBeCloseTo(Math.SQRT2 * 3 + 20, 0)
     }
     expect(fills(reticlePrims(br75, { aimCone: 70, bloomCone: 20, kill: { ageMs: 950 } })).filter((p) => p.additive)).toHaveLength(0)
   })
@@ -140,7 +152,7 @@ describe.skipIf(!served)('every weapon screen', () => {
         const singles = tickFills(s, aim, cones.bloom, 'other')
         expect(singles, `${key} at ${aim}`).toHaveLength(4)
         for (const t of singles) {
-          const { near, far } = reach(t)
+          const { near, far } = axis(t)
           expect(near, `${key} at ${aim}`).toBeCloseTo((Math.SQRT2 * aim) / 2, 0)
           expect(far, `${key} at ${aim}`).toBeCloseTo((Math.SQRT2 * aim) / 2 + 40, 0)
         }
