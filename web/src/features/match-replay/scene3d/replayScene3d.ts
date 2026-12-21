@@ -119,6 +119,8 @@ import { now, measureDuration, timed, timedSync } from './perf3d'
 import { mountHudWarmStage } from './hudWarmStage3d'
 import { noteWarmed } from '../ui/hudPaintKinds'
 import { hudPaintSamples, type HudPaintSources } from '../ui/hudPaintWarm'
+import { prepareHudWires } from '../ui/hudWiresPaint'
+import { servedSlotLayers } from '../ui/slotBackdropPaint'
 import { probeSurface, type SurfaceProbe } from './surfaceProbe3d'
 import { aimDirThree, buildTracks3d, toThree, type PlayerState3d, type Tracks3d } from './tracks3d'
 import { scriptClockOf, scriptOutlines, scriptPovAt, scriptShockLook, type CameraScript, type SceneObject, type ScriptClockView, type ScriptSubjects, type ScriptVec3 } from './cameraScript3d'
@@ -470,6 +472,18 @@ export class ReplayScene3d implements Replay3DExportSource {
       const paint = timed('hud-paint-warm', () => hudPaintSamples(this.hudPaintSources ?? undefined))
       void this.weaponModels?.gate?.track(paint)
       const painted = await Promise.race([paint, new Promise<HTMLElement[]>((resolve) => setTimeout(() => resolve([]), EFFECT_POOLS_WAIT_MS))])
+      // The visor wires' light canvas for the view's box (`prepareHudWires`, rastered in slices): made
+      // at the first first-person frame, its CPU raster froze it 1.8 s (Live Fire, film 0:21). The HUD
+      // root lies over the same box as the renderer's host. The weapon corner's slot backdrop layers
+      // and their bitmap pixels are read in the same step (`servedSlotLayers`).
+      // Started here, waited for (bounded) before the compile below.
+      const hudBox = (this.renderer.domElement.parentElement ?? this.renderer.domElement).getBoundingClientRect()
+      const hudCanvases = timed('hud-wires', async () => {
+        const wires = await prepareHudWires(hudBox.width, hudBox.height, window.devicePixelRatio || 1)
+        servedSlotLayers()
+        return wires
+      })
+      void this.weaponModels?.gate?.track(hudCanvases)
       noteWarmed(samples)
       this.releaseHudWarm()
       this.hudWarmRelease = mountHudWarmStage([...samples, ...painted])
@@ -505,6 +519,7 @@ export class ReplayScene3d implements Replay3DExportSource {
       const shellLoad = this.action?.prepareBodyFx() ?? Promise.resolve(null)
       void this.weaponModels?.gate?.track(shellLoad)
       setShellWarmLook(await timed('shield-shell', () => Promise.race([shellLoad, new Promise<null>((resolve) => setTimeout(() => resolve(null), EFFECT_POOLS_WAIT_MS))])))
+      await Promise.race([hudCanvases, new Promise((resolve) => setTimeout(resolve, EFFECT_POOLS_WAIT_MS))])
       try {
         await warmUp3d(this.renderer, this.scene, this.camera, { roots: [...Array.from(this.avatars.values(), (a) => a.group), ...(markersRoot ? [markersRoot] : []),...(this.arms?.loadedRoots() ?? []), ...gadgets, ...litModels, ...(this.translocScreen ? [this.translocScreen.mesh] : []), ...(padGlowRoot ? [padGlowRoot] : []), ...(forgePadGlowRoot ? [forgePadGlowRoot] : [])], detaches: this.weaponModels?.loadedSources() ?? [], composer: this.post.composer, passExtras: [...(this.post.meter?.materials?.() ?? []), ...atmosphereMeterMaterials(), ...gameBloomWarmMaterials(), ...volumetricWarmMaterials(), ...dofWarmMaterials(), ], stateCompiles: [() => this.compileSkyMeter(), () => this.lighting.split.compileMerge(), () => this.arms?.compileCharmStates() ?? Promise.resolve(), () => this.arms?.compilePaintStates() ?? Promise.resolve(), () => this.arms?.compileGadgetStates() ?? Promise.resolve()], avatars: [...this.avatars.values()], outline: this.post.outline, onProgress: (done, total) => this.onWarmProgress?.(done, total), playerReflection: this.lighting.playerReflectionVariant(), playerAtlas: this.lighting.playerAtlasVariant(), atlasRoots: litModels, withLens: (render) => this.withWarmLens(render), meterWarm: () => this.autoExposure?.warmDraw(this.renderer, this.scene, this.camera, (on) => this.lighting.setLightingOnly(on), this.ciel), withLit: (render) => withShellsLit(Array.from(this.avatars.values(), (a) => a.shell).filter((s): s is BodyShell => s !== null), render) })
       } finally {

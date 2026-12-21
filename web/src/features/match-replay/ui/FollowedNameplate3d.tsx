@@ -7,7 +7,7 @@
  * without a card, no followed player, or the drawer's Nameplate switch off draws nothing.
  */
 import { useEffect, useState } from 'react'
-import { EMPTY_NAMEPLATES, loadNameplates, NAMEPLATE_LAYOUT, nameplateFor, nameplateImage, type NameplateIndex } from '../model/nameplates'
+import { EMPTY_NAMEPLATES, loadNameplates, NAMEPLATE_LAYOUT, nameplateFor, nameplateImage, type Nameplate, type NameplateIndex } from '../model/nameplates'
 import { useNameplateShown, useNameplateTop } from '../settings/useReplayOverlays'
 import { HUD_FONT_FAMILY } from './hudFonts'
 
@@ -33,10 +33,19 @@ export function FollowedNameplate3d({ matchId, xuid, gamertag }: { matchId: stri
   const plate = shown ? nameplateFor(index, xuid, gamertag) : null
   const card = plate ? nameplateImage(plate.image) : null
   if (!plate || !card) return null
+  return <NameplateCard plate={plate} card={card} emblemSrc={nameplateImage(plate.emblem)?.src ?? null} atTop={atTop} />
+}
+
+/**
+ * NameplateCard — the card as `FollowedNameplate3d` lays it out, for a plate whose images are in
+ * (`card` gives its aspect; null takes the layout's). The HUD paint warm-up renders it with a sample
+ * plate (`hudPaintWarm`).
+ */
+export function NameplateCard({ plate, card, emblemSrc, atTop }: { plate: Nameplate; card: { naturalWidth: number; naturalHeight: number } | null; emblemSrc: string | null; atTop: boolean }) {
   const L = NAMEPLATE_LAYOUT
-  const aspect = card.naturalWidth > 0 && card.naturalHeight > 0 ? card.naturalWidth / card.naturalHeight : L.aspect
+  const aspect = card && card.naturalWidth > 0 && card.naturalHeight > 0 ? card.naturalWidth / card.naturalHeight : L.aspect
   const h = L.height
-  const emblem = nameplateImage(plate.emblem)
+  const emblem = emblemSrc ? { src: emblemSrc } : null
   const service = plate.serviceTag?.trim() ?? ''
   return <div data-hud-nameplate={plate.gamertag} style={{ position: 'absolute', left: `${L.left * 100}%`, ...(atTop ? { top: `${L.top * 100}%` } : { bottom: `${L.bottom * 100}%` }), height: cqh(h), width: cqh(h * aspect), lineHeight: 1, fontFamily: HUD_FONT_FAMILY, textShadow: 'none' }}>
     <img src={plate.image} alt="" draggable={false} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }} />

@@ -24,7 +24,7 @@ import { ScoreBar3d, scoreBarSides, type ScoreBarSide } from './ScoreBar3d'
 import { scoreBarObjectivesAt, type ScoreBarObjective } from '../model/scoreBarObjectives'
 import { AMMO_SHADOW_INK, ensureHudColors, WEAPON_BODY_INK, WEAPON_FILL_INK, WEAPON_LINE_INK } from './hudColors'
 import { paintSlotBackdrops, servedSlotLayers } from './slotBackdropPaint'
-import { ensureHudWireMeshes, hudWiresCanvas } from './hudWiresPaint'
+import { hudWiresCanvas, prepareHudWires } from './hudWiresPaint'
 import { ensureHudFonts, GAME_TEXT, gameTextCss, HUD_FONT_FAMILY } from './hudFonts'
 import { shieldFlash } from '../model/shieldHud'
 import { frameToMs, formatClock, msToFrames } from '@/lib/replay/replayLogic'
@@ -414,14 +414,22 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
       if (retry) { clearTimeout(retry); retry = null }
       const el = hudRootRef.current
       if (!cornerShown || !el || gone) { sceneRef?.current?.hudLight('wires', null, null, 0); return }
-      // Warped as the shield bar is (`hudWiresPaint`), over the HUD's box.
+      // Warped as the shield bar is (`hudWiresPaint`), over the HUD's box: built at load for the
+      // view's box (`prepareHudWires`, the load's `hud-wires` step), so the first show takes it.
       const box = el.getBoundingClientRect()
-      const canvas = hudWiresCanvas(box.width, box.height, window.devicePixelRatio || 1)
-      // Not served yet (a HUD set before format 9, or its meshes and bitmaps still loading): look again shortly.
-      if (!canvas) { sceneRef?.current?.hudLight('wires', null, null, 0); retry = setTimeout(() => wiresPaint.current(), 1000); return }
-      sceneRef?.current?.hudLight('wires', canvas, el, hudAlpha)
+      const dpr = window.devicePixelRatio || 1
+      const canvas = hudWiresCanvas(box.width, box.height, dpr)
+      if (canvas) { sceneRef?.current?.hudLight('wires', canvas, el, hudAlpha); return }
+      // A size the load did not build (a resize, or the load's wait ran out): built off the frame in
+      // slices, the canvas already laid staying until it is in. Not served (a HUD set before format 9,
+      // or its meshes and bitmaps still loading): look again shortly.
+      void prepareHudWires(box.width, box.height, dpr).then((built) => {
+        if (gone) return
+        if (built) { wiresPaint.current(); return }
+        sceneRef?.current?.hudLight('wires', null, null, 0)
+        retry = setTimeout(() => wiresPaint.current(), 1000)
+      })
     }
-    void ensureHudWireMeshes().then(() => wiresPaint.current())
     wiresPaint.current()
     return () => { gone = true; if (retry) clearTimeout(retry) }
   }, [cornerShown, hudAlpha, sceneRef])
