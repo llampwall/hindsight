@@ -295,6 +295,8 @@ export class Objectives3dLayer implements ActionLayer3d {
   private readonly paintedMaterials: THREE.Material[] = []
   /** The painted copies whose programs are linked (`linkThenShow`); until then the bare model draws. */
   private readonly linkedCopies = new WeakSet<THREE.Object3D>()
+  /** Each painted copy's link: resolves when it joins `linkedCopies` (awaited at load). */
+  private readonly copyReady = new WeakMap<THREE.Object3D, Promise<void>>()
   /** The model keys whose paint this layer has asked for (once per key). */
   private readonly paintRequested = new Set<string>()
   /** Each loaded model's standing pose, measured once on the bare model. */
@@ -378,8 +380,10 @@ export class Objectives3dLayer implements ActionLayer3d {
    * prepareModels: the ball's and the flag's models, loaded and painted now, each copied (hidden, in
    * the pool) in the form its first draw takes, so the warm-up compiles it (CLAUDE.md, "made at
    * load"). Bounded at PREPARE_WAIT_MS: a model or paint that is later is left to its first draw
-   * (the bare model until the painted copy is linked). The flag dressed with its banner is a later
-   * source (`flagBanner3d`): its painted copy is made at its first draw, hidden until linked.
+   * (the bare model until the painted copy is linked). The flag dressed with each team's banner
+   * (`flagBanner3d`) is its own source: dressed and painted here too, both linked before this
+   * resolves, so the first frame hands out the painted dressed copy the pool already holds (they
+   * were made at the countdown: two late `objective-copy` groups, Aquarius 2026-12-21).
    */
   async prepareModels(): Promise<THREE.Object3D[]> {
     const loaded = this.ctx.weaponModelLoaded
@@ -387,18 +391,39 @@ export class Objectives3dLayer implements ActionLayer3d {
     const armory = this.ctx.armory?.() ?? null
     const deadline = new Promise<null>((resolve) => setTimeout(() => resolve(null), PREPARE_WAIT_MS))
     const copies = await Promise.all([this.skullId, this.flagId].map(async (id) => {
-      if (!id) return null
+      if (!id) return []
       const model = await Promise.race([loaded.call(this.ctx, id), deadline])
-      if (!model) return null
+      if (!model) return []
       const key = weaponModelKey(id)
       if (armory && key) {
         this.paintRequested.add(key)
         await Promise.race([armory.paintObject(key, model), deadline])
       }
       this.paintedObject(key, model)
-      return this.objectModels.prepare(this.painted.get(model) ?? model)
+      const out = [this.objectModels.prepare(this.painted.get(model) ?? model)]
+      if (id === this.flagId) out.push(...await this.prepareDressedFlags(id, key, model, deadline))
+      return out
     }))
-    return copies.filter((c): c is THREE.Object3D => c !== null)
+    return copies.flat().filter((c): c is THREE.Object3D => c !== null)
+  }
+
+  /**
+   * prepareDressedFlags: for each team whose flag this film places, the flag dressed with its
+   * banner and painted (`paintedObject` on the dressed source), waited for until linked, and one
+   * pool copy of it for the warm-up; bounded by `deadline` like the rest of `prepareModels`.
+   */
+  private async prepareDressedFlags(id: string, key: string | null, model: THREE.Object3D, deadline: Promise<null>): Promise<(THREE.Object3D | null)[]> {
+    const dressedLoaded = this.ctx.flagModelLoaded
+    if (!dressedLoaded) return []
+    const teams = [...new Set(this.flags.map((f) => f.carry.team))]
+    return Promise.all(teams.map(async (team) => {
+      const dressed = await Promise.race([dressedLoaded.call(this.ctx, id, team), deadline])
+      if (!dressed || dressed === model) return null
+      this.paintedObject(key, dressed)
+      const copy = this.painted.get(dressed)
+      if (copy) await Promise.race([this.copyReady.get(copy) ?? Promise.resolve(), deadline])
+      return this.objectModels.prepare(copy ?? dressed)
+    }))
   }
 
   /**
@@ -425,7 +450,12 @@ export class Objectives3dLayer implements ActionLayer3d {
       }
       this.painted.set(model, copy)
       const made = copy
-      if (linkThenShow(made, () => this.linkedCopies.add(made), false, 'objective-copy')) this.linkedCopies.add(made)
+      let linked!: () => void
+      this.copyReady.set(made, new Promise<void>((resolve) => { linked = resolve }))
+      if (linkThenShow(made, () => { this.linkedCopies.add(made); linked() }, false, 'objective-copy')) {
+        this.linkedCopies.add(made)
+        linked()
+      }
     }
     return this.linkedCopies.has(copy) ? copy : model
   }

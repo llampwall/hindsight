@@ -122,6 +122,8 @@ export interface ActionContext {
    * not known, null until the model is loaded (`weaponModels3d.flagModel`).
    */
   flagModel(id: string, team: number | null, ink: THREE.Color | null): THREE.Object3D | null
+  /** At load: `flagModel(id, team, ...)` once the model is loaded and its banner linked (`weaponModels3d.flagModelLoaded`). */
+  flagModelLoaded?(id: string, team: number | null): Promise<THREE.Object3D | null>
   /** The game's model of the grenade projectile of rank `rank` (to clone), null until it is loaded. */
   grenadeModel(rank: number): THREE.Object3D | null
   /** The game's model of a weapon's barrel projectile (library key `proj<id>`, to clone), null until it is loaded. */

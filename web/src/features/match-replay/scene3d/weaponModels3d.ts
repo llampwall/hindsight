@@ -225,6 +225,18 @@ export class WeaponModels {
     return key && model ? this.banners.dress(model, key, team, ink) : null
   }
 
+  /**
+   * flagModelLoaded: at load, `flagModel(id, team, ...)` once the model is loaded and the banner
+   * is linked (`FlagBanners.prepare`): the source later `flagModel` calls hand out; null without a
+   * model.
+   */
+  async flagModelLoaded(id: string, team: number | null): Promise<THREE.Object3D | null> {
+    const key = weaponModelKey(id)
+    if (!key || !(await this.modelLoaded(id))) return null
+    const model = this.byKey(key)
+    return model ? this.banners.prepare(model, key, team) : null
+  }
+
   /** spartan returns the skinned Spartan (to clone with `SkeletonUtils`, see `spartan3d`), null until it is there. */
   spartan(): THREE.Object3D | null {
     return this.byKey(SPARTAN_KEY)
