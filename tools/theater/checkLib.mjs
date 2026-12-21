@@ -1,0 +1,264 @@
+// SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+// checkLib.mjs — the pure parts of `theater.mjs check` (moves/checkMove.mjs), the builders' gates
+// as one command: which base the diff is taken from, which files changed, what class each one is
+// (web source or test, tools, Go package, registry), and the exact command line of each step.
+// No process is started here: git is a function the caller passes in ({ code, out } for an argv),
+// and the file system is read through the small listers the caller passes, so checkLib.test.mjs
+// drives every rule with fake git output.
+//
+// The rules each step encodes are the ones builders got wrong by hand (CLAUDE.md "Testing:
+// targeted only, never full", tools-common "Checks"):
+// - tsc runs the web's OWN install (web\node_modules\.bin\tsc.cmd, cwd web\, -p .), never npx and
+//   never from the checkout root: from a worktree root, npx found an older TypeScript in the main
+//   checkout's untracked node_modules and failed with a false TS5103 (2026-12-21).
+// - vitest is always `related --run <files>`, never a bare run: the changed web source files plus
+//   the changed test files, paths relative to web\.
+// - node --test always gets explicit file names (a directory argument is read wrongly here).
+// - go builds into a temp folder (a main package would leave its exe in the repo otherwise), vets,
+//   and tests ONLY with -run <names>: never a package-wide test.
+import path from 'node:path'
+
+/** The steps, in the order they run (docs before node: registry.test.mjs reads the fresh docs file). */
+export const STEPS = ['tsc', 'vitest', 'docs', 'node', 'go']
+
+/** Game-decoding Go code: a commit touching it needs a `Library-Finding:` trailer (CLAUDE.md). */
+export const DECODING_PREFIXES = [
+  'third_party/map-images/', 'third_party/files-reader/', 'third_party/film-decoder/',
+  'internal/meshbuild/', 'internal/mapmesh/', 'internal/weapons/', 'internal/weaponicons/', 'internal/build/',
+]
+
+/** The files `moves --md` generates docs/theater-moves.md from. */
+const REGISTRY_RE = /^tools\/theater\/(registry\.mjs|toolMoves\.mjs|moves\/[^/]+\.mjs)$/
+
+const WEB_CODE_RE = /\.(ts|tsx|js|jsx|mjs|cjs)$/
+const WEB_TEST_RE = /\.(test|spec)\.(ts|tsx|js|jsx|mjs|cjs)$/
+
+const slash = (p) => String(p).replace(/\\/g, '/')
+const lines = (s) => String(s ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+
+/** Parses --skip <a,b>: { skip: Set } or { error }. */
+export function parseSkip(value) {
+  const skip = new Set()
+  if (value == null) return { skip }
+  for (const w of String(value).split(',').map((x) => x.trim().toLowerCase()).filter(Boolean)) {
+    if (!STEPS.includes(w)) return { error: `--skip takes ${STEPS.join(',')} (got "${w}")` }
+    skip.add(w)
+  }
+  return { skip }
+}
+
+/** The local git config key that names an integration branch to diff against instead of origin/main. */
+export const BASE_CONFIG_KEY = 'theater.checkBase'
+
+/**
+ * The base the diff is taken from. <git>(argv) -> { code, out (stdout), err (stderr) }. An explicit --base is used as it is
+ * (`--base HEAD` means nothing committed has changed). Without one, when HEAD is a merge: its
+ * first parent (the merge's own diff). Otherwise: the merge-base with the integration branch the
+ * local git config names (`git config theater.checkBase <branch>`, when set), else the merge-base
+ * with origin/main (the point this branch left it: a diff against origin/main's tip would list
+ * main's own later changes as ours). A config value that is not a commit here is refused, never
+ * passed over for origin/main: a silent other base would check the wrong files.
+ * Returns { ref, sha, how } or { error }.
+ */
+export function resolveBase(git, explicit = null) {
+  const verify = (ref) => {
+    const r = git(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])
+    return r.code === 0 ? lines(r.out)[0] ?? null : null
+  }
+  if (explicit) {
+    const sha = verify(explicit)
+    if (!sha) return { error: `--base ${explicit} is not a commit here` }
+    return { ref: explicit, sha, how: `--base ${explicit}` }
+  }
+  // HEAD is a merge (it has a second parent): check what the merge brought in, the first-parent
+  // diff, so a lead checking its own merge needs no --base.
+  if (verify('HEAD^2')) {
+    const sha = verify('HEAD^1')
+    if (sha) return { ref: 'HEAD^1', sha, how: 'HEAD is a merge: its first parent (what the merge brought in)' }
+  }
+  const mergeBase = (branch, why) => {
+    const r = git(['merge-base', 'HEAD', branch])
+    const sha = r.code === 0 ? lines(r.out)[0] : null
+    if (!sha) return { error: `git merge-base HEAD ${branch} failed: ${lines(r.err || r.out).at(-1) ?? `exit ${r.code}`}` }
+    return { ref: sha, sha, how: `merge-base HEAD ${branch}${why}` }
+  }
+  // `git config --get` exits 1 when the key is unset: then origin/main.
+  const conf = git(['config', '--get', BASE_CONFIG_KEY])
+  const configured = conf.code === 0 ? lines(conf.out)[0] ?? null : null
+  if (configured) {
+    if (!verify(configured)) return { error: `git config ${BASE_CONFIG_KEY} names ${configured}, which is not a commit here: fix the setting or pass --base <ref>` }
+    return mergeBase(configured, ` (git config ${BASE_CONFIG_KEY})`)
+  }
+  if (verify('origin/main')) return mergeBase('origin/main', '')
+  return { error: `origin/main does not exist here and git config ${BASE_CONFIG_KEY} is unset: pass --base <ref>` }
+}
+
+/**
+ * The changed files, repo-relative with forward slashes, sorted: the committed diff from <base> to
+ * HEAD, plus (unless committedOnly) the uncommitted ones: staged, unstaged and untracked. Deleted
+ * files are listed too (a deleted web file still means tsc must run); the steps keep the ones that
+ * still exist where they need a file. Returns { files } or { error }.
+ */
+export function changedFiles(git, base, { committedOnly = false } = {}) {
+  const asks = [['diff', '--name-only', '--no-renames', base, 'HEAD']]
+  if (!committedOnly) {
+    asks.push(['diff', '--name-only', '--no-renames', 'HEAD'])
+    asks.push(['ls-files', '--others', '--exclude-standard'])
+  }
+  const out = new Set()
+  for (const a of asks) {
+    const r = git(a)
+    if (r.code !== 0) return { error: `git ${a.join(' ')}: ${lines(r.err || r.out).at(-1) ?? `exit ${r.code}`}` }
+    for (const f of lines(r.out)) out.add(slash(f))
+  }
+  return { files: [...out].sort() }
+}
+
+/**
+ * The changed files by class. <exists>(rel) says whether a file is still there.
+ * { web: every web/ file (outside node_modules), webCode: existing web source files (not tests),
+ *   webTests: existing web test files, tools: every tools/ file, toolsMjs: existing tools .mjs,
+ *   goFiles: existing .go files, registry: the registry files among them }
+ */
+export function classify(files, exists = () => true) {
+  const c = { web: [], webCode: [], webTests: [], tools: [], toolsMjs: [], goFiles: [], registry: [] }
+  for (const raw of files) {
+    const f = slash(raw)
+    if (f.startsWith('web/') && !f.includes('/node_modules/')) {
+      c.web.push(f)
+      if (WEB_CODE_RE.test(f) && exists(f)) (WEB_TEST_RE.test(f) ? c.webTests : c.webCode).push(f)
+    }
+    if (f.startsWith('tools/')) {
+      c.tools.push(f)
+      if (f.endsWith('.mjs') && exists(f)) c.toolsMjs.push(f)
+    }
+    if (REGISTRY_RE.test(f) && !f.endsWith('.test.mjs')) c.registry.push(f)
+    if (f.endsWith('.go') && exists(f) && !/(^|\/)(testdata|vendor|node_modules)\//.test(f)) c.goFiles.push(f)
+  }
+  return c
+}
+
+/**
+ * The touched Go packages, grouped by the Go module each lives in (third_party/* are modules of
+ * their own: the root module cannot build them). <isModule>(dirRel) says whether dirRel ('' is
+ * the checkout root) holds a go.mod; <hasBuildable>(dirRel) whether the package has a non-test
+ * .go file (`go build` refuses a test-only package; vet still checks it).
+ * Returns [{ module, pkgs: ['./x/y'], build: ['./x/y'], decoding: ['x/y'] }], modules sorted.
+ */
+export function goPackages(goFiles, isModule, hasBuildable = () => true) {
+  const byModule = new Map()
+  for (const f of goFiles) {
+    const dir = path.posix.dirname(slash(f))
+    const pkgDir = dir === '.' ? '' : dir
+    let mod = pkgDir
+    while (mod !== '' && !isModule(mod)) mod = path.posix.dirname(mod) === '.' ? '' : path.posix.dirname(mod)
+    const rel = mod === '' ? pkgDir : pkgDir.slice(mod.length + 1)
+    const pkg = rel === '' ? '.' : `./${rel}`
+    if (!byModule.has(mod)) byModule.set(mod, { module: mod, pkgs: new Set(), build: new Set(), decoding: new Set() })
+    const m = byModule.get(mod)
+    m.pkgs.add(pkg)
+    if (hasBuildable(pkgDir)) m.build.add(pkg)
+    if (DECODING_PREFIXES.some((p) => `${pkgDir}/`.startsWith(p))) m.decoding.add(pkgDir)
+  }
+  return [...byModule.values()]
+    .sort((a, b) => a.module.localeCompare(b.module))
+    .map((m) => ({ module: m.module, pkgs: [...m.pkgs].sort(), build: [...m.build].sort(), decoding: [...m.decoding].sort() }))
+}
+
+/** Every *.test.mjs node --test runs: the ones in tools/, tools/theater/ and tools/theater/moves/ (repo-relative, sorted). <list>(dirRel) -> file names. */
+export function nodeTestFiles(list) {
+  const out = []
+  for (const dir of ['tools', 'tools/theater', 'tools/theater/moves']) {
+    for (const name of list(dir) ?? []) if (name.endsWith('.test.mjs')) out.push(`${dir}/${name}`)
+  }
+  return out.sort()
+}
+
+/** The web-relative paths vitest related takes: the changed sources, then the changed tests. */
+export function vitestFiles(c) {
+  return [...c.webCode, ...c.webTests].map((f) => f.slice('web/'.length))
+}
+
+/**
+ * One step's commands: [{ label, cwd (repo-relative, '' the root), file, args, env? }]. `file` and
+ * `args` are what is spawned; a .cmd is run through `cmd.exe /d /s /c` by the caller (Node will
+ * not spawn a .cmd directly). Paths in args are relative to cwd.
+ */
+export function commandsFor(step, { c, goMods = [], goRun = null, testFiles = [], goOut = null, node = 'node' }) {
+  const win = (p) => p.replace(/\//g, '\\')
+  if (step === 'tsc') return [{ label: 'tsc', cwd: 'web', file: win('node_modules/.bin/tsc.cmd'), args: ['--noEmit', '-p', '.'] }]
+  if (step === 'vitest') return [{ label: 'vitest related', cwd: 'web', file: win('node_modules/.bin/vitest.cmd'), args: ['related', '--run', ...vitestFiles(c), '--maxWorkers=2'] }]
+  if (step === 'docs') return [{ label: 'moves --md', cwd: '', file: node, args: [win('tools/theater.mjs'), 'moves', '--md'] }]
+  if (step === 'node') {
+    return [
+      // node --check: one file per call (a syntax error in a file no test imports still shows).
+      ...c.toolsMjs.map((f) => ({ label: `node --check ${f}`, cwd: '', file: node, args: ['--check', win(f)] })),
+      ...(testFiles.length ? [{ label: 'node --test', cwd: '', file: node, args: ['--test', ...testFiles.map(win)] }] : []),
+    ]
+  }
+  if (step === 'go') {
+    const env = { GOMAXPROCS: '4' }
+    const out = []
+    for (const m of goMods) {
+      const at = m.module || '.'
+      if (m.build.length) out.push({ label: `go build (${at})`, cwd: m.module, file: 'go', args: ['build', '-o', `${goOut}${path.sep}`, ...m.build], env })
+      out.push({ label: `go vet (${at})`, cwd: m.module, file: 'go', args: ['vet', ...m.pkgs], env })
+      if (goRun) out.push({ label: `go test -run (${at})`, cwd: m.module, file: 'go', args: ['test', ...m.pkgs, '-run', goRun, '-count=1'], env })
+    }
+    return out
+  }
+  throw new Error(`no step ${step}`)
+}
+
+/**
+ * Whether a step runs, and why not: null when it runs, else the SKIP reason.
+ * <c> the classes, <goMods> goPackages' answer, <skip> the --skip set.
+ */
+export function skipReason(step, { c, goMods, skip }) {
+  if (skip.has(step)) return '--skip'
+  if (step === 'tsc') return c.web.length ? null : 'no web/ file changed'
+  if (step === 'vitest') return c.webCode.length || c.webTests.length ? null : 'no web source or test changed'
+  if (step === 'docs') return c.registry.length ? null : 'the registry did not change'
+  if (step === 'node') return c.tools.length ? null : 'no tools/ file changed'
+  if (step === 'go') return goMods.length ? null : 'no Go package changed'
+  return `no step ${step}`
+}
+
+/**
+ * The web lockfile check, run before any web step: `npm ci --dry-run` reads package.json against
+ * package-lock.json and refuses when they disagree, in about a second, writing nothing. A lockfile
+ * missing entries made every worktree's `npm ci` fail (2026-12-21, @emnapi for rolldown's wasm binding).
+ */
+export const LOCKFILE_CHECK = { label: 'npm ci --dry-run', cwd: 'web', file: 'npm.cmd', args: ['ci', '--dry-run', '--ignore-scripts', '--no-audit', '--no-fund'] }
+
+/** From `npm ci --dry-run`'s output: null when package.json and the lockfile agree, else what is missing or wrong. */
+export function lockfileDisagreement(out) {
+  const text = String(out ?? '')
+  if (!/can only install packages when your package\.json and package-lock\.json/.test(text)) return null
+  const what = text.split(/\r?\n/).map((l) => l.replace(/^npm error\s*/, '').trim()).filter((l) => /^(Missing|Invalid):/.test(l))
+  return what.length ? what.join('; ') : 'package.json and package-lock.json disagree'
+}
+
+/** A command line as printed: the file and its args, an arg with a space or quote quoted. */
+export function commandLine(cmd) {
+  const q = (a) => (/[\s"']/.test(a) ? `"${a.replace(/"/g, '\\"')}"` : a)
+  return `${cmd.cwd ? `(in ${cmd.cwd}) ` : ''}${[cmd.file, ...cmd.args].map(q).join(' ')}`
+}
+
+/** The last <n> non-empty lines of a step's output. */
+export function tail(text, n = 12) {
+  return String(text ?? '').split(/\r?\n/).filter((l) => l.trim()).slice(-n)
+}
+
+/** The table: one row per step, PASS / FAIL / SKIP (why), ms. Rows: [{ step, result, ms, why }]. */
+export function checkTable(rows) {
+  const w = Math.max(4, ...rows.map((r) => r.step.length))
+  const out = [`${'step'.padEnd(w)}  result  ${'ms'.padStart(7)}  detail`]
+  for (const r of rows) out.push(`${r.step.padEnd(w)}  ${r.result.padEnd(6)}  ${String(r.ms ?? 0).padStart(7)}  ${r.why ?? ''}`.trimEnd())
+  return out
+}
+
+/** The exit code: 7 when any row FAILs, else 0. */
+export function checkCode(rows) {
+  return rows.some((r) => r.result === 'FAIL') ? 7 : 0
+}
