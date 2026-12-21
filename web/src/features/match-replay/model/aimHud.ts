@@ -197,9 +197,10 @@ export function aimHudAt(doc: ReplayDocumentReady, xuid: string, frame: number, 
   // no scope whatever weapon is stowed and whatever the film's zoom says.
   const gameScope = zoom.shownLevel > 0 && zoom.amount > 0 && gameScopeDrawn(labelKey)
   // The hip reticle keeps its size while zoomed: its CUI screen sizes it from the fov-adjusted aim and
-  // bloom cones (`fovadjustedaimassist_` / `fovadjustedbloom_adjustedconeincanvasunits`), and how the
-  // exe adjusts them for the zoomed field is not decoded (`reticleCones`). BLOCKED on that decode; the
-  // hand 30 % shrink of the smart links it replaced was not game data.
+  // bloom cones (`fovadjustedaimassist_` / `fovadjustedbloom_adjustedconeincanvasunits`). A cone whose
+  // weap ui flag is set keeps the unzoomed field (`reticleCones`, CONFIRMED); the others project
+  // through the zoomed field after a zoom divisor that is not decoded, so no zoomed field is passed
+  // yet. BLOCKED on that decode; the hand 30 % shrink of the smart links it replaced was not game data.
   const bloom = bloomFractionAt(doc, xuid, frame, weaponId, reticleScreenOf(labelKey ?? undefined)?.weapon)
   return { zoom, gameScope, reticleShown: true, sprint: sprintAt(doc, xuid, frame), bloom }
 }

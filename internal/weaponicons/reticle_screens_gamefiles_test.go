@@ -27,7 +27,8 @@ func TestReticleScreensFromGame(t *testing.T) {
 	n, _, err := buildReticleScreens(context.Background(), ix, out)
 	// 127 before the grenade slot screen; it adds dd5dbc0a, 09904c52, 3b705542, 839cb492, 69c64b2c and
 	// 0afb6816 with its six further frames (libtool bitmap: 7 records); db0acc6b was already written.
-	if err != nil || n != 139 {
+	// 141 with the HUD wires screen 7f222033 (format 9: its bitmaps 11a040bc and 707fe9a9).
+	if err != nil || n != 141 {
 		t.Fatalf("build: %d files, %v", n, err)
 	}
 	blob, err := os.ReadFile(filepath.Join(out, ReticleScreensName))
@@ -59,12 +60,24 @@ func TestReticleScreensFromGame(t *testing.T) {
 	if br.Screen != "9bbb23ec" || br.AimAssistPixels != [2]float64{20, 70} || br.BloomPixels != [2]float64{20, 30} || br.UIFlags != 0x20 || br.AutoaimAngle != 0.038397245 {
 		t.Errorf("BR75 fields %+v", br)
 	}
+	// The ui flags at weap +0xbe4 over the whole class: bit 5 (0x20, Don't animate Aim Assist) and bit
+	// 4 (0x10, Don't animate bloom) keep a cone at the unzoomed field (web reticleCones).
+	wantAim := map[string]bool{"hinf_br75": true, "hinf_s7_sniper": true, "hinf_energy_sword": true, "hinf_m41_spnkr": true, "hinf_fuel_rod_spnkr": true}
+	wantBloom := map[string]bool{"hinf_energy_sword": true, "hinf_m41_spnkr": true, "hinf_fuel_rod_spnkr": true}
+	for key, w := range r.Weapons {
+		if got := w.UIFlags&0x20 != 0; got != wantAim[key] {
+			t.Errorf("%s: aim cone flag %v, want %v (ui flags %#x)", key, got, wantAim[key], w.UIFlags)
+		}
+		if got := w.UIFlags&0x10 != 0; got != wantBloom[key] {
+			t.Errorf("%s: bloom cone flag %v, want %v (ui flags %#x)", key, got, wantBloom[key], w.UIFlags)
+		}
+	}
 	if len(br.Spec.Nodes) != 12 {
 		t.Errorf("BR75 own elements %d, want 12", len(br.Spec.Nodes))
 	}
 	// The bitmaps the weapons' hip and scope screens and the shield screen draw (99 written, plus 27
 	// further frames of their sprite sets), and the template's kill burst.
-	if len(r.Bitmaps) != 139 || r.Bitmaps["707a0e95#3"] != "reticle-707a0e95-3.png" || r.Bitmaps["eb1ce02e"] != "ReticleKillBurst.png" || r.Bitmaps["ea77a829"] != "reticle-ea77a829.png" {
+	if len(r.Bitmaps) != 141 || r.Bitmaps["707a0e95#3"] != "reticle-707a0e95-3.png" || r.Bitmaps["eb1ce02e"] != "ReticleKillBurst.png" || r.Bitmaps["ea77a829"] != "reticle-ea77a829.png" {
 		t.Errorf("bitmaps %v", r.Bitmaps)
 	}
 	// Every weap family of the registry but the unarmed one (the Fusion Coil included).

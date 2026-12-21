@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { addLinearLight, boostTexels, DEFAULT_VFOV_RAD, encodeLight, evalExpression, evalTrack, modulateTexels, parseReticleScreens, quadAlpha, quadContentSize,reticleCones, reticlePrims, reticleScreenOf, RETICLE_BODY, scopeScreenOf, setReticleScreens, sprintSettleMs, type Argb, type ReticleMoment, type ReticlePrim, type ReticleScreens, type SpecPart } from './reticleScreens'
+import { addLinearLight, boostTexels, DEFAULT_VFOV_RAD, encodeLight, evalExpression, evalTrack, modulateTexels, parseReticleScreens, quadAlpha, quadContentSize,reticleCones, reticlePrims, reticleScreenOf, RETICLE_BODY, scopeScreenOf, setReticleScreens, sprintSettleMs, UI_FLAG_AIM_HELD, UI_FLAG_BLOOM_HELD, type Argb, type ReticleMoment, type ReticlePrim, type ReticleScreens, type SpecPart } from './reticleScreens'
 import { hitTickAt, killMarkAt } from './hud3d_logic'
-import { verticalFovOf } from './fovLogic'
+import { verticalFovOf, zoomedVerticalFovOf } from './fovLogic'
 import { hudOpacityContext } from './hudOpacity'
 
 // The screens are read from the user's install by the HUD build (reticle-screens.json, Go
@@ -61,6 +61,24 @@ describe.skipIf(!served)('reticleScreens (the served screens)', () => {
     const c = reticleCones(ma40, DEFAULT_VFOV_RAD)
     expect(c.aim).toBeCloseTo(77.7, 1)
     expect(c.bloom).toBeCloseTo(12.95, 1)
+  })
+
+  it('keeps a cone whose ui flag is set at the unzoomed field while zoomed, and projects the others through the zoomed one', () => {
+    // A 1.6x sight at 108 on 16:9 (`zoomedVerticalFovOf`).
+    const zoomed = (zoomedVerticalFovOf(108, 1.6, 16 / 9) * Math.PI) / 180
+    // The BR75 sets Don't animate Aim Assist (0x20): its aim cone is 57 at the hip and zoomed.
+    expect(br75.weapon.uiFlags & UI_FLAG_AIM_HELD).toBe(UI_FLAG_AIM_HELD)
+    expect(reticleCones(br75.weapon, DEFAULT_VFOV_RAD, 0, zoomed).aim).toBeCloseTo(reticleCones(br75.weapon, DEFAULT_VFOV_RAD).aim, 6)
+    expect(reticleCones(br75.weapon, DEFAULT_VFOV_RAD, 0, zoomed).aim).toBeCloseTo(57.0, 1)
+    // The MA40 sets neither flag and has no bounds: zoomed, both its cones span more of the canvas.
+    const ma40 = reticleScreenOf('hinf_ma40_ar')!.weapon
+    expect(ma40.uiFlags & (UI_FLAG_AIM_HELD | UI_FLAG_BLOOM_HELD)).toBe(0)
+    const hip = reticleCones(ma40, DEFAULT_VFOV_RAD)
+    const z = reticleCones(ma40, DEFAULT_VFOV_RAD, 0, zoomed)
+    const ratio = Math.tan(DEFAULT_VFOV_RAD / 2) / Math.tan(zoomed / 2)
+    expect(z.aim).toBeCloseTo(hip.aim * ratio, 6)
+    expect(z.bloom).toBeCloseTo(hip.bloom * ratio, 6)
+    expect(z.aim).toBeGreaterThan(hip.aim)
   })
 
   it('draws the BR75 at rest as its 4K screenshot: four 32-unit ticks 12 units out, four arcs, no hit or kill', () => {

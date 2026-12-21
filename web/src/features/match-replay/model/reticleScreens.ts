@@ -365,18 +365,35 @@ export function markerScreen(): ReticleScreen | null {
  * 2 atan(tan(h / 2) / aspect), h the user's horizontal field `0x1405db7b0` (0x14236b3c0..0x14236b444).
  * So a flagged cone (the BR75's aim cone, flag 0x20) is held at the unzoomed drawn field.
  *
- * INFERRED: [0x28c] is 1 on a 16:9 viewport (the x scale is the aspect correction), and the zoomed
- * case is left out: with the ui flag `Don't animate Aim Assist` (0x20) clear the exe divides the
- * autoaim angle by 0x14049b57c (the zoom magnification, not decoded) before projecting
- * (0x140613d38..0x140613d6c); the hip reticle is drawn at the unzoomed field, where it is 1.
+ * `vfovRad` is the unzoomed drawn vertical field and `zoomedVfovRad` the zoomed one
+ * (`zoomedVerticalFovOf`; the same as `vfovRad` at the hip). A cone whose ui flag is set
+ * (`UI_FLAG_BLOOM_HELD`, `UI_FLAG_AIM_HELD`, the byte `uiFlags` the HUD set reads from weap +0xbe4)
+ * projects through `vfovRad` at every zoom; a cone whose flag is clear projects through
+ * `zoomedVfovRad`. In the installed build (reticle-screens.json, every weapon family): the aim flag
+ * 0x20 is set on the BR75, S7, Energy Sword, M41 and Fuel Rod; the bloom flag 0x10 on the Energy
+ * Sword, M41 and Fuel Rod.
+ *
+ * INFERRED: [0x28c] is 1 on a 16:9 viewport (the x scale is the aspect correction). OPEN: with the
+ * aim flag clear the exe also divides the autoaim angle by 0x14049b57c (the zoom magnification, not
+ * decoded) before projecting (0x140613d38..0x140613d6c); that division is not applied here, so the
+ * HUD passes no zoomed field yet (`aimHudAt`) and every cone draws at the hip field.
  */
-export function reticleCones(w: WeaponReticle, vfovRad: number, error = 0): { aim: number; bloom: number } {
-  const span = (halfAngle: number) => (CANVAS_H * Math.tan(halfAngle)) / Math.tan(vfovRad / 2)
+export function reticleCones(w: WeaponReticle, vfovRad: number, error = 0, zoomedVfovRad = vfovRad): { aim: number; bloom: number } {
+  const span = (halfAngle: number, held: boolean) => (CANVAS_H * Math.tan(halfAngle)) / Math.tan((held ? vfovRad : zoomedVfovRad) / 2)
   const bound = (v: number, [min, max]: [number, number]) => (min > 0 || max > 0 ? Math.min(Math.max(v, min), max) : v)
   const [lo, hi] = w.errorAngle ?? [0, 0]
   const f = Math.min(1, Math.max(0, error))
-  return { aim: bound(span(w.autoaimAngle / 2), w.aimAssistPixels), bloom: bound(span(lo + (hi - lo) * f), w.bloomPixels) }
+  const flags = w.uiFlags ?? 0
+  return {
+    aim: bound(span(w.autoaimAngle / 2, (flags & UI_FLAG_AIM_HELD) !== 0), w.aimAssistPixels),
+    bloom: bound(span(lo + (hi - lo) * f, (flags & UI_FLAG_BLOOM_HELD) !== 0), w.bloomPixels),
+  }
 }
+
+/** weap +0xbe4 bit 4, "Don't animate bloom": the bloom cone keeps the unzoomed field (read at 0x140615140). */
+export const UI_FLAG_BLOOM_HELD = 0x10
+/** weap +0xbe4 bit 5, "Don't animate Aim Assist": the aim cone keeps the unzoomed field (read at 0x140613c78). */
+export const UI_FLAG_AIM_HELD = 0x20
 
 /**
  * normalizedBloom: the screen's `normalizedbloom` at the barrel's error fraction `error`: (angle -
