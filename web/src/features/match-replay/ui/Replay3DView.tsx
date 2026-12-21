@@ -42,6 +42,7 @@ import { LOAD_STALL_MS, LoadProgress3d, phaseSeconds, sceneLoadSignal, type Lear
 import { reportClientError } from '@/lib/clientLog'
 import { clearFreshRetry, notePageLoad, retryOnFreshPage } from './freshPageRetry3d'
 import { LoadProfile3d } from './loadProfile3d'
+import { installLayersHook } from './layersHook'
 import { missingTexturesSince } from '../scene3d/missingTextures3d'
 import { FreezeWatch3d } from './freezeWatch3d'
 import { diagnostics, whileDiagnostics } from '../settings/diagnostics3d'
@@ -809,6 +810,8 @@ export const Replay3DView = memo(function Replay3DView({
   // The players' nameplates (card and emblem images), fetched and decoded in the background while the
   // match loads, so the HUD's card (`FollowedNameplate3d`) is whole when it first shows. Never blocks the load.
   useEffect(() => { void loadNameplates(doc.matchId) }, [doc.matchId])
+  // The layer registry for tools (`window.__it3dLayers`, `theater.mjs layers`), while the 3D view is mounted.
+  useEffect(() => installLayersHook(), [])
   // The HUD's size container is the view's box (CSS px, below): the export HUD sizes its em on it.
   const viewHeightRef = useRef(box.height)
   viewHeightRef.current = box.height

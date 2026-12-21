@@ -37,6 +37,7 @@ import { cameraScriptHost, scriptPlayback, setScriptPlaybackTime, stopScript } f
 import { GOTO_DEFAULT_DIST, gotoFramePose } from '../features/match-replay/scene3d/replayCamera3d'
 import { headingOf, LOOK_BODY_HEIGHT, LOOK_CHEST_SHARE, LOOK_DETONATION_EXTENT, LOOK_DETONATION_LEAD_S, LOOK_SHOT_LEAD_S, lookObjectsOf, runLook, settleFrames, type LookResolved, type LookVec3 } from '../features/match-replay/scene3d/cameraLook3d'
 import { useScoreboardHold } from './useScoreboardHold'
+import { timelineShown, uiHidden, usePageSwitch } from '../features/match-replay/model/pageSwitch'
 import { readReplayScoreboard } from '../features/match-replay/model/replayScoreboardLogic'
 import { ReplayScoreboardOverlay } from '../features/match-replay/ui/ReplayScoreboardOverlay'
 import { useCameraChoice } from './useCameraChoice'
@@ -554,7 +555,11 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
   // Windowed, the strip and the bar sit above and below the scene; in fullscreen they are laid
   // over it and auto-hide.
   const chrome = usePlayerChromeVisibility({ overlay: fullscreen.active, menuOpen, scrubbing })
-  const chromeClass = `bc-chrome ${chrome.visible ? '' : 'bc-hidden'}`
+  // "UI hidden" (`model/pageSwitch`, the tools' `page-chrome` layer and `clean`) hides the strip and
+  // the bar the way the idle hide does, whatever the auto-hide says; the page puts it back on close.
+  const chromeHidden = usePageSwitch(uiHidden)
+  useEffect(() => () => { uiHidden.reset(); timelineShown.reset() }, [])
+  const chromeClass = `bc-chrome ${chrome.visible && !chromeHidden ? '' : 'bc-hidden'}`
 
   // The top strip content. `playerTopParts` formats the match date with `toLocaleDateString`;
   // memoize it on its inputs, not per render of this screen.
