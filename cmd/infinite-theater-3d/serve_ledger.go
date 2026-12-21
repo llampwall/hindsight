@@ -312,6 +312,7 @@ func buildLedgerWithHeader(doc *replay.ReplayDocument, highlights []contextJSON,
 	b.weaponChanges()
 	b.pickups()
 	b.zooms()
+	b.hands()
 	b.deaths(kills, deaths)
 	b.kills(kills)
 	b.medals(medals, kills)
