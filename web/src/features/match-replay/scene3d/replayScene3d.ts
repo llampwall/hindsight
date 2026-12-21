@@ -96,7 +96,7 @@ import { FREE_CAMERA_SETTLE_FRAMES, glOcclusionOps, PlayerQueries } from './play
 import { CAPSULE_POINT_COUNT, MAX_SAMPLE_POINTS, OcclusionTrack, resetCensusSums, samplePoints, weaponFarEnd, type OcclusionCensus, type OcclusionRayStats } from './playerOcclusion3d'
 import { AVATAR_RADIUS } from './outline3d'
 import { loadOutlinePatterns } from './outlinePatterns3d'
-import { resolutionPixelRatio, screenPixelRatio, SettledResize } from './settledResize3d'
+import { resolutionPixelRatio, screenPixelRatio, SettledResize, sizeComposerToBuffer } from './settledResize3d'
 import { GpuTimer } from './gpuTimer3d'
 import { BACK_FACE_NAME } from './backFaces3d'
 import { buildDepthPrepass, DEPTH_PREPASS_NAME, type DepthPrepass } from './depthPrepass3d'
@@ -2623,6 +2623,8 @@ export class ReplayScene3d implements Replay3DExportSource {
       this.refreshHudLight()
     },
   )
+  /** The renderer's CSS size, read when the pixel ratio changes (`sizeComposerToBuffer`). */
+  private readonly ratioCssSize = new THREE.Vector2()
   /** The last `hudLight` call of each source, so a settled resize can lay it again. */
   private readonly hudLightArgs = new Map<HudLightSource, { canvas: HTMLCanvasElement; over: Element; gain: number; cover: HTMLCanvasElement | null; linear: LinearPlacement | null }>()
   private refreshHudLight(): void {
@@ -3157,7 +3159,9 @@ export class ReplayScene3d implements Replay3DExportSource {
     const ratio = resolutionPixelRatio(cssHeight, screenRatio, this.resolutionCapHeight)
     if (ratio !== this.renderer.getPixelRatio()) {
       this.renderer.setPixelRatio(ratio)
-      this.post.composer.setPixelRatio(ratio)
+      // The composer follows the buffer's whole size, never CSS size x ratio (`sizeComposerToBuffer`).
+      const css = this.renderer.getSize(this.ratioCssSize)
+      sizeComposerToBuffer(this.post.composer, css.x, css.y, ratio)
     }
     return k
   }
