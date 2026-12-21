@@ -88,6 +88,7 @@ import { cq, NAV_TEXT_EM_PER_SIZE, NAV_WIDGET_K, navpointDistanceText, tintFilte
 import { DOCK_CENTER_X, DOCK_CENTER_Y, gameClampPoint } from './padNavpointMath3d'
 import { dockEase, dockSlot, insideZone, ZONE_LABEL_TEXT, zoneTextStateFor } from './zoneDock3d'
 import { METER_STEPS, meterMaskUrl, meterStep, readMeterSource } from './zoneMeter3d'
+import { markLabelKind } from '../ui/hudPaintKinds'
 
 const HUD_SET = '/static/weapons-assets/halo_infinite/hud/'
 
@@ -335,7 +336,11 @@ export class ObjectiveNavpoints3dLayer implements ActionLayer3d {
           label.style.display = 'block'
           box.appendChild(label)
         }
-        out.push(box)
+        // In a root of the waypoint's own kind, as `markerOf` lays it out (the freeze watch's name).
+        const point = markLabelKind(document.createElement('div'), 'navpoint')
+        point.style.cssText = 'width:0;height:0;'
+        point.appendChild(box)
+        out.push(point)
       }
     }
     return out
@@ -364,7 +369,7 @@ export class ObjectiveNavpoints3dLayer implements ActionLayer3d {
   private markerOf(key: string, style: ObjectiveNavpointStyle, carrier = false): Marker {
     let m = this.markers.get(key)
     if (m) return m
-    const point = document.createElement('div')
+    const point = markLabelKind(document.createElement('div'), 'navpoint')
     // The HUD Marker Opacity setting (`navpointOpacity`), live through its document token.
     point.style.cssText = `width:0;height:0;opacity:${navpointOpacityCss()};`
     // The scaled box (`navpointScaleAt`), about the anchor: the Label's own element carries the

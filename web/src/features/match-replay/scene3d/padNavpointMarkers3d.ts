@@ -98,6 +98,7 @@ import {
   type NavpointTier,
 } from './padNavpoint3d'
 import { frameToMs } from '@/lib/replay/replayLogic'
+import { markLabelKind } from '../ui/hudPaintKinds'
 
 /**
  * One navpoint UI unit as a share of the view height. The navpoint's units are those of a
@@ -444,7 +445,7 @@ export class PadNavpoints3dLayer implements ActionLayer3d {
 
   /** buildMarker makes one marker's element and its DOM (the icon) once. */
   private buildMarker(spot: PadSpot, icon: { url: string; mirrored: boolean }, style: NavpointStyle): Marker {
-    const point = document.createElement('div')
+    const point = markLabelKind(document.createElement('div'), 'padNavpoint')
     point.style.cssText = `width:0;height:0;opacity:${navpointOpacityCss()};`
 
     // The icon box, centred on the anchor (no screen offset, R3.3). The CSS2DRenderer centres the
@@ -473,7 +474,7 @@ export class PadNavpoints3dLayer implements ActionLayer3d {
    * distance.
    */
   private buildPower(spot: PadSpot, style: NavpointStyle, badge: NavpointBadge, item?: { icon?: { url: string; mirrored: boolean }; sprite?: BadgeSprite; upTier: NavpointTier; docks: boolean }): Marker {
-    const point = document.createElement('div')
+    const point = markLabelKind(document.createElement('div'), 'padNavpoint')
     point.style.cssText = `width:0;height:0;opacity:${navpointOpacityCss()};`
     // Centred on the anchor, like the item icon (no screen offset on the icon group, R3.3).
     const box = document.createElement('div')

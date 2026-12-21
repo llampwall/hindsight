@@ -38,6 +38,24 @@ const namedOwn = (kind: string) => kind.includes('.') || kind.startsWith('hud-')
 /** namedKind: a kind the unwarmed list can name (a class, a data-hud attribute, or a named ancestor). */
 export const namedKind = (kind: string) => namedOwn(kind) || kind.includes('<')
 
+/**
+ * The world labels' kinds (`labelRenderer3d`): a label's root is appended to the bare label layer
+ * at its first visible frame, so without its own attribute every one was named `div<div.absolute`
+ * (the renderer's host). Each layer marks its label roots, and its warm samples, with its own.
+ */
+export const LABEL_KIND = {
+  navpoint: 'data-hud-navpoint',
+  ping: 'data-hud-ping',
+  teamMark: 'data-hud-team-mark',
+  padNavpoint: 'data-hud-pad-navpoint',
+} as const
+
+/** markLabelKind: `el` carries the world label kind `kind` (`LABEL_KIND`); returns `el`. */
+export function markLabelKind<E extends Element>(el: E, kind: keyof typeof LABEL_KIND): E {
+  el.setAttribute(LABEL_KIND[kind], '')
+  return el
+}
+
 const warmed = new Set<string>()
 
 /** noteWarmed: every element of `roots` (roots included) counts as warmed from now on. */

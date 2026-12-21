@@ -22,6 +22,7 @@ import type * as THREE from 'three'
 
 import { HUD_FONT_FAMILY } from '../ui/hudFonts'
 import { Label } from './labelRenderer3d'
+import { markLabelKind } from '../ui/hudPaintKinds'
 
 /** How long after a teammate's last damage dealt or taken his "!" shows (ms). A stand-in, NOT GAME DATA. */
 export const ENGAGED_MS = 2000
@@ -111,7 +112,7 @@ export interface MarkLabel {
 
 /** makeMark creates a hidden marker label for a player of team color `color`, added to `scene`. */
 export function makeMark(scene: THREE.Object3D, color: string): MarkLabel {
-  const point = document.createElement('div')
+  const point = markLabelKind(document.createElement('div'), 'teamMark')
   point.style.cssText = 'width:0;height:0;pointer-events:none;'
   const shape = document.createElement('div')
   // Under the name: the tag is centered on the same point, its text about 13 px tall.
