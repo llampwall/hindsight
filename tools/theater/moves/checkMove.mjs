@@ -14,7 +14,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { takeOpt } from '../toolMoves.mjs'
-import { changedFiles, checkCode, checkTable, classify, commandLine, commandsFor, dataRoots, docsOutcome, findGatedInput, findingsMissing, GATED_GROUPS, gatedPlan, goAbsentReason, goConstInt, goPackages, leadingVersion, LOCKFILE_CHECK, lockfileDisagreement, nodeTestFiles, parseSkip, resolveBase, sameText, skipReason, STEPS, tail } from '../checkLib.mjs'
+import { changedFiles, checkCode, checkTable, treeLeftovers, classify, commandLine, commandsFor, dataRoots, docsOutcome, findGatedInput, findingsMissing, GATED_GROUPS, gatedPlan, goAbsentReason, goConstInt, goPackages, leadingVersion, LOCKFILE_CHECK, lockfileDisagreement, nodeTestFiles, parseSkip, resolveBase, sameText, skipReason, STEPS, tail } from '../checkLib.mjs'
 
 const USAGE = 'check [--base <ref>] [--go-run \'<test names>\'] [--skip tsc,vitest,docs,node,go] [--committed] [--keep-docs]'
 
@@ -103,6 +103,8 @@ export default [
       '      and tools\\theater\\moves\\ named one by one, when anything under tools/ changed), go (go build -o <temp>,',
       '      go vet, and go test -run <--go-run> -count=1 only when --go-run is given, per Go module, GOMAXPROCS=4;',
       '      a reminder when the package is game-decoding code: its commit needs a Library-Finding: trailer).',
+      '      The tree is read before and after: an empty file a step left is removed (a tree row names it),',
+      '      any other path changed during the run FAILs the check, named.',
       '      Everything runs hidden at BelowNormal priority. No app.',
     ],
     drill: { needs: 'none', run: async (ctx) => {
@@ -165,6 +167,7 @@ export default [
       const gated = gatedPlans(root, runs.vitest === null)
       const gatedNotes = gated.map((g) => ({ step: 'vitest', note: g.line }))
 
+      const treeBefore = porcelain(root)
       const rows = []
       for (const step of STEPS) {
         if (runs[step] !== null) {
@@ -219,6 +222,13 @@ export default [
         }
         rows.push({ step, result: failed ? 'FAIL' : 'PASS', ms: Date.now() - t0, why })
         if (step === 'vitest') rows.push(...gatedNotes)
+      }
+      // The tree as the check found it: a zero-byte file a step left is removed, anything else FAILs.
+      const left = treeLeftovers(treeBefore, porcelain(root), (rel) => { try { return fs.statSync(path.join(root, rel)).size } catch { return null } })
+      for (const rel of left.remove) fs.rmSync(path.join(root, rel), { force: true })
+      if (left.remove.length || left.changed.length) {
+        const parts = [...(left.remove.length ? [`removed ${left.remove.length} empty file(s) a step left: ${left.remove.join(', ')}`] : []), ...(left.changed.length ? [`changed during the check: ${left.changed.join(', ')}`] : [])]
+        rows.push({ step: 'tree', result: left.changed.length ? 'FAIL' : 'PASS', ms: 0, why: parts.join('; ') })
       }
       console.log('')
       console.log(checkTable(rows).join('\n'))

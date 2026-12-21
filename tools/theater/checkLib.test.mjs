@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { changedFiles, checkCode, checkTable, chunkArgs, classify, commandsFor, dataRoots, docsOutcome, findGatedInput, findingsMissing, GATED_GROUPS, gatedPlan, goAbsentReason, goConstInt, goPackages, leadingVersion, lockfileDisagreement, nodeTestFiles, parseSkip, resolveBase, sameText, skipReason, STEPS, vitestFiles, writeIfChanged } from './checkLib.mjs'
+import { changedFiles, checkCode, checkTable, chunkArgs, classify, commandsFor, dataRoots, docsOutcome, findGatedInput, findingsMissing, GATED_GROUPS, gatedPlan, goAbsentReason, goConstInt, goPackages, leadingVersion, lockfileDisagreement, nodeTestFiles, parseSkip, resolveBase, sameText, skipReason, STEPS, treeLeftovers, vitestFiles, writeIfChanged } from './checkLib.mjs'
 
 /** A fake git: <answers> maps an argv joined by spaces to its stdout; anything else exits 1. */
 const fakeGit = (answers) => (args) => {
@@ -305,4 +305,13 @@ test('a merge brings its own Library-Finding trailers: only commits without one 
   const commits = [{ sha: 'a1', body: 'fix(x): y\n\nLibrary-Finding: none\n' }, { sha: 'b2', body: 'feat(x): z\n' }]
   assert.deepEqual(findingsMissing(commits).map((c) => c.sha), ['b2'])
   assert.deepEqual(findingsMissing([commits[0]]), [])
+})
+
+test('treeLeftovers: an empty file a run left is removed, any other new entry is named', () => {
+  const before = ' M tools/a.mjs\n?? notes.txt'
+  const after = ' M tools/a.mjs\n?? notes.txt\n?? slotBackdrop.test.ts\n?? web/out.log\n M docs/theater-moves.md'
+  const sizes = { 'slotBackdrop.test.ts': 0, 'web/out.log': 12 }
+  assert.deepEqual(treeLeftovers(before, after, (f) => sizes[f] ?? null), { remove: ['slotBackdrop.test.ts'], changed: ['?? web/out.log', ' M docs/theater-moves.md'] })
+  assert.deepEqual(treeLeftovers(before, before, () => 0), { remove: [], changed: [] })
+  assert.deepEqual(treeLeftovers('', '?? x.ts', () => 0), { remove: ['x.ts'], changed: [] })
 })
