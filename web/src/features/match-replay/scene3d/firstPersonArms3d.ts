@@ -49,7 +49,6 @@ import { rigGripOf, type ViewGrip } from './viewGrip3d'
 import { ArmPieces3d, type ArmIndex } from './armPieces3d'
 import { muzzleWorldPose, muzzlePose, muzzlePoseCamera, muzzleLocalPose, type MuzzleLocal } from './muzzleRig3d'
 import type { Dress, SpartanArmory } from './armory3d'
-import type { CoatPaint } from './armorCoat3d'
 import { RigPreparation3d } from './rigPreparation3d'
 import type { BakedLight } from './bakedLightShader'
 import { assignPlayerProbe, assignPlayerProbes, playerReflectionVariant, standardMaterials, withReflection, type CarriedReflection } from './playerProbe3d'
@@ -1177,27 +1176,25 @@ export class FirstPersonArms3d {
   }
 
   /**
-   * compilePaintStates links, for the load's warm-up (its `stateCompiles`), painted copies of each
-   * loaded rig (`RigPaint3d.holdPrograms`) covering every player's prepared coat: the rig's own parts
-   * and one copy per distinct program among all players' arm pieces, kept for the session. A follow
-   * in first person on ANY prepared player then finds every program of its paint in three's cache
-   * and puts it on that frame. Null when no rig has a prepared coat yet.
+   * compilePaintStates makes, for the load's warm-up (its `stateCompiles`), every prepared player's
+   * painted copies of each loaded rig (`RigPaint3d.holdPrograms`: his coat over the rig's parts and
+   * his arm pieces), links them in every state a follow uses and leaves them on hidden stand-ins
+   * the warm-up's render draws (`releasePaintStandIns` after it). A follow in first person on ANY
+   * prepared player then puts those same copies on, with nothing to build, link or set up. Null
+   * when no rig has a prepared coat yet.
    */
   compilePaintStates(): Promise<void> | null {
     const linking: Promise<void>[] = []
     for (const [file, entry] of this.entries) {
       if (!entry) continue
-      const prepared = this.preparation.prepared(file)
-      if (prepared.length === 0) continue
-      // The players' coats share the rig's own materials (first one wins) and add each one's pieces.
-      const coat = new Map<THREE.Material, CoatPaint>()
-      for (const p of prepared) for (const [m, paint] of p.coat) if (!coat.has(m)) coat.set(m, paint)
-      const pieces = [...new Set(prepared.flatMap((p) => p.pieces))]
-      const p = this.paint.holdPrograms(file, entry.root, coat, pieces)
+      const p = this.paint.holdPrograms(file, entry.root, this.preparation.prepared(file))
       if (p) linking.push(p)
     }
     return linking.length > 0 ? Promise.all(linking).then(() => undefined) : null
   }
+
+  /** releasePaintStandIns: the warm-up has drawn the held paint (`compilePaintStates`): its stand-ins leave the rigs. */
+  releasePaintStandIns(): void { this.paint.releaseStandIns() }
 
   /** preparedCharmCopies: every charm copy `prepareCharms` hung on the loaded rigs (hidden or shown). */
   preparedCharmCopies(): THREE.Object3D[] {
