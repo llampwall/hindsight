@@ -147,14 +147,24 @@ export function linkThenShow(object: THREE.Object3D, show: () => void, alone = f
   noteLateObject(object, warmDrawn.has(object), undefined, origin)
   const compiled = compileLate(object, alone)
   if (!compiled) return true
-  void compiled.then(show)
+  void compiled.then(() => drawThenShow(object, show))
   return false
 }
 
 /**
+ * drawThenShow: a linked late object is drawn once while still hidden (`drawLate`: the scene pass's
+ * buffer and the exposure meter's target), then shown, in the same task its link settles in. Linked,
+ * its program still built a D3D executable at its first draw into each target format.
+ */
+function drawThenShow(object: THREE.Object3D, show: () => void): void {
+  drawLate([object])
+  show()
+}
+/**
  * The scene's draw-once for objects made after the warm-up: draws the live scene a single time with
  * only `objects` shown (everything else hidden, the lights kept: the same program keys), into the
- * buffer the scene pass draws into next, one pixel. A linked program's first draw still builds the
+ * buffer the scene pass draws into next, one pixel, and once into the exposure meter's target (`lateDraw3d`);
+ * `linkThenShow` runs it before `show`. A linked program's first draw still builds the
  * D3D executable for its draw state (`warmDrawn`); this pays it while the object is hidden.
  */
 type LateDrawer = (objects: readonly THREE.Object3D[]) => void
