@@ -976,7 +976,7 @@ export const Replay3DView = memo(function Replay3DView({
         {/* How much of the HUD each view draws: `hudLevelOf` (first person all, third person no aim, free view score and feed, 2D score). */}
         {/* `hideHud` hides it with CSS and keeps it mounted: nothing it draws is made again after. */}
         {/* Mounted from the warm-up on (`hudMounted`), under the pre-game page, at the first-person level until ready. */}
-        {hudMounted && active && pov && <div style={{ display: hideHud ? 'none' : 'contents' }}><ReplayHud3d doc={doc} xuid={pov} frameRef={hudFrameRef} locale={locale} kills={action.kills} nameOfXuid={action.nameOfXuid} playWindow={playWindow} timeLimitMs={timeLimitMs} sceneRef={hudGuard.ref} hud={ready ? hudLevelOf(view, mode) : 'full'} callouts={callouts} /></div>}
+        {hudMounted && active && pov && <div style={{ display: hideHud ? 'none' : 'contents' }}><ReplayHud3d doc={doc} xuid={pov} frameRef={hudFrameRef} locale={locale} kills={action.kills} nameOfXuid={action.nameOfXuid} playWindow={playWindow} timeLimitMs={timeLimitMs} sceneRef={hudGuard.ref} hud={ready ? hudLevelOf(view, mode) : 'full'} callouts={callouts} warmShield={!ready} /></div>}
         {surface.probe && (
           <button
             type="button"

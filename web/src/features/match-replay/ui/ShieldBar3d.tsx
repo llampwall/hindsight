@@ -70,6 +70,37 @@ interface ShieldProps {
   /** The 3D view, which adds the screen's additive light (`hudLight('shield')`), at `hudAlpha`. */
   sceneRef?: RefObject<ReplayScene3d | null>
   hudAlpha?: number
+  /** Mounted during the load (`hudMountWarm`): paint `SHIELD_WARM_FRAMES` once, then the given state. */
+  warm?: boolean
+}
+
+/**
+ * The shield states painted once during the load (`ShieldScreen3d`'s `warm`): low (with its pulse),
+ * broken (its burst and frame flash), recharging and damaged, each at an age inside its animation,
+ * and the bloom they carry. Each is a new kind of draw for the bar's canvases at its first paint.
+ */
+export const SHIELD_WARM_FRAMES: readonly Pick<ShieldProps, 'fraction' | 'state' | 'flash' | 'chase' | 'health' | 'stateAgeMs'>[] = [
+  { fraction: 0.2, state: 'low', flash: 0.5, chase: 0.3, health: 1, stateAgeMs: 150 },
+  { fraction: 0, state: 'broken', flash: 0, chase: 0, health: 0.6, stateAgeMs: 100 },
+  { fraction: 0.5, state: 'recharging', flash: 0, chase: 0.5, health: 1, stateAgeMs: 300 },
+  { fraction: 0.7, state: 'damaged', flash: 0, chase: 0.9, health: 1, stateAgeMs: 50 },
+]
+
+/**
+ * useShieldWarmStep: the warm frame to paint (an index into `SHIELD_WARM_FRAMES`), advanced one per
+ * animation frame from the mount while `warm`; null once they are all painted, or without `warm`.
+ */
+export function useShieldWarmStep(warm: boolean): number | null {
+  const [step, setStep] = useState<number | null>(() => (warm && SHIELD_WARM_FRAMES.length > 0 ? 0 : null))
+  useEffect(() => {
+    if (step === null || typeof requestAnimationFrame !== 'function') {
+      if (step !== null) setStep(null)
+      return
+    }
+    const id = requestAnimationFrame(() => setStep((s) => (s === null || s + 1 >= SHIELD_WARM_FRAMES.length ? null : s + 1)))
+    return () => cancelAnimationFrame(id)
+  }, [step])
+  return step
 }
 
 /** The shield screen's data (the HUD set's `hud["9299c419"]`), null on a HUD set built before it. */
@@ -174,7 +205,12 @@ export function ShieldHud3d(props: ShieldProps & { legacyStyle: CSSProperties })
  * the curved reach of the empty-shield glow both come from the warp. The bloom follows the UI
  * Bloom setting (`useReplay3dUiBloom`, the game's default on).
  */
-export function ShieldScreen3d({ fraction, state, flash, chase, label, health = null, stateAgeMs = 0, sceneRef, hudAlpha = 1 }: ShieldProps) {
+export function ShieldScreen3d(props: ShieldProps) {
+  // During the load (`warm`), the states the opening frame does not show are painted first, one per
+  // animation frame (each its own raster), then the opening frame's own state is painted back.
+  const warmStep = useShieldWarmStep(props.warm === true)
+  const shown = warmStep === null ? props : { ...props, ...SHIELD_WARM_FRAMES[warmStep] }
+  const { fraction, state, flash, chase, label, health = null, stateAgeMs = 0, sceneRef, hudAlpha = 1 } = shown
   const ref = useRef<HTMLCanvasElement | null>(null)
   const lightRef = useRef<HTMLCanvasElement | null>(null)
   const [uiBloom] = useReplay3dUiBloom()
