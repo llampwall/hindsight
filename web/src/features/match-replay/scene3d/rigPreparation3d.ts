@@ -97,6 +97,19 @@ export class RigPreparation3d {
   }
 
   /**
+   * anyCoat: a coat prepared for rig file `file`, whichever player's (still his current dress),
+   * null with none: the paint's programs are the same for every player (`RigPaint3d.holdPrograms`).
+   */
+  anyCoat(file: string): Coat | null {
+    const armory = this.source.armory()
+    for (const [xuid, byFile] of this.coats) {
+      const e = byFile.get(file)
+      if (e && armory?.dress(xuid) === e.dress) return e.coat
+    }
+    return null
+  }
+
+  /**
    * abandon: the tracked player's prepared coat no longer covers the rig's materials — it no longer
    * applies, the coat recomputes at the switch.
    */

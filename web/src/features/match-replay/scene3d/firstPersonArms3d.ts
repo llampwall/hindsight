@@ -1175,6 +1175,23 @@ export class FirstPersonArms3d {
     return linking.length > 0 ? Promise.all(linking).then(() => undefined) : null
   }
 
+  /**
+   * compilePaintStates links, for the load's warm-up (its `stateCompiles`), one painted copy set of
+   * each loaded rig (`RigPaint3d.holdPrograms`, from any player's prepared coat), kept for the
+   * session: a first follow in first person then finds every program of its paint in three's cache
+   * and puts it on that frame. Null when no rig has a prepared coat yet.
+   */
+  compilePaintStates(): Promise<void> | null {
+    const linking: Promise<void>[] = []
+    for (const [file, entry] of this.entries) {
+      if (!entry) continue
+      const coat = this.preparation.anyCoat(file)
+      const p = coat ? this.paint.holdPrograms(file, entry.root, coat) : null
+      if (p) linking.push(p)
+    }
+    return linking.length > 0 ? Promise.all(linking).then(() => undefined) : null
+  }
+
   /** preparedCharmCopies: every charm copy `prepareCharms` hung on the loaded rigs (hidden or shown). */
   preparedCharmCopies(): THREE.Object3D[] {
     const out: THREE.Object3D[] = []
@@ -1324,6 +1341,7 @@ export class FirstPersonArms3d {
     this.gadget.dispose()
     this.preparation.dispose()
     this.paint.changePlayer()
+    this.paint.dispose()
     this.dressing.changePlayer()
     this.abort.abort()
     this.pieceLoader.dispose()
