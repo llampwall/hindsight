@@ -19,6 +19,7 @@ import type * as THREE from 'three'
 import { resolve } from '@/lib/api/client'
 import type { FirstDrawLog } from '../scene3d/firstDraws3d'
 import type { LateLinkLog } from '../scene3d/lateLinks3d'
+import { JsSampler } from './jsSampler3d'
 import { stepsSince } from './loadProfile3d'
 import { gpuNameOf, pageSystem } from './systemStamp3d'
 
@@ -69,6 +70,8 @@ export interface FreezeWatchOptions {
   /** performance.timeOrigin: page times to wall-clock milliseconds. */
   origin?: number
   observe?: boolean
+  /** The JS stack sampler; default `JsSampler.create()` when observing, none otherwise. */
+  sampler?: Pick<JsSampler, 'stacks' | 'dispose'> | null
 }
 
 export class FreezeWatch3d {
@@ -93,6 +96,8 @@ export class FreezeWatch3d {
   private dom: MutationObserver | null = null
   private readonly onVisibility = () => { if (document.visibilityState === 'hidden') this.hidden = true }
   private disposed = false
+  /** The JS stack sampler (Diagnostics on and the page's policy allows it), null otherwise. */
+  private readonly sampler: Pick<JsSampler, 'stacks' | 'dispose'> | null
 
   constructor(opts: FreezeWatchOptions = {}) {
     this.post = opts.post ?? postJson
@@ -100,6 +105,7 @@ export class FreezeWatch3d {
     this.origin = opts.origin ?? performance.timeOrigin
     this.id = `w${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
     if (opts.observe !== false) this.observeAll()
+    this.sampler = opts.sampler !== undefined ? opts.sampler : opts.observe !== false ? JsSampler.create() : null
     this.post('/api/freezes/watch', { id: this.id }, false)
     this.renew = setInterval(() => this.post('/api/freezes/watch', { id: this.id }, false), RENEW_MS)
   }
@@ -191,7 +197,19 @@ export class FreezeWatch3d {
     const e = this.open
     this.open = null
     if (!e || this.sent + this.queue.length >= MAX_PER_WATCH) return
-    this.queue.push(this.gather(e))
+    const record = this.gather(e)
+    this.queue.push(record)
+    // The JS stacks sampled inside it (jsSampler3d), added before the post (FLUSH_MS later): a long
+    // callback then names what ran in it, not just the render loop's minified name.
+    if (this.sampler) {
+      void this.sampler.stacks(e.start - 50, e.end + 50).then((stacks) => {
+        if (!stacks.length) return
+        record.jsStacks = stacks
+        const top = stacks[0]
+        const causes = record.causes as string[]
+        if (top.ms >= 100) causes.push(`js ${top.stack.slice(0, 3).join(' < ')} ${Math.round(top.ms)} ms`)
+      }).catch(() => undefined)
+    }
     if (!this.flushTimer) this.flushTimer = setTimeout(() => this.flush(false), FLUSH_MS)
   }
 
@@ -237,7 +255,12 @@ export class FreezeWatch3d {
     if (inspected) causes.push('devtools heap walk (theater.mjs heap)')
     if (seek) causes.push('seek')
     if (links.length) causes.push(`${links.length} late link${links.length > 1 ? 's' : ''} ${Math.round(links.reduce((a, l) => a + l.ms, 0))} ms`)
-    if (firstDraws.length) causes.push(`${firstDraws.length} first draw${firstDraws.length > 1 ? 's' : ''} (${firstDraws[0].material} into ${firstDraws[0].target}, new ${firstDraws[0].newIn})`)
+    // A first draw is a cause only when it ran inside the frozen frames; those in the second before are
+    // kept on their own line (`firstDrawsBefore`), never as the freeze's cause (2026-12-21: three draws
+    // 845 ms before a 448 ms freeze read as its cost).
+    const drawsIn = firstDraws.filter((d) => d.at >= from)
+    const drawsBefore = firstDraws.filter((d) => d.at < from)
+    if (drawsIn.length) causes.push(`${drawsIn.length} first draw${drawsIn.length > 1 ? 's' : ''} (${drawsIn[0].material} into ${drawsIn[0].target}, new ${drawsIn[0].newIn})`)
     const pools = objects.filter((o) => o.pool)
     if (pools.length) causes.push(`late pool ${pools[0].path}`)
     else if (objects.length) causes.push(`${objects.length} object${objects.length > 1 ? 's' : ''} made late`)
@@ -264,7 +287,8 @@ export class FreezeWatch3d {
       programs: [e.programsBefore, e.programsAfter],
       causes,
       lateLinks: links.slice(0, 12).map((l) => ({ at: round(l.at - e.start), ms: round(l.ms), material: l.material, path: l.path, target: l.target })),
-      firstDraws: firstDraws.slice(0, 24).map((d) => ({ at: round(d.at - e.start), ms: d.ms, filmS: d.filmS, material: d.material, path: d.path, target: d.target, layout: d.layout, mode: d.mode, newIn: d.newIn })),
+      firstDrawsBefore: drawsBefore.slice(-12).map((d) => ({ at: round(d.at - e.start), ms: d.ms, filmS: d.filmS, material: d.material, path: d.path, target: d.target, layout: d.layout, mode: d.mode, newIn: d.newIn })),
+      firstDraws: drawsIn.slice(0, 24).map((d) => ({ at: round(d.at - e.start), ms: d.ms, filmS: d.filmS, material: d.material, path: d.path, target: d.target, layout: d.layout, mode: d.mode, newIn: d.newIn })),
       lateObjects: objects.slice(0, 12).map((o) => ({ at: round(o.at - e.start), path: o.path, pool: o.pool })),
       longFrames: loafs.slice(0, 8).map((l) => ({
         at: round(l.startTime - e.start), ms: round(l.duration), blockingMs: round(l.blockingDuration ?? 0),
@@ -290,6 +314,7 @@ export class FreezeWatch3d {
       this.loafObserver?.disconnect()
       this.taskObserver?.disconnect()
       this.dom?.disconnect()
+      this.sampler?.dispose()
       // The first-draw watch follows the Diagnostics switch (`sessionRenderer3d`), not a view's life:
       // switched off here, a view's unmount left it off for every later match and clip (2026-12-20).
       document.removeEventListener('visibilitychange', this.onVisibility)

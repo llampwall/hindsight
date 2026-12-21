@@ -361,6 +361,12 @@ func (h serverHandlers) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.servesStatic(r) {
+		// With Diagnostics on, the page may run the JS Self-Profiling API (the freeze watch's stack
+		// sampler, jsSampler3d): a document needs this policy from its server to construct a Profiler.
+		// Off, nothing samples. A switch flipped while the page is open applies at its next load.
+		if h.diag != nil && h.diag.enabled() {
+			w.Header().Set("Document-Policy", "js-profiling")
+		}
 		if h.web != "" {
 			h.serveStaticDir(w, r)
 			return
