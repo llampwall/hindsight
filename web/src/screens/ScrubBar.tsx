@@ -40,6 +40,10 @@ export interface ScrubBarProps {
   /** A mark's click, with its first event (the page seeks, and frames it while Event follow is
    *  checked); absent: the mark seeks. */
   onPickEvent?: (event: PlayerEvent) => void
+  /** How many mark nodes the lane keeps from its first draw: at least as many as any lane the
+   *  viewer can switch to draws, so a lane switch (another followed player, the free camera) and
+   *  marks that arrive later only fill slots and paint no new element. */
+  markPool?: number
 }
 
 /** The bar's width in px, followed as it resizes; Infinity until measured (no grouping). */
@@ -87,14 +91,31 @@ function MarkArt({ mark, icon }: { mark: ScrubMark; icon: ArtSizes }) {
   return <i className={`bc-mark-glyph ${markGlyphClass(mark.style)}`} />
 }
 
-function Mark({ mark, icon, onScrub, onPick }: { mark: ScrubMark; icon: ArtSizes; onScrub: (frame: number) => void; onPick?: (event: PlayerEvent) => void }) {
+/** A mark slot's place: its row, of how many, and the row's own ink (`rowInk`). */
+interface Placed { mark: ScrubMark; row: number; rows: number; ink?: string }
+
+/**
+ * Mark — one slot of the lane's mark pool: a mark's button, or the same button hidden while the
+ * slot holds no mark. The slot is one element type either way, so React keeps its node.
+ */
+function Mark({ placed, icon, onScrub, onPick }: { placed: Placed | undefined; icon: ArtSizes; onScrub: (frame: number) => void; onPick?: (event: PlayerEvent) => void }) {
+  if (!placed) return <button type="button" tabIndex={-1} className="bc-scrub-mark" style={{ display: 'none' }} aria-hidden="true" />
+  const { mark, row, rows, ink } = placed
   const death = mark.style === 'death'
+  // The row's band of the lane (each row is an equal share, `.bc-tl-row`), inset as a mark sits
+  // in its row (`.bc-scrub-mark`: 2 px from the top, 3 px from the bottom).
+  const style = {
+    left: `${mark.fraction * 100}%`,
+    top: `calc(${(row * 100) / rows}% + 2px)`,
+    bottom: `calc(${((rows - 1 - row) * 100) / rows}% + 3px)`,
+    ...(ink ? { '--win': ink } : {}),
+  } as CSSProperties
   return (
     <button
       type="button"
       tabIndex={-1}
       className={`bc-scrub-mark bc-lane-mark${death ? ' bc-lane-mark-death' : ''}${mark.events.length > 1 ? ' bc-scrub-many' : ''}`}
-      style={{ left: `${mark.fraction * 100}%` }}
+      style={style}
       title={mark.title}
       aria-label={mark.title.replace(/\n/g, '; ')}
       onPointerDown={(event) => event.stopPropagation()}
@@ -105,7 +126,7 @@ function Mark({ mark, icon, onScrub, onPick }: { mark: ScrubMark; icon: ArtSizes
   )
 }
 
-export function ScrubBar({ doc, frame, events, kinds = [], dead = [], rowInk, onScrub, onScrubbingChange, onPickEvent }: ScrubBarProps) {
+export function ScrubBar({ doc, frame, events, kinds = [], dead = [], rowInk, onScrub, onScrubbingChange, onPickEvent, markPool = 0 }: ScrubBarProps) {
   const barRef = useRef<HTMLDivElement>(null)
   const dragging = useRef(false)
   const last = doc.frameCount - 1
@@ -153,6 +174,15 @@ export function ScrubBar({ doc, frame, events, kinds = [], dead = [], rowInk, on
   const height = laneHeight(Math.max(1, rows.length))
   const rowPx = height / Math.max(1, rows.length)
   const icon = laneArtSizes(rowPx)
+  // THE MARK POOL: every row's marks in row order, drawn into slots keyed by index. The pool only
+  // grows (to `markPool`, or past it when a lane draws more), so a lane switch reuses the nodes.
+  const placed = useMemo(
+    () => rows.flatMap((row, r) => row.marks.map((mark): Placed => ({ mark, row: r, rows: rows.length, ...(rowInk?.[row.kind] ? { ink: rowInk[row.kind] } : {}) }))),
+    [rows, rowInk],
+  )
+  const poolHigh = useRef(0)
+  poolHigh.current = Math.max(poolHigh.current, markPool, placed.length)
+  const slots = poolHigh.current
   const fraction = fractionAtFrame(frame, doc.frameCount)
   const pct = `${fraction * 100}%`
   const clock = formatClock(frameToMs(frame, doc))
@@ -187,10 +217,9 @@ export function ScrubBar({ doc, frame, events, kinds = [], dead = [], rowInk, on
       </div>
       <div className="bc-tl-lane">
         {rows.map((row) => (
-          <div key={row.kind} className="bc-tl-row" data-kind={row.kind} style={rowInk?.[row.kind] ? { '--win': rowInk[row.kind] } as CSSProperties : undefined}>
-            {row.marks.map((mark) => <Mark key={mark.key} mark={mark} icon={icon} onScrub={onScrub} onPick={onPickEvent} />)}
-          </div>
+          <div key={row.kind} className="bc-tl-row" data-kind={row.kind} style={rowInk?.[row.kind] ? { '--win': rowInk[row.kind] } as CSSProperties : undefined} />
         ))}
+        {Array.from({ length: slots }, (_, i) => <Mark key={i} placed={placed[i]} icon={icon} onScrub={onScrub} onPick={onPickEvent} />)}
         {dead.map((s) => (
           <i key={`d${s.from}`} className="bc-tl-dead" style={{ left: `${s.from * 100}%`, width: `${(s.to - s.from) * 100}%` }} />
         ))}

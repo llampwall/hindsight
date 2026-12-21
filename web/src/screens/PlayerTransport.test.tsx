@@ -9,7 +9,7 @@ import { buildDocumentTeamIdentity } from '../lib/replay/teamIdentityFromDocumen
 import { PlayerTransport } from './PlayerTransport'
 import { createFrameStore } from './playbackFrameStore'
 import { frameAt } from './scrubMath'
-import { leadFrame, playerEvents } from './scrubMarks'
+import { leadFrame, matchEvents, playerEvents } from './scrubMarks'
 import type { TimelineMarks } from './useTimelineMarks'
 import type { ReplayKill } from '../features/match-replay/model/killFeedLogic'
 import { framesPerSecond } from '../lib/replay/replayLogic'
@@ -328,6 +328,31 @@ it("draws the selected player's kill, death and medal marks, and changes them wi
   utils.rerender(<PlayerTransport {...({ ...baseProps(), events: playerEvents('B', markKills, markMedals, markName) } as any)} />)
   expect(kinds()).toEqual(['death', 'kill'])
   expect(screen.getByRole('button', { name: /^Kill: Alpha/ })).toBeInTheDocument()
+})
+
+it('a lane switch (another player, the free camera) reuses the mark nodes and adds none', () => {
+  const props = (events: unknown, viewpoint: string | null) => ({ ...baseProps(), kills: markKills, medals: markMedals, viewpoint, events }) as any
+  const { utils } = renderTransport(props(playerEvents('A', markKills, markMedals, markName), 'A'))
+  const nodes = () => [...utils.container.querySelectorAll('.bc-scrub-mark')]
+  const shown = () => nodes().filter((n) => (n as HTMLElement).style.display !== 'none').length
+  const first = nodes()
+  expect(shown()).toBeGreaterThan(1)
+  const lane = utils.container.querySelector('.bc-tl-lane')!
+  const added: Node[] = []
+  const observer = new MutationObserver((records) => {
+    for (const r of records) for (const n of r.addedNodes) if (n instanceof HTMLElement && n.matches('.bc-scrub-mark')) added.push(n)
+  })
+  observer.observe(lane, { childList: true, subtree: true })
+  utils.rerender(<PlayerTransport {...props(matchEvents(markKills, markMedals, markName), null)} />)
+  expect(shown()).toBeGreaterThan(1)
+  expect(screen.getByRole('button', { name: /^Kill: A > Bravo/ })).toBeInTheDocument()
+  utils.rerender(<PlayerTransport {...props(playerEvents('B', markKills, markMedals, markName), 'B')} />)
+  expect(shown()).toBeGreaterThan(1)
+  expect(screen.getByRole('button', { name: /^Kill: Alpha/ })).toBeInTheDocument()
+  observer.takeRecords().forEach((r) => r.addedNodes.forEach((n) => { if (n instanceof HTMLElement && n.matches('.bc-scrub-mark')) added.push(n) }))
+  observer.disconnect()
+  expect(added).toEqual([])
+  expect(nodes()).toEqual(first)
 })
 
 it('steps to the previous and next event from the bar buttons', () => {
