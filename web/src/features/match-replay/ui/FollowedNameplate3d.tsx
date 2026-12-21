@@ -48,6 +48,7 @@ export function NameplateCard({ plate, card, emblemSrc, atTop }: { plate: Namepl
   const emblem = emblemSrc ? { src: emblemSrc } : null
   const service = plate.serviceTag?.trim() ?? ''
   return <div data-hud-nameplate={plate.gamertag} style={{ position: 'absolute', left: `${L.left * 100}%`, ...(atTop ? { top: `${L.top * 100}%` } : { bottom: `${L.bottom * 100}%` }), height: cqh(h), width: cqh(h * aspect), lineHeight: 1, fontFamily: HUD_FONT_FAMILY, textShadow: 'none' }}>
+    <div style={{ position: 'absolute', inset: 0, background: L.backing }} />
     <img src={plate.image} alt="" draggable={false} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }} />
     {emblem && <img src={emblem.src} alt="" draggable={false} style={{ position: 'absolute', left: cqh(h * L.emblemInset), top: cqh(h * L.emblemInset), width: cqh(h * (1 - 2 * L.emblemInset)), height: cqh(h * (1 - 2 * L.emblemInset)) }} />}
     <div style={{ position: 'absolute', left: cqh(h * L.textLeft), right: cqh(h * 0.1), top: 0, bottom: 0, display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: cqh(h * L.tagEm * 0.15), whiteSpace: 'nowrap', overflow: 'hidden', color: plate.textColor || '#ffffff' }}>

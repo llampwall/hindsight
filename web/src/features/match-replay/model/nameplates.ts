@@ -155,8 +155,13 @@ export const NAMEPLATE_LAYOUT = {
   textLeft: 1.12,
   tagEm: 0.36,
   serviceEm: 0.24,
-  /** The service tag's opacity under the gamertag. */
-  serviceAlpha: 0.85,
+  /** The service tag's opacity under the gamertag: the game's nameplate screen (cusc 1980a5f8) sets
+   *  none on the service tag text or its parents, so it draws whole, like the gamertag. */
+  serviceAlpha: 1,
+  /** The panel the game draws under the card, the card's full size (cusc 1980a5f8 element @b7b0db:
+   *  the white 1x1 bitm ddcfa2a6 tinted argb(1, 0.169, 0.188, 0.224), sRGB like every CUI ink). It
+   *  shows wherever the card image is transparent. */
+  backing: '#2b3039',
 } as const
 
 /** The card's box in a view `w` x `h` (CSS or frame pixels), for the card image `card` when loaded,
@@ -182,6 +187,8 @@ export function paintNameplate(ctx: CanvasRenderingContext2D, plate: Nameplate, 
   ctx.shadowBlur = 0
   ctx.shadowColor = 'transparent'
   ctx.globalAlpha = 1
+  ctx.fillStyle = L.backing
+  ctx.fillRect(box.x, box.y, box.width, box.height)
   ctx.drawImage(card, box.x, box.y, box.width, box.height)
   const emblem = nameplateImage(plate.emblem)
   if (emblem) {
