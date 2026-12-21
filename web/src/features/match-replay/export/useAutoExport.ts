@@ -194,12 +194,17 @@ export function useAutoExport(o: AutoExportInputs): { state: AutoExportState | n
     }
   }
 
-  // THE STATE ITSELF IS A DEPENDENCY: the export reports its progress by changing it, and a
-  // change with no re-run would leave the run's word behind where it last was said.
+  // THE STATE ITSELF IS THE DEPENDENCY: the export reports its progress by changing it, and a
+  // change with no re-run would leave the run's word behind where it last was said. The export
+  // OBJECT is not one: `useReplayExport` builds a new one on every render, so an effect keyed on
+  // it ran after every render, and in `prepare`/`encode` it set a new `rendering` state each time,
+  // which rendered the page again: a render loop with no end from the run's first phase (the
+  // page's tree then died at the countdown, 2026-12-20). The state object changes only when the
+  // export sets it.
   const exportState = o.videoExport?.state
   useEffect(() => {
     if (parsed === null || 'error' in parsed || !startedRef.current) return
-    const st = o.videoExport?.state
+    const st = exportState
     if (!st) return
     if (st.phase === 'prepare' || st.phase === 'encode') {
       setState({ status: 'rendering', done: st.done, total: st.total })
@@ -208,7 +213,10 @@ export function useAutoExport(o: AutoExportInputs): { state: AutoExportState | n
     } else if (st.phase === 'failed') {
       setState({ status: 'failed', reason: st.message ?? 'export failed' })
     }
-  }, [parsed, o.videoExport, exportState, o.matchId])
+    // `deliver` reads the export through this render's `o` only once `done` is reached, and the
+    // upload guard keeps it a single call: the export's identity is deliberately not a dependency.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [parsed, exportState, o.matchId])
 
   // EVERY STEP IS SAID: the title and the console move with the pill, on each change.
   const text = state === null ? null : textOf(name, state)
