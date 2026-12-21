@@ -32,8 +32,8 @@ const RENEW_MS = 30_000
 const MAX_PER_WATCH = 300
 const LOAF_KEPT = 60
 const DOM_KEPT = 400
-/** First draws at least this slow go into a freeze's record. */
-const FIRST_DRAW_KEPT_MS = 20
+/** First draws this long before a freeze's start go into its record (their cost lands at a later sync call). */
+export const FIRST_DRAW_LEAD_MS = 1000
 
 type Post = (path: string, body: unknown, keepalive: boolean) => void
 
@@ -157,10 +157,8 @@ export class FreezeWatch3d {
   frame(now: number, filmFrame: number, frameMs: number): void {
     if (this.disposed) return
     try {
-      // The first-draw timer (firstDraws3d) runs while a freeze watch does; the session renderer
-      // that carries it can be made after the watch, so it is switched on here.
-      const firstDraws = typeof window !== 'undefined' ? window.__it3dFirstDraws : undefined
-      if (firstDraws && !firstDraws.on) firstDraws.setOn(true)
+      // The first-draw watch (firstDraws3d) is on with diagnostics from the session's start
+      // (`sessionRenderer3d`), so the warm-up's states count as warmed; nothing to switch here.
       const programs = this.programs()
       if (this.last !== null && !this.hidden) {
         const gap = now - this.last
@@ -213,8 +211,11 @@ export class FreezeWatch3d {
     const to = e.end + 50
     const ms = e.end - e.start
     const links = (w.__it3dLateLinks?.list ?? []).filter((l) => l.at >= from && l.at <= to)
-    // First draws in a new state inside the freeze, slowest first (the D3D executables ANGLE built).
-    const firstDraws = (w.__it3dFirstDraws?.list ?? []).filter((d) => d.at >= from && d.at <= to && d.ms >= FIRST_DRAW_KEPT_MS).sort((a, b) => b.ms - a.ms)
+    // First draws in a state the session never drew, in the freeze's frames and the second before it,
+    // in draw order. Their main-thread time is near zero: the D3D executable ANGLE builds for each
+    // lands at the page's next synchronous call, so they are kept by time, not by `ms` (the old
+    // 20 ms floor dropped every one, and each record said none).
+    const firstDraws = (w.__it3dFirstDraws?.list ?? []).filter((d) => d.at >= e.start - FIRST_DRAW_LEAD_MS && d.at <= to).sort((a, b) => a.at - b.at)
     const objects = (w.__it3dLateLinks?.objects ?? []).filter((o) => o.at >= from && o.at <= to)
     const loafs = this.loafs.filter((l) => l.startTime < e.end && l.startTime + l.duration > e.start)
     const tasks = this.tasks.filter((t) => t.startTime < e.end && t.startTime + t.duration > e.start)
@@ -236,7 +237,7 @@ export class FreezeWatch3d {
     if (inspected) causes.push('devtools heap walk (theater.mjs heap)')
     if (seek) causes.push('seek')
     if (links.length) causes.push(`${links.length} late link${links.length > 1 ? 's' : ''} ${Math.round(links.reduce((a, l) => a + l.ms, 0))} ms`)
-    if (firstDraws.length) causes.push(`${firstDraws.length} first draw${firstDraws.length > 1 ? 's' : ''} ${Math.round(firstDraws.reduce((a, d) => a + d.ms, 0))} ms (${firstDraws[0].material})`)
+    if (firstDraws.length) causes.push(`${firstDraws.length} first draw${firstDraws.length > 1 ? 's' : ''} (${firstDraws[0].material} into ${firstDraws[0].target}, new ${firstDraws[0].newIn})`)
     const pools = objects.filter((o) => o.pool)
     if (pools.length) causes.push(`late pool ${pools[0].path}`)
     else if (objects.length) causes.push(`${objects.length} object${objects.length > 1 ? 's' : ''} made late`)
@@ -263,7 +264,7 @@ export class FreezeWatch3d {
       programs: [e.programsBefore, e.programsAfter],
       causes,
       lateLinks: links.slice(0, 12).map((l) => ({ at: round(l.at - e.start), ms: round(l.ms), material: l.material, path: l.path, target: l.target })),
-      firstDraws: firstDraws.slice(0, 12).map((d) => ({ at: round(d.at - e.start), ms: d.ms, filmS: d.filmS, material: d.material, path: d.path, target: d.target, layout: d.layout, mode: d.mode, newIn: d.newIn })),
+      firstDraws: firstDraws.slice(0, 24).map((d) => ({ at: round(d.at - e.start), ms: d.ms, filmS: d.filmS, material: d.material, path: d.path, target: d.target, layout: d.layout, mode: d.mode, newIn: d.newIn })),
       lateObjects: objects.slice(0, 12).map((o) => ({ at: round(o.at - e.start), path: o.path, pool: o.pool })),
       longFrames: loafs.slice(0, 8).map((l) => ({
         at: round(l.startTime - e.start), ms: round(l.duration), blockingMs: round(l.blockingDuration ?? 0),
