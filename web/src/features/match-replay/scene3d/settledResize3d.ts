@@ -109,5 +109,39 @@ export const RESOLUTION_3D_CAP: Record<Resolution3d, number | null> = { native: 
  */
 export function resolutionPixelRatio(cssHeight: number, ratio: number, capHeight: number | null): number {
   if (capHeight === null || cssHeight <= 0) return ratio
-  return Math.min(ratio, capHeight / cssHeight)
+  // A hair over the exact quotient, so the renderer's floored buffer height lands on `capHeight`
+  // itself: 1080 / 1079.7 x 1079.7 can come out 1079.9999..., a 1079-row buffer.
+  return Math.min(ratio, (capHeight + 1e-6) / cssHeight)
+}
+
+/**
+ * bufferPixels: the drawing buffer's whole size for a CSS box at `ratio`, as `WebGLRenderer.setSize`
+ * makes it (floored), at least 1x1.
+ */
+export function bufferPixels(cssWidth: number, cssHeight: number, ratio: number): { w: number; h: number } {
+  return { w: Math.max(1, Math.floor(cssWidth * ratio)), h: Math.max(1, Math.floor(cssHeight * ratio)) }
+}
+
+/** The part of the post composer `sizeComposerToBuffer` drives. */
+export interface SizedComposer {
+  setPixelRatio(ratio: number): void
+  setSize(width: number, height: number): void
+}
+const composersAtOne = new WeakSet<SizedComposer>()
+
+/**
+ * sizeComposerToBuffer sizes the post composer (its two targets and every pass) to the drawing
+ * buffer's whole size (`bufferPixels`), in device pixels at pixel ratio 1. The composer's own sizing
+ * multiplies a CSS size by the ratio unrounded: a 1079.7 px tall box at the 1080p cap made every
+ * target 1920.54x1080.30, and the depth of field's first play drew into a new 1921x1080 target the
+ * warm-up never drew. Its ratio is set to 1 once (each `setPixelRatio` resizes every target).
+ */
+export function sizeComposerToBuffer(composer: SizedComposer, cssWidth: number, cssHeight: number, ratio: number): { w: number; h: number } {
+  const size = bufferPixels(cssWidth, cssHeight, ratio)
+  if (!composersAtOne.has(composer)) {
+    composersAtOne.add(composer)
+    composer.setPixelRatio(1)
+  }
+  composer.setSize(size.w, size.h)
+  return size
 }

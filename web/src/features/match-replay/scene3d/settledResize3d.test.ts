@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it } from 'vitest'
-import { resolutionPixelRatio, screenPixelRatio, SettledResize, type ResizeTimers } from './settledResize3d'
+import { bufferPixels, resolutionPixelRatio, screenPixelRatio, SettledResize, sizeComposerToBuffer, type ResizeTimers } from './settledResize3d'
 
 function fakeTimers() {
   let next = 1
@@ -80,5 +80,27 @@ describe('resolutionPixelRatio', () => {
 
   it('never raises the ratio: a CSS box already smaller than the cap is left alone', () => {
     expect(resolutionPixelRatio(600, 1, 1080)).toBe(1)
+  })
+})
+
+describe('sizeComposerToBuffer', () => {
+  it('sizes every target whole at a 1079.7 px tall box under the 1080p cap', () => {
+    const cssW = 1920.24
+    const cssH = 1079.7
+    const ratio = resolutionPixelRatio(cssH, 1.25, 1080)
+    expect(ratio).toBeGreaterThan(1)
+    expect(bufferPixels(cssW, cssH, ratio)).toEqual({ w: 1920, h: 1080 })
+    const calls: string[] = []
+    const composer = { setPixelRatio: (r: number) => calls.push(`ratio ${r}`), setSize: (w: number, h: number) => calls.push(`size ${w}x${h}`) }
+    expect(sizeComposerToBuffer(composer, cssW, cssH, ratio)).toEqual({ w: 1920, h: 1080 })
+    // The ratio goes to 1 once; later sizes only resize.
+    sizeComposerToBuffer(composer, cssW, cssH, ratio)
+    expect(calls).toEqual(['ratio 1', 'size 1920x1080', 'size 1920x1080'])
+    for (const c of calls.filter((line) => line.startsWith('size'))) expect(c).not.toMatch(/\./)
+  })
+
+  it('floors as the renderer does, never below one pixel', () => {
+    expect(bufferPixels(800.6, 450.4, 1.5)).toEqual({ w: 1200, h: 675 })
+    expect(bufferPixels(0, 0, 1)).toEqual({ w: 1, h: 1 })
   })
 })
