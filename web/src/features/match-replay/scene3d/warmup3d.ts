@@ -48,6 +48,12 @@ type WarmupObjects = {
    * shield shells lit, their noise textures bound: `withShellsLit`).
    */
   withLit?: (render: () => void) => void
+  /**
+   * Draws the scene once as the exposure meter does (its target's format, lighting only:
+   * `AutoExposure3d.warmDraw`), inside the warm-up's draw, so whatever can enter the meter's view later
+   * has drawn into its format. Every object the warm-up draws is unculled there, so out-of-view ones count.
+   */
+  meterWarm?: () => void
 }
 
 /**
@@ -190,7 +196,10 @@ async function compileAndLoad(
     const removeProxies = shadowProxies(scene, casters.hidden)
     const lit = objects.withLit ?? ((render: () => void) => render())
     try {
-      withVisibleObjects([...roots, ...detaches, ...casters.visible, ...pools], () => objects.outline.withPreparedSubjects(objects.avatars.map((a) => a.group), (plan) => lit(() => {
+      // Every visible object unculled as well (`withUnculled`): a map piece out of the warm-up camera's
+      // view was compiled but never drawn, and its first draw in a target format (the composer's
+      // buffer, the exposure meter's) came when it entered the view (Live Fire 0:35, 2026-12-20).
+      withVisibleObjects([...roots, ...detaches, ...casters.visible, ...pools], () => withUnculled(scene, () => objects.outline.withPreparedSubjects(objects.avatars.map((a) => a.group), (plan) => lit(() => {
         renderer.shadowMap.needsUpdate = true
         plan('whole')
         // The scene pass draws into the composer's read buffer, and the two buffers trade places
@@ -199,7 +208,10 @@ async function compileAndLoad(
         // shell into EffectComposer.rt2, Aquarius 0:08, wmxaeg9fe45ks-3: 593 ms). The second
         // render goes into the other buffer; the order is put back after.
         const first = composer.readBuffer
-        withOneInstance(pools, () => composer.render())
+        withOneInstance(pools, () => {
+          composer.render()
+          objects.meterWarm?.()
+        })
         const swap = composer.readBuffer === first && typeof composer.swapBuffers === 'function'
         if (swap) composer.swapBuffers()
         try {
@@ -208,7 +220,7 @@ async function compileAndLoad(
             composer.render()
           })
         } finally { if (swap) composer.swapBuffers() }
-      })))
+      }))))
     } finally {
       removeProxies()
       for (const source of detaches) scene.remove(source)
@@ -387,6 +399,24 @@ export function withOneInstance(pools: readonly THREE.Object3D[], render: () => 
     }
   }
   try { render() } finally { for (const r of restore) r() }
+}
+
+/**
+ * withUnculled renders with every visible object under `root` drawn whatever the camera sees
+ * (`frustumCulled` off; hidden subtrees are left alone and stay hidden), then restores the flags.
+ */
+export function withUnculled(root: THREE.Object3D, render: () => void): void {
+  const culled: THREE.Object3D[] = []
+  const visit = (object: THREE.Object3D) => {
+    if (!object.visible) return
+    if (object.frustumCulled) {
+      object.frustumCulled = false
+      culled.push(object)
+    }
+    for (const child of object.children) visit(child)
+  }
+  visit(root)
+  try { render() } finally { for (const object of culled) object.frustumCulled = true }
 }
 
 /** Renders the prepared objects and restores their visibility and frustum culling. */
