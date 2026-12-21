@@ -14,9 +14,9 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { takeOpt } from '../toolMoves.mjs'
-import { LOCKFILE_CHECK, STEPS, changedFiles, checkCode, checkTable, classify, commandLine, commandsFor, goPackages, lockfileDisagreement, nodeTestFiles, parseSkip, resolveBase, skipReason, tail } from '../checkLib.mjs'
+import { LOCKFILE_CHECK, STEPS, changedFiles, checkCode, checkTable, classify, commandLine, commandsFor, docsOutcome, goAbsentReason, goPackages, lockfileDisagreement, nodeTestFiles, parseSkip, resolveBase, sameText, skipReason, tail } from '../checkLib.mjs'
 
-const USAGE = 'check [--base <ref>] [--go-run \'<test names>\'] [--skip tsc,vitest,docs,node,go] [--committed]'
+const USAGE = 'check [--base <ref>] [--go-run \'<test names>\'] [--skip tsc,vitest,docs,node,go] [--committed] [--keep-docs]'
 
 /** Runs one command from checkLib.commandsFor: { code, out }. A .cmd goes through cmd.exe /d /s /c. */
 function runCommand(root, cmd) {
@@ -50,7 +50,7 @@ export function porcelain(root) {
 export default [
   {
     name: 'check',
-    args: "[--base <ref>] [--go-run '<test names>'] [--skip tsc,vitest,docs,node,go] [--committed]",
+    args: "[--base <ref>] [--go-run '<test names>'] [--skip tsc,vitest,docs,node,go] [--committed] [--keep-docs]",
     does: "the builders' gates as one command, on the checkout the tool lives in: from the files changed since the base (default: when HEAD is a merge, its first parent; else the merge-base with an integration branch set in git config theater.checkBase, else with origin/main; plus uncommitted ones unless --committed), web\\'s own tsc and vitest related, moves --md when the registry changed, node --check and node --test with every tools test named, go build (temp output) and vet per touched package, go test only with --go-run",
     verdict: "a table, one row per step: PASS, FAIL (the failing command) or SKIP (why), with its ms; exit 7 when any step fails, 2 when web deps or git are missing, 1 on a bad option",
     detail: [
@@ -58,7 +58,8 @@ export default [
       '      prints the base and the changed files by class, then each step\'s command line and the tail of',
       '      its output, then the table. Steps: tsc (web\\node_modules\\.bin\\tsc.cmd --noEmit -p ., cwd web\\,',
       '      when any web/ file changed), vitest (related --run <changed web sources and tests> --maxWorkers=2),',
-      '      docs (moves --md when the registry changed; says when docs/theater-moves.md needs committing),',
+      '      docs (moves --md when the registry changed; a stale reference FAILs and is put back unless --keep-docs,',
+      '      so a check leaves the checkout as it found it),',
       '      node (node --check each touched tools .mjs, node --test every *.test.mjs in tools\\, tools\\theater\\',
       '      and tools\\theater\\moves\\ named one by one, when anything under tools/ changed), go (go build -o <temp>,',
       '      go vet, and go test -run <--go-run> -count=1 only when --go-run is given, per Go module, GOMAXPROCS=4;',
@@ -80,6 +81,7 @@ export default [
       const goRun = takeOpt(argv, 'go-run')
       const skipOpt = takeOpt(argv, 'skip')
       const committedOnly = takeOpt(argv, 'committed', { value: false })
+      const keepDocs = takeOpt(argv, 'keep-docs', { value: false })
       if (argv.length) { console.log(`FAIL unknown words "${argv.join(' ')}"; usage: ${USAGE}`); return 1 }
       const { skip, error: skipError } = parseSkip(skipOpt)
       if (skipError) { console.log(`FAIL ${skipError}`); return 1 }
@@ -101,6 +103,8 @@ export default [
       console.log(`changed: ${changed.files.length} files (web ${c.web.length}, tools ${c.tools.length}, go packages ${goMods.reduce((n, m) => n + m.pkgs.length, 0)}, registry ${c.registry.length})`)
 
       const runs = Object.fromEntries(STEPS.map((s) => [s, skipReason(s, { c, goMods, skip })]))
+      // A machine with no Go toolchain (a build rig for the web side) skips the go step, named.
+      if (runs.go === null) runs.go = goAbsentReason(spawnSync('go', ['version'], { windowsHide: true, encoding: 'utf8' }))
       if (runs.tsc === null || runs.vitest === null) {
         const web = path.join(root, 'web')
         // The lockfile first: a lockfile out of step with package.json fails every `npm ci`, so it
@@ -131,9 +135,12 @@ export default [
         }
         let why = failed ?? ''
         if (!failed && step === 'docs') {
-          const after = fs.readFileSync(docsFile, 'utf8')
-          const dirty = git(['status', '--porcelain', '--', 'docs/theater-moves.md']).out.trim() !== ''
-          why = `${after === before ? 'unchanged by the regenerate' : 'regenerated with changes'}${dirty ? '; docs/theater-moves.md differs from HEAD: commit it' : '; matches HEAD'}`
+          const after = fs.existsSync(docsFile) ? fs.readFileSync(docsFile, 'utf8') : null
+          const out = docsOutcome(before, after, keepDocs)
+          if (out.restore === null) fs.rmSync(docsFile, { force: true })
+          else if (out.restore !== undefined) fs.writeFileSync(docsFile, out.restore)
+          why = out.why
+          if (out.result === 'FAIL') failed = out.why
         }
         if (!failed && step === 'node') why = `${c.toolsMjs.length} file(s) --check, ${testFiles.length} test file(s)`
         if (!failed && step === 'tsc') why = 'no errors'
