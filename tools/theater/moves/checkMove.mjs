@@ -14,14 +14,19 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { takeOpt } from '../toolMoves.mjs'
-import { LOCKFILE_CHECK, STEPS, changedFiles, checkCode, checkTable, classify, commandLine, commandsFor, docsOutcome, findingsMissing, goAbsentReason, goPackages, lockfileDisagreement, nodeTestFiles, parseSkip, resolveBase, sameText, skipReason, tail } from '../checkLib.mjs'
+import { changedFiles, checkCode, checkTable, classify, commandLine, commandsFor, dataRoots, docsOutcome, findGatedInput, findingsMissing, GATED_GROUPS, gatedPlan, goAbsentReason, goConstInt, goPackages, leadingVersion, LOCKFILE_CHECK, lockfileDisagreement, nodeTestFiles, parseSkip, resolveBase, sameText, skipReason, STEPS, tail } from '../checkLib.mjs'
 
 const USAGE = 'check [--base <ref>] [--go-run \'<test names>\'] [--skip tsc,vitest,docs,node,go] [--committed] [--keep-docs]'
 
 /** Runs one command from checkLib.commandsFor: { code, out }. A .cmd goes through cmd.exe /d /s /c. */
 function runCommand(root, cmd) {
   const cwd = path.join(root, cmd.cwd)
-  const env = { ...process.env, ...(cmd.env ?? {}) }
+  // A null value removes the variable (a skipped gated group clears its own).
+  const env = { ...process.env }
+  for (const [k, v] of Object.entries(cmd.env ?? {})) {
+    for (const have of Object.keys(env)) if (have.toUpperCase() === k.toUpperCase()) delete env[have]
+    if (v != null) env[k] = v
+  }
   const opts = { cwd, env, windowsHide: true, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 256 * 1024 * 1024 }
   let r
   if (/\.cmd$/i.test(cmd.file)) {
@@ -42,6 +47,36 @@ function gitOf(root) {
   }
 }
 
+/** The first <n> bytes of a file as text, opened and closed at once (the app may rebuild it): '' when unreadable. */
+function headOf(file, n = 256) {
+  let fd = null
+  try {
+    fd = fs.openSync(file, 'r')
+    const buf = Buffer.alloc(n)
+    return buf.toString('utf8', 0, fs.readSync(fd, buf, 0, n, 0))
+  } catch { return '' } finally { if (fd != null) try { fs.closeSync(fd) } catch {} }
+}
+
+/** Whether <dir>\go.mod declares this repo's module (the root go.mod's own module line). */
+function declaresModuleOf(root) {
+  const want = /^module\s+(\S+)/m.exec(headOf(path.join(root, 'go.mod'), 4096))?.[1] ?? null
+  return (dir) => want != null && /^module\s+(\S+)/m.exec(headOf(path.join(dir, 'go.mod'), 4096))?.[1] === want
+}
+
+/** gatedPlan for every gated group, from this machine's data roots. */
+function gatedPlans(root, vitestRuns) {
+  const roots = vitestRuns ? dataRoots({ env: process.env, repoRoot: root, declaresModule: declaresModuleOf(root) }) : []
+  return GATED_GROUPS.map((g) => {
+    if (!vitestRuns) return gatedPlan(g, { vitestRuns })
+    const found = findGatedInput(g, roots, { env: process.env, exists: (p) => fs.existsSync(p) })
+    let codeVersion = null
+    try { codeVersion = goConstInt(fs.readFileSync(path.join(root, ...g.version.go.split('/')), 'utf8'), g.version.name) } catch {}
+    const fileVersion = found.path ? leadingVersion(headOf(found.path)) : null
+    const tests = g.tests.filter((t) => fs.existsSync(path.join(root, ...t.split('/'))))
+    return gatedPlan(g, { found, fileVersion, codeVersion, tests })
+  })
+}
+
 /** The checkout's uncommitted state (git status --porcelain), '' when clean. */
 export function porcelain(root) {
   return gitOf(root)(['status', '--porcelain', '--untracked-files=all']).out.trim()
@@ -52,12 +87,16 @@ export default [
     name: 'check',
     args: "[--base <ref>] [--go-run '<test names>'] [--skip tsc,vitest,docs,node,go] [--committed] [--keep-docs]",
     does: "the builders' gates as one command, on the checkout the tool lives in: from the files changed since the base (default: when HEAD is a merge, its first parent; else the merge-base with an integration branch set in git config theater.checkBase, else with origin/main; plus uncommitted ones unless --committed), web\\'s own tsc and vitest related, moves --md when the registry changed, node --check and node --test with every tools test named, go build (temp output) and vet per touched package, go test only with --go-run",
-    verdict: "a table, one row per step: PASS, FAIL (the failing command) or SKIP (why), with its ms; exit 7 when any step fails, 2 when web deps or git are missing, 1 on a bad option",
+    verdict: "a table, one row per step: PASS, FAIL (the failing command) or SKIP (why), with its ms, and under vitest one line per env-gated test group (ran, or SKIP and why); exit 7 when any step fails, 2 when web deps or git are missing, 1 on a bad option",
     detail: [
       `  node tools/theater.mjs ${USAGE}`,
       '      prints the base and the changed files by class, then each step\'s command line and the tail of',
       '      its output, then the table. Steps: tsc (web\\node_modules\\.bin\\tsc.cmd --noEmit -p ., cwd web\\,',
-      '      when any web/ file changed), vitest (related --run <changed web sources and tests> --maxWorkers=2),',
+      '      when any web/ file changed), vitest (related --run <changed web sources and tests> --maxWorkers=2;',
+      '      env-gated groups run too when their input is on this machine: the reticle screens tests get',
+      '      RETICLE_SCREENS_JSON set to the app\'s reticle-screens.json, found under the data root the way the',
+      '      app finds it, when its format matches the Go writer\'s; a line under vitest says it ran or why it',
+      '      SKIPped, and a SKIP never fails the check),',
       '      docs (moves --md when the registry changed; a stale reference FAILs and is put back unless --keep-docs,',
       '      so a check leaves the checkout as it found it),',
       '      node (node --check each touched tools .mjs, node --test every *.test.mjs in tools\\, tools\\theater\\',
@@ -123,16 +162,23 @@ export default [
       const goOut = path.join(os.tmpdir(), 'theater-check-go')
       if (runs.go === null) fs.mkdirSync(goOut, { recursive: true })
       const testFiles = runs.node === null ? nodeTestFiles((dir) => { try { return fs.readdirSync(path.join(root, dir)) } catch { return [] } }) : []
+      const gated = gatedPlans(root, runs.vitest === null)
+      const gatedNotes = gated.map((g) => ({ step: 'vitest', note: g.line }))
 
       const rows = []
       for (const step of STEPS) {
-        if (runs[step] !== null) { rows.push({ step, result: 'SKIP', ms: 0, why: runs[step] }); continue }
+        if (runs[step] !== null) {
+          rows.push({ step, result: 'SKIP', ms: 0, why: runs[step] })
+          if (step === 'vitest') rows.push(...gatedNotes)
+          continue
+        }
         const t0 = Date.now()
         const docsFile = path.join(root, 'docs', 'theater-moves.md')
         const before = step === 'docs' ? (fs.existsSync(docsFile) ? fs.readFileSync(docsFile, 'utf8') : null) : null
-        const cmds = commandsFor(step, { c, goMods, goRun, testFiles, goOut, node: process.execPath })
+        const cmds = commandsFor(step, { c, goMods, goRun, testFiles, goOut, node: process.execPath, gated })
         let failed = null
         console.log(`\n== ${step}`)
+        if (step === 'vitest') for (const g of gated) console.log(`  ${g.line}${g.run ? `: ${Object.entries(g.env).map(([k, v]) => `${k}=${v}`).join(' ')}` : ''}`)
         for (const cmd of cmds) {
           console.log(`> ${commandLine(cmd)}`)
           const r = runCommand(root, cmd)
@@ -150,7 +196,10 @@ export default [
         }
         if (!failed && step === 'node') why = `${c.toolsMjs.length} file(s) --check, ${testFiles.length} test file(s)`
         if (!failed && step === 'tsc') why = 'no errors'
-        if (!failed && step === 'vitest') why = `related to ${c.webCode.length} source(s), ${c.webTests.length} test(s)`
+        if (!failed && step === 'vitest') {
+          const extra = gated.reduce((n, g) => n + g.tests.length, 0)
+          why = `related to ${c.webCode.length} source(s), ${c.webTests.length} test(s)${extra ? `, plus ${extra} gated test file(s)` : ''}`
+        }
         if (step === 'go') {
           const pkgs = goMods.flatMap((m) => m.pkgs.map((p) => (m.module ? `${m.module}:${p}` : p)))
           if (!failed) why = `${pkgs.join(' ')}${goRun ? ` (tests -run ${goRun})` : ' (no tests: pass --go-run <names>)'}`
@@ -169,6 +218,7 @@ export default [
           }
         }
         rows.push({ step, result: failed ? 'FAIL' : 'PASS', ms: Date.now() - t0, why })
+        if (step === 'vitest') rows.push(...gatedNotes)
       }
       console.log('')
       console.log(checkTable(rows).join('\n'))
