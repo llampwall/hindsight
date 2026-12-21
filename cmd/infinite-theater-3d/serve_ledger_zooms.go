@@ -16,14 +16,19 @@ package main
 // A span starts where the level leaves 0 and ends where it returns to 0 (or at the life's end);
 // its `facts.level` is the highest level reached and `facts.levels` each level step.
 //
-// THE WEAPON (`type`) IS NOT THE VIEWER'S HAND. The web locates the hand with `weaponInHand`
-// (selector flips, magazine reads, loadout rows, placed pickups), which has no Go port. The ledger
-// names the span's weapon by the shots of the same life, each of which names the weapon in hand at
-// its instant: the on-foot shots fired inside the span (`weaponFrom: "shotsInSpan"`), else the
-// nearest on-foot shot before the span start or after its end with no selector flip and no weapon
-// change of the life between it and the span (`"shotBefore"` / `"shotAfter"`). A span no such shot
-// names has no type (INFERRED: a shot and a scope without a hand event between them share a
-// weapon; the hand rule itself is the web's).
+// THE WEAPON (`type`) IS THE VIEWER'S HAND at the span's start frame: the web's `weaponInHand`
+// (selector flips, magazine reads, loadout rows, placed pickups), ported in serve_ledger_hand.go,
+// the rule the HUD weapon corner shows (`weaponFrom: "held"`). The life's next shot does not name
+// it: a player who scopes the Bandit Evo, swaps while the scope's hold runs out and fires the M41
+// next was typed as the M41 by the old shot rule (Empyrean, 491c8ccc at 362 s).
+//
+// When the film does not locate the hand there (no reading of the life does), the span falls back
+// to the shots of the same life, each of which names the weapon in hand at its instant: the on-foot
+// shots fired inside the span (`weaponFrom: "shotsInSpan"`), else the nearest on-foot shot before
+// the span start or after its end with no selector flip and no weapon change of the life between
+// it and the span (`"shotBefore"` / `"shotAfter"`), with `facts.typeInferred: true` (INFERRED: a
+// shot and a scope without a hand event between them share a weapon). A span neither names has no
+// type.
 
 import (
 	"fmt"
@@ -195,6 +200,7 @@ func (b *ledgerBuilder) zooms() {
 		}
 		return int64(math.Round(f * 1000 / ledgerFallbackFPS))
 	}
+	_, hand := newHandReaders(b.doc)
 	named, unnamed := 0, 0
 	for i := range b.doc.Tracks {
 		t := &b.doc.Tracks[i]
@@ -213,9 +219,12 @@ func (b *ledgerBuilder) zooms() {
 			if s.endAtLife {
 				facts["toLifeEnd"] = true
 			}
-			weapon, from, all := b.zoomWeapon(t, start, end, s.start, s.end)
+			weapon, from, all := b.zoomWeapon(hand, t, start, end, s.start, s.end)
 			if from != "" {
 				facts["weaponFrom"] = from
+				if from != "held" {
+					facts["typeInferred"] = true
+				}
 				named++
 			} else {
 				unnamed++
@@ -229,13 +238,14 @@ func (b *ledgerBuilder) zooms() {
 		}
 	}
 	if unnamed > 0 {
-		b.notes = append(b.notes, fmt.Sprintf("zoom: %d of %d scoped spans have no weapon type (no shot of the life names it without a hand event between; the ledger does not port the viewer's weaponInHand)", unnamed, named+unnamed))
+		b.notes = append(b.notes, fmt.Sprintf("zoom: %d of %d scoped spans have no weapon type (the film does not locate the hand at the span start, and no shot of the life names it without a hand event between)", unnamed, named+unnamed))
 	}
 }
 
-// zoomWeapon names a span's weapon by the shots of the life (file header): the weapon key, where
-// it came from ("" when nothing names it) and every key the span's own shots name.
-func (b *ledgerBuilder) zoomWeapon(t *replay.Track, lifeStart, lifeEnd int, s0, s1 float64) (key, from string, all []string) {
+// zoomWeapon names a span's weapon by the hand at its start, else by the shots of the life (file
+// header): the weapon key, where it came from ("" when nothing names it) and every key the span's
+// own shots name.
+func (b *ledgerBuilder) zoomWeapon(hand *handReader, t *replay.Track, lifeStart, lifeEnd int, s0, s1 float64) (key, from string, all []string) {
 	onFoot := func(s replay.Shot) bool {
 		return s.Slot == t.Slot && s.Vehicle == nil && s.Weapon != "" && s.T >= lifeStart && s.T <= lifeEnd
 	}
@@ -267,6 +277,11 @@ func (b *ledgerBuilder) zoomWeapon(t *replay.Track, lifeStart, lifeEnd int, s0, 
 			order = append(order, k)
 		}
 		count[k]++
+	}
+	if id, _, ok := hand.weaponInHand(t.Slot, s0); ok {
+		if k := b.weaponKey(id); k != "" {
+			return k, "held", order
+		}
 	}
 	if len(order) > 0 {
 		best := order[0]

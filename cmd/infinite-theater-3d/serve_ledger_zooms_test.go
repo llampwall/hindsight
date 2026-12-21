@@ -112,11 +112,15 @@ func TestLedgerZoomSpans(t *testing.T) {
 			{T: 400, Slot: 7, Weapon: "0x2222222200000000"}, // after span 2, no hand event between
 			{T: 640, Slot: 7, Weapon: "0x1111111100000000"}, // inside span 3
 		},
-		// A selector flip between the shot at 120 and span 2: that shot no longer names span 2.
+		// A selector flip between the shot at 120 and span 2: emplacement 1 is in hand from 170 on.
 		DrawnWeapons: []replay.DrawnWeapon{{T: 170, Slot: 7, D: &one}},
+		// Emplacement 1 takes the commando at 450, between the skewer shot at 400 and span 3.
+		WeaponChanges: []replay.WeaponChange{{T: 450, Slot: 7, Kind: replay.WeaponTaken, W: "11111111", K: &one}},
 		WeaponLabels: map[string]replay.WeaponLabel{
 			"0x1111111100000000": {Key: "hinf_vk78_commando"},
 			"0x2222222200000000": {Key: "hinf_skewer"},
+			"0x11111111":         {Key: "hinf_vk78_commando"},
+			"0x22222222":         {Key: "hinf_skewer"},
 		},
 	}
 	out := buildLedger(doc, nil, 0)
@@ -127,10 +131,12 @@ func TestLedgerZoomSpans(t *testing.T) {
 		level     int
 		typ, from string
 	}
+	// The life has no loadout reading, so the hand is the viewer's weaponFromShots: the emplacement
+	// in hand (spawn 0, then 1 from the flip at 170) named by the closest shot fired from it.
 	wants := []want{
-		{110 * 33, 150 * 33, 2, "hinf_vk78_commando", "shotsInSpan"},
-		{200 * 33, 11963, 1, "hinf_skewer", "shotAfter"}, // 362.515 frames x 33 = 11963 ms
-		{520 * 33, 650 * 33, 2, "hinf_vk78_commando", "shotsInSpan"},
+		{110 * 33, 150 * 33, 2, "hinf_vk78_commando", "held"},
+		{200 * 33, 11963, 1, "hinf_skewer", "held"}, // 362.515 frames x 33 = 11963 ms
+		{520 * 33, 650 * 33, 2, "hinf_vk78_commando", "held"},
 		{1000 * 33, 1100 * 33, 1, "", ""}, // a life with no shot of its own: no type
 		{1899 * 33, 1950 * 33, 1, "", ""}, // two 0 -> 1 changes under a frame apart: one span
 	}
@@ -145,11 +151,84 @@ func TestLedgerZoomSpans(t *testing.T) {
 		if got, _ := e.Facts["weaponFrom"].(string); got != w.from {
 			t.Fatalf("zoom %d weaponFrom %q, want %q", i, got, w.from)
 		}
+		if _, inferred := e.Facts["typeInferred"]; inferred {
+			t.Fatalf("zoom %d typeInferred set: %+v", i, e.Facts)
+		}
 		if e.Actor == nil || e.Actor.Gamertag == "" || e.Pos == nil {
 			t.Fatalf("zoom %d actor %+v pos %+v", i, e.Actor, e.Pos)
 		}
 	}
 	if out.Events[2].Facts["toLifeEnd"] != true || out.Events[3].Facts["fromLifeStart"] != true {
 		t.Fatalf("life bounds: %+v / %+v", out.Events[2].Facts, out.Events[3].Facts)
+	}
+}
+
+// zoomEventsOf builds the ledger of doc and returns its zoom events.
+func zoomEventsOf(t *testing.T, doc *replay.ReplayDocument) []ledgerEvent {
+	t.Helper()
+	out := buildLedger(doc, nil, 0)
+	out.window(nil, nil)
+	out.filter(ledgerFilter{kinds: []string{"zoom"}})
+	return out.Events
+}
+
+// zoomScopePoints scopes in at 200 (two notched points) and holds out at 362.5 (hold 5000/33).
+func zoomScopePoints() []replay.Point {
+	return []replay.Point{{T: 0, H: 1}, {T: 200, H: 10, S: 1}, {T: 210, H: 11, S: 1}, {T: 1000, H: 12}}
+}
+
+// A scope-in is typed by the weapon in hand at its start, not by the life's next shot: the player
+// scopes the Bandit (emplacement 0, the keyframe's drawn slot), swaps to the M41 he picked up into
+// emplacement 1 while the scope's hold runs out, and fires the M41 next. The old shot rule typed it
+// as the M41 (`shotAfter`: the flip is inside the span, so no hand event lies between).
+func TestLedgerZoomTypedByHeldWeapon(t *testing.T) {
+	zero, one := 0, 1
+	doc := &replay.ReplayDocument{
+		FrameIntervalMS: 33,
+		Tracks:          []replay.Track{{Slot: 9, XUID: "9", StartFrame: 0, EndFrame: 1000, Points: zoomScopePoints()}},
+		Roster:          []replay.RosterEntry{{XUID: "9", Name: "P9"}},
+		Loadouts:        []replay.Loadout{{T: 0, Slot: 9, W: []string{"0xBBBBBBBB", "0xCCCCCCCC"}, Src: replay.LoadoutSrcBirth, K: []int{0, 1}}},
+		WeaponChanges:   []replay.WeaponChange{{T: 50, Slot: 9, Kind: replay.WeaponTaken, W: "4d4d4d4d", From: "cccccccc", K: &one}},
+		Inventory:       []replay.Inventory{{T: 150, Slot: 9, D: &zero}},
+		DrawnWeapons:    []replay.DrawnWeapon{{T: 220, Slot: 9, D: &one}},
+		Shots:           []replay.Shot{{T: 400, Slot: 9, Weapon: "0x4D4D4D4D00000001"}},
+		WeaponLabels: map[string]replay.WeaponLabel{
+			"0xBBBBBBBB":         {Key: "hinf_bandit_evo"},
+			"0xCCCCCCCC":         {Key: "hinf_sidekick"},
+			"0x4D4D4D4D":         {Key: "hinf_m41"},
+			"0x4D4D4D4D00000001": {Key: "hinf_m41"},
+		},
+	}
+	events := zoomEventsOf(t, doc)
+	if len(events) != 1 {
+		t.Fatalf("%d zoom events, want 1: %+v", len(events), events)
+	}
+	e := events[0]
+	if e.Ms != 200*33 || e.Type != "hinf_bandit_evo" || e.Facts["weaponFrom"] != "held" {
+		t.Fatalf("zoom = ms %d type %q from %v, want ms %d hinf_bandit_evo held", e.Ms, e.Type, e.Facts["weaponFrom"], 200*33)
+	}
+	if _, inferred := e.Facts["typeInferred"]; inferred {
+		t.Fatalf("a held type is not inferred: %+v", e.Facts)
+	}
+}
+
+// Without a hand the film locates (no loadout reading, and a weapon change of unknown emplacement
+// since the birth), the span falls back to the shot rule and says the type is inferred.
+func TestLedgerZoomShotRuleWhenHandUnknown(t *testing.T) {
+	doc := &replay.ReplayDocument{
+		FrameIntervalMS: 33,
+		Tracks:          []replay.Track{{Slot: 10, XUID: "10", StartFrame: 0, EndFrame: 1000, Points: zoomScopePoints()}},
+		Roster:          []replay.RosterEntry{{XUID: "10", Name: "P10"}},
+		WeaponChanges:   []replay.WeaponChange{{T: 50, Slot: 10, Kind: replay.WeaponTaken, W: "11111111"}},
+		Shots:           []replay.Shot{{T: 100, Slot: 10, Weapon: "0x1111111100000000"}},
+		WeaponLabels:    map[string]replay.WeaponLabel{"0x1111111100000000": {Key: "hinf_vk78_commando"}},
+	}
+	events := zoomEventsOf(t, doc)
+	if len(events) != 1 {
+		t.Fatalf("%d zoom events, want 1: %+v", len(events), events)
+	}
+	e := events[0]
+	if e.Type != "hinf_vk78_commando" || e.Facts["weaponFrom"] != "shotBefore" || e.Facts["typeInferred"] != true {
+		t.Fatalf("zoom = type %q facts %+v, want hinf_vk78_commando shotBefore typeInferred", e.Type, e.Facts)
 	}
 }
