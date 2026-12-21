@@ -13,7 +13,8 @@ package main
 // game's rule (`pickupPlacement.ts`), and the objective carries (skull, flag: no weapon in hand).
 // This file is that rule, function for function, under the web's names (`hand*`), so the ledger
 // names a scope-in's weapon by what the viewer shows in hand. A change to the web rule is a change
-// here: keep the two in step.
+// here: the shared fixture testdata/hand_rule.json (read by TestHandRuleMatchesWebFixture and by the
+// web's weaponInHand.fixture.test.ts) fails on whichever side moves alone.
 //
 // No game fact is new here: every constant (CANCELLED_SWAP_MAX_FRAMES, the spawn emplacement 0,
 // the 5-frame pickup cover) is the web's, with the web's measurement behind it.

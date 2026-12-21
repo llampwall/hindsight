@@ -5,11 +5,13 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"os"
 	"testing"
 
 	"github.com/JGtm/halo-infinite-film-decoder/replay"
+	"github.com/llampwall/infinite-theater-3d/internal/weapons"
 )
 
 // zoomRuleFixture is testdata/zoom_rule.json, the fixture the web's scopeLogic.test.ts reads too.
@@ -80,6 +82,13 @@ func TestLedgerZoomsOfDocument(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A stored document's labels carry no key: the server joins them to the catalog when it serves
+	// the document (serve_objectives.go), so the ledger reads them joined.
+	cat, err := weapons.LoadLabelCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	enrichWeaponLabels(context.Background(), cat, doc)
 	out := buildLedger(doc, nil, 0)
 	out.window(nil, nil)
 	out.filter(ledgerFilter{kinds: []string{"zoom"}})
@@ -88,7 +97,7 @@ func TestLedgerZoomsOfDocument(t *testing.T) {
 		if e.Actor != nil {
 			who = e.Actor.Gamertag
 		}
-		t.Logf("%s %s %s ms=%d end=%v level=%v from=%v", e.ID, e.Type, who, e.Ms, e.Facts["endMs"], e.Facts["level"], e.Facts["weaponFrom"])
+		t.Logf("%s %s %s ms=%d end=%v level=%v from=%v inferred=%v", e.ID, e.Type, who, e.Ms, e.Facts["endMs"], e.Facts["level"], e.Facts["weaponFrom"], e.Facts["typeInferred"])
 	}
 	t.Logf("types %v notes %v", out.Types, out.Notes)
 }
