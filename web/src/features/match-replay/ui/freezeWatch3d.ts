@@ -290,7 +290,8 @@ export class FreezeWatch3d {
       this.loafObserver?.disconnect()
       this.taskObserver?.disconnect()
       this.dom?.disconnect()
-      if (typeof window !== 'undefined') window.__it3dFirstDraws?.setOn(false)
+      // The first-draw watch follows the Diagnostics switch (`sessionRenderer3d`), not a view's life:
+      // switched off here, a view's unmount left it off for every later match and clip (2026-12-20).
       document.removeEventListener('visibilitychange', this.onVisibility)
     } catch { /* already gone */ }
     this.disposed = true

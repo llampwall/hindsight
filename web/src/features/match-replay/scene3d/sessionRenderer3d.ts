@@ -83,9 +83,14 @@ export function getSessionRenderer(): THREE.WebGLRenderer {
     // the warm-up's states count as warmed, so a state first drawn once the match shows is a real
     // miss. It used to switch on with the freeze watch, after the warm-up: every state then counted
     // as late and no freeze record could name its own (2026-12-20). Off with diagnostics off.
+    // On from here until the switch's answer comes (a fetch): a scene made before it, and its draws at
+    // construction (the cull pyramid's `warm`), would otherwise go unseen and count as late after.
+    // Off, the answer clears what it recorded.
     const firstDraws = installFirstDrawWatch(renderer)
-    void diagnostics().then((s) => firstDraws.setOn(s.enabled))
-    onDiagnostics((s) => firstDraws.setOn(s.enabled))
+    firstDraws.setOn(true)
+    const follow = (s: { enabled: boolean }) => { firstDraws.setOn(s.enabled); if (!s.enabled) firstDraws.reset() }
+    void diagnostics().then(follow)
+    onDiagnostics(follow)
     // Each draw through a wrapper named for its family while the `drawFamilies` knob is on (a CPU
     // profile's split of three's per-draw cost, docs/FRAME-RATE.md Round 5); off, the base at once.
     installDrawFamilies(renderer)
