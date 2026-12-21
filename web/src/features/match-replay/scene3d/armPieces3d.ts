@@ -90,26 +90,33 @@ export function attachPiece(piece: THREE.Object3D, rigRoot: THREE.Object3D): THR
   const missing = new Set<string>()
   piece.traverse((o) => {
     if (!(o instanceof THREE.SkinnedMesh)) return
-    const rigBones: THREE.Object3D[] = []
-    let skipped = false
-    for (const bone of o.skeleton.bones) {
-      const target = rigRoot.getObjectByName(bone.name)
-      if (!target) { missing.add(bone.name); skipped = true; break }
-      rigBones.push(target)
-    }
-    if (skipped) return
-    const skeleton = new THREE.Skeleton(rigBones as THREE.Bone[], o.skeleton.boneInverses.map((m) => m.clone()))
-    const mesh = new THREE.SkinnedMesh(o.geometry, o.material)
-    mesh.bind(skeleton, o.bindMatrix.clone())
-    mesh.frustumCulled = false
-    // Takes the sun's shadow as the rig it rides on does (`firstPersonArms3d.loadRig`).
-    mesh.receiveShadow = true
-    result.push(mesh)
+    const mesh = attachSkinned(o, rigRoot, missing)
+    if (mesh) result.push(mesh)
   })
   if (missing.size) {
     console.warn(`3D replay: rig bones missing for arm pieces: ${[...missing].join(', ')}`)
   }
   return result
+}
+
+/**
+ * attachSkinned: one piece mesh `o` as `attachPiece` binds it to rig `rigRoot` (not added to it), null
+ * when a bone is missing from the rig (named into `missing`).
+ */
+export function attachSkinned(o: THREE.SkinnedMesh, rigRoot: THREE.Object3D, missing = new Set<string>()): THREE.SkinnedMesh | null {
+  const rigBones: THREE.Object3D[] = []
+  for (const bone of o.skeleton.bones) {
+    const target = rigRoot.getObjectByName(bone.name)
+    if (!target) { missing.add(bone.name); return null }
+    rigBones.push(target)
+  }
+  const skeleton = new THREE.Skeleton(rigBones as THREE.Bone[], o.skeleton.boneInverses.map((m) => m.clone()))
+  const mesh = new THREE.SkinnedMesh(o.geometry, o.material)
+  mesh.bind(skeleton, o.bindMatrix.clone())
+  mesh.frustumCulled = false
+  // Takes the sun's shadow as the rig it rides on does (`firstPersonArms3d.loadRig`).
+  mesh.receiveShadow = true
+  return mesh
 }
 
 /**

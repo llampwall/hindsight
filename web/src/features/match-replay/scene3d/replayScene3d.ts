@@ -499,6 +499,8 @@ export class ReplayScene3d implements Replay3DExportSource {
         // Off the scene, not disposed: a disposed material releases its program, which the carried
         // copies (other materials with the same program key) then link again.
         for (const holder of gadgets) holder.removeFromParent()
+        // The held first-person paint is drawn (the render above showed every rig's stand-ins).
+        this.arms?.releasePaintStandIns()
       }
       // The corner minimap draws to the screen after the first frame: its image and programs too.
       await this.top?.prepareMinimap()

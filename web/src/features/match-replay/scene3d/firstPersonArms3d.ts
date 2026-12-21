@@ -1176,21 +1176,25 @@ export class FirstPersonArms3d {
   }
 
   /**
-   * compilePaintStates links, for the load's warm-up (its `stateCompiles`), one painted copy set of
-   * each loaded rig (`RigPaint3d.holdPrograms`, from any player's prepared coat), kept for the
-   * session: a first follow in first person then finds every program of its paint in three's cache
-   * and puts it on that frame. Null when no rig has a prepared coat yet.
+   * compilePaintStates makes, for the load's warm-up (its `stateCompiles`), every prepared player's
+   * painted copies of each loaded rig (`RigPaint3d.holdPrograms`: his coat over the rig's parts and
+   * his arm pieces), links them in every state a follow uses and leaves them on hidden stand-ins
+   * the warm-up's render draws (`releasePaintStandIns` after it). A follow in first person on ANY
+   * prepared player then puts those same copies on, with nothing to build, link or set up. Null
+   * when no rig has a prepared coat yet.
    */
   compilePaintStates(): Promise<void> | null {
     const linking: Promise<void>[] = []
     for (const [file, entry] of this.entries) {
       if (!entry) continue
-      const coat = this.preparation.anyCoat(file)
-      const p = coat ? this.paint.holdPrograms(file, entry.root, coat) : null
+      const p = this.paint.holdPrograms(file, entry.root, this.preparation.prepared(file))
       if (p) linking.push(p)
     }
     return linking.length > 0 ? Promise.all(linking).then(() => undefined) : null
   }
+
+  /** releasePaintStandIns: the warm-up has drawn the held paint (`compilePaintStates`): its stand-ins leave the rigs. */
+  releasePaintStandIns(): void { this.paint.releaseStandIns() }
 
   /** preparedCharmCopies: every charm copy `prepareCharms` hung on the loaded rigs (hidden or shown). */
   preparedCharmCopies(): THREE.Object3D[] {

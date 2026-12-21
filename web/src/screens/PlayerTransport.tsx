@@ -48,8 +48,8 @@ import type { ReplaySound } from '../features/match-replay/sound/useReplaySound'
 import { displayPlayerName } from '../lib/players/displayName'
 import { ScrubBar } from './ScrubBar'
 import { markGlyphClass } from './markStyles'
-import { MARK_LEAD_SECONDS, matchCounts, type PlayerEvent, type ScrubMedal } from './scrubMarks'
-import { deadSpans, laneKinds, rowBaseKind } from './timelineLane'
+import { MARK_LEAD_SECONDS, matchCounts, matchEvents, playerEvents, type PlayerEvent, type ScrubMedal } from './scrubMarks'
+import { deadSpans, laneKinds, rowBaseKind, type LaneSpan } from './timelineLane'
 import type { PlayerMarkKind, TimelineMarks } from './useTimelineMarks'
 import {
   CameraScriptIcon,
@@ -469,6 +469,50 @@ export function PlayerTransport(props: PlayerTransportProps) {
     }
     return most + 1
   }, [kills])
+  // EVERY LANE the viewer can switch to, as the bar would draw it: the whole match's (free camera)
+  // and each player's, each with the checked ledger kinds' events (the same in every lane), and each
+  // player's dead stretches. The bar sizes its pools (mark slots, their art children, rows, dead
+  // stretches) from the most any of them draws at its width (`ScrubBar` lanes), so the first switch
+  // to the biggest lane paints no node either: counts alone left a slot's art and the lane's rows to
+  // grow at the first follow that drew more than any lane before.
+  const playerOn = timeline?.playerOn
+  const searching = timeline?.searchActive ?? false
+  const lanes = useMemo((): readonly (readonly PlayerEvent[])[] => {
+    if (searching || !kills) return []
+    const shared = props.events.filter((e) => e.ledgerKind)
+    // With no marks filter (no timeline), the lane draws the events it is given: every kind.
+    const on = (e: PlayerEvent) => (playerOn ? playerOn[e.kind as PlayerMarkKind] ?? false : true)
+    const noName = () => ''
+    const teamOf = new Map(teams.filter((t) => t.key !== 'rest').flatMap((t) => t.players.map((p) => [p.key, t.key] as const)))
+    const twoSides = teams.filter((t) => t.key !== 'rest').length === 2
+    const free = matchEvents(kills, medals ?? [], noName).filter(on).map((e) => {
+      const team = twoSides && e.kind === 'kill' && e.actor ? teamOf.get(e.actor) : undefined
+      return team ? { ...e, row: `kill:${team}` } : e
+    })
+    const sorted = (own: PlayerEvent[]) => [...own, ...shared].sort((a, b) => a.ms - b.ms)
+    return [sorted(free), ...players.map((p) => sorted(playerEvents(p.xuid, kills, medals ?? [], noName).filter(on)))]
+  }, [searching, kills, medals, props.events, playerOn, teams, players])
+  const laneKindLists = useMemo((): readonly (readonly string[])[] => {
+    if (!timeline || searching) return []
+    const extra = timeline.groups.filter((g) => timeline.ledgerOn(g.kind)).map((g) => g.kind)
+    const sideKinds = teams.filter((t) => t.key !== 'rest')
+    const rowsOf = (followed: boolean) => [
+      ...PLAYER_MARK_ROWS
+        .filter((r) => timeline.playerOn[r.kind] && (followed || r.kind !== 'death'))
+        .flatMap((r) => (r.kind === 'kill' && !followed && sideKinds.length === 2 ? sideKinds.map((t) => `kill:${t.key}`) : [r.kind as string])),
+      ...extra,
+    ]
+    return [rowsOf(false), ...players.map(() => rowsOf(true))]
+  }, [timeline, searching, teams, players])
+  const deadLanes = useMemo((): readonly (readonly LaneSpan[])[] => {
+    if (!kills) return []
+    const end = frameToMs(Math.max(0, doc.frameCount - 1), doc)
+    return players.map((p) => deadSpans(
+      kills.filter((k) => k.victimXuid === p.xuid).map((k) => k.replayMs),
+      (p.lives ?? []).map((life) => frameToMs(trackWindow(life).start, doc)),
+      end,
+    ))
+  }, [kills, players, doc])
   const rowLabel = (kind: string) => {
     const team = kind.startsWith('kill:') ? sides.find((t) => `kill:${t.key}` === kind) : undefined
     return team ? `Kills: ${team.name}` : kindLabel(kind, timeline)
@@ -604,6 +648,9 @@ export function PlayerTransport(props: PlayerTransportProps) {
           dead={dead}
           markPool={markPool}
           deadPool={deadPool}
+          lanes={lanes}
+          laneKindLists={laneKindLists}
+          deadLanes={deadLanes}
           onScrub={props.onScrub}
           onScrubbingChange={props.onScrubbingChange}
           onPickEvent={props.onPickEvent}
