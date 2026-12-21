@@ -123,9 +123,9 @@ export const HIT_IN_ANIMATION = 'hit_in_animation'
 export const KILL_ANIMATION = '#7735873d'
 /** The kill marker's length: its animation's last key (933 ms). */
 export const KILL_MARKER_MS = 933
-/** The template's hit tick list and the kill marker's container. */
-const HIT_TICK_LIST = 'b12b25bd:49796c72c0de3b5e'
-const KILL_CONTAINER = 'b12b25bd:4cfc99344774eb29'
+/** The template's hit tick list (b12b25bd `hit_tick_list`) and the kill marker's container (#2428981b), by element id. */
+export const HIT_TICK_LIST = 'b12b25bd:49796c72c0de3b5e'
+export const KILL_CONTAINER = 'b12b25bd:4cfc99344774eb29'
 /** The reticle body (its tint is `reticletintcolor`, the red-on-target ink). */
 export const RETICLE_BODY = 'b12b25bd:4ddf3892262e15d4'
 

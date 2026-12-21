@@ -58,8 +58,12 @@ import { quadAlpha, type Argb, type SpecNode, type SpecPart } from './reticleScr
 export const SLOT_SCREEN = 'af8a25b4'
 /** The slot's box, canvas units (#d734e251: 150 x 94). */
 export const SLOT_BOX: readonly [number, number] = [150, 94]
-/** The backdrop's quads, in draw order: the fill, the frame, the dark center, the bottom light. */
-export const SLOT_BACKDROP_QUADS = ['#a4c50876', '#a41cfe10', '#ce885514', '#02fb24f6'] as const
+/**
+ * The backdrop's quads, in draw order, by element id (a game update renamed the slot's root and kept
+ * its id, `SLOT_ROOT`): the fill #a4c50876, the frame #a41cfe10, the dark center #ce885514, the bottom
+ * light #02fb24f6, all of the slot template bd9fbb75 (`libtool cui af8a25b4`).
+ */
+export const SLOT_BACKDROP_QUADS = ['bd9fbb75:42c27716dad2d1d3', 'bd9fbb75:4d7eee40f7e1f4c9', 'bd9fbb75:4c607618568744c2', 'bd9fbb75:4096b5a6824394e3'] as const
 
 const ADDITIVE = 41
 
@@ -115,8 +119,8 @@ export function slotBackdropLayers(part: SpecPart, root?: { tint: readonly [numb
   const byId = new Map<string, SpecNode>()
   for (const n of part.nodes) byId.set(n.id, n)
   const out: SlotLayer[] = []
-  for (const name of SLOT_BACKDROP_QUADS) {
-    const quad = part.nodes.find((n) => n.name === name)
+  for (const id of SLOT_BACKDROP_QUADS) {
+    const quad = byId.get(id)
     const bitmap = quad?.t?.prop_bitmap_reference?.replace(/^bitm:/, '')
     if (!quad || !bitmap) return null
     // The path from the screen's root down to the quad.
