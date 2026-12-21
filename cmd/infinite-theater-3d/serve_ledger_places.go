@@ -131,7 +131,7 @@ func (b *ledgerBuilder) place() {
 				e.Type = name
 			}
 		}
-		if e.Pos != nil || e.Kind == "score" {
+		if e.Pos != nil || e.Kind == "score" || e.Kind == "round" {
 			continue
 		}
 		subject := e.Actor
