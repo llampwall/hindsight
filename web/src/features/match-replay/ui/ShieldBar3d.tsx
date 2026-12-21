@@ -17,6 +17,7 @@ import { canvasUnitPx, CPU_2D, paintWarped } from './hudWarpPaint'
 import { useReplay3dUiBloom } from '../settings/useReplay3dUiBloom'
 import { frameColumn, frameRecorder, hudPaintEnd, hudPaintStart } from '../scene3d/frameRecord3d'
 import { hudHoldOn, shieldSurfaceOn } from '../scene3d/perfToggles3d'
+import { measureSince, now } from '../scene3d/perf3d'
 import { shieldBarQuads, shieldHealthQuads } from '../model/shieldScreen'
 import { healthStripBox, healthStripShown } from '../model/shieldAlert'
 import { SHIELD_BLOOM_BLUR } from '../model/shieldBloom'
@@ -92,7 +93,15 @@ export const SHIELD_WARM_FRAMES: readonly Pick<ShieldProps, 'fraction' | 'state'
  */
 export function useShieldWarmStep(warm: boolean): number | null {
   const [step, setStep] = useState<number | null>(() => (warm && SHIELD_WARM_FRAMES.length > 0 ? 0 : null))
+  // The load report's `it3d:hud-shield-warm`: from the first warm state's paint to the last one's
+  // (one state per animation frame, so it includes those frames' waits).
+  const started = useRef<number | null>(null)
   useEffect(() => {
+    if (step !== null && started.current === null) started.current = now()
+    if (step === null && started.current !== null) {
+      measureSince('hud-shield-warm', started.current, { states: SHIELD_WARM_FRAMES.length })
+      started.current = -1
+    }
     if (step === null || typeof requestAnimationFrame !== 'function') {
       if (step !== null) setStep(null)
       return
