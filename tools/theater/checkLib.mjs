@@ -273,7 +273,7 @@ export function gatedPlan(group, { found, fileVersion = null, codeVersion = null
   if (!found || found.missing) return skip(found?.missing ?? `no ${path.basename(group.file)} found`)
   if (codeVersion == null) return skip(`no ${group.version.name} in ${group.version.go}`)
   if (fileVersion == null) return skip(`${found.path} has no leading "version" field`)
-  if (fileVersion !== codeVersion) return skip(`format ${fileVersion}, the code wants ${codeVersion} (${found.path}; the app rebuilds it on its next launch)`)
+  if (fileVersion !== codeVersion) return skip(`format ${fileVersion}, the code wants ${codeVersion} (${found.path}; ${fileVersion < codeVersion ? 'the app rebuilds it on its next launch' : 'written by a newer build than this checkout: test on a checkout at least that new'})`)
   if (!tests.length) return skip(`none of its test files exist (${group.tests.join(', ')})`)
   return { run: true, env: { [group.env]: found.path }, tests, line: `gated: ${group.name} ran (${tests.length} files, format ${fileVersion}, ${found.how})` }
 }
