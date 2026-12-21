@@ -7,7 +7,8 @@
  * over for `MERGE_MS`, what happened in it is gathered: the film time, the programs linked inside
  * draws (`lateLinks3d`) and the objects made late, the new programs in the renderer, the long
  * animation frames over it with their scripts (or the long tasks), the page elements added (HUD
- * paint), the `it3d:` steps measured. Each becomes a few short causes, and `FLUSH_MS` later the
+ * paint), the 2D canvases first painted and the images and audio decoded (`freezeClasses3d`), the
+ * `it3d:` steps measured. Each becomes a few short causes, and `FLUSH_MS` later the
  * batch goes to the server (`POST /api/freezes`), which adds the app's CPU, disk and GPU around it
  * and writes it under <data>/logs/freezes. The watch also holds the server's sampler while the film
  * is shown (`POST /api/freezes/watch`, renewed). `theater.mjs freezes` lists them.
@@ -20,6 +21,7 @@ import { resolve } from '@/lib/api/client'
 import type { FirstDrawLog } from '../scene3d/firstDraws3d'
 import type { LateLinkLog } from '../scene3d/lateLinks3d'
 import { JsSampler } from './jsSampler3d'
+import { classCauses, freezeClassesIn, installFreezeClasses } from './freezeClasses3d'
 import { paintKindOf, unwarmedKinds } from './hudPaintKinds'
 import { stepsSince } from './loadProfile3d'
 import { gpuNameOf, pageSystem } from './systemStamp3d'
@@ -79,6 +81,8 @@ export interface FreezeWatchOptions {
   observe?: boolean
   /** The JS stack sampler; default `JsSampler.create()` when observing, none otherwise. */
   sampler?: Pick<JsSampler, 'stacks' | 'dispose'> | null
+  /** The freeze-class detectors (freezeClasses3d: 2D canvas first paints, image and audio decodes); default: when observing. */
+  classes?: boolean
 }
 
 export class FreezeWatch3d {
@@ -105,6 +109,8 @@ export class FreezeWatch3d {
   private disposed = false
   /** The JS stack sampler (Diagnostics on and the page's policy allows it), null otherwise. */
   private readonly sampler: Pick<JsSampler, 'stacks' | 'dispose'> | null
+  /** Ends the hold on the freeze-class detectors, null when they were not asked for. */
+  private readonly endClasses: (() => void) | null
 
   constructor(opts: FreezeWatchOptions = {}) {
     this.post = opts.post ?? postJson
@@ -113,6 +119,8 @@ export class FreezeWatch3d {
     this.id = `w${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
     if (opts.observe !== false) this.observeAll()
     this.sampler = opts.sampler !== undefined ? opts.sampler : opts.observe !== false ? JsSampler.create() : null
+    // The watch exists only with diagnostics on (`whileDiagnostics`), so the patches do too.
+    this.endClasses = (opts.classes ?? opts.observe !== false) ? installFreezeClasses() : null
     this.post('/api/freezes/watch', { id: this.id }, false)
     this.renew = setInterval(() => this.post('/api/freezes/watch', { id: this.id }, false), RENEW_MS)
   }
@@ -231,7 +239,7 @@ export class FreezeWatch3d {
   }
 
   private gather(e: Episode): Record<string, unknown> {
-    const w = (typeof window !== 'undefined' ? window : {}) as { __it3dLateLinks?: LateLinkLog; __it3dFirstDraws?: FirstDrawLog; __it3dInspected?: number[]; __it3dState?: { matchId?: string | null; stage?: string | null } }
+    const w = (typeof window !== 'undefined' ? window : {}) as { __it3dLateLinks?: LateLinkLog; __it3dFirstDraws?: FirstDrawLog; __it3dInspected?: number[]; __it3dState?: { matchId?: string | null; match?: { stage?: string | null } | null } }
     const from = e.start - 50
     const to = e.end + 50
     const ms = e.end - e.start
@@ -275,6 +283,9 @@ export class FreezeWatch3d {
     // The added kinds the load's HUD paint warm-up never painted (`hudPaintKinds`), by name.
     const unwarmed = unwarmedKinds(added.map((a) => a.paint))
     if (added.length) causes.push(pagePaintCause(added.length, [...kinds].sort((a, b) => b[1] - a[1])[0][0], unwarmed))
+    // 2D canvases first painted, images and audio decoded in it (freezeClasses3d), each with its owner.
+    const classes = freezeClassesIn(e.start, e.end)
+    causes.push(...classCauses(classes))
     const top = scripts[0]
     if (top && top.duration >= 100) causes.push(`script ${top.sourceFunctionName || top.invoker || '?'} (${fileOf(top.sourceURL ?? '')}) ${Math.round(top.duration)} ms`)
     const step = Object.entries(steps)[0]
@@ -289,7 +300,7 @@ export class FreezeWatch3d {
       frames: e.frames,
       worstFrameMs: round(e.worstMs),
       matchId: w.__it3dState?.matchId ?? null,
-      stage: w.__it3dState?.stage ?? null,
+      stage: w.__it3dState?.match?.stage ?? null,
       filmMs: filmMs === null ? null : Math.round(filmMs),
       filmFrames: [e.filmBefore, e.filmAfter],
       seek,
@@ -306,7 +317,12 @@ export class FreezeWatch3d {
       })),
       scripts: scripts.map((s) => ({ ms: round(s.duration), fn: s.sourceFunctionName ?? '', file: fileOf(s.sourceURL ?? ''), invoker: s.invoker ?? '', type: s.invokerType ?? '', layoutMs: round(s.forcedStyleAndLayoutDuration ?? 0) })),
       longTasks: tasks.slice(0, 8).map((t) => ({ at: round(t.startTime - e.start), ms: round(t.duration) })),
-      added: { count: added.length, kinds: Object.fromEntries([...kinds].sort((a, b) => b[1] - a[1]).slice(0, 12)), unwarmed: unwarmed.slice(0, 12) },
+      added: {
+        count: added.length, kinds: Object.fromEntries([...kinds].sort((a, b) => b[1] - a[1]).slice(0, 12)), unwarmed: unwarmed.slice(0, 12),
+        canvases: classes.canvases.slice(0, 12).map((c) => ({ at: round(c.at - e.start), owner: c.owner, w: c.w, h: c.h })),
+        images: classes.images.slice(0, 12).map((i) => ({ at: round(i.at - e.start), name: i.name, via: i.via, bytes: i.bytes, w: i.w, h: i.h })),
+        audio: classes.audio.slice(0, 12).map((a) => ({ at: round(a.at - e.start), ms: round(a.ms), seconds: round(a.seconds), convolver: a.convolver })),
+      },
       steps,
       jsHeapMB: (() => { const m = (performance as { memory?: { usedJSHeapSize: number } }).memory; return m ? Math.round(m.usedJSHeapSize / (1 << 20)) : null })(),
     }
@@ -324,6 +340,7 @@ export class FreezeWatch3d {
       this.taskObserver?.disconnect()
       this.dom?.disconnect()
       this.sampler?.dispose()
+      this.endClasses?.()
       // The first-draw watch follows the Diagnostics switch (`sessionRenderer3d`), not a view's life:
       // switched off here, a view's unmount left it off for every later match and clip (2026-12-20).
       document.removeEventListener('visibilitychange', this.onVisibility)
