@@ -157,6 +157,22 @@ describe('MapCullPyramid answer landing (pyramidLand)', () => {
       expect(inner.report.answers).toBe(answers + 1)
     } finally { p.dispose() }
   }))
+
+  it("'latch': an answer read at the frame's start is dropped when that frame is a cut, and every unit is drawn", () => withLand('latch', () => {
+    const { p, camera, inner } = setup()
+    try {
+      p.land()
+      p.frame(camera, true)
+      p.land() // read: the answer is landed, waiting for the frame step
+      const answers = inner.report.answers
+      const cuts = inner.report.cutsSeen
+      camera.position.set(0, 0, 50) // a cutter cut or a POV switch: far more than 2 m in a frame
+      p.frame(camera, true)
+      expect(inner.report.cutsSeen).toBe(cuts + 1)
+      expect(inner.report.answers).toBe(answers)
+      expect(cullUnits.visible.every(Boolean)).toBe(true)
+    } finally { p.dispose() }
+  }))
 })
 
 describe('pyramidSizes', () => {
