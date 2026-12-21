@@ -203,11 +203,12 @@ export default [
   {
     name: 'events',
     args: '<matchId> [k=v ...]',
-    does: 'lists the match ledger\'s events (kind=, type=, player=, fromMs=, toMs=) with ids, doc seconds, actors and positions; kinds include jump, spawn, reload (typed by the weapon in hand) and stance (spans typed crouch, slide, sprint, clamber, jumpDerived, with facts.endMs), shot types are weapons; a never-opened copied match is decoded on the first ask',
+    does: 'lists the match ledger\'s events (kind=, type=, player=, fromMs=, toMs=) with ids, doc seconds, actors and positions; kinds include jump, spawn, reload (typed by the weapon in hand) and stance (spans typed crouch, slide, sprint, clamber, jumpDerived, with facts.endMs) and round (type end at each round break, facts.round the round that ended; type match at the match end), shot types are weapons; a never-opened copied match is decoded on the first ask',
     verdict: 'reads the server\'s ledger: exit 0 with the count (and the askable types on none), 2 not_decoded or not a copied match, 5 no server',
     detail: [
       '  node tools/theater.mjs events <matchId> [k=v ...]   the match ledger: kind=, type=, player=, fromMs=, toMs=  (kind=jump, kind=spawn,',
-      '                                                      kind=shot type=hinf_br75, kind=reload, kind=stance type=slide);',
+      '                                                      kind=shot type=hinf_br75, kind=reload, kind=stance type=slide,',
+      '                                                      kind=round type=end|match);',
       '                                                      a copied match never opened is decoded first',
     ],
     drill: { needs: 'match', run: async (ctx) => {

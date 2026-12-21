@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
-  calloutLookPoints, findCallout, guaranteeLine, ledgerIdsOf, LOOK_AREA_BODY, LOOK_AREA_LIFT, LOOK_AREA_SHARE, parseLens, parseLensLadder, parseLookAt, parseLookSubject, parseSeconds, placeNames,
+  calloutLookPoints, eventLandingFrame, findCallout, guaranteeLine, landingLine, ledgerIdsOf, LOOK_AREA_BODY, LOOK_AREA_LIFT, LOOK_AREA_SHARE, parseLens, parseLensLadder, parseLookAt, parseLookSubject, parseSeconds, placeNames,
   resolveLookSubject, subjectKindsLacking, verdictLines,
 } from './lookLib.mjs'
 
@@ -103,11 +103,56 @@ test('resolveLookSubject fills ledger ids and a shooter from the ledger', () => 
     { id: 'kill/2', kind: 'kill', ms: 1000 },
   ]
   assert.deepEqual(ledgerIdsOf(parseLookSubject('shooter:shot/156+kill/2')), ['shot/156', 'kill/2'])
-  assert.deepEqual(resolveLookSubject({ shooterOf: 'shot/156' }, events), { subject: { player: 'A' }, at: 93.2 })
+  const shooter = resolveLookSubject({ shooterOf: 'shot/156' }, events)
+  assert.deepEqual(shooter.subject, { player: 'A' })
+  assert.equal(shooter.at, 93.2)
+  assert.match(shooter.landing.note, /no frame interval/)
   const two = resolveLookSubject({ all: [{ ledgerId: 'kill/2' }, { player: 'B' }] }, events)
-  assert.deepEqual(two, { subject: { all: [{ event: events[1] }, { player: 'B' }] }, at: null })
+  assert.deepEqual(two.subject, { all: [{ event: events[1] }, { player: 'B' }] })
+  assert.equal(two.at, null)
   assert.throws(() => resolveLookSubject({ ledgerId: 'shot/9' }, events), /no ledger event shot\/9/)
   assert.throws(() => resolveLookSubject({ shooterOf: 'shot/156' }, [{ id: 'shot/156', ms: 1 }]), /no shooter/)
+})
+
+test('eventLandingFrame lands a shot between two frames on the next whole frame', () => {
+  const shot = { id: 'shot/156', ms: 93126, frame: 2822, facts: { offsetMs: 19 } }
+  const l = eventLandingFrame(shot, 33)
+  assert.equal(l.frame, 2823)
+  assert.ok(Math.abs(l.seconds - 93.1595) < 1e-9, String(l.seconds))
+  assert.equal(l.eventMs, 93145)
+  assert.equal(l.note, undefined)
+  assert.equal(landingLine(shot, l), 'at: frame 2823 (93.1595 s), the event at 93.145 s (93126 + 19 ms)')
+})
+
+test('eventLandingFrame keeps an event exactly on a frame on its own frame', () => {
+  const l = eventLandingFrame({ ms: 93126, frame: 2822 }, 33)
+  assert.equal(l.frame, 2822)
+  assert.ok(Math.abs(l.seconds - 93.1265) < 1e-9, String(l.seconds))
+  // The page's floor-snapping seek keeps that frame.
+  assert.equal(Math.floor((l.seconds * 1000) / 33), 2822)
+})
+
+test('eventLandingFrame with no interval falls back to the event frame and ms with a note', () => {
+  const l = eventLandingFrame({ ms: 93126, frame: 2822, facts: { offsetMs: 19 } }, null)
+  assert.equal(l.frame, 2822)
+  assert.equal(l.seconds, 93.126)
+  assert.match(l.note, /no frame interval/)
+  assert.match(landingLine({ ms: 93126, facts: { offsetMs: 19 } }, l), /; no frame interval/)
+})
+
+test('resolveLookSubject lands a shooter and a bare event on the landing frame', () => {
+  const events = [
+    { id: 'shot/156', kind: 'shot', ms: 93126, frame: 2822, facts: { offsetMs: 19 }, actor: { gamertag: 'A' } },
+    { id: 'kill/2', kind: 'kill', ms: 990, frame: 30 },
+  ]
+  const shooter = resolveLookSubject({ shooterOf: 'shot/156' }, events, 33)
+  assert.deepEqual(shooter.subject, { player: 'A' })
+  assert.ok(Math.abs(shooter.at - 93.1595) < 1e-9)
+  assert.equal(shooter.landing.frame, 2823)
+  assert.equal(shooter.landingEvent, events[0])
+  const bare = resolveLookSubject({ ledgerId: 'kill/2' }, events, 33)
+  assert.ok(Math.abs(bare.at - 0.9905) < 1e-9)
+  assert.equal(bare.landing.frame, 30)
 })
 
 test('parseLookSubject reads every subject form', () => {

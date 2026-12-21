@@ -21,6 +21,7 @@
 import { runTool } from './toolMoves.mjs'
 import { rosterFromLedger, teamWord } from './playersLib.mjs'
 import { STEPS, kindsAsked, pickStep, playOrder, seekWindowProblem, classifyFreeze, coldVerdict, summary, stepAt, otherTeamPlayer, filmSecondsOf, restoreActs, restoreVerdict, startNote, SETTLE_MS, EXIT_FAIL, EXIT_NO_PROOF, EXIT_PASS, SEEK_WINDOW_CLASS } from './firstplayLib.mjs'
+import { storedRestore, storedRestoreJs } from './defaultsLib.mjs'
 
 // The page posts freeze records in batches up to this long after the freeze (freezeWatch3d FLUSH_MS 3000).
 const FLUSH_WAIT_MS = 3500
@@ -122,6 +123,16 @@ export async function runFirstplay({ ctx, emulate, log = console.log, ...rest })
           if (r.code !== 0) log(`    FAIL ${a.args.join(' ')}: exit ${r.code}: ${r.last}`)
         }
       } catch (e) { log(`    FAIL ${a.what}: ${e.message}`) }
+    }
+    // The controls store what they set (the Sound click writes `false` where the player had no
+    // setting): the stored settings go back exactly as read at the start, an absent key removed.
+    if (start.stored) {
+      const fix = storedRestore(start.stored, (await readState()).stored)
+      if (fix.remove.length || fix.set.length) {
+        log(`  stored settings as at the start: ${[...fix.remove.map((k) => `${k} removed`), ...fix.set.map(([k, v]) => `${k}=${v}`)].join(', ')}`)
+        const r = await tool(['eval', storedRestoreJs(fix)], { timeoutMs: 15000 })
+        if (r.code !== 0) log(`    FAIL stored settings: exit ${r.code}: ${r.last}`)
+      }
     }
     const v = restoreVerdict(start, { ...(await readState()), emulated })
     log(v.line)

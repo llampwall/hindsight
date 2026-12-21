@@ -13,6 +13,7 @@ import path from 'node:path'
 import { appAnswers } from './cdp.mjs'
 import { sameText, writeIfChanged } from './checkLib.mjs'
 import { hooksCheckJs } from './hooksLib.mjs'
+import { routeIdOf } from './stateLib.mjs'
 import { appendRecord, closeProblem, dataRoot, gapLine, gapsFile, nextId, pacificStamp, readGaps, SEED, SEED_LANE, textProblem } from './gaps.mjs'
 import { runDrill, drillTable, selectEntries, snapshotDiff, SNAPSHOT_JS, restoreJs } from './drill.mjs'
 
@@ -117,7 +118,7 @@ async function appLine(ctx) {
   try {
     const { s, n } = JSON.parse(r.out)
     if (!s) return 'app up, no __it3dState'
-    const where = [s.route, s.matchId, s.match?.stage, s.setup].filter(Boolean).join(' ')
+    const where = [s.route, routeIdOf(s) ?? s.matchId, s.match?.stage, s.setup].filter(Boolean).join(' ')
     const film = n ? ` at ${n.seconds.toFixed(1)} s ${n.playing ? `playing x${n.speed}` : 'paused'}` : ''
     return `${where}${film}`
   } catch {

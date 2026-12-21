@@ -12,7 +12,7 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 | `find` | `<filters...>` | one query across every copied match: map=, mode=, arena\|btb, weapon=, medal=, kind=, player= (comma lists, any case); each match with what matched | one server query (GET /api/find): exit 0 with every hit and what matched, 3 "none", 1 a bad filter, 5 no server | app |
 | `roster` | `<matchId>` | a match's players: team, gamertag, the weapons of their kills and their alive spans (doc seconds); slot `who` lists the running apps instead | reads the find summary (id=) and the ledger's kill and spawn events: exit 2 when the match is not copied or cannot be decoded, 7 when the summary has no players or no one has an alive span | match |
 | `alive` | `<matchId> <t>` | who is alive at doc time t (seconds) and where; onScreen from the page when an app has that match open | ledger spawn spans and the document's tracks: exit 2 not copied or not decoded, 3 no one alive at t; prints whether onScreen was read from the page or not | match |
-| `events` | `<matchId> [k=v ...]` | lists the match ledger's events (kind=, type=, player=, fromMs=, toMs=) with ids, doc seconds, actors and positions; kinds include jump, spawn, reload (typed by the weapon in hand) and stance (spans typed crouch, slide, sprint, clamber, jumpDerived, with facts.endMs), shot types are weapons; a never-opened copied match is decoded on the first ask | reads the server's ledger: exit 0 with the count (and the askable types on none), 2 not_decoded or not a copied match, 5 no server | match |
+| `events` | `<matchId> [k=v ...]` | lists the match ledger's events (kind=, type=, player=, fromMs=, toMs=) with ids, doc seconds, actors and positions; kinds include jump, spawn, reload (typed by the weapon in hand) and stance (spans typed crouch, slide, sprint, clamber, jumpDerived, with facts.endMs) and round (type end at each round break, facts.round the round that ended; type match at the match end), shot types are weapons; a never-opened copied match is decoded on the first ask | reads the server's ledger: exit 0 with the count (and the askable types on none), 2 not_decoded or not a copied match, 5 no server | match |
 | `decode` | `<matchId>` | the match document's decode state (revision against the decoder's); a document behind it, or none, is decoded now through a ledger ask, with progress at least every 5 s and the time it took | reads GET /api/matches/<id>/decode before and after: exit 0 only when the document is current at the end, 2 when the decode failed or there is no film, 4 when the ledger ask outlasts 300 s (with what it last saw), 5 no server | app |
 | `event` | `<matchId> <eventId>` | the event finder's own step: the 3D view, a 2 s lead seek, paused, the orbit camera riding the event's object | no proof yet | NO CASE |
 
@@ -143,7 +143,8 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 
 ```
   node tools/theater.mjs events <matchId> [k=v ...]   the match ledger: kind=, type=, player=, fromMs=, toMs=  (kind=jump, kind=spawn,
-                                                      kind=shot type=hinf_br75, kind=reload, kind=stance type=slide);
+                                                      kind=shot type=hinf_br75, kind=reload, kind=stance type=slide,
+                                                      kind=round type=end|match);
                                                       a copied match never opened is decoded first
 ```
 
@@ -178,7 +179,9 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
                                                       frame, or degrees), read back, restored after the look;
                                                       a comma ladder (35mm,45mm,60mm) tries every pose at each
                                                       lens in order, sets the chosen one and names it.
-                                                      Seeks there paused (a shot: +60 ms), picks the first pose
+                                                      Seeks there paused (a ledger event, its shooter or an --at
+                                                      id: the first whole film frame at or past ms + offsetMs,
+                                                      printed as an at: line), picks the first pose
                                                       with a clear sight, a floor below and no near cover,
                                                       prints the verdict and the guarantees; exit 7 when off
                                                       screen, too small (< 15% of the view per axis) or occluded,

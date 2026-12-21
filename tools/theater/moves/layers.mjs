@@ -9,6 +9,7 @@
 // page's own registry, `window.__it3dLayers` (web/src/features/match-replay/ui/layerRegistry.ts and
 // layersHook.ts): names, labels, groups and defaults come from there, never a copy here.
 import { createCdp } from '../cdp.mjs'
+import { extensionsOf } from '../extend.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 import { buildLacksLayer, duplicateNames, lacksLayerLine, LAYERS_SOURCE, layerListLines, needsLayerDetail, onOff, registryLayerNames, resolveLayer, switchCaseResult } from '../layersLib.mjs'
@@ -55,8 +56,10 @@ async function setOne(c, row, on) {
 /**
  * The layers whose switch is an in-memory page switch, not a stored preference (layersHook.ts):
  * the `layer` drill round-trips each one by its name, since nothing else in the drill sets them.
+ * A module may add more through the `drill.layer.switches` extension point (extend.mjs).
  */
 const SWITCH_LAYERS = ['scoreboard', 'page-chrome', 'timeline']
+const switchLayers = () => [...new Set([...SWITCH_LAYERS, ...extensionsOf('drill.layer.switches')])]
 
 /**
  * One layer flipped with `layer <name> <on|off>`, read back from the page, and put back: null when
@@ -130,7 +133,7 @@ export default [
       if (!okAid) return { ok: false, detail: `set exit ${a.code} (${a.last}), back exit ${b.code} (${b.last})` }
       const known = knownLayers(ctx)
       const bad = [], skipped = [], held = [], lacks = []
-      for (const name of SWITCH_LAYERS) {
+      for (const name of switchLayers()) {
         const r = await roundTrip(ctx, name, known)
         if (r === null) held.push(name)
         else if (r.lacks) lacks.push(r.lacks)

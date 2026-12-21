@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { changedLayers, routeOfHash, stateLine, stateRecord, wedgeOf } from './stateLib.mjs'
+import { changedLayers, isMatchRoute, routeIdOf, routeOfHash, stateLine, stateRecord, wedgeOf } from './stateLib.mjs'
+import { clearExtensions, extend } from './extend.mjs'
 
 const ready = { route: 'match', matchId: 'm1', match: { stage: 'ready' }, at: 1 }
 const page = (over = {}) => ({ hash: '#/matches/m1', root: 1, state: ready, now: { seconds: 12.3456, frame: 370.4, playing: false, speed: 1 }, pov: { camera: '1st', followed: 'x1', name: 'Player One', view: '3d', map: 'Live Fire' }, layers: null, ...over })
@@ -11,6 +12,32 @@ test('routeOfHash reads the hash as App.tsx parseHash does', () => {
   assert.deepEqual(routeOfHash('#/matches?signin=1'), { name: 'list', id: null })
   assert.deepEqual(routeOfHash('#/lab/webgpu'), { name: 'lab', id: null })
   assert.deepEqual(routeOfHash(''), { name: 'home', id: null })
+})
+
+test('an added page route: the hash, the wedge rule, the record, the line and the match-player rule', () => {
+  const reel = { name: 'reel', hash: /^\/reels\/([^/]+)\/?$/, idKey: 'reelId', match: true }
+  const list = { name: 'reels', hash: /^\/reels\/?$/ }
+  assert.deepEqual(routeOfHash('#/reels/r%201', [reel, list]), { name: 'reel', id: 'r 1' })
+  assert.deepEqual(routeOfHash('#/reels', [reel, list]), { name: 'reels', id: null })
+  assert.deepEqual(routeOfHash('#/reels/r1'), { name: 'home', id: null }, 'without the route the core rules stand')
+  assert.equal(routeIdOf({ route: 'reel', reelId: 'r1', matchId: 'r1' }, [reel]), 'r1')
+  assert.equal(routeIdOf({ route: 'match', matchId: 'm1' }, [reel]), 'm1')
+  assert.equal(isMatchRoute('reel', [reel, list]), true)
+  assert.equal(isMatchRoute('reels', [reel, list]), false)
+  assert.equal(isMatchRoute('match'), true)
+  extend('page.routes', reel, list)
+  try {
+    const state = { route: 'reel', reelId: 'r1', matchId: 'r1', match: { stage: 'ready' } }
+    assert.equal(wedgeOf(page({ hash: '#/reels/r1', state })), null)
+    assert.match(wedgeOf(page({ hash: '#/reels/r2', state })), /names r2, but __it3dState says r1/)
+    const rec = stateRecord({ page: page({ hash: '#/reels/r1', state }) })
+    assert.equal(rec.reelId, 'r1')
+    assert.match(stateLine(rec), /^reel reel r1 Live Fire \| /)
+    assert.equal(stateRecord({ page: page() }).reelId, null)
+  } finally {
+    clearExtensions('page.routes')
+  }
+  assert.equal('reelId' in stateRecord({ page: page() }), false)
 })
 
 test('wedgeOf: an empty #root, a missing #root, a route or id the hash disagrees with', () => {

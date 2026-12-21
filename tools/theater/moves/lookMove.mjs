@@ -11,8 +11,9 @@ import path from 'node:path'
 
 import { createCdp, fail } from '../cdp.mjs'
 import { cropTargetOf, hudViewReason, shootCrop } from '../cropLib.mjs'
+import { extensionsOf } from '../extend.mjs'
 import { drillPlayers, livesJs, resolvePlayerOnPage } from '../playersLib.mjs'
-import { calloutLookPoints, findCallout, guaranteeLine, ledgerIdsOf, LOOK_AREA_SHARE, parseLensLadder, parseLookAt, parseLookSubject, placeNames, resolveLookSubject, subjectKindsLacking, verdictLines } from '../../lookLib.mjs'
+import { calloutLookPoints, eventLandingFrame, findCallout, guaranteeLine, landingLine, ledgerIdsOf, LOOK_AREA_SHARE, parseLensLadder, parseLookAt, parseLookSubject, placeNames, resolveLookSubject, subjectKindsLacking, verdictLines } from '../../lookLib.mjs'
 
 const USAGE = 'look <subject> [--at <s|mm:ss|ledger id>] [--from side|above|behind|front|x,y,z] [--dist <u>] [--lens <n>mm|<n>deg[,...]] [--shooter] [--out <file.jpg>] [--dead-ok] | look --places'
 /** The 3D view's own rect (the largest canvas), CSS px; null when there is none. */
@@ -127,16 +128,22 @@ export async function runLookMove(ctx, argv) {
   // Ledger ids (the subject's, a shooter's shot, --at's) are read from the open match's ledger.
   const ids = [...ledgerIdsOf(parsed), ...(atWant?.ledgerId ? [atWant.ledgerId] : [])]
   let events = []
+  // The film's frame interval (ms): an event's time lands on the first whole frame at or past it
+  // (`eventLandingFrame`), since a seek snaps to a frame and a layer draws an event only from there.
+  let frameIntervalMs = null
   if (ids.length > 0) {
     const matchId = await evaluate('window.__it3dState?.matchId ?? null')
     if (!matchId) fail(2, 'no match open')
     const body = await (await fetch(`${ctx.server}/api/matches/${matchId}/ledger`, { signal: AbortSignal.timeout(10000) })).json()
     events = body.events ?? []
+    frameIntervalMs = body.clock?.frameIntervalMs ?? null
     for (const id of ids) if (!events.some((e) => e.id === id)) fail(2, `no ledger event ${id} in ${matchId} (list them: theater.mjs events ${matchId} kind=...)`)
   }
   let subject
   let shotAt
-  try { ({ subject, at: shotAt } = resolveLookSubject(parsed, events)) } catch (e) { fail(2, e.message) }
+  let landing
+  let landingEvent
+  try { ({ subject, at: shotAt, landing, landingEvent } = resolveLookSubject(parsed, events, frameIntervalMs)) } catch (e) { fail(2, e.message) }
   // A callout (`place:`, also inside a two-shot): its area's points from the served callouts.
   const places = placesOf(subject)
   if (places.length > 0) {
@@ -154,8 +161,12 @@ export async function runLookMove(ctx, argv) {
 
   const opts = {}
   if (atWant?.seconds !== undefined) opts.at = atWant.seconds
-  else if (atWant?.ledgerId) opts.at = events.find((e) => e.id === atWant.ledgerId).ms / 1000
-  else if (shotAt !== null) opts.at = shotAt
+  else if (atWant?.ledgerId) {
+    landingEvent = events.find((e) => e.id === atWant.ledgerId)
+    landing = eventLandingFrame(landingEvent, frameIntervalMs)
+    opts.at = landing.seconds
+  } else if (shotAt !== null) opts.at = shotAt
+  if (opts.at !== undefined && atWant?.seconds === undefined && landing) console.log(landingLine(landingEvent, landing))
   if (flags.dist != null) opts.dist = Number(flags.dist)
   if (flags.from != null) opts.from = /,/.test(flags.from) ? flags.from.split(',').map(Number) : flags.from
   if (opts.from && !Array.isArray(opts.from) && !['side', 'above', 'behind', 'front'].includes(opts.from)) fail(1, '--from side|above|behind|front|x,y,z')
@@ -285,12 +296,17 @@ const targetOf = (out) => {
 }
 const cameraOf = (out) => /camera \[[-\d., ]+\] -> \[[-\d., ]+\]/.exec(out ?? '')?.[0] ?? null
 
+/** How many listed callouts the drill's place step tries before it fails. */
+const PLACE_TRIES = 6
+
 /** A step that passes when `r` exited 0, or exited 2 with a line matching `refusal` (a match without the subject must name why). */
 const zeroOr = (r, refusal) => ({ ...r, code: r.code === 0 || (r.code === 2 && refusal.test(`${r.out ?? ''}\n${r.last ?? ''}`)) ? 0 : r.code || 7 })
 
 /**
- * The drill's area steps: `look --places` lists the map's callouts and one of its first three
- * frames (exit 0); `capture:0` frames the first objective (or names that the match has none).
+ * The drill's area steps: `look --places` lists the map's callouts and one of its first
+ * PLACE_TRIES frames (exit 0; a FAIL names each one's reason); `capture:0` frames the first objective (or names that the match has none).
+ * Then each step function a module added to the `drill.look.steps` extension point (extend.mjs)
+ * adds its own steps: (ctx, at, { zeroOr }) => [[label, { code, last }], ...].
  */
 async function areaSteps(ctx, at) {
   const steps = []
@@ -298,14 +314,21 @@ async function areaSteps(ctx, at) {
   const names = list.code === 0 ? (list.out ?? '').split(/\r?\n/).map((l) => /^(.+?)(?: \(.*\))?: floor /.exec(l)?.[1]).filter(Boolean) : []
   if (names.length === 0) steps.push(['places', { code: list.code || 7, last: `look --places: ${list.last}` }])
   else {
+    // Up to PLACE_TRIES callouts in list order: an indoor callout (a station, a subway) can have no
+    // clear pose framing its whole floor; each one tried is judged by the full verdict, and the
+    // failures' own lines are kept so a FAIL says why.
     let framed = null
-    for (const n of names.slice(0, 3)) {
+    const why = []
+    const tried = names.slice(0, PLACE_TRIES)
+    for (const n of tried) {
       const r = await ctx.tool(['look', `place:${n}`, '--at', at], { timeoutMs: 40000 })
       if (r.code === 0) { framed = n; break }
+      why.push(`${n}: exit ${r.code}: ${r.last}`)
     }
-    steps.push([`place (${names.length} listed)`, { code: framed ? 0 : 7, last: framed ? `framed ${framed}` : `none of ${names.slice(0, 3).join(', ')} framed` }])
+    steps.push([`place (${names.length} listed)`, { code: framed ? 0 : 7, last: framed ? `framed ${framed}${why.length ? ` (after ${why.length} that did not)` : ''}` : `none of ${tried.length} framed: ${why.join('; ')}` }])
   }
   steps.push(['capture:0', zeroOr(await ctx.tool(['look', 'capture:0', '--at', at], { timeoutMs: 40000 }), /no objectives/)])
+  for (const more of extensionsOf('drill.look.steps')) steps.push(...(await more(ctx, at, { zeroOr })))
   return steps
 }
 

@@ -29,3 +29,20 @@ export function restoreLine(diff, count) {
   if (!diff.length) return `RESTORED ${count} stored setting(s), read back against the backup`
   return `NOT RESTORED: ${diff.map((d) => `${d.key} is ${d.got ?? 'unset'}, backup ${d.want ?? 'unset'}`).join('; ')}`
 }
+/**
+ * storedRestore: what puts the stored settings back exactly as `start` read them, from a later read
+ * `now`: { remove: [keys absent at the start], set: [[key, start value]] }. An absent key is removed
+ * again, never written as a value (a control's click stores `false` where the player had nothing).
+ */
+export function storedRestore(start, now) {
+  const a = start ?? {}
+  const b = now ?? {}
+  const remove = Object.keys(b).filter((k) => !(k in a)).sort()
+  const set = Object.keys(a).filter((k) => a[k] !== b[k]).sort().map((k) => [k, a[k]])
+  return { remove, set }
+}
+
+/** storedRestoreJs: the page expression that applies a storedRestore and returns the stored settings after it. */
+export function storedRestoreJs(fix) {
+  return `JSON.stringify((() => { for (const k of ${JSON.stringify(fix.remove)}) localStorage.removeItem(k); for (const [k, v] of ${JSON.stringify(fix.set)}) localStorage.setItem(k, v); return window.__it3dPrefs.stored() })())`
+}
