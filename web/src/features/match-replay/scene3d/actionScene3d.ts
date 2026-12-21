@@ -51,7 +51,7 @@ import type { ShotFxEntry } from '../model/shotFx'
 import { magazineInHand, prepareHud } from '../model/hud3d_logic'
 import { newRecoil, type Recoil } from './recoil3d'
 import { ShooterRecoil } from './recoilShots3d'
-import { ENGAGED_MS, engagedAt, engagementFrames } from './teamMarks3d'
+import { ENGAGED_MS, engagedAt, engagementFrames, markSample, TEAM_MARK_KINDS } from './teamMarks3d'
 import type { PlayerState3d, Tracks3d } from './tracks3d'
 import { weaponModelKey } from './weaponModels3d'
 import { prt3GpuReset } from './prt3Gpu3d'
@@ -486,7 +486,21 @@ export class ActionScene3d {
   /** hudWarmSamples: every layer's marker looks (`ActionLayer3d.hudWarmSamples`); never rejects. */
   async hudWarmSamples(): Promise<HTMLElement[]> {
     const all = await Promise.all(this.layers.map((layer) => layer.hudWarmSamples?.().catch(() => [] as HTMLElement[]) ?? Promise.resolve([] as HTMLElement[])))
-    return all.flat()
+    return [...all.flat(), ...this.teamMarkSamples()]
+  }
+
+  /**
+   * teamMarkSamples: the teammate markers (`teamMarks3d`), each kind in each team's navpoint ink
+   * (a mark takes its player's `teamInk`; a change of viewpoint swaps which team is the ally).
+   */
+  private teamMarkSamples(): HTMLElement[] {
+    try {
+      const inks = this.ctx.inputs().inks
+      const colors = [...new Set([inks.teamOf(true).navpoint, inks.teamOf(false).navpoint])]
+      return colors.flatMap((c) => TEAM_MARK_KINDS.map((k) => markSample(k, c)))
+    } catch {
+      return []
+    }
   }
 
   /**

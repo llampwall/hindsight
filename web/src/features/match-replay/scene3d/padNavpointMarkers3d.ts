@@ -386,7 +386,65 @@ export class PadNavpoints3dLayer implements ActionLayer3d {
     this.root = ctx.root
     this.spots = pickups.spots
     this.frameMs = frameToMs(1, ctx.doc)
-    void this.loadStyle()
+    this.styleLoad = this.loadStyle()
+  }
+
+  /** The style's fetch and the markers' build (never rejects). */
+  private readonly styleLoad: Promise<void>
+
+  /**
+   * labelOf: a marker's label, hidden, in the layer's root; for a warm sample (`attach` false) no
+   * label at all (nothing registered or placed), only the element, which is all a sample paints.
+   */
+  private labelOf(point: HTMLDivElement, attach: boolean): CSS2DObject {
+    if (!attach) return { element: point } as unknown as CSS2DObject
+    const obj = new Label(point)
+    obj.visible = false
+    this.root.add(obj)
+    return obj
+  }
+
+  /**
+   * hudWarmSamples: every look a marker on this map can show, built by the markers' own code
+   * (`buildMarker`, `buildPower`) for the load's warm-up: each pad's marker, and a badged one in
+   * each tier with its name, distance, countdown and docking arrow drawn. A pad's first marker drew
+   * its first look mid-film otherwise (named `hud-pad-navpoint` in a freeze record).
+   */
+  async hudWarmSamples(): Promise<HTMLElement[]> {
+    await this.styleLoad
+    const style = this.style
+    if (!style) return []
+    const out: HTMLElement[] = []
+    const seen = new Set<string>()
+    for (const m of this.markers) {
+      const key = m.badge ? `badge|${m.glyphIcon?.url ?? ''}|${m.glyphSprite ? JSON.stringify(m.glyphSprite) : ''}|${m.upTier}|${m.nameText}` : `icon|${m.icon?.url ?? ''}|${m.icon?.mirrored ?? false}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      if (!m.badge || !style.badge) {
+        if (!m.icon) continue
+        const s = this.buildMarker(m.spot, m.icon, style, false)
+        if (s.arrow) s.arrow.style.display = ''
+        out.push(s.obj.element)
+        continue
+      }
+      for (const tier of Object.keys(NAV_TIER_INKS) as NavpointTier[]) {
+        const s = this.buildPower(m.spot, style, style.badge, { icon: m.glyphIcon, sprite: m.glyphSprite, upTier: m.upTier, docks: m.power }, false)
+        this.paintTier(s, tier)
+        this.writeScreenState(s, 'aimedat')
+        if (s.distance) s.distance.textContent = navpointDistanceText(12.3)
+        if (s.countdown) {
+          s.countdown.textContent = '0:30'
+          s.countdown.style.display = ''
+          s.countdown.style.visibility = ''
+        }
+        if (s.arrow) {
+          s.arrow.style.display = ''
+          s.arrow.style.transform = 'translate(-50%,-50%) rotate(0rad)'
+        }
+        out.push(s.obj.element)
+      }
+    }
+    return out
   }
 
   /** loadStyle fetches the pad-navpoint presentation and builds the markers when it answers. */
@@ -444,7 +502,7 @@ export class PadNavpoints3dLayer implements ActionLayer3d {
   }
 
   /** buildMarker makes one marker's element and its DOM (the icon) once. */
-  private buildMarker(spot: PadSpot, icon: { url: string; mirrored: boolean }, style: NavpointStyle): Marker {
+  private buildMarker(spot: PadSpot, icon: { url: string; mirrored: boolean }, style: NavpointStyle, attach = true): Marker {
     const point = markLabelKind(document.createElement('div'), 'padNavpoint')
     point.style.cssText = `width:0;height:0;opacity:${navpointOpacityCss()};`
 
@@ -462,9 +520,7 @@ export class PadNavpoints3dLayer implements ActionLayer3d {
 
     point.appendChild(box)
     const arrow = this.style?.badge ? this.arrowEl(this.style.badge, point) : null
-    const obj = new Label(point)
-    obj.visible = false
-    this.root.add(obj)
+    const obj = this.labelOf(point, attach)
     return { ...MARKER_INIT, spot, obj, icon: { url: icon.url, mirrored: icon.mirrored }, box, arrow, power: false, distance: null, focus: null, name: null, countdown: null, badge: null }
   }
 
@@ -473,7 +529,7 @@ export class PadNavpoints3dLayer implements ActionLayer3d {
    * the "weapon" glyph (draw order 0, 3, 5); above the box, the weapon's name and over it the
    * distance.
    */
-  private buildPower(spot: PadSpot, style: NavpointStyle, badge: NavpointBadge, item?: { icon?: { url: string; mirrored: boolean }; sprite?: BadgeSprite; upTier: NavpointTier; docks: boolean }): Marker {
+  private buildPower(spot: PadSpot, style: NavpointStyle, badge: NavpointBadge, item?: { icon?: { url: string; mirrored: boolean }; sprite?: BadgeSprite; upTier: NavpointTier; docks: boolean }, attach = true): Marker {
     const point = markLabelKind(document.createElement('div'), 'padNavpoint')
     point.style.cssText = `width:0;height:0;opacity:${navpointOpacityCss()};`
     // Centred on the anchor, like the item icon (no screen offset on the icon group, R3.3).
@@ -525,9 +581,7 @@ export class PadNavpoints3dLayer implements ActionLayer3d {
 
     point.appendChild(box)
     const arrow = this.arrowEl(badge, point)
-    const obj = new Label(point)
-    obj.visible = false
-    this.root.add(obj)
+    const obj = this.labelOf(point, attach)
     const upTier = item?.upTier ?? 'power'
     const m: Marker = { ...MARKER_INIT, spot, obj, icon: null, box, arrow, power: item?.docks ?? true, distance, focus, name, nameText, countdown, badge: layers, upTier, glyphIcon: item?.icon, glyphSprite: item?.sprite }
     this.paintTier(m, upTier)

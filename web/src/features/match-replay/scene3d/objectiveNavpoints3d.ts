@@ -321,8 +321,11 @@ export class ObjectiveNavpoints3dLayer implements ActionLayer3d {
       for (const { images, zone } of looks) {
         const box = document.createElement('div')
         box.style.cssText = `position:absolute;left:0;top:0;width:0;height:0;transform-origin:0 0;transform:scale(${navpointScaleAt(null).toFixed(3)});`
+        // As `markerOf` lays a waypoint out: the ring, then the images in their own group.
         if (zone) box.appendChild(this.meterSample(style, own))
-        for (const l of images) box.appendChild(spriteEl(l, style))
+        const group = document.createElement('div')
+        for (const l of images) group.appendChild(spriteEl(l, style))
+        box.appendChild(group)
         const distance = distanceEl(style)
         distance.textContent = navpointDistanceText(12.3)
         distance.style.color = inkOf(style.states[own].distanceColor, style.colors)
@@ -338,7 +341,7 @@ export class ObjectiveNavpoints3dLayer implements ActionLayer3d {
         }
         // In a root of the waypoint's own kind, as `markerOf` lays it out (the freeze watch's name).
         const point = markLabelKind(document.createElement('div'), 'navpoint')
-        point.style.cssText = 'width:0;height:0;'
+        point.style.cssText = `width:0;height:0;opacity:${navpointOpacityCss()};`
         point.appendChild(box)
         out.push(point)
       }
