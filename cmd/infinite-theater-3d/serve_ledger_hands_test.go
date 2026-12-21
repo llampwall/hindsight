@@ -193,3 +193,55 @@ func TestLedgerHandSpansOnlyWhenAsked(t *testing.T) {
 		t.Fatal("no hand spans when asked")
 	}
 }
+
+// TestLedgerBuildOfDocument times one whole ledger build of a real match document read in place
+// (IT3D_LEDGER_DOC), as a request builds it (no hand spans, no context highlights), and the zoom
+// pass's share of it (the shared hand reader's build plus the span typing). One run, no comparison.
+func TestLedgerBuildOfDocument(t *testing.T) {
+	path := os.Getenv("IT3D_LEDGER_DOC")
+	if path == "" {
+		t.Skip("IT3D_LEDGER_DOC not set")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(raw) < 2 || raw[0] != 0x1f || raw[1] != 0x8b {
+		var gz bytes.Buffer
+		w := gzip.NewWriter(&gz)
+		w.Write(raw)
+		w.Close()
+		raw = gz.Bytes()
+	}
+	t0 := time.Now()
+	doc, err := decodeReplayDocument(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decode := time.Since(t0)
+	cat, err := weapons.LoadLabelCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	enrichWeaponLabels(context.Background(), cat, doc)
+	t1 := time.Now()
+	out := buildLedgerAsked(doc, nil, 0, nil, false)
+	whole := time.Since(t1)
+	b := &ledgerBuilder{doc: doc, interval: doc.FrameIntervalMS, bySlot: map[uint32]*replay.Track{}, names: map[string]string{},
+		slotTracks: map[uint32][]*replay.Track{}, xuidTracks: map[string][]*replay.Track{}, teams: map[string]int{}}
+	for i := range doc.Tracks {
+		tr := &doc.Tracks[i]
+		b.bySlot[tr.Slot] = tr
+		if len(tr.Points) > 0 {
+			b.slotTracks[tr.Slot] = append(b.slotTracks[tr.Slot], tr)
+			if tr.XUID != "" {
+				b.xuidTracks[tr.XUID] = append(b.xuidTracks[tr.XUID], tr)
+			}
+		}
+	}
+	t2 := time.Now()
+	b.zooms()
+	zoom := time.Since(t2)
+	ms := func(d time.Duration) float64 { return float64(d.Microseconds()) / 1000 }
+	t.Logf("ledger build %.1f ms for %d events (decode %.1f ms, not part of it); zoom pass %.1f ms (%d spans), %.0f%% of the build", ms(whole), len(out.Events), ms(decode), ms(zoom), len(b.events), 100*ms(zoom)/ms(whole))
+}
