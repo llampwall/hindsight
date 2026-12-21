@@ -11,6 +11,7 @@ import path from 'node:path'
 
 import { createCdp, fail } from '../cdp.mjs'
 import { cropTargetOf, hudViewReason, shootCrop } from '../cropLib.mjs'
+import { extensionsOf } from '../extend.mjs'
 import { drillPlayers, livesJs, resolvePlayerOnPage } from '../playersLib.mjs'
 import { calloutLookPoints, findCallout, guaranteeLine, ledgerIdsOf, LOOK_AREA_SHARE, parseLensLadder, parseLookAt, parseLookSubject, placeNames, resolveLookSubject, subjectKindsLacking, verdictLines } from '../../lookLib.mjs'
 
@@ -291,6 +292,8 @@ const zeroOr = (r, refusal) => ({ ...r, code: r.code === 0 || (r.code === 2 && r
 /**
  * The drill's area steps: `look --places` lists the map's callouts and one of its first three
  * frames (exit 0); `capture:0` frames the first objective (or names that the match has none).
+ * Then each step function a module added to the `drill.look.steps` extension point (extend.mjs)
+ * adds its own steps: (ctx, at, { zeroOr }) => [[label, { code, last }], ...].
  */
 async function areaSteps(ctx, at) {
   const steps = []
@@ -306,6 +309,7 @@ async function areaSteps(ctx, at) {
     steps.push([`place (${names.length} listed)`, { code: framed ? 0 : 7, last: framed ? `framed ${framed}` : `none of ${names.slice(0, 3).join(', ')} framed` }])
   }
   steps.push(['capture:0', zeroOr(await ctx.tool(['look', 'capture:0', '--at', at], { timeoutMs: 40000 }), /no objectives/)])
+  for (const more of extensionsOf('drill.look.steps')) steps.push(...(await more(ctx, at, { zeroOr })))
   return steps
 }
 
