@@ -373,10 +373,20 @@ export function markerScreen(): ReticleScreen | null {
  * 0x20 is set on the BR75, S7, Energy Sword, M41 and Fuel Rod; the bloom flag 0x10 on the Energy
  * Sword, M41 and Fuel Rod.
  *
- * INFERRED: [0x28c] is 1 on a 16:9 viewport (the x scale is the aspect correction). OPEN: with the
- * aim flag clear the exe also divides the autoaim angle by 0x14049b57c (the zoom magnification, not
- * decoded) before projecting (0x140613d38..0x140613d6c); that division is not applied here, so the
- * HUD passes no zoomed field yet (`aimHudAt`) and every cone draws at the hip field.
+ * INFERRED: [0x28c] is 1 on a 16:9 viewport (the x scale is the aspect correction).
+ *
+ * The zoom divisor (CONFIRMED, `libtool exe func 0x14049b57c`): d = 1 + (m - 1) x t, m the held
+ * sight's (`west`, the object's +0x430) "weapon zoom" magnification (west +0x26c, at the zoom level
+ * 0x1407f9220 gives, block [0] for level -1), t = 0x14049b808, the ADS state (object +0x398) past
+ * west +0x188 "ads state enabled fraction", (s - e) / (1 - e), then the "ads enabled to complete"
+ * function at west +0x18c (that last step INFERRED). The aim cone's angle is divided by d before
+ * the projection (0x140613d6c) unless weap +0xbe4 bit 5 is set, weap +0xa40 "aim assist/flags" bit 0
+ * is set, or the weapon object's word +0x350 is above 0. The bloom angle is divided by d too, inside
+ * the error angle itself (0x1406152a4: 0x14061535e, then x the error bounds), with no ui-flag test,
+ * skipped on barrel flags 0x4000, object +0x350 above 0 or object handles +0x340 / +0x2dc set, its
+ * level from the caller or the byte +0x461. OPEN: those gates, t's function and the level source are
+ * not in the HUD set, so the HUD passes no zoomed field yet (`aimHudAt`) and every cone draws at the
+ * hip field.
  */
 export function reticleCones(w: WeaponReticle, vfovRad: number, error = 0, zoomedVfovRad = vfovRad): { aim: number; bloom: number } {
   const span = (halfAngle: number, held: boolean) => (CANVAS_H * Math.tan(halfAngle)) / Math.tan((held ? vfovRad : zoomedVfovRad) / 2)
