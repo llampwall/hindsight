@@ -59,7 +59,7 @@ test('every entry belongs to a letter, in letter order', () => {
 
 test('docs/theater-moves.md is fresh (run: node tools/theater.mjs moves --md)', () => {
   const disk = fs.readFileSync(path.join(here, '..', '..', 'docs', 'theater-moves.md'), 'utf8')
-  assert.equal(disk, movesMarkdown())
+  assert.equal(disk.replace(/\r\n/g, '\n'), movesMarkdown().replace(/\r\n/g, '\n'))
 })
 
 test('closest names the near moves for a typo', () => {

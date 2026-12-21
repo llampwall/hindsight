@@ -3,7 +3,10 @@
 // the base choice, changed-file classing, the Go package list and each step's command line.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { STEPS, changedFiles, checkCode, checkTable, classify, commandsFor, goAbsentReason, goPackages, lockfileDisagreement, nodeTestFiles, parseSkip, resolveBase, sameText, skipReason, vitestFiles } from './checkLib.mjs'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { STEPS, changedFiles, checkCode, checkTable, classify, commandsFor, docsOutcome, goAbsentReason, goPackages, lockfileDisagreement, nodeTestFiles, parseSkip, resolveBase, sameText, skipReason, vitestFiles, writeIfChanged } from './checkLib.mjs'
 
 /** A fake git: <answers> maps an argv joined by spaces to its stdout; anything else exits 1. */
 const fakeGit = (answers) => (args) => {
@@ -164,4 +167,32 @@ test('the go step skips, named, on a machine without go on PATH', () => {
   assert.equal(goAbsentReason({ error: { code: 'ENOENT' } }), 'go is not on PATH on this machine')
   assert.equal(goAbsentReason({ status: 0 }), null)
   assert.equal(goAbsentReason({ error: { code: 'EACCES' } }), null)
+})
+
+test('the docs step leaves the checkout as it found it', () => {
+  assert.deepEqual(docsOutcome('a\nb\n', 'a\nb\n', false), { result: 'PASS', why: 'unchanged by the regenerate', restore: undefined })
+  assert.equal(docsOutcome('a\r\nb\r\n', 'a\nb\n', false).restore, 'a\r\nb\r\n')
+  const stale = docsOutcome('a\n', 'b\n', false)
+  assert.equal(stale.result, 'FAIL')
+  assert.equal(stale.restore, 'a\n')
+  assert.equal(docsOutcome(null, 'b\n', false).restore, null)
+  const kept = docsOutcome('a\n', 'b\n', true)
+  assert.equal(kept.result, 'PASS')
+  assert.equal(kept.restore, undefined)
+})
+
+test('a regenerate equal apart from line endings leaves the CRLF file byte for byte and stat for stat', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'check-docs-'))
+  const file = path.join(dir, 'moves.md')
+  fs.writeFileSync(file, 'a\r\nb\r\n')
+  const old = new Date(Date.now() - 60000)
+  fs.utimesSync(file, old, old)
+  const before = fs.statSync(file).mtimeMs
+  assert.equal(writeIfChanged(file, 'a\nb\n'), false)
+  assert.deepEqual(fs.readFileSync(file), Buffer.from('a\r\nb\r\n'))
+  assert.equal(fs.statSync(file).mtimeMs, before)
+  assert.equal(writeIfChanged(file, 'a\nc\n'), true)
+  assert.equal(fs.readFileSync(file, 'utf8'), 'a\nc\n')
+  fs.rmSync(file)
+  fs.rmdirSync(dir)
 })

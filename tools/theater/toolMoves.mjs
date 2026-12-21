@@ -11,6 +11,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { appAnswers } from './cdp.mjs'
+import { sameText, writeIfChanged } from './checkLib.mjs'
 import { hooksCheckJs } from './hooksLib.mjs'
 import { appendRecord, closeProblem, dataRoot, gapLine, gapsFile, nextId, pacificStamp, readGaps, SEED, SEED_LANE, textProblem } from './gaps.mjs'
 import { runDrill, drillTable, selectEntries, snapshotDiff, SNAPSHOT_JS, restoreJs } from './drill.mjs'
@@ -245,7 +246,7 @@ export const TOOL_MOVES = [
     drill: { needs: 'none', run: async (ctx) => {
       let disk = null
       try { disk = fs.readFileSync(docsFile(ctx), 'utf8') } catch {}
-      const ok = disk === ctx.registry.movesMarkdown()
+      const ok = sameText(disk, ctx.registry.movesMarkdown())
       return { ok, detail: ok ? 'docs/theater-moves.md is fresh' : 'docs/theater-moves.md is stale: run moves --md' }
     } },
     run: async (ctx, argv) => {
@@ -260,9 +261,11 @@ export const TOOL_MOVES = [
       if (md) {
         const file = docsFile(ctx)
         const text = registry.movesMarkdown()
-        fs.writeFileSync(file, text)
-        if (fs.readFileSync(file, 'utf8') !== text) { console.log(`FAIL ${file} does not read back as written`); return 2 }
-        console.log(`wrote ${path.relative(ctx.repoRoot, file)} (${registry.MOVES.length} moves)`)
+        if (!writeIfChanged(file, text)) console.log(`${path.relative(ctx.repoRoot, file)} already holds this text (line endings aside): not written`)
+        else {
+          if (fs.readFileSync(file, 'utf8') !== text) { console.log(`FAIL ${file} does not read back as written`); return 2 }
+          console.log(`wrote ${path.relative(ctx.repoRoot, file)} (${registry.MOVES.length} moves)`)
+        }
       }
       if (skill) {
         let next

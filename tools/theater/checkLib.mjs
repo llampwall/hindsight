@@ -16,6 +16,7 @@
 // - node --test always gets explicit file names (a directory argument is read wrongly here).
 // - go builds into a temp folder (a main package would leave its exe in the repo otherwise), vets,
 //   and tests ONLY with -run <names>: never a package-wide test.
+import fs from 'node:fs'
 import path from 'node:path'
 
 /** The steps, in the order they run (docs before node: registry.test.mjs reads the fresh docs file). */
@@ -221,6 +222,32 @@ export function commandsFor(step, { c, goMods = [], goRun = null, testFiles = []
  */
 export function sameText(a, b) {
   return a !== null && b !== null && a.replace(/\r\n/g, '\n') === b.replace(/\r\n/g, '\n')
+}
+
+/**
+ * docsOutcome: what the docs step leaves on disk and reports, from the move reference before and
+ * after the regenerate. A check leaves the checkout as it found it: text equal apart from line
+ * endings is written back byte for byte (`restore`), and a real difference is put back too unless
+ * `keep` (--keep-docs), failing the step as stale. `restore` is the text to write back, `null` to
+ * remove a file the regenerate created, `undefined` to leave the file as written.
+ */
+export function docsOutcome(before, after, keep) {
+  if (sameText(before, after)) return { result: 'PASS', why: 'unchanged by the regenerate', restore: after === before ? undefined : before }
+  if (keep) return { result: 'PASS', why: 'regenerated with changes, kept (--keep-docs): commit docs/theater-moves.md', restore: undefined }
+  return { result: 'FAIL', why: 'docs/theater-moves.md is stale: rerun with --keep-docs to write it, then commit it (the checkout copy was put back)', restore: before }
+}
+
+/**
+ * writeIfChanged: write `text` to `file` only when the file does not already hold it apart from
+ * line endings; true when it wrote. An autocrlf checkout's CRLF copy is left byte for byte (and stat
+ * for stat) as it was, so a regenerate never leaves the worktree looking modified.
+ */
+export function writeIfChanged(file, text, fsys = fs) {
+  let disk = null
+  try { disk = fsys.readFileSync(file, 'utf8') } catch {}
+  if (sameText(disk, text)) return false
+  fsys.writeFileSync(file, text)
+  return true
 }
 
 /** goAbsentReason: the go step's skip reason when probing `go version` found no go on PATH, else null. */
