@@ -393,7 +393,7 @@ export function footstepSoundEvents(
   surface: string,
   followed: string | null,
 ): ReplaySoundEvent[] {
-  return joinSorted(footstepEventsPerTrack(manifest, doc, surface, followed, null, []))
+  return joinSorted(footstepEventsPerTrack(manifest, doc, surface, followed, null, [], []).perTrack)
 }
 
 /** What `footstepSoundEventsLive` keeps between two documents of one live match. */
@@ -404,6 +404,9 @@ export interface FootstepLiveState {
   followed: string | null
   /** Each track's foot sounds (`doc.tracks[i]`), in the order the whole build emits them. */
   perTrack: ReplaySoundEvent[][]
+  /** Each track's timed steps (`footstepTimedEvents`), which no followed player changes: a follow
+   * change plays them again (`footstepReplayEvents`) without reading the track again. */
+  timedPerTrack: FootstepTimedEvent[][]
   /** The answer: exactly `footstepSoundEvents(manifest, doc, surface, followed)`. */
   events: ReplaySoundEvent[]
 }
@@ -428,24 +431,25 @@ export function footstepSoundEventsLive(
   surface: string,
   followed: string | null,
 ): FootstepLiveState {
-  const whole = (): FootstepLiveState => {
-    const perTrack = footstepEventsPerTrack(manifest, doc, surface, followed, null, [])
-    return { doc, manifest, surface, followed, perTrack, events: joinSorted(perTrack) }
-  }
+  const done = (built: { perTrack: ReplaySoundEvent[][]; timedPerTrack: FootstepTimedEvent[][] }): FootstepLiveState => ({
+    doc, manifest, surface, followed, perTrack: built.perTrack, timedPerTrack: built.timedPerTrack, events: joinSorted(built.perTrack),
+  })
+  const whole = (): FootstepLiveState => done(footstepEventsPerTrack(manifest, doc, surface, followed, null, [], []))
   if (!prev) return whole()
   if (prev.doc === doc && prev.manifest === manifest && prev.surface === surface && prev.followed === followed) return prev
   // A viewpoint change alone: `followed` only decides which steps are the player's own
-  // (`footstepReplayEvents`), so only the old and the new followed player's tracks are read again.
-  // Rebuilding every track here was 260 ms of the 444 ms freeze of a follow switch (rc.2, Live Fire,
-  // 2026-12-08).
+  // (`footstepReplayEvents`), so only the old and the new followed player's tracks are played
+  // again, from their kept timed steps. Reading those tracks again (their phase clocks, and
+  // `buildTracks3d` for the whole match) was most of the sound work of a follow switch (Live Fire,
+  // 2026-12-20 profile).
   if (prev.doc === doc && prev.manifest === manifest && prev.surface === surface) {
-    const redo = new Set<number>()
-    doc.tracks.forEach((t, i) => {
+    const perTrack = doc.tracks.map((t, i) => {
       const key = trackIdentity(t)
-      if (key !== '' && (key === prev.followed || key === followed)) redo.add(i)
+      if (key === '' || (key !== prev.followed && key !== followed)) return prev.perTrack[i]
+      const timed = prev.timedPerTrack[i]
+      return timed.length > 0 ? footstepReplayEvents(manifest, surface, timed, followed) : []
     })
-    const perTrack = footstepEventsPerTrack(manifest, doc, surface, followed, redo, prev.perTrack)
-    return { doc, manifest, surface, followed, perTrack, events: joinSorted(perTrack) }
+    return done({ perTrack, timedPerTrack: prev.timedPerTrack })
   }
   const p = prev.doc
   if (
@@ -521,13 +525,12 @@ export function footstepSoundEventsLive(
     const key = trackIdentity(t)
     if (hits(bySlot.get(t.slot), lo, hi) || (key !== '' && hits(byKey.get(key), lo, hi))) redo.add(i)
   }
-  const perTrack = footstepEventsPerTrack(manifest, doc, surface, followed, redo, prev.perTrack)
-  return { doc, manifest, surface, followed, perTrack, events: joinSorted(perTrack) }
+  return done(footstepEventsPerTrack(manifest, doc, surface, followed, redo, prev.perTrack, prev.timedPerTrack))
 }
 
 /**
- * Each track's foot sounds, in track order: the tracks in `redo` (all of them when null) are read,
- * the others keep `kept[i]`.
+ * Each track's foot sounds and timed steps, in track order: the tracks in `redo` (all of them when
+ * null) are read, the others keep `kept[i]` and `keptTimed[i]`.
  */
 function footstepEventsPerTrack(
   manifest: FootstepManifest,
@@ -536,9 +539,10 @@ function footstepEventsPerTrack(
   followed: string | null,
   redo: ReadonlySet<number> | null,
   kept: readonly ReplaySoundEvent[][],
-): ReplaySoundEvent[][] {
+  keptTimed: readonly FootstepTimedEvent[][],
+): { perTrack: ReplaySoundEvent[][]; timedPerTrack: FootstepTimedEvent[][] } {
   const frameIntervalMs = doc.frameIntervalMs ?? 0
-  if (frameIntervalMs <= 0) return doc.tracks.map(() => [])
+  if (frameIntervalMs <= 0) return { perTrack: doc.tracks.map(() => []), timedPerTrack: doc.tracks.map(() => []) }
   // The air, as the first-person gun reads it (motion3d): each film jump action until its landing,
   // and each walk-off fall. Most films carry their jumps only as actions, no `jumpDerived` stance.
   const jumpStarts = actionsBySlot(doc, 'jump')
@@ -579,14 +583,26 @@ function footstepEventsPerTrack(
     }
     return stancesBySlot.get(slot) ?? []
   }
-  return doc.tracks.map((track, i) => {
-    if (redo && !redo.has(i)) return kept[i]
+  const perTrack: ReplaySoundEvent[][] = []
+  const timedPerTrack: FootstepTimedEvent[][] = []
+  doc.tracks.forEach((track, i) => {
+    if (redo && !redo.has(i)) {
+      perTrack.push(kept[i])
+      timedPerTrack.push(keptTimed[i])
+      return
+    }
     const xuid = trackIdentity(track)
-    if (!xuid) return []
+    if (!xuid) {
+      perTrack.push([])
+      timedPerTrack.push([])
+      return
+    }
     const stances = [...stancesOf(track.slot), ...airOf(track.slot)]
     const timed = footstepTimedEvents({ points: track.points, stances, frameIntervalMs, xuid, surface, clock: clockOf(track, xuid) })
-    return timed.length > 0 ? footstepReplayEvents(manifest, surface, timed, followed) : []
+    timedPerTrack.push(timed)
+    perTrack.push(timed.length > 0 ? footstepReplayEvents(manifest, surface, timed, followed) : [])
   })
+  return { perTrack, timedPerTrack }
 }
 
 /** Every track's sounds in track order, stably sorted by time (the whole build's order). */
