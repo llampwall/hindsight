@@ -244,6 +244,16 @@ export function preferenceFromHalo(key: string): boolean {
   return storedPreference(key) === null && haloDefaults.has(key)
 }
 
+/** haloPreference: the player's Halo setting for `key` (the default a reset falls back to), null when none. */
+export function haloPreference(key: string): string | null {
+  return haloDefaults.get(key) ?? null
+}
+
+/** storedPreferenceOf: the value the user stored for `key`, null when none (the tools' layer registry). */
+export function storedPreferenceOf(key: string): string | null {
+  return storedPreference(key)
+}
+
 /** clearHaloDefaults: tests only, back to no Halo settings. */
 export function clearHaloDefaults(): void {
   haloDefaults.clear()

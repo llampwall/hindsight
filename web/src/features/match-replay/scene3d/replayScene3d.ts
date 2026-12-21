@@ -96,7 +96,7 @@ import { FREE_CAMERA_SETTLE_FRAMES, glOcclusionOps, PlayerQueries } from './play
 import { CAPSULE_POINT_COUNT, MAX_SAMPLE_POINTS, OcclusionTrack, resetCensusSums, samplePoints, weaponFarEnd, type OcclusionCensus, type OcclusionRayStats } from './playerOcclusion3d'
 import { AVATAR_RADIUS } from './outline3d'
 import { loadOutlinePatterns } from './outlinePatterns3d'
-import { resolutionPixelRatio, screenPixelRatio, SettledResize } from './settledResize3d'
+import { resolutionPixelRatio, screenPixelRatio, SettledResize, sizeComposerToBuffer } from './settledResize3d'
 import { GpuTimer } from './gpuTimer3d'
 import { BACK_FACE_NAME } from './backFaces3d'
 import { buildDepthPrepass, DEPTH_PREPASS_NAME, type DepthPrepass } from './depthPrepass3d'
@@ -122,7 +122,7 @@ import { hudPaintSamples, type HudPaintSources } from '../ui/hudPaintWarm'
 import { prepareHudWires } from '../ui/hudWiresPaint'
 import { servedSlotLayers } from '../ui/slotBackdropPaint'
 import { probeSurface, type SurfaceProbe } from './surfaceProbe3d'
-import { aimDirThree, buildTracks3d, toThree, type PlayerState3d, type Tracks3d } from './tracks3d'
+import { aimDirThree, buildTracks3d, toThree, type LifeAt3d, type PlayerState3d, type Tracks3d } from './tracks3d'
 import { scriptClockOf, scriptOutlines, scriptPovAt, scriptShockLook, type CameraScript, type SceneObject, type ScriptClockView, type ScriptSubjects, type ScriptVec3 } from './cameraScript3d'
 import type { EventShot } from './cameraScriptStore'
 import { povStep, type PovRestore } from './scriptPov3d'
@@ -2097,7 +2097,29 @@ export class ReplayScene3d implements Replay3DExportSource {
   /** setFovPreference applies the game's field-of-view setting (degrees, the camera's horizontal angle at 4:3): the camera's base vertical field. */
   setFovPreference(gameFovDeg: number): void {
     this.gameFovDeg = gameFovDeg
+    this.lensOverride = null
     this.scopeView.setBaseFov(this.camera, verticalFovOf(gameFovDeg))
+  }
+
+  /** A tool's lens (vertical degrees, `look --lens`) over the FOV setting's base field, null when none. */
+  private lensOverride: number | null = null
+
+  /**
+   * setLens: a tool's free-camera lens (`__it3dPlayer.setLens`, `look --lens`): the camera's base
+   * vertical field set through the FOV setting's own path (`scopeView.setBaseFov`); null restores
+   * the setting's field. Answers the field the camera now has (the read back). The setting moved
+   * while a lens is on drops the lens.
+   */
+  setLens(verticalDeg: number | null): number {
+    this.lensOverride = verticalDeg
+    this.scopeView.setBaseFov(this.camera, verticalDeg ?? verticalFovOf(this.gameFovDeg))
+    window.__it3dWake?.()
+    return this.camera.fov
+  }
+
+  /** The tool's lens now (vertical degrees), null when the FOV setting's field draws. */
+  lens(): number | null {
+    return this.lensOverride
   }
 
   /** setResolutionCap applies the drawer's Resolution setting (`RESOLUTION_3D_CAP`); the new ratio takes effect at the next frame (`applyKnobs`). */
@@ -2192,14 +2214,20 @@ export class ReplayScene3d implements Replay3DExportSource {
    * surface lies within LOOK_INSIDE_REACH in an axis direction, and the near cover of that frame
    * (`nearCover`). The camera is posed for the measure and put back after.
    */
-  lookProbe(cam: ScriptVec3, target: ScriptVec3, points: readonly ScriptVec3[]): LookProbe {
+  lookProbe(cam: ScriptVec3, target: ScriptVec3, points: readonly ScriptVec3[], vfovDeg?: number): LookProbe {
     const savedPos = this.camera.position.clone()
     const savedQuat = this.camera.quaternion.clone()
+    const savedFov = this.camera.fov
     const c = new THREE.Vector3(...toThree(cam[0], cam[1], cam[2]))
     const t = new THREE.Vector3(...toThree(target[0], target[1], target[2]))
     try {
       this.camera.position.copy(c)
       this.camera.lookAt(t)
+      // A lens asked for (`vfovDeg`): the near cover is measured through it, and put back after.
+      if (vfovDeg !== undefined && vfovDeg !== savedFov) {
+        this.camera.fov = vfovDeg
+        this.camera.updateProjectionMatrix()
+      }
       this.camera.updateMatrixWorld()
       const forward = this.camera.getWorldDirection(new THREE.Vector3())
       const near = this.sightNear()
@@ -2223,6 +2251,10 @@ export class ReplayScene3d implements Replay3DExportSource {
     } finally {
       this.camera.position.copy(savedPos)
       this.camera.quaternion.copy(savedQuat)
+      if (this.camera.fov !== savedFov) {
+        this.camera.fov = savedFov
+        this.camera.updateProjectionMatrix()
+      }
       this.camera.updateMatrixWorld()
     }
   }
@@ -2250,6 +2282,21 @@ export class ReplayScene3d implements Replay3DExportSource {
     if (!f) return null
     const game = (v: THREE.Vector3): ScriptVec3 => [v.x, -v.z, v.y]
     return { from: game(f.from), to: game(f.to) }
+  }
+
+  /**
+   * lookWeapon: the weapon drawn in a player's hand at the shown frame (`drawnWeapon`: the copy
+   * `showWeapon` holds on the Spartan's right grip), as its world box's two far corners, GAME
+   * coordinates; null when no weapon model draws in his hand (dead, hidden, none held, first person).
+   */
+  lookWeapon(xuid: string): ScriptVec3[] | null {
+    const drawn = drawnWeapon(this.avatars.get(xuid))
+    if (!drawn) return null
+    drawn.model.updateWorldMatrix(true, true)
+    const box = new THREE.Box3().setFromObject(drawn.model)
+    if (box.isEmpty()) return null
+    const game = (v: THREE.Vector3): ScriptVec3 => [v.x, -v.z, v.y]
+    return [game(box.min), game(box.max)]
   }
 
   /** lookObject: a film object's center at the shown frame, GAME coordinates (`objectCenter`); null when the scene cannot place it. */
@@ -2332,6 +2379,18 @@ export class ReplayScene3d implements Replay3DExportSource {
   /** The subjects a camera script's anchors resolve against, as the camera uses them (the panel's path check, `pathCheck`). */
   cameraScriptSubjects(): ScriptSubjects {
     return this.scriptSubjects
+  }
+
+  /**
+   * lifeAtFrame: whether the player is alive at a frame (`Tracks3d.lifeAt`); between lives, the
+   * bounding lives' frames and the death spot's feet in GAME coordinates, dropped as
+   * `scriptSubjectAt` drops them, so it names the place `look` would frame. Null without tracks.
+   */
+  lifeAtFrame(xuid: string, frame: number): LifeAt3d | null {
+    const life = this.tracks?.lifeAt(xuid, frame) ?? null
+    if (!life || life.alive || !life.deathPos) return life
+    const [x, y, z] = life.deathPos
+    return { ...life, deathPos: [x, y, z - this.originAboveFloor] }
   }
 
   scriptSubjectAt(xuid: string, frame: number, sMs?: number): { x: number; y: number; z: number; h: number } | null {
@@ -2623,6 +2682,8 @@ export class ReplayScene3d implements Replay3DExportSource {
       this.refreshHudLight()
     },
   )
+  /** The renderer's CSS size, read when the pixel ratio changes (`sizeComposerToBuffer`). */
+  private readonly ratioCssSize = new THREE.Vector2()
   /** The last `hudLight` call of each source, so a settled resize can lay it again. */
   private readonly hudLightArgs = new Map<HudLightSource, { canvas: HTMLCanvasElement; over: Element; gain: number; cover: HTMLCanvasElement | null; linear: LinearPlacement | null }>()
   private refreshHudLight(): void {
@@ -3157,7 +3218,9 @@ export class ReplayScene3d implements Replay3DExportSource {
     const ratio = resolutionPixelRatio(cssHeight, screenRatio, this.resolutionCapHeight)
     if (ratio !== this.renderer.getPixelRatio()) {
       this.renderer.setPixelRatio(ratio)
-      this.post.composer.setPixelRatio(ratio)
+      // The composer follows the buffer's whole size, never CSS size x ratio (`sizeComposerToBuffer`).
+      const css = this.renderer.getSize(this.ratioCssSize)
+      sizeComposerToBuffer(this.post.composer, css.x, css.y, ratio)
     }
     return k
   }

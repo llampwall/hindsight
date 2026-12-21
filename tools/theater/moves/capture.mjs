@@ -1,0 +1,196 @@
+// SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+// moves/capture.mjs — the theater tool's CAPTURE: pictures and video written to disk.
+// One registry entry per move (tools/theater/registry.mjs has the shape). `legacy: true` entries
+// still run from theater.mjs's own dispatch; `detail` is their usage text as the old hand usage
+// comment at the top of theater.mjs had it, word for word. `verdict: null` means the move does not
+// prove its result yet (help and the drill print `no proof yet`); `drill: null` is a NO CASE.
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { createCdp } from '../cdp.mjs'
+import { jpegSize, proveJpeg, viewportLabel, viewportPixels } from '../captureLib.mjs'
+
+/**
+ * `shot <file> [<w>x<h>] | <file> --crop <selector|ui name>`. With a size, the page is laid out at
+ * that CSS viewport for this picture only (a device-metrics override on this session, cleared
+ * before it ends), so a narrow-window check never resizes Jordan's window. `--crop` is the one crop
+ * path `look ui:` takes (cropLib: found, proven shown and uncovered, shot by its rect; exit 7 when
+ * hidden or covered, 2 when absent). Either way the written file is proven (captureLib.mjs
+ * proveJpeg): on disk and a decodable JPEG, and the whole page's the size of the viewport it was
+ * laid out at; exit 7 otherwise. The drill showed `shot` as NO PROOF before this.
+ */
+async function runShot(ctx, argv) {
+  const out = argv[0]
+  const cropAt = argv.indexOf('--crop')
+  if (cropAt >= 0) {
+    const sel = argv.slice(cropAt + 1).join(' ')
+    if (!out || cropAt === 0 || !sel) { console.log('FAIL shot <out.jpg> --crop <selector|ui name>'); return 1 }
+    try { fs.unlinkSync(path.resolve(out)) } catch {}
+    const { runCrop } = await import('./lookMove.mjs')
+    const code = await runCrop({ port: ctx.port, page: ctx.page }, argv, 'ui', sel, out)
+    if (code !== 0) return code
+    const p = proveJpeg(path.resolve(out))
+    console.log(p.ok ? `proof: ${p.line}` : `FAIL ${p.line}`)
+    return p.ok ? 0 : 7
+  }
+  if (!out || argv.length > 2) { console.log('FAIL shot <out.jpg> [<w>x<h>] | shot <out.jpg> --crop <selector|ui name>'); return 1 }
+  const size = argv[1] === undefined ? null : /^(\d+)x(\d+)$/.exec(argv[1])
+  if (argv[1] !== undefined && !size) { console.log(`FAIL shot: ${argv[1]} is no <w>x<h> size`); return 1 }
+  const file = path.resolve(out)
+  // A stale file of the same name must never pass for this shot's picture.
+  try { fs.unlinkSync(file) } catch {}
+  const cdp = createCdp({ port: ctx.port, page: ctx.page ?? 'main', cmd: 'shot', rest: argv })
+  await cdp.connect()
+  const { send } = cdp
+  let vp = null
+  let wrote = false
+  try {
+    if (size) {
+      await send('Emulation.setDeviceMetricsOverride', { width: Number(size[1]), height: Number(size[2]), deviceScaleFactor: 0, mobile: false })
+      // The 3D view re-lays out its buffers and HUD only after the size settles
+      // (settledResize3d RESIZE_SETTLE_MS, 150 ms): wait past it, or the HUD is the old layout's.
+      await new Promise((r) => setTimeout(r, 750))
+    }
+    // A resting paused view (Replay3DView's IdleDraw) draws again before the picture is taken.
+    await send('Runtime.evaluate', { expression: 'window.__it3dWake?.(); new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))', awaitPromise: true }, 3000)
+    // The viewport the picture is taken at (CSS px and the device ratio): what its size must be.
+    const v = await send('Runtime.evaluate', { expression: '({ w: innerWidth, h: innerHeight, dpr: devicePixelRatio || 1 })', returnByValue: true }, 3000)
+    vp = v.result?.result?.value ?? null
+    const m = await send('Page.captureScreenshot', { format: 'jpeg', quality: 80 })
+    if (m.result?.data) {
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      fs.writeFileSync(file, Buffer.from(m.result.data, 'base64'))
+      wrote = true
+    }
+  } finally {
+    if (size) await send('Emulation.clearDeviceMetricsOverride', {})
+    cdp.close()
+  }
+  if (!wrote) { console.log('FAIL no screenshot (page busy?)'); return 3 }
+  if (!vp) { console.log('FAIL the page did not answer its viewport size, so the picture cannot be proven'); return 7 }
+  if (size && (vp.w !== Number(size[1]) || vp.h !== Number(size[2]))) { console.log(`FAIL the page laid out at ${vp.w}x${vp.h} CSS px, not the asked ${size[1]}x${size[2]}`); return 7 }
+  const p = proveJpeg(file, viewportPixels(vp), viewportLabel(vp))
+  if (!p.ok) { console.log(`FAIL ${p.line}`); return 7 }
+  console.log(`shot ${out}${size ? ` at ${size[1]}x${size[2]}` : ''}`)
+  console.log(`proof: ${p.line}`)
+  return 0
+}
+
+/** A shot's file as the drill reads it back: its JPEG size, or why not. */
+function sizeOf(r, file) {
+  if (r.code !== 0) return { error: `exit ${r.code}: ${r.last}` }
+  if (!/^proof: /m.test(r.out ?? '')) return { error: `no proof line: ${r.last}` }
+  try { return jpegSize(fs.readFileSync(file)) } catch { return { error: `${file} not on disk` } }
+}
+
+export default [
+  {
+    name: "shot",
+    with: true,
+    drives: true,
+    args: "<out.jpg> [<w>x<h>] | <out.jpg> --crop <selector|ui name>",
+    does: "shoots the page to a jpg, optionally laid out at a given viewport size, or one element's crop",
+    verdict: "reads the written file back: on disk, a decodable JPEG (its SOF dimensions) and, for the page, the size of the viewport it was laid out at (CSS px times devicePixelRatio; the asked WxH); exit 7 otherwise, 3 no picture from the page; --crop exits 7 hidden or covered, 2 absent",
+    detail: [
+      "  node tools/theater.mjs shot <out.jpg> [<w>x<h>]          with a size: laid out at that viewport for this picture only;",
+      "                                                      the file is read back (a JPEG of the viewport's size) or exit 7",
+      "  node tools/theater.mjs shot <out.jpg> --crop <selector|ui name>   one element's rect (look ui:'s path): exit 7",
+      "                                                      when it is hidden or covered at its center, 2 when absent",
+      "  --with name=on|off[,...] (shot, record, clip, look): those layers for this capture only, read back",
+      "                                                      before it and restored (and checked) after it, in a finally",
+    ],
+    // The --with wrapper (cdp.mjs withLayers) around a shot: the minimap flipped for it, read back,
+    // put back; a plain and a sized shot read back by size; --crop and an absent selector.
+    drill: { needs: 'app', run: async (ctx) => {
+      const list = async () => { const r = await ctx.tool(['eval', 'JSON.stringify(window.__it3dLayers?.list() ?? null)']); try { return JSON.parse(r.out.trim().split(/\r?\n/).at(-1)) } catch { return null } }
+      const before = await list()
+      const mini = before?.find((l) => l.name === 'minimap')
+      if (!mini) return { ok: false, detail: 'no minimap layer listed' }
+      const flip = mini.on ? 'off' : 'on'
+      const r = await ctx.tool(['shot', path.join(os.tmpdir(), 'theater-drill-with.jpg'), '--with', `minimap=${flip}`])
+      const after = await list()
+      const ok = r.code === 0 && r.out.includes(`with: minimap ${flip} (read back)`) && /with: restored \d+ layers/.test(r.out) && after?.find((l) => l.name === 'minimap')?.on === mini.on
+      if (!ok) return { ok, detail: `exit ${r.code}: ${r.last}` }
+      const plain = path.join(os.tmpdir(), 'theater-drill-shot.jpg')
+      const sa = sizeOf(await ctx.tool(['shot', plain]), plain)
+      const sized = path.join(os.tmpdir(), 'theater-drill-shot-800.jpg')
+      const sb = sizeOf(await ctx.tool(['shot', sized, '800x600']), sized)
+      // 800x600 CSS px at the page's device ratio: at least 800 wide, the same 4:3 shape (a pixel of rounding).
+      const sizedOk = !sb.error && sb.width >= 800 && Math.abs(sb.width * 600 - sb.height * 800) <= 800
+      if (sa.error || !sizedOk) return { ok: false, detail: `plain: ${sa.error ?? `${sa.width}x${sa.height}`}; 800x600: ${sb.error ?? `${sb.width}x${sb.height}`}` }
+      // --crop: the page's root element crops (its center is its own); an absent selector is exit 2.
+      const crop = await ctx.tool(['shot', path.join(os.tmpdir(), 'theater-drill-crop.jpg'), '--crop', 'html'])
+      const none = await ctx.tool(['shot', path.join(os.tmpdir(), 'theater-drill-crop.jpg'), '--crop', '.it3d-drill-no-such-element'])
+      const cropOk = crop.code === 0 && /^crop: \d+x\d+ px/m.test(crop.out ?? '') && /^proof: /m.test(crop.out ?? '') && none.code === 2
+      return { ok: cropOk, detail: cropOk ? `shot with minimap ${flip}, read back, restored; a ${sa.width}x${sa.height} shot and an 800x600 one (${sb.width}x${sb.height} px), each proven; --crop html proven, an absent selector exit 2` : `--crop html exit ${crop.code}: ${crop.last}; absent exit ${none.code}` }
+    } },
+    run: runShot,
+  },
+  {
+    name: "record",
+    with: true,
+    drives: true,
+    args: "<dir> <seconds> [--from <docSeconds>] [--speed <x>] [--mp4 <out.mp4>]",
+    does: "records frames of the film for some seconds (c-NNNN.jpg, frames.txt), optionally an mp4",
+    verdict: null,
+    detail: [
+      "  node tools/theater.mjs record <dir> <seconds> [--from <docSeconds>] [--speed <x>] [--mp4 <out.mp4>]",
+    ],
+    drill: null,
+    legacy: true,
+  },
+  {
+    name: "intro",
+    drives: true,
+    args: "<dir> [--mp4 <out.mp4>]",
+    does: "replays the map intro flythrough and records it",
+    verdict: null,
+    detail: [
+      "  node tools/theater.mjs intro <dir> [--mp4 <out.mp4>]   (replays the map intro flythrough and records it; frames.txt times are intro seconds)",
+    ],
+    drill: null,
+    legacy: true,
+  },
+  {
+    name: "clip",
+    with: true,
+    drives: true,
+    args: "<matchId> <eventId> <outDir> [--seconds 7] [--speed 0.5] [--follow <gamertag>] [--view <1st|3rd|...>]",
+    does: "THE way to look at an event: reaches it, records frames riding its object, writes an mp4 and a sheet",
+    verdict: null,
+    detail: [
+      "  node tools/theater.mjs clip <matchId> <eventId> <outDir> [--seconds 7] [--speed 0.5] [--follow <gamertag>] [--view <1st|3rd|...>]",
+      "                                                      THE way to look at an event: opens the match if needed,",
+      "                                                      reaches the event, records <outDir>\\c-NNNN.jpg, writes",
+      "                                                      <outDir>.mp4 and <outDir>-sheet.jpg; --follow/--view frame it from",
+      "                                                      a player's eyes instead (a ping from its pinger: --view 1st --follow <pinger>)",
+    ],
+    drill: null,
+    legacy: true,
+  },
+  {
+    name: "sheet",
+    args: "<dir> <out.jpg> [first] [step]",
+    does: "a 4x4 contact sheet of recorded frames",
+    verdict: null,
+    detail: [
+      "  node tools/theater.mjs sheet <dir> <out.jpg> [first] [step]   a 4x4 contact sheet of recorded frames",
+    ],
+    drill: null,
+    legacy: true,
+  },
+  {
+    name: "autoexport",
+    drives: true,
+    args: "<matchId> <script name | script.json> [blur=8] [ss=2] [clean=1] [sound=0] [format=1080p] [out=<name>] [stills=<ms>,...] [--data <dir>] [--stall 300]",
+    does: "uploads a camera script and renders it through the page's URL export, printing the saved path",
+    verdict: null,
+    detail: [
+      "  node tools/theater.mjs autoexport <matchId> <script name | script.json> [blur=8] [ss=2] [clean=1] [sound=0] [format=1080p] [out=<name>] [stills=<ms>,...] [--data <dir>] [--stall 300]",
+      "                                                      upload a camera script (a .json), render it through the page's URL export",
+      "                                                      (useAutoExport.ts; the match reloads), poll every 3 s, print the saved path",
+    ],
+    drill: null,
+    legacy: true,
+  },
+]

@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  chooseLook, flightSamples, headingOf, LOOK_DIST_STEPS, LOOK_FLIGHT_RULE, LOOK_MIN_DIST, LOOK_MIN_EXTENT, lookCandidates, lookDistance, lookObjectsOf,
+  chooseLook, fitReasons, flightSamples, headingOf, LOOK_DIST_STEPS, LOOK_FLIGHT_RULE, LOOK_MIN_DIST, LOOK_MIN_EXTENT, lookCandidates, lookDistance, lookObjectsOf,
   probeReasons, runLook, screenVerdict, sightPasses, subjectFrame, surfaceClear,
   LOOK_DETONATION_EXTENT, LOOK_MAX_FRACTION, LOOK_SHELL_DIRS, lookFraction, poseFit, projectPose, shellInside,
   type LookProbe, type LookVec3,
@@ -59,11 +59,31 @@ describe('cameraLook3d', () => {
     expect(none?.tried).toBe(3)
   })
 
-  it('judges the screen: off screen and the size against the smaller side', () => {
+  it('judges the screen: off screen and the size per axis', () => {
+    // A 300 x 200 box in a 1000 x 500 view: 30% of the width, 40% of the height, so 40%.
     const v = screenVerdict([{ x: 100, y: 100, inFrustum: true }, { x: 400, y: 300, inFrustum: true }], 1000, 500)
-    expect(v.fraction).toBeCloseTo(0.6)
+    expect(v.fraction).toBeCloseTo(0.4)
     expect(v.reasons).toEqual([])
     expect(screenVerdict([{ x: 0, y: 0, inFrustum: false }], 1000, 500).reasons[0]).toMatch(/off screen/)
+  })
+
+  it('measures a subject per axis: a wide pair at 16:9 fills the wide axis, a tall body its height', () => {
+    const w = 1600
+    const h = 900
+    // Two players side by side: 70% of the width, 30% of the height. The larger side over the
+    // smaller one read 1120 / 900 = 124% (too big); per axis it is 70%, inside the band.
+    const pair = [{ x: 240, y: 315, inFrustum: true }, { x: 1360, y: 585, inFrustum: true }]
+    expect(lookFraction(pair, w, h, 0, 1, 60, w / h)).toBeCloseTo(0.7)
+    expect(screenVerdict(pair, w, h).fraction).toBeCloseTo(0.7)
+    expect(fitReasons(lookFraction(pair, w, h, 0, 1, 60, w / h), 0, 2)).toEqual([])
+    // A tall single body: 10% of the width, 60% of the height, the same 60% as before.
+    const body = [{ x: 720, y: 180, inFrustum: true }, { x: 880, y: 720, inFrustum: true }]
+    expect(lookFraction(body, w, h, 0, 1, 60, w / h)).toBeCloseTo(0.6)
+    // A subject 90% of the width is over LOOK_MAX_FRACTION.
+    const wide = [{ x: 80, y: 400, inFrustum: true }, { x: 1520, y: 500, inFrustum: true }]
+    const f = lookFraction(wide, w, h, 0, 1, 60, w / h)
+    expect(f).toBeCloseTo(0.9)
+    expect(fitReasons(f, 0, 2).join()).toMatch(/> 85%/)
   })
 
   it('reads a heading in game degrees', () => {

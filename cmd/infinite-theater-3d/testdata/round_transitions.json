@@ -1,0 +1,51 @@
+{
+  "about": "Shared by serve_ledger_rounds_test.go (the ledger's kind round, type end) and web roundsLogic.test.ts (roundTransitions(scoreTimelineOf(doc))): both must list each case's transitions.",
+  "cases": [
+    {
+      "name": "two rounds: one break at the first round's last point",
+      "doc": {
+        "frameIntervalMs": 100, "frameCount": 400, "originMs": 5000,
+        "coverage": { "originResolved": true },
+        "scoreTimeline": { "teams": [
+          { "teamId": 0, "rounds": [ { "round": 0, "points": [ { "t": 40, "v": 10 }, { "t": 120, "v": 100 } ] }, { "round": 1, "points": [ { "t": 230, "v": 20 } ] } ], "total": [] },
+          { "teamId": 1, "rounds": [ { "round": 0, "points": [ { "t": 30, "v": 5 }, { "t": 110, "v": 60 } ] }, { "round": 1, "points": [ { "t": 210, "v": 10 }, { "t": 300, "v": 100 } ] } ], "total": [] }
+        ] }
+      },
+      "transitions": [ { "endedIndex": 1, "frame": 120, "start": 30 } ]
+    },
+    {
+      "name": "three rounds, a team without teamId and an empty round still count",
+      "doc": {
+        "frameIntervalMs": 100, "frameCount": 900, "originMs": 2000,
+        "coverage": { "originResolved": true },
+        "scoreTimeline": { "teams": [
+          { "teamId": 0, "rounds": [ { "round": 0, "points": [ { "t": 50, "v": 1 }, { "t": 200, "v": 3 } ] }, { "round": 1, "points": [] }, { "round": 2, "points": [ { "t": 700, "v": 2 } ] } ], "total": [] },
+          { "rounds": [ { "round": 0, "points": [ { "t": 60, "v": 2 } ] }, { "round": 1, "points": [ { "t": 380, "v": 1 }, { "t": 450, "v": 3 } ] } ], "total": [] }
+        ] }
+      },
+      "transitions": [ { "endedIndex": 1, "frame": 200, "start": 50 }, { "endedIndex": 2, "frame": 450, "start": 380 } ]
+    },
+    {
+      "name": "one round: no break",
+      "doc": {
+        "frameIntervalMs": 100, "frameCount": 400, "originMs": 5000,
+        "coverage": { "originResolved": true },
+        "scoreTimeline": { "teams": [
+          { "teamId": 0, "rounds": [ { "round": 0, "points": [ { "t": 40, "v": 10 }, { "t": 300, "v": 50 } ] } ], "total": [] }
+        ] }
+      },
+      "transitions": []
+    },
+    {
+      "name": "untrusted clock (origin refused, none published): no break",
+      "doc": {
+        "frameIntervalMs": 100, "frameCount": 400,
+        "coverage": { "originResolved": false },
+        "scoreTimeline": { "teams": [
+          { "teamId": 0, "rounds": [ { "round": 0, "points": [ { "t": 40, "v": 10 } ] }, { "round": 1, "points": [ { "t": 230, "v": 20 } ] } ], "total": [] }
+        ] }
+      },
+      "transitions": []
+    }
+  ]
+}

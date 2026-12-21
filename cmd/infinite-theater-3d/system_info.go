@@ -119,6 +119,12 @@ const fakeNvidiaDriverEnv = "IT3D_FAKE_NVIDIA_DRIVER"
 type driverNotice struct {
 	NvidiaDriver    string `json:"nvidiaDriver,omitempty"`
 	NvidiaDriverOld *bool  `json:"nvidiaDriverOld"`
+	// Build: the running build (build_identity.go), as the server log's start line and every load
+	// report name it, so `theater.mjs state` and `who` read the live build, not the last report's.
+	Build *buildIdentity `json:"build,omitempty"`
+	// Pid: this server's own process, the app's host (it listens on the server port; WebView2 is
+	// its child), so `theater.mjs state` names the app without a process-table read.
+	Pid int `json:"pid,omitempty"`
 }
 
 // nvidiaDriverOld: the oldest of `drivers` (Windows driver strings of NVIDIA adapters) and whether
@@ -163,7 +169,11 @@ func driverNoticeOf(host hostSystem, fake string) driverNotice {
 
 // handleSystem answers `GET /api/system` (the loading screen's driver line, hostSystem3d.ts).
 func (h serverHandlers) handleSystem(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, driverNoticeOf(appSystemInfo(), os.Getenv(fakeNvidiaDriverEnv)))
+	n := driverNoticeOf(appSystemInfo(), os.Getenv(fakeNvidiaDriverEnv))
+	id := appBuildIdentity()
+	n.Build = &id
+	n.Pid = os.Getpid()
+	writeJSON(w, http.StatusOK, n)
 }
 
 // adapterOf builds one adapter from its registry strings.

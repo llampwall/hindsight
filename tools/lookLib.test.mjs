@@ -2,7 +2,113 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { parseLookSubject, verdictLines } from './lookLib.mjs'
+import {
+  calloutLookPoints, findCallout, guaranteeLine, ledgerIdsOf, LOOK_AREA_BODY, LOOK_AREA_LIFT, LOOK_AREA_SHARE, parseLens, parseLensLadder, parseLookAt, parseLookSubject, parseSeconds, placeNames,
+  resolveLookSubject, subjectKindsLacking, verdictLines,
+} from './lookLib.mjs'
+
+test('parseLookSubject reads a two-shot, a path stretch, a plate, a weapon and a shooter', () => {
+  assert.deepEqual(parseLookSubject('player:A+player:B'), { all: [{ player: 'A' }, { player: 'B' }] })
+  assert.deepEqual(parseLookSubject('player:A + point:1,2,3'), { all: [{ player: 'A' }, { point: [1, 2, 3] }] })
+  assert.throws(() => parseLookSubject('player:A+'))
+  assert.deepEqual(parseLookSubject('path:Some Tag@12.5-15'), { path: 'Some Tag', from: 12.5, to: 15 })
+  assert.deepEqual(parseLookSubject('trail:B@1:02-1:05.5'), { path: 'B', from: 62, to: 65.5 })
+  assert.deepEqual(parseLookSubject('path:a-b@3-4'), { path: 'a-b', from: 3, to: 4 })
+  assert.throws(() => parseLookSubject('path:B@5-4'))
+  assert.throws(() => parseLookSubject('path:B@x-4'))
+  assert.throws(() => parseLookSubject('path:@1-2'))
+  assert.deepEqual(parseLookSubject('plate:Some Tag'), { plate: 'Some Tag' })
+  assert.deepEqual(parseLookSubject('weapon:B'), { weapon: 'B' })
+  assert.throws(() => parseLookSubject('plate:'))
+  assert.deepEqual(parseLookSubject('shooter:shot/156'), { shooterOf: 'shot/156' })
+  assert.throws(() => parseLookSubject('shooter:kill/2'))
+})
+
+test('parseLookSubject reads a callout, a capture and the crops', () => {
+  assert.deepEqual(parseLookSubject('place:Red Base'), { place: 'Red Base' })
+  assert.throws(() => parseLookSubject('place:'))
+  assert.throws(() => parseLookSubject('nosuch:2'), /unknown look subject/)
+  assert.deepEqual(parseLookSubject('capture:3'), { capture: { index: 3 } })
+  assert.deepEqual(parseLookSubject('capture:hill#1'), { capture: { role: 'hill', index: 1 } })
+  assert.deepEqual(parseLookSubject('capture:flag_delivery'), { capture: { role: 'flag_delivery', index: 0 } })
+  assert.throws(() => parseLookSubject('capture:run:x'))
+  assert.throws(() => parseLookSubject('capture:a b'))
+  assert.deepEqual(parseLookSubject('place:Pit+player:A'), { all: [{ place: 'Pit' }, { player: 'A' }] })
+  // A selector's `+` is not a two-shot.
+  assert.deepEqual(parseLookSubject('ui:li + li'), { ui: 'li + li' })
+  assert.deepEqual(parseLookSubject('hud:callout'), { hud: 'callout' })
+  assert.throws(() => parseLookSubject('player:A+ui:timeline'))
+})
+
+const zones = [
+  { en: 'Red Base', fr: 'Base rouge', polygon: [[0, 0], [4, 0], [4, 2], [0, 2]], zBottom: 1, zTop: 3 },
+  { en: 'Pit', polygon: [[10, 10], [12, 10], [12, 12]], zBottom: 0, zTop: 0.4 },
+  { en: 'Pit', polygon: [[20, 20], [22, 20], [22, 22]], zBottom: 0, zTop: 2 },
+]
+
+test('findCallout matches folded English or French names, numbers a shared one', () => {
+  assert.equal(findCallout(zones, 'red base').en, 'Red Base')
+  assert.equal(findCallout(zones, 'RedBase').en, 'Red Base')
+  assert.equal(findCallout(zones, 'base rouge').en, 'Red Base')
+  assert.throws(() => findCallout(zones, 'Pit'), /2 callouts are named Pit: take one with Pit#0..1/)
+  assert.equal(findCallout(zones, 'Pit#1').polygon[0][0], 20)
+  assert.throws(() => findCallout(zones, 'Nowhere'), /have: Red Base, Pit#0, Pit#1/)
+  assert.deepEqual(placeNames(zones), ['Red Base', 'Pit#0', 'Pit#1'])
+})
+
+test('calloutLookPoints frames the inner share of the outline above its floor, and its middle to a body', () => {
+  const { points, aim } = calloutLookPoints(zones[0])
+  const z = 1 + LOOK_AREA_LIFT
+  assert.deepEqual(points[0], [2 - 2 * LOOK_AREA_SHARE, 1 - LOOK_AREA_SHARE, z])
+  assert.deepEqual(points[4], [2, 1, z])
+  assert.deepEqual(points[5], [2, 1, 1 + LOOK_AREA_BODY])
+  assert.equal(points.length, 6)
+  assert.ok(Math.abs(aim[2] - (z + (1 + LOOK_AREA_BODY - z) / 2)) < 1e-9)
+  // A slice lower than a body is framed to its own top.
+  assert.ok(Math.abs(calloutLookPoints(zones[1]).points.at(-1)[2] - 0.4) < 1e-9)
+  assert.throws(() => calloutLookPoints({ en: 'X', polygon: [] }), /no outline/)
+})
+
+test('parseLookAt takes seconds, mm:ss or a ledger id', () => {
+  assert.deepEqual(parseLookAt('93.2'), { seconds: 93.2 })
+  assert.deepEqual(parseLookAt('1:33'), { seconds: 93 })
+  assert.deepEqual(parseLookAt('kill/12'), { ledgerId: 'kill/12' })
+  assert.deepEqual(parseLookAt('shot/156'), { ledgerId: 'shot/156' })
+  assert.throws(() => parseLookAt('soon'))
+  assert.equal(parseSeconds('1:75'), null)
+})
+
+test('parseLens reads millimeters on a full frame, or degrees', () => {
+  assert.ok(Math.abs(parseLens('35mm') - 37.85) < 0.01)
+  assert.equal(parseLens('60deg'), 60)
+  assert.equal(parseLens('50'), 50)
+  assert.throws(() => parseLens('wide'))
+  assert.throws(() => parseLens('0.1mm'))
+})
+
+test('parseLensLadder reads a comma ladder in order, each item as parseLens does', () => {
+  const l = parseLensLadder('35mm,45mm,60mm')
+  assert.deepEqual(l, [parseLens('35mm'), parseLens('45mm'), parseLens('60mm')])
+  assert.ok(l[0] > l[1] && l[1] > l[2]) // a longer focal length is a narrower field
+  assert.deepEqual(parseLensLadder('30deg, 60'), [30, 60])
+  assert.deepEqual(parseLensLadder('35mm'), [parseLens('35mm')]) // one item: --lens as before
+  assert.throws(() => parseLensLadder('35mm,,60mm'), /comma separated/)
+  assert.throws(() => parseLensLadder('35mm,wide'), /<n>mm or <n>deg/)
+  assert.throws(() => parseLensLadder('30,30deg'), /twice/)
+})
+
+test('resolveLookSubject fills ledger ids and a shooter from the ledger', () => {
+  const events = [
+    { id: 'shot/156', kind: 'shot', ms: 93200, actor: { gamertag: 'A', xuid: 'x1' } },
+    { id: 'kill/2', kind: 'kill', ms: 1000 },
+  ]
+  assert.deepEqual(ledgerIdsOf(parseLookSubject('shooter:shot/156+kill/2')), ['shot/156', 'kill/2'])
+  assert.deepEqual(resolveLookSubject({ shooterOf: 'shot/156' }, events), { subject: { player: 'A' }, at: 93.2 })
+  const two = resolveLookSubject({ all: [{ ledgerId: 'kill/2' }, { player: 'B' }] }, events)
+  assert.deepEqual(two, { subject: { all: [{ event: events[1] }, { player: 'B' }] }, at: null })
+  assert.throws(() => resolveLookSubject({ ledgerId: 'shot/9' }, events), /no ledger event shot\/9/)
+  assert.throws(() => resolveLookSubject({ shooterOf: 'shot/156' }, [{ id: 'shot/156', ms: 1 }]), /no shooter/)
+})
 
 test('parseLookSubject reads every subject form', () => {
   assert.deepEqual(parseLookSubject('shot/12'), { ledgerId: 'shot/12' })
@@ -17,6 +123,17 @@ test('parseLookSubject reads every subject form', () => {
   assert.throws(() => parseLookSubject(''))
 })
 
+test('guaranteeLine names each guarantee held or broken', () => {
+  const ok = guaranteeLine({ reasons: [] })
+  assert.match(ok, /sight clear both ways held/)
+  assert.doesNotMatch(ok, /BROKEN/)
+  const bad = guaranteeLine({ reasons: ['no floor within 15 u below the camera', 'subject 2: 1 of 2 subject point(s) off screen', 'path sample 3 of 7: sight to 1 of 2 subject point(s) blocked'] })
+  assert.match(bad, /floor below BROKEN/)
+  assert.match(bad, /in frame BROKEN/)
+  assert.match(bad, /sight clear both ways BROKEN/)
+  assert.match(bad, /size in band held/)
+})
+
 test('verdictLines prints the verdict and its reasons', () => {
   const lines = verdictLines({
     ok: false, at: 1.5, tried: 3, camera: { position: [0, 0, 0], target: [1, 1, 1] },
@@ -26,4 +143,13 @@ test('verdictLines prints the verdict and its reasons', () => {
   })
   assert.match(lines[0], /^NOT OK at 1\.50 s/)
   assert.match(lines.at(-1), /reason: too small/)
+})
+
+test('subjectKindsLacking: an older build (no list) resolves the first kinds only, and a listed build what it lists', () => {
+  assert.deepEqual(subjectKindsLacking({ player: 'x' }, null), [])
+  assert.deepEqual(subjectKindsLacking({ all: [{ player: 'x' }, { point: [0, 0, 0] }] }, null), [])
+  assert.deepEqual(subjectKindsLacking({ capture: { index: 0 } }, null), ['capture'])
+  assert.deepEqual(subjectKindsLacking({ all: [{ player: 'x' }, { capture: { index: 1 } }] }, null), ['capture'])
+  assert.deepEqual(subjectKindsLacking({ capture: { index: 0 } }, ['capture']), [])
+  assert.deepEqual(subjectKindsLacking({ object: 'weaponPad', index: 1 }, ['object']), [])
 })

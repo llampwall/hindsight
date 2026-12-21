@@ -131,7 +131,7 @@ func (b *ledgerBuilder) place() {
 				e.Type = name
 			}
 		}
-		if e.Pos != nil || e.Kind == "score" {
+		if e.Pos != nil || e.Kind == "score" || e.Kind == "round" {
 			continue
 		}
 		subject := e.Actor
@@ -288,8 +288,12 @@ func playerIs(p *ledgerPlayer, who string) bool {
 func (l *ledgerResponse) filter(f ledgerFilter) {
 	l.Types = map[string]int{}
 	for _, e := range l.Events {
-		if e.Type != "" {
+		switch {
+		case e.Type != "":
 			l.Types[e.Kind+"/"+e.Type]++
+		case e.Kind == "shot" && e.Weapon != "":
+			// A shot's type is its weapon (`type=hinf_br75` keeps them: keeps matches the weapon).
+			l.Types["shot/"+e.Weapon]++
 		}
 	}
 	kept := l.Events[:0]
