@@ -15,15 +15,42 @@
 // A page is WEDGED when #root has nothing in it (React unmounted), or when the hash's route (the
 // one App.tsx's parseHash would read) disagrees with __it3dState's route or id.
 
-/** The route App.tsx's parseHash reads from a hash: { name, id } (id: the match id). */
-export function routeOfHash(hash) {
+import { extensionsOf } from './extend.mjs'
+
+/**
+ * The page routes a module added (the `page.routes` extension point, extend.mjs): each
+ * { name, hash, idKey?, match? }. `hash` matches the hash's path (its first group, when it has
+ * one, is the route's id); `idKey` names the __it3dState field that holds that id; `match: true`
+ * says the route shows a match player (its page hooks are the match's own).
+ */
+export const pageRoutes = (routes = extensionsOf('page.routes')) => routes
+
+/** The route App.tsx's parseHash reads from a hash: { name, id } (id: the match id, or an added route's id). */
+export function routeOfHash(hash, routes = pageRoutes()) {
   const h = String(hash ?? '')
   const p = h.replace(/^#/, '').split('?')[0] || '/'
   if (/^\/lab\/webgpu\/?$/.test(p)) return { name: 'lab', id: null }
   const m = /^\/matches\/([^/]+)\/?$/.exec(p)
   if (m) return { name: 'match', id: decodeURIComponent(m[1]) }
   if (/^\/matches\/?$/.test(p)) return { name: 'list', id: null }
+  for (const r of routes) {
+    const x = r.hash.exec(p)
+    if (x) return { name: r.name, id: x[1] === undefined ? null : decodeURIComponent(x[1]) }
+  }
   return { name: 'home', id: null }
+}
+
+/** The id the page's state names for its route: the match id on `match`, an added route's own `idKey` field, else null. */
+export function routeIdOf(s, routes = pageRoutes()) {
+  if (!s) return null
+  if (s.route === 'match') return s.matchId ?? null
+  const r = routes.find((x) => x.name === s.route && x.idKey)
+  return r ? s[r.idKey] ?? null : null
+}
+
+/** Whether a route shows a match player: `match`, or an added route marked `match: true`. */
+export function isMatchRoute(route, routes = pageRoutes()) {
+  return route === 'match' || routes.some((r) => r.name === route && r.match)
 }
 
 /**
@@ -38,7 +65,7 @@ export function wedgeOf(page) {
   if (!s) return null
   const want = routeOfHash(page.hash)
   if (want.name !== s.route) return `the hash ${page.hash || '(none)'} is route ${want.name}, but __it3dState says ${s.route}`
-  const id = s.route === 'match' ? s.matchId : null
+  const id = routeIdOf(s)
   if (want.id && id && want.id !== id) return `the hash names ${want.id}, but __it3dState says ${id}`
   return null
 }
@@ -93,6 +120,8 @@ export function stateRecord({ page, build = null, diag = null, pid = null }) {
   return {
     route: s?.route ?? null,
     matchId: s?.matchId ?? null,
+    // Each added route's own id field (its idKey), null when the page is elsewhere.
+    ...Object.fromEntries(pageRoutes().filter((x) => x.idKey).map((x) => [x.idKey, s?.[x.idKey] ?? null])),
     stage: s?.match?.stage ?? null,
     map: pov?.map ?? null,
     film: n ? { seconds: Math.round(n.seconds * 1000) / 1000, frame: Math.round(n.frame), playing: !!n.playing, speed: n.speed } : null,
@@ -111,7 +140,9 @@ export function stateRecord({ page, build = null, diag = null, pid = null }) {
 
 /** The one line for a state record. */
 export function stateLine(r) {
-  const where = [r.route ?? 'no state', r.matchId ? `match ${r.matchId}` : null, r.stage && r.stage !== 'ready' ? r.stage : null, r.map].filter(Boolean).join(' ')
+  // An added route names its own id ("reel x"), ahead of the match id it may also carry.
+  const added = pageRoutes().find((x) => x.idKey && x.name === r.route && r[x.idKey])
+  const where = [r.route ?? 'no state', added ? `${added.name} ${r[added.idKey]}` : r.matchId ? `match ${r.matchId}` : null, r.stage && r.stage !== 'ready' ? r.stage : null, r.map].filter(Boolean).join(' ')
   const film = r.film ? `at ${r.film.seconds.toFixed(2)} s frame ${r.film.frame} ${r.film.playing ? `playing x${r.film.speed}` : `paused (speed x${r.film.speed})`}` : 'no film'
   const pov = r.pov ? `pov ${r.pov.name ? `${r.pov.name} ` : ''}${r.pov.camera}` : 'pov n/a'
   const view = `view ${r.view ?? 'n/a'}`
