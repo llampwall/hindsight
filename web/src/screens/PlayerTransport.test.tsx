@@ -333,7 +333,10 @@ it("draws the selected player's kill, death and medal marks, and changes them wi
 it('a lane switch (another player, the free camera) reuses every node of the lane and adds none', () => {
   // A medal with art (its own background), so a slot's art switches between a medal and a glyph.
   const medals = [{ ms: 20_000, xuid: 'A', name: 'Double Kill', imageUrl: 'double.png' }]
-  const props = (events: unknown, viewpoint: string | null) => ({ ...baseProps(), kills: markKills, medals, viewpoint, events }) as any
+  // A and B each die once (B at 0:20, A at 0:40) and come back: one dead stretch in each lane.
+  const life = (slot: number, xuid: string, from: number, to: number) => ({ slot, team: -1, xuid, startFrame: from, endFrame: to, points: [{ t: from, x: 0, y: 0 }, { t: to, x: 1, y: 0 }] })
+  const doc = testReplayDoc({ frameIntervalMs: 1000, tracks: [life(1, 'A', 0, 40), life(1, 'A', 45, 199), life(2, 'B', 0, 20), life(2, 'B', 25, 199)] })
+  const props = (events: unknown, viewpoint: string | null) => ({ ...baseProps(), doc, kills: markKills, medals, viewpoint, events }) as any
   const { utils } = renderTransport(props(playerEvents('A', markKills, medals, markName), 'A'))
   const lane = utils.container.querySelector('.bc-tl-lane')!
   const visible = (selector: string) => [...lane.querySelectorAll(selector)].filter((n) => (n as HTMLElement).style.display !== 'none')
@@ -341,6 +344,8 @@ it('a lane switch (another player, the free camera) reuses every node of the lan
   const first = everything()
   expect(visible('.bc-scrub-mark').length).toBeGreaterThan(1)
   expect(visible('.bc-lane-art')).toHaveLength(1)
+  // A died once: his dead stretch shows.
+  expect(visible('.bc-tl-dead')).toHaveLength(1)
   const added: Node[] = []
   const record = (records: MutationRecord[]) => { for (const r of records) added.push(...r.addedNodes) }
   const observer = new MutationObserver(record)
@@ -348,9 +353,12 @@ it('a lane switch (another player, the free camera) reuses every node of the lan
   utils.rerender(<PlayerTransport {...props(matchEvents(markKills, medals, markName), null)} />)
   expect(screen.getByRole('button', { name: /^Kill: A > Bravo/ })).toBeInTheDocument()
   expect(visible('.bc-lane-art')).toHaveLength(1)
+  // The free camera has no dead stretches.
+  expect(visible('.bc-tl-dead')).toHaveLength(0)
   utils.rerender(<PlayerTransport {...props(playerEvents('B', markKills, medals, markName), 'B')} />)
   expect(screen.getByRole('button', { name: /^Kill: Alpha/ })).toBeInTheDocument()
   expect(visible('.bc-lane-art')).toHaveLength(0)
+  expect(visible('.bc-tl-dead')).toHaveLength(1)
   utils.rerender(<PlayerTransport {...props(playerEvents('A', markKills, medals, markName), 'A')} />)
   expect(visible('.bc-lane-art')).toHaveLength(1)
   record(observer.takeRecords())

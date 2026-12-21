@@ -44,8 +44,10 @@ export interface ScrubBarProps {
    *  viewer can switch to draws, so a lane switch (another followed player, the free camera) and
    *  marks that arrive later only fill slots and paint no new element. */
   markPool?: number
+  /** How many dead-stretch nodes the lane keeps from its first draw: the most any player's lane
+   *  draws, so a follow switch paints none new. */
+  deadPool?: number
 }
-
 
 /** The bar's width in px, followed as it resizes; Infinity until measured (no grouping). */
 function useBarWidth(barRef: React.RefObject<HTMLDivElement | null>): number {
@@ -156,7 +158,7 @@ function Mark({ placed, icon, onScrub, onPick }: { placed: Placed | undefined; i
   )
 }
 
-export function ScrubBar({ doc, frame, events, kinds = [], dead = [], rowInk, onScrub, onScrubbingChange, onPickEvent, markPool = 0 }: ScrubBarProps) {
+export function ScrubBar({ doc, frame, events, kinds = [], dead = [], rowInk, onScrub, onScrubbingChange, onPickEvent, markPool = 0, deadPool = 0 }: ScrubBarProps) {
   const barRef = useRef<HTMLDivElement>(null)
   const dragging = useRef(false)
   const last = doc.frameCount - 1
@@ -213,12 +215,16 @@ export function ScrubBar({ doc, frame, events, kinds = [], dead = [], rowInk, on
   const poolHigh = useRef(0)
   poolHigh.current = Math.max(poolHigh.current, markPool, placed.length)
   const slots = poolHigh.current
-  // The rows are pooled the same way: a lane switch (the free camera's per-team kill rows)
-  // refills the nodes and hides the rest. They start with one more than the checked kinds (a
-  // followed player's deaths row, or the free camera's second kill row).
+  // The rows and the dead stretches are pooled the same way: a lane switch (the free camera's
+  // per-team kill rows, another player's deaths) refills the nodes and hides the rest. The rows
+  // start with one more than the checked kinds (a followed player's deaths row, or the free
+  // camera's second kill row); the stretches with `deadPool`.
   const rowHigh = useRef(0)
   rowHigh.current = Math.max(rowHigh.current, rows.length, kinds.length + 1)
   const rowSlots = rowHigh.current
+  const deadHigh = useRef(0)
+  deadHigh.current = Math.max(deadHigh.current, deadPool, dead.length)
+  const deadSlots = deadHigh.current
   const fraction = fractionAtFrame(frame, doc.frameCount)
   const pct = `${fraction * 100}%`
   const clock = formatClock(frameToMs(frame, doc))
@@ -260,9 +266,10 @@ export function ScrubBar({ doc, frame, events, kinds = [], dead = [], rowInk, on
           return <div key={i} className="bc-tl-row" data-kind={row.kind} style={style} />
         })}
         {Array.from({ length: slots }, (_, i) => <Mark key={i} placed={placed[i]} icon={icon} onScrub={onScrub} onPick={onPickEvent} />)}
-        {dead.map((s) => (
-          <i key={`d${s.from}`} className="bc-tl-dead" style={{ left: `${s.from * 100}%`, width: `${(s.to - s.from) * 100}%` }} />
-        ))}
+        {Array.from({ length: deadSlots }, (_, i) => {
+          const s = dead[i]
+          return <i key={i} className="bc-tl-dead" style={s ? { left: `${s.from * 100}%`, width: `${(s.to - s.from) * 100}%` } : ART_OFF} />
+        })}
       </div>
       <div className="bc-scrub-head" style={{ left: pct }} />
       <div className="bc-tl-tab" style={{ left: `clamp(40px, ${pct}, calc(100% - 40px))` }} aria-hidden="true">

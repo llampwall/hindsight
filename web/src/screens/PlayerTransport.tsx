@@ -457,6 +457,18 @@ export function PlayerTransport(props: PlayerTransportProps) {
     if (ledger && ledgerOn) for (const e of ledger) if (ledgerOn(e.kind)) n++
     return n
   }, [kills, medals, ledger, ledgerOn])
+  // The dead stretches any player's lane draws at most: one per death of the player who died most.
+  const deadPool = useMemo(() => {
+    const deaths = new Map<string, number>()
+    let most = 0
+    for (const k of kills ?? []) {
+      if (!k.victimXuid) continue
+      const n = (deaths.get(k.victimXuid) ?? 0) + 1
+      deaths.set(k.victimXuid, n)
+      if (n > most) most = n
+    }
+    return most + 1
+  }, [kills])
   const rowLabel = (kind: string) => {
     const team = kind.startsWith('kill:') ? sides.find((t) => `kill:${t.key}` === kind) : undefined
     return team ? `Kills: ${team.name}` : kindLabel(kind, timeline)
@@ -591,6 +603,7 @@ export function PlayerTransport(props: PlayerTransportProps) {
           kinds={enabledKinds}
           dead={dead}
           markPool={markPool}
+          deadPool={deadPool}
           onScrub={props.onScrub}
           onScrubbingChange={props.onScrubbingChange}
           onPickEvent={props.onPickEvent}
