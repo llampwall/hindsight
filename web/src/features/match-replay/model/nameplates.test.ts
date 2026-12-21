@@ -92,10 +92,12 @@ describe('nameplates model', () => {
     const ctx = {
       save: vi.fn(), restore: vi.fn(),
       drawImage: (img: { src: string }) => calls.push(`img ${img.src}`),
+      fillRect: function (this: CanvasRenderingContext2D) { calls.push(`rect ${String(this.fillStyle)}`) },
       fillText: function (this: CanvasRenderingContext2D, text: string) { calls.push(`text ${text} ${String(this.fillStyle)}`) },
     } as unknown as CanvasRenderingContext2D
     expect(paintNameplate(ctx, ALPHA, 1920, 1080, 'sans-serif')).toBe(true)
-    expect(calls).toEqual(['img /np/alpha.png', 'img /np/alpha-emblem.png', 'text Alpha One #ffcc00', 'text AONE #ffcc00'])
+    // The game's backing panel (cusc 1980a5f8 @b7b0db) under the card, then the card.
+    expect(calls).toEqual(['rect #2b3039', 'img /np/alpha.png', 'img /np/alpha-emblem.png', 'text Alpha One #ffcc00', 'text AONE #ffcc00'])
     // Bottom left, the card's own aspect.
     const box = nameplateBox(1920, 1080, { naturalWidth: 1280, naturalHeight: 240 })
     expect(box.x).toBeCloseTo(1920 * 0.03)

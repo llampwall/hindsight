@@ -54,6 +54,52 @@ func (fakeNameplateDrawer) Emblem(theme, palette uint32, size int) ([]byte, erro
 	return nil, errors.New("not found")
 }
 
+// TestNameplateCardRouting: a stemmed card whose art the drawer draws is served drawn, in the
+// player's palette with the palette's text color, even when Waypoint has an image of it; a stemmed
+// card the drawer cannot draw is served as Waypoint's image. The square emblem keeps Waypoint's.
+func TestNameplateCardRouting(t *testing.T) {
+	root, err := store.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cms := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/hi/Waypoint/file/images/emblems/mapping.json":
+			w.Write([]byte(`{"104-001-draw-aaaa":{"5":{"emblemCmsPath":"images/emblems/draw_5.png","nameplateCmsPath":"images/nameplates/draw_5.png","textColor":"#FFFFFF"}},` +
+				`"104-001-halo-bbbb":{"5":{"emblemCmsPath":"images/emblems/halo_5.png","nameplateCmsPath":"images/nameplates/halo_5.png","textColor":"#ABCDEF"}}}`))
+		case "/hi/Waypoint/file/images/nameplates/draw_5.png":
+			w.Write([]byte("halo-card-fixed-palette"))
+		case "/hi/Waypoint/file/images/emblems/draw_5.png":
+			w.Write([]byte("halo-emblem"))
+		case "/hi/Waypoint/file/images/nameplates/halo_5.png":
+			w.Write([]byte("halo-card"))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer cms.Close()
+	api := haloapi.New(cms.Client(), haloapi.Endpoints{GameCMS: cms.URL + "/hi"}, "s", "c")
+	h := newTestHandlers(root, nil)
+	h.nameplates.gamecms = api.GameCMSFile
+	h.nameplates.drawer = fakeNameplateDrawer{} // draws theme 33333333 only
+
+	for _, c := range []struct{ url, body, source, color string }{
+		// The art decodes: drawn, not Waypoint's fixed-palette image.
+		{"/api/nameplates/33333333/00000005/card?stem=104-001-draw-aaaa", "drawn-card", nameplateSourceDrawn, "#123456"},
+		// The art does not decode: Waypoint's image, with Waypoint's text color.
+		{"/api/nameplates/44444444/00000005/card?stem=104-001-halo-bbbb", "halo-card", nameplateSourceWaypoint, "#ABCDEF"},
+		// The square emblem still takes Waypoint's image first.
+		{"/api/nameplates/33333333/00000005/emblem?stem=104-001-draw-aaaa", "halo-emblem", nameplateSourceWaypoint, ""},
+	} {
+		rec := get(t, h, c.url, nil)
+		if rec.Code != http.StatusOK || rec.Body.String() != c.body || rec.Header().Get("X-Nameplate-Source") != c.source ||
+			rec.Header().Get("X-Nameplate-Text-Color") != c.color {
+			t.Errorf("%s: %d %q source %q color %q, want %q %q %q", c.url, rec.Code, rec.Body, rec.Header().Get("X-Nameplate-Source"),
+				rec.Header().Get("X-Nameplate-Text-Color"), c.body, c.source, c.color)
+		}
+	}
+}
+
 func TestMatchNameplates(t *testing.T) {
 	root, err := store.New(t.TempDir())
 	if err != nil {
@@ -113,7 +159,7 @@ func TestMatchNameplates(t *testing.T) {
 	}
 	want := []nameplateRow{
 		{Gamertag: "Alpha", XUID: "123", Team: 0, Theme: "11111111", Palette: "fffffffe", ServiceTag: "ALPH", TextColor: "#FFFFFF",
-			Image: "/api/nameplates/11111111/fffffffe/card?stem=104-001-test-aaaa", Emblem: "/api/nameplates/11111111/fffffffe/emblem?stem=104-001-test-aaaa"},
+			Image: "/api/nameplates/11111111/fffffffe/card?stem=104-001-test-aaaa&r=" + nameplateCardRevision, Emblem: "/api/nameplates/11111111/fffffffe/emblem?stem=104-001-test-aaaa"},
 		{Gamertag: "Bravo", XUID: "456", Team: 1, Theme: "33333333", Palette: "00000005", ServiceTag: "BRAV"},
 	}
 	if len(rows) != len(want) || rows[0] != want[0] || rows[1] != want[1] {
@@ -147,7 +193,7 @@ func TestMatchNameplates(t *testing.T) {
 		t.Fatal(err)
 	}
 	drawn := nameplateRow{Gamertag: "Bravo", XUID: "456", Team: 1, Theme: "33333333", Palette: "00000005", ServiceTag: "BRAV", TextColor: "#123456",
-		Image: "/api/nameplates/33333333/00000005/card", Emblem: "/api/nameplates/33333333/00000005/emblem"}
+		Image: "/api/nameplates/33333333/00000005/card?r=" + nameplateCardRevision, Emblem: "/api/nameplates/33333333/00000005/emblem"}
 	if len(rows) != 2 || rows[0] != want[0] || rows[1] != drawn {
 		t.Fatalf("rows with drawer:\n got %+v", rows)
 	}
