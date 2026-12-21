@@ -21,6 +21,7 @@ import { installEmissionMarks } from './emissionMark3d'
 import { installDrawFamilies } from './drawFamilies3d'
 import { diagnostics, onDiagnostics } from '../settings/diagnostics3d'
 import { installFirstDrawWatch } from './firstDraws3d'
+import { installSkinnedBounds } from './skinnedBounds3d'
 import { installFirstPersonSquish } from './fpDepth3d'
 import { installGpuHeartbeat } from './gpuHeartbeat3d'
 import { installGpuRecovery } from './gpuRecovery3d'
@@ -86,6 +87,9 @@ export function getSessionRenderer(): THREE.WebGLRenderer {
     // On from here until the switch's answer comes (a fetch): a scene made before it, and its draws at
     // construction (the cull pyramid's `warm`), would otherwise go unseen and count as late after.
     // Off, the answer clears what it recorded.
+    // Skinned meshes' bounding spheres: a bound for every pose, from the rig (skinnedBounds3d), not
+    // three's walk of each copy's posed vertices (about 26 s of every load's warm-up, 2026-12-21).
+    installSkinnedBounds()
     const firstDraws = installFirstDrawWatch(renderer)
     firstDraws.setOn(true)
     const follow = (s: { enabled: boolean }) => { firstDraws.setOn(s.enabled); if (!s.enabled) firstDraws.reset() }
