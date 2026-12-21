@@ -197,10 +197,9 @@ func TestLedgerFacts(t *testing.T) {
 	if m := ledgerByID(t, out, "action/2"); m.Kind != "melee" || m.Ms != 13191*33 || m.Facts["eventMs"] != int64(435332) {
 		t.Fatalf("melee = %+v", m)
 	}
-	for _, e := range out.Events {
-		if e.ID == "action/0" {
-			t.Fatalf("a reload is not a ledger kind: %+v", e)
-		}
+	// A reload is now a ledger kind of its own (it used to stay out).
+	if rl := ledgerByID(t, out, "action/0"); rl.Kind != "reload" {
+		t.Fatalf("reload = %+v", rl)
 	}
 	if dm := ledgerByID(t, out, "damage/0"); dm.Actor.Gamertag != "KamUz 7w7" || dm.Target.Gamertag != "BC0R" {
 		t.Fatalf("damage = %+v", dm)

@@ -200,7 +200,7 @@ func (b *ledgerBuilder) zooms() {
 		}
 		return int64(math.Round(f * 1000 / ledgerFallbackFPS))
 	}
-	_, hand := newHandReaders(b.doc)
+	hand := b.handReader()
 	named, unnamed := 0, 0
 	for i := range b.doc.Tracks {
 		t := &b.doc.Tracks[i]
