@@ -66,6 +66,24 @@ it('paintKindOf prefers a data-hud attribute, then tag.firstClass, then the bare
   expect(namedKind('div.bc-count')).toBe(true)
 })
 
+it('a bare tag is named by its nearest ancestor with a kind, and counts as warmed under the same ancestor', () => {
+  const row = document.createElement('div')
+  row.className = 'bc-tl-row'
+  const wrap = document.createElement('span')
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  wrap.append(svg)
+  row.append(wrap)
+  expect(paintKindOf(svg)).toBe('svg<div.bc-tl-row')
+  expect(paintKindOf(wrap)).toBe('span<div.bc-tl-row')
+  expect(namedKind('svg<div.bc-tl-row')).toBe(true)
+  const classed = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  classed.setAttribute('class', 'bc-icon')
+  expect(paintKindOf(classed)).toBe('svg.bc-icon')
+  expect(unwarmedKinds(['svg<div.bc-tl-row'])).toEqual(['svg<div.bc-tl-row'])
+  noteWarmed([row])
+  expect(unwarmedKinds(['svg<div.bc-tl-row'])).toEqual([])
+})
+
 it('unwarmed names only the named kinds no sample painted, once each', () => {
   const warm = document.createElement('div')
   warm.innerHTML = '<i class="bc-tl-dead"></i>'

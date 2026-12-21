@@ -9,15 +9,34 @@
  * nothing stable) was never warmed (`unwarmedKinds`). No React here, so the watch stays light.
  */
 
-/** paintKindOf: an element's kind; see the file's comment. */
-export function paintKindOf(e: Element): string {
+/** ownKindOf: the element's own kind (its data-hud attribute, else tag.firstClass, else its bare tag). */
+function ownKindOf(e: Element): string {
   for (const a of e.getAttributeNames()) if (a.startsWith('data-hud-')) return a.slice(5)
-  const cls = typeof e.className === 'string' ? e.className.split(' ')[0] : ''
+  // An SVG element's className is an SVGAnimatedString: its class attribute is read instead.
+  const cls = (e.getAttribute('class') ?? '').trim().split(/\s+/)[0] ?? ''
   return cls ? `${e.tagName.toLowerCase()}.${cls}` : e.tagName.toLowerCase()
 }
 
-/** namedKind: a kind the unwarmed list can name (it has a class or a data-hud attribute). */
-export const namedKind = (kind: string) => kind.includes('.') || kind.startsWith('hud-')
+/**
+ * paintKindOf: an element's kind; see the file's comment. A bare tag is named by its nearest
+ * ancestor with a kind of its own, as `svg<div.bc-tl-row` (an svg inside a lane row), so an added
+ * bare element is never anonymous in the freeze record (a lone svg froze 370 ms at Live Fire 2:19,
+ * 2026-12-21, with nothing to name it by). A bare tag with no such ancestor stays bare.
+ */
+export function paintKindOf(e: Element): string {
+  const own = ownKindOf(e)
+  if (namedOwn(own)) return own
+  for (let p = e.parentElement; p; p = p.parentElement) {
+    const up = ownKindOf(p)
+    if (namedOwn(up)) return `${own}<${up}`
+  }
+  return own
+}
+
+const namedOwn = (kind: string) => kind.includes('.') || kind.startsWith('hud-')
+
+/** namedKind: a kind the unwarmed list can name (a class, a data-hud attribute, or a named ancestor). */
+export const namedKind = (kind: string) => namedOwn(kind) || kind.includes('<')
 
 const warmed = new Set<string>()
 
