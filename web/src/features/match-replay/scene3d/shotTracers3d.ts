@@ -59,7 +59,7 @@
  * first S7 shot draws without a late link.
  */
 import * as THREE from 'three'
-import { compileLate } from './compileReady3d'
+import { compileLate, warmKeepers } from './compileReady3d'
 import type { EffectFiles } from './particleDraw3d'
 import { drawOnce } from './singlePass3d'
 import { markLive } from './liveUpload3d'
@@ -299,6 +299,9 @@ export class ShotTracers {
     this.keeper = new THREE.Mesh(ribbonGeometry(), ribbonMaterial(null, 1))
     this.keeper.visible = false
     this.keeper.name = 'shot-tracer-program-keeper'
+    // Drawn once by the warm-up, outside the scene otherwise (`warmKeepers`): compiled alone, its program
+    // was first drawn at the first play (Live Fire 0:27 to 0:32, 2026-12-20, the freeze records naming it).
+    warmKeepers.add(this.keeper)
     this.holdProgram()
   }
 

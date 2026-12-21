@@ -5,7 +5,7 @@ import type { Avatar } from './avatar3d'
 import { Outline3d } from './outline3d'
 import * as THREE from 'three'
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
-import { passMaterials, shadowProxies, shadowVariantCasters, shadowVariants, withCamouflage, withVisibleObjects, warmDrawnOf, warmUp3d, texturesOf } from './warmup3d'
+import { passMaterials, shadowProxies, shadowVariantCasters, shadowVariants, withCamouflage, withUnculled, withVisibleObjects, warmDrawnOf, warmUp3d, texturesOf } from './warmup3d'
 import { warmDrawn } from './compileReady3d'
 
 it('shadowVariantCasters picks one drawable caster per shadow depth program', () => {
@@ -243,5 +243,23 @@ describe('passMaterials', () => {
     const pass = { enabled: false, own, quad: new FullScreenQuad(quadMaterial), steps: [listed], parts: { blur: { nested } }, scene }
     const found = passMaterials([pass])
     expect(new Set(found)).toEqual(new Set([own, quadMaterial, listed, nested]))
+  })
+})
+
+describe('withUnculled', () => {
+  it('draws every visible object whatever the camera sees, leaves hidden subtrees alone, restores the flags', () => {
+    const root = new THREE.Group()
+    const shown = new THREE.Mesh()
+    const hidden = new THREE.Group()
+    hidden.visible = false
+    const underHidden = new THREE.Mesh()
+    hidden.add(underHidden)
+    const alreadyOff = new THREE.Mesh()
+    alreadyOff.frustumCulled = false
+    root.add(shown, hidden, alreadyOff)
+    let during: boolean[] = []
+    withUnculled(root, () => { during = [shown.frustumCulled, hidden.visible, underHidden.frustumCulled, alreadyOff.frustumCulled] })
+    expect(during).toEqual([false, false, true, false])
+    expect([shown.frustumCulled, underHidden.frustumCulled, alreadyOff.frustumCulled]).toEqual([true, true, false])
   })
 })

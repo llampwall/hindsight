@@ -22,11 +22,11 @@ import { genProperty, GEN_STEP_MAX } from './particleGenerators3d'
 import type { GeneratorColorProperty, GeneratorFunction, GeneratorProperty } from './particleGenerators3d'
 import type { EffectFiles } from './particleDraw3d'
 import { particleBlendOf } from './particleDraw3d'
-import { compileLate } from './compileReady3d'
+import { compileLate, warmKeepers } from './compileReady3d'
 import { setDrawRangeCount } from './instanceCount3d'
 import { drawOnce } from './singlePass3d'
 import { markLive } from './liveUpload3d'
-import { stripResim, trailMustReset, type EmitterPath } from './trailGenerators3d'
+import { stripGeometry, stripResim, trailMustReset, type EmitterPath } from './trailGenerators3d'
 import type { IdleTexture } from './weaponIdleEffects3dModel'
 
 /** A contrail generator's material (`weapons.GeneratorContrail`, library.ContrailMaterial). */
@@ -419,9 +419,13 @@ export class Contrails {
 
   constructor(root: THREE.Object3D) {
     this.root = root
-    this.keeper = new THREE.Mesh(new THREE.BufferGeometry(), contrailKeeperMaterial())
+    // The strips' own attributes (`write`), two segments, so its draw has their vertex layout.
+    this.keeper = new THREE.Mesh(stripGeometry(2, false), contrailKeeperMaterial())
     this.keeper.visible = false
     this.keeper.name = 'contrail-program-keeper'
+    // Drawn once by the warm-up, outside the scene otherwise (`warmKeepers`): compiled alone, its program
+    // was first drawn at the first play (Live Fire 0:27 to 0:32, 2026-12-20, the freeze records naming it).
+    warmKeepers.add(this.keeper)
     this.holdProgram()
   }
 
@@ -541,11 +545,7 @@ export class Contrails {
     const cap = Math.max(2, Math.min(m.ints.max_count | 0, CONTRAIL_SEGMENTS_MAX))
     if (!g.getAttribute('aCenter') || g.getAttribute('aCenter').count < cap * 2) {
       g.dispose()
-      g = new THREE.BufferGeometry()
-      const attr = (name: string, size: number) => g.setAttribute(name, new THREE.BufferAttribute(new Float32Array(cap * 2 * size), size).setUsage(THREE.DynamicDrawUsage))
-      attr('aCenter', 3); attr('aDir', 3); attr('aSeg', 4); attr('aUv', 4)
-      g.setAttribute('position', g.getAttribute('aCenter'))
-      g.setIndex(new THREE.BufferAttribute(new Uint32Array(cap * 6), 1).setUsage(THREE.DynamicDrawUsage))
+      g = stripGeometry(cap, false)
       p.mesh.geometry = g
     }
     const center = g.getAttribute('aCenter') as THREE.BufferAttribute, dir = g.getAttribute('aDir') as THREE.BufferAttribute
@@ -600,6 +600,7 @@ export class Contrails {
   }
 
   dispose(): void {
+    warmKeepers.delete(this.keeper)
     this.keeper.geometry.dispose(); this.keeper.material.dispose()
     for (const p of this.plays.values()) { p.mesh.removeFromParent(); p.mesh.geometry.dispose(); p.mesh.material.dispose() }
     this.plays.clear()

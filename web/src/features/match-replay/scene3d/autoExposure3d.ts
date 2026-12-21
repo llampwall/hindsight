@@ -496,8 +496,18 @@ export class AutoExposure3d {
     this.lastMatchMs = Number.NaN
   }
 
+  /**
+   * warmDraw draws the scene into the meter's target as the meter does (lighting only, its sky), with
+   * no readback and no change to the meter's state: the warm-up's draw (`warmup3d`'s `meterWarm`), so
+   * every program meets this target's format at load, not when its object first enters the meter's
+   * view (a Spartan's first meter draw froze Live Fire for 1.0 s at 0:34, 2026-12-20).
+   */
+  warmDraw(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, lightingOnly: (on: boolean) => void, sky: THREE.Object3D | null = null): void {
+    this.drawMeter(renderer, scene, camera, lightingOnly, sky, false)
+  }
+
   /** drawMeter draws the lighting-only image of this frame and starts its readback (`meter`'s draw). */
-  private drawMeter(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, lightingOnly: (on: boolean) => void, sky: THREE.Object3D | null): void {
+  private drawMeter(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, lightingOnly: (on: boolean) => void, sky: THREE.Object3D | null, read = true): void {
     const previousTarget = renderer.getRenderTarget()
     const clearAlpha = renderer.getClearAlpha()
     const background = scene.background
@@ -509,14 +519,14 @@ export class AutoExposure3d {
       if (dome) setSkyDomeMeter(sky, true)
       else if (sky) sky.visible = false
       renderer.setClearAlpha(0)
-      this.inFlightDraw = ++this.meterDraws
+      if (read) this.inFlightDraw = ++this.meterDraws
       renderer.setRenderTarget(this.target3d)
       renderer.clear()
       renderer.render(scene, camera)
       // The atmosphere's sky layer writes its meter on the sky's pixels (01d297dc target 1,
       // auto_exposure_scalar x lumH: Forge canvases' dwsg store 4); nothing where it does not draw.
       meterSkyLayer(renderer, camera)
-      this.startRead(renderer.getContext() as WebGL2RenderingContext)
+      if (read) this.startRead(renderer.getContext() as WebGL2RenderingContext)
     } finally {
       lightingOnly(false)
       if (dome) setSkyDomeMeter(sky, false)

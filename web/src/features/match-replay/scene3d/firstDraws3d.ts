@@ -46,7 +46,11 @@ export interface FirstDraw {
   layout: string
   /** The primitive mode (`triangles`, `points`, ...). */
   mode: string
-  /** What is new against the program's earlier draws: `program`, `layout`, `target`, `mode`. */
+  /**
+   * What is new against the program's earlier draws: `program`, `layout`, `mode`, and for the target
+   * `format` (a draw buffer count, format or MSAA the program never drew into) or `size-only` (a target
+   * of a format it drew into, at another size: kept apart until the records show whether it costs).
+   */
   newIn: string
 }
 
@@ -108,6 +112,13 @@ export function targetLabel(t: THREE.WebGLRenderTarget | null): string {
   return `${t.texture?.name || `rt ${t.width}x${t.height}`} [${textures.length}: ${formats}]${samples}`
 }
 
+/** targetFormat: a target's draw buffer count, each buffer's format/type and its MSAA, without its name or size. */
+export function targetFormat(t: THREE.WebGLRenderTarget): string {
+  const textures = ((t as { textures?: THREE.Texture[] }).textures ?? [t.texture]).filter(Boolean)
+  const samples = (t as { samples?: number }).samples ?? 0
+  return `${textures.length}: ${textures.map((x) => `${x.format}/${x.type}`).join(',')}${samples ? ` msaa${samples}` : ''}`
+}
+
 /** layoutLabel: a vertex array's enabled attributes, by location. */
 export function layoutLabel(attribs: Map<number, Attrib>): string {
   return [...attribs.entries()].filter(([, a]) => a.on).sort((a, b) => a[0] - b[0]).map(([loc, a]) => `${loc}:${a.fmt}`).join(' ')
@@ -147,16 +158,20 @@ export function installFirstDrawWatch(renderer: THREE.WebGLRenderer, now: () => 
   }
   const layouts = interner()
   const targets = interner()
+  // A target's format: its draw buffer count, each buffer's format/type and its MSAA, without its size.
+  const formats = interner()
   const programIds = new WeakMap<WebGLProgram, number>()
   let nextProgram = 1
   let program = 0
   const defaultVao: Vao = { attribs: new Map(), sig: -1 }
   const vaos = new WeakMap<WebGLVertexArrayObject, Vao>()
   let vao = defaultVao
-  const targetIds = new WeakMap<THREE.WebGLRenderTarget, { n: number; id: number }>()
+  const targetIds = new WeakMap<THREE.WebGLRenderTarget, { n: number; id: number; fmt: number }>()
   const screenId = targets.id('screen')
+  const screenFmt = formats.id('screen')
+  let tgtFmt = screenFmt
   // Per program: the layouts, targets and modes it was drawn with (what a new key is new in).
-  const programSeen = new Map<number, { layouts: Set<number>; targets: Set<number>; modes: Set<number> }>()
+  const programSeen = new Map<number, { layouts: Set<number>; targets: Set<number>; formats: Set<number>; modes: Set<number> }>()
 
   let drawObject: THREE.Object3D | null = null
   let drawMaterial: THREE.Material | null = null
@@ -218,12 +233,14 @@ export function installFirstDrawWatch(renderer: THREE.WebGLRenderer, now: () => 
   }
   const targetId = (): number => {
     const t = r.getRenderTarget()
-    if (!t) return screenId
+    if (!t) { tgtFmt = screenFmt; return screenId }
     const n = ((t as { textures?: THREE.Texture[] }).textures ?? [t.texture]).length
     const c = targetIds.get(t)
-    if (c && c.n === n) return c.id
+    if (c && c.n === n) { tgtFmt = c.fmt; return c.id }
     const id = targets.id(targetLabel(t))
-    targetIds.set(t, { n, id })
+    const fmt = formats.id(targetFormat(t))
+    targetIds.set(t, { n, id, fmt })
+    tgtFmt = fmt
     return id
   }
 
@@ -237,10 +254,11 @@ export function installFirstDrawWatch(renderer: THREE.WebGLRenderer, now: () => 
     if (seen.has(key)) return run()
     seen.add(key)
     let ps = programSeen.get(program)
-    if (!ps) { ps = { layouts: new Set(), targets: new Set(), modes: new Set() }; programSeen.set(program, ps) }
-    const newIn = ps.layouts.size === 0 ? 'program' : [!ps.layouts.has(lay) && 'layout', !ps.targets.has(tgt) && 'target', !ps.modes.has(m) && 'mode'].filter(Boolean).join(',')
+    if (!ps) { ps = { layouts: new Set(), targets: new Set(), formats: new Set(), modes: new Set() }; programSeen.set(program, ps) }
+    const newIn = ps.layouts.size === 0 ? 'program' : [!ps.layouts.has(lay) && 'layout', !ps.targets.has(tgt) && (ps.formats.has(tgtFmt) ? 'size-only' : 'format'), !ps.modes.has(m) && 'mode'].filter(Boolean).join(',')
     ps.layouts.add(lay)
     ps.targets.add(tgt)
+    ps.formats.add(tgtFmt)
     ps.modes.add(m)
     const state = typeof window !== 'undefined' ? window.__it3dState : undefined
     const stage = state?.match?.stage ?? null

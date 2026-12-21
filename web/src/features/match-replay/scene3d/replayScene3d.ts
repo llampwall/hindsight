@@ -109,6 +109,7 @@ import { warmUp3d } from './warmup3d'
 import { gameBloomWarmMaterials } from './gameBloom3d'
 import { volumetricWarmMaterials } from './volumetric3d'
 import { dofWarmMaterials } from './dof3d'
+import { makeLateDrawer } from './lateDraw3d'
 import { clearCachedCompiler, clearLateCompiler, clearLateDrawer, compileReady, setCachedCompiler, setLateCompiler, setLateDrawer } from './compileReady3d'
 import { parseKtx2Bytes } from './ktx2Textures3d'
 import { releaseUploadedTexels } from './texelRelease3d'
@@ -494,7 +495,7 @@ export class ReplayScene3d implements Replay3DExportSource {
       void this.weaponModels?.gate?.track(shellLoad)
       setShellWarmLook(await timed('shield-shell', () => Promise.race([shellLoad, new Promise<null>((resolve) => setTimeout(() => resolve(null), EFFECT_POOLS_WAIT_MS))])))
       try {
-        await warmUp3d(this.renderer, this.scene, this.camera, { roots: [...Array.from(this.avatars.values(), (a) => a.group), ...(markersRoot ? [markersRoot] : []),...(this.arms?.loadedRoots() ?? []), ...gadgets, ...litModels, ...(this.translocScreen ? [this.translocScreen.mesh] : []), ...(padGlowRoot ? [padGlowRoot] : []), ...(forgePadGlowRoot ? [forgePadGlowRoot] : [])], detaches: this.weaponModels?.loadedSources() ?? [], composer: this.post.composer, passExtras: [...(this.post.meter?.materials?.() ?? []), ...atmosphereMeterMaterials(), ...gameBloomWarmMaterials(), ...volumetricWarmMaterials(), ...dofWarmMaterials(), ], stateCompiles: [() => this.compileSkyMeter(), () => this.lighting.split.compileMerge(), () => this.arms?.compileCharmStates() ?? Promise.resolve(), () => this.arms?.compilePaintStates() ?? Promise.resolve(), () => this.arms?.compileGadgetStates() ?? Promise.resolve()], avatars: [...this.avatars.values()], outline: this.post.outline, onProgress: (done, total) => this.onWarmProgress?.(done, total), playerReflection: this.lighting.playerReflectionVariant(), playerAtlas: this.lighting.playerAtlasVariant(), atlasRoots: litModels, withLit: (render) => withShellsLit(Array.from(this.avatars.values(), (a) => a.shell).filter((s): s is BodyShell => s !== null), render) })
+        await warmUp3d(this.renderer, this.scene, this.camera, { roots: [...Array.from(this.avatars.values(), (a) => a.group), ...(markersRoot ? [markersRoot] : []),...(this.arms?.loadedRoots() ?? []), ...gadgets, ...litModels, ...(this.translocScreen ? [this.translocScreen.mesh] : []), ...(padGlowRoot ? [padGlowRoot] : []), ...(forgePadGlowRoot ? [forgePadGlowRoot] : [])], detaches: this.weaponModels?.loadedSources() ?? [], composer: this.post.composer, passExtras: [...(this.post.meter?.materials?.() ?? []), ...atmosphereMeterMaterials(), ...gameBloomWarmMaterials(), ...volumetricWarmMaterials(), ...dofWarmMaterials(), ], stateCompiles: [() => this.compileSkyMeter(), () => this.lighting.split.compileMerge(), () => this.arms?.compileCharmStates() ?? Promise.resolve(), () => this.arms?.compilePaintStates() ?? Promise.resolve(), () => this.arms?.compileGadgetStates() ?? Promise.resolve()], avatars: [...this.avatars.values()], outline: this.post.outline, onProgress: (done, total) => this.onWarmProgress?.(done, total), playerReflection: this.lighting.playerReflectionVariant(), playerAtlas: this.lighting.playerAtlasVariant(), atlasRoots: litModels, withLens: (render) => this.withWarmLens(render), meterWarm: () => this.autoExposure?.warmDraw(this.renderer, this.scene, this.camera, (on) => this.lighting.setLightingOnly(on), this.ciel), withLit: (render) => withShellsLit(Array.from(this.avatars.values(), (a) => a.shell).filter((s): s is BodyShell => s !== null), render) })
       } finally {
         // Off the scene, not disposed: a disposed material releases its program, which the carried
         // copies (other materials with the same program key) then link again.
@@ -855,49 +856,15 @@ export class ReplayScene3d implements Replay3DExportSource {
       }
       return programs.length === before
     })
-    // Objects made after the warm-up that draw nothing until a later moment (a remade shield
-    // shell): drawn once as the scene pass will draw them (the scene's lights, its next buffer),
-    // everything else hidden, one pixel, the shadows left as they are.
-    setLateDrawer(this.lateDrawer = (objects) => {
-      const keep = new Set<THREE.Object3D>()
-      for (const root of objects) {
-        root.traverse((o) => keep.add(o))
-        root.traverseAncestors((o) => keep.add(o))
-      }
-      const hidden: THREE.Object3D[] = []
-      // A hidden holder (a player not spawned yet) is shown for the draw.
-      const shown: THREE.Object3D[] = []
-      for (const root of objects) root.traverseAncestors((o) => { if (!o.visible) { shown.push(o); o.visible = true } })
-      this.scene.traverse((o) => {
-        if (keep.has(o) || !o.visible || (o as THREE.Light).isLight) return
-        if ((o as THREE.Mesh).isMesh || (o as THREE.Line).isLine || (o as THREE.Points).isPoints || (o as THREE.Sprite).isSprite) { hidden.push(o); o.visible = false }
-      })
-      const target = this.renderer.getRenderTarget()
-      const buffer = this.post.composer.readBuffer
-      const scissor = buffer.scissor.clone()
-      const scissorTest = buffer.scissorTest
-      const autoUpdate = this.renderer.shadowMap.autoUpdate
-      const needsUpdate = this.renderer.shadowMap.needsUpdate
-      const culled = objects.map((o) => o.frustumCulled)
-      try {
-        for (const o of objects) o.frustumCulled = false
-        this.renderer.shadowMap.autoUpdate = false
-        this.renderer.shadowMap.needsUpdate = false
-        buffer.scissor.set(0, 0, 1, 1)
-        buffer.scissorTest = true
-        this.renderer.setRenderTarget(buffer)
-        this.renderer.render(this.scene, this.camera)
-      } finally {
-        buffer.scissor.copy(scissor)
-        buffer.scissorTest = scissorTest
-        this.renderer.shadowMap.autoUpdate = autoUpdate
-        this.renderer.shadowMap.needsUpdate = needsUpdate
-        objects.forEach((o, i) => { o.frustumCulled = culled[i] })
-        for (const o of hidden) o.visible = true
-        for (const o of shown) o.visible = false
-        this.renderer.setRenderTarget(target)
-      }
-    })
+    // Objects made after the warm-up (a remade shield shell, anything through linkThenShow): drawn
+    // once while hidden into the scene pass's next buffer and the exposure meter's target (lateDraw3d).
+    setLateDrawer(this.lateDrawer = makeLateDrawer({
+      renderer: this.renderer,
+      scene: this.scene,
+      camera: this.camera,
+      buffer: () => this.post.composer.readBuffer,
+      meter: () => this.autoExposure?.warmDraw(this.renderer, this.scene, this.camera, (on) => this.lighting.setLightingOnly(on), this.ciel),
+    }))
     this.gpu = new GpuTimer(this.renderer)
     this.lighting.split.gpu = this.post.gpu // the shadow updates timed apart from the render they run in
     installPerfToggles()
@@ -2712,6 +2679,17 @@ export class ReplayScene3d implements Replay3DExportSource {
     // (the current target here), three keyed the programs by the screen's tone mapping and output
     // color space, programs the scene, drawn only through the composer, never uses.
     if (compile) timedSync('prime-compile', () => this.compilePlain())
+  }
+
+  /**
+   * withWarmLens runs `render` (the warm-up's first draw) with the depth of field pass in the composer:
+   * a lens is set when none is, and taken off after. The pass's programs and targets are then drawn at
+   * load, not at a camera script's first lens (`WarmupObjects.withLens`).
+   */
+  private withWarmLens(render: () => void): void {
+    if (this.post.dof) { render(); return }
+    this.post.setLens({ focusDistance: 10, aperture: 2.8 })
+    try { render() } finally { this.post.setLens(null) }
   }
 
   /**

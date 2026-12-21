@@ -91,7 +91,7 @@ it('a gap while the page was hidden is not a freeze', () => {
   expect(freezesOf(posts)).toHaveLength(0)
 })
 
-it('a freeze names the first draws in its frames and the second before it, kept by time not main-thread ms', () => {
+it('a freeze names the first draws in its frames as a cause and keeps the second before on its own line, by time not main-thread ms', () => {
   vi.useFakeTimers()
   const draw = (at: number, material: string) => ({ at, ms: 0, stage: 'ready', matchId: 'm', filmS: 30, material, path: 'p', target: 'rt 192x108 [1: 1023/1015]', layout: '0:f32x3', mode: 'triangles', newIn: 'target' })
   ;(window as { __it3dFirstDraws?: unknown }).__it3dFirstDraws = {
@@ -105,6 +105,29 @@ it('a freeze names the first draws in its frames and the second before it, kept 
   w.dispose()
   delete (window as { __it3dFirstDraws?: unknown }).__it3dFirstDraws
   const [freeze] = freezesOf(posts)
-  expect((freeze.firstDraws as { material: string }[]).map((d) => d.material)).toEqual(['just before', 'inside'])
-  expect(freeze.causes).toContain('2 first draws (just before into rt 192x108 [1: 1023/1015], new target)')
+  expect((freeze.firstDraws as { material: string }[]).map((d) => d.material)).toEqual(['inside'])
+  expect((freeze.firstDrawsBefore as { material: string }[]).map((d) => d.material)).toEqual(['just before'])
+  expect(freeze.causes).toContain('1 first draw (inside into rt 192x108 [1: 1023/1015], new target)')
+  expect((freeze.causes as string[]).some((c) => c.includes('just before'))).toBe(false)
+})
+
+it('a freeze carries the JS stacks sampled inside it, and names the heaviest as a cause', async () => {
+  vi.useFakeTimers()
+  const posts: Posted[] = []
+  const asked: [number, number][] = []
+  const sampler = {
+    stacks: (from: number, to: number) => { asked.push([from, to]); return Promise.resolve([{ ms: 1100, samples: 110, stack: ['computeBoundingSphere index.js:4050:59871', 'Ge index.js:4050:28943', 'render index.js:4050:27256', 'r index.js:4050:260191'] }]) },
+    dispose: () => {},
+  }
+  const w = new FreezeWatch3d({ post: (path, body, keepalive) => { posts.push({ path, body: body as Record<string, unknown>, keepalive }) }, origin: 0, observe: false, sampler })
+  let t = 1000
+  w.frame(t, 100, 20)
+  t += 1200; w.frame(t, 160, 20)
+  for (let i = 0; i < 80; i++) { t += 16; w.frame(t, 161 + i, 20) }
+  await vi.advanceTimersByTimeAsync(FLUSH_MS)
+  const [freeze] = freezesOf(posts)
+  expect(asked[0]).toEqual([950, 2250])
+  expect((freeze.jsStacks as { ms: number }[])[0].ms).toBe(1100)
+  expect(freeze.causes).toContain('js computeBoundingSphere index.js:4050:59871 < Ge index.js:4050:28943 < render index.js:4050:27256 1100 ms')
+  w.dispose()
 })

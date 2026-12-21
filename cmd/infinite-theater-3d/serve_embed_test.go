@@ -366,3 +366,22 @@ func TestPortInUseByAnotherProgram(t *testing.T) {
 		t.Fatalf("opened %v, want no browser open", got)
 	}
 }
+
+// TestServePageProfilingPolicy: with Diagnostics on, the page is served with the policy the JS
+// Self-Profiling API needs (the freeze watch's sampler); off, without it.
+func TestServePageProfilingPolicy(t *testing.T) {
+	root := newFakeStore(t)
+	h := newServerHandlers(root, "", nil, weapons.Catalog{}, testLabelCatalog)
+	h.webFS = embeddedViewer()
+	h.diag = &diagnostics{env: false}
+	if got := get(t, h, "/match/abc", nil).Header().Get("Document-Policy"); got != "" {
+		t.Fatalf("diagnostics off: Document-Policy %q, want none", got)
+	}
+	h.diag = &diagnostics{env: true}
+	if got := get(t, h, "/match/abc", nil).Header().Get("Document-Policy"); got != "js-profiling" {
+		t.Fatalf("diagnostics on: Document-Policy %q, want js-profiling", got)
+	}
+	if got := get(t, h, "/api/health", nil).Header().Get("Document-Policy"); got != "" {
+		t.Fatalf("api answer carries Document-Policy %q", got)
+	}
+}
