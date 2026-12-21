@@ -169,7 +169,7 @@ function ScoreBanner({locale, frame, doc, playWindow, timeLimitMs, leftSide, rig
   return <ScoreBar3d left={leftSide} right={rightSide} clock={formatClock(clockMs)} label={REPLAY_TEXT[locale].scoreBannerLabel} clockLabel={REPLAY_TEXT[locale].scoreBannerClock} objectives={objectives} />
 }
 
-export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, playWindow, timeLimitMs, sceneRef, hud = 'full', callouts = null }: { doc: ReplayDocumentReady; xuid: string; frameRef: RefObject<number>; locale: ReplayLocale; kills: readonly ReplayKill[]; nameOfXuid?: (xuid: string) => string | null; playWindow: ReplayWindowBounds | null; timeLimitMs: number | null; sceneRef?: RefObject<ReplayScene3d | null>; hud?: HudLevel; callouts?: PreparedCallouts | null }) {
+export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, playWindow, timeLimitMs, sceneRef, hud = 'full', callouts = null, warmShield = false }: { doc: ReplayDocumentReady; xuid: string; frameRef: RefObject<number>; locale: ReplayLocale; kills: readonly ReplayKill[]; nameOfXuid?: (xuid: string) => string | null; playWindow: ReplayWindowBounds | null; timeLimitMs: number | null; sceneRef?: RefObject<ReplayScene3d | null>; hud?: HudLevel; callouts?: PreparedCallouts | null; warmShield?: boolean }) {
   const [frame, setFrame] = useState(0)
   const [onEnemy, setOnEnemy] = useState(false)
   // The game's HUD Opacity setting (`hudOpacity`): every HUD screen binds it to its root's opacity,
@@ -480,7 +480,7 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
       {feed}
       {banner}
       {/* The shield never sits under the player's top strip (its safe inset, `usePlayerChromeInsets`). */}
-      {ath?.shieldState && <ShieldHud3d legacyStyle={SHIELD_LEGACY_STYLE} fraction={ath.shieldState.fraction} state={ath.shieldState.state} flash={shieldFlash(frameToMs(ath.shieldState.since, doc), frameToMs(frame, doc))} chase={ath.shieldState.chase} label={REPLAY_TEXT[locale].shieldLabel} health={ath.health} stateAgeMs={frameToMs(frame, doc) - frameToMs(ath.shieldState.since, doc)} sceneRef={sceneRef} hudAlpha={hudAlpha} />}
+      {ath?.shieldState && <ShieldHud3d legacyStyle={SHIELD_LEGACY_STYLE} fraction={ath.shieldState.fraction} state={ath.shieldState.state} flash={shieldFlash(frameToMs(ath.shieldState.since, doc), frameToMs(frame, doc))} chase={ath.shieldState.chase} label={REPLAY_TEXT[locale].shieldLabel} health={ath.health} stateAgeMs={frameToMs(frame, doc) - frameToMs(ath.shieldState.since, doc)} sceneRef={sceneRef} hudAlpha={hudAlpha} warm={warmShield} />}
     </div>
     {gameScope && <canvas ref={scopeCanvasRef} data-hud-scope="game" aria-hidden="true" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none', visibility: 'hidden' }} />}
     <div style={hudGroup}>

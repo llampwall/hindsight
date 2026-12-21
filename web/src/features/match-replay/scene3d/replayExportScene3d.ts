@@ -14,6 +14,7 @@ import type { Lighting } from './lighting'
 import { ExportReadback3d } from './exportReadback3d'
 import { ExportAccumulator3d, type ExportAccumulator } from './exportAccumulator3d'
 import { listenerOfCamera } from './soundListener3d'
+import { sizeComposerToBuffer } from './settledResize3d'
 import type { SoundListener } from '../sound/soundSpatial'
 
 /** The scene elements used by the export and the operations that hold its state. */
@@ -219,8 +220,8 @@ export class ReplayExportScene3d {
     // The file has its own size: the screen's pixel density does not enter the render. A
     // supersampled export renders at `scale` x the file's size through the pixel ratio.
     this.scale = setup.supersample === 2 ? 2 : 1
+    // The composer takes the buffer's whole size from `applySize` (`sizeComposerToBuffer`).
     this.scene.renderer.setPixelRatio(this.scale)
-    this.scene.post.composer.setPixelRatio(this.scale)
     this.applySize(setup.width, setup.height, false)
     // A video is always the perspective view: exported from the 2D (top-down) view, the followed
     // player's own body and the top-down markers filled the first-person frame. `endExport`
@@ -517,7 +518,6 @@ export class ReplayExportScene3d {
     this.scene.resetExposure?.()
     this.scene.setSkyClock?.(null)
     this.scene.renderer.setPixelRatio(held.pixelRatio)
-    this.scene.post.composer.setPixelRatio(held.pixelRatio)
     this.applySize(held.width, held.height, true)
     this.scene.applyPov(held.pov)
     this.scene.view = held.view
@@ -537,7 +537,8 @@ export class ReplayExportScene3d {
     this.scene.camera.aspect = width / height
     this.scene.camera.updateProjectionMatrix()
     this.scene.renderer.setSize(width, height, onScreen)
-    this.scene.post.composer.setSize(width, height)
+    // Every target and pass at the buffer's whole size, never CSS size x ratio (`sizeComposerToBuffer`).
+    sizeComposerToBuffer(this.scene.post.composer, width, height, this.scene.renderer.getPixelRatio())
     if (onScreen) this.scene.labels.setSize(width, height)
   }
 }
