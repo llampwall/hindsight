@@ -31,6 +31,7 @@ import { ReplaySettingsDrawer } from '../features/match-replay/settings/ReplaySe
 import { useCameraScriptEditor } from '../features/match-replay/camera-script/useCameraScriptEditor'
 import { CameraScriptPanel } from '../features/match-replay/camera-script/CameraScriptPanel'
 import type { Action3dShow } from '../features/match-replay/scene3d/action3dInputs'
+import { INTRO_BLACK_CLASS, SKIP_INTRO_CLASS } from './introChrome'
 import { usePlaybackLoop } from './usePlaybackLoop'
 import { cameraScriptHost, scriptPlayback, setScriptPlaybackTime, stopScript } from '../features/match-replay/scene3d/cameraScriptStore'
 import { GOTO_DEFAULT_DIST, gotoFramePose } from '../features/match-replay/scene3d/replayCamera3d'
@@ -625,6 +626,7 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
                 onMinimapClick={onMinimapClick}
                 cameraMode={camera.mode}
                 hideHud={intro.playing}
+                scoreboardSheet={scoreboardSheet}
               />
             ) : (
               <MeshBuildGate line={buildLine} build={gate.build} cancel={gate.cancel} cancelling={gate.cancelling} />
@@ -640,13 +642,13 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
               />
             )}
             <canvas ref={exportCanvasRef} hidden />
-            {intro.playing && <div ref={intro.blackRef} className="pointer-events-none absolute inset-0 bg-black" style={{ opacity: 0 }} />}
+            {intro.playing && <div ref={intro.blackRef} className={INTRO_BLACK_CLASS} style={{ opacity: 0 }} />}
             {intro.playing && (
               <button
                 type="button"
                 data-testid="skip-intro"
                 onClick={intro.skip}
-                className="absolute bottom-4 right-4 rounded-md border border-border bg-card/80 px-3 py-1.5 text-xs font-medium text-foreground hover:bg-card"
+                className={SKIP_INTRO_CLASS}
               >
                 Skip intro
               </button>

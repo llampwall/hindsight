@@ -19,6 +19,8 @@
  * The view reports `ready` only when all of them are over.
  */
 import { warmSightScreens } from './hudWarm'
+import { PROBE_READOUT_CLASS, VIEW_GRIP_CLASS } from './probeChrome'
+import type { MatchScoreboardRow } from '@/lib/api/types'
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import * as THREE from 'three'
 
@@ -207,11 +209,16 @@ export interface Replay3DViewProps {
   onLoadState?: (load: LoadState) => void
   /** Hides the HUD (the map intro flythrough, `intro/useMapIntro`). */
   hideHud?: boolean
+  /** The match's scoreboard rows, for the HUD paint warm-up's scoreboard sample (`hudPaintWarm`). */
+  scoreboardSheet?: ReadonlyArray<MatchScoreboardRow>
 }
 
 export const Replay3DView = memo(function Replay3DView({
-  meshPath, variantPath, variantPending = false, variantProgress, weaponsPath, armor, doc, frameRef, viewpoint, colorOfXuid, locale, width, height, compact = false, fill = false, active = true, action, playWindow, timeLimitMs, soundListenerRef, onLoadState, view = '3d', onMinimapClick, cameraMode: mode, hideHud = false,
+  meshPath, variantPath, variantPending = false, variantProgress, weaponsPath, armor, doc, frameRef, viewpoint, colorOfXuid, locale, width, height, compact = false, fill = false, active = true, action, playWindow, timeLimitMs, soundListenerRef, onLoadState, view = '3d', onMinimapClick, cameraMode: mode, hideHud = false, scoreboardSheet,
 }: Replay3DViewProps) {
+  // The latest sheet and colors, read when the warm-up starts (the sheet can arrive after the mount).
+  const scoreboardRef = useRef({ sheet: scoreboardSheet ?? [], colorOfXuid })
+  scoreboardRef.current = { sheet: scoreboardSheet ?? [], colorOfXuid }
   const t = SCENE3D_TEXT[locale]
   const hostRef = useRef<HTMLDivElement>(null)
   const sceneRef = useRef<ReplayScene3d | null>(null)
@@ -637,6 +644,8 @@ export const Replay3DView = memo(function Replay3DView({
       // players now, so the warm-up below compiles and draws it.
       timedSync('restage-avatars', () => mapScene.restageAvatars(frameRef.current ?? 0))
       mapScene.onWarmProgress = (done, total) => progress.step('warmup', done, total)
+      // The film's own weapon icons and medal art, for the HUD paint warm-up's image kinds.
+      mapScene.hudPaintSources = { kills: action.kills, doc: loadDoc, scoreboard: scoreboardRef.current }
       // Bounded by the compile's own limit, not 20 s: a cold warm-up runs 55 to 96 s (2026-11-30),
       // and a cut-off one left its programs to link inside the final render and the first frames
       // after ready.
@@ -934,13 +943,13 @@ export const Replay3DView = memo(function Replay3DView({
           <button
             type="button"
             onClick={surface.clear}
-            className="absolute bottom-3 left-3 max-w-[90%] rounded-md border border-border bg-card/90 px-2 py-1 text-left font-mono text-xs text-foreground"
+            className={PROBE_READOUT_CLASS}
           >
             {surface.probe.line} {surface.probe.copied ? `(${t.probeCopied})` : ''}
           </button>
         )}
         {viewGrip && (
-          <div className="absolute bottom-3 right-3 select-all whitespace-pre rounded-md border border-border bg-card/90 px-2 py-1 font-mono text-xs text-foreground">
+          <div className={VIEW_GRIP_CLASS}>
             {viewGrip.line} {viewGrip.copied ? `(${t.probeCopied})` : ''}
           </div>
         )}
