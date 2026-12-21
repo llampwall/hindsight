@@ -17,9 +17,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"hash/crc32"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 
@@ -143,7 +145,12 @@ func replayWithEnrichments(ctx context.Context, root *store.Root, id string, cat
 	key := variantPath(root, id, "replay.json.gz")
 	// A match stored before game variants were fetched gets its own now (warning on failure).
 	backfillGameVariant(ctx, root, id)
-	stamp := servedDocInputsStamp(root, id)
+	// The document itself is named by its own bytes (the caller loaded them before this call, so a
+	// file stamp taken here could describe a newer file than `raw`); the other inputs by their stamps,
+	// taken before the enrichment and again after it: a result made while one of them was being
+	// written is served but never kept.
+	docPart := fmt.Sprintf("doc:%d:%08x;", len(raw), crc32.Checksum(raw, servedDocTable))
+	stamp := docPart + servedDocInputsStamp(root, id)
 	servedReplays.Lock()
 	cached, ok := servedReplays.byPath[key]
 	servedReplays.Unlock()
@@ -155,19 +162,44 @@ func replayWithEnrichments(ctx context.Context, root *store.Root, id string, cat
 		slog.WarnContext(ctx, "enrich replay document", "id", id, "err", err)
 		return raw
 	}
-	servedReplays.Lock()
-	servedReplays.byPath[key] = servedReplay{stamp: stamp, gz: enriched}
-	servedReplays.Unlock()
+	if docPart+servedDocInputsStamp(root, id) == stamp {
+		servedReplays.Lock()
+		servedReplays.byPath[key] = servedReplay{stamp: stamp, gz: enriched}
+		servedReplays.Unlock()
+	}
 	return enriched
 }
 
-// servedDocInputsStamp names the size and modification time of each file the served
-// document is made from; any change to one of them changes the stamp.
+// servedDocTable is the checksum table naming a served document's stored bytes (Castagnoli: the
+// processor's own instruction, a few ms on a whole match).
+var servedDocTable = crc32.MakeTable(crc32.Castagnoli)
+
+// servedDocInputsStamp names the size and modification time of each file the served document is
+// made from besides the document itself; any change to one of them changes the stamp. The engine
+// game variants are among them: equipmentPadsFor reads them (engineGameVariantFor).
 func servedDocInputsStamp(root *store.Root, id string) string {
 	var b strings.Builder
-	for _, name := range []string{"replay.json.gz", "map.mvar", "stats.json", "match.json", filepath.Join("gamevariant", "manifest.json")} {
-		if info, err := os.Stat(variantPath(root, id, name)); err == nil {
+	stat := func(name, path string) {
+		if info, err := os.Stat(path); err == nil {
 			fmt.Fprintf(&b, "%s:%d:%d;", name, info.Size(), info.ModTime().UnixNano())
+		} else {
+			fmt.Fprintf(&b, "%s:-;", name)
+		}
+	}
+	for _, name := range []string{"map.mvar", "stats.json", "match.json", filepath.Join("gamevariant", "manifest.json")} {
+		stat(name, variantPath(root, id, name))
+	}
+	dir := filepath.Join(matchGameVariantDir(root, id), "engine")
+	if entries, err := os.ReadDir(dir); err == nil {
+		var names []string
+		for _, e := range entries {
+			if !e.IsDir() && filepath.Ext(e.Name()) == ".bin" {
+				names = append(names, e.Name())
+			}
+		}
+		sort.Strings(names)
+		for _, n := range names {
+			stat(filepath.Join("gamevariant", "engine", n), filepath.Join(dir, n))
 		}
 	}
 	return b.String()
