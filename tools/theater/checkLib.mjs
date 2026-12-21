@@ -179,9 +179,103 @@ export function nodeTestFiles(list) {
   return out.sort()
 }
 
-/** The web-relative paths vitest related takes: the changed sources, then the changed tests. */
-export function vitestFiles(c) {
-  return [...c.webCode, ...c.webTests].map((f) => f.slice('web/'.length))
+/** The web-relative paths vitest related takes: the changed sources, then the changed tests, then <extra> (repo-relative, deduped). */
+export function vitestFiles(c, extra = []) {
+  return [...new Set([...c.webCode, ...c.webTests, ...extra])].map((f) => f.slice('web/'.length))
+}
+
+// ---- env-gated test groups ----------------------------------------------------------------------
+// Some web tests read a file the app builds on the user's machine, named by an environment variable;
+// without it they skip, and a skip nobody sees let their expectations go stale while every check was
+// green. check finds the file where the app writes it, checks its format against the Go writer's
+// version, and either runs the group with the variable set (adding its tests to vitest related even
+// when no changed file selected them) or prints why it did not. Nothing game-derived is in the
+// repository: the file is found on the machine, only its path goes to the test run.
+
+/**
+ * The groups. <file> is relative to the app's data root; <version> names the Go constant the writer
+ * stamps into the file's leading "version" field, and the file that declares it.
+ */
+export const GATED_GROUPS = [
+  {
+    name: 'reticle screens',
+    env: 'RETICLE_SCREENS_JSON',
+    file: 'assets/weapons-icons/halo_infinite/hud/reticle-screens.json',
+    version: { go: 'internal/weaponicons/reticle_screens.go', name: 'ReticleScreensVersion' },
+    tests: [
+      'web/src/features/match-replay/model/reticleScreens.test.ts',
+      'web/src/features/match-replay/model/shieldScreen.test.ts',
+      'web/src/features/match-replay/ui/shieldBarPixels.test.ts',
+    ],
+  },
+]
+
+/**
+ * The data roots the app would use, in the Go resolver's order (cmd/infinite-theater-3d/datadir.go,
+ * dataDirFrom): IT3D_DATA_DIR, then the checkout's `data` folder (a worktree under `.worktrees`
+ * climbs to the checkout that holds it, as repoRoot does), then %LOCALAPPDATA%\infinite-theater-3d\data.
+ * The app takes the first; check looks in each, because the app that built the file may have run
+ * from inside a checkout or outside one. <declaresModule>(dir) says whether dir's go.mod is this
+ * repo's module. Returns [{ dir, how }].
+ */
+export function dataRoots({ env = {}, repoRoot, declaresModule = () => true }) {
+  const out = []
+  if (env.IT3D_DATA_DIR) out.push({ dir: env.IT3D_DATA_DIR, how: 'IT3D_DATA_DIR' })
+  if (repoRoot) {
+    let dir = repoRoot
+    for (;;) {
+      const parent = path.dirname(path.dirname(dir))
+      if (path.basename(path.dirname(dir)).toLowerCase() !== '.worktrees' || parent === dir || !declaresModule(parent)) break
+      dir = parent
+    }
+    out.push({ dir: path.join(dir, 'data'), how: "the checkout's data folder" })
+  }
+  if (env.LOCALAPPDATA) out.push({ dir: path.join(env.LOCALAPPDATA, 'infinite-theater-3d', 'data'), how: '%LOCALAPPDATA%' })
+  return out
+}
+
+/**
+ * Where a group's file is: the path its variable already names when set (it must exist), else the
+ * first data root that holds it. <exists>(absPath). Returns { path, how } or { missing: reason }.
+ */
+export function findGatedInput(group, roots, { env = {}, exists }) {
+  const base = path.basename(group.file)
+  if (env[group.env]) return exists(env[group.env]) ? { path: env[group.env], how: group.env } : { missing: `${group.env} names ${env[group.env]}, which does not exist` }
+  for (const r of roots) {
+    const p = path.join(r.dir, ...group.file.split('/'))
+    if (exists(p)) return { path: p, how: r.how }
+  }
+  return { missing: `no ${base} under ${roots.length ? roots.map((r) => r.dir).join(' or ') : 'any data root (no IT3D_DATA_DIR, checkout or LOCALAPPDATA)'}` }
+}
+
+/** The format version from a file's first bytes: the leading "version" field Go's writer puts first. null when absent. */
+export function leadingVersion(head) {
+  const m = /^﻿?\s*\{\s*"version"\s*:\s*(\d+)/.exec(String(head ?? ''))
+  return m ? Number(m[1]) : null
+}
+
+/** An integer `const <name> = <n>` from Go source, null when it is not there. */
+export function goConstInt(src, name) {
+  const m = new RegExp(`\\bconst\\s+${name}\\s*=\\s*(\\d+)\\b`).exec(String(src ?? ''))
+  return m ? Number(m[1]) : null
+}
+
+/**
+ * What check does with a group: { run, env, tests, line }. <found> findGatedInput's answer,
+ * <fileVersion> leadingVersion of the file's head, <codeVersion> goConstInt of the writer's source,
+ * <tests> the group's test files that exist, <vitestRuns> whether the vitest step runs at all.
+ * A skipped group's variable is cleared (null: removed from the child's environment), so a stale or
+ * missing file the caller's own environment names is not read behind the SKIP.
+ */
+export function gatedPlan(group, { found, fileVersion = null, codeVersion = null, tests = group.tests, vitestRuns = true }) {
+  const skip = (why) => ({ run: false, env: { [group.env]: null }, tests: [], line: `gated: ${group.name} SKIP: ${why}` })
+  if (!vitestRuns) return skip('the vitest step did not run')
+  if (!found || found.missing) return skip(found?.missing ?? `no ${path.basename(group.file)} found`)
+  if (codeVersion == null) return skip(`no ${group.version.name} in ${group.version.go}`)
+  if (fileVersion == null) return skip(`${found.path} has no leading "version" field`)
+  if (fileVersion !== codeVersion) return skip(`format ${fileVersion}, the code wants ${codeVersion} (${found.path}; the app rebuilds it on its next launch)`)
+  if (!tests.length) return skip(`none of its test files exist (${group.tests.join(', ')})`)
+  return { run: true, env: { [group.env]: found.path }, tests, line: `gated: ${group.name} ran (${tests.length} files, format ${fileVersion}, ${found.how})` }
 }
 
 /**
@@ -189,14 +283,17 @@ export function vitestFiles(c) {
  * `args` are what is spawned; a .cmd is run through `cmd.exe /d /s /c` by the caller (Node will
  * not spawn a .cmd directly). Paths in args are relative to cwd.
  */
-export function commandsFor(step, { c, goMods = [], goRun = null, testFiles = [], goOut = null, node = 'node' }) {
+export function commandsFor(step, { c, goMods = [], goRun = null, testFiles = [], goOut = null, node = 'node', gated = [] }) {
   const win = (p) => p.replace(/\//g, '\\')
   if (step === 'tsc') return [{ label: 'tsc', cwd: 'web', file: win('node_modules/.bin/tsc.cmd'), args: ['--noEmit', '-p', '.'] }]
   if (step === 'vitest') {
-    // A .cmd runs through cmd.exe, whose command line stops at 8191 characters: a long diff is
-    // split into runs of related files that each fit (VITEST_ARG_BUDGET), one command per run.
-    const chunks = chunkArgs(vitestFiles(c), VITEST_ARG_BUDGET)
-    return chunks.map((files, i) => ({ label: chunks.length > 1 ? `vitest related (${i + 1}/${chunks.length})` : 'vitest related', cwd: 'web', file: win('node_modules/.bin/vitest.cmd'), args: ['related', '--run', ...files, '--maxWorkers=2'] }))
+    // <gated> gatedPlan answers: the groups that run add their tests and set their variable; the
+    // ones that skip clear theirs (null). A .cmd runs through cmd.exe, whose command line stops at
+    // 8191 characters: a long diff is split into runs that each fit (VITEST_ARG_BUDGET).
+    const env = Object.assign({}, ...gated.map((g) => g.env))
+    const extra = gated.flatMap((g) => g.tests)
+    const chunks = chunkArgs(vitestFiles(c, extra), VITEST_ARG_BUDGET)
+    return chunks.map((files, i) => ({ label: chunks.length > 1 ? `vitest related (${i + 1}/${chunks.length})` : 'vitest related', cwd: 'web', file: win('node_modules/.bin/vitest.cmd'), args: ['related', '--run', ...files, '--maxWorkers=2'], ...(gated.length ? { env } : {}) }))
   }
   if (step === 'docs') return [{ label: 'moves --md', cwd: '', file: node, args: [win('tools/theater.mjs'), 'moves', '--md'] }]
   if (step === 'node') {
@@ -327,11 +424,18 @@ export function tail(text, n = 12) {
   return String(text ?? '').split(/\r?\n/).filter((l) => l.trim()).slice(-n)
 }
 
-/** The table: one row per step, PASS / FAIL / SKIP (why), ms. Rows: [{ step, result, ms, why }]. */
+/**
+ * The table: one row per step, PASS / FAIL / SKIP (why), ms. Rows: [{ step, result, ms, why }], or
+ * a note under its step, [{ step, note }] (the gated groups under vitest), printed as the step and
+ * the note: it has no result and never fails the check.
+ */
 export function checkTable(rows) {
   const w = Math.max(4, ...rows.map((r) => r.step.length))
   const out = [`${'step'.padEnd(w)}  result  ${'ms'.padStart(7)}  detail`]
-  for (const r of rows) out.push(`${r.step.padEnd(w)}  ${r.result.padEnd(6)}  ${String(r.ms ?? 0).padStart(7)}  ${r.why ?? ''}`.trimEnd())
+  for (const r of rows) {
+    if (r.note != null) { out.push(`${r.step.padEnd(w)}  ${r.note}`.trimEnd()); continue }
+    out.push(`${r.step.padEnd(w)}  ${r.result.padEnd(6)}  ${String(r.ms ?? 0).padStart(7)}  ${r.why ?? ''}`.trimEnd())
+  }
   return out
 }
 

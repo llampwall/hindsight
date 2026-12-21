@@ -115,7 +115,7 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 | `drill` | `[--match <id>] [--only <names>] [--letter <l>] [--allow-missing] [--quick]` | runs every move's drill case in registry order (need checked first), prints move, result, ms, detail; leaves the page as it found it; --quick skips the slow cases (a re-decode) | exit 0 only when nothing FAILs and nothing is NO CASE or NO PROOF (--allow-missing tolerates those two); else 7. The last row compares the page after the drill with before | none |
 | `gap` | `"<what I tried> \| <what happened> \| <what I wanted>" [--lane <l>] \| close <id> <commit> <move> \| seed` | files one tool gap in <data>/logs/gaps/gaps.jsonl (shared by every worktree, never in the repo) with id, Pacific date, lane, build and app state; close marks one solved; seed files the sweep's starting list once | reads the file back and exits 2 unless the record is in it; close exits 1 unless the move exists and has a drill case | none |
 | `gaps` | `[--all] [--lane <l>]` | lists the open tool gaps (--all: closed ones too, with the commit and move that solved each) | exit 2 when the gaps file has lines it cannot read | none |
-| `check` | `[--base <ref>] [--go-run '<test names>'] [--skip tsc,vitest,docs,node,go] [--committed] [--keep-docs]` | the builders' gates as one command, on the checkout the tool lives in: from the files changed since the base (default: when HEAD is a merge, its first parent; else the merge-base with an integration branch set in git config theater.checkBase, else with origin/main; plus uncommitted ones unless --committed), web\'s own tsc and vitest related, moves --md when the registry changed, node --check and node --test with every tools test named, go build (temp output) and vet per touched package, go test only with --go-run | a table, one row per step: PASS, FAIL (the failing command) or SKIP (why), with its ms; exit 7 when any step fails, 2 when web deps or git are missing, 1 on a bad option | none |
+| `check` | `[--base <ref>] [--go-run '<test names>'] [--skip tsc,vitest,docs,node,go] [--committed] [--keep-docs]` | the builders' gates as one command, on the checkout the tool lives in: from the files changed since the base (default: when HEAD is a merge, its first parent; else the merge-base with an integration branch set in git config theater.checkBase, else with origin/main; plus uncommitted ones unless --committed), web\'s own tsc and vitest related, moves --md when the registry changed, node --check and node --test with every tools test named, go build (temp output) and vet per touched package, go test only with --go-run | a table, one row per step: PASS, FAIL (the failing command) or SKIP (why), with its ms, and under vitest one line per env-gated test group (ran, or SKIP and why); exit 7 when any step fails, 2 when web deps or git are missing, 1 on a bad option | none |
 
 ## Usage
 
@@ -672,7 +672,11 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
   node tools/theater.mjs check [--base <ref>] [--go-run '<test names>'] [--skip tsc,vitest,docs,node,go] [--committed] [--keep-docs]
       prints the base and the changed files by class, then each step's command line and the tail of
       its output, then the table. Steps: tsc (web\node_modules\.bin\tsc.cmd --noEmit -p ., cwd web\,
-      when any web/ file changed), vitest (related --run <changed web sources and tests> --maxWorkers=2),
+      when any web/ file changed), vitest (related --run <changed web sources and tests> --maxWorkers=2;
+      env-gated groups run too when their input is on this machine: the reticle screens tests get
+      RETICLE_SCREENS_JSON set to the app's reticle-screens.json, found under the data root the way the
+      app finds it, when its format matches the Go writer's; a line under vitest says it ran or why it
+      SKIPped, and a SKIP never fails the check),
       docs (moves --md when the registry changed; a stale reference FAILs and is put back unless --keep-docs,
       so a check leaves the checkout as it found it),
       node (node --check each touched tools .mjs, node --test every *.test.mjs in tools\, tools\theater\

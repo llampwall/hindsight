@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { STEPS, changedFiles, checkCode, checkTable, classify, commandsFor, chunkArgs, docsOutcome, findingsMissing, goAbsentReason, goPackages, lockfileDisagreement, nodeTestFiles, parseSkip, resolveBase, sameText, skipReason, vitestFiles, writeIfChanged } from './checkLib.mjs'
+import { changedFiles, checkCode, checkTable, chunkArgs, classify, commandsFor, dataRoots, docsOutcome, findGatedInput, findingsMissing, GATED_GROUPS, gatedPlan, goAbsentReason, goConstInt, goPackages, leadingVersion, lockfileDisagreement, nodeTestFiles, parseSkip, resolveBase, sameText, skipReason, STEPS, vitestFiles, writeIfChanged } from './checkLib.mjs'
 
 /** A fake git: <answers> maps an argv joined by spaces to its stdout; anything else exits 1. */
 const fakeGit = (answers) => (args) => {
@@ -141,6 +141,86 @@ test('table and exit: 7 on any FAIL, else 0', () => {
   const t = checkTable(rows)
   assert.match(t[1], /^tsc\s+PASS\s+10\s+no errors$/)
   assert.match(t[2], /^go\s+SKIP\s+0\s+no Go package changed$/)
+})
+
+test('table: a gated note prints under its step, has no result and never fails the check', () => {
+  const rows = [{ step: 'vitest', result: 'PASS', ms: 9, why: 'related' }, { step: 'vitest', note: 'gated: reticle screens SKIP: format 5, the code wants 7' }]
+  assert.equal(checkCode(rows), 0)
+  assert.equal(checkTable(rows)[2], 'vitest  gated: reticle screens SKIP: format 5, the code wants 7')
+})
+
+// ---- env-gated groups (the file system mocked: <exists> is a set of paths) ----
+const RS = GATED_GROUPS.find((g) => g.env === 'RETICLE_SCREENS_JSON')
+const CO = path.join(path.sep, 'src', 'checkout')
+const WT = path.join(CO, '.worktrees', 'one')
+const LAD = path.join(path.sep, 'local')
+const rsUnder = (dataDir) => path.join(dataDir, 'assets', 'weapons-icons', 'halo_infinite', 'hud', 'reticle-screens.json')
+
+test('dataRoots: IT3D_DATA_DIR, the checkout data folder (a worktree climbs to its checkout), then LOCALAPPDATA', () => {
+  const roots = dataRoots({ env: { IT3D_DATA_DIR: path.join(path.sep, 'mine'), LOCALAPPDATA: LAD }, repoRoot: WT, declaresModule: (d) => d === CO })
+  assert.deepEqual(roots, [
+    { dir: path.join(path.sep, 'mine'), how: 'IT3D_DATA_DIR' },
+    { dir: path.join(CO, 'data'), how: "the checkout's data folder" },
+    { dir: path.join(LAD, 'infinite-theater-3d', 'data'), how: '%LOCALAPPDATA%' },
+  ])
+  // a worktree whose parent folder is not this module's checkout keeps its own data folder
+  assert.equal(dataRoots({ env: {}, repoRoot: WT, declaresModule: () => false })[0].dir, path.join(WT, 'data'))
+  // a worktree nested in a worktree climbs level by level
+  assert.equal(dataRoots({ env: {}, repoRoot: path.join(WT, '.worktrees', 'two'), declaresModule: (d) => d === CO || d === WT })[0].dir, path.join(CO, 'data'))
+})
+
+test('findGatedInput: the first data root holding the file; the variable when set; else why not', () => {
+  const roots = dataRoots({ env: { LOCALAPPDATA: LAD }, repoRoot: CO })
+  const inLocal = new Set([rsUnder(path.join(LAD, 'infinite-theater-3d', 'data'))])
+  assert.deepEqual(findGatedInput(RS, roots, { env: {}, exists: (p) => inLocal.has(p) }), { path: [...inLocal][0], how: '%LOCALAPPDATA%' })
+  const both = new Set([...inLocal, rsUnder(path.join(CO, 'data'))])
+  assert.equal(findGatedInput(RS, roots, { env: {}, exists: (p) => both.has(p) }).how, "the checkout's data folder")
+  const none = findGatedInput(RS, roots, { env: {}, exists: () => false })
+  assert.match(none.missing, /^no reticle-screens\.json under /)
+  assert.ok(none.missing.includes(path.join(CO, 'data')))
+  const named = path.join(path.sep, 'elsewhere', 'reticle-screens.json')
+  assert.deepEqual(findGatedInput(RS, roots, { env: { RETICLE_SCREENS_JSON: named }, exists: (p) => p === named }), { path: named, how: 'RETICLE_SCREENS_JSON' })
+  assert.match(findGatedInput(RS, roots, { env: { RETICLE_SCREENS_JSON: named }, exists: () => false }).missing, /names .* which does not exist/)
+})
+
+test('versions: the leading "version" of the file, the Go constant from its source', () => {
+  assert.equal(leadingVersion('{"version":9,"template":{"nodes":['), 9)
+  assert.equal(leadingVersion('﻿{ "version" : 12 }'), 12)
+  assert.equal(leadingVersion('{"template":{},"version":9}'), null)
+  assert.equal(leadingVersion(''), null)
+  assert.equal(goConstInt('// doc\nconst ReticleScreensVersion = 9\n', 'ReticleScreensVersion'), 9)
+  assert.equal(goConstInt('const ReticleScreensVersionX = 9', 'ReticleScreensVersion'), null)
+})
+
+test('gatedPlan: runs with the variable set when the format matches; every SKIP says why and clears the variable', () => {
+  const found = { path: rsUnder(path.join(CO, 'data')), how: "the checkout's data folder" }
+  const ran = gatedPlan(RS, { found, fileVersion: 7, codeVersion: 7 })
+  assert.equal(ran.run, true)
+  assert.deepEqual(ran.env, { RETICLE_SCREENS_JSON: found.path })
+  assert.deepEqual(ran.tests, RS.tests)
+  assert.equal(ran.line, `gated: reticle screens ran (3 files, format 7, the checkout's data folder)`)
+  const stale = gatedPlan(RS, { found, fileVersion: 5, codeVersion: 7 })
+  assert.equal(stale.run, false)
+  assert.match(stale.line, /^gated: reticle screens SKIP: format 5, the code wants 7/)
+  assert.deepEqual(stale.env, { RETICLE_SCREENS_JSON: null })
+  assert.deepEqual(stale.tests, [])
+  assert.match(gatedPlan(RS, { found: { missing: 'no reticle-screens.json under X' } }).line, /SKIP: no reticle-screens\.json under X$/)
+  assert.match(gatedPlan(RS, { found, fileVersion: null, codeVersion: 7 }).line, /SKIP: .* has no leading "version" field$/)
+  assert.match(gatedPlan(RS, { found, fileVersion: 7, codeVersion: null }).line, /SKIP: no ReticleScreensVersion in internal\/weaponicons\/reticle_screens\.go$/)
+  assert.match(gatedPlan(RS, { vitestRuns: false }).line, /SKIP: the vitest step did not run$/)
+  assert.match(gatedPlan(RS, { found, fileVersion: 7, codeVersion: 7, tests: [] }).line, /SKIP: none of its test files exist/)
+})
+
+test('vitest command: a running group adds its tests (deduped) and its variable; a skipped one clears it', () => {
+  const c = classify(['web/src/features/match-replay/model/shieldScreen.test.ts', 'web/src/a.ts'])
+  const found = { path: rsUnder(path.join(CO, 'data')), how: 'x' }
+  const [vt] = commandsFor('vitest', { c, gated: [gatedPlan(RS, { found, fileVersion: 7, codeVersion: 7 })] })
+  assert.deepEqual(vt.args, ['related', '--run', 'src/a.ts', 'src/features/match-replay/model/shieldScreen.test.ts',
+    'src/features/match-replay/model/reticleScreens.test.ts', 'src/features/match-replay/ui/shieldBarPixels.test.ts', '--maxWorkers=2'])
+  assert.deepEqual(vt.env, { RETICLE_SCREENS_JSON: found.path })
+  const [skipped] = commandsFor('vitest', { c, gated: [gatedPlan(RS, { found, fileVersion: 5, codeVersion: 7 })] })
+  assert.deepEqual(skipped.args, ['related', '--run', 'src/a.ts', 'src/features/match-replay/model/shieldScreen.test.ts', '--maxWorkers=2'])
+  assert.deepEqual(skipped.env, { RETICLE_SCREENS_JSON: null })
 })
 
 test('lockfileDisagreement: names what npm ci says is missing, null when the lockfile agrees', () => {
