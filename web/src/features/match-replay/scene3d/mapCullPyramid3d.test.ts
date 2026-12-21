@@ -170,7 +170,7 @@ describe('MapCullPyramid answer landing (pyramidLand)', () => {
       p.frame(camera, true)
       expect(inner.report.cutsSeen).toBe(cuts + 1)
       expect(inner.report.answers).toBe(answers)
-      expect(cullUnits.visible.every(Boolean)).toBe(true)
+      expect([...cullUnits.visible.subarray(0, cullUnits.size)].every(Boolean)).toBe(true)
     } finally { p.dispose() }
   }))
 })
