@@ -163,10 +163,22 @@ func (h serverHandlers) handleLedger(w http.ResponseWriter, r *http.Request) {
 			playable = &s
 		}
 	}
-	out := buildLedgerWithHeader(doc, events, t0, playable)
+	// The hand spans (serve_ledger_hands.go) walk every life's weapon in hand, about 70 ms on a
+	// whole match: built only for a request that asks for the kind.
+	filter := ledgerFilterOf(r)
+	hands := false
+	for _, k := range filter.kinds {
+		if k == "hand" {
+			hands = true
+		}
+	}
+	out := buildLedgerAsked(doc, events, t0, playable, hands)
+	if !hands && len(filter.kinds) == 0 {
+		out.Notes = append(out.Notes, "hand: weapon-in-hand spans are built only when asked (kind=hand)")
+	}
 	out.MatchID = id
 	out.window(from, to)
-	out.filter(ledgerFilterOf(r))
+	out.filter(filter)
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -268,6 +280,11 @@ func buildLedger(doc *replay.ReplayDocument, highlights []contextJSON, t0 int64)
 
 // buildLedgerWithHeader is buildLedger with the header's playable_duration_seconds.
 func buildLedgerWithHeader(doc *replay.ReplayDocument, highlights []contextJSON, t0 int64, playableS *float64) ledgerResponse {
+	return buildLedgerAsked(doc, highlights, t0, playableS, true)
+}
+
+// buildLedgerAsked is buildLedgerWithHeader with the hand spans only when hands asks for them.
+func buildLedgerAsked(doc *replay.ReplayDocument, highlights []contextJSON, t0 int64, playableS *float64, hands bool) ledgerResponse {
 	b := &ledgerBuilder{doc: doc, interval: doc.FrameIntervalMS, bySlot: map[uint32]*replay.Track{}, names: map[string]string{},
 		slotTracks: map[uint32][]*replay.Track{}, xuidTracks: map[string][]*replay.Track{}, teams: map[string]int{},
 		headerT0: t0, playableS: playableS}
@@ -312,6 +329,9 @@ func buildLedgerWithHeader(doc *replay.ReplayDocument, highlights []contextJSON,
 	b.weaponChanges()
 	b.pickups()
 	b.zooms()
+	if hands {
+		b.hands()
+	}
 	b.deaths(kills, deaths)
 	b.kills(kills)
 	b.medals(medals, kills)

@@ -100,7 +100,9 @@ func TestLedgerGameWinnerOrder(t *testing.T) {
 	out.window(&from, &to)
 	var got []string
 	for _, e := range out.Events {
-		if e.Kind == "shot" || e.Kind == "damage" || e.Kind == "projectile" {
+		// The hand spans (serve_ledger_hands.go) start at the weapon changes; the order checked here
+		// is the instant events'.
+		if e.Kind == "shot" || e.Kind == "damage" || e.Kind == "projectile" || e.Kind == "hand" {
 			continue
 		}
 		got = append(got, ledgerLine(e))

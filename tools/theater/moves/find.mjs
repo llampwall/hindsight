@@ -12,9 +12,12 @@
 //   document's tracks), plus `onScreen` from the page when an app has that match open.
 // - `events <matchId> [k=v ...]`: the ledger, now a registry move: a never-opened copied match is
 //   decoded by the server on the first ask; a match it cannot decode is exit 2 `not_decoded`.
+// - `moment <matchId> <player> hip|scoped`: a provably hip or scoped first-person moment of one
+//   player from the ledger's spans (momentMove.mjs, momentLib.mjs).
 // The pure parts are findLib.mjs (findLib.test.mjs).
 import { fail, peekPage } from '../cdp.mjs'
 import { aliveAt, decodeProgressLine, decodeStartLine, decodeWaits, findLines, parseFindArgs, rosterLines, rosterRows, trackPosAt } from '../findLib.mjs'
+import momentMove from './momentMove.mjs'
 
 // A ledger ask may decode the match first (the open path's re-code: up to a few minutes).
 const LEDGER_TIMEOUT_MS = 300000
@@ -203,7 +206,7 @@ export default [
   {
     name: 'events',
     args: '<matchId> [k=v ...]',
-    does: 'lists the match ledger\'s events (kind=, type=, player=, fromMs=, toMs=) with ids, doc seconds, actors and positions; kinds include jump, spawn, reload (typed by the weapon in hand) and stance (spans typed crouch, slide, sprint, clamber, jumpDerived, with facts.endMs) and round (type end at each round break, facts.round the round that ended; type match at the match end), shot types are weapons; a never-opened copied match is decoded on the first ask',
+    does: 'lists the match ledger\'s events (kind=, type=, player=, fromMs=, toMs=) with ids, doc seconds, actors and positions; kinds include jump, spawn, reload (typed by the weapon in hand) and stance (spans typed crouch, slide, sprint, clamber, jumpDerived, with facts.endMs) and round (type end at each round break, facts.round the round that ended; type match at the match end) and hand (spans of one weapon in hand per life, typed by the weapon key, with facts.endMs and facts.inferred where the shot rule names it; built only when kind=hand is asked), shot types are weapons; a never-opened copied match is decoded on the first ask',
     verdict: 'reads the server\'s ledger: exit 0 with the count (and the askable types on none), 2 not_decoded or not a copied match, 5 no server',
     detail: [
       '  node tools/theater.mjs events <matchId> [k=v ...]   the match ledger: kind=, type=, player=, fromMs=, toMs=  (kind=jump, kind=spawn,',
@@ -234,6 +237,7 @@ export default [
       return 0
     },
   },
+  momentMove({ ledger, timeoutMs: LEDGER_TIMEOUT_MS }),
   {
     name: 'decode',
     args: '<matchId>',
