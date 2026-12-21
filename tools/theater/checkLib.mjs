@@ -143,10 +143,11 @@ export function classify(files, exists = () => true) {
  * The touched Go packages, grouped by the Go module each lives in (third_party/* are modules of
  * their own: the root module cannot build them). <isModule>(dirRel) says whether dirRel ('' is
  * the checkout root) holds a go.mod; <hasBuildable>(dirRel) whether the package has a non-test
- * .go file (`go build` refuses a test-only package; vet still checks it).
- * Returns [{ module, pkgs: ['./x/y'], build: ['./x/y'], decoding: ['x/y'] }], modules sorted.
+ * .go file (`go build` refuses a test-only package; vet still checks it); <isMain>(dirRel) whether it is
+ * `package main` (only a main package is built with -o: `go build -o <dir>` fails on a library).
+ * Returns [{ module, pkgs: ['./x/y'], build: ['./x/y'], mains: ['./x/y'], decoding: ['x/y'] }], modules sorted.
  */
-export function goPackages(goFiles, isModule, hasBuildable = () => true) {
+export function goPackages(goFiles, isModule, hasBuildable = () => true, isMain = () => true) {
   const byModule = new Map()
   for (const f of goFiles) {
     const dir = path.posix.dirname(slash(f))
@@ -155,15 +156,18 @@ export function goPackages(goFiles, isModule, hasBuildable = () => true) {
     while (mod !== '' && !isModule(mod)) mod = path.posix.dirname(mod) === '.' ? '' : path.posix.dirname(mod)
     const rel = mod === '' ? pkgDir : pkgDir.slice(mod.length + 1)
     const pkg = rel === '' ? '.' : `./${rel}`
-    if (!byModule.has(mod)) byModule.set(mod, { module: mod, pkgs: new Set(), build: new Set(), decoding: new Set() })
+    if (!byModule.has(mod)) byModule.set(mod, { module: mod, pkgs: new Set(), build: new Set(), mains: new Set(), decoding: new Set() })
     const m = byModule.get(mod)
     m.pkgs.add(pkg)
-    if (hasBuildable(pkgDir)) m.build.add(pkg)
+    if (hasBuildable(pkgDir)) {
+      m.build.add(pkg)
+      if (isMain(pkgDir)) m.mains.add(pkg)
+    }
     if (DECODING_PREFIXES.some((p) => `${pkgDir}/`.startsWith(p))) m.decoding.add(pkgDir)
   }
   return [...byModule.values()]
     .sort((a, b) => a.module.localeCompare(b.module))
-    .map((m) => ({ module: m.module, pkgs: [...m.pkgs].sort(), build: [...m.build].sort(), decoding: [...m.decoding].sort() }))
+    .map((m) => ({ module: m.module, pkgs: [...m.pkgs].sort(), build: [...m.build].sort(), mains: [...(m.mains ?? [])].sort(), decoding: [...m.decoding].sort() }))
 }
 
 /** Every *.test.mjs node --test runs: the ones in tools/, tools/theater/ and tools/theater/moves/ (repo-relative, sorted). <list>(dirRel) -> file names. */
@@ -188,7 +192,12 @@ export function vitestFiles(c) {
 export function commandsFor(step, { c, goMods = [], goRun = null, testFiles = [], goOut = null, node = 'node' }) {
   const win = (p) => p.replace(/\//g, '\\')
   if (step === 'tsc') return [{ label: 'tsc', cwd: 'web', file: win('node_modules/.bin/tsc.cmd'), args: ['--noEmit', '-p', '.'] }]
-  if (step === 'vitest') return [{ label: 'vitest related', cwd: 'web', file: win('node_modules/.bin/vitest.cmd'), args: ['related', '--run', ...vitestFiles(c), '--maxWorkers=2'] }]
+  if (step === 'vitest') {
+    // A .cmd runs through cmd.exe, whose command line stops at 8191 characters: a long diff is
+    // split into runs of related files that each fit (VITEST_ARG_BUDGET), one command per run.
+    const chunks = chunkArgs(vitestFiles(c), VITEST_ARG_BUDGET)
+    return chunks.map((files, i) => ({ label: chunks.length > 1 ? `vitest related (${i + 1}/${chunks.length})` : 'vitest related', cwd: 'web', file: win('node_modules/.bin/vitest.cmd'), args: ['related', '--run', ...files, '--maxWorkers=2'] }))
+  }
   if (step === 'docs') return [{ label: 'moves --md', cwd: '', file: node, args: [win('tools/theater.mjs'), 'moves', '--md'] }]
   if (step === 'node') {
     return [
@@ -202,7 +211,12 @@ export function commandsFor(step, { c, goMods = [], goRun = null, testFiles = []
     const out = []
     for (const m of goMods) {
       const at = m.module || '.'
-      if (m.build.length) out.push({ label: `go build (${at})`, cwd: m.module, file: 'go', args: ['build', '-o', `${goOut}${path.sep}`, ...m.build], env })
+      // A main package is linked into the temp dir; a library is compiled with no output (`go build`
+      // discards a non-main package's result, and `-o <dir>` refuses one).
+      const mains = m.mains ?? m.build
+      const libs = m.build.filter((p) => !mains.includes(p))
+      if (mains.length) out.push({ label: `go build (${at})`, cwd: m.module, file: 'go', args: ['build', '-o', `${goOut}${path.sep}`, ...mains], env })
+      if (libs.length) out.push({ label: `go build libraries (${at})`, cwd: m.module, file: 'go', args: ['build', ...libs], env })
       out.push({ label: `go vet (${at})`, cwd: m.module, file: 'go', args: ['vet', ...m.pkgs], env })
       if (goRun) out.push({ label: `go test -run (${at})`, cwd: m.module, file: 'go', args: ['test', ...m.pkgs, '-run', goRun, '-count=1'], env })
     }
@@ -248,6 +262,28 @@ export function writeIfChanged(file, text, fsys = fs) {
   if (sameText(disk, text)) return false
   fsys.writeFileSync(file, text)
   return true
+}
+
+/** The characters of file arguments one vitest command takes, well under cmd.exe's 8191. */
+export const VITEST_ARG_BUDGET = 6000
+
+/** chunkArgs: `args` in order, split into runs whose joined length (with spaces) stays within `budget`; never an empty run. */
+export function chunkArgs(args, budget) {
+  const out = []
+  let run = []
+  let len = 0
+  for (const a of args) {
+    if (run.length && len + a.length + 1 > budget) { out.push(run); run = []; len = 0 }
+    run.push(a)
+    len += a.length + 1
+  }
+  if (run.length) out.push(run)
+  return out.length ? out : [[]]
+}
+
+/** findingsMissing: the commits ([{ sha, body }]) whose message carries no `Library-Finding:` trailer line. */
+export function findingsMissing(commits) {
+  return (commits ?? []).filter((c) => !/^Library-Finding:/m.test(c.body ?? ''))
 }
 
 /** goAbsentReason: the go step's skip reason when probing `go version` found no go on PATH, else null. */

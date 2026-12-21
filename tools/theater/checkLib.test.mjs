@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { STEPS, changedFiles, checkCode, checkTable, classify, commandsFor, docsOutcome, goAbsentReason, goPackages, lockfileDisagreement, nodeTestFiles, parseSkip, resolveBase, sameText, skipReason, vitestFiles, writeIfChanged } from './checkLib.mjs'
+import { STEPS, changedFiles, checkCode, checkTable, classify, commandsFor, chunkArgs, docsOutcome, findingsMissing, goAbsentReason, goPackages, lockfileDisagreement, nodeTestFiles, parseSkip, resolveBase, sameText, skipReason, vitestFiles, writeIfChanged } from './checkLib.mjs'
 
 /** A fake git: <answers> maps an argv joined by spaces to its stdout; anything else exits 1. */
 const fakeGit = (answers) => (args) => {
@@ -93,10 +93,11 @@ test('go packages: grouped by module (third_party modules apart), test-only pack
     ['internal/weapons/w.go', 'internal/weapons/w_test.go', 'cmd/infinite-theater-3d/serve.go', 'third_party/map-images/pkg/a/a.go', 'internal/onlytests/x_test.go', 'main.go'],
     (d) => mods.has(d),
     (d) => d !== 'internal/onlytests',
+    (d) => d === '' || d === 'cmd/infinite-theater-3d',
   )
   assert.deepEqual(mods2, [
-    { module: '', pkgs: ['.', './cmd/infinite-theater-3d', './internal/onlytests', './internal/weapons'], build: ['.', './cmd/infinite-theater-3d', './internal/weapons'], decoding: ['internal/weapons'] },
-    { module: 'third_party/map-images', pkgs: ['./pkg/a'], build: ['./pkg/a'], decoding: ['third_party/map-images/pkg/a'] },
+    { module: '', pkgs: ['.', './cmd/infinite-theater-3d', './internal/onlytests', './internal/weapons'], build: ['.', './cmd/infinite-theater-3d', './internal/weapons'], mains: ['.', './cmd/infinite-theater-3d'], decoding: ['internal/weapons'] },
+    { module: 'third_party/map-images', pkgs: ['./pkg/a'], build: ['./pkg/a'], mains: [], decoding: ['third_party/map-images/pkg/a'] },
   ])
 })
 
@@ -195,4 +196,31 @@ test('a regenerate equal apart from line endings leaves the CRLF file byte for b
   assert.equal(fs.readFileSync(file, 'utf8'), 'a\nc\n')
   fs.rmSync(file)
   fs.rmdirSync(dir)
+})
+
+test('go build: a main package links into the temp dir, a library compiles with no -o', () => {
+  const c = classify(['internal/weaponicons/a.go', 'cmd/infinite-theater-3d/serve.go'])
+  const goMods = [{ module: '', pkgs: ['./cmd/infinite-theater-3d', './internal/weaponicons'], build: ['./cmd/infinite-theater-3d', './internal/weaponicons'], mains: ['./cmd/infinite-theater-3d'], decoding: [] }]
+  const cmds = commandsFor('go', { c, goMods, goOut: 'T' })
+  assert.deepEqual(cmds.map((x) => x.args), [
+    ['build', '-o', `T${path.sep}`, './cmd/infinite-theater-3d'],
+    ['build', './internal/weaponicons'],
+    ['vet', './cmd/infinite-theater-3d', './internal/weaponicons'],
+  ])
+})
+
+test('vitest related: a long diff is split into runs that each fit cmd.exe', () => {
+  assert.deepEqual(chunkArgs(['aaaa', 'bbbb', 'cccc'], 10), [['aaaa', 'bbbb'], ['cccc']])
+  assert.deepEqual(chunkArgs([], 10), [[]])
+  const many = Array.from({ length: 300 }, (_, i) => `web/src/features/match-replay/scene3d/file${i}.ts`)
+  const cmds = commandsFor('vitest', { c: classify(many) })
+  assert.ok(cmds.length > 1)
+  for (const cmd of cmds) assert.ok(cmd.args.join(' ').length < 8000)
+  assert.equal(cmds.flatMap((x) => x.args.filter((a) => a.startsWith('src/'))).length, 300)
+})
+
+test('a merge brings its own Library-Finding trailers: only commits without one are named', () => {
+  const commits = [{ sha: 'a1', body: 'fix(x): y\n\nLibrary-Finding: none\n' }, { sha: 'b2', body: 'feat(x): z\n' }]
+  assert.deepEqual(findingsMissing(commits).map((c) => c.sha), ['b2'])
+  assert.deepEqual(findingsMissing([commits[0]]), [])
 })
