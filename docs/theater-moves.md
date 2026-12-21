@@ -179,7 +179,9 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
                                                       frame, or degrees), read back, restored after the look;
                                                       a comma ladder (35mm,45mm,60mm) tries every pose at each
                                                       lens in order, sets the chosen one and names it.
-                                                      Seeks there paused (a shot: +60 ms), picks the first pose
+                                                      Seeks there paused (a ledger event, its shooter or an --at
+                                                      id: the first whole film frame at or past ms + offsetMs,
+                                                      printed as an at: line), picks the first pose
                                                       with a clear sight, a floor below and no near cover,
                                                       prints the verdict and the guarantees; exit 7 when off
                                                       screen, too small (< 15% of the view per axis) or occluded,

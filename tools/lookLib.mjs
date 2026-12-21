@@ -203,18 +203,59 @@ export function ledgerIdsOf(subject) {
 }
 
 /**
- * resolveLookSubject: a parsed subject with its ledger ids replaced from `events` (the ledger's,
- * by id): a ledger id -> { event }, `shooterOf` -> { player: the shot's actor } with the shot's
- * time (`at`, s) when no other time is named. Throws naming a missing id or a shot with no actor.
+ * eventLandingFrame: the film frame a look at a ledger event shows. A seek snaps to a whole film
+ * frame (floor), and a layer draws an event only once the shown frame is at or past its time (the
+ * shots layer: `time <= frame`, shots3d.ts). An event's time is `ms + facts.offsetMs` (a shot 19 ms
+ * into its frame has offsetMs 19), so a look at `ms` shows the frame before the event is drawn.
+ * The landing frame is the first whole frame at or past the event's time; `seconds` is that
+ * frame's start plus half a millisecond, so the page's floor-snapping seek keeps that frame.
+ * With no frame interval (`clock.frameIntervalMs` of the ledger), the event's own `frame` and
+ * `ms` are used as before, and `note` says so.
  */
-export function resolveLookSubject(subject, events) {
+export function eventLandingFrame(event, frameIntervalMs) {
+  const offset = Number(event.facts?.offsetMs ?? 0) || 0
+  const eventMs = event.ms + offset
+  const interval = Number(frameIntervalMs)
+  if (!(interval > 0)) {
+    return { frame: event.frame ?? null, seconds: event.ms / 1000, eventMs, note: 'no frame interval in the ledger: the event\'s own frame and ms' }
+  }
+  // A time on an exact frame boundary (to a microsecond) stays on its own frame.
+  const frame = Math.ceil((eventMs - 1e-3) / interval)
+  return { frame, seconds: (frame * interval + 0.5) / 1000, eventMs }
+}
+
+/** landingLine: the line `look` prints for the time it seeks a ledger event to. */
+export function landingLine(event, landing) {
+  const offset = Number(event.facts?.offsetMs ?? 0) || 0
+  const head = `at: frame ${landing.frame ?? '?'} (${landing.seconds.toFixed(4)} s), the event at ${(landing.eventMs / 1000).toFixed(3)} s (${event.ms} + ${offset} ms)`
+  return landing.note ? `${head}; ${landing.note}` : head
+}
+
+/**
+ * resolveLookSubject: a parsed subject with its ledger ids replaced from `events` (the ledger's,
+ * by id): a ledger id -> { event }, `shooterOf` -> { player: the shot's actor }. The look's time
+ * (`at`, s) is the first such event's landing frame (`eventLandingFrame`): a shooter's shot always,
+ * a bare event only with a frame interval (without one the page's own offset decides, as before).
+ * `landing` and `landingEvent` name it for the printed line. Throws naming a missing id or a shot
+ * with no actor.
+ */
+export function resolveLookSubject(subject, events, frameIntervalMs) {
   const byId = new Map(events.map((e) => [e.id, e]))
   let at = null
+  let landing = null
+  let landingEvent = null
+  const land = (e) => {
+    if (at !== null) return
+    landing = eventLandingFrame(e, frameIntervalMs)
+    landingEvent = e
+    at = landing.seconds
+  }
   const one = (s) => {
     if (s.all) return { all: s.all.map(one) }
     if (s.ledgerId) {
       const e = byId.get(s.ledgerId)
       if (!e) throw new Error(`no ledger event ${s.ledgerId}`)
+      if (Number(frameIntervalMs) > 0) land(e)
       return { event: e }
     }
     if (s.shooterOf) {
@@ -223,12 +264,12 @@ export function resolveLookSubject(subject, events) {
       // The ledger's actor is { gamertag, xuid, ... }; the page names a player by either.
       const who = e.actor?.gamertag || e.actor?.xuid
       if (!who) throw new Error(`${s.shooterOf} names no shooter (no actor)`)
-      at ??= e.ms / 1000
+      land(e)
       return { player: who }
     }
     return s
   }
-  return { subject: one(subject), at }
+  return { subject: one(subject), at, landing, landingEvent }
 }
 
 /**

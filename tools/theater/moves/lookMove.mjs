@@ -13,7 +13,7 @@ import { createCdp, fail } from '../cdp.mjs'
 import { cropTargetOf, hudViewReason, shootCrop } from '../cropLib.mjs'
 import { extensionsOf } from '../extend.mjs'
 import { drillPlayers, livesJs, resolvePlayerOnPage } from '../playersLib.mjs'
-import { calloutLookPoints, findCallout, guaranteeLine, ledgerIdsOf, LOOK_AREA_SHARE, parseLensLadder, parseLookAt, parseLookSubject, placeNames, resolveLookSubject, subjectKindsLacking, verdictLines } from '../../lookLib.mjs'
+import { calloutLookPoints, eventLandingFrame, findCallout, guaranteeLine, landingLine, ledgerIdsOf, LOOK_AREA_SHARE, parseLensLadder, parseLookAt, parseLookSubject, placeNames, resolveLookSubject, subjectKindsLacking, verdictLines } from '../../lookLib.mjs'
 
 const USAGE = 'look <subject> [--at <s|mm:ss|ledger id>] [--from side|above|behind|front|x,y,z] [--dist <u>] [--lens <n>mm|<n>deg[,...]] [--shooter] [--out <file.jpg>] [--dead-ok] | look --places'
 /** The 3D view's own rect (the largest canvas), CSS px; null when there is none. */
@@ -128,16 +128,22 @@ export async function runLookMove(ctx, argv) {
   // Ledger ids (the subject's, a shooter's shot, --at's) are read from the open match's ledger.
   const ids = [...ledgerIdsOf(parsed), ...(atWant?.ledgerId ? [atWant.ledgerId] : [])]
   let events = []
+  // The film's frame interval (ms): an event's time lands on the first whole frame at or past it
+  // (`eventLandingFrame`), since a seek snaps to a frame and a layer draws an event only from there.
+  let frameIntervalMs = null
   if (ids.length > 0) {
     const matchId = await evaluate('window.__it3dState?.matchId ?? null')
     if (!matchId) fail(2, 'no match open')
     const body = await (await fetch(`${ctx.server}/api/matches/${matchId}/ledger`, { signal: AbortSignal.timeout(10000) })).json()
     events = body.events ?? []
+    frameIntervalMs = body.clock?.frameIntervalMs ?? null
     for (const id of ids) if (!events.some((e) => e.id === id)) fail(2, `no ledger event ${id} in ${matchId} (list them: theater.mjs events ${matchId} kind=...)`)
   }
   let subject
   let shotAt
-  try { ({ subject, at: shotAt } = resolveLookSubject(parsed, events)) } catch (e) { fail(2, e.message) }
+  let landing
+  let landingEvent
+  try { ({ subject, at: shotAt, landing, landingEvent } = resolveLookSubject(parsed, events, frameIntervalMs)) } catch (e) { fail(2, e.message) }
   // A callout (`place:`, also inside a two-shot): its area's points from the served callouts.
   const places = placesOf(subject)
   if (places.length > 0) {
@@ -155,8 +161,12 @@ export async function runLookMove(ctx, argv) {
 
   const opts = {}
   if (atWant?.seconds !== undefined) opts.at = atWant.seconds
-  else if (atWant?.ledgerId) opts.at = events.find((e) => e.id === atWant.ledgerId).ms / 1000
-  else if (shotAt !== null) opts.at = shotAt
+  else if (atWant?.ledgerId) {
+    landingEvent = events.find((e) => e.id === atWant.ledgerId)
+    landing = eventLandingFrame(landingEvent, frameIntervalMs)
+    opts.at = landing.seconds
+  } else if (shotAt !== null) opts.at = shotAt
+  if (opts.at !== undefined && atWant?.seconds === undefined && landing) console.log(landingLine(landingEvent, landing))
   if (flags.dist != null) opts.dist = Number(flags.dist)
   if (flags.from != null) opts.from = /,/.test(flags.from) ? flags.from.split(',').map(Number) : flags.from
   if (opts.from && !Array.isArray(opts.from) && !['side', 'above', 'behind', 'front'].includes(opts.from)) fail(1, '--from side|above|behind|front|x,y,z')
