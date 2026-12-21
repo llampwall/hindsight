@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 
 import { testReplayDoc } from '../test/testDoc'
 import { angleStep } from './gait3d'
-import { buildTracks3d, pointStateAt, type LifePoint } from './tracks3d'
+import { buildTracks3d, lifeStatusAt, pointStateAt, type LifePoint } from './tracks3d'
 
 const pt = (t: number, x: number, extra: Partial<LifePoint> = {}): LifePoint =>
   ({ t, x, y: 0, z: 0, g: 0, h: 0, p: 0, aim: true, ...extra })
@@ -139,6 +139,37 @@ describe('Tracks3d.life — the biped slot is per life', () => {
     expect(tracks.life('A', 2)?.slot).toBe(2)
     expect(tracks.life('A', 12)?.slot).toBe(7)
     expect(doc.tracks.find((t) => t.xuid === 'A')?.slot).toBe(2)
+  })
+})
+
+
+describe('lifeStatusAt / Tracks3d.lifeAt — alive or between lives (theater.mjs look refuses a dead player)', () => {
+  const lives = [{ t0: 0, t1: 4 }, { t0: 10, t1: 14 }]
+
+  it('is alive inside a life, both ends included', () => {
+    for (const f of [0, 2, 4, 10, 14]) expect(lifeStatusAt(lives, f)).toEqual({ alive: true })
+  })
+
+  it('is dead between lives, with the death and the respawn frames', () => {
+    expect(lifeStatusAt(lives, 7)).toEqual({ alive: false, diedFrame: 4, respawnFrame: 10 })
+  })
+
+  it('is dead after the last life with no respawn, and before the first with no death', () => {
+    expect(lifeStatusAt(lives, 20)).toEqual({ alive: false, diedFrame: 14, respawnFrame: null })
+    expect(lifeStatusAt([{ t0: 5, t1: 8 }], 2)).toEqual({ alive: false, diedFrame: null, respawnFrame: 5 })
+  })
+
+  it('names the death spot at the end of the life before', () => {
+    const tracks = buildTracks3d(testReplayDoc({
+      frameIntervalMs: 100,
+      tracks: [
+        { slot: 2, team: 0, xuid: 'A', startFrame: 0, endFrame: 4, points: [{ t: 0, x: 0, y: 0, z: 0 }, { t: 4, x: 1, y: 2, z: 3 }] },
+        { slot: 7, team: 0, xuid: 'A', startFrame: 10, endFrame: 14, points: [{ t: 10, x: 5, y: 0, z: 0 }, { t: 14, x: 6, y: 0, z: 0 }] },
+      ],
+    }))
+    expect(tracks.lifeAt('A', 2)).toEqual({ alive: true })
+    expect(tracks.lifeAt('A', 7)).toEqual({ alive: false, diedFrame: 4, respawnFrame: 10, deathPos: [1, 2, 3] })
+    expect(tracks.lifeAt('A', 30)).toEqual({ alive: false, diedFrame: 14, respawnFrame: null, deathPos: [6, 0, 0] })
   })
 })
 

@@ -114,6 +114,40 @@ export interface Tracks3d {
   lifeStartAfter(xuid: string, f: number): number | null
   /** All of a player's published points. */
   allPoints(xuid: string): LifePoint[]
+  /**
+   * Whether the player is alive at frame `f` and, between lives, the bounding lives' end and start
+   * frames and the death position (`lifeStatusAt`, the end of the last life before `f`, raw track
+   * coordinates). `theater.mjs look` refuses a player who is dead at the asked time.
+   */
+  lifeAt(xuid: string, f: number): LifeAt3d
+}
+
+/**
+ * A player's life status at a frame: alive inside a life; between lives (or before the first, or
+ * after the last), the end frame of the life before (null before the first spawn), the start frame
+ * of the life after (null after the last), and where he fell (null before the first spawn).
+ */
+export type LifeAt3d =
+  | { alive: true }
+  | { alive: false; diedFrame: number | null; respawnFrame: number | null; deathPos: Vec3 | null }
+
+/**
+ * lifeStatusAt: the pure part of `Tracks3d.lifeAt` over a player's lives sorted by start: alive
+ * when a life covers `f` (`covers`, both ends inclusive), else the end of the last life finished
+ * before `f` and the start of the first life beginning after it.
+ */
+export function lifeStatusAt(
+  lives: readonly { t0: number; t1: number }[],
+  f: number,
+): { alive: true } | { alive: false; diedFrame: number | null; respawnFrame: number | null } {
+  let diedFrame: number | null = null
+  let respawnFrame: number | null = null
+  for (const life of lives) {
+    if (covers(life, f)) return { alive: true }
+    if (life.t1 < f) diedFrame = life.t1
+    else if (life.t0 > f && respawnFrame === null) respawnFrame = life.t0
+  }
+  return { alive: false, diedFrame, respawnFrame }
 }
 
 type Posture = ReturnType<typeof filmPosture>
@@ -240,6 +274,14 @@ export function buildTracks3d(doc: ReplayDocumentReady): Tracks3d {
     },
     allPoints(xuid) {
       return (lives.get(xuid) ?? []).flatMap((l) => l.pts)
+    },
+    lifeAt(xuid, f) {
+      const list = lives.get(xuid) ?? []
+      const status = lifeStatusAt(list, f)
+      if (status.alive) return status
+      const died = status.diedFrame === null ? null : list.find((l) => l.t1 === status.diedFrame) ?? null
+      const end = died ? sampleLife(died, died.t1, false, 0) : null
+      return { ...status, deathPos: end ? [end.x, end.y, end.z] : null }
     },
   }
 }

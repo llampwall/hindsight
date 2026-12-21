@@ -836,15 +836,20 @@ export const Replay3DView = memo(function Replay3DView({
       setScriptTime: (sMs) => scene.setCameraScriptTime(sMs),
       capture: () => scene.captureCamera(),
       subjectAt: (xuid, frame) => scene.scriptSubjectAt(xuid, frame),
+      lifeAt: (xuid, frame) => scene.lifeAtFrame(xuid, frame),
       players: () => scene.players.map((player) => player.xuid),
       withSightCast: (measure) => scene.withGameSightCast(measure),
       frameEvent: (x, y, z, event) => scene.frameEvent(x, y, z, event),
       eventShot: () => scene.eventShot(),
       setFreePose: (pos, target) => scene.setFreePose(pos, target),
-      lookProbe: (cam, target, points) => scene.lookProbe(cam, target, points),
+      // The lens goes through (`look --lens` measures with it).
+      lookProbe: (cam, target, points, vfovDeg) => scene.lookProbe(cam, target, points, vfovDeg),
       lookProject: (points) => scene.lookProject(points),
       lookShot: (index) => scene.lookShot(index),
+      setLens: (deg) => scene.setLens(deg),
+      lens: () => scene.lens(),
       lookObject: (object) => scene.lookObject(object),
+      lookWeapon: (xuid) => scene.lookWeapon(xuid),
       scriptSubjects: () => scene.cameraScriptSubjects(),
       get frameMs() { return scene.frameMs }, // read live: the document's rate is set when its action scene builds
     })
