@@ -119,6 +119,9 @@ const handTracksCache = new WeakMap<ReplayDocumentReady, Map<number, HandTrack>>
  *
  * PICKUPS NO WEAPON CHANGE SAW: read as the weapon changes they are (`withPlacedPickups`), so the
  * hand holds a picked-up weapon from its pickup on.
+ *
+ * The ledger's Go port (cmd/infinite-theater-3d/serve_ledger_hand.go, the type of a `zoom` event)
+ * is pinned to this rule by the shared fixture testdata/hand_rule.json (weaponInHand.fixture.test.ts).
  */
 export function weaponInHand(doc: ReplayDocumentReady, slot: number, frame: number): { id: string; weaponSlot: number } | null {
   return handOn(withPlacedPickups(doc), slot, stateFrame(frame))

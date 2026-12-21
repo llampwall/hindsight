@@ -1,0 +1,56 @@
+{
+  "_comment": "The weapon-in-hand rule's shared fixture (synthetic): web weaponInHand.fixture.test.ts checks weaponInHand against `expect`, Go serve_ledger_hand_test.go checks the port (handReader.weaponInHand) against the same. Slot 1: a swap and back, then a pickup that replaces the spawn weapon (the birth row refined by the weapon change). Slot 2: a native pickup no weapon change saw, placed into the hand's emplacement, and a cancelled swap. Slot 3: a life with no loadout reading, named by its shots and a per-shot magazine read. Slot 4: a skull carry holds no weapon.",
+  "doc": {
+    "frameIntervalMs": 33,
+    "frameCount": 1001,
+    "tracks": [
+      { "slot": 1, "team": 0, "xuid": "A", "startFrame": 0, "endFrame": 1000, "points": [{ "t": 0, "x": 0, "y": 0, "z": 0 }, { "t": 1000, "x": 1, "y": 0, "z": 0 }] },
+      { "slot": 2, "team": 0, "xuid": "B", "startFrame": 0, "endFrame": 1000, "points": [{ "t": 0, "x": 0, "y": 0, "z": 0 }, { "t": 1000, "x": 1, "y": 0, "z": 0 }] },
+      { "slot": 3, "team": 1, "xuid": "C", "startFrame": 0, "endFrame": 1000, "points": [{ "t": 0, "x": 0, "y": 0, "z": 0 }, { "t": 1000, "x": 1, "y": 0, "z": 0 }] },
+      { "slot": 4, "team": 1, "xuid": "D", "startFrame": 0, "endFrame": 1000, "points": [{ "t": 0, "x": 0, "y": 0, "z": 0 }, { "t": 1000, "x": 1, "y": 0, "z": 0 }] }
+    ],
+    "loadouts": [
+      { "t": 0, "slot": 1, "w": ["0xAAAAAAAA", "0xBBBBBBBB"], "src": "birth", "k": [0, 1] },
+      { "t": 0, "slot": 2, "w": ["0xDDDDDDDD", "0xEEEEEEEE"], "src": "birth", "k": [0, 1] },
+      { "t": 0, "slot": 4, "w": ["0x12345678"], "src": "birth", "k": [0] }
+    ],
+    "inventory": [
+      { "t": 50, "slot": 2, "d": 1 }
+    ],
+    "drawnWeapons": [
+      { "t": 100, "slot": 1, "d": 1 },
+      { "t": 300, "slot": 1, "d": 0 },
+      { "t": 300, "slot": 2, "d": 0 },
+      { "t": 304, "slot": 2, "d": 1 }
+    ],
+    "weaponChanges": [
+      { "t": 400, "slot": 1, "kind": "taken", "w": "cccccccc", "from": "aaaaaaaa", "k": 0 }
+    ],
+    "pickups": [
+      { "t": 200, "slot": 2, "xuid": "B", "w": "ffffffff", "kind": "weapon", "class": 0 }
+    ],
+    "ammoReads": [
+      { "t": 100, "ms": 3300, "slot": 3, "w": 1, "mag": 10, "src": "delta" }
+    ],
+    "shots": [
+      { "t": 50, "slot": 3, "x": 0, "y": 0, "w": "0x1111111100000001" },
+      { "t": 150, "slot": 3, "x": 0, "y": 0, "w": "0x2222222200000001" }
+    ],
+    "skullCarries": [
+      { "xuid": "D", "t0": 100, "t1": 200, "closed": true }
+    ]
+  },
+  "expect": [
+    { "name": "spawn weapon before any read", "slot": 1, "frame": 50, "id": "0xAAAAAAAA", "weaponSlot": 0 },
+    { "name": "after the swap", "slot": 1, "frame": 150, "id": "0xBBBBBBBB", "weaponSlot": 1 },
+    { "name": "swapped back", "slot": 1, "frame": 350, "id": "0xAAAAAAAA", "weaponSlot": 0 },
+    { "name": "pickup replaces the spawn weapon (refined birth row)", "slot": 1, "frame": 450, "id": "0xCCCCCCCC", "weaponSlot": 0 },
+    { "name": "keyframe drawn slot", "slot": 2, "frame": 100, "id": "0xEEEEEEEE", "weaponSlot": 1 },
+    { "name": "placed pickup replaces the weapon in hand", "slot": 2, "frame": 250, "id": "0xFFFFFFFF", "weaponSlot": 1 },
+    { "name": "cancelled swap draws nothing", "slot": 2, "frame": 302, "id": "0xFFFFFFFF", "weaponSlot": 1 },
+    { "name": "no loadout: spawn emplacement named by its shot", "slot": 3, "frame": 60, "id": "0x11111111", "weaponSlot": 0 },
+    { "name": "no loadout: magazine read moves the hand", "slot": 3, "frame": 200, "id": "0x22222222", "weaponSlot": 1 },
+    { "name": "before the skull carry", "slot": 4, "frame": 50, "id": "0x12345678", "weaponSlot": 0 },
+    { "name": "carrying the skull", "slot": 4, "frame": 150, "id": null }
+  ]
+}
