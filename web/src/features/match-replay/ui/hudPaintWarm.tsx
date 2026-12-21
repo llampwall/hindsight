@@ -21,7 +21,7 @@ import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 
 import { MARK_KINDS, markGlyphClass } from '@/screens/markStyles'
-import type { ReplayLocale } from '../i18n/i18n'
+import { REPLAY_TEXT, type ReplayLocale } from '../i18n/i18n'
 import type { KillPopup } from '../model/hud3d_logic'
 import type { MedalEvent, ReplayKill } from '../model/killFeedLogic'
 import { decodeImages } from '../scene3d/hudWarmStage3d'
@@ -29,6 +29,11 @@ import { roundTransitions } from '../model/roundsLogic'
 import { scoreTimelineOf } from '@/lib/replay/scoreTimeline'
 import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 import { ReplayRoundBreakOverlay } from './ReplayRoundBreakOverlay'
+import { ReplayScoreboardOverlay } from './ReplayScoreboardOverlay'
+import { readReplayScoreboard } from '../model/replayScoreboardLogic'
+import type { MatchScoreboardRow } from '@/lib/api/types'
+import { ScoreBar3d } from './ScoreBar3d'
+import { PROBE_READOUT_CLASS, VIEW_GRIP_CLASS } from './probeChrome'
 import { SKIP_INTRO_CLASS } from '@/screens/introChrome'
 import { ensureHudFonts } from './hudFonts'
 import { noteWarmed } from './hudPaintKinds'
@@ -79,7 +84,20 @@ const mark = (left: number, extra: string, ...art: Node[]) => el('button', `bc-s
 export interface HudPaintSources {
   kills: readonly ReplayKill[]
   doc?: ReplayDocumentReady | null
+  /** The match's scoreboard rows and the in-game team colors, as the held scoreboard reads them. */
+  scoreboard?: { sheet: ReadonlyArray<MatchScoreboardRow>; colorOfXuid: (xuid: string) => string | null }
 }
+
+/** The scoreboard at the film's last frame (every counter the match reaches), as `MatchViewScreen` reads it; null without a doc or a score timeline. */
+const scoreboardSample = (s: HudPaintSources) => {
+  if (!s.doc) return null
+  const sheet = s.scoreboard?.sheet ?? []
+  const reading = readReplayScoreboard(s.doc, sheet, Math.max(0, s.doc.frameCount - 1))
+  return reading ? react(<ReplayScoreboardOverlay reading={reading} sheet={sheet} followedXuid={s.doc.roster[0]?.xuid ?? null} teamColorOfXuid={s.scoreboard?.colorOfXuid} />) : null
+}
+
+/** The score bar as the HUD draws it, both sides and the clock (its canvases paint in its own effects). */
+const SCORE_SIDES = { left: { team: 'team-ally', teamId: 0, score: 12, part: 0.24 }, right: { team: 'team-enemy', teamId: 1, score: 9, part: 0.18 } } as const
 
 /** The film's first round end, at its own frame, for the round break overlay; null when the film has none. */
 const firstRoundBreak = (s: HudPaintSources) => {
@@ -111,6 +129,10 @@ export const HUD_PAINT_KINDS: readonly HudPaintKind[] = [
   { kind: 'medal-badge-art', sample: (s) => { const a = firstMedalArt(s); return a ? react(<MedalBadges medals={[a.medal]} />) : null } },
   { kind: 'lane-medal-art', sample: (s) => { const a = firstMedalArt(s); return a ? lane(mark(50, '', el('i', 'bc-lane-art', `width:var(--bc-lane-glyph, 14px);height:var(--bc-lane-glyph, 14px);background-image:url("${a.medal.imageUrl}");background-size:100% 100%;background-repeat:no-repeat;`))) : null } },
   { kind: 'skip-intro', sample: () => view(el('button', SKIP_INTRO_CLASS, '', 'Skip intro')) },
+  { kind: 'scoreboard', sample: scoreboardSample },
+  { kind: 'score-bar', sample: () => react(<ScoreBar3d left={SCORE_SIDES.left} right={SCORE_SIDES.right} clock="9:41" label={REPLAY_TEXT[LOCALE].scoreBannerLabel} clockLabel={REPLAY_TEXT[LOCALE].scoreBannerClock} />) },
+  { kind: 'probe-readout', sample: () => view(el('button', PROBE_READOUT_CLASS, '', 'surface 12.3 4.5 6.7')) },
+  { kind: 'view-grip-readout', sample: () => view(el('div', VIEW_GRIP_CLASS, '', 'view 12.3 4.5 6.7')) },
   { kind: 'round-break', sample: (s) => { const r = firstRoundBreak(s); return r ? react(<ReplayRoundBreakOverlay doc={r.doc} frame={r.frame} locale={LOCALE} />) : null } },
   { kind: 'kill-feed-row', sample: () => react(<ReplayHudFeed3d fil={SAMPLE_FEED} locale={LOCALE} />) },
   { kind: 'kill-popup', sample: () => react(<ReplayKillPopup3d popups={[SAMPLE_POPUP]} combo={{ total: 100, opacity: 1 }} locale={LOCALE} />) },

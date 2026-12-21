@@ -626,6 +626,7 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
                 onMinimapClick={onMinimapClick}
                 cameraMode={camera.mode}
                 hideHud={intro.playing}
+                scoreboardSheet={scoreboardSheet}
               />
             ) : (
               <MeshBuildGate line={buildLine} build={gate.build} cancel={gate.cancel} cancelling={gate.cancelling} />
