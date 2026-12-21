@@ -19,6 +19,7 @@ import * as THREE from 'three'
 import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
 import { installEmissionMarks } from './emissionMark3d'
 import { installDrawFamilies } from './drawFamilies3d'
+import { diagnostics, onDiagnostics } from '../settings/diagnostics3d'
 import { installFirstDrawWatch } from './firstDraws3d'
 import { installFirstPersonSquish } from './fpDepth3d'
 import { installGpuHeartbeat } from './gpuHeartbeat3d'
@@ -77,10 +78,14 @@ export function getSessionRenderer(): THREE.WebGLRenderer {
     // Every program a draw links instead of a compile, recorded as `window.__it3dLateLinks` (a stall
     // the viewer sees once the match shows; `theater.mjs readycheck` fails on those).
     installLateLinkWatch(renderer)
-    // With diagnostics on, every draw in a state not drawn before is timed once the match shows
-    // (`window.__it3dFirstDraws`: the D3D executables ANGLE builds at a first draw). Off until the
-    // freeze watch switches it on.
-    installFirstDrawWatch(renderer)
+    // With diagnostics on, every draw in a state not drawn before is keyed from the session's start
+    // (`window.__it3dFirstDraws`: the D3D executables ANGLE builds at a first draw): the load's and
+    // the warm-up's states count as warmed, so a state first drawn once the match shows is a real
+    // miss. It used to switch on with the freeze watch, after the warm-up: every state then counted
+    // as late and no freeze record could name its own (2026-12-20). Off with diagnostics off.
+    const firstDraws = installFirstDrawWatch(renderer)
+    void diagnostics().then((s) => firstDraws.setOn(s.enabled))
+    onDiagnostics((s) => firstDraws.setOn(s.enabled))
     // Each draw through a wrapper named for its family while the `drawFamilies` knob is on (a CPU
     // profile's split of three's per-draw cost, docs/FRAME-RATE.md Round 5); off, the base at once.
     installDrawFamilies(renderer)

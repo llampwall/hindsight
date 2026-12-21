@@ -90,3 +90,21 @@ it('a gap while the page was hidden is not a freeze', () => {
   w.dispose()
   expect(freezesOf(posts)).toHaveLength(0)
 })
+
+it('a freeze names the first draws in its frames and the second before it, kept by time not main-thread ms', () => {
+  vi.useFakeTimers()
+  const draw = (at: number, material: string) => ({ at, ms: 0, stage: 'ready', matchId: 'm', filmS: 30, material, path: 'p', target: 'rt 192x108 [1: 1023/1015]', layout: '0:f32x3', mode: 'triangles', newIn: 'target' })
+  ;(window as { __it3dFirstDraws?: unknown }).__it3dFirstDraws = {
+    list: [draw(100, 'too early'), draw(1050, 'just before'), draw(2100, 'inside')],
+    warmed: 10, late: 3, on: true, setOn: () => {}, reset: () => {},
+  }
+  const { w, posts } = watch()
+  let t = 2000
+  w.frame(t, 100, 20)
+  t += 1800; w.frame(t, 190, 20)
+  w.dispose()
+  delete (window as { __it3dFirstDraws?: unknown }).__it3dFirstDraws
+  const [freeze] = freezesOf(posts)
+  expect((freeze.firstDraws as { material: string }[]).map((d) => d.material)).toEqual(['just before', 'inside'])
+  expect(freeze.causes).toContain('2 first draws (just before into rt 192x108 [1: 1023/1015], new target)')
+})
