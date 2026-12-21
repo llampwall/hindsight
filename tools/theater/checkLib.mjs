@@ -214,6 +214,20 @@ export function commandsFor(step, { c, goMods = [], goRun = null, testFiles = []
  * Whether a step runs, and why not: null when it runs, else the SKIP reason.
  * <c> the classes, <goMods> goPackages' answer, <skip> the --skip set.
  */
+/**
+ * sameText: two texts equal apart from line endings. A checkout with core.autocrlf holds the
+ * generated move reference with CRLF while the generator writes LF, so a byte compare would call an
+ * unchanged regenerate a change on one machine and not on another.
+ */
+export function sameText(a, b) {
+  return a !== null && b !== null && a.replace(/\r\n/g, '\n') === b.replace(/\r\n/g, '\n')
+}
+
+/** goAbsentReason: the go step's skip reason when probing `go version` found no go on PATH, else null. */
+export function goAbsentReason(probe) {
+  return probe?.error?.code === 'ENOENT' ? 'go is not on PATH on this machine' : null
+}
+
 export function skipReason(step, { c, goMods, skip }) {
   if (skip.has(step)) return '--skip'
   if (step === 'tsc') return c.web.length ? null : 'no web/ file changed'

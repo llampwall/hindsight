@@ -3,7 +3,7 @@
 // the base choice, changed-file classing, the Go package list and each step's command line.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { STEPS, changedFiles, checkCode, checkTable, classify, commandsFor, goPackages, lockfileDisagreement, nodeTestFiles, parseSkip, resolveBase, skipReason, vitestFiles } from './checkLib.mjs'
+import { STEPS, changedFiles, checkCode, checkTable, classify, commandsFor, goAbsentReason, goPackages, lockfileDisagreement, nodeTestFiles, parseSkip, resolveBase, sameText, skipReason, vitestFiles } from './checkLib.mjs'
 
 /** A fake git: <answers> maps an argv joined by spaces to its stdout; anything else exits 1. */
 const fakeGit = (answers) => (args) => {
@@ -152,4 +152,16 @@ test('lockfileDisagreement: names what npm ci says is missing, null when the loc
   assert.equal(lockfileDisagreement(refused), 'Missing: @emnapi/wasi-threads@2.2.0 from lock file; Missing: @emnapi/core@2.0.0-beta.2 from lock file')
   assert.equal(lockfileDisagreement('up to date in 766ms'), null)
   assert.equal(lockfileDisagreement('npm error code ENOTFOUND (offline)'), null)
+})
+
+test('the docs compare ignores line endings, so an autocrlf checkout reads unchanged', () => {
+  assert.equal(sameText('a\r\nb\r\n', 'a\nb\n'), true)
+  assert.equal(sameText('a\nb\n', 'a\nc\n'), false)
+  assert.equal(sameText(null, 'a'), false)
+})
+
+test('the go step skips, named, on a machine without go on PATH', () => {
+  assert.equal(goAbsentReason({ error: { code: 'ENOENT' } }), 'go is not on PATH on this machine')
+  assert.equal(goAbsentReason({ status: 0 }), null)
+  assert.equal(goAbsentReason({ error: { code: 'EACCES' } }), null)
 })

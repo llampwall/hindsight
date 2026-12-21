@@ -14,7 +14,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { takeOpt } from '../toolMoves.mjs'
-import { LOCKFILE_CHECK, STEPS, changedFiles, checkCode, checkTable, classify, commandLine, commandsFor, goPackages, lockfileDisagreement, nodeTestFiles, parseSkip, resolveBase, skipReason, tail } from '../checkLib.mjs'
+import { LOCKFILE_CHECK, STEPS, changedFiles, checkCode, checkTable, classify, commandLine, commandsFor, goAbsentReason, goPackages, lockfileDisagreement, nodeTestFiles, parseSkip, resolveBase, sameText, skipReason, tail } from '../checkLib.mjs'
 
 const USAGE = 'check [--base <ref>] [--go-run \'<test names>\'] [--skip tsc,vitest,docs,node,go] [--committed]'
 
@@ -101,6 +101,8 @@ export default [
       console.log(`changed: ${changed.files.length} files (web ${c.web.length}, tools ${c.tools.length}, go packages ${goMods.reduce((n, m) => n + m.pkgs.length, 0)}, registry ${c.registry.length})`)
 
       const runs = Object.fromEntries(STEPS.map((s) => [s, skipReason(s, { c, goMods, skip })]))
+      // A machine with no Go toolchain (a build rig for the web side) skips the go step, named.
+      if (runs.go === null) runs.go = goAbsentReason(spawnSync('go', ['version'], { windowsHide: true, encoding: 'utf8' }))
       if (runs.tsc === null || runs.vitest === null) {
         const web = path.join(root, 'web')
         // The lockfile first: a lockfile out of step with package.json fails every `npm ci`, so it
@@ -133,7 +135,7 @@ export default [
         if (!failed && step === 'docs') {
           const after = fs.readFileSync(docsFile, 'utf8')
           const dirty = git(['status', '--porcelain', '--', 'docs/theater-moves.md']).out.trim() !== ''
-          why = `${after === before ? 'unchanged by the regenerate' : 'regenerated with changes'}${dirty ? '; docs/theater-moves.md differs from HEAD: commit it' : '; matches HEAD'}`
+          why = `${sameText(after, before) ? 'unchanged by the regenerate' : 'regenerated with changes'}${dirty ? '; docs/theater-moves.md differs from HEAD: commit it' : '; matches HEAD'}`
         }
         if (!failed && step === 'node') why = `${c.toolsMjs.length} file(s) --check, ${testFiles.length} test file(s)`
         if (!failed && step === 'tsc') why = 'no errors'
