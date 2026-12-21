@@ -1175,6 +1175,23 @@ export class FirstPersonArms3d {
     return linking.length > 0 ? Promise.all(linking).then(() => undefined) : null
   }
 
+  /**
+   * compilePaintStates links, for the load's warm-up (its `stateCompiles`), one painted copy set of
+   * each loaded rig (`RigPaint3d.holdPrograms`, from any player's prepared coat), kept for the
+   * session: a first follow in first person then finds every program of its paint in three's cache
+   * and puts it on that frame. Null when no rig has a prepared coat yet.
+   */
+  compilePaintStates(): Promise<void> | null {
+    const linking: Promise<void>[] = []
+    for (const [file, entry] of this.entries) {
+      if (!entry) continue
+      const coat = this.preparation.anyCoat(file)
+      const p = coat ? this.paint.holdPrograms(file, entry.root, coat) : null
+      if (p) linking.push(p)
+    }
+    return linking.length > 0 ? Promise.all(linking).then(() => undefined) : null
+  }
+
   /** preparedCharmCopies: every charm copy `prepareCharms` hung on the loaded rigs (hidden or shown). */
   preparedCharmCopies(): THREE.Object3D[] {
     const out: THREE.Object3D[] = []
@@ -1182,12 +1199,26 @@ export class FirstPersonArms3d {
     return out
   }
 
+  /**
+   * weaponKeysOfFile: the weapons rig file `file` draws: every weapon whose default rig it is, and
+   * for a weapon model rig (`<key>@model-<hex>.glb`, `rigOf`) its weapon. `weapons` holds only the
+   * default rigs, so reading it alone found no weapon on a model rig: no charm was prepared on it,
+   * and a player drawn with one made his charm at his first follow (`[first-person-charm]`, a 4.7 s
+   * freeze on Live Fire abb84d42, 2026-12-20).
+   */
+  private weaponKeysOfFile(file: string): string[] {
+    const keys: string[] = []
+    for (const [key, r] of this.weapons) if (r.file === file) keys.push(key)
+    const own = this.weaponModelRigs.has(file) ? this.weaponFiles.get(file) : undefined
+    if (own && !keys.includes(own)) keys.push(own)
+    return keys
+  }
+
   /** hangPreparedCharms hangs, hidden, a copy of each prepared charm not yet on rig `root` (file `file`), at the first of its weapons' charm bones. */
   private hangPreparedCharms(file: string, root: THREE.Object3D): void {
     if (this.charmSources.length === 0) return
     let bone: { object: THREE.Object3D; marker: RigEffectMarker } | null = null
-    for (const [key, r] of this.weapons) {
-      if (r.file !== file) continue
+    for (const key of this.weaponKeysOfFile(file)) {
       bone = this.charmBone(root, key)
       if (bone) break
     }
@@ -1310,6 +1341,7 @@ export class FirstPersonArms3d {
     this.gadget.dispose()
     this.preparation.dispose()
     this.paint.changePlayer()
+    this.paint.dispose()
     this.dressing.changePlayer()
     this.abort.abort()
     this.pieceLoader.dispose()

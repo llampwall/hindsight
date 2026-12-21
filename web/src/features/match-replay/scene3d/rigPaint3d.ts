@@ -68,8 +68,17 @@ export interface SourcePaint {
  * abandons an in-progress paint and restores the original materials. `invalidate` marks the rig
  * to redo WITHOUT clearing the applied coating: the next one replaces it on arrival.
  */
+/** A rig as the paint holds it: its file (absent on a scratch rig), root, copies and paint state. */
+interface PaintedRig {
+  file?: string
+  root: THREE.Object3D
+  copies: Map<THREE.Material, THREE.Material>
+  applying?: object | null
+  coat?: Coat
+}
+
 export class RigPaint3d {
-  private readonly rigs = new Map<string, { root: THREE.Object3D; outfit: Dress | null; busy: boolean; stale: boolean; copies: Map<THREE.Material, THREE.Material>; applying?: object | null; coat?: Coat }>()
+  private readonly rigs = new Map<string, PaintedRig & { file: string; outfit: Dress | null; busy: boolean; stale: boolean }>()
   private generation = 0
   private readonly copies = new Map<THREE.Material, THREE.Material>()
   private readonly source: SourcePaint
@@ -95,9 +104,12 @@ export class RigPaint3d {
   /**
    * The previous player's painted copies, off the rigs but not yet disposed: the next player's
    * copies take the same program keys, and disposing these first released those programs, so the
-   * next paint relinked them (about 20 on one switch). Disposed once no rig is painting.
+   * next paint relinked them (about 20 on one switch). By rig file, each list disposed once that
+   * rig's next paint is on (`disposeRetired`).
    */
-  private retired: THREE.Material[] = []
+  private readonly retired = new Map<string, THREE.Material[]>()
+  /** One painted copy set per rig file, kept off the rigs so their programs stay linked (`holdPrograms`). */
+  private readonly held = new Map<string, THREE.Material[]>()
 
   constructor(source: SourcePaint) {
     this.source = source
@@ -145,7 +157,7 @@ export class RigPaint3d {
   /**
    * The player changes (or the view is released): abandons an in-progress paint and puts each rig
    * part's baked-only copy on (`bakedShared`, linked at load; the original where it has none). The
-   * painted copies retire, disposed once no rig is painting (`retired`).
+   * painted copies retire, each rig's disposed once its next paint is on (`retired`).
    */
   changePlayer(): void {
     this.generation++
@@ -186,8 +198,8 @@ export class RigPaint3d {
     return linking
   }
 
-  /** retire takes a rig's painted copies off (its baked-only copies on) and keeps them until no rig paints. */
-  private retire(rig: { root: THREE.Object3D; copies: Map<THREE.Material, THREE.Material>; applying?: object | null }): void {
+  /** retire takes a rig's painted copies off (its baked-only copies on) and keeps them until that rig's next paint is on. */
+  private retire(rig: PaintedRig & { file: string }): void {
     rig.applying = null // a paint still linking never lands
     const onSwitch = (m: THREE.Material) => {
       const original = rig.copies.get(m) ?? this.sourceMaterial(m)
@@ -197,15 +209,26 @@ export class RigPaint3d {
       if (!(object instanceof THREE.Mesh) || ownMaterialsUnder(object)) return
       object.material = Array.isArray(object.material) ? object.material.map(onSwitch) : onSwitch(object.material)
     })
-    this.retired.push(...rig.copies.keys())
+    if (rig.copies.size > 0) {
+      const list = this.retired.get(rig.file)
+      if (list) list.push(...rig.copies.keys())
+      else this.retired.set(rig.file, [...rig.copies.keys()])
+    }
     rig.copies.clear()
   }
 
-  /** Disposes the retired copies once no rig is painting (the new copies then hold their programs). */
-  private disposeRetired(): void {
-    if (!this.retired.length || this.busy()) return
-    for (const copy of this.retired) { this.copies.delete(copy); copy.dispose() }
-    this.retired = []
+  /**
+   * Disposes rig `file`'s retired copies once its own new paint is on (its new copies then hold its
+   * programs). Per rig: disposing every rig's at the first rig's landing (as before 2026-12-20)
+   * released the programs only the other rigs' old copies held, while those rigs were still
+   * unpainted, so each of them built its programs again on the main thread at the switch.
+   */
+  private disposeRetired(file: string | undefined): void {
+    if (file === undefined) return
+    const list = this.retired.get(file)
+    if (!list) return
+    this.retired.delete(file)
+    for (const copy of list) { this.copies.delete(copy); copy.dispose() }
   }
 
   /**
@@ -229,7 +252,7 @@ export class RigPaint3d {
       if (!repaint) this.remove(previous)
       this.rigs.delete(file)
     }
-    const rig = { root, outfit, busy: false, stale: false, copies: new Map<THREE.Material, THREE.Material>(previous && repaint ? previous.copies : []) }
+    const rig = { file, root, outfit, busy: false, stale: false, copies: new Map<THREE.Material, THREE.Material>(previous && repaint ? previous.copies : []) }
     this.rigs.set(file, rig)
     // Nothing to paint (no outfit, or no paintable part): the rig still takes the map's baked light
     // (`apply` with no coat: every part gets its baked copy, linked before it goes on).
@@ -341,9 +364,18 @@ export class RigPaint3d {
    * before (inherited, the coating that was waiting for its replacement) stop being referenced:
    * they are disposed.
    */
-  private apply(rig: { root: THREE.Object3D; copies: Map<THREE.Material, THREE.Material>; applying?: object | null; coat?: Coat }, coat: Coat, started = now()): void {
+  private apply(rig: PaintedRig, coat: Coat, started = now()): void {
     rig.coat = coat
     const previousCopies = [...rig.copies.keys()]
+    const { before, after } = this.build(rig, coat)
+    this.applyCopies(rig, before, after, previousCopies, started)
+  }
+
+  /**
+   * build puts `coat`'s copies on `rig`'s meshes (registered in `copies` and `rig.copies`) and
+   * answers each mesh's material before and after; the caller restores `before` or keeps `after`.
+   */
+  private build(rig: PaintedRig, coat: Coat): { before: [THREE.Mesh, THREE.Material | THREE.Material[]][]; after: [THREE.Mesh, THREE.Material | THREE.Material[]][] } {
     // The weapon's energy fields (the sword's blade) glow in the emissive swatch of the weapon's
     // own paint, never the armor's (`energyField3d`).
     const tint = energyTintOf(coat, (m) => !!m.userData.rigWeapon)
@@ -397,6 +429,54 @@ export class RigPaint3d {
       object.material = Array.isArray(object.material) ? object.material.map(paint) : paint(object.material)
       after.push([object, object.material])
     })
+    return { before, after }
+  }
+
+  /**
+   * holdPrograms: THE PROGRAMS A FIRST FOLLOW NEEDS, MADE AT LOAD. One painted copy set of rig
+   * `file` (any armored player's prepared `coat`: the paint is uniforms only, `armorMaterial`'s one
+   * program key, so every player's copies of this rig take the same programs), linked for the
+   * load's warm-up (its `stateCompiles`) in the states `apply` links: opaque, cloaked when the match
+   * has camo, and under the level probe variant. The copies stay off the rig and are kept for the
+   * session, so three never releases their programs and a follow's `compileIfCached` finds them
+   * all: before, nothing painted a rig until someone was followed in first person, and every first
+   * entry built its programs on the main thread, then waited on their link (`fp-paint`, 6.8 to 10 s
+   * on Live Fire, 2026-12-20). Null when the rig is already held or nothing links.
+   */
+  holdPrograms(file: string, root: THREE.Object3D, coat: Coat): Promise<void> | null {
+    if (this.held.has(file) || coat.size === 0) return null
+    const rig: PaintedRig = { file, root, copies: new Map() }
+    const { before } = this.build(rig, coat)
+    const copies = [...rig.copies.keys()]
+    // Off the shown rig's bookkeeping: these never go on a rig (`paintedMaterials`, `sourceMaterial`).
+    for (const copy of copies) this.copies.delete(copy)
+    this.held.set(file, copies)
+    const cloakable = this.source.cloakable?.() ?? false
+    const all: (Promise<void> | null)[] = [compileLate(root), this.compileCloakedOnce(root, cloakable)]
+    const variant = playerReflectionVariant()
+    if (variant) {
+      const painted = standardMaterials([root]).filter((m) => rig.copies.has(m))
+      withReflection(painted, variant, () => {
+        all.push(compileLate(root))
+        if (cloakable) all.push(compileCloaked(root))
+      })
+    }
+    for (const [object, material] of before) object.material = material
+    const linking = all.filter((p): p is Promise<void> => p !== null)
+    return linking.length > 0 ? Promise.all(linking).then(() => undefined) : null
+  }
+
+  /** heldCopies: the copies `holdPrograms` keeps for rig `file` (none: an empty list). */
+  heldCopies(file: string): readonly THREE.Material[] { return this.held.get(file) ?? [] }
+
+  /** dispose frees the held copies (`holdPrograms`); the view is gone. */
+  dispose(): void {
+    for (const copies of this.held.values()) for (const copy of copies) copy.dispose()
+    this.held.clear()
+  }
+
+  /** applyCopies links `build`'s copies (or finds them cached) and puts them on (`apply`'s second half). */
+  private applyCopies(rig: PaintedRig, before: [THREE.Mesh, THREE.Material | THREE.Material[]][], after: [THREE.Mesh, THREE.Material | THREE.Material[]][], previousCopies: THREE.Material[], started: number): void {
     const land = () => {
       for (const [object, material] of after) object.material = material
       measureSince('fp-paint', started)
@@ -411,7 +491,7 @@ export class RigPaint3d {
         })
         if (!inUse) { this.copies.delete(old); rig.copies.delete(old); old.dispose() }
       }
-      this.disposeRetired()
+      this.disposeRetired(rig.file)
       // Pieces placed hidden for this paint show now, with it on (`AWAITING_PAINT`).
       this.source.landed?.(rig.root)
     }

@@ -103,6 +103,18 @@ describe('footstepSoundEventsLive', () => {
     expect(s1.perTrack[1]).not.toBe(s0.perTrack[1])
     const s2 = footstepSoundEventsLive(s1, MANIFEST, d0, 'default', null)
     expect(s2.events).toEqual(footstepSoundEvents(MANIFEST, d0, 'default', null))
+    // No track is read again: the timed steps are the first build's own.
+    expect(s2.timedPerTrack).toBe(s0.timedPerTrack)
+  })
+
+  it('a live update after a follow change still equals the whole build', () => {
+    const d0 = testReplayDoc({ frameIntervalMs: 33, tracks: [run(1, 'A', 0, 60), run(2, 'B', 0, 60)] })
+    const d1: ReplayDocumentReady = { ...d0, frameCount: 121, tracks: [d0.tracks[0], run(2, 'B', 0, 120, 70) as unknown as Track] }
+    const s0 = footstepSoundEventsLive(null, MANIFEST, d0, 'default', 'A')
+    const s1 = footstepSoundEventsLive(s0, MANIFEST, d0, 'default', 'B')
+    const s2 = footstepSoundEventsLive(s1, MANIFEST, d1, 'default', 'B')
+    expect(s2.events).toEqual(footstepSoundEvents(MANIFEST, d1, 'default', 'B'))
+    expect(s2.perTrack[0]).toBe(s1.perTrack[0])
   })
 
   it('another followed player, another match or a shrunk document rebuilds whole', () => {

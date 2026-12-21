@@ -82,6 +82,21 @@ describe('useSoundTimeline — footsteps', () => {
     expect(footsteps.some((e) => e.at !== undefined)).toBe(true)
   })
 
+  it('a follow change gives the same track as a fresh build for the new followed player', () => {
+    const doc = walkingDoc()
+    const fresh = (followed: string | null) => renderHook(() => useSoundTimeline(doc, [KILL], inputs(followed))).result.current.timeline
+    const { result, rerender } = renderHook(({ followed }) => useSoundTimeline(doc, [KILL], inputs(followed)), {
+      initialProps: { followed: 'ME' as string | null },
+    })
+    expect(result.current.timeline).toEqual(fresh('ME'))
+    for (const followed of ['OTHER', null, 'ME']) {
+      rerender({ followed })
+      expect(result.current.timeline).toEqual(fresh(followed))
+    }
+    // The two viewpoints differ (whose steps are unplaced), so the comparison is not vacuous.
+    expect(fresh('ME')).not.toEqual(fresh('OTHER'))
+  })
+
   it('reloads present, footsteps null -> the timeline is sorted by ms', () => {
     state.reloads = true
     state.footstep = false

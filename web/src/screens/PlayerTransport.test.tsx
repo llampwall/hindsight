@@ -9,7 +9,7 @@ import { buildDocumentTeamIdentity } from '../lib/replay/teamIdentityFromDocumen
 import { PlayerTransport } from './PlayerTransport'
 import { createFrameStore } from './playbackFrameStore'
 import { frameAt } from './scrubMath'
-import { leadFrame, playerEvents } from './scrubMarks'
+import { leadFrame, matchEvents, playerEvents } from './scrubMarks'
 import type { TimelineMarks } from './useTimelineMarks'
 import type { ReplayKill } from '../features/match-replay/model/killFeedLogic'
 import { framesPerSecond } from '../lib/replay/replayLogic'
@@ -322,7 +322,7 @@ it('seeks to the lead frame of a clicked mark without a track seek', () => {
 it("draws the selected player's kill, death and medal marks, and changes them with the viewpoint", () => {
   const { utils } = renderTransport({ events: playerEvents('A', markKills, markMedals, markName) })
   // Each mark carries its kind's glyph (markStyles), which is the legend.
-  const kinds = () => [...utils.container.querySelectorAll('.bc-scrub-mark i')].map((i) => i.className.match(/bc-mark-glyph-(kill|death|medal)/)?.[1]).sort()
+  const kinds = () => [...utils.container.querySelectorAll('.bc-scrub-mark i.bc-mark-glyph')].map((i) => i.className.match(/bc-mark-glyph-(kill|death|medal)/)?.[1]).sort()
   expect(kinds()).toEqual(['death', 'kill', 'medal'])
   expect(screen.getByRole('button', { name: /^Double Kill 0:20/ })).toBeInTheDocument()
   utils.rerender(<PlayerTransport {...({ ...baseProps(), events: playerEvents('B', markKills, markMedals, markName) } as any)} />)
@@ -330,6 +330,42 @@ it("draws the selected player's kill, death and medal marks, and changes them wi
   expect(screen.getByRole('button', { name: /^Kill: Alpha/ })).toBeInTheDocument()
 })
 
+it('a lane switch (another player, the free camera) reuses every node of the lane and adds none', () => {
+  // A medal with art (its own background), so a slot's art switches between a medal and a glyph.
+  const medals = [{ ms: 20_000, xuid: 'A', name: 'Double Kill', imageUrl: 'double.png' }]
+  // A and B each die once (B at 0:20, A at 0:40) and come back: one dead stretch in each lane.
+  const life = (slot: number, xuid: string, from: number, to: number) => ({ slot, team: -1, xuid, startFrame: from, endFrame: to, points: [{ t: from, x: 0, y: 0 }, { t: to, x: 1, y: 0 }] })
+  const doc = testReplayDoc({ frameIntervalMs: 1000, tracks: [life(1, 'A', 0, 40), life(1, 'A', 45, 199), life(2, 'B', 0, 20), life(2, 'B', 25, 199)] })
+  const props = (events: unknown, viewpoint: string | null) => ({ ...baseProps(), doc, kills: markKills, medals, viewpoint, events }) as any
+  const { utils } = renderTransport(props(playerEvents('A', markKills, medals, markName), 'A'))
+  const lane = utils.container.querySelector('.bc-tl-lane')!
+  const visible = (selector: string) => [...lane.querySelectorAll(selector)].filter((n) => (n as HTMLElement).style.display !== 'none')
+  const everything = () => [...lane.querySelectorAll('*')]
+  const first = everything()
+  expect(visible('.bc-scrub-mark').length).toBeGreaterThan(1)
+  expect(visible('.bc-lane-art')).toHaveLength(1)
+  // A died once: his dead stretch shows.
+  expect(visible('.bc-tl-dead')).toHaveLength(1)
+  const added: Node[] = []
+  const record = (records: MutationRecord[]) => { for (const r of records) added.push(...r.addedNodes) }
+  const observer = new MutationObserver(record)
+  observer.observe(lane, { childList: true, subtree: true })
+  utils.rerender(<PlayerTransport {...props(matchEvents(markKills, medals, markName), null)} />)
+  expect(screen.getByRole('button', { name: /^Kill: A > Bravo/ })).toBeInTheDocument()
+  expect(visible('.bc-lane-art')).toHaveLength(1)
+  // The free camera has no dead stretches.
+  expect(visible('.bc-tl-dead')).toHaveLength(0)
+  utils.rerender(<PlayerTransport {...props(playerEvents('B', markKills, medals, markName), 'B')} />)
+  expect(screen.getByRole('button', { name: /^Kill: Alpha/ })).toBeInTheDocument()
+  expect(visible('.bc-lane-art')).toHaveLength(0)
+  expect(visible('.bc-tl-dead')).toHaveLength(1)
+  utils.rerender(<PlayerTransport {...props(playerEvents('A', markKills, medals, markName), 'A')} />)
+  expect(visible('.bc-lane-art')).toHaveLength(1)
+  record(observer.takeRecords())
+  observer.disconnect()
+  expect(added).toEqual([])
+  expect(everything()).toEqual(first)
+})
 it('steps to the previous and next event from the bar buttons', () => {
   const onStepEvent = vi.fn()
   renderTransport({ onStepEvent, events: playerEvents('A', markKills, markMedals, markName) })

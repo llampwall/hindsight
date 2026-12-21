@@ -446,6 +446,29 @@ export function PlayerTransport(props: PlayerTransportProps) {
     return [...own, ...timeline.groups.filter((g) => timeline.ledgerOn(g.kind)).map((g) => g.kind)]
   }, [timeline, viewpoint, split, sides])
   const rowKinds = useMemo(() => laneKinds(enabledKinds, laneEvents), [enabledKinds, laneEvents])
+  // The marks any lane can draw at most, whoever is followed: every kill (a player's kills and
+  // deaths are kills of the match), every medal and every checked ledger kind's events. The bar
+  // keeps that many mark nodes from its first draw (`ScrubBar` markPool), so switching who is
+  // followed, or the free camera, paints no new mark.
+  const ledger = timeline?.ledger
+  const ledgerOn = timeline?.ledgerOn
+  const markPool = useMemo(() => {
+    let n = (kills?.length ?? 0) + (medals?.length ?? 0)
+    if (ledger && ledgerOn) for (const e of ledger) if (ledgerOn(e.kind)) n++
+    return n
+  }, [kills, medals, ledger, ledgerOn])
+  // The dead stretches any player's lane draws at most: one per death of the player who died most.
+  const deadPool = useMemo(() => {
+    const deaths = new Map<string, number>()
+    let most = 0
+    for (const k of kills ?? []) {
+      if (!k.victimXuid) continue
+      const n = (deaths.get(k.victimXuid) ?? 0) + 1
+      deaths.set(k.victimXuid, n)
+      if (n > most) most = n
+    }
+    return most + 1
+  }, [kills])
   const rowLabel = (kind: string) => {
     const team = kind.startsWith('kill:') ? sides.find((t) => `kill:${t.key}` === kind) : undefined
     return team ? `Kills: ${team.name}` : kindLabel(kind, timeline)
@@ -579,6 +602,8 @@ export function PlayerTransport(props: PlayerTransportProps) {
           rowInk={rowInk}
           kinds={enabledKinds}
           dead={dead}
+          markPool={markPool}
+          deadPool={deadPool}
           onScrub={props.onScrub}
           onScrubbingChange={props.onScrubbingChange}
           onPickEvent={props.onPickEvent}

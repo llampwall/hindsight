@@ -509,6 +509,46 @@ describe('first-person charms', () => {
     silence.mockRestore()
   })
 
+  it("prepares the charm on every player's weapon model rig too, so any player's follow shows a prepared copy", () => {
+    const { arms, internal, bone, source, silence } = charmRig()
+    const models: Record<string, string> = { p1: 'aaaa0001', p2: 'bbbb0002' }
+    const more = internal as unknown as {
+      armory: unknown
+      rigOf: (xuid: string, key: string) => { file: string } | undefined
+    }
+    more.armory = { weaponModelOf: (xuid: string, key: string) => (key === WEAPON ? models[xuid] ?? null : null) }
+    // Each player's model rig, loaded (the same bones as the default rig): a root with its own charm bone.
+    const modelBones = new Map<string, THREE.Object3D>()
+    for (const xuid of Object.keys(models)) {
+      const file = more.rigOf(xuid, WEAPON)!.file
+      expect(file).toBe(`${WEAPON}@model-${models[xuid]}.glb`)
+      const r = new THREE.Group()
+      const b = new THREE.Object3D()
+      b.name = 'b_r_hand'
+      r.add(b)
+      internal.entries.set(file, { root: r, rig: { file }, parts: new Map() } as { root: THREE.Object3D })
+      modelBones.set(xuid, b)
+    }
+    arms.prepareCharms([source])
+    // Every loaded rig carries one hidden copy: the default rig and each player's model rig.
+    expect(arms.preparedCharmCopies()).toHaveLength(3)
+    for (const b of [bone, ...modelBones.values()]) {
+      expect(b.children).toHaveLength(1)
+      expect(b.children[0].visible).toBe(false)
+    }
+    // Following p2 shows his model rig's prepared copy, and makes none.
+    arms.useCharms(() => ({ key: 'c1', model: source, frame: { p: [0, 0, 0], q: [0, 0, 0, 1] } }))
+    internal.xuid = 'p2'
+    const file = more.rigOf('p2', WEAPON)!.file
+    const entry = internal.entries.get(file)!
+    const prepared = modelBones.get('p2')!.children[0]
+    internal.showCharm({ root: entry.root, rig: { file } }, WEAPON)
+    expect(modelBones.get('p2')!.children).toEqual([prepared])
+    expect(prepared.visible).toBe(true)
+    arms.dispose()
+    silence.mockRestore()
+  })
+
   it('keeps a charm the load did not prepare hidden until its programs link', async () => {
     const { arms, internal, root, bone, source, silence } = charmRig()
     let finish: () => void = () => {}

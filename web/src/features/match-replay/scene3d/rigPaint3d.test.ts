@@ -9,7 +9,7 @@ import { AWAITING_PAINT, bakedRigCopy, needsBakedCopy, RigPaint3d } from './rigP
 import { packAtlas } from './bakedLight'
 import { BakedLight, bakedLightOf, CVW_FIRST_PERSON, cvwFlagsOf } from './bakedLightShader'
 import { CamouflageRig3d } from './camouflageRig3d'
-import { clearLateCompiler, setLateCompiler } from './compileReady3d'
+import { clearCachedCompiler, clearLateCompiler, setCachedCompiler, setLateCompiler } from './compileReady3d'
 import { clearPlayerReflectionVariant, setPlayerReflectionVariant } from './playerProbe3d'
 
 const tick = () => new Promise<void>((r) => setTimeout(r, 0))
@@ -354,6 +354,109 @@ describe('RigPaint3d', () => {
     expect((root.children[2] as THREE.Mesh).material).not.toBe(piece.material)
     expect(disposeWeaponCopy).toHaveBeenCalledOnce()
     paint.changePlayer()
+  })
+
+  describe('programs kept across follow switches', () => {
+    /**
+     * three's program cache as the paint meets it: one program per material name, built when a
+     * compile meets a name nobody uses, released when its last user is disposed.
+     */
+    function programCache() {
+      const users = new Map<string, Set<THREE.Material>>()
+      let built = 0
+      let lateCalls = 0
+      const use = (m: THREE.Material) => {
+        let set = users.get(m.name)
+        if (!set) { users.set(m.name, (set = new Set())); built++ }
+        if (set.has(m)) return
+        const own = set
+        own.add(m)
+        m.addEventListener('dispose', () => { own.delete(m); if (own.size === 0 && users.get(m.name) === own) users.delete(m.name) })
+      }
+      const materialsOf = (object: THREE.Object3D) => {
+        const out: THREE.Material[] = []
+        object.traverse((o) => { if (o instanceof THREE.Mesh) out.push(...(Array.isArray(o.material) ? o.material : [o.material])) })
+        return out
+      }
+      const cached = (object: THREE.Object3D) => {
+        let all = true
+        for (const m of materialsOf(object)) { if (!users.has(m.name)) all = false; use(m) }
+        return all
+      }
+      const late = (object: THREE.Object3D) => { lateCalls++; for (const m of materialsOf(object)) use(m); return Promise.resolve() }
+      return { cached, late, built: () => built, lateCalls: () => lateCalls, alive: (name: string) => users.has(name) }
+    }
+
+    function twoRigs() {
+      const a = armRig(), b = armRig()
+      a.material.name = 'A'
+      b.material.name = 'B'
+      const coats = new Map([['a', coatFor(a.material)], ['b', coatFor(b.material)]])
+      const paint = paintFor(a.root, armoryFor({} as Dress).armory, { coat: (f: string) => coats.get(f) } as unknown as RigPreparation3d)
+      return { a, b, coats, paint }
+    }
+
+    const shownOf = (root: THREE.Object3D) => (root.children[0] as THREE.Mesh).material as THREE.Material
+
+    it("two follow switches in a row keep rig B's old copies until B's own paint is on, so nothing is built again", async () => {
+      const cache = programCache()
+      setCachedCompiler(cache.cached)
+      setLateCompiler(cache.late)
+      try {
+        const { a, b, paint } = twoRigs()
+        paint.refresh('a', a.root)
+        paint.refresh('b', b.root)
+        await tick()
+        expect(cache.built()).toBe(2)
+        for (let i = 0; i < 2; i++) {
+          const oldB = shownOf(b.root)
+          const disposeB = vi.spyOn(oldB, 'dispose')
+          paint.changePlayer()
+          paint.refresh('a', a.root)
+          // Rig A's paint is on; rig B is still unpainted: its old copy (and its program) stays.
+          expect(disposeB).not.toHaveBeenCalled()
+          expect(cache.alive('B')).toBe(true)
+          paint.refresh('b', b.root)
+          expect(disposeB).toHaveBeenCalledOnce()
+          expect(paint.busy()).toBe(false)
+        }
+        expect(cache.built()).toBe(2)
+      } finally {
+        clearCachedCompiler(cache.cached)
+        clearLateCompiler(cache.late)
+      }
+    })
+
+    it('with the programs held at load, a first follow puts the paint on that frame with no compile wait', () => {
+      const cache = programCache()
+      setCachedCompiler(cache.cached)
+      setLateCompiler(cache.late)
+      try {
+        const { a, b, coats, paint } = twoRigs()
+        expect(paint.holdPrograms('a', a.root, coats.get('a')!)).not.toBeNull()
+        expect(paint.holdPrograms('b', b.root, coats.get('b')!)).not.toBeNull()
+        // Held off the rigs: the rigs keep their own materials, the copies are kept.
+        expect(shownOf(a.root)).toBe(a.material)
+        expect(paint.heldCopies('a')).toHaveLength(1)
+        expect(paint.holdPrograms('a', a.root, coats.get('a')!)).toBeNull()
+        const lateAtLoad = cache.lateCalls()
+        expect(cache.built()).toBe(2)
+        // The first follow: both rigs painted on the spot, nothing linked or built.
+        paint.refresh('a', a.root)
+        paint.refresh('b', b.root)
+        expect(paint.sourceMaterial(shownOf(a.root))).toBe(a.material)
+        expect(shownOf(a.root)).not.toBe(a.material)
+        expect(shownOf(b.root)).not.toBe(b.material)
+        expect(paint.busy()).toBe(false)
+        expect(cache.lateCalls()).toBe(lateAtLoad)
+        expect(cache.built()).toBe(2)
+        paint.dispose()
+        expect(paint.heldCopies('a')).toHaveLength(0)
+      } finally {
+        clearCachedCompiler(cache.cached)
+        clearLateCompiler(cache.late)
+      }
+    })
   })
 
   it('puts the painted copies on only once their programs are linked, the shown materials kept meanwhile', async () => {
