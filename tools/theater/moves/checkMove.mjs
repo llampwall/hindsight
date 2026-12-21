@@ -14,7 +14,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { takeOpt } from '../toolMoves.mjs'
-import { LOCKFILE_CHECK, STEPS, changedFiles, checkCode, checkTable, classify, commandLine, commandsFor, docsOutcome, goAbsentReason, goPackages, lockfileDisagreement, nodeTestFiles, parseSkip, resolveBase, sameText, skipReason, tail } from '../checkLib.mjs'
+import { LOCKFILE_CHECK, STEPS, changedFiles, checkCode, checkTable, classify, commandLine, commandsFor, docsOutcome, findingsMissing, goAbsentReason, goPackages, lockfileDisagreement, nodeTestFiles, parseSkip, resolveBase, sameText, skipReason, tail } from '../checkLib.mjs'
 
 const USAGE = 'check [--base <ref>] [--go-run \'<test names>\'] [--skip tsc,vitest,docs,node,go] [--committed] [--keep-docs]'
 
@@ -97,6 +97,12 @@ export default [
       const c = classify(changed.files, exists)
       const goMods = goPackages(c.goFiles, (dir) => exists(path.posix.join(dir, 'go.mod')), (dir) => {
         try { return fs.readdirSync(path.join(root, dir)).some((n) => n.endsWith('.go') && !n.endsWith('_test.go')) } catch { return false }
+      }, (dir) => {
+        // The package clause of its first non-test .go file.
+        try {
+          const name = fs.readdirSync(path.join(root, dir)).find((n) => n.endsWith('.go') && !n.endsWith('_test.go'))
+          return name ? /^package main\b/m.test(fs.readFileSync(path.join(root, dir, name), 'utf8')) : false
+        } catch { return false }
       })
       console.log(`checkout ${root}`)
       console.log(`base ${base.sha.slice(0, 12)} (${base.how})${committedOnly ? ', committed changes only' : ', plus uncommitted changes'}`)
@@ -149,9 +155,17 @@ export default [
           const pkgs = goMods.flatMap((m) => m.pkgs.map((p) => (m.module ? `${m.module}:${p}` : p)))
           if (!failed) why = `${pkgs.join(' ')}${goRun ? ` (tests -run ${goRun})` : ' (no tests: pass --go-run <names>)'}`
           const decoding = goMods.flatMap((m) => m.decoding)
-          if (decoding.length) {
-            console.log(`  REMINDER game-decoding code (${decoding.join(', ')}): its commit needs a Library-Finding: trailer`)
-            why += '; needs a Library-Finding: trailer'
+          // On a merge the commits it brings in carry their own trailers: only those without one count.
+          const merged = git(['rev-parse', '--verify', '--quiet', 'HEAD^2']).code === 0
+          const bodies = merged
+            ? git(['log', '--no-merges', '--format=%H%x1f%B%x1e', 'HEAD^1..HEAD', '--', ...decoding]).out.split('\x1e').map((s) => s.trim()).filter(Boolean).map((s) => { const [sha, body = ''] = s.split('\x1f'); return { sha, body } })
+            : null
+          const missing = merged ? findingsMissing(bodies) : null
+          if (decoding.length && merged && missing.length === 0) console.log(`  game-decoding code (${decoding.join(', ')}): every merged commit touching it carries a Library-Finding: trailer`)
+          else if (decoding.length) {
+            const who = merged ? `merged commit(s) ${missing.map((c) => c.sha.slice(0, 9)).join(', ')} lack` : 'its commit needs'
+            console.log(`  REMINDER game-decoding code (${decoding.join(', ')}): ${who} a Library-Finding: trailer`)
+            why += merged ? `; ${missing.length} merged commit(s) lack a Library-Finding: trailer` : '; needs a Library-Finding: trailer'
           }
         }
         rows.push({ step, result: failed ? 'FAIL' : 'PASS', ms: Date.now() - t0, why })

@@ -46,7 +46,7 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 | `layer` | `<name \| drawer label words> <on\|off>` | sets one layer (its kebab name, or the drawer label's words: "shot lines", "Team outline") and reads it back | reads the layer back from the page's registry and exits 7 when it does not hold (a layer that needs something the match lacks cannot be turned on); 6 when the registry knows the name but this build does not list it (the build is older than it); 1 for an unknown name, naming the choices | app |
 | `clean` | `[restore]` | the picture only: every hud, overlay, aid and chrome layer off (post passes kept; the page chrome off is UI hidden: header, buttons and timeline), printing what it turned off; `clean restore` puts back the snapshot it took | reads every layer back: exit 7 naming any non-post layer still on; `clean restore` exits 2 when no clean is held (window.__it3dLayers.cleanSnapshot) and 7 when a layer does not read as before the clean | app |
 | `aid` | `[name on\|off \| off]` | lists the analysis aids' states, sets one by its name or the drawer's label words, or `off` resets all to their defaults | reads each aid back from the page's layer registry (group aid): exit 7 when a set or the reset does not hold, 1 for an unknown aid | app |
-| `defaults` | `[on\|off\|layers] [--resolution <native\|1440p\|1080p>] [--fov <deg, 104>]` | checks the app runs on its own defaults; `on` pins resolution and fov to measurement defaults (reloads), `off` restores (reloads); `layers` puts every layer back to its default, live | with no word, exit 7 naming each stored setting other than resolution and fov; `layers` reads every layer back and exits 7 naming one not on its default (no reload) | app |
+| `defaults` | `[on\|off [--reload]\|layers] [--resolution <native\|1440p\|1080p>] [--fov <deg, 104>]` | checks the app runs on its own defaults; `on` pins resolution and fov to measurement defaults (reloads), `off` writes the backup back and reads every setting back against it, with no reload unless --reload; `layers` puts every layer back to its default, live | with no word, exit 7 naming each stored setting other than resolution and fov; `off` prints RESTORED, or NOT RESTORED naming each setting that differs from the backup and exits 7, keeping the backup (removed only after a read-back matched it); `layers` reads every layer back and exits 7 naming one not on its default (no reload) | app |
 
 ## act: real input on the page, and page scripting
 
@@ -308,7 +308,10 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
                                                       up the stored settings, clears them, sets only the
                                                       resolution (1080p) and fov (104), skips the Halo files for
                                                       the page session, reloads and reopens the match;
-                                                      `off` restores them (an app restart restores too)
+                                                      `off` writes the backup back, reads every stored setting
+                                                      back against it: RESTORED, or NOT RESTORED (exit 7) naming
+                                                      each one and keeping the backup; no reload, so the page
+                                                      applies them at its next load (--reload: reload now, bounded)
   node tools/theater.mjs defaults layers              every layer (`layers`) back to its default through its own
                                                       store, live, NO reload; prints each change, exit 7 if one does not hold
 ```

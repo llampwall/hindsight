@@ -20,7 +20,7 @@ import * as registry from './theater/registry.mjs'
 import { dataRoot } from './theater/gaps.mjs'
 import { slotGate } from './theater/slotLib.mjs'
 import { hooksCheckJs, missingHookLine } from './theater/hooksLib.mjs'
-import { storedOffDefaults } from './theater/defaultsLib.mjs'
+import { restoreDiff, restoreLine, storedOffDefaults } from './theater/defaultsLib.mjs'
 import { LINKS_EXPR, SLOW_FIRST_DRAW_MS, firstDrawLine, GEN_LINK_EXPR, genLinkLine, PROGRAM_LINK_EXPR, programLinkLine, lateNote as lateNoteOf, soundNote as soundNoteOf } from './theater/notes.mjs'
 import { validatePriority, priorityConstant, priorityClassName, descendantPids, priorityReportLine, parsePidPpidNameRows, findHostPid, isBusy } from './priorityLib.mjs'
 
@@ -1912,7 +1912,9 @@ switch (cmd) {
       await send('Page.reload', { ignoreCache: false })
       await Promise.race([loaded, new Promise((r) => setTimeout(r, 30000))])
       if (!matchId) return 0
-      const r = spawnSync(process.execPath, [path.join(here, 'open-match.mjs'), matchId, '--port', String(port)], { windowsHide: true, stdio: 'inherit' })
+      // Bounded: open-match has its own exits, and this cap stops a reopen that never answers.
+      const r = spawnSync(process.execPath, [path.join(here, 'open-match.mjs'), matchId, '--port', String(port)], { windowsHide: true, stdio: 'inherit', timeout: 300000 })
+      if (r.error?.code === 'ETIMEDOUT') { console.log('FAIL the reopen did not finish within 300 s; the settings are written, the match is not reopened'); return 4 }
       return r.status ?? 1
     }
     if (sub === 'layers') {
@@ -1960,23 +1962,41 @@ switch (cmd) {
       process.exit(status)
     }
     if (sub === 'off') {
-      const matchId = await evaluate('window.__it3dState?.matchId ?? null')
-      const n = await evaluate(`(() => {
+      // Write the backup back, read every stored setting back against it, and return: no reload
+      // (a reload into an open match is what hung), so the page picks them up at its next load
+      // (`--reload` asks for one, bounded). The backup (page and file) is removed only after a
+      // read-back matched it; a mismatch keeps both and exits 7 naming each setting.
+      const file = path.join(os.tmpdir(), 'hindsight-prefs-backup.json')
+      const pageBackup = await evaluate(`localStorage.getItem('${BACKUP}')`)
+      let fileBackup = null
+      try { fileBackup = fs.readFileSync(file, 'utf8') } catch {}
+      const raw = pageBackup ?? fileBackup
+      if (raw === null) {
+        await evaluate(`sessionStorage.removeItem('${FLAG}')`)
+        done('DEFAULTS off: no backup on the page or in the backup file; nothing was changed')
+      }
+      let backup
+      try { backup = JSON.parse(raw) } catch (e) { fail(2, `DEFAULTS off: the backup does not parse (${e.message}); nothing was changed`) }
+      const stored = await evaluate(`(() => {
         sessionStorage.removeItem('${FLAG}')
-        const b = localStorage.getItem('${BACKUP}')
-        if (b === null) return null
         for (const k of Object.keys(window.__it3dPrefs.stored())) localStorage.removeItem(k)
-        const saved = JSON.parse(b)
-        for (const [k, v] of Object.entries(saved)) localStorage.setItem(k, v)
-        localStorage.removeItem('${BACKUP}')
-        return Object.keys(saved).length
+        for (const [k, v] of Object.entries(${JSON.stringify(backup)})) localStorage.setItem(k, v)
+        return window.__it3dPrefs.stored()
       })()`)
-      console.log(n === null ? 'DEFAULTS off: no backup on the page (nothing was cleared); reloading' : `DEFAULTS off: ${n} stored settings restored; reloading`)
+      const diff = restoreDiff(backup, stored)
+      const line = restoreLine(diff, Object.keys(backup).length)
+      if (diff.length) fail(7, `DEFAULTS off: ${line} (the backup is kept${pageBackup === null ? ', from the backup file' : ''})`)
+      await evaluate(`localStorage.removeItem('${BACKUP}')`)
+      try { fs.rmSync(file, { force: true }) } catch {}
+      console.log(`DEFAULTS off: ${line}${pageBackup === null ? ' (from the backup file)' : ''}`)
+      if (!rest.includes('--reload')) done('the page applies them at its next load (pass --reload to reload now)')
+      const matchId = await evaluate('window.__it3dState?.matchId ?? null')
+      console.log(`reloading${matchId ? ` into match ${matchId}` : ''} (bounded)`)
       const status = await reloadAndReopen(matchId)
       cdp.close()
       process.exit(status)
     }
-    fail(1, 'defaults [on|off] [--resolution <native|1440p|1080p>]')
+    fail(1, 'defaults [on|off [--reload]|layers] [--resolution <native|1440p|1080p>]')
   }
   case 'links': {
     if (briefOpt) {

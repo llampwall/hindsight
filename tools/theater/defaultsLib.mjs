@@ -11,3 +11,21 @@ export const DEFAULTS_SET = new Set(['replay-3d-resolution', 'replay-3d-fov'])
 export function storedOffDefaults(stored) {
   return Object.entries(stored ?? {}).filter(([k]) => !DEFAULTS_SET.has(k)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
 }
+
+/**
+ * restoreDiff: the settings a restore did not put back, read against the backup it restored:
+ * [{ key, want, got }] for every key whose stored value differs (null where absent), sorted. Empty
+ * when the page's stored settings are exactly the backup.
+ */
+export function restoreDiff(backup, stored) {
+  const want = backup ?? {}
+  const got = stored ?? {}
+  const keys = [...new Set([...Object.keys(want), ...Object.keys(got)])].sort()
+  return keys.filter((k) => (want[k] ?? null) !== (got[k] ?? null)).map((k) => ({ key: k, want: want[k] ?? null, got: got[k] ?? null }))
+}
+
+/** restoreLine: RESTORED with the count, or NOT RESTORED naming each setting that differs. */
+export function restoreLine(diff, count) {
+  if (!diff.length) return `RESTORED ${count} stored setting(s), read back against the backup`
+  return `NOT RESTORED: ${diff.map((d) => `${d.key} is ${d.got ?? 'unset'}, backup ${d.want ?? 'unset'}`).join('; ')}`
+}
