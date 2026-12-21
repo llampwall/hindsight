@@ -5,7 +5,8 @@ import * as THREE from 'three'
 import type { Dress, SpartanArmory } from './armory3d'
 import type { Coat } from './armorCoat3d'
 import type { RigPreparation3d } from './rigPreparation3d'
-import { AWAITING_PAINT, bakedRigCopy, needsBakedCopy, RigPaint3d } from './rigPaint3d'
+import { AWAITING_PAINT, bakedRigCopy, needsBakedCopy, programSignature, RigPaint3d } from './rigPaint3d'
+import { attachPiece } from './armPieces3d'
 import { packAtlas } from './bakedLight'
 import { BakedLight, bakedLightOf, CVW_FIRST_PERSON, cvwFlagsOf } from './bakedLightShader'
 import { CamouflageRig3d } from './camouflageRig3d'
@@ -456,6 +457,105 @@ describe('RigPaint3d', () => {
         clearCachedCompiler(cache.cached)
         clearLateCompiler(cache.late)
       }
+    })
+
+    /** three's program cache keyed as three keys it: by each drawn part's signature (`programSignature`). */
+    function signatureCache() {
+      const users = new Map<string, Set<THREE.Material>>()
+      let built = 0
+      let lateCalls = 0
+      const use = (mesh: THREE.Mesh, m: THREE.Material): boolean => {
+        const key = programSignature(mesh, m)
+        let set = users.get(key)
+        const fresh = !set
+        if (!set) { users.set(key, (set = new Set())); built++ }
+        if (!set.has(m)) {
+          const own = set
+          own.add(m)
+          m.addEventListener('dispose', () => { own.delete(m); if (own.size === 0 && users.get(key) === own) users.delete(key) })
+        }
+        return !fresh
+      }
+      const each = (object: THREE.Object3D, f: (mesh: THREE.Mesh, m: THREE.Material) => void) => object.traverse((o) => {
+        if (o instanceof THREE.Mesh) for (const m of Array.isArray(o.material) ? o.material : [o.material]) f(o, m)
+      })
+      const cached = (object: THREE.Object3D) => { let all = true; each(object, (mesh, m) => { if (!use(mesh, m)) all = false }); return all }
+      const late = (object: THREE.Object3D) => { lateCalls++; each(object, (mesh, m) => { use(mesh, m) }); return Promise.resolve() }
+      return { cached, late, built: () => built, lateCalls: () => lateCalls }
+    }
+
+    /** An arm piece's scene: one skinned mesh on bone `b0`, its paintable material with or without a normal map. */
+    function pieceScene(normalMap: boolean): { scene: THREE.Group; material: THREE.MeshStandardMaterial } {
+      const material = new THREE.MeshStandardMaterial({ normalMap: normalMap ? new THREE.Texture() : null })
+      material.userData.surfaceBrute = {}
+      material.userData.style = {}
+      const bone = new THREE.Bone()
+      bone.name = 'b0'
+      const mesh = new THREE.SkinnedMesh(new THREE.BoxGeometry(), material)
+      mesh.add(bone)
+      mesh.bind(new THREE.Skeleton([bone]))
+      const scene = new THREE.Group()
+      scene.add(mesh)
+      return { scene, material }
+    }
+
+    it("two players whose pieces build different programs are both held at load: entering either compiles nothing", async () => {
+      const cache = signatureCache()
+      setCachedCompiler(cache.cached)
+      setLateCompiler(cache.late)
+      try {
+        const rig = armRig()
+        const bone = new THREE.Bone()
+        bone.name = 'b0'
+        rig.root.add(bone)
+        const first = pieceScene(true)
+        const second = pieceScene(false)
+        const third = pieceScene(false) // the second's signature: covered by it, never bound
+        const coatOf = (piece: THREE.Material): Coat => new Map([...coatFor(rig.material), ...coatFor(piece)])
+        const all: Coat = new Map([...coatOf(first.material), ...coatOf(second.material), ...coatOf(third.material)])
+        let current: Coat | null = null
+        const paint = paintFor(rig.root, armoryFor({} as Dress).armory, { coat: () => current, abandon: () => {} } as unknown as RigPreparation3d)
+        const children = rig.root.children.length
+        await paint.holdPrograms('rig', rig.root, all, [first.scene, second.scene, third.scene])
+        // The rig, the first's piece (normal map) and the second's (none): three part programs.
+        expect(paint.heldSignatures('rig')).toBe(3)
+        expect(rig.root.children).toHaveLength(children)
+        expect(rig.material).toBe(shownOf(rig.root))
+        const builtAtLoad = cache.built()
+        const lateAtLoad = cache.lateCalls()
+        expect(builtAtLoad).toBe(3)
+        for (const player of [second, first, third]) {
+          paint.changePlayer()
+          const placed = attachPiece(player.scene, rig.root)
+          for (const mesh of placed) rig.root.add(mesh)
+          current = coatOf(player.material)
+          paint.refresh('rig', rig.root)
+          expect(paint.sourceMaterial(placed[0].material as THREE.Material)).toBe(player.material)
+          expect(placed[0].material).not.toBe(player.material)
+          expect(paint.busy()).toBe(false)
+          expect(cache.lateCalls()).toBe(lateAtLoad)
+          expect(cache.built()).toBe(builtAtLoad)
+          for (const mesh of placed) mesh.removeFromParent()
+        }
+      } finally {
+        clearCachedCompiler(cache.cached)
+        clearLateCompiler(cache.late)
+      }
+    })
+
+    it('programSignature: a normal map, skinning or another vertex layout is another program; the paint and the texture are not', () => {
+      const geometry = new THREE.BoxGeometry()
+      const plain = new THREE.MeshStandardMaterial()
+      const mesh = new THREE.Mesh(geometry, plain)
+      const sign = (m: THREE.Material, on: THREE.Mesh = mesh) => programSignature(on, m)
+      expect(sign(new THREE.MeshStandardMaterial({ roughness: 0.2, color: 0xff0000 }))).toBe(sign(plain))
+      expect(sign(new THREE.MeshStandardMaterial({ normalMap: new THREE.Texture() }))).toBe(sign(new THREE.MeshStandardMaterial({ normalMap: new THREE.Texture() })))
+      expect(sign(new THREE.MeshStandardMaterial({ normalMap: new THREE.Texture() }))).not.toBe(sign(plain))
+      expect(sign(plain, new THREE.SkinnedMesh(geometry, plain))).not.toBe(sign(plain))
+      const tangents = geometry.clone()
+      tangents.setAttribute('tangent', new THREE.BufferAttribute(new Float32Array(tangents.getAttribute('position').count * 4), 4))
+      expect(sign(plain, new THREE.Mesh(tangents, plain))).not.toBe(sign(plain))
+      expect(sign(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide }))).not.toBe(sign(plain))
     })
   })
 

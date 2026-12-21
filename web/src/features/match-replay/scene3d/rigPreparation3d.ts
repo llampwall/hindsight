@@ -52,6 +52,9 @@ export interface SourcePreparation {
 
 interface Item { xuid: string; file: string }
 
+/** A player's prepared paint of one rig: the coat and his arm pieces' scenes (`RigPreparation3d.prepared`). */
+export interface PreparedPaint { coat: Coat; pieces: readonly THREE.Object3D[] }
+
 /**
  * The live scene's preparation, read over CDP (`theater.mjs eval "JSON.stringify(window.__it3dRigPrep)"`):
  * the players known, the armored ones planned, the (player, rig) coats prepared and still queued,
@@ -73,7 +76,7 @@ const idle = (run: () => void): void => {
 export class RigPreparation3d {
   private readonly source: SourcePreparation
   /** By player, then rig file: the coat and the dress it was computed for. */
-  private readonly coats = new Map<string, Map<string, { coat: Coat; dress: Dress }>>()
+  private readonly coats = new Map<string, Map<string, { coat: Coat; dress: Dress; pieces: THREE.Object3D[] }>>()
   private queue: Item[] = []
   private running = false
   private current: Item | null = null
@@ -97,16 +100,19 @@ export class RigPreparation3d {
   }
 
   /**
-   * anyCoat: a coat prepared for rig file `file`, whichever player's (still his current dress),
-   * null with none: the paint's programs are the same for every player (`RigPaint3d.holdPrograms`).
+   * prepared: every player's prepared paint of rig file `file` (still his current dress): his coat
+   * and the scenes of the arm pieces it covers. The paint is uniforms only, but each player's pieces
+   * are their own meshes and materials, and those decide the programs (`programSignature`):
+   * `RigPaint3d.holdPrograms` holds one copy per distinct one at load.
    */
-  anyCoat(file: string): Coat | null {
+  prepared(file: string): PreparedPaint[] {
     const armory = this.source.armory()
+    const out: PreparedPaint[] = []
     for (const [xuid, byFile] of this.coats) {
       const e = byFile.get(file)
-      if (e && armory?.dress(xuid) === e.dress) return e.coat
+      if (e && armory?.dress(xuid) === e.dress) out.push({ coat: e.coat, pieces: e.pieces })
     }
-    return null
+    return out
   }
 
   /**
@@ -215,11 +221,13 @@ export class RigPreparation3d {
     }
     if (!dress) return
     const materials = [...this.source.materialsFor(file)]
+    const pieces: THREE.Object3D[] = []
     const index = await this.source.armIndex()
     if (index) {
       const scenes = await Promise.all(armPlan(index, armory.regions(xuid)).map((p) => this.source.piece(p.file)))
       for (const scene of scenes) {
         if (!scene) continue
+        pieces.push(scene)
         for (const m of this.source.pieceMaterials?.(scene) ?? []) if (!materials.includes(m)) materials.push(m)
       }
     }
@@ -227,7 +235,7 @@ export class RigPreparation3d {
     if (!coat || generation !== this.generation) return
     let byFile = this.coats.get(xuid)
     if (!byFile) { byFile = new Map(); this.coats.set(xuid, byFile) }
-    byFile.set(file, { coat, dress })
+    byFile.set(file, { coat, dress, pieces })
     rigPrepStats.prepared++
   }
 }

@@ -18,7 +18,8 @@
  * the whole rig takes the map's baked light, CVW and k, linked before it goes on.
  */
 import * as THREE from 'three'
-import { compileIfCached, compileLate } from './compileReady3d'
+import { compileIfCached, compileLate, drawLate } from './compileReady3d'
+import { attachSkinned } from './armPieces3d'
 import { ownMaterialsUnder } from './fpDepth3d'
 import { measureSince, now } from './perf3d'
 import type { LoadGate } from './loadGate3d'
@@ -110,6 +111,8 @@ export class RigPaint3d {
   private readonly retired = new Map<string, THREE.Material[]>()
   /** One painted copy set per rig file, kept off the rigs so their programs stay linked (`holdPrograms`). */
   private readonly held = new Map<string, THREE.Material[]>()
+  /** By rig file, the distinct part programs its hold covers (`heldSignatures`). */
+  private readonly heldSigns = new Map<string, number>()
 
   constructor(source: SourcePaint) {
     this.source = source
@@ -433,24 +436,52 @@ export class RigPaint3d {
   }
 
   /**
-   * holdPrograms: THE PROGRAMS A FIRST FOLLOW NEEDS, MADE AT LOAD. One painted copy set of rig
-   * `file` (any armored player's prepared `coat`: the paint is uniforms only, `armorMaterial`'s one
-   * program key, so every player's copies of this rig take the same programs), linked for the
-   * load's warm-up (its `stateCompiles`) in the states `apply` links: opaque, cloaked when the match
-   * has camo, and under the level probe variant. The copies stay off the rig and are kept for the
-   * session, so three never releases their programs and a follow's `compileIfCached` finds them
-   * all: before, nothing painted a rig until someone was followed in first person, and every first
-   * entry built its programs on the main thread, then waited on their link (`fp-paint`, 6.8 to 10 s
-   * on Live Fire, 2026-12-20). Null when the rig is already held or nothing links.
+   * holdPrograms: THE PROGRAMS A FOLLOW NEEDS, MADE AT LOAD. Painted copies of rig `file` linked for
+   * the load's warm-up (its `stateCompiles`) in the states `apply` links: opaque, cloaked when the
+   * match has camo, and under the level probe variant; then drawn once (`drawLate`), so a follow's
+   * first draw does not build the draw's D3D executable either. The copies stay off the rig and are
+   * kept for the session, so three never releases their programs and a follow's `compileIfCached`
+   * finds them all: before, nothing painted a rig until someone was followed in first person, and
+   * every first entry built its programs on the main thread, then waited on their link (`fp-paint`,
+   * 6.8 to 10 s on Live Fire, 2026-12-20).
+   *
+   * `coat` covers every prepared player (the paint is uniforms only, `armorMaterial`'s one key), but
+   * the program is not the coat's: it is each part's mesh and original material (`programSignature`).
+   * The rig's own parts are the same for every player; each player's arm pieces (`pieces`, every
+   * prepared player's piece scenes) are his own meshes, and a hold from ONE player's coat left every
+   * other player's piece programs to his first entry (a second player's entry built them on the main
+   * thread, `fp-paint` 1793 ms, Live Fire 2026-12-20). So one piece mesh per signature the rig does
+   * not already cover is bound to the rig for the hold (`attachSkinned`) and taken off after.
+   * Null when the rig is already held or nothing links.
    */
-  holdPrograms(file: string, root: THREE.Object3D, coat: Coat): Promise<void> | null {
+  holdPrograms(file: string, root: THREE.Object3D, coat: Coat, pieces: readonly THREE.Object3D[] = []): Promise<void> | null {
     if (this.held.has(file) || coat.size === 0) return null
+    const covered = new Set<string>()
+    const keysOf = (mesh: THREE.Mesh) => (Array.isArray(mesh.material) ? mesh.material : [mesh.material])
+      .map((m) => { const original = this.sourceMaterial(m); return `${coat.has(original) ? 'paint' : 'own'}#${programSignature(mesh, original)}` })
+    root.traverse((object) => {
+      if (object instanceof THREE.Mesh && !ownMaterialsUnder(object)) for (const key of keysOf(object)) covered.add(key)
+    })
+    const bound: THREE.SkinnedMesh[] = []
+    for (const scene of pieces) {
+      scene.traverse((object) => {
+        if (!(object instanceof THREE.SkinnedMesh)) return
+        const keys = keysOf(object)
+        if (keys.every((k) => covered.has(k))) return
+        const mesh = attachSkinned(object, root)
+        if (!mesh) return
+        for (const k of keys) covered.add(k)
+        bound.push(mesh)
+      })
+    }
+    for (const mesh of bound) root.add(mesh)
     const rig: PaintedRig = { file, root, copies: new Map() }
-    const { before } = this.build(rig, coat)
+    const { before, after } = this.build(rig, coat)
     const copies = [...rig.copies.keys()]
     // Off the shown rig's bookkeeping: these never go on a rig (`paintedMaterials`, `sourceMaterial`).
     for (const copy of copies) this.copies.delete(copy)
     this.held.set(file, copies)
+    this.heldSigns.set(file, covered.size)
     const cloakable = this.source.cloakable?.() ?? false
     const all: (Promise<void> | null)[] = [compileLate(root), this.compileCloakedOnce(root, cloakable)]
     const variant = playerReflectionVariant()
@@ -462,17 +493,45 @@ export class RigPaint3d {
       })
     }
     for (const [object, material] of before) object.material = material
+    // The compiles took their programs at the call: the bound pieces leave the rig now, and come
+    // back for the draw only.
+    for (const mesh of bound) mesh.removeFromParent()
     const linking = all.filter((p): p is Promise<void> => p !== null)
-    return linking.length > 0 ? Promise.all(linking).then(() => undefined) : null
+    const release = () => { for (const mesh of bound) mesh.skeleton.dispose() }
+    if (linking.length === 0) { release(); return null }
+    return Promise.all(linking).then(() => {
+      try { if (this.held.get(file) === copies) this.drawHeld(root, after, bound) } finally { release() }
+    })
+  }
+
+  /**
+   * drawHeld draws a held copy set once on its rig (`drawLate`: the scene's lights, one pixel, every
+   * other object hidden): the parts shown, the copies on and the bound pieces back for that draw,
+   * all put back as they were after.
+   */
+  private drawHeld(root: THREE.Object3D, after: readonly [THREE.Mesh, THREE.Material | THREE.Material[]][], bound: readonly THREE.SkinnedMesh[]): void {
+    for (const mesh of bound) root.add(mesh)
+    const restore = after.map(([mesh]) => [mesh, mesh.material, mesh.visible] as const)
+    try {
+      for (const [mesh, material] of after) { mesh.material = material; mesh.visible = true }
+      drawLate(after.map(([mesh]) => mesh))
+    } finally {
+      for (const [mesh, material, visible] of restore) { mesh.material = material; mesh.visible = visible }
+      for (const mesh of bound) mesh.removeFromParent()
+    }
   }
 
   /** heldCopies: the copies `holdPrograms` keeps for rig `file` (none: an empty list). */
   heldCopies(file: string): readonly THREE.Material[] { return this.held.get(file) ?? [] }
 
+  /** heldSignatures: how many distinct part programs (`programSignature`) the hold of rig `file` covers. */
+  heldSignatures(file: string): number { return this.heldSigns.get(file) ?? 0 }
+
   /** dispose frees the held copies (`holdPrograms`); the view is gone. */
   dispose(): void {
     for (const copies of this.held.values()) for (const copy of copies) copy.dispose()
     this.held.clear()
+    this.heldSigns.clear()
   }
 
   /** applyCopies links `build`'s copies (or finds them cached) and puts them on (`apply`'s second half). */
@@ -598,6 +657,49 @@ export function bakedRigCopy(original: THREE.MeshStandardMaterial, baked: BakedL
   baked.apply(copy)
   setCvwFlags(copy, CVW_FIRST_PERSON)
   return copy
+}
+
+/** The texture slots whose presence and uv channel enter three's program key (r170 `getParameters`). */
+const SIGNATURE_MAPS = [
+  'map', 'alphaMap', 'lightMap', 'aoMap', 'bumpMap', 'normalMap', 'displacementMap', 'emissiveMap', 'metalnessMap',
+  'roughnessMap', 'envMap', 'clearcoatMap', 'clearcoatNormalMap', 'clearcoatRoughnessMap', 'iridescenceMap',
+  'iridescenceThicknessMap', 'sheenColorMap', 'sheenRoughnessMap', 'specularIntensityMap', 'specularColorMap',
+  'transmissionMap', 'thicknessMap', 'anisotropyMap',
+] as const
+/** The physical lobes three switches on by a value above zero. */
+const SIGNATURE_LOBES = ['clearcoat', 'iridescence', 'sheen', 'transmission', 'anisotropy', 'dispersion'] as const
+
+/**
+ * programSignature: what of a rig part (`mesh` drawing `material`, the ORIGINAL: its painted or baked
+ * copy is made from it the same way for every player) decides the program three builds for its copy
+ * and the draw's vertex layout, from three r170's program key (`WebGLPrograms.getParameters` /
+ * `getProgramCacheKey`): the material's type, own key and defines, which texture slots it fills and
+ * on which uv channel, its normal map type, side, blending, alpha test/hash, vertex colors, flat
+ * shading, fog, tone mapping, dithering and physical lobes; the mesh's skinning, instancing and
+ * morph targets; and the geometry's attributes (tangents, uv1-3, color size). The paint itself is
+ * uniforms (`armorMaterial`) and the scene's lights, probe and output are the same for every part,
+ * so two parts with one signature share their programs. Never a texture's or a paint's identity.
+ */
+export function programSignature(mesh: THREE.Mesh, material: THREE.Material): string {
+  const m = material as unknown as Record<string, unknown>
+  const geometry = mesh.geometry
+  const parts: unknown[] = [material.type, material.customProgramCacheKey(), JSON.stringify(material.defines ?? {})]
+  for (const slot of SIGNATURE_MAPS) {
+    const texture = m[slot] as THREE.Texture | null | undefined
+    parts.push(texture ? `${slot}@${texture.channel}` : '')
+  }
+  for (const lobe of SIGNATURE_LOBES) parts.push((Number(m[lobe]) || 0) > 0)
+  parts.push(
+    m.normalMapType, material.side, material.transparent, material.blending, material.alphaTest > 0, material.alphaHash,
+    material.alphaToCoverage, material.vertexColors, m.flatShading, material.premultipliedAlpha, material.dithering,
+    m.fog, material.toneMapped, m.wireframe,
+    (mesh as THREE.SkinnedMesh).isSkinnedMesh === true, (mesh as THREE.InstancedMesh).isInstancedMesh === true,
+    (mesh as { isBatchedMesh?: boolean }).isBatchedMesh === true, mesh.receiveShadow,
+    Object.keys(geometry.morphAttributes).sort().map((k) => `${k}${geometry.morphAttributes[k].length}`).join('+'),
+    geometry.morphTargetsRelative,
+    Object.keys(geometry.attributes).sort().map((k) => `${k}${geometry.getAttribute(k).itemSize}`).join('+'),
+  )
+  return parts.join('|')
 }
 
 /**
