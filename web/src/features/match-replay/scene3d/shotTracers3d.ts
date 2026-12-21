@@ -59,7 +59,7 @@
  * first S7 shot draws without a late link.
  */
 import * as THREE from 'three'
-import { compileLate, warmKeepers } from './compileReady3d'
+import { compileLate, linkThenShow, warmDrawn, warmKeepers } from './compileReady3d'
 import type { EffectFiles } from './particleDraw3d'
 import { drawOnce } from './singlePass3d'
 import { markLive } from './liveUpload3d'
@@ -293,6 +293,8 @@ export class ShotTracers {
   /** Never drawn: holds the ribbon program linked between plays (as `Contrails.keeper`). */
   readonly keeper: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>
   private keeperCompiled = false
+  /** Each prepared tracer's warm ribbon (`warmRibbon`), never shown. */
+  private readonly warm = new Map<ShotTracer, { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>; ready: boolean }>()
 
   constructor(root: THREE.Object3D) {
     this.root = root
@@ -309,11 +311,41 @@ export class ShotTracers {
     if (!this.keeperCompiled) this.keeperCompiled = compileLate(this.keeper) !== null
   }
 
-  /** prepare starts reading tracer `t`'s bitmap (at load, so the first shot has it). */
+  /**
+   * prepare starts reading tracer `t`'s bitmap (at load, so the first shot has it) and makes its warm
+   * ribbon (`warmRibbon`).
+   */
   prepare(t: ShotTracer, files: EffectFiles): void {
     this.holdProgram()
-    if (t.texture?.file) files.texture(t.texture.file, t.texture.srgb)
-    if (t.palette?.file) files.texture(t.palette.file, t.palette.srgb)
+    this.warmRibbon(t, files)
+  }
+
+  /**
+   * warmRibbon: one hidden ribbon per tracer, in its plays' own material state, under the layer's root
+   * and in `warmDrawn`, so the warm-up draws it into every target format a play meets (the composer's
+   * buffers and the exposure meter's 192x108 float target). The keeper alone left the play's ribbon
+   * to meet the meter's format at its first metered frame (Live Fire 0:34, 2026-12-21: 321 ms, the
+   * `shot-tracer < Group < Scene` first draw into the meter). Made at load it is drawn by the warm-up;
+   * made after it (a layer made at first use), it goes through `linkThenShow` (drawn once into both
+   * targets while hidden, LATE POOLS names it) and the tracer waits for it. True once ready.
+   */
+  private warmRibbon(t: ShotTracer, files: EffectFiles): boolean {
+    const had = this.warm.get(t)
+    if (had) return had.ready
+    const map = t.texture?.file ? files.texture(t.texture.file, t.texture.srgb) : null
+    const palette = t.palette?.file ? files.texture(t.palette.file, t.palette.srgb) : null
+    const mesh = new THREE.Mesh(ribbonGeometry(), ribbonMaterial(map, Math.max(1, t.texture?.layers ?? 1), t.alphaBlend, palette, !!t.texture?.mono))
+    mesh.visible = false
+    mesh.frustumCulled = false
+    mesh.renderOrder = 10
+    mesh.name = 'shot-tracer-warm'
+    this.root.add(mesh)
+    warmDrawn.add(mesh)
+    const entry = { mesh, ready: false }
+    this.warm.set(t, entry)
+    // Never shown itself: `show` only marks the tracer's plays drawable.
+    if (linkThenShow(mesh, () => { entry.ready = true }, false, 'shot-tracer')) entry.ready = true
+    return entry.ready
   }
 
   begin(): void {
@@ -343,6 +375,7 @@ export class ShotTracers {
     const life = tracerLifespan(t)
     const span = tracerSpan(length, speed, age - (t.delay?.[0] ?? 0), life)
     if (!span || !t.texture?.file) return false
+    if (!this.warmRibbon(t, files)) return false
     const map = files.texture(t.texture.file, t.texture.srgb)
     if (!map.image) return false
     const palette = t.palette?.file ? files.texture(t.palette.file, t.palette.srgb) : null
