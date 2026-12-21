@@ -47,6 +47,38 @@ export interface ScrubBarProps {
   /** How many dead-stretch nodes the lane keeps from its first draw: the most any player's lane
    *  draws, so a follow switch paints none new. */
   deadPool?: number
+  /** Every lane the viewer can switch to (the whole match's and each player's events, as `events`):
+   *  the pools take the most any of them draws at the bar's width, from the first draw. */
+  lanes?: readonly (readonly PlayerEvent[])[]
+  /** Each of `lanes`' checked kinds (as `kinds`), by the same index. */
+  laneKindLists?: readonly (readonly string[])[]
+  /** Every player's dead stretches (as `dead`). */
+  deadLanes?: readonly (readonly LaneSpan[])[]
+}
+
+const NO_LANES: readonly never[] = []
+
+/** The most any lane draws: mark slots, art children in one slot, rows, dead stretches. */
+function lanePools(
+  lanes: readonly (readonly PlayerEvent[])[],
+  kindLists: readonly (readonly string[])[],
+  deadLanes: readonly (readonly LaneSpan[])[],
+  timing: { fps: number; frameCount: number },
+  width: number,
+): { marks: number; art: number; rows: number; dead: number } {
+  let marks = 0
+  let art = 1
+  let rows = 0
+  lanes.forEach((events, i) => {
+    const laneR = laneRows(laneKinds(kindLists[i] ?? [], events), events, timing, width)
+    rows = Math.max(rows, laneR.length)
+    let n = 0
+    for (const row of laneR) for (const mark of row.marks) { n++; art = Math.max(art, artOf(mark, ART_COUNT_ONLY).length) }
+    marks = Math.max(marks, n)
+  })
+  let dead = 0
+  for (const spans of deadLanes) dead = Math.max(dead, spans.length)
+  return { marks, art, rows, dead }
 }
 
 /** The bar's width in px, followed as it resizes; Infinity until measured (no grouping). */
@@ -79,6 +111,9 @@ export function laneArtSizes(rowPx: number): { medal: number; glyph: number } {
 
 type ArtSizes = ReturnType<typeof laneArtSizes>
 
+/** Sizes for counting a mark's art children only (`lanePools`). */
+const ART_COUNT_ONLY: ArtSizes = { medal: 0, glyph: 0 }
+
 /** One art child of a mark: its class and inline style. */
 interface Art { className: string; style?: CSSProperties }
 
@@ -103,10 +138,10 @@ function artOf(mark: ScrubMark | undefined, icon: ArtSizes): Art[] {
  * many as the slot ever drew (at least one from its first draw), the ones its mark does not use
  * hidden. A slot that takes another mark (a lane switch) only changes their class and style.
  */
-function MarkArt({ mark, icon }: { mark: ScrubMark | undefined; icon: ArtSizes }) {
+function MarkArt({ mark, icon, pool }: { mark: ScrubMark | undefined; icon: ArtSizes; pool: number }) {
   const arts = artOf(mark, icon)
   const high = useRef(1)
-  high.current = Math.max(high.current, arts.length)
+  high.current = Math.max(high.current, pool, arts.length)
   return (
     <>
       {Array.from({ length: high.current }, (_, i) => {
@@ -124,11 +159,11 @@ interface Placed { mark: ScrubMark; row: number; rows: number; ink?: string }
  * Mark — one slot of the lane's mark pool: a mark's button, or the same button hidden while the
  * slot holds no mark. The slot is one element type either way, so React keeps its node.
  */
-function Mark({ placed, icon, onScrub, onPick }: { placed: Placed | undefined; icon: ArtSizes; onScrub: (frame: number) => void; onPick?: (event: PlayerEvent) => void }) {
+function Mark({ placed, icon, art, onScrub, onPick }: { placed: Placed | undefined; icon: ArtSizes; art: number; onScrub: (frame: number) => void; onPick?: (event: PlayerEvent) => void }) {
   if (!placed) {
     return (
       <button type="button" tabIndex={-1} className="bc-scrub-mark" style={{ display: 'none' }} aria-hidden="true">
-        <MarkArt mark={undefined} icon={icon} />
+        <MarkArt mark={undefined} icon={icon} pool={art} />
       </button>
     )
   }
@@ -153,12 +188,12 @@ function Mark({ placed, icon, onScrub, onPick }: { placed: Placed | undefined; i
       onPointerDown={(event) => event.stopPropagation()}
       onClick={(event) => { event.stopPropagation(); if (onPick) onPick(mark.events[0]); else onScrub(mark.frame) }}
     >
-      <MarkArt mark={mark} icon={icon} />
+      <MarkArt mark={mark} icon={icon} pool={art} />
     </button>
   )
 }
 
-export function ScrubBar({ doc, frame, events, kinds = [], dead = [], rowInk, onScrub, onScrubbingChange, onPickEvent, markPool = 0, deadPool = 0 }: ScrubBarProps) {
+export function ScrubBar({ doc, frame, events, kinds = [], dead = [], rowInk, onScrub, onScrubbingChange, onPickEvent, markPool = 0, deadPool = 0, lanes = NO_LANES, laneKindLists = NO_LANES, deadLanes = NO_LANES }: ScrubBarProps) {
   const barRef = useRef<HTMLDivElement>(null)
   const dragging = useRef(false)
   const last = doc.frameCount - 1
@@ -212,18 +247,26 @@ export function ScrubBar({ doc, frame, events, kinds = [], dead = [], rowInk, on
     () => rows.flatMap((row, r) => row.marks.map((mark): Placed => ({ mark, row: r, rows: rows.length, ...(rowInk?.[row.kind] ? { ink: rowInk[row.kind] } : {}) }))),
     [rows, rowInk],
   )
+  // Every lane's needs at this width (`lanes`): the pools hold the biggest from the first draw.
+  const most = useMemo(
+    () => lanePools(lanes, laneKindLists, deadLanes, { fps, frameCount: doc.frameCount }, width),
+    [lanes, laneKindLists, deadLanes, fps, doc.frameCount, width],
+  )
   const poolHigh = useRef(0)
-  poolHigh.current = Math.max(poolHigh.current, markPool, placed.length)
+  poolHigh.current = Math.max(poolHigh.current, markPool, most.marks, placed.length)
   const slots = poolHigh.current
+  const artHigh = useRef(1)
+  artHigh.current = Math.max(artHigh.current, most.art)
+  const art = artHigh.current
   // The rows and the dead stretches are pooled the same way: a lane switch (the free camera's
   // per-team kill rows, another player's deaths) refills the nodes and hides the rest. The rows
   // start with one more than the checked kinds (a followed player's deaths row, or the free
   // camera's second kill row); the stretches with `deadPool`.
   const rowHigh = useRef(0)
-  rowHigh.current = Math.max(rowHigh.current, rows.length, kinds.length + 1)
+  rowHigh.current = Math.max(rowHigh.current, rows.length, kinds.length + 1, most.rows)
   const rowSlots = rowHigh.current
   const deadHigh = useRef(0)
-  deadHigh.current = Math.max(deadHigh.current, deadPool, dead.length)
+  deadHigh.current = Math.max(deadHigh.current, deadPool, dead.length, most.dead)
   const deadSlots = deadHigh.current
   const fraction = fractionAtFrame(frame, doc.frameCount)
   const pct = `${fraction * 100}%`
@@ -265,7 +308,7 @@ export function ScrubBar({ doc, frame, events, kinds = [], dead = [], rowInk, on
           const style = { ...(rowInk?.[row.kind] ? { '--win': rowInk[row.kind] } : {}), ...(i === rows.length - 1 ? { boxShadow: 'none' } : {}) } as CSSProperties
           return <div key={i} className="bc-tl-row" data-kind={row.kind} style={style} />
         })}
-        {Array.from({ length: slots }, (_, i) => <Mark key={i} placed={placed[i]} icon={icon} onScrub={onScrub} onPick={onPickEvent} />)}
+        {Array.from({ length: slots }, (_, i) => <Mark key={i} placed={placed[i]} icon={icon} art={art} onScrub={onScrub} onPick={onPickEvent} />)}
         {Array.from({ length: deadSlots }, (_, i) => {
           const s = dead[i]
           return <i key={i} className="bc-tl-dead" style={s ? { left: `${s.from * 100}%`, width: `${(s.to - s.from) * 100}%` } : ART_OFF} />
