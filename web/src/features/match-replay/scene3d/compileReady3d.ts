@@ -183,6 +183,14 @@ export function drawLate(objects: readonly THREE.Object3D[]): boolean {
 export const warmDrawn = new WeakSet<THREE.Object3D>()
 
 /**
+ * warmKeepers: program keepers that live outside the scene (a layer's `keeper`: compiled once so its
+ * program outlives the plays' materials). Compiled, a keeper never drew, and its program met its
+ * vertex and output layout at the first play's draw. The warm-up adds each to the scene for its draw,
+ * visible and unculled, then takes it out again (`warmup3d`). A layer that is disposed deletes its own.
+ */
+export const warmKeepers = new Set<THREE.Object3D>()
+
+/**
  * primeClipping leaves three's clip-plane state at `planes.length` local planes, by drawing one
  * pixel with a material that carries them. three 0.170's `compile` never sets that state per
  * material (only a draw does, `clipping.setState` in `setProgram`): every program it builds takes

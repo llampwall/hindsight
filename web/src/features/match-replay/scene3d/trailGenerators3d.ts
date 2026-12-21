@@ -3,7 +3,7 @@
 import * as THREE from 'three'
 import { genProperty, GEN_STEP_MAX } from './particleGenerators3d'
 import { litEnv, litSun, particleBlendOf, type ParticleLight } from './particleDraw3d'
-import { compileLate } from './compileReady3d'
+import { compileLate, warmKeepers } from './compileReady3d'
 import { setDrawRangeCount } from './instanceCount3d'
 import { drawOnce } from './singlePass3d'
 import { markLive } from './liveUpload3d'
@@ -457,6 +457,18 @@ function trailLitMaterial(m: THREE.ShaderMaterial, metallic: number, roughness: 
   m.uniforms.uEnv = { value: null };
 }
 
+/** stripGeometry: a strip of `cap` segments, two vertices each: centers, directions, segment data, uvs (and colors). */
+export function stripGeometry(cap: number, color: boolean): THREE.BufferGeometry {
+  const g = new THREE.BufferGeometry()
+  const attr = (name: string, size: number) => g.setAttribute(name, new THREE.BufferAttribute(new Float32Array(cap * 2 * size), size).setUsage(THREE.DynamicDrawUsage))
+  attr('aCenter', 3); attr('aDir', 3); attr('aSeg', 4)
+  if (color) attr('aColor', 4)
+  attr('aUv', 4)
+  g.setAttribute('position', g.getAttribute('aCenter'))
+  g.setIndex(new THREE.BufferAttribute(new Uint32Array(cap * 6), 1).setUsage(THREE.DynamicDrawUsage))
+  return g
+}
+
 // trailKeeperMaterial: a strip material with the program key every play's material has (the same
 // shaders, no defines, transparent, double-sided in one pass); the uniforms' values are never read.
 function trailKeeperMaterial(): THREE.ShaderMaterial {
@@ -492,9 +504,13 @@ export class Trails {
     this.root = root;
     this.files = files;
     this.light = light;
-    this.keeper = new THREE.Mesh(new THREE.BufferGeometry(), trailKeeperMaterial());
+    // The strips' own attributes (`write`), two segments, so its draw has their vertex layout.
+    this.keeper = new THREE.Mesh(stripGeometry(2, true), trailKeeperMaterial());
     this.keeper.visible = false;
     this.keeper.name = 'trail-program-keeper';
+    // Drawn once by the warm-up, outside the scene otherwise (`warmKeepers`): compiled alone, its program
+    // was first drawn at the first play (Live Fire 0:27 to 0:32, 2026-12-20, the freeze records naming it).
+    warmKeepers.add(this.keeper);
     this.holdProgram();
   }
 
@@ -584,6 +600,8 @@ export class Trails {
     this.litKeeper = new THREE.Mesh(new THREE.BufferGeometry(), m);
     this.litKeeper.visible = false;
     this.litKeeper.name = 'trail-lit-program-keeper';
+    this.litKeeper.geometry = stripGeometry(2, true);
+    warmKeepers.add(this.litKeeper);
     compileLate(this.litKeeper);
   }
 
@@ -660,11 +678,7 @@ export class Trails {
     const cap = Math.max(2, Math.min(m.ints.max_count | 0, TRAIL_SEGMENTS_MAX));
     if (!g.getAttribute('aCenter') || g.getAttribute('aCenter').count < cap * 2) {
       g.dispose();
-      g = new THREE.BufferGeometry();
-      const attr = (name: string, size: number) => g.setAttribute(name, new THREE.BufferAttribute(new Float32Array(cap * 2 * size), size).setUsage(THREE.DynamicDrawUsage));
-      attr('aCenter', 3); attr('aDir', 3); attr('aSeg', 4); attr('aColor', 4); attr('aUv', 4);
-      g.setAttribute('position', g.getAttribute('aCenter'));
-      g.setIndex(new THREE.BufferAttribute(new Uint32Array(cap * 6), 1).setUsage(THREE.DynamicDrawUsage));
+      g = stripGeometry(cap, true);
       p.mesh.geometry = g;
     }
     const center = g.getAttribute('aCenter'), dir = g.getAttribute('aDir'), seg = g.getAttribute('aSeg');

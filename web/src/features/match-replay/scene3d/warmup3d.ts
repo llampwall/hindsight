@@ -4,7 +4,7 @@ import type { EffectComposer } from 'three/addons/postprocessing/EffectComposer.
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js'
 import { cloak, type Avatar } from './avatar3d'
 import { cloakedBy } from './spartan3d'
-import { compileLate, compileReady, warmDrawn } from './compileReady3d'
+import { compileLate, compileReady, warmDrawn, warmKeepers } from './compileReady3d'
 import { squishFirstPersonIn } from './fpDepth3d'
 import { timed, timedSync } from './perf3d'
 import type { Outline3d } from './outline3d'
@@ -190,6 +190,8 @@ async function compileAndLoad(
   for (const source of detaches) scene.add(source)
   const casters = shadowVariants(scene)
   const pools = warmDrawnOf(scene)
+  // Program keepers outside the scene (`warmKeepers`), in it for this draw only.
+  const keepers = [...warmKeepers].filter((k) => !k.parent)
   // The shadow pass's depth programs, in parallel before the draw below (which linked each one
   // inside it, one after another: shadowDepth3d). The hidden kinds' proxies stand in for them there.
   let shadowCompile: Promise<void>
@@ -200,12 +202,13 @@ async function compileAndLoad(
   await timed('warmup-compile-shadows', () => shadowCompile)
   timedSync('warmup-render-passes', () => {
     const removeProxies = shadowProxies(scene, casters.hidden)
+    for (const keeper of keepers) scene.add(keeper)
     const lit = objects.withLit ?? ((render: () => void) => render())
     try {
       // Every visible object unculled as well (`withUnculled`): a map piece out of the warm-up camera's
       // view was compiled but never drawn, and its first draw in a target format (the composer's
       // buffer, the exposure meter's) came when it entered the view (Live Fire 0:35, 2026-12-20).
-      withVisibleObjects([...roots, ...detaches, ...casters.visible, ...pools], () => withUnculled(scene, () => objects.outline.withPreparedSubjects(objects.avatars.map((a) => a.group), (plan) => lit(() => {
+      withVisibleObjects([...roots, ...detaches, ...casters.visible, ...pools, ...keepers], () => withUnculled(scene, () => objects.outline.withPreparedSubjects(objects.avatars.map((a) => a.group), (plan) => lit(() => {
         renderer.shadowMap.needsUpdate = true
         plan('whole')
         // The scene pass draws into the composer's read buffer, and the two buffers trade places
@@ -230,6 +233,7 @@ async function compileAndLoad(
       }))))
     } finally {
       removeProxies()
+      for (const keeper of keepers) scene.remove(keeper)
       for (const source of detaches) scene.remove(source)
       renderer.setRenderTarget(target)
       renderer.shadowMap.needsUpdate = shadows
