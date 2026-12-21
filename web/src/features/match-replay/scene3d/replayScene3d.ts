@@ -1131,6 +1131,7 @@ export class ReplayScene3d implements Replay3DExportSource {
       weaponPadOffset: (id) => this.weaponModels?.padOffset(id) ?? null,
       weaponGroundScale: (id) => this.weaponModels?.groundScale(id) ?? null,
       flagModel: (id, team, ink) => this.weaponModels?.flagModel(id, team, ink) ?? null,
+      flagModelLoaded: (id, team) => this.weaponModels?.flagModelLoaded(id, team) ?? Promise.resolve(null),
       grenadeModel: (rank) => this.weaponModels?.grenade(rank) ?? null,
       projectileModel: (key) => this.weaponModels?.projectile(key) ?? null,
       projectileModelLoaded: (key) => this.weaponModels?.projectileLoaded(key) ?? Promise.resolve(null),

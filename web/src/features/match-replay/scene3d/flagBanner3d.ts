@@ -55,7 +55,7 @@ export function flagBannerInk(
 export class FlagBanners {
   private readonly table: IndexField<BannerTable>
   private readonly base: string
-  private readonly dressedByTeam = new Map<string, { model: THREE.Object3D; dressed: THREE.Object3D; cloth: THREE.MeshBasicMaterial; shown: { value: boolean } }>()
+  private readonly dressedByTeam = new Map<string, { model: THREE.Object3D; dressed: THREE.Object3D; cloth: THREE.MeshBasicMaterial; shown: { value: boolean }; ready: Promise<void> }>()
   private readonly textures = new Map<string, THREE.Texture>()
   private readonly geometry = new THREE.PlaneGeometry(1, 1)
   private readonly materials: THREE.Material[] = []
@@ -85,13 +85,29 @@ export class FlagBanners {
     if (entry?.model !== model) {
       const dressed = model.clone()
       const shown = { value: false }
-      const { group, cloth } = this.bannerOf(banner, team, shown)
+      const { group, cloth, ready } = this.bannerOf(banner, team, shown)
       dressed.add(group)
-      entry = { model, dressed, cloth, shown }
+      entry = { model, dressed, cloth, shown, ready }
       this.dressedByTeam.set(id, entry)
     }
     entry.cloth.color.copy(ink ?? EFFECT_WHITE)
     return entry.shown.value ? entry.dressed : model
+  }
+
+  /**
+   * prepare — at load: the flag model `model` (weapon key `key`) dressed with team `team`'s banner,
+   * resolved once the banner is linked and shown (the same source `dress` hands out from then on),
+   * or `model` itself when the weapon has no banner. The banner and the copies made from it are then
+   * in the scene before the warm-up, not built at the flag's first frame (two late links per team
+   * at the countdown, Aquarius 2026-12-21). The cloth's ink is set by the first `dress` that draws.
+   */
+  async prepare(model: THREE.Object3D, key: string, team: number | null): Promise<THREE.Object3D> {
+    await this.table.read()
+    const out = this.dress(model, key, team, null)
+    const entry = this.dressedByTeam.get(`${key}:${team ?? 'none'}`)
+    if (!entry || out === entry.dressed) return out
+    await entry.ready
+    return entry.dressed
   }
 
   dispose(): void {
@@ -104,7 +120,7 @@ export class FlagBanners {
     this.dressedByTeam.clear()
   }
 
-  private bannerOf(banner: FlagBanner, team: number | null, shown: { value: boolean }): { group: THREE.Group; cloth: THREE.MeshBasicMaterial } {
+  private bannerOf(banner: FlagBanner, team: number | null, shown: { value: boolean }): { group: THREE.Group; cloth: THREE.MeshBasicMaterial; ready: Promise<void> } {
     const group = new THREE.Group()
     group.name = 'team-banner'
     const cloth = this.quad(banner, banner.cloth, banner.cloth.files[0], 0)
@@ -113,9 +129,12 @@ export class FlagBanners {
     if (banner.emblem && emblem) group.add(this.quad(banner, banner.emblem, emblem, 1))
     // Made at the flag's first dress, after the load's warm-up: shown once its programs are linked
     // (`linkThenShow`), not linked inside its first draw (0.5 s after ready on Breaker, 2026-11-30).
-    group.visible = linkThenShow(group, () => { group.visible = true; shown.value = true }, false, 'flag-banner')
+    let linked!: () => void
+    const ready = new Promise<void>((resolve) => { linked = resolve })
+    group.visible = linkThenShow(group, () => { group.visible = true; shown.value = true; linked() }, false, 'flag-banner')
     shown.value = group.visible
-    return { group, cloth: cloth.material }
+    if (group.visible) linked()
+    return { group, cloth: cloth.material, ready }
   }
 
   /** quad — one layer's quad: unit plane scaled to the layer, its +X along `across`, +Y up. */
