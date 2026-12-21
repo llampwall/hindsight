@@ -10,7 +10,7 @@
  */
 import { useMemo } from 'react'
 
-import { AIDS3D_DEFAULT, type Aids3d } from '../scene3d/aids3d'
+import { AIDS3D_DEFAULT, AIDS3D_ORDER, type Aids3d } from '../scene3d/aids3d'
 import { usePersistedFlag } from './useReplaySettings'
 
 export const AIDS3D_KEYS: Readonly<Record<keyof Aids3d, string>> = {
@@ -22,6 +22,21 @@ export const AIDS3D_KEYS: Readonly<Record<keyof Aids3d, string>> = {
   knockbackArrows: 'replay-3d-knockback-arrows',
   placementShapes: 'replay-3d-placement-shapes',
   allNameTags: 'replay-3d-all-name-tags',
+}
+
+/**
+ * THE AIDS TABLE FOR TOOLS (`theater.mjs aid`, over CDP): the storage keys and the drawer's
+ * order, THIS module's own, so the tool reads the names from the one source instead of keeping a
+ * copy that could drift. Same shape as `window.__it3dPrefs` (replayPreferences.ts): set at module
+ * load, read by the tools, never by the app.
+ */
+declare global {
+  interface Window {
+    __it3dAids?: { keys: Readonly<Record<keyof Aids3d, string>>; order: readonly (keyof Aids3d)[] }
+  }
+}
+if (typeof window !== 'undefined') {
+  window.__it3dAids = { keys: AIDS3D_KEYS, order: AIDS3D_ORDER }
 }
 
 export interface Replay3dAids {

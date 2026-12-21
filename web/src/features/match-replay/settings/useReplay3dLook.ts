@@ -15,15 +15,16 @@ import { usePersistedFlag } from './useReplaySettings'
 
 const SHADOWS_KEY = 'replay-3d-shadows'
 const REFLECTIONS_KEY = 'replay-3d-reflections'
-const OCCLUSION_KEY = 'replay-3d-occlusion'
+// The post passes' keys are exported for the tools' layer registry (`ui/layersHook.ts`).
+export const OCCLUSION_KEY = 'replay-3d-occlusion'
 const GAME_LIGHT_KEY = 'replay-3d-game-light'
 export const BLOOM_KEY = 'replay-3d-bloom'
 export const GLOW_ANIMATION_KEY = 'replay-3d-glow-animation'
-const LEVEL_EXPOSURE_KEY = 'replay-3d-level-exposure'
-const LEVEL_GRADE_KEY = 'replay-3d-level-grade'
-const LEVEL_BLOOM_KEY = 'replay-3d-level-bloom'
-const VOLUMETRIC_KEY = 'replay-3d-volumetric-light'
-const LEVEL_HAZE_KEY = 'replay-3d-level-haze'
+export const LEVEL_EXPOSURE_KEY = 'replay-3d-level-exposure'
+export const LEVEL_GRADE_KEY = 'replay-3d-level-grade'
+export const LEVEL_BLOOM_KEY = 'replay-3d-level-bloom'
+export const VOLUMETRIC_KEY = 'replay-3d-volumetric-light'
+export const LEVEL_HAZE_KEY = 'replay-3d-level-haze'
 const LEVEL_SKY_LIGHT_KEY = 'replay-3d-level-sky-light'
 /**
  * The "Map effects" switch (`Look3d.levelEffects`, off by default since 2026-12-04). A new key,

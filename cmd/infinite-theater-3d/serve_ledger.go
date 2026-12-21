@@ -52,7 +52,7 @@ const ledgerMedalAttachMs = 500
 // ledgerKindRank orders the events of one frame: cause before effect (a throw before its
 // grenade, a detonation before the death it causes, a death before its kill line and the score).
 var ledgerKindRank = map[string]int{
-	"throwStart": 0, "melee": 1, "shot": 2, "grenade": 3, "projectile": 4, "damage": 5,
+	"throwStart": 0, "melee": 1, "jump": 1, "shot": 2, "grenade": 3, "projectile": 4, "damage": 5,
 	"detonation": 6, "death": 7, "lifeEnd": 7, "kill": 8, "medal": 9, "modeEvent": 9, "score": 10, "weaponChange": 11, "pickup": 12,
 }
 
@@ -118,9 +118,19 @@ func (h serverHandlers) handleLedger(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
+	// A copied match that was never opened (or whose document is behind the decoder) has no
+	// document of this revision yet: the open path's own re-code builds it from the film first
+	// (handleReplay does the same), so the ledger answers a match nobody opened.
+	h.waitForRecode(r.Context(), id)
 	raw, err := h.root.LoadReplay(id)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
+			// Copied (its summary is there) but no document could be built: say so, never a bare
+			// "not found" that a caller reads as "no such event".
+			if _, merr := h.root.MatchMeta(id); merr == nil {
+				writeJSON(w, http.StatusConflict, map[string]string{"error": "not_decoded: open it first (node tools/open-match.mjs " + id + ")", "id": id})
+				return
+			}
 			writeJSON(w, http.StatusNotFound, map[string]string{"error": "match_not_found", "id": id})
 			return
 		}
@@ -280,6 +290,7 @@ func buildLedger(doc *replay.ReplayDocument, highlights []contextJSON, t0 int64)
 	b.ballCarries()
 	b.translocations()
 	b.pings()
+	b.spawns()
 	b.vehicles()
 	b.moreEvents()
 	b.deathCauses()
@@ -476,9 +487,24 @@ func (b *ledgerBuilder) vehicleOfSlot(slot uint32, frame int) int {
 	return -1
 }
 
+// spawns lists each published life's start (the life window's first frame, trackWindow) as a
+// `spawn` event, with the window's end in facts.endFrame and facts.endMs: who is alive when.
+func (b *ledgerBuilder) spawns() {
+	for i := range b.doc.Tracks {
+		t := &b.doc.Tracks[i]
+		if len(t.Points) == 0 {
+			continue
+		}
+		start, end := trackWindow(t)
+		b.add(fmt.Sprintf("spawn/%d", i), "spawn", start, b.player(t.Slot, start), nil, "", map[string]any{"endFrame": end, "endMs": b.frameMs(end)})
+	}
+}
+
 func (b *ledgerBuilder) actions() {
 	for i, a := range b.doc.Actions {
-		if a.Kind != "melee" && a.Kind != "throwStart" {
+		// A jump is the jump button's impulse the film's control view records (schema 111,
+		// replay.PlayerAction kind `jump`); a reload stays out of the ledger.
+		if a.Kind != "melee" && a.Kind != "throwStart" && a.Kind != "jump" {
 			continue
 		}
 		b.add(fmt.Sprintf("action/%d", i), a.Kind, a.T, b.player(a.Slot, a.T), nil, "", map[string]any{"eventMs": a.Ms})

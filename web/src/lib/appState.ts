@@ -68,12 +68,40 @@ export interface It3dPlayer {
   /**
    * Points the free camera at a subject and proves it is in the frame (`theater.mjs look`,
    * `cameraLook3d.runLook`): seeks to `opts.at` (or the event's time) paused, chooses a clear pose,
-   * draws it, and answers the verdict. An `event` subject is the ledger's own JSON.
+   * draws it, and answers the verdict. An `event` subject is the ledger's own JSON. The newer
+   * subjects (`lookSubjects3d`): `plate`, `weapon`, `path` (a player between two doc times, s) and
+   * `all` (a two-shot); `opts.lens` (vertical deg) is the lens the pose is probed with; `opts.lenses`
+   * (a ladder, vertical deg) tries every pose at each lens (`searchPose`), sets the chosen one on
+   * the camera (`setLens`'s path) and names it in the answer's `lens`; the caller restores it
+   * (`setLens(null)`).
    */
   look: (
-    subject: { event: LedgerEventRef } | { player: string } | { point: LookVec3 } | { points: LookVec3[] } | { object: string; index?: number },
-    opts?: LookOpts,
+    subject:
+      | { event: LedgerEventRef } | { player: string } | { point: LookVec3 } | { points: LookVec3[] } | { object: string; index?: number }
+      | { plate: string } | { weapon: string } | { path: string; from: number; to: number } | { all: unknown[] },
+    opts?: LookOpts & { lens?: number },
   ) => Promise<LookVerdict | { error: string }>
+  /**
+   * The free camera's lens for a tool (`theater.mjs look --lens`, vertical degrees) set through
+   * the FOV setting's path (`ReplayScene3d.setLens`); null restores the setting's field. Answers the
+   * drawn vertical field read back from the camera.
+   */
+  setLens?: (verticalDeg: number | null) => { vfov: number } | { error: string }
+  /** The tool's lens now (vertical deg), null when the FOV setting's field draws. */
+  lensNow?: () => number | null
+  /** The subject kinds `look` resolves (subject keys); absent on older builds. */
+  lookSubjects?: readonly string[]
+  /**
+   * Whether a player (xuid or gamertag) is alive at document time `docMs` (`Tracks3d.lifeAt`), a
+   * pure read: nothing seeks or moves. Between lives: when he died and respawns (doc ms; `diedMs`
+   * null before his first spawn, `respawnMs` null after his last life) and his death spot's feet in
+   * GAME coordinates. `theater.mjs look player:` refuses a dead player with it. An `error` when the
+   * view has no 3D scene or no such player.
+   */
+  lifeAt?: (xuid: string, docMs: number) =>
+    | { name: string; alive: true }
+    | { name: string; alive: false; diedMs: number | null; respawnMs: number | null; deathPos: LookVec3 | null }
+    | { error: string }
 }
 
 declare global {

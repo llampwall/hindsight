@@ -46,6 +46,7 @@ import { LOAD_STALL_MS, LoadProgress3d, phaseSeconds, sceneLoadSignal, type Lear
 import { reportClientError } from '@/lib/clientLog'
 import { clearFreshRetry, notePageLoad, retryOnFreshPage } from './freshPageRetry3d'
 import { LoadProfile3d } from './loadProfile3d'
+import { installLayersHook } from './layersHook'
 import { missingTexturesSince } from '../scene3d/missingTextures3d'
 import { FreezeWatch3d } from './freezeWatch3d'
 import { diagnostics, whileDiagnostics } from '../settings/diagnostics3d'
@@ -846,6 +847,8 @@ export const Replay3DView = memo(function Replay3DView({
   // The players' nameplates (card and emblem images), fetched and decoded in the background while the
   // match loads, so the HUD's card (`FollowedNameplate3d`) is whole when it first shows. Never blocks the load.
   useEffect(() => { void loadNameplates(doc.matchId) }, [doc.matchId])
+  // The layer registry for tools (`window.__it3dLayers`, `theater.mjs layers`), while the 3D view is mounted.
+  useEffect(() => installLayersHook(), [])
   // The HUD's size container is the view's box (CSS px, below): the export HUD sizes its em on it.
   const viewHeightRef = useRef(box.height)
   viewHeightRef.current = box.height
@@ -870,15 +873,20 @@ export const Replay3DView = memo(function Replay3DView({
       setScriptTime: (sMs) => scene.setCameraScriptTime(sMs),
       capture: () => scene.captureCamera(),
       subjectAt: (xuid, frame) => scene.scriptSubjectAt(xuid, frame),
+      lifeAt: (xuid, frame) => scene.lifeAtFrame(xuid, frame),
       players: () => scene.players.map((player) => player.xuid),
       withSightCast: (measure) => scene.withGameSightCast(measure),
       frameEvent: (x, y, z, event) => scene.frameEvent(x, y, z, event),
       eventShot: () => scene.eventShot(),
       setFreePose: (pos, target) => scene.setFreePose(pos, target),
-      lookProbe: (cam, target, points) => scene.lookProbe(cam, target, points),
+      // The lens goes through (`look --lens` measures with it).
+      lookProbe: (cam, target, points, vfovDeg) => scene.lookProbe(cam, target, points, vfovDeg),
       lookProject: (points) => scene.lookProject(points),
       lookShot: (index) => scene.lookShot(index),
+      setLens: (deg) => scene.setLens(deg),
+      lens: () => scene.lens(),
       lookObject: (object) => scene.lookObject(object),
+      lookWeapon: (xuid) => scene.lookWeapon(xuid),
       scriptSubjects: () => scene.cameraScriptSubjects(),
       get frameMs() { return scene.frameMs }, // read live: the document's rate is set when its action scene builds
     })

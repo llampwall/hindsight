@@ -51,6 +51,7 @@ import { markGlyphClass } from './markStyles'
 import { MARK_LEAD_SECONDS, matchCounts, matchEvents, playerEvents, type PlayerEvent, type ScrubMedal } from './scrubMarks'
 import { deadSpans, laneKinds, rowBaseKind, type LaneSpan } from './timelineLane'
 import type { PlayerMarkKind, TimelineMarks } from './useTimelineMarks'
+import { timelineShown, usePageSwitch } from '../features/match-replay/model/pageSwitch'
 import {
   CameraScriptIcon,
   ExitFullscreenIcon,
@@ -519,6 +520,9 @@ export function PlayerTransport(props: PlayerTransportProps) {
   }
   const marksOn = timeline ? (timeline.searchActive ? 'Search' : String(enabledKinds.length)) : ''
   const canFollow = props.view === '3d'
+  // The timeline row's visibility (`model/pageSwitch`, the tools' `timeline` layer): hidden by
+  // visibility, so the bar keeps its height and the 3D view its size.
+  const tlShown = usePageSwitch(timelineShown)
 
   return (
     <div ref={props.rootRef} className="bc-player-transport">
@@ -602,7 +606,7 @@ export function PlayerTransport(props: PlayerTransportProps) {
         </div>
       </div>
 
-      <div className="bc-tl" style={{ '--bc-team': teamColor, '--bc-team-ink': inkOn(teamColor) } as CSSProperties}>
+      <div className="bc-tl" style={{ '--bc-team': teamColor, '--bc-team-ink': inkOn(teamColor), ...(tlShown ? {} : { visibility: 'hidden' }) } as CSSProperties}>
         <div className="bc-tl-tools" role="group" aria-label="Timeline marks">
           {timeline && (
             <>

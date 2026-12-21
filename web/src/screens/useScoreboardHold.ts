@@ -12,13 +12,20 @@
  *    because focus moved) cannot leave the overlay stuck open — `blur` closes it too.
  *
  * No other key is read: this listener must not steal a single keystroke that is not Tab.
+ *
+ * The open state is the `scoreboardOpen` page switch (`model/pageSwitch.ts`), so the tools' layer
+ * registry (`scoreboard` in `window.__it3dLayers`) opens and closes it through the same store the
+ * key and the button write. Closing the page closes it.
  */
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import { isTypingTarget } from '../features/match-replay/hooks/useReplayShortcuts'
+import { scoreboardOpen, usePageSwitch } from '../features/match-replay/model/pageSwitch'
+
+const setOpen = scoreboardOpen.set
 
 /** While held, or toggled by the button: `true` shows the scoreboard overlay. */
 export function useScoreboardHold(): [boolean, (next: boolean) => void] {
-  const [open, setOpen] = useState(false)
+  const open = usePageSwitch(scoreboardOpen)
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (e.key !== 'Tab' || e.repeat) return
@@ -41,6 +48,7 @@ export function useScoreboardHold(): [boolean, (next: boolean) => void] {
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('keyup', onKeyUp)
       window.removeEventListener('blur', onBlur)
+      setOpen(false)
     }
   }, [])
   return [open, setOpen]

@@ -13,6 +13,7 @@ import { msToFrames } from '../../../lib/replay/replayLogic'
 import type { ReplayDocumentReady } from '../../../lib/replay/replayNormalize'
 import type { SightCast } from './cameraSight3d'
 import type { LookProbe, LookScreenPoint } from './cameraLook3d'
+import type { LifeAt3d } from './tracks3d'
 import { scriptClockOf, type CameraScript, type SceneObject, type ScriptClockView, type ScriptSubjects, type ScriptVec3 } from './cameraScript3d'
 
 /** The camera's pose in GAME coordinates (z up) and its vertical field of view in degrees. */
@@ -40,6 +41,8 @@ export interface CameraScriptHost {
   capture(): CameraScriptCapture
   /** A player's feet in GAME coordinates and heading at a frame; null out of life. */
   subjectAt(xuid: string, frame: number): CameraScriptSubject | null
+  /** Whether a player is alive at a frame and, between lives, where he fell (`ReplayScene3d.lifeAtFrame`, GAME coordinates); absent on hosts that cannot. */
+  lifeAt?(xuid: string, frame: number): LifeAt3d | null
   players(): string[]
   withSightCast<T>(measure: (cast: SightCast) => T): T | null
   /** The match duration of a document frame (ms). */
@@ -59,10 +62,16 @@ export interface CameraScriptHost {
    */
   setFreePose?(pos: ScriptVec3, target: ScriptVec3): void
   /** `cameraLook3d`'s scene side (`ReplayScene3d.lookProbe`, `lookProject`, `lookShot`, `lookObject`); absent on hosts that cannot. */
-  lookProbe?(cam: ScriptVec3, target: ScriptVec3, points: readonly ScriptVec3[]): LookProbe
+  lookProbe?(cam: ScriptVec3, target: ScriptVec3, points: readonly ScriptVec3[], vfovDeg?: number): LookProbe
   lookProject?(points: readonly ScriptVec3[]): { points: LookScreenPoint[]; width: number; height: number; vfov: number; aspect: number }
   lookShot?(index: number): { from: ScriptVec3; to: ScriptVec3 } | null
+  /** A tool's free-camera lens (vertical deg, `ReplayScene3d.setLens`), null restores the FOV setting's; answers the drawn field. */
+  setLens?(verticalDeg: number | null): number
+  /** The tool's lens now (vertical deg), null when the FOV setting's field draws. */
+  lens?(): number | null
   lookObject?(object: SceneObject): ScriptVec3 | null
+  /** The weapon drawn in a player's hand at the shown frame, its box's two far corners (`ReplayScene3d.lookWeapon`); null when none draws. */
+  lookWeapon?(xuid: string): ScriptVec3[] | null
   /** The subjects a script's anchors resolve against, as the camera uses them (the panel's path check); absent on hosts that cannot. */
   scriptSubjects?(): ScriptSubjects
 }
