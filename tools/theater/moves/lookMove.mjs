@@ -286,12 +286,15 @@ const targetOf = (out) => {
 }
 const cameraOf = (out) => /camera \[[-\d., ]+\] -> \[[-\d., ]+\]/.exec(out ?? '')?.[0] ?? null
 
+/** How many listed callouts the drill's place step tries before it fails. */
+const PLACE_TRIES = 6
+
 /** A step that passes when `r` exited 0, or exited 2 with a line matching `refusal` (a match without the subject must name why). */
 const zeroOr = (r, refusal) => ({ ...r, code: r.code === 0 || (r.code === 2 && refusal.test(`${r.out ?? ''}\n${r.last ?? ''}`)) ? 0 : r.code || 7 })
 
 /**
- * The drill's area steps: `look --places` lists the map's callouts and one of its first three
- * frames (exit 0); `capture:0` frames the first objective (or names that the match has none).
+ * The drill's area steps: `look --places` lists the map's callouts and one of its first
+ * PLACE_TRIES frames (exit 0; a FAIL names each one's reason); `capture:0` frames the first objective (or names that the match has none).
  * Then each step function a module added to the `drill.look.steps` extension point (extend.mjs)
  * adds its own steps: (ctx, at, { zeroOr }) => [[label, { code, last }], ...].
  */
@@ -301,12 +304,18 @@ async function areaSteps(ctx, at) {
   const names = list.code === 0 ? (list.out ?? '').split(/\r?\n/).map((l) => /^(.+?)(?: \(.*\))?: floor /.exec(l)?.[1]).filter(Boolean) : []
   if (names.length === 0) steps.push(['places', { code: list.code || 7, last: `look --places: ${list.last}` }])
   else {
+    // Up to PLACE_TRIES callouts in list order: an indoor callout (a station, a subway) can have no
+    // clear pose framing its whole floor; each one tried is judged by the full verdict, and the
+    // failures' own lines are kept so a FAIL says why.
     let framed = null
-    for (const n of names.slice(0, 3)) {
+    const why = []
+    const tried = names.slice(0, PLACE_TRIES)
+    for (const n of tried) {
       const r = await ctx.tool(['look', `place:${n}`, '--at', at], { timeoutMs: 40000 })
       if (r.code === 0) { framed = n; break }
+      why.push(`${n}: exit ${r.code}: ${r.last}`)
     }
-    steps.push([`place (${names.length} listed)`, { code: framed ? 0 : 7, last: framed ? `framed ${framed}` : `none of ${names.slice(0, 3).join(', ')} framed` }])
+    steps.push([`place (${names.length} listed)`, { code: framed ? 0 : 7, last: framed ? `framed ${framed}${why.length ? ` (after ${why.length} that did not)` : ''}` : `none of ${tried.length} framed: ${why.join('; ')}` }])
   }
   steps.push(['capture:0', zeroOr(await ctx.tool(['look', 'capture:0', '--at', at], { timeoutMs: 40000 }), /no objectives/)])
   for (const more of extensionsOf('drill.look.steps')) steps.push(...(await more(ctx, at, { zeroOr })))
