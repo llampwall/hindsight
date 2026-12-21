@@ -3,9 +3,15 @@
 package main
 
 import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"os"
 	"testing"
+	"time"
 
 	"github.com/JGtm/halo-infinite-film-decoder/replay"
+	"github.com/llampwall/infinite-theater-3d/internal/weapons"
 )
 
 // handSwapPickupDoc is one life (frames 0..1000) with a birth loadout (rifle in 0, pistol in 1), a
@@ -108,5 +114,82 @@ func TestLedgerHandSpansMatchSampling(t *testing.T) {
 				t.Fatalf("track %d span %d: walked %+v, sampled %+v", i, j, walked[j], sampled[j])
 			}
 		}
+	}
+}
+
+// TestLedgerHandSpansOfDocument times the hand pass on a real match document read in place
+// (IT3D_LEDGER_DOC, as TestLedgerZoomsOfDocument): the shared reader's build and the walk, in ms,
+// and the spans it lists. One run, no comparison.
+func TestLedgerHandSpansOfDocument(t *testing.T) {
+	path := os.Getenv("IT3D_LEDGER_DOC")
+	if path == "" {
+		t.Skip("IT3D_LEDGER_DOC not set")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(raw) < 2 || raw[0] != 0x1f || raw[1] != 0x8b {
+		var gz bytes.Buffer
+		w := gzip.NewWriter(&gz)
+		w.Write(raw)
+		w.Close()
+		raw = gz.Bytes()
+	}
+	doc, err := decodeReplayDocument(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat, err := weapons.LoadLabelCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	enrichWeaponLabels(context.Background(), cat, doc)
+	b := &ledgerBuilder{doc: doc, interval: doc.FrameIntervalMS, bySlot: map[uint32]*replay.Track{}, names: map[string]string{},
+		slotTracks: map[uint32][]*replay.Track{}, xuidTracks: map[string][]*replay.Track{}, teams: map[string]int{}}
+	for i := range doc.Tracks {
+		tr := &doc.Tracks[i]
+		b.bySlot[tr.Slot] = tr
+		if len(tr.Points) > 0 {
+			b.slotTracks[tr.Slot] = append(b.slotTracks[tr.Slot], tr)
+			if tr.XUID != "" {
+				b.xuidTracks[tr.XUID] = append(b.xuidTracks[tr.XUID], tr)
+			}
+		}
+	}
+	t0 := time.Now()
+	b.handReader()
+	reader := time.Since(t0)
+	t1 := time.Now()
+	b.hands()
+	walk := time.Since(t1)
+	spans, inferred := 0, 0
+	for _, e := range b.events {
+		if e.Kind == "hand" {
+			spans++
+			if e.Facts["inferred"] == true {
+				inferred++
+			}
+		}
+	}
+	t.Logf("hand pass: reader %.1f ms, walk %.1f ms, %d spans (%d inferred), %d lives, %d shots", float64(reader.Microseconds())/1000, float64(walk.Microseconds())/1000, spans, inferred, len(doc.Tracks), len(doc.Shots))
+}
+
+// A ledger request builds the hand spans only when it asks for the kind (buildLedgerAsked).
+func TestLedgerHandSpansOnlyWhenAsked(t *testing.T) {
+	count := func(out ledgerResponse) int {
+		n := 0
+		for _, e := range out.Events {
+			if e.Kind == "hand" {
+				n++
+			}
+		}
+		return n
+	}
+	if n := count(buildLedgerAsked(handSwapPickupDoc(), nil, 0, nil, false)); n != 0 {
+		t.Fatalf("%d hand spans built unasked", n)
+	}
+	if n := count(buildLedgerAsked(handSwapPickupDoc(), nil, 0, nil, true)); n == 0 {
+		t.Fatal("no hand spans when asked")
 	}
 }
