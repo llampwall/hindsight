@@ -7,6 +7,7 @@ package emblems
 import (
 	"bytes"
 	"image"
+	"image/color"
 	"image/png"
 	"math"
 	"os"
@@ -142,20 +143,132 @@ func TestNameplateCardsAgainstWaypoint(t *testing.T) {
 			t.Fatal(err)
 		}
 		s := compareCards(drawn, halo)
-		t.Logf("%s theme %08x palette %08x: drawn %v halo %v, opaque IoU %.3f, luma corr %+.3f, mean luma drawn %.0f halo %.0f, color diff %.1f, text %s",
-			name, uint32(c.theme), uint32(c.palette), drawn.Bounds().Size(), halo.Bounds().Size(), s.alphaIoU, s.lumaCorr, s.meanDrawn, s.meanHalo, s.colorDiff, text)
+		edges, n := edgeShare(drawn, halo)
+		t.Logf("%s theme %08x palette %08x: drawn %v halo %v, opaque IoU %.3f, luma corr %+.3f, mean luma drawn %.0f halo %.0f, color diff %.1f, edges kept %.3f of %d, text %s",
+			name, uint32(c.theme), uint32(c.palette), drawn.Bounds().Size(), halo.Bounds().Size(), s.alphaIoU, s.lumaCorr, s.meanDrawn, s.meanHalo, s.colorDiff, edges, n, text)
+		if out := os.Getenv("IT3D_NAMEPLATE_OUT"); out != "" {
+			sideBySide(t, out, name, drawn, halo)
+		}
 		if c.palette == -377530373 {
-			// Waypoint's SSG image is white; the game's card in this palette is near-black.
+			// The esports SSG card: its shipped vector art (vart d88ea4d0, the record's
+			// SVGOutput) holds only the background quad (slot 4) and six small slot 0 shapes;
+			// the circuit lines, boxes, target and triangle Waypoint's image draws in slot 1 are
+			// in no installed tag (its SVG 619ab1b3 and SVG Geometry fca1b9f0 are in no module).
+			// Waypoint's image also has a white background where the vart's background quad is
+			// slot 4 (near-black). The drawer draws every triangle the game ships, so this card
+			// keeps only the shapes both have (the three bars, the dash, the short stick): the
+			// edge share stays low, and is checked not to fall below what the shipped art gives
+			// (2026-12-21: 0.077 of 15950).
 			if s.meanDrawn > 80 {
 				t.Errorf("SSG card in palette e97f57fb: mean luma %.0f, want a dark card", s.meanDrawn)
 			}
+			if edges < 0.05 {
+				t.Errorf("SSG card: edge share %.3f, the shipped art's bars and dashes are lost too", edges)
+			}
 			continue
 		}
-		// Every other card: Waypoint's image in its own palette, same layout, same colors
-		// (2026-12-21: IoU 1.000, luma correlation 0.994 to 0.999, color difference 0.1 to 0.6).
+		// Every other card: Waypoint's image in its own palette, same layout, same colors, same
+		// shapes (2026-12-21: IoU 1.000, luma correlation 0.994 to 0.999, color difference 0.1 to
+		// 0.6, edges kept 0.936 to 1.000).
 		if s.alphaIoU < 0.98 || s.lumaCorr < 0.95 || s.colorDiff > 3 {
 			t.Errorf("%s: drawn card differs from Waypoint's: %+v", name, s)
 		}
+		if edges < 0.9 {
+			t.Errorf("%s: drawn card keeps %.3f of Waypoint's %d strong edges, want 0.9: a layer of its art is missing", name, edges, n)
+		}
+	}
+}
+
+// edgeShare measures shape, whatever the palettes: the share of the strong edges of Waypoint's
+// image that the drawn card also has within one pixel. Each image is composited over mid grey
+// (so an edge between art and a transparent background counts) and its luma gradient taken with
+// a 3x3 Sobel; a strong edge is a gradient over edgeMin. A card that loses a layer of its art
+// keeps its mean color and its opaque overlap but loses that layer's edges.
+func edgeShare(drawn, halo image.Image) (share float64, haloEdges int) {
+	hb := halo.Bounds()
+	w, h := hb.Dx(), hb.Dy()
+	gh := edgeMap(halo, w, h)
+	gd := edgeMap(drawn, w, h)
+	hit := 0
+	for y := 1; y < h-1; y++ {
+		for x := 1; x < w-1; x++ {
+			if !gh[y*w+x] {
+				continue
+			}
+			haloEdges++
+		near:
+			for dy := -1; dy <= 1; dy++ {
+				for dx := -1; dx <= 1; dx++ {
+					if gd[(y+dy)*w+x+dx] {
+						hit++
+						break near
+					}
+				}
+			}
+		}
+	}
+	if haloEdges > 0 {
+		share = float64(hit) / float64(haloEdges)
+	}
+	return share, haloEdges
+}
+
+// edgeMin is the Sobel magnitude (luma 0..255 units) of a strong edge.
+const edgeMin = 60
+
+// edgeMap samples img at w x h (nearest), composites it over grey 128 and marks its strong edges.
+func edgeMap(img image.Image, w, h int) []bool {
+	b := img.Bounds()
+	l := make([]float64, w*h)
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			r, g, bl, a := img.At(b.Min.X+x*b.Dx()/w, b.Min.Y+y*b.Dy()/h).RGBA()
+			// premultiplied: over grey adds (1 - a) x 128.
+			l[y*w+x] = luma(r, g, bl) + (1-float64(a)/0xffff)*128
+		}
+	}
+	e := make([]bool, w*h)
+	for y := 1; y < h-1; y++ {
+		for x := 1; x < w-1; x++ {
+			p := func(dx, dy int) float64 { return l[(y+dy)*w+x+dx] }
+			gx := p(1, -1) + 2*p(1, 0) + p(1, 1) - p(-1, -1) - 2*p(-1, 0) - p(-1, 1)
+			gy := p(-1, 1) + 2*p(0, 1) + p(1, 1) - p(-1, -1) - 2*p(0, -1) - p(1, -1)
+			e[y*w+x] = math.Hypot(gx, gy) > edgeMin
+		}
+	}
+	return e
+}
+
+// sideBySide writes the drawn card above Waypoint's image, both over grey, into dir.
+func sideBySide(t *testing.T, dir, name string, drawn, halo image.Image) {
+	hb := halo.Bounds()
+	w, h := hb.Dx(), hb.Dy()
+	out := image.NewNRGBA(image.Rect(0, 0, w, 2*h+4))
+	db := drawn.Bounds()
+	for y := 0; y < out.Bounds().Dy(); y++ {
+		for x := 0; x < w; x++ {
+			var src image.Image
+			sx, sy := 0, 0
+			switch {
+			case y < h:
+				src, sx, sy = drawn, db.Min.X+x*db.Dx()/w, db.Min.Y+y*db.Dy()/h
+			case y >= h+4:
+				src, sx, sy = halo, hb.Min.X+x, hb.Min.Y+y-h-4
+			default:
+				out.Set(x, y, color.NRGBA{255, 0, 255, 255})
+				continue
+			}
+			r, g, b, a := src.At(sx, sy).RGBA()
+			k := (1 - float64(a)/0xffff) * 128
+			out.Set(x, y, color.NRGBA{uint8(float64(r)/257 + k), uint8(float64(g)/257 + k), uint8(float64(b)/257 + k), 255})
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, out); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, name+"_drawn_over_waypoint.png"), buf.Bytes(), 0o644); err != nil {
+		t.Error(err)
 	}
 }
 
