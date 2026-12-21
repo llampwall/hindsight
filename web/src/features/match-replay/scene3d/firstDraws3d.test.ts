@@ -106,6 +106,20 @@ describe('installFirstDrawWatch', () => {
     expect(f.log.list[0].target).toContain('[2: ')
     expect(f.log.list[0].newIn).toBe('program')
   })
+
+  it('tells a target of a new format from one of a format already drawn into at another size', () => {
+    const f = fakeRenderer()
+    f.log.setOn(true)
+    setStage('ready')
+    f.gl.useProgram({} as WebGLProgram)
+    f.setTarget(new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType }))
+    f.gl.drawArrays(TRIANGLES, 0, 3)
+    f.setTarget(new THREE.WebGLRenderTarget(8, 8, { type: THREE.HalfFloatType }))
+    f.gl.drawArrays(TRIANGLES, 0, 3)
+    f.setTarget(new THREE.WebGLRenderTarget(8, 8, { type: THREE.FloatType }))
+    f.gl.drawArrays(TRIANGLES, 0, 3)
+    expect(f.log.list.map((d) => d.newIn)).toEqual(['program', 'size-only', 'format'])
+  })
 })
 
 describe('layoutLabel', () => {
