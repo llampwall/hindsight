@@ -243,12 +243,21 @@ export default [
     // The case re-decodes one outdated copied match (minutes): `drill --quick` skips it.
     drill: { needs: 'app', slow: true, run: async (ctx) => {
       const f = await (await fetch(`${ctx.server}/api/find?arena&limit=500`, { signal: AbortSignal.timeout(30000) })).json()
-      const row = (f.matches ?? []).find((r) => r.decoded && r.docRevision && f.revision && r.docRevision < f.revision)
-      if (!row) return { skip: true, detail: `no copied arena match has a document behind revision ${f.revision ?? '?'}: nothing to re-decode` }
+      // The find row's revision can lag the document (a ledger ask earlier in the drill re-decodes
+      // it), so each candidate is confirmed by its own decode state before it is used.
+      let row = null
+      for (const r of (f.matches ?? []).filter((m) => m.decoded && m.docRevision && f.revision && m.docRevision < f.revision)) {
+        const st = await decodeState(ctx, r.matchId)
+        if (st && st.state !== 'current' && st.state !== 'none' && st.state !== 'failed') { row = r; break }
+      }
+      if (!row) return { skip: true, detail: `no copied arena match has a document behind revision ${f.revision ?? '?'} by its own decode state: nothing to re-decode` }
       const r = await ctx.tool(['decode', row.matchId], { timeoutMs: LEDGER_TIMEOUT_MS + 30000 })
       const started = r.out.includes(`re-decoding ${row.matchId} (document from an older decoder revision)`)
       const progress = (r.out.match(/^ {2}(queued|decoding|waiting|document current)/gm) ?? []).length
-      const ok = r.code === 0 && started && progress >= 1 && /^re-decoded .* in [\d.]+ s$/m.test(r.out)
+      // A progress line is owed for each PROGRESS_MS the decode took: none for a decode under it.
+      const took = Number(r.out.match(/^re-decoded .* in ([\d.]+) s$/m)?.[1] ?? NaN)
+      const owed = Number.isFinite(took) ? Math.floor((took * 1000) / PROGRESS_MS) : Infinity
+      const ok = r.code === 0 && started && progress >= owed
       return { ok, detail: ok ? `${row.matchId} rev ${row.docRevision} -> ${f.revision}: ${progress} progress line(s), ${r.last}` : `exit ${r.code}, start line ${started}, ${progress} progress line(s): ${r.last}` }
     } },
     run: async (ctx, argv) => {
