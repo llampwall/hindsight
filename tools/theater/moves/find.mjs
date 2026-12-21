@@ -12,9 +12,12 @@
 //   document's tracks), plus `onScreen` from the page when an app has that match open.
 // - `events <matchId> [k=v ...]`: the ledger, now a registry move: a never-opened copied match is
 //   decoded by the server on the first ask; a match it cannot decode is exit 2 `not_decoded`.
+// - `moment <matchId> <player> hip|scoped`: a provably hip or scoped first-person moment of one
+//   player from the ledger's spans (momentMove.mjs, momentLib.mjs).
 // The pure parts are findLib.mjs (findLib.test.mjs).
 import { fail, peekPage } from '../cdp.mjs'
 import { aliveAt, decodeProgressLine, decodeStartLine, decodeWaits, findLines, parseFindArgs, rosterLines, rosterRows, trackPosAt } from '../findLib.mjs'
+import momentMove from './momentMove.mjs'
 
 // A ledger ask may decode the match first (the open path's re-code: up to a few minutes).
 const LEDGER_TIMEOUT_MS = 300000
@@ -234,6 +237,7 @@ export default [
       return 0
     },
   },
+  momentMove({ ledger, timeoutMs: LEDGER_TIMEOUT_MS }),
   {
     name: 'decode',
     args: '<matchId>',
