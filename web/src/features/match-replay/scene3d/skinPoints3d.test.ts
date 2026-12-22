@@ -2,7 +2,7 @@
 import * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
 
-import { beginSkinPass, skinnedPoint } from './skinPoints3d'
+import { skinSet, skinSetWorld } from './skinPoints3d'
 
 const VERTS = 40
 
@@ -41,36 +41,73 @@ function pose(r: ReturnType<typeof rig>, turn: number) {
   r.root.updateMatrixWorld(true)
 }
 
-const points = (mesh: THREE.Mesh, read: (i: number, out: THREE.Vector3) => THREE.Vector3) =>
-  Array.from({ length: mesh.geometry.attributes.position.count }, (_, i) => read(i, new THREE.Vector3()).toArray())
+/** Every vertex of `meshes`, as three places it in the world, and as the set does. */
+function both(meshes: THREE.Mesh[], set = everyVertex(meshes)): { mine: number[]; threes: number[] } {
+  const out = new Float32Array(set.count * 3)
+  skinSetWorld(meshes, set, out)
+  const threes: number[] = []
+  for (const m of meshes) {
+    for (let i = 0; i < m.geometry.attributes.position.count; i++) threes.push(...m.getVertexPosition(i, new THREE.Vector3()).applyMatrix4(m.matrixWorld).toArray())
+  }
+  return { mine: [...out], threes }
+}
 
-describe('skinnedPoint', () => {
-  it("answers three's own numbers, pose after pose", () => {
+function everyVertex(meshes: THREE.Mesh[]) {
+  const mesh: number[] = []
+  const vertex: number[] = []
+  meshes.forEach((m, k) => { for (let i = 0; i < m.geometry.attributes.position.count; i++) { mesh.push(k); vertex.push(i) } })
+  return skinSet(meshes, Int32Array.from(mesh), Int32Array.from(vertex), mesh.length)
+}
+
+function expectSame({ mine, threes }: { mine: number[]; threes: number[] }): void {
+  expect(mine).toHaveLength(threes.length)
+  expect(Math.max(...mine.map((v, i) => Math.abs(v - threes[i])))).toBeLessThan(1e-5)
+}
+
+describe('skinSetWorld', () => {
+  it("places a skinned piece and a rigid one where three does, pose after pose", () => {
     const r = rig()
-    let before: number[][] = []
+    const rigid = new THREE.Mesh(new THREE.BoxGeometry(1, 2, 3))
+    rigid.position.set(0.2, 0, -0.4)
+    r.bones[2].add(rigid)
+    const meshes = [r.mesh, rigid]
+    const set = everyVertex(meshes)
+    let before: number[] = []
     for (const turn of [0.4, -1.1]) {
       pose(r, turn)
-      beginSkinPass()
-      const mine = points(r.mesh, (i, out) => skinnedPoint(r.mesh, i, out))
-      expect(mine).toEqual(points(r.mesh, (i, out) => r.mesh.getVertexPosition(i, out)))
-      expect(mine).not.toEqual(before) // the pose moved them: nothing kept from the last pass
-      before = mine
+      const now = both(meshes, set)
+      expectSame(now)
+      expect(now.mine).not.toEqual(before) // the pose moved them: nothing kept from the last pass
+      before = now.mine
     }
+  })
+
+  it('does not read an attached skin\'s own matrices, which wait for the draw', () => {
+    const r = rig()
+    const set = everyVertex([r.mesh])
+    pose(r, 0.7)
+    const want = both([r.mesh], set).threes
+    r.mesh.matrixWorld.identity()
+    r.mesh.bindMatrixInverse.identity()
+    const out = new Float32Array(set.count * 3)
+    skinSetWorld([r.mesh], set, out)
+    expectSame({ mine: [...out], threes: want })
+  })
+
+  it('follows a detached skin through its own matrix', () => {
+    const r = rig()
+    r.mesh.bindMode = THREE.DetachedBindMode
+    pose(r, 0.5)
+    expectSame(both([r.mesh]))
   })
 
   it('makes each bone once a pass', () => {
     const r = rig()
+    const set = everyVertex([r.mesh])
     pose(r, 0.7)
-    beginSkinPass()
     const spy = vi.spyOn(THREE.Matrix4.prototype, 'multiplyMatrices')
-    points(r.mesh, (i, out) => skinnedPoint(r.mesh, i, out))
+    skinSetWorld([r.mesh], set, new Float32Array(set.count * 3))
     expect(spy).toHaveBeenCalledTimes(4)
     spy.mockRestore()
-  })
-
-  it('leaves a rigid piece to three', () => {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 2, 3))
-    beginSkinPass()
-    expect(points(mesh, (i, out) => skinnedPoint(mesh, i, out))).toEqual(points(mesh, (i, out) => mesh.getVertexPosition(i, out)))
   })
 })
