@@ -108,7 +108,7 @@ const deadOkOpt = argv.includes('--dead-ok') ? (argv.splice(argv.indexOf('--dead
 const currentSettingsOpt = argv.includes('--current-settings') ? (argv.splice(argv.indexOf('--current-settings'), 1), true) : false
 // Any move that opens a match opens it on the measuring settings; --my-settings: on the player's own.
 const mySettingsOpt = argv.includes('--my-settings') ? (argv.splice(argv.indexOf('--my-settings'), 1), true) : false
-openSettings(mySettingsOpt ? 'player' : currentSettingsOpt ? 'keep' : null)
+const openMode = openSettings(mySettingsOpt ? 'player' : currentSettingsOpt ? 'keep' : null)
 const [cmd, ...rest] = argv
 const here = path.dirname(fileURLToPath(import.meta.url))
 // The CDP plumbing (connect, send, evaluate, heldShot, done, the wake rule) lives in
@@ -373,7 +373,8 @@ function sheet(dir, out, first = 0, step = 0, at = null) {
     slotGate({ data: dataRoot({ flag: dataOpt, start: here }), entry, lane, args: rest })
   }
   // A move that measures refuses to run off the measuring defaults (1080p), before it takes the lock.
-  if (typeof entry.measures === 'function' ? entry.measures(rest) : entry.measures) await settingsGate({ name: entry.name, port, current: currentSettingsOpt, needsApp: entry.name !== 'drill' })
+  // `links --brief` is the note other moves end with, never a measurement.
+  if (!briefOpt && (typeof entry.measures === 'function' ? entry.measures(rest) : entry.measures)) await settingsGate({ name: entry.name, port, current: currentSettingsOpt, needsApp: entry.name !== 'drill' })
   // A move that loads, exports, records or tests takes the PC's heavy-job lock first (heavyLib.mjs:
   // exit 10 naming the holder, or the numbers over their limits), until this process exits.
   // `defaults` that reloads the page is one too: refused here, it has changed nothing.
@@ -439,6 +440,8 @@ if (cmd === 'clip') {
     const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), ...a, '--port', String(port), '--server', server], { windowsHide: true, encoding: 'utf8' })
     const text = (r.stdout ?? '').trim()
     if (r.status !== 0) fail(r.status ?? 1, `${a[0]}: ${text.split('\n').pop().replace(/^FAIL /, '')}`)
+    // An open says which settings it is on: shown here too, so a picture's transcript has it.
+    for (const l of text.split('\n').filter((l) => l.startsWith('SETTINGS')).slice(-1)) console.log(l)
     return text.split('\n').pop()
   }
   console.log(step('open', matchId, ...qualityWords('high')))
@@ -495,7 +498,14 @@ if (cmd === 'compare') {
     const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), ...a, '--port', String(port), '--server', server], { windowsHide: true, encoding: 'utf8' })
     const text = (r.stdout ?? '').trim()
     if (r.status !== 0) fail(r.status ?? 1, `${a[0]}: ${text.split('\n').pop().replace(/^FAIL /, '')}`)
+    // An open says which settings it is on: shown here too, so a picture's transcript has it.
+    for (const l of text.split('\n').filter((l) => l.startsWith('SETTINGS')).slice(-1)) console.log(l)
     return text.split('\n').pop()
+  }
+  // Beside game footage: 1080p, the field of view the capture was made at, and the player's own look.
+  if (openMode === 'measured') {
+    console.log(ref.ours.fov != null ? `fov ${ref.ours.fov}, named by the reference` : `fov ${lib.APP_FOV}, the app's default: this reference names none (ours.fov in docs/references.json)`)
+    openSettings(`compare-${ref.ours.fov ?? lib.APP_FOV}`)
   }
   console.log(step('open', ref.ours.match, ...qualityWords('high')))
   if (ref.ours.follow) console.log(step('follow', ref.ours.follow))

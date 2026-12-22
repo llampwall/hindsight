@@ -100,21 +100,32 @@ export function restoreSource({ pageBackup, stored, only }, readFile) {
 
 const MODE = 'THEATER_OPEN_SETTINGS'
 /**
- * The settings an open uses: 'measured' (every open, unless told otherwise), 'player' (--my-settings)
- * or 'keep' (as the page is: `defaults` reopening the match, a measurement on --current-settings).
+ * The settings an open uses: 'measured' (every open, unless told otherwise), 'player' (--my-settings),
+ * 'compare-<fov>' (beside game footage: the player's own, at 1080p and that field of view) or 'keep' (as the page is: `defaults` reopening the match, a measurement on --current-settings).
  * <mode> is this command's own word, null for none. It passes to the processes this one starts and
  * to theirs, and to no other: the environment names the process that said it.
  */
 export function openSettings(mode = null, env = process.env, { pid = process.pid, ppid = process.ppid } = {}) {
   const [said, by] = (env[MODE] ?? '').split(':')
-  const m = mode ?? (by === String(ppid) && ['player', 'keep'].includes(said) ? said : 'measured')
+  const m = mode ?? (by === String(ppid) && /^(player|keep|compare-\d+)$/.test(said) ? said : 'measured')
   env[MODE] = `${m}:${pid}`
   return m
 }
 
+/** The field of view a 'compare-<fov>' open uses, null for any other. */
+const compareFov = (mode) => /^compare-(\d+)$/.exec(mode)?.[1] ?? null
+
+/** The SETTINGS line of an open in <mode>. */
+export function openLine(s, mode) {
+  if (s && mode === 'player') return `${settingsLine(s)} (--my-settings: the player's own)`
+  if (s && mode === 'keep') return `${settingsLine(s)} (left as they are)`
+  if (!s || compareFov(mode) === null) return settingsLine(s)
+  return `SETTINGS resolution ${s.stored['replay-3d-resolution'] ?? 'native'}, 3D view ${s.view ? `${s.view.width}x${s.view.height}` : 'not open'}, fov ${s.stored['replay-3d-fov'] ?? 108}: FOR A COMPARISON (1080p and this fov; the player's Halo files and other settings as they are: ${s.halo.length} from Halo, ${storedOffDefaults(s.stored).length} stored)`
+}
+
 /**
  * Before a match opens: puts the page on the settings <mode> asks for, through a page load at the
- * home route when it is not on them yet. { fail, code } or { changed, line }. <evaluate> answers a
+ * home route when it is not on them yet. { fail, code } or { changed, reloaded?, line }. <evaluate> answers a
  * page expression, or a symbol when the page is busy.
  */
 export async function settleSettings(evaluate, mode, { now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), waitMs = 60000, keepCopy = (raw) => fs.writeFileSync(backupFile(), raw) } = {}) {
@@ -128,9 +139,29 @@ export async function settleSettings(evaluate, mode, { now = Date.now, sleep = (
   const s = await until(SETTINGS_JS, (v) => v !== undefined, waitMs)
   if (s === undefined) return { fail: 'the page did not answer with its settings', code: 3 }
   if (!s) return { changed: false, line: settingsLine(null) }
+  const said = (v) => openLine(v, mode)
+  if (mode === 'keep') return { changed: false, line: said(s) }
+  const fov = compareFov(mode)
+  if (fov !== null) {
+    // The measuring settings leave through the player's own (a page load); the two settings then go on
+    // live, over a backup, because the page puts a backup back at every load without the session flag.
+    const own = s.only ? await settleSettings(evaluate, 'player', { now, sleep, waitMs, keepCopy }) : { changed: false }
+    if (own.fail) return own
+    const before = await until(SETTINGS_JS, (v) => !!v, waitMs)
+    const on = (v) => !v.only && v.stored['replay-3d-resolution'] === '1080p' && v.stored['replay-3d-fov'] === fov
+    if (before && on(before)) return { changed: own.changed, reloaded: own.changed, line: said(before) }
+    const raw = await until(`(() => {
+      const fresh = localStorage.getItem('${BACKUP}') === null
+      if (fresh) localStorage.setItem('${BACKUP}', JSON.stringify(window.__it3dPrefs.stored()))
+      window.__it3dPrefs.set('replay-3d-resolution', '1080p')
+      window.__it3dPrefs.set('replay-3d-fov', '${fov}')
+      return { fresh, backup: localStorage.getItem('${BACKUP}') }
+    })()`, (v) => !!v, waitMs)
+    if (raw?.fresh) keepCopy(raw.backup)
+    const after = await until(SETTINGS_JS, (v) => !!v, waitMs)
+    return after && on(after) ? { changed: true, reloaded: own.changed, line: said(after) } : { fail: `the settings did not hold: ${said(after)}`, code: 7 }
+  }
   const good = (v) => (mode === 'player' ? !v.only && !v.backup : !settingsProblems({ ...v, view: null }).length)
-  if (mode === 'keep') return { changed: false, line: `${settingsLine(s)} (left as they are)` }
-  const said = (v) => (mode === 'player' ? `${settingsLine(v)} (--my-settings: the player's own)` : settingsLine(v))
   if (good(s)) return { changed: false, line: said(s) }
   if (mode === 'player') {
     const raw = await until(`localStorage.getItem('${BACKUP}')`, () => true, waitMs)
@@ -151,7 +182,7 @@ export async function settleSettings(evaluate, mode, { now = Date.now, sleep = (
   const back = await until(`performance.timeOrigin !== ${born} && window.__it3dState ? ${SETTINGS_JS} : undefined`, (v) => !!v, waitMs)
   if (!back) return { fail: 'the page did not come back from its reload', code: 3 }
   if (!good(back)) return { fail: `the settings did not hold: ${settingsLine(back)}`, code: 7 }
-  return { changed: true, line: said(back) }
+  return { changed: true, reloaded: true, line: said(back) }
 }
 
 const PASSED = 'THEATER_SETTINGS_PASSED'

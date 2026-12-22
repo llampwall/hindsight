@@ -4,6 +4,9 @@
 // process exit, no I/O beyond what the caller passes in, so this can be unit tested with `node --test`.
 import path from 'node:path'
 
+/** The app's own default field of view (web fovLogic.ts GAME_FOV_DEFAULT): what `compare` uses when a reference names none. */
+export const APP_FOV = 108
+
 /** A reference index's non-metadata keys, in file order. */
 export function listKeys(index) {
   return Object.keys(index).filter((k) => !k.startsWith('$'))
@@ -52,6 +55,7 @@ function validateReference(ref, where) {
     if (typeof o.t !== 'number' || !Number.isFinite(o.t) || o.t < 0) throw new Error(`${where}.ours: "t" must be a non-negative number of doc seconds`)
     if (o.follow != null && typeof o.follow !== 'string') throw new Error(`${where}.ours: "follow" must be a string`)
     if (o.view != null && typeof o.view !== 'string') throw new Error(`${where}.ours: "view" must be a string`)
+    if (o.fov != null && !(Number.isInteger(o.fov) && o.fov >= 65 && o.fov <= 120)) throw new Error(`${where}.ours: "fov" must be a whole 65 to 120 (the game's setting the capture was made at)`)
     if (o.camera != null) {
       const c = o.camera
       const isVec3 = (v) => Array.isArray(v) && v.length === 3 && v.every((n) => typeof n === 'number' && Number.isFinite(n))
