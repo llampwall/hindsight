@@ -105,7 +105,7 @@ import { buildDepthPrepass, DEPTH_PREPASS_NAME, type DepthPrepass } from './dept
 import { setLiveUploads } from './liveUpload3d'
 import { batchCulling, batchLayer, type LayerBatches } from './layerBatch3d'
 import { beginMapCullCapture, endMapCullCapture, mapCullState, mapCullWanted, withMeterPass } from './mapCull3d'
-import { cullPieces, withoutHidden } from './mapPieces3d'
+import { cullPieces, cullSpots, withoutHidden, type CullSpots } from './mapPieces3d'
 import { MapCullPyramid } from './mapCullPyramid3d'
 import { drawnBy } from './surfaceProbe3d'
 import { warmUp3d } from './warmup3d'
@@ -221,6 +221,8 @@ export type PovStatus = 'alive' | 'dead' | 'unspawned' | 'none'
 // Free camera start: behind and above the followed player (u).
 /** Wall ms a screen frame gives the particle plays catching up after a seek (`beginGenCatchUp`). */
 const GEN_CATCH_UP_MS = 4
+/** Room (u, 1.2 m) round a rack's or pad's box as loaded, for the doors and rings its clips move and the grenades put on it (`propSpots`). */
+const PROP_REACH = 0.4
 /** The frame record's columns this scene writes (`frameRecord3d`). */
 const RECORD_READBACK = frameColumn('readback')
 const RECORD_RENDER = frameColumn('render')
@@ -575,6 +577,8 @@ export class ReplayScene3d implements Replay3DExportSource {
   /** The map's and the layer's own draws in the depth test (`mapPieces3d`): their removal. */
   private mapPieces: (() => void) | null = null
   private layerPieces: (() => void) | null = null
+  /** The racks' and pads' places in the test. */
+  private propSpots: CullSpots | null = null
   /** The posed layer's animated racks and pads (`forgeProps3d`), null without a layer. */
   private forgeProps: ForgeProps3d | null = null
   /** Reused by the action context's `restingGrenades`. */
@@ -1824,6 +1828,9 @@ export class ReplayScene3d implements Replay3DExportSource {
       this.forgeProps.setGrenadeModels(wm ? (rank) => wm.grenade(rank) : null)
       this.forgeProps.attach(this.scene)
     })
+    const standing = this.forgeProps?.standing() ?? []
+    this.propSpots = cullSpots('layer-props', standing.map((o) => new THREE.Box3().setFromObject(o).expandByScalar(PROP_REACH)))
+    standing.forEach((o, i) => this.propSpots?.set(i, o))
     // The props are out of the static tree: what is left never moves.
     this.layerPieces = timedSync('variant:attach:pieces', () => cullPieces(layer.root, 'layer-pieces'))
     this.forgePropsDoc = null
@@ -1849,6 +1856,8 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.layer = null
     this.layerPieces?.()
     this.layerPieces = null
+    this.propSpots?.dispose()
+    this.propSpots = null
     // Before the batches: the prepass shares their storage and restores their draw hooks.
     this.layerPrepass?.dispose()
     this.layerPrepass = null

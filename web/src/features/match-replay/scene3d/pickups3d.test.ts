@@ -15,6 +15,8 @@
  *  - toggle off: the pools stay empty.
  */
 import * as THREE from 'three'
+import { cullUnits, mapCullState } from './mapCull3d'
+import { withoutHidden } from './mapPieces3d'
 import { describe, expect, it, vi } from 'vitest'
 
 import type { ReplayGroundWeapon } from '@/lib/api/types'
@@ -971,6 +973,18 @@ describe('Pickups3dLayer', () => {
     const emissive = placed.map((c) => (c.material as THREE.MeshStandardMaterial).emissiveIntensity === GLOW_EMISSIVE)
     expect(emissive.sort()).toEqual([false, true]) // the pad's glow form and the ground's painted form
     for (const c of placed) expect(((c.material as THREE.Material).userData as { armorUniforms?: unknown }).armorUniforms).toBeDefined()
+    // Every item stands inside its measured place, a floating one all the way round: hidden, all are left out.
+    const spots = cullUnits.keys.flatMap((key, unit) => (key.startsWith('spot|pickups|') ? [unit] : []))
+    expect(spots).toHaveLength(2)
+    mapCullState.enabled = true
+    for (const unit of spots) cullUnits.setVisible(unit, false)
+    for (const frame of [15, 22, 29, 36]) {
+      layer.update(frame)
+      const shown = placed.filter((c) => c.visible)
+      expect(shown.length).toBeGreaterThan(0)
+      expect(withoutHidden(() => shown.map((c) => c.layers.mask))).toEqual(shown.map(() => 0))
+    }
+    mapCullState.enabled = false
     layer.dispose()
   })
 

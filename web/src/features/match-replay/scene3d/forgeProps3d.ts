@@ -500,6 +500,11 @@ export class ForgeProps3d {
     return this.props.filter((p) => p.resting).map((p) => p.node)
   }
 
+  /** standing: the props that stay where they are, whatever their pose (a device's clamps may travel). */
+  standing(): THREE.Object3D[] {
+    return this.props.filter((p) => p.kind !== 'device').map((p) => p.node)
+  }
+
   /** moved takes `p` out of the resting set: it changed (frame unknown: NaN, its hold is counted from the next update). */
   private moved(p: Prop, frame: number): void {
     p.changedAt = frame
