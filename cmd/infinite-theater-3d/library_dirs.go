@@ -2,16 +2,17 @@
 
 package main
 
-// library_dirs.go — where each coating library is read and written, and the lock its builds share.
+// library_dirs.go — where each coating library is read and written, and the lock its builds share
+// (the sound set's folders are serve_sounds.go's).
 // A library lives under its own builder's revision (internal/librev), so two builds of the app on one
 // data folder keep theirs side by side.
 
 import (
 	"fmt"
-	"path/filepath"
 
 	"github.com/llampwall/infinite-theater-3d/internal/firstperson"
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
+	"github.com/llampwall/infinite-theater-3d/internal/spartanpieces"
 	"github.com/llampwall/infinite-theater-3d/internal/weapons"
 )
 
@@ -24,7 +25,7 @@ func coatingLibraryDir(dataDir, module string) (string, bool) {
 	case meshjobs.JobFirstPerson:
 		return firstperson.LibraryDir(dataDir), true
 	case meshjobs.JobSpartanPieces:
-		return filepath.Join(dataDir, "spartan-pieces"), true
+		return spartanpieces.LibraryDir(dataDir), true
 	}
 	return "", false
 }
@@ -37,7 +38,7 @@ func coatingLibraryBuildDir(dataDir, module string) (string, bool) {
 	case meshjobs.JobFirstPerson:
 		return firstperson.LibraryBuildDir(dataDir), true
 	case meshjobs.JobSpartanPieces:
-		return filepath.Join(dataDir, "spartan-pieces"), true
+		return spartanpieces.LibraryBuildDir(dataDir), true
 	}
 	return "", false
 }
@@ -66,6 +67,10 @@ func buildLockKey(key string) string {
 		return fmt.Sprintf("%s-r%d", weapons.LibraryName, weapons.SchemaCurrent)
 	case meshjobs.JobFirstPerson, meshjobs.JobFirstPersonFull:
 		return fmt.Sprintf("%s-r%d", firstperson.LibraryName, firstperson.SchemaFirstPerson)
+	case meshjobs.JobSpartanPieces:
+		return fmt.Sprintf("%s-r%d", spartanpieces.LibraryName, spartanpieces.SchemaPieces)
+	case meshjobs.JobAnnouncer:
+		return "sounds-" + soundsRevision()
 	}
 	return key
 }
@@ -74,7 +79,8 @@ func buildLockKey(key string) string {
 // reads. Empty for every other job.
 func missingLibrary(module string) string {
 	switch module {
-	case meshjobs.JobWeapons, meshjobs.JobWeaponsFull, meshjobs.JobFirstPerson, meshjobs.JobFirstPersonFull:
+	case meshjobs.JobWeapons, meshjobs.JobWeaponsFull, meshjobs.JobFirstPerson, meshjobs.JobFirstPersonFull,
+		meshjobs.JobSpartanPieces, meshjobs.JobAnnouncer:
 		return "no complete " + buildLockKey(module) + " in this data folder"
 	}
 	return ""

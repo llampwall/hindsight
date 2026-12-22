@@ -34,7 +34,7 @@ func Dir(dataDir, name string, rev int) string {
 		return own
 	}
 	old := filepath.Join(dataDir, name)
-	if n, ok := schemaOf(filepath.Join(old, IndexFile)); ok && n == rev {
+	if n, ok := Number(filepath.Join(old, IndexFile), "schema"); ok && n == rev {
 		return old
 	}
 	return own
@@ -50,38 +50,39 @@ func File(dataDir, name string, rev int, file string) string {
 	return filepath.Join(Dir(dataDir, name, rev), file)
 }
 
-type schemaRead struct {
+type numberRead struct {
 	mod  time.Time
 	size int64
 	n    int
 	ok   bool
 }
 
-// schemas keeps each old index's number by its path, time and size: Dir runs on every file request,
-// and an index is megabytes of JSON.
-var schemas sync.Map
+// numbers keeps each file's number by its path and field, checked against its time and size: Dir runs
+// on every file request, and an index is megabytes of JSON.
+var numbers sync.Map
 
-func schemaOf(path string) (int, bool) {
+// Number is the top-level whole number ield of the JSON file at path, false when the file or the
+// field is not there.
+func Number(path, field string) (int, bool) {
 	info, err := os.Stat(path)
 	if err != nil {
 		return 0, false
 	}
-	if v, hit := schemas.Load(path); hit {
-		if r := v.(schemaRead); r.size == info.Size() && r.mod.Equal(info.ModTime()) {
+	key := path + "|" + field
+	if v, hit := numbers.Load(key); hit {
+		if r := v.(numberRead); r.size == info.Size() && r.mod.Equal(info.ModTime()) {
 			return r.n, r.ok
 		}
 	}
-	r := schemaRead{mod: info.ModTime(), size: info.Size()}
+	r := numberRead{mod: info.ModTime(), size: info.Size()}
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return 0, false
 	}
-	var idx struct {
-		Schema *int `json:"schema"`
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) == nil && fields[field] != nil {
+		r.ok = json.Unmarshal(fields[field], &r.n) == nil
 	}
-	if json.Unmarshal(raw, &idx) == nil && idx.Schema != nil {
-		r.n, r.ok = *idx.Schema, true
-	}
-	schemas.Store(path, r)
+	numbers.Store(key, r)
 	return r.n, r.ok
 }

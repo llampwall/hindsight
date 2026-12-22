@@ -302,9 +302,6 @@ func coatingLibraryIndexCurrent(raw []byte, module string) bool {
 	if err := json.Unmarshal(raw, &idx); err != nil {
 		return false
 	}
-	if module == meshjobs.JobSpartanPieces {
-		return idx.Schema >= coatingLibrarySchema(module)
-	}
 	if idx.Schema != coatingLibrarySchema(module) {
 		return false
 	}
@@ -390,7 +387,7 @@ func meshJobDest(root *store.Root) func(string) string {
 		case meshjobs.JobFirstPerson, meshjobs.JobFirstPersonFull:
 			return firstperson.LibraryBuildDir(root.Dir())
 		case meshjobs.JobSpartanPieces:
-			return filepath.Join(root.Dir(), "spartan-pieces")
+			return spartanpieces.LibraryBuildDir(root.Dir())
 		case meshjobs.JobWeaponIcons:
 			return weaponicons.OutDir(root.Dir())
 		case meshjobs.JobHudIcons:
@@ -400,7 +397,7 @@ func meshJobDest(root *store.Root) func(string) string {
 		case meshjobs.JobBackdrop:
 			return backdrop.OutDir(root.Dir())
 		case meshjobs.JobAnnouncer:
-			return soundsDir(root.Dir())
+			return soundsBuildDir(root.Dir())
 		}
 		p, err := root.MeshPath(module, quality)
 		if err != nil {

@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,13 +26,85 @@ import (
 	"github.com/llampwall/infinite-theater-3d/internal/endmatchvoice"
 	"github.com/llampwall/infinite-theater-3d/internal/eventsounds"
 	"github.com/llampwall/infinite-theater-3d/internal/footstepsounds"
+	"github.com/llampwall/infinite-theater-3d/internal/librev"
 	"github.com/llampwall/infinite-theater-3d/internal/reloadsounds"
+	"github.com/llampwall/infinite-theater-3d/internal/uisounds"
 	"github.com/llampwall/infinite-theater-3d/internal/vehiclesounds"
 )
 
-// soundsDir is the replay sound folder below the data directory.
-func soundsDir(dataDir string) string {
+// soundsRoot is the replay sound folder below the data directory: each revision of the extracted set
+// in its own folder, the user's own files in importedSoundsDir, and, from before the revisions, a
+// set in soundsRoot itself.
+func soundsRoot(dataDir string) string {
 	return filepath.Join(dataDir, "assets", "sounds", "halo_infinite")
+}
+
+// soundManifests are the extractions that make up the sound set, one manifest each. The set is one
+// library, because one job extracts all of it into one folder.
+var soundManifests = []struct {
+	name    string
+	version int
+}{
+	{announcer.ManifestName, announcer.ManifestVersion},
+	{reloadsounds.ManifestName, reloadsounds.ManifestVersion},
+	{footstepsounds.ManifestName, footstepsounds.ManifestVersion},
+	{uisounds.ManifestName, uisounds.ManifestVersion},
+	{ambience.ManifestName, ambience.ManifestVersion},
+	{eventsounds.ManifestName, eventsounds.ManifestVersion},
+	{endmatchvoice.ManifestName, endmatchvoice.ManifestVersion},
+	{vehiclesounds.ManifestName, vehiclesounds.ManifestVersion},
+	{audiomix.ManifestName, audiomix.ManifestVersion},
+}
+
+// soundsRevision names the set this build extracts: every extraction's version, in order.
+func soundsRevision() string {
+	parts := make([]string, len(soundManifests))
+	for i, m := range soundManifests {
+		parts[i] = strconv.Itoa(m.version)
+	}
+	return "r" + strings.Join(parts, "-")
+}
+
+// soundsBuildDir is the folder this build extracts the sound set into: the only one it writes.
+func soundsBuildDir(dataDir string) string {
+	return filepath.Join(soundsRoot(dataDir), soundsRevision())
+}
+
+// soundsDir is the folder this build reads the sound set from: its own once complete, else the old
+// folder (soundsRoot) when every manifest there has this build's version exactly, else its own.
+func soundsDir(dataDir string) string {
+	own, old := soundsBuildDir(dataDir), soundsRoot(dataDir)
+	if !soundSetComplete(own) && soundSetComplete(old) {
+		return old
+	}
+	return own
+}
+
+func soundSetComplete(dir string) bool {
+	for _, m := range soundManifests {
+		if n, ok := librev.Number(filepath.Join(dir, m.name), "version"); !ok || n != m.version {
+			return false
+		}
+	}
+	return true
+}
+
+// importedSoundsDir holds the files a user put in place of extracted ones (import-sounds). They
+// belong to no revision, so they lie outside all of them and survive a new extraction.
+func importedSoundsDir(dataDir string) string {
+	return filepath.Join(soundsRoot(dataDir), "imported")
+}
+
+// soundPath is the file the sound route serves for name: the user's own .ogg first, then the set's.
+func soundPath(dataDir, name string) (string, bool) {
+	if !soundManifest(name) {
+		if full, ok := joinInside(importedSoundsDir(dataDir), name); ok {
+			if info, err := os.Stat(full); err == nil && !info.IsDir() {
+				return full, true
+			}
+		}
+	}
+	return joinInside(soundsDir(dataDir), name)
 }
 
 // soundFile is a file name the sound route may serve: an .ogg file (the sound
@@ -68,7 +141,7 @@ func (h serverHandlers) handleSoundFile(w http.ResponseWriter, r *http.Request) 
 		http.NotFound(w, r)
 		return
 	}
-	full, ok := joinInside(soundsDir(h.root.Dir()), name)
+	full, ok := soundPath(h.root.Dir(), name)
 	if !ok {
 		http.NotFound(w, r)
 		return

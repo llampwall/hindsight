@@ -273,6 +273,9 @@ Test match: 491c8ccc (Forge CTF).
 - footage-compare `--in-app` hung in its open step on 2026-12-17 (the match was ready, the script polled `dataset.it3dSceneLoad` with flat CPU for 16 minutes); killed, it left the app's Resolution setting at 1080p and its viewport emulation (restore file `%TEMP%\it3d-footage-compare-restore.json`). Use `theater.mjs compare --video` until it is fixed.
 - GPU memory candidates (rc.8/rc.9 numbers): dropping the sun shadow's `combined` 4096 map (`shadowSplit3d`) saves 128 MB but draws the 14 resting racks every frame, so measure the frame cost first; the post chain's 14 view-size targets (about 21 MB each) may be shared or narrowed; about 12 RGBA8 weapon-library flipbook strips (about 190 MB) should be BC-compressed; two 1024x3018 RGBA float data textures (47 MB each) have no known owner.
 
+- Two builds on one data folder still rebuild over each other's maps, variant layers, vehicles, icons and badges: only the weapon, first-person, Spartan piece and sound libraries are kept per revision (`internal/librev`, `library_dirs.go`). Give the rest the same treatment.
+- Old revision folders of a library are never removed (about 0.6 GB for a sound set). When to clean them up, and whether the folders from before the revisions go too, is Jordan's call.
+
 ## Export and camera scripts
 
 - Film export has not been run end to end since the UI redesign. Run a `.film` export once in the redesigned viewer and file anything broken.

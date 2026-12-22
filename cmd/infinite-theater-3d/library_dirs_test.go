@@ -26,6 +26,7 @@ import (
 var revisionLibraries = []struct{ module, full, old string }{
 	{meshjobs.JobWeapons, meshjobs.JobWeaponsFull, weapons.LibraryName},
 	{meshjobs.JobFirstPerson, meshjobs.JobFirstPersonFull, firstperson.LibraryName},
+	{meshjobs.JobSpartanPieces, meshjobs.JobSpartanPieces, spartanpieces.LibraryName},
 }
 
 // oldLibrary writes a complete index at schema into the old folder.
@@ -177,7 +178,84 @@ func TestBuildLockKeyCarriesTheRevision(t *testing.T) {
 		own()
 		release()
 	}
+	if got := buildLockKey(meshjobs.JobAnnouncer); got != "sounds-"+soundsRevision() {
+		t.Errorf("the sound set locks %q", got)
+	}
 	if got := buildLockKey("sgh_interlock@high"); got != "sgh_interlock@high" {
 		t.Errorf("a map's lock key changed: %q", got)
+	}
+}
+
+// writeSoundSet writes every sound manifest into dir at this build's version, the first off by
+// `off`, and one take.
+func writeSoundSet(t *testing.T, dir, take string, off int) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i, m := range soundManifests {
+		version := m.version
+		if i == 0 {
+			version += off
+		}
+		if err := os.WriteFile(filepath.Join(dir, m.name), []byte(`{"version":`+itoa(version)+`}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "take_01.ogg"), []byte(take), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestSoundSetReadsOnlyItsOwnRevision — the old sound folder serves while every manifest in it has
+// this build's version exactly; one that differs, either way, makes the set absent. A set under the
+// revision is read once all its manifests are there.
+func TestSoundSetReadsOnlyItsOwnRevision(t *testing.T) {
+	data := t.TempDir()
+	old, own := soundsRoot(data), soundsBuildDir(data)
+	if own == old || soundsDir(data) != own {
+		t.Fatalf("nothing extracted: reads %s, builds into %s", soundsDir(data), own)
+	}
+	for _, off := range []int{-1, 1} {
+		writeSoundSet(t, old, "old", off)
+		if announcerReady(data) || soundsDir(data) != own {
+			t.Errorf("a manifest off by %d: ready %v, reads %s", off, announcerReady(data), soundsDir(data))
+		}
+	}
+	writeSoundSet(t, old, "old", 0)
+	if !announcerReady(data) || soundsDir(data) != old {
+		t.Fatalf("old set at this revision: ready %v, reads %s", announcerReady(data), soundsDir(data))
+	}
+	if err := os.MkdirAll(own, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(own, soundManifests[0].name), []byte(`{"version":`+itoa(soundManifests[0].version)+`}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if soundsDir(data) != old {
+		t.Fatal("a half extracted set is read")
+	}
+	writeSoundSet(t, own, "own", 0)
+	if !announcerReady(data) || soundsDir(data) != own {
+		t.Fatalf("own set: ready %v, reads %s", announcerReady(data), soundsDir(data))
+	}
+}
+
+// TestImportedSoundWins — a user's own file is served over the extracted one of the same name.
+func TestImportedSoundWins(t *testing.T) {
+	root := newFakeStore(t)
+	h := newTestHandlers(root, nil)
+	writeSoundSet(t, soundsBuildDir(root.Dir()), "extracted", 0)
+	if rec := get(t, h, soundRoute+"take_01.ogg", nil); rec.Body.String() != "extracted" {
+		t.Fatalf("extracted take: %d %q", rec.Code, rec.Body.String())
+	}
+	if err := os.MkdirAll(importedSoundsDir(root.Dir()), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(importedSoundsDir(root.Dir()), "take_01.ogg"), []byte("mine"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if rec := get(t, h, soundRoute+"take_01.ogg", nil); rec.Body.String() != "mine" {
+		t.Fatalf("imported take: %d %q", rec.Code, rec.Body.String())
 	}
 }

@@ -12,7 +12,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
@@ -20,10 +19,8 @@ import (
 	"github.com/llampwall/infinite-theater-3d/internal/store"
 )
 
-// spartanPiecesDir is the library folder inside the store's data directory.
-func spartanPiecesDir(root *store.Root) string {
-	return filepath.Join(root.Dir(), "spartan-pieces")
-}
+// spartanPiecesDir is the folder this build reads the library from.
+func spartanPiecesDir(root *store.Root) string { return spartanpieces.LibraryDir(root.Dir()) }
 
 // resolveSpartanPiecesFile resolves name to the full path of one library file, saying whether
 // it is one of the library's own file names (LevelUp's whitelist) that stays inside the library

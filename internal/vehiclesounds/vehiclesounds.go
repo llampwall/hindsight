@@ -751,7 +751,7 @@ func writeManifest(dir string, m *Manifest) error {
 }
 
 // ManifestStatus reads the manifest in dir: built when it is there and readable, stale when its
-// version is older than ManifestVersion.
+// version is not ManifestVersion, older or newer.
 func ManifestStatus(dir string) (built, stale bool) {
 	raw, err := os.ReadFile(filepath.Join(dir, ManifestName))
 	if err != nil {
@@ -763,7 +763,7 @@ func ManifestStatus(dir string) (built, stale bool) {
 	if err := json.Unmarshal(raw, &v); err != nil {
 		return false, false
 	}
-	return true, v.Version < ManifestVersion
+	return true, v.Version != ManifestVersion
 }
 
 func removeStaleTakes(dir string, m *Manifest) (int, error) {

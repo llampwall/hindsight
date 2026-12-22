@@ -238,9 +238,6 @@ func TestJobModuleFormatLibraries(t *testing.T) {
 		if !jobModuleOutdated(root, c.module) {
 			t.Errorf("%s: no schema not outdated", c.module)
 		}
-		if c.module == meshjobs.JobSpartanPieces {
-			continue
-		}
 		libraryIndex(t, root.Dir(), c.module, itoa(c.cur+1), true)
 		if jobModuleReady(root, c.module) {
 			t.Errorf("%s: a newer build's schema ready", c.module)
