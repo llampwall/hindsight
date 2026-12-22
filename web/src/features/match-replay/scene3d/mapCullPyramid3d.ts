@@ -598,8 +598,8 @@ export class MapCullPyramid {
 
   /**
    * land: the frame's start (`ReplayScene3d.render`, beside `landShieldReadbacks`), before any of this frame's GL
-   * work is queued (the frame before's may still be). With `pyramidLand` 'start' or 'latch' the answer in flight is polled and read here instead of
-   * inside `frame` (`getBufferSubData` answers only after every command queued before it); `frame` applies it.
+   * work is queued (the frame before's may still be). With `pyramidLand` 'start' or 'latch' the answer in flight is
+   * polled and read here instead of inside `frame` (`getBufferSubData` answers only after every command queued before it); `frame` applies it.
    * 'latch' is the default; 'mid': nothing here.
    */
   land(): void {

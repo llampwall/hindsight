@@ -45,8 +45,8 @@ const fileOf = (url: string) => url.split('?')[0].split('/').pop() ?? url
  * stacksIn: the heaviest distinct stacks (their top FRAMES_KEPT frames) sampled in [from, to] (page
  * time), idle left out. A sample stands until the next one (the traces' samples in time order, so two
  * profilers that overlap count once), and the last one for SAMPLE_MS: the browser does not keep the
- * interval asked for, and a flat 10 ms a sample gave a third of the time of freezes that one call held
- * (2026-12-21).
+ * interval asked for, and a flat 10 ms a sample gave about a third of a freeze to a stack that held
+ * nearly all of its samples (2026-12-21).
  */
 export function stacksIn(traces: readonly ProfilerTrace[], from: number, to: number, limit = 5): StackRow[] {
   const rows = new Map<string, StackRow>()
