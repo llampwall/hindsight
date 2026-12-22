@@ -117,9 +117,10 @@ func TestStaleWeaponsTakeTheWeaponModelsAside(t *testing.T) {
 	}
 }
 
-// TestRigNotesOfTheOldFolderAreNotRead — a first-person rig note names no revision, so only this
-// revision's are believed; the rig files themselves still come from the old folder.
-func TestRigNotesOfTheOldFolderAreNotRead(t *testing.T) {
+// TestRigNotesOfTheOldFolder — a first-person rig note names no revision: in the old folder only one
+// written after a library index of this build's number is believed, so a user who updates keeps the
+// rigs already built and never gets an older revision's.
+func TestRigNotesOfTheOldFolder(t *testing.T) {
 	root, err := store.New(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -138,10 +139,43 @@ func TestRigNotesOfTheOldFolderAreNotRead(t *testing.T) {
 	}
 	write(old, rig, "old")
 	write(old, key+".rig", rig)
-	if _, ok, _ := firstperson.WeaponModelRigFile(root.Dir(), key); ok {
-		t.Fatal("old folder's rig note read")
+	const none = "0a1992bc@model-18a893e1"
+	write(old, none+".nomodel", "")
+	index := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(filepath.Join(old, "index.json"), index, index); err != nil {
+		t.Fatal(err)
+	}
+	dated := func(at time.Time) {
+		t.Helper()
+		for _, name := range []string{key + ".rig", none + ".nomodel"} {
+			if err := os.Chtimes(filepath.Join(old, name), at, at); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	read := func() (rigRead, noneRead bool) {
+		_, rigRead, _ = firstperson.WeaponModelRigFile(root.Dir(), key)
+		_, noneRead, _ = firstperson.WeaponModelRigFile(root.Dir(), none)
+		return
+	}
+	dated(index.Add(-time.Minute))
+	if a, b := read(); a || b {
+		t.Fatalf("notes older than the library index read: rig %v, no-model %v", a, b)
+	}
+	dated(index.Add(time.Minute))
+	if a, b := read(); !a || !b {
+		t.Fatalf("notes written after the library index not read: rig %v, no-model %v", a, b)
 	}
 	h := newTestHandlers(root, nil)
+	if rec := get(t, h, "/api/first-person/"+key+".glb", nil); rec.Code != http.StatusOK || rec.Body.String() != "old" {
+		t.Fatalf("rig from the old folder: %d %q", rec.Code, rec.Body.String())
+	}
+	oldLibrary(t, root.Dir(), firstperson.LibraryName, "", firstperson.SchemaFirstPerson+1)
+	dated(time.Now().Add(time.Hour))
+	if a, b := read(); a || b {
+		t.Fatalf("notes beside another revision's library read: rig %v, no-model %v", a, b)
+	}
+	oldLibrary(t, root.Dir(), firstperson.LibraryName, "", firstperson.SchemaFirstPerson)
 	if rec := get(t, h, "/api/first-person/"+rig, nil); rec.Code != http.StatusOK || rec.Body.String() != "old" {
 		t.Fatalf("library rig from the old folder: %d %q", rec.Code, rec.Body.String())
 	}
@@ -257,5 +291,60 @@ func TestImportedSoundWins(t *testing.T) {
 	}
 	if rec := get(t, h, soundRoute+"take_01.ogg", nil); rec.Body.String() != "mine" {
 		t.Fatalf("imported take: %d %q", rec.Code, rec.Body.String())
+	}
+}
+
+// TestLibraryBuildReason — the work-redone list names the real reason: never built at this revision,
+// the coatings export changed (set aside, or the old folder's), or only the ranked weapons built.
+func TestLibraryBuildReason(t *testing.T) {
+	t.Setenv(spartanpieces.EkurEnv, "")
+	for _, l := range revisionLibraries {
+		key, cur := buildLockKey(l.module), coatingLibrarySchema(l.module)
+		absent, coatings, ranked := "no complete "+key+" in this data folder", key+" was built from another coatings export", key+" holds the ranked weapons only"
+		check := func(root *store.Root, module, want string) {
+			t.Helper()
+			if _, got := queuedBuildReason(root, module, false); got != want {
+				t.Errorf("%s: %q, want %q", module, got, want)
+			}
+		}
+		root := libraryRoot(t)
+		check(root, l.module, absent)
+		oldLibrary(t, root.Dir(), l.old, "", cur+2)
+		check(root, l.module, absent)
+		check(root, l.full, absent)
+		if l.full != l.module {
+			libraryIndex(t, root.Dir(), l.module, itoa(cur), true)
+			check(root, l.full, ranked)
+		}
+
+		root = libraryRoot(t)
+		ekurFixtureCmd(t, filepath.Join(root.Dir(), "ekur"))
+		writeCoatingLibraryIndex(t, root.Dir(), l.module, "00000000")
+		check(root, l.module, coatings)
+		moveCoatingLibraryAsideIfStale(root.Dir(), l.module)
+		check(root, l.module, coatings)
+
+		root = libraryRoot(t)
+		ekurFixtureCmd(t, filepath.Join(root.Dir(), "ekur"))
+		oldLibrary(t, root.Dir(), l.old, "00000000", cur)
+		check(root, l.module, coatings)
+	}
+}
+
+// TestAbsentRevisionLeavesTheWeaponModels — a build whose revision was never built, beside another
+// build's library, takes no weapon models aside: only a changed coatings export does.
+func TestAbsentRevisionLeavesTheWeaponModels(t *testing.T) {
+	t.Setenv(spartanpieces.EkurEnv, "")
+	data := t.TempDir()
+	ekurFixtureCmd(t, filepath.Join(data, "ekur"))
+	models := weapons.WeaponModelDir(data)
+	if err := os.MkdirAll(models, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	moveCoatingLibraryAsideIfStale(data, meshjobs.JobWeapons)
+	oldLibrary(t, data, weapons.LibraryName, "00000000", weapons.SchemaCurrent+2)
+	moveCoatingLibraryAsideIfStale(data, meshjobs.JobWeapons)
+	if _, err := os.Stat(models); err != nil {
+		t.Fatalf("weapon models moved: %v", err)
 	}
 }

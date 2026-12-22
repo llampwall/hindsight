@@ -154,8 +154,10 @@ func queuedBuildReason(root *store.Root, module string, outdated bool) (string, 
 	if outdated {
 		return "build " + bare, "output in an older format"
 	}
-	if p := missingLibrary(bare); p != "" {
-		return "build " + bare, p
+	if root != nil {
+		if p := libraryBuildReason(root.Dir(), bare); p != "" {
+			return "build " + bare, p
+		}
 	}
 	return "build " + bare, "output absent"
 }
