@@ -16,6 +16,7 @@
 // cannot take the --quality given; 7 the page opened at another quality;
 // 10 another heavy job runs, or this PC is over its limits.
 // A load is a heavy job: it takes the PC's lock first (tools/theater/heavyLib.mjs; exit 10).
+import './theater/exitSafe.mjs'
 import { heavyGate } from './theater/heavyLib.mjs'
 import { MATCH_LIST, resolveId } from './theater/idLib.mjs'
 import { matchHash, mustReopen, qualityAsk, qualityProof } from './theater/qualityLib.mjs'

@@ -14,7 +14,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { takeOpt } from '../toolMoves.mjs'
-import { changedFiles, checkCode, checkTable, treeLeftovers, classify, commandLine, commandsFor, dataRoots, docsOutcome, findGatedInput, findingsMissing, GATED_GROUPS, gatedPlan, goAbsentReason, goConstInt, goPackages, leadingVersion, LOCKFILE_CHECK, lockfileDisagreement, nodeTestFiles, parseSkip, resolveBase, sameText, skipReason, STEPS, tail } from '../checkLib.mjs'
+import { changedFiles, checkCode, checkTable, treeLeftovers, classify, commandLine, commandsFor, dataRoots, docsOutcome, failedNodeTests, findGatedInput, findingsMissing, GATED_GROUPS, gatedPlan, goAbsentReason, goConstInt, goPackages, leadingVersion, LOCKFILE_CHECK, lockfileDisagreement, nodeTestFiles, parseSkip, resolveBase, sameText, skipReason, STEPS, tail } from '../checkLib.mjs'
 
 const USAGE = 'check [--base <ref>] [--go-run \'<test names>\'] [--skip tsc,vitest,docs,node,go] [--committed] [--keep-docs]'
 
@@ -186,7 +186,15 @@ export default [
           console.log(`> ${commandLine(cmd)}`)
           const r = runCommand(root, cmd)
           for (const l of tail(r.out)) console.log(`  ${l}`)
-          if (r.code !== 0) { failed = `${cmd.label} exit ${r.code}`; console.log(`  FAIL ${failed}`); break }
+          if (r.code !== 0) {
+            failed = `${cmd.label} exit ${r.code}`
+            const bad = cmd.label === 'node --test' ? failedNodeTests(r.out) : []
+            const at = (f) => (f.file ? path.relative(root, f.file) : '?')
+            for (const f of bad) console.log(`  FAILED ${at(f)}:${f.line}  ${f.name === f.file ? 'the file itself' : f.name}: ${f.error.slice(0, 300)}`)
+            if (bad.length) failed += `: ${bad.length} failing in ${[...new Set(bad.map(at))].join(', ')}`
+            console.log(`  FAIL ${failed}`)
+            break
+          }
         }
         let why = failed ?? ''
         if (!failed && step === 'docs') {
