@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { changedFiles, checkCode, checkTable, chunkArgs, classify, commandsFor, dataRoots, docsOutcome, findGatedInput, findingsMissing, GATED_GROUPS, gatedPlan, goAbsentReason, goConstInt, goPackages, leadingVersion, lockfileDisagreement, nodeTestFiles, parseSkip, resolveBase, sameText, skipReason, STEPS, treeLeftovers, vitestFiles, writeIfChanged } from './checkLib.mjs'
+import { changedFiles, checkCode, checkTable, chunkArgs, classify, commandsFor, dataRoots, docsOutcome, failedNodeTests, findGatedInput, findingsMissing, GATED_GROUPS, gatedPlan, goAbsentReason, goConstInt, goPackages, leadingVersion, lockfileDisagreement, nodeTestFiles, parseSkip, resolveBase, sameText, skipReason, STEPS, treeLeftovers, vitestFiles, writeIfChanged } from './checkLib.mjs'
 
 /** A fake git: <answers> maps an argv joined by spaces to its stdout; anything else exits 1. */
 const fakeGit = (answers) => (args) => {
@@ -113,7 +113,7 @@ test('command lines: web\'s own tsc and vitest related from web, never npx; go i
   const [vt] = commandsFor('vitest', { c })
   assert.deepEqual([vt.cwd, vt.file, vt.args], ['web', 'node_modules\\.bin\\vitest.cmd', ['related', '--run', 'src/a.ts', 'src/a.test.ts', '--maxWorkers=2']])
   const node = commandsFor('node', { c, testFiles: ['tools/theater/checkLib.test.mjs'], node: 'node' })
-  assert.deepEqual(node.map((x) => x.args), [['--check', 'tools\\theater\\checkLib.mjs'], ['--test', 'tools\\theater\\checkLib.test.mjs']])
+  assert.deepEqual(node.map((x) => x.args), [['--check', 'tools\\theater\\checkLib.mjs'], ['--test', '--test-reporter=tap', 'tools\\theater\\checkLib.test.mjs']])
   const goMods = [{ module: '', pkgs: ['./internal/weapons'], build: ['./internal/weapons'], decoding: [] }]
   const noRun = commandsFor('go', { c, goMods, goOut: 'T' })
   assert.deepEqual(noRun.map((x) => x.args[0]), ['build', 'vet'])
@@ -314,4 +314,47 @@ test('treeLeftovers: an empty file a run left is removed, any other new entry is
   assert.deepEqual(treeLeftovers(before, after, (f) => sizes[f] ?? null), { remove: ['slotBackdrop.test.ts'], changed: ['?? web/out.log', ' M docs/theater-moves.md'] })
   assert.deepEqual(treeLeftovers(before, before, () => 0), { remove: [], changed: [] })
   assert.deepEqual(treeLeftovers('', '?? x.ts', () => 0), { remove: ['x.ts'], changed: [] })
+})
+
+test('failedNodeTests: each failing test by file and line, not the ones that only hold it', () => {
+  const tap = String.raw`TAP version 13
+    # Subtest: inner
+    not ok 1 - inner
+      ---
+      location: 'P:\\x\\a.test.mjs:3:38'
+      failureType: 'testCodeFailure'
+      error: |-
+        Expected values to be strictly equal:
+
+        1 !== 2
+
+      code: 'ERR_ASSERTION'
+      ...
+    1..1
+not ok 1 - outer
+  ---
+  location: 'P:\\x\\a.test.mjs:2:1'
+  failureType: 'subtestsFailed'
+  error: '1 subtest failed'
+  ...
+ok 2 - fine
+  ---
+  duration_ms: 0.1
+  ...
+not ok 3 - later # TODO
+  ---
+  location: 'P:\\x\\a.test.mjs:9:1'
+  ...
+not ok 4 - P:\\x\\b.test.mjs
+  ---
+  location: 'P:\\x\\b.test.mjs:1:1'
+  failureType: 'testCodeFailure'
+  error: 'test failed'
+  ...`
+  const bs = String.fromCharCode(92)
+  assert.deepEqual(failedNodeTests(tap), [
+    { file: ['P:', 'x', 'a.test.mjs'].join(bs), line: 3, name: 'inner', error: 'Expected values to be strictly equal: 1 !== 2' },
+    { file: ['P:', 'x', 'b.test.mjs'].join(bs), line: 1, name: ['P:', 'x', 'b.test.mjs'].join(bs), error: 'test failed' },
+  ])
+  assert.deepEqual(failedNodeTests('ok 1 - fine'), [])
 })

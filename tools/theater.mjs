@@ -7,6 +7,7 @@
 // `node tools/theater.mjs help` lists them, `help <move>` prints one, `moves --md` writes
 // docs/theater-moves.md and `drill` runs every case. Legacy moves still run from the if-chain
 // and the switch below; a move with its own `run` is dispatched from the registry first.
+import './theater/exitSafe.mjs'
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'

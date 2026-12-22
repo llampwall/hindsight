@@ -300,7 +300,7 @@ export function commandsFor(step, { c, goMods = [], goRun = null, testFiles = []
     return [
       // node --check: one file per call (a syntax error in a file no test imports still shows).
       ...c.toolsMjs.map((f) => ({ label: `node --check ${f}`, cwd: '', file: node, args: ['--check', win(f)] })),
-      ...(testFiles.length ? [{ label: 'node --test', cwd: '', file: node, args: ['--test', ...testFiles.map(win)] }] : []),
+      ...(testFiles.length ? [{ label: 'node --test', cwd: '', file: node, args: ['--test', '--test-reporter=tap', ...testFiles.map(win)] }] : []),
     ]
   }
   if (step === 'go') {
@@ -422,6 +422,40 @@ export function commandLine(cmd) {
 /** The last <n> non-empty lines of a step's output. */
 export function tail(text, n = 12) {
   return String(text ?? '').split(/\r?\n/).filter((l) => l.trim()).slice(-n)
+}
+
+/**
+ * The tests that failed in a `node --test` TAP output, in order: [{ file, line, name, error }]. One
+ * that failed only through its own subtests is left out (they are listed). A file that never ran or
+ * ended by itself is named by its path. `error` is the message's first lines on one line.
+ */
+export function failedNodeTests(out) {
+  const lines = String(out ?? '').split(/\r?\n/)
+  const found = []
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^(\s*)not ok \d+ - (.*)$/.exec(lines[i])
+    if (!m || /# (SKIP|TODO)\b/i.test(m[2])) continue
+    const f = { file: '', line: 0, name: m[2].replaceAll('\\\\', '\\'), error: '' }
+    let through = false
+    for (i++; i < lines.length && lines[i].trim() !== '...'; i++) {
+      const [, key, value] = /^\s*(\w+): (.*)$/.exec(lines[i]) ?? []
+      if (key === 'location' && !f.file) {
+        const at = /^'(.*):(\d+):\d+'$/.exec(value)
+        if (at) { f.file = at[1].replaceAll('\\\\', '\\'); f.line = Number(at[2]) }
+      } else if (key === 'failureType') through = value.includes('subtestsFailed')
+      else if (key === 'error' && !f.error) {
+        if (!/^[|>]/.test(value)) f.error = value.replace(/^'(.*)'$/, '$1')
+        else {
+          const deep = /^\s*/.exec(lines[i])[0].length
+          const text = []
+          while (i + 1 < lines.length && (!lines[i + 1].trim() || /^\s*/.exec(lines[i + 1])[0].length > deep)) text.push(lines[++i].trim())
+          f.error = text.filter(Boolean).slice(0, 4).join(' ')
+        }
+      }
+    }
+    if (!through) found.push(f)
+  }
+  return found
 }
 
 /**
