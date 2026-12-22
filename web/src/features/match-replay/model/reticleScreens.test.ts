@@ -434,6 +434,23 @@ describe('hip screen state groups', () => {
     expect(size(true)).toEqual([45, 150])
   })
 
+  // The twins of the Mangler's, the Ravager's and the Heatwave's screens: which side of its own box each draws.
+  it('a polygon\'s span starts at its base angle, and runs backwards when its end comes first', () => {
+    const side = (r: Record<string, number>) => {
+      const node = { id: `${W}:poly`, order: 0, type: 'vectorpolygonwidget', name: 'poly', screen: W, r: { prop_width: 20, prop_height: 20, prop_horizontal_alignment: 0.5, prop_vertical_alignment: 0.5, expandtobounds: 1, strokethickness: 2, fillopacity: 0, ...r } }
+      setReticleScreens({ template, weapons: { any: { ...weapon, spec: { nodes: [node], binds: [], exprs: [], anims: [], states: [] } } } })
+      const [p] = reticlePrims(reticleScreenOf('any')!, { aimCone: 0, bloomCone: 0 }) as { pts: number[] }[]
+      const xs = p.pts.filter((_, i) => i % 2 === 0), ys = p.pts.filter((_, i) => i % 2 === 1)
+      return [Math.min(...xs) + Math.max(...xs), Math.min(...ys) + Math.max(...ys)].map((v) => Math.sign(Math.round(v)) + 0)
+    }
+    expect(side({ sidecount: 6, baseangle: 0, startingangle: 0, endingangle: 180 })).toEqual([1, 0])
+    expect(side({ sidecount: 6, baseangle: 180, startingangle: 0, endingangle: 180 })).toEqual([-1, 0])
+    expect(side({ sidecount: 6, baseangle: 0, startingangle: 120, endingangle: 60 })).toEqual([1, 0])
+    expect(side({ sidecount: 4, baseangle: 135, startingangle: 78, endingangle: 192 })).toEqual([-1, 0])
+    // The Hydra's top left corner.
+    expect(side({ sidecount: 4, baseangle: -135, startingangle: 0, endingangle: 180, startcompletion: 0.4, endcompletion: 0.6 })).toEqual([-1, -1])
+  })
+
   it('a state pair on a property the viewer has no value for keeps the data values', () => {
     expect(lengths()[1]).toBe(80)
   })

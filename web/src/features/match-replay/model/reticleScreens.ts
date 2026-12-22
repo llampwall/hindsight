@@ -1222,9 +1222,14 @@ function arcPrims(out: ReticlePrim[], real: Real, color: Color, id: string, m: M
  * A polygon: `sidecount` corners on the ellipse of its box, the first `baseangle` degrees clockwise
  * from 12 o'clock; `expandtobounds` stretches the corners to fill the box; `chamfer` cuts each
  * corner that many units along both edges; the outline runs from `startingangle` to `endingangle`
- * (around the box center, 12 o'clock clockwise, as an arc's), trimmed by its completions.
+ * (around the box center, clockwise from its FIRST CORNER, the base angle), trimmed by its
+ * completions; an end before its start runs back to it. Read off the screens' own twins, which differ in
+ * their base alone and sit where only this puts them: the Mangler's halves (0 to 180 both, base 0 on the
+ * right edge, 180 on the left), the Hydra's four corners (the middle of 0 to 180, base -135, -225, -45
+ * and 45), the Ravager's sides (base 0, 120 to 60; base 180, 62 to 118), the Heatwave's end brackets
+ * (base 135, 78 to 192: centered on the outer side). INFERRED from them, not read in the exe.
  * INFERRED: a polygon without a side count has four, as the M41's center bars (base 45, expanded)
- * draw as the rectangles of its capture (mk-vi-hud.png); the angles as the arcs'. Not drawn:
+ * draw as the rectangles of its capture (mk-vi-hud.png). Not drawn:
  * `roundness`, the tapers.
  */
 function polygonPrims(out: ReticlePrim[], real: Real, color: Color, id: string, m: Mat, w: number, h: number, opacity: number, ink: Argb, outline: number, additive: boolean) {
@@ -1255,7 +1260,10 @@ function polygonPrims(out: ReticlePrim[], real: Real, color: Color, id: string, 
   }
   const a0 = real(id, 'startingangle', 0), a1Raw = real(id, 'endingangle', 360)
   const a1 = a1Raw === 0 && a0 === 0 ? 360 : a1Raw
-  const from = a0 + (a1 - a0) * real(id, 'startcompletion', 0), to = a0 + (a1 - a0) * real(id, 'endcompletion', 1)
+  const turn = real(id, 'baseangle', 0)
+  const at = (completion: number) => turn + a0 + (a1 - a0) * completion
+  const first = at(real(id, 'startcompletion', 0)), last = at(real(id, 'endcompletion', 1))
+  const from = Math.min(first, last), to = Math.max(first, last)
   if (to <= from) return
   const full = to - from >= 360
   const path = full ? corners : polygonSpan(corners, w / 2, h / 2, from, to)
