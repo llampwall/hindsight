@@ -217,16 +217,17 @@ export function otherTeamPlayer(roster, follow) {
  * A freeze record's verdict under the gate's terms: { ignored: true } under FREEZE_MIN_MS, else
  * { fails: [{ cls, owner }] }: each failing class found in its causes (late link, late pool,
  * object made late, first draw of SLOW_FIRST_DRAW_MS or more, unwarmed:, first canvas paint, image
- * decoded, audio decoded), or one UNCLASSED entry when it has none of them. A record is the
+ * decoded, audio decoded, GPU readback), or one UNCLASSED entry when it has none of them. GPU
+ * readback says where the page waited on the GPU process, not what kept that busy. A record is the
  * server's detail (`/api/freezes/<id>`: ms, causes, client.lateLinks/firstDraws/lateObjects).
  */
 export function classifyFreeze(rec, seeks = []) {
   const ms = Number(rec?.ms ?? rec?.client?.ms ?? 0)
   if (!(ms >= FREEZE_MIN_MS)) return { ignored: true }
   const verdict = failingClasses(rec)
-  // A seek's own stall: no failing class, started within SEEK_WINDOW_MS after a seek the script
+  // A seek's own stall: no failing class but a readback (where any stall may land), started within SEEK_WINDOW_MS after a seek the script
   // issued. Listed, never gated; a failing class in the window still fails.
-  if (verdict.fails[0].cls === 'UNCLASSED') {
+  if (verdict.fails.every((f) => f.cls === 'UNCLASSED' || f.cls === 'GPU readback')) {
     const t = Date.parse(rec.started ?? '')
     const s = Number.isFinite(t) ? seeks.find((x) => t >= x.at && t <= (x.done ?? x.at) + SEEK_WINDOW_MS) : null
     if (s) return { seek: { cls: 'SEEK', owner: `seek to ${Number(s.toS).toFixed(1)} s`, ms } }
@@ -262,6 +263,7 @@ function failingClasses(rec) {
     else if ((m = /^first canvas paint: (.*)$/.exec(cause))) fails.push({ cls: 'first canvas paint', owner: m[1] })
     else if ((m = /^image decoded: (.*)$/.exec(cause))) fails.push({ cls: 'image decoded', owner: m[1] })
     else if ((m = /^audio decoded: (.*)$/.exec(cause))) fails.push({ cls: 'audio decoded', owner: m[1] })
+    else if ((m = /^GPU readback: (.*)$/.exec(cause))) fails.push({ cls: 'GPU readback', owner: m[1] })
     if ((m = /unwarmed: (.*)$/.exec(cause))) fails.push({ cls: 'unwarmed:', owner: m[1] })
   }
   // First draws count by their own time: the record's cause line names the first only, without ms.

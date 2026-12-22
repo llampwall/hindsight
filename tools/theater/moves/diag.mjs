@@ -121,7 +121,7 @@ export default [
   {
     name: "readycheck",
     drives: true,
-    args: "<matchId> [--watch 60] [--profile <out.cpuprofile>] [--trace <out.json>] [--trace-from warmup] [--script firstplay [--warm-ok]]",
+    args: "<matchId> [--watch 60] [--profile <out.cpuprofile>] [--trace <out.json>] [--trace-from warmup] [--script firstplay [--warm-ok] [--trace <out.json>]]",
     does: "reopens a match fresh, plays it and lists every late link and frame stall (on demand, not per change); --script firstplay plays the cold first-play step table and gates every step",
     verdict: "exit 7 when the shown view stalled or a late link or late pool happened; --script firstplay: exit 8 NO PROOF unless the load report says first open on this build (--warm-ok runs warm and says so), exit 7 when any step had a freeze of 250 ms or more (each named by class and owner, UNCLASSED included), an object made after load or a failed act, or the end check found late links or pools; one PASS / FAIL / NO CASE line per step, NO CASE rows counted",
     detail: [
@@ -132,7 +132,7 @@ export default [
       "                                                      thread from the countdown, --trace records the browser",
       "                                                      (GPU process included) from the countdown and names the",
       "                                                      GPU process's longest work (stalls with the main thread idle)",
-      "  node tools/theater.mjs readycheck <matchId> --script firstplay [--warm-ok]",
+      "  node tools/theater.mjs readycheck <matchId> --script firstplay [--warm-ok] [--trace <out.json>]",
       "                                                      the cold first-play gate (tools/theater/firstplayLib.mjs",
       "                                                      STEPS): reopens fresh, reads the load report's label (not",
       "                                                      \"first open on this build\": NO PROOF, exit 8; --warm-ok runs",
@@ -142,8 +142,12 @@ export default [
       "                                                      and window.__it3dFreezeClasses; a step whose event the film",
       "                                                      lacks is NO CASE. Exit 7 on any freeze >= 250 ms (late link,",
       "                                                      late pool, first draw >= 100 ms, unwarmed:, first canvas",
-      "                                                      paint, image decoded, audio decoded, else UNCLASSED), an",
-      "                                                      object made after load, or LATE LINKS / LATE POOLS at the end",
+      "                                                      paint, image decoded, audio decoded, GPU readback, else",
+      "                                                      UNCLASSED), an",
+      "                                                      object made after load, or LATE LINKS / LATE POOLS at the end;",
+      "                                                      --trace writes the browser's trace around each freeze as",
+      "                                                      <out>-<step>-<freeze id>.json and names the GPU process's",
+      "                                                      longest work (its times then carry the trace's cost)",
     ],
     // The drill's match is open already, so its reopen is warm: the gate must refuse it as NO
     // PROOF (exit 8) from the load report's label, never PASS it.
