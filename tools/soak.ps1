@@ -3,7 +3,7 @@
 # would run a soak with 12 loads that just doesnt measure frame rate while its going"): every open's load, freezes, memory, hangs AND frame rate. soak4's opens,
 # memory readings and hang ride-through, with three play windows per open measured the audit's way
 # (fable-fps audit.ps1): app tree at AboveNormal, first person following the window's top killer,
-# 1x, 15 s of the page's own rAF timing starting 2 s after play, plus the perf record's bound, GPU ms
+# 1x, 15 s of the page's own rAF timing starting 2 s after play, plus the perf record's GPU ms
 # and script ms. Windows: the landing view (first play, where first-play freezes come), the busiest
 # moment and the mid moment (PERFORMANCE.md's audit moments; Streets computed from its ledger the
 # audit's way). A window whose film time stops is a suspected hang: the app's recovery is left to run.
@@ -87,7 +87,7 @@ function FilmS {
   if ([double]::TryParse($s, [ref]$v)) { $v } else { -1 }
 }
 $collect = '(() => { const w = window; w.__soakF = []; let last = performance.now(); const t0 = last; const tick = (t) => { w.__soakF.push(t - last); last = t; if (t - t0 < 15000) requestAnimationFrame(tick) }; requestAnimationFrame(tick); return true })()'
-$summ = '(() => { const d = (window.__soakF ?? []).slice(1); const s = d.slice().sort((a, b) => a - b); const q = (p) => s.length ? s[Math.min(s.length - 1, Math.floor(p * s.length))].toFixed(1) : "-"; const sum = d.reduce((a, b) => a + b, 0); const P = window.__it3dPerf; const perf = P ? `${P.bound}, gpu ${P.gpuMs ?? "-"} ms, js ${P.scriptMs?.toFixed?.(1) ?? "-"} ms` : "no perf record"; return `${(d.length / (sum / 1000)).toFixed(1)} fps; p50 ${q(0.5)} p90 ${q(0.9)} p95 ${q(0.95)} p99 ${q(0.99)} worst ${q(1)} ms; >33.4 ms ${d.filter((x) => x > 33.4).length}, >=60 ms ${d.filter((x) => x >= 60).length}, >=100 ms ${d.filter((x) => x >= 100).length} of ${d.length} | ${perf}` })()'
+$summ = '(() => { const d = (window.__soakF ?? []).slice(1); const s = d.slice().sort((a, b) => a - b); const q = (p) => s.length ? s[Math.min(s.length - 1, Math.floor(p * s.length))].toFixed(1) : "-"; const sum = d.reduce((a, b) => a + b, 0); const P = window.__it3dPerf; const perf = P ? `gpu ${P.gpuMs ?? "-"} ms, js ${P.scriptMs?.toFixed?.(1) ?? "-"} ms` : "no perf record"; return `${(d.length / (sum / 1000)).toFixed(1)} fps; p50 ${q(0.5)} p90 ${q(0.9)} p95 ${q(0.95)} p99 ${q(0.99)} worst ${q(1)} ms; >33.4 ms ${d.filter((x) => x > 33.4).length}, >=60 ms ${d.filter((x) => x >= 60).length}, >=100 ms ${d.filter((x) => x >= 100).length} of ${d.length} | ${perf}` })()'
 $script:hangs = 0
 # A suspected hang: pause the film if the page answers, then wait for the app's recovery. Prints with
 # Write-Host (a function's plain output would become its return value) and answers $true/$false.
