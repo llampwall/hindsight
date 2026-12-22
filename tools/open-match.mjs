@@ -23,7 +23,7 @@
 import './theater/exitSafe.mjs'
 import { heavyGate } from './theater/heavyLib.mjs'
 import { MATCH_LIST, resolveId } from './theater/idLib.mjs'
-import { openSettings, settleSettings } from './theater/defaultsLib.mjs'
+import { openLine, openSettings, SETTINGS_JS, settleSettings } from './theater/defaultsLib.mjs'
 import { matchHash, mustReopen, qualityAsk, qualityProof } from './theater/qualityLib.mjs'
 
 const args = process.argv.slice(2)
@@ -172,7 +172,7 @@ for (;;) {
     const set = await settleSettings(evaluate, mode)
     if (set.fail) done(set.code, `FAIL ${set.fail}`)
     console.log(`${secs()} s  ${set.line}${set.changed ? ', applied now' : ''}`)
-    if (set.changed) {
+    if (set.reloaded) {
       if (typeof hash === 'string' && hash.startsWith(`#/matches/${matchId}`)) target = hash
       linksSince = 0
       lastMove = Date.now()
@@ -214,8 +214,8 @@ for (;;) {
       const p = qualityProof(s, ask)
       if (p.fail) done(p.code, `FAIL ${p.fail}`)
       if (p.note) console.log(`NOTE ${p.note}`)
-      const set = await settleSettings(evaluate, 'keep', { waitMs: 5000 })
-      console.log(set.line ?? `SETTINGS unknown: ${set.fail}`)
+      const set = await evaluate(SETTINGS_JS)
+      console.log(set === BUSY ? 'SETTINGS unknown: the page did not answer' : openLine(set, mode))
       done(0, `READY ${matchId} after ${secs()} s${s.quality ? ` at ${s.quality}` : ''}`)
     }
     if (onMatch && s.match?.stage === 'error') done(2, `FAIL ${s.match.message} (after ${secs()} s)`)

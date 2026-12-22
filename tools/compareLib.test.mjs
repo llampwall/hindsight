@@ -168,3 +168,9 @@ test('buildSideBySideArgs scales both inputs to the same height and hstacks them
   assert.match(filter, /hstack=2/)
   assert.ok(filter.includes('[l][r]hstack'))
 })
+
+test('a reference may name the field of view its capture was made at', () => {
+  const ref = (fov) => JSON.stringify({ 'a.b': [{ image: 'x.jpg', note: 'n', ours: { match: 'm', t: 1, fov } }] })
+  assert.doesNotThrow(() => loadReferenceIndex(ref(110)))
+  for (const bad of [300, 108.5, '108']) assert.throws(() => loadReferenceIndex(ref(bad)), /"fov"/)
+})

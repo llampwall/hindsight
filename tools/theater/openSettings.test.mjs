@@ -32,7 +32,7 @@ function fakeApp(stored = MINE) {
       Object.assign(app.disk, saved)
       delete app.disk['it3d.prefsBackup']
     }
-    const win = { localStorage: storage(app.disk), sessionStorage: storage(session), setTimeout, performance: { timeOrigin: ++app.born, now: () => 1 }, document: { querySelectorAll: () => [], querySelector: () => null }, __it3dPrefs: { appDefaultsOnly: only, halo: () => (only ? {} : { 'replay-bloom': 'off' }), stored: replay } }
+    const win = { localStorage: storage(app.disk), sessionStorage: storage(session), setTimeout, performance: { timeOrigin: ++app.born, now: () => 1 }, document: { querySelectorAll: () => [], querySelector: () => null }, __it3dPrefs: { appDefaultsOnly: only, halo: () => (only ? {} : { 'replay-bloom': 'off' }), stored: replay, set: (k, v) => { app.disk[k] = v } } }
     const route = () => { const m = /^#\/matches\/([^?]+)/.exec(app.hash); win.__it3dState = m ? { route: 'match', matchId: m[1], quality: 'standard', at: 1, match: { stage: 'ready' } } : { route: 'list', at: 1 } }
     win.location = { get hash() { return app.hash }, set hash(h) { app.hash = h; route() }, reload: () => { app.reloads++; load() } }
     win.window = win
@@ -88,6 +88,25 @@ test('--my-settings puts the player\'s own back before the match opens; keep cha
   assert.deepEqual(app.replay(), MINE)
   assert.equal(app.disk['it3d.prefsBackup'], undefined)
   assert.equal((await settle(app, 'player')).changed, false)
+})
+
+test('beside footage: 1080p and the fov named, the player\'s look and Halo files kept, and all of it put back', async () => {
+  for (const first of ['none', 'measured']) {
+    const app = fakeApp()
+    if (first === 'measured') await settle(app)
+    const had = app.reloads
+    const r = await settle(app, 'compare-108')
+    assert.match(r.line, /resolution 1080p, .*fov 108: FOR A COMPARISON .*1 from Halo, 2 stored/)
+    assert.equal(app.reloads - had, first === 'measured' ? 1 : 0)
+    assert.deepEqual(app.replay(), { ...MINE, 'replay-3d-resolution': '1080p', 'replay-3d-fov': '108' })
+    assert.deepEqual(JSON.parse(app.disk['it3d.prefsBackup']), MINE)
+    assert.equal((await settle(app, 'compare-108')).changed, false)
+    assert.deepEqual(JSON.parse(app.disk['it3d.prefsBackup']), MINE)
+    // The next plain open measures again, and a restart is the player's own.
+    assert.match((await settle(app)).line, /AT DEFAULTS$/)
+    app.restart()
+    assert.deepEqual(app.replay(), MINE)
+  }
 })
 
 test('a page that does not keep the settings is a failure, one that cannot say them is only noted', async () => {
@@ -198,6 +217,8 @@ test('a measuring move refuses at the player\'s settings; an open fixes them; th
     assert.equal(mine.code, 0, mine.out)
     assert.match(mine.out, /--my-settings: the player's own/)
     assert.deepEqual(app.replay(), MINE)
+    // The note a clip ends with is no measurement: it runs on the player's settings too.
+    assert.doesNotMatch((await tool(port, '../theater.mjs', ['links', '--brief'])).out, /measures only/)
   })
 })
 

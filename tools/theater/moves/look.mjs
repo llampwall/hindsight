@@ -93,6 +93,8 @@ export default [
       "                                                      labeled side-by-side jpg; prints its path",
       "  node tools/theater.mjs compare --video <path> --t <s> --match <id> --at <s> [--follow X] [--view V] [outDir]",
       "                                                      the same, ad hoc, without a references.json entry",
+      "      The match opens at 1080p on the player's own look and Halo files, at the field of view the reference",
+      "      names (ours.fov, the game's setting of the capture), else the app's default, and says which.",
       "  node tools/theater.mjs compare --list              lists the reference index's keys",
       "",
     ],
