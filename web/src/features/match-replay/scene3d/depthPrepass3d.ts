@@ -33,6 +33,7 @@
 import * as THREE from 'three'
 // three r170's per-draw program check of a BatchedMesh, made to agree with its program (workaround).
 import './batchedColorTexture3d'
+import { shareCells } from './mapCells3d'
 
 /** The name of the depth-only siblings. */
 export const DEPTH_PREPASS_NAME = 'depth-prepass'
@@ -175,6 +176,8 @@ function prepassMesh(source: THREE.Mesh, material: THREE.Material): THREE.Mesh {
   mesh.raycast = () => {}
   mesh.userData.noOutline = true
   source.parent?.add(mesh)
+  // The merged map's prepass draws the cells its source draws.
+  if (kind === 'mesh') shareCells(source, mesh)
   return mesh
 }
 

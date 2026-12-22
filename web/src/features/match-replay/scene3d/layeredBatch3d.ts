@@ -18,6 +18,7 @@ import { releaseIndexAfterUpload } from './indexRelease3d'
 import { isMergedMaterial } from './layeredArrays3d'
 import type { LayeredMerge, MergeStats } from './layeredMerge3d'
 import { concatIndices } from './layeredPlan3d'
+import { drawByCell, localCellSize, orderByCell, type CellDraw } from './mapCells3d'
 import { probeParts, type ProbePart } from './probes3d'
 import { clearDrawnBy, markDrawnBy } from './surfaceProbe3d'
 
@@ -73,7 +74,7 @@ function groupKey(mesh: THREE.Mesh, material: THREE.Material, idOf: (o: object) 
 }
 
 /** drawOnce places under their node the mesh that draws `group` (same buffer, same material) and hides its members. */
-function drawOnce(group: readonly Drawn[], tighten: (g: THREE.BufferGeometry) => void, hidden: Set<THREE.Mesh>): THREE.Mesh {
+function drawOnce(group: readonly Drawn[], tighten: (g: THREE.BufferGeometry) => void, hidden: Set<THREE.Mesh>, cells: CellDraw[]): THREE.Mesh {
   const first = group[0].mesh
   const geometry = new THREE.BufferGeometry()
   for (const name of drawnAttributesOf(group[0].material)) geometry.setAttribute(name, first.geometry.getAttribute(name))
@@ -91,6 +92,11 @@ function drawOnce(group: readonly Drawn[], tighten: (g: THREE.BufferGeometry) =>
   mesh.customDepthMaterial = first.customDepthMaterial
   mesh.raycast = () => {}
   first.parent?.add(mesh)
+  // By cell, so the scene pass leaves out what the depth test hides (`mapCells3d`); before the index's upload.
+  if (orderByCell(geometry, localCellSize(mesh))) {
+    const draw = drawByCell(mesh)
+    if (draw) cells.push(draw)
+  }
   for (const { mesh: m } of group) {
     markDrawnBy(m, mesh)
     if (hidden.has(m)) continue
@@ -193,9 +199,10 @@ export function batchLayered(merge: LayeredMerge | null, meshes: readonly THREE.
   }
   const batches: THREE.Mesh[] = []
   const hidden = new Set<THREE.Mesh>()
+  const cells: CellDraw[] = []
   for (const group of groups.values()) {
     if (group.length < 2 && !group[0].split) alone++
-    else batches.push(drawOnce(group, tighten, hidden))
+    else batches.push(drawOnce(group, tighten, hidden, cells))
   }
   const merged = batches.length
   for (const mesh of apart) batches.push(...drawParts(mesh, probeParts.get(mesh)!, tighten, hidden))
@@ -218,6 +225,7 @@ export function batchLayered(merge: LayeredMerge | null, meshes: readonly THREE.
     console.info(`3D replay: ${split}`)
   }
   const release = () => {
+    for (const c of cells) c.dispose()
     for (const mesh of batches) {
       mesh.removeFromParent()
       // The vertices are the surfaces' own: removed before `dispose` so their GPU copies stay.
