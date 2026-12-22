@@ -10,6 +10,7 @@ import {
   CEILING_TAU_MS,
   ceilingStops,
   ceilingTable,
+  chainLuma,
   chainScreen,
   chainSlope,
   clipLuminance,
@@ -65,6 +66,17 @@ describe('the output chain model', () => {
 
   it("leaves the default view's white neutral: (255, 255, 255), no per-channel gain", () => {
     expect(code(1000, BASE)).toEqual([255, 255, 255])
+  })
+
+  it('reads the default view\'s luma to the bit as its screen color gives it', () => {
+    for (const exposure of [0.6, 1, 1.7]) {
+      const chain = { exposure, film: null }
+      for (let l = -12; l <= 8; l += 0.13) {
+        const v = Math.pow(2, l)
+        const [r, g, b] = chainScreen(v, chain)
+        expect(chainLuma(v, chain)).toBe(255 * (0.2126 * r + 0.7152 * g + 0.0722 * b))
+      }
+    }
   })
 
   it('measures detail as code values per stop: the look leaves less of it in the highlights than the default', () => {
