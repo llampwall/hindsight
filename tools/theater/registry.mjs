@@ -103,6 +103,8 @@ export const OPTIONS = [
   '(which app window: the main one, or the broadcast output window). --priority <idle|below|normal|above>',
   '(default below): the Windows priority class `install` launches the app\'s whole tree at; raise it',
   '(--priority normal or above) for frame-rate measurement work.',
+  'An id a move starts with (<matchId>) may be its first characters: it is looked up and named, and one',
+  'that names nothing, or several, exits 2 at once.',
 ]
 
 export const NO_PROOF = 'no proof yet'

@@ -19,6 +19,7 @@ import { createCdp, fail, keyEventOf, withLayers } from './theater/cdp.mjs'
 import * as registry from './theater/registry.mjs'
 import { dataRoot } from './theater/gaps.mjs'
 import { slotGate } from './theater/slotLib.mjs'
+import { idWordsOf, listsFor, resolveId } from './theater/idLib.mjs'
 import { hooksCheckJs, missingHookLine } from './theater/hooksLib.mjs'
 import { restoreDiff, restoreLine, storedOffDefaults } from './theater/defaultsLib.mjs'
 import { LINKS_EXPR, SLOW_FIRST_DRAW_MS, firstDrawLine, GEN_LINK_EXPR, genLinkLine, PROGRAM_LINK_EXPR, programLinkLine, lateNote as lateNoteOf, soundNote as soundNoteOf } from './theater/notes.mjs'
@@ -41,7 +42,7 @@ const secondsOpt = flag('seconds', '7')
 const followOpt = flag('follow', null)
 const viewOpt = flag('view', null)
 const atOpt = flag('at', null)
-const matchOpt = flag('match', null)
+let matchOpt = flag('match', null)
 const distOpt = flag('dist', null)
 const outOpt = flag('out', null)
 // install (and its own match open) launches the app at this Windows priority class by default, so a
@@ -337,6 +338,16 @@ function sheet(dir, out, first = 0, step = 0, at = null) {
   const verb = !cmd || cmd === '--help' ? 'help' : cmd
   const entry = registry.findMove(verb)
   if (!entry) fail(1, `unknown command "${cmd}"; closest: ${registry.closest(cmd).join(', ')} (node tools/theater.mjs help)`)
+  // A match (or other) id may be given by its start: the usage's leading id words and --match are
+  // looked up here once, for every move (idLib.mjs). None or several fail now, not at a timeout.
+  const wholeId = async (given, key) => {
+    const r = await resolveId(server, given, listsFor(key))
+    if (r.error) fail(2, r.error)
+    if (r.note) console.error(r.note)
+    return r.id
+  }
+  for (const [i, key] of idWordsOf(entry.args).entries()) if (rest[i] && !rest[i].startsWith('-')) rest[i] = await wholeId(rest[i], key)
+  if (matchOpt) matchOpt = await wholeId(matchOpt, 'matchId')
   // A move that drives the app checks the app slot first (slotLib.mjs: exit 9 while another lane
   // holds it, one WARN while nobody does) and writes its mark for `freezes --since mark`.
   if (entry.drives) {

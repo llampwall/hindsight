@@ -15,6 +15,8 @@
 //                          steps for the `look` drill's area round (moves/lookMove.mjs areaSteps)
 //   page.routes            { name, hash: RegExp, idKey?, match? }: a page route App.tsx's parseHash
 //                          knows besides the core ones (stateLib.mjs routeOfHash)
+//   id.lists               { key, what, path, ids(body), complete? }: another list of ids a move's
+//                          usage may start with (idLib.mjs)
 
 const POINTS = new Map()
 
