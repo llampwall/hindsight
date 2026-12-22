@@ -266,3 +266,30 @@ func TestLearnKeepsNoLongCommandLine(t *testing.T) {
 		t.Errorf("kept %d bytes of script, worktree %q", len(k.script), k.tree)
 	}
 }
+
+func TestTheAppIsNobodysAndAReusedPIDNamesNobody(t *testing.T) {
+	w := watching(map[int]string{41: appProfile})
+	w.sessions = map[int]string{10: "lane-a", 11: "lane-b"}
+	a, b := p(10, 1, "claude.exe", 0), p(11, 1, "claude.exe", 0)
+	w.learn(read(3, a, b, p(20, 10, "pwsh.exe", 1)))
+	w.learn(read(6, a, b))
+	// 20 ended by 6; a launcher too short-lived to be seen had the number again and started 40 and 30.
+	app, view := p(40, 20, "hindsight.exe", 9), p(41, 40, "msedgewebview2.exe", 10)
+	w.learn(read(12, a, b, app, view, p(30, 20, "node.exe", 9)))
+	if got := w.who(41); got != "the app 40" {
+		t.Errorf("an app nobody saw opened: %q", got)
+	}
+	if got := w.who(30); got != "node.exe 30, its parent is gone" {
+		t.Errorf("a child of a reused PID: %q", got)
+	}
+	// Opened by lane-b: named, and still not its load, also once the session has another name.
+	w.learn(read(15, a, b, app, view, p(21, 11, "pwsh.exe", 13), p(50, 21, "hindsight.exe", 14)))
+	if got := w.who(50); got != "the app 50, opened by lane-b" {
+		t.Errorf("an app a session opened: %q", got)
+	}
+	w.sessions = map[int]string{10: "lane-c", 11: "lane-b"}
+	w.learn(read(18, a, b, app, view))
+	if got := w.who(41); got != "the app 40" {
+		t.Errorf("after a rename: %q", got)
+	}
+}

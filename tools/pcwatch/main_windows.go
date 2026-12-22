@@ -128,7 +128,7 @@ func run(dir, lockFile, sessionsDir string) {
 			if c.name == "video" {
 				mine := c.over && w.explained(r, holder)
 				if news, _ := w.crossed("video, explained", mine, r.At); news {
-					out.say("OVER %s, from the open app or the lock's holder: %s", c.text, w.offenders(r, c))
+					out.say("NOTE %s, from the open app or the lock's holder (no alert): %s", c.text, w.offenders(r, c))
 				}
 				c.over = c.over && !mine
 			}

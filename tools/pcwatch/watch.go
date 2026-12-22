@@ -69,7 +69,9 @@ type known struct {
 	tree    string // the worktree its command line names
 	session string
 	top     string
+	inApp   bool // the app itself, or a process under it
 	seen    time.Time
+	gone    time.Time // the first reading without it
 }
 
 type watcher struct {
@@ -100,10 +102,11 @@ func newWatcher(cmdOf func(int) string) *watcher {
 // sameStart: every start time here is the same field of the same kernel record, so it is exact.
 func sameStart(a, b time.Time) bool { return a.Equal(b) }
 
-// parent is the process that started k, or nil: never seen, or its PID now belongs to a younger one.
+// parent is the process that started k, or nil: never seen, its PID now belongs to a younger one, or it
+// had ended before k started, so the PID was already another's, too short-lived to be seen.
 func (w *watcher) parent(k *known) *known {
 	p := w.know[k.PPID]
-	if p == nil || p.PID == k.PID || p.Start.After(k.Start) {
+	if p == nil || p.PID == k.PID || p.Start.After(k.Start) || (!p.gone.IsZero() && k.Start.After(p.gone)) {
 		return nil
 	}
 	return p
@@ -138,7 +141,12 @@ func (w *watcher) learn(r *reading) {
 			w.know[p.PID] = k
 			fresh = append(fresh, k)
 		}
-		k.proc, k.seen = p, r.At
+		k.proc, k.seen, k.gone = p, r.At, time.Time{}
+	}
+	for pid, k := range w.know {
+		if !byPID[pid] && k.gone.IsZero() {
+			k.gone = r.At
+		}
 	}
 	sort.Slice(fresh, func(i, j int) bool { return fresh[i].Start.Before(fresh[j].Start) })
 	for _, k := range fresh {
@@ -150,7 +158,7 @@ func (w *watcher) learn(r *reading) {
 			old := k.session
 			k.session = name
 			for _, c := range w.know {
-				if c != k && c.session == old && w.under(c, k) {
+				if c != k && !c.inApp && c.session == old && w.under(c, k) {
 					c.session = name
 				}
 			}
@@ -173,6 +181,18 @@ func (w *watcher) under(c, top *known) bool {
 
 func (w *watcher) place(k *known) {
 	up := w.parent(k)
+	// The app is nobody's: sessions take turns with it, so the one that opened it is only named.
+	if up != nil && up.inApp {
+		k.inApp, k.top = true, up.top
+		return
+	}
+	if isHost(k.Name) {
+		k.inApp, k.top = true, fmt.Sprintf("the app %d", k.PID)
+		if up != nil && up.session != "" {
+			k.top += ", opened by " + up.session
+		}
+		return
+	}
 	switch {
 	case w.sessions[k.PID] != "":
 		k.session = w.sessions[k.PID]
