@@ -14,7 +14,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { takeOpt } from '../toolMoves.mjs'
-import { changedFiles, checkCode, checkTable, treeLeftovers, classify, commandLine, commandsFor, dataRoots, docsOutcome, failedNodeTests, findGatedInput, findingsMissing, GATED_GROUPS, gatedPlan, goAbsentReason, goConstInt, goPackages, leadingVersion, LOCKFILE_CHECK, lockfileDisagreement, nodeTestFiles, parseSkip, resolveBase, sameText, skipReason, STEPS, tail } from '../checkLib.mjs'
+import { changedFiles, checkCode, checkTable, treeLeftovers, classify, commandLine, commandsFor, dataRoots, docsOutcome, failedNodeTests, findGatedInput, findingsMissing, GATED_GROUPS, gatedPlan, goAbsentReason, goConstInt, goPackages, goRan, goTestsOf, leadingVersion, LOCKFILE_CHECK, lockfileDisagreement, nodeTestFiles, parseSkip, resolveBase, sameText, skipReason, STEPS, tail } from '../checkLib.mjs'
 
 const USAGE = 'check [--base <ref>] [--go-run \'<test names>\'] [--skip tsc,vitest,docs,node,go] [--committed] [--keep-docs]'
 
@@ -86,8 +86,8 @@ export default [
   {
     name: 'check',
     args: "[--base <ref>] [--go-run '<test names>'] [--skip tsc,vitest,docs,node,go] [--committed] [--keep-docs]",
-    does: "the builders' gates as one command, on the checkout the tool lives in: from the files changed since the base (default: when HEAD is a merge, its first parent; else the merge-base with an integration branch set in git config theater.checkBase, else with origin/main; plus uncommitted ones unless --committed), web\\'s own tsc and vitest related, moves --md when the registry changed, node --check and node --test with every tools test named, go build (temp output) and vet per touched package, go test only with --go-run",
-    verdict: "a table, one row per step: PASS, FAIL (the failing command) or SKIP (why), with its ms, and under vitest one line per env-gated test group (ran, or SKIP and why); exit 7 when any step fails, 2 when web deps or git are missing, 1 on a bad option",
+    does: "the builders' gates as one command, on the checkout the tool lives in: from the files changed since the base (default: when HEAD is a merge, its first parent; else the merge-base with an integration branch set in git config theater.checkBase, else with origin/main; plus uncommitted ones unless --committed), web\\'s own tsc and vitest related, moves --md when the registry changed, node --check and node --test with every tools test named, go build (temp output) and vet per touched package, go test for --go-run's names, else for the tests in the changed Go test files",
+    verdict: "a table, one row per step: PASS, FAIL (the failing command), SKIP (why) or BUILT (Go built and vetted, no test run), with its ms, and under vitest one line per env-gated test group (ran, or SKIP and why); exit 7 when any step fails, 2 when web deps or git are missing, 1 on a bad option",
     detail: [
       `  node tools/theater.mjs ${USAGE}`,
       '      prints the base and the changed files by class, then each step\'s command line and the tail of',
@@ -101,7 +101,8 @@ export default [
       '      so a check leaves the checkout as it found it),',
       '      node (node --check each touched tools .mjs, node --test every *.test.mjs in tools\\, tools\\theater\\',
       '      and tools\\theater\\moves\\ named one by one, when anything under tools/ changed), go (go build -o <temp>,',
-      '      go vet, and go test -run <--go-run> -count=1 only when --go-run is given, per Go module, GOMAXPROCS=4;',
+      '      go vet, and go test -count=1 for --go-run <names>, else for each test in a changed _test.go file (not those',
+      '      behind a build tag, which are named), per Go module, GOMAXPROCS=4; BUILT when no test ran;',
       '      a reminder when the package is game-decoding code: its commit needs a Library-Finding: trailer).',
       '      The tree is read before and after: an empty file a step left is removed (a tree row names it),',
       '      any other path changed during the run FAILs the check, named.',
@@ -167,6 +168,8 @@ export default [
       const gated = gatedPlans(root, runs.vitest === null)
       const gatedNotes = gated.map((g) => ({ step: 'vitest', note: g.line }))
 
+      // With no --go-run: the tests in the Go test files that changed.
+      const own = goTestsOf(goRun ? [] : c.goFiles, goMods, (rel) => fs.readFileSync(path.join(root, rel), 'utf8'))
       const treeBefore = porcelain(root)
       const rows = []
       for (const step of STEPS) {
@@ -178,14 +181,16 @@ export default [
         const t0 = Date.now()
         const docsFile = path.join(root, 'docs', 'theater-moves.md')
         const before = step === 'docs' ? (fs.existsSync(docsFile) ? fs.readFileSync(docsFile, 'utf8') : null) : null
-        const cmds = commandsFor(step, { c, goMods, goRun, testFiles, goOut, node: process.execPath, gated })
+        const cmds = commandsFor(step, { c, goMods, goRun, goTests: own.tests, testFiles, goOut, node: process.execPath, gated })
         let failed = null
+        let tested = false
         console.log(`\n== ${step}`)
         if (step === 'vitest') for (const g of gated) console.log(`  ${g.line}${g.run ? `: ${Object.entries(g.env).map(([k, v]) => `${k}=${v}`).join(' ')}` : ''}`)
         for (const cmd of cmds) {
           console.log(`> ${commandLine(cmd)}`)
           const r = runCommand(root, cmd)
           for (const l of tail(r.out)) console.log(`  ${l}`)
+          if (step === 'go' && cmd.args[0] === 'test') tested ||= goRan(r.out)
           if (r.code !== 0) {
             failed = `${cmd.label} exit ${r.code}`
             const bad = cmd.label === 'node --test' ? failedNodeTests(r.out) : []
@@ -213,7 +218,8 @@ export default [
         }
         if (step === 'go') {
           const pkgs = goMods.flatMap((m) => m.pkgs.map((p) => (m.module ? `${m.module}:${p}` : p)))
-          if (!failed) why = `${pkgs.join(' ')}${goRun ? ` (tests -run ${goRun})` : ' (no tests: pass --go-run <names>)'}`
+          if (!failed) why = `${!tested ? `built and vetted, NO TESTS RUN (${goRun ? `none is named ${goRun}` : 'name them: --go-run <names>'})` : goRun ? `tests -run ${goRun}` : own.tests.length ? `${own.tests.reduce((n, t) => n + t.names.length, 0)} test(s) from the changed test files` : ''}; ${pkgs.join(' ')}`
+          if (!failed && own.left.length) why += `; not run, they need a build tag: ${own.left.join(', ')}`
           const decoding = goMods.flatMap((m) => m.decoding)
           // On a merge the commits it brings in carry their own trailers: only those without one count.
           const merged = git(['rev-parse', '--verify', '--quiet', 'HEAD^2']).code === 0
@@ -228,7 +234,7 @@ export default [
             why += merged ? `; ${missing.length} merged commit(s) lack a Library-Finding: trailer` : '; needs a Library-Finding: trailer'
           }
         }
-        rows.push({ step, result: failed ? 'FAIL' : 'PASS', ms: Date.now() - t0, why })
+        rows.push({ step, result: failed ? 'FAIL' : step === 'go' && !tested ? 'BUILT' : 'PASS', ms: Date.now() - t0, why })
         if (step === 'vitest') rows.push(...gatedNotes)
       }
       // The tree as the check found it: a zero-byte file a step left is removed, anything else FAILs.

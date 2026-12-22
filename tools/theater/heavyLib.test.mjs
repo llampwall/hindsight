@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { giveLock, HEAVY_MOVES, holderIn, inBoth, laneName, leftoversIn, LIMITS, limitsFor, mayForce, onRig, overLimits, readLock, stopScript, takeLock, testProblem, under } from './heavyLib.mjs'
+import { giveLock, HEAVY_MOVES, holderIn, holderPhrase, inBoth, laneName, leftoversIn, LIMITS, limitsFor, mayForce, onRig, overLimits, readLock, stopScript, takeLock, testProblem, under } from './heavyLib.mjs'
 import { cmdLine, drawsNothing, parseRun } from './moves/heavyMove.mjs'
 import { findMove } from './registry.mjs'
 
@@ -163,6 +163,8 @@ test('a job that draws nothing skips the video memory floor only, and nothing th
   const file = path.join(dir, 'heavy.json')
   const { lock } = await takeLock(file, { lane: 'a', what: 'tests', pid: 7, start: 1000 }, full, { gpu: false })
   assert.equal(lock.noGpu, true)
+  assert.match(holderPhrase(lock), /^a: tests \(no GPU\) since/)
+  assert.doesNotMatch(holderPhrase({ ...lock, noGpu: undefined }), /GPU/)
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', `const { holdHeavy } = await import(${JSON.stringify(new URL('./heavyLib.mjs', import.meta.url).href)}); const d = ${JSON.stringify(dir)}; console.log(JSON.stringify([await holdHeavy({ what: 'x', dir: d }), await holdHeavy({ what: 'x', dir: d, gpu: false })]))`], { encoding: 'utf8', windowsHide: true, env: { ...process.env, THEATER_HEAVY_TEST: file, THEATER_HEAVY: lock.token } })
   const [draws, not] = JSON.parse(r.stdout)
   assert.equal(draws.ok, false)

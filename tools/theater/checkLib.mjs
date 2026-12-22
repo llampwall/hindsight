@@ -283,7 +283,36 @@ export function gatedPlan(group, { found, fileVersion = null, codeVersion = null
  * `args` are what is spawned; a .cmd is run through `cmd.exe /d /s /c` by the caller (Node will
  * not spawn a .cmd directly). Paths in args are relative to cwd.
  */
-export function commandsFor(step, { c, goMods = [], goRun = null, testFiles = [], goOut = null, node = 'node', gated = [] }) {
+/** Whether a `go test` run's output shows a package that ran a test: a name that matches none still ends in ok. */
+export const goRan = (out) => /^ok\s(?!.*\[no tests to run\])/m.test(out)
+
+/**
+ * The tests in the changed Go test files, one entry per package: { tests: [{ module, pkg, names }],
+ * left: [files whose build tag (game files, research) a check does not set] }. <read>(rel) is a file's text.
+ */
+export function goTestsOf(goFiles, goMods, read) {
+  const by = new Map()
+  const left = []
+  for (const f of goFiles.filter((x) => x.endsWith('_test.go'))) {
+    const text = read(f)
+    const names = [...text.matchAll(/^func (Test(?![a-z])\w*)\(\w+ \*testing\.T\)/gm)].map((m) => m[1]).filter((n) => n !== 'TestMain')
+    if (!names.length) continue
+    const tag = /^\/\/go:build (.+)$/m.exec(text)?.[1]?.trim()
+    if (tag && tag !== 'windows') { left.push(f); continue }
+    const dir = path.posix.dirname(f)
+    // The deepest module over it, as goPackages chose.
+    const m = goMods.filter((x) => x.module === '' || dir === x.module || dir.startsWith(`${x.module}/`)).sort((a, b) => b.module.length - a.module.length)[0]
+    if (!m) continue
+    const rel = m.module === '' ? dir : dir.slice(m.module.length + 1)
+    const pkg = rel === '' || rel === '.' ? '.' : `./${rel}`
+    const key = `${m.module}:${pkg}`
+    if (!by.has(key)) by.set(key, { module: m.module, pkg, names: [] })
+    by.get(key).names.push(...names)
+  }
+  return { tests: [...by.values()], left }
+}
+
+export function commandsFor(step, { c, goMods = [], goRun = null, goTests = [], testFiles = [], goOut = null, node = 'node', gated = [] }) {
   const win = (p) => p.replace(/\//g, '\\')
   if (step === 'tsc') return [{ label: 'tsc', cwd: 'web', file: win('node_modules/.bin/tsc.cmd'), args: ['--noEmit', '-p', '.'] }]
   if (step === 'vitest') {
@@ -316,6 +345,7 @@ export function commandsFor(step, { c, goMods = [], goRun = null, testFiles = []
       if (libs.length) out.push({ label: `go build libraries (${at})`, cwd: m.module, file: 'go', args: ['build', ...libs], env })
       out.push({ label: `go vet (${at})`, cwd: m.module, file: 'go', args: ['vet', ...m.pkgs], env })
       if (goRun) out.push({ label: `go test -run (${at})`, cwd: m.module, file: 'go', args: ['test', ...m.pkgs, '-run', goRun, '-count=1'], env })
+      else for (const t of goTests.filter((x) => x.module === m.module)) out.push({ label: `go test ${t.pkg} (${at})`, cwd: m.module, file: 'go', args: ['test', t.pkg, '-run', `^(${t.names.join('|')})$`, '-count=1'], env })
     }
     return out
   }
