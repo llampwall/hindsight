@@ -209,6 +209,9 @@ type Coverage struct {
 	// ControlPlaces dit quel joueur tient chaque place de controle, lue dans les tirs (schema 111,
 	// places_de_controle.go). Absent : artefact anterieur.
 	ControlPlaces *ControlPlaceCoverage `json:"controlPlaces,omitempty"`
+	// ControlSpans counts `controlSpans[]` (schema 160, control_spans.go, LOCAL-CHANGE
+	// infinite-theater-3d). Absent: an earlier artifact.
+	ControlSpans *ControlSpanCoverage `json:"controlSpans,omitempty"`
 	// CarriedEquipment est la couverture de l'ÉQUIPEMENT PORTÉ et des poses de faille (schéma 95, cf.
 	// document_equipement_porte.go). Publiée même quand rien ne l'est.
 	CarriedEquipment *CarriedEquipmentCoverage `json:"carriedEquipment,omitempty"`

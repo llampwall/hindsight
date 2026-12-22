@@ -385,3 +385,8 @@ package killsource
 // major 37-39 films instead of the misaligned one c63876f2f and 347ec3c91 measured. No film in the
 // killsource test corpus carries genre 13, 93 or 117 today, so no fixture line moves; the backlog
 // opens on signal (D6) because the grammar this layer consumes genuinely reads more of some ticks.
+//
+// A REVISION CONSTANTE (2026-12-22, LOCAL-CHANGE infinite-theater-3d, control-spans) : `grammar.Rev` monte a
+// `grammar-2026-12-22` (a control input change also carries raw flag bit 3 and the main trigger bit). No source
+// of this layer changes and none of its reads consumes the control inputs. Golden regenerated at constant
+// revision.

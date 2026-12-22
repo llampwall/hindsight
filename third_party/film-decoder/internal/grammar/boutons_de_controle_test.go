@@ -27,8 +27,11 @@ func TestBoutonsDeControleRegle(t *testing.T) {
 	fermee := func(es ...EntreeDeControle) LectureVueC { return LectureVueC{Fermee: true, Entrees: es} }
 	c.trame(1_000, fermee(entreeDeBoutons(3, -1)), true)                            // etat initial : 0
 	c.trame(2_000, fermee(entreeDeBoutons(3, 1), entreeDeBoutons(5, 4)), true)      // 3 accroupi ; 5 saut
-	c.trame(3_000, fermee(entreeDeBoutons(3, 1|2|8), entreeDeBoutons(5, -1)), true) // bits 1 et 3 : non publies
-	c.trame(4_000, fermee(EntreeDeControle{Index: 3}), true)                        // sans bloc : ne dit rien
+	c.trame(3_000, fermee(entreeDeBoutons(3, 1|2|8), entreeDeBoutons(5, -1)), true) // bit 1 : non publie ; bit 3 : publie brut
+	gachette := entreeDeBoutons(3, 1)
+	gachette.Action.Gachettes = [2]uint8{1, 0}
+	c.trame(3_500, fermee(gachette), true)                   // the main trigger alone, bit 3 released
+	c.trame(4_000, fermee(EntreeDeControle{Index: 3}), true) // sans bloc : ne dit rien
 	manche := entreeDeBoutons(5, -1)
 	manche.Champs.Analogique = [2]int{62, 0}
 	c.trame(4_500, fermee(manche), true)                   // le couple seul change
@@ -40,8 +43,10 @@ func TestBoutonsDeControleRegle(t *testing.T) {
 		{Index: 3, TimestampUS: 1_000, Stick: n},
 		{Index: 3, TimestampUS: 2_000, Buttons: types.ControlButtonCrouch, Stick: n},
 		{Index: 5, TimestampUS: 2_000, Buttons: types.ControlButtonJump, Stick: n},
-		{Index: 3, TimestampUS: 3_000, Unknown: true, Stick: x},
+		{Index: 3, TimestampUS: 3_000, Buttons: types.ControlButtonCrouch | types.ControlFlag3, Stick: n},
 		{Index: 5, TimestampUS: 3_000, Stick: n},
+		{Index: 3, TimestampUS: 3_500, Buttons: types.ControlButtonCrouch, Stick: n, Trigger: true},
+		{Index: 3, TimestampUS: 3_500, Unknown: true, Stick: x},
 		{Index: 5, TimestampUS: 4_500, Stick: [2]int8{62, 0}},
 		{Index: 5, TimestampUS: 4_500, Unknown: true, Stick: x},
 		{Index: 3, TimestampUS: 500_000, Stick: n},
@@ -50,8 +55,8 @@ func TestBoutonsDeControleRegle(t *testing.T) {
 	if !slices.Equal(c.out, want) {
 		t.Fatalf("changements\n got %+v\nwant %+v", c.out, want)
 	}
-	if st.Entries != 8 || st.WithoutBlock != 1 || st.WithFlags != 3 || st.Silences != 1 || st.SilenceMS != 497 ||
-		st.Indexes != 2 || st.Changes != 6 || !st.Scanned {
+	if st.Entries != 9 || st.WithoutBlock != 1 || st.WithFlags != 4 || st.Silences != 1 || st.SilenceMS != 496 ||
+		st.Indexes != 2 || st.Changes != 8 || !st.Scanned {
 		t.Fatalf("stats %+v", st)
 	}
 }

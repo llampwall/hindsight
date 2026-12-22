@@ -1,9 +1,9 @@
 # EMPREINTE DE FORME DU DOCUMENT DE REJEU — fige par document_shape_test.go.
 # Ne s'edite JAMAIS a la main : regeneration decrite en tete de ce test.
-schema 159
-empreinte-stockee 84b02e3deb9cfad1
-empreinte-servie 84b02e3deb9cfad1
-empreinte-cuite a935320a874432e0
+schema 160
+empreinte-stockee 11708d71968ddfff
+empreinte-servie 11708d71968ddfff
+empreinte-cuite 27097f799c1f420c
 empreinte-cuite-regle 4
 
 AbilityCharge
@@ -292,6 +292,17 @@ ControlPlaceCoverage
   Read json:"read" bool
   ShotsByPlace json:"shotsByPlace" int
   ShotsBySeat json:"shotsBySeat" int
+ControlSpan
+  Kind json:"kind" string
+  Ms0 json:"ms0" int64
+  Ms1 json:"ms1" int64
+  Slot json:"slot" uint32
+  T0 json:"t0" int
+  T1 json:"t1" int
+ControlSpanCoverage
+  Published json:"published,omitempty" map[string]int
+  Read json:"read" bool
+  Recorded json:"recorded,omitempty" map[string]int
 ControlStanceCoverage
   Changes json:"changes" int
   CommandsBySeat json:"commandsBySeat" int
@@ -331,6 +342,7 @@ Coverage
   CarriedEquipment json:"carriedEquipment,omitempty" *CarriedEquipmentCoverage
   ContinuousFire json:"continuousFire,omitempty" *ContinuousFireCoverage
   ControlPlaces json:"controlPlaces,omitempty" *ControlPlaceCoverage
+  ControlSpans json:"controlSpans,omitempty" *ControlSpanCoverage
   DeathsPaths json:"deathsPaths,omitempty" *DeathsPathsCoverage
   Decoder json:"decoder,omitempty" *DecoderCoverage
   Equipment json:"equipment,omitempty" *EquipmentCoverage
@@ -1136,6 +1148,7 @@ ReplayDocument
   Bounds json:"bounds" Bounds
   Bursts json:"bursts,omitempty" []FireBurst
   CarriedEquipment json:"carriedEquipment,omitempty" []CarriedEquipment
+  ControlSpans json:"controlSpans,omitempty" []ControlSpan
   Coverage json:"coverage,omitempty" *Coverage
   Damages json:"damages,omitempty" []Damage
   DrawnWeapons json:"drawnWeapons,omitempty" []DrawnWeapon

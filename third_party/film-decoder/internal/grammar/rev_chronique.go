@@ -374,3 +374,9 @@ package grammar
 // cf. document_round_clock.go): `replay.AttachRoundClock` (build_round_clock.go) is the first
 // caller that turns these records into the document's RoundClock layer, wired into
 // `BuildFromFilmAvecFaits`.
+
+// ENTREE `grammar-2026-12-22` (2026-12-22, LOCAL-CHANGE infinite-theater-3d, control-spans). THE OUTPUT
+// CHANGES: a control input change (`types.ControlInputChange`) also carries bit 3 of the control entry's
+// flags +0x14, raw (`types.ControlFlag3`), and the main trigger bit of the first hand in the entry's
+// action block (`Trigger`), and a change of either alone is a change. Both were already read by
+// [consumeEntreeControle] and dropped; no bit is read differently.

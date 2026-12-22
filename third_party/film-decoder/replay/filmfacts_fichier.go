@@ -279,7 +279,10 @@ const VersionCodecFaits = 2
 // (filmfacts_vitales.go). A 28 file has none of them.
 // SCHEMA 30 (LOCAL-CHANGE infinite-theater-3d, 2026-12-12, hit-region): a damage carries its hit part
 // (`faHasHitPart` then a byte, filmfacts_actions.go); a 29 file has none.
-const SchemaDesFaits = 30
+// SCHEMA 31 (LOCAL-CHANGE infinite-theater-3d, 2026-12-22, control-spans): a control input change carries raw
+// flag bit 3 and the held trigger (filmfacts_boutons.go, fbGachette); a 30 file has neither, and reading it
+// would say that nobody ever held them.
+const SchemaDesFaits = 31
 
 // Identifiants de section. Ils ne se reutilisent JAMAIS : un identifiant retire reste retire, sinon
 // un vieux fichier se relit comme une section qui n est pas la sienne.

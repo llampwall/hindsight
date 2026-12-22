@@ -155,6 +155,11 @@ type ReplayDocument struct {
 	// d'intervalle — `coverage.stances` dit si le balayage a tourné (`scanned`) et si le film déclare
 	// les composants (`absent`).
 	Stances []Stance `json:"stances,omitempty"`
+	// ControlSpans are the spans, on foot, where the film records two raw facts of a player's control entry:
+	// flag bit 3 (`flag3`) and the main trigger bit (`trigger`). Schema 160, control_spans.go
+	// (LOCAL-CHANGE infinite-theater-3d). Absent when no published life has one:
+	// `coverage.controlSpans.read` says whether the control view was read.
+	ControlSpans []ControlSpan `json:"controlSpans,omitempty"`
 	// GrappleLines est la liste des TRACTIONS de grappin (cf. grapple_lines.go) : la
 	// fenêtre datée [t0, t1] — du tir à l'ARRIVÉE mesurée sur la trajectoire — et le point
 	// d'accroche en coordonnées monde. La position du joueur pendant la fenêtre est celle
