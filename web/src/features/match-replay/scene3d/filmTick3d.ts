@@ -67,3 +67,13 @@ export function filmTickDue(state: FilmTickState, frame: number, now: number, of
   }
   return tick
 }
+
+/**
+ * poseHeldOn: does this screen frame keep a player's bones as they were (the half rate,
+ * `replayScene3d.placeAvatars`)? Between ticks every pose is held. On a tick only an unseen player on
+ * his off frame is, and never on a forced tick: after a seek his old bones belong to another moment,
+ * the seek may bring him into view, and a paused film has no later tick to pose him.
+ */
+export function poseHeldOn(tick: boolean, forced: boolean, unseenTwice: boolean, offFrame: boolean): boolean {
+  return !tick || (!forced && unseenTwice && offFrame)
+}

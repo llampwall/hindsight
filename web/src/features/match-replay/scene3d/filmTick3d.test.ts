@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it } from 'vitest'
 
-import { FILM_TICK_JUMP, FILM_TICK_MS, filmTickDue, filmTickForce, filmTickState } from './filmTick3d'
+import { FILM_TICK_JUMP, FILM_TICK_MS, filmTickDue, filmTickForce, filmTickState, poseHeldOn } from './filmTick3d'
 
 describe('filmTickDue', () => {
   it('ticks the first frame, then at most once per wall budget while the frame moves', () => {
@@ -64,5 +64,13 @@ describe('filmTickDue', () => {
   it('exposes the budget and the jump', () => {
     expect(FILM_TICK_MS).toBeCloseTo(1000 / 60 - 1, 9)
     expect(FILM_TICK_JUMP).toBe(2)
+  })
+
+  it('holds an unseen player on his off frame, and nobody on the frame a seek forces', () => {
+    expect(poseHeldOn(true, false, true, true)).toBe(true)
+    expect(poseHeldOn(true, false, true, false)).toBe(false)
+    expect(poseHeldOn(true, false, false, true)).toBe(false)
+    expect(poseHeldOn(true, true, true, true)).toBe(false)
+    expect(poseHeldOn(false, false, false, false)).toBe(true)
   })
 })
