@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { giveLock, HEAVY_MOVES, holderIn, inBoth, laneName, leftoversIn, LIMITS, limitsFor, onRig, overLimits, readLock, takeLock, testProblem, under } from './heavyLib.mjs'
+import { giveLock, HEAVY_MOVES, holderIn, inBoth, laneName, leftoversIn, LIMITS, limitsFor, onRig, overLimits, readLock, stopScript, takeLock, testProblem, under } from './heavyLib.mjs'
 import { cmdLine, parseRun } from './moves/heavyMove.mjs'
 import { findMove } from './registry.mjs'
 
@@ -124,4 +124,21 @@ test('a test never takes the real lock: refused by name without its own, held an
 
 test('every heavy move is a move', () => {
   assert.deepEqual(HEAVY_MOVES.filter((n) => !findMove(n)), [])
+})
+
+test('two copies of the app on one profile share a browser: it is no leftover while either runs', () => {
+  const host = (pid, start, more = {}) => ({ pid, ppid: 1, start, name: 'hindsight.exe', cmd: '', ...more })
+  // The browser (11) belongs to the first copy (10), the second copy's page (12) hangs under it.
+  const shared = [wv(11, 10, 200), wv(12, 11, 60000)]
+  assert.deepEqual(leftoversIn([host(10, 100), host(20, 50000), ...shared]), [])
+  assert.deepEqual(leftoversIn([host(20, 50000), ...shared]), [], 'the first copy closed')
+  assert.deepEqual(leftoversIn([host(10, 100), ...shared]), [], 'the second copy closed')
+  for (const name of ['infinite-theater-3d.exe', 'installation-08.exe', 'hindsight-review.exe']) assert.deepEqual(leftoversIn([host(20, 50000, { name }), ...shared]), [], name)
+  assert.deepEqual(leftoversIn(shared).map((p) => p.pid), [11, 12], 'both closed')
+  assert.deepEqual(leftoversIn([host(20, 50000, { exited: true }), ...shared]).map((p) => p.pid), [11, 12], 'one that has ended runs nothing')
+})
+
+test('stopping checks once more, at the kill, that it is that process and that no app has started', () => {
+  const s = stopScript([{ pid: 11, start: 200 }])
+  assert.match(s, /-not \(Get-Process.*infinite-theater-3d.*ProcessId=11'.*-eq 200\) \{ Stop-Process -Id 11 -Force/)
 })
