@@ -8,6 +8,7 @@ import (
 )
 
 func TestBusyIdleTransitions(t *testing.T) {
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(HalfCores() + 1))
 	previous := runtime.GOMAXPROCS(0)
 	var calls []bool
 	c := controller{setPriority: func(lower bool) error { calls = append(calls, lower); return nil }}
@@ -30,5 +31,19 @@ func TestBusyIdleTransitions(t *testing.T) {
 	}
 	if got := runtime.GOMAXPROCS(0); got != previous {
 		t.Fatalf("restored GOMAXPROCS = %d, want %d", got, previous)
+	}
+}
+
+// A build child started with a lower limit keeps it while it builds.
+func TestBeginNeverRaisesTheLimit(t *testing.T) {
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
+	c := controller{setPriority: func(bool) error { return nil }}
+	end := c.begin()
+	if got := runtime.GOMAXPROCS(0); got != 1 {
+		t.Fatalf("busy GOMAXPROCS = %d, want the cap 1", got)
+	}
+	end()
+	if got := runtime.GOMAXPROCS(0); got != 1 {
+		t.Fatalf("restored GOMAXPROCS = %d, want 1", got)
 	}
 }
