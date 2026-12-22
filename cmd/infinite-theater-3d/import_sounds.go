@@ -66,12 +66,12 @@ func runImportSounds(args []string) error {
 	if err != nil {
 		return err
 	}
-	copied, skipped, err := copySounds(root, f.from, soundsDir(dataDir))
+	copied, skipped, err := copySounds(root, f.from, importedSoundsDir(dataDir))
 	if err != nil {
 		return err
 	}
 	slog.Info("import-sounds: sounds imported",
-		"from", f.from, "to", soundsDir(dataDir), "copied", copied, "skipped", skipped)
+		"from", f.from, "to", importedSoundsDir(dataDir), "copied", copied, "skipped", skipped)
 	return nil
 }
 

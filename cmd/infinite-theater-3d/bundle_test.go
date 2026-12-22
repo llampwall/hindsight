@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/llampwall/infinite-theater-3d/internal/spartanpieces"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
 )
 
@@ -64,7 +65,7 @@ func bundleSpartanRoot(t *testing.T) *store.Root {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(root.Dir(), "spartan-pieces")
+	dir := spartanpieces.LibraryBuildDir(root.Dir())
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}

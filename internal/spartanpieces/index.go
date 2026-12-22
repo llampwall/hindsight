@@ -13,7 +13,7 @@
 // reference the library has no coatings section and the painted materials stay in
 // their neutral render (LevelUp's own documented behavior).
 //
-// The library lands in <data dir>/spartan-pieces; its files are written atomically
+// The library lands in <data dir>/spartan-pieces/r<schema> (LibraryBuildDir); its files are written atomically
 // (temp name then rename) and index.json is written last, so its presence says the
 // build is complete.
 package spartanpieces
@@ -22,6 +22,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/llampwall/infinite-theater-3d/internal/librev"
 )
 
 // SchemaPieces is the version of the index format (Index) and the files it names,
@@ -34,6 +36,17 @@ import (
 // read their layer-1 color map by texture rank (infinite-library 33bd403), the index unchanged.
 // 5 (onyx): the shader's detail block (infinite-library ef1eda7), the index unchanged.
 const SchemaPieces = 5
+
+// LibraryName is the piece library's folder in the data folder (internal/librev has the layout).
+const LibraryName = "spartan-pieces"
+
+// LibraryDir is the folder this build reads the piece library from.
+func LibraryDir(dataDir string) string { return librev.Dir(dataDir, LibraryName, SchemaPieces) }
+
+// LibraryBuildDir is the folder this build writes the piece library into.
+func LibraryBuildDir(dataDir string) string {
+	return librev.BuildDir(dataDir, LibraryName, SchemaPieces)
+}
 
 // FileIndex is the library's index file; its presence says the build is complete.
 const FileIndex = "index.json"

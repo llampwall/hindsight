@@ -7,11 +7,12 @@
 // gaps.mjs resolves it: --data, IT3D_DATA_DIR, the checkout's data, LOCALAPPDATA), shared by
 // every worktree:
 //
-//   { lane, since, pid, note, history: [{ at, lane, what, from?, reason? }] }
+//   { lane, since, pid, start, note, history: [{ at, lane, what, from?, reason? }] }
 //
 // - `slot take <lane>` writes it; it refuses while another lane holds it unless `--steal <why>`,
 //   and the steal is kept in `history`. `slot give` clears it, and only the holder may.
-// - A holder whose app PID is no longer running holds nothing (the app it took is gone).
+// - A holder whose app is no longer running holds nothing. The app is its PID and its start time:
+//   Windows gives a gone app's PID to another process. A record without a start goes by the PID.
 // - Every registry move with `drives: true` passes `slotGate` before it runs: another lane holding
 //   the slot is exit 9 naming the holder; nobody holding it is one WARN line and the move runs.
 //   The lane is `--lane <l>` or $env:THEATER_LANE.
@@ -21,6 +22,7 @@
 // freezes after the last mark and say which move was running at each.
 //
 //   { last: { move, args, at }, recent: [ ...the latest MARKS_KEPT marks, oldest first ] }
+import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -40,20 +42,32 @@ const writeJson = (file, v) => {
   fs.writeFileSync(file, JSON.stringify(v, null, 1) + '\n')
 }
 
-export const EMPTY_SLOT = { lane: null, since: null, pid: null, note: null, history: [] }
+export const EMPTY_SLOT = { lane: null, since: null, pid: null, start: null, note: null, history: [] }
 export const readSlot = (file) => readJson(file, EMPTY_SLOT)
 export const writeSlot = writeJson
 
-/** Whether a PID is running (signal 0 tests it without touching the process). */
-export function pidAlive(pid) {
-  if (!pid) return false
-  try { process.kill(pid, 0); return true } catch (e) { return e.code === 'EPERM' }
+/** When a running process started (ISO), or null when it cannot be read (one hidden pwsh call, about 0.3 s). */
+export function startOf(pid) {
+  const r = spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', `(Get-Process -Id ${Number(pid)} -ErrorAction Stop).StartTime.ToString('o')`], { windowsHide: true, encoding: 'utf8', timeout: 15000 })
+  return r.status === 0 ? r.stdout.trim() || null : null
 }
 
-/** The slot's holder ({ lane, since, pid, note }), or null: nobody, or an app PID that is gone. */
+/**
+ * Whether the app <pid> that started at <start> is running: signal 0 tests the PID without touching
+ * the process, then its start time must match (two Windows reads of it differ by microseconds). With
+ * no start recorded, or one that cannot be read, the PID alone decides.
+ */
+export function pidAlive(pid, start = null, readStart = startOf) {
+  if (!pid) return false
+  try { process.kill(pid, 0) } catch (e) { if (e.code !== 'EPERM') return false }
+  const now = start ? readStart(pid) : null
+  return !now || Math.abs(Date.parse(now) - Date.parse(start)) < 1500
+}
+
+/** The slot's holder ({ lane, since, pid, note }), or null: nobody, or an app that is gone. */
 export function holderOf(slot, alive = pidAlive) {
   if (!slot?.lane) return null
-  if (slot.pid && !alive(slot.pid)) return null
+  if (slot.pid && !alive(slot.pid, slot.start ?? null)) return null
   return { lane: slot.lane, since: slot.since, pid: slot.pid ?? null, note: slot.note ?? null }
 }
 
@@ -65,9 +79,9 @@ export function holderPhrase(h) {
 
 /**
  * The slot after `take`: { slot } or { error }. Another live holder refuses unless `steal` is a
- * reason (kept in history); the same lane taking again refreshes pid and note.
+ * reason (kept in history); the same lane taking again refreshes pid, start and note.
  */
-export function takeSlot(slot, { lane, pid = null, note = null, steal = null, now = new Date().toISOString() }, alive = pidAlive) {
+export function takeSlot(slot, { lane, pid = null, start = null, note = null, steal = null, now = new Date().toISOString() }, alive = pidAlive) {
   if (!lane) return { error: 'slot take <lane>: a lane is needed (or $env:THEATER_LANE)' }
   // A flag in the lane's place (`slot take --lane lane-a` once took a lane named "--lane").
   if (/^-/.test(String(lane))) return { error: `slot take <lane>: "${lane}" is a flag, not a lane; the lane is the first word: slot take lane-a` }
@@ -77,7 +91,7 @@ export function takeSlot(slot, { lane, pid = null, note = null, steal = null, no
     if (!steal) return { error: `the app slot is held by ${holderPhrase(h)}; pass --steal "<reason>" to take it anyway` }
     history.push({ at: now, lane, what: 'steal', from: h.lane, reason: steal })
   } else history.push({ at: now, lane, what: 'take', ...(slot.lane && !h ? { from: `${slot.lane} (gone)` } : {}) })
-  return { slot: { lane, since: h?.lane === lane ? h.since : now, pid, note, history: history.slice(-HISTORY_KEPT) } }
+  return { slot: { lane, since: h?.lane === lane ? h.since : now, pid, start, note, history: history.slice(-HISTORY_KEPT) } }
 }
 
 /** The slot after `give`: { slot } or { error } (only the holder may give it). */
@@ -93,7 +107,8 @@ export function giveSlot(slot, lane, { now = new Date().toISOString() } = {}, al
  * { warn } when nobody does, {} when the caller holds it.
  */
 export function gateOf(slot, lane, alive = pidAlive) {
-  const h = holderOf(slot, alive)
+  // Only a refusal needs the start time read: the holder's own moves go by the PID and pay nothing.
+  const h = holderOf(slot?.lane === lane ? { ...slot, start: null } : slot, alive)
   if (!h) return { warn: `WARN nobody holds the app slot; take it first: node tools/theater.mjs slot take <lane>` }
   if (h.lane !== lane) return { code: 9, line: `the app slot is held by ${holderPhrase(h)}${lane ? `, not lane ${lane}` : ' (pass --lane <l> or set $env:THEATER_LANE if it is yours)'}` }
   return {}

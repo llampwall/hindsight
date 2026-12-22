@@ -74,9 +74,15 @@ func ParseWeaponModelKey(key string) (WeaponModelPair, bool) {
 	return WeaponModelPair{Weapon: uint32(wi), WeaponModel: uint32(mi)}, true
 }
 
+// WeaponModelsRoot is the folder of every revision's weapon model GLBs. They have a revision of
+// their own, so they lie beside the library's revisions, not in one.
+func WeaponModelsRoot(dataDir string) string {
+	return filepath.Join(dataDir, LibraryName, "models")
+}
+
 // WeaponModelDir is the folder of this revision's weapon model GLBs.
 func WeaponModelDir(dataDir string) string {
-	return filepath.Join(dataDir, "weapons", "models", fmt.Sprintf("r%d", WeaponModelRevision))
+	return filepath.Join(WeaponModelsRoot(dataDir), fmt.Sprintf("r%d", WeaponModelRevision))
 }
 
 // noWeaponModelFile is the marker a pair the game has no weapon model for leaves, so a repeat

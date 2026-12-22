@@ -55,7 +55,7 @@ func spartanPiecesTestRunner(t *testing.T, root *store.Root) *meshjobs.Runner {
 			return meshjobs.BuildResult{}, ctx.Err()
 		case <-time.After(10 * time.Millisecond):
 		}
-		if err := writeSpartanPiecesFixtures(filepath.Join(root.Dir(), "spartan-pieces")); err != nil {
+		if err := writeSpartanPiecesFixtures(spartanpieces.LibraryBuildDir(root.Dir())); err != nil {
 			return meshjobs.BuildResult{}, err
 		}
 		mu.Lock()
@@ -67,7 +67,7 @@ func spartanPiecesTestRunner(t *testing.T, root *store.Root) *meshjobs.Runner {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.SetDest(func(module string) string { return filepath.Join(root.Dir(), "spartan-pieces") })
+	r.SetDest(func(module string) string { return spartanpieces.LibraryBuildDir(root.Dir()) })
 	r.Start()
 	t.Cleanup(func() { r.Stop(2 * time.Second) })
 	return r
@@ -148,11 +148,11 @@ func TestSpartanPiecesFileValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := writeSpartanPiecesFixtures(filepath.Join(root.Dir(), "spartan-pieces")); err != nil {
+	if err := writeSpartanPiecesFixtures(spartanpieces.LibraryBuildDir(root.Dir())); err != nil {
 		t.Fatal(err)
 	}
 	secret := "secret.txt"
-	if err := os.WriteFile(filepath.Join(root.Dir(), "spartan-pieces", secret), []byte("do not serve"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(spartanpieces.LibraryBuildDir(root.Dir()), secret), []byte("do not serve"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	h := spartanPiecesTestHandlers(t, root, nil)

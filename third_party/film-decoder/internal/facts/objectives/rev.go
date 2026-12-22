@@ -327,4 +327,9 @@ package objectives
 // already resolves; its only caller is replay/ground_weapon_pads.go (schema 158), and it adds no new
 // field to any objectives-published layer or fact. The golden is regenerated at this constant
 // revision.
-const Rev = "objectives-2026-12-05.2"
+//
+// ENTREE `objectives-2026-12-22` (2026-12-22, LOCAL-CHANGE infinite-theater-3d): the output of this layer
+// changes (departures.go, slotidentity_seats.go, rounds_opened.go: events that were lost are read, slots that
+// had no player get one, a short overtime counts as a round). Stored matches are re-decoded: the revision is
+// part of the stored document's name (cmd/infinite-theater-3d/docrev.go).
+const Rev = "objectives-2026-12-22"

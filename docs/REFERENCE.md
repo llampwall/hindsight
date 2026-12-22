@@ -206,10 +206,16 @@ explosion, a melee swing) is extracted layer by layer and the layers are played 
 the game's own alternative takes picked at random per play.
 
 To replace individual files with your own versions, `import-sounds --from <sounds-dir>` copies
-every `.ogg` file into the data directory (subfolders kept), skips files already present and
-identical, and replaces a changed one. The route serves a file from
-`<data>/assets/sounds/halo_infinite/` when it exists there, otherwise from the built-in set; a
-name in neither set is a `404`.
+every `.ogg` file into `<data>/assets/sounds/halo_infinite/imported/` (subfolders kept), skips
+files already present and identical, and replaces a changed one. The route serves your file first,
+then the extracted one; a name in neither is a `404`.
+
+**One folder per revision.** The extracted sounds, the weapon, first-person and Spartan piece
+libraries are each kept under the revision of the build that made them
+(`<data>/weapons/r<schema>`, `<data>/first-person/r<schema>`, `<data>/spartan-pieces/r<schema>`,
+`<data>/assets/sounds/halo_infinite/r<versions>`), so two builds of the app can share a data
+folder. A library from before this lies in the folder itself, and is used, never changed, by a
+build of the same revision.
 
 **Announcer.** The announcer's calls (medals, objectives, mode name, time warnings) come from
 your own game install, extracted once at startup or by hand with

@@ -8,6 +8,7 @@ import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import vm from 'node:vm'
+import { slotFile, writeSlot } from './slotLib.mjs'
 
 export const MINE = { 'replay-3d-fov': '120', 'replay-sound-on': 'false', 'replay-texture-quality': 'high' }
 export const MATCH = 'f9a8ab62-99e9-49c6-88d8-036816ba9b0a'
@@ -73,11 +74,13 @@ export async function served(app, run) {
   await new Promise((r) => server.listen(0, '127.0.0.1', r))
   try { return await run(server.address().port) } finally { for (const s of sockets) s.destroy(); server.close() }
 }
-export function tool(port, file, args, lock = null) {
+/** Runs a tool against the fake page on its own data folder, lock and app slot (<slot>: the record in it). */
+export function tool(port, file, args, lock = null, slot = null) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'theater-settings-'))
   if (lock) fs.writeFileSync(path.join(dir, 'heavy.json'), JSON.stringify(lock))
+  if (slot) writeSlot(slotFile(dir), slot)
   return new Promise((resolve) => {
-    const c = spawn(process.execPath, [new URL(file, import.meta.url).pathname.slice(1), ...args, '--port', String(port), '--server', `http://127.0.0.1:${port}`, '--data', dir], { windowsHide: true, env: { ...process.env, TEMP: dir, TMP: dir, THEATER_LANE: 'test', THEATER_HEAVY_TEST: path.join(dir, 'heavy.json') } })
+    const c = spawn(process.execPath, [new URL(file, import.meta.url).pathname.slice(1), ...args, '--port', String(port), '--server', `http://127.0.0.1:${port}`, '--data', dir], { windowsHide: true, env: { ...process.env, TEMP: dir, TMP: dir, THEATER_LANE: 'test', THEATER_SLOT_TEST: dir, THEATER_HEAVY_TEST: path.join(dir, 'heavy.json') } })
     let out = ''
     for (const s of [c.stdout, c.stderr]) s.on('data', (d) => { out += d })
     c.on('close', (code) => resolve({ code, out }))

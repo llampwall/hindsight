@@ -32,7 +32,7 @@ var announcerLanguages = map[string]string{"en": "English(US)", "fr": "French(Fr
 // runBuildSounds extracts the multiplayer announcer's voice lines, the weapons' reload sounds,
 // the Spartan's foot and movement sounds and the interface sounds (the pre-game countdown tick)
 // and the maps' ambient beds from the installed game into the replay sound folder
-// (<data>/assets/sounds/halo_infinite), with the announcer.json, reloads.json, footsteps.json,
+// (soundsBuildDir), with the announcer.json, reloads.json, footsteps.json,
 // ui.json and ambience.json manifests the server and the viewer read. The game stores them as
 // Wwise Vorbis, which is repacked into the Ogg Vorbis files the viewer plays without decoding
 // (internal/wwvorbis): no other program runs.
@@ -54,51 +54,51 @@ func runBuildSounds(args []string) error {
 		return err
 	}
 	fmt.Printf("announcer (%s) built into %s: %d lines, %d files, %d bytes; %d names not in the game; %d lines skipped (media not installed) %v; %d old take files removed\n",
-		filepath.Base(folder), soundsDir(dir), len(res.Manifest.Lines), res.Files, res.Bytes, len(res.Missing), len(res.Skipped), res.Skipped, res.Removed)
+		filepath.Base(folder), soundsBuildDir(dir), len(res.Manifest.Lines), res.Files, res.Bytes, len(res.Missing), len(res.Skipped), res.Skipped, res.Removed)
 	reloads, err := buildReloadSounds(context.Background(), *gameRoot, dir)
 	if err != nil {
 		return err
 	}
 	fmt.Printf("reloads built into %s: %d weapons, %d files, %d bytes; %d old take files removed\n",
-		soundsDir(dir), len(reloads.Manifest.Weapons), reloads.Files, reloads.Bytes, reloads.Removed)
+		soundsBuildDir(dir), len(reloads.Manifest.Weapons), reloads.Files, reloads.Bytes, reloads.Removed)
 	footsteps, err := buildFootstepSounds(context.Background(), *gameRoot, dir)
 	if err != nil {
 		return err
 	}
 	fmt.Printf("foot steps built into %s: %d surfaces, %d movement sounds, %d files, %d bytes; %d old take files removed; silent %v\n",
-		soundsDir(dir), len(footsteps.Manifest.Feet), len(footsteps.Manifest.Movement), footsteps.Files, footsteps.Bytes, footsteps.Removed, footsteps.Silent)
+		soundsBuildDir(dir), len(footsteps.Manifest.Feet), len(footsteps.Manifest.Movement), footsteps.Files, footsteps.Bytes, footsteps.Removed, footsteps.Silent)
 	ui, err := buildUISounds(context.Background(), *gameRoot, dir)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("interface sounds built into %s: %d files, %d bytes; missing %v\n", soundsDir(dir), ui.Files, ui.Bytes, ui.Missing)
+	fmt.Printf("interface sounds built into %s: %d files, %d bytes; missing %v\n", soundsBuildDir(dir), ui.Files, ui.Bytes, ui.Missing)
 	beds, err := buildAmbienceSounds(context.Background(), *gameRoot, dir)
 	if err != nil {
 		return err
 	}
 	fmt.Printf("ambience built into %s: %d maps, %d files, %d bytes; %d old take files removed; skipped %v\n",
-		soundsDir(dir), len(beds.Manifest.Maps), beds.Files, beds.Bytes, beds.Removed, beds.Skipped)
+		soundsBuildDir(dir), len(beds.Manifest.Maps), beds.Files, beds.Bytes, beds.Removed, beds.Skipped)
 	events, err := buildEventSounds(context.Background(), *gameRoot, dir)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("event sounds built into %s: %d files, %d bytes; missing %v\n", soundsDir(dir), events.Files, events.Bytes, events.Missing)
+	fmt.Printf("event sounds built into %s: %d files, %d bytes; missing %v\n", soundsBuildDir(dir), events.Files, events.Bytes, events.Missing)
 	voice, err := buildEndMatchVoice(context.Background(), *gameRoot, dir)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("end-of-match voice built into %s: %d files, %d bytes; missing %v\n", soundsDir(dir), voice.Files, voice.Bytes, voice.Missing)
+	fmt.Printf("end-of-match voice built into %s: %d files, %d bytes; missing %v\n", soundsBuildDir(dir), voice.Files, voice.Bytes, voice.Missing)
 	vehicles, err := buildVehicleSounds(context.Background(), *gameRoot, dir)
 	if err != nil {
 		return err
 	}
 	fmt.Printf("vehicle gun shots built into %s: %d guns, %d files, %d bytes; silent %v\n",
-		soundsDir(dir), len(vehicles.Manifest.Shots), vehicles.Files, vehicles.Bytes, vehicles.Silent)
+		soundsBuildDir(dir), len(vehicles.Manifest.Shots), vehicles.Files, vehicles.Bytes, vehicles.Silent)
 	mix, err := buildAudioMix(context.Background(), *gameRoot, dir)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("audio mix built into %s: %d buses\n", soundsDir(dir), len(mix.Manifest.Buses))
+	fmt.Printf("audio mix built into %s: %d buses\n", soundsBuildDir(dir), len(mix.Manifest.Buses))
 	return nil
 }
 
@@ -110,7 +110,7 @@ func buildAudioMix(ctx context.Context, gameRoot, dataDir string) (*audiomix.Res
 	if err != nil {
 		return nil, fmt.Errorf("build-sounds: %w", err)
 	}
-	res, err := audiomix.Build(ctx, audiomix.Options{GameRoot: root, Module: module, OutDir: soundsDir(dataDir)})
+	res, err := audiomix.Build(ctx, audiomix.Options{GameRoot: root, Module: module, OutDir: soundsBuildDir(dataDir)})
 	if err != nil {
 		return nil, fmt.Errorf("build-sounds: %w", err)
 	}
@@ -125,7 +125,7 @@ func buildVehicleSounds(ctx context.Context, gameRoot, dataDir string) (*vehicle
 	if err != nil {
 		return nil, fmt.Errorf("build-sounds: %w", err)
 	}
-	res, err := vehiclesounds.Build(ctx, vehiclesounds.Options{GameRoot: root, Module: module, OutDir: soundsDir(dataDir)})
+	res, err := vehiclesounds.Build(ctx, vehiclesounds.Options{GameRoot: root, Module: module, OutDir: soundsBuildDir(dataDir)})
 	if err != nil {
 		return nil, fmt.Errorf("build-sounds: %w", err)
 	}
@@ -140,7 +140,7 @@ func buildEndMatchVoice(ctx context.Context, gameRoot, dataDir string) (*endmatc
 	if err != nil {
 		return nil, err
 	}
-	res, err := endmatchvoice.Build(ctx, endmatchvoice.Options{GameRoot: root, OutDir: soundsDir(dataDir)})
+	res, err := endmatchvoice.Build(ctx, endmatchvoice.Options{GameRoot: root, OutDir: soundsBuildDir(dataDir)})
 	if err != nil {
 		return nil, fmt.Errorf("build-sounds: %w", err)
 	}
@@ -155,7 +155,7 @@ func buildEventSounds(ctx context.Context, gameRoot, dataDir string) (*eventsoun
 	if err != nil {
 		return nil, err
 	}
-	res, err := eventsounds.Build(ctx, eventsounds.Options{GameRoot: root, OutDir: soundsDir(dataDir)})
+	res, err := eventsounds.Build(ctx, eventsounds.Options{GameRoot: root, OutDir: soundsBuildDir(dataDir)})
 	if err != nil {
 		return nil, fmt.Errorf("build-sounds: %w", err)
 	}
@@ -170,7 +170,7 @@ func buildFootstepSounds(ctx context.Context, gameRoot, dataDir string) (*footst
 	if err != nil {
 		return nil, fmt.Errorf("build-sounds: %w", err)
 	}
-	res, err := footstepsounds.Build(ctx, footstepsounds.Options{GameRoot: root, Module: module, OutDir: soundsDir(dataDir)})
+	res, err := footstepsounds.Build(ctx, footstepsounds.Options{GameRoot: root, Module: module, OutDir: soundsBuildDir(dataDir)})
 	if err != nil {
 		return nil, fmt.Errorf("build-sounds: %w", err)
 	}
@@ -185,7 +185,7 @@ func buildUISounds(ctx context.Context, gameRoot, dataDir string) (*uisounds.Res
 	if err != nil {
 		return nil, err
 	}
-	res, err := uisounds.Build(ctx, uisounds.Options{DeployRoot: root, OutDir: soundsDir(dataDir)})
+	res, err := uisounds.Build(ctx, uisounds.Options{DeployRoot: root, OutDir: soundsBuildDir(dataDir)})
 	if err != nil {
 		return nil, fmt.Errorf("build-sounds: %w", err)
 	}
@@ -199,7 +199,7 @@ func buildAmbienceSounds(ctx context.Context, gameRoot, dataDir string) (*ambien
 	if err != nil {
 		return nil, err
 	}
-	res, err := ambience.Build(ctx, ambience.Options{GameRoot: root, OutDir: soundsDir(dataDir)})
+	res, err := ambience.Build(ctx, ambience.Options{GameRoot: root, OutDir: soundsBuildDir(dataDir)})
 	if err != nil {
 		return nil, fmt.Errorf("build-sounds: %w", err)
 	}
@@ -213,7 +213,7 @@ func buildReloadSounds(ctx context.Context, gameRoot, dataDir string) (*reloadso
 	if err != nil {
 		return nil, fmt.Errorf("build-sounds: %w", err)
 	}
-	res, err := reloadsounds.Build(ctx, reloadsounds.Options{GameRoot: root, Module: module, OutDir: soundsDir(dataDir)})
+	res, err := reloadsounds.Build(ctx, reloadsounds.Options{GameRoot: root, Module: module, OutDir: soundsBuildDir(dataDir)})
 	if err != nil {
 		return nil, fmt.Errorf("build-sounds: %w", err)
 	}
@@ -237,7 +237,7 @@ func buildAnnouncerSounds(ctx context.Context, gameRoot, dataDir, lang string) (
 		return nil, "", fmt.Errorf("build-sounds: %w", err)
 	}
 	res, err := announcer.Extract(ctx, catalog, announcer.ExtractOptions{
-		Names: announcer.CallNames(build.MedalNames()), OutDir: soundsDir(dataDir),
+		Names: announcer.CallNames(build.MedalNames()), OutDir: soundsBuildDir(dataDir),
 		Language: code, GameLanguage: filepath.Base(folder),
 	})
 	if err != nil {

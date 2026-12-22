@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/llampwall/infinite-theater-3d/internal/librev"
 	"github.com/llampwall/infinite-theater-3d/internal/spartanpieces"
 )
 
@@ -606,6 +607,17 @@ const EquipmentRuleCurrent = 2
 // customization globals (ocgd root +0x88, kill_effects.go), played on a kill's victim.
 const SchemaCurrent = 143
 
+// LibraryName is the weapon library's folder in the data folder (internal/librev has the layout).
+const LibraryName = "weapons"
+
+// LibraryDir is the folder this build reads the weapon library from.
+func LibraryDir(dataDir string) string { return librev.Dir(dataDir, LibraryName, SchemaCurrent) }
+
+// LibraryBuildDir is the folder this build writes the weapon library into.
+func LibraryBuildDir(dataDir string) string {
+	return librev.BuildDir(dataDir, LibraryName, SchemaCurrent)
+}
+
 // NewIndex builds the library index for the built model keys (weapon families only; the Spartan
 // is always present by its fixed key).
 func NewIndex(weaponKeys []string, generator string) Index {
@@ -636,8 +648,8 @@ func IndexCurrent(raw []byte) bool {
 		idx.IdleEffects == nil {
 		return false // a field was never written (a library older than it)
 	}
-	if idx.Schema < SchemaCurrent {
-		return false // built by an older version (or before schemas existed)
+	if idx.Schema != SchemaCurrent {
+		return false // built by another version, older or newer (or before schemas existed)
 	}
 	if idx.EquipmentRule < EquipmentRuleCurrent {
 		return false // the equipment table was derived by an older rule
