@@ -109,7 +109,7 @@ const NOT_NEEDED = {
   draws: { why: '__it3dDrawCensus and __it3dDrawCensusWhy are the tool\'s request; the result is read after a frame', hooks: ['__it3dDrawCensus', '__it3dDrawCensusWhy', '__it3dDrawCensusResult', '__it3dWake'] },
   warmpass: { why: 'wakes the view when it has a waker; reads __it3dState optionally', hooks: ['__it3dWake', '__it3dState'] },
   defaults: { why: 'the layers row and the match id are read optionally', hooks: ['__it3dLayers', '__it3dState'] },
-  shot: { why: 'wakes the view when it has a waker', hooks: ['__it3dWake'] },
+  shot: { why: 'wakes the view when it has a waker; asks the player for the view\'s proof, and any page without one (no match open) is still shot', hooks: ['__it3dWake', '__it3dPlayer'] },
 }
 
 /** The hooks an entry's body reads that it neither declares in needsHooks nor names in NOT_NEEDED. */
