@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it } from 'vitest'
 
-import { FILM_TICK_JUMP, FILM_TICK_MS, filmTickDue, filmTickForce, filmTickState, poseHeldOn } from './filmTick3d'
+import { FILM_REST_MS, FILM_TICK_JUMP, FILM_TICK_MS, filmTickDue, filmTickForce, filmTickRest, filmTickState, poseHeldOn } from './filmTick3d'
 
 describe('filmTickDue', () => {
   it('ticks the first frame, then at most once per wall budget while the frame moves', () => {
@@ -72,5 +72,42 @@ describe('filmTickDue', () => {
     expect(poseHeldOn(true, false, false, true)).toBe(false)
     expect(poseHeldOn(true, true, true, true)).toBe(false)
     expect(poseHeldOn(false, false, false, false)).toBe(true)
+  })
+})
+
+describe('filmTickRest', () => {
+  /** One screen frame: whether it was a forced tick. */
+  const screen = (s: ReturnType<typeof filmTickState>, frame: number, now: number) => {
+    filmTickRest(s, frame, now)
+    const forced = s.forced
+    filmTickDue(s, frame, now)
+    return forced
+  }
+
+  it('forces nothing while the film plays', () => {
+    const s = filmTickState()
+    screen(s, 100, 0)
+    let forced = 0
+    for (let i = 1; i < 400; i++) if (screen(s, 100 + i / 6, i * 5.5)) forced++
+    expect(forced).toBe(0)
+  })
+
+  it('forces a one-frame step of a resting film, once', () => {
+    const s = filmTickState()
+    screen(s, 100, 0)
+    expect(screen(s, 100, FILM_REST_MS + 1)).toBe(true) // came to rest
+    expect(screen(s, 100, 500)).toBe(false)
+    expect(screen(s, 101, 1000)).toBe(true)
+    expect(screen(s, 101, 1200)).toBe(false) // posed by the step itself
+  })
+
+  it('forces one tick when the film comes to rest', () => {
+    const s = filmTickState()
+    screen(s, 100, 0)
+    for (let i = 1; i < 20; i++) screen(s, 100 + i, i * 33)
+    const at = 19 * 33
+    expect(screen(s, 119, at + 50)).toBe(false)
+    expect(screen(s, 119, at + FILM_REST_MS)).toBe(true)
+    expect(screen(s, 119, at + 900)).toBe(false)
   })
 })

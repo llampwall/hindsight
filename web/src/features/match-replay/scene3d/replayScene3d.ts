@@ -42,7 +42,7 @@ import { buildActionScene } from './actionLayers3d'
 import type { ActionScene3d } from './actionScene3d'
 import { AutoExposure3d, METER_H, METER_W, viewPvExposure } from './autoExposure3d'
 import { meterRegionMeans } from './autoExposure3d_logic'
-import { FILM_TICK_JUMP, filmTickDue, filmTickForce, filmTickState, poseHeldOn } from './filmTick3d'
+import { FILM_TICK_JUMP, filmTickDue, filmTickForce, filmTickRest, filmTickState, poseHeldOn } from './filmTick3d'
 import type { SpartanArmory } from './armory3d'
 import { attachBoneNamedOf, attachBoneOf, drawnWeapon, makeAvatar, placeBody, placePlayer, prepareHeldCopy, refreshPoseMatrices, releaseWeapon, showBodyFx, showWeapon, wearSpartan, type Avatar } from './avatar3d'
 import { NO_IMPACTS, setShellWarmLook, withShellsLit, type BodyFxState, type BodyShell } from './bodyShell3d'
@@ -2852,6 +2852,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     // (either direction, the fractional film frame) and the next frame must show it at once.
     const filmJump = this.filmTick.lastFrame !== null && Math.abs(frame - this.filmTick.lastFrame) > FILM_TICK_JUMP
     if (filmJump) filmTickForce(this.filmTick)
+    filmTickRest(this.filmTick, frame, slowAt) // a short step of a paused film, and the film coming to rest
     const forcedTick = this.filmTick.forced
     const filmTick = filmTickDue(this.filmTick, frame, performance.now(), typeof window !== 'undefined' && window.__it3dFilmTick === false)
     const slowSeeked = Math.abs(frame - this.slowPrevFilm) > 2 // a jump of more than 2 film frames from the previous call's (the slow log's `seeked`)

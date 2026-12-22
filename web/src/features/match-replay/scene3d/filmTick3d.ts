@@ -32,10 +32,15 @@ export interface FilmTickState {
   lastMs: number | null
   /** A tick was asked (`filmTickForce`); it runs at once and clears it. */
   forced: boolean
+  /** The film frame the last screen frame showed, and the wall time (ms) it last moved (`filmTickRest`). */
+  seen: number | null
+  movedMs: number
+  /** Everything was posed for the frame the film rests on. */
+  settled: boolean
 }
 
 /** The first frame's state: the film has not been posed for this scene yet. */
-export const filmTickState = (): FilmTickState => ({ lastFrame: null, lastMs: null, forced: true })
+export const filmTickState = (): FilmTickState => ({ lastFrame: null, lastMs: null, forced: true, seen: null, movedMs: 0, settled: false })
 
 /** A film-frame jump longer than this (in frames, either direction, fractional) is a seek. */
 export const FILM_TICK_JUMP = 2
@@ -48,6 +53,28 @@ export const FILM_TICK_JUMP = 2
  */
 export function filmTickForce(state: FilmTickState): void {
   state.forced = true
+}
+
+/** The film rests once its frame has not moved for this long (ms). */
+export const FILM_REST_MS = 100
+
+/**
+ * filmTickRest asks for a forced tick at the two ends of a rest, each screen frame before `filmTickDue`:
+ * the film moving after it stood still is a seek or a step however short (0.06 s is under
+ * `FILM_TICK_JUMP`), with maybe no tick after it; and the film coming to rest (paused, or the last of
+ * quick steps) gets one, for the players the half rate held on its last tick (`poseHeldOn`).
+ */
+export function filmTickRest(state: FilmTickState, frame: number, now: number): void {
+  const rested = now - state.movedMs >= FILM_REST_MS
+  if (frame !== state.seen) {
+    if (state.seen !== null) state.settled = rested
+    if (rested) state.forced = true
+    state.seen = frame
+    state.movedMs = now
+  } else if (rested && !state.settled) {
+    state.settled = true
+    state.forced = true
+  }
 }
 
 /**
