@@ -86,7 +86,8 @@ const RESTORE_READ_JS = `JSON.stringify((() => { const b = document.querySelecto
  * Runs the script on the open, freshly reopened match. Returns the exit code. <ctx>: the tool's
  * ctx for runTool (toolPath, port, server, page); <emulate>(on): the resize step's Emulation
  * calls; <endChecks>(): the end check's failure lines (late links, pools, programs), as plain
- * readycheck fails on them; <openedAt>: when the reopen started (ms since epoch).
+ * readycheck fails on them; <openedAt>: when the reopen started (ms since epoch); <tracer>: --trace's
+ * per-step tracer (stepTrace.mjs), null without it. A traced run's times carry the trace's own cost.
  *
  * The page state the gate changes is read first and put back in a `finally` on every exit (PASS,
  * FAIL, NO PROOF, a thrown error), then read again: one RESTORED / NOT RESTORED line. A NOT
@@ -141,7 +142,7 @@ export async function runFirstplay({ ctx, emulate, log = console.log, ...rest })
   return code
 }
 
-async function runGate({ ctx, tool, matchId, warmOk, openedAt, emulate, endChecks, log, note }) {
+async function runGate({ ctx, tool, matchId, warmOk, openedAt, emulate, endChecks, log, note, tracer = null }) {
   const server = ctx.server
 
   // COLD ONLY: the load report's label says whether this build ever opened the map.
@@ -260,6 +261,7 @@ async function runGate({ ctx, tool, matchId, warmOk, openedAt, emulate, endCheck
     const m = await tool(['mark', `firstplay ${row.name}`])
     const at = Date.parse(m.out.match(/ at (\S+)\s*$/m)?.[1] ?? '') || Date.now()
     marks.push({ name: row.name, at })
+    if (tracer) await tracer.begin(row.name)
     try {
       // The setup row (sound on, first person) sets up every later step at film 0, with no span.
       if (row.setup) {
@@ -278,6 +280,9 @@ async function runGate({ ctx, tool, matchId, warmOk, openedAt, emulate, endCheck
     }
     if (pick.noCase) log(`  NO CASE ${pick.noCase} (its acts ran)`)
     await sleep(SETTLE_MS)
+    // A freeze's record comes up to FLUSH_WAIT_MS after it closes: a traced step waits for its own.
+    const traced = tracer ? await tracer.end(row.name) : false
+    if (traced) await sleep(FLUSH_WAIT_MS)
     let seen = []
     try { seen = await freezesSince(server, at) } catch (e) { log(`  freezes: ${e.message}`) }
     for (const f of seen) {
@@ -285,6 +290,7 @@ async function runGate({ ctx, tool, matchId, warmOk, openedAt, emulate, endCheck
       if (c.seek) log(`  freeze ${f.id} ${Math.round(f.ms)} ms at film ${filmSecondsOf(f)?.toFixed(1) ?? '-'} s: SEEK (${c.seek.owner}), not gated`)
       else if (!c.ignored) log(`  freeze ${f.id} ${Math.round(f.ms)} ms at film ${filmSecondsOf(f)?.toFixed(1) ?? '-'} s: ${c.fails.map((x) => `${x.cls} (${x.owner})`).join('; ')}`)
     }
+    if (traced) tracer.save(row.name, seen.filter((f) => !classifyFreeze(f).ignored))
     const classesNow = lastJson(await tool(['eval', CLASSES_JS], { timeoutMs: 15000 })) ?? null
     const grown = classDelta(classesBefore, classesNow)
     if (grown) log(`  freeze classes since the step before: ${grown}`)

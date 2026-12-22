@@ -19,6 +19,7 @@ import type * as THREE from 'three'
 
 import { resolve } from '@/lib/api/client'
 import type { FirstDrawLog } from '../scene3d/firstDraws3d'
+import { gpuReadCauses, gpuReadsIn } from '../scene3d/gpuReads3d'
 import type { LateLinkLog } from '../scene3d/lateLinks3d'
 import { JsSampler } from './jsSampler3d'
 import { classCauses, freezeClassesIn, installFreezeClasses } from './freezeClasses3d'
@@ -219,7 +220,7 @@ export class FreezeWatch3d {
     if (this.sampler) {
       void this.sampler.stacks(e.start - 50, e.end + 50).then((stacks) => {
         if (!stacks.length) return
-        record.jsStacks = stacks
+        record.jsStacks = stacks.map((s) => ({ ...s, ms: round(s.ms), gapMs: round(s.gapMs) }))
         const top = stacks[0]
         const causes = record.causes as string[]
         if (top.ms >= 100) causes.push(`js ${top.stack.slice(0, 3).join(' < ')} ${Math.round(top.ms)} ms`)
@@ -286,6 +287,9 @@ export class FreezeWatch3d {
     // 2D canvases first painted, images and audio decoded in it (freezeClasses3d), each with its owner.
     const classes = freezeClassesIn(e.start, e.end)
     causes.push(...classCauses(classes))
+    // The readbacks that held the page in it: where it waited on the GPU process, not what kept that busy.
+    const reads = gpuReadsIn(e.start, e.end)
+    causes.push(...gpuReadCauses(reads))
     const top = scripts[0]
     if (top && top.duration >= 100) causes.push(`script ${top.sourceFunctionName || top.invoker || '?'} (${fileOf(top.sourceURL ?? '')}) ${Math.round(top.duration)} ms`)
     const step = Object.entries(steps)[0]
@@ -323,6 +327,7 @@ export class FreezeWatch3d {
         images: classes.images.slice(0, 12).map((i) => ({ at: round(i.at - e.start), name: i.name, via: i.via, bytes: i.bytes, w: i.w, h: i.h })),
         audio: classes.audio.slice(0, 12).map((a) => ({ at: round(a.at - e.start), ms: round(a.ms), seconds: round(a.seconds), convolver: a.convolver })),
       },
+      gpuReads: reads.slice(-24).map((r) => ({ at: round(r.at - e.start), ms: round(r.ms), owner: r.owner, call: r.call })),
       steps,
       jsHeapMB: (() => { const m = (performance as { memory?: { usedJSHeapSize: number } }).memory; return m ? Math.round(m.usedJSHeapSize / (1 << 20)) : null })(),
     }

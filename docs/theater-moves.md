@@ -108,7 +108,7 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 | `logpoint` | `<urlRegex> <line> <col> "<expr>" [seconds]` | a breakpoint that never pauses, counting what an expression says at one place of the page's code | no proof yet | NO CASE |
 | `retainers` | `<constructor name> [--max 4]` | one heap snapshot, then each object of a class's shortest strong path from the GC roots | no proof yet | NO CASE |
 | `retained` |  | what the page holds after a forced GC by kind (ArrayBuffers, AudioBuffers, three.js objects), without a snapshot | no proof yet | NO CASE |
-| `readycheck` | `<matchId> [--watch 60] [--profile <out.cpuprofile>] [--trace <out.json>] [--trace-from warmup] [--script firstplay [--warm-ok]]` | reopens a match fresh, plays it and lists every late link and frame stall (on demand, not per change); --script firstplay plays the cold first-play step table and gates every step | exit 7 when the shown view stalled or a late link or late pool happened; --script firstplay: exit 8 NO PROOF unless the load report says first open on this build (--warm-ok runs warm and says so), exit 7 when any step had a freeze of 250 ms or more (each named by class and owner, UNCLASSED included), an object made after load or a failed act, or the end check found late links or pools; one PASS / FAIL / NO CASE line per step, NO CASE rows counted | match |
+| `readycheck` | `<matchId> [--watch 60] [--profile <out.cpuprofile>] [--trace <out.json>] [--trace-from warmup] [--script firstplay [--warm-ok] [--trace <out.json>]]` | reopens a match fresh, plays it and lists every late link and frame stall (on demand, not per change); --script firstplay plays the cold first-play step table and gates every step | exit 7 when the shown view stalled or a late link or late pool happened; --script firstplay: exit 8 NO PROOF unless the load report says first open on this build (--warm-ok runs warm and says so), exit 7 when any step had a freeze of 250 ms or more (each named by class and owner, UNCLASSED included), an object made after load or a failed act, or the end check found late links or pools; one PASS / FAIL / NO CASE line per step, NO CASE rows counted | match |
 | `lab` | `<matchId> [--renderer webgl\|webgpu\|both] [--seconds 10] [--textures on\|off]` | the WebGPU measurement lab: draws the match's map per renderer and prints its numbers, then puts the page back | no proof yet | NO CASE |
 | `warmpass` | `[--offsets 0.05,0.5]` | the open match's dry run: draws one moment of each kind of event so first program loads happen before anyone watches | no proof yet | NO CASE |
 | `help` | `[move]` | every move by letter, or one move's usage, verdict and drill (all from the registry) | exit 1 naming the closest moves when <move> is not in the registry | none |
@@ -647,7 +647,7 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
                                                       thread from the countdown, --trace records the browser
                                                       (GPU process included) from the countdown and names the
                                                       GPU process's longest work (stalls with the main thread idle)
-  node tools/theater.mjs readycheck <matchId> --script firstplay [--warm-ok]
+  node tools/theater.mjs readycheck <matchId> --script firstplay [--warm-ok] [--trace <out.json>]
                                                       the cold first-play gate (tools/theater/firstplayLib.mjs
                                                       STEPS): reopens fresh, reads the load report's label (not
                                                       "first open on this build": NO PROOF, exit 8; --warm-ok runs
@@ -657,8 +657,12 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
                                                       and window.__it3dFreezeClasses; a step whose event the film
                                                       lacks is NO CASE. Exit 7 on any freeze >= 250 ms (late link,
                                                       late pool, first draw >= 100 ms, unwarmed:, first canvas
-                                                      paint, image decoded, audio decoded, else UNCLASSED), an
-                                                      object made after load, or LATE LINKS / LATE POOLS at the end
+                                                      paint, image decoded, audio decoded, GPU readback, else
+                                                      UNCLASSED), an
+                                                      object made after load, or LATE LINKS / LATE POOLS at the end;
+                                                      --trace writes the browser's trace around each freeze as
+                                                      <out>-<step>-<freeze id>.json and names the GPU process's
+                                                      longest work (its times then carry the trace's cost)
 ```
 
 ### lab

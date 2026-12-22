@@ -2113,6 +2113,7 @@ switch (cmd) {
     if (!matchId) fail(1, 'readycheck <matchId> [--watch 60] [--script firstplay [--warm-ok]]')
     if (scriptOpt !== null && scriptOpt !== 'firstplay') fail(1, `readycheck --script: the only script is firstplay, not "${scriptOpt}"`)
     if (warmOkOpt && scriptOpt === null) fail(1, 'readycheck --warm-ok goes with --script firstplay')
+    if (scriptOpt !== null && (profileOpt || traceFromOpt)) fail(1, 'readycheck --script takes --trace <out.json> (one trace a step), not --profile or --trace-from')
     const watch = Math.max(10, Number(watchOpt))
     // A long freeze can hold the page past evaluate's 10 s: these reads just come back empty.
     const peek = async (expression) => (await send('Runtime.evaluate', { expression, returnByValue: true }, 4000)).result?.result?.value
@@ -2138,7 +2139,9 @@ switch (cmd) {
     let tracing = false
     const traceEvents = []
     const traceDone = new Promise((r) => listeners.set('Tracing.tracingComplete', r))
-    if (traceOpt) listeners.set('Tracing.dataCollected', (p) => { for (const e of p.value) traceEvents.push(e) })
+    // With --script, each step has its own trace instead (stepTrace.mjs).
+    const traceLoad = traceOpt && scriptOpt === null
+    if (traceLoad) listeners.set('Tracing.dataCollected', (p) => { for (const e of p.value) traceEvents.push(e) })
     if (profileOpt) {
       await send('Profiler.enable')
       await send('Profiler.setSamplingInterval', { interval: 500 })
@@ -2146,7 +2149,7 @@ switch (cmd) {
     let openCode
     for (;;) {
       const r = await Promise.race([exited, new Promise((res) => setTimeout(() => res(null), 1000))])
-      if ((profileOpt && !profiling) || (traceOpt && !tracing)) {
+      if ((profileOpt && !profiling) || (traceLoad && !tracing)) {
         const m = await peek('window.__it3dState?.match ?? null')
         const stage = m?.stage === 'scene' && traceFromOpt && m.phase === traceFromOpt ? `scene ${m.phase}` : m?.stage ?? null
         if (stage === 'countdown' || stage === 'ready' || (traceFromOpt && stage === `scene ${traceFromOpt}`)) {
@@ -2155,7 +2158,7 @@ switch (cmd) {
             profiling = true
             console.log(`profiling the main thread from the ${stage}`)
           }
-          if (traceOpt && !tracing) {
+          if (traceLoad && !tracing) {
             // The whole browser's trace (the GPU process included), from the countdown: what a stall
             // with the main thread idle waits on.
             const started = await send('Tracing.start', { transferMode: 'ReportEvents', traceConfig: { includedCategories: [...GPU_CATEGORIES, 'devtools.timeline'] } })
@@ -2201,8 +2204,9 @@ switch (cmd) {
         if (progLine) out.push(progLine)
         return out
       }
-      const code = await runFirstplay({ ctx, matchId, warmOk: warmOkOpt, openedAt: t0, emulate, endChecks })
-      if (profiling || tracing) console.log('(--profile and --trace are not written with --script)')
+      const { stepTracer } = await import('./theater/stepTrace.mjs')
+      const tracer = traceOpt ? stepTracer({ send, listeners, categories: GPU_CATEGORIES, out: traceOpt, write: writeTrace, print: printGpu }) : null
+      const code = await runFirstplay({ ctx, matchId, warmOk: warmOkOpt, openedAt: t0, emulate, endChecks, tracer })
       process.exit(code)
     }
     const priorSpeed = await evaluate('window.__it3dPlayer.now()?.speed ?? 1')

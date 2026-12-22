@@ -30,8 +30,11 @@ const BUFFER = 20_000
 const FRAMES_KEPT = 10
 
 export interface StackRow {
+  /** The time from each of its samples to the next sample of any kind, inside the window. */
   ms: number
   samples: number
+  /** The longest of those times: a value near `ms` says few samples carry it. */
+  gapMs: number
   /** Leaf first: `function file:line:column`. */
   stack: string[]
 }
@@ -40,35 +43,40 @@ const fileOf = (url: string) => url.split('?')[0].split('/').pop() ?? url
 
 /**
  * stacksIn: the heaviest distinct stacks (their top FRAMES_KEPT frames) sampled in [from, to] (page
- * time), each with its samples and their time at `intervalMs` a sample; idle samples are left out.
+ * time), idle left out. A sample stands until the next one (the traces' samples in time order, so two
+ * profilers that overlap count once), and the last one for SAMPLE_MS: the browser does not keep the
+ * interval asked for, and a flat 10 ms a sample gave about a third of a freeze to a stack that held
+ * nearly all of its samples (2026-12-21).
  */
-export function stacksIn(traces: readonly ProfilerTrace[], from: number, to: number, intervalMs = SAMPLE_MS, limit = 5): StackRow[] {
+export function stacksIn(traces: readonly ProfilerTrace[], from: number, to: number, limit = 5): StackRow[] {
   const rows = new Map<string, StackRow>()
-  for (const t of traces) {
+  const all = traces.flatMap((t) => t.samples.map((s) => ({ t, s }))).sort((a, b) => a.s.timestamp - b.s.timestamp)
+  all.forEach(({ t, s }, i) => {
     const label = (frameId: number) => {
       const f = t.frames[frameId]
       if (!f) return '?'
       const file = f.resourceId !== undefined ? fileOf(t.resources[f.resourceId] ?? '') : ''
       return `${f.name || '(anon)'}${file ? ` ${file}:${f.line ?? 0}:${f.column ?? 0}` : ''}`
     }
-    for (const s of t.samples) {
-      if (s.timestamp < from || s.timestamp > to || s.stackId === undefined) continue
-      const stack: string[] = []
-      let id: number | undefined = s.stackId
-      while (id !== undefined && stack.length < FRAMES_KEPT) {
-        const node: ProfilerTrace['stacks'][number] | undefined = t.stacks[id]
-        if (!node) break
-        stack.push(label(node.frameId))
-        id = node.parentId
-      }
-      const key = stack.join('|')
-      const row = rows.get(key) ?? { ms: 0, samples: 0, stack }
-      row.samples++
-      row.ms += intervalMs
-      rows.set(key, row)
+    const until = i + 1 < all.length ? all[i + 1].s.timestamp : s.timestamp + SAMPLE_MS
+    const ms = Math.min(until, to) - Math.max(s.timestamp, from)
+    if (ms <= 0 || s.stackId === undefined) return
+    const stack: string[] = []
+    let id: number | undefined = s.stackId
+    while (id !== undefined && stack.length < FRAMES_KEPT) {
+      const node: ProfilerTrace['stacks'][number] | undefined = t.stacks[id]
+      if (!node) break
+      stack.push(label(node.frameId))
+      id = node.parentId
     }
-  }
-  return [...rows.values()].sort((a, b) => b.samples - a.samples).slice(0, limit)
+    const key = stack.join('|')
+    const row = rows.get(key) ?? { ms: 0, samples: 0, gapMs: 0, stack }
+    row.samples++
+    row.ms += ms
+    row.gapMs = Math.max(row.gapMs, ms)
+    rows.set(key, row)
+  })
+  return [...rows.values()].sort((a, b) => b.ms - a.ms).slice(0, limit)
 }
 
 export class JsSampler {

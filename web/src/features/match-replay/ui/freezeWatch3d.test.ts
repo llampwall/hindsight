@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { afterEach, expect, it, vi } from 'vitest'
 
+import { noteGpuRead } from '../scene3d/gpuReads3d'
 import { FLUSH_MS, FreezeWatch3d, MERGE_MS } from './freezeWatch3d'
 
 afterEach(() => {
@@ -111,12 +112,24 @@ it('a freeze names the first draws in its frames as a cause and keeps the second
   expect((freeze.causes as string[]).some((c) => c.includes('just before'))).toBe(false)
 })
 
+it('a freeze names the GPU readback that held it and keeps its calls', () => {
+  vi.useFakeTimers()
+  const { w, posts } = watch()
+  w.frame(50_000, 100, 20)
+  noteGpuRead('cull pyramid', 'getBufferSubData', 50_010, 51_400)
+  w.frame(51_445, 170, 20)
+  w.dispose()
+  const [freeze] = freezesOf(posts)
+  expect(freeze.causes).toContain('GPU readback: cull pyramid getBufferSubData 1390 ms')
+  expect(freeze.gpuReads).toEqual([{ at: 10, ms: 1390, owner: 'cull pyramid', call: 'getBufferSubData' }])
+})
+
 it('a freeze carries the JS stacks sampled inside it, and names the heaviest as a cause', async () => {
   vi.useFakeTimers()
   const posts: Posted[] = []
   const asked: [number, number][] = []
   const sampler = {
-    stacks: (from: number, to: number) => { asked.push([from, to]); return Promise.resolve([{ ms: 1100, samples: 110, stack: ['computeBoundingSphere index.js:4050:59871', 'Ge index.js:4050:28943', 'render index.js:4050:27256', 'r index.js:4050:260191'] }]) },
+    stacks: (from: number, to: number) => { asked.push([from, to]); return Promise.resolve([{ ms: 1100, samples: 110, gapMs: 12, stack: ['computeBoundingSphere index.js:4050:59871', 'Ge index.js:4050:28943', 'render index.js:4050:27256', 'r index.js:4050:260191'] }]) },
     dispose: () => {},
   }
   const w = new FreezeWatch3d({ post: (path, body, keepalive) => { posts.push({ path, body: body as Record<string, unknown>, keepalive }) }, origin: 0, observe: false, sampler })

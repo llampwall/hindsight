@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { expect, it } from 'vitest'
 
-import { JsSampler, SAMPLE_MS, stacksIn, type ProfilerCtor, type ProfilerTrace } from './jsSampler3d'
+import { JsSampler, stacksIn, type ProfilerCtor, type ProfilerTrace } from './jsSampler3d'
 
 /** A trace: frame 0 the render loop, 1 a bounding-sphere walk under it, 2 a draw under the loop. */
 function trace(times: { at: number; stack?: number }[]): ProfilerTrace {
@@ -26,8 +26,16 @@ it('names the heaviest stacks inside the window, leaf first, idle and outside sa
   ])
   const rows = stacksIn([t], 100, 200)
   expect(rows.map((r) => r.samples)).toEqual([3, 1])
-  expect(rows[0].ms).toBe(3 * SAMPLE_MS)
+  expect(rows[0].ms).toBe(30)
   expect(rows[0].stack).toEqual(['computeBoundingSphere index-abc.js:4050:59871', 'r index-abc.js:4050:260191'])
+})
+
+it('times a stack by when its samples were taken, not by the interval asked for, and counts overlapping traces once', () => {
+  // One call sampled every 26 ms, one 200 ms hole in it, and a second profiler that saw the same time.
+  const slow = trace([{ at: 0, stack: 1 }, { at: 26, stack: 1 }, { at: 52, stack: 1 }, { at: 252, stack: 2 }, { at: 260 }])
+  const also = trace([{ at: 30, stack: 1 }, { at: 56, stack: 1 }])
+  const rows = stacksIn([slow, also], 0, 300)
+  expect(rows.map((r) => [r.ms, r.samples, r.gapMs])).toEqual([[252, 5, 196], [8, 1, 8]])
 })
 
 it('rotates profilers and answers from the current trace and the one before', async () => {
