@@ -49,6 +49,7 @@ import {
 } from './shieldGenerator3d'
 import { refreshBody } from './bodyCull3d'
 import { drawLate } from './compileReady3d'
+import { bindInverse, refreshBones } from './matrixWalk3d'
 import { eventLive, generatorBlend, makeEventShells, makeHealthShell, releaseEventShells, releaseHealthShell, showEventShells, showHealthShell, type HealthPlay, type HealthShell, type ShieldEventPlay, type ShieldEventShells } from './shieldEventShell3d'
 import { MAX_SHIELD_IMPACTS, type ShieldImpact } from './shieldImpacts3d'
 import { shellDouble, shellSources } from './shellSources3d'
@@ -489,10 +490,17 @@ function skinSamples(meshes: readonly THREE.Mesh[], s: BodySamples): void {
     m.updateWorldMatrix(true, false)
     // A rigid piece's double has no skeleton: its samples are its vertices under its bone's matrix.
     const skinned = m as THREE.SkinnedMesh
-    if (skinned.skeleton) skeletons.add(skinned.skeleton)
+    if (skinned.skeleton) {
+      bindInverse(skinned) // the pose's refresh leaves it to the draw's walk (`refreshBones`)
+      skeletons.add(skinned.skeleton)
+    }
   }
   for (const sk of skeletons) {
-    for (const b of sk.bones) if (!(b.parent instanceof THREE.Bone)) b.updateWorldMatrix(true, true)
+    for (const b of sk.bones) {
+      if (b.parent instanceof THREE.Bone) continue
+      b.parent?.updateWorldMatrix(true, false)
+      refreshBones(b)
+    }
   }
   beginSkinPass()
   for (let i = 0; i < s.count; i++) {

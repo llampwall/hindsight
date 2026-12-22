@@ -119,7 +119,7 @@ const skeletons = new Set<THREE.Skeleton>()
 
 /**
  * THE RIGS ALREADY BROUGHT UP TO DATE THIS FRAME. `placeAvatars` refreshes each Spartan's rig
- * (`refreshSpartanMatrices`: `updateMatrixWorld(true)` on its root) before the draw, and the walk
+ * (`refreshSpartanMatrices`: `refreshBones` from its root) before the draw, and the walk
  * then recomputed the same bones, its group having been updated (which forces every child). A rig
  * refreshed since the last walk (`markRefreshed`), whose root has the same local pose and the same
  * parent world matrix as at the refresh, keeps its bones' world matrices: the walk passes through
@@ -138,7 +138,7 @@ interface RigMark {
 }
 type Marked = THREE.Object3D & { [RIG]?: RigMark }
 
-/** markRefreshed: `root`'s subtree world matrices were just brought up to date in full (`refreshSpartanMatrices`). */
+/** markRefreshed: the world matrices of `root` and its bones were just brought up to date (`refreshSpartanMatrices`). */
 export function markRefreshed(root: THREE.Object3D): void {
   const o = root as Marked
   const m = (o[RIG] ??= { walk: -1, position: new THREE.Vector3(), quaternion: new THREE.Quaternion(), scale: new THREE.Vector3(), parentWorld: new THREE.Matrix4() })
@@ -149,6 +149,27 @@ export function markRefreshed(root: THREE.Object3D): void {
   if (o.parent) m.parentWorld.copy(o.parent.matrixWorld)
 }
 
+/**
+ * refreshBones brings `o` and the bones chained under it (a bone's own bones, shown or not) up to date
+ * from their local poses, `o`'s parent being current: exactly the nodes `passRig` keeps. What hangs
+ * from them otherwise (the skinned pieces, the weapon in hand, the copies put away, a carried item) is
+ * left to the draw's walk, which recomputes it anyway: three's `updateMatrixWorld(true)` did all of it
+ * twice for what shows, and once for nothing for what does not. Code that reads such a thing between
+ * the pose and the draw brings it up to date itself (`updateWorldMatrix(true, false)`).
+ */
+export function refreshBones(o: THREE.Object3D): void {
+  if (o.matrixAutoUpdate) o.updateMatrix()
+  if (o.matrixWorldAutoUpdate) {
+    if (o.parent === null) o.matrixWorld.copy(o.matrix)
+    else o.matrixWorld.multiplyMatrices(o.parent.matrixWorld, o.matrix)
+  }
+  o.matrixWorldNeedsUpdate = false
+  const children = o.children
+  for (let i = 0; i < children.length; i++) {
+    const c = children[i]
+    if ((c as THREE.Bone).isBone) refreshBones(c)
+  }
+}
 /** refreshedNow: `o` is a rig root refreshed since the previous walk, nothing on its root or above it changed since. */
 function refreshedNow(o: THREE.Object3D): boolean {
   const m = (o as Marked)[RIG]
@@ -202,7 +223,7 @@ function visit(o: THREE.Object3D, force: boolean): void {
  * world matrix the mesh had at its last full walk, so the mesh is drawn moved by however far it has
  * moved since: the first-person rig, which follows the camera, left the view (2026-11-23).
  */
-function bindInverse(m: THREE.SkinnedMesh): void {
+export function bindInverse(m: THREE.SkinnedMesh): void {
   if (m.bindMode === THREE.AttachedBindMode) m.bindMatrixInverse.copy(m.matrixWorld).invert()
   else m.bindMatrixInverse.copy(m.bindMatrix).invert()
 }
