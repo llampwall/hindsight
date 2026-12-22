@@ -66,6 +66,9 @@ export interface DrawnFrame {
   /** The film frame drawn, and the page's time when it was asked for (`ToWorker` film `at`). */
   film: number
   askedAt: number
+  /** When the draw thread began and ended this frame (ms since the epoch: the two threads' own clocks start apart). */
+  began: number
+  ended: number
   dom: MirrorOp[]
   /** The camera: world matrix, then projection (32 numbers). */
   camera: Float32Array

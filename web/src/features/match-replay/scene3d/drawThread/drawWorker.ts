@@ -169,10 +169,10 @@ class DrawThread {
     }
     const script = performance.now() - start
     this.idle.drawn(film, scene.viewKey(this.viewKey), performance.now())
-    this.send(scene, film, askedAt, status, script)
+    this.send(scene, film, askedAt, status, script, performance.timeOrigin + start)
   }
 
-  private send(scene: ReplayScene3d, film: number, askedAt: number, status: PovStatus, script: number): void {
+  private send(scene: ReplayScene3d, film: number, askedAt: number, status: PovStatus, script: number, began: number): void {
     const players = scene.framePlayers()
     const camera = new Float32Array(32)
     const drawing: THREE.Camera = scene.drawingCamera()
@@ -182,7 +182,7 @@ class DrawThread {
     players.forEach((p, i) => p.feet.toArray(feet, i * 3))
     const { raw, gpuMs, width, height } = scene.profile
     const frame: DrawnFrame = {
-      film, askedAt, camera, feet, status, ...scene.cameraAim(), dom: mirrorLog.take(), players: players.map((p) => p.xuid),
+      film, askedAt, began, ended: performance.timeOrigin + performance.now(), camera, feet, status, ...scene.cameraAim(), dom: mirrorLog.take(), players: players.map((p) => p.xuid),
       cost: { script, players: raw[0]!, effects: raw[2]!, draw: raw[4]!, gpu: gpuMs },
       size: [width, height], minimap: scene.minimapRect, overview: scene.overviewVersion,
     }
