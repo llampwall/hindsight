@@ -27,6 +27,8 @@ export interface AppState {
   matchId?: string
   setup?: string
   match?: MatchStage
+  /** The map quality this open uses: the address's or the saved one, then any switch made in the viewer. */
+  quality?: 'standard' | 'high'
   /** The map intro flythrough (`intro/useMapIntro`): 'playing' while it plays, else null. */
   intro?: 'playing' | null
   /** When anything in this state last changed (ms since epoch). */
@@ -128,6 +130,7 @@ export function publishAppState(part: Partial<Omit<AppState, 'at'>>): void {
   if (next.route !== 'match') {
     delete next.matchId
     delete next.match
+    delete next.quality
   }
   window.__it3dState = next
 }

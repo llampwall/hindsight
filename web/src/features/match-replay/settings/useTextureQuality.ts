@@ -27,6 +27,25 @@ export const TEXTURE_QUALITIES: readonly TextureQuality[] = ['standard', 'high']
 const TEXTURE_QUALITY_KEY = 'replay-texture-quality'
 const TEXTURE_QUALITY_DEFAULT: TextureQuality = 'standard'
 
+/**
+ * The quality the page's address asks for, `#/matches/<id>?quality=standard|high`: a tool's choice
+ * for this open only (tools/open-match.mjs). It wins over the stored preference and is never stored.
+ */
+export function askedQuality(hash: string = window.location.hash): TextureQuality | null {
+  const q = new URLSearchParams(hash.split('?')[1] ?? '').get('quality')
+  return (TEXTURE_QUALITIES as readonly (string | null)[]).includes(q) ? (q as TextureQuality) : null
+}
+
+/** A quality picked in the app replaces the address's: a reload then opens at the pick. */
+function dropAskedQuality(): void {
+  if (askedQuality() === null) return
+  const [path, query] = window.location.hash.split('?')
+  const params = new URLSearchParams(query)
+  params.delete('quality')
+  const rest = params.toString()
+  window.history.replaceState(null, '', path + (rest ? `?${rest}` : ''))
+}
+
 export interface UseTextureQualityResult {
   quality: TextureQuality
   setQuality: (quality: TextureQuality) => void
@@ -34,12 +53,13 @@ export interface UseTextureQualityResult {
 
 export function useTextureQuality(): UseTextureQualityResult {
   const [quality, setQualityState] = useState<TextureQuality>(() =>
-    readStoredChoice(TEXTURE_QUALITY_KEY, TEXTURE_QUALITY_DEFAULT, TEXTURE_QUALITIES),
+    askedQuality() ?? readStoredChoice(TEXTURE_QUALITY_KEY, TEXTURE_QUALITY_DEFAULT, TEXTURE_QUALITIES),
   )
   // The subscription lets two readers of the same key (the drawer and the match view) move
   // together in one session, the same way the display settings and sound do.
   useEffect(() => subscribePreference(TEXTURE_QUALITY_KEY, (raw) => setQualityState(raw as TextureQuality)), [])
   const setQuality = useCallback((next: TextureQuality) => {
+    dropAskedQuality()
     setQualityState(next)
     persistPreference(TEXTURE_QUALITY_KEY, next)
   }, [])

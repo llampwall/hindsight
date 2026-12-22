@@ -88,8 +88,8 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 
 | move | args | does | verdict | drill |
 | --- | --- | --- | --- | --- |
-| `open` | `<matchId>` | opens a match through tools/open-match.mjs and returns when it is ready | open-match.mjs reads window.__it3dState: exit 0 ready, 2 error, 3 stalled, 4 timed out, 5 no app on the port | NO CASE |
-| `install` | `<exe> [--match <id>] [--priority <idle\|below\|normal\|above>]` | closes the installed app, swaps the exe in dist (old to .exe~), launches it at BelowNormal and waits for its rebuilds | exit 3 the old app or its ports still busy after 30 s, 2 the new app exited before its port opened, 4 no port 60 s after launch; then waits for the build queue as builds does | NO CASE |
+| `open` | `<matchId> [--quality <standard\|high\|saved>]` | opens a match through tools/open-match.mjs and returns when it is ready | open-match.mjs reads window.__it3dState: exit 0 ready, 2 error, 3 stalled, 4 timed out, 5 no app on the port, 7 the page opened at another map quality than --quality (6: a build that cannot choose) | NO CASE |
+| `install` | `<exe> [--match <id>] [--quality <standard\|high\|saved>] [--priority <idle\|below\|normal\|above>]` | closes the installed app, swaps the exe in dist (old to .exe~), launches it at BelowNormal and waits for its rebuilds | exit 3 the old app or its ports still busy after 30 s, 2 the new app exited before its port opened, 4 no port 60 s after launch; then waits for the build queue as builds does | NO CASE |
 | `builds` |  | waits until the app's build queue is idle, printing each change | no proof yet | app |
 | `close` | `[--force] [--pid <n>]` | closes the whole process tree of the app on the dev port (graceful, else by PID), never mid-load without --force | refuses (nonzero) while the page reports a load in progress or does not answer; after the close, names every PID still running | NO CASE |
 | `priority` | `<idle\|below\|normal\|above>` | sets a Windows priority class on the whole tree of the app on the dev port, printing each PID, name and new class | no proof yet | NO CASE |
@@ -519,6 +519,10 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 
 ```
   node tools/theater.mjs open <matchId>               open the match and return when ready (tools/open-match.mjs)
+      --quality is for this open only and never changes the app's setting. Without it: Standard for
+      open, install --match, readycheck and the drill; High for clip, compare and autoexport.
+      saved: the app's own setting. look and record use the match as it is open (state says at
+      which quality): for a picture to show, open <matchId> --quality high first.
 ```
 
 ### install

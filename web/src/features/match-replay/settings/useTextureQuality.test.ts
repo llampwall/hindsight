@@ -7,12 +7,36 @@
 import { act, renderHook } from '@testing-library/react'
 import { beforeEach, describe, expect, it } from 'vitest'
 
-import { TEXTURE_QUALITIES, useTextureQuality } from './useTextureQuality'
+import { askedQuality, TEXTURE_QUALITIES, useTextureQuality } from './useTextureQuality'
 
 const QUALITY_KEY = 'replay-texture-quality'
 
 beforeEach(() => {
   localStorage.clear()
+  window.location.hash = ''
+})
+
+describe('a quality in the address', () => {
+  it('wins over the stored one for this open and is never stored', () => {
+    localStorage.setItem(QUALITY_KEY, 'high')
+    window.location.hash = '#/matches/a?quality=standard'
+    const { result } = renderHook(() => useTextureQuality())
+    expect(result.current.quality).toBe('standard')
+    expect(localStorage.getItem(QUALITY_KEY)).toBe('high')
+  })
+
+  it('gives way to a pick in the app, and the rest of the address stays', () => {
+    window.location.hash = '#/matches/a?player=x&quality=standard'
+    const { result } = renderHook(() => useTextureQuality())
+    act(() => result.current.setQuality('high'))
+    expect(result.current.quality).toBe('high')
+    expect(window.location.hash).toBe('#/matches/a?player=x')
+  })
+
+  it('is ignored when it is not a quality', () => {
+    expect(askedQuality('#/matches/a?quality=ultra')).toBeNull()
+    expect(askedQuality('#/matches/a')).toBeNull()
+  })
 })
 
 describe('defaults', () => {

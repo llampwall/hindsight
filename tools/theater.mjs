@@ -19,6 +19,7 @@ import { createCdp, fail, keyEventOf, withLayers } from './theater/cdp.mjs'
 import * as registry from './theater/registry.mjs'
 import { dataRoot } from './theater/gaps.mjs'
 import { activeAlerts, watchDir } from './theater/watchLib.mjs'
+import { matchHash, qualityAsk } from './theater/qualityLib.mjs'
 import { slotGate } from './theater/slotLib.mjs'
 import { HEAVY_MOVES, heavyGate, sweepLeftovers } from './theater/heavyLib.mjs'
 import { idWordsOf, listsFor, resolveId } from './theater/idLib.mjs'
@@ -47,6 +48,11 @@ const viewOpt = flag('view', null)
 const atOpt = flag('at', null)
 let matchOpt = flag('match', null)
 const distOpt = flag('dist', null)
+// The map quality of a match this command opens, for that open only (tools/theater/qualityLib.mjs).
+const qualityOpt = flag('quality', null)
+const preferOpt = flag('prefer', null)
+/** open-match.mjs's words for it; `prefer` is the move's own choice when none was given. */
+const qualityWords = (prefer = preferOpt) => (qualityOpt !== null ? ['--quality', qualityOpt] : prefer !== null ? ['--prefer', prefer] : [])
 const outOpt = flag('out', null)
 // install (and its own match open) launches the app at this Windows priority class by default, so a
 // match load (shader warm-up, document rebuild, asset rebuilds) never pegs Jordan's PC while he is
@@ -425,7 +431,7 @@ if (cmd === 'clip') {
     if (r.status !== 0) fail(r.status ?? 1, `${a[0]}: ${text.split('\n').pop().replace(/^FAIL /, '')}`)
     return text.split('\n').pop()
   }
-  console.log(step('open', matchId))
+  console.log(step('open', matchId, ...qualityWords('high')))
   const reached = step('event', matchId, eventId)
   console.log(reached)
   // A player's own view, after the finder's step (which keeps the instant): never a hand seek.
@@ -481,7 +487,7 @@ if (cmd === 'compare') {
     if (r.status !== 0) fail(r.status ?? 1, `${a[0]}: ${text.split('\n').pop().replace(/^FAIL /, '')}`)
     return text.split('\n').pop()
   }
-  console.log(step('open', ref.ours.match))
+  console.log(step('open', ref.ours.match, ...qualityWords('high')))
   if (ref.ours.follow) console.log(step('follow', ref.ours.follow))
   if (ref.ours.view) console.log(step('view', ref.ours.view))
   // Paused first: an opened match plays, and the reference frame's ffmpeg grab below takes seconds,
@@ -804,11 +810,11 @@ if (cmd === 'install') {
   // Set again right before the match open: a match load can start more WebView2 renderers, and this
   // covers any that started between the second pass above and now.
   await setTreePriority(pid, priorityOpt)
-  const r = spawnSync(process.execPath, [path.join(here, 'open-match.mjs'), matchOpt, '--port', String(port)], { windowsHide: true, stdio: 'inherit' })
+  const r = spawnSync(process.execPath, [path.join(here, 'open-match.mjs'), matchOpt, ...qualityWords(), '--port', String(port)], { windowsHide: true, stdio: 'inherit' })
   process.exit(r.status ?? 1)
 }
 if (cmd === 'open') {
-  const r = spawnSync(process.execPath, [path.join(here, 'open-match.mjs'), ...rest, '--port', String(port)], { windowsHide: true, stdio: 'inherit' })
+  const r = spawnSync(process.execPath, [path.join(here, 'open-match.mjs'), ...rest, ...qualityWords(), '--port', String(port)], { windowsHide: true, stdio: 'inherit' })
   process.exit(r.status ?? 1)
 }
 
@@ -836,6 +842,9 @@ async function runAutoexport(matchId, script, kv) {
     console.log(`uploaded script ${name}: ${body}`)
   }
   const params = new URLSearchParams({ autoexport: name })
+  const ask = qualityAsk({ quality: qualityOpt, prefer: preferOpt ?? 'high' })
+  if (ask.error) fail(1, ask.error)
+  if (ask.want !== 'saved') params.set('quality', ask.want)
   for (const p of kv) {
     const i = p.indexOf('=')
     if (i < 1) fail(1, `option '${p}' is not k=v`)
@@ -856,7 +865,7 @@ async function runAutoexport(matchId, script, kv) {
   let pillSeen = false
   for (;;) {
     await new Promise((r) => setTimeout(r, 3000))
-    const m = await send('Runtime.evaluate', { expression: `(() => { const s = window.__it3dState ?? null; const pill = document.querySelector('[data-autoexport-state]'); return { route: s?.route, matchId: s?.matchId, stage: s?.match?.stage, phase: s?.match?.phase, fraction: s?.match?.fraction, status: pill?.dataset.autoexportState ?? null, text: pill?.textContent ?? null, title: document.title } })()`, returnByValue: true }, 8000)
+    const m = await send('Runtime.evaluate', { expression: `(() => { const s = window.__it3dState ?? null; const pill = document.querySelector('[data-autoexport-state]'); return { route: s?.route, matchId: s?.matchId, stage: s?.match?.stage, phase: s?.match?.phase ?? s?.match?.build, fraction: s?.match?.fraction ?? s?.match?.progress, quality: s?.quality ?? '', status: pill?.dataset.autoexportState ?? null, text: pill?.textContent ?? null, title: document.title } })()`, returnByValue: true }, 8000)
     if (m.timeout) {
       console.log(`${secs()} s  page busy (no answer in 8 s)`)
       if (Date.now() - lastChange > stallS * 1000) fail(3, `STALLED busy for ${stallS} s`)
@@ -865,7 +874,7 @@ async function runAutoexport(matchId, script, kv) {
     const v = m.result?.result?.value ?? {}
     if (v.route !== 'match' || v.matchId !== matchId) fail(2, `the page left the match (route ${v.route}, match ${v.matchId}) after ${secs()} s`)
     if (v.stage === 'quality-choice') {
-      await evaluate(`(() => { const b = document.querySelector('.bc-quality-option.on') ?? document.querySelector('[data-testid^="build-quality-"]'); b?.click() })()`)
+      await evaluate(`(() => { const b = document.querySelector('[data-testid="build-quality-${v.quality}"]') ?? document.querySelector('.bc-quality-option.on') ?? document.querySelector('[data-testid^="build-quality-"]'); b?.click() })()`)
     }
     if (v.stage === 'error') fail(2, `the match failed to load after ${secs()} s`)
     if (v.status) pillSeen = true
@@ -880,7 +889,7 @@ async function runAutoexport(matchId, script, kv) {
     if (v.status === 'done') {
       // Drop the query from the address (no hashchange, the match stays as it is): a later reload
       // of the page would otherwise render the clip again.
-      await evaluate(`history.replaceState(null, '', location.pathname + location.search + ${JSON.stringify(`#/matches/${matchId}`)})`)
+      await evaluate(`history.replaceState(null, '', location.pathname + location.search + ${JSON.stringify(matchHash(matchId, ask.want))})`)
       // The pill reads "<who>: saved <path>" (useAutoExport.ts).
       const savedPath = /saved (.+)$/.exec(v.text ?? '')?.[1]?.trim() || null
       return { out, secs: secs(), text: v.text, savedPath }
@@ -1945,13 +1954,14 @@ switch (cmd) {
     if (!(await evaluate("typeof window.__it3dPrefs?.stored === 'function'"))) fail(6, 'this build predates the defaults check (window.__it3dPrefs.stored); package a current build')
     const FLAG = 'it3d.appDefaults', BACKUP = 'it3d.prefsBackup'
     const reloadAndReopen = async (matchId) => {
+      const quality = await evaluate('window.__it3dState?.quality ?? null')
       await send('Page.enable')
       const loaded = new Promise((r) => listeners.set('Page.loadEventFired', r))
       await send('Page.reload', { ignoreCache: false })
       await Promise.race([loaded, new Promise((r) => setTimeout(r, 30000))])
       if (!matchId) return 0
       // Bounded: open-match has its own exits, and this cap stops a reopen that never answers.
-      const r = spawnSync(process.execPath, [path.join(here, 'open-match.mjs'), matchId, '--port', String(port)], { windowsHide: true, stdio: 'inherit', timeout: 300000 })
+      const r = spawnSync(process.execPath, [path.join(here, 'open-match.mjs'), matchId, '--quality', quality ?? 'saved', '--port', String(port)], { windowsHide: true, stdio: 'inherit', timeout: 300000 })
       if (r.error?.code === 'ETIMEDOUT') { console.log('FAIL the reopen did not finish within 300 s; the settings are written, the match is not reopened'); return 4 }
       return r.status ?? 1
     }
@@ -2160,7 +2170,7 @@ switch (cmd) {
     const t0 = Date.now()
     // open-match runs beside this loop, so a profile can start at the countdown: the stall a viewer
     // sees between the countdown and the first frames is inside the window it samples.
-    const child = spawn(process.execPath, [path.join(here, 'open-match.mjs'), matchId, '--port', String(port)], { windowsHide: true, stdio: 'inherit' })
+    const child = spawn(process.execPath, [path.join(here, 'open-match.mjs'), matchId, ...qualityWords(), '--port', String(port)], { windowsHide: true, stdio: 'inherit' })
     const exited = new Promise((r) => child.on('exit', (code) => r({ code })))
     let profiling = false
     let tracing = false

@@ -65,6 +65,7 @@ describe('the pre-game quality choice', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     localStorage.removeItem(QUALITY_KEY)
+    window.location.hash = ''
   })
   afterEach(() => {
     vi.useRealTimers()
@@ -121,6 +122,22 @@ describe('the pre-game quality choice', () => {
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument()
     // The document was not fetched again for the new quality.
     expect(calls.filter((c) => c === `GET /api/matches/${ID}/replay`)).toHaveLength(1)
+  })
+
+  it('a quality in the address is built and published, and the saved one stays', async () => {
+    const calls = serve(['high'])
+    localStorage.setItem(QUALITY_KEY, 'high')
+    window.location.hash = `#/matches/${ID}?quality=standard`
+    render(<PreGameScreen matchId={ID} onBack={vi.fn()} />)
+    await flush()
+    await flush()
+    expect(window.__it3dState?.quality).toBe('standard')
+
+    fireEvent.click(screen.getByTestId('build-quality-standard'))
+    await flush()
+    await flush()
+    expect(builds(calls)).toEqual([`POST /api/matches/${ID}/mesh/build`])
+    expect(localStorage.getItem(QUALITY_KEY)).toBe('high')
   })
 
   it('picking Standard builds only Standard', async () => {

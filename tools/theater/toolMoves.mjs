@@ -297,6 +297,7 @@ export const TOOL_MOVES = [
       const entries = selectEntries(ctx.registry.MOVES, { only, letter })
       if (!entries.length) { console.log('FAIL no move matches --only/--letter'); return 1 }
       ctx.tool = (args, o) => runTool(ctx, args, o)
+      process.env.THEATER_QUALITY ||= 'standard' // every match a case opens (qualityLib.mjs)
       const { rows, code } = await runDrill({
         entries,
         ctx,

@@ -12,11 +12,15 @@ export default [
   {
     name: "open",
     drives: true,
-    args: "<matchId>",
+    args: "<matchId> [--quality <standard|high|saved>]",
     does: "opens a match through tools/open-match.mjs and returns when it is ready",
-    verdict: "open-match.mjs reads window.__it3dState: exit 0 ready, 2 error, 3 stalled, 4 timed out, 5 no app on the port",
+    verdict: "open-match.mjs reads window.__it3dState: exit 0 ready, 2 error, 3 stalled, 4 timed out, 5 no app on the port, 7 the page opened at another map quality than --quality (6: a build that cannot choose)",
     detail: [
       "  node tools/theater.mjs open <matchId>               open the match and return when ready (tools/open-match.mjs)",
+      "      --quality is for this open only and never changes the app's setting. Without it: Standard for",
+      "      open, install --match, readycheck and the drill; High for clip, compare and autoexport.",
+      "      saved: the app's own setting. look and record use the match as it is open (state says at",
+      "      which quality): for a picture to show, open <matchId> --quality high first.",
     ],
     drill: null,
     legacy: true,
@@ -24,7 +28,7 @@ export default [
   {
     name: "install",
     drives: true,
-    args: "<exe> [--match <id>] [--priority <idle|below|normal|above>]",
+    args: "<exe> [--match <id>] [--quality <standard|high|saved>] [--priority <idle|below|normal|above>]",
     does: "closes the installed app, swaps the exe in dist (old to .exe~), launches it at BelowNormal and waits for its rebuilds",
     verdict: "exit 3 the old app or its ports still busy after 30 s, 2 the new app exited before its port opened, 4 no port 60 s after launch; then waits for the build queue as builds does",
     detail: [

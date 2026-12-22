@@ -30,7 +30,7 @@ import {
 import { normalizeReplayDocument } from '../lib/replay/replayNormalize'
 import { useMatchSummary } from './useMatchSummary'
 import { MESH_BUILD_POLL_MS, useMeshBuild } from './useMeshBuild'
-import {
+import { askedQuality,
   TEXTURE_QUALITIES,
   useTextureQuality,
   type TextureQuality,
@@ -250,7 +250,8 @@ export function PreGameScreen({ matchId, onBack }: { matchId: string; onBack: ()
   // screen's quality (the mesh is checked again at it, and built there if it is not built).
   const onPickQuality = useCallback(
     (picked: TextureQuality) => {
-      setStoredQuality(picked)
+      // The quality a tool asked for in the address builds without becoming the saved setting.
+      if (picked !== askedQuality()) setStoredQuality(picked)
       if (picked === quality) {
         build()
         return
@@ -330,6 +331,7 @@ export function PreGameScreen({ matchId, onBack }: { matchId: string; onBack: ()
     publishAppState({
       route: 'match',
       matchId,
+      quality: viewer ? liveQuality : quality,
       match: matchStageOf({
         doc: state.phase,
         docError,
@@ -341,7 +343,7 @@ export function PreGameScreen({ matchId, onBack }: { matchId: string; onBack: ()
     })
     // sceneFraction is left out on purpose: a stage stamp per percent is enough at the phase level.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [matchId, state.phase, docError, buildPhase.phase, buildProgress, buildError, stageChoosing, !!viewer, sceneLoad?.kind, scenePhase, Math.round((sceneFraction ?? 0) * 20), viewerLive])
+  }, [matchId, state.phase, docError, buildPhase.phase, buildProgress, buildError, stageChoosing, !!viewer, sceneLoad?.kind, scenePhase, Math.round((sceneFraction ?? 0) * 20), viewerLive, quality, liveQuality])
   if (viewerLive) return viewer
 
   const roster = summary ? splitRosters(summary.players, gamertag) : null

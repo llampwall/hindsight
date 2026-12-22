@@ -123,6 +123,7 @@ export function stateRecord({ page, build = null, diag = null, pid = null }) {
     // Each added route's own id field (its idKey), null when the page is elsewhere.
     ...Object.fromEntries(pageRoutes().filter((x) => x.idKey).map((x) => [x.idKey, s?.[x.idKey] ?? null])),
     stage: s?.match?.stage ?? null,
+    ...(s?.quality ? { quality: s.quality } : {}),
     map: pov?.map ?? null,
     film: n ? { seconds: Math.round(n.seconds * 1000) / 1000, frame: Math.round(n.frame), playing: !!n.playing, speed: n.speed } : null,
     pov: pov ? { camera: pov.camera, followed: pov.followed ?? null, name: pov.name ?? null } : null,
@@ -142,7 +143,7 @@ export function stateRecord({ page, build = null, diag = null, pid = null }) {
 export function stateLine(r) {
   // An added route names its own id ("reel x"), ahead of the match id it may also carry.
   const added = pageRoutes().find((x) => x.idKey && x.name === r.route && r[x.idKey])
-  const where = [r.route ?? 'no state', added ? `${added.name} ${r[added.idKey]}` : r.matchId ? `match ${r.matchId}` : null, r.stage && r.stage !== 'ready' ? r.stage : null, r.map].filter(Boolean).join(' ')
+  const where = [r.route ?? 'no state', added ? `${added.name} ${r[added.idKey]}` : r.matchId ? `match ${r.matchId}` : null, r.stage && r.stage !== 'ready' ? r.stage : null, r.map, r.quality ? `at ${r.quality}` : null].filter(Boolean).join(' ')
   const film = r.film ? `at ${r.film.seconds.toFixed(2)} s frame ${r.film.frame} ${r.film.playing ? `playing x${r.film.speed}` : `paused (speed x${r.film.speed})`}` : 'no film'
   const pov = r.pov ? `pov ${r.pov.name ? `${r.pov.name} ` : ''}${r.pov.camera}` : 'pov n/a'
   const view = `view ${r.view ?? 'n/a'}`
