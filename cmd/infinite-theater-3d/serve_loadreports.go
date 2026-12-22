@@ -200,6 +200,7 @@ type clientLoad struct {
 	Phases           map[string]float64 `json:"phases"`
 	SessionLoad      int                `json:"sessionLoad"`
 	MapSeenInSession bool               `json:"mapSeenInSession"`
+	MapReused        bool               `json:"mapReused"`
 	VariantBuilt     bool               `json:"variantBuilt"`
 	System           pageSystem         `json:"system"`
 	View             json.RawMessage    `json:"view"`
@@ -392,8 +393,10 @@ func labelOf(c clientLoad, key, build string, previous []loadIndexLine, rebuilt 
 	switch {
 	case c.SessionLoad == 1:
 		parts = append(parts, "first load of the session")
-	case c.MapSeenInSession:
+	case c.MapReused:
 		parts = append(parts, "map in the session's cache")
+	case c.MapSeenInSession:
+		parts = append(parts, "map loaded again")
 	}
 	if c.VariantBuilt {
 		parts = append(parts, "variant built during the load")

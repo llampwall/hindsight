@@ -60,6 +60,7 @@ import { SpartanArmory } from '../scene3d/armory3d'
 import { COMPILE_WAIT_MAX_MS } from '../scene3d/compileReady3d'
 import { mark, runWhenIdle, timed, timedSync } from '../scene3d/perf3d'
 import { cssColor } from '../scene3d/cssColor'
+import { mapFileAddress } from '../scene3d/mapFileAddress3d'
 import { loadMapModel } from '../scene3d/mapModel'
 import { LoadGate } from '../scene3d/loadGate3d'
 import { waitWeaponModelBuilds } from '../scene3d/weaponModelBuilds3d'
@@ -153,15 +154,17 @@ export function loadDocumentFor(loaded: ReplayDocumentReady, latest: ReplayDocum
  */
 async function downloadMapModel(
   meshPath: string,
+  /** The map file's own address (`mapFileAddress`): the GLB comes from it, the index from the match's. */
+  mapFile: string,
   onProgress: (loaded: number, total: number) => void,
   onStep: Parameters<typeof loadMapModel>[1],
   ktx2: Parameters<typeof loadMapModel>[2],
   signal: AbortSignal,
   onDownloaded: () => void,
 ): ReturnType<typeof loadMapModel> {
-  const [buffer, bvhCache] = await Promise.all([fetchMesh(meshPath, onProgress, signal), fetchBVHCache(meshPath, signal)])
+  const [buffer, bvhCache] = await Promise.all([fetchMesh(mapFile, onProgress, signal), fetchBVHCache(meshPath, signal)])
   onDownloaded()
-  return timed('map:load', () => loadMapModel(buffer, onStep, ktx2, bvhCache, meshPath))
+  return timed('map:load', () => loadMapModel(buffer, onStep, ktx2, bvhCache, mapFile))
 }
 
 export interface Replay3DViewProps {
@@ -373,15 +376,19 @@ export const Replay3DView = memo(function Replay3DView({
     const onStep = (step: 'materials' | 'index', done = 0, total = 0) => {
       if (alive) progress.step(step === 'materials' ? 'decode' : 'index', done, total)
     }
-    const mapKey = mapModelKey(meshPath)
-    let mapPinned = false
+    /** The cache key this scene holds its map by, once it holds it. */
+    let mapPinned: string | null = null
     notePageLoad()
     const loadStart = performance.now()
     void (async () => {
       try {
-        // The previous match's map (released by its cleanup) is disposed now, not kept: see evictOtherMaps.
-        evictOtherMaps(meshPath)
-        let model = cachedMapModel(meshPath)
+        // The map is filed under its file's own address, so another match on it finds it too.
+        const mapFile = await mapFileAddress(meshPath, abort.signal)
+        if (!alive) return
+        // The previous match's map (released by its cleanup) is disposed now, not kept, unless it is
+        // this one: see evictOtherMaps.
+        evictOtherMaps(mapFile)
+        let model = cachedMapModel(mapFile)
         // Packs the freshly built ray index to store server-side, once the map is shown; stays
         // null on a cache hit (the cached model's own index was already good) and when a used
         // sidecar matched (`loadMapModel`'s `bvhUpload` is then null too).
@@ -400,7 +407,7 @@ export const Replay3DView = memo(function Replay3DView({
         } else {
           // The sidecar is small next to the GLB: fetched alongside it, never after, so a cache
           // hit never adds a round trip to the critical path.
-          model = await downloadMapModel(meshPath, onProgress, onStep, scene.textureLoader, abort.signal, () => {
+          model = await downloadMapModel(meshPath, mapFile, onProgress, onStep, scene.textureLoader, abort.signal, () => {
             if (alive) progress.mapDownloaded()
           })
           if (!alive) {
@@ -417,12 +424,12 @@ export const Replay3DView = memo(function Replay3DView({
           }
           progress.finish('decode')
           progress.finish('index')
-          storeMapModel(meshPath, model)
+          storeMapModel(mapFile, model)
           packBvhUpload = model.bvhUpload
         }
         // Pinned from here: the waits below must not let the cap evict the map this match is about to draw.
-        sessionAssetCache.acquire(mapKey)
-        mapPinned = true
+        mapPinned = mapModelKey(mapFile)
+        sessionAssetCache.acquire(mapPinned)
         // Jordan's texture overrides (`mapOverrides3d`): on every load, cache hit included (the
         // previous load's are put back first), before the compile and the warm-up see the map.
         const overriding = applyMapOverrides(model.root, abort.signal)
@@ -477,7 +484,7 @@ export const Replay3DView = memo(function Replay3DView({
       sceneRef.current = null
       setMapScene(null)
       scene.dispose()
-      if (mapPinned) sessionAssetCache.release(mapKey)
+      if (mapPinned) sessionAssetCache.release(mapPinned)
     }
   }, [meshPath, loadDoc, progress])
   const variantSettled = useVariantLayer(mapScene, variantPath, variantPending, progress)
