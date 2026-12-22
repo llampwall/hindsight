@@ -20,7 +20,7 @@ function targets() {
   }
   return { live, make }
 }
-const renderer = () => ({ shadowMap: {} }) as unknown as THREE.WebGLRenderer
+const renderer = () => ({ shadowMap: {}, compile: () => new Set() }) as unknown as THREE.WebGLRenderer
 
 it('frees the target once with its texture', () => {
   const t = new THREE.WebGLRenderTarget(4, 4)
