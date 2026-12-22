@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { giveLock, HEAVY_MOVES, holderIn, inBoth, laneName, leftoversIn, limitsFor, onRig, overLimits, readLock, takeLock, under } from './heavyLib.mjs'
+import { fileURLToPath } from 'node:url'
+import { giveLock, HEAVY_MOVES, holderIn, inBoth, laneName, leftoversIn, LIMITS, limitsFor, onRig, overLimits, readLock, takeLock, testProblem, under } from './heavyLib.mjs'
 import { cmdLine, parseRun } from './moves/heavyMove.mjs'
 import { findMove } from './registry.mjs'
 
@@ -16,7 +17,7 @@ test('overLimits: each limit refuses with its number, and a calm PC passes', () 
   assert.deepEqual(overLimits(calm), [])
   assert.match(overLimits({ ...calm, cpuPct: 94 })[0], /CPU 94% is over 50%/)
   assert.match(overLimits({ ...calm, memFreeGB: 12 })[0], /12\.0 GB memory free is under 20 GB/)
-  assert.match(overLimits({ ...calm, videoFreeGB: 3 })[0], /3\.0 GB video memory free is under 6 GB/)
+  assert.match(overLimits({ ...calm, videoFreeGB: 3 })[0], /3\.0 GB video memory free is under 8 GB/)
 })
 
 test('the video memory of the app the job drives does not count; an unreadable card refuses; no card has no limit', () => {
@@ -30,9 +31,9 @@ test('a process that has ended but is still there refuses every heavy job', () =
 })
 
 test('a small PC gets limits it can meet', () => {
-  assert.equal(limitsFor({ memTotalGB: 64, videoTotalGB: 16 }).freeMemGB, 20)
+  assert.deepEqual(limitsFor({ memTotalGB: 64, videoTotalGB: 16 }), LIMITS)
   assert.ok(limitsFor({ memTotalGB: 16, videoTotalGB: 8 }).freeMemGB < 6)
-  assert.equal(limitsFor({ memTotalGB: 16, videoTotalGB: 8 }).freeVideoGB, 3)
+  assert.equal(limitsFor({ memTotalGB: 16, videoTotalGB: 8 }).freeVideoGB, 4)
 })
 
 test('holderIn: gone with its process, on a reused PID or past its hand-taken end; its wrapped command still holds', () => {
@@ -106,6 +107,19 @@ test('heavy run: its options end at the command, whose own flags stay', () => {
   assert.deepEqual(parseRun(['go', 'test', '-run', 'A|B']).command, ['go', 'test', '-run', 'A|B'])
   assert.match(parseRun(['--wait', '5']).error, /needs a command/)
   assert.equal(cmdLine(['go', 'test', '-run', 'A|B', 'x y']), 'go test -run "A|B" "x y"')
+})
+
+test('a test never takes the real lock: refused by name without its own, held and given back with it', { skip: process.platform !== 'win32' }, () => {
+  assert.match(testProblem({ NODE_TEST_CONTEXT: 'child' }), /THEATER_HEAVY_TEST/)
+  assert.equal(testProblem({}), null)
+  const tool = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'theater.mjs')
+  const run = (env) => spawnSync(process.execPath, [tool, 'heavy', 'run', '--', process.execPath, '-e', 'process.exit(5)'], { windowsHide: true, encoding: 'utf8', env: { ...process.env, ...env } })
+  const bare = run({ NODE_TEST_CONTEXT: 'child', THEATER_HEAVY_TEST: '' })
+  assert.equal(bare.status, 10)
+  assert.match(bare.stdout, /a test started a heavy move on the real lock/)
+  const file = path.join(os.tmpdir(), `heavy-test-${process.pid}.json`)
+  assert.equal(run({ THEATER_HEAVY_TEST: file }).status, 5)
+  assert.equal(fs.existsSync(file), false)
 })
 
 test('every heavy move is a move', () => {

@@ -14,6 +14,8 @@
 //   hand: `theater.mjs heavy run -- <command>`.
 // - A job inside a job does not take it twice: children inherit THEATER_HEAVY (the token), and a
 //   lock taken by hand belongs to the session (CLAUDE_PID), so that session's moves run under it.
+// - A test never takes this lock or reads this PC: THEATER_HEAVY_TEST=<temp file> is its lock, on a
+//   reading that is always calm. A test that starts a heavy move without it fails by name.
 // - A rig run passes: whatever runs rigs admits its jobs (a `.rig-runs` folder above the checkout).
 //
 // A leftover is a WebView2 process on the app's own profile whose parent chain ends in a process
@@ -30,7 +32,7 @@ import path from 'node:path'
 import { descendantPids, findHostPid } from '../priorityLib.mjs'
 
 /** Over any of these no heavy job starts. The only settings there are. */
-export const LIMITS = { cpuPct: 50, freeMemGB: 20, freeVideoGB: 6 }
+export const LIMITS = { cpuPct: 50, freeMemGB: 20, freeVideoGB: 8 }
 /** The moves that take the lock themselves. */
 export const HEAVY_MOVES = ['install', 'open', 'reload-with', 'readycheck', 'compare', 'clip', 'record', 'autoexport', 'check']
 export const HEAVY_EXIT = 10
@@ -38,14 +40,14 @@ export const HEAVY_EXIT = 10
 export const HAND_MINUTES = 30
 const GB = 1024 ** 3
 
-export const heavyFile = (env = process.env) => path.join(env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'infinite-theater-3d', 'heavy.json')
+export const heavyFile = (env = process.env) => env.THEATER_HEAVY_TEST || path.join(env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'infinite-theater-3d', 'heavy.json')
 
-/** LIMITS on a PC too small for them: at most a third of its memory, three eighths of its video memory. */
+/** LIMITS on a PC too small for them: at most a third of its memory, half of its video memory. */
 export function limitsFor({ memTotalGB, videoTotalGB }, limits = LIMITS) {
   return {
     cpuPct: limits.cpuPct,
     freeMemGB: Math.min(limits.freeMemGB, memTotalGB / 3),
-    freeVideoGB: videoTotalGB ? Math.min(limits.freeVideoGB, videoTotalGB * 0.375) : null,
+    freeVideoGB: videoTotalGB ? Math.min(limits.freeVideoGB, videoTotalGB / 2) : null,
   }
 }
 
@@ -67,6 +69,9 @@ export function overLimits(r, limits = limitsFor(r)) {
   for (const s of r.stuck ?? []) why.push(`${s.name} PID ${s.pid} has ended but is still there (${s.handles} handles): only a reboot clears it`)
   return why
 }
+
+/** Why a test may not go on (node sets NODE_TEST_CONTEXT for a test file and all it starts), or null (pure). */
+export const testProblem = (env = process.env) => (env.NODE_TEST_CONTEXT && !env.THEATER_HEAVY_TEST ? 'a test started a heavy move on the real lock of this PC: set THEATER_HEAVY_TEST to a temp file in its environment' : null)
 
 const sameStart = (a, b) => a != null && b != null && Math.abs(a - b) < 1500
 
@@ -170,6 +175,7 @@ const cpuTimes = () => os.cpus().reduce((s, c) => { const t = c.times; const all
  * CPU is measured over 2 s of its own, before the read, so the read is not in it.
  */
 export async function measure({ port = null } = {}) {
+  if (process.env.THEATER_HEAVY_TEST) return testReading(process.env.THEATER_HEAVY_TEST)
   const a = cpuTimes()
   await new Promise((r) => setTimeout(r, 2000))
   const b = cpuTimes()
@@ -192,6 +198,13 @@ export async function measure({ port = null } = {}) {
     procs: t.procs,
     stuck: await stuckOf(t.procs),
   }
+}
+
+/** A calm PC for a test, whose processes are this one and the test lock's own, while they run. */
+export function testReading(file) {
+  const lock = readLock(file)
+  const pids = [process.pid, lock?.pid, lock?.job?.pid].filter((pid) => pid && alive(pid))
+  return { cpuPct: 0, memFreeGB: 64, memTotalGB: 64, videoFreeGB: 16, videoTotalGB: 16, appVideoGB: 0, stuck: [], procs: [...new Set(pids)].map((pid) => ({ pid, ppid: 0, name: '', start: null })) }
 }
 
 /** The app processes that had ended in this read and are still listed as ended 3 s later (one on its way out is not stuck). */
@@ -263,6 +276,8 @@ export function onRig(dir, exists = fs.existsSync) {
  * { ok: false, line }. `waitS` tries again until then. `log` gets one line per change.
  */
 export async function holdHeavy({ what, lane = null, port = null, dir, waitS = 0, file = heavyFile(), log = console.log }) {
+  const bad = testProblem()
+  if (bad) return { ok: false, line: bad }
   if (process.platform !== 'win32') return { ok: true, note: 'no heavy-job lock off Windows' }
   if (onRig(dir)) return { ok: true, note: 'a rig run: no lock taken' }
   if (under(readLock(file))) return { ok: true, note: 'under the heavy job already running' }
@@ -273,7 +288,7 @@ export async function holdHeavy({ what, lane = null, port = null, dir, waitS = 0
     const start = r.procs.find((p) => p.pid === process.pid)?.start ?? null
     const got = await takeLock(file, { lane: laneName(lane), what, pid: process.pid, start }, r)
     if (got.lock) {
-      if (got.gone) log(`the last heavy job (${holderPhrase(got.gone)}) ended without giving the lock back; taken over`)
+      if (got.gone) log(`the last heavy job CRASHED or was killed: ${holderPhrase(got.gone)}; its lock is taken over`)
       process.env.THEATER_HEAVY = got.lock.token
       process.on('exit', () => {
         // A wrapped command that outlived its wrapper still holds it.
