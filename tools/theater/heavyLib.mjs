@@ -38,6 +38,8 @@ export const HEAVY_MOVES = ['install', 'open', 'reload-with', 'readycheck', 'com
 export const HEAVY_EXIT = 10
 /** A lock taken by hand ends by itself after this long. */
 export const HAND_MINUTES = 30
+/** How long an ended process may take to go before it is stuck: a big one can need seconds. */
+const STUCK_MS = 10000
 const GB = 1024 ** 3
 
 export const heavyFile = (env = process.env) => env.THEATER_HEAVY_TEST || path.join(env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'infinite-theater-3d', 'heavy.json')
@@ -207,11 +209,11 @@ export function testReading(file) {
   return { cpuPct: 0, memFreeGB: 64, memTotalGB: 64, videoFreeGB: 16, videoTotalGB: 16, appVideoGB: 0, stuck: [], procs: [...new Set(pids)].map((pid) => ({ pid, ppid: 0, name: '', start: null })) }
 }
 
-/** The app processes that had ended in this read and are still listed as ended 3 s later (one on its way out is not stuck). */
+/** The app processes that had ended in this read and are still listed as ended STUCK_MS later (one on its way out is not stuck). */
 async function stuckOf(procs) {
   const ended = procs.filter((p) => p.exited)
   if (!ended.length) return []
-  await new Promise((r) => setTimeout(r, 3000))
+  await new Promise((r) => setTimeout(r, STUCK_MS))
   const again = await readTable()
   return again.error ? ended : inBoth(ended, again.procs.filter((p) => p.exited))
 }
@@ -340,13 +342,16 @@ export async function sweepLeftovers({ log = console.log } = {}) {
   const due = inBoth(a, leftoversIn(second.procs))
   for (const p of due) spawnSync('taskkill', ['/F', '/PID', String(p.pid)], { windowsHide: true, stdio: 'ignore', timeout: 5000 })
   if (due.length) await new Promise((r) => setTimeout(r, 2000))
-  const after = due.length ? await readTable() : second
+  const ended = first.procs.some((p) => p.exited) || (due.length > 0 && (await readTable()).procs?.some((p) => p.exited))
+  if (ended) await new Promise((r) => setTimeout(r, STUCK_MS - 3000))
+  const after = due.length || ended ? await readTable() : second
   if (after.error) { log(`WARN ${due.length} leftover(s) stopped, not read back: ${after.error}`); return { ...none, error: after.error } }
-  const still = inBoth(due, after.procs)
-  const stuck = inBoth(first.procs.filter((p) => p.exited), after.procs.filter((p) => p.exited))
+  const gone = after.procs.filter((p) => p.exited)
+  const stuck = [...inBoth(first.procs.filter((p) => p.exited), gone), ...inBoth(due, gone)]
+  const still = inBoth(due, after.procs.filter((p) => !p.exited))
   const kind = (p) => /--type=([\w-]+)/.exec(p.cmd ?? '')?.[1] ?? 'browser'
-  for (const p of due) if (!still.includes(p)) log(`stopped a leftover: PID ${p.pid} (${kind(p)}), its app was gone`)
+  for (const p of due) if (!still.includes(p) && !stuck.includes(p)) log(`stopped a leftover: PID ${p.pid} (${kind(p)}), its app was gone`)
   for (const p of still) log(`LEFTOVER WILL NOT STOP: PID ${p.pid} (${kind(p)})`)
   for (const p of stuck) log(`STUCK: ${p.name} PID ${p.pid} has ended but is still there (${p.handles} handles); only a reboot clears it`)
-  return { stopped: due.filter((p) => !still.includes(p)), left: still, stuck }
+  return { stopped: due.filter((p) => !still.includes(p) && !stuck.includes(p)), left: still, stuck }
 }

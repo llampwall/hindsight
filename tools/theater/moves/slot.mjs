@@ -6,6 +6,7 @@
 // prove its result yet (help and the drill print `no proof yet`); `drill: null` is a NO CASE.
 import SLOT_MOVES from './slotMoves.mjs'
 import HEAVY from './heavyMove.mjs'
+import WATCH from './watchMove.mjs'
 
 export default [
   {
@@ -98,4 +99,5 @@ export default [
   },
   ...SLOT_MOVES,
   ...HEAVY,
+  ...WATCH,
 ]

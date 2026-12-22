@@ -18,6 +18,7 @@ import { censusLines, whyLines } from './drawCensusLib.mjs'
 import { createCdp, fail, keyEventOf, withLayers } from './theater/cdp.mjs'
 import * as registry from './theater/registry.mjs'
 import { dataRoot } from './theater/gaps.mjs'
+import { activeAlerts, watchDir } from './theater/watchLib.mjs'
 import { slotGate } from './theater/slotLib.mjs'
 import { HEAVY_MOVES, heavyGate, sweepLeftovers } from './theater/heavyLib.mjs'
 import { idWordsOf, listsFor, resolveId } from './theater/idLib.mjs'
@@ -340,6 +341,8 @@ function sheet(dir, out, first = 0, step = 0, at = null) {
   const verb = !cmd || cmd === '--help' ? 'help' : cmd
   const entry = registry.findMove(verb)
   if (!entry) fail(1, `unknown command "${cmd}"; closest: ${registry.closest(cmd).join(', ')} (node tools/theater.mjs help)`)
+  // What the PC watcher found wrong (watchLib.mjs), said before anything else is started.
+  if (!['watch', 'heavy'].includes(entry.name)) for (const t of activeAlerts(watchDir())) console.error(`WATCHER ${t}`)
   // A match (or other) id may be given by its start: the usage's leading id words and --match are
   // looked up here once, for every move (idLib.mjs). None or several fail now, not at a timeout.
   const wholeId = async (given, key) => {
