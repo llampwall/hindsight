@@ -40,6 +40,7 @@ export function firstPersonCharmCopy(source: THREE.Object3D, grafted: (original:
 import { findCounterQuads, MAGAZINE_GAUGE_WEAPONS, showRounds, type CounterQuad } from './ammoCounter3d'
 import { buildScopeLens, releaseScopeLens } from './scopeLens3d'
 import { fetchMesh } from './meshFetch'
+import { hideBareBones } from './bareBones3d'
 import { rawMaps } from './armorLibrary3d'
 import { ARMURE_NEUTRE, RUGOSITE_ARMURE_NEUTRE } from './armorMaterial3d'
 import { newFirstPersonPose, firstPersonPose, type FirstPersonFrameEvents } from './firstPersonActions3d'
@@ -1503,6 +1504,8 @@ export class FirstPersonArms3d {
         this.hangPreparedCharms(rig.file, gltf.scene)
         // The match's hand gadgets likewise, hidden on the rig's use marker bones (`prepareGadgets`).
         this.hangPreparedGadgets(gltf.scene)
+        // The bones nothing hangs from leave the draws' walks (94 of the 126 objects one shown rig had there).
+        hideBareBones(gltf.scene)
         // Arrived after the warm-up's compile: linked off the main thread before the entry exists
         // (`show` finds no entry until then, as while it loads), with its sight parts and shells.
         const linking = linkLateRig(gltf.scene, this.warmed)
