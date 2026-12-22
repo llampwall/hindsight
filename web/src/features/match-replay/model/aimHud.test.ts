@@ -219,10 +219,10 @@ describe('the reticle charge', () => {
 
   it('climbs with the hold for a weapon that charges, and stays 0 for one that does not', () => {
     setReticleScreens({ template: part, weapons: { hinf_a: weapon, hinf_b: { ...weapon, chargeSeconds: undefined } } })
-    expect(aimHudAt(doc, 'A', 30, 'hinf_a', null).charge).toBeCloseTo(0.5, 9)
-    expect(aimHudAt(doc, 'A', 45, 'hinf_a', null).charge).toBe(1)
-    expect(aimHudAt(doc, 'A', 60, 'hinf_a', null).charge).toBe(0)
-    expect(aimHudAt(doc, 'A', 30, 'hinf_b', null).charge).toBe(0)
+    expect(aimHudAt(doc, 'A', 30, 'hinf_a', null).charge).toEqual({ fraction: 0.5 })
+    expect(aimHudAt(doc, 'A', 45, 'hinf_a', null).charge).toEqual({ fraction: 1, fullMs: 500 })
+    expect(aimHudAt(doc, 'A', 60, 'hinf_a', null).charge).toEqual({ fraction: 0 })
+    expect(aimHudAt(doc, 'A', 30, 'hinf_b', null).charge).toEqual({ fraction: 0 })
   })
 
   it('drives the screen: an animation on `charge` plays at the fraction', () => {
@@ -234,9 +234,26 @@ describe('the reticle charge', () => {
     }
     setReticleScreens({ template: part, weapons: { hinf_a: { ...weapon, spec } } })
     const at = memoGameReticle()
-    const draw = (charge: number) => at('hinf_a', null, null, undefined, undefined, undefined, 0, undefined, undefined, undefined, charge)
+    const draw = (fraction: number) => at('hinf_a', null, null, undefined, undefined, undefined, 0, undefined, undefined, undefined, { fraction })
     expect(JSON.stringify(draw(0.5)?.prims)).not.toBe(JSON.stringify(draw(1)?.prims))
     expect(draw(1)).toBe(draw(1))
+  })
+
+  // The template holds the trigger and an empty animation, the weapon's screen the tracks and no trigger.
+  it('pulses once full, by the template\'s state of the same group and animation, and repeats', () => {
+    const arc = { id: 'h:arc', order: 1, type: 'vectorarcwidget', name: 'arc', screen: 'h', r: { prop_width: 100, prop_height: 100, strokethickness: 6, endcompletion: 1 } }
+    const template = { ...part, states: [{ group: 'charge', trigger: { target: 't', prop: 'prop_active', source: 'charge', screen: 'tpl' }, anim: { name: 'pulse', input: 0, screen: 'tpl', tracks: [] } }] }
+    const own = { group: 'charge', trigger: { target: 't', prop: 'prop_active', source: '#00000000', screen: 'h' }, anim: { name: 'pulse', input: 0, screen: 'h', tracks: [{ node: 'h:arc', prop: 'strokethickness', ending: 1, iterations: -1, keys: [[0, 6], [200, 4], [400, 6]] }] } }
+    const draw = (state: typeof own, charge: { fraction: number; fullMs?: number }) => {
+      setReticleScreens({ template, weapons: { hinf_a: { ...weapon, spec: { ...part, nodes: [arc], states: [state] } } } })
+      return JSON.stringify(gameReticleAt('hinf_a', null, null, undefined, undefined, undefined, 0, undefined, undefined, undefined, charge)?.prims)
+    }
+    const rest = draw(own, { fraction: 0 })
+    expect(draw(own, { fraction: 0.9 })).toBe(rest)
+    expect(draw(own, { fraction: 1, fullMs: 200 })).not.toBe(rest)
+    expect(draw(own, { fraction: 1, fullMs: 600 })).toBe(draw(own, { fraction: 1, fullMs: 200 }))
+    // A state of another group has no such trigger in the template.
+    expect(draw({ ...own, group: 'other' }, { fraction: 1, fullMs: 200 })).toBe(rest)
   })
 })
 // The sprint state comes from the film's sprint stances (`doc.stances` kind `sprint`) of the player's lives.

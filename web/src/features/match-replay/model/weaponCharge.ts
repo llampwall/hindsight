@@ -14,7 +14,7 @@
  */
 import { frameToMs, msToFrames } from '@/lib/replay/replayLogic'
 import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
-import { chargeHeldAt, heldCharges, type HeldCharge } from './batteryGauge'
+import { gaugeChargeAt, heldCharges, type HeldCharge } from './batteryGauge'
 import { weaponInHand } from './weaponInHand'
 
 /** One hold of the trigger: the life, the weapon in hand when it started, and its bounds (doc ms). */
@@ -61,22 +61,38 @@ export function chargeHolds(doc: ReplayDocumentReady): ReadonlyMap<number, reado
 }
 
 /**
- * chargeFractionAt: how charged the weapon in emplacement `weaponSlot` of life `slot` is at `ms`, 0..1,
+ * ChargeMoment: how charged a weapon is, 0..1, and, once it is full, for how long it has been (ms).
+ */
+export interface ChargeMoment { fraction: number; fullMs?: number }
+
+/** Not charging. */
+export const NO_CHARGE: ChargeMoment = { fraction: 0 }
+
+/** chargeFractionAt: `chargeMomentAt`'s fraction alone. */
+export function chargeFractionAt(doc: ReplayDocumentReady, slot: number, weaponSlot: number, ms: number, seconds: number | undefined): number {
+  return chargeMomentAt(doc, slot, weaponSlot, ms, seconds).fraction
+}
+
+/**
+ * chargeMomentAt: how charged the weapon in emplacement `weaponSlot` of life `slot` is at `ms`,
  * `seconds` being its tag's charging time (0 or absent: it does not charge). A document without control
  * spans (an older one) only shows a full charge, from the battery's drain (`heldCharges`).
  */
-export function chargeFractionAt(doc: ReplayDocumentReady, slot: number, weaponSlot: number, ms: number, seconds: number | undefined): number {
-  if (!seconds || seconds <= 0) return 0
+export function chargeMomentAt(doc: ReplayDocumentReady, slot: number, weaponSlot: number, ms: number, seconds: number | undefined): ChargeMoment {
+  if (!seconds || seconds <= 0) return NO_CHARGE
   if (!doc.controlSpans) {
     let gauge = gaugeHoldsOfDoc.get(doc)
     if (!gauge) gaugeHoldsOfDoc.set(doc, (gauge = heldCharges(doc)))
-    return chargeHeldAt(gauge, slot, weaponSlot, ms) ? 1 : 0
+    const held = gaugeChargeAt(gauge, slot, weaponSlot, ms)
+    return held ? { fraction: 1, fullMs: ms - held.startMs } : NO_CHARGE
   }
   for (const h of chargeHolds(doc).get(slot) ?? []) {
     if (h.ms0 > ms) break
-    if (h.weaponSlot === weaponSlot && ms < h.ms1) return Math.min(1, (ms - h.ms0) / (seconds * 1000))
+    if (h.weaponSlot !== weaponSlot || ms >= h.ms1) continue
+    const full = ms - h.ms0 - seconds * 1000
+    return full >= 0 ? { fraction: 1, fullMs: full } : { fraction: (ms - h.ms0) / (seconds * 1000) }
   }
-  return 0
+  return NO_CHARGE
 }
 
 /**

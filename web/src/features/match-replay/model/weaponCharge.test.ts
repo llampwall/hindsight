@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import type { ReplayDocument } from '@/lib/api/types'
 
 import { testReplayDoc } from '../test/testDoc'
-import { chargeFractionAt, chargeHolds, releasesCharge } from './weaponCharge'
+import { chargeFractionAt, chargeHolds, chargeMomentAt, releasesCharge } from './weaponCharge'
 
 const BR = '0x2B1824D5'
 const PP = '0xC3542946'
@@ -33,6 +33,11 @@ describe('chargeFractionAt', () => {
     expect(at(3200)).toBe(1)
     expect(at(4999)).toBe(1)
     expect(at(5000)).toBe(0)
+  })
+
+  it('says how long it has been full', () => {
+    expect(chargeMomentAt(doc(), 1, 1, 2600, 1.2).fullMs).toBeUndefined()
+    expect(chargeMomentAt(doc(), 1, 1, 3500, 1.2)).toEqual({ fraction: 1, fullMs: 300 })
   })
 
   it('is 0 for a weapon with no charging time, the other weapon, another life, and an alt-mode span', () => {
