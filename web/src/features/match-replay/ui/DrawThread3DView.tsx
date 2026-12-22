@@ -11,7 +11,9 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject
 import * as THREE from 'three'
 
 import { cancelFrame, requestFrame } from '@/lib/frameClock'
+import type { FilmAllegiance } from '@/lib/replay/filmAllegiance'
 import { framesPerSecond } from '@/lib/replay/replayLogic'
+import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 import { useReplaySpartans } from '@/lib/replay/spartanArmor'
 
 import { registerReplay3DExport } from '../export/replay3dExportStore'
@@ -23,7 +25,7 @@ import { sceneLoadSignal, type LoadState } from '../model/loading3d_logic'
 import { newPlaybackMeter, recordFrame, recordScript } from '../model/playbackMeter_logic'
 import type { Action3dInputs } from '../scene3d/action3dInputs'
 import { registerCameraScriptHost } from '../scene3d/cameraScriptStore'
-import { packActionInputs } from '../scene3d/drawThread/actionInputsWire'
+import { enemiesOf, packActionInputs } from '../scene3d/drawThread/actionInputsWire'
 import { drawCameraHost } from '../scene3d/drawThread/drawCameraHost'
 import { drawExportSource } from '../scene3d/drawThread/drawExportSource'
 import { drawOverviewSource } from '../scene3d/drawThread/drawOverviewSource'
@@ -69,7 +71,7 @@ declare global {
  * hudSceneOf: the scene as the HUD calls it. Lights go across; an answer the HUD needs at once is the
  * last one the draw thread gave (the red reticle, a weapon's zoom steps), asked again at each call.
  */
-function hudSceneOf(client: DrawClient): ReplayScene3d {
+function hudSceneOf(client: DrawClient, doc: ReplayDocumentReady): ReplayScene3d {
   const known = new Map<string, unknown>()
   const asking = new Set<string>()
   const ask = (key: string, once: boolean, method: string, ...args: unknown[]): unknown => {
@@ -93,7 +95,7 @@ function hudSceneOf(client: DrawClient): ReplayScene3d {
       const box = client.canvas.getBoundingClientRect()
       return client.call('probe', x - box.left, y - box.top)
     },
-    redReticle: (frame: number, _allegiance: unknown, held: unknown) => ask('red', false, 'redReticle', frame, held) === true,
+    redReticle: (frame: number, allegiance: Pick<FilmAllegiance, 'ofXuid'>, held: unknown) => ask('red', false, 'redReticle', frame, held, enemiesOf(doc, allegiance)) === true,
     magnifications: (key: string) => (key ? ask(`mag:${key}`, true, 'magnifications', key) as number[] | null : null) ?? null,
     scopeTiming: (key: string) => (key ? ask(`scope:${key}`, true, 'scopeTiming', key) : null) ?? null,
   }
@@ -170,7 +172,7 @@ export const DrawThread3DView = memo(function DrawThread3DView({
       new Promise((resolve) => setTimeout(resolve, HUD_WARM_MAX_MS)),
     ])
     clientRef.current = client
-    sceneRef.current = hudSceneOf(client)
+    sceneRef.current = hudSceneOf(client, now.doc)
     window.__it3dDraw = client
     const wake = () => client.wake()
     window.__it3dWake = wake

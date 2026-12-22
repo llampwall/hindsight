@@ -51,7 +51,8 @@ const absoluteNow = () => performance.timeOrigin + performance.now()
 
 /** The questions that are not one of the scene's own methods, by name. */
 const CALLS: Record<string, (scene: ReplayScene3d, inputs: Action3dInputs, ...args: never[]) => unknown> = {
-  redReticle: (scene, inputs, frame: number, held: never) => scene.redReticle(frame, inputs.allegiance, held),
+  // The sides are the asking HUD's own: an exported clip follows its player, not the page's.
+  redReticle: (scene, _inputs, frame: number, held: never, enemies: string[]) => scene.redReticle(frame, { ofXuid: (x) => !enemies.includes(x ?? '') }, held),
   // The tools' reads of the live scene (`DrawClient.evaluate`): an expression over `scene`, `THREE` and `window`.
   evaluate: (scene, _inputs, expression: string) => (new Function('scene', 'THREE', `return (${expression})`) as (s: ReplayScene3d, t: typeof THREE) => unknown)(scene, THREE),
   exportFrame: (scene, _inputs, wire: ExportFrameWire) => exportFrame(scene, wire),

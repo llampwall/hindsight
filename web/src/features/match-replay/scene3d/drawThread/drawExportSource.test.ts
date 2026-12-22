@@ -69,6 +69,16 @@ describe('drawExportSource', () => {
     expect(scene.orders).toBe(0)
   })
 
+  it('asks the red reticle with the sides of the clip\'s own player', () => {
+    const { scene } = fakeScene()
+    const roster = testReplayDoc({ roster: [{ xuid: 'a', team: 0 }, { xuid: 'b', team: 1 }, { xuid: 'c', team: 1 }] } as never)
+    const source = drawExportSource(scene as unknown as ExportScene, roster)
+    const seenFrom = (friend: string) => ({ ofXuid: (x: string | null | undefined) => x === friend })
+    source.redReticle!(10, seenFrom('a') as never, null)
+    source.redReticle!(10, seenFrom('b') as never, null)
+    expect(scene.ask.mock.calls.map((c) => [...(c[3] as string[])].sort())).toEqual([['b', 'c'], ['a', 'c']])
+  })
+
   it('fails the export with the draw thread\'s own error', async () => {
     const { scene } = fakeScene()
     scene.call.mockRejectedValueOnce(new Error('context lost'))

@@ -11,6 +11,7 @@ import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 import type { Replay3DExportSource } from '../../export/replay3dExportStore'
 import type { SoundListener } from '../../sound/soundSpatial'
 import { buildTracks3d } from '../tracks3d'
+import { enemiesOf } from './actionInputsWire'
 import { AnswerMemory, NotYet } from './answered'
 import type { ExportedFrame, ExportFrameWire, SceneOrder } from './exportWire'
 
@@ -69,7 +70,7 @@ export function drawExportSource(scene: ExportScene, doc: ReplayDocumentReady): 
       return scene.call<boolean>('exportWait').finally(() => { again++ })
     },
     endExport: () => { drop(); scene.tell('endExport') },
-    redReticle: (frame, _allegiance, held) => scene.ask<boolean>('redReticle', frame, held),
+    redReticle: (frame, allegiance, held) => scene.ask<boolean>('redReticle', frame, held, enemiesOf(doc, allegiance)),
     exportCamera: () => last!.frame.camera!,
     exportExposure: () => last?.frame.exposure ?? null,
     exportListeners: (steps) => own.ask<SoundListener[]>('exportListeners', steps.map((s) => ({ frame: s.frame, before: orders(s.before) }))),

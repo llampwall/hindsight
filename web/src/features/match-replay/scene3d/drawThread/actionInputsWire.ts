@@ -39,6 +39,15 @@ function xuidsOf(doc: ReplayDocumentReady): string[] {
 /** The team designators a film writes: none (-1) and the game's eight. */
 const TEAMS = [-1, 0, 1, 2, 3, 4, 5, 6, 7]
 
+const enemyLists = new WeakMap<object, string[]>()
+
+/** enemiesOf: the players on the other side of `allegiance`, as the red reticle takes its sides across the thread (`redReticle`). */
+export function enemiesOf(doc: ReplayDocumentReady, allegiance: Pick<Action3dInputs['allegiance'], 'ofXuid'>): string[] {
+  let list = enemyLists.get(allegiance)
+  if (!list) enemyLists.set(allegiance, (list = xuidsOf(doc).filter((x) => allegiance.ofXuid(x) === false)))
+  return list
+}
+
 export function packActionInputs(inputs: Action3dInputs, doc: ReplayDocumentReady): ActionInputsWire {
   const { allegiance, pageAllegiance, inks, colorOfSlot: _c, colorOfXuid, nameOfSlot: _n, nameOfXuid, seatedOfXuid: _s, ...data } = inputs
   const plain: Record<string, unknown> = {}
