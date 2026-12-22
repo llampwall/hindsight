@@ -87,6 +87,7 @@ import type { ReplayWindowBounds } from '../model/replayWindow'
 import { ReplayHud3d } from './ReplayHud3d'
 import { listenerOfCamera } from '../scene3d/soundListener3d'
 import { holdIndexReads } from '../scene3d/indexField3d'
+import { prepareFootsteps } from '../sound/footstepSound'
 import type { SoundListener } from '../sound/soundSpatial'
 import { ReplayCadence3d } from './ReplayCadence3d'
 import { ReplayLoading3d } from './ReplayLoading3d'
@@ -363,6 +364,8 @@ export const Replay3DView = memo(function Replay3DView({
     // waits on the batch, counted by the gate, and the weapon model files are fetched once it has
     // settled (`fetchMesh`), so they answer from the cache.
     void waitWeaponModelBuilds(loadDoc.matchId, gateRef.current, abort.signal)
+    // The footsteps' moments are read from the film here, in slices, not at the first sound click.
+    void gateRef.current.track(prepareFootsteps(loadDoc, abort.signal))
     let alive = true
     const onProgress = (loaded: number, total: number) => {
       if (alive) progress.mapBytes(loaded, total)

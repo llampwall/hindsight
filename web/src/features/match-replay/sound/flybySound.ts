@@ -64,8 +64,15 @@ type Point = { t: number; x: number; y: number; z?: number }
 /** pointAt — a life's place at `frame` (interpolated between its points), null outside them. */
 function pointAt(points: readonly Point[], frame: number): Vec3 | null {
   if (points.length === 0 || frame < points[0].t || frame > points[points.length - 1].t) return null
+  // The last point before the first one at or past `frame`, by halving: asked for every shot of the
+  // match, a walk from the life's start is most of the flybys' build.
   let i = 0
-  while (i < points.length - 1 && points[i + 1].t < frame) i++
+  let hi = points.length - 1
+  while (i < hi) {
+    const mid = (i + hi) >> 1
+    if (points[mid + 1].t < frame) i = mid + 1
+    else hi = mid
+  }
   const a = points[i]
   const b = points[Math.min(i + 1, points.length - 1)]
   const k = b.t > a.t ? (frame - a.t) / (b.t - a.t) : 0

@@ -20,6 +20,7 @@ import { changedIndexes } from '../../../lib/replay/docChange'
 import { framesPerSecond } from '../../../lib/replay/replayLogic'
 import type { ReplayDocumentReady } from '../../../lib/replay/replayNormalize'
 import { botKey } from '../../../lib/replay/rosterLogic'
+import { yieldToEvents } from '../export/eventLoopYield'
 import { covers } from '../model/replaySpans'
 import { actionsBySlot, fallsOf, jumpFromAction } from '../scene3d/filmActions3d'
 import { GAIT_WINDOW, lifeDistances } from '../scene3d/gait3d'
@@ -50,7 +51,8 @@ export interface FootstepInput {
   stances: ReadonlyArray<{ kind: string; t0: number; t1: number }>
   frameIntervalMs: number
   xuid: string
-  surface: string
+  /** Not read: the steps' moments are the same on every surface (the takes are drawn later). */
+  surface?: string
   /**
    * The body's phase clock for this life (`footstepPhase`): the steps sound where it crosses a
    * foot plant. Absent, it is integrated from `points` and `stances` with the travel direction as
@@ -541,8 +543,58 @@ function footstepEventsPerTrack(
   kept: readonly ReplaySoundEvent[][],
   keptTimed: readonly FootstepTimedEvent[][],
 ): { perTrack: ReplaySoundEvent[][]; timedPerTrack: FootstepTimedEvent[][] } {
+  if ((doc.frameIntervalMs ?? 0) <= 0) return { perTrack: doc.tracks.map(() => []), timedPerTrack: doc.tracks.map(() => []) }
+  const timedOf = timedStepsReader(doc)
+  const perTrack: ReplaySoundEvent[][] = []
+  const timedPerTrack: FootstepTimedEvent[][] = []
+  doc.tracks.forEach((_, i) => {
+    if (redo && !redo.has(i)) {
+      perTrack.push(kept[i])
+      timedPerTrack.push(keptTimed[i])
+      return
+    }
+    const timed = timedOf(i)
+    timedPerTrack.push(timed)
+    perTrack.push(timed.length > 0 ? footstepReplayEvents(manifest, surface, timed, followed) : [])
+  })
+  return { perTrack, timedPerTrack }
+}
+
+/**
+ * Each document's timed steps, by track, as far as they were read. They come from the film alone (no
+ * manifest, surface or followed player), and a document never changes in place (a live update is a
+ * new one, `liveDelta.ts`), so one reading serves every build of its track.
+ */
+const timedSteps = new WeakMap<ReplayDocumentReady, FootstepTimedEvent[][]>()
+
+/** How long one slice of `prepareFootsteps` holds the main thread (ms), past its last track. */
+const PREPARE_SLICE_MS = 8
+
+/**
+ * prepareFootsteps — reads every track's timed steps during the match's load, in slices, so the
+ * sound track that needs them finds them read. Read at the first sound click instead, they held the
+ * main thread 0.6 to 0.9 s (two arena films, 2026-12-21). A build that comes before the last slice
+ * reads the rest itself; an aborted load stops here.
+ */
+export async function prepareFootsteps(doc: ReplayDocumentReady, signal?: AbortSignal): Promise<void> {
+  if ((doc.frameIntervalMs ?? 0) <= 0) return
+  const timedOf = timedStepsReader(doc)
+  let from = performance.now()
+  for (let i = 0; i < doc.tracks.length; i++) {
+    if (signal?.aborted) return
+    timedOf(i)
+    if (performance.now() - from < PREPARE_SLICE_MS) continue
+    await yieldToEvents()
+    from = performance.now()
+  }
+}
+
+/** timedStepsReader — a reader of track `i`'s timed steps in `doc`, each read once (`timedSteps`). */
+function timedStepsReader(doc: ReplayDocumentReady): (i: number) => FootstepTimedEvent[] {
   const frameIntervalMs = doc.frameIntervalMs ?? 0
-  if (frameIntervalMs <= 0) return { perTrack: doc.tracks.map(() => []), timedPerTrack: doc.tracks.map(() => []) }
+  let read = timedSteps.get(doc)
+  if (!read) timedSteps.set(doc, (read = []))
+  const done = read
   // The air, as the first-person gun reads it (motion3d): each film jump action until its landing,
   // and each walk-off fall. Most films carry their jumps only as actions, no `jumpDerived` stance.
   const jumpStarts = actionsBySlot(doc, 'jump')
@@ -583,26 +635,14 @@ function footstepEventsPerTrack(
     }
     return stancesBySlot.get(slot) ?? []
   }
-  const perTrack: ReplaySoundEvent[][] = []
-  const timedPerTrack: FootstepTimedEvent[][] = []
-  doc.tracks.forEach((track, i) => {
-    if (redo && !redo.has(i)) {
-      perTrack.push(kept[i])
-      timedPerTrack.push(keptTimed[i])
-      return
-    }
+  return (i) => {
+    const track = doc.tracks[i]
     const xuid = trackIdentity(track)
-    if (!xuid) {
-      perTrack.push([])
-      timedPerTrack.push([])
-      return
-    }
-    const stances = [...stancesOf(track.slot), ...airOf(track.slot)]
-    const timed = footstepTimedEvents({ points: track.points, stances, frameIntervalMs, xuid, surface, clock: clockOf(track, xuid) })
-    timedPerTrack.push(timed)
-    perTrack.push(timed.length > 0 ? footstepReplayEvents(manifest, surface, timed, followed) : [])
-  })
-  return { perTrack, timedPerTrack }
+    if (!xuid) return []
+    return (done[i] ??= footstepTimedEvents({
+      points: track.points, stances: [...stancesOf(track.slot), ...airOf(track.slot)], frameIntervalMs, xuid, clock: clockOf(track, xuid),
+    }))
+  }
 }
 
 /** Every track's sounds in track order, stably sorted by time (the whole build's order). */
