@@ -509,7 +509,7 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 ### console
 
 ```
-  node tools/theater.mjs console [seconds]            the page's exceptions and console errors over <seconds>
+  node tools/theater.mjs console [seconds] [--stack] [--objects]  the page's exceptions and console errors over <seconds>; --stack names what logged each error, --objects describes the geometry an error logged (counts, vertices that are not finite)
 ```
 
 ### nodes
