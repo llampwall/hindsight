@@ -451,6 +451,20 @@ describe('hip screen state groups', () => {
     expect(side({ sidecount: 4, baseangle: -135, startingangle: 0, endingangle: 180, startcompletion: 0.4, endcompletion: 0.6 })).toEqual([-1, -1])
   })
 
+  it('a polygon\'s stroke lies on the side its alignment names, corners mitered', () => {
+    const extent = (strokealignment: number) => {
+      const node = { id: `${W}:poly`, order: 0, type: 'vectorpolygonwidget', name: 'poly', screen: W, r: { prop_width: 20, prop_height: 40, prop_horizontal_alignment: 0.5, prop_vertical_alignment: 0.5, expandtobounds: 1, sidecount: 4, baseangle: 135, strokethickness: 4, fillopacity: 0, strokealignment } }
+      setReticleScreens({ template, weapons: { any: { ...weapon, spec: { nodes: [node], binds: [], exprs: [], anims: [], states: [] } } } })
+      const [p] = reticlePrims(reticleScreenOf('any')!, { aimCone: 0, bloomCone: 0 }) as { pts: number[] }[]
+      return [0, 1].map((o) => Math.max(...p.pts.filter((_, i) => i % 2 === o)))
+    }
+    for (const [align, x, y] of [[0, 10, 20], [2, 12, 22], [1, 8, 18]]) {
+      const [ex, ey] = extent(align)
+      expect(ex).toBeCloseTo(x)
+      expect(ey).toBeCloseTo(y)
+    }
+  })
+
   it('a state pair on a property the viewer has no value for keeps the data values', () => {
     expect(lengths()[1]).toBe(80)
   })

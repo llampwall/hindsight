@@ -1230,7 +1230,8 @@ function arcPrims(out: ReticlePrim[], real: Real, color: Color, id: string, m: M
  * (base 135, 78 to 192: centered on the outer side). INFERRED from them, not read in the exe.
  * INFERRED: a polygon without a side count has four, as the M41's center bars (base 45, expanded)
  * draw as the rectangles of its capture (mk-vi-hud.png). Not drawn:
- * `roundness`, the tapers.
+ * `roundness`, the tapers. The stroke's alignment is CONFIRMED on a 1440p capture of the Cindershot: its
+ * corner pieces, end bracket and side brackets sit 2 units (half their stroke) outside their boxes.
  */
 function polygonPrims(out: ReticlePrim[], real: Real, color: Color, id: string, m: Mat, w: number, h: number, opacity: number, ink: Argb, outline: number, additive: boolean) {
   const sides = Math.max(3, Math.round(real(id, 'sidecount', 4)))
@@ -1272,8 +1273,32 @@ function polygonPrims(out: ReticlePrim[], real: Real, color: Color, id: string, 
   const fillColor = color(id, 'fillcolor')
   const fillOpacity = real(id, 'fillopacity', fillColor ? 1 : 0)
   if (fillOpacity > 0) out.push({ kind: 'fill', pts: full ? pts : [...pts, ...apply(m, w / 2, h / 2)], rgba: inked(fillColor, ink, opacity * fillOpacity), outline, additive })
-  const thick = real(id, 'strokethickness', 0) * scaleOf(m)
-  if (thick > 0) out.push({ kind: 'stroke', pts, closed: full, width: thick, rgba: inked(color(id, 'strokecolor'), ink, opacity * real(id, 'strokeopacity', 1)), outline, additive })
+  const own = real(id, 'strokethickness', 0), thick = own * scaleOf(m)
+  if (thick <= 0) return
+  // The stroke's side of the outline (an arc's rule): 2 outside it, 1 inside, half the thickness off.
+  const align = real(id, 'strokealignment', 0)
+  let line = pts
+  if (align === 1 || align === 2) {
+    const moved = offsetOutline(corners, align === 2 ? own / 2 : -own / 2)
+    line = (full ? moved : polygonSpan(moved, w / 2, h / 2, from, to)).flatMap(([x, y]) => apply(m, x, y))
+  }
+  out.push({ kind: 'stroke', pts: line, closed: full, width: thick, rgba: inked(color(id, 'strokecolor'), ink, opacity * real(id, 'strokeopacity', 1)), outline, additive })
+}
+
+/** offsetOutline: the closed convex outline `poly` (clockwise on screen) with every edge moved `d` units out (in when negative), its corners mitered. */
+function offsetOutline(poly: [number, number][], d: number): [number, number][] {
+  const pts = poly.filter(([x, y], i) => { const [px, py] = poly[(i + poly.length - 1) % poly.length]; return Math.hypot(x - px, y - py) > 1e-6 })
+  const n = pts.length
+  if (n < 3) return poly
+  const normal = (i: number): [number, number] => {
+    const [ax, ay] = pts[i], [bx, by] = pts[(i + 1) % n], len = Math.hypot(bx - ax, by - ay)
+    return [(by - ay) / len, -(bx - ax) / len]
+  }
+  return pts.map(([x, y], i) => {
+    const [ax, ay] = normal((i + n - 1) % n), [bx, by] = normal(i)
+    const k = d / (1 + ax * bx + ay * by)
+    return [x + (ax + bx) * k, y + (ay + by) * k]
+  })
 }
 
 /**
