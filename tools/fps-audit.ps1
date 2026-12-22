@@ -28,6 +28,7 @@ foreach ($m in ($Ids -split ',')) {
   "==================== $m  $(Get-Date -Format 'h:mm:ss tt')"
   $o = node $OM $m --quality saved --port 9333 2>&1 | Select-Object -Last 3
   "OPEN exit=$LASTEXITCODE $([int]((Get-Date) - $t0).TotalSeconds)s :: $($o -join ' | ')"
+  if ($LASTEXITCODE -eq 10) { continue } # the heavy-job lock is held: nothing was opened, and nothing is reloaded
   if ($LASTEXITCODE -ne 0) {
     # A failed open: one fresh page reload, then one retry (the session's map cache failed at 1:20 PM).
     th reload-with 'void 0' | Select-Object -Last 1

@@ -53,6 +53,7 @@ import { basename, dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { chromium } from 'playwright-core'
+import { heavyGate } from '../../tools/theater/heavyLib.mjs'
 import { lookKeys } from './footage-compare-look.mjs'
 import { gameScale, videoRange } from './footage-compare-range.mjs'
 
@@ -1266,6 +1267,8 @@ function writeReport(args, ctx) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2))
+  // It loads a match, in the open app or its own browser: the PC's heavy-job lock first (exit 10), before anything changes.
+  await heavyGate({ name: 'footage-compare', args: [args.name], port: args.inApp ? Number(new URL(appCdp()).port) : null, dir: import.meta.dirname })
   mkdirSync(join(args.out, 'frames'), { recursive: true })
   const video = probeVideo(args.video)
   log(`video ${args.name}: ${(video.durationMs / 1000).toFixed(2)} s, ${video.width}x${video.height} @ ${video.fps.toFixed(2)}, created ${video.creation ? new Date(video.creation).toISOString() : '?'}`)

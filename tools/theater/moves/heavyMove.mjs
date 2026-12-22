@@ -5,21 +5,25 @@ import os from 'node:os'
 import { giveLock, HAND_MINUTES, HEAVY_EXIT, HEAVY_MOVES, heavyFile, holderIn, holderPhrase, holdHeavy, laneName, leftoversIn, LIMITS, limitsFor, measure, nameJob, onRig, overLimits, readingPhrase, readLock, takeLock, under } from '../heavyLib.mjs'
 import { takeOpt } from '../toolMoves.mjs'
 
-const USAGE = 'heavy status | run [--wait <s>] [--lane <l>] -- <command...> | take [<lane>] [--minutes <n>] [--note <text>] | give'
+const USAGE = 'heavy status | run [--wait <s>] [--lane <l>] [--no-gpu] -- <command...> | take [<lane>] [--minutes <n>] [--note <text>] | give'
+
+/** Whether a command is a plain test run, type check or build, which starts no browser (pure). */
+export const drawsNothing = (command) => /^(node(\.exe)? --test\b|(npx )?(vitest|tsc)\b|go(\.exe)? (test|build|vet)\b)/i.test(command.join(' '))
 
 /** `run`'s own options and the command, from the words after `heavy run` (pure). */
 export function parseRun(words) {
-  const opts = { waitS: 0, lane: null }
+  const opts = { waitS: 0, lane: null, gpu: true }
   let i = 0
   for (; i < words.length; i++) {
     if (words[i] === '--') { i++; break }
     if (words[i] === '--wait') opts.waitS = Number(words[++i])
     else if (words[i] === '--lane') opts.lane = words[++i] ?? null
+    else if (words[i] === '--no-gpu') opts.gpu = false
     else break
   }
   if (!Number.isFinite(opts.waitS) || opts.waitS < 0) return { error: '--wait takes seconds' }
   const command = words.slice(i)
-  return command.length ? { ...opts, command } : { error: 'heavy run needs a command: heavy run -- <command...>' }
+  return command.length ? { ...opts, gpu: opts.gpu && !drawsNothing(command), command } : { error: 'heavy run needs a command: heavy run -- <command...>' }
 }
 
 /** One command line for cmd.exe: words with spaces or cmd's own characters are quoted (pure). */
@@ -29,7 +33,7 @@ async function run(ctx, words) {
   const o = parseRun(words)
   if (o.error) { console.log(`FAIL ${o.error}`); return 1 }
   const file = heavyFile()
-  const got = await holdHeavy({ what: o.command.join(' ').slice(0, 120), lane: o.lane, dir: process.cwd(), waitS: o.waitS })
+  const got = await holdHeavy({ what: o.command.join(' ').slice(0, 120), lane: o.lane, dir: process.cwd(), gpu: o.gpu, waitS: o.waitS })
   if (!got.ok) { console.log(`FAIL ${got.line}`); return HEAVY_EXIT }
   console.error(got.note)
   // Lowered before the command starts: Windows hands a BelowNormal class down to each child.
@@ -77,7 +81,10 @@ export default [
       '  node tools/theater.mjs heavy give                   gives back the one this session took',
       `      Limits: CPU at most ${LIMITS.cpuPct}%, at least ${LIMITS.freeMemGB} GB memory and ${LIMITS.freeVideoGB} GB video memory free (the app a move`,
       '      drives does not count against the video memory; a smaller PC gets smaller ones).',
-      `      These moves take it themselves: ${HEAVY_MOVES.join(', ')}, and tools/open-match.mjs.`,
+      `      These moves take it themselves: ${HEAVY_MOVES.join(', ')}, defaults on, an eval that`,
+      '      loads the page, tools/open-match.mjs, and every other move whose help says heavy.',
+      '      run --no-gpu: the command draws nothing, so video memory an open app holds does not stop it;',
+      '      said by itself for check and for node --test, vitest, tsc, go test, go build and go vet.',
       '      Wrap everything else that is heavy by hand: npx vitest, npx tsc, go test, go build, node --test over',
       '      many files, a decode, tools/package.ps1 (pwsh -File ...), any script that starts several processes.',
     ],

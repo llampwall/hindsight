@@ -114,7 +114,7 @@ export default [
         return ok ? 0 : 2
       }
       if (verb === 'build') {
-        const got = await holdHeavy({ what: 'watch build', dir: ctx.repoRoot })
+        const got = await holdHeavy({ what: 'watch build', dir: ctx.repoRoot, gpu: false })
         if (!got.ok) { console.log(`FAIL ${got.line}`); return HEAVY_EXIT }
         fs.mkdirSync(dir, { recursive: true })
         const fresh = `${exeOf(dir)}.new`

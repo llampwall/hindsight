@@ -95,7 +95,7 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 | `priority` | `<idle\|below\|normal\|above>` | sets a Windows priority class on the whole tree of the app on the dev port, printing each PID, name and new class | no proof yet | NO CASE |
 | `who` | `[--json]` | every running Hindsight app (hindsight.exe, installation-08.exe): PID, exe, priority, start, CDP and server ports, build commit, the open match, and who holds the app slot (a match's players: `roster`) | reads the live process table (one hidden pwsh call), each app's server and page; exit 2 when the process table cannot be read; 0 apps is a line, not an error | none |
 | `slot` | `[take <lane> [--note <text>] [--steal <reason>] \| give [<lane>]]` | the app slot (<data>/logs/slot.json): who holds the app on the port; take it for a lane, give it back; every driving move checks it | take and give read the file back and exit 2 unless it says what was written; take exits 9 naming the holder while another lane holds it (unless --steal, logged in the history); give exits 9 unless the caller holds it | none |
-| `heavy` | `status \| run [--wait <s>] [--lane <l>] -- <command...> \| take [<lane>] [--minutes <n>] [--note <text>] \| give` | the one heavy-job lock of this PC: a load, an export, a recording, a check, a test run or a decode holds it alone, and none starts while CPU, memory or video memory is over its limit | exit 10 with the holder or the measured numbers when it is refused; run exits with the command's own code; status prints who holds it and whether a job may start | none |
+| `heavy` | `status \| run [--wait <s>] [--lane <l>] [--no-gpu] -- <command...> \| take [<lane>] [--minutes <n>] [--note <text>] \| give` | the one heavy-job lock of this PC: a load, an export, a recording, a check, a test run or a decode holds it alone, and none starts while CPU, memory or video memory is over its limit | exit 10 with the holder or the measured numbers when it is refused; run exits with the command's own code; status prints who holds it and whether a job may start | none |
 | `watch` | `[status] \| log [<minutes>] [--all] \| wait [--minutes <n>] \| build \| start \| stop \| install \| uninstall` | the hidden watcher of this PC: every 3 s it logs CPU, memory, video memory, who holds the heavy-job lock and which sessions the load belongs to; it names who is over a limit, stops an app's leftover processes, and reports one that has ended but will not go | start and stop read the watcher's own reading back (exit 2 when it does not follow); wait exits 0 on an alert, 4 when its time is up, 2 when nothing is watching | none |
 
 ## diag: profiling, memory, loads and freezes, and the tool's own moves
@@ -616,7 +616,10 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
   node tools/theater.mjs heavy give                   gives back the one this session took
       Limits: CPU at most 50%, at least 20 GB memory and 8 GB video memory free (the app a move
       drives does not count against the video memory; a smaller PC gets smaller ones).
-      These moves take it themselves: install, open, reload-with, readycheck, compare, clip, record, autoexport, check, and tools/open-match.mjs.
+      These moves take it themselves: install, open, reload-with, readycheck, compare, clip, record, autoexport, check, lab, defaults on, an eval that
+      loads the page, tools/open-match.mjs, and every other move whose help says heavy.
+      run --no-gpu: the command draws nothing, so video memory an open app holds does not stop it;
+      said by itself for check and for node --test, vitest, tsc, go test, go build and go vet.
       Wrap everything else that is heavy by hand: npx vitest, npx tsc, go test, go build, node --test over
       many files, a decode, tools/package.ps1 (pwsh -File ...), any script that starts several processes.
 ```
