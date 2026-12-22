@@ -1504,7 +1504,9 @@ switch (cmd) {
       // maps drawn" or "lamp grid coarsened to ..."), which are logged at info.
       const own = (p.type === 'info' || p.type === 'log') && /^(3D replay|replay 3D):/.test(text)
       if (p.type !== 'error' && p.type !== 'warning' && !own) return
-      note(`${p.type}: ${text.slice(0, 400)}`)
+      // --stack: who logged an error (the page keeps each message's stack), so two callers count apart.
+      const stack = process.argv.includes('--stack') && p.type === 'error' ? (p.stackTrace?.callFrames ?? []).slice(0, 12).map((c) => `\n    at ${c.functionName || '(anonymous)'} ${c.url.split('/').pop()}:${c.lineNumber + 1}:${c.columnNumber + 1}`).join('') : ''
+      note(`${p.type}: ${text.slice(0, 400)}${stack}`)
     })
     await send('Runtime.enable')
     await new Promise((r) => setTimeout(r, secs * 1000))
