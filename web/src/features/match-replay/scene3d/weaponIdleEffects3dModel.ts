@@ -457,6 +457,8 @@ export function withRenderedSystems<E extends { systems: { flags?: number }[] }>
 /** Emission shapes (plugin enum) whose routines are decoded (`shapeSpawn`). */
 export const SHAPE_GLOBE = 1
 const SHAPE_RING = 2
+/** Emission shape 6: a globe's positions without its outward direction (`shapeSpawn`). */
+const SHAPE_GLOBE_POSITION = 6
 const SHAPE_LINE = 7
 const SHAPE_CYLINDER = 10
 /**
@@ -1381,7 +1383,7 @@ function particleAt(s: IdleSystem, input: (k: number) => number, age: number, rn
   const emission = v('emissionRadius', 0)
   const flags = s.emitter.emitterFlags ?? 0
   const shaped = SHAPES_DECODED.has(s.emitter.shape) ? shapeSpawn(s.emitter.shape, emission, v('emissionAngle', 0), flags, s.emitter.axisScale, rnd, PA_SHAPE) : null
-  let dir0 = shaped && (flags & EMITTER_OVERRIDE_DIRECTION) === 0 ? shaped.dir : unitInto(s.emitter.direction[0], s.emitter.direction[1], s.emitter.direction[2], PA_DIR)
+  let dir0 = shaped && s.emitter.shape !== SHAPE_GLOBE_POSITION && (flags & EMITTER_OVERRIDE_DIRECTION) === 0 ? shaped.dir : unitInto(s.emitter.direction[0], s.emitter.direction[1], s.emitter.direction[2], PA_DIR)
   if (sprayer && (flags & EMITTER_OVERRIDE_DIRECTION) === 0) {
     const angle = v('emissionAngle', 0)
     if (angle !== 0) dir0 = sprayerCone(dir0, angle, rnd, PA_DIR)
@@ -1574,7 +1576,7 @@ function recycle(out: LiveParticle[]): LiveParticle[] {
   return spare
 }
 
-const SHAPES_DECODED = new Set([SHAPE_GLOBE, SHAPE_RING, SHAPE_LINE, SHAPE_CYLINDER])
+const SHAPES_DECODED = new Set([SHAPE_GLOBE, SHAPE_RING, SHAPE_GLOBE_POSITION, SHAPE_LINE, SHAPE_CYLINDER])
 
 /** Emitter flag (`emitterFlags`): a cylinder's direction is a random unit vector (the exe draws it from a table). */
 export const EMITTER_RANDOM_DIRECTION = 0x01
@@ -1592,6 +1594,10 @@ export const EMITTER_RANDOM_DIRECTION = 0x01
  *    EMITTER_OVERRIDE_DIRECTION (the routine then leaves the direction unwritten). The Oddball
  *    crackle 00407324 is a globe of radius 0.01 and 0.015 (infinite-library oddball-effect-chain.md
  *    14 item 6); it was spawned on a ring before.
+ *  - GLOBE POSITION (6, 0x14110d560, read 2026-12-22 with libtool exe func): the globe's position,
+ *    EMITTER_INSIDE_SHAPE included; the routine writes no direction, so the particle keeps the
+ *    emission direction (INFERRED: what the record holds before it is not read). The flames of the
+ *    Ravager's charged blast 13afb919 (radius 2 to 2.5) stood on one ring before.
  *  - LINE (7, 0x14099f460): position (0, t, 0), t uniform in [-r, r]: along local Y, half-length
  *    r × the Y scale, a point at r = 0; direction a cone about +X of half-angle A, (cos φ, sin φ sin θ,
  *    sin φ cos θ), φ uniform in [0, A], θ in [0, 2π).
@@ -1614,7 +1620,7 @@ export function shapeSpawn(shape: number, r: number, angleDeg: number, flags: nu
   let d0: number
   let d1: number
   let d2: number
-  if (shape === SHAPE_GLOBE) {
+  if (shape === SHAPE_GLOBE || shape === SHAPE_GLOBE_POSITION) {
     const zc = 2 * rnd(221) - 1
     const k = Math.sqrt(Math.max(0, 1 - zc * zc))
     d0 = k * Math.cos(th)

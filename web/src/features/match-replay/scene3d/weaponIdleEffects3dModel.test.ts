@@ -918,6 +918,8 @@ describe('shapeSpawn (decoded shape routines, dispatcher 0x14099e27c)', () => {
       expect(s.dir[2]).toBeCloseTo(s.pos[2] / 0.015, 9)
     }
     // Inside the shape: a ball (r cbrt(u)).
+    // Shape 6 spawns where the globe does.
+    expect(shapeSpawn(6, 0.5, 0, 0, [1, 1, 1], fixed({ 220: 0.2, 221: 0.7 })).pos).toEqual(shapeSpawn(1, 0.5, 0, 0, [1, 1, 1], fixed({ 220: 0.2, 221: 0.7 })).pos)
     const ball = shapeSpawn(1, 0.5, 0, EMITTER_INSIDE_SHAPE, [1, 1, 1], fixed({ 223: 0.125 }))
     expect(Math.hypot(...ball.pos)).toBeCloseTo(0.25, 9)
   })
