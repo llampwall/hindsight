@@ -24,14 +24,21 @@ import type { DrawnFrame, FromWorker, MatchSource, ToWorker, ViewState } from '.
 import { exportFrame, exportListeners, exportWait, type ExportFrameWire, type SceneOrder } from './exportWire'
 import { loadScene } from './sceneLoad'
 
-const port = globalThis as unknown as { postMessage: (m: FromWorker, transfer?: Transferable[]) => void; addEventListener: (t: 'message', f: (e: MessageEvent<ToWorker>) => void) => void; close: () => void }
+const port = globalThis as unknown as { postMessage: (m: FromWorker, transfer?: Transferable[]) => void; addEventListener: (t: 'message', f: (e: MessageEvent<ToWorker>) => void) => void }
+
+type Said = FromWorker extends infer M ? M extends FromWorker ? Omit<M, 'match'> : never : never
+/** The match everything said now is of (`open`'s number). */
+let speaking = 0
+const say = (m: Said, transfer: Transferable[] = [], match = speaking) => port.postMessage({ ...m, match } as FromWorker, transfer)
+/** The session's canvas, handed over with its first match. */
+let sessionCanvas: HTMLCanvasElement | null = null
 
 /** This thread's warnings and errors, also in the page's console, where the tools read. */
 for (const level of ['warn', 'error'] as const) {
   const own = console[level].bind(console)
   console[level] = (...args: unknown[]) => {
     own(...args)
-    port.postMessage({ type: 'log', level, text: args.map((a) => a instanceof Error ? a.stack ?? a.message : typeof a === 'string' ? a : String(a)).join(' ') })
+    say({ type: 'log', level, text: args.map((a) => a instanceof Error ? a.stack ?? a.message : typeof a === 'string' ? a : String(a)).join(' ') })
   }
 }
 
@@ -48,6 +55,7 @@ const CALLS: Record<string, (scene: ReplayScene3d, inputs: Action3dInputs, ...ar
 
 class DrawThread {
   private readonly canvas: HTMLCanvasElement
+  private readonly number: number
   private readonly match: MatchSource
   private applied: ViewState | null = null
   private doc: MatchSource['doc']
@@ -63,22 +71,29 @@ class DrawThread {
   private readonly progress = new LoadProgress3d()
   private ready = false
   private raf = 0
+  private readonly releases: (() => void)[] = []
   private failed = 0
+
+  private readonly wake = () => this.idle.wake(performance.now())
 
   constructor(m: Extract<ToWorker, { type: 'open' }>) {
     setPageState(m.page)
-    this.canvas = asPageCanvas(m.canvas)
+    this.number = m.number
+    if (m.canvas) {
+      sessionCanvas = asPageCanvas(m.canvas)
+      setSessionCanvas(sessionCanvas)
+      for (const event of ['webglcontextlost', 'webglcontextrestored'] as const) sessionCanvas.addEventListener(event, () => say({ type: 'context', event }))
+    }
+    if (!sessionCanvas) throw new Error('no canvas was handed over')
+    this.canvas = sessionCanvas
     this.match = m.match
     this.doc = m.match.doc
-    for (const event of ['webglcontextlost', 'webglcontextrestored'] as const) this.canvas.addEventListener(event, () => port.postMessage({ type: 'context', event }))
     this.view = m.view
     this.inputs = unpackActionInputs(m.inputs, m.match.doc)
     this.film = m.film
     setHostBox(this.canvas, m.view.width, m.view.height)
-    setSessionCanvas(this.canvas)
-    const wake = () => this.idle.wake(performance.now())
-    for (const e of IDLE_WAKE_EVENTS) window.addEventListener(e, wake)
-    window.__it3dWake = wake
+    for (const e of IDLE_WAKE_EVENTS) window.addEventListener(e, this.wake)
+    window.__it3dWake = this.wake
   }
 
   async open(): Promise<void> {
@@ -89,19 +104,19 @@ class DrawThread {
       const key = state.kind === 'loading' ? `${state.phase}|${Math.floor(state.fraction * 1000)}|${state.total}` : state.kind
       if (key === shown || state.kind === 'ready') return
       shown = key
-      port.postMessage({ type: 'load', state })
+      say({ type: 'load', state }, [], this.number)
     }
     this.progress.subscribe(push)
     push()
     try {
       const scene = new ReplayScene3d(sceneHost as HTMLDivElement)
       this.scene = scene
-      this.assets = await loadScene({ scene, match: this.match, progress: this.progress, signal: this.abort.signal, view: () => this.view, inputs: () => this.inputs, film: () => this.film })
+      this.assets = await loadScene({ scene, match: this.match, progress: this.progress, signal: this.abort.signal, view: () => this.view, inputs: () => this.inputs, film: () => this.film, onClose: (release) => this.releases.push(release), onMissing: (textures) => say({ type: 'missing', textures }, [], this.number) })
       if (this.abort.signal.aborted) return
       this.ready = true
       this.applyView()
       if (this.doc !== this.match.doc) this.extend()
-      port.postMessage({ type: 'ready' })
+      say({ type: 'ready' })
       this.raf = requestAnimationFrame(this.step)
     } catch (err) {
       if (this.abort.signal.aborted) return
@@ -168,7 +183,7 @@ class DrawThread {
       cost: { script, players: raw[0]!, effects: raw[2]!, draw: raw[4]!, gpu: gpuMs },
       size: [width, height], minimap: scene.minimapRect, overview: scene.overviewVersion,
     }
-    port.postMessage({ type: 'frame', frame }, [camera.buffer, feet.buffer])
+    say({ type: 'frame', frame }, [camera.buffer, feet.buffer])
   }
 
   take(m: ToWorker): void {
@@ -191,8 +206,7 @@ class DrawThread {
       case 'light': this.scene?.hudLightBitmap(m.light); break
       case 'global': (globalThis as unknown as Record<string, unknown>)[m.name] = m.value; break
       case 'call': void this.call(m.id, m.method, m.args); return
-      case 'close': this.close(); return
-      case 'open': return
+      case 'close': case 'open': return
     }
     this.idle.wake(performance.now())
   }
@@ -211,26 +225,35 @@ class DrawThread {
         value = await (fn as (...a: unknown[]) => unknown).apply(scene, args)
       }
       const image = (value as { image?: unknown } | null | undefined)?.image
-      port.postMessage({ type: 'answer', id, value }, image instanceof ImageBitmap ? [image] : [])
+      say({ type: 'answer', id, value }, image instanceof ImageBitmap ? [image] : [], this.number)
     } catch (err) {
-      port.postMessage({ type: 'answer', id, error: err instanceof Error ? err.message : String(err) })
+      say({ type: 'answer', id, error: err instanceof Error ? err.message : String(err) }, [], this.number)
     }
   }
 
-  private close(): void {
+  /** close ends the match; the thread, its renderer and what the session keeps stay for the next one. */
+  close(): void {
     this.abort.abort()
     cancelAnimationFrame(this.raf)
+    for (const e of IDLE_WAKE_EVENTS) window.removeEventListener(e, this.wake)
     this.scene?.dispose()
+    // After the scene let go of them: the next match on this map finds its map and models here.
+    for (const release of this.releases.splice(0).reverse()) release()
     this.scene = null
-    port.close()
+    this.ready = false
+    say({ type: 'labels', dom: mirrorLog.take() }, [], this.number)
   }
 }
 
 let thread: DrawThread | null = null
 port.addEventListener('message', ({ data }) => {
   if (data.type === 'open') {
-    if (thread) return
+    thread?.close()
+    speaking = data.number
     thread = new DrawThread(data)
     void thread.open()
+  } else if (data.type === 'close') {
+    thread?.close()
+    thread = null
   } else thread?.take(data)
 })

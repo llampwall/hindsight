@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+/**
+ * drawSession.ts — THE PAGE'S ONE DRAW THREAD, kept from match to match.
+ *
+ * The thread holds the renderer, its compiled programs and the map and models kept for the next match
+ * (`sessionRenderer3d`, the session's asset caches), so it outlives a view: a closing view takes its
+ * canvas and labels off the page, the next one puts them back. A canvas is handed to a worker once,
+ * so the two live and end together.
+ */
+import { MirrorPage } from './mirrorDom'
+import type { FromWorker, ToWorker } from './protocol'
+
+export interface DrawSession {
+  readonly canvas: HTMLCanvasElement
+  readonly labels: HTMLDivElement
+  /** The next match's number: what the thread says of an earlier one is not the shown one's. */
+  match: number
+  /** The shown match's listener, null while none is open. */
+  hear: ((m: FromWorker) => void) | null
+  /** An error no code of the thread caught. */
+  failed: ((message: string) => void) | null
+  /** Whether the thread ever spoke (its script loaded). */
+  spoke: boolean
+  post(m: ToWorker, transfer?: Transferable[]): void
+  /** The canvas for the thread, once; null when it already has it. */
+  handOver(): OffscreenCanvas | null
+}
+
+let current: DrawSession | null = null
+
+const newWorker = () => new Worker(new URL('./drawWorker.ts', import.meta.url), { type: 'module', name: 'draw' })
+
+/** drawSession: the page's draw thread, started at its first use. */
+export function drawSession(start: () => Worker = newWorker): DrawSession {
+  if (current) return current
+  const worker = start()
+  const canvas = document.createElement('canvas')
+  Object.assign(canvas.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', objectFit: 'contain', background: '#000', touchAction: 'none' })
+  const labels = document.createElement('div')
+  Object.assign(labels.style, { position: 'absolute', inset: '0', pointerEvents: 'none' })
+  const stage = document.createElement('div')
+  document.body.appendChild(stage)
+  const mirror = new MirrorPage(labels, stage)
+  let handed = false
+  const session: DrawSession = {
+    canvas, labels, match: 0, hear: null, failed: null, spoke: false,
+    post: (m, transfer = []) => worker.postMessage(m, transfer),
+    handOver: () => {
+      if (handed) return null
+      handed = true
+      return canvas.transferControlToOffscreen()
+    },
+  }
+  worker.onmessage = ({ data }: MessageEvent<FromWorker>) => {
+    session.spoke = true
+    // Every label change is played, an earlier match's last ones too: elements are kept by number.
+    if (data.type === 'frame') mirror.play(data.frame.dom)
+    else if (data.type === 'labels') mirror.play(data.dom)
+    if (data.match === session.match) session.hear?.(data)
+  }
+  worker.onerror = (e) => {
+    console.error('draw thread:', e.message, e.filename, e.lineno)
+    session.failed?.(e.message)
+    // Never started (its script did not load): the next view tries a new one.
+    if (!session.spoke) {
+      worker.terminate()
+      stage.remove()
+      current = null
+    }
+  }
+  current = session
+  return session
+}
+
+/** dropDrawSession forgets the thread (tests). */
+export function dropDrawSession(): void {
+  current = null
+}

@@ -41,6 +41,7 @@ import { useReplay3dFov } from '../settings/useReplay3dFov'
 import { useReplay3dLook } from '../settings/useReplay3dLook'
 import { useReplay3dNavpointOpacity } from '../settings/useReplay3dNavpointOpacity'
 import { useReplay3dResolution } from '../settings/useReplay3dResolution'
+import { notePageLoad, retryOnFreshPage } from './freshPageRetry3d'
 import { guardHudScene, hudWarmFrame, warmHudFor } from './hudMountWarm'
 import { registerOverviewSource, useOverviewShown } from './overviewSource'
 import { PROBE_READOUT_CLASS } from './probeChrome'
@@ -48,6 +49,7 @@ import type { Replay3DViewProps } from './Replay3DView'
 import { ReplayCadence3d } from './ReplayCadence3d'
 import { ReplayHud3d } from './ReplayHud3d'
 import { ReplayLoading3d } from './ReplayLoading3d'
+import { prepareFootsteps } from '../sound/footstepSound'
 import { useMapCallouts } from './useMapCallouts'
 import { useMinimap3d } from './useMinimap3d'
 import { useMinimapClick } from './useMinimapClick'
@@ -149,16 +151,24 @@ export const DrawThread3DView = memo(function DrawThread3DView({
     const now = latest.current
     const status: { shown: PovStatus } = { shown: 'none' }
     const client = new DrawClient(host, {
-      onLoad: setLoad,
+      // After earlier matches on this page, a map that fails is tried once on a fresh one.
+      onLoad: (state) => { if (state.kind !== 'error' || !retryOnFreshPage(meshPath, 'the map did not load')) setLoad(state) },
+      onMissing: (textures) => { retryOnFreshPage(meshPath, `${textures} map texture(s) did not load`) },
       // Ready once the HUD's own first paints are done too (`hudMountWarm`).
-      onReady: () => { void hudWarm.then(() => { if (clientRef.current === client) setLoad({ kind: 'ready' } as LoadState) }) },
+      onReady: () => { void pageWarm.then(() => { if (clientRef.current === client) setLoad({ kind: 'ready' } as LoadState) }) },
       onFrame: (f) => {
         recordFrame(meterRef.current, performance.now(), f.film)
         recordScript(meterRef.current, f.cost.script)
         if (f.status !== status.shown) { status.shown = f.status; setPovStatus(f.status) }
       },
     })
-    const hudWarm = Promise.race([warmHudFor(now.doc).catch(() => 0), new Promise((resolve) => setTimeout(resolve, HUD_WARM_MAX_MS))])
+    notePageLoad()
+    const abort = new AbortController()
+    // The footsteps' moments are read from the film here too, not at the first sound.
+    const pageWarm = Promise.race([
+      Promise.all([warmHudFor(now.doc).catch(() => 0), prepareFootsteps(now.doc, abort.signal).catch(() => undefined)]),
+      new Promise((resolve) => setTimeout(resolve, HUD_WARM_MAX_MS)),
+    ])
     clientRef.current = client
     sceneRef.current = hudSceneOf(client)
     window.__it3dDraw = client
@@ -173,6 +183,7 @@ export const DrawThread3DView = memo(function DrawThread3DView({
     return () => {
       clientRef.current = null
       sceneRef.current = null
+      abort.abort()
       if (window.__it3dDraw === client) delete window.__it3dDraw
       if (window.__it3dWake === wake) delete window.__it3dWake
       client.close()

@@ -20,9 +20,11 @@ import { mapFileAddress } from '../mapFileAddress3d'
 import { loadLayerModel, loadMapModel } from '../mapModel'
 import { applyMapOverrides } from '../mapOverrides3d'
 import { fetchMesh } from '../meshFetch'
-import { runWhenIdle, timed, timedSync } from '../perf3d'
+import { missingTexturesSince } from '../missingTextures3d'
+import { mark, runWhenIdle, timed, timedSync } from '../perf3d'
 import { preloadAssets3d } from '../preloadAssets3d'
 import type { ReplayScene3d } from '../replayScene3d'
+import { armorLibraryKey, cachedArmorLibrary, cachedLayerModel, cachedMapModel, cachedWeaponCoatLibrary, cachedWeaponModels, evictOtherLayers, evictOtherMaps, layerModelKey, mapModelKey, sessionAssetCache, storeArmorLibrary, storeLayerModel, storeMapModel, storeWeaponCoatLibrary, storeWeaponModels, weaponCoatLibraryKey, weaponModelsKey } from '../sessionAssetCache3d'
 import { buildTracks3d } from '../tracks3d'
 import { fetchVariantBuffer } from '../variantLayer'
 import { waitWeaponModelBuilds } from '../weaponModelBuilds3d'
@@ -45,31 +47,56 @@ export interface SceneLoad {
   view: () => ViewState
   inputs: () => Action3dInputs
   film: () => number
+  /** What the match holds of the session's cache, given back when it closes. */
+  onClose: (release: () => void) => void
+  /** Map textures that did not load. */
+  onMissing: (textures: number) => void
 }
 
 const bounded = (work: Promise<unknown>, ms: number) => Promise.race([work.catch(() => undefined), new Promise((resolve) => setTimeout(resolve, ms))])
 
 /** loadLayer downloads and places the match variant's objects; the map stays alone when it fails. */
-async function loadLayer({ scene, match, progress, signal }: SceneLoad): Promise<void> {
+async function loadLayer(load: SceneLoad): Promise<void> {
+  const { scene, match, progress, signal } = load
   const path = match.variantPath
   if (!path) { progress.variantNone(); return }
   try {
-    const [buffer, bvh] = await Promise.all([
-      fetchVariantBuffer(path, signal, (loaded, total) => progress.variantBytes(loaded, total)),
-      fetchBVHCache(path, signal),
-    ])
-    if (!buffer) progress.variantNone()
-    else {
-      const layer = await loadLayerModel(buffer, scene.mapLight, (step, done = 0, total = 0) =>
-        progress.step(step === 'materials' ? 'variant-decode' : 'variant-index', done, total), scene.textureLoader, bvh)
-      if (signal.aborted) return
+    evictOtherLayers(path)
+    let layer = cachedLayerModel(path)
+    let pack: (() => ArrayBuffer) | null = null
+    if (layer) {
+      mark('cache-hit:layer')
+      progress.variantBytes(1, 1)
+      progress.step('variant-decode', 1, 1)
+      progress.step('variant-index', 1, 1)
+    } else {
+      const [buffer, bvh] = await Promise.all([
+        fetchVariantBuffer(path, signal, (loaded, total) => progress.variantBytes(loaded, total)),
+        fetchBVHCache(path, signal),
+      ])
+      if (!buffer) progress.variantNone()
+      else {
+        layer = await loadLayerModel(buffer, scene.mapLight, (step, done = 0, total = 0) =>
+          progress.step(step === 'materials' ? 'variant-decode' : 'variant-index', done, total), scene.textureLoader, bvh)
+        storeLayerModel(path, layer)
+        pack = layer.bvhUpload
+      }
+    }
+    if (signal.aborted) return
+    if (layer) {
+      // Held before the scene draws it, until the match closes: what the cache still counts as free may be dropped.
+      const key = layerModelKey(path)
+      sessionAssetCache.acquire(key)
+      load.onClose(() => { scene.detachLayer(); sessionAssetCache.release(key) })
+      const { root } = layer
       if (scene.beginLayer(layer)) {
         progress.step('variant-compile', 0, 100)
-        await scene.compileForCapture(layer.root, (done, total) => { if (total > 0) progress.step('variant-compile', Math.round((70 * done) / total), 100) })
+        await scene.compileForCapture(root, (done, total) => { if (total > 0) progress.step('variant-compile', Math.round((70 * done) / total), 100) })
         if (signal.aborted) return
-        await scene.compileForCapture(layer.root)
+        await scene.compileForCapture(root)
         if (signal.aborted) return
         scene.finishLayer(layer)
+        if (pack) runWhenIdle(() => { if (!signal.aborted && pack) void uploadBVHCache(path, pack(), signal) })
       }
     }
   } catch (err) {
@@ -77,6 +104,32 @@ async function loadLayer({ scene, match, progress, signal }: SceneLoad): Promise
     console.warn('draw thread: variant object layer not loaded, map stays alone', err)
   }
   progress.variantSettled()
+}
+
+/** weaponLibrary: the session's weapon models, sized again in the cache as each one arrives. */
+function weaponLibrary({ scene, onClose }: SceneLoad, path: string, gate: LoadGate): WeaponModels {
+  const key = weaponModelsKey(path)
+  const kept = cachedWeaponModels(path)
+  const weapons = kept ?? new WeaponModels(path, gate, undefined, undefined, undefined, scene.textureLoader, () => storeWeaponModels(path, weapons))
+  if (kept) {
+    mark('cache-hit:weapon-library')
+    kept.useGate(gate)
+  } else storeWeaponModels(path, weapons)
+  sessionAssetCache.acquire(key)
+  onClose(() => { scene.setWeaponModels(null); sessionAssetCache.release(key) })
+  return weapons
+}
+
+/** armorLibrary: the same for the armor pieces and for the weapon coatings. */
+function armorLibrary({ onClose }: SceneLoad, path: string, keyOf: (path: string) => string, cached: (path: string) => ArmorLibrary | undefined, store: (path: string, library: ArmorLibrary) => void): ArmorLibrary {
+  const key = keyOf(path)
+  const kept = cached(path)
+  const library = kept ?? new ArmorLibrary(path, undefined, () => store(path, library))
+  if (kept) mark('cache-hit:armor-library')
+  else store(path, library)
+  sessionAssetCache.acquire(key)
+  onClose(() => sessionAssetCache.release(key))
+  return library
 }
 
 /** loadScene loads `match` into `scene`; resolved once its first frame is drawn (or the load is aborted), with what a later document's new models are asked from. */
@@ -87,16 +140,37 @@ export async function loadScene(load: SceneLoad): Promise<{ weapons: WeaponModel
   try {
     void waitWeaponModelBuilds(match.doc.matchId, gate, signal)
     const mapFile = await mapFileAddress(match.meshPath, signal)
-    const [buffer, bvh] = await Promise.all([
-      fetchMesh(mapFile, (loaded, total) => progress.mapBytes(loaded, total), signal),
-      fetchBVHCache(match.meshPath, signal),
-    ])
-    progress.mapDownloaded()
-    const model = await timed('map:load', () => loadMapModel(buffer, (step, done = 0, total = 0) =>
-      progress.step(step === 'materials' ? 'decode' : 'index', done, total), scene.textureLoader, bvh, mapFile))
     if (signal.aborted) return null
+    evictOtherMaps(mapFile)
+    let kept = cachedMapModel(mapFile)
+    let pack: (() => ArrayBuffer) | null = null
+    if (kept) {
+      mark('cache-hit:map')
+      progress.mapBytes(1, 1)
+      progress.mapDownloaded()
+      progress.step('decode', 1, 1)
+      progress.step('index', 1, 1)
+    } else {
+      const start = performance.now()
+      const [buffer, bvh] = await Promise.all([
+        fetchMesh(mapFile, (loaded, total) => progress.mapBytes(loaded, total), signal),
+        fetchBVHCache(match.meshPath, signal),
+      ])
+      progress.mapDownloaded()
+      kept = await timed('map:load', () => loadMapModel(buffer, (step, done = 0, total = 0) =>
+        progress.step(step === 'materials' ? 'decode' : 'index', done, total), scene.textureLoader, bvh, mapFile))
+      if (signal.aborted) { kept.dispose(); return null }
+      const missing = missingTexturesSince(start).length
+      if (missing > 0) load.onMissing(missing)
+      storeMapModel(mapFile, kept)
+      pack = kept.bvhUpload
+    }
+    const model = kept
     progress.finish('decode')
     progress.finish('index')
+    const mapKey = mapModelKey(mapFile)
+    sessionAssetCache.acquire(mapKey)
+    load.onClose(() => sessionAssetCache.release(mapKey))
     await gate.track(applyMapOverrides(model.root, signal))
     if (signal.aborted) return null
     await timed('map:capture-compile', () => scene.compileForCapture(model.root))
@@ -113,13 +187,13 @@ export async function loadScene(load: SceneLoad): Promise<{ weapons: WeaponModel
     scene.resize(view().width, view().height)
 
     // A map built before its collision index was kept has none yet: made here once, read by every later load.
-    const pack = model.bvhUpload
-    if (pack) runWhenIdle(() => { if (!signal.aborted) void uploadBVHCache(match.meshPath, pack(), signal) })
+    if (pack) runWhenIdle(() => { if (!signal.aborted && pack) void uploadBVHCache(match.meshPath, pack(), signal) })
     const layer = loadLayer(load)
-    const weapons = match.weaponsPath ? new WeaponModels(match.weaponsPath, gate, undefined, undefined, undefined, scene.textureLoader) : null
+    const weapons = match.weaponsPath ? weaponLibrary(load, match.weaponsPath, gate) : null
     if (weapons) scene.setWeaponModels(weapons)
     const armory = match.piecesPath && match.spartans
-      ? new SpartanArmory(new ArmorLibrary(match.piecesPath), match.spartans.players, gate, match.weaponsPath ?? undefined)
+      ? new SpartanArmory(armorLibrary(load, match.piecesPath, armorLibraryKey, cachedArmorLibrary, storeArmorLibrary), match.spartans.players, gate, match.weaponsPath ?? undefined, undefined, false,
+        match.weaponsPath ? armorLibrary(load, match.weaponsPath, weaponCoatLibraryKey, cachedWeaponCoatLibrary, storeWeaponCoatLibrary) : undefined)
       : null
     if (armory) scene.setSpartanArmory(armory)
     const unsubscribe = gate.subscribe(() => progress.step('assets', gate.finished, gate.started))

@@ -14,7 +14,7 @@ import { minimapHit } from '../minimapLogic'
 import { AnswerMemory } from './answered'
 import type { SceneOrder } from './exportWire'
 import { playersOnPicture, playerUnder, type PlayerOnPicture } from './framePick'
-import { MirrorPage } from './mirrorDom'
+import { drawSession, type DrawSession } from './drawSession'
 import type { DrawnFrame, FromWorker, HudLightWire, MatchSource, ToWorker, ViewState } from './protocol'
 import type { PageState, WireInput } from './workerPage'
 
@@ -54,25 +54,25 @@ export function readPageState(): PageState {
 export interface DrawClientEvents {
   onLoad?: (state: LoadState) => void
   onReady?: () => void
+  /** Map textures that did not load. */
+  onMissing?: (textures: number) => void
   onFrame?: (frame: DrawnFrame) => void
 }
 
 export interface OpenMatch { match: MatchSource; view: ViewState; inputs: ActionInputsWire; film: number }
 
 export class DrawClient {
-  readonly canvas = document.createElement('canvas')
+  readonly canvas: HTMLCanvasElement
   /** The last drawn frame, null before the first. */
   frame: DrawnFrame | null = null
   /** Frames drawn since the match was ready, and when the last one arrived (page time). */
   drawn = 0
-  private readonly worker: Worker
-  private readonly labels = document.createElement('div')
-  private readonly stage = document.createElement('div')
-  private readonly mirror: MirrorPage
+  private readonly session: DrawSession
   private readonly events: DrawClientEvents
   private readonly calls = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>()
   private readonly lightSeq = new Map<HudLightSource, number>()
   private nextCall = 1
+  private closed = false
   /** Orders sent so far (`tell`). */
   orders = 0
   private recording: SceneOrder[] | null = null
@@ -80,30 +80,28 @@ export class DrawClient {
   private nextFrame: (() => void)[] = []
   private readonly stops: (() => void)[] = []
 
-  constructor(host: HTMLElement, events: DrawClientEvents, worker = new Worker(new URL('./drawWorker.ts', import.meta.url), { type: 'module', name: 'draw' })) {
+  private readonly heard = (m: FromWorker) => this.take(m)
+
+  constructor(host: HTMLElement, events: DrawClientEvents, session = drawSession()) {
     this.events = events
-    this.worker = worker
-    Object.assign(this.canvas.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', objectFit: 'contain', background: '#000', touchAction: 'none' })
-    Object.assign(this.labels.style, { position: 'absolute', inset: '0', pointerEvents: 'none' })
-    host.append(this.canvas, this.labels)
-    document.body.appendChild(this.stage)
-    this.mirror = new MirrorPage(this.labels, this.stage)
+    this.session = session
+    this.canvas = session.canvas
+    session.match++
+    session.hear = this.heard
+    session.failed = () => { if (!session.spoke) events.onLoad?.({ kind: 'error' } as LoadState) }
+    host.append(this.canvas, session.labels)
     // The draw thread stops drawing on its own; the cover, the match's place and the reload are the page's.
     this.stops.push(installGpuRecovery({ domElement: this.canvas } as unknown as THREE.WebGLRenderer))
-    worker.onmessage = ({ data }: MessageEvent<FromWorker>) => this.take(data)
-    worker.onerror = (e) => {
-      console.error('draw thread stopped:', e.message, e.filename, e.lineno)
-      events.onLoad?.({ kind: 'error' } as LoadState)
-    }
   }
 
   private post(m: ToWorker, transfer: Transferable[] = []): void {
-    this.worker.postMessage(m, transfer)
+    // A view that is closed says nothing more: the thread may be another match's.
+    if (!this.closed) this.session.post(m, transfer)
   }
 
   open(m: OpenMatch): void {
-    const canvas = this.canvas.transferControlToOffscreen()
-    this.post({ type: 'open', canvas, page: readPageState(), ...m }, [canvas])
+    const canvas = this.session.handOver()
+    this.post({ type: 'open', number: this.session.match, canvas, page: readPageState(), ...m }, canvas ? [canvas] : [])
     for (const type of CANVAS_EVENTS) this.listen(this.canvas, 'canvas', type)
     for (const type of WINDOW_EVENTS) this.listen(window, 'window', type)
   }
@@ -223,8 +221,8 @@ export class DrawClient {
     switch (m.type) {
       case 'load': this.events.onLoad?.(m.state); break
       case 'ready': this.events.onReady?.(); break
+      case 'missing': this.events.onMissing?.(m.textures); break
       case 'frame':
-        this.mirror.play(m.frame.dom)
         this.frame = m.frame
         this.drawn++
         this.events.onFrame?.(m.frame)
@@ -249,11 +247,11 @@ export class DrawClient {
     this.calls.clear()
     for (const f of this.nextFrame.splice(0)) f()
     this.post({ type: 'close' })
-    this.mirror.dispose()
+    this.closed = true
+    // Another view may have taken the thread already.
+    if (this.session.hear !== this.heard) return
+    this.session.hear = this.session.failed = null
     this.canvas.remove()
-    this.labels.remove()
-    this.stage.remove()
-    // The worker closes itself once its scene is disposed; ended here if it does not.
-    setTimeout(() => this.worker.terminate(), 5000)
+    this.session.labels.remove()
   }
 }

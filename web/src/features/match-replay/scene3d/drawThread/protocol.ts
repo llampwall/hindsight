@@ -47,7 +47,8 @@ export interface HudLightWire {
 }
 
 export type ToWorker =
-  | { type: 'open'; canvas: OffscreenCanvas; page: PageState; match: MatchSource; view: ViewState; inputs: ActionInputsWire; film: number }
+  /** `canvas`: with the session's first match only. `number`: which match this is, on everything said of it. */
+  | { type: 'open'; number: number; canvas: OffscreenCanvas | null; page: PageState; match: MatchSource; view: ViewState; inputs: ActionInputsWire; film: number }
   | { type: 'film'; film: number; at: number }
   | { type: 'view'; view: ViewState }
   | { type: 'inputs'; inputs: ActionInputsWire }
@@ -85,11 +86,16 @@ export interface DrawnFrame {
   overview: number
 }
 
-export type FromWorker =
+export type FromWorker = { match: number } & (
   | { type: 'load'; state: LoadState }
   | { type: 'ready' }
   | { type: 'frame'; frame: DrawnFrame }
   | { type: 'answer'; id: number; value?: unknown; error?: string }
+  /** Map textures that did not load. */
+  | { type: 'missing'; textures: number }
+  /** The labels' last changes, as a match closed. */
+  | { type: 'labels'; dom: MirrorOp[] }
   /** The GPU context was lost, or came back. */
   | { type: 'context'; event: 'webglcontextlost' | 'webglcontextrestored' }
   | { type: 'log'; level: 'info' | 'warn' | 'error'; text: string }
+)
