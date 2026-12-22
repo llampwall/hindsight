@@ -7,10 +7,15 @@
 // other route is sent to the match at once, and a map's texture-quality choice is answered with
 // the preferred quality. Every stage change prints one line, and a heartbeat prints every 15 s.
 //
+// An id may be given by its start (tools/theater/idLib.mjs); one that names no match, or several, is
+// an error at once.
+//
 // Exit codes: 0 ready; 2 the page reported an error; 3 stalled (no state change for --stall s);
 // 4 timed out (--timeout s); 5 no app on the CDP port; 6 the build does not publish __it3dState.
+import { MATCH_LIST, resolveId } from './theater/idLib.mjs'
+
 const args = process.argv.slice(2)
-const matchId = args.find((a) => !a.startsWith('--'))
+let matchId = args.find((a) => !a.startsWith('--'))
 const opt = (name, def) => {
   const i = args.indexOf(`--${name}`)
   return i >= 0 ? Number(args[i + 1]) : def
@@ -45,6 +50,15 @@ const page = pages.find((p) => p.type === 'page' && /^https?:\/\/(127\.0\.0\.1|l
 if (!page) {
   console.log(`FAIL port ${port} has no page`)
   process.exit(5)
+}
+if (/^https?:/.test(page.url)) {
+  const r = await resolveId(new URL(page.url).origin, matchId, [MATCH_LIST])
+  if (r.error) {
+    console.log(`FAIL ${r.error}`)
+    process.exit(2)
+  }
+  if (r.note) console.log(r.note)
+  matchId = r.id
 }
 const ws = new WebSocket(page.webSocketDebuggerUrl)
 await new Promise((r, j) => {
