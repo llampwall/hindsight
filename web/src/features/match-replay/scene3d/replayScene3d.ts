@@ -126,7 +126,7 @@ import { aimDirThree, buildTracks3d, toThree, type LifeAt3d, type PlayerState3d,
 import { scriptClockOf, scriptOutlines, scriptPovAt, scriptShockLook, type CameraScript, type SceneObject, type ScriptClockView, type ScriptSubjects, type ScriptVec3 } from './cameraScript3d'
 import type { EventShot } from './cameraScriptStore'
 import { povStep, type PovRestore } from './scriptPov3d'
-import { nearCoverOf, SIGHT_MIN_AXIS_COS, sightBlocked, sightBlockOf, type SightCast, type SightHit } from './cameraSight3d'
+import { castBelow, nearCoverOf, SIGHT_MIN_AXIS_COS, sightBlocked, sightBlockOf, type SightCast, type SightHit } from './cameraSight3d'
 import { LOOK_INSIDE_REACH, LOOK_MAX_DROP, LOOK_SHELL_DIRS, LOOK_SHELL_REACH, type LookProbe, type LookScreenPoint } from './cameraLook3d'
 import { activeHoldOf, activeHolds, holdStateAt, lerpHeading, type Hold, type HoldState } from './hold3d'
 import { heroRigOf, heroRimTint, resolveHeroLight, type Vec3 as HeroVec3 } from './heroLights3d'
@@ -327,6 +327,8 @@ export class ReplayScene3d implements Replay3DExportSource {
    * 3D view's composer render, at rest for every other draw.
    */
   private readonly mapCut = new MapCut3d()
+  /** The height (three's y) a tool's look hides the map over (`cutAbove`), null: none. */
+  private mapAbove: number | null = null
   private readonly avatars = new Map<string, Avatar>()
   /** The equipment gadget hanging on each player's Spartan while carried (`showCarried`), by xuid. */
   private readonly gadgets = new Map<string, HeldGadget>()
@@ -2202,6 +2204,7 @@ export class ReplayScene3d implements Replay3DExportSource {
    * same as any other switch to free.
    */
   setFreePose(pos: ScriptVec3, target: ScriptVec3): void {
+    this.mapAbove = null // a look's height cut ends with its pose
     this.setMode('free')
     const [px, py, pz] = toThree(pos[0], pos[1], pos[2])
     const [tx, ty, tz] = toThree(target[0], target[1], target[2])
@@ -2212,14 +2215,18 @@ export class ReplayScene3d implements Replay3DExportSource {
     filmTickForce(this.filmTick) // a camera jump must show the new view's film at once
   }
 
+  /** cutAbove hides the map over height `z` (GAME) in the 3D view (`mapCut3d`), until null, the next pose or another camera: a tool's look from above under a roof. */
+  cutAbove(z: number | null): void { this.mapAbove = z }
+
   /**
    * lookProbe: what a camera at `cam` looking at `target` would face (`cameraLook3d`, `theater.mjs look`),
    * GAME coordinates: the sight to each of `points` (`sightBlockOf`, both ways, past the map's
    * cut), the drop to the floor below it (`floorCast`, null past LOOK_MAX_DROP), whether a
    * surface lies within LOOK_INSIDE_REACH in an axis direction, and the near cover of that frame
-   * (`nearCover`). The camera is posed for the measure and put back after.
+   * (`nearCover`). The camera is posed for the measure and put back after. `above` (GAME z): measured
+   * with the map hidden over that height, as `cutAbove` draws it.
    */
-  lookProbe(cam: ScriptVec3, target: ScriptVec3, points: readonly ScriptVec3[], vfovDeg?: number): LookProbe {
+  lookProbe(cam: ScriptVec3, target: ScriptVec3, points: readonly ScriptVec3[], vfovDeg?: number, above: number | null = null): LookProbe {
     const savedPos = this.camera.position.clone()
     const savedQuat = this.camera.quaternion.clone()
     const savedFov = this.camera.fov
@@ -2238,21 +2245,23 @@ export class ReplayScene3d implements Replay3DExportSource {
       const near = this.sightNear()
       const blocked = this.withSightCast((cast) => points.map((p) => {
         const q = toThree(p[0], p[1], p[2])
-        return sightBlockOf([c.x, c.y, c.z], q, near, [forward.x, forward.y, forward.z], cast)
+        return sightBlockOf([c.x, c.y, c.z], q, near, [forward.x, forward.y, forward.z], above === null ? cast : castBelow(cast, above))
       })) ?? points.map(() => null)
       const floor = this.floorCast()
-      const y = floor ? floor(c, LOOK_MAX_DROP) : null
+      // A camera over the cut has no map around it: its floor is the first one under the cut.
+      const over = above === null ? 0 : Math.max(0, c.y - above)
+      const y = floor && over < LOOK_MAX_DROP ? floor(over > 0 ? new THREE.Vector3(c.x, above!, c.z) : c, LOOK_MAX_DROP - over) : null
       const caster = this.surfaceCaster()
       const axes = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]
-      const inside = axes.some(([x, yy, z]) => caster.cast(c, new THREE.Vector3(x, yy, z), LOOK_INSIDE_REACH, true) !== null)
+      const inside = over === 0 && axes.some(([x, yy, z]) => caster.cast(c, new THREE.Vector3(x, yy, z), LOOK_INSIDE_REACH, true) !== null)
       // The inside test (`shellInside`): the caster's first hit is double-sided and keeps the
       // face's own normal, so a hit whose normal points along the ray is a back face.
       const shell = LOOK_SHELL_DIRS.map((d) => {
         const dir = new THREE.Vector3(...toThree(d[0], d[1], d[2])).normalize()
-        const hit = caster.cast(c, dir, LOOK_SHELL_REACH)
+        const hit = over > 0 ? null : caster.cast(c, dir, LOOK_SHELL_REACH)
         return hit ? { dist: hit.point.distanceTo(c), back: hit.normal.dot(dir) > 0 } : null
       })
-      return { blocked, floorDrop: y === null ? null : c.y - y, inside, nearCover: this.nearCover(t, forward), shell }
+      return { blocked, floorDrop: y === null ? null : c.y - y, inside, nearCover: this.nearCover(t, forward, above), shell }
     } finally {
       this.camera.position.copy(savedPos)
       this.camera.quaternion.copy(savedQuat)
@@ -3612,11 +3621,11 @@ export class ReplayScene3d implements Replay3DExportSource {
 
   /**
    * cutMap runs `draw` (the 3D view's composer render, screen or export) with the map cut at the
-   * playing script pose's `near` (`mapCut3d`), from the camera as placed; the cut rests after it,
+   * playing script pose's `near`, or over a look's height (`cutAbove`; `mapCut3d`), from the camera as placed; the cut rests after it,
    * so no other draw (top-down view, minimap, probes) sees it.
    */
   private cutMap(draw: () => void): void {
-    this.mapCut.during(this.camera, this.cameraPlacement.mapCutNear(), draw)
+    this.mapCut.during(this.camera, this.cameraPlacement.mapCutNear(), draw, this.mapAbove)
   }
 
   /**
@@ -3645,17 +3654,18 @@ export class ReplayScene3d implements Replay3DExportSource {
    * The fraction of the frame covered by map geometry nearer than 35% of the camera-to-target
    * distance and beyond the map's cut (`sightNear`; `nearCoverOf`, a 12 x 7 grid of first-hit
    * rays through the frame); 0 without surfaces. `forward`: the camera's unit view direction
-   * (three axes).
+   * (three axes). `above` (three's y): the map over it is hidden and covers nothing.
    */
-  private nearCover(target: THREE.Vector3, forward: THREE.Vector3): number {
+  private nearCover(target: THREE.Vector3, forward: THREE.Vector3, above: number | null = null): number {
     const camera = this.camera
     camera.updateMatrixWorld()
     const lookDistance = camera.position.distanceTo(target)
     const ndc = new THREE.Vector2()
     const ray = new THREE.Raycaster()
     const near = this.sightNear()
-    return this.withSightCast((cast) =>
-      nearCoverOf(near, lookDistance, (x, y, minDepth, maxDepth) => {
+    return this.withSightCast((whole) => {
+      const cast = above === null ? whole : castBelow(whole, above)
+      return nearCoverOf(near, lookDistance, (x, y, minDepth, maxDepth) => {
         // The ray through the NDC point (a scratch raycaster: the shared one is the cast's), and
         // its cosine to the view axis to turn depths into distances along it.
         ray.setFromCamera(ndc.set(x, y), camera)
@@ -3664,8 +3674,8 @@ export class ReplayScene3d implements Replay3DExportSource {
         const cos = Math.max(SIGHT_MIN_AXIS_COS, d.dot(forward))
         const hit = cast([o.x, o.y, o.z], [d.x, d.y, d.z], minDepth / cos, maxDepth / cos)
         return hit === null ? null : hit * cos
-      }),
-    ) ?? 0
+      })
+    }) ?? 0
   }
   /**
    * Loads still in flight: one gate counts the weapon models, armor and rigs (cf. `loadGate3d`),
@@ -3730,6 +3740,7 @@ export class ReplayScene3d implements Replay3DExportSource {
   private applyMode(mode: CameraMode3d): void {
     const previous = this.mode
     this.mode = mode
+    this.mapAbove = null
     this.orbit.enabled = mode === 'free' || mode === 'orbit'
     this.orbit.enablePan = mode !== 'orbit'
     if (mode === 'orbit') {

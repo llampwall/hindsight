@@ -36,6 +36,7 @@ import { usePlaybackLoop } from './usePlaybackLoop'
 import { cameraScriptHost, scriptPlayback, setScriptPlaybackTime, stopScript } from '../features/match-replay/scene3d/cameraScriptStore'
 import { GOTO_DEFAULT_DIST, gotoFramePose } from '../features/match-replay/scene3d/replayCamera3d'
 import { headingOf, lookBodyAim, lookBodyPoints, LOOK_DETONATION_EXTENT, LOOK_DETONATION_LEAD_S, LOOK_SAFE_DEFAULT, LOOK_SHOT_LEAD_S, lookObjectsOf, runLook, settleFrames, type LookResolved, type LookVec3 } from '../features/match-replay/scene3d/cameraLook3d'
+import { cutHeight, handVerdict, unprovenWhy, type LookProof } from '../features/match-replay/scene3d/lookPose3d'
 import { followUp, lensReason, lookPathFrames, lookPlateAnchor, otherBodies, pathOf, twoShotOf, type LookToolSubject } from '../features/match-replay/scene3d/lookSubjects3d'
 import { povReadOf } from './povRead'
 import { useScoreboardHold } from './useScoreboardHold'
@@ -409,6 +410,8 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
   const skipIntro = intro.skipForTool
   // The free camera's direct pose through the page's own mode (React's `mode`, the one source the
   // scene follows), so nothing re-applies an older mode over the pose afterward.
+  // The last view a look proved (`viewProof`): `theater.mjs shot` marks a free-camera picture of any other.
+  const lookProof = useRef<LookProof | null>(null)
   const freePose = useCallback((position: LookVec3, target: LookVec3) => {
     const host = cameraScriptHost()
     if (camera.mode !== 'free') camera.setMode('free')
@@ -475,6 +478,7 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
         const host = cameraScriptHost()
         if (!host?.setLens) return { error: 'this build cannot set a lens' }
         if (deg !== null && !(deg > 1 && deg < 170)) return { error: `lens ${deg} deg is outside 1 to 170` }
+        lookProof.current = null // another lens draws another view
         return { vfov: host.setLens(deg) }
       },
       // The tool's lens now (null: the FOV setting's field draws), the drill's read back.
@@ -490,9 +494,12 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
         skipIntro()
         const host = cameraScriptHost()
         if (!host?.setFreePose || !host.lookProbe || !host.lookProject || !host.capture) return { error: 'this build cannot look' }
-        const { lens, ...lookOpts } = opts ?? {}
+        const { lens, pose: handPose, ...lookOpts } = opts ?? {}
+        lookProof.current = null
         // The look's lens (`--lens`) measures every probe; a caller's own lens (the follow-up's view) wins.
-        const probe = (c: LookVec3, t: LookVec3, p: readonly LookVec3[], v?: number) => host.lookProbe!(c, t, p, v ?? lens)
+        // `cut`: the height the map is hidden over for this look (`cutAbove`), null: none.
+        let cut: number | null = null
+        const probe = (c: LookVec3, t: LookVec3, p: readonly LookVec3[], v?: number) => host.lookProbe!(c, t, p, v ?? lens, cut)
         const project = host.lookProject.bind(host)
         // Every read is at the ASKED frame (set below, before the seek), never whatever frame is
         // drawn: the same input reads the same bodies (no drift between runs); a seek that did not land fails.
@@ -635,41 +642,81 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
         // the base field); `stable` keeps the current side out of the candidates.
         const now = host.capture()
         freePose(now.position, now.target)
-        const v = await runLook({
+        const resolve = () => {
+          if (frameRef.current !== askedFrame) return `the film shows frame ${frameRef.current}, not the asked frame ${askedFrame} (the seek did not land)`
+          const r = part.resolve()
+          if (typeof r === 'string') return r
+          resolved = clearOf.length > 0 ? { ...r, clearOf } : r
+          return resolved
+        }
+        const seekPaused = (seconds: number) => { setPlaying(false); stepFrames(Math.round(seconds * fps) - frameRef.current) }
+        const settle = () => settleFrames(window.__it3dWake)
+        const search = () => runLook({
           probe, project,
           // A lens ladder's chosen lens, drawn through the FOV setting's path (`setLens`); the tool restores it after.
           ...(host.setLens ? { lens: (deg: number) => host.setLens!(deg) } : {}),
-          resolve: () => {
-            if (frameRef.current !== askedFrame) return `the film shows frame ${frameRef.current}, not the asked frame ${askedFrame} (the seek did not land)`
-            const r = part.resolve()
-            if (typeof r === 'string') return r
-            resolved = clearOf.length > 0 ? { ...r, clearOf } : r
-            return resolved
-          },
+          resolve,
           currentCamera: () => host.capture().position,
-          seekPaused: (seconds) => { setPlaying(false); stepFrames(Math.round(seconds * fps) - frameRef.current) },
-          pose: (position, target) => freePose(position, target),
-          settle: () => settleFrames(window.__it3dWake),
+          seekPaused,
+          pose: (position, target) => { freePose(position, target); if (cut !== null) host.cutAbove?.(cut) },
+          settle,
         }, atS, { ...lookOpts, safe, stable: true })
-        if ('error' in v || !resolved) return v
-        // The posed frame judged again by the one look verdict (`poseVerdictDetail`): every subject
-        // without a flight (a two-shot per subject), a path at every sample, a plate by its
-        // distance; its per-point lines say which sight failed. A lens the view does not draw is not proven.
-        const r = resolved as LookResolved & { samples?: LookVec3[][] }
-        const shownView = project([])
-        // The lens the pose was chosen in: a ladder's pick (`v.lens`), else the asked one.
-        const used = v.lens ?? lens
-        const more = followUp({
-          ...(r.groups ? { groups: r.groups } : {}),
-          ...(r.samples ? { samples: r.samples } : {}),
-          ...(part.kind === 'plate' ? { plate: r.points[0] } : {}),
-          ...(r.flight ? {} : { points: r.points }),
-        }, v.camera.position, v.camera.target, used !== undefined ? { ...shownView, vfov: used } : shownView, used !== undefined ? (c: LookVec3, t: LookVec3, p: readonly LookVec3[], vv?: number) => host.lookProbe!(c, t, p, vv ?? used) : probe, {
-          safe, ...(clearOf.length > 0 ? { clearOf } : {}), ...(r.extent !== undefined ? { minExtent: r.extent } : {}),
-        })
-        const lensWhy = lensReason(used, shownView.vfov)
-        const reasons = [...v.reasons, ...more.reasons.filter((x) => !v.reasons.includes(x)), ...(lensWhy ? [lensWhy] : [])]
-        return { ...v, ok: reasons.length === 0, reasons, ...(more.points.length > 0 ? { detail: more.points } : {}) }
+        // A pose placed by hand (`goto --subject`): that camera and no other, judged below like a found one.
+        const placed = async (pose: NonNullable<typeof handPose>) => {
+          seekPaused(atS)
+          await settle()
+          const r = resolve()
+          if (typeof r === 'string') return { error: r }
+          freePose(pose.position, pose.target)
+          await settle()
+          return handVerdict(pose, atS, r, probe, project)
+        }
+        const judged = async () => {
+          const v = await (handPose ? placed(handPose) : search())
+          if ('error' in v || !resolved) return v
+          // The posed frame judged again by the one look verdict (`poseVerdictDetail`): every subject
+          // without a flight (a two-shot per subject), a path at every sample, a plate by its
+          // distance; its per-point lines say which sight failed. A lens the view does not draw is not proven.
+          const r = resolved as LookResolved & { samples?: LookVec3[][] }
+          const shownView = project([])
+          // The lens the pose was chosen in: a ladder's pick (`v.lens`), else the asked one.
+          const used = v.lens ?? lens
+          const more = followUp({
+            ...(r.groups ? { groups: r.groups } : {}),
+            ...(r.samples ? { samples: r.samples } : {}),
+            ...(part.kind === 'plate' ? { plate: r.points[0] } : {}),
+            ...(r.flight && !handPose ? {} : { points: r.points }),
+          }, v.camera.position, v.camera.target, used !== undefined ? { ...shownView, vfov: used } : shownView, used !== undefined ? (c: LookVec3, t: LookVec3, p: readonly LookVec3[], vv?: number) => host.lookProbe!(c, t, p, vv ?? used, cut) : probe, {
+            safe, ...(clearOf.length > 0 ? { clearOf } : {}), ...(r.extent !== undefined ? { minExtent: r.extent } : {}),
+          })
+          const lensWhy = lensReason(used, shownView.vfov)
+          const reasons = [...v.reasons, ...more.reasons.filter((x) => !v.reasons.includes(x)), ...(lensWhy ? [lensWhy] : [])]
+          return { ...v, ok: reasons.length === 0, reasons, ...(more.points.length > 0 ? { detail: more.points } : {}) }
+        }
+        let v: Awaited<ReturnType<NonNullable<typeof window.__it3dPlayer>['look']>> = await judged()
+        // From above with no clear pose: under a roof, tried again with the map over the subject hidden.
+        if (!('error' in v) && !v.ok && !handPose && lookOpts.from === 'above' && host.cutAbove && resolved) {
+          cut = cutHeight((resolved as LookResolved).points)
+          const tried = v.tried
+          v = await judged()
+          if (!('error' in v) && cut !== null) v = { ...v, tried: v.tried + tried, cutAbove: cut }
+        }
+        if (!('error' in v) && v.ok) {
+          const { position, target } = host.capture()
+          lookProof.current = { position, target, frame: frameRef.current }
+        }
+        return v
+      },
+      uncut: () => {
+        lookProof.current = null
+        cameraScriptHost()?.cutAbove?.(null)
+        window.__it3dWake?.()
+      },
+      viewProof: () => {
+        const host = cameraScriptHost()
+        if (view !== '3d' || camera.mode !== 'free' || !host?.capture || scriptPlayback() !== null) return { hand: false, why: null }
+        const { position, target } = host.capture()
+        return { hand: true, why: unprovenWhy(lookProof.current, { position, target, frame: frameRef.current }) }
       },
       // Alive or dead at a doc time (`theater.mjs look player:` refuses a dead one): a pure read,
       // the player named as `look` names him, the frames turned to doc ms as `seek` turns them.
@@ -701,7 +748,7 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
       },
     }
     return () => { delete window.__it3dPlayer }
-  }, [stepFrames, togglePlay, playing, speed, fps, view, marks, action, userSetViewpoint, skipIntro, freePose, doc, frameRef])
+  }, [stepFrames, togglePlay, playing, speed, fps, view, marks, action, userSetViewpoint, skipIntro, freePose, camera.mode, doc, frameRef])
   useReplayShortcuts({
     togglePlay,
     seekBy,

@@ -883,7 +883,8 @@ export const Replay3DView = memo(function Replay3DView({
       eventShot: () => scene.eventShot(),
       setFreePose: (pos, target) => scene.setFreePose(pos, target),
       // The lens goes through (`look --lens` measures with it).
-      lookProbe: (cam, target, points, vfovDeg) => scene.lookProbe(cam, target, points, vfovDeg),
+      lookProbe: (cam, target, points, vfovDeg, above) => scene.lookProbe(cam, target, points, vfovDeg, above),
+      cutAbove: (z) => scene.cutAbove(z),
       lookProject: (points) => scene.lookProject(points),
       lookShot: (index) => scene.lookShot(index),
       setLens: (deg) => scene.setLens(deg),

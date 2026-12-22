@@ -19,6 +19,21 @@ export type SightVec3 = readonly [number, number, number]
  */
 export type SightCast = (origin: SightVec3, dir: SightVec3, near: number, far: number) => number | null
 
+/**
+ * castBelow: `cast` for a map drawn only up to height `top` (three's y; `mapCut3d`'s height cut):
+ * the ray is cast along its stretch at or under `top` alone, so what the cut hides stops nothing.
+ */
+export function castBelow(cast: SightCast, top: number): SightCast {
+  return (origin, dir, near, far) => {
+    const over = origin[1] - top
+    if (Math.abs(dir[1]) < 1e-9) return over > 0 ? null : cast(origin, dir, near, far)
+    const cross = -over / dir[1] // where the ray meets the cut
+    const lo = dir[1] < 0 ? Math.max(near, cross) : near
+    const hi = dir[1] > 0 ? Math.min(far, cross) : far
+    return hi > lo ? cast(origin, dir, lo, hi) : null
+  }
+}
+
 /** The last stretch before the look point that the sight test skips (the subject's own floor). */
 export const LOS_TARGET_MARGIN = 0.1
 /** The near cover's grid of rays through the frame (columns x rows, cell centers). */

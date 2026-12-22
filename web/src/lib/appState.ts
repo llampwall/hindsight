@@ -73,14 +73,23 @@ export interface It3dPlayer {
    * `all` (a two-shot); `opts.lens` (vertical deg) is the lens the pose is probed with; `opts.lenses`
    * (a ladder, vertical deg) tries every pose at each lens (`searchPose`), sets the chosen one on
    * the camera (`setLens`'s path) and names it in the answer's `lens`; the caller restores it
-   * (`setLens(null)`).
+   * (`setLens(null)`). `opts.pose` judges that exact camera instead of searching one
+   * (`theater.mjs goto --subject`). A look `from: 'above'` with no clear pose is tried again with the
+   * map hidden over the subject (`cutAbove` in the answer, GAME z), until `uncut`.
    */
   look: (
     subject:
       | { event: LedgerEventRef } | { player: string } | { point: LookVec3 } | { points: LookVec3[] } | { object: string; index?: number }
       | { plate: string } | { weapon: string } | { path: string; from: number; to: number } | { all: unknown[] },
-    opts?: LookOpts & { lens?: number },
-  ) => Promise<LookVerdict | { error: string }>
+    opts?: LookOpts & { lens?: number; pose?: { position: LookVec3; target: LookVec3 } },
+  ) => Promise<(LookVerdict & { cutAbove?: number }) | { error: string }>
+  /** Shows the whole map again after a look that hid what is over its subject. */
+  uncut?: () => void
+  /**
+   * Whether a picture of the view now shows what a look proved: `hand` is true on the free camera
+   * with no camera script playing, and `why` then says why the view is not the last proven one (null: it is).
+   */
+  viewProof?: () => { hand: boolean; why: string | null }
   /**
    * The free camera's lens for a tool (`theater.mjs look --lens`, vertical degrees) set through
    * the FOV setting's path (`ReplayScene3d.setLens`); null restores the setting's field. Answers the
