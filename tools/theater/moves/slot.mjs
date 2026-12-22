@@ -50,6 +50,23 @@ export default [
     legacy: true,
   },
   {
+    name: "launch",
+    drives: true,
+    args: "[<exe>] [--ignore <pid>[,<pid>]] [--match <id>] [--quality <standard|high|saved>] [--my-settings] [--priority <idle|below|normal|above>]",
+    does: "starts an exe where it lies (default dist\\hindsight.exe) as install does, copying and closing nothing; refuses while another app is open",
+    verdict: "prints the PID; exit 1 no such exe, 2 the process table could not be read or the app exited before its port opened, 3 an app is open (its PID and path) or the ports are busy after 30 s, 4 no port 60 s after launch; then waits for the build queue as builds does",
+    detail: [
+      "  node tools/theater.mjs launch [<exe>]               list the running apps and refuse while one is open",
+      "                                                      (--ignore <pid> starts beside it: its ports must not be",
+      "                                                      the ones this app needs), then start the exe with the",
+      "                                                      dev port at BelowNormal priority, wait for its rebuilds",
+      "                                                      and, with --match, open the match. For a build that is",
+      "                                                      already where it should run; a new one for dist: install",
+    ],
+    drill: null,
+    legacy: true,
+  },
+  {
     name: "builds",
     args: "",
     does: "waits until the app's build queue is idle, printing each change",
