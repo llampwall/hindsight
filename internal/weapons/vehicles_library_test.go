@@ -3,6 +3,7 @@
 package weapons
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -38,6 +39,7 @@ func TestWeaponsBuildExcludesVehicles(t *testing.T) {
 }
 
 func TestVehiclesReady(t *testing.T) {
+	stamp := func(schema int) string { return fmt.Sprintf(`{"schema":%d,"generator":%q}`, schema, vehicleGenerator) }
 	dir := t.TempDir()
 	if VehiclesReady(dir) {
 		t.Fatal("missing stamp accepted")
@@ -49,7 +51,7 @@ func TestVehiclesReady(t *testing.T) {
 	for _, tc := range []struct {
 		data string
 		want bool
-	}{{`{"schema":1,"generator":"infinite-theater-3d vehicle library"}`, true}, {`{"schema":0}`, false}, {`broken`, false}} {
+	}{{stamp(vehicleSchema), true}, {stamp(vehicleSchema - 1), false}, {`{"schema":0}`, false}, {`broken`, false}} {
 		if err := os.WriteFile(filepath.Join(path, "index.json"), []byte(tc.data), 0644); err != nil {
 			t.Fatal(err)
 		}
