@@ -7,6 +7,7 @@
 import type { LoadState } from '../../model/loading3d_logic'
 import type { HudLightSource } from '../hudLightSources3d'
 import type { ActionInputsWire } from './actionInputsWire'
+import { AnswerMemory } from './answered'
 import { playersOnPicture, playerUnder, type PlayerOnPicture } from './framePick'
 import { MirrorPage } from './mirrorDom'
 import type { DrawnFrame, FromWorker, HudLightWire, MatchSource, ToWorker, ViewState } from './protocol'
@@ -67,6 +68,8 @@ export class DrawClient {
   private readonly calls = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>()
   private readonly lightSeq = new Map<HudLightSource, number>()
   private nextCall = 1
+  private readonly memory = new AnswerMemory((method, args) => this.call(method, ...args))
+  private nextFrame: (() => void)[] = []
   private readonly stops: (() => void)[] = []
 
   constructor(host: HTMLElement, events: DrawClientEvents, worker = new Worker(new URL('./drawWorker.ts', import.meta.url), { type: 'module', name: 'draw' })) {
@@ -135,6 +138,28 @@ export class DrawClient {
     })
   }
 
+  /** ask: a question remembered until the picture changes; throws `NotYet` until its answer is here (`answered`). */
+  ask<T>(method: string, ...args: unknown[]): T { return this.memory.ask<T>(method, ...args) }
+  /** tell: an order to the scene; earlier answers no longer hold. */
+  tell(method: string, ...args: unknown[]): void {
+    this.memory.forget()
+    this.call(method, ...args).catch((e: unknown) => console.warn(`draw thread: ${method}:`, e))
+  }
+
+  /** wake: a resting picture draws again. */
+  wake(): void { this.page({}) }
+
+  /** settle: once everything sent so far has been taken and `frames` more frames are drawn. */
+  async settle(frames: number): Promise<void> {
+    // The film's frame goes out on the page's next animation frame.
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    this.wake()
+    await this.call('framePlayers').catch(() => undefined)
+    this.memory.forget()
+    const until = this.drawn + frames
+    while (this.drawn < until) await new Promise((resolve) => { this.nextFrame.push(resolve as () => void) })
+  }
+
   /** evaluate: a console expression over the live `scene` (tools). */
   evaluate<T = unknown>(expression: string): Promise<T> { return this.call<T>('evaluate', expression) }
 
@@ -175,6 +200,7 @@ export class DrawClient {
         this.frame = m.frame
         this.drawn++
         this.events.onFrame?.(m.frame)
+        for (const f of this.nextFrame.splice(0)) f()
         break
       case 'answer': {
         const waiting = this.calls.get(m.id)
@@ -191,6 +217,7 @@ export class DrawClient {
     for (const stop of this.stops.splice(0)) stop()
     for (const c of this.calls.values()) c.reject(new Error('the draw thread closed'))
     this.calls.clear()
+    for (const f of this.nextFrame.splice(0)) f()
     this.post({ type: 'close' })
     this.mirror.dispose()
     this.canvas.remove()

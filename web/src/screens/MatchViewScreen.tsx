@@ -5,6 +5,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react'
 
+import { answered } from '../features/match-replay/scene3d/drawThread/answered'
 import { DrawThread3DView, drawThreadOn } from '../features/match-replay/ui/DrawThread3DView'
 import { Replay3DView } from '../features/match-replay/ui/Replay3DView'
 import type { LoadState } from '../features/match-replay/model/loading3d_logic'
@@ -634,7 +635,7 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
         askedFrame = Math.round(atS * fps)
         // The other players' bodies at the asked frame: the sight must clear them (a moving path is not judged this way).
         const skip = new Set(part.who ?? [])
-        const clearOf = part.kind === 'path' ? [] : otherBodies(host.players(), skip, askedFrame, (x, f) => host.subjectAt(x, f), host.lifeAt ? (x, f) => host.lifeAt!(x, f) : undefined)
+        const clearOf = part.kind === 'path' ? [] : await answered(() => otherBodies(host.players(), skip, askedFrame, (x, f) => host.subjectAt(x, f), host.lifeAt ? (x, f) => host.lifeAt!(x, f) : undefined))
         const safe = lookOpts.safe ?? LOOK_SAFE_DEFAULT
         let resolved: LookResolved | null = null
         // The search runs in the lens the free pose draws. A first-person camera draws its scope's
@@ -668,11 +669,11 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
         const placed = async (pose: NonNullable<typeof handPose>) => {
           seekPaused(atS)
           await settle()
-          const r = resolve()
+          const r = await answered(resolve)
           if (typeof r === 'string') return { error: r }
           freePose(pose.position, pose.target)
           await settle()
-          return handVerdict(pose, atS, r, probe, project)
+          return answered(() => handVerdict(pose, atS, r, probe, project))
         }
         const judged = async () => {
           const v = await (handPose ? placed(handPose) : search())
@@ -684,14 +685,14 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
           const shownView = project([])
           // The lens the pose was chosen in: a ladder's pick (`v.lens`), else the asked one.
           const used = v.lens ?? lens
-          const more = followUp({
+          const more = await answered(() => followUp({
             ...(r.groups ? { groups: r.groups } : {}),
             ...(r.samples ? { samples: r.samples } : {}),
             ...(part.kind === 'plate' ? { plate: r.points[0] } : {}),
             ...(r.flight && !handPose ? {} : { points: r.points }),
           }, v.camera.position, v.camera.target, used !== undefined ? { ...shownView, vfov: used } : shownView, used !== undefined ? (c: LookVec3, t: LookVec3, p: readonly LookVec3[], vv?: number) => host.lookProbe!(c, t, p, vv ?? used, cut) : probe, {
             safe, ...(clearOf.length > 0 ? { clearOf } : {}), ...(r.extent !== undefined ? { minExtent: r.extent } : {}),
-          })
+          }))
           const lensWhy = lensReason(used, shownView.vfov)
           const reasons = [...v.reasons, ...more.reasons.filter((x) => !v.reasons.includes(x)), ...(lensWhy ? [lensWhy] : [])]
           return { ...v, ok: reasons.length === 0, reasons, ...(more.points.length > 0 ? { detail: more.points } : {}) }

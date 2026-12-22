@@ -66,6 +66,11 @@ export interface DrawnFrame {
   dom: MirrorOp[]
   /** The camera: world matrix, then projection (32 numbers). */
   camera: Float32Array
+  /** The orbit's center, and the camera's own vertical field of view (degrees). */
+  target: [number, number, number]
+  fov: number
+  /** How far a body's film point stands above its drawn feet. */
+  feetDrop: number
   /** Each drawn player's feet, three numbers a player, in `players`' order. */
   feet: Float32Array
   players: string[]

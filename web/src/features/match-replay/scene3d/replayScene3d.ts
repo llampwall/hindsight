@@ -2669,6 +2669,10 @@ export class ReplayScene3d implements Replay3DExportSource {
   }
   /** framePlayers: every living player as the last frame placed him (feet, three axes). */
   framePlayers(): readonly { xuid: string; feet: THREE.Vector3 }[] { return this.topPlayers }
+  /** cameraAim: the orbit's center, the view camera's own vertical field of view (degrees) and the feet's drop, for the page's copy of the camera. */
+  cameraAim(): { target: [number, number, number]; fov: number; feetDrop: number } {
+    return { target: this.orbit.target.toArray(), fov: this.camera.fov, feetDrop: this.originAboveFloor }
+  }
   /** drawingCamera: the camera the shown view draws with. */
   drawingCamera(): THREE.Camera { return this.view === 'top' && this.top ? this.top.camera : this.camera }
   /** The canvas the renderer draws to; the page lays its chrome over it. */

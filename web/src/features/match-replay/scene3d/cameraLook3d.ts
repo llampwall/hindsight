@@ -26,6 +26,7 @@
  * azimuth order, distance band, lens, safe, clearOf, candidate order, the caller's checks).
  */
 
+import { answered } from './drawThread/answered'
 import { BODY_RADIUS } from './body3d'
 
 export type LookVec3 = [number, number, number]
@@ -693,7 +694,8 @@ export interface LookDeps {
 export async function runLook(deps: LookDeps, at: number, opts: LookOpts): Promise<LookVerdict | { error: string }> {
   deps.seekPaused(at)
   await deps.settle() // the film placed at the new frame: the shot's flight and the bodies are where they draw
-  const subject = deps.resolve()
+  // A scene on the draw thread answers a moment later: the reads and the search wait for it (`answered`).
+  const subject = await answered(() => deps.resolve())
   if (typeof subject === 'string') return { error: subject }
   const view = deps.project([])
   // `stable`: no current-camera side, so the candidates depend on the input alone (the same input once gave a different pose from call to call).
@@ -732,13 +734,13 @@ export async function runLook(deps: LookDeps, at: number, opts: LookOpts): Promi
     const chosen = pick ? { camera: pick.pose.cam, probe: pick.probe!, reasons: pick.reasons, tried: found.tried, ...(pick.vfov !== undefined ? { vfov: pick.vfov } : {}) } : null
     return { points, center, extent, chosen }
   }
-  let framed = plan(subject.points, subject.flight, subject.groups)
+  let framed = await answered(() => plan(subject.points, subject.flight, subject.groups))
   let part: LookVerdict['part']
   let tried = framed.chosen?.tried ?? 0
   const f = subject.flight
   if (f && framed.chosen && framed.chosen.reasons.length > 0) {
     const mid: LookVec3 = [(f.from[0] + f.to[0]) / 2, (f.from[1] + f.to[1]) / 2, (f.from[2] + f.to[2]) / 2]
-    const half = plan([f.from, mid], { from: f.from, to: mid })
+    const half = await answered(() => plan([f.from, mid], { from: f.from, to: mid }))
     tried += half.chosen?.tried ?? 0
     if (half.chosen && half.chosen.reasons.length < framed.chosen.reasons.length) { framed = half; part = 'muzzle half' }
   }
@@ -782,6 +784,9 @@ export const LOOK_SETTLE_FRAMES = 3
 /** settleFrames: wake the idle draw (`window.__it3dWake`) and resolve after LOOK_SETTLE_FRAMES animation frames. */
 export function settleFrames(wake: (() => void) | undefined, frames = LOOK_SETTLE_FRAMES): Promise<void> {
   wake?.()
+  // The scene on the draw thread: the frames counted are the ones it draws, after what was asked of it so far.
+  const draw = typeof window === 'undefined' ? undefined : window.__it3dDraw
+  if (draw) return draw.settle(frames)
   return new Promise((resolve) => {
     let left = frames
     const step = () => { if (--left <= 0) resolve(); else requestAnimationFrame(step) }

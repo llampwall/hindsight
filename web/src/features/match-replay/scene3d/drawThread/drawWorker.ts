@@ -34,6 +34,7 @@ for (const level of ['warn', 'error'] as const) {
 class DrawThread {
   private readonly canvas: HTMLCanvasElement
   private readonly match: MatchSource
+  private applied: ViewState | null = null
   private view: ViewState
   private inputs: Action3dInputs
   private film: number
@@ -89,18 +90,21 @@ class DrawThread {
     }
   }
 
+  /** applyView gives the scene the controls that changed, as the page's own effects do (one unchanged is not set again). */
   private applyView(): void {
-    const { scene, view } = this
+    const { scene, view, applied } = this
     if (!scene || !this.ready) return
-    scene.setLook(view.look)
-    scene.setPov(view.pov)
-    scene.setMode(view.mode)
-    scene.setMatchStart(view.matchStartMs)
-    scene.setView(view.view)
-    scene.setTopFollowed(view.mode === 'fp' || view.mode === 'tp' ? view.pov : null)
-    scene.setFovPreference(view.fov)
-    scene.resize(view.width, view.height)
-    scene.setResolutionCap(view.resolutionCap)
+    const changed = (...keys: (keyof ViewState)[]) => !applied || keys.some((k) => applied[k] !== view[k])
+    if (changed('look') && JSON.stringify(applied?.look) !== JSON.stringify(view.look)) scene.setLook(view.look)
+    if (changed('pov')) scene.setPov(view.pov)
+    if (changed('mode')) scene.setMode(view.mode)
+    if (changed('matchStartMs')) scene.setMatchStart(view.matchStartMs)
+    if (changed('view')) scene.setView(view.view)
+    if (changed('pov', 'mode')) scene.setTopFollowed(view.mode === 'fp' || view.mode === 'tp' ? view.pov : null)
+    if (changed('fov')) scene.setFovPreference(view.fov)
+    if (changed('width', 'height')) scene.resize(view.width, view.height)
+    if (changed('resolutionCap')) scene.setResolutionCap(view.resolutionCap)
+    this.applied = view
   }
 
   private readonly step = () => {
@@ -133,7 +137,7 @@ class DrawThread {
     players.forEach((p, i) => p.feet.toArray(feet, i * 3))
     const { raw, gpuMs, width, height } = scene.profile
     const frame: DrawnFrame = {
-      film, askedAt, camera, feet, status, dom: mirrorLog.take(), players: players.map((p) => p.xuid),
+      film, askedAt, camera, feet, status, ...scene.cameraAim(), dom: mirrorLog.take(), players: players.map((p) => p.xuid),
       cost: { script, players: raw[0]!, effects: raw[2]!, draw: raw[4]!, gpu: gpuMs },
       size: [width, height],
     }

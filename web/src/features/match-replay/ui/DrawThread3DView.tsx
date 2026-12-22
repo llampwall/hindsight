@@ -4,8 +4,8 @@
  * of `Replay3DView` while the switch is on (`drawThreadOn`, off by default). The page keeps what is the
  * page's: the film's clock, the controls, the HUD, and the labels, played from the draw thread.
  *
- * In progress (docs/TODO.md): the export, camera scripts, the operator overview, the top-down minimap's
- * click and the surface probe still read a scene on the page, so they are absent here.
+ * In progress (docs/TODO.md): the export, the camera script editor's shot checks, the operator overview,
+ * the top-down minimap's click and the surface probe still read a scene on the page, so they are absent here.
  */
 import { memo, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import * as THREE from 'three'
@@ -18,7 +18,9 @@ import { sixteenByNineBox } from '../model/aspectLockLogic'
 import { hudLevelOf } from '../model/hudLevel'
 import { sceneLoadSignal, type LoadState } from '../model/loading3d_logic'
 import type { Action3dInputs } from '../scene3d/action3dInputs'
+import { registerCameraScriptHost } from '../scene3d/cameraScriptStore'
 import { packActionInputs } from '../scene3d/drawThread/actionInputsWire'
+import { drawCameraHost } from '../scene3d/drawThread/drawCameraHost'
 import { DrawClient } from '../scene3d/drawThread/drawClient'
 import type { ViewState } from '../scene3d/drawThread/protocol'
 import { containedBox, uvRectOf } from '../scene3d/hudLight3d'
@@ -131,6 +133,8 @@ export const DrawThread3DView = memo(function DrawThread3DView({
     clientRef.current = client
     sceneRef.current = hudSceneOf(client)
     window.__it3dDraw = client
+    const wake = () => client.wake()
+    window.__it3dWake = wake
     client.open({
       match: { meshPath, variantPath, weaponsPath, piecesPath: armor?.piecesPath ?? null, spartans: spartans.data ?? null, doc: now.doc, mapEffects: now.shown.look.levelEffects ?? false, killEffects: now.shown.look.killEffects ?? true },
       view: now.shown,
@@ -141,11 +145,19 @@ export const DrawThread3DView = memo(function DrawThread3DView({
       clientRef.current = null
       sceneRef.current = null
       if (window.__it3dDraw === client) delete window.__it3dDraw
+      if (window.__it3dWake === wake) delete window.__it3dWake
       client.close()
     }
   }, [open, matchId, meshPath, variantPath, weaponsPath]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { clientRef.current?.view(shown) }, [shown])
   useEffect(() => { clientRef.current?.inputs(packActionInputs(inputs, latest.current.doc)) }, [inputs])
+
+  // The camera for camera scripts, the map intro and the tools' `look` and `goto`.
+  useEffect(() => {
+    const client = clientRef.current
+    if (!ready || !client) return
+    return registerCameraScriptHost(drawCameraHost(client, latest.current.doc))
+  }, [ready])
 
   // The film's clock, sent at the screen's rate; the sound hears from the picture's own camera.
   useEffect(() => {
