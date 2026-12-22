@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest'
 import type { ReplayDocumentReady } from '../../../lib/replay/replayNormalize'
 import { testReplayDoc } from '../test/testDoc'
 import type { FootstepManifest } from './footstepManifest'
-import { footstepSoundEvents, footstepSoundEventsLive } from './footstepSound'
+import { footstepSoundEvents, footstepSoundEventsLive, prepareFootsteps } from './footstepSound'
 
 const MANIFEST: FootstepManifest = {
   version: 1,
@@ -125,5 +125,46 @@ describe('footstepSoundEventsLive', () => {
     expect(footstepSoundEventsLive(s, MANIFEST, other, 'default', null).events).toEqual(footstepSoundEvents(MANIFEST, other, 'default', null))
     const shrunk: ReplayDocumentReady = { ...d0, tracks: [d0.tracks[0]] }
     expect(footstepSoundEventsLive(s, MANIFEST, shrunk, 'default', null).events).toEqual(footstepSoundEvents(MANIFEST, shrunk, 'default', null))
+  })
+})
+
+describe('prepareFootsteps', () => {
+  const film = () => testReplayDoc({
+    frameIntervalMs: 33,
+    tracks: [{ ...run(1, 'A', 0, 60), endFrame: 60 }, run(2, 'B', 0, 120, 20), run(3, '', 0, 60)],
+    actions: [{ kind: 'jump', slot: 2, t: 20, ms: 20 * 33 }],
+    stances: [{ slot: 1, kind: 'crouch', t0: 10, t1: 20 }],
+  })
+
+  it('leaves the build the same events, for any followed player', async () => {
+    for (const followed of [null, 'A', 'B']) {
+      const prepared = film()
+      await prepareFootsteps(prepared)
+      const events = footstepSoundEvents(MANIFEST, prepared, 'default', followed)
+      expect(events.length).toBeGreaterThan(0)
+      expect(events).toEqual(footstepSoundEvents(MANIFEST, film(), 'default', followed))
+    }
+  })
+
+  it('reads each track once: a prepared build reads no point again', async () => {
+    const doc = film()
+    let reads = 0
+    for (const t of doc.tracks) {
+      const points = t.points
+      Object.defineProperty(t, 'points', { get: () => { reads++; return points } })
+    }
+    await prepareFootsteps(doc)
+    expect(reads).toBeGreaterThan(0)
+    reads = 0
+    footstepSoundEvents(MANIFEST, doc, 'default', 'A')
+    expect(reads).toBe(0)
+  })
+
+  it('an aborted load reads nothing, and the build still reads the whole film', async () => {
+    const doc = film()
+    const abort = new AbortController()
+    abort.abort()
+    await prepareFootsteps(doc, abort.signal)
+    expect(footstepSoundEvents(MANIFEST, doc, 'default', null)).toEqual(footstepSoundEvents(MANIFEST, film(), 'default', null))
   })
 })
