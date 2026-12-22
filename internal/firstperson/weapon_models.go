@@ -43,9 +43,10 @@ func weaponModelRigNote(dir, key string) string { return filepath.Join(dir, key+
 func weaponModelRigMarker(dir, key string) string { return filepath.Join(dir, key+".nomodel") }
 
 // WeaponModelRigFile returns the rig file name of pair `key` (`<weap>@model-<hex>`), or
-// ErrNoWeaponModelRig when an earlier build found none; ok false when neither is cached.
+// ErrNoWeaponModelRig when an earlier build found none; ok false when neither is cached. The notes in
+// the old folder are never read: they name no revision, so a rig there may be an older build's.
 func WeaponModelRigFile(dataDir, key string) (file string, ok bool, err error) {
-	dir := filepath.Join(dataDir, "first-person")
+	dir := LibraryBuildDir(dataDir)
 	if raw, e := os.ReadFile(weaponModelRigNote(dir, key)); e == nil {
 		name := strings.TrimSpace(string(raw))
 		if IsLibraryFileName(name) {
@@ -121,7 +122,7 @@ func BuildWeaponModelRigs(ctx context.Context, opts Options, pairs []WeaponModel
 	if err != nil {
 		return out, err
 	}
-	dir := filepath.Join(opts.DataDir, "first-person")
+	dir := LibraryBuildDir(opts.DataDir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return out, err
 	}

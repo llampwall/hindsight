@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/llampwall/infinite-theater-3d/internal/store"
+	"github.com/llampwall/infinite-theater-3d/internal/weapons"
 )
 
 // TestResolveWeaponFilePrefersVehicleLibrary: a vehicle model the vehicle library holds is served
@@ -30,10 +31,14 @@ func TestResolveWeaponFilePrefersVehicleLibrary(t *testing.T) {
 		}
 		return full
 	}
-	write("weapons", "fe32c0f4.glb")
+	library, err := filepath.Rel(root.Dir(), weapons.LibraryBuildDir(root.Dir()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(library, "fe32c0f4.glb")
 	wantVehicle := write("vehicles", "fe32c0f4.glb")
 	onlyVehicle := write("vehicles", "c52938d3.glb")
-	weaponFx := write("weapons", "fx-ec0613d1.png")
+	weaponFx := write(library, "fx-ec0613d1.png")
 	write("vehicles", "fx-ec0613d1.png")
 	vehicleFx := write("vehicles", "fx-3fe2316f.png")
 

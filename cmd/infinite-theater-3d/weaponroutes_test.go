@@ -47,7 +47,7 @@ func weaponTestRunner(t *testing.T, root *store.Root) *meshjobs.Runner {
 			return meshjobs.BuildResult{}, ctx.Err()
 		case <-time.After(10 * time.Millisecond):
 		}
-		dir := filepath.Join(root.Dir(), "weapons")
+		dir := weapons.LibraryBuildDir(root.Dir())
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return meshjobs.BuildResult{}, err
 		}
@@ -66,7 +66,7 @@ func weaponTestRunner(t *testing.T, root *store.Root) *meshjobs.Runner {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.SetDest(func(module string) string { return filepath.Join(root.Dir(), "weapons") })
+	r.SetDest(func(module string) string { return weapons.LibraryBuildDir(root.Dir()) })
 	r.Start()
 	t.Cleanup(func() { r.Stop(2 * time.Second) })
 	return r
@@ -252,7 +252,7 @@ func TestWeaponCoatingFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := weaponTestHandlers(t, root, nil)
-	dir := filepath.Join(root.Dir(), "weapons")
+	dir := weapons.LibraryBuildDir(root.Dir())
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -364,7 +364,7 @@ func TestVehicleRouteFallback(t *testing.T) {
 	if w := get(); w.Code != 200 || w.Body.String() != "vehicle" {
 		t.Fatalf("fallback: %d %q", w.Code, w.Body.String())
 	}
-	dir = filepath.Join(root.Dir(), "weapons")
+	dir = weapons.LibraryBuildDir(root.Dir())
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		t.Fatal(err)
 	}

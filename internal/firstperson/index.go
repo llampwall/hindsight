@@ -19,6 +19,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+
+	"github.com/llampwall/infinite-theater-3d/internal/librev"
 )
 
 // SchemaFirstPerson is the version of the index.json and the GLBs it names, as the view
@@ -58,6 +60,24 @@ import (
 // 21 (feat/fp-flag-pickup, 2026-12-10): rigs bake `relaxed/any/any/any/ready_initial` as action
 // `ready_initial` (the CTF flag's draw, jmad 34bf179a, played at its pickup).
 const SchemaFirstPerson = 21
+
+// LibraryName is the first-person library's folder in the data folder (internal/librev has the layout).
+const LibraryName = "first-person"
+
+// LibraryDir is the folder this build reads the first-person library from.
+func LibraryDir(dataDir string) string { return librev.Dir(dataDir, LibraryName, SchemaFirstPerson) }
+
+// LibraryBuildDir is the folder this build writes the first-person library into, and every rig built
+// on request (weapon_models.go).
+func LibraryBuildDir(dataDir string) string {
+	return librev.BuildDir(dataDir, LibraryName, SchemaFirstPerson)
+}
+
+// LibraryFile is where the library file `name` is read from: a rig built on request is in this
+// revision's folder while the library may still be the old folder's.
+func LibraryFile(dataDir, name string) string {
+	return librev.File(dataDir, LibraryName, SchemaFirstPerson, name)
+}
 
 // EffectMarker is a marker an idle effect emits at, on the rig: its name (StringID, hex), the bone
 // that carries it (its glTF node name), and its position and rotation (quaternion x, y, z, w) in the
@@ -131,7 +151,7 @@ type Index struct {
 // library whose index is absent or unreadable, or that predates the flag (no field), is
 // not partial.
 func FirstPersonLibraryPartial(dataDir string) bool {
-	raw, err := os.ReadFile(filepath.Join(dataDir, "first-person", "index.json"))
+	raw, err := os.ReadFile(filepath.Join(LibraryDir(dataDir), IndexFile))
 	if err != nil {
 		return false
 	}

@@ -78,7 +78,7 @@ func Build(ctx context.Context, opts Options, announce func(string)) (Result, er
 	if !ok {
 		return Result{}, fmt.Errorf("map %q is not installed", opts.Catalog.Map)
 	}
-	dir := filepath.Join(opts.DataDir, "weapons")
+	dir := LibraryBuildDir(opts.DataDir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return Result{}, fmt.Errorf("weapons directory: %w", err)
 	}

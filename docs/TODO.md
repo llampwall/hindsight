@@ -273,6 +273,9 @@ Test match: 491c8ccc (Forge CTF).
 - footage-compare `--in-app` hung in its open step on 2026-12-17 (the match was ready, the script polled `dataset.it3dSceneLoad` with flat CPU for 16 minutes); killed, it left the app's Resolution setting at 1080p and its viewport emulation (restore file `%TEMP%\it3d-footage-compare-restore.json`). Use `theater.mjs compare --video` until it is fixed.
 - GPU memory candidates (rc.8/rc.9 numbers): dropping the sun shadow's `combined` 4096 map (`shadowSplit3d`) saves 128 MB but draws the 14 resting racks every frame, so measure the frame cost first; the post chain's 14 view-size targets (about 21 MB each) may be shared or narrowed; about 12 RGBA8 weapon-library flipbook strips (about 190 MB) should be BC-compressed; two 1024x3018 RGBA float data textures (47 MB each) have no known owner.
 
+- Two builds on one data folder still rebuild over each other's maps, variant layers, vehicles, icons and badges: only the weapon, first-person, Spartan piece and sound libraries are kept per revision (`internal/librev`, `library_dirs.go`). Give the rest the same treatment.
+- Old revision folders of a library are never removed (about 0.6 GB for a sound set). When to clean them up, and whether the folders from before the revisions go too, is Jordan's call.
+
 ## Export and camera scripts
 
 - Film export has not been run end to end since the UI redesign. Run a `.film` export once in the redesigned viewer and file anything broken.
@@ -308,6 +311,7 @@ Test match: 491c8ccc (Forge CTF).
 
 ## App, installer, tools and release
 
+- Release notes for the version after 0.2.11 (move into its `docs/CHANGELOG.md` section when it is written): "If you imported your own sounds with `import-sounds`, import them once more. They are now kept in their own folder and stay in place when the game sounds are extracted again."
 - Heavy-job lock, leftover sweep and PC watcher (`tools/theater/heavyLib.mjs`, `tools/pcwatch`): tried on stand-in processes only, not yet seen on a leftover of the app itself, a real process that ended but will not go, or a graphics driver that hangs.
 - Run as administrator, the app used to get none of its WebView2 browser arguments (no background throttling, the larger shader caches, the debug port): an elevated host ignores the `WEBVIEW2_*` environment overrides (Microsoft's WebView2 security guidance), and the arguments went through `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` only. Fixed 2026-12-18: the vendored window library passes them as an options object, never loads a `WebView2Loader.dll` from the search path (the developer PC had been loading an unrelated SDK's copy), and a failed window creation takes the no-window path with its HRESULT on stderr instead of crashing. Checked on a second PC, elevated, with and without a loader DLL beside the exe: all five default switches and the port are on the browser command line and no loader DLL is loaded. Left: an ERROR_INVALID_STATE creation failure still hangs `embed` (`webview.h`, the retry loop). The `--devtools-port <n>` and `--priority <idle|below|normal|above>` launch flags (for a launcher that passes only an argument list) were used for that check and work.
 - Heavy-job lock, not covered: `click` or `key` pressing something in the app that opens a match loads it without the lock (the page does it, no load is sent through the tool's connection).

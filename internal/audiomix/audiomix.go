@@ -130,13 +130,13 @@ func propertyName(p int) string {
 }
 
 // ManifestStatus reads the manifest in dir: built when it is there and readable, stale when its
-// version is older than ManifestVersion.
+// version is not ManifestVersion, older or newer.
 func ManifestStatus(dir string) (built, stale bool) {
 	m, err := ReadManifest(dir)
 	if err != nil {
 		return false, false
 	}
-	return true, m.Version < ManifestVersion
+	return true, m.Version != ManifestVersion
 }
 
 // ReadManifest reads the manifest in dir.

@@ -25,11 +25,10 @@ import (
 // and the weapon library's reticle_ranges field (current index).
 func writeCoatingIndexWithCoatings(t *testing.T, dataDir, module, stamp string, missing int) {
 	t.Helper()
-	folder, ok := coatingLibraryFolder(module)
+	dir, ok := coatingLibraryBuildDir(dataDir, module)
 	if !ok {
 		t.Fatalf("module %q is not a coating library", module)
 	}
-	dir := filepath.Join(dataDir, folder)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}

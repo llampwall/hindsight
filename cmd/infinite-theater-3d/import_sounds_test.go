@@ -114,7 +114,7 @@ func TestRunImportSounds(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"gunshot_battle_rifle.ogg", filepath.Join("weapons", "gunshot_ma40.ogg")} {
-		path := filepath.Join(soundsDir(data), name)
+		path := filepath.Join(importedSoundsDir(data), name)
 		if _, err := os.Stat(path); err != nil {
 			t.Fatalf("imported %s: %v", path, err)
 		}
