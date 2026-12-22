@@ -235,6 +235,9 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
   // with no clicks. It runs at most once per page load, only when the URL asks, and says each
   // step in its pill (bottom-left), the title, and the console.
   const autoExport = useAutoExport({ matchId, videoExport: capture.videoExport, exportScene })
+  // The film stands still while a clip renders, whatever asks it to play (the countdown's end): its
+  // tick moves the camera script on, and a frame still being drawn on the draw thread took that time.
+  const exporting = !!capture.videoExport && isExportBusy(capture.videoExport.state)
 
   const stepFrames = useCallback(
     (delta: number) => {
@@ -258,12 +261,12 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
   const togglePlay = useCallback(() => {
     if (held) return
     // Pressing play again with a script at its end restarts the script from its first key.
-    if (!playing) {
+    if (!playing && !exporting) {
       const script = scriptPlayback()
       if (script !== null && script.sMs >= script.clock.lengthMs) setScriptPlaybackTime(script.clock.startMs)
     }
     sound.wake(); if (!playing && atPlaybackStart(frameRef.current, startFrame)) sound.intro(); setPlaying((p) => !p)
-  }, [held, playing, startFrame, sound.wake, sound.intro])
+  }, [held, playing, exporting, startFrame, sound.wake, sound.intro])
   useEffect(() => {
     if (!countdownTickRef) return
     countdownTickRef.current = sound.countdownTick
@@ -423,7 +426,7 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
   }, [camera])
 
   // The playback loop lives here (it did in the old PlaybackBar).
-  usePlaybackLoop({ doc, playing, speed, fps, frameRef, setFrame, setPlaying, tick: sound.tick, seek: sound.seek, onEnded: sound.endMatch })
+  usePlaybackLoop({ doc, playing: playing && !exporting, speed, fps, frameRef, setFrame, setPlaying, tick: sound.tick, seek: sound.seek, onEnded: sound.endMatch })
 
   const onScrub = useCallback((next: number) => {
     // The user's own scrub stops a playing camera script.
