@@ -50,6 +50,19 @@ func same(a, b []int) bool {
 	return true
 }
 
+// A job started from outside every session is named by its driver, with all it starts.
+func TestJobIsNamedByItsDriver(t *testing.T) {
+	w := watching(map[int]string{20: `"C:\nodejs\node.exe" "D:\queue\run-queue.mjs"`, 50: `node run-queue.mjs`})
+	w.sessions[40] = "lane-a"
+	w.learn(read(10, p(10, 1, "WmiPrvSE.exe", 1), p(20, 10, "node.exe", 2), p(30, 20, "pwsh.exe", 3), p(31, 30, "decode.exe", 4),
+		p(40, 1, "claude.exe", 1), p(50, 40, "node.exe", 5)))
+	for pid, want := range map[int]string{20: "film decode", 30: "film decode", 31: "film decode", 50: "lane-a"} {
+		if got := w.who(pid); got != want {
+			t.Errorf("who(%d) = %q, want %q", pid, got, want)
+		}
+	}
+}
+
 // The limits are written once for the lock and once here; they are the same numbers.
 func TestLimitsMatchTheLock(t *testing.T) {
 	b, err := os.ReadFile("../theater/heavyLib.mjs")
