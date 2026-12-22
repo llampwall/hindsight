@@ -12,29 +12,33 @@ import (
 	"testing"
 )
 
+// The weapon build makes no vehicle (they are their own job, BuildVehicles), and tailSteps counts
+// every step it announces after the weapon models.
 func TestWeaponsBuildExcludesVehicles(t *testing.T) {
 	f, err := parser.ParseFile(token.NewFileSet(), "library.go", nil, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	found := false
+	found, steps := false, 0
 	for _, d := range f.Decls {
 		fn, ok := d.(*ast.FuncDecl)
-		if !ok || fn.Name.Name != "Build" {
+		if !ok || (fn.Name.Name != "Build" && fn.Name.Name != "readTagFields") {
 			continue
 		}
-		found = true
+		found = found || fn.Name.Name == "Build"
 		ast.Inspect(fn.Body, func(n ast.Node) bool {
 			if c, ok := n.(*ast.CallExpr); ok {
-				if id, ok := c.Fun.(*ast.Ident); ok && id.Name == "buildVehicleModels" {
+				if id, ok := c.Fun.(*ast.Ident); ok && (id.Name == "buildVehicleModels" || id.Name == "BuildVehicles") {
 					t.Error("weapon build still builds vehicles")
+				} else if ok && id.Name == "announce" {
+					steps++
 				}
 			}
 			return true
 		})
 	}
-	if !found || tailSteps != 17 {
-		t.Fatalf("Build found=%v, tailSteps=%d", found, tailSteps)
+	if !found || tailSteps != steps {
+		t.Fatalf("Build found=%v, tailSteps=%d, steps announced=%d", found, tailSteps, steps)
 	}
 }
 
