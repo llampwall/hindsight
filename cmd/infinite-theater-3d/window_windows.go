@@ -128,8 +128,12 @@ func openWindowApp(url string) error {
 		gone := waitWebViewBrowserExit(relaunch.browsers, 20*time.Second)
 		stuck := processesGone(relaunch.gpu, gpuEndWait)
 		closeHandles(relaunch.gpu)
+		appGpuEnding.Lock() // the watch's own wait, for one no longer listed under the browser
+		appGpuEnding.Unlock()
 		if len(stuck) > 0 {
 			gpuProcessStuck(stuck)
+		}
+		if appGpuStuck.Load() {
 			messageBoxText(gpuStuckText)
 			return nil
 		}

@@ -153,6 +153,10 @@ var appGpuStuck atomic.Bool
 // window); openWindowApp then tells the user.
 var appWindowGiveUp atomic.Pointer[func()]
 
+// appGpuEnding is held while a GPU process is being ended and waited for: the page asks for a new
+// window as soon as it loses its context, and none may open before the answer.
+var appGpuEnding sync.Mutex
+
 // onGpuSilence logs the fire and ends the app's own GPU process, after writing a dump of it, unless
 // the page is only busy computing or the relaunch guard would refuse the recovery. A GPU process
 // that outlives its end closes the window.
@@ -196,6 +200,12 @@ func onGpuSilence(now time.Time, s gpuSilence) {
 	} else {
 		log.Printf("app window: GPU process %d dumped to %s", pid, filepath.Base(path))
 	}
+	if appGpuHeartbeat.beatSince(now) {
+		log.Printf("app window: the page answers again, so GPU process %d is left alone", pid)
+		return
+	}
+	appGpuEnding.Lock()
+	defer appGpuEnding.Unlock()
 	gone, err := endProcess(pid, gpuEndWait)
 	switch {
 	case err != nil:

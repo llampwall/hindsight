@@ -18,12 +18,12 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// A child in endWithApp's job ends when its parent is killed by PID, the way agents close the app
-// (the GPU sampler outlived every killed app before the job). The parent and the child are this
-// test binary in TestEndWithAppHelper's modes.
-func TestEndWithAppEndsChildWhenParentIsKilled(t *testing.T) {
-	parent := exec.Command(os.Args[0], "-test.run=^TestEndWithAppHelper$")
-	parent.Env = append(os.Environ(), "IT3D_TEST_ENDWITHAPP=parent")
+// A child in the window's job ends when its parent is killed by PID, as a WebView2 process must when
+// the app is. The parent and the child are this
+// test binary in TestWindowJobParentHelper's modes.
+func TestWindowJobEndsChildWhenParentIsKilled(t *testing.T) {
+	parent := exec.Command(os.Args[0], "-test.run=^TestWindowJobParentHelper$")
+	parent.Env = append(os.Environ(), "IT3D_TEST_WINDOWJOB=parent")
 	parent.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
 	out, err := parent.StdoutPipe()
 	if err != nil {
@@ -57,17 +57,21 @@ func TestEndWithAppEndsChildWhenParentIsKilled(t *testing.T) {
 	}
 }
 
-// Not a test on its own: the parent (starts a sleeper in endWithApp's job, prints its PID, waits)
-// and the sleeper for TestEndWithAppEndsChildWhenParentIsKilled.
-func TestEndWithAppHelper(t *testing.T) {
-	switch os.Getenv("IT3D_TEST_ENDWITHAPP") {
+// Not a test on its own: the parent (starts a sleeper in a window job, prints its PID, waits)
+// and the sleeper for TestWindowJobEndsChildWhenParentIsKilled.
+func TestWindowJobParentHelper(t *testing.T) {
+	switch os.Getenv("IT3D_TEST_WINDOWJOB") {
 	case "parent":
-		child := exec.Command(os.Args[0], "-test.run=^TestEndWithAppHelper$")
-		child.Env = append(os.Environ(), "IT3D_TEST_ENDWITHAPP=sleeper")
+		child := exec.Command(os.Args[0], "-test.run=^TestWindowJobParentHelper$")
+		child.Env = append(os.Environ(), "IT3D_TEST_WINDOWJOB=sleeper")
 		if err := child.Start(); err != nil {
 			os.Exit(1)
 		}
-		if _, err := endWithApp(child.Process); err != nil {
+		job, err := newWindowJob()
+		if err == nil {
+			err = job.hold([]uint32{uint32(child.Process.Pid)})
+		}
+		if err != nil {
 			_ = child.Process.Kill()
 			os.Exit(1)
 		}
