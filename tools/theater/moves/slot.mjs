@@ -5,6 +5,7 @@
 // comment at the top of theater.mjs had it, word for word. `verdict: null` means the move does not
 // prove its result yet (help and the drill print `no proof yet`); `drill: null` is a NO CASE.
 import SLOT_MOVES from './slotMoves.mjs'
+import HEAVY from './heavyMove.mjs'
 
 export default [
   {
@@ -96,4 +97,5 @@ export default [
     legacy: true,
   },
   ...SLOT_MOVES,
+  ...HEAVY,
 ]

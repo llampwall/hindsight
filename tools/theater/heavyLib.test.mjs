@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { giveLock, HEAVY_MOVES, holderIn, inBoth, laneName, leftoversIn, limitsFor, onRig, overLimits, readLock, takeLock, under } from './heavyLib.mjs'
+import { cmdLine, parseRun } from './moves/heavyMove.mjs'
+import { findMove } from './registry.mjs'
+
+const calm = { cpuPct: 10, memFreeGB: 40, memTotalGB: 64, videoFreeGB: 12, videoTotalGB: 16, appVideoGB: 0, stuck: [], procs: [{ pid: 7, ppid: 1, start: 1000 }] }
+const wv = (pid, ppid, start, more = {}) => ({ pid, ppid, start, name: 'msedgewebview2.exe', cmd: '"x" --type=gpu-process --user-data-dir="C:\\u\\AppData\\Local\\infinite-theater-3d\\webview2\\EBWebView"', ...more })
+
+test('overLimits: each limit refuses with its number, and a calm PC passes', () => {
+  assert.deepEqual(overLimits(calm), [])
+  assert.match(overLimits({ ...calm, cpuPct: 94 })[0], /CPU 94% is over 50%/)
+  assert.match(overLimits({ ...calm, memFreeGB: 12 })[0], /12\.0 GB memory free is under 20 GB/)
+  assert.match(overLimits({ ...calm, videoFreeGB: 3 })[0], /3\.0 GB video memory free is under 6 GB/)
+})
+
+test('the video memory of the app the job drives does not count; an unreadable card refuses; no card has no limit', () => {
+  assert.deepEqual(overLimits({ ...calm, videoFreeGB: 3, appVideoGB: 7 }), [])
+  assert.match(overLimits({ ...calm, videoFreeGB: null })[0], /did not answer/)
+  assert.deepEqual(overLimits({ ...calm, videoFreeGB: null, videoTotalGB: null }), [])
+})
+
+test('a process that has ended but is still there refuses every heavy job', () => {
+  assert.match(overLimits({ ...calm, stuck: [{ pid: 9, name: 'msedgewebview2.exe', handles: 761 }] })[0], /PID 9 has ended but is still there \(761 handles\)/)
+})
+
+test('a small PC gets limits it can meet', () => {
+  assert.equal(limitsFor({ memTotalGB: 64, videoTotalGB: 16 }).freeMemGB, 20)
+  assert.ok(limitsFor({ memTotalGB: 16, videoTotalGB: 8 }).freeMemGB < 6)
+  assert.equal(limitsFor({ memTotalGB: 16, videoTotalGB: 8 }).freeVideoGB, 3)
+})
+
+test('holderIn: gone with its process, on a reused PID or past its hand-taken end; its wrapped command still holds', () => {
+  const l = { token: 't', pid: 7, start: 1000 }
+  assert.equal(holderIn(l, calm.procs), l)
+  assert.equal(holderIn(l, []), null)
+  assert.equal(holderIn(l, [{ pid: 7, start: 90000 }]), null)
+  assert.equal(holderIn({ ...l, until: new Date(5000).toISOString() }, calm.procs, 6000), null)
+  const job = { ...l, job: { pid: 8, start: 2000 } }
+  assert.equal(holderIn(job, [{ pid: 8, start: 2000 }]), job)
+  // The wrapper and the command's shell killed, what the shell started still running.
+  assert.equal(holderIn(job, [{ pid: 9, ppid: 8, start: 2500 }]), job)
+  assert.equal(holderIn(job, [{ pid: 9, ppid: 8, start: 100 }]), null)
+})
+
+test('under: an inherited token, or the session that took it by hand; never another session, nor the same one beside its own running move', () => {
+  assert.equal(under({ token: 't', pid: 7 }, { THEATER_HEAVY: 't' }), true)
+  assert.equal(under({ token: 't', pid: 7, hand: true }, { CLAUDE_PID: '7' }), true)
+  assert.equal(under({ token: 't', pid: 7, hand: true }, { CLAUDE_PID: '8' }), false)
+  assert.equal(under({ token: 't', pid: 7 }, { CLAUDE_PID: '7' }), false)
+  assert.equal(under(null, {}), false)
+})
+
+test('takeLock: one holder; the next is refused by name; many at once give one winner; give frees it', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'heavy-'))
+  const file = path.join(dir, 'heavy.json')
+  try {
+    const me = (lane) => ({ lane, what: 'check', pid: 7, start: 1000 })
+    const got = await Promise.all(['a', 'b', 'c', 'd'].map((l) => takeLock(file, me(l), calm)))
+    const won = got.filter((g) => g.lock)
+    assert.equal(won.length, 1)
+    assert.match(got.find((g) => g.refused).refused, new RegExp(`a heavy job is running: ${won[0].lock.lane}: check since`))
+    assert.equal(giveLock(file, 'another token'), false)
+    assert.equal(giveLock(file, won[0].lock.token), true)
+    assert.equal(readLock(file), null)
+    assert.match((await takeLock(file, me('a'), { ...calm, cpuPct: 99 })).refused, /too busy: CPU 99%/)
+    assert.equal(readLock(file), null)
+    // A holder whose process is gone is taken over, and named.
+    await takeLock(file, me('a'), calm)
+    const over = await takeLock(file, { ...me('b'), pid: 8 }, { ...calm, procs: [{ pid: 8, start: 1 }] })
+    assert.equal(over.gone.lane, 'a')
+  } finally { fs.rmSync(file, { force: true }); fs.rmdirSync(dir) }
+})
+
+test('leftoversIn: only WebView2 of the app whose app is gone', () => {
+  const app = { pid: 10, ppid: 1, start: 100, name: 'hindsight.exe', cmd: '' }
+  const open = [app, wv(11, 10, 200), wv(12, 11, 300)]
+  assert.deepEqual(leftoversIn(open), [])
+  assert.deepEqual(leftoversIn(open.slice(1)).map((p) => p.pid), [11, 12])
+  // Another program under the app's name or not: a living host keeps its children.
+  assert.deepEqual(leftoversIn([{ ...app, name: 'review-build.exe' }, ...open.slice(1)]), [])
+  // The host's PID now belongs to a younger process.
+  assert.deepEqual(leftoversIn([{ ...app, name: 'notepad.exe', start: 90000 }, ...open.slice(1)]).map((p) => p.pid), [11, 12])
+  // Another program's WebView2, and one that has already ended.
+  assert.deepEqual(leftoversIn([wv(11, 10, 200, { cmd: '--user-data-dir="C:\\u\\Other\\EBWebView"' }), wv(13, 10, 200, { exited: true })]), [])
+})
+
+test('inBoth pairs by PID and start time', () => {
+  assert.deepEqual(inBoth([{ pid: 1, start: 0 }, { pid: 2, start: 0 }], [{ pid: 1, start: 90000 }, { pid: 2, start: 10 }]).map((p) => p.pid), [2])
+})
+
+test('a rig run is told by its runs folder; the lane by its flag or variable', () => {
+  assert.equal(onRig('/r/wt/repo', (p) => p === path.join(path.resolve('/r'), '.rig-runs')), true)
+  assert.equal(onRig('/r/wt/repo', () => false), false)
+  assert.equal(laneName('a', { THEATER_LANE: 'b' }), 'a')
+  assert.equal(laneName(null, { THEATER_LANE: 'b' }), 'b')
+})
+
+test('heavy run: its options end at the command, whose own flags stay', () => {
+  assert.deepEqual(parseRun(['--wait', '60', '--', 'npx', 'vitest', '--port', '3']), { waitS: 60, lane: null, command: ['npx', 'vitest', '--port', '3'] })
+  assert.deepEqual(parseRun(['go', 'test', '-run', 'A|B']).command, ['go', 'test', '-run', 'A|B'])
+  assert.match(parseRun(['--wait', '5']).error, /needs a command/)
+  assert.equal(cmdLine(['go', 'test', '-run', 'A|B', 'x y']), 'go test -run "A|B" "x y"')
+})
+
+test('every heavy move is a move', () => {
+  assert.deepEqual(HEAVY_MOVES.filter((n) => !findMove(n)), [])
+})

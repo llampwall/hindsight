@@ -11,7 +11,10 @@
 // an error at once.
 //
 // Exit codes: 0 ready; 2 the page reported an error; 3 stalled (no state change for --stall s);
-// 4 timed out (--timeout s); 5 no app on the CDP port; 6 the build does not publish __it3dState.
+// 4 timed out (--timeout s); 5 no app on the CDP port; 6 the build does not publish __it3dState;
+// 10 another heavy job runs, or this PC is over its limits.
+// A load is a heavy job: it takes the PC's lock first (tools/theater/heavyLib.mjs; exit 10).
+import { heavyGate } from './theater/heavyLib.mjs'
 import { MATCH_LIST, resolveId } from './theater/idLib.mjs'
 
 const args = process.argv.slice(2)
@@ -27,6 +30,8 @@ if (!matchId || !/^[0-9a-f-]+$/i.test(matchId)) {
   console.error('usage: node tools/open-match.mjs <matchId> [--port 9333] [--timeout 900] [--stall 180]')
   process.exit(1)
 }
+
+await heavyGate({ name: 'open', args: [matchId], port, dir: import.meta.dirname })
 
 // A just-launched app opens its port a few seconds in: wait up to --wait s for it.
 const waitS = opt('wait', 30)
