@@ -84,12 +84,13 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 | `console` | `[seconds]` | the page's exceptions and console errors over some seconds, grouped | no proof yet | NO CASE |
 | `nodes` | `<id> [...]` | the elements behind DOM node ids from a trace: tag, class, size, paint effects | no proof yet | NO CASE |
 
-## slot: the app itself: open, install, close, priority, builds
+## slot: the app itself: open, install, launch, close, priority, builds
 
 | move | args | does | verdict | drill |
 | --- | --- | --- | --- | --- |
 | `open` | `<matchId> [--quality <standard\|high\|saved>] [--my-settings]` | opens a match through tools/open-match.mjs and returns when it is ready | open-match.mjs reads window.__it3dState: exit 0 ready, 2 error, 3 stalled, 4 timed out, 5 no app on the port, 7 the page opened at another map quality than --quality (6: a build that cannot choose) | NO CASE |
-| `install` | `<exe> [--match <id>] [--quality <standard\|high\|saved>] [--my-settings] [--priority <idle\|below\|normal\|above>]` | closes the installed app, swaps the exe in dist (old to .exe~), launches it at BelowNormal and waits for its rebuilds | exit 3 the old app or its ports still busy after 30 s, 2 the new app exited before its port opened, 4 no port 60 s after launch; then waits for the build queue as builds does | NO CASE |
+| `install` | `<exe> [--data <folder>] [--match <id>] [--quality <standard\|high\|saved>] [--my-settings] [--priority <idle\|below\|normal\|above>]` | closes the installed app, swaps the exe in dist (old to .exe~), launches it at BelowNormal and waits for its rebuilds | prints the data folder; exit 1 (nothing closed) when that is the user's own and --data did not name it, 3 the old app or its ports still busy after 30 s, 2 the new app exited before its port opened, 4 no port 60 s after launch; then waits for the build queue as builds does | NO CASE |
+| `launch` | `[<exe>] [--data <folder>] [--ignore <pid>[,<pid>]] [--match <id>] [--quality <standard\|high\|saved>] [--my-settings] [--priority <idle\|below\|normal\|above>]` | starts an exe where it lies (default dist\hindsight.exe) as install does, copying and closing nothing; refuses while another app is open | prints the data folder and the PID; exit 1 no such exe or the data folder is the user's own and --data did not name it, 2 the process table could not be read or the app exited before its port opened, 3 an app is open (its PID and path) or the ports are busy after 30 s, 4 no port 60 s after launch; then waits for the build queue as builds does | NO CASE |
 | `builds` |  | waits until the app's build queue is idle, printing each change | no proof yet | app |
 | `close` | `[--force] [--pid <n>]` | closes the whole process tree of the app on the dev port (graceful, else by PID), never mid-load without --force | refuses (nonzero) while the page reports a load in progress or does not answer; after the close, names every PID still running | NO CASE |
 | `priority` | `<idle\|below\|normal\|above>` | sets a Windows priority class on the whole tree of the app on the dev port, printing each PID, name and new class | no proof yet | NO CASE |
@@ -547,6 +548,19 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
                                                       the match
 ```
 
+### launch
+
+```
+  node tools/theater.mjs launch [<exe>]               list the running apps and refuse while one is open
+                                                      (--ignore <pid> starts beside it: its ports must not be
+                                                      the ones this app needs), then start the exe with the
+                                                      dev port at BelowNormal priority, wait for its rebuilds
+                                                      and, with --match, open the match. For a build that is
+                                                      already where it should run; a new one for dist: install
+      --data <folder>  the data folder, for install too. Without it the app's own order: IT3D_DATA_DIR,
+      the checkout the exe is in, the user's own folder, which is refused unless named.
+```
+
 ### builds
 
 ```
@@ -616,7 +630,7 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
   node tools/theater.mjs heavy give                   gives back the one this session took
       Limits: CPU at most 50%, at least 20 GB memory and 8 GB video memory free (the app a move
       drives does not count against the video memory; a smaller PC gets smaller ones).
-      These moves take it themselves: install, open, reload-with, readycheck, compare, clip, record, autoexport, check, lab, defaults on, an eval that
+      These moves take it themselves: install, launch, open, reload-with, readycheck, compare, clip, record, autoexport, check, lab, defaults on, an eval that
       loads the page, tools/open-match.mjs, and every other move whose help says heavy.
       run --no-gpu: the command draws nothing, so video memory an open app holds does not stop it;
       said by itself for check and for node --test, vitest, tsc, go test, go build and go vet.

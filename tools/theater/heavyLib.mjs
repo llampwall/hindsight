@@ -39,7 +39,7 @@ import { descendantPids, findHostPid } from '../priorityLib.mjs'
 /** Over any of these no heavy job starts. The only settings there are. */
 export const LIMITS = { cpuPct: 50, freeMemGB: 20, freeVideoGB: 8 }
 /** The core moves that take the lock, whatever their words (registry.mjs; a move's own `heavy` adds to these). */
-export const HEAVY_MOVES = ['install', 'open', 'reload-with', 'readycheck', 'compare', 'clip', 'record', 'autoexport', 'check', 'lab']
+export const HEAVY_MOVES = ['install', 'launch', 'open', 'reload-with', 'readycheck', 'compare', 'clip', 'record', 'autoexport', 'check', 'lab']
 export const HEAVY_EXIT = 10
 /** A lock taken by hand ends by itself after this long. */
 export const HAND_MINUTES = 30
