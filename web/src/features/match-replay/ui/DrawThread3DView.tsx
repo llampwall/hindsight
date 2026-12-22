@@ -230,7 +230,8 @@ export const DrawThread3DView = memo(function DrawThread3DView({
   }, [])
 
   // The HUD, mounted from the warm-up on in its real slot (`hudMountWarm`): its light held until ready,
-  // its film frame the follow's first living one.
+  // its film frame the follow's first living one. From ready on it reads the frame of the last picture drawn,
+  // so it shows the picture's own moment and renders once a picture (an unchanged frame renders nothing).
   const hudGuard = useMemo(() => guardHudScene(sceneRef), [matchId]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (ready) hudGuard.release() }, [ready, hudGuard])
   const hudMounted = ready || (load.kind === 'loading' && (load.phase === 'warmup' || load.phase === 'first-frame'))
@@ -241,7 +242,8 @@ export const DrawThread3DView = memo(function DrawThread3DView({
   const hudFrameRef = useMemo(() => ({
     get current(): number {
       const frame = frameRef.current ?? 0
-      return readyRef.current || !pov ? frame : hudWarmFrame(lives.get(pov), frame)
+      if (readyRef.current) return clientRef.current?.frame?.film ?? frame
+      return pov ? hudWarmFrame(lives.get(pov), frame) : frame
     },
   }) as RefObject<number>, [frameRef, lives, pov])
 
