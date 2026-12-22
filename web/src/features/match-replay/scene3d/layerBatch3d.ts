@@ -40,7 +40,7 @@ import * as THREE from 'three'
 // three r170's per-draw program check of a BatchedMesh, made to agree with its program (workaround).
 import './batchedColorTexture3d'
 import { motionNodeOf } from './mapMotion3d'
-import { BACK_FACE_NAME } from './backFaces3d'
+import { BACK_FACE_NAME, backIndexOf } from './backFaces3d'
 import { shareShadowDepth } from './bodyShadow3d'
 import { isMergedMaterial } from './layeredArrays3d'
 import { LevelBatch } from './levelBatch3d'
@@ -161,10 +161,12 @@ function attributeSignature(g: THREE.BufferGeometry, names: readonly string[]): 
 
 /**
  * compactGeometry: a geometry holding only the vertices `g`'s index references, with the attributes
- * `names` (same item size, type and normalization), its index renumbered.
+ * `names` (same item size, type and normalization), its index renumbered. `index`: the index to
+ * read, when the geometry's own array has left the CPU (`indexRelease3d`: read, it would give one
+ * vertex at NaN, which draws nothing).
  */
-export function compactGeometry(g: THREE.BufferGeometry, names: readonly string[]): THREE.BufferGeometry {
-  const index = g.index as THREE.BufferAttribute
+export function compactGeometry(g: THREE.BufferGeometry, names: readonly string[], index = g.index as THREE.BufferAttribute): THREE.BufferGeometry {
+  if (index.array.length === 0 && index.count > 0) console.error(`3D replay: a released draw index was read to build a batch (${index.count} entries); it draws nothing`)
   const remap = new Map<number, number>()
   const order: number[] = []
   const out = new Uint32Array(index.count)
@@ -239,7 +241,7 @@ export function batchLayer(root: THREE.Object3D): LayerBatches {
       for (const { mesh, names } of members) {
         if (geometries.has(mesh.geometry)) continue
         const key = `${mesh.geometry.uuid}|${names.join(',')}`
-        const c = compacted.get(key) ?? compacted.set(key, compactGeometry(mesh.geometry, names)).get(key)!
+        const c = compacted.get(key) ?? compacted.set(key, compactGeometry(mesh.geometry, names, (first.name === BACK_FACE_NAME ? backIndexOf(mesh) : mesh.geometry.index) as THREE.BufferAttribute)).get(key)!
         geometries.set(mesh.geometry, c)
       }
       let vertices = 0

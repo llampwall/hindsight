@@ -2,7 +2,7 @@
 import * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
 
-import { BACK_FACE_NAME } from './backFaces3d'
+import { BACK_FACE_NAME, buildBackFaces } from './backFaces3d'
 import { batchCulling, batchLayer, compactGeometry, fogCullDistance, kindOf, LAYER_BATCH_NAME } from './layerBatch3d'
 import { LevelBatch } from './levelBatch3d'
 import { applyForce, cullUnits, mapCullState, unitBounds, withMainScenePass } from './mapCull3d'
@@ -92,6 +92,35 @@ describe('layerBatch3d', () => {
     expect(Array.from(n.array.slice(0, 3))).toEqual([0, 64, -127])
   })
 
+  it('batches a cached layer again with the back faces whole after their index left the CPU', () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const root = new THREE.Group()
+      const { position, uv } = buffers()
+      const plain = new THREE.MeshStandardMaterial()
+      const surfaces = [place(root, sharedGeometry(position, uv, 0, 4), plain, 0), place(root, sharedGeometry(position, uv, 12, 2), plain, 10)]
+      const backs = buildBackFaces(root, surfaces, () => {})
+      const backPositions = () => {
+        const layer = batchLayer(root)
+        const batch = layer.meshes.find((m) => m.name === BACK_FACE_NAME)!
+        const out = Array.from(batch.geometry.getAttribute('position').array)
+        layer.dispose()
+        return out
+      }
+      const first = backPositions()
+      // What three does right after each back's index is uploaded, between two matches on the same layer.
+      for (const m of backs.meshes) m.geometry.index!.onUploadCallback()
+      expect(backs.meshes[0].geometry.index!.array.length).toBe(0)
+      const second = backPositions()
+      expect(first.every(Number.isFinite)).toBe(true)
+      expect(second).toEqual(first)
+      expect(error).not.toHaveBeenCalled()
+    } finally {
+      info.mockRestore()
+      error.mockRestore()
+    }
+  })
   it('tells batches from instanced meshes by the material', () => {
     expect(kindOf(new THREE.MeshStandardMaterial(), false)).toBe('batch')
     const classic = new THREE.MeshStandardMaterial()
