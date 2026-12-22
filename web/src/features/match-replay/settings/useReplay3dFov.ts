@@ -17,6 +17,9 @@ function isGameFov(value: number): boolean {
   return value >= GAME_FOV_MIN && value <= GAME_FOV_MAX
 }
 
+/** The field of view in use now: the stored one, else the default. */
+export const currentGameFov = (): number => readStoredNumber(FOV_KEY, GAME_FOV_DEFAULT, isGameFov)
+
 export interface Replay3dFov {
   /** The game's field of view setting, in degrees (the camera's horizontal angle at 4:3). */
   fov: number
@@ -24,7 +27,7 @@ export interface Replay3dFov {
 }
 
 export function useReplay3dFov(): Replay3dFov {
-  const [fov, setFovState] = useState(() => readStoredNumber(FOV_KEY, GAME_FOV_DEFAULT, isGameFov))
+  const [fov, setFovState] = useState(currentGameFov)
   // The subscription makes the key shareable: the drawer's slider and the 3D view move together.
   useEffect(() => subscribePreference(FOV_KEY, (raw) => {
     const value = Number(raw)

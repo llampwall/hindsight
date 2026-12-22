@@ -39,6 +39,8 @@ it('holds the server watch, records a long frame with its film time and causes, 
   expect(freeze).toMatchObject({ id: `${w.id}-1`, epochMs: 1_001_064, frames: 1, filmMs: 1667, seek: false })
   expect(freeze.ms).toBeCloseTo(3016, 0)
   expect(freeze.causes).toEqual(['1 late link 2400 ms', 'late pool fx/plasma'])
+  // The settings it ran on; no renderer here, so no canvas size.
+  expect(freeze.view).toEqual({ resolution: 'native', fov: 108, appDefaults: false, width: null, height: null })
   w.dispose()
   expect(posts.at(-1)).toMatchObject({ path: '/api/freezes/watch', body: { id: w.id, end: true }, keepalive: true })
 })
