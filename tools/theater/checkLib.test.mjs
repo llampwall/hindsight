@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { changedFiles, checkCode, checkTable, chunkArgs, classify, commandsFor, dataRoots, docsOutcome, failedNodeTests, findGatedInput, findingsMissing, GATED_GROUPS, gatedPlan, goAbsentReason, goConstInt, goPackages, goTestsOf, leadingVersion, lockfileDisagreement, nodeTestFiles, parseSkip, resolveBase, sameText, skipReason, STEPS, treeLeftovers, vitestFiles, writeIfChanged } from './checkLib.mjs'
+import { changedFiles, checkCode, checkTable, chunkArgs, classify, commandsFor, dataRoots, docsOutcome, failedNodeTests, findGatedInput, findingsMissing, GATED_GROUPS, gatedPlan, goAbsentReason, goConstInt, goPackages, goRan, goTestsOf, leadingVersion, lockfileDisagreement, nodeTestFiles, parseSkip, resolveBase, sameText, skipReason, STEPS, treeLeftovers, vitestFiles, writeIfChanged } from './checkLib.mjs'
 
 /** A fake git: <answers> maps an argv joined by spaces to its stdout; anything else exits 1. */
 const fakeGit = (answers) => (args) => {
@@ -374,4 +374,10 @@ test('goTestsOf: the tests of the changed test files, per package; a tagged file
   const c = classify(goFiles)
   const runs = commandsFor('go', { c, goMods, goTests: got.tests, goOut: 'T' }).filter((x) => x.args[0] === 'test')
   assert.deepEqual(runs.map((x) => [x.cwd, ...x.args]), [['', 'test', './cmd/app', '-run', '^(TestOne|TestTwo)$', '-count=1'], ['third_party/x', 'test', './lib', '-run', '^(TestThree)$', '-count=1']])
+})
+
+test('goRan: a run whose names matched nothing ran no test, though go says ok', () => {
+  assert.equal(goRan('ok  \tx/y\t0.5s\n'), true)
+  assert.equal(goRan('ok  \tx/y\t0.5s [no tests to run]\n?   \tx/z\t[no test files]\n'), false)
+  assert.equal(goRan('ok  \tx/y\t0.5s [no tests to run]\nok  \tx/z\t0.1s\n'), true)
 })

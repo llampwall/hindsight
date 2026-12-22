@@ -283,6 +283,9 @@ export function gatedPlan(group, { found, fileVersion = null, codeVersion = null
  * `args` are what is spawned; a .cmd is run through `cmd.exe /d /s /c` by the caller (Node will
  * not spawn a .cmd directly). Paths in args are relative to cwd.
  */
+/** Whether a `go test` run's output shows a package that ran a test: a name that matches none still ends in ok. */
+export const goRan = (out) => /^ok\s(?!.*\[no tests to run\])/m.test(out)
+
 /**
  * The tests in the changed Go test files, one entry per package: { tests: [{ module, pkg, names }],
  * left: [files whose build tag (game files, research) a check does not set] }. <read>(rel) is a file's text.

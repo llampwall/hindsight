@@ -14,7 +14,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { takeOpt } from '../toolMoves.mjs'
-import { changedFiles, checkCode, checkTable, treeLeftovers, classify, commandLine, commandsFor, dataRoots, docsOutcome, failedNodeTests, findGatedInput, findingsMissing, GATED_GROUPS, gatedPlan, goAbsentReason, goConstInt, goPackages, goTestsOf, leadingVersion, LOCKFILE_CHECK, lockfileDisagreement, nodeTestFiles, parseSkip, resolveBase, sameText, skipReason, STEPS, tail } from '../checkLib.mjs'
+import { changedFiles, checkCode, checkTable, treeLeftovers, classify, commandLine, commandsFor, dataRoots, docsOutcome, failedNodeTests, findGatedInput, findingsMissing, GATED_GROUPS, gatedPlan, goAbsentReason, goConstInt, goPackages, goRan, goTestsOf, leadingVersion, LOCKFILE_CHECK, lockfileDisagreement, nodeTestFiles, parseSkip, resolveBase, sameText, skipReason, STEPS, tail } from '../checkLib.mjs'
 
 const USAGE = 'check [--base <ref>] [--go-run \'<test names>\'] [--skip tsc,vitest,docs,node,go] [--committed] [--keep-docs]'
 
@@ -183,12 +183,14 @@ export default [
         const before = step === 'docs' ? (fs.existsSync(docsFile) ? fs.readFileSync(docsFile, 'utf8') : null) : null
         const cmds = commandsFor(step, { c, goMods, goRun, goTests: own.tests, testFiles, goOut, node: process.execPath, gated })
         let failed = null
+        let tested = false
         console.log(`\n== ${step}`)
         if (step === 'vitest') for (const g of gated) console.log(`  ${g.line}${g.run ? `: ${Object.entries(g.env).map(([k, v]) => `${k}=${v}`).join(' ')}` : ''}`)
         for (const cmd of cmds) {
           console.log(`> ${commandLine(cmd)}`)
           const r = runCommand(root, cmd)
           for (const l of tail(r.out)) console.log(`  ${l}`)
+          if (step === 'go' && cmd.args[0] === 'test') tested ||= goRan(r.out)
           if (r.code !== 0) {
             failed = `${cmd.label} exit ${r.code}`
             const bad = cmd.label === 'node --test' ? failedNodeTests(r.out) : []
@@ -216,7 +218,7 @@ export default [
         }
         if (step === 'go') {
           const pkgs = goMods.flatMap((m) => m.pkgs.map((p) => (m.module ? `${m.module}:${p}` : p)))
-          if (!failed) why = `${goRun ? `tests -run ${goRun}` : own.tests.length ? `${own.tests.reduce((n, t) => n + t.names.length, 0)} test(s) from the changed test files` : 'built and vetted, NO TESTS RUN (name them: --go-run <names>)'}; ${pkgs.join(' ')}`
+          if (!failed) why = `${!tested ? `built and vetted, NO TESTS RUN (${goRun ? `none is named ${goRun}` : 'name them: --go-run <names>'})` : goRun ? `tests -run ${goRun}` : own.tests.length ? `${own.tests.reduce((n, t) => n + t.names.length, 0)} test(s) from the changed test files` : ''}; ${pkgs.join(' ')}`
           if (!failed && own.left.length) why += `; not run, they need a build tag: ${own.left.join(', ')}`
           const decoding = goMods.flatMap((m) => m.decoding)
           // On a merge the commits it brings in carry their own trailers: only those without one count.
@@ -232,7 +234,7 @@ export default [
             why += merged ? `; ${missing.length} merged commit(s) lack a Library-Finding: trailer` : '; needs a Library-Finding: trailer'
           }
         }
-        rows.push({ step, result: failed ? 'FAIL' : step === 'go' && !goRun && !own.tests.length ? 'BUILT' : 'PASS', ms: Date.now() - t0, why })
+        rows.push({ step, result: failed ? 'FAIL' : step === 'go' && !tested ? 'BUILT' : 'PASS', ms: Date.now() - t0, why })
         if (step === 'vitest') rows.push(...gatedNotes)
       }
       // The tree as the check found it: a zero-byte file a step left is removed, anything else FAILs.

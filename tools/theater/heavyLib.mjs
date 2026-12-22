@@ -102,7 +102,7 @@ export function holderIn(lock, procs, now = Date.now()) {
   return runs(lock, procs) || jobRuns(lock.job, procs) ? lock : null
 }
 
-export const holderPhrase = (l) => `${l.lane}: ${l.what} since ${new Date(l.since).toLocaleTimeString('en-US')} (PID ${l.job?.pid ?? l.pid}${l.until ? `, by hand until ${new Date(l.until).toLocaleTimeString('en-US')}` : ''})`
+export const holderPhrase = (l) => `${l.lane}: ${l.what}${l.noGpu ? ' (no GPU)' : ''} since ${new Date(l.since).toLocaleTimeString('en-US')} (PID ${l.job?.pid ?? l.pid}${l.until ? `, by hand until ${new Date(l.until).toLocaleTimeString('en-US')}` : ''})`
 
 /** Whether this process already runs under the lock: it inherited the token, or its session holds it by hand (pure). */
 export function under(lock, env = process.env) {
