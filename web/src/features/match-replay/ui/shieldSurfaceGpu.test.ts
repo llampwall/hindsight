@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 
 import type { Prepared } from './shieldLightPaint'
-import { freshQUniform, SHIELD_SURFACE_RECT, setQUniform, shieldSurfaceCapable, shieldSurfaceSize, shieldSurfaceTexcoords } from './shieldSurfaceGpu'
+import { freshQUniform, SHIELD_SURFACE_RECT, setQUniform, shieldSurfaceCapable, shieldSurfaceSize, shieldSurfaceTexcoords, warpShieldSurfaceThree } from './shieldSurfaceGpu'
 
 describe('shieldSurfaceGpu', () => {
   it('covers the whole view with a fixed UV rect', () => {
@@ -89,5 +90,26 @@ describe('shieldSurfaceGpu', () => {
     expect(sy).toBeCloseTo((50 * 2) / 150)
     expect(ox).toBe(0)
     expect(oy).toBe(0)
+  })
+
+  it('bends the bar onto the whole view: both sides of the mesh, and the target\'s own viewport at any pixel ratio', () => {
+    // No shield bar was drawn 2026-12-19 to 12-22: the mesh was culled whole, and the viewport was the
+    // canvas's (scaled by the pixel ratio a second time), the bar above the target's top.
+    let bound: THREE.WebGLRenderTarget | null = null
+    const drawn: { side: THREE.Side; viewport: number[]; size: number[] }[] = []
+    const renderer = {
+      domElement: { width: 1920, height: 1080 }, autoClear: true,
+      getRenderTarget: () => bound,
+      // As three does: binding a target applies the target's viewport, setViewport the canvas's.
+      setRenderTarget: (t: THREE.WebGLRenderTarget | null) => { bound = t },
+      setViewport: (...v: unknown[]) => { if (bound) throw new Error(`the canvas's viewport over a target: ${String(v)}`) },
+      getScissor: () => {}, getViewport: () => {}, getClearColor: () => {}, getClearAlpha: () => 0, getScissorTest: () => false,
+      setScissor: () => {}, setScissorTest: () => {}, setClearColor: () => {}, clear: () => {},
+      render: (mesh: THREE.Mesh) => { drawn.push({ side: (mesh.material as THREE.Material).side, viewport: bound!.viewport.toArray(), size: [bound!.width, bound!.height] }) },
+    } as unknown as THREE.WebGLRenderer
+    const source = new THREE.WebGLRenderTarget(700, 170)
+    const warp = { scale: [0.98, 1, 0.44], center: [0, 0, 1], offset: [0, 0, 0.86] } as unknown as Parameters<typeof warpShieldSurfaceThree>[5]
+    expect(warpShieldSurfaceThree(renderer, source, { x: 1354, y: -24, w: 1132, h: 272 }, 686, 165, warp, 1550, 872)).not.toBeNull()
+    expect(drawn).toEqual([{ side: THREE.DoubleSide, viewport: [0, 0, 1920, 1080], size: [1920, 1080] }])
   })
 })

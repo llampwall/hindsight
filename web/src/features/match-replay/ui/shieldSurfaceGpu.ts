@@ -524,6 +524,9 @@ function warpPassOf(): { material: THREE.RawShaderMaterial & { uniforms: WarpUni
       depthTest: false,
       depthWrite: false,
       blending: THREE.NoBlending,
+      // The mesh runs down the HUD canvas, so on screen its triangles wind clockwise: one-sided, all of
+      // them were culled and the surface stayed empty (no shield bar, 2026-12-19 to 12-22).
+      side: THREE.DoubleSide,
     }) as THREE.RawShaderMaterial & { uniforms: WarpUniforms }
     warpCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1)
   }
@@ -617,9 +620,11 @@ export function warpShieldSurfaceThree(renderer: THREE.WebGLRenderer, source: TH
   const target = warpTargetOf(renderer, size.width, size.height)
   const saved = saveRendererState(renderer)
   try {
+    // The target's own viewport, in its texels: `renderer.setViewport` is the canvas's, scaled by the pixel
+    // ratio, and put the bar above the target's top at any ratio over 1.
+    target.viewport.set(0, 0, size.width, size.height)
     renderer.setRenderTarget(target)
     renderer.setScissorTest(false)
-    renderer.setViewport(0, 0, size.width, size.height)
     renderer.autoClear = false
     renderer.setClearColor(0x000000, 0)
     renderer.clear(true, false, false)
@@ -755,7 +760,6 @@ function bloomFromTexture(renderer: THREE.WebGLRenderer, srcTex: THREE.Texture, 
   const saved = saveRendererState(renderer)
   try {
     renderer.setScissorTest(false)
-    renderer.setViewport(0, 0, W, H)
     renderer.autoClear = false
     // The curve, into `curve`.
     renderer.setRenderTarget(targets.curve)
@@ -937,9 +941,9 @@ export function composeShieldSurface(renderer: THREE.WebGLRenderer, region: Canv
     const src = exactTarget(renderer, 'bloomSource', bw, bh)
     const saved = saveRendererState(renderer)
     try {
+      src.viewport.set(0, 0, bw, bh)
       renderer.setRenderTarget(src)
       renderer.setScissorTest(false)
-      renderer.setViewport(0, 0, bw, bh)
       renderer.autoClear = false
       const { material, quad } = sourcePass()
       material.uniforms.u_bar.value = bar.texture
@@ -972,7 +976,6 @@ export function warmShieldSurfaceSource(renderer: THREE.WebGLRenderer): void {
   try {
     renderer.setRenderTarget(src)
     renderer.setScissorTest(false)
-    renderer.setViewport(0, 0, 4, 4)
     renderer.autoClear = false
     const { material, quad } = sourcePass()
     material.uniforms.u_bar.value = exactTarget(renderer, 'warmBar', 4, 4).texture
