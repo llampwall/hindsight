@@ -611,7 +611,7 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
   node tools/theater.mjs slot                         who holds the app slot, since when, and its last history
   node tools/theater.mjs slot take <lane> [--note <text>] [--steal <reason>]
                                                       take it for <lane> (or --lane, or $env:THEATER_LANE), on the
-                                                      app on the dev port (its host PID kept: the slot frees itself
+                                                      app on the dev port (its host PID and start kept: it frees itself
                                                       when that app exits); refuses while another lane holds it
   node tools/theater.mjs slot give [<lane>]           give it back (only the holder)
   Every move marked `drives` exits 9 naming the holder while another lane holds the slot, and
