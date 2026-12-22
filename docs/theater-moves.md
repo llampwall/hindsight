@@ -22,7 +22,7 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 | move | args | does | verdict | drill |
 | --- | --- | --- | --- | --- |
 | `look` | `<subject> [--at <s\|mm:ss\|ledger id>] [--from side\|above\|behind\|front\|x,y,z] [--dist <u>] [--lens <n>mm\|<n>deg[,...]] [--shooter] [--out <file.jpg>] [--dead-ok] \| --places \| ui:<name\|selector> --out <file.jpg> \| hud:<element> --out <file.jpg>` | points the free camera at a subject (ledger id, player, plate, weapon, path stretch, shooter, point, points, map object, callout, objective zone, or a two-shot a+b) from a pose with a clear sight | exit 7 with the named reasons unless, judged after the frame is drawn, the sight is clear both ways, the camera is not inside or against a surface, a floor lies within 15 u below, every subject point is in frame and the subject fills 15 to 85% of the view along its tighter axis (max of width and height shares; a two-shot: the pair's union in that band, each subject in frame and at least 3%; a path at every sample, a plate within 10 u; --lens set on the free camera, read back, restored after; a --lens ladder a,b,c tries every pose at each lens in order and is judged in the chosen one, the lens: chose line names it, read back on the camera, exit 7 when it did not take and exit 6 on a build without the ladder); a dead player is exit 7 without --dead-ok, and with it the framed: line names his drawn body (corpseAt) or, on a page without corpseAt, the death spot; a missing callout or objective is exit 2 naming what there is; the guarantees line names each one held or broken; a ui: crop is exit 7 unless the element is shown (checkVisibility), has a size, lies at least half inside the viewport and is its own hit at its center (or, taking no pointer events, its ancestor's or the 3D view's), exit 2 when absent; a hud: crop the same, and exit 7 unless the view is first person on a followed player; a subject kind the build's look does not list (__it3dPlayer.lookSubjects; an older build without the list resolves ledger ids, players, plates, weapons, paths, points and map objects) is exit 6 naming it, and the drill counts that as skipped | match |
-| `goto` | `<x> <y> <z> [--look <x> <y> <z>] [--dist <units>]` | switches to the free camera and jumps it to a pose (Halo coordinates, z up) | no proof yet | NO CASE |
+| `goto` | `<x> <y> <z> [--look <x> <y> <z>] [--dist <units>] [--subject <subject> [--at <s>] [--out <file.jpg>]]` | switches to the free camera and jumps it to a pose (Halo coordinates, z up) | with --subject, look's own verdict on that exact pose, exit 7 with the reasons when it fails; without, nothing is checked, it says so, and shot marks the view UNPROVEN | NO CASE |
 | `compare` | `<key> [outDir] \| --video <path> --t <s> --match <id> --at <s> [--follow X] [--view V] [outDir] \| --list` | writes one labeled side-by-side jpg of a game reference frame and our own 3D view at the matched moment | no proof yet | NO CASE |
 | `inspect` | `<x> <y> [...]` | the surface inspector (Alt+click) at fractions of the 3D view: game material, shader, family, position | no proof yet | NO CASE |
 | `pick` | `<x> <y> [--cap 60] [--n 3] [--time 200]` | what the shown 3D view draws under a page pixel: nearest hits' object, parents, material, textures, uv, userData keys | no proof yet | NO CASE |
@@ -63,7 +63,7 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 
 | move | args | does | verdict | drill |
 | --- | --- | --- | --- | --- |
-| `shot` | `<out.jpg> [<w>x<h>] \| <out.jpg> --crop <selector\|ui name>` | shoots the page to a jpg, optionally laid out at a given viewport size, or one element's crop | reads the written file back: on disk, a decodable JPEG (its SOF dimensions) and, for the page, the size of the viewport it was laid out at (CSS px times devicePixelRatio; the asked WxH); exit 7 otherwise, 3 no picture from the page; --crop exits 7 hidden or covered, 2 absent | app |
+| `shot` | `<out.jpg> [<w>x<h>] [--ui] \| <out.jpg> --crop <selector\|ui name>` | shoots the page to a jpg, optionally laid out at a given viewport size, or one element's crop | reads the written file back: on disk, a decodable JPEG (its SOF dimensions) and, for the page, the size of the viewport it was laid out at (CSS px times devicePixelRatio; the asked WxH); exit 7 otherwise, and exit 7 with the picture saved as <name>.UNPROVEN.jpg on the free camera at a view the last look did not prove (--ui: not asked, and says so); 3 no picture from the page; --crop exits 7 hidden or covered, 2 absent | app |
 | `record` | `<dir> <seconds> [--from <docSeconds>] [--speed <x>] [--mp4 <out.mp4>]` | records frames of the film for some seconds (c-NNNN.jpg, frames.txt), optionally an mp4 | no proof yet | NO CASE |
 | `intro` | `<dir> [--mp4 <out.mp4>]` | replays the map intro flythrough and records it | no proof yet | NO CASE |
 | `clip` | `<matchId> <eventId> <outDir> [--seconds 7] [--speed 0.5] [--follow <gamertag>] [--view <1st\|3rd\|...>]` | THE way to look at an event: reaches it, records frames riding its object, writes an mp4 and a sheet | no proof yet | NO CASE |
@@ -194,7 +194,11 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
                                                       printed as an at: line), picks the first pose
                                                       with a clear sight, a floor below and no near cover,
                                                       prints the verdict and the guarantees; exit 7 when off
-                                                      screen, too small (< 15% of the view per axis) or occluded,
+                                                      screen, too small (< 15% of the view per axis) or occluded:
+                                                      its --out picture is then <name>.FAILED.jpg with the reasons
+                                                      on it, and nothing is at the asked name. --from above with
+                                                      no clear pose (a roof) is tried again with the map over
+                                                      the subject hidden (a cut: line), for this look only;
                                                       and for a player: who is dead at that time (it names when
                                                       he died and respawns and the death spot); --dead-ok
                                                       frames his drawn body (corpseAt) on purpose, or his
@@ -219,6 +223,9 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
                                                       without, <x y z> is the TARGET framed from --dist
                                                       away (default 4), raised by half that, from the
                                                       free camera's current side
+  node tools/theater.mjs goto <x> <y> <z> --look <x> <y> <z> --subject <look subject> [--at <s>] [--out <file.jpg>]
+                                                      that camera and no other, judged by look's verdict:
+                                                      exit 7 when the subject is hidden, off screen or small
 ```
 
 ### compare
@@ -366,7 +373,9 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 
 ```
   node tools/theater.mjs shot <out.jpg> [<w>x<h>]          with a size: laid out at that viewport for this picture only;
-                                                      the file is read back (a JPEG of the viewport's size) or exit 7
+                                                      the file is read back (a JPEG of the viewport's size) or exit 7;
+                                                      on the free camera, a view no look has proven is saved as
+                                                      <name>.UNPROVEN.jpg (exit 7); --ui: a picture of the interface
   node tools/theater.mjs shot <out.jpg> --crop <selector|ui name>   one element's rect (look ui:'s path): exit 7
                                                       when it is hidden or covered at its center, 2 when absent
   --with name=on|off[,...] (shot, record, clip, look): those layers for this capture only, read back

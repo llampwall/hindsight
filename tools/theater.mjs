@@ -1665,14 +1665,25 @@ switch (cmd) {
       look = rest.slice(li + 1, li + 4).map(Number)
       rest.splice(li, 4)
     }
+    // `--subject <subject>`: the pose judged by look's own verdict for that subject (exit 7 when it fails).
+    const si = rest.indexOf('--subject')
+    const subject = si >= 0 ? rest.splice(si).slice(1) : null
     const pos = rest.slice(0, 3).map(Number)
-    if (pos.length !== 3 || pos.some(Number.isNaN)) fail(1, 'goto <x> <y> <z> [--look <x> <y> <z>] [--dist <units>] (Halo coordinates)')
+    if (pos.length !== 3 || pos.some(Number.isNaN)) fail(1, 'goto <x> <y> <z> [--look <x> <y> <z>] [--dist <units>] [--subject <subject>] (Halo coordinates)')
     if (look && (look.length !== 3 || look.some(Number.isNaN))) fail(1, 'goto <x> <y> <z> --look <x> <y> <z> needs 3 numbers after --look')
+    if (subject) {
+      if (!subject.length) fail(1, 'goto --subject takes a look subject (player:<name>, shot/<n>, point:x,y,z, ...)')
+      if (!look) fail(1, 'goto --subject judges a camera placed by hand: give its aim with --look <x> <y> <z>')
+      const { runLookMove } = await import('./theater/moves/lookMove.mjs')
+      process.exit(await runLookMove({ port, server, page: pageOpt, flags: { at: atOpt, out: outOpt, deadOk: deadOkOpt, pose: { position: pos, target: look } } }, subject))
+    }
+    if (outOpt) fail(1, 'goto --out needs --subject <subject>: a picture is taken of a subject the pose is proven to show (or: shot <out.jpg>, marked UNPROVEN)')
     await needPlayer()
     const opts = { ...(look ? { look } : {}), ...(distOpt !== null ? { dist: Number(distOpt) } : {}) }
     const r = await evaluate(`window.__it3dPlayer.goto(${JSON.stringify(pos)}, ${JSON.stringify(opts)})`)
     if (r?.error) fail(2, r.error)
     const fmt = (v) => v.map((n) => Number(n).toFixed(2)).join(', ')
+    console.log('no subject checked: a shot of this view is marked UNPROVEN (goto ... --subject <subject>, or look, proves one)')
     done(`camera at [${fmt(r.position)}] looking at [${fmt(r.target)}] (Halo coordinates)`)
   }
   case 'warmpass': {
