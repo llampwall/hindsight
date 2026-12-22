@@ -19,13 +19,15 @@ import { createCdp, fail, keyEventOf, withLayers } from './theater/cdp.mjs'
 import * as registry from './theater/registry.mjs'
 import { dataRoot } from './theater/gaps.mjs'
 import { slotGate } from './theater/slotLib.mjs'
+import { HEAVY_MOVES, heavyGate, sweepLeftovers } from './theater/heavyLib.mjs'
 import { idWordsOf, listsFor, resolveId } from './theater/idLib.mjs'
 import { hooksCheckJs, missingHookLine } from './theater/hooksLib.mjs'
 import { restoreDiff, restoreLine, storedOffDefaults } from './theater/defaultsLib.mjs'
 import { LINKS_EXPR, SLOW_FIRST_DRAW_MS, firstDrawLine, GEN_LINK_EXPR, genLinkLine, PROGRAM_LINK_EXPR, programLinkLine, lateNote as lateNoteOf, soundNote as soundNoteOf } from './theater/notes.mjs'
 import { validatePriority, priorityConstant, priorityClassName, descendantPids, priorityReportLine, parsePidPpidNameRows, findHostPid, isBusy } from './priorityLib.mjs'
 
-const argv = process.argv.slice(2)
+// `heavy run` wraps another command: none of that command's words are this tool's flags.
+const argv = process.argv[2] === 'heavy' && process.argv[3] === 'run' ? ['heavy', 'run'] : process.argv.slice(2)
 const flag = (name, def) => {
   const i = argv.indexOf(`--${name}`)
   if (i < 0) return def
@@ -354,6 +356,12 @@ function sheet(dir, out, first = 0, step = 0, at = null) {
     const li = rest.indexOf('--lane')
     const lane = li >= 0 ? rest.splice(li, 2)[1] : process.env.THEATER_LANE ?? null
     slotGate({ data: dataRoot({ flag: dataOpt, start: here }), entry, lane, args: rest })
+  }
+  // A move that loads, exports, records or tests takes the PC's heavy-job lock first (heavyLib.mjs:
+  // exit 10 naming the holder, or the numbers over their limits), until this process exits.
+  if (HEAVY_MOVES.includes(entry.name) && !(entry.name === 'compare' && listOpt)) {
+    const li = rest.indexOf('--lane')
+    await heavyGate({ name: entry.name, args: rest, lane: li >= 0 ? rest[li + 1] : null, port, dir: here })
   }
   // --with: the move runs as a child of this process (this same command line without --with), so
   // a legacy body that exits the process still lets the layers be put back here, in a finally.
@@ -687,7 +695,10 @@ if (cmd === 'close') {
     if (isBusy(state)) fail(3, `${busyLine(state)}; pass --force to close anyway`)
   }
   const { pids, survivors } = await closeTree(rootPid)
+  // Read from the process table: a process that ended but will not go is `gone` to every other test.
+  const swept = await sweepLeftovers()
   if (survivors.length) fail(3, `after close, ${survivors.length} of ${pids.size} process(es) still running: PID ${survivors.join(', ')}`)
+  if (swept.stuck.length || swept.left.length) fail(3, `after close, PID ${[...swept.stuck, ...swept.left].map((p) => p.pid).join(', ')} will not go away (above)`)
   console.log(`CLOSED pid ${rootPid} and ${pids.size - 1} children`)
   process.exit(0)
 }
@@ -735,6 +746,8 @@ if (cmd === 'install') {
     console.log(`closed: ${dist} (PID ${pid} and ${treePids.size - 1} children)`)
   }
   if (!pids.length) console.log(`${dist} was not running`)
+  const swept = await sweepLeftovers()
+  if (swept.stuck.length || swept.left.length) fail(3, `no launch beside a process that will not go away: PID ${[...swept.stuck, ...swept.left].map((p) => p.pid).join(', ')} (above)`)
   const answers = async (url) => {
     try {
       await fetch(url, { signal: AbortSignal.timeout(1000) })

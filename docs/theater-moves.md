@@ -95,6 +95,7 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 | `priority` | `<idle\|below\|normal\|above>` | sets a Windows priority class on the whole tree of the app on the dev port, printing each PID, name and new class | no proof yet | NO CASE |
 | `who` | `[--json]` | every running Hindsight app (hindsight.exe, installation-08.exe): PID, exe, priority, start, CDP and server ports, build commit, the open match, and who holds the app slot (a match's players: `roster`) | reads the live process table (one hidden pwsh call), each app's server and page; exit 2 when the process table cannot be read; 0 apps is a line, not an error | none |
 | `slot` | `[take <lane> [--note <text>] [--steal <reason>] \| give [<lane>]]` | the app slot (<data>/logs/slot.json): who holds the app on the port; take it for a lane, give it back; every driving move checks it | take and give read the file back and exit 2 unless it says what was written; take exits 9 naming the holder while another lane holds it (unless --steal, logged in the history); give exits 9 unless the caller holds it | none |
+| `heavy` | `status \| run [--wait <s>] [--lane <l>] -- <command...> \| take [<lane>] [--minutes <n>] [--note <text>] \| give` | the one heavy-job lock of this PC: a load, an export, a recording, a check, a test run or a decode holds it alone, and none starts while CPU, memory or video memory is over its limit | exit 10 with the holder or the measured numbers when it is refused; run exits with the command's own code; status prints who holds it and whether a job may start | none |
 
 ## diag: profiling, memory, loads and freezes, and the tool's own moves
 
@@ -590,6 +591,23 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
   node tools/theater.mjs slot give [<lane>]           give it back (only the holder)
   Every move marked `drives` exits 9 naming the holder while another lane holds the slot, and
   warns once when nobody does; the lane comes from --lane or $env:THEATER_LANE.
+```
+
+### heavy
+
+```
+  node tools/theater.mjs heavy status                 who holds the lock, the PC's numbers, the limits
+  node tools/theater.mjs heavy run -- <command...>    takes the lock, runs the command hidden at BelowNormal,
+                                                      gives it back when the command ends, however it ends;
+                                                      --wait <s> before the -- waits its turn that long
+  node tools/theater.mjs heavy take [<lane>]          holds it for this session by hand; it ends by itself
+                                                      after 30 minutes (--minutes) or with the session
+  node tools/theater.mjs heavy give                   gives back the one this session took
+      Limits: CPU at most 50%, at least 20 GB memory and 6 GB video memory free (the app a move
+      drives does not count against the video memory; a smaller PC gets smaller ones).
+      These moves take it themselves: install, open, reload-with, readycheck, compare, clip, record, autoexport, check, and tools/open-match.mjs.
+      Wrap everything else that is heavy by hand: npx vitest, npx tsc, go test, go build, node --test over
+      many files, a decode, tools/package.ps1 (pwsh -File ...), any script that starts several processes.
 ```
 
 ### diag

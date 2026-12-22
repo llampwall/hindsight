@@ -1,0 +1,337 @@
+// SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+// heavyLib.mjs — the heavy-job lock of this PC, and the sweep of an app's leftover processes.
+//
+// Loads, exports, recordings, checks and test runs started side by side by several sessions can
+// take a whole PC down. So a heavy job takes ONE lock first, and gives it back when it ends:
+//
+//   <LOCALAPPDATA>\infinite-theater-3d\heavy.json   { token, lane, what, pid, start, job, since, until }
+//
+// - One file for the PC (not per checkout or data root). `pid` and its `start` time name the
+//   holder, so a holder that crashed holds nothing, and a reused PID is not mistaken for it.
+//   `job` is the wrapped command of `heavy run`: it still holds when only the wrapper was killed.
+// - Taking it measures the whole PC and refuses, with the numbers, over LIMITS.
+// - The moves in HEAVY_MOVES take it themselves (heavyGate); anything else heavy is wrapped by
+//   hand: `theater.mjs heavy run -- <command>`.
+// - A job inside a job does not take it twice: children inherit THEATER_HEAVY (the token), and a
+//   lock taken by hand belongs to the session (CLAUDE_PID), so that session's moves run under it.
+// - A rig run passes: whatever runs rigs admits its jobs (a `.rig-runs` folder above the checkout).
+//
+// A leftover is a WebView2 process on the app's own profile whose parent chain ends in a process
+// that is gone. Only those are ever stopped, by PID, after two reads that agree.
+// A stuck process has ended but is still listed (its driver never let it go): nothing but a reboot
+// clears it, and no heavy job starts while one is there. Signal 0 calls such a process gone, so it
+// is read from the process table instead.
+import { spawn, spawnSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import fs from 'node:fs'
+import net from 'node:net'
+import os from 'node:os'
+import path from 'node:path'
+import { descendantPids, findHostPid } from '../priorityLib.mjs'
+
+/** Over any of these no heavy job starts. The only settings there are. */
+export const LIMITS = { cpuPct: 50, freeMemGB: 20, freeVideoGB: 6 }
+/** The moves that take the lock themselves. */
+export const HEAVY_MOVES = ['install', 'open', 'reload-with', 'readycheck', 'compare', 'clip', 'record', 'autoexport', 'check']
+export const HEAVY_EXIT = 10
+/** A lock taken by hand ends by itself after this long. */
+export const HAND_MINUTES = 30
+const GB = 1024 ** 3
+
+export const heavyFile = (env = process.env) => path.join(env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'infinite-theater-3d', 'heavy.json')
+
+/** LIMITS on a PC too small for them: at most a third of its memory, three eighths of its video memory. */
+export function limitsFor({ memTotalGB, videoTotalGB }, limits = LIMITS) {
+  return {
+    cpuPct: limits.cpuPct,
+    freeMemGB: Math.min(limits.freeMemGB, memTotalGB / 3),
+    freeVideoGB: videoTotalGB ? Math.min(limits.freeVideoGB, videoTotalGB * 0.375) : null,
+  }
+}
+
+/** The reading in one phrase: "CPU 12%, 39.4 of 63.8 GB memory free, 13.9 of 16.0 GB video memory free". */
+export function readingPhrase(r) {
+  const video = r.videoTotalGB ? (r.videoFreeGB == null ? 'video memory unreadable' : `${r.videoFreeGB.toFixed(1)} of ${r.videoTotalGB.toFixed(1)} GB video memory free${r.appVideoGB ? ` (${r.appVideoGB.toFixed(1)} GB more is this app's own)` : ''}`) : 'no video memory to measure'
+  return `CPU ${Math.round(r.cpuPct)}%, ${r.memFreeGB.toFixed(1)} of ${r.memTotalGB.toFixed(1)} GB memory free, ${video}`
+}
+
+/** Why a heavy job may not start on this reading: [] when it may (pure). The app the job drives (`appVideoGB`) does not count against video memory. */
+export function overLimits(r, limits = limitsFor(r)) {
+  const why = []
+  if (r.cpuPct > limits.cpuPct) why.push(`CPU ${Math.round(r.cpuPct)}% is over ${limits.cpuPct}%`)
+  if (r.memFreeGB < limits.freeMemGB) why.push(`${r.memFreeGB.toFixed(1)} GB memory free is under ${limits.freeMemGB.toFixed(0)} GB`)
+  if (limits.freeVideoGB != null) {
+    if (r.videoFreeGB == null) why.push('the video memory did not answer: the graphics driver may be stuck')
+    else if (r.videoFreeGB + (r.appVideoGB ?? 0) < limits.freeVideoGB) why.push(`${r.videoFreeGB.toFixed(1)} GB video memory free is under ${limits.freeVideoGB.toFixed(0)} GB`)
+  }
+  for (const s of r.stuck ?? []) why.push(`${s.name} PID ${s.pid} has ended but is still there (${s.handles} handles): only a reboot clears it`)
+  return why
+}
+
+const sameStart = (a, b) => a != null && b != null && Math.abs(a - b) < 1500
+
+/** Whether { pid, start } is running in this process table. */
+export function runs(who, procs) {
+  return !!who?.pid && procs.some((p) => p.pid === who.pid && (who.start == null || sameStart(p.start, who.start)))
+}
+
+/**
+ * Whether a wrapped command still runs: itself, or a child it left. Windows ends the command's own
+ * shell with a killed wrapper but not what that shell started, which is the part that is heavy.
+ */
+export function jobRuns(job, procs) {
+  return runs(job, procs) || (!!job?.pid && procs.some((p) => p.ppid === job.pid && p.start >= job.start - 1500))
+}
+
+/** The lock's live holder, or null: none, its process (and wrapped job) gone, or a hand-taken one past its end (pure). */
+export function holderIn(lock, procs, now = Date.now()) {
+  if (!lock?.token) return null
+  if (lock.until && now > Date.parse(lock.until)) return null
+  return runs(lock, procs) || jobRuns(lock.job, procs) ? lock : null
+}
+
+export const holderPhrase = (l) => `${l.lane}: ${l.what} since ${new Date(l.since).toLocaleTimeString('en-US')} (PID ${l.job?.pid ?? l.pid}${l.until ? `, by hand until ${new Date(l.until).toLocaleTimeString('en-US')}` : ''})`
+
+/** Whether this process already runs under the lock: it inherited the token, or its session holds it by hand (pure). */
+export function under(lock, env = process.env) {
+  if (!lock?.token) return false
+  return env.THEATER_HEAVY === lock.token || (lock.hand === true && String(lock.pid) === env.CLAUDE_PID)
+}
+
+const PROFILE = /\\infinite-theater-3d\\webview2/i
+
+/**
+ * The leftovers in a process table (pure): WebView2 processes on the app's profile whose parent
+ * chain ends in a missing process. A parent younger than its child is another process on a reused PID.
+ * A living host under any name keeps its children.
+ */
+export function leftoversIn(procs) {
+  const by = new Map(procs.map((p) => [p.pid, p]))
+  const parentOf = (p) => { const q = by.get(p.ppid); return q && q.pid !== p.pid && !(q.start > p.start + 1500) ? q : null }
+  const isApp = (p) => /^msedgewebview2\.exe$/i.test(p.name) && PROFILE.test(p.cmd ?? '')
+  return procs.filter((p) => {
+    if (!isApp(p) || p.exited) return false
+    const seen = new Set()
+    let top = p
+    while (/^msedgewebview2\.exe$/i.test(top.name) && !seen.has(top.pid)) {
+      seen.add(top.pid)
+      const up = parentOf(top)
+      if (!up) return true
+      top = up
+    }
+    return false
+  })
+}
+
+/** Processes in both reads, by PID and start time. */
+export const inBoth = (a, b) => a.filter((p) => b.some((q) => q.pid === p.pid && sameStart(q.start, p.start)))
+
+// One hidden read. The process table (a WebView2's command line, whether an app process has ended),
+// the port's owner, and the video memory: the adapter's total from the registry, its use and each
+// process's from the performance counters (never nvidia-smi: it hangs beside a hung driver).
+const readScript = (port, video) => [
+  "$ErrorActionPreference = 'SilentlyContinue'",
+  '$ms = { param($d) [int64](([DateTimeOffset]$d).ToUnixTimeMilliseconds()) }',
+  "$procs = @(Get-CimInstance Win32_Process | ForEach-Object { $wv = $_.Name -eq 'msedgewebview2.exe'; $ended = $false; if ($wv -or $_.Name -match '^(hindsight|installation-08)') { $g = Get-Process -Id $_.ProcessId; if ($g) { $ended = [bool]$g.HasExited } }; [pscustomobject]@{ pid = [int]$_.ProcessId; ppid = [int]$_.ParentProcessId; name = [string]$_.Name; start = $(if ($_.CreationDate) { & $ms $_.CreationDate } else { 0 }); handles = [int]$_.HandleCount; exited = $ended; cmd = $(if ($wv) { [string]$_.CommandLine } else { '' }) } })",
+  port ? `$port = [int](Get-NetTCPConnection -State Listen -LocalPort ${Number(port)} | Select-Object -First 1 -ExpandProperty OwningProcess)` : '$port = 0',
+  ...(video ? [
+    "$total = (Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\0*' -Name 'HardwareInformation.qwMemorySize' | ForEach-Object { [int64]$_.'HardwareInformation.qwMemorySize' } | Measure-Object -Maximum).Maximum",
+    "$use = @((Get-Counter '\\GPU Adapter Memory(*)\\Dedicated Usage').CounterSamples | ForEach-Object { [int64]$_.CookedValue })",
+    "$by = @((Get-Counter '\\GPU Process Memory(*)\\Dedicated Usage').CounterSamples | Where-Object { $_.CookedValue -gt 0 } | ForEach-Object { ,@([int]($_.InstanceName -replace '^pid_(\\d+)_.*', '$1'), [int64]$_.CookedValue) })",
+  ] : ['$total = $null; $use = @(); $by = @()']),
+  '[pscustomobject]@{ procs = $procs; port = $port; total = $total; use = $use; by = $by } | ConvertTo-Json -Compress -Depth 4',
+].join('; ')
+
+/** Runs a hidden pwsh and answers its stdout, or null after timeoutMs: it never waits on a child that will not die. */
+function pwsh(script, timeoutMs) {
+  return new Promise((resolve) => {
+    const child = spawn('pwsh', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] })
+    let out = ''
+    const end = (v) => { clearTimeout(t); child.stdout.destroy(); child.unref(); resolve(v) }
+    const t = setTimeout(() => { try { child.kill() } catch {} ; end(null) }, timeoutMs)
+    child.stdout.setEncoding('utf8')
+    child.stdout.on('data', (d) => { out += d })
+    child.on('error', () => end(null))
+    child.on('close', () => end(out))
+  })
+}
+
+/** The process table and, with `video`, the video memory: { procs, port, total, use, by }, or { error }. */
+export async function readTable({ port = null, video = false, timeoutMs = 15000 } = {}) {
+  const out = await pwsh(readScript(port, video), timeoutMs)
+  try { return JSON.parse(out) } catch { return { error: `the process read did not answer in ${timeoutMs / 1000} s` } }
+}
+
+const cpuTimes = () => os.cpus().reduce((s, c) => { const t = c.times; const all = t.user + t.nice + t.sys + t.idle + t.irq; return { idle: s.idle + t.idle, all: s.all + all } }, { idle: 0, all: 0 })
+
+/**
+ * This PC now: { cpuPct, memFreeGB, memTotalGB, videoFreeGB, videoTotalGB, appVideoGB, procs, stuck },
+ * or { error }. `port`: the CDP port of the app the job drives, whose video memory is `appVideoGB`.
+ * CPU is measured over 2 s of its own, before the read, so the read is not in it.
+ */
+export async function measure({ port = null } = {}) {
+  const a = cpuTimes()
+  await new Promise((r) => setTimeout(r, 2000))
+  const b = cpuTimes()
+  const mem = { memFreeGB: os.freemem() / GB, memTotalGB: os.totalmem() / GB }
+  let t = await readTable({ port, video: true })
+  let videoDead = false
+  // The video counters may be what hung: the table alone, and the video memory as unreadable.
+  if (t.error) { videoDead = true; t = await readTable({ port }) }
+  if (t.error) return t
+  const total = t.total ? t.total / GB : null
+  const use = t.use?.length ? Math.max(...t.use) / GB : null
+  const host = t.port ? findHostPid(t.procs, t.port) : null
+  const tree = host ? descendantPids(t.procs, host) : new Set()
+  return {
+    cpuPct: 100 * (1 - (b.idle - a.idle) / Math.max(1, b.all - a.all)),
+    ...mem,
+    videoTotalGB: videoDead ? LIMITS.freeVideoGB : total,
+    videoFreeGB: total && use != null ? total - use : null,
+    appVideoGB: (t.by ?? []).filter(([pid]) => tree.has(pid)).reduce((s, [, n]) => s + n, 0) / GB,
+    procs: t.procs,
+    stuck: await stuckOf(t.procs),
+  }
+}
+
+/** The app processes that had ended in this read and are still listed as ended 3 s later (one on its way out is not stuck). */
+async function stuckOf(procs) {
+  const ended = procs.filter((p) => p.exited)
+  if (!ended.length) return []
+  await new Promise((r) => setTimeout(r, 3000))
+  const again = await readTable()
+  return again.error ? ended : inBoth(ended, again.procs.filter((p) => p.exited))
+}
+
+const readLock = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')) } catch { return null } }
+export { readLock }
+
+/** Runs fn alone on this PC: a named pipe only one process can own, which Windows frees if that process dies. */
+async function alone(file, fn) {
+  const name = process.platform === 'win32' ? `\\\\.\\pipe\\it3d-heavy-${Buffer.from(file.toLowerCase()).toString('hex').slice(-60)}` : `${file}.sock`
+  const srv = net.createServer()
+  for (const t0 = Date.now(); ; ) {
+    const e = await new Promise((r) => { srv.once('error', r); srv.listen(name, () => { srv.removeListener('error', r); r(null) }) })
+    if (!e) break
+    if (Date.now() - t0 > 10000) throw new Error(`the heavy-job lock is busy (${e.message})`)
+    await new Promise((r) => setTimeout(r, 100))
+  }
+  try { return fn() } finally { await new Promise((r) => srv.close(r)) }
+}
+
+/**
+ * Takes the lock for <me> ({ lane, what, pid, start, hand?, until? }) on this reading: { lock } or
+ * { refused: '<why>' }. The one place that writes it.
+ */
+export async function takeLock(file, me, reading, { now = Date.now() } = {}) {
+  return alone(file, () => {
+    const had = readLock(file)
+    const holder = holderIn(had, reading.procs, now)
+    if (holder) return { refused: `a heavy job is running: ${holderPhrase(holder)}` }
+    const why = overLimits(reading)
+    if (why.length) return { refused: `this PC is too busy: ${why.join('; ')} (${readingPhrase(reading)})` }
+    const lock = { token: randomUUID(), since: new Date(now).toISOString(), ...me }
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, JSON.stringify(lock, null, 1) + '\n')
+    return { lock, ...(had?.token ? { gone: had } : {}) }
+  })
+}
+
+/** Gives the lock back if it is still this one (synchronous: it runs as the process exits). */
+export function giveLock(file, token) {
+  if (readLock(file)?.token !== token) return false
+  fs.rmSync(file, { force: true })
+  return true
+}
+
+/** Who asks: --lane, $env:THEATER_LANE, or the Claude Code session's own name. */
+export function laneName(lane, env = process.env) {
+  if (lane || env.THEATER_LANE) return lane || env.THEATER_LANE
+  try { return JSON.parse(fs.readFileSync(path.join(os.homedir(), '.claude', 'sessions', `${Number(env.CLAUDE_PID)}.json`), 'utf8')).name || `session ${env.CLAUDE_PID}` } catch { return env.CLAUDE_PID ? `session ${env.CLAUDE_PID}` : 'a terminal' }
+}
+
+/** Whether a checkout is on a rig, below the folder its runs are kept in. */
+export function onRig(dir, exists = fs.existsSync) {
+  for (let d = path.resolve(dir); ; d = path.dirname(d)) {
+    if (exists(path.join(d, '.rig-runs'))) return true
+    if (d === path.dirname(d)) return false
+  }
+}
+
+/**
+ * Takes the lock for this process until it exits, or answers why not: { ok: true, note } or
+ * { ok: false, line }. `waitS` tries again until then. `log` gets one line per change.
+ */
+export async function holdHeavy({ what, lane = null, port = null, dir, waitS = 0, file = heavyFile(), log = console.log }) {
+  if (process.platform !== 'win32') return { ok: true, note: 'no heavy-job lock off Windows' }
+  if (onRig(dir)) return { ok: true, note: 'a rig run: no lock taken' }
+  if (under(readLock(file))) return { ok: true, note: 'under the heavy job already running' }
+  let last = null
+  for (const t0 = Date.now(); ; ) {
+    const r = await measure({ port })
+    if (r.error) return { ok: false, line: `no heavy job without a reading of this PC: ${r.error}` }
+    const start = r.procs.find((p) => p.pid === process.pid)?.start ?? null
+    const got = await takeLock(file, { lane: laneName(lane), what, pid: process.pid, start }, r)
+    if (got.lock) {
+      if (got.gone) log(`the last heavy job (${holderPhrase(got.gone)}) ended without giving the lock back; taken over`)
+      process.env.THEATER_HEAVY = got.lock.token
+      process.on('exit', () => {
+        // A wrapped command that outlived its wrapper still holds it.
+        const l = readLock(file)
+        if (l?.token === got.lock.token && l.job && alive(l.job.pid)) return
+        giveLock(file, got.lock.token)
+      })
+      for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(s, () => process.exit(130))
+      return { ok: true, lock: got.lock, note: `heavy job lock taken (${readingPhrase(r)})` }
+    }
+    if (Date.now() - t0 >= waitS * 1000) return { ok: false, line: `${got.refused}. See: node tools/theater.mjs heavy status; to queue behind it: heavy run --wait <seconds> -- <command>` }
+    if (got.refused !== last) log(`waiting: ${got.refused}`)
+    last = got.refused
+    await new Promise((x) => setTimeout(x, 5000))
+  }
+}
+
+const alive = (pid) => { try { process.kill(pid, 0); return true } catch (e) { return e.code === 'EPERM' } }
+
+/** Names the wrapped command in the lock, so it holds while the command runs even if the wrapper is killed. */
+export async function nameJob(file, token, pid) {
+  const t = await readTable()
+  const start = t.procs?.find((p) => p.pid === pid)?.start
+  if (start == null) return // it has already ended
+  await alone(file, () => { const l = readLock(file); if (l?.token === token) fs.writeFileSync(file, JSON.stringify({ ...l, job: { pid, start } }, null, 1) + '\n') })
+}
+
+/** theater.mjs's gate before a move in HEAVY_MOVES: prints and exits 10 when the lock is refused. */
+export async function heavyGate({ name, args = [], lane, port, dir, log = console.log, exit = process.exit }) {
+  const r = await holdHeavy({ what: [name, ...args].join(' ').slice(0, 120), lane, port: name === 'check' ? null : port, dir, log })
+  if (!r.ok) { log(`FAIL ${r.line}`); return exit(HEAVY_EXIT) }
+  if (r.lock) console.error(r.note)
+}
+
+/**
+ * Stops the app's leftovers: seen twice 3 s apart, then each by its PID. Answers { stopped, left,
+ * stuck } and logs a line per process. `left` would not go; `stuck` ended but is still there.
+ */
+export async function sweepLeftovers({ log = console.log } = {}) {
+  const none = { stopped: [], left: [], stuck: [] }
+  if (process.platform !== 'win32') return none
+  const first = await readTable()
+  if (first.error) { log(`WARN leftovers not checked: ${first.error}`); return { ...none, error: first.error } }
+  const a = leftoversIn(first.procs)
+  if (!a.length && !first.procs.some((p) => p.exited)) return none
+  await new Promise((r) => setTimeout(r, 3000))
+  const second = await readTable()
+  if (second.error) { log(`WARN leftovers not checked: ${second.error}`); return { ...none, error: second.error } }
+  const due = inBoth(a, leftoversIn(second.procs))
+  for (const p of due) spawnSync('taskkill', ['/F', '/PID', String(p.pid)], { windowsHide: true, stdio: 'ignore', timeout: 5000 })
+  if (due.length) await new Promise((r) => setTimeout(r, 2000))
+  const after = due.length ? await readTable() : second
+  if (after.error) { log(`WARN ${due.length} leftover(s) stopped, not read back: ${after.error}`); return { ...none, error: after.error } }
+  const still = inBoth(due, after.procs)
+  const stuck = inBoth(first.procs.filter((p) => p.exited), after.procs.filter((p) => p.exited))
+  const kind = (p) => /--type=([\w-]+)/.exec(p.cmd ?? '')?.[1] ?? 'browser'
+  for (const p of due) if (!still.includes(p)) log(`stopped a leftover: PID ${p.pid} (${kind(p)}), its app was gone`)
+  for (const p of still) log(`LEFTOVER WILL NOT STOP: PID ${p.pid} (${kind(p)})`)
+  for (const p of stuck) log(`STUCK: ${p.name} PID ${p.pid} has ended but is still there (${p.handles} handles); only a reboot clears it`)
+  return { stopped: due.filter((p) => !still.includes(p)), left: still, stuck }
+}
