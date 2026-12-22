@@ -1981,23 +1981,27 @@ export class Lighting {
    * between probes keeps its largest part's material and publishes its parts (`probeParts`),
    * which `batchLayered` draws each with its own. When the nearest path is on (the switch and
    * a healthy atlas), a grafted source is NOT split: one copy serves every captured probe with
-   * `NEAREST_SLOT` and the fragment picks the nearest from the atlas's spots table. Returns
-   * the assigned materials.
+   * `NEAREST_SLOT` and the fragment picks the nearest from the atlas's spots table. A batch or an
+   * instanced mesh never shares its material with a plain mesh (`drawKind`). Returns the assigned
+   * materials.
    */
   private assignProbes(meshes: readonly THREE.Mesh[]): Set<THREE.MeshStandardMaterial> {
-    const perProbe = new Map<THREE.MeshStandardMaterial, Map<number, THREE.MeshStandardMaterial>>()
-    const nearestOf = new Map<THREE.MeshStandardMaterial, THREE.MeshStandardMaterial>()
+    // One table per kind of draw (`drawKind`).
+    const perProbe = [0, 1, 2].map(() => new Map<THREE.MeshStandardMaterial, Map<number, THREE.MeshStandardMaterial>>())
+    const nearestOf = [0, 1, 2].map(() => new Map<THREE.MeshStandardMaterial, THREE.MeshStandardMaterial>())
+    // The sources a surface keeps as its own material: another kind of draw takes a copy.
+    const kept = new Set<THREE.MeshStandardMaterial>()
     const assigned = new Set<THREE.MeshStandardMaterial>()
     const nearest = this.probeNearestSwitch && this.probes.length > 0 && this.probeAtlas !== null && !this.probeAtlas.failed
     // The merged layered surfaces read their probe slot from their row (the level's own probe, or
     // NEAREST_SLOT): every probe on one copy per source. `uProbeRows` tells their programs so.
     const levelRows = nearest && this.probeLevelRowsSwitch
     probeTables().rows.value = levelRows ? 1 : 0
-    const nearestCopy = (source: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial => {
-      let m = nearestOf.get(source)
+    const nearestCopy = (source: THREE.MeshStandardMaterial, kind: number): THREE.MeshStandardMaterial => {
+      let m = nearestOf[kind].get(source)
       if (!m) {
         m = copyPerProbe(source)
-        nearestOf.set(source, m)
+        nearestOf[kind].set(source, m)
         this.copies.push(m)
         this.nearestMaterials.add(m)
       }
@@ -2012,15 +2016,22 @@ export class Lighting {
     for (const mesh of meshes) {
       const source = mesh.material
       if (!(source instanceof THREE.MeshStandardMaterial)) continue
+      const kind = drawKind(mesh)
       if (levelRows && isLayersMerged(source) && bakedLightOf(source)) {
-        mesh.material = nearestCopy(source)
+        mesh.material = nearestCopy(source, kind)
         probeParts.delete(mesh)
         continue
       }
-      let variants = perProbe.get(source)
+      let variants = perProbe[kind].get(source)
       // Key k >= 0: captured probe k; k < 0: the level's own probe -k - 1.
       const materialFor = (k: number): THREE.MeshStandardMaterial => {
-        if (!variants) perProbe.set(source, (variants = new Map([[k, source]])))
+        if (!variants) {
+          perProbe[kind].set(source, (variants = new Map()))
+          if (!kept.has(source)) {
+            kept.add(source)
+            variants.set(k, source)
+          }
+        }
         let m = variants.get(k)
         if (!m) {
           m = copyPerProbe(source)
@@ -2043,7 +2054,7 @@ export class Lighting {
       // The nearest path: the whole surface takes one copy for every captured probe; the
       // fragment picks the probe (no split, no parts).
       if (nearest && bakedLightOf(source)) {
-        mesh.material = nearestCopy(source)
+        mesh.material = nearestCopy(source, kind)
         probeParts.delete(mesh)
         continue
       }
@@ -2104,6 +2115,16 @@ export class Lighting {
     // The level fog's color scatters the hemisphere light: it follows its intensity.
     this.applyHaze()
   }
+}
+
+/**
+ * drawKind: a plain mesh (0), an instanced one (1) or a batch (2). three keeps one program at a time on
+ * a material and resolves it again (its parameters, its key, its uniform list) at every draw whose kind
+ * differs from the last one's: three map materials worn by both a plain piece and a batch cost Live
+ * Fire about 0.3 ms a frame (the draw thread, 2026-12-22).
+ */
+function drawKind(mesh: THREE.Mesh): number {
+  return (mesh as unknown as THREE.BatchedMesh).isBatchedMesh ? 2 : (mesh as THREE.InstancedMesh).isInstancedMesh ? 1 : 0
 }
 
 /**

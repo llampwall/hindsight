@@ -407,6 +407,22 @@ task in the load report, move the bucketing into the export (Go, `internal/mapme
 triangles pre-sorted on a global grid, so the client only merges buckets). That would need a
 BuildFormat bump, which costs Jordan a rebuild, so only if the load report shows it.
 
+**Built 2026-12-22** on the draw-thread branch (`mapCells3d.ts`), with 2 m cells and the pyramid's test as
+the source. Against the live depth on Live Fire's fight, 2 m cells keep 16 to 32% of the merged map's
+triangles, 4 m 21 to 38%, 8 m 32 to 67%. It takes the scene pass from 19.7 to 14 M triangles and gains
+about 1 fps at most on a 3090: triangles are cheap there, draws are not.
+
+### 2c. The draws with nothing to show (built 2026-12-22, `mapPieces3d.ts`)
+
+A batch whose every object is hidden, a map piece drawn on its own, and what stands at a fixed place (racks,
+pads, the items on them, dropped weapons at rest) each still cost a full draw behind a wall. They are
+units of the same test; the hidden ones go off their layers for the scene pass, the after-occlusion
+pass and the exposure meter, and come back for the shadow map, which three renders inside the scene pass.
+An item's place is measured at load from the form it draws: one box size for all was mostly air, and a
+corner of it past a wall kept the item drawn. On a 3090 at 1080p Standard, Live Fire's fight: 47.5 to
+51.1 fps, 1.5 ms less on the draw thread, same picture. After a camera cut everything is drawn until the
+first answer, about three frames.
+
 ### 3. Occlusion (the step that removes the hidden map)
 
 Two sources of visibility, chosen after step 1:

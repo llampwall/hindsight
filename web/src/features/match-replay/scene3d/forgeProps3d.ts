@@ -63,6 +63,7 @@ import type { ReplayWeaponPadReady } from '@/lib/replay/replayNormalize'
 
 import { dispenserGrenadeAlive, type DispenserGrenade } from '../model/dispenserGrenades'
 import { padOccupancyAt, padRespawnAt, padStateAt } from '../model/weaponPadTime'
+import { hideBareBones } from './bareBones3d'
 import { addPickupOutline, releasePickupOutline } from './itemOutline3d'
 import { assignPlayerProbes } from './playerProbe3d'
 import { carrySourceGlow, lightCopyMaterials, modelCenter, type PoolLight } from './weaponModels3d'
@@ -499,6 +500,11 @@ export class ForgeProps3d {
     return this.props.filter((p) => p.resting).map((p) => p.node)
   }
 
+  /** standing: the props that stay where they are, whatever their pose (a device's clamps may travel). */
+  standing(): THREE.Object3D[] {
+    return this.props.filter((p) => p.kind !== 'device').map((p) => p.node)
+  }
+
   /** moved takes `p` out of the resting set: it changed (frame unknown: NaN, its hold is counted from the next update). */
   private moved(p: Prop, frame: number): void {
     p.changedAt = frame
@@ -526,6 +532,9 @@ export class ForgeProps3d {
       p.home?.updateWorldMatrix(true, false)
       this.group.attach(p.node)
       p.node.updateMatrixWorld(true)
+      // The joints nothing hangs from leave the draws' walks (Live Fire: 483 shown joints, five walks
+      // a frame); a grenade put on one shows it again (`bareBones3d`).
+      hideBareBones(p.node)
     }
     // Frozen like the layer it came from (`freezeStatic`): every change of a prop's pose or
     // grenades updates that prop's own world matrices (`update`, `ensureGrenades`), so the

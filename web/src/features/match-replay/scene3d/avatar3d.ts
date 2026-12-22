@@ -303,7 +303,8 @@ const SHELL_COST = costRow('BodyFx', 'shield shell', 'per player: shell uniforms
 export function showBodyFx(a: Avatar, fx: BodyFxState | null): void {
   if (a.shell) {
     const cost = costStart()
-    showShell(a.shell, fx)
+    // A hidden body (the first person's own, a copy still linking) shows no shell: nothing to work out for it.
+    showShell(a.shell, a.spartan && !a.spartan.rig.root.visible ? null : fx)
     // The shield shell's per-player uniforms (hit, event and translocator shells), timed in `av` (`effectCost3d`).
     if (cost) costEnd(SHELL_COST, cost, fx?.impacts.length ?? 0)
   }

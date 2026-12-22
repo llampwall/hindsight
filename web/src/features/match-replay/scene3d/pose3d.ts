@@ -16,7 +16,7 @@
 import * as THREE from 'three'
 
 import { newClipMix, type ClipMix, type ClipRig } from './clipSample3d'
-import { markRefreshed } from './matrixWalk3d'
+import { markRefreshed, refreshBones } from './matrixWalk3d'
 import { aimDirThree } from './tracks3d'
 
 /** The model's facing at rest (measured on the GLB's feet, head and hands). */
@@ -152,7 +152,7 @@ export function poseSpartan(rig: SpartanRig, pose: SpartanPose): void {
  * leaves them stale): the step `placeBody` runs after the pose.
  */
 export function refreshSpartanMatrices(rig: SpartanRig): void {
-  rig.root.updateMatrixWorld(true)
+  refreshBones(rig.root)
   // The frame's walk keeps these bones instead of recomputing them (`matrixWalk3d` markRefreshed).
   markRefreshed(rig.root)
 }

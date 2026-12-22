@@ -1017,18 +1017,23 @@ switch (cmd) {
     // self time and the most total (inclusive) time (the sampling profiler, read-only).
     // <out.cpuprofile> keeps the raw profile. Up to 180 s, so a whole match open fits (a long one
     // samples every 1 ms instead of 0.2 ms).
+    // --draw samples the draw thread (`drawWorker`) instead; the frame rate stays the page's.
     const secs = Math.min(180, Math.max(1, Number(rest[0] ?? 5)))
-    await send('Profiler.enable')
-    await send('Profiler.setSamplingInterval', { interval: secs > 30 ? 1000 : 200 })
+    const on = process.argv.includes('--draw') ? await cdp.drawThreadSession() : undefined
+    if (on === null) fail(2, 'the page has no draw thread')
+    await send('Profiler.enable', {}, 10000, on)
+    await send('Profiler.setSamplingInterval', { interval: secs > 30 ? 1000 : 200 }, 10000, on)
     await evaluate(`(() => { const w = window; w.__it3dProfileFrames = []; let last = performance.now(); const t0 = last; const tick = (t) => { w.__it3dProfileFrames.push(t - last); last = t; if (t - t0 < ${secs * 1000}) requestAnimationFrame(tick) }; requestAnimationFrame(tick); return true })()`)
-    await send('Profiler.start')
+    await send('Profiler.start', {}, 10000, on)
     await new Promise((r) => setTimeout(r, secs * 1000))
     // A page frozen in a long task answers the stop only when the task ends (a match open's
     // variant prepare held it for minutes), so the stop waits up to 5 minutes.
-    const m = await send('Profiler.stop', {}, 300000)
+    const m = await send('Profiler.stop', {}, 300000, on)
     const prof = m.result?.profile
     if (!prof) fail(3, 'no profile came back')
-    if (rest[1]) fs.writeFileSync(rest[1], JSON.stringify(prof))
+    // The first delta is the profiler's own start, not the first function's time (0.9 s on the draw thread).
+    prof.timeDeltas[0] = 0
+    if (rest[1] && !rest[1].startsWith('--')) fs.writeFileSync(rest[1], JSON.stringify(prof))
     const dts = ((await evaluate('window.__it3dProfileFrames')) ?? []).slice().sort((a, b) => a - b)
     const q = (p) => (dts.length ? dts[Math.min(dts.length - 1, Math.floor(p * dts.length))].toFixed(1) : '-')
     const selfTable = selfRows(prof)
@@ -1036,7 +1041,7 @@ switch (cmd) {
     for (const [, ms] of selfTable) total += ms
     const selfOf = (key) => selfTable.find(([k]) => k === key)?.[1] ?? 0
     const idle = selfOf('(idle)') + selfOf('(program)')
-    console.log(`${(dts.length / secs).toFixed(1)} fps over ${secs} s (frame ms p50 ${q(0.5)}, p90 ${q(0.9)}, max ${q(1)}); JS busy ${(((total - idle) / total) * 100).toFixed(0)}% of the main thread`)
+    console.log(`${(dts.length / secs).toFixed(1)} fps over ${secs} s (frame ms p50 ${q(0.5)}, p90 ${q(0.9)}, max ${q(1)}); JS busy ${(((total - idle) / total) * 100).toFixed(0)}% of the ${on ? 'draw' : 'main'} thread`)
     for (const [k, ms] of selfTable.slice(0, 30)) console.log(`${ms.toFixed(0).padStart(6)} ms ${((ms / total) * 100).toFixed(1).padStart(5)}%  ${k}`)
     // The total (inclusive) table: who OWNS the time, not just where samples landed. --under
     // narrows it to samples whose stack contains a function whose key includes the substring
@@ -1563,8 +1568,13 @@ switch (cmd) {
     for (const [k, n] of [...seen.entries()].sort((a, b) => b[1] - a[1]).slice(0, 15)) console.log(`${String(n).padStart(5)}x ${k}`)
     done()
   }
-  case 'eval':
-    done(await evaluate(rest.join(' ')))
+  case 'eval': {
+    // --draw: on the match's draw thread (`drawWorker`) instead of the page.
+    if (!process.argv.includes('--draw')) done(await evaluate(rest.join(' ')))
+    const on = await cdp.drawThreadSession()
+    if (!on) fail(2, 'the shown match has no draw thread')
+    done(await evaluate(rest.filter((w) => w !== '--draw').join(' '), 30000, on))
+  }
   case 'retainers': {
     // Who holds objects of a class: one heap snapshot (after a forced GC), then for each node
     // named <name> (up to --max 4) its shortest path from the GC roots over strong edges.

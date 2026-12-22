@@ -20,9 +20,10 @@ export function useSurfaceProbe(sceneRef: RefObject<ReplayScene3d | null>) {
   const [line, setLine] = useState<string | null>(null)
   const { copy, copied } = useCopyToClipboard()
   const onClick = useCallback(
-    (e: MouseEvent) => {
+    async (e: MouseEvent) => {
       if (!e.altKey) return
-      const hit = sceneRef.current?.probe(e.clientX, e.clientY)
+      // A scene on the draw thread answers a moment later.
+      const hit = await sceneRef.current?.probe(e.clientX, e.clientY)
       if (!hit) {
         setLine(null)
         return

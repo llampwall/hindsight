@@ -228,7 +228,15 @@ export function outlineMaterial(tier: PickupOutlineTier, ring = 0): THREE.Shader
     m.uniformsNeedUpdate = true
   }
   materials.set(key, m)
+  hullMaterials.push(m)
   return m
+}
+
+const hullMaterials: THREE.ShaderMaterial[] = []
+
+/** pickupHullMaterials: the material of every hull made so far, one per tier and ring (the live list: read it, never write it). */
+export function pickupHullMaterials(): readonly THREE.ShaderMaterial[] {
+  return hullMaterials
 }
 
 const markers = new Map<THREE.Side, THREE.ShaderMaterial>()

@@ -62,6 +62,7 @@ import { grappleCarryAt, grappleHandAt, itemPadOf } from './grapple3d_logic'
 import { addPickupOutline, releasePickupOutline, type PickupOutlineTier } from './itemOutline3d'
 import { linkThenShow } from './compileReady3d'
 import { toThree } from './tracks3d'
+import { cullSpots, posedBox, type CullSpots } from './mapPieces3d'
 import { WeaponModelPool, weaponModelKey } from './weaponModels3d'
 import { centerOffset, groundWeaponPose, standingItemCorrection } from './groundWeaponPose3d'
 import { applyWeaponCoating } from './avatar3d'
@@ -680,6 +681,9 @@ export class Pickups3dLayer implements ActionLayer3d {
   private boxCapacity: number
   /** The game's models, full and uncertain alike (a ghost box only stands in for an absent model). */
   private readonly models: WeaponModelPool
+  /** The items' places in the depth test (`joinPlaces`): the pads' by their index in `pads`, then the ground weapons'. */
+  private places: CullSpots | null = null
+  private readonly groundPlace = new Map<GroundSpot, number>()
   private readonly scratch = {
     p: new THREE.Vector3(),
     q: new THREE.Quaternion(),
@@ -814,6 +818,7 @@ export class Pickups3dLayer implements ActionLayer3d {
     this.solidBoxes.begin()
     this.ghostBoxes.begin()
     this.models.begin()
+    this.places?.clear()
     if (show.weaponPads) this.paintPads(frame, inks.pad)
     else for (const spot of this.pads) spot.last = undefined
     if (show.groundWeapons) this.paintGround(frame, inks.pad, show.groundWeaponsSpecialOnly, show.groundWeaponsStarting)
@@ -869,6 +874,7 @@ export class Pickups3dLayer implements ActionLayer3d {
     const origin = new THREE.Vector3()
     const still = new THREE.Quaternion()
     const placed = this.loadForms().map((form) => this.models.add(form, origin, still))
+    this.joinPlaces()
     return [holder, ...placed]
   }
 
@@ -878,25 +884,76 @@ export class Pickups3dLayer implements ActionLayer3d {
    * load are left out (their first draw makes them, hidden until linked).
    */
   private loadForms(): THREE.Object3D[] {
-    const inks = this.ctx.inputs().inks.pad
-    const paintedOf = (id: string): THREE.Object3D | null => {
-      const source = this.ctx.weaponModel(id)
-      return source ? this.painted.get(source) ?? null : null
+    return [...this.pads.map((s) => this.padForm(s)), ...[...this.groundSpots.values()].map((s) => this.paintedOf(s.item.w))].filter((f) => f !== null)
+  }
+
+  /** paintedOf: the painted copy of object `id`, linked or not; null while its model or paint is out. */
+  private paintedOf(id: string): THREE.Object3D | null {
+    const source = this.ctx.weaponModel(id)
+    return source ? this.painted.get(source) ?? null : null
+  }
+
+  /** stands: `copy`, drawn from `form`, is what place `place` shows this frame (`joinPlaces`). */
+  private stands(place: number, copy: THREE.Object3D, form: THREE.Object3D): void {
+    this.places?.place(place, copy, form)
+  }
+
+  private padForm(spot: PadSpot): THREE.Object3D | null {
+    const painted = this.paintedOf(spot.pad.weapon)
+    if (!painted) return null
+    const model = this.noShadow(painted)
+    if (spot.placed) return model
+    if (spot.rack) {
+      this.outlinedOf(model)
+      return this.outlined.get(model)!
     }
-    const forms: THREE.Object3D[] = []
+    this.glowOf(model, this.ctx.ink.of(this.ctx.inputs().inks.pad[spot.family]), spot.outline)
+    return this.glows.get(model)!
+  }
+
+  /**
+   * joinPlaces puts, at load, the place of every pad and ground item in the depth test (`mapPieces3d`),
+   * its box measured from the form it draws: as posed for one that stands still, the reach of its turn
+   * for a floating one. A box of one size for all was mostly air, and a corner of it past a wall kept
+   * the item drawn (Live Fire, 2026-12-22: about 24 of 45 hidden draws a frame). A spot whose form is
+   * not there gets an empty place: its item is always drawn.
+   */
+  private joinPlaces(): void {
+    this.places?.dispose()
+    this.groundPlace.clear()
+    const p = new THREE.Vector3()
+    const q = new THREE.Quaternion()
+    const boxes: THREE.Box3[] = []
+    const join = (box: THREE.Box3 | null, at: THREE.Vector3) => boxes.push(box?.expandByScalar(PLACE_SLACK) ?? new THREE.Box3(at.clone(), at.clone()))
     for (const spot of this.pads) {
-      const painted = paintedOf(spot.pad.weapon)
-      if (!painted) continue
-      const model = this.noShadow(painted)
-      if (spot.placed) forms.push(model)
-      else if (spot.rack) { this.outlinedOf(model); forms.push(this.outlined.get(model)!) }
-      else { this.glowOf(model, this.ctx.ink.of(inks[spot.family]), spot.outline); forms.push(this.glows.get(model)!) }
+      const form = this.padForm(spot)
+      let box: THREE.Box3 | null = null
+      if (form) {
+        const ground = this.ctx.weaponGroundScale?.(spot.pad.weapon) ?? 1
+        const scale = form.scale.clone().multiplyScalar(ground)
+        if (spot.placed) box = posedBox(form, spot.feet, spot.placed.rotation, scale.multiply(spot.placed.scale))
+        else if (spot.rack) {
+          p.copy(spot.feet).add(spot.rack.offset)
+          rackHold(spot.rack, this.ctx.weaponPadOffset?.(spot.pad.weapon) ?? null, ground, p, q)
+          box = posedBox(form, p, q, scale)
+        } else {
+          // Turning about its middle over the pad; a mounted one about its origin.
+          const still = posedBox(form, p.setScalar(0), q.identity(), scale)
+          const reach = still.getSize(new THREE.Vector3()).length() / 2 + (spot.mounted ? still.getCenter(p).length() : 0)
+          p.copy(spot.feet)
+          if (!spot.mounted) p.y += PAD_BOX_LIFT + BOX_HEIGHT / 2
+          box = new THREE.Box3(p.clone(), p.clone()).expandByScalar(reach)
+        }
+      }
+      join(box, spot.feet)
     }
     for (const spot of this.groundSpots.values()) {
-      const painted = paintedOf(spot.item.w)
-      if (painted) forms.push(painted)
+      this.groundPlace.set(spot, boxes.length)
+      const form = this.paintedOf(spot.item.w)
+      const pose = form && groundWeaponPose(form, spot.yaw)
+      join(form && pose && posedBox(form, p.copy(spot.feet).setY(spot.feet.y + pose.lift), pose.rotation, form.scale), spot.feet)
     }
-    return forms
+    this.places = cullSpots('pickups', boxes)
   }
 
   /**
@@ -926,7 +983,7 @@ export class Pickups3dLayer implements ActionLayer3d {
   private paintPads(frame: number, ink: Readonly<Record<PadFamily, string>>): void {
     const { p, q } = this.scratch
     this.itemDrawn.clear()
-    for (const spot of this.pads) {
+    for (const [place, spot] of this.pads.entries()) {
       const state = padStateAt(spot.pad, frame)
       const last: PadDrawn = { state, drawn: null, pos: null }
       spot.last = last
@@ -938,12 +995,12 @@ export class Pickups3dLayer implements ActionLayer3d {
         if (groundScale == null) continue
         const model = this.noShadow(this.paintedObject(spot.pad.weapon, source))
         const scale = spot.placed.scale.clone().multiplyScalar(groundScale)
-        this.models.add(model, p.copy(spot.feet), spot.placed.rotation, scale)
+        this.stands(place, this.models.add(model, p.copy(spot.feet), spot.placed.rotation, scale), model)
         Object.assign(last, { drawn: 'model', pos: p.clone() })
         continue
       }
       if (spot.rack) {
-        this.paintRack(spot, spot.rack, state, ink, last)
+        this.paintRack(place, spot, spot.rack, state, ink, last)
         continue
       }
       if (spot.mounted) {
@@ -953,7 +1010,8 @@ export class Pickups3dLayer implements ActionLayer3d {
         if (!source) continue
         const model = this.noShadow(this.paintedObject(spot.pad.weapon, source))
         q.setFromAxisAngle(Y_AXIS, frame * spot.spin + spot.phase)
-        this.models.add(this.glowOf(model, this.ctx.ink.of(ink[spot.family]), spot.outline), p.copy(spot.feet), q)
+        const item = this.glowOf(model, this.ctx.ink.of(ink[spot.family]), spot.outline)
+        this.stands(place, this.models.add(item, p.copy(spot.feet), q), item)
         Object.assign(last, { drawn: 'model', pos: p.clone() })
         continue
       }
@@ -997,7 +1055,9 @@ export class Pickups3dLayer implements ActionLayer3d {
         q.setFromAxisAngle(Y_AXIS, frame * spot.spin + spot.phase)
         q.copy(padItemRotation(offset, q, q))
         if (spot.item?.model !== model) spot.item = { model, offset: centerOffset(model) }
-        const placed = this.models.add(this.glowOf(model, this.ctx.ink.of(ink[spot.family]), spot.outline), p, q, groundScale ?? 1)
+        const item = this.glowOf(model, this.ctx.ink.of(ink[spot.family]), spot.outline)
+        const placed = this.models.add(item, p, q, groundScale ?? 1)
+        this.stands(place, placed, item)
         // The pad's turning mount: the point `padItemCenter` turns the model about.
         const hold = this.scratch.hold.set(spot.feet.x, spot.feet.y + PAD_BOX_LIFT + BOX_HEIGHT / 2, spot.feet.z)
         onPad(placed, padItemHeldOrigin(hold, offset, q, placed.scale.x, this.scratch.held))
@@ -1016,7 +1076,10 @@ export class Pickups3dLayer implements ActionLayer3d {
         if (spot.slot !== 'equipment') {
           if (spot.item?.model !== model) spot.item = { model, offset: centerOffset(model) }
         }
-        onPad(this.models.add(this.glowOf(model, this.ctx.ink.of(ink[spot.family]), spot.outline), p, q))
+        const item = this.glowOf(model, this.ctx.ink.of(ink[spot.family]), spot.outline)
+        const placed = this.models.add(item, p, q)
+        this.stands(place, placed, item)
+        onPad(placed)
         top = itemTopY(model, p, q, 1)
       } else {
         q.setFromAxisAngle(Y_AXIS, frame * spot.spin + spot.phase)
@@ -1088,6 +1151,7 @@ export class Pickups3dLayer implements ActionLayer3d {
    * until their clips are exported); the weapon inside is hidden behind shut doors.
    */
   private paintRack(
+    place: number,
     spot: PadSpot,
     rack: RackPose,
     state: PadState,
@@ -1103,7 +1167,8 @@ export class Pickups3dLayer implements ActionLayer3d {
     if (model) {
       const scale = this.ctx.weaponGroundScale?.(spot.pad.weapon) ?? 1
       const hold = rackHold(rack, this.ctx.weaponPadOffset?.(spot.pad.weapon) ?? null, scale, p, this.scratch.q)
-      this.models.add(this.outlinedOf(model), p, hold, scale)
+      const item = this.outlinedOf(model)
+      this.stands(place, this.models.add(item, p, hold, scale), item)
       Object.assign(last, { drawn: 'model', pos: p.clone() })
       return
     }
@@ -1153,7 +1218,9 @@ export class Pickups3dLayer implements ActionLayer3d {
           spot.pose = groundWeaponPose(model, spot.yaw)
         }
         // Positions only on the recorded motion: the resting orientation is kept while it travels.
-        this.models.add(model, p.copy(feet).setY(feet.y + spot.pose.lift), spot.pose.rotation)
+        const placed = this.models.add(model, p.copy(feet).setY(feet.y + spot.pose.lift), spot.pose.rotation)
+        const place = this.groundPlace.get(spot)
+        if (place !== undefined) this.stands(place, placed, model)
         continue
       }
       p.copy(feet).setY(feet.y + BOX_HEIGHT / 2)
@@ -1197,6 +1264,7 @@ export class Pickups3dLayer implements ActionLayer3d {
     this.solidBoxes.dispose()
     this.ghostBoxes.dispose()
     this.models.dispose()
+    this.places?.dispose()
     // The outlined items the pool copied: their merged hulls' geometries (`itemOutline3d`).
     for (const item of [...this.glows.values(), ...this.outlined.values()]) releasePickupOutline(item)
     this.glows.clear()
@@ -1212,6 +1280,9 @@ export class Pickups3dLayer implements ActionLayer3d {
     this.painted.clear()
   }
 }
+
+/** Room (u) left round an item's measured place (`joinPlaces`), for rounding only. */
+const PLACE_SLACK = 0.01
 
 /** The window property of the read-only debug hook, and the layer that currently answers it. */
 const DEBUG_HOOK = '__it3dPickups'

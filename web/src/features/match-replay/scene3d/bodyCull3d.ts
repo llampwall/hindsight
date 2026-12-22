@@ -92,8 +92,9 @@ export function fitBodySpheres(cull = true): void {
     for (const m of body.meshes) {
       if (!m.visible) continue
       const sphere = (m.boundingSphere ??= new THREE.Sphere())
-      INV.copy(m.matrixWorld).invert()
-      sphere.center.copy(PELVIS).applyMatrix4(INV)
+      // An attached skinned mesh's bind inverse is its world matrix's inverse, kept by the walk that placed it (`matrixWalk3d`).
+      const inverse = m.bindMode === THREE.AttachedBindMode ? m.bindMatrixInverse : INV.copy(m.matrixWorld).invert()
+      sphere.center.copy(PELVIS).applyMatrix4(inverse)
       sphere.radius = BODY_REACH / Math.max(1e-6, m.matrixWorld.getMaxScaleOnAxis())
     }
   }
