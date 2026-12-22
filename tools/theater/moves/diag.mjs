@@ -68,7 +68,7 @@ export default [
       "                                                      the shown scene, detached trees by name, render targets);",
       "                                                      --diff records a baseline, then prints the growth",
       "  node tools/theater.mjs heap who \"<test of x>\"      every live object the test accepts (who holds what)",
-      "  node tools/theater.mjs heap free                    lets go of anything earlier heap runs pinned",
+      "  node tools/theater.mjs heap free                    lets go of anything earlier heap runs pinned, collects the page and its draw thread, prints the memory each still holds",
       "  node tools/theater.mjs heap snapshot <out>          a full heap snapshot after a GC (closure scopes included)",
     ],
     drill: null,

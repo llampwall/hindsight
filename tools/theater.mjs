@@ -1187,12 +1187,19 @@ switch (cmd) {
     if (rest[0] === 'free') {
       // Lets go of what earlier heap runs pinned: inspector object groups and the heap profiler
       // (a queryObjects result stayed alive while the profiler stayed enabled, pinning the heap).
-      for (const g of ['it3d-heap', 'console', '', 'default']) await send('Runtime.releaseObjectGroup', { objectGroup: g })
-      await send('Runtime.discardConsoleEntries')
-      await send('HeapProfiler.enable')
-      await send('HeapProfiler.collectGarbage', {}, 120000)
-      await send('HeapProfiler.disable')
-      done('released the inspector object groups and the heap profiler, collected')
+      // The page and, when the match has one, its draw thread: each has its own heap.
+      const threads = [undefined, (await cdp.drawThreadSession()) ?? undefined].filter((s, i) => i === 0 || s)
+      const mb = []
+      for (const on of threads) {
+        for (const g of ['it3d-heap', 'console', '', 'default']) await send('Runtime.releaseObjectGroup', { objectGroup: g }, 10000, on)
+        await send('Runtime.discardConsoleEntries', {}, 10000, on)
+        await send('HeapProfiler.enable', {}, 10000, on)
+        await send('HeapProfiler.collectGarbage', {}, 120000, on)
+        await send('HeapProfiler.disable', {}, 10000, on)
+        const u = (await send('Runtime.getHeapUsage', {}, 10000, on)).result ?? {}
+        mb.push(`${on ? 'draw thread' : 'page'} ${Math.round((u.usedSize ?? 0) / 1048576)} MB of objects, ${Math.round((u.backingStorageSize ?? 0) / 1048576)} MB of buffers`)
+      }
+      done(`released the inspector object groups and the heap profiler, collected; ${mb.join('; ')}`)
     }
     if (rest[0] === 'snapshot') {
       // A full heap snapshot to <out.heapsnapshot> after a GC (the page stalls while it is taken):
