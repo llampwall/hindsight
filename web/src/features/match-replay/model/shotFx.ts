@@ -128,6 +128,8 @@ export interface ShotFxEntry {
   index?: number
   /** The film marks this shot as a held charge's release (`ReplayShot.charged`); absent/false for a normal shot. */
   charged?: boolean
+  /** The shot left the weapon's second barrel (`ReplayShot.secondBarrel`): the Heatwave's upright spread, the Hydra's missile. */
+  secondBarrel?: boolean
 }
 
 /**
@@ -204,6 +206,7 @@ function shotFxEntryOf(
     vehicleShot: vehicleShotSourceOf(doc, s, s.t),
     ...(index !== undefined ? { index } : {}),
     ...('charged' in s && s.charged ? { charged: true } : {}),
+    ...('secondBarrel' in s && s.secondBarrel ? { secondBarrel: true } : {}),
   }
 }
 

@@ -35,6 +35,7 @@ import {
   parsePadItems,
   parseShotEffects,
   shotEmitterFrame,
+  shotBarrel,
   shotSeconds,
   weaponDetonationsOf,
   type ShotEffect,
@@ -379,6 +380,41 @@ describe('GameShotEffects', () => {
     expect(flightDrawn(t, { ...SHOCK, finalVelocity: 0 })).toBe(false)
     expect(flightDrawn(t, { ...SHOCK, flight: ['ffffffff'] })).toBe(false)
     s.fx.dispose()
+  })
+
+  it('a shot from the second barrel flies that barrel\'s projectile (the Hydra\'s missile against its rocket)', async () => {
+    const root = new THREE.Group()
+    const ctx = { root, ground: { hitFace: () => null }, weaponLibrary: () => '/api/weapons', scopeMounted: () => false, cameraPosition: (out: THREE.Vector3) => out.set(0, 0, 0) } as unknown as ActionContext
+    const barrel = (flight: string) => ({ projectile: flight, flight: [flight] })
+    const hydra: WeaponShot = {
+      ...barrel('aaaaaaaa'), initialVelocity: 50, finalVelocity: 50, accelerationRange: [0, 0], maxRange: 100, markers: {}, markerRotations: {},
+      barrels: [{ ...barrel('bbbbbbbb'), initialVelocity: 13, finalVelocity: 20, accelerationRange: [3, 10], maxRange: 175 }],
+    }
+    const effects = Object.fromEntries(['aaaaaaaa', 'bbbbbbbb'].map((id) => [id, { effect: id, cameraRange: [0, 0], deathDelay: 0.1, systems: [system(id, LOC_NORMAL, 5, 1)] } as ShotEffect]))
+    const fx = new GameShotEffects(ctx, () => Promise.resolve<unknown>({ shot_effects: { weapons: { '767db96d': hydra }, effects } }))
+    fx.has('767db96d')
+    await Promise.resolve()
+    await Promise.resolve()
+    const pool = (name: string) => root.children.find((c): c is THREE.InstancedMesh => c instanceof THREE.InstancedMesh && c.name === `game-shot-effect:${name}`)
+    const xOf = (name: string, secondBarrel: boolean, age: number) => {
+      fx.begin()
+      fx.draw({ e: { seed: 3, secondBarrel } as unknown as ShotFxEntry, key: '767db96d', xuid: null, firstPerson: false, from: new THREE.Vector3(), dir: new THREE.Vector3(1, 0, 0), age })
+      fx.end()
+      const p = pool(name)
+      if (!p?.visible || p.count !== 1) return null
+      const m = new THREE.Matrix4()
+      p.getMatrixAt(0, m)
+      return m.elements[12]
+    }
+    expect(xOf('aaaaaaaa', false, 0.2)).toBeCloseTo(10, 1)
+    expect(xOf('bbbbbbbb', true, 0.2)).toBeCloseTo(2.6, 1)
+    expect(xOf('aaaaaaaa', true, 0.2)).toBeNull()
+    // Its life covers the slow barrel's flight to range (about 9 s), so the shot is still walked then.
+    expect(fx.shotLife('767db96d')!).toBeGreaterThan(8.5)
+    // A library before schema 146 has no flight for the second barrel: the first one's.
+    const old: WeaponShot = { ...hydra, barrels: [barrel('bbbbbbbb')] }
+    expect(shotBarrel(old, { secondBarrel: true })).toBe(old)
+    fx.dispose()
   })
 
   it('draws a charged shot\'s own barrel flight AND its chargedVisual core, not barrel 0\'s flight (fix/pp-core2)', async () => {

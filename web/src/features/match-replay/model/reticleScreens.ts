@@ -412,51 +412,84 @@ export interface ReticleMoment {
    * was entered, `priorMs` how long the other state ran before it (undefined: the screen's rest).
    * Absent: never sprinted, the screen at rest (the weapon's reticle).
    */
-  sprint?: SprintMoment
+  sprint?: StateMoment
+  /**
+   * `isinaltmode` at the hip, from the film's record of the player's alternate mode (`aimHud.altModeAt`),
+   * the same way. Absent: never switched, or a weapon whose screen has no such mode; the property then
+   * follows the sight (`contextValue`).
+   */
+  alt?: StateMoment
 }
 
-/** The sprint state at a moment (`ReticleMoment.sprint`). */
-export interface SprintMoment { on: boolean; ageMs: number; priorMs?: number }
+/** An on/off state at a moment (`ReticleMoment.sprint`, `alt`). */
+export interface StateMoment { on: boolean; ageMs: number; priorMs?: number }
 
 /** The data context property the template's sprint state group (#8ca0a756) switches on. */
 const SPRINT_SOURCE = 'issprinting'
+/** The one a weapon's own alternate mode switches on (the Heatwave's, the Hydra's and the Mutilator's screens). */
+const ALT_MODE_SOURCE = 'isinaltmode'
 
-/** The template's sprint states: the one played while sprinting and the one (`conv 1`) after. */
-function sprintStates(s: Pick<ReticleScreen, 'states'>): { on?: SpecAnim; off?: SpecAnim } {
-  const of = (st: SpecState) => st.trigger.source === SPRINT_SOURCE
+type States = readonly SpecState[]
+
+/** The pair of states on `source`: the one played while it holds and the one (`conv 1`) after. */
+function statePair(states: States, source: string): { on?: SpecAnim; off?: SpecAnim } {
+  const of = (st: SpecState) => st.trigger.source === source
   return {
-    on: s.states.find((st) => of(st) && (st.trigger.conv ?? 0) === 0)?.anim,
-    off: s.states.find((st) => of(st) && st.trigger.conv === 1)?.anim,
+    on: states.find((st) => of(st) && (st.trigger.conv ?? 0) === 0)?.anim,
+    off: states.find((st) => of(st) && st.trigger.conv === 1)?.anim,
   }
 }
 
-/** sprintSettleMs: the sprint states' longest transition (the template's: 66 ms); 0 without them. */
-export function sprintSettleMs(s: Pick<ReticleScreen, 'states'>): number {
-  const { on, off } = sprintStates(s)
+/** The longest transition of the pair on `source` (ms); 0 without it. */
+function pairSettleMs(states: States, source: string): number {
+  const { on, off } = statePair(states, source)
   let ms = 0
   for (const a of [on, off]) for (const tr of a?.tracks ?? []) for (const k of tr.keys) ms = Math.max(ms, k[0])
   return ms
 }
 
 /**
- * sprintValues: the values the sprint state group sets at `sprint`, by "node|prop": the state's tracks
- * at its age, each starting from where the other state's track had brought it (at `priorMs`, itself
- * from the screen's rest value). The template (hud-reticle.md, libtool cui b12b25bd): sprinting shows
- * the center dot container #7980b255 at once (opacity 0 -> 1 at 0 ms) and fades the body #1946c16a
- * out over 66 ms; the other state hides the dot at once and fades the body back in over 66 ms.
+ * pairValues: the values the state pair on `source` sets at `m`, by "node|prop": the state's tracks at its
+ * age, each starting from where the other state's track had brought it (at `priorMs`, itself from the
+ * screen's rest value).
  */
-export function sprintValues(s: Pick<ReticleScreen, 'states'>, sprint: SprintMoment | undefined, base: (node: string, prop: string, color: boolean) => number[]): Map<string, number[]> {
+function pairValues(states: States, source: string, m: StateMoment | undefined, base: (node: string, prop: string, color: boolean) => number[]): Map<string, number[]> {
   const out = new Map<string, number[]>()
-  if (!sprint) return out
-  const { on, off } = sprintStates(s)
-  const cur = sprint.on ? on : off, prev = sprint.on ? off : on
+  if (!m) return out
+  const { on, off } = statePair(states, source)
+  const cur = m.on ? on : off, prev = m.on ? off : on
   for (const tr of cur?.tracks ?? []) {
     const rest = base(tr.node, tr.prop, tr.color === true)
-    const before = sprint.priorMs === undefined ? undefined : prev?.tracks?.find((p) => p.node === tr.node && p.prop === tr.prop)
-    const from = before ? evalTrack(before.keys, sprint.priorMs!, rest) : rest
-    out.set(`${tr.node}|${tr.prop}`, evalTrack(tr.keys, sprint.ageMs, from))
+    const before = m.priorMs === undefined ? undefined : prev?.tracks?.find((p) => p.node === tr.node && p.prop === tr.prop)
+    const from = before ? evalTrack(before.keys, m.priorMs!, rest) : rest
+    out.set(`${tr.node}|${tr.prop}`, evalTrack(tr.keys, m.ageMs, from))
   }
   return out
+}
+
+/** sprintSettleMs: the sprint states' longest transition (the template's: 66 ms); 0 without them. */
+export function sprintSettleMs(s: Pick<ReticleScreen, 'states'>): number {
+  return pairSettleMs(s.states, SPRINT_SOURCE)
+}
+
+/** hasAltMode: the weapon's own screen has an alternate mode (its state pair on `isinaltmode`). */
+export function hasAltMode(s: Pick<ReticleScreen, 'ownStates'>): boolean {
+  return s.ownStates.some((st) => st.trigger.source === ALT_MODE_SOURCE)
+}
+
+/** altModeSettleMs: the alternate mode states' longest transition (400 ms on the Heatwave's and the Hydra's). */
+export function altModeSettleMs(s: Pick<ReticleScreen, 'ownStates'>): number {
+  return pairSettleMs(s.ownStates, ALT_MODE_SOURCE)
+}
+
+/**
+ * sprintValues: the values the sprint state group sets at `sprint`. The template (hud-reticle.md, libtool
+ * cui b12b25bd): sprinting shows the center dot container #7980b255 at once (opacity 0 -> 1 at 0 ms) and
+ * fades the body #1946c16a out over 66 ms; the other state hides the dot at once and fades the body back
+ * in over 66 ms.
+ */
+export function sprintValues(s: Pick<ReticleScreen, 'states'>, sprint: StateMoment | undefined, base: (node: string, prop: string, color: boolean) => number[]): Map<string, number[]> {
+  return pairValues(s.states, SPRINT_SOURCE, sprint, base)
 }
 
 /** A drawn primitive, in canvas units around the screen center; colors are RGBA 0..1. */
@@ -699,11 +732,11 @@ function contextValue(name: string, moment: ReticleMoment): number | Argb | unde
     case 'issprinting': return moment.sprint?.on ? 1 : 0
     // The sight's data context (a scope screen): its zoom level and transition, at rest 0.
     case 'zoomlevel': return moment.sight?.level ?? 0
-    case 'altmodetransitionfraction': return moment.sight?.amount ?? 0
-    // In the alt mode: zoomed in, as the transition says; at the hip reticle 0. INFERRED for the
-    // Heatwave, whose alt mode is its spread toggle (no zoom): the film records no toggle, so its
-    // hip screen shows the un-toggled state.
-    case 'isinaltmode': return (moment.sight?.amount ?? 0) > 0 ? 1 : 0
+    // At the hip, a weapon's alternate mode with no zoom (the Heatwave's spread, the Hydra's tracking):
+    // all the way in as soon as the film says so. INFERRED: the game's own ramp is not decoded.
+    case 'altmodetransitionfraction': return moment.alt ? (moment.alt.on ? 1 : 0) : moment.sight?.amount ?? 0
+    // In the alt mode: as the film records it at the hip; else zoomed in, as the transition says.
+    case 'isinaltmode': return moment.alt ? (moment.alt.on ? 1 : 0) : (moment.sight?.amount ?? 0) > 0 ? 1 : 0
     case 'magnificationlevel': return moment.sight?.mag ?? 0
     // `hudweapon`'s magazine fill, 0..1: the Shock Rifle scope's side meters (scope-zoom.md) and the S7's
     // four-segment meter bind it. Unknown without the magazine (the screen's own value stays).
@@ -804,12 +837,15 @@ export function reticlePrims(s: ReticleScreen, moment: ReticleMoment): ReticlePr
   {
     for (const st of s.scope ? s.states : s.ownStates) {
       if (!st.trigger.source || st.trigger.source.startsWith('#0000') || st.trigger.source === SPRINT_SOURCE) continue
+      // The alternate mode with its age plays its transition (the Heatwave's 400 ms turn), below.
+      if (moment.alt && st.trigger.source === ALT_MODE_SOURCE) continue
       const conv = st.trigger.conv ?? 0
       if (conv > 1) continue
       const v = sourceValue(st.trigger)
       if (typeof v !== 'number') continue
       if ((v !== 0) !== (conv === 1)) play(st.anim, Infinity)
     }
+    for (const [key, v] of pairValues(s.ownStates, ALT_MODE_SOURCE, moment.alt, baseOf)) animated.set(key, v)
   }
 
   // A stacked layout container (INFERRED from its users: the SPNKr's bars wider than tall and the

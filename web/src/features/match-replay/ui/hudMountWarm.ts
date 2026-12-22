@@ -145,7 +145,8 @@ export async function warmHudMount(input: HudMountWarmInput): Promise<number> {
   if (!ctx || !lightCtx) return 0
   let painted = 0
   const k = gameReticleScale(height)
-  // The hip reticle's states: at rest, hit tick (each kind), kill marker, sprint on and off, bloom;
+  // The hip reticle's states: at rest, hit tick (each kind), kill marker, sprint on and off, bloom, the
+  // alternate mode on and off (a weapon without one draws its rest state again);
   // each also in the enemy ink, which builds its tinted bitmaps now (`tintedImage`, a readback).
   const inks = input.enemyInk ? [undefined, input.enemyInk] : [undefined]
   for (const key of keys.length > 0 ? keys : [undefined as string | undefined]) {
@@ -158,6 +159,8 @@ export async function warmHudMount(input: HudMountWarmInput): Promise<number> {
         [key, null, null, tint, undefined, { on: true, ageMs: 100, priorMs: 1000 }],
         [key, null, null, tint, undefined, { on: false, ageMs: 100, priorMs: 1000 }],
         [key, null, null, tint, undefined, undefined, 0.02],
+        [key, null, null, tint, undefined, undefined, 0, { on: true, ageMs: 1000, priorMs: 1000 }],
+        [key, null, null, tint, undefined, undefined, 0, { on: false, ageMs: 1000, priorMs: 1000 }],
       ]
       for (const state of states) {
         const reticle = gameReticleAt(...state)

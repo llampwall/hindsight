@@ -387,6 +387,25 @@ describe('hip screen state groups', () => {
     expect(lengths({ sight: { amount: 1, level: 1, mag: 1 } })[0]).toBe(200)
   })
 
+  it('the film\'s alternate mode at the hip plays the pair, whatever the sight says', () => {
+    expect(lengths({ alt: { on: true, ageMs: 1000, priorMs: Infinity } })[0]).toBe(200)
+    expect(lengths({ alt: { on: false, ageMs: 1000, priorMs: 500 }, sight: { amount: 1, level: 1, mag: 1 } })[0]).toBe(120)
+  })
+
+  it('the switch plays its transition, each way from where the other state had brought it', () => {
+    const turn = (l: number) => ({ node: bar.id, prop: 'length', keys: [[400, l]] })
+    const [on, off, ...rest] = spec.states
+    const turning = { ...weapon, spec: { ...spec, states: [{ ...on, anim: { ...on.anim, tracks: [turn(200)] } }, off, ...rest] } }
+    const at = (alt: ReticleMoment['alt']) => {
+      setReticleScreens({ template, weapons: { any: turning } })
+      return Math.round(reach(fills(reticlePrims(reticleScreenOf('any')!, { aimCone: 0, bloomCone: 0, alt }))[0]).far)
+    }
+    expect(at({ on: true, ageMs: 0, priorMs: Infinity })).toBe(120)
+    expect(at({ on: true, ageMs: 200, priorMs: Infinity })).toBe(160)
+    expect(at({ on: true, ageMs: 400, priorMs: Infinity })).toBe(200)
+    expect(at({ on: false, ageMs: 0, priorMs: 1000 })).toBe(120)
+  })
+
   it('a state pair on a property the viewer has no value for keeps the data values', () => {
     expect(lengths()[1]).toBe(80)
   })

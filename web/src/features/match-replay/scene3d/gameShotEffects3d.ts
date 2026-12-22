@@ -69,6 +69,8 @@ import { parsePadFlare, type FlareOccluded, type PadFlare } from './padGlow3d'
 import { cameraFadeFactor } from './clusteredLights'
 import { decalAlpha, decalSeconds, decalSide, decalUnit, EffectDecals, type ShotDecal } from './effectDecals3d'
 import { ShotTracers, tracerLifespan, type ShotTracer } from './shotTracers3d'
+import { flightDistance, flightSeconds, type ProjectileFlight } from './shotFlight3d'
+import { SPREAD_TRAIL } from './spreadShots3d'
 import { setActivateCamoParts, type CamoPart } from './equip3d'
 import {
   attachedScales,
@@ -118,11 +120,11 @@ export interface ShotEffect {
 }
 
 /** What a weapon's shot plays (`weapons.WeaponShot`). */
-export interface WeaponShot {
+export interface WeaponShot extends ProjectileFlight {
   projectile: string
-  initialVelocity: number
-  finalVelocity: number
-  maxRange: number
+  /** How far it flies on after a bounce, and the angles ([yaw, pitch], radians) each projectile of a shot leaves at; schema 146. */
+  bounceRange?: number
+  directionOffsets?: [number, number][]
   /** The barrel's burst: shots a pull (bounds), rounds a second (bounds); absent in an older library. */
   shotsPerFire?: [number, number]
   roundsPerSecond?: [number, number]
@@ -157,9 +159,13 @@ export interface WeaponShot {
   chargedBarrel?: number
 }
 
-/** One of a weapon's further barrels (`weapons.WeaponBarrel`, schema 111). */
-export interface WeaponBarrel {
+/** One of a weapon's further barrels (`weapons.WeaponBarrel`, schema 111); its flight and spread, schema 146. */
+export interface WeaponBarrel extends Partial<ProjectileFlight> {
   projectile: string
+  projectilesPerShot?: number
+  /** How far it flies on after a bounce, and the angles ([yaw, pitch], radians) each projectile of a shot leaves at; schema 146. */
+  bounceRange?: number
+  directionOffsets?: [number, number][]
   flight: string[]
   flightScales?: AttachedScales
   /** This projectile's own "charged visual" effect (the Plasma Pistol's 38a5150e); absent without one. */
@@ -682,17 +688,38 @@ export const LOC_REFLECTION = 'bd00b787'
 export const LOC_PRIMARY_TRIGGER = 'ee18be86'
 
 /**
- * flightSeconds: the projectile's time to cover `length` units. FILL: at its initial velocity the
- * whole way (how it reaches its final velocity is not read; the Shock Rifle's are equal).
+ * shotBarrel: the barrel shot `e` of weapon `w` left: the second one when the film's fire record says so
+ * (`ReplayShot.secondBarrel`), else the first. The first when the library has no flight for the second
+ * (a weapon with one barrel, or a library before schema 146).
  */
-export function flightSeconds(w: WeaponShot, length: number): number {
-  return length / w.initialVelocity
+export function shotBarrel(w: WeaponShot, e: Pick<ShotFxEntry, 'secondBarrel'>): WeaponShot | (WeaponBarrel & ProjectileFlight) {
+  const b = e.secondBarrel ? w.barrels?.[0] : undefined
+  return b && flies(b) ? b : w
+}
+
+/** flies: barrel `b` carries its projectile's velocity and range. */
+function flies(b: WeaponBarrel): b is WeaponBarrel & ProjectileFlight {
+  return (b.initialVelocity ?? 0) > 0 && b.finalVelocity !== undefined && b.maxRange !== undefined
+}
+
+/** longestFlight: the longest a projectile of any barrel of `w` flies, in seconds. */
+function longestFlight(w: WeaponShot): number {
+  return (w.barrels ?? []).filter(flies).reduce((m, b) => Math.max(m, flightSeconds(b, b.maxRange)), flightSeconds(w, w.maxRange))
+}
+
+/** spreadSeconds: the longest a spread bolt of any weapon of `t` shows: its flight, its bounce, its trail drained (`spreadShots3d`). */
+export function spreadSeconds(t: ShotTable): number {
+  let s = 0
+  for (const w of Object.values(t.weapons)) {
+    for (const b of [w, ...(w.barrels ?? []).filter(flies)]) if (b.directionOffsets?.length) s = Math.max(s, flightSeconds(b, b.maxRange + (b.bounceRange ?? 0) + SPREAD_TRAIL))
+  }
+  return s
 }
 
 /**
- * constantSpeed: the projectile flies at one speed (its initial and final velocities equal), the
- * only flight `flightSeconds` draws exactly: how a projectile slows from one to the other is not
- * read (7ef26779's slows from 2 u/s to 0.001 over 200 u).
+ * constantSpeed: the projectile flies at one speed (its initial and final velocities equal): the weapons
+ * whose shot without a film flight draws the game look (`flightDrawn`). The others keep the stand-in
+ * though their speed is known now (`shotFlight3d`): docs/TODO.md.
  */
 export function constantSpeed(w: WeaponShot): boolean {
   return w.finalVelocity === w.initialVelocity
@@ -812,7 +839,7 @@ export function shotSeconds(t: ShotTable, w: WeaponShot): number {
   const fx = (id: string | undefined) => (id ? t.effects[id] : undefined)
   // A tracer's last profile, laid at the flight's end, lives its lifespan from there (`shotTracers3d`).
   const flight = w.flight.reduce((m, id) => Math.max(m, fx(id)?.deathDelay ?? 0, ...(fx(id)?.tracers ?? []).map((tr) => tr.delay[0] + tracerLifespan(tr))), 0)
-  return burstSeconds(w) + Math.max(effectSeconds(fx(w.firing)), flightSeconds(w, w.maxRange) + Math.max(flight, effectSeconds(fx(w.impact))))
+  return burstSeconds(w) + Math.max(effectSeconds(fx(w.firing)), longestFlight(w) + Math.max(flight, effectSeconds(fx(w.impact))))
 }
 
 /**
@@ -2085,6 +2112,16 @@ export class GameShotEffects {
     return (key && this.shotTable()?.weapons[key]) || null
   }
 
+  /** spreadSeconds: the longest a spread bolt of the table shows (0 before it is read). */
+  spreadSeconds(): number {
+    const t = this.shotTable()
+    if (!t) return 0
+    if (this.spread?.of !== t) this.spread = { of: t, seconds: spreadSeconds(t) }
+    return this.spread.seconds
+  }
+
+  private spread: { of: ShotTable; seconds: number } | null = null
+
   hasGrenadeFlightLight(rank: number): boolean {
     const t = this.shotTable()
     return !!t?.grenades[String(rank)]?.flight.some((id) => hasShownLights(t.effects[id]?.lights, false))
@@ -2114,8 +2151,10 @@ export class GameShotEffects {
     const scoped = this.ctx.scopeMounted?.() ?? false
     if (g.age < 0) return true
     const seed = (g.seed ?? g.e.seed) | 0
-    const hit = g.target ? { point: g.target.point, normal: g.target.normal, length: g.from.distanceTo(g.target.point) } : this.hitOf(g, w)
-    const length = hit ? hit.length : w.maxRange
+    // The barrel the shot left: the Hydra's second flies its missile at its own speed and range.
+    const flown = shotBarrel(w, g.e)
+    const hit = g.target ? { point: g.target.point, normal: g.target.normal, length: g.from.distanceTo(g.target.point) } : this.hitOf(g, flown)
+    const length = hit ? hit.length : flown.maxRange
     // The firing effect, at the weapon's markers, from the shot; its beams run to where the shot ends.
     const firing = w.firing ? t.effects[w.firing] : undefined
     if (firing) this.firing(g, w, firing, seed, camera, scoped, END.copy(g.from).addScaledVector(g.dir, length))
@@ -2124,10 +2163,9 @@ export class GameShotEffects {
     // chargedVisual together, in place of barrel 0's flight (LOCAL-CHANGE, fix/charged-shot:
     // INFERRED rule, see WeaponBarrel.chargedVisual's doc comment).
     const chargedBarrel = g.e.charged && w.chargedBarrel != null ? w.barrels?.[w.chargedBarrel - 1] : undefined
-    const flightIds = chargedBarrel ? chargedBarrel.flight : w.flight
-    const flightScales = chargedBarrel ? chargedBarrel.flightScales : w.flightScales
-    const arrive = flightSeconds(w, length)
-    const travel = Math.min(length, g.age * w.initialVelocity)
+    const { flight: flightIds, flightScales } = chargedBarrel ?? flown
+    const arrive = flightSeconds(flown, length)
+    const travel = Math.min(length, flightDistance(flown, g.age))
     AT.copy(g.from).addScaledVector(g.dir, travel)
     frameAlong(AT, g.dir, MARKER)
     ANCHOR.multiplyMatrices(root.matrixWorld, MARKER)
@@ -2137,11 +2175,11 @@ export class GameShotEffects {
     const pathOf = (fx: ShotEffect | undefined): EmitterPath | null => {
       if (!hasStrips(fx)) return null
       if (!flightPath) {
-        const from = g.from.clone(), dir = g.dir.clone(), world = root.matrixWorld.clone(), v = w.initialVelocity
+        const from = g.from.clone(), dir = g.dir.clone(), world = root.matrixWorld.clone()
         const at = new THREE.Vector3(), marker = new THREE.Matrix4()
         flightPath = (a, out) => {
           if (a < 0) return false
-          at.copy(from).addScaledVector(dir, Math.min(length, a * v))
+          at.copy(from).addScaledVector(dir, Math.min(length, flightDistance(flown, a)))
           frameAlong(at, dir, marker)
           out.multiplyMatrices(world, marker)
           return true
@@ -2154,7 +2192,7 @@ export class GameShotEffects {
       const fx = t.effects[id]
       // A tracer is laid along the aim to the hit (`shotTracers3d`), the film's flight published or not.
       const files = fx?.tracers?.length ? this.effectFiles() : null
-      if (fx && files) fx.tracers!.forEach((tr, ti) => this.tracers.draw(g.from, fi * 8 + ti, tr, files, g.from, g.dir, length, w.initialVelocity, g.age))
+      if (fx && files) fx.tracers!.forEach((tr, ti) => this.tracers.draw(g.from, fi * 8 + ti, tr, files, g.from, g.dir, length, flown.initialVelocity, g.age))
       // FILL: held at the projectile's last place for its death delay once it is gone.
       if (!fx || g.flightElsewhere) continue
       // Its A and B scales: the projectile's functions its attachment names (`attachedScales`).
@@ -2231,7 +2269,7 @@ export class GameShotEffects {
     let s = this.lives.byKey.get(key)
     if (s === undefined) {
       const flight = w.flight.reduce((m, id) => Math.max(m, effectSeconds(t.effects[id])), 0)
-      s = Math.max(shotSeconds(t, w), burstSeconds(w) + flightSeconds(w, w.maxRange) + flight)
+      s = Math.max(shotSeconds(t, w), burstSeconds(w) + longestFlight(w) + flight)
       this.lives.byKey.set(key, s)
     }
     return s
@@ -3063,7 +3101,7 @@ export class GameShotEffects {
   }
 
   /** hitOf: where shot `g` hits the scenery within its projectile's range, traced once. */
-  private hitOf(g: GameShot, w: WeaponShot): Hit | null {
+  private hitOf(g: GameShot, w: ProjectileFlight): Hit | null {
     const known = this.hits.get(g.from)
     if (known !== undefined) return known
     const h = this.ctx.ground.hitFace(g.from, g.dir, w.maxRange)

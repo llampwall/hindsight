@@ -64,7 +64,7 @@ import { heldWeaponAt } from './heldWeapon3d'
 import { Motion3d } from './motion3d'
 import { catchUpBounded } from './particleGenerators3d'
 import { MuzzleProbe, muzzleOfModel, viewMuzzle } from './muzzle3d'
-import { burstSpec, flightDrawn, GameShotEffects } from './gameShotEffects3d'
+import { burstSpec, flightDrawn, GameShotEffects, shotBarrel } from './gameShotEffects3d'
 import { aimAt } from './shockBurst3d'
 import { buildBursts, type BurstShots } from './shockBurstTargets3d'
 import { flashPetals, mountFlashSite, muzzleFlashSite, muzzleFlashStrength, MUZZLE_FLASH_SECONDS, rigFlashSite, type FlashPetal } from './muzzleFlash3d'
@@ -72,7 +72,7 @@ import { vehicleShotMount, type VehicleMuzzles } from './vehicleMuzzle3d'
 import { vehicleSize3d } from './vehicles3dModel'
 import { newRecoil, type Recoil } from './recoil3d'
 import { recoilPoint } from './recoilPose3d'
-import { boltEndAge, boltPath, boltTrail, spreadDirections, SPREAD_BOUNCE_RANGE, SPREAD_RANGE, SPREAD_SPEED, SPREAD_TRAIL, type BoltPath } from './spreadShots3d'
+import { boltEndAge, boltPath, boltTrail, spreadDirections, type BoltPath } from './spreadShots3d'
 import { shockBeamPaths, shockJitterBucket, SHOCK_BEAM_SECONDS, SHOCK_BEAMS, SHOCK_HD, type ShockBeam } from './shockShots3d'
 import {
   ARC_CORE_MIN_PX,
@@ -167,7 +167,7 @@ const LINE_DIM = 0.6
 export const SPREAD_BOLT_RADIUS = 0.03
 // A shot's longest life: the slowest projectile's flight to range, then the spark.
 const SLOWEST = Math.min(TRACER_SPEED, ...Object.values(BOLT_SPEED))
-const LIFE_SECONDS = Math.max((TRACER_RANGE + TRACER_LENGTH) / SLOWEST, (SPREAD_RANGE + SPREAD_BOUNCE_RANGE + SPREAD_TRAIL) / SPREAD_SPEED) + IMPACT_SECONDS
+const LIFE_SECONDS = (TRACER_RANGE + TRACER_LENGTH) / SLOWEST + IMPACT_SECONDS
 
 interface ShotPath {
   from: THREE.Vector3
@@ -313,7 +313,7 @@ export class Shots3dLayer implements ActionLayer3d {
   private sorted: ShotFxEntry[] = []
   private readonly paths = new Map<ShotFxEntry, ShotPath | null>()
   /** The spread's bolts of each flight, traced once. */
-  private readonly spreads = new WeakMap<ShotPath, BoltPath[]>()
+  private readonly spreads = new WeakMap<ShotPath, { bolts: BoltPath[]; speed: number }>()
   /** The shock shot's three beams, filled every frame (reusable buckets). */
   private readonly shockBeams: ShockBeam[] = Array.from({ length: SHOCK_BEAMS }, () => ({ points: [] }))
   private readonly fromMuzzle = new Map<ShotFxEntry, ShotPath | null>()
@@ -352,7 +352,7 @@ export class Shots3dLayer implements ActionLayer3d {
       depthWrite: false,
     })
     this.tracers = new SegmentPool(ctx.root, glow(), CAPACITY)
-    // Twice the others: a Heatwave pull alone draws 7 bolts of 5 trail pieces, each with its glow.
+    // Twice the others: a Heatwave pull alone draws 6 bolts of 5 trail pieces, each with its glow.
     this.lines = new SegmentPool(ctx.root, glow(), CAPACITY * 2)
     this.dots = new InstancePool(ctx.root, new THREE.SphereGeometry(1, 8, 6), glow(), CAPACITY)
     const petal = glow()
@@ -385,7 +385,8 @@ export class Shots3dLayer implements ActionLayer3d {
       // The game look's impact outlives the other shots' life (its surface event alone is 1.75 s).
       // So does a projectile's (its flight to range at its own velocity, then its impact).
       const gameLife = this.gameEffects().lifeSeconds()
-      const window = Math.max(LIFE_SECONDS, hold, gameLife) * fps
+      // And a spread's bolts to the end of their bounce, the spark there.
+      const window = Math.max(LIFE_SECONDS, hold, gameLife, this.gameEffects().spreadSeconds() + IMPACT_SECONDS) * fps
       // After a seek every shot of the new window needs its path at once (a ray through the map
       // each, 130-230 ms on a Streets seek, 2026-11-29). On the screen, newest first, new paths are
       // computed for at most SHOT_PATH_MS a frame (one at least); the others draw from the next
@@ -546,7 +547,7 @@ export class Shots3dLayer implements ActionLayer3d {
     // as the game draws it on that flight (`Flights3dLayer`, `drawShotFlight`): no stand-in here.
     if (this.flightPublished(shot)) return
     if (flightForm(shot.fam) === 'spread') {
-      this.drawSpread(path, path.to, age, tint)
+      this.drawSpread(path, path.to, age, tint, shot)
       return
     }
     if (flightForm(shot.fam) === 'beam') {
@@ -580,24 +581,29 @@ export class Shots3dLayer implements ActionLayer3d {
   }
 
   /**
-   * drawSpread : the spread's bolts on their flights (fanned around the shot's aim, one ricochet
-   * each), a core streak and its glow, and the spark where a bolt ends on the scenery.
+   * drawSpread : the spread's bolts on their flights (at the angles of the barrel the shot left,
+   * `shotBarrel`, one ricochet each), a core streak and its glow, and the spark where a bolt ends on the
+   * scenery. Nothing before the weapon library is read, or with one that has no angles (before schema 146).
    */
-  private drawSpread(path: ShotPath, to: THREE.Vector3, age: number, tint: THREE.Color): void {
-    let bolts = this.spreads.get(path)
-    if (!bolts) {
+  private drawSpread(path: ShotPath, to: THREE.Vector3, age: number, tint: THREE.Color, shot: ShotLook): void {
+    let spread = this.spreads.get(path)
+    if (!spread) {
+      const w = this.gameEffects().shotOf(this.modelKeyOf(this.weaponOf(shot.e)))
+      const barrel = w && shotBarrel(w, shot.e)
+      if (!barrel?.directionOffsets?.length) return
       const dir = this.b.subVectors(to, path.from).normalize()
       const hitFace = (from: THREE.Vector3, d: THREE.Vector3, far: number) => this.ctx.ground.hitFace(from, d, far)
-      bolts = spreadDirections(dir).map((d) => boltPath(path.from, d, hitFace))
-      this.spreads.set(path, bolts)
+      spread = { bolts: spreadDirections(dir, barrel.directionOffsets).map((d) => boltPath(path.from, d, hitFace, barrel)), speed: barrel.initialVelocity }
+      this.spreads.set(path, spread)
     }
+    const { bolts, speed } = spread
     for (const bolt of bolts) {
       // The trail: bright at the head, fading along its length, its glow fading with it.
       boltTrail(bolt, age, (tail, head, k) => {
         this.lines.add(tail, head, SPREAD_BOLT_RADIUS, this.lineInk.copy(tint).multiplyScalar(k))
         this.lines.add(tail, head, SPREAD_BOLT_RADIUS * BEAM_GLOW_MULT, this.lineInk.copy(tint).multiplyScalar(BEAM_GLOW_DIM * k))
-      })
-      const spark = bolt.hit ? age - boltEndAge(bolt) : -1
+      }, speed)
+      const spark = bolt.hit ? age - boltEndAge(bolt, speed) : -1
       if (spark >= 0 && spark < IMPACT_SECONDS) this.dots.add(bolt.points[bolt.points.length - 1], null, IMPACT_RADIUS * 2 * (1 - spark / IMPACT_SECONDS), tint)
     }
   }
@@ -873,15 +879,18 @@ export class Shots3dLayer implements ActionLayer3d {
     const beams = new Set<string>()
     const projectiles = new Set<string>()
     const look = this.ctx.scriptShockLook?.() ?? 'beam'
+    let spread = false
     for (const e of this.ctx.inputs().shotFx) {
       const form = flightForm(e.fam)
+      spread ||= form === 'spread'
       const into = form === 'beam' ? (look !== 'arc' ? beams : null) : form === 'bolt' || form === 'tracer' ? projectiles : null
       if (!into) continue
       const held = this.weaponOf(e)
       const key = this.modelKeyOf(held)
       if (key) into.add(key)
     }
-    if (beams.size + projectiles.size === 0) return
+    // A spread draws with this layer's own pools, from its barrel's angles: the table read is all it needs.
+    if (beams.size + projectiles.size === 0 && !spread) return
     const game = this.gameEffects()
     const t = await game.readTable()
     if (!t) return
