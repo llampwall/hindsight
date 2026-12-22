@@ -2,6 +2,7 @@
 // compareLib.test.mjs — node --test tools/compareLib.test.mjs
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 import {
   loadReferenceIndex,
   listKeys,
@@ -173,4 +174,9 @@ test('a reference may name the field of view its capture was made at', () => {
   const ref = (fov) => JSON.stringify({ 'a.b': [{ image: 'x.jpg', note: 'n', ours: { match: 'm', t: 1, fov } }] })
   assert.doesNotThrow(() => loadReferenceIndex(ref(110)))
   for (const bad of [300, 108.5, '108']) assert.throws(() => loadReferenceIndex(ref(bad)), /"fov"/)
+})
+
+test('the checked-in reference index loads: one bad entry would fail every compare', () => {
+  const index = loadReferenceIndex(fs.readFileSync(new URL('../docs/references.json', import.meta.url), 'utf8'))
+  assert.ok(listKeys(index).length > 10)
 })

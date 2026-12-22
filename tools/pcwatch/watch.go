@@ -112,6 +112,10 @@ func (w *watcher) parent(k *known) *known {
 	return p
 }
 
+// jobs names a long job started outside every session, by its driver script: everything under the
+// driver is shown under that name.
+var jobs = map[string]string{"run-queue.mjs": "film decode"}
+
 var shells = regexp.MustCompile(`(?i)^(explorer|services|wininit|winlogon|svchost|smss|csrss|System)(\.exe)?$`)
 var script = regexp.MustCompile(`(?i)[\w.-]+\.(m?js|cjs|ts|py|ps1|cmd|bat)\b`)
 var worktree = regexp.MustCompile(`(?i)\\\.worktrees\\([^\\"' ]+)`)
@@ -198,6 +202,8 @@ func (w *watcher) place(k *known) {
 		k.session = w.sessions[k.PID]
 	case up != nil && up.session != "":
 		k.session = up.session
+	case jobs[strings.ToLower(k.script)] != "":
+		k.session = jobs[strings.ToLower(k.script)]
 	}
 	switch {
 	case up == nil && !shells.MatchString(k.Name):

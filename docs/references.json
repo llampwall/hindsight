@@ -202,6 +202,21 @@
       "note": "Smart-Link (zoom) scope view; generic/unlabeled weapon, best available ADS reference until a per-weapon one is captured."
     }
   ],
+  "weapon.br75-hip": [
+    {
+      "video": "C:\\Users\\Jordan\\Videos\\halo\\map_reference\\tours\\aquarius_tour.mp4",
+      "t": 22,
+      "note": "BR75 held at the hip, first person, 1080p: the \"BR75\" print on the black side plate, the warning triangle under the ammo counter, the counter digits and the coating. Aquarius, clock 11:37. Our moment is the tour's own film, 0.68 s earlier (docs/PERFORMANCE.md). The sharper 4K still for the markings alone is reticle.br75-hip.",
+      "unsure": true,
+      "ours": {
+        "match": "43cbb810-d89b-40b9-8199-2384d483136a",
+        "t": 21.32,
+        "follow": "TasteThePainbow",
+        "view": "1st",
+        "fov": 108
+      }
+    }
+  ],
   "reticle.br75-hip": [
     {
       "image": "P:\\software\\infinite-library\\references\\web\\weapons\\br75-battle-rifle\\br75-hud-firstperson.png",
@@ -515,11 +530,13 @@
       "unsure": true
     }
   ],
-  "pad.camo-prespawn": {
-    "video": "C:\\Users\\Jordan\\Videos\\halo\\map_reference\\live_fire_equip_pads.mp4",
-    "t": 20.5,
-    "note": "Live Fire, the Active Camo dispenser at Turbine (the round grate on the white cylinder, orange doors behind), scoped at 1.6x from about 29 m, game clock 11:31, 1 s before the camo spawns. Identified by the pad itself, not by the announcement: the marker over this pad reads ACTIVE CAMO with a countdown (0:03 at 18.5 s to 0:00 at 22 s), \"Active camo available\" follows at 22 s with the orb above the dispenser at 22.5 s, and the player takes it at 26 s. A FAR frame, good for the marker and the timing only. What it shows before the spawn (18.5 to 22 s): gold light rising from the dispenser and the item's gold hologram above it, which at this distance is a faint rounded shape and a gold speck half hidden by the reticle and the marker (Jordan: the hologram is there and it is gold); the marker with distance, name and countdown; at 0:00 a small puff and the solid orb. Too far to judge the hologram's look: replace this entry with a close game frame (a few meters away, hologram clear of the HUD text) when one is found. Ours draws the dispenser with no hologram, no gold light and no item in that window (schema 158); the countdown marker and the puff are not checked. The same pad is in the match below, so the camera can be matched. The moment below is 1 s before the pad's third item (frame 9784), INFERRED to be this pad. Withdrawn 2026-12-18: an earlier entry here used 134.5 s of this clip, which is a plasma grenade on a grenade pad at Yard seen through an S7 scope (its second grenade just shot, hence the blue sparks) while the camo announcement was on screen; it showed nothing about the camo pad.",
-    "ours": { "match": "19628ee2-51b3-4dc2-a865-393378cb528b", "t": 321.8, "follow": "free", "view": "free" },
-    "unsure": true
-  }
+  "pad.camo-prespawn": [
+    {
+      "video": "C:\\Users\\Jordan\\Videos\\halo\\map_reference\\live_fire_equip_pads.mp4",
+      "t": 20.5,
+      "note": "Live Fire, the Active Camo dispenser at Turbine (the round grate on the white cylinder, orange doors behind), scoped at 1.6x from about 29 m, game clock 11:31, 1 s before the camo spawns. Identified by the pad itself, not by the announcement: the marker over this pad reads ACTIVE CAMO with a countdown (0:03 at 18.5 s to 0:00 at 22 s), \"Active camo available\" follows at 22 s with the orb above the dispenser at 22.5 s, and the player takes it at 26 s. A FAR frame, good for the marker and the timing only. What it shows before the spawn (18.5 to 22 s): gold light rising from the dispenser and the item's gold hologram above it, which at this distance is a faint rounded shape and a gold speck half hidden by the reticle and the marker (Jordan: the hologram is there and it is gold); the marker with distance, name and countdown; at 0:00 a small puff and the solid orb. Too far to judge the hologram's look: replace this entry with a close game frame (a few meters away, hologram clear of the HUD text) when one is found. Ours draws the dispenser with no hologram, no gold light and no item in that window (schema 158); the countdown marker and the puff are not checked. The same pad is in the match below, so the camera can be matched. The moment below is 1 s before the pad's third item (frame 9784), INFERRED to be this pad. Withdrawn 2026-12-18: an earlier entry here used 134.5 s of this clip, which is a plasma grenade on a grenade pad at Yard seen through an S7 scope (its second grenade just shot, hence the blue sparks) while the camo announcement was on screen; it showed nothing about the camo pad.",
+      "ours": { "match": "19628ee2-51b3-4dc2-a865-393378cb528b", "t": 321.8, "follow": "free", "view": "free" },
+      "unsure": true
+    }
+  ]
 }

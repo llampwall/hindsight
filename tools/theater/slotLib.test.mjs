@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { addMark, EMPTY_SLOT, gateOf, giveSlot, holderOf, markAt, markFile, readMarks, slotGate, slotFile, takeSlot, writeSlot } from './slotLib.mjs'
 import { whoLine } from './moves/slotMoves.mjs'
 
@@ -70,4 +72,15 @@ test('whoLine: one app, its ports, build, match and holder', () => {
 test('takeSlot refuses a flag in the lane\'s place (slot take --lane lane-a)', () => {
   const r = takeSlot(EMPTY_SLOT, { lane: '--lane' }, () => false)
   assert.match(r.error, /"--lane" is a flag, not a lane/)
+})
+
+test('compare --list reads its index while another lane holds the app', () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'slotlist-'))
+  writeSlot(slotFile(data), { ...EMPTY_SLOT, lane: 'A', since: new Date().toISOString() })
+  const tool = fileURLToPath(new URL('../theater.mjs', import.meta.url))
+  const run = (...a) => spawnSync(process.execPath, [tool, ...a, '--data', data], { encoding: 'utf8', windowsHide: true, env: { ...process.env, THEATER_LANE: 'B' } })
+  const list = run('compare', '--list')
+  assert.equal(list.status, 0, list.stdout + list.stderr)
+  assert.match(list.stdout, /weapon\.br75-hip/)
+  assert.equal(run('compare', 'weapon.br75-hip').status, 9)
 })
