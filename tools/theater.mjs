@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url'
 import os from 'node:os'
 import { selfRows, totalRows } from './profileLib.mjs'
 import { censusLines, whyLines } from './drawCensusLib.mjs'
-import { createCdp, fail, keyEventOf, withLayers } from './theater/cdp.mjs'
+import { createCdp, fail, keyEventOf, PICTURE_JS, PICTURE_WAIT_MS, withLayers } from './theater/cdp.mjs'
 import * as registry from './theater/registry.mjs'
 import { dataRoot } from './theater/gaps.mjs'
 import { activeAlerts, watchDir } from './theater/watchLib.mjs'
@@ -26,7 +26,7 @@ import { heavyGate, mayForce, sweepLeftovers } from './theater/heavyLib.mjs'
 import { idWordsOf, listsFor, resolveId } from './theater/idLib.mjs'
 import { appPhrase, appWords, argWord, launchArgs, launchData, openAppsLine } from './theater/launchLib.mjs'
 import { appsOf, readProcesses } from './theater/procs.mjs'
-import { hooksCheckJs, missingHookLine } from './theater/hooksLib.mjs'
+import { hooksCheckJs, missingHookLine, ON_THREAD_JS, onThreadLine } from './theater/hooksLib.mjs'
 import { applyJs, BACKUP, backupFile, openSettings, restoreDiff, restoreJs, restoreLine, restoreSource, SETTINGS_JS, settingsGate, settingsLine, settingsProblems } from './theater/defaultsLib.mjs'
 import { LINKS_EXPR, SLOW_FIRST_DRAW_MS, firstDrawLine, GEN_LINK_EXPR, genLinkLine, PROGRAM_LINK_EXPR, programLinkLine, lateNote as lateNoteOf, soundNote as soundNoteOf } from './theater/notes.mjs'
 import { validatePriority, priorityConstant, priorityClassName, descendantPids, priorityReportLine, parsePidPpidNameRows, findHostPid, isBusy } from './priorityLib.mjs'
@@ -403,6 +403,13 @@ function sheet(dir, out, first = 0, step = 0, at = null) {
       child.on('close', (code) => resolve(code ?? 1))
     }) }))
   }
+  if (onThreadLine(entry.name, true)) {
+    const tc = createCdp({ port, page: pageOpt, cmd: 'state', rest: [] })
+    await tc.connect()
+    const line = onThreadLine(entry.name, await tc.evaluate(ON_THREAD_JS))
+    tc.close()
+    if (line) fail(6, line)
+  }
   // The page hooks the move reads (its `needsHooks`, hooksLib.mjs): ONE evaluate tests them all,
   // and a missing one exits 6 by name before the move runs, legacy or not.
   if (entry.needsHooks?.length) {
@@ -535,7 +542,7 @@ if (cmd === 'compare') {
 
   // Our own frame: the 3D view's own rect, read from the page (the largest canvas), never a fixed box.
   await connect()
-  await send('Runtime.evaluate', { expression: 'window.__it3dWake?.(); new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))', awaitPromise: true }, 3000)
+  await send('Runtime.evaluate', { expression: PICTURE_JS, awaitPromise: true }, PICTURE_WAIT_MS + 3000)
   const rect = await evaluate(`(() => { const c = [...document.querySelectorAll('canvas')].sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0]; if (!c) return null; const r = c.getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height } })()`)
   if (!rect || !rect.width || !rect.height) fail(2, 'no 3D canvas on the page to shoot (is a match open and the view 3D?)')
   const shotM = await send('Page.captureScreenshot', { format: 'jpeg', quality: 90, clip: { x: rect.x, y: rect.y, width: rect.width, height: rect.height, scale: 1 } })
@@ -1822,14 +1829,13 @@ switch (cmd) {
     // runs there and leaves the view there (INFERRED: third person adds only the followed body,
     // drawn with the same programs as the others').
     if (!(await clickButton('1st', '1st person'))) console.log('  WARNING: no 1st-person button: the first-person rig is not warmed')
-    const drawn ='new Promise((r) => { window.__it3dWake?.(); requestAnimationFrame(() => requestAnimationFrame(() => r(true))) })'
     // While the broadcast output window holds the picture, the draw runs on ITS frames
     // (frameClock), not this window's: a step waits for two of them, or a seek could move on
     // before the picture drew the moment.
     const out = await outputPage()
     if (out) console.log('  output window open: steps wait for its frames')
     const frames = async () => {
-      if (!out) return send('Runtime.evaluate', { expression: drawn, awaitPromise: true }, 90000)
+      if (!out) return send('Runtime.evaluate', { expression: PICTURE_JS, awaitPromise: true }, 90000)
       await send('Runtime.evaluate', { expression: 'window.__it3dWake?.()' }, 3000)
       return out.evaluate('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))', 90000)
     }

@@ -12,6 +12,7 @@
 // there (a popup, a drawer, a dialog) covers it.
 //
 // The pure parts (the names, the crop rect, the verdict) are covered by cropLib.test.mjs.
+import { PICTURE_JS, PICTURE_WAIT_MS } from './cdp.mjs'
 
 /**
  * The UI elements `ui:<name>` names (anything else after `ui:` is a CSS selector). `n` takes a
@@ -155,7 +156,7 @@ export async function shootCrop({ send, evaluate }, target, out, { fs, path }) {
   const clip = cropRect(read.rect, read.viewport)
   if (!clip) return { ok: false, lines, reasons: [`${target.label}: no area left inside the viewport`] }
   // A resting paused view (Replay3DView's IdleDraw) draws again before the picture is taken.
-  await send('Runtime.evaluate', { expression: 'window.__it3dWake?.(); new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))', awaitPromise: true }, 3000)
+  await send('Runtime.evaluate', { expression: PICTURE_JS, awaitPromise: true }, PICTURE_WAIT_MS + 3000)
   const m = await send('Page.captureScreenshot', { format: 'jpeg', quality: 90, clip: { ...clip, scale: 1 } })
   if (!m.result?.data) return { ok: false, lines, reasons: ['no screenshot (page busy?)'] }
   fs.mkdirSync(path.dirname(path.resolve(out)), { recursive: true })

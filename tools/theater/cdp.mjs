@@ -25,6 +25,7 @@
 //     wakes(expr)             the wake rule itself (for a caller that checks it)
 import fs from 'node:fs'
 import path from 'node:path'
+import { ON_THREAD_JS, onThreadLine } from './hooksLib.mjs'
 import { HEAVY_EXIT, loadProblem, loadsPage } from './heavyLib.mjs'
 import { buildLacksLayer, lacksLayerLine, LAYERS_SOURCE, mismatches, parseWith, registryLayerNames, resolveWith } from './layersLib.mjs'
 
@@ -93,6 +94,21 @@ export async function peekPage(port, expression, timeoutMs = 3000) {
     sock.addEventListener('error', () => end(undefined))
   })
 }
+
+/** How long a picture may take to be drawn before it is shot as it is. */
+export const PICTURE_WAIT_MS = 10000
+/**
+ * PICTURE_JS: what a picture waits for before it is taken. A resting paused view draws again, and a
+ * scene on its own thread (`window.__it3dDraw`) has drawn everything asked of it so far: the page does
+ * not stop for a slow first draw there, so after a seek it still shows the picture before it. Then two
+ * frames of the page, for the HUD that follows the picture.
+ */
+export const PICTURE_JS = `(async () => {
+  window.__it3dWake?.()
+  const drawn = window.__it3dDraw?.settle?.(2)
+  if (drawn) await Promise.race([drawn, new Promise((r) => setTimeout(r, ${PICTURE_WAIT_MS}))])
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+})()`
 
 /**
  * One page connection built from the caller's own command line. `rest` is read when a call is
@@ -208,7 +224,7 @@ export function createCdp({ port = 9333, page = 'main', cmd = '', rest = [], wak
   }
   /** Shoot the whole page after two drawn frames (a resting view woken first), while a key is held. */
   async function heldShot(file) {
-    await send('Runtime.evaluate', { expression: 'window.__it3dWake?.(); new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))', awaitPromise: true }, 3000)
+    await send('Runtime.evaluate', { expression: PICTURE_JS, awaitPromise: true }, PICTURE_WAIT_MS + 3000)
     const m = await send('Page.captureScreenshot', { format: 'jpeg', quality: 90 })
     if (!m.result?.data) fail(3, 'no screenshot (page busy?)')
     fs.writeFileSync(file, Buffer.from(m.result.data, 'base64'))
@@ -237,6 +253,8 @@ export async function withLayers({ port = 9333, page = 'main', spec, run, repoRo
   const open = async () => {
     const c = createCdp({ port, page, cmd: 'layer', rest: ['with'] })
     await c.connect()
+    const threaded = onThreadLine('layers', await c.evaluate(ON_THREAD_JS))
+    if (threaded) fail(6, `--with: ${threaded}`)
     if (!(await c.evaluate('typeof window.__it3dLayers === "object"'))) fail(6, '--with: this page has no window.__it3dLayers (no 3D view open, or a build older than the layer registry)')
     return c
   }

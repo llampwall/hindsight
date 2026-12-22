@@ -7,7 +7,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { createCdp } from '../cdp.mjs'
+import { createCdp, PICTURE_JS, PICTURE_WAIT_MS } from '../cdp.mjs'
 import { jpegSize, proveJpeg, viewportLabel, viewportPixels } from '../captureLib.mjs'
 import { clearShots, notEvidenceLine, writeMarked } from '../markLib.mjs'
 
@@ -58,7 +58,7 @@ async function runShot(ctx, argv) {
       await new Promise((r) => setTimeout(r, 750))
     }
     // A resting paused view (Replay3DView's IdleDraw) draws again before the picture is taken.
-    await send('Runtime.evaluate', { expression: 'window.__it3dWake?.(); new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))', awaitPromise: true }, 3000)
+    await send('Runtime.evaluate', { expression: PICTURE_JS, awaitPromise: true }, PICTURE_WAIT_MS + 3000)
     // The viewport the picture is taken at (CSS px and the device ratio): what its size must be.
     const v = await send('Runtime.evaluate', { expression: '({ w: innerWidth, h: innerHeight, dpr: devicePixelRatio || 1 })', returnByValue: true }, 3000)
     vp = v.result?.result?.value ?? null
