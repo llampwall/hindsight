@@ -278,7 +278,7 @@ export class Flights3dLayer implements ActionLayer3d {
       // 796fa99c): the game's effects at the film's detonation point, in place of this layer's
       // staging. No stand-in light: a blast whose effects carry none lights nothing.
       const shotKey = b.rest.tint && b.rest.weapon ? weaponModelKey(b.rest.weapon) : null
-      if (shotKey && this.game.drawWeaponDetonation(shotKey, b.at, b.lift === 0, age, b.rest.seed, b.into)) {
+      if (shotKey && this.game.drawWeaponDetonation(shotKey, b.at, b.lift === 0, age, b.rest.seed, b.into, !!b.rest.charged)) {
         if (drawRecorder.on && b.rest.id && drawRecorder.adds > before) drawRecorder.mark(b.rest.id, 'flights3d/game-detonation')
         continue
       }

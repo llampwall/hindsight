@@ -54,6 +54,7 @@ import * as THREE from 'three'
 
 import type { ShotFamily } from '../layers/shotEffects'
 import type { ShotFxEntry } from '../model/shotFx'
+import { chargedBlastShots } from '../model/shotImpactFx'
 import { InstancePool, SegmentPool, firstFrom } from './actionKit'
 import { drawRecorder, ledgerId } from './drawRecorder3d'
 import type { ActionContext, ActionLayer3d } from './actionScene3d'
@@ -739,6 +740,8 @@ export class Shots3dLayer implements ActionLayer3d {
     // film's detonation point (`drawWeaponDetonation`).
     const vehicleWeapon = shot.e.vehicleShot?.weaponSource === 'vehicle'
     const blastElsewhere = !!(held && this.ctx.doc.weaponLabels?.[held]?.impact) || (vehicleWeapon && flightElsewhere)
+      // A held charge's release too, whatever its weapon's label says (`chargedBlastShots`).
+      || (shot.e.index !== undefined && chargedBlastShots(this.ctx.doc).has(shot.e.index))
     this.gameEffects().draw({ e: shot.e, key, xuid, firstPerson: shot.view, from: path.from, dir, age, blastElsewhere, flightElsewhere })
   }
 

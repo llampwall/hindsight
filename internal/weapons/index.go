@@ -608,7 +608,10 @@ const EquipmentRuleCurrent = 2
 // 146 (feat/heatwave-mode; 144 and 145 were taken by builds of other branches): every barrel of a shot
 // carries its projectile's velocities, range, bounce range and acceleration range and its direction
 // offsets (WeaponShot, WeaponBarrel); a 143 library has none, so the Heatwave draws no spread.
-const SchemaCurrent = 146
+// 148 (feat/weapon-charge; 147 was taken by a build of another branch): a further barrel carries its own
+// projectile's detonation (WeaponBarrel.Roles, Surface); a 146 library has none, so the Ravager's
+// charged shot blew up as its normal one, without the burning ground it leaves.
+const SchemaCurrent = 148
 
 // LibraryName is the weapon library's folder in the data folder (internal/librev has the layout).
 const LibraryName = "weapons"

@@ -23,6 +23,7 @@ import { fxTintOf, type FxTint } from '../layers/fxInk'
 import type { ReplayDocumentReady } from '../../../lib/replay/replayNormalize'
 import { buildGrenadeRestFx, explosionSeedOf, type GrenadeRestFx } from './grenadeFx'
 import { vehicleWeaponOf } from './vehicleWeaponRegistry'
+import { releasesCharge } from './weaponCharge'
 import { impactSoundStem } from '../sound/impactSound'
 
 /** Nature of the deflagration of a shot projectile whose weapon declares no tint. */
@@ -57,8 +58,35 @@ function tintOrDefault(raw: string | undefined): FxTint {
 }
 
 /**
+ * chargedImpactOf: a held charge's release blows up where the film says its projectile did, though its
+ * weapon declares no `impact` (that is its normal shot's fact): the Ravager's charged shot leaves the
+ * ground burning there. Silent: no detonation sound is declared for it.
+ */
+function chargedImpactOf(doc: ReplayDocumentReady, w: string | undefined): ImpactReading | null {
+  const label = w ? doc.weaponLabels?.[w] : undefined
+  return label ? { tint: tintOrDefault(label.tint) } : null
+}
+
+/**
+ * chargedBlastShots: the shots (indices in `shots`) whose explosion is placed by `chargedImpactOf`, so
+ * the shot itself draws no impact at the end of its aim. Read once per document.
+ */
+export function chargedBlastShots(doc: ReplayDocumentReady): ReadonlySet<number> {
+  let of = chargedBlasts.get(doc)
+  if (!of) {
+    of = new Set(doc.projectiles.flatMap((p) => {
+      const shot = p.shot == null || !p.detoLue ? undefined : doc.shots[p.shot]
+      return shot && p.shot != null && releasesCharge(doc, shot) && chargedImpactOf(doc, shot.w) ? [p.shot] : []
+    }))
+    chargedBlasts.set(doc, of)
+  }
+  return of
+}
+const chargedBlasts = new WeakMap<ReplayDocumentReady, ReadonlySet<number>>()
+
+/**
  * buildShotImpactFx links each projectile to the explosion of ITS shot, when the weapon of the shot declares
- * `impact` and the detonation has been READ in the film.
+ * `impact` (or the shot released a held charge) and the detonation has been READ in the film.
  */
 export function buildShotImpactFx(doc: ReplayDocumentReady): GrenadeRestFx[] {
   const out: GrenadeRestFx[] = []
@@ -66,7 +94,8 @@ export function buildShotImpactFx(doc: ReplayDocumentReady): GrenadeRestFx[] {
     if (pr.shot === undefined || pr.shot === null || !pr.detoLue) continue
     const shot = doc.shots[pr.shot]
     if (!shot) continue
-    const impact = impactOf(doc, shot.w)
+    const charged = chargedBlastShots(doc).has(pr.shot)
+    const impact = impactOf(doc, shot.w) ?? (charged ? chargedImpactOf(doc, shot.w) : null)
     if (!impact) continue
     out.push({
       frame: pr.detoT,
@@ -77,6 +106,7 @@ export function buildShotImpactFx(doc: ReplayDocumentReady): GrenadeRestFx[] {
       seed: explosionSeedOf(pr.detoT),
       tint: impact.tint,
       ...(shot.w ? { weapon: shot.w } : {}),
+      ...(charged ? { charged } : {}),
       impactStem: impact.impactStem,
       id: `detonation/projectile/${pi}`,
     })
