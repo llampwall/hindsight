@@ -10,8 +10,9 @@ import { frameToMs, isAliveAt } from '@/lib/replay/replayLogic'
 import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 import { zoomAt, type ScopeTiming, type Zoom3d } from './scopeLogic'
 import { hexRgb } from './shieldFlood'
-import { bloomFractionAt } from './reticleBloom'
-import { CANVAS_H, DEFAULT_VFOV_RAD, altModeSettleMs, hasAltMode, markerScreen, normalizedBloom, reticleCones, reticlePrims, reticleScreenOf, scopeScreenOf, sprintSettleMs, type Argb, type ReticleMoment, type ReticlePrim, type StateMoment } from './reticleScreens'
+import { bloomFractionAt, zoomDivisor } from './reticleBloom'
+import { GAME_FOV_DEFAULT, zoomedVerticalFovOf } from './fovLogic'
+import { CANVAS_H, CANVAS_W, DEFAULT_VFOV_RAD, type WeaponReticle, altModeSettleMs, hasAltMode, markerScreen, normalizedBloom, reticleCones, reticlePrims, reticleScreenOf, scopeScreenOf, sprintSettleMs, type Argb, type ReticleMoment, type ReticlePrim, type StateMoment } from './reticleScreens'
 
 /** Weapon families already reported without a sight screen (`gameScopeDrawn`), so each logs once. */
 const reportedNoScreen = new Set<string>()
@@ -73,13 +74,13 @@ export function memoGameScope(): typeof gameScopeAt {
  */
 export function memoGameReticle(): typeof gameReticleAt {
   let last: { sig: string; screen: unknown; value: ReturnType<typeof gameReticleAt> } | null = null
-  return (key, hit, kill, tint, outline, sprint, error = 0, alt, vfovRad = DEFAULT_VFOV_RAD) => {
+  return (key, hit, kill, tint, outline, sprint, error = 0, alt, vfovRad = DEFAULT_VFOV_RAD, coneZoom = HIP_CONE_ZOOM) => {
     const screen = reticleScreenOf(key)
     const steadySprint = steadyMoment(sprint, screen ? sprintSettleMs(screen) : 0)
     const steadyAlt = steadyMoment(alt, screen ? altModeSettleMs(screen) : 0)
-    const sig = JSON.stringify([key ?? null, hit ?? null, kill ?? null, tint ?? null, outline ?? null, steadySprint ?? null, error, steadyAlt ?? null, vfovRad])
+    const sig = JSON.stringify([key ?? null, hit ?? null, kill ?? null, tint ?? null, outline ?? null, steadySprint ?? null, error, steadyAlt ?? null, vfovRad, coneZoom.zoomedVfovRad, coneZoom.d])
     if (last && last.sig === sig && last.screen === screen) return last.value
-    const value = gameReticleAt(key, hit, kill, tint, outline, steadySprint, error, steadyAlt, vfovRad)
+    const value = gameReticleAt(key, hit, kill, tint, outline, steadySprint, error, steadyAlt, vfovRad, coneZoom)
     last = { sig, screen, value }
     return value
   }
@@ -114,10 +115,10 @@ const reportedNoReticle = new Set<string>()
  * weapon whose error angle is [0, 0] (the Bandit Evo) keeps a bloom cone of 0 at every moment, the
  * game's own value (0x1406152a4), so its inner circle stays at the screen's constant C.
  */
-export function gameReticleAt(key: string | undefined, hit: ReticleMoment['hit'], kill: ReticleMoment['kill'], tint: Argb | undefined, outline?: ReticleMoment['outline'], sprint?: StateMoment, error = 0, alt?: StateMoment, vfovRad = DEFAULT_VFOV_RAD): { prims: ReticlePrim[] } | null {
+export function gameReticleAt(key: string | undefined, hit: ReticleMoment['hit'], kill: ReticleMoment['kill'], tint: Argb | undefined, outline?: ReticleMoment['outline'], sprint?: StateMoment, error = 0, alt?: StateMoment, vfovRad = DEFAULT_VFOV_RAD, coneZoom: ConeZoom = HIP_CONE_ZOOM): { prims: ReticlePrim[] } | null {
   const screen = reticleScreenOf(key)
   if (screen) {
-    const cones = reticleCones(screen.weapon, vfovRad, error)
+    const cones = reticleCones(screen.weapon, vfovRad, error, coneZoom.zoomedVfovRad, coneZoom.d)
     return { prims: reticlePrims(screen, { aimCone: cones.aim, bloomCone: cones.bloom, bloom: normalizedBloom(screen.weapon, error), tint, hit, kill, outline, sprint, alt }) }
   }
   const markers = markerScreen()
@@ -225,6 +226,28 @@ export interface AimHud {
   alt?: StateMoment
   /** The held weapon's barrel error fraction, 0..1 (`reticleBloom.bloomFractionAt`): the live bloom. */
   bloom: number
+  /** The reticle cones' zoom state (`coneZoomAt`): the zoomed drawn field and the zoom divisor. */
+  coneZoom: ConeZoom
+}
+
+/** The reticle cones' zoom state: the zoomed drawn vertical field (radians) and the zoom divisor d. */
+export interface ConeZoom { zoomedVfovRad: number; d: number }
+
+/** The hip: the unzoomed field, no divisor. */
+export const HIP_CONE_ZOOM: ConeZoom = { zoomedVfovRad: DEFAULT_VFOV_RAD, d: 1 }
+
+/**
+ * coneZoomAt: the cones' zoom state for weapon `w` at the viewer's zoom `zoom`. The zoomed field is
+ * the drawn field at the camera's own magnification (`zoom.mag`, `zoomedVerticalFovOf` at the HUD
+ * canvas's 16:9), the one the 3D view draws; d is `zoomDivisor` at the shown level with the zoom's
+ * ratio `zoom.amount` as the ADS state s. INFERRED: the viewer's smoothed ratio stands for the
+ * object's ADS state (+0x398), which the film does not carry; at rest (0 at the hip, 1 fully aimed)
+ * the two agree.
+ */
+export function coneZoomAt(w: WeaponReticle | undefined, zoom: Zoom3d): ConeZoom {
+  if (!w) return HIP_CONE_ZOOM
+  const zoomedVfovRad = zoom.mag > 1 ? (zoomedVerticalFovOf(GAME_FOV_DEFAULT, zoom.mag, CANVAS_W / CANVAS_H) * Math.PI) / 180 : DEFAULT_VFOV_RAD
+  return { zoomedVfovRad, d: zoomDivisor(w, zoom.shownLevel, zoom.amount) }
 }
 
 /**
@@ -238,10 +261,11 @@ export function aimHudAt(doc: ReplayDocumentReady, xuid: string, frame: number, 
   // holds at the whole frame (`stateFrame`), none while a skull or flag is carried, so a carry draws
   // no scope whatever weapon is stowed and whatever the film's zoom says.
   const gameScope = zoom.shownLevel > 0 && zoom.amount > 0 && gameScopeDrawn(labelKey)
-  // The hip reticle keeps its size while zoomed: its CUI screen sizes it from the fov-adjusted aim and
-  // bloom cones (`fovadjustedaimassist_` / `fovadjustedbloom_adjustedconeincanvasunits`), and how the
-  // exe adjusts them for the zoomed field is not decoded (`reticleCones`). BLOCKED on that decode; the
-  // hand 30 % shrink of the smart links it replaced was not game data.
-  const bloom = bloomFractionAt(doc, xuid, frame, weaponId, reticleScreenOf(labelKey ?? undefined)?.weapon)
-  return { zoom, gameScope, reticleShown: true, sprint: sprintAt(doc, xuid, frame), alt: altModeAt(doc, xuid, frame, labelKey), bloom }
+  // The hip reticle's CUI screen sizes it from the fov-adjusted aim and bloom cones
+  // (`fovadjustedaimassist_` / `fovadjustedbloom_adjustedconeincanvasunits`): a cone whose weap ui
+  // flag is set keeps the unzoomed field, the others project through the zoomed one, and the angles
+  // are divided by the zoom divisor (`reticleCones`, `coneZoomAt`).
+  const weapon = reticleScreenOf(labelKey ?? undefined)?.weapon
+  const bloom = bloomFractionAt(doc, xuid, frame, weaponId, weapon)
+  return { zoom, gameScope, reticleShown: true, sprint: sprintAt(doc, xuid, frame), alt: altModeAt(doc, xuid, frame, labelKey), bloom, coneZoom: coneZoomAt(weapon, zoom) }
 }

@@ -31,8 +31,11 @@ import type { BitmapPixels } from './slotBackdrop'
 
 /** The wires screen. */
 export const HUD_WIRES_SCREEN = '7f222033'
-/** The two groups, top then bottom. */
-export const HUD_WIRES_GROUPS = ['#a45f24bd', '#11a7c534'] as const
+/**
+ * The two groups, top then bottom, by element id (a game update can rename an element and keep its
+ * id): screen 7f222033's template da5b721e, elements #a45f24bd and #11a7c534 (`libtool cui 7f222033`).
+ */
+export const HUD_WIRES_GROUPS = ['da5b721e:4ad21d789fae4518', 'da5b721e:4405571d8519cd61'] as const
 /**
  * The HUD canvas region the wires' quads cover (units): the pairs span x -128..3968 (2 x 2048 centered),
  * the top stacks start at y -276 and the bottom ones end at 1890 + 512.

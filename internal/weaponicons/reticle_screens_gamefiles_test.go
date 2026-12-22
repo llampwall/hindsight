@@ -27,7 +27,8 @@ func TestReticleScreensFromGame(t *testing.T) {
 	n, _, err := buildReticleScreens(context.Background(), ix, out)
 	// 127 before the grenade slot screen; it adds dd5dbc0a, 09904c52, 3b705542, 839cb492, 69c64b2c and
 	// 0afb6816 with its six further frames (libtool bitmap: 7 records); db0acc6b was already written.
-	if err != nil || n != 139 {
+	// 141 with the HUD wires screen 7f222033 (format 9: its bitmaps 11a040bc and 707fe9a9).
+	if err != nil || n != 141 {
 		t.Fatalf("build: %d files, %v", n, err)
 	}
 	blob, err := os.ReadFile(filepath.Join(out, ReticleScreensName))
@@ -59,12 +60,41 @@ func TestReticleScreensFromGame(t *testing.T) {
 	if br.Screen != "9bbb23ec" || br.AimAssistPixels != [2]float64{20, 70} || br.BloomPixels != [2]float64{20, 30} || br.UIFlags != 0x20 || br.AutoaimAngle != 0.038397245 {
 		t.Errorf("BR75 fields %+v", br)
 	}
+	// The ui flags at weap +0xbe4 over the whole class: bit 5 (0x20, Don't animate Aim Assist) and bit
+	// 4 (0x10, Don't animate bloom) keep a cone at the unzoomed field (web reticleCones).
+	wantAim := map[string]bool{"hinf_br75": true, "hinf_s7_sniper": true, "hinf_energy_sword": true, "hinf_m41_spnkr": true, "hinf_fuel_rod_spnkr": true}
+	wantBloom := map[string]bool{"hinf_energy_sword": true, "hinf_m41_spnkr": true, "hinf_fuel_rod_spnkr": true}
+	for key, w := range r.Weapons {
+		if got := w.UIFlags&0x20 != 0; got != wantAim[key] {
+			t.Errorf("%s: aim cone flag %v, want %v (ui flags %#x)", key, got, wantAim[key], w.UIFlags)
+		}
+		if got := w.UIFlags&0x10 != 0; got != wantBloom[key] {
+			t.Errorf("%s: bloom cone flag %v, want %v (ui flags %#x)", key, got, wantBloom[key], w.UIFlags)
+		}
+	}
+	// Format 10: the zoom divisor's sight fields (BR75 west 00395385: enabled fraction 0.3, the
+	// clamped multi-spline 0..1 at +0x18c, 2.5x) and the Bandit Evo's 1.6x; the aim assist flags byte
+	// (weap +0xa40) per weapon, logged with the census.
+	if br.AdsEnabled != 0.3 || br.AdsCurve == nil || br.AdsCurve.Type != 8 || !br.AdsCurveClamp || len(br.Mags) != 1 || br.Mags[0] != 2.5 {
+		t.Errorf("BR75 zoom fields: enabled %g curve %+v clamp %v mags %v", br.AdsEnabled, br.AdsCurve, br.AdsCurveClamp, br.Mags)
+	}
+	if evo := r.Weapons["hinf_bandit_evo"]; len(evo.Mags) == 0 || evo.Mags[0] != 1.6 || evo.AdsCurve == nil {
+		t.Errorf("Bandit Evo zoom fields: mags %v curve %+v", evo.Mags, evo.AdsCurve)
+	}
+	for key, w := range r.Weapons {
+		curve := "none"
+		if w.AdsCurve != nil {
+			b, _ := json.Marshal(w.AdsCurve)
+			curve = string(b)
+		}
+		t.Logf("%s: aim assist flags %#x, ui flags %#x, mags %v, ads enabled %g, curve %s clamp %v, scope %q", key, w.AimAssistFlags, w.UIFlags, w.Mags, w.AdsEnabled, curve, w.AdsCurveClamp, w.Scope)
+	}
 	if len(br.Spec.Nodes) != 12 {
 		t.Errorf("BR75 own elements %d, want 12", len(br.Spec.Nodes))
 	}
 	// The bitmaps the weapons' hip and scope screens and the shield screen draw (99 written, plus 27
 	// further frames of their sprite sets), and the template's kill burst.
-	if len(r.Bitmaps) != 139 || r.Bitmaps["707a0e95#3"] != "reticle-707a0e95-3.png" || r.Bitmaps["eb1ce02e"] != "ReticleKillBurst.png" || r.Bitmaps["ea77a829"] != "reticle-ea77a829.png" {
+	if len(r.Bitmaps) != 141 || r.Bitmaps["707a0e95#3"] != "reticle-707a0e95-3.png" || r.Bitmaps["eb1ce02e"] != "ReticleKillBurst.png" || r.Bitmaps["ea77a829"] != "reticle-ea77a829.png" {
 		t.Errorf("bitmaps %v", r.Bitmaps)
 	}
 	// Every weap family of the registry but the unarmed one (the Fusion Coil included).
@@ -104,19 +134,26 @@ func TestReticleScreensFromGame(t *testing.T) {
 	}
 	t.Logf("shield: %d binds %d anims %d states, %d bitmaps in all", len(shield.Binds), len(shield.Anims), len(shield.States), len(r.Bitmaps))
 	// The weapon corner's grenade slot (`libtool cui af8a25b4`, over the template bd9fbb75): the
-	// backdrop's three quads by name, and the bitmaps they draw.
+	// backdrop's three quads by name, and the root @e383dc whose tint and opacity the slot's states
+	// set (the viewer's SLOT_ROOT, keyed by id: the installed template names it #79a28502, an
+	// earlier one #f6def3be).
 	slot, ok := r.Hud["af8a25b4"]
 	if !ok {
 		t.Fatal("grenade slot screen missing")
 	}
 	names := map[string]bool{}
+	ids := map[string]string{}
 	for _, n := range slot.Nodes {
 		names[n.Name] = true
+		ids[n.ID] = n.Name
 	}
-	for _, k := range []string{"#a4c50876", "#ce885514", "#02fb24f6", "#f6def3be"} {
+	for _, k := range []string{"#a4c50876", "#ce885514", "#02fb24f6"} {
 		if !names[k] {
 			t.Errorf("grenade slot element %s missing", k)
 		}
+	}
+	if name, ok := ids["bd9fbb75:4de42b6148e383dc"]; !ok || name != "#79a28502" {
+		t.Errorf("grenade slot root bd9fbb75:4de42b6148e383dc: %v %q", ok, name)
 	}
 	for _, k := range []string{"dd5dbc0a", "09904c52", "3b705542"} {
 		if r.Bitmaps[k] == "" || r.BitmapSizes[k] != [2]int{160, 104} {
