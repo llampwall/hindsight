@@ -3,7 +3,7 @@
 // page: refused, it has changed nothing. The moves come from the registry, so a new one is in here.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -47,6 +47,22 @@ for (const e of heavy) {
     })
   })
 }
+
+test('install and launch read the slot as `slot` does: a live holder stops them, one whose app is gone does not', { skip }, () => {
+  const app = fakeApp()
+  return served(app, async (port) => {
+    const gone = spawnSync(process.execPath, ['-e', '']).pid
+    const holder = (pid) => ({ lane: 'another', since: new Date().toISOString(), pid, note: null, history: [] })
+    for (const verb of ['install', 'launch']) {
+      const live = await tool(port, '../theater.mjs', [verb, NOWHERE], held(), holder(process.pid))
+      assert.equal(live.code, 9, live.out)
+      assert.match(live.out, /held by lane another/)
+      const free = await tool(port, '../theater.mjs', [verb, NOWHERE], held(), holder(gone))
+      assert.equal(free.code, 10, free.out)
+      assert.match(free.out, /WARN nobody holds the app slot/)
+    }
+  })
+})
 
 test('open-match by itself: refused by the lock, it has changed nothing', { skip }, () => {
   const app = fakeApp()

@@ -43,19 +43,40 @@ func weaponModelRigNote(dir, key string) string { return filepath.Join(dir, key+
 func weaponModelRigMarker(dir, key string) string { return filepath.Join(dir, key+".nomodel") }
 
 // WeaponModelRigFile returns the rig file name of pair `key` (`<weap>@model-<hex>`), or
-// ErrNoWeaponModelRig when an earlier build found none; ok false when neither is cached. The notes in
-// the old folder are never read: they name no revision, so a rig there may be an older build's.
+// ErrNoWeaponModelRig when an earlier build found none; ok false when neither is cached. While the
+// library is still read from the old folder (its number equals this build's), a note there counts
+// too, but only one written after that library's index: notes name no revision and outlived every
+// rebuild in place, so an earlier one may name an older revision's rig.
 func WeaponModelRigFile(dataDir, key string) (file string, ok bool, err error) {
-	dir := LibraryBuildDir(dataDir)
-	if raw, e := os.ReadFile(weaponModelRigNote(dir, key)); e == nil {
-		name := strings.TrimSpace(string(raw))
-		if IsLibraryFileName(name) {
-			if _, e := os.Stat(filepath.Join(dir, name)); e == nil {
-				return name, true, nil
+	own := LibraryBuildDir(dataDir)
+	if file, ok, err := weaponModelRigIn(own, key, time.Time{}); ok {
+		return file, ok, err
+	}
+	if old := LibraryDir(dataDir); old != own {
+		if index, e := os.Stat(filepath.Join(old, IndexFile)); e == nil {
+			return weaponModelRigIn(old, key, index.ModTime())
+		}
+	}
+	return "", false, nil
+}
+
+// weaponModelRigIn is WeaponModelRigFile over one folder, for the notes written after `after`.
+func weaponModelRigIn(dir, key string, after time.Time) (file string, ok bool, err error) {
+	written := func(path string) bool {
+		info, e := os.Stat(path)
+		return e == nil && info.ModTime().After(after)
+	}
+	if note := weaponModelRigNote(dir, key); written(note) {
+		if raw, e := os.ReadFile(note); e == nil {
+			name := strings.TrimSpace(string(raw))
+			if IsLibraryFileName(name) {
+				if _, e := os.Stat(filepath.Join(dir, name)); e == nil {
+					return name, true, nil
+				}
 			}
 		}
 	}
-	if _, e := os.Stat(weaponModelRigMarker(dir, key)); e == nil {
+	if written(weaponModelRigMarker(dir, key)) {
 		return "", true, fmt.Errorf("%w: %s", ErrNoWeaponModelRig, key)
 	}
 	return "", false, nil

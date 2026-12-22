@@ -9,6 +9,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 
 	"github.com/llampwall/infinite-theater-3d/internal/firstperson"
 	"github.com/llampwall/infinite-theater-3d/internal/meshjobs"
@@ -75,13 +76,38 @@ func buildLockKey(key string) string {
 	return key
 }
 
-// missingLibrary says why a library kept under a revision has to be built: which one this build
-// reads. Empty for every other job.
-func missingLibrary(module string) string {
+// setupModule is the setup job of a library's full build, and any other job itself.
+func setupModule(module string) string {
 	switch module {
-	case meshjobs.JobWeapons, meshjobs.JobWeaponsFull, meshjobs.JobFirstPerson, meshjobs.JobFirstPersonFull,
-		meshjobs.JobSpartanPieces, meshjobs.JobAnnouncer:
-		return "no complete " + buildLockKey(module) + " in this data folder"
+	case meshjobs.JobWeaponsFull:
+		return meshjobs.JobWeapons
+	case meshjobs.JobFirstPersonFull:
+		return meshjobs.JobFirstPerson
 	}
-	return ""
+	return module
+}
+
+// libraryBuildReason says why a library kept under a revision has to be built: its coatings export
+// changed (it was set aside, or is the old folder's, which stays), only its ranked weapons are
+// there, or this revision was never built. Empty for every other job.
+func libraryBuildReason(dataDir, module string) string {
+	key := buildLockKey(module)
+	setup := setupModule(module)
+	own, ok := coatingLibraryBuildDir(dataDir, setup)
+	if !ok {
+		if module == meshjobs.JobAnnouncer {
+			return "no complete " + key + " in this data folder"
+		}
+		return ""
+	}
+	_, err := os.Lstat(own + staleSuffix)
+	stamp, built := recordedEkurStamp(dataDir, setup)
+	cur, read := currentEkurStamp(dataDir)
+	if err == nil || (built && read && cur != "" && stamp != cur) {
+		return key + " was built from another coatings export"
+	}
+	if built && setup != module {
+		return key + " holds the ranked weapons only"
+	}
+	return "no complete " + key + " in this data folder"
 }
