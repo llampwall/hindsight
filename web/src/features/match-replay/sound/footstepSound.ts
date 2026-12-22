@@ -24,6 +24,7 @@ import { yieldToEvents } from '../export/eventLoopYield'
 import { covers } from '../model/replaySpans'
 import { actionsBySlot, fallsOf, jumpFromAction } from '../scene3d/filmActions3d'
 import { GAIT_WINDOW, lifeDistances } from '../scene3d/gait3d'
+import { measureSince } from '../scene3d/perf3d'
 import { lifePhases, motionStancesBySlot, NO_STANCES } from '../scene3d/lifePhase3d'
 import type { MotionStances, Span } from '../scene3d/clipSelect3d'
 import { buildTracks3d, type LifePoint } from '../scene3d/tracks3d'
@@ -574,7 +575,8 @@ const PREPARE_SLICE_MS = 8
  * prepareFootsteps — reads every track's timed steps during the match's load, in slices, so the
  * sound track that needs them finds them read. Read at the first sound click instead, they held the
  * main thread 0.6 to 0.9 s (two arena films, 2026-12-21). A build that comes before the last slice
- * reads the rest itself; an aborted load stops here.
+ * reads the rest itself; an aborted load stops here. Each slice is one `it3d:sound:footsteps`
+ * measure, so the load report gives the whole and the longest (the first one indexes every life).
  */
 export async function prepareFootsteps(doc: ReplayDocumentReady, signal?: AbortSignal): Promise<void> {
   if ((doc.frameIntervalMs ?? 0) <= 0) return
@@ -583,7 +585,10 @@ export async function prepareFootsteps(doc: ReplayDocumentReady, signal?: AbortS
   for (let i = 0; i < doc.tracks.length; i++) {
     if (signal?.aborted) return
     timedOf(i)
-    if (performance.now() - from < PREPARE_SLICE_MS) continue
+    const last = i === doc.tracks.length - 1
+    if (!last && performance.now() - from < PREPARE_SLICE_MS) continue
+    measureSince('sound:footsteps', from)
+    if (last) return
     await yieldToEvents()
     from = performance.now()
   }

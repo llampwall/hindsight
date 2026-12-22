@@ -186,6 +186,14 @@ func (h serverHandlers) buildLedgerFromStore(ctx context.Context, id string, han
 	fail := func(status int, body map[string]string) (ledgerResponse, error) {
 		return ledgerResponse{}, &ledgerBuildError{status: status, body: body}
 	}
+	// Where a first ask's time goes, in the server log: one duration per step.
+	var steps []any
+	last := time.Now()
+	step := func(name string) {
+		now := time.Now()
+		steps = append(steps, name, now.Sub(last).Milliseconds())
+		last = now
+	}
 	raw, err := h.root.LoadReplay(id)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -199,7 +207,11 @@ func (h serverHandlers) buildLedgerFromStore(ctx context.Context, id string, han
 		slog.Error("load replay for ledger", "err", err, "id", id)
 		return fail(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	}
-	doc, err := decodeReplayDocument(replayWithEnrichments(ctx, h.root, id, h.labelCat, raw))
+	step("loadMs")
+	enriched := replayWithEnrichments(ctx, h.root, id, h.labelCat, raw)
+	step("enrichMs")
+	doc, err := decodeReplayDocument(enriched)
+	step("decodeMs")
 	if err != nil {
 		slog.Error("decode replay for ledger", "err", err, "id", id)
 		return fail(http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -209,6 +221,7 @@ func (h serverHandlers) buildLedgerFromStore(ctx context.Context, id string, han
 		slog.Error("build context for ledger", "err", err, "id", id)
 		return fail(http.StatusInternalServerError, map[string]string{"error": "context unavailable"})
 	}
+	step("contextMs")
 	events, _ := ctxRes["highlight_events"].([]contextJSON)
 	var t0 int64
 	var playable *float64
@@ -222,7 +235,10 @@ func (h serverHandlers) buildLedgerFromStore(ctx context.Context, id string, han
 			playable = &s
 		}
 	}
-	return buildLedgerAsked(doc, events, t0, playable, hands), nil
+	built := buildLedgerAsked(doc, events, t0, playable, hands)
+	step("eventsMs")
+	slog.Info("ledger build", append([]any{"id", id}, steps...)...)
+	return built, nil
 }
 
 // serveLedger is a request's answer from a built ledger: its own copy (served), the hand note,
