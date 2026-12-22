@@ -18,6 +18,7 @@ import type * as THREE from 'three'
 import { resolve } from '@/lib/api/client'
 import { phaseSeconds, type LoadProgress3d } from '../model/loading3d_logic'
 import type { CompileTimeout } from '../scene3d/compileReady3d'
+import { sessionGlBytes } from '../scene3d/glBytes3d'
 import type { LateLink, LateLinkLog } from '../scene3d/lateLinks3d'
 import { missingTexturesSince } from '../scene3d/missingTextures3d'
 import { gpuNameOf, pageSystem } from './systemStamp3d'
@@ -203,6 +204,9 @@ export class LoadProfile3d {
       latePools: (w.__it3dLateLinks?.objects ?? []).filter((o) => o.at >= this.t0 && o.pool).length,
       compileTimeouts: (w.__it3dCompileTimeouts ?? []).filter((x) => (x.at ?? 0) >= this.t0).map((x) => ({ ...x, at: round(x.at - this.t0), pending: x.pending.slice(0, small ? 5 : 40) })),
       renderer: { gpu, programs, ...memory },
+      // What the context holds by kind, and how it grew from the load's start (glBytes3d). Read before
+      // the page goes away too, but short then.
+      gpuBytes: gpuBytesOf(this.t0, small),
       // The WebView2 runtime and the renderer string; the host adds the drivers (system_info.go).
       system: pageSystem(gpu),
       jsHeapMB: heap ? Math.round(heap / (1 << 20)) : null,
@@ -212,6 +216,14 @@ export class LoadProfile3d {
       pixelRatio: typeof window !== 'undefined' ? window.devicePixelRatio : null,
     }
   }
+}
+
+/** gpuBytesOf: the context's bytes by kind now, with the running totals since `t0` (s, MB). */
+function gpuBytesOf(t0: number, small: boolean): unknown {
+  const bytes = sessionGlBytes()
+  if (!bytes) return null
+  const growth = bytes.since(t0).map((p) => ({ t: Math.round((p.at - t0) / 100) / 10, ...p.mb }))
+  return { ...bytes.report(small ? 5 : 25), growth: small ? growth.slice(0, 1) : growth }
 }
 
 /** Test seam: forget the session's loads. */
