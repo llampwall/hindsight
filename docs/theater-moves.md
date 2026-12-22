@@ -47,7 +47,7 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 | `layer` | `<name \| drawer label words> <on\|off>` | sets one layer (its kebab name, or the drawer label's words: "shot lines", "Team outline") and reads it back | reads the layer back from the page's registry and exits 7 when it does not hold (a layer that needs something the match lacks cannot be turned on); 6 when the registry knows the name but this build does not list it (the build is older than it); 1 for an unknown name, naming the choices | app |
 | `clean` | `[restore]` | the picture only: every hud, overlay, aid and chrome layer off (post passes kept; the page chrome off is UI hidden: header, buttons and timeline), printing what it turned off; `clean restore` puts back the snapshot it took | reads every layer back: exit 7 naming any non-post layer still on; `clean restore` exits 2 when no clean is held (window.__it3dLayers.cleanSnapshot) and 7 when a layer does not read as before the clean | app |
 | `aid` | `[name on\|off \| off]` | lists the analysis aids' states, sets one by its name or the drawer's label words, or `off` resets all to their defaults | reads each aid back from the page's layer registry (group aid): exit 7 when a set or the reset does not hold, 1 for an unknown aid | app |
-| `defaults` | `[on\|off [--reload]\|layers] [--resolution <native\|1440p\|1080p>] [--fov <deg, 104>]` | checks the app runs on its own defaults; `on` pins resolution and fov to measurement defaults (reloads), `off` writes the backup back and reads every setting back against it, with no reload unless --reload; `layers` puts every layer back to its default, live | with no word, exit 7 naming each stored setting other than resolution and fov; `off` prints RESTORED, or NOT RESTORED naming each setting that differs from the backup and exits 7, keeping the backup (removed only after a read-back matched it); `layers` reads every layer back and exits 7 naming one not on its default (no reload) | app |
+| `defaults` | `[on\|off [--reload]\|layers] [--resolution <native\|1440p\|1080p>] [--fov <deg, 104>]` | checks the app runs on its own defaults; `on` pins resolution and fov to measurement defaults (reloads), `off` writes the backup back and reads every setting back against it, with no reload unless --reload; `layers` puts every layer back to its default, live | with no word, one SETTINGS line, exit 7 unless the resolution setting is 1080p (or --resolution), the 3D view no taller, the fov 104 (or --fov), the Halo files skipped and nothing else stored; `on` and `off --reload` take the PC's heavy-job lock before they change anything (exit 10); `off` prints RESTORED, or NOT RESTORED naming each setting that differs from the backup and exits 7, keeping the backup (removed only after a read-back matched it); `layers` reads every layer back and exits 7 naming one not on its default (no reload) | app |
 
 ## act: real input on the page, and page scripting
 
@@ -88,8 +88,8 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 
 | move | args | does | verdict | drill |
 | --- | --- | --- | --- | --- |
-| `open` | `<matchId> [--quality <standard\|high\|saved>]` | opens a match through tools/open-match.mjs and returns when it is ready | open-match.mjs reads window.__it3dState: exit 0 ready, 2 error, 3 stalled, 4 timed out, 5 no app on the port, 7 the page opened at another map quality than --quality (6: a build that cannot choose) | NO CASE |
-| `install` | `<exe> [--match <id>] [--quality <standard\|high\|saved>] [--priority <idle\|below\|normal\|above>]` | closes the installed app, swaps the exe in dist (old to .exe~), launches it at BelowNormal and waits for its rebuilds | exit 3 the old app or its ports still busy after 30 s, 2 the new app exited before its port opened, 4 no port 60 s after launch; then waits for the build queue as builds does | NO CASE |
+| `open` | `<matchId> [--quality <standard\|high\|saved>] [--my-settings]` | opens a match through tools/open-match.mjs and returns when it is ready | open-match.mjs reads window.__it3dState: exit 0 ready, 2 error, 3 stalled, 4 timed out, 5 no app on the port, 7 the page opened at another map quality than --quality (6: a build that cannot choose) | NO CASE |
+| `install` | `<exe> [--match <id>] [--quality <standard\|high\|saved>] [--my-settings] [--priority <idle\|below\|normal\|above>]` | closes the installed app, swaps the exe in dist (old to .exe~), launches it at BelowNormal and waits for its rebuilds | exit 3 the old app or its ports still busy after 30 s, 2 the new app exited before its port opened, 4 no port 60 s after launch; then waits for the build queue as builds does | NO CASE |
 | `builds` |  | waits until the app's build queue is idle, printing each change | no proof yet | app |
 | `close` | `[--force] [--pid <n>]` | closes the whole process tree of the app on the dev port (graceful, else by PID), never mid-load without --force | refuses (nonzero) while the page reports a load in progress or does not answer; after the close, names every PID still running | NO CASE |
 | `priority` | `<idle\|below\|normal\|above>` | sets a Windows priority class on the whole tree of the app on the dev port, printing each PID, name and new class | no proof yet | NO CASE |
@@ -327,7 +327,9 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 ```
   node tools/theater.mjs defaults [on|off] [--resolution <native|1440p|1080p>] [--fov <deg, 104>]
                                                       every measurement runs on the app's own defaults:
-                                                      no check fails on anything else (exit 7); `on` backs
+                                                      no word checks it (exit 7, with the command to run). Opening
+                                                      a match already does what `on` does; `on` is for a page that
+                                                      is open. It backs
                                                       up the stored settings, clears them, sets only the
                                                       resolution (1080p) and fov (104), skips the Halo files for
                                                       the page session, reloads and reopens the match;
@@ -519,6 +521,8 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 
 ```
   node tools/theater.mjs open <matchId>               open the match and return when ready (tools/open-match.mjs)
+      The match opens on the measuring settings (1080p, fov 104, nothing else stored): applied first, with
+      the player's own saved, and printed as a SETTINGS line. --my-settings opens on the player's own.
       --quality is for this open only and never changes the app's setting. Without it: Standard for
       open, install --match, readycheck and the drill; High for clip, compare and autoexport.
       saved: the app's own setting. look and record use the match as it is open (state says at
@@ -756,5 +760,8 @@ Options: --port <cdp port, 9333>, --server <app url, http://127.0.0.1:8177>, --p
 (which app window: the main one, or the broadcast output window). --priority <idle|below|normal|above>
 (default below): the Windows priority class `install` launches the app's whole tree at; raise it
 (--priority normal or above) for frame-rate measurement work.
+Every match a move opens is opened on the measuring settings (1080p, fov 104, nothing else stored), with
+the player's own saved first and put back at the app's next start or by `defaults off`. --my-settings
+opens it on the player's own settings instead.
 An id a move starts with (<matchId>) may be its first characters: it is looked up and named, and one
 that names nothing, or several, exits 2 at once.

@@ -77,6 +77,16 @@ const LEGACY_HOOKS = {
   warmpass: ['__it3dPlayer.seek', '__it3dPlayer.follow'],
   defaults: ['__it3dPrefs'],
 }
+// `measures`: the move prints or judges numbers taken from the app (true, or a test of its words), so
+// theater.mjs refuses to run it off the measuring settings (defaultsLib.mjs settingsGate, exit 7).
+const MEASURES = new Set(['links', 'loads', 'freezes', 'effects', 'draws', 'profile', 'trace', 'heap', 'memdump', 'retainers', 'retained', 'warmpass', 'readycheck', 'drill'])
+/** A move whose own text speaks of these says whether it measures: `measures: false`, or a line here with why. */
+const NUMBERS = /\b(ms|MB|GB|fps|frame rate|freezes?|stalls?|stalled|CPU|GPU|memory|audit|lint)\b/
+const NOT_MEASURING = {
+  pov: 'reads the camera back', view: 'reads the camera back', drawer: 'a click; the freezes it lists are only a note',
+  mark: 'writes a mark', open: 'applies the settings itself', heavy: 'the PC, not the app', watch: 'the PC, not the app',
+  diag: 'a switch', check: 'the code, not the app',
+}
 const FEATURES_FILE = new URL('./moves/features.mjs', import.meta.url)
 const FEATURE_MOVES = fs.existsSync(FEATURES_FILE) ? (await import(FEATURES_FILE.href)).default : []
 
@@ -92,6 +102,7 @@ export const MOVES = LETTERS.flatMap((letter) => ALL_BY_LETTER[letter].map((e) =
   letter,
   ...(e.drives === undefined && LAYER_DRIVES.has(e.name) ? { drives: true } : {}),
   ...(e.needsHooks === undefined && LEGACY_HOOKS[e.name] ? { needsHooks: LEGACY_HOOKS[e.name] } : {}),
+  ...(e.measures === undefined && MEASURES.has(e.name) ? { measures: true } : {}),
 })))
 
 export const HEAD = [
@@ -103,6 +114,9 @@ export const OPTIONS = [
   '(which app window: the main one, or the broadcast output window). --priority <idle|below|normal|above>',
   '(default below): the Windows priority class `install` launches the app\'s whole tree at; raise it',
   '(--priority normal or above) for frame-rate measurement work.',
+  'Every match a move opens is opened on the measuring settings (1080p, fov 104, nothing else stored), with',
+  'the player\'s own saved first and put back at the app\'s next start or by `defaults off`. --my-settings',
+  'opens it on the player\'s own settings instead.',
   'An id a move starts with (<matchId>) may be its first characters: it is looked up and named, and one',
   'that names nothing, or several, exits 2 at once.',
 ]
@@ -157,6 +171,7 @@ export function helpMove(e) {
     drillWord(e),
     ...(e.needsHooks?.length ? [`needs page hooks: ${e.needsHooks.join(', ')} (checked before it runs: exit 6 naming a missing one)`] : []),
     ...(e.drives ? ['drives the app: checks the app slot first (exit 9 while another lane holds it) and writes a mark'] : []),
+    ...(e.measures ? ['measures: refuses to run off the measuring settings (exit 7 with the command to run); --current-settings runs it on the settings as they are'] : []),
     `letter:${e.letter}${e.legacy ? ' (legacy: dispatched by theater.mjs itself)' : ''}`,
   ]
 }
@@ -226,6 +241,7 @@ export function registryProblems(entries = MOVES) {
     if (!e.does) out.push(`${e.name}: no does line`)
     if (!LETTERS.includes(e.letter)) out.push(`${e.name}: unknown letter ${e.letter}`)
     if (e.drill && (!['none', 'app', 'match'].includes(e.drill.needs) || typeof e.drill.run !== 'function')) out.push(`${e.name}: a drill case needs needs: none|app|match and a run function`)
+    if (e.measures === undefined && !NOT_MEASURING[e.name] && NUMBERS.test(`${e.does} ${e.verdict ?? ''}`)) out.push(`${e.name}: speaks of numbers from the app; say measures: true, false or (argv) => boolean`)
     if (!e.legacy) {
       if (!e.verdict) out.push(`${e.name}: a non-legacy move needs a verdict`)
       if (!e.drill) out.push(`${e.name}: a non-legacy move needs a drill case`)

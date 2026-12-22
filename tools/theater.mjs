@@ -25,7 +25,7 @@ import { slotGate } from './theater/slotLib.mjs'
 import { HEAVY_MOVES, heavyGate, mayForce, sweepLeftovers } from './theater/heavyLib.mjs'
 import { idWordsOf, listsFor, resolveId } from './theater/idLib.mjs'
 import { hooksCheckJs, missingHookLine } from './theater/hooksLib.mjs'
-import { restoreDiff, restoreLine, storedOffDefaults } from './theater/defaultsLib.mjs'
+import { applyJs, BACKUP, backupFile, openSettings, restoreDiff, restoreJs, restoreLine, restoreSource, SETTINGS_JS, settingsGate, settingsLine, settingsProblems } from './theater/defaultsLib.mjs'
 import { LINKS_EXPR, SLOW_FIRST_DRAW_MS, firstDrawLine, GEN_LINK_EXPR, genLinkLine, PROGRAM_LINK_EXPR, programLinkLine, lateNote as lateNoteOf, soundNote as soundNoteOf } from './theater/notes.mjs'
 import { validatePriority, priorityConstant, priorityClassName, descendantPids, priorityReportLine, parsePidPpidNameRows, findHostPid, isBusy } from './priorityLib.mjs'
 
@@ -104,6 +104,11 @@ const briefOpt = argv.includes('--brief') ? (argv.splice(argv.indexOf('--brief')
 const listOpt = argv.includes('--list') ? (argv.splice(argv.indexOf('--list'), 1), true) : false
 // look player:<name> --dead-ok: frame a dead player's death spot on purpose (look refuses it otherwise).
 const deadOkOpt = argv.includes('--dead-ok') ? (argv.splice(argv.indexOf('--dead-ok'), 1), true) : false
+// a move that measures: on the app's settings as they are, not the measuring defaults (defaultsLib.mjs).
+const currentSettingsOpt = argv.includes('--current-settings') ? (argv.splice(argv.indexOf('--current-settings'), 1), true) : false
+// Any move that opens a match opens it on the measuring settings; --my-settings: on the player's own.
+const mySettingsOpt = argv.includes('--my-settings') ? (argv.splice(argv.indexOf('--my-settings'), 1), true) : false
+openSettings(mySettingsOpt ? 'player' : currentSettingsOpt ? 'keep' : null)
 const [cmd, ...rest] = argv
 const here = path.dirname(fileURLToPath(import.meta.url))
 // The CDP plumbing (connect, send, evaluate, heldShot, done, the wake rule) lives in
@@ -367,9 +372,13 @@ function sheet(dir, out, first = 0, step = 0, at = null) {
     const lane = li >= 0 ? rest.splice(li, 2)[1] : process.env.THEATER_LANE ?? null
     slotGate({ data: dataRoot({ flag: dataOpt, start: here }), entry, lane, args: rest })
   }
+  // A move that measures refuses to run off the measuring defaults (1080p), before it takes the lock.
+  if (typeof entry.measures === 'function' ? entry.measures(rest) : entry.measures) await settingsGate({ name: entry.name, port, current: currentSettingsOpt, needsApp: entry.name !== 'drill' })
   // A move that loads, exports, records or tests takes the PC's heavy-job lock first (heavyLib.mjs:
   // exit 10 naming the holder, or the numbers over their limits), until this process exits.
-  if (HEAVY_MOVES.includes(entry.name) && !(entry.name === 'compare' && listOpt)) {
+  // `defaults` that reloads the page is one too: refused here, it has changed nothing.
+  const reloads = entry.name === 'defaults' && (rest[0] === 'on' || rest.includes('--reload'))
+  if ((reloads || HEAVY_MOVES.includes(entry.name)) && !(entry.name === 'compare' && listOpt)) {
     const li = rest.indexOf('--lane')
     await heavyGate({ name: entry.name, args: rest, lane: li >= 0 ? rest[li + 1] : null, port, dir: here })
   }
@@ -1957,8 +1966,8 @@ switch (cmd) {
     const fov = fi >= 0 ? Number(rest[fi + 1]) : 104
     if (!Number.isInteger(fov) || fov < 65 || fov > 120) fail(1, '--fov takes a whole number of degrees')
     if (!(await evaluate("typeof window.__it3dPrefs?.stored === 'function'"))) fail(6, 'this build predates the defaults check (window.__it3dPrefs.stored); package a current build')
-    const FLAG = 'it3d.appDefaults', BACKUP = 'it3d.prefsBackup'
     const reloadAndReopen = async (matchId) => {
+      openSettings('keep')
       const quality = await evaluate('window.__it3dState?.quality ?? null')
       await send('Page.enable')
       const loaded = new Promise((r) => listeners.set('Page.loadEventFired', r))
@@ -1982,35 +1991,24 @@ switch (cmd) {
       done(`DEFAULTS layers: ${changed.length} changed, every layer reads its default (live, no reload; resolution, fov and the Halo files untouched)`)
     }
     if (sub === 'check') {
-      const s = await evaluate('({ only: window.__it3dPrefs.appDefaultsOnly, halo: window.__it3dPrefs.halo(), stored: window.__it3dPrefs.stored() })')
-      const others = storedOffDefaults(s.stored)
-      const halo = Object.keys(s.halo)
-      const line = `resolution ${s.stored['replay-3d-resolution'] ?? 'native (default)'}, fov ${s.stored['replay-3d-fov'] ?? '108 (default)'}; Halo files ${s.only ? 'skipped' : `applied (${halo.join(', ') || 'none mapped'})`}; other stored settings ${others.map(([k, v]) => `${k}=${v}`).join(', ') || 'none'}`
-      if (!s.only || others.length || halo.length) {
-        console.log(`NOT ON DEFAULTS: ${line}`)
-        fail(7, 'run: node tools/theater.mjs defaults on --resolution 1080p')
+      const s = await evaluate(SETTINGS_JS)
+      if (settingsProblems(s, { resolution, fov }).length) {
+        console.log(settingsLine(s, { resolution, fov }))
+        fail(7, `run: node tools/theater.mjs defaults on --resolution ${resolution}${fov === 104 ? '' : ` --fov ${fov}`}`)
       }
-      done(`DEFAULTS ok: ${line}`)
+      done(settingsLine(s, { resolution, fov }))
     }
     if (sub === 'on') {
       const matchId = await evaluate('window.__it3dState?.matchId ?? null')
-      // The backup is the player's own settings: never overwritten by a second `on`.
-      const saved = await evaluate(`(() => {
-        if (localStorage.getItem('${BACKUP}') === null) localStorage.setItem('${BACKUP}', JSON.stringify(window.__it3dPrefs.stored()))
-        const b = localStorage.getItem('${BACKUP}')
-        for (const k of Object.keys(window.__it3dPrefs.stored())) localStorage.removeItem(k)
-        localStorage.setItem('replay-3d-resolution', '${resolution}')
-        localStorage.setItem('replay-3d-fov', '${fov}')
-        sessionStorage.setItem('${FLAG}', '1')
-        return b
-      })()`)
-      const file = path.join(os.tmpdir(), 'hindsight-prefs-backup.json')
-      fs.writeFileSync(file, saved)
+      const { backup: saved, fresh } = await evaluate(applyJs({ resolution, fov }))
+      const file = backupFile()
+      if (fresh) fs.writeFileSync(file, saved)
       console.log(`DEFAULTS on: ${Object.keys(JSON.parse(saved)).length} stored settings backed up (page and ${file}), resolution ${resolution}, fov ${fov}, Halo files skipped; reloading`)
       const status = await reloadAndReopen(matchId)
-      const s = await evaluate('({ only: window.__it3dPrefs?.appDefaultsOnly, halo: window.__it3dPrefs?.halo() ?? {}, stored: window.__it3dPrefs?.stored() ?? {} })')
-      const bad = !s.only || Object.keys(s.halo).length || storedOffDefaults(s.stored).length
-      if (bad) fail(7, `defaults did not hold after the reload: ${JSON.stringify(s)}`)
+      const s = await evaluate(SETTINGS_JS)
+      const line = settingsLine(s, { resolution, fov })
+      if (!s || settingsProblems(s, { resolution, fov }).length) fail(7, `defaults did not hold after the reload: ${line}`)
+      console.log(line)
       cdp.close()
       process.exit(status)
     }
@@ -2019,23 +2017,18 @@ switch (cmd) {
       // (a reload into an open match is what hung), so the page picks them up at its next load
       // (`--reload` asks for one, bounded). The backup (page and file) is removed only after a
       // read-back matched it; a mismatch keeps both and exits 7 naming each setting.
-      const file = path.join(os.tmpdir(), 'hindsight-prefs-backup.json')
-      const pageBackup = await evaluate(`localStorage.getItem('${BACKUP}')`)
-      let fileBackup = null
-      try { fileBackup = fs.readFileSync(file, 'utf8') } catch {}
-      const raw = pageBackup ?? fileBackup
-      if (raw === null) {
-        await evaluate(`sessionStorage.removeItem('${FLAG}')`)
-        done('DEFAULTS off: no backup on the page or in the backup file; nothing was changed')
+      const at = await evaluate(`({ pageBackup: localStorage.getItem('${BACKUP}'), stored: window.__it3dPrefs.stored(), only: window.__it3dPrefs.appDefaultsOnly })`)
+      const file = backupFile()
+      const src = restoreSource(at, () => { try { return fs.readFileSync(file, 'utf8') } catch { return null } })
+      if (!src) {
+        await evaluate("sessionStorage.removeItem('it3d.appDefaults')")
+        done("DEFAULTS off: the player's own settings are already in place; nothing was changed")
       }
+      const { raw } = src
+      const pageBackup = src.from === 'page' ? raw : null
       let backup
       try { backup = JSON.parse(raw) } catch (e) { fail(2, `DEFAULTS off: the backup does not parse (${e.message}); nothing was changed`) }
-      const stored = await evaluate(`(() => {
-        sessionStorage.removeItem('${FLAG}')
-        for (const k of Object.keys(window.__it3dPrefs.stored())) localStorage.removeItem(k)
-        for (const [k, v] of Object.entries(${JSON.stringify(backup)})) localStorage.setItem(k, v)
-        return window.__it3dPrefs.stored()
-      })()`)
+      const stored = await evaluate(restoreJs(backup))
       const diff = restoreDiff(backup, stored)
       const line = restoreLine(diff, Object.keys(backup).length)
       if (diff.length) fail(7, `DEFAULTS off: ${line} (the backup is kept${pageBackup === null ? ', from the backup file' : ''})`)

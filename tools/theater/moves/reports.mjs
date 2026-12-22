@@ -10,6 +10,7 @@
 //   running (the latest mark before it; gap 10). Every driving move writes a mark as it starts.
 import path from 'node:path'
 import { fail } from '../cdp.mjs'
+import { recordSettings } from '../defaultsLib.mjs'
 import { dataRoot } from '../gaps.mjs'
 import { firstDrawLine } from '../notes.mjs'
 import { addMark, markAt, markFile, readMarks } from '../slotLib.mjs'
@@ -93,6 +94,7 @@ export default [
         const c = r.client ?? {}
         console.log(`${r.started}  ${r.label}\n  build ${r.build}; outcome ${r.outcome}; ${s1(r.totalS)} s (ready at ${s1((c.readyMs ?? 0) / 1000)} s)`)
         if (systemLine(r.system)) console.log(systemLine(r.system))
+        console.log(`  ran on: ${recordSettings(r.client?.view)}`)
         if (r.error || r.contextLost) console.log(`  FAILED: ${r.error || '(no text)'}${r.contextLost ? '; WebGL context LOST' : ''}`)
         console.log(`  phases (s): ${Object.entries(c.phases ?? {}).map(([k, v]) => `${k} ${s1(v)}`).join(', ')}`)
         const sm = r.summary ?? {}
@@ -149,6 +151,7 @@ export default [
         console.log(`    ${l.outcome} ${s1(l.totalS)} s | variant-prepare ${s1(p['variant-prepare'])} warmup ${s1(p.warmup)} | late load ${s1(l.lateLoadingMs)} ms shown ${s1(l.lateShownMs)} ms | long tasks ${s1(l.longTaskMs)} ms (max ${s1(l.longTaskMaxMs)}) | CPU ${s1(sm.cpuAvg)}% GPU ${s1(sm.gpuAvg)}% | read ${s1(sm.readMB)} MB | working set peak ${s1(sm.workingSetPeakMB)} MB`)
         if (l.error || l.contextLost) console.log(`    FAILED: ${l.error || '(no text)'}${l.contextLost ? '; WebGL context LOST' : ''}`)
         if (l.redone) console.log(`    WORK REDONE: ${l.redone} (loads ${l.id} lists them)`)
+        console.log(`    ran on: ${recordSettings(l.view)}`)
       }
       return 0
     },
@@ -191,6 +194,7 @@ export default [
         const c = r.client ?? {}
         console.log(`${new Date(r.started).toLocaleString()}  ${r.label}\n  build ${r.build}; match ${r.matchId ?? '-'} (${c.stage ?? '-'}); ${c.frames} long frame(s), worst ${s1(c.worstFrameMs)} ms; film frames ${JSON.stringify(c.filmFrames)}; programs ${JSON.stringify(c.programs)}`)
         if (systemLine(r.system)) console.log(systemLine(r.system))
+        console.log(`  ran on: ${recordSettings(r.client?.view)}`)
         const sm = r.summary ?? {}
         console.log(`  during it: app CPU max ${s1(sm.cpuMax)}% (machine ${s1(sm.sysCpuMax)}%); GPU max ${s1(sm.gpuMax)}%; disk read ${s1(sm.readMB)} MB write ${s1(sm.writeMB)} MB; ${sm.requests} requests`)
         console.log('  seconds around it (t from its start): ' + (r.samples ?? []).map((x) => `${s1(x.t)}s cpu ${Math.round(x.cpu)}% gpu ${x.gpu ?? '-'}% rd ${s1(x.readMB)}`).join(' | '))
@@ -209,7 +213,7 @@ export default [
         console.log(`  full record: ${ctx.server}/api/freezes/${r.id}`)
         return 0
       }
-      const row = (l) => `${l.id}  ${new Date(l.started).toLocaleString()}  ${l.label}  | CPU ${s1(l.summary?.cpuMax)}% GPU ${s1(l.summary?.gpuMax)}% read ${s1(l.summary?.readMB)} MB`
+      const row = (l) => `${l.id}  ${new Date(l.started).toLocaleString()}  ${l.label}  | CPU ${s1(l.summary?.cpuMax)}% GPU ${s1(l.summary?.gpuMax)}% read ${s1(l.summary?.readMB)} MB  | ${recordSettings(l.view)}`
       if (since) {
         let marks
         try { marks = readMarks(marksOf(ctx)) } catch (e) { console.log(`FAIL ${e.message}`); return 2 }
