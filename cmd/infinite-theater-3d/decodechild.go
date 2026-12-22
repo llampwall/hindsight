@@ -162,7 +162,7 @@ func recodeInChild(ctx context.Context, root *store.Root, id string, report func
 func runDecodeChildWithOut(ctx context.Context, exe string, args, extraEnv []string, out *childOutput) error {
 	cmd := exec.CommandContext(ctx, exe, args...)
 	cmd.Env = append(append(os.Environ(), decodeChildEnv+"=1"), extraEnv...)
-	cmd.Env = append(cmd.Env, "GOMAXPROCS="+strconv.Itoa(jobpriority.HalfCores()))
+	cmd.Env = append(cmd.Env, "GOMAXPROCS="+strconv.Itoa(jobpriority.ChildCores()))
 	lowerChildPriority(cmd)
 	cmd.Stdout = out
 	cmd.Stderr = out
