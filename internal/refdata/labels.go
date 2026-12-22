@@ -128,6 +128,8 @@ func WeaponKeys() map[uint32]string {
 
 // familyToKey is the weapon family (high-32 of the 64-bit weapon id) to weapon_key
 // join, extracted from LevelUp's weapon registry (FilmshellWeaponKeysByFamily).
+// A stored match document names its picked-up weapons from this table, so a family added here needs a
+// new replay.SchemaVersion.
 var familyToKey = map[uint32]string{
 	0x2b1824d5: "hinf_br75",
 	0x2fb21c87: "hinf_bandit",
@@ -137,6 +139,7 @@ var familyToKey = map[uint32]string{
 	0xfd98554c: "hinf_vk78_commando",
 	0x0a1992bc: "hinf_s7_sniper",
 	0xb619d84a: "hinf_cqs48_bulldog",
+	0xcc7fe33f: "hinf_cqs48_bulldog", // a second CQS48 Bulldog tag (libtool about: name CQS48 Bulldog)
 	0x767db96d: "hinf_hydra",
 	0x71ab0a2c: "hinf_m41_spnkr",
 	0x9d6aaed2: "hinf_fuel_rod_spnkr",
@@ -149,6 +152,7 @@ var familyToKey = map[uint32]string{
 	0x0d20c469: "hinf_skewer",
 	0x230447b1: "hinf_cindershot",
 	0x2ac9c2ff: "hinf_heatwave",
+	0x5ac6cfb2: "hinf_heatwave", // the ranked Heatwave, the tag ranked films record
 	0xc30d87c7: "hinf_ravager",
 	0x9387a8b9: "hinf_shock_rifle",
 	0x1a22fee6: "hinf_shock_rifle",

@@ -101,6 +101,10 @@ type FireEvent struct {
 	// metadata.weapon_labels.weapon_id et de filmshell.NomDArme. Sa moitié haute vaut 0
 	// quand la garde du champ `f` est fermée.
 	WeaponID uint64
+	// SecondBarrel is flag `i`, the bit after the weapon (exe record +0x1d): the shot left the weapon's
+	// second barrel (the Hydra's tracking missile, the Heatwave's vertical spread, a charged Plasma
+	// Pistol or Ravager shot). LOCAL-CHANGE (infinite-theater-3d, second-barrel).
+	SecondBarrel bool
 	// HasAim indique que la visée a pu être lue (record modal, `fire_aim_modal.go`).
 	HasAim bool
 	// Aim est la direction UNITAIRE monde du tir (cubemap 30 bits déquantifié).
@@ -194,7 +198,8 @@ type enteteTir36 struct {
 	tireur          int
 	armeHaute       uint32
 	armeBasse       uint32
-	apresDrapeaux   int // le bit qui suit `i` et `j`
+	secondCanon     bool // `i`. LOCAL-CHANGE (infinite-theater-3d)
+	apresDrapeaux   int  // le bit qui suit `i` et `j`
 	longueurPayload int
 }
 
@@ -242,7 +247,8 @@ func lireCorpsTir36(pay []byte, corps int) (enteteTir36, bool) {
 		h.armeHaute = uint32(br.ReadBits(largeurMotArme)) //nolint:gosec // 32 bits
 	}
 	h.armeBasse = uint32(br.ReadBits(largeurMotArme)) //nolint:gosec // 32 bits
-	br.ReadBits(2)                                    // i, j
+	h.secondCanon = br.ReadBit()                      // i
+	br.ReadBit()                                      // j
 	h.apresDrapeaux = br.BitPos()
 	return h, h.apresDrapeaux <= h.longueurPayload
 }
@@ -287,7 +293,7 @@ func decodeFireEvent(pay []byte) (FireEvent, bool) {
 // décrit : tireur, numéro, arme, unité, et la visée du record modal quand elle se lit.
 func evenementDeTir(pay []byte, h enteteTir36) FireEvent {
 	e := FireEvent{FilmIndex: h.tireur, HasShooter: h.tireur >= 0, FireNumber: h.numero,
-		Short: h.court, Bloc: h.bloc,
+		Short: h.court, Bloc: h.bloc, SecondBarrel: h.secondCanon,
 		WeaponID: uint64(h.armeHaute)<<32 | uint64(h.armeBasse)}
 	if h.unite.Present {
 		e.Unit = UnitRef{Present: true, Slot: parentHandleBase + h.unite.Index, Gen: h.unite.Gen,

@@ -605,7 +605,10 @@ const EquipmentRuleCurrent = 2
 // palette 82482d69 beside its base 5828aa9d; a 141 library drew that base as the color.
 // 143 (feat/weapon-models-wire): shot_effects.killEffects, every weapon kill effect of the
 // customization globals (ocgd root +0x88, kill_effects.go), played on a kill's victim.
-const SchemaCurrent = 143
+// 146 (feat/heatwave-mode; 144 and 145 were taken by builds of other branches): every barrel of a shot
+// carries its projectile's velocities, range, bounce range and acceleration range and its direction
+// offsets (WeaponShot, WeaponBarrel); a 143 library has none, so the Heatwave draws no spread.
+const SchemaCurrent = 146
 
 // LibraryName is the weapon library's folder in the data folder (internal/librev has the layout).
 const LibraryName = "weapons"

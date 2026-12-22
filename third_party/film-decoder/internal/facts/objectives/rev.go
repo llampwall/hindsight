@@ -332,4 +332,9 @@ package objectives
 // changes (departures.go, slotidentity_seats.go, rounds_opened.go: events that were lost are read, slots that
 // had no player get one, a short overtime counts as a round). Stored matches are re-decoded: the revision is
 // part of the stored document's name (cmd/infinite-theater-3d/docrev.go).
+//
+// A REVISION CONSTANTE (2026-12-22, LOCAL-CHANGE infinite-theater-3d, control-spans) : `grammar.Rev` monte a
+// `grammar-2026-12-22` (a control input change also carries raw flag bit 3 and the main trigger bit). No source
+// of this layer changes and none of its reads consumes the control inputs. Golden regenerated at constant
+// revision.
 const Rev = "objectives-2026-12-22"

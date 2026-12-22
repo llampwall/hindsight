@@ -77,6 +77,30 @@ func TestEnrichWeaponLabelsNamesPickedWeapons(t *testing.T) {
 	}
 }
 
+// TestRankedHeatwaveIsNamed — the Heatwave of ranked films is its own weap tag (5ac6cfb2). Unnamed, it
+// had no reticle screen (label key) and its shots no bolts (label fx), in the hand and on the shot.
+func TestRankedHeatwaveIsNamed(t *testing.T) {
+	doc := &replay.ReplayDocument{
+		Shots:         []replay.Shot{{T: 5, Slot: 1, Weapon: "0x5AC6CFB242C9679F", SecondBarrel: true}, {T: 6, Slot: 1, Weapon: "0x5AC6CFB242C9679F"}},
+		WeaponChanges: []replay.WeaponChange{{T: 2, Slot: 1, Kind: replay.WeaponTaken, W: "5ac6cfb2"}},
+	}
+	enrichWeaponLabels(context.Background(), testLabelCatalog, doc)
+	for _, id := range []string{"0x5AC6CFB242C9679F", "0x5AC6CFB2"} {
+		if l := doc.WeaponLabels[id]; l.Key != "hinf_heatwave" || l.Fx != "spread" || l.Img == "" {
+			t.Errorf("%s: label %+v, want the Heatwave with its spread", id, l)
+		}
+	}
+	// The ledger names both shots and says which left the second barrel.
+	out := buildLedger(doc, nil, 0)
+	first, second := ledgerByID(t, out, "shot/0"), ledgerByID(t, out, "shot/1")
+	if first.Weapon != "hinf_heatwave" || first.Facts["secondBarrel"] != true {
+		t.Errorf("second barrel shot: weapon %q facts %v", first.Weapon, first.Facts)
+	}
+	if _, ok := second.Facts["secondBarrel"]; ok || second.Weapon != "hinf_heatwave" {
+		t.Errorf("first barrel shot: weapon %q facts %v", second.Weapon, second.Facts)
+	}
+}
+
 // TestEnrichWeaponLabels — the label step: completion names the weapon the stored document
 // lacks, and every label gains its key, tint, role, fx and impact from the tables. Stored
 // text and fx are never overwritten.

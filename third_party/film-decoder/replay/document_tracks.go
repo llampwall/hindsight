@@ -112,6 +112,13 @@ type Shot struct {
 	// release (a normal tap-fire shot, or the weapon's un-charged barrel).
 	Charged bool `json:"charged,omitempty"`
 
+	// SecondBarrel says the shot left the weapon's second barrel, by the fire record's own flag
+	// (grammar.FireEvent.SecondBarrel). CONFIRMED on the Hydra (12 films: median launch 50.3 wu/s
+	// without it, 14.7 with it, the tag's two barrels' 50 and 13); a charged Plasma Pistol or Ravager
+	// shot carries it too. INFERRED on the Heatwave, whose bolts the film does not record: its flag
+	// agrees with the alternate mode on 250 of 251 shots. LOCAL-CHANGE (infinite-theater-3d, schema 160).
+	SecondBarrel bool `json:"secondBarrel,omitempty"`
+
 	// tUS est l'instant EXACT du tir (microsecondes du film), dont T est la frame. Il ne se publie pas : le lien
 	// tir -> projectile compare deux instants a une duree, jamais deux frames.
 	tUS uint64

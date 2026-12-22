@@ -92,6 +92,25 @@ func encodeEntete(w *gwriter, g *FilmFacts) {
 	w.u(g.FilmClockOriginUS)
 }
 
+// The bits of a fire event's flag byte: the read aim, and (facts schema 31, LOCAL-CHANGE infinite-theater-3d)
+// the second barrel ([grammar.FireEvent.SecondBarrel]).
+const (
+	ftVisee       byte = 1 << 0
+	ftSecondCanon byte = 1 << 1
+)
+
+// drapeauxDuTir packs a fire event's flag byte (LOCAL-CHANGE infinite-theater-3d).
+func drapeauxDuTir(e grammar.FireEvent) byte {
+	var b byte
+	if e.HasAim {
+		b |= ftVisee
+	}
+	if e.SecondBarrel {
+		b |= ftSecondCanon
+	}
+	return b
+}
+
 // encodeEvenements ecrit tirs, equipements de depart, lancers et projectiles.
 func encodeEvenements(w *gwriter, g *FilmFacts) {
 	var lastTS uint64
@@ -108,7 +127,7 @@ func encodeEvenements(w *gwriter, g *FilmFacts) {
 			w.u(uint64(e.Unit.Slot))
 			w.u(uint64(e.Unit.Gen))
 		}
-		w.bool8(e.HasAim)
+		w.byte8(drapeauxDuTir(e))
 		if e.HasAim {
 			for a := range 3 {
 				w.f32(e.Aim[a])

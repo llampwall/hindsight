@@ -387,6 +387,84 @@ describe('hip screen state groups', () => {
     expect(lengths({ sight: { amount: 1, level: 1, mag: 1 } })[0]).toBe(200)
   })
 
+  it('the film\'s alternate mode at the hip plays the pair, whatever the sight says', () => {
+    expect(lengths({ alt: { on: true, ageMs: 1000, priorMs: Infinity } })[0]).toBe(200)
+    expect(lengths({ alt: { on: false, ageMs: 1000, priorMs: 500 }, sight: { amount: 1, level: 1, mag: 1 } })[0]).toBe(120)
+  })
+
+  it('the switch plays its transition, each way from where the other state had brought it', () => {
+    const turn = (l: number) => ({ node: bar.id, prop: 'length', keys: [[400, l]] })
+    const [on, off, ...rest] = spec.states
+    const turning = { ...weapon, spec: { ...spec, states: [{ ...on, anim: { ...on.anim, tracks: [turn(200)] } }, off, ...rest] } }
+    const at = (alt: ReticleMoment['alt']) => {
+      setReticleScreens({ template, weapons: { any: turning } })
+      return Math.round(reach(fills(reticlePrims(reticleScreenOf('any')!, { aimCone: 0, bloomCone: 0, alt }))[0]).far)
+    }
+    expect(at({ on: true, ageMs: 0, priorMs: Infinity })).toBe(120)
+    expect(at({ on: true, ageMs: 200, priorMs: Infinity })).toBe(160)
+    expect(at({ on: true, ageMs: 400, priorMs: Infinity })).toBe(200)
+    expect(at({ on: false, ageMs: 0, priorMs: 1000 })).toBe(120)
+  })
+
+  // The Heatwave's box (73a17690 @7a965e): its width 45 in the alt mode, else the aim cone's; its height
+  // the other way round, through the same source with `conv` 1.
+  it('a bind with conv 1 holds when its source does not: a level box at rest, an upright one in the alt mode', () => {
+    const root = { id: `${W}:root`, order: 0, type: 'layout_container_widget', name: 'root', screen: W, r: {} }
+    const side = (id: string, order: number, angle: number, end: Record<string, number>) => ({ ...bar, id: `${W}:${id}`, parent: root.id, order, r: { length: 1, strokethickness: 1, angle, ...end } })
+    const pick = (id: string) => ({ id: `${W}:${id}`, order: 1, type: 'decision_maker', name: id, screen: W, r: { prop_then: 45 } })
+    const bind = (target: string, prop: string, source: string, sourceNode: string, more = {}) => ({ target: `${W}:${target}`, prop, source, sourceNode, screen: W, ...more })
+    const dc = { sourceType: 'weaponreticledc', ctx: true }
+    const box: SpecPart = {
+      nodes: [{ ...root, r: { prop_horizontal_alignment: 0.5, prop_vertical_alignment: 0.5 } }, pick('w'), pick('h'),
+        side('right', 0, 0, { prop_horizontal_alignment: 1, prop_vertical_alignment: 0.5 }), side('bottom', 1, 90, { prop_horizontal_alignment: 0.5, prop_vertical_alignment: 1 })],
+      binds: [
+        bind('w', 'prop_if', 'isinaltmode', `${T}:dc`, dc), bind('w', 'prop_else', 'fovadjustedaimassist_adjustedconeincanvasunitsx', `${T}:dc`, dc),
+        bind('h', 'prop_if', 'isinaltmode', `${T}:dc`, { ...dc, conv: 1 }), bind('h', 'prop_else', 'fovadjustedaimassist_adjustedconeincanvasunitsy', `${T}:dc`, dc),
+        bind('root', 'prop_width', '#4c6b7e16', `${W}:w`), bind('root', 'prop_height', '#4c6b7e16', `${W}:h`),
+      ],
+      exprs: [], anims: [], states: [],
+    }
+    const size = (on: boolean) => {
+      setReticleScreens({ template, weapons: { any: { ...weapon, spec: box } } })
+      const prims = fills(reticlePrims(reticleScreenOf('any')!, { aimCone: 150, bloomCone: 0, alt: { on, ageMs: 1000, priorMs: 1000 } }))
+      // Each line starts on its side of the box and runs 1 unit out.
+      return [Math.max(...prims[0].pts.filter((_, i) => i % 2 === 0)) - 1, Math.max(...prims[1].pts.filter((_, i) => i % 2 === 1)) - 1].map((v) => 2 * v)
+    }
+    expect(size(false)).toEqual([150, 45])
+    expect(size(true)).toEqual([45, 150])
+  })
+
+  // The twins of the Mangler's, the Ravager's and the Heatwave's screens: which side of its own box each draws.
+  it('a polygon\'s span starts at its base angle, and runs backwards when its end comes first', () => {
+    const side = (r: Record<string, number>) => {
+      const node = { id: `${W}:poly`, order: 0, type: 'vectorpolygonwidget', name: 'poly', screen: W, r: { prop_width: 20, prop_height: 20, prop_horizontal_alignment: 0.5, prop_vertical_alignment: 0.5, expandtobounds: 1, strokethickness: 2, fillopacity: 0, ...r } }
+      setReticleScreens({ template, weapons: { any: { ...weapon, spec: { nodes: [node], binds: [], exprs: [], anims: [], states: [] } } } })
+      const [p] = reticlePrims(reticleScreenOf('any')!, { aimCone: 0, bloomCone: 0 }) as { pts: number[] }[]
+      const xs = p.pts.filter((_, i) => i % 2 === 0), ys = p.pts.filter((_, i) => i % 2 === 1)
+      return [Math.min(...xs) + Math.max(...xs), Math.min(...ys) + Math.max(...ys)].map((v) => Math.sign(Math.round(v)) + 0)
+    }
+    expect(side({ sidecount: 6, baseangle: 0, startingangle: 0, endingangle: 180 })).toEqual([1, 0])
+    expect(side({ sidecount: 6, baseangle: 180, startingangle: 0, endingangle: 180 })).toEqual([-1, 0])
+    expect(side({ sidecount: 6, baseangle: 0, startingangle: 120, endingangle: 60 })).toEqual([1, 0])
+    expect(side({ sidecount: 4, baseangle: 135, startingangle: 78, endingangle: 192 })).toEqual([-1, 0])
+    // The Hydra's top left corner.
+    expect(side({ sidecount: 4, baseangle: -135, startingangle: 0, endingangle: 180, startcompletion: 0.4, endcompletion: 0.6 })).toEqual([-1, -1])
+  })
+
+  it('a polygon\'s stroke lies on the side its alignment names, corners mitered', () => {
+    const extent = (strokealignment: number) => {
+      const node = { id: `${W}:poly`, order: 0, type: 'vectorpolygonwidget', name: 'poly', screen: W, r: { prop_width: 20, prop_height: 40, prop_horizontal_alignment: 0.5, prop_vertical_alignment: 0.5, expandtobounds: 1, sidecount: 4, baseangle: 135, strokethickness: 4, fillopacity: 0, strokealignment } }
+      setReticleScreens({ template, weapons: { any: { ...weapon, spec: { nodes: [node], binds: [], exprs: [], anims: [], states: [] } } } })
+      const [p] = reticlePrims(reticleScreenOf('any')!, { aimCone: 0, bloomCone: 0 }) as { pts: number[] }[]
+      return [0, 1].map((o) => Math.max(...p.pts.filter((_, i) => i % 2 === o)))
+    }
+    for (const [align, x, y] of [[0, 10, 20], [2, 12, 22], [1, 8, 18]]) {
+      const [ex, ey] = extent(align)
+      expect(ex).toBeCloseTo(x)
+      expect(ey).toBeCloseTo(y)
+    }
+  })
+
   it('a state pair on a property the viewer has no value for keeps the data values', () => {
     expect(lengths()[1]).toBe(80)
   })

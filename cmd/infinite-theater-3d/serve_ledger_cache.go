@@ -56,7 +56,7 @@ import (
 // ledger's output changes for the same stored files (a new kind, a changed rule, a new fact), or
 // a running server keeps answering the old ledger for a match it already built. (A new app build
 // restarts the server and empties the cache anyway; the bump keeps the key honest.)
-const ledgerRevision = 1
+const ledgerRevision = 2 // 2: shot facts carry secondBarrel
 
 // ledgerCacheMatches is how many matches the cache keeps: the one open and the one before.
 const ledgerCacheMatches = 2

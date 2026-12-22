@@ -73,6 +73,7 @@ const (
 	projOffSecondaryFlags  = 0x6f0 // bit 7: "is considered a grenade"
 	projIsGrenadeBit       = 1 << 7
 	projOffMaxRange        = 1832  // maximum range (world units)
+	projOffBounceRange     = 0x72c // bounce maximum range (world units)
 	projOffDetonationStart = 0x750 // detonation started effect
 	projOffDetonationA     = 0x76c // detonation effect (airborne)
 	projOffDetonationG     = 0x788 // detonation effect (ground)
@@ -81,6 +82,7 @@ const (
 	projOffObjectImpact    = 0x9e8 // object impact effect
 	projOffInitialSpeed    = 2784  // initial velocity (world units a second)
 	projOffFinalSpeed      = 2788  // final velocity
+	projOffAccelRange      = 0xb18 // acceleration range: two distances flown (world units)
 	projOffChargedVisual   = 0xc78 // charged visual effect
 	projOffChargedDet      = 0xc94 // charged detonation effect
 )
@@ -223,6 +225,11 @@ type WeaponShot struct {
 	InitialVelocity float32 `json:"initialVelocity"`
 	FinalVelocity   float32 `json:"finalVelocity"`
 	MaxRange        float32 `json:"maxRange"`
+	// BounceRange: how far the projectile flies on after a bounce (`bounce maximum range`, world units; 0:
+	// none). AccelerationRange: the distances flown between which its speed goes from the initial to the
+	// final velocity, linearly (proj +0xb18, +0xb1c; Library film-projectile-speed.md section 8).
+	BounceRange       float32    `json:"bounceRange,omitempty"`
+	AccelerationRange [2]float32 `json:"accelerationRange"`
 	// The barrel's burst (weaponicons.BarrelShot): the shots one trigger pull fires (bounds), the
 	// rate they are fired at (rounds a second, bounds), the projectiles each fires, the error angle
 	// (radians, bounds) and the seconds before the next pull.
@@ -231,6 +238,9 @@ type WeaponShot struct {
 	ProjectilesPerShot int        `json:"projectilesPerShot"`
 	ErrorAngle         [2]float32 `json:"errorAngle"`
 	FireRecovery       float32    `json:"fireRecovery"`
+	// DirectionOffsets: the angles each projectile of a shot leaves at off the aim (radians, [yaw, pitch]),
+	// the barrel's fixed pattern (weaponicons.BarrelShot.DirectionOffsets); absent without one.
+	DirectionOffsets [][2]float32 `json:"directionOffsets,omitempty"`
 	// Firing: the barrel's firing effect, played at the weapon's markers ("" without one);
 	// Markers, MarkerRotations: those markers on the weapon's third-person model (as an idle
 	// effect's: model space at the rest pose, GLB axes).
@@ -280,6 +290,16 @@ type WeaponShot struct {
 type WeaponBarrel struct {
 	// Projectile: this barrel's own projectile (weaponicons.BarrelShot.Projectile).
 	Projectile string `json:"projectile"`
+	// Its flight and its shot, as the primary barrel's WeaponShot fields (schema 146): the Hydra's
+	// second barrel flies its missile at 13 to 20 wu/s against the rocket's 50, the Heatwave's turns
+	// its spread.
+	InitialVelocity    float32      `json:"initialVelocity"`
+	FinalVelocity      float32      `json:"finalVelocity"`
+	MaxRange           float32      `json:"maxRange"`
+	BounceRange        float32      `json:"bounceRange,omitempty"`
+	AccelerationRange  [2]float32   `json:"accelerationRange"`
+	ProjectilesPerShot int          `json:"projectilesPerShot"`
+	DirectionOffsets   [][2]float32 `json:"directionOffsets,omitempty"`
 	// Flight: the effects this barrel's projectile carries in flight (its attachments), as the
 	// primary barrel's WeaponShot.Flight.
 	Flight []string `json:"flight"`
@@ -362,6 +382,8 @@ func shotFlares(ctx context.Context, w effectWriter, id uint32) []ShotFlare {
 // projectileShot is what the `proj` tag says of a shot.
 type projectileShot struct {
 	initial, final, maxRange float32
+	bounceRange              float32
+	accelRange               [2]float32
 	flight                   []uint32
 	impact                   uint32 // the projectile's own impact or detonation effect
 	impactFrom               string
@@ -433,6 +455,14 @@ func readProjectile(raw []byte) (projectileShot, error) {
 	}
 	if p.maxRange, err = f(projOffMaxRange); err != nil {
 		return projectileShot{}, err
+	}
+	if p.bounceRange, err = f(projOffBounceRange); err != nil {
+		return projectileShot{}, err
+	}
+	for k := range p.accelRange {
+		if p.accelRange[k], err = f(projOffAccelRange + 4*k); err != nil {
+			return projectileShot{}, err
+		}
 	}
 	atts, err := root.Block(projOffAttachments, attachStride)
 	if err != nil {
@@ -716,7 +746,8 @@ func (r shotReader) weapon(ctx context.Context, weap uint32, shot weaponicons.Ba
 		return WeaponShot{}, fmt.Errorf("projectile %08x: %w", shot.Projectile, err)
 	}
 	ws := WeaponShot{Projectile: fmt.Sprintf("%08x", shot.Projectile), InitialVelocity: p.initial, FinalVelocity: p.final,
-		MaxRange: p.maxRange, ShotsPerFire: shot.ShotsPerFire, RoundsPerSecond: shot.RoundsPerSecond,
+		MaxRange: p.maxRange, BounceRange: p.bounceRange, AccelerationRange: p.accelRange,
+		DirectionOffsets: shot.DirectionOffsets, ShotsPerFire: shot.ShotsPerFire, RoundsPerSecond: shot.RoundsPerSecond,
 		ProjectilesPerShot: shot.ProjectilesPerShot, ErrorAngle: shot.ErrorAngle, FireRecovery: shot.FireRecovery,
 		Flight: []string{}, Markers: map[string][][3]float64{}, MarkerRotations: map[string][][4]float64{}}
 	if shot.FiringEffect != 0 {
@@ -841,7 +872,9 @@ func (r shotReader) barrel(ctx context.Context, b weaponicons.BarrelShot, effect
 	if err != nil {
 		return WeaponBarrel{}, false, fmt.Errorf("projectile %08x: %w", b.Projectile, err)
 	}
-	wb := WeaponBarrel{Projectile: fmt.Sprintf("%08x", b.Projectile), Flight: []string{}}
+	wb := WeaponBarrel{Projectile: fmt.Sprintf("%08x", b.Projectile), InitialVelocity: p.initial, FinalVelocity: p.final,
+		MaxRange: p.maxRange, BounceRange: p.bounceRange, AccelerationRange: p.accelRange,
+		ProjectilesPerShot: b.ProjectilesPerShot, DirectionOffsets: b.DirectionOffsets, Flight: []string{}}
 	for _, id := range p.flight {
 		fx, err := r.effect(ctx, id, effects)
 		if err != nil {

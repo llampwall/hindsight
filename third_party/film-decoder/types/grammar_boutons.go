@@ -30,8 +30,12 @@ const (
 	ControlButtonCrouch uint8 = 1 << 0
 	// ControlButtonJump : le bouton de saut (bit 2 des drapeaux).
 	ControlButtonJump uint8 = 1 << 2
-	// ControlButtonsKnown : les bits identifies ; les autres ne sont pas publies.
-	ControlButtonsKnown = ControlButtonCrouch | ControlButtonJump
+	// ControlFlag3 : bit 3 of the flags, RAW (LOCAL-CHANGE infinite-theater-3d, control-spans). The game
+	// expands it into unit control bits 9 and 18 and bit 0 of the command's word +0x44 (0x1407ff8cc). In a
+	// vehicle it is the boost; on foot, the weapon's alternate mode left on (CONFIRMED, control_spans.go).
+	ControlFlag3 uint8 = 1 << 3
+	// ControlButtonsKnown : les bits publies ; les autres ne le sont pas.
+	ControlButtonsKnown = ControlButtonCrouch | ControlButtonJump | ControlFlag3
 )
 
 // ControlButtonSilenceUS est le silence au-dela duquel l etat des boutons d un index n est plus
@@ -59,6 +63,9 @@ type ControlInputChange struct {
 	// codes 0 et 62 aux bornes, 31 au zero exact ; [ControlStickAbsent] sur un passage inconnu.
 	// Un changement du couple seul est un changement.
 	Stick [2]int8
+	// Trigger : the first hand's main trigger bit in the entry's action block (0x1406d025c), held on this
+	// tick, RAW; false on an unknown passage (LOCAL-CHANGE infinite-theater-3d, control-spans).
+	Trigger bool
 	// Unknown dit qu a partir de cet instant l etat de l index n est plus connu, jusqu a son
 	// prochain changement.
 	Unknown bool

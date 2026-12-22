@@ -6285,6 +6285,30 @@ export interface components {
             /** Format: int64 */
             shotsBySeat: number;
         };
+        /** @description One span, on foot, of a fact of a player's control entry (schema 160). `altMode`
+         *     (flag bit 3) is a weapon's alternate mode left on, `trigger` (INFERRED) a held charge. */
+        ControlSpan: {
+            kind: string;
+            /** Format: int64 */
+            ms0: number;
+            /** Format: int64 */
+            ms1: number;
+            /** Format: int32 */
+            slot: number;
+            /** Format: int64 */
+            t0: number;
+            /** Format: int64 */
+            t1: number;
+        };
+        ControlSpanCoverage: {
+            published?: {
+                [key: string]: number;
+            };
+            read: boolean;
+            recorded?: {
+                [key: string]: number;
+            };
+        };
         ControlStanceCoverage: {
             /** Format: int64 */
             changes: number;
@@ -6424,6 +6448,7 @@ export interface components {
             carriedEquipment?: components["schemas"]["CarriedEquipmentCoverage"];
             continuousFire?: components["schemas"]["ContinuousFireCoverage"];
             controlPlaces?: components["schemas"]["ControlPlaceCoverage"];
+            controlSpans?: components["schemas"]["ControlSpanCoverage"];
             deathsPaths?: components["schemas"]["DeathsPathsCoverage"];
             decoder?: components["schemas"]["DecoderCoverage"];
             equipment?: components["schemas"]["EquipmentCoverage"];
@@ -11554,6 +11579,7 @@ export interface components {
             bounds: components["schemas"]["Bounds"];
             bursts?: components["schemas"]["FireBurst"][] | null;
             carriedEquipment?: components["schemas"]["CarriedEquipment"][] | null;
+            controlSpans?: components["schemas"]["ControlSpan"][] | null;
             coverage?: components["schemas"]["Coverage"];
             damages?: components["schemas"]["Damage"][] | null;
             drawnWeapons?: components["schemas"]["DrawnWeapon"][] | null;
@@ -12352,6 +12378,8 @@ export interface components {
         Shot: {
             /** The film's battery gauge marks this shot as a held charge's release (replay.Shot.Charged, shot_charge.go, schema 138+). LOCAL-CHANGE (infinite-theater-3d, fix/charged-shot): hand-added, not regenerated (no server run this round). */
             charged?: boolean;
+            /** The shot left the weapon's second barrel, by the fire record's flag (replay.Shot.SecondBarrel, schema 160+). LOCAL-CHANGE (infinite-theater-3d, second-barrel): hand-added. */
+            secondBarrel?: boolean;
             /** Format: float */
             h?: number;
             /** Format: int64 */

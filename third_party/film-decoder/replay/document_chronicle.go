@@ -4750,3 +4750,30 @@ package replay
 //	LE PARC         un artefact 158 : verdict `a republier` une fois un appelant branche sur
 //	                `BuildRoundClock` (aucun ne l'est a ce schema) — jusque-la, tous les artefacts
 //	                republient simplement sans `roundClock`, comme avant.
+//
+// v160 (2026-12-22, LOCAL-CHANGE infinite-theater-3d, control-spans) : two raw facts of the control entry.
+//
+//	`controlSpans[]`  the spans, on foot, where a player's control entry has flag bit 3 set (`altMode`)
+//	                or the main trigger bit of the first hand set (`trigger`), each cut to one published
+//	                life, with the document frames and the milliseconds of its two ends
+//	                (control_spans.go). `altMode` is CONFIRMED (the weapon's second barrel, by the fire
+//	                record's own flag); it keeps its value after a weapon swap. `trigger` is INFERRED a
+//	                held charge (Plasma Pistol, Ravager), the shot at the release. Ordinary guns leave
+//	                no trigger entry, so `trigger` is not a record of fire.
+//	                `shots[].secondBarrel`: the shot left the weapon's second barrel, by the fire
+//	                record's flag after the weapon (`Shot.SecondBarrel`).
+//
+//	CE QUI MONTE    `SchemaVersion` 159 -> 160, `SchemaDesFaits` 30 -> 31, `grammar.Rev`.
+//
+//	LE PARC         un artefact 159 : redecode (its facts never kept the two bits).
+//
+// v161 (2026-12-22, LOCAL-CHANGE infinite-theater-3d, ranked-heatwave) : two weapons named at pickup.
+//
+//	`pickups[].family`  is filled for weap 5ac6cfb2 (hinf_heatwave) and cc7fe33f
+//	                (hinf_cqs48_bulldog): the caller's label table (internal/refdata) gained both.
+//	                No decoding changes; a number of its own because 160 artifacts written before
+//	                the names have the field empty.
+//
+//	CE QUI MONTE    `SchemaVersion` 160 -> 161.
+//
+//	LE PARC         un artefact 160 : a republier, its facts are current.
