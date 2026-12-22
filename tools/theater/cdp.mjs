@@ -160,6 +160,9 @@ export function createCdp({ port = 9333, page = 'main', cmd = '', rest = [], wak
     }
   }
   function send(method, params = {}, timeoutMs = 10000) {
+    // A tool's click looks like the player's own to the page, which keeps a setting they change by hand
+    // (replayPreferences.ts): told first that this one is not theirs.
+    if (method.startsWith('Input.dispatch')) post('Runtime.evaluate', { expression: 'window.__it3dToolInput = performance.now()' })
     return new Promise((resolve) => {
       const id = ++nextId
       const t = setTimeout(() => {

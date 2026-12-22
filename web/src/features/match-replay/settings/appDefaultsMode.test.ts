@@ -42,4 +42,57 @@ describe('measuring on the app defaults (theater.mjs defaults)', () => {
     expect(p.readStoredFlag('replay-3d-ui-bloom', true)).toBe(false)
     p.clearHaloDefaults()
   })
+
+  describe('a setting changed while the player\'s own are set aside', () => {
+    const MINE = { 'replay-3d-fov': '120', 'replay-sound-on': 'false' }
+    const hand = (isActive: boolean) => vi.stubGlobal('navigator', { ...navigator, userActivation: { isActive, hasBeenActive: true } })
+    const aside = async () => {
+      sessionStorage.setItem('it3d.appDefaults', '1')
+      localStorage.setItem('replay-3d-resolution', '1080p')
+      localStorage.setItem('replay-3d-fov', '104')
+      localStorage.setItem('it3d.prefsBackup', JSON.stringify(MINE))
+      return load()
+    }
+    const restarted = async () => {
+      sessionStorage.clear()
+      await load()
+      return window.__it3dPrefs?.stored()
+    }
+    afterEach(() => { vi.unstubAllGlobals(); delete window.__it3dToolInput })
+
+    it('survives the restart when the player changed it by hand, a reset included', async () => {
+      const p = await aside()
+      hand(true)
+      p.persistPreference('replay-3d-resolution', 'native')
+      p.persistPreference('replay-3d-fov', '110')
+      p.resetPreference('replay-sound-on')
+      expect(await restarted()).toEqual({ 'replay-3d-resolution': 'native', 'replay-3d-fov': '110' })
+    })
+
+    it('counts a change inside a real event, however long the press has lasted', async () => {
+      const p = await aside()
+      hand(false)
+      vi.stubGlobal('event', { isTrusted: true })
+      p.persistPreference('replay-3d-fov', '99')
+      expect(await restarted()).toEqual({ ...MINE, 'replay-3d-fov': '99' })
+    })
+
+    it('is dropped when a tool made it, by script or by a real click', async () => {
+      const p = await aside()
+      hand(false)
+      window.__it3dPrefs?.set('replay-3d-fov', '90')
+      hand(true)
+      window.__it3dToolInput = performance.now()
+      p.persistPreference('replay-sound-on', 'true')
+      p.resetPreference('replay-3d-fov')
+      expect(await restarted()).toEqual(MINE)
+    })
+
+    it('makes no backup when the player\'s own settings are in use', async () => {
+      const p = await load()
+      hand(true)
+      p.persistPreference('replay-3d-fov', '99')
+      expect(localStorage.getItem('it3d.prefsBackup')).toBeNull()
+    })
+  })
 })

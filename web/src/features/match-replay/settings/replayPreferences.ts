@@ -59,6 +59,34 @@ if (!appDefaultsOnly) {
   } catch { /* storage refused or a bad backup: leave storage as it is */ }
 }
 
+/** How long after a tool's own click or key a change still counts as the tool's (the browser's user activation lasts about 5 s). */
+const TOOL_INPUT_MS = 6000
+
+/** Whether the change being made now comes from the person at the app: in one of their clicks or keys, or just after one, and not a tool's. */
+function madeByHand(): boolean {
+  if (typeof window === 'undefined') return false
+  const tool = window.__it3dToolInput
+  if (tool !== undefined && performance.now() - tool < TOOL_INPUT_MS) return false
+  return window.event?.isTrusted === true || navigator.userActivation?.isActive === true
+}
+
+/**
+ * While the player's settings are set aside (`PREFS_BACKUP_KEY`), a setting they change by hand goes
+ * into the backup too (null: a reset), so it survives the restore. A tool's change does not: a script
+ * that switches a layer off for a picture must not leave it off for the player.
+ */
+function keepInBackup(key: string, value: string | null): void {
+  if (!key.startsWith('replay-') || !madeByHand()) return
+  try {
+    const backup = localStorage.getItem(PREFS_BACKUP_KEY)
+    if (backup === null) return
+    const saved = JSON.parse(backup) as Record<string, string>
+    if (value === null) delete saved[key]
+    else saved[key] = value
+    localStorage.setItem(PREFS_BACKUP_KEY, JSON.stringify(saved))
+  } catch { /* storage refused or a bad backup: the change holds for the session */ }
+}
+
 /** Every stored `replay-` preference (the player's own settings), by key. */
 function storedPreferences(): Record<string, string> {
   const out: Record<string, string> = {}
@@ -181,6 +209,7 @@ export function persistPreference(key: string, value: string): void {
   } catch {
     /* storage refused (private browsing): the preference does not survive, the setting still works. */
   }
+  keepInBackup(key, value)
   // Subscribers are notified EVEN IF storage refused: the setting must work within the
   // session, it is its survival across reload that is lost, not its effect.
   for (const fn of subscribers.get(key) ?? []) fn(value)
@@ -205,6 +234,7 @@ export function resetPreference(key: string): void {
   } catch {
     /* storage refused: the readers still take their default. */
   }
+  keepInBackup(key, null)
   for (const fn of resetters.get(key) ?? []) fn()
   // The default a reset returns to is the player's Halo setting when there is one.
   const halo = haloDefaults.get(key)
@@ -267,6 +297,8 @@ declare global {
      * reload; and what the readers see (`theater.mjs defaults` checks it before a measurement): the
      * session's app-defaults flag, the Halo settings applied, the stored preferences.
      */
+    /** When a tool last pressed a real button or key on the page (performance.now(), tools/theater/cdp.mjs). */
+    __it3dToolInput?: number
     __it3dPrefs?: {
       set: (key: string, value: string) => void
       reset: (key: string) => void
