@@ -489,6 +489,24 @@ export function failedNodeTests(out) {
 }
 
 /**
+ * The tests that failed in a vitest run's output, in order, once each: [{ file, name, error }]. <file>
+ * is web-relative; a file that failed to load has no test name.
+ */
+export function failedVitestTests(out) {
+  const lines = String(out ?? '').replace(/\x1b\[[0-9;]*m/g, '').split(/\r?\n/)
+  const found = new Map()
+  lines.forEach((l, i) => {
+    const m = /^\s*FAIL\s+(\S+\.test\.[cm]?[jt]sx?)(?:\s+>\s+(.*?)|\s+\[.*\])?\s*$/.exec(l)
+    if (!m) return
+    const key = `${m[1]} ${m[2] ?? ''}`
+    // Tests that failed for one reason share it: the reason follows the last of their lines.
+    const error = lines.slice(i + 1).find((x) => x.trim() && !/^\s*FAIL\s/.test(x))?.trim() ?? ''
+    if (!found.has(key)) found.set(key, { file: m[1], name: m[2] ?? '', error })
+  })
+  return [...found.values()]
+}
+
+/**
  * The table: one row per step, PASS / FAIL / SKIP (why), ms. Rows: [{ step, result, ms, why }], or
  * a note under its step, [{ step, note }] (the gated groups under vitest), printed as the step and
  * the note: it has no result and never fails the check.
