@@ -46,6 +46,7 @@ import { useReplay3dResolution } from '../settings/useReplay3dResolution'
 import { notePageLoad, retryOnFreshPage } from './freshPageRetry3d'
 import { guardHudScene, hudWarmFrame, warmHudFor } from './hudMountWarm'
 import { registerOverviewSource, useOverviewShown } from './overviewSource'
+import { installLayersHook } from './layersHook'
 import { PROBE_READOUT_CLASS } from './probeChrome'
 import type { Replay3DViewProps } from './Replay3DView'
 import { ReplayCadence3d } from './ReplayCadence3d'
@@ -212,6 +213,8 @@ export const DrawThread3DView = memo(function DrawThread3DView({
     const client = clientRef.current
     if (ready && client) return registerOverviewSource(drawOverviewSource(client))
   }, [ready])
+  // The layer registry for tools (`theater.mjs layers`): the page's own stores, which the draw thread follows.
+  useEffect(() => installLayersHook(), [])
   const callouts = useMapCallouts(matchId)
   const heightRef = useRef(box.height)
   heightRef.current = box.height

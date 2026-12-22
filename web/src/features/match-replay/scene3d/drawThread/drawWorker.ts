@@ -214,7 +214,7 @@ class DrawThread {
       case 'light': this.scene?.hudLightBitmap(m.light); break
       case 'global': (globalThis as unknown as Record<string, unknown>)[m.name] = m.value; break
       case 'call': void this.call(m.id, m.method, m.args); return
-      case 'close': case 'open': return
+      case 'close': case 'open': case 'sizes': return
     }
     this.idle.wake(performance.now())
   }
@@ -255,7 +255,8 @@ class DrawThread {
 
 let thread: DrawThread | null = null
 port.addEventListener('message', ({ data }) => {
-  if (data.type === 'open') {
+  if (data.type === 'sizes') mirrorLog.sized(data.sizes)
+  else if (data.type === 'open') {
     thread?.close()
     speaking = data.number
     thread = new DrawThread(data)

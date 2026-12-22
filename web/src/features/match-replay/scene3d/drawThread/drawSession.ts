@@ -8,7 +8,7 @@
  * so the two live and end together.
  */
 import { noteWarmed } from '../../ui/hudPaintKinds'
-import { MirrorPage } from './mirrorDom'
+import { MirrorPage, type MirrorOp } from './mirrorDom'
 import type { FromWorker, ToWorker } from './protocol'
 
 export interface DrawSession {
@@ -55,9 +55,13 @@ export function drawSession(start: () => Worker = newWorker): DrawSession {
   worker.onmessage = ({ data }: MessageEvent<FromWorker>) => {
     session.spoke = true
     // Every label change is played, an earlier match's last ones too: elements are kept by number.
-    if (data.type === 'frame') mirror.play(data.frame.dom)
+    const play = (ops: readonly MirrorOp[]) => {
+      const sizes = mirror.play(ops)
+      if (sizes.length > 0) session.post({ type: 'sizes', sizes })
+    }
+    if (data.type === 'frame') play(data.frame.dom)
     else if (data.type === 'labels') {
-      mirror.play(data.dom)
+      play(data.dom)
       if (data.warm) noteWarmed([labels])
     }
     if (data.match === session.match) session.hear?.(data)

@@ -18,7 +18,9 @@ function pair() {
     page.play(ops)
     return ops
   }
-  return { host, body, make, real, sync }
+  /** As `sync`, with the sizes the page answers held back. */
+  const play = () => page.play(structuredClone(log.take()) as MirrorOp[])
+  return { log, host, body, make, real, sync, play }
 }
 
 /** The same label built through either document. */
@@ -71,6 +73,32 @@ describe('mirrorDom', () => {
     expect(el.style.display).toBe('none')
     expect(el.textContent).toBe('0:30')
     expect(el.offsetWidth).toBe(0)
+  })
+
+  it('answers a size with the page\'s own, asked for once and again when the text changes', () => {
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) { return (this.textContent ?? '').length * 10 })
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(16)
+    const { log, host, make, play } = pair()
+    const [el, name] = [make('div'), make('span')]
+    name.textContent = 'Player'
+    el.append(name)
+    host.appendChild(el)
+    expect([el.offsetWidth, el.offsetWidth]).toEqual([0, 0])
+    const sizes = play()
+    expect(sizes).toHaveLength(1)
+    log.sized(sizes)
+    expect([el.offsetWidth, el.offsetHeight]).toEqual([60, 16])
+    expect(log.take()).toEqual([])
+
+    // A child's text changes the parent's size; an answer to the text before it is not taken.
+    name.textContent = 'Player One'
+    expect(el.offsetWidth).toBe(0)
+    const late = play()
+    name.textContent = 'P1'
+    log.sized(late)
+    expect(el.offsetWidth).toBe(0)
+    log.sized(play())
+    expect(el.offsetWidth).toBe(20)
   })
 
   it('keeps the elements that stay when a child list changes', () => {
