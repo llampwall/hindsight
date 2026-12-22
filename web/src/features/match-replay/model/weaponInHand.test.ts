@@ -380,13 +380,13 @@ describe('a life without any loadout reading', () => {
 
 describe('flagObjectIdOf', () => {
   it('is what a carrier takes during his carry, whatever emplacement it lands in', () => {
-    const taken = ctfDoc().weaponChanges.find((c) => c.w === '2a392328')!
+    const taken = { t: 22, slot: 512, kind: 'taken' as const, w: FLAG }
     expect(flagObjectIdOf(ctfDoc({ weaponChanges: [{ ...taken, k: 1 }] }))).toBe('0x2A392328')
   })
 
   it('is never another weapon that landed in the object emplacement', () => {
-    const taken = ctfDoc().weaponChanges.find((c) => c.w === '2a392328')!
-    expect(flagObjectIdOf(ctfDoc({ weaponChanges: [{ t: 0, slot: 513, kind: 'taken', w: 'e9e7ff79', k: 2 }, taken] }))).toBe('0x2A392328')
+    const taken = { t: 22, slot: 512, kind: 'taken' as const, w: FLAG }
+    expect(flagObjectIdOf(ctfDoc({ weaponChanges: [{ t: 0, slot: 513, kind: 'taken', w: 'e9e7ff79', k: 2 }, { ...taken, k: 2 }] }))).toBe('0x2A392328')
   })
   it('is the object the first located carrier holds', () => {
     expect(flagObjectIdOf(ctfDoc())).toBe('0x2A392328')
