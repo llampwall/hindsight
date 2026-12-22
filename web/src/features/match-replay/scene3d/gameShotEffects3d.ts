@@ -70,7 +70,7 @@ import { cameraFadeFactor } from './clusteredLights'
 import { decalAlpha, decalSeconds, decalSide, decalUnit, EffectDecals, type ShotDecal } from './effectDecals3d'
 import { ShotTracers, tracerLifespan, type ShotTracer } from './shotTracers3d'
 import { flightDistance, flightSeconds, type ProjectileFlight } from './shotFlight3d'
-import { SPREAD_TRAIL } from './spreadShots3d'
+import { boltAt, type BoltPath } from './spreadShots3d'
 import { setActivateCamoParts, type CamoPart } from './equip3d'
 import {
   attachedScales,
@@ -707,13 +707,33 @@ function longestFlight(w: WeaponShot): number {
   return (w.barrels ?? []).filter(flies).reduce((m, b) => Math.max(m, flightSeconds(b, b.maxRange)), flightSeconds(w, w.maxRange))
 }
 
-/** spreadSeconds: the longest a spread bolt of any weapon of `t` shows: its flight, its bounce, its trail drained (`spreadShots3d`). */
+/**
+ * spreadSeconds: the longest a spread shot of any weapon of `t` shows (`GameShotEffects.drawSpread`): its
+ * firing effect, or a bolt's flight and bounce, then its flight effect let go (its death delay, its
+ * trails' lives) or its impact.
+ */
 export function spreadSeconds(t: ShotTable): number {
   let s = 0
   for (const w of Object.values(t.weapons)) {
-    for (const b of [w, ...(w.barrels ?? []).filter(flies)]) if (b.directionOffsets?.length) s = Math.max(s, flightSeconds(b, b.maxRange + (b.bounceRange ?? 0) + SPREAD_TRAIL))
+    if (!spreadDrawn(t, w)) continue
+    const impact = effectSeconds(w.impact ? t.effects[w.impact] : undefined)
+    for (const b of [w, ...(w.barrels ?? []).filter(flies)]) {
+      const gone = b.flight.reduce((m, id) => Math.max(m, t.effects[id]?.deathDelay ?? 0, ...(t.effects[id]?.generators ?? []).map((g) => g.maxLifetime)), impact)
+      s = Math.max(s, flightSeconds(b, b.maxRange + (b.bounceRange ?? 0)) + gone)
+    }
+    s = Math.max(s, effectSeconds(w.firing ? t.effects[w.firing] : undefined))
   }
   return s
+}
+
+/** spreadDrawn: weapon `w` fires several projectiles at fixed angles, which carry a flight effect the view draws. */
+export function spreadDrawn(t: ShotTable, w: WeaponShot): boolean {
+  return (w.directionOffsets?.length ?? 0) > 1 && carriesLook(t, w)
+}
+
+/** carriesLook: weapon `w`'s projectile carries a flight effect with something the view draws. */
+function carriesLook(t: ShotTable, w: WeaponShot): boolean {
+  return w.flight.some((id) => (t.effects[id]?.systems.length ?? 0) + (t.effects[id]?.generators?.length ?? 0) + (t.effects[id]?.lights?.length ?? 0) + (t.effects[id]?.tracers?.length ?? 0) > 0)
 }
 
 /**
@@ -730,7 +750,7 @@ export function constantSpeed(w: WeaponShot): boolean {
  * carries a flight effect with a system the view draws.
  */
 export function flightDrawn(t: ShotTable, w: WeaponShot): boolean {
-  return constantSpeed(w) && w.flight.some((id) => (t.effects[id]?.systems.length ?? 0) + (t.effects[id]?.generators?.length ?? 0) + (t.effects[id]?.lights?.length ?? 0) + (t.effects[id]?.tracers?.length ?? 0) > 0)
+  return constantSpeed(w) && carriesLook(t, w)
 }
 
 /**
@@ -1144,6 +1164,8 @@ export function genPlayOptions(anchor: THREE.Matrix4, camera: THREE.Vector3 | nu
 }
 const LIGHT_POS = new THREE.Vector3()
 const LIGHT_COLOR = new THREE.Color()
+/** A spread bolt's heading (`drawSpread`). */
+const BOLT_DIR = new THREE.Vector3()
 /** A trail generator's scale inputs (A, B): 1, the shots' (INFERRED, as `lights`). */
 const TRAIL_SCALES = { scaleA: 1, scaleB: 1 }
 /** The shots' flight frame: ANCHOR, placed before each play (`draw`); one function, not one per shot. */
@@ -2112,7 +2134,72 @@ export class GameShotEffects {
     return (key && this.shotTable()?.weapons[key]) || null
   }
 
-  /** spreadSeconds: the longest a spread bolt of the table shows (0 before it is read). */
+  /** drawsSpread: weapon `key` fires a spread the view draws (`spreadDrawn`); starts reading the table. */
+  drawsSpread(key: string | null): boolean {
+    const t = key ? this.shotTable() : null
+    const w = t && key ? t.weapons[key] : undefined
+    return !!t && !!w && spreadDrawn(t, w)
+  }
+
+  /**
+   * drawSpread draws shot `g` of a spread: its barrel's firing effect once, and on each of `bolts` (its
+   * projectiles' flights, ricochet and all) the projectile's flight effects, held at the end for their
+   * death delay, then the impact on the face it ends on. Each bolt has its own seed, its own trails.
+   */
+  drawSpread(g: GameShot, bolts: readonly BoltPath[]): boolean {
+    const t = this.shotTable()
+    const w = t?.weapons[g.key]
+    if (!t || !w) return false
+    if (g.age < 0) return true
+    const root = this.ctx.root
+    root.updateWorldMatrix(true, false)
+    ROOT_INV.copy(root.matrixWorld).invert()
+    const camera = this.ctx.cameraPosition?.(CAM) ?? null
+    const scoped = this.ctx.scopeMounted?.() ?? false
+    const shotSeed = (g.seed ?? g.e.seed) | 0
+    const flown = shotBarrel(w, g.e)
+    const firing = w.firing ? t.effects[w.firing] : undefined
+    if (firing) this.firing(g, w, firing, shotSeed, camera, scoped, END.copy(g.from).addScaledVector(g.dir, flown.maxRange))
+    const impact = w.impact ? t.effects[w.impact] : undefined
+    for (let bi = 0; bi < bolts.length; bi++) {
+      const bolt = bolts[bi]
+      const seed = (shotSeed + 101 * bi) | 0
+      const arrive = flightSeconds(flown, bolt.at[bolt.at.length - 1])
+      // The bolt's frame (world space) at age `a`, X along its heading.
+      const frameOf = (a: number, out: THREE.Matrix4) => {
+        boltAt(bolt, flightDistance(flown, a), AT, BOLT_DIR)
+        return out.multiplyMatrices(root.matrixWorld, frameAlong(AT, BOLT_DIR, MARKER))
+      }
+      const path: EmitterPath = (a, out) => {
+        if (a < 0) return false
+        frameOf(a, out)
+        return true
+      }
+      const place = () => frameOf(g.age, ANCHOR)
+      for (let fi = 0; fi < flown.flight.length; fi++) {
+        const fx = t.effects[flown.flight[fi]]
+        if (!fx) continue
+        // The bolt's play rank (below the impacts' 200): one a bolt and effect.
+        const rank = 100 + bi * flown.flight.length + fi
+        const scales = attachedScales(flown.flightScales, fx.effect)
+        this.effect(fx, 'flight', g.age, arrive + fx.deathDelay, seed, rank, camera, g.firstPerson, scoped, place, scales)
+        this.generators(fx, 'flight', g.age, seed, rank, place(), false, scales, hasStrips(fx) ? path : null)
+        if (g.age < arrive + fx.deathDelay) this.lights(fx, g.age, seed, place(), false, g.firstPerson)
+      }
+      if (!impact || !bolt.hit || g.age < arrive) continue
+      this.impactPoint = bolt.hit.point
+      this.impactNormal = bolt.hit.normal
+      boltAt(bolt, Infinity, AT, BOLT_DIR)
+      this.impactDir = BOLT_DIR
+      const loc = impact.systems[0]?.location ?? LOC_NORMAL
+      this.effect(impact, 'impact', g.age - arrive, Infinity, seed, 200 + bi, camera, g.firstPerson, scoped, this.impactSystemFrame)
+      if (impact.generators?.length) this.generators(impact, 'impact', g.age - arrive, seed, 200 + bi, this.impactFrame(loc), false)
+      if (impact.lights?.length) this.lights(impact, g.age - arrive, seed, this.impactFrame(loc), false, g.firstPerson)
+    }
+    return true
+  }
+
+  /** spreadSeconds: the longest a spread shot of the table shows (0 before it is read). */
   spreadSeconds(): number {
     const t = this.shotTable()
     if (!t) return 0

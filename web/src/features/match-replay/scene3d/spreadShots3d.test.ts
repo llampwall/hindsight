@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
  * The spread shot (the Heatwave): bolts at the barrel's own angles around the aim, each flying to the first
- * face, ricocheting once, and drawn as a fading trail at its projectile speed.
+ * face and ricocheting once.
  */
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
@@ -9,18 +9,14 @@ import { describe, expect, it } from 'vitest'
 import { familyOf } from '../layers/shotEffects'
 import { flightForm } from './shots3d'
 import {
-  boltEndAge,
+  boltAt,
   boltPath,
-  boltTrail,
   spreadDirections,
-  SPREAD_TRAIL,
-  SPREAD_TRAIL_PIECES,
   type FaceHit,
 } from './spreadShots3d'
 
 /** The Heatwave's two barrels (libtool tag 2ac9c2ff, its `direction offsets`; proj c0ca4bb3). */
 const flight = { initialVelocity: 40, finalVelocity: 0, accelerationRange: [0, 0] as const, maxRange: 25, bounceRange: 8 }
-const SPEED = flight.initialVelocity
 const LEVEL: [number, number][] = [[-0.007854, 0], [-0.023562, 0], [-0.03927, 0], [0.007854, 0], [0.023562, 0], [0.03927, 0]]
 const UPRIGHT: [number, number][] = [[0, 0.023562], [0.0061087, 0.0174533], [-0.0061087, 0.0174533], [0, -0.023562], [-0.0061087, -0.0174533], [0.0061087, -0.0174533]]
 
@@ -77,7 +73,7 @@ describe('boltPath — to the first face, one ricochet', () => {
     expect(p.points[1].toArray()).toEqual([10, 1, 0])
     expect(p.points[2].x).toBeCloseTo(10 - flight.bounceRange)
     expect(p.at[2]).toBeCloseTo(10 + flight.bounceRange)
-    expect(p.hit).toBe(false)
+    expect(p.hit).toBeNull()
   })
 
   it('flies its range and dies out without a face', () => {
@@ -87,49 +83,28 @@ describe('boltPath — to the first face, one ricochet', () => {
   })
 })
 
-describe('boltTrail — a fading trail at the projectile speed', () => {
+describe('boltAt: the bolt\'s frame along its flight', () => {
   const p = boltPath(new THREE.Vector3(0, 1, 0), new THREE.Vector3(1, 0, 0), wall, flight)
-  const pieces = (age: number) => {
-    const out: { tail: THREE.Vector3; head: THREE.Vector3; k: number }[] = []
-    const shown = boltTrail(p, age, (tail, head, k) => out.push({ tail: tail.clone(), head: head.clone(), k }), SPEED)
-    return { shown, out }
-  }
+  const at = new THREE.Vector3(), dir = new THREE.Vector3()
 
-  it('nothing before the pull', () => {
-    expect(pieces(-0.01).shown).toBe(false)
+  it('starts at the muzzle and heads where it flies', () => {
+    boltAt(p, 0, at, dir)
+    expect(at.toArray()).toEqual([0, 1, 0])
+    expect(dir.x).toBeCloseTo(1)
   })
 
-  it('flies out at its speed, bright at the head and fading toward the tail', () => {
-    const { shown, out } = pieces(0.1)
-    expect(shown).toBe(true)
-    expect(out).toHaveLength(SPREAD_TRAIL_PIECES)
-    expect(out[0].head.x).toBeCloseTo(0.1 * SPEED)
-    expect(out[0].k).toBe(1)
-    for (let i = 1; i < out.length; i++) {
-      expect(out[i].k).toBeLessThan(out[i - 1].k)
-      expect(out[i].head.x).toBeCloseTo(out[i - 1].tail.x)
-    }
-    expect(out[0].head.x - out.at(-1)!.tail.x).toBeCloseTo(SPREAD_TRAIL)
+  it('turns at the ricochet, on the face', () => {
+    boltAt(p, 10, at, dir)
+    expect(at.x).toBeCloseTo(10)
+    expect(dir.x).toBeCloseTo(1)
+    boltAt(p, 10.5, at, dir)
+    expect(at.x).toBeCloseTo(9.5)
+    expect(dir.x).toBeCloseTo(-1)
   })
 
-  it('is shorter just after the pull, starting at the muzzle', () => {
-    const { out } = pieces(0.5 / SPEED)
-    expect(out.at(-1)!.tail.x).toBeCloseTo(0)
-    expect(out[0].head.x).toBeCloseTo(0.5)
-  })
-
-  it('bends at the ricochet: no piece cuts the corner', () => {
-    const { out } = pieces((10 + 0.5) / SPEED)
-    expect(out[0].head.x).toBeCloseTo(9.5)
-    for (const piece of out) expect(Math.max(piece.head.x, piece.tail.x)).toBeLessThanOrEqual(10 + 1e-9)
-    expect(out.some((piece) => Math.abs(piece.tail.x - 10) < 1e-6 || Math.abs(piece.head.x - 10) < 1e-6)).toBe(true)
-    const length = out.reduce((n, piece) => n + piece.head.distanceTo(piece.tail), 0)
-    expect(length).toBeCloseTo(SPREAD_TRAIL)
-  })
-
-  it('drains into the end of the flight, then is gone', () => {
-    const end = boltEndAge(p, SPEED)
-    expect(pieces(end + 0.5 / SPEED).shown).toBe(true)
-    expect(pieces(end + (SPREAD_TRAIL + 1e-3) / SPEED).shown).toBe(false)
+  it('is held at the end of its flight', () => {
+    boltAt(p, Infinity, at, dir)
+    expect(at.x).toBeCloseTo(2)
+    expect(dir.x).toBeCloseTo(-1)
   })
 })

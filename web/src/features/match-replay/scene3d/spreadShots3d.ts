@@ -16,7 +16,8 @@
  * INFERRED: an offset's first angle is the yaw and its second the pitch (the first barrel is the level
  * one at rest, as the reticle shows). Both patterns are symmetric, so their signs do not show.
  *
- * ESTIMATES OF THE LOOK, not game data: the glowing trail (its length, its pieces) and the one ricochet.
+ * THE LOOK is the projectile's own effects, drawn on each bolt (`GameShotEffects.drawSpread`). ESTIMATE,
+ * not game data: a bolt ricochets once.
  *
  * A function of the age alone: seeking gives the same picture.
  */
@@ -38,8 +39,8 @@ export interface BoltPath {
   points: THREE.Vector3[]
   /** Distance from the muzzle to each point. */
   at: number[]
-  /** Whether the flight ends on the scenery (an impact spark) rather than dying out. */
-  hit: boolean
+  /** The face the flight ends on (its impact); null when it dies out in the air. */
+  hit: { point: THREE.Vector3; normal: THREE.Vector3 } | null
 }
 
 const UP = new THREE.Vector3(0, 1, 0)
@@ -62,7 +63,7 @@ export function boltPath(from: THREE.Vector3, dir: THREE.Vector3, hitFace: FaceH
   const first = hitFace(from, dir, range)
   if (!first) {
     const end = from.clone().addScaledVector(dir, range)
-    return { points: [from.clone(), end], at: [0, range], hit: false }
+    return { points: [from.clone(), end], at: [0, range], hit: null }
   }
   const d1 = from.distanceTo(first.point)
   // The reflection off the face: r = d - 2 (d . n) n.
@@ -71,74 +72,17 @@ export function boltPath(from: THREE.Vector3, dir: THREE.Vector3, hitFace: FaceH
   const start = first.point.clone().addScaledVector(first.normal, 1e-3)
   const second = hitFace(start, bounce, bounceRange)
   const end = second ? second.point.clone() : first.point.clone().addScaledVector(bounce, bounceRange)
-  return { points: [from.clone(), first.point.clone(), end], at: [0, d1, d1 + first.point.distanceTo(end)], hit: second !== null }
+  return { points: [from.clone(), first.point.clone(), end], at: [0, d1, d1 + first.point.distanceTo(end)], hit: second && { point: end, normal: second.normal.clone() } }
 }
-
-/** pointAt — the point at distance `s` along the bolt's polyline (clamped to its ends). */
-function pointAt(p: BoltPath, s: number, out: THREE.Vector3): THREE.Vector3 {
-  const last = p.points.length - 1
-  if (s <= 0) return out.copy(p.points[0])
-  for (let i = 1; i <= last; i++) {
-    if (s <= p.at[i]) {
-      const leg = p.at[i] - p.at[i - 1]
-      return out.lerpVectors(p.points[i - 1], p.points[i], leg > 0 ? (s - p.at[i - 1]) / leg : 1)
-    }
-  }
-  return out.copy(p.points[last])
-}
-
-/** The leg a distance falls on (its index of end point). */
-function legOf(p: BoltPath, s: number): number {
-  for (let i = 1; i < p.points.length; i++) if (s <= p.at[i]) return i
-  return p.points.length - 1
-}
-
-/** Length of a bolt's glowing trail, u (~4.5 m). ESTIMATE: long enough for the fan to read on screen. */
-export const SPREAD_TRAIL = 1.5
-/** Pieces of the trail, each dimmer than the one ahead of it. */
-export const SPREAD_TRAIL_PIECES = 5
 
 /**
- * boltTrail — the bolt's glowing trail `age` seconds after the pull at `speed` (the barrel's one speed:
- * its projectile keeps its initial velocity): `SPREAD_TRAIL_PIECES` pieces
- * along the flight (bending at the ricochet), from the head backwards, each handed to `visit` with
- * its brightness (1 at the head, falling linearly toward the tail). Once the head reaches the end
- * of the flight, the trail drains into it. False before the pull and once the trail has drained.
+ * boltAt: the bolt's frame `s` units along its flight (held at its end): its place in `at`, its
+ * heading there in `dir` (unit), which turns at the ricochet.
  */
-export function boltTrail(
-  p: BoltPath,
-  age: number,
-  visit: (tail: THREE.Vector3, head: THREE.Vector3, brightness: number) => void,
-  speed: number,
-): boolean {
-  const total = p.at[p.at.length - 1]
-  const s = age * speed
-  if (age < 0 || s - SPREAD_TRAIL >= total) return false
-  const piece = SPREAD_TRAIL / SPREAD_TRAIL_PIECES
-  for (let i = 0; i < SPREAD_TRAIL_PIECES; i++) {
-    const front = Math.min(s - i * piece, total)
-    const back = Math.max(0, Math.min(s - (i + 1) * piece, total))
-    if (front <= back) continue
-    // A piece across the ricochet is cut at it, so the trail bends with the flight.
-    const k = 1 - i / SPREAD_TRAIL_PIECES
-    let hi = front
-    while (hi > back) {
-      const lo = Math.max(back, p.at[legOf(p, hi) - 1])
-      pointAt(p, hi, trailHead)
-      pointAt(p, lo, trailTail)
-      visit(trailTail, trailHead, k)
-      if (lo <= 0) break
-      hi = lo - 1e-9
-      if (hi - back < 1e-6) break
-    }
-  }
-  return true
-}
-
-const trailHead = new THREE.Vector3()
-const trailTail = new THREE.Vector3()
-
-/** boltEndAge — the age (s) at which the bolt reaches the end of its flight. */
-export function boltEndAge(p: BoltPath, speed: number): number {
-  return p.at[p.at.length - 1] / speed
+export function boltAt(p: BoltPath, s: number, at: THREE.Vector3, dir: THREE.Vector3): void {
+  let i = 1
+  while (i < p.points.length - 1 && s > p.at[i]) i++
+  const a = p.points[i - 1], b = p.points[i], leg = p.at[i] - p.at[i - 1]
+  dir.subVectors(b, a).normalize()
+  at.lerpVectors(a, b, leg > 0 ? Math.min(1, Math.max(0, (s - p.at[i - 1]) / leg)) : 1)
 }

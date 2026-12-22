@@ -382,6 +382,46 @@ describe('GameShotEffects', () => {
     s.fx.dispose()
   })
 
+  it('a spread flies the projectile\'s effects on every bolt, round its ricochet, with one firing effect and an impact where a bolt ends on a face', async () => {
+    const weapons = INDEX.shot_effects.weapons as Record<string, unknown>
+    // The Heatwave's shape (2ac9c2ff): a final velocity of 0 keeps the speed.
+    weapons.spread = { ...SHOCK, finalVelocity: 0, maxRange: 25, bounceRange: 8, directionOffsets: [[0, 0], [0.1, 0]] }
+    try {
+      const s = await setup()
+      expect(s.fx.drawsSpread('spread')).toBe(true)
+      expect(s.fx.drawsSpread('1a22fee6')).toBe(false)
+      const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z)
+      const bolts = [
+        { points: [V(0, 0, 0), V(10, 0, 0), V(5, 0, 0)], at: [0, 10, 15], hit: { point: V(5, 0, 0), normal: V(1, 0, 0) } },
+        { points: [V(0, 0, 0), V(0, 0, 25)], at: [0, 25], hit: null },
+      ]
+      const e = { seed: 3 } as unknown as ShotFxEntry
+      const dir = V(1, 0, 0)
+      const at = (age: number) => {
+        s.fx.begin()
+        s.fx.drawSpread({ e, key: 'spread', xuid: 'A', firstPerson: false, from: V(0, 0, 0), dir, age }, bolts)
+        s.fx.end()
+      }
+      at(0.1)
+      expect(s.count('muzzle')).toBe(2)
+      expect(s.count('plume')).toBe(2)
+      expect(s.position('plume').x).toBeCloseTo(5)
+      // 50 u/s for 0.24 s: 12 u, 2 past the face.
+      at(0.24)
+      expect(s.position('plume').x).toBeCloseTo(8)
+      expect(s.count('core')).toBe(0)
+      // Both past their ends (15 and 25 u): the first alone ended on a face.
+      at(0.55)
+      expect(s.count('core')).toBe(1)
+      expect(s.position('core').x).toBeCloseTo(5)
+      // The caller's aim is untouched.
+      expect(dir.toArray()).toEqual([1, 0, 0])
+      s.fx.dispose()
+    } finally {
+      delete weapons.spread
+    }
+  })
+
   it('a shot from the second barrel flies that barrel\'s projectile (the Hydra\'s missile against its rocket)', async () => {
     const root = new THREE.Group()
     const ctx = { root, ground: { hitFace: () => null }, weaponLibrary: () => '/api/weapons', scopeMounted: () => false, cameraPosition: (out: THREE.Vector3) => out.set(0, 0, 0) } as unknown as ActionContext
