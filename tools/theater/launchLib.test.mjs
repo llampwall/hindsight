@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
-import { launchArgs, openAppsLine } from './launchLib.mjs'
+import { appWords, launchArgs, openAppsLine } from './launchLib.mjs'
 
 const app = (pid) => ({ pid, exe: `C:\\apps\\${pid}\\hindsight.exe` })
 
@@ -12,6 +12,11 @@ test('the words: an exe or none, and the apps to start beside', () => {
   assert.deepEqual(launchArgs(['a.exe', '--ignore', '12,34']), { exe: 'a.exe', ignore: [12, 34] })
   assert.deepEqual(launchArgs(['--ignore', '12', 'a.exe', '--ignore', '34']), { exe: 'a.exe', ignore: [12, 34] })
   for (const bad of [['a.exe', 'b.exe'], ['--ignore'], ['--ignore', 'all'], ['--ignore', '12,'], ['--force']]) assert.ok(launchArgs(bad).error, bad.join(' '))
+})
+
+test('the app is started at its priority, with or without a match', () => {
+  assert.deepEqual(appWords(null, 'below'), ['--priority', 'below'])
+  assert.deepEqual(appWords('a1b2', 'normal'), ['--priority', 'normal', '--match', 'a1b2'])
 })
 
 test('an open app refuses the launch by PID and path, unless it is named', () => {

@@ -24,7 +24,7 @@ import { matchHash, qualityAsk } from './theater/qualityLib.mjs'
 import { slotGate } from './theater/slotLib.mjs'
 import { heavyGate, mayForce, sweepLeftovers } from './theater/heavyLib.mjs'
 import { idWordsOf, listsFor, resolveId } from './theater/idLib.mjs'
-import { appPhrase, launchArgs, openAppsLine } from './theater/launchLib.mjs'
+import { appPhrase, appWords, launchArgs, openAppsLine } from './theater/launchLib.mjs'
 import { appsOf, readProcesses } from './theater/procs.mjs'
 import { hooksCheckJs, missingHookLine } from './theater/hooksLib.mjs'
 import { applyJs, BACKUP, backupFile, openSettings, restoreDiff, restoreJs, restoreLine, restoreSource, SETTINGS_JS, settingsGate, settingsLine, settingsProblems } from './theater/defaultsLib.mjs'
@@ -795,13 +795,13 @@ async function clearToLaunch(pids) {
  * in front of the PID line.
  */
 async function launchApp(exe, before = '') {
-  const args = matchOpt ? `-ArgumentList '--match', ${quoted(matchOpt)} ` : ''
+  const args = `-ArgumentList ${appWords(matchOpt, priorityOpt).map(quoted).join(', ')} `
   const launched = sh(`$env:IT3D_DEVTOOLS_PORT = '${port}'; (Start-Process -FilePath ${quoted(exe)} ${args}-WorkingDirectory ${quoted(path.dirname(exe))} -PassThru).Id`)
   const pid = Number(launched.stdout.trim())
   if (!pid) fail(2, `launch failed: ${launched.stderr.trim()}`)
   console.log(`${before}launched PID ${pid}`)
   for (const t0 = Date.now(); !(await answers(cdpUrl)); ) {
-    if (!alive(pid)) fail(2, `the app (PID ${pid}) exited ${((Date.now() - t0) / 1000).toFixed(0)} s after launch, before opening port ${port}`)
+    if (!alive(pid)) fail(2, `the app (PID ${pid}) exited ${((Date.now() - t0) / 1000).toFixed(0)} s after launch, before opening port ${port} (a build from before 2026-12-18 refuses --priority and exits at once)`)
     if (Date.now() - t0 > 60000) fail(4, `no port ${port} 60 s after launch (PID ${pid} still running)`)
     await new Promise((r) => setTimeout(r, 500))
   }
@@ -819,10 +819,11 @@ async function launchApp(exe, before = '') {
   // wait for that here, so no caller writes its own wait on /api/builds (Jordan, 2026-12-08, after a
   // hand-written loop read the wrong field and sat on an idle app).
   await waitBuilds(pid)
-  if (!matchOpt) process.exit(0)
-  // Set again right before the match open: a match load can start more WebView2 renderers, and this
-  // covers any that started between the second pass above and now.
+  // Set again once the builds are done and before any match open (a build restores the app's class,
+  // and more WebView2 processes may have started), and read back from the app itself.
   await setTreePriority(pid, priorityOpt)
+  if (os.getPriority(pid) !== priorityConstant(priorityOpt)) console.log(`WARNING: PID ${pid} is not at ${priorityClassName(priorityOpt)}: run theater.mjs priority ${priorityOpt}`)
+  if (!matchOpt) process.exit(0)
   const r = spawnSync(process.execPath, [path.join(here, 'open-match.mjs'), matchOpt, ...qualityWords(), '--port', String(port)], { windowsHide: true, stdio: 'inherit' })
   process.exit(r.status ?? 1)
 }

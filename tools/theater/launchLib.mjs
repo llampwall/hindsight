@@ -20,6 +20,9 @@ export function launchArgs(argv) {
   return { exe, ignore }
 }
 
+/** The words an app is started with. It takes its priority itself: an asset build puts back the class the app had when the build began, so one set from outside while a build runs is undone. */
+export const appWords = (matchId, priority) => ['--priority', priority, ...(matchId ? ['--match', matchId] : [])]
+
 /** One app of procs.mjs's appsOf, as `launch` names it. */
 export const appPhrase = (a) => `PID ${a.pid}  ${a.exe}`
 
