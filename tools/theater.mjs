@@ -24,6 +24,8 @@ import { matchHash, qualityAsk } from './theater/qualityLib.mjs'
 import { slotGate } from './theater/slotLib.mjs'
 import { heavyGate, mayForce, sweepLeftovers } from './theater/heavyLib.mjs'
 import { idWordsOf, listsFor, resolveId } from './theater/idLib.mjs'
+import { appPhrase, launchArgs, openAppsLine } from './theater/launchLib.mjs'
+import { appsOf, readProcesses } from './theater/procs.mjs'
 import { hooksCheckJs, missingHookLine } from './theater/hooksLib.mjs'
 import { applyJs, BACKUP, backupFile, openSettings, restoreDiff, restoreJs, restoreLine, restoreSource, SETTINGS_JS, settingsGate, settingsLine, settingsProblems } from './theater/defaultsLib.mjs'
 import { LINKS_EXPR, SLOW_FIRST_DRAW_MS, firstDrawLine, GEN_LINK_EXPR, genLinkLine, PROGRAM_LINK_EXPR, programLinkLine, lateNote as lateNoteOf, soundNote as soundNoteOf } from './theater/notes.mjs'
@@ -353,6 +355,8 @@ function sheet(dir, out, first = 0, step = 0, at = null) {
   const verb = !cmd || cmd === '--help' ? 'help' : cmd
   const entry = registry.findMove(verb)
   if (!entry) fail(1, `unknown command "${cmd}"; closest: ${registry.closest(cmd).join(', ')} (node tools/theater.mjs help)`)
+  // Asking how a move works never runs it.
+  if (rest.includes('--help')) { console.log(registry.helpMove(entry).join('\n')); process.exit(0) }
   // What the PC watcher found wrong (watchLib.mjs), said before anything else is started. A tool
   // run by another (runTool) says nothing: the caller said it, and it reads this one's output.
   if (!process.env.THEATER_NESTED && !['watch', 'heavy'].includes(entry.name)) for (const t of activeAlerts(watchDir())) console.error(`WATCHER ${t}`)
@@ -751,46 +755,29 @@ if (cmd === 'priority') {
   await setTreePriority(rootPid, name, { verbose: true })
   process.exit(0)
 }
-if (cmd === 'install') {
-  // Close the installed copy (its own close, else by PID with its WebView tree), wait until it is gone and its ports
-  // are free, swap in the new exe (the old one kept as <name>.exe~), launch it with the dev port,
-  // watch that it stays up, and open the match.
-  const exe = rest[0] && path.resolve(rest[0])
-  if (!exe || !fs.existsSync(exe)) fail(1, 'install <new exe> [--match <matchId>] [--dist <installed exe>]')
-  const sh = (script) => spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, encoding: 'utf8' })
+// ---- starting the app (install and launch) ----
+/** Runs a script in one hidden pwsh. */
+const sh = (script) => spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, encoding: 'utf8' })
+const quoted = (s) => `'${s.replace(/'/g, "''")}'`
+const cdpUrl = `http://127.0.0.1:${port}/json`
+/** The main checkout's dist\hindsight.exe, from any worktree. */
+function distExe() {
   const git = (...a) => spawnSync('git', a, { cwd: here, windowsHide: true, encoding: 'utf8' }).stdout.trim()
-  const dist = distOpt
-    ? path.resolve(distOpt)
-    : path.join(path.dirname(git('rev-parse', '--path-format=absolute', '--git-common-dir')), 'dist', 'hindsight.exe')
-  const quoted = (s) => `'${s.replace(/'/g, "''")}'`
-  // The same build under the other product name in the same folder (installation-08.exe <->
-  // hindsight.exe, renamed 2026-12-05): a running older build is closed too, by its path.
-  const base = path.basename(dist)
-  const legacyBases = /^hindsight/i.test(base) ? [base.replace(/^hindsight/i, 'installation-08')]
-    : /^installation-08/i.test(base) ? [base.replace(/^installation-08/i, 'hindsight')]
-    : []
-  const paths = [dist, ...legacyBases.map((n) => path.join(path.dirname(dist), n))]
-  const pids = sh(`Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -in @(${paths.map(quoted).join(', ')}) } | ForEach-Object { $_.ProcessId }`).stdout.split(/\s+/).filter(Boolean).map(Number)
-  // Each matching root's whole descendant tree (its own close, else taskkill /F by PID): see
-  // closeTree. A survivor (e.g. a WebView2 GPU process the root's own exit did not take with it) is
-  // named, never silently left running.
-  for (const pid of pids) {
-    const { pids: treePids, survivors } = await closeTree(pid)
-    if (survivors.length) fail(3, `${dist} (PID ${pid}): ${survivors.length} of ${treePids.size} process(es) still running after close: PID ${survivors.join(', ')}`)
-    console.log(`closed: ${dist} (PID ${pid} and ${treePids.size - 1} children)`)
+  return path.join(path.dirname(git('rev-parse', '--path-format=absolute', '--git-common-dir')), 'dist', 'hindsight.exe')
+}
+/** Whether anything answers at <url>. */
+const answers = async (url) => {
+  try {
+    await fetch(url, { signal: AbortSignal.timeout(1000) })
+    return true
+  } catch {
+    return false
   }
-  if (!pids.length) console.log(`${dist} was not running`)
+}
+/** Sweeps an ended app's leftovers and waits until the just closed <pids> are gone and the app's ports are free; fails otherwise. */
+async function clearToLaunch(pids) {
   const swept = await sweepLeftovers()
   if (swept.stuck.length || swept.left.length) fail(3, `no launch beside a process that will not go away: PID ${[...swept.stuck, ...swept.left].map((p) => p.pid).join(', ')} (above)`)
-  const answers = async (url) => {
-    try {
-      await fetch(url, { signal: AbortSignal.timeout(1000) })
-      return true
-    } catch {
-      return false
-    }
-  }
-  const cdpUrl = `http://127.0.0.1:${port}/json`
   for (const t0 = Date.now(); ; ) {
     const left = pids.filter(alive)
     const cdpBusy = await answers(cdpUrl)
@@ -801,17 +788,18 @@ if (cmd === 'install') {
     }
     await new Promise((r) => setTimeout(r, 500))
   }
-  if (fs.existsSync(dist)) {
-    if (fs.existsSync(`${dist}~`)) fs.unlinkSync(`${dist}~`)
-    fs.renameSync(dist, `${dist}~`)
-  }
-  fs.copyFileSync(exe, dist)
-  if (fs.statSync(dist).size !== fs.statSync(exe).size) fail(2, `copy of ${exe} to ${dist} is incomplete`)
+}
+/**
+ * Starts <exe> with the dev port, sets its tree's priority, watches that it stays up, waits for its
+ * rebuilds and opens --match when one was given. Ends the process: 0, or the reason. <before> is said
+ * in front of the PID line.
+ */
+async function launchApp(exe, before = '') {
   const args = matchOpt ? `-ArgumentList '--match', ${quoted(matchOpt)} ` : ''
-  const launched = sh(`$env:IT3D_DEVTOOLS_PORT = '${port}'; (Start-Process -FilePath ${quoted(dist)} ${args}-WorkingDirectory ${quoted(path.dirname(dist))} -PassThru).Id`)
+  const launched = sh(`$env:IT3D_DEVTOOLS_PORT = '${port}'; (Start-Process -FilePath ${quoted(exe)} ${args}-WorkingDirectory ${quoted(path.dirname(exe))} -PassThru).Id`)
   const pid = Number(launched.stdout.trim())
   if (!pid) fail(2, `launch failed: ${launched.stderr.trim()}`)
-  console.log(`installed ${dist} (old one at ${dist}~), launched PID ${pid}`)
+  console.log(`${before}launched PID ${pid}`)
   for (const t0 = Date.now(); !(await answers(cdpUrl)); ) {
     if (!alive(pid)) fail(2, `the app (PID ${pid}) exited ${((Date.now() - t0) / 1000).toFixed(0)} s after launch, before opening port ${port}`)
     if (Date.now() - t0 > 60000) fail(4, `no port ${port} 60 s after launch (PID ${pid} still running)`)
@@ -837,6 +825,54 @@ if (cmd === 'install') {
   await setTreePriority(pid, priorityOpt)
   const r = spawnSync(process.execPath, [path.join(here, 'open-match.mjs'), matchOpt, ...qualityWords(), '--port', String(port)], { windowsHide: true, stdio: 'inherit' })
   process.exit(r.status ?? 1)
+}
+if (cmd === 'install') {
+  // Close the installed copy (its own close, else by PID with its WebView tree), wait until it is gone and its ports
+  // are free, swap in the new exe (the old one kept as <name>.exe~), launch it with the dev port,
+  // watch that it stays up, and open the match.
+  const exe = rest[0] && path.resolve(rest[0])
+  if (!exe || !fs.existsSync(exe)) fail(1, 'install <new exe> [--match <matchId>] [--dist <installed exe>]')
+  const dist = distOpt ? path.resolve(distOpt) : distExe()
+  // The same build under the other product name in the same folder (installation-08.exe <->
+  // hindsight.exe, renamed 2026-12-05): a running older build is closed too, by its path.
+  const base = path.basename(dist)
+  const legacyBases = /^hindsight/i.test(base) ? [base.replace(/^hindsight/i, 'installation-08')]
+    : /^installation-08/i.test(base) ? [base.replace(/^installation-08/i, 'hindsight')]
+    : []
+  const paths = [dist, ...legacyBases.map((n) => path.join(path.dirname(dist), n))]
+  const pids = sh(`Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -in @(${paths.map(quoted).join(', ')}) } | ForEach-Object { $_.ProcessId }`).stdout.split(/\s+/).filter(Boolean).map(Number)
+  // Each matching root's whole descendant tree (its own close, else taskkill /F by PID): see
+  // closeTree. A survivor (e.g. a WebView2 GPU process the root's own exit did not take with it) is
+  // named, never silently left running.
+  for (const pid of pids) {
+    const { pids: treePids, survivors } = await closeTree(pid)
+    if (survivors.length) fail(3, `${dist} (PID ${pid}): ${survivors.length} of ${treePids.size} process(es) still running after close: PID ${survivors.join(', ')}`)
+    console.log(`closed: ${dist} (PID ${pid} and ${treePids.size - 1} children)`)
+  }
+  if (!pids.length) console.log(`${dist} was not running`)
+  await clearToLaunch(pids)
+  if (fs.existsSync(dist)) {
+    if (fs.existsSync(`${dist}~`)) fs.unlinkSync(`${dist}~`)
+    fs.renameSync(dist, `${dist}~`)
+  }
+  fs.copyFileSync(exe, dist)
+  if (fs.statSync(dist).size !== fs.statSync(exe).size) fail(2, `copy of ${exe} to ${dist} is incomplete`)
+  await launchApp(dist, `installed ${dist} (old one at ${dist}~), `)
+}
+if (cmd === 'launch') {
+  // Starts an exe where it lies: nothing is closed, copied or replaced.
+  const a = launchArgs(rest)
+  if (a.error) fail(1, a.error)
+  const exe = a.exe ? path.resolve(a.exe) : distExe()
+  if (!fs.existsSync(exe)) fail(1, `no exe at ${exe}`)
+  const read = readProcesses()
+  if (read.error) fail(2, `${read.error}: not launching without knowing what runs`)
+  const apps = appsOf(read)
+  for (const app of apps) console.log(`running: ${appPhrase(app)}`)
+  const open = openAppsLine(apps, a.ignore)
+  if (open) fail(3, open)
+  await clearToLaunch([])
+  await launchApp(exe, `${exe}: `)
 }
 if (cmd === 'open') {
   const r = spawnSync(process.execPath, [path.join(here, 'open-match.mjs'), ...rest, ...qualityWords(), '--port', String(port)], { windowsHide: true, stdio: 'inherit' })

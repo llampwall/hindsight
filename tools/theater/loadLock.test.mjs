@@ -16,7 +16,7 @@ const held = () => ({ token: 't', lane: 'another', what: 'check', pid: process.p
 const NOWHERE = path.join(os.tmpdir(), 'theater-no-such-file')
 /** The words a heavy move is tried with; a move not here has its own (`sample`) or takes two ids. */
 const WORDS = {
-  install: [[NOWHERE]], open: [[MATCH], [MATCH, '--my-settings']], 'reload-with': [['void 0']], readycheck: [[MATCH, '--current-settings']],
+  install: [[NOWHERE]], launch: [[NOWHERE]], open: [[MATCH], [MATCH, '--my-settings']], 'reload-with': [['void 0']], readycheck: [[MATCH, '--current-settings']],
   compare: [['no.such-key'], ['--video', NOWHERE, '--t', '1', '--match', MATCH, '--at', '1']], clip: [[MATCH, 'kill/1', NOWHERE]], record: [[NOWHERE]], autoexport: [[MATCH, 'x']],
   check: [['--base', 'HEAD', '--committed']], lab: [[MATCH]],
   defaults: [['on'], ['off', '--reload']], eval: [["location.hash = '#/'"], ['location.reload()']],

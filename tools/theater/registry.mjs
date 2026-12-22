@@ -52,7 +52,7 @@ export const LETTER_TITLES = {
   act: 'real input on the page, and page scripting',
   capture: 'pictures and video written to disk',
   state: 'what the page and the app report about themselves',
-  slot: 'the app itself: open, install, close, priority, builds',
+  slot: 'the app itself: open, install, launch, close, priority, builds',
   diag: 'profiling, memory, loads and freezes, and the tool\'s own moves',
 }
 
