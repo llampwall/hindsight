@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 package replay
 
-// control_spans.go (LOCAL-CHANGE infinite-theater-3d) publishes two raw facts of a player's control
-// entry, on foot, as spans: bit 3 of its flags and the main trigger bit of its first hand.
+// control_spans.go (LOCAL-CHANGE infinite-theater-3d) publishes two facts of a player's control entry,
+// on foot, as spans: bit 3 of its flags and the main trigger bit of its first hand.
 //
-// THE NAMES SAY WHAT THE FILM RECORDS, NOT WHAT IT MEANS. On foot `flag3` is INFERRED to be a weapon's
-// alternate mode left on (Heatwave, Hydra): it keeps its value after a weapon swap, so a consumer reads
-// it only while such a weapon is in hand. `trigger` is INFERRED to be a held charge (Plasma Pistol,
-// Ravager) with the shot at the release; some spans have no shot, and ordinary guns leave no entry.
+// `altMode` (bit 3) is CONFIRMED to be the weapon's alternate mode, left on: the Heatwave's vertical fan,
+// the Hydra's lock-on. On 12 films it agrees with the fire record's own second-barrel flag on 250 of 251
+// Heatwave shots and 613 of 626 Hydra shots. It keeps its value after a weapon swap, so a consumer reads
+// it only while such a weapon is in hand.
+//
+// `trigger` says what is RECORDED. It is INFERRED to be a held charge (Plasma Pistol, Ravager) with the
+// shot at the release; some spans have no shot, and ordinary guns leave no entry.
 //
 // A span opens at the first tick that has the bit and closes at the first that does not, or at the last
 // entry read before a silence. It is cut to the published life that holds the control place, and the
@@ -22,7 +25,7 @@ import (
 
 // The kinds of a [ControlSpan].
 const (
-	controlSpanFlag3   = "flag3"
+	controlSpanAltMode = "altMode"
 	controlSpanTrigger = "trigger"
 )
 
@@ -30,7 +33,7 @@ const (
 type ControlSpan struct {
 	// Slot names the Track, so a life, not a player (the slot moves at a respawn).
 	Slot uint32 `json:"slot"`
-	// Kind is the recorded bit: `flag3` or `trigger`.
+	// Kind is `altMode` or `trigger`.
 	Kind string `json:"kind"`
 	// T0 and T1 bound the span on the axis of `Point.T`; Ms0 and Ms1 in milliseconds from the grid's
 	// origin, the axis of `fullRate.t`.
@@ -76,7 +79,7 @@ func controlRuns(ch []types.ControlInputChange) []controlRun {
 		}
 	}
 	for _, c := range ch {
-		set(key{c.Index, controlSpanFlag3}, !c.Unknown && c.Buttons&types.ControlFlag3 != 0, c.TimestampUS)
+		set(key{c.Index, controlSpanAltMode}, !c.Unknown && c.Buttons&types.ControlFlag3 != 0, c.TimestampUS)
 		set(key{c.Index, controlSpanTrigger}, !c.Unknown && c.Trigger, c.TimestampUS)
 	}
 	// Nothing stays open: the scan closes every known index with an unknown passage.

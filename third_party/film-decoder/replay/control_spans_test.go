@@ -26,7 +26,7 @@ func TestControlRuns(t *testing.T) {
 		{Index: 2, TimestampUS: 950, Unknown: true},
 	})
 	want := []controlRun{
-		{2, controlSpanFlag3, 200, 500}, {2, controlSpanTrigger, 300, 400}, {2, controlSpanTrigger, 900, 950},
+		{2, controlSpanAltMode, 200, 500}, {2, controlSpanTrigger, 300, 400}, {2, controlSpanTrigger, 900, 950},
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("runs\n got %+v\nwant %+v", got, want)
@@ -40,14 +40,14 @@ func TestControlSpansOfLife(t *testing.T) {
 	p.montees[7] = [][2]int{{20, 29}} // 2.0 s to 3.0 s
 	end := p.cinematiqueDe(0).fin()
 	got := p.controlSpans([]controlRun{
-		{2, controlSpanFlag3, 1_000_000, 60_000_000},
+		{2, controlSpanAltMode, 1_000_000, 60_000_000},
 		{2, controlSpanTrigger, 3_500_000, 4_200_000},
 		{5, controlSpanTrigger, 3_500_000, 4_200_000},
 		{2, controlSpanTrigger, 50_000_000, 51_000_000},
 	})
 	want := []ControlSpan{
-		{Slot: 7, Kind: controlSpanFlag3, T0: 10, T1: 20, Ms0: 1000, Ms1: 2000},
-		{Slot: 7, Kind: controlSpanFlag3, T0: 30, T1: int(end / 100), Ms0: 3000, Ms1: end},
+		{Slot: 7, Kind: controlSpanAltMode, T0: 10, T1: 20, Ms0: 1000, Ms1: 2000},
+		{Slot: 7, Kind: controlSpanAltMode, T0: 30, T1: int(end / 100), Ms0: 3000, Ms1: end},
 		{Slot: 7, Kind: controlSpanTrigger, T0: 35, T1: 42, Ms0: 3500, Ms1: 4200},
 	}
 	if !slices.Equal(got, want) {

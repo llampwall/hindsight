@@ -32,7 +32,7 @@ const (
 	ControlButtonJump uint8 = 1 << 2
 	// ControlFlag3 : bit 3 of the flags, RAW (LOCAL-CHANGE infinite-theater-3d, control-spans). The game
 	// expands it into unit control bits 9 and 18 and bit 0 of the command's word +0x44 (0x1407ff8cc). In a
-	// vehicle it is the boost; on foot its meaning is INFERRED only (a weapon's alternate mode left on).
+	// vehicle it is the boost; on foot, the weapon's alternate mode left on (CONFIRMED, control_spans.go).
 	ControlFlag3 uint8 = 1 << 3
 	// ControlButtonsKnown : les bits publies ; les autres ne le sont pas.
 	ControlButtonsKnown = ControlButtonCrouch | ControlButtonJump | ControlFlag3

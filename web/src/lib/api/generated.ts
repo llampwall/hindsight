@@ -6285,8 +6285,8 @@ export interface components {
             /** Format: int64 */
             shotsBySeat: number;
         };
-        /** @description One span, on foot, of a raw fact of a player's control entry (schema 160). `flag3`
-         *     (flag bit 3) is INFERRED to be a weapon's alternate mode left on, `trigger` a held charge. */
+        /** @description One span, on foot, of a fact of a player's control entry (schema 160). `altMode`
+         *     (flag bit 3) is a weapon's alternate mode left on, `trigger` (INFERRED) a held charge. */
         ControlSpan: {
             kind: string;
             /** Format: int64 */

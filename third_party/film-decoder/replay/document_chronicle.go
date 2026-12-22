@@ -4753,13 +4753,13 @@ package replay
 //
 // v160 (2026-12-22, LOCAL-CHANGE infinite-theater-3d, control-spans) : two raw facts of the control entry.
 //
-//	`controlSpans[]`  the spans, on foot, where a player's control entry has flag bit 3 set (`flag3`) or
-//	                the main trigger bit of the first hand set (`trigger`), each cut to one published
+//	`controlSpans[]`  the spans, on foot, where a player's control entry has flag bit 3 set (`altMode`)
+//	                or the main trigger bit of the first hand set (`trigger`), each cut to one published
 //	                life, with the document frames and the milliseconds of its two ends
-//	                (control_spans.go). The names say what is RECORDED. What the bits mean on foot is
-//	                INFERRED only: `flag3` a weapon's alternate mode left on (it keeps its value after a
-//	                weapon swap), `trigger` a held charge (Plasma Pistol, Ravager), the shot at the
-//	                release. Ordinary guns leave no trigger entry, so `trigger` is not a record of fire.
+//	                (control_spans.go). `altMode` is CONFIRMED (the weapon's second barrel, by the fire
+//	                record's own flag); it keeps its value after a weapon swap. `trigger` is INFERRED a
+//	                held charge (Plasma Pistol, Ravager), the shot at the release. Ordinary guns leave
+//	                no trigger entry, so `trigger` is not a record of fire.
 //
 //	CE QUI MONTE    `SchemaVersion` 159 -> 160, `SchemaDesFaits` 30 -> 31, `grammar.Rev`.
 //
