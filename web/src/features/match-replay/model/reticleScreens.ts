@@ -807,7 +807,14 @@ export function reticlePrims(s: ReticleScreen, moment: ReticleMoment): ReticlePr
     visiting.add(key)
     try { return sourceValue(b) } finally { visiting.delete(key) }
   }
+  // A bind with `conv` 1 hands over whether its source does NOT hold, as a state's trigger does: the
+  // Heatwave's box (73a17690) is 45 high unless in the alt mode (@f47ee5) and 45 wide in it (@c8d932),
+  // the other side the aim cone's: a level box at rest, an upright one in the alt mode.
   const sourceValue = (b: SpecBind): number | Argb | undefined => {
+    const v = rawValue(b)
+    return b.conv === 1 && typeof v === 'number' ? (v === 0 ? 1 : 0) : v
+  }
+  const rawValue = (b: SpecBind): number | Argb | undefined => {
     const src = b.sourceNode ? s.nodes.get(b.sourceNode) : undefined
     if (!src || DATA_CONTEXTS.has(src.type) || DATA_CONTEXTS.has(b.sourceType ?? '') || b.ctx) return contextValue(b.source, moment)
     if (src.type === 'expression' && b.source === 'prop_result_value') {
@@ -841,7 +848,7 @@ export function reticlePrims(s: ReticleScreen, moment: ReticleMoment): ReticlePr
       if (moment.alt && st.trigger.source === ALT_MODE_SOURCE) continue
       const conv = st.trigger.conv ?? 0
       if (conv > 1) continue
-      const v = sourceValue(st.trigger)
+      const v = rawValue(st.trigger)
       if (typeof v !== 'number') continue
       if ((v !== 0) !== (conv === 1)) play(st.anim, Infinity)
     }
