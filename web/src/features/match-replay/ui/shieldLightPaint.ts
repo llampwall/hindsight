@@ -402,7 +402,7 @@ export function gpuItems(quads: readonly ShieldLightQuad[], images: Images, at: 
  * recorded in `__it3dShieldRasterDiffs`.
  */
 export function rasterizeQuadsBest(quads: readonly ShieldLightQuad[], images: Images, at: CanvasRegion, k: number, slot = 'quads'): { w: number; h: number; rgb: Float32Array; alpha: Float32Array; behind?: boolean } {
-  if (shieldLightGpuReady()) {
+  if (!exact && shieldLightGpuReady()) {
     const { W, H } = rasterSize(at, k)
     const items = gpuItems(quads, images, at, k, W, H)
     // The inputs' identity: the region, the scale, the quads and which of them could draw (loaded).
@@ -415,6 +415,15 @@ export function rasterizeQuadsBest(quads: readonly ShieldLightQuad[], images: Im
     }
   }
   return rasterizeQuads(quads, images, at, k)
+}
+
+let exact = false
+
+/** paintExact: `paint` with every raster on the CPU, its own state's: a video frame cannot repaint later (`rasterizeQuadsBest`, `behind`). */
+export function paintExact(paint: () => void): void {
+  const was = exact
+  exact = true
+  try { paint() } finally { exact = was }
 }
 
 // Set when a GPU composite answered an older raster than the one asked for (`rasterizeQuadsGpu`).
