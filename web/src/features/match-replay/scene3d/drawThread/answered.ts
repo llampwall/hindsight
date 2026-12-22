@@ -53,6 +53,13 @@ export class AnswerMemory {
     throw new NotYet(waiting)
   }
 
+  /** askOnce: as `ask`, the answer given once and not kept: the next time it is asked anew. */
+  askOnce<T>(method: string, ...args: unknown[]): T {
+    const value = this.ask<T>(method, ...args)
+    this.known.delete(`${method}|${JSON.stringify(args)}`)
+    return value
+  }
+
   /** forget: the picture changed (another film frame, another camera): old answers no longer hold. */
   forget(): void {
     this.known.clear()

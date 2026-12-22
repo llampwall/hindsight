@@ -6,7 +6,7 @@
  */
 import * as THREE from 'three'
 
-import { fetchBVHCache } from '@/lib/api/standalone'
+import { fetchBVHCache, uploadBVHCache } from '@/lib/api/standalone'
 
 import type { LoadProgress3d } from '../../model/loading3d_logic'
 import type { Action3dInputs } from '../action3dInputs'
@@ -20,7 +20,7 @@ import { mapFileAddress } from '../mapFileAddress3d'
 import { loadLayerModel, loadMapModel } from '../mapModel'
 import { applyMapOverrides } from '../mapOverrides3d'
 import { fetchMesh } from '../meshFetch'
-import { timed, timedSync } from '../perf3d'
+import { runWhenIdle, timed, timedSync } from '../perf3d'
 import { preloadAssets3d } from '../preloadAssets3d'
 import type { ReplayScene3d } from '../replayScene3d'
 import { buildTracks3d } from '../tracks3d'
@@ -79,8 +79,8 @@ async function loadLayer({ scene, match, progress, signal }: SceneLoad): Promise
   progress.variantSettled()
 }
 
-/** loadScene loads `match` into `scene`; resolved once its first frame is drawn (or the load is aborted). */
-export async function loadScene(load: SceneLoad): Promise<void> {
+/** loadScene loads `match` into `scene`; resolved once its first frame is drawn (or the load is aborted), with what a later document's new models are asked from. */
+export async function loadScene(load: SceneLoad): Promise<{ weapons: WeaponModels | null; armory: SpartanArmory | null } | null> {
   const { scene, match, progress, signal, view, inputs, film } = load
   const gate = new LoadGate()
   const releaseIndexes = holdIndexReads()
@@ -94,18 +94,27 @@ export async function loadScene(load: SceneLoad): Promise<void> {
     progress.mapDownloaded()
     const model = await timed('map:load', () => loadMapModel(buffer, (step, done = 0, total = 0) =>
       progress.step(step === 'materials' ? 'decode' : 'index', done, total), scene.textureLoader, bvh, mapFile))
-    if (signal.aborted) return
+    if (signal.aborted) return null
     progress.finish('decode')
     progress.finish('index')
     await gate.track(applyMapOverrides(model.root, signal))
-    if (signal.aborted) return
+    if (signal.aborted) return null
     await timed('map:capture-compile', () => scene.compileForCapture(model.root))
-    if (signal.aborted) return
+    if (signal.aborted) return null
     timedSync('map:attach', () => scene.attach(model, buildTracks3d(match.doc), (xuid) => cssColor(inputs().colorOfXuid(xuid), NEUTRAL)))
-    scene.enableAction(match.doc, inputs, match.meshPath, match.mapEffects, match.killEffects)
+    // An export's own aids over the stored ones while it runs (`exportAidsNow`), as the view gives them.
+    const actionInputs = () => {
+      const base = inputs()
+      const aids = scene.exportAidsNow(base.aids)
+      return aids ? { ...base, aids } : base
+    }
+    scene.enableAction(match.doc, actionInputs, match.meshPath, match.mapEffects, match.killEffects)
     scene.setLook(view().look)
     scene.resize(view().width, view().height)
 
+    // A map built before its collision index was kept has none yet: made here once, read by every later load.
+    const pack = model.bvhUpload
+    if (pack) runWhenIdle(() => { if (!signal.aborted) void uploadBVHCache(match.meshPath, pack(), signal) })
     const layer = loadLayer(load)
     const weapons = match.weaponsPath ? new WeaponModels(match.weaponsPath, gate, undefined, undefined, undefined, scene.textureLoader) : null
     if (weapons) scene.setWeaponModels(weapons)
@@ -122,18 +131,18 @@ export async function loadScene(load: SceneLoad): Promise<void> {
       scene.preparePlayerRigs()
     }
     await scene.armsIndexed()
-    if (signal.aborted) return
+    if (signal.aborted) return null
     poseFirstFrame(false)
     await gate.idle(MODELS_FIRST_WAIT_MS, signal)
-    if (signal.aborted) return
+    if (signal.aborted) return null
     poseFirstFrame(true)
     await gate.idleWhileProgress(ASSET_STALL_MS, ASSET_WAIT_CAP_MS, signal)
     unsubscribe()
-    if (signal.aborted) return
+    if (signal.aborted) return null
     progress.finish('assets')
     scene.startRigPreload()
     await layer
-    if (signal.aborted) return
+    if (signal.aborted) return null
 
     scene.setPov(view().pov)
     scene.setMode(view().mode)
@@ -141,7 +150,7 @@ export async function loadScene(load: SceneLoad): Promise<void> {
     scene.onWarmProgress = (done, total) => progress.step('warmup', done, total)
     await bounded(timed('warmup', () => scene.warmUp()), WARMUP_WAIT_MS)
     scene.onWarmProgress = null
-    if (signal.aborted) return
+    if (signal.aborted) return null
     progress.finish('warmup')
     scene.warmShieldSurface()
     scene.render(film())
@@ -151,6 +160,7 @@ export async function loadScene(load: SceneLoad): Promise<void> {
     scene.warmUpPlayer()
     progress.finish('first-frame')
     scene.releaseMapTexels()
+    return { weapons, armory }
   } finally {
     releaseIndexes()
   }

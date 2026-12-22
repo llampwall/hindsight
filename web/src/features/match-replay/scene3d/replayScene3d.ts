@@ -2656,6 +2656,8 @@ export class ReplayScene3d implements Replay3DExportSource {
   setMinimap(on: boolean): void { this.top?.setMinimap(on) }
   /** minimapHit — a canvas point (x, y in CSS px from the canvas's top left) on the corner minimap, while it is drawn. */
   minimapHit(x: number, y: number): boolean { return this.top?.minimapHit(x, y) ?? false }
+  /** The corner minimap's square while it is drawn (CSS px from the canvas's top left). */
+  get minimapRect(): { left: number; top: number; side: number } | null { return this.top?.minimapRect ?? null }
   /** The whole map image for the broadcast control window's overview; null before the top-down view exists. */
   overviewImage(): OverviewImage | null { return this.top?.overviewImage() ?? null }
   /** Changes whenever the overview's image must be read again (-1 with no top-down view). */

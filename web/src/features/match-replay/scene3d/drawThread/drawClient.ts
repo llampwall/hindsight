@@ -4,10 +4,15 @@
  * view shows, plays each drawn frame's labels into the page and keeps the last frame for whoever asks
  * where things are on the picture.
  */
+import type * as THREE from 'three'
+
 import type { LoadState } from '../../model/loading3d_logic'
 import type { HudLightSource } from '../hudLightSources3d'
 import type { ActionInputsWire } from './actionInputsWire'
+import { installGpuRecovery } from '../gpuRecovery3d'
+import { minimapHit } from '../minimapLogic'
 import { AnswerMemory } from './answered'
+import type { SceneOrder } from './exportWire'
 import { playersOnPicture, playerUnder, type PlayerOnPicture } from './framePick'
 import { MirrorPage } from './mirrorDom'
 import type { DrawnFrame, FromWorker, HudLightWire, MatchSource, ToWorker, ViewState } from './protocol'
@@ -68,6 +73,9 @@ export class DrawClient {
   private readonly calls = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>()
   private readonly lightSeq = new Map<HudLightSource, number>()
   private nextCall = 1
+  /** Orders sent so far (`tell`). */
+  orders = 0
+  private recording: SceneOrder[] | null = null
   private readonly memory = new AnswerMemory((method, args) => this.call(method, ...args))
   private nextFrame: (() => void)[] = []
   private readonly stops: (() => void)[] = []
@@ -80,6 +88,8 @@ export class DrawClient {
     host.append(this.canvas, this.labels)
     document.body.appendChild(this.stage)
     this.mirror = new MirrorPage(this.labels, this.stage)
+    // The draw thread stops drawing on its own; the cover, the match's place and the reload are the page's.
+    this.stops.push(installGpuRecovery({ domElement: this.canvas } as unknown as THREE.WebGLRenderer))
     worker.onmessage = ({ data }: MessageEvent<FromWorker>) => this.take(data)
     worker.onerror = (e) => {
       console.error('draw thread stopped:', e.message, e.filename, e.lineno)
@@ -125,6 +135,7 @@ export class DrawClient {
   film(film: number): void { this.post({ type: 'film', film, at: performance.now() }) }
   view(view: ViewState): void { this.post({ type: 'view', view }) }
   inputs(inputs: ActionInputsWire): void { this.post({ type: 'inputs', inputs }) }
+  document(doc: MatchSource['doc'], inputs: ActionInputsWire): void { this.post({ type: 'document', doc, inputs }) }
   page(page: Partial<PageState>): void { this.post({ type: 'page', page }) }
   /** global sets a console switch (`__it3dPerfOn`, `__it3dPerfToggles`) on the draw thread. */
   global(name: string, value: unknown): void { this.post({ type: 'global', name, value }) }
@@ -140,10 +151,22 @@ export class DrawClient {
 
   /** ask: a question remembered until the picture changes; throws `NotYet` until its answer is here (`answered`). */
   ask<T>(method: string, ...args: unknown[]): T { return this.memory.ask<T>(method, ...args) }
+  /** askOnce: a question whose answer changes on its own (the orbit's shot), asked anew each time. */
+  askOnce<T>(method: string, ...args: unknown[]): T { return this.memory.askOnce<T>(method, ...args) }
   /** tell: an order to the scene; earlier answers no longer hold. */
   tell(method: string, ...args: unknown[]): void {
+    if (this.recording) { this.recording.push([method, args]); return }
+    this.orders++
     this.memory.forget()
     this.call(method, ...args).catch((e: unknown) => console.warn(`draw thread: ${method}:`, e))
+  }
+
+  /** record: the orders `run` gives, kept instead of sent (an exported subframe's script time). */
+  record(run: () => void): SceneOrder[] {
+    const kept: SceneOrder[] = []
+    this.recording = kept
+    try { run() } finally { this.recording = null }
+    return kept
   }
 
   /** wake: a resting picture draws again. */
@@ -185,6 +208,11 @@ export class DrawClient {
   players(): PlayerOnPicture[] {
     return this.frame ? playersOnPicture(this.frame, this.canvas.clientWidth, this.canvas.clientHeight) : []
   }
+  /** Whether a point of the canvas (CSS px from its top left) is on the corner minimap. */
+  minimapHit(x: number, y: number): boolean {
+    const rect = this.frame?.minimap
+    return !!rect && minimapHit(rect, x, y)
+  }
   /** The player under a page point, null for none. */
   playerAt(clientX: number, clientY: number): PlayerOnPicture | null {
     const box = this.canvas.getBoundingClientRect()
@@ -209,6 +237,8 @@ export class DrawClient {
         else waiting?.resolve(m.value)
         break
       }
+      // The page's own recovery (`gpuRecovery3d`) hears it on the canvas, as it would its own context's.
+      case 'context': this.canvas.dispatchEvent(new Event(m.event)); break
       case 'log': console[m.level](`[draw thread] ${m.text}`); break
     }
   }

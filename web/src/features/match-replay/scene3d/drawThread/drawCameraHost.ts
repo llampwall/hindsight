@@ -4,8 +4,7 @@
  *
  * What the film and the last drawn frame can answer is answered here at once: the camera, a point on
  * the picture, a player's life and feet. What needs the map or the drawn bodies (a clear sight, a
- * shot's flight, a weapon in a hand) is asked of the scene and waited for (`answered`). The camera
- * script editor's own reads (`eventShot`, `scriptSubjects`, a sight cast) stay absent.
+ * shot's flight, a weapon in a hand, a script's path) is asked of the scene and waited for (`answered`).
  */
 import * as THREE from 'three'
 
@@ -14,7 +13,8 @@ import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 
 import type { LookProbe, LookScreenPoint } from '../cameraLook3d'
 import type { SceneObject, ScriptVec3 } from '../cameraScript3d'
-import type { CameraScriptHost } from '../cameraScriptStore'
+import type { BlockedMove } from '../../camera-script/pathCheck'
+import type { CameraScriptHost, EventShot } from '../cameraScriptStore'
 import { buildTracks3d, toThree, type Tracks3d } from '../tracks3d'
 import type { DrawnFrame } from './protocol'
 
@@ -24,6 +24,9 @@ export interface DrawnScene {
   readonly canvas: { clientWidth: number; clientHeight: number }
   /** A question waited for: throws `NotYet` until it is answered. */
   ask<T>(method: string, ...args: unknown[]): T
+  /** The same, asked anew each time. */
+  askOnce<T>(method: string, ...args: unknown[]): T
+  call<T = unknown>(method: string, ...args: unknown[]): Promise<T>
   /** An order: the picture changes, so earlier answers no longer hold. */
   tell(method: string, ...args: unknown[]): void
 }
@@ -74,6 +77,8 @@ export function drawCameraHost(scene: DrawnScene, doc: ReplayDocumentReady): Cam
     },
     players: () => tracks().players.map((p) => p.xuid),
     withSightCast: () => null,
+    checkPath: (script) => scene.call<(BlockedMove | null)[] | null>('checkPath', script),
+    eventShot: () => scene.askOnce<EventShot | null>('eventShot'),
     frameEvent: (x, y, z, event) => scene.tell('frameEvent', x, y, z, event),
     setFreePose: (pos, target) => scene.tell('setFreePose', pos, target),
     lookProbe: (cam, target, points, vfovDeg, above) => scene.ask<LookProbe>('lookProbe', cam, target, points, vfovDeg, above),

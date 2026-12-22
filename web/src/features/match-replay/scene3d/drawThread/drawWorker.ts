@@ -16,8 +16,12 @@ import { IDLE_WAKE_EVENTS, IdleDraw } from '../../ui/idleDraw'
 import type { Action3dInputs } from '../action3dInputs'
 import { ReplayScene3d, type PovStatus } from '../replayScene3d'
 import { setSessionCanvas } from '../sessionRenderer3d'
+import { blockedMoves } from '../../camera-script/pathCheck'
+import type { CameraScript } from '../cameraScript3d'
+import { preloadAssets3d } from '../preloadAssets3d'
 import { unpackActionInputs } from './actionInputsWire'
 import type { DrawnFrame, FromWorker, MatchSource, ToWorker, ViewState } from './protocol'
+import { exportFrame, exportListeners, exportWait, type ExportFrameWire, type SceneOrder } from './exportWire'
 import { loadScene } from './sceneLoad'
 
 const port = globalThis as unknown as { postMessage: (m: FromWorker, transfer?: Transferable[]) => void; addEventListener: (t: 'message', f: (e: MessageEvent<ToWorker>) => void) => void; close: () => void }
@@ -31,10 +35,23 @@ for (const level of ['warn', 'error'] as const) {
   }
 }
 
+/** The questions that are not one of the scene's own methods, by name. */
+const CALLS: Record<string, (scene: ReplayScene3d, inputs: Action3dInputs, ...args: never[]) => unknown> = {
+  redReticle: (scene, inputs, frame: number, held: never) => scene.redReticle(frame, inputs.allegiance, held),
+  // The tools' reads of the live scene (`DrawClient.evaluate`): an expression over `scene`, `THREE` and `window`.
+  evaluate: (scene, _inputs, expression: string) => (new Function('scene', 'THREE', `return (${expression})`) as (s: ReplayScene3d, t: typeof THREE) => unknown)(scene, THREE),
+  exportFrame: (scene, _inputs, wire: ExportFrameWire) => exportFrame(scene, wire),
+  exportWait: () => exportWait(),
+  exportListeners: (scene, _inputs, steps: { frame: number; before: SceneOrder[] }[]) => exportListeners(scene, steps),
+  checkPath: (scene, _inputs, script: CameraScript) => scene.withGameSightCast((cast) => blockedMoves(script, scene.cameraScriptSubjects(), cast)),
+}
+
 class DrawThread {
   private readonly canvas: HTMLCanvasElement
   private readonly match: MatchSource
   private applied: ViewState | null = null
+  private doc: MatchSource['doc']
+  private assets: Awaited<ReturnType<typeof loadScene>> = null
   private view: ViewState
   private inputs: Action3dInputs
   private film: number
@@ -52,6 +69,8 @@ class DrawThread {
     setPageState(m.page)
     this.canvas = asPageCanvas(m.canvas)
     this.match = m.match
+    this.doc = m.match.doc
+    for (const event of ['webglcontextlost', 'webglcontextrestored'] as const) this.canvas.addEventListener(event, () => port.postMessage({ type: 'context', event }))
     this.view = m.view
     this.inputs = unpackActionInputs(m.inputs, m.match.doc)
     this.film = m.film
@@ -77,10 +96,11 @@ class DrawThread {
     try {
       const scene = new ReplayScene3d(sceneHost as HTMLDivElement)
       this.scene = scene
-      await loadScene({ scene, match: this.match, progress: this.progress, signal: this.abort.signal, view: () => this.view, inputs: () => this.inputs, film: () => this.film })
+      this.assets = await loadScene({ scene, match: this.match, progress: this.progress, signal: this.abort.signal, view: () => this.view, inputs: () => this.inputs, film: () => this.film })
       if (this.abort.signal.aborted) return
       this.ready = true
       this.applyView()
+      if (this.doc !== this.match.doc) this.extend()
       port.postMessage({ type: 'ready' })
       this.raf = requestAnimationFrame(this.step)
     } catch (err) {
@@ -105,6 +125,13 @@ class DrawThread {
     if (changed('width', 'height')) scene.resize(view.width, view.height)
     if (changed('resolutionCap')) scene.setResolutionCap(view.resolutionCap)
     this.applied = view
+  }
+
+  /** extend gives the scene the match's later document and asks for the models new in it. */
+  private extend(): void {
+    if (!this.scene || !this.ready) return
+    this.scene.extendDocument(this.doc)
+    preloadAssets3d(this.doc, this.assets?.weapons ?? null, this.assets?.armory ?? null)
   }
 
   private readonly step = () => {
@@ -139,7 +166,7 @@ class DrawThread {
     const frame: DrawnFrame = {
       film, askedAt, camera, feet, status, ...scene.cameraAim(), dom: mirrorLog.take(), players: players.map((p) => p.xuid),
       cost: { script, players: raw[0]!, effects: raw[2]!, draw: raw[4]!, gpu: gpuMs },
-      size: [width, height],
+      size: [width, height], minimap: scene.minimapRect, overview: scene.overviewVersion,
     }
     port.postMessage({ type: 'frame', frame }, [camera.buffer, feet.buffer])
   }
@@ -153,7 +180,12 @@ class DrawThread {
         this.applyView()
         break
       }
-      case 'inputs': this.inputs = unpackActionInputs(m.inputs, this.match.doc); break
+      case 'inputs': this.inputs = unpackActionInputs(m.inputs, this.doc); break
+      case 'document':
+        this.doc = m.doc
+        this.inputs = unpackActionInputs(m.inputs, m.doc)
+        this.extend()
+        break
       case 'page': setPageState(m.page); break
       case 'input': playInput(this.canvas, m.input); return
       case 'light': this.scene?.hudLightBitmap(m.light); break
@@ -165,21 +197,21 @@ class DrawThread {
     this.idle.wake(performance.now())
   }
 
-  /** A scene method by name, its answer sent back; two are not the scene's own shape. */
+  /** A scene method by name, or one of `CALLS`, its answer sent back (a picture handed over, not copied). */
   private async call(id: number, method: string, args: unknown[]): Promise<void> {
     try {
       const scene = this.scene
       if (!scene) throw new Error('no scene')
       let value: unknown
-      if (method === 'redReticle') value = scene.redReticle(args[0] as number, this.inputs.allegiance, args[1] as never)
-      // The tools' reads of the live scene (`DrawClient.evaluate`): an expression over `scene`, `THREE` and `window`.
-      else if (method === 'evaluate') value = await (new Function('scene', 'THREE', `return (${String(args[0])})`) as (s: ReplayScene3d, t: typeof THREE) => unknown)(scene, THREE)
+      const special = CALLS[method]
+      if (special) value = await special(scene, this.inputs, ...args as never[])
       else {
         const fn = (scene as unknown as Record<string, unknown>)[method]
         if (typeof fn !== 'function') throw new Error(`the scene has no ${method}`)
         value = await (fn as (...a: unknown[]) => unknown).apply(scene, args)
       }
-      port.postMessage({ type: 'answer', id, value })
+      const image = (value as { image?: unknown } | null | undefined)?.image
+      port.postMessage({ type: 'answer', id, value }, image instanceof ImageBitmap ? [image] : [])
     } catch (err) {
       port.postMessage({ type: 'answer', id, error: err instanceof Error ? err.message : String(err) })
     }

@@ -51,6 +51,8 @@ export type ToWorker =
   | { type: 'film'; film: number; at: number }
   | { type: 'view'; view: ViewState }
   | { type: 'inputs'; inputs: ActionInputsWire }
+  /** A later document of the open match. */
+  | { type: 'document'; doc: ReplayDocumentReady; inputs: ActionInputsWire }
   | { type: 'page'; page: Partial<PageState> }
   | { type: 'input'; input: WireInput }
   | { type: 'light'; light: HudLightWire }
@@ -78,6 +80,9 @@ export interface DrawnFrame {
   /** This frame's costs (ms): the whole call, the players, the effects, the draw, the GPU (null unmeasured). */
   cost: { script: number; players: number; effects: number; draw: number; gpu: number | null }
   size: [number, number]
+  /** The corner minimap's square while it is drawn (CSS px of the picture), and the overview image's version (-1 without). */
+  minimap: { left: number; top: number; side: number } | null
+  overview: number
 }
 
 export type FromWorker =
@@ -85,4 +90,6 @@ export type FromWorker =
   | { type: 'ready' }
   | { type: 'frame'; frame: DrawnFrame }
   | { type: 'answer'; id: number; value?: unknown; error?: string }
+  /** The GPU context was lost, or came back. */
+  | { type: 'context'; event: 'webglcontextlost' | 'webglcontextrestored' }
   | { type: 'log'; level: 'info' | 'warn' | 'error'; text: string }

@@ -34,6 +34,7 @@ import type { Avatar } from './avatar3d'
 import { PlayerMarkers3d, type DeadPose, type MarkerPose } from './playerMarkers3d'
 import { TopDownInput } from './topDownInput3d'
 import { CUT_HEADROOM, CutFollower, highestDrawn, lowestDrawn, walkedSpan } from './topDownLogic'
+import type { MinimapRect } from './minimapLogic'
 import { TopDownMinimap, type MinimapDraw, type OverviewImage } from './topDownMinimap3d'
 import { NAV_HOME, NO_INSETS, followed, frameOf, highestBar, insetsFrom, panBy, screenAt, zoomAt, type Insets, type NavContext, type NavState, type Span, type TopDownBounds, type Viewport } from './topDownNavLogic'
 import { TOP_LIFT, TopDownStage } from './topDownStage3d'
@@ -161,6 +162,7 @@ export class TopDownView3d {
   }
 
   /** minimapHit — a canvas point (x, y in CSS px from the canvas's top left) on the corner minimap, while it is drawn. */
+  get minimapRect(): MinimapRect | null { return this.minimap.drawnRect }
   minimapHit(x: number, y: number): boolean {
     return this.minimap.hit(x, y)
   }

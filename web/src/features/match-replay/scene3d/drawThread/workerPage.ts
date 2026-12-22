@@ -10,6 +10,7 @@
  * It must be the worker's FIRST import: several modules read `window` as they load.
  */
 import { MIRROR_BODY, MIRROR_HOST, MirrorElement, MirrorLog } from './mirrorDom'
+import { pngUrl } from './pngUrl'
 import { markDrawThread } from './onDrawThread'
 
 /** What the page sends of itself. */
@@ -88,6 +89,11 @@ export function asPageCanvas(canvas: OffscreenCanvas): HTMLCanvasElement {
     style: extra.style, dataset: extra.dataset, nodeName: 'CANVAS', ownerDocument: doc, parentElement: null,
     setPageBox: (width: number, height: number) => { box.width = width; box.height = height },
     getBoundingClientRect: () => ({ x: 0, y: 0, left: 0, top: 0, right: box.width, bottom: box.height, width: box.width, height: box.height }),
+    // The canvas's pixels as a data URL (`pngUrl`): the capture ring's masks.
+    toDataURL: () => {
+      const g = canvas.getContext('2d')
+      return g ? pngUrl(g.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height) : 'data:,'
+    },
     getRootNode: () => doc,
     setPointerCapture: () => {}, releasePointerCapture: () => {}, hasPointerCapture: () => false,
     setAttribute: () => {}, remove: () => {}, focus: () => {},
