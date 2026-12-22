@@ -111,6 +111,13 @@ func TestReticleScreensFromGame(t *testing.T) {
 	if m, s := r.Weapons["hinf_ma40_ar"].Magazine, r.Weapons["hinf_s7_sniper"].Magazine; m != 36 || s != 4 {
 		t.Errorf("magazines: MA40 %d, S7 %d", m, s)
 	}
+	// Format 11: the charging time, for the weapons that charge only.
+	for key, w := range r.Weapons {
+		want := map[string]float64{"hinf_plasma_pistol": 1.2, "hinf_ravager": 1.5}[key]
+		if w.ChargeSeconds != want {
+			t.Errorf("%s: charging time %g, want %g", key, w.ChargeSeconds, want)
+		}
+	}
 	// The scope screens' labels, from the string list they name (uslg f4ac6941): the Commando's and
 	// Bandit Evo's "Mag" and "Ammo", and the magnification: a token naming the screen's number
 	// formatter (#9552d18e), then "x".

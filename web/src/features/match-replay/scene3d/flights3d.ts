@@ -59,6 +59,7 @@ import { buildRestFx } from '../model/shotImpactFx'
 import { dispenserGrenadesOf } from '../model/dispenserGrenades'
 import { flightSegmentAt } from '../model/flightSegment'
 import { vehicleShotStyleOf } from '../model/vehicleWeaponRegistry'
+import { releasesCharge } from '../model/weaponCharge'
 import { InstancePool, SegmentPool, firstFrom } from './actionKit'
 import { grenadeLookOf, plasmaPulse, PLASMA_CORE_MIX, PLASMA_CORE_RADIUS, PLASMA_HALO_DIM, PLASMA_HALO_MULT, PLASMA_PULSE_DEPTH, SHOT_ORB_RADIUS, type GrenadeFlightLook } from './grenadeLook3d'
 import { drawRecorder, ledgerId } from './drawRecorder3d'
@@ -662,7 +663,7 @@ function ownersOf(ctx: ActionContext): Map<number, FlightOwner> {
     if (!shot) return
     const label = shot.w ? doc.weaponLabels?.[shot.w] : undefined
     const tint = fxTintOf(label?.tint ?? vehicleShotStyleOf(doc, shot.w)?.tint)
-    owners.set(i, { slot: shot.slot, grenade: null, tint, key: label?.key, weapon: (shot.w ? weaponModelKey(shot.w) : null) ?? undefined, charged: shot.charged })
+    owners.set(i, { slot: shot.slot, grenade: null, tint, key: label?.key, weapon: (shot.w ? weaponModelKey(shot.w) : null) ?? undefined, charged: releasesCharge(doc, shot) })
   }
   const grenadeOwner = (gi: number) => {
     const g = doc.grenades[gi]

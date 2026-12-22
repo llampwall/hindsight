@@ -100,6 +100,8 @@ export interface WeaponReticle {
   aimAssistFlags?: number
   /** The rounds its first magazine holds loaded (the weap tag's `rounds loaded maximum`); absent without one. */
   magazine?: number
+  /** Its first charging trigger's charging time in seconds (format 11); absent for a weapon that does not charge. */
+  chargeSeconds?: number
 }
 /** reticle-screens.json: the template, the weapons, and the HUD set's file of each bitmap they draw. */
 export interface ReticleScreens {
@@ -208,7 +210,7 @@ let pending: Promise<void> | null = null
  * The file format this viewer draws (Go `weaponicons.ReticleScreensVersion`; keep the two equal). An
  * older file is the HUD set before its rebuild, which runs as a background job after an update.
  */
-export const RETICLE_SCREENS_VERSION = 10
+export const RETICLE_SCREENS_VERSION = 11
 /** How often an older file is fetched again while the HUD set rebuilds, and for how long at most. */
 const STALE_RETRY_MS = 5000
 const STALE_RETRY_LIMIT_MS = 15 * 60 * 1000
@@ -470,6 +472,8 @@ export interface ReticleMoment {
    * follows the sight (`contextValue`).
    */
   alt?: StateMoment
+  /** `charge`, 0..1: how charged the weapon is (`weaponCharge.chargeFractionAt`). Absent: 0. */
+  charge?: number
 }
 
 /** An on/off state at a moment (`ReticleMoment.sprint`, `alt`). */
@@ -778,8 +782,10 @@ function contextValue(name: string, moment: ReticleMoment): number | Argb | unde
     // `normalizedbloom`: the barrel's error fraction (`normalizedBloom`). `normalizedspread`'s writer
     // is not decoded: it stays at rest.
     case 'normalizedbloom': return moment.bloom ?? 0
-    case 'normalizedspread':
-    case 'charge': return 0
+    case 'normalizedspread': return 0
+    // INFERRED: the property is the weapon's charge fraction (`primary_charged`), read by its name and by
+    // the screens' own 0..1 animations; its writer in the HUD is not traced.
+    case 'charge': return moment.charge ?? 0
     case 'issprinting': return moment.sprint?.on ? 1 : 0
     // The sight's data context (a scope screen): its zoom level and transition, at rest 0.
     case 'zoomlevel': return moment.sight?.level ?? 0

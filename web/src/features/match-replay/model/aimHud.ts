@@ -11,6 +11,8 @@ import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 import { zoomAt, type ScopeTiming, type Zoom3d } from './scopeLogic'
 import { hexRgb } from './shieldFlood'
 import { bloomFractionAt, zoomDivisor } from './reticleBloom'
+import { chargeFractionAt } from './weaponCharge'
+import { weaponInHand } from './weaponInHand'
 import { GAME_FOV_DEFAULT, verticalFovOf, zoomedVerticalFovOf } from './fovLogic'
 import { CANVAS_H, CANVAS_W, DEFAULT_VFOV_RAD, type WeaponReticle, altModeSettleMs, hasAltMode, markerScreen, normalizedBloom, reticleCones, reticlePrims, reticleScreenOf, scopeScreenOf, sprintSettleMs, type Argb, type ReticleMoment, type ReticlePrim, type StateMoment } from './reticleScreens'
 
@@ -74,13 +76,13 @@ export function memoGameScope(): typeof gameScopeAt {
  */
 export function memoGameReticle(): typeof gameReticleAt {
   let last: { sig: string; screen: unknown; value: ReturnType<typeof gameReticleAt> } | null = null
-  return (key, hit, kill, tint, outline, sprint, error = 0, alt, vfovRad = DEFAULT_VFOV_RAD, coneZoom = HIP_CONE_ZOOM) => {
+  return (key, hit, kill, tint, outline, sprint, error = 0, alt, vfovRad = DEFAULT_VFOV_RAD, coneZoom = HIP_CONE_ZOOM, charge = 0) => {
     const screen = reticleScreenOf(key)
     const steadySprint = steadyMoment(sprint, screen ? sprintSettleMs(screen) : 0)
     const steadyAlt = steadyMoment(alt, screen ? altModeSettleMs(screen) : 0)
-    const sig = JSON.stringify([key ?? null, hit ?? null, kill ?? null, tint ?? null, outline ?? null, steadySprint ?? null, error, steadyAlt ?? null, vfovRad, coneZoom.zoomedVfovRad, coneZoom.d])
+    const sig = JSON.stringify([key ?? null, hit ?? null, kill ?? null, tint ?? null, outline ?? null, steadySprint ?? null, error, steadyAlt ?? null, vfovRad, coneZoom.zoomedVfovRad, coneZoom.d, charge])
     if (last && last.sig === sig && last.screen === screen) return last.value
-    const value = gameReticleAt(key, hit, kill, tint, outline, steadySprint, error, steadyAlt, vfovRad, coneZoom)
+    const value = gameReticleAt(key, hit, kill, tint, outline, steadySprint, error, steadyAlt, vfovRad, coneZoom, charge)
     last = { sig, screen, value }
     return value
   }
@@ -111,15 +113,16 @@ const reportedNoReticle = new Set<string>()
  * settings (`reticleOutlineValues`). `sprint` is the film's sprint state (`sprintAt`): the template's
  * sprint states show the center dot and fade the body out. `error` is the weapon's barrel error
  * fraction (`AimHud.bloom`, `reticleBloom.ts`): the bloom cone and `normalizedbloom` follow it. `alt` is
- * the weapon's alternate mode (`altModeAt`): the Heatwave's reticle turns upright with it. A
+ * the weapon's alternate mode (`altModeAt`): the Heatwave's reticle turns upright with it. `charge` is
+ * how charged the weapon is (`AimHud.charge`): the Plasma Pistol's three arcs fill with it. A
  * weapon whose error angle is [0, 0] (the Bandit Evo) keeps a bloom cone of 0 at every moment, the
  * game's own value (0x1406152a4), so its inner circle stays at the screen's constant C.
  */
-export function gameReticleAt(key: string | undefined, hit: ReticleMoment['hit'], kill: ReticleMoment['kill'], tint: Argb | undefined, outline?: ReticleMoment['outline'], sprint?: StateMoment, error = 0, alt?: StateMoment, vfovRad = DEFAULT_VFOV_RAD, coneZoom: ConeZoom = HIP_CONE_ZOOM): { prims: ReticlePrim[] } | null {
+export function gameReticleAt(key: string | undefined, hit: ReticleMoment['hit'], kill: ReticleMoment['kill'], tint: Argb | undefined, outline?: ReticleMoment['outline'], sprint?: StateMoment, error = 0, alt?: StateMoment, vfovRad = DEFAULT_VFOV_RAD, coneZoom: ConeZoom = HIP_CONE_ZOOM, charge = 0): { prims: ReticlePrim[] } | null {
   const screen = reticleScreenOf(key)
   if (screen) {
     const cones = reticleCones(screen.weapon, vfovRad, error, coneZoom.zoomedVfovRad, coneZoom.d)
-    return { prims: reticlePrims(screen, { aimCone: cones.aim, bloomCone: cones.bloom, bloom: normalizedBloom(screen.weapon, error), tint, hit, kill, outline, sprint, alt }) }
+    return { prims: reticlePrims(screen, { aimCone: cones.aim, bloomCone: cones.bloom, bloom: normalizedBloom(screen.weapon, error), tint, hit, kill, outline, sprint, alt, charge }) }
   }
   const markers = markerScreen()
   if (!markers) return null
@@ -191,6 +194,14 @@ export function altModeAt(doc: ReplayDocumentReady, xuid: string, frame: number,
   return { on: false, ageMs: now - last.ms1, priorMs: last.ms1 - last.ms0 }
 }
 
+/** chargeAt: how charged the weapon in the hands of `xuid` is at `frame`, `seconds` its charging time. */
+function chargeAt(doc: ReplayDocumentReady, xuid: string, frame: number, seconds: number | undefined): number {
+  if (!seconds) return 0
+  const slot = lifeSlotAt(doc, xuid, frame)
+  const hand = slot === undefined ? null : weaponInHand(doc, slot, frame)
+  return slot === undefined || !hand ? 0 : chargeFractionAt(doc, slot, hand.weaponSlot, frameToMs(frame, doc), seconds)
+}
+
 /**
  * inkArgb: a CSS (sRGB) hex ink as the reticle's ARGB tint (the on-target ink, the viewer's enemy
  * color `team-enemy`). Its 8-bit values as they are: a CUI color is packed to 8 bits and sRGB-decoded
@@ -226,6 +237,8 @@ export interface AimHud {
   alt?: StateMoment
   /** The held weapon's barrel error fraction, 0..1 (`reticleBloom.bloomFractionAt`): the live bloom. */
   bloom: number
+  /** How charged the held weapon is, 0..1 (`chargeFractionAt`, over its reticle's own `chargeSeconds`). */
+  charge: number
   /** The drawn vertical field at the hip (radians) under the viewer's field setting: what the reticle cones project through. */
   vfovRad: number
   /** The reticle cones' zoom state (`coneZoomAt`): the zoomed drawn field and the zoom divisor. */
@@ -271,5 +284,5 @@ export function aimHudAt(doc: ReplayDocumentReady, xuid: string, frame: number, 
   // are divided by the zoom divisor (`reticleCones`, `coneZoomAt`).
   const weapon = reticleScreenOf(labelKey ?? undefined)?.weapon
   const bloom = bloomFractionAt(doc, xuid, frame, weaponId, weapon)
-  return { zoom, gameScope, reticleShown: true, sprint: sprintAt(doc, xuid, frame), alt: altModeAt(doc, xuid, frame, labelKey), bloom, vfovRad: (verticalFovOf(gameFovDeg) * Math.PI) / 180, coneZoom: coneZoomAt(weapon, zoom, gameFovDeg) }
+  return { zoom, gameScope, reticleShown: true, sprint: sprintAt(doc, xuid, frame), alt: altModeAt(doc, xuid, frame, labelKey), bloom, charge: chargeAt(doc, xuid, frame, weapon?.chargeSeconds), vfovRad: (verticalFovOf(gameFovDeg) * Math.PI) / 180, coneZoom: coneZoomAt(weapon, zoom, gameFovDeg) }
 }

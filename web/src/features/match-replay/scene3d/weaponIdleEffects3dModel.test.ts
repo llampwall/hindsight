@@ -177,14 +177,15 @@ describe('weapon idle effect functions', () => {
     expect(effectScales(sword, { ready: true, reloading: false }).scaleA).toBe(1)
   })
 
-  it('turns a charging effect on only over a held charge (the Plasma Pistol 3515e05a)', () => {
+  it('scales a charging effect by how charged the weapon is (the Plasma Pistol 3515e05a)', () => {
     const charge = { effect: '3515e05a', functions: [], scaleA: '', scaleB: '', charge: true, chargeTime: 1.2 } as unknown as IdleEffect
     expect(effectScales(charge, { ready: true, reloading: false })).toEqual({ scaleA: 0, scaleB: 0 })
-    expect(effectScales(charge, { ready: true, reloading: false, charging: false }).scaleA).toBe(0)
-    expect(effectScales(charge, { ready: true, reloading: false, charging: true })).toEqual({ scaleA: 1, scaleB: 1 })
+    expect(effectScales(charge, { ready: true, reloading: false, charge: 0 }).scaleA).toBe(0)
+    expect(effectScales(charge, { ready: true, reloading: false, charge: 0.5 })).toEqual({ scaleA: 0.5, scaleB: 0.5 })
+    expect(effectScales(charge, { ready: true, reloading: false, charge: 1 })).toEqual({ scaleA: 1, scaleB: 1 })
     // An attachment effect ignores the hold.
     const e = { functions: SHOCK_FUNCTIONS, scaleA: 'fx_ready', scaleB: '#118a9c27' } as IdleEffect
-    expect(effectScales(e, { ready: true, reloading: false, charging: true })).toEqual({ scaleA: 1, scaleB: 1 })
+    expect(effectScales(e, { ready: true, reloading: false, charge: 1 })).toEqual({ scaleA: 1, scaleB: 1 })
   })
 })
 

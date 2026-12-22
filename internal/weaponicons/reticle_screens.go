@@ -103,6 +103,9 @@ type HipReticle struct {
 	// Magazine is the rounds the weapon's first magazine holds loaded (ReadMagazineSize); 0 for a
 	// weapon without one. A screen's "hudweapon" magazine fill (#fb7c58fa) is the rounds in it over this.
 	Magazine int `json:"magazine,omitempty"`
+	// ChargeSeconds is the charging time of its first charging trigger (`new triggers` +0x20), the time
+	// the screen's `charge` takes from 0 to 1; 0 for a weapon that does not charge.
+	ChargeSeconds float64 `json:"chargeSeconds,omitempty"`
 }
 
 // ReticleScreens is reticle-screens.json. Bitmaps maps each bitmap a screen draws ("eb1ce02e") to its
@@ -357,6 +360,9 @@ func buildReticleScreens(ctx context.Context, ix *tagIndex, out string) (written
 		if n, err := ReadMagazineSize(raw); err == nil && n > 0 {
 			h.Magazine = n
 		}
+		if triggers, err := library.ReadWeaponChargingEffects(fam.ID, raw); err == nil {
+			h.ChargeSeconds = chargeSecondsOf(triggers)
+		}
 		if err := r.addScope(&h, raw, extract); err != nil {
 			return 0, 0, fmt.Errorf("%s: sight: %w", fam.Key, err)
 		}
@@ -451,11 +457,11 @@ func buildReticleScreens(ctx context.Context, ix *tagIndex, out string) (written
 // and its bitmaps), 8 each weapon's live error fields (ErrorDecel, FiringPenalty, CrouchedPenalty),
 // 9 the HUD wires screen 7f222033 in Hud (and its bitmaps 11a040bc, 707fe9a9), 10 each weapon's
 // sight ADS fraction fields (AdsEnabled, AdsCurve, AdsCurveClamp) and aim assist flags, for the
-// reticle cones' zoom divisor;
+// reticle cones' zoom divisor, 11 each weapon's charging time (ChargeSeconds);
 // an older file (a file without it reads 0)
 // is rebuilt once. The viewer's RETICLE_SCREENS_VERSION (web reticleScreens.ts) must equal it: a page
 // that receives an older file fetches it again until the rebuilt one arrives.
-const ReticleScreensVersion = 10
+const ReticleScreensVersion = 11
 
 // hudScreens are the player HUD's screens served whole in Hud: the shield bar screen `cusc 9299c419`
 // (its data context `shieldbardc`; infinite-library docs/research/hud-shield-screen.md), and the
@@ -486,6 +492,16 @@ func wholeSpecPart(r *ReticleScreens, id uint32, extract func(uint32) ([]byte, e
 	part.Anims = append(part.Anims, spec.Anims...)
 	part.States = append(part.States, spec.States...)
 	return part, nil
+}
+
+// chargeSecondsOf is the charging time of the first trigger that names a charging effect, 0 without one.
+func chargeSecondsOf(triggers []library.TriggerCharging) float64 {
+	for _, t := range triggers {
+		if t.Effect != 0 && t.Time > 0 {
+			return roundF32(float64(t.Time))
+		}
+	}
+	return 0
 }
 
 // reticleScreensCurrent says whether dir's reticle-screens.json is at ReticleScreensVersion.

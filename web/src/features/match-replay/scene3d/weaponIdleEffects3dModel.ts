@@ -1930,10 +1930,10 @@ export interface WeaponFxState {
   /** The holder's active camo amount (`active_camouflage`, per instance); absent: 0, not camouflaged. */
   camo?: number
   /**
-   * The holder holds a charge of this weapon (batteryGauge `chargeHeldAt`): its charging effects
-   * (`IdleEffect.charge`) are on. Absent: not charging, they are off.
+   * How charged the weapon is, 0..1 (`weaponCharge.chargeFractionAt`): its `primary_charged`, which
+   * its charging effects (`IdleEffect.charge`) follow. Absent: not charging, they are off.
    */
-  charging?: boolean
+  charge?: number
   /**
    * The carrier biped's `fx_camo` (bipd ce809021 function 9: 1 - active_camouflage), fed to an object
    * attached to it: the camo module's bloc d2939254 scales both its glows by 2bfb7ae0, which turns off
@@ -1971,11 +1971,10 @@ export const ENGINE_CONSTANT_IMPORTS = Object.freeze({ '#869186cc': 1 })
 
 /** effectScales are the effect's A and B scales for the weapon state `w` (its functions, `functionValue`). */
 export function effectScales(e: IdleEffect, w: WeaponFxState): { scaleA: number; scaleB: number } {
-  // A charging effect has no attachment function: on at 1 over a held charge, else off. Scale A 1
-  // during the hold is INFERRED (the hold is the fully charged state; the trigger's charge fraction
-  // as scale A is not traced in the exe).
-  if (e.charge) return w.charging ? { scaleA: 1, scaleB: 1 } : { scaleA: 0, scaleB: 0 }
-  const imports = { ...ENGINE_CONSTANT_IMPORTS, ...(w.reloading ? e.reloadFunctions : undefined), ready: w.ready ? 1 : 0, is_reloading: w.reloading ? 1 : 0, primary_ammunition: w.ammo ?? 1, camo: 0, ...WEAPON_RUNTIME_IMPORTS, ...WEAPON_OBJECT_IMPORTS, active_camouflage: w.camo ?? 0, ...(w.carrierFxCamo === undefined ? undefined : { fx_camo: w.carrierFxCamo }) }
+  // A charging effect has no attachment function: it follows the trigger's charge fraction. That its
+  // scales are that fraction is INFERRED (the fraction is the exe's, the effect's use of it not traced).
+  if (e.charge) return { scaleA: w.charge ?? 0, scaleB: w.charge ?? 0 }
+  const imports = { ...ENGINE_CONSTANT_IMPORTS, ...(w.reloading ? e.reloadFunctions : undefined), ready: w.ready ? 1 : 0, is_reloading: w.reloading ? 1 : 0, primary_ammunition: w.ammo ?? 1, camo: 0, ...WEAPON_RUNTIME_IMPORTS, primary_charged: w.charge ?? 0, ...WEAPON_OBJECT_IMPORTS, active_camouflage: w.camo ?? 0, ...(w.carrierFxCamo === undefined ? undefined : { fx_camo: w.carrierFxCamo }) }
   return { scaleA: functionValue(e.functions, imports, e.scaleA), scaleB: functionValue(e.functions, imports, e.scaleB) }
 }
 

@@ -46,6 +46,7 @@ import type { VehicleWeaponMount } from './vehicleWeaponMounts'
 import { vehicleSpriteFamily } from './vehiclesLayer'
 import { buildLivesBySlot, lifeOfSlotAt } from './livesPosition'
 import { fireBurstShots } from './fireBursts'
+import { releasesCharge } from './weaponCharge'
 
 /**
  * VehicleShotSource — WHAT IS NEEDED, IN ADDITION TO THE CENTER, TO PLACE THE EFFECT AT THE RIGHT MOUNT
@@ -126,7 +127,7 @@ export interface ShotFxEntry {
   vehicleShot: VehicleShotSource | null
   /** The shot's index in `doc.shots` (the ledger's `shot/<i>`); absent for a full-auto blow (`fireBursts`). */
   index?: number
-  /** The film marks this shot as a held charge's release (`ReplayShot.charged`); absent/false for a normal shot. */
+  /** The shot is a held charge's release (`weaponCharge.releasesCharge`); absent/false for a normal shot. */
   charged?: boolean
   /** The shot left the weapon's second barrel (`ReplayShot.secondBarrel`): the Heatwave's upright spread, the Hydra's missile. */
   secondBarrel?: boolean
@@ -205,7 +206,7 @@ function shotFxEntryOf(
     seed: s.t + s.slot,
     vehicleShot: vehicleShotSourceOf(doc, s, s.t),
     ...(index !== undefined ? { index } : {}),
-    ...('charged' in s && s.charged ? { charged: true } : {}),
+    ...(releasesCharge(doc, s) ? { charged: true } : {}),
     ...('secondBarrel' in s && s.secondBarrel ? { secondBarrel: true } : {}),
   }
 }
