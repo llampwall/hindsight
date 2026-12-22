@@ -23,6 +23,7 @@ import { diagnostics, onDiagnostics } from '../settings/diagnostics3d'
 import { installFirstDrawWatch } from './firstDraws3d'
 import { installSkinnedBounds } from './skinnedBounds3d'
 import { installFirstPersonSquish } from './fpDepth3d'
+import { installGlBytes } from './glBytes3d'
 import { installGpuHeartbeat } from './gpuHeartbeat3d'
 import { installGpuRecovery } from './gpuRecovery3d'
 import { createKtx2Loader } from './ktx2Textures3d'
@@ -52,6 +53,9 @@ export function getSessionRenderer(): THREE.WebGLRenderer {
     // A stencil, for the pickup outline drawn outside its item's pixels (`itemOutline3d`), when the
     // scene draws straight to the screen.
     renderer = new THREE.WebGLRenderer({ antialias: true, stencil: true })
+    // Before anything is allocated: what the context holds by kind (the load report's gpuBytes).
+    const bytes = installGlBytes(renderer.getContext() as WebGL2RenderingContext)
+    renderer.domElement.addEventListener('webglcontextlost', () => bytes.clear())
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
     // A lost context (the GPU process reset, or memory ran out) leaves the canvas empty and the page
     // behind it showed through as a white view (the "Origin whiteout", 2026-12-02). The canvas is
@@ -92,7 +96,7 @@ export function getSessionRenderer(): THREE.WebGLRenderer {
     installSkinnedBounds()
     const firstDraws = installFirstDrawWatch(renderer)
     firstDraws.setOn(true)
-    const follow = (s: { enabled: boolean }) => { firstDraws.setOn(s.enabled); if (!s.enabled) firstDraws.reset() }
+    const follow = (s: { enabled: boolean }) => { bytes.setOn(s.enabled); firstDraws.setOn(s.enabled); if (!s.enabled) firstDraws.reset() }
     void diagnostics().then(follow)
     onDiagnostics(follow)
     // Each draw through a wrapper named for its family while the `drawFamilies` knob is on (a CPU

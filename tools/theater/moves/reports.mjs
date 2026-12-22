@@ -98,7 +98,16 @@ export default [
         const sm = r.summary ?? {}
         console.log(`  app CPU avg ${s1(sm.cpuAvg)}% max ${s1(sm.cpuMax)}% (machine ${s1(sm.sysCpuAvg)}%); disk read ${s1(sm.readMB)} MB, write ${s1(sm.writeMB)} MB; working set peak ${s1(sm.workingSetPeakMB)} MB`)
         if (sm.gpuMax != null) console.log(`  GPU avg ${s1(sm.gpuAvg)}% max ${s1(sm.gpuMax)}%; GPU memory peak ${s1(sm.gpuMemPeakMB)} MB`)
-        console.log(`  ${sm.requests} requests, ${s1(sm.requestMB)} MB; slowest ${sm.slowestRequest ?? '-'} ${s1(sm.slowestRequestMs)} ms`)
+        if (sm.gpuMemAddedMB != null) console.log(`  GPU memory: ${s1(sm.gpuMemFreeStartMB)} MB free at the start, ${s1(sm.gpuMemAddedMB)} MB added, this app ${s1(sm.gpuMemAppPeakMB)} MB at most`)
+        const gb = c.gpuBytes
+        if (gb) {
+          console.log(`  asked of the GPU after ready: ${s1(gb.totalMB)} MB: ${Object.entries(gb.kinds ?? {}).sort((a, b) => b[1].mb - a[1].mb).map(([k, v]) => `${k} ${s1(v.mb)} (${v.n})`).join(', ')}`)
+          for (const g of (gb.largest ?? []).slice(0, 12)) console.log(`    ${s1(g.mb).padStart(8)} MB  x${String(g.n).padEnd(5)} ${g.kind} ${g.what}`)
+          const sum = (p) => Object.entries(p).reduce((a, [k, v]) => (k === 't' ? a : a + v), 0)
+          const pts = gb.growth ?? []
+          const step = Math.max(1, Math.ceil(pts.length / 20))
+          if (pts.length) console.log(`    growth (s:MB): ${pts.filter((_, i) => i % step === 0 || i === pts.length - 1).map((p) => `${p.t}:${sum(p)}`).join(' ')}`)
+        }        console.log(`  ${sm.requests} requests, ${s1(sm.requestMB)} MB; slowest ${sm.slowestRequest ?? '-'} ${s1(sm.slowestRequestMs)} ms`)
         console.log(`  main thread long tasks: ${c.longTasks?.count ?? 0}, ${s1(c.longTasks?.totalMs)} ms, max ${s1(c.longTasks?.maxMs)} ms`)
         console.log(`  late links: loading ${c.late?.loading ?? 0} (${s1(c.late?.loadingMs)} ms), shown ${c.late?.shown ?? 0} (${s1(c.late?.shownMs)} ms); compile waits run out: ${(c.compileTimeouts ?? []).length}`)
         for (const l of (c.late?.largest ?? []).slice(0, 8)) console.log(`    ${s1(l.ms).padStart(8)} ms ${l.shown ? 'SHOWN ' : 'load  '} ${l.material}  into ${l.target}  ${l.keyDiff ?? ''}`)

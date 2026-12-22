@@ -30,6 +30,8 @@ type gpuRelaunch struct {
 	placement windowPlacement
 	// browsers: the old window's WebView2 browser processes, to wait out before the new window.
 	browsers []uint32
+	// gpu: that window's GPU processes, open to wait on: no new window while one is still there.
+	gpu map[uint32]windows.Handle
 }
 
 // gpuRelaunchEvery: at most one automatic window relaunch in this long; a second restart inside it
