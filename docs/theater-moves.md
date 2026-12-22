@@ -603,7 +603,7 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
   node tools/theater.mjs heavy take [<lane>]          holds it for this session by hand; it ends by itself
                                                       after 30 minutes (--minutes) or with the session
   node tools/theater.mjs heavy give                   gives back the one this session took
-      Limits: CPU at most 50%, at least 20 GB memory and 6 GB video memory free (the app a move
+      Limits: CPU at most 50%, at least 20 GB memory and 8 GB video memory free (the app a move
       drives does not count against the video memory; a smaller PC gets smaller ones).
       These moves take it themselves: install, open, reload-with, readycheck, compare, clip, record, autoexport, check, and tools/open-match.mjs.
       Wrap everything else that is heavy by hand: npx vitest, npx tsc, go test, go build, node --test over

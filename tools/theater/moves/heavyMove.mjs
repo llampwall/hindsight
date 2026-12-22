@@ -50,7 +50,7 @@ async function status() {
   const lock = readLock(file)
   const holder = holderIn(lock, r.procs)
   const lim = limitsFor(r)
-  console.log(holder ? `HELD by ${holderPhrase(holder)}` : `free${lock?.token ? ` (${holderPhrase(lock)} ended without giving it back; the next job takes it)` : ''}`)
+  console.log(holder ? `HELD by ${holderPhrase(holder)}` : `free${lock?.token ? `; the last job ${lock.until && Date.now() > Date.parse(lock.until) ? 'ran out of its time' : 'CRASHED or was killed'} without giving the lock back: ${holderPhrase(lock)}. Nothing to do: the next job takes it` : ''}`)
   console.log(readingPhrase(r))
   console.log(`limits: CPU at most ${lim.cpuPct}%, at least ${lim.freeMemGB.toFixed(0)} GB memory free${lim.freeVideoGB ? ` and ${lim.freeVideoGB.toFixed(0)} GB video memory free` : ''}`)
   const why = overLimits(r)
