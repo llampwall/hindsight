@@ -213,8 +213,8 @@ export class ArmorLibrary {
   }
 }
 
-/** disposeScene releases the geometries, materials, and images of a loaded scene (a shared image once). */
-function disposeScene(root: THREE.Object3D): void {
+/** disposeScene releases the geometries, materials, and images (raw masks included) of a loaded scene (a shared image once). */
+export function disposeScene(root: THREE.Object3D): void {
   const textures = new Set<THREE.Texture>()
   root.traverse((o) => {
     if (!(o instanceof THREE.Mesh)) return

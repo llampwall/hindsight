@@ -234,6 +234,23 @@ describe('WeaponModels KTX2', () => {
   })
 })
 
+describe('WeaponModels.dispose', () => {
+  it("frees a painted material's raw masks with its own images", async () => {
+    vi.mocked(fetchMesh).mockResolvedValueOnce(ktx2Glb())
+    const gate = new LoadGate()
+    const models = new WeaponModels('/weapons', gate, undefined, undefined, undefined, fakeKtx2().loader)
+    models.model('2b1824d5')
+    await gate.idle(2000)
+    const material = (models.model('2b1824d5')!.getObjectByName('decor')!.children[0] as THREE.Mesh).material as THREE.MeshStandardMaterial
+    const masks = { asg: compressed(), mask0: compressed(), mask1: null }
+    material.userData.armorMaps = masks
+    const freed: unknown[] = []
+    for (const t of [material.map!, masks.asg, masks.mask0]) t.addEventListener('dispose', () => freed.push(t))
+    models.dispose()
+    expect(new Set(freed)).toEqual(new Set([material.map, masks.asg, masks.mask0]))
+  })
+})
+
 describe('WeaponModels.grenadeLoaded', () => {
   it('requests the grenade model and resolves with it once loaded, past the load gate', async () => {
     vi.mocked(fetchMesh).mockResolvedValueOnce(ktx2Glb())
