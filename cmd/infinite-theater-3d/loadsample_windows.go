@@ -5,15 +5,7 @@
 package main
 
 import (
-	"bufio"
-	"context"
 	"os"
-	"os/exec"
-	"strconv"
-	"strings"
-	"sync"
-	"syscall"
-	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -126,71 +118,6 @@ func sampleTree() (procTotals, error) {
 	return t, nil
 }
 
-// nvidiaSMI is nvidia-smi's path, "" when the machine has none (looked up once).
-var nvidiaSMI = func() func() string {
-	var path string
-	var looked bool
-	return func() string {
-		if !looked {
-			looked = true
-			path, _ = exec.LookPath("nvidia-smi")
-		}
-		return path
-	}
-}()
-
-// startGPU starts ONE nvidia-smi that prints the GPU's utilization (%) and used memory (MiB) every
-// second until ctx ends (a process per reading would cost a launch a second), hidden: the app has
-// no console, so a console child would open a window without CREATE_NO_WINDOW. The reader returns
-// the latest line, if it is under 3 s old; without nvidia-smi it knows nothing.
-func startGPU(ctx context.Context) gpuReader {
-	none := func() (float64, float64, bool) { return 0, 0, false }
-	path := nvidiaSMI()
-	if path == "" {
-		return none
-	}
-	cmd := exec.CommandContext(ctx, path, "--query-gpu=utilization.gpu,memory.used", "--format=csv,noheader,nounits", "-lms", "1000")
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		return none
-	}
-	if err := cmd.Start(); err != nil {
-		return none
-	}
-	// Without the job, an app killed by PID or crashed leaves this sampler running forever
-	// (2026-12-14: 44 orphaned nvidia-smi loops from a day and a half of test launches).
-	release, err := endWithApp(cmd.Process)
-	if err != nil {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-		return none
-	}
-	var mu sync.Mutex
-	var util, mem float64
-	var at time.Time
-	go func() {
-		defer func() { _ = cmd.Wait(); release() }()
-		sc := bufio.NewScanner(out)
-		for sc.Scan() {
-			// One line per GPU each loop: the last one read stands (one GPU on the machines this runs on).
-			if u, m, ok := parseGPULine(sc.Text()); ok {
-				mu.Lock()
-				util, mem, at = u, m, time.Now()
-				mu.Unlock()
-			}
-		}
-	}()
-	return func() (float64, float64, bool) {
-		mu.Lock()
-		defer mu.Unlock()
-		if at.IsZero() || time.Since(at) > 3*time.Second {
-			return 0, 0, false
-		}
-		return util, mem, true
-	}
-}
-
 // endWithApp puts a started child in a job object that ends it when this process ends, however
 // it ends: exec.CommandContext stops a child only on a clean shutdown. The job's one handle lives
 // in this process, so the kernel closes it (and kills the child) when the process exits; release
@@ -219,17 +146,4 @@ func endWithApp(p *os.Process) (release func(), err error) {
 		return nil, err
 	}
 	return func() { _ = windows.CloseHandle(job) }, nil
-}
-
-func parseGPULine(line string) (util, memMiB float64, ok bool) {
-	parts := strings.Split(strings.TrimSpace(line), ",")
-	if len(parts) != 2 {
-		return 0, 0, false
-	}
-	u, err1 := strconv.ParseFloat(strings.TrimSpace(parts[0]), 64)
-	m, err2 := strconv.ParseFloat(strings.TrimSpace(parts[1]), 64)
-	if err1 != nil || err2 != nil {
-		return 0, 0, false
-	}
-	return u, m, true
 }

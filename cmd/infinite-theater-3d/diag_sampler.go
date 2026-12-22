@@ -5,7 +5,7 @@ package main
 // diag_sampler.go — THE DIAGNOSTICS SAMPLER: the app's process tree once a second (CPU, disk,
 // working set; the GPU's use and memory), and every request answered, kept in rings while someone
 // holds a lease on it: a load being reported (serve_loadreports.go) or a film watched for freezes
-// (serve_freezes.go). With no lease left it stops, nvidia-smi with it; with the Diagnostics switch
+// (serve_freezes.go). With no lease left it stops, the GPU counters with it; with the Diagnostics switch
 // off (serve_diagnostics.go) nobody can take one, so a shipped build never samples.
 
 import (
@@ -36,8 +36,12 @@ type stampedRequest struct {
 	bytes  int64
 }
 
-// gpuReader returns the GPU's latest utilization (%) and used memory (MiB); ok false when unknown.
-type gpuReader func() (util, memMiB float64, ok bool)
+// gpuReading is the GPU at one moment: its use (%), its memory in use by everything, by this app,
+// and in total (MiB; total 0 when unknown).
+type gpuReading struct{ util, memMiB, appMiB, totalMiB float64 }
+
+// gpuReader returns the GPU's latest reading; ok false when unknown.
+type gpuReader func() (gpuReading, bool)
 
 type diagSampler struct {
 	every    time.Duration
@@ -142,8 +146,8 @@ func (d *diagSampler) run(gen int) {
 			}
 			prev, havePrev = cur, true
 		}
-		if util, mem, ok := gpu(); ok {
-			s.GPU, s.GPUMemMB = &util, &mem
+		if g, ok := gpu(); ok {
+			s.GPU, s.GPUMemMB, s.GPUMemAppMB, s.gpuTotalMB = &g.util, &g.memMiB, &g.appMiB, g.totalMiB
 		}
 		d.mu.Lock()
 		d.samples = append(d.samples, stampedSample{at: now, s: s})
