@@ -495,7 +495,7 @@ export function sprintValues(s: Pick<ReticleScreen, 'states'>, sprint: StateMome
 /** A drawn primitive, in canvas units around the screen center; colors are RGBA 0..1. */
 export type ReticlePrim =
   | { kind: 'fill'; pts: number[]; rgba: Argb; fade?: { x0: number; y0: number; x1: number; y1: number; a0: number; a1: number }; outline: number; additive: boolean; multiply?: boolean }
-  | { kind: 'stroke'; pts: number[]; closed: boolean; width: number; rgba: Argb; outline: number; additive: boolean; multiply?: boolean }
+  | { kind: 'stroke'; pts: number[]; closed: boolean; width: number; rgba: Argb; outline: number; additive: boolean; multiply?: boolean; ring?: Ring }
   | ({ kind: 'image'; bitmap: string; m: Mat; w: number; h: number; rgba: Argb; additive: boolean; multiply?: boolean; twoTone?: TwoTone; meter?: Meter } & ImageLook)
   | ({ kind: 'text'; m: Mat; w: number; h: number; rgba: Argb; additive: boolean; multiply?: boolean } & TextLook)
 
@@ -1187,6 +1187,24 @@ function linePrims(out: ReticlePrim[], real: Real, color: Color, id: string, m: 
   out.push({ kind: 'fill', pts, rgba, fade: a0 !== 1 || a1 !== 1 ? { x0, y0, x1, y1, a0, a1 } : undefined, outline, additive })
 }
 
+/**
+ * Ring: a full circle's stroke in its widget's own units, centered at (`x`, `y`) under `m`, with its inner
+ * and outer edges.
+ */
+export interface Ring { m: Mat; x: number; y: number; inner: number; outer: number }
+
+/**
+ * ringFade: the radii at which a ring's alpha starts, is full, starts to fall and ends. CONFIRMED
+ * (HaloInfinite.exe, the arc build 0x141582f90): the core runs from the inner edge + 0.5 to the outer
+ * edge - 0.5 (0x141583564..0x1415835b6), and a record on each side carries the color on to alpha 0 one
+ * unit further (0x141583d83, 0x14158400d; their alpha is 0 at 0x141583e1e, 0x1415840b0). The unit is the
+ * WIDGET's, so its scale widens the fade: the BR75 sight's shade #b47acae3 is a 10-unit circle at scale
+ * 146, black from 657 to 803 canvas units. Null for a stroke thinner than its two fades.
+ */
+export function ringFade(r: Ring): [number, number, number, number] | null {
+  return r.outer - r.inner > 1 ? [r.inner - 0.5, r.inner + 0.5, r.outer - 0.5, r.outer + 0.5] : null
+}
+
 /** An arc: the ellipse of its box, from `startingangle` to `endingangle` (12 o'clock, clockwise), trimmed by its completions. */
 function arcPrims(out: ReticlePrim[], real: Real, color: Color, id: string, m: Mat, w: number, h: number, opacity: number, ink: Argb, outline: number, additive: boolean) {
   const a0 = real(id, 'startingangle', 0), a1Raw = real(id, 'endingangle', 360)
@@ -1214,7 +1232,11 @@ function arcPrims(out: ReticlePrim[], real: Real, color: Color, id: string, m: M
   if (thick > 0) {
     const align = real(id, 'strokealignment', 0)
     const grow = align === 2 ? real(id, 'strokethickness', 0) / 2 : align === 1 ? -real(id, 'strokethickness', 0) / 2 : 0
-    out.push({ kind: 'stroke', pts: ring(grow), closed: full, width: thick, rgba: inked(color(id, 'strokecolor'), ink, opacity * real(id, 'strokeopacity', 1)), outline, additive })
+    // A full circle also carries its exact edges: a stroke along the ring's segments cannot give them
+    // when it is wide (the BR75 shade's 80 chords at radius 132,130 cut 102 units into its opening).
+    const half = real(id, 'strokethickness', 0) / 2
+    const circle = full && w === h ? { ring: { m, x: w / 2, y: h / 2, inner: w / 2 + grow - half, outer: w / 2 + grow + half } } : {}
+    out.push({ kind: 'stroke', pts: ring(grow), closed: full, width: thick, rgba: inked(color(id, 'strokecolor'), ink, opacity * real(id, 'strokeopacity', 1)), outline, additive, ...circle })
   }
 }
 
@@ -1699,6 +1721,26 @@ export function paintReticleScreen(ctx: CanvasRenderingContext2D, prims: readonl
       } else g.fillStyle = ink(p.rgba)
       g.fill()
     } else if (p.kind === 'stroke') {
+      // A ring whose fade is wider than a pixel is drawn with it (`ringFade`); under that the canvas's
+      // own antialiasing is the fade.
+      const fade = p.ring && scaleOf(p.ring.m) * k > 1 ? ringFade(p.ring) : null
+      if (p.ring && fade) {
+        const { m: [a, b, c, d, e, f], x, y } = p.ring
+        const from = Math.max(0, fade[0]), end = fade[3]
+        const at = (r: number) => Math.max(0, Math.min(1, (r - from) / (end - from)))
+        const clear = ink([p.rgba[0], p.rgba[1], p.rgba[2], 0]), solid = ink(p.rgba)
+        g.save()
+        g.setTransform(g.getTransform().multiply(new DOMMatrix([a * k, b * k, c * k, d * k, cx + e * k, cy + f * k])))
+        const grad = g.createRadialGradient(x, y, from, x, y, end)
+        grad.addColorStop(0, clear)
+        grad.addColorStop(at(fade[1]), solid)
+        grad.addColorStop(at(fade[2]), solid)
+        grad.addColorStop(1, clear)
+        g.fillStyle = grad
+        g.fillRect(x - end, y - end, 2 * end, 2 * end)
+        g.restore()
+        return
+      }
       path(g, p.pts, p.closed)
       g.strokeStyle = ink(p.rgba)
       g.lineWidth = p.width * k

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { readFileSync, writeFileSync } from 'node:fs'
-import { beforeAll, describe, expect, it } from 'vitest'
-import { addLinearLight, boostTexels, DEFAULT_VFOV_RAD, encodeLight, evalExpression, evalTrack, modulateTexels, parseReticleScreens, quadAlpha, quadContentSize,reticleCones, reticlePrims, reticleScreenOf, RETICLE_BODY, scopeScreenOf, setReticleScreens, sprintSettleMs, type Argb, type ReticleMoment, type ReticlePrim, type ReticleScreens, type SpecPart } from './reticleScreens'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { addLinearLight, boostTexels, DEFAULT_VFOV_RAD, encodeLight, evalExpression, evalTrack, modulateTexels, paintReticleScreen, parseReticleScreens, quadAlpha, quadContentSize,reticleCones, reticlePrims, reticleScreenOf, RETICLE_BODY, ringFade, scopeScreenOf, setReticleScreens, sprintSettleMs, type Argb, type ReticleMoment, type ReticlePrim, type ReticleScreens, type SpecPart } from './reticleScreens'
 import { hitTickAt, killMarkAt } from './hud3d_logic'
 import { verticalFovOf } from './fovLogic'
 import { hudOpacityContext } from './hudOpacity'
@@ -691,6 +691,53 @@ describe('scope screens', () => {
     expect(box('fc3c34bd')).toEqual({ cx: 500, cy: 0, w: 32, h: 128 })
     expect(box('0000f111')).toEqual({ cx: -1920 + 8, cy: -1080 + 8, w: 16, h: 16 })
     expect(box('20e6f96d')).toMatchObject({ w: 800, h: 800 })
+  })
+
+  // The BR75 sight's shade #b47acae3: a 10-unit circle at scale 146 with an 1800-unit stroke outside it.
+  // Its opening is 730 units (365 px at 1080p), its edge fading over one WIDGET unit (146), as the exe's
+  // arc build lays it. Stroked along its 80 chords the opening came out 628 units with a hard edge.
+  it('draws a scaled ring with its exact edges and the arc build\'s one-unit fade', () => {
+    const node = (id: string, parent: string | undefined, type: string, r: Record<string, number>, c?: Record<string, Argb>) =>
+      ({ id, parent, order: 0, type, name: id, screen: 's', r, ...(c ? { c } : {}) })
+    const spec = {
+      nodes: [
+        node('s:root', undefined, 'layout_container_widget', { prop_width: 3840, prop_height: 2160 }),
+        node('s:shade', 's:root', 'vectorarcwidget', { prop_width: 10, prop_height: 10, prop_horizontal_alignment: 0.5, prop_vertical_alignment: 0.5, prop_pivot_x: 0.5, prop_pivot_y: 0.5, prop_scale_x: 146, prop_scale_y: 146, prop_opacity: 0.8, segmentcount: 80, strokealignment: 2, strokethickness: 1800 }, { strokecolor: [1, 0, 0, 0] }),
+      ],
+      binds: [], exprs: [], anims: [], states: [],
+    }
+    setReticleScreens({ template: empty, weapons: { br: { ...weapon, scope: 'sc', mags: [2.5] } }, scopes: { sc: spec } })
+    const prims = reticlePrims(scopeScreenOf('br')!, { aimCone: 0, bloomCone: 0, sight: { amount: 1, level: 1, mag: 2.5 } })
+    const shade = prims.find((p) => p.kind === 'stroke')
+    if (shade?.kind !== 'stroke' || !shade.ring) throw new Error('no ring')
+    const { m, x, y, inner, outer } = shade.ring
+    expect([m[0] * x + m[4], m[3] * y + m[5]].map((v) => Math.round(v))).toEqual([0, 0])
+    expect(ringFade(shade.ring)!.slice(0, 2).map((r) => r * m[0])).toEqual([657, 803])
+    expect([inner, outer]).toEqual([5, 1805])
+    // A stroke thinner than its two fades keeps the plain stroke.
+    expect(ringFade({ ...shade.ring, outer: inner + 1 })).toBeNull()
+
+    vi.stubGlobal('DOMMatrix', class {})
+    try {
+      const paint = (k: number) => {
+        const stops: [number, string][] = [], radii: number[][] = []
+        let strokes = 0
+        const g = {
+          canvas: { width: 1920, height: 1080 }, save() {}, restore() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {},
+          stroke() { strokes++ }, fill() {}, fillRect() {}, setTransform() {}, getTransform: () => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0, multiply: (o: unknown) => o }),
+          createRadialGradient: (...a: number[]) => { radii.push(a); return { addColorStop: (at: number, c: string) => stops.push([at, c]) } },
+        }
+        paintReticleScreen(g as unknown as CanvasRenderingContext2D, prims, 960, 540, k, () => null)
+        return { stops, radii, strokes }
+      }
+      const at1080 = paint(0.5)
+      expect(at1080.strokes).toBe(0)
+      expect(at1080.radii).toEqual([[5, 5, 4.5, 5, 5, 1805.5]])
+      expect(at1080.stops.map(([at]) => at)).toEqual([0, 1 / 1801, 1800 / 1801, 1])
+      expect(at1080.stops[0][1]).not.toBe(at1080.stops[1][1])
+      // Where the fade is under a pixel the canvas's own antialiasing is the fade.
+      expect(paint(0.001).strokes).toBe(1)
+    } finally { vi.unstubAllGlobals() }
   })
 
   // The Commando sight (0cebbdc9): its MAG label sets a height of 100 and no width, centered, 1320 of
