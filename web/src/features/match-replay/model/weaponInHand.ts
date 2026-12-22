@@ -615,28 +615,37 @@ export function flagTeamInHand(doc: ReplayDocumentReady, slot: number, frame: nu
   return life?.xuid ? (carriedFlagOf(doc, life.xuid, frame)?.team ?? null) : null
 }
 
+/** Each document's carried objects, once known: every flag, and every ball, of a match is one `weap`. */
+const objectIds = new WeakMap<ReplayDocumentReady, Partial<Record<CarriedObject, string>>>()
+
+/**
+ * carriedObjectIdOf: the `weap` of this film's flag or ball: what a carrier takes in hand during his
+ * own carry. The emplacement is not read: the object lands in emplacement 2 or in an empty weapon
+ * emplacement, and other weapons land in 2 as well. Null while no carry holds a pickup.
+ */
+function carriedObjectIdOf(doc: ReplayDocumentReady, kind: CarriedObject): string | null {
+  let known = objectIds.get(doc)
+  if (!known) objectIds.set(doc, (known = {}))
+  if (known[kind]) return known[kind]
+  for (const c of doc.weaponChanges) {
+    if (c.kind !== 'taken' || !c.w) continue
+    if (carriedObjectAt(doc, currentLifeOf(doc, c.slot, c.t)?.xuid, c.t) === kind) return (known[kind] = c.w)
+  }
+  return null
+}
+
 /**
  * handObject: the objective object (skull, flag) that life `slot` carries at `frame`, under its
- * weapon identifier; null outside carrying. The identifier comes from the most recent pickup of
- * the object slot by this life, failing that any pickup of the match (the carrying is dated by
- * the score or the flag spans, its pickup can follow it by a few frames or be missing).
+ * weapon identifier (`carriedObjectIdOf`); null outside carrying.
  */
 export function handObject(doc: ReplayDocumentReady, slot: number, at: number): { id: string; weaponSlot: number } | null {
   const frame = stateFrame(at)
   const life = currentLifeOf(doc, slot, frame)
-  if (!life || !carriedObjectAt(doc, life.xuid, frame)) return null
-  let own: string | undefined, other: string | undefined
-  let latest = -Infinity
-  for (const c of doc.weaponChanges) {
-    if (c.k !== EMPLACEMENT_OBJECT || c.kind !== 'taken' || !c.w) continue
-    other ??= c.w
-    if (c.slot === slot && c.t <= frame && c.t > latest) { own = c.w; latest = c.t }
-  }
-  const w = own ?? other
+  const kind = life ? carriedObjectAt(doc, life.xuid, frame) : null
+  const w = kind ? carriedObjectIdOf(doc, kind) : null
   if (!w) return null
   return { id: /^[0-9a-f]{8}$/i.test(w) ? `0x${w.toUpperCase()}` : w, weaponSlot: EMPLACEMENT_OBJECT }
 }
-
 /**
  * flagObjectIdOf: the weapon identifier of the CTF flag of this film, the object its first
  * located carrier holds in hand (`handObject`); null without any carry the film can place. Every
