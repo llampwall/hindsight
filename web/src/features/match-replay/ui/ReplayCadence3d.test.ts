@@ -9,13 +9,13 @@ describe('ReplayCadence3d meter lines', () => {
   const profile = { ...newProfile(), calls: 812, triangles: 16_200_000, geometries: 1234, textures: 345, pixelRatio: 1, width: 1662, height: 1201 }
 
   /** A reading with the new fields filled in; each test overrides only what it checks. */
-  const base = { frameMsP95: 0, frameMsP99: 0, slowFrames: 0, slowShare: 0, bound: 'cpu' as const, meterFrameMs: null, otherFrameMs: null }
+  const base = { frameMsP95: 0, frameMsP99: 0, slowFrames: 0, slowShare: 0, meterFrameMs: null, otherFrameMs: null }
 
   it('heads with the playback fps and the real-time ratio', () => {
-    const snap = snapshotOf({ ...base, displayedFps: 12.9, frameMsAvg: 77.5, frameMsWorst: 150, frameMsP95: 140, frameMsP99: 148, slowFrames: 5, slowShare: 0.5, bound: 'gpu', realtime: 1.004, scriptMs: 9.26 }, 30, profile, 0)
+    const snap = snapshotOf({ ...base, displayedFps: 12.9, frameMsAvg: 77.5, frameMsWorst: 150, frameMsP95: 140, frameMsP99: 148, slowFrames: 5, slowShare: 0.5, realtime: 1.004, scriptMs: 9.26 }, 30, profile, 0)
     const [head, cost] = meterLines(snap, SCENE3D_TEXT.en)
     expect(head).toBe('13 fps · 1.00x')
-    expect(cost).toBe('77.5 ms · worst 150.0 ms · p95 140.0 ms · p99 148.0 ms · slow 5 (50%) · gpu · js 9.3 ms · 812 calls · 16.20M tri · 1234 geo · 345 tex')
+    expect(cost).toBe('77.5 ms · worst 150.0 ms · p95 140.0 ms · p99 148.0 ms · slow 5 (50%) · js 9.3 ms · 812 calls · 16.20M tri · 1234 geo · 345 tex')
   })
 
   it('lists the passes that drew, shadows apart from the scene', () => {
@@ -50,10 +50,10 @@ describe('ReplayCadence3d meter lines', () => {
     expect(meterLines(snap, SCENE3D_TEXT.en)[0]).toBe('60 fps · paused')
   })
 
-  it('shows the slow tail and the gpu/cpu bound next to the worst frame', () => {
-    const snap = snapshotOf({ ...base, displayedFps: 55, frameMsAvg: 18.1, frameMsWorst: 42, frameMsP95: 28.3, frameMsP99: 39.9, slowFrames: 7, slowShare: 0.14, bound: 'cpu', realtime: 1, scriptMs: 17.5 }, 60, profile, 0)
+  it('shows the slow tail next to the worst frame', () => {
+    const snap = snapshotOf({ ...base, displayedFps: 55, frameMsAvg: 18.1, frameMsWorst: 42, frameMsP95: 28.3, frameMsP99: 39.9, slowFrames: 7, slowShare: 0.14, realtime: 1, scriptMs: 17.5 }, 60, profile, 0)
     const [, cost] = meterLines(snap, SCENE3D_TEXT.en)
-    expect(cost).toContain('p95 28.3 ms · p99 39.9 ms · slow 7 (14%) · cpu · js 17.5 ms')
+    expect(cost).toContain('p95 28.3 ms · p99 39.9 ms · slow 7 (14%) · js 17.5 ms')
   })
 
   it('splits the stages line between frames the auto exposure meter drew and the others, when both are present', () => {

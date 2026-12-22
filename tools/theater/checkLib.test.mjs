@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { changedFiles, checkCode, checkTable, chunkArgs, classify, commandsFor, dataRoots, docsOutcome, failedNodeTests, findGatedInput, findingsMissing, GATED_GROUPS, gatedPlan, goAbsentReason, goConstInt, goPackages, goRan, goTestsOf, leadingVersion, lockfileDisagreement, nodeTestFiles, parseSkip, resolveBase, sameText, skipReason, STEPS, treeLeftovers, vitestFiles, writeIfChanged } from './checkLib.mjs'
+import { changedFiles, checkCode, checkTable, chunkArgs, classify, commandsFor, dataRoots, docsOutcome, failedNodeTests, failedVitestTests, findGatedInput, findingsMissing, GATED_GROUPS, gatedPlan, goAbsentReason, goConstInt, goPackages, goRan, goTestsOf, leadingVersion, lockfileDisagreement, nodeTestFiles, parseSkip, resolveBase, sameText, skipReason, STEPS, treeLeftovers, vitestFiles, writeIfChanged } from './checkLib.mjs'
 
 /** A fake git: <answers> maps an argv joined by spaces to its stdout; anything else exits 1. */
 const fakeGit = (answers) => (args) => {
@@ -380,4 +380,25 @@ test('goRan: a run whose names matched nothing ran no test, though go says ok', 
   assert.equal(goRan('ok  \tx/y\t0.5s\n'), true)
   assert.equal(goRan('ok  \tx/y\t0.5s [no tests to run]\n?   \tx/z\t[no test files]\n'), false)
   assert.equal(goRan('ok  \tx/y\t0.5s [no tests to run]\nok  \tx/z\t0.1s\n'), true)
+})
+
+test('failedVitestTests names each failing test and file once, colors aside', () => {
+  const out = [
+    ' \x1b[31m❯\x1b[39m src/a/one.test.ts (3 tests | 2 failed) 12ms',
+    '⎯⎯⎯ Failed Suites 1 ⎯⎯⎯',
+    ' \x1b[41m FAIL \x1b[49m src/b/two.test.tsx [ src/b/two.test.tsx ]',
+    "Error: Cannot find module './gone'",
+    '⎯⎯⎯ Failed Tests 2 ⎯⎯⎯',
+    ' FAIL  src/a/one.test.ts > the group > adds',
+    ' FAIL  src/a/one.test.ts > the group > takes away',
+    'AssertionError: expected 1 to be 2',
+    ' FAIL  src/a/one.test.ts > the group > adds',
+    '      Tests  2 failed | 1 passed (3)',
+  ].join('\r\n')
+  assert.deepEqual(failedVitestTests(out), [
+    { file: 'src/b/two.test.tsx', name: '', error: "Error: Cannot find module './gone'" },
+    { file: 'src/a/one.test.ts', name: 'the group > adds', error: 'AssertionError: expected 1 to be 2' },
+    { file: 'src/a/one.test.ts', name: 'the group > takes away', error: 'AssertionError: expected 1 to be 2' },
+  ])
+  assert.deepEqual(failedVitestTests(' Tests  4 passed (4)'), [])
 })

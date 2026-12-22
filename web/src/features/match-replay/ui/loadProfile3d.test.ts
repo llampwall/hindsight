@@ -3,7 +3,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { LoadProgress3d } from '../model/loading3d_logic'
 import type { LateLink } from '../scene3d/lateLinks3d'
-import { AFTER_READY_MS, lateSince, LoadProfile3d, resetLoadProfilesForTests, stepsSince } from './loadProfile3d'
+import { SessionCache3d } from '../scene3d/sessionCache3d'
+import { AFTER_READY_MS, cacheOf, lateSince, LoadProfile3d, resetLoadProfilesForTests, stepsSince } from './loadProfile3d'
 
 beforeEach(() => resetLoadProfilesForTests())
 afterEach(() => vi.useRealTimers())
@@ -46,16 +47,23 @@ it('opens with the load, reports ready AFTER_READY_MS later, once, with the sess
   expect(posts[3]).toMatchObject({ keepalive: true, body: { outcome: 'left', sessionLoad: 2, mapSeenInSession: true, variantBuilt: true } })
 })
 
-it('stamps the settings and the canvas size the load was ready at, not those 15 s later', () => {
+it('cacheOf lists what the session cache keeps, with its pins, against the cap', () => {
+  const cache = new SessionCache3d()
+  cache.set('map:/m.glb', { value: 1, bytes: 5 * 2 ** 20, dispose: () => {} })
+  cache.acquire('map:/m.glb')
+  expect(cacheOf(cache)).toEqual({ capMB: 3072, totalMB: 5, entries: [{ key: 'map:/m.glb', mb: 5, pins: 1 }] })
+})
+
+it('stamps the settings the load was ready at, with the canvas size it settled at', () => {
   vi.useFakeTimers()
   localStorage.setItem('replay-3d-resolution', '1080p')
   localStorage.setItem('replay-3d-fov', '104')
   const posts: Record<string, unknown>[] = []
-  const canvas = { width: 1920, height: 1080 }
+  const canvas = { width: 2382, height: 1339 } // uncapped until the first settled frame
   const renderer = { domElement: canvas } as unknown as import('three').WebGLRenderer
   const profile = new LoadProfile3d('/api/matches/v/mesh.glb', (_path, body) => { posts.push(body as Record<string, unknown>) })
   profile.ready(new LoadProgress3d(), () => renderer)
-  canvas.width = 640
+  Object.assign(canvas, { width: 1920, height: 1080 })
   localStorage.setItem('replay-3d-resolution', 'native')
   vi.advanceTimersByTime(AFTER_READY_MS)
   localStorage.clear()

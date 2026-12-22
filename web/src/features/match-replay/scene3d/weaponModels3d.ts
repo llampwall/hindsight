@@ -26,7 +26,7 @@ import type { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
 
 import { isNotFound } from '@/lib/replay/queries'
 
-import { rawMaps } from './armorLibrary3d'
+import { disposeScene, rawMaps } from './armorLibrary3d'
 import { clipsOf, registerSpartanClips, type GltfAnimationJson, type WeaponClips } from './clips3d'
 import { measureSyncPhases } from './clipSample3d'
 import { EquipmentKeys } from './equipmentKeys3d'
@@ -350,15 +350,9 @@ export class WeaponModels {
     this.held.dispose()
     for (const t of this.shieldTextures) t.dispose()
     this.shieldTextures = []
-    for (const root of this.owned) {
-      root.traverse((o) => {
-        if (!(o instanceof THREE.Mesh)) return
-        o.geometry.dispose()
-        const m = o.material as THREE.MeshStandardMaterial
-        for (const v of Object.values(m)) if (v instanceof THREE.Texture) v.dispose()
-        m.dispose()
-      })
-    }
+    // The painted materials' raw masks (`userData.armorMaps`) go too: left out, every eviction of
+    // this library from the session cache kept them on the GPU and the next load made them again.
+    for (const root of this.owned) disposeScene(root)
     this.entries.clear()
   }
 
