@@ -64,6 +64,24 @@ export function stockShadowRender(renderer: THREE.WebGLRenderer): ShadowRender {
   return stock ? stock.bind(shadowMap) : () => {}
 }
 
+/**
+ * freeDepth frees `target`'s depth buffer (64 MB at 4096) once its last caster is drawn: the static
+ * map is only sampled after that (its color holds the depth, packed), and a redone one is a new
+ * target. Detached first: an attached buffer outlives its delete. The render target is given back.
+ */
+export function freeDepth(renderer: THREE.WebGLRenderer, target: THREE.WebGLRenderTarget): void {
+  const own = renderer.properties?.get(target) as { __webglDepthbuffer?: WebGLRenderbuffer } | undefined
+  if (!own?.__webglDepthbuffer || target.stencilBuffer || target.depthTexture) return
+  const gl = renderer.getContext()
+  const [bound, face, mip] = [renderer.getRenderTarget(), renderer.getActiveCubeFace(), renderer.getActiveMipmapLevel()]
+  renderer.setRenderTarget(target)
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, null)
+  gl.deleteRenderbuffer(own.__webglDepthbuffer)
+  own.__webglDepthbuffer = undefined
+  target.depthBuffer = false
+  renderer.setRenderTarget(bound, face, mip)
+}
+
 export class ShadowSplit {
   /** Off: every shadow update draws every caster (the stock pass), for A/B measurements. */
   split = true
@@ -236,6 +254,7 @@ export class ShadowSplit {
       this.stock(lights, this.staticPart, camera)
       this.kept?.dispose()
       this.kept = shadow.map
+      if (this.kept) freeDepth(this.renderer, this.kept)
       // A fresh target for the moving part: three makes it at the next pass, at the same size.
       shadow.map = null
       this.dirty = false

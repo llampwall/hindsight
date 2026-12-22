@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { AFTER_AO_LAYER } from './afterAoLayer3d'
 import { OCCLUDED_AFTER_AO_LAYER, OCCLUDED_LAYER } from './playerHide3d'
 import { SHADOW_PROXY_LAYER } from './shadowProxy3d'
-import { ShadowSplit } from './shadowSplit3d'
+import { freeDepth, ShadowSplit } from './shadowSplit3d'
 
 type Pass = { children: THREE.Object3D[]; scene: THREE.Object3D }
 
@@ -249,5 +249,28 @@ describe('ShadowSplit', () => {
     t.split.setStatic([t.map])
     ;(t.renderer.shadowMap as unknown as { render: (l: THREE.Light[], s: THREE.Object3D, c: THREE.Camera) => void }).render([t.sun], t.scene, new THREE.PerspectiveCamera())
     expect(t.passes).toHaveLength(0)
+  })
+})
+
+describe('freeDepth', () => {
+  it('detaches the depth buffer before deleting it, once, and gives the render target back', () => {
+    const calls: string[] = []
+    const depth = {}
+    const own: { __webglDepthbuffer?: object } = { __webglDepthbuffer: depth }
+    const view = new THREE.WebGLRenderTarget(1, 1)
+    const kept = new THREE.WebGLRenderTarget(1, 1)
+    let bound: THREE.WebGLRenderTarget | null = view
+    const gl = {
+      framebufferRenderbuffer: (_f: number, _a: number, _r: number, b: object | null) => { calls.push(`detach ${b} ${bound === kept}`) },
+      deleteRenderbuffer: (b: object) => { calls.push(`delete ${b === depth}`) },
+    }
+    const renderer = {
+      properties: { get: () => own }, getContext: () => gl, getRenderTarget: () => bound, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0,
+      setRenderTarget: (t: THREE.WebGLRenderTarget | null) => { bound = t },
+    } as unknown as THREE.WebGLRenderer
+    freeDepth(renderer, kept)
+    freeDepth(renderer, kept)
+    expect(calls).toEqual(['detach null true', 'delete true'])
+    expect([own.__webglDepthbuffer, kept.depthBuffer, bound === view]).toEqual([undefined, false, true])
   })
 })
