@@ -72,6 +72,8 @@ const (
 	barrelOffFiringPenalty   = 0x110
 	barrelOffCrouchedPenalty = 0x124
 	penaltyOffErrorFunction  = 0x18
+	// An element of the direction offsets block is one `angle offset` (two f32, radians).
+	directionOffsetStride = 8
 )
 
 var loadBarrelLayout = sync.OnceValues(func() (*blockLayout, error) { return weapBlockLayout(pathBarrels) })
@@ -90,6 +92,9 @@ type BarrelShot struct {
 	FireRecovery       float32
 	ProjectilesPerShot int
 	ErrorAngle         [2]float32
+	// DirectionOffsets: the angles each projectile of a shot leaves at off the aim (radians, [yaw, pitch]),
+	// the barrel's own fixed pattern; nil without one. The Heatwave's two barrels are its two spreads.
+	DirectionOffsets [][2]float32
 	// ErrorDecelRate: the error fraction lost per second (`runtime error deceleration rate`);
 	// FiringPenalty, CrouchedPenalty: the error fraction a shot adds, as a mapping function of the
 	// fraction before it (its bytes; nil: the block is empty and a shot adds nothing).
@@ -205,6 +210,9 @@ func readBarrelElement(tag []byte, wt weapTag, blk, eAbs, i int) (BarrelShot, er
 	if out.ShotsPerFire[0] < 0 || out.ShotsPerFire[1] < out.ShotsPerFire[0] || out.ShotsPerFire[1] > 64 {
 		return BarrelShot{}, fmt.Errorf("shots per fire %v out of range (layout moved)", out.ShotsPerFire)
 	}
+	if out.DirectionOffsets, err = readDirectionOffsets(tag, wt, blk, eOff+barrelOffDirectionOffsets); err != nil {
+		return BarrelShot{}, fmt.Errorf("direction offsets: %w", err)
+	}
 	out.ErrorDecelRate = f32(barrelOffErrorDecelRate)
 	if v := out.ErrorDecelRate; math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) || v < 0 || v > 1e6 {
 		return BarrelShot{}, fmt.Errorf("error deceleration rate %g out of range (layout moved)", v)
@@ -227,6 +235,31 @@ func readBarrelElement(tag []byte, wt weapTag, blk, eAbs, i int) (BarrelShot, er
 		if out.FiringEffect, err = refOfGroup(tag, fAbs+firingOffEffect, groupEffect); err != nil {
 			return BarrelShot{}, fmt.Errorf("firing effect: %w", err)
 		}
+	}
+	return out, nil
+}
+
+// readDirectionOffsets reads the direction offsets block at field `fieldOff` of barrels block `blk`: one
+// angle pair a projectile, nil when the block is empty.
+func readDirectionOffsets(tag []byte, wt weapTag, blk, fieldOff int) ([][2]float32, error) {
+	ob := wt.childBlock(blk, fieldOff)
+	if ob < 0 {
+		return nil, nil
+	}
+	abs, size := wt.blockAbs(ob)
+	if abs < 0 || abs+size > len(tag) || size%directionOffsetStride != 0 {
+		return nil, fmt.Errorf("block of %d bytes, not a multiple of %d", size, directionOffsetStride)
+	}
+	var out [][2]float32
+	for o := abs; o < abs+size; o += directionOffsetStride {
+		var a [2]float32
+		for k := range a {
+			a[k] = math.Float32frombits(binary.LittleEndian.Uint32(tag[o+4*k:]))
+			if v := float64(a[k]); math.IsNaN(v) || math.Abs(v) > math.Pi {
+				return nil, fmt.Errorf("angle %g out of range (layout moved)", v)
+			}
+		}
+		out = append(out, a)
 	}
 	return out, nil
 }
