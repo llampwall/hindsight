@@ -40,7 +40,7 @@ func TestFirstPersonLibraryPartial(t *testing.T) {
 	if FirstPersonLibraryPartial(dir) {
 		t.Fatal("missing index reported partial")
 	}
-	path := filepath.Join(dir, "first-person", "index.json")
+	path := filepath.Join(LibraryBuildDir(dir), "index.json")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}

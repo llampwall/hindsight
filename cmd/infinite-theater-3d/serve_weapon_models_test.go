@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/llampwall/infinite-theater-3d/internal/firstperson"
 	"github.com/llampwall/infinite-theater-3d/internal/weapons"
 )
 
@@ -28,10 +29,10 @@ func TestWeaponModelRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The default model is there too: a missing weapon model must not fall back to it.
-	if err := os.MkdirAll(filepath.Join(root.Dir(), "weapons"), 0755); err != nil {
+	if err := os.MkdirAll(weapons.LibraryBuildDir(root.Dir()), 0755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root.Dir(), "weapons", "0a1992bc.glb"), []byte("default"), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(weapons.LibraryBuildDir(root.Dir()), "0a1992bc.glb"), []byte("default"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	h := serverHandlers{root: root}
@@ -61,7 +62,7 @@ func TestWeaponModelRoute(t *testing.T) {
 // default rig.
 func TestFirstPersonWeaponModelRoute(t *testing.T) {
 	root := meshTestStore(t)
-	dir := filepath.Join(root.Dir(), "first-person")
+	dir := firstperson.LibraryBuildDir(root.Dir())
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}

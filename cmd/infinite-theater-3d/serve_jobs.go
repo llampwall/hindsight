@@ -172,14 +172,14 @@ func glbFormatCurrent(path string) bool {
 }
 
 // coatingLibraryOutdated says whether one of the three coating libraries' index is on disk
-// but in an older build format (its schema below the library's current one, or missing a
-// field the view reads): the normal build job rebuilds it in place.
+// but missing a field the view reads: the normal build job rebuilds it. A library of another
+// revision is not this one, so it is absent, never outdated (internal/librev).
 func coatingLibraryOutdated(dataDir, module string) bool {
-	folder, ok := coatingLibraryFolder(module)
+	dir, ok := coatingLibraryDir(dataDir, module)
 	if !ok {
 		return false
 	}
-	raw, err := os.ReadFile(filepath.Join(dataDir, folder, "index.json"))
+	raw, err := os.ReadFile(filepath.Join(dir, "index.json"))
 	if err != nil {
 		return false
 	}
@@ -260,11 +260,11 @@ func currentEkurStamp(dataDir string) (string, bool) {
 // recordedEkurStamp reads the "ekur_stamp" field of a coating library's index.json; false
 // when the index is absent or unreadable.
 func recordedEkurStamp(dataDir, module string) (string, bool) {
-	folder, ok := coatingLibraryFolder(module)
+	dir, ok := coatingLibraryDir(dataDir, module)
 	if !ok {
 		return "", false
 	}
-	raw, err := os.ReadFile(filepath.Join(dataDir, folder, "index.json"))
+	raw, err := os.ReadFile(filepath.Join(dir, "index.json"))
 	if err != nil {
 		return "", false
 	}
@@ -278,16 +278,16 @@ func recordedEkurStamp(dataDir, module string) (string, bool) {
 }
 
 // libraryIndexCurrent says whether a coating library's index is in the current build
-// format: its schema is the library's current one (bumped when the build output changes,
-// so a library built by an older version of the app is outdated) and it carries every
-// field the view reads from it (for the weapon library, weapons.IndexCurrent). An index
-// without a schema (built before schema versioning) is not current.
+// format: its schema is exactly the library's current one (bumped when the build output changes;
+// a higher number is a newer build's output, as wrong for this one as an older one's) and it
+// carries every field the view reads from it (for the weapon library, weapons.IndexCurrent). An
+// index without a schema (built before schema versioning) is not current.
 func libraryIndexCurrent(dataDir, module string) bool {
-	folder, ok := coatingLibraryFolder(module)
+	dir, ok := coatingLibraryDir(dataDir, module)
 	if !ok {
 		return false
 	}
-	raw, err := os.ReadFile(filepath.Join(dataDir, folder, "index.json"))
+	raw, err := os.ReadFile(filepath.Join(dir, "index.json"))
 	if err != nil {
 		return false
 	}
@@ -302,7 +302,10 @@ func coatingLibraryIndexCurrent(raw []byte, module string) bool {
 	if err := json.Unmarshal(raw, &idx); err != nil {
 		return false
 	}
-	if idx.Schema < coatingLibrarySchema(module) {
+	if module == meshjobs.JobSpartanPieces {
+		return idx.Schema >= coatingLibrarySchema(module)
+	}
+	if idx.Schema != coatingLibrarySchema(module) {
 		return false
 	}
 	switch module {
@@ -323,20 +326,6 @@ func coatingLibrarySchema(module string) int {
 		return spartanpieces.SchemaPieces
 	}
 	return 0
-}
-
-// coatingLibraryFolder is the data-directory folder of a coating library module key, and
-// whether the key is one (map meshes, icons and variant layers are not).
-func coatingLibraryFolder(module string) (string, bool) {
-	switch module {
-	case meshjobs.JobWeapons:
-		return "weapons", true
-	case meshjobs.JobFirstPerson:
-		return "first-person", true
-	case meshjobs.JobSpartanPieces:
-		return "spartan-pieces", true
-	}
-	return "", false
 }
 
 // glbModule says whether a job key (quality suffix included) builds one map or variant GLB, the
@@ -397,9 +386,9 @@ func meshJobDest(root *store.Root) func(string) string {
 		case meshjobs.JobVehicles:
 			return filepath.Join(root.Dir(), "vehicles")
 		case meshjobs.JobWeapons, meshjobs.JobWeaponsFull:
-			return filepath.Join(root.Dir(), "weapons")
+			return weapons.LibraryBuildDir(root.Dir())
 		case meshjobs.JobFirstPerson, meshjobs.JobFirstPersonFull:
-			return filepath.Join(root.Dir(), "first-person")
+			return firstperson.LibraryBuildDir(root.Dir())
 		case meshjobs.JobSpartanPieces:
 			return filepath.Join(root.Dir(), "spartan-pieces")
 		case meshjobs.JobWeaponIcons:
@@ -639,69 +628,69 @@ func buildBackdrop(ctx context.Context, root *store.Root, gameRoot string) (mesh
 	return meshjobs.BuildResult{Bytes: int64(n), Triangles: 0}, nil
 }
 
-// moveStaleCoatingLibrary moves a stale coating library's folder aside (to <name>.stale,
-// replacing any older one) so the normal build job rebuilds it before the routes serve it.
-// A rename to a folder target that already exists fails on Windows, so the older .stale is
-// removed first. A removal that hits a symlink or junction is refused: the log says so and
-// the folder stays in place (a stray .stale is inert: never served, never re-queued, and it
-// replaces the older one on the next stale startup). It logs one line per stale library.
+// moveStaleCoatingLibrary moves the folders a stale coating library's build paints
+// (coatingLibraryPainted) aside, each to <name>.stale, replacing any older one, so the normal build
+// job makes them again. A rename to a folder target that already exists fails on Windows, so the
+// older .stale is removed first. A removal that hits a symlink or junction is refused: the log says
+// so and the folder stays in place (a stray .stale is inert: never served, never re-queued, and it
+// replaces the older one on the next stale startup). It logs one line per folder. A stale library
+// read from the old folder stays there, and is served until the new one is built.
 func moveStaleCoatingLibrary(dataDir, module string) {
-	folder, ok := coatingLibraryFolder(module)
-	if !ok {
-		return
+	for _, dir := range coatingLibraryPainted(dataDir, module) {
+		if _, err := os.Lstat(dir); err != nil {
+			continue
+		}
+		stale := dir + staleSuffix
+		// Removing the older .stale first (and on Windows, even when the rename would fail
+		// over an existing target) is what makes the replacement happen.
+		if err := removeTreeRefusingSymlinks(stale, "previous stale library"); err != nil {
+			slog.Warn("stale library not replaced", "folder", dir, "err", err)
+		}
+		if err := os.Rename(dir, stale); err != nil {
+			slog.Warn("stale library not moved", "folder", dir, "err", err)
+			continue
+		}
+		slog.Info("coating library stale: moved aside, rebuild queued", "folder", dir)
 	}
-	dir := filepath.Join(dataDir, folder)
-	stale := dir + staleSuffix
-	// Removing the older .stale first (and on Windows, even when the rename would fail
-	// over an existing target) is what makes the replacement happen.
-	if err := removeTreeRefusingSymlinks(stale, "previous stale library"); err != nil {
-		slog.Warn("stale library not replaced", "library", folder, "err", err)
-	}
-	if err := os.Rename(dir, stale); err != nil {
-		slog.Warn("stale library not moved", "library", folder, "err", err)
-		return
-	}
-	slog.Info("coating library stale: moved aside, rebuild queued", "library", folder)
 }
 
-// removeStaleCoatingLibrary removes a stale library folder after its rebuild succeeded. A
-// refusal to follow a symlink or junction leaves it in place (it is inert, and the next
+// removeStaleCoatingLibrary removes a stale library's folders after its rebuild succeeded. A
+// refusal to follow a symlink or junction leaves one in place (it is inert, and the next
 // stale startup replaces it), logged.
 func removeStaleCoatingLibrary(dataDir, module string) {
-	folder, ok := coatingLibraryFolder(module)
-	if !ok {
-		return
-	}
-	if err := removeTreeRefusingSymlinks(filepath.Join(dataDir, folder)+staleSuffix, "stale library"); err != nil {
-		slog.Warn("stale library left in place", "library", folder, "err", err)
-	} else {
-		slog.Info("stale library removed after rebuild", "library", folder)
+	for _, dir := range coatingLibraryPainted(dataDir, module) {
+		stale := dir + staleSuffix
+		if _, err := os.Lstat(stale); err != nil {
+			continue
+		}
+		if err := removeTreeRefusingSymlinks(stale, "stale library"); err != nil {
+			slog.Warn("stale library left in place", "folder", stale, "err", err)
+		} else {
+			slog.Info("stale library removed after rebuild", "folder", stale)
+		}
 	}
 }
 
-// restoreStaleCoatingLibrary puts a stale library back when its rebuild failed: a stale
+// restoreStaleCoatingLibrary puts a stale library's folders back when its rebuild failed: a stale
 // library still renders (only some coatings are out of date), an absent one renders nothing.
 // The failed build's partial folder is removed first (refusing symlinks and junctions); if
 // that is refused, or no .stale folder exists, nothing is moved.
 func restoreStaleCoatingLibrary(dataDir, module string) {
-	folder, ok := coatingLibraryFolder(module)
-	if !ok {
-		return
+	for _, dir := range coatingLibraryPainted(dataDir, module) {
+		stale := dir + staleSuffix
+		if _, err := os.Lstat(stale); err != nil {
+			continue
+		}
+		if err := removeTreeRefusingSymlinks(dir, "failed library build"); err != nil {
+			slog.Warn("stale library not restored", "folder", dir, "err", err)
+			continue
+		}
+		if err := os.Rename(stale, dir); err != nil {
+			slog.Warn("stale library not restored", "folder", dir, "err", err)
+			continue
+		}
+		slog.Warn("library rebuild failed: previous library restored", "folder", dir)
 	}
-	dir := filepath.Join(dataDir, folder)
-	stale := dir + staleSuffix
-	if _, err := os.Lstat(stale); err != nil {
-		return
-	}
-	if err := removeTreeRefusingSymlinks(dir, "failed library build"); err != nil {
-		slog.Warn("stale library not restored", "library", folder, "err", err)
-		return
-	}
-	if err := os.Rename(stale, dir); err != nil {
-		slog.Warn("stale library not restored", "library", folder, "err", err)
-		return
-	}
-	slog.Warn("library rebuild failed: previous library restored", "library", folder)
 }
 
 // removeTreeRefusingSymlinks removes path (a library folder set aside by the startup) and

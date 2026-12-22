@@ -87,11 +87,11 @@ func (h serverHandlers) handleCoatingStatus(w http.ResponseWriter, r *http.Reque
 // materialsMissing reads the "materials_missing" count of a library's index (its coatings
 // section for spartan-pieces and weapons; 0 for first-person, which does not distill one).
 func materialsMissing(dataDir, module string) int {
-	folder, ok := coatingLibraryFolder(module)
+	dir, ok := coatingLibraryDir(dataDir, module)
 	if !ok {
 		return 0
 	}
-	raw, err := os.ReadFile(filepath.Join(dataDir, folder, "index.json"))
+	raw, err := os.ReadFile(filepath.Join(dir, "index.json"))
 	if err != nil {
 		return 0
 	}

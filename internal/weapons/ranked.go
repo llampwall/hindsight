@@ -58,7 +58,7 @@ func RankedForCatalog(ctx context.Context, catalog []string) []string {
 // still due from the full build (the server's JobWeaponsFull). A library whose index is absent
 // or unreadable, or that predates the flag (no field), is not partial.
 func WeaponsLibraryPartial(dataDir string) bool {
-	raw, err := os.ReadFile(filepath.Join(dataDir, "weapons", "index.json"))
+	raw, err := os.ReadFile(filepath.Join(LibraryDir(dataDir), "index.json"))
 	if err != nil {
 		return false
 	}

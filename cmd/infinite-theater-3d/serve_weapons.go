@@ -66,7 +66,7 @@ func anyStoredMapModule(root *store.Root) string {
 // handleWeaponIndex answers GET /api/weapons with the weapon library's index.json. Before the
 // library is built it is a JSON 404 naming weapons_not_built.
 func (h serverHandlers) handleWeaponIndex(w http.ResponseWriter, r *http.Request) {
-	path := filepath.Join(h.root.Dir(), "weapons", "index.json")
+	path := filepath.Join(weapons.LibraryDir(h.root.Dir()), "index.json")
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "weapons_not_built"})
@@ -89,7 +89,7 @@ func (h serverHandlers) handleWeaponIndex(w http.ResponseWriter, r *http.Request
 // or effect file, or a model GLB), saying whether it is a well-formed library name that stays
 // inside the weapons folder. The GET route and the bundle route both resolve a name through it.
 func resolveWeaponFile(root *store.Root, file string) (string, bool) {
-	dir := filepath.Join(root.Dir(), "weapons")
+	dir := weapons.LibraryDir(root.Dir())
 	if weapons.EffectFile(file) {
 		// A vehicle model's shield textures (weapons/vehicle_shields.go) are written beside it in
 		// <data>\vehicles: served from there when the weapons folder holds no such file.

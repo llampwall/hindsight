@@ -22,10 +22,10 @@ import (
 // buildLocksDir is the data folder's lock folder.
 func buildLocksDir(root *store.Root) string { return filepath.Join(root.Dir(), "locks") }
 
-// crossProcessBuild wraps a job builder with the per-key cross-process lock.
+// crossProcessBuild wraps a job builder with the cross-process lock of its key (buildLockKey).
 func crossProcessBuild(root *store.Root, build meshjobs.Builder) meshjobs.Builder {
 	return func(ctx context.Context, key, game, out string) (meshjobs.BuildResult, error) {
-		release, waited, err := buildlock.Acquire(ctx, buildLocksDir(root), key)
+		release, waited, err := buildlock.Acquire(ctx, buildLocksDir(root), buildLockKey(key))
 		if err != nil {
 			return meshjobs.BuildResult{}, err
 		}

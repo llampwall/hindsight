@@ -22,7 +22,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/JGtm/halo-infinite-map-images/himap"
@@ -148,24 +147,21 @@ func renameStaleCoatingLibraries(dataDir string) {
 	}
 }
 
-// coatingLibraryDirs are the data folders of the three coating libraries.
-var coatingLibraryDirs = map[string]string{
-	meshjobs.JobWeapons:       "weapons",
-	meshjobs.JobFirstPerson:   "first-person",
-	meshjobs.JobSpartanPieces: "spartan-pieces",
-}
-
 // realignLibraries upgrades, in the background, each coating library that is ready (built,
 // not stale, so no build of it is queued to race the walk) and was written before the encoder
 // block-aligned its KTX2 images: texcompress.RealignDir rewrites only the misaligned files (the
 // first-person library built on 2026-11-17 held a 256x126 map and 1x1 placeholders, which
 // Direct3D 11 refuses to upload) and leaves a marker so later startups skip the folder. A stale
-// library is moved aside and rebuilt by today's encoder, aligned already.
+// library is moved aside and rebuilt by today's encoder, aligned already. A library read from the
+// old folder is left as it is: that folder is not written.
 func realignLibraries(dataDir string, ready func(string) bool) {
 	var dirs []string
 	for _, module := range coatingLibraryModules {
 		if ready(module) {
-			dirs = append(dirs, filepath.Join(dataDir, coatingLibraryDirs[module]))
+			read, _ := coatingLibraryDir(dataDir, module)
+			if own, ok := coatingLibraryBuildDir(dataDir, module); ok && read == own {
+				dirs = append(dirs, own)
+			}
 		}
 	}
 	if len(dirs) == 0 {

@@ -181,11 +181,10 @@ func TestJobModuleFormatVariant(t *testing.T) {
 // library's fields (empty tables are current).
 func libraryIndex(t *testing.T, dir, module, schema string, fields bool) string {
 	t.Helper()
-	folder, ok := coatingLibraryFolder(module)
+	dir, ok := coatingLibraryBuildDir(dir, module)
 	if !ok {
 		t.Fatalf("%s is not a coating library", module)
 	}
-	dir = filepath.Join(dir, folder)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -239,6 +238,13 @@ func TestJobModuleFormatLibraries(t *testing.T) {
 		if !jobModuleOutdated(root, c.module) {
 			t.Errorf("%s: no schema not outdated", c.module)
 		}
+		if c.module == meshjobs.JobSpartanPieces {
+			continue
+		}
+		libraryIndex(t, root.Dir(), c.module, itoa(c.cur+1), true)
+		if jobModuleReady(root, c.module) {
+			t.Errorf("%s: a newer build's schema ready", c.module)
+		}
 	}
 }
 
@@ -255,7 +261,7 @@ func TestJobModuleReadyWeaponsFull(t *testing.T) {
 	if !jobModuleReady(root, meshjobs.JobWeaponsFull) {
 		t.Fatal("complete index (no partial field): full weapon library not ready")
 	}
-	p := filepath.Join(root.Dir(), "weapons", "index.json")
+	p := filepath.Join(weapons.LibraryBuildDir(root.Dir()), "index.json")
 	body := `{"ekur_stamp":"","schema":` + itoa(weapons.SchemaCurrent) + `,"reticle_ranges":{},"banners":{},"idle_effects":{},"equipment":{},"equipment_rule":2,"partial":true}`
 	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
@@ -282,7 +288,7 @@ func TestJobModuleReadyFirstPersonFull(t *testing.T) {
 	if !jobModuleReady(root, meshjobs.JobFirstPersonFull) {
 		t.Fatal("complete index (no partial field): full first-person library not ready")
 	}
-	p := filepath.Join(root.Dir(), "first-person", "index.json")
+	p := filepath.Join(firstperson.LibraryBuildDir(root.Dir()), "index.json")
 	body := `{"ekur_stamp":"","schema":` + itoa(firstperson.SchemaFirstPerson) + `,"partial":true}`
 	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
@@ -300,7 +306,7 @@ func TestJobModuleReadyFirstPersonFull(t *testing.T) {
 // ready, and outdated (its rebuild adds the field).
 func TestJobModuleFormatWeaponsFields(t *testing.T) {
 	root := libraryRoot(t)
-	libraryIndex(t, root.Dir(), meshjobs.JobWeapons, "2", false) // no reticle_ranges & co
+	libraryIndex(t, root.Dir(), meshjobs.JobWeapons, itoa(weapons.SchemaCurrent), false) // no reticle_ranges & co
 	if jobModuleReady(root, meshjobs.JobWeapons) {
 		t.Error("weapons index without the view's fields ready")
 	}

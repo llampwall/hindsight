@@ -49,7 +49,7 @@ func firstPersonTestRunner(t *testing.T, root *store.Root) *meshjobs.Runner {
 			return meshjobs.BuildResult{}, ctx.Err()
 		case <-time.After(10 * time.Millisecond):
 		}
-		if err := writeFirstPersonFixtures(filepath.Join(root.Dir(), "first-person")); err != nil {
+		if err := writeFirstPersonFixtures(firstperson.LibraryBuildDir(root.Dir())); err != nil {
 			return meshjobs.BuildResult{}, err
 		}
 		mu.Lock()
@@ -61,7 +61,7 @@ func firstPersonTestRunner(t *testing.T, root *store.Root) *meshjobs.Runner {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.SetDest(func(module string) string { return filepath.Join(root.Dir(), "first-person") })
+	r.SetDest(func(module string) string { return firstperson.LibraryBuildDir(root.Dir()) })
 	r.Start()
 	t.Cleanup(func() { r.Stop(2 * time.Second) })
 	return r
@@ -203,12 +203,12 @@ func TestFirstPersonFileValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := writeFirstPersonFixtures(filepath.Join(root.Dir(), "first-person")); err != nil {
+	if err := writeFirstPersonFixtures(firstperson.LibraryBuildDir(root.Dir())); err != nil {
 		t.Fatal(err)
 	}
 	// A foreign file written into the library folder is not named by the library.
 	secret := "secret.txt"
-	if err := os.WriteFile(filepath.Join(root.Dir(), "first-person", secret), []byte("do not serve"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(firstperson.LibraryBuildDir(root.Dir()), secret), []byte("do not serve"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	h := firstPersonTestHandlers(t, root, nil)
