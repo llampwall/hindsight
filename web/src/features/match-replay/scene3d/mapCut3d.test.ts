@@ -57,6 +57,20 @@ describe('MapCut3d', () => {
     }
   })
 
+  it('cuts flat at a height: what is over it goes, what is under it stays, a script\'s near wins', () => {
+    const camera = cameraAt([0, 20, 0], [0, 0, 1])
+    const cut = new MapCut3d()
+    cut.during(camera, null, () => {
+      expect(cut.active).toBe(true)
+      expect(cut.plane.distanceToPoint(new THREE.Vector3(9, 3.1, -4))).toBeLessThan(0)
+      expect(cut.plane.distanceToPoint(new THREE.Vector3(9, 2.9, -4))).toBeGreaterThan(0)
+      expect(cut.planes).toHaveLength(1)
+    }, 3)
+    expect(cut.active).toBe(false)
+    cut.aim(camera, 2, 3)
+    expect(cut.plane.normal.distanceTo(camera.getWorldDirection(new THREE.Vector3()))).toBeCloseTo(0, 9)
+  })
+
   it('during aims for the draw and rests after it, even when the draw throws', () => {
     const camera = cameraAt([0, 0, 0], [10, 0, 0])
     const cut = new MapCut3d()

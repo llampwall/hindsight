@@ -2,6 +2,7 @@
 /** cameraSight3d.test.ts — the camera track's sight block and near cover, on fake casts. */
 import { describe, expect, it } from 'vitest'
 import {
+  castBelow,
   LOS_TARGET_MARGIN,
   NEAR_COVER_COLS,
   NEAR_COVER_ROWS,
@@ -201,5 +202,37 @@ describe('nearCoverOf', () => {
     expect(nearCoverOf(4, 10, () => { calls++; return 1 })).toBe(0) // near 4 beyond the 3.5 limit
     expect(nearCoverOf(0.02, 0, () => { calls++; return 0.01 })).toBe(0)
     expect(calls).toBe(0)
+  })
+})
+
+describe('castBelow', () => {
+  /** Level floors at these heights, both faces. */
+  const floors = (...ys: number[]) => (o: readonly number[], v: readonly number[], near: number, far: number) => {
+    const hits = ys.map((y) => (y - o[1]) / v[1]).filter((t) => t >= near && t <= far).sort((a, b) => a - b)
+    return hits[0] ?? null
+  }
+  const down: [number, number, number] = [0, -1, 0]
+
+  it('passes a roof over the cut and keeps the distance from the camera', () => {
+    const cast = floors(5, 1)
+    expect(cast([0, 10, 0], down, 0, 20)).toBe(5)
+    expect(castBelow(cast, 3)([0, 10, 0], down, 0, 20)).toBe(9)
+  })
+  it('still stops at a floor under the cut, from either side', () => {
+    const cut = castBelow(floors(5, 2), 3)
+    expect(cut([0, 10, 0], down, 0, 20)).toBe(8)
+    expect(cut([0, 0, 0], [0, 1, 0], 0, 20)).toBe(2)
+  })
+  it('sees nothing over the cut', () => {
+    const cut = castBelow(floors(5), 3)
+    expect(cut([0, 0, 0], [0, 1, 0], 0, 20)).toBeNull()
+    expect(cut([0, 10, 0], [0, 1, 0], 0, 20)).toBeNull()
+    expect(castBelow(() => 4, 3)([0, 10, 0], [1, 0, 0], 0, 20)).toBeNull()
+    expect(castBelow(() => 4, 3)([0, 2, 0], [1, 0, 0], 0, 20)).toBe(4)
+  })
+  it('sightBlockOf through it: a roof over the subject no longer hides him, a slab at his height does', () => {
+    const sight = (...ys: number[]) => sightBlockOf([0, 10, 0], [0, 0, 0], 0, down, castBelow(floors(...ys), 1))
+    expect(sight(5)).toBeNull()
+    expect(sight(5, 0.5)).toBeCloseTo(9.5)
   })
 })

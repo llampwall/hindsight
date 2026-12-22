@@ -326,6 +326,7 @@ export function verdictLines(v) {
     `sight: ${v.sight.clear ? 'clear' : `blocked ${Number(v.sight.blockedBy).toFixed(2)} u from the camera`}${v.sight.of != null ? ` (${v.sight.open} of ${v.sight.of} sight point(s) clear)` : ''}`,
   ]
   if (v.part) lines.push(`framed part: ${v.part}`)
+  if (typeof v.cutAbove === 'number') lines.push(`cut: map above z = ${v.cutAbove.toFixed(2)} hidden, for this look and its picture only (no clear pose from above with it)`)
   // A dead player's look (--dead-ok): his drawn body (corpseAt) or, without one, his death spot.
   if (v.note) lines.push(`framed: ${v.note}`)
   for (const r of v.reasons) lines.push(`  reason: ${r}`)

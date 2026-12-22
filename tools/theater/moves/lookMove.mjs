@@ -12,6 +12,7 @@ import path from 'node:path'
 import { createCdp, fail } from '../cdp.mjs'
 import { cropTargetOf, hudViewReason, shootCrop } from '../cropLib.mjs'
 import { extensionsOf } from '../extend.mjs'
+import { clearShots, markedPath, notEvidenceLine, writeMarked } from '../markLib.mjs'
 import { drillPlayers, livesJs, resolvePlayerOnPage } from '../playersLib.mjs'
 import { calloutLookPoints, eventLandingFrame, findCallout, guaranteeLine, landingLine, ledgerIdsOf, LOOK_AREA_SHARE, parseLensLadder, parseLookAt, parseLookSubject, placeNames, resolveLookSubject, subjectKindsLacking, verdictLines } from '../../lookLib.mjs'
 
@@ -79,6 +80,8 @@ async function calloutsOf(ctx, evaluate) {
 export async function runLookMove(ctx, argv) {
   const flags = ctx.flags ?? {}
   const words = [...argv]
+  // An older picture at the asked name must never pass for this look's, however the look ends.
+  if (flags.out) clearShots(flags.out)
   const lensText = take(words, 'lens')
   const shooter = take(words, 'shooter', true)
   // `look --places`: the open match's callouts, the names `place:` takes.
@@ -160,6 +163,11 @@ export async function runLookMove(ctx, argv) {
   }
 
   const opts = {}
+  // `goto --subject`: this pose and no other (theater.mjs hands it over).
+  if (flags.pose) {
+    if (!(await evaluate('typeof window.__it3dPlayer?.viewProof === "function"'))) fail(6, 'this build cannot judge a pose placed by hand; package a current build')
+    opts.pose = flags.pose
+  }
   if (atWant?.seconds !== undefined) opts.at = atWant.seconds
   else if (atWant?.ledgerId) {
     landingEvent = events.find((e) => e.id === atWant.ledgerId)
@@ -216,7 +224,12 @@ export async function runLookMove(ctx, argv) {
   // `--lens`: the free camera's lens set through the FOV setting's path (`__it3dPlayer.setLens`),
   // read back, and restored after the look and its shot, whatever happens between.
   let lensSet = false
-  const restoreLens = async () => { if (lensSet) { lensSet = false; await evaluate('window.__it3dPlayer.setLens(null)') } }
+  // A look from above under a roof hid the map over its subject (`v.cutAbove`): shown again with the lens.
+  let cut = false
+  const restoreLens = async () => {
+    if (cut) { cut = false; await evaluate('window.__it3dPlayer.uncut()') }
+    if (lensSet) { lensSet = false; await evaluate('window.__it3dPlayer.setLens(null)') }
+  }
   const failRestored = async (code, why) => { await restoreLens(); fail(code, why) }
   if (lens !== undefined) {
     if (!(await evaluate('typeof window.__it3dPlayer?.setLens === "function"'))) fail(6, 'this build has no __it3dPlayer.setLens; package a current build')
@@ -236,6 +249,7 @@ export async function runLookMove(ctx, argv) {
   if (lacking.length) await failRestored(6, `this build's look has no ${lacking.join(', ')} subject (the build is older than it); package a current build`)
   // A two-shot or a path is probed more than once (the follow-up verdict): a longer wait.
   const v = await evaluate(`window.__it3dPlayer.look(${JSON.stringify(subject)}, ${JSON.stringify(opts)})`, 30000)
+  cut = typeof v?.cutAbove === 'number'
   if (!v || v.error) await failRestored(2, v?.error ?? 'look answered nothing')
   // A ladder's answer names the chosen lens (`v.lens`), drawn on the camera now: read it back.
   if (ladder) {
@@ -249,14 +263,18 @@ export async function runLookMove(ctx, argv) {
   if (flags.deadOk && !v.note && !(canLook ?? []).includes('corpse')) v.note = 'the death spot (this page has no corpseAt, so a dead player is framed where he died)'
   for (const line of verdictLines(v)) console.log(line)
   console.log(guaranteeLine(v))
+  let marked = null
   if (flags.out) {
     const rect = await evaluate(VIEW_RECT_JS)
     if (!rect || !rect.width || !rect.height) await failRestored(2, 'no 3D canvas on the page to shoot')
     const m = await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 90, clip: { x: rect.x, y: rect.y, width: rect.width, height: rect.height, scale: 1 } })
     if (!m.result?.data) await failRestored(3, 'no screenshot (page busy?)')
-    fs.mkdirSync(path.dirname(path.resolve(flags.out)), { recursive: true })
-    fs.writeFileSync(flags.out, Buffer.from(m.result.data, 'base64'))
-    console.log(`shot: ${path.resolve(flags.out)}`)
+    const jpg = Buffer.from(m.result.data, 'base64')
+    if (v.ok) {
+      fs.mkdirSync(path.dirname(path.resolve(flags.out)), { recursive: true })
+      fs.writeFileSync(flags.out, jpg)
+      console.log(`shot: ${path.resolve(flags.out)}`)
+    } else marked = writeMarked(jpg, flags.out, 'FAILED', v.reasons.join('; ')) // never under the asked name
   }
   await restoreLens()
   cdp.close()
@@ -264,6 +282,7 @@ export async function runLookMove(ctx, argv) {
     // The one verdict's per-point lines (`poseVerdictDetail`): which point's sight failed, and by what.
     for (const line of v.detail ?? []) console.log(`  point: ${line}`)
     console.log(`FAIL look failed: ${v.reasons.join('; ')}`)
+    if (flags.out) console.log(notEvidenceLine(path.resolve(flags.out), marked)) // last, so a cut output still shows it
     return 7
   }
   return 0
@@ -373,11 +392,36 @@ export async function lookDrill(ctx) {
   // The lens is restored after the looks: the next plain look draws the setting's field again.
   const after = await ctx.tool(['eval', 'JSON.stringify(window.__it3dPlayer.lensNow ? window.__it3dPlayer.lensNow() : "no lensNow")'], { timeoutMs: 15000 })
   steps.push(['lens restored', { code: /null/.test(after.out ?? '') ? 0 : 7, last: `lens after the look: ${(after.out ?? '').trim()}` }])
-  const bad = await ctx.tool(['look', 'point:0,0,-500', '--at', at], { timeoutMs: 40000 })
-  steps.push(['underground point (must exit 7)', { ...bad, code: bad.code === 7 ? 0 : 7, last: bad.code === 7 ? 'exit 7' : `exit ${bad.code}: ${bad.last}` }])
+  // Its picture is saved marked, with nothing left at the asked name (an older picture put there first).
+  const { default: os } = await import('node:os')
+  const badOut = path.join(os.tmpdir(), 'theater-drill-bad-look.jpg')
+  const badMarked = markedPath(badOut, 'FAILED')
+  fs.writeFileSync(badOut, 'an older picture')
+  const bad = await ctx.tool(['look', 'point:0,0,-500', '--at', at, '--out', badOut], { timeoutMs: 40000 })
+  const badWhy = bad.code !== 7 ? `exit ${bad.code}: ${bad.last}` : fs.existsSync(badOut) ? 'a picture is at the asked name' : !fs.existsSync(badMarked) ? 'no marked picture' : !/^NOT EVIDENCE: /m.test(bad.out ?? '') ? 'no NOT EVIDENCE line' : null
+  steps.push(['underground point (must exit 7, its picture marked)', { ...bad, code: badWhy ? 7 : 0, last: badWhy ?? 'exit 7, marked' }])
+  // From above: held, or tried again with the roof hidden, and the whole map is back afterward.
+  const above = await ctx.tool(['look', `player:${a.xuid}`, '--at', at, '--from', 'above'], { timeoutMs: 40000 })
+  steps.push([`from above${/^cut: /m.test(above.out ?? '') ? ' (roof hidden)' : ''}`, above])
+  // By hand: a pose far over the player fails its subject; the bare one leaves a view `shot` marks.
+  if (here) {
+    const [x, y, z] = here.map((n) => n.toFixed(2))
+    const pose = [x, y, String(Number(z) + 60), '--look', x, y, z]
+    const hand = await ctx.tool(['goto', ...pose, '--subject', `player:${a.xuid}`, '--at', at], { timeoutMs: 40000 })
+    steps.push(['goto --subject from 60 u up (must exit 7)', { ...hand, code: hand.code === 7 ? 0 : 7, last: `exit ${hand.code}: ${hand.last}` }])
+    const handOut = path.join(os.tmpdir(), 'theater-drill-hand.jpg')
+    await ctx.tool(['goto', ...pose], { timeoutMs: 20000 })
+    const shot = await ctx.tool(['shot', handOut], { timeoutMs: 20000 })
+    const marked = shot.code === 7 && !fs.existsSync(handOut) && fs.existsSync(markedPath(handOut, 'UNPROVEN'))
+    steps.push(['shot after a bare goto (must exit 7, marked)', { ...shot, code: marked ? 0 : 7, last: `exit ${shot.code}: ${shot.last}` }])
+    const ui = await ctx.tool(['shot', handOut, '--ui'], { timeoutMs: 20000 })
+    steps.push(['shot --ui of the same view', ui])
+    const good = await ctx.tool(['look', `player:${a.xuid}`, '--at', at], { timeoutMs: 40000 })
+    const after = good.code === 0 ? await ctx.tool(['shot', handOut], { timeoutMs: 20000 }) : good
+    steps.push(['shot after a look that held', after])
+  }
   steps.push(...(await areaSteps(ctx, at)))
   // A UI crop: the follow control ("Followed player: <name>") is shown on the match page; an absent element is exit 2.
-  const { default: os } = await import('node:os')
   const ui = await ctx.tool(['look', 'ui:followed', '--out', path.join(os.tmpdir(), 'theater-drill-ui.jpg')], { timeoutMs: 20000 })
   steps.push(['ui:followed crop', { ...ui, code: ui.code === 0 && /^crop: \d+x\d+ px/m.test(ui.out ?? '') ? 0 : ui.code || 7 }])
   const gone = await ctx.tool(['look', 'ui:.it3d-drill-no-such-element', '--out', path.join(os.tmpdir(), 'theater-drill-ui.jpg')], { timeoutMs: 20000 })

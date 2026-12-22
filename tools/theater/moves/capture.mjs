@@ -9,6 +9,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { createCdp } from '../cdp.mjs'
 import { jpegSize, proveJpeg, viewportLabel, viewportPixels } from '../captureLib.mjs'
+import { clearShots, notEvidenceLine, writeMarked } from '../markLib.mjs'
 
 /**
  * `shot <file> [<w>x<h>] | <file> --crop <selector|ui name>`. With a size, the page is laid out at
@@ -20,6 +21,8 @@ import { jpegSize, proveJpeg, viewportLabel, viewportPixels } from '../captureLi
  * laid out at; exit 7 otherwise. The drill showed `shot` as NO PROOF before this.
  */
 async function runShot(ctx, argv) {
+  const ui = argv.includes('--ui')
+  if (ui) argv.splice(argv.indexOf('--ui'), 1)
   const out = argv[0]
   const cropAt = argv.indexOf('--crop')
   if (cropAt >= 0) {
@@ -33,17 +36,20 @@ async function runShot(ctx, argv) {
     console.log(p.ok ? `proof: ${p.line}` : `FAIL ${p.line}`)
     return p.ok ? 0 : 7
   }
-  if (!out || argv.length > 2) { console.log('FAIL shot <out.jpg> [<w>x<h>] | shot <out.jpg> --crop <selector|ui name>'); return 1 }
+  if (!out || argv.length > 2) { console.log('FAIL shot <out.jpg> [<w>x<h>] [--ui] | shot <out.jpg> --crop <selector|ui name>'); return 1 }
   const size = argv[1] === undefined ? null : /^(\d+)x(\d+)$/.exec(argv[1])
   if (argv[1] !== undefined && !size) { console.log(`FAIL shot: ${argv[1]} is no <w>x<h> size`); return 1 }
   const file = path.resolve(out)
   // A stale file of the same name must never pass for this shot's picture.
-  try { fs.unlinkSync(file) } catch {}
+  clearShots(file)
   const cdp = createCdp({ port: ctx.port, page: ctx.page ?? 'main', cmd: 'shot', rest: argv })
   await cdp.connect()
   const { send } = cdp
   let vp = null
   let wrote = false
+  // The free camera at a view no look has proven (`viewProof`): the picture is marked, exit 7.
+  let unproven = null
+  let marked = null
   try {
     if (size) {
       await send('Emulation.setDeviceMetricsOverride', { width: Number(size[1]), height: Number(size[2]), deviceScaleFactor: 0, mobile: false })
@@ -56,8 +62,12 @@ async function runShot(ctx, argv) {
     // The viewport the picture is taken at (CSS px and the device ratio): what its size must be.
     const v = await send('Runtime.evaluate', { expression: '({ w: innerWidth, h: innerHeight, dpr: devicePixelRatio || 1 })', returnByValue: true }, 3000)
     vp = v.result?.result?.value ?? null
+    const proof = await send('Runtime.evaluate', { expression: 'window.__it3dPlayer?.viewProof?.() ?? null', returnByValue: true }, 3000)
+    const seen = proof.result?.result?.value ?? null
+    if (seen?.hand && seen.why && !ui) unproven = seen.why
     const m = await send('Page.captureScreenshot', { format: 'jpeg', quality: 80 })
-    if (m.result?.data) {
+    if (m.result?.data && unproven) marked = writeMarked(Buffer.from(m.result.data, 'base64'), file, 'UNPROVEN', `${unproven}. Prove it: look <subject>, or goto ... --subject <subject>`)
+    else if (m.result?.data) {
       fs.mkdirSync(path.dirname(file), { recursive: true })
       fs.writeFileSync(file, Buffer.from(m.result.data, 'base64'))
       wrote = true
@@ -66,11 +76,17 @@ async function runShot(ctx, argv) {
     if (size) await send('Emulation.clearDeviceMetricsOverride', {})
     cdp.close()
   }
+  if (marked) {
+    console.log(`FAIL shot of an unproven view: ${unproven} (look <subject> or goto ... --subject <subject> proves one; --ui for a picture of the interface)`)
+    console.log(notEvidenceLine(file, marked, 'no subject was proven in this view'))
+    return 7
+  }
   if (!wrote) { console.log('FAIL no screenshot (page busy?)'); return 3 }
   if (!vp) { console.log('FAIL the page did not answer its viewport size, so the picture cannot be proven'); return 7 }
   if (size && (vp.w !== Number(size[1]) || vp.h !== Number(size[2]))) { console.log(`FAIL the page laid out at ${vp.w}x${vp.h} CSS px, not the asked ${size[1]}x${size[2]}`); return 7 }
   const p = proveJpeg(file, viewportPixels(vp), viewportLabel(vp))
   if (!p.ok) { console.log(`FAIL ${p.line}`); return 7 }
+  if (ui) console.log('--ui: a picture of the interface, no subject checked')
   console.log(`shot ${out}${size ? ` at ${size[1]}x${size[2]}` : ''}`)
   console.log(`proof: ${p.line}`)
   return 0
@@ -88,12 +104,14 @@ export default [
     name: "shot",
     with: true,
     drives: true,
-    args: "<out.jpg> [<w>x<h>] | <out.jpg> --crop <selector|ui name>",
+    args: "<out.jpg> [<w>x<h>] [--ui] | <out.jpg> --crop <selector|ui name>",
     does: "shoots the page to a jpg, optionally laid out at a given viewport size, or one element's crop",
-    verdict: "reads the written file back: on disk, a decodable JPEG (its SOF dimensions) and, for the page, the size of the viewport it was laid out at (CSS px times devicePixelRatio; the asked WxH); exit 7 otherwise, 3 no picture from the page; --crop exits 7 hidden or covered, 2 absent",
+    verdict: "reads the written file back: on disk, a decodable JPEG (its SOF dimensions) and, for the page, the size of the viewport it was laid out at (CSS px times devicePixelRatio; the asked WxH); exit 7 otherwise, and exit 7 with the picture saved as <name>.UNPROVEN.jpg on the free camera at a view the last look did not prove (--ui: not asked, and says so); 3 no picture from the page; --crop exits 7 hidden or covered, 2 absent",
     detail: [
       "  node tools/theater.mjs shot <out.jpg> [<w>x<h>]          with a size: laid out at that viewport for this picture only;",
-      "                                                      the file is read back (a JPEG of the viewport's size) or exit 7",
+      "                                                      the file is read back (a JPEG of the viewport's size) or exit 7;",
+      "                                                      on the free camera, a view no look has proven is saved as",
+      "                                                      <name>.UNPROVEN.jpg (exit 7); --ui: a picture of the interface",
       "  node tools/theater.mjs shot <out.jpg> --crop <selector|ui name>   one element's rect (look ui:'s path): exit 7",
       "                                                      when it is hidden or covered at its center, 2 when absent",
       "  --with name=on|off[,...] (shot, record, clip, look): those layers for this capture only, read back",
@@ -107,14 +125,14 @@ export default [
       const mini = before?.find((l) => l.name === 'minimap')
       if (!mini) return { ok: false, detail: 'no minimap layer listed' }
       const flip = mini.on ? 'off' : 'on'
-      const r = await ctx.tool(['shot', path.join(os.tmpdir(), 'theater-drill-with.jpg'), '--with', `minimap=${flip}`])
+      const r = await ctx.tool(['shot', path.join(os.tmpdir(), 'theater-drill-with.jpg'), '--ui', '--with', `minimap=${flip}`])
       const after = await list()
       const ok = r.code === 0 && r.out.includes(`with: minimap ${flip} (read back)`) && /with: restored \d+ layers/.test(r.out) && after?.find((l) => l.name === 'minimap')?.on === mini.on
       if (!ok) return { ok, detail: `exit ${r.code}: ${r.last}` }
       const plain = path.join(os.tmpdir(), 'theater-drill-shot.jpg')
-      const sa = sizeOf(await ctx.tool(['shot', plain]), plain)
+      const sa = sizeOf(await ctx.tool(['shot', plain, '--ui']), plain)
       const sized = path.join(os.tmpdir(), 'theater-drill-shot-800.jpg')
-      const sb = sizeOf(await ctx.tool(['shot', sized, '800x600']), sized)
+      const sb = sizeOf(await ctx.tool(['shot', sized, '800x600', '--ui']), sized)
       // 800x600 CSS px at the page's device ratio: at least 800 wide, the same 4:3 shape (a pixel of rounding).
       const sizedOk = !sb.error && sb.width >= 800 && Math.abs(sb.width * 600 - sb.height * 800) <= 800
       if (sa.error || !sizedOk) return { ok: false, detail: `plain: ${sa.error ?? `${sa.width}x${sa.height}`}; 800x600: ${sb.error ?? `${sb.width}x${sb.height}`}` }

@@ -13,7 +13,7 @@ foreach ($i in 1, 2, 3) {
     node tools/theater.mjs eval "window.__it3dPerfToggles.retained = $on" | Out-Null
     Start-Sleep 2
     $n = "$Tag-$(if ($on -eq 'true') { 'on' } else { 'off' })$i"
-    node tools/theater.mjs shot "$d\$n.png" | Out-Null
+    node tools/theater.mjs shot "$d\$n.png" --ui | Out-Null
     $names += $n
   }
 }

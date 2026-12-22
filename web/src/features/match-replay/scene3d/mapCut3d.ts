@@ -19,6 +19,10 @@
  * minimap's cached picture and the environment probes, drawn from other cameras, would otherwise
  * be cut by it.
  *
+ * A HEIGHT CUT. A tool's look from above (`theater.mjs look --from above`) under a roof aims the
+ * same plane flat instead: the map over `above` (three's y) is cut away for that look. A script's
+ * `near` wins over it.
+ *
  * WHAT SEES IT. The scene pass draws the map with it, so the cut wall is not in the depth buffer:
  * ambient occlusion (`GtaoScenePass`) and depth of field (`dof3d`) read that depth and see no
  * wall. The outline's mask draws the players alone, into its own target. Shadows ignore it
@@ -68,10 +72,17 @@ export class MapCut3d {
 
   /**
    * aim points the plane at `camera`'s cut `near` (u, a depth along its view axis): normal the
-   * camera's forward, through `position + forward * near`. A null `near` rests it.
+   * camera's forward, through `position + forward * near`. A null `near` aims it flat at height
+   * `above` (what is over it is cut), or rests it without one.
    */
-  aim(camera: THREE.Camera, near: number | null): void {
-    if (near === null) { this.rest(); return }
+  aim(camera: THREE.Camera, near: number | null, above: number | null = null): void {
+    if (near === null) {
+      if (above === null) { this.rest(); return }
+      this.plane.normal.set(0, -1, 0)
+      this.plane.constant = above
+      this.aimed = true
+      return
+    }
     camera.getWorldDirection(this.forward)
     camera.getWorldPosition(this.point).addScaledVector(this.forward, near)
     this.plane.setFromNormalAndCoplanarPoint(this.forward, this.point)
@@ -85,9 +96,9 @@ export class MapCut3d {
     this.aimed = false
   }
 
-  /** during runs `draw` with the plane aimed at `camera`'s cut `near` (null: at rest), and rests it after. */
-  during<T>(camera: THREE.Camera, near: number | null, draw: () => T): T {
-    this.aim(camera, near)
+  /** during runs `draw` with the plane aimed at `camera`'s cut `near`, else at height `above` (both null: at rest), and rests it after. */
+  during<T>(camera: THREE.Camera, near: number | null, draw: () => T, above: number | null = null): T {
+    this.aim(camera, near, above)
     try { return draw() } finally { this.rest() }
   }
 }

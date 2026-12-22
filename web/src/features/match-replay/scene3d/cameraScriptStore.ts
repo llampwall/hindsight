@@ -62,7 +62,9 @@ export interface CameraScriptHost {
    */
   setFreePose?(pos: ScriptVec3, target: ScriptVec3): void
   /** `cameraLook3d`'s scene side (`ReplayScene3d.lookProbe`, `lookProject`, `lookShot`, `lookObject`); absent on hosts that cannot. */
-  lookProbe?(cam: ScriptVec3, target: ScriptVec3, points: readonly ScriptVec3[], vfovDeg?: number): LookProbe
+  lookProbe?(cam: ScriptVec3, target: ScriptVec3, points: readonly ScriptVec3[], vfovDeg?: number, above?: number | null): LookProbe
+  /** Hides the map over GAME height `z` for a look from above (`ReplayScene3d.cutAbove`); null shows it again. */
+  cutAbove?(z: number | null): void
   lookProject?(points: readonly ScriptVec3[]): { points: LookScreenPoint[]; width: number; height: number; vfov: number; aspect: number }
   lookShot?(index: number): { from: ScriptVec3; to: ScriptVec3 } | null
   /** A tool's free-camera lens (vertical deg, `ReplayScene3d.setLens`), null restores the FOV setting's; answers the drawn field. */
