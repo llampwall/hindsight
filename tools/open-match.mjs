@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
-// open-match.mjs <matchId> [--quality standard|high|saved] [--port 9333] [--timeout 900] [--stall 180] [--wait 30]
+// open-match.mjs <matchId> [--quality standard|high|saved] [--my-settings] [--port 9333] [--timeout 900] [--stall 180] [--wait 30]
 //
 // Opens a stored match in the running app over CDP and returns the moment it is ready, fails, or
 // stops moving. The page publishes where it is as `window.__it3dState` (web/src/lib/appState.ts);
@@ -7,6 +7,10 @@
 // other route is sent to the match at once, and a map's texture-quality choice is answered with
 // the quality asked for (tools/theater/qualityLib.mjs: Standard unless told otherwise, for this
 // open only; the setting saved in the app is not written). Every stage change prints one line, and a heartbeat prints every 15 s.
+//
+// Before the match opens, the app is put on the measuring settings (1080p, fov 104, nothing else
+// stored; tools/theater/defaultsLib.mjs), the player's own saved first. --my-settings opens on the
+// player's own instead.
 //
 // An id may be given by its start (tools/theater/idLib.mjs); one that names no match, or several, is
 // an error at once.
@@ -19,6 +23,7 @@
 import './theater/exitSafe.mjs'
 import { heavyGate } from './theater/heavyLib.mjs'
 import { MATCH_LIST, resolveId } from './theater/idLib.mjs'
+import { openSettings, settleSettings } from './theater/defaultsLib.mjs'
 import { matchHash, mustReopen, qualityAsk, qualityProof } from './theater/qualityLib.mjs'
 
 const args = process.argv.slice(2)
@@ -31,6 +36,8 @@ const word = (name) => {
   const i = args.indexOf(`--${name}`)
   return i >= 0 ? args[i + 1] ?? '' : null
 }
+// The settings the match opens on: the measuring ones, applied here, unless told otherwise (defaultsLib.mjs).
+const mode = openSettings(args.includes('--my-settings') ? 'player' : null)
 const ask = qualityAsk({ quality: word('quality'), prefer: word('prefer') })
 if (ask.error) {
   console.log(`FAIL ${ask.error}`)
@@ -40,7 +47,7 @@ const port = opt('port', 9333)
 const timeoutS = opt('timeout', 900)
 const stallS = opt('stall', 180)
 if (!matchId || !/^[0-9a-f-]+$/i.test(matchId)) {
-  console.error('usage: node tools/open-match.mjs <matchId> [--quality standard|high|saved] [--port 9333] [--timeout 900] [--stall 180]')
+  console.error('usage: node tools/open-match.mjs <matchId> [--quality standard|high|saved] [--my-settings] [--port 9333] [--timeout 900] [--stall 180]')
   process.exit(1)
 }
 
@@ -127,13 +134,15 @@ const describe = (s) => {
 // The page's clock at this open: the in-draw link count below is this open's alone (the page keeps
 // every open's records, and a count by match id alone grew with each reopen of one match).
 const since = await evaluate('performance.now()')
-const linksSince = typeof since === 'number' ? since : 0
+let linksSince = typeof since === 'number' ? since : 0
 let last = ''
 let lastBeat = Date.now()
 let lastNav = 0
 let lastAt = 0
 let lastMove = Date.now()
 let reopened = false
+let settled = false
+let target = matchHash(matchId, ask.want)
 for (;;) {
   const read = await evaluate('window.__it3dState ?? null')
   if (read === BUSY) {
@@ -156,10 +165,25 @@ for (;;) {
     console.log(`${secs()} s  still ${now}`)
     lastBeat = Date.now()
   }
+  if (s && !settled && s.setup !== 'running') {
+    settled = true
+    // The match may already be on its way, at an address with more in it than its id: kept over the page load.
+    const hash = s.route === 'match' && s.matchId === matchId ? await evaluate('location.hash') : null
+    const set = await settleSettings(evaluate, mode)
+    if (set.fail) done(set.code, `FAIL ${set.fail}`)
+    console.log(`${secs()} s  ${set.line}${set.changed ? ', applied now' : ''}`)
+    if (set.changed) {
+      if (typeof hash === 'string' && hash.startsWith(`#/matches/${matchId}`)) target = hash
+      linksSince = 0
+      lastMove = Date.now()
+      continue
+    }
+  }
   if (s) {
     if (!reopened && mustReopen(s, matchId, ask)) {
       console.log(`${secs()} s  the match is open at ${s.quality}: opening it again at ${ask.want}`)
       await evaluate(`location.hash = '#/'`)
+      target = matchHash(matchId, ask.want)
       reopened = true
       await new Promise((r) => setTimeout(r, 1000))
       continue
@@ -171,7 +195,7 @@ for (;;) {
       if (p.fail) done(p.code, `FAIL ${p.fail}`)
     }
     if (!onMatch && s.setup !== 'running' && Date.now() - lastNav > 3000) {
-      await evaluate(`location.hash = '${matchHash(matchId, ask.want)}'`)
+      await evaluate(`location.hash = ${JSON.stringify(target)}`)
       console.log(`${secs()} s  sent the page from ${s.route} to the match`)
       lastNav = Date.now()
     }
@@ -190,6 +214,8 @@ for (;;) {
       const p = qualityProof(s, ask)
       if (p.fail) done(p.code, `FAIL ${p.fail}`)
       if (p.note) console.log(`NOTE ${p.note}`)
+      const set = await settleSettings(evaluate, 'keep', { waitMs: 5000 })
+      console.log(set.line ?? `SETTINGS unknown: ${set.fail}`)
       done(0, `READY ${matchId} after ${secs()} s${s.quality ? ` at ${s.quality}` : ''}`)
     }
     if (onMatch && s.match?.stage === 'error') done(2, `FAIL ${s.match.message} (after ${secs()} s)`)

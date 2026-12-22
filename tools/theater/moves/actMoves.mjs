@@ -44,7 +44,7 @@ async function until(cdp, expr, want) {
 }
 
 function freezesSinceMark(ctx) {
-  const r = spawnSync(process.execPath, [ctx.toolPath, 'freezes', '--since', 'mark'], { encoding: 'utf8', windowsHide: true, timeout: 30000 })
+  const r = spawnSync(process.execPath, [ctx.toolPath, 'freezes', '--since', 'mark', '--current-settings'], { encoding: 'utf8', windowsHide: true, timeout: 30000 })
   return `${r.stdout ?? ''}${r.stderr ?? ''}`.trim()
 }
 
