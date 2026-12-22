@@ -17,6 +17,8 @@ package main
 //     it beating while the main window is minimized;
 //   - the PC sleeping: a watch tick that comes more than gpuTickGap late (the host itself did
 //     not run) restarts the count from that tick;
+//   - the page computing for a long time: its main thread's CPU time tells it from a page waiting
+//     on the GPU (mainThreadLoad), and the count starts again;
 //   - a debugger paused over the dev port: not told apart from a hang. Nothing on this machine
 //     pauses the page (theater.mjs logpoint never pauses), the relaunch guard bounds a wrong fire
 //     to one window recreation in gpuRelaunchEvery, and IT3D_GPU_HEARTBEAT=0 turns the watch off
@@ -28,8 +30,10 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -128,54 +132,101 @@ func startGpuHeartbeatWatch() {
 	})
 }
 
-// onGpuSilence logs the fire and ends the app's own GPU process, unless the relaunch guard would
-// refuse the recovery.
+// restart counts the silence anew from now, still armed: the page was only busy.
+func (h *gpuHeartbeat) restart(now time.Time) {
+	h.mu.Lock()
+	h.armed, h.last = true, now
+	h.mu.Unlock()
+}
+
+// beatSince reports whether the page beat after t.
+func (h *gpuHeartbeat) beatSince(t time.Time) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.last.After(t)
+}
+
+// appGpuStuck: a GPU process of this app outlived its end. No window opens again in this run.
+var appGpuStuck atomic.Bool
+
+// appWindowGiveUp hides the app window and ends its loop, whatever the page is doing (nil with no
+// window); openWindowApp then tells the user.
+var appWindowGiveUp atomic.Pointer[func()]
+
+// onGpuSilence logs the fire and ends the app's own GPU process, after writing a dump of it, unless
+// the page is only busy computing or the relaunch guard would refuse the recovery. A GPU process
+// that outlives its end closes the window.
 func onGpuSilence(now time.Time, s gpuSilence) {
 	line := fmt.Sprintf("app window: GPU heartbeat silent %.1f s (match %s, %.0f s after ready, driver %s)",
 		s.silence.Seconds(), s.matchID, s.sinceReady.Seconds(), displayDriverVersions())
+	browsers := webviewBrowserPIDs()
+	if len(browsers) == 0 {
+		log.Printf("%s; no WebView2 browser process of this app", line)
+		return
+	}
+	// A long script silences the beat as well as a hang does: five healthy GPU processes were most
+	// likely ended under one on 2026-12-21.
+	renderers, _ := webviewChildren(browsers, "renderer")
+	load, known := mainThreadLoad(renderers, pageBusyWindow)
+	if appGpuHeartbeat.beatSince(now) {
+		log.Printf("%s; the page answers again, so the GPU process is left alone", line)
+		return
+	}
+	if known && load >= pageBusyShare {
+		log.Printf("%s; the page is busy computing (its main thread ran %.0f%% of %s), so the GPU process is left alone", line, 100*load, pageBusyWindow)
+		appGpuHeartbeat.restart(time.Now().Round(0))
+		return
+	}
+	line += fmt.Sprintf("; the page's main thread ran %.0f%% of %s (read: %v)", 100*load, pageBusyWindow, known)
 	if !appGpuRelaunchGuard.wouldAllow(now) {
 		log.Printf("%s; a relaunch ran within %s, so the GPU process is left alone (Chromium's watchdog ends it)", line, gpuRelaunchEvery)
 		return
 	}
-	pid, err := endOwnGpuProcess()
-	if err != nil {
-		log.Printf("%s; ending the GPU process failed: %v", line, err)
+	pids, err := webviewChildren(browsers, "gpu-process")
+	if err != nil || len(pids) == 0 {
+		log.Printf("%s; no GPU process under the app's WebView2 browser processes %v (%v)", line, browsers, err)
 		return
 	}
-	log.Printf("%s; ended the app's GPU process %d", line, pid)
+	pid := pids[0]
+	log.Printf("%s; writing a dump of the app's GPU process %d, then ending it", line, pid)
+	if dir, err := appWindowDataDirNow(); err != nil {
+		log.Printf("app window: no dump of GPU process %d: %v", pid, err)
+	} else if path, err := dumpProcess(pid, filepath.Join(dir, logsDirName(), "gpu-hangs"), gpuDumpsKept, gpuDumpLimit, now); err != nil {
+		log.Printf("app window: no dump of GPU process %d: %v", pid, err)
+	} else {
+		log.Printf("app window: GPU process %d dumped to %s", pid, filepath.Base(path))
+	}
+	gone, err := endProcess(pid, gpuEndWait)
+	switch {
+	case err != nil:
+		log.Printf("app window: ending GPU process %d failed: %v", pid, err)
+	case gone:
+		log.Printf("app window: ended the app's GPU process %d", pid)
+	default:
+		gpuProcessStuck([]uint32{pid})
+	}
 }
 
-// endOwnGpuProcess ends the GPU process of this app's WebView2: a msedgewebview2.exe with
-// --type=gpu-process whose parent is one of this process's own WebView2 browser processes.
-func endOwnGpuProcess() (uint32, error) {
-	browsers := webviewBrowserPIDs()
-	if len(browsers) == 0 {
-		return 0, fmt.Errorf("no WebView2 browser process of this app")
+// gpuProcessStuck: the GPU process is still there after its end. The window closes for good.
+func gpuProcessStuck(pids []uint32) {
+	appGpuStuck.Store(true)
+	log.Printf("app window: GPU process %v still there %s after its end; closing the app, the PC needs a restart", pids, gpuEndWait)
+	if giveUp := appWindowGiveUp.Load(); giveUp != nil {
+		(*giveUp)()
 	}
-	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+}
+
+// endProcess ends a process and reports whether it was gone within `limit`.
+func endProcess(pid uint32, limit time.Duration) (gone bool, err error) {
+	h, err := windows.OpenProcess(windows.PROCESS_TERMINATE|windows.SYNCHRONIZE, false, pid)
 	if err != nil {
-		return 0, err
+		return false, err
 	}
-	defer windows.CloseHandle(snap)
-	var e windows.ProcessEntry32
-	e.Size = uint32(unsafe.Sizeof(e))
-	for err = windows.Process32First(snap, &e); err == nil; err = windows.Process32Next(snap, &e) {
-		if !containsPID(browsers, e.ParentProcessID) || !strings.EqualFold(windows.UTF16ToString(e.ExeFile[:]), "msedgewebview2.exe") {
-			continue
-		}
-		h, oerr := windows.OpenProcess(windows.PROCESS_TERMINATE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, e.ProcessID)
-		if oerr != nil {
-			continue
-		}
-		cmd, cerr := processCommandLine(h)
-		if cerr == nil && strings.Contains(cmd, "--type=gpu-process") {
-			terr := windows.TerminateProcess(h, 1)
-			windows.CloseHandle(h)
-			return e.ProcessID, terr
-		}
-		windows.CloseHandle(h)
+	defer windows.CloseHandle(h)
+	if err := windows.TerminateProcess(h, 1); err != nil {
+		return false, err
 	}
-	return 0, fmt.Errorf("no GPU process under the app's WebView2 browser processes %v", browsers)
+	return len(processesGone(map[uint32]windows.Handle{pid: h}, limit)) == 0, nil
 }
 
 // processCommandLine reads a process's command line (NtQueryInformationProcess,
