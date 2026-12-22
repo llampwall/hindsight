@@ -113,7 +113,8 @@ export function updateVisibleMatrices(root: THREE.Object3D, force: boolean): voi
 
 /** The walk's number: an object visited by walk n carries it (`reached`). */
 let walk = 0
-const reached = new WeakMap<THREE.Object3D, number>()
+const REACHED = Symbol('it3dWalkReached')
+type Walked = THREE.Object3D & { [REACHED]?: number }
 /** The skeletons of the visible skinned meshes the walk met. */
 const skeletons = new Set<THREE.Skeleton>()
 
@@ -180,7 +181,7 @@ function refreshedNow(o: THREE.Object3D): boolean {
 
 /** passRig: `o` (a refreshed rig's root or one of its bones) keeps its world matrix; its bones likewise, the rest is visited forced. */
 function passRig(o: THREE.Object3D): void {
-  reached.set(o, walk)
+  ;(o as Walked)[REACHED] = walk
   o.matrixWorldNeedsUpdate = false
   const children = o.children
   for (let i = 0; i < children.length; i++) {
@@ -198,7 +199,7 @@ function visit(o: THREE.Object3D, force: boolean): void {
     passRig(o)
     return
   }
-  reached.set(o, walk)
+  ;(o as Walked)[REACHED] = walk
   if (o.matrixAutoUpdate) o.updateMatrix()
   if (o.matrixWorldNeedsUpdate || force) {
     if (o.matrixWorldAutoUpdate) {
@@ -223,7 +224,7 @@ function visit(o: THREE.Object3D, force: boolean): void {
  * world matrix the mesh had at its last full walk, so the mesh is drawn moved by however far it has
  * moved since: the first-person rig, which follows the camera, left the view (2026-11-23).
  */
-export function bindInverse(m: THREE.SkinnedMesh): void {
+function bindInverse(m: THREE.SkinnedMesh): void {
   if (m.bindMode === THREE.AttachedBindMode) m.bindMatrixInverse.copy(m.matrixWorld).invert()
   else m.bindMatrixInverse.copy(m.bindMatrix).invert()
 }
@@ -233,16 +234,16 @@ const chain: THREE.Object3D[] = []
 /** reachBones brings up to date the skeleton's bones the walk did not reach, with their parents. */
 function reachBones(s: THREE.Skeleton): void {
   for (const bone of s.bones) {
-    if (!bone || reached.get(bone) === walk) continue
+    if (!bone || (bone as Walked)[REACHED] === walk) continue
     chain.length = 0
-    for (let o: THREE.Object3D | null = bone; o && reached.get(o) !== walk; o = o.parent) chain.push(o)
+    for (let o: THREE.Object3D | null = bone; o && (o as Walked)[REACHED] !== walk; o = o.parent) chain.push(o)
     for (let i = chain.length - 1; i >= 0; i--) {
       const o = chain[i]
       if (o.matrixAutoUpdate) o.updateMatrix()
       if (o.parent === null) o.matrixWorld.copy(o.matrix)
       else o.matrixWorld.multiplyMatrices(o.parent.matrixWorld, o.matrix)
       o.matrixWorldNeedsUpdate = false
-      reached.set(o, walk)
+      ;(o as Walked)[REACHED] = walk
     }
   }
 }

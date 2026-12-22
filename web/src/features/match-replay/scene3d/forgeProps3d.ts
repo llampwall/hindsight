@@ -63,6 +63,7 @@ import type { ReplayWeaponPadReady } from '@/lib/replay/replayNormalize'
 
 import { dispenserGrenadeAlive, type DispenserGrenade } from '../model/dispenserGrenades'
 import { padOccupancyAt, padRespawnAt, padStateAt } from '../model/weaponPadTime'
+import { hideBareBones } from './bareBones3d'
 import { addPickupOutline, releasePickupOutline } from './itemOutline3d'
 import { assignPlayerProbes } from './playerProbe3d'
 import { carrySourceGlow, lightCopyMaterials, modelCenter, type PoolLight } from './weaponModels3d'
@@ -526,6 +527,9 @@ export class ForgeProps3d {
       p.home?.updateWorldMatrix(true, false)
       this.group.attach(p.node)
       p.node.updateMatrixWorld(true)
+      // The joints nothing hangs from leave the draws' walks (Live Fire: 483 shown joints, five walks
+      // a frame); a grenade put on one shows it again (`bareBones3d`).
+      hideBareBones(p.node)
     }
     // Frozen like the layer it came from (`freezeStatic`): every change of a prop's pose or
     // grenades updates that prop's own world matrices (`update`, `ensureGrenades`), so the
