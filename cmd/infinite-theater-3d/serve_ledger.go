@@ -547,6 +547,9 @@ func (b *ledgerBuilder) shots() {
 		if s.Vehicle != nil {
 			facts["vehicle"] = *s.Vehicle
 		}
+		if s.SecondBarrel { // the weapon's other firing mode (schema 160)
+			facts["secondBarrel"] = true
+		}
 		e := b.add(fmt.Sprintf("shot/%d", i), "shot", s.T, b.player(s.Slot, s.T), nil, b.weaponKey(s.Weapon), facts)
 		e.Pos = b.ground(s.X, s.Y, b.slotTracks[s.Slot], s.T)
 	}
