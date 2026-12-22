@@ -22,6 +22,7 @@ import { surfaceModelBytes } from './sessionResourceBytes3d'
 export const sessionAssetCache = new SessionCache3d(DEFAULT_CACHE_CAP_BYTES, 'it3d:session-cache')
 
 /** The map's key; with level trial rows set (`levelOverrides3d`), tagged by them, so a changed trial rebuilds the map. */
+/** (`meshPath` here and below: the map file's own address, `mapFileAddress`, shared by every match on the map.) */
 export const mapModelKey = (meshPath: string): string => {
   const trial = levelTrialSignature()
   return trial ? `map:${meshPath}#trial-${trial}` : `map:${meshPath}`

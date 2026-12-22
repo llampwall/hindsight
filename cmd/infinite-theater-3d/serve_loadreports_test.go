@@ -195,12 +195,19 @@ func TestLoadReportsLabelARepeatOpenAndARebuild(t *testing.T) {
 	if err := os.WriteFile(l.setup, []byte(steps), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	line, err := l.finish([]byte(`{"id":"b","outcome":"stalled:variant-prepare","mapName":"Recharge","totalMs":1000,"sessionLoad":2,"mapSeenInSession":true}`))
+	line, err := l.finish([]byte(`{"id":"b","outcome":"stalled:variant-prepare","mapName":"Recharge","totalMs":1000,"sessionLoad":2,"mapSeenInSession":true,"mapReused":true}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if line.Label != "Recharge · after rebuild: weapons · map in the session's cache · stalled:variant-prepare" {
 		t.Fatalf("label %q", line.Label)
+	}
+	line, err = l.finish([]byte(`{"id":"c","outcome":"ready","mapName":"Recharge","totalMs":1000,"sessionLoad":3,"mapSeenInSession":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(line.Label, "map loaded again") {
+		t.Fatalf("label %q, want the map loaded again", line.Label)
 	}
 }
 

@@ -848,7 +848,7 @@ func serveRevalidated(w http.ResponseWriter, r *http.Request, name string, f *os
 	var mod time.Time
 	if st, err := f.Stat(); err == nil {
 		mod = st.ModTime()
-		w.Header().Set("ETag", fmt.Sprintf(`"%x-%x"`, st.Size(), mod.UnixNano()))
+		w.Header().Set("ETag", `"`+fileTag(st)+`"`)
 	}
 	w.Header().Set("Cache-Control", "no-cache")
 	http.ServeContent(w, r, name, mod, f)

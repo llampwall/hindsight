@@ -194,6 +194,8 @@ export class LoadProfile3d {
       phases: phaseSeconds(report.phasesMs),
       phasesAtMs: report.phasesMs,
       mapMb: report.mapMb,
+      // Nothing downloaded for the map of a ready load: the session cache had it.
+      mapReused: this.readyAt !== null && report.mapMb === 0,
       variantMb: report.variantMb,
       sessionLoad: this.sessionLoad,
       mapSeenInSession: this.mapSeenInSession,
