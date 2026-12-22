@@ -32,7 +32,7 @@ const (
 	overFor     = 9 * time.Second  // over a limit this long before it is an alert
 	clearFor    = 30 * time.Second // back under it this long before it can alert again
 	stuckAfter  = 10 * time.Second
-	forgetAfter = 6 * time.Hour // how long an ended process still explains its children
+	forgetAfter = time.Hour // how long an ended process still explains its children
 	keepDays    = 14
 	gb          = 1 << 30
 )
@@ -63,7 +63,10 @@ type reading struct {
 // already exited still leads to its session.
 type known struct {
 	proc
-	cmd     string
+	app     bool   // a WebView2 process on the app's own profile
+	unread  bool   // a WebView2 process whose command line Windows would not say
+	script  string // the script its command line names
+	tree    string // the worktree its command line names
 	session string
 	top     string
 	seen    time.Time
@@ -73,6 +76,7 @@ type watcher struct {
 	know     map[int]*known
 	sessions map[int]string // a session's PID and name
 	suspects map[int]time.Time
+	tried    map[int]time.Time // leftovers told to end: never told twice
 	ended    map[int]endedProc
 	limits   map[string]*limitState
 	cmdOf    func(pid int) string
@@ -89,19 +93,17 @@ type limitState struct {
 }
 
 func newWatcher(cmdOf func(int) string) *watcher {
-	return &watcher{know: map[int]*known{}, sessions: map[int]string{}, suspects: map[int]time.Time{}, ended: map[int]endedProc{},
+	return &watcher{know: map[int]*known{}, sessions: map[int]string{}, suspects: map[int]time.Time{}, tried: map[int]time.Time{}, ended: map[int]endedProc{},
 		limits: map[string]*limitState{}, cmdOf: cmdOf}
 }
 
-func sameStart(a, b time.Time) bool {
-	d := a.Sub(b)
-	return d < 1500*time.Millisecond && d > -1500*time.Millisecond
-}
+// sameStart: every start time here is the same field of the same kernel record, so it is exact.
+func sameStart(a, b time.Time) bool { return a.Equal(b) }
 
 // parent is the process that started k, or nil: never seen, or its PID now belongs to a younger one.
 func (w *watcher) parent(k *known) *known {
 	p := w.know[k.PPID]
-	if p == nil || p.PID == k.PID || p.Start.After(k.Start.Add(1500*time.Millisecond)) {
+	if p == nil || p.PID == k.PID || p.Start.After(k.Start) {
 		return nil
 	}
 	return p
@@ -111,6 +113,18 @@ var shells = regexp.MustCompile(`(?i)^(explorer|services|wininit|winlogon|svchos
 var script = regexp.MustCompile(`(?i)[\w.-]+\.(m?js|cjs|ts|py|ps1|cmd|bat)\b`)
 var worktree = regexp.MustCompile(`(?i)\\\.worktrees\\([^\\"' ]+)`)
 
+// read keeps what a command line says and not the line, which can be 64 KB.
+func (k *known) read(cmd string) {
+	if isWebView(k.Name) {
+		k.app, k.unread = profile.MatchString(cmd), cmd == ""
+	}
+	short := func(s string) string { return strings.Clone(s[:min(len(s), 128)]) }
+	k.script = short(script.FindString(cmd))
+	if m := worktree.FindStringSubmatch(cmd); m != nil {
+		k.tree = short(m[1])
+	}
+}
+
 // learn takes in a reading: who is new, whose child it is, and so which session it belongs to.
 func (w *watcher) learn(r *reading) {
 	byPID := map[int]bool{}
@@ -119,7 +133,8 @@ func (w *watcher) learn(r *reading) {
 		byPID[p.PID] = true
 		k := w.know[p.PID]
 		if k == nil || !sameStart(k.Start, p.Start) {
-			k = &known{proc: p, cmd: w.cmdOf(p.PID)}
+			k = &known{proc: p}
+			k.read(w.cmdOf(p.PID))
 			w.know[p.PID] = k
 			fresh = append(fresh, k)
 		}
@@ -167,8 +182,8 @@ func (w *watcher) place(k *known) {
 	switch {
 	case up == nil && !shells.MatchString(k.Name):
 		what := k.Name
-		if m := script.FindString(k.cmd); m != "" {
-			what += " " + m
+		if k.script != "" {
+			what += " " + k.script
 		}
 		k.top = fmt.Sprintf("%s %d, its parent is gone", what, k.PID)
 	case up == nil || shells.MatchString(up.Name):
@@ -188,8 +203,8 @@ func (w *watcher) who(pid int) string {
 	if name == "" {
 		name = k.top
 	}
-	if m := worktree.FindStringSubmatch(k.cmd); m != nil {
-		name += " in " + m[1]
+	if k.tree != "" {
+		name += " in " + k.tree
 	}
 	return name
 }
@@ -199,22 +214,27 @@ var profile = regexp.MustCompile(`(?i)\\infinite-theater-3d\\webview2`)
 func isWebView(name string) bool { return strings.EqualFold(name, "msedgewebview2.exe") }
 
 // leftovers are the app's WebView2 processes whose app is gone: the parent chain ends in a process
-// that is not running. A living parent under any name keeps them.
-func (w *watcher) leftovers(r *reading) []proc {
+// that is not running. A living parent under any name keeps them. Two copies of the app on one
+// profile share one browser, whose parent is whichever started first, so while any copy runs a
+// missing parent proves nothing and there are no leftovers.
+func (w *watcher) leftovers(r *reading, hasEnded func(proc) bool) []proc {
 	live := map[int]proc{}
 	for _, p := range r.Procs {
+		if isHost(p.Name) && !hasEnded(p) {
+			return nil
+		}
 		live[p.PID] = p
 	}
 	out := []proc{}
 	for _, p := range r.Procs {
 		k := w.know[p.PID]
-		if !isWebView(p.Name) || k == nil || !profile.MatchString(k.cmd) {
+		if k == nil || !k.app || hasEnded(p) {
 			continue
 		}
 		top := p
 		for i := 0; i < 64 && isWebView(top.Name); i++ {
 			up, ok := live[top.PPID]
-			if !ok || up.PID == top.PID || up.Start.After(top.Start.Add(1500*time.Millisecond)) {
+			if !ok || up.PID == top.PID || up.Start.After(top.Start) {
 				out = append(out, p)
 				break
 			}
@@ -224,26 +244,31 @@ func (w *watcher) leftovers(r *reading) []proc {
 	return out
 }
 
-// dueLeftovers are the leftovers that were leftovers in the reading before too.
-func (w *watcher) dueLeftovers(r *reading) []proc {
+// dueLeftovers are the leftovers that were leftovers in the reading before too, each only once.
+func (w *watcher) dueLeftovers(r *reading, hasEnded func(proc) bool) []proc {
 	now := map[int]time.Time{}
 	due := []proc{}
-	for _, p := range w.leftovers(r) {
+	for _, p := range w.leftovers(r, hasEnded) {
+		if was, ok := w.tried[p.PID]; ok && sameStart(was, p.Start) {
+			continue
+		}
 		now[p.PID] = p.Start
 		if was, ok := w.suspects[p.PID]; ok && sameStart(was, p.Start) {
 			due = append(due, p)
+			w.tried[p.PID] = p.Start
 		}
 	}
 	w.suspects = now
 	return due
 }
 
-// stuck are the app processes that ended (`hasEnded`) stuckAfter ago and are still listed. `news`
+// stuck are the app's processes (or a WebView2 nobody can read) that ended (`hasEnded`) stuckAfter ago and are still listed. `news`
 // are the ones not told before.
 func (w *watcher) stuck(r *reading, hasEnded func(proc) bool) (all, news []proc) {
 	now := map[int]endedProc{}
 	for _, p := range r.Procs {
-		if !(isWebView(p.Name) || isHost(p.Name)) || !hasEnded(p) {
+		k := w.know[p.PID]
+		if !(isHost(p.Name) || (k != nil && (k.app || k.unread))) || !hasEnded(p) {
 			continue
 		}
 		e, ok := w.ended[p.PID]
@@ -263,7 +288,8 @@ func (w *watcher) stuck(r *reading, hasEnded func(proc) bool) (all, news []proc)
 	return all, news
 }
 
-var host = regexp.MustCompile(`(?i)^(hindsight|installation-08)(-broadcast)?\.exe$`)
+// host is the app's own program under any name a build of it has had, as HOST in heavyLib.mjs.
+var host = regexp.MustCompile(`(?i)^(hindsight|installation-08|infinite-theater-3d)`)
 
 func isHost(name string) bool { return host.MatchString(name) }
 
@@ -319,6 +345,28 @@ func checks(r *reading) []limitCheck {
 			func(p proc) float64 { return float64(r.VideoBy[p.PID]) / gb }, " GB"})
 	}
 	return out
+}
+
+// explained says whether the low video memory comes from what the lock's holder runs, or from the
+// one app that is open: without theirs there would be enough. Two open apps explain nothing.
+func (w *watcher) explained(r *reading, holder string) bool {
+	apps, app, held := 0, int64(0), int64(0)
+	for _, p := range r.Procs {
+		k := w.know[p.PID]
+		switch {
+		case isHost(p.Name):
+			apps++
+			app += r.VideoBy[p.PID]
+		case k != nil && k.app:
+			app += r.VideoBy[p.PID]
+		case k != nil && holder != "" && k.session == holder:
+			held += r.VideoBy[p.PID]
+		}
+	}
+	if apps == 1 {
+		held += app
+	}
+	return r.VideoAll-r.VideoUsed+held >= min(limitVideoGB*gb, r.VideoAll/2)
 }
 
 // share is one owner's part of the load.

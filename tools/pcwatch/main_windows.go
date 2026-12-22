@@ -107,13 +107,13 @@ func run(dir, lockFile, sessionsDir string) {
 			r.VideoUsed, r.VideoAll, r.VideoBy = video.Used, video.Total, video.By
 		}
 
-		lock := lockLine(lockFile, last)
+		lock, holder := lockLine(lockFile, last)
 		if lock != lastLock {
 			out.say("LOCK %s", lock)
 			lastLock = lock
 		}
 		if !first { // the first has nothing to measure each process against
-			out.say("%s", w.line(r, lock))
+			out.load("%s", w.line(r, lock))
 		}
 		active := []string{}
 		if videoErr != nil {
@@ -125,6 +125,13 @@ func run(dir, lockFile, sessionsDir string) {
 		}
 		videoBad = videoErr != nil
 		for _, c := range checks(r) {
+			if c.name == "video" {
+				mine := c.over && w.explained(r, holder)
+				if news, _ := w.crossed("video, explained", mine, r.At); news {
+					out.say("OVER %s, from the open app or the lock's holder: %s", c.text, w.offenders(r, c))
+				}
+				c.over = c.over && !mine
+			}
 			alert, on := w.crossed(c.name, c.over, r.At)
 			if alert {
 				out.say("ALERT %s: %s", c.text, w.offenders(r, c))
@@ -133,8 +140,10 @@ func run(dir, lockFile, sessionsDir string) {
 				active = append(active, c.text+": "+w.offenders(r, c))
 			}
 		}
-		for _, p := range w.dueLeftovers(r) {
-			if err := end(p); err != nil {
+		for _, p := range w.dueLeftovers(r, hasEnded) {
+			if appStarted() {
+				out.say("WARN leftover %s %d left alone: the app has started since", p.Name, p.PID)
+			} else if err := end(p); err != nil {
 				out.say("WARN leftover %s %d not stopped: %v", p.Name, p.PID, err)
 			} else {
 				out.say("STOPPED a leftover: %s %d, its app was gone (%s)", p.Name, p.PID, w.who(p.PID))
@@ -156,8 +165,19 @@ func stuckText(p proc, r *reading) string {
 	return fmt.Sprintf("STUCK %s %d has ended but is still there (%d handles, %s video memory): only a restart of the PC clears it, start nothing", p.Name, p.PID, p.Handles, gbs(r.VideoBy[p.PID]))
 }
 
-// lockLine is who holds the heavy-job lock (heavyLib.mjs writes the file).
-func lockLine(file string, live map[int]proc) string {
+// appStarted looks once more, right before a leftover is ended.
+func appStarted() bool {
+	ps, err := processes()
+	for _, p := range ps {
+		if isHost(p.Name) && !hasEnded(p) {
+			return true
+		}
+	}
+	return err != nil
+}
+
+// lockLine is who holds the heavy-job lock (heavyLib.mjs writes the file), and the holder's name.
+func lockLine(file string, live map[int]proc) (line, holder string) {
 	var l struct {
 		Token, Lane, What string
 		PID               int
@@ -166,7 +186,7 @@ func lockLine(file string, live map[int]proc) string {
 	}
 	b, err := os.ReadFile(file)
 	if err != nil || json.Unmarshal(b, &l) != nil || l.Token == "" || (l.Until != nil && time.Now().After(*l.Until)) {
-		return "free"
+		return "free", ""
 	}
 	_, held := live[l.PID]
 	if l.Job != nil && !held {
@@ -176,9 +196,9 @@ func lockLine(file string, live map[int]proc) string {
 		}
 	}
 	if !held {
-		return "free, the last job CRASHED or was killed without giving it back: " + l.Lane + " (" + l.What + ")"
+		return "free, the last job CRASHED or was killed without giving it back: " + l.Lane + " (" + l.What + ")", ""
 	}
-	return l.Lane + " (" + l.What + ")"
+	return l.Lane + " (" + l.What + ")", l.Lane
 }
 
 // sessionNames are the PIDs of the running Claude Code sessions and what each is called.
@@ -206,10 +226,16 @@ func writeJSON(file string, v any) {
 	}
 }
 
-// logFile is one plain text file per day; the ones past keepDays go when a new day starts.
+// logFile is one plain text file per day; the ones past keepDays go when a new day starts. A day is
+// about 9 MB; past loadCap it takes events only, past dayCap nothing.
 type logFile struct{ dir, day string }
 
-func (l *logFile) say(format string, args ...any) {
+const loadCap, dayCap = 24 << 20, 32 << 20
+
+func (l *logFile) say(format string, args ...any)  { l.write(dayCap, format, args...) }
+func (l *logFile) load(format string, args ...any) { l.write(loadCap, format, args...) }
+
+func (l *logFile) write(limit int64, format string, args ...any) {
 	now := time.Now()
 	if day := now.Format("2006-01-02"); day != l.day {
 		l.day = day
@@ -226,6 +252,9 @@ func (l *logFile) say(format string, args ...any) {
 		return
 	}
 	defer f.Close()
+	if s, err := f.Stat(); err != nil || s.Size() > limit {
+		return
+	}
 	text := strings.ReplaceAll(fmt.Sprintf(format, args...), "\n", " ")
 	fmt.Fprintf(f, "%s  %s\n", now.Format("15:04:05"), text)
 }
@@ -300,14 +329,19 @@ func commandLine(pid int) string {
 
 // hasEnded says whether a process that is still listed has already ended.
 func hasEnded(p proc) bool {
-	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(p.PID))
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.SYNCHRONIZE, false, uint32(p.PID))
 	if err != nil {
 		return errors.Is(err, windows.ERROR_INVALID_PARAMETER) // no such process, says Windows, and yet it is listed
 	}
 	defer windows.CloseHandle(h)
 	var code uint32
 	const stillActive = 259
-	return windows.GetExitCodeProcess(h, &code) == nil && code != stillActive
+	if windows.GetExitCodeProcess(h, &code) == nil && code != stillActive {
+		return true
+	}
+	// 259 can also be the code it ended with: an ended process is signaled.
+	s, err := windows.WaitForSingleObject(h, 0)
+	return err == nil && s == windows.WAIT_OBJECT_0
 }
 
 // end stops exactly this process: the start time is read through the handle that is then ended.
@@ -341,17 +375,28 @@ type gpu struct {
 	lines chan string
 	gone  chan struct{}
 	hung  bool
+	again time.Time // after a failure, no new child before this
+	why   error
 }
 
-const gpuLimit = 3 * time.Second
+const (
+	gpuLimit = 3 * time.Second
+	gpuRest  = time.Minute
+)
 
 // errDied is a child that ended by itself, which is not a driver that hangs.
 var errDied = errors.New("the graphics reader ended")
 
 func (g *gpu) read() (videoMemory, error) {
+	if time.Now().Before(g.again) {
+		return videoMemory{}, g.why
+	}
 	v, err := g.ask()
 	if errors.Is(err, errDied) {
-		v, err = g.ask() // a new child
+		v, err = g.ask() // a new child, once
+	}
+	if err != nil && g.cmd == nil {
+		g.again, g.why = time.Now().Add(gpuRest), err
 	}
 	return v, err
 }

@@ -41,8 +41,9 @@ async function start(dir) {
   fs.rmSync(path.join(dir, 'stop'), { force: true })
   const had = aliveIn(dir)
   if (had) { console.log(`already watching, PID ${had.pid}`); return 0 }
-  // Detached so it outlives this command; it and its child are programs without a console.
-  spawn(exeOf(dir), [], { detached: true, stdio: 'ignore', cwd: dir }).unref()
+  // Detached so it outlives this command. That is safe here only because the watcher is built without
+  // a console (-H=windowsgui) and starts its one child with CREATE_NO_WINDOW.
+  spawn(exeOf(dir), [], { detached: true, windowsHide: true, stdio: 'ignore', cwd: dir }).unref()
   const now = await until(() => aliveIn(dir), 15000)
   console.log(now ? `watching, PID ${now.pid}; log: ${dir}` : 'FAIL the watcher did not write a reading in 15 s')
   return now ? 0 : 2

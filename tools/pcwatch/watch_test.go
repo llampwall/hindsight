@@ -29,6 +29,8 @@ func read(sec float64, ps ...proc) *reading {
 	return &reading{At: at(sec), MemFree: 40 * gb, MemTotal: 64 * gb, VideoAll: 16 * gb, VideoOK: true, VideoBy: map[int]int64{}, Procs: ps}
 }
 
+func running(proc) bool { return false }
+
 func pids(ps []proc) (out []int) {
 	for _, x := range ps {
 		out = append(out, x.PID)
@@ -114,24 +116,26 @@ func TestLeftoversAreOnlyTheAppsWhoseAppIsGone(t *testing.T) {
 		w := watching(cmds)
 		r := read(100, c.ps...)
 		w.learn(r)
-		if got := pids(w.leftovers(r)); !same(got, c.want) {
+		if got := pids(w.leftovers(r, running)); !same(got, c.want) {
 			t.Errorf("%s: %v, want %v", c.name, got, c.want)
 		}
-		if got := w.dueLeftovers(r); len(got) != 0 {
+		if got := w.dueLeftovers(r, running); len(got) != 0 {
 			t.Errorf("%s: stopped on one reading: %v", c.name, pids(got))
 		}
-		if got := pids(w.dueLeftovers(r)); !same(got, c.want) {
+		if got := pids(w.dueLeftovers(r, running)); !same(got, c.want) {
 			t.Errorf("%s, second reading: %v, want %v", c.name, got, c.want)
 		}
 	}
 }
 
 func TestStuckIsToldOnceAfterItsTime(t *testing.T) {
-	w := watching(nil)
-	gone := func(x proc) bool { return x.PID == 11 }
+	// 11 is the app's, 14 another program's; both have ended.
+	w := watching(map[int]string{11: appProfile, 12: appProfile, 14: `--user-data-dir="C:\u\Other\EBWebView"`})
+	gone := func(x proc) bool { return x.PID == 11 || x.PID == 14 }
 	told := 0
 	for s := 0.0; s <= 30; s += 3 {
-		r := read(s, p(11, 1, "msedgewebview2.exe", 0), p(12, 1, "msedgewebview2.exe", 0), p(13, 1, "node.exe", 0))
+		r := read(s, p(11, 1, "msedgewebview2.exe", 0), p(12, 1, "msedgewebview2.exe", 0), p(13, 1, "node.exe", 0), p(14, 1, "msedgewebview2.exe", 0))
+		w.learn(r)
 		all, news := w.stuck(r, gone)
 		told += len(news)
 		if want := s >= stuckAfter.Seconds(); (len(all) == 1) != want {
@@ -188,5 +192,77 @@ func TestTheLogNamesOwnersAndOffenders(t *testing.T) {
 	}
 	if got := w.offenders(r, c[0]); got != "node.exe 11 30.0% (lane-a); node.exe 12 25.0% (lane-a); python.exe 20 20.0% (python.exe 20, its parent is gone)" {
 		t.Errorf("offenders: %s", got)
+	}
+}
+
+func TestVideoMemoryIsExplainedByTheOneAppOrTheHolder(t *testing.T) {
+	app := map[int]string{41: `x --user-data-dir="C:\a\infinite-theater-3d\webview2"`}
+	make := func(by map[int]int64, procs ...proc) (*watcher, *reading) {
+		w := watching(app)
+		w.sessions = map[int]string{10: "lane-a"}
+		r := read(3, procs...)
+		r.VideoOK, r.VideoAll, r.VideoBy = true, 16*gb, by
+		for _, n := range by {
+			r.VideoUsed += n
+		}
+		w.learn(r)
+		return w, r
+	}
+	host, view := p(40, 1, "hindsight.exe", 0), p(41, 40, "msedgewebview2.exe", 1)
+	if w, r := make(map[int]int64{41: 10 * gb, 50: 2 * gb}, host, view, p(50, 1, "game.exe", 0)); !w.explained(r, "") {
+		t.Error("one open app explains its own load")
+	}
+	if w, r := make(map[int]int64{41: 5 * gb, 50: 9 * gb}, host, view, p(50, 1, "game.exe", 0)); w.explained(r, "") {
+		t.Error("what another program uses is not explained")
+	}
+	if w, r := make(map[int]int64{41: 10 * gb}, host, view, p(42, 1, "hindsight.exe", 0)); w.explained(r, "") {
+		t.Error("two open apps are something to act on")
+	}
+	w, r := make(map[int]int64{11: 10 * gb}, p(10, 1, "claude.exe", 0), p(11, 10, "render.exe", 1))
+	if !w.explained(r, "lane-a") || w.explained(r, "") {
+		t.Error("the holder's own job explains it, only while it holds the lock")
+	}
+}
+
+func TestLeftoversOfASharedBrowser(t *testing.T) {
+	cmds := map[int]string{11: appProfile, 12: appProfile}
+	first, second := p(10, 1, "hindsight.exe", 1), p(20, 1, "hindsight.exe", 50)
+	browser, page := p(11, 10, "msedgewebview2.exe", 2), p(12, 11, "msedgewebview2.exe", 60)
+	for _, c := range []struct {
+		name  string
+		ps    []proc
+		ended int
+		want  []int
+	}{
+		{"both copies run", []proc{first, second, browser, page}, 0, nil},
+		{"the first closed", []proc{second, browser, page}, 0, nil},
+		{"the second closed", []proc{first, browser, page}, 0, nil},
+		{"a plain go build runs", []proc{p(20, 1, "infinite-theater-3d.exe", 50), browser, page}, 0, nil},
+		{"both closed", []proc{browser, page}, 0, []int{11, 12}},
+		{"the last copy has ended but is listed", []proc{second, browser, page}, 20, []int{11, 12}},
+		{"a leftover that has ended is not told to end", []proc{browser, page}, 11, []int{12}},
+	} {
+		w := watching(cmds)
+		ended := func(x proc) bool { return x.PID == c.ended }
+		r := read(100, c.ps...)
+		w.learn(r)
+		if got := pids(w.leftovers(r, ended)); !same(got, c.want) {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+		w.dueLeftovers(r, ended)
+		if got := pids(w.dueLeftovers(r, ended)); !same(got, c.want) {
+			t.Errorf("%s: due %v, want %v", c.name, got, c.want)
+		}
+		if got := w.dueLeftovers(r, ended); len(got) != 0 {
+			t.Errorf("%s: told twice: %v", c.name, pids(got))
+		}
+	}
+}
+
+func TestLearnKeepsNoLongCommandLine(t *testing.T) {
+	w := watching(map[int]string{5: `node C:\x\.worktrees\a\` + strings.Repeat("y", 60000) + ".mjs"})
+	w.learn(read(3, p(5, 1, "node.exe", 1)))
+	if k := w.know[5]; len(k.script) > 128 || k.tree != "a" {
+		t.Errorf("kept %d bytes of script, worktree %q", len(k.script), k.tree)
 	}
 }

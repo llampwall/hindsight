@@ -28,7 +28,7 @@ export function activeAlerts(dir, now = Date.now()) {
   return a && now - Date.parse(a.at) < FRESH_MS ? a.active ?? [] : []
 }
 
-const EVENT = /^(START|STOP|STOPPED|LOCK|ALERT|WARN)\b/
+const EVENT = /^(START|STOP|STOPPED|LOCK|ALERT|OVER|WARN)\b/
 
 /** The log's lines of the last <minutes>: [{ ms, text, event }]. Reads the day before too, near midnight. */
 export function readLog(dir, minutes, now = Date.now()) {
