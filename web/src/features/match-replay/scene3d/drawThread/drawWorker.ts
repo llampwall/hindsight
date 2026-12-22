@@ -1,0 +1,200 @@
+// SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+/**
+ * drawWorker.ts — THE DRAW THREAD: the 3D scene, whole, in a worker, drawing to the page's canvas.
+ *
+ * The scene's own code runs here (`ReplayScene3d`, its loads, poses, effects and passes) over
+ * stand-ins for the page (`workerPage`, which must stay the first import). The page sends the film
+ * frame, the controls, the input events and the HUD's lights; each drawn frame answers with the
+ * labels' changes, the camera and where the players stood (`protocol`).
+ */
+import { mirrorLog, playInput, sceneHost, setHostBox, setPageState, asPageCanvas } from './workerPage'
+
+import * as THREE from 'three'
+
+import { LoadProgress3d } from '../../model/loading3d_logic'
+import { IDLE_WAKE_EVENTS, IdleDraw } from '../../ui/idleDraw'
+import type { Action3dInputs } from '../action3dInputs'
+import { ReplayScene3d, type PovStatus } from '../replayScene3d'
+import { setSessionCanvas } from '../sessionRenderer3d'
+import { unpackActionInputs } from './actionInputsWire'
+import type { DrawnFrame, FromWorker, MatchSource, ToWorker, ViewState } from './protocol'
+import { loadScene } from './sceneLoad'
+
+const port = globalThis as unknown as { postMessage: (m: FromWorker, transfer?: Transferable[]) => void; addEventListener: (t: 'message', f: (e: MessageEvent<ToWorker>) => void) => void; close: () => void }
+
+/** This thread's warnings and errors, also in the page's console, where the tools read. */
+for (const level of ['warn', 'error'] as const) {
+  const own = console[level].bind(console)
+  console[level] = (...args: unknown[]) => {
+    own(...args)
+    port.postMessage({ type: 'log', level, text: args.map((a) => a instanceof Error ? a.stack ?? a.message : typeof a === 'string' ? a : String(a)).join(' ') })
+  }
+}
+
+class DrawThread {
+  private readonly canvas: HTMLCanvasElement
+  private readonly match: MatchSource
+  private view: ViewState
+  private inputs: Action3dInputs
+  private film: number
+  private askedAt = 0
+  private scene: ReplayScene3d | null = null
+  private readonly abort = new AbortController()
+  private readonly idle = new IdleDraw()
+  private readonly viewKey: number[] = []
+  private readonly progress = new LoadProgress3d()
+  private ready = false
+  private raf = 0
+  private failed = 0
+
+  constructor(m: Extract<ToWorker, { type: 'open' }>) {
+    setPageState(m.page)
+    this.canvas = asPageCanvas(m.canvas)
+    this.match = m.match
+    this.view = m.view
+    this.inputs = unpackActionInputs(m.inputs, m.match.doc)
+    this.film = m.film
+    setHostBox(this.canvas, m.view.width, m.view.height)
+    setSessionCanvas(this.canvas)
+    const wake = () => this.idle.wake(performance.now())
+    for (const e of IDLE_WAKE_EVENTS) window.addEventListener(e, wake)
+    window.__it3dWake = wake
+  }
+
+  async open(): Promise<void> {
+    let shown = ''
+    const push = () => {
+      const state = this.progress.snapshot()
+      // `ready` is said once the first frame is drawn and the controls are on (below).
+      const key = state.kind === 'loading' ? `${state.phase}|${Math.floor(state.fraction * 1000)}|${state.total}` : state.kind
+      if (key === shown || state.kind === 'ready') return
+      shown = key
+      port.postMessage({ type: 'load', state })
+    }
+    this.progress.subscribe(push)
+    push()
+    try {
+      const scene = new ReplayScene3d(sceneHost as HTMLDivElement)
+      this.scene = scene
+      await loadScene({ scene, match: this.match, progress: this.progress, signal: this.abort.signal, view: () => this.view, inputs: () => this.inputs, film: () => this.film })
+      if (this.abort.signal.aborted) return
+      this.ready = true
+      this.applyView()
+      port.postMessage({ type: 'ready' })
+      this.raf = requestAnimationFrame(this.step)
+    } catch (err) {
+      if (this.abort.signal.aborted) return
+      console.error('draw thread: the match did not load', err)
+      this.progress.fail(`draw thread: ${err instanceof Error ? `${err.name}: ${err.message}` : String(err)}`)
+    }
+  }
+
+  private applyView(): void {
+    const { scene, view } = this
+    if (!scene || !this.ready) return
+    scene.setLook(view.look)
+    scene.setPov(view.pov)
+    scene.setMode(view.mode)
+    scene.setMatchStart(view.matchStartMs)
+    scene.setView(view.view)
+    scene.setTopFollowed(view.mode === 'fp' || view.mode === 'tp' ? view.pov : null)
+    scene.setFovPreference(view.fov)
+    scene.resize(view.width, view.height)
+    scene.setResolutionCap(view.resolutionCap)
+  }
+
+  private readonly step = () => {
+    // Asked for first: a frame that throws costs that frame, never the loop.
+    this.raf = requestAnimationFrame(this.step)
+    const scene = this.scene
+    const film = this.film
+    if (!scene || !this.idle.shouldDraw(film)) return
+    if (this.idle.isResting) scene.noteRest()
+    const start = performance.now()
+    const askedAt = this.askedAt
+    let status: PovStatus = 'none'
+    try {
+      status = scene.render(film)
+    } catch (e) {
+      if (this.failed++ < 3) console.error('draw thread: a frame failed to render', e)
+    }
+    const script = performance.now() - start
+    this.idle.drawn(film, scene.viewKey(this.viewKey), performance.now())
+    this.send(scene, film, askedAt, status, script)
+  }
+
+  private send(scene: ReplayScene3d, film: number, askedAt: number, status: PovStatus, script: number): void {
+    const players = scene.framePlayers()
+    const camera = new Float32Array(32)
+    const drawing: THREE.Camera = scene.drawingCamera()
+    drawing.matrixWorld.toArray(camera, 0)
+    drawing.projectionMatrix.toArray(camera, 16)
+    const feet = new Float32Array(players.length * 3)
+    players.forEach((p, i) => p.feet.toArray(feet, i * 3))
+    const { raw, gpuMs, width, height } = scene.profile
+    const frame: DrawnFrame = {
+      film, askedAt, camera, feet, status, dom: mirrorLog.take(), players: players.map((p) => p.xuid),
+      cost: { script, players: raw[0]!, effects: raw[2]!, draw: raw[4]!, gpu: gpuMs },
+      size: [width, height],
+    }
+    port.postMessage({ type: 'frame', frame }, [camera.buffer, feet.buffer])
+  }
+
+  take(m: ToWorker): void {
+    switch (m.type) {
+      case 'film': this.film = m.film; this.askedAt = m.at; return
+      case 'view': {
+        this.view = m.view
+        setHostBox(this.canvas, m.view.width, m.view.height)
+        this.applyView()
+        break
+      }
+      case 'inputs': this.inputs = unpackActionInputs(m.inputs, this.match.doc); break
+      case 'page': setPageState(m.page); break
+      case 'input': playInput(this.canvas, m.input); return
+      case 'light': this.scene?.hudLightBitmap(m.light); break
+      case 'global': (globalThis as unknown as Record<string, unknown>)[m.name] = m.value; break
+      case 'call': void this.call(m.id, m.method, m.args); return
+      case 'close': this.close(); return
+      case 'open': return
+    }
+    this.idle.wake(performance.now())
+  }
+
+  /** A scene method by name, its answer sent back; two are not the scene's own shape. */
+  private async call(id: number, method: string, args: unknown[]): Promise<void> {
+    try {
+      const scene = this.scene
+      if (!scene) throw new Error('no scene')
+      let value: unknown
+      if (method === 'redReticle') value = scene.redReticle(args[0] as number, this.inputs.allegiance, args[1] as never)
+      // The tools' reads of the live scene (`DrawClient.evaluate`): an expression over `scene`, `THREE` and `window`.
+      else if (method === 'evaluate') value = await (new Function('scene', 'THREE', `return (${String(args[0])})`) as (s: ReplayScene3d, t: typeof THREE) => unknown)(scene, THREE)
+      else {
+        const fn = (scene as unknown as Record<string, unknown>)[method]
+        if (typeof fn !== 'function') throw new Error(`the scene has no ${method}`)
+        value = await (fn as (...a: unknown[]) => unknown).apply(scene, args)
+      }
+      port.postMessage({ type: 'answer', id, value })
+    } catch (err) {
+      port.postMessage({ type: 'answer', id, error: err instanceof Error ? err.message : String(err) })
+    }
+  }
+
+  private close(): void {
+    this.abort.abort()
+    cancelAnimationFrame(this.raf)
+    this.scene?.dispose()
+    this.scene = null
+    port.close()
+  }
+}
+
+let thread: DrawThread | null = null
+port.addEventListener('message', ({ data }) => {
+  if (data.type === 'open') {
+    if (thread) return
+    thread = new DrawThread(data)
+    void thread.open()
+  } else thread?.take(data)
+})

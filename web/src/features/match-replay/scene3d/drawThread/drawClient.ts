@@ -1,0 +1,202 @@
+// SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+/**
+ * drawClient.ts — THE PAGE'S END OF THE DRAW THREAD: makes the canvas and the worker, sends what the
+ * view shows, plays each drawn frame's labels into the page and keeps the last frame for whoever asks
+ * where things are on the picture.
+ */
+import type { LoadState } from '../../model/loading3d_logic'
+import type { HudLightSource } from '../hudLightSources3d'
+import type { ActionInputsWire } from './actionInputsWire'
+import { playersOnPicture, playerUnder, type PlayerOnPicture } from './framePick'
+import { MirrorPage } from './mirrorDom'
+import type { DrawnFrame, FromWorker, HudLightWire, MatchSource, ToWorker, ViewState } from './protocol'
+import type { PageState, WireInput } from './workerPage'
+
+/** The events the scene's cameras hear on the canvas, and on the window. */
+const CANVAS_EVENTS = ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'wheel', 'contextmenu', 'dblclick'] as const
+const WINDOW_EVENTS = ['keydown', 'keyup', 'blur'] as const
+const FIELDS = ['pointerId', 'pointerType', 'button', 'buttons', 'clientX', 'clientY', 'pageX', 'pageY', 'movementX', 'movementY', 'deltaX', 'deltaY', 'deltaMode', 'ctrlKey', 'shiftKey', 'altKey', 'metaKey', 'key', 'code', 'repeat'] as const
+
+const typing = (t: EventTarget | null) => {
+  const el = t as HTMLElement | null
+  return !!el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName ?? '') || el.isContentEditable === true)
+}
+
+/** themeVars: every custom property the page's own sheets set, as resolved on its root. */
+export function themeVars(): Record<string, string> {
+  const names = new Set<string>()
+  const walk = (rules: CSSRuleList) => {
+    for (const rule of Array.from(rules)) {
+      const style = (rule as CSSStyleRule).style
+      if (style) for (const name of Array.from(style)) if (name.startsWith('--')) names.add(name)
+      const inner = (rule as CSSGroupingRule).cssRules
+      if (inner) walk(inner)
+    }
+  }
+  for (const sheet of Array.from(document.styleSheets)) try { walk(sheet.cssRules) } catch { /* another origin's sheet */ }
+  const root = getComputedStyle(document.documentElement)
+  return Object.fromEntries([...names].map((n) => [n, root.getPropertyValue(n).trim()]))
+}
+
+/** readPageState: the page as the scene's code will find it on the draw thread. */
+export function readPageState(): PageState {
+  const storage: Record<string, string> = {}
+  try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k) storage[k] = localStorage.getItem(k) ?? '' } } catch { /* no storage: the defaults */ }
+  return { innerWidth: window.innerWidth, innerHeight: window.innerHeight, devicePixelRatio: window.devicePixelRatio || 1, storage, cssVars: themeVars() }
+}
+
+export interface DrawClientEvents {
+  onLoad?: (state: LoadState) => void
+  onReady?: () => void
+  onFrame?: (frame: DrawnFrame) => void
+}
+
+export interface OpenMatch { match: MatchSource; view: ViewState; inputs: ActionInputsWire; film: number }
+
+export class DrawClient {
+  readonly canvas = document.createElement('canvas')
+  /** The last drawn frame, null before the first. */
+  frame: DrawnFrame | null = null
+  /** Frames drawn since the match was ready, and when the last one arrived (page time). */
+  drawn = 0
+  private readonly worker: Worker
+  private readonly labels = document.createElement('div')
+  private readonly stage = document.createElement('div')
+  private readonly mirror: MirrorPage
+  private readonly events: DrawClientEvents
+  private readonly calls = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>()
+  private readonly lightSeq = new Map<HudLightSource, number>()
+  private nextCall = 1
+  private readonly stops: (() => void)[] = []
+
+  constructor(host: HTMLElement, events: DrawClientEvents, worker = new Worker(new URL('./drawWorker.ts', import.meta.url), { type: 'module', name: 'draw' })) {
+    this.events = events
+    this.worker = worker
+    Object.assign(this.canvas.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', objectFit: 'contain', background: '#000', touchAction: 'none' })
+    Object.assign(this.labels.style, { position: 'absolute', inset: '0', pointerEvents: 'none' })
+    host.append(this.canvas, this.labels)
+    document.body.appendChild(this.stage)
+    this.mirror = new MirrorPage(this.labels, this.stage)
+    worker.onmessage = ({ data }: MessageEvent<FromWorker>) => this.take(data)
+    worker.onerror = (e) => {
+      console.error('draw thread stopped:', e.message, e.filename, e.lineno)
+      events.onLoad?.({ kind: 'error' } as LoadState)
+    }
+  }
+
+  private post(m: ToWorker, transfer: Transferable[] = []): void {
+    this.worker.postMessage(m, transfer)
+  }
+
+  open(m: OpenMatch): void {
+    const canvas = this.canvas.transferControlToOffscreen()
+    this.post({ type: 'open', canvas, page: readPageState(), ...m }, [canvas])
+    for (const type of CANVAS_EVENTS) this.listen(this.canvas, 'canvas', type)
+    for (const type of WINDOW_EVENTS) this.listen(window, 'window', type)
+  }
+
+  private listen(target: HTMLElement | Window, on: WireInput['on'], type: string): void {
+    const heard = (e: Event) => {
+      if (on === 'window' && typing(e.target)) return
+      if (type === 'wheel' || type === 'contextmenu') e.preventDefault()
+      if (type === 'pointerdown') this.canvas.setPointerCapture?.((e as PointerEvent).pointerId)
+      const fields: WireInput['fields'] = {}
+      for (const k of FIELDS) {
+        const v = (e as unknown as Record<string, unknown>)[k]
+        if (typeof v === 'number' || typeof v === 'string' || typeof v === 'boolean') fields[k] = v
+      }
+      // The worker's canvas stands at 0, 0.
+      if (on === 'canvas') {
+        const box = this.canvas.getBoundingClientRect()
+        for (const [x, y] of [['clientX', 'clientY'], ['pageX', 'pageY']] as const) {
+          if (typeof fields[x] === 'number') fields[x] -= box.left
+          if (typeof fields[y] === 'number') fields[y] -= box.top
+        }
+      }
+      this.post({ type: 'input', input: { type, on, fields } })
+    }
+    target.addEventListener(type, heard, { passive: false })
+    this.stops.push(() => target.removeEventListener(type, heard))
+  }
+
+  film(film: number): void { this.post({ type: 'film', film, at: performance.now() }) }
+  view(view: ViewState): void { this.post({ type: 'view', view }) }
+  inputs(inputs: ActionInputsWire): void { this.post({ type: 'inputs', inputs }) }
+  page(page: Partial<PageState>): void { this.post({ type: 'page', page }) }
+  /** global sets a console switch (`__it3dPerfOn`, `__it3dPerfToggles`) on the draw thread. */
+  global(name: string, value: unknown): void { this.post({ type: 'global', name, value }) }
+
+  /** call runs a scene method on the draw thread and gives its answer. */
+  call<T = unknown>(method: string, ...args: unknown[]): Promise<T> {
+    const id = this.nextCall++
+    return new Promise<T>((resolve, reject) => {
+      this.calls.set(id, { resolve: resolve as (v: unknown) => void, reject })
+      this.post({ type: 'call', id, method, args })
+    })
+  }
+
+  /** evaluate: a console expression over the live `scene` (tools). */
+  evaluate<T = unknown>(expression: string): Promise<T> { return this.call<T>('evaluate', expression) }
+
+  /**
+   * light sends one HUD light: the canvases' pixels as they are now. The copies are asked for at once
+   * and sent when both are made; a later paint of the same source overtakes an earlier one.
+   */
+  async light(source: HudLightSource, light: HTMLCanvasElement | null, cover: HTMLCanvasElement | null, rect: HudLightWire['rect'], gain: number): Promise<void> {
+    const seq = (this.lightSeq.get(source) ?? 0) + 1
+    this.lightSeq.set(source, seq)
+    if (!light || !rect || light.width === 0 || light.height === 0) {
+      this.post({ type: 'light', light: { source, light: null, cover: null, rect: null, gain: 0 } })
+      return
+    }
+    // A bitmap is uploaded as it is: WebGL applies neither its flip nor its premultiply to one.
+    const copy = (c: HTMLCanvasElement) => createImageBitmap(c, { imageOrientation: 'flipY', premultiplyAlpha: 'premultiply' })
+    const [a, b] = await Promise.all([copy(light), cover && cover.width > 0 && cover.height > 0 ? copy(cover) : null])
+    if (this.lightSeq.get(source) !== seq) { a.close(); b?.close(); return }
+    this.post({ type: 'light', light: { source, light: a, cover: b, rect, gain } }, b ? [a, b] : [a])
+  }
+
+  /** Where the players are on the picture now shown (CSS px of the canvas). */
+  players(): PlayerOnPicture[] {
+    return this.frame ? playersOnPicture(this.frame, this.canvas.clientWidth, this.canvas.clientHeight) : []
+  }
+  /** The player under a page point, null for none. */
+  playerAt(clientX: number, clientY: number): PlayerOnPicture | null {
+    const box = this.canvas.getBoundingClientRect()
+    return playerUnder(this.players(), clientX - box.left, clientY - box.top)
+  }
+
+  private take(m: FromWorker): void {
+    switch (m.type) {
+      case 'load': this.events.onLoad?.(m.state); break
+      case 'ready': this.events.onReady?.(); break
+      case 'frame':
+        this.mirror.play(m.frame.dom)
+        this.frame = m.frame
+        this.drawn++
+        this.events.onFrame?.(m.frame)
+        break
+      case 'answer': {
+        const waiting = this.calls.get(m.id)
+        this.calls.delete(m.id)
+        if (m.error !== undefined) waiting?.reject(new Error(m.error))
+        else waiting?.resolve(m.value)
+        break
+      }
+      case 'log': console[m.level](`[draw thread] ${m.text}`); break
+    }
+  }
+
+  close(): void {
+    for (const stop of this.stops.splice(0)) stop()
+    for (const c of this.calls.values()) c.reject(new Error('the draw thread closed'))
+    this.calls.clear()
+    this.post({ type: 'close' })
+    this.mirror.dispose()
+    this.canvas.remove()
+    this.labels.remove()
+    this.stage.remove()
+    // The worker closes itself once its scene is disposed; ended here if it does not.
+    setTimeout(() => this.worker.terminate(), 5000)
+  }
+}

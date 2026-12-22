@@ -159,8 +159,8 @@ function blackTexture(): THREE.DataTexture {
 export class HudLightPass extends Pass {
   private readonly uniforms: Uniforms
   private readonly black = blackTexture()
-  private readonly textures: (THREE.CanvasTexture | null)[] = new Array(SLOTS).fill(null)
-  private readonly covers: (THREE.CanvasTexture | null)[] = new Array(SLOTS).fill(null)
+  private readonly textures: (THREE.Texture | null)[] = new Array(SLOTS).fill(null)
+  private readonly covers: (THREE.Texture | null)[] = new Array(SLOTS).fill(null)
   /** Each slot's light and cover marked for upload since the last render (the frame record's upload timing). */
   private readonly texturesPending: boolean[] = new Array(SLOTS).fill(false)
   private readonly coversPending: boolean[] = new Array(SLOTS).fill(false)
@@ -263,7 +263,7 @@ export class HudLightPass extends Pass {
    * `half`: a float16 canvas uploaded as an RGBA16F / HALF_FLOAT texture (linear mode), its values
    * kept as the canvas's premultiplied ones (UNPACK_PREMULTIPLY_ALPHA, the f16upload probe).
    */
-  private canvasTexture(list: (THREE.CanvasTexture | null)[], pending: boolean[], i: number, canvas: HTMLCanvasElement, half = false): THREE.CanvasTexture {
+  private canvasTexture(list: (THREE.Texture | null)[], pending: boolean[], i: number, canvas: HTMLCanvasElement, half = false): THREE.Texture {
     let tex = list[i]
     const sized = tex ? this.sizes.get(tex) : undefined
     const type = half ? THREE.HalfFloatType : THREE.UnsignedByteType
@@ -286,6 +286,42 @@ export class HudLightPass extends Pass {
     }
     tex.needsUpdate = true
     pending[i] = true
+    return tex
+  }
+
+  /**
+   * setBitmap: `source`'s light and cover as the page's copies of its canvases (the draw thread has no
+   * canvas to read), top row last as a texture's rows run, premultiplied; laid over `rect` at `gain`.
+   * Same sizes upload into the same texture. The pass owns the bitmaps and closes each at its successor.
+   */
+  setBitmap(source: HudLightSource, light: ImageBitmap | null, cover: ImageBitmap | null, rect: UvRect | null, gain: number): void {
+    const i = HUD_LIGHT_SOURCES.indexOf(source)
+    this.set(source, null, null, 0)
+    if (!light || !rect || gain <= 0) return
+    this.uniforms[`tLight${i}`].value = this.bitmapTexture(this.textures, i, light)
+    if (cover) this.uniforms[`tCover${i}`].value = this.bitmapTexture(this.covers, i, cover)
+    this.uniforms[`uCover${i}`].value = cover ? 1 : 0
+    ;(this.uniforms[`uRect${i}`].value as THREE.Vector4).set(rect[0], rect[1], rect[2], rect[3])
+    this.uniforms[`uGain${i}`].value = gain
+  }
+
+  private bitmapTexture(list: (THREE.Texture | null)[], i: number, bitmap: ImageBitmap): THREE.Texture {
+    let tex = list[i]
+    const was = tex?.image as ImageBitmap | undefined
+    const sized = tex ? this.sizes.get(tex) : undefined
+    if (!tex || !sized || sized[0] !== bitmap.width || sized[1] !== bitmap.height) {
+      tex?.dispose()
+      tex = new THREE.Texture(bitmap)
+      tex.flipY = false
+      tex.colorSpace = THREE.NoColorSpace
+      tex.generateMipmaps = false
+      tex.minFilter = THREE.LinearFilter
+      tex.magFilter = THREE.LinearFilter
+      list[i] = tex
+      this.sizes.set(tex, [bitmap.width, bitmap.height])
+    } else tex.image = bitmap
+    was?.close?.()
+    tex.needsUpdate = true
     return tex
   }
 

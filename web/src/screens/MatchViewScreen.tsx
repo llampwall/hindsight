@@ -5,6 +5,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react'
 
+import { DrawThread3DView, drawThreadOn } from '../features/match-replay/ui/DrawThread3DView'
 import { Replay3DView } from '../features/match-replay/ui/Replay3DView'
 import type { LoadState } from '../features/match-replay/model/loading3d_logic'
 import type { PageAction3dInputs } from '../features/match-replay/scene3d/action3dInputs'
@@ -294,6 +295,8 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
     return () => observer.disconnect()
   }, [])
 
+  // The scene on its own thread, behind a switch that is off by default (`DrawThread3DView`).
+  const [View3D] = useState(() => drawThreadOn() ? DrawThread3DView : Replay3DView)
   const summary = useMatchSummary(matchId)
   const remote = useRemoteMatch(matchId)
   const coatings = useCoatingsNotice()
@@ -828,7 +831,7 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
         <div ref={boxRef} className="bc-player-box">
           <div ref={hostRef} data-testid="replay-view" className="absolute inset-0">
             {meshReady ? (
-              <Replay3DView
+              <View3D
                 meshPath={meshPath}
                 variantPath={variant.path}
                 variantPending={variant.pending}

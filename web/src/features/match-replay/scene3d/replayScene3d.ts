@@ -117,6 +117,8 @@ import { clearPlayerReflectionVariant, setPlayerReflectionVariant } from './play
 import { serialize } from './serialiser3d'
 import { now, measureDuration, timed, timedSync } from './perf3d'
 import { decodeImages, mountHudWarmStage } from './hudWarmStage3d'
+import { onDrawThread } from './drawThread/onDrawThread'
+import type { HudLightWire } from './drawThread/protocol'
 import { noteWarmed } from '../ui/hudPaintKinds'
 import { hudPaintSamples, sampleImageUrls, type HudPaintSources } from '../ui/hudPaintWarm'
 import { prepareHudWires } from '../ui/hudWiresPaint'
@@ -471,7 +473,7 @@ export class ReplayScene3d implements Replay3DExportSource {
       const samples = await timed('hud-warm-samples', () => Promise.race([this.action?.hudWarmSamples() ?? Promise.resolve([]), new Promise<HTMLElement[]>((resolve) => setTimeout(() => resolve([]), EFFECT_POOLS_WAIT_MS))]))
       // Every kind of HUD element the film can add (kill feed rows, medal feed, lane marks...), painted
       // on the same stage (`hudPaintWarm`): a new kind's first raster built its GPU pipelines mid-film.
-      const paint = timed('hud-paint-warm', () => hudPaintSamples(this.hudPaintSources ?? undefined))
+      const paint = timed('hud-paint-warm', async () => onDrawThread() ? [] : hudPaintSamples(this.hudPaintSources ?? undefined)) // the page's own drawing, not the draw thread's
       void this.weaponModels?.gate?.track(paint)
       const painted = await Promise.race([paint, new Promise<HTMLElement[]>((resolve) => setTimeout(() => resolve([]), EFFECT_POOLS_WAIT_MS))])
       // The visor wires' light canvas for the view's box (`prepareHudWires`, rastered in slices): made
@@ -481,6 +483,7 @@ export class ReplayScene3d implements Replay3DExportSource {
       // Started here, waited for (bounded) before the compile below.
       const hudBox = (this.renderer.domElement.parentElement ?? this.renderer.domElement).getBoundingClientRect()
       const hudCanvases = timed('hud-wires', async () => {
+        if (onDrawThread()) return null // the page's HUD makes its own
         const wires = await prepareHudWires(hudBox.width, hudBox.height, window.devicePixelRatio || 1)
         servedSlotLayers()
         return wires
@@ -2664,6 +2667,10 @@ export class ReplayScene3d implements Replay3DExportSource {
   overviewPlayers(): readonly { xuid: string; x: number; z: number; heading: number }[] {
     return this.topPlayers.map((p) => ({ xuid: p.xuid, x: p.feet.x, z: p.feet.z, heading: p.heading }))
   }
+  /** framePlayers: every living player as the last frame placed him (feet, three axes). */
+  framePlayers(): readonly { xuid: string; feet: THREE.Vector3 }[] { return this.topPlayers }
+  /** drawingCamera: the camera the shown view draws with. */
+  drawingCamera(): THREE.Camera { return this.view === 'top' && this.top ? this.top.camera : this.camera }
   /** The canvas the renderer draws to; the page lays its chrome over it. */
   get canvas(): HTMLCanvasElement { return this.renderer.domElement }
 
@@ -3395,6 +3402,10 @@ export class ReplayScene3d implements Replay3DExportSource {
     const was = this.post.hudLight.active
     this.post.hudLight.set(source, canvas, rect, gain, cover, lightRect)
     if (was || this.post.hudLight.active) window.__it3dWake?.()
+  }
+  /** hudLightBitmap: `hudLight` on the draw thread, from the page's copies of the canvases, their box already read there. */
+  hudLightBitmap(light: HudLightWire): void {
+    this.post.hudLight.setBitmap(light.source, light.light, light.cover, light.rect, light.gain)
   }
   /**
    * hudLightSurface: `source`'s whole UI surface as a GPU-made texture of this renderer's own
