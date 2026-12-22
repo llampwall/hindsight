@@ -4760,6 +4760,8 @@ package replay
 //	                record's own flag); it keeps its value after a weapon swap. `trigger` is INFERRED a
 //	                held charge (Plasma Pistol, Ravager), the shot at the release. Ordinary guns leave
 //	                no trigger entry, so `trigger` is not a record of fire.
+//	                `shots[].secondBarrel`: the shot left the weapon's second barrel, by the fire
+//	                record's flag after the weapon (`Shot.SecondBarrel`).
 //
 //	CE QUI MONTE    `SchemaVersion` 159 -> 160, `SchemaDesFaits` 30 -> 31, `grammar.Rev`.
 //

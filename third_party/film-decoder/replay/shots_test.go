@@ -87,6 +87,17 @@ func TestBuildShots_PlacesShotOnItsOwnerSlot(t *testing.T) {
 	}
 }
 
+// TestBuildShots_PublishesSecondBarrel: the fire record's second barrel flag is the published shot's.
+func TestBuildShots_PublishesSecondBarrel(t *testing.T) {
+	pos := []grammar.BipedPosition{posAt(10, 1_200_000, 1, 1, 90), posAt(10, 1_300_000, 1, 1, 90)}
+	first, second := fireAt(1_200_000, 3, 90), fireAt(1_300_000, 3, 90)
+	second.SecondBarrel = true
+	shots, _, _ := buildShots(pos, []grammar.FireEvent{first, second}, grilleDeTest, occupantsPlats(map[uint32]int{10: 3}), nouveauViseur(pos, nil, nil))
+	if len(shots) != 2 || shots[0].SecondBarrel || !shots[1].SecondBarrel {
+		t.Fatalf("shots = %+v, want the second alone on the second barrel", shots)
+	}
+}
+
 // TestBuildShots_PublishesOffsetInsideFrame : les tirs d une meme frame portent chacun leur decale
 // `o` en millisecondes (le reste du partage de leur horodatage par le pas de la grille), sur la
 // meme frame `T`, dans l ordre de leurs horodatages ; le tir qui tombe juste sur la borne de sa

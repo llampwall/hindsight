@@ -379,4 +379,5 @@ package grammar
 // CHANGES: a control input change (`types.ControlInputChange`) also carries bit 3 of the control entry's
 // flags +0x14, raw (`types.ControlFlag3`), and the main trigger bit of the first hand in the entry's
 // action block (`Trigger`), and a change of either alone is a change. Both were already read by
-// [consumeEntreeControle] and dropped; no bit is read differently.
+// [consumeEntreeControle] and dropped; no bit is read differently. A fire
+// event carries flag `i`, the bit after its weapon ([FireEvent.SecondBarrel]), read and dropped until now.

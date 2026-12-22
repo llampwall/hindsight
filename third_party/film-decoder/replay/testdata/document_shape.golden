@@ -1,9 +1,9 @@
 # EMPREINTE DE FORME DU DOCUMENT DE REJEU — fige par document_shape_test.go.
 # Ne s'edite JAMAIS a la main : regeneration decrite en tete de ce test.
 schema 160
-empreinte-stockee 11708d71968ddfff
-empreinte-servie 11708d71968ddfff
-empreinte-cuite 27097f799c1f420c
+empreinte-stockee 0031370263a27d7d
+empreinte-servie 0031370263a27d7d
+empreinte-cuite 8334d5baefb20c9e
 empreinte-cuite-regle 4
 
 AbilityCharge
@@ -1313,6 +1313,7 @@ Shot
   O json:"o,omitempty" int
   P json:"p,omitempty" float32
   Pos json:"ps,omitempty" string
+  SecondBarrel json:"secondBarrel,omitempty" bool
   Slot json:"slot" uint32
   T json:"t" int
   Vehicle json:"v,omitempty" *uint32

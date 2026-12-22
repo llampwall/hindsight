@@ -263,7 +263,7 @@ const filmFactsMagic = "REPLAYINPUTS31\n"
 //
 //	BipedPosition     Slot · TimestampUS · X/Y/Z · HasWorld · HasYaw+YawRaw+PitchRaw ·
 //	                  HasBody+Body.Health · HasShield+Shield.Shield+Shield.Q
-//	FireEvent         TimestampUS · FilmIndex (5 bits, -1) · WeaponID · FireNumber · Unit · HasAim+Aim
+//	FireEvent         TimestampUS · FilmIndex (5 bits, -1) · WeaponID · FireNumber · Unit · SecondBarrel · HasAim+Aim
 //	KeyframeLoadout   TimestampUS · Slot · Families
 //	GrenadeThrow      TimestampUS · FilmIndex · TypeID
 //	ProjectileTrack   Slot · Gen · Pts(TimestampUS · X/Y/Z · AtRest)

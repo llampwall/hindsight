@@ -145,7 +145,9 @@ func decodeEvenements(r *greader, g *FilmFacts) {
 			e.Unit.Slot = uint32(r.u()) //nolint:gosec // ecrit depuis un uint32
 			e.Unit.Gen = uint32(r.u())  //nolint:gosec // ecrit depuis un uint32
 		}
-		if e.HasAim = r.bool8(); e.HasAim {
+		drapeaux := r.byte8()
+		e.HasAim, e.SecondBarrel = drapeaux&ftVisee != 0, drapeaux&ftSecondCanon != 0
+		if e.HasAim {
 			for a := range 3 {
 				e.Aim[a] = r.f32()
 			}

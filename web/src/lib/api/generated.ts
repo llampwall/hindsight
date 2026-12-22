@@ -12378,6 +12378,8 @@ export interface components {
         Shot: {
             /** The film's battery gauge marks this shot as a held charge's release (replay.Shot.Charged, shot_charge.go, schema 138+). LOCAL-CHANGE (infinite-theater-3d, fix/charged-shot): hand-added, not regenerated (no server run this round). */
             charged?: boolean;
+            /** The shot left the weapon's second barrel, by the fire record's flag (replay.Shot.SecondBarrel, schema 160+). LOCAL-CHANGE (infinite-theater-3d, second-barrel): hand-added. */
+            secondBarrel?: boolean;
             /** Format: float */
             h?: number;
             /** Format: int64 */
