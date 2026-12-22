@@ -8,6 +8,8 @@
  */
 import * as THREE from 'three'
 
+import { isBare } from './bareBones3d'
+
 /**
  * withMatricesOnce runs `draw` (the composer's passes: the scene, the outline mask, the occlusion
  * normals, each a `renderer.render` of the same scene at the same instant) with the scene's world
@@ -97,9 +99,10 @@ if (typeof window !== 'undefined') (window as unknown as { __it3dSkinning?: type
  * their bones, cached weapon models). A hidden object's world matrix is only read once it shows,
  * and the walk of that frame brings it up to date first: its parent, auto updated, forces it.
  *
- * One exception: a visible skinned mesh may be skinned by bones the walk did not reach (a bone
- * under a hidden node: the first-person rig's armor pieces come and go). Those bones, and the
- * chain of parents above each up to the walk, are brought up to date after it (`reachBones`).
+ * Two exceptions. The bones hidden only because nothing hangs from them (`bareBones3d`) are walked.
+ * And a visible skinned mesh may be skinned by bones the walk did not reach (a bone under a hidden
+ * node: the first-person rig's armor pieces come and go): those bones, and the chain of parents
+ * above each up to the walk, are brought up to date after it (`reachBones`).
  */
 export function updateVisibleMatrices(root: THREE.Object3D, force: boolean): void {
   walk++
@@ -161,7 +164,7 @@ function passRig(o: THREE.Object3D): void {
   const children = o.children
   for (let i = 0; i < children.length; i++) {
     const c = children[i]
-    if (!c.visible) continue
+    if (!c.visible && !isBare(c)) continue
     if ((c as THREE.Bone).isBone) {
       skinning.rigBones++
       passRig(c)
@@ -189,7 +192,7 @@ function visit(o: THREE.Object3D, force: boolean): void {
   const children = o.children
   for (let i = 0; i < children.length; i++) {
     const c = children[i]
-    if (c.visible && (c.matrixWorldAutoUpdate || force)) visit(c, force)
+    if ((c.visible || isBare(c)) && (c.matrixWorldAutoUpdate || force)) visit(c, force)
   }
 }
 

@@ -55,6 +55,7 @@ import { shellDouble, shellSources } from './shellSources3d'
 import type { TranslocatorScreenPlay } from './translocatorScreen3d'
 import { makeTranslocatorShell, releaseTranslocatorShell, showTranslocatorShell, type TranslocatorShell, type TranslocatorShellPlay } from './translocatorShell3d'
 import type { ShieldFx } from './shields3d'
+import { beginSkinPass, skinnedPoint } from './skinPoints3d'
 
 /** What the shell shows at one frame. */
 export interface BodyFxState {
@@ -493,9 +494,10 @@ function skinSamples(meshes: readonly THREE.Mesh[], s: BodySamples): void {
   for (const sk of skeletons) {
     for (const b of sk.bones) if (!(b.parent instanceof THREE.Bone)) b.updateWorldMatrix(true, true)
   }
+  beginSkinPass()
   for (let i = 0; i < s.count; i++) {
     const m = meshes[s.mesh[i]]
-    m.getVertexPosition(s.vertex[i], SKIN).applyMatrix4(m.matrixWorld)
+    skinnedPoint(m, s.vertex[i], SKIN).applyMatrix4(m.matrixWorld)
     s.world[i * 3] = SKIN.x
     s.world[i * 3 + 1] = SKIN.y
     s.world[i * 3 + 2] = SKIN.z
