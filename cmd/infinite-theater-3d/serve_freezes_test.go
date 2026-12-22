@@ -34,7 +34,7 @@ func TestFreezesWatchRecordAndList(t *testing.T) {
 	start := time.Now()
 	sampler.record("GET", "/api/matches/m1/variant.glb", 200, 5<<20, 0)
 	time.Sleep(40 * time.Millisecond)
-	body := fmt.Sprintf(`{"watch":"w1","freezes":[{"id":"w1-1","epochMs":%d,"ms":3200,"matchId":"m1","filmMs":134000,"causes":["2 late links","HUD paint"]}]}`, start.UnixMilli())
+	body := fmt.Sprintf(`{"watch":"w1","freezes":[{"id":"w1-1","epochMs":%d,"ms":3200,"matchId":"m1","filmMs":134000,"view":{"resolution":"1080p"},"causes":["2 late links","HUD paint"]}]}`, start.UnixMilli())
 	rec := do("POST", "/api/freezes", body)
 	if rec.Code != 200 {
 		t.Fatalf("post: %d %s", rec.Code, rec.Body)
@@ -54,7 +54,7 @@ func TestFreezesWatchRecordAndList(t *testing.T) {
 	if err != nil || !strings.Contains(string(raw), "/api/matches/m1/variant.glb") {
 		t.Fatalf("file: %v %s", err, raw)
 	}
-	if rec := do("GET", "/api/freezes?limit=5", ""); !strings.Contains(rec.Body.String(), `"w1-1"`) {
+	if rec := do("GET", "/api/freezes?limit=5", ""); !strings.Contains(rec.Body.String(), `"w1-1"`) || !strings.Contains(rec.Body.String(), `"view":{"resolution":"1080p"}`) {
 		t.Fatalf("list: %s", rec.Body)
 	}
 	if rec := do("GET", "/api/freezes/w1-1", ""); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"samples"`) {

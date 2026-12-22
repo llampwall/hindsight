@@ -22,6 +22,7 @@ import { sessionGlBytes } from '../scene3d/glBytes3d'
 import type { LateLink, LateLinkLog } from '../scene3d/lateLinks3d'
 import { missingTexturesSince } from '../scene3d/missingTextures3d'
 import { gpuNameOf, pageSystem } from './systemStamp3d'
+import { viewSettings, type ViewSettings3d } from './viewSettings3d'
 
 /** How long after ready the report waits, so freezes in the countdown are in it. */
 export const AFTER_READY_MS = 15_000
@@ -89,6 +90,8 @@ export class LoadProfile3d {
   private finished = false
   private variantBuilt = false
   private readyAt: number | null = null
+  /** The settings and canvas size at ready (iewSettings): the report is written later. */
+  private viewAtReady: ViewSettings3d | null = null
   private timer: ReturnType<typeof setTimeout> | null = null
   private readonly meshPath: string
   private readonly post: Post
@@ -128,6 +131,7 @@ export class LoadProfile3d {
   ready(progress: LoadProgress3d, renderer: () => THREE.WebGLRenderer | null): void {
     if (this.finished || this.readyAt !== null) return
     this.readyAt = performance.now()
+    this.viewAtReady = viewSettings(renderer)
     this.timer = setTimeout(() => this.finish('ready', progress, renderer), AFTER_READY_MS)
   }
 
@@ -183,6 +187,8 @@ export class LoadProfile3d {
       contextLost,
       matchId: w.__it3dState?.matchId ?? null,
       meshPath: this.meshPath,
+      // The settings it ran on: at ready, or now for a load that never got there.
+      view: this.viewAtReady ?? viewSettings(() => renderer),
       totalMs: round(end - this.t0),
       readyMs: this.readyAt === null ? null : round(this.readyAt - this.t0),
       phases: phaseSeconds(report.phasesMs),

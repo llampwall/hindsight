@@ -26,6 +26,7 @@ import { classCauses, freezeClassesIn, installFreezeClasses } from './freezeClas
 import { paintKindOf, unwarmedKinds } from './hudPaintKinds'
 import { stepsSince } from './loadProfile3d'
 import { gpuNameOf, pageSystem } from './systemStamp3d'
+import { viewSettings } from './viewSettings3d'
 
 /** A frame this long or longer is a freeze. */
 export const FREEZE_MS = 250
@@ -305,6 +306,7 @@ export class FreezeWatch3d {
       worstFrameMs: round(e.worstMs),
       matchId: w.__it3dState?.matchId ?? null,
       stage: w.__it3dState?.match?.stage ?? null,
+      view: viewSettings(this.renderer),
       filmMs: filmMs === null ? null : Math.round(filmMs),
       filmFrames: [e.filmBefore, e.filmAfter],
       seek,
