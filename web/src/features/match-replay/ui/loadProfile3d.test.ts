@@ -46,16 +46,16 @@ it('opens with the load, reports ready AFTER_READY_MS later, once, with the sess
   expect(posts[3]).toMatchObject({ keepalive: true, body: { outcome: 'left', sessionLoad: 2, mapSeenInSession: true, variantBuilt: true } })
 })
 
-it('stamps the settings and the canvas size the load was ready at, not those 15 s later', () => {
+it('stamps the settings the load was ready at, with the canvas size it settled at', () => {
   vi.useFakeTimers()
   localStorage.setItem('replay-3d-resolution', '1080p')
   localStorage.setItem('replay-3d-fov', '104')
   const posts: Record<string, unknown>[] = []
-  const canvas = { width: 1920, height: 1080 }
+  const canvas = { width: 2382, height: 1339 } // uncapped until the first settled frame
   const renderer = { domElement: canvas } as unknown as import('three').WebGLRenderer
   const profile = new LoadProfile3d('/api/matches/v/mesh.glb', (_path, body) => { posts.push(body as Record<string, unknown>) })
   profile.ready(new LoadProgress3d(), () => renderer)
-  canvas.width = 640
+  Object.assign(canvas, { width: 1920, height: 1080 })
   localStorage.setItem('replay-3d-resolution', 'native')
   vi.advanceTimersByTime(AFTER_READY_MS)
   localStorage.clear()

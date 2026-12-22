@@ -155,6 +155,16 @@ export class LoadProfile3d {
     }
   }
 
+  /**
+   * view: the settings as they were at ready, with the canvas size of now. At ready the view has
+   * not drawn at its settled size yet: 1080p loads recorded 450x225 and 2382x1339 (2026-12-21).
+   */
+  private view(renderer: THREE.WebGLRenderer | null): ViewSettings3d | null {
+    const now = viewSettings(() => renderer)
+    if (!this.viewAtReady) return now
+    return now?.width ? { ...this.viewAtReady, width: now.width, height: now.height } : this.viewAtReady
+  }
+
   private body(outcome: string, progress: LoadProgress3d, renderer: THREE.WebGLRenderer | null, small: boolean): unknown {
     const w = (typeof window !== 'undefined' ? window : {}) as {
       __it3dLateLinks?: LateLinkLog
@@ -188,7 +198,7 @@ export class LoadProfile3d {
       matchId: w.__it3dState?.matchId ?? null,
       meshPath: this.meshPath,
       // The settings it ran on: at ready, or now for a load that never got there.
-      view: this.viewAtReady ?? viewSettings(() => renderer),
+      view: this.view(renderer),
       totalMs: round(end - this.t0),
       readyMs: this.readyAt === null ? null : round(this.readyAt - this.t0),
       phases: phaseSeconds(report.phasesMs),
