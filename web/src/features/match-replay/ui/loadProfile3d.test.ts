@@ -3,7 +3,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { LoadProgress3d } from '../model/loading3d_logic'
 import type { LateLink } from '../scene3d/lateLinks3d'
-import { AFTER_READY_MS, lateSince, LoadProfile3d, resetLoadProfilesForTests, stepsSince } from './loadProfile3d'
+import { SessionCache3d } from '../scene3d/sessionCache3d'
+import { AFTER_READY_MS, cacheOf, lateSince, LoadProfile3d, resetLoadProfilesForTests, stepsSince } from './loadProfile3d'
 
 beforeEach(() => resetLoadProfilesForTests())
 afterEach(() => vi.useRealTimers())
@@ -44,6 +45,13 @@ it('opens with the load, reports ready AFTER_READY_MS later, once, with the sess
   again.noteVariantBuilding()
   again.finish('left', progress)
   expect(posts[3]).toMatchObject({ keepalive: true, body: { outcome: 'left', sessionLoad: 2, mapSeenInSession: true, variantBuilt: true } })
+})
+
+it('cacheOf lists what the session cache keeps, with its pins, against the cap', () => {
+  const cache = new SessionCache3d()
+  cache.set('map:/m.glb', { value: 1, bytes: 5 * 2 ** 20, dispose: () => {} })
+  cache.acquire('map:/m.glb')
+  expect(cacheOf(cache)).toEqual({ capMB: 3072, totalMB: 5, entries: [{ key: 'map:/m.glb', mb: 5, pins: 1 }] })
 })
 
 it('stamps the settings the load was ready at, with the canvas size it settled at', () => {

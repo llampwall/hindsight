@@ -22,6 +22,8 @@ import { sessionGlBytes } from '../scene3d/glBytes3d'
 import type { LateLink, LateLinkLog } from '../scene3d/lateLinks3d'
 import { missingTexturesSince } from '../scene3d/missingTextures3d'
 import { gpuNameOf, pageSystem } from './systemStamp3d'
+import { sessionAssetCache } from '../scene3d/sessionAssetCache3d'
+import { DEFAULT_CACHE_CAP_BYTES, type SessionCache3d } from '../scene3d/sessionCache3d'
 import { viewSettings, type ViewSettings3d } from './viewSettings3d'
 
 /** How long after ready the report waits, so freezes in the countdown are in it. */
@@ -223,6 +225,8 @@ export class LoadProfile3d {
       // What the context holds by kind, and how it grew from the load's start (glBytes3d). Read before
       // the page goes away too, but short then.
       gpuBytes: gpuBytesOf(this.t0, small),
+      // What the session cache keeps for the next match, by its own size estimates, against its cap.
+      cache: cacheOf(sessionAssetCache),
       // The WebView2 runtime and the renderer string; the host adds the drivers (system_info.go).
       system: pageSystem(gpu),
       jsHeapMB: heap ? Math.round(heap / (1 << 20)) : null,
@@ -231,6 +235,16 @@ export class LoadProfile3d {
       cores: typeof navigator !== 'undefined' ? navigator.hardwareConcurrency : null,
       pixelRatio: typeof window !== 'undefined' ? window.devicePixelRatio : null,
     }
+  }
+}
+
+/** cacheOf: the session cache's entries (MB, pins) and total against its cap. */
+export function cacheOf(cache: SessionCache3d): unknown {
+  const mb = (bytes: number) => Math.round(bytes / 2 ** 20)
+  return {
+    capMB: mb(DEFAULT_CACHE_CAP_BYTES),
+    totalMB: mb(cache.totalBytes),
+    entries: cache.debugEntries().map((e) => ({ key: e.key, mb: mb(e.bytes), pins: e.refCount })),
   }
 }
 
