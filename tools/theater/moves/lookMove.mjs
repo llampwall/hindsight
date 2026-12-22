@@ -13,7 +13,7 @@ import { createCdp, fail } from '../cdp.mjs'
 import { cropTargetOf, hudViewReason, shootCrop } from '../cropLib.mjs'
 import { extensionsOf } from '../extend.mjs'
 import { clearShots, markedPath, notEvidenceLine, writeMarked } from '../markLib.mjs'
-import { drillPlayers, livesJs, resolvePlayerOnPage } from '../playersLib.mjs'
+import { aliveRowsJs, drillPlayers, liveMoment, resolvePlayerOnPage } from '../playersLib.mjs'
 import { calloutLookPoints, eventLandingFrame, findCallout, guaranteeLine, isSeveral, landingLine, ledgerIdsOf, LOOK_AREA_SHARE, LOOK_LEVEL_DISTS, LOOK_SEVERAL_SAFE, parseLensLadder, parseLookAt, parseLookSubject, placeNames, resolveLookSubject, steepReason, subjectKindsLacking, verdictLines } from '../../lookLib.mjs'
 
 const USAGE = 'look <subject> [--at <s|mm:ss|ledger id>] [--from side|above|behind|front|x,y,z] [--dist <u>] [--lens <n>mm|<n>deg[,...]] [--shooter] [--out <file.jpg>] [--dead-ok] | look --places'
@@ -309,8 +309,9 @@ export async function runLookMove(ctx, argv) {
 }
 
 /**
- * The drill's players at the film's time, from the match ledger (playersLib.mjs, never a page
- * control): { at, players: [{ xuid, now, before }] } (alive now, and 3 s ago), or { error }.
+ * The drill's moment: the time nearest the film's own when two players are alive and were for 3 s,
+ * from the match ledger's roster (playersLib.mjs, never a page control): { at, players: [xuids], dead: [xuids] },
+ * or { error }.
  */
 async function lookPlayers(ctx) {
   const t = await ctx.tool(['eval', 'JSON.stringify(window.__it3dPlayer?.now?.()?.seconds ?? null)'], { timeoutMs: 15000 })
@@ -319,13 +320,13 @@ async function lookPlayers(ctx) {
   if (typeof at !== 'number') return { error: `no film time (eval exit ${t.code}: ${t.last})` }
   const got = await drillPlayers(ctx)
   if (got.error) return { error: got.error }
-  let before = {}
-  if (at >= 3) {
-    const b = await ctx.tool(['eval', `JSON.stringify(${livesJs(got.players.map((p) => p.xuid), (at - 3) * 1000)})`], { timeoutMs: 15000 })
-    try { before = JSON.parse((b.out ?? '').trim().split(/\r?\n/).at(-1)) ?? {} } catch {}
-  }
-  const was = (x) => { const l = before[x]; return !!l && !l.error && l.alive === true }
-  return { at, players: got.players.map((p) => ({ xuid: p.xuid, now: p.alive, before: at >= 3 && was(p.xuid) })) }
+  const xuids = got.players.map((p) => p.xuid)
+  const r = await ctx.tool(['eval', `JSON.stringify(${aliveRowsJs(xuids, at - 300, at + 300)})`], { timeoutMs: 20000 })
+  let rows = null
+  try { rows = JSON.parse((r.out ?? '').trim().split(/\r?\n/).at(-1)) } catch {}
+  const m = liveMoment(rows, at)
+  if (m) return { ...m, dead: xuids.filter((x) => !new Map(rows).get(m.at).includes(x)) }
+  return { error: `no second within 300 s of ${at.toFixed(1)} s has two players alive for 3 s` }
 }
 
 /** The aim a verdict's first line names (`camera [..] -> [x, y, z]`), null when absent. */
@@ -372,8 +373,7 @@ async function areaSteps(ctx, at) {
 }
 
 /**
- * The drill case: on the open (arena) match at the film's time, `look` at the first player alive
- * now and 3 s before, the same look again (the same pose: determinism), a two-shot with the alive
+ * The drill case: on the open (arena) match at the moment lookPlayers finds, `look` at its first player, the same look again (the same pose: determinism), a two-shot with the alive
  * player nearest him, his path over the last 3 s; each must exit 0. Then a forced bad look (a
  * point 500 u under the map) must exit 7.
  */
@@ -381,9 +381,8 @@ export async function lookDrill(ctx) {
   const read = await lookPlayers(ctx)
   if (read.error) return { ok: false, detail: `no player read: ${read.error}` }
   const at = Number(read.at).toFixed(2)
-  const alive = read.players.filter((p) => p.now)
-  const a = alive.find((p) => p.before) ?? null
-  if (!a) return { ok: false, detail: `no player alive at ${at} s and 3 s before (seek inside a round)` }
+  const alive = read.players.map((xuid) => ({ xuid }))
+  const a = alive[0]
   const steps = []
   const one = await ctx.tool(['look', `player:${a.xuid}`, '--at', at], { timeoutMs: 40000 })
   steps.push(['player', one])
@@ -392,16 +391,22 @@ export async function lookDrill(ctx) {
   steps.push(['player again', { ...again, code: again.code === 0 && !same ? 7 : again.code, last: same ? again.last : `pose drifted: ${cameraOf(one.out)} then ${cameraOf(again.out)}` }])
   // The nearest other alive player, by the chest each one's own look aims at.
   const here = targetOf(one.out)
-  let nearest = null
+  const others = []
   for (const p of alive) {
     if (p.xuid === a.xuid || !here) continue
     const r = await ctx.tool(['look', `player:${p.xuid}`, '--at', at], { timeoutMs: 40000 })
     const t = targetOf(r.out)
     if (!t) continue
     const d = Math.hypot(t[0] - here[0], t[1] - here[1], t[2] - here[2])
-    if (!nearest || d < nearest.d) nearest = { xuid: p.xuid, d }
+    others.push({ xuid: p.xuid, d })
   }
-  if (nearest) steps.push([`two-shot (${nearest.d.toFixed(1)} u apart)`, await ctx.tool(['look', `player:${a.xuid}+player:${nearest.xuid}`, '--at', at], { timeoutMs: 40000 })])
+  // The map can stand between two players: the three nearest are tried, and one pair must hold.
+  let pair = null
+  for (const o of others.sort((x, y) => x.d - y.d).slice(0, 3)) {
+    pair = [`two-shot (${o.d.toFixed(1)} u apart)`, await ctx.tool(['look', `player:${a.xuid}+player:${o.xuid}`, '--at', at], { timeoutMs: 40000 })]
+    if (pair[1].code === 0) break
+  }
+  if (pair) steps.push(pair)
   else steps.push(['two-shot', { code: 7, last: 'no second alive player' }])
   steps.push(['path', await ctx.tool(['look', `path:${a.xuid}@${(Number(at) - 3).toFixed(2)}-${at}`], { timeoutMs: 40000 })])
   steps.push(['lens 30deg', await ctx.tool(['look', `player:${a.xuid}`, '--at', at, '--lens', '30deg'], { timeoutMs: 40000 })])
@@ -458,9 +463,9 @@ export async function lookDrill(ctx) {
   if (fp) steps.push(['hud:grenades crop (first person)', { ...hud, code: hud.code === 0 && /^crop: /m.test(hud.out ?? '') ? 0 : hud.code || 7 }])
   else steps.push(['hud:grenades outside first person (must exit 7)', { ...hud, code: hud.code === 7 && /first-person/.test(hud.out ?? '') ? 0 : 7, last: `exit ${hud.code}: ${hud.last}` }])
   // A player dead now: --dead-ok frames his drawn body (or names the death spot when he has none).
-  const dead = read.players.find((p) => !p.now)
+  const dead = read.dead[0]
   if (dead) {
-    const r = await ctx.tool(['look', `player:${dead.xuid}`, '--at', at, '--dead-ok'], { timeoutMs: 40000 })
+    const r = await ctx.tool(['look', `player:${dead}`, '--at', at, '--dead-ok'], { timeoutMs: 40000 })
     const said = /framed: .*(drawn body \(corpseAt\)|death spot|older than corpseAt)/.exec(r.out ?? '')?.[1] ?? null
     steps.push([`dead player (${said ?? 'framed nothing named'})`, { ...r, code: said && r.code === 0 ? 0 : r.code || 7, last: said ? r.last : `no framed: line (exit ${r.code}: ${r.last})` }])
   }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { drillPlayers, livesJs, loadRoster, markAlive, parseTeamSlot, resolvePlayerIn, resolvePlayerOnPage, rosterFromLedger, rosterLine } from './playersLib.mjs'
+import { aliveRowsJs, drillPlayers, liveMoment, livesJs, loadRoster, markAlive, parseTeamSlot, resolvePlayerIn, resolvePlayerOnPage, rosterFromLedger, rosterLine } from './playersLib.mjs'
 
 // A fake ledger: two teams, slots out of order, a gamertag only on a later event, a score event
 // with a team and no xuid.
@@ -102,4 +102,15 @@ test('drillPlayers: the roster from the ledger, alive from lifeAt', async () => 
   } finally {
     srv.close()
   }
+})
+
+test('liveMoment: the nearest second with two players alive for 3 s, read off the page', () => {
+  // x1 lives from 5 s, x2 from 7 s to 20 s; x3 has no life at all.
+  const lifeAt = (x, ms) => { if (x === 'x3') throw new Error('none'); return { alive: x === 'x1' ? ms >= 5000 : ms >= 7000 && ms <= 20000 } }
+  const rows = (from, to) => new Function('window', `return ${aliveRowsJs(['x1', 'x2', 'x3'], from, to)}`)({ __it3dPlayer: { lifeAt } })
+  assert.deepEqual(liveMoment(rows(-5, 40), 0), { at: 10, players: ['x1', 'x2'] })
+  assert.equal(liveMoment(rows(0, 40), 14).at, 14)
+  assert.equal(liveMoment(rows(0, 40), 39).at, 20)
+  assert.equal(liveMoment(rows(21, 40), 30), null)
+  assert.equal(liveMoment(null, 3), null)
 })
