@@ -2,8 +2,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import os from 'node:os'
+import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { appWords, launchArgs, openAppsLine } from './launchLib.mjs'
+import { repoRoot } from './gaps.mjs'
+import { appWords, argWord, launchArgs, launchData, openAppsLine } from './launchLib.mjs'
 
 const app = (pid) => ({ pid, exe: `C:\\apps\\${pid}\\hindsight.exe` })
 
@@ -15,8 +18,29 @@ test('the words: an exe or none, and the apps to start beside', () => {
 })
 
 test('the app is started at its priority, with or without a match', () => {
-  assert.deepEqual(appWords(null, 'below'), ['--priority', 'below'])
-  assert.deepEqual(appWords('a1b2', 'normal'), ['--priority', 'normal', '--match', 'a1b2'])
+  assert.deepEqual(appWords(null, 'below', 'D'), ['--priority', 'below', '--data', 'D'])
+  assert.deepEqual(appWords('a1b2', 'normal', 'D'), ['--priority', 'normal', '--data', 'D', '--match', 'a1b2'])
+  assert.deepEqual(['--data', 'D:\\my data'].map(argWord), ['--data', '"D:\\my data"'])
+})
+
+test('the data folder is the one the app would find from its own folder, --data first', () => {
+  const root = repoRoot(path.dirname(fileURLToPath(import.meta.url)))
+  const inside = path.join(root, 'dist', 'hindsight.exe')
+  const env = { LOCALAPPDATA: path.resolve('/L') }
+  assert.deepEqual(launchData({ exe: inside, env }), { dir: path.join(root, 'data'), line: `data: ${path.join(root, 'data')} (the checkout the exe is in)` })
+  assert.equal(launchData({ exe: inside, env: { ...env, IT3D_DATA_DIR: path.resolve('/Y') } }).dir, path.resolve('/Y'))
+  assert.equal(launchData({ exe: inside, flag: 'x', env: { ...env, IT3D_DATA_DIR: path.resolve('/Y') }, cwd: path.resolve('/w') }).dir, path.resolve('/w/x'))
+})
+
+test("an exe outside any checkout is refused the user's own data folder unless it is named", () => {
+  const exe = path.join(os.tmpdir(), 'hindsight.exe')
+  const env = { LOCALAPPDATA: path.resolve('/L') }
+  const user = path.resolve('/L/infinite-theater-3d/data')
+  const refused = launchData({ exe, env })
+  assert.ok(refused.error.includes(user) && refused.error.includes('--data') && !refused.dir, refused.error)
+  assert.equal(launchData({ exe, flag: user, env }).dir, user)
+  assert.equal(launchData({ exe, env: { ...env, IT3D_DATA_DIR: user } }).dir, user)
+  assert.match(launchData({ exe, env: {} }).error, /no data directory/)
 })
 
 test('an open app refuses the launch by PID and path, unless it is named', () => {

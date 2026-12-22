@@ -24,7 +24,7 @@ import { matchHash, qualityAsk } from './theater/qualityLib.mjs'
 import { slotGate } from './theater/slotLib.mjs'
 import { heavyGate, mayForce, sweepLeftovers } from './theater/heavyLib.mjs'
 import { idWordsOf, listsFor, resolveId } from './theater/idLib.mjs'
-import { appPhrase, appWords, launchArgs, openAppsLine } from './theater/launchLib.mjs'
+import { appPhrase, appWords, argWord, launchArgs, launchData, openAppsLine } from './theater/launchLib.mjs'
 import { appsOf, readProcesses } from './theater/procs.mjs'
 import { hooksCheckJs, missingHookLine } from './theater/hooksLib.mjs'
 import { applyJs, BACKUP, backupFile, openSettings, restoreDiff, restoreJs, restoreLine, restoreSource, SETTINGS_JS, settingsGate, settingsLine, settingsProblems } from './theater/defaultsLib.mjs'
@@ -376,7 +376,9 @@ function sheet(dir, out, first = 0, step = 0, at = null) {
   if (entry.drives && !listOpt) {
     const li = rest.indexOf('--lane')
     const lane = li >= 0 ? rest.splice(li, 2)[1] : process.env.THEATER_LANE ?? null
-    slotGate({ data: dataRoot({ flag: dataOpt, start: here }), entry, lane, args: rest })
+    // The slot is the port's, whichever data folder the app being started will use.
+    const startsApp = ['install', 'launch'].includes(entry.name)
+    slotGate({ data: dataRoot({ flag: startsApp ? null : dataOpt, start: here }), entry, lane, args: rest })
   }
   // A move that measures refuses to run off the measuring defaults (1080p), before it takes the lock.
   // `links --brief` is the note other moves end with, never a measurement.
@@ -774,6 +776,13 @@ const answers = async (url) => {
     return false
   }
 }
+/** The data folder <exe> will be started on, printed; fails before anything is closed or started when it is the user's own and nobody named it. */
+function dataFor(exe) {
+  const d = launchData({ exe, flag: dataOpt })
+  if (d.error) fail(1, d.error)
+  console.log(d.line)
+  return d.dir
+}
 /** Sweeps an ended app's leftovers and waits until the just closed <pids> are gone and the app's ports are free; fails otherwise. */
 async function clearToLaunch(pids) {
   const swept = await sweepLeftovers()
@@ -792,10 +801,10 @@ async function clearToLaunch(pids) {
 /**
  * Starts <exe> with the dev port, sets its tree's priority, watches that it stays up, waits for its
  * rebuilds and opens --match when one was given. Ends the process: 0, or the reason. <before> is said
- * in front of the PID line.
+ * in front of the PID line. <data> is dataFor's folder.
  */
-async function launchApp(exe, before = '') {
-  const args = `-ArgumentList ${appWords(matchOpt, priorityOpt).map(quoted).join(', ')} `
+async function launchApp(exe, data, before = '') {
+  const args = `-ArgumentList ${appWords(matchOpt, priorityOpt, data).map(argWord).map(quoted).join(', ')} `
   const launched = sh(`$env:IT3D_DEVTOOLS_PORT = '${port}'; (Start-Process -FilePath ${quoted(exe)} ${args}-WorkingDirectory ${quoted(path.dirname(exe))} -PassThru).Id`)
   const pid = Number(launched.stdout.trim())
   if (!pid) fail(2, `launch failed: ${launched.stderr.trim()}`)
@@ -832,8 +841,9 @@ if (cmd === 'install') {
   // are free, swap in the new exe (the old one kept as <name>.exe~), launch it with the dev port,
   // watch that it stays up, and open the match.
   const exe = rest[0] && path.resolve(rest[0])
-  if (!exe || !fs.existsSync(exe)) fail(1, 'install <new exe> [--match <matchId>] [--dist <installed exe>]')
+  if (!exe || !fs.existsSync(exe)) fail(1, 'install <new exe> [--match <matchId>] [--dist <installed exe>] [--data <folder>]')
   const dist = distOpt ? path.resolve(distOpt) : distExe()
+  const data = dataFor(dist)
   // The same build under the other product name in the same folder (installation-08.exe <->
   // hindsight.exe, renamed 2026-12-05): a running older build is closed too, by its path.
   const base = path.basename(dist)
@@ -858,7 +868,7 @@ if (cmd === 'install') {
   }
   fs.copyFileSync(exe, dist)
   if (fs.statSync(dist).size !== fs.statSync(exe).size) fail(2, `copy of ${exe} to ${dist} is incomplete`)
-  await launchApp(dist, `installed ${dist} (old one at ${dist}~), `)
+  await launchApp(dist, data, `installed ${dist} (old one at ${dist}~), `)
 }
 if (cmd === 'launch') {
   // Starts an exe where it lies: nothing is closed, copied or replaced.
@@ -866,6 +876,7 @@ if (cmd === 'launch') {
   if (a.error) fail(1, a.error)
   const exe = a.exe ? path.resolve(a.exe) : distExe()
   if (!fs.existsSync(exe)) fail(1, `no exe at ${exe}`)
+  const data = dataFor(exe)
   const read = readProcesses()
   if (read.error) fail(2, `${read.error}: not launching without knowing what runs`)
   const apps = appsOf(read)
@@ -873,7 +884,7 @@ if (cmd === 'launch') {
   const open = openAppsLine(apps, a.ignore)
   if (open) fail(3, open)
   await clearToLaunch([])
-  await launchApp(exe, `${exe}: `)
+  await launchApp(exe, data, `${exe}: `)
 }
 if (cmd === 'open') {
   const r = spawnSync(process.execPath, [path.join(here, 'open-match.mjs'), ...rest, ...qualityWords(), '--port', String(port)], { windowsHide: true, stdio: 'inherit' })
