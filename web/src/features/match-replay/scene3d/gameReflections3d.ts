@@ -19,6 +19,7 @@
 import * as THREE from 'three'
 import type { GLTFParser } from 'three/addons/loaders/GLTFLoader.js'
 
+import { ownedTexture } from './ownedTexture3d'
 import { sessionPmrem } from './sessionPmrem3d'
 
 /** The scene extras key (himap glb_reflection.go CleReflexionGLB). */
@@ -447,7 +448,8 @@ export function cubeFacesFromStrip(image: StripImage): HTMLCanvasElement[] | nul
 
 /**
  * buildReflectionCubes prefilters each strip into its own environment map (`PMREMGenerator`), in
- * order; a strip that is null or not a strip stays null in its slot. The caller owns the textures.
+ * order; a strip that is null or not a strip stays null in its slot. The caller owns the textures:
+ * disposing one frees it (`ownedTexture`).
  */
 export function buildReflectionCubes(strips: readonly (THREE.Texture | null)[], renderer: THREE.WebGLRenderer): (THREE.Texture | null)[] {
   if (strips.every((s) => s === null)) return strips.map(() => null)
@@ -459,7 +461,7 @@ export function buildReflectionCubes(strips: readonly (THREE.Texture | null)[], 
     if ((strip as THREE.CubeTexture | null)?.isCubeTexture) {
       const target = pmrem.fromCubemap(strip as THREE.CubeTexture)
       strip!.dispose()
-      return target.texture
+      return ownedTexture(target)
     }
     const image = strip?.image as StripImage | undefined
     const faces = image ? cubeFacesFromStrip(image) : null
@@ -469,7 +471,7 @@ export function buildReflectionCubes(strips: readonly (THREE.Texture | null)[], 
     cube.needsUpdate = true
     const target = pmrem.fromCubemap(cube)
     cube.dispose()
-    return target.texture
+    return ownedTexture(target)
   })
   return out
 }

@@ -508,10 +508,15 @@ export class AtmospherePass extends Pass {
     }
   }
 
+  /** releaseTarget frees the view-size buffer; the programs stay linked (the next match's pass shares them). */
+  releaseTarget(): void {
+    this.out.dispose()
+  }
+
   dispose(): void {
     this.material.dispose()
     this.copyMaterial.dispose()
-    this.out.dispose()
+    this.releaseTarget()
     this.quad.dispose()
   }
 }

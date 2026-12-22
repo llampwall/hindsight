@@ -14,6 +14,7 @@
  */
 import * as THREE from 'three'
 
+import { ownedTexture } from './ownedTexture3d'
 import { prewarmProbeCopy } from './probeAtlas3d'
 
 const generators = new WeakMap<THREE.WebGLRenderer, Map<string, THREE.PMREMGenerator>>()
@@ -34,7 +35,7 @@ export function sessionPmrem(renderer: THREE.WebGLRenderer, use: string): THREE.
  */
 export function sessionBlankProbe(renderer: THREE.WebGLRenderer): THREE.Texture {
   let t = blanks.get(renderer)
-  if (!t) blanks.set(renderer, (t = sessionPmrem(renderer, 'blank').fromScene(new THREE.Scene()).texture))
+  if (!t) blanks.set(renderer, (t = ownedTexture(sessionPmrem(renderer, 'blank').fromScene(new THREE.Scene()))))
   return t
 }
 

@@ -27,6 +27,7 @@ import { BAKED_ROWS, bakedLightOf, compositeRegions, packBakedRegions, probeAtla
 import { isLayersMerged } from './layeredArrays3d'
 import { touchArrayValue } from './arrayUniformCache3d'
 import { NEAREST_SLOT, PROBE_SPOTS, ProbeAtlas, fillProbePlace, fillProbeSpots, fillProbeTables, fillProbeVolumes, liveProbeAtlas, probeTables, probeTablesSlots, setDeferredReflection, setLiveProbeAtlas, setProbeSlot, setProbeVolumesOn, setUncoveredFill } from './probeAtlas3d'
+import { ownedTexture } from './ownedTexture3d'
 import type { CarriedReflection } from './playerProbe3d'
 import { MAX_REGIONS, PROBE_MEAN_WEIGHTS, type BakedAtlas, type BakedRegion } from './bakedLight'
 import { FlashLights } from './flash3d'
@@ -1571,7 +1572,8 @@ export class Lighting {
       const next = swap.get(t)
       if (next) this.envOf.set(m, next)
     }
-    for (const t of old) t.dispose()
+    // Freed at the end: until `applyReflections`, the scene and its materials still hold the old ones.
+    const gone: (THREE.Texture | null)[] = [...old]
     // The captured probes' tiles keep their slots (same count, same sizes): the new captures are
     // copied in over the old ones and the new textures take the old tiles' addresses. The
     // materials keep the atlas texture as their envMap; only the tile contents move.
@@ -1607,9 +1609,10 @@ export class Lighting {
           if (level !== undefined) { this.probeLevelOf.delete(t); this.probeLevelOf.set(next, level) }
         })
       }
-      for (const t of oldForge) t?.dispose()
+      gone.push(...oldForge)
     }
     this.applyReflections()
+    for (const t of gone) t?.dispose()
   }
 
   /**
@@ -1963,7 +1966,7 @@ export class Lighting {
     this.scene.add(cube)
     cube.update(this.renderer, this.scene)
     this.scene.remove(cube)
-    const texture = pmrem.fromCubemap(target.texture).texture
+    const texture = ownedTexture(pmrem.fromCubemap(target.texture))
     target.dispose()
     return texture
   }
