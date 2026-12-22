@@ -167,6 +167,19 @@ open. CONFIRMED.
 | GPU-process kill, browser-process relaunch (d133f143) | 48.8 s | cache-master, TODO 78fc8a38, CONFIRMED |
 | GPU-process hang, page reload on the old browser (before d133f143) | 143-164 s; the watchdog first holds a frozen frame about 93 s | TODO "GPU-process hang during play", CONFIRMED |
 
+The watch and the recovery since 2026-12-21 (`window_gpu_heartbeat_windows.go`):
+
+- A silent page whose main thread is computing is only busy: the GPU process is left alone and the
+  30 s start again. Five context losses on 2026-12-21 each fell in one page task of 42 to 111 s
+  (CONFIRMED, load reports); that the watch ended a healthy GPU process each time is INFERRED (the
+  logs had rotated). A page stuck in a GL call waits, so its main thread uses about no CPU time:
+  tested on stand-in processes, not on a real hang.
+- Before a hung GPU process is ended, its dump goes to `<data>/logs/gpu-hangs` (the newest 5 stay).
+- A GPU process still there 10 s after its end is held by the display driver: no new window opens,
+  the app says to restart the PC and closes. On 2026-12-21 (Streets, 11 s after ready, 12.4 GB of
+  16 in use) the PC restarted by itself minutes after such an end.
+- The WebView2 processes end with the app when it is killed or crashes (a job object).
+
 ## 2. History
 
 ### Frame rate at the audit moments (fps, busiest / mid)

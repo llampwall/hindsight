@@ -108,15 +108,35 @@ func openWindowApp(url string) error {
 	initJS := ""
 	// The watch over a shown match's heartbeat (window_gpu_heartbeat_windows.go).
 	startGpuHeartbeatWatch()
+	job, err := newWindowJob()
+	if err != nil {
+		log.Printf("app window: its processes are not tied to the app: %v", err)
+	} else {
+		defer job.letGo()
+	}
 	for {
-		relaunch, err := openWindowOnce(address, appOrigin, placement, initJS)
-
+		relaunch, err := openWindowOnce(address, appOrigin, placement, initJS, job)
+		if appGpuStuck.Load() {
+			messageBoxText(gpuStuckText)
+			return nil
+		}
 		if err != nil || relaunch == nil {
 			return err
 		}
 		// The GPU process restarted (window_gpu_relaunch_windows.go): the same window again, in
 		// a new browser process, at the page's address and place.
 		gone := waitWebViewBrowserExit(relaunch.browsers, 20*time.Second)
+		stuck := processesGone(relaunch.gpu, gpuEndWait)
+		closeHandles(relaunch.gpu)
+		appGpuEnding.Lock() // the watch's own wait, for one no longer listed under the browser
+		appGpuEnding.Unlock()
+		if len(stuck) > 0 {
+			gpuProcessStuck(stuck)
+		}
+		if appGpuStuck.Load() {
+			messageBoxText(gpuStuckText)
+			return nil
+		}
 		log.Printf("app window: graphics process restarted; window recreated (old browser process %v exited: %v)", relaunch.browsers, gone)
 		address = relaunch.href
 		if relaunch.placement.Width > 0 && relaunch.placement.Height > 0 {
@@ -128,7 +148,7 @@ func openWindowApp(url string) error {
 
 // openWindowOnce opens one app window at address and runs it until it closes (nil) or the page
 // asks for a new window after a GPU-process restart (the request, the window already destroyed).
-func openWindowOnce(address, appOrigin string, placement windowPlacement, initJS string) (*gpuRelaunch, error) {
+func openWindowOnce(address, appOrigin string, placement windowPlacement, initJS string, job *windowJob) (*gpuRelaunch, error) {
 
 	// webview_go has no window-options struct: the title and the placement (size and
 	// position, or maximized) are set right after creation instead of passed to it. The
@@ -141,6 +161,21 @@ func openWindowOnce(address, appOrigin string, placement windowPlacement, initJS
 	}
 	w.SetTitle(appWindowTitle())
 	hwnd := windows.Handle(w.Window())
+	// The browser process exists once New returns; what it starts later joins the job by itself.
+	if job != nil {
+		browsers := webviewBrowserPIDs()
+		if err := job.hold(browsers); err != nil {
+			log.Printf("app window: browser process %v is not tied to the app: %v", browsers, err)
+		}
+	}
+	giveUp := func() {
+		w.Dispatch(func() {
+			_, _, _ = procShowWindow.Call(uintptr(hwnd), swHide)
+			w.Terminate()
+		})
+	}
+	appWindowGiveUp.Store(&giveUp)
+	defer appWindowGiveUp.Store(nil)
 	// webview_go's window class loads the generic system icon (IDI_APPLICATION), not the
 	// exe's own; set the real one explicitly. See window_icon_windows.go.
 	setAppWindowIcon(hwnd)
@@ -208,7 +243,7 @@ func openWindowOnce(address, appOrigin string, placement windowPlacement, initJS
 	// at most once in gpuRelaunchEvery, else it answers false and the page reloads itself as before.
 	var relaunch *gpuRelaunch
 	restart := func(href, resume string) bool {
-		if !gpuRelaunchRequest(href, resume, appOrigin) || !appGpuRelaunchGuard.allow(time.Now()) {
+		if appGpuStuck.Load() || !gpuRelaunchRequest(href, resume, appOrigin) || !appGpuRelaunchGuard.allow(time.Now()) {
 			return false
 		}
 		w.Dispatch(func() {
@@ -241,6 +276,8 @@ func openWindowOnce(address, appOrigin string, placement windowPlacement, initJS
 		// exit must not start from a list taken before the first window had any (4067d153 did, so
 		// its new window joined the old browser, 2026-12-04 live test).
 		relaunch.browsers = webviewBrowserPIDs()
+		gpu, _ := webviewChildren(relaunch.browsers, "gpu-process")
+		relaunch.gpu = openForWait(gpu)
 		w.Destroy()
 		return relaunch, nil
 	}

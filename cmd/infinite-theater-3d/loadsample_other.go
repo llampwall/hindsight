@@ -17,5 +17,5 @@ func sampleTree() (procTotals, error) {
 }
 
 func startGPU(context.Context) gpuReader {
-	return func() (float64, float64, bool) { return 0, 0, false }
+	return func() (gpuReading, bool) { return gpuReading{}, false }
 }

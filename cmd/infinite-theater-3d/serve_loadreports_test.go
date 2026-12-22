@@ -24,7 +24,13 @@ func testSampler() *diagSampler {
 		k := n.Add(1)
 		return procTotals{cpuTicks: k * 2_500_000, sysTotal: k * 10_000_000, sysBusy: k * 5_000_000, readBytes: k * 2 << 20, workingSet: 300 << 20, processes: 5}, nil
 	}
-	d.startGPU = func(context.Context) gpuReader { return func() (float64, float64, bool) { return 40, 2048, true } }
+	d.startGPU = func(context.Context) gpuReader {
+		var k atomic.Uint64
+		return func() (gpuReading, bool) {
+			used := float64(min(1024*k.Add(1), 2048)) // 1 GiB, then 2
+			return gpuReading{util: 40, memMiB: used, appMiB: used / 2, totalMiB: 16384}, true
+		}
+	}
 	return d
 }
 
@@ -64,6 +70,9 @@ func TestLoadReportsWindowSamplesRequestsAndWritesTheReport(t *testing.T) {
 	s := line.Summary
 	if s.CPUAvg < 24 || s.CPUAvg > 26 || s.SysCPUAvg < 49 || s.SysCPUAvg > 51 || s.GPUMax != 40 || s.GPUMemPeakMB != 2048 || s.WorkingSetPeakMB != 300 {
 		t.Fatalf("summary %+v", s)
+	}
+	if s.GPUMemFreeStartMB != 15360 || s.GPUMemAddedMB != 1024 || s.GPUMemAppPeakMB != 1024 {
+		t.Fatalf("video memory %+v", s)
 	}
 	if s.Requests != 1 || s.SlowestRequest != "/api/matches/m/mesh.glb" || s.SlowestRequestMs != 1500 || s.RequestMB != 3 {
 		t.Fatalf("requests %+v", s)

@@ -8,7 +8,7 @@ package main
 // The page opens a load (`POST /api/load-reports/start`) when its 3D view starts loading and
 // closes it (`POST /api/load-reports`) when the load is ready, fails, stalls or is left. Between
 // the two the diagnostics sampler (diag_sampler.go) samples the app's process tree once a second
-// (CPU, disk bytes, working set; the GPU's use and memory through nvidia-smi when there is one)
+// (CPU, disk bytes, working set; the GPU's use and memory from Windows' counters, gpu_counters_windows.go)
 // and records every request answered (path, status, bytes, time). The close carries the page's own figures (phases, steps,
 // freezes, late links, compile waits, renderer counts); the server adds its samples, the requests,
 // the setup steps that rebuilt caches since the previous report, and a label (the map, whether
@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -37,6 +38,7 @@ const (
 	loadReportsKept   = 300
 	loadReportMaxBody = 4 << 20
 	loadRequestsKept  = 2000
+	loadMemoryWait    = 5 * time.Second
 )
 
 // procTotals: the app's process tree's cumulative counters, and the machine's CPU time.
@@ -58,6 +60,9 @@ type loadSample struct {
 	Processes    int      `json:"processes"`
 	GPU          *float64 `json:"gpu,omitempty"`
 	GPUMemMB     *float64 `json:"gpuMemMB,omitempty"`
+	// GPUMemAppMB: this app's share of GPUMemMB.
+	GPUMemAppMB *float64 `json:"gpuMemAppMB,omitempty"`
+	gpuTotalMB  float64
 }
 
 // loadRequest is one request answered during the load (t: seconds since its start).
@@ -146,6 +151,22 @@ func (l *loadReports) begin(id string) {
 		l.sampler.drop(loadLease(dropped))
 	}
 	l.sampler.want(loadLease(id), started.Add(loadWindowMax))
+	go l.logMemoryAtStart(id, started)
+}
+
+// logMemoryAtStart logs the video memory at the load's first reading, at once: a load that takes
+// the PC down writes no report. It waits a few seconds for the counters.
+func (l *loadReports) logMemoryAtStart(id string, started time.Time) {
+	for end := time.Now().Add(loadMemoryWait); time.Now().Before(end); time.Sleep(l.sampler.every) {
+		samples, _ := l.sampler.window(started, started, started.Add(loadWindowMax))
+		for _, x := range samples {
+			if x.GPUMemMB != nil {
+				log.Printf("load %s: video memory at start %.0f MB used, %.0f MB free", id, *x.GPUMemMB, max(0, x.gpuTotalMB-*x.GPUMemMB))
+				return
+			}
+		}
+	}
+	log.Printf("load %s: video memory at start unknown", id)
 }
 
 // end closes a load and releases its lease; ok false for an unknown id.
@@ -207,15 +228,22 @@ type loadSummary struct {
 	GPUAvg           float64 `json:"gpuAvg,omitempty"`
 	GPUMax           float64 `json:"gpuMax,omitempty"`
 	GPUMemPeakMB     float64 `json:"gpuMemPeakMB,omitempty"`
-	Requests         int     `json:"requests"`
-	RequestMB        float64 `json:"requestMB"`
-	SlowestRequest   string  `json:"slowestRequest,omitempty"`
-	SlowestRequestMs float64 `json:"slowestRequestMs,omitempty"`
+	// GPUMemFreeStartMB: the free video memory at the load's first reading. GPUMemAddedMB: how far
+	// the use rose above that reading at most (whatever else the PC did included).
+	// GPUMemAppPeakMB: the most this app held itself.
+	GPUMemFreeStartMB float64 `json:"gpuMemFreeStartMB,omitempty"`
+	GPUMemAddedMB     float64 `json:"gpuMemAddedMB,omitempty"`
+	GPUMemAppPeakMB   float64 `json:"gpuMemAppPeakMB,omitempty"`
+	Requests          int     `json:"requests"`
+	RequestMB         float64 `json:"requestMB"`
+	SlowestRequest    string  `json:"slowestRequest,omitempty"`
+	SlowestRequestMs  float64 `json:"slowestRequestMs,omitempty"`
 }
 
 func summarize(samples []loadSample, requests []loadRequest) loadSummary {
 	var s loadSummary
 	gpuN := 0
+	memStart := -1.0
 	for _, x := range samples {
 		s.CPUAvg += x.CPU
 		s.SysCPUAvg += x.SysCPU
@@ -229,7 +257,17 @@ func summarize(samples []loadSample, requests []loadRequest) loadSummary {
 			s.GPUMax = max(s.GPUMax, *x.GPU)
 		}
 		if x.GPUMemMB != nil {
+			if memStart < 0 {
+				memStart = *x.GPUMemMB
+				if x.gpuTotalMB > 0 {
+					s.GPUMemFreeStartMB = x.gpuTotalMB - memStart
+				}
+			}
 			s.GPUMemPeakMB = max(s.GPUMemPeakMB, *x.GPUMemMB)
+			s.GPUMemAddedMB = s.GPUMemPeakMB - memStart
+		}
+		if x.GPUMemAppMB != nil {
+			s.GPUMemAppPeakMB = max(s.GPUMemAppPeakMB, *x.GPUMemAppMB)
 		}
 	}
 	if n := float64(len(samples)); n > 0 {
@@ -430,6 +468,9 @@ func (l *loadReports) finish(raw []byte) (loadIndexLine, error) {
 	}
 	if err := os.WriteFile(filepath.Join(l.dir, line.File), body, 0o644); err != nil {
 		return line, err
+	}
+	if s := line.Summary; s.GPUMemPeakMB > 0 {
+		log.Printf("load %s (%s): video memory peak %.0f MB, %.0f MB above its start, this app %.0f MB", line.ID, line.Label, s.GPUMemPeakMB, s.GPUMemAddedMB, s.GPUMemAppPeakMB)
 	}
 	appendJSONL(filepath.Join(l.dir, "index.jsonl"), line, previous, loadReportsKept)
 	pruneReports(l.dir, loadReportsKept)
