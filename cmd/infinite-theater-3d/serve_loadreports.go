@@ -202,6 +202,7 @@ type clientLoad struct {
 	MapSeenInSession bool               `json:"mapSeenInSession"`
 	VariantBuilt     bool               `json:"variantBuilt"`
 	System           pageSystem         `json:"system"`
+	View             json.RawMessage    `json:"view"`
 	Renderer         struct {
 		GPU string `json:"gpu"`
 	} `json:"renderer"`
@@ -309,6 +310,9 @@ type loadIndexLine struct {
 	// Redone: how many pieces of work the app redid since the previous report (the report's
 	// workRedone); nil in lines older than the list, so a reader tells "none" from "not recorded".
 	Redone *int `json:"redone,omitempty"`
+	// View: the settings it ran on (resolution, fov, app defaults, the canvas's pixels), as the
+	// page sent them; absent in lines older than the stamp.
+	View json.RawMessage `json:"view,omitempty"`
 }
 
 type loadReport struct {
@@ -444,6 +448,7 @@ func (l *loadReports) finish(raw []byte) (loadIndexLine, error) {
 		LongTaskMs:  c.LongTasks.TotalMs,
 		LongTaskMax: c.LongTasks.MaxMs,
 		Summary:     summarize(samples, requests),
+		View:        c.View,
 	}
 	page := c.System
 	if page.Renderer == "" {

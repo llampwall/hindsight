@@ -46,6 +46,22 @@ it('opens with the load, reports ready AFTER_READY_MS later, once, with the sess
   expect(posts[3]).toMatchObject({ keepalive: true, body: { outcome: 'left', sessionLoad: 2, mapSeenInSession: true, variantBuilt: true } })
 })
 
+it('stamps the settings and the canvas size the load was ready at, not those 15 s later', () => {
+  vi.useFakeTimers()
+  localStorage.setItem('replay-3d-resolution', '1080p')
+  localStorage.setItem('replay-3d-fov', '104')
+  const posts: Record<string, unknown>[] = []
+  const canvas = { width: 1920, height: 1080 }
+  const renderer = { domElement: canvas } as unknown as import('three').WebGLRenderer
+  const profile = new LoadProfile3d('/api/matches/v/mesh.glb', (_path, body) => { posts.push(body as Record<string, unknown>) })
+  profile.ready(new LoadProgress3d(), () => renderer)
+  canvas.width = 640
+  localStorage.setItem('replay-3d-resolution', 'native')
+  vi.advanceTimersByTime(AFTER_READY_MS)
+  localStorage.clear()
+  expect(posts[1].view).toEqual({ resolution: '1080p', fov: 104, appDefaults: false, width: 1920, height: 1080 })
+})
+
 it('a ready load whose page goes away inside AFTER_READY_MS reports ready with keepalive', () => {
   // pkg62 2026-12-04: a Solitude load ready at 04:21:02 wrote no report; the app was closed for
   // the next build before the 15 s timer, and the full-size post without keepalive was dropped.

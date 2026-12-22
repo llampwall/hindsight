@@ -8,6 +8,9 @@ import (
 	"sync"
 )
 
+// ChildCores is the CPU limit for a build child: HalfCores, or this process's own limit when lower.
+func ChildCores() int { return min(HalfCores(), runtime.GOMAXPROCS(0)) }
+
 type controller struct {
 	mu          sync.Mutex
 	active      int

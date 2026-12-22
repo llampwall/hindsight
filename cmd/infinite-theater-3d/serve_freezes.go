@@ -59,12 +59,13 @@ func watchLease(id string) string { return "watch:" + id }
 
 // clientFreeze: the fields of the page's freeze the server reads (the rest is kept as sent).
 type clientFreeze struct {
-	ID      string   `json:"id"`
-	EpochMs float64  `json:"epochMs"`
-	Ms      float64  `json:"ms"`
-	MatchID string   `json:"matchId"`
-	FilmMs  *float64 `json:"filmMs"`
-	Causes  []string `json:"causes"`
+	ID      string          `json:"id"`
+	EpochMs float64         `json:"epochMs"`
+	Ms      float64         `json:"ms"`
+	MatchID string          `json:"matchId"`
+	FilmMs  *float64        `json:"filmMs"`
+	Causes  []string        `json:"causes"`
+	View    json.RawMessage `json:"view"`
 }
 
 type freezeSummary struct {
@@ -89,13 +90,15 @@ type freezeIndexLine struct {
 	Ms      float64       `json:"ms"`
 	Causes  []string      `json:"causes,omitempty"`
 	Summary freezeSummary `json:"summary"`
+	// View: the settings it ran on, as the page sent them (loadIndexLine.View).
+	View json.RawMessage `json:"view,omitempty"`
 }
 
 type freezeReport struct {
 	freezeIndexLine
 	// Samples and requests: seconds from the freeze's start (negative before it).
-	Samples  []loadSample    `json:"samples"`
-	Requests []loadRequest   `json:"requests"`
+	Samples  []loadSample  `json:"samples"`
+	Requests []loadRequest `json:"requests"`
 	// System: the machine it ran on (system_info.go); absent in records older than it.
 	System *systemBlock    `json:"system,omitempty"`
 	Client json.RawMessage `json:"client"`
@@ -182,6 +185,7 @@ func (f *freezeReports) write(raw []json.RawMessage, page pageSystem) ([]freezeI
 			Ms:      math.Round(c.Ms),
 			Causes:  c.Causes,
 			Summary: s,
+			View:    c.View,
 		}
 		if c.FilmMs != nil {
 			fs := math.Round(*c.FilmMs/100) / 10

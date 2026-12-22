@@ -60,7 +60,7 @@ func TestLoadReportsWindowSamplesRequestsAndWritesTheReport(t *testing.T) {
 	l.sampler.record("GET", "/api/matches/m/mesh.glb", 200, 3<<20, 1500*time.Millisecond)
 	l.sampler.record("GET", "/api/load-reports", 200, 10, 0) // the diagnostics' own routes are never listed
 	time.Sleep(40 * time.Millisecond)
-	line, err := l.finish([]byte(`{"id":"load1","outcome":"ready","matchId":"m","mapName":"Live Fire","totalMs":61000,"sessionLoad":1,"late":{"loading":24,"loadingMs":141},"longTasks":{"count":3,"totalMs":900,"maxMs":500}}`))
+	line, err := l.finish([]byte(`{"id":"load1","outcome":"ready","matchId":"m","mapName":"Live Fire","view":{"resolution":"1080p","fov":104,"appDefaults":true,"width":1920,"height":1080},"totalMs":61000,"sessionLoad":1,"late":{"loading":24,"loadingMs":141},"longTasks":{"count":3,"totalMs":900,"maxMs":500}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,6 +79,9 @@ func TestLoadReportsWindowSamplesRequestsAndWritesTheReport(t *testing.T) {
 	}
 	if line.LateLoading != 141 || line.LongTaskMax != 500 || line.TotalS != 61 {
 		t.Fatalf("client figures %+v", line)
+	}
+	if index := l.readIndex(); len(index) != 1 || !strings.Contains(string(index[0].View), `"resolution":"1080p"`) {
+		t.Fatalf("the index line lost the view settings: %+v", index)
 	}
 	raw, err := os.ReadFile(filepath.Join(l.dir, line.File))
 	if err != nil {
