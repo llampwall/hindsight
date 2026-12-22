@@ -14,7 +14,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { takeOpt } from '../toolMoves.mjs'
-import { changedFiles, checkCode, checkTable, treeLeftovers, classify, commandLine, commandsFor, dataRoots, docsOutcome, failedNodeTests, findGatedInput, findingsMissing, GATED_GROUPS, gatedPlan, goAbsentReason, goConstInt, goPackages, goRan, goTestsOf, leadingVersion, LOCKFILE_CHECK, lockfileDisagreement, nodeTestFiles, parseSkip, resolveBase, sameText, skipReason, STEPS, tail } from '../checkLib.mjs'
+import { changedFiles, checkCode, checkTable, treeLeftovers, classify, commandLine, commandsFor, dataRoots, docsOutcome, failedNodeTests, failedVitestTests, findGatedInput, findingsMissing, GATED_GROUPS, gatedPlan, goAbsentReason, goConstInt, goPackages, goRan, goTestsOf, leadingVersion, LOCKFILE_CHECK, lockfileDisagreement, nodeTestFiles, parseSkip, resolveBase, sameText, skipReason, STEPS, tail } from '../checkLib.mjs'
 
 const USAGE = 'check [--base <ref>] [--go-run \'<test names>\'] [--skip tsc,vitest,docs,node,go] [--committed] [--keep-docs]'
 
@@ -183,6 +183,7 @@ export default [
         const before = step === 'docs' ? (fs.existsSync(docsFile) ? fs.readFileSync(docsFile, 'utf8') : null) : null
         const cmds = commandsFor(step, { c, goMods, goRun, goTests: own.tests, testFiles, goOut, node: process.execPath, gated })
         let failed = null
+        const badWeb = []
         let tested = false
         console.log(`\n== ${step}`)
         if (step === 'vitest') for (const g of gated) console.log(`  ${g.line}${g.run ? `: ${Object.entries(g.env).map(([k, v]) => `${k}=${v}`).join(' ')}` : ''}`)
@@ -192,6 +193,15 @@ export default [
           for (const l of tail(r.out)) console.log(`  ${l}`)
           if (step === 'go' && cmd.args[0] === 'test') tested ||= goRan(r.out)
           if (r.code !== 0) {
+            if (step === 'vitest') {
+              // The other parts still run: a failure in one says nothing about them.
+              const bad = failedVitestTests(r.out)
+              for (const f of bad) console.log(`  FAILED web/${f.file}  ${f.name || 'the file itself'}: ${f.error.slice(0, 300)}`)
+              badWeb.push(...bad)
+              failed = `${failed ? `${failed}, ` : ''}${cmd.label} exit ${r.code}`
+              console.log(`  FAIL ${cmd.label} exit ${r.code}`)
+              continue
+            }
             failed = `${cmd.label} exit ${r.code}`
             const bad = cmd.label === 'node --test' ? failedNodeTests(r.out) : []
             const at = (f) => (f.file ? path.relative(root, f.file) : '?')
@@ -201,6 +211,7 @@ export default [
             break
           }
         }
+        if (badWeb.length) failed += `: ${badWeb.length} failing in ${[...new Set(badWeb.map((f) => `web/${f.file}`))].join(', ')}`
         let why = failed ?? ''
         if (!failed && step === 'docs') {
           const after = fs.existsSync(docsFile) ? fs.readFileSync(docsFile, 'utf8') : null
