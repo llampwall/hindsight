@@ -376,9 +376,10 @@ function sheet(dir, out, first = 0, step = 0, at = null) {
   if (entry.drives && !listOpt) {
     const li = rest.indexOf('--lane')
     const lane = li >= 0 ? rest.splice(li, 2)[1] : process.env.THEATER_LANE ?? null
-    // The slot is the port's, whichever data folder the app being started will use.
+    // The slot is the port's, whichever data folder the app being started will use. A test has its own
+    // (THEATER_SLOT_TEST=<folder>): it never reads or marks this PC's.
     const startsApp = ['install', 'launch'].includes(entry.name)
-    slotGate({ data: dataRoot({ flag: startsApp ? null : dataOpt, start: here }), entry, lane, args: rest })
+    slotGate({ data: dataRoot({ flag: process.env.THEATER_SLOT_TEST || (startsApp ? null : dataOpt), start: here }), entry, lane, args: rest })
   }
   // A move that measures refuses to run off the measuring defaults (1080p), before it takes the lock.
   // `links --brief` is the note other moves end with, never a measurement.
