@@ -56,6 +56,7 @@
  *
  * NO TEXT, like the two neighboring layers: what is said is said in the tooltip.
  */
+import { stateFrame } from '../model/weaponInHand'
 import { type XY } from '../../../lib/replay/replayLogic'
 
 import { type CanvasView, projectTo } from '../model/replayView'
@@ -129,12 +130,16 @@ export function flagReturnAt(
  * covers it — before the first pickup, the artifact says nothing, and drawing "at the base"
  * by default would assert what it does not say.
  *
+ * The state of a whole frame holds until the next one (`stateFrame`), as the hand's does: between a
+ * span's last frame and the next span's first the flag is still in the former.
+ *
  * PURE FUNCTION, tested apart: it is what the render calls at every frame, and it is what
  * the hover calls to compose the tooltip.
  */
 export function flagSpanAt(carry: ReplayFlagCarryReady, frame: number): FlagNow | null {
+  const at = stateFrame(frame)
   for (const sp of carry.spans) {
-    if (frame < sp.t0 || frame > sp.t1) continue
+    if (at < sp.t0 || at > sp.t1) continue
     return {
       team: carry.team,
       state: sp.state,

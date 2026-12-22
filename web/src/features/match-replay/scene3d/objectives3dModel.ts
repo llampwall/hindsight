@@ -359,7 +359,7 @@ export function flagPlaceAt3d(f: PreparedFlag, frame: number, posOf: CarrierPosA
   if (now.state === 'dropped') {
     // A dropped span published with its fall (`path`, schema 152): the flag falls from the drop to
     // its rest (`looseObjectAt`). Without one it lies at its rest from the drop, as before.
-    const span = f.carry.spans.find((sp) => frame >= sp.t0 && frame <= sp.t1)
+    const span = f.carry.spans.find((sp) => sp.t0 === now.t0)
     const loose = span?.path ? looseObjectAt(span.path, frame, place.at) : null
     if (loose) return { on: 'floor', at: loose.at, hint, fall: loose.fall }
   }
