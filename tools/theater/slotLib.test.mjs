@@ -48,7 +48,7 @@ test('a holder whose PID went to another process holds nothing', () => {
   assert.deepEqual(gateOf(s, 'A', (pid, st) => pidAlive(pid, st, () => assert.fail('the holder pays no read'))), {})
 })
 
-test('startOf reads this process, and nothing for a gone one', { skip: process.platform !== 'win32' && 'Windows only' }, () => {
+test('startOf reads this process, and nothing for a gone one', { skip: !!spawnSync('pwsh', ['-v'], { windowsHide: true }).error && 'no pwsh here' }, () => {
   const at = Date.parse(startOf(process.pid))
   assert.ok(Math.abs(at - (Date.now() - process.uptime() * 1000)) < 1500, String(at))
   assert.equal(startOf(spawnSync(process.execPath, ['-e', '']).pid), null)
