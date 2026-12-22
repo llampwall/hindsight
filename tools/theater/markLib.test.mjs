@@ -37,6 +37,15 @@ test('clearShots removes the asked picture and its marked one, and nothing else'
   clearShots(at('a.jpg'))
 })
 
+test('writeMarked draws the bar on a picture of an odd size', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mark-'))
+  const src = path.join(dir, 'src.jpg')
+  if (spawnSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=0x204060:s=640x360', '-vf', 'format=yuvj444p,crop=639:357', '-frames:v', '1', src], { windowsHide: true }).status !== 0) return t.skip('no ffmpeg')
+  const { width, height } = jpegSize(fs.readFileSync(src))
+  assert.deepEqual([width, height], [639, 357])
+  assert.equal(writeMarked(fs.readFileSync(src), path.join(dir, 'odd.jpg'), 'UNPROVEN', 'no look').bar, true)
+})
+
 test('writeMarked: the bar is above the picture, and the asked name stays empty', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mark-'))
   const src = path.join(dir, 'src.jpg')
