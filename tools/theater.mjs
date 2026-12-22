@@ -1519,8 +1519,13 @@ switch (cmd) {
     for (const [k, n] of [...seen.entries()].sort((a, b) => b[1] - a[1]).slice(0, 15)) console.log(`${String(n).padStart(5)}x ${k}`)
     done()
   }
-  case 'eval':
-    done(await evaluate(rest.join(' ')))
+  case 'eval': {
+    // --draw: on the match's draw thread (`drawWorker`) instead of the page.
+    if (!process.argv.includes('--draw')) done(await evaluate(rest.join(' ')))
+    const on = await cdp.drawThreadSession()
+    if (!on) fail(2, 'the shown match has no draw thread')
+    done(await evaluate(rest.filter((w) => w !== '--draw').join(' '), 30000, on))
+  }
   case 'retainers': {
     // Who holds objects of a class: one heap snapshot (after a forced GC), then for each node
     // named <name> (up to --max 4) its shortest path from the GC roots over strong edges.

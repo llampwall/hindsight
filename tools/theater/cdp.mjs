@@ -196,11 +196,12 @@ export function createCdp({ port = 9333, page = 'main', cmd = '', rest = [], wak
   function post(method, params = {}) {
     ws.send(JSON.stringify({ id: ++nextId, method, params }))
   }
-  async function evaluate(expression, timeoutMs = 10000) {
+  /** `sessionId`: a worker of the page (`drawThreadSession`), the page itself without one. */
+  async function evaluate(expression, timeoutMs = 10000, sessionId = undefined) {
     // What a tool changes (a seek, a toggle, a uniform) must reach the picture: a resting paused
     // view (Replay3DView's IdleDraw) draws again. Reads leave it resting (`wakes`).
     if (wakes(expression)) await send('Runtime.evaluate', { expression: 'window.__it3dWake?.()' }, 3000)
-    const m = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, timeoutMs)
+    const m = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, timeoutMs, sessionId)
     if (m.timeout) fail(3, `the page did not answer in ${timeoutMs / 1000} s (busy loading?)`)
     if (m.result?.exceptionDetails) fail(2, `page error: ${m.result.exceptionDetails.exception?.description ?? m.result.exceptionDetails.text}`)
     return m.result?.result?.value
