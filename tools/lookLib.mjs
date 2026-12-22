@@ -283,8 +283,31 @@ export const LOOK_GUARANTEES = [
   ['floor below', /no floor/],
   ['in frame', /off screen|outside the safe frame/],
   ['size in band', /subject fills|from the plate/],
-  ['drawn as asked', /not the asked lens|no subject points/],
+  ['drawn as asked', /not the asked lens|no subject points|view was asked/],
 ]
+
+/** The steepest camera (degrees above its aim) a look from the side, behind or in front may end on. */
+export const LOOK_LEVEL_MAX_DEG = 45
+/** The middle of the frame that several subjects must all fall in (shares of the view). */
+export const LOOK_SEVERAL_SAFE = { x0: 0.15, y0: 0.15, x1: 0.85, y1: 0.85 }
+/** The distances tried again, as shares of the first answer's, when that one was too steep. */
+export const LOOK_LEVEL_DISTS = [0.75, 1.35, 1.75]
+
+/** Whether a look's subject is several (a two-shot, or two points or more). */
+export const isSeveral = (subject) => (subject.all?.length ?? 0) > 1 || (subject.points?.length ?? 0) > 1
+
+/** How far above its aim a verdict's camera sits, in degrees (90 looks straight down). */
+export function cameraPitch(v) {
+  const { position: p, target: t } = v.camera
+  return (Math.atan2(p[2] - t[2], Math.hypot(p[0] - t[0], p[1] - t[1])) * 180) / Math.PI
+}
+
+/** Why a verdict's camera is not the side asked for (`from` a named level side), else null. */
+export function steepReason(v, from) {
+  if (!['side', 'behind', 'front'].includes(from)) return null
+  const deg = cameraPitch(v)
+  return deg > LOOK_LEVEL_MAX_DEG ? `a ${from} view was asked, and the only clear one found looks down at ${Math.round(deg)} degrees` : null
+}
 
 /** guaranteeLine: one line naming each guarantee held or broken on the drawn frame (`look`'s verdict). */
 // What a build that does not list its look's subject kinds (`__it3dPlayer.lookSubjects`, absent

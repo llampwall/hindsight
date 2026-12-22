@@ -353,8 +353,9 @@ function sheet(dir, out, first = 0, step = 0, at = null) {
   const verb = !cmd || cmd === '--help' ? 'help' : cmd
   const entry = registry.findMove(verb)
   if (!entry) fail(1, `unknown command "${cmd}"; closest: ${registry.closest(cmd).join(', ')} (node tools/theater.mjs help)`)
-  // What the PC watcher found wrong (watchLib.mjs), said before anything else is started.
-  if (!['watch', 'heavy'].includes(entry.name)) for (const t of activeAlerts(watchDir())) console.error(`WATCHER ${t}`)
+  // What the PC watcher found wrong (watchLib.mjs), said before anything else is started. A tool
+  // run by another (runTool) says nothing: the caller said it, and it reads this one's output.
+  if (!process.env.THEATER_NESTED && !['watch', 'heavy'].includes(entry.name)) for (const t of activeAlerts(watchDir())) console.error(`WATCHER ${t}`)
   // A match (or other) id may be given by its start: the usage's leading id words and --match are
   // looked up here once, for every move (idLib.mjs). None or several fail now, not at a timeout.
   const wholeId = async (given, key) => {

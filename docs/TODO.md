@@ -14,6 +14,8 @@ Nobody is assigned as of 2026-12-16. Add a line here when you take an item, remo
 
 ## First person
 
+- Ammo counter digits on the gun (BR75): ours are a deeper blue than the game's cyan and the numerals have another shape (2026-12-21, seen beside the game still of `reticle.br75-hip`). Cause not looked for.
+- First-person coating masks (`uArmorMask0`, `uArmorMask1`) sample at anisotropy 1 while the same materials' normal maps use 8 (2026-12-21, read from the bound textures, BR75). Whether it is visible is not tested.
 - First-person weapon placement (look 2026-12-19 after the FOV rule merged, Recharge tour film 2b58d3c0 at 19.8 s against `recharge_tour.mp4` 0:10.8, Bandit Evo at rest): the sight is the game's size within 5% (so the 44.2 degree rig field holds), but our weapon sits about 75 px right of the game's at 1600 px wide and its rear is lower and nearer the camera (ammo counter 44 px wide against 34). A placement or pitch difference in the rig, not its field. Check the first-person offset the game applies (and whether a weapon offset setting was on in the recording).
 - Weapon ready at spawn (same look, tour 0:05.3 against the film at clock 12:00): the game shows the weapon still coming up as the view fades in; ours has it at rest from the first frame.
 - Scoped view through Recharge's skylight (tour 1:00.0 against the film at 68.4 s, Shock Rifle): the sky panel is blown out white in ours and reads gray in the game. Scale matches within about 5%.
