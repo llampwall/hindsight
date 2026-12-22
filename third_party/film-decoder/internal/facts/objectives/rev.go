@@ -327,4 +327,10 @@ package objectives
 // already resolves; its only caller is replay/ground_weapon_pads.go (schema 158), and it adds no new
 // field to any objectives-published layer or fact. The golden is regenerated at this constant
 // revision.
+//
+// PENDING RISE (2026-12-22, LOCAL-CHANGE infinite-theater-3d, fix/film-stat-records): the output of this layer
+// CHANGES (departures.go, slotidentity_seats.go, rounds_opened.go: events that were lost are read, slots that
+// had no player get one, a short overtime counts as a round). The constant is left where it is on purpose:
+// raising it re-decodes stored matches, and that goes with the decision to re-decode, in its own commit. The
+// golden is regenerated at this constant revision.
 const Rev = "objectives-2026-12-05.2"
