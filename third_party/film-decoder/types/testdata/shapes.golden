@@ -618,6 +618,63 @@ ParentGen	uint32	-
 HasSeat	bool	-
 Seat	uint32	-
 
+## PlayerCallout (grammar)
+TimestampUS	uint64	-
+R5	uint8	-
+X	float32	-
+Y	float32	-
+Z	float32	-
+HasPosition	bool	-
+Ref0	types.LifeKey	-
+Ref1	types.LifeKey	-
+Ref2	types.LifeKey	-
+HasRef0	bool	-
+HasRef1	bool	-
+HasRef2	bool	-
+List1	[]types.CalloutRef	-
+List2	[]types.CalloutRef	-
+FromEvent	bool	-
+Pinger	int	-
+Enemy	bool	-
+Kind	uint64	-
+HasKind	bool	-
+Location	uint32	-
+HasLocation	bool	-
+Text	uint32	-
+
+## CalloutRef (grammar)
+Index	uint64	-
+Gen	uint64	-
+
+## PlayerCalloutStats (grammar)
+Read	int	-
+WithPosition	int	-
+WithRef0	int	-
+WithRef1	int	-
+WithRef2	int	-
+Events	int	-
+
+## EquipmentActivation (grammar)
+TimestampUS	uint64	-
+Refs	[3]types.LifeKey	-
+HasRef	[3]bool	-
+Handle	uint32	-
+HasHandle	bool	-
+Variant	uint32	-
+Mode	uint8	-
+Value10	uint16	-
+Flag16	bool	-
+Value17	uint8	-
+Value0C	uint8	-
+Value15	uint8	-
+HasTarget	bool	-
+PositionQ	[3]uint16	-
+HasPosition	bool	-
+
+## EquipmentActivationStats (grammar)
+Listed	int	-
+Read	int	-
+
 ## ApparStats (facts/killsource)
 Identite	int	-
 Fenetre	int	-

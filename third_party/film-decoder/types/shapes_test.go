@@ -141,6 +141,12 @@ var formesFigees = []typeDeContrat{
 	{"grammar", types.TranslocatorTeleport{}},
 	{"grammar", types.VehicleEvent{}},
 	{"grammar", types.VehicleOccupancy{}},
+	// LOCAL-CHANGE (infinite-theater-3d): the pings and the equipment activations.
+	{"grammar", types.PlayerCallout{}},
+	{"grammar", types.CalloutRef{}},
+	{"grammar", types.PlayerCalloutStats{}},
+	{"grammar", types.EquipmentActivation{}},
+	{"grammar", types.EquipmentActivationStats{}},
 	{"facts/killsource", types.ApparStats{}},
 	{"facts/killsource", types.Assist{}},
 	{"facts/killsource", types.CoupleStats{}},

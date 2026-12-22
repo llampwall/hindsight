@@ -153,6 +153,7 @@ var couchesDesCalques = map[string]string{
 	"equipmentChanges":     grammar.Rev, // build_inventaire.go <- FilmInputs.EquipmentChanges
 	"translocations":       grammar.Rev, // build_inventaire.go <- FilmInputs.Translocations
 	"knockbacks":           grammar.Rev, // build_inventaire.go <- FilmInputs.Knockbacks
+	"objectKnockbacks":     grammar.Rev, // build_inventaire.go <- FilmInputs.ObjectKnockbacks (LOCAL-CHANGE infinite-theater-3d)
 	"pings":                grammar.Rev, // build_inventaire.go <- FilmInputs.Pings (LOCAL-CHANGE infinite-theater-3d)
 	"equipmentActivations": grammar.Rev, // build_inventaire.go <- FilmInputs.EquipmentActivations (LOCAL-CHANGE infinite-theater-3d)
 	"drawnWeapons":         grammar.Rev, // build_inventaire.go `poserActionsDuJoueur` <- FilmInputs.DrawnWeapons (i42 par trame)
@@ -240,7 +241,11 @@ var calquesSansCouche = map[string]string{
 	// `opt.Labels.Grenades`). Contrairement a `weaponLabels` et `abilityLabels`, dont la
 	// POPULATION est decodee (les identifiants viennent des calques de grammaire), ces deux-ci ne
 	// doivent leur contenu qu au manifeste `config/titles/{slug}/mappings/`.
-	"killEffects":   "2026-09-17 — table du manifeste du titre recopiee verbatim : aucune couche ne la produit",
+	"killEffects": "2026-09-17 — table du manifeste du titre recopiee verbatim : aucune couche ne la produit",
+	// LAID AFTER THE ASSEMBLY, AND FROM THE FILM ONLY (LOCAL-CHANGE infinite-theater-3d): this table is read
+	// inside the assembly, which cannot know whether the round clock will follow. An entry would claim it on a
+	// document rebuilt from the facts, which has none.
+	"roundClock":    "2026-12-22 — laid on the finished document from the film (AttachRoundClock), after `layers` is written: an entry could not say whether it ran",
 	"grenadeLabels": "2026-09-17 — table du manifeste du titre recopiee verbatim : aucune couche ne la produit",
 }
 
