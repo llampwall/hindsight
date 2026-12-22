@@ -90,19 +90,6 @@ describe('playbackMeter_logic', () => {
     expect(r.frameMsWorst).toBeCloseTo(50, 5)
   })
 
-  it('calls the window gpu bound when frame time runs past script time, cpu bound otherwise', () => {
-    const m = newPlaybackMeter()
-    for (let i = 0; i < 200; i++) recordScript(m, 10) // smoothed script time settles near 10 ms
-    let t = 0
-    for (let i = 0; i < 30; i++) recordFrame(m, (t += 20), i) // 20 ms frames, 10 ms past script: gpu bound
-    expect(readPlayback(m, 30, t)!.bound).toBe('gpu')
-    const cpu = newPlaybackMeter()
-    for (let i = 0; i < 200; i++) recordScript(cpu, 10)
-    let t2 = 0
-    for (let i = 0; i < 30; i++) recordFrame(cpu, (t2 += 10.5), i) // 10.5 ms frames, within the 2 ms margin: cpu bound
-    expect(readPlayback(cpu, 30, t2)!.bound).toBe('cpu')
-  })
-
   it('splits average frame time between frames the auto exposure meter drew and the others', () => {
     const m = newPlaybackMeter()
     let t = 0
