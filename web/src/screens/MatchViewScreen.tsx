@@ -605,7 +605,7 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
                 resolve: () => {
                   const st = host.subjectAt(xuid, docFrame())
                   if (!st) return `${who} has no state here`
-                  const a = lookPlateAnchor([st.x, st.y, st.z])
+                  const a = lookPlateAnchor([st.x, st.y, st.z], host.lookPlateDrop?.(xuid))
                   return { points: [a], aim: a, heading: st.h }
                 },
               }

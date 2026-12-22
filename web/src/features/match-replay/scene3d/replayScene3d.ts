@@ -44,7 +44,7 @@ import { AutoExposure3d, METER_H, METER_W, viewPvExposure } from './autoExposure
 import { meterRegionMeans } from './autoExposure3d_logic'
 import { FILM_TICK_JUMP, filmTickDue, filmTickForce, filmTickRest, filmTickState, poseHeldOn } from './filmTick3d'
 import type { SpartanArmory } from './armory3d'
-import { attachBoneNamedOf, attachBoneOf, drawnWeapon, makeAvatar, placeBody, placePlayer, prepareHeldCopy, refreshPoseMatrices, releaseWeapon, showBodyFx, showWeapon, wearSpartan, type Avatar } from './avatar3d'
+import { attachBoneNamedOf, attachBoneOf, drawnWeapon, makeAvatar, markerHeightOf, placeBody, placePlayer, prepareHeldCopy, refreshPoseMatrices, releaseWeapon, showBodyFx, showWeapon, wearSpartan, type Avatar } from './avatar3d'
 import { NO_IMPACTS, setShellWarmLook, withShellsLit, type BodyFxState, type BodyShell } from './bodyShell3d'
 import { drawRecorder, ledgerId, markHeldWeapon } from './drawRecorder3d'
 import { viewGripOf } from './viewGrip3d'
@@ -55,7 +55,7 @@ import { withMatricesOnce } from './matrixWalk3d'
 import { installBodyCull } from './bodyCull3d'
 import { installParticleFadeDepth } from './nearFadeDepth3d'
 import { SINGLE_PASS_SWEEP_FRAMES, sweepSinglePass } from './singlePass3d'
-import { ownTagHidden, placeTag } from './nameTags3d'
+import { ownTagHidden, placeTag, tagDropOf } from './nameTags3d'
 import { gameTagLook, setMark, type TeamMark } from './teamMarks3d'
 import { FreeFly } from './freeFly3d'
 import { clipTime, MapMotion } from './mapMotion3d'
@@ -2345,6 +2345,17 @@ export class ReplayScene3d implements Replay3DExportSource {
     return [game(box.min), game(box.max)]
   }
 
+  /** lookPlateDrop: how far (u) a player's name tag is down with his lowered head at the shown frame (`tagDropNow`). */
+  lookPlateDrop(xuid: string): number {
+    return this.avatars.get(xuid)?.tagDrop ?? 0
+  }
+
+  /** tagDropNow: how far player `a`'s tag comes down with his head as posed this frame (`tagDropOf`, the library's body markers). */
+  private tagDropNow(a: Avatar): number {
+    const markers = this.weaponModels?.heldTables()?.markers
+    return markers ? tagDropOf(markerHeightOf(a, markers.get('chud_nav_point')?.[0]), markerHeightOf(a, markers.get('head')?.[0])) : 0
+  }
+
   /** lookObject: a film object's center at the shown frame, GAME coordinates (`objectCenter`); null when the scene cannot place it. */
   lookObject(object: SceneObject): ScriptVec3 | null {
     const v = this.objectCenter(object, this.lastFrame)
@@ -4052,7 +4063,8 @@ export class ReplayScene3d implements Replay3DExportSource {
         this.showCarried(p.xuid, a, held.slot, atFrame, firstPerson, fx?.equip.camo ?? 0)
         if (fx && !firstPerson) this.post.outline.add(a.group, fx) // team outline: every visible player, self excepted in first person
         a.group.visible = true
-        a.tagOpacity = placeTag(a.tag, feet, firstPerson || ownTagHidden(p.xuid, this.povXuid, this.mode, this.view) ? null : eye, this.view === 'top' || p.xuid === this.povXuid || !!this.action?.aids().allNameTags) // top: every tag, a map key
+        a.tagDrop = firstPerson ? 0 : this.tagDropNow(a)
+        a.tagOpacity = placeTag(a.tag, feet, firstPerson || ownTagHidden(p.xuid, this.povXuid, this.mode, this.view) ? null : eye, this.view === 'top' || p.xuid === this.povXuid || !!this.action?.aids().allNameTags, a.tagDrop) // top: every tag, a map key
         this.markTeam(a, p.xuid, firstPerson, this.action?.engaged(held.slot, atFrame) ? 'engaged' : 'none')
         this.topPlayers.push({ xuid: p.xuid, feet, heading: h, avatar: a })
         continue
@@ -4060,6 +4072,7 @@ export class ReplayScene3d implements Replay3DExportSource {
       if (!s && !rider) {
         a.group.visible = false
         a.tag.visible = false
+        a.tagDrop = 0
         const fell = tracks.firstLifeAfter(p.xuid, f) ? tracks.lastLifeBefore(p.xuid, f) : null // dead, coming back: a cross where he fell
         if (fell) this.topDead.push({ xuid: p.xuid, feet: feetOf(fell, this.originAboveFloor), avatar: a })
         // In 3D, a dead teammate's name and X stay where he fell until he is back (the game's, shot 20).
@@ -4121,7 +4134,8 @@ export class ReplayScene3d implements Replay3DExportSource {
       if (fx && !firstPerson) this.post.outline.add(a.group, fx) // team outline: every visible player, self excepted in first person
       if (firstPerson) this.inView = held?.key ? { key: held.key, name: held.name, rig: rigVisible } : null
       a.group.visible = !(firstPerson && rider) // aboard in first person: no weapon shown
-      a.tagOpacity = placeTag(a.tag, feet, firstPerson || ownTagHidden(p.xuid, this.povXuid, this.mode, this.view) ? null : eye, this.view === 'top' || p.xuid === this.povXuid || !!this.action?.aids().allNameTags) // top: every tag, a map key
+      a.tagDrop = firstPerson || rider ? 0 : this.tagDropNow(a) // aboard a vehicle the tag keeps its height: the game's rule there is not read
+      a.tagOpacity = placeTag(a.tag, feet, firstPerson || ownTagHidden(p.xuid, this.povXuid, this.mode, this.view) ? null : eye, this.view === 'top' || p.xuid === this.povXuid || !!this.action?.aids().allNameTags, a.tagDrop) // top: every tag, a map key
       this.markTeam(a, p.xuid, firstPerson, s && this.action?.engaged(s.slot, f) ? 'engaged' : 'none')
       this.topPlayers.push({ xuid: p.xuid, feet, heading: h, avatar: a })
     }
@@ -4399,7 +4413,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     const eye = this.view === 'top' && this.top ? this.top.camera.position : this.camera.position
     for (const m of this.topPlayers) {
       const firstPerson = m.xuid === this.povXuid && this.mode === 'fp' && this.view === '3d'
-      m.avatar.tagOpacity = placeTag(m.avatar.tag, m.feet, firstPerson || ownTagHidden(m.xuid, this.povXuid, this.mode, this.view) ? null : eye, this.view === 'top' || m.xuid === this.povXuid || !!this.action?.aids().allNameTags)
+      m.avatar.tagOpacity = placeTag(m.avatar.tag, m.feet, firstPerson || ownTagHidden(m.xuid, this.povXuid, this.mode, this.view) ? null : eye, this.view === 'top' || m.xuid === this.povXuid || !!this.action?.aids().allNameTags, m.avatar.tagDrop)
     }
   }
 

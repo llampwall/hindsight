@@ -36,6 +36,7 @@ import { costEnd, costRow, costStart } from './effectCost3d'
 import { buildRigidShadow, releaseMergedShadow } from './bodyShadow3d'
 import { newClipMix, type ClipMix } from './clipSample3d'
 import { compileLate } from './compileReady3d'
+import type { BodyMarker } from './heldEquipment3d'
 import { graftHeroLights } from './heroLightShader3d'
 import { poseSpartan, refreshSpartanMatrices, type SpartanPose } from './pose3d'
 import { assignPlayerProbes, onAtlas, playerAtlasVariant, playerReflectionVariant, standardMaterials, withReflection, type CarriedReflection } from './playerProbe3d'
@@ -146,6 +147,8 @@ export interface Avatar {
   mark: MarkLabel
   /** `tag`'s opacity as placed by `placeTag` for the last frame; the export paints it (0: hidden). */
   tagOpacity: number
+  /** How far (u) `tag` is down with his lowered head this frame (`nameTags3d.tagDropOf`). Unset counts as 0. */
+  tagDrop?: number
   name: string
   color: string
   /** The team tint, which multiplies the Spartan's colors. */
@@ -607,6 +610,18 @@ export function attachBoneNamedOf(
   bone.updateWorldMatrix(true, false)
   out.copy(bone.matrixWorld)
   return 'drawn'
+}
+
+/**
+ * markerHeightOf: body marker `marker`'s world height on player `a`'s Spartan as posed, read off the
+ * bone's world matrix `refreshPoseMatrices` left this frame (no recompute); null without a Spartan,
+ * the marker or its bone.
+ */
+export function markerHeightOf(a: Avatar, marker: BodyMarker | undefined): number | null {
+  const bone = marker && a.spartan?.skeletons[0]?.bones.find((b) => b.name === marker.bone)
+  if (!marker || !bone) return null
+  const e = bone.matrixWorld.elements
+  return e[1] * marker.p.x + e[5] * marker.p.y + e[9] * marker.p.z + e[13]
 }
 
 export interface DrawnWeapon {
