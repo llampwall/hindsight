@@ -28,7 +28,12 @@ func (c *controller) begin() func() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.active == 0 {
-		c.previous = runtime.GOMAXPROCS(HalfCores())
+		// Lowers the limit, never raises it: a build child started with a lower
+		// limit keeps it.
+		c.previous = runtime.GOMAXPROCS(0)
+		if half := HalfCores(); half < c.previous {
+			runtime.GOMAXPROCS(half)
+		}
 		if err := c.setPriority(true); err != nil {
 			slog.Warn("lower build process priority", "error", err)
 		}
