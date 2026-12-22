@@ -87,6 +87,7 @@ func TestDumpProcessWritesAndPrunes(t *testing.T) {
 	if err != nil || len(b) < 4 || string(b[:4]) != "MDMP" {
 		t.Fatalf("dump %d bytes, %v", len(b), err)
 	}
+	t.Logf("dump of %d KB", len(b)>>10)
 	left, _ := filepath.Glob(filepath.Join(dir, "*.dmp"))
 	if len(left) != 2 || filepath.Base(left[0]) != "20260102-000000-gpu-1.dmp" {
 		t.Fatalf("kept %v", left)

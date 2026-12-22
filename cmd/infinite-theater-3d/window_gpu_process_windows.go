@@ -151,6 +151,8 @@ func dumpProcess(pid uint32, dir string, kept int, limit time.Duration, now time
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
+	// Room for this one first: a dump that runs out of time leaves its partial file, which counts too.
+	pruneDumps(dir, kept-1)
 	path := filepath.Join(dir, fmt.Sprintf("%s-gpu-%d.dmp", now.Format("20060102-150405"), pid))
 	done := make(chan error, 1)
 	go func() { done <- writeMiniDump(pid, path) }()
@@ -163,7 +165,6 @@ func dumpProcess(pid uint32, dir string, kept int, limit time.Duration, now time
 	case <-time.After(limit):
 		return "", fmt.Errorf("no dump within %s", limit)
 	}
-	pruneDumps(dir, kept)
 	return path, nil
 }
 
