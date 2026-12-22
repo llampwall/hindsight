@@ -37,6 +37,11 @@ describe('textureBytes', () => {
 
   // Shaped like what `ktx2Textures3d.ts`'s `arrayTexture` (`layeredArrays3d.ts`) actually builds for
   // a map's merged layered materials: a compressed 2D ARRAY texture, one layer per merged material.
+  it('counts a signed BC5 normal map at 16 bytes a block, not as RGBA8', () => {
+    const t = new THREE.CompressedTexture([], 1024, 1024, THREE.SIGNED_RED_GREEN_RGTC2_Format)
+    expect(textureBytes(t)).toBe(Math.round(256 * 256 * 16 * 1.33))
+  })
+
   it('multiplies a compressed array texture (layeredArrays3d) by its layer count (image.depth)', () => {
     const arrayTexture = new THREE.CompressedArrayTexture([], 512, 512, 12, THREE.RGBA_S3TC_DXT5_Format)
     const blocksPerLayer = Math.ceil(512 / 4) * Math.ceil(512 / 4)

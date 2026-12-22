@@ -374,6 +374,7 @@ export const Replay3DView = memo(function Replay3DView({
       if (alive) progress.step(step === 'materials' ? 'decode' : 'index', done, total)
     }
     const mapKey = mapModelKey(meshPath)
+    let mapPinned = false
     notePageLoad()
     const loadStart = performance.now()
     void (async () => {
@@ -419,16 +420,18 @@ export const Replay3DView = memo(function Replay3DView({
           storeMapModel(meshPath, model)
           packBvhUpload = model.bvhUpload
         }
+        // Pinned from here: the waits below must not let the cap evict the map this match is about to draw.
+        sessionAssetCache.acquire(mapKey)
+        mapPinned = true
         // Jordan's texture overrides (`mapOverrides3d`): on every load, cache hit included (the
         // previous load's are put back first), before the compile and the warm-up see the map.
         const overriding = applyMapOverrides(model.root, abort.signal)
         await (gateRef.current?.track(overriding) ?? overriding)
         if (!alive) return
         // The probe captures inside `attach` draw the map for the first time: its programs are
-        // compiled off the main thread first. The cache holds the model meanwhile (stored above).
+        // compiled off the main thread first.
         await timed('map:capture-compile', () => scene.compileForCapture(model.root))
         if (!alive) return
-        sessionAssetCache.acquire(mapKey)
         const posedModel = model
         const tracks = buildTracks3d(loadDoc)
         timedSync('map:attach', () => scene.attach(posedModel, tracks, (xuid) => cssColor(colorRef.current(xuid), NEUTRAL)))
@@ -474,7 +477,7 @@ export const Replay3DView = memo(function Replay3DView({
       sceneRef.current = null
       setMapScene(null)
       scene.dispose()
-      sessionAssetCache.release(mapKey)
+      if (mapPinned) sessionAssetCache.release(mapKey)
     }
   }, [meshPath, loadDoc, progress])
   const variantSettled = useVariantLayer(mapScene, variantPath, variantPending, progress)

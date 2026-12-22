@@ -75,6 +75,7 @@ export function useVariantLayer(
     const abort = new AbortController()
     let alive = true
     const key = layerModelKey(variantPath)
+    let pinned = false
     void (async () => {
       try {
         evictOtherLayers(variantPath)
@@ -105,13 +106,20 @@ export function useVariantLayer(
             packBvhUpload = layer.bvhUpload
           }
         }
+        // Pinned before the scene draws it. Unpinned through the compiles below, a model library
+        // growing past the cap evicted the layer on screen: three uploaded its textures again at the
+        // next draw, and nothing freed them after (about 267 MB an open on High, Streets, 2026-12-21).
+        if (layer && alive) {
+          sessionAssetCache.acquire(key)
+          pinned = true
+        }
         if (layer) {
           const resolvedLayer = layer
           // The recapture draws the layer for the first time: its programs are compiled off the
           // main thread first (21 s of synchronous compile on Aquarius), AFTER the layer is posed
           // and lit (`beginLayer`), whose probes set the keys the recapture draws with.
           // Not attached (unmounted meanwhile, or no map posed yet): the cache still holds the
-          // layer unpinned, for a later try, instead of it being disposed here; an unmount during
+          // layer, for a later try, instead of it being disposed here; an unmount during
           // the compile detaches it (the cleanup below), and `finishLayer` then does nothing.
           const begun = alive && timedSync('variant:attach:begin', () => scene.beginLayer(resolvedLayer))
           // The compile and the attach are most of this phase's time: the bar counts them (`variant-compile`).
@@ -136,7 +144,6 @@ export function useVariantLayer(
             // no-op
           } else {
             timedSync('variant:attach', () => scene.finishLayer(resolvedLayer))
-            sessionAssetCache.acquire(key)
             // Off the critical path, after an idle moment, same as the map's own upload: the pack
             // (`serializeBVHCache`) and the upload both run after the layer is posed, never
             // before. Never runs on a cache hit or when a used sidecar matched.
@@ -161,7 +168,7 @@ export function useVariantLayer(
       alive = false
       abort.abort()
       scene.detachLayer()
-      sessionAssetCache.release(key)
+      if (pinned) sessionAssetCache.release(key)
     }
   }, [scene, variantPath, pending, progress])
 
