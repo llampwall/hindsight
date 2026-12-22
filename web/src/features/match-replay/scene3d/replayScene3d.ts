@@ -117,7 +117,7 @@ import { clearPlayerReflectionVariant, setPlayerReflectionVariant } from './play
 import { serialize } from './serialiser3d'
 import { now, measureDuration, timed, timedSync } from './perf3d'
 import { decodeImages, mountHudWarmStage } from './hudWarmStage3d'
-import { onDrawThread } from './drawThread/onDrawThread'
+import { onDrawThread, sendWarmLabels } from './drawThread/onDrawThread'
 import type { HudLightWire } from './drawThread/protocol'
 import { noteWarmed } from '../ui/hudPaintKinds'
 import { hudPaintSamples, sampleImageUrls, type HudPaintSources } from '../ui/hudPaintWarm'
@@ -491,10 +491,12 @@ export class ReplayScene3d implements Replay3DExportSource {
       void this.weaponModels?.gate?.track(hudCanvases)
       // The markers' looks are label roots: shown in the real label layer as a label is (`warmLabels`),
       // so their raster is a first show's; their images decoded first (bounded).
-      await Promise.race([decodeImages(sampleImageUrls(samples)).catch(() => undefined), new Promise((resolve) => setTimeout(resolve, EFFECT_POOLS_WAIT_MS))])
+      // (On the draw thread the page loads them, as it shows the samples it is sent below.)
+      if (!onDrawThread()) await Promise.race([decodeImages(sampleImageUrls(samples)).catch(() => undefined), new Promise((resolve) => setTimeout(resolve, EFFECT_POOLS_WAIT_MS))])
       this.releaseHudWarm()
       const unwarmLabels = warmLabels(this.labels, samples)
-      noteWarmed(samples)
+      if (onDrawThread()) sendWarmLabels()
+      else noteWarmed(samples)
       const unstage = mountHudWarmStage(painted)
       this.hudWarmRelease = () => { unwarmLabels(); unstage() }
       // The atmosphere's tables, drawn once their programs linked off the main thread (`setAtmosphere`).

@@ -93,8 +93,8 @@ export type FromWorker = { match: number } & (
   | { type: 'answer'; id: number; value?: unknown; error?: string }
   /** Map textures that did not load. */
   | { type: 'missing'; textures: number }
-  /** The labels' last changes, as a match closed. */
-  | { type: 'labels'; dom: MirrorOp[] }
+  /** The labels' changes outside a frame: the warm-up's samples (`warm`), the last ones as a match closed. */
+  | { type: 'labels'; dom: MirrorOp[]; warm?: boolean }
   /** The GPU context was lost, or came back. */
   | { type: 'context'; event: 'webglcontextlost' | 'webglcontextrestored' }
   | { type: 'log'; level: 'info' | 'warn' | 'error'; text: string }

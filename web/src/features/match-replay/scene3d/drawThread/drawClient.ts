@@ -14,6 +14,7 @@ import { minimapHit } from '../minimapLogic'
 import { AnswerMemory } from './answered'
 import type { SceneOrder } from './exportWire'
 import { playersOnPicture, playerUnder, type PlayerOnPicture } from './framePick'
+import { INSETS_EVERY_MS, chromeInsets } from '../topDownView3d'
 import { drawSession, type DrawSession } from './drawSession'
 import type { DrawnFrame, FromWorker, HudLightWire, MatchSource, ToWorker, ViewState } from './protocol'
 import type { PageState, WireInput } from './workerPage'
@@ -73,6 +74,11 @@ export class DrawClient {
   private readonly lightSeq = new Map<HudLightSource, number>()
   private nextCall = 1
   private closed = false
+  /** What the draw thread wrote to its console this match, for the tools. */
+  readonly said: string[] = []
+  private overview = false
+  private insetsAt = -Infinity
+  private insets = { top: 0, bottom: 0 }
   /** Orders sent so far (`tell`). */
   orders = 0
   private recording: SceneOrder[] | null = null
@@ -130,8 +136,26 @@ export class DrawClient {
     this.stops.push(() => target.removeEventListener(type, heard))
   }
 
-  film(film: number): void { this.post({ type: 'film', film, at: performance.now() }) }
-  view(view: ViewState): void { this.post({ type: 'view', view }) }
+  film(film: number): void {
+    this.sendInsets()
+    this.post({ type: 'film', film, at: performance.now() })
+  }
+  view(view: ViewState): void {
+    this.overview = view.view === 'top'
+    this.insetsAt = -Infinity
+    this.sendInsets()
+    this.post({ type: 'view', view })
+  }
+  /** The overview fits the map between the player's bars: their place, re-read now and then while it shows. */
+  private sendInsets(): void {
+    const now = performance.now()
+    if (!this.overview || now - this.insetsAt < INSETS_EVERY_MS) return
+    this.insetsAt = now
+    const insets = chromeInsets(this.canvas)
+    if (insets.top === this.insets.top && insets.bottom === this.insets.bottom) return
+    this.insets = insets
+    this.page({ insets })
+  }
   inputs(inputs: ActionInputsWire): void { this.post({ type: 'inputs', inputs }) }
   document(doc: MatchSource['doc'], inputs: ActionInputsWire): void { this.post({ type: 'document', doc, inputs }) }
   page(page: Partial<PageState>): void { this.post({ type: 'page', page }) }
@@ -237,7 +261,9 @@ export class DrawClient {
       }
       // The page's own recovery (`gpuRecovery3d`) hears it on the canvas, as it would its own context's.
       case 'context': this.canvas.dispatchEvent(new Event(m.event)); break
-      case 'log': console[m.level](`[draw thread] ${m.text}`); break
+      case 'log':
+        if (this.said.length < 200) this.said.push(`${m.level}: ${m.text}`)
+        console[m.level](`[draw thread] ${m.text}`); break
     }
   }
 

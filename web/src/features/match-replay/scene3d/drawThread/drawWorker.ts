@@ -20,6 +20,7 @@ import { blockedMoves } from '../../camera-script/pathCheck'
 import type { CameraScript } from '../cameraScript3d'
 import { preloadAssets3d } from '../preloadAssets3d'
 import { unpackActionInputs } from './actionInputsWire'
+import { setLabelSender } from './onDrawThread'
 import type { DrawnFrame, FromWorker, MatchSource, ToWorker, ViewState } from './protocol'
 import { exportFrame, exportListeners, exportWait, type ExportFrameWire, type SceneOrder } from './exportWire'
 import { loadScene } from './sceneLoad'
@@ -41,6 +42,8 @@ for (const level of ['warn', 'error'] as const) {
     say({ type: 'log', level, text: args.map((a) => a instanceof Error ? a.stack ?? a.message : typeof a === 'string' ? a : String(a)).join(' ') })
   }
 }
+
+setLabelSender(() => say({ type: 'labels', dom: mirrorLog.take(), warm: true }))
 
 /** The questions that are not one of the scene's own methods, by name. */
 const CALLS: Record<string, (scene: ReplayScene3d, inputs: Action3dInputs, ...args: never[]) => unknown> = {

@@ -7,6 +7,7 @@
  * canvas and labels off the page, the next one puts them back. A canvas is handed to a worker once,
  * so the two live and end together.
  */
+import { noteWarmed } from '../../ui/hudPaintKinds'
 import { MirrorPage } from './mirrorDom'
 import type { FromWorker, ToWorker } from './protocol'
 
@@ -55,7 +56,10 @@ export function drawSession(start: () => Worker = newWorker): DrawSession {
     session.spoke = true
     // Every label change is played, an earlier match's last ones too: elements are kept by number.
     if (data.type === 'frame') mirror.play(data.frame.dom)
-    else if (data.type === 'labels') mirror.play(data.dom)
+    else if (data.type === 'labels') {
+      mirror.play(data.dom)
+      if (data.warm) noteWarmed([labels])
+    }
     if (data.match === session.match) session.hear?.(data)
   }
   worker.onerror = (e) => {

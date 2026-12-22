@@ -34,6 +34,7 @@ import type { Avatar } from './avatar3d'
 import { PlayerMarkers3d, type DeadPose, type MarkerPose } from './playerMarkers3d'
 import { TopDownInput } from './topDownInput3d'
 import { CUT_HEADROOM, CutFollower, highestDrawn, lowestDrawn, walkedSpan } from './topDownLogic'
+import { onDrawThread, sentPageInsets } from './drawThread/onDrawThread'
 import type { MinimapRect } from './minimapLogic'
 import { TopDownMinimap, type MinimapDraw, type OverviewImage } from './topDownMinimap3d'
 import { NAV_HOME, NO_INSETS, followed, frameOf, highestBar, insetsFrom, panBy, screenAt, zoomAt, type Insets, type NavContext, type NavState, type Span, type TopDownBounds, type Viewport } from './topDownNavLogic'
@@ -47,9 +48,21 @@ const TOP_MARGIN = 3
  */
 const CAMERA_AGNOSTIC = [RenderPass, OutputPass, ShaderPass, SMAAPass]
 /** How often the chrome's place is read from the page (ms): it moves only on a resize or a font load. */
-const INSETS_EVERY_MS = 500
+export const INSETS_EVERY_MS = 500
 /** The elements over the canvas's bottom the map keeps clear of, besides the transport bar (the HUD's score strip). */
 const BOTTOM_INSET = '[data-map-inset="bottom"]'
+
+/** chromeInsets reads the player's chrome over `canvas` from the page. */
+export function chromeInsets(canvas: HTMLElement): Insets {
+  const player = canvas.closest('.bc-player')
+  const span = (el: Element | null | undefined): Span | null => {
+    if (!el) return null
+    const r = el.getBoundingClientRect()
+    return { top: r.top, bottom: r.bottom }
+  }
+  const bottoms = [player?.querySelector('.bc-player-transport'), ...Array.from(player?.querySelectorAll(BOTTOM_INSET) ?? [])]
+  return insetsFrom(span(canvas) as Span, span(player?.querySelector('.bc-player-top')), highestBar(bottoms.map(span)))
+}
 
 /** cameraAgnostic — a composer pass that needs no perspective camera. */
 function cameraAgnostic(pass: Pass): boolean {
@@ -217,15 +230,7 @@ export class TopDownView3d {
     const now = performance.now()
     if (now - this.insetsAt < INSETS_EVERY_MS) return this.insets
     this.insetsAt = now
-    const canvas = this.renderer.domElement
-    const player = canvas.closest('.bc-player')
-    const span = (el: Element | null | undefined): Span | null => {
-      if (!el) return null
-      const r = el.getBoundingClientRect()
-      return { top: r.top, bottom: r.bottom }
-    }
-    const bottoms = [player?.querySelector('.bc-player-transport'), ...Array.from(player?.querySelectorAll(BOTTOM_INSET) ?? [])]
-    this.insets = insetsFrom(span(canvas) as Span, span(player?.querySelector('.bc-player-top')), highestBar(bottoms.map(span)))
+    this.insets = onDrawThread() ? sentPageInsets() : chromeInsets(this.renderer.domElement)
     return this.insets
   }
 

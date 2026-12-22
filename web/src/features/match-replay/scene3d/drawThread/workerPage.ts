@@ -11,7 +11,7 @@
  */
 import { MIRROR_BODY, MIRROR_HOST, MirrorElement, MirrorLog } from './mirrorDom'
 import { pngUrl } from './pngUrl'
-import { markDrawThread } from './onDrawThread'
+import { markDrawThread, setPageInsets } from './onDrawThread'
 
 /** What the page sends of itself. */
 export interface PageState {
@@ -22,6 +22,8 @@ export interface PageState {
   storage: Record<string, string>
   /** The theme's custom properties (`--name`), resolved on the page's root element. */
   cssVars: Record<string, string>
+  /** The player's chrome over the canvas (`chromeInsets`), for the overview. */
+  insets?: { top: number; bottom: number }
 }
 
 /** An input event as it crosses: its type, where it was heard, and the fields the cameras read. */
@@ -67,7 +69,7 @@ class WorkerImage extends EventTarget {
     this.url = url
     this.loading = fetch(url)
       .then((r) => { if (!r.ok) throw new Error(`${url}: ${r.status}`); return r.blob() })
-      .then((b) => createImageBitmap(b))
+      .then((b) => createImageBitmap(b, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }))
       .then((b) => { this.bitmap = b; this.onload?.(); this.dispatchEvent(new Event('load')) })
     this.loading.catch((e: unknown) => { this.onerror?.(e); this.dispatchEvent(new Event('error')) })
   }
@@ -149,10 +151,29 @@ context.drawImage = function (this: unknown, image: unknown, ...rest: unknown[])
   if (source) drawImage.call(this, source, ...rest)
 }
 
+/** An image uploaded to a texture goes as its bitmap; a bitmap ignores the flip a texture may ask for, a canvas follows it. */
+function uploadable(gl: WebGL2RenderingContext, image: WorkerImage): TexImageSource {
+  if (!image.bitmap) return new ImageData(1, 1)
+  if (!gl.getParameter(gl.UNPACK_FLIP_Y_WEBGL)) return image.bitmap
+  const canvas = new OffscreenCanvas(image.width, image.height)
+  canvas.getContext('2d')!.drawImage(image.bitmap, 0, 0)
+  return canvas
+}
+const webgl = WebGL2RenderingContext.prototype as unknown as Record<string, (...a: unknown[]) => void>
+for (const name of ['texImage2D', 'texSubImage2D']) {
+  const own = webgl[name]
+  webgl[name] = function (this: WebGL2RenderingContext, ...args: unknown[]) {
+    const last = args.length - 1
+    if (args[last] instanceof WorkerImage) args[last] = uploadable(this, args[last])
+    own.apply(this, args)
+  }
+}
+
 /** setPageState: the page's own size, settings and theme, before the scene is made and at each change. */
 export function setPageState(s: Partial<PageState>): void {
   if (s.storage) storage.fill(s.storage)
   if (s.cssVars) cssVars = s.cssVars
+  if (s.insets) setPageInsets(s.insets)
   for (const k of ['innerWidth', 'innerHeight', 'devicePixelRatio'] as const) if (s[k] !== undefined) G[k] = s[k]
 }
 
