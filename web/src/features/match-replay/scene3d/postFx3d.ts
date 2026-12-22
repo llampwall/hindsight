@@ -70,6 +70,7 @@ import { HighlightMeter3d, makeMeterProbe } from './highlightMeter3d'
 import { PLAYER_QUERY_LAYER } from './playerQuery3d'
 import { DEPTH_PREPASS_LAYER } from './depthPrepass3d'
 import { withMainScenePass } from './mapCull3d'
+import { withoutHidden } from './mapPieces3d'
 import { GTAO_FINAL_INTENSITY, type IndirectAo } from './indirectAo3d'
 import { Outline3d } from './outline3d'
 import { VolumetricPass, type FogLampTile } from './volumetric3d'
@@ -513,7 +514,7 @@ export function buildPostFx(renderer: THREE.WebGLRenderer, scene: THREE.Scene, c
     try {
       // The main scene pass, marked for the instanced batches' own draw list (`mapCull3d`): this
       // render alone, never another render with the same camera (outline mask, exposure meter).
-      withMainScenePass(() => sceneRender(r, writeBuffer, readBuffer, deltaTime, maskActive))
+      withMainScenePass(() => withoutHidden(() => sceneRender(r, writeBuffer, readBuffer, deltaTime, maskActive)))
     } finally {
       camera.layers.mask = queryMask
       armed = null
@@ -1243,7 +1244,7 @@ class AfterAoPass extends Pass {
             // The scene's lights are on this layer too (one light state for every pass:
             // `seenAfterAo`), at zero here: the particles and see-through surfaces get no
             // direct light, as before.
-            withLightsDark(scene, () => renderer.render(scene, this.camera))
+            withoutHidden(() => withLightsDark(scene, () => renderer.render(scene, this.camera)))
           } finally {
             // A scene.add / scene.remove during the draw (a render hook) would have acted on the
             // borrowed list and is lost at restore: say so once, it would need the full render.

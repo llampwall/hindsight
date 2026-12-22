@@ -28,6 +28,7 @@
 import * as THREE from 'three'
 
 import { compileReady } from './compileReady3d'
+import { showHidden } from './mapPieces3d'
 import type { PassGpuTimer } from './passGpuTimer3d'
 import { seeOccluded } from './playerHide3d'
 import { SHADOW_PROXY_LAYER } from './shadowProxy3d'
@@ -199,6 +200,8 @@ export class ShadowSplit {
   private render(lights: THREE.Light[], scene: THREE.Object3D, camera: THREE.Camera): void {
     const shadowMap = this.renderer.shadowMap
     if (!shadowMap.enabled || (!shadowMap.autoUpdate && !shadowMap.needsUpdate)) return
+    // The scene is projected: the casters the scene pass left out as hidden still cast (`mapPieces3d`).
+    showHidden()
     const info = this.renderer.info?.render
     const calls = info?.calls ?? 0
     const triangles = info?.triangles ?? 0

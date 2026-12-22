@@ -105,6 +105,7 @@ import { buildDepthPrepass, DEPTH_PREPASS_NAME, type DepthPrepass } from './dept
 import { setLiveUploads } from './liveUpload3d'
 import { batchCulling, batchLayer, type LayerBatches } from './layerBatch3d'
 import { beginMapCullCapture, endMapCullCapture, mapCullState, mapCullWanted, withMeterPass } from './mapCull3d'
+import { cullPieces, withoutHidden } from './mapPieces3d'
 import { MapCullPyramid } from './mapCullPyramid3d'
 import { drawnBy } from './surfaceProbe3d'
 import { warmUp3d } from './warmup3d'
@@ -571,6 +572,9 @@ export class ReplayScene3d implements Replay3DExportSource {
   private layerBatches: LayerBatches | null = null
   /** The layer batches' depth prepass (`depthPrepass3d`), released before the batches. */
   private layerPrepass: DepthPrepass | null = null
+  /** The map's and the layer's own draws in the depth test (`mapPieces3d`): their removal. */
+  private mapPieces: (() => void) | null = null
+  private layerPieces: (() => void) | null = null
   /** The posed layer's animated racks and pads (`forgeProps3d`), null without a layer. */
   private forgeProps: ForgeProps3d | null = null
   /** Reused by the action context's `restingGrenades`. */
@@ -1098,6 +1102,7 @@ export class ReplayScene3d implements Replay3DExportSource {
       // After the probes are assigned: surfaces sharing a material are drawn together.
       model.batchDraws({ probeOf: (m) => this.lighting.probeOf(m), reflectionOf: levelReflectionValue, slotOf: (m) => this.lighting.probeSlotOf(m) })
       freezeStatic(model.root)
+      this.mapPieces = cullPieces(model.root, 'map-pieces') // after the batches and merges: what is still drawn on its own
       // The map's moving nodes: their world matrices are refreshed by `apply` each frame, since
       // the frozen map root the matrix walk skips them.
       this.motion = new MapMotion(model.root)
@@ -1819,6 +1824,8 @@ export class ReplayScene3d implements Replay3DExportSource {
       this.forgeProps.setGrenadeModels(wm ? (rank) => wm.grenade(rank) : null)
       this.forgeProps.attach(this.scene)
     })
+    // The props are out of the static tree: what is left never moves.
+    this.layerPieces = timedSync('variant:attach:pieces', () => cullPieces(layer.root, 'layer-pieces'))
     this.forgePropsDoc = null
     this.forgeRestVersion = -1
     if (layer.lightCones) this.scene.add(layer.lightCones.root)
@@ -1840,6 +1847,8 @@ export class ReplayScene3d implements Replay3DExportSource {
     const layer = this.layer
     if (!layer) return
     this.layer = null
+    this.layerPieces?.()
+    this.layerPieces = null
     // Before the batches: the prepass shares their storage and restores their draw hooks.
     this.layerPrepass?.dispose()
     this.layerPrepass = null
@@ -3006,7 +3015,7 @@ export class ReplayScene3d implements Replay3DExportSource {
               // batches' culled list, this frame's camera's answer (the flags the main pass draws
               // from), instead of three's full one. The meter pass flag is up for this render alone
               // (`mapCull3d` `withMeterPass`: no after-pass hooks, the pyramid untouched).
-              if (this.meterCullKnob && mapCullState.enabled) withMeterPass(draw)
+              if (this.meterCullKnob && mapCullState.enabled) withMeterPass(() => withoutHidden(draw))
               else draw()
             }
             // Most frames only poll the last reading or wait for the next: hiding walks every player's
@@ -3328,7 +3337,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     mapCullState.enabled = true // the gate's question: what enabling the swap does to the meter's answer
     let culled: { stops: number | null; lum: Float32Array } | undefined
     try {
-      culled = withMeterPass(meter)
+      culled = withMeterPass(() => withoutHidden(meter))
     } finally {
       mapCullState.enabled = wasEnabled
     }
@@ -3885,6 +3894,8 @@ export class ReplayScene3d implements Replay3DExportSource {
     if (this.model?.lightCones) this.scene.remove(this.model.lightCones.root)
     // Its batches call this scene's lighting each frame (`batchDraws`' facts): released with the
     // scene, or the next match's first render of the cached model fails on the emptied scene.
+    this.mapPieces?.()
+    this.mapPieces = null
     this.model?.unbatchDraws()
     if (this.model) this.scene.remove(this.model.root)
     this.model = null // no map: a layer arriving after release is refused (`attachLayer`)
