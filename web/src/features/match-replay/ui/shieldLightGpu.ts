@@ -39,6 +39,7 @@
 import type { ShieldLightQuad } from '../model/shieldScreen'
 import type { CanvasRegion } from './hudWarpPaint'
 import type { Level, Prepared, ShieldExtraLight } from './shieldLightPaint'
+import { noteGpuRead } from '../scene3d/gpuReads3d'
 import { SHIELD_BLOOM_AMBIENT, SHIELD_BLOOM_BLUR, SHIELD_BLOOM_HIGHLIGHT, SHIELD_BLOOM_LAYERS, SHIELD_BLOOM_THRESHOLD } from '../model/shieldBloom'
 
 /** shieldLightPaint.SHIELD_LIGHT_MAX_K (not imported: that module imports this one). */
@@ -500,7 +501,9 @@ function pollFences(g: Gpu): void {
   for (let read = 0; read < inFlight.length; read++) {
     const f = inFlight[read]
     if (f.signaledPass !== null) { inFlight[write++] = f; continue }
+    const t0 = performance.now()
     const s = gl.clientWaitSync(f.sync, 0, 0)
+    noteGpuRead('shield light', 'clientWaitSync', t0, performance.now())
     if (s === gl.TIMEOUT_EXPIRED) { inFlight[write++] = f; continue }
     gl.deleteSync(f.sync)
     if (s === gl.WAIT_FAILED) { g.freeBufs.push(f.buf); continue }
@@ -536,7 +539,9 @@ export function landShieldReadbacks(): void {
     if (readback.length < n) readback = new Float32Array(n)
     const px = readback.subarray(0, n)
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, f.buf)
+    const t0 = performance.now()
     gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, px)
+    noteGpuRead('shield light', 'getBufferSubData', t0, performance.now())
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
     g.freeBufs.push(f.buf)
     const rgb = new Float32Array(f.w * f.h * 3), alpha = new Float32Array(f.w * f.h)

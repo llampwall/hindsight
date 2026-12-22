@@ -58,6 +58,7 @@ import { DEPTH_PREPASS_LAYER, DEPTH_PREPASS_ORDER } from './depthPrepass3d'
 import { cullRegistrations, cullUnits, mapCullState, onAfterMainPass, setLoopReport, unitBounds } from './mapCull3d'
 import { cameraMove, inflation } from './mapCullLoop3d'
 import { frameColumn, frameRecorder } from './frameRecord3d'
+import { noteGpuRead } from './gpuReads3d'
 import { applyMask, installPyramidPace, paceMasks, paceStats, pickMask, pyramidBlitGateNow, pyramidEveryNow, pyramidLandNow, pyramidPaceNow, recordMask, type PyramidPace } from './pyramidPace3d'
 
 const RECORD_PYRAMID_ISSUE = frameColumn('pyramidIssueMs')
@@ -597,9 +598,9 @@ export class MapCullPyramid {
 
   /**
    * land: the frame's start (`ReplayScene3d.render`, beside `landShieldReadbacks`), before any of this frame's GL
-   * work is queued. With `pyramidLand` 'start' or 'latch' the answer in flight is polled and read here instead of
+   * work is queued (the frame before's may still be). With `pyramidLand` 'start' or 'latch' the answer in flight is polled and read here instead of
    * inside `frame` (`getBufferSubData` answers only after every command queued before it); `frame` applies it.
-   * 'mid' (default): nothing here.
+   * 'latch' is the default; 'mid': nothing here.
    */
   land(): void {
     const mode = pyramidLandNow()
@@ -617,7 +618,9 @@ export class MapCullPyramid {
     if (!f.passed) {
       const t0 = performance.now()
       const status = gl.clientWaitSync(f.sync, 0, 0)
-      this.pollMs += performance.now() - t0
+      const polled = performance.now()
+      this.pollMs += polled - t0
+      noteGpuRead('cull pyramid', 'clientWaitSync', t0, polled)
       if (status === gl.TIMEOUT_EXPIRED) return
       gl.deleteSync(f.sync)
       if (status === gl.WAIT_FAILED) {
@@ -635,7 +638,9 @@ export class MapCullPyramid {
       gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, this.answer)
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
     }
-    this.readMs += performance.now() - t1
+    const read = performance.now()
+    this.readMs += read - t1
+    noteGpuRead('cull pyramid', 'getBufferSubData', t1, read)
     this.landed = f
   }
 

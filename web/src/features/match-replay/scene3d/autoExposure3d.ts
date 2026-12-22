@@ -44,6 +44,7 @@ import * as THREE from 'three'
 
 import { meterSkyLayer } from './atmosphere3d'
 import { clampTarget, FluctuationWindow, meterTargetStops, stepExposure, TargetEase, type ExposureLaw } from './autoExposure3d_logic'
+import { noteGpuRead } from './gpuReads3d'
 import { isSkyDome, setSkyDomeMeter } from './skyDome3d'
 
 /** The metered image: 16:9, 192 x 108 (about 17 x 15 pixels per region). Exported for the region grid's readers (`meterRegionMeans`, `__it3dMeterCompare`). */
@@ -585,7 +586,9 @@ export class AutoExposure3d {
     gl.deleteSync(sync)
     this.sync = null
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pbo)
+    const t0 = performance.now()
     gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, this.pixels)
+    noteGpuRead('exposure meter', 'getBufferSubData', t0, performance.now())
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
     this.landedDraw = this.inFlightDraw
     this.measure()
