@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { addMark, EMPTY_SLOT, gateOf, giveSlot, holderOf, markAt, markFile, readMarks, slotGate, slotFile, takeSlot, writeSlot } from './slotLib.mjs'
+import { addMark, EMPTY_SLOT, gateOf, giveSlot, holderOf, markAt, markFile, pidAlive, readMarks, slotGate, slotFile, startOf, takeSlot, writeSlot } from './slotLib.mjs'
 import { whoLine } from './moves/slotMoves.mjs'
 
 const alive = (pid) => pid === 100
@@ -31,6 +31,27 @@ test('a holder whose app is gone holds nothing', () => {
   const s = takeSlot(EMPTY_SLOT, { lane: 'A', pid: 200, now }, alive).slot
   assert.equal(holderOf(s, alive), null)
   assert.equal(takeSlot(s, { lane: 'B', pid: 100, now }, alive).slot.lane, 'B')
+})
+
+test('a holder whose PID went to another process holds nothing', () => {
+  const start = '2026-12-21T01:00:00.1234560-08:00'
+  const reads = (at) => (pid, s) => pidAlive(pid, s, () => at)
+  const s = takeSlot(EMPTY_SLOT, { lane: 'A', pid: process.pid, start, now }, () => true).slot
+  assert.equal(s.start, start)
+  assert.equal(holderOf(s, reads('2026-12-21T01:00:00.1234567-08:00')).lane, 'A')
+  assert.equal(holderOf(s, reads('2026-12-21T01:07:00.0000000-08:00')), null)
+  assert.match(gateOf(s, 'B', reads('2026-12-21T01:07:00.0000000-08:00')).warn, /^WARN nobody holds/)
+  // An unreadable start, and a record from before starts were kept, go by the PID.
+  assert.equal(holderOf(s, reads(null)).lane, 'A')
+  const { start: _, ...old } = s
+  assert.equal(holderOf(old, (pid, st) => pidAlive(pid, st, () => assert.fail('nothing to compare'))).lane, 'A')
+  assert.deepEqual(gateOf(s, 'A', (pid, st) => pidAlive(pid, st, () => assert.fail('the holder pays no read'))), {})
+})
+
+test('startOf reads this process, and nothing for a gone one', { skip: !!spawnSync('pwsh', ['-v'], { windowsHide: true }).error && 'no pwsh here' }, () => {
+  const at = Date.parse(startOf(process.pid))
+  assert.ok(Math.abs(at - (Date.now() - process.uptime() * 1000)) < 1500, String(at))
+  assert.equal(startOf(spawnSync(process.execPath, ['-e', '']).pid), null)
 })
 
 test('gateOf: 9 for another lane, a warning for nobody, quiet for the holder', () => {
