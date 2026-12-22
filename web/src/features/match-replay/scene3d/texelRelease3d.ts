@@ -10,8 +10,13 @@
  * already uploaded drops its levels (`releaseUploadedTexels`). The level objects are shared by the
  * clones GLTFLoader hands out (`cloneShared`), so emptying them frees the bytes for all.
  *
- * Nothing is expected to upload a map texture again: the session renderer keeps its GPU copies, a
- * cached map is reattached as is, and a lost context reloads the page (`gpuRecovery3d`). If one does
+ * The pictures the map's batches copy into texture arrays (glows, plain surfaces, decal prints) keep
+ * their levels (`keepTexels`): the batches belong to one match's scene, and the next match on the
+ * cached map builds them again from the same levels. Emptied, the arrays came up blank: on a
+ * reopened Aquarius the wall stripes, signs, a lamp and a console screen were missing (2026-12-21).
+ *
+ * Nothing else is expected to upload a map texture again: the session renderer keeps its GPU copies,
+ * a cached map is reattached as is, and a lost context reloads the page (`gpuRecovery3d`). If one does
  * (a texture's `needsUpdate`, a clone with another sampler), three uploads the empty levels, and the
  * texture's `onUpdate` (three calls it after each upload) fetches its bytes again with a Range
  * request, decodes them as at load, puts them back and uploads once more. The texture draws without
@@ -53,6 +58,15 @@ interface Group {
 let passes = 0
 
 const EMPTY = new Uint8Array(0)
+/** Level sets a batch copies again at the next match (`keepTexels`), by their first level object. */
+const kept = new WeakSet<object>()
+
+/** keepTexels: `texture`'s levels (shared by its clones) stay on the CPU; see the header. */
+export function keepTexels(texture: THREE.Texture): void {
+  const first = (texture as THREE.CompressedTexture).mipmaps?.[0]
+  if (first) kept.add(first)
+}
+
 /** Released level sets, by their first level object (shared by every clone of one image). */
 const groups = new WeakMap<object, Group>()
 
@@ -74,13 +88,14 @@ function texturesOf(material: THREE.Material, out: Set<THREE.Texture>): void {
 /**
  * releaseUploadedTexels drops the CPU levels of every compressed texture under `root` that has a
  * recorded source and is already on the GPU in its current version. `reparse` decodes an image's
- * bytes as the load did (`parseKtx2Bytes`). Returns how many images and bytes were released.
+ * bytes as the load did (`parseKtx2Bytes`). Returns how many images and bytes were released,
+ * and how many stay for the batches (`keepTexels`).
  */
 export function releaseUploadedTexels(
   root: THREE.Object3D,
   renderer: Pick<THREE.WebGLRenderer, 'properties'>,
   reparse: (bytes: ArrayBuffer) => Promise<THREE.Texture>,
-): { images: number; bytes: number } {
+): { images: number; bytes: number; kept: { images: number; bytes: number } } {
   const textures = new Set<THREE.Texture>()
   root.traverse((o) => {
     const m = (o as THREE.Mesh).material
@@ -89,6 +104,7 @@ export function releaseUploadedTexels(
   })
   let images = 0
   let bytes = 0
+  const stay = new Map<object, number>()
   const pass = ++passes
   for (const t of textures) {
     const source = t.userData?.[TEXEL_SOURCE] as TexelSource | undefined
@@ -96,6 +112,10 @@ export function releaseUploadedTexels(
     if (!source || !(t as THREE.CompressedTexture).isCompressedTexture || !mips?.length) continue
     const p = renderer.properties.get(t) as { __webglTexture?: unknown; __version?: number }
     if (!p.__webglTexture || p.__version !== t.version) continue
+    if (kept.has(mips[0])) {
+      stay.set(mips[0], mips.reduce((n, m) => n + (m.data?.byteLength ?? 0), 0))
+      continue
+    }
     let group = groups.get(mips[0])
     if (!group) {
       if (mips.every((m) => !m.data || m.data.byteLength === 0)) continue
@@ -120,7 +140,7 @@ export function releaseUploadedTexels(
     // the empty levels, and no further upload would call its `onUpdate`. Its bytes come back now.
     if (g.pass < pass && g.mips[0].data === EMPTY) restore(g, reparse)
   }
-  return { images, bytes }
+  return { images, bytes, kept: { images: stay.size, bytes: [...stay.values()].reduce((a, b) => a + b, 0) } }
 }
 
 /** restore fetches a released image's bytes again, decodes them, puts its levels back and uploads every texture of it once more. */

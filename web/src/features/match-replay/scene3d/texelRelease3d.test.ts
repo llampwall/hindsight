@@ -3,6 +3,8 @@
 import * as THREE from 'three'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import { batchAtlas } from './layeredArrays3d'
+import { textureFacts } from './layeredMerge3d'
 import { TEXEL_SOURCE, glbBinStart, releaseUploadedTexels, texelRestores } from './texelRelease3d'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -41,7 +43,7 @@ it('drops the levels of an uploaded texture once, for every clone sharing them',
   const t = compressed(64)
   const clone = t.clone()
   const out = releaseUploadedTexels(meshWith(t, clone), rendererFor([t, clone]), async () => t)
-  expect(out).toEqual({ images: 1, bytes: 64 + 16 })
+  expect(out).toEqual({ images: 1, bytes: 64 + 16, kept: { images: 0, bytes: 0 } })
   expect(level(t, 0).byteLength).toBe(0)
   expect(level(clone, 1).byteLength).toBe(0)
 })
@@ -90,4 +92,55 @@ it('an upload of a released texture fetches its bytes by range and uploads them 
   // Restored: a later upload fetches nothing.
   t.onUpdate?.()
   expect(fetchMock).toHaveBeenCalledTimes(1)
+})
+
+/** A renderer that records the bytes of each level copied into a texture array. */
+function copyingRenderer(copied: number[]): THREE.WebGLRenderer {
+  const gl = {
+    pixelStorei: () => {},
+    compressedTexSubImage3D: (...args: unknown[]) => copied.push((args[9] as ArrayBufferView).byteLength),
+  }
+  return {
+    getContext: () => gl,
+    initTexture: () => {},
+    properties: { get: () => ({ __webglTexture: {} }) },
+    state: { bindTexture: () => {}, unbindTexture: () => {} },
+    extensions: { get: () => ({ COMPRESSED_RGBA_BPTC_UNORM_EXT: 1, COMPRESSED_SRGB_ALPHA_BPTC_UNORM_EXT: 2 }) },
+  } as unknown as THREE.WebGLRenderer
+}
+
+it('a cached map reopened copies its batched pictures again: their levels stay, the others leave', () => {
+  const batched = compressed(64)
+  const alone = compressed(64)
+  const facts = textureFacts(batched)
+  if (!facts) throw new Error('unreadable')
+  const first = batchAtlas([batched], facts)
+  first.upload(copyingRenderer([]))
+  // The picture is also on the GPU by itself (drawn before the batch took it over), through a clone.
+  const clone = batched.clone()
+  const out = releaseUploadedTexels(meshWith(batched, clone, alone), rendererFor([batched, clone, alone]), async () => batched)
+  expect(out).toEqual({ images: 1, bytes: 80, kept: { images: 1, bytes: 80 } })
+  expect(level(alone, 0).byteLength).toBe(0)
+  // The scene is released, the next match on the cached map builds the batch again.
+  first.dispose()
+  const copied: number[] = []
+  const second = batchAtlas([batched], facts)
+  second.upload(copyingRenderer(copied))
+  expect(copied).toEqual([64, 16])
+  second.dispose()
+})
+
+it('says so when a batch copies a picture whose levels already left', () => {
+  const t = compressed(64)
+  releaseUploadedTexels(meshWith(t), rendererFor([t]), async () => t)
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const facts = textureFacts(t)
+  if (!facts) throw new Error('unreadable')
+  const atlas = batchAtlas([t], facts)
+  const copied: number[] = []
+  atlas.upload(copyingRenderer(copied))
+  expect(copied).toEqual([])
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining('1 of 1'))
+  warn.mockRestore()
+  atlas.dispose()
 })
