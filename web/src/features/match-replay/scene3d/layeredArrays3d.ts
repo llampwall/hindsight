@@ -24,6 +24,7 @@ import { isSignedNormal, releaseTexels } from './ktx2Textures3d'
 import { LAYER_COMPOSE, LAYER_CUT_ALPHA, LAYER_INJECTIONS, LAYER_ROWS, LAYER_STRETCH_VERTEX, LAYER_VERTEX_HEAD, MAX_LAYERS } from './layeredMaterial'
 import { CHANNEL_STRIDE, CLIP_TEXEL, WET_HEIGHT_TEXEL, WET_HXFORM_TEXEL, COH_BASE_TEXEL, COH_TEXEL, COH_XFORM_TEXEL, CTL_UV2_TEXEL, CTL_UV2_XFORM_TEXEL, GLOW_TEXEL, HEAD_TEXEL, KEEP_METAL_TEXEL, KEEP_ROUGH_TEXEL, MACRO_CTL_K_TEXEL, MACRO_CTL_TEXEL, MACRO_CTL_XFORM_TEXEL, METER_GLOW_TEXEL, ROW_TEXELS, SAMPLE_ROLES, SLOT_TEXEL, WET_MXFORM_TEXEL, WET_NXFORM_TEXEL, WET_PUDDLE_TEXEL, WET_SLOT_TEXEL, WET_TEXEL, WET_TINT_TEXEL, type PlannedArray, type RoleArrays, type SampleRole } from './layeredPlan3d'
 import { LEVEL_HEIGHT_GLSL } from './levelHeight3d'
+import { keepTexels } from './texelRelease3d'
 import { MAP_SHADOW_GATE, MAP_TERM_UNIFORMS, MAP_TERMS_HEAD } from './mapTerms3d'
 
 /** The `userData` key that flags a merged material (probe copies included, which share it). */
@@ -168,10 +169,14 @@ function uploadCompressed(
   gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false)
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false)
   const levels = texture.mipmaps?.length ?? 0
+  // Levels that left the CPU (`texelRelease3d`) would be refused by GL without a word: the layer stays blank.
+  const blank = members.filter((t) => !t.mipmaps?.length || (t.mipmaps[0] as THREE.CompressedTextureMipmap).data.byteLength === 0).length
+  if (blank > 0) console.warn(`3D replay: ${blank} of ${members.length} pictures of a ${texture.image.width}x${texture.image.height} texture array have no levels left to copy; they draw blank`)
   members.forEach((t, layer) => {
     const mipmaps = t.mipmaps ?? []
     for (let level = 0; level < Math.min(levels, mipmaps.length); level++) {
       const m = mipmaps[level] as THREE.CompressedTextureMipmap
+      if (m.data.byteLength === 0) continue
       gl.compressedTexSubImage3D(gl.TEXTURE_2D_ARRAY, level, 0, 0, layer, m.width, m.height, 1, format, m.data)
     }
   })
@@ -245,6 +250,18 @@ export class LayeredAtlas {
     for (const t of members) copied(t)
     for (const t of this.textures) t.dispose()
   }
+}
+
+/**
+ * batchAtlas: one array of `pictures` (one layer each) for a batch that lives with one match's
+ * scene (`glowBatch3d`, `plainBatch3d`, `decalBatch3d`). The next match on the cached map builds it
+ * again from the same pictures, so their levels stay on the CPU (`keepTexels`). Its one-row
+ * parameter texture is unused (never bound).
+ */
+export function batchAtlas(pictures: readonly THREE.Texture[], facts: { width: number; height: number; settings: string }): LayeredAtlas {
+  for (const t of pictures) keepTexels(t)
+  const plan: PlannedArray<THREE.Texture> = { width: facts.width, height: facts.height, settings: facts.settings, members: [...pictures] }
+  return new LayeredAtlas([plan], new Float32Array(ROW_TEXELS * 4), 1)
 }
 
 const VERTEX_HEAD = /* glsl */ `${LAYER_VERTEX_HEAD}

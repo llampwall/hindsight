@@ -13,9 +13,9 @@
  */
 import * as THREE from 'three'
 
-import { LayeredAtlas } from './layeredArrays3d'
+import { batchAtlas, type LayeredAtlas } from './layeredArrays3d'
 import { textureFacts } from './layeredMerge3d'
-import { ROW_TEXELS, WEBGL2_LIMITS, type PlannedArray } from './layeredPlan3d'
+import { WEBGL2_LIMITS } from './layeredPlan3d'
 import { SCREEN_KEY, SCREEN_OUTGOING, injectScreenFamily, registerScreenMaterial, screenKeyOf, type ScreenInfo } from './screenFamily3d'
 import { markDrawnBy, clearDrawnBy } from './surfaceProbe3d'
 import { bucketOf, plainPicture, standIn } from './glowBatch3d'
@@ -650,11 +650,8 @@ function makeBucket(members: PlainMesh[]): Bucket {
   const colorFacts = textureFacts(colorPictures[0])
   const emissiveFacts = textureFacts(emissivePictures[0])
   if (!colorFacts || !emissiveFacts) throw new Error('3D replay: a plain surface picture became unreadable between plan and batch')
-  const colorPlan: PlannedArray<THREE.Texture> = { width: colorFacts.width, height: colorFacts.height, settings: colorFacts.settings, members: colorPictures }
-  const emissivePlan: PlannedArray<THREE.Texture> = { width: emissiveFacts.width, height: emissiveFacts.height, settings: emissiveFacts.settings, members: emissivePictures }
-  // The layered merge's arrays and upload; its one-row parameter texture is unused (never bound).
-  const colorAtlas = new LayeredAtlas([colorPlan], new Float32Array(ROW_TEXELS * 4), 1)
-  const emissiveAtlas = new LayeredAtlas([emissivePlan], new Float32Array(ROW_TEXELS * 4), 1)
+  const colorAtlas = batchAtlas(colorPictures, colorFacts)
+  const emissiveAtlas = batchAtlas(emissivePictures, emissiveFacts)
   const data = new Float32Array(members.length * ROW_WIDTH * 4)
   const rows = new THREE.DataTexture(data, ROW_WIDTH, members.length, THREE.RGBAFormat, THREE.FloatType)
   rows.needsUpdate = true

@@ -49,9 +49,9 @@
 import * as THREE from 'three'
 
 import { bucketOf, plainPicture, standIn } from './glowBatch3d'
-import { LayeredAtlas } from './layeredArrays3d'
+import { batchAtlas, type LayeredAtlas } from './layeredArrays3d'
 import { textureFacts } from './layeredMerge3d'
-import { ROW_TEXELS, WEBGL2_LIMITS, type PlannedArray } from './layeredPlan3d'
+import { WEBGL2_LIMITS } from './layeredPlan3d'
 import { attributeSignatures, centerOf, drawGeometry, envMapRotation, type PlainFacts } from './plainBatch3d'
 import { liveProbeAtlas } from './probeAtlas3d'
 import { clearDrawnBy, markDrawnBy } from './surfaceProbe3d'
@@ -573,8 +573,7 @@ function chunks(members: readonly DecalMesh[], maxLayers: number, maxRows: numbe
 function atlasOf(pictures: THREE.Texture[]): LayeredAtlas {
   const facts = textureFacts(pictures[0])
   if (!facts) throw new Error('3D replay: a decal print picture became unreadable between plan and batch')
-  const plan: PlannedArray<THREE.Texture> = { width: facts.width, height: facts.height, settings: facts.settings, members: pictures }
-  return new LayeredAtlas([plan], new Float32Array(ROW_TEXELS * 4), 1)
+  return batchAtlas(pictures, facts)
 }
 
 /** makeBucket: the color and normal arrays of the members' pictures (one layer per image) and their rows. */

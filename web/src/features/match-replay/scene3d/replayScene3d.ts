@@ -1566,8 +1566,8 @@ export class ReplayScene3d implements Replay3DExportSource {
   releaseMapTexels(): void {
     const run = () => {
       if (this.disposed || !this.model) return
-      const { images, bytes } = releaseUploadedTexels(this.model.root, this.renderer, (b) => parseKtx2Bytes(this.textureLoader, b))
-      if (images > 0) console.info(`3D replay: ${images} map texture images left the CPU (${Math.round(bytes / 1048576)} MB)`)
+      const { images, bytes, kept } = releaseUploadedTexels(this.model.root, this.renderer, (b) => parseKtx2Bytes(this.textureLoader, b))
+      if (images > 0) console.info(`3D replay: ${images} map texture images left the CPU (${Math.round(bytes / 1048576)} MB), ${kept.images} stay for the batches (${Math.round(kept.bytes / 1048576)} MB)`)
     }
     run()
     setTimeout(run, 30_000)
