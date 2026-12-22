@@ -438,7 +438,8 @@ export function buildPostFx(renderer: THREE.WebGLRenderer, scene: THREE.Scene, c
   composer.addPass(gtao)
   // The game's Bruneton haze on the lit surfaces (`atmosphere3d`), from the scene's depth, before
   // the particles; it passes through on maps without it.
-  composer.addPass(new AtmospherePass(camera, () => scenePass.depth))
+  const atmosphere = new AtmospherePass(camera, () => scenePass.depth)
+  composer.addPass(atmosphere)
   // The game's TAA (`taa3d`), on the HDR image before the particles, which draw after the resolve
   // on the unjittered camera. Dev toggle `window.__it3dTaa` (off: SMAA, as before).
   // The game's TAA sees its frame already exposed: ours is exposed after it, by the same factor the
@@ -890,8 +891,12 @@ export function buildPostFx(renderer: THREE.WebGLRenderer, scene: THREE.Scene, c
       gameExposure.dispose()
       gameGrade.dispose()
       grade.dispose()
-      composer.dispose()
-    },
+      // `composer.dispose` frees its own two buffers and none of its passes'. The buffers alone, for
+      // these: their materials' programs stay linked for the next match.
+      scenePass.dispose()
+      atmosphere.releaseTarget()
+      for (const t of [smaa.edgesRT, smaa.weightsRT, smaa.areaTexture, smaa.searchTexture]) t.dispose()
+      composer.dispose()    },
   }
   fx.setBloom(bloom)
   return fx

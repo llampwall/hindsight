@@ -124,6 +124,31 @@ describe('buildPostFx — the bloom pass', () => {
   })
 })
 
+describe('buildPostFx — dispose', () => {
+  it("frees every pass's view-size buffer: SMAA's, the atmosphere's and the no-bloom sparks'", () => {
+    const fx = buildPostFx(rendererFactice(), new THREE.Scene(), new THREE.PerspectiveCamera())
+    const scenePass = fx.composer.passes[0] as unknown as { noBloomTargets: Map<THREE.DepthTexture, THREE.WebGLRenderTarget> }
+    const sceneDepth = new THREE.DepthTexture(4, 4)
+    const depthFreed = vi.fn()
+    sceneDepth.addEventListener('dispose', depthFreed)
+    const noBloom = new THREE.WebGLRenderTarget(4, 4, { depthTexture: sceneDepth })
+    scenePass.noBloomTargets.set(sceneDepth, noBloom)
+    const smaa = fx.smaa
+    const atmosphere = fx.composer.passes.find((p) => p instanceof AtmospherePass) as unknown as { out: THREE.WebGLRenderTarget; material: THREE.Material }
+    const buffers = { noBloom, out: atmosphere.out, edges: smaa.edgesRT, weights: smaa.weightsRT }
+    const freed: string[] = []
+    for (const [name, t] of Object.entries(buffers)) t.addEventListener('dispose', () => freed.push(name))
+    // The programs stay for the next match: a material's dispose would drop them.
+    const dropped = vi.fn()
+    for (const m of [atmosphere.material, smaa.materialEdges, smaa.materialWeights, smaa.materialBlend]) m.addEventListener('dispose', dropped)
+    fx.dispose()
+    expect(freed.sort()).toEqual(['edges', 'noBloom', 'out', 'weights'])
+    expect(noBloom.depthTexture).toBeNull() // the scene's own depth is not freed with it
+    expect(depthFreed).not.toHaveBeenCalled()
+    expect(dropped).not.toHaveBeenCalled()
+  })
+})
+
 describe('buildPostFx — the depth of field pass', () => {
   const lens = { focusDistance: 2, aperture: 1.4 }
   const dofAt = (fx: PostFx3d) => fx.composer.passes.findIndex((p) => p instanceof DofPass)
