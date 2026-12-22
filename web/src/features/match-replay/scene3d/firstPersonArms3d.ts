@@ -700,7 +700,7 @@ export class FirstPersonArms3d {
     // The arm armor picks up the map's environment where the player stands (null probe: reflections off).
     if (this.probeAt) {
       const probe = this.probeAt(this.holder.position)
-      for (const m of this.paint.paintedMaterials()) assignPlayerProbe(m, probe)
+      this.paint.eachPainted((m) => assignPlayerProbe(m, probe))
       // The visible rig's hung charm (showCharm): its own grafted materials, same probe, same frame.
       const charm = this.visible ? this.charms.get(this.visible) : null
       if (charm) assignPlayerProbes(standardMaterials([charm.copy]), probe)
