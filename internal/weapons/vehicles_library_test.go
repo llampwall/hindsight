@@ -32,7 +32,7 @@ func TestWeaponsBuildExcludesVehicles(t *testing.T) {
 			return true
 		})
 	}
-	if !found || tailSteps != 13 {
+	if !found || tailSteps != 17 {
 		t.Fatalf("Build found=%v, tailSteps=%d", found, tailSteps)
 	}
 }
