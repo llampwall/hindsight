@@ -88,14 +88,15 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 
 | move | args | does | verdict | drill |
 | --- | --- | --- | --- | --- |
-| `open` | `<matchId>` | opens a match through tools/open-match.mjs and returns when it is ready | open-match.mjs reads window.__it3dState: exit 0 ready, 2 error, 3 stalled, 4 timed out, 5 no app on the port | NO CASE |
-| `install` | `<exe> [--match <id>] [--priority <idle\|below\|normal\|above>]` | closes the installed app, swaps the exe in dist (old to .exe~), launches it at BelowNormal and waits for its rebuilds | exit 3 the old app or its ports still busy after 30 s, 2 the new app exited before its port opened, 4 no port 60 s after launch; then waits for the build queue as builds does | NO CASE |
+| `open` | `<matchId> [--quality <standard\|high\|saved>]` | opens a match through tools/open-match.mjs and returns when it is ready | open-match.mjs reads window.__it3dState: exit 0 ready, 2 error, 3 stalled, 4 timed out, 5 no app on the port, 7 the page opened at another map quality than --quality (6: a build that cannot choose) | NO CASE |
+| `install` | `<exe> [--match <id>] [--quality <standard\|high\|saved>] [--priority <idle\|below\|normal\|above>]` | closes the installed app, swaps the exe in dist (old to .exe~), launches it at BelowNormal and waits for its rebuilds | exit 3 the old app or its ports still busy after 30 s, 2 the new app exited before its port opened, 4 no port 60 s after launch; then waits for the build queue as builds does | NO CASE |
 | `builds` |  | waits until the app's build queue is idle, printing each change | no proof yet | app |
 | `close` | `[--force] [--pid <n>]` | closes the whole process tree of the app on the dev port (graceful, else by PID), never mid-load without --force | refuses (nonzero) while the page reports a load in progress or does not answer; after the close, names every PID still running | NO CASE |
 | `priority` | `<idle\|below\|normal\|above>` | sets a Windows priority class on the whole tree of the app on the dev port, printing each PID, name and new class | no proof yet | NO CASE |
 | `who` | `[--json]` | every running Hindsight app (hindsight.exe, installation-08.exe): PID, exe, priority, start, CDP and server ports, build commit, the open match, and who holds the app slot (a match's players: `roster`) | reads the live process table (one hidden pwsh call), each app's server and page; exit 2 when the process table cannot be read; 0 apps is a line, not an error | none |
 | `slot` | `[take <lane> [--note <text>] [--steal <reason>] \| give [<lane>]]` | the app slot (<data>/logs/slot.json): who holds the app on the port; take it for a lane, give it back; every driving move checks it | take and give read the file back and exit 2 unless it says what was written; take exits 9 naming the holder while another lane holds it (unless --steal, logged in the history); give exits 9 unless the caller holds it | none |
 | `heavy` | `status \| run [--wait <s>] [--lane <l>] -- <command...> \| take [<lane>] [--minutes <n>] [--note <text>] \| give` | the one heavy-job lock of this PC: a load, an export, a recording, a check, a test run or a decode holds it alone, and none starts while CPU, memory or video memory is over its limit | exit 10 with the holder or the measured numbers when it is refused; run exits with the command's own code; status prints who holds it and whether a job may start | none |
+| `watch` | `[status] \| log [<minutes>] [--all] \| wait [--minutes <n>] \| build \| start \| stop \| install \| uninstall` | the hidden watcher of this PC: every 3 s it logs CPU, memory, video memory, who holds the heavy-job lock and which sessions the load belongs to; it names who is over a limit, stops an app's leftover processes, and reports one that has ended but will not go | start and stop read the watcher's own reading back (exit 2 when it does not follow); wait exits 0 on an alert, 4 when its time is up, 2 when nothing is watching | none |
 
 ## diag: profiling, memory, loads and freezes, and the tool's own moves
 
@@ -518,6 +519,10 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 
 ```
   node tools/theater.mjs open <matchId>               open the match and return when ready (tools/open-match.mjs)
+      --quality is for this open only and never changes the app's setting. Without it: Standard for
+      open, install --match, readycheck and the drill; High for clip, compare and autoexport.
+      saved: the app's own setting. look and record use the match as it is open (state says at
+      which quality): for a picture to show, open <matchId> --quality high first.
 ```
 
 ### install
@@ -608,6 +613,20 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
       These moves take it themselves: install, open, reload-with, readycheck, compare, clip, record, autoexport, check, and tools/open-match.mjs.
       Wrap everything else that is heavy by hand: npx vitest, npx tsc, go test, go build, node --test over
       many files, a decode, tools/package.ps1 (pwsh -File ...), any script that starts several processes.
+```
+
+### watch
+
+```
+  node tools/theater.mjs watch                        whether it runs, and what is over a limit now
+  node tools/theater.mjs watch log [<minutes>]        the last minutes (5) in plain lines: every event, and
+                                                      the load every 15 s by session (--all: every 3 s)
+  node tools/theater.mjs watch wait [--minutes <n>]   returns at the next alert, with it: run it in the
+                                                      background to be told
+  node tools/theater.mjs watch stop | start           stop holds until start, over a logon too
+  node tools/theater.mjs watch build                  builds it from this checkout and restarts it if it ran
+  node tools/theater.mjs watch install | uninstall    registers it to start at logon, or takes that away
+      While something is over a limit, every other move prints it first (WATCHER ...).
 ```
 
 ### diag

@@ -19,7 +19,9 @@
 // - A rig run passes: whatever runs rigs admits its jobs (a `.rig-runs` folder above the checkout).
 //
 // A leftover is a WebView2 process on the app's own profile whose parent chain ends in a process
-// that is gone. Only those are ever stopped, by PID, after two reads that agree.
+// that is gone, while no copy of the app runs at all: two copies on one profile share one browser,
+// whose parent is whichever started first, so with any copy open a missing parent proves nothing.
+// Only those are ever stopped, by PID and start time, after two reads that agree.
 // A stuck process has ended but is still listed (its driver never let it go): nothing but a reboot
 // clears it, and no heavy job starts while one is there. Signal 0 calls such a process gone, so it
 // is read from the process table instead.
@@ -38,6 +40,8 @@ export const HEAVY_MOVES = ['install', 'open', 'reload-with', 'readycheck', 'com
 export const HEAVY_EXIT = 10
 /** A lock taken by hand ends by itself after this long. */
 export const HAND_MINUTES = 30
+/** How long an ended process may take to go before it is stuck: a big one can need seconds. */
+const STUCK_MS = 10000
 const GB = 1024 ** 3
 
 export const heavyFile = (env = process.env) => env.THEATER_HEAVY_TEST || path.join(env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'infinite-theater-3d', 'heavy.json')
@@ -104,13 +108,17 @@ export function under(lock, env = process.env) {
 }
 
 const PROFILE = /\\infinite-theater-3d\\webview2/i
+/** The app's own program, under any name a build of it has had (a pattern PowerShell reads the same). */
+const HOST = '^(hindsight|installation-08|infinite-theater-3d)'
+const isHost = (p) => new RegExp(HOST, 'i').test(p.name)
 
 /**
  * The leftovers in a process table (pure): WebView2 processes on the app's profile whose parent
  * chain ends in a missing process. A parent younger than its child is another process on a reused PID.
- * A living host under any name keeps its children.
+ * A living parent under any name keeps its children, and one running copy of the app keeps them all.
  */
 export function leftoversIn(procs) {
+  if (procs.some((p) => isHost(p) && !p.exited)) return []
   const by = new Map(procs.map((p) => [p.pid, p]))
   const parentOf = (p) => { const q = by.get(p.ppid); return q && q.pid !== p.pid && !(q.start > p.start + 1500) ? q : null }
   const isApp = (p) => /^msedgewebview2\.exe$/i.test(p.name) && PROFILE.test(p.cmd ?? '')
@@ -128,6 +136,16 @@ export function leftoversIn(procs) {
   })
 }
 
+/**
+ * Which of a closing app's processes (<pids>) may be ended by force (pure): all of them, but not its
+ * WebView2 ones while another copy of the app runs, which may be showing its window through them.
+ */
+export function mayForce(pids, procs) {
+  if (!procs.some((p) => isHost(p) && !p.exited && !pids.includes(p.pid))) return pids
+  const views = new Set(procs.filter((p) => /^msedgewebview2\.exe$/i.test(p.name)).map((p) => p.pid))
+  return pids.filter((pid) => !views.has(pid))
+}
+
 /** Processes in both reads, by PID and start time. */
 export const inBoth = (a, b) => a.filter((p) => b.some((q) => q.pid === p.pid && sameStart(q.start, p.start)))
 
@@ -137,7 +155,7 @@ export const inBoth = (a, b) => a.filter((p) => b.some((q) => q.pid === p.pid &&
 const readScript = (port, video) => [
   "$ErrorActionPreference = 'SilentlyContinue'",
   '$ms = { param($d) [int64](([DateTimeOffset]$d).ToUnixTimeMilliseconds()) }',
-  "$procs = @(Get-CimInstance Win32_Process | ForEach-Object { $wv = $_.Name -eq 'msedgewebview2.exe'; $ended = $false; if ($wv -or $_.Name -match '^(hindsight|installation-08)') { $g = Get-Process -Id $_.ProcessId; if ($g) { $ended = [bool]$g.HasExited } }; [pscustomobject]@{ pid = [int]$_.ProcessId; ppid = [int]$_.ParentProcessId; name = [string]$_.Name; start = $(if ($_.CreationDate) { & $ms $_.CreationDate } else { 0 }); handles = [int]$_.HandleCount; exited = $ended; cmd = $(if ($wv) { [string]$_.CommandLine } else { '' }) } })",
+  `$procs = @(Get-CimInstance Win32_Process | ForEach-Object { $wv = $_.Name -eq 'msedgewebview2.exe'; $ended = $false; if ($wv -or $_.Name -match '${HOST}') { $g = Get-Process -Id $_.ProcessId; if ($g) { $ended = [bool]$g.HasExited } }; [pscustomobject]@{ pid = [int]$_.ProcessId; ppid = [int]$_.ParentProcessId; name = [string]$_.Name; start = $(if ($_.CreationDate) { & $ms $_.CreationDate } else { 0 }); handles = [int]$_.HandleCount; exited = $ended; cmd = $(if ($wv) { [string]$_.CommandLine } else { '' }) } })`,
   port ? `$port = [int](Get-NetTCPConnection -State Listen -LocalPort ${Number(port)} | Select-Object -First 1 -ExpandProperty OwningProcess)` : '$port = 0',
   ...(video ? [
     "$total = (Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\0*' -Name 'HardwareInformation.qwMemorySize' | ForEach-Object { [int64]$_.'HardwareInformation.qwMemorySize' } | Measure-Object -Maximum).Maximum",
@@ -207,11 +225,11 @@ export function testReading(file) {
   return { cpuPct: 0, memFreeGB: 64, memTotalGB: 64, videoFreeGB: 16, videoTotalGB: 16, appVideoGB: 0, stuck: [], procs: [...new Set(pids)].map((pid) => ({ pid, ppid: 0, name: '', start: null })) }
 }
 
-/** The app processes that had ended in this read and are still listed as ended 3 s later (one on its way out is not stuck). */
+/** The app processes that had ended in this read and are still listed as ended STUCK_MS later (one on its way out is not stuck). */
 async function stuckOf(procs) {
   const ended = procs.filter((p) => p.exited)
   if (!ended.length) return []
-  await new Promise((r) => setTimeout(r, 3000))
+  await new Promise((r) => setTimeout(r, STUCK_MS))
   const again = await readTable()
   return again.error ? ended : inBoth(ended, again.procs.filter((p) => p.exited))
 }
@@ -323,6 +341,13 @@ export async function heavyGate({ name, args = [], lane, port, dir, log = consol
   if (r.lock) console.error(r.note)
 }
 
+/** Stops each { pid, start } that is still that process, unless a copy of the app has started since. */
+export const stopScript = (due) => [
+  "$ErrorActionPreference = 'SilentlyContinue'",
+  '$ms = { param($d) [int64](([DateTimeOffset]$d).ToUnixTimeMilliseconds()) }',
+  ...due.map((p) => `if (-not (Get-Process | Where-Object { $_.Name -match '${HOST}' -and -not $_.HasExited })) { $c = Get-CimInstance Win32_Process -Filter 'ProcessId=${Number(p.pid)}'; if ($c -and (& $ms $c.CreationDate) -eq ${Number(p.start)}) { Stop-Process -Id ${Number(p.pid)} -Force } }`),
+].join('; ')
+
 /**
  * Stops the app's leftovers: seen twice 3 s apart, then each by its PID. Answers { stopped, left,
  * stuck } and logs a line per process. `left` would not go; `stuck` ended but is still there.
@@ -338,15 +363,18 @@ export async function sweepLeftovers({ log = console.log } = {}) {
   const second = await readTable()
   if (second.error) { log(`WARN leftovers not checked: ${second.error}`); return { ...none, error: second.error } }
   const due = inBoth(a, leftoversIn(second.procs))
-  for (const p of due) spawnSync('taskkill', ['/F', '/PID', String(p.pid)], { windowsHide: true, stdio: 'ignore', timeout: 5000 })
+  if (due.length) await pwsh(stopScript(due), 15000)
   if (due.length) await new Promise((r) => setTimeout(r, 2000))
-  const after = due.length ? await readTable() : second
+  const ended = first.procs.some((p) => p.exited) || (due.length > 0 && (await readTable()).procs?.some((p) => p.exited))
+  if (ended) await new Promise((r) => setTimeout(r, STUCK_MS - 3000))
+  const after = due.length || ended ? await readTable() : second
   if (after.error) { log(`WARN ${due.length} leftover(s) stopped, not read back: ${after.error}`); return { ...none, error: after.error } }
-  const still = inBoth(due, after.procs)
-  const stuck = inBoth(first.procs.filter((p) => p.exited), after.procs.filter((p) => p.exited))
+  const gone = after.procs.filter((p) => p.exited)
+  const stuck = [...inBoth(first.procs.filter((p) => p.exited), gone), ...inBoth(due, gone)]
+  const still = inBoth(due, after.procs.filter((p) => !p.exited))
   const kind = (p) => /--type=([\w-]+)/.exec(p.cmd ?? '')?.[1] ?? 'browser'
-  for (const p of due) if (!still.includes(p)) log(`stopped a leftover: PID ${p.pid} (${kind(p)}), its app was gone`)
+  for (const p of due) if (!still.includes(p) && !stuck.includes(p)) log(`stopped a leftover: PID ${p.pid} (${kind(p)}), its app was gone`)
   for (const p of still) log(`LEFTOVER WILL NOT STOP: PID ${p.pid} (${kind(p)})`)
   for (const p of stuck) log(`STUCK: ${p.name} PID ${p.pid} has ended but is still there (${p.handles} handles); only a reboot clears it`)
-  return { stopped: due.filter((p) => !still.includes(p)), left: still, stuck }
+  return { stopped: due.filter((p) => !still.includes(p) && !stuck.includes(p)), left: still, stuck }
 }

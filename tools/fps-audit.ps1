@@ -26,12 +26,12 @@ $summ = '(() => { const d = (window.__auditF ?? []).slice(1); const s = d.slice(
 foreach ($m in ($Ids -split ',')) {
   $t0 = Get-Date
   "==================== $m  $(Get-Date -Format 'h:mm:ss tt')"
-  $o = node $OM $m --port 9333 2>&1 | Select-Object -Last 3
+  $o = node $OM $m --quality saved --port 9333 2>&1 | Select-Object -Last 3
   "OPEN exit=$LASTEXITCODE $([int]((Get-Date) - $t0).TotalSeconds)s :: $($o -join ' | ')"
   if ($LASTEXITCODE -ne 0) {
     # A failed open: one fresh page reload, then one retry (the session's map cache failed at 1:20 PM).
     th reload-with 'void 0' | Select-Object -Last 1
-    $o = node $OM $m --port 9333 2>&1 | Select-Object -Last 3
+    $o = node $OM $m --quality saved --port 9333 2>&1 | Select-Object -Last 3
     "RETRY exit=$LASTEXITCODE :: $($o -join ' | ')"
     if ($LASTEXITCODE -ne 0) { continue }
   }

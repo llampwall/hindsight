@@ -1,21 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
-// open-match.mjs <matchId> [--port 9333] [--timeout 900] [--stall 180] [--wait 30]
+// open-match.mjs <matchId> [--quality standard|high|saved] [--port 9333] [--timeout 900] [--stall 180] [--wait 30]
 //
 // Opens a stored match in the running app over CDP and returns the moment it is ready, fails, or
 // stops moving. The page publishes where it is as `window.__it3dState` (web/src/lib/appState.ts);
 // this reads it every second, never the page's text. It acts instead of waiting: a page on any
 // other route is sent to the match at once, and a map's texture-quality choice is answered with
-// the preferred quality. Every stage change prints one line, and a heartbeat prints every 15 s.
+// the quality asked for (tools/theater/qualityLib.mjs: Standard unless told otherwise, for this
+// open only; the setting saved in the app is not written). Every stage change prints one line, and a heartbeat prints every 15 s.
 //
 // An id may be given by its start (tools/theater/idLib.mjs); one that names no match, or several, is
 // an error at once.
 //
 // Exit codes: 0 ready; 2 the page reported an error; 3 stalled (no state change for --stall s);
-// 4 timed out (--timeout s); 5 no app on the CDP port; 6 the build does not publish __it3dState;
+// 4 timed out (--timeout s); 5 no app on the CDP port; 6 the build does not publish __it3dState, or
+// cannot take the --quality given; 7 the page opened at another quality;
 // 10 another heavy job runs, or this PC is over its limits.
 // A load is a heavy job: it takes the PC's lock first (tools/theater/heavyLib.mjs; exit 10).
 import { heavyGate } from './theater/heavyLib.mjs'
 import { MATCH_LIST, resolveId } from './theater/idLib.mjs'
+import { matchHash, mustReopen, qualityAsk, qualityProof } from './theater/qualityLib.mjs'
 
 const args = process.argv.slice(2)
 let matchId = args.find((a) => !a.startsWith('--'))
@@ -23,11 +26,20 @@ const opt = (name, def) => {
   const i = args.indexOf(`--${name}`)
   return i >= 0 ? Number(args[i + 1]) : def
 }
+const word = (name) => {
+  const i = args.indexOf(`--${name}`)
+  return i >= 0 ? args[i + 1] ?? '' : null
+}
+const ask = qualityAsk({ quality: word('quality'), prefer: word('prefer') })
+if (ask.error) {
+  console.log(`FAIL ${ask.error}`)
+  process.exit(1)
+}
 const port = opt('port', 9333)
 const timeoutS = opt('timeout', 900)
 const stallS = opt('stall', 180)
 if (!matchId || !/^[0-9a-f-]+$/i.test(matchId)) {
-  console.error('usage: node tools/open-match.mjs <matchId> [--port 9333] [--timeout 900] [--stall 180]')
+  console.error('usage: node tools/open-match.mjs <matchId> [--quality standard|high|saved] [--port 9333] [--timeout 900] [--stall 180]')
   process.exit(1)
 }
 
@@ -120,6 +132,7 @@ let lastBeat = Date.now()
 let lastNav = 0
 let lastAt = 0
 let lastMove = Date.now()
+let reopened = false
 for (;;) {
   const read = await evaluate('window.__it3dState ?? null')
   if (read === BUSY) {
@@ -143,14 +156,26 @@ for (;;) {
     lastBeat = Date.now()
   }
   if (s) {
+    if (!reopened && mustReopen(s, matchId, ask)) {
+      console.log(`${secs()} s  the match is open at ${s.quality}: opening it again at ${ask.want}`)
+      await evaluate(`location.hash = '#/'`)
+      reopened = true
+      await new Promise((r) => setTimeout(r, 1000))
+      continue
+    }
     const onMatch = s.route === 'match' && s.matchId === matchId
+    // A build that cannot take the quality asked for is known at the first stage, not after a load.
+    if (onMatch && s.match && !s.quality && ask.how === 'asked') {
+      const p = qualityProof(s, ask)
+      if (p.fail) done(p.code, `FAIL ${p.fail}`)
+    }
     if (!onMatch && s.setup !== 'running' && Date.now() - lastNav > 3000) {
-      await evaluate(`location.hash = '#/matches/${matchId}'`)
+      await evaluate(`location.hash = '${matchHash(matchId, ask.want)}'`)
       console.log(`${secs()} s  sent the page from ${s.route} to the match`)
       lastNav = Date.now()
     }
     if (onMatch && s.match?.stage === 'quality-choice') {
-      const picked = await evaluate(`(() => { const b = document.querySelector('.bc-quality-option.on') ?? document.querySelector('[data-testid^="build-quality-"]'); b?.click(); return b?.dataset.testid ?? null })()`)
+      const picked = await evaluate(`(() => { const b = document.querySelector('[data-testid="build-quality-${s.quality ?? ''}"]') ?? document.querySelector('.bc-quality-option.on') ?? document.querySelector('[data-testid^="build-quality-"]'); b?.click(); return b?.dataset.testid ?? null })()`)
       console.log(`${secs()} s  answered the quality choice: ${picked}`)
     }
     if (onMatch && s.match?.stage === 'ready') {
@@ -161,7 +186,10 @@ for (;;) {
       // The map intro flythrough (useMapIntro) would fight a tool's camera: skip it, and stop one
       // whose cameras are still being fetched from starting.
       await evaluate('(() => { window.__it3dIntro?.skip(); return true })()')
-      done(0, `READY ${matchId} after ${secs()} s`)
+      const p = qualityProof(s, ask)
+      if (p.fail) done(p.code, `FAIL ${p.fail}`)
+      if (p.note) console.log(`NOTE ${p.note}`)
+      done(0, `READY ${matchId} after ${secs()} s${s.quality ? ` at ${s.quality}` : ''}`)
     }
     if (onMatch && s.match?.stage === 'error') done(2, `FAIL ${s.match.message} (after ${secs()} s)`)
   }
