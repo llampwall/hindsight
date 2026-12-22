@@ -3,9 +3,11 @@
  * The CPU particle simulations' exactness guard for cost-only refactors: every state field of the
  * GPU generators' plays (`particleGenerators3d`) and of the effect emitters' particles
  * (`weaponIdleEffects3dModel` simulateSystem / simulateOnce), over seeded runs that walk every
- * emitter shape, function kind and force, serialized at full precision (JSON keeps a double's
- * shortest round-trip form). The snapshot was recorded on the code BEFORE the hoisting and
- * allocation work (perf/particles, 2026-12-03); any change in any value fails it.
+ * emitter shape, function kind and force, to nine decimals. The snapshot was recorded on the code
+ * BEFORE the hoisting and allocation work (perf/particles, 2026-12-03); any larger change fails it.
+ *
+ * Nine decimals, not every bit: JavaScript leaves the last bits of `Math.sin`, `Math.pow` and the
+ * like to the engine, so full doubles held on Node 22 only and failed on Node 24 with the same code.
  */
 import * as THREE from 'three'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -33,6 +35,9 @@ import {
 } from './weaponIdleEffects3dModel'
 
 afterEach(() => setGenCastEvery(4))
+
+/** The state as recorded: every number to nine decimals (see the header). */
+const recorded = (state: unknown): string => JSON.stringify(state, (_key, v: unknown) => (typeof v === 'number' ? Number(v.toFixed(9)) : v))
 
 const fnRec = (type: number, coefs: number[], rangeMin = 0, rangeMax = 1, domainMax = 1, flags = 0): GeneratorFunction =>
   ({ type, domainMax, rangeMin, rangeMax, flags, exclusionMin: 0, exclusionMax: 0, coefs: [...coefs, 0, 0, 0, 0, 0, 0, 0, 0].slice(0, 8) })
@@ -96,7 +101,7 @@ const floor: GenCollider = (from, dir, length, _sight, triangle) => {
 const genState = (ps: GenParticle[]) => ps.map((p) => [p.age, p.inv, p.rate, p.rot, p.sx, p.sy, p.pos.x, p.pos.y, p.pos.z, p.local.x, p.local.y, p.local.z,
   p.spawn.x, p.spawn.y, p.spawn.z, p.vel.x, p.vel.y, p.vel.z, p.size, p.rand, ...p.color, p.frame, p.intensity, p.alphaFrame, p.hits, p.stuck ? 1 : 0])
 
-describe('GPU generator plays: full state, exactly as recorded on the unrefactored code', () => {
+describe('GPU generator plays: full state, as recorded on the unrefactored code', () => {
   const ages = [0, 0.05, 0.2, 0.37, 0.6, 0.9, 1.3]
   const cases: { name: string; gen: GeneratorEntry; seed: number; collide: GenCollider | null; every: number }[] = []
   for (let shape = 0; shape <= 6; shape++) {
@@ -127,7 +132,7 @@ describe('GPU generator plays: full state, exactly as recorded on the unrefactor
       }
       out[c.name] = frames
     }
-    expect(JSON.stringify(out)).toMatchSnapshot()
+    expect(recorded(out)).toMatchSnapshot()
   })
 })
 
@@ -172,7 +177,7 @@ function emitterSystem(shape: number, flags = 0): IdleSystem {
 // The instrument's fields (`life`, `intensity`, read by levelEffectDebug3d) came after the recording.
 const liveState = (ps: LiveParticle[]) => ps.map(({ life: _life, intensity: _intensity, ...p }) => Object.values(p).flat())
 
-describe('effect emitter particles: full state, exactly as recorded on the unrefactored code', () => {
+describe('effect emitter particles: full state, as recorded on the unrefactored code', () => {
   it('matches the recorded state', () => {
     const inputs = { scaleA: 0.9, scaleB: 0.7, cameraDistance: 0.3, worldToEmitter: [1, 0, 0, 0, 0, 1, 0, -1, 0], teamColor: [0.2, 0.4, 0.9] as [number, number, number] }
     const out: Record<string, unknown> = {}
@@ -183,6 +188,6 @@ describe('effect emitter particles: full state, exactly as recorded on the unref
         out[`triggered ${shape} @${t}`] = liveState(simulateSystem(emitterSystem(shape, 1 << 13), t, 23, 2, inputs, [], 0.01))
       }
     }
-    expect(JSON.stringify(out)).toMatchSnapshot()
+    expect(recorded(out)).toMatchSnapshot()
   })
 })
