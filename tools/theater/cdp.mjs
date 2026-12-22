@@ -160,7 +160,8 @@ export function createCdp({ port = 9333, page = 'main', cmd = '', rest = [], wak
       }),
     }
   }
-  function send(method, params = {}, timeoutMs = 10000) {
+  /** `sessionId`: a worker of the page (`drawThreadSession`), the page itself without one. */
+  function send(method, params = {}, timeoutMs = 10000, sessionId = undefined) {
     // The last guard: a move that loads a page holds the lock before it gets here.
     if (method === 'Page.reload' || method === 'Page.navigate' || (method === 'Runtime.evaluate' && loadsPage(params.expression ?? ''))) {
       const why = loadProblem(import.meta.dirname)
@@ -179,8 +180,17 @@ export function createCdp({ port = 9333, page = 'main', cmd = '', rest = [], wak
         clearTimeout(t)
         resolve(m)
       })
-      ws.send(JSON.stringify({ id, method, params }))
+      ws.send(JSON.stringify({ id, method, params, sessionId }))
     })
+  }
+  /** drawThreadSession: the session of the page's draw thread (`drawWorker`), null when it has none. */
+  async function drawThreadSession() {
+    const found = []
+    listeners.set('Target.attachedToTarget', (p) => { if (/drawWorker/.test(p.targetInfo.url)) found.push(p.sessionId) })
+    await send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true })
+    for (let i = 0; i < 20 && found.length === 0; i++) await new Promise((r) => setTimeout(r, 50))
+    listeners.delete('Target.attachedToTarget')
+    return found[0] ?? null
   }
   /** A CDP call nobody waits for (its answer is dropped): a screencast frame's ack. */
   function post(method, params = {}) {
@@ -209,7 +219,7 @@ export function createCdp({ port = 9333, page = 'main', cmd = '', rest = [], wak
     close()
     process.exit(0)
   }
-  return { connect, outputPage, send, post, evaluate, heldShot, done, close, listeners, wakes, get connected() { return ws !== null } }
+  return { connect, outputPage, drawThreadSession, send, post, evaluate, heldShot, done, close, listeners, wakes, get connected() { return ws !== null } }
 }
 
 /**
