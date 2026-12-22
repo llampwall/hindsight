@@ -14,8 +14,9 @@
  * them, nothing written) copies the frame at that point, once per frame.
  *
  * Made at load: the overlays and the trigger are built with the Spartan copy, inside its root, so
- * the copy's own compile (`compilePlayerCopy`) links them; they are switched by `material.visible`,
- * which keeps them in the compile's traversal while drawing nothing.
+ * the copy's own compile (`compilePlayerCopy`) links them (it traverses hidden meshes too). Off, they
+ * are hidden (`visible`), not only their material: shown, the 55 of each player were walked, placed
+ * and inverted several times a frame by every pass, with nobody cloaked.
  *
  * Camo levels (glgo 003ef767 "camo levels[]"): the Spartan reads row 2, the Elite row 4; only row 2's
  * values are ported (no Elite wearer in the theater).
@@ -360,6 +361,7 @@ export function buildCamo(root: THREE.Object3D, own: readonly THREE.Material[]):
   trigger.userData.noOutline = true
   trigger.frustumCulled = false
   trigger.renderOrder = CAMO_GRAB_ORDER
+  trigger.visible = false
   trigger.onBeforeRender = (renderer) => grab.copy(renderer)
   root.add(trigger)
   return { material, overlays, bodies, trigger, triggerMaterial, amount: 0 }
@@ -393,17 +395,15 @@ export function buildHeldCamo(root: THREE.Object3D, c: CamoOverlay): HeldCamo {
 /**
  * showHeldCamo: whether the object is in the drawn Spartan's hand (`held`; false in first person,
  * where the view's own weapon fades with the rig, `camouflageRig3d`) and its carrier is under camo
- * (`camo`). Held, its overlays may draw (the carrier's material decides, at the carrier's amount);
- * held under camo, its own meshes draw after the scene copy.
+ * (`camo`). Held under camo, its overlays draw (at the carrier's amount) and its own meshes draw
+ * after the scene copy.
  */
 export function showHeldCamo(h: HeldCamo, held: boolean, camo: boolean): void {
-  if (h.held !== held) {
-    h.held = held
-    for (const o of h.overlays) o.visible = held
-  }
+  h.held = held
   const on = held && camo
   if (h.on === on) return
   h.on = on
+  for (const o of h.overlays) o.visible = on
   for (const b of h.bodies) b.mesh.renderOrder = on ? CAMO_BODY_ORDER : b.order
 }
 
@@ -446,6 +446,7 @@ function overlayParts(
     mesh.userData.noOutline = true
     mesh.frustumCulled = false
     mesh.renderOrder = CAMO_OVERLAY_ORDER
+    mesh.visible = false
     overlays.push(mesh)
   }
   return { overlays, bodies: sources.map((mesh) => ({ mesh, order: mesh.renderOrder })) }
@@ -461,6 +462,8 @@ export function showCamo(c: CamoOverlay, amount: number, timeSec: number): void 
   if (c.material.visible !== on) {
     c.material.visible = on
     c.triggerMaterial.visible = on
+    c.trigger.visible = on
+    for (const o of c.overlays) o.visible = on
     for (const b of c.bodies) b.mesh.renderOrder = on ? CAMO_BODY_ORDER : b.order
   }
   c.amount = amount

@@ -18,6 +18,7 @@
  * call until the GPU process is killed. That needs the host (TODO: a Go-side heartbeat).
  */
 import type * as THREE from 'three'
+import { onDrawThread } from './drawThread/onDrawThread'
 
 import type { CameraMode3d } from './replayScene3d'
 import type { SceneView3d } from './topDownLogic'
@@ -151,7 +152,8 @@ export type GpuRecoveryDeps = {
 }
 
 const defaults = (): GpuRecoveryDeps => ({
-  reload: () => window.location.reload(),
+  // On the draw thread there is no page to reload: the page hears the loss too (`DrawClient`).
+  reload: () => { if (!onDrawThread()) window.location.reload() },
   restartHost: hostRestart(),
   href: () => window.location.href,
   now: () => Date.now(),

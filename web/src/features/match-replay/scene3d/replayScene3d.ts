@@ -42,7 +42,7 @@ import { buildActionScene } from './actionLayers3d'
 import type { ActionScene3d } from './actionScene3d'
 import { AutoExposure3d, METER_H, METER_W, viewPvExposure } from './autoExposure3d'
 import { meterRegionMeans } from './autoExposure3d_logic'
-import { FILM_TICK_JUMP, filmTickDue, filmTickForce, filmTickState } from './filmTick3d'
+import { FILM_TICK_JUMP, filmTickDue, filmTickForce, filmTickRest, filmTickState, poseHeldOn } from './filmTick3d'
 import type { SpartanArmory } from './armory3d'
 import { attachBoneNamedOf, attachBoneOf, drawnWeapon, makeAvatar, placeBody, placePlayer, prepareHeldCopy, refreshPoseMatrices, releaseWeapon, showBodyFx, showWeapon, wearSpartan, type Avatar } from './avatar3d'
 import { NO_IMPACTS, setShellWarmLook, withShellsLit, type BodyFxState, type BodyShell } from './bodyShell3d'
@@ -99,10 +99,13 @@ import { loadOutlinePatterns } from './outlinePatterns3d'
 import { resolutionPixelRatio, screenPixelRatio, SettledResize, sizeComposerToBuffer } from './settledResize3d'
 import { GpuTimer } from './gpuTimer3d'
 import { BACK_FACE_NAME } from './backFaces3d'
+import { withoutMaterials } from './hiddenMaterials3d'
+import { pickupHullMaterials } from './itemOutline3d'
 import { buildDepthPrepass, DEPTH_PREPASS_NAME, type DepthPrepass } from './depthPrepass3d'
 import { setLiveUploads } from './liveUpload3d'
 import { batchCulling, batchLayer, type LayerBatches } from './layerBatch3d'
 import { beginMapCullCapture, endMapCullCapture, mapCullState, mapCullWanted, withMeterPass } from './mapCull3d'
+import { cullPieces, cullSpots, withoutHidden, type CullSpots } from './mapPieces3d'
 import { MapCullPyramid } from './mapCullPyramid3d'
 import { drawnBy } from './surfaceProbe3d'
 import { warmUp3d } from './warmup3d'
@@ -117,6 +120,8 @@ import { clearPlayerReflectionVariant, setPlayerReflectionVariant } from './play
 import { serialize } from './serialiser3d'
 import { now, measureDuration, timed, timedSync } from './perf3d'
 import { decodeImages, mountHudWarmStage } from './hudWarmStage3d'
+import { onDrawThread, sendWarmLabels } from './drawThread/onDrawThread'
+import type { HudLightWire } from './drawThread/protocol'
 import { noteWarmed } from '../ui/hudPaintKinds'
 import { hudPaintSamples, sampleImageUrls, type HudPaintSources } from '../ui/hudPaintWarm'
 import { prepareHudWires } from '../ui/hudWiresPaint'
@@ -216,6 +221,8 @@ export type PovStatus = 'alive' | 'dead' | 'unspawned' | 'none'
 // Free camera start: behind and above the followed player (u).
 /** Wall ms a screen frame gives the particle plays catching up after a seek (`beginGenCatchUp`). */
 const GEN_CATCH_UP_MS = 4
+/** Room (u, 1.2 m) round a rack's or pad's box as loaded, for the doors and rings its clips move and the grenades put on it (`propSpots`). */
+const PROP_REACH = 0.4
 /** The frame record's columns this scene writes (`frameRecord3d`). */
 const RECORD_READBACK = frameColumn('readback')
 const RECORD_RENDER = frameColumn('render')
@@ -471,7 +478,7 @@ export class ReplayScene3d implements Replay3DExportSource {
       const samples = await timed('hud-warm-samples', () => Promise.race([this.action?.hudWarmSamples() ?? Promise.resolve([]), new Promise<HTMLElement[]>((resolve) => setTimeout(() => resolve([]), EFFECT_POOLS_WAIT_MS))]))
       // Every kind of HUD element the film can add (kill feed rows, medal feed, lane marks...), painted
       // on the same stage (`hudPaintWarm`): a new kind's first raster built its GPU pipelines mid-film.
-      const paint = timed('hud-paint-warm', () => hudPaintSamples(this.hudPaintSources ?? undefined))
+      const paint = timed('hud-paint-warm', async () => onDrawThread() ? [] : hudPaintSamples(this.hudPaintSources ?? undefined)) // the page's own drawing, not the draw thread's
       void this.weaponModels?.gate?.track(paint)
       const painted = await Promise.race([paint, new Promise<HTMLElement[]>((resolve) => setTimeout(() => resolve([]), EFFECT_POOLS_WAIT_MS))])
       // The visor wires' light canvas for the view's box (`prepareHudWires`, rastered in slices): made
@@ -481,6 +488,7 @@ export class ReplayScene3d implements Replay3DExportSource {
       // Started here, waited for (bounded) before the compile below.
       const hudBox = (this.renderer.domElement.parentElement ?? this.renderer.domElement).getBoundingClientRect()
       const hudCanvases = timed('hud-wires', async () => {
+        if (onDrawThread()) return null // the page's HUD makes its own
         const wires = await prepareHudWires(hudBox.width, hudBox.height, window.devicePixelRatio || 1)
         servedSlotLayers()
         return wires
@@ -488,10 +496,12 @@ export class ReplayScene3d implements Replay3DExportSource {
       void this.weaponModels?.gate?.track(hudCanvases)
       // The markers' looks are label roots: shown in the real label layer as a label is (`warmLabels`),
       // so their raster is a first show's; their images decoded first (bounded).
-      await Promise.race([decodeImages(sampleImageUrls(samples)).catch(() => undefined), new Promise((resolve) => setTimeout(resolve, EFFECT_POOLS_WAIT_MS))])
+      // (On the draw thread the page loads them, as it shows the samples it is sent below.)
+      if (!onDrawThread()) await Promise.race([decodeImages(sampleImageUrls(samples)).catch(() => undefined), new Promise((resolve) => setTimeout(resolve, EFFECT_POOLS_WAIT_MS))])
       this.releaseHudWarm()
       const unwarmLabels = warmLabels(this.labels, samples)
-      noteWarmed(samples)
+      if (onDrawThread()) sendWarmLabels()
+      else noteWarmed(samples)
       const unstage = mountHudWarmStage(painted)
       this.hudWarmRelease = () => { unwarmLabels(); unstage() }
       // The atmosphere's tables, drawn once their programs linked off the main thread (`setAtmosphere`).
@@ -564,6 +574,11 @@ export class ReplayScene3d implements Replay3DExportSource {
   private layerBatches: LayerBatches | null = null
   /** The layer batches' depth prepass (`depthPrepass3d`), released before the batches. */
   private layerPrepass: DepthPrepass | null = null
+  /** The map's and the layer's own draws in the depth test (`mapPieces3d`): their removal. */
+  private mapPieces: (() => void) | null = null
+  private layerPieces: (() => void) | null = null
+  /** The racks' and pads' places in the test. */
+  private propSpots: CullSpots | null = null
   /** The posed layer's animated racks and pads (`forgeProps3d`), null without a layer. */
   private forgeProps: ForgeProps3d | null = null
   /** Reused by the action context's `restingGrenades`. */
@@ -780,6 +795,8 @@ export class ReplayScene3d implements Replay3DExportSource {
   /** The back-face meshes of the map and layer (the `backFaces` knob), found when a root is attached. */
   private backFaces: THREE.Object3D[] = []
   private backFacesShown = true
+  /** The materials of `backFaces`, each once: a few for the whole map (`meterDraw`). */
+  private backFaceMaterials: THREE.Material[] = []
   /** The map's depth prepass meshes (the `depthPrepass` knob, `depthPrepass3d`), found with the back faces. */
   private depthPrepass: THREE.Object3D[] = []
   private depthPrepassShown = true
@@ -984,7 +1001,7 @@ export class ReplayScene3d implements Replay3DExportSource {
         const auto = this.lighting.autoExposureActive ? this.autoExposure : null
         if (!auto) return
         // The players hidden from the main camera leave the meter's draw too, as on the screen.
-        this.meterHide.draw(this.meterRoots(), () => auto.meterFrame(this.renderer, this.scene, this.camera, (on) => this.lighting.setLightingOnly(on), this.ciel))
+        this.meterDraw(() => auto.meterFrame(this.renderer, this.scene, this.camera, (on) => this.lighting.setLightingOnly(on), this.ciel))
       },
       autoExposureLand: () => { const auto = this.lighting.autoExposureActive ? this.autoExposure : null; auto?.landRead() },
       autoExposureStep: (frame, dtFrames) => {
@@ -1089,6 +1106,7 @@ export class ReplayScene3d implements Replay3DExportSource {
       // After the probes are assigned: surfaces sharing a material are drawn together.
       model.batchDraws({ probeOf: (m) => this.lighting.probeOf(m), reflectionOf: levelReflectionValue, slotOf: (m) => this.lighting.probeSlotOf(m) })
       freezeStatic(model.root)
+      this.mapPieces = cullPieces(model.root, 'map-pieces') // after the batches and merges: what is still drawn on its own
       // The map's moving nodes: their world matrices are refreshed by `apply` each frame, since
       // the frozen map root the matrix walk skips them.
       this.motion = new MapMotion(model.root)
@@ -1810,6 +1828,11 @@ export class ReplayScene3d implements Replay3DExportSource {
       this.forgeProps.setGrenadeModels(wm ? (rank) => wm.grenade(rank) : null)
       this.forgeProps.attach(this.scene)
     })
+    const standing = this.forgeProps?.standing() ?? []
+    this.propSpots = cullSpots('layer-props', standing.map((o) => new THREE.Box3().setFromObject(o).expandByScalar(PROP_REACH)))
+    standing.forEach((o, i) => this.propSpots?.set(i, o))
+    // The props are out of the static tree: what is left never moves.
+    this.layerPieces = timedSync('variant:attach:pieces', () => cullPieces(layer.root, 'layer-pieces'))
     this.forgePropsDoc = null
     this.forgeRestVersion = -1
     if (layer.lightCones) this.scene.add(layer.lightCones.root)
@@ -1831,6 +1854,10 @@ export class ReplayScene3d implements Replay3DExportSource {
     const layer = this.layer
     if (!layer) return
     this.layer = null
+    this.layerPieces?.()
+    this.layerPieces = null
+    this.propSpots?.dispose()
+    this.propSpots = null
     // Before the batches: the prepass shares their storage and restores their draw hooks.
     this.layerPrepass?.dispose()
     this.layerPrepass = null
@@ -2653,6 +2680,8 @@ export class ReplayScene3d implements Replay3DExportSource {
   setMinimap(on: boolean): void { this.top?.setMinimap(on) }
   /** minimapHit — a canvas point (x, y in CSS px from the canvas's top left) on the corner minimap, while it is drawn. */
   minimapHit(x: number, y: number): boolean { return this.top?.minimapHit(x, y) ?? false }
+  /** The corner minimap's square while it is drawn (CSS px from the canvas's top left). */
+  get minimapRect(): { left: number; top: number; side: number } | null { return this.top?.minimapRect ?? null }
   /** The whole map image for the broadcast control window's overview; null before the top-down view exists. */
   overviewImage(): OverviewImage | null { return this.top?.overviewImage() ?? null }
   /** Changes whenever the overview's image must be read again (-1 with no top-down view). */
@@ -2664,6 +2693,14 @@ export class ReplayScene3d implements Replay3DExportSource {
   overviewPlayers(): readonly { xuid: string; x: number; z: number; heading: number }[] {
     return this.topPlayers.map((p) => ({ xuid: p.xuid, x: p.feet.x, z: p.feet.z, heading: p.heading }))
   }
+  /** framePlayers: every living player as the last frame placed him (feet, three axes). */
+  framePlayers(): readonly { xuid: string; feet: THREE.Vector3 }[] { return this.topPlayers }
+  /** cameraAim: the orbit's center, the view camera's own vertical field of view (degrees) and the feet's drop, for the page's copy of the camera. */
+  cameraAim(): { target: [number, number, number]; fov: number; feetDrop: number } {
+    return { target: this.orbit.target.toArray(), fov: this.camera.fov, feetDrop: this.originAboveFloor }
+  }
+  /** drawingCamera: the camera the shown view draws with. */
+  drawingCamera(): THREE.Camera { return this.view === 'top' && this.top ? this.top.camera : this.camera }
   /** The canvas the renderer draws to; the page lays its chrome over it. */
   get canvas(): HTMLCanvasElement { return this.renderer.domElement }
 
@@ -2833,6 +2870,8 @@ export class ReplayScene3d implements Replay3DExportSource {
     // (either direction, the fractional film frame) and the next frame must show it at once.
     const filmJump = this.filmTick.lastFrame !== null && Math.abs(frame - this.filmTick.lastFrame) > FILM_TICK_JUMP
     if (filmJump) filmTickForce(this.filmTick)
+    filmTickRest(this.filmTick, frame, slowAt) // a short step of a paused film, and the film coming to rest
+    const forcedTick = this.filmTick.forced
     const filmTick = filmTickDue(this.filmTick, frame, performance.now(), typeof window !== 'undefined' && window.__it3dFilmTick === false)
     const slowSeeked = Math.abs(frame - this.slowPrevFilm) > 2 // a jump of more than 2 film frames from the previous call's (the slow log's `seeked`)
     this.slowPrevFilm = frame
@@ -2866,7 +2905,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     shadowCost.calls = shadowCost.triangles = 0
     if (this.tracks) {
       // The screen's half rate on ticks; between ticks every pose is held (places at display rate).
-      this.placeAvatars(frame, true, !filmTick)
+      this.placeAvatars(frame, true, !filmTick, forcedTick)
       t = markStep(p, 0, t)
       this.syncScriptPov()
       status = this.cameraPlacement.placeCamera(frame)
@@ -2978,15 +3017,20 @@ export class ReplayScene3d implements Replay3DExportSource {
           // `exposureFreeze`: the meter does nothing at all (its pass timer then times nothing), and
           // `lastFrameMetered` stays false.
           if (!expFreeze) {
-            this.meterHide.draw(this.meterRoots(), () => {
-              const draw = () => auto.meter(this.renderer, this.scene, this.camera, (on) => this.lighting.setLightingOnly(on), filmTick, performance.now(), this.ciel)
+            const meterAt = performance.now()
+            const meterFrame = () => {
+              const draw = () => auto.meter(this.renderer, this.scene, this.camera, (on) => this.lighting.setLightingOnly(on), filmTick, meterAt, this.ciel)
               // `meterCull` (docs/FRAME-RATE.md section 0, Round 4): the meter's draw reads the
               // batches' culled list, this frame's camera's answer (the flags the main pass draws
               // from), instead of three's full one. The meter pass flag is up for this render alone
               // (`mapCull3d` `withMeterPass`: no after-pass hooks, the pyramid untouched).
-              if (this.meterCullKnob && mapCullState.enabled) withMeterPass(draw)
+              if (this.meterCullKnob && mapCullState.enabled) withMeterPass(() => withoutHidden(draw))
               else draw()
-            })
+            }
+            // Most frames only poll the last reading or wait for the next: hiding walks every player's
+            // pieces, so it is done for the frames that draw one.
+            if (auto.due(filmTick, meterAt)) this.meterDraw(meterFrame)
+            else meterFrame()
             this.lastFrameMetered = auto.justMetered
           }
           passGpu.leave('autoExposure')
@@ -3249,8 +3293,19 @@ export class ReplayScene3d implements Replay3DExportSource {
         else if (o.name === DEPTH_PREPASS_NAME) this.depthPrepass.push(o)
       })
     }
+    this.backFaceMaterials = [...new Set(this.backFaces.flatMap((o) => (o as THREE.Mesh).material))]
     for (const o of this.backFaces) o.visible = this.backFacesShown
     for (const o of this.depthPrepass) o.visible = this.depthPrepassShown
+  }
+
+  /**
+   * meterDraw runs a draw of the exposure meter without what does not move its answer: the other players
+   * (`meterRoots`), the pickups' outline hulls and the backs of the map's surfaces (seen only through its
+   * gaps). The last two were 42 of 181 draws and 7.5 of 17 million triangles in a Live Fire fight, and left
+   * the metered target within 0.0002 stops at six moments of it (2026-12-22).
+   */
+  private meterDraw(draw: () => void): void {
+    this.meterHide.draw(this.meterRoots(), () => withoutMaterials(pickupHullMaterials(), () => withoutMaterials(this.backFaceMaterials, draw)))
   }
 
   /**
@@ -3283,7 +3338,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     const meter = (): { stops: number | null; lum: Float32Array } | undefined => {
       let out: { stops: number | null; lum: Float32Array } | undefined
       // The players hidden from the meter leave the draw, as on the screen's frame.
-      this.meterHide.draw(this.meterRoots(), () => { out = auto.debugMeter(this.renderer, this.scene, this.camera, (on) => this.lighting.setLightingOnly(on), this.ciel) })
+      this.meterDraw(() => { out = auto.debugMeter(this.renderer, this.scene, this.camera, (on) => this.lighting.setLightingOnly(on), this.ciel) })
       return out
     }
     const full = meter()
@@ -3291,7 +3346,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     mapCullState.enabled = true // the gate's question: what enabling the swap does to the meter's answer
     let culled: { stops: number | null; lum: Float32Array } | undefined
     try {
-      culled = withMeterPass(meter)
+      culled = withMeterPass(() => withoutHidden(meter))
     } finally {
       mapCullState.enabled = wasEnabled
     }
@@ -3395,6 +3450,10 @@ export class ReplayScene3d implements Replay3DExportSource {
     const was = this.post.hudLight.active
     this.post.hudLight.set(source, canvas, rect, gain, cover, lightRect)
     if (was || this.post.hudLight.active) window.__it3dWake?.()
+  }
+  /** hudLightBitmap: `hudLight` on the draw thread, from the page's copies of the canvases, their box already read there. */
+  hudLightBitmap(light: HudLightWire): void {
+    this.post.hudLight.setBitmap(light.source, light.light, light.cover, light.rect, light.gain)
   }
   /**
    * hudLightSurface: `source`'s whole UI surface as a GPU-made texture of this renderer's own
@@ -3844,6 +3903,8 @@ export class ReplayScene3d implements Replay3DExportSource {
     if (this.model?.lightCones) this.scene.remove(this.model.lightCones.root)
     // Its batches call this scene's lighting each frame (`batchDraws`' facts): released with the
     // scene, or the next match's first render of the cached model fails on the emptied scene.
+    this.mapPieces?.()
+    this.mapPieces = null
     this.model?.unbatchDraws()
     if (this.model) this.scene.remove(this.model.root)
     this.model = null // no map: a layer arriving after release is refused (`attachLayer`)
@@ -3888,9 +3949,9 @@ export class ReplayScene3d implements Replay3DExportSource {
    * every player at the film frame (his group follows the film at display rate) but the pose is
    * held for everyone (`placePlayer(..., posed=false)` + `refreshPoseMatrices`, the half rate's
    * own held path): the limbs update on ticks, the place at display rate. `renderCount` (the
-   * stagger's counter) advances only on ticks.
+   * stagger's counter) advances only on ticks. `poseAll` (a forced tick: a seek, a view change): nobody is held (`poseHeldOn`).
    */
-  private placeAvatars(f: number, halfRate: boolean, holdAll = false): void {
+  private placeAvatars(f: number, halfRate: boolean, holdAll = false, poseAll = false): void {
     const tracks = this.tracks as Tracks3d
     const renderFrame = this.renderCount
     // On by default (any value but 1, unset included); `__it3dAvatarPoseRate = 1` poses every frame.
@@ -3950,7 +4011,7 @@ export class ReplayScene3d implements Replay3DExportSource {
         if (!halfRate) {
           placeBody(a, feet, heldPose, firstPerson, heldProbe)
           this.poseSkips.posed++
-        } else if (!firstPerson && (holdAll || (canSkip && this.unseenTwoInARow(p.xuid, renderFrame) && (renderFrame + index) % 2 === 1))) {
+        } else if (!firstPerson && poseHeldOn(!holdAll, poseAll, canSkip && this.unseenTwoInARow(p.xuid, renderFrame), (renderFrame + index) % 2 === 1)) {
           // The half rate: the pose is held (his bones keep the previous frame's pose); the place
           // step still runs (group, capsule, aim, probe), so the shadow and outline stay current.
           // The bones' world matrices still follow this frame's group (the scene does not update
@@ -4006,7 +4067,7 @@ export class ReplayScene3d implements Replay3DExportSource {
       if (!halfRate) {
         placeBody(a, feet, pose, firstPerson, probe)
         this.poseSkips.posed++
-      } else if (!firstPerson && (holdAll || (canSkip && this.unseenTwoInARow(p.xuid, renderFrame) && (renderFrame + index) % 2 === 1))) {
+      } else if (!firstPerson && poseHeldOn(!holdAll, poseAll, canSkip && this.unseenTwoInARow(p.xuid, renderFrame), (renderFrame + index) % 2 === 1)) {
         // The half rate: the pose is held (his bones keep the previous frame's pose); the place
         // step still runs (group, capsule, aim, probe), so the shadow and outline stay current.
         // The bones' world matrices still follow this frame's group (the scene does not update

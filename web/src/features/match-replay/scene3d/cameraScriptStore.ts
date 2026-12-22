@@ -11,6 +11,7 @@ import { useSyncExternalStore } from 'react'
 
 import { msToFrames } from '../../../lib/replay/replayLogic'
 import type { ReplayDocumentReady } from '../../../lib/replay/replayNormalize'
+import type { BlockedMove } from '../camera-script/pathCheck'
 import type { SightCast } from './cameraSight3d'
 import type { LookProbe, LookScreenPoint } from './cameraLook3d'
 import type { LifeAt3d } from './tracks3d'
@@ -45,6 +46,8 @@ export interface CameraScriptHost {
   lifeAt?(xuid: string, frame: number): LifeAt3d | null
   players(): string[]
   withSightCast<T>(measure: (cast: SightCast) => T): T | null
+  /** A script's path against the map (`pathCheck.blockedMoves`), where the map is not on the page; null without surfaces. */
+  checkPath?(script: CameraScript): Promise<(BlockedMove | null)[] | null>
   /** The match duration of a document frame (ms). */
   frameMs: number
   /**

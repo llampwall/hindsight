@@ -18,11 +18,8 @@
  * shader warm-up (with the variant posed, so its shaders compile too) and a first drawn frame.
  * The view reports `ready` only when all of them are over.
  */
-import { guardHudScene, hudWarmFrame, warmHudMount } from './hudMountWarm'
-import { resolveToken } from '@/lib/accessibility/resolveToken'
+import { guardHudScene, hudWarmFrame, warmHudFor } from './hudMountWarm'
 import { buildLivesByXuid } from '../model/livesPosition'
-import { inkArgb } from '../model/aimHud'
-import { DAMAGE_ARC_URL } from './damageArcPaint'
 import { PROBE_READOUT_CLASS, VIEW_GRIP_CLASS } from './probeChrome'
 import type { MatchScoreboardRow } from '@/lib/api/types'
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
@@ -95,6 +92,7 @@ import { ReplayLoading3d } from './ReplayLoading3d'
 import { useMapCallouts } from './useMapCallouts'
 import { loadNameplates } from '../model/nameplates'
 import { useMinimap3d } from './useMinimap3d'
+import { useMinimapClick } from './useMinimapClick'
 import { useSurfaceProbe } from './useSurfaceProbe'
 import { useViewGripTuner } from './useViewGripTuner'
 import { useVariantLayer } from './useVariantLayer'
@@ -133,8 +131,6 @@ function readLoadTimes(meshPath: string | null | undefined): LearnedCosts3d {
 function writeLoadTimes(meshPath: string | null | undefined, times: LearnedCosts3d): void {
   try { window.localStorage.setItem(loadTimesKey(meshPath), JSON.stringify(times)) } catch { /* the bar falls back to its estimates */ }
 }
-/** How far a pointer may move (CSS px) over the minimap before it is a drag, not a click. */
-const MINIMAP_DRAG_PX = 4
 
 /**
  * loadDocumentFor: the document the scene loads with, given the one it loaded with and the latest.
@@ -282,8 +278,6 @@ export const Replay3DView = memo(function Replay3DView({
   const [load, setLoad] = useState<LoadState>(() => progress.snapshot())
   const onLoadStateRef = useRef(onLoadState)
   onLoadStateRef.current = onLoadState
-  const onMinimapClickRef = useRef(onMinimapClick)
-  onMinimapClickRef.current = onMinimapClick
   useEffect(() => {
     onLoadStateRef.current?.(load)
   }, [load])
@@ -678,15 +672,7 @@ export const Replay3DView = memo(function Replay3DView({
       // tick, kill marker, sprint and bloom, in the enemy ink too, the damage ring, and every sight
       // screen the match's weapons can show. A 2D canvas's first paint of a new draw builds a GPU
       // program that blocks the view for seconds. Gate-tracked: the load waits for it.
-      const sightKeys = Object.values(loadDoc.weaponLabels ?? {}).map((l) => l.key).filter((k): k is string => !!k)
-      const dpr = window.devicePixelRatio || 1
-      const enemyHex = resolveToken('team-enemy')
-      const arcImage = new Image()
-      arcImage.src = DAMAGE_ARC_URL
-      const hudWarm = timed('hud-mount-warm', async () => {
-        await arcImage.decode().catch(() => undefined)
-        return warmHudMount({ keys: sightKeys, width: Math.round(window.innerWidth * dpr), height: Math.round(window.innerHeight * dpr), enemyInk: enemyHex ? inkArgb(enemyHex) : null, arcImage: arcImage.naturalWidth > 0 ? arcImage : null })
-      })
+      const hudWarm = timed('hud-mount-warm', () => warmHudFor(loadDoc))
       void gateRef.current?.track(hudWarm)
       await bounded(hudWarm, 15_000)
       if (abort.signal.aborted) return
@@ -771,49 +757,7 @@ export const Replay3DView = memo(function Replay3DView({
   // A click on the corner minimap (a pointerup without a drag inside its square, while the 3D view
   // draws it) opens the 2D view. Captured on the host, before the canvas's camera gestures see it,
   // so the click never starts a drag; hovering the square shows a pointer cursor.
-  useEffect(() => {
-    if (!ready || view !== '3d') return
-    const host = hostRef.current
-    const scene = sceneRef.current
-    if (!host || !scene) return
-    let down: { id: number; x: number; y: number } | null = null
-    const canvasPoint = (e: PointerEvent): [number, number] => {
-      const box = scene.canvas.getBoundingClientRect()
-      return [e.clientX - box.left, e.clientY - box.top]
-    }
-    const onDown = (e: PointerEvent) => {
-      if (e.button !== 0) return
-      const [x, y] = canvasPoint(e)
-      if (!scene.minimapHit(x, y)) return
-      down = { id: e.pointerId, x, y }
-      e.stopPropagation()
-    }
-    const onMove = (e: PointerEvent) => {
-      const [x, y] = canvasPoint(e)
-      host.style.cursor = scene.minimapHit(x, y) ? 'pointer' : ''
-      if (down && down.id === e.pointerId && Math.hypot(x - down.x, y - down.y) > MINIMAP_DRAG_PX) down = null
-    }
-    const onUp = (e: PointerEvent) => {
-      if (!down || down.id !== e.pointerId) return
-      down = null
-      e.stopPropagation()
-      onMinimapClickRef.current?.()
-    }
-    const onCancel = (e: PointerEvent) => {
-      if (down && down.id === e.pointerId) down = null
-    }
-    host.addEventListener('pointerdown', onDown, true)
-    host.addEventListener('pointermove', onMove, true)
-    host.addEventListener('pointerup', onUp, true)
-    host.addEventListener('pointercancel', onCancel, true)
-    return () => {
-      host.style.cursor = ''
-      host.removeEventListener('pointerdown', onDown, true)
-      host.removeEventListener('pointermove', onMove, true)
-      host.removeEventListener('pointerup', onUp, true)
-      host.removeEventListener('pointercancel', onCancel, true)
-    }
-  }, [ready, view])
+  useMinimapClick(hostRef, () => sceneRef.current, ready && view === '3d', onMinimapClick)
   // The top-down view follows the chosen viewpoint only: in free camera its cut follows the living players.
   useEffect(() => {
     if (ready) sceneRef.current?.setTopFollowed(mode === 'fp' || mode === 'tp' ? viewpoint ?? null : null)

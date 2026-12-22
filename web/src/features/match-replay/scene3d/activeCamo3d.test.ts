@@ -2,7 +2,7 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 
-import { buildCamo, buildHeldCamo, CAMO_BODY_ORDER, releaseHeldCamo, showHeldCamo } from './activeCamo3d'
+import { buildCamo, buildHeldCamo, CAMO_BODY_ORDER, releaseHeldCamo, showCamo, showHeldCamo } from './activeCamo3d'
 
 function spartanWithGun(): { root: THREE.Group; own: THREE.Material; gun: THREE.Group; part: THREE.Mesh; shadow: THREE.Mesh } {
   const own = new THREE.MeshStandardMaterial()
@@ -17,6 +17,20 @@ function spartanWithGun(): { root: THREE.Group; own: THREE.Material; gun: THREE.
   return { root, own, gun, part, shadow }
 }
 
+describe('body camo', () => {
+  it('shows its overlays and trigger only while the camo runs', () => {
+    const { root, own } = spartanWithGun()
+    const camo = buildCamo(root, [own])
+    const shown = () => [...camo.overlays, camo.trigger].map((o) => o.visible)
+    expect(camo.overlays).toHaveLength(1)
+    expect(shown()).toEqual([false, false])
+    showCamo(camo, 0.4, 1)
+    expect(shown()).toEqual([true, true])
+    showCamo(camo, 0, 2)
+    expect(shown()).toEqual([false, false])
+  })
+})
+
 describe('held camo', () => {
   it('doubles the held weapon with the carrier material, not its shadow', () => {
     const { root, own, gun, part, shadow } = spartanWithGun()
@@ -26,8 +40,8 @@ describe('held camo', () => {
     expect(held.overlays[0]!.material).toBe(camo.material)
     expect(held.overlays[0]!.parent).toBe(part)
     expect(shadow.children).toHaveLength(0)
-    // Built visible so the copy's compile links it; the material decides whether it draws.
-    expect(held.overlays[0]!.visible).toBe(true)
+    // Hidden until its carrier is under camo: the passes' walks do not enter it.
+    expect(held.overlays[0]!.visible).toBe(false)
   })
 
   it('draws the held parts after the scene copy only when held under camo', () => {
@@ -37,6 +51,7 @@ describe('held camo', () => {
     expect(part.renderOrder).toBe(3)
     showHeldCamo(held, true, true)
     expect(part.renderOrder).toBe(CAMO_BODY_ORDER)
+    expect(held.overlays[0]!.visible).toBe(true)
     // First person: the view's weapon fades with the rig, the overlay does not draw.
     showHeldCamo(held, false, true)
     expect(part.renderOrder).toBe(3)

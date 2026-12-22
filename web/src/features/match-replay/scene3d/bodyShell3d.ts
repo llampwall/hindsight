@@ -49,12 +49,14 @@ import {
 } from './shieldGenerator3d'
 import { refreshBody } from './bodyCull3d'
 import { drawLate } from './compileReady3d'
+import { refreshBones } from './matrixWalk3d'
 import { eventLive, generatorBlend, makeEventShells, makeHealthShell, releaseEventShells, releaseHealthShell, showEventShells, showHealthShell, type HealthPlay, type HealthShell, type ShieldEventPlay, type ShieldEventShells } from './shieldEventShell3d'
 import { MAX_SHIELD_IMPACTS, type ShieldImpact } from './shieldImpacts3d'
 import { shellDouble, shellSources } from './shellSources3d'
 import type { TranslocatorScreenPlay } from './translocatorScreen3d'
 import { makeTranslocatorShell, releaseTranslocatorShell, showTranslocatorShell, type TranslocatorShell, type TranslocatorShellPlay } from './translocatorShell3d'
 import type { ShieldFx } from './shields3d'
+import { skinSet, skinSetWorld, type SkinSet } from './skinPoints3d'
 
 /** What the shell shows at one frame. */
 export interface BodyFxState {
@@ -118,8 +120,7 @@ export interface BodyShell {
  * body on the CPU when a hit needs it: where its ray meets the front of the body.
  */
 interface BodySamples {
-  mesh: Int32Array
-  vertex: Int32Array
+  set: SkinSet
   /** World positions at the last skinning, xyz per sample. */
   world: Float32Array
   count: number
@@ -473,35 +474,30 @@ function buildSamples(meshes: readonly THREE.Mesh[]): BodySamples {
     }
     base += counts[k]
   }
-  return { mesh, vertex, world: new Float32Array(n * 3), count: n }
+  return { set: skinSet(meshes, mesh, vertex, n), world: new Float32Array(n * 3), count: n }
 }
-
-const SKIN = new THREE.Vector3()
 
 /**
  * skinSamples: the samples' world positions on the posed body, as the GPU skins it (the skeleton's
- * bones and the meshes' world matrices brought up to date first).
+ * bones and the rigid pieces' world matrices brought up to date first).
  */
 function skinSamples(meshes: readonly THREE.Mesh[], s: BodySamples): void {
   const skeletons = new Set<THREE.Skeleton>()
   for (const m of meshes) {
-    m.updateWorldMatrix(true, false)
-    // A rigid piece's double has no skeleton: its samples are its vertices under its bone's matrix.
     const skinned = m as THREE.SkinnedMesh
     if (skinned.skeleton) skeletons.add(skinned.skeleton)
+    // Only a rigid piece's double (its samples are its vertices under its bone) or a detached skin reads its own matrix.
+    if (!skinned.skeleton || skinned.bindMode !== THREE.AttachedBindMode) m.updateWorldMatrix(true, false)
   }
   for (const sk of skeletons) {
-    for (const b of sk.bones) if (!(b.parent instanceof THREE.Bone)) b.updateWorldMatrix(true, true)
+    for (const b of sk.bones) {
+      if (b.parent instanceof THREE.Bone) continue
+      b.parent?.updateWorldMatrix(true, false)
+      refreshBones(b)
+    }
   }
-  for (let i = 0; i < s.count; i++) {
-    const m = meshes[s.mesh[i]]
-    m.getVertexPosition(s.vertex[i], SKIN).applyMatrix4(m.matrixWorld)
-    s.world[i * 3] = SKIN.x
-    s.world[i * 3 + 1] = SKIN.y
-    s.world[i * 3 + 2] = SKIN.z
-  }
+  skinSetWorld(meshes, s.set, s.world)
 }
-
 /**
  * frontPoint: where the ray from `o` along unit `d` meets the front of the body sampled in `world`
  * (`count` points): of the samples ahead of `o`, those within FRONT_TUBE of the ray's nearest one,

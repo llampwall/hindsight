@@ -20,6 +20,7 @@ import * as THREE from 'three'
 import { batchedSibling } from './depthPrepass3d'
 import { releaseIndexAfterUpload } from './indexRelease3d'
 import { concatIndices } from './layeredPlan3d'
+import { drawByCell, localCellSize, orderByCell } from './mapCells3d'
 
 /** The back of a wall or slab, seen only where the map has a gap (linear RGB, not a UI color). */
 export const BACK_FACE_TINT = 0x07090b
@@ -105,6 +106,7 @@ function backGeometry(group: readonly THREE.Mesh[], shared: Map<string, THREE.Bu
     geometry.setAttribute('position', position)
     geometry.setIndex(new THREE.BufferAttribute(concatIndices(indices.map((i) => i.array), position.count), 1))
     tighten(geometry)
+    orderByCell(geometry, localCellSize(group[0]))
     releaseIndexAfterUpload(geometry)
     shared.set(key, geometry)
   }
@@ -159,6 +161,8 @@ export function buildBackFaces(root: THREE.Object3D, meshes: readonly THREE.Mesh
   const shared = new Map<string, THREE.BufferGeometry>()
   const backs: THREE.Mesh[] = [...groups.values()].map((group) => backMesh(group, backGeometry(group, shared, idOf, tighten), material, toRoot))
   for (const mesh of backs) root.add(mesh)
+  // The scene pass draws the cells the depth test leaves (`mapCells3d`), the front's own units.
+  const cells = backs.map(drawByCell)
   // A batch draws with three's batching program: its own material object, so the plain backs keep one program.
   let batchMaterial: THREE.MeshBasicMaterial | null = null
   const batchBacks: THREE.Mesh[] = []
@@ -172,6 +176,7 @@ export function buildBackFaces(root: THREE.Object3D, meshes: readonly THREE.Mesh
     meshes: [...backs, ...batchBacks],
     covered,
     dispose() {
+      for (const c of cells) c?.dispose()
       for (const mesh of backs) mesh.removeFromParent()
       // A sibling's storage is its batch's: removed only, never disposed; the batch's own hook comes back.
       for (const mesh of batchBacks) {

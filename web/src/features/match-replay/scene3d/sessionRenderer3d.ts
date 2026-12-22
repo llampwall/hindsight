@@ -41,6 +41,12 @@ declare global {
 
 let renderer: THREE.WebGLRenderer | null = null
 let ktx2: KTX2Loader | null = null
+let givenCanvas: HTMLCanvasElement | null = null
+
+/** setSessionCanvas: the canvas the session's renderer is made on (the page's own, handed to the draw thread); before its first use. */
+export function setSessionCanvas(canvas: HTMLCanvasElement): void {
+  givenCanvas = canvas
+}
 
 /** getSessionRenderer: the session's one WebGLRenderer, created lazily on first use. */
 export function getSessionRenderer(): THREE.WebGLRenderer {
@@ -52,7 +58,7 @@ export function getSessionRenderer(): THREE.WebGLRenderer {
     installTextureUnitGuard()
     // A stencil, for the pickup outline drawn outside its item's pixels (`itemOutline3d`), when the
     // scene draws straight to the screen.
-    renderer = new THREE.WebGLRenderer({ antialias: true, stencil: true })
+    renderer = new THREE.WebGLRenderer({ antialias: true, stencil: true, ...(givenCanvas ? { canvas: givenCanvas } : {}) })
     // Before anything is allocated: what the context holds by kind (the load report's gpuBytes).
     const bytes = installGlBytes(renderer.getContext() as WebGL2RenderingContext)
     renderer.domElement.addEventListener('webglcontextlost', () => bytes.clear())
