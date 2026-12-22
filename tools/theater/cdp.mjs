@@ -25,7 +25,6 @@
 //     wakes(expr)             the wake rule itself (for a caller that checks it)
 import fs from 'node:fs'
 import path from 'node:path'
-import { ON_THREAD_JS, onThreadLine } from './hooksLib.mjs'
 import { HEAVY_EXIT, loadProblem, loadsPage } from './heavyLib.mjs'
 import { buildLacksLayer, lacksLayerLine, LAYERS_SOURCE, mismatches, parseWith, registryLayerNames, resolveWith } from './layersLib.mjs'
 
@@ -253,8 +252,6 @@ export async function withLayers({ port = 9333, page = 'main', spec, run, repoRo
   const open = async () => {
     const c = createCdp({ port, page, cmd: 'layer', rest: ['with'] })
     await c.connect()
-    const threaded = onThreadLine('layers', await c.evaluate(ON_THREAD_JS))
-    if (threaded) fail(6, `--with: ${threaded}`)
     if (!(await c.evaluate('typeof window.__it3dLayers === "object"'))) fail(6, '--with: this page has no window.__it3dLayers (no 3D view open, or a build older than the layer registry)')
     return c
   }

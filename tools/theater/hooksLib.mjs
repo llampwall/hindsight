@@ -20,7 +20,7 @@ export const PAGE_WIDE = new Set(['__it3dState', '__it3dPrefs', '__it3dLateLinks
 export const hookRoot = (name) => String(name).split('.')[0]
 
 /** The moves that read or change the scene on the page itself, which a match on its draw thread does not have there. */
-const SCENE_ON_PAGE = new Set(['layers', 'layer', 'clean', 'aid', 'defaults', 'links', 'draws', 'effects', 'pick', 'nodes'])
+const SCENE_ON_PAGE = new Set(['links', 'draws', 'effects', 'pick', 'nodes'])
 /** Whether the open match draws on its own thread. */
 export const ON_THREAD_JS = '!!window.__it3dDraw'
 /** The FAIL line for a move that cannot reach a scene on its draw thread, or null. */
