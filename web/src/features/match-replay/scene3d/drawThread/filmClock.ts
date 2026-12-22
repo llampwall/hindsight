@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+/**
+ * FilmClock: the film frame a picture shows, read as the draw thread starts it. The page sends the film's
+ * frame at its own pace, so the last one sent is anywhere up to a page frame old: drawn as sent, evenly
+ * spaced pictures show uneven steps of the film. Between messages the film runs on at the rate the page
+ * plays it. A film that stands still, a seek or a new match shows the frame sent, exactly.
+ */
+
+/** The messages the rate is read over: about 0.4 s, so one late message moves it by a few percent at most. */
+const RATE_OVER = 40
+/** Messages of a moving film before it runs on by itself. */
+const RUNS_AFTER = 3
+/** How far the film runs on past the last message (ms): through a short stall of the page, not a long one. */
+const RUNS_ON_MS = 120
+/** A message this far off the running film is a jump: in film frames, or in ms of film at its rate. */
+const JUMP_FRAMES = 3
+const JUMP_MS = 120
+/** The part of a message's distance from the running film taken into it. */
+const PULL = 0.1
+
+export class FilmClock {
+  private readonly sent: { film: number; at: number }[] = []
+  private film: number
+  /** The running film: `base` at `baseAt`, `rate` film frames a ms; 0 while it stands still. */
+  private base: number
+  private baseAt = 0
+  private rate = 0
+  private shown: number
+
+  constructor(film: number) {
+    this.film = this.base = this.shown = film
+  }
+
+  /** set takes the page's film frame of `at` (ms, the same clock as `read`'s). */
+  set(film: number, at: number): void {
+    const last = this.sent[this.sent.length - 1]
+    this.film = film
+    // Standing still, or going back: the frame itself.
+    if (!last || film <= last.film || at <= last.at) { this.rest(film, at); return }
+    const running = this.rate > 0
+    const expected = running ? this.base + (at - this.baseAt) * this.rate : last.film
+    if (running ? Math.abs(film - expected) > Math.max(JUMP_FRAMES, JUMP_MS * this.rate) : film - last.film > JUMP_FRAMES * 4) { this.rest(film, at); return }
+    this.sent.push({ film, at })
+    if (this.sent.length > RATE_OVER) this.sent.shift()
+    if (this.sent.length < RUNS_AFTER) return
+    const first = this.sent[0]!
+    this.rate = (film - first.film) / (at - first.at)
+    this.base = running ? expected + (film - expected) * PULL : film
+    this.baseAt = at
+  }
+
+  /** read gives the film frame of a picture begun `at`, never past `end` (the film's last frame). */
+  read(at: number, end = Infinity): number {
+    if (this.rate === 0) return (this.shown = this.film)
+    const film = Math.min(end, this.base + Math.max(0, Math.min(at - this.baseAt, RUNS_ON_MS)) * this.rate)
+    // The pull toward a message may step back a hair: a playing film never does.
+    return (this.shown = Math.max(this.shown, film))
+  }
+
+  private rest(film: number, at: number): void {
+    this.sent.length = 0
+    this.sent.push({ film, at })
+    this.rate = 0
+    this.base = this.shown = film
+  }
+}

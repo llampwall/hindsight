@@ -23,6 +23,7 @@ import { unpackActionInputs } from './actionInputsWire'
 import { setLabelSender } from './onDrawThread'
 import type { DrawnFrame, FromWorker, MatchSource, ToWorker, ViewState } from './protocol'
 import { exportFrame, exportListeners, exportWait, type ExportFrameWire, type SceneOrder } from './exportWire'
+import { FilmClock } from './filmClock'
 import { loadScene } from './sceneLoad'
 
 const port = globalThis as unknown as { postMessage: (m: FromWorker, transfer?: Transferable[]) => void; addEventListener: (t: 'message', f: (e: MessageEvent<ToWorker>) => void) => void }
@@ -45,6 +46,9 @@ for (const level of ['warn', 'error'] as const) {
 
 setLabelSender(() => say({ type: 'labels', dom: mirrorLog.take(), warm: true }))
 
+/** This moment in ms since the epoch, the clock the page and this thread share. */
+const absoluteNow = () => performance.timeOrigin + performance.now()
+
 /** The questions that are not one of the scene's own methods, by name. */
 const CALLS: Record<string, (scene: ReplayScene3d, inputs: Action3dInputs, ...args: never[]) => unknown> = {
   redReticle: (scene, inputs, frame: number, held: never) => scene.redReticle(frame, inputs.allegiance, held),
@@ -65,7 +69,7 @@ class DrawThread {
   private assets: Awaited<ReturnType<typeof loadScene>> = null
   private view: ViewState
   private inputs: Action3dInputs
-  private film: number
+  private readonly film: FilmClock
   private askedAt = 0
   private scene: ReplayScene3d | null = null
   private readonly abort = new AbortController()
@@ -93,7 +97,7 @@ class DrawThread {
     this.doc = m.match.doc
     this.view = m.view
     this.inputs = unpackActionInputs(m.inputs, m.match.doc)
-    this.film = m.film
+    this.film = new FilmClock(m.film)
     setHostBox(this.canvas, m.view.width, m.view.height)
     for (const e of IDLE_WAKE_EVENTS) window.addEventListener(e, this.wake)
     window.__it3dWake = this.wake
@@ -114,7 +118,7 @@ class DrawThread {
     try {
       const scene = new ReplayScene3d(sceneHost as HTMLDivElement)
       this.scene = scene
-      this.assets = await loadScene({ scene, match: this.match, progress: this.progress, signal: this.abort.signal, view: () => this.view, inputs: () => this.inputs, film: () => this.film, onClose: (release) => this.releases.push(release), onMissing: (textures) => say({ type: 'missing', textures }, [], this.number) })
+      this.assets = await loadScene({ scene, match: this.match, progress: this.progress, signal: this.abort.signal, view: () => this.view, inputs: () => this.inputs, film: () => this.film.read(absoluteNow()), onClose: (release) => this.releases.push(release), onMissing: (textures) => say({ type: 'missing', textures }, [], this.number) })
       if (this.abort.signal.aborted) return
       this.ready = true
       this.applyView()
@@ -156,7 +160,7 @@ class DrawThread {
     // Asked for first: a frame that throws costs that frame, never the loop.
     this.raf = requestAnimationFrame(this.step)
     const scene = this.scene
-    const film = this.film
+    const film = this.film.read(absoluteNow(), this.doc.frameCount - 1)
     if (!scene || !this.idle.shouldDraw(film)) return
     if (this.idle.isResting) scene.noteRest()
     const start = performance.now()
@@ -182,7 +186,7 @@ class DrawThread {
     players.forEach((p, i) => p.feet.toArray(feet, i * 3))
     const { raw, gpuMs, width, height } = scene.profile
     const frame: DrawnFrame = {
-      film, askedAt, began, ended: performance.timeOrigin + performance.now(), camera, feet, status, ...scene.cameraAim(), dom: mirrorLog.take(), players: players.map((p) => p.xuid),
+      film, askedAt, began, ended: absoluteNow(), camera, feet, status, ...scene.cameraAim(), dom: mirrorLog.take(), players: players.map((p) => p.xuid),
       cost: { script, players: raw[0]!, effects: raw[2]!, draw: raw[4]!, gpu: gpuMs },
       size: [width, height], minimap: scene.minimapRect, overview: scene.overviewVersion,
     }
@@ -191,7 +195,7 @@ class DrawThread {
 
   take(m: ToWorker): void {
     switch (m.type) {
-      case 'film': this.film = m.film; this.askedAt = m.at; return
+      case 'film': this.film.set(m.film, m.at); this.askedAt = m.at; return
       case 'view': {
         this.view = m.view
         setHostBox(this.canvas, m.view.width, m.view.height)

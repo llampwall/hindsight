@@ -138,7 +138,7 @@ export class DrawClient {
 
   film(film: number): void {
     this.sendInsets()
-    this.post({ type: 'film', film, at: performance.now() })
+    this.post({ type: 'film', film, at: performance.timeOrigin + performance.now() })
   }
   view(view: ViewState): void {
     this.overview = view.view === 'top'

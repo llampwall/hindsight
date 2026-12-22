@@ -49,6 +49,7 @@ export interface HudLightWire {
 export type ToWorker =
   /** `canvas`: with the session's first match only. `number`: which match this is, on everything said of it. */
   | { type: 'open'; number: number; canvas: OffscreenCanvas | null; page: PageState; match: MatchSource; view: ViewState; inputs: ActionInputsWire; film: number }
+  /** The film's frame at `at` (ms since the epoch: the two threads' own clocks start apart). */
   | { type: 'film'; film: number; at: number }
   | { type: 'view'; view: ViewState }
   | { type: 'inputs'; inputs: ActionInputsWire }
@@ -63,10 +64,10 @@ export type ToWorker =
 
 /** A drawn frame, as the page needs it: the labels' changes, the camera it was drawn from and where the players stood. */
 export interface DrawnFrame {
-  /** The film frame drawn, and the page's time when it was asked for (`ToWorker` film `at`). */
+  /** The film frame drawn (`FilmClock`), and when the page last sent one (`ToWorker` film `at`, ms since the epoch). */
   film: number
   askedAt: number
-  /** When the draw thread began and ended this frame (ms since the epoch: the two threads' own clocks start apart). */
+  /** When the draw thread began and ended this frame (ms since the epoch). */
   began: number
   ended: number
   dom: MirrorOp[]
