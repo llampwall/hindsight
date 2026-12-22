@@ -299,7 +299,7 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
     return () => observer.disconnect()
   }, [])
 
-  // The scene on its own thread, behind a switch that is off by default (`DrawThread3DView`).
+  // The scene draws on its own thread unless that is switched off (`drawThreadOn`).
   const [View3D] = useState(() => drawThreadOn() ? DrawThread3DView : Replay3DView)
   const summary = useMatchSummary(matchId)
   const remote = useRemoteMatch(matchId)

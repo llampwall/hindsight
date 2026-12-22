@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
- * DrawThread3DView — the 3D view with its scene on the draw thread (`drawThread/drawWorker`), in place
- * of `Replay3DView` while the switch is on (`drawThreadOn`, off by default). The page keeps what is the
+ * DrawThread3DView — the 3D view, with its scene on the draw thread (`drawThread/drawWorker`). It stands in
+ * for `Replay3DView`, which draws on the page, unless the switch is off (`drawThreadOn`). The page keeps what is the
  * page's: the film's clock, the controls, the HUD, and the labels, played from the draw thread.
  *
  * Absent here: the first-person grip tuner (a developer's key tool) and the freeze records of the draw
@@ -300,7 +300,13 @@ export const DrawThread3DView = memo(function DrawThread3DView({
   )
 })
 
-/** drawThreadOn: the switch (`localStorage['it3d.drawThread'] = '1'`), read as a match opens; off by default. */
+/**
+ * drawThreadOn: whether a match opens on the draw thread, read as it opens. On by default;
+ * `localStorage['it3d.drawThread'] = '0'` keeps the scene on the page, and so does a browser that cannot
+ * hand a canvas to a worker.
+ */
 export function drawThreadOn(): boolean {
-  try { return window.localStorage.getItem('it3d.drawThread') === '1' } catch { return false }
+  if (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined') return false
+  if (!('transferControlToOffscreen' in HTMLCanvasElement.prototype)) return false
+  try { return window.localStorage.getItem('it3d.drawThread') !== '0' } catch { return true }
 }
