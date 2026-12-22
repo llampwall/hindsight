@@ -34,6 +34,7 @@ import (
 func rawSeriesByKey(recs []types.StatRecord, table map[statSlotKey]statSlot,
 	cons *ReplisALaConsultation) map[statSlotKey]map[int]map[int][]types.ScorePoint {
 	bornes := ResolveRoundBounds(recs)
+	recs = withoutDepartures(recs) // LOCAL-CHANGE (departures.go)
 	out := make(map[statSlotKey]map[int]map[int][]types.ScorePoint, len(table))
 	for key, slot := range table {
 		if !slot.Redundant {
@@ -106,6 +107,7 @@ func seriesBySlot(recs []types.StatRecord, key statSlotKey, cons *ReplisALaConsu
 func rawSeriesByRound(recs []types.StatRecord, key statSlotKey, teams bool,
 	cons *ReplisALaConsultation) map[int]map[int][]types.ScorePoint {
 	bornes := ResolveRoundBounds(recs)
+	recs = withoutDepartures(recs) // LOCAL-CHANGE (departures.go)
 	raw := map[int]map[int][]types.ScorePoint{}
 	for _, r := range recs {
 		if IsTeamSlot(r.Slot) != teams || bornes.Excludes(r) {

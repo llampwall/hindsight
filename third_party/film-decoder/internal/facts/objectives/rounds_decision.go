@@ -73,6 +73,9 @@ func (d RoundsDecision) RealSet() map[int]bool {
 func ResolveRounds(recs []types.StatRecord) RoundsDecision {
 	runs := modeScoreRunsByRound(recs)
 	material, present := materialRounds(recs), presentRounds(recs)
+	for round := range openedRounds(recs) { // LOCAL-CHANGE (rounds_opened.go)
+		material[round] = true
+	}
 	real, decreed := contiguousRounds(runs, material, present)
 
 	d := RoundsDecision{

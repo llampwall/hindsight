@@ -335,6 +335,8 @@ func methodeStatborg(origin string) identity.LinkMethod {
 		return identity.MethodRosterElimination
 	case objectives.OriginRoundResidue:
 		return identity.MethodRoundResidue
+	case objectives.OriginSeatOrder: // LOCAL-CHANGE (slotidentity_seats.go)
+		return identity.MethodFilmPlayerTable
 	}
 	return identity.MethodNone
 }
