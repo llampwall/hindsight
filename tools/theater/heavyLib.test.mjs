@@ -103,7 +103,7 @@ test('a rig run is told by its runs folder; the lane by its flag or variable', (
 })
 
 test('heavy run: its options end at the command, whose own flags stay', () => {
-  assert.deepEqual(parseRun(['--wait', '60', '--', 'npx', 'vitest', '--port', '3']), { waitS: 60, lane: null, gpu: true, command: ['npx', 'vitest', '--port', '3'] })
+  assert.deepEqual(parseRun(['--wait', '60', '--', 'npx', 'vitest', '--port', '3']), { waitS: 60, lane: null, gpu: false, command: ['npx', 'vitest', '--port', '3'] })
   assert.deepEqual(parseRun(['go', 'test', '-run', 'A|B']).command, ['go', 'test', '-run', 'A|B'])
   assert.match(parseRun(['--wait', '5']).error, /needs a command/)
   assert.equal(cmdLine(['go', 'test', '-run', 'A|B', 'x y']), 'go test -run "A|B" "x y"')
