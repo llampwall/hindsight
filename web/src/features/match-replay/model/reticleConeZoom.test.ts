@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it } from 'vitest'
-import { coneZoomAt } from './aimHud'
-import { zoomedVerticalFovOf } from './fovLogic'
+import { testReplayDoc } from '../test/testDoc'
+import { aimHudAt, coneZoomAt } from './aimHud'
+import { verticalFovOf, zoomedVerticalFovOf } from './fovLogic'
 import { adsEnabledFraction, zoomDivisor } from './reticleBloom'
 import { CANVAS_H, DEFAULT_VFOV_RAD, reticleCones, type PenaltyFunction, type WeaponReticle } from './reticleScreens'
 
@@ -93,6 +94,19 @@ describe('the cones zoomed (0x140613c04, 0x1406152a4)', () => {
     const z = reticleCones(w, DEFAULT_VFOV_RAD, 0, v, 1.6)
     expect(z.aim).toBeCloseTo(span(0.02, v), 6)
     expect(z.bloom).toBeCloseTo(span(0.005 / 1.6, v), 6)
+  })
+
+  it('follows the viewer field setting: the reference stills shot at 78 against the 108 default', () => {
+    // The Mutilator's unbounded aim cone: 289 canvas units (145 px at 1080p) at 78, 182 at 108.
+    const MUTILATOR: WeaponReticle = { ...base, weap: 'mutilator', aimAssistPixels: [0, 0], bloomPixels: [0, 0], autoaimAngle: 0.12217305, errorAngle: [0, 0], uiFlags: 0 }
+    const v78 = rad(verticalFovOf(78))
+    expect(reticleCones(MUTILATOR, v78).aim).toBeCloseTo(289.2, 0)
+    expect(reticleCones(MUTILATOR, DEFAULT_VFOV_RAD).aim).toBeCloseTo(181.7, 0)
+    const doc = testReplayDoc({ tracks: [] })
+    expect(aimHudAt(doc, 'A', 0, null, null, null, null, 78).vfovRad).toBeCloseTo(v78, 9)
+    expect(aimHudAt(doc, 'A', 0, null, null).vfovRad).toBeCloseTo(DEFAULT_VFOV_RAD, 9)
+    expect(coneZoomAt(MA40, { level: 0, shownLevel: 0, amount: 0, mag: 1 }, 78).zoomedVfovRad).toBeCloseTo(v78, 9)
+    expect(coneZoomAt(MA40, { level: 1, shownLevel: 1, amount: 1, mag: 1.4 }, 78).zoomedVfovRad).toBeCloseTo(rad(zoomedVerticalFovOf(78, 1.4, 16 / 9)), 9)
   })
 
   it('stays at the hip without a weapon or zoom', () => {

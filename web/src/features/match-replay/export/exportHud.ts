@@ -16,6 +16,7 @@ import { ammoText } from '../model/batteryGauge'
 import { FEED_PLATE_GRAY_LINEAR, feedPlateAlpha, feedPlateShown } from '../model/feedBackground'
 import { hudOpacityContext, quadBoostFilter } from '../model/hudOpacity'
 import { readFeedBackground } from '../settings/useReplay3dFeedBackground'
+import { currentGameFov } from '../settings/useReplay3dFov'
 import { readUiBloom } from '../settings/useReplay3dUiBloom'
 import { AMMO_SHADOW_INK, cuiInk, WEAPON_BODY_INK, WEAPON_FILL_INK } from '../ui/hudColors'
 import { SHIELD_CHASE_INK, SHIELD_CHASE_URL, SHIELD_QUAD_URL, shieldFlash } from '../model/shieldHud'
@@ -34,7 +35,7 @@ import { REPLAY_TEXT } from '../i18n/i18n'
 import { catalogText } from '../i18n/catalogLabel'
 import type { FilmAllegiance } from '@/lib/replay/filmAllegiance'
 import { gameReticleAt, gameReticleScale, gameScopeAt, inkArgb } from '../model/aimHud'
-import { paintReticleScreen } from '../model/reticleScreens'
+import { paintReticleScreen, reticleScreenOf } from '../model/reticleScreens'
 import { ensureReticleImages, reticleImage } from '../ui/reticleImages'
 import { aimHudAt } from '../model/aimHud'
 import { buildLivesByXuid } from '../model/livesPosition'
@@ -250,7 +251,9 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
     // score bar, clock and feeds are page layers over that image. So the scope's shade darkens the
     // 3D view only, never the shield, the clock or the feeds (the export painted it after them and
     // dimmed them nearly out while scoped: t67 frames 57.6 to 59.5).
-    const aim = aimOn && ath ? aimHudAt(doc, xuid, frame, ath.label?.key, null, null, ath.weaponId) : null
+    // The magnifications are the weapon's sight's own (the HUD set), the ones the 3D view zooms by, so
+    // the scope's readout and the reticle's cones read the zoomed field as the live HUD's do.
+    const aim = aimOn && ath ? aimHudAt(doc, xuid, frame, ath.label?.key, reticleScreenOf(ath.label?.key)?.weapon.mags ?? null, null, ath.weaponId, currentGameFov()) : null
     const scope = aim?.gameScope && ath ? gameScopeAt(ath.label?.key, aim.zoom, ath.ammo?.mag) : null
     if (scope) {
       ctx.save()
@@ -409,7 +412,7 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
     // The hip reticle, over the rest (the ADS overlay was painted first, under everything).
     if (aim && ath) {
       const onEnemy = !!ath.weaponId && !!options.redReticle?.(frame, source.allegiance, { weaponId: ath.weaponId, zoomLevel: aim.zoom.level })
-      const game = aim.reticleShown ? gameReticleAt(ath.label?.key, ath.hitTick, ath.killMark, onEnemy ? inkArgb(resolveToken('team-enemy')) : undefined, exportReticleOutline(), aim.sprint, aim.bloom, aim.alt, undefined, aim.coneZoom) : null
+      const game = aim.reticleShown ? gameReticleAt(ath.label?.key, ath.hitTick, ath.killMark, onEnemy ? inkArgb(resolveToken('team-enemy')) : undefined, exportReticleOutline(), aim.sprint, aim.bloom, aim.alt, aim.vfovRad, aim.coneZoom) : null
       // The weapon's own hip screen is the only hip reticle (a weapon whose data names none: the
       // template's hit tick and kill marker alone).
       if (game) paintReticleScreen(ctx, game.prims, w / 2, h / 2, gameReticleScale(h), reticleImage)

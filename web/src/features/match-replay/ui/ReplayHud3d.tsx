@@ -43,6 +43,7 @@ import { pingsOf, readPingFeed, seenPings } from '../model/replayPings'
 import { hudOpacityAlpha } from '../model/hudOpacity'
 import { reticleOutlineValues } from '../model/reticleOutline'
 import { useReplay3dReticleOutline } from '../settings/useReplay3dReticleOutline'
+import { useReplay3dFov } from '../settings/useReplay3dFov'
 import { useReplay3dHudOpacity } from '../settings/useReplay3dHudOpacity'
 import { useKillFeedShown, useScoreBarShown } from '../settings/useReplayOverlays'
 import { FollowedNameplate3d } from './FollowedNameplate3d'
@@ -236,13 +237,15 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
   // The aim (reticle, scope masks, the red reticle's range) is drawn only at the 'full' level: below
   // it the zoom is not read at all, every frame of a third-person or free view.
   const aimShown = hud === 'full'
+  // The reticle's cones project through the field the camera draws (the drawer's setting).
+  const { fov: gameFov } = useReplay3dFov()
   // The magnification per level and the zoom timing come from the weapon index (the weapon's sight,
   // `west`); the hand table gives only the kind and the style. A weapon the index has no zoom for
   // does not zoom.
   const mags = aimShown ? magsForWeapon(weaponKey, sceneRef?.current?.magnifications(weaponKey ?? '') ?? null) : null
   // The zoom and the weapon's own sight screen, the only ADS overlay (`aimHud`, shared with the video
   // export).
-  const aimState = aimShown ? aimHudAt(doc, xuid, frame, ath?.label?.key, mags, sceneRef?.current?.scopeTiming(weaponKey ?? '') ?? null, ath?.weaponId) : null
+  const aimState = aimShown ? aimHudAt(doc, xuid, frame, ath?.label?.key, mags, sceneRef?.current?.scopeTiming(weaponKey ?? '') ?? null, ath?.weaponId, gameFov) : null
   const zoomLevel = aimState?.zoom.level ?? 0
   const weaponId = ath?.weaponId ?? null
   useEffect(() => {
@@ -260,7 +263,7 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
   const hudAssets = `${reticleImagesGen()}|${fontsIn}`
   const scene = sceneRef?.current ?? null
   const gameReticle = hud === 'full' && ath && aimState?.reticleShown
-    ? gameReticleAt(ath.label?.key, ath.hitTick, ath.killMark, ath.weaponId && onEnemy ? inkArgb(resolveToken('team-enemy')) : undefined, outline, aimState.sprint, aimState.bloom, aimState.alt, undefined, aimState.coneZoom)
+    ? gameReticleAt(ath.label?.key, ath.hitTick, ath.killMark, ath.weaponId && onEnemy ? inkArgb(resolveToken('team-enemy')) : undefined, outline, aimState.sprint, aimState.bloom, aimState.alt, aimState.vfovRad, aimState.coneZoom)
     : null
   const reticleCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const reticleLightRef = useRef<HTMLCanvasElement | null>(null)

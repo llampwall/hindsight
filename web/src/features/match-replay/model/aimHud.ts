@@ -11,7 +11,7 @@ import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 import { zoomAt, type ScopeTiming, type Zoom3d } from './scopeLogic'
 import { hexRgb } from './shieldFlood'
 import { bloomFractionAt, zoomDivisor } from './reticleBloom'
-import { GAME_FOV_DEFAULT, zoomedVerticalFovOf } from './fovLogic'
+import { GAME_FOV_DEFAULT, verticalFovOf, zoomedVerticalFovOf } from './fovLogic'
 import { CANVAS_H, CANVAS_W, DEFAULT_VFOV_RAD, type WeaponReticle, altModeSettleMs, hasAltMode, markerScreen, normalizedBloom, reticleCones, reticlePrims, reticleScreenOf, scopeScreenOf, sprintSettleMs, type Argb, type ReticleMoment, type ReticlePrim, type StateMoment } from './reticleScreens'
 
 /** Weapon families already reported without a sight screen (`gameScopeDrawn`), so each logs once. */
@@ -226,6 +226,8 @@ export interface AimHud {
   alt?: StateMoment
   /** The held weapon's barrel error fraction, 0..1 (`reticleBloom.bloomFractionAt`): the live bloom. */
   bloom: number
+  /** The drawn vertical field at the hip (radians) under the viewer's field setting: what the reticle cones project through. */
+  vfovRad: number
   /** The reticle cones' zoom state (`coneZoomAt`): the zoomed drawn field and the zoom divisor. */
   coneZoom: ConeZoom
 }
@@ -242,11 +244,12 @@ export const HIP_CONE_ZOOM: ConeZoom = { zoomedVfovRad: DEFAULT_VFOV_RAD, d: 1 }
  * canvas's 16:9), the one the 3D view draws; d is `zoomDivisor` at the shown level with the zoom's
  * ratio `zoom.amount` as the ADS state s. INFERRED: the viewer's smoothed ratio stands for the
  * object's ADS state (+0x398), which the film does not carry; at rest (0 at the hip, 1 fully aimed)
- * the two agree.
+ * the two agree. `gameFovDeg` is the game field setting the view is drawn at.
  */
-export function coneZoomAt(w: WeaponReticle | undefined, zoom: Zoom3d): ConeZoom {
-  if (!w) return HIP_CONE_ZOOM
-  const zoomedVfovRad = zoom.mag > 1 ? (zoomedVerticalFovOf(GAME_FOV_DEFAULT, zoom.mag, CANVAS_W / CANVAS_H) * Math.PI) / 180 : DEFAULT_VFOV_RAD
+export function coneZoomAt(w: WeaponReticle | undefined, zoom: Zoom3d, gameFovDeg = GAME_FOV_DEFAULT): ConeZoom {
+  const hip = (verticalFovOf(gameFovDeg) * Math.PI) / 180
+  if (!w) return { zoomedVfovRad: hip, d: 1 }
+  const zoomedVfovRad = zoom.mag > 1 ? (zoomedVerticalFovOf(gameFovDeg, zoom.mag, CANVAS_W / CANVAS_H) * Math.PI) / 180 : hip
   return { zoomedVfovRad, d: zoomDivisor(w, zoom.shownLevel, zoom.amount) }
 }
 
@@ -254,8 +257,9 @@ export function coneZoomAt(w: WeaponReticle | undefined, zoom: Zoom3d): ConeZoom
  * aimHudAt: the aim at `frame` for the weapon of label key `labelKey` (its sight screen) with the zoom of `mags` and `timing`.
  * `mags` only changes `zoom.mag` (the camera's field): the overlay and the reticle read the
  * level and the fade, which do not depend on it. `weaponId` is the held weapon (its shots feed the bloom).
+ * `gameFovDeg` is the viewer's field setting (`currentGameFov`): the game sizes the reticle by it.
  */
-export function aimHudAt(doc: ReplayDocumentReady, xuid: string, frame: number, labelKey: string | null | undefined, mags: number[] | null, timing?: ScopeTiming | null, weaponId?: string | null): AimHud {
+export function aimHudAt(doc: ReplayDocumentReady, xuid: string, frame: number, labelKey: string | null | undefined, mags: number[] | null, timing?: ScopeTiming | null, weaponId?: string | null, gameFovDeg = GAME_FOV_DEFAULT): AimHud {
   const zoom = zoomAt(doc, xuid, frame, mags, timing)
   // The sight screen is the IN-HAND object's own: `labelKey` is the label of what `weaponInHand`
   // holds at the whole frame (`stateFrame`), none while a skull or flag is carried, so a carry draws
@@ -267,5 +271,5 @@ export function aimHudAt(doc: ReplayDocumentReady, xuid: string, frame: number, 
   // are divided by the zoom divisor (`reticleCones`, `coneZoomAt`).
   const weapon = reticleScreenOf(labelKey ?? undefined)?.weapon
   const bloom = bloomFractionAt(doc, xuid, frame, weaponId, weapon)
-  return { zoom, gameScope, reticleShown: true, sprint: sprintAt(doc, xuid, frame), alt: altModeAt(doc, xuid, frame, labelKey), bloom, coneZoom: coneZoomAt(weapon, zoom) }
+  return { zoom, gameScope, reticleShown: true, sprint: sprintAt(doc, xuid, frame), alt: altModeAt(doc, xuid, frame, labelKey), bloom, vfovRad: (verticalFovOf(gameFovDeg) * Math.PI) / 180, coneZoom: coneZoomAt(weapon, zoom, gameFovDeg) }
 }

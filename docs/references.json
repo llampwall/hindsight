@@ -220,7 +220,22 @@
   "reticle.br75-hip": [
     {
       "image": "P:\\software\\infinite-library\\references\\web\\weapons\\br75-battle-rifle\\br75-hud-firstperson.png",
-      "note": "BR75 Battle Rifle first-person HUD (hip)."
+      "note": "BR75 Battle Rifle first-person HUD (hip). Shot at the game's default field, 78 (its ring is about 36 px at 1080p; at 108 it is 28.5): compare sizes with weapon.br75-hip, at 108."
+    }
+  ],
+  "reticle.br75-zoomed": [
+    {
+      "video": "C:\\Users\\Jordan\\Videos\\halo\\map_reference\\tours\\aquarius_tour.mp4",
+      "t": 11,
+      "note": "BR75 fully zoomed (2.5x), first person, 1080p, looking through the door at the F32 corridor. The hip reticle stays drawn at its hip size (ring about 29 px) over the scope's own lines. Zoomed from about 10.4 to 11.4 s of the video. Our moment is the tour's own film, 0.68 s earlier, as weapon.br75-hip.",
+      "unsure": true,
+      "ours": {
+        "match": "43cbb810-d89b-40b9-8199-2384d483136a",
+        "t": 10.32,
+        "follow": "TasteThePainbow",
+        "view": "1st",
+        "fov": 108
+      }
     }
   ],
   "reticle.commando-hip": [
@@ -302,7 +317,8 @@
         "match": "05dfe4e9-8a5f-4175-b6f8-457db9b2c630",
         "t": 260.38,
         "follow": "melvo man1",
-        "view": "1st"
+        "view": "1st",
+        "fov": 78
       }
     }
   ],
@@ -314,7 +330,8 @@
         "match": "05dfe4e9-8a5f-4175-b6f8-457db9b2c630",
         "t": 396.11,
         "follow": "DrakonReborn",
-        "view": "1st"
+        "view": "1st",
+        "fov": 78
       }
     }
   ],
