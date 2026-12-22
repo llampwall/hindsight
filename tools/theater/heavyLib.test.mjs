@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { giveLock, HEAVY_MOVES, holderIn, inBoth, laneName, leftoversIn, LIMITS, limitsFor, onRig, overLimits, readLock, stopScript, takeLock, testProblem, under } from './heavyLib.mjs'
+import { giveLock, HEAVY_MOVES, holderIn, inBoth, laneName, leftoversIn, LIMITS, limitsFor, mayForce, onRig, overLimits, readLock, stopScript, takeLock, testProblem, under } from './heavyLib.mjs'
 import { cmdLine, parseRun } from './moves/heavyMove.mjs'
 import { findMove } from './registry.mjs'
 
@@ -136,6 +136,13 @@ test('two copies of the app on one profile share a browser: it is no leftover wh
   for (const name of ['infinite-theater-3d.exe', 'installation-08.exe', 'hindsight-review.exe']) assert.deepEqual(leftoversIn([host(20, 50000, { name }), ...shared]), [], name)
   assert.deepEqual(leftoversIn(shared).map((p) => p.pid), [11, 12], 'both closed')
   assert.deepEqual(leftoversIn([host(20, 50000, { exited: true }), ...shared]).map((p) => p.pid), [11, 12], 'one that has ended runs nothing')
+})
+
+test('closing one of two copies by force leaves the browser they share', () => {
+  const host = (pid) => ({ pid, ppid: 1, start: 100, name: 'hindsight.exe', cmd: '' })
+  const shared = [wv(11, 10, 200), wv(12, 11, 300)]
+  assert.deepEqual(mayForce([10, 11, 12], [host(10), host(20), ...shared]), [10])
+  assert.deepEqual(mayForce([10, 11, 12], [host(10), ...shared]), [10, 11, 12])
 })
 
 test('stopping checks once more, at the kill, that it is that process and that no app has started', () => {

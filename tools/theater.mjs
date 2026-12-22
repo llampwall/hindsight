@@ -21,7 +21,7 @@ import { dataRoot } from './theater/gaps.mjs'
 import { activeAlerts, watchDir } from './theater/watchLib.mjs'
 import { matchHash, qualityAsk } from './theater/qualityLib.mjs'
 import { slotGate } from './theater/slotLib.mjs'
-import { HEAVY_MOVES, heavyGate, sweepLeftovers } from './theater/heavyLib.mjs'
+import { HEAVY_MOVES, heavyGate, mayForce, sweepLeftovers } from './theater/heavyLib.mjs'
 import { idWordsOf, listsFor, resolveId } from './theater/idLib.mjs'
 import { hooksCheckJs, missingHookLine } from './theater/hooksLib.mjs'
 import { restoreDiff, restoreLine, storedOffDefaults } from './theater/defaultsLib.mjs'
@@ -679,7 +679,11 @@ async function closeTree(rootPid) {
     await new Promise((r) => setTimeout(r, 500))
   }
   // Children before parents: pids is root-first (BFS from descendantPids), so force in reverse.
-  const stillLeft = pids.filter(alive).reverse()
+  // Another copy of the app may show its window through this one's browser: that browser stays.
+  const may = mayForce(pids, processTableWithNames())
+  const kept = pids.filter((p) => !may.includes(p) && alive(p))
+  if (kept.length) console.log(`left running, another copy of the app may use it: PID ${kept.join(', ')}`)
+  const stillLeft = may.filter(alive).reverse()
   for (const pid of stillLeft) {
     if (!alive(pid)) continue
     console.log(`forcing PID ${pid}`)
@@ -687,7 +691,7 @@ async function closeTree(rootPid) {
     const t1 = Date.now()
     while (alive(pid) && Date.now() - t1 < 10000) await new Promise((r) => setTimeout(r, 250))
   }
-  const survivors = pids.filter(alive)
+  const survivors = may.filter(alive)
   return { pids: new Set(pids), survivors }
 }
 if (cmd === 'close') {

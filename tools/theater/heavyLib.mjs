@@ -136,6 +136,16 @@ export function leftoversIn(procs) {
   })
 }
 
+/**
+ * Which of a closing app's processes (<pids>) may be ended by force (pure): all of them, but not its
+ * WebView2 ones while another copy of the app runs, which may be showing its window through them.
+ */
+export function mayForce(pids, procs) {
+  if (!procs.some((p) => isHost(p) && !p.exited && !pids.includes(p.pid))) return pids
+  const views = new Set(procs.filter((p) => /^msedgewebview2\.exe$/i.test(p.name)).map((p) => p.pid))
+  return pids.filter((pid) => !views.has(pid))
+}
+
 /** Processes in both reads, by PID and start time. */
 export const inBoth = (a, b) => a.filter((p) => b.some((q) => q.pid === p.pid && sameStart(q.start, p.start)))
 
