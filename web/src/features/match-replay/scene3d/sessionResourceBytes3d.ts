@@ -21,6 +21,11 @@ const COMPRESSED_BLOCK_BYTES = new Map<number, number>([
   [THREE.RGBA_ETC2_EAC_Format, 16],
   [THREE.RGBA_ASTC_4x4_Format, 16],
   [THREE.RGBA_BPTC_Format, 16],
+  [THREE.RED_RGTC1_Format, 8],
+  [THREE.SIGNED_RED_RGTC1_Format, 8],
+  // The maps' normal arrays: missing, they counted as RGBA8, four times their size.
+  [THREE.RED_GREEN_RGTC2_Format, 16],
+  [THREE.SIGNED_RED_GREEN_RGTC2_Format, 16],
 ])
 
 /** geometryBytes: a geometry's attribute arrays plus its index, counted once (shared buffers included). */
