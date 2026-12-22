@@ -118,4 +118,7 @@ package replay
 // LOCAL-CHANGE (infinite-theater-3d, control-spans): 159 -> 160, `controlSpans` (control_spans.go): the
 // spans on foot where a player's control entry has raw flag bit 3 or the main trigger bit; a 159 artifact
 // has none.
-const SchemaVersion = 160
+// LOCAL-CHANGE (infinite-theater-3d, ranked-heatwave): 160 -> 161, a picked-up weapon's `family`
+// (pickups[], by the caller's Labels.Keys) names the ranked Heatwave 5ac6cfb2 and the second CQS48
+// Bulldog cc7fe33f; 160 artifacts written before the two names exist beside it with none.
+const SchemaVersion = 161

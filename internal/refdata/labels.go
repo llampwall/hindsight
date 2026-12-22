@@ -128,6 +128,8 @@ func WeaponKeys() map[uint32]string {
 
 // familyToKey is the weapon family (high-32 of the 64-bit weapon id) to weapon_key
 // join, extracted from LevelUp's weapon registry (FilmshellWeaponKeysByFamily).
+// A stored match document names its picked-up weapons from this table, so a family added here needs a
+// new replay.SchemaVersion.
 var familyToKey = map[uint32]string{
 	0x2b1824d5: "hinf_br75",
 	0x2fb21c87: "hinf_bandit",

@@ -4766,3 +4766,14 @@ package replay
 //	CE QUI MONTE    `SchemaVersion` 159 -> 160, `SchemaDesFaits` 30 -> 31, `grammar.Rev`.
 //
 //	LE PARC         un artefact 159 : redecode (its facts never kept the two bits).
+//
+// v161 (2026-12-22, LOCAL-CHANGE infinite-theater-3d, ranked-heatwave) : two weapons named at pickup.
+//
+//	`pickups[].family`  is filled for weap 5ac6cfb2 (hinf_heatwave) and cc7fe33f
+//	                (hinf_cqs48_bulldog): the caller's label table (internal/refdata) gained both.
+//	                No decoding changes; a number of its own because 160 artifacts written before
+//	                the names have the field empty.
+//
+//	CE QUI MONTE    `SchemaVersion` 160 -> 161.
+//
+//	LE PARC         un artefact 160 : a republier, its facts are current.
