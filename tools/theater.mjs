@@ -368,7 +368,8 @@ function sheet(dir, out, first = 0, step = 0, at = null) {
   if (matchOpt) matchOpt = await wholeId(matchOpt, 'matchId')
   // A move that drives the app checks the app slot first (slotLib.mjs: exit 9 while another lane
   // holds it, one WARN while nobody does) and writes its mark for `freezes --since mark`.
-  if (entry.drives) {
+  // Listing what a move knows (`compare --list`) reads a file, not the app.
+  if (entry.drives && !listOpt) {
     const li = rest.indexOf('--lane')
     const lane = li >= 0 ? rest.splice(li, 2)[1] : process.env.THEATER_LANE ?? null
     slotGate({ data: dataRoot({ flag: dataOpt, start: here }), entry, lane, args: rest })
