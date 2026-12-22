@@ -99,6 +99,8 @@ import { loadOutlinePatterns } from './outlinePatterns3d'
 import { resolutionPixelRatio, screenPixelRatio, SettledResize, sizeComposerToBuffer } from './settledResize3d'
 import { GpuTimer } from './gpuTimer3d'
 import { BACK_FACE_NAME } from './backFaces3d'
+import { withoutMaterials } from './hiddenMaterials3d'
+import { pickupHullMaterials } from './itemOutline3d'
 import { buildDepthPrepass, DEPTH_PREPASS_NAME, type DepthPrepass } from './depthPrepass3d'
 import { setLiveUploads } from './liveUpload3d'
 import { batchCulling, batchLayer, type LayerBatches } from './layerBatch3d'
@@ -785,6 +787,8 @@ export class ReplayScene3d implements Replay3DExportSource {
   /** The back-face meshes of the map and layer (the `backFaces` knob), found when a root is attached. */
   private backFaces: THREE.Object3D[] = []
   private backFacesShown = true
+  /** The materials of `backFaces`, each once: a few for the whole map (`meterDraw`). */
+  private backFaceMaterials: THREE.Material[] = []
   /** The map's depth prepass meshes (the `depthPrepass` knob, `depthPrepass3d`), found with the back faces. */
   private depthPrepass: THREE.Object3D[] = []
   private depthPrepassShown = true
@@ -989,7 +993,7 @@ export class ReplayScene3d implements Replay3DExportSource {
         const auto = this.lighting.autoExposureActive ? this.autoExposure : null
         if (!auto) return
         // The players hidden from the main camera leave the meter's draw too, as on the screen.
-        this.meterHide.draw(this.meterRoots(), () => auto.meterFrame(this.renderer, this.scene, this.camera, (on) => this.lighting.setLightingOnly(on), this.ciel))
+        this.meterDraw(() => auto.meterFrame(this.renderer, this.scene, this.camera, (on) => this.lighting.setLightingOnly(on), this.ciel))
       },
       autoExposureLand: () => { const auto = this.lighting.autoExposureActive ? this.autoExposure : null; auto?.landRead() },
       autoExposureStep: (frame, dtFrames) => {
@@ -2993,15 +2997,20 @@ export class ReplayScene3d implements Replay3DExportSource {
           // `exposureFreeze`: the meter does nothing at all (its pass timer then times nothing), and
           // `lastFrameMetered` stays false.
           if (!expFreeze) {
-            this.meterHide.draw(this.meterRoots(), () => {
-              const draw = () => auto.meter(this.renderer, this.scene, this.camera, (on) => this.lighting.setLightingOnly(on), filmTick, performance.now(), this.ciel)
+            const meterAt = performance.now()
+            const meterFrame = () => {
+              const draw = () => auto.meter(this.renderer, this.scene, this.camera, (on) => this.lighting.setLightingOnly(on), filmTick, meterAt, this.ciel)
               // `meterCull` (docs/FRAME-RATE.md section 0, Round 4): the meter's draw reads the
               // batches' culled list, this frame's camera's answer (the flags the main pass draws
               // from), instead of three's full one. The meter pass flag is up for this render alone
               // (`mapCull3d` `withMeterPass`: no after-pass hooks, the pyramid untouched).
               if (this.meterCullKnob && mapCullState.enabled) withMeterPass(draw)
               else draw()
-            })
+            }
+            // Most frames only poll the last reading or wait for the next: hiding walks every player's
+            // pieces, so it is done for the frames that draw one.
+            if (auto.due(filmTick, meterAt)) this.meterDraw(meterFrame)
+            else meterFrame()
             this.lastFrameMetered = auto.justMetered
           }
           passGpu.leave('autoExposure')
@@ -3264,8 +3273,19 @@ export class ReplayScene3d implements Replay3DExportSource {
         else if (o.name === DEPTH_PREPASS_NAME) this.depthPrepass.push(o)
       })
     }
+    this.backFaceMaterials = [...new Set(this.backFaces.flatMap((o) => (o as THREE.Mesh).material))]
     for (const o of this.backFaces) o.visible = this.backFacesShown
     for (const o of this.depthPrepass) o.visible = this.depthPrepassShown
+  }
+
+  /**
+   * meterDraw runs a draw of the exposure meter without what does not move its answer: the other players
+   * (`meterRoots`), the pickups' outline hulls and the backs of the map's surfaces (seen only through its
+   * gaps). The last two were 42 of 181 draws and 7.5 of 17 million triangles in a Live Fire fight, and left
+   * the metered target within 0.0002 stops at six moments of it (2026-12-22).
+   */
+  private meterDraw(draw: () => void): void {
+    this.meterHide.draw(this.meterRoots(), () => withoutMaterials(pickupHullMaterials(), () => withoutMaterials(this.backFaceMaterials, draw)))
   }
 
   /**
@@ -3298,7 +3318,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     const meter = (): { stops: number | null; lum: Float32Array } | undefined => {
       let out: { stops: number | null; lum: Float32Array } | undefined
       // The players hidden from the meter leave the draw, as on the screen's frame.
-      this.meterHide.draw(this.meterRoots(), () => { out = auto.debugMeter(this.renderer, this.scene, this.camera, (on) => this.lighting.setLightingOnly(on), this.ciel) })
+      this.meterDraw(() => { out = auto.debugMeter(this.renderer, this.scene, this.camera, (on) => this.lighting.setLightingOnly(on), this.ciel) })
       return out
     }
     const full = meter()
