@@ -31,6 +31,7 @@
 // branch has no such file, and that is normal, not an error: the core moves stand alone, and
 // `help`, the docs and the drill list what this checkout has.
 import fs from 'node:fs'
+import { HEAVY_MOVES, loadsPage } from './heavyLib.mjs'
 import find from './moves/find.mjs'
 import look from './moves/look.mjs'
 import pov from './moves/pov.mjs'
@@ -87,6 +88,12 @@ const NOT_MEASURING = {
   mark: 'writes a mark', open: 'applies the settings itself', heavy: 'the PC, not the app', watch: 'the PC, not the app',
   diag: 'a switch', check: 'the code, not the app',
 }
+// `heavy`: the move opens, reloads, exports or records (true, or a test of its words), so it holds the
+// PC's heavy-job lock before it touches anything (heavyLib.mjs, exit 10 with nothing changed).
+const HEAVY = {
+  defaults: (argv) => argv[0] === 'on' || argv.includes('--reload'),
+  eval: (argv) => loadsPage(argv.join(' ')),
+}
 const FEATURES_FILE = new URL('./moves/features.mjs', import.meta.url)
 const FEATURE_MOVES = fs.existsSync(FEATURES_FILE) ? (await import(FEATURES_FILE.href)).default : []
 
@@ -103,6 +110,7 @@ export const MOVES = LETTERS.flatMap((letter) => ALL_BY_LETTER[letter].map((e) =
   ...(e.drives === undefined && LAYER_DRIVES.has(e.name) ? { drives: true } : {}),
   ...(e.needsHooks === undefined && LEGACY_HOOKS[e.name] ? { needsHooks: LEGACY_HOOKS[e.name] } : {}),
   ...(e.measures === undefined && MEASURES.has(e.name) ? { measures: true } : {}),
+  ...(e.heavy === undefined && (HEAVY[e.name] || HEAVY_MOVES.includes(e.name)) ? { heavy: HEAVY[e.name] ?? true } : {}),
 })))
 
 export const HEAD = [
@@ -172,6 +180,7 @@ export function helpMove(e) {
     ...(e.needsHooks?.length ? [`needs page hooks: ${e.needsHooks.join(', ')} (checked before it runs: exit 6 naming a missing one)`] : []),
     ...(e.drives ? ['drives the app: checks the app slot first (exit 9 while another lane holds it) and writes a mark'] : []),
     ...(e.measures ? ['measures: refuses to run off the measuring settings (exit 7 with the command to run); --current-settings runs it on the settings as they are'] : []),
+    ...(e.heavy ? [`${e.heavy === true ? 'heavy' : 'heavy when it loads, exports or records'}: takes the PC's heavy-job lock before it changes anything (exit 10 when it cannot)`] : []),
     `letter:${e.letter}${e.legacy ? ' (legacy: dispatched by theater.mjs itself)' : ''}`,
   ]
 }
@@ -228,6 +237,9 @@ export function skillBlock(entries = MOVES) {
   }
   return lines.join('\n')
 }
+
+/** Whether <entry> with these words takes the heavy-job lock. */
+export const isHeavy = (entry, argv) => (typeof entry.heavy === 'function' ? !!entry.heavy(argv) : !!entry.heavy)
 
 /** What is wrong with the entries (empty: nothing). */
 export function registryProblems(entries = MOVES) {

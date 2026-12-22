@@ -25,6 +25,7 @@
 //     wakes(expr)             the wake rule itself (for a caller that checks it)
 import fs from 'node:fs'
 import path from 'node:path'
+import { HEAVY_EXIT, loadProblem, loadsPage } from './heavyLib.mjs'
 import { buildLacksLayer, lacksLayerLine, LAYERS_SOURCE, mismatches, parseWith, registryLayerNames, resolveWith } from './layersLib.mjs'
 
 export const fail = (code, line) => {
@@ -160,6 +161,11 @@ export function createCdp({ port = 9333, page = 'main', cmd = '', rest = [], wak
     }
   }
   function send(method, params = {}, timeoutMs = 10000) {
+    // The last guard: a move that loads a page holds the lock before it gets here.
+    if (method === 'Page.reload' || method === 'Page.navigate' || (method === 'Runtime.evaluate' && loadsPage(params.expression ?? ''))) {
+      const why = loadProblem(import.meta.dirname)
+      if (why) fail(HEAVY_EXIT, why)
+    }
     // A tool's click looks like the player's own to the page, which keeps a setting they change by hand
     // (replayPreferences.ts): told first that this one is not theirs.
     if (method.startsWith('Input.dispatch')) post('Runtime.evaluate', { expression: 'window.__it3dToolInput = performance.now()' })

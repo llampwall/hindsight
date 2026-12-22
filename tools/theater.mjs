@@ -22,7 +22,7 @@ import { dataRoot } from './theater/gaps.mjs'
 import { activeAlerts, watchDir } from './theater/watchLib.mjs'
 import { matchHash, qualityAsk } from './theater/qualityLib.mjs'
 import { slotGate } from './theater/slotLib.mjs'
-import { HEAVY_MOVES, heavyGate, mayForce, sweepLeftovers } from './theater/heavyLib.mjs'
+import { heavyGate, mayForce, sweepLeftovers } from './theater/heavyLib.mjs'
 import { idWordsOf, listsFor, resolveId } from './theater/idLib.mjs'
 import { hooksCheckJs, missingHookLine } from './theater/hooksLib.mjs'
 import { applyJs, BACKUP, backupFile, openSettings, restoreDiff, restoreJs, restoreLine, restoreSource, SETTINGS_JS, settingsGate, settingsLine, settingsProblems } from './theater/defaultsLib.mjs'
@@ -375,11 +375,10 @@ function sheet(dir, out, first = 0, step = 0, at = null) {
   // A move that measures refuses to run off the measuring defaults (1080p), before it takes the lock.
   // `links --brief` is the note other moves end with, never a measurement.
   if (!briefOpt && (typeof entry.measures === 'function' ? entry.measures(rest) : entry.measures)) await settingsGate({ name: entry.name, port, current: currentSettingsOpt, needsApp: entry.name !== 'drill' })
-  // A move that loads, exports, records or tests takes the PC's heavy-job lock first (heavyLib.mjs:
-  // exit 10 naming the holder, or the numbers over their limits), until this process exits.
-  // `defaults` that reloads the page is one too: refused here, it has changed nothing.
-  const reloads = entry.name === 'defaults' && (rest[0] === 'on' || rest.includes('--reload'))
-  if ((reloads || HEAVY_MOVES.includes(entry.name)) && !(entry.name === 'compare' && listOpt)) {
+  // A move that loads, exports, records or tests holds the PC's heavy-job lock from here until this
+  // process exits (heavyLib.mjs: exit 10 naming the holder, or the numbers over their limits). It is
+  // taken before the move starts, so a refused one has changed nothing.
+  if (registry.isHeavy(entry, rest) && !(entry.name === 'compare' && listOpt)) {
     const li = rest.indexOf('--lane')
     await heavyGate({ name: entry.name, args: rest, lane: li >= 0 ? rest[li + 1] : null, port, dir: here })
   }

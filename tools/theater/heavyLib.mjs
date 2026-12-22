@@ -10,8 +10,11 @@
 //   holder, so a holder that crashed holds nothing, and a reused PID is not mistaken for it.
 //   `job` is the wrapped command of `heavy run`: it still holds when only the wrapper was killed.
 // - Taking it measures the whole PC and refuses, with the numbers, over LIMITS.
-// - The moves in HEAVY_MOVES take it themselves (heavyGate); anything else heavy is wrapped by
-//   hand: `theater.mjs heavy run -- <command>`.
+// - A move that opens, reloads, exports or records says so in the registry (`heavy`) and holds it
+//   before it touches anything (heavyGate); anything else heavy is wrapped by hand:
+//   `theater.mjs heavy run -- <command>`. A page load without it is refused where it is sent (cdp.mjs).
+// - A job that draws nothing (`gpu: false`: a test run, a check, `heavy run --no-gpu`) skips the
+//   video memory limit, and nothing that draws may start under it.
 // - A job inside a job does not take it twice: children inherit THEATER_HEAVY (the token), and a
 //   lock taken by hand belongs to the session (CLAUDE_PID), so that session's moves run under it.
 // - A test never takes this lock or reads this PC: THEATER_HEAVY_TEST=<temp file> is its lock, on a
@@ -35,8 +38,8 @@ import { descendantPids, findHostPid } from '../priorityLib.mjs'
 
 /** Over any of these no heavy job starts. The only settings there are. */
 export const LIMITS = { cpuPct: 50, freeMemGB: 20, freeVideoGB: 8 }
-/** The moves that take the lock themselves. */
-export const HEAVY_MOVES = ['install', 'open', 'reload-with', 'readycheck', 'compare', 'clip', 'record', 'autoexport', 'check']
+/** The core moves that take the lock, whatever their words (registry.mjs; a move's own `heavy` adds to these). */
+export const HEAVY_MOVES = ['install', 'open', 'reload-with', 'readycheck', 'compare', 'clip', 'record', 'autoexport', 'check', 'lab']
 export const HEAVY_EXIT = 10
 /** A lock taken by hand ends by itself after this long. */
 export const HAND_MINUTES = 30
@@ -61,14 +64,14 @@ export function readingPhrase(r) {
   return `CPU ${Math.round(r.cpuPct)}%, ${r.memFreeGB.toFixed(1)} of ${r.memTotalGB.toFixed(1)} GB memory free, ${video}`
 }
 
-/** Why a heavy job may not start on this reading: [] when it may (pure). The app the job drives (`appVideoGB`) does not count against video memory. */
-export function overLimits(r, limits = limitsFor(r)) {
+/** Why a heavy job may not start on this reading: [] when it may (pure). The app the job drives (`appVideoGB`) does not count against video memory, and a job that draws nothing has no floor there. */
+export function overLimits(r, limits = limitsFor(r), { gpu = true } = {}) {
   const why = []
   if (r.cpuPct > limits.cpuPct) why.push(`CPU ${Math.round(r.cpuPct)}% is over ${limits.cpuPct}%`)
   if (r.memFreeGB < limits.freeMemGB) why.push(`${r.memFreeGB.toFixed(1)} GB memory free is under ${limits.freeMemGB.toFixed(0)} GB`)
   if (limits.freeVideoGB != null) {
     if (r.videoFreeGB == null) why.push('the video memory did not answer: the graphics driver may be stuck')
-    else if (r.videoFreeGB + (r.appVideoGB ?? 0) < limits.freeVideoGB) why.push(`${r.videoFreeGB.toFixed(1)} GB video memory free is under ${limits.freeVideoGB.toFixed(0)} GB`)
+    else if (gpu && r.videoFreeGB + (r.appVideoGB ?? 0) < limits.freeVideoGB) why.push(`${r.videoFreeGB.toFixed(1)} GB video memory free is under ${limits.freeVideoGB.toFixed(0)} GB`)
   }
   for (const s of r.stuck ?? []) why.push(`${s.name} PID ${s.pid} has ended but is still there (${s.handles} handles): only a reboot clears it`)
   return why
@@ -254,14 +257,14 @@ async function alone(file, fn) {
  * Takes the lock for <me> ({ lane, what, pid, start, hand?, until? }) on this reading: { lock } or
  * { refused: '<why>' }. The one place that writes it.
  */
-export async function takeLock(file, me, reading, { now = Date.now() } = {}) {
+export async function takeLock(file, me, reading, { now = Date.now(), gpu = true } = {}) {
   return alone(file, () => {
     const had = readLock(file)
     const holder = holderIn(had, reading.procs, now)
     if (holder) return { refused: `a heavy job is running: ${holderPhrase(holder)}` }
-    const why = overLimits(reading)
+    const why = overLimits(reading, undefined, { gpu })
     if (why.length) return { refused: `this PC is too busy: ${why.join('; ')} (${readingPhrase(reading)})` }
-    const lock = { token: randomUUID(), since: new Date(now).toISOString(), ...me }
+    const lock = { token: randomUUID(), since: new Date(now).toISOString(), ...(gpu ? {} : { noGpu: true }), ...me }
     fs.mkdirSync(path.dirname(file), { recursive: true })
     fs.writeFileSync(file, JSON.stringify(lock, null, 1) + '\n')
     return { lock, ...(had?.token ? { gone: had } : {}) }
@@ -291,20 +294,21 @@ export function onRig(dir, exists = fs.existsSync) {
 
 /**
  * Takes the lock for this process until it exits, or answers why not: { ok: true, note } or
- * { ok: false, line }. `waitS` tries again until then. `log` gets one line per change.
+ * { ok: false, line }. `gpu: false`: the job draws nothing. `waitS` tries again until then. `log` gets one line per change.
  */
-export async function holdHeavy({ what, lane = null, port = null, dir, waitS = 0, file = heavyFile(), log = console.log }) {
+export async function holdHeavy({ what, lane = null, port = null, dir, gpu = true, waitS = 0, file = heavyFile(), log = console.log }) {
   const bad = testProblem()
   if (bad) return { ok: false, line: bad }
   if (process.platform !== 'win32') return { ok: true, note: 'no heavy-job lock off Windows' }
-  if (onRig(dir)) return { ok: true, note: 'a rig run: no lock taken' }
-  if (under(readLock(file))) return { ok: true, note: 'under the heavy job already running' }
+  if (onRig(dir) && !process.env.THEATER_HEAVY_TEST) return { ok: true, note: 'a rig run: no lock taken' }
+  const mine = readLock(file)
+  if (under(mine)) return gpu && mine.noGpu ? { ok: false, line: `${holderPhrase(mine)} said it draws nothing (no GPU), and this does: run it without --no-gpu` } : { ok: true, note: 'under the heavy job already running' }
   let last = null
   for (const t0 = Date.now(); ; ) {
     const r = await measure({ port })
     if (r.error) return { ok: false, line: `no heavy job without a reading of this PC: ${r.error}` }
     const start = r.procs.find((p) => p.pid === process.pid)?.start ?? null
-    const got = await takeLock(file, { lane: laneName(lane), what, pid: process.pid, start }, r)
+    const got = await takeLock(file, { lane: laneName(lane), what, pid: process.pid, start }, r, { gpu })
     if (got.lock) {
       if (got.gone) log(`the last heavy job CRASHED or was killed: ${holderPhrase(got.gone)}; its lock is taken over`)
       process.env.THEATER_HEAVY = got.lock.token
@@ -334,9 +338,18 @@ export async function nameJob(file, token, pid) {
   await alone(file, () => { const l = readLock(file); if (l?.token === token) fs.writeFileSync(file, JSON.stringify({ ...l, job: { pid, start } }, null, 1) + '\n') })
 }
 
-/** theater.mjs's gate before a move in HEAVY_MOVES: prints and exits 10 when the lock is refused. */
+/** JavaScript that loads a page: it reloads, or goes to another address (pure). A read of the address does not match, nor a hash that is compared. */
+export const loadsPage = (js) => /\blocation(\.(hash|href))?\s*=(?!=)|\blocation\.(reload|assign|replace)\(|\bhistory\.(back|forward|go)\(/.test(js)
+
+/** Why a page may not be loaded from here now, or null: only under the lock, which the move takes first (`heavy` in its registry entry). */
+export function loadProblem(dir, file = heavyFile()) {
+  if (process.platform !== 'win32' || (onRig(dir) && !process.env.THEATER_HEAVY_TEST) || under(readLock(file))) return null
+  return 'this would load the page without the heavy-job lock, so nothing was sent: the move has to say `heavy` in its registry entry'
+}
+
+/** theater.mjs's gate before a move that is `heavy`: prints and exits 10 when the lock is refused. */
 export async function heavyGate({ name, args = [], lane, port, dir, log = console.log, exit = process.exit }) {
-  const r = await holdHeavy({ what: [name, ...args].join(' ').slice(0, 120), lane, port: name === 'check' ? null : port, dir, log })
+  const r = await holdHeavy({ what: [name, ...args].join(' ').slice(0, 120), lane, port: name === 'check' ? null : port, dir, gpu: name !== 'check', log })
   if (!r.ok) { log(`FAIL ${r.line}`); return exit(HEAVY_EXIT) }
   if (r.lock) console.error(r.note)
 }

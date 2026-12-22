@@ -7,7 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { giveLock, HEAVY_MOVES, holderIn, inBoth, laneName, leftoversIn, LIMITS, limitsFor, mayForce, onRig, overLimits, readLock, stopScript, takeLock, testProblem, under } from './heavyLib.mjs'
-import { cmdLine, parseRun } from './moves/heavyMove.mjs'
+import { cmdLine, drawsNothing, parseRun } from './moves/heavyMove.mjs'
 import { findMove } from './registry.mjs'
 
 const calm = { cpuPct: 10, memFreeGB: 40, memTotalGB: 64, videoFreeGB: 12, videoTotalGB: 16, appVideoGB: 0, stuck: [], procs: [{ pid: 7, ppid: 1, start: 1000 }] }
@@ -103,7 +103,7 @@ test('a rig run is told by its runs folder; the lane by its flag or variable', (
 })
 
 test('heavy run: its options end at the command, whose own flags stay', () => {
-  assert.deepEqual(parseRun(['--wait', '60', '--', 'npx', 'vitest', '--port', '3']), { waitS: 60, lane: null, command: ['npx', 'vitest', '--port', '3'] })
+  assert.deepEqual(parseRun(['--wait', '60', '--', 'npx', 'vitest', '--port', '3']), { waitS: 60, lane: null, gpu: true, command: ['npx', 'vitest', '--port', '3'] })
   assert.deepEqual(parseRun(['go', 'test', '-run', 'A|B']).command, ['go', 'test', '-run', 'A|B'])
   assert.match(parseRun(['--wait', '5']).error, /needs a command/)
   assert.equal(cmdLine(['go', 'test', '-run', 'A|B', 'x y']), 'go test -run "A|B" "x y"')
@@ -148,4 +148,24 @@ test('closing one of two copies by force leaves the browser they share', () => {
 test('stopping checks once more, at the kill, that it is that process and that no app has started', () => {
   const s = stopScript([{ pid: 11, start: 200 }])
   assert.match(s, /-not \(Get-Process.*infinite-theater-3d.*ProcessId=11'.*-eq 200\) \{ Stop-Process -Id 11 -Force/)
+})
+
+test('a job that draws nothing skips the video memory floor only, and nothing that draws starts under it', { skip: process.platform !== 'win32' }, async () => {
+  const full = { ...calm, videoFreeGB: 2 }
+  assert.equal(overLimits(full).length, 1)
+  assert.deepEqual(overLimits(full, undefined, { gpu: false }), [])
+  for (const [over, what] of [[{ cpuPct: 90 }, /CPU/], [{ memFreeGB: 3 }, /memory free/], [{ videoFreeGB: null }, /did not answer/]]) assert.match(overLimits({ ...full, ...over }, undefined, { gpu: false }).join(), what)
+  assert.equal(parseRun(['--no-gpu', '--', 'node', 'x.mjs']).gpu, false)
+  assert.equal(parseRun(['--', 'node', 'x.mjs']).gpu, true)
+  for (const c of ['node --test a.test.mjs', 'npx vitest related --run x', 'npx tsc --noEmit -p web', 'go test ./x -run Y', 'go build ./x']) assert.ok(drawsNothing(c.split(' ')), c)
+  for (const c of ['node tools/open-match.mjs x', 'npx playwright test', 'go run ./cmd/x']) assert.ok(!drawsNothing(c.split(' ')), c)
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'heavy-nogpu-'))
+  const file = path.join(dir, 'heavy.json')
+  const { lock } = await takeLock(file, { lane: 'a', what: 'tests', pid: 7, start: 1000 }, full, { gpu: false })
+  assert.equal(lock.noGpu, true)
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', `const { holdHeavy } = await import(${JSON.stringify(new URL('./heavyLib.mjs', import.meta.url).href)}); const d = ${JSON.stringify(dir)}; console.log(JSON.stringify([await holdHeavy({ what: 'x', dir: d }), await holdHeavy({ what: 'x', dir: d, gpu: false })]))`], { encoding: 'utf8', windowsHide: true, env: { ...process.env, THEATER_HEAVY_TEST: file, THEATER_HEAVY: lock.token } })
+  const [draws, not] = JSON.parse(r.stdout)
+  assert.equal(draws.ok, false)
+  assert.match(draws.line, /draws nothing/)
+  assert.equal(not.ok, true)
 })
