@@ -1184,6 +1184,15 @@ switch (cmd) {
     // A heap walk stops the page for seconds (its GC and object query): marked on the page, so the
     // freeze it causes is recorded as this walk (`freezeWatch3d`), not a GPU stall.
     await send('Runtime.evaluate', { expression: '((window.__it3dInspected ??= []).push(performance.now()), true)' })
+    if (rest[0] === 'threads') {
+      // Every thread the browser still has, one that outlived its page marked (it keeps that page's memory).
+      const { listThreads, outlived, threadRow } = await import('./theater/threadList.mjs')
+      const all = await (await fetch(`http://127.0.0.1:${port}/json`, { signal: AbortSignal.timeout(3000) })).json()
+      const began = await evaluate('performance.timeOrigin')
+      const list = await listThreads({ ids: all.filter((t) => t.type === 'worker').map((t) => t.id), send, listeners })
+      const left = list.filter((t) => outlived(t, began)).length
+      done([`${list.length} thread(s), ${left} left from an earlier page; this page is ${Math.round((Date.now() - began) / 1000)} s old`, ...list.map((t) => `  ${threadRow(t, began, Date.now())}`)].join('\n'))
+    }
     if (rest[0] === 'free') {
       // Lets go of what earlier heap runs pinned: inspector object groups and the heap profiler
       // (a queryObjects result stayed alive while the profiler stayed enabled, pinning the heap).
