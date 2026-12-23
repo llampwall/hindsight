@@ -2292,6 +2292,7 @@ switch (cmd) {
     }
     if (openCode !== 0) fail(openCode ?? 1, 'the match did not open (see above)')
     const readyS = ((Date.now() - t0) / 1000).toFixed(0)
+    if (await evaluate(ON_THREAD_JS)) fail(6, onThreadLine('readycheck', true))
     if (!(await evaluate('!!window.__it3dLateLinks'))) fail(6, 'this build has no window.__it3dLateLinks (older than the late-link watch); package a current build')
     await needPlayer()
     if (scriptOpt === 'firstplay') {
