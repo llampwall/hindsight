@@ -632,6 +632,8 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
       drives does not count against the video memory; a smaller PC gets smaller ones).
       These moves take it themselves: install, launch, open, reload-with, readycheck, compare, clip, record, autoexport, check, lab, defaults on, an eval that
       loads the page, tools/open-match.mjs, and every other move whose help says heavy.
+      An eval that only goes to a page with no match on it takes no lock and has no floor: location.hash =
+      '<address>', written out, one of #/ #/?storage=1 #/matches. It is refused only while a job uses the app.
       run --no-gpu: the command draws nothing, so video memory an open app holds does not stop it;
       said by itself for check and for node --test, vitest, tsc, go test, go build and go vet.
       Wrap everything else that is heavy by hand: npx vitest, npx tsc, go test, go build, node --test over

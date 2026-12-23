@@ -25,7 +25,7 @@
 //     wakes(expr)             the wake rule itself (for a caller that checks it)
 import fs from 'node:fs'
 import path from 'node:path'
-import { HEAVY_EXIT, loadProblem, loadsPage } from './heavyLib.mjs'
+import { HEAVY_EXIT, loadProblem, loadsPage, loadsQuietPage } from './heavyLib.mjs'
 import { buildLacksLayer, lacksLayerLine, LAYERS_SOURCE, mismatches, parseWith, registryLayerNames, resolveWith } from './layersLib.mjs'
 
 export const fail = (code, line) => {
@@ -179,7 +179,7 @@ export function createCdp({ port = 9333, page = 'main', cmd = '', rest = [], wak
   function send(method, params = {}, timeoutMs = 10000, sessionId = undefined) {
     // The last guard: a move that loads a page holds the lock before it gets here.
     if (method === 'Page.reload' || method === 'Page.navigate' || (method === 'Runtime.evaluate' && loadsPage(params.expression ?? ''))) {
-      const why = loadProblem(import.meta.dirname)
+      const why = loadProblem(import.meta.dirname, undefined, { quiet: method === 'Runtime.evaluate' && loadsQuietPage(params.expression ?? '') })
       if (why) fail(HEAVY_EXIT, why)
     }
     // A tool's click looks like the player's own to the page, which keeps a setting they change by hand

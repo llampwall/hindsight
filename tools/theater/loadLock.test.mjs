@@ -8,7 +8,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fakeApp, MATCH, served, tool } from './fakePage.mjs'
-import { loadsPage } from './heavyLib.mjs'
+import { loadsPage, loadsQuietPage, QUIET_PAGES } from './heavyLib.mjs'
 import { isHeavy, MOVES } from './registry.mjs'
 
 const skip = process.platform !== 'win32' && 'the lock is Windows only'
@@ -96,6 +96,38 @@ process.argv[2] === 'reload' ? await c.send('Page.reload') : await c.evaluate("l
     assert.equal(app.reloads, 0)
     assert.equal(app.hash, '#/')
   })
+})
+
+test('an eval to a page with no match: refused while a job uses the app, free of the lock otherwise', { skip }, () => {
+  const app = fakeApp()
+  return served(app, async (port) => {
+    const go = async (js, lock) => { app.win.location.hash = `#/matches/${MATCH}`; const r = await tool(port, '../theater.mjs', ['eval', js], lock); return { ...r, hash: app.hash } }
+    const [quiet, busy] = ["location.hash = '#/matches'", held()]
+    const cut = await go(quiet, busy)
+    assert.equal(cut.code, 10, cut.out)
+    assert.match(cut.out, /a heavy job is running: another: check .*would cut it off/)
+    assert.equal(cut.hash, `#/matches/${MATCH}`)
+    // A check draws nothing: it is not using the app. The lock stays its own.
+    for (const lock of [undefined, { ...busy, noGpu: true }]) {
+      const r = await go(quiet, lock)
+      assert.equal(r.code, 0, r.out)
+      assert.equal(r.hash, '#/matches')
+      assert.doesNotMatch(r.out, /lock taken/)
+    }
+    const match = await go(`location.hash = '#/matches/${MATCH}?x=1'`, { ...busy, noGpu: true })
+    assert.equal(match.code, 10, match.out)
+  })
+})
+
+test('loadsQuietPage: only a listed address, written out whole', () => {
+  for (const to of QUIET_PAGES) assert.ok(loadsQuietPage(`location.hash = '${to}'`), to)
+  for (const js of ["window.location.hash='#/matches'; 'gone'", 'location.hash = "/matches"', "(() => { location.hash = '#/' })()", "location.hash = '#/' --lane x"]) assert.ok(loadsQuietPage(js), js)
+  for (const js of [
+    "location.hash = '#/matches/abc'", "location.hash = '#/matches?signin=1'", "location.hash = '#/lab/webgpu?match=abc'", "location.hash = '#/new'",
+    "location.hash = '#/matches' + '/abc'", "location.hash = '#/matches'\n + id", "location.hash = '#/matches'.concat(id)", 'location.hash = to', 'location.hash = `#/matches/${id}`',
+    "location.hash = '#/'; location.reload()", "location.hash = '#/'; location.hash = '#/matches/abc'", "location.href = location.hash = '#/'", "location = '/'", 'location.reload()',
+    'location.hash', "location.hash === '#/'",
+  ]) assert.ok(!loadsQuietPage(js), js)
 })
 
 test('loadsPage: what loads a page, and what only reads or compares its address', () => {
