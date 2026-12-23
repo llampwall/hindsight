@@ -69,6 +69,7 @@ export class DrawClient {
   /** Frames drawn since the match was ready, and when the last one arrived (page time). */
   drawn = 0
   private readonly session: DrawSession
+  private readonly number: number
   private readonly events: DrawClientEvents
   private readonly calls = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>()
   private readonly lightSeq = new Map<HudLightSource, number>()
@@ -92,7 +93,7 @@ export class DrawClient {
     this.events = events
     this.session = session
     this.canvas = session.canvas
-    session.match++
+    this.number = ++session.match
     session.hear = this.heard
     session.failed = () => { if (!session.spoke) events.onLoad?.({ kind: 'error' } as LoadState) }
     host.append(this.canvas, session.labels)
@@ -107,7 +108,7 @@ export class DrawClient {
 
   open(m: OpenMatch): void {
     const canvas = this.session.handOver()
-    this.post({ type: 'open', number: this.session.match, canvas, page: readPageState(), ...m }, canvas ? [canvas] : [])
+    this.post({ type: 'open', number: this.number, canvas, page: readPageState(), ...m }, canvas ? [canvas] : [])
     for (const type of CANVAS_EVENTS) this.listen(this.canvas, 'canvas', type)
     for (const type of WINDOW_EVENTS) this.listen(window, 'window', type)
   }
@@ -272,8 +273,8 @@ export class DrawClient {
     for (const c of this.calls.values()) c.reject(new Error('the draw thread closed'))
     this.calls.clear()
     for (const f of this.nextFrame.splice(0)) f()
-    this.post({ type: 'close' })
     this.closed = true
+    this.session.leave(this.number)
     // Another view may have taken the thread already.
     if (this.session.hear !== this.heard) return
     this.session.hear = this.session.failed = null

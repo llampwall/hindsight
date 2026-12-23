@@ -24,9 +24,18 @@ export interface DrawSession {
   /** Whether the thread ever spoke (its script loaded). */
   spoke: boolean
   post(m: ToWorker, transfer?: Transferable[]): void
+  /** The view of match `number` is gone: the thread closes it `CLOSE_AFTER_MS` later, unless another match closes it first. */
+  leave(number: number): void
   /** The canvas for the thread, once; null when it already has it. */
   handOver(): OffscreenCanvas | null
 }
+
+/**
+ * A thread told to close its match and then ended by a reload in the same moment never went away: it was
+ * ending its own workers as it was ended itself, and kept the match's memory (6 GB) for the life of the
+ * app. A reload with the match still open ends it cleanly, so a closed view's match waits this long.
+ */
+export const CLOSE_AFTER_MS = 1000
 
 let current: DrawSession | null = null
 
@@ -57,9 +66,19 @@ export function drawSession(start: () => Worker = newWorker): DrawSession {
   document.body.appendChild(stage)
   const mirror = new MirrorPage(labels, stage)
   let handed = false
+  let closing: ReturnType<typeof setTimeout> | undefined
   const session: DrawSession = {
     canvas, labels, match: 0, hear: null, failed: null, spoke: false,
-    post: (m, transfer = []) => { if (held) held.push([m, transfer]); else worker.postMessage(m, transfer) },
+    post: (m, transfer = []) => {
+      // A match opening closes the one before it, on the thread.
+      if (m.type === 'open') clearTimeout(closing)
+      if (held) held.push([m, transfer]); else worker.postMessage(m, transfer)
+    },
+    leave: (number) => {
+      if (number !== session.match) return
+      clearTimeout(closing)
+      closing = setTimeout(() => session.post({ type: 'close' }), CLOSE_AFTER_MS)
+    },
     handOver: () => {
       if (handed) return null
       handed = true
