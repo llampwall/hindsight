@@ -51,3 +51,13 @@ it('plays the labels a closed match took down', () => {
   say({ type: 'labels', match: 1, dom: [['kids', 0, []]] })
   expect(session.labels.textContent).toBe('')
 })
+
+it('ends the thread when the page goes away, not when the page is only set aside', () => {
+  worker.terminate.mockClear()
+  drawSession(() => worker as unknown as Worker)
+  const hide = (persisted: boolean) => window.dispatchEvent(Object.assign(new Event('pagehide'), { persisted }))
+  hide(true)
+  expect(worker.terminate).not.toHaveBeenCalled()
+  hide(false)
+  expect(worker.terminate).toHaveBeenCalled()
+})

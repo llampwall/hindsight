@@ -76,6 +76,9 @@ export function drawSession(start: () => Worker = newWorker): DrawSession {
       current = null
     }
   }
+  // A page that goes away (a reload after a lost graphics context, a map tried again) ends the thread
+  // itself: left to the browser, a match open at that moment kept its memory beside the next one's.
+  window.addEventListener('pagehide', (e) => { if (!e.persisted) worker.terminate() })
   current = session
   return session
 }
