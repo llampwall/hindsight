@@ -172,6 +172,7 @@ Test match: 491c8ccc (Forge CTF).
 
 ## HUD and viewer UI
 
+- `slotGlyphFit.test.ts` fails on main (run alone, 2026-12-22, 1 of 6): "places the alt sprite by its own crop in the same box" expects the alt sprite 58.59 wide (100*75/128, its crop's width) and gets 63.28 (108*75/128, the crop's height, a square). INFERRED: the test came in with the alt silhouette (`98b163c3e`) and still expects the crop shape that `e6d6bff24` replaced with the square image, both merged 2026-12-10. Settle which is right from the weapon slot's own layout data before changing the test or the fit.
 - The score bar is missing in first person on the Aquarius tour film (43cbb810, 10.3 s, the `reticle.br75-zoomed` moment): the game's frame shows both team scores either side of the clock, ours draws the clock alone. Not chased.
 - A video export blends the BR75 sight's dark surround in sRGB, so the exported surround is darker than the viewer's.
 - The reticle screens file (`hud\reticle-screens.json` in the weapon icons folder) has one name for every format. Two builds of different formats that share a data folder each rewrite it at launch (a HUD icons rebuild every time), and the gated reticle test skips whenever the file is not the checkout's format. A format in the file name would stop both.
