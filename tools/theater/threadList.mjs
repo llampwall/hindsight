@@ -18,7 +18,7 @@ export const outlived = (t, pageBegan) => !t.reached || (t.said != null && t.sai
 export function threadRow(t, pageBegan, nowMs) {
   const id = t.id.slice(0, 8)
   const old = outlived(t, pageBegan) ? '  OUTLIVED ITS PAGE' : ''
-  if (!t.said) return `${id} ${t.reached ? 'gave no answer (busy?)' : 'not the shown page\'s'}${old}`
+  if (!t.said) return `${id} ${t.reached ? 'gave no answer: busy, or stuck since an earlier page' : 'not the shown page\'s'}${old}`
   return `${id} ${t.said.script}${t.said.name ? ` "${t.said.name}"` : ''}: ${Math.round((nowMs - t.said.began) / 1000)} s old, ${Math.round((t.heap?.usedSize ?? 0) / MB)} MB of objects, ${Math.round((t.heap?.backingStorageSize ?? 0) / MB)} MB of buffers${old}`
 }
 

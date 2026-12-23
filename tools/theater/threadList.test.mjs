@@ -22,6 +22,6 @@ test('threads of the page say what they hold, threads of theirs too, and an earl
     'draw0000 drawWorker-x.js "draw": 50 s old, 10 MB of objects, 6000 MB of buffers',
     'cast0000 cast.js: 99 s old, 10 MB of objects, 6000 MB of buffers  OUTLIVED ITS PAGE',
     'gone0000 not the shown page\'s  OUTLIVED ITS PAGE',
-    'busy0000 gave no answer (busy?)',
+    'busy0000 gave no answer: busy, or stuck since an earlier page',
   ])
 })

@@ -1191,7 +1191,7 @@ switch (cmd) {
       const began = await evaluate('performance.timeOrigin')
       const list = await listThreads({ ids: all.filter((t) => t.type === 'worker').map((t) => t.id), send, listeners })
       const left = list.filter((t) => outlived(t, began)).length
-      done([`${list.length} thread(s), ${left} left from an earlier page; this page is ${Math.round((Date.now() - began) / 1000)} s old`, ...list.map((t) => `  ${threadRow(t, began, Date.now())}`)].join('\n'))
+      done([`${list.length} thread(s), ${left} left from an earlier page, ${list.filter((t) => t.reached && !t.said).length} without an answer; this page is ${Math.round((Date.now() - began) / 1000)} s old`, ...list.map((t) => `  ${threadRow(t, began, Date.now())}`)].join('\n'))
     }
     if (rest[0] === 'free') {
       // Lets go of what earlier heap runs pinned: inspector object groups and the heap profiler
