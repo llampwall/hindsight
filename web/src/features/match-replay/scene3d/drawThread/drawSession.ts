@@ -10,6 +10,7 @@
 import { noteWarmed } from '../../ui/hudPaintKinds'
 import { MirrorPage, type MirrorOp } from './mirrorDom'
 import type { FromWorker, ToWorker } from './protocol'
+import { drawLockName, earlierThreadGone } from './threadLock'
 
 export interface DrawSession {
   readonly canvas: HTMLCanvasElement
@@ -34,7 +35,20 @@ const newWorker = () => new Worker(new URL('./drawWorker.ts', import.meta.url), 
 /** drawSession: the page's draw thread, started at its first use. */
 export function drawSession(start: () => Worker = newWorker): DrawSession {
   if (current) return current
+  // Asked before this thread takes the lock itself; what is said to it until then waits, in order.
+  const lock = drawLockName()
+  const gone = earlierThreadGone(lock)
   const worker = start()
+  let held: [ToWorker, Transferable[]][] | null = null
+  if (lock && gone) {
+    worker.postMessage({ type: 'hold', lock } satisfies ToWorker)
+    held = []
+    void gone.then(() => {
+      const waiting = held ?? []
+      held = null
+      for (const [m, transfer] of waiting) worker.postMessage(m, transfer)
+    })
+  }
   const canvas = document.createElement('canvas')
   Object.assign(canvas.style, { position: 'absolute', inset: '0', width: '100%', height: '100%', objectFit: 'contain', background: '#000', touchAction: 'none' })
   const labels = document.createElement('div')
@@ -45,7 +59,7 @@ export function drawSession(start: () => Worker = newWorker): DrawSession {
   let handed = false
   const session: DrawSession = {
     canvas, labels, match: 0, hear: null, failed: null, spoke: false,
-    post: (m, transfer = []) => worker.postMessage(m, transfer),
+    post: (m, transfer = []) => { if (held) held.push([m, transfer]); else worker.postMessage(m, transfer) },
     handOver: () => {
       if (handed) return null
       handed = true
@@ -77,7 +91,8 @@ export function drawSession(start: () => Worker = newWorker): DrawSession {
     }
   }
   // A page that goes away (a reload after a lost graphics context, a map tried again) ends the thread
-  // itself: left to the browser, a match open at that moment kept its memory beside the next one's.
+  // itself: left to the browser, a match open at that moment was still in memory half a minute later.
+  // The next page waits for it to be gone (`threadLock`).
   window.addEventListener('pagehide', (e) => { if (!e.persisted) worker.terminate() })
   current = session
   return session

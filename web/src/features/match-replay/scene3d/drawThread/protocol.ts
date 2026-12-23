@@ -63,6 +63,8 @@ export type ToWorker =
   /** The laid-out sizes the labels asked for. */
   | { type: 'sizes'; sizes: MirrorSize[] }
   | { type: 'close' }
+  /** The lock the thread holds while it lives (`threadLock`). */
+  | { type: 'hold'; lock: string }
 
 /** A drawn frame, as the page needs it: the labels' changes, the camera it was drawn from and where the players stood. */
 export interface DrawnFrame {

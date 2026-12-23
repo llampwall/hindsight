@@ -25,6 +25,7 @@ import type { DrawnFrame, FromWorker, MatchSource, ToWorker, ViewState } from '.
 import { exportFrame, exportListeners, exportWait, type ExportFrameWire, type SceneOrder } from './exportWire'
 import { FilmClock } from './filmClock'
 import { loadScene } from './sceneLoad'
+import { holdDrawLock } from './threadLock'
 
 const port = globalThis as unknown as { postMessage: (m: FromWorker, transfer?: Transferable[]) => void; addEventListener: (t: 'message', f: (e: MessageEvent<ToWorker>) => void) => void }
 
@@ -214,7 +215,7 @@ class DrawThread {
       case 'light': this.scene?.hudLightBitmap(m.light); break
       case 'global': (globalThis as unknown as Record<string, unknown>)[m.name] = m.value; break
       case 'call': void this.call(m.id, m.method, m.args); return
-      case 'close': case 'open': case 'sizes': return
+      case 'close': case 'open': case 'sizes': case 'hold': return
     }
     this.idle.wake(performance.now())
   }
@@ -255,7 +256,8 @@ class DrawThread {
 
 let thread: DrawThread | null = null
 port.addEventListener('message', ({ data }) => {
-  if (data.type === 'sizes') mirrorLog.sized(data.sizes)
+  if (data.type === 'hold') holdDrawLock(data.lock)
+  else if (data.type === 'sizes') mirrorLog.sized(data.sizes)
   else if (data.type === 'open') {
     thread?.close()
     speaking = data.number
