@@ -124,14 +124,27 @@ type FlareOcclusion struct {
 	Pixels           [2]float32 `json:"pixels"`
 	Offset           float32    `json:"offset"`
 	Direction        uint16     `json:"direction"`
+	// ReflectionIntensity and ReflectionScale: that same reflection's intensity curve max and its
+	// scale X / Y curve maxima. The exe (infinite-library coverage-lens.md "Visibility rule") drops
+	// the whole flare when the occlusion reflection's intensity or radius is <= 0 (0x14048c945),
+	// estimates the box's pixels as r * 0.5 * (H * scaleX + W * scaleY) / w and spans the box
+	// (+-r * scaleX, +-r * scaleY). Both 0 when the index is out of range.
+	ReflectionIntensity float32    `json:"reflectionIntensity"`
+	ReflectionScale     [2]float32 `json:"reflectionScale"`
+	// FalloffFunction: the lens root's falloff function (+0x7c enum), the curve the smoothed
+	// visible fraction goes through before it multiplies every reflection's intensity.
+	FalloffFunction uint16 `json:"falloffFunction"`
 }
 
 // flareOcclusionOf is `l`'s occlusion box as served.
 func flareOcclusionOf(l *himap.LensFlare) FlareOcclusion {
 	o := FlareOcclusion{Reflection: l.OcclusionReflection, InnerRadius: l.OcclusionInnerRadius, Pixels: l.OcclusionPixels,
-		Offset: l.OcclusionOffset, Direction: l.OcclusionDirection}
+		Offset: l.OcclusionOffset, Direction: l.OcclusionDirection, FalloffFunction: l.FalloffFunction}
 	if i := int(l.OcclusionReflection); i < len(l.Reflections) {
-		o.ReflectionRadius = l.Reflections[i].Radius.Max
+		r := l.Reflections[i]
+		o.ReflectionRadius = r.Radius.Max
+		o.ReflectionIntensity = r.Intensity.Max
+		o.ReflectionScale = [2]float32{r.ScaleX.Max, r.ScaleY.Max}
 	}
 	return o
 }
