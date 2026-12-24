@@ -356,6 +356,25 @@ describe('simulateSystem, a rate below one particle a loop', () => {
 describe('simulateSystem', () => {
   const on = { scaleA: 1, scaleB: 1, cameraDistance: 0 }
 
+  it('fromStart: a loop made at 0 has nothing alive at 0, fills up, then runs on like any other', () => {
+    // The broken shield's hip plasma: 10 a second, lives of 0.4 to 0.7 s, a 2 s event.
+    const s = arcs()
+    s.eventDuration = [2, 2]
+    s.eventFlags = 8
+    s.flags = 0x00400002
+    s.emitter.properties = { ...s.emitter.properties, maxCount: { type: FN_CONSTANT, input: 1, rangeInput: 8, min: 0, max: 0 },
+      lifespan: { type: FN_CONSTANT, input: 1, rangeInput: 24, ranged: true, min: 0.7, max: 0.4 },
+      emissionRate: { type: FN_CONSTANT, input: 1, rangeInput: 1, min: 10, max: 10 } }
+    const live = (t: number, fromStart: boolean) => simulateSystem(s, t, 5, 3, on, [], null, fromStart)
+    expect(live(0, true)).toHaveLength(0)
+    expect(live(0, false).length).toBeGreaterThan(3)
+    // Every particle was born after the start: 0.05, 0.15 and 0.25 s are the births by 0.3 s.
+    for (let t = 0; t < 1; t += 0.05) for (const p of live(t, true)) expect(p.age).toBeLessThanOrEqual(t)
+    expect(live(0.3, true)).toHaveLength(3)
+    // It keeps going past its first event.
+    for (const t of [1.5, 2.1, 5]) expect(live(t, true).length).toBeGreaterThan(3)
+  })
+
   it('is deterministic in time and seed, and differs between holders', () => {
     const a = simulateSystem(arcs(), 12.34, 3, 0, on, []).map((p) => [p.x, p.size, p.alpha])
     const b = simulateSystem(arcs(), 12.34, 3, 0, on, []).map((p) => [p.x, p.size, p.alpha])

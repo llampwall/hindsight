@@ -533,6 +533,13 @@ uniform float uAlphaScale;
 uniform sampler2D uPlasmaNoiseB;
 uniform float uPlasmaNoiseBLayers;
 uniform float uPlasmaNoiseBFrames;
+// The noises crawl and start apart (172bcccb %176-%213): noiseA is read at uv x transform + slideA x
+// game time + the particle's randoms xy, noiseB with slideB and zw, the randoms only under
+// plasmaDistortRandomOffset (vertex 8baa852e %1400). uPlasmaSlide: A in xy, B in zw. uPlasmaMode:
+// x plasmaDepthFadeAsPaletteV, y plasmaDistortRandomOffset. uPlasmaTime: PARTICLE_GAME_TIME.
+uniform vec4 uPlasmaSlide;
+uniform vec2 uPlasmaMode;
+uniform float uPlasmaTime;
 // The plasma threshold (7094f70e 172bcccb L760-800, L860-885; infinite-library
 // oddball-effect-chain.md 13.1): value = sat((1 - fade x COLOR0.a x alphaMap) x plasmaValueMultiplier
 // + |noiseA - noiseB|), the palette read at U = value. fade = sat((sceneDepth - particleDepth) /
@@ -540,7 +547,9 @@ uniform float uPlasmaNoiseBFrames;
 // the material's depth fade is off. uPlasmaFade: x DepthFadeRange, y DepthFadeInvert, z
 // DepthFadeExponent, w plasmaValueMultiplier. The scene depth is the snapshot water3d takes after the
 // opaque pass (uWaterDepth, uWaterSnap, uWaterCam: near, far, ortho); without one this render, fade
-// is 1 (no surface known behind: the crackle as drawn away from geometry).
+// is that of a surface far behind (plasmaDepthFade). Under plasmaDepthFadeAsPaletteV (%252, %256: all 61
+// 7094f70e particles) there is no threshold: the palette is read at
+// U = |noiseA - noiseB| and V = fade, so the arc's place in the palette is its height off the surface.
 #endif
 // COLOR_DEPTH_FADE (c8fefad4, the flame flipbook: 98683624 pixel L459-L512; e478aa64, the sprite
 // program: 1e0b2286 L684-735, L913-926; colorDepthFades): the same fade multiplies the color, the
@@ -573,7 +582,8 @@ float particleWindowDepth() {
 #endif
 }
 float plasmaDepthFade() {
-  if (uWaterSnap < 0.5) return 1.0;
+  // No scene copy this render: nothing known behind, which is a surface out of range (t = 1).
+  if (uWaterSnap < 0.5) return uPlasmaFade.y > 0.5 ? 0.0 : 1.0;
   float scene = plasmaViewDepth(texelFetch(uWaterDepth, ivec2(gl_FragCoord.xy), 0).r);
   float t = (scene - plasmaViewDepth(particleWindowDepth())) / max(uPlasmaFade.x, 1e-6);
   if (uPlasmaFade.y > 0.5) t = 1.0 - t;
@@ -838,7 +848,9 @@ void main() {
   // The palette index: the base's red, inverted only (RECIPES).
   float paletteIndex = uFlags.x > 0.5 ? 1.0 - base4.r : base4.r;
 #ifdef PLASMA_SHADER
-  vec4 noiseB4 = layerAt(uPlasmaNoiseB, uPlasmaNoiseBLayers, baseUV * uBaseXf.xy + uBaseXf.zw, floor(fract(frame) * uPlasmaNoiseBFrames));
+  vec4 plasmaShift = uPlasmaSlide * uPlasmaTime + (uPlasmaMode.y > 0.5 ? vRand : vec4(0.0));
+  base4 = layerAt(uBase, uLayers.x, baseUV * uBaseXf.xy + uBaseXf.zw + plasmaShift.xy, floor(fract(frame) * uFrames.x));
+  vec4 noiseB4 = layerAt(uPlasmaNoiseB, uPlasmaNoiseBLayers, baseUV * uBaseXf.xy + uBaseXf.zw + plasmaShift.zw, floor(fract(frame) * uPlasmaNoiseBFrames));
   float plasmaDiff = abs(base4.r - noiseB4.r);
 #endif
   float alpha;
@@ -877,7 +889,11 @@ void main() {
 #else
   float plasmaFade = 0.0;
 #endif
-  paletteIndex = clamp((1.0 - plasmaFade * vColor.a * alpha) * uPlasmaFade.w + plasmaDiff, 0.0, 1.0);
+  bool plasmaFadeV = uPlasmaMode.x > 0.5;
+  paletteIndex = plasmaFadeV ? plasmaDiff : clamp((1.0 - plasmaFade * vColor.a * alpha) * uPlasmaFade.w + plasmaDiff, 0.0, 1.0);
+  float paletteV = plasmaFadeV ? plasmaFade : vParams.x;
+#else
+  float paletteV = vParams.x;
 #endif
 #ifdef HEAT_SHADER
   // The heat map is read on ONE layer of its sheet, floor(fract(frame) * heatMap_texture_frameCount),
@@ -897,7 +913,7 @@ void main() {
   if (uHasTex.y > 0.5) {
     // The palette on its own layer, its luminance remapped by the black and white points, then
     // desaturated, all before the vertex color (RECIPES).
-    vec3 pal = paletteAt(uPalette, max(1.0, uPaletteDepth), vec2(paletteIndex, vParams.x), floor(fract(frame) * uPaletteFrames)).rgb;
+    vec3 pal = paletteAt(uPalette, max(1.0, uPaletteDepth), vec2(paletteIndex, paletteV), floor(fract(frame) * uPaletteFrames)).rgb;
     float palLuma = dot(pal, vec3(0.2126, 0.7152, 0.0722));
     vec3 bwp = pal * (palLuma > 0.0 ? blackWhite(palLuma, uBaseBW) / palLuma : 1.0);
     color = mix(bwp, vec3(dot(bwp, vec3(0.2126, 0.7152, 0.0722))), clamp(uDesaturation, 0.0, 1.0)) * vColor.rgb;
@@ -1603,6 +1619,11 @@ export function materialOf(s: IdleSystem, files: EffectFiles, mode: Pool['mode']
     uniforms.uPlasmaNoiseBLayers = { value: Math.max(1, plasmaNoiseB.layers) }
     uniforms.uPlasmaNoiseBFrames = { value: Math.max(1, num(c, 'plasmaNoiseTextureB_texture_frameCount', 0, 1)) }
     uniforms.uPlasmaFade = { value: new THREE.Vector4(num(c, 'DepthFadeRange'), num(c, 'DepthFadeInvert'), num(c, 'DepthFadeExponent', 0, 1), num(c, 'plasmaValueMultiplier', 0, 1)) }
+    uniforms.uPlasmaSlide = { value: new THREE.Vector4(num(c, 'plasmaNoiseASlideU'), num(c, 'plasmaNoiseASlideV'), num(c, 'plasmaNoiseBSlideU'), num(c, 'plasmaNoiseBSlideV')) }
+    // An export from before the two flags were read has neither: every particle of the shader sets
+    // the first (61 of 61 prt3 tags) and 57 set the second, so absent is on.
+    uniforms.uPlasmaMode = { value: new THREE.Vector2(num(c, 'plasmaDepthFadeAsPaletteV', 0, 1), num(c, 'plasmaDistortRandomOffset', 0, 1)) }
+    uniforms.uPlasmaTime = PARTICLE_GAME_TIME
     if (plasmaDepthFades(c, r.appearance)) {
       // The shared scene snapshot's uniform objects: every reader sees this render's copy.
       const snap = sharedWaterSnapshot().uniforms
@@ -1755,6 +1776,16 @@ export function depthFadeEnabled(appearance: number | undefined): boolean {
 /** The flame flipbook shader (flipbook read through a 2D palette, flow map). */
 export const FLAME_SHADER = 'c8fefad4'
 
+/** The particle-model shader, quads and meshes (the broken shield's crackle b7ebbb87). */
+export const PARTICLE_MODEL_SHADER = 'e2ec040c'
+
+/**
+ * PARTICLE_GAME_TIME: the film's time in seconds, one shared uniform object for the programs that
+ * scroll on the engine's clock (cbPerView TimeRepeatEvery4Hours) and not on a particle's age. Set
+ * once a frame by the action scene (`ActionScene3d.update`), so a pause or a seek shows its own moment.
+ */
+export const PARTICLE_GAME_TIME: { value: number } = { value: 0 }
+
 /** The common sprite shader (base, alpha map and palette; the Spike's red glow c862e267, the Oddball starburst c18204c9). */
 export const SPRITE_SHADER = 'e478aa64'
 
@@ -1764,10 +1795,13 @@ export const SPRITE_SHADER = 'e478aa64'
  * particleDepth) / DepthFadeRange) (inverted by DepthFadeInvert) ^ DepthFadeExponent, 1 while the
  * prt3's depth fade is off (infinite-library oddball-effect-chain.md 13.1). c8fefad4: pixel 98683624
  * L459-L512. e478aa64: pixel 1e0b2286 L684-735 (the fade; cbEngineConstants.ecInscatterScale is
- * reg 0 .y) and L913-926 (the lerps), CONFIRMED from the listing. Which channel fades follows the
+ * reg 0 .y) and L913-926 (the lerps), CONFIRMED from the listing. e2ec040c: pixel f3b6d27e %116-%165
+ * (the fade) and %396-%411 (the lerps), CONFIRMED; 173 of its 202 particles fade, six inverted: the
+ * broken shield's crackle b7ebbb87 (0.1 wu, inverted) shows only where the quad meets the armor and
+ * is gone 0.1 wu in front of it. Which channel fades follows the
  * draw's engine-constants entry (depthFadeInscatterOf), not the shader family.
  */
-const COLOR_DEPTH_FADE_SHADERS: ReadonlySet<string> = new Set([FLAME_SHADER, SPRITE_SHADER])
+const COLOR_DEPTH_FADE_SHADERS: ReadonlySet<string> = new Set([FLAME_SHADER, SPRITE_SHADER, PARTICLE_MODEL_SHADER])
 
 /**
  * depthFadeInscatterOf: the draw's cbEngineConstants.ecInscatterScale for blend rank `rank`, the k

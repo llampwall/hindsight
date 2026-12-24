@@ -982,13 +982,18 @@ function eventDurationBound(s: IdleSystem): number {
  *
  * `once` (seconds on `t`'s clock, null: looping): the event plays a single time from then, unshifted
  * (a triggered effect: Recharge's battery sparks start with their piston's move, levelEffects3d).
+ *
+ * `fromStart`: `t` is the time since the looping effect was made (the broken shield's arcs, made when
+ * the shield breaks), so loop 0 starts at 0, unshifted, and no particle was born before it. Without it
+ * the effect is taken as already running, its loop at a seeded phase.
+ *
  * `cap`: the most live particles kept, the newest (what a drawn pool holds).
  */
-export function simulateSystem(s: IdleSystem, t: number, seed: number, rank: number, inputs: EffectInputs, out: LiveParticle[], once: number | null = null, cap = MAX_LIVE_PER_SYSTEM): LiveParticle[] {
+export function simulateSystem(s: IdleSystem, t: number, seed: number, rank: number, inputs: EffectInputs, out: LiveParticle[], once: number | null = null, fromStart = false, cap = MAX_LIVE_PER_SYSTEM): LiveParticle[] {
   const spare = recycle(out)
   const p = s.emitter.properties
   const d = eventSeconds(s, rank)
-  const shifted = once !== null ? t - once : t + unitHash(seedOf3(seed, rank, 1)) * d
+  const shifted = once !== null ? t - once : fromStart ? t : t + unitHash(seedOf3(seed, rank, 1)) * d
   if (shifted < 0) return out
   const loop = once !== null ? 0 : Math.floor(shifted / d)
   // The closures below are made once a call over mutable state (no per-particle garbage): `sysLoop`
@@ -1046,7 +1051,7 @@ export function simulateSystem(s: IdleSystem, t: number, seed: number, rank: num
   // The loops whose particles may still live: as far back as the longest lifespan reaches.
   const longest = forever ? Infinity : p.lifespan ? Math.max(Math.abs(p.lifespan.min), Math.abs(p.lifespan.max)) : 1
   const back = killed || once !== null ? 0 : Math.min(MAX_LOOKBACK_LOOPS, Math.ceil(longest / d))
-  for (let L = loop - back; L <= loop; L++) {
+  for (let L = fromStart ? Math.max(0, loop - back) : loop - back; L <= loop; L++) {
     tau = shifted - L * d
     sysLoop = L
     const start = Math.max(0, Math.floor(p.startingCount ? propertyAt(p.startingCount, si) : 0))

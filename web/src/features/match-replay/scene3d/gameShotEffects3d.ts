@@ -1677,7 +1677,8 @@ export class GameShotEffects {
   /**
    * drawShieldDepleted draws the broken shield's depleted loop (5f5e948b: one 2 s event, looping
    * while the biped's shield_depleted export holds, off with body_vitality; infinite-library
-   * shield-break.md §1.4) on a player `age` seconds after the shield reached zero: each system at
+   * shield-break.md §1.4) on a player `age` seconds after the shield reached zero, the loop starting
+   * then (every delay and starting count is 0, so nothing is alive at age 0): each system at
    * its location's body marker (`frames`, world matrices per marker instance, as the translocator's
    * active effect), the flicker light (gldf d5a81b7b) at fx_root. A location with no drawn frame
    * draws nothing (in first person the viewer's own body is mostly not drawn). `team`: the player's
@@ -1690,7 +1691,7 @@ export class GameShotEffects {
     const fx = id ? t?.effects[id] : undefined
     if (!fx || !this.effectFiles()) return false
     if (frames(LOC_REPLACE).length === 0 && fx.systems.every((s) => frames(s.location).length === 0)) return true
-    this.drawOnBody(fx, null, age, seed, firstPerson, null, frames, 720, team)
+    this.drawOnBody(fx, null, age, seed, firstPerson, null, frames, 720, team, null, true)
     return true
   }
 
@@ -1976,9 +1977,10 @@ export class GameShotEffects {
    * and lights at the first `replace` frame, else at `at`; with neither, they do not play. `salt`
    * keeps the effect's random streams apart from the others'. `once`: the effect plays once (each
    * system `simulateOnce`, the lights from their start, no generator), a world-coordinate system's
-   * frame moved by `once.shift`; without it, the effect loops.
+   * frame moved by `once.shift`; without it, the effect loops. `fromStart`: the loop starts at age 0
+   * with nothing born before it (`simulateSystem`).
    */
-  private drawOnBody(fx: ShotEffect, at: THREE.Vector3 | null, age: number, seed: number, firstPerson: boolean, turn: THREE.Quaternion | null, frames: ((location: string) => readonly THREE.Matrix4[]) | null, salt: number, team: readonly [number, number, number] | null = null, once: { shift: THREE.Vector3 | null } | null = null): void {
+  private drawOnBody(fx: ShotEffect, at: THREE.Vector3 | null, age: number, seed: number, firstPerson: boolean, turn: THREE.Quaternion | null, frames: ((location: string) => readonly THREE.Matrix4[]) | null, salt: number, team: readonly [number, number, number] | null = null, once: { shift: THREE.Vector3 | null } | null = null, fromStart = false): void {
     const root = this.ctx.root
     root.updateWorldMatrix(true, false)
     ROOT_INV.copy(root.matrixWorld).invert()
@@ -1992,7 +1994,8 @@ export class GameShotEffects {
     const placesOf = (location: string): readonly THREE.Matrix4[] => (frames ? frames(location) : location === LOC_REPLACE ? fallback : [])
     const a = Math.max(0, age)
     fx.systems.forEach((s, si) => {
-      if (!systemShown(s, firstPerson, false)) return
+      // The hide switch (effectSystemHidden): the pool is still made at load, so nothing new compiles.
+      if (!systemShown(s, firstPerson, false) || effectSystemHidden(fx.effect, si)) return
       const places = placesOf(s.location)
       if (places.length === 0) return
       const pool = this.pools.poolOf(this.poolKey(fx, si), s, this.files)
@@ -2002,7 +2005,7 @@ export class GameShotEffects {
         const distance = camera ? camera.distanceTo(AT.setFromMatrixPosition(m)) : 0
         const inputs = simInputs(UNIT_SCALES.scaleA, UNIT_SCALES.scaleB, cameraInput(fx, distance, s), team ?? undefined)
         if (once) simulateOnce(s, a, seed | 0, salt * 32 + si * 8 + k, inputs, this.particles)
-        else simulateSystem(s, a, seed | 0, salt * 32 + si * 8 + k, inputs, this.particles)
+        else simulateSystem(s, a, seed | 0, salt * 32 + si * 8 + k, inputs, this.particles, null, fromStart)
         const frame = shotEmitterFrame(s, m)
         for (const p of this.particles) this.pools.write(pool, p, frame, ROOT_INV)
       })
