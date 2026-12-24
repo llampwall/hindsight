@@ -77,20 +77,18 @@ describe('cornerPrims on the real record (a normal state)', () => {
       'hidden: IsWeaponSlotEmpty = 1': ['@238ea3', '@4ddc67', '@6eef23', '@7bc0e4', '@937b23', '@ae9f62', '@bed870', '@dbfd75', '@dc8486'],
       'hidden: empty slot (no item)': ['@d347f2'],
       'hidden: ShowAmmoAsPercentage = 0': ['@4ddc67', '@bed870'],
-      // ActivationButtonString (Library hud-layout.md 5.6): the LB / RB label, not named in the record's bindings.
-      'open binding: #44641413': ['@1e6082', '@1e6082'],
     })
   })
 
   it('draws quads, a text, lines and polygons', () => {
     const kinds: Record<string, number> = {}
     for (const p of [...stat.prims, ...live.prims]) kinds[p.kind] = (kinds[p.kind] ?? 0) + 1
-    // 29 images (the grenade's damage-type badge included): the format 15 sample's pickup flash `@30244a` (the in-hand slot's) is hidden at rest now.
-    expect(kinds).toEqual({ image: 29, text: 1, fill: 2, stroke: 2 })
+    // 31 images (the grenade's damage-type badge and the two LB / RB glyphs included): the format 15 sample's pickup flash `@30244a` (the in-hand slot's) is hidden at rest now.
+    expect(kinds).toEqual({ image: 31, text: 1, fill: 2, stroke: 2 })
     const types: Record<string, number> = {}
     for (const d of stat.drawn) types[layout.widgets[d.id].type] = (types[layout.widgets[d.id].type] ?? 0) + 1
-    expect(Object.keys(types).sort()).toEqual(['fui_textured_quad_widget', 'fui_two_tone_gradient_quad_widget'])
-    expect(stat.drawn.length).toBe(21)
+    expect(Object.keys(types).sort()).toEqual(['fui_text_widget', 'fui_textured_quad_widget', 'fui_two_tone_gradient_quad_widget'])
+    expect(stat.drawn.length).toBe(23)
     expect(stat.drawn.some((d) => local(layout.widgets[d.id].name) === '@30244a')).toBe(false)
     expect(stat.hidden.filter((h) => local(h.name) === '@30244a').map((h) => h.reason)).toContain('opacity 0 at rest')
   })
@@ -185,7 +183,6 @@ describe('the weapon slot cases on the real record', () => {
       'hidden in slot case a+b': ['@00b86c', '@0958ad', '@0eaffc', '@168ced', '@16a5d2', '@2d352d', '@45306a', '@9bec7b', '@bcee20', '@f98003'],
     })
     expect(byReason(live.skipped)).toEqual({
-      'open binding: #44641413': ['@1e6082', '@1e6082'],
       'hidden: empty slot (no item)': ['@d347f2'],
       'hidden: ShowAmmoAsPercentage = 0': ['@4ddc67', '@bed870'],
     })
@@ -298,6 +295,31 @@ describe('cornerArtNeeded', () => {
     expect(need).toContain('704476dd')
     expect(need).toContain('704476dd#13')
     expect(need).toContain('b3bca237#9')
+    expect(need).toContain('1814877d#10')
+    expect(need).toContain('1814877d#11')
+  })
+})
+
+describe('the LB / RB labels (@1e6082, ActivationButtonString)', () => {
+  // Go cornerSlotButtons: the gamepad glyph dictionary maps Left Bumper to 1814877d frame 10 and Right
+  // Bumper to frame 11 (82 x 44); the grenade slot's button is the left shoulder, the equipment's the right.
+  it('draws each slot''s button glyph centred over its slot at the frame''s size times the label''s 0.8, bottom on its text box', () => {
+    const s = cornerState({ slots: { grenade: { filled: true, sprite: 0, count: 2 }, equipment: { filled: true, sprite: 1, count: 1 } } })
+    const { prims, drawn } = cornerPrims(layout, s, 'static')
+    const labels = drawn.filter((d) => local(layout.widgets[d.id].name) === '@1e6082').sort((a, b) => a.rect[0] - b.rect[0])
+    expect(labels.map((d) => d.image)).toEqual(['1814877d#10', '1814877d#11'])
+    for (const d of labels) {
+      const w = layout.widgets[d.id]
+      expect(d.rect[2]).toBeCloseTo(82 * 0.8, 4)
+      expect(d.rect[3]).toBeCloseTo(44 * 0.8, 4)
+      expect(d.rect[0] + d.rect[2] / 2).toBeCloseTo(w.rect[0] + w.rect[2] / 2, 4)
+      expect(d.rect[1] + d.rect[3]).toBeCloseTo(w.rect[1] + w.rect[3], 4)
+    }
+    const q = prims.find((p) => p.kind === 'image' && p.bitmap === '1814877d#10')
+    if (q?.kind !== 'image') throw new Error('no LB glyph drawn')
+    // The label's tint 0.859 under the slot's hud_wires, at its opacity 0.85.
+    expect(q.rgba[0]).toBeCloseTo(0.5529412 * 0.8588235, 4)
+    expect(q.rgba[3]).toBeCloseTo(0.85, 4)
   })
 })
 
