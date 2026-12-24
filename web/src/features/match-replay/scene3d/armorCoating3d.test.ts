@@ -12,6 +12,7 @@ import {
   type CoatingTable,
   type MaterialStyle,
 } from './armorCoating3d'
+import { packPaint, VEC4_PER_SLOT } from './armorMaterial3d'
 
 function swatch(index: number, top: number, extra: Partial<CoatingSwatch> = {}): CoatingSwatch {
   return {
@@ -116,6 +117,83 @@ describe('paintOf', () => {
     expect(paintOf(style({ region: VISOR_REGION }), src, note).zones[0]).toBe(visor)
     expect(paintOf(style(), src, note).zones[0]).not.toBe(visor)
     expect(note).not.toHaveBeenCalled()
+  })
+
+  it('a zone that names no intention gets no swatch and is packed off, whatever its mask holds', () => {
+    // The Vestige shroud's shape (fb1934a4): zone 0 and zones 1 to 3 name intentions found in
+    // the shared region, zones 4 to 6 name none. Its mask 1 is all blue in the game; the shader
+    // skips a slot packed off (`uPaint[k].x`), so mask 1 cannot paint anything here.
+    const note = vi.fn()
+    const p = paintOf(
+      style({ intentions: [BASE, BASE, BASE, BASE, '00000000', '00000000', '00000000'] }),
+      { table: table(), coating: coating(), visor: null },
+      note,
+    )
+    expect(tops(p.zones)).toEqual([0.7, 0.7, 0.7, 0.7, null, null, null])
+    const packed = packPaint(p, () => 0, note)
+    const on = Array.from({ length: 7 }, (_, k) => packed.data[k * VEC4_PER_SLOT * 4])
+    expect(on).toEqual([1, 1, 1, 1, 0, 0, 0])
+    expect(note).not.toHaveBeenCalled()
+  })
+
+  it('zones that name an intention fill the slots in order: after an empty zone, every later zone moves down one slot', () => {
+    // The Vestige magazine's shape (b3ff1f43): intentions a, b, none, c, c, c, c. Mask 0 has red
+    // on 36.86% and no green or blue; mask 1 has green on 2.51%, blue on 100%, red 0. The game's
+    // slot writer packs the six listed zones into slots 0 to 5, so the fourth list entry (zone 4)
+    // sits in slot 3 on mask 0 blue (empty here), the sixth (zone 6) in slot 5 on mask 1 green
+    // (the 2.5% strip), and slot 6, on mask 1's all-blue channel, is past the list: off.
+    const A = 'ae3601c5', B = '968a62b1', C = '46ec02bd'
+    const mag: CoatingFile = {
+      style: '4b5bb03d', lists: { b0799de3: 'cccccccc' },
+      styles: { cccccccc: { grime_amount: 0, scratch_amount: 0, regions: { [ANY_REGION]: { [A]: swatch(0, 0.1), [B]: swatch(1, 0.2), [C]: swatch(2, 0.3) } } } },
+    }
+    const note = vi.fn()
+    const p = paintOf(style({ intentions: [A, B, '00000000', C, C, C, C] }), { table: table(), coating: mag, visor: null }, note)
+    expect(tops(p.zones)).toEqual([0.1, 0.2, 0.3, 0.3, 0.3, 0.3, null])
+    const packed = packPaint(p, () => 0, note)
+    const on = Array.from({ length: 7 }, (_, k) => packed.data[k * VEC4_PER_SLOT * 4])
+    expect(on).toEqual([1, 1, 1, 1, 1, 1, 0])
+    // Slot weights by the shader's channel order (armorMaterial3d `armorPaint`): what each listed
+    // zone covers on the magazine.
+    const [m0, m1] = [[0.3686, 0, 0], [0, 0.0251, 1]]
+    const weight = [1, m0[0], m0[1], m0[2], m1[0], m1[1], m1[2]]
+    const covered = tops(p.zones).map((t, slot) => (t === null ? 0 : weight[slot]))
+    expect(covered).toEqual([1, 0.3686, 0, 0, 0, 0.0251, 0])
+    expect(note).not.toHaveBeenCalled()
+  })
+
+  it('the list keeps zone order and skips intention -1 like 0', () => {
+    const [D, E, F, G] = ['d0000001', 'd0000002', 'd0000003', 'd0000004']
+    const own: CoatingFile = {
+      style: 'x', lists: { b0799de3: 'cccccccc' },
+      styles: { cccccccc: { grime_amount: 0, scratch_amount: 0, regions: { [OWN]: { [D]: swatch(0, 0.1), [E]: swatch(1, 0.2), [F]: swatch(2, 0.3), [G]: swatch(3, 0.4) } } } },
+    }
+    const note = vi.fn()
+    const p = paintOf(style({ intentions: [D, 'ffffffff', E, '00000000', F, 'ffffffff', G] }), { table: table(), coating: own, visor: null }, note)
+    expect(tops(p.zones)).toEqual([0.1, 0.2, 0.3, 0.4, null, null, null])
+    expect(note).not.toHaveBeenCalled()
+  })
+
+  it('a listed zone whose swatch is missing or disabled still holds its slot and paints nothing', () => {
+    const note = vi.fn()
+    const p = paintOf(style({ intentions: [BASE, RED, '00000000', BASE] }), { table: table(), coating: coating(), visor: null }, note)
+    expect(tops(p.zones)).toEqual([0.7, null, 0.7, null, null, null, null])
+  })
+
+  it('old system: zones keep their own index, an empty zone moves nothing', () => {
+    const note = vi.fn()
+    const p = paintOf(style({ stylelist: 'aaaaaaaa', intentions: [GLOBAL, '00000000', GLOBAL], layers: 3 }), { table: table(), coating: null, visor: null }, note)
+    expect(tops(p.zones)).toEqual([0.31, null, 0.33, null, null, null, null])
+  })
+
+  it('old system: a zone that names no intention stays off even when the region has more layers', () => {
+    const note = vi.fn()
+    const p = paintOf(
+      style({ stylelist: 'aaaaaaaa', intentions: [GLOBAL, '00000000', '00000000'], layers: 1 }),
+      { table: table(), coating: null, visor: null },
+      note,
+    )
+    expect(tops(p.zones)).toEqual([0.31, null, null, null, null, null, null])
   })
 
   it('unknown or absent visor: null, unknown named', () => {
