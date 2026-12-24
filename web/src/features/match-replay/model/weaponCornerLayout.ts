@@ -485,7 +485,7 @@ export function cornerRects(layout: CornerLayout, state: CornerState): CornerRec
   for (const k of keys.cradle) apply(layout.cases.cradle, 'cradle', k)
   const slotCase = layout.cases.slots?.[keys.slot]
   if (slotCase) for (const [id, r] of Object.entries(slotCase.rects)) rects[id] = r
-  else missing.push(`slots:${keys.slot}`)
+  else if (layout.cases.slots) missing.push(`slots:${keys.slot}`)
 
   const iconBox = (key: string | null, which: 'active' | 'away'): CornerRect | null => {
     if (key === null) return null
