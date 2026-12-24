@@ -1024,11 +1024,20 @@ func bitmapFrames(ctx context.Context, ix *tagIndex, id uint32) (int, func(k int
 	}, nil
 }
 
-// writeScreenBitmap writes bitm `id`'s first image as `name`: as decoded when its pixels are inline or
-// its levels are its resources (writeBitmapAsIs), else, for a bitmap of several images whose first
-// image is its first resource as the others are, or a container of its levels (the shield screen's
-// hex layer eecc434e and red rim 6a4c867b), that image.
+// writeScreenBitmap writes bitm `id`'s first image as `name`. A bitmap whose header declares several
+// images, each its own resource, writes image 0 from resource 0 at record 0's size (bitmapFrames, the
+// read frames 1.. take): writeBitmapAsIs takes the resources for one image's levels and decodes the
+// largest at record 0's size, which is image 0 only when no other image is larger (the equal-size
+// zoom tabs 707a0e95), and noise for the weapon contour atlas bc17adf1 (frame 0 333x117, frame 8
+// 366x148) and the equipment atlas c6b7ad41. Otherwise it is written as decoded when its pixels are
+// inline or its levels are its resources (writeBitmapAsIs), else, for a container of its levels (the
+// shield screen's hex layer eecc434e and red rim 6a4c867b), that image.
 func writeScreenBitmap(ctx context.Context, ix *tagIndex, id uint32, out, name string) (int, int, error) {
+	if count, frame, ferr := bitmapFrames(ctx, ix, id); ferr == nil && count > 1 {
+		if img, ferr := frame(0); ferr == nil {
+			return writeHudFile(out, name, img)
+		}
+	}
 	n, b, err := writeBitmapAsIs(ctx, ix, id, out, name)
 	if err == nil {
 		return n, b, nil
