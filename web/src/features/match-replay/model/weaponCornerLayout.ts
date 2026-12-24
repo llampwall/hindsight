@@ -201,8 +201,10 @@ function widgetOf(v: unknown): CornerWidget | null {
   }
   if (v.bitmap !== undefined) {
     const b = v.bitmap
-    if (!isObj(b) || typeof b.bitmap !== 'string' || !isNum(b.spriteIndex) || (b.boundBy !== undefined && typeof b.boundBy !== 'string')) return null
-    w.bitmap = { bitmap: b.bitmap, spriteIndex: b.spriteIndex, ...(typeof b.boundBy === 'string' ? { boundBy: b.boundBy } : {}) }
+    // A bitmap bound at run time may carry no authored bitmap (empty here), only the binding.
+    if (!isObj(b) || !isNum(b.spriteIndex) || (b.boundBy !== undefined && typeof b.boundBy !== 'string')) return null
+    if (typeof b.bitmap !== 'string' && !(b.bitmap === undefined && typeof b.boundBy === 'string')) return null
+    w.bitmap = { bitmap: typeof b.bitmap === 'string' ? b.bitmap : '', spriteIndex: b.spriteIndex, ...(typeof b.boundBy === 'string' ? { boundBy: b.boundBy } : {}) }
   }
   if (v.tint !== undefined) {
     const c = numTuple(v.tint, 4)
