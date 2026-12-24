@@ -94,6 +94,11 @@
 #define MyAppId "{{" + AppId + "}"
 
 [Setup]
+#ifdef SignBuild
+; ISCC calls the same signer for Setup and the uninstaller it embeds.
+SignTool=HindsightSign
+SignedUninstaller=yes
+#endif
 AppId={#MyAppId}
 AppName={#AppName}
 AppVersion={#Version}

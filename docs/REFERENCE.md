@@ -366,18 +366,25 @@ link (no `libwinpthread-1.dll` or other MinGW runtime DLLs on the target machine
 load check, and writes:
 
 ```
-dist\installation-08-<version>-windows-amd64\
-    installation-08.exe
+dist\hindsight.exe
+dist\hindsight-<version>-windows-amd64\
+    hindsight.exe
     LICENSE
     NOTICE.md
     README.md
     third_party\...
-dist\installation-08-<version>-windows-amd64.zip
+dist\hindsight-<version>-windows-amd64.zip
 dist\SHA256SUMS.txt
 ```
 
-`-OutDir <dir>` writes them somewhere other than `dist\`. `SHA256SUMS.txt` holds one SHA-256
-per release file in standard `sha256sum` format (`<lowercase hex>  <file name>`).
+`-OutDir <dir>` changes the output folder. `SHA256SUMS.txt` lists the zip and any installer
+in standard `sha256sum` format (`<lowercase hex>  <file name>`). With `-Sign` it also lists
+the standalone exe.
+
+`-Sign` uses [Azure Artifact Signing](RELEASING.md#windows-signing) after embedding the
+manifest and running the load check. The standalone exe, zip and installer carry the same
+signed app. With `-Installer -Sign`, Inno Setup also signs the uninstaller and the installer.
+Omitting `-Sign` skips Azure entirely.
 
 The load check (`web\scripts\release-check.mjs`) runs before the zip. It starts the new exe on
 this machine's app data folder (`%LOCALAPPDATA%\infinite-theater-3d\data`; when the app is open,

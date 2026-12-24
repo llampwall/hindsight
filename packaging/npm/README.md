@@ -26,7 +26,7 @@ Options:
 - `--version`: print the launcher's version
 - `--help`: print the help
 
-`hindsight.exe` is not code signed. Windows Smart App Control, where it is turned on, may
-still block it.
+See [Checking a download](https://github.com/llampwall/hindsight#checking-a-download)
+to verify the Windows signature and SHA-256 of a release.
 
 Requires Node.js 18 or later. License: AGPL-3.0-only.

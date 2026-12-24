@@ -12,6 +12,7 @@
     static MinGW link (no libwinpthread-1.dll on the user's machine), and writes under
     dist\:
 
+        dist\hindsight.exe
         dist\hindsight-<version>-windows-amd64\
             hindsight.exe
             LICENSE
@@ -21,12 +22,17 @@
             docs\CHANGELOG.md
             <third-party license texts from third_party\>
         dist\hindsight-<version>-windows-amd64.zip
-        dist\SHA256SUMS.txt          (one SHA-256 per release file; also lists the installer with -Installer)
+        dist\hindsight-setup.exe     (with -Installer)
+        dist\SHA256SUMS.txt          (zip, any installer and, with -Sign, the standalone exe)
 
     Before the zip, the load check (web\scripts\release-check.mjs) runs the new exe on this
     machine's app data folder (or, when the app is open, the same bundle against it) and
     loads one stored match in a headless browser; a match that does not reach ready, or any
     error the page reports, stops the script. -SkipLoadCheck skips it.
+
+    -Sign signs and timestamps the app before making the zip. With -Installer it also
+    signs Setup and its uninstaller. See docs\RELEASING.md for the local Azure setup.
+    Without -Sign the build needs no signing tools or Azure credentials.
 
     Any failing step stops the script with a non-zero exit and a clear message.
 
@@ -72,7 +78,9 @@ param(
     [ValidateRange(0, 65535)]
     [int]$Port = 0,
     [ValidateRange(0, 65535)]
-    [int]$DevToolsPort = 0
+    [int]$DevToolsPort = 0,
+
+    [switch]$Sign
 )
 
 $ErrorActionPreference = 'Stop'
@@ -89,6 +97,10 @@ if ($missing) {
     throw "missing from PATH: $($missing -join ', ')"
 }
 if (-not $env:CGO_ENABLED) { $env:CGO_ENABLED = '1' }
+if ($Sign) {
+    $signScript = Join-Path $scriptDir 'sign.ps1'
+    & $signScript -Check
+}
 
 # --- 2. Web build (unless -SkipWeb).
 if (-not $SkipWeb) {
@@ -214,6 +226,10 @@ if (-not $SkipLoadCheck) {
     }
 }
 
+# The manifest is the last change to the PE. Sign once so the updater, zip and
+# installer all get the very same signed bytes.
+if ($Sign) { & $signScript -Exe $exe }
+
 # --- 5. The release folder and the zip.
 $name = "$([IO.Path]::GetFileNameWithoutExtension($exeName))-$Version-windows-amd64"
 $pkgDir = Join-Path $outDir $name
@@ -271,16 +287,27 @@ if ($Installer) {
     $appName = if ($Title) { $Title } else { 'Hindsight' }
     $setupName = [IO.Path]::GetFileNameWithoutExtension($exeName) + '-setup'
     $suffix = if ($Variant) { "-$Variant" } else { '' }
-    & $iscc "/DVersion=$Version" "/DPackageDir=$pkgDir" "/DAppId=$AppId" "/DAppName=$appName" "/DExeName=$exeName" "/DSetupName=$setupName" "/DVariantSuffix=$suffix" "/O$outDir" (Join-Path $scriptDir 'installer.iss')
+    $signOptions = @()
+    if ($Sign) {
+        # Inno substitutes $q for a quote and $f for the quoted file to sign.
+        # Escape literal dollar signs in paths before handing them to ISCC.
+        $pwsh = Join-Path $PSHOME 'pwsh.exe'
+        $command = '/SHindsightSign=$q{0}$q -NoProfile -NonInteractive -File $q{1}$q -Exe $f' -f `
+            $pwsh.Replace('$', '$$'), $signScript.Replace('$', '$$')
+        $signOptions = @('/DSignBuild', $command)
+    }
+    & $iscc @signOptions "/DVersion=$Version" "/DPackageDir=$pkgDir" "/DAppId=$AppId" "/DAppName=$appName" "/DExeName=$exeName" "/DSetupName=$setupName" "/DVariantSuffix=$suffix" "/O$outDir" (Join-Path $scriptDir 'installer.iss')
     if ($LASTEXITCODE -ne 0) { throw "ISCC failed (exit $LASTEXITCODE)" }
     $setup = Join-Path $outDir "$setupName.exe"
     if (-not (Test-Path $setup)) { throw "installer was not produced: $setup" }
+    if ($Sign) { & $signScript -Exe $setup -VerifyOnly }
 }
 
 # --- 7. SHA-256 checksums for the release files, so a download can be verified against
 # what was published. Written next to the files in the output dir, in standard sha256sum
 # format: one line per file, "<lowercase hex>  <file name>".
 $releaseFiles = @($zip)
+if ($Sign) { $releaseFiles += $exe }
 if ($Installer) { $releaseFiles += $setup }
 $shaLines = foreach ($f in $releaseFiles) {
     '{0}  {1}' -f (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLower(), (Split-Path -Leaf $f)
