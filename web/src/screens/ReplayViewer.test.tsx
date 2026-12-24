@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeAll, expect, it, vi } from 'vitest'
 import { testReplayDoc } from '../features/match-replay/test/testDoc'
+import { resetKillFeedState, setKillFeedOpen } from './killFeedSearch'
 import { ReplayViewer } from './MatchViewScreen'
 import { framesPerSecond } from '../lib/replay/replayLogic'
 import { frameAt } from './scrubMath'
@@ -172,4 +175,35 @@ it('uses a full-window viewer and requests fullscreen on that container', () => 
   Object.defineProperty(document, 'fullscreenElement', { configurable: true, value: null })
   fireEvent(document, new Event('fullscreenchange'))
   expect(screen.getByRole('button', { name: 'Fullscreen' })).toBeInTheDocument()
+})
+
+it('the picture, and the overview standing in for it, give up the open kill feed\'s width', () => {
+  // jsdom does no layout: the sheet's own selectors must reach the elements the page renders.
+  const css = readFileSync(join(__dirname, '../ui/killFeed.css'), 'utf8')
+  const narrowed = [...css.matchAll(/^(\.bc-player-box[^{]*)\{ right: var\(--feed-w\); \}/gm)].map((m) => m[1].trim()).join(', ')
+  expect(narrowed).not.toBe('')
+  const popup = {
+    document: document.implementation.createHTMLDocument('popup'), closed: false, innerWidth: 1920, innerHeight: 1080, devicePixelRatio: 1,
+    screenX: 0, screenY: 0, addEventListener: vi.fn(), removeEventListener: vi.fn(), requestAnimationFrame: () => 1, cancelAnimationFrame: vi.fn(),
+    close() { this.closed = true },
+  }
+  const opened = vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
+  resetKillFeedState()
+  try {
+    render(<ReplayViewer matchId="test" doc={testReplayDoc()} onBack={vi.fn()} />)
+    const picture = screen.getByTestId('replay-view')
+    expect(picture.matches(narrowed)).toBe(false)
+    act(() => setKillFeedOpen(true))
+    expect(screen.getByTestId('kill-feed')).toBeInTheDocument()
+    expect(picture.matches(narrowed)).toBe(true)
+    // In its own window the picture keeps all of it.
+    fireEvent.click(screen.getByRole('button', { name: 'Pop out picture' }))
+    expect(picture.matches(narrowed)).toBe(false)
+    expect(screen.getByTestId('picture-out-slot').matches(narrowed)).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Pop out picture' }))
+  } finally {
+    act(() => setKillFeedOpen(false))
+    resetKillFeedState()
+    opened.mockRestore()
+  }
 })

@@ -3,7 +3,9 @@
    up the panel's width, and the panels opened from the bar move left of it, so nothing is covered.
    A quarter of the window, about: 307 px in a 1280 window, 461 in 1920, 614 in 2560. */
 .bc-player-box:has(> .feed-panel) { --feed-w: clamp(300px, 24cqw, 640px); }
-.bc-player-box:has(> .feed-panel) > [data-testid="replay-view"] { right: var(--feed-w); }
+/* The picture is deep in the box, inside its own host element (`pictureWindow.ts`); while it is out in its
+   own window, the overview map stands in its place. */
+.bc-player-box:has(> .feed-panel) [data-testid="replay-view"], .bc-player-box:has(> .feed-panel) > [data-testid="picture-out-slot"] { right: var(--feed-w); }
 .bc-player-box:has(> .feed-panel) > .bc-panel { right: calc(var(--feed-w) + 16px); }
 
 /* In fullscreen the strip and the bar lie over the box: the panel's content keeps between them. */
