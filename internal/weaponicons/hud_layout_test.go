@@ -92,18 +92,21 @@ func TestCornerCaseDiffs(t *testing.T) {
 // abilities widget; a widget in both is refused.
 func TestCornerGroupsIndependent(t *testing.T) {
 	solve := func(o cornerSolve) (cornerFlat, error) {
-		listW, iconW := 30.0, 264.0
+		listW, fillW := 30.0, 264.0
 		if n, ok := o.items[cornerSlotList]; ok && n == 0 {
 			listW = 0
 		}
 		for _, s := range o.states {
-			if s == stateSlotAway {
-				iconW = 127
+			if strings.HasSuffix(s, "/"+stateSlotAway) {
+				fillW = 127
 			}
 		}
-		return flattenLayout(cornerTestRecords(listW, iconW)), nil
+		recs := cornerTestRecords(listW, 264)
+		recs[1].Children = append(recs[1].Children, himap.CuiLayoutRecord{ID: "fill", Parent: "cradle", Local: "@" + slotFill, Screen: "f79ae875",
+			Type: "fui_two_tone_gradient_quad_widget", Rect: [4]float64{0, 100, fillW, 90}, Opacity: 1, SettledOpacity: fillW / 264})
+		return flattenLayout(recs), nil
 	}
-	l, err := buildCornerRecord(solve, 3, func(string) int { return 14 })
+	l, err := buildCornerRecord(solve, 3, func(string) int { return 14 }, map[string]string{"a": "", "b": "", "d": ""})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,6 +120,22 @@ func TestCornerGroupsIndependent(t *testing.T) {
 	}
 	if len(l.Cases.Icons) != 3 || l.Cases.Icons["1"].Active[2] != 264 || l.Cases.Icons["1"].Away[2] != 127 {
 		t.Errorf("icons = %+v", l.Cases.Icons)
+	}
+	if l.Cases.Icons["1"].AwayA != nil {
+		t.Errorf("awayA written though it equals away: %v", *l.Cases.Icons["1"].AwayA)
+	}
+	// Each slot case lists only what differs from base: the stowed cases move and dim the fill.
+	if len(l.Cases.Slots) != 4 || len(l.Cases.Slots["a"].Rects) != 0 {
+		t.Errorf("slots = %+v", l.Cases.Slots)
+	}
+	for _, k := range []string{"a+b", "b+a", "d"} {
+		c := l.Cases.Slots[k]
+		if c.Rects["fill"][2] != 127 || c.Settled["fill"] != 127.0/264 || len(c.Rects) != 1 {
+			t.Errorf("slot case %s = %+v", k, c)
+		}
+	}
+	if _, err := buildCornerRecord(solve, 1, nil, map[string]string{"a": ""}); err == nil {
+		t.Error("a record without slot B's and D's instances was accepted")
 	}
 	if l.Warp != weaponCornerWarp || l.Solver != himap.CuiLayoutSolverRevision {
 		t.Errorf("warp %q solver %q", l.Warp, l.Solver)
@@ -156,6 +175,8 @@ func digitsTestSolve(o cornerSolve) (cornerFlat, error) {
 		cradle.Children = append(cradle.Children, himap.CuiLayoutRecord{ID: "divider", Parent: "cradle", Local: "@0958ad",
 			Type: "fui_textured_quad_widget", Rect: [4]float64{58, 100, 8, 82}, Opacity: 1})
 	}
+	cradle.Children = append(cradle.Children, himap.CuiLayoutRecord{ID: "fill", Parent: "cradle", Local: "@" + slotFill,
+		Type: "fui_two_tone_gradient_quad_widget", Rect: [4]float64{0, 100, 264, 90}, Opacity: 1})
 	return flattenLayout(recs), nil
 }
 
@@ -168,7 +189,7 @@ func TestCornerDigitsRecord(t *testing.T) {
 			return 14
 		}
 		return 0
-	})
+	}, map[string]string{"a": "", "b": "", "d": ""})
 	if err != nil {
 		t.Fatal(err)
 	}

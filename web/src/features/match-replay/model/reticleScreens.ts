@@ -222,9 +222,12 @@ let pending: Promise<void> | null = null
  * layout record (`layout`, `servedCornerLayout`) and its cradle screen 869eb7e0 in `hud`, 13 the
  * record's ammo digits (numeric displays' sheets, the `ammo:` cases' glyph cells, `digitGroups`) and
  * the digit sheets served with their frames, 14 what each corner widget draws (the record's `spec`
- * joined by each widget's `node`, `strings`, the named run-time `bindings`) and its bitmaps served.
+ * joined by each widget's `node`, `strings`, the named run-time `bindings`) and its bitmaps served,
+ * 15 the weapon slot cases from per-instance solves (`cases.slots`, `slotInstances`, each widget's
+ * `settled`, `hidden` and `instance`, the stowed silhouette's box per slot) with the pickup flash
+ * hidden at rest.
  */
-export const RETICLE_SCREENS_VERSION = 14
+export const RETICLE_SCREENS_VERSION = 15
 /** How often an older file is fetched again while the HUD set rebuilds, and for how long at most. */
 const STALE_RETRY_MS = 5000
 const STALE_RETRY_LIMIT_MS = 15 * 60 * 1000

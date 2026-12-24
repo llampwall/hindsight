@@ -34,7 +34,25 @@ const (
 	cornerSlotScreen = "bd9fbb75"
 	stateSlotActive  = "f8b2f0"
 	stateSlotAway    = "75380a"
+	// stateDActive is the cradle's own state `@2d003d` (`869eb7e0`, group `#9bb6562e` on SlotD's
+	// IsWeaponSlotActive): A and B roots to opacity 0, D to 1. Its prefix is the cradle instance
+	// in `ecab1ddc` (Library docs/research/hud-layout.md 5.3, 5.9).
+	stateDActive    = "83b260/2d003d"
+	slotFill        = "3c4b57"
+	slotEmptyHidden = "2b62e3.prop_visible=0"
 )
+
+// cornerRestStates are the states that hold at rest in every case: WeaponPickedUp (`#495a1334`)
+// is 0 at rest (Library hud-layout.md 5.5), which enters `@2ec84c` (`f79ae875`, the state on
+// WeaponPickedUp with conversion 1: `@30244a` opacity 0, `@f3ade2` opacity 1). So the pickup
+// flash is hidden at rest from the tag's own state; its counterpart `@ef508d` plays the flash.
+var cornerRestStates = []string{"2ec84c"}
+
+// cornerSlotHosts are the cradle's three weapon slots by the ids its bindings target
+// (`869eb7e0`: SwapSlotA -> @25c289, SwapSlotB -> @d2bd2d, SlotD -> @23a9da; Library
+// hud-layout.md 5.3). Regular weapons fill A then B in inventory order; D holds a support or
+// objective weapon.
+var cornerSlotHosts = map[string]string{"a": "25c289", "b": "d2bd2d", "d": "23a9da"}
 
 // cornerIconQuads are the six weapon icon quads under `@f3ade2` in `f79ae875`.
 var cornerIconQuads = []string{"18a444", "cb182e", "3c4b57", "bcee20", "d0b683", "30244a"}
@@ -120,7 +138,13 @@ type CornerWidget struct {
 	Rect    [4]float64  `json:"rect"`
 	Anchor  [2]float64  `json:"anchor"`
 	Opacity float64     `json:"opacity"`
-	Text    *CornerText `json:"text,omitempty"`
+	// Settled is the solver's settled opacity at rest (own times every ancestor's, 0 under a
+	// hidden element, not clamped); Hidden is set when it is 0 (the game does not draw it at rest).
+	Settled float64 `json:"settled"`
+	Hidden  bool    `json:"hidden,omitempty"`
+	// Instance is the hosted instance the record belongs to (the solver's composed root id).
+	Instance string      `json:"instance,omitempty"`
+	Text     *CornerText `json:"text,omitempty"`
 	// Numeric is a numeric display's drawing inputs.
 	Numeric *CornerNumeric `json:"numeric,omitempty"`
 	// Bound lists what a binding drives at run time and what the solver took for it, and any value
@@ -149,10 +173,23 @@ type CornerBinding struct {
 // CornerRects is one case: only the widgets whose rectangles it changes.
 type CornerRects map[string][4]float64
 
-// CornerIconBoxes are the held (active) and the away icon box for one sprite index.
+// CornerIconBoxes are the held (active) icon box and the stowed silhouette's box (the fill quad
+// `@3c4b57` in the inactive state `75380a`) for one sprite index: Away is slot B stowed (A in
+// hand), AwayA slot A stowed (B in hand), written only when it differs from Away. Each pair comes
+// from one solve.
 type CornerIconBoxes struct {
-	Active [4]float64 `json:"active"`
-	Away   [4]float64 `json:"away"`
+	Active [4]float64  `json:"active"`
+	Away   [4]float64  `json:"away"`
+	AwayA  *[4]float64 `json:"awayA,omitempty"`
+}
+
+// CornerSlotCase is one weapon slot case from one solve with per-instance inputs: per widget, what
+// differs from the base (rectangle, own opacity after states, settled opacity, hidden at rest).
+type CornerSlotCase struct {
+	Rects   CornerRects        `json:"rects"`
+	Opacity map[string]float64 `json:"opacity"`
+	Settled map[string]float64 `json:"settled"`
+	Hidden  map[string]bool    `json:"hidden"`
 }
 
 // CornerCases are the case groups; abilities and cradle are independent (no widget in both).
@@ -160,6 +197,10 @@ type CornerCases struct {
 	Abilities map[string]CornerRects     `json:"abilities"`
 	Cradle    map[string]CornerRects     `json:"cradle"`
 	Icons     map[string]CornerIconBoxes `json:"icons"`
+	// Slots are the weapon slot cases: `a` (A in hand, B empty), `a+b` (A in hand, B stowed),
+	// `b+a` (B in hand, A stowed), `d` (D in hand, A and B faded out). The digits cases hold every
+	// instance's numeric displays, so they serve whichever slot is in hand.
+	Slots map[string]CornerSlotCase `json:"slots"`
 	// Digits are the glyph cells of each `ammo:` cradle case (same keys).
 	Digits map[string]CornerGlyphCells `json:"digits"`
 }
@@ -169,6 +210,8 @@ type CornerLayout struct {
 	Warp    string                  `json:"warp"`
 	Solver  string                  `json:"solver"`
 	Widgets map[string]CornerWidget `json:"widgets"`
+	// SlotInstances are the weapon slots' instance ids (CornerWidget.Instance) by slot: a, b, d.
+	SlotInstances map[string]string `json:"slotInstances"`
 	Cases   CornerCases             `json:"cases"`
 	// DigitGroups name the numeric displays of each count; Notes the INFERRED inputs.
 	DigitGroups CornerDigitGroups `json:"digitGroups"`
@@ -362,7 +405,8 @@ func cornerWidgetsOf(f cornerFlat) map[string]CornerWidget {
 	out := map[string]CornerWidget{}
 	for _, k := range f.order {
 		r := f.recs[k]
-		w := CornerWidget{Name: r.Name, Type: r.Type, Rect: r.Rect, Anchor: r.Anchor.Align, Opacity: r.Opacity, Parent: r.Parent, Bitmap: r.Bitmap}
+		w := CornerWidget{Name: r.Name, Type: r.Type, Rect: r.Rect, Anchor: r.Anchor.Align, Opacity: r.Opacity, Parent: r.Parent, Bitmap: r.Bitmap,
+			Settled: r.SettledOpacity, Hidden: r.SettledOpacity == 0, Instance: r.Instance}
 		if r.Text != nil {
 			w.Text = &CornerText{Size: r.Text.Size, Tracking: r.Text.Tracking, ScaleX: r.Text.ScaleX, Justify: r.Text.Justify}
 		}
@@ -614,9 +658,68 @@ type cornerSolve struct {
 // cornerSolver solves the corner's tree with the given extra options.
 type cornerSolver func(o cornerSolve) (cornerFlat, error)
 
+// rectIn is the rectangle of the record with the local id in the instance (first in tree order).
+func (f cornerFlat) rectIn(instance, local string) ([4]float64, bool) {
+	for _, k := range f.order {
+		if r := f.recs[k]; r.Instance == instance && r.Local == local {
+			return r.Rect, true
+		}
+	}
+	return [4]float64{}, false
+}
+
+// slotSolves are the weapon slot cases' per-instance inputs (Library hud-layout.md 5.7, 5.9): the
+// stowed slot takes the inactive state `75380a`; an empty slot's IsWeaponSlotEmpty hides `@2b62e3`;
+// D in hand takes the cradle's `@2d003d` and A and B are not active.
+func slotSolves() map[string]cornerSolve {
+	a, b := cornerSlotHosts["a"], cornerSlotHosts["b"]
+	return map[string]cornerSolve{
+		"a":   {sets: append(append([]string(nil), cornerSets...), b+"/"+slotEmptyHidden)},
+		"a+b": {states: []string{b + "/" + stateSlotAway}},
+		"b+a": {states: []string{a + "/" + stateSlotAway}},
+		"d":   {states: []string{stateDActive, a + "/" + stateSlotAway, b + "/" + stateSlotAway}},
+	}
+}
+
+// slotCases solves each weapon slot case once and lists, per widget, what differs from base. Every
+// slot instance must be named.
+func slotCases(solve cornerSolver, base cornerFlat, slots map[string]string) (map[string]CornerSlotCase, error) {
+	for _, s := range []string{"a", "b", "d"} {
+		if _, ok := slots[s]; !ok {
+			return nil, fmt.Errorf("weapon slot %s (@%s) has no instance", s, cornerSlotHosts[s])
+		}
+	}
+	out := map[string]CornerSlotCase{}
+	for key, o := range slotSolves() {
+		f, err := solve(o)
+		if err != nil {
+			return nil, fmt.Errorf("slot case %s: %w", key, err)
+		}
+		c := CornerSlotCase{Rects: rectsDiff(base.rects(), f.rects()), Opacity: map[string]float64{}, Settled: map[string]float64{}, Hidden: map[string]bool{}}
+		for id, r := range f.recs {
+			b, ok := base.recs[id]
+			if !ok {
+				continue
+			}
+			if r.Opacity != b.Opacity {
+				c.Opacity[id] = r.Opacity
+			}
+			if r.SettledOpacity != b.SettledOpacity {
+				c.Settled[id] = r.SettledOpacity
+			}
+			if h := r.SettledOpacity == 0; h != (b.SettledOpacity == 0) {
+				c.Hidden[id] = h
+			}
+		}
+		out[key] = c
+	}
+	return out, nil
+}
+
 // buildCornerRecord solves every case and writes the record. frames is the icon atlas's frame
-// count; images a bitmap's image count (0 when unknown).
-func buildCornerRecord(solve cornerSolver, frames int, images func(bitmap string) int) (CornerLayout, error) {
+// count; images a bitmap's image count (0 when unknown); slots the weapon slots' instance ids (a,
+// b, d: CuiLayoutRecord.Instance).
+func buildCornerRecord(solve cornerSolver, frames int, images func(bitmap string) int, slots map[string]string) (CornerLayout, error) {
 	full, err := solve(cornerSolve{})
 	if err != nil {
 		return CornerLayout{}, err
@@ -642,25 +745,41 @@ func buildCornerRecord(solve cornerSolver, frames int, images func(bitmap string
 	if err := ammoCases(solve, full, out.Cases.Cradle, out.Cases.Digits); err != nil {
 		return CornerLayout{}, err
 	}
+	if out.Cases.Slots, err = slotCases(solve, full, slots); err != nil {
+		return CornerLayout{}, err
+	}
+	out.SlotInstances = slots
+	stowedB := []string{cornerSlotHosts["b"] + "/" + stateSlotAway}
+	stowedA := []string{cornerSlotHosts["a"] + "/" + stateSlotAway}
 	for k := 0; k < frames; k++ {
 		sprites := make([]string, len(cornerIconQuads))
 		for i, q := range cornerIconQuads {
 			sprites[i] = fmt.Sprintf("%s=%08x:%d", q, cornerIconFill, k)
 		}
 		var box CornerIconBoxes
-		for _, st := range []struct {
-			state string
-			into  *[4]float64
-		}{{stateSlotActive, &box.Active}, {stateSlotAway, &box.Away}} {
-			f, err := solve(cornerSolve{states: []string{st.state}, sprites: sprites})
-			if err != nil {
-				return CornerLayout{}, fmt.Errorf("icon %d state %s: %w", k, st.state, err)
-			}
-			r, ok := f.firstRect("@" + cornerIconQuads[0])
-			if !ok {
-				return CornerLayout{}, fmt.Errorf("icon quad @%s not in the corner", cornerIconQuads[0])
-			}
-			*st.into = r
+		// One solve: A in hand (its icon box), B stowed (its fill silhouette's box).
+		f, err := solve(cornerSolve{states: stowedB, sprites: sprites})
+		if err != nil {
+			return CornerLayout{}, fmt.Errorf("icon %d, B stowed: %w", k, err)
+		}
+		var ok bool
+		if box.Active, ok = f.rectIn(slots["a"], "@"+cornerIconQuads[0]); !ok {
+			return CornerLayout{}, fmt.Errorf("icon quad @%s not in slot A (%s)", cornerIconQuads[0], slots["a"])
+		}
+		if box.Away, ok = f.rectIn(slots["b"], "@"+slotFill); !ok {
+			return CornerLayout{}, fmt.Errorf("fill quad @%s not in slot B (%s)", slotFill, slots["b"])
+		}
+		// One solve: B in hand, A stowed.
+		g, err := solve(cornerSolve{states: stowedA, sprites: sprites})
+		if err != nil {
+			return CornerLayout{}, fmt.Errorf("icon %d, A stowed: %w", k, err)
+		}
+		awayA, ok := g.rectIn(slots["a"], "@"+slotFill)
+		if !ok {
+			return CornerLayout{}, fmt.Errorf("fill quad @%s not in slot A (%s)", slotFill, slots["a"])
+		}
+		if awayA != box.Away {
+			box.AwayA = &awayA
 		}
 		out.Cases.Icons[fmt.Sprint(k)] = box
 	}
@@ -710,7 +829,7 @@ func buildCornerLayout(ix *tagIndex, extract func(uint32) ([]byte, error)) (Corn
 		n, _ := count(uint32(id))
 		return n
 	}
-	rec, err := buildCornerRecord(solveCornerWith(tree, screens, size, count, cornerFonts(ix)), frames, images)
+	rec, err := buildCornerRecord(solveCornerWith(tree, screens, size, count, cornerFonts(ix)), frames, images, cornerSlotInstances(tree))
 	if err != nil {
 		return CornerLayout{}, err
 	}
@@ -728,6 +847,26 @@ func buildCornerLayout(ix *tagIndex, extract func(uint32) ([]byte, error)) (Corn
 		return CornerLayout{}, err
 	}
 	return rec, nil
+}
+
+// cornerCradleScreen is the cradle screen whose bindings target the weapon slots.
+const cornerCradleScreen = 0x869eb7e0
+
+// cornerSlotInstances names the weapon slots' instances (the solver's composed root ids) by the
+// ids the cradle's bindings target (cornerSlotHosts).
+func cornerSlotInstances(tree himap.CuiTree) map[string]string {
+	out := map[string]string{}
+	for _, r := range himap.CuiLayoutInstances(tree) {
+		if r.HostScreen != cornerCradleScreen {
+			continue
+		}
+		for s, h := range cornerSlotHosts {
+			if r.Host == h {
+				out[s] = r.ID
+			}
+		}
+	}
+	return out
 }
 
 // cornerFonts indexes the install's font tags by the typeface string id a CUI text names (the
@@ -791,8 +930,9 @@ func solveCornerWith(tree himap.CuiTree, screens map[uint32]himap.CuiScreen, siz
 		if sets == nil {
 			sets = cornerSets
 		}
+		states := append(append([]string(nil), cornerRestStates...), o.states...)
 		l, err := himap.SolveCuiLayout(tree, screens, himap.CuiLayoutOptions{CanvasW: 3840, CanvasH: 2160,
-			States: o.states, Sets: sets, Sprites: o.sprites, Items: items, Texts: texts, BitmapSize: size, BitmapCount: count, Font: font})
+			States: states, Sets: sets, Sprites: o.sprites, Items: items, Texts: texts, BitmapSize: size, BitmapCount: count, Font: font})
 		if err != nil {
 			return cornerFlat{}, err
 		}

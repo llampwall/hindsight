@@ -216,6 +216,93 @@ func TestCornerDigitsFromGame(t *testing.T) {
 	t.Logf("digit bitmaps served: %v; %d cradle cases", cornerDigitBitmaps(rec), len(rec.Cases.Cradle))
 }
 
+// TestCornerStowedFromGame solves the two-weapon cases from the real tags with per-instance inputs
+// (VK78 sprite 2 on every quad; Library docs/libtool.md "One instance at a time"): A in hand and B
+// stowed puts B's fill silhouette `@3c4b57` at 1578.9..1663.9 x 895.8..924.9 at 1920 x 1080 under
+// warp fe55f816 with settled opacity 0.825 (0.75 x the cradle's 1.1); B in hand and A stowed puts
+// A's at the same box (A and B are overlaid in the layout container `@d359bf`, hud-layout.md 5.3).
+// The pickup flash `@30244a` settles hidden at rest (WeaponPickedUp 0, state `@2ec84c`).
+func TestCornerStowedFromGame(t *testing.T) {
+	r := NewTagReader()
+	extract := func(id uint32) ([]byte, error) { return r.Tag(id) }
+	warps, err := readHudWarpsFrom(extract)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := warps[weaponCornerWarp]
+	w := himap.CuiWarp{Scale: p.Scale, Center: p.Center, Offset: p.Offset, TessellationX: p.Tess[0], TessellationY: p.Tess[1],
+		Descale: p.Descale, Enabled: p.Enabled}.AtAspect(1920.0 / 1080.0)
+	box := func(c [4]float64) [4]float64 {
+		_, b := w.WarpQuad(c[0]/2, c[1]/2, c[2]/2, c[3]/2, 1920, 1080)
+		return b
+	}
+	tree, screens, err := expandCuiTree(weaponCornerScreen, extract)
+	if err != nil {
+		t.Fatal(err)
+	}
+	size := func(id uint32, frame int) (float64, float64, bool) {
+		if im, _, _, ok := atlasImageInfo(r.ix, id, frame); ok && id == cornerIconFill {
+			return float64(im.W), float64(im.H), true
+		}
+		bw, bh, err := bitmapSizeOf(r.ix, id)
+		return float64(bw), float64(bh), err == nil
+	}
+	slots := cornerSlotInstances(tree)
+	if len(slots) != 3 {
+		t.Fatalf("slot instances = %v", slots)
+	}
+	t.Logf("slot instances: %v", slots)
+	var sprites []string
+	for _, q := range cornerIconQuads {
+		sprites = append(sprites, fmt.Sprintf("%s=%08x:2", q, cornerIconFill))
+	}
+	solve := solveCornerWith(tree, screens, size, nil, cornerFonts(r.ix))
+	fillOf := func(f cornerFlat, inst string) ([4]float64, float64) {
+		for _, k := range f.order {
+			if rc := f.recs[k]; rc.Instance == inst && rc.Local == "@"+slotFill {
+				return box(rc.Rect), rc.SettledOpacity
+			}
+		}
+		t.Fatalf("no fill quad in instance %s", inst)
+		return [4]float64{}, 0
+	}
+	near := func(what string, got, want float64) {
+		if math.Abs(got-want) > 0.5 {
+			t.Errorf("%s = %.2f, want %.1f", what, got, want)
+		} else {
+			t.Logf("%s = %.2f (reference %.1f)", what, got, want)
+		}
+	}
+	ab, err := solve(cornerSolve{states: slotSolves()["a+b"].states, sprites: sprites})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, op := fillOf(ab, slots["b"])
+	near("B stowed x0", b[0], 1578.9)
+	near("B stowed x1", b[0]+b[2], 1663.9)
+	near("B stowed y0", b[1], 895.8)
+	near("B stowed y1", b[1]+b[3], 924.9)
+	if math.Abs(op-0.825) > 1e-6 {
+		t.Errorf("B stowed settled opacity = %v, want 0.825", op)
+	}
+	ba, err := solve(cornerSolve{states: slotSolves()["b+a"].states, sprites: sprites})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, opA := fillOf(ba, slots["a"])
+	for i, n := range []string{"x0", "y0", "w", "h"} {
+		near("A stowed "+n, a[i], b[i])
+	}
+	if math.Abs(opA-0.825) > 1e-6 {
+		t.Errorf("A stowed settled opacity = %v, want 0.825", opA)
+	}
+	for _, k := range ab.order {
+		if rc := ab.recs[k]; rc.Local == "@30244a" && rc.SettledOpacity != 0 {
+			t.Errorf("pickup flash %s settles at %v at rest, want 0", k, rc.SettledOpacity)
+		}
+	}
+}
+
 // TestCornerLayoutSample builds the real record with its strings and writes its `layout` block
 // (layout numbers, ids and the screens' own element values: no art) to web/test-output/, the source
 // of the page's test fixture web/src/features/match-replay/model/weaponCornerLayout.sample.json.
