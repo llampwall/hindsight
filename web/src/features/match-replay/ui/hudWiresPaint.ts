@@ -15,7 +15,7 @@ import { HUD_WIRES_GROUPS, HUD_WIRES_REGION, HUD_WIRES_SCREEN, HUD_WIRES_URL, pa
 import { hudScreenPart, servedBitmapSize } from '../model/reticleScreens'
 import { screenLightQuads, type ShieldLightQuad, type TwoToneProgram } from '../model/shieldScreen'
 import { hudWarpGpuInfo, paintWarpedGpu } from './hudWarpGpu'
-import { CPU_2D, paintWarped, paintWarpedCpu } from './hudWarpPaint'
+import { CPU_2D, paintWarpedCpu } from './hudWarpPaint'
 import { ensureReticleImages, reticleImage } from './reticleImages'
 import { bitmapPixels } from './slotBackdropPaint'
 
@@ -165,9 +165,14 @@ export function prepareHudWires(vw: number, vh: number, dpr: number): Promise<HT
     const canvas = document.createElement('canvas')
     canvas.width = Math.round(vw * dpr)
     canvas.height = Math.round(vh * dpr)
-    const ctx = canvas.getContext('2d')
+    // The kept canvas is a CPU one, and the GPU warp's pixels are read back into it now: it was a
+    // GPU canvas taking the warp context's shared drawing buffer by drawImage, and on a second PC it
+    // later held 96% (0, 255, 0, 60) (red in another run) while the same flat warped again by either
+    // path was right (`window.__it3dHudWires`, 2026-12-24): what the copy took was the buffer after
+    // the context had moved on, not this warp. Read back here, the canvas holds this warp only.
+    const ctx = canvas.getContext('2d', CPU_2D)
     if (!ctx) return null
-    paintWarped(ctx, src, HUD_WIRES_REGION, HUD_WARP_SHIELD, vw, vh, dpr)
+    if (!paintWarpedGpu(ctx, src, HUD_WIRES_REGION, HUD_WARP_SHIELD, vw, vh, dpr, 1, true)) paintWarpedCpu(ctx, src, HUD_WIRES_REGION, HUD_WARP_SHIELD, vw, vh, dpr)
     warped.delete(key)
     warped.set(key, canvas)
     while (warped.size > WARPED_KEEP) warped.delete(warped.keys().next().value as string)
