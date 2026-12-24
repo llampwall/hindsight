@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeAll, expect, it, vi } from 'vitest'
 import { testReplayDoc } from '../features/match-replay/test/testDoc'
 import { ReplayViewer } from './MatchViewScreen'
+import { framesPerSecond } from '../lib/replay/replayLogic'
+import { frameAt } from './scrubMath'
+import { GLIDE_TUNING } from './scrubMotion'
 
 vi.mock('../features/match-replay/ui/Replay3DView', () => ({ Replay3DView: () => <div>3D view</div> }))
 vi.mock('./useVariantLayer', () => ({ useVariantLayer: () => null, useVariantSource: () => ({ path: null, pending: false }) }))
@@ -25,6 +28,79 @@ it('offers Render video and Export film on the match view, beside each other', (
   expect(renderVideo).toBeTruthy()
   expect(exportFilm).toBeTruthy()
   expect([...renderVideo.parentElement!.children].indexOf(renderVideo) + 1).toBe([...renderVideo.parentElement!.children].indexOf(exportFilm))
+})
+
+/** The viewer on a paused film, its timeline 200 px wide. */
+function pausedViewer(frameCount = 600) {
+  const doc = testReplayDoc({ frameCount })
+  const { container } = render(<ReplayViewer matchId="test" doc={doc} onBack={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+  const bar = container.querySelector('.bc-scrub')!
+  vi.spyOn(bar, 'getBoundingClientRect').mockReturnValue({
+    left: 0, top: 0, width: 200, height: 18, right: 200, bottom: 18, x: 0, y: 0, toJSON: () => ({}),
+  } as DOMRect)
+  return { doc, bar }
+}
+const now = () => window.__it3dPlayer!.now()
+
+it('a click on the timeline of a paused film plays there and stays paused at the spot', async () => {
+  const { doc, bar } = pausedViewer()
+  const target = frameAt(0.5, doc.frameCount)
+  fireEvent.pointerDown(bar, { clientX: 100 })
+  expect(now().frame).toBeLessThan(target) // it does not jump
+  await waitFor(() => expect(now().frame).toBe(target), { timeout: 5000 })
+  expect(now().playing).toBe(false)
+  expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument()
+})
+
+it("a tool's seek is exact at once, and the glide it interrupts never moves the film again", async () => {
+  const { doc, bar } = pausedViewer()
+  fireEvent.pointerDown(bar, { clientX: 20 })
+  expect(now().frame).toBeLessThan(frameAt(0.1, doc.frameCount))
+  act(() => window.__it3dPlayer!.seek(0))
+  expect(now().frame).toBe(0)
+  await act(() => new Promise((done) => setTimeout(done, 100)))
+  expect(now().frame).toBe(0)
+  // The page's own cut (a right-click here) is exact as well.
+  fireEvent.contextMenu(bar, { clientX: 100 })
+  expect(now().frame).toBe(frameAt(0.5, doc.frameCount))
+})
+
+it('a click far down the timeline cuts there at once', () => {
+  const { doc, bar } = pausedViewer(20_000)
+  const target = frameAt(0.5, doc.frameCount)
+  expect(target).toBeGreaterThan(2 * GLIDE_TUNING.capX * framesPerSecond(doc))
+  fireEvent.pointerDown(bar, { clientX: 100 })
+  expect(now().frame).toBe(target)
+  expect(now().playing).toBe(false)
+})
+
+it('L plays and then runs faster, K stops it there and plays again, J runs back', async () => {
+  const { bar } = pausedViewer(20_000)
+  fireEvent.contextMenu(bar, { clientX: 100 })
+  const start = now().frame
+  const badge = () => document.querySelector('.bc-scrub-rate')?.textContent
+  fireEvent.keyDown(document.body, { key: 'l' })
+  expect(now().playing).toBe(true)
+  fireEvent.keyDown(document.body, { key: 'l' })
+  fireEvent.keyDown(document.body, { key: 'l' })
+  await waitFor(() => expect(badge()).toBe('4x ▶▶'))
+  await waitFor(() => expect(now().frame).toBeGreaterThan(start))
+  fireEvent.keyDown(document.body, { key: 'k' })
+  const stopped = now().frame
+  expect(now().playing).toBe(false)
+  expect(badge()).toBeUndefined()
+  await act(() => new Promise((done) => setTimeout(done, 80)))
+  expect(now().frame).toBe(stopped)
+  fireEvent.keyDown(document.body, { key: 'k' })
+  expect(now().playing).toBe(true)
+  fireEvent.keyDown(document.body, { key: 'k' })
+  expect(now().playing).toBe(false)
+  const from = now().frame
+  fireEvent.keyDown(document.body, { key: 'j' })
+  await waitFor(() => expect(badge()).toBe('◀◀ 1x'))
+  await waitFor(() => expect(now().frame).toBeLessThan(from))
+  fireEvent.keyDown(document.body, { key: 'k' })
 })
 
 it('uses a full-window viewer and requests fullscreen on that container', () => {

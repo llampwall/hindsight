@@ -48,10 +48,39 @@ it('steps to the previous and next event with [ and ]', () => {
   expect(stepEvent.mock.calls).toEqual([[-1], [1]])
   unmount()
 })
+
+it('J and L shuttle and K stops, once per press however long it is held; the arrows still seek', () => {
+  const h = handlers({ shuttle: vi.fn(), stop: vi.fn() })
+  const { unmount } = renderHook(() => useReplayShortcuts(h))
+  for (const key of ['j', 'L', 'l', 'k']) press(key)
+  for (const key of ['j', 'k', 'l']) {
+    const held = new KeyboardEvent('keydown', { key, repeat: true, bubbles: true, cancelable: true })
+    window.dispatchEvent(held)
+    expect(held.defaultPrevented).toBe(true)
+  }
+  expect(vi.mocked(h.shuttle!).mock.calls).toEqual([[-1], [1], [1]])
+  expect(h.stop).toHaveBeenCalledTimes(1)
+  expect(h.togglePlay).not.toHaveBeenCalled()
+  press('ArrowLeft'); press('ArrowRight')
+  expect(vi.mocked(h.seekBy).mock.calls).toEqual([[-10], [10]])
+  unmount()
+})
+
+it('without a shuttle J and L seek like the arrows and K toggles', () => {
+  const h = handlers()
+  const { unmount } = renderHook(() => useReplayShortcuts(h))
+  press('j'); press('l'); press('k')
+  expect(vi.mocked(h.seekBy).mock.calls).toEqual([[-10], [10]])
+  expect(h.togglePlay).toHaveBeenCalledTimes(1)
+  unmount()
+})
+
 it('lists every key the player listens to, generated from its table', () => {
   const find = (does: string) => REPLAY_SHORTCUT_LIST.find((s) => s.does === does)?.keys
-  expect(find('Play / pause')).toEqual(['Space', 'K'])
-  expect(find('Back 10 seconds')).toEqual(['Left', 'J'])
+  expect(find('Play / pause')).toEqual(['Space'])
+  expect(find('Stop, or play when stopped')).toEqual(['K'])
+  expect(find('Back 10 seconds')).toEqual(['Left'])
+  expect(REPLAY_SHORTCUT_LIST.filter((s) => /16x/.test(s.does)).map((s) => s.keys)).toEqual([['J'], ['L']])
   expect(find('Orbit camera')).toEqual(['4'])
   expect(find('Scoreboard')).toEqual(['Tab (hold)'])
   // Each listed single key really does something: pressing it calls a handler.

@@ -48,6 +48,7 @@ import { ReplayScoreboardOverlay } from '../features/match-replay/ui/ReplayScore
 import { useCameraChoice } from './useCameraChoice'
 import { usePlayerChromeInsets } from './usePlayerChromeInsets'
 import { usePlayerMarks } from './usePlayerMarks'
+import { useScrubMotion } from './useScrubMotion'
 import { useTimelineMarks } from './useTimelineMarks'
 import { followingLabel, frameEventSpec, useEventFollow, type ReachVia } from './useEventFollow'
 import { labelOf, objectOf } from './eventFinder'
@@ -210,7 +211,6 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
   // render would dispose and rebuild the beds at every re-render of this screen.
   const ambience = useMemo(() => ({ layoutUrl: ambienceLayoutUrl(matchId), fileUrl: (file: string) => ambienceFileUrl(matchId, file) }), [matchId])
   const sound = useReplaySound(doc, replayContext.kills, speed, { allegiance: identity.allegiance, endMatch, locale: 'en', followed: camera.followed, medals: replayContext.medals, match: replayContext.announcerMatch, ambience, modeCategory: replayContext.context?.header.mode_category ?? null })
-  useEffect(() => sound.setTransportPlaying(playing), [playing, sound.setTransportPlaying])
   const exportCanvasRef = useRef<HTMLCanvasElement>(null)
   const exportLayout = useExportLayout()
   const exportScene = useReplay3DExport()
@@ -239,34 +239,62 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
   // tick moves the camera script on, and a frame still being drawn on the draw thread took that time.
   const exporting = !!capture.videoExport && isExportBusy(capture.videoExport.state)
 
+  // A hand's click or drag on the timeline and the arrow keys play the picture quickly to their
+  // target (`useScrubMotion`; a click or key seek too far for that cuts), and J and L shuttle; every seek the page or a tool makes stays exact and ends a glide.
+  // While one runs it owns the frame: the playback loop and the sound stand down, and `playing`
+  // says what the film does once it lands.
+  const motion = useScrubMotion({ frameCount: doc.frameCount, fps, frameRef, setFrame, playing, setPlaying, soundSeek: sound.seek, still: exporting })
+  const { glideTo, seekTo, shuttle, cancel: cancelMotion, heading } = motion
+  const transportRunning = playing && !motion.active
+  const glide = useMemo(() => ({ target: motion.target, rate: motion.rate, to: glideTo, seek: seekTo }), [motion.target, motion.rate, glideTo, seekTo])
+  useEffect(() => sound.setTransportPlaying(transportRunning), [transportRunning, sound.setTransportPlaying])
+
   const stepFrames = useCallback(
     (delta: number) => {
-      // The user's own seeks stop a playing camera script (seekBy and restart run through here).
+      cancelMotion()
+      // The user's own seeks stop a playing camera script (restart runs through here).
       if (scriptPlayback() !== null) stopScript()
       const next = Math.min(doc.frameCount - 1, Math.max(0, frameRef.current + delta))
       frameRef.current = next
       sound.seek(next * 1000 / fps)
       setFrame(Math.round(next))
     },
-    [doc.frameCount, fps, sound.seek],
+    [doc.frameCount, fps, sound.seek, cancelMotion],
   )
   // showFrame moves the film to a frame WITHOUT stopping a playing script: the camera script's
   // preview/playback drives the camera here, so a script must keep its own set time.
   const showFrame = useCallback((f: number) => {
+    cancelMotion()
     frameRef.current = f
     sound.seek(f * 1000 / fps)
     setFrame(Math.round(f))
-  }, [fps, sound.seek])
-  const seekBy = useCallback((seconds: number) => stepFrames(seconds * fps), [stepFrames, fps])
+  }, [fps, sound.seek, cancelMotion])
+  // The arrows count from where the picture is headed, so quick presses add up.
+  const seekBy = useCallback((seconds: number) => seekTo(heading() + seconds * fps), [seekTo, heading, fps])
   const togglePlay = useCallback(() => {
     if (held) return
+    // Play or pause where the picture is now: a glide ends here.
+    cancelMotion()
     // Pressing play again with a script at its end restarts the script from its first key.
     if (!playing && !exporting) {
       const script = scriptPlayback()
       if (script !== null && script.sMs >= script.clock.lengthMs) setScriptPlaybackTime(script.clock.startMs)
     }
     sound.wake(); if (!playing && atPlaybackStart(frameRef.current, startFrame)) sound.intro(); setPlaying((p) => !p)
-  }, [held, playing, exporting, startFrame, sound.wake, sound.intro])
+  }, [held, playing, exporting, startFrame, sound.wake, sound.intro, cancelMotion])
+  // J and L: the shuttle. L on a stopped film is an ordinary play, with all that a play does.
+  const shuttleBy = useCallback((dir: -1 | 1) => {
+    if (held) return
+    if (dir === 1 && !playing && !motion.active) { togglePlay(); return }
+    sound.wake()
+    shuttle(dir)
+  }, [held, playing, motion.active, togglePlay, sound.wake, shuttle])
+  // K: stops a moving picture where it is, and plays a stopped one.
+  const stopOrPlay = useCallback(() => {
+    if (!playing && !motion.active) { togglePlay(); return }
+    cancelMotion()
+    setPlaying(false)
+  }, [playing, motion.active, togglePlay, cancelMotion])
   useEffect(() => {
     if (!countdownTickRef) return
     countdownTickRef.current = sound.countdownTick
@@ -426,15 +454,18 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
   }, [camera])
 
   // The playback loop lives here (it did in the old PlaybackBar).
-  usePlaybackLoop({ doc, playing: playing && !exporting, speed, fps, frameRef, setFrame, setPlaying, tick: sound.tick, seek: sound.seek, onEnded: sound.endMatch })
+  usePlaybackLoop({ doc, playing: transportRunning && !exporting, speed, fps, frameRef, setFrame, setPlaying, tick: sound.tick, seek: sound.seek, onEnded: sound.endMatch })
 
+  // The page's exact seek: the film is at `next` when this returns (a mark's click, a step to an
+  // event and a tool's reach read the frame right after). The bar's own click and drag glide.
   const onScrub = useCallback((next: number) => {
+    cancelMotion()
     // The user's own scrub stops a playing camera script.
     if (scriptPlayback() !== null) stopScript()
     frameRef.current = next
     sound.seek(next * 1000 / fps)
     setFrame(next)
-  }, [frameRef, sound.seek, fps])
+  }, [frameRef, sound.seek, fps, cancelMotion])
   const { enabled: followEnabled, began: followBegan } = follow
   const frameReached = useCallback((event: PlayerEvent, via: ReachVia) => {
     const spec = frameEventSpec({ follow: followEnabled, via, view, player: camera.player, ledger: timeline.ledger }, event)
@@ -766,6 +797,8 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
     toggleView,
     setCameraMode: view === '3d' ? userSetCameraMode : undefined,
     stepEvent: marks.stepEvent,
+    shuttle: shuttleBy,
+    stop: stopOrPlay,
     skipSeconds: SKIP_SECONDS,
     enabled: !held,
   })
@@ -956,6 +989,7 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
           view={view}
           onSetView={setView}
           onScrub={onScrub}
+          glide={glide}
           onToggleScoreboard={() => setScoreboard(!scoreboardHeld)}
           scoreboardOn={scoreboardHeld}
           onToggleSettings={() => togglePanel('settings')}

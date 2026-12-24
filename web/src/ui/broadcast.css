@@ -654,8 +654,8 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
   clip-path: polygon(0 0, 100% 0, 100% 77%, 58% 77%, 50% 100%, 42% 77%, 0 77%); pointer-events: none; z-index: 3;
   font-stretch: 75%; font-size: 19px; font-weight: 700; line-height: 1; letter-spacing: 0.02em; font-variant-numeric: tabular-nums; }
 .bc-tl-tab-grip { width: 6px; height: 11px; background: repeating-linear-gradient(90deg, var(--air-ink) 0 2px, transparent 2px 4px); }
-/* Broadcast: where a glide is headed (a dashed box), and the speed the picture runs at over the
-   head while it glides or shuttles (`useBroadcastMotion`). */
+/* Where a glide is headed (a dashed box), and the speed the picture runs at over the head while it
+   glides (`useScrubMotion`). */
 .bc-scrub-ghost { position: absolute; top: 3px; width: 11px; height: 21px; margin-left: -5px; border: 2px dashed var(--air); border-radius: 3px; pointer-events: none; }
 .bc-scrub-rate { position: absolute; top: -20px; transform: translateX(-50%); padding: 3px 6px; border-radius: 3px; background: var(--air); color: var(--air-ink, #000); font-size: 12px; font-weight: 700; letter-spacing: 0.04em; white-space: nowrap; font-variant-numeric: tabular-nums; pointer-events: none; z-index: 2; }
 

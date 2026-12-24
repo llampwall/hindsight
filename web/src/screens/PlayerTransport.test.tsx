@@ -319,6 +319,78 @@ it('seeks to the lead frame of a clicked mark without a track seek', () => {
   expect(onScrub).toHaveBeenCalledWith(leadFrame(20_000, framesPerSecond(doc), doc.frameCount))
 })
 
+const glideStub = () => ({ target: createFrameStore(-1), rate: createFrameStore(0), to: vi.fn(), seek: vi.fn() })
+const barAt200 = (bar: Element) => vi.spyOn(bar, 'getBoundingClientRect').mockReturnValue({
+  left: 0, top: 0, width: 200, height: 18, right: 200, bottom: 18, x: 0, y: 0, toJSON: () => ({}),
+} as DOMRect)
+
+it('a click on the scrub bar seeks by hand and a drag glides', () => {
+  const onScrub = vi.fn()
+  const glide = glideStub()
+  const { doc, utils } = renderTransport({ onScrub, glide })
+  const bar = utils.container.querySelector('.bc-scrub')!
+  barAt200(bar)
+  ;(bar as HTMLElement).setPointerCapture = vi.fn()
+  fireEvent.pointerDown(bar, { clientX: 100 })
+  fireEvent.pointerMove(bar, { clientX: 150 })
+  expect(glide.seek.mock.calls).toEqual([[frameAt(0.5, doc.frameCount)]])
+  expect(glide.to.mock.calls).toEqual([[frameAt(0.75, doc.frameCount)]])
+  expect(onScrub).not.toHaveBeenCalled()
+})
+
+it('a right-click on the scrub bar cuts there and never starts a glide', () => {
+  const onScrub = vi.fn()
+  const glide = glideStub()
+  const { doc, utils } = renderTransport({ onScrub, glide })
+  const bar = utils.container.querySelector('.bc-scrub')!
+  barAt200(bar)
+  fireEvent.pointerDown(bar, { clientX: 50, button: 2 })
+  const menu = fireEvent.contextMenu(bar, { clientX: 50 })
+  expect(menu).toBe(false) // the browser's menu is suppressed
+  expect(glide.to).not.toHaveBeenCalled()
+  expect(glide.seek).not.toHaveBeenCalled()
+  expect(onScrub).toHaveBeenCalledWith(frameAt(0.25, doc.frameCount))
+})
+
+it('a double-click or a Shift+click on the scrub bar cuts there', () => {
+  const onScrub = vi.fn()
+  const glide = glideStub()
+  const { doc, utils } = renderTransport({ onScrub, glide })
+  const bar = utils.container.querySelector('.bc-scrub')!
+  barAt200(bar)
+  fireEvent.doubleClick(bar, { clientX: 150 })
+  expect(onScrub).toHaveBeenLastCalledWith(frameAt(0.75, doc.frameCount))
+  fireEvent.pointerDown(bar, { clientX: 50, shiftKey: true })
+  expect(onScrub).toHaveBeenLastCalledWith(frameAt(0.25, doc.frameCount))
+  expect(glide.to).not.toHaveBeenCalled()
+  expect(glide.seek).not.toHaveBeenCalled()
+})
+
+it("a click, a right-click and a Shift+click on a mark all cut to the mark's lead frame", () => {
+  const onScrub = vi.fn()
+  const glide = glideStub()
+  const doc = testReplayDoc()
+  renderTransport({ onScrub, glide, events: playerEvents('A', markKills, markMedals, markName) })
+  const kill = screen.getByRole('button', { name: /^Kill: Bravo \(BR75\)/ })
+  fireEvent.click(kill)
+  fireEvent.contextMenu(kill)
+  fireEvent.click(kill, { shiftKey: true })
+  expect(glide.to).not.toHaveBeenCalled()
+  expect(glide.seek).not.toHaveBeenCalled()
+  expect(onScrub.mock.calls).toEqual(Array(3).fill([leadFrame(20_000, framesPerSecond(doc), doc.frameCount)]))
+})
+
+it('a glide shows its ghost head and its speed, and both go when it ends', () => {
+  const glide = glideStub()
+  const { doc, utils } = renderTransport({ glide })
+  expect(utils.container.querySelector('.bc-scrub-ghost, .bc-scrub-rate')).toBeNull()
+  act(() => { glide.target.set(doc.frameCount - 1); glide.rate.set(16) })
+  expect(utils.container.querySelector<HTMLElement>('.bc-scrub-ghost')!.style.left).toBe('100%')
+  expect(utils.container.querySelector('.bc-scrub-rate')!.textContent).toBe('16x ▶▶')
+  act(() => { glide.target.set(-1); glide.rate.set(0) })
+  expect(utils.container.querySelector('.bc-scrub-ghost, .bc-scrub-rate')).toBeNull()
+})
+
 it("draws the selected player's kill, death and medal marks, and changes them with the viewpoint", () => {
   const { utils } = renderTransport({ events: playerEvents('A', markKills, markMedals, markName) })
   // Each mark carries its kind's glyph (markStyles), which is the legend.
