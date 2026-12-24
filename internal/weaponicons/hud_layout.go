@@ -10,6 +10,7 @@ package weaponicons
 // corner under `fe55f816`, Library docs/SOLVED.md "HUD layout").
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strconv"
@@ -125,6 +126,24 @@ type CornerWidget struct {
 	// Bound lists what a binding drives at run time and what the solver took for it, and any value
 	// taken without one ("taken as: ...").
 	Bound []string `json:"bound,omitempty"`
+	// Parent is the parent record's id (running opacity and tint multiply down it).
+	Parent string `json:"parent,omitempty"`
+	// Node joins this record (one hosted instance) to its draw attributes: the id of its element in
+	// the layout's Spec (`<screen>:<local id>`, as cuiSpecOf names it; an instance whose values
+	// differ from the first instance's gets `<screen>:<local id>/<record id>`).
+	Node string `json:"node,omitempty"`
+	// Bitmap is what the solver read a quad to draw (bitmap, sprite frame, or the binding that sets
+	// it at run time).
+	Bitmap *himap.CuiLayoutBitmap `json:"bitmap,omitempty"`
+}
+
+// CornerBinding names a run-time bound source by the Library's property name (docs/research/
+// hud-layout.md section 5) with the normal-case value it states (VK78 in hand, "15" | "45"), or
+// none when the document states none; Mark is CONFIRMED or INFERRED as the document marks it.
+type CornerBinding struct {
+	Name   string `json:"name"`
+	Normal any    `json:"normal,omitempty"`
+	Mark   string `json:"mark"`
 }
 
 // CornerRects is one case: only the widgets whose rectangles it changes.
@@ -154,6 +173,139 @@ type CornerLayout struct {
 	// DigitGroups name the numeric displays of each count; Notes the INFERRED inputs.
 	DigitGroups CornerDigitGroups `json:"digitGroups"`
 	Notes       []string          `json:"notes,omitempty"`
+	// Spec is what every element draws, read by the reader the other HUD screens use (cuiSpecOf over
+	// the same expanded tree): each screen-local element once (Nodes: its reals, colors in linear
+	// light, bitmap reference, typeface and text id) and every binding (Binds). Widgets join to it
+	// by their Node.
+	Spec ReticleSpecPart `json:"spec"`
+	// Strings are the English texts of the elements' prop_text_id (as ReticleScreens.Strings).
+	Strings map[string]string `json:"strings,omitempty"`
+	// Bindings name the run-time bound sources the Spec's Binds take, by source as Binds print it.
+	Bindings map[string]CornerBinding `json:"bindings,omitempty"`
+}
+
+// cornerBindingTable is the Library's hud-layout.md section 5 (5.2, 5.5, 5.6) by source hash:
+// the property name, the normal-case value it states and its mark. A source not here is a data
+// context or a property the corner's bindings do not take from the game state.
+var cornerBindingTable = map[string]CornerBinding{
+	"c98968a4": {Name: "SpriteBitmap", Normal: "bc17adf1", Mark: "CONFIRMED"},
+	"1358e45c": {Name: "SpriteFrameIndex", Normal: 2, Mark: "CONFIRMED"},
+	"3cfa08e7": {Name: "AltSpriteBitmap", Normal: "e39747c8", Mark: "CONFIRMED"},
+	"952073ae": {Name: "AltSpriteFrameIndex", Normal: 2, Mark: "CONFIRMED"},
+	"30f4191e": {Name: "ItemDamageType", Mark: "CONFIRMED"},
+	"dbaf43f0": {Name: "Name", Mark: "CONFIRMED"},
+	"0156024e": {Name: "IsWeaponSlotActive", Normal: 1, Mark: "CONFIRMED"},
+	"3128a056": {Name: "IsWeaponSlotEmpty", Normal: 0, Mark: "CONFIRMED"},
+	"036077fc": {Name: "IsLargeImage", Normal: 0, Mark: "CONFIRMED"},
+	"4f9a096b": {Name: "ShowAmmo", Normal: 1, Mark: "CONFIRMED"},
+	"dd358ccd": {Name: "ShowAmmoAsPercentage", Normal: 0, Mark: "INFERRED"},
+	"a71641c5": {Name: "CurrentAmmoInMagazine", Normal: 15, Mark: "CONFIRMED"},
+	"7a2c915d": {Name: "TotalAmmo", Normal: 60, Mark: "CONFIRMED"},
+	"0e68df11": {Name: "ReserveAmmo", Normal: 45, Mark: "CONFIRMED"},
+	"b218e49d": {Name: "HasInfiniteAmmo", Normal: 0, Mark: "CONFIRMED"},
+	"68fb6e7d": {Name: "HasBottomlessClip", Normal: 0, Mark: "INFERRED"},
+	"bd295761": {Name: "IsAmmoLow", Normal: 0, Mark: "CONFIRMED"},
+	"81071cc4": {Name: "IsReserveAmmoLow", Normal: 0, Mark: "CONFIRMED"},
+	"dc6aee3b": {Name: "IsWeaponEmpty", Normal: 0, Mark: "CONFIRMED"},
+	"309799c2": {Name: "AmmoAdded", Normal: 0, Mark: "CONFIRMED"},
+	"4d82700b": {Name: "AmountAmmoAdded", Normal: 0, Mark: "CONFIRMED"},
+	"495a1334": {Name: "WeaponPickedUp", Normal: 0, Mark: "CONFIRMED"},
+	"64aabf0b": {Name: "AmmoDisplayDigitCount", Normal: 2, Mark: "CONFIRMED"},
+	"eb870048": {Name: "CurrentAmmoInMagazineString", Normal: "15", Mark: "INFERRED"},
+	"22ec16e5": {Name: "ReserveAmmoString", Normal: "45", Mark: "INFERRED"},
+	"e9c11d55": {Name: "AmmoTypeIndex", Mark: "CONFIRMED"},
+	"fb7c58fa": {Name: "NormalizedMagazineAmmo", Mark: "CONFIRMED"},
+	"311a72e1": {Name: "MaxAmmoCountInMagazine", Mark: "CONFIRMED"},
+	"5f944688": {Name: "NumberOfDeployments", Mark: "CONFIRMED"},
+	"c29ca41e": {Name: "ItemTypesAvailableList", Mark: "INFERRED"},
+	"921e95c3": {Name: "NormalizedTimeUntilAvailable", Mark: "CONFIRMED"},
+	"22154ed6": {Name: "InverseNormalizedTimeUntilAvailable", Mark: "CONFIRMED"},
+	"f53df2d4": {Name: "IsRecharging", Mark: "CONFIRMED"},
+	"2b158036": {Name: "State", Mark: "CONFIRMED"},
+	"e4d8d899": {Name: "Failure", Mark: "CONFIRMED"},
+	"47dab65c": {Name: "HasUnlimitedEnergy", Normal: 0, Mark: "CONFIRMED"},
+}
+
+// cornerBindingOf is a Binds source's entry: the source prints as a name or as "#<hash>".
+func cornerBindingOf(source string) (CornerBinding, bool) {
+	h := strings.TrimPrefix(source, "#")
+	if b, ok := cornerBindingTable[h]; ok {
+		return b, true
+	}
+	key := fmt.Sprintf("%08x", himap.CuiID(strings.ToLower(source)))
+	b, ok := cornerBindingTable[key]
+	return b, ok
+}
+
+// cornerLocalOf strips a list item copy's "~n" from a record id (the copy draws as its template).
+func cornerLocalOf(id string) string {
+	if i := strings.IndexByte(id, '~'); i >= 0 {
+		return id[:i]
+	}
+	return id
+}
+
+// attachCornerDraw joins every widget (one per hosted instance: the corner hosts the cradle three
+// times) to its element's draw attributes (one per screen-local element). instOf gives a record
+// id's own spec node (cuiSpecOf writes one node per tree node, named `<screen>:<local id>`, so the
+// three instances of a cradle element share that name). The first instance's values are written
+// under the name; an instance whose values differ keeps its own node, `<name>/<record id>`. It
+// writes the binds once each and the bindings they take. A record the join cannot place is an
+// error: a widget without draw attributes would be a silent gap.
+func attachCornerDraw(l *CornerLayout, spec cuiSpec, instOf func(recordID string) (cuiSpecNode, bool)) error {
+	l.Spec = emptySpecPart()
+	written := map[string]string{}
+	keys := make([]string, 0, len(l.Widgets))
+	for k := range l.Widgets {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		w := l.Widgets[k]
+		n, ok := instOf(cornerLocalOf(k))
+		if !ok || n.ID == "" {
+			return fmt.Errorf("widget %s (%s): no element in the spec", k, w.Name)
+		}
+		b, _ := json.Marshal(n)
+		id := n.ID
+		if prev, done := written[id]; done && prev != string(b) {
+			id = n.ID + "/" + k
+		}
+		if _, done := written[id]; !done {
+			written[id] = string(b)
+			n.ID = id
+			l.Spec.Nodes = append(l.Spec.Nodes, n)
+		}
+		w.Node = id
+		l.Widgets[k] = w
+	}
+	seen := map[string]bool{}
+	l.Bindings = map[string]CornerBinding{}
+	for _, b := range spec.Binds {
+		j, _ := json.Marshal(b)
+		if seen[string(j)] {
+			continue
+		}
+		seen[string(j)] = true
+		l.Spec.Binds = append(l.Spec.Binds, b)
+		if e, ok := cornerBindingOf(b.Source); ok {
+			l.Bindings[b.Source] = e
+		}
+	}
+	return nil
+}
+
+// cornerInstances maps each tree node's record id (`%016x` of its tree id, as the solver's records
+// name it) to its spec node: cuiSpecOf writes spec.Nodes in tree.Nodes order, one each.
+func cornerInstances(tree himap.CuiTree, spec cuiSpec) (func(string) (cuiSpecNode, bool), error) {
+	if len(spec.Nodes) != len(tree.Nodes) {
+		return nil, fmt.Errorf("spec has %d nodes for %d tree nodes", len(spec.Nodes), len(tree.Nodes))
+	}
+	by := make(map[string]cuiSpecNode, len(tree.Nodes))
+	for i, nd := range tree.Nodes {
+		by[fmt.Sprintf("%016x", nd.ID)] = spec.Nodes[i]
+	}
+	return func(id string) (cuiSpecNode, bool) { n, ok := by[id]; return n, ok }, nil
 }
 
 // cornerFlat is a solved tree by record id, in tree order.
@@ -210,7 +362,7 @@ func cornerWidgetsOf(f cornerFlat) map[string]CornerWidget {
 	out := map[string]CornerWidget{}
 	for _, k := range f.order {
 		r := f.recs[k]
-		w := CornerWidget{Name: r.Name, Type: r.Type, Rect: r.Rect, Anchor: r.Anchor.Align, Opacity: r.Opacity}
+		w := CornerWidget{Name: r.Name, Type: r.Type, Rect: r.Rect, Anchor: r.Anchor.Align, Opacity: r.Opacity, Parent: r.Parent, Bitmap: r.Bitmap}
 		if r.Text != nil {
 			w.Text = &CornerText{Size: r.Text.Size, Tracking: r.Text.Tracking, ScaleX: r.Text.ScaleX, Justify: r.Text.Justify}
 		}
@@ -558,7 +710,24 @@ func buildCornerLayout(ix *tagIndex, extract func(uint32) ([]byte, error)) (Corn
 		n, _ := count(uint32(id))
 		return n
 	}
-	return buildCornerRecord(solveCornerWith(tree, screens, size, count, cornerFonts(ix)), frames, images)
+	rec, err := buildCornerRecord(solveCornerWith(tree, screens, size, count, cornerFonts(ix)), frames, images)
+	if err != nil {
+		return CornerLayout{}, err
+	}
+	// What each widget draws: the same reader the other HUD screens are exported with, over the
+	// same expanded tree, joined per instance.
+	spec, err := reticleSpecOfTree(tree, screens, extract)
+	if err != nil {
+		return CornerLayout{}, fmt.Errorf("corner spec: %w", err)
+	}
+	inst, err := cornerInstances(tree, spec)
+	if err != nil {
+		return CornerLayout{}, err
+	}
+	if err := attachCornerDraw(&rec, spec, inst); err != nil {
+		return CornerLayout{}, err
+	}
+	return rec, nil
 }
 
 // cornerFonts indexes the install's font tags by the typeface string id a CUI text names (the

@@ -399,6 +399,8 @@ func buildReticleScreens(ctx context.Context, ix *tagIndex, out string) (written
 	for _, s := range r.Hud {
 		parts = append(parts, s)
 	}
+	// The weapon corner's elements (its layout record's Spec): their bitmaps served, their texts read.
+	parts = append(parts, corner.Spec)
 	var drawn []string
 	for _, p := range parts {
 		for _, n := range p.Nodes {
@@ -455,6 +457,15 @@ func buildReticleScreens(ctx context.Context, ix *tagIndex, out string) (written
 	if err := r.readReticleStrings(ctx, ix, parts); err != nil {
 		return 0, 0, err
 	}
+	for _, n := range corner.Spec.Nodes {
+		if id := n.T["prop_text_id"]; id != "" && r.Strings[id] != "" {
+			if corner.Strings == nil {
+				corner.Strings = map[string]string{}
+			}
+			corner.Strings[id] = r.Strings[id]
+		}
+	}
+	r.Layout[weaponCornerKey] = corner
 	blob, err := json.Marshal(r)
 	if err != nil {
 		return 0, 0, err
@@ -476,12 +487,14 @@ func buildReticleScreens(ctx context.Context, ix *tagIndex, out string) (written
 // reticle cones' zoom divisor, 11 the HUD globals' warp entries (Warps), 12 the weapon corner's
 // layout record (Layout, hud_layout.go) and its cradle screen 869eb7e0 in Hud, 13 the layout record's
 // digits (each numeric display's sheet and characters, the ammo: cradle cases with their glyph
-// cells in Cases.Digits, DigitGroups, Notes) and the digit sheets served with their frames;
+// cells in Cases.Digits, DigitGroups, Notes) and the digit sheets served with their frames, 14 what
+// each corner widget draws (the layout record's Spec from cuiSpecOf, each widget's Node joining it,
+// Parent and Bitmap, the elements' Strings, and the named run-time Bindings), its bitmaps served;
 // an older file (a file without it reads 0), or one whose layout record came from another solver
 // revision (himap.CuiLayoutSolverRevision), is rebuilt once. The viewer's RETICLE_SCREENS_VERSION
 // (web reticleScreens.ts) must equal it: a page that receives an older file fetches it again until
 // the rebuilt one arrives.
-const ReticleScreensVersion = 13
+const ReticleScreensVersion = 14
 
 // hudScreens are the player HUD's screens served whole in Hud: the shield bar screen `cusc 9299c419`
 // (its data context `shieldbardc`; infinite-library docs/research/hud-shield-screen.md), and the

@@ -4,8 +4,12 @@
 package weaponicons
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -210,4 +214,52 @@ func TestCornerDigitsFromGame(t *testing.T) {
 		t.Errorf("15|45 and 88|88 cells differ:\n%s\n%s", ga, gb)
 	}
 	t.Logf("digit bitmaps served: %v; %d cradle cases", cornerDigitBitmaps(rec), len(rec.Cases.Cradle))
+}
+
+// TestCornerLayoutSample builds the real record with its strings and writes its `layout` block
+// (layout numbers, ids and the screens' own element values: no art) as the page's test fixture
+// web/src/features/match-replay/model/weaponCornerLayout.sample.json.
+func TestCornerLayoutSample(t *testing.T) {
+	r := NewTagReader()
+	extract := func(id uint32) ([]byte, error) { return r.Tag(id) }
+	rec, err := buildCornerLayout(r.ix, extract)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rs ReticleScreens
+	tree, screens, err := expandCuiTree(weaponCornerScreen, extract)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := reticleSpecOfTree(tree, screens, extract)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rs.addStringLists(spec)
+	if err := rs.readReticleStrings(context.Background(), r.ix, []ReticleSpecPart{rec.Spec}); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range rec.Spec.Nodes {
+		if id := n.T["prop_text_id"]; id != "" && rs.Strings[id] != "" {
+			if rec.Strings == nil {
+				rec.Strings = map[string]string{}
+			}
+			rec.Strings[id] = rs.Strings[id]
+		}
+	}
+	for k, w := range rec.Widgets {
+		if w.Node == "" {
+			t.Errorf("widget %s (%s) has no node", k, w.Name)
+		}
+	}
+	blob, err := json.Marshal(map[string]any{"layout": map[string]CornerLayout{weaponCornerKey: rec}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	blob = append(blob, '\n')
+	out := filepath.Join("..", "..", "web", "src", "features", "match-replay", "model", "weaponCornerLayout.sample.json")
+	if err := os.WriteFile(out, blob, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("sample: %d bytes, %d widgets, %d nodes, %d binds, %d bindings, %d strings", len(blob), len(rec.Widgets), len(rec.Spec.Nodes), len(rec.Spec.Binds), len(rec.Bindings), len(rec.Strings))
 }

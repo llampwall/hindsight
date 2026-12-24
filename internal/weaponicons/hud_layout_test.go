@@ -246,3 +246,43 @@ func TestAmmoSolveInputs(t *testing.T) {
 		t.Error("ammo keys")
 	}
 }
+
+// TestCornerDrawJoin: widgets per hosted instance join to their element's spec node; instances
+// with the same values share one node, an instance whose values differ keeps its own, a list
+// item copy ("~n") takes its template's, and the bindings the binds take are named.
+func TestCornerDrawJoin(t *testing.T) {
+	l := CornerLayout{Widgets: map[string]CornerWidget{
+		"a1": {Name: "icon A"}, "a2": {Name: "icon B"}, "a3": {Name: "icon D"}, "p1~2": {Name: "pip item 2"},
+	}}
+	node := func(id string, op float64) cuiSpecNode {
+		return cuiSpecNode{ID: id, Type: "fui_textured_quad_widget", Screen: "f79ae875", R: map[string]float64{"prop_opacity": op}}
+	}
+	inst := map[string]cuiSpecNode{
+		"a1": node("f79ae875:0000000000bcee20", 1), "a2": node("f79ae875:0000000000bcee20", 1),
+		"a3": node("f79ae875:0000000000bcee20", 0), "p1": node("bd9fbb75:0000000000aaaaaa", 1),
+	}
+	spec := cuiSpec{Binds: []cuiSpecBind{
+		{Target: "f79ae875:0000000000bcee20", Prop: "prop_sprite_frame", Source: "#1358e45c", Ctx: true, Screen: "f79ae875"},
+		{Target: "f79ae875:0000000000bcee20", Prop: "prop_sprite_frame", Source: "#1358e45c", Ctx: true, Screen: "f79ae875"},
+		{Target: "x", Prop: "prop_data_context", Source: "#51418398", Screen: "869eb7e0"},
+	}}
+	if err := attachCornerDraw(&l, spec, func(id string) (cuiSpecNode, bool) { n, ok := inst[id]; return n, ok }); err != nil {
+		t.Fatal(err)
+	}
+	if got := []string{l.Widgets["a1"].Node, l.Widgets["a2"].Node, l.Widgets["a3"].Node, l.Widgets["p1~2"].Node}; strings.Join(got, ",") !=
+		"f79ae875:0000000000bcee20,f79ae875:0000000000bcee20,f79ae875:0000000000bcee20/a3,bd9fbb75:0000000000aaaaaa" {
+		t.Fatalf("join: %v", got)
+	}
+	if len(l.Spec.Nodes) != 3 || len(l.Spec.Binds) != 2 {
+		t.Fatalf("nodes %d binds %d, want 3 and 2", len(l.Spec.Nodes), len(l.Spec.Binds))
+	}
+	if b := l.Bindings["#1358e45c"]; b.Name != "SpriteFrameIndex" || b.Normal != 2 || b.Mark != "CONFIRMED" {
+		t.Fatalf("binding: %+v", b)
+	}
+	if _, named := l.Bindings["#51418398"]; named {
+		t.Fatal("a data context is not a named game-state binding")
+	}
+	if err := attachCornerDraw(&CornerLayout{Widgets: map[string]CornerWidget{"zz": {}}}, spec, func(string) (cuiSpecNode, bool) { return cuiSpecNode{}, false }); err == nil {
+		t.Fatal("a widget the join cannot place must fail")
+	}
+}
