@@ -1047,6 +1047,20 @@ function graftNoiseOffset(material: THREE.ShaderMaterial, offset: THREE.IUniform
   material.needsUpdate = true
 }
 
+/**
+ * graftEvery makes the denoise shader draw one pixel in `every` x `every`: its texel (x, y) is the
+ * screen's pixel (every x, every y), read and denoised as the full-size pass would. The map's
+ * occlusion store keeps those pixels alone (`indirectAo3d`), so at 2 three of every four denoised
+ * pixels were thrown away. Throws if three's shader no longer has one main.
+ */
+export function graftEvery(material: THREE.ShaderMaterial, every: THREE.IUniform<number>): void {
+  const [head, body, more] = material.fragmentShader.split('void main() {')
+  if (body === undefined || more !== undefined) throw new Error('three denoise shader changed: it cannot be drawn at the store size')
+  material.fragmentShader = `uniform float uEvery;\n${head}void main() {\n  vec2 at = (floor(gl_FragCoord.xy) * uEvery + 0.5) / resolution;${body.replace(/\bvUv\b/g, 'at')}`
+  material.uniforms.uEvery = every
+  material.needsUpdate = true
+}
+
 /** The lines of three's GTAO shader `graftRigExclusion` edits (the sample test appears twice). */
 const GTAO_VIEW_POS = 'vec3 viewPos = getViewPosition(vUv, depth);'
 const GTAO_SAMPLE_TEST = 'if (abs(viewDelta.z) < thickness) {'
@@ -1109,6 +1123,9 @@ class GtaoScenePass extends GTAOPass {
   private readonly rigReachUniform = { value: 0 }
   private readonly gtaoOffset = { value: new THREE.Vector2() }
   private readonly pdOffset = { value: new THREE.Vector2() }
+  private readonly pdEvery = { value: 1 }
+  /** The denoised occlusion at the map store's size (`IndirectAo.keep`). */
+  private readonly kept = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false })
 
   constructor(scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
     super(scene, camera, 1, 1)
@@ -1120,6 +1137,7 @@ class GtaoScenePass extends GTAOPass {
     // from their first compile; the offset is a uniform, no recompile).
     graftNoiseOffset(this.gtaoMaterial, this.gtaoOffset)
     graftNoiseOffset(this.pdMaterial, this.pdOffset)
+    graftEvery(this.pdMaterial, this.pdEvery)
     graftRigExclusion(this.gtaoMaterial, this.rigReachUniform)
   }
 
@@ -1132,6 +1150,10 @@ class GtaoScenePass extends GTAOPass {
   ): void {
     const depth = readBuffer.depthTexture
     if (!depth) return // no depth to compare against: no occlusion this frame
+    // The size the map's store keeps; with a store that fits nothing, there is no occlusion to compute.
+    const image = depth.image as { width: number; height: number }
+    const keep = this.indirect?.keep(renderer, image.width, image.height)
+    if (this.indirect && !keep) return
     this.setGBuffer(depth, undefined)
     const frame = this.noiseFrame()
     const [u, v] = frame === null ? [0, 0] : gtaoNoiseOffset(frame)
@@ -1150,18 +1172,27 @@ class GtaoScenePass extends GTAOPass {
     this.gtaoMaterial.uniforms.cameraWorldMatrix.value.copy(cam.matrixWorld)
     this.renderPass(renderer, this.gtaoMaterial, this.gtaoRenderTarget, 0xffffff, 1.0)
     this.pdMaterial.uniforms.cameraProjectionMatrixInverse.value.copy(this.camera.projectionMatrixInverse)
-    this.renderPass(renderer, this.pdMaterial, this.pdRenderTarget, 0xffffff, 1.0)
     // With the map's store: the occlusion is kept for the next frame's indirect light, and the
-    // image is left as drawn.
-    if (this.indirect) {
+    // image is left as drawn. Only the pixels the store keeps are denoised (`graftEvery`).
+    if (this.indirect && keep) {
+      this.pdEvery.value = keep.scale
+      this.kept.setSize(keep.width, keep.height)
+      this.renderPass(renderer, this.pdMaterial, this.kept, 0xffffff, 1.0)
       // Raised to the game's finalIntensity (High, the engine default; `GTAO_FINAL_INTENSITY`).
-      this.indirect.store(renderer, this.pdRenderTarget.texture, depth, cam, GTAO_FINAL_INTENSITY)
+      this.indirect.store(renderer, this.kept.texture, depth, cam, GTAO_FINAL_INTENSITY)
       return
     }
+    this.pdEvery.value = 1
+    this.renderPass(renderer, this.pdMaterial, this.pdRenderTarget, 0xffffff, 1.0)
     // The Default output, in place: the occlusion multiplied into the frame's image.
     this.blendMaterial.uniforms.intensity.value = this.blendIntensity
     this.blendMaterial.uniforms.tDiffuse.value = this.pdRenderTarget.texture
     this.renderPass(renderer, this.blendMaterial, this.renderToScreen ? null : readBuffer)
+  }
+
+  dispose(): void {
+    this.kept.dispose()
+    super.dispose()
   }
 }
 

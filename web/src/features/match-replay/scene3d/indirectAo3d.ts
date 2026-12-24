@@ -217,7 +217,8 @@ uniform vec2 uStrip;
 void main() {
   ivec2 at = ivec2(gl_FragCoord.xy) - ivec2(0, int(uStrip.y)) + ivec2(int(uStrip.x), 0);
   ivec2 src = min(at * int(uScale), ivec2(uSrcSize) - 1);
-  float ao = texelFetch(tAo, src, 0).r;
+  // The occlusion comes with one texel for each stored one (graftEvery, postFx3d).
+  float ao = texelFetch(tAo, at, 0).r;
   float d = texelFetch(tDepth, src, 0).r;
   float z = d >= 1.0 ? 1e9 : -perspectiveDepthToViewZ(d, uNear, uFar);
   gl_FragColor = vec4(pow(clamp(ao, 1e-6, 1.0), uExponent), z, 0.0, 1.0);
@@ -292,7 +293,15 @@ export class IndirectAo {
   }
 
   /**
-   * store writes this frame's occlusion (`ao`, its red channel, denoised, at the screen's size)
+   * keep: the size of the occlusion stored for a `width` x `height` screen and the screen pixels per
+   * stored one (the first of each `scale` x `scale` square is the one kept), or null when nothing fits.
+   */
+  keep(renderer: THREE.WebGLRenderer, width: number, height: number): Pick<AoRegion, 'width' | 'height' | 'scale'> | null {
+    return this.ensure(renderer, width, height) ? this.region : null
+  }
+
+  /**
+   * store writes this frame's occlusion (`ao`, its red channel, denoised, at the size `keep` gives)
    * and the view depth of `depth` for the next frame's materials, as seen by `camera`, raised to
    * the game's `exponent` (finalIntensity, `GTAO_FINAL_INTENSITY`).
    */
