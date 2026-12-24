@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { dispositionEntry, observerTeamEntry, type DispositionEntry } from './dispositionPalette'
 import { getObserverState, observerPair, resetObserverStateForTests } from './observerColors'
 import { applyHaloDefaults, clearHaloDefaults } from './replayPreferences'
-import { OBSERVER_TEAM_COLOR_KEYS, teamColorsByTeam, useObserverTeamColors, usePublishTeamColors, type TeamColorInput } from './teamColorRule'
+import { OBSERVER_TEAM_COLOR_KEYS, leftTeamOf, teamColorsByTeam, useObserverTeamColors, usePublishTeamColors, usesObserverColors, type TeamColorInput } from './teamColorRule'
 
 const FRIENDLY = dispositionEntry('friendly', 'light_blue')
 const ENEMY = dispositionEntry('enemy', 'light_red')
@@ -71,6 +71,25 @@ describe('teamColorsByTeam', () => {
   })
 })
 
+describe('usesObserverColors', () => {
+  it('is friend and enemy colors in his own match on either team, observer colors in any other', () => {
+    const mode = (ownTeam: number | null, camps = [EAGLE, COBRA]) => usesObserverColors({ camps, ownTeam })
+    expect([mode(EAGLE), mode(COBRA)]).toEqual([false, false])
+    expect([mode(null), mode(5)]).toEqual([true, true])
+    // No two camps, no team colors: the personal pair.
+    expect([mode(null, []), mode(null, [EAGLE])]).toEqual([false, false])
+  })
+})
+
+describe('leftTeamOf', () => {
+  it('is his own team in his own match, the lower team id in any other', () => {
+    const left = (ownTeam: number | null, camps = [COBRA, EAGLE]) => leftTeamOf({ camps, ownTeam })
+    expect([left(EAGLE), left(COBRA)]).toEqual([EAGLE, COBRA])
+    expect([left(null), left(5)]).toEqual([EAGLE, EAGLE])
+    expect([left(null, []), left(EAGLE, [EAGLE])]).toEqual([null, null])
+  })
+})
+
 describe('the Observer Team colors', () => {
   it("are the game's defaults without settings, and the Halo settings' once they arrive", () => {
     const { result } = renderHook(() => useObserverTeamColors())
@@ -85,7 +104,15 @@ describe('usePublishTeamColors', () => {
     const { unmount } = renderHook(() => usePublishTeamColors({ camps: [EAGLE, COBRA], ownTeam: null, freeCamera: true, allyTeam: COBRA }))
     expect(getObserverState().allyTeam).toBe(COBRA)
     expect(getObserverState().byTeam).toEqual(new Map([[EAGLE, OBS1], [COBRA, OBS2]]))
+    expect(getObserverState().leftTeam).toBe(EAGLE)
     unmount()
-    expect(getObserverState()).toEqual({ byTeam: null, allyTeam: null })
+    expect(getObserverState()).toEqual({ byTeam: null, allyTeam: null, leftTeam: null })
+  })
+
+  it('publishes the left team again when the user turns out to be in the match', () => {
+    const { rerender } = renderHook(({ ownTeam }: { ownTeam: number | null }) => usePublishTeamColors({ camps: [EAGLE, COBRA], ownTeam, freeCamera: false, allyTeam: COBRA }), { initialProps: { ownTeam: null as number | null } })
+    expect(getObserverState().leftTeam).toBe(EAGLE)
+    rerender({ ownTeam: COBRA })
+    expect(getObserverState().leftTeam).toBe(COBRA)
   })
 })

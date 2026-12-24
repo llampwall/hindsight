@@ -1001,16 +1001,22 @@ export function readKillFeed(source: ReturnType<typeof prepareHud>, frame: numbe
       killer: source.allegiance.ofXuid(kill.xuid), victim: source.allegiance.ofXuid(kill.victimXuid) }))
 }
 
-/** The LEFT team of the 3D banner: the game sorts by team identifier, the smallest on
- * the left. Unknown or equal: the ally team stays on the left. */
-export function allyOnLeft(allyId: number | null | undefined, enemyId: number | null | undefined): boolean {
-  if (allyId == null || enemyId == null) return true
-  return allyId <= enemyId
-}
-
-/** The reading of the 3D HUD score banner: the two camps, and which camp sits on the left. */
-export function readScoreHud(source: ReturnType<typeof prepareHud>, frame: number): (ScoreBannerReading & { allyOnLeft: boolean }) | null {
+/**
+ * The reading of the 3D HUD score banner: the watched player's team (`ally`), the other one, and
+ * which of them sits on the left. `leftTeam` comes from the rule that picks the team colors
+ * (`leftTeamOf`, `settings/teamColorRule.ts`), whoever is watched:
+ *
+ * - Friend and enemy colors (the user's own match): the user's own team. CONFIRMED for live play:
+ *   the game's score bar screen (cusc 7342a592) binds its left bar to the property `LocalTeam` and
+ *   its right bar to `OpposingTeam01`, and live first-person footage shows Cobra (team 1) on the
+ *   left for a Cobra player.
+ * - Observer colors (someone else's match): the lower team id (Eagle), the order seen in the game's
+ *   Theater.
+ *
+ * Null (no team colors published): the watched player's team.
+ */
+export function readScoreHud(source: ReturnType<typeof prepareHud>, frame: number, leftTeam: number | null): (ScoreBannerReading & { allyOnLeft: boolean }) | null {
   const reading = readScoreBanner(source.score, source.allegiance, frame, source.doc.roundClock)
   if (!reading) return null
-  return { ...reading, allyOnLeft: allyOnLeft(reading.ally.teamId, reading.enemy.teamId) }
+  return { ...reading, allyOnLeft: leftTeam === null || reading.ally.teamId === leftTeam }
 }

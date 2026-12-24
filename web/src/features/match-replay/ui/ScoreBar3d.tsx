@@ -180,9 +180,9 @@ export function paintScoreObjectivesScreen(
 /** The score read of a frame, as far as the bar needs it (`readScoreHud`). */
 interface ScoreRead { allyOnLeft: boolean; ally: { teamId: number; score: number; fill: number }; enemy: { teamId: number; score: number; fill: number } }
 /**
- * scoreBarSides: the bar's two sides from the frame's score read. The game arranges the bars by
- * team id, not by allegiance: the left side carries `towardCenter`, and the color (`team`) stays
- * that of each team's own allegiance.
+ * scoreBarSides: the bar's two sides from the frame's score read, arranged as the read says
+ * (`allyOnLeft`: the team color rule, `readScoreHud`). The left side carries `towardCenter`, and
+ * the color (`team`) stays that of each team's own allegiance.
  */
 export function scoreBarSides(score: ScoreRead | null | undefined): { left: ScoreBarSide | null; right: ScoreBarSide | null } {
   if (!score) return { left: null, right: null }

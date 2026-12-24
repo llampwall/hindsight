@@ -44,6 +44,7 @@ import { hudOpacityAlpha } from '../model/hudOpacity'
 import { reticleOutlineValues } from '../model/reticleOutline'
 import { useReplay3dReticleOutline } from '../settings/useReplay3dReticleOutline'
 import { useReplay3dFov } from '../settings/useReplay3dFov'
+import { useObserverState } from '../settings/observerColors'
 import { useReplay3dHudOpacity } from '../settings/useReplay3dHudOpacity'
 import { useKillFeedShown, useScoreBarShown } from '../settings/useReplayOverlays'
 import { FollowedNameplate3d } from './FollowedNameplate3d'
@@ -232,7 +233,9 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
   const pingFeed = readPingFeed(seenPings(pings, source.allegiance.ofXuid), frameToMs(frame, doc))
   const popups = readKillPopups(source, frame)
   const combo = readComboScore(source, frame)
-  const score = readScoreHud(source, frame)
+  // The bar's sides come from the rule that picks the team colors.
+  const { leftTeam } = useObserverState()
+  const score = readScoreHud(source, frame, leftTeam)
   // Dead or not yet spawned (`ath` null), the player keeps the score, clock and feed: only
   // the shield, reticle and weapon corner belong to a life.
   // The bar's sides (`scoreBarSides`, shared with the video export).
