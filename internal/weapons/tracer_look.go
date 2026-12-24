@@ -66,9 +66,6 @@ func tracerSwizzleRows(format int) (rows [4][4]float32, alphaAdd float32) {
 	return swizzleIdentity, 0
 }
 
-// bitmapFormatA8 is the format enum's a8_unorm (bitmapdecode): its one channel is alpha.
-const bitmapFormatA8 = 0
-
 // pngSample answers the texel the GPU samples from a bitmap of format `format` as an affine map of
 // the exported PNG's (R, G, B, A): raw_i = dot(rows[i], png) + add[i]. A one-channel format is
 // written R=G=B=value, A=255 (bitmapdecode's mono convention): sampled, an R format reads
