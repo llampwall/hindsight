@@ -195,10 +195,10 @@ it('lays the row out as left side, centered clock, right side', () => {
   expect(row.querySelector('.bc-ctl-left button')).toHaveTextContent('3D')
 })
 
-it('draws scoreboard, settings, render video, export film and fullscreen as icon buttons with tooltips, in that order', () => {
+it('draws scoreboard, kill feed, settings, render video, export film and fullscreen as icon buttons with tooltips, in that order', () => {
   const { utils } = renderTransport({ exportDisabled: false })
   const tools = [...utils.container.querySelectorAll('.bc-ctl-tools .bc-icon-btn')]
-  expect(tools.map((b) => b.getAttribute('aria-label'))).toEqual(['Scoreboard', 'Settings', 'Render video', 'Export film', 'Fullscreen'])
+  expect(tools.map((b) => b.getAttribute('aria-label'))).toEqual(['Scoreboard', 'Kill feed', 'Settings', 'Render video', 'Export film', 'Fullscreen'])
   for (const button of tools) {
     expect(button.textContent).toBe('')
     expect(button.querySelector('svg')).toBeTruthy()
@@ -226,7 +226,7 @@ it('shows the camera-script button only when onToggleCamera is given, and calls 
 it('sits between settings and render video and is pressed while the panel is open', () => {
   const { utils } = renderTransport({ onToggleCamera: noop, cameraOpen: true })
   const tools = [...utils.container.querySelectorAll('.bc-ctl-tools .bc-icon-btn')].map((b) => b.getAttribute('aria-label'))
-  expect(tools).toEqual(['Scoreboard', 'Settings', 'Camera script', 'Render video', 'Export film', 'Fullscreen'])
+  expect(tools).toEqual(['Scoreboard', 'Kill feed', 'Settings', 'Camera script', 'Render video', 'Export film', 'Fullscreen'])
   expect(screen.getByRole('button', { name: 'Camera script' })).toHaveAttribute('aria-pressed', 'true')
 })
 
@@ -237,7 +237,7 @@ it('fires the handler of every icon button', () => {
   }
   const settingsRef = { current: null as HTMLButtonElement | null }
   renderTransport({ ...handlers, settingsRef, exportDisabled: false })
-  for (const name of ['Scoreboard', 'Settings', 'Render video', 'Export film', 'Fullscreen', 'Restart', 'Play']) {
+  for (const name of ['Scoreboard', 'Kill feed', 'Settings', 'Render video', 'Export film', 'Fullscreen', 'Restart', 'Play']) {
     fireEvent.click(screen.getByRole('button', { name }))
   }
   for (const handler of Object.values(handlers)) expect(handler).toHaveBeenCalledOnce()

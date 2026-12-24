@@ -114,6 +114,16 @@ export function ScoreboardIcon() {
   )
 }
 
+/** A picture with a column of rows at its right: the kill feed panel. */
+export function KillFeedIcon() {
+  return (
+    <Glyph>
+      <rect x="1.75" y="2.25" width="12.5" height="11.5" rx="0.5" />
+      <path d="M8.5 2.25v11.5M10.5 5.25h1.75M10.5 8h1.75M10.5 10.75h1.75" />
+    </Glyph>
+  )
+}
+
 /** An eight-tooth gear, built once from its radii. */
 const GEAR_PATH = (() => {
   const teeth = 8
