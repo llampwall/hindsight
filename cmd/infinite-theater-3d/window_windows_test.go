@@ -71,6 +71,19 @@ func TestApplyWebViewEnvDefaults(t *testing.T) {
 		}
 	})
 
+	t.Run("a resolved GPU adapter adds --use-adapter-luid, none adds nothing", func(t *testing.T) {
+		three := gpuAdapter{Description: "NVIDIA GeForce RTX 3090", VendorID: 0x10DE, DeviceID: 0x2204, LUIDLow: 0x15FBC}
+		if got, want := webviewBrowserArgs("9333", gpuAdapterChoice{Asked: "3090", Adapter: &three}), webviewAdditionalBrowserArguments+" --remote-debugging-port=9333 --use-adapter-luid=0,90044"; got != want {
+			t.Errorf("args = %q, want %q", got, want)
+		}
+		if got := webviewBrowserArgs("", gpuAdapterChoice{Asked: "nvidia", Err: "matches 2 adapters"}); got != webviewAdditionalBrowserArguments {
+			t.Errorf("unresolved adapter: args = %q, want the defaults alone", got)
+		}
+		if got := webviewBrowserArgs("", gpuAdapterChoice{}); got != webviewAdditionalBrowserArguments {
+			t.Errorf("no adapter: args = %q, want the defaults alone", got)
+		}
+	})
+
 	t.Run("values the user set are kept", func(t *testing.T) {
 		t.Setenv("WEBVIEW2_USER_DATA_FOLDER", "C:\\mine")
 		t.Setenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--user-set")

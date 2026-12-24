@@ -1,0 +1,34 @@
+{
+  "_comment": "Shape of the private rigs file, <data>/theater/rigs.json (never committed; $env:THEATER_RIGS_FILE names another). Read by tools/theater/rigLib.mjs (rigFrom has every field). ssh: the ssh destination the tunnel and copies use. devtoolsPort, serverPort: the app's ports on the rig. control.start, control.stop, control.status: argument arrays (program first, no shell, run hidden) that start, stop and read the rig's app; a command succeeded when it exits control.okExit (default 0). The status answer is read with control.row (a JSON path to the app's record: keys joined by dots, [n] an index, [field=value] the array element whose field reads value) and control.state (a path in that record to its state word), or control.stateRegex (a regex over the raw output whose first group is the state word); control.running and control.stopped list the words for each; control.show lists record paths printed after the state. control.card (optional) is read before every start: { path, free, need } starts only when the number at <path>.<free> is at least need. exe: the app's exe on the rig, for install --rig <name> --exe <local exe>. control.build (optional): a command run on this PC for install --rig <name> <ref>, with {repo}, {ref} and {result} replaced, writing a JSON result with exe (the built exe's path on the rig) or out (its folder). Keys starting with _ are comments.",
+  "rigs": {
+    "my-rig": {
+      "ssh": "user@host",
+      "devtoolsPort": 9333,
+      "serverPort": 8177,
+      "exe": "C:\\Users\\<login>\\hindsight\\hindsight.exe",
+      "control": {
+        "start": ["rigctl", "start", "my-rig", "hindsight"],
+        "stop": ["rigctl", "stop", "my-rig", "hindsight"],
+        "status": ["rigctl", "status", "my-rig", "--json"],
+        "okExit": 0,
+        "row": "services[id=hindsight]",
+        "state": "status",
+        "running": ["running"],
+        "stopped": ["stopped"],
+        "show": ["pid", "detail"],
+        "card": { "path": "gpus[index=1]", "free": "free_gb", "need": 6 },
+        "startTimeoutS": 180,
+        "build": ["rigctl", "build", "{repo}", "{ref}", "--result", "{result}"]
+      }
+    },
+    "my-text-rig": {
+      "ssh": "user@other-host",
+      "control": {
+        "start": ["rigctl", "start", "my-text-rig", "hindsight"],
+        "stop": ["rigctl", "stop", "my-text-rig", "hindsight"],
+        "status": ["rigctl", "status", "my-text-rig", "hindsight"],
+        "stateRegex": "^state: (\\w+)$"
+      }
+    }
+  }
+}

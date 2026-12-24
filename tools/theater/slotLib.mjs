@@ -26,8 +26,11 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 
-export const slotFile = (data) => path.join(data, 'logs', 'slot.json')
-export const markFile = (data) => path.join(data, 'logs', 'mark.json')
+// A rig target (rigLib.mjs, $env:THEATER_RIG) has its own slot and marks: holding the rig never blocks
+// the app on this PC, and the reverse.
+const targetName = (base, rig) => (rig ? `${base}-${rig}.json` : `${base}.json`)
+export const slotFile = (data, rig = process.env.THEATER_RIG || null) => path.join(data, 'logs', targetName('slot', rig))
+export const markFile = (data, rig = process.env.THEATER_RIG || null) => path.join(data, 'logs', targetName('mark', rig))
 export const MARKS_KEPT = 200
 export const HISTORY_KEPT = 100
 

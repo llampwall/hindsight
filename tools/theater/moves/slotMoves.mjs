@@ -10,6 +10,7 @@ import { dataRoot } from '../gaps.mjs'
 import { appOnPort, appsOf, readProcesses } from '../procs.mjs'
 import { giveSlot, holderOf, holderPhrase, readSlot, slotFile, takeSlot, writeSlot } from '../slotLib.mjs'
 import { takeOpt } from '../toolMoves.mjs'
+import { rigWho } from '../rigMoves.mjs'
 
 const dataOf = (ctx) => dataRoot({ flag: ctx.data, start: path.dirname(ctx.toolPath) })
 const laneOf = (argv) => takeOpt(argv, 'lane') ?? process.env.THEATER_LANE ?? null
@@ -42,6 +43,8 @@ export default [
     } },
     run: async (ctx, argv) => {
       const json = takeOpt(argv, 'json', { value: false })
+      // A rig target: its control status and the app as its server and page report it, never this PC's processes.
+      if (ctx.rig) return rigWho(ctx, { json })
       const read = readProcesses()
       if (read.error) { console.log(`FAIL ${read.error}`); return 2 }
       const apps = appsOf(read)
@@ -116,7 +119,8 @@ export default [
         const noApp = takeOpt(argv, 'no-app', { value: false })
         const lane = argv[1] ?? laneOf(argv)
         let app = null
-        if (!noApp) {
+        if (ctx.rig) console.log(`slot on rig ${ctx.rig.name}: taken with no app PID (the rig app frees it when close --rig stops it)`)
+        else if (!noApp) {
           const read = readProcesses()
           app = read.error ? null : appOnPort(appsOf(read), ctx.port)
           if (!app) console.log(`WARN no app on CDP port ${ctx.port}: the slot is taken with no app PID`)
