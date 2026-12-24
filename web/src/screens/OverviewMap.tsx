@@ -134,7 +134,7 @@ export function pickPlayer(marks: readonly OverviewMark[], x: number, y: number,
     const onName = x >= m.nameX - 4 && x <= m.nameX + m.nameW + 4
     const row = Math.abs(y - m.nameY)
     // On the letters: that player, whoever's disc is near.
-    if (onName && row <= (NAME_H / 2) * scale) return m.xuid
+    if (x >= m.nameX && x <= m.nameX + m.nameW && row <= (NAME_H / 2) * scale) return m.xuid
     const d = Math.hypot(x - m.x, y - m.y)
     if ((d <= (DISC + PICK_SLOP) * scale || (onName && row <= 16 * scale)) && d < bestD) { best = m.xuid; bestD = d }
   }

@@ -64,13 +64,14 @@ describe('placeNames', () => {
   })
   it('a name keeps its place until there is clear room in its first one', () => {
     const at = (dx: number, was?: ReadonlyMap<string, number>) => placeNames([close[0]!, { ...close[1]!, x: 500 + dx }], 1000, 1000, 1, was).get('b')!
-    const above = at(50)
-    expect(above.y).toBeLessThan(500)
-    const was = new Map([['b', above.spot]])
-    // The other name ends at 611: 95 to the right, this one only just clears it.
-    expect(at(95).spot).toBe(0)
-    expect(at(95, was).spot).toBe(above.spot)
-    expect(at(110, was).spot).toBe(0)
+    // Standing to the left, his name on the right would cover the other's disc (from 487 on).
+    const left = at(-50)
+    expect(left.x).toBeLessThan(450)
+    const was = new Map([['b', left.spot]])
+    // At 344 the name on the right ends at 485: only just clear.
+    expect(at(-156).spot).toBe(0)
+    expect(at(-156, was).spot).toBe(left.spot)
+    expect(at(-170, was).spot).toBe(0)
   })
 })
 
