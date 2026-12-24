@@ -4,6 +4,21 @@ The living record of the frame-rate play that started on 2026-12-18: why we are 
 it is built, what each piece measured, and what is next. Update it with every piece: its status, its commit, its
 numbers (CONFIRMED as measured, or INFERRED with what would confirm it).
 
+## Where it stands (2026-12-24): `flatDraw`, the draw path for every mesh and pass
+
+`flatDraw3d.ts`, knob `flatDraw`, off by default. It replaces the prototype of plan A below (`perf/retained`, never
+merged). Three draws an object once; from then on we keep the program, the vertex array and a flat table of the
+program's values, and send only what differs. Map materials are marked still (`markStillUnder`): their values are read
+once and kept in one run, and the promise is checked in turn while it plays (`stats.moved` names one that breaks it).
+Whatever a record cannot prove valid goes to three, counted by reason in `window.__it3dFlatDraw.why`.
+
+- CONFIRMED, script time only, on a stand-in context, about 250 draws (`node --experimental-strip-types
+  web/scripts/draw-bench.mjs`): three 2.8 ms, ours 1.65 ms with a cold cache; 2.3 against 1.1 ms hot.
+- CONFIRMED, same picture (`--check`, also in `flatDraw3d.test.ts`): program, uniforms, textures, attributes and fixed
+  state are equal at each of 6,974 draws, hard cases included.
+- NOT MEASURED YET in the app: frame rate, the picture on a real map, the share of draws still left to three.
+- `getBufferSubData` (about 1 ms a frame, the cull pyramid's answer) has no cheaper form: in Edge 159 the read takes
+  0.3 to 0.4 ms for every buffer usage, on the page and in a worker, so Chrome's shared copy is never served.
 ## Why
 
 Measured on Live Fire 343ac86b at 30 s, first person, 1080p, the app at AboveNormal (PERFORMANCE.md sections 17 and
