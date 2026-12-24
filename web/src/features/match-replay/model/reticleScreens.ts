@@ -1509,8 +1509,9 @@ export function modulateTexels(d: Uint8ClampedArray, ink: readonly [number, numb
 }
 
 /** meterImage: a meter quad's bitmap filled along its width (`Meter`) under the ink (cached). */
-function meterImage(bitmap: string, img: CanvasImageSource & { width: number; height: number }, rgba: Argb, t: Meter): HTMLCanvasElement | null {
-  const key = `${bitmap}|meter|${[...rgba.slice(0, 3), ...t.left, ...t.right, t.value].map((v) => v.toFixed(3)).join(',')}`
+function meterImage(bitmap: string, img: CanvasImageSource & { width: number; height: number }, rgba: Argb, t: Meter, linearOut = false): HTMLCanvasElement | null {
+  const key = `${bitmap}|meter|${linearOut ? 'L' : 'S'}|${[...rgba.slice(0, 3), ...t.left, ...t.right, t.value].map((v) => v.toFixed(3)).join(',')}`
+  const enc = linearOut ? (v: number) => v : srgb
   let c = tinted.get(key)
   if (c) return c
   if (typeof document === 'undefined' || !img.width) return null
@@ -1525,9 +1526,9 @@ function meterImage(bitmap: string, img: CanvasImageSource & { width: number; he
   for (let i = 0; i < d.length; i += 4) {
     // Each color times the ink as the CUI vertex program hands it over (`cuiVertexRgb`).
     const k = ((i / 4) % c.width + 0.5) / c.width < t.value ? t.left : t.right
-    d[i] = Math.round(srgb(cuiVertexRgb(k[0] * rgba[0])) * 255)
-    d[i + 1] = Math.round(srgb(cuiVertexRgb(k[1] * rgba[1])) * 255)
-    d[i + 2] = Math.round(srgb(cuiVertexRgb(k[2] * rgba[2])) * 255)
+    d[i] = Math.round(enc(cuiVertexRgb(k[0] * rgba[0])) * 255)
+    d[i + 1] = Math.round(enc(cuiVertexRgb(k[1] * rgba[1])) * 255)
+    d[i + 2] = Math.round(enc(cuiVertexRgb(k[2] * rgba[2])) * 255)
     d[i + 3] = Math.round(Math.max(0, Math.min(1, (d[i + 3] / 255) * k[3])) * 255)
   }
   g.putImageData(px, 0, 0)
@@ -1536,9 +1537,18 @@ function meterImage(bitmap: string, img: CanvasImageSource & { width: number; he
   return c
 }
 
-/** twoToneImage: a two-tone quad's bitmap colored by its meter (`TwoTone`) and the ink (cached). */
-function twoToneImage(bitmap: string, img: CanvasImageSource & { width: number; height: number }, rgba: Argb, t: TwoTone): HTMLCanvasElement | null {
-  const key = `${bitmap}|${[...rgba.slice(0, 3), ...t.left, ...t.right, t.meter, t.edge].map((v) => v.toFixed(3)).join(',')}`
+/** smoothstep01: the two-tone program's s(t) = t t (3 - 2 t) of t held to 0..1. */
+const smoothstep01 = (t: number) => { const x = t < 0 ? 0 : t > 1 ? 1 : t; return x * x * (3 - 2 * x) }
+
+/**
+ * twoToneImage: a two-tone quad's bitmap colored by its meter (`TwoTone`) and the ink (cached). The
+ * left color's weight is the program's w = 0.999 s((Cur + Edge - B) / 2 Edge) (Library hud-wires.md
+ * "The color formula", pixel 631fd86e L214-L224, CONFIRMED); an edge of 0 is a step (B below Cur
+ * takes left). `linearOut`: the texels are written as linear light (the light layer's bytes, as
+ * `litImage` writes them); otherwise sRGB-encoded for a covering canvas.
+ */
+function twoToneImage(bitmap: string, img: CanvasImageSource & { width: number; height: number }, rgba: Argb, t: TwoTone, linearOut = false): HTMLCanvasElement | null {
+  const key = `${bitmap}|${linearOut ? 'L' : 'S'}|${[...rgba.slice(0, 3), ...t.left, ...t.right, t.meter, t.edge].map((v) => v.toFixed(3)).join(',')}`
   let c = tinted.get(key)
   if (c) return c
   if (typeof document === 'undefined' || !img.width) return null
@@ -1554,13 +1564,15 @@ function twoToneImage(bitmap: string, img: CanvasImageSource & { width: number; 
   const left = [0, 1, 2].map((j) => cuiVertexRgb(t.left[j] * rgba[j])), right = [0, 1, 2].map((j) => cuiVertexRgb(t.right[j] * rgba[j]))
   for (let i = 0; i < d.length; i += 4) {
     const u = d[i + 2] / 255
-    const f = t.edge > 0 ? Math.min(1, Math.max(0, (u - t.meter + t.edge) / (2 * t.edge))) : u < t.meter ? 0 : 1
+    // f: the right color's weight (1 - w).
+    const f = t.edge > 0 ? 1 - 0.999 * smoothstep01((t.meter + t.edge - u) / (2 * t.edge)) : u < t.meter ? 0 : 1
     const ch = (j: number) => (t.left[j] + (t.right[j] - t.left[j]) * f)
     const rgb = (j: number) => left[j] + (right[j] - left[j]) * f
+    const enc = linearOut ? (v: number) => v : srgb
     const a = (d[i + 3] / 255) * ch(3)
-    d[i] = Math.round(srgb(rgb(0)) * 255)
-    d[i + 1] = Math.round(srgb(rgb(1)) * 255)
-    d[i + 2] = Math.round(srgb(rgb(2)) * 255)
+    d[i] = Math.round(enc(rgb(0)) * 255)
+    d[i + 1] = Math.round(enc(rgb(1)) * 255)
+    d[i + 2] = Math.round(enc(rgb(2)) * 255)
     d[i + 3] = Math.round(Math.max(0, Math.min(1, a)) * 255)
   }
   g.putImageData(px, 0, 0)
@@ -1844,11 +1856,13 @@ export function paintReticleScreen(ctx: CanvasRenderingContext2D, prims: readonl
       g.restore()
     } else {
       const img = images(p.bitmap)
-      const src = img ? (p.twoTone ? twoToneImage(p.bitmap, img, p.rgba, p.twoTone) : p.meter ? meterImage(p.bitmap, img, p.rgba, p.meter) : light ? litImage(p.bitmap, img, p.rgba, p.tint, p.tintAlpha) : tintedImage(p.bitmap, img, p.rgba, p.tint, p.tintAlpha)) : null
+      // Into the light layer every source is linear light (two-tone and meter quads included: written
+      // sRGB-encoded there, their light was encoded twice, brighter and whiter than the game's).
+      const src = img ? (p.twoTone ? twoToneImage(p.bitmap, img, p.rgba, p.twoTone, light) : p.meter ? meterImage(p.bitmap, img, p.rgba, p.meter, light) : light ? litImage(p.bitmap, img, p.rgba, p.tint, p.tintAlpha) : tintedImage(p.bitmap, img, p.rgba, p.tint, p.tintAlpha)) : null
       if (!img || !src) return
       // A col.a over 1 brightens the quad until a channel saturates (`quadAlpha`, `boostedImage`).
       const over = p.rgba[3] > 1
-      const drawn = over ? boostedImage(src, p.rgba[3], light && !p.twoTone && !p.meter) : src
+      const drawn = over ? boostedImage(src, p.rgba[3], light) : src
       if (!drawn) return
       // A quad without a size draws at its bitmap's own size, centered on its box.
       const w = p.w > 0 ? p.w : img.width, h = p.h > 0 ? p.h : img.height
