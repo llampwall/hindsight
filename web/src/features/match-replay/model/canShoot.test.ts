@@ -9,7 +9,8 @@ import { canShootAt, noShootSpans } from './canShoot'
 
 const FPS = 30
 const BR = '0x2B1824D5'
-const ms = (frame: number) => (frame * 1000) / FPS
+// The doc's own frame clock (`frameToMs`: frame x interval), to the last bit.
+const ms = (frame: number) => frame * (1000 / FPS)
 
 function doc(over: Partial<ReplayDocument> = {}) {
   return testReplayDoc({

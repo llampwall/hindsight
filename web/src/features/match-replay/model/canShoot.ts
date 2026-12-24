@@ -52,15 +52,17 @@ export function noShootSpans(doc: ReplayDocumentReady, slot: number): NoShootSpa
 }
 
 function buildSpans(doc: ReplayDocumentReady, slot: number): NoShootSpan[] {
-  const reading = reloadReadings(doc).get(slot)
+  // A hand-built test document may lack the arrays a normalized one always has.
+  const actions = doc.actions ?? []
+  const reading = reloadReadings({ actions }).get(slot)
   if (!reading) return []
   const cuts = [...reading.cuts]
-  for (const a of doc.actions) if (a.slot === slot && INTERRUPTS.has(a.kind)) cuts.push(a.ms)
+  for (const a of actions) if (a.slot === slot && INTERRUPTS.has(a.kind)) cuts.push(a.ms)
   cuts.sort((a, b) => a - b)
-  const shots = doc.shots.filter((s) => s.slot === slot).map((s) => frameToMs(s.t, doc) + (s.o ?? 0)).sort((a, b) => a - b)
-  const changes = doc.weaponChanges.filter((c) => c.slot === slot).map((c) => frameToMs(c.t, doc)).sort((a, b) => a - b)
-  const flips = doc.drawnWeapons.filter((d) => d.slot === slot && d.d != null).map((d) => frameToMs(d.t, doc)).sort((a, b) => a - b)
-  const reads = doc.ammoReads.filter((r) => r.slot === slot && r.mag != null).sort((a, b) => a.ms - b.ms)
+  const shots = (doc.shots ?? []).filter((s) => s.slot === slot).map((s) => frameToMs(s.t, doc) + (s.o ?? 0)).sort((a, b) => a - b)
+  const changes = (doc.weaponChanges ?? []).filter((c) => c.slot === slot).map((c) => frameToMs(c.t, doc)).sort((a, b) => a - b)
+  const flips = (doc.drawnWeapons ?? []).filter((d) => d.slot === slot && d.d != null).map((d) => frameToMs(d.t, doc)).sort((a, b) => a - b)
+  const reads = (doc.ammoReads ?? []).filter((r) => r.slot === slot && r.mag != null).sort((a, b) => a.ms - b.ms)
   const out: NoShootSpan[] = []
   for (let i = 0; i < reading.starts.length; i++) {
     const start = reading.starts[i]
