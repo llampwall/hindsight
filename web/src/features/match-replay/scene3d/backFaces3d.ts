@@ -137,20 +137,6 @@ export function backSourcesOf(mesh: THREE.Object3D): readonly THREE.Mesh[] | und
 }
 
 /**
- * backIndexOf: a plain back mesh's index, whole. Its own array left the CPU at its first upload
- * (`releaseIndexAfterUpload`), so it is concatenated again from the surfaces it covers, which keep
- * theirs. Every batching of a layer reads its backs after an upload: the probe capture before it draws them.
- */
-export function backIndexOf(mesh: THREE.Mesh): THREE.BufferAttribute | null {
-  const own = mesh.geometry.index
-  if (!own || own.array.length > 0 || own.count === 0) return own
-  const group = sourcesOfBack.get(mesh)
-  if (!group) return own
-  const indices = group.map((m) => (m.geometry.index as THREE.BufferAttribute).array)
-  return new THREE.BufferAttribute(concatIndices(indices, mesh.geometry.getAttribute('position').count), 1)
-}
-
-/**
  * buildBackFaces places under `root` the back of surfaces in `meshes` that have one (`hasBack`),
  * one mesh per vertex attribute and transform (relative to `root`, which it follows). `tighten`
  * bounds a mesh on the vertices its index reads. `batches`: the structure's instanced map batches

@@ -40,7 +40,8 @@ import * as THREE from 'three'
 // three r170's per-draw program check of a BatchedMesh, made to agree with its program (workaround).
 import './batchedColorTexture3d'
 import { motionNodeOf } from './mapMotion3d'
-import { BACK_FACE_NAME, backIndexOf } from './backFaces3d'
+import { BACK_FACE_NAME, backSourcesOf } from './backFaces3d'
+import { concatIndices } from './layeredPlan3d'
 import { shareShadowDepth } from './bodyShadow3d'
 import { isMergedMaterial } from './layeredArrays3d'
 import { LevelBatch } from './levelBatch3d'
@@ -161,17 +162,15 @@ function attributeSignature(g: THREE.BufferGeometry, names: readonly string[]): 
 
 /**
  * compactGeometry: a geometry holding only the vertices `g`'s index references, with the attributes
- * `names` (same item size, type and normalization), its index renumbered. `index`: the index to
- * read, when the geometry's own array has left the CPU (`indexRelease3d`: read, it would give one
- * vertex at NaN, which draws nothing).
+ * `names` (same item size, type and normalization), its index renumbered. `indices`: the triangles
+ * to read, when the geometry's own index array has left the CPU (`readableIndices`).
  */
-export function compactGeometry(g: THREE.BufferGeometry, names: readonly string[], index = g.index as THREE.BufferAttribute): THREE.BufferGeometry {
-  if (index.array.length === 0 && index.count > 0) console.error(`3D replay: a released draw index was read to build a batch (${index.count} entries); it draws nothing`)
+export function compactGeometry(g: THREE.BufferGeometry, names: readonly string[], indices: ArrayLike<number> = (g.index as THREE.BufferAttribute).array): THREE.BufferGeometry {
   const remap = new Map<number, number>()
   const order: number[] = []
-  const out = new Uint32Array(index.count)
-  for (let i = 0; i < index.count; i++) {
-    const v = index.getX(i)
+  const out = new Uint32Array(indices.length)
+  for (let i = 0; i < indices.length; i++) {
+    const v = indices[i]
     let n = remap.get(v)
     if (n === undefined) {
       n = order.length
@@ -195,9 +194,34 @@ export function compactGeometry(g: THREE.BufferGeometry, names: readonly string[
   return compact
 }
 
+/**
+ * readableIndices: the indices a surface draws, as the CPU can still read them; null when it cannot.
+ * A back mesh's index is a draw-only one, emptied once uploaded (`releaseIndexAfterUpload`, keeping
+ * its count): the probe capture and the warm-up draw the layer before this pass, so by now it is
+ * usually gone. Its sources' own indices are intact, and concatenated they are the same triangles
+ * (`backGeometry`, in the cell order aside). Read through the emptied array instead, every entry is
+ * undefined: one vertex at NaN, a degenerate batch member and a NaN bounding box.
+ */
+export function readableIndices(mesh: THREE.Mesh): ArrayLike<number> | null {
+  const index = mesh.geometry.index
+  if (!index) return null
+  if (index.array.length >= index.count) return index.array
+  const sources = mesh.name === BACK_FACE_NAME ? backSourcesOf(mesh) : undefined
+  if (!sources || sources.length === 0) return null
+  const parts: ArrayLike<number>[] = []
+  for (const s of sources) {
+    const own = s.geometry.index
+    if (!own || own.array.length < own.count || s.geometry.getAttribute('position') !== mesh.geometry.getAttribute('position')) return null
+    parts.push(own.array)
+  }
+  const joined = concatIndices(parts, mesh.geometry.getAttribute('position').count)
+  return joined.length === index.count ? joined : null
+}
+
 interface Member {
   mesh: THREE.Mesh<THREE.BufferGeometry, THREE.Material>
   names: string[]
+  indices: ArrayLike<number>
 }
 
 /**
@@ -220,10 +244,13 @@ export function batchLayer(root: THREE.Object3D): LayerBatches {
     const names = drawnAttributes(mesh, isBackFace)
     const signature = attributeSignature(mesh.geometry, names)
     if (signature === null) return
+    // A surface whose index cannot be read stays as it is: it draws its own uploaded index.
+    const indices = readableIndices(mesh)
+    if (indices === null) return
     // A batch draws many meshes of one material; an instanced mesh, one mesh's placements.
     const key = `${kind}|${mesh.material.uuid}|${kind === 'instance' ? mesh.geometry.uuid : signature}|${surfaceFamily(mesh)}|${mesh.castShadow}|${mesh.receiveShadow}|${isBackFace}`
     const group = groups.get(key) ?? groups.set(key, { kind, members: [] }).get(key)!
-    group.members.push({ mesh, names })
+    group.members.push({ mesh, names, indices })
   })
   const meshes: THREE.Mesh[] = []
   const hidden: THREE.Mesh[] = [] // every original surface this pass hides, so `dispose` can undo it
@@ -238,10 +265,10 @@ export function batchLayer(root: THREE.Object3D): LayerBatches {
     let placements: BatchPlacements | null = null
     if (kind === 'batch') {
       const geometries = new Map<THREE.BufferGeometry, THREE.BufferGeometry>()
-      for (const { mesh, names } of members) {
+      for (const { mesh, names, indices } of members) {
         if (geometries.has(mesh.geometry)) continue
         const key = `${mesh.geometry.uuid}|${names.join(',')}`
-        const c = compacted.get(key) ?? compacted.set(key, compactGeometry(mesh.geometry, names, (first.name === BACK_FACE_NAME ? backIndexOf(mesh) : mesh.geometry.index) as THREE.BufferAttribute)).get(key)!
+        const c = compacted.get(key) ?? compacted.set(key, compactGeometry(mesh.geometry, names, indices)).get(key)!
         geometries.set(mesh.geometry, c)
       }
       let vertices = 0

@@ -3,7 +3,7 @@ import * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
 
 import { BACK_FACE_NAME, buildBackFaces } from './backFaces3d'
-import { batchCulling, batchLayer, compactGeometry, fogCullDistance, kindOf, LAYER_BATCH_NAME } from './layerBatch3d'
+import { batchCulling, batchLayer, compactGeometry, fogCullDistance, kindOf, LAYER_BATCH_NAME, readableIndices } from './layerBatch3d'
 import { LevelBatch } from './levelBatch3d'
 import { applyForce, cullUnits, mapCullState, unitBounds, withMainScenePass } from './mapCull3d'
 import { drawnBy } from './surfaceProbe3d'
@@ -347,6 +347,55 @@ describe('layerBatch3d', () => {
       expect(b.perObjectFrustumCulled).toBe(true)
     } finally {
       spy.mockRestore()
+      info.mockRestore()
+    }
+  })
+
+  it('batches a back mesh whose draw-only index was already uploaded and emptied, from its sources, without a NaN vertex', () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const root = new THREE.Group()
+      const { position, uv } = buffers()
+      const front = place(root, sharedGeometry(position, uv, 30, 2), new THREE.MeshStandardMaterial(), 0)
+      const backs = buildBackFaces(root, [front], () => {})
+      expect(backs.meshes).toHaveLength(1)
+      const back = backs.meshes[0]
+      // What the probe capture's draw did before this pass: three uploaded the index, which emptied it.
+      back.geometry.index!.onUploadCallback()
+      expect(back.geometry.index!.array.length).toBe(0)
+      expect(readableIndices(back)).toEqual(new Uint16Array(Array.from({ length: 6 }, (_, i) => 30 + i)))
+
+      const result = batchLayer(root)
+      const batch = result.meshes.find((m) => m.name === BACK_FACE_NAME) as THREE.BatchedMesh
+      expect(batch).toBeDefined()
+      const box = new THREE.Box3()
+      batch.getBoundingBoxAt(0, box)
+      expect([box.min.x, box.min.y, box.min.z, box.max.x, box.max.y, box.max.z]).toEqual([90, 91, 92, 105, 106, 107])
+      expect(error).not.toHaveBeenCalled()
+      expect(drawnBy(back)).not.toBeNull()
+      result.dispose()
+      backs.dispose()
+    } finally {
+      error.mockRestore()
+      info.mockRestore()
+    }
+  })
+
+  it('leaves alone a surface whose emptied index nothing can stand in for', () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+    try {
+      const root = new THREE.Group()
+      const { position, uv } = buffers()
+      const g = sharedGeometry(position, uv, 30, 2)
+      const mesh = place(root, g, new THREE.MeshStandardMaterial(), 0)
+      g.index!.array = new Uint16Array(0)
+      expect(readableIndices(mesh)).toBeNull()
+      const result = batchLayer(root)
+      expect(result.batched).toBe(0)
+      expect(mesh.visible).toBe(true)
+      result.dispose()
+    } finally {
       info.mockRestore()
     }
   })
