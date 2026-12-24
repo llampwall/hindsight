@@ -178,7 +178,9 @@ export function cornerPrims(layout: CornerLayout, s: WeaponCornerState, layer: C
     const l: CornerLayer = w.type === 'fui_numeric_display' ? 'live' : 'static'
     if (l !== layer) continue
     if (w.type === 'fui_numeric_display') continue // drawn from the digit cells below
-    if (!(rect[2] > 0 && rect[3] > 0)) continue // collapsed in this case
+    // Collapsed in this case (a line may be zero across one side: only both zero is collapsed for it).
+    const line = w.type === 'vectorlinewidget'
+    if (line ? !(rect[2] > 0 || rect[3] > 0) : !(rect[2] > 0 && rect[3] > 0)) continue
     const op = w.opacity ?? 1
     if (QUAD_TYPES.has(w.type)) {
       if (w.type !== 'fui_textured_quad_widget') { skip(id, w, l, 'two-tone and meter colors are not in the record'); continue }
