@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
  * canShoot.ts — WHEN THE FOLLOWED PLAYER'S WEAPON CANNOT FIRE, from the film: the reticle's
- * `canshootweapon` input (`ReticleMoment.canShoot`), which dims the hip reticle to 0.35.
+ * `canshootweapon` input (`ReticleMoment.canShoot`), which dims the hip reticle to 0.35. NOT FED: game
+ * footage keeps the reticle whole through a reload (docs/TODO.md), so `aimHudAt` does not call this.
  *
  * What the game computes (CONFIRMED, HaloInfinite.exe): the reticle data context's `CanShootWeapon`
  * (registered at 0x1403f5e70, getter 0x14355275c -> 0x141186fa0, byte +0x25c of the reticle data) is
