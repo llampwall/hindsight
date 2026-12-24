@@ -8,7 +8,7 @@ import {
 import fixture from './weaponCornerLayout.fixture.json'
 
 /** `fe55f816` (`uihg 0000397e` warp params [1]), written the way hudWarp.ts writes HUD_WARP_MODE. */
-const WARP_FE55F816: HudWarp = { name: 'fe55f816', scale: [0.875, 0.91, 0.71], center: [0, 0, 0.15], offset: [0, 0, 0.16], tessellation: [20, 20] }
+const WARP_FE55F816: HudWarp = { name: 'fe55f816', scale: [0.875, 0.91, 0.71], center: [0, 0, 0.15], offset: [0, 0, 0.16], tessellation: [20, 20], descale: 0.0065 }
 
 interface FixtureWidget { id: string; local: string; screen: string; type: string; canvas: number[]; warped: number[]; corners: number[][] }
 const widgets = fixture.widgets as FixtureWidget[]
