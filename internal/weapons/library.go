@@ -78,7 +78,7 @@ func Build(ctx context.Context, opts Options, announce func(string)) (Result, er
 	if !ok {
 		return Result{}, fmt.Errorf("map %q is not installed", opts.Catalog.Map)
 	}
-	dir := filepath.Join(opts.DataDir, "weapons")
+	dir := LibraryBuildDir(opts.DataDir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return Result{}, fmt.Errorf("weapons directory: %w", err)
 	}
@@ -216,7 +216,7 @@ func buildKeysFor(catalog, only []string) (keys []string, partial bool) {
 // tailSteps is the number of steps the library build announces after the weapon models (the
 // other models, the tag passes, the coatings, the index); a build that skips some (no coatings)
 // ends before its last share, and the runner sets 1 on success.
-const tailSteps = 17
+const tailSteps = 26
 
 // tailProgress reports the steps after the weapon models, which used to run under a bar frozen at
 // the last weapon ("192/192"): each step takes the next share of 0.8..1, under its own name, and

@@ -153,6 +153,7 @@ var couchesDesCalques = map[string]string{
 	"equipmentChanges":     grammar.Rev, // build_inventaire.go <- FilmInputs.EquipmentChanges
 	"translocations":       grammar.Rev, // build_inventaire.go <- FilmInputs.Translocations
 	"knockbacks":           grammar.Rev, // build_inventaire.go <- FilmInputs.Knockbacks
+	"objectKnockbacks":     grammar.Rev, // build_inventaire.go <- FilmInputs.ObjectKnockbacks (LOCAL-CHANGE infinite-theater-3d)
 	"pings":                grammar.Rev, // build_inventaire.go <- FilmInputs.Pings (LOCAL-CHANGE infinite-theater-3d)
 	"equipmentActivations": grammar.Rev, // build_inventaire.go <- FilmInputs.EquipmentActivations (LOCAL-CHANGE infinite-theater-3d)
 	"drawnWeapons":         grammar.Rev, // build_inventaire.go `poserActionsDuJoueur` <- FilmInputs.DrawnWeapons (i42 par trame)
@@ -179,6 +180,7 @@ var couchesDesCalques = map[string]string{
 	"vehicles":             grammar.Rev, // build_vehicles.go <- FilmInputs.Vehicles
 	"vehicleCycles":        grammar.Rev, // vehicle_cycles.go <- `doc.Vehicles` SEUL : une couche d ANALYSE sur les vies deja publiees, donc la MEME revision que le calque dont elle derive
 	"stances":              grammar.Rev, // document_stances.go <- FilmInputs.MovementStates (i29/i62/i54, lot 5.3.6) ; build_postures.go <- FilmInputs.ControlInputs
+	"controlSpans":         grammar.Rev, // control_spans.go <- FilmInputs.ControlInputs, LOCAL-CHANGE (infinite-theater-3d)
 	"zoneStates":           grammar.Rev, // build_zones.go <- FilmInputs.ZoneReads, ZoneKeyReads (le catalogue de zones vient de l appelant, il ne decode rien)
 
 	// --- LES FAITS : les calques dont les lignes sortent du decodage killsource ou du statborg,
@@ -239,7 +241,11 @@ var calquesSansCouche = map[string]string{
 	// `opt.Labels.Grenades`). Contrairement a `weaponLabels` et `abilityLabels`, dont la
 	// POPULATION est decodee (les identifiants viennent des calques de grammaire), ces deux-ci ne
 	// doivent leur contenu qu au manifeste `config/titles/{slug}/mappings/`.
-	"killEffects":   "2026-09-17 — table du manifeste du titre recopiee verbatim : aucune couche ne la produit",
+	"killEffects": "2026-09-17 — table du manifeste du titre recopiee verbatim : aucune couche ne la produit",
+	// LAID AFTER THE ASSEMBLY, AND FROM THE FILM ONLY (LOCAL-CHANGE infinite-theater-3d): this table is read
+	// inside the assembly, which cannot know whether the round clock will follow. An entry would claim it on a
+	// document rebuilt from the facts, which has none.
+	"roundClock":    "2026-12-22 — laid on the finished document from the film (AttachRoundClock), after `layers` is written: an entry could not say whether it ran",
 	"grenadeLabels": "2026-09-17 — table du manifeste du titre recopiee verbatim : aucune couche ne la produit",
 }
 

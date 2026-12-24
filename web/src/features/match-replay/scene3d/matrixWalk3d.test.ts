@@ -105,6 +105,21 @@ describe('refreshed rigs (placeAvatars, then the walk)', () => {
     frame(() => { t.group.visible = true; t.hips.position.y = 1.1 }, true)
     expect(skipped).toBe(4)
   })
+
+  it('the refresh brings up to date the bones alone: what hangs from them waits for the walk', () => {
+    const t = avatar()
+    const at = t.part.matrixWorld.clone()
+    t.group.position.set(5, 0, 0)
+    t.spine.rotation.x = 0.4
+    t.group.updateWorldMatrix(true, false)
+    refreshSpartanMatrices(t.rig)
+    const want = t.spine.matrixWorld.clone().multiply(new THREE.Matrix4().compose(t.grip.position, t.grip.quaternion, t.grip.scale))
+    expect(t.grip.matrixWorld.elements.every((v, i) => Math.abs(v - want.elements[i]) < 1e-12)).toBe(true)
+    expect(t.part.matrixWorld.equals(at)).toBe(true)
+    updateVisibleMatrices(t.scene, false)
+    expect(t.part.matrixWorld.equals(at)).toBe(false)
+    expectRecomposed(t.scene)
+  })
 })
 
 /** scene > [moving > child, hidden > child, frozen > child] */

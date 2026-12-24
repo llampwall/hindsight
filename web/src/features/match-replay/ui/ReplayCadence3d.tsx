@@ -33,8 +33,6 @@ export interface PerfSnapshot {
   /** Frames over the 16.7 ms (60 fps) budget in the last second, as a count and a fraction of it. */
   slowFrames: number
   slowShare: number
-  /** Whether the window's average frame time runs past script time (GPU bound) or tracks it (CPU bound). */
-  bound: 'gpu' | 'cpu'
   scriptMs: number
   /** Average frame time of frames the auto exposure meter also drew during; null without any in the window. */
   meterFrameMs: number | null
@@ -79,7 +77,6 @@ export function snapshotOf(r: PlaybackReading, filmFps: number, p: RenderProfile
     frameMsP99: round1(r.frameMsP99),
     slowFrames: r.slowFrames,
     slowShare: Math.round(r.slowShare * 1000) / 1000,
-    bound: r.bound,
     scriptMs: round1(r.scriptMs),
     meterFrameMs: r.meterFrameMs === null ? null : round1(r.meterFrameMs),
     otherFrameMs: r.otherFrameMs === null ? null : round1(r.otherFrameMs),
@@ -115,7 +112,7 @@ export function meterLines(s: PerfSnapshot, t: (typeof SCENE3D_TEXT)[ReplayLocal
   const ratio = s.realtime > 0 ? `${s.realtime.toFixed(2)}x` : t.cadencePaused
   const head = `${Math.round(s.playbackFps)} ${t.cadenceIps} · ${ratio}`
   const slowPct = Math.round(s.slowShare * 100)
-  const cost = `${s.frameMsAvg.toFixed(1)} ms · ${t.cadencePire} ${s.frameMsWorst.toFixed(1)} ms · p95 ${s.frameMsP95.toFixed(1)} ms · p99 ${s.frameMsP99.toFixed(1)} ms · slow ${s.slowFrames} (${slowPct}%) · ${s.bound} · js ${s.scriptMs.toFixed(1)} ms${s.gpuMs === null ? '' : ` · gpu ${s.gpuMs.toFixed(1)} ms`}${s.bloomGpuMs === null ? '' : ` (bloom ${s.bloomGpuMs.toFixed(1)} ms)`} · ${s.calls} calls · ${(s.triangles / 1e6).toFixed(2)}M tri · ${s.geometries} geo · ${s.textures} tex`
+  const cost = `${s.frameMsAvg.toFixed(1)} ms · ${t.cadencePire} ${s.frameMsWorst.toFixed(1)} ms · p95 ${s.frameMsP95.toFixed(1)} ms · p99 ${s.frameMsP99.toFixed(1)} ms · slow ${s.slowFrames} (${slowPct}%) · js ${s.scriptMs.toFixed(1)} ms${s.gpuMs === null ? '' : ` · gpu ${s.gpuMs.toFixed(1)} ms`}${s.bloomGpuMs === null ? '' : ` (bloom ${s.bloomGpuMs.toFixed(1)} ms)`} · ${s.calls} calls · ${(s.triangles / 1e6).toFixed(2)}M tri · ${s.geometries} geo · ${s.textures} tex`
   const meterSplit = `${s.meterFrameMs === null ? '' : ` · mtr ${s.meterFrameMs.toFixed(1)}`}${s.otherFrameMs === null ? '' : ` · oth ${s.otherFrameMs.toFixed(1)}`}`
   const stages = `${PROFILE_STEPS.map((name) => `${name} ${s.stagesMs[name].toFixed(1)}`).join(' · ')}${meterSplit} · x${s.pixelRatio} ${s.width}x${s.height}`
   const passes = PASS_COST_NAMES.filter((n) => s.passes[n].calls > 0 || (s.passes[n].gpuMs ?? 0) >= 0.05).map((n) => {

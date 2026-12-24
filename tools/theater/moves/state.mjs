@@ -24,7 +24,8 @@ import REPORT_MOVES from './reports.mjs'
 export async function readState(ctx, cdp, { readProcs = readProcesses } = {}) {
   const [page, sys, diag] = await Promise.all([cdp.evaluate(STATE_READ_JS), systemOf(ctx.server), diagnosticsOf(ctx.server)])
   let pid = sys.pid
-  if (pid == null) {
+  // A rig's app is not in this PC's process table: its server's PID or none.
+  if (pid == null && !ctx.rig) {
     const read = readProcs()
     pid = read.error ? null : appOnPort(appsOf(read), ctx.port)?.pid ?? null
   }

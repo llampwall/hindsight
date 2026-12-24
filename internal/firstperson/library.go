@@ -69,7 +69,7 @@ func Build(ctx context.Context, opts Options, announce func(string)) (Result, er
 	if err != nil {
 		return Result{}, err
 	}
-	dir := filepath.Join(opts.DataDir, "first-person")
+	dir := LibraryBuildDir(opts.DataDir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return Result{}, fmt.Errorf("first-person directory: %w", err)
 	}

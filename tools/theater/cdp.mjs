@@ -25,7 +25,8 @@
 //     wakes(expr)             the wake rule itself (for a caller that checks it)
 import fs from 'node:fs'
 import path from 'node:path'
-import { HEAVY_EXIT, loadProblem, loadsPage } from './heavyLib.mjs'
+import { HEAVY_EXIT, loadProblem, loadsPage, loadsQuietPage } from './heavyLib.mjs'
+import { wsUrlAt } from './rigLib.mjs'
 import { buildLacksLayer, lacksLayerLine, LAYERS_SOURCE, mismatches, parseWith, registryLayerNames, resolveWith } from './layersLib.mjs'
 
 export const fail = (code, line) => {
@@ -87,12 +88,27 @@ export async function peekPage(port, expression, timeoutMs = 3000) {
     let sock
     const end = (v) => { clearTimeout(t); try { sock?.close() } catch {} resolve(v) }
     const t = setTimeout(() => end(undefined), timeoutMs)
-    try { sock = new WebSocket(p.webSocketDebuggerUrl) } catch { end(undefined); return }
+    try { sock = new WebSocket(wsUrlAt(p.webSocketDebuggerUrl, port)) } catch { end(undefined); return }
     sock.addEventListener('open', () => sock.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, returnByValue: true } })))
     sock.addEventListener('message', (e) => { try { end(JSON.parse(e.data).result?.result?.value ?? null) } catch { end(undefined) } })
     sock.addEventListener('error', () => end(undefined))
   })
 }
+
+/** How long a picture may take to be drawn before it is shot as it is. */
+export const PICTURE_WAIT_MS = 10000
+/**
+ * PICTURE_JS: what a picture waits for before it is taken. A resting paused view draws again, and a
+ * scene on its own thread (`window.__it3dDraw`) has drawn everything asked of it so far: the page does
+ * not stop for a slow first draw there, so after a seek it still shows the picture before it. Then two
+ * frames of the page, for the HUD that follows the picture.
+ */
+export const PICTURE_JS = `(async () => {
+  window.__it3dWake?.()
+  const drawn = window.__it3dDraw?.settle?.(2)
+  if (drawn) await Promise.race([drawn, new Promise((r) => setTimeout(r, ${PICTURE_WAIT_MS}))])
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+})()`
 
 /**
  * One page connection built from the caller's own command line. `rest` is read when a call is
@@ -111,7 +127,7 @@ export function createCdp({ port = 9333, page = 'main', cmd = '', rest = [], wak
     try {
       pages = await (await fetch(`http://127.0.0.1:${port}/json`, { signal: AbortSignal.timeout(3000) })).json()
     } catch {
-      fail(5, `no app answers CDP on port ${port} (start it with IT3D_DEVTOOLS_PORT=${port}, or its own --devtools-port ${port})`)
+      fail(5, process.env.THEATER_RIG ? `no app answers CDP through the tunnel to rig ${process.env.THEATER_RIG} (local port ${port}); is its app running? node tools/theater.mjs who --rig ${process.env.THEATER_RIG}` : `no app answers CDP on port ${port} (start it with IT3D_DEVTOOLS_PORT=${port}, or its own --devtools-port ${port})`)
     }
     // The app's own page, not another tab it opened (a video export opens edge://downloads first).
     // The main window by default; `--page output` the broadcast output window (an about:blank popup
@@ -123,7 +139,7 @@ export function createCdp({ port = 9333, page = 'main', cmd = '', rest = [], wak
       ? pages.find(isOutput)
       : (pages.find((p) => p.type === 'page' && /^https?:\/\/(127\.0\.0\.1|localhost)[:/]/.test(p.url)) ?? pages.find((p) => p.type === 'page' && !isOutput(p)))
     if (!found) fail(5, `port ${port} has no page`)
-    ws = new WebSocket(found.webSocketDebuggerUrl)
+    ws = new WebSocket(wsUrlAt(found.webSocketDebuggerUrl, port))
     await new Promise((r, j) => {
       ws.addEventListener('open', r)
       ws.addEventListener('error', j)
@@ -144,7 +160,7 @@ export function createCdp({ port = 9333, page = 'main', cmd = '', rest = [], wak
     try { pages = await (await fetch(`http://127.0.0.1:${port}/json`, { signal: AbortSignal.timeout(3000) })).json() } catch { return null }
     const p = pages.find((x) => x.type === 'page' && /output/i.test(x.title ?? '') && !/^https?:/.test(x.url))
     if (!p) return null
-    const sock = new WebSocket(p.webSocketDebuggerUrl)
+    const sock = new WebSocket(wsUrlAt(p.webSocketDebuggerUrl, port))
     try {
       await new Promise((r, j) => { sock.addEventListener('open', r); sock.addEventListener('error', j) })
     } catch { return null }
@@ -160,10 +176,11 @@ export function createCdp({ port = 9333, page = 'main', cmd = '', rest = [], wak
       }),
     }
   }
-  function send(method, params = {}, timeoutMs = 10000) {
+  /** `sessionId`: a worker of the page (`drawThreadSession`), the page itself without one. */
+  function send(method, params = {}, timeoutMs = 10000, sessionId = undefined) {
     // The last guard: a move that loads a page holds the lock before it gets here.
     if (method === 'Page.reload' || method === 'Page.navigate' || (method === 'Runtime.evaluate' && loadsPage(params.expression ?? ''))) {
-      const why = loadProblem(import.meta.dirname)
+      const why = loadProblem(import.meta.dirname, undefined, { quiet: method === 'Runtime.evaluate' && loadsQuietPage(params.expression ?? '') })
       if (why) fail(HEAVY_EXIT, why)
     }
     // A tool's click looks like the player's own to the page, which keeps a setting they change by hand
@@ -179,25 +196,35 @@ export function createCdp({ port = 9333, page = 'main', cmd = '', rest = [], wak
         clearTimeout(t)
         resolve(m)
       })
-      ws.send(JSON.stringify({ id, method, params }))
+      ws.send(JSON.stringify({ id, method, params, sessionId }))
     })
+  }
+  /** drawThreadSession: the session of the page's draw thread (`drawWorker`), null when it has none. */
+  async function drawThreadSession() {
+    const found = []
+    listeners.set('Target.attachedToTarget', (p) => { if (/drawWorker/.test(p.targetInfo.url)) found.push(p.sessionId) })
+    await send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true })
+    for (let i = 0; i < 20 && found.length === 0; i++) await new Promise((r) => setTimeout(r, 50))
+    listeners.delete('Target.attachedToTarget')
+    return found[0] ?? null
   }
   /** A CDP call nobody waits for (its answer is dropped): a screencast frame's ack. */
   function post(method, params = {}) {
     ws.send(JSON.stringify({ id: ++nextId, method, params }))
   }
-  async function evaluate(expression, timeoutMs = 10000) {
+  /** `sessionId`: a worker of the page (`drawThreadSession`), the page itself without one. */
+  async function evaluate(expression, timeoutMs = 10000, sessionId = undefined) {
     // What a tool changes (a seek, a toggle, a uniform) must reach the picture: a resting paused
     // view (Replay3DView's IdleDraw) draws again. Reads leave it resting (`wakes`).
     if (wakes(expression)) await send('Runtime.evaluate', { expression: 'window.__it3dWake?.()' }, 3000)
-    const m = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, timeoutMs)
+    const m = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, timeoutMs, sessionId)
     if (m.timeout) fail(3, `the page did not answer in ${timeoutMs / 1000} s (busy loading?)`)
     if (m.result?.exceptionDetails) fail(2, `page error: ${m.result.exceptionDetails.exception?.description ?? m.result.exceptionDetails.text}`)
     return m.result?.result?.value
   }
   /** Shoot the whole page after two drawn frames (a resting view woken first), while a key is held. */
   async function heldShot(file) {
-    await send('Runtime.evaluate', { expression: 'window.__it3dWake?.(); new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))', awaitPromise: true }, 3000)
+    await send('Runtime.evaluate', { expression: PICTURE_JS, awaitPromise: true }, PICTURE_WAIT_MS + 3000)
     const m = await send('Page.captureScreenshot', { format: 'jpeg', quality: 90 })
     if (!m.result?.data) fail(3, 'no screenshot (page busy?)')
     fs.writeFileSync(file, Buffer.from(m.result.data, 'base64'))
@@ -209,7 +236,7 @@ export function createCdp({ port = 9333, page = 'main', cmd = '', rest = [], wak
     close()
     process.exit(0)
   }
-  return { connect, outputPage, send, post, evaluate, heldShot, done, close, listeners, wakes, get connected() { return ws !== null } }
+  return { connect, outputPage, drawThreadSession, send, post, evaluate, heldShot, done, close, listeners, wakes, get connected() { return ws !== null } }
 }
 
 /**

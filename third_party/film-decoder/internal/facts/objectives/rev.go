@@ -327,4 +327,19 @@ package objectives
 // already resolves; its only caller is replay/ground_weapon_pads.go (schema 158), and it adds no new
 // field to any objectives-published layer or fact. The golden is regenerated at this constant
 // revision.
-const Rev = "objectives-2026-12-05.2"
+//
+// ENTREE `objectives-2026-12-22` (2026-12-22, LOCAL-CHANGE infinite-theater-3d): the output of this layer
+// changes (departures.go, slotidentity_seats.go, rounds_opened.go: events that were lost are read, slots that
+// had no player get one, a short overtime counts as a round). Stored matches are re-decoded: the revision is
+// part of the stored document's name (cmd/infinite-theater-3d/docrev.go).
+//
+// A REVISION CONSTANTE (2026-12-22, LOCAL-CHANGE infinite-theater-3d, control-spans) : `grammar.Rev` monte a
+// `grammar-2026-12-22` (a control input change also carries raw flag bit 3 and the main trigger bit). No source
+// of this layer changes and none of its reads consumes the control inputs. Golden regenerated at constant
+// revision.
+//
+// ENTREE `objectives-2026-12-24` (2026-12-24, LOCAL-CHANGE infinite-theater-3d, fix/overtime-slot-names): the
+// output of this layer changes (slotidentity_entries.go, with grammar/signaux/statborg_entree.go: each round's
+// stat slots are named from the film's own slot-to-player entry, i57, so a short overtime whose slots tie on
+// every count gets its players and its captures). Stored matches are re-decoded.
+const Rev = "objectives-2026-12-24"

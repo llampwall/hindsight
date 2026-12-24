@@ -16,7 +16,8 @@ export interface ViewSettings3d {
   fov: number
   /** True when the page runs on the app's own defaults (`theater.mjs defaults on`). */
   appDefaults: boolean
-  /** The 3D canvas's real pixels, null with no renderer. */
+  /** The 3D canvas's real pixels, null with no renderer. The Resolution setting caps them from the first
+   *  frame drawn at the view's settled size, so a read before that frame gives the uncapped canvas. */
   width: number | null
   height: number | null
 }

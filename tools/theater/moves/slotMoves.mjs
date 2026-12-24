@@ -10,6 +10,7 @@ import { dataRoot } from '../gaps.mjs'
 import { appOnPort, appsOf, readProcesses } from '../procs.mjs'
 import { giveSlot, holderOf, holderPhrase, readSlot, slotFile, takeSlot, writeSlot } from '../slotLib.mjs'
 import { takeOpt } from '../toolMoves.mjs'
+import { rigWho } from '../rigMoves.mjs'
 
 const dataOf = (ctx) => dataRoot({ flag: ctx.data, start: path.dirname(ctx.toolPath) })
 const laneOf = (argv) => takeOpt(argv, 'lane') ?? process.env.THEATER_LANE ?? null
@@ -42,6 +43,8 @@ export default [
     } },
     run: async (ctx, argv) => {
       const json = takeOpt(argv, 'json', { value: false })
+      // A rig target: its control status and the app as its server and page report it, never this PC's processes.
+      if (ctx.rig) return rigWho(ctx, { json })
       const read = readProcesses()
       if (read.error) { console.log(`FAIL ${read.error}`); return 2 }
       const apps = appsOf(read)
@@ -77,7 +80,7 @@ export default [
       '  node tools/theater.mjs slot                         who holds the app slot, since when, and its last history',
       '  node tools/theater.mjs slot take <lane> [--note <text>] [--steal <reason>]',
       '                                                      take it for <lane> (or --lane, or $env:THEATER_LANE), on the',
-      '                                                      app on the dev port (its host PID kept: the slot frees itself',
+      '                                                      app on the dev port (its host PID and start kept: it frees itself',
       '                                                      when that app exits); refuses while another lane holds it',
       '  node tools/theater.mjs slot give [<lane>]           give it back (only the holder)',
       '  Every move marked `drives` exits 9 naming the holder while another lane holds the slot, and',
@@ -115,13 +118,14 @@ export default [
         // --no-app: take without looking up the app on the port (the drill's own file).
         const noApp = takeOpt(argv, 'no-app', { value: false })
         const lane = argv[1] ?? laneOf(argv)
-        let pid = null
-        if (!noApp) {
+        let app = null
+        if (ctx.rig) console.log(`slot on rig ${ctx.rig.name}: taken with no app PID (the rig app frees it when close --rig stops it)`)
+        else if (!noApp) {
           const read = readProcesses()
-          pid = read.error ? null : appOnPort(appsOf(read), ctx.port)?.pid ?? null
-          if (!pid) console.log(`WARN no app on CDP port ${ctx.port}: the slot is taken with no app PID`)
+          app = read.error ? null : appOnPort(appsOf(read), ctx.port)
+          if (!app) console.log(`WARN no app on CDP port ${ctx.port}: the slot is taken with no app PID`)
         }
-        const r = takeSlot(slot, { lane, pid, note, steal })
+        const r = takeSlot(slot, { lane, pid: app?.pid ?? null, start: app?.start ?? null, note, steal })
         if (r.error) { console.log(`FAIL ${r.error}`); return lane ? 9 : 1 }
         writeSlot(file, r.slot)
         const back = holderOf(readSlot(file))

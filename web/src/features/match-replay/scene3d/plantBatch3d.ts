@@ -475,7 +475,12 @@ export async function batchPlants(plants: readonly PlantEntry[], parser: GltfPar
     // The map cull's units (`mapCull3d`): its own counts for the main scene pass, all visible until told otherwise.
     built.batch.cullUnitOf = registerCullBatch(built.batch, built.batch.name, built.placements)
     frame.add(built.batch)
-    for (const { entry } of group) entry.mesh.removeFromParent()
+    for (const { entry } of group) {
+      const node = entry.mesh.parent
+      entry.mesh.removeFromParent()
+      // Its glTF node, when nothing else is on it, leaves the draws' walks (Live Fire: 227 of them).
+      if (node && node !== frame && node.children.length === 0) node.visible = false
+    }
     freeWithGeometry(built.batch)
     for (const { entry, part } of group) draws.push({ entry, draw: built.batch, levels: part.plant })
     counts.batches++

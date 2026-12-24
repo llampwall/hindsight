@@ -33,7 +33,7 @@ export function takeOpt(argv, name, { value = true } = {}) {
  */
 export function runTool(ctx, args, { timeoutMs = 60000 } = {}) {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [ctx.toolPath, ...args, '--port', String(ctx.port), '--server', ctx.server, '--page', ctx.page ?? 'main'], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn(process.execPath, [ctx.toolPath, ...args, '--port', String(ctx.port), '--server', ctx.server, '--page', ctx.page ?? 'main'], { windowsHide: true, env: { ...process.env, THEATER_NESTED: '1' }, stdio: ['ignore', 'pipe', 'pipe'] })
     let out = ''
     child.stdout.on('data', (d) => (out += d))
     child.stderr.on('data', (d) => (out += d))

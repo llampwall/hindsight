@@ -231,6 +231,11 @@ export interface CullEntry {
 
 const entries = new Map<CullTarget, CullEntry>()
 
+/** cullEntries: what is registered now, by target (`mapPieces3d` finds the draws with nothing left). */
+export function cullEntries(): ReadonlyMap<CullTarget, CullEntry> {
+  return entries
+}
+
 /** Bumped when a batch registers or goes: the pyramid test rebuilds its unit boxes when it moved. */
 export let cullRegistrations = 0
 

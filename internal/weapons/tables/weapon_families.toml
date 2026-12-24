@@ -6,6 +6,9 @@
 # Hand-written mapping of a weapon family (the high 32 bits of the film's 64-bit weapon id)
 # to the title's canonical weapon_key: the join that lets a decoded shot name the weapon
 # that fired it.
+#
+# Added here (2026-12-22): 5ac6cfb2 (the ranked Heatwave) and cc7fe33f (a second CQS48 Bulldog),
+# two weap tags films record beside the base one, with the same shot data.
 
 [families]
 "2b1824d5" = "hinf_br75"
@@ -16,6 +19,7 @@
 "fd98554c" = "hinf_vk78_commando"
 "0a1992bc" = "hinf_s7_sniper"
 "b619d84a" = "hinf_cqs48_bulldog"
+"cc7fe33f" = "hinf_cqs48_bulldog"
 "767db96d" = "hinf_hydra"
 "71ab0a2c" = "hinf_m41_spnkr"
 "9d6aaed2" = "hinf_fuel_rod_spnkr"
@@ -28,6 +32,7 @@
 "0d20c469" = "hinf_skewer"
 "230447b1" = "hinf_cindershot"
 "2ac9c2ff" = "hinf_heatwave"
+"5ac6cfb2" = "hinf_heatwave"
 "c30d87c7" = "hinf_ravager"
 "9387a8b9" = "hinf_shock_rifle"
 "1a22fee6" = "hinf_shock_rifle"

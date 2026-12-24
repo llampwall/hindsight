@@ -204,6 +204,36 @@ export function pickPage(x, y, opts, h) {
       hits.push({ mesh, geo, t: t.t, u: t.u, v: t.v, tri: [ia, ib, ic], k, instance })
     }
   }
+  // A skinned mesh is tested where its bones put it now (three's getVertexPosition), and only when
+  // the ray passes near one of them: its own bounds and vertices are the resting pose.
+  const testSkinned = (mesh) => {
+    const geo = mesh.geometry
+    const near = mesh.skeleton.bones.some((b) => {
+      const s = h.raySphere(ray.origin, ray.dir, [b.matrixWorld.elements[12], b.matrixWorld.elements[13], b.matrixWorld.elements[14]], h.boneReach)
+      return s.miss <= 0 && s.along + h.boneReach > 0 && s.along - h.boneReach < cap
+    })
+    if (!near) return
+    const inv = new M4().copy(mesh.matrixWorld).invert().elements
+    const o = xform(inv, ray.origin, 1)
+    const d = xform(inv, ray.dir, 0)
+    const V3 = cam.position.constructor
+    const seen = new Map()
+    const vert = (i) => {
+      let p = seen.get(i)
+      if (!p) { const q = mesh.getVertexPosition(i, new V3()); seen.set(i, (p = [q.x, q.y, q.z])) }
+      return p
+    }
+    const index = geo.index
+    const total = index ? index.count : geo.attributes.position.count
+    const first = Math.max(0, geo.drawRange.start)
+    const end = Math.min(total, first + geo.drawRange.count)
+    for (let k = first; k + 2 < end; k += 3) {
+      if (++tested % 1024 === 0 && late()) { cut = true; return }
+      const tri = [0, 1, 2].map((j) => (index ? index.getX(k + j) : k + j))
+      const t = h.rayTriangle(o, d, vert(tri[0]), vert(tri[1]), vert(tri[2]))
+      if (t && t.t <= cap) hits.push({ mesh, geo, t: t.t, u: t.u, v: t.v, tri, k, instance: -1 })
+    }
+  }
   // A ribbon (`isRibbon`): its live triangles (the draw range), bounded by their own live points
   // (`ribbonSphere`), each tested as its centerline within its half width (`rayRibbonTriangle`).
   const testRibbon = (mesh, geo, world, instance) => {
@@ -240,16 +270,18 @@ export function pickPage(x, y, opts, h) {
       hits.push({ mesh, geo, t: t.t, u: t.u, v: t.v, tri: [ia, ib, ic], k, instance, ribbon: { along: t.along, offset: t.dist } })
     }
   }
-  const visit = (o) => {
+  // Rigged meshes first: they are what stands in front of the map, and the time cap must not eat them.
+  const visit = (o, skinned) => {
     if (cut) return
     if (!o.visible) return
     if (late()) {
       cut = true
       return
     }
-    if ((o.isMesh || o.isInstancedMesh || o.isBatchedMesh) && o.geometry?.attributes?.position && o.layers.test(cam.layers)) {
+    if ((o.isMesh || o.isInstancedMesh || o.isBatchedMesh) && o.geometry?.attributes?.position && o.layers.test(cam.layers) && Boolean(o.isSkinnedMesh && o.skeleton) === skinned) {
       meshes++
-      if (o.isBatchedMesh) {
+      if (skinned) testSkinned(o)
+      else if (o.isBatchedMesh) {
         const n = (o._instanceInfo ?? o._drawInfo ?? []).length
         const m = new M4()
         for (let i = 0; i < n && !cut; i++) {
@@ -270,9 +302,10 @@ export function pickPage(x, y, opts, h) {
         }
       } else testPlacement(o, o.geometry, o.matrixWorld, null, -1)
     }
-    for (const c of o.children) visit(c)
+    for (const c of o.children) visit(c, skinned)
   }
-  visit(view.scene)
+  visit(view.scene, true)
+  visit(view.scene, false)
   hits.sort((a, b) => a.t - b.t)
   // A ray through a shared edge hits both triangles: one hit per placement and distance.
   const kept = hits.filter((hit, i) => !hits.slice(0, i).some((o) => o.mesh === hit.mesh && o.instance === hit.instance && Math.abs(o.t - hit.t) < 1e-4))
@@ -284,7 +317,7 @@ export function pickPage(x, y, opts, h) {
       return s === undefined ? k : `${k}=${s}`
     })
   }
-  const texName = (t) => t.name || t.userData?.key || t.source?.data?.src?.split('/').pop()?.slice(0, 60) || `(unnamed ${t.image?.width ?? '?'}x${t.image?.height ?? '?'}${t.isDataArrayTexture || t.isCompressedArrayTexture ? ' array' : ''})`
+  const texName = (t) => `${t.name || t.userData?.key || t.source?.data?.src?.split('/').pop()?.slice(0, 60) || '(unnamed)'} ${t.image?.width ?? '?'}x${t.image?.height ?? '?'}${t.isDataArrayTexture || t.isCompressedArrayTexture ? ' array' : ''} aniso ${t.anisotropy ?? 1}`
   const SLOTS = ['map', 'normalMap', 'alphaMap', 'emissiveMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'lightMap', 'bumpMap', 'displacementMap', 'specularMap', 'envMap']
   const uvAt = (geo, name, tri, u, v) => {
     const a = geo.attributes[name]
@@ -309,9 +342,12 @@ export function pickPage(x, y, opts, h) {
       const t = mat?.[s]
       if (t?.isTexture) textures.push(`${s}: ${texName(t)} ch${t.channel ?? 0}${t.repeat && (t.repeat.x !== 1 || t.repeat.y !== 1 || t.offset.x !== 0 || t.offset.y !== 0) ? ` repeat ${t.repeat.x.toFixed(3)},${t.repeat.y.toFixed(3)} offset ${t.offset.x.toFixed(3)},${t.offset.y.toFixed(3)}` : ''}`)
     }
-    for (const k of Object.keys(mat?.uniforms ?? {}).slice(0, 40)) {
-      const t = mat.uniforms[k]?.value
-      if (t?.isTexture) textures.push(`uniform ${k}: ${texName(t)}`)
+    // A built-in material's added textures (the coating's masks) are only in its program's uniforms.
+    const own = new Set(SLOTS.map((s) => mat?.[s]).filter(Boolean))
+    const uniforms = mat?.uniforms ?? (mat ? view.renderer.properties?.get(mat)?.uniforms : null) ?? {}
+    for (const k of Object.keys(uniforms)) {
+      const t = uniforms[k]?.value
+      if (t?.isTexture && !own.has(t) && textures.length < 40) textures.push(`uniform ${k}: ${texName(t)}`)
     }
     // Every one- and two-component attribute at the hit (uv sets, the merge's cMacro/cUv/cCoh, cRow,
     // decalRow): interpolated, and a per-vertex id also as its first vertex's value.
@@ -352,9 +388,15 @@ export function pickPage(x, y, opts, h) {
   return { ms: Math.round(performance.now() - start), cut, meshes, triangles: tested, cap, hits: out }
 }
 
+/**
+ * How far from a bone (u) a rigged mesh's surface may lie for `pick` to test it: longer than a held
+ * rifle, whose vertices all hang on one grip bone. Too long only costs time.
+ */
+export const PICK_BONE_REACH = 1.5
+
 /** The page expression `pick` evaluates: the helpers' own source and pickPage, run on (x, y). */
 export function pickExpression(x, y, opts = {}) {
   const o = { cap: opts.cap ?? 60, budgetMs: opts.budgetMs ?? 200, n: opts.n ?? 3 }
   const helpers = [pixelToNdc, unproject, rayFromCamera, rayTriangle, raySphere, raySegment, isRibbon, ribbonSphere, rayRibbonTriangle].map((f) => `${f.name}: ${f.toString()}`).join(',\n')
-  return `(() => { const unproject = ${unproject.toString()}; const raySegment = ${raySegment.toString()}; const h = {\n${helpers}\n}; return (${pickPage.toString()})(${Number(x)}, ${Number(y)}, ${JSON.stringify(o)}, h) })()`
+  return `(() => { const unproject = ${unproject.toString()}; const raySegment = ${raySegment.toString()}; const h = {\n${helpers}\n}; h.boneReach = ${PICK_BONE_REACH}; return (${pickPage.toString()})(${Number(x)}, ${Number(y)}, ${JSON.stringify(o)}, h) })()`
 }

@@ -166,6 +166,15 @@ export class RigPaint3d {
     return [...out]
   }
 
+  /**
+   * eachPainted calls `f` on every material of `paintedMaterials`, building no list (it runs every picture).
+   * A baked copy also on a rig comes twice: `f` must stand it.
+   */
+  eachPainted(f: (material: THREE.Material) => void): void {
+    for (const copy of this.bakedShared.values()) f(copy)
+    for (const rig of this.rigs.values()) for (const copy of rig.copies.keys()) f(copy)
+  }
+
   /** madeCopies: how many material copies the paint has made this session (a follow onto a player held at load makes none). */
   madeCopies(): number { return this.made }
 
@@ -293,7 +302,9 @@ export class RigPaint3d {
     const previous = this.rigs.get(file)
     if (previous && !previous.stale && samePaint(file, file, outfit, previous.outfit)) return
     const armory = this.source.armory()
-    const repaint = !!outfit && !!armory && !!xuid
+    // A player in the default armor never gets a dress: his rig paints without one (each list's
+    // default style, `paintArms`). Waiting for an outfit left it raw: flat, pale, no textures.
+    const repaint = !!armory && !!xuid && (!!outfit || armory.defaultArmor(xuid))
     if (previous) {
       // With no new coating to apply, the rig returns to neutral; otherwise the applied coating
       // waits for its replacement (inherited copies are disposed when it arrives).

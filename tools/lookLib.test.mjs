@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import {
   calloutLookPoints, eventLandingFrame, findCallout, guaranteeLine, landingLine, ledgerIdsOf, LOOK_AREA_BODY, LOOK_AREA_LIFT, LOOK_AREA_SHARE, parseLens, parseLensLadder, parseLookAt, parseLookSubject, parseSeconds, placeNames,
   resolveLookSubject, subjectKindsLacking, verdictLines,
+  cameraPitch, isSeveral, steepReason,
 } from './lookLib.mjs'
 
 test('parseLookSubject reads a two-shot, a path stretch, a plate, a weapon and a shooter', () => {
@@ -197,4 +198,21 @@ test('subjectKindsLacking: an older build (no list) resolves the first kinds onl
   assert.deepEqual(subjectKindsLacking({ all: [{ player: 'x' }, { capture: { index: 1 } }] }, null), ['capture'])
   assert.deepEqual(subjectKindsLacking({ capture: { index: 0 } }, ['capture']), [])
   assert.deepEqual(subjectKindsLacking({ object: 'weaponPad', index: 1 }, ['object']), [])
+})
+
+test('a side view that looks down says so; a level one and a view from above do not', () => {
+  const v = (z) => ({ camera: { position: [1, 0, z], target: [0, 0, 0] } })
+  assert.equal(Math.round(cameraPitch(v(1))), 45)
+  assert.match(steepReason(v(3), 'side'), /^a side view was asked, .* looks down at 72 degrees$/)
+  assert.equal(steepReason(v(0.7), 'side'), null)
+  assert.equal(steepReason(v(3), 'above'), null)
+  assert.equal(steepReason(v(3), undefined), null)
+  assert.match(guaranteeLine({ reasons: [steepReason(v(3), 'behind')] }), /drawn as asked BROKEN/)
+})
+
+test('several subjects: a two-shot or two points, not one player or one point', () => {
+  assert.equal(isSeveral({ all: [{ player: 'a' }, { player: 'b' }] }), true)
+  assert.equal(isSeveral({ points: [[0, 0, 0], [1, 0, 0]] }), true)
+  assert.equal(isSeveral({ points: [[0, 0, 0]] }), false)
+  assert.equal(isSeveral({ player: 'a' }), false)
 })

@@ -49,15 +49,23 @@ export function repoRoot(start) {
   }
 }
 
-/** datadir.go dataDirFrom: --data, IT3D_DATA_DIR, the checkout's data folder, LOCALAPPDATA. */
-export function dataRoot({ flag = null, env = process.env, start }) {
-  if (flag) return flag
-  if (env.IT3D_DATA_DIR) return env.IT3D_DATA_DIR
-  const root = repoRoot(start)
-  if (root) return path.join(root, 'data')
+/**
+ * datadir.go dataDirFrom: --data, IT3D_DATA_DIR, the data folder of the first checkout above one of
+ * <starts>, LOCALAPPDATA. Returns { dir, how }; how is 'flag', 'env', 'checkout' or 'user'.
+ */
+export function dataRootOf({ flag = null, env = process.env, starts }) {
+  if (flag) return { dir: flag, how: 'flag' }
+  if (env.IT3D_DATA_DIR) return { dir: env.IT3D_DATA_DIR, how: 'env' }
+  for (const start of starts) {
+    const root = repoRoot(start)
+    if (root) return { dir: path.join(root, 'data'), how: 'checkout' }
+  }
   if (!env.LOCALAPPDATA) throw new Error('no data directory: pass --data or set IT3D_DATA_DIR')
-  return path.join(env.LOCALAPPDATA, 'infinite-theater-3d', 'data')
+  return { dir: path.join(env.LOCALAPPDATA, 'infinite-theater-3d', 'data'), how: 'user' }
 }
+
+/** dataRootOf's folder alone, for one start. */
+export const dataRoot = ({ flag = null, env = process.env, start }) => dataRootOf({ flag, env, starts: [start] }).dir
 
 export const gapsFile = (data) => path.join(data, 'logs', 'gaps', 'gaps.jsonl')
 

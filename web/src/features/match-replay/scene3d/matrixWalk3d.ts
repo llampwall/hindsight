@@ -8,6 +8,8 @@
  */
 import * as THREE from 'three'
 
+import { isBare } from './bareBones3d'
+
 /**
  * withMatricesOnce runs `draw` (the composer's passes: the scene, the outline mask, the occlusion
  * normals, each a `renderer.render` of the same scene at the same instant) with the scene's world
@@ -97,9 +99,10 @@ if (typeof window !== 'undefined') (window as unknown as { __it3dSkinning?: type
  * their bones, cached weapon models). A hidden object's world matrix is only read once it shows,
  * and the walk of that frame brings it up to date first: its parent, auto updated, forces it.
  *
- * One exception: a visible skinned mesh may be skinned by bones the walk did not reach (a bone
- * under a hidden node: the first-person rig's armor pieces come and go). Those bones, and the
- * chain of parents above each up to the walk, are brought up to date after it (`reachBones`).
+ * Two exceptions. The bones hidden only because nothing hangs from them (`bareBones3d`) are walked.
+ * And a visible skinned mesh may be skinned by bones the walk did not reach (a bone under a hidden
+ * node: the first-person rig's armor pieces come and go): those bones, and the chain of parents
+ * above each up to the walk, are brought up to date after it (`reachBones`).
  */
 export function updateVisibleMatrices(root: THREE.Object3D, force: boolean): void {
   walk++
@@ -110,13 +113,14 @@ export function updateVisibleMatrices(root: THREE.Object3D, force: boolean): voi
 
 /** The walk's number: an object visited by walk n carries it (`reached`). */
 let walk = 0
-const reached = new WeakMap<THREE.Object3D, number>()
+const REACHED = Symbol('it3dWalkReached')
+type Walked = THREE.Object3D & { [REACHED]?: number }
 /** The skeletons of the visible skinned meshes the walk met. */
 const skeletons = new Set<THREE.Skeleton>()
 
 /**
  * THE RIGS ALREADY BROUGHT UP TO DATE THIS FRAME. `placeAvatars` refreshes each Spartan's rig
- * (`refreshSpartanMatrices`: `updateMatrixWorld(true)` on its root) before the draw, and the walk
+ * (`refreshSpartanMatrices`: `refreshBones` from its root) before the draw, and the walk
  * then recomputed the same bones, its group having been updated (which forces every child). A rig
  * refreshed since the last walk (`markRefreshed`), whose root has the same local pose and the same
  * parent world matrix as at the refresh, keeps its bones' world matrices: the walk passes through
@@ -135,7 +139,7 @@ interface RigMark {
 }
 type Marked = THREE.Object3D & { [RIG]?: RigMark }
 
-/** markRefreshed: `root`'s subtree world matrices were just brought up to date in full (`refreshSpartanMatrices`). */
+/** markRefreshed: the world matrices of `root` and its bones were just brought up to date (`refreshSpartanMatrices`). */
 export function markRefreshed(root: THREE.Object3D): void {
   const o = root as Marked
   const m = (o[RIG] ??= { walk: -1, position: new THREE.Vector3(), quaternion: new THREE.Quaternion(), scale: new THREE.Vector3(), parentWorld: new THREE.Matrix4() })
@@ -146,6 +150,27 @@ export function markRefreshed(root: THREE.Object3D): void {
   if (o.parent) m.parentWorld.copy(o.parent.matrixWorld)
 }
 
+/**
+ * refreshBones brings `o` and the bones chained under it (a bone's own bones, shown or not) up to date
+ * from their local poses, `o`'s parent being current: exactly the nodes `passRig` keeps. What hangs
+ * from them otherwise (the skinned pieces, the weapon in hand, the copies put away, a carried item) is
+ * left to the draw's walk, which recomputes it anyway: three's `updateMatrixWorld(true)` did all of it
+ * twice for what shows, and once for nothing for what does not. Code that reads such a thing between
+ * the pose and the draw brings it up to date itself (`updateWorldMatrix(true, false)`).
+ */
+export function refreshBones(o: THREE.Object3D): void {
+  if (o.matrixAutoUpdate) o.updateMatrix()
+  if (o.matrixWorldAutoUpdate) {
+    if (o.parent === null) o.matrixWorld.copy(o.matrix)
+    else o.matrixWorld.multiplyMatrices(o.parent.matrixWorld, o.matrix)
+  }
+  o.matrixWorldNeedsUpdate = false
+  const children = o.children
+  for (let i = 0; i < children.length; i++) {
+    const c = children[i]
+    if ((c as THREE.Bone).isBone) refreshBones(c)
+  }
+}
 /** refreshedNow: `o` is a rig root refreshed since the previous walk, nothing on its root or above it changed since. */
 function refreshedNow(o: THREE.Object3D): boolean {
   const m = (o as Marked)[RIG]
@@ -156,12 +181,12 @@ function refreshedNow(o: THREE.Object3D): boolean {
 
 /** passRig: `o` (a refreshed rig's root or one of its bones) keeps its world matrix; its bones likewise, the rest is visited forced. */
 function passRig(o: THREE.Object3D): void {
-  reached.set(o, walk)
+  ;(o as Walked)[REACHED] = walk
   o.matrixWorldNeedsUpdate = false
   const children = o.children
   for (let i = 0; i < children.length; i++) {
     const c = children[i]
-    if (!c.visible) continue
+    if (!c.visible && !isBare(c)) continue
     if ((c as THREE.Bone).isBone) {
       skinning.rigBones++
       passRig(c)
@@ -174,7 +199,7 @@ function visit(o: THREE.Object3D, force: boolean): void {
     passRig(o)
     return
   }
-  reached.set(o, walk)
+  ;(o as Walked)[REACHED] = walk
   if (o.matrixAutoUpdate) o.updateMatrix()
   if (o.matrixWorldNeedsUpdate || force) {
     if (o.matrixWorldAutoUpdate) {
@@ -189,7 +214,7 @@ function visit(o: THREE.Object3D, force: boolean): void {
   const children = o.children
   for (let i = 0; i < children.length; i++) {
     const c = children[i]
-    if (c.visible && (c.matrixWorldAutoUpdate || force)) visit(c, force)
+    if ((c.visible || isBare(c)) && (c.matrixWorldAutoUpdate || force)) visit(c, force)
   }
 }
 
@@ -209,16 +234,16 @@ const chain: THREE.Object3D[] = []
 /** reachBones brings up to date the skeleton's bones the walk did not reach, with their parents. */
 function reachBones(s: THREE.Skeleton): void {
   for (const bone of s.bones) {
-    if (!bone || reached.get(bone) === walk) continue
+    if (!bone || (bone as Walked)[REACHED] === walk) continue
     chain.length = 0
-    for (let o: THREE.Object3D | null = bone; o && reached.get(o) !== walk; o = o.parent) chain.push(o)
+    for (let o: THREE.Object3D | null = bone; o && (o as Walked)[REACHED] !== walk; o = o.parent) chain.push(o)
     for (let i = chain.length - 1; i >= 0; i--) {
       const o = chain[i]
       if (o.matrixAutoUpdate) o.updateMatrix()
       if (o.parent === null) o.matrixWorld.copy(o.matrix)
       else o.matrixWorld.multiplyMatrices(o.parent.matrixWorld, o.matrix)
       o.matrixWorldNeedsUpdate = false
-      reached.set(o, walk)
+      ;(o as Walked)[REACHED] = walk
     }
   }
 }

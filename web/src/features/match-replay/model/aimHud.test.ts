@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 
-import { aimHudAt, gameScopeAt, gameReticleAt, heldModelKey, memoGameReticle, memoGameScope, sprintAt } from './aimHud'
+import { aimHudAt, altModeAt, gameScopeAt, gameReticleAt, heldModelKey, memoGameReticle, memoGameScope, sprintAt } from './aimHud'
 import { setReticleScreens } from './reticleScreens'
 import { testReplayDoc } from '../test/testDoc'
 import { carriedObjectAt, weaponInHand } from './weaponInHand'
@@ -158,6 +158,50 @@ describe('memoGameScope and memoGameReticle (the live HUD repaints its canvases 
     expect(at('hinf_s7_sniper', { ageMs: 10, kind: 'other' as const }, null, undefined, undefined)).toBe(hit)
     expect(at('hinf_s7_sniper', { ageMs: 43, kind: 'other' as const }, null, undefined, undefined)).not.toBe(hit)
     expect(at('hinf_s7_sniper', null, { ageMs: 43 }, undefined, undefined)).not.toBe(hit)
+  })
+})
+// The alternate mode comes from the film's control spans, for a weapon whose own screen has the mode.
+describe('altModeAt', () => {
+  const part = { nodes: [], binds: [], exprs: [], anims: [], states: [] }
+  const state = (conv?: number) => ({ group: '#3cde1626', trigger: { target: 'state', prop: 'prop_active', source: 'isinaltmode', screen: 'h', ...(conv ? { conv } : {}) }, anim: { name: 'a', input: 0, screen: 'h', tracks: [{ node: 'n', prop: 'length', keys: [[400, conv ? 1 : 2]] }] } })
+  const base = { weap: '0', screen: 'h', aimAssistPixels: [0, 0] as [number, number], bloomPixels: [0, 0] as [number, number], autoaimAngle: 0, errorAngle: null, uiFlags: 0, spec: part }
+  const serve = () => setReticleScreens({ template: part, weapons: { hinf_heatwave: { ...base, spec: { ...part, states: [state(), state(1)] } }, hinf_br75: base } })
+  afterEach(() => setReticleScreens(null))
+  const doc = {
+    frameIntervalMs: 100,
+    tracks: [{ xuid: 'me', slot: 3, startFrame: 0, endFrame: 99, points: [] }, { xuid: 'me', slot: 9, startFrame: 120, endFrame: 200, points: [] }],
+    controlSpans: [
+      { kind: 'altMode', slot: 3, t0: 10, t1: 30, ms0: 1050, ms1: 3000 },
+      { kind: 'altMode', slot: 3, t0: 50, t1: 60, ms0: 5000, ms1: 6000 },
+      { kind: 'trigger', slot: 3, t0: 0, t1: 99, ms0: 0, ms1: 9900 },
+    ],
+  } as unknown as ReplayDocumentReady
+  const at = (frame: number, key = 'hinf_heatwave') => altModeAt(doc, 'me', frame, key)
+
+  it('is on inside a span and off after it, aged on the span\'s own milliseconds', () => {
+    serve()
+    expect(at(5)).toBeUndefined()
+    expect(at(20)).toEqual({ on: true, ageMs: 950, priorMs: Infinity })
+    expect(at(30)).toEqual({ on: false, ageMs: 0, priorMs: 1950 })
+    expect(at(55)).toEqual({ on: true, ageMs: 500, priorMs: 2000 })
+  })
+
+  it('is absent for a weapon without the mode, in the next life, and before the screens are served', () => {
+    serve()
+    expect(at(20, 'hinf_br75')).toBeUndefined()
+    expect(at(150)).toBeUndefined()
+    setReticleScreens(null)
+    expect(at(20)).toBeUndefined()
+  })
+
+  it('the reticle is painted anew while the switch plays, then once', () => {
+    serve()
+    const paint = memoGameReticle()
+    const draw = (ageMs: number) => paint('hinf_heatwave', null, null, undefined, undefined, undefined, 0, { on: true, ageMs, priorMs: Infinity })
+    const first = draw(100)
+    expect(draw(200)).not.toBe(first)
+    const settled = draw(400)
+    expect(draw(5000)).toBe(settled)
   })
 })
 // The sprint state comes from the film's sprint stances (`doc.stances` kind `sprint`) of the player's lives.

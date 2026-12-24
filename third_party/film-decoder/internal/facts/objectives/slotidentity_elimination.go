@@ -202,6 +202,8 @@ func (ri RoundIdentity) copieProfonde() RoundIdentity {
 		// l enregistreur du document se PARTAGE (lot J8.7-bis) : la copie consulte ce que l original consulte.
 		consultations: ri.consultations,
 		occupations:   copieDesOccupations(ri.occupations),
+		// LOCAL-CHANGE (infinite-theater-3d): slotidentity_entries.go.
+		entreesNonLiees: ri.entreesNonLiees,
 	}
 	for round, m := range ri.byRound {
 		copie := make(map[int]string, len(m))

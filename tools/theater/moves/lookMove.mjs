@@ -9,12 +9,12 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { createCdp, fail } from '../cdp.mjs'
+import { createCdp, fail, PICTURE_JS, PICTURE_WAIT_MS } from '../cdp.mjs'
 import { cropTargetOf, hudViewReason, shootCrop } from '../cropLib.mjs'
 import { extensionsOf } from '../extend.mjs'
 import { clearShots, markedPath, notEvidenceLine, writeMarked } from '../markLib.mjs'
 import { drillPlayers, livesJs, resolvePlayerOnPage } from '../playersLib.mjs'
-import { calloutLookPoints, eventLandingFrame, findCallout, guaranteeLine, landingLine, ledgerIdsOf, LOOK_AREA_SHARE, parseLensLadder, parseLookAt, parseLookSubject, placeNames, resolveLookSubject, subjectKindsLacking, verdictLines } from '../../lookLib.mjs'
+import { calloutLookPoints, eventLandingFrame, findCallout, guaranteeLine, isSeveral, landingLine, ledgerIdsOf, LOOK_AREA_SHARE, LOOK_LEVEL_DISTS, LOOK_SEVERAL_SAFE, parseLensLadder, parseLookAt, parseLookSubject, placeNames, resolveLookSubject, steepReason, subjectKindsLacking, verdictLines } from '../../lookLib.mjs'
 
 const USAGE = 'look <subject> [--at <s|mm:ss|ledger id>] [--from side|above|behind|front|x,y,z] [--dist <u>] [--lens <n>mm|<n>deg[,...]] [--shooter] [--out <file.jpg>] [--dead-ok] | look --places'
 /** The 3D view's own rect (the largest canvas), CSS px; null when there is none. */
@@ -125,7 +125,8 @@ export async function runLookMove(ctx, argv) {
     fail(2, s ? `no match player on the page (state: route ${s.route}${s.match ? `, ${s.match.stage}` : ''}); run: node tools/theater.mjs open <matchId>` : 'this build has no window.__it3dState either; package a current build')
   }
   // The map intro flythrough would take over the look's camera and seek: skip it.
-  await evaluate('(() => { window.__it3dIntro?.skip(); return true })()')
+  // A film that plays runs past the frame the look lands on.
+  await evaluate('(() => { window.__it3dIntro?.skip(); window.__it3dPlayer.play?.(false); return true })()')
   if (!(await evaluate('typeof window.__it3dPlayer?.look === "function"'))) fail(6, 'this build has no __it3dPlayer.look; package a current build')
 
   // Ledger ids (the subject's, a shooter's shot, --at's) are read from the open match's ledger.
@@ -179,6 +180,7 @@ export async function runLookMove(ctx, argv) {
   if (flags.from != null) opts.from = /,/.test(flags.from) ? flags.from.split(',').map(Number) : flags.from
   if (opts.from && !Array.isArray(opts.from) && !['side', 'above', 'behind', 'front'].includes(opts.from)) fail(1, '--from side|above|behind|front|x,y,z')
   // A ladder goes to the page's search (`searchPose` lenses), which sets the chosen lens itself.
+  if (isSeveral(subject) && !opts.pose) opts.safe = LOOK_SEVERAL_SAFE
   if (ladder) opts.lenses = ladder
   else if (lens !== undefined) opts.lens = lens
 
@@ -248,7 +250,25 @@ export async function runLookMove(ctx, argv) {
   const lacking = subjectKindsLacking(subject, canLook)
   if (lacking.length) await failRestored(6, `this build's look has no ${lacking.join(', ')} subject (the build is older than it); package a current build`)
   // A two-shot or a path is probed more than once (the follow-up verdict): a longer wait.
-  const v = await evaluate(`window.__it3dPlayer.look(${JSON.stringify(subject)}, ${JSON.stringify(opts)})`, 30000)
+  const lookWith = (o) => evaluate(`window.__it3dPlayer.look(${JSON.stringify(subject)}, ${JSON.stringify(o)})`, 30000)
+  let v = await lookWith(opts)
+  // The page raises the camera before it moves it nearer or farther: a side view that ended up
+  // looking down is tried again at other distances, and fails when none is level.
+  const steep = (x) => (x?.ok && !opts.pose ? steepReason(x, opts.from) : null)
+  if (steep(v)) {
+    const first = v
+    const { position: p, target: t } = v.camera
+    const dist = Math.hypot(p[0] - t[0], p[1] - t[1], p[2] - t[2])
+    for (const k of opts.dist === undefined ? LOOK_LEVEL_DISTS : []) {
+      v = await lookWith({ ...opts, dist: dist * k })
+      if (v?.ok && !steep(v)) break
+    }
+    if (!v?.ok || steep(v)) {
+      v = await lookWith(opts)
+      const why = steep(v) ?? steepReason(first, opts.from)
+      if (v && !v.error) { v.ok = false; v.reasons = [...(v.reasons ?? []), why] }
+    }
+  }
   cut = typeof v?.cutAbove === 'number'
   if (!v || v.error) await failRestored(2, v?.error ?? 'look answered nothing')
   // A ladder's answer names the chosen lens (`v.lens`), drawn on the camera now: read it back.
@@ -267,6 +287,7 @@ export async function runLookMove(ctx, argv) {
   if (flags.out) {
     const rect = await evaluate(VIEW_RECT_JS)
     if (!rect || !rect.width || !rect.height) await failRestored(2, 'no 3D canvas on the page to shoot')
+    await cdp.send('Runtime.evaluate', { expression: PICTURE_JS, awaitPromise: true }, PICTURE_WAIT_MS + 3000)
     const m = await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 90, clip: { x: rect.x, y: rect.y, width: rect.width, height: rect.height, scale: 1 } })
     if (!m.result?.data) await failRestored(3, 'no screenshot (page busy?)')
     const jpg = Buffer.from(m.result.data, 'base64')

@@ -105,6 +105,7 @@ func assemblerLeDocument(ctx context.Context, matchID, titleSlug string, pos []g
 	a.poserImpulsionsEtCharges()
 	a.poserActionsDuJoueur()
 	a.poserLesPosturesDeControle()
+	a.poserLesPlagesDeControle() // LOCAL-CHANGE (infinite-theater-3d, control-spans): needs the vehicle rides
 	a.clore()
 	// LES CALQUES PRODUITS EN DERNIER, APRES `clore` : la table se lit sur le document FINI, et
 	// la seconde porte des tirs comme les replis ecrivent encore pendant les passes precedentes

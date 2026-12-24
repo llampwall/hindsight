@@ -55,11 +55,17 @@ import { cuiVertexColor, evalExpression, layoutBox, type Argb, type Mat, type Sp
 
 /** The shield bar screen. */
 export const SHIELD_SCREEN = '9299c419'
-/** The full-screen alert group (blend 41, the red tint): the glow and the burst. */
-export const SHIELD_ALERT_GROUP = '#8538acf3'
+/**
+ * The full-screen alert group (blend 41, the red tint): the glow and the burst. Screen 9299c419,
+ * element #8538acf3, keyed by its element id (a game update can rename an element and keep its id).
+ */
+export const SHIELD_ALERT_GROUP = '9299c419:4bedf790c35c51db'
 
-/** The bar's group: the track, the fill (a cmask container), the chase band, the frame flash, the recharge layers. */
-export const SHIELD_BAR_GROUP = '#cd9666b3'
+/**
+ * The bar's group: the track, the fill (a cmask container), the chase band, the frame flash, the
+ * recharge layers. Screen 9299c419, element #cd9666b3, by element id.
+ */
+export const SHIELD_BAR_GROUP = '9299c419:42f5e223a2a583f0'
 
 /** The data context's values the screen reads (`shieldbardc`). */
 export interface ShieldScreenInputs {
@@ -126,11 +132,13 @@ const CTX_HEALTH = '#0788ddf6'
  * 0.242, blend 41, additive) and the health (#99f777cc: normal blend, its `prop_additive_blend` 1 not
  * read for Additiveness and no blend 41 above it; tint lerped from the group's toward the tint of
  * the animation #91607cab, whose input is the shield: ARGB (1, 1, 0.721, 0.249) at weight 1 with
- * the shield empty, white at weight 0.65 with it full). All on bitmap 30099cc7.
+ * the shield empty, white at weight 0.65 with it full). All on bitmap 30099cc7. Screen 9299c419,
+ * element #7d136844, by element id.
  */
-export const SHIELD_HEALTH_GROUP = '#7d136844'
-/** The expression whose truth is "the shield is empty". */
-const EMPTY_EXPRESSIONS = new Set(['#43378592', '#b108c55d'])
+export const SHIELD_HEALTH_GROUP = '9299c419:4b3628b4d166ad55'
+/** The two expressions whose truth is "the shield is empty": screen 9299c419, #43378592 and #b108c55d, by element id. */
+export const SHIELD_EMPTY_EXPRESSIONS = ['9299c419:401b8955609941d4', '9299c419:4978631d75c95cb4'] as const
+const EMPTY_EXPRESSIONS = new Set<string>(SHIELD_EMPTY_EXPRESSIONS)
 
 function defaultReal(prop: string): number {
   switch (prop) {
@@ -196,7 +204,6 @@ export function trackAt(tr: SpecTrack, t: number, from: number[]): number[] {
 /** The screen indexed once per served part. */
 interface Indexed {
   nodes: Map<string, SpecNode>
-  byName: Map<string, SpecNode>
   children: Map<string, SpecNode[]>
   roots: SpecNode[]
   binds: Map<string, SpecBind>
@@ -207,8 +214,8 @@ const indexes = new WeakMap<SpecPart, Indexed>()
 function indexOf(part: SpecPart): Indexed {
   const hit = indexes.get(part)
   if (hit) return hit
-  const nodes = new Map<string, SpecNode>(), byName = new Map<string, SpecNode>()
-  for (const n of part.nodes) { nodes.set(n.id, n); if (n.name && !byName.has(n.name)) byName.set(n.name, n) }
+  const nodes = new Map<string, SpecNode>()
+  for (const n of part.nodes) nodes.set(n.id, n)
   const children = new Map<string, SpecNode[]>(), roots: SpecNode[] = []
   for (const n of nodes.values()) {
     if (n.parent && nodes.has(n.parent)) { const l = children.get(n.parent) ?? []; l.push(n); children.set(n.parent, l) } else roots.push(n)
@@ -221,7 +228,7 @@ function indexOf(part: SpecPart): Indexed {
   for (const a of part.anims) if (a.tracks?.length || !anims.get(a.name)?.tracks?.length) anims.set(a.name, a)
   const exprs = new Map<string, string>()
   for (const e of part.exprs) exprs.set(e.id, e.text)
-  const out = { nodes, byName, children, roots, binds, anims, exprs }
+  const out = { nodes, children, roots, binds, anims, exprs }
   indexes.set(part, out)
   return out
 }
@@ -257,12 +264,12 @@ export function shieldHealthQuads(part: SpecPart, inputs: ShieldScreenInputs, bi
 }
 
 /**
- * screenLightQuads: the additive quads of any group `groupName` of a served HUD screen, laid out from
+ * screenLightQuads: the additive quads of any group `groupId` (its element id) of a served HUD screen, laid out from
  * the canvas root down with the tint and opacity chains above (the alert's walk, `shieldLightQuads`),
  * at rest; empty when the screen has no such group.
  */
-export function screenLightQuads(part: SpecPart, groupName: string, bitmapSize: (bitmap: string) => [number, number] | null): ShieldLightQuad[] {
-  return screenQuads(part, { shield: 1, brokenAgeMs: null }, bitmapSize, groupName, false)?.quads ?? []
+export function screenLightQuads(part: SpecPart, groupId: string, bitmapSize: (bitmap: string) => [number, number] | null): ShieldLightQuad[] {
+  return screenQuads(part, { shield: 1, brokenAgeMs: null }, bitmapSize, groupId, false)?.quads ?? []
 }
 
 /** A box on the HUD canvas (units, y down). */
@@ -270,17 +277,17 @@ export interface CanvasBox { x: number; y: number; w: number; h: number }
 
 /**
  * shieldGroupBox: where the screen's layout rule (`layoutBox`, from the canvas root down) puts the
- * group `groupName` on the HUD canvas, before the warp; null when the screen has no such group. The
+ * group `groupId` (its element id) on the HUD canvas, before the warp; null when the screen has no such group. The
  * bar's group (`SHIELD_BAR_GROUP`) lands at (1480, 80, 880 x 64): the panel #cca12790 at the canvas's
  * 120 padding less its margin_top 120 (y 0), the row #5274dfaf at margin_top 80, the group at its top.
  */
-export function shieldGroupBox(part: SpecPart, groupName: string, bitmapSize: (bitmap: string) => [number, number] | null): CanvasBox | null {
+export function shieldGroupBox(part: SpecPart, groupId: string, bitmapSize: (bitmap: string) => [number, number] | null): CanvasBox | null {
   let found: CanvasBox | null = null
-  screenQuads(part, { shield: 1, brokenAgeMs: null }, bitmapSize, groupName, false, false, (b) => { found = b })
+  screenQuads(part, { shield: 1, brokenAgeMs: null }, bitmapSize, groupId, false, false, (b) => { found = b })
   return found
 }
 
-function screenQuads(part: SpecPart, inputs: ShieldScreenInputs, bitmapSize: (bitmap: string) => [number, number] | null, groupName: string, all: boolean, inputAnims = false, onBox?: (box: CanvasBox) => void): { quads: ShieldLightQuad[]; w: number; h: number } | null {
+function screenQuads(part: SpecPart, inputs: ShieldScreenInputs, bitmapSize: (bitmap: string) => [number, number] | null, groupId: string, all: boolean, inputAnims = false, onBox?: (box: CanvasBox) => void): { quads: ShieldLightQuad[]; w: number; h: number } | null {
   const s = indexOf(part)
   const shieldNow = Math.max(0, Math.min(1, inputs.shield))
   const healthNow = Math.max(0, Math.min(1, inputs.health ?? 1))
@@ -342,7 +349,7 @@ function screenQuads(part: SpecPart, inputs: ShieldScreenInputs, bitmapSize: (bi
   }
   // How long the source of a trigger has held: the empty expressions since the shield emptied; any
   // other long ago (its animation at its end).
-  const ageOf = (node: SpecNode | undefined) => (node && EMPTY_EXPRESSIONS.has(node.name) ? inputs.brokenAgeMs ?? Infinity : Infinity)
+  const ageOf = (node: SpecNode | undefined) => (node && EMPTY_EXPRESSIONS.has(node.id) ? inputs.brokenAgeMs ?? Infinity : Infinity)
 
   // The states whose trigger reads a value known here: active when it holds (`conv` 1: when it does not).
   for (const st of part.states) {
@@ -379,7 +386,7 @@ function screenQuads(part: SpecPart, inputs: ShieldScreenInputs, bitmapSize: (bi
     play(anim, Math.max(0, Math.min(1, v)) * end)
   }
 
-  const group = s.byName.get(groupName)
+  const group = s.nodes.get(groupId)
   if (!group) return null
   const shown = (id: string) => real(id, 'prop_visible', 1) !== 0
   const across = (id: string) => real(id, 'prop_orientation', 0) === 1

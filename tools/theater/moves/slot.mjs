@@ -7,6 +7,7 @@
 import SLOT_MOVES from './slotMoves.mjs'
 import HEAVY from './heavyMove.mjs'
 import WATCH from './watchMove.mjs'
+import { RIG_MOVE } from '../rigMoves.mjs'
 
 export default [
   {
@@ -30,9 +31,9 @@ export default [
   {
     name: "install",
     drives: true,
-    args: "<exe> [--match <id>] [--quality <standard|high|saved>] [--my-settings] [--priority <idle|below|normal|above>]",
+    args: "<exe> [--data <folder>] [--match <id>] [--quality <standard|high|saved>] [--my-settings] [--priority <idle|below|normal|above>]",
     does: "closes the installed app, swaps the exe in dist (old to .exe~), launches it at BelowNormal and waits for its rebuilds",
-    verdict: "exit 3 the old app or its ports still busy after 30 s, 2 the new app exited before its port opened, 4 no port 60 s after launch; then waits for the build queue as builds does",
+    verdict: "prints the data folder; exit 1 (nothing closed) when that is the user's own and --data did not name it, 3 the old app or its ports still busy after 30 s, 2 the new app exited before its port opened, 4 no port 60 s after launch; then waits for the build queue as builds does",
     detail: [
       "  node tools/theater.mjs install <exe> [--match <id>] close the installed app (its own close, else by PID after",
       "                                                      10 s), wait for it to exit and its",
@@ -45,6 +46,29 @@ export default [
       "                                                      extra renderer at its own priority in between),",
       "                                                      wait for its rebuilds to finish (as `builds`), open",
       "                                                      the match",
+      "  node tools/theater.mjs install --rig <r> --exe <exe> on a rig: copy the exe beside the installed one over",
+      "                                                      ssh, compare hashes, stop with the rig's control",
+      "                                                      command, swap (old one to <exe>~), launch --rig",
+      "  node tools/theater.mjs install --rig <r> <ref>       the same after the rig entry's build command",
+    ],
+    drill: null,
+    legacy: true,
+  },
+  {
+    name: "launch",
+    drives: true,
+    args: "[<exe>] [--data <folder>] [--ignore <pid>[,<pid>]] [--match <id>] [--quality <standard|high|saved>] [--my-settings] [--priority <idle|below|normal|above>]",
+    does: "starts an exe where it lies (default dist\\hindsight.exe) as install does, copying and closing nothing; refuses while another app is open",
+    verdict: "prints the data folder and the PID; exit 1 no such exe or the data folder is the user's own and --data did not name it, 2 the process table could not be read or the app exited before its port opened, 3 an app is open (its PID and path) or the ports are busy after 30 s, 4 no port 60 s after launch; then waits for the build queue as builds does",
+    detail: [
+      "  node tools/theater.mjs launch [<exe>]               list the running apps and refuse while one is open",
+      "                                                      (--ignore <pid> starts beside it: its ports must not be",
+      "                                                      the ones this app needs), then start the exe with the",
+      "                                                      dev port at BelowNormal priority, wait for its rebuilds",
+      "                                                      and, with --match, open the match. For a build that is",
+      "                                                      already where it should run; a new one for dist: install",
+      "      --data <folder>  the data folder, for install too. Without it the app's own order: IT3D_DATA_DIR,",
+      "      the checkout the exe is in, the user's own folder, which is refused unless named.",
     ],
     drill: null,
     legacy: true,
@@ -104,6 +128,7 @@ export default [
     legacy: true,
   },
   ...SLOT_MOVES,
+  RIG_MOVE,
   ...HEAVY,
   ...WATCH,
 ]

@@ -88,6 +88,16 @@ export interface WeaponReticle {
   scope?: string
   /** Its sight's zoom levels (index = level - 1). */
   mags?: number[]
+  /**
+   * Its sight's ADS fraction fields (format 10, Go `Sight`): `adsEnabled` west +0x188 "ads state
+   * enabled fraction", `adsCurve` west +0x18c "ads enabled to complete" and `adsCurveClamp` its header
+   * byte +1 bit 2. They give the zoom divisor's t (`reticleBloom.adsEnabledFraction`).
+   */
+  adsEnabled?: number
+  adsCurve?: PenaltyFunction
+  adsCurveClamp?: boolean
+  /** weap +0xa40 "aim assist/flags": bit 0 skips the aim cone's zoom divisor (0x140613c04). */
+  aimAssistFlags?: number
   /** The rounds its first magazine holds loaded (the weap tag's `rounds loaded maximum`); absent without one. */
   magazine?: number
 }
@@ -113,9 +123,9 @@ export const HIT_IN_ANIMATION = 'hit_in_animation'
 export const KILL_ANIMATION = '#7735873d'
 /** The kill marker's length: its animation's last key (933 ms). */
 export const KILL_MARKER_MS = 933
-/** The template's hit tick list and the kill marker's container. */
-const HIT_TICK_LIST = 'b12b25bd:49796c72c0de3b5e'
-const KILL_CONTAINER = 'b12b25bd:4cfc99344774eb29'
+/** The template's hit tick list (b12b25bd `hit_tick_list`) and the kill marker's container (#2428981b), by element id. */
+export const HIT_TICK_LIST = 'b12b25bd:49796c72c0de3b5e'
+export const KILL_CONTAINER = 'b12b25bd:4cfc99344774eb29'
 /** The reticle body (its tint is `reticletintcolor`, the red-on-target ink). */
 export const RETICLE_BODY = 'b12b25bd:4ddf3892262e15d4'
 
@@ -198,7 +208,7 @@ let pending: Promise<void> | null = null
  * The file format this viewer draws (Go `weaponicons.ReticleScreensVersion`; keep the two equal). An
  * older file is the HUD set before its rebuild, which runs as a background job after an update.
  */
-export const RETICLE_SCREENS_VERSION = 9
+export const RETICLE_SCREENS_VERSION = 10
 /** How often an older file is fetched again while the HUD set rebuilds, and for how long at most. */
 const STALE_RETRY_MS = 5000
 const STALE_RETRY_LIMIT_MS = 15 * 60 * 1000
@@ -356,18 +366,59 @@ export function markerScreen(): ReticleScreen | null {
  * (aim: 0x140613c3d..0x140613c69 and 0x1422dde34; bloom: 0x14061526d..0x140615288), and scaled by
  * [0x284] = 1 / [0x28c] for x and [0x288] = 1 for y, so the bounds are canvas units.
  *
- * INFERRED: [0x28c] is 1 on a 16:9 viewport (the x scale is the aspect correction), and the zoomed
- * case is left out: with the ui flag `Don't animate Aim Assist` (0x20) clear the exe divides the
- * autoaim angle by 0x14049b57c (the zoom magnification, not decoded) before projecting
- * (0x140613d38..0x140613d6c); the hip reticle is drawn at the unzoomed field, where it is 1.
+ * CONFIRMED (HaloInfinite.exe): the field is the drawn vertical (`verticalFovOf`), not the camera's
+ * own. The projection's matrix is the render view `0x1405571e0` builds (read at view +0x78), and both
+ * of its camera paths pass the camera through `0x1405daa3c`, which scales the vertical angle (camera
+ * +0x70) by `.rdata 0x143cd8a74` 0.785 first: `0x141472040` (0x141472105) when the weapon's "Don't
+ * animate bloom" / "Don't animate Aim Assist" ui flag (bit 4 / bit 5 of +0xbe4) is clear, and
+ * `0x1414721a0` (0x141472255) when it is set, after overriding +0x70 with the unzoomed vertical
+ * 2 atan(tan(h / 2) / aspect), h the user's horizontal field `0x1405db7b0` (0x14236b3c0..0x14236b444).
+ * So a flagged cone (the BR75's aim cone, flag 0x20) is held at the unzoomed drawn field.
+ *
+ * `vfovRad` is the unzoomed drawn vertical field and `zoomedVfovRad` the zoomed one
+ * (`zoomedVerticalFovOf`; the same as `vfovRad` at the hip). A cone whose ui flag is set
+ * (`UI_FLAG_BLOOM_HELD`, `UI_FLAG_AIM_HELD`, the byte `uiFlags` the HUD set reads from weap +0xbe4)
+ * projects through `vfovRad` at every zoom; a cone whose flag is clear projects through
+ * `zoomedVfovRad`. In the installed build (reticle-screens.json, every weapon family): the aim flag
+ * 0x20 is set on the BR75, S7, Energy Sword, M41 and Fuel Rod; the bloom flag 0x10 on the Energy
+ * Sword, M41 and Fuel Rod.
+ *
+ * INFERRED: [0x28c] is 1 on a 16:9 viewport (the x scale is the aspect correction).
+ *
+ * The zoom divisor `d` (CONFIRMED, `libtool exe func 0x14049b57c`): d = 1 + (m - 1) x t, m the held
+ * sight's (`west`, the object's +0x430) "weapon zoom" magnification (west +0x26c, at the zoom level
+ * 0x1407f9220 gives, block [0] for level -1), t = 0x14049b808 (`reticleBloom.adsEnabledFraction`,
+ * CONFIRMED whole, the "ads enabled to complete" function at west +0x18c included). The aim cone's
+ * angle is divided by d before the projection (0x140613d6c) unless weap +0xbe4 bit 5 is set
+ * (`UI_FLAG_AIM_HELD`), weap +0xa40 "aim assist/flags" bit 0 is set (`aimAssistFlags`), d <= 0, or
+ * the weapon object's word +0x350 is above 0 (a runtime state the film does not carry: not applied).
+ * The bloom angle is divided by d too, inside the error angle itself (0x1406152a4: 0x14061535e, then x
+ * the error bounds), with no ui-flag test, so a bloom-flagged weapon keeps the unzoomed field and
+ * still shrinks by d. Its own gates (barrel flags 0x4000, object +0x350, handles +0x340 / +0x2dc) and
+ * its level source (caller r9w or byte +0x461) are INFERRED and not applied.
  */
-export function reticleCones(w: WeaponReticle, vfovRad: number, error = 0): { aim: number; bloom: number } {
-  const span = (halfAngle: number) => (CANVAS_H * Math.tan(halfAngle)) / Math.tan(vfovRad / 2)
+export function reticleCones(w: WeaponReticle, vfovRad: number, error = 0, zoomedVfovRad = vfovRad, d = 1): { aim: number; bloom: number } {
+  const span = (halfAngle: number, held: boolean) => (CANVAS_H * Math.tan(halfAngle)) / Math.tan((held ? vfovRad : zoomedVfovRad) / 2)
   const bound = (v: number, [min, max]: [number, number]) => (min > 0 || max > 0 ? Math.min(Math.max(v, min), max) : v)
   const [lo, hi] = w.errorAngle ?? [0, 0]
   const f = Math.min(1, Math.max(0, error))
-  return { aim: bound(span(w.autoaimAngle / 2), w.aimAssistPixels), bloom: bound(span(lo + (hi - lo) * f), w.bloomPixels) }
+  const flags = w.uiFlags ?? 0
+  const aimHeld = (flags & UI_FLAG_AIM_HELD) !== 0
+  const aimDiv = d > 0 && !aimHeld && ((w.aimAssistFlags ?? 0) & AIM_ASSIST_FLAG_NO_ZOOM_DIVISOR) === 0 ? d : 1
+  const bloomDiv = d > 0 ? d : 1
+  return {
+    aim: bound(span(w.autoaimAngle / 2 / aimDiv, aimHeld), w.aimAssistPixels),
+    bloom: bound(span((lo + (hi - lo) * f) / bloomDiv, (flags & UI_FLAG_BLOOM_HELD) !== 0), w.bloomPixels),
+  }
 }
+
+/** weap +0xa40 "aim assist/flags" bit 0: the aim cone is not divided by the zoom divisor (0x140613c04). */
+export const AIM_ASSIST_FLAG_NO_ZOOM_DIVISOR = 0x01
+
+/** weap +0xbe4 bit 4, "Don't animate bloom": the bloom cone keeps the unzoomed field (read at 0x140615140). */
+export const UI_FLAG_BLOOM_HELD = 0x10
+/** weap +0xbe4 bit 5, "Don't animate Aim Assist": the aim cone keeps the unzoomed field (read at 0x140613c78). */
+export const UI_FLAG_AIM_HELD = 0x20
 
 /**
  * normalizedBloom: the screen's `normalizedbloom` at the barrel's error fraction `error`: (angle -
@@ -412,57 +463,90 @@ export interface ReticleMoment {
    * was entered, `priorMs` how long the other state ran before it (undefined: the screen's rest).
    * Absent: never sprinted, the screen at rest (the weapon's reticle).
    */
-  sprint?: SprintMoment
+  sprint?: StateMoment
+  /**
+   * `isinaltmode` at the hip, from the film's record of the player's alternate mode (`aimHud.altModeAt`),
+   * the same way. Absent: never switched, or a weapon whose screen has no such mode; the property then
+   * follows the sight (`contextValue`).
+   */
+  alt?: StateMoment
 }
 
-/** The sprint state at a moment (`ReticleMoment.sprint`). */
-export interface SprintMoment { on: boolean; ageMs: number; priorMs?: number }
+/** An on/off state at a moment (`ReticleMoment.sprint`, `alt`). */
+export interface StateMoment { on: boolean; ageMs: number; priorMs?: number }
 
 /** The data context property the template's sprint state group (#8ca0a756) switches on. */
 const SPRINT_SOURCE = 'issprinting'
+/** The one a weapon's own alternate mode switches on (the Heatwave's, the Hydra's and the Mutilator's screens). */
+const ALT_MODE_SOURCE = 'isinaltmode'
 
-/** The template's sprint states: the one played while sprinting and the one (`conv 1`) after. */
-function sprintStates(s: Pick<ReticleScreen, 'states'>): { on?: SpecAnim; off?: SpecAnim } {
-  const of = (st: SpecState) => st.trigger.source === SPRINT_SOURCE
+type States = readonly SpecState[]
+
+/** The pair of states on `source`: the one played while it holds and the one (`conv 1`) after. */
+function statePair(states: States, source: string): { on?: SpecAnim; off?: SpecAnim } {
+  const of = (st: SpecState) => st.trigger.source === source
   return {
-    on: s.states.find((st) => of(st) && (st.trigger.conv ?? 0) === 0)?.anim,
-    off: s.states.find((st) => of(st) && st.trigger.conv === 1)?.anim,
+    on: states.find((st) => of(st) && (st.trigger.conv ?? 0) === 0)?.anim,
+    off: states.find((st) => of(st) && st.trigger.conv === 1)?.anim,
   }
 }
 
-/** sprintSettleMs: the sprint states' longest transition (the template's: 66 ms); 0 without them. */
-export function sprintSettleMs(s: Pick<ReticleScreen, 'states'>): number {
-  const { on, off } = sprintStates(s)
+/** The longest transition of the pair on `source` (ms); 0 without it. */
+function pairSettleMs(states: States, source: string): number {
+  const { on, off } = statePair(states, source)
   let ms = 0
   for (const a of [on, off]) for (const tr of a?.tracks ?? []) for (const k of tr.keys) ms = Math.max(ms, k[0])
   return ms
 }
 
 /**
- * sprintValues: the values the sprint state group sets at `sprint`, by "node|prop": the state's tracks
- * at its age, each starting from where the other state's track had brought it (at `priorMs`, itself
- * from the screen's rest value). The template (hud-reticle.md, libtool cui b12b25bd): sprinting shows
- * the center dot container #7980b255 at once (opacity 0 -> 1 at 0 ms) and fades the body #1946c16a
- * out over 66 ms; the other state hides the dot at once and fades the body back in over 66 ms.
+ * pairValues: the values the state pair on `source` sets at `m`, by "node|prop": the state's tracks at its
+ * age, each starting from where the other state's track had brought it (at `priorMs`, itself from the
+ * screen's rest value).
  */
-export function sprintValues(s: Pick<ReticleScreen, 'states'>, sprint: SprintMoment | undefined, base: (node: string, prop: string, color: boolean) => number[]): Map<string, number[]> {
+function pairValues(states: States, source: string, m: StateMoment | undefined, base: (node: string, prop: string, color: boolean) => number[]): Map<string, number[]> {
   const out = new Map<string, number[]>()
-  if (!sprint) return out
-  const { on, off } = sprintStates(s)
-  const cur = sprint.on ? on : off, prev = sprint.on ? off : on
+  if (!m) return out
+  const { on, off } = statePair(states, source)
+  const cur = m.on ? on : off, prev = m.on ? off : on
   for (const tr of cur?.tracks ?? []) {
     const rest = base(tr.node, tr.prop, tr.color === true)
-    const before = sprint.priorMs === undefined ? undefined : prev?.tracks?.find((p) => p.node === tr.node && p.prop === tr.prop)
-    const from = before ? evalTrack(before.keys, sprint.priorMs!, rest) : rest
-    out.set(`${tr.node}|${tr.prop}`, evalTrack(tr.keys, sprint.ageMs, from))
+    const before = m.priorMs === undefined ? undefined : prev?.tracks?.find((p) => p.node === tr.node && p.prop === tr.prop)
+    const from = before ? evalTrack(before.keys, m.priorMs!, rest) : rest
+    out.set(`${tr.node}|${tr.prop}`, evalTrack(tr.keys, m.ageMs, from))
   }
   return out
+}
+
+/** sprintSettleMs: the sprint states' longest transition (the template's: 66 ms); 0 without them. */
+export function sprintSettleMs(s: Pick<ReticleScreen, 'states'>): number {
+  return pairSettleMs(s.states, SPRINT_SOURCE)
+}
+
+/** hasAltMode: the weapon's own screen has an alternate mode (its state pair on `isinaltmode`). */
+export function hasAltMode(s: Pick<ReticleScreen, 'ownStates'>): boolean {
+  return s.ownStates.some((st) => st.trigger.source === ALT_MODE_SOURCE)
+}
+
+/** altModeSettleMs: the alternate mode states' longest transition (400 ms on the Heatwave's and the Hydra's). */
+export function altModeSettleMs(s: Pick<ReticleScreen, 'ownStates'>): number {
+  return pairSettleMs(s.ownStates, ALT_MODE_SOURCE)
+}
+
+/**
+ * sprintValues: the values the sprint state group sets at `sprint`. The template (hud-reticle.md, libtool
+ * cui b12b25bd): sprinting shows the center dot container #7980b255 at once (opacity 0 -> 1 at 0 ms) and
+ * fades the body #1946c16a out over 66 ms; the other state hides the dot at once and fades the body back
+ * in over 66 ms.
+ */
+export function sprintValues(s: Pick<ReticleScreen, 'states'>, sprint: StateMoment | undefined, base: (node: string, prop: string, color: boolean) => number[]): Map<string, number[]> {
+  return pairValues(s.states, SPRINT_SOURCE, sprint, base)
 }
 
 /** A drawn primitive, in canvas units around the screen center; colors are RGBA 0..1. */
 export type ReticlePrim =
   | { kind: 'fill'; pts: number[]; rgba: Argb; fade?: { x0: number; y0: number; x1: number; y1: number; a0: number; a1: number }; outline: number; additive: boolean; multiply?: boolean }
-  | { kind: 'stroke'; pts: number[]; closed: boolean; width: number; rgba: Argb; outline: number; additive: boolean; multiply?: boolean }
+  | { kind: 'stroke'; pts: number[]; closed: boolean; width: number; rgba: Argb; outline: number; additive: boolean; multiply?: boolean; ring?: Ring }
   | ({ kind: 'image'; bitmap: string; m: Mat; w: number; h: number; rgba: Argb; additive: boolean; multiply?: boolean; twoTone?: TwoTone; meter?: Meter } & ImageLook)
   | ({ kind: 'text'; m: Mat; w: number; h: number; rgba: Argb; additive: boolean; multiply?: boolean } & TextLook)
 
@@ -699,11 +783,11 @@ function contextValue(name: string, moment: ReticleMoment): number | Argb | unde
     case 'issprinting': return moment.sprint?.on ? 1 : 0
     // The sight's data context (a scope screen): its zoom level and transition, at rest 0.
     case 'zoomlevel': return moment.sight?.level ?? 0
-    case 'altmodetransitionfraction': return moment.sight?.amount ?? 0
-    // In the alt mode: zoomed in, as the transition says; at the hip reticle 0. INFERRED for the
-    // Heatwave, whose alt mode is its spread toggle (no zoom): the film records no toggle, so its
-    // hip screen shows the un-toggled state.
-    case 'isinaltmode': return (moment.sight?.amount ?? 0) > 0 ? 1 : 0
+    // At the hip, a weapon's alternate mode with no zoom (the Heatwave's spread, the Hydra's tracking):
+    // all the way in as soon as the film says so. INFERRED: the game's own ramp is not decoded.
+    case 'altmodetransitionfraction': return moment.alt ? (moment.alt.on ? 1 : 0) : moment.sight?.amount ?? 0
+    // In the alt mode: as the film records it at the hip; else zoomed in, as the transition says.
+    case 'isinaltmode': return moment.alt ? (moment.alt.on ? 1 : 0) : (moment.sight?.amount ?? 0) > 0 ? 1 : 0
     case 'magnificationlevel': return moment.sight?.mag ?? 0
     // `hudweapon`'s magazine fill, 0..1: the Shock Rifle scope's side meters (scope-zoom.md) and the S7's
     // four-segment meter bind it. Unknown without the magazine (the screen's own value stays).
@@ -774,7 +858,14 @@ export function reticlePrims(s: ReticleScreen, moment: ReticleMoment): ReticlePr
     visiting.add(key)
     try { return sourceValue(b) } finally { visiting.delete(key) }
   }
+  // A bind with `conv` 1 hands over whether its source does NOT hold, as a state's trigger does: the
+  // Heatwave's box (73a17690) is 45 high unless in the alt mode (@f47ee5) and 45 wide in it (@c8d932),
+  // the other side the aim cone's: a level box at rest, an upright one in the alt mode.
   const sourceValue = (b: SpecBind): number | Argb | undefined => {
+    const v = rawValue(b)
+    return b.conv === 1 && typeof v === 'number' ? (v === 0 ? 1 : 0) : v
+  }
+  const rawValue = (b: SpecBind): number | Argb | undefined => {
     const src = b.sourceNode ? s.nodes.get(b.sourceNode) : undefined
     if (!src || DATA_CONTEXTS.has(src.type) || DATA_CONTEXTS.has(b.sourceType ?? '') || b.ctx) return contextValue(b.source, moment)
     if (src.type === 'expression' && b.source === 'prop_result_value') {
@@ -804,12 +895,15 @@ export function reticlePrims(s: ReticleScreen, moment: ReticleMoment): ReticlePr
   {
     for (const st of s.scope ? s.states : s.ownStates) {
       if (!st.trigger.source || st.trigger.source.startsWith('#0000') || st.trigger.source === SPRINT_SOURCE) continue
+      // The alternate mode with its age plays its transition (the Heatwave's 400 ms turn), below.
+      if (moment.alt && st.trigger.source === ALT_MODE_SOURCE) continue
       const conv = st.trigger.conv ?? 0
       if (conv > 1) continue
-      const v = sourceValue(st.trigger)
+      const v = rawValue(st.trigger)
       if (typeof v !== 'number') continue
       if ((v !== 0) !== (conv === 1)) play(st.anim, Infinity)
     }
+    for (const [key, v] of pairValues(s.ownStates, ALT_MODE_SOURCE, moment.alt, baseOf)) animated.set(key, v)
   }
 
   // A stacked layout container (INFERRED from its users: the SPNKr's bars wider than tall and the
@@ -1144,6 +1238,24 @@ function linePrims(out: ReticlePrim[], real: Real, color: Color, id: string, m: 
   out.push({ kind: 'fill', pts, rgba, fade: a0 !== 1 || a1 !== 1 ? { x0, y0, x1, y1, a0, a1 } : undefined, outline, additive })
 }
 
+/**
+ * Ring: a full circle's stroke in its widget's own units, centered at (`x`, `y`) under `m`, with its inner
+ * and outer edges.
+ */
+export interface Ring { m: Mat; x: number; y: number; inner: number; outer: number }
+
+/**
+ * ringFade: the radii at which a ring's alpha starts, is full, starts to fall and ends. CONFIRMED
+ * (HaloInfinite.exe, the arc build 0x141582f90): the core runs from the inner edge + 0.5 to the outer
+ * edge - 0.5 (0x141583564..0x1415835b6), and a record on each side carries the color on to alpha 0 one
+ * unit further (0x141583d83, 0x14158400d; their alpha is 0 at 0x141583e1e, 0x1415840b0). The unit is the
+ * WIDGET's, so its scale widens the fade: the BR75 sight's shade #b47acae3 is a 10-unit circle at scale
+ * 146, black from 657 to 803 canvas units. Null for a stroke thinner than its two fades.
+ */
+export function ringFade(r: Ring): [number, number, number, number] | null {
+  return r.outer - r.inner > 1 ? [r.inner - 0.5, r.inner + 0.5, r.outer - 0.5, r.outer + 0.5] : null
+}
+
 /** An arc: the ellipse of its box, from `startingangle` to `endingangle` (12 o'clock, clockwise), trimmed by its completions. */
 function arcPrims(out: ReticlePrim[], real: Real, color: Color, id: string, m: Mat, w: number, h: number, opacity: number, ink: Argb, outline: number, additive: boolean) {
   const a0 = real(id, 'startingangle', 0), a1Raw = real(id, 'endingangle', 360)
@@ -1171,7 +1283,11 @@ function arcPrims(out: ReticlePrim[], real: Real, color: Color, id: string, m: M
   if (thick > 0) {
     const align = real(id, 'strokealignment', 0)
     const grow = align === 2 ? real(id, 'strokethickness', 0) / 2 : align === 1 ? -real(id, 'strokethickness', 0) / 2 : 0
-    out.push({ kind: 'stroke', pts: ring(grow), closed: full, width: thick, rgba: inked(color(id, 'strokecolor'), ink, opacity * real(id, 'strokeopacity', 1)), outline, additive })
+    // A full circle also carries its exact edges: a stroke along the ring's segments cannot give them
+    // when it is wide (the BR75 shade's 80 chords at radius 132,130 cut 102 units into its opening).
+    const half = real(id, 'strokethickness', 0) / 2
+    const circle = full && w === h ? { ring: { m, x: w / 2, y: h / 2, inner: w / 2 + grow - half, outer: w / 2 + grow + half } } : {}
+    out.push({ kind: 'stroke', pts: ring(grow), closed: full, width: thick, rgba: inked(color(id, 'strokecolor'), ink, opacity * real(id, 'strokeopacity', 1)), outline, additive, ...circle })
   }
 }
 
@@ -1179,10 +1295,16 @@ function arcPrims(out: ReticlePrim[], real: Real, color: Color, id: string, m: M
  * A polygon: `sidecount` corners on the ellipse of its box, the first `baseangle` degrees clockwise
  * from 12 o'clock; `expandtobounds` stretches the corners to fill the box; `chamfer` cuts each
  * corner that many units along both edges; the outline runs from `startingangle` to `endingangle`
- * (around the box center, 12 o'clock clockwise, as an arc's), trimmed by its completions.
+ * (around the box center, clockwise from its FIRST CORNER, the base angle), trimmed by its
+ * completions; an end before its start runs back to it. Read off the screens' own twins, which differ in
+ * their base alone and sit where only this puts them: the Mangler's halves (0 to 180 both, base 0 on the
+ * right edge, 180 on the left), the Hydra's four corners (the middle of 0 to 180, base -135, -225, -45
+ * and 45), the Ravager's sides (base 0, 120 to 60; base 180, 62 to 118), the Heatwave's end brackets
+ * (base 135, 78 to 192: centered on the outer side). INFERRED from them, not read in the exe.
  * INFERRED: a polygon without a side count has four, as the M41's center bars (base 45, expanded)
- * draw as the rectangles of its capture (mk-vi-hud.png); the angles as the arcs'. Not drawn:
- * `roundness`, the tapers.
+ * draw as the rectangles of its capture (mk-vi-hud.png). Not drawn:
+ * `roundness`, the tapers. The stroke's alignment is CONFIRMED on a 1440p capture of the Cindershot: its
+ * corner pieces, end bracket and side brackets sit 2 units (half their stroke) outside their boxes.
  */
 function polygonPrims(out: ReticlePrim[], real: Real, color: Color, id: string, m: Mat, w: number, h: number, opacity: number, ink: Argb, outline: number, additive: boolean) {
   const sides = Math.max(3, Math.round(real(id, 'sidecount', 4)))
@@ -1212,7 +1334,10 @@ function polygonPrims(out: ReticlePrim[], real: Real, color: Color, id: string, 
   }
   const a0 = real(id, 'startingangle', 0), a1Raw = real(id, 'endingangle', 360)
   const a1 = a1Raw === 0 && a0 === 0 ? 360 : a1Raw
-  const from = a0 + (a1 - a0) * real(id, 'startcompletion', 0), to = a0 + (a1 - a0) * real(id, 'endcompletion', 1)
+  const turn = real(id, 'baseangle', 0)
+  const at = (completion: number) => turn + a0 + (a1 - a0) * completion
+  const first = at(real(id, 'startcompletion', 0)), last = at(real(id, 'endcompletion', 1))
+  const from = Math.min(first, last), to = Math.max(first, last)
   if (to <= from) return
   const full = to - from >= 360
   const path = full ? corners : polygonSpan(corners, w / 2, h / 2, from, to)
@@ -1221,8 +1346,32 @@ function polygonPrims(out: ReticlePrim[], real: Real, color: Color, id: string, 
   const fillColor = color(id, 'fillcolor')
   const fillOpacity = real(id, 'fillopacity', fillColor ? 1 : 0)
   if (fillOpacity > 0) out.push({ kind: 'fill', pts: full ? pts : [...pts, ...apply(m, w / 2, h / 2)], rgba: inked(fillColor, ink, opacity * fillOpacity), outline, additive })
-  const thick = real(id, 'strokethickness', 0) * scaleOf(m)
-  if (thick > 0) out.push({ kind: 'stroke', pts, closed: full, width: thick, rgba: inked(color(id, 'strokecolor'), ink, opacity * real(id, 'strokeopacity', 1)), outline, additive })
+  const own = real(id, 'strokethickness', 0), thick = own * scaleOf(m)
+  if (thick <= 0) return
+  // The stroke's side of the outline (an arc's rule): 2 outside it, 1 inside, half the thickness off.
+  const align = real(id, 'strokealignment', 0)
+  let line = pts
+  if (align === 1 || align === 2) {
+    const moved = offsetOutline(corners, align === 2 ? own / 2 : -own / 2)
+    line = (full ? moved : polygonSpan(moved, w / 2, h / 2, from, to)).flatMap(([x, y]) => apply(m, x, y))
+  }
+  out.push({ kind: 'stroke', pts: line, closed: full, width: thick, rgba: inked(color(id, 'strokecolor'), ink, opacity * real(id, 'strokeopacity', 1)), outline, additive })
+}
+
+/** offsetOutline: the closed convex outline `poly` (clockwise on screen) with every edge moved `d` units out (in when negative), its corners mitered. */
+function offsetOutline(poly: [number, number][], d: number): [number, number][] {
+  const pts = poly.filter(([x, y], i) => { const [px, py] = poly[(i + poly.length - 1) % poly.length]; return Math.hypot(x - px, y - py) > 1e-6 })
+  const n = pts.length
+  if (n < 3) return poly
+  const normal = (i: number): [number, number] => {
+    const [ax, ay] = pts[i], [bx, by] = pts[(i + 1) % n], len = Math.hypot(bx - ax, by - ay)
+    return [(by - ay) / len, -(bx - ax) / len]
+  }
+  return pts.map(([x, y], i) => {
+    const [ax, ay] = normal((i + n - 1) % n), [bx, by] = normal(i)
+    const k = d / (1 + ax * bx + ay * by)
+    return [x + (ax + bx) * k, y + (ay + by) * k]
+  })
 }
 
 /**
@@ -1623,6 +1772,26 @@ export function paintReticleScreen(ctx: CanvasRenderingContext2D, prims: readonl
       } else g.fillStyle = ink(p.rgba)
       g.fill()
     } else if (p.kind === 'stroke') {
+      // A ring whose fade is wider than a pixel is drawn with it (`ringFade`); under that the canvas's
+      // own antialiasing is the fade.
+      const fade = p.ring && scaleOf(p.ring.m) * k > 1 ? ringFade(p.ring) : null
+      if (p.ring && fade) {
+        const { m: [a, b, c, d, e, f], x, y } = p.ring
+        const from = Math.max(0, fade[0]), end = fade[3]
+        const at = (r: number) => Math.max(0, Math.min(1, (r - from) / (end - from)))
+        const clear = ink([p.rgba[0], p.rgba[1], p.rgba[2], 0]), solid = ink(p.rgba)
+        g.save()
+        g.setTransform(g.getTransform().multiply(new DOMMatrix([a * k, b * k, c * k, d * k, cx + e * k, cy + f * k])))
+        const grad = g.createRadialGradient(x, y, from, x, y, end)
+        grad.addColorStop(0, clear)
+        grad.addColorStop(at(fade[1]), solid)
+        grad.addColorStop(at(fade[2]), solid)
+        grad.addColorStop(1, clear)
+        g.fillStyle = grad
+        g.fillRect(x - end, y - end, 2 * end, 2 * end)
+        g.restore()
+        return
+      }
       path(g, p.pts, p.closed)
       g.strokeStyle = ink(p.rgba)
       g.lineWidth = p.width * k

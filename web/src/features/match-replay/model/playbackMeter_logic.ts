@@ -26,8 +26,6 @@ const SCRIPT_SMOOTHING = 0.1
  * measures 16.6-16.8 ms: the line sits between the 60 fps frame and the next refresh step.
  */
 const SLOW_FRAME_MS = 20
-/** How far frame ms must exceed smoothed script ms, on average, to call the window GPU bound. */
-const GPU_BOUND_MARGIN_MS = 2
 
 /**
  * A scratch buffer for `readPlayback`'s percentiles, reused across readings so sorting the
@@ -89,8 +87,6 @@ export interface PlaybackReading {
   /** Intervals over the 60 fps budget (`SLOW_FRAME_MS`), as a count and as a fraction of the window. */
   slowFrames: number
   slowShare: number
-  /** 'gpu' when the window's average frame time exceeds smoothed script time by more than `GPU_BOUND_MARGIN_MS`, else 'cpu'. */
-  bound: 'gpu' | 'cpu'
   /** Film seconds advanced per wall-clock second: 1 at normal speed in real time, 0 paused. */
   realtime: number
   /** Smoothed script time per frame (ms). */
@@ -157,7 +153,6 @@ export function readPlayback(m: PlaybackMeter, filmFps: number, nowMs: number): 
     frameMsP99: percentile(sorted, intervals, 0.99),
     slowFrames,
     slowShare: slowFrames / intervals,
-    bound: frameMsAvg - m.scriptMs > GPU_BOUND_MARGIN_MS ? 'gpu' : 'cpu',
     realtime: filmFps > 0 ? film / filmFps / (span / 1000) : 0,
     scriptMs: m.scriptMs,
     meterFrameMs: meterCount > 0 ? meterSum / meterCount : null,

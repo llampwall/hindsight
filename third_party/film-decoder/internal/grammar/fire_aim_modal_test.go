@@ -26,6 +26,7 @@ type modalHeaderOpts struct {
 	armeHaute   uint64 // champ f quand fWeapon (défaut 0xDEADBEEF)
 	armeBasse   uint64 // champ g (défaut 0x0C0FFEE1)
 	court, bloc bool   // drapeaux a / b
+	second      bool   // drapeau i : le second canon
 }
 
 // refBrute rend les bits [index][génération] d'une référence : l'index demandé, génération 0 ;
@@ -91,7 +92,8 @@ func writeModalHeader(w *bitWriter, o modalHeaderOpts) {
 		w.bit(0)
 	}
 	w.bits(ouDefaut(o.armeBasse, 0x0C0FFEE1), 32) // g : arme variante R(32)
-	w.bits(0, 2)                                  // i, j
+	w.bit(bit2u(o.second))                        // i
+	w.bit(0)                                      // j
 }
 
 // writeModalCounts écrit le bloc des comptes en miroir de modalPostCountsBit : 0 cible ET

@@ -19,6 +19,16 @@ export const PAGE_WIDE = new Set(['__it3dState', '__it3dPrefs', '__it3dLateLinks
 /** The window object a hook name belongs to: '__it3dPlayer.follow' -> '__it3dPlayer'. */
 export const hookRoot = (name) => String(name).split('.')[0]
 
+/** The moves that read or change the scene on the page itself, which a match on its draw thread does not have there. */
+const SCENE_ON_PAGE = new Set(['links', 'readycheck', 'draws', 'effects', 'pick', 'nodes'])
+/** Whether the open match draws on its own thread. */
+export const ON_THREAD_JS = '!!window.__it3dDraw'
+/** The FAIL line for a move that cannot reach a scene on its draw thread, or null. */
+export function onThreadLine(move, onThread) {
+  if (!onThread || !SCENE_ON_PAGE.has(move)) return null
+  return `the match draws on its own thread, and ${move} reads the scene on the page. Put it there first: eval "localStorage.setItem('it3d.drawThread', '0'); location.reload()", open the match again, and afterwards eval "localStorage.removeItem('it3d.drawThread')"`
+}
+
 /** The page expression that answers { miss: [names not on the page], route } in one read. */
 export function hooksCheckJs(names) {
   return `(() => {

@@ -19,6 +19,7 @@ type shotFixture struct {
 	firing       uint32
 	barrelStride int
 	noAnchors    bool
+	offsets      [][2]float32 // the barrel's direction offsets
 }
 
 func putRef(b []byte, at int, id uint32, group string) {
@@ -39,24 +40,24 @@ func (f shotFixture) build(t *testing.T) []byte {
 	// The root's block fields, the barrel's firing effects, and its two distribution offset blocks.
 	// Plus the barrel's two accuracy penalty blocks (firing, firing crouched), empty.
 	structs := 1 + len(blocks) + 5
-	nBlocks := 3
+	nBlocks := 4
 	header := 0x50 + nBlocks*0x10 + structs*0x20
 	rootLen := 0x1200 + f.shift
 	stride := f.barrelStride
 	if stride == 0 {
 		stride = barrelStride
 	}
-	b := make([]byte, header+rootLen+stride+firingEffectStride)
+	b := make([]byte, header+rootLen+stride+firingEffectStride+len(f.offsets)*directionOffsetStride)
 	le.PutUint32(b[0:], 0x68736375)
 	le.PutUint32(b[0x1c:], uint32(nBlocks))
 	le.PutUint32(b[0x20:], uint32(structs))
 	le.PutUint32(b[0x38:], uint32(header))
-	// Blocks: the root, the barrel, the firing effect (all in the tag data section).
-	for i, sz := range []int{rootLen, stride, firingEffectStride} {
+	// Blocks: the root, the barrel, the firing effect, the direction offsets (all in the tag data section).
+	for i, sz := range []int{rootLen, stride, firingEffectStride, len(f.offsets) * directionOffsetStride} {
 		e := 0x50 + i*0x10
 		le.PutUint32(b[e:], uint32(sz))
 		le.PutUint16(b[e+6:], 1)
-		off := []int{0, rootLen, rootLen + stride}[i]
+		off := []int{0, rootLen, rootLen + stride, rootLen + stride + firingEffectStride}[i]
 		le.PutUint64(b[e+8:], uint64(off))
 	}
 	st := 0x50 + nBlocks*0x10
@@ -79,10 +80,19 @@ func (f shotFixture) build(t *testing.T) []byte {
 		for i, off := range []int{barrelOffDirectionOffsets, barrelOffPositionOffsets} {
 			e := st + (len(blocks)+2+i)*0x20
 			le.PutUint16(b[e+0x10:], 1)
-			le.PutUint32(b[e+0x14:], math.MaxUint32)
+			target := uint32(math.MaxUint32)
+			if off == barrelOffDirectionOffsets && len(f.offsets) > 0 {
+				target = 3
+			}
+			le.PutUint32(b[e+0x14:], target)
 			le.PutUint32(b[e+0x18:], 1)
 			le.PutUint32(b[e+0x1C:], uint32(off))
 		}
+	}
+	for i, o := range f.offsets {
+		at := header + rootLen + stride + firingEffectStride + i*directionOffsetStride
+		le.PutUint32(b[at:], math.Float32bits(o[0]))
+		le.PutUint32(b[at+4:], math.Float32bits(o[1]))
 	}
 	for i, off := range []int{barrelOffFiringPenalty, barrelOffCrouchedPenalty} {
 		e := st + (len(blocks)+4+i)*0x20
@@ -115,6 +125,21 @@ func TestReadBarrelShot(t *testing.T) {
 			s.RoundsPerSecond != [2]float32{60, 60} || s.FireRecovery != 1 || s.ProjectilesPerShot != 1 || s.ErrorAngle != [2]float32{} {
 			t.Fatalf("shift %d: %+v", shift, s)
 		}
+	}
+}
+
+// TestReadBarrelDirectionOffsets: the barrel's own spread is read angle pair by angle pair, nil without
+// one, and an angle past a half turn is an error.
+func TestReadBarrelDirectionOffsets(t *testing.T) {
+	fan := [][2]float32{{-0.03927, 0}, {0.03927, 0}, {0.0061087, -0.0174533}}
+	for _, want := range [][][2]float32{nil, fan} {
+		s, err := ReadBarrelShot(shotFixture{projectile: 0xc0ca4bb3, projGroup: "proj", firing: 0x57d43f00, offsets: want}.build(t))
+		if err != nil || !reflect.DeepEqual(s.DirectionOffsets, want) {
+			t.Errorf("offsets = %v, %v, want %v", s.DirectionOffsets, err, want)
+		}
+	}
+	if _, err := ReadBarrelShot(shotFixture{projectile: 1, projGroup: "proj", firing: 1, offsets: [][2]float32{{40, 0}}}.build(t)); err == nil {
+		t.Error("an angle of 40 rad: want an error")
 	}
 }
 

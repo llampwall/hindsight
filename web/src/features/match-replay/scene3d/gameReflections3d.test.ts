@@ -284,6 +284,30 @@ describe('Lighting with the level probes', () => {
     inner.assignProbes([mesh])
     expect(inner.envOf.get(mesh.material as THREE.MeshStandardMaterial)).toBe(captured)
   })
+
+  it('a batch and an instanced mesh never wear the material of a plain mesh', () => {
+    const lighting = new Lighting({ shadowMap: {} } as unknown as THREE.WebGLRenderer, new THREE.Scene())
+    const inner = lighting as unknown as {
+      gameProbes: (THREE.Texture | null)[]
+      envOf: Map<THREE.MeshStandardMaterial, THREE.Texture>
+      assignProbes(meshes: readonly THREE.Mesh[]): Set<THREE.MeshStandardMaterial>
+    }
+    const game = tex('game')
+    inner.gameProbes = [game]
+    const shared = new THREE.MeshStandardMaterial()
+    const plain = [0, 1].map(() => new THREE.Mesh(new THREE.BufferGeometry(), shared))
+    const instanced = new THREE.InstancedMesh(new THREE.BufferGeometry(), shared, 1)
+    const batches = [0, 1].map(() => new THREE.BatchedMesh(1, 3, 3, shared))
+    const all = [...plain, instanced, ...batches] as THREE.Mesh[]
+    for (const m of all) m.userData[MESH_PROBE_KEY] = 0
+    inner.assignProbes(all)
+    // One material per kind of draw, still shared inside a kind, all under the same probe.
+    expect(plain[0].material).toBe(shared)
+    expect(plain[1].material).toBe(shared)
+    expect(batches[1].material).toBe(batches[0].material)
+    expect(new Set(all.map((m) => m.material)).size).toBe(3)
+    for (const m of all) expect(inner.envOf.get(m.material as THREE.MeshStandardMaterial)).toBe(game)
+  })
 })
 
 describe('forgeReflectionVolumes', () => {

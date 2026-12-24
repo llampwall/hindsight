@@ -5,6 +5,7 @@ package weapons
 // label_catalog_test.go — family mappings, including the local Bandit Evo split.
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -14,7 +15,7 @@ import (
 // levelUpRegistryFamilies is the family to key projection of LevelUp's
 // weaponRegistryInfiniteFilmshell (apps/go-api/internal/games/weapons/registry.go, worktree
 // replay-3d, branch integration): one line per family, first id per key, in the registry's
-// order, with the Bandit Evo split locally.
+// order, with the Bandit Evo split locally and the second Heatwave and Bulldog tags added.
 var levelUpRegistryFamilies = map[string]string{
 	"2b1824d5": "hinf_br75",
 	"2fb21c87": "hinf_bandit",
@@ -24,6 +25,7 @@ var levelUpRegistryFamilies = map[string]string{
 	"fd98554c": "hinf_vk78_commando",
 	"0a1992bc": "hinf_s7_sniper",
 	"b619d84a": "hinf_cqs48_bulldog",
+	"cc7fe33f": "hinf_cqs48_bulldog",
 	"767db96d": "hinf_hydra",
 	"71ab0a2c": "hinf_m41_spnkr",
 	"9d6aaed2": "hinf_fuel_rod_spnkr",
@@ -36,6 +38,7 @@ var levelUpRegistryFamilies = map[string]string{
 	"0d20c469": "hinf_skewer",
 	"230447b1": "hinf_cindershot",
 	"2ac9c2ff": "hinf_heatwave",
+	"5ac6cfb2": "hinf_heatwave",
 	"c30d87c7": "hinf_ravager",
 	"9387a8b9": "hinf_shock_rifle",
 	"1a22fee6": "hinf_shock_rifle",
@@ -110,10 +113,30 @@ func TestHeatwaveShotsAreASpread(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := c.LabelCatalog.Weapons[mustParseFamily("2ac9c2ff")].Fx; got != "spread" {
-		t.Errorf("weapon table: Heatwave fx = %q, want spread", got)
+	for _, family := range []string{"2ac9c2ff", "5ac6cfb2"} { // the base tag and the ranked one
+		if got := c.LabelCatalog.Weapons[mustParseFamily(family)].Fx; got != "spread" {
+			t.Errorf("weapon table: Heatwave %s fx = %q, want spread", family, got)
+		}
+		if got := refdata.Labels().Weapons[mustParseFamily(family)].Fx; got != "spread" {
+			t.Errorf("replay labels: Heatwave %s fx = %q, want spread", family, got)
+		}
 	}
-	if got := refdata.Labels().Weapons[mustParseFamily("2ac9c2ff")].Fx; got != "spread" {
-		t.Errorf("replay labels: Heatwave fx = %q, want spread", got)
+}
+
+// TestFamilyTablesAgree: the two embedded family tables (refdata, for the build; tables/, for the
+// served document) name the same weapons, so an id added to one alone does not lose its shots.
+func TestFamilyTablesAgree(t *testing.T) {
+	c, err := LoadLabelCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	build := refdata.WeaponKeys()
+	if len(build) != len(c.FamilyToKey) {
+		t.Errorf("refdata has %d families, tables/ %d", len(build), len(c.FamilyToKey))
+	}
+	for id, key := range build {
+		if got := c.FamilyToKey[fmt.Sprintf("%08x", id)]; got != key {
+			t.Errorf("family %08x: tables/ %q, refdata %q", id, got, key)
+		}
 	}
 }

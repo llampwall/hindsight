@@ -1,0 +1,2 @@
+# vitest writes snapshots with LF; a CRLF checkout made every run rewrite them and leave the tree dirty.
+*.snap text eol=lf

@@ -4,7 +4,7 @@
  *
  * The weapon corner (`cusc ecab1ddc`) holds the abilities screen (`26dfe4da`), whose grenade slot
  * (`af8a25b4`) and equipment slot (`0b461a5f`) instantiate the ability slot template `bd9fbb75`. The
- * slot is a 150 x 94 box (#d734e251) under a root (#f6def3be) tinted hud_wires (`cure b1241e79`
+ * slot is a 150 x 94 box (#d734e251) under a root (@e383dc, #79a28502) tinted hud_wires (`cure b1241e79`
  * #835c0245, linear (0.553, 0.784, 1)), and its backdrop is four two-tone quads, the same in both
  * slots (`libtool cui af8a25b4`, `cui 0b461a5f`), in draw order:
  * - #a4c50876, the fill: bitmap dd5dbc0a, AlphaBlend (25), opacity 0.3, tint 0.361 (mode 0, so the
@@ -58,8 +58,12 @@ import { quadAlpha, type Argb, type SpecNode, type SpecPart } from './reticleScr
 export const SLOT_SCREEN = 'af8a25b4'
 /** The slot's box, canvas units (#d734e251: 150 x 94). */
 export const SLOT_BOX: readonly [number, number] = [150, 94]
-/** The backdrop's quads, in draw order: the fill, the frame, the dark center, the bottom light. */
-export const SLOT_BACKDROP_QUADS = ['#a4c50876', '#a41cfe10', '#ce885514', '#02fb24f6'] as const
+/**
+ * The backdrop's quads, in draw order, by element id (a game update renamed the slot's root and kept
+ * its id, `SLOT_ROOT`): the fill #a4c50876, the frame #a41cfe10, the dark center #ce885514, the bottom
+ * light #02fb24f6, all of the slot template bd9fbb75 (`libtool cui af8a25b4`).
+ */
+export const SLOT_BACKDROP_QUADS = ['bd9fbb75:42c27716dad2d1d3', 'bd9fbb75:4d7eee40f7e1f4c9', 'bd9fbb75:4c607618568744c2', 'bd9fbb75:4096b5a6824394e3'] as const
 
 const ADDITIVE = 41
 
@@ -92,8 +96,11 @@ function defaultReal(prop: string): number {
 const clamp01 = (v: number) => (v > 1 ? 1 : v < 0 ? 0 : v)
 const rgba = (c: Argb | undefined): [number, number, number, number] => (c ? [c[1], c[2], c[3], c[0]] : [1, 1, 1, 1])
 
-/** The slot's root (bd9fbb75 @e383dc), whose tint and opacity the slot's states set. */
-export const SLOT_ROOT = '#f6def3be'
+/**
+ * The slot's root (bd9fbb75 @e383dc), whose tint and opacity the slot's states set, by its element id:
+ * the installed template names it #79a28502 (`libtool cui af8a25b4`), an earlier one #f6def3be.
+ */
+export const SLOT_ROOT = 'bd9fbb75:4de42b6148e383dc'
 
 /**
  * The slot's state 0 (bd9fbb75 state group #2eb73d1d, @9c9dbf on the slot's `state` == 0, 167 ms):
@@ -112,8 +119,8 @@ export function slotBackdropLayers(part: SpecPart, root?: { tint: readonly [numb
   const byId = new Map<string, SpecNode>()
   for (const n of part.nodes) byId.set(n.id, n)
   const out: SlotLayer[] = []
-  for (const name of SLOT_BACKDROP_QUADS) {
-    const quad = part.nodes.find((n) => n.name === name)
+  for (const id of SLOT_BACKDROP_QUADS) {
+    const quad = byId.get(id)
     const bitmap = quad?.t?.prop_bitmap_reference?.replace(/^bitm:/, '')
     if (!quad || !bitmap) return null
     // The path from the screen's root down to the quad.
@@ -124,7 +131,7 @@ export function slotBackdropLayers(part: SpecPart, root?: { tint: readonly [numb
     let blend = 0
     for (const n of path) {
       const real = (prop: string) => n.r?.[prop] ?? defaultReal(prop)
-      const state = root && n.name === SLOT_ROOT ? root : null
+      const state = root && n.id === SLOT_ROOT ? root : null
       opacity *= Math.max(0, state ? state.opacity : real('prop_opacity'))
       if (n.r && 'prop_alpha_blend_mode' in n.r) blend = n.r.prop_alpha_blend_mode
       const own: Argb | undefined = state ? [1, state.tint[0], state.tint[1], state.tint[2]] : n.c?.prop_tint_color

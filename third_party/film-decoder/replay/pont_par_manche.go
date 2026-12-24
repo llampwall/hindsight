@@ -30,6 +30,9 @@ type PontParManche struct {
 	recs   []types.StatRecord
 	deaths []types.DeathInstant
 	lines  []types.PlayerLine
+	// seats (LOCAL-CHANGE, infinite-theater-3d): the xuids of the film's player table, in seat order
+	// ([PontParManche.WithSeats]).
+	seats  []string
 	resolu bool
 	id     objectives.RoundIdentity
 	// cons : l enregistreur des replis a la consultation du document — le pont le passe a sa resolution, et les
@@ -43,6 +46,13 @@ type PontParManche struct {
 func NouveauPontParManche(recs []types.StatRecord, deaths []types.DeathInstant,
 	lines []types.PlayerLine, cons *objectives.ReplisALaConsultation) *PontParManche {
 	return &PontParManche{recs: recs, deaths: deaths, lines: lines, cons: cons}
+}
+
+// WithSeats gives the bridge the film's player table, the last way to name a slot (LOCAL-CHANGE,
+// infinite-theater-3d). Called before the first [PontParManche.Identite].
+func (p *PontParManche) WithSeats(xuids []string) *PontParManche {
+	p.seats = xuids
+	return p
 }
 
 // Consultations rend l enregistreur des replis a la consultation que le pont porte.
@@ -66,7 +76,14 @@ func (p *PontParManche) Identite() objectives.RoundIdentity {
 		p.id = objectives.ResolveRoundIdentity(p.recs, p.deaths, p.cons).
 			CompletedByLines(p.recs, p.lines).
 			CompletedByElimination(p.recs, p.lines).
-			CompletedByRoundResidue(p.recs, p.lines)
+			CompletedByRoundResidue(p.recs, p.lines).
+			CompletedBySeats(p.seats, p.lines). // LOCAL-CHANGE (slotidentity_seats.go): a first round
+			// named in full lets the sheet's residue name the next one, so both residue steps run again.
+			CompletedByElimination(p.recs, p.lines).
+			CompletedByRoundResidue(p.recs, p.lines).
+			// LOCAL-CHANGE (slotidentity_entries.go): the film's own slot-to-player entry (i57) names
+			// each round's slots, deaths as the check; it overrides the ways above where it holds.
+			CompletedByFilmEntries(p.recs, p.deaths, p.seats, p.lines)
 		p.resolu = true
 	}
 	return p.id

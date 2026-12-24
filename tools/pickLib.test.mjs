@@ -130,3 +130,35 @@ test('pickPage hits a strip whose width is in its vertex shader, with a stale bo
     delete globalThis.window
   }
 })
+
+test('pickPage hits a rigged mesh where its bones put it, not in its resting pose', () => {
+  const geo = new THREE.PlaneGeometry(1, 1)
+  const n = geo.attributes.position.count
+  geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(new Array(n * 4).fill(0), 4))
+  geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(Array.from({ length: n * 4 }, (_, i) => (i % 4 ? 0 : 1)), 4))
+  const mask = new THREE.DataTexture(new Uint8Array(4 * 8 * 4), 8, 4)
+  const mesh = new THREE.SkinnedMesh(geo, new THREE.MeshStandardMaterial({ name: 'grip' }))
+  mesh.name = 'rig'
+  const bone = new THREE.Bone()
+  mesh.add(bone)
+  mesh.bind(new THREE.Skeleton([bone]))
+  bone.position.set(5, 0, -3) // the pose moves it 5 to the right and 3 away
+  const scene = new THREE.Scene()
+  scene.add(mesh)
+  scene.updateMatrixWorld(true)
+  const camera = new THREE.PerspectiveCamera(90, 1, 0.1, 100)
+  camera.updateMatrixWorld()
+  const pick = (atX) => {
+    camera.position.set(atX, 0, 2)
+    camera.updateMatrixWorld()
+    const renderer = { domElement: { getBoundingClientRect: () => ({ left: 0, top: 0, right: 100, bottom: 100, width: 100, height: 100 }) }, properties: { get: () => ({ uniforms: { uMask: { value: mask } } }) } }
+    globalThis.window = { __it3dView: { scene, camera, renderer } }
+    try { return new Function(`return ${pickExpression(50, 50, { budgetMs: 5000 })}`)() } finally { delete globalThis.window }
+  }
+  const hit = pick(5)
+  assert.equal(hit.hits.length, 1)
+  assert.match(hit.hits[0].object, /^rig /)
+  assert.equal(hit.hits[0].distance, 5)
+  assert.deepEqual(hit.hits[0].textures, ['uniform uMask: (unnamed) 8x4 aniso 1'])
+  assert.equal(pick(0).hits.length, 0) // where it rested
+})

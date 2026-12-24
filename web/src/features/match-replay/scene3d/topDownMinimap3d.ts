@@ -280,6 +280,9 @@ export class TopDownMinimap {
     return this.rect !== null && minimapHit(this.rect, x, y)
   }
 
+  /** The square as last drawn (CSS px from the canvas's top left), null while it is not. */
+  get drawnRect(): MinimapRect | null { return this.rect }
+
   dispose(): void {
     this.rect = null
     this.target?.dispose()

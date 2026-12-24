@@ -48,6 +48,19 @@ func TestDecodeFireEventGrammaireCanonique(t *testing.T) {
 	}
 }
 
+// TestDecodeFireEventSecondBarrel: flag `i`, right after the weapon, is the shot's second barrel; the
+// weapon before it and the aim after it read the same either way.
+func TestDecodeFireEventSecondBarrel(t *testing.T) {
+	const arme = uint64(0x767DB96D42C9679F)
+	for _, second := range []bool{false, true} {
+		e, ok := decodeFireEvent(tirSynthetique(t, modalHeaderOpts{ref0: true, ref0Wide: true, dExtra: true, tireur: 4,
+			fWeapon: true, armeHaute: arme >> 32, armeBasse: arme & 0xFFFFFFFF, second: second}))
+		if !ok || e.SecondBarrel != second || e.WeaponID != arme || !e.HasAim || e.Aim[1] < 0.75 || e.Aim[1] > 0.85 {
+			t.Errorf("second %v: ok %v, %+v", second, ok, e)
+		}
+	}
+}
+
 // TestDecodeFireEventTireurAbsent : la garde du tireur FERMÉE retire cinq bits à tout ce qui suit.
 // Les anciens offsets fixes y lisaient une arme DÉCALÉE (1 205 tirs publiés au parc, rapport
 // `RAPPORT_tirs_vehicules.md` §6) ; la grammaire rend l'arme juste et « pas de tireur ».

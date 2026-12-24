@@ -128,6 +128,7 @@ import type { ReplaySoundEvent } from '../sound/replaySoundVariants'
 import type { EnginePlan } from '../sound/vehicleEngineSound'
 import { readVictory } from '../model/victoryLogic'
 import { make3dPainter, type Export3dOptions } from './export3dFrame'
+import { answered } from '../scene3d/drawThread/answered'
 import { replay3DExportEntry, type ExportCamera3d, type ExportSubframe3d, type Replay3DExportSource } from './replay3dExportStore'
 import { createExportHud } from './exportHud'
 import { loadNavMarkImages, NavMarkPainter } from './exportNavMarks'
@@ -522,12 +523,13 @@ export async function renderComplete(
   frame: number,
   index?: number,
 ): Promise<HTMLCanvasElement> {
-  let canvas = paint(frame, index)
+  // A scene on the draw thread hands its frame over a moment later: the step waits for it (`answered`).
+  let canvas = await answered(() => paint(frame, index))
   for (let i = 0; i < MAX_LOAD_WAITS; i++) {
     const pending = scene.exportPendingLoads()
     if (!pending) return canvas
     if (await pending) console.warn(`[replay-export] 3D loads still pending at frame ${frame}, encoding it as is`)
-    canvas = paint(frame, index)
+    canvas = await answered(() => paint(frame, index))
   }
   return canvas
 }
@@ -647,7 +649,7 @@ async function framePainter(
   let hud = scene3d.view3d.pov ? huds[0]?.paint : undefined
   // The 3D view's navpoint markers (pad markers, objective waypoints, pings): their images are
   // decoded before the first frame. A clean frame carries none.
-  const navMarks = clean ? null : new NavMarkPainter(await loadNavMarkImages(scene.exportNavMarkFiles?.() ?? []))
+  const navMarks = clean ? null : new NavMarkPainter(await loadNavMarkImages(await answered(() => scene.exportNavMarkFiles?.() ?? [])))
   // The watched player's name shows only when the frame has a subject (a POV, or a free shot
   // looking at a player): recomputed per frame below and threaded through the overlay's paint.
   let hudShowName = false
@@ -836,7 +838,7 @@ export function useReplayExport(o: ReplayExportOptions): ReplayExport {
         // export camera itself (`exportListeners`, the page's listener being its camera), posed over
         // the clip's frames without drawing. A silent clip takes it at the last moment, as before.
         if (view3d && !silent) scene3d = take3dScene(view3d, format, mixBounds.startFrame, frameToMs(1, o.doc), supersample)
-        const listenerAt = scene3d && !silent ? exportListenerAt(scene3d, plan, script, o.doc) : undefined
+        const listenerAt = scene3d && !silent ? await exportListenerAt(scene3d, plan, script, o.doc) : undefined
         const mix = silent
           ? null
           : await mixExportAudio(o, mixBounds, plan, view3d, listenerAt, {
@@ -1168,19 +1170,19 @@ async function mixExportAudio(
  * the plan (a script's frames at their own script time) and read as the page reads its camera
  * (`Replay3DExportSource.exportListeners`). Undefined when the scene cannot answer.
  */
-function exportListenerAt(
+async function exportListenerAt(
   scene: Replay3DExportSource,
   plan: ExportPlan,
   script: CameraScript | null,
   doc: ReplayDocumentReady,
-): ((ms: number) => SoundListener | null) | undefined {
+): Promise<((ms: number) => SoundListener | null) | undefined> {
   if (!scene.exportListeners) return undefined
   const scriptMs = script ? (plan as ExportPlan & { scriptMs?: number[] }).scriptMs ?? null : null
   if (script && scriptMs) startScript(script, 0)
-  const listeners = scene.exportListeners(plan.frames.map((frame, i) => ({
+  const listeners = await answered(() => scene.exportListeners!(plan.frames.map((frame, i) => ({
     frame,
     ...(scriptMs ? { before: () => setScriptPlaybackTime(scriptMs[i]) } : {}),
-  })))
+  }))))
   return listenerAtOfTrack(plan.frames.map((frame, i) => ({ ms: frameToMs(frame, doc), listener: listeners[i] })))
 }
 

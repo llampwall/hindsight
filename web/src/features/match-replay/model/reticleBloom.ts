@@ -59,6 +59,40 @@ export function penaltyValue(fn: PenaltyFunction | undefined, x: number): number
 }
 
 /**
+ * adsEnabledFraction: the zoom divisor's ADS fraction t at ADS state `s` (0 at the hip, 1 fully
+ * aimed), CONFIRMED from HaloInfinite.exe 0x14049b808: e = west +0x188 (`adsEnabled`); when |e - 1| <
+ * 1e-4, t is 1 if |s - 1| < 1e-4, else 0 (0x1422511f2); otherwise x = clamp01((s - e) / (1 - e)) and
+ * t is the west +0x18c function (`adsCurve`) at x through the generic evaluator 0x140473ba0: its
+ * sub-function's value, clamped to [0, 1] when its header byte +1 bit 2 is set (`adsCurveClamp`,
+ * 0x14049b951), then Min + (Max - Min) x it. A sight without the function data gives 0 (INFERRED: the
+ * evaluator's empty function).
+ */
+export function adsEnabledFraction(w: Pick<WeaponReticle, 'adsEnabled' | 'adsCurve' | 'adsCurveClamp'>, s: number): number {
+  const e = w.adsEnabled ?? 0
+  if (Math.abs(e - 1) < 1e-4) return Math.abs(s - 1) < 1e-4 ? 1 : 0
+  const x = Math.min(1, Math.max(0, (s - e) / (1 - e)))
+  const fn = w.adsCurve
+  if (!fn) return 0
+  // A constant's sub-function is its Min; the others' value is read on a 0..1 range, then mapped.
+  let v = fn.type === 1 ? fn.min : penaltyValue({ ...fn, min: 0, max: 1 }, x)
+  if (w.adsCurveClamp) v = Math.min(1, Math.max(0, v))
+  return fn.type === 1 ? v : fn.min + (fn.max - fn.min) * v
+}
+
+/**
+ * zoomDivisor: the reticle cones' zoom divisor d = 1 + (m - 1) x t (0x14049b57c, CONFIRMED) for the
+ * viewer's zoom `level` (0 at the hip) at ADS state `s`. m is the sight's magnification at that level,
+ * level 0 reading block [0] as the exe does for its level -1 (INFERRED: that the viewer's 0 is the
+ * exe's -1). A weapon without a sight has d = 1.
+ */
+export function zoomDivisor(w: Pick<WeaponReticle, 'mags' | 'adsEnabled' | 'adsCurve' | 'adsCurveClamp'>, level: number, s: number): number {
+  const mags = w.mags ?? []
+  if (!mags.length) return 1
+  const m = mags[Math.min(mags.length, Math.max(1, level)) - 1]
+  return 1 + (m - 1) * adsEnabledFraction(w, s)
+}
+
+/**
  * errorFractionAt: the barrel's error fraction at film time `nowS` (seconds), clamped to [0, 1], after
  * `shots` (sorted by time; those after `nowS` are ignored), for a weapon losing `decel` per second.
  */

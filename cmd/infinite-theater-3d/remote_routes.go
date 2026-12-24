@@ -498,6 +498,8 @@ func (h serverHandlers) buildMux() *http.ServeMux {
 	mux.HandleFunc("GET /api/matches/{id}/ambience.json", h.ambienceLayout)
 	mux.HandleFunc("GET /api/matches/{id}/ambience/{file}", h.ambienceTake)
 	mux.HandleFunc("GET /api/matches/{id}/callouts", h.handleCallouts)
+	mux.HandleFunc("GET /api/matches/{id}/mesh/file", h.handleMeshFile)
+	mux.HandleFunc("GET /api/maps/{key}/mesh.glb", h.handleMapFile)
 	mux.HandleFunc("GET /api/matches/{id}/mesh/state", h.handleMeshState)
 	mux.HandleFunc("POST /api/matches/{id}/mesh/build", h.handleMeshBuild)
 	mux.HandleFunc("POST /api/matches/{id}/mesh/cancel", h.handleMeshCancel)

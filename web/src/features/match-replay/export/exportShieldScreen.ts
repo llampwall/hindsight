@@ -7,15 +7,15 @@
  * that pass suspended (its slots hold the SCREEN's live HUD, b5a3e44f), so the same composite is
  * done here on the frame's pixels: scene x (1 - a) + color x a, then + light (`coverOf`, `lightOf`).
  *
- * The warp runs on the CPU (`paintWarpedCpu`, the reference of the GPU path): the GPU path's
- * readback can answer an older raster, and a video frame must carry its own.
+ * The bar's raster and the warp run on the CPU (`paintExact`, `paintWarpedCpu`, the references of the
+ * GPU paths): a GPU readback can answer an older raster, and a video frame must carry its own.
  */
 import { hudScreenPart, servedBitmapSize } from '../model/reticleScreens'
 import { SHIELD_SCREEN, shieldLightQuads } from '../model/shieldScreen'
 import { HUD_WARP_SHIELD } from '../model/hudWarp'
 import { canvasUnitPx, CPU_2D, paintWarpedCpu } from '../ui/hudWarpPaint'
 import { reticleImage } from '../ui/reticleImages'
-import { paintShieldLight, type ShieldExtraLight } from '../ui/shieldLightPaint'
+import { paintExact, paintShieldLight, type ShieldExtraLight } from '../ui/shieldLightPaint'
 import { paintShieldScreen, shieldInks, shieldScreenRegion, type ShieldScreenArt, type ShieldScreenFrame } from '../ui/shieldScreenPaint'
 
 const srgb = (v: number) => { const c = v > 1 ? 1 : v < 0 ? 0 : v; return c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055 }
@@ -63,11 +63,11 @@ export function exportShieldScreen(ctx: CanvasRenderingContext2D, view: { w: num
   const fctx = flat.getContext('2d', CPU_2D)
   if (!fctx) return
   const barLight: ShieldExtraLight[] = []
-  paintShieldScreen(fctx, {
+  paintExact(() => paintShieldScreen(fctx, {
     quad: art.quad, chase: art.chase, alert: art.alert, dataAlert: !!part,
     bar: part ? { part, images: reticleImage, size: servedBitmapSize } : undefined,
     ...(part ? { lightOut: (l: ShieldExtraLight) => { barLight.push(l) } } : {}),
-  }, f, shieldInks(f.state), region, flat.width / region.w)
+  }, f, shieldInks(f.state), region, flat.width / region.w))
   const screen = document.createElement('canvas')
   screen.width = W; screen.height = H
   const sctx = screen.getContext('2d', CPU_2D)

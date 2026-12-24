@@ -85,7 +85,7 @@ export { particleMesh, smoothNormals } from './particleDraw3d'
  * (docs/KNOWN-ISSUES.md, the model particles' scale x and scale y). The Heatwave's ready glow (its
  * scale x is 5) drawn at its size alone shows as a round disc beside the gun in first person.
  */
-const UNDECODED_SYSTEMS: ReadonlySet<string> = new Set(['2ac9c2ff:67537d26:0'])
+const UNDECODED_SYSTEMS: ReadonlySet<string> = new Set(['2ac9c2ff:67537d26:0', '5ac6cfb2:67537d26:0'])
 
 /**
  * Gadget effects whose particle systems and lens flares are not drawn on a carried gadget, by

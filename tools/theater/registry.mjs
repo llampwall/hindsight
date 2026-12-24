@@ -52,7 +52,7 @@ export const LETTER_TITLES = {
   act: 'real input on the page, and page scripting',
   capture: 'pictures and video written to disk',
   state: 'what the page and the app report about themselves',
-  slot: 'the app itself: open, install, close, priority, builds',
+  slot: 'the app itself: open, install, launch, close, priority, builds',
   diag: 'profiling, memory, loads and freezes, and the tool\'s own moves',
 }
 
@@ -125,6 +125,10 @@ export const OPTIONS = [
   'Every match a move opens is opened on the measuring settings (1080p, fov 104, nothing else stored), with',
   'the player\'s own saved first and put back at the app\'s next start or by `defaults off`. --my-settings',
   'opens it on the player\'s own settings instead.',
+  '--rig <name> (or $env:THEATER_RIG): drive the app that runs as a service on a rig, named in the',
+  'private <data>/theater/rigs.json (tools/theater/rigs.example.json): one ssh tunnel per command to free',
+  'local ports, ended with the command; launch, close and install run the rig\'s control command; a move that assumes',
+  'this PC exits 11 naming why (`rig` lists the rigs, rigLib.mjs classifies the moves).',
   'An id a move starts with (<matchId>) may be its first characters: it is looked up and named, and one',
   'that names nothing, or several, exits 2 at once.',
 ]

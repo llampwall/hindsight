@@ -46,12 +46,15 @@ export function wrapText(text, width) {
   return out
 }
 
-/** ffmpeg args that put a red bar with `lines` above picture `input` (`imageWidth` px wide), into `out`. */
+/**
+ * ffmpeg args that put a red bar with `lines` above picture `input`, into `out`. An odd width or
+ * height loses its last pixel first: ffmpeg cannot pad a picture of an odd size.
+ */
 export function barArgs(input, out, lines, size) {
   const step = Math.round(size * 1.35)
   const bar = step * lines.length + size
   const text = lines.map((l, i) => `drawtext=fontfile=${FONT}:expansion=none:text='${escDrawtext(l)}':x=${size}:y=${Math.round(size / 2) + i * step}:fontsize=${size}:fontcolor=white`)
-  return ['-hide_banner', '-loglevel', 'error', '-y', '-i', input, '-filter_complex', [`[0:v]pad=iw:ih+${bar}:0:${bar}:color=0xB00020`, ...text].join(','), '-frames:v', '1', '-q:v', '3', out]
+  return ['-hide_banner', '-loglevel', 'error', '-y', '-i', input, '-filter_complex', [`[0:v]crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0,pad=iw:ih+${bar}:0:${bar}:color=0xB00020`, ...text].join(','), '-frames:v', '1', '-q:v', '3', out]
 }
 
 /**

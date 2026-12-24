@@ -13,6 +13,8 @@
 // - A move that opens, reloads, exports or records says so in the registry (`heavy`) and holds it
 //   before it touches anything (heavyGate); anything else heavy is wrapped by hand:
 //   `theater.mjs heavy run -- <command>`. A page load without it is refused where it is sent (cdp.mjs).
+// - An open app sent to a page with no match on it (QUIET_PAGES) loads nothing heavy: it takes no lock
+//   and has no floor, and is refused only while a job is using the app, which it would cut off.
 // - A job that draws nothing (`gpu: false`: a test run, a check, `heavy run --no-gpu`) skips the
 //   video memory limit, and nothing that draws may start under it.
 // - A job inside a job does not take it twice: children inherit THEATER_HEAVY (the token), and a
@@ -39,8 +41,13 @@ import { descendantPids, findHostPid } from '../priorityLib.mjs'
 /** Over any of these no heavy job starts. The only settings there are. */
 export const LIMITS = { cpuPct: 50, freeMemGB: 20, freeVideoGB: 8 }
 /** The core moves that take the lock, whatever their words (registry.mjs; a move's own `heavy` adds to these). */
-export const HEAVY_MOVES = ['install', 'open', 'reload-with', 'readycheck', 'compare', 'clip', 'record', 'autoexport', 'check', 'lab']
+export const HEAVY_MOVES = ['install', 'launch', 'open', 'reload-with', 'readycheck', 'compare', 'clip', 'record', 'autoexport', 'check', 'lab']
 export const HEAVY_EXIT = 10
+/**
+ * The addresses that open no match. An address not here is heavy, so a new page is until it is listed.
+ * A branch with pages of its own lists them here.
+ */
+export const QUIET_PAGES = ['#/', '#/?storage=1', '#/matches']
 /** A lock taken by hand ends by itself after this long. */
 export const HAND_MINUTES = 30
 /** How long an ended process may take to go before it is stuck: a big one can need seconds. */
@@ -64,11 +71,11 @@ export function readingPhrase(r) {
   return `CPU ${Math.round(r.cpuPct)}%, ${r.memFreeGB.toFixed(1)} of ${r.memTotalGB.toFixed(1)} GB memory free, ${video}`
 }
 
-/** Why a heavy job may not start on this reading: [] when it may (pure). The app the job drives (`appVideoGB`) does not count against video memory, and a job that draws nothing has no floor there. */
+/** Why a heavy job may not start on this reading: [] when it may (pure). The app the job drives (`appVideoGB`) does not count against video memory, and a job that draws nothing has no floor there. The memory an open app holds (`appMemGB`) does count, and is named. */
 export function overLimits(r, limits = limitsFor(r), { gpu = true } = {}) {
   const why = []
   if (r.cpuPct > limits.cpuPct) why.push(`CPU ${Math.round(r.cpuPct)}% is over ${limits.cpuPct}%`)
-  if (r.memFreeGB < limits.freeMemGB) why.push(`${r.memFreeGB.toFixed(1)} GB memory free is under ${limits.freeMemGB.toFixed(0)} GB`)
+  if (r.memFreeGB < limits.freeMemGB) why.push(`${r.memFreeGB.toFixed(1)} GB memory free is under ${limits.freeMemGB.toFixed(0)} GB${r.appMemGB ? `, and the open app holds about ${r.appMemGB.toFixed(1)} GB` : ''}`)
   if (limits.freeVideoGB != null) {
     if (r.videoFreeGB == null) why.push('the video memory did not answer: the graphics driver may be stuck')
     else if (gpu && r.videoFreeGB + (r.appVideoGB ?? 0) < limits.freeVideoGB) why.push(`${r.videoFreeGB.toFixed(1)} GB video memory free is under ${limits.freeVideoGB.toFixed(0)} GB`)
@@ -149,6 +156,12 @@ export function mayForce(pids, procs) {
   return pids.filter((pid) => !views.has(pid))
 }
 
+/** The memory every open copy of the app holds with its WebView2 processes, in GB (pure). Memory they share counts more than once, so it reads a little high. */
+export function appMemory(procs) {
+  const pids = new Set(procs.filter((p) => isHost(p) && !p.exited).flatMap((p) => [...descendantPids(procs, p.pid)]))
+  return procs.filter((p) => pids.has(p.pid)).reduce((s, p) => s + (p.mem ?? 0), 0) / GB
+}
+
 /** Processes in both reads, by PID and start time. */
 export const inBoth = (a, b) => a.filter((p) => b.some((q) => q.pid === p.pid && sameStart(q.start, p.start)))
 
@@ -158,7 +171,7 @@ export const inBoth = (a, b) => a.filter((p) => b.some((q) => q.pid === p.pid &&
 const readScript = (port, video) => [
   "$ErrorActionPreference = 'SilentlyContinue'",
   '$ms = { param($d) [int64](([DateTimeOffset]$d).ToUnixTimeMilliseconds()) }',
-  `$procs = @(Get-CimInstance Win32_Process | ForEach-Object { $wv = $_.Name -eq 'msedgewebview2.exe'; $ended = $false; if ($wv -or $_.Name -match '${HOST}') { $g = Get-Process -Id $_.ProcessId; if ($g) { $ended = [bool]$g.HasExited } }; [pscustomobject]@{ pid = [int]$_.ProcessId; ppid = [int]$_.ParentProcessId; name = [string]$_.Name; start = $(if ($_.CreationDate) { & $ms $_.CreationDate } else { 0 }); handles = [int]$_.HandleCount; exited = $ended; cmd = $(if ($wv) { [string]$_.CommandLine } else { '' }) } })`,
+  `$procs = @(Get-CimInstance Win32_Process | ForEach-Object { $wv = $_.Name -eq 'msedgewebview2.exe'; $ended = $false; if ($wv -or $_.Name -match '${HOST}') { $g = Get-Process -Id $_.ProcessId; if ($g) { $ended = [bool]$g.HasExited } }; [pscustomobject]@{ pid = [int]$_.ProcessId; ppid = [int]$_.ParentProcessId; name = [string]$_.Name; start = $(if ($_.CreationDate) { & $ms $_.CreationDate } else { 0 }); handles = [int]$_.HandleCount; mem = [int64]$_.WorkingSetSize; exited = $ended; cmd = $(if ($wv) { [string]$_.CommandLine } else { '' }) } })`,
   port ? `$port = [int](Get-NetTCPConnection -State Listen -LocalPort ${Number(port)} | Select-Object -First 1 -ExpandProperty OwningProcess)` : '$port = 0',
   ...(video ? [
     "$total = (Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\0*' -Name 'HardwareInformation.qwMemorySize' | ForEach-Object { [int64]$_.'HardwareInformation.qwMemorySize' } | Measure-Object -Maximum).Maximum",
@@ -191,7 +204,7 @@ export async function readTable({ port = null, video = false, timeoutMs = 15000 
 const cpuTimes = () => os.cpus().reduce((s, c) => { const t = c.times; const all = t.user + t.nice + t.sys + t.idle + t.irq; return { idle: s.idle + t.idle, all: s.all + all } }, { idle: 0, all: 0 })
 
 /**
- * This PC now: { cpuPct, memFreeGB, memTotalGB, videoFreeGB, videoTotalGB, appVideoGB, procs, stuck },
+ * This PC now: { cpuPct, memFreeGB, memTotalGB, appMemGB, videoFreeGB, videoTotalGB, appVideoGB, procs, stuck },
  * or { error }. `port`: the CDP port of the app the job drives, whose video memory is `appVideoGB`.
  * CPU is measured over 2 s of its own, before the read, so the read is not in it.
  */
@@ -213,6 +226,7 @@ export async function measure({ port = null } = {}) {
   return {
     cpuPct: 100 * (1 - (b.idle - a.idle) / Math.max(1, b.all - a.all)),
     ...mem,
+    appMemGB: appMemory(t.procs),
     videoTotalGB: videoDead ? LIMITS.freeVideoGB : total,
     videoFreeGB: total && use != null ? total - use : null,
     appVideoGB: (t.by ?? []).filter(([pid]) => tree.has(pid)).reduce((s, [, n]) => s + n, 0) / GB,
@@ -341,14 +355,43 @@ export async function nameJob(file, token, pid) {
 /** JavaScript that loads a page: it reloads, or goes to another address (pure). A read of the address does not match, nor a hash that is compared. */
 export const loadsPage = (js) => /\blocation(\.(hash|href))?\s*=(?!=)|\blocation\.(reload|assign|replace)\(|\bhistory\.(back|forward|go)\(/.test(js)
 
-/** Why a page may not be loaded from here now, or null: only under the lock, which the move takes first (`heavy` in its registry entry). */
-export function loadProblem(dir, file = heavyFile()) {
-  if (process.platform !== 'win32' || (onRig(dir) && !process.env.THEATER_HEAVY_TEST) || under(readLock(file))) return null
+// `location.hash = '<address>'` with the whole address written out and nothing added to it: what
+// follows ends the statement, or is a flag of the move itself (`eval "..." --lane x`).
+const PLAIN_GOTO = /\blocation\.hash\s*=\s*(['"`])([^'"`\\]*)\1(?=\s*(?:[;,)}]|--[a-z]|$))/g
+
+/** Whether everything this JavaScript loads is a page with no match on it (pure). An address it works out, or one not in <pages>, is not. */
+export function loadsQuietPage(js, pages = QUIET_PAGES) {
+  return loadsPage(js) && !loadsPage(js.replace(PLAIN_GOTO, (all, _, to) => (pages.includes(to.startsWith('#') ? to : `#${to}`) ? ' ' : all)))
+}
+
+/** The job that is using the app now, by its lock, or null. One that draws nothing (a check, a test run) is not using it. */
+function usingApp(lock, now = Date.now()) {
+  if (!lock?.token || lock.noGpu || (lock.until && now > Date.parse(lock.until))) return null
+  return [lock.pid, lock.job?.pid].some((pid) => pid && alive(pid)) ? lock : null
+}
+
+/**
+ * Why a page may not be loaded from here now, or null: only under the lock, which the move takes first
+ * (`heavy` in its registry entry). A `quiet` page (loadsQuietPage) needs no lock, only that no other
+ * job is using the app.
+ */
+export function loadProblem(dir, file = heavyFile(), { quiet = false } = {}) {
+  const lock = readLock(file)
+  if (process.platform !== 'win32' || (onRig(dir) && !process.env.THEATER_HEAVY_TEST) || under(lock)) return null
+  if (quiet) {
+    const busy = usingApp(lock)
+    return busy && `a heavy job is running: ${holderPhrase(busy)}. Leaving the page now would cut it off`
+  }
   return 'this would load the page without the heavy-job lock, so nothing was sent: the move has to say `heavy` in its registry entry'
 }
 
 /** theater.mjs's gate before a move that is `heavy`: prints and exits 10 when the lock is refused. */
 export async function heavyGate({ name, args = [], lane, port, dir, log = console.log, exit = process.exit }) {
+  if (name === 'eval' && loadsQuietPage(args.join(' '))) {
+    const why = testProblem() ?? loadProblem(dir, undefined, { quiet: true })
+    if (why) { log(`FAIL ${why}`); return exit(HEAVY_EXIT) }
+    return
+  }
   const r = await holdHeavy({ what: [name, ...args].join(' ').slice(0, 120), lane, port: name === 'check' ? null : port, dir, gpu: name !== 'check', log })
   if (!r.ok) { log(`FAIL ${r.line}`); return exit(HEAVY_EXIT) }
   if (r.lock) console.error(r.note)

@@ -138,8 +138,31 @@ export function chainScreen(v: number, chain: ToneChain): Rgb {
   return saturate(curved, film.saturation).map(clamp01) as Rgb
 }
 
+/** One channel of `acesFilmic`'s curve. */
+function acesCurve(x: number): number {
+  return (x * (x + 0.0245786) - 0.000090537) / (x * (0.983729 * x + 0.432951) + 0.238081)
+}
+
+/**
+ * defaultLuma: `chainLuma` for the default view (no film look), a grey already exposed: `acesFilmic`,
+ * `srgbEncode` and the luma, the same operations in the same order (the test holds them equal to the
+ * bit) without their arrays. The view's exposure eases almost every frame, and each new one rebuilds
+ * the ceiling's table: about 1,000 of these a frame, 1% of the draw thread as arrays.
+ */
+function defaultLuma(exposed: number): number {
+  const v = exposed / 0.6
+  const r = acesCurve(0.59719 * v + 0.35458 * v + 0.04823 * v)
+  const g = acesCurve(0.076 * v + 0.90834 * v + 0.01566 * v)
+  const b = acesCurve(0.0284 * v + 0.13383 * v + 0.83777 * v)
+  const R = clamp01(srgbEncode(clamp01(1.60475 * r - 0.53108 * g - 0.07367 * b)))
+  const G = clamp01(srgbEncode(clamp01(-0.10208 * r + 1.10813 * g - 0.00605 * b)))
+  const B = clamp01(srgbEncode(clamp01(-0.00327 * r - 0.07276 * g + 1.07602 * b)))
+  return 255 * (LUMA[0] * R + LUMA[1] * G + LUMA[2] * B)
+}
+
 /** chainLuma: the screen luma (code values, 0..255) the chain draws for linear luminance `v`. */
 export function chainLuma(v: number, chain: ToneChain): number {
+  if (chain.film === null) return defaultLuma(Math.max(v, 0) * chain.exposure)
   const c = chainScreen(v, chain)
   return 255 * (LUMA[0] * c[0] + LUMA[1] * c[1] + LUMA[2] * c[2])
 }
@@ -192,11 +215,11 @@ const SEARCH_STEP = 0.01
 /**
  * ceilingStops: the ceiling (stops, 0 or negative) for a frame whose highlight level is `p`, drawn
  * through `chain`; `base` is the default view's chain (no film look). See the file header for the
- * rule. `steepest` (the chain's `steepestLuminance`) may be given to skip its scan.
+ * rule. `steepest` (the chain's `steepestLuminance`) and `floor` (the base's slope at the detail
+ * floor) may be given to skip their work.
  */
-export function ceilingStops(p: number, chain: ToneChain, base: ToneChain, steepest = steepestLuminance(chain)): number {
+export function ceilingStops(p: number, chain: ToneChain, base: ToneChain, steepest = steepestLuminance(chain), floor = chainSlope(DETAIL_FLOOR_LUMINANCE, base)): number {
   if (!(p > 0) || p <= steepest) return 0
-  const floor = chainSlope(DETAIL_FLOOR_LUMINANCE, base)
   const need = chain.film ? Math.max(chainSlope(p, base), floor) : floor
   if (chainSlope(p, chain) >= need) return 0
   const lowest = Math.max(-CEILING_MAX_STOPS, Math.log2(steepest / p))
@@ -212,8 +235,9 @@ export function ceilingStops(p: number, chain: ToneChain, base: ToneChain, steep
  */
 export function ceilingTable(chain: ToneChain, base: ToneChain): Float32Array {
   const steepest = steepestLuminance(chain)
+  const floor = chainSlope(DETAIL_FLOOR_LUMINANCE, base)
   const out = new Float32Array(TABLE_SIZE)
-  for (let i = 0; i < TABLE_SIZE; i++) out[i] = ceilingStops(Math.pow(2, TABLE_LOG_MIN + i * TABLE_STEP), chain, base, steepest)
+  for (let i = 0; i < TABLE_SIZE; i++) out[i] = ceilingStops(Math.pow(2, TABLE_LOG_MIN + i * TABLE_STEP), chain, base, steepest, floor)
   return out
 }
 

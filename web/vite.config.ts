@@ -47,6 +47,9 @@ export default defineConfig({
   // leaves the production bundle unminified, so function names survive for CPU profiles
   // (`node tools/theater.mjs profile`). Default builds stay minified as before.
   build: process.env.IT3D_PERF_BUILD === '1' ? { minify: false } : undefined,
+  // Workers are modules with chunks of their own: the draw thread's (drawThread/drawWorker.ts) loads
+  // parts of the scene on demand, which the default single-file format cannot build.
+  worker: { format: 'es' },
   resolve: {
     alias: {
       '@': srcDir,

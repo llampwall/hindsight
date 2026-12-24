@@ -19,13 +19,14 @@
  * for every reticle the film carries, the damage ring at one step, and every scope (`warmSightScreens`).
  */
 import type { RefObject } from 'react'
+import { resolveToken } from '@/lib/accessibility/resolveToken'
 import { trackWindow } from '@/lib/replay/replayLogic'
-import type { ReplayTrackReady } from '@/lib/replay/replayNormalize'
+import type { ReplayDocumentReady, ReplayTrackReady } from '@/lib/replay/replayNormalize'
 import { gameReticleAt, gameReticleScale, inkArgb } from '../model/aimHud'
 import type { DamageArc } from '../model/damageArcs'
 import { paintReticleScreen } from '../model/reticleScreens'
 import { ensureReticleImages, reticleImage } from './reticleImages'
-import { paintDamageArcs } from './damageArcPaint'
+import { DAMAGE_ARC_URL, paintDamageArcs } from './damageArcPaint'
 import { warmSightScreens } from './hudWarm'
 
 /** The scene methods the guard holds during the load: the HUD's light into the 3D scene. */
@@ -145,7 +146,8 @@ export async function warmHudMount(input: HudMountWarmInput): Promise<number> {
   if (!ctx || !lightCtx) return 0
   let painted = 0
   const k = gameReticleScale(height)
-  // The hip reticle's states: at rest, hit tick (each kind), kill marker, sprint on and off, bloom;
+  // The hip reticle's states: at rest, hit tick (each kind), kill marker, sprint on and off, bloom, the
+  // alternate mode on and off (a weapon without one draws its rest state again);
   // each also in the enemy ink, which builds its tinted bitmaps now (`tintedImage`, a readback).
   const inks = input.enemyInk ? [undefined, input.enemyInk] : [undefined]
   for (const key of keys.length > 0 ? keys : [undefined as string | undefined]) {
@@ -158,6 +160,8 @@ export async function warmHudMount(input: HudMountWarmInput): Promise<number> {
         [key, null, null, tint, undefined, { on: true, ageMs: 100, priorMs: 1000 }],
         [key, null, null, tint, undefined, { on: false, ageMs: 100, priorMs: 1000 }],
         [key, null, null, tint, undefined, undefined, 0.02],
+        [key, null, null, tint, undefined, undefined, 0, { on: true, ageMs: 1000, priorMs: 1000 }],
+        [key, null, null, tint, undefined, undefined, 0, { on: false, ageMs: 1000, priorMs: 1000 }],
       ]
       for (const state of states) {
         const reticle = gameReticleAt(...state)
@@ -183,4 +187,18 @@ export async function warmHudMount(input: HudMountWarmInput): Promise<number> {
   // Every scope the film's weapons can show, and the HUD warp's programs.
   painted += await warmSightScreens(keys, width, height)
   return painted
+}
+
+/** warmHudFor: `warmHudMount` for a match's own weapons, at the page's size and in the page's enemy ink. */
+export async function warmHudFor(doc: Pick<ReplayDocumentReady, 'weaponLabels'>): Promise<number> {
+  const keys = Object.values(doc.weaponLabels ?? {}).map((l) => l.key).filter((k): k is string => !!k)
+  const dpr = window.devicePixelRatio || 1
+  const enemyHex = resolveToken('team-enemy')
+  const arcImage = new Image()
+  arcImage.src = DAMAGE_ARC_URL
+  await arcImage.decode().catch(() => undefined)
+  return warmHudMount({
+    keys, width: Math.round(window.innerWidth * dpr), height: Math.round(window.innerHeight * dpr),
+    enemyInk: enemyHex ? inkArgb(enemyHex) : null, arcImage: arcImage.naturalWidth > 0 ? arcImage : null,
+  })
 }

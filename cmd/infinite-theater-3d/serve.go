@@ -62,6 +62,9 @@ type serveFlags struct {
 	devtoolsPort string
 	// priority: --priority, the process's own startup priority class ("" unchanged: no call).
 	priority string
+	// gpuAdapter: --gpu-adapter, wins over IT3D_GPU_ADAPTER ("" unset: the variable alone, else the
+	// adapter Windows picks; gpu_adapter.go).
+	gpuAdapter string
 }
 
 // parseServeFlags turns `serve` arguments into serveFlags.
@@ -81,6 +84,7 @@ func parseServeFlags(args []string) (serveFlags, error) {
 	fs.BoolVar(&f.restart, "restart", false, "internal: the app's own restart; wait for the previous copy to close")
 	fs.StringVar(&f.devtoolsPort, "devtools-port", "", "DevTools protocol port to open in the app window (wins over IT3D_DEVTOOLS_PORT; default: unset, no port opened)")
 	fs.StringVar(&f.priority, "priority", "", "set this process's own priority class at startup: idle, below, normal or above (default: unchanged)")
+	fs.StringVar(&f.gpuAdapter, "gpu-adapter", "", "the GPU the app window draws on: a PCI vendor:device id (10DE:2204) or part of the adapter's name (3090); wins over IT3D_GPU_ADAPTER (default: the one Windows picks)")
 	err := fs.Parse(args)
 	if err != nil {
 		return f, err
@@ -121,6 +125,10 @@ func runServe(args []string) error {
 		return err
 	}
 	applyDevToolsPortFlag(f.devtoolsPort)
+	// The GPU adapter, resolved (and logged) before the build identity reads the environment and
+	// before the window builds its arguments.
+	applyGPUAdapterFlag(f.gpuAdapter)
+	appGPUAdapter()
 	dataDir, err := dataDirFor(f.dataDir)
 	if err != nil {
 		return err
@@ -848,7 +856,7 @@ func serveRevalidated(w http.ResponseWriter, r *http.Request, name string, f *os
 	var mod time.Time
 	if st, err := f.Stat(); err == nil {
 		mod = st.ModTime()
-		w.Header().Set("ETag", fmt.Sprintf(`"%x-%x"`, st.Size(), mod.UnixNano()))
+		w.Header().Set("ETag", `"`+fileTag(st)+`"`)
 	}
 	w.Header().Set("Cache-Control", "no-cache")
 	http.ServeContent(w, r, name, mod, f)

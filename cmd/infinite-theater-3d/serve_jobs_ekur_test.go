@@ -21,11 +21,10 @@ import (
 // carrying the given ekur_stamp and the module's current schema (a current build writes it).
 func writeCoatingLibraryIndex(t *testing.T, dataDir, module, stamp string) string {
 	t.Helper()
-	folder, ok := coatingLibraryFolder(module)
+	dir, ok := coatingLibraryBuildDir(dataDir, module)
 	if !ok {
 		t.Fatalf("module %q is not a coating library", module)
 	}
-	dir := filepath.Join(dataDir, folder)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}

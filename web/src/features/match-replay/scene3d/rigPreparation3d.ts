@@ -76,7 +76,7 @@ const idle = (run: () => void): void => {
 export class RigPreparation3d {
   private readonly source: SourcePreparation
   /** By player, then rig file: the coat and the dress it was computed for. */
-  private readonly coats = new Map<string, Map<string, { coat: Coat; dress: Dress; pieces: THREE.Object3D[] }>>()
+  private readonly coats = new Map<string, Map<string, { coat: Coat; dress: Dress | null; pieces: THREE.Object3D[] }>>()
   private queue: Item[] = []
   private running = false
   private current: Item | null = null
@@ -219,7 +219,8 @@ export class RigPreparation3d {
       await armory.dressed(xuid)
       dress = armory.dress(xuid)
     }
-    if (!dress) return
+    // A player in the default armor has no dress to wait for: his rig paints without one (`paintArms`).
+    if (!dress && !armory.defaultArmor(xuid)) return
     const materials = [...this.source.materialsFor(file)]
     const pieces: THREE.Object3D[] = []
     const index = await this.source.armIndex()

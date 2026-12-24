@@ -67,6 +67,7 @@ import {
   nearestClipEvent,
 } from './eventShot'
 import { fetchLedger, type LedgerEvent } from '../export/renderCoverage'
+import { answered } from '../scene3d/drawThread/answered'
 import { blockedMoves, type BlockedMove } from './pathCheck'
 
 const NAME_RE = /^[a-z0-9_-]{1,64}$/
@@ -369,9 +370,9 @@ export function useCameraScriptEditor({
   }, [script, host, cameraMode, posAnchor, lookAnchor, fovMode, cursorMs, frameRef, doc, stop])
 
   /** addEventShot writes the orbit's sweep around the event it is framed on into the script (`eventShot`). */
-  const addEventShot = useCallback((): void => {
+  const addEventShot = useCallback(async (): Promise<void> => {
     if (script === null) return
-    const shot = host?.eventShot?.() ?? null
+    const shot = await answered(() => host?.eventShot?.() ?? null)
     if (shot === null) {
       setError('Frame an event first: the event finder with Frame on puts the orbit camera on it')
       return
@@ -415,7 +416,7 @@ export function useCameraScriptEditor({
     }
     if (scriptPlayback() !== null) stop()
     host.frameEvent(event.pos.x, event.pos.y, event.pos.z, { ms: event.ms, object: clipObjectOf(event) })
-    const shot = host.eventShot()
+    const shot = await answered(() => host.eventShot!())
     if (shot === null) {
       setError('The camera could not frame that event')
       return
@@ -701,12 +702,21 @@ export function useCameraScriptEditor({
 
   // The path against the map, after each edit (`pathCheck`): per key, the move after it that
   // passes through or behind map geometry. Null entries without a 3D host or map surfaces.
+  // A map on the draw thread answers a moment later (`checkPath`).
+  const [checked, setChecked] = useState<{ script: CameraScript; moves: (BlockedMove | null)[] | null } | null>(null)
+  useEffect(() => {
+    if (script === null || !host?.checkPath) return
+    let live = true
+    host.checkPath(script).then((moves) => { if (live) setChecked({ script, moves }) }, (e: unknown) => console.warn('camera script: path not checked', e))
+    return () => { live = false }
+  }, [script, host])
   const blocked = useMemo((): (BlockedMove | null)[] => {
     if (script === null) return []
+    if (host?.checkPath) return (checked?.script === script ? checked.moves : null) ?? script.keys.map(() => null)
     const subjects = host?.scriptSubjects?.()
     if (host === null || subjects === undefined) return script.keys.map(() => null)
     return host.withSightCast((cast) => blockedMoves(script, subjects, cast)) ?? script.keys.map(() => null)
-  }, [script, host])
+  }, [script, host, checked])
 
   // When the page stops playing with the script still set (a pause, or the loop reaching the
   // script's end), the cursor takes the script time it stopped at: its length at the end.

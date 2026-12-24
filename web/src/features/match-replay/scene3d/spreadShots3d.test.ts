@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
- * The spread shot (the Heatwave): a level fan of bolts around the aim, each flying to the first
- * face, ricocheting once, and drawn as a fading trail at its projectile speed.
+ * The spread shot (the Heatwave): bolts at the barrel's own angles around the aim, each flying to the first
+ * face and ricocheting once.
  */
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
@@ -9,19 +9,16 @@ import { describe, expect, it } from 'vitest'
 import { familyOf } from '../layers/shotEffects'
 import { flightForm } from './shots3d'
 import {
-  boltEndAge,
+  boltAt,
   boltPath,
-  boltTrail,
   spreadDirections,
-  SPREAD_BOLTS,
-  SPREAD_BOUNCE_RANGE,
-  SPREAD_HALF_ANGLE_DEG,
-  SPREAD_RANGE,
-  SPREAD_SPEED,
-  SPREAD_TRAIL,
-  SPREAD_TRAIL_PIECES,
   type FaceHit,
 } from './spreadShots3d'
+
+/** The Heatwave's two barrels (libtool tag 2ac9c2ff, its `direction offsets`; proj c0ca4bb3). */
+const flight = { initialVelocity: 40, finalVelocity: 0, accelerationRange: [0, 0] as const, maxRange: 25, bounceRange: 8 }
+const LEVEL: [number, number][] = [[-0.007854, 0], [-0.023562, 0], [-0.03927, 0], [0.007854, 0], [0.023562, 0], [0.03927, 0]]
+const UPRIGHT: [number, number][] = [[0, 0.023562], [0.0061087, 0.0174533], [-0.0061087, 0.0174533], [0, -0.023562], [-0.0061087, -0.0174533], [0.0061087, -0.0174533]]
 
 /** A wall at x = 10 facing -X, and nothing else. */
 const wall: FaceHit = (from, dir, far) => {
@@ -38,86 +35,76 @@ describe('the family', () => {
   })
 })
 
-describe('spreadDirections — a level fan around the aim', () => {
-  it('spreads the bolts horizontally, symmetric, over the fan angle', () => {
-    const dirs = spreadDirections(new THREE.Vector3(1, 0, 0))
-    expect(dirs).toHaveLength(SPREAD_BOLTS)
-    for (const d of dirs) expect(d.y).toBeCloseTo(0)
-    const half = (SPREAD_HALF_ANGLE_DEG * Math.PI) / 180
-    expect(Math.abs(Math.atan2(dirs[0].z, dirs[0].x))).toBeCloseTo(half)
-    expect(dirs[0].z).toBeCloseTo(-dirs[SPREAD_BOLTS - 1].z)
-    expect(dirs[(SPREAD_BOLTS - 1) / 2].toArray().map((v) => +v.toFixed(6))).toEqual([1, 0, 0])
+describe('spreadDirections: the barrel\'s angles around the aim', () => {
+  const spanOf = (dirs: THREE.Vector3[], axis: THREE.Vector3) => {
+    const at = dirs.map((d) => Math.asin(d.dot(axis)))
+    return Math.max(...at) - Math.min(...at)
+  }
+
+  it('the first barrel is a level line, the second an upright one', () => {
+    const aim = new THREE.Vector3(1, 0, 0), up = new THREE.Vector3(0, 1, 0), right = new THREE.Vector3(0, 0, 1)
+    const level = spreadDirections(aim, LEVEL), upright = spreadDirections(aim, UPRIGHT)
+    expect(level).toHaveLength(6)
+    expect(spanOf(level, up)).toBeCloseTo(0, 6)
+    expect(spanOf(level, right)).toBeCloseTo(2 * 0.03927, 6)
+    expect(spanOf(upright, up)).toBeCloseTo(2 * 0.023562, 6)
+    expect(spanOf(upright, right)).toBeCloseTo(2 * 0.0061087, 5)
+  })
+
+  it('a pitch offset is up, a yaw offset to the left', () => {
+    const [d] = spreadDirections(new THREE.Vector3(1, 0, 0), [[0.1, 0.2]])
+    expect(d.y).toBeGreaterThan(0)
+    expect(d.z).toBeLessThan(0)
   })
 
   it('stays level with the aim when the shooter looks down', () => {
-    const aim = new THREE.Vector3(1, -1, 0).normalize()
-    for (const d of spreadDirections(aim)) expect(d.angleTo(aim)).toBeLessThanOrEqual((SPREAD_HALF_ANGLE_DEG * Math.PI) / 180 + 1e-9)
-    // The fan's axis is the aim's up: every bolt keeps the aim's pitch component along it at zero.
-    const up = new THREE.Vector3(1, 1, 0).normalize()
-    for (const d of spreadDirections(aim)) expect(d.dot(up)).toBeCloseTo(0)
+    const aim = new THREE.Vector3(1, -1, 0).normalize(), up = new THREE.Vector3(1, 1, 0).normalize()
+    for (const d of spreadDirections(aim, LEVEL)) {
+      expect(d.angleTo(aim)).toBeLessThanOrEqual(0.03927 + 1e-6)
+      expect(d.dot(up)).toBeCloseTo(0)
+    }
   })
 })
 
 describe('boltPath — to the first face, one ricochet', () => {
   it('bounces off the wall it meets and flies on for the ricochet range', () => {
-    const p = boltPath(new THREE.Vector3(0, 1, 0), new THREE.Vector3(1, 0, 0), wall)
+    const p = boltPath(new THREE.Vector3(0, 1, 0), new THREE.Vector3(1, 0, 0), wall, flight)
     expect(p.points).toHaveLength(3)
     expect(p.points[1].toArray()).toEqual([10, 1, 0])
-    expect(p.points[2].x).toBeCloseTo(10 - SPREAD_BOUNCE_RANGE)
-    expect(p.at[2]).toBeCloseTo(10 + SPREAD_BOUNCE_RANGE)
-    expect(p.hit).toBe(false)
+    expect(p.points[2].x).toBeCloseTo(10 - flight.bounceRange)
+    expect(p.at[2]).toBeCloseTo(10 + flight.bounceRange)
+    expect(p.hit).toBeNull()
   })
 
   it('flies its range and dies out without a face', () => {
-    const p = boltPath(new THREE.Vector3(0, 1, 0), new THREE.Vector3(-1, 0, 0), wall)
+    const p = boltPath(new THREE.Vector3(0, 1, 0), new THREE.Vector3(-1, 0, 0), wall, flight)
     expect(p.points).toHaveLength(2)
-    expect(p.at[1]).toBe(SPREAD_RANGE)
+    expect(p.at[1]).toBe(flight.maxRange)
   })
 })
 
-describe('boltTrail — a fading trail at the projectile speed', () => {
-  const p = boltPath(new THREE.Vector3(0, 1, 0), new THREE.Vector3(1, 0, 0), wall)
-  const pieces = (age: number) => {
-    const out: { tail: THREE.Vector3; head: THREE.Vector3; k: number }[] = []
-    const shown = boltTrail(p, age, (tail, head, k) => out.push({ tail: tail.clone(), head: head.clone(), k }))
-    return { shown, out }
-  }
+describe('boltAt: the bolt\'s frame along its flight', () => {
+  const p = boltPath(new THREE.Vector3(0, 1, 0), new THREE.Vector3(1, 0, 0), wall, flight)
+  const at = new THREE.Vector3(), dir = new THREE.Vector3()
 
-  it('nothing before the pull', () => {
-    expect(pieces(-0.01).shown).toBe(false)
+  it('starts at the muzzle and heads where it flies', () => {
+    boltAt(p, 0, at, dir)
+    expect(at.toArray()).toEqual([0, 1, 0])
+    expect(dir.x).toBeCloseTo(1)
   })
 
-  it('flies out at its speed, bright at the head and fading toward the tail', () => {
-    const { shown, out } = pieces(0.1)
-    expect(shown).toBe(true)
-    expect(out).toHaveLength(SPREAD_TRAIL_PIECES)
-    expect(out[0].head.x).toBeCloseTo(0.1 * SPREAD_SPEED)
-    expect(out[0].k).toBe(1)
-    for (let i = 1; i < out.length; i++) {
-      expect(out[i].k).toBeLessThan(out[i - 1].k)
-      expect(out[i].head.x).toBeCloseTo(out[i - 1].tail.x)
-    }
-    expect(out[0].head.x - out.at(-1)!.tail.x).toBeCloseTo(SPREAD_TRAIL)
+  it('turns at the ricochet, on the face', () => {
+    boltAt(p, 10, at, dir)
+    expect(at.x).toBeCloseTo(10)
+    expect(dir.x).toBeCloseTo(1)
+    boltAt(p, 10.5, at, dir)
+    expect(at.x).toBeCloseTo(9.5)
+    expect(dir.x).toBeCloseTo(-1)
   })
 
-  it('is shorter just after the pull, starting at the muzzle', () => {
-    const { out } = pieces(0.5 / SPREAD_SPEED)
-    expect(out.at(-1)!.tail.x).toBeCloseTo(0)
-    expect(out[0].head.x).toBeCloseTo(0.5)
-  })
-
-  it('bends at the ricochet: no piece cuts the corner', () => {
-    const { out } = pieces((10 + 0.5) / SPREAD_SPEED)
-    expect(out[0].head.x).toBeCloseTo(9.5)
-    for (const piece of out) expect(Math.max(piece.head.x, piece.tail.x)).toBeLessThanOrEqual(10 + 1e-9)
-    expect(out.some((piece) => Math.abs(piece.tail.x - 10) < 1e-6 || Math.abs(piece.head.x - 10) < 1e-6)).toBe(true)
-    const length = out.reduce((n, piece) => n + piece.head.distanceTo(piece.tail), 0)
-    expect(length).toBeCloseTo(SPREAD_TRAIL)
-  })
-
-  it('drains into the end of the flight, then is gone', () => {
-    const end = boltEndAge(p)
-    expect(pieces(end + 0.5 / SPREAD_SPEED).shown).toBe(true)
-    expect(pieces(end + (SPREAD_TRAIL + 1e-3) / SPREAD_SPEED).shown).toBe(false)
+  it('is held at the end of its flight', () => {
+    boltAt(p, Infinity, at, dir)
+    expect(at.x).toBeCloseTo(2)
+    expect(dir.x).toBeCloseTo(-1)
   })
 })

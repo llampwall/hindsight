@@ -3,6 +3,7 @@
 // match (LATE LINKS, SLOW FIRST DRAWS, LATE POOLS, GPU GENERATOR / PROGRAM LINK FAILED, SOUND),
 // moved out of theater.mjs so a registry move (moves/state.mjs) prints them the same way.
 // `lateNote(send)` and `soundNote(send)` take the caller's CDP `send` (cdp.mjs).
+import { ON_THREAD_JS } from './hooksLib.mjs'
 
 // ---- late links (web/src/features/match-replay/scene3d/lateLinks3d.ts) ----
 // Every shader program a draw linked instead of a compile froze the page for its link. The
@@ -41,8 +42,12 @@ export function programLinkLine(v) {
   const first = v.bad[0]
   return `PROGRAM LINK FAILED ${v.bad.length} of ${v.total} programs draw nothing (${first.name || first.key}: ${first.log})`
 }
-/** One line when programs linked inside draws, or effect pools were made, while the match was shown; nothing otherwise. */
+/** What a match on its draw thread gets instead: the records are kept in the worker, so silence would read as clean. */
+export const NOT_CHECKED_LINE = "NOT CHECKED: late links, first draws, late pools and failed programs (the match draws on its own thread, which keeps those records to itself); to check them, node tools/theater.mjs links says how"
+/** One line when programs linked inside draws, or effect pools were made, while the match was shown, or when that cannot be read; nothing otherwise. */
 export async function lateNote(send) {
+  const t = await send('Runtime.evaluate', { expression: ON_THREAD_JS, returnByValue: true }, 3000)
+  if (t.result?.result?.value === true) return console.log(NOT_CHECKED_LINE)
   const g = await send('Runtime.evaluate', { expression: GEN_LINK_EXPR, returnByValue: true }, 3000)
   const genLine = genLinkLine(g.result?.result?.value)
   if (genLine) console.log(genLine)

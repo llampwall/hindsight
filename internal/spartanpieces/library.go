@@ -78,7 +78,7 @@ type library struct {
 	ktx2 bool
 }
 
-// Build builds the whole library into <DataDir>/spartan-pieces and writes
+// Build builds the whole library into LibraryBuildDir(DataDir) and writes
 // index.json last. A piece or an attachment entry that cannot be written is
 // recorded in the index (failures) and the build continues. announce (nil
 // accepted) receives a one-line log per piece.
@@ -105,7 +105,7 @@ func Build(ctx context.Context, opts Options, announce func(string)) (Result, er
 	if err != nil {
 		slog.WarnContext(ctx, "ekur stamp could not be read", "err", err)
 	}
-	dir := filepath.Join(opts.DataDir, "spartan-pieces")
+	dir := LibraryBuildDir(opts.DataDir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return Result{}, fmt.Errorf("spartan-pieces directory: %w", err)
 	}

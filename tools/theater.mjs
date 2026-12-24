@@ -16,15 +16,19 @@ import { fileURLToPath } from 'node:url'
 import os from 'node:os'
 import { selfRows, totalRows } from './profileLib.mjs'
 import { censusLines, whyLines } from './drawCensusLib.mjs'
-import { createCdp, fail, keyEventOf, withLayers } from './theater/cdp.mjs'
+import { createCdp, fail, keyEventOf, PICTURE_JS, PICTURE_WAIT_MS, withLayers } from './theater/cdp.mjs'
 import * as registry from './theater/registry.mjs'
 import { dataRoot } from './theater/gaps.mjs'
 import { activeAlerts, watchDir } from './theater/watchLib.mjs'
 import { matchHash, qualityAsk } from './theater/qualityLib.mjs'
 import { slotGate } from './theater/slotLib.mjs'
+import { lentPorts, loadRig, openTunnel, PORTS_ENV, RIG_ENV, RIG_REFUSED, rigNameOf, rigPlan, wsUrlAt } from './theater/rigLib.mjs'
+import { rigClose, rigInstall, rigLaunch } from './theater/rigMoves.mjs'
 import { heavyGate, mayForce, sweepLeftovers } from './theater/heavyLib.mjs'
 import { idWordsOf, listsFor, resolveId } from './theater/idLib.mjs'
-import { hooksCheckJs, missingHookLine } from './theater/hooksLib.mjs'
+import { appPhrase, appWords, argWord, launchArgs, launchData, openAppsLine } from './theater/launchLib.mjs'
+import { appsOf, readProcesses } from './theater/procs.mjs'
+import { hooksCheckJs, missingHookLine, ON_THREAD_JS, onThreadLine } from './theater/hooksLib.mjs'
 import { applyJs, BACKUP, backupFile, openSettings, restoreDiff, restoreJs, restoreLine, restoreSource, SETTINGS_JS, settingsGate, settingsLine, settingsProblems } from './theater/defaultsLib.mjs'
 import { LINKS_EXPR, SLOW_FIRST_DRAW_MS, firstDrawLine, GEN_LINK_EXPR, genLinkLine, PROGRAM_LINK_EXPR, programLinkLine, lateNote as lateNoteOf, soundNote as soundNoteOf } from './theater/notes.mjs'
 import { validatePriority, priorityConstant, priorityClassName, descendantPids, priorityReportLine, parsePidPpidNameRows, findHostPid, isBusy } from './priorityLib.mjs'
@@ -38,8 +42,10 @@ const flag = (name, def) => {
   argv.splice(i, 2)
   return v
 }
-const port = Number(flag('port', 9333))
-const server = flag('server', 'http://127.0.0.1:8177')
+// --port and --server name the app's ports; a rig target (--rig, rigLib.mjs) fills them from its tunnel.
+const portFlag = flag('port', null)
+const serverFlag = flag('server', null)
+const rigFlag = flag('rig', null)
 const from = flag('from', null)
 const speedOpt = flag('speed', null)
 const mp4 = flag('mp4', null)
@@ -111,6 +117,31 @@ const mySettingsOpt = argv.includes('--my-settings') ? (argv.splice(argv.indexOf
 const openMode = openSettings(mySettingsOpt ? 'player' : currentSettingsOpt ? 'keep' : null)
 const [cmd, ...rest] = argv
 const here = path.dirname(fileURLToPath(import.meta.url))
+// The rig target (rigLib.mjs): a refused move exits 11 by name before anything is touched; a move
+// that reads the app gets this command's own ssh tunnel (or the one its parent command lent it).
+const rigT = await (async () => {
+  const name = rigNameOf(rigFlag)
+  if (!name) return null
+  const verb = !cmd || cmd === '--help' ? 'help' : cmd
+  if (verb === 'help' || rest.includes('--help')) return null
+  const plan = rigPlan(verb)
+  if (plan.refuse) fail(RIG_REFUSED, `RIG REFUSED ${verb} on rig ${name}: ${plan.refuse}`)
+  const loaded = loadRig(name, dataRoot({ start: here }))
+  if (loaded.error) fail(1, loaded.error)
+  // Children (clip's steps, compare's, open-match) and the libraries read the target from here.
+  process.env[RIG_ENV] = name
+  const t = { ...loaded.rig, plan, dev: null, srv: null }
+  if (!plan.tunnel || portFlag || serverFlag) return t
+  const lent = lentPorts()
+  if (lent) return { ...t, dev: lent.dev, srv: lent.server }
+  const tun = await openTunnel(loaded.rig)
+  if (tun.error) fail(5, tun.error)
+  process.env[PORTS_ENV] = `${tun.dev},${tun.server}`
+  console.error(`rig ${name}: tunnel pid ${tun.pid}, cdp 127.0.0.1:${tun.dev} -> ${loaded.rig.ssh}:${loaded.rig.devtoolsPort}, server 127.0.0.1:${tun.server} -> ${loaded.rig.serverPort} (ends with this command)`)
+  return { ...t, dev: tun.dev, srv: tun.server }
+})()
+const port = Number(portFlag ?? rigT?.dev ?? 9333)
+const server = serverFlag ?? (rigT?.srv ? `http://127.0.0.1:${rigT.srv}` : 'http://127.0.0.1:8177')
 // The CDP plumbing (connect, send, evaluate, heldShot, done, the wake rule) lives in
 // tools/theater/cdp.mjs, built here over this command line's own words (`cmd`, `rest`, --wake).
 const cdp = createCdp({ port, page: pageOpt, cmd, rest, wakeFlag })
@@ -353,8 +384,11 @@ function sheet(dir, out, first = 0, step = 0, at = null) {
   const verb = !cmd || cmd === '--help' ? 'help' : cmd
   const entry = registry.findMove(verb)
   if (!entry) fail(1, `unknown command "${cmd}"; closest: ${registry.closest(cmd).join(', ')} (node tools/theater.mjs help)`)
-  // What the PC watcher found wrong (watchLib.mjs), said before anything else is started.
-  if (!['watch', 'heavy'].includes(entry.name)) for (const t of activeAlerts(watchDir())) console.error(`WATCHER ${t}`)
+  // Asking how a move works never runs it.
+  if (rest.includes('--help')) { console.log(registry.helpMove(entry).join('\n')); process.exit(0) }
+  // What the PC watcher found wrong (watchLib.mjs), said before anything else is started. A tool
+  // run by another (runTool) says nothing: the caller said it, and it reads this one's output.
+  if (!process.env.THEATER_NESTED && !['watch', 'heavy'].includes(entry.name)) for (const t of activeAlerts(watchDir())) console.error(`WATCHER ${t}`)
   // A match (or other) id may be given by its start: the usage's leading id words and --match are
   // looked up here once, for every move (idLib.mjs). None or several fail now, not at a timeout.
   const wholeId = async (given, key) => {
@@ -367,10 +401,14 @@ function sheet(dir, out, first = 0, step = 0, at = null) {
   if (matchOpt) matchOpt = await wholeId(matchOpt, 'matchId')
   // A move that drives the app checks the app slot first (slotLib.mjs: exit 9 while another lane
   // holds it, one WARN while nobody does) and writes its mark for `freezes --since mark`.
-  if (entry.drives) {
+  // Listing what a move knows (`compare --list`) reads a file, not the app.
+  if (entry.drives && !listOpt) {
     const li = rest.indexOf('--lane')
     const lane = li >= 0 ? rest.splice(li, 2)[1] : process.env.THEATER_LANE ?? null
-    slotGate({ data: dataRoot({ flag: dataOpt, start: here }), entry, lane, args: rest })
+    // The slot is the port's, whichever data folder the app being started will use. A test has its own
+    // (THEATER_SLOT_TEST=<folder>): it never reads or marks this PC's.
+    const startsApp = ['install', 'launch'].includes(entry.name)
+    slotGate({ data: dataRoot({ flag: process.env.THEATER_SLOT_TEST || (startsApp ? null : dataOpt), start: here }), entry, lane, args: rest })
   }
   // A move that measures refuses to run off the measuring defaults (1080p), before it takes the lock.
   // `links --brief` is the note other moves end with, never a measurement.
@@ -378,7 +416,9 @@ function sheet(dir, out, first = 0, step = 0, at = null) {
   // A move that loads, exports, records or tests holds the PC's heavy-job lock from here until this
   // process exits (heavyLib.mjs: exit 10 naming the holder, or the numbers over their limits). It is
   // taken before the move starts, so a refused one has changed nothing.
-  if (registry.isHeavy(entry, rest) && !(entry.name === 'compare' && listOpt)) {
+  // On a rig target the load is the rig's: this PC's lock is not taken for it.
+  if (rigT && registry.isHeavy(entry, rest)) console.error(`rig ${rigT.name}: the load runs on the rig; this PC's heavy-job lock is not taken`)
+  else if (registry.isHeavy(entry, rest) && !(entry.name === 'compare' && listOpt)) {
     const li = rest.indexOf('--lane')
     await heavyGate({ name: entry.name, args: rest, lane: li >= 0 ? rest[li + 1] : null, port, dir: here })
   }
@@ -394,6 +434,13 @@ function sheet(dir, out, first = 0, step = 0, at = null) {
       child.on('close', (code) => resolve(code ?? 1))
     }) }))
   }
+  if (onThreadLine(entry.name, true)) {
+    const tc = createCdp({ port, page: pageOpt, cmd: 'state', rest: [] })
+    await tc.connect()
+    const line = onThreadLine(entry.name, await tc.evaluate(ON_THREAD_JS))
+    tc.close()
+    if (line) fail(6, line)
+  }
   // The page hooks the move reads (its `needsHooks`, hooksLib.mjs): ONE evaluate tests them all,
   // and a missing one exits 6 by name before the move runs, legacy or not.
   if (entry.needsHooks?.length) {
@@ -406,8 +453,17 @@ function sheet(dir, out, first = 0, step = 0, at = null) {
   if (entry.run) {
     // `flags`: the shared flags this file takes off the line before any move runs (look reads them).
     const flags = { at: atOpt, from, dist: distOpt, out: outOpt, deadOk: deadOkOpt }
-    const ctx = { port, server, page: pageOpt, match: matchOpt, data: dataOpt, flags, toolPath: fileURLToPath(import.meta.url), repoRoot: path.resolve(here, '..'), registry }
+    const ctx = { port, server, page: pageOpt, match: matchOpt, data: dataOpt, flags, toolPath: fileURLToPath(import.meta.url), repoRoot: path.resolve(here, '..'), registry, rig: rigT }
     process.exit(await entry.run(ctx, rest))
+  }
+  // The rig forms of the legacy app moves: start, stop and install run the rig's control commands (rigMoves.mjs).
+  if (rigT && ['close', 'launch', 'install'].includes(entry.name)) {
+    const forceOpt = rest.includes('--force')
+    const o = { rig: rigT, toolPath: fileURLToPath(import.meta.url), repoRoot: path.resolve(here, '..'), match: matchOpt, quality: qualityWords() }
+    const ei = rest.indexOf('--exe')
+    const exeOpt = ei >= 0 ? rest[ei + 1] ?? null : null
+    const refOpt = rest.find((w, i) => !w.startsWith('--') && (ei < 0 || i !== ei + 1)) ?? null
+    process.exit(entry.name === 'close' ? await rigClose({ ...o, force: forceOpt }) : entry.name === 'launch' ? await rigLaunch(o) : await rigInstall({ ...o, exe: exeOpt ? path.resolve(exeOpt) : null, ref: refOpt }))
   }
 }
 if (cmd === 'sheet') {
@@ -526,7 +582,7 @@ if (cmd === 'compare') {
 
   // Our own frame: the 3D view's own rect, read from the page (the largest canvas), never a fixed box.
   await connect()
-  await send('Runtime.evaluate', { expression: 'window.__it3dWake?.(); new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))', awaitPromise: true }, 3000)
+  await send('Runtime.evaluate', { expression: PICTURE_JS, awaitPromise: true }, PICTURE_WAIT_MS + 3000)
   const rect = await evaluate(`(() => { const c = [...document.querySelectorAll('canvas')].sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0]; if (!c) return null; const r = c.getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height } })()`)
   if (!rect || !rect.width || !rect.height) fail(2, 'no 3D canvas on the page to shoot (is a match open and the view 3D?)')
   const shotM = await send('Page.captureScreenshot', { format: 'jpeg', quality: 90, clip: { x: rect.x, y: rect.y, width: rect.width, height: rect.height, scale: 1 } })
@@ -657,7 +713,7 @@ async function readAppState(p) {
   return new Promise((resolve) => {
     let sock
     const t = setTimeout(() => { try { sock?.close() } catch {} resolve(undefined) }, 3000)
-    try { sock = new WebSocket(page.webSocketDebuggerUrl) } catch { clearTimeout(t); resolve(undefined); return }
+    try { sock = new WebSocket(wsUrlAt(page.webSocketDebuggerUrl, p)) } catch { clearTimeout(t); resolve(undefined); return }
     sock.addEventListener('open', () => sock.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression: 'window.__it3dState ?? null', returnByValue: true } })))
     sock.addEventListener('message', (e) => {
       clearTimeout(t)
@@ -749,46 +805,36 @@ if (cmd === 'priority') {
   await setTreePriority(rootPid, name, { verbose: true })
   process.exit(0)
 }
-if (cmd === 'install') {
-  // Close the installed copy (its own close, else by PID with its WebView tree), wait until it is gone and its ports
-  // are free, swap in the new exe (the old one kept as <name>.exe~), launch it with the dev port,
-  // watch that it stays up, and open the match.
-  const exe = rest[0] && path.resolve(rest[0])
-  if (!exe || !fs.existsSync(exe)) fail(1, 'install <new exe> [--match <matchId>] [--dist <installed exe>]')
-  const sh = (script) => spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, encoding: 'utf8' })
+// ---- starting the app (install and launch) ----
+/** Runs a script in one hidden pwsh. */
+const sh = (script) => spawnSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, encoding: 'utf8' })
+const quoted = (s) => `'${s.replace(/'/g, "''")}'`
+const cdpUrl = `http://127.0.0.1:${port}/json`
+/** The main checkout's dist\hindsight.exe, from any worktree. */
+function distExe() {
   const git = (...a) => spawnSync('git', a, { cwd: here, windowsHide: true, encoding: 'utf8' }).stdout.trim()
-  const dist = distOpt
-    ? path.resolve(distOpt)
-    : path.join(path.dirname(git('rev-parse', '--path-format=absolute', '--git-common-dir')), 'dist', 'hindsight.exe')
-  const quoted = (s) => `'${s.replace(/'/g, "''")}'`
-  // The same build under the other product name in the same folder (installation-08.exe <->
-  // hindsight.exe, renamed 2026-12-05): a running older build is closed too, by its path.
-  const base = path.basename(dist)
-  const legacyBases = /^hindsight/i.test(base) ? [base.replace(/^hindsight/i, 'installation-08')]
-    : /^installation-08/i.test(base) ? [base.replace(/^installation-08/i, 'hindsight')]
-    : []
-  const paths = [dist, ...legacyBases.map((n) => path.join(path.dirname(dist), n))]
-  const pids = sh(`Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -in @(${paths.map(quoted).join(', ')}) } | ForEach-Object { $_.ProcessId }`).stdout.split(/\s+/).filter(Boolean).map(Number)
-  // Each matching root's whole descendant tree (its own close, else taskkill /F by PID): see
-  // closeTree. A survivor (e.g. a WebView2 GPU process the root's own exit did not take with it) is
-  // named, never silently left running.
-  for (const pid of pids) {
-    const { pids: treePids, survivors } = await closeTree(pid)
-    if (survivors.length) fail(3, `${dist} (PID ${pid}): ${survivors.length} of ${treePids.size} process(es) still running after close: PID ${survivors.join(', ')}`)
-    console.log(`closed: ${dist} (PID ${pid} and ${treePids.size - 1} children)`)
+  return path.join(path.dirname(git('rev-parse', '--path-format=absolute', '--git-common-dir')), 'dist', 'hindsight.exe')
+}
+/** Whether anything answers at <url>. */
+const answers = async (url) => {
+  try {
+    await fetch(url, { signal: AbortSignal.timeout(1000) })
+    return true
+  } catch {
+    return false
   }
-  if (!pids.length) console.log(`${dist} was not running`)
+}
+/** The data folder <exe> will be started on, printed; fails before anything is closed or started when it is the user's own and nobody named it. */
+function dataFor(exe) {
+  const d = launchData({ exe, flag: dataOpt })
+  if (d.error) fail(1, d.error)
+  console.log(d.line)
+  return d.dir
+}
+/** Sweeps an ended app's leftovers and waits until the just closed <pids> are gone and the app's ports are free; fails otherwise. */
+async function clearToLaunch(pids) {
   const swept = await sweepLeftovers()
   if (swept.stuck.length || swept.left.length) fail(3, `no launch beside a process that will not go away: PID ${[...swept.stuck, ...swept.left].map((p) => p.pid).join(', ')} (above)`)
-  const answers = async (url) => {
-    try {
-      await fetch(url, { signal: AbortSignal.timeout(1000) })
-      return true
-    } catch {
-      return false
-    }
-  }
-  const cdpUrl = `http://127.0.0.1:${port}/json`
   for (const t0 = Date.now(); ; ) {
     const left = pids.filter(alive)
     const cdpBusy = await answers(cdpUrl)
@@ -799,19 +845,20 @@ if (cmd === 'install') {
     }
     await new Promise((r) => setTimeout(r, 500))
   }
-  if (fs.existsSync(dist)) {
-    if (fs.existsSync(`${dist}~`)) fs.unlinkSync(`${dist}~`)
-    fs.renameSync(dist, `${dist}~`)
-  }
-  fs.copyFileSync(exe, dist)
-  if (fs.statSync(dist).size !== fs.statSync(exe).size) fail(2, `copy of ${exe} to ${dist} is incomplete`)
-  const args = matchOpt ? `-ArgumentList '--match', ${quoted(matchOpt)} ` : ''
-  const launched = sh(`$env:IT3D_DEVTOOLS_PORT = '${port}'; (Start-Process -FilePath ${quoted(dist)} ${args}-WorkingDirectory ${quoted(path.dirname(dist))} -PassThru).Id`)
+}
+/**
+ * Starts <exe> with the dev port, sets its tree's priority, watches that it stays up, waits for its
+ * rebuilds and opens --match when one was given. Ends the process: 0, or the reason. <before> is said
+ * in front of the PID line. <data> is dataFor's folder.
+ */
+async function launchApp(exe, data, before = '') {
+  const args = `-ArgumentList ${appWords(matchOpt, priorityOpt, data).map(argWord).map(quoted).join(', ')} `
+  const launched = sh(`$env:IT3D_DEVTOOLS_PORT = '${port}'; (Start-Process -FilePath ${quoted(exe)} ${args}-WorkingDirectory ${quoted(path.dirname(exe))} -PassThru).Id`)
   const pid = Number(launched.stdout.trim())
   if (!pid) fail(2, `launch failed: ${launched.stderr.trim()}`)
-  console.log(`installed ${dist} (old one at ${dist}~), launched PID ${pid}`)
+  console.log(`${before}launched PID ${pid}`)
   for (const t0 = Date.now(); !(await answers(cdpUrl)); ) {
-    if (!alive(pid)) fail(2, `the app (PID ${pid}) exited ${((Date.now() - t0) / 1000).toFixed(0)} s after launch, before opening port ${port}`)
+    if (!alive(pid)) fail(2, `the app (PID ${pid}) exited ${((Date.now() - t0) / 1000).toFixed(0)} s after launch, before opening port ${port} (a build from before 2026-12-18 refuses --priority and exits at once)`)
     if (Date.now() - t0 > 60000) fail(4, `no port ${port} 60 s after launch (PID ${pid} still running)`)
     await new Promise((r) => setTimeout(r, 500))
   }
@@ -829,15 +876,66 @@ if (cmd === 'install') {
   // wait for that here, so no caller writes its own wait on /api/builds (Jordan, 2026-12-08, after a
   // hand-written loop read the wrong field and sat on an idle app).
   await waitBuilds(pid)
-  if (!matchOpt) process.exit(0)
-  // Set again right before the match open: a match load can start more WebView2 renderers, and this
-  // covers any that started between the second pass above and now.
+  // Set again once the builds are done and before any match open (a build restores the app's class,
+  // and more WebView2 processes may have started), and read back from the app itself.
   await setTreePriority(pid, priorityOpt)
+  if (os.getPriority(pid) !== priorityConstant(priorityOpt)) console.log(`WARNING: PID ${pid} is not at ${priorityClassName(priorityOpt)}: run theater.mjs priority ${priorityOpt}`)
+  if (!matchOpt) process.exit(0)
   const r = spawnSync(process.execPath, [path.join(here, 'open-match.mjs'), matchOpt, ...qualityWords(), '--port', String(port)], { windowsHide: true, stdio: 'inherit' })
   process.exit(r.status ?? 1)
 }
+if (cmd === 'install') {
+  // Close the installed copy (its own close, else by PID with its WebView tree), wait until it is gone and its ports
+  // are free, swap in the new exe (the old one kept as <name>.exe~), launch it with the dev port,
+  // watch that it stays up, and open the match.
+  const exe = rest[0] && path.resolve(rest[0])
+  if (!exe || !fs.existsSync(exe)) fail(1, 'install <new exe> [--match <matchId>] [--dist <installed exe>] [--data <folder>]')
+  const dist = distOpt ? path.resolve(distOpt) : distExe()
+  const data = dataFor(dist)
+  // The same build under the other product name in the same folder (installation-08.exe <->
+  // hindsight.exe, renamed 2026-12-05): a running older build is closed too, by its path.
+  const base = path.basename(dist)
+  const legacyBases = /^hindsight/i.test(base) ? [base.replace(/^hindsight/i, 'installation-08')]
+    : /^installation-08/i.test(base) ? [base.replace(/^installation-08/i, 'hindsight')]
+    : []
+  const paths = [dist, ...legacyBases.map((n) => path.join(path.dirname(dist), n))]
+  const pids = sh(`Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -in @(${paths.map(quoted).join(', ')}) } | ForEach-Object { $_.ProcessId }`).stdout.split(/\s+/).filter(Boolean).map(Number)
+  // Each matching root's whole descendant tree (its own close, else taskkill /F by PID): see
+  // closeTree. A survivor (e.g. a WebView2 GPU process the root's own exit did not take with it) is
+  // named, never silently left running.
+  for (const pid of pids) {
+    const { pids: treePids, survivors } = await closeTree(pid)
+    if (survivors.length) fail(3, `${dist} (PID ${pid}): ${survivors.length} of ${treePids.size} process(es) still running after close: PID ${survivors.join(', ')}`)
+    console.log(`closed: ${dist} (PID ${pid} and ${treePids.size - 1} children)`)
+  }
+  if (!pids.length) console.log(`${dist} was not running`)
+  await clearToLaunch(pids)
+  if (fs.existsSync(dist)) {
+    if (fs.existsSync(`${dist}~`)) fs.unlinkSync(`${dist}~`)
+    fs.renameSync(dist, `${dist}~`)
+  }
+  fs.copyFileSync(exe, dist)
+  if (fs.statSync(dist).size !== fs.statSync(exe).size) fail(2, `copy of ${exe} to ${dist} is incomplete`)
+  await launchApp(dist, data, `installed ${dist} (old one at ${dist}~), `)
+}
+if (cmd === 'launch') {
+  // Starts an exe where it lies: nothing is closed, copied or replaced.
+  const a = launchArgs(rest)
+  if (a.error) fail(1, a.error)
+  const exe = a.exe ? path.resolve(a.exe) : distExe()
+  if (!fs.existsSync(exe)) fail(1, `no exe at ${exe}`)
+  const data = dataFor(exe)
+  const read = readProcesses()
+  if (read.error) fail(2, `${read.error}: not launching without knowing what runs`)
+  const apps = appsOf(read)
+  for (const app of apps) console.log(`running: ${appPhrase(app)}`)
+  const open = openAppsLine(apps, a.ignore)
+  if (open) fail(3, open)
+  await clearToLaunch([])
+  await launchApp(exe, data, `${exe}: `)
+}
 if (cmd === 'open') {
-  const r = spawnSync(process.execPath, [path.join(here, 'open-match.mjs'), ...rest, ...qualityWords(), '--port', String(port)], { windowsHide: true, stdio: 'inherit' })
+  const r = spawnSync(process.execPath, [path.join(here, 'open-match.mjs'), ...rest, ...qualityWords(), '--port', String(port), '--server', server], { windowsHide: true, stdio: 'inherit' })
   process.exit(r.status ?? 1)
 }
 
@@ -966,18 +1064,23 @@ switch (cmd) {
     // self time and the most total (inclusive) time (the sampling profiler, read-only).
     // <out.cpuprofile> keeps the raw profile. Up to 180 s, so a whole match open fits (a long one
     // samples every 1 ms instead of 0.2 ms).
+    // --draw samples the draw thread (`drawWorker`) instead; the frame rate stays the page's.
     const secs = Math.min(180, Math.max(1, Number(rest[0] ?? 5)))
-    await send('Profiler.enable')
-    await send('Profiler.setSamplingInterval', { interval: secs > 30 ? 1000 : 200 })
+    const on = process.argv.includes('--draw') ? await cdp.drawThreadSession() : undefined
+    if (on === null) fail(2, 'the page has no draw thread')
+    await send('Profiler.enable', {}, 10000, on)
+    await send('Profiler.setSamplingInterval', { interval: secs > 30 ? 1000 : 200 }, 10000, on)
     await evaluate(`(() => { const w = window; w.__it3dProfileFrames = []; let last = performance.now(); const t0 = last; const tick = (t) => { w.__it3dProfileFrames.push(t - last); last = t; if (t - t0 < ${secs * 1000}) requestAnimationFrame(tick) }; requestAnimationFrame(tick); return true })()`)
-    await send('Profiler.start')
+    await send('Profiler.start', {}, 10000, on)
     await new Promise((r) => setTimeout(r, secs * 1000))
     // A page frozen in a long task answers the stop only when the task ends (a match open's
     // variant prepare held it for minutes), so the stop waits up to 5 minutes.
-    const m = await send('Profiler.stop', {}, 300000)
+    const m = await send('Profiler.stop', {}, 300000, on)
     const prof = m.result?.profile
     if (!prof) fail(3, 'no profile came back')
-    if (rest[1]) fs.writeFileSync(rest[1], JSON.stringify(prof))
+    // The first delta is the profiler's own start, not the first function's time (0.9 s on the draw thread).
+    prof.timeDeltas[0] = 0
+    if (rest[1] && !rest[1].startsWith('--')) fs.writeFileSync(rest[1], JSON.stringify(prof))
     const dts = ((await evaluate('window.__it3dProfileFrames')) ?? []).slice().sort((a, b) => a - b)
     const q = (p) => (dts.length ? dts[Math.min(dts.length - 1, Math.floor(p * dts.length))].toFixed(1) : '-')
     const selfTable = selfRows(prof)
@@ -985,7 +1088,7 @@ switch (cmd) {
     for (const [, ms] of selfTable) total += ms
     const selfOf = (key) => selfTable.find(([k]) => k === key)?.[1] ?? 0
     const idle = selfOf('(idle)') + selfOf('(program)')
-    console.log(`${(dts.length / secs).toFixed(1)} fps over ${secs} s (frame ms p50 ${q(0.5)}, p90 ${q(0.9)}, max ${q(1)}); JS busy ${(((total - idle) / total) * 100).toFixed(0)}% of the main thread`)
+    console.log(`${(dts.length / secs).toFixed(1)} fps over ${secs} s (frame ms p50 ${q(0.5)}, p90 ${q(0.9)}, max ${q(1)}); JS busy ${(((total - idle) / total) * 100).toFixed(0)}% of the ${on ? 'draw' : 'main'} thread`)
     for (const [k, ms] of selfTable.slice(0, 30)) console.log(`${ms.toFixed(0).padStart(6)} ms ${((ms / total) * 100).toFixed(1).padStart(5)}%  ${k}`)
     // The total (inclusive) table: who OWNS the time, not just where samples landed. --under
     // narrows it to samples whose stack contains a function whose key includes the substring
@@ -1121,15 +1224,31 @@ switch (cmd) {
     // A heap walk stops the page for seconds (its GC and object query): marked on the page, so the
     // freeze it causes is recorded as this walk (`freezeWatch3d`), not a GPU stall.
     await send('Runtime.evaluate', { expression: '((window.__it3dInspected ??= []).push(performance.now()), true)' })
+    if (rest[0] === 'threads') {
+      // Every thread the browser still has, one that outlived its page marked (it keeps that page's memory).
+      const { listThreads, outlived, threadRow } = await import('./theater/threadList.mjs')
+      const all = await (await fetch(`http://127.0.0.1:${port}/json`, { signal: AbortSignal.timeout(3000) })).json()
+      const began = await evaluate('performance.timeOrigin')
+      const list = await listThreads({ ids: all.filter((t) => t.type === 'worker').map((t) => t.id), send, listeners })
+      const left = list.filter((t) => outlived(t, began)).length
+      done([`${list.length} thread(s), ${left} left from an earlier page, ${list.filter((t) => t.reached && !t.said).length} without an answer; this page is ${Math.round((Date.now() - began) / 1000)} s old`, ...list.map((t) => `  ${threadRow(t, began, Date.now())}`)].join('\n'))
+    }
     if (rest[0] === 'free') {
       // Lets go of what earlier heap runs pinned: inspector object groups and the heap profiler
       // (a queryObjects result stayed alive while the profiler stayed enabled, pinning the heap).
-      for (const g of ['it3d-heap', 'console', '', 'default']) await send('Runtime.releaseObjectGroup', { objectGroup: g })
-      await send('Runtime.discardConsoleEntries')
-      await send('HeapProfiler.enable')
-      await send('HeapProfiler.collectGarbage', {}, 120000)
-      await send('HeapProfiler.disable')
-      done('released the inspector object groups and the heap profiler, collected')
+      // The page and, when the match has one, its draw thread: each has its own heap.
+      const threads = [undefined, (await cdp.drawThreadSession()) ?? undefined].filter((s, i) => i === 0 || s)
+      const mb = []
+      for (const on of threads) {
+        for (const g of ['it3d-heap', 'console', '', 'default']) await send('Runtime.releaseObjectGroup', { objectGroup: g }, 10000, on)
+        await send('Runtime.discardConsoleEntries', {}, 10000, on)
+        await send('HeapProfiler.enable', {}, 10000, on)
+        await send('HeapProfiler.collectGarbage', {}, 120000, on)
+        await send('HeapProfiler.disable', {}, 10000, on)
+        const u = (await send('Runtime.getHeapUsage', {}, 10000, on)).result ?? {}
+        mb.push(`${on ? 'draw thread' : 'page'} ${Math.round((u.usedSize ?? 0) / 1048576)} MB of objects, ${Math.round((u.backingStorageSize ?? 0) / 1048576)} MB of buffers`)
+      }
+      done(`released the inspector object groups and the heap profiler, collected; ${mb.join('; ')}`)
     }
     if (rest[0] === 'snapshot') {
       // A full heap snapshot to <out.heapsnapshot> after a GC (the page stalls while it is taken):
@@ -1531,8 +1650,13 @@ switch (cmd) {
     for (const [k, n] of [...kinds.entries()].sort((a, b) => b[1] - a[1]).slice(0, 15)) console.log(`  object ${n}x ${k}`)
     done()
   }
-  case 'eval':
-    done(await evaluate(rest.join(' ')))
+  case 'eval': {
+    // --draw: on the match's draw thread (`drawWorker`) instead of the page.
+    if (!process.argv.includes('--draw')) done(await evaluate(rest.join(' ')))
+    const on = await cdp.drawThreadSession()
+    if (!on) fail(2, 'the shown match has no draw thread')
+    done(await evaluate(rest.filter((w) => w !== '--draw').join(' '), 30000, on))
+  }
   case 'retainers': {
     // Who holds objects of a class: one heap snapshot (after a forced GC), then for each node
     // named <name> (up to --max 4) its shortest path from the GC roots over strong edges.
@@ -1780,14 +1904,13 @@ switch (cmd) {
     // runs there and leaves the view there (INFERRED: third person adds only the followed body,
     // drawn with the same programs as the others').
     if (!(await clickButton('1st', '1st person'))) console.log('  WARNING: no 1st-person button: the first-person rig is not warmed')
-    const drawn ='new Promise((r) => { window.__it3dWake?.(); requestAnimationFrame(() => requestAnimationFrame(() => r(true))) })'
     // While the broadcast output window holds the picture, the draw runs on ITS frames
     // (frameClock), not this window's: a step waits for two of them, or a seek could move on
     // before the picture drew the moment.
     const out = await outputPage()
     if (out) console.log('  output window open: steps wait for its frames')
     const frames = async () => {
-      if (!out) return send('Runtime.evaluate', { expression: drawn, awaitPromise: true }, 90000)
+      if (!out) return send('Runtime.evaluate', { expression: PICTURE_JS, awaitPromise: true }, 90000)
       await send('Runtime.evaluate', { expression: 'window.__it3dWake?.()' }, 3000)
       return out.evaluate('new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))', 90000)
     }
@@ -2237,6 +2360,7 @@ switch (cmd) {
     }
     if (openCode !== 0) fail(openCode ?? 1, 'the match did not open (see above)')
     const readyS = ((Date.now() - t0) / 1000).toFixed(0)
+    if (await evaluate(ON_THREAD_JS)) fail(6, onThreadLine('readycheck', true))
     if (!(await evaluate('!!window.__it3dLateLinks'))) fail(6, 'this build has no window.__it3dLateLinks (older than the late-link watch); package a current build')
     await needPlayer()
     if (scriptOpt === 'firstplay') {

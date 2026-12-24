@@ -495,6 +495,23 @@ describe('SpartanArmory weapons', () => {
     expect(Array.from(paint!.get(weapon)!.paint.data.slice(0, 2))).toEqual([1, -1])
   })
 
+  it('paintArms: a player in the default armor (no manifest) is painted with no outfit; a player still dressing is not', async () => {
+    const { io } = fakeIO(new Set(), { 'piece-aaaaaaaa-11111111.glb': paintedPiece }, { 'coatings.json': tableArmes })
+    const armory = new SpartanArmory(new ArmorLibrary('/b', io), [
+      { xuid: '1', status: 'default' },
+      { xuid: '2', status: 'armor', manifest: manifest('h6') },
+    ] as ReplaySpartan[], undefined, '/armes', io)
+    expect(armory.defaultArmor('1')).toBe(true)
+    expect(armory.defaultArmor('2')).toBe(false)
+    const weapon = (weaponScene().children[0] as THREE.Mesh).material as THREE.Material
+    const paint = await armory.paintArms('1', null, [weapon], '22222222')
+    expect(paint).not.toBeNull()
+    // No coating entry: each list's default style, as his third-person weapon (`paintWeapon`).
+    expect(Array.from(paint!.get(weapon)!.paint.data.slice(0, 2))).toEqual([1, -1])
+    // A served manifest whose dress is not ready yet waits for it.
+    expect(await armory.paintArms('2', null, [weapon], '22222222')).toBeNull()
+  })
+
   it('a libraryArme given at construction is used (no own one built) and survives dispose', async () => {
     const { io } = fakeIO(new Set(), {}, { 'coatings.json': tableArmes, 'coating-2c5251bc.json': coatingArmes })
     const given = new ArmorLibrary('/armes', io)

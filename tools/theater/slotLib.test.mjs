@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { addMark, EMPTY_SLOT, gateOf, giveSlot, holderOf, markAt, markFile, readMarks, slotGate, slotFile, takeSlot, writeSlot } from './slotLib.mjs'
+import { fileURLToPath } from 'node:url'
+import { addMark, EMPTY_SLOT, gateOf, giveSlot, holderOf, markAt, markFile, pidAlive, readMarks, slotGate, slotFile, startOf, takeSlot, writeSlot } from './slotLib.mjs'
 import { whoLine } from './moves/slotMoves.mjs'
 
 const alive = (pid) => pid === 100
@@ -29,6 +31,27 @@ test('a holder whose app is gone holds nothing', () => {
   const s = takeSlot(EMPTY_SLOT, { lane: 'A', pid: 200, now }, alive).slot
   assert.equal(holderOf(s, alive), null)
   assert.equal(takeSlot(s, { lane: 'B', pid: 100, now }, alive).slot.lane, 'B')
+})
+
+test('a holder whose PID went to another process holds nothing', () => {
+  const start = '2026-12-21T01:00:00.1234560-08:00'
+  const reads = (at) => (pid, s) => pidAlive(pid, s, () => at)
+  const s = takeSlot(EMPTY_SLOT, { lane: 'A', pid: process.pid, start, now }, () => true).slot
+  assert.equal(s.start, start)
+  assert.equal(holderOf(s, reads('2026-12-21T01:00:00.1234567-08:00')).lane, 'A')
+  assert.equal(holderOf(s, reads('2026-12-21T01:07:00.0000000-08:00')), null)
+  assert.match(gateOf(s, 'B', reads('2026-12-21T01:07:00.0000000-08:00')).warn, /^WARN nobody holds/)
+  // An unreadable start, and a record from before starts were kept, go by the PID.
+  assert.equal(holderOf(s, reads(null)).lane, 'A')
+  const { start: _, ...old } = s
+  assert.equal(holderOf(old, (pid, st) => pidAlive(pid, st, () => assert.fail('nothing to compare'))).lane, 'A')
+  assert.deepEqual(gateOf(s, 'A', (pid, st) => pidAlive(pid, st, () => assert.fail('the holder pays no read'))), {})
+})
+
+test('startOf reads this process, and nothing for a gone one', { skip: !!spawnSync('pwsh', ['-v'], { windowsHide: true }).error && 'no pwsh here' }, () => {
+  const at = Date.parse(startOf(process.pid))
+  assert.ok(Math.abs(at - (Date.now() - process.uptime() * 1000)) < 1500, String(at))
+  assert.equal(startOf(spawnSync(process.execPath, ['-e', '']).pid), null)
 })
 
 test('gateOf: 9 for another lane, a warning for nobody, quiet for the holder', () => {
@@ -70,4 +93,15 @@ test('whoLine: one app, its ports, build, match and holder', () => {
 test('takeSlot refuses a flag in the lane\'s place (slot take --lane lane-a)', () => {
   const r = takeSlot(EMPTY_SLOT, { lane: '--lane' }, () => false)
   assert.match(r.error, /"--lane" is a flag, not a lane/)
+})
+
+test('compare --list reads its index while another lane holds the app', () => {
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'slotlist-'))
+  writeSlot(slotFile(data), { ...EMPTY_SLOT, lane: 'A', since: new Date().toISOString() })
+  const tool = fileURLToPath(new URL('../theater.mjs', import.meta.url))
+  const run = (...a) => spawnSync(process.execPath, [tool, ...a, '--data', data], { encoding: 'utf8', windowsHide: true, env: { ...process.env, THEATER_LANE: 'B' } })
+  const list = run('compare', '--list')
+  assert.equal(list.status, 0, list.stdout + list.stderr)
+  assert.match(list.stdout, /weapon\.br75-hip/)
+  assert.equal(run('compare', 'weapon.br75-hip').status, 9)
 })

@@ -11,6 +11,10 @@ import "github.com/JGtm/halo-infinite-film-decoder/types"
 // drapeaux (`types.ControlButtonsKnown`) sont sous lui.
 const fbInconnu byte = 1 << 7
 
+// fbGachette : the bit of the same byte that carries the held trigger (facts schema 31, LOCAL-CHANGE
+// infinite-theater-3d, control-spans); the raw flags take bits 0 to 4 only.
+const fbGachette byte = 1 << 6
+
 // encodeBoutonsDeControle ecrit les changements (tries par instant, d ou le delta) et leurs comptes.
 func encodeBoutonsDeControle(w *gwriter, ch []types.ControlInputChange, st types.ControlInputStats) {
 	w.u(uint64(len(ch)))
@@ -22,6 +26,9 @@ func encodeBoutonsDeControle(w *gwriter, ch []types.ControlInputChange, st types
 		b := c.Buttons
 		if c.Unknown {
 			b |= fbInconnu
+		}
+		if c.Trigger {
+			b |= fbGachette
 		}
 		w.byte8(b)
 		w.byte8(byte(c.Stick[0])) //nolint:gosec // R(6) ou -1
@@ -43,7 +50,7 @@ func decodeBoutonsDeControle(r *greader) ([]types.ControlInputChange, types.Cont
 		last += r.u()
 		c := types.ControlInputChange{TimestampUS: last, Index: int(r.byte8())}
 		b := r.byte8()
-		c.Buttons, c.Unknown = b&^fbInconnu, b&fbInconnu != 0
+		c.Buttons, c.Unknown, c.Trigger = b&^(fbInconnu|fbGachette), b&fbInconnu != 0, b&fbGachette != 0
 		c.Stick = [2]int8{int8(r.byte8()), int8(r.byte8())} //nolint:gosec // relu tel qu ecrit
 		ch = append(ch, c)
 	}
