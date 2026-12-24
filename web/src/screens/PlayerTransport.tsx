@@ -46,7 +46,7 @@ import { SCENE3D_TEXT } from '../features/match-replay/i18n/scene3dText'
 import { ReplaySoundControls } from '../features/match-replay/sound/ReplaySoundControls'
 import type { ReplaySound } from '../features/match-replay/sound/useReplaySound'
 import { displayPlayerName } from '../lib/players/displayName'
-import { ScrubBar } from './ScrubBar'
+import { ScrubBar, type ScrubGlide } from './ScrubBar'
 import { markGlyphClass } from './markStyles'
 import { MARK_LEAD_SECONDS, matchCounts, matchEvents, playerEvents, type PlayerEvent, type ScrubMedal } from './scrubMarks'
 import { deadSpans, laneKinds, rowBaseKind, type LaneSpan } from './timelineLane'
@@ -113,6 +113,8 @@ export interface PlayerTransportProps {
   view: SceneView3d
   onSetView: (view: SceneView3d) => void
   onScrub: (frame: number) => void
+  /** The page's motion, for the bar's ghost head, speed badge and cuts (`ScrubBar`). */
+  glide?: ScrubGlide
   onToggleScoreboard: () => void
   scoreboardOn: boolean
   onToggleSettings: () => void
@@ -656,6 +658,7 @@ export function PlayerTransport(props: PlayerTransportProps) {
           laneKindLists={laneKindLists}
           deadLanes={deadLanes}
           onScrub={props.onScrub}
+          glide={props.glide}
           onScrubbingChange={props.onScrubbingChange}
           onPickEvent={props.onPickEvent}
         />

@@ -113,8 +113,10 @@ same list is under **Keyboard shortcuts** at the bottom of the viewer's settings
 
 | Key | Does |
 |---|---|
-| Space or K | Play / pause |
-| Left / Right, or J / L | Back / forward 10 seconds |
+| Space | Play / pause |
+| Left / Right | Back / forward 10 seconds |
+| J / L | Play backward / forward; each press is faster, up to 16x |
+| K | Stop |
 | `,` / `.` | Previous / next frame |
 | `[` / `]` | Previous / next kill, death or medal of the selected player |
 | 1 / 2 / 3 / 4 | First person / third person / free / orbit camera |

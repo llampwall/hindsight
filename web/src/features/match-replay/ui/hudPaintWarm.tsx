@@ -145,6 +145,7 @@ export const HUD_PAINT_KINDS: readonly HudPaintKind[] = [
   { kind: 'medal-badge', sample: () => react(<MedalBadges medals={[SAMPLE_MEDAL]} />) },
   { kind: 'lane-marks', sample: () => lane(...MARK_KINDS.map((k, i) => mark((i + 0.5) * (100 / MARK_KINDS.length), k === 'death' ? ' bc-lane-mark-death' : '', el('i', `bc-mark-glyph ${markGlyphClass(k)}`)))) },
   { kind: 'lane-mark-many', sample: () => lane(mark(50, ' bc-scrub-many', el('i', `bc-mark-glyph ${markGlyphClass('kill')}`), el('i', `bc-mark-glyph ${markGlyphClass('medal')}`))) },
+  { kind: 'scrub-glide', sample: () => lane(el('div', 'bc-scrub-ghost', 'left:40%;'), el('div', 'bc-scrub-rate', 'left:50%;', '16x ▶▶ ◀◀')) },
   { kind: 'lane-dead-span', sample: () => lane(el('i', 'bc-tl-dead', 'left:20%;width:10%;')) },
   { kind: 'lane-plate-kd', sample: () => el('div', '', 'position:fixed;left:10%;bottom:8%;width:232px;', el('div', 'bc-tl', '', el('div', 'bc-tl-plate', '', el('div', 'bc-tl-plate-foot', '', el('span', 'bc-tl-plate-team', '', 'Team'), el('span', 'bc-tl-plate-kd', '', '10 / 4 / 2'))))) },
   { kind: 'marks-pop', sample: () => el('div', 'bc-tl', 'position:fixed;right:10%;bottom:20%;', el('div', 'bc-marks-pop', '', ...MARK_KINDS.slice(0, 4).map((k) => el('div', 'bc-marks-row', '', el('i', `bc-mark-glyph ${markGlyphClass(k)}`), k)))) },

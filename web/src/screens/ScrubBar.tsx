@@ -9,7 +9,9 @@
  * white playhead runs down through ruler and lane, with the gold clock tab riding it.
  *
  * Click or drag anywhere on ruler or lane to seek (the pointer is captured, so a drag keeps
- * following outside the bar); Home and End on the keyboard. A mark is its own hit target: clicking
+ * following outside the bar); Home and End on the keyboard. With `glide` the picture plays
+ * quickly to the spot, a ghost head marking it, and a right-click, a double-click or a
+ * Shift+click cuts straight there, on the track and on a mark alike. A mark is its own hit target: clicking
  * it seeks `MARK_LEAD_SECONDS` before the event (or hands it to `onPickEvent`) and never starts a
  * drag. Hovering a mark names it and its clock (the browser's tooltip: the lane clips).
  *
@@ -20,7 +22,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import { formatClock, frameToMs, framesPerSecond } from '../lib/replay/replayLogic'
 import type { ReplayDocumentReady } from '../lib/replay/replayNormalize'
 import { markGlyphClass } from './markStyles'
+import { useFrame, type PlaybackFrameStore } from './playbackFrameStore'
 import { clampUnit, frameAt, fractionAtFrame } from './scrubMath'
+import { rateLabel } from './scrubMotion'
 import type { PlayerEvent, ScrubMark } from './scrubMarks'
 import { laneHeight, laneKinds, laneRows, rulerTicks, type LaneSpan } from './timelineLane'
 
@@ -54,6 +58,30 @@ export interface ScrubBarProps {
   laneKindLists?: readonly (readonly string[])[]
   /** Every player's dead stretches (as `dead`). */
   deadLanes?: readonly (readonly LaneSpan[])[]
+  /** The running glide's target and rate (drawn as a ghost head and a speed badge), and the cut a
+   *  right-click, a double-click or a Shift+click makes; absent: every click is `onScrub`. */
+  glide?: ScrubGlide
+}
+
+/** What the bar needs of the page's motion (`useScrubMotion`). */
+export interface ScrubGlide {
+  target: PlaybackFrameStore
+  rate: PlaybackFrameStore
+  cut: (frame: number) => void
+}
+
+/** The ghost head at a glide's target and the speed badge over the head, each subscribed to its
+ *  own store so the bar does not re-render with them. */
+function GlideMarks({ glide, frame, frameCount }: { glide: ScrubGlide; frame: number; frameCount: number }) {
+  const target = useFrame(glide.target)
+  const rate = useFrame(glide.rate)
+  const fast = Math.abs(rate) > 1.05 || rate < 0
+  return (
+    <>
+      {target >= 0 && <div className="bc-scrub-ghost" style={{ left: `${fractionAtFrame(target, frameCount) * 100}%` }} />}
+      {fast && <div className="bc-scrub-rate" style={{ left: `${fractionAtFrame(frame, frameCount) * 100}%` }}>{rateLabel(rate)}</div>}
+    </>
+  )
 }
 
 const NO_LANES: readonly never[] = []
@@ -159,7 +187,7 @@ interface Placed { mark: ScrubMark; row: number; rows: number; ink?: string }
  * Mark — one slot of the lane's mark pool: a mark's button, or the same button hidden while the
  * slot holds no mark. The slot is one element type either way, so React keeps its node.
  */
-function Mark({ placed, icon, art, onScrub, onPick }: { placed: Placed | undefined; icon: ArtSizes; art: number; onScrub: (frame: number) => void; onPick?: (event: PlayerEvent) => void }) {
+function Mark({ placed, icon, art, onScrub, onPick, onCut }: { placed: Placed | undefined; icon: ArtSizes; art: number; onScrub: (frame: number) => void; onPick?: (event: PlayerEvent) => void; onCut?: (frame: number) => void }) {
   if (!placed) {
     return (
       <button type="button" tabIndex={-1} className="bc-scrub-mark" style={{ display: 'none' }} aria-hidden="true">
@@ -169,6 +197,8 @@ function Mark({ placed, icon, art, onScrub, onPick }: { placed: Placed | undefin
   }
   const { mark, row, rows, ink } = placed
   const death = mark.style === 'death'
+  // A right-click, a double-click or a Shift+click cuts straight to the mark's lead frame.
+  const cut = onCut ? (event: React.MouseEvent) => { event.preventDefault(); event.stopPropagation(); onCut(mark.frame) } : undefined
   // The row's band of the lane (each row is an equal share, `.bc-tl-row`), inset as a mark sits
   // in its row (`.bc-scrub-mark`: 2 px from the top, 3 px from the bottom).
   const style = {
@@ -186,14 +216,16 @@ function Mark({ placed, icon, art, onScrub, onPick }: { placed: Placed | undefin
       title={mark.title}
       aria-label={mark.title.replace(/\n/g, '; ')}
       onPointerDown={(event) => event.stopPropagation()}
-      onClick={(event) => { event.stopPropagation(); if (onPick) onPick(mark.events[0]); else onScrub(mark.frame) }}
+      onClick={(event) => { if (cut && event.shiftKey) { cut(event); return } event.stopPropagation(); if (onPick) onPick(mark.events[0]); else onScrub(mark.frame) }}
+      onContextMenu={cut}
+      onDoubleClick={cut}
     >
       <MarkArt mark={mark} icon={icon} pool={art} />
     </button>
   )
 }
 
-export function ScrubBar({ doc, frame, events, kinds = [], dead = [], rowInk, onScrub, onScrubbingChange, onPickEvent, markPool = 0, deadPool = 0, lanes = NO_LANES, laneKindLists = NO_LANES, deadLanes = NO_LANES }: ScrubBarProps) {
+export function ScrubBar({ doc, frame, events, kinds = [], dead = [], rowInk, onScrub, onScrubbingChange, onPickEvent, markPool = 0, deadPool = 0, lanes = NO_LANES, laneKindLists = NO_LANES, deadLanes = NO_LANES, glide }: ScrubBarProps) {
   const barRef = useRef<HTMLDivElement>(null)
   const dragging = useRef(false)
   const last = doc.frameCount - 1
@@ -201,11 +233,13 @@ export function ScrubBar({ doc, frame, events, kinds = [], dead = [], rowInk, on
   const width = useBarWidth(barRef)
   const durationMs = frameToMs(Math.max(0, last), doc)
 
-  const seekAt = useCallback((clientX: number) => {
+  /** Hands the frame under the pointer on: to a seek, or to a cut. */
+  const sendAt = useCallback((clientX: number, send: (frame: number) => void) => {
     const rect = barRef.current?.getBoundingClientRect()
     if (!rect || rect.width <= 0) return
-    onScrub(frameAt(clampUnit((clientX - rect.left) / rect.width), doc.frameCount))
-  }, [doc.frameCount, onScrub])
+    send(frameAt(clampUnit((clientX - rect.left) / rect.width), doc.frameCount))
+  }, [doc.frameCount])
+  const seekAt = (clientX: number) => sendAt(clientX, onScrub)
 
   const endDrag = useCallback(() => {
     if (!dragging.current) return
@@ -214,8 +248,11 @@ export function ScrubBar({ doc, frame, events, kinds = [], dead = [], rowInk, on
   }, [onScrubbingChange])
 
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    // Only the main button seeks here: a right-click is the cut (`onContextMenu`).
+    if (glide && event.button !== 0) return
     event.preventDefault()
     event.currentTarget.focus()
+    if (glide && event.shiftKey) { sendAt(event.clientX, glide.cut); return }
     dragging.current = true
     onScrubbingChange?.(true)
     seekAt(event.clientX)
@@ -282,7 +319,7 @@ export function ScrubBar({ doc, frame, events, kinds = [], dead = [], rowInk, on
       aria-valuetext={clock}
       data-replay-timeline=""
       tabIndex={0}
-      title="Click or drag to seek. Marks: the events the Marks filter checked; [ and ] step through them"
+      title={`Click or drag to seek.${glide ? ' Right-click, double-click or Shift+click to jump straight there.' : ''} Marks: the events the Marks filter checked; [ and ] step through them`}
       className="bc-scrub"
       style={{ '--bc-lane-h': `${height}px`, '--bc-lane-glyph': `${icon.glyph}px` } as CSSProperties}
       onPointerDown={onPointerDown}
@@ -290,6 +327,8 @@ export function ScrubBar({ doc, frame, events, kinds = [], dead = [], rowInk, on
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
       onKeyDown={onKeyDown}
+      onContextMenu={glide ? (event) => { event.preventDefault(); sendAt(event.clientX, glide.cut) } : undefined}
+      onDoubleClick={glide ? (event) => sendAt(event.clientX, glide.cut) : undefined}
     >
       <div className="bc-tl-ruler" aria-hidden="true">
         {ticks.map((t) => (
@@ -308,13 +347,14 @@ export function ScrubBar({ doc, frame, events, kinds = [], dead = [], rowInk, on
           const style = { ...(rowInk?.[row.kind] ? { '--win': rowInk[row.kind] } : {}), ...(i === rows.length - 1 ? { boxShadow: 'none' } : {}) } as CSSProperties
           return <div key={i} className="bc-tl-row" data-kind={row.kind} style={style} />
         })}
-        {Array.from({ length: slots }, (_, i) => <Mark key={i} placed={placed[i]} icon={icon} art={art} onScrub={onScrub} onPick={onPickEvent} />)}
+        {Array.from({ length: slots }, (_, i) => <Mark key={i} placed={placed[i]} icon={icon} art={art} onScrub={onScrub} onPick={onPickEvent} onCut={glide?.cut} />)}
         {Array.from({ length: deadSlots }, (_, i) => {
           const s = dead[i]
           return <i key={i} className="bc-tl-dead" style={s ? { left: `${s.from * 100}%`, width: `${(s.to - s.from) * 100}%` } : ART_OFF} />
         })}
       </div>
       <div className="bc-scrub-head" style={{ left: pct }} />
+      {glide && <GlideMarks glide={glide} frame={frame} frameCount={doc.frameCount} />}
       <div className="bc-tl-tab" style={{ left: `clamp(40px, ${pct}, calc(100% - 40px))` }} aria-hidden="true">
         <span className="bc-tl-tab-grip" />
         <span>{clock}</span>

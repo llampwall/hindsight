@@ -27,7 +27,7 @@ it('every registered kind builds a sample, named once, and its elements count as
   expect(all.some((e) => e.classList.contains('bc-scrub-mark'))).toBe(true)
   // The followed player's nameplate, as the real card lays it out, with a made-up name.
   expect(all.find((e) => e.hasAttribute('data-hud-nameplate'))?.getAttribute('data-hud-nameplate')).toBe('Player')
-  expect(unwarmedKinds(['button.bc-scrub-mark', 'i.bc-tl-dead', 'span.bc-tl-plate-kd', 'i.bc-mark-glyph', 'div.bc-count', 'hud-medal-feed', 'hud-nameplate'])).toEqual([])
+  expect(unwarmedKinds(['button.bc-scrub-mark', 'i.bc-tl-dead', 'div.bc-scrub-ghost', 'div.bc-scrub-rate', 'span.bc-tl-plate-kd', 'i.bc-mark-glyph', 'div.bc-count', 'hud-medal-feed', 'hud-nameplate'])).toEqual([])
 })
 
 it('the image kinds draw the film\'s first weapon icon and medal art, and wait for them to decode', async () => {
