@@ -46,6 +46,9 @@ const RETICLE_STATE = [
   ['sprintAge', 'ms', 10000, 'time in that sprint state (ReticleMoment.sprint.ageMs)'],
   ['alt', '0|1', null, 'alternate mode (ReticleMoment.alt.on)'],
   ['altAge', 'ms', 10000, 'time in that mode (ReticleMoment.alt.ageMs)'],
+  ['canShoot', '0|1', null, 'the weapon can fire (ReticleMoment.canShoot.on: 0 while reloading or venting)'],
+  ['canShootAge', 'ms', 10000, 'time in that state (ReticleMoment.canShoot.ageMs)'],
+  ['drawn', 'ms', null, 'time since the weapon came into hand (ReticleMoment.drawn.ageMs: the intro animation)'],
   ['outline', 'thickness/100', null, 'Reticle Outline thickness (ReticleMoment.outline.thickness)'],
   ['outlineOpacity', 'opacity/100', 1, 'Reticle Outline opacity (ReticleMoment.outline.opacity)'],
   ['level', '0|1|2', 0, 'scope level: >0 also paints the sight screen (Zoom3d.shownLevel -> gameScopeAt)'],
@@ -354,7 +357,9 @@ function paintReticle({ rs, aim, opacity, fov, W, H, kView, art, served }) {
   const m = mags[level - 1] ?? 1
   const zoom = { level, shownLevel: level, amount, mag: level > 0 ? 1 + (m - 1) * amount : 1, levelMag: m }
   const coneZoom = level > 0 ? aim.coneZoomAt(screen?.weapon, zoom) : aim.HIP_CONE_ZOOM
-  const reticle = aim.gameReticleAt(key, hit, kill, tint, outline, sprint, num('bloom'), alt, vfov, coneZoom)
+  const canShoot = st.canShoot !== undefined ? { on: st.canShoot === '1', ageMs: num('canShootAge') } : undefined
+  const drawn = st.drawn !== undefined ? { ageMs: Number(st.drawn) } : undefined
+  const reticle = aim.gameReticleAt(key, hit, kill, tint, outline, sprint, num('bloom'), alt, vfov, coneZoom, { canShoot, drawn })
   const scopeMag = st.mag !== undefined ? Number(st.mag) : screen?.weapon.magazine ?? null
   const scope = level > 0 ? aim.gameScopeAt(key, zoom, scopeMag) : null
   if (level > 0 && !scope) console.warn(`hud-paint: ${key} has no sight screen for level ${level}`)

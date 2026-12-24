@@ -65,10 +65,11 @@ describe('heldModelKey', () => {
 
 /** A life of 'A' zoomed to `level` from frame 0 to 100, at the hip after (20 ms frames). */
 function zoomDoc(level: number): ReplayDocumentReady {
-  return {
+  // A normalized document: the reticle's inputs (reloads, hand changes) read its arrays.
+  return testReplayDoc({
     frameIntervalMs: 20,
-    tracks: [{ slot: 1, team: -1, xuid: 'A', startFrame: 0, endFrame: 1000, points: [{ t: 0, x: 0, y: 0, h: 0, s: level }, { t: 100, x: 0, y: 0, h: 0, s: 0 }] }],
-  } as ReplayDocumentReady
+    tracks: [{ slot: 1, team: -1, xuid: 'A', startFrame: 0, endFrame: 1000, points: [{ t: 0, x: 0, y: 0, z: 0, h: 0, s: level }, { t: 100, x: 0, y: 0, z: 0, h: 0, s: 0 }] }],
+  })
 }
 
 describe('aimHudAt', () => {

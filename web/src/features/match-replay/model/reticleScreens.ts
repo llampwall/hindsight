@@ -126,8 +126,25 @@ export interface ReticleScreens {
 export const HIT_TICK_PERSIST_MS = 250
 /** The overlay animations the events play (template b12b25bd). */
 export const HIT_IN_ANIMATION = 'hit_in_animation'
+/**
+ * The hit tick item's out animation (template b12b25bd, #079beb0a): played when the item leaves the
+ * list at the persist time. Its three tracks (container #14292226 110 x 110, opacity 0) each hold one
+ * key at 0 ms, so it hides the tick at once: the list item ends at 250 ms, where `hit_in_animation`'s
+ * 333 ms fade has reached 0.25 (libtool cui b12b25bd; hud-reticle.md "The hit tick").
+ */
+export const HIT_OUT_ANIMATION = 'hit_out_animation'
 /** The kill marker's animation (its name's string id is not in the vocabulary: #7735873d). */
 export const KILL_ANIMATION = '#7735873d'
+/**
+ * The reticle's intro (template root #94ade9b1, overlay animation #0e73db54): pivot at the center,
+ * scale 1.4 -> 1 and opacity 0 -> 1 over 1667 ms. The screen plays it when it is shown, so at each
+ * weapon brought into hand and at spawn (`ReticleMoment.drawn`). Its twin #5c52892c is the out
+ * (1 -> 1.4, opacity -> 0 at 733 ms, an eased transition); the viewer swaps screens at the hand
+ * change and does not play it.
+ */
+export const RETICLE_IN_ANIMATION = '#0e73db54'
+/** The data context property the template's #c1331299 pair switches on: the reticle at 1 or 0.35. */
+export const CAN_SHOOT_SOURCE = 'canshootweapon'
 /** The kill marker's length: its animation's last key (933 ms). */
 export const KILL_MARKER_MS = 933
 /** The template's hit tick list (b12b25bd `hit_tick_list`) and the kill marker's container (#2428981b), by element id. */
@@ -357,7 +374,23 @@ function mergeScreen(key: string, weapon: WeaponReticle, template: SpecPart): Re
   // screen stays at opacity 0.
   for (const a of [...template.anims, ...weapon.spec.anims]) if (a.tracks?.length || !anims.get(a.name)?.tracks?.length) anims.set(a.name, a)
   const unsupported = [...new Set([...nodes.values()].map((n) => n.type).filter((t) => !DRAWN.has(t) && !LAYOUT.has(t) && !LOGIC.has(t)))].sort()
-  return { key, weapon, nodes, children, roots, binds, animInputs, exprs, anims, states: [...template.states, ...weapon.spec.states], ownStates: weapon.spec.states, unsupported }
+  const bound = (st: SpecState) => withBoundTrigger(st, binds)
+  return { key, weapon, nodes, children, roots, binds, animInputs, exprs, anims, states: [...template.states, ...weapon.spec.states].map(bound), ownStates: weapon.spec.states.map(bound), unsupported }
+}
+
+/**
+ * withBoundTrigger: a state whose own trigger names no source, switched by a screen binding into the
+ * state's `prop_active` instead. The template's can-shoot pair (#c1331299) is such: its two states'
+ * triggers are empty (#00000000) and the screen binds `weaponreticledc.canshootweapon` to the first
+ * state's `prop_active` and, `conv 1`, to the second's (libtool cui b12b25bd -states: "bind
+ * weaponreticledc@98745e.canshootweapon -> #6891966e@8ec89c.prop_active" and "-> #2e59e01c@bf84a8
+ * .prop_active conv 1"). The HUD set exports both with the state's own id as their target, so the
+ * binding is the trigger.
+ */
+export function withBoundTrigger(st: SpecState, binds: ReadonlyMap<string, SpecBind>): SpecState {
+  if (st.trigger.source && !st.trigger.source.startsWith('#0000')) return st
+  const b = binds.get(`${st.trigger.target}|prop_active`)
+  return b ? { ...st, trigger: b } : st
 }
 
 /** A weapon with no screen of its own: the template alone, its cones at 0. */
@@ -502,9 +535,17 @@ export interface ReticleMoment {
    * follows the sight (`contextValue`).
    */
   alt?: StateMoment
+  /**
+   * `canshootweapon` (`aimHud.canShootAt`): `on` while the weapon can fire, aged from the last change.
+   * The template's pair plays from it: the reticle body group #5da220ac to opacity 0.35 over 133 ms
+   * when it cannot fire, back to 1 over 167 ms. Absent: the screen at rest (it can fire).
+   */
+  canShoot?: StateMoment
+  /** The time since the weapon came into hand (`aimHud.drawnAt`): the intro `RETICLE_IN_ANIMATION` plays over it. Absent: long ago. */
+  drawn?: { ageMs: number }
 }
 
-/** An on/off state at a moment (`ReticleMoment.sprint`, `alt`). */
+/** An on/off state at a moment (`ReticleMoment.sprint`, `alt`, `canShoot`). */
 export interface StateMoment { on: boolean; ageMs: number; priorMs?: number }
 
 /** The data context property the template's sprint state group (#8ca0a756) switches on. */
@@ -548,6 +589,18 @@ function pairValues(states: States, source: string, m: StateMoment | undefined, 
     out.set(`${tr.node}|${tr.prop}`, evalTrack(tr.keys, m.ageMs, from))
   }
   return out
+}
+
+/** canShootSettleMs: the can-shoot pair's longest transition (the template's: 167 ms); 0 without it. */
+export function canShootSettleMs(s: Pick<ReticleScreen, 'states'>): number {
+  return pairSettleMs(s.states, CAN_SHOOT_SOURCE)
+}
+
+/** animLengthMs: an animation's last key (ms); 0 without tracks. */
+export function animLengthMs(a: SpecAnim | undefined): number {
+  let ms = 0
+  for (const tr of a?.tracks ?? []) for (const k of tr.keys) ms = Math.max(ms, k[0])
+  return ms
 }
 
 /** sprintSettleMs: the sprint states' longest transition (the template's: 66 ms); 0 without them. */
@@ -813,6 +866,8 @@ function contextValue(name: string, moment: ReticleMoment): number | Argb | unde
     case 'normalizedspread':
     case 'charge': return 0
     case 'issprinting': return moment.sprint?.on ? 1 : 0
+    // The weapon can fire (`aimHud.canShootAt`); unknown without it, so the pair is not played.
+    case CAN_SHOOT_SOURCE: return moment.canShoot ? (moment.canShoot.on ? 1 : 0) : undefined
     // The sight's data context (a scope screen): its zoom level and transition, at rest 0.
     case 'zoomlevel': return moment.sight?.level ?? 0
     // At the hip, a weapon's alternate mode with no zoom (the Heatwave's spread, the Hydra's tracking):
@@ -860,10 +915,19 @@ export function reticlePrims(s: ReticleScreen, moment: ReticleMoment): ReticlePr
   }
   // The sprint state group (`issprinting`): the center dot while sprinting, the body faded out.
   for (const [key, v] of sprintValues(s, moment.sprint, baseOf)) animated.set(key, v)
+  // The can-shoot pair (`canshootweapon`, bound into the states' `prop_active`): the body group at
+  // 0.35 while the weapon cannot fire, each way over the state's own track.
+  for (const [key, v] of pairValues(s.states, CAN_SHOOT_SOURCE, moment.canShoot, baseOf)) animated.set(key, v)
+  // The intro, over its own length from the moment the weapon came into hand.
+  const intro = s.anims.get(RETICLE_IN_ANIMATION)
+  if (moment.drawn && moment.drawn.ageMs < animLengthMs(intro)) play(intro, moment.drawn.ageMs)
+  // The hit tick: its kind's state, the in animation from the hit, and the out animation from the
+  // persist time on, when the item leaves the list (`hitTickShown`).
   if (moment.hit) {
     const source = HIT_STATE_SOURCE[moment.hit.kind]
     play(s.states.find((st) => st.trigger.source === source)?.anim, Infinity)
     play(s.anims.get(HIT_IN_ANIMATION), moment.hit.ageMs)
+    if (moment.hit.ageMs >= HIT_TICK_PERSIST_MS) play(s.anims.get(HIT_OUT_ANIMATION), moment.hit.ageMs - HIT_TICK_PERSIST_MS)
   }
   if (moment.kill) play(s.anims.get(KILL_ANIMATION), moment.kill.ageMs)
 
@@ -926,7 +990,7 @@ export function reticlePrims(s: ReticleScreen, moment: ReticleMoment): ReticlePr
   // template's being its events and the sprint group, played above.
   {
     for (const st of s.scope ? s.states : s.ownStates) {
-      if (!st.trigger.source || st.trigger.source.startsWith('#0000') || st.trigger.source === SPRINT_SOURCE) continue
+      if (!st.trigger.source || st.trigger.source.startsWith('#0000') || st.trigger.source === SPRINT_SOURCE || st.trigger.source === CAN_SHOOT_SOURCE) continue
       // The alternate mode with its age plays its transition (the Heatwave's 400 ms turn), below.
       if (moment.alt && st.trigger.source === ALT_MODE_SOURCE) continue
       const conv = st.trigger.conv ?? 0
@@ -983,13 +1047,30 @@ export function reticlePrims(s: ReticleScreen, moment: ReticleMoment): ReticlePr
     const v = real(id, x ? 'prop_width' : 'prop_height', 0)
     return v > 0 ? v : natural(id, x)
   }
+  // A container that resizes to its content is its padding plus its content on that axis, the
+  // padding taken as authored, negative included, and the sum held at 0 or more (CONFIRMED,
+  // HaloInfinite.exe): the layout container's content measure 0x141572db0 and the stacked one
+  // 0x1415730b0 write width = padding_left (+0x780) + padding_right (+0x7d0) + content and height =
+  // padding_top (+0x6e0) + padding_bottom (+0x730) + content (0x141572f99..0x141573066), then clamp
+  // each to [max(0, min size +0x640/+0x660), max size +0x650/+0x670] (0x1415207f0). Arrange then
+  // starts the children at (padding_left, padding_top) in the size less both paddings (0x141572ae0,
+  // 0x141572b50), so a negative trailing padding lets a child hang past the box by that much and no
+  // further. The Stalker chevron's group (bf243f01 #182b4df6, `prop_padding_bottom` -10, a 28-unit
+  // wedge box) is 18 tall: its wedge runs from 21 to 5 units out at a 10-unit cone. Measured without
+  // its padding it was 28 tall, the wedge sat 10 units in, and the four tips crossed the center.
+  // A stretched axis (alignment -1) never resizes: the measure takes the resize flag only with the
+  // stretch flag clear (bits 12 / 13 of +0xf0, 0x141572dfc..0x141572e3a). The Hydra's corner group
+  // (d2162ac9 #6d3d207d, padding -8 each side, alignment -1 both ways) is its room, not its content.
+  const paddingOf = (id: string, x: boolean) => (x ? real(id, 'prop_padding_left', 0) + real(id, 'prop_padding_right', 0) : real(id, 'prop_padding_top', 0) + real(id, 'prop_padding_bottom', 0))
   const sizeOf = (id: string, x: boolean, depth = 0): number => {
-    const fits = real(id, x ? 'prop_resize_width_to_content' : 'prop_resize_height_to_content', 0) !== 0
+    const fits = real(id, x ? 'prop_resize_width_to_content' : 'prop_resize_height_to_content', 0) !== 0 && real(id, x ? 'prop_horizontal_alignment' : 'prop_vertical_alignment', 0) !== -1
     if (!fits || depth > 8) return declared(id, x)
     const kids = (s.children.get(id) ?? []).filter((c) => shown(c.id))
     const each = kids.map((c) => sizeOf(c.id, x, depth + 1) + margins(c.id, x))
-    if (s.nodes.get(id)?.type === STACK && across(id) === x) return each.reduce((a, b) => a + b, 0) + Math.max(0, kids.length - 1) * gutter(id)
-    return each.length ? Math.max(...each) : 0
+    const content = s.nodes.get(id)?.type === STACK && across(id) === x
+      ? each.reduce((a, b) => a + b, 0) + Math.max(0, kids.length - 1) * gutter(id)
+      : each.length ? Math.max(...each) : 0
+    return Math.max(0, paddingOf(id, x) + content)
   }
   // A container that resizes to its content takes its content's size whether it stacks or not. The
   // BR75 sight's #fc4daca8 (centered, resize 1/1, no size of its own) holds the tick ring #ad3c3311,
@@ -1037,9 +1118,11 @@ export function reticlePrims(s: ReticleScreen, moment: ReticleMoment): ReticlePr
   }
 
   const prims: ReticlePrim[] = []
+  // The hit tick item lives the persist time, then plays its out animation (`HIT_OUT_ANIMATION`).
+  const hitTickLife = HIT_TICK_PERSIST_MS + animLengthMs(s.anims.get(HIT_OUT_ANIMATION))
   type Slot = { x: boolean; at: number; size: number }
   const walk = (n: SpecNode, parent: { m: Mat; w: number; h: number; pad: [number, number, number, number] }, opacity: number, tint: Argb, outline: number, inMarker: boolean, slot?: Slot) => {
-    if (n.id === HIT_TICK_LIST && !(moment.hit && moment.hit.ageMs < HIT_TICK_PERSIST_MS)) return
+    if (n.id === HIT_TICK_LIST && !(moment.hit && moment.hit.ageMs <= hitTickLife)) return
     if (n.id === KILL_CONTAINER && !(moment.kill && moment.kill.ageMs < KILL_MARKER_MS)) return
     if (!LAYOUT.has(n.type) && !DRAWN.has(n.type)) return
     // The template alone (`markerScreen`: a weapon whose data names no hip screen) draws only its
@@ -1311,11 +1394,27 @@ export function ringFade(r: Ring): [number, number, number, number] | null {
   return r.inner <= 0 ? [0, 0, r.outer - 0.5, r.outer + 0.5] : [r.inner - 0.5, r.inner + 0.5, r.outer - 0.5, r.outer + 0.5]
 }
 
-/** An arc: the ellipse of its box, from `startingangle` to `endingangle` (12 o'clock, clockwise), trimmed by its completions. */
+/**
+ * An arc: the ellipse of its box between `startingangle` and `endingangle` (12 o'clock, clockwise),
+ * trimmed by its completions along the way from the start to the end; an end below its start runs
+ * back to it, as the polygon's outline does. CONFIRMED (HaloInfinite.exe, the arc build 0x141582f90):
+ * the build takes the two angles as they are, with no wrap through 360 and no swap by size
+ * (0x1415832e0..0x141583378: start +0x7a4 and end +0x7c0 times pi/180), swaps them only when the
+ * arc's `flip` (+0xad0, getter 0x141581580, registered as "Flip" at 0x1400f34d3) is set, and hands the
+ * draw their mean as the arc's middle (0x1415833f5..0x14158341e: (start + end) x 0.5). It draws
+ * nothing only when both the angles and the completions (+0x76c, +0x788) are equal
+ * (0x14158301a..0x1415830a5). So 41 to -41 is the 82 degrees across 12 o'clock, its middle at 0;
+ * read as a clockwise wrap it would be the other 278 degrees, its middle at 180. INFERRED: the span
+ * drawn is the interval between them (the vector program's own angle test is not read). Before this
+ * rule such arcs drew nothing: the Bandit's #03e6a68e (41 to -41), the Hydra's #1eae9409 and
+ * #e8b00204 (106 to 74), and the heat ring's four arcs (98901cd9, 45 to -45).
+ */
 function arcPrims(out: ReticlePrim[], real: Real, color: Color, id: string, m: Mat, w: number, h: number, opacity: number, ink: Argb, outline: number, additive: boolean) {
-  const a0 = real(id, 'startingangle', 0), a1Raw = real(id, 'endingangle', 360)
-  const a1 = a1Raw === 0 && a0 === 0 ? 360 : a1Raw
-  const from = a0 + (a1 - a0) * real(id, 'startcompletion', 0), to = a0 + (a1 - a0) * real(id, 'endcompletion', 1)
+  let a0 = real(id, 'startingangle', 0), a1Raw = real(id, 'endingangle', 360)
+  let a1 = a1Raw === 0 && a0 === 0 ? 360 : a1Raw
+  if (real(id, 'flip', 0) !== 0) [a0, a1] = [a1, a0]
+  const first = a0 + (a1 - a0) * real(id, 'startcompletion', 0), last = a0 + (a1 - a0) * real(id, 'endcompletion', 1)
+  const from = Math.min(first, last), to = Math.max(first, last)
   if (to <= from) return
   const full = to - from >= 360
   const segs = Math.max(8, Math.ceil(real(id, 'segmentcount', 0) || (64 * (to - from)) / 360))
@@ -1336,11 +1435,17 @@ function arcPrims(out: ReticlePrim[], real: Real, color: Color, id: string, m: M
   }
   const own = real(id, 'strokethickness', 0)
   if (own * scaleOf(m) > 0) {
-    const align = real(id, 'strokealignment', 0)
-    let grow = align === 2 ? own / 2 : align === 1 ? -own / 2 : 0
-    // A full circle whose stroke reaches past its center is a disc, its inner edge the center: the
-    // Shock Rifle's dot #536bab00 (4 x 4, stroke 4 inside) runs from radius -2 to 2. Stroked along its
-    // centerline (radius 0) it drew nothing; the stroke kept is the part from the center out.
+    // The stroke against the ellipse (CONFIRMED, HaloInfinite.exe): `strokealignment` (+0x8c0, getter
+    // 0x14152c840, setter 0x141581d70: 0 to 2) picks a pair from .rdata 0x14384ba78, (-1, 0), (-0.5,
+    // 0.5), (0, 1), by which the arc build 0x141582f90 (0x141583204..0x1415835b6) puts the stroke's
+    // edges at radius + thickness x each: 0 inside, 1 centered on the edge, 2 outside. The arc's
+    // constructor 0x141582a60 sets it to 1 (0x141582cf1), so a screen that sets none is centered.
+    const align = real(id, 'strokealignment', 1)
+    let grow = align === 2 ? own / 2 : align === 0 ? -own / 2 : 0
+    // A full circle whose stroke reaches past its center is a disc, its inner edge the center; stroked
+    // along a centerline of radius 0 or less it drew nothing, so the stroke kept is the part from the
+    // center out. The Shock Rifle's dot #536bab00 (4 x 4, stroke 4, alignment 1) reaches just to it:
+    // a disc of radius 4.
     let stroke = own
     if (full && w === h && w / 2 + grow - own / 2 < 0) {
       stroke = w / 2 + grow + own / 2
@@ -1411,10 +1516,16 @@ export function polygonPrims(out: ReticlePrim[], real: Real, color: Color, id: s
   if (fillOpacity > 0) out.push({ kind: 'fill', pts: full ? pts : [...pts, ...apply(m, w / 2, h / 2)], rgba: inked(fillColor, ink, opacity * fillOpacity), outline, additive })
   const own = real(id, 'strokethickness', 0), thick = own * scaleOf(m)
   if (thick <= 0) return
-  // The stroke's side of the outline (an arc's rule): 2 outside it, 1 inside, half the thickness off.
-  const align = real(id, 'strokealignment', 0)
+  // The stroke against the outline, the arc's rule (CONFIRMED, HaloInfinite.exe): the polygon's
+  // `strokealignment` (+0x850, setter 0x141589790: 0 to 2, registration 0x1400f5bf2) indexes its own
+  // copy of the arc's table, .rdata 0x14384c208 = (-1, 0), (-0.5, 0.5), (0, 1), and the polygon build
+  // (0x14158b0b1..0x14158b35e) puts the stroke's two edges at the outline + thickness x each: 0
+  // inside, 1 centered on the outline, 2 outside. The constructor sets 1 (0x14158a6b5), so a screen
+  // that sets none is centered. INFERRED: positive is outward, as for the arc (the sign of the
+  // polygon's edge normal is not traced).
+  const align = real(id, 'strokealignment', 1)
   let line = pts
-  if (align === 1 || align === 2) {
+  if (align === 0 || align === 2) {
     const moved = offsetOutline(corners, align === 2 ? own / 2 : -own / 2)
     line = (full ? moved : polygonSpan(moved, w / 2, h / 2, from, to)).flatMap(([x, y]) => apply(m, x, y))
   }
