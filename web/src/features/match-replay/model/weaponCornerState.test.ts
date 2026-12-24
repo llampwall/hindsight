@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it } from 'vitest'
-import { type CornerSkip, cornerArtNeeded, cornerLiveKey, cornerPrims, cornerStaticKey, weaponCornerState, type CornerHudReading } from './weaponCornerState'
+import { type CornerSkip, cornerArtNeeded, cornerLiveKey, cornerPrims, cornerStateRects, cornerStaticKey, weaponCornerState, type CornerHudReading } from './weaponCornerState'
 import { cornerLayout, cornerState } from './weaponCornerState.fixture'
 
 const layout = cornerLayout()
@@ -52,28 +52,41 @@ describe('cornerPrims on the real record (a normal state)', () => {
   const stat = cornerPrims(layout, s, 'static')
   const live = cornerPrims(layout, s, 'live')
 
-  it('TEMP dump', async () => {
-    const fs = await import('node:fs')
-    fs.mkdirSync('test-output', { recursive: true })
-    const kinds: Record<string, number> = {}
-    for (const p of [...stat.prims, ...live.prims]) kinds[p.kind] = (kinds[p.kind] ?? 0) + 1
-    const types: Record<string, number> = {}
-    for (const d of stat.drawn) types[layout.widgets[d.id]?.type ?? d.id] = (types[layout.widgets[d.id]?.type ?? d.id] ?? 0) + 1
-    fs.writeFileSync('test-output/corner-dump.json', JSON.stringify({ stat: byReason(stat.skipped), live: byReason(live.skipped), hiddenS: byReason(stat.hidden), hiddenL: byReason(live.hidden), kinds, types, texts: [...stat.prims, ...live.prims].filter((p) => p.kind === 'text').map((p) => p.kind === 'text' ? [p.text, p.m[4], p.m[5]] : null), liveDrawn: live.drawn.map((d) => [d.id, d.image, d.rect]), statDrawn: stat.drawn.map((d) => [local(layout.widgets[d.id].name), d.image, d.rect]), fills: stat.prims.filter((p) => p.kind !== 'image' && p.kind !== 'text').map((p) => [p.kind, p.rgba, 'pts' in p ? p.pts.slice(0, 4) : null]) }, null, 1))
-  })
-
+  // The stowed weapon slot (cradle instance B: no stowed weapon, so IsWeaponSlotEmpty hides it), the
+  // states that hide a widget (the empty equipment slot, the percentage, infinite and bottomless
+  // forms, the unlimited-energy glyphs) and the open bindings the state has no source for.
   it('skips only named states and open bindings (static layer)', () => {
-    expect(byReason(stat.skipped)).toEqual({})
+    expect(byReason(stat.skipped)).toEqual({
+      'hidden: IsWeaponSlotEmpty = 1': ['@00b86c', '@0958ad', '@0eaffc', '@168ced', '@16a5d2', '@18a444', '@2d352d', '@30244a', '@347917', '@3c4b57', '@45306a', '@9bec7b', '@9d9ca4', '@a53eec', '@bcee20', '@cb182e', '@d0b683', '@f98003'],
+      'hidden: empty slot (no AltSpriteBitmap)': ['@eb5487'],
+      'hidden: empty slot (no SpriteBitmap)': ['@524c2d'],
+      'hidden: HasUnlimitedEnergy = 0': ['@efefc7', '@efefc7'],
+      'hidden: HasInfiniteAmmo = 0': ['@9bec7b'],
+      'hidden: HasBottomlessClip = 0': ['@45306a'],
+      'hidden: ShowAmmoAsPercentage = 0': ['@2d352d'],
+      'open binding: NormalizedTimeUntilAvailable': ['@54857b', '@54857b', '@f636a0', '@f636a0'],
+      'open binding: InverseNormalizedTimeUntilAvailable': ['@e840a9', '@e840a9'],
+      'open binding: ItemDamageType': ['@db8416'],
+    })
   })
 
   it('skips only named states and open bindings (live layer)', () => {
-    expect(byReason(live.skipped)).toEqual({})
+    expect(byReason(live.skipped)).toEqual({
+      'hidden: IsWeaponSlotEmpty = 1': ['@238ea3', '@4ddc67', '@6eef23', '@7bc0e4', '@937b23', '@ae9f62', '@bed870', '@dbfd75', '@dc8486'],
+      'hidden: empty slot (no NumberOfDeployments)': ['@d347f2'],
+      'hidden: ShowAmmoAsPercentage = 0': ['@4ddc67', '@bed870'],
+      // ActivationButtonString (Library hud-layout.md 5.6): the LB / RB label, not named in the record's bindings.
+      'open binding: #44641413': ['@1e6082', '@1e6082'],
+    })
   })
 
-  it('draws every widget type the record holds', () => {
+  it('draws quads, a text, lines and polygons', () => {
     const kinds: Record<string, number> = {}
     for (const p of [...stat.prims, ...live.prims]) kinds[p.kind] = (kinds[p.kind] ?? 0) + 1
-    expect(kinds).toEqual({})
+    expect(kinds).toEqual({ image: 29, text: 1, fill: 2, stroke: 2 })
+    const types: Record<string, number> = {}
+    for (const d of stat.drawn) types[layout.widgets[d.id].type] = (types[layout.widgets[d.id].type] ?? 0) + 1
+    expect(types).toEqual({ fui_two_tone_gradient_quad_widget: 15, fui_textured_quad_widget: 6 })
   })
 
   it('draws the weapon icon quads at the record\'s icon box for frame 2', () => {
@@ -91,15 +104,27 @@ describe('cornerPrims on the real record (a normal state)', () => {
     expect(live.prims.some((p) => p.kind === 'text' && p.text === '2')).toBe(true)
   })
 
-  it('draws the two frame rules and the divider at their record rectangles', () => {
+  it('draws the two frame rules (and their glow copies) and the divider at their record rectangles', () => {
     const rules = stat.drawn.filter((d) => d.image === '0a337e40')
-    expect(rules.map((d) => d.rect[1]).sort()).toEqual([])
-    const divider = stat.prims.filter((p) => p.kind === 'fill')
-    expect(divider.length).toBeGreaterThan(0)
+    expect(rules.map((d) => [local(layout.widgets[d.id].name), d.rect[1]]).sort()).toEqual([['@00b86c', 2049], ['@0eaffc', 2049], ['@168ced', 1915], ['@f98003', 1915]])
+    for (const d of rules) expect(d.rect).toEqual(layout.widgets[d.id].rect)
+    // The divider (@0958ad, a vector line in hud_wires at 0.2 x the cradle's 1.1) at the case's x.
+    const { rects } = cornerStateRects(layout, s)
+    const notDrawn = new Set([...stat.skipped, ...stat.hidden].map((x) => x.id))
+    const dividerId = Object.keys(layout.widgets).find((id) => local(layout.widgets[id].name) === '@0958ad' && !notDrawn.has(id))!
+    const divider = stat.prims.find((p) => p.kind === 'fill' && Math.abs(p.rgba[3] - 0.22) < 1e-6)
+    if (divider?.kind !== 'fill') throw new Error('no divider drawn')
+    expect(divider.rgba.slice(0, 3)).toEqual([0.5529412, 0.7843137, 1])
+    expect(Math.abs(divider.pts[0] - rects[dividerId][0])).toBeLessThan(2)
   })
 
   it('draws "15" | "45" from the sheets at the digit cells, the glow copies in their own ink', () => {
-    expect(live.drawn.map((d) => [d.image, d.rect[0]])).toEqual([])
+    const cells = layout.cases.digits['ammo:2:2']
+    expect(live.drawn.map((d) => d.image)).toEqual(['b3bca237#1', 'b3bca237#5', '704476dd#1', '704476dd#5', 'b3bca237#4', 'b3bca237#5', '704476dd#4', '704476dd#5'])
+    for (const d of live.drawn) expect(cells[d.id].some((c) => c.every((v, i) => v === d.rect[i]))).toBe(true)
+    const glow = live.prims.find((p) => p.kind === 'image' && p.bitmap === 'b3bca237#1')
+    if (glow?.kind !== 'image') throw new Error('no glow copy drawn')
+    expect(glow.rgba[3]).toBeCloseTo(0.11, 6)
   })
 })
 
