@@ -208,7 +208,7 @@ let pending: Promise<void> | null = null
  * The file format this viewer draws (Go `weaponicons.ReticleScreensVersion`; keep the two equal). An
  * older file is the HUD set before its rebuild, which runs as a background job after an update.
  */
-export const RETICLE_SCREENS_VERSION = 10
+export const RETICLE_SCREENS_VERSION = 11
 /** How often an older file is fetched again while the HUD set rebuilds, and for how long at most. */
 const STALE_RETRY_MS = 5000
 const STALE_RETRY_LIMIT_MS = 15 * 60 * 1000

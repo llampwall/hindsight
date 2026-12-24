@@ -451,11 +451,12 @@ func buildReticleScreens(ctx context.Context, ix *tagIndex, out string) (written
 // and its bitmaps), 8 each weapon's live error fields (ErrorDecel, FiringPenalty, CrouchedPenalty),
 // 9 the HUD wires screen 7f222033 in Hud (and its bitmaps 11a040bc, 707fe9a9), 10 each weapon's
 // sight ADS fraction fields (AdsEnabled, AdsCurve, AdsCurveClamp) and aim assist flags, for the
-// reticle cones' zoom divisor;
+// reticle cones' zoom divisor, 11 a template's later instances as their own elements (ids
+// "<screen>:<local>/<n>": the Stalker's four chevrons);
 // an older file (a file without it reads 0)
 // is rebuilt once. The viewer's RETICLE_SCREENS_VERSION (web reticleScreens.ts) must equal it: a page
 // that receives an older file fetches it again until the rebuilt one arrives.
-const ReticleScreensVersion = 10
+const ReticleScreensVersion = 11
 
 // hudScreens are the player HUD's screens served whole in Hud: the shield bar screen `cusc 9299c419`
 // (its data context `shieldbardc`; infinite-library docs/research/hud-shield-screen.md), and the
@@ -699,21 +700,31 @@ func cuiSpecOf(t himap.CuiTree, screens map[uint32]himap.CuiScreen, tables []him
 		}
 		return v
 	}
-	// keyOf maps a screen's own ids to the top screen's namespace (its first instance).
-	keyOf := map[uint32]uint64{}
-	for _, in := range t.Instances {
-		if _, ok := keyOf[in.Screen]; !ok {
-			keyOf[in.Screen] = in.Key
-		}
+	// instancesOf lists each screen's instances in tree order, and ordinal is an instance's place
+	// among its screen's (0 the first). A template can be placed more than once: the Stalker's hip
+	// screen 98d726d4 places bf243f01 four times under the reticle body (keys 483109bf74961363,
+	// 44a1af52d12014f9, 44f868bf0cda237a, 4bfcd17d9596be8a; `libtool cui 98d726d4`), one chevron
+	// each at 225, -45, 135 and 45 degrees.
+	instancesOf := map[uint32][]int{}
+	ordinal := make([]int, len(t.Instances))
+	for i, in := range t.Instances {
+		ordinal[i] = len(instancesOf[in.Screen])
+		instancesOf[in.Screen] = append(instancesOf[in.Screen], i)
 	}
-	// id names an element by its defining screen and its id in that screen's own namespace; an
-	// id that names no element prints as its raw value.
+	// id names an element by its defining screen and its id in that screen's own namespace, and
+	// an element of a screen's later instance with "/<n>" after it (n = 2 for the second): every
+	// instance has its own elements, and named alike they were one element in the viewer, so the
+	// Stalker drew one chevron of four. An id that names no element prints as its raw value.
 	id := func(v uint64) string {
 		if v == 0 {
 			return ""
 		}
 		if nd, ok := t.Node(v); ok {
-			return fmt.Sprintf("%08x:%016x", nd.Screen, t.Local(nd))
+			s := fmt.Sprintf("%08x:%016x", nd.Screen, t.Local(nd))
+			if k := ordinal[nd.Instance]; k > 0 {
+				s += fmt.Sprintf("/%d", k+1)
+			}
+			return s
 		}
 		return fmt.Sprintf("%016x", v)
 	}
@@ -759,7 +770,7 @@ func cuiSpecOf(t himap.CuiTree, screens map[uint32]himap.CuiScreen, tables []him
 			setT(n(v.Name), n(v.Value))
 		}
 		for _, v := range p.ComponentPtrs {
-			setT(n(v.Name), id(v.Component^keyOf[nd.Screen]))
+			setT(n(v.Name), id(v.Component^t.Instances[nd.Instance].Key))
 		}
 		spec.Nodes = append(spec.Nodes, sn)
 	}
@@ -817,30 +828,39 @@ func cuiSpecOf(t himap.CuiTree, screens map[uint32]himap.CuiScreen, tables []him
 		ids = append(ids, sid)
 	}
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	// Each instance of a screen brings its bindings, expressions and states on its own elements. An
+	// overlay animation is the screen's, played by name: a later instance's tracks join the first
+	// instance's animation of that name, so playing it moves every instance.
 	for _, sid := range ids {
-		key, placed := keyOf[sid]
-		if !placed {
-			continue
-		}
 		s := screens[sid]
-		for _, b := range s.Bindings {
-			spec.Binds = append(spec.Binds, bind(b, key, sid))
-		}
-		for _, e := range s.Expressions {
-			spec.Exprs = append(spec.Exprs, cuiSpecExpr{ID: id(e.ID ^ key), Text: e.Text})
-		}
-		for _, g := range s.StateGroups {
-			ctx := ""
-			if g.ContextID != 0 {
-				ctx = id(g.ContextID ^ key)
+		first := len(spec.Anims)
+		for k, inst := range instancesOf[sid] {
+			key := t.Instances[inst].Key
+			for _, b := range s.Bindings {
+				spec.Binds = append(spec.Binds, bind(b, key, sid))
 			}
-			for _, st := range g.States {
-				spec.States = append(spec.States, cuiSpecState{Group: n(g.Name), Context: ctx, Trigger: bind(st.Trigger, key, sid), Anim: anim(st.Animation, key, sid)})
+			for _, e := range s.Expressions {
+				spec.Exprs = append(spec.Exprs, cuiSpecExpr{ID: id(e.ID ^ key), Text: e.Text})
 			}
-		}
-		if o, ok := himap.CuiOverlayFor(s); ok {
-			for _, a := range o.Animations {
-				spec.Anims = append(spec.Anims, anim(a, key, sid))
+			for _, g := range s.StateGroups {
+				ctx := ""
+				if g.ContextID != 0 {
+					ctx = id(g.ContextID ^ key)
+				}
+				for _, st := range g.States {
+					spec.States = append(spec.States, cuiSpecState{Group: n(g.Name), Context: ctx, Trigger: bind(st.Trigger, key, sid), Anim: anim(st.Animation, key, sid)})
+				}
+			}
+			o, ok := himap.CuiOverlayFor(s)
+			if !ok {
+				continue
+			}
+			for j, a := range o.Animations {
+				if k == 0 {
+					spec.Anims = append(spec.Anims, anim(a, key, sid))
+				} else {
+					spec.Anims[first+j].Tracks = append(spec.Anims[first+j].Tracks, anim(a, key, sid).Tracks...)
+				}
 			}
 		}
 	}

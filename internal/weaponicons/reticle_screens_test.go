@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/JGtm/halo-infinite-map-images/himap"
 	"github.com/JGtm/halo-infinite-map-images/library"
 )
 
@@ -94,6 +95,51 @@ func TestHipReticleZoomFieldsJSON(t *testing.T) {
 		if !strings.Contains(string(blob), k) {
 			t.Errorf("%s missing from %s", k, blob)
 		}
+	}
+}
+
+// A template placed twice (the Stalker's hip screen 98d726d4 places its chevron bf243f01 four
+// times) gives each instance its own elements, bindings and animation tracks: the first keeps the
+// plain "<screen>:<local>" id, the second "/2" after it. Named alike, the viewer kept one of them.
+func TestCuiSpecOfKeepsEveryInstance(t *testing.T) {
+	const top, chevron = 0xaaaa0001, 0xbbbb0002
+	const container, line, prop, anim = 0x10, 0x20, 0x1234, 0x77
+	screens := map[uint32]himap.CuiScreen{
+		top: {
+			Components: []himap.CuiComponent{{ID: container}},
+			Templates: []himap.CuiTemplate{
+				{InstanceID: 0x1000, Screen: himap.CuiTagRef{ID: chevron, Group: "cusc"}, ParentID: container},
+				{InstanceID: 0x2000, Screen: himap.CuiTagRef{ID: chevron, Group: "cusc"}, ParentID: container, ChildOrder: 1},
+			},
+		},
+		chevron: {
+			Components: []himap.CuiComponent{{ID: line}},
+			Bindings:   []himap.CuiBinding{{Flags: 1, SourceProperty: prop, TargetID: line, TargetProperty: prop}},
+			Overlays: []himap.CuiOverlay{{Animations: []himap.CuiAnimation{{Name: anim, Components: []himap.CuiAnimatedComponent{
+				{ID: line, Reals: []himap.CuiAnimatedProperty{{Name: prop, Keys: []himap.CuiKeyframe{{Duration: 100, Real: 1}}}}},
+			}}}}},
+		},
+	}
+	tree := himap.ExpandCuiScreen(top, func(id uint32) (himap.CuiScreen, bool) { s, ok := screens[id]; return s, ok })
+	spec := cuiSpecOf(tree, screens, nil)
+	first, second := "bbbb0002:0000000000000020", "bbbb0002:0000000000000020/2"
+	var nodes []string
+	for _, n := range spec.Nodes {
+		if n.Screen == "bbbb0002" {
+			nodes = append(nodes, n.ID)
+			if n.Parent != "aaaa0001:0000000000000010" {
+				t.Errorf("%s under %q", n.ID, n.Parent)
+			}
+		}
+	}
+	if len(nodes) != 2 || nodes[0] != first || nodes[1] != second {
+		t.Fatalf("chevron elements %v, want [%s %s]", nodes, first, second)
+	}
+	if len(spec.Binds) != 2 || spec.Binds[0].Target != first || spec.Binds[1].Target != second {
+		t.Fatalf("binds %+v", spec.Binds)
+	}
+	if len(spec.Anims) != 1 || len(spec.Anims[0].Tracks) != 2 || spec.Anims[0].Tracks[0].Node != first || spec.Anims[0].Tracks[1].Node != second {
+		t.Fatalf("anims %+v", spec.Anims)
 	}
 }
 
