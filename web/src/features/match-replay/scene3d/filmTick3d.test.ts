@@ -85,11 +85,19 @@ describe('filmTickDue', () => {
   })
 
   it('holds an unseen player on his off frame, and nobody on the frame a seek forces', () => {
-    expect(poseHeldOn(true, false, true, true)).toBe(true)
-    expect(poseHeldOn(true, false, true, false)).toBe(false)
-    expect(poseHeldOn(true, false, false, true)).toBe(false)
-    expect(poseHeldOn(true, true, true, true)).toBe(false)
-    expect(poseHeldOn(false, false, false, false)).toBe(true)
+    const tick = { tick: true, forced: false, moved: true }
+    expect(poseHeldOn(tick, true, true)).toBe(true)
+    expect(poseHeldOn(tick, true, false)).toBe(false)
+    expect(poseHeldOn(tick, false, true)).toBe(false)
+    expect(poseHeldOn({ ...tick, forced: true }, true, true)).toBe(false)
+  })
+
+  it('poses a player in view on every picture of a moving film, an unseen one on ticks only', () => {
+    const between = { tick: false, forced: false, moved: true }
+    expect(poseHeldOn(between, false, true)).toBe(false)
+    expect(poseHeldOn(between, true, false)).toBe(true)
+    // At rest his pose is the one he has.
+    expect(poseHeldOn({ ...between, moved: false }, false, false)).toBe(true)
   })
 })
 

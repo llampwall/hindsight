@@ -3,8 +3,8 @@
  * filmTick3d.ts — the film-rate tick decision of the screen's `render` (the two-rate frame,
  * phase 1: `replayScene3d`'s film-side work behind a tick of at most 60 a second).
  *
- * Every displayed frame redoes all the film-side work (the dynamic shadow pass, bone poses,
- * map motion) at display rate: on a 120-180 Hz screen that is 120-180 times a
+ * Every displayed frame would redo all the film-side work (the dynamic shadow pass, the bone poses of
+ * unseen players, map motion) at display rate: on a 120-180 Hz screen that is 120-180 times a
  * second of work whose input changed at the film's ~30 fps. The tick is the frame on which that
  * work runs. It runs when the film frame has moved since the last tick and the wall clock has
  * had a 60 Hz budget since it (the 1 ms slack in `FILM_TICK_MS` keeps a true 60 Hz display
@@ -103,11 +103,15 @@ export function filmTickDue(state: FilmTickState, frame: number, now: number, of
 }
 
 /**
- * poseHeldOn: does this screen frame keep a player's bones as they were (the half rate,
- * `replayScene3d.placeAvatars`)? Between ticks every pose is held. On a tick only an unseen player on
- * his off frame is, and never on a forced tick: after a seek his old bones belong to another moment,
- * the seek may bring him into view, and a paused film has no later tick to pose him.
+ * poseHeldOn: does this screen frame keep a player's bones as they were (`replayScene3d.placeAvatars`)?
+ * His place follows the film on every picture, so a player in view is posed on every picture too: limbs
+ * held under a moving body slide its planted foot along and put it back at the next pose. One unseen on
+ * the last two pictures is posed on ticks only, every other one of them (`offFrame`), and never held on a
+ * forced tick: after a seek his old bones belong to another moment, the seek may bring him into view, and
+ * a paused film has no later tick to pose him. `moved`: the film moved since the last picture; while it
+ * rests, a pose is the one he has.
  */
-export function poseHeldOn(tick: boolean, forced: boolean, unseenTwice: boolean, offFrame: boolean): boolean {
-  return !tick || (!forced && unseenTwice && offFrame)
+export function poseHeldOn(on: { tick: boolean; forced: boolean; moved: boolean }, unseenTwice: boolean, offFrame: boolean): boolean {
+  if (on.tick && on.forced) return false
+  return unseenTwice ? !on.tick || offFrame : !on.tick && !on.moved
 }
