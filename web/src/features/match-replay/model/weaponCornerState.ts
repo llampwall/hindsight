@@ -417,6 +417,14 @@ export function cornerPrims(layout: CornerLayout, s: WeaponCornerState, layer: C
     const k = stateTrack(w, ctx, prop, false)
     return k && k.length >= 2 && Number.isFinite(k[1]) ? k[1] : undefined
   }
+  // A two-tone quad's meter and edge filter after its instance's entered states, in every context: the
+  // solver's slot cases carry rectangles and opacities only, so the stowed fill `@3c4b57` took its rest
+  // meter 0.22 / edge 0.4 (mostly clear) where the inactive state `75380a` sets meter 1 / edge 0, the
+  // solid silhouette (Library hud-layout.md 5.4).
+  const stateMeter = (w: CornerWidget, ctx: CornerContext, prop: string): number | undefined => {
+    const k = stateTrack(w, slotCtx(w.instance) ?? ctx, prop, false)
+    return k && k.length >= 2 && Number.isFinite(k[1]) ? k[1] : undefined
+  }
 
   const chains = new Map<string, Chain>()
   const chainOf = (id: string, depth = 0): Chain => {
@@ -451,6 +459,18 @@ export function cornerPrims(layout: CornerLayout, s: WeaponCornerState, layer: C
     }
     chains.set(id, c)
     return c
+  }
+
+  // The blend a widget draws with: its own `prop_alpha_blend_mode`, else the nearest ancestor's (INFERRED
+  // inheritance, `shieldScreen.ts`). Only Additive (41) adds: the quad programs' Additiveness is 1 for
+  // mode 41 alone (0x1415872f2, CONFIRMED in `shieldScreen.ts`), and `prop_additive_blend` is not read
+  // for it, so the slot frame `@e1f4c9` (flag 1, no mode) alpha-blends, as the slot backdrop draws it.
+  const blendOf = (id: string): number => {
+    for (let at: string | undefined = id, depth = 0; at && layout.widgets[at] && depth < 64; at = layout.widgets[at].parent, depth++) {
+      const b = nodeOf(layout.widgets[at])?.r?.prop_alpha_blend_mode
+      if (b !== undefined) return b
+    }
+    return 0
   }
 
   const note = (list: CornerSkip[], id: string, w: CornerWidget, l: CornerLayer, reason: string) => { if (l === layer) list.push({ id, name: w.name, type: w.type, layer: l, reason }) }
@@ -504,8 +524,8 @@ export function cornerPrims(layout: CornerLayout, s: WeaponCornerState, layer: C
     if (!line && w.type !== 'fui_text_widget' && !(rect[2] > 0 && rect[3] > 0)) { note(hidden, id, w, l, 'collapsed in this case'); continue }
     const real = (_id: string, prop: string, fallback = defaultReal(prop)) => n.r?.[prop] ?? fallback
     const color = (_id: string, prop: string) => n.c?.[prop]
-    const blend = real(id, 'prop_alpha_blend_mode', 0)
-    const additive = blend === ALPHA_ADDITIVE || real(id, 'prop_additive_blend', 0) !== 0
+    const blend = blendOf(id)
+    const additive = blend === ALPHA_ADDITIVE
     const multiply = blend === ALPHA_MULTIPLY ? { multiply: true } : {}
     // A bound property that changes the picture and that the state cannot fill: an open binding.
     const openBind = layout.spec.binds.find((b) => w.node && b.target === w.node.split('/')[0] && !LAYOUT_PROPS.has(b.prop) && b.prop !== 'prop_visible' && b.prop !== 'prop_number_value' && b.prop !== 'prop_text_id' && resolve(w, c.ctx, b.prop)?.open)
@@ -531,9 +551,13 @@ export function cornerPrims(layout: CornerLayout, s: WeaponCornerState, layer: C
         ...multiply,
       }
       const rgba: Argb = [c.ink[1], c.ink[2], c.ink[3], quadAlpha(c.ink[0] * c.op)]
+      // An unset color is opaque white and an unset current meter 1 (the two-tone constructor
+      // 0x141577640; Library hud-wires.md "The color formula", CONFIRMED).
       const rgbaOf = (k: Argb | undefined): Argb => (k ? [k[1], k[2], k[3], k[0]] : [1, 1, 1, 1])
       if (w.type === 'fui_two_tone_gradient_quad_widget') {
-        image(id, bitmap, frame, rect, rgba, additive, { ...look, twoTone: { left: rgbaOf(color(id, 'prop_color_left')), right: rgbaOf(color(id, 'prop_color_right')), meter: real(id, 'prop_current_meter_value', 0), edge: real(id, 'prop_edge_filter_amount', 0) } })
+        const meter = stateMeter(w, c.ctx, 'prop_current_meter_value') ?? real(id, 'prop_current_meter_value', 1)
+        const edge = stateMeter(w, c.ctx, 'prop_edge_filter_amount') ?? real(id, 'prop_edge_filter_amount', 0)
+        image(id, bitmap, frame, rect, rgba, additive, { ...look, twoTone: { left: rgbaOf(color(id, 'prop_color_left')), right: rgbaOf(color(id, 'prop_color_right')), meter, edge } })
       } else if (w.type === 'fui_meter_two_tone_quad_widget') {
         image(id, bitmap, frame, rect, rgba, additive, { ...look, meter: { left: rgbaOf(color(id, 'prop_color_left')), right: rgbaOf(color(id, 'prop_color_right')), value: real(id, 'prop_meter_value_current', 0) } })
       } else image(id, bitmap, frame, rect, rgba, additive, look)
@@ -558,12 +582,9 @@ export function cornerPrims(layout: CornerLayout, s: WeaponCornerState, layer: C
 
   if (layer === 'live') {
     for (const g of digits?.glyphs ?? []) {
-      const w = layout.widgets[g.widget]
       const c = chainOf(g.widget)
       if (c.hidden || c.stateHides || (c.ctx === 'stowed' && s.stowed && !slotCase) || g.image < 0) continue
-      const n = nodeOf(w)
-      const blend = n?.r?.prop_alpha_blend_mode ?? 0
-      const additive = blend === ALPHA_ADDITIVE || (n?.r?.prop_additive_blend ?? 0) !== 0
+      const additive = blendOf(g.widget) === ALPHA_ADDITIVE
       image(g.widget, g.bitmap, g.image, g.cell, [c.ink[1], c.ink[2], c.ink[3], quadAlpha(c.ink[0] * c.op * g.opacity)], additive)
     }
     if (s.ammo && !digits) skipped.push({ id: 'digits', name: 'ammo digits', type: 'fui_numeric_display', layer: 'live', reason: `no ammo case for "${s.ammo.magazine}" | "${s.ammo.reserve ?? ''}"` })

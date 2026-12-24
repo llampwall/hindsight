@@ -12,10 +12,11 @@
  * The HUD Opacity is the painter's `alpha`. No new WebGL program: `paintWeaponCorner` warps with the
  * HUD warp program the load already warmed.
  *
- * The slot backdrop goes into the 3D scene in linear light as before (`hudLight('corner', ...)`):
- * its cover and light come from `paintCornerBackdrop` at the record's slot rectangles, laid over the
- * static canvas (the same warped box). Both are CPU canvases painted at warp time, so the draw
- * thread's copy (`drawClient.light`, `createImageBitmap`) reads pixels that are already theirs.
+ * The slot glass is the record's own (the slot template's four quads, `cornerPrims`); the DOM corner's
+ * slot backdrop (`paintCornerBackdrop`) is the same four quads and is not laid again here (laid twice,
+ * the glass read as a bright gradient). The covers and lights go into the 3D scene in linear light
+ * (`hudLight('corner', ...)`). All are CPU canvases painted at warp time, so the draw thread's copy
+ * (`drawClient.light`, `createImageBitmap`) reads pixels that are already theirs.
  *
  * For the theater tool, invisible boxes carry `data-hud-weapon`, `data-hud-ammo` and
  * `data-hud-corner` at the warped boxes of the held icon, the ammo digits and the whole corner.
@@ -23,12 +24,11 @@
 import { type RefObject, useEffect, useRef } from 'react'
 import { servedHudWarp, servedHudWarps, onServedHudWarps, type HudWarp } from '../model/hudWarp'
 import { servedCornerLayout } from '../model/reticleScreens'
-import { cornerCase, type CornerLayout, type CornerRect, warpedBox } from '../model/weaponCornerLayout'
-import { type CornerHudReading, type CornerStateInputs, cornerLayoutState, cornerLiveKey, cornerPrims, cornerStaticKey, weaponCornerState, type WeaponCornerState } from '../model/weaponCornerState'
+import { type CornerLayout, type CornerRect, warpedBox } from '../model/weaponCornerLayout'
+import { type CornerHudReading, type CornerStateInputs, cornerLiveKey, cornerPrims, cornerStaticKey, weaponCornerState, type WeaponCornerState } from '../model/weaponCornerState'
 import { reticleImage, reticleImagesGen } from './reticleImages'
-import { servedSlotLayers } from './slotBackdropPaint'
 import { CPU_2D } from './hudWarpPaint'
-import { type CornerArt, type CornerBackdrop, cornerFlatRegion, paintCornerBackdrop, paintWeaponCorner, warpedRegionBox } from './weaponCornerPaint'
+import { type CornerArt, cornerFlatRegion, paintWeaponCorner, warpedRegionBox } from './weaponCornerPaint'
 
 /** The switch: `'1'` draws this corner, anything else the DOM corner (the default). */
 export const WEAPON_CORNER_V2_KEY = 'it3d.weaponCornerV2'
@@ -59,7 +59,7 @@ export interface WeaponCornerProps {
 }
 
 /** What the last paint of each layer drew from: null forces a repaint. */
-interface Painted { view: string | null; static: string | null; live: string | null; backdrop: string | null }
+interface Painted { view: string | null; static: string | null; live: string | null }
 
 /** The box (CSS px of the view) of a canvas rectangle through the warp. */
 function cssBox(r: CornerRect, warp: HudWarp, vw: number, vh: number): { left: number; top: number; width: number; height: number } {
@@ -97,13 +97,12 @@ export function WeaponCorner3d({ reading, inputs, hudAlpha, sceneRef, layout: la
   const weaponBoxRef = useRef<HTMLDivElement | null>(null)
   const ammoBoxRef = useRef<HTMLDivElement | null>(null)
   const cornerBoxRef = useRef<HTMLDivElement | null>(null)
-  const painted = useRef<Painted>({ view: null, static: null, live: null, backdrop: null })
+  const painted = useRef<Painted>({ view: null, static: null, live: null })
   const identity = useRef<{ warps: unknown; layout: unknown }>({ warps: undefined, layout: undefined })
   const retry = useRef<ReturnType<typeof setTimeout> | null>(null)
   const paintRef = useRef<() => void>(() => {})
   /** Each layer's warped light, and the slot's composed light and cover (all the warped box's size). */
   const lightsRef = useRef<{ static: HTMLCanvasElement; live: HTMLCanvasElement; light: HTMLCanvasElement; cover: HTMLCanvasElement } | null>(null)
-  const backdropRef = useRef<CornerBackdrop | null>(null)
 
   paintRef.current = () => {
     if (retry.current) { clearTimeout(retry.current); retry.current = null }
@@ -119,8 +118,7 @@ export function WeaponCorner3d({ reading, inputs, hudAlpha, sceneRef, layout: la
     if (!layout || !state || !warp || !region || !box) {
       for (const c of [sc, lc]) { c.width = 0; c.height = 0 }
       if (painted.current.view !== null) sceneRef?.current?.hudLight('corner', null, null, 0)
-      painted.current = { view: null, static: null, live: null, backdrop: null }
-      backdropRef.current = null
+      painted.current = { view: null, static: null, live: null }
       return
     }
     // The view: its size, pixel ratio, alpha, the served warps and record, and the bitmaps as loaded.
@@ -128,15 +126,15 @@ export function WeaponCorner3d({ reading, inputs, hudAlpha, sceneRef, layout: la
     const same = identity.current.warps === warps && identity.current.layout === layout
     identity.current = { warps, layout }
     const view = JSON.stringify([vw, vh, dpr, hudAlpha, reticleImagesGen()])
-    if (!same || painted.current.view !== view) painted.current = { view, static: null, live: null, backdrop: null }
+    if (!same || painted.current.view !== view) painted.current = { view, static: null, live: null }
     const place = (c: HTMLCanvasElement) => {
       if (c.width !== box.w) c.width = box.w
       if (c.height !== box.h) c.height = box.h
       Object.assign(c.style, { left: `${box.x / dpr}px`, top: `${box.y / dpr}px`, width: `${box.w / dpr}px`, height: `${box.h / dpr}px` })
     }
     // With the 3D view, the corner composites there as the game's UI surface (as the shield screen
-    // does): its covering layers (slot backdrop, static, live) laid on the scene, then its additive
-    // light (the rules, the held weapon's line art, the slot glass) added over them in linear light,
+    // does): its covering layers (static, live) laid on the scene, then its additive light (the
+    // rules, the held weapon's line art, the slot glass's sheen) added over them in linear light,
     // so the page canvases are hidden and painted at alpha 1 (the slot's gain is the HUD Opacity).
     // Without it the canvases show at the HUD Opacity, each with its light added on top.
     const scene = sceneRef?.current ?? null
@@ -167,21 +165,9 @@ export function WeaponCorner3d({ reading, inputs, hudAlpha, sceneRef, layout: la
     if (liveNew) { paintLayer(lc, lights.live, 'live'); painted.current.live = lk }
     if (staticNew || liveNew) placeBoxes(layout, state, warp, vw, vh, region)
     for (const c of [sc, lc]) c.style.visibility = scene ? 'hidden' : 'visible'
-    // The slot backdrop: its slots' rectangles and fill follow the abilities case.
-    const ls = cornerLayoutState(state)
-    const bk = JSON.stringify([cornerCase(ls).abilities, ls.grenadeFilled, ls.equipmentFilled])
-    let backdropNew = false
-    if (painted.current.backdrop !== bk) {
-      const layers = servedSlotLayers()
-      // Not served yet (the slot screen's bitmaps still loading): none laid; look again shortly.
-      if (!layers) { backdropRef.current = null; retry.current = setTimeout(() => paintRef.current(), 1000) }
-      else { backdropRef.current = paintCornerBackdrop(layout, state, layers, warp, vw, vh, dpr); painted.current.backdrop = bk }
-      backdropNew = true
-    }
-    if (!scene || !(staticNew || liveNew || backdropNew)) return
-    // One slot, one cover and one light, all the size of the warped box: the backdrop's, then the
-    // static and live layers' (covers laid in that order; lights summed).
-    const bd = backdropRef.current
+    if (!scene || !(staticNew || liveNew)) return
+    // One slot, one cover and one light, all the size of the warped box: the static and live layers'
+    // (covers laid in that order; lights summed).
     const compose = (out: HTMLCanvasElement, parts: (HTMLCanvasElement | null | undefined)[], op: GlobalCompositeOperation) => {
       if (out.width !== box.w) out.width = box.w
       if (out.height !== box.h) out.height = box.h
@@ -194,8 +180,8 @@ export function WeaponCorner3d({ reading, inputs, hudAlpha, sceneRef, layout: la
       for (const p of parts) if (p && p.width > 0 && p.height > 0) g.drawImage(p, 0, 0, box.w, box.h)
       g.globalCompositeOperation = 'source-over'
     }
-    compose(lights.cover, [bd?.cover, sc, lc], 'source-over')
-    compose(lights.light, [bd?.light, lights.static, lights.live], 'lighter')
+    compose(lights.cover, [sc, lc], 'source-over')
+    compose(lights.light, [lights.static, lights.live], 'lighter')
     scene.hudLight('corner', lights.light, sc, hudAlpha, lights.cover)
   }
 
