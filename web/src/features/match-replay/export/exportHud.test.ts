@@ -327,7 +327,7 @@ describe('createExportHud', () => {
   })
 
   it("paints the viewpoint's team's ping lines in the feed (readPingFeed), not the other team's", async () => {
-    const pinged = { ...doc(), pings: [{ event: true, t: 90, pinger: 1, enemy: true }, { event: true, t: 92, pinger: 2, enemy: true }] } as unknown as ReturnType<typeof doc>
+    const pinged = { ...doc(), pings: [{ event: true, t: 90, pinger: 1, enemy: true, text: 0xfa73402f }, { event: true, t: 92, pinger: 2, enemy: true, text: 0xfa73402f }] } as unknown as ReturnType<typeof doc>
     const hud = await createExportHud(pinged, 'A', [], null, null, 'en')
     const rec = callRecorder()
     hud(rec.ctx, VIEW, 100)
