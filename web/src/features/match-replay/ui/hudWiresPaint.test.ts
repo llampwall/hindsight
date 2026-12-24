@@ -10,6 +10,8 @@ vi.mock('./reticleImages', () => ({ ensureReticleImages: () => Promise.resolve()
 vi.mock('./hudWarpPaint', () => ({ CPU_2D: {}, paintWarped: vi.fn() }))
 vi.mock('../model/hudWires', async (importOriginal) => ({ ...(await importOriginal<object>()), rasterizeWires: vi.fn(() => 1) }))
 
+import { setServedHudWarps } from '../model/hudWarp'
+import { SERVED_HUD_WARPS } from '../model/hudWarp.testdata'
 import { HUD_WIRES_GROUPS, rasterizeWires } from '../model/hudWires'
 import { paintWarped } from './hudWarpPaint'
 import { hudWiresCanvas, hudWiresKey, prepareHudWires, resetHudWiresForTests } from './hudWiresPaint'
@@ -21,6 +23,7 @@ let getContext: typeof HTMLCanvasElement.prototype.getContext
 
 beforeEach(() => {
   served.part = { nodes: [] }
+  setServedHudWarps(SERVED_HUD_WARPS)
   resetHudWiresForTests(MESHES)
   vi.mocked(rasterizeWires).mockClear()
   vi.mocked(paintWarped).mockClear()
@@ -31,7 +34,7 @@ beforeEach(() => {
     putImageData: () => {},
   })) as unknown as typeof HTMLCanvasElement.prototype.getContext
 })
-afterEach(() => { HTMLCanvasElement.prototype.getContext = getContext })
+afterEach(() => { HTMLCanvasElement.prototype.getContext = getContext; setServedHudWarps(null) })
 
 it('the key names the view size and the device pixel ratio', () => {
   expect(hudWiresKey(1280, 720, 1)).toBe('1280x720@1')
@@ -68,4 +71,15 @@ it('a set that serves no wires gives null, without rejecting', async () => {
   await expect(prepareHudWires(1280, 720, 1)).resolves.toBeNull()
   await expect(prepareHudWires(0, 720, 1)).resolves.toBeNull()
   expect(hudWiresCanvas(1280, 720, 1)).toBeNull()
+})
+
+it('without the served warp (an old HUD set) no canvas is made, and a later call makes it', async () => {
+  setServedHudWarps(null)
+  await expect(prepareHudWires(1280, 720, 1)).resolves.toBeNull()
+  expect(paintWarped).not.toHaveBeenCalled()
+  expect(hudWiresCanvas(1280, 720, 1)).toBeNull()
+  setServedHudWarps(SERVED_HUD_WARPS)
+  const a = await prepareHudWires(1280, 720, 1)
+  expect(a).not.toBeNull()
+  expect(vi.mocked(paintWarped).mock.calls[0]![3]).toMatchObject({ name: 'e2d732b0' })
 })

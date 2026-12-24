@@ -311,7 +311,7 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
         const quadBitmap = images.get(SHIELD_QUAD_URL)
         if (quadBitmap) {
           // THE GAME'S SHIELD SCREEN, the same paint as the live HUD's `ShieldScreen3d`
-          // (`paintShieldScreen`, bent by `HUD_WARP_SHIELD`, its light by `paintShieldLight`),
+          // (`paintShieldScreen`, bent by its served warp, its light by `paintShieldLight`),
           // composited into the frame as the 3D view's HUD pass composites it (`exportShieldScreen`).
           const stateAgeMs = frameToMs(frame, doc) - frameToMs(ath.shieldState.since, doc)
           exportShieldScreen(ctx, { w, h }, {

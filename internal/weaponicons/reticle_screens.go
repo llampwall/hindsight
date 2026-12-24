@@ -126,6 +126,9 @@ type ReticleScreens struct {
 	// BitmapSizes are each Bitmaps entry's own size [w, h], for a quad that sets none (it draws at
 	// its bitmap's size, and a stack lays it out at that size: the S7's zoom tabs).
 	BitmapSizes map[string][2]int `json:"bitmapSizes,omitempty"`
+	// Warps are the HUD globals' `warp params[]` entries (`uihg 0000397e`, hud_warp.go) by name as 8
+	// hex digits: the ellipsoid each screen's `warpdataname` bends it through.
+	Warps map[string]HudWarpParams `json:"warps"`
 	// stringLists are the `uslg` tags the screens name, gathered while reading them.
 	stringLists map[uint32]bool
 }
@@ -373,6 +376,9 @@ func buildReticleScreens(ctx context.Context, ix *tagIndex, out string) (written
 		}
 		r.Hud[fmt.Sprintf("%08x", id)] = part
 	}
+	if r.Warps, err = readHudWarpsFrom(extract); err != nil {
+		return 0, 0, err
+	}
 	// The bitmaps the screens draw (textured and two-tone quads), as decoded; the kill burst is
 	// written by buildReticleKillBurst.
 	parts := []ReticleSpecPart{r.Template}
@@ -451,11 +457,11 @@ func buildReticleScreens(ctx context.Context, ix *tagIndex, out string) (written
 // and its bitmaps), 8 each weapon's live error fields (ErrorDecel, FiringPenalty, CrouchedPenalty),
 // 9 the HUD wires screen 7f222033 in Hud (and its bitmaps 11a040bc, 707fe9a9), 10 each weapon's
 // sight ADS fraction fields (AdsEnabled, AdsCurve, AdsCurveClamp) and aim assist flags, for the
-// reticle cones' zoom divisor;
+// reticle cones' zoom divisor, 11 the HUD globals' warp entries (Warps);
 // an older file (a file without it reads 0)
 // is rebuilt once. The viewer's RETICLE_SCREENS_VERSION (web reticleScreens.ts) must equal it: a page
 // that receives an older file fetches it again until the rebuilt one arrives.
-const ReticleScreensVersion = 10
+const ReticleScreensVersion = 11
 
 // hudScreens are the player HUD's screens served whole in Hud: the shield bar screen `cusc 9299c419`
 // (its data context `shieldbardc`; infinite-library docs/research/hud-shield-screen.md), and the

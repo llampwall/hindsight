@@ -24,6 +24,7 @@
  */
 import { GAME_FOV_DEFAULT, verticalFovOf } from './fovLogic'
 import { hudOpacityContext } from './hudOpacity'
+import { setServedHudWarps, type ServedHudWarp } from './hudWarp'
 
 /**
  * A mapping function as the HUD set writes it (Go `library.MappingFunction`): type (0 identity, 1
@@ -113,6 +114,8 @@ export interface ReticleScreens {
   strings?: Record<string, string>
   /** The HUD's own screens read whole (the shield bar's `9299c419`), by screen id; absent before format 6. */
   hud?: Record<string, SpecPart>
+  /** The HUD globals' warp entries (`uihg 0000397e` warp params) by name; absent before format 11. */
+  warps?: Record<string, ServedHudWarp>
 }
 
 /** The hit tick's life on screen: uihg 0000397e `hit tick persist time`, 0.25 s. */
@@ -191,6 +194,8 @@ export function onReticleScreens(cb: () => void): () => void {
 export function setReticleScreens(data: ReticleScreens | null): void {
   served = data
   screenCache = new Map()
+  // The HUD warps the screens bend through (absent from a file before format 11: no warp yet).
+  setServedHudWarps(data?.warps ?? null)
   for (const cb of servedListeners) cb()
 }
 
@@ -207,8 +212,9 @@ let pending: Promise<void> | null = null
 /**
  * The file format this viewer draws (Go `weaponicons.ReticleScreensVersion`; keep the two equal). An
  * older file is the HUD set before its rebuild, which runs as a background job after an update.
+ * 11 adds the HUD globals' warp entries (`warps`, hudWarp.ts `servedHudWarp`).
  */
-export const RETICLE_SCREENS_VERSION = 10
+export const RETICLE_SCREENS_VERSION = 11
 /** How often an older file is fetched again while the HUD set rebuilds, and for how long at most. */
 const STALE_RETRY_MS = 5000
 const STALE_RETRY_LIMIT_MS = 15 * 60 * 1000
