@@ -27,6 +27,7 @@ export const CARRIED = [
   'cui_layout_states.go',
   'cui_warp.go',
   'cui_layout_test.go',
+  'cui_layout_instance_test.go',
   'cui_warp_test.go',
 ]
 

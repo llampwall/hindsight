@@ -44,6 +44,19 @@ import (
 )
 
 // CuiLayoutOptions is what SolveCuiLayout needs besides the expanded tree and its screens.
+//
+// Instance scope: a template placed more than once (the weapon corner's slot screen three times)
+// repeats its local ids, so an unprefixed input applies to every instance at once. Any entry of
+// States, Sets and Sprites, and any key of Items and Texts, may instead start with
+// "<instance>/", applying it only to the elements of that hosted instance and of the instances
+// placed inside it: "d2bd2d/75380a" (States), "9c5dc4/ae9f62.prop_visible=0" (Sets),
+// "6c839d/d2ecc0" (an Items or Texts key). <instance> is the instance root's composed id as the
+// records carry it (CuiLayoutRecord.Instance, 6 hex digits, or the root's 16-digit record id),
+// its id in the placing screen's numbering (the id that screen's bindings target), or the
+// root's component name; CuiLayoutInstances lists them. A prefixed input wins over an
+// unprefixed one for its instance (it is applied after; for Items and Texts the nearest
+// instance's entry is taken). A prefix that names no hosted instance is an error that lists
+// them.
 type CuiLayoutOptions struct {
 	// CanvasW and CanvasH are the layout canvas: 3840 x 2160 for a Res4k screen
 	// (CuiScreen.LayoutType CuiLayoutRes4k), 1920 x 1080 for Res1080p.
@@ -89,7 +102,11 @@ func SolveCuiLayout(t CuiTree, screens map[uint32]CuiScreen, o CuiLayoutOptions)
 	t.Nodes = cuiLayoutCloneNodes(t.Nodes)
 	var out CuiLayout
 	if len(o.States) > 0 {
-		out.StatesFound = cuiApplyLayoutStates(&t, screens, o.States)
+		found, err := cuiApplyLayoutStates(&t, screens, o.States)
+		out.StatesFound = found
+		if err != nil {
+			return out, err
+		}
 		if len(out.StatesFound) == 0 {
 			return out, fmt.Errorf("-state: none of %v in this tree (list with -states)", o.States)
 		}
@@ -100,7 +117,19 @@ func SolveCuiLayout(t CuiTree, screens map[uint32]CuiScreen, o CuiLayoutOptions)
 	if err := cuiApplyLayoutSprites(&t, o.Sprites); err != nil {
 		return out, err
 	}
-	in := cuiLayoutInputs{BitmapSize: o.BitmapSize, BitmapCount: o.BitmapCount, Items: o.Items, Texts: o.Texts, Font: o.Font}
+	items, instItems, err := cuiLayoutScopeMap(&t, o.Items)
+	if err != nil {
+		return out, fmt.Errorf("-items %w", err)
+	}
+	texts, instTexts, err := cuiLayoutScopeMap(&t, o.Texts)
+	if err != nil {
+		return out, fmt.Errorf("-text %w", err)
+	}
+	in := cuiLayoutInputs{BitmapSize: o.BitmapSize, BitmapCount: o.BitmapCount, Items: items, Texts: texts, Font: o.Font,
+		instItems: instItems, instTexts: instTexts, instIDs: map[int]string{}}
+	for _, r := range CuiLayoutInstances(t) {
+		in.instIDs[r.Index] = r.ID
+	}
 	root := cuiSolveLayout(cuiLayoutBoxes(t, in, cuiLayoutBound(t, screens)), o.CanvasW, o.CanvasH)
 	out.Records = cuiLayoutRecordsOf(root)
 	return out, nil
@@ -341,6 +370,39 @@ type cuiLayoutInputs struct {
 	Items       map[string]int    // list local id -> item count
 	Texts       map[string]string // text local id -> the string shown
 	Font        func(typeface uint32) (*CuiLayoutFont, bool)
+	// instItems and instTexts are the instance-prefixed entries, by instance index then local id;
+	// instIDs each hosted instance's composed root id (CuiLayoutRecord.Instance).
+	instItems map[int]map[string]int
+	instTexts map[int]map[string]string
+	instIDs   map[int]string
+}
+
+// forNode is in with the nearest instance's prefixed item count and string for element nd (local
+// id local) in place of the unprefixed ones; in itself when nothing is prefixed.
+func (in cuiLayoutInputs) forNode(t *CuiTree, nd CuiNode, local string) cuiLayoutInputs {
+	if len(in.instItems) == 0 && len(in.instTexts) == 0 {
+		return in
+	}
+	out := in
+	if v, ok := cuiLayoutNearest(t, nd.Instance, in.instItems, local); ok {
+		m := map[string]int{local: v}
+		for k, x := range in.Items {
+			if k != local {
+				m[k] = x
+			}
+		}
+		out.Items = m
+	}
+	if v, ok := cuiLayoutNearest(t, nd.Instance, in.instTexts, local); ok {
+		m := map[string]string{local: v}
+		for k, x := range in.Texts {
+			if k != local {
+				m[k] = x
+			}
+		}
+		out.Texts = m
+	}
+	return out
 }
 
 // cuiLayoutTaken is what a bound property was taken as, and why.
@@ -389,16 +451,18 @@ func cuiLayoutBoxes(t CuiTree, in cuiLayoutInputs, bound map[uint64][]string) []
 			name := fmt.Sprintf("%s @%s [%08x]", n(nd.Name), local, nd.Screen)
 			b := cuiLayoutBoxOf(typ, name, nd.Props, in.BitmapSize)
 			b.Bound = bound[nd.ID]
+			inN := in.forNode(&t, nd, local)
 			switch {
 			case typ == "fui_numeric_display":
-				cuiLayoutNumericMeasure(b, local, nd.Props, in)
+				cuiLayoutNumericMeasure(b, local, nd.Props, inN)
 			case cuiIsLayoutText(typ):
-				cuiLayoutTextMeasure(b, local, nd.Props, in)
+				cuiLayoutTextMeasure(b, local, nd.Props, inN)
 			}
-			b.Meta = cuiLayoutMetaOf(nd, local, b, in)
+			b.Meta = cuiLayoutMetaOf(nd, local, b, inN)
+			b.Meta.Instance = in.instIDs[nd.Instance]
 			b.Children = build(nd.ID)
 			if typ == "viewonlylistwidget" {
-				cuiLayoutListItems(b, local, nd.Props, in)
+				cuiLayoutListItems(b, local, nd.Props, inN)
 			}
 			out = append(out, b)
 		}
@@ -593,15 +657,16 @@ func cuiLayoutRule(b *cuiLayoutBox, parentKind cuiLayoutKind, parentOrient int) 
 
 // cuiLayoutMeta is what a record says about an element besides its rectangle.
 type cuiLayoutMeta struct {
-	ID      string
-	Local   string
-	Node    string
-	Screen  string
-	Anchor  CuiLayoutAnchor
-	Opacity float64
-	Text    *CuiLayoutText
-	Bitmap  *CuiLayoutBitmap
-	Bound   []CuiLayoutBound
+	ID       string
+	Instance string // the hosted instance's composed root id ("" at the top level)
+	Local    string
+	Node     string
+	Screen   string
+	Anchor   CuiLayoutAnchor
+	Opacity  float64
+	Text     *CuiLayoutText
+	Bitmap   *CuiLayoutBitmap
+	Bound    []CuiLayoutBound
 }
 
 // CuiLayoutAnchor is where an element sits in its parent's room (0 start, 0.5 center, 1 end, -1
@@ -753,6 +818,10 @@ type CuiLayoutRecord struct {
 	Node string `json:"node,omitempty"`
 	// Screen is the defining screen's GlobalID (8 hex digits).
 	Screen string `json:"screen,omitempty"`
+	// Instance is the hosted screen instance the element belongs to (the nearest one), named by
+	// its root's composed id (6 hex digits, CuiLayoutInstance.ID; what an "<instance>/" input
+	// prefix takes); "" for an element of the top screen.
+	Instance string `json:"instance,omitempty"`
 	// Type is the widget type; Name the element's display name ("<node> @<local> [<screen>]",
 	// with " item n" on a list's item copies).
 	Type string `json:"type"`
@@ -765,8 +834,13 @@ type CuiLayoutRecord struct {
 	Rect [4]float64 `json:"rect"`
 	// Anchor is its alignment in its parent's room and its scale pivot.
 	Anchor CuiLayoutAnchor `json:"anchor"`
-	// Opacity is prop_opacity (1 when unset).
+	// Opacity is prop_opacity (1 when unset), after states and pinned values.
 	Opacity float64 `json:"opacity"`
+	// SettledOpacity is the opacity the element is drawn at: its own Opacity times every
+	// ancestor's, and 0 when it or an ancestor is hidden (prop_visible 0). Not clamped: a product
+	// above 1 is kept as authored (the slot roots' 1.1). The stowed weapon's state sets its slot
+	// root to 0.75, so every element of that slot settles at 0.75 x its own.
+	SettledOpacity float64 `json:"settledOpacity"`
 	// Text is a text or numeric display's face and string.
 	Text *CuiLayoutText `json:"text,omitempty"`
 	// Bitmap is what a quad draws.
@@ -785,22 +859,26 @@ type CuiLayoutRecord struct {
 
 // cuiLayoutRecordsOf converts a solved tree to records (the canvas root itself is left out).
 func cuiLayoutRecordsOf(root *cuiLayoutBox) []CuiLayoutRecord {
-	var conv func(b *cuiLayoutBox, parent string, pk cuiLayoutKind, po int) CuiLayoutRecord
-	conv = func(b *cuiLayoutBox, parent string, pk cuiLayoutKind, po int) CuiLayoutRecord {
+	var conv func(b *cuiLayoutBox, parent string, pk cuiLayoutKind, po int, parentOpacity float64) CuiLayoutRecord
+	conv = func(b *cuiLayoutBox, parent string, pk cuiLayoutKind, po int, parentOpacity float64) CuiLayoutRecord {
 		m := b.Meta
-		j := CuiLayoutRecord{ID: m.ID, Parent: parent, Local: m.Local, Node: m.Node, Screen: m.Screen,
+		settled := parentOpacity * m.Opacity
+		if b.Hidden {
+			settled = 0
+		}
+		j := CuiLayoutRecord{ID: m.ID, Parent: parent, Local: m.Local, Node: m.Node, Screen: m.Screen, Instance: m.Instance,
 			Type: b.Type, Name: b.Name, Container: b.Kind != cuiLayoutLeaf, Collapsed: b.Collapsed,
-			Anchor: m.Anchor, Opacity: m.Opacity, Text: m.Text, Bitmap: m.Bitmap, Numeric: b.Numeric, Bound: m.Bound,
+			Anchor: m.Anchor, Opacity: m.Opacity, SettledOpacity: settled, Text: m.Text, Bitmap: m.Bitmap, Numeric: b.Numeric, Bound: m.Bound,
 			TakenAs: b.Taken, Rule: cuiLayoutRule(b, pk, po),
 			Rect: [4]float64{b.AX, b.AY, b.AW, b.AH}}
 		for _, c := range b.Children {
-			j.Children = append(j.Children, conv(c, m.ID, b.Kind, b.Orientation))
+			j.Children = append(j.Children, conv(c, m.ID, b.Kind, b.Orientation, settled))
 		}
 		return j
 	}
 	var out []CuiLayoutRecord
 	for _, c := range root.Children {
-		out = append(out, conv(c, "", cuiLayoutOverlay, 0))
+		out = append(out, conv(c, "", cuiLayoutOverlay, 0, 1))
 	}
 	return out
 }
