@@ -150,7 +150,17 @@ export interface CornerLayout {
   strings: Readonly<Record<string, string>>
   /** The named run-time bindings, by the bind source as `spec.binds` print it. */
   bindings: Readonly<Record<string, CornerBinding>>
+  /**
+   * The LB / RB labels (Go `cornerSlotButtons`, format 19): the button-name StringID each ability
+   * slot's ActivationButtonString holds, by slot ("grenade", "equipment"), and each name's glyph on
+   * the gamepad glyph atlas. Absent before format 19.
+   */
+  buttons?: Readonly<Record<string, string>>
+  buttonGlyphs?: Readonly<Record<string, CornerButtonGlyph>>
 }
+
+/** A button's glyph on the gamepad glyph atlas: the atlas, its frame and the frame's size in texels. */
+export interface CornerButtonGlyph { bitmap: string; frame: number; size: readonly [number, number] }
 
 /** The corner's state, read from the film. */
 export interface CornerState {
@@ -442,6 +452,20 @@ export function parseCornerLayout(raw: unknown): CornerLayout | null {
   if (s.iconBitmap !== undefined) {
     if (typeof s.iconBitmap !== 'string') return null
     layout.iconBitmap = s.iconBitmap
+  }
+  // The LB / RB labels (format 19): each slot's button name and each name's glyph; absent before.
+  if (s.buttons !== undefined) {
+    if (!isStrMap(s.buttons)) return null
+    layout.buttons = { ...(s.buttons as Record<string, string>) }
+  }
+  if (s.buttonGlyphs !== undefined) {
+    if (!isObj(s.buttonGlyphs)) return null
+    const glyphs: Record<string, CornerButtonGlyph> = {}
+    for (const [k, g] of Object.entries(s.buttonGlyphs)) {
+      if (!isObj(g) || typeof g.bitmap !== 'string' || typeof g.frame !== 'number' || !Array.isArray(g.size) || g.size.length !== 2 || !g.size.every((v) => typeof v === 'number')) return null
+      glyphs[k] = { bitmap: g.bitmap, frame: g.frame, size: [g.size[0] as number, g.size[1] as number] }
+    }
+    layout.buttonGlyphs = glyphs
   }
   return layout
 }

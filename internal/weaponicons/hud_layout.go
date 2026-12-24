@@ -225,6 +225,18 @@ type CornerLayout struct {
 	Strings map[string]string `json:"strings,omitempty"`
 	// Bindings name the run-time bound sources the Spec's Binds take, by source as Binds print it.
 	Bindings map[string]CornerBinding `json:"bindings,omitempty"`
+	// Buttons are the button-name StringIDs the ability slots' ActivationButtonString holds, by slot
+	// ("grenade", "equipment"), and ButtonGlyphs each button name's glyph (cornerSlotButtons).
+	Buttons      map[string]string            `json:"buttons,omitempty"`
+	ButtonGlyphs map[string]CornerButtonGlyph `json:"buttonGlyphs,omitempty"`
+}
+
+// CornerButtonGlyph is a button's glyph on the gamepad glyph atlas: the atlas, its frame and the
+// frame's size in texels.
+type CornerButtonGlyph struct {
+	Bitmap string `json:"bitmap"`
+	Frame  int    `json:"frame"`
+	Size   [2]int `json:"size"`
 }
 
 // cornerBindingTable is the Library's hud-layout.md section 5 (5.2, 5.5, 5.6) by source hash:
@@ -267,6 +279,7 @@ var cornerBindingTable = map[string]CornerBinding{
 	"2b158036": {Name: "State", Mark: "CONFIRMED"},
 	"e4d8d899": {Name: "Failure", Mark: "CONFIRMED"},
 	"47dab65c": {Name: "HasUnlimitedEnergy", Normal: 0, Mark: "CONFIRMED"},
+	"44641413": {Name: "ActivationButtonString", Mark: "CONFIRMED"},
 }
 
 // cornerBindingOf is a Binds source's entry: the source prints as a name or as "#<hash>".
@@ -593,6 +606,8 @@ func cornerItemBitmaps() []string {
 		add(fmt.Sprintf("%08x", src.atlas))
 	}
 	add(fmt.Sprintf("%08x", uint32(grenadeAltSprite)))
+	// The LB / RB labels' gamepad glyph atlas (cornerSlotButtons).
+	add(fmt.Sprintf("%08x", uint32(cornerButtonAtlas)))
 	sort.Strings(out)
 	return out
 }
@@ -901,8 +916,42 @@ func buildCornerLayout(ix *tagIndex, extract func(uint32) ([]byte, error)) (Corn
 	if err := attachCornerDraw(&rec, spec, inst); err != nil {
 		return CornerLayout{}, err
 	}
+	// The LB / RB labels: each slot's button and its glyph's frame size on the gamepad glyph atlas.
+	rec.Buttons = map[string]string{}
+	rec.ButtonGlyphs = map[string]CornerButtonGlyph{}
+	for slot, button := range cornerSlotButtons {
+		frame, ok := cornerButtonFrames[button]
+		if !ok {
+			continue
+		}
+		im, _, _, ok := atlasImageInfo(ix, cornerButtonAtlas, frame)
+		if !ok {
+			return CornerLayout{}, fmt.Errorf("button glyph atlas %08x frame %d not found", cornerButtonAtlas, frame)
+		}
+		rec.Buttons[slot] = button
+		rec.ButtonGlyphs[button] = CornerButtonGlyph{Bitmap: fmt.Sprintf("%08x", uint32(cornerButtonAtlas)), Frame: frame, Size: [2]int{im.W, im.H}}
+	}
 	return rec, nil
 }
+
+// The ability slots' LB / RB labels (`@1e6082`, bd9fbb75): a text whose prop_text_id binds
+// ActivationButtonString (`#44641413`, a StringID at +0x144 of the ability data object, CONFIRMED).
+// The default gamepad bindings put throw_grenade on the Left Shoulder and use_equipment on the Right
+// (`libtool input`, CONFIRMED); that the slot's string holds that button's name StringID
+// (`button_left_bumper` a95af9c6 "Left Bumper", `button_right_bumper` 51df07a9 "Right Bumper") is
+// INFERRED (its writer is not found). The gamepad glyph dictionaries (`bitd` 4fdee4b5 and c2a35119,
+// the `wigl` keyboard layout bitmap remappings; Library bitd-decode.md, 36-byte entries: name at +0,
+// bitm at +0xc, frame at +0x20) map both names to the atlas `bitm 1814877d`, "Left Bumper" frame 10
+// and "Right Bumper" frame 11 (82 x 44 pills; CONFIRMED by the Library's bitd reader). Keyboard and
+// mouse bindings would name other entries of the same dictionaries (the keyboard keys on a8320ee3);
+// this viewer shows the gamepad's.
+var cornerSlotButtons = map[string]string{"grenade": "a95af9c6", "equipment": "51df07a9"}
+
+// cornerButtonAtlas and cornerButtonFrames: the gamepad glyph dictionary's atlas and each button
+// name's frame on it (see cornerSlotButtons).
+const cornerButtonAtlas = 0x1814877d
+
+var cornerButtonFrames = map[string]int{"a95af9c6": 10, "51df07a9": 11}
 
 // cornerCradleScreen is the cradle screen whose bindings target the weapon slots.
 const cornerCradleScreen = 0x869eb7e0

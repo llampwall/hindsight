@@ -499,11 +499,12 @@ func buildReticleScreens(ctx context.Context, ix *tagIndex, out string) (written
 // the stowed slot's grey tint, which the solver does not apply), 17 the atlases the corner's sprite
 // quads bind at run time served with their frames (cornerItemBitmaps: weapon contour bc17adf1, grenade
 // a2dcd69e and baf9c258, equipment c6b7ad41), 18 each binding's comparisons (cuiSpecBind.Cmp: the
-// ability slots' empty-state triggers on State and NumberOfDeployments); an older file (a file without it reads 0), or one whose layout record came from another solver
+// ability slots' empty-state triggers on State and NumberOfDeployments), 19 the LB / RB labels
+// (the layout record's Buttons and ButtonGlyphs, the gamepad glyph atlas 1814877d served with its frames); an older file (a file without it reads 0), or one whose layout record came from another solver
 // revision (himap.CuiLayoutSolverRevision), is rebuilt once. The viewer's RETICLE_SCREENS_VERSION
 // (web reticleScreens.ts) must equal it: a page that receives an older file fetches it again until
 // the rebuilt one arrives.
-const ReticleScreensVersion = 18
+const ReticleScreensVersion = 19
 
 // hudScreens are the player HUD's screens served whole in Hud: the shield bar screen `cusc 9299c419`
 // (its data context `shieldbardc`; infinite-library docs/research/hud-shield-screen.md), and the

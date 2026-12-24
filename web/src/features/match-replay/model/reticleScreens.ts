@@ -229,9 +229,9 @@ let pending: Promise<void> | null = null
  * hidden at rest, 16 the record's color-setting visual states (`spec.states`: the stowed slot's grey
  * tint, which the layout solver does not apply), 17 the atlases the corner's sprite quads bind at run
  * time served with their frames (the weapon contour `bc17adf1`, the grenade and equipment glyphs),
- * 18 each binding's comparisons (`SpecBind.cmp`: the ability slots' empty-state triggers).
+ * 18 each binding's comparisons (`SpecBind.cmp`: the ability slots' empty-state triggers), 19 the LB / RB\n * labels (the record's `buttons` and `buttonGlyphs`, the gamepad glyph atlas 1814877d served with its frames).
  */
-export const RETICLE_SCREENS_VERSION = 18
+export const RETICLE_SCREENS_VERSION = 19
 /** How often an older file is fetched again while the HUD set rebuilds, and for how long at most. */
 const STALE_RETRY_MS = 5000
 const STALE_RETRY_LIMIT_MS = 15 * 60 * 1000

@@ -517,7 +517,11 @@ export function cornerPrims(layout: CornerLayout, s: WeaponCornerState, layer: C
     const w = layout.widgets[id]
     if (isContainer(w.type)) continue
     const n = nodeOf(w)
-    const liveText = w.type === 'fui_text_widget' && !!(bindOf(w, 'prop_number_value') || bindOf(w, 'prop_text_id'))
+    // The LB / RB label: a text bound to ActivationButtonString, drawn as its button's glyph (static:
+    // the binding does not change in a match).
+    const textBind = w.type === 'fui_text_widget' ? bindOf(w, 'prop_text_id') : undefined
+    const button = !!textBind && layout.bindings[textBind.source]?.name === 'ActivationButtonString'
+    const liveText = !button && w.type === 'fui_text_widget' && !!(bindOf(w, 'prop_number_value') || textBind)
     const l: CornerLayer = w.type === 'fui_numeric_display' || liveText ? 'live' : 'static'
     if (l !== layer) continue
     const c = chainOf(id)
@@ -569,6 +573,18 @@ export function cornerPrims(layout: CornerLayout, s: WeaponCornerState, layer: C
       } else if (w.type === 'fui_meter_two_tone_quad_widget') {
         image(id, bitmap, frame, rect, rgba, additive, { ...look, meter: { left: rgbaOf(color(id, 'prop_color_left')), right: rgbaOf(color(id, 'prop_color_right')), value: real(id, 'prop_meter_value_current', 0) } })
       } else image(id, bitmap, frame, rect, rgba, additive, look)
+    } else if (button) {
+      // The button name's glyph on the gamepad glyph atlas (Go `cornerSlotButtons`: the dictionary's
+      // frame CONFIRMED, the slot's button name INFERRED), at the frame's size times the widget's
+      // scale (INFERRED: the inline glyph's size in a text run is not traced), placed in the text box
+      // by the text's own alignment (centered, bottom).
+      const glyph = layout.buttonGlyphs?.[layout.buttons?.[c.ctx] ?? '']
+      if (!glyph) { note(skipped, id, w, l, 'no button glyph in the record'); continue }
+      const gw = glyph.size[0] * real(id, 'prop_scale_x', 1), gh = glyph.size[1] * real(id, 'prop_scale_y', 1)
+      const ax = [0, 0.5, 1][Math.round(real(id, 'prop_text_horizontal_alignment', 0))] ?? 0
+      const ay = [0, 0.5, 1][Math.round(real(id, 'prop_text_vertical_alignment', 0))] ?? 0
+      const box: CornerRect = [rect[0] + ax * (rect[2] - gw), rect[1] + ay * (rect[3] - gh), gw, gh]
+      image(id, glyph.bitmap, glyph.frame, box, [c.ink[1], c.ink[2], c.ink[3], quadAlpha(c.ink[0] * c.op)], additive)
     } else if (w.type === 'fui_text_widget') {
       const t = textOf(w, c.ctx, n)
       if (t.open) { note(skipped, id, w, l, `open binding: ${t.open}`); continue }

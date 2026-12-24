@@ -327,10 +327,10 @@ func TestCornerDrawJoin(t *testing.T) {
 }
 
 // The corner's run-time item atlases are served: no spec node names them, and without them the
-// held weapon's line art and the slot glyphs draw nothing.
+// held weapon's line art, the slot glyphs and the LB / RB labels draw nothing.
 func TestCornerItemBitmaps(t *testing.T) {
 	got := strings.Join(cornerItemBitmaps(), " ")
-	if got != "a2dcd69e baf9c258 bc17adf1 c6b7ad41 e39747c8" {
+	if got != "1814877d a2dcd69e baf9c258 bc17adf1 c6b7ad41 e39747c8" {
 		t.Fatalf("cornerItemBitmaps = %q", got)
 	}
 }
