@@ -548,7 +548,9 @@ const (
 	// 158 (fix/lens-visibility): each placed lens flare's occlusion box in level_effects.json
 	// (`lensFlares[].occlusion`, weapons.FlareOcclusion) carries its occlusion reflection's
 	// intensity and scale X / Y and the lens's falloff function (+0x7c). Every native map rebuilds.
-	BuildFormat                = 158
+	// 159: the lens flare occlusion and falloff fields of 158, now in one build with the tracer
+	// exposure and swizzle fields (weapons 149); a map a branch build of 158 wrote rebuilds once more.
+	BuildFormat                = 159
 	BuildFormatKey             = "buildFormat"
 	BreakerMaterialRevisionKey = "breakerMaterialRevision"
 	// ForgeProbesKey (onyx): true in a Forge map's asset.extras when its light probes are the map's
