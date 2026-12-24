@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { HudWarp } from './hudWarp'
 import {
   type CornerLayout, type CornerRect, type CornerState,
-  cornerCase, cornerRects, cornerRegion, parseCornerLayout, warpedBox,
+  cornerCase, cornerDigits, cornerRects, cornerRegion, glyphImage, parseCornerLayout, warpedBox,
 } from './weaponCornerLayout'
 import fixture from './weaponCornerLayout.fixture.json'
 
@@ -169,5 +169,114 @@ describe('cornerRegion', () => {
     ;(raw.layout.ecab1ddc as { cases: { cradle: Record<string, unknown> } }).cases.cradle['ammo:3:3'] = { '1e35aa57': [2000, 1908.5, 200, 160] }
     const r = cornerRegion(parseCornerLayout(raw) as CornerLayout) as CornerRect
     expect(r[0]).toBe(2000)
+  })
+})
+
+/** A record with the ammo digits: magazine (drawn + glow), reserve, single count, and their cases. */
+function digitsRecord(): { layout: Record<string, unknown> } {
+  const num = (bitmap: string, characters: string, scale: number, paddingCount: number, bound: boolean) => ({
+    bitmap, images: 14, characters, paddingCharacter: '0', paddingOpacity: 0.5, paddingCount,
+    ...(bound ? { paddingCountFrom: '#4d1df888.#64aabf0b' } : {}), tracking: -26, scale: [scale, scale], glyphsTakeScale: true,
+  })
+  const w = (name: string, numeric: object) => ({ name, type: 'fui_numeric_display', rect: [0, 0, 50, 160], anchor: [0, 0], numeric })
+  // Cells per position: 64 wide magazine cells 38 apart from x 3135, reserve 46.24 from 3254.
+  const cells = (x0: number, step: number, size: number, n: number) => Array.from({ length: n }, (_, i) => [x0 + i * step, 1930, size, size])
+  const digits: Record<string, Record<string, number[][]>> = {}
+  const cradle: Record<string, Record<string, number[]>> = {}
+  for (let m = 1; m <= 3; m++) for (let r = 1; r <= 3; r++) {
+    const key = `ammo:${m}:${r}`
+    digits[key] = { mag: cells(3135, 38, 64, m), magGlow: cells(3135, 38, 64, m), res: cells(3254, 28.4, 46.24, r), single: cells(3000, 38, 64, m) }
+    cradle[key] = { divider: [3245 - 10 * (m - 2), 1920, 8, 82] }
+  }
+  for (let n = 1; n <= 4; n++) {
+    digits[`ammo:${n}`] = { single: cells(3200 - 38 * n, 38, 64, n) }
+    cradle[`ammo:${n}`] = { divider: [0, 0, 0, 0] }
+  }
+  return {
+    layout: {
+      ecab1ddc: {
+        warp: 'fe55f816', solver: 'test',
+        widgets: {
+          mag: w('digits @ae9f62', num('704476dd', '0123456789%', 1, 2, true)),
+          magGlow: w('glow @937b23', num('b3bca237', '0123456789%', 1, 2, true)),
+          res: w('digits @dc8486', num('704476dd', '0123456789.', 0.85, 0, false)),
+          single: w('digits @bed870', num('704476dd', '0123456789%.+', 1, 4, true)),
+          divider: { name: 'divider @0958ad', type: 'fui_textured_quad_widget', rect: [3245, 1920, 8, 82], anchor: [0, 0] },
+        },
+        cases: { abilities: {}, cradle, icons: {}, digits },
+        digitGroups: { single: ['single'], magazine: ['mag', 'magGlow'], reserve: ['res'] },
+        notes: ['digits: INFERRED the doubled scale'],
+      },
+    },
+  }
+}
+
+describe('ammo digits', () => {
+  it('parses the numeric fields, digit cases and groups', () => {
+    const l = parseCornerLayout(digitsRecord())
+    expect(l).not.toBeNull()
+    expect(l!.widgets.mag.numeric).toMatchObject({ bitmap: '704476dd', images: 14, paddingCountFrom: '#4d1df888.#64aabf0b', scale: [1, 1] })
+    expect(l!.widgets.res.numeric?.paddingCountFrom).toBeUndefined()
+    expect(l!.cases.digits['ammo:2:2'].res).toHaveLength(2)
+    expect(l!.digitGroups.magazine).toEqual(['mag', 'magGlow'])
+    expect(l!.notes).toHaveLength(1)
+  })
+
+  it('refuses a malformed numeric block or digit cell', () => {
+    const bad = digitsRecord()
+    const s = bad.layout.ecab1ddc as { widgets: Record<string, { numeric: Record<string, unknown> }>; cases: { digits: Record<string, Record<string, unknown>> } }
+    s.widgets.mag.numeric.characters = 7
+    expect(parseCornerLayout(bad)).toBeNull()
+    const bad2 = digitsRecord()
+    ;(bad2.layout.ecab1ddc as typeof s).cases.digits['ammo:1:1'].mag = [[1, 2, 3]]
+    expect(parseCornerLayout(bad2)).toBeNull()
+  })
+
+  it('still parses a record without digits', () => {
+    const l = parseCornerLayout(rawRecord())
+    expect(l?.cases.digits).toEqual({})
+    expect(l?.digitGroups).toEqual({ single: [], magazine: [], reserve: [] })
+  })
+
+  const l = parseCornerLayout(digitsRecord())!
+
+  it('places "15" | "45" by the ammo:2:2 cells, drawn and glow copies both', () => {
+    const d = cornerDigits(l, '15', '45', 2)!
+    expect(d.key).toBe('ammo:2:2')
+    expect(d.rects.divider).toEqual([3245, 1920, 8, 82])
+    const mag = d.glyphs.filter(g => g.widget === 'mag')
+    expect(mag.map(g => [g.char, g.image, g.cell[0], g.padding])).toEqual([['1', 1, 3135, false], ['5', 5, 3173, false]])
+    expect(d.glyphs.filter(g => g.widget === 'magGlow').map(g => g.bitmap)).toEqual(['b3bca237', 'b3bca237'])
+    const res = d.glyphs.filter(g => g.widget === 'res')
+    expect(res.map(g => [g.char, g.image, g.cell[2]])).toEqual([['4', 4, 46.24], ['5', 5, 46.24]])
+  })
+
+  it('pads "7" to the magazine padding count and keeps "120" at three positions', () => {
+    const d = cornerDigits(l, '7', '120', 2)!
+    expect(d.key).toBe('ammo:2:3')
+    const mag = d.glyphs.filter(g => g.widget === 'mag')
+    expect(mag.map(g => [g.char, g.image, g.padding, g.opacity])).toEqual([['0', 0, true, 0.5], ['7', 7, false, 1]])
+    expect(d.glyphs.filter(g => g.widget === 'res').map(g => g.char).join('')).toBe('120')
+  })
+
+  it('without a padding count, "7" is one position', () => {
+    expect(cornerDigits(l, '7', '120')!.key).toBe('ammo:1:3')
+  })
+
+  it('draws a single count from the single-count digits only', () => {
+    const d = cornerDigits(l, '75%', null)!
+    expect(d.key).toBe('ammo:3')
+    expect(d.glyphs.map(g => [g.widget, g.char, g.image])).toEqual([['single', '7', 7], ['single', '5', 5], ['single', '%', 10]])
+    expect(d.glyphs[0].cell[0]).toBe(3200 - 38 * 3)
+  })
+
+  it('is null for counts the record has no case for', () => {
+    expect(cornerDigits(l, '1000', '45')).toBeNull()
+  })
+
+  it('names no image for a character outside the list or the sheet', () => {
+    expect(glyphImage(l.widgets.res.numeric!, '%')).toBe(-1)
+    expect(glyphImage(l.widgets.res.numeric!, '.')).toBe(10)
+    expect(glyphImage({ ...l.widgets.single.numeric!, images: 12 }, '+')).toBe(-1)
   })
 })

@@ -25,6 +25,26 @@ export interface CornerTextStyle {
   justify: number
 }
 
+/**
+ * A numeric display's drawing inputs (`fui_numeric_display`, Library hud-layout.md section 4): a
+ * character draws image `characters.indexOf(ch)` of `bitmap` (none when -1 or not below `images`),
+ * and `max(paddingCount - text length, 0)` leading `paddingCharacter` glyphs draw at
+ * `paddingOpacity`. The cells come from the `ammo:` cases.
+ */
+export interface CornerNumeric {
+  bitmap: string
+  images: number
+  characters: string
+  paddingCharacter: string
+  paddingOpacity: number
+  /** The authored count; `paddingCountFrom` names the binding that drives it at run time. */
+  paddingCount: number
+  paddingCountFrom?: string
+  tracking: number
+  scale: readonly [number, number]
+  glyphsTakeScale: boolean
+}
+
 export interface CornerWidget {
   name: string
   type: string
@@ -32,6 +52,7 @@ export interface CornerWidget {
   anchor: readonly [number, number]
   opacity?: number
   text?: CornerTextStyle
+  numeric?: CornerNumeric
   /** The properties a binding drives at run time, as the solver names them. */
   bound?: readonly string[]
 }
@@ -58,7 +79,13 @@ export interface CornerLayout {
     cradle: Readonly<Record<string, CornerCaseRects>>
     /** Per weapon sprite index: the held (active) and the away icon's box. */
     icons: Readonly<Record<string, CornerIconBoxes>>
+    /** Per `ammo:` cradle case: each numeric display's glyph cell per position, in drawing order. */
+    digits: Readonly<Record<string, Readonly<Record<string, readonly CornerRect[]>>>>
   }
+  /** The numeric display ids of each count (drawn digits and their glow copy, every instance). */
+  digitGroups: { single: readonly string[]; magazine: readonly string[]; reserve: readonly string[] }
+  /** The INFERRED inputs the record rests on, as the exporter states them. */
+  notes: readonly string[]
   /** The element ids that take the held and the away icon box (none named: boxes are returned only). */
   iconWidgets?: { active: readonly string[]; away: readonly string[] }
 }
@@ -135,7 +162,46 @@ function widgetOf(v: unknown): CornerWidget | null {
     if (!Array.isArray(v.bound) || !v.bound.every(s => typeof s === 'string')) return null
     w.bound = v.bound.slice()
   }
+  if (v.numeric !== undefined) {
+    const n = numericOf(v.numeric)
+    if (!n) return null
+    w.numeric = n
+  }
   return w
+}
+
+function numericOf(v: unknown): CornerNumeric | null {
+  if (!isObj(v)) return null
+  const scale = numTuple(v.scale, 2)
+  if (typeof v.bitmap !== 'string' || !isNum(v.images) || typeof v.characters !== 'string' || typeof v.paddingCharacter !== 'string' ||
+    !isNum(v.paddingOpacity) || !isNum(v.paddingCount) || !isNum(v.tracking) || !scale || typeof v.glyphsTakeScale !== 'boolean') return null
+  const n: CornerNumeric = {
+    bitmap: v.bitmap, images: v.images, characters: v.characters, paddingCharacter: v.paddingCharacter, paddingOpacity: v.paddingOpacity,
+    paddingCount: v.paddingCount, tracking: v.tracking, scale: [scale[0], scale[1]], glyphsTakeScale: v.glyphsTakeScale,
+  }
+  if (v.paddingCountFrom !== undefined) {
+    if (typeof v.paddingCountFrom !== 'string') return null
+    n.paddingCountFrom = v.paddingCountFrom
+  }
+  return n
+}
+
+function digitTableOf(v: unknown): Record<string, Record<string, CornerRect[]>> | null {
+  if (v === undefined) return {}
+  if (!isObj(v)) return null
+  const out: Record<string, Record<string, CornerRect[]>> = {}
+  for (const [key, c] of Object.entries(v)) {
+    if (!isObj(c)) return null
+    const cells: Record<string, CornerRect[]> = {}
+    for (const [id, list] of Object.entries(c)) {
+      if (!Array.isArray(list)) return null
+      const rects = list.map(rectOf)
+      if (rects.some(r => r === null)) return null
+      cells[id] = rects as CornerRect[]
+    }
+    out[key] = cells
+  }
+  return out
 }
 
 function idListOf(v: unknown): string[] | null {
@@ -171,7 +237,23 @@ export function parseCornerLayout(raw: unknown): CornerLayout | null {
     icons[k] = { active, away }
   }
 
-  const layout: CornerLayout = { screen: WEAPON_CORNER_SCREEN, warp: s.warp, solver: s.solver, widgets, cases: { abilities, cradle, icons } }
+  const digits = digitTableOf(s.cases.digits)
+  if (!digits) return null
+  let digitGroups: CornerLayout['digitGroups'] = { single: [], magazine: [], reserve: [] }
+  if (s.digitGroups !== undefined) {
+    if (!isObj(s.digitGroups)) return null
+    const single = idListOf(s.digitGroups.single), magazine = idListOf(s.digitGroups.magazine), reserve = idListOf(s.digitGroups.reserve)
+    if (!single || !magazine || !reserve) return null
+    digitGroups = { single, magazine, reserve }
+  }
+  let notes: string[] = []
+  if (s.notes !== undefined) {
+    const n = idListOf(s.notes)
+    if (!n) return null
+    notes = n
+  }
+
+  const layout: CornerLayout = { screen: WEAPON_CORNER_SCREEN, warp: s.warp, solver: s.solver, widgets, cases: { abilities, cradle, icons, digits }, digitGroups, notes }
   if (s.iconWidgets !== undefined) {
     if (!isObj(s.iconWidgets)) return null
     const active = idListOf(s.iconWidgets.active), away = idListOf(s.iconWidgets.away)
@@ -242,6 +324,78 @@ export function cornerRects(layout: CornerLayout, state: CornerState): CornerRec
     if (away) for (const id of layout.iconWidgets.away) rects[id] = away
   }
   return { rects, icons: { active, away }, missing }
+}
+
+// ---- ammo digits -----------------------------------------------------------------------------
+
+/** One digit quad: its widget, canvas cell, image index in the widget's sheet, and opacity. */
+export interface CornerGlyph {
+  widget: string
+  bitmap: string
+  cell: CornerRect
+  /** The image drawn (-1: none, a character not in the list or past the sheet). */
+  image: number
+  char: string
+  padding: boolean
+  opacity: number
+}
+
+export interface CornerDigits {
+  /** The `ammo:` case key the counts select. */
+  key: string
+  /** The case's moved rectangles (rows, divider, groups); apply over the base like `cornerRects`. */
+  rects: CornerCaseRects
+  glyphs: CornerGlyph[]
+}
+
+/** The image a character draws: its first index in the list, -1 when absent or past the sheet. */
+export function glyphImage(n: CornerNumeric, ch: string): number {
+  const i = n.characters.indexOf(ch)
+  return i >= 0 && (n.images <= 0 || i < n.images) ? i : -1
+}
+
+/**
+ * cornerDigits: every digit quad for a magazine count and a reserve count (null reserve: the
+ * single-count form, one number with no divider). `paddingCount` is the run-time padding count of
+ * the digits whose `paddingcount` is bound (the single-count and magazine digits; INFERRED the
+ * magazine size's digit count, 0 when not known); other digits take their authored count. A count
+ * takes `max(length, padding count)` positions, the leading ones padding glyphs. Null when the
+ * record has no case for the lengths.
+ */
+export function cornerDigits(layout: CornerLayout, magazine: string, reserve: string | null, paddingCount = 0): CornerDigits | null {
+  const positions = (id: string, text: string) => {
+    const n = layout.widgets[id]?.numeric
+    if (!n) return null
+    const pad = n.paddingCountFrom !== undefined ? paddingCount : n.paddingCount
+    return { n, length: Math.max([...text].length, pad) }
+  }
+  const groups: [readonly string[], string][] = reserve === null
+    ? [[layout.digitGroups.single, magazine]]
+    : [[layout.digitGroups.magazine, magazine], [layout.digitGroups.reserve, reserve]]
+  const lengths = groups.map(([ids, text]) => {
+    const p = ids.length > 0 ? positions(ids[0], text) : null
+    return p ? p.length : [...text].length
+  })
+  const key = reserve === null ? `ammo:${lengths[0]}` : `ammo:${lengths[0]}:${lengths[1]}`
+  const cells = layout.cases.digits[key]
+  const rects = layout.cases.cradle[key]
+  if (!cells || !rects) return null
+  const glyphs: CornerGlyph[] = []
+  groups.forEach(([ids, text], g) => {
+    const chars = [...text]
+    for (const id of ids) {
+      const n = layout.widgets[id]?.numeric
+      const list = cells[id]
+      if (!n || !list) continue
+      const pad = Math.max(0, lengths[g] - chars.length)
+      const shown = [...Array<string>(pad).fill(n.paddingCharacter), ...chars]
+      shown.forEach((ch, i) => {
+        if (i >= list.length) return
+        glyphs.push({ widget: id, bitmap: n.bitmap, cell: list[i], image: glyphImage(n, ch), char: ch, padding: i < pad, opacity: i < pad ? n.paddingOpacity : 1 })
+      })
+    }
+  })
+  return { key, rects, glyphs }
 }
 
 /** Containers place children and draw nothing; the region leaves them out. */

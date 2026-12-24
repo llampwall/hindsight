@@ -219,9 +219,11 @@ let pending: Promise<void> | null = null
  * The file format this viewer draws (Go `weaponicons.ReticleScreensVersion`; keep the two equal). An
  * older file is the HUD set before its rebuild, which runs as a background job after an update.
  * 11 adds the HUD globals' warp entries (`warps`, hudWarp.ts `servedHudWarp`), 12 the weapon corner's
- * layout record (`layout`, `servedCornerLayout`) and its cradle screen 869eb7e0 in `hud`.
+ * layout record (`layout`, `servedCornerLayout`) and its cradle screen 869eb7e0 in `hud`, 13 the
+ * record's ammo digits (numeric displays' sheets, the `ammo:` cases' glyph cells, `digitGroups`) and
+ * the digit sheets served with their frames.
  */
-export const RETICLE_SCREENS_VERSION = 12
+export const RETICLE_SCREENS_VERSION = 13
 /** How often an older file is fetched again while the HUD set rebuilds, and for how long at most. */
 const STALE_RETRY_MS = 5000
 const STALE_RETRY_LIMIT_MS = 15 * 60 * 1000
