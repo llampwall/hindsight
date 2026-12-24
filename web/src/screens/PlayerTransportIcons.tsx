@@ -176,6 +176,16 @@ export function ExportFilmIcon() {
   )
 }
 
+/** Pop out picture: a window with an arrow leaving it by the corner. */
+export function PopOutIcon() {
+  return (
+    <Glyph>
+      <path d="M6.5 3.5h-4v10h10v-4" />
+      <path d="M9.5 2.5h4v4M13.5 2.5 7.5 8.5" />
+    </Glyph>
+  )
+}
+
 export function FullscreenIcon() {
   return <Glyph><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" /></Glyph>
 }

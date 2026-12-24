@@ -181,6 +181,9 @@ func openWindowOnce(address, appOrigin string, placement windowPlacement, initJS
 	giveUp := func() {
 		w.Dispatch(func() {
 			_, _, _ = procShowWindow.Call(uintptr(hwnd), swHide)
+			if out := outputWindow(); out != 0 {
+				_, _, _ = procShowWindow.Call(uintptr(out), swHide)
+			}
 			w.Terminate()
 		})
 	}
@@ -211,11 +214,25 @@ func openWindowOnce(address, appOrigin string, placement windowPlacement, initJS
 		w.Destroy()
 		return nil, err
 	}
+	// The picture's own window, opened by the page (window_output_windows.go): framed on its call.
+	frameOutput := func() { w.Dispatch(frameOutputWindow) }
+	if err := w.Bind("it3dOutputFrame", frameOutput); err != nil {
+		w.Destroy()
+		return nil, err
+	}
+	// Its full screen: answers whether it is full screen after the call. Called directly: a binding
+	// runs on the UI thread already (webview_go's callback is synchronous in the webview's message
+	// handler), so waiting here on a Dispatch would deadlock.
+	if err := w.Bind("it3dOutputFullscreen", setOutputFullScreen); err != nil {
+		w.Destroy()
+		return nil, err
+	}
 	// The Match storage panel's restart closes the window the way its X does (serve_matchstore.go),
 	// and its folder picker is owned by it.
 	appWindowClose = func() { _, _, _ = procPostMessageW.Call(uintptr(hwnd), wmClose, 0, 0) }
 	appWindowHandle = uintptr(hwnd)
 	installAppWindowMenu(w, menuActions{
+		closing: closeOutputWindow,
 		openDataFolder: func() error {
 			dir, err := appWindowDataDirNow()
 			if err != nil {
@@ -260,6 +277,7 @@ func openWindowOnce(address, appOrigin string, placement windowPlacement, initJS
 			// No watch while the window is recreated; the reopened match arms it at ready.
 			appGpuHeartbeat.disarm()
 			relaunch = &gpuRelaunch{href: href, resume: resume, placement: captureWindowPlacement(hwnd)}
+			closeOutputWindow()
 			w.Terminate()
 		})
 		return true

@@ -27,6 +27,28 @@ it('offers Render video and Export film on the match view, beside each other', (
   expect([...renderVideo.parentElement!.children].indexOf(renderVideo) + 1).toBe([...renderVideo.parentElement!.children].indexOf(exportFilm))
 })
 
+it('pops the picture out into its own window, its buttons still working there, and brings it back', () => {
+  const popup = {
+    document: document.implementation.createHTMLDocument('popup'), closed: false, innerWidth: 1920, innerHeight: 1080, devicePixelRatio: 1,
+    screenX: 0, screenY: 0, addEventListener: vi.fn(), removeEventListener: vi.fn(), requestAnimationFrame: () => 1, cancelAnimationFrame: vi.fn(),
+    close() { this.closed = true },
+  }
+  const opened = vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
+  render(<ReplayViewer matchId="test" doc={testReplayDoc()} onBack={vi.fn()} />)
+  const picture = screen.getByTestId('replay-view')
+  expect(screen.queryByTestId('picture-out-slot')).toBeNull()
+  const button = screen.getByRole('button', { name: 'Pop out picture' })
+  fireEvent.click(button)
+  expect(popup.document.body.contains(picture)).toBe(true)
+  expect(screen.getByTestId('picture-out-slot')).toBeInTheDocument()
+  expect(button).toHaveAttribute('aria-pressed', 'true')
+  fireEvent.click(button)
+  expect(popup.closed).toBe(true)
+  expect(screen.getByTestId('replay-view')).toBe(picture)
+  expect(screen.queryByTestId('picture-out-slot')).toBeNull()
+  opened.mockRestore()
+})
+
 it('uses a full-window viewer and requests fullscreen on that container', () => {
   render(<ReplayViewer matchId="test" doc={testReplayDoc()} onBack={vi.fn()} />)
   const viewer = screen.getByTestId('replay-viewer')

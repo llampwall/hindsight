@@ -4,6 +4,7 @@
  * its map mesh is built, and mounts the lifted 3D view with its match context.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react'
+import { createPortal } from 'react-dom'
 
 import { answered } from '../features/match-replay/scene3d/drawThread/answered'
 import { DrawThread3DView, drawThreadOn } from '../features/match-replay/ui/DrawThread3DView'
@@ -71,6 +72,7 @@ import { isExportBusy, ReplayExportDialog } from '../features/match-replay/expor
 import { exportLayoutRequested, useExportLayout } from '../features/match-replay/export/exportLayoutStore'
 import { useReplay3DExport } from '../features/match-replay/export/replay3dExportStore'
 import { PlayerTransport } from './PlayerTransport'
+import { usePictureWindow } from './pictureWindow'
 import { useFilmExport } from './useFilmFiles'
 import { createFrameStore, useFrame, type PlaybackFrameStore } from './playbackFrameStore'
 import { usePlayerChromeVisibility } from './usePlayerChromeVisibility'
@@ -174,6 +176,18 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
   const [scrubbing, setScrubbing] = useState(false)
   const { show, toggle } = useAction3dShow()
   const fullscreen = useReplayFullscreen(viewerRef)
+  // The picture's own host element, in the box's slot or in its own window (`pictureWindow`).
+  const [pictureHost] = useState(() => {
+    const el = document.createElement('div')
+    el.style.cssText = 'position:absolute;inset:0'
+    return el
+  })
+  const slotRef = useRef<HTMLElement | null>(null)
+  const pictureSlot = useCallback((slot: HTMLDivElement | null) => {
+    slotRef.current = slot
+    slot?.appendChild(pictureHost)
+  }, [pictureHost])
+  const pictureWindow = usePictureWindow(pictureHost, () => slotRef.current)
   const fps = framesPerSecond(doc)
   // The texture-quality preference: which map and variant files the server serves this viewer.
   const { quality } = useTextureQuality()
@@ -833,59 +847,67 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
 
       <div className="bc-player-stage">
         <div ref={boxRef} className="bc-player-box">
-          <div ref={hostRef} data-testid="replay-view" className="absolute inset-0">
-            {meshReady ? (
-              <View3D
-                meshPath={meshPath}
-                variantPath={variant.path}
-                variantPending={variant.pending}
-                variantProgress={variant.progress}
-                weaponsPath="/api/weapons"
-                armor={armor}
-                doc={doc}
-                frameRef={frameRef}
-                viewpoint={viewpoint}
-                colorOfXuid={identity.colorOfXuid}
-                locale="en"
-                width={size.width}
-                height={size.height}
-                action={action}
-                playWindow={replayContext.playWindow}
-                timeLimitMs={replayContext.timeLimitMs}
-                soundListenerRef={sound.listener}
-                onLoadState={onLoadState}
-                view={view}
-                onMinimapClick={onMinimapClick}
-                cameraMode={camera.mode}
-                hideHud={intro.playing}
-                scoreboardSheet={scoreboardSheet}
-              />
-            ) : (
-              <MeshBuildGate line={buildLine} build={gate.build} cancel={gate.cancel} cancelling={gate.cancelling} />
-            )}
-            {scoreboardHeld && (
-              <ScoreboardReading
-                store={frameStore}
-                context={replayContext.context}
-                doc={doc}
-                sheet={scoreboardSheet}
-                followedXuid={camera.followed}
-                teamColorOfXuid={identity.colorOfXuid}
-              />
-            )}
-            <canvas ref={exportCanvasRef} hidden />
-            {intro.playing && <div ref={intro.blackRef} className={INTRO_BLACK_CLASS} style={{ opacity: 0 }} />}
-            {intro.playing && (
-              <button
-                type="button"
-                data-testid="skip-intro"
-                onClick={intro.skip}
-                className={SKIP_INTRO_CLASS}
-              >
-                Skip intro
-              </button>
-            )}
-          </div>
+          <div ref={pictureSlot} className="absolute inset-0" />
+          {pictureWindow.open && <div data-testid="picture-out-slot" className="bc-picture-out">The picture is in its own window</div>}
+          {/* The picture is rendered once, into a host element of its own: moving that element to the
+              picture window and back moves the live canvas, nothing reloads, and the clicks inside
+              it still reach React there. */}
+          {createPortal(
+            <div ref={hostRef} data-testid="replay-view" className="absolute inset-0">
+              {meshReady ? (
+                <View3D
+                  meshPath={meshPath}
+                  variantPath={variant.path}
+                  variantPending={variant.pending}
+                  variantProgress={variant.progress}
+                  weaponsPath="/api/weapons"
+                  armor={armor}
+                  doc={doc}
+                  frameRef={frameRef}
+                  viewpoint={viewpoint}
+                  colorOfXuid={identity.colorOfXuid}
+                  locale="en"
+                  width={size.width}
+                  height={size.height}
+                  action={action}
+                  playWindow={replayContext.playWindow}
+                  timeLimitMs={replayContext.timeLimitMs}
+                  soundListenerRef={sound.listener}
+                  onLoadState={onLoadState}
+                  view={view}
+                  onMinimapClick={onMinimapClick}
+                  cameraMode={camera.mode}
+                  hideHud={intro.playing}
+                  scoreboardSheet={scoreboardSheet}
+                />
+              ) : (
+                <MeshBuildGate line={buildLine} build={gate.build} cancel={gate.cancel} cancelling={gate.cancelling} />
+              )}
+              {scoreboardHeld && (
+                <ScoreboardReading
+                  store={frameStore}
+                  context={replayContext.context}
+                  doc={doc}
+                  sheet={scoreboardSheet}
+                  followedXuid={camera.followed}
+                  teamColorOfXuid={identity.colorOfXuid}
+                />
+              )}
+              <canvas ref={exportCanvasRef} hidden />
+              {intro.playing && <div ref={intro.blackRef} className={INTRO_BLACK_CLASS} style={{ opacity: 0 }} />}
+              {intro.playing && (
+                <button
+                  type="button"
+                  data-testid="skip-intro"
+                  onClick={intro.skip}
+                  className={SKIP_INTRO_CLASS}
+                >
+                  Skip intro
+                </button>
+              )}
+            </div>,
+            pictureHost,
+          )}
 
           {(settingsOpen || cameraOpen || (exportOpen && exportScene)) && (
             <div className="bc-panel">
@@ -967,6 +989,8 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
           exportProgress={capture.videoExport && isExportBusy(capture.videoExport.state) ? capture.videoExport.state.pct : null}
           onExportFilm={() => filmExport.start(matchId)}
           exportFilmBusy={filmExport.note === 'Exporting…'}
+          onTogglePictureWindow={pictureWindow.toggle}
+          pictureWindowOpen={pictureWindow.open}
           onToggleFullscreen={fullscreen.toggle}
           fullscreenActive={fullscreen.active}
           onScrubbingChange={setScrubbing}

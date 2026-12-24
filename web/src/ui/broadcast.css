@@ -479,6 +479,9 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
 .bc-player-stage { position: relative; flex: 1; min-height: 0; display: grid; container-type: size; }
 .bc-player-box { position: relative; width: 100cqw; height: 100cqh;
   overflow: hidden; background: var(--studio-950); }
+/* What the box shows while the picture is in its own window (`pictureWindow`). */
+.bc-picture-out { position: absolute; inset: 0; display: grid; place-items: center; color: var(--ink-faint);
+  font-family: var(--display); font-stretch: 75%; font-size: 17px; letter-spacing: 0.06em; }
 
 /* The auto-hide fade of the strip and the transport (fullscreen only). */
 .bc-chrome { transition: opacity 200ms ease; }
