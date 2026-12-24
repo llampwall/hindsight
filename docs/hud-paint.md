@@ -110,3 +110,11 @@ the colour grade), the GPU twin of the warp (the app's live HUD warps on the GPU
 uses the exact CPU warp the export uses), the text rendering of the browser (Skia here too, but its
 font fallback differs when a HUD set has no fonts), and the page's own scale and pixel ratio. A
 merge is still decided by the app look against a game reference (`theater.mjs compare`).
+
+## What a picture proves
+
+The harness shows what a rule paints at the state you give it, not whether the rule is applied at the
+right moments. A rule that changes WHEN something shows (a state fed from the film, an animation
+started by an event) is checked against game footage of that moment before it is fed: in December
+2026 a can-shoot dim fed from reloads and an intro played at every swap both painted exactly as the
+record says and were both wrong in play, because the game shows neither at those moments.
