@@ -30,9 +30,19 @@ func TestIdleGeneratorsInIndex(t *testing.T) {
 	}
 }
 
+// TestEffectFile: every name the library writes an effect file under is one the routes serve, and
+// nothing else is.
 func TestEffectFile(t *testing.T) {
+	for _, id := range []uint32{0xa119e9dd, 0x00003b45, 0} {
+		for _, name := range []string{effectTextureFile(id), effectAlphaTextureFile(id), effectModelFile(id)} {
+			if !EffectFile(name) {
+				t.Errorf("the library writes %s, and EffectFile refuses it", name)
+			}
+		}
+	}
 	for name, want := range map[string]bool{
-		"fx-a119e9dd.png": true, "fx-3c8e80bc.bin": true,
+		"fx-a119e9dd.png": true, "fx-3c8e80bc.bin": true, "fx-00003b45-a8.png": true,
+		"fx-00003b45-a8.bin": false, "fx-00003b45-a9.png": false, "fx-00003b45-a8-a8.png": false,
 		"fx-a119e9dd.glb": false, "fx-A119E9DD.png": false, "fx-a119e9d.png": false,
 		"banner-a119e9dd-cloth.png": false, "../fx-a119e9dd.png": false,
 	} {

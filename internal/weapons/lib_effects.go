@@ -270,7 +270,7 @@ func (w effectWriter) libRender(gm *library.Game, l *library.ParticleLook) (Idle
 // libModel writes the Library's particle mesh `id` as fx-<id>.bin, in the records model() writes
 // (x, y, z, u, v little-endian float32, GLB axes, three per triangle).
 func (w effectWriter) libModel(gm *library.Game, id uint32) (string, error) {
-	file := fmt.Sprintf("fx-%08x.bin", id)
+	file := effectModelFile(id)
 	if w.written[file] {
 		return file, nil
 	}
