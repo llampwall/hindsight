@@ -38,7 +38,10 @@ describe('the lens occlusion box', () => {
   // c2f90227's OCCLUSION block (libtool tag): reflection 1, inner radius scale 0.1, 4 to 100000 pixels.
   const flare = parsePadFlare({ ...served.pad_glow.events[0].flares[0], occlusion: { reflection: 1, reflectionRadius: 0.1, innerRadius: 0.1, pixels: [4, 100000], offset: 0, direction: 0 } })!
   it('parses the served box, and none from an older build', () => {
-    expect(flare.occlusion).toEqual({ reflectionRadius: 0.1, innerRadius: 0.1, pixels: [4, 100000] })
+    expect(flare.occlusion).toEqual({ reflectionRadius: 0.1, innerRadius: 0.1, pixels: [4, 100000], offset: 0, direction: 0 })
+    // Library 147 / map build 158 add the occlusion reflection's intensity and scales and the falloff function.
+    const full = parsePadFlare({ ...served.pad_glow.events[0].flares[0], occlusion: { reflectionRadius: 0.1, innerRadius: 0.1, pixels: [4, 100000], reflectionIntensity: 1.5, reflectionScale: [1, 1], falloffFunction: 0 } })!
+    expect(full.occlusion).toMatchObject({ reflectionIntensity: 1.5, reflectionScale: [1, 1], falloffFunction: 0 })
     expect(parsePadFlare(served.pad_glow.events[0].flares[0])!.occlusion).toBeNull()
   })
   it('is the reflection radius times the inner radius scale, grown to the min pixels far away', () => {
