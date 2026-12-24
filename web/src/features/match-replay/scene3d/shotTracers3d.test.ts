@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
 import { warmDrawn } from './compileReady3d'
 import type { EffectFiles } from './particleDraw3d'
-import { ShotTracers, tracerLifespan, tracerSpan, type ShotTracer } from './shotTracers3d'
+import { ShotTracers, tracerExposed, tracerExposureUniform, tracerLifespan, tracerSpan, tracerSwizzleOf, type ShotTracer } from './shotTracers3d'
 import { warmDrawnOf } from './warmup3d'
 
 const constant = (v: number) => ({ input: 0, rangeInput: 0, type: 1, min: v, max: v })
@@ -56,5 +56,51 @@ describe('ShotTracers warm ribbon', () => {
     expect(mesh.material.uniforms.uMap.value).toBeInstanceOf(THREE.Texture)
     expect(mesh.material.blendDst).toBe(THREE.OneMinusSrcAlphaFactor)
     expect(Object.keys(mesh.geometry.attributes).sort()).toEqual(['aDir', 'aPal', 'aSeg', 'position', 'uv'])
+  })
+
+  it('exposes a tracer as 46a77bf5 does: c x lerp(pvExposure, pvAltExposure, luma), then the manual lerp', () => {
+    const c: [number, number, number] = [2, 1, 0.5]
+    const w = Math.min(1, 2 * 0.3086 + 1 * 0.6094 + 0.5 * 0.082)
+    const e = 0.25 + (4 - 0.25) * w
+    expect(tracerExposed(c, 0.25, 4, false, 1).map((x) => x / e)).toEqual(c.map((x) => expect.closeTo(x)))
+    // manualExposure with exposureAmount 0.5: halfway between the raw and the exposed color.
+    expect(tracerExposed(c, 0.25, 0.25, true, 0.5)[0]).toBeCloseTo(2 + (0.5 - 2) * 0.5)
+    // ecDisableExposure 1: the raw color.
+    expect(tracerExposed(c, 0.25, 0.25, false, 1, 1)[1]).toBeCloseTo(1)
+    // manualExposure off ignores exposureAmount (the S7: 0, 1).
+    expect(tracerExposed(c, 0.25, 0.25, false, 0)[2]).toBeCloseTo(0.125)
+  })
+
+  it('writes the exposed color divided by the view, which the output multiplies back once', () => {
+    const v = new THREE.Vector4()
+    // pvAltExposure = pvExposure = the view: no manual exposure writes the color unchanged.
+    expect(tracerExposureUniform({}, 0.3, v).toArray()).toEqual([0.3, 0.3, 1, 1 / 0.3])
+    expect(tracerExposureUniform({ manualExposure: false, exposureAmount: 0.25 }, 0.3, v).z).toBe(1)
+    expect(tracerExposureUniform({ manualExposure: true, exposureAmount: 0.25 }, 0.3, v).z).toBe(0.25)
+    // The program's arithmetic on the uniform, times the output's view exposure, is tracerExposed.
+    const c: [number, number, number] = [1.5, 0.75, 0.2]
+    for (const t of [{}, { manualExposure: true, exposureAmount: 0.5 }, { manualExposure: true, exposureAmount: 0.25 }]) {
+      const [pe, pa, amt, inv] = tracerExposureUniform(t, 0.3, v).toArray()
+      const lw = Math.min(1, Math.max(0, c[0] * 0.3086 + c[1] * 0.6094 + c[2] * 0.082))
+      const shader = c.map((x) => (x + (x * (pe + (pa - pe) * lw) - x) * amt) * inv * 0.3)
+      expect(shader.map((x) => Math.round(x * 1e6))).toEqual(tracerExposed(c, 0.3, 0.3, !!t.manualExposure, t.exposureAmount ?? 1).map((x) => Math.round(x * 1e6)))
+    }
+  })
+
+  it('reads each texture through its exported swizzle, or the old reading before schema 148', () => {
+    const r = [1, 0, 0, 0]
+    expect(tracerSwizzleOf({ name: 'baseMap', file: 'a', layers: 1, srgb: false, signed: false, mono: true })).toEqual({ rows: [r, r, r, r], add: [0, 0, 0, 0] })
+    expect(tracerSwizzleOf(undefined).rows).toEqual([[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]])
+    const rrr1 = { rows: [r, r, r, [0, 0, 0, 0]], add: [0, 0, 0, 1] }
+    expect(tracerSwizzleOf({ name: 'baseMap', file: 'a', layers: 1, srgb: false, signed: false, mono: true, swizzle: rrr1 })).toBe(rrr1)
+    // The material binds it row-major: mat4 x texel takes dot(row i, texel).
+    const root = new THREE.Group()
+    const files = { texture: () => new THREE.Texture() } as unknown as EffectFiles
+    const tracers = new ShotTracers(root)
+    tracers.prepare({ ...s7, texture: { name: 'baseMap', file: 'base', srgb: false, signed: false, layers: 1, swizzle: rrr1 } as ShotTracer['texture'], alphaBlend: 3, manualExposure: true, exposureAmount: 0.5 }, files)
+    const mesh = warmDrawnOf(root)[0] as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>
+    const texel = new THREE.Vector4(0.6, 0.2, 0.1, 0.4).applyMatrix4(mesh.material.uniforms.uSwizzle0.value).add(mesh.material.uniforms.uSwizzleAdd0.value)
+    expect(texel.toArray().map((x) => Math.round(x * 1e6) / 1e6)).toEqual([0.6, 0.6, 0.6, 1])
+    expect(mesh.material.uniforms.uExposure.value.z).toBe(0.5)
   })
 })

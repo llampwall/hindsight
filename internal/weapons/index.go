@@ -608,7 +608,10 @@ const EquipmentRuleCurrent = 2
 // 146 (feat/heatwave-mode; 144 and 145 were taken by builds of other branches): every barrel of a shot
 // carries its projectile's velocities, range, bounce range and acceleration range and its direction
 // offsets (WeaponShot, WeaponBarrel); a 143 library has none, so the Heatwave draws no spread.
-const SchemaCurrent = 146
+// 148 (fix/tracer-exposure; 147 is taken by another branch): a shot tracer carries its material's
+// manualExposure and exposureAmount and each texture its format's swizzle (tracer_look.go); a 146
+// library has none, so the view exposes every tracer plainly and reads its textures as before.
+const SchemaCurrent = 148
 
 // LibraryName is the weapon library's folder in the data folder (internal/librev has the layout).
 const LibraryName = "weapons"

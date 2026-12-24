@@ -174,6 +174,8 @@ export interface IdleTexture {
   signed: boolean
   /** One channel (the game replicates it into R, G, B, A); written R=G=B=value, A=255. */
   mono?: boolean
+  /** Shot tracers (schema 148): the pixel program's swizzle on the PNG, channel i = dot(rows[i], texel) + add[i]. */
+  swizzle?: { rows: number[][]; add: number[] }
 }
 
 export interface IdleRender {
