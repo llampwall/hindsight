@@ -73,6 +73,12 @@ function zoomDoc(level: number): ReplayDocumentReady {
 }
 
 describe('aimHudAt', () => {
+  it('feeds neither can-shoot nor the intro from the film (2026-12-24: the game keeps the reticle whole through a reload, a swap and a spawn)', () => {
+    const doc = { ...zoomDoc(0), actions: [{ t: 40, ms: 800, slot: 1, kind: 'reload' }] } as ReplayDocumentReady
+    const aim = aimHudAt(doc, 'A', 50, 'hinf_br75', null)
+    expect(aim.canShoot).toBeUndefined()
+    expect(aim.drawn).toBeUndefined()
+  })
   it('without the HUD set: the zoom, no ADS overlay, the hip reticle at full size', () => {
     const aim = aimHudAt(zoomDoc(2), 'A', 50, 'hinf_s7_sniper', null)
     expect(aim.zoom.amount).toBe(1)

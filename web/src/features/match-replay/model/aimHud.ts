@@ -6,14 +6,12 @@
  * the screen shows. Every reticle comes from the game's own screens (`reticleScreens`); there is no
  * drawn stand-in and no weapon list.
  */
-import { frameToMs, isAliveAt, trackWindow } from '@/lib/replay/replayLogic'
+import { frameToMs, isAliveAt } from '@/lib/replay/replayLogic'
 import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 import { zoomAt, type ScopeTiming, type Zoom3d } from './scopeLogic'
 import { hexRgb } from './shieldFlood'
 import { bloomFractionAt, zoomDivisor } from './reticleBloom'
 import { GAME_FOV_DEFAULT, verticalFovOf, zoomedVerticalFovOf } from './fovLogic'
-import { canShootAt } from './canShoot'
-import { handChangeAt } from './weaponInHand'
 import { CANVAS_H, CANVAS_W, DEFAULT_VFOV_RAD, RETICLE_IN_ANIMATION, animLengthMs, canShootSettleMs, type WeaponReticle, altModeSettleMs, hasAltMode, markerScreen, normalizedBloom, reticleCones, reticlePrims, reticleScreenOf, scopeScreenOf, sprintSettleMs, type Argb, type ReticleMoment, type ReticlePrim, type StateMoment } from './reticleScreens'
 
 /** Weapon families already reported without a sight screen (`gameScopeDrawn`), so each logs once. */
@@ -102,7 +100,7 @@ function steadyMoment(m: StateMoment | undefined, settle: number): StateMoment |
   return m.priorMs === undefined ? held : { ...held, priorMs: Math.min(m.priorMs, settle) }
 }
 
-/** The hip reticle's further inputs: `canshootweapon` (`canShootAt`) and the time since the weapon came into hand (`drawnAt`). */
+/** The hip reticle's further inputs: `canshootweapon` and the time since the intro started (neither fed from the film yet). */
 export interface ReticleExtra { canShoot?: StateMoment; drawn?: { ageMs: number } }
 
 /** Weapon families already reported without a hip reticle screen (`gameReticleAt`), so each logs once. */
@@ -169,19 +167,6 @@ export function sprintAt(doc: ReplayDocumentReady, xuid: string, frame: number):
   return { on: false, ageMs: ms(frame, last.end), priorMs: ms(last.end, last.t0) }
 }
 
-/**
- * drawnAt: the time since the weapon in the hands of `xuid` at `frame` came into hand: from the
- * life's latest hand change (`handChangeAt`: a swap, a pickup), else from the life's start (the spawn);
- * the reticle's intro (`RETICLE_IN_ANIMATION`) plays over it. Undefined outside a life.
- */
-export function drawnAt(doc: ReplayDocumentReady, xuid: string, frame: number): { ageMs: number } | undefined {
-  const life = doc.tracks?.find((t) => t.xuid === xuid && isAliveAt(t, frame))
-  if (!life) return undefined
-  const change = handChangeAt(doc, life.slot, Math.floor(frame))
-  const from = Math.max(trackWindow(life).start, change ?? -Infinity)
-  return { ageMs: Math.max(0, frameToMs(frame, doc) - frameToMs(from, doc)) }
-}
-
 /** lifeSlotAt: the slot of the one life of `xuid` whose window covers `frame` (`sprintAt` says why). */
 function lifeSlotAt(doc: ReplayDocumentReady, xuid: string, frame: number): number | undefined {
   return doc.tracks?.find((t) => t.xuid === xuid && isAliveAt(t, frame))?.slot
@@ -246,9 +231,9 @@ export interface AimHud {
   sprint?: StateMoment
   /** The held weapon's alternate mode (`altModeAt`), which the hip reticle's screen plays. */
   alt?: StateMoment
-  /** `canshootweapon` from the film's reloads and vents (`canShootAt`), which dims the hip reticle. */
+  /** `canshootweapon`; not fed from the film (aimHudAt says why): absent, the weapon can shoot. */
   canShoot?: StateMoment
-  /** The time since the weapon in hand came into hand or the life began (`drawnAt`): the reticle's intro. */
+  /** The time since the reticle's intro started; nothing the film proves starts it yet (aimHudAt). */
   drawn?: { ageMs: number }
   /** The held weapon's barrel error fraction, 0..1 (`reticleBloom.bloomFractionAt`): the live bloom. */
   bloom: number
@@ -297,8 +282,8 @@ export function aimHudAt(doc: ReplayDocumentReady, xuid: string, frame: number, 
   // are divided by the zoom divisor (`reticleCones`, `coneZoomAt`).
   const weapon = reticleScreenOf(labelKey ?? undefined)?.weapon
   const bloom = bloomFractionAt(doc, xuid, frame, weaponId, weapon)
-  const life = doc.tracks?.find((t) => t.xuid === xuid && isAliveAt(t, frame))
-  const lifeStartMs = life ? frameToMs(trackWindow(life).start, doc) : undefined
-  const canShoot = life && lifeStartMs !== undefined ? canShootAt(doc, life.slot, frameToMs(frame, doc), lifeStartMs) : undefined
-  return { zoom, gameScope, reticleShown: true, sprint: sprintAt(doc, xuid, frame), alt: altModeAt(doc, xuid, frame, labelKey), canShoot, drawn: drawnAt(doc, xuid, frame), bloom, vfovRad: (verticalFovOf(gameFovDeg) * Math.PI) / 180, coneZoom: coneZoomAt(weapon, zoom, gameFovDeg) }
+  // Not fed (2026-12-24, game footage): `canshootweapon` from the film's reloads (the game's reticle
+  // stays at full brightness through a reload) and the intro from a hand change or a spawn (the
+  // game's new reticle is whole in the next frame). The rules stay in `reticlePrims`; see docs/TODO.md.
+  return { zoom, gameScope, reticleShown: true, sprint: sprintAt(doc, xuid, frame), alt: altModeAt(doc, xuid, frame, labelKey), bloom, vfovRad: (verticalFovOf(gameFovDeg) * Math.PI) / 180, coneZoom: coneZoomAt(weapon, zoom, gameFovDeg) }
 }
