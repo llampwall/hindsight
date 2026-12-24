@@ -335,6 +335,32 @@ func attachCornerDraw(l *CornerLayout, spec cuiSpec, instOf func(recordID string
 			l.Bindings[b.Source] = e
 		}
 	}
+	// The visual states that set a color (the stowed slot's grey tint on `@d39bf8`, state `75380a`
+	// on IsWeaponSlotActive with conversion 1, Library hud-layout.md 5.7): the solver applies the
+	// states' reals (the slot cases' opacities), not their colors, so the page applies a state's
+	// settled colors from here, entered by its trigger in each instance's data context.
+	seenState := map[string]bool{}
+	for _, s := range spec.States {
+		colored := false
+		for _, tr := range s.Anim.Tracks {
+			if tr.Color && len(tr.Keys) > 0 {
+				colored = true
+				break
+			}
+		}
+		if !colored {
+			continue
+		}
+		j, _ := json.Marshal(s)
+		if seenState[string(j)] {
+			continue
+		}
+		seenState[string(j)] = true
+		l.Spec.States = append(l.Spec.States, s)
+		if e, ok := cornerBindingOf(s.Trigger.Source); ok {
+			l.Bindings[s.Trigger.Source] = e
+		}
+	}
 	return nil
 }
 

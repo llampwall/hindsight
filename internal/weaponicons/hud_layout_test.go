@@ -287,8 +287,17 @@ func TestCornerDrawJoin(t *testing.T) {
 		{Target: "f79ae875:0000000000bcee20", Prop: "prop_sprite_frame", Source: "#1358e45c", Ctx: true, Screen: "f79ae875"},
 		{Target: "x", Prop: "prop_data_context", Source: "#51418398", Screen: "869eb7e0"},
 	}}
+	grey := cuiSpecState{Group: "#g", Trigger: cuiSpecBind{Source: "#0156024e", Conv: 1, Ctx: true, Screen: "f79ae875"},
+		Anim: cuiSpecAnim{Screen: "f79ae875", Tracks: []cuiSpecTrack{{Node: "f79ae875:0000000000d39bf8", Prop: "prop_tint_color", Color: true, Keys: [][]float64{{0, 1, 0.816, 0.816, 0.816}}}}}}
+	opacityOnly := cuiSpecState{Group: "#g", Trigger: cuiSpecBind{Source: "#0156024e", Screen: "f79ae875"},
+		Anim: cuiSpecAnim{Screen: "f79ae875", Tracks: []cuiSpecTrack{{Node: "f79ae875:0000000000d39bf8", Prop: "prop_opacity", Keys: [][]float64{{0, 1}}}}}}
+	spec.States = []cuiSpecState{grey, grey, opacityOnly}
 	if err := attachCornerDraw(&l, spec, func(id string) (cuiSpecNode, bool) { n, ok := inst[id]; return n, ok }); err != nil {
 		t.Fatal(err)
+	}
+	// Only a state that sets a color is kept (once); its trigger's binding is named.
+	if len(l.Spec.States) != 1 || l.Spec.States[0].Trigger.Conv != 1 || l.Bindings["#0156024e"].Name != "IsWeaponSlotActive" {
+		t.Fatalf("states %+v, binding %+v", l.Spec.States, l.Bindings["#0156024e"])
 	}
 	if got := []string{l.Widgets["a1"].Node, l.Widgets["a2"].Node, l.Widgets["a3"].Node, l.Widgets["p1~2"].Node}; strings.Join(got, ",") !=
 		"f79ae875:0000000000bcee20,f79ae875:0000000000bcee20,f79ae875:0000000000bcee20/a3,bd9fbb75:0000000000aaaaaa" {

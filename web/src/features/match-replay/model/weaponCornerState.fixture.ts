@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
  * The weapon corner record for the painter's tests: the real export (`weaponCornerLayout.sample.json`,
- * screen `ecab1ddc` version 14), and a normal state on it: one weapon in hand at sprite frame 2,
+ * screen `ecab1ddc` version 16), and a normal state on it: one weapon in hand at sprite frame 2,
  * "15" | "45", two frag grenades, the equipment slot empty.
  */
 import { type CornerLayout, parseCornerLayout } from './weaponCornerLayout'

@@ -253,8 +253,9 @@ type Resolved = { value: CornerValue | undefined; name: string; open: boolean }
  * and numeric displays from the digit cells `cornerDigits` places (drawn and glow copies alike,
  * each in its own chain's ink; padding glyphs at the padding opacity). Numeric displays and texts
  * whose value is bound are `live`; everything else is `static`. The weapon slots' sprite quads take
- * the record's icon box for the sprite (`cases.icons`). The stowed weapon is skipped until its
- * inactive state's layout is in the record.
+ * the record's icon box for the sprite (`cases.icons`). The stowed weapon draws from the slot case
+ * (`cases.slots`: rectangles and opacities after its states) with the tint its entered states set
+ * (`spec.states`); without slot cases it is skipped.
  */
 export function cornerPrims(layout: CornerLayout, s: WeaponCornerState, layer: CornerLayer): CornerPrims {
   const { rects, icons, digits } = cornerStateRects(layout, s)
@@ -306,6 +307,32 @@ export function cornerPrims(layout: CornerLayout, s: WeaponCornerState, layer: C
     return { value, name: named.name, open: value === undefined }
   }
 
+  // The color-setting visual states (`spec.states`): a state is entered in a widget's context when its
+  // trigger's named binding holds there (conversion 1: the value is 0; none or 0: the value is not 0;
+  // any other conversion or a trigger from an element is not evaluated), and sets its tracks' settled
+  // (last key) colors on their elements. The stowed slot's grey `@d39bf8` tint is state `75380a` on
+  // IsWeaponSlotActive with conversion 1 (Library hud-layout.md 5.7); the solver applied its reals.
+  const stateColor = (w: CornerWidget, ctx: CornerContext, prop: string): Argb | undefined => {
+    const node = w.node?.split('/')[0]
+    if (!node) return undefined
+    let out: Argb | undefined
+    for (const st of layout.spec.states) {
+      const tr = st.anim.tracks?.find((t) => t.color && t.node === node && t.prop === prop && t.keys.length > 0)
+      if (!tr || st.trigger.sourceNode) continue
+      const named = layout.bindings[st.trigger.source]
+      if (!named) continue
+      const own = s.bound[ctx]
+      const v = own && named.name in own ? own[named.name] : named.normal
+      if (typeof v !== 'number') continue
+      const conv = st.trigger.conv ?? 0
+      const entered = conv === 1 ? v === 0 : conv === 0 ? v !== 0 : false
+      if (!entered) continue
+      const k = tr.keys[tr.keys.length - 1]
+      if (k.length >= 5) out = [k[1], k[2], k[3], k[4]]
+    }
+    return out
+  }
+
   const chains = new Map<string, Chain>()
   const chainOf = (id: string, depth = 0): Chain => {
     const done = chains.get(id)
@@ -318,7 +345,7 @@ export function cornerPrims(layout: CornerLayout, s: WeaponCornerState, layer: C
     // The slot case's own opacity after its states (the stowed slot's 0.75 root, its fill at 1).
     const own = slotCase?.opacity[id] ?? w.opacity ?? real('prop_opacity')
     const op = up.op * Math.max(0, own)
-    const t = n?.c?.prop_tint_color ?? [1, 1, 1, 1]
+    const t = stateColor(w, ctx, 'prop_tint_color') ?? n?.c?.prop_tint_color ?? [1, 1, 1, 1]
     const mode = real('prop_tint_blend_mode')
     const wt = n?.r?.prop_tint_blend_alpha ?? 0.5
     const p = up.ink

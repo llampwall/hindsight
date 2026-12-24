@@ -492,11 +492,12 @@ func buildReticleScreens(ctx context.Context, ix *tagIndex, out string) (written
 // Parent and Bitmap, the elements' Strings, and the named run-time Bindings), its bitmaps served,
 // 15 the weapon slot cases from per-instance solves (Cases.Slots, SlotInstances, each widget's
 // Settled, Hidden and Instance, the icon boxes' stowed silhouette per slot) with the rest states
-// (the pickup flash hidden at rest); an older file (a file without it reads 0), or one whose layout record came from another solver
+// (the pickup flash hidden at rest), 16 the layout record's color-setting visual states (Spec.States:
+// the stowed slot's grey tint, which the solver does not apply); an older file (a file without it reads 0), or one whose layout record came from another solver
 // revision (himap.CuiLayoutSolverRevision), is rebuilt once. The viewer's RETICLE_SCREENS_VERSION
 // (web reticleScreens.ts) must equal it: a page that receives an older file fetches it again until
 // the rebuilt one arrives.
-const ReticleScreensVersion = 15
+const ReticleScreensVersion = 16
 
 // hudScreens are the player HUD's screens served whole in Hud: the shield bar screen `cusc 9299c419`
 // (its data context `shieldbardc`; infinite-library docs/research/hud-shield-screen.md), and the

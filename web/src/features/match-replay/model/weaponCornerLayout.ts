@@ -13,7 +13,7 @@
  */
 
 import { type HudWarp, warpCanvasToView } from './hudWarp'
-import type { SpecBind, SpecNode } from './reticleScreens'
+import type { SpecBind, SpecNode, SpecState } from './reticleScreens'
 
 /** A canvas rectangle: x, y, width, height (HUD canvas units, y down). */
 export type CornerRect = readonly [number, number, number, number]
@@ -121,7 +121,7 @@ export interface CornerLayout {
   cases: {
     /** `g1e1` | `g1e0` | `g0e1` | `g0e0`: grenade slot filled, equipment slot filled. */
     abilities: Readonly<Record<string, CornerCaseRects>>
-    /** `away1` | `away0`, and `ammo:<magDigits>:<resDigits>`. */
+    /** `ammo:<magDigits>:<resDigits>` and `ammo:<digits>` (the single count). */
     cradle: Readonly<Record<string, CornerCaseRects>>
     /** Per weapon sprite index: the held (active) and the away icon's box. */
     icons: Readonly<Record<string, CornerIconBoxes>>
@@ -140,8 +140,12 @@ export interface CornerLayout {
   iconWidgets?: { active: readonly string[]; away: readonly string[] }
   /** The weapon icon atlas the icon quads draw a frame of (the sprite index); absent: no icon is drawn. */
   iconBitmap?: string
-  /** What each element draws (`cuiSpecOf`: reals, linear colors, bitmap, typeface, text id), by node id, and every binding. */
-  spec: { nodes: Readonly<Record<string, SpecNode>>; binds: readonly SpecBind[] }
+  /**
+   * What each element draws (`cuiSpecOf`: reals, linear colors, bitmap, typeface, text id), by node
+   * id, every binding, and the visual states that set a color (the solver applies states' reals only:
+   * the stowed slot's grey tint comes from here).
+   */
+  spec: { nodes: Readonly<Record<string, SpecNode>>; binds: readonly SpecBind[]; states: readonly SpecState[] }
   /** The elements' English texts by `prop_text_id`. */
   strings: Readonly<Record<string, string>>
   /** The named run-time bindings, by the bind source as `spec.binds` print it. */
@@ -271,7 +275,7 @@ const isStrMap = (v: unknown): v is Record<string, string> => isObj(v) && Object
 
 /** The record's spec (absent in a version 13 record: no node draws). Nodes keep the reader's shape. */
 function specOf(v: unknown): CornerLayout['spec'] | null {
-  if (v === undefined) return { nodes: {}, binds: [] }
+  if (v === undefined) return { nodes: {}, binds: [], states: [] }
   if (!isObj(v) || !Array.isArray(v.nodes) || !(v.binds === null || v.binds === undefined || Array.isArray(v.binds))) return null
   const nodes: Record<string, SpecNode> = {}
   for (const n of v.nodes) {
@@ -283,7 +287,16 @@ function specOf(v: unknown): CornerLayout['spec'] | null {
     if (!isObj(b) || typeof b.target !== 'string' || typeof b.prop !== 'string' || typeof b.source !== 'string') return null
     binds.push(b as unknown as SpecBind)
   }
-  return { nodes, binds }
+  // The color-setting visual states (version 16; absent or null before: none).
+  if (!(v.states === null || v.states === undefined || Array.isArray(v.states))) return null
+  const states: SpecState[] = []
+  for (const s of (v.states as unknown[] | null | undefined) ?? []) {
+    if (!isObj(s) || !isObj(s.trigger) || typeof s.trigger.source !== 'string' || !isObj(s.anim)) return null
+    const tracks = s.anim.tracks
+    if (!(tracks === null || tracks === undefined || (Array.isArray(tracks) && tracks.every((t) => isObj(t) && typeof t.node === 'string' && typeof t.prop === 'string' && Array.isArray(t.keys))))) return null
+    states.push(s as unknown as SpecState)
+  }
+  return { nodes, binds, states }
 }
 
 function bindingsOf(v: unknown): Record<string, CornerBinding> | null {
@@ -437,7 +450,7 @@ export function parseCornerLayout(raw: unknown): CornerLayout | null {
 
 export interface CornerCaseKeys {
   abilities: string
-  /** `away1`/`away0`, then `ammo:<mag>:<res>`. */
+  /** `ammo:<mag>:<res>` (the stowed weapon is the slot case's, `slot`). */
   cradle: readonly string[]
   /** The icon table keys for the held and the away weapon (null: no icon). */
   icons: { active: string | null; away: string | null }
@@ -449,7 +462,7 @@ export interface CornerCaseKeys {
 export function cornerCase(state: CornerState): CornerCaseKeys {
   return {
     abilities: `g${state.grenadeFilled ? 1 : 0}e${state.equipmentFilled ? 1 : 0}`,
-    cradle: [`away${state.away ? 1 : 0}`, `ammo:${state.magDigits}:${state.resDigits}`],
+    cradle: [`ammo:${state.magDigits}:${state.resDigits}`],
     icons: {
       active: state.spriteIndex === null ? null : String(state.spriteIndex),
       away: state.away && state.awaySpriteIndex !== null ? String(state.awaySpriteIndex) : null,
@@ -469,7 +482,7 @@ export interface CornerRects {
 
 /**
  * cornerRects: the base rectangles, overridden in order by the selected abilities case, the
- * selected cradle cases (`away*` then `ammo:*`), and the icon boxes.
+ * selected cradle case (`ammo:*`), the weapon slot case, and the icon boxes.
  */
 export function cornerRects(layout: CornerLayout, state: CornerState): CornerRects {
   const keys = cornerCase(state)

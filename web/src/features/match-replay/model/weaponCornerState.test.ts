@@ -128,6 +128,61 @@ describe('cornerPrims on the real record (a normal state)', () => {
   })
 })
 
+describe('the weapon slot cases on the real record', () => {
+  const si = layout.slotInstances!
+  const instOf = (id: string) => layout.widgets[id]?.instance
+  const isIcon = (image: string) => image.startsWith('bc17adf1') || image.startsWith('e39747c8')
+  const draw = (slot: 'a' | 'a+b' | 'b+a', l = layout) => {
+    const s = cornerState(slot === 'a' ? { slot } : { slot, stowed: { sprite: 5 } })
+    return { stat: cornerPrims(l, s, 'static'), live: cornerPrims(l, s, 'live') }
+  }
+
+  it('names the three slot instances and has every case', () => {
+    expect(si.a && si.b && si.d).toBeTruthy()
+    expect(Object.keys(layout.cases.slots ?? {}).sort()).toEqual(['a', 'a+b', 'b+a', 'd'])
+  })
+
+  for (const [slot, hand, other] of [['a+b', 'a', 'b'], ['b+a', 'b', 'a']] as const) {
+    it(`${slot}: the in-hand slot draws the digits and the held icon, the other slot the stowed silhouette`, () => {
+      const { stat, live } = draw(slot)
+      const digitInst = new Set(live.drawn.map((d) => instOf(d.id)))
+      expect([...digitInst]).toEqual([si[hand]])
+      const held = stat.drawn.filter((d) => isIcon(d.image) && d.image.endsWith('#2'))
+      expect(held.length).toBeGreaterThan(0)
+      for (const d of held) expect(instOf(d.id)).toBe(si[hand])
+      const stowed = stat.drawn.filter((d) => isIcon(d.image) && d.image.endsWith('#5'))
+      expect(stowed.length).toBeGreaterThan(0)
+      const box = layout.cases.icons['5']
+      for (const d of stowed) {
+        expect(instOf(d.id)).toBe(si[other])
+        expect(d.rect).toEqual(slot === 'b+a' ? box.awayA ?? box.away : box.away)
+      }
+      expect(stat.skipped.filter((x) => /stowed weapon/.test(x.reason))).toEqual([])
+    })
+  }
+
+  it('a: draws no stowed weapon', () => {
+    const { stat, live } = draw('a')
+    expect(stat.drawn.filter((d) => instOf(d.id) === si.b)).toEqual([])
+    expect(live.drawn.filter((d) => instOf(d.id) === si.b)).toEqual([])
+    expect(stat.drawn.some((d) => isIcon(d.image) && instOf(d.id) === si.a)).toBe(true)
+  })
+
+  it('the stowed slot takes the tint its entered state sets (the record\'s spec.states), not a constant', () => {
+    expect(layout.spec.states.length).toBeGreaterThan(0)
+    const plain = { ...layout, spec: { ...layout.spec, states: [] } }
+    const rgbOf = (r: ReturnType<typeof draw>) => {
+      // Each image primitive is pushed with its `drawn` entry, in the same order.
+      const images = r.stat.prims.filter((p) => p.kind === 'image')
+      return images.filter((_, i) => isIcon(r.stat.drawn[i].image) && r.stat.drawn[i].image.endsWith('#5')).map((p) => p.rgba.slice(0, 3))
+    }
+    const tinted = rgbOf(draw('a+b')), untinted = rgbOf(draw('a+b', plain))
+    expect(tinted.length).toBeGreaterThan(0)
+    expect(tinted).not.toEqual(untinted)
+    for (let i = 0; i < tinted.length; i++) for (let c = 0; c < 3; c++) expect(tinted[i][c]).toBeLessThanOrEqual(untinted[i][c] + 1e-9)
+  })
+})
+
 describe('the layer keys', () => {
   it('a shot changes the live key only', () => {
     const a = cornerState(), b = cornerState({ ammo: { magazine: '14', reserve: '45' } })

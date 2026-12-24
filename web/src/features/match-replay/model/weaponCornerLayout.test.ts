@@ -51,8 +51,6 @@ function rawRecord(): { layout: Record<string, unknown> } {
             g0e0: { '6a9a81aa': [3280, 2074, 40, 40] },
           },
           cradle: {
-            away1: { '3a6b54f3': [3420, 1801, 216, 84.6] },
-            away0: { '3a6b54f3': [3420, 1801, 0, 0] },
             'ammo:2:2': { '1e35aa57': [2852, 1908.5, 200, 160], '4c83fd3b': [3062, 1908.5, 200, 160] },
           },
           icons: {
@@ -117,10 +115,10 @@ describe('cornerCase and cornerRects', () => {
     }
   })
 
-  it('picks away1 and away0', () => {
-    expect(cornerRects(layout, state({ away: true })).rects['3a6b54f3'][2]).toBe(216)
-    expect(cornerRects(layout, state({ away: false })).rects['3a6b54f3'][2]).toBe(0)
-    expect(cornerCase(state({ away: false })).cradle[0]).toBe('away0')
+  it('asks the cradle table for the ammo case only (the stowed weapon is the slot case\'s)', () => {
+    expect(cornerCase(state({ away: false })).cradle).toEqual(['ammo:2:2'])
+    expect(cornerCase(state({ away: true })).slot).toBe('a+b')
+    expect(cornerCase(state({ away: false })).slot).toBe('a')
   })
 
   it('applies an ammo key present and keeps the base for one absent', () => {
