@@ -20,8 +20,8 @@ export type WeaponClass = 'rifle' | 'pistol' | 'missile' | 'sword' | 'hammer' | 
 /**
  * The animation class of an objective object held in hand, as its `weap` tag declares it
  * (`himap.EtiquettesAnimationArme`): the skull `0017592c` is `ball`; the flag `2a392328` is
- * `hammer` with the type `ctf`, and the Spartan's graphs carry no `ctf` clip of their own, so its
- * carrier plays the hammer's.
+ * `hammer` with the type `ctf`. Graph 000033ce gives CTF its own melee and throw
+ * actions, while its movement and airborne clips are the hammer class's.
  */
 export const CARRIED_OBJECT_CLASS: Readonly<Record<CarriedObject, WeaponClass>> = { skull: 'ball', flag: 'hammer' }
 

@@ -326,6 +326,21 @@ describe('showWeapon with the Spartan', () => {
     return g
   }
 
+  it('threads the flag pole through the lower grip and restores the barrel on the next weapon', () => {
+    const a = makeAvatar(new THREE.Scene(), 'carrier', TEAM)
+    wearSpartan(a, spartanSource(spartanSkeleton()))
+    showWeapon(a, held, gun(), null)
+    const rifle = a.model!.quaternion.clone()
+    showWeapon(a, { ...held, key: '2a392328' }, gun(), null)
+    expect(a.model!.parent).toBe(a.spartan!.rig.rightGrip)
+    // b_l_grip in right-grip space, combat:hammer:airborne_arc, halfway through.
+    const lower = new THREE.Vector3(-0.0643, -0.2387, 0.0667)
+    const pole = new THREE.Vector3(0, -1, 0).applyQuaternion(a.model!.quaternion)
+    expect(pole.clone().multiplyScalar(lower.length()).distanceTo(lower)).toBeLessThan(0.002)
+    showWeapon(a, held, gun(), null)
+    expect(a.model!.quaternion.angleTo(rifle)).toBeLessThan(1e-6)
+  })
+
   it('in third person the weapon is carried by the right hand; at the game\'s idle, barrel along the aim', () => {
     const a = makeAvatar(new THREE.Scene(), 'player', TEAM)
     const source = spartanSource(spartanSkeleton())

@@ -621,7 +621,10 @@ const EquipmentRuleCurrent = 2
 // movementRotationalDrag come from its own inline movement block only, never from the pmov its
 // template names (the GPU update's slots 17-19); a 149 library gave the Oddball starburst
 // c18204c9 and every Shock Rifle idle system (1e471031) their templates' gravity, so they fell.
-const SchemaCurrent = 150
+// 151 (fix/flag-hands): the Spartan body's BodyAnimations (spartan.glb) gains the hammer class's
+// two-handed stances and directions for the flag, airborne and crouch included; a 150 library
+// blends rifle hands into the flag carrier's grip.
+const SchemaCurrent = 151
 
 // LibraryName is the weapon library's folder in the data folder (internal/librev has the layout).
 const LibraryName = "weapons"

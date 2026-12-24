@@ -76,6 +76,15 @@ function gripToWeapon(barrel: THREE.Vector3, up: THREE.Vector3): THREE.Quaternio
   const z = barrel.clone().cross(y)
   return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(barrel, y, z))
 }
+// Flag 2a392328 has its pole along local +Y. In graph 000033ce, the direction
+// from b_l_grip to b_r_grip in the right grip's frame is (0.2513, 0.9321,
+// -0.2607) at combat:hammer:idle frame 0, also in sprint and airborne_arc.
+// Correct only the pole's axis, preserving the banner's twist. A rifle's up
+// axis misses the lower hand by 0.040 world units (pole radius 0.012).
+const FLAG_POLE = new THREE.Vector3(0.2513, 0.9321, -0.2607).normalize()
+const GRIP_TO_FLAG = new THREE.Quaternion()
+  .setFromUnitVectors(new THREE.Vector3(0, 1, 0).applyQuaternion(GRIP_TO_WEAPON), FLAG_POLE)
+  .multiply(GRIP_TO_WEAPON)
 // The first-person rig's and held equipment's camo fade (`cloak`, `camouflageRig3d`, `heldEquipment3d`)
 // still uses this; the third-person Spartan draws the game's camo (`activeCamo3d`).
 const CAMO_OPACITY = 0.08
@@ -437,7 +446,7 @@ export function placeBody(a: Avatar, feet: THREE.Vector3, pose: SpartanPose & { 
  */
 export function showWeapon(
   a: Avatar,
-  held: { color: THREE.Color; recoil?: Recoil | null } | null,
+  held: { color: THREE.Color; key?: string | null; recoil?: Recoil | null } | null,
   model: THREE.Object3D | null,
   view: ViewGrip | null,
   coat: Coat | null = null,
@@ -456,7 +465,7 @@ export function showWeapon(
     a.model.quaternion.setFromAxisAngle(BARREL, view.roll).multiply(MODEL_TURN)
   } else if (a.model && spartan) {
     a.model.position.set(0, 0, 0)
-    a.model.quaternion.copy(GRIP_TO_WEAPON)
+    a.model.quaternion.copy(held?.key === '2a392328' ? GRIP_TO_FLAG : GRIP_TO_WEAPON)
   } else if (a.model) {
     a.model.position.copy(MODEL_GRIP)
     a.model.quaternion.copy(MODEL_TURN)
