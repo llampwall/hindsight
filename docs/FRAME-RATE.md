@@ -1490,6 +1490,13 @@ pixel is lit 1.27 times on average, so hidden surfaces are not the cost: the sha
 | Grass writes its depth first, holes cut, then only the blades that show are lit (`depthPrepass3d`, `depthOnce3d`) | 1.09 | 0.71 | every pixel equal |
 | The outline looks for a player only near one (`outlineShaders3d` TILE_FRAGMENT) | 0.436 | 0.078 | every pixel equal, three moments |
 
+**Two surfaces in the same place.** Streets has a cabinet drawn grey by the merged map and dark by a surface of its own, at
+exactly the same depth: the last one drawn shows, and draws go by shader program number, which is the order they compiled in. The first
+version of the layer change moved some rows to another program and turned the cabinet grey. Split-off materials now draw right beside the one
+they came from (`opaqueSort3d` MERGED_ORDER), so the picture is as it was. Compared on Streets and Aquarius at two moments each, in
+16-pixel tiles: old and new differ no more than two loads of the old build do (both up to about 5 to 7% in a few dark tiles).
+Live Fire alone did not show it: check a map shading change on Streets too.
+
 **Tried, not worth it:**
 - Decals: leaving the shader where the decal is fully clear saves 0.07 of 1.08.
 - The terrain with the same layer skipping: 0.71 to 0.79, slower. The reads then need explicit gradients, and most of its
