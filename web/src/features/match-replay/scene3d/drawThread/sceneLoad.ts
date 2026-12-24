@@ -12,7 +12,7 @@ import type { LoadProgress3d } from '../../model/loading3d_logic'
 import type { Action3dInputs } from '../action3dInputs'
 import { ArmorLibrary } from '../armorLibrary3d'
 import { SpartanArmory } from '../armory3d'
-import { COMPILE_WAIT_MAX_MS } from '../compileReady3d'
+import { COMPILE_WAIT_MAX_MS, waitWhileLinking } from '../compileReady3d'
 import { cssColor } from '../cssColor'
 import { holdIndexReads } from '../indexField3d'
 import { LoadGate } from '../loadGate3d'
@@ -222,7 +222,7 @@ export async function loadScene(load: SceneLoad): Promise<{ weapons: WeaponModel
     scene.setMode(view().mode)
     scene.restageAvatars(film())
     scene.onWarmProgress = (done, total) => progress.step('warmup', done, total)
-    await bounded(timed('warmup', () => scene.warmUp()), WARMUP_WAIT_MS)
+    await waitWhileLinking(timed('warmup', () => scene.warmUp()), WARMUP_WAIT_MS)
     scene.onWarmProgress = null
     if (signal.aborted) return null
     progress.finish('warmup')

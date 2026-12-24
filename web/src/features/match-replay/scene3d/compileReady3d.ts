@@ -5,8 +5,32 @@ import { noteLateObject } from './lateLinks3d'
 import { squishFirstPersonIn } from './fpDepth3d'
 import { applySinglePass } from './singlePass3d'
 
-/** The longest a load waits on a parallel compile before drawing anyway (the draw then links what is left). */
+/**
+ * The longest a load waits with no program finishing anywhere before drawing anyway (the draw then links
+ * what is left). Counted from the last one finished, not from the start: with an empty driver cache a
+ * big map's programs take minutes in all (Streets, i9-10850K, 2026-12-24: 90 s from the start showed the
+ * match, and its view then stood still for minutes on the rest).
+ */
 export const COMPILE_WAIT_MAX_MS = 90_000
+
+/** When a wait last saw a program finish, any wait: they share the driver's one queue. */
+let lastLinked = -Infinity
+
+/** waitWhileLinking resolves with `work`, or once `ms` passed with it unfinished and no program finishing. */
+export function waitWhileLinking(work: Promise<unknown>, ms: number): Promise<void> {
+  const start = performance.now()
+  return new Promise((resolve) => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const done = (): void => { clearTimeout(timer); resolve() }
+    const look = (): void => {
+      const left = Math.max(start, lastLinked) + ms - performance.now()
+      if (left <= 0) resolve()
+      else timer = setTimeout(look, left)
+    }
+    work.then(done, done)
+    look()
+  })
+}
 
 type Program = { isReady(): boolean | null; getUniforms?(): unknown; name?: string; cacheKey?: string }
 
@@ -275,6 +299,7 @@ export function compileReady(
           if (ready === false) continue
           if (ready) resolveProgram(program)
           pending.delete(material)
+          lastLinked = performance.now()
         }
         for (const program of extra) {
           // Deleted meanwhile (`isReady` null, or it throws) counts as done, like a material's.
@@ -283,6 +308,7 @@ export function compileReady(
           if (ready === false) continue
           if (ready) resolveProgram(program)
           extra.delete(program)
+          lastLinked = performance.now()
         }
       } catch {
         pending.clear()
@@ -293,7 +319,7 @@ export function compileReady(
         reported = total - left
         onProgress(reported, total)
       }
-      if (left === 0 || performance.now() - start > maxMs) {
+      if (left === 0 || performance.now() - Math.max(start, lastLinked) > maxMs) {
         if (left > 0) noteCompileTimeout(performance.now() - start, total, pending, extra)
         resolveLinkedPrograms(renderer)
         resolve()
