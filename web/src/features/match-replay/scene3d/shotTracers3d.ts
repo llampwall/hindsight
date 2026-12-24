@@ -326,7 +326,10 @@ export interface TracerBlend {
   premultiplied: boolean
 }
 
-/** The additive state every tracer drew with before the mode was mapped, and the fallback. */
+/**
+ * SrcAlpha / One: rank 9's state, the one every tracer drew with before the mode was mapped, and the
+ * fallback for an unmapped rank.
+ */
 const TRACER_BLEND_ADDITIVE: TracerBlend = { equation: THREE.AddEquation, src: THREE.SrcAlphaFactor, dst: THREE.OneFactor, premultiplied: false }
 
 /**
@@ -334,10 +337,11 @@ const TRACER_BLEND_ADDITIVE: TracerBlend = { equation: THREE.AddEquation, src: T
  * The tracer pixel programs write color not multiplied by alpha (tracerExposed; the particle programs
  * the same, `libtool blendstate` note), so each state applies to that straight output as the game's
  * does. The alpha channel keeps the target's alpha on every mode (blendSrcAlpha Zero, blendDstAlpha One).
+ * Ranks 1, 2, 3, 5, 8 and 9 are `libtool blendstate`'s (exe 0x140bb7db0, CONFIRMED); 14 is not decoded.
  */
 const TRACER_BLENDS: ReadonlyMap<number, TracerBlend> = new Map<number, TracerBlend>([
-  // 1 additive (5 tracers): additive, as before.
-  [1, TRACER_BLEND_ADDITIVE],
+  // 1 additive (5 tracers): One / One (the program's alpha does not scale the color).
+  [1, { equation: THREE.AddEquation, src: THREE.OneFactor, dst: THREE.OneFactor, premultiplied: false }],
   // 2 multiply (4): DestColor / Zero.
   [2, { equation: THREE.AddEquation, src: THREE.DstColorFactor, dst: THREE.ZeroFactor, premultiplied: false }],
   // 3 alpha_blend (12): SrcAlpha / InvSrcAlpha, straight alpha.

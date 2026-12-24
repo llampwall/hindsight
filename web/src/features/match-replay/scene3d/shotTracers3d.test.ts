@@ -47,7 +47,7 @@ describe('tracerBlend', () => {
   }
   it('maps each game alpha blend mode rank to its three.js blend state', () => {
     const add = [THREE.AddEquation, THREE.SrcAlphaFactor, THREE.OneFactor, false]
-    expect(state(1)).toEqual(add) // additive
+    expect(state(1)).toEqual([THREE.AddEquation, THREE.OneFactor, THREE.OneFactor, false]) // additive
     expect(state(9)).toEqual(add) // add_src_times_srcalpha
     expect(state(3)).toEqual([THREE.AddEquation, THREE.SrcAlphaFactor, THREE.OneMinusSrcAlphaFactor, false]) // alpha_blend
     expect(state(5)).toEqual([THREE.AddEquation, THREE.OneFactor, THREE.OneMinusSrcAlphaFactor, true]) // pre_multiplied_alpha
