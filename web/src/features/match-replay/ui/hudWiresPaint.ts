@@ -229,7 +229,7 @@ function quadRecord(q: ShieldLightQuad, wireMeshes: Record<string, HudWireMesh>)
   const px = bitmapPixels(q.bitmap)
   const mesh = q.geo ? wireMeshes[q.geo] : undefined
   return {
-    bitmap: q.bitmap, geo: q.geo ?? null, m: [...q.m], w: q.w, h: q.h, flipX: q.flipX, opacity: q.opacity, tint: [...q.tint],
+    bitmap: q.bitmap, geo: q.geo ?? null, m: q.m ? [...q.m] : [], w: q.w, h: q.h, flipX: !!q.flipX, opacity: q.opacity, tint: q.tint ? [...q.tint] : [],
     twoTone: q.twoTone ?? null, meshTriangles: mesh ? Math.floor(mesh.indices.length / 3) : null, pixels: px ? { w: px.w, h: px.h } : null,
   }
 }
