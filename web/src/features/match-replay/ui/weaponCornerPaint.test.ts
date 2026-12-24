@@ -62,6 +62,41 @@ describe('paintCornerFlat', () => {
   })
 })
 
+describe('the static layer on the sample record', () => {
+  it('draws both rules and the held line art as additive light, the divider, and the icon in its tree order', () => {
+    const { ctx } = recorder()
+    const light = recorder().ctx
+    paintCornerFlat(ctx, layout, cornerState(), art, 2, 'static', light)
+    const call = vi.mocked(paintReticleScreen).mock.calls[0] as unknown as [unknown, ReticlePrim[], number, number, number, unknown, unknown]
+    // The light goes to its own canvas: on the transparent layer it would be added at alpha 0 and lost.
+    expect(call[6]).toBe(light)
+    const prims = call[1]
+    const images = prims.filter((p): p is Extract<ReticlePrim, { kind: 'image' }> => p.kind === 'image')
+    // The top rule @168ced (y 1915) and the bottom rule @0eaffc (y 2049): the rule bitmap, additive, full width.
+    for (const y of [1915, 2049]) {
+      const rule = images.find((p) => p.bitmap === '0a337e40' && p.m[5] === y && p.rgba[3] > 0.3)
+      expect(rule, `rule at ${y}`).toBeTruthy()
+      expect(rule!.additive).toBe(true)
+      expect(rule!.w).toBeGreaterThan(500)
+      expect(rule!.h).toBeGreaterThan(0)
+    }
+    // The divider @0958ad: a vertical fill between the magazine and the reserve, both ends faded.
+    const divider = prims.find((p) => p.kind === 'fill' && p.fade && p.fade.x0 === p.fade.x1)
+    expect(divider).toBeTruthy()
+    // The held icon: dark fill @cb182e, then the fill @3c4b57, then the line art @bcee20 (contour atlas, additive).
+    const icon = images.filter((p) => p.bitmap === 'e39747c8#2' || p.bitmap === 'bc17adf1#2')
+    const dark = icon.findIndex((p) => p.bitmap === 'e39747c8#2' && p.rgba[0] < 0.2)
+    const fill = icon.findIndex((p) => p.bitmap === 'e39747c8#2' && p.rgba[0] > 0.4)
+    const line = icon.findIndex((p) => p.bitmap === 'bc17adf1#2' && p.rgba[3] > 1)
+    expect(dark).toBeGreaterThanOrEqual(0)
+    expect(fill).toBeGreaterThan(dark)
+    expect(line).toBeGreaterThan(fill)
+    expect(icon[line].additive).toBe(true)
+    // The grenade glyph: the grenade atlas's frame 0 (Frag) in the left slot.
+    expect(images.some((p) => p.bitmap === 'a2dcd69e' && p.w > 0 && p.h > 0)).toBe(true)
+  })
+})
+
 describe('paintWeaponCorner', () => {
   it('rasterizes at max(1, 2 x unit) and lands the exact warp inside the region\'s warped box', () => {
     expect(cornerRasterK(1080, 1)).toBe(1)

@@ -190,6 +190,50 @@ export interface CornerPrims {
   hidden: CornerSkip[]
 }
 
+const drawOrders = new WeakMap<CornerLayout, string[]>()
+
+/**
+ * cornerDrawOrder: the widget ids in the screen's draw order: depth first from the roots, each
+ * widget's children by their spec node's `order` (the element's index under its parent), so a later
+ * sibling draws over an earlier one. The record keys widgets by id hash, so its key order is no order:
+ * the held icon's dark fill `@cb182e` (order 2) drew over its light fill `@3c4b57` (order 3) by it.
+ * INFERRED: the CUI draws children in ascending `order` (Library hud-layout.md 5.5 lists the icon's
+ * quads in that order, glow, dark fill, fill, line art).
+ */
+export function cornerDrawOrder(layout: CornerLayout): string[] {
+  const done = drawOrders.get(layout)
+  if (done) return done
+  const kids = new Map<string, string[]>()
+  const roots: string[] = []
+  for (const [id, w] of Object.entries(layout.widgets)) {
+    if (w.parent && layout.widgets[w.parent]) {
+      const list = kids.get(w.parent)
+      if (list) list.push(id)
+      else kids.set(w.parent, [id])
+    } else roots.push(id)
+  }
+  const orderOf = (id: string) => {
+    const w = layout.widgets[id]
+    const n = w.node ? layout.spec.nodes[w.node] ?? layout.spec.nodes[w.node.split('/')[0]] : undefined
+    const o = (n as { order?: number } | undefined)?.order
+    return typeof o === 'number' ? o : 0
+  }
+  const byOrder = (a: string, b: string) => orderOf(a) - orderOf(b) || (a < b ? -1 : a > b ? 1 : 0)
+  const out: string[] = []
+  const seen = new Set<string>()
+  const walk = (id: string) => {
+    if (seen.has(id)) return
+    seen.add(id)
+    out.push(id)
+    for (const c of (kids.get(id) ?? []).sort(byOrder)) walk(c)
+  }
+  for (const r of roots.sort(byOrder)) walk(r)
+  // A cycle's members (never in a sound record) still draw, after the rest.
+  for (const id of Object.keys(layout.widgets)) walk(id)
+  drawOrders.set(layout, out)
+  return out
+}
+
 /** The layout state the case tables read. */
 export function cornerLayoutState(s: WeaponCornerState): CornerState {
   return {
@@ -396,7 +440,8 @@ export function cornerPrims(layout: CornerLayout, s: WeaponCornerState, layer: C
     return { text: real('prop_text_uppercasing') !== 0 ? text.toUpperCase() : text }
   }
 
-  for (const [id, w] of Object.entries(layout.widgets)) {
+  for (const id of cornerDrawOrder(layout)) {
+    const w = layout.widgets[id]
     if (isContainer(w.type)) continue
     const n = nodeOf(w)
     const liveText = w.type === 'fui_text_widget' && !!(bindOf(w, 'prop_number_value') || bindOf(w, 'prop_text_id'))

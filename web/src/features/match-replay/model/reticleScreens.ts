@@ -1792,7 +1792,11 @@ export function paintReticleScreen(ctx: CanvasRenderingContext2D, prims: readonl
       path(g, p.pts, true)
       if (p.fade) {
         const grad = g.createLinearGradient(cx + p.fade.x0 * k, cy + p.fade.y0 * k, cx + p.fade.x1 * k, cy + p.fade.y1 * k)
+        // The end opacities sit at the ends and the stroke's own at the middle, linear between, as the
+        // tapers lerp start -> middle -> end over the line's three vertex rows (`linePrims`; INFERRED for
+        // the opacities: the corner's divider #1ed5e9f1 sets both ends 0 and shows in the game).
         grad.addColorStop(0, ink([p.rgba[0], p.rgba[1], p.rgba[2], p.rgba[3] * p.fade.a0]))
+        grad.addColorStop(0.5, ink(p.rgba))
         grad.addColorStop(1, ink([p.rgba[0], p.rgba[1], p.rgba[2], p.rgba[3] * p.fade.a1]))
         g.fillStyle = grad
       } else g.fillStyle = ink(p.rgba)

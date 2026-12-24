@@ -53,11 +53,15 @@ export function cornerRasterK(viewH: number, dpr: number): number {
  * region (`cornerFlatRegion`) at `k` device pixels per canvas unit (top-left = the region's). Returns
  * what was skipped (widgets the record cannot draw yet).
  */
-export function paintCornerFlat(ctx: CanvasRenderingContext2D, layout: CornerLayout, state: WeaponCornerState, art: CornerArt, k: number, layer: CornerLayer): CornerSkip[] {
+export function paintCornerFlat(ctx: CanvasRenderingContext2D, layout: CornerLayout, state: WeaponCornerState, art: CornerArt, k: number, layer: CornerLayer, light?: CanvasRenderingContext2D | null): CornerSkip[] {
   const region = cornerFlatRegion(layout)
   if (!region) return []
   const { prims, skipped } = cornerPrims(layout, state, layer)
-  if (prims.length > 0) paintReticleScreen(ctx, prims, -region.x * k, -region.y * k, k, art.images)
+  // Additive widgets (blend 41: the rules, the held weapon's line art, the slot glass) are light: with
+  // `light` (a canvas the size of `ctx`) they go there for the 3D view to add over the scene; without
+  // it they are added into `ctx` in linear light, which only shows on a canvas that holds the frame
+  // (the export): on a transparent canvas the added light keeps the canvas's alpha 0 and is lost.
+  if (prims.length > 0) paintReticleScreen(ctx, prims, -region.x * k, -region.y * k, k, art.images, light ?? undefined)
   return skipped
 }
 
@@ -77,9 +81,17 @@ export interface PaintCornerOptions {
   /** The layer's alpha on the target (the HUD Opacity's group part, `hudOpacityAlpha`). */
   alpha?: number
   canvas?: MakeCanvas
+  /**
+   * Where the additive light goes, warped the same way: a canvas placed as `target`'s (sRGB-encoded,
+   * premultiplied light, `paintReticleScreen`'s `light`) for the 3D view to add (`hudLight`). It is
+   * warped at alpha 1 (the 3D view's gain applies the HUD Opacity). Without it the light is added
+   * into each flat layer (right only on a target that holds the frame: the export).
+   */
+  light?: CanvasRenderingContext2D | null
 }
 
 const flats = new Map<string, HTMLCanvasElement>()
+const lightFlats = new Map<string, HTMLCanvasElement>()
 
 /**
  * paintWeaponCorner: rasterize the state's layers flat (`paintCornerFlat`, `cornerRasterK`) and bend
@@ -102,9 +114,23 @@ export function paintWeaponCorner(target: CanvasRenderingContext2D, layout: Corn
     if (!g) continue
     g.setTransform(1, 0, 0, 1, 0, 0)
     g.clearRect(0, 0, w, h)
-    skipped.push(...paintCornerFlat(g, layout, state, art, w / region.w, layer))
+    let lg: CanvasRenderingContext2D | null = null
+    let lflat: HTMLCanvasElement | null = null
+    if (opts.light) {
+      lflat = opts.canvas ? make() : lightFlats.get(layer) ?? make()
+      if (!opts.canvas) lightFlats.set(layer, lflat)
+      if (lflat.width !== w) lflat.width = w
+      if (lflat.height !== h) lflat.height = h
+      lg = lflat.getContext('2d', CPU_2D)
+      if (lg) { lg.setTransform(1, 0, 0, 1, 0, 0); lg.clearRect(0, 0, w, h) }
+    }
+    skipped.push(...paintCornerFlat(g, layout, state, art, w / region.w, layer, lg))
     if (opts.exact) paintWarpedCpu(target, flat, region, warp, viewW, viewH, dpr, opts.alpha ?? 1, opts.origin)
     else paintWarped(target, flat, region, warp, viewW, viewH, dpr, opts.alpha ?? 1, opts.origin)
+    if (opts.light && lflat && lg) {
+      if (opts.exact) paintWarpedCpu(opts.light, lflat, region, warp, viewW, viewH, dpr, 1, opts.origin)
+      else paintWarped(opts.light, lflat, region, warp, viewW, viewH, dpr, 1, opts.origin)
+    }
   }
   return { box: warpedRegionBox(region, warp, viewW, viewH, dpr), skipped }
 }

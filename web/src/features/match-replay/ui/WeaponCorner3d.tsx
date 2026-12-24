@@ -27,7 +27,8 @@ import { cornerCase, type CornerLayout, type CornerRect, warpedBox } from '../mo
 import { type CornerHudReading, type CornerStateInputs, cornerLayoutState, cornerLiveKey, cornerPrims, cornerStaticKey, weaponCornerState, type WeaponCornerState } from '../model/weaponCornerState'
 import { reticleImage, reticleImagesGen } from './reticleImages'
 import { servedSlotLayers } from './slotBackdropPaint'
-import { type CornerArt, cornerFlatRegion, paintCornerBackdrop, paintWeaponCorner, warpedRegionBox } from './weaponCornerPaint'
+import { CPU_2D } from './hudWarpPaint'
+import { type CornerArt, type CornerBackdrop, cornerFlatRegion, paintCornerBackdrop, paintWeaponCorner, warpedRegionBox } from './weaponCornerPaint'
 
 /** The switch: `'1'` draws this corner, anything else the DOM corner (the default). */
 export const WEAPON_CORNER_V2_KEY = 'it3d.weaponCornerV2'
@@ -100,6 +101,9 @@ export function WeaponCorner3d({ reading, inputs, hudAlpha, sceneRef, layout: la
   const identity = useRef<{ warps: unknown; layout: unknown }>({ warps: undefined, layout: undefined })
   const retry = useRef<ReturnType<typeof setTimeout> | null>(null)
   const paintRef = useRef<() => void>(() => {})
+  /** Each layer's warped light, and the slot's composed light and cover (all the warped box's size). */
+  const lightsRef = useRef<{ static: HTMLCanvasElement; live: HTMLCanvasElement; light: HTMLCanvasElement; cover: HTMLCanvasElement } | null>(null)
+  const backdropRef = useRef<CornerBackdrop | null>(null)
 
   paintRef.current = () => {
     if (retry.current) { clearTimeout(retry.current); retry.current = null }
@@ -114,8 +118,9 @@ export function WeaponCorner3d({ reading, inputs, hudAlpha, sceneRef, layout: la
     const box = layout && warp && region ? warpedRegionBox(region, warp, vw, vh, dpr) : null
     if (!layout || !state || !warp || !region || !box) {
       for (const c of [sc, lc]) { c.width = 0; c.height = 0 }
-      if (painted.current.backdrop !== null) sceneRef?.current?.hudLight('corner', null, null, 0)
+      if (painted.current.view !== null) sceneRef?.current?.hudLight('corner', null, null, 0)
       painted.current = { view: null, static: null, live: null, backdrop: null }
+      backdropRef.current = null
       return
     }
     // The view: its size, pixel ratio, alpha, the served warps and record, and the bitmaps as loaded.
@@ -129,31 +134,69 @@ export function WeaponCorner3d({ reading, inputs, hudAlpha, sceneRef, layout: la
       if (c.height !== box.h) c.height = box.h
       Object.assign(c.style, { left: `${box.x / dpr}px`, top: `${box.y / dpr}px`, width: `${box.w / dpr}px`, height: `${box.h / dpr}px` })
     }
-    const paintLayer = (c: HTMLCanvasElement, layer: 'static' | 'live') => {
+    // With the 3D view, the corner composites there as the game's UI surface (as the shield screen
+    // does): its covering layers (slot backdrop, static, live) laid on the scene, then its additive
+    // light (the rules, the held weapon's line art, the slot glass) added over them in linear light,
+    // so the page canvases are hidden and painted at alpha 1 (the slot's gain is the HUD Opacity).
+    // Without it the canvases show at the HUD Opacity, each with its light added on top.
+    const scene = sceneRef?.current ?? null
+    const lights = lightsRef.current ?? (lightsRef.current = { static: document.createElement('canvas'), live: document.createElement('canvas'), light: document.createElement('canvas'), cover: document.createElement('canvas') })
+    const paintLayer = (c: HTMLCanvasElement, light: HTMLCanvasElement, layer: 'static' | 'live') => {
       place(c)
-      const g = c.getContext('2d')
-      if (!g) return
+      if (light.width !== box.w) light.width = box.w
+      if (light.height !== box.h) light.height = box.h
+      const g = c.getContext('2d', CPU_2D), lg = light.getContext('2d', CPU_2D)
+      if (!g || !lg) return
       g.setTransform(1, 0, 0, 1, 0, 0)
       g.clearRect(0, 0, c.width, c.height)
-      paintWeaponCorner(g, layout, state, CORNER_ART, warp, vw, vh, dpr, { layers: [layer], origin: { x: box.x, y: box.y }, alpha: hudAlpha })
+      lg.setTransform(1, 0, 0, 1, 0, 0)
+      lg.clearRect(0, 0, light.width, light.height)
+      paintWeaponCorner(g, layout, state, CORNER_ART, warp, vw, vh, dpr, { layers: [layer], origin: { x: box.x, y: box.y }, alpha: scene ? 1 : hudAlpha, light: lg })
+      if (!scene) {
+        g.save()
+        g.globalCompositeOperation = 'lighter'
+        g.globalAlpha = hudAlpha
+        g.drawImage(light, 0, 0)
+        g.restore()
+      }
     }
     const sk = cornerStaticKey(layout, state), lk = cornerLiveKey(layout, state)
     const staticNew = painted.current.static !== sk
     const liveNew = painted.current.live !== lk
-    if (staticNew) { paintLayer(sc, 'static'); painted.current.static = sk }
-    if (liveNew) { paintLayer(lc, 'live'); painted.current.live = lk }
+    if (staticNew) { paintLayer(sc, lights.static, 'static'); painted.current.static = sk }
+    if (liveNew) { paintLayer(lc, lights.live, 'live'); painted.current.live = lk }
     if (staticNew || liveNew) placeBoxes(layout, state, warp, vw, vh, region)
+    for (const c of [sc, lc]) c.style.visibility = scene ? 'hidden' : 'visible'
     // The slot backdrop: its slots' rectangles and fill follow the abilities case.
     const ls = cornerLayoutState(state)
     const bk = JSON.stringify([cornerCase(ls).abilities, ls.grenadeFilled, ls.equipmentFilled])
+    let backdropNew = false
     if (painted.current.backdrop !== bk) {
       const layers = servedSlotLayers()
-      // Not served yet (the slot screen's bitmaps still loading): nothing laid; look again shortly.
-      if (!layers) { sceneRef?.current?.hudLight('corner', null, null, 0); retry.current = setTimeout(() => paintRef.current(), 1000); return }
-      const bd = paintCornerBackdrop(layout, state, layers, warp, vw, vh, dpr)
-      sceneRef?.current?.hudLight('corner', bd ? bd.light : null, bd ? sc : null, hudAlpha, bd ? bd.cover : null)
-      painted.current.backdrop = bk
+      // Not served yet (the slot screen's bitmaps still loading): none laid; look again shortly.
+      if (!layers) { backdropRef.current = null; retry.current = setTimeout(() => paintRef.current(), 1000) }
+      else { backdropRef.current = paintCornerBackdrop(layout, state, layers, warp, vw, vh, dpr); painted.current.backdrop = bk }
+      backdropNew = true
     }
+    if (!scene || !(staticNew || liveNew || backdropNew)) return
+    // One slot, one cover and one light, all the size of the warped box: the backdrop's, then the
+    // static and live layers' (covers laid in that order; lights summed).
+    const bd = backdropRef.current
+    const compose = (out: HTMLCanvasElement, parts: (HTMLCanvasElement | null | undefined)[], op: GlobalCompositeOperation) => {
+      if (out.width !== box.w) out.width = box.w
+      if (out.height !== box.h) out.height = box.h
+      const g = out.getContext('2d', CPU_2D)
+      if (!g) return
+      g.setTransform(1, 0, 0, 1, 0, 0)
+      g.globalCompositeOperation = 'source-over'
+      g.clearRect(0, 0, out.width, out.height)
+      g.globalCompositeOperation = op
+      for (const p of parts) if (p && p.width > 0 && p.height > 0) g.drawImage(p, 0, 0, box.w, box.h)
+      g.globalCompositeOperation = 'source-over'
+    }
+    compose(lights.cover, [bd?.cover, sc, lc], 'source-over')
+    compose(lights.light, [bd?.light, lights.static, lights.live], 'lighter')
+    scene.hudLight('corner', lights.light, sc, hudAlpha, lights.cover)
   }
 
   const placeBoxes = (layout: CornerLayout, state: WeaponCornerState, warp: HudWarp, vw: number, vh: number, region: { x: number; y: number; w: number; h: number }) => {
@@ -193,7 +236,7 @@ export function WeaponCorner3d({ reading, inputs, hudAlpha, sceneRef, layout: la
   }, [])
   useEffect(() => () => {
     if (retry.current) clearTimeout(retry.current)
-    if (painted.current.backdrop !== null) sceneRef?.current?.hudLight('corner', null, null, 0)
+    if (painted.current.view !== null) sceneRef?.current?.hudLight('corner', null, null, 0)
   }, [sceneRef])
 
   const canvasStyle = { position: 'absolute', pointerEvents: 'none' } as const

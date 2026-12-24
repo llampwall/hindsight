@@ -28,15 +28,17 @@ const reading = (over: Partial<CornerHudReading> = {}): CornerHudReading => ({
 })
 
 let viewW = 1920
+const draws = vi.fn()
 const paints = () => vi.mocked(paintWeaponCorner).mock.calls.map((c) => c[8]?.layers?.[0])
 
 beforeEach(() => {
   viewW = 1920
+  draws.mockClear()
   vi.mocked(paintWeaponCorner).mockClear()
   vi.mocked(paintCornerBackdrop).mockClear()
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => viewW)
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(() => 1080)
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation((() => ({ setTransform() {}, clearRect() {} })) as never)
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation((() => ({ setTransform() {}, clearRect() {}, drawImage: draws, save() {}, restore() {} })) as never)
 })
 afterEach(() => vi.restoreAllMocks())
 
@@ -48,29 +50,43 @@ function mount(r: CornerHudReading | null) {
 }
 
 describe('WeaponCorner3d', () => {
-  it('paints each layer once, places both canvases at the warped box, and sends the backdrop once as CPU canvases', () => {
+  it('paints each layer once with its light, hides both canvases, and lays one composed cover and light', () => {
     const { container, scene } = mount(reading())
     expect(paints()).toEqual(['static', 'live'])
+    // Each layer's additive light goes to its own canvas (never added into the transparent layer), at alpha 1.
+    for (const c of vi.mocked(paintWeaponCorner).mock.calls) {
+      expect(c[8]?.light).toBeTruthy()
+      expect(c[8]?.alpha).toBe(1)
+    }
     const canvases = container.querySelectorAll('canvas')
     expect(canvases).toHaveLength(2)
-    for (const c of canvases) expect(c.style.width).not.toBe('')
+    for (const c of canvases) {
+      expect(c.style.width).not.toBe('')
+      expect(c.style.visibility).toBe('hidden')
+    }
     expect(paintCornerBackdrop).toHaveBeenCalledTimes(1)
     expect(scene.hudLight).toHaveBeenCalledTimes(1)
     const [slot, light, over, gain, cover] = vi.mocked(scene.hudLight).mock.calls[0]
     expect(slot).toBe('corner')
-    expect(light).toBe(backdrop.light)
-    expect(cover).toBe(backdrop.cover)
     expect(light).toBeInstanceOf(HTMLCanvasElement)
+    expect(cover).toBeInstanceOf(HTMLCanvasElement)
+    expect(light).not.toBe(cover)
     expect(over).toBe(container.querySelector('[data-weapon-corner-layer="static"]'))
     expect(gain).toBe(1)
+    // The cover is the backdrop's, then the static and live layers; the light the backdrop's and both layers'.
+    const drawn = draws.mock.calls.map((c) => c[0])
+    expect(drawn).toContain(backdrop.cover)
+    expect(drawn).toContain(backdrop.light)
+    for (const c of canvases) expect(drawn).toContain(c)
   })
 
-  it('a magazine change repaints the live layer only, and sends no backdrop', () => {
+  it('a magazine change repaints the live layer only, and lays the slot again', () => {
     const { again, scene } = mount(reading())
     vi.mocked(paintWeaponCorner).mockClear()
     again(reading({ ammo: { mag: 14, res: 45 } }))
     expect(paints()).toEqual(['live'])
-    expect(scene.hudLight).toHaveBeenCalledTimes(1)
+    expect(paintCornerBackdrop).toHaveBeenCalledTimes(1)
+    expect(scene.hudLight).toHaveBeenCalledTimes(2)
   })
 
   it('the same reading again repaints nothing', () => {
