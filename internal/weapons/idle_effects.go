@@ -322,15 +322,25 @@ type IdleTexture struct {
 	Swizzle *TextureSwizzle `json:"swizzle,omitempty"`
 }
 
-// effectFilePattern names an effect file of the library: fx-<bitmap>.png, fx-<pmdf>.bin.
-var effectFilePattern = regexp.MustCompile(`^fx-[0-9a-f]{8}\.(png|bin)$`)
+// The library's effect file names. Every writer takes its name from one of these, and the routes serve
+// only what effectFilePattern matches: a new form goes in both, and in TestEffectFile.
+func effectTextureFile(id uint32) string { return fmt.Sprintf("fx-%08x.png", id) }
+
+// effectAlphaTextureFile: an a8_unorm bitmap written as the GPU samples it (alphaOnlyTexture).
+func effectAlphaTextureFile(id uint32) string { return fmt.Sprintf("fx-%08x-a8.png", id) }
+
+// effectModelFile: a particle mesh (pmdf).
+func effectModelFile(id uint32) string { return fmt.Sprintf("fx-%08x.bin", id) }
+
+// effectFilePattern matches those names and nothing else.
+var effectFilePattern = regexp.MustCompile(`^fx-[0-9a-f]{8}(\.bin|(-a8)?\.png)$`)
 
 // libIdleEffects: the idle effects himap reads none of are taken through the Library's readers
 // (the Energy Sword's plasma, 1dc92177 and 308e2e2d). Held back between 527b82e8 and the port of
 // infinite-library ede2f16 (its ribbon drew as a black band turned from the blade): on again.
 const libIdleEffects = true
 
-// EffectFile says whether name is an idle-effect file of the library.
+// EffectFile says whether name is an effect file of the library.
 func EffectFile(name string) bool { return effectFilePattern.MatchString(name) }
 
 // effectTextureSide caps an effect texture's side (the arcs are 512, the palette 448).
@@ -1031,7 +1041,7 @@ func (w effectWriter) render(r himap.RenduParticule) (IdleRender, error) {
 // texture writes the bitmap `id` as fx-<id>.png, its layers stacked top to bottom; mono says its
 // format has one channel (IdleTexture.Mono).
 func (w effectWriter) texture(id uint32) (file string, layers int, mono bool, err error) {
-	file = fmt.Sprintf("fx-%08x.png", id)
+	file = effectTextureFile(id)
 	first, layers, err := w.a.BitmapParticule(id, 0, effectTextureSide)
 	if err != nil {
 		return "", 0, false, fmt.Errorf("bitmap %08x: %w", id, err)
@@ -1066,7 +1076,7 @@ func (w effectWriter) texture(id uint32) (file string, layers int, mono bool, er
 // model writes the particle mesh `id` as fx-<id>.bin: little-endian float32 records of
 // (x, y, z, u, v), GLB axes, three per triangle.
 func (w effectWriter) model(id uint32) (string, error) {
-	file := fmt.Sprintf("fx-%08x.bin", id)
+	file := effectModelFile(id)
 	if w.written[file] {
 		return file, nil
 	}

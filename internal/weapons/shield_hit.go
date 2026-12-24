@@ -198,7 +198,7 @@ const bitmapFormatA8 = 0
 // Texture.Monocanal) copies the value into R, G and B. efge cae7b355's second noise is bitm
 // 00003b45, 1x1 a8_unorm at 1.0: read as white it made the plasma term p1^(4..8), about 0.
 func (w effectWriter) alphaOnlyTexture(id uint32) (string, error) {
-	file := fmt.Sprintf("fx-%08x-a8.png", id)
+	file := effectAlphaTextureFile(id)
 	t, _, err := w.a.BitmapParticule(id, 0, effectTextureSide)
 	if err != nil {
 		return "", fmt.Errorf("bitmap %08x: %w", id, err)
