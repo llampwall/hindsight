@@ -9,12 +9,14 @@
  * INFERRED: the holder's warp is the bar's (the warp is taken per screen; the wires screen names none
  * of its own here).
  */
+import { hudOpacityContext } from '../model/hudOpacity'
 import { HUD_WARP_SHIELD } from '../model/hudWarp'
 import { HUD_WIRES_GROUPS, HUD_WIRES_REGION, HUD_WIRES_SCREEN, HUD_WIRES_URL, parseHudWires, rasterizeWires, type HudWireMesh } from '../model/hudWires'
 import { hudScreenPart, servedBitmapSize } from '../model/reticleScreens'
-import { screenLightQuads, type ShieldLightQuad } from '../model/shieldScreen'
-import { CPU_2D, paintWarped } from './hudWarpPaint'
-import { ensureReticleImages } from './reticleImages'
+import { screenLightQuads, type ShieldLightQuad, type TwoToneProgram } from '../model/shieldScreen'
+import { hudWarpGpuInfo, paintWarpedGpu } from './hudWarpGpu'
+import { CPU_2D, paintWarped, paintWarpedCpu } from './hudWarpPaint'
+import { ensureReticleImages, reticleImage } from './reticleImages'
 import { bitmapPixels } from './slotBackdropPaint'
 
 /** Pixels per HUD canvas unit of the flat raster. */
@@ -88,6 +90,7 @@ async function buildFlat(part: object, quads: readonly ShieldLightQuad[], wireMe
     drawn += rasterizeWires([q], wireMeshes, bitmapPixels, light, w, h, WIRES_K, R.x, R.y)
   }
   await yieldSlice()
+  buildRecord = { atMs: Math.round(performance.now()), w, h, drawn, quads: quads.map((q) => quadRecord(q, wireMeshes)), light: lightStats(light, w * h) }
   let canvas: HTMLCanvasElement | null = null
   if (drawn > 0) {
     canvas = document.createElement('canvas')
@@ -180,6 +183,143 @@ export function resetHudWiresForTests(wireMeshes: Record<string, HudWireMesh> | 
   fetching = null
   flat = null
   flatBuild = null
+  buildRecord = null
   warped.clear()
   warping.clear()
 }
+
+// ---- The read hook (`window.__it3dHudWires()`): what the wires were built from and what they hold. ----
+// Nothing here runs per frame: the build keeps one small record, the rest is read when asked.
+
+/** One quad as the flat build took it. */
+export interface HudWiresQuadRecord {
+  bitmap: string
+  geo: string | null
+  /** Its box: matrix (box-local to canvas units) and size. */
+  m: number[]
+  w: number
+  h: number
+  flipX: boolean
+  opacity: number
+  tint: number[]
+  twoTone: TwoToneProgram | null
+  meshTriangles: number | null
+  /** The bitmap's pixels when the flat was built (size), null when they were not there. */
+  pixels: { w: number; h: number } | null
+}
+
+/** The flat build's record: its size, triangles drawn, quads, and its light's range. */
+export interface HudWiresBuildRecord {
+  atMs: number
+  w: number
+  h: number
+  drawn: number
+  quads: HudWiresQuadRecord[]
+  light: { lit: number; nan: number; max: [number, number, number] }
+}
+
+let buildRecord: HudWiresBuildRecord | null = null
+
+function quadRecord(q: ShieldLightQuad, wireMeshes: Record<string, HudWireMesh>): HudWiresQuadRecord {
+  const px = bitmapPixels(q.bitmap)
+  const mesh = q.geo ? wireMeshes[q.geo] : undefined
+  return {
+    bitmap: q.bitmap, geo: q.geo ?? null, m: [...q.m], w: q.w, h: q.h, flipX: q.flipX, opacity: q.opacity, tint: [...q.tint],
+    twoTone: q.twoTone ?? null, meshTriangles: mesh ? Math.floor(mesh.indices.length / 3) : null, pixels: px ? { w: px.w, h: px.h } : null,
+  }
+}
+
+function lightStats(light: Float32Array, n: number): HudWiresBuildRecord['light'] {
+  let lit = 0, nan = 0
+  const max: [number, number, number] = [0, 0, 0]
+  for (let i = 0; i < n; i++) {
+    let any = false
+    for (let c = 0; c < 3; c++) {
+      const v = light[3 * i + c]
+      if (Number.isNaN(v)) { nan++; continue }
+      if (v > 0) any = true
+      if (v > max[c]) max[c] = v
+    }
+    if (any) lit++
+  }
+  return { lit: lit / Math.max(1, n), nan, max }
+}
+
+/** A canvas's coarse census: size, the share of pixels not transparent, the most common RGBA values. */
+export interface PixelCensus { w: number; h: number; lit: number; top: { rgba: [number, number, number, number]; share: number }[] }
+
+/** pixelCensus: `pixelCensus` of straight RGBA pixels `w` x `h` (the three most common values, transparent included). */
+export function pixelCensus(data: Uint8ClampedArray, w: number, h: number): PixelCensus {
+  const n = w * h
+  const counts = new Map<number, number>()
+  let lit = 0
+  for (let i = 0, o = 0; i < n; i++, o += 4) {
+    if (data[o + 3] > 0) lit++
+    const key = ((data[o] << 24) | (data[o + 1] << 16) | (data[o + 2] << 8) | data[o + 3]) >>> 0
+    counts.set(key, (counts.get(key) ?? 0) + 1)
+  }
+  const top = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3)
+    .map(([k, c]) => ({ rgba: [k >>> 24, (k >>> 16) & 255, (k >>> 8) & 255, k & 255] as [number, number, number, number], share: c / Math.max(1, n) }))
+  return { w, h, lit: lit / Math.max(1, n), top }
+}
+
+function canvasCensus(c: HTMLCanvasElement | null): PixelCensus | null {
+  if (!c || !c.width || !c.height) return null
+  const g = c.getContext('2d')
+  if (!g) return null
+  return pixelCensus(g.getImageData(0, 0, c.width, c.height).data, c.width, c.height)
+}
+
+/** The hook's answer. */
+export interface HudWiresReport {
+  served: boolean
+  meshes: string[] | null
+  hudOpacityContext: number
+  build: HudWiresBuildRecord | null
+  flat: PixelCensus | null
+  warped: { key: string; census: PixelCensus | null }[]
+  /** The kept flat warped again now into fresh canvases at the newest kept size, by each path. */
+  rewarp: { key: string; gpu: PixelCensus | null; cpu: PixelCensus | null } | null
+  gpu: ReturnType<typeof hudWarpGpuInfo>
+  bitmaps: Record<string, { image: { w: number; h: number } | null; pixels: PixelCensus | null }>
+}
+
+/** hudWiresReport: the read hook's answer (reads the canvases once; draws nothing on the view). */
+export function hudWiresReport(): HudWiresReport {
+  const part = hudScreenPart(HUD_WIRES_SCREEN)
+  const src = flat?.canvas ?? null
+  const keys = [...warped.keys()]
+  let rewarp: HudWiresReport['rewarp'] = null
+  const last = keys[keys.length - 1]
+  if (src && last) {
+    const [size, dprText] = last.split('@')
+    const [vw, vh] = size.split('x').map(Number)
+    const dpr = Number(dprText)
+    const fresh = () => { const c = document.createElement('canvas'); c.width = Math.round(vw * dpr); c.height = Math.round(vh * dpr); return c }
+    const g = fresh(), c = fresh()
+    const gctx = g.getContext('2d'), cctx = c.getContext('2d')
+    const gpuDrew = !!gctx && paintWarpedGpu(gctx, src, HUD_WIRES_REGION, HUD_WARP_SHIELD, vw, vh, dpr)
+    if (cctx) paintWarpedCpu(cctx, src, HUD_WIRES_REGION, HUD_WARP_SHIELD, vw, vh, dpr)
+    rewarp = { key: last, gpu: gpuDrew ? canvasCensus(g) : null, cpu: cctx ? canvasCensus(c) : null }
+  }
+  const bitmaps: HudWiresReport['bitmaps'] = {}
+  for (const q of buildRecord?.quads ?? []) {
+    if (bitmaps[q.bitmap]) continue
+    const img = reticleImage(q.bitmap)
+    const px = bitmapPixels(q.bitmap)
+    bitmaps[q.bitmap] = { image: img ? { w: img.naturalWidth, h: img.naturalHeight } : null, pixels: px ? pixelCensus(px.data, px.w, px.h) : null }
+  }
+  return {
+    served: !!part, meshes: meshes ? Object.keys(meshes) : null, hudOpacityContext: hudOpacityContext(), build: buildRecord,
+    flat: canvasCensus(src), warped: keys.map((key) => ({ key, census: canvasCensus(warped.get(key) ?? null) })), rewarp, gpu: hudWarpGpuInfo(), bitmaps,
+  }
+}
+
+declare global {
+  interface Window {
+    /** The visor wires' read hook (`hudWiresReport`). */
+    __it3dHudWires?: () => HudWiresReport
+  }
+}
+
+if (typeof window !== 'undefined') window.__it3dHudWires = hudWiresReport

@@ -230,6 +230,19 @@ function boxOf(at: CanvasRegion, warp: HudWarp, viewW: number, viewH: number, dp
   return box
 }
 
+/**
+ * hudWarpGpuInfo: the GPU warp's context as a read hook reports it (whether it paints, its renderer,
+ * its largest texture); read only when asked.
+ */
+export function hudWarpGpuInfo(): { ready: boolean; renderer: string | null; maxTexture: number | null; drawingBuffer: [number, number] | null } {
+  const g = gpuNow()
+  if (!g || g.gl.isContextLost()) return { ready: false, renderer: null, maxTexture: null, drawingBuffer: null }
+  const { gl } = g
+  const dbg = gl.getExtension('WEBGL_debug_renderer_info')
+  const renderer = String(gl.getParameter(dbg ? dbg.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? '')
+  return { ready: true, renderer, maxTexture: Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)), drawingBuffer: [gl.drawingBufferWidth, gl.drawingBufferHeight] }
+}
+
 /** hudWarpGpuReady: the GPU warp can paint now (it is the only path that takes a WebGL canvas as its layer). */
 export function hudWarpGpuReady(): boolean {
   const g = gpuNow()
