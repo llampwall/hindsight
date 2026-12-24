@@ -4,6 +4,7 @@ package weaponicons
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -27,7 +28,9 @@ func cornerTestRecords(listW, iconW float64) []himap.CuiLayoutRecord {
 				{ID: "icon", Parent: "cradle", Local: "@18a444", Screen: "f79ae875", Type: "fui_two_tone_gradient_quad_widget", Rect: [4]float64{0, 100, iconW, 90}, Opacity: 1,
 					Bound: []himap.CuiLayoutBound{{Prop: "prop_sprite_frame", Source: "x", TakenAs: 2.0}}},
 				{ID: "digits", Parent: "cradle", Local: "@937b23", Screen: "f79ae875", Type: "fui_numeric_display", Rect: [4]float64{0, 100, 50, 160}, Opacity: 1,
-					Text: &himap.CuiLayoutText{Size: 70, ScaleX: 1, Justify: 2}},
+					Text:    &himap.CuiLayoutText{Size: 70, ScaleX: 1, Justify: 2},
+					Numeric: &himap.CuiLayoutNumeric{Bitmap: "704476dd", Characters: "0123456789%", PaddingCharacter: "0", PaddingOpacity: 0.5, PaddingCount: 2, Scale: [2]float64{1, 1}},
+					Bound:   []himap.CuiLayoutBound{{Prop: "paddingcount", Source: "#4d1df888.#64aabf0b", TakenAs: 2.0}}},
 			}},
 	}
 }
@@ -88,19 +91,19 @@ func TestCornerCaseDiffs(t *testing.T) {
 // TestCornerGroupsIndependent: an abilities case moves no cradle widget and a cradle case no
 // abilities widget; a widget in both is refused.
 func TestCornerGroupsIndependent(t *testing.T) {
-	solve := func(states, sprites []string, items map[string]int) (cornerFlat, error) {
+	solve := func(o cornerSolve) (cornerFlat, error) {
 		listW, iconW := 30.0, 264.0
-		if n, ok := items[cornerSlotList]; ok && n == 0 {
+		if n, ok := o.items[cornerSlotList]; ok && n == 0 {
 			listW = 0
 		}
-		for _, s := range states {
+		for _, s := range o.states {
 			if s == stateSlotAway {
 				iconW = 127
 			}
 		}
 		return flattenLayout(cornerTestRecords(listW, iconW)), nil
 	}
-	l, err := buildCornerRecord(solve, 3)
+	l, err := buildCornerRecord(solve, 3, func(string) int { return 14 })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,5 +128,121 @@ func TestCornerGroupsIndependent(t *testing.T) {
 	c.Cradle = map[string]CornerRects{"away1": {"gl": {0, 0, 1, 1}}}
 	if err := cornerGroupsIndependent(c); err == nil {
 		t.Error("a widget in both groups was accepted")
+	}
+}
+
+// digitsTestSolve is a corner whose magazine digits `@937b23` measure their given text by the
+// numeric rule (64-unit cells, tracking -26), so the row's divider moves with the count.
+func digitsTestSolve(o cornerSolve) (cornerFlat, error) {
+	recs := cornerTestRecords(30, 264)
+	cradle := &recs[1]
+	d := &cradle.Children[1]
+	if text, ok := o.texts["937b23"]; ok {
+		n := *d.Numeric
+		n.Text, n.TextFrom, n.Measured = text, "given", true
+		x := 0.0
+		for i, ch := range text {
+			if i > 0 {
+				x += 64 - 26
+			}
+			n.Glyphs = append(n.Glyphs, himap.CuiLayoutGlyph{Char: string(ch), Image: int(ch - '0'), Opacity: 1,
+				Local: [4]float64{x, 0, 64, 64}, Cell: [4]float64{d.Rect[0] + x, d.Rect[1], 64, 64}})
+		}
+		d.Numeric = &n
+		d.Rect[2] = x + 64
+		cradle.Children = append(cradle.Children, himap.CuiLayoutRecord{ID: "divider", Parent: "cradle", Local: "@0958ad",
+			Type: "fui_textured_quad_widget", Rect: [4]float64{d.Rect[2] + 8, 100, 8, 82}, Opacity: 1})
+	} else {
+		cradle.Children = append(cradle.Children, himap.CuiLayoutRecord{ID: "divider", Parent: "cradle", Local: "@0958ad",
+			Type: "fui_textured_quad_widget", Rect: [4]float64{58, 100, 8, 82}, Opacity: 1})
+	}
+	return flattenLayout(recs), nil
+}
+
+// TestCornerDigitsRecord: the record carries each numeric display's drawing inputs, one `ammo:`
+// case per count length with the moved rectangles and every position's glyph cell, and the digit
+// groups; the cells depend on the counts' lengths only.
+func TestCornerDigitsRecord(t *testing.T) {
+	l, err := buildCornerRecord(digitsTestSolve, 1, func(b string) int {
+		if b == "704476dd" {
+			return 14
+		}
+		return 0
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := l.Widgets["digits"].Numeric
+	if n == nil || n.Bitmap != "704476dd" || n.Images != 14 || n.Characters != "0123456789%" || n.PaddingOpacity != 0.5 ||
+		n.PaddingCount != 2 || n.PaddingCountFrom != "#4d1df888.#64aabf0b" || n.PaddingCharacter != "0" {
+		t.Fatalf("numeric = %+v", n)
+	}
+	if !strings.Contains(strings.Join(l.Widgets["digits"].Bound, ";"), "authored box until an ammo case") {
+		t.Errorf("digits bound = %v", l.Widgets["digits"].Bound)
+	}
+	if len(l.Cases.Cradle) != ammoMaxChars*ammoMaxChars+ammoMaxSingle || len(l.Cases.Digits) != len(l.Cases.Cradle) {
+		t.Fatalf("%d cradle, %d digits cases", len(l.Cases.Cradle), len(l.Cases.Digits))
+	}
+	for _, key := range []string{"ammo:1:1", "ammo:3:3", "ammo:2:1", "ammo:1", "ammo:4"} {
+		if _, ok := l.Cases.Cradle[key]; !ok {
+			t.Errorf("no case %s", key)
+		}
+	}
+	if got := l.Cases.Digits["ammo:3:1"]["digits"]; len(got) != 3 || got[2] != [4]float64{76, 100, 64, 64} {
+		t.Errorf("ammo:3:1 cells = %v", got)
+	}
+	if got := l.Cases.Cradle["ammo:3:1"]["divider"]; got != [4]float64{148, 100, 8, 82} {
+		t.Errorf("ammo:3:1 divider = %v", got)
+	}
+	if got := l.Cases.Cradle["ammo:1:2"]["divider"]; got != [4]float64{72, 100, 8, 82} {
+		t.Errorf("ammo:1:2 divider = %v", got)
+	}
+	if len(l.DigitGroups.Magazine) != 1 || l.DigitGroups.Magazine[0] != "digits" || len(l.Notes) == 0 {
+		t.Errorf("groups %+v notes %v", l.DigitGroups, l.Notes)
+	}
+	if b := cornerDigitBitmaps(l); len(b) != 1 || b[0] != "704476dd" {
+		t.Errorf("digit bitmaps = %v", b)
+	}
+	// Same lengths, other characters: the same cells.
+	a, _ := digitsTestSolve(ammoSolve("15", "45"))
+	b, _ := digitsTestSolve(ammoSolve("88", "88"))
+	if fmt.Sprint(glyphCellsOf(a)) != fmt.Sprint(glyphCellsOf(b)) {
+		t.Errorf("cells differ: %v / %v", glyphCellsOf(a), glyphCellsOf(b))
+	}
+}
+
+// TestAmmoSolveInputs: each case's pins and texts are the Library's (docs/libtool.md "Ammo digits").
+func TestAmmoSolveInputs(t *testing.T) {
+	has := func(list []string, s string) bool {
+		for _, v := range list {
+			if v == s {
+				return true
+			}
+		}
+		return false
+	}
+	o := ammoSolve("15", "45")
+	for _, s := range []string{"f3ade2.prop_padding_top=0", "2a3483.prop_visible=0", "45306a.prop_visible=0", "9bec7b.prop_visible=0",
+		"4ddc67.paddingcount=2", "bed870.paddingcount=2", "937b23.paddingcount=2", "ae9f62.paddingcount=2"} {
+		if !has(o.sets, s) {
+			t.Errorf("15|45 lacks %s: %v", s, o.sets)
+		}
+	}
+	for l, want := range map[string]string{"4ddc67": "15", "bed870": "15", "937b23": "15", "ae9f62": "15", "238ea3": "45", "dc8486": "45"} {
+		if o.texts[l] != want {
+			t.Errorf("15|45 text %s = %q", l, o.texts[l])
+		}
+	}
+	s := ammoSolve("100", "")
+	for _, p := range []string{"612f39.prop_visible=0", "0958ad.prop_visible=0", "3f1fb1.prop_visible=0", "2d352d.prop_visible=0", "4ddc67.paddingcount=3"} {
+		if !has(s.sets, p) {
+			t.Errorf("single lacks %s: %v", p, s.sets)
+		}
+	}
+	if _, ok := s.texts["dc8486"]; ok || s.texts["bed870"] != "100" {
+		t.Errorf("single texts = %v", s.texts)
+	}
+	if ammoKey(2, 3) != "ammo:2:3" || ammoKey(4, 0) != "ammo:4" {
+		t.Error("ammo keys")
 	}
 }

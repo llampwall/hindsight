@@ -6,6 +6,7 @@ package weaponicons
 import (
 	"fmt"
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/JGtm/halo-infinite-map-images/himap"
@@ -49,7 +50,7 @@ func TestCornerLayoutFromGame(t *testing.T) {
 	for _, q := range cornerIconQuads {
 		sprites = append(sprites, fmt.Sprintf("%s=%08x:2", q, cornerIconFill))
 	}
-	f, err := solveCornerWith(tree, screens, size)([]string{stateSlotActive}, sprites, nil)
+	f, err := solveCornerWith(tree, screens, size, nil)(cornerSolve{states: []string{stateSlotActive}, sprites: sprites})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,4 +91,123 @@ func TestCornerLayoutFromGame(t *testing.T) {
 	near("record icon x0", got[0], 1685.5)
 	near("record icon x1", got[0]+got[2], 1833.2)
 	t.Logf("record: %d widgets, %d abilities cases, %d cradle cases, %d icons", len(rec.Widgets), len(rec.Cases.Abilities), len(rec.Cases.Cradle), len(rec.Cases.Icons))
+}
+
+// TestCornerDigitsFromGame solves the record from the real tags and checks the `ammo:2:2` case's
+// glyph cells against the Library's VK78 frame (15 | 45 at 1920 x 1080 under warp fe55f816,
+// docs/research/hud-layout.md 4.6 and 4.7): each ink edge is the cell point at the digit sheet's
+// ink rows and columns (4.4) pushed through the warp. It also solves 15 | 45 and 88 | 88 and
+// requires the same cells.
+func TestCornerDigitsFromGame(t *testing.T) {
+	r := NewTagReader()
+	extract := func(id uint32) ([]byte, error) { return r.Tag(id) }
+	rec, err := buildCornerLayout(r.ix, extract)
+	if err != nil {
+		t.Fatal(err)
+	}
+	warps, err := readHudWarpsFrom(extract)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := warps[weaponCornerWarp]
+	w := himap.CuiWarp{Scale: p.Scale, Center: p.Center, Offset: p.Offset, TessellationX: p.Tess[0], TessellationY: p.Tess[1],
+		Descale: p.Descale, Enabled: p.Enabled}.AtAspect(1920.0 / 1080.0)
+	// at is the warped display point at fractions (fx, fy) of a canvas cell.
+	at := func(c [4]float64, fx, fy float64) (float64, float64) {
+		return w.WarpPoint((c[0]+fx*c[2])/2, (c[1]+fy*c[3])/2, 1920, 1080)
+	}
+	near := func(what string, got, want float64) {
+		if math.Abs(got-want) > 0.5 {
+			t.Errorf("%s = %.2f, want %.1f", what, got, want)
+		} else {
+			t.Logf("%s = %.2f (reference %.1f)", what, got, want)
+		}
+	}
+	digits, ok := rec.Cases.Digits["ammo:2:2"]
+	if !ok {
+		t.Fatal("no digits case ammo:2:2")
+	}
+	cellsOf := func(local string) [][4]float64 {
+		for _, id := range rec.DigitGroups.Magazine {
+			if rec.Widgets[id].Numeric != nil && rec.Widgets[id].Numeric.Bitmap == "704476dd" && len(digits[id]) > 0 && strings.Contains(rec.Widgets[id].Name, local) {
+				return digits[id]
+			}
+		}
+		for _, id := range rec.DigitGroups.Reserve {
+			if rec.Widgets[id].Numeric != nil && len(digits[id]) > 0 && strings.Contains(rec.Widgets[id].Name, local) {
+				return digits[id]
+			}
+		}
+		t.Fatalf("no cells for %s in ammo:2:2 (groups %+v)", local, rec.DigitGroups)
+		return nil
+	}
+	for id, wd := range rec.Widgets {
+		if wd.Numeric != nil {
+			t.Logf("%s %s: %+v cells %v", id, wd.Name, *wd.Numeric, digits[id])
+		}
+	}
+	mag, res := cellsOf("@ae9f62"), cellsOf("@dc8486")
+	if len(mag) != 2 || len(res) != 2 {
+		t.Fatalf("cells: magazine %v reserve %v", mag, res)
+	}
+	// Ink (digit sheet 704476dd, 4.4): "1" x 22..35, "5" x 18..44, "4" x 16..47, rows 11..51.
+	x, _ := at(mag[0], 22.0/64, 11.0/64)
+	near(`"15" left`, x, 1577.4)
+	x, _ = at(mag[1], 45.0/64, 31.5/64)
+	near(`"15" right`, x, 1610.2)
+	_, y := at(mag[0], 0.5, 11.0/64)
+	near(`"15" top`, y, 965.0)
+	_, y = at(mag[0], 0.5, 52.0/64)
+	near(`"15" bottom`, y, 986.0)
+	x, _ = at(res[0], 16.0/64, 40.0/64)
+	near(`"45" left`, x, 1635.3)
+	x, _ = at(res[1], 45.0/64, 31.5/64)
+	near(`"45" right`, x, 1661.0)
+	_, y = at(res[0], 0.5, 11.0/64)
+	near(`"45" top`, y, 969.6)
+	_, y = at(res[0], 0.5, 52.0/64)
+	near(`"45" bottom`, y, 984.8)
+	// The divider's center line at y 962.
+	div := rec.Widgets
+	var dr [4]float64
+	found := false
+	for id, wd := range div {
+		if strings.Contains(wd.Name, "@0958ad") {
+			dr = wd.Rect
+			if c, ok := rec.Cases.Cradle["ammo:2:2"][id]; ok {
+				dr = c
+			}
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("no divider @0958ad")
+	}
+	tx, ty := at(dr, 0.5, 0)
+	bx, by := at(dr, 0.5, 1)
+	near("divider x at y 962", tx+(bx-tx)*(962-ty)/(by-ty), 1622.8)
+
+	// The cells depend on the counts' lengths only.
+	tree, screens, err := expandCuiTree(weaponCornerScreen, extract)
+	if err != nil {
+		t.Fatal(err)
+	}
+	size := func(id uint32, frame int) (float64, float64, bool) {
+		bw, bh, err := bitmapSizeOf(r.ix, id)
+		return float64(bw), float64(bh), err == nil
+	}
+	solve := solveCornerWith(tree, screens, size, nil)
+	a, err := solve(ammoSolve("15", "45"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := solve(ammoSolve("88", "88"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ga, gb := fmt.Sprint(glyphCellsOf(a)), fmt.Sprint(glyphCellsOf(b)); ga != gb || len(glyphCellsOf(a)) == 0 {
+		t.Errorf("15|45 and 88|88 cells differ:\n%s\n%s", ga, gb)
+	}
+	t.Logf("digit bitmaps served: %v; %d cradle cases", cornerDigitBitmaps(rec), len(rec.Cases.Cradle))
 }

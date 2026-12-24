@@ -399,49 +399,57 @@ func buildReticleScreens(ctx context.Context, ix *tagIndex, out string) (written
 	for _, s := range r.Hud {
 		parts = append(parts, s)
 	}
+	var drawn []string
 	for _, p := range parts {
 		for _, n := range p.Nodes {
 			for _, v := range n.T {
-				hexID, isBitmap := strings.CutPrefix(v, "bitm:")
-				if !isBitmap || r.Bitmaps[hexID] != "" {
-					continue
-				}
-				id, err := strconv.ParseUint(hexID, 16, 32)
-				if err != nil || id == 0 {
-					continue
-				}
-				name := ReticleBitmapFile(uint32(id))
-				if uint32(id) != reticleKillBurstTag {
-					n, b, err := writeScreenBitmap(ctx, ix, uint32(id), out, name)
-					if err != nil {
-						return 0, 0, fmt.Errorf("reticle bitmap: %w", err)
-					}
-					written += n
-					bytes += b
-					frames, sizes, fn, fb, err := writeBitmapFramesSized(ctx, ix, uint32(id), out)
-					if err != nil {
-						return 0, 0, fmt.Errorf("reticle bitmap frames: %w", err)
-					}
-					for k, v := range frames {
-						r.Bitmaps[k] = v
-					}
-					for k, v := range sizes {
-						if r.BitmapSizes == nil {
-							r.BitmapSizes = map[string][2]int{}
-						}
-						r.BitmapSizes[k] = v
-					}
-					written += fn
-					bytes += fb
-				}
-				r.Bitmaps[hexID] = name
-				if w, h, err := bitmapSizeOf(ix, uint32(id)); err == nil {
-					if r.BitmapSizes == nil {
-						r.BitmapSizes = map[string][2]int{}
-					}
-					r.BitmapSizes[hexID] = [2]int{w, h}
+				if hexID, isBitmap := strings.CutPrefix(v, "bitm:"); isBitmap {
+					drawn = append(drawn, hexID)
 				}
 			}
+		}
+	}
+	// And the weapon corner's digit sheets, which the layout record's numeric displays name
+	// (served with their frames `<id>#<k>`, whether or not a served screen draws them).
+	drawn = append(drawn, cornerDigitBitmaps(corner)...)
+	for _, hexID := range drawn {
+		if r.Bitmaps[hexID] != "" {
+			continue
+		}
+		id, err := strconv.ParseUint(hexID, 16, 32)
+		if err != nil || id == 0 {
+			continue
+		}
+		name := ReticleBitmapFile(uint32(id))
+		if uint32(id) != reticleKillBurstTag {
+			n, b, err := writeScreenBitmap(ctx, ix, uint32(id), out, name)
+			if err != nil {
+				return 0, 0, fmt.Errorf("reticle bitmap: %w", err)
+			}
+			written += n
+			bytes += b
+			frames, sizes, fn, fb, err := writeBitmapFramesSized(ctx, ix, uint32(id), out)
+			if err != nil {
+				return 0, 0, fmt.Errorf("reticle bitmap frames: %w", err)
+			}
+			for k, v := range frames {
+				r.Bitmaps[k] = v
+			}
+			for k, v := range sizes {
+				if r.BitmapSizes == nil {
+					r.BitmapSizes = map[string][2]int{}
+				}
+				r.BitmapSizes[k] = v
+			}
+			written += fn
+			bytes += fb
+		}
+		r.Bitmaps[hexID] = name
+		if w, h, err := bitmapSizeOf(ix, uint32(id)); err == nil {
+			if r.BitmapSizes == nil {
+				r.BitmapSizes = map[string][2]int{}
+			}
+			r.BitmapSizes[hexID] = [2]int{w, h}
 		}
 	}
 	if err := r.readReticleStrings(ctx, ix, parts); err != nil {
@@ -466,12 +474,14 @@ func buildReticleScreens(ctx context.Context, ix *tagIndex, out string) (written
 // 9 the HUD wires screen 7f222033 in Hud (and its bitmaps 11a040bc, 707fe9a9), 10 each weapon's
 // sight ADS fraction fields (AdsEnabled, AdsCurve, AdsCurveClamp) and aim assist flags, for the
 // reticle cones' zoom divisor, 11 the HUD globals' warp entries (Warps), 12 the weapon corner's
-// layout record (Layout, hud_layout.go) and its cradle screen 869eb7e0 in Hud;
+// layout record (Layout, hud_layout.go) and its cradle screen 869eb7e0 in Hud, 13 the layout record's
+// digits (each numeric display's sheet and characters, the ammo: cradle cases with their glyph
+// cells in Cases.Digits, DigitGroups, Notes) and the digit sheets served with their frames;
 // an older file (a file without it reads 0), or one whose layout record came from another solver
 // revision (himap.CuiLayoutSolverRevision), is rebuilt once. The viewer's RETICLE_SCREENS_VERSION
 // (web reticleScreens.ts) must equal it: a page that receives an older file fetches it again until
 // the rebuilt one arrives.
-const ReticleScreensVersion = 12
+const ReticleScreensVersion = 13
 
 // hudScreens are the player HUD's screens served whole in Hud: the shield bar screen `cusc 9299c419`
 // (its data context `shieldbardc`; infinite-library docs/research/hud-shield-screen.md), and the
