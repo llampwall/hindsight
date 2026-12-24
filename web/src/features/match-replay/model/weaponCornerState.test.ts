@@ -83,10 +83,14 @@ describe('cornerPrims on the real record (a normal state)', () => {
   it('draws quads, a text, lines and polygons', () => {
     const kinds: Record<string, number> = {}
     for (const p of [...stat.prims, ...live.prims]) kinds[p.kind] = (kinds[p.kind] ?? 0) + 1
-    expect(kinds).toEqual({ image: 29, text: 1, fill: 2, stroke: 2 })
+    // 28 images: the format 15 sample's pickup flash `@30244a` (the in-hand slot's) is hidden at rest now.
+    expect(kinds).toEqual({ image: 28, text: 1, fill: 2, stroke: 2 })
     const types: Record<string, number> = {}
     for (const d of stat.drawn) types[layout.widgets[d.id].type] = (types[layout.widgets[d.id].type] ?? 0) + 1
-    expect(types).toEqual({ fui_two_tone_gradient_quad_widget: 15, fui_textured_quad_widget: 6 })
+    expect(Object.keys(types).sort()).toEqual(['fui_textured_quad_widget', 'fui_two_tone_gradient_quad_widget'])
+    expect(stat.drawn.length).toBe(20)
+    expect(stat.drawn.some((d) => local(layout.widgets[d.id].name) === '@30244a')).toBe(false)
+    expect(stat.hidden.filter((h) => local(h.name) === '@30244a').map((h) => h.reason)).toContain('opacity 0 at rest')
   })
 
   it('draws the weapon icon quads at the record\'s icon box for frame 2', () => {
@@ -137,16 +141,32 @@ describe('the weapon slot cases on the real record', () => {
     return { stat: cornerPrims(l, s, 'static'), live: cornerPrims(l, s, 'live') }
   }
 
-  it('DUMP', () => {
-    const s = cornerState({ slot: 'a+b', stowed: { sprite: 5 } })
-    const out = { stat: { skipped: byReason(cornerPrims(layout, s, 'static').skipped), hidden: byReason(cornerPrims(layout, s, 'static').hidden) }, live: { skipped: byReason(cornerPrims(layout, s, 'live').skipped) }, defaultDrawn: cornerPrims(layout, cornerState(), 'static').drawn.map((d) => `${local(layout.widgets[d.id].name)} ${d.image}`), defaultLive: cornerPrims(layout, cornerState(), 'live').drawn.map((d) => `${local(layout.widgets[d.id].name)} ${d.image}`) }
-    console.log('DUMP' + JSON.stringify(out))
-    const plain = { ...layout, spec: { ...layout.spec, states: [] } }
-    for (const l of [layout, plain]) {
-      const r = cornerPrims(l, s, 'static')
-      const images = r.prims.filter((p) => p.kind === 'image')
-      console.log('DUMP2' + JSON.stringify(r.drawn.map((d, i) => [local(layout.widgets[d.id].name), layout.widgets[d.id].instance, d.image, images[i].rgba])))
-    }
+  // With a stowed weapon (a+b): no stowed-weapon or IsWeaponSlotEmpty entries; the stowed slot's
+  // ammo row, rules and held icon line are hidden by its slot case, the pickup flash at rest.
+  it('a+b: skips only named states and open bindings, and hides what the slot case hides', () => {
+    const { stat, live } = draw('a+b')
+    expect(byReason(stat.skipped)).toEqual({
+      'open binding: NormalizedTimeUntilAvailable': ['@54857b', '@54857b', '@f636a0', '@f636a0'],
+      'hidden: empty slot (no AltSpriteBitmap)': ['@eb5487'],
+      'hidden: HasUnlimitedEnergy = 0': ['@efefc7', '@efefc7'],
+      'open binding: InverseNormalizedTimeUntilAvailable': ['@e840a9', '@e840a9'],
+      'hidden: empty slot (no SpriteBitmap)': ['@524c2d'],
+      'hidden: HasInfiniteAmmo = 0': ['@9bec7b'],
+      'hidden: HasBottomlessClip = 0': ['@45306a'],
+      'hidden: ShowAmmoAsPercentage = 0': ['@2d352d'],
+      'open binding: ItemDamageType': ['@db8416'],
+    })
+    expect(byReason(stat.hidden)).toEqual({
+      'not visible at rest': ['@906a83', '@906a83', '@a83df1'],
+      'collapsed in this case': ['@37bdf7', '@690803'],
+      'opacity 0 at rest': ['@00b86c', '@0958ad', '@0eaffc', '@168ced', '@16a5d2', '@16a5d2', '@18a444', '@2d352d', '@30244a', '@30244a', '@30244a', '@347917', '@347917', '@347917', '@3c4b57', '@45306a', '@4f6823', '@4f6823', '@9bec7b', '@9d9ca4', '@9d9ca4', '@9d9ca4', '@a53eec', '@a53eec', '@a53eec', '@a83df1', '@bcee20', '@cb182e', '@d0b683', '@d0b683', '@d0b683', '@f98003'],
+      'hidden in slot case a+b': ['@00b86c', '@0958ad', '@0eaffc', '@168ced', '@16a5d2', '@2d352d', '@45306a', '@9bec7b', '@bcee20', '@f98003'],
+    })
+    expect(byReason(live.skipped)).toEqual({
+      'open binding: #44641413': ['@1e6082', '@1e6082'],
+      'hidden: empty slot (no NumberOfDeployments)': ['@d347f2'],
+      'hidden: ShowAmmoAsPercentage = 0': ['@4ddc67', '@bed870'],
+    })
   })
 
   it('names the three slot instances and has every case', () => {

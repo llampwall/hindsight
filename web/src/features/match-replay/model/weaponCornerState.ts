@@ -309,7 +309,7 @@ export function cornerPrims(layout: CornerLayout, s: WeaponCornerState, layer: C
 
   // The color-setting visual states (`spec.states`): a state is entered in a widget's context when its
   // trigger's named binding holds there (conversion 1: the value is 0; none or 0: the value is not 0;
-  // any other conversion or a trigger from an element is not evaluated), and sets its tracks' settled
+  // any other conversion or a trigger from a non-context element is not evaluated), and sets its tracks' settled
   // (last key) colors on their elements. The stowed slot's grey `@d39bf8` tint is state `75380a` on
   // IsWeaponSlotActive with conversion 1 (Library hud-layout.md 5.7); the solver applied its reals.
   const stateColor = (w: CornerWidget, ctx: CornerContext, prop: string): Argb | undefined => {
@@ -318,7 +318,9 @@ export function cornerPrims(layout: CornerLayout, s: WeaponCornerState, layer: C
     let out: Argb | undefined
     for (const st of layout.spec.states) {
       const tr = st.anim.tracks?.find((t) => t.color && t.node === node && t.prop === prop && t.keys.length > 0)
-      if (!tr || st.trigger.sourceNode) continue
+      // A data-context trigger (`ctx`) names its context element in `sourceNode` and is read by name;
+      // one from another element (an expression, an animator) is not evaluated here.
+      if (!tr || (st.trigger.sourceNode && !st.trigger.ctx)) continue
       const named = layout.bindings[st.trigger.source]
       if (!named) continue
       const own = s.bound[ctx]
