@@ -1382,10 +1382,16 @@ function polygonPrims(out: ReticlePrim[], real: Real, color: Color, id: string, 
   if (fillOpacity > 0) out.push({ kind: 'fill', pts: full ? pts : [...pts, ...apply(m, w / 2, h / 2)], rgba: inked(fillColor, ink, opacity * fillOpacity), outline, additive })
   const own = real(id, 'strokethickness', 0), thick = own * scaleOf(m)
   if (thick <= 0) return
-  // The stroke's side of the outline (an arc's rule): 2 outside it, 1 inside, half the thickness off.
-  const align = real(id, 'strokealignment', 0)
+  // The stroke against the outline, the arc's rule (CONFIRMED, HaloInfinite.exe): the polygon's
+  // `strokealignment` (+0x850, setter 0x141589790: 0 to 2, registration 0x1400f5bf2) indexes its own
+  // copy of the arc's table, .rdata 0x14384c208 = (-1, 0), (-0.5, 0.5), (0, 1), and the polygon build
+  // (0x14158b0b1..0x14158b35e) puts the stroke's two edges at the outline + thickness x each: 0
+  // inside, 1 centered on the outline, 2 outside. The constructor sets 1 (0x14158a6b5), so a screen
+  // that sets none is centered. INFERRED: positive is outward, as for the arc (the sign of the
+  // polygon's edge normal is not traced).
+  const align = real(id, 'strokealignment', 1)
   let line = pts
-  if (align === 1 || align === 2) {
+  if (align === 0 || align === 2) {
     const moved = offsetOutline(corners, align === 2 ? own / 2 : -own / 2)
     line = (full ? moved : polygonSpan(moved, w / 2, h / 2, from, to)).flatMap(([x, y]) => apply(m, x, y))
   }
