@@ -198,7 +198,9 @@ function pwsh(script, timeoutMs) {
 /** The process table and, with `video`, the video memory: { procs, port, total, use, by }, or { error }. */
 export async function readTable({ port = null, video = false, timeoutMs = 15000 } = {}) {
   const out = await pwsh(readScript(port, video), timeoutMs)
-  try { return JSON.parse(out) } catch { return { error: `the process read did not answer in ${timeoutMs / 1000} s` } }
+  // A read that printed nothing useful (a JSON null, on a PC too busy to list its processes) is no answer either.
+  try { const table = JSON.parse(out); if (table && typeof table === 'object') return table } catch { /* not JSON: no answer */ }
+  return { error: `the process read did not answer in ${timeoutMs / 1000} s` }
 }
 
 const cpuTimes = () => os.cpus().reduce((s, c) => { const t = c.times; const all = t.user + t.nice + t.sys + t.idle + t.irq; return { idle: s.idle + t.idle, all: s.all + all } }, { idle: 0, all: 0 })
