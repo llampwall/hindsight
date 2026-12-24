@@ -3,6 +3,7 @@
 import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 import type { ReplaySpartans } from '@/lib/replay/spartanArmor'
 
+import type { ServedHudWarp } from '../../model/hudWarp'
 import type { LoadState } from '../../model/loading3d_logic'
 import type { HudLightSource } from '../hudLightSources3d'
 import type { Look3d } from '../look3d'
@@ -58,6 +59,8 @@ export type ToWorker =
   | { type: 'page'; page: Partial<PageState> }
   | { type: 'input'; input: WireInput }
   | { type: 'light'; light: HudLightWire }
+  /** The HUD warps the page was served (reticle-screens.json `warps`, `setServedHudWarps`); null for none. */
+  | { type: 'hudWarps'; warps: Readonly<Record<string, ServedHudWarp>> | null }
   | { type: 'call'; id: number; method: string; args: unknown[] }
   | { type: 'global'; name: string; value: unknown }
   /** The laid-out sizes the labels asked for. */

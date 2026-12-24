@@ -2,12 +2,12 @@
 /**
  * liveHudPreview.ts — a look tool, not part of the app: bundled on its own and run in the running
  * app's page (tools/live-scene.mjs), it draws the warped shield screen (`shieldScreenPaint` through
- * `HUD_WARP_SHIELD`) over the HUD of the build that is running, from the state the running shield
+ * the served `HUD_WARP_SHIELD_NAME` warp) over the HUD of the build that is running, from the state the running shield
  * bar shows on its element (`data-shield-state`, `aria-valuenow`), and hides that bar while it
  * runs. `window.__it3dHudPreview.stop()` removes it and shows the running bar again. Whatever a
  * build without these changes draws stays as it is; nothing is stored.
  */
-import { HUD_WARP_MODE, HUD_WARP_SHIELD } from '../model/hudWarp'
+import { HUD_WARP_MODE_NAME, HUD_WARP_SHIELD_NAME, servedHudWarp } from '../model/hudWarp'
 import { resolveToken } from '@/lib/accessibility/resolveToken'
 import { tintedIconCanvas } from '../layers/replayDraw'
 import { ensureHudFonts } from './hudFonts'
@@ -96,8 +96,11 @@ export async function startHudPreview(opts: { bloom?: boolean; state?: ShieldHud
     const f = flat.getContext('2d', CPU_2D)
     if (!f) return
     const t0 = performance.now()
+    // The screen's served warp; none (a HUD set without it): nothing drawn.
+    const warp = servedHudWarp(HUD_WARP_SHIELD_NAME, vw, vh)
+    if (!warp) return
     paintShieldScreen(f, { quad, chase: chaseImg, alert, bar: barData }, frame, shieldInks(state), region, flat.width / region.w)
-    paintWarped(ctx, flat, region, HUD_WARP_SHIELD, vw, vh, dpr)
+    paintWarped(ctx, flat, region, warp, vw, vh, dpr)
     last = { state, fraction, region, ms: +(performance.now() - t0).toFixed(1), view: [vw, vh, dpr] }
   }
   raf = requestAnimationFrame(tick)
@@ -109,7 +112,7 @@ export async function startHudPreview(opts: { bloom?: boolean; state?: ShieldHud
 }
 
 /**
- * startScorePreview: the warped score bar (`scoreBarPaint` through `HUD_WARP_MODE`) over the
+ * startScorePreview: the warped score bar (`scoreBarPaint` through the served `HUD_WARP_MODE_NAME` warp) over the
  * running build's banner, read from its DOM (each `[data-score-bar]` side's number, its emblem's
  * mask image and team token; the clock's text), the fill as score / `target` (the mode's score to
  * win, CTF 3 by default). The running banner is hidden while it runs; `__it3dScorePreview.stop()`.
@@ -118,6 +121,8 @@ export async function startScorePreview(opts: { target?: number } = {}): Promise
   const w = window as unknown as { __it3dScorePreview?: Preview }
   w.__it3dScorePreview?.stop()
   await ensureHudFonts()
+  // The warp comes with the HUD set's screens file.
+  await ensureReticleScreens().catch(() => undefined)
   const banner = document.querySelector<HTMLElement>('[data-map-inset="bottom"]')
   if (!banner) return 'no score banner'
   const host = banner.parentElement
@@ -169,8 +174,10 @@ export async function startScorePreview(opts: { target?: number } = {}): Promise
     flat.width = Math.max(1, Math.ceil(region.w * k)); flat.height = Math.max(1, Math.ceil(region.h * k))
     const f = flat.getContext('2d', CPU_2D)
     if (!f) return
+    const warp = servedHudWarp(HUD_WARP_MODE_NAME, vw, vh)
+    if (!warp) return
     paintScoreBar(f, sides[0] ?? null, sides[1] ?? null, clock, region, flat.width / region.w)
-    paintWarped(ctx, flat, region, HUD_WARP_MODE, vw, vh, dpr)
+    paintWarped(ctx, flat, region, warp, vw, vh, dpr)
     last = { sides: sides.map((s) => [s.score, s.part, s.color, !!s.emblem]), clock }
   }
   raf = requestAnimationFrame(tick)

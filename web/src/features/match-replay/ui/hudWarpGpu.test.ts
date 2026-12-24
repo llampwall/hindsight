@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it } from 'vitest'
-import { HUD_WARP_MODE, HUD_WARP_SHIELD, warpCanvasToView, type HudWarp } from '../model/hudWarp'
+import { warpCanvasToView, type HudWarp } from '../model/hudWarp'
+import { HUD_WARP_MODE, HUD_WARP_SHIELD } from '../model/hudWarp.testdata'
 import { HUD_WARP_VERTEX, warpMeshIndices, warpTexcoords, warpVertexTwin } from './hudWarpGpu'
 import { canvasUnitPx, resampleWarped, warpBox, warpLookup, type CanvasRegion } from './hudWarpPaint'
 

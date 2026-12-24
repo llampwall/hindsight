@@ -6,6 +6,7 @@
  */
 import type * as THREE from 'three'
 
+import { onServedHudWarps, servedHudWarps } from '../../model/hudWarp'
 import type { LoadState } from '../../model/loading3d_logic'
 import type { HudLightSource } from '../hudLightSources3d'
 import type { ActionInputsWire } from './actionInputsWire'
@@ -109,6 +110,11 @@ export class DrawClient {
   open(m: OpenMatch): void {
     const canvas = this.session.handOver()
     this.post({ type: 'open', number: this.number, canvas, page: readPageState(), ...m }, canvas ? [canvas] : [])
+    // The HUD warps the page was served, sent now and whenever they change: the draw thread fetches
+    // no HUD data of its own (its shield surface warm-up warps through them, `warmShieldSurface`).
+    const sendWarps = () => this.post({ type: 'hudWarps', warps: servedHudWarps() })
+    sendWarps()
+    this.stops.push(onServedHudWarps(sendWarps))
     for (const type of CANVAS_EVENTS) this.listen(this.canvas, 'canvas', type)
     for (const type of WINDOW_EVENTS) this.listen(window, 'window', type)
   }

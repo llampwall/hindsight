@@ -13,7 +13,7 @@
 import { gameReticleScale } from '../model/aimHud'
 import { paintReticleScreen, reticlePrims, scopeScreenOf } from '../model/reticleScreens'
 import { ensureReticleImages, reticleImage } from './reticleImages'
-import { HUD_WARP_MODE, HUD_WARP_SHIELD } from '../model/hudWarp'
+import { HUD_WARP_MODE_NAME, HUD_WARP_SHIELD_NAME, servedHudWarp, type HudWarp } from '../model/hudWarp'
 import { hudWarpGpuReady, paintWarpedGpu, warmHudWarpGpu } from './hudWarpGpu'
 import { canvasUnitPx } from './hudWarpPaint'
 import { warmShieldLightGpu } from './shieldLightGpu'
@@ -47,12 +47,17 @@ export async function warmSightScreens(keys: Iterable<string>, width: number, he
   }
   // The HUD warp's own WebGL program (`hudWarpGpu`, the shield and score bar screens): compiled,
   // linked and drawn once through each warp, and its copy onto a 2D canvas, before the match shows.
+  // The warps are the served ones (`ensureReticleImages` above brought the file); a file without
+  // them draws no warped screen, so there is nothing to warm.
   ctx.clearRect(0, 0, width, height)
-  let warped = warmHudWarpGpu(ctx, [HUD_WARP_SHIELD, HUD_WARP_MODE], width, height)
+  const shield = servedHudWarp(HUD_WARP_SHIELD_NAME, width, height)
+  const mode = servedHudWarp(HUD_WARP_MODE_NAME, width, height)
+  const warps = [shield, mode].filter((w): w is HudWarp => w !== null)
+  let warped = warps.length > 0 && warmHudWarpGpu(ctx, warps, width, height)
   // The shield light's WebGL programs (`shieldLightGpu`) drawn once, and their canvas through the
   // warp once (its upload from a WebGL canvas), before the match shows.
   const lightLayer = warmShieldLightGpu(canvasUnitPx(height, 1))
-  if (lightLayer && hudWarpGpuReady()) warped = paintWarpedGpu(ctx, lightLayer, { x: 1600, y: 1900, w: 4, h: 4 }, HUD_WARP_SHIELD, width, height, 1) || warped
+  if (lightLayer && shield && hudWarpGpuReady()) warped = paintWarpedGpu(ctx, lightLayer, { x: 1600, y: 1900, w: 4, h: 4 }, shield, width, height, 1) || warped
   // Hand both canvases to the GPU and wait for it: their draws run, and their programs are built, now.
   if ((painted > 0 || warped) && typeof createImageBitmap === 'function') {
     const bitmaps = await Promise.all([createImageBitmap(canvas), createImageBitmap(light)])

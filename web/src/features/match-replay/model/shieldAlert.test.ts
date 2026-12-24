@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it } from 'vitest'
 import { HEALTH_BAR_W, HEALTH_BELOW_BAR_CENTER, HEALTH_BITMAP_H, healthFillEdge, healthStripBox, healthStripShown, SHIELD_BURST_H, SHIELD_BURST_MS, SHIELD_BURST_W, SHIELD_GLOW_BOTTOM_BELOW_CENTER, SHIELD_GLOW_H, SHIELD_GLOW_NOTCH_BOTTOM, SHIELD_GLOW_NOTCH_HALF_W, SHIELD_GLOW_TOP, shieldBurstAt, shieldBurstBox, shieldFrameFlash, shieldGlowShown } from './shieldAlert'
-import { HUD_WARP_SHIELD, warpCanvasToView } from './hudWarp'
+import { warpCanvasToView } from './hudWarp'
+import { HUD_WARP_SHIELD } from './hudWarp.testdata'
 import { SHIELD_SCREEN_CENTER_Y } from '../ui/shieldScreenPaint'
 
 describe('the bar in the glow\'s notch (one layout, cusc 9299c419)', () => {
