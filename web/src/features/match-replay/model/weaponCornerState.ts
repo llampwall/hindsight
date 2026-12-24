@@ -98,6 +98,14 @@ export const WEAPON_ALT_SPRITE_BITMAP = 'e39747c8'
 export const GRENADE_SPRITE_BITMAP = 'a2dcd69e'
 export const GRENADE_ALT_SPRITE_BITMAP = 'baf9c258'
 export const GRENADE_SPRITE_FRAMES: Readonly<Record<string, number>> = { Frag: 0, Plasma: 1, Spike: 2, Dynamo: 3 }
+/**
+ * Each grenade's damage type by its sprite frame: gggl 00000057 grenades[i]/UI display info[0]
+ * "damage sprite index" (+0x54), CONFIRMED (`libtool tag 00000057 -grep sprite`): sprite 0 (Frag) 1
+ * Kinetic, 1 (Plasma) 2 Plasma, 2 (Spike) 1 Kinetic, 3 (Dynamo) 4 Shock. The grenade slot's badge
+ * `@db8416` (af8a25b4) takes it as its frame on the glyph atlas 0afb6816 (ItemDamageType, Library
+ * hud-layout.md 5.6; the atlas's frames 0-6 are the damage types in this order, hud-pickup-prompt.md).
+ */
+export const GRENADE_DAMAGE_TYPES: Readonly<Record<number, number>> = { 0: 1, 1: 2, 2: 1, 3: 4 }
 /** The equipment atlas: sprite and alt sprite are the same bitmap and frame (hud.go `hudAltSources`). */
 export const EQUIPMENT_SPRITE_BITMAP = 'c6b7ad41'
 
@@ -159,18 +167,20 @@ export function cornerBound(s: Omit<WeaponCornerState, 'bound'>): WeaponCornerSt
   // An empty slot holds no item and no deployments: State 0 (INFERRED AbilityState Empty, the enum's
   // first name; Library hud-layout.md 5.6) enters the record's state `@9c9dbf` (the slot root dimmed
   // to a dark tint at 0.7), and NumberOfDeployments 0 enters `@48cda7` (label 0.25, icon group 0.65).
-  const slot = (st: CornerSlotState, bitmap: string, alt: string): Record<string, CornerValue> => {
-    if (!st.filled) return { SpriteBitmap: null, AltSpriteBitmap: null, SpriteFrameIndex: null, NumberOfDeployments: 0, State: 0, HasUnlimitedEnergy: 0 }
+  const slot = (st: CornerSlotState, bitmap: string, alt: string, damage?: Readonly<Record<number, number>>): Record<string, CornerValue> => {
+    if (!st.filled) return { SpriteBitmap: null, AltSpriteBitmap: null, SpriteFrameIndex: null, NumberOfDeployments: 0, State: 0, HasUnlimitedEnergy: 0, ...(damage ? { ItemDamageType: null } : {}) }
     const v: Record<string, CornerValue> = { SpriteBitmap: bitmap, AltSpriteBitmap: alt, HasUnlimitedEnergy: 0 }
     if (st.sprite !== null) v.SpriteFrameIndex = st.sprite
     if (st.count !== null) v.NumberOfDeployments = st.count
+    // The item's damage type (the badge's frame), from its UI display info (`GRENADE_DAMAGE_TYPES`).
+    if (damage && st.sprite !== null && damage[st.sprite] !== undefined) v.ItemDamageType = damage[st.sprite]
     return v
   }
   return {
     held,
     stowed: s.stowed ? weapon(s.stowed.sprite, false) : { IsWeaponSlotActive: 0, IsWeaponSlotEmpty: 1 },
     objective: { IsWeaponSlotActive: 0, IsWeaponSlotEmpty: 1 },
-    grenade: slot(s.slots.grenade, GRENADE_SPRITE_BITMAP, GRENADE_ALT_SPRITE_BITMAP),
+    grenade: slot(s.slots.grenade, GRENADE_SPRITE_BITMAP, GRENADE_ALT_SPRITE_BITMAP, GRENADE_DAMAGE_TYPES),
     equipment: slot(s.slots.equipment, EQUIPMENT_SPRITE_BITMAP, EQUIPMENT_SPRITE_BITMAP),
   }
 }

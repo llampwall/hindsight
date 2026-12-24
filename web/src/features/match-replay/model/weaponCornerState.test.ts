@@ -68,7 +68,6 @@ describe('cornerPrims on the real record (a normal state)', () => {
       'hidden: ShowAmmoAsPercentage = 0': ['@2d352d'],
       'open binding: NormalizedTimeUntilAvailable': ['@54857b', '@54857b', '@f636a0', '@f636a0'],
       'open binding: InverseNormalizedTimeUntilAvailable': ['@e840a9', '@e840a9'],
-      'open binding: ItemDamageType': ['@db8416'],
     })
   })
 
@@ -85,12 +84,12 @@ describe('cornerPrims on the real record (a normal state)', () => {
   it('draws quads, a text, lines and polygons', () => {
     const kinds: Record<string, number> = {}
     for (const p of [...stat.prims, ...live.prims]) kinds[p.kind] = (kinds[p.kind] ?? 0) + 1
-    // 28 images: the format 15 sample's pickup flash `@30244a` (the in-hand slot's) is hidden at rest now.
-    expect(kinds).toEqual({ image: 28, text: 1, fill: 2, stroke: 2 })
+    // 29 images (the grenade's damage-type badge included): the format 15 sample's pickup flash `@30244a` (the in-hand slot's) is hidden at rest now.
+    expect(kinds).toEqual({ image: 29, text: 1, fill: 2, stroke: 2 })
     const types: Record<string, number> = {}
     for (const d of stat.drawn) types[layout.widgets[d.id].type] = (types[layout.widgets[d.id].type] ?? 0) + 1
     expect(Object.keys(types).sort()).toEqual(['fui_textured_quad_widget', 'fui_two_tone_gradient_quad_widget'])
-    expect(stat.drawn.length).toBe(20)
+    expect(stat.drawn.length).toBe(21)
     expect(stat.drawn.some((d) => local(layout.widgets[d.id].name) === '@30244a')).toBe(false)
     expect(stat.hidden.filter((h) => local(h.name) === '@30244a').map((h) => h.reason)).toContain('opacity 0 at rest')
   })
@@ -108,6 +107,19 @@ describe('cornerPrims on the real record (a normal state)', () => {
   it('draws the frag glyph on the grenade atlas and its count', () => {
     expect(stat.drawn.some((d) => d.image === 'a2dcd69e' || d.image === 'baf9c258')).toBe(true)
     expect(live.prims.some((p) => p.kind === 'text' && p.text === '2')).toBe(true)
+  })
+
+  it('draws the grenade\'s damage-type badge @db8416 at its frame on 0afb6816 (Frag and Spike 1, Plasma 2, Dynamo 4) and none for an empty slot', () => {
+    const badge = (grenade: { filled: boolean; sprite: number | null; count: number | null }) =>
+      cornerPrims(layout, cornerState({ slots: { grenade, equipment: { filled: false, sprite: null, count: null } } }), 'static')
+    for (const [sprite, frame] of [[0, '#1'], [1, '#2'], [2, '#1'], [3, '#4']] as const) {
+      const drawn = badge({ filled: true, sprite, count: 1 }).drawn.filter((d) => local(layout.widgets[d.id].name) === '@db8416')
+      expect(drawn.map((d) => d.image)).toEqual([`0afb6816${frame}`])
+      expect(drawn[0].rect).toEqual(cornerStateRects(layout, cornerState()).rects[drawn[0].id])
+    }
+    const empty = badge({ filled: false, sprite: null, count: null })
+    expect(empty.drawn.some((d) => local(layout.widgets[d.id].name) === '@db8416')).toBe(false)
+    expect([...empty.skipped, ...empty.hidden].some((x) => local(x.name) === '@db8416')).toBe(true)
   })
 
   it('draws the two frame rules (and their glow copies) and the divider at their record rectangles', () => {
@@ -156,7 +168,6 @@ describe('the weapon slot cases on the real record', () => {
       'hidden: HasInfiniteAmmo = 0': ['@9bec7b'],
       'hidden: HasBottomlessClip = 0': ['@45306a'],
       'hidden: ShowAmmoAsPercentage = 0': ['@2d352d'],
-      'open binding: ItemDamageType': ['@db8416'],
     })
     expect(byReason(stat.hidden)).toEqual({
       'not visible at rest': ['@906a83', '@906a83', '@a83df1'],
