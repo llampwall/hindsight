@@ -302,6 +302,18 @@ const ITEM_VALUES = new Set(['SpriteFrameIndex', 'AltSpriteFrameIndex', 'SpriteB
 /** Bound properties that place or route (the solver applied them) rather than change the picture. */
 const LAYOUT_PROPS = new Set(['prop_data_context', 'prop_if', 'prop_trigger', 'prop_padding_top', 'prop_item_source', 'prop_maximum_width', 'asciitext', 'paddingcount'])
 
+/**
+ * The ability slot's item list `@d2ecc0` (viewonlylistwidget, max 4, item source ItemTypesAvailableList
+ * `#c29ca41e`): one item `@badfb6` per item type the slot carries (Library hud-layout.md 5.6, INFERRED
+ * one per grenade type), its dash `@37bdf7` over the rim `@690803`. Each item's own context is
+ * `#6dd6e2eb`, and its state group `#ff166980` sets the dash white at 1.5 on `#68fcfe62` and grey 0.63
+ * at 0.5 on `#07443b0b` (names not found). A slot in a film carries one type, so its one item is the
+ * selected one (INFERRED: the game's frames show both dashes bright with both slots filled, and none
+ * under an empty slot, whose list is empty).
+ */
+const LIST_ITEM_CONTEXT = '#6dd6e2eb'
+const LIST_ITEM_VALUES: Readonly<Record<string, number>> = { '#68fcfe62': 1, '#07443b0b': 0 }
+
 /** The slot roots and cradle roots by their template-local ids in the solver's record names. */
 const SLOT_ROOT = /@e383dc\b.*\[bd9fbb75\]/
 const CRADLE_ROOT = /@f61b17\b.*\[f79ae875\]/
@@ -399,6 +411,13 @@ export function cornerPrims(layout: CornerLayout, s: WeaponCornerState, layer: C
       // A data-context trigger (`ctx`) names its context element in `sourceNode` and is read by name;
       // one from another element (an expression, an animator) is not evaluated here.
       if (!tr || (st.trigger.sourceNode && !st.trigger.ctx)) continue
+      // An item of the ability slot's type list reads its own item's fields: the slot's one item is selected.
+      if (st.trigger.sourceType === LIST_ITEM_CONTEXT) {
+        const v = abilityCtx(ctx) && s.slots[ctx as 'grenade' | 'equipment'].filled ? LIST_ITEM_VALUES[st.trigger.source] : undefined
+        if (v === undefined || !stateEntered(st.trigger, v)) continue
+        out = tr.keys[tr.keys.length - 1]
+        continue
+      }
       const named = layout.bindings[st.trigger.source]
       if (!named) continue
       const own = s.bound[ctx]
@@ -464,6 +483,8 @@ export function cornerPrims(layout: CornerLayout, s: WeaponCornerState, layer: C
       else if (!vis && real('prop_visible') === 0 && stVis !== 1) c.hidden = 'not visible at rest'
       else if (!vis && stVis === 0 && op > 0) c.stateHides = 'hidden: a state of the slot'
       else if (op <= 0) c.hidden = slotCase?.hidden[id] ? `hidden in slot case ${slotKey}` : 'opacity 0 at rest'
+      // An empty ability slot's type list has no item, so no dash.
+      if (!c.hidden && !c.stateHides && w.type === 'viewonlylistitemwidget' && abilityCtx(ctx) && !s.slots[ctx as 'grenade' | 'equipment'].filled) c.stateHides = 'hidden: empty slot (no ItemTypesAvailableList entry)'
     }
     chains.set(id, c)
     return c

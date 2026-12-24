@@ -343,6 +343,28 @@ describe('the divider @0958ad (vectorline, angle 90, length 80, both end opaciti
   })
 })
 
+describe('the ability slots\' type-list dashes (@37bdf7 under the list item @badfb6)', () => {
+  // A dash: a light fill about 27 x 3.6 at the slot's bottom (the rim @690803 under it is black).
+  const dashes = (grenade: boolean, equipment: boolean) => {
+    const slot = (filled: boolean, sprite: number) => (filled ? { filled: true, sprite, count: 1 } : { filled: false, sprite: null, count: null })
+    const out = cornerPrims(layout, cornerState({ slots: { grenade: slot(grenade, 0), equipment: slot(equipment, 1) } }), 'static')
+    const fills = out.prims.filter((p): p is Extract<ReticlePrim, { kind: 'fill' }> => {
+      if (p.kind !== 'fill' || p.fade || p.rgba[0] < 0.3) return false
+      const xs = p.pts.filter((_, i) => i % 2 === 0), ys = p.pts.filter((_, i) => i % 2 === 1)
+      const w = Math.max(...xs) - Math.min(...xs), h = Math.max(...ys) - Math.min(...ys)
+      return w > 20 && w < 32 && h < 6
+    })
+    return { fills: fills.map((p) => Math.round(Math.min(...p.pts.filter((_, i) => i % 2 === 0)))).sort((a, b) => a - b), out }
+  }
+  it('draws one selected dash under each filled slot, and none under an empty slot (its list has no item)', () => {
+    expect(dashes(true, true).fills).toHaveLength(2)
+    const right = dashes(true, false)
+    expect(right.fills).toHaveLength(1)
+    expect(right.fills[0]).toBeLessThan(3500)
+    expect(right.out.skipped.some((x) => x.reason === 'hidden: empty slot (no ItemTypesAvailableList entry)' && local(x.name) === '@37bdf7')).toBe(true)
+  })
+})
+
 describe('the damage badge over the slot sheen', () => {
   // The painter composites in draw order (weaponCornerPaint `inOrder`): the badge, a covering quad,
   // takes away the light of the additive sheen @4394e3 only when it is drawn after it.
