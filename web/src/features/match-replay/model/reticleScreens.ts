@@ -982,13 +982,30 @@ export function reticlePrims(s: ReticleScreen, moment: ReticleMoment): ReticlePr
     const v = real(id, x ? 'prop_width' : 'prop_height', 0)
     return v > 0 ? v : natural(id, x)
   }
+  // A container that resizes to its content is its padding plus its content on that axis, the
+  // padding taken as authored, negative included, and the sum held at 0 or more (CONFIRMED,
+  // HaloInfinite.exe): the layout container's content measure 0x141572db0 and the stacked one
+  // 0x1415730b0 write width = padding_left (+0x780) + padding_right (+0x7d0) + content and height =
+  // padding_top (+0x6e0) + padding_bottom (+0x730) + content (0x141572f99..0x141573066), then clamp
+  // each to [max(0, min size +0x640/+0x660), max size +0x650/+0x670] (0x1415207f0). Arrange then
+  // starts the children at (padding_left, padding_top) in the size less both paddings (0x141572ae0,
+  // 0x141572b50), so a negative trailing padding lets a child hang past the box by that much and no
+  // further. The Stalker chevron's group (bf243f01 #182b4df6, `prop_padding_bottom` -10, a 28-unit
+  // wedge box) is 18 tall: its wedge runs from 21 to 5 units out at a 10-unit cone. Measured without
+  // its padding it was 28 tall, the wedge sat 10 units in, and the four tips crossed the center.
+  // A stretched axis (alignment -1) never resizes: the measure takes the resize flag only with the
+  // stretch flag clear (bits 12 / 13 of +0xf0, 0x141572dfc..0x141572e3a). The Hydra's corner group
+  // (d2162ac9 #6d3d207d, padding -8 each side, alignment -1 both ways) is its room, not its content.
+  const paddingOf = (id: string, x: boolean) => (x ? real(id, 'prop_padding_left', 0) + real(id, 'prop_padding_right', 0) : real(id, 'prop_padding_top', 0) + real(id, 'prop_padding_bottom', 0))
   const sizeOf = (id: string, x: boolean, depth = 0): number => {
-    const fits = real(id, x ? 'prop_resize_width_to_content' : 'prop_resize_height_to_content', 0) !== 0
+    const fits = real(id, x ? 'prop_resize_width_to_content' : 'prop_resize_height_to_content', 0) !== 0 && real(id, x ? 'prop_horizontal_alignment' : 'prop_vertical_alignment', 0) !== -1
     if (!fits || depth > 8) return declared(id, x)
     const kids = (s.children.get(id) ?? []).filter((c) => shown(c.id))
     const each = kids.map((c) => sizeOf(c.id, x, depth + 1) + margins(c.id, x))
-    if (s.nodes.get(id)?.type === STACK && across(id) === x) return each.reduce((a, b) => a + b, 0) + Math.max(0, kids.length - 1) * gutter(id)
-    return each.length ? Math.max(...each) : 0
+    const content = s.nodes.get(id)?.type === STACK && across(id) === x
+      ? each.reduce((a, b) => a + b, 0) + Math.max(0, kids.length - 1) * gutter(id)
+      : each.length ? Math.max(...each) : 0
+    return Math.max(0, paddingOf(id, x) + content)
   }
   // A container that resizes to its content takes its content's size whether it stacks or not. The
   // BR75 sight's #fc4daca8 (centered, resize 1/1, no size of its own) holds the tick ring #ad3c3311,
@@ -1335,11 +1352,17 @@ function arcPrims(out: ReticlePrim[], real: Real, color: Color, id: string, m: M
   }
   const own = real(id, 'strokethickness', 0)
   if (own * scaleOf(m) > 0) {
-    const align = real(id, 'strokealignment', 0)
-    let grow = align === 2 ? own / 2 : align === 1 ? -own / 2 : 0
-    // A full circle whose stroke reaches past its center is a disc, its inner edge the center: the
-    // Shock Rifle's dot #536bab00 (4 x 4, stroke 4 inside) runs from radius -2 to 2. Stroked along its
-    // centerline (radius 0) it drew nothing; the stroke kept is the part from the center out.
+    // The stroke against the ellipse (CONFIRMED, HaloInfinite.exe): `strokealignment` (+0x8c0, getter
+    // 0x14152c840, setter 0x141581d70: 0 to 2) picks a pair from .rdata 0x14384ba78, (-1, 0), (-0.5,
+    // 0.5), (0, 1), by which the arc build 0x141582f90 (0x141583204..0x1415835b6) puts the stroke's
+    // edges at radius + thickness x each: 0 inside, 1 centered on the edge, 2 outside. The arc's
+    // constructor 0x141582a60 sets it to 1 (0x141582cf1), so a screen that sets none is centered.
+    const align = real(id, 'strokealignment', 1)
+    let grow = align === 2 ? own / 2 : align === 0 ? -own / 2 : 0
+    // A full circle whose stroke reaches past its center is a disc, its inner edge the center; stroked
+    // along a centerline of radius 0 or less it drew nothing, so the stroke kept is the part from the
+    // center out. The Shock Rifle's dot #536bab00 (4 x 4, stroke 4, alignment 1) reaches just to it:
+    // a disc of radius 4.
     let stroke = own
     if (full && w === h && w / 2 + grow - own / 2 < 0) {
       stroke = w / 2 + grow + own / 2
@@ -1410,10 +1433,16 @@ export function polygonPrims(out: ReticlePrim[], real: Real, color: Color, id: s
   if (fillOpacity > 0) out.push({ kind: 'fill', pts: full ? pts : [...pts, ...apply(m, w / 2, h / 2)], rgba: inked(fillColor, ink, opacity * fillOpacity), outline, additive })
   const own = real(id, 'strokethickness', 0), thick = own * scaleOf(m)
   if (thick <= 0) return
-  // The stroke's side of the outline (an arc's rule): 2 outside it, 1 inside, half the thickness off.
-  const align = real(id, 'strokealignment', 0)
+  // The stroke against the outline, the arc's rule (CONFIRMED, HaloInfinite.exe): the polygon's
+  // `strokealignment` (+0x850, setter 0x141589790: 0 to 2, registration 0x1400f5bf2) indexes its own
+  // copy of the arc's table, .rdata 0x14384c208 = (-1, 0), (-0.5, 0.5), (0, 1), and the polygon build
+  // (0x14158b0b1..0x14158b35e) puts the stroke's two edges at the outline + thickness x each: 0
+  // inside, 1 centered on the outline, 2 outside. The constructor sets 1 (0x14158a6b5), so a screen
+  // that sets none is centered. INFERRED: positive is outward, as for the arc (the sign of the
+  // polygon's edge normal is not traced).
+  const align = real(id, 'strokealignment', 1)
   let line = pts
-  if (align === 1 || align === 2) {
+  if (align === 0 || align === 2) {
     const moved = offsetOutline(corners, align === 2 ? own / 2 : -own / 2)
     line = (full ? moved : polygonSpan(moved, w / 2, h / 2, from, to)).flatMap(([x, y]) => apply(m, x, y))
   }
