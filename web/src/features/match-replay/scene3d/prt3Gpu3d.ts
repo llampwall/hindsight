@@ -275,7 +275,7 @@ export interface Prt3Pack {
   /** The ending interpolant (the spawn point lerps start to end by translationalOffset; bit 512), else start. */
   end: [number, number, number]
   axisScale: [number, number, number]
-  /** The movement template's drag (1/s, `movementDrag`), 0 for none. */
+  /** The emitter's own movement block's drag (1/s, `movementDrag`), 0 for none. */
   drag: number
 }
 

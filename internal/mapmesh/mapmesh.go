@@ -550,7 +550,10 @@ const (
 	// intensity and scale X / Y and the lens's falloff function (+0x7c). Every native map rebuilds.
 	// 159: the lens flare occlusion and falloff fields of 158, now in one build with the tracer
 	// exposure and swizzle fields (weapons 149); a map a branch build of 158 wrote rebuilds once more.
-	BuildFormat                = 159
+	// 160 (fix/particle-gravity): level_effects.json's emitters take gravity, drag and rotational
+	// drag from their own inline movement block only, never their pmov template's (weapons 150,
+	// emitterMovement). Every native map rebuilds.
+	BuildFormat                = 160
 	BuildFormatKey             = "buildFormat"
 	BreakerMaterialRevisionKey = "breakerMaterialRevision"
 	// ForgeProbesKey (onyx): true in a Forge map's asset.extras when its light probes are the map's

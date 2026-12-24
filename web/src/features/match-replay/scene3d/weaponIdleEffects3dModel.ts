@@ -152,9 +152,9 @@ export interface IdleEmitter {
   accelerationStart?: [number, number, number]
   accelerationEnd?: [number, number, number]
   /**
-   * The physics movement's gravity, drag and rotational drag (`pmov` parameters 0, 1 and 2; the
-   * emitter's own inline movement block, else its template; internal/weapons/lib_effects.go
-   * `emitterMovement`), absent when 0 or from older data. Each step the game does
+   * The physics movement's gravity, drag and rotational drag (parameters 0, 1 and 2 of the
+   * emitter's own inline movement block, the GPU update's slots 17-19; never the `pmov` template it
+   * names; internal/weapons/lib_effects.go `emitterMovement`), absent when 0 or from older data. Each step the game does
    * v.z -= dt gravity GRAVITY_SCALE, v *= 1 - dt drag, rotation rate *= 1 - dt rotationalDrag
    * (infinite-library effects-gaps.md "Particle gravity", CONFIRMED): `gravityOffset`,
    * `movementDrag`, `movementRotationalDrag`.
@@ -1320,7 +1320,7 @@ export function motionOffset(s: IdleSystem, input: (k: number) => number, age: n
   const E = s.emitter.accelerationEnd
   if (!S || !E || (s.flags & SYSTEM_NO_VELOCITY) !== 0) return null
   const f = s.emitter.properties.selfAcceleration
-  // Drag (the movement template's, `movementDrag`) damps the whole velocity: dv/dt = a - drag v, so
+  // Drag (the emitter's own movement block's, `movementDrag`) damps the whole velocity: dv/dt = a - drag v, so
   // the added velocity is ∫ e^(-drag (age - s)) a(s) ds and the displacement ∫ (1 - e^(-drag (age - s))) / drag a(s) ds.
   const drag = movementDrag(s)
   const [k1, k2] = drag > 0 ? dragKernels(drag, age) : [age, (age * age) / 2]
@@ -1913,13 +1913,12 @@ export function systemShown(s: IdleSystem, firstPerson: boolean, scoped: boolean
  * FP_SWITCHED_OFF_PARTICLES: particle systems not drawn in the holder's own first-person view.
  *
  * c18204c9, the Oddball's forehead starburst (effect 1bd5f740 LOD 0 event 0, at marker 69d15ac1):
- * SWITCHED OFF on the owner's order (2026-12-24) pending the motion cause, not fixed. It fell
- * through and below the skull because `gravityOffset` gives it the physics gravity of its motion
- * template (pmov dffed034, gravity 1: 4.17 wu/s² along the location's own up, since the system is
- * local-coordinate and lacks "disable velocity"), while the Library's Oddball chain spec has it
- * sit on its marker (velocity 0, emission radius 0, "cores stack exactly"). Whether the game
- * applies that gravity to a local attachment system, along which axis, and with which integration
- * scale (update +2512.y) is open in the Library. Remove the entry once that is settled.
+ * SWITCHED OFF on the owner's order (2026-12-24). Its falling through the skull was the
+ * template-gravity error (gravity taken from the pmov dffed034 it names instead of its own empty
+ * movement block), now fixed for every system in the export (weapons 150): it sits on its marker.
+ * The entry stays until its brightness is checked against game footage (it was also reported far
+ * too bright when still). The data says: first person only (camera mode 1), 0.06 to 0.40 u
+ * across, no near fade, no depth fade; the one game still on file shows no starburst.
  */
 const FP_SWITCHED_OFF_PARTICLES: ReadonlySet<string> = new Set(['c18204c9'])
 
