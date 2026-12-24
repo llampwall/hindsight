@@ -473,6 +473,13 @@ describe('gating', () => {
     expect(systemShown(tp, true, false)).toBe(false)
   })
 
+  it('does not draw the Oddball forehead starburst c18204c9 in first person (switched off on the owner\'s order)', () => {
+    const starburst = { ...arcs(), particle: 'c18204c9', cameraMode: CAMERA_FIRST_PERSON, flags: 0 }
+    expect(systemShown(starburst, true, false)).toBe(false)
+    // The crackle beside it on the same marker still draws.
+    expect(systemShown({ ...starburst, particle: '00407324' }, true, false)).toBe(true)
+  })
+
   it("keeps a gadget's third-person-only part (camera 2: every gadget light, trail and lens flare) off the followed player in first person", () => {
     // The installed gadget_effects (camo e7be9f5c, overshield b781197a, translocator 730dc70f, repulsor
     // 7ca85adc, shroud 4396db42) mark every system, generator, light and flare camera 2.

@@ -1905,8 +1905,23 @@ function perpendicular(x: number, y: number, z: number, out: [number, number, nu
  */
 export function systemShown(s: IdleSystem, firstPerson: boolean, scoped: boolean): boolean {
   if (scoped && (s.flags & SYSTEM_NO_ADS) !== 0) return false
+  if (firstPerson && FP_SWITCHED_OFF_PARTICLES.has(s.particle)) return false
   return cameraModeShown(s.cameraMode, firstPerson)
 }
+
+/**
+ * FP_SWITCHED_OFF_PARTICLES: particle systems not drawn in the holder's own first-person view.
+ *
+ * c18204c9, the Oddball's forehead starburst (effect 1bd5f740 LOD 0 event 0, at marker 69d15ac1):
+ * SWITCHED OFF on the owner's order (2026-12-24) pending the motion cause, not fixed. It fell
+ * through and below the skull because `gravityOffset` gives it the physics gravity of its motion
+ * template (pmov dffed034, gravity 1: 4.17 wu/s² along the location's own up, since the system is
+ * local-coordinate and lacks "disable velocity"), while the Library's Oddball chain spec has it
+ * sit on its marker (velocity 0, emission radius 0, "cores stack exactly"). Whether the game
+ * applies that gravity to a local attachment system, along which axis, and with which integration
+ * scale (update +2512.y) is open in the Library. Remove the entry once that is settled.
+ */
+const FP_SWITCHED_OFF_PARTICLES: ReadonlySet<string> = new Set(['c18204c9'])
 
 /**
  * cameraModeShown: does an effect part of camera mode `mode` (a system's, a generator's, a light's, a
