@@ -756,7 +756,7 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
   min-height: 56px; padding: 4px 0; box-sizing: border-box; font-family: var(--display); font-stretch: 75%;
   letter-spacing: 0.1em; font-size: 14px; color: var(--ink); white-space: nowrap; }
 .bc-ctl-side { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
-@container (max-width: 1100px) {
+@container (max-width: 1230px) {
   .bc-ctl { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .bc-ctl .bc-time { grid-column: 1 / -1; grid-row: 1; justify-self: center; }
   .bc-ctl-side { flex-wrap: wrap; row-gap: 6px; }
@@ -778,6 +778,12 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
 .bc-ctl .bc-time i { font-size: 20px; font-weight: 600; color: var(--ink-faint); font-style: normal; }
 .bc-ctl .bc-time span { font-size: 20px; font-weight: 600; color: var(--ink-dim); }
 .bc-ctl-divider { flex: none; width: 1px; height: 22px; margin: 0 8px; background: rgba(255,255,255,0.14); }
+/* The right side is the longest: below this width its buttons draw in, so all of it stays in the bar. */
+@container (max-width: 1480px) {
+  .bc-ctl .bc-speed button { min-width: 32px; padding: 1px 4px 0; font-size: 13px; letter-spacing: 0.04em; }
+  .bc-ctl .bc-ctl-tools .bc-icon-btn { width: 32px; }
+  .bc-ctl .bc-ctl-tools .bc-ctl-divider { margin: 0 4px; }
+}
 /* Live (a match being played now, `liveEdge.ts`): beside the clock, dim until it follows the live
  * edge, then lit with a red dot, as a livestream's own Live badge. */
 .bc-ctl .bc-live { display: inline-flex; align-items: center; gap: 6px; height: 22px; margin-left: 12px; padding: 0 8px;

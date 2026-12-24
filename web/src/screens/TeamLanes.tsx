@@ -15,7 +15,7 @@
  * Everything is sized from the container's width (`laneLayout`), and time is read from the same
  * frame store the transport reads. Only the playhead redraws with every frame.
  */
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
+import { memo, useCallback, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 
 import '../ui/teamLanes.css'
 import type { ReplayKill } from '../features/match-replay/model/killFeedLogic'
@@ -23,6 +23,7 @@ import { roundTransitions } from '../features/match-replay/model/roundsLogic'
 import { framesPerSecond } from '../lib/replay/replayLogic'
 import type { ReplayDocumentReady } from '../lib/replay/replayNormalize'
 import { scoreTimelineOf, teamScoreAtFrame, type ReplayScoreTimelineReady } from '../lib/replay/scoreTimeline'
+import { bright, fit, LANE_PCT, mix, PLATE_PCT, useFontsReady, useWidth, wrapFit } from './laneText'
 import { useFrame, type PlaybackFrameStore } from './playbackFrameStore'
 import { clampUnit, fractionAtFrame, frameAt } from './scrubMath'
 import { leadFrame } from './scrubMarks'
@@ -41,76 +42,10 @@ export interface TeamLanesProps {
   onFollow: (xuid: string) => void
   onScrub: (frame: number) => void
   onScrubbingChange?: (scrubbing: boolean) => void
+  /** The kills a search keeps, by key (`killKey`); null or absent while nothing is searched. */
+  hitKeys?: ReadonlySet<string> | null
 }
 
-const FONT = "'Barlow Condensed', 'Bahnschrift', 'DIN Alternate', 'Arial Narrow', sans-serif"
-
-// ---------------------------------------------------------------------------------------------
-// Text fitting: the display face, letter-spacing included.
-
-let measureCtx: CanvasRenderingContext2D | null = null
-function measure(text: string, weight: number, size: number, ls: number): number {
-  measureCtx ??= document.createElement('canvas').getContext('2d')
-  let w = text.length * size * 0.56
-  if (measureCtx) {
-    measureCtx.font = `${weight} condensed ${size}px ${FONT}`
-    w = measureCtx.measureText(text).width
-  }
-  return w + text.length * size * ls
-}
-/** The largest size up to `base` at which `text` fits `avail` px on one line. */
-function fit(text: string, weight: number, base: number, avail: number, ls: number): number {
-  const w = measure(text, weight, base, ls) + 2
-  return w > avail ? Math.max(9, Math.floor((base * avail / w) * 10) / 10) : base
-}
-/** A team name on the narrow plate: whole words, three lines at most, at one of `sizes`. */
-function wrapFit(text: string, avail: number, sizes: readonly number[]): number {
-  const words = text.toUpperCase().split(/\s+/).filter(Boolean)
-  for (const fs of sizes) {
-    const sp = measure(' ', 800, fs, 0.04)
-    let lines = 1, cur = 0, ok = true
-    for (const word of words) {
-      const ww = measure(word, 800, fs, 0.04) + 2
-      if (ww > avail) { ok = false; break }
-      if (cur && cur + sp + ww > avail) { lines++; cur = ww } else cur += (cur ? sp : 0) + ww
-    }
-    if (ok && lines <= 3) return fs
-  }
-  return sizes[sizes.length - 1]
-}
-/** Re-renders once the faces are loaded, so every fit is measured in them. */
-function useFontsReady(): boolean {
-  const [ready, setReady] = useState(false)
-  useEffect(() => {
-    let live = true
-    const loads = ['600', '700', '800'].map((w) => document.fonts?.load(`${w} 20px 'Barlow Condensed'`))
-    Promise.all([...loads, document.fonts?.load("600 12px 'Chakra Petch'")]).catch(() => {}).finally(() => { if (live) setReady(true) })
-    return () => { live = false }
-  }, [])
-  return ready
-}
-
-/** The element's width, followed as it resizes; the design's full width until it is measured. */
-function useWidth(ref: React.RefObject<HTMLDivElement | null>): number {
-  const [width, setWidth] = useState(DESIGN_WIDTH)
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const take = (w: number) => { if (w > 0) setWidth(Math.floor(w)) }
-    take(el.getBoundingClientRect().width)
-    if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(([entry]) => take(entry.contentRect.width))
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [ref])
-  return width
-}
-
-const mix = (c: string, pct: number) => `color-mix(in srgb, ${c} ${pct}%, #080808)`
-// Plates and lanes are a wash of the team's color, the name in it: no solid team fills.
-const PLATE_PCT = 26
-const LANE_PCT = 13
-const bright = (c: string) => `color-mix(in srgb, ${c} 55%, #ffffff)`
 const r1 = (v: number) => Math.round(v * 10) / 10
 const stop = (e: React.PointerEvent) => e.stopPropagation()
 
@@ -118,10 +53,10 @@ type Reach = (ms: number, who: LanePlayer | null) => void
 
 // ---------------------------------------------------------------------------------------------
 
-export const TeamLanes = memo(function TeamLanes({ doc, frameStore, teams, kills, followed, onFollow, onScrub, onScrubbingChange }: TeamLanesProps) {
+export const TeamLanes = memo(function TeamLanes({ doc, frameStore, teams, kills, followed, onFollow, onScrub, onScrubbingChange, hitKeys = null }: TeamLanesProps) {
   const rootRef = useRef<HTMLDivElement>(null)
   const rulerRef = useRef<HTMLDivElement>(null)
-  const width = useWidth(rootRef)
+  const width = useWidth(rootRef, DESIGN_WIDTH)
   const layout = useMemo(() => laneLayout(width), [width])
   const fontsReady = useFontsReady()
   const [on, setOn] = useState<SidePair<boolean>>([true, true])
@@ -134,6 +69,7 @@ export const TeamLanes = memo(function TeamLanes({ doc, frameStore, teams, kills
   const X = useCallback((ms: number) => r1((ms / endMs) * laneW), [endMs, laneW])
 
   const laneKills = useMemo(() => laneKillsOf(kills, teams), [kills, teams])
+  const shownKills = useMemo(() => (hitKeys ? laneKills.filter((k) => hitKeys.has(k.key)) : laneKills), [laneKills, hitKeys])
   const score = useMemo(() => scoreTimelineOf(doc), [doc])
   const lifeStarts = useMemo(() => lifeStartsOf(doc.tracks), [doc.tracks])
   const roundEnds = useMemo(() => roundTransitions(score).map((t) => t.frame), [score])
@@ -179,8 +115,8 @@ export const TeamLanes = memo(function TeamLanes({ doc, frameStore, teams, kills
       onPointerDown={onPointerDown}
       onPointerMove={(event) => { if (dragging.current) seekAt(event.clientX) }}
       onPointerUp={endDrag} onPointerCancel={endDrag}>
-      <Ruler rulerRef={rulerRef} frameStore={frameStore} frameCount={frameCount} fps={fps} layout={layout} onScrub={onScrub} />
-      <Lanes teams={teams} on={on} expanded={expanded} layout={layout} kills={laneKills} X={X} deadUntil={deadUntil} score={score}
+      <Ruler rulerRef={rulerRef} frameStore={frameStore} frameCount={frameCount} fps={fps} layout={layout} onScrub={onScrub} X={X} hits={hitKeys ? shownKills : null} />
+      <Lanes teams={teams} on={on} expanded={expanded} layout={layout} kills={shownKills} allKills={laneKills} filtered={hitKeys !== null} X={X} deadUntil={deadUntil} score={score}
         frameStore={frameStore} fps={fps} fontsReady={fontsReady} followed={followed} follow={onFollow} reach={reach}
         flipTeam={flipTeam} flipExpand={flipExpand} />
       <Head frameStore={frameStore} frameCount={frameCount} fps={fps} layout={layout} />
@@ -196,9 +132,11 @@ function flipped(pair: SidePair<boolean>, side: Side): SidePair<boolean> {
 // The ruler and the playhead
 
 /** The ruler, and the timeline's one tab stop: Home and End here, the rest by the page's shortcuts. */
-function Ruler({ rulerRef, frameStore, frameCount, fps, layout, onScrub }: {
+function Ruler({ rulerRef, frameStore, frameCount, fps, layout, onScrub, X, hits }: {
   rulerRef: React.RefObject<HTMLDivElement | null>; frameStore: PlaybackFrameStore; frameCount: number; fps: number; layout: LaneLayout
-  onScrub: (frame: number) => void
+  onScrub: (frame: number) => void; X: (ms: number) => number
+  /** The kills a search found, each a white tick; null while nothing is searched. */
+  hits: readonly LaneKill[] | null
 }) {
   const frame = useFrame(frameStore)
   const last = Math.max(0, frameCount - 1)
@@ -212,6 +150,7 @@ function Ruler({ rulerRef, frameStore, frameCount, fps, layout, onScrub }: {
       }}
       style={{ left: layout.plateW + layout.gap, width: layout.laneW, height: layout.rulerH }}>
       <Ticks durS={last / fps} layout={layout} />
+      {hits && <HitTicks hits={hits} X={X} h={Math.round(12 * layout.scale)} />}
     </div>
   )
 }
@@ -224,6 +163,10 @@ const Ticks = memo(function Ticks({ durS, layout }: { durS: number; layout: Lane
     ticks.push(<i key={s} style={{ position: 'absolute', left: r1((s / durS) * layout.laneW), bottom: 0, width: 1, height: Math.round(h * layout.scale), background: minute ? 'rgba(255,255,255,0.5)' : 'rgba(255,255,255,0.22)' }} />)
   }
   return <>{ticks}</>
+})
+
+const HitTicks = memo(function HitTicks({ hits, X, h }: { hits: readonly LaneKill[]; X: (ms: number) => number; h: number }) {
+  return <>{hits.map((k) => <i key={k.key} data-hit="" style={{ position: 'absolute', left: X(k.ms) - 1, bottom: 0, width: 3, height: h, background: '#f0f0f0' }} />)}</>
 })
 
 /** A minute label's width at its 11 px size ("12:00"). */
@@ -272,7 +215,12 @@ interface LanesProps {
   on: SidePair<boolean>
   expanded: SidePair<boolean>
   layout: LaneLayout
+  /** The kills the lanes draw: all of them, or the ones a search keeps. */
   kills: readonly LaneKill[]
+  /** Every kill: a player's plate dims while he is dead, whatever is searched. */
+  allKills: readonly LaneKill[]
+  /** A search is on: the lanes are hatched. */
+  filtered: boolean
   X: (ms: number) => number
   deadUntil: (k: LaneKill) => number
   score: ReplayScoreTimelineReady | undefined
@@ -293,6 +241,7 @@ const COMPACT_BELOW = 100
 const Lanes = memo(function Lanes(p: LanesProps) {
   const { layout } = p
   const u = (v: number) => Math.round(v * layout.scale)
+  const laneBg = (c: string, pct: number) => (p.filtered ? 'repeating-linear-gradient(135deg, rgba(255,255,255,0.13) 0 2px, transparent 2px 14px), ' : '') + mix(c, pct)
   const hs = laneHeights(p.on, p.expanded, layout)
   const compactAt = (side: Side) => hs[side] < u(COMPACT_BELOW)
   const killsOf = (side: Side) => p.kills.filter((k) => k.killer?.side === side)
@@ -330,7 +279,7 @@ const Lanes = memo(function Lanes(p: LanesProps) {
                 <span style={{ minWidth: 0, fontSize: fit(name.toUpperCase(), 800, Math.max(11, u(16)), u(320), 0.06), fontWeight: 800, lineHeight: 1, letterSpacing: '0.06em', textTransform: 'uppercase', whiteSpace: 'nowrap' }}>{name}</span>
                 {score(18, { flex: 'none' })}
               </span>
-              <span style={{ position: 'relative', flex: 'none', width: layout.laneW, height: h, overflow: 'hidden', background: mix(color, 6) }}>
+              <span style={{ position: 'relative', flex: 'none', width: layout.laneW, height: h, overflow: 'hidden', background: laneBg(color, 6) }}>
                 {sideKills[side].map((k) => <span key={k.key} style={{ position: 'absolute', left: p.X(k.ms), top: '20%', width: 2, height: '60%', opacity: 0.5, background: bright(color) }} />)}
               </span>
             </button>
@@ -375,7 +324,7 @@ const Lanes = memo(function Lanes(p: LanesProps) {
                   ? score(36, { position: 'absolute', right: u(14), top: '50%', transform: 'translateY(-50%)' })
                   : score(48, { position: 'absolute', right: u(14), bottom: u(6) })}
               </div>
-              <div style={{ position: 'relative', flex: 'none', width: layout.laneW, height: h, overflow: 'hidden', background: mix(color, LANE_PCT) }}>
+              <div style={{ position: 'relative', flex: 'none', width: layout.laneW, height: h, overflow: 'hidden', background: laneBg(color, LANE_PCT) }}>
                 {sideKills[side].map((k) => <BandTick key={k.key} kill={k} x={p.X(k.ms)} h={h} scale={layout.scale} tick={bright(color)} reach={p.reach} />)}
                 {band.out.map(({ it, r }) => <BandMedals key={it.k.key} kill={it.k} majors={it.majors} x={it.x} top={top0 + r * geo.rowH} geo={geo} reach={p.reach} />)}
               </div>
@@ -396,7 +345,7 @@ const Lanes = memo(function Lanes(p: LanesProps) {
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
               {team.players.map((pl) => (
-                <PlayerLane key={pl.xuid} player={pl} h={laneH} plateW={layout.plateW - teamW - plateGap} layout={layout} color={color} kills={p.kills} X={p.X} deadUntil={p.deadUntil}
+                <PlayerLane key={pl.xuid} player={pl} h={laneH} plateW={layout.plateW - teamW - plateGap} layout={layout} color={color} background={laneBg(color, LANE_PCT)} kills={p.kills} allKills={p.allKills} X={p.X} deadUntil={p.deadUntil}
                   frameStore={p.frameStore} fps={p.fps} followed={pl.xuid === p.followed} follow={p.follow} reach={p.reach} />
               ))}
             </div>
@@ -459,20 +408,21 @@ function Medal({ medal, left, top, size }: { medal: LaneMedal; left: number; top
   return <img src={medal.imageUrl} alt="" draggable={false} style={{ position: 'absolute', left, top, width: size, height: size, maxWidth: 'none', objectFit: 'contain' }} />
 }
 
-const PlayerLane = memo(function PlayerLane({ player, h, plateW, layout, color, kills, X, deadUntil, frameStore, fps, followed, follow, reach }: {
-  player: LanePlayer; h: number; plateW: number; layout: LaneLayout; color: string; kills: readonly LaneKill[]; X: (ms: number) => number
+const PlayerLane = memo(function PlayerLane({ player, h, plateW, layout, color, background, kills, allKills, X, deadUntil, frameStore, fps, followed, follow, reach }: {
+  player: LanePlayer; h: number; plateW: number; layout: LaneLayout; color: string; background: string; kills: readonly LaneKill[]; allKills: readonly LaneKill[]; X: (ms: number) => number
   deadUntil: (k: LaneKill) => number; frameStore: PlaybackFrameStore; fps: number; followed: boolean; follow: (xuid: string) => void; reach: Reach
 }) {
   const chains = useMemo(() => chainsOf(kills.filter((k) => k.killer?.xuid === player.xuid)), [kills, player.xuid])
-  const deaths = useMemo(() => kills.filter((k) => k.victim?.xuid === player.xuid).map((k) => ({ k, until: deadUntil(k) })), [kills, player.xuid, deadUntil])
+  const allDeaths = useMemo(() => allKills.filter((k) => k.victim?.xuid === player.xuid).map((k) => ({ k, until: deadUntil(k) })), [allKills, player.xuid, deadUntil])
+  const deaths = useMemo(() => { const shown = new Set(kills); return allDeaths.filter((d) => shown.has(d.k)) }, [kills, allDeaths])
   // Art as large as the lane lets it be, up to the design's size: small windows keep it readable.
   const medal = Math.max(8, Math.min(h - 4, 28))
   const skull = Math.max(8, Math.min(h - 6, 20))
   const inset = Math.min(3, Math.floor(h / 8))
   return (
     <div style={{ flex: 'none', display: 'flex', gap: layout.gap, height: h }}>
-      <PlayerPlate player={player} h={h} w={plateW} color={color} deaths={deaths} frameStore={frameStore} fps={fps} followed={followed} follow={follow} />
-      <div style={{ position: 'relative', flex: 'none', width: layout.laneW, height: h, overflow: 'hidden', background: mix(color, LANE_PCT) }}>
+      <PlayerPlate player={player} h={h} w={plateW} color={color} deaths={allDeaths} frameStore={frameStore} fps={fps} followed={followed} follow={follow} />
+      <div style={{ position: 'relative', flex: 'none', width: layout.laneW, height: h, overflow: 'hidden', background }}>
         {chains.map(({ first, medals, kills: chained }) => {
           const label = `${chained.map(killLabel).join('\n')}${medals.length ? `\n${medals.map((m) => m.label).join(', ')}` : ''}`
           const art = medals.filter((m) => m.imageUrl)

@@ -70,6 +70,7 @@ import { useReplayCapture } from '../features/match-replay/export/useReplayCaptu
 import { isExportBusy, ReplayExportDialog } from '../features/match-replay/export/ReplayExportDialog'
 import { exportLayoutRequested, useExportLayout } from '../features/match-replay/export/exportLayoutStore'
 import { useReplay3DExport } from '../features/match-replay/export/replay3dExportStore'
+import { KillFeedPanel } from './KillFeedPanel'
 import { PlayerTransport } from './PlayerTransport'
 import { useFilmExport } from './useFilmFiles'
 import { createFrameStore, useFrame, type PlaybackFrameStore } from './playbackFrameStore'
@@ -886,6 +887,8 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
               </button>
             )}
           </div>
+
+          <KillFeedPanel doc={doc} frameStore={frameStore} kills={kills} sheet={scoreboardSheet} teamColorOfXuid={identity.colorOfXuid} onFollow={userSetViewpoint} onScrub={onScrub} />
 
           {(settingsOpen || cameraOpen || (exportOpen && exportScene)) && (
             <div className="bc-panel">

@@ -81,13 +81,18 @@ export interface LaneKill {
   medals: LaneMedal[]
 }
 
+/** A kill's key, from its place in the match's list: the lanes and the kill feed name it alike. */
+export function killKey(k: ReplayKill, index: number): string {
+  return `${k.replayMs}-${k.xuid}-${k.victimXuid}-${index}`
+}
+
 /** The kills as the lanes read them, in time order. */
 export function laneKillsOf(kills: readonly ReplayKill[], teams: readonly LaneTeam[]): LaneKill[] {
   const byXuid = new Map<string, LanePlayer>()
   for (const t of teams) for (const p of t.players) byXuid.set(p.xuid, p)
   return kills
     .map((k, i) => ({
-      key: `${k.replayMs}-${k.xuid}-${k.victimXuid}-${i}`,
+      key: killKey(k, i),
       ms: k.replayMs,
       killer: k.xuid && k.xuid !== k.victimXuid ? byXuid.get(k.xuid) ?? null : null,
       victim: k.victimXuid ? byXuid.get(k.victimXuid) ?? null : null,
