@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it } from 'vitest'
-import { boostTexels, cuiVertexColor, modulateTexels, type ReticlePrim } from './reticleScreens'
+import { boostTexels, cuiVertexColor, lineFadeAt, modulateTexels, type ReticlePrim } from './reticleScreens'
 import type { CornerLayout } from './weaponCornerLayout'
 import { type CornerSkip, cornerArtNeeded, cornerLiveKey, cornerPrims, cornerStateRects, cornerStaticKey, stateEntered, weaponCornerState, type CornerHudReading } from './weaponCornerState'
 import { cornerLayout, cornerState } from './weaponCornerState.fixture'
@@ -320,6 +320,26 @@ describe('the LB / RB labels (@1e6082, ActivationButtonString)', () => {
     // The label's tint 0.859 under the slot's hud_wires, at its opacity 0.85.
     expect(q.rgba[0]).toBeCloseTo(0.5529412 * 0.8588235, 4)
     expect(q.rgba[3]).toBeCloseTo(0.85, 4)
+  })
+})
+
+describe('the divider @0958ad (vectorline, angle 90, length 80, both end opacities 0)', () => {
+  // Line build 0x1415873e3 and program a2593777 (CONFIRMED): from the widget's origin along its angle,
+  // its ends at their own opacities (0) and its middle at the stroke's (the chain's 0.2 here), linear.
+  it('runs down its 80 units from 0 at the top to full at the middle and back to 0 at the bottom', () => {
+    const { prims, drawn } = cornerPrims(layout, cornerState(), 'static')
+    const d = drawn.find((x) => local(layout.widgets[x.id].name) === '@0958ad')
+    if (!d) throw new Error('the divider is not drawn')
+    const fades = prims.filter((q) => q.kind === 'fill' && q.fade)
+    expect(fades).toHaveLength(1)
+    const p = fades[0]
+    if (p.kind !== 'fill' || !p.fade) throw new Error('the divider is not a faded fill')
+    const r = d.rect
+    expect(p.fade.x0).toBeCloseTo(p.fade.x1, 6)
+    expect(p.fade.y0).toBeCloseTo(r[1], 6)
+    expect(p.fade.y1 - p.fade.y0).toBeCloseTo(80, 6)
+    expect([0, 0.5, 1].map((t) => lineFadeAt(p.fade!.a0, p.fade!.a1, t) * p.rgba[3])).toEqual([0, p.rgba[3], 0])
+    expect(p.rgba[3]).toBeGreaterThan(0)
   })
 })
 

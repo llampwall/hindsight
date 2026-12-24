@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
-import { addLinearLight, boostTexels, DEFAULT_VFOV_RAD, encodeLight, evalExpression, evalTrack, modulateTexels, paintReticleScreen, parseReticleScreens, quadAlpha, quadContentSize,reticleCones, reticlePrims, reticleScreenOf, RETICLE_BODY, ringFade, scopeScreenOf, setReticleScreens, sprintSettleMs, UI_FLAG_AIM_HELD, UI_FLAG_BLOOM_HELD, type Argb, type ReticleMoment, type ReticlePrim, type ReticleScreens, type SpecPart } from './reticleScreens'
+import { addLinearLight, boostTexels, DEFAULT_VFOV_RAD, encodeLight, evalExpression, evalTrack, lineFadeAt, linePrims, modulateTexels, paintReticleScreen, parseReticleScreens, quadAlpha, quadContentSize,reticleCones, reticlePrims, reticleScreenOf, RETICLE_BODY, ringFade, scopeScreenOf, setReticleScreens, sprintSettleMs, UI_FLAG_AIM_HELD, UI_FLAG_BLOOM_HELD, type Argb, type ReticleMoment, type ReticlePrim, type ReticleScreens, type SpecPart } from './reticleScreens'
 import { hitTickAt, killMarkAt } from './hud3d_logic'
 import { verticalFovOf, zoomedVerticalFovOf } from './fovLogic'
 import { hudOpacityContext } from './hudOpacity'
@@ -1000,5 +1000,26 @@ describe('discs and repeated template instances', () => {
       return `${Math.sign(x)},${Math.sign(y)}`
     }
     expect(new Set(fills.map((f) => quadrant(f.pts))).size).toBe(4)
+  })
+})
+
+describe('linePrims: end opacities and completions (vertex program a2593777, line build 0x1415873e3)', () => {
+  const run = (r: Record<string, number>) => {
+    const out: ReticlePrim[] = []
+    linePrims(out, (_id, prop, fb = prop === 'startcompletion' ? 0 : 1) => r[prop] ?? fb, () => undefined, 'l', [1, 0, 0, 1, 0, 0], 1, [1, 1, 1, 1], 0, false)
+    return out[0] as Extract<ReticlePrim, { kind: 'fill' }> | undefined
+  }
+  it('runs start -> stroke -> end, linear over each half, 0 a real 0 and below 0 the stroke opacity', () => {
+    expect([0, 0.25, 0.5, 0.75, 1].map((t) => lineFadeAt(0, 0, t))).toEqual([0, 0.5, 1, 0.5, 0])
+    expect(run({ length: 80, strokethickness: 3, angle: 90, startstrokeopacity: 0, endstrokeopacity: 0 })?.fade).toMatchObject({ a0: 0, a1: 0 })
+    expect(run({ length: 80, strokethickness: 3, startstrokeopacity: -1, endstrokeopacity: -1 })?.fade).toBeUndefined()
+  })
+  it('cuts the line at its completions and keeps the whole line\'s fade', () => {
+    const p = run({ length: 80, strokethickness: 4, startcompletion: 0, endcompletion: 0.25, startstrokeopacity: 0, endstrokeopacity: 0 })!
+    // Two points per side (no middle row inside the cut), ending at 20 units along the x axis.
+    expect(p.pts.length).toBe(8)
+    expect(Math.max(...p.pts.filter((_, i) => i % 2 === 0))).toBeCloseTo(20, 6)
+    expect(p.fade).toMatchObject({ x0: 0, x1: 80, a0: 0, a1: 0 })
+    expect(run({ length: 80, strokethickness: 4, startcompletion: 0.5, endcompletion: 0.5 })).toBeUndefined()
   })
 })

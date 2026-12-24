@@ -1247,9 +1247,15 @@ const inked = (c: Argb | undefined, ink: Argb, opacity: number): Argb => {
  * lines are the only ones in every served screen whose pivot is off their box's origin.
  */
 export function linePrims(out: ReticlePrim[], real: Real, color: Color, id: string, m: Mat, opacity: number, ink: Argb, outline: number, additive: boolean) {
-  const len = real(id, 'length', 0) * real(id, 'endcompletion', 1)
+  const len = real(id, 'length', 0)
   const thick = real(id, 'strokethickness', 0)
-  if (len <= 0 || thick <= 0) return
+  // The completions cut the line without moving its widths or opacities (CONFIRMED, vertex program
+  // a2593777 / 288b673b): each vertex's place along the line t (0, 0.5, 1) is clamped to
+  // [startCompleteness, endCompleteness] (the line's +0x70 / +0x74, from the widget's startcompletion
+  // +0x6c0 and endcompletion +0x6dc, line build 0x1415872b5 / 0x1415872ea) BEFORE both its position and
+  // its control-point lerp, so a half-complete line is the first half of the whole line, its fade cut.
+  const c0 = Math.max(0, Math.min(1, real(id, 'startcompletion', 0))), c1 = Math.max(c0, Math.min(1, real(id, 'endcompletion', 1)))
+  if (len <= 0 || thick <= 0 || c1 <= c0) return
   const a = (real(id, 'angle', 0) * Math.PI) / 180
   const ux = Math.cos(a), uy = Math.sin(a), nx = -uy, ny = ux
   // The tapers are the line's WIDTHS at its two ends, the stroke thickness its width at the middle,
@@ -1261,12 +1267,26 @@ export function linePrims(out: ReticlePrim[], real: Real, color: Color, id: stri
   const width = (w: number) => (w < 0 ? thick : w) / 2
   const h0 = width(real(id, 'starttaper', -1)), h1 = thick / 2, h2 = width(real(id, 'endtaper', -1))
   const at = (s: number, h: number) => apply(m, ux * s + nx * h, uy * s + ny * h)
-  const local: [number, number][] = [at(0, h0), at(len / 2, h1), at(len, h2), at(len, -h2), at(len / 2, -h1), at(0, -h0)]
-  const pts = local.flat()
+  // The half-width at t along the line: start -> middle over 0..0.5, middle -> end over 0.5..1.
+  const half = (t: number) => (t <= 0.5 ? h0 + (h1 - h0) * 2 * t : h1 + (h2 - h1) * (2 * t - 1))
+  const ts = [c0, ...(c0 < 0.5 && c1 > 0.5 ? [0.5] : []), c1]
+  const side = ts.map((t) => at(len * t, half(t)))
+  const other = ts.map((t) => at(len * t, -half(t))).reverse()
+  const pts = [...side, ...other].flat()
   const rgba = inked(color(id, 'strokecolor'), ink, opacity * real(id, 'strokeopacity', 1))
-  const a0 = real(id, 'startstrokeopacity', 1), a1 = real(id, 'endstrokeopacity', 1)
+  // The end opacities (CONFIRMED, line build 0x1415875e9 / 0x141587725): each end's colour takes its
+  // startstrokeopacity / endstrokeopacity (+0x81c / +0x890), or the stroke opacity (+0x788) when that is
+  // below 0; the middle takes the stroke opacity. 0 is a real 0 (`jb`, strictly below).
+  const end = (v: number) => (v < 0 ? 1 : v)
+  const a0 = end(real(id, 'startstrokeopacity', 1)), a1 = end(real(id, 'endstrokeopacity', 1))
+  // The fade spans the whole line, so a cut line keeps its own part of it.
   const [x0, y0] = apply(m, 0, 0), [x1, y1] = apply(m, ux * len, uy * len)
   out.push({ kind: 'fill', pts, rgba, fade: a0 !== 1 || a1 !== 1 ? { x0, y0, x1, y1, a0, a1 } : undefined, outline, additive })
+}
+
+/** A line's opacity factor at t along it (0 its start, 1 its end): `a0` -> 1 over the first half, 1 -> `a1` over the second (`linePrims`). */
+export function lineFadeAt(a0: number, a1: number, t: number): number {
+  return t <= 0.5 ? a0 + (1 - a0) * 2 * t : 1 + (a1 - 1) * (2 * t - 1)
 }
 
 /**
@@ -1820,12 +1840,10 @@ export function paintReticleScreen(ctx: CanvasRenderingContext2D, prims: readonl
       path(g, p.pts, true)
       if (p.fade) {
         const grad = g.createLinearGradient(cx + p.fade.x0 * k, cy + p.fade.y0 * k, cx + p.fade.x1 * k, cy + p.fade.y1 * k)
-        // The end opacities sit at the ends and the stroke's own at the middle, linear between, as the
-        // tapers lerp start -> middle -> end over the line's three vertex rows (`linePrims`; INFERRED for
-        // the opacities: the corner's divider #1ed5e9f1 sets both ends 0 and shows in the game).
-        grad.addColorStop(0, ink([p.rgba[0], p.rgba[1], p.rgba[2], p.rgba[3] * p.fade.a0]))
-        grad.addColorStop(0.5, ink(p.rgba))
-        grad.addColorStop(1, ink([p.rgba[0], p.rgba[1], p.rgba[2], p.rgba[3] * p.fade.a1]))
+        // The end opacities sit at the ends and the stroke's own at the middle, linear between (`lineFadeAt`;
+        // CONFIRMED: vertex program a2593777 lerps each control point's packed colour, alpha byte included,
+        // start -> center over t 0..0.5 and center -> end over 0.5..1).
+        for (const t of [0, 0.5, 1]) grad.addColorStop(t, ink([p.rgba[0], p.rgba[1], p.rgba[2], p.rgba[3] * lineFadeAt(p.fade.a0, p.fade.a1, t)]))
         g.fillStyle = grad
       } else g.fillStyle = ink(p.rgba)
       g.fill()
