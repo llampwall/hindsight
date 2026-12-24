@@ -500,7 +500,7 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
   // The levels (`hudLevel`): 2D keeps the score strip, free view adds the kill feed, third person
   // is the full HUD without the aim (reticle, scope masks, Bandit frame), first person is all of it.
   if (hud === 'score') return <div className="pointer-events-none absolute inset-0" style={HUD_STYLE}><div style={hudGroup}>{banner}</div></div>
-  const feed = killFeedShown ? <ReplayHudFeed3d fil={fil} pings={pingFeed} callouts={callouts} locale={locale} nameOfXuid={nameOfXuid} /> : null
+  const feed = killFeedShown ? <ReplayHudFeed3d fil={fil} pings={pingFeed} callouts={callouts} locale={locale} nameOfXuid={nameOfXuid} followedXuid={xuid} /> : null
   if (hud === 'spectator') return <div className="pointer-events-none absolute inset-0" style={HUD_STYLE}><div style={hudGroup}>{feed}{banner}</div></div>
   // The place name under the game's motion tracker (mapCallouts): bottom left, under the kill feed.
   const place = calloutName(calloutOfLivesAt(callouts, lives.get(xuid), frame), locale)

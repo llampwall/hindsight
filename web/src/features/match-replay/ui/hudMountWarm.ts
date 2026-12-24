@@ -30,6 +30,8 @@ import { DAMAGE_ARC_URL, paintDamageArcs } from './damageArcPaint'
 import { warmSightScreens } from './hudWarm'
 import { weaponCornerV2On } from './WeaponCorner3d'
 import { warmWeaponCorner } from './weaponCornerWarm'
+import { ensurePingGlyph } from '../model/pingFeedLine'
+import { decodeImages } from '../scene3d/hudWarmStage3d'
 
 /** The scene methods the guard holds during the load: the HUD's light into the 3D scene. */
 export const HELD_SCENE_CALLS = ['hudLight', 'hudLightSurface'] as const
@@ -199,6 +201,10 @@ export async function warmHudFor(doc: Pick<ReplayDocumentReady, 'weaponLabels'> 
   const arcImage = new Image()
   arcImage.src = DAMAGE_ARC_URL
   await arcImage.decode().catch(() => undefined)
+  // The ping lines' glyph (`model/pingFeedLine`): its URL read and its bitmap decoded before ready,
+  // on this page path too (the draw thread's page runs no `hudPaintSamples`).
+  const pingGlyph = await ensurePingGlyph().catch(() => null)
+  if (pingGlyph) await decodeImages([pingGlyph]).catch(() => undefined)
   const painted = await warmHudMount({
     keys, width: Math.round(window.innerWidth * dpr), height: Math.round(window.innerHeight * dpr),
     enemyInk: enemyHex ? inkArgb(enemyHex) : null, arcImage: arcImage.naturalWidth > 0 ? arcImage : null,

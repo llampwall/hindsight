@@ -3,7 +3,7 @@ import { resolveToken } from '@/lib/accessibility/resolveToken'
 import { formatClock, frameToMs, msToFrames } from '@/lib/replay/replayLogic'
 import { scoreBarObjectivesAt } from '../model/scoreBarObjectives'
 import { locationNameOf, pingFeedText, pingsOf, readPingFeed, seenPings } from '../model/replayPings'
-import { PING_GLYPH_URL } from '../ui/ReplayHudFeed3d'
+import { FEED_EDGE_MARK, ensurePingGlyph, pingLineLook, pingPlateInk } from '../model/pingFeedLine'
 import { displayPlayerName } from '@/lib/players/displayName'
 import { ZONE_GAUGE_HOLD_MS } from '../layers/zoneStatesLayer'
 import { paintScoreBarScreen, paintScoreObjectivesScreen, prepareScoreObjectives, scoreBarSides, scoreObjectivePaints, scoreSideOf } from '../ui/ScoreBar3d'
@@ -129,7 +129,8 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
   for (const label of Object.values(doc.grenadeLabels ?? {})) if (label.img) urls.add(label.img)
   // The ping lines' glyph (`ReplayHudFeed3d`), for a film with pings.
   const pings = pingsOf(doc)
-  if (pings.length > 0) urls.add(PING_GLYPH_URL)
+  const pingGlyph = pings.length > 0 ? await ensurePingGlyph().catch(() => null) : null
+  if (pingGlyph) urls.add(pingGlyph)
   for (const label of Object.values(doc.abilityLabels ?? {})) if (label.img) urls.add(label.img)
   for (const kill of kills) if (kill.weaponImageUrl) urls.add(weaponFullIcon(kill.weaponImageUrl).url)
   // The personal feed's medal icons (`exportMedalFeed`), loaded before the first frame.
@@ -760,10 +761,23 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
           ctx.globalAlpha = opacity
           const text = pingFeedText(ping.enemies, locationNameOf(options.callouts ?? null, ping.location))
           const pinger = displayPlayerName(ping.xuid ? names.get(ping.xuid) ?? null : null, ping.xuid ?? '')
-          let x = textLeft
-          ctx.fillStyle = ally; say(pinger, x, y); x += ctx.measureText(pinger).width + gap
+          // The followed player's own line (`pingLineLook`): the blue plate, the white edge mark, the
+          // name and glyph in white, as the live feed draws it.
+          const look = pingLineLook(ping.xuid, xuid, ally)
           const glyph = row.pingGlyph * em
-          if (icon(ctx, PING_GLYPH_URL, ally, true, false, x, y - glyph / 2, glyph, glyph)) x += glyph + gap
+          const glyphShown = !!pingGlyph && images.has(pingGlyph)
+          if (feedPlateShown(background.mode, look.own) || look.edge) {
+            const restText = `${text.enemy ?? ''}${text.enemy && text.rest ? ' ' : ''}${text.rest}`
+            const contentWidth = ctx.measureText(pinger).width + (glyphShown ? gap + glyph : 0) + gap + ctx.measureText(restText).width
+            if (feedPlateShown(background.mode, look.own)) {
+              ctx.save(); ctx.globalAlpha = opacity * feedPlateAlpha(background.opacity, hudOpacityContext()); ctx.fillStyle = pingPlateInk(look)
+              ctx.fillRect(left, y - rowHeight / 2, contentWidth + 2 * row.padX * em, rowHeight); ctx.restore()
+            }
+            if (look.edge) { ctx.save(); ctx.fillStyle = '#ffffff'; ctx.fillRect(left + FEED_EDGE_MARK.left * em, y - rowHeight / 2, FEED_EDGE_MARK.width * em, rowHeight); ctx.restore() }
+          }
+          let x = textLeft
+          ctx.fillStyle = look.nameColor; say(pinger, x, y); x += ctx.measureText(pinger).width + gap
+          if (glyphShown && pingGlyph && icon(ctx, pingGlyph, look.nameColor, true, false, x, y - glyph / 2, glyph, glyph)) x += glyph + gap
           if (text.enemy) { ctx.fillStyle = enemy; say(text.enemy, x, y); x += ctx.measureText(`${text.enemy}${text.rest ? ' ' : ''}`).width }
           if (text.rest) { ctx.fillStyle = white; say(text.rest, x, y) }
           return

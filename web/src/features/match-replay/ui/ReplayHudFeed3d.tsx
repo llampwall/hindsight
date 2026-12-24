@@ -6,6 +6,7 @@ import { REPLAY_TEXT, type ReplayLocale } from '../i18n/i18n'
 import { KILL_FEED_ROW, KILL_FEED_TOP_SHARE, type readKillFeed } from '../model/hud3d_logic'
 import type { PreparedCallouts } from '../model/mapCallouts'
 import { locationNameOf, pingFeedText, type PingFeedRow } from '../model/replayPings'
+import { FEED_EDGE_MARK, pingGlyphUrl, pingLineLook, pingPlateInk } from '../model/pingFeedLine'
 import { MIRROR_STYLE, weaponFullIcon } from '../model/weaponFullIcon'
 import { FEED_PLATE_GRAY_LINEAR, feedPlateAlpha, feedPlateShown } from '../model/feedBackground'
 import { useReplay3dFeedBackground } from '../settings/useReplay3dFeedBackground'
@@ -19,13 +20,6 @@ import { hudOpacityContext, quadBoostFilter } from '../model/hudOpacity'
  *  on the lines its Event Feed Background Mode picks. */
 const FEED_PLATE_INK = cuiInk(FEED_PLATE_GRAY_LINEAR)
 
-/**
- * The ping line's glyph. The game's own feed glyph (a small diamond in four corner ticks) is not
- * decoded (infinite-library docs/research/hud-pings-nameplates.md 3.4); the ping's outline
- * diamond, from its navpoint (`ping-navpoint.json`), stands in for it, in the pinger's
- * team color. NOT GAME DATA as a feed glyph.
- */
-export const PING_GLYPH_URL = '/static/weapons-assets/halo_infinite/hud/PingEnemy-outline.png'
 
 /**
  * The weapon icon is the screen's textured quad #6dac0aed under the root #deec81e9 bound to
@@ -38,9 +32,13 @@ function FeedWeaponIcon({ url, tinted, label, color, boost }: { url: string; tin
   return <WeaponIcon imageUrl={full.url} tinted={tinted} label={label} width={`${KILL_FEED_ROW.weaponIcon[0]}em`} height={`${KILL_FEED_ROW.weaponIcon[1]}em`} style={{ color, ...(full.mirrored ? MIRROR_STYLE : {}), ...(boost ? { filter: boost } : {}) }} />
 }
 
+/** The ping line's glyph: the game's `&killfeed_callout` icon (`model/pingFeedLine`), text-high, in
+ *  the name's color. Nothing when the built set does not name it (never a stand-in). */
 function PingGlyph({ color }: { color: string }) {
-  const mask = `url("${PING_GLYPH_URL}") center / contain no-repeat`
-  return <span aria-hidden style={{ display: 'inline-block', width: `${KILL_FEED_ROW.pingGlyph}em`, height: `${KILL_FEED_ROW.pingGlyph}em`, background: color, WebkitMask: mask, mask }} />
+  const url = pingGlyphUrl()
+  if (!url) return null
+  const mask = `url("${url}") center / contain no-repeat`
+  return <span aria-hidden data-it3d-ping-glyph style={{ display: 'inline-block', width: `${KILL_FEED_ROW.pingGlyph}em`, height: `${KILL_FEED_ROW.pingGlyph}em`, background: color, WebkitMask: mask, mask }} />
 }
 
 /** A row: its items centered, `itemGap` apart, inside its padding (`KILL_FEED_ROW`). */
@@ -53,7 +51,7 @@ type FeedRow = { kind: 'kill'; ms: number; row: ReturnType<typeof readKillFeed>[
  * capture slayer-onyx 00:40:29: "XBriBriXTia [glyph] Enemy at Top Mid" over a kill line), the
  * last four, oldest first.
  */
-export function ReplayHudFeed3d({ fil, pings = [], callouts = null, locale, nameOfXuid }: { fil: ReturnType<typeof readKillFeed>; pings?: readonly PingFeedRow[]; callouts?: PreparedCallouts | null; locale: ReplayLocale; nameOfXuid?: (xuid: string) => string | null }) {
+export function ReplayHudFeed3d({ fil, pings = [], callouts = null, locale, nameOfXuid, followedXuid = null }: { fil: ReturnType<typeof readKillFeed>; pings?: readonly PingFeedRow[]; callouts?: PreparedCallouts | null; locale: ReplayLocale; nameOfXuid?: (xuid: string) => string | null; followedXuid?: string | null }) {
   const rows: FeedRow[] = [
     ...fil.map((row) => ({ kind: 'kill' as const, ms: row.kill.replayMs, row })),
     ...pings.map((row) => ({ kind: 'ping' as const, ms: row.ping.ms, row })),
@@ -68,10 +66,13 @@ export function ReplayHudFeed3d({ fil, pings = [], callouts = null, locale, name
       if (r.kind === 'ping') {
         const { ping, opacity } = r.row
         const text = pingFeedText(ping.enemies, locationNameOf(callouts, ping.location))
-        const ally = teamTokenCssVar(true)
-        return <div role="listitem" key={`ping-${ping.ms}-${ping.pinger}-${index}`} style={{ ...ROW_STYLE, opacity }}>
-          <span style={{ color: ally }}>{displayPlayerName(ping.xuid ? nameOfXuid?.(ping.xuid) : null, ping.xuid ?? '')}</span>
-          <PingGlyph color={ally} />
+        // The followed player's own line: the blue plate, the white edge mark, the name in white.
+        const look = pingLineLook(ping.xuid, followedXuid, teamTokenCssVar(true))
+        return <div role="listitem" data-it3d-own-line={look.own ? '' : undefined} key={`ping-${ping.ms}-${ping.pinger}-${index}`} style={{ position: 'relative', ...ROW_STYLE, opacity }}>
+          {feedPlateShown(background.mode, look.own) && <span aria-hidden style={{ position: 'absolute', inset: 0, zIndex: -1, background: pingPlateInk(look), opacity: plateAlpha }} />}
+          {look.edge && <span aria-hidden data-it3d-edge-mark style={{ position: 'absolute', top: 0, bottom: 0, left: `${FEED_EDGE_MARK.left}em`, width: `${FEED_EDGE_MARK.width}em`, background: '#fff' }} />}
+          <span style={{ color: look.nameColor }}>{displayPlayerName(ping.xuid ? nameOfXuid?.(ping.xuid) : null, ping.xuid ?? '')}</span>
+          <PingGlyph color={look.nameColor} />
           <span>{text.enemy && <span style={{ color: teamTokenCssVar(false) }}>{text.enemy}</span>}{text.enemy && text.rest ? ' ' : ''}{text.rest && <span style={{ color: '#fff' }}>{text.rest}</span>}</span>
         </div>
       }

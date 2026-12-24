@@ -76,6 +76,8 @@ export interface IconIndexEntry {
   style: string
   file?: string
   damage_type?: number
+  /** The game's internal name, cracked (internal/weaponicons `GameName`): `callout`, `melee`... */
+  nom_jeu?: string
   /** The `weap` tags whose `UI display info` sprite index names this icon (8 lowercase hex). */
   tags_weap?: string[]
 }
@@ -83,7 +85,7 @@ export interface IconIndexEntry {
 let entriesCached: Promise<IconIndexEntry[]> | null = null
 
 /** fetchIconIndex: the built icon set's `index.json`, fetched once per session; [] on failure. */
-function fetchIconIndex(): Promise<IconIndexEntry[]> {
+export function fetchIconIndex(): Promise<IconIndexEntry[]> {
   if (!entriesCached) {
     entriesCached = fetch(`${JEU_BASE}index.json`)
       .then((res) => (res.ok ? (res.json() as Promise<IconIndexEntry[]>) : []))
