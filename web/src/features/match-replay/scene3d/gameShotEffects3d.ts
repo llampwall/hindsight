@@ -1243,6 +1243,9 @@ export const TRANSLOCATOR_DRAWN_ROLES = ['anchorInitiateTeleport', 'ownerComplet
  */
 export const LOC_REPLACE = '54b94882'
 
+/** Rows are kept from the first call of `window.__it3dShotFlightDebug` on: building them for every flight of every picture costs. */
+let flightDebugAsked = false
+
 /**
  * installShotFlightDebug publishes `window.__it3dShotFlightDebug` once per page. It is made here,
  * at module scope, never inside the constructor: an arrow made there shares the constructor's
@@ -1252,6 +1255,7 @@ export const LOC_REPLACE = '54b94882'
 function installShotFlightDebug(): void {
   if (typeof window === 'undefined' || window.__it3dShotFlightDebug) return
   window.__it3dShotFlightDebug = (filter) => {
+    flightDebugAsked = true
     // Charged rows merged in by `shotKey`/`frame` identity, so a row both logs carry (every
     // charged row is pushed to both) is not doubled.
     const seen = new Set<string>()
@@ -1394,6 +1398,7 @@ export class GameShotEffects {
     drawPath: ShotFlightDebugRow['drawPath'], frame: number, shotKey: string, weapon: string, slot: number,
     charged: boolean, barrelIndex: number, ids: readonly string[], chargedVisualAsked: boolean, t: ShotTable,
   ): void {
+    if (!flightDebugAsked) return
     const pos: [number, number, number] = [ANCHOR.elements[12], ANCHOR.elements[13], ANCHOR.elements[14]]
     const camera = this.ctx.cameraPosition?.(CAM) ?? null
     const cameraDistance = camera ? camera.distanceTo(AT.set(pos[0], pos[1], pos[2])) : 0

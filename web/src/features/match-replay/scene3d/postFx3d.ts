@@ -499,7 +499,8 @@ export function buildPostFx(renderer: THREE.WebGLRenderer, scene: THREE.Scene, c
     moveAfterAoObjects(scene)
     meteredFrame = false
     // RenderPass draws into its READ buffer (or the screen, every later pass off).
-    armed = ceilingOn && !scenePass.renderToScreen ? readBuffer : null
+    // The game's own grade never reads the ceiling: then nothing is metered (a table and two passes a picture).
+    armed = ceilingOn && !gameGrade.enabled && !scenePass.renderToScreen ? readBuffer : null
     // Last frame's occlusion on the indirect light: this draw alone reads it (every other render
     // of the scene, the probe captures, the top-down image, the exposure meter, does not).
     const ao = gtao.indirect
@@ -754,6 +755,7 @@ export function buildPostFx(renderer: THREE.WebGLRenderer, scene: THREE.Scene, c
       if (on) bindHdrOutputLut()
       if (on !== gameGrade.enabled) {
         gameGrade.enabled = on
+        if (!on) meter.reset() // not metered while the grade was on: the next picture takes its own ceiling
         if (on) {
           composer.insertPass(gameGrade, composer.passes.indexOf(output))
           composer.insertPass(gameExposure, composer.passes.indexOf(fx.bloom ?? fx.dof ?? gameGrade))
@@ -790,10 +792,10 @@ export function buildPostFx(renderer: THREE.WebGLRenderer, scene: THREE.Scene, c
       ;(grade.uniforms.uFilter.value as THREE.Vector3).set(r, g, b)
     },
     readCeilingStops() {
-      return ceilingOn ? meter.readStops(renderer) : null
+      return ceilingOn && !gameGrade.enabled ? meter.readStops(renderer) : null
     },
     readClipCells() {
-      if (!ceilingOn) return null
+      if (!ceilingOn || gameGrade.enabled) return null
       const cells = meter.readCells(renderer)
       if (!cells) return null
       // The output pass multiplies the HDR color by the ceiling's gain before tone mapping: a

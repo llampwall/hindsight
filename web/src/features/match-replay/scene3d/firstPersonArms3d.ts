@@ -214,7 +214,13 @@ export function linkLateRig(root: THREE.Object3D, warmed: boolean): Promise<void
 /** The team color slot when there is none (the health pass is then hidden: showHealth). */
 const HEALTH_NO_TEAM = new THREE.Color(1, 1, 1)
 
+/** The rig's reflection is written to every painted copy again at least this often (`place`). */
+const PROBE_REWRITE_FRAMES = 8
+/** What `place` last wrote: the reflection's parts (its object is made anew each picture) and the paint it went on. */
+interface ProbeWritten { stamp: number; probe: unknown; texture?: THREE.Texture; intensity?: number; level?: boolean; atlas?: THREE.Texture; slot?: number; skipped: number }
+
 export class FirstPersonArms3d {
+  private probeWritten: ProbeWritten = { stamp: NaN, probe: undefined, skipped: 0 }
   /** The holder carries the camera (position, orientation, and counter-scale to the field). */
   private readonly holder = new THREE.Group()
   /** The shown rig's root (the holder), for the TAA's object velocity (`taaMovers3d`). */
@@ -701,7 +707,14 @@ export class FirstPersonArms3d {
     // The arm armor picks up the map's environment where the player stands (null probe: reflections off).
     if (this.probeAt) {
       const probe = this.probeAt(this.holder.position)
-      this.paint.eachPainted((m) => assignPlayerProbe(m, probe))
+      const now = probe instanceof THREE.Texture || probe === null ? null : probe
+      const was = this.probeWritten
+      const stamp = this.paint.paintStamp()
+      if (stamp !== was.stamp || (now === null && probe !== was.probe) || now?.probe !== was.texture || now?.intensity !== was.intensity || now?.level !== was.level
+        || now?.atlas?.texture !== was.atlas || now?.atlas?.slot !== was.slot || ++was.skipped >= PROBE_REWRITE_FRAMES) {
+        this.probeWritten = { stamp, probe, texture: now?.probe, intensity: now?.intensity, level: now?.level, atlas: now?.atlas?.texture, slot: now?.atlas?.slot, skipped: 0 }
+        this.paint.eachPainted((m) => assignPlayerProbe(m, probe))
+      }
       // The visible rig's hung charm (showCharm): its own grafted materials, same probe, same frame.
       const charm = this.visible ? this.charms.get(this.visible) : null
       if (charm) assignPlayerProbes(standardMaterials([charm.copy]), probe)

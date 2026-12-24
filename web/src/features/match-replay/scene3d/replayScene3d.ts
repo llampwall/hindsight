@@ -3022,19 +3022,15 @@ export class ReplayScene3d implements Replay3DExportSource {
           // `lastFrameMetered` stays false.
           if (!expFreeze) {
             const meterAt = performance.now()
-            const meterFrame = () => {
-              const draw = () => auto.meter(this.renderer, this.scene, this.camera, (on) => this.lighting.setLightingOnly(on), filmTick, meterAt, this.ciel)
-              // `meterCull` (docs/FRAME-RATE.md section 0, Round 4): the meter's draw reads the
-              // batches' culled list, this frame's camera's answer (the flags the main pass draws
-              // from), instead of three's full one. The meter pass flag is up for this render alone
-              // (`mapCull3d` `withMeterPass`: no after-pass hooks, the pyramid untouched).
-              if (this.meterCullKnob && mapCullState.enabled) withMeterPass(() => withoutHidden(draw))
-              else draw()
-            }
+            const draw = () => auto.meter(this.renderer, this.scene, this.camera, (on) => this.lighting.setLightingOnly(on), filmTick, meterAt, this.ciel)
             // Most frames only poll the last reading or wait for the next: hiding walks every player's
-            // pieces, so it is done for the frames that draw one.
-            if (auto.due(filmTick, meterAt)) this.meterDraw(meterFrame)
-            else meterFrame()
+            // pieces and the map's hidden ones, so it is done for the frames that draw one.
+            if (!auto.due(filmTick, meterAt)) draw()
+            // `meterCull` (docs/FRAME-RATE.md section 0, Round 4): the meter's draw reads the
+            // batches' culled list, this frame's camera's answer (the flags the main pass draws
+            // from), instead of three's full one. The meter pass flag is up for this render alone
+            // (`mapCull3d` `withMeterPass`: no after-pass hooks, the pyramid untouched).
+            else this.meterDraw(this.meterCullKnob && mapCullState.enabled ? () => withMeterPass(() => withoutHidden(draw)) : draw)
             this.lastFrameMetered = auto.justMetered
           }
           passGpu.leave('autoExposure')
@@ -3235,7 +3231,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     if (typeof window !== 'undefined') window.__it3dBakedHwProbe = hwProbe
     // Transparent double-sided materials drawn in one pass (`singlePass3d`), swept at a slow cadence.
     if (k.singlePass !== this.singlePassOn || ++this.singlePassFrames >= SINGLE_PASS_SWEEP_FRAMES) {
-      sweepSinglePass(this.scene, k.singlePass)
+      sweepSinglePass(this.scene, k.singlePass, this.mapRoots())
       this.singlePassOn = k.singlePass
       this.singlePassFrames = 0
     }

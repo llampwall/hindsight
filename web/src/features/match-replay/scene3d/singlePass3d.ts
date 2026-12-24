@@ -65,12 +65,27 @@ export function applySinglePass(root: THREE.Object3D): void {
   })
 }
 
-/** sweepSinglePass sets `forceSinglePass` = `on` on every transparent double-sided material under `root`. */
-export function sweepSinglePass(root: THREE.Object3D, on: boolean): number {
+/** Roots whose materials are all made at load: the switch they were swept with, and how often (`still`). */
+const sweptStill = new WeakMap<THREE.Object3D, { on: boolean; times: number }>()
+/** A still root is left alone after this many sweeps: the first ones run while it may still be filling. */
+const STILL_SWEEPS = 5
+
+/**
+ * sweepSinglePass sets `forceSinglePass` = `on` on every transparent double-sided material under `root`.
+ * `still`: roots under it that get no new material after load (the map and its layer, most of the scene's
+ * objects): swept a few times per switch, then no more. Walking them once a second took 4 ms of one picture.
+ */
+export function sweepSinglePass(root: THREE.Object3D, on: boolean, still: readonly THREE.Object3D[] = []): number {
   sweptOn = on
   let n = 0
   let missed = 0
-  root.traverse((o) => {
+  const skip = still.filter((r) => { const s = sweptStill.get(r); return s !== undefined && s.on === on && s.times >= STILL_SWEEPS })
+  const visit = (o: THREE.Object3D): void => {
+    if (skip.length > 0 && skip.includes(o)) return
+    look(o)
+    for (const c of o.children) visit(c)
+  }
+  const look = (o: THREE.Object3D): void => {
     const m = (o as THREE.Mesh).material
     if (!m) return
     for (const x of Array.isArray(m) ? m : [m]) {
@@ -81,7 +96,9 @@ export function sweepSinglePass(root: THREE.Object3D, on: boolean): number {
       }
       n++
     }
-  })
+  }
+  visit(root)
+  for (const r of still) { const s = sweptStill.get(r); if (s !== undefined && s.on === on) s.times++; else sweptStill.set(r, { on, times: 1 }) }
   singlePassMissed = missed
   if (typeof window !== 'undefined') window.__it3dSinglePassMissed = missed
   return n

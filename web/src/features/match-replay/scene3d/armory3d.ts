@@ -274,11 +274,19 @@ export class SpartanArmory {
     return p
   }
 
+  /** Coats seen to cover their model (one coat a model), and the calls left before they are looked at again. */
+  private readonly covered = new WeakMap<Coat, number>()
+
   /** weaponCoat: weapon `modelKey`'s paint, ready and covering the model; null while pending. */
   weaponCoat(xuid: string, modelKey: string, model: THREE.Object3D): Coat | null {
     const coat = this.weaponsCache.get(weaponPaintKey(xuid, modelKey, model))
     if (coat == null) return null
-    return weaponMaterialsOf(model).every((m) => coat.has(m)) ? coat : null
+    // Asked for every player every picture: once it covers the model, the walk over its materials is made now and then.
+    const left = this.covered.get(coat) ?? 0
+    if (left > 0) { this.covered.set(coat, left - 1); return coat }
+    if (!weaponMaterialsOf(model).every((m) => coat.has(m))) return null
+    this.covered.set(coat, 64)
+    return coat
   }
 
   /**

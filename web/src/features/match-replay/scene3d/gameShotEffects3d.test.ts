@@ -526,6 +526,7 @@ describe('GameShotEffects', () => {
     await Promise.resolve()
     await Promise.resolve()
     fxC.begin()
+    window.__it3dShotFlightDebug!() // rows are kept from the first call on
     expect(fxC.drawShotFlight('c3542946', new THREE.Vector3(1, 0, 0), new THREE.Vector3(1, 0, 0), 0.05, 3, true, 879)).toBe(true)
     fxC.end()
     const rows = window.__it3dShotFlightDebug!()
@@ -583,6 +584,7 @@ describe('GameShotEffects', () => {
     await Promise.resolve()
     await Promise.resolve()
     fx.begin()
+    window.__it3dShotFlightDebug!() // rows are kept from the first call on
     expect(fx.drawShotFlight('c3542946', new THREE.Vector3(1, 0, 0), new THREE.Vector3(1, 0, 0), 0.05, 3, true, 9001)).toBe(true)
     fx.end()
 
