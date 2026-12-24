@@ -171,9 +171,8 @@ func TestEmitterMotion(t *testing.T) {
 	}
 }
 
-// TestEmitterMovement: a movement template's physics gravity and drag reach the entry (pmov
-// 7b6b8e9a: gravity 1, drag 2, infinite-library forge-objects.md "Solitude's spark streaks"); a
-// constant 0 and a template without physics write nothing.
+// TestEmitterMovement: a physics movement's gravity and drag reach the entry; a constant 0 and a
+// block without physics write nothing.
 func TestEmitterMovement(t *testing.T) {
 	c := func(v float32) library.MappingFunction { return library.MappingFunction{Type: mappingConstant, Min: v, Max: v} }
 	var out IdleEmitter
@@ -211,6 +210,37 @@ func TestEmitterInlineMovement(t *testing.T) {
 		library.MovementParameter{ID: library.PhysicsDrag, Function: c(2)}))
 	if s3.MovementGravity == nil || s3.MovementGravity.Min != -0.2 || s3.MovementGravity.Max != -0.5 || !s3.MovementGravity.Ranged || s3.MovementGravity.RangeInput != 24 {
 		t.Errorf("system 3 gravity: %+v", s3.MovementGravity)
+	}
+}
+
+// TestEmitterOwnBlockGravity: libEntries takes gravity, drag and rotational drag from the emitter's
+// own inline movement block only (the GPU update's slots 17-19, infinite-library effects-gaps.md
+// "Particle gravity" section 4). The Oddball starburst c18204c9 names pmov dffed034 (gravity 1) with
+// an empty own block: no gravity. Effect 0eda6192 system 0 names pmov 7b6b8e9a (1 / 2 / 0) and holds
+// own 0.5 / 0 / 3: its own values. A block with gravity but no drag still gives its gravity.
+func TestEmitterOwnBlockGravity(t *testing.T) {
+	c := func(v float32) library.MappingFunction { return library.MappingFunction{Type: mappingConstant, Min: v, Max: v} }
+	entry := func(em library.ParticleEmitter) IdleEmitter {
+		out := effectWriter{}.libEntries(library.ParticleSystem{Emitters: []library.ParticleEmitter{em}}, IdleRender{})
+		if len(out) != 1 {
+			t.Fatalf("libEntries = %d entries", len(out))
+		}
+		return out[0].Emitter
+	}
+	empty := entry(library.ParticleEmitter{Movement: 0xdffed034})
+	if empty.MovementGravity != nil || empty.MovementDrag != nil || empty.MovementRotationalDrag != nil {
+		t.Errorf("empty own block under pmov dffed034: %+v %+v %+v", empty.MovementGravity, empty.MovementDrag, empty.MovementRotationalDrag)
+	}
+	own := entry(library.ParticleEmitter{Movement: 0x7b6b8e9a, Movements: []library.Movement{{Type: library.MovementPhysics, Parameters: []library.MovementParameter{
+		{ID: library.PhysicsGravity, Function: c(0.5)}, {ID: library.PhysicsDrag, Function: c(0)}, {ID: library.PhysicsRotationalDrag, Function: c(3)}}}}})
+	if own.MovementGravity == nil || own.MovementGravity.Min != 0.5 || own.MovementDrag != nil ||
+		own.MovementRotationalDrag == nil || own.MovementRotationalDrag.Min != 3 {
+		t.Errorf("0eda6192 system 0: %+v %+v %+v", own.MovementGravity, own.MovementDrag, own.MovementRotationalDrag)
+	}
+	var lone IdleEmitter
+	emitterMovement(&lone, []library.Movement{{Type: library.MovementPhysics, Parameters: []library.MovementParameter{{ID: library.PhysicsGravity, Function: c(2)}}}})
+	if lone.MovementGravity == nil || lone.MovementGravity.Min != 2 || lone.MovementDrag != nil {
+		t.Errorf("gravity without drag: %+v %+v", lone.MovementGravity, lone.MovementDrag)
 	}
 }
 

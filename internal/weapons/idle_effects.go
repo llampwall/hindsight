@@ -246,10 +246,11 @@ type IdleEmitter struct {
 	Tint2OverrideMode int `json:"tint2OverrideMode,omitempty"`
 	// MovementGravity, MovementDrag and MovementRotationalDrag: the physics movement (parameters 0,
 	// 1 and 2; library pmov.go) of the emitter's own inline movement struct (emitter +0x3cc, its
-	// movements at +0x400), else of its movement template (`pmov` at +0x3dc). Each step the game
-	// does v.z -= dt gravity 4.1712594, v *= 1 - dt drag, rotation rate *= 1 - dt rotationalDrag
-	// (infinite-library effects-gaps.md "Particle gravity", CONFIRMED). Absent when the value is a
-	// constant 0 or the emitter has no physics movement.
+	// movements at +0x400), the GPU update's slots 17, 18, 19. Never the movement template's (`pmov`
+	// at +0x3dc): the game does not read it for these (effects-gaps.md "Particle gravity" section 4,
+	// CONFIRMED). Each step the game does v.z -= dt gravity 4.1712594, v *= 1 - dt drag, rotation
+	// rate *= 1 - dt rotationalDrag (CONFIRMED). Absent when the value is a constant 0 or the
+	// emitter's own block lacks it (the slot is then 0).
 	MovementGravity        *himap.FonctionParticule `json:"movementGravity,omitempty"`
 	MovementDrag           *himap.FonctionParticule `json:"movementDrag,omitempty"`
 	MovementRotationalDrag *himap.FonctionParticule `json:"movementRotationalDrag,omitempty"`

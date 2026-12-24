@@ -118,7 +118,9 @@ func forgeVersionKey(asset, version string) string {
 // "fgate2" carries "fgate1" and each placement's markerFrames (weapons ForgeObjectEffect): the
 // frames of every instance of a marker a system names as its own location (the Flag Spawn's
 // 8e0fadad system 1 at e5627476), drawn there instead of at the attachment marker.
-const forgeMeshRevision = "fgate2"
+// "fgrav1" carries "fgate2" with each object effect emitter's gravity, drag and rotational drag
+// from its own inline movement block only (weapons emitterMovement), never its pmov template's.
+const forgeMeshRevision = "fgrav1"
 
 // forgeMeshKey keys a Forge map version's world mesh.
 func forgeMeshKey(asset, version string) string {

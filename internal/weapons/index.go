@@ -617,7 +617,11 @@ const EquipmentRuleCurrent = 2
 // exposes every tracer plainly and reads its textures as before.
 // 149 (147 and 148 were each taken by builds of more than one branch): the lens flare fields of 147
 // and the tracer fields of 148 together, so a library any of those builds wrote rebuilds.
-const SchemaCurrent = 149
+// 150 (fix/particle-gravity): an emitter's movementGravity, movementDrag and
+// movementRotationalDrag come from its own inline movement block only, never from the pmov its
+// template names (the GPU update's slots 17-19); a 149 library gave the Oddball starburst
+// c18204c9 and every Shock Rifle idle system (1e471031) their templates' gravity, so they fell.
+const SchemaCurrent = 150
 
 // LibraryName is the weapon library's folder in the data folder (internal/librev has the layout).
 const LibraryName = "weapons"
