@@ -2125,6 +2125,7 @@ export class ReplayScene3d implements Replay3DExportSource {
   private animateGlow(seconds: number): void {
     this.model?.lightCones?.update(seconds)
     this.layer?.lightCones?.update(seconds)
+    this.weaponModels?.updateFlags(seconds)
     if (!this.lookGlow) return
     this.model?.glowAnimation.update(seconds)
     this.layer?.glowAnimation.update(seconds)

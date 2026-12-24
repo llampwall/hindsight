@@ -225,6 +225,10 @@ export class WeaponModels {
     return key && model ? this.banners.dress(model, key, team, ink) : null
   }
 
+  updateFlags(seconds: number): void {
+    this.banners.update(seconds)
+  }
+
   /**
    * flagModelLoaded: at load, `flagModel(id, team, ...)` once the model is loaded and the banner
    * is linked (`FlagBanners.prepare`): the source later `flagModel` calls hand out; null without a
