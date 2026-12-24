@@ -10,7 +10,7 @@ import { SHIELD_CHASE_INK, SHIELD_CHASE_URL, SHIELD_QUAD_URL, type ShieldHudStat
 import { shieldBarPath, shieldGlossPath, shieldStreakPaths, SHIELD_BAR_H, SHIELD_BAR_W, SHIELD_CENTER } from './shieldBarGeometry'
 import { shieldBloomIntensity } from '../model/shieldBloom'
 import { HEALTH_BAR_URL, SHIELD_BURST_URL, SHIELD_GLOW_URL } from '../model/shieldAlert'
-import { HUD_WARP_SHIELD } from '../model/hudWarp'
+import { HUD_WARP_SHIELD_NAME, onServedHudWarps, servedHudWarp, servedHudWarps, type HudWarp } from '../model/hudWarp'
 import { alertArtOf, type ShieldAlertArt } from './shieldAlertPaint'
 import { paintShieldScreen, shieldInks, shieldScreenRegion } from './shieldScreenPaint'
 import { canvasUnitPx, CPU_2D, paintWarped } from './hudWarpPaint'
@@ -130,7 +130,7 @@ const unionOf = (a: CanvasRegion, b: CanvasRegion): CanvasRegion => {
  * path draws (the hand-made bar, the drawn health art, a raster past the GPU's clip count): the
  * caller paints that frame on the canvas path.
  */
-function shieldSurfaceOf(scene: ReplayScene3d, part: NonNullable<ReturnType<typeof shieldPart>>, f: ShieldScreenFrame, region: CanvasRegion, k: number, vw: number, vh: number): THREE.Texture | null {
+function shieldSurfaceOf(scene: ReplayScene3d, part: NonNullable<ReturnType<typeof shieldPart>>, f: ShieldScreenFrame, region: CanvasRegion, k: number, warp: HudWarp, vw: number, vh: number): THREE.Texture | null {
   const broken = f.state === 'broken' ? f.stateAgeMs : null
   const group = shieldBarQuads(part, { shield: f.fraction, brokenAgeMs: broken, chase: f.chase, recharging: f.state === 'recharging' }, servedBitmapSize)
   if (!group || group.quads.length === 0) return null
@@ -150,7 +150,7 @@ function shieldSurfaceOf(scene: ReplayScene3d, part: NonNullable<ReturnType<type
   const bloom = f.bloom > 0
     ? { quads: barQuads, origin: barOrigin, w: SHIELD_QUAD_W, h: SHIELD_QUAD_H, kq: pw / SHIELD_QUAD_W, pad: Math.ceil(3 * SHIELD_BLOOM_BLUR[SHIELD_BLOOM_BLUR.length - 1] * k), unitPx: k, intensity: f.bloom }
     : null
-  return scene.shieldSurface(lightAt ? unionOf(region, lightAt) : region, k, layers, bloom, bitmapImage, vw, vh)
+  return scene.shieldSurface(lightAt ? unionOf(region, lightAt) : region, k, layers, bloom, bitmapImage, warp, vw, vh)
 }
 
 /** What one shield paint reads (`ShieldScreen3d`), before it is reduced to a key (`shieldPaintKey`). */
@@ -169,6 +169,8 @@ export interface ShieldPaintInputs {
   /** The screen's data (the HUD set's part, kept while the served file is the same) and the 3D view. */
   part: unknown
   scene: unknown
+  /** The served HUD warps (`servedHudWarps`, kept while the served file is the same). */
+  warps: unknown
 }
 
 /**
@@ -186,7 +188,7 @@ export interface ShieldPaintInputs {
  */
 export function shieldPaintKey(p: ShieldPaintInputs): readonly unknown[] {
   const aged = p.state === 'broken' || p.state === 'recharging'
-  return [p.vw, p.vh, p.dpr, p.left, p.top, p.fraction, p.chase, p.state, p.state === 'low' ? p.flash : null, aged ? p.stateAgeMs : null, p.health, p.bloom, p.hudAlpha, p.chaseReady, p.alert, p.images, p.part, p.scene]
+  return [p.vw, p.vh, p.dpr, p.left, p.top, p.fraction, p.chase, p.state, p.state === 'low' ? p.flash : null, aged ? p.stateAgeMs : null, p.health, p.bloom, p.hudAlpha, p.chaseReady, p.alert, p.images, p.part, p.scene, p.warps]
 }
 
 /** sameShieldPaint: two keys of `shieldPaintKey` paint the same pixels. */
@@ -210,7 +212,7 @@ export function ShieldHud3d(props: ShieldProps & { legacyStyle: CSSProperties })
 /**
  * ShieldScreen3d — the game's shield bar screen (`cusc 9299c419`) as the game draws it: painted
  * flat in its own units (`shieldScreenPaint`), then bent through the screen's HUD warp
- * (`HUD_WARP_SHIELD`, `hudWarpPaint`) onto a canvas over the whole view. The bend of the bar and
+ * (`HUD_WARP_SHIELD_NAME`, served; `hudWarpPaint`) onto a canvas over the whole view. The bend of the bar and
  * the curved reach of the empty-shield glow both come from the warp. The bloom follows the UI
  * Bloom setting (`useReplay3dUiBloom`, the game's default on).
  */
@@ -261,16 +263,25 @@ export function ShieldScreen3d(props: ShieldProps) {
     // A reticle bitmap that arrives (or fails) changes `reticleImagesGen`, so the paint after it draws
     // with it. Before, a paint that missed a bitmap was never kept, so a bitmap that never loads (a
     // failed or unserved one) repainted the whole screen at every render.
-    const key = shieldPaintKey({ vw, vh, dpr, left: box.left, top: box.top, fraction, chase, state, flash, stateAgeMs, health, bloom, hudAlpha, chaseReady, alert, images: reticleImagesGen(), part: barPart, scene: sceneRef?.current ?? null })
+    const key = shieldPaintKey({ vw, vh, dpr, left: box.left, top: box.top, fraction, chase, state, flash, stateAgeMs, health, bloom, hudAlpha, chaseReady, alert, images: reticleImagesGen(), part: barPart, scene: sceneRef?.current ?? null, warps: servedHudWarps() })
     if (sameShieldPaint(paintedRef.current, key)) return
     paintedRef.current = null
+    // The screen's warp (`cusc 9299c419` names e2d732b0), served with the HUD set. Without it (the
+    // file has not arrived, or predates the warps) the screen is not drawn: never flat, never typed in.
+    const warp = servedHudWarp(HUD_WARP_SHIELD_NAME, vw, vh)
+    if (!warp) {
+      canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height)
+      if (sceneRef) sceneRef.current?.hudLight('shield', null, null, 0)
+      paintedRef.current = key
+      return
+    }
     takeShieldRasterBehind()
     // The knob's path: the whole screen on the 3D view's own context (`shieldSurfaceOf`); a frame it
     // cannot draw goes on to the canvas path below, whose `hudLight` replaces the surface.
     const surfaceScene = part && shieldSurfaceOn() ? sceneRef?.current ?? null : null
     if (surfaceScene && part) {
       const sf = { fraction, chase, state, flash, stateAgeMs, health, bloom }
-      const tex = shieldSurfaceOf(surfaceScene, part, sf, shieldScreenRegion(sf, true), Math.max(0.5, canvasUnitPx(vh, dpr)), vw, vh)
+      const tex = shieldSurfaceOf(surfaceScene, part, sf, shieldScreenRegion(sf, true), Math.max(0.5, canvasUnitPx(vh, dpr)), warp, vw, vh)
       if (tex) {
         surfaceScene.hudLightSurface('shield', tex, canvas, hudAlpha)
         canvas.style.visibility = 'hidden'
@@ -302,7 +313,7 @@ export function ShieldScreen3d(props: ShieldProps) {
     const bar = barPart ? { part: barPart, images, size: servedBitmapSize } : undefined
     const lightOut = part && sceneRef ? (l: ShieldExtraLight) => { barLight.push(l) } : undefined
     paintShieldScreen(f, { quad: quadImage, chase: chaseReady ? chaseImage : undefined, alert, dataAlert, bar, ...(lightOut ? { lightOut } : {}) }, frame, shieldInks(state), region, flat.width / region.w)
-    paintWarped(ctx, flat, region, HUD_WARP_SHIELD, vw, vh, dpr)
+    paintWarped(ctx, flat, region, warp, vw, vh, dpr)
     // With the 3D view's HUD pass, the whole screen composites there as the game's UI surface: this
     // canvas is the slot's covering layer (scene x (1 - a) + color, in linear light) and the light is
     // added after it, so the canvas itself is hidden. Before, the canvas stayed over the 3D view and
@@ -335,6 +346,8 @@ export function ShieldScreen3d(props: ShieldProps) {
     behindFrameRef.current = 0
   }, [])
   useEffect(() => () => sceneRef?.current?.hudLight('shield', null, null, 0), [sceneRef])
+  // The served warps arriving (or a rebuilt HUD set replacing them) repaint the screen.
+  useEffect(() => onServedHudWarps(() => paintRef.current()), [])
   useEffect(() => paintRef.current())
   useEffect(() => {
     const el = ref.current

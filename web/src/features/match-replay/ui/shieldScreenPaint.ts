@@ -4,7 +4,7 @@
  * game's own units: the empty-shield glow, the bar (track, frame flash, fill, hex pattern,
  * recharge edges, chase band, masked to the quad's shape), its bloom, the health strip and the
  * break burst. The live HUD (`ShieldScreen3d`) and the video export both draw it this way and then
- * bend it with the game's HUD warp (`hudWarpPaint.paintWarped`, `HUD_WARP_SHIELD`): the bar's bend
+ * bend it with the game's HUD warp (`hudWarpPaint.paintWarped`, the served `HUD_WARP_SHIELD_NAME`): the bar's bend
  * and the glow's curved contour are the warp's, not drawn here.
  *
  * Where it sits on the HUD canvas: the quad at its own 940 x 80 (`SHIELD_QUAD_W/H`, the bitmap's

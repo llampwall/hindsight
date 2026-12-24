@@ -12,7 +12,7 @@ import { zoomAt, type ScopeTiming, type Zoom3d } from './scopeLogic'
 import { hexRgb } from './shieldFlood'
 import { bloomFractionAt, zoomDivisor } from './reticleBloom'
 import { GAME_FOV_DEFAULT, verticalFovOf, zoomedVerticalFovOf } from './fovLogic'
-import { CANVAS_H, CANVAS_W, DEFAULT_VFOV_RAD, type WeaponReticle, altModeSettleMs, hasAltMode, markerScreen, normalizedBloom, reticleCones, reticlePrims, reticleScreenOf, scopeScreenOf, sprintSettleMs, type Argb, type ReticleMoment, type ReticlePrim, type StateMoment } from './reticleScreens'
+import { CANVAS_H, CANVAS_W, DEFAULT_VFOV_RAD, RETICLE_IN_ANIMATION, animLengthMs, canShootSettleMs, type WeaponReticle, altModeSettleMs, hasAltMode, markerScreen, normalizedBloom, reticleCones, reticlePrims, reticleScreenOf, scopeScreenOf, sprintSettleMs, type Argb, type ReticleMoment, type ReticlePrim, type StateMoment } from './reticleScreens'
 
 /** Weapon families already reported without a sight screen (`gameScopeDrawn`), so each logs once. */
 const reportedNoScreen = new Set<string>()
@@ -74,13 +74,17 @@ export function memoGameScope(): typeof gameScopeAt {
  */
 export function memoGameReticle(): typeof gameReticleAt {
   let last: { sig: string; screen: unknown; value: ReturnType<typeof gameReticleAt> } | null = null
-  return (key, hit, kill, tint, outline, sprint, error = 0, alt, vfovRad = DEFAULT_VFOV_RAD, coneZoom = HIP_CONE_ZOOM) => {
+  return (key, hit, kill, tint, outline, sprint, error = 0, alt, vfovRad = DEFAULT_VFOV_RAD, coneZoom = HIP_CONE_ZOOM, extra = {}) => {
     const screen = reticleScreenOf(key)
     const steadySprint = steadyMoment(sprint, screen ? sprintSettleMs(screen) : 0)
     const steadyAlt = steadyMoment(alt, screen ? altModeSettleMs(screen) : 0)
-    const sig = JSON.stringify([key ?? null, hit ?? null, kill ?? null, tint ?? null, outline ?? null, steadySprint ?? null, error, steadyAlt ?? null, vfovRad, coneZoom.zoomedVfovRad, coneZoom.d])
+    const steadyCanShoot = steadyMoment(extra.canShoot, screen ? canShootSettleMs(screen) : 0)
+    // The intro moves only over its own length: past it the reticle is painted once.
+    const introMs = screen ? animLengthMs(screen.anims.get(RETICLE_IN_ANIMATION)) : 0
+    const drawn = extra.drawn && extra.drawn.ageMs < introMs ? extra.drawn : undefined
+    const sig = JSON.stringify([key ?? null, hit ?? null, kill ?? null, tint ?? null, outline ?? null, steadySprint ?? null, error, steadyAlt ?? null, vfovRad, coneZoom.zoomedVfovRad, coneZoom.d, steadyCanShoot ?? null, drawn ?? null])
     if (last && last.sig === sig && last.screen === screen) return last.value
-    const value = gameReticleAt(key, hit, kill, tint, outline, steadySprint, error, steadyAlt, vfovRad, coneZoom)
+    const value = gameReticleAt(key, hit, kill, tint, outline, steadySprint, error, steadyAlt, vfovRad, coneZoom, { canShoot: steadyCanShoot, drawn })
     last = { sig, screen, value }
     return value
   }
@@ -95,6 +99,9 @@ function steadyMoment(m: StateMoment | undefined, settle: number): StateMoment |
   const held: StateMoment = { on: m.on, ageMs: Math.min(m.ageMs, settle) }
   return m.priorMs === undefined ? held : { ...held, priorMs: Math.min(m.priorMs, settle) }
 }
+
+/** The hip reticle's further inputs: `canshootweapon` and the time since the intro started (neither fed from the film yet). */
+export interface ReticleExtra { canShoot?: StateMoment; drawn?: { ageMs: number } }
 
 /** Weapon families already reported without a hip reticle screen (`gameReticleAt`), so each logs once. */
 const reportedNoReticle = new Set<string>()
@@ -115,11 +122,11 @@ const reportedNoReticle = new Set<string>()
  * weapon whose error angle is [0, 0] (the Bandit Evo) keeps a bloom cone of 0 at every moment, the
  * game's own value (0x1406152a4), so its inner circle stays at the screen's constant C.
  */
-export function gameReticleAt(key: string | undefined, hit: ReticleMoment['hit'], kill: ReticleMoment['kill'], tint: Argb | undefined, outline?: ReticleMoment['outline'], sprint?: StateMoment, error = 0, alt?: StateMoment, vfovRad = DEFAULT_VFOV_RAD, coneZoom: ConeZoom = HIP_CONE_ZOOM): { prims: ReticlePrim[] } | null {
+export function gameReticleAt(key: string | undefined, hit: ReticleMoment['hit'], kill: ReticleMoment['kill'], tint: Argb | undefined, outline?: ReticleMoment['outline'], sprint?: StateMoment, error = 0, alt?: StateMoment, vfovRad = DEFAULT_VFOV_RAD, coneZoom: ConeZoom = HIP_CONE_ZOOM, extra: ReticleExtra = {}): { prims: ReticlePrim[] } | null {
   const screen = reticleScreenOf(key)
   if (screen) {
     const cones = reticleCones(screen.weapon, vfovRad, error, coneZoom.zoomedVfovRad, coneZoom.d)
-    return { prims: reticlePrims(screen, { aimCone: cones.aim, bloomCone: cones.bloom, bloom: normalizedBloom(screen.weapon, error), tint, hit, kill, outline, sprint, alt }) }
+    return { prims: reticlePrims(screen, { aimCone: cones.aim, bloomCone: cones.bloom, bloom: normalizedBloom(screen.weapon, error), tint, hit, kill, outline, sprint, alt, canShoot: extra.canShoot, drawn: extra.drawn }) }
   }
   const markers = markerScreen()
   if (!markers) return null
@@ -162,7 +169,7 @@ export function sprintAt(doc: ReplayDocumentReady, xuid: string, frame: number):
 
 /** lifeSlotAt: the slot of the one life of `xuid` whose window covers `frame` (`sprintAt` says why). */
 function lifeSlotAt(doc: ReplayDocumentReady, xuid: string, frame: number): number | undefined {
-  return doc.tracks.find((t) => t.xuid === xuid && isAliveAt(t, frame))?.slot
+  return doc.tracks?.find((t) => t.xuid === xuid && isAliveAt(t, frame))?.slot
 }
 
 /**
@@ -224,6 +231,10 @@ export interface AimHud {
   sprint?: StateMoment
   /** The held weapon's alternate mode (`altModeAt`), which the hip reticle's screen plays. */
   alt?: StateMoment
+  /** `canshootweapon`; not fed from the film (aimHudAt says why): absent, the weapon can shoot. */
+  canShoot?: StateMoment
+  /** The time since the reticle's intro started; nothing the film proves starts it yet (aimHudAt). */
+  drawn?: { ageMs: number }
   /** The held weapon's barrel error fraction, 0..1 (`reticleBloom.bloomFractionAt`): the live bloom. */
   bloom: number
   /** The drawn vertical field at the hip (radians) under the viewer's field setting: what the reticle cones project through. */
@@ -271,5 +282,8 @@ export function aimHudAt(doc: ReplayDocumentReady, xuid: string, frame: number, 
   // are divided by the zoom divisor (`reticleCones`, `coneZoomAt`).
   const weapon = reticleScreenOf(labelKey ?? undefined)?.weapon
   const bloom = bloomFractionAt(doc, xuid, frame, weaponId, weapon)
+  // Not fed (2026-12-24, game footage): `canshootweapon` from the film's reloads (the game's reticle
+  // stays at full brightness through a reload) and the intro from a hand change or a spawn (the
+  // game's new reticle is whole in the next frame). The rules stay in `reticlePrims`; see docs/TODO.md.
   return { zoom, gameScope, reticleShown: true, sprint: sprintAt(doc, xuid, frame), alt: altModeAt(doc, xuid, frame, labelKey), bloom, vfovRad: (verticalFovOf(gameFovDeg) * Math.PI) / 180, coneZoom: coneZoomAt(weapon, zoom, gameFovDeg) }
 }

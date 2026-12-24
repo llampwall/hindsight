@@ -28,6 +28,8 @@ import { paintReticleScreen } from '../model/reticleScreens'
 import { ensureReticleImages, reticleImage } from './reticleImages'
 import { DAMAGE_ARC_URL, paintDamageArcs } from './damageArcPaint'
 import { warmSightScreens } from './hudWarm'
+import { weaponCornerV2On } from './WeaponCorner3d'
+import { warmWeaponCorner } from './weaponCornerWarm'
 
 /** The scene methods the guard holds during the load: the HUD's light into the 3D scene. */
 export const HELD_SCENE_CALLS = ['hudLight', 'hudLightSurface'] as const
@@ -190,15 +192,19 @@ export async function warmHudMount(input: HudMountWarmInput): Promise<number> {
 }
 
 /** warmHudFor: `warmHudMount` for a match's own weapons, at the page's size and in the page's enemy ink. */
-export async function warmHudFor(doc: Pick<ReplayDocumentReady, 'weaponLabels'>): Promise<number> {
+export async function warmHudFor(doc: Pick<ReplayDocumentReady, 'weaponLabels'> & Partial<Pick<ReplayDocumentReady, 'abilityLabels'>>): Promise<number> {
   const keys = Object.values(doc.weaponLabels ?? {}).map((l) => l.key).filter((k): k is string => !!k)
   const dpr = window.devicePixelRatio || 1
   const enemyHex = resolveToken('team-enemy')
   const arcImage = new Image()
   arcImage.src = DAMAGE_ARC_URL
   await arcImage.decode().catch(() => undefined)
-  return warmHudMount({
+  const painted = await warmHudMount({
     keys, width: Math.round(window.innerWidth * dpr), height: Math.round(window.innerHeight * dpr),
     enemyInk: enemyHex ? inkArgb(enemyHex) : null, arcImage: arcImage.naturalWidth > 0 ? arcImage : null,
   })
+  // The record's weapon corner (switch on only): every image the match's items can show decoded,
+  // each layer painted once through the warp (`weaponCornerWarm`).
+  if (weaponCornerV2On()) await warmWeaponCorner(doc, window.innerWidth, window.innerHeight, dpr)
+  return painted
 }

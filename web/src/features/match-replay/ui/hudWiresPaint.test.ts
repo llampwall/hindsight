@@ -11,6 +11,8 @@ vi.mock('./hudWarpPaint', () => ({ CPU_2D: { willReadFrequently: true }, paintWa
 vi.mock('./hudWarpGpu', () => ({ paintWarpedGpu: vi.fn(() => true), hudWarpGpuInfo: vi.fn() }))
 vi.mock('../model/hudWires', async (importOriginal) => ({ ...(await importOriginal<object>()), rasterizeWires: vi.fn(() => 1) }))
 
+import { setServedHudWarps } from '../model/hudWarp'
+import { SERVED_HUD_WARPS } from '../model/hudWarp.testdata'
 import { HUD_WIRES_GROUPS, rasterizeWires } from '../model/hudWires'
 import { paintWarpedGpu } from './hudWarpGpu'
 import { paintWarpedCpu } from './hudWarpPaint'
@@ -25,6 +27,7 @@ const contextOptions: { canvas: HTMLCanvasElement; options: unknown }[] = []
 
 beforeEach(() => {
   served.part = { nodes: [] }
+  setServedHudWarps(SERVED_HUD_WARPS)
   resetHudWiresForTests(MESHES)
   vi.mocked(rasterizeWires).mockClear()
   vi.mocked(paintWarpedGpu).mockClear()
@@ -41,7 +44,7 @@ beforeEach(() => {
     }
   }) as unknown as typeof HTMLCanvasElement.prototype.getContext
 })
-afterEach(() => { HTMLCanvasElement.prototype.getContext = getContext })
+afterEach(() => { HTMLCanvasElement.prototype.getContext = getContext; setServedHudWarps(null) })
 
 it('the key names the view size and the device pixel ratio', () => {
   expect(hudWiresKey(1280, 720, 1)).toBe('1280x720@1')
@@ -80,6 +83,17 @@ it('a set that serves no wires gives null, without rejecting', async () => {
   expect(hudWiresCanvas(1280, 720, 1)).toBeNull()
 })
 
+it('without the served warp (an old HUD set) no canvas is made, and a later call makes it', async () => {
+  setServedHudWarps(null)
+  await expect(prepareHudWires(1280, 720, 1)).resolves.toBeNull()
+  expect(paintWarpedGpu).not.toHaveBeenCalled()
+  expect(hudWiresCanvas(1280, 720, 1)).toBeNull()
+  setServedHudWarps(SERVED_HUD_WARPS)
+  const a = await prepareHudWires(1280, 720, 1)
+  expect(a).not.toBeNull()
+  expect(vi.mocked(paintWarpedGpu).mock.calls[0]![3]).toMatchObject({ name: 'e2d732b0' })
+})
+
 it('the kept canvas is a CPU one and takes the GPU warp read back at once', async () => {
   // On a second PC the kept GPU canvas, filled by drawImage from the warp context's shared drawing
   // buffer, later held 96% (0, 255, 0, 60) where the same flat warped again was right: the copy took
@@ -88,7 +102,7 @@ it('the kept canvas is a CPU one and takes the GPU warp read back at once', asyn
   expect(a).not.toBeNull()
   expect(contextOptions.find((c) => c.canvas === a)?.options).toEqual({ willReadFrequently: true })
   expect(paintWarpedGpu).toHaveBeenCalledTimes(1)
-  expect(vi.mocked(paintWarpedGpu).mock.calls[0][8]).toBe(true)
+  expect(vi.mocked(paintWarpedGpu).mock.calls[0][9]).toBe(true)
   expect(paintWarpedCpu).not.toHaveBeenCalled()
 })
 

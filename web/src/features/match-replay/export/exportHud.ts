@@ -311,7 +311,7 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
         const quadBitmap = images.get(SHIELD_QUAD_URL)
         if (quadBitmap) {
           // THE GAME'S SHIELD SCREEN, the same paint as the live HUD's `ShieldScreen3d`
-          // (`paintShieldScreen`, bent by `HUD_WARP_SHIELD`, its light by `paintShieldLight`),
+          // (`paintShieldScreen`, bent by its served warp, its light by `paintShieldLight`),
           // composited into the frame as the 3D view's HUD pass composites it (`exportShieldScreen`).
           const stateAgeMs = frameToMs(frame, doc) - frameToMs(ath.shieldState.since, doc)
           exportShieldScreen(ctx, { w, h }, {
@@ -412,7 +412,7 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
     // The hip reticle, over the rest (the ADS overlay was painted first, under everything).
     if (aim && ath) {
       const onEnemy = !!ath.weaponId && !!options.redReticle?.(frame, source.allegiance, { weaponId: ath.weaponId, zoomLevel: aim.zoom.level })
-      const game = aim.reticleShown ? gameReticleAt(ath.label?.key, ath.hitTick, ath.killMark, onEnemy ? inkArgb(resolveToken('team-enemy')) : undefined, exportReticleOutline(), aim.sprint, aim.bloom, aim.alt, aim.vfovRad, aim.coneZoom) : null
+      const game = aim.reticleShown ? gameReticleAt(ath.label?.key, ath.hitTick, ath.killMark, onEnemy ? inkArgb(resolveToken('team-enemy')) : undefined, exportReticleOutline(), aim.sprint, aim.bloom, aim.alt, aim.vfovRad, aim.coneZoom, { canShoot: aim.canShoot, drawn: aim.drawn }) : null
       // The weapon's own hip screen is the only hip reticle (a weapon whose data names none: the
       // template's hit tick and kill marker alone).
       if (game) paintReticleScreen(ctx, game.prims, w / 2, h / 2, gameReticleScale(h), reticleImage)
