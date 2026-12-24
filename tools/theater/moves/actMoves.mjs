@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 // moves/actMoves.mjs — ACT moves with their own run: `click` (a real left click on any control,
-// found by selector, aria-label or text) and `drawer open|close` (the settings drawer through its
-// own button). Both use real CDP input events at the control's center, refuse a control that is
+// found by selector, aria-label or text), `type` (real key presses into a text field) and
+// `drawer open|close` (the settings drawer through its own button). All use real CDP input events at the control's center, refuse a control that is
 // hidden, off screen or covered, and return only when the page reads the result back. `drawer`
 // then prints the freeze records written since the click (`freezes --since mark`: the dispatch
 // marks every driving move as it starts). moves/act.mjs lists them.
@@ -11,10 +11,12 @@ import os from 'node:os'
 import path from 'node:path'
 import { jpegSize } from '../captureLib.mjs'
 import { createCdp } from '../cdp.mjs'
-import { DRAWER_BUTTON, DRAWER_CLOSE, DRAWER_OPEN_JS, findControlJs, POPOUT_BUTTON, POPOUT_JS, POPOUT_SIZE_JS, unclickable } from '../clickLib.mjs'
+import { charKeyEvents, DRAWER_BUTTON, DRAWER_CLOSE, DRAWER_OPEN_JS, FEED_BUTTON, FEED_SEARCH, findControlJs, findFieldJs, POPOUT_BUTTON, POPOUT_JS, POPOUT_SIZE_JS, unclickable } from '../clickLib.mjs'
 
 const POLL_MS = 100
 const LAND_MS = 10000
+// How long a typed field may take to read its text back (a page that redraws on each key).
+const TYPED_MS = 2000
 // The freeze watch writes a record once the long frame has ended; wait this long after the
 // drawer reads open before listing them.
 const FREEZE_SETTLE_MS = 2000
@@ -35,8 +37,8 @@ async function connected(ctx, name, argv) {
 }
 
 /** A real left click (press and release) at the control's center; the found control, or the reason it cannot be clicked. */
-async function realClick(cdp, target) {
-  const found = await cdp.evaluate(findControlJs(target))
+async function realClick(cdp, target, findJs = findControlJs(target)) {
+  const found = await cdp.evaluate(findJs)
   const why = unclickable(found)
   if (why) return { why }
   const at = { x: found.x, y: found.y }
@@ -144,6 +146,67 @@ export default [
         const r = await until(cdp, `Boolean(${expect})`, true)
         console.log(r.ok ? `READ BACK true after ${r.ms} ms` : `FAIL the page did not read ${expect} true within ${r.ms} ms`)
         return r.ok ? 0 : 7
+      } finally {
+        cdp.close()
+      }
+    },
+  },
+  {
+    name: 'type',
+    drives: true,
+    args: '<selector | label words> <text>',
+    does: 'types into a text field with real key presses (a click focuses it; what it held is replaced); "" empties it',
+    verdict: "reads the field's value back: exit 7 unless it is the text within 2 s, or when the field is hidden, covered, read-only or does not take the focus; exit 2 no such text field, or several match",
+    detail: [
+      '  node tools/theater.mjs type "<selector | label words>" "<text>"   type into a text field, found by CSS selector or',
+      '                                                      by its aria-label, placeholder or label; every character is',
+      "                                                      a real key press, so the page's shortcuts are tested too;",
+      '                                                      the text replaces what the field held ("" empties it)',
+    ],
+    drill: { needs: 'match', run: async (ctx) => {
+      const there = `!!document.querySelector(${JSON.stringify(FEED_SEARCH)})`
+      const toggle = (expect) => ctx.tool(['click', FEED_BUTTON, '--expect', expect], { timeoutMs: 20000 })
+      const bad = await ctx.tool(['type', 'no such field here', 'x'], { timeoutMs: 20000 })
+      // The first click opens a closed panel; it closes one that was open, and the second opens it again.
+      const wasClosed = (await toggle(there)).code === 0
+      if (!wasClosed && (await toggle(there)).code !== 0) {
+        return bad.code === 2 ? { skip: true, detail: 'this page has no kill feed search to type into' } : { ok: false, detail: `unknown field ${bad.code}: ${bad.last}` }
+      }
+      const typed = await ctx.tool(['type', FEED_SEARCH, 'Br 75'], { timeoutMs: 20000 })
+      const again = await ctx.tool(['type', 'Search kills', 'x'], { timeoutMs: 20000 })
+      const emptied = await ctx.tool(['type', FEED_SEARCH, ''], { timeoutMs: 20000 })
+      const closed = wasClosed ? await toggle(`!(${there})`) : { code: 0, last: '' }
+      const ok = bad.code === 2 && [typed, again, emptied, closed].every((r) => r.code === 0)
+      return { ok, detail: ok ? 'the kill search took a text, a second one in its place, then none, each read back; an unknown field exits 2' : `unknown ${bad.code}: ${bad.last} / typed ${typed.code}: ${typed.last} / again ${again.code}: ${again.last} / emptied ${emptied.code}: ${emptied.last} / closed ${closed.code}: ${closed.last}` }
+    } },
+    run: async (ctx, argv) => {
+      const [target, ...words] = argv
+      const text = words.join(' ')
+      if (!target || words.length === 0) { console.log('FAIL type "<selector | label words>" "<text>" ("" empties the field)'); return 1 }
+      if (/\p{Cc}/u.test(text)) { console.log('FAIL the text holds a line break or another control character: one line of text only'); return 1 }
+      const cdp = await connected(ctx, 'type', argv)
+      try {
+        const c = await realClick(cdp, target, findFieldJs(target))
+        if (c.why) { console.log(`FAIL ${c.why}`); return /no text field|more than one|not a text field/.test(c.why) ? 2 : 7 }
+        if (c.found.readOnly) { console.log(`FAIL "${c.found.label}" is disabled or read-only`); return 7 }
+        const at = await cdp.evaluate(findFieldJs(target, { select: true }))
+        if (!at?.focused) { console.log(`FAIL "${c.found.label}" did not take the focus${at?.error ? `: ${at.error}` : ''}`); return 7 }
+        if (at.value) {
+          const del = { key: 'Delete', code: 'Delete', windowsVirtualKeyCode: 46, nativeVirtualKeyCode: 46 }
+          await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...del })
+          await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...del })
+        }
+        for (const ch of text) for (const e of charKeyEvents(ch)) await cdp.send('Input.dispatchKeyEvent', e)
+        const t0 = Date.now()
+        let now
+        for (;;) {
+          now = await cdp.evaluate(findFieldJs(target))
+          if (now?.value === text || Date.now() - t0 >= TYPED_MS) break
+          await new Promise((r) => setTimeout(r, POLL_MS))
+        }
+        const ok = now?.value === text
+        console.log(ok ? `READ BACK "${c.found.label}" holds ${JSON.stringify(text)}` : `FAIL "${c.found.label}" ${now?.error ? `is gone: ${now.error}` : `holds ${JSON.stringify(now?.value)}`}, not ${JSON.stringify(text)}`)
+        return ok ? 0 : 7
       } finally {
         cdp.close()
       }
