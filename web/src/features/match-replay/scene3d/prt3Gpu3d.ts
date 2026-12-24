@@ -11,13 +11,14 @@
  * CURVE_TABLE_STEPS + 1 samples per multi-spline curve, the same tables `curveValue` reads).
  *
  * THE SAME AS THE CPU: the loop phase (the seed's shift), the per-loop emission (starting count,
- * births at (n + 0.5) / rate, MAX_PER_SYSTEM a loop), the lifespans, the lookback, the killed-with-
+ * births at (n + 0.5) / rate), the lifespans, the lookback, the killed-with-
  * event rule, and particleAt's spawn, travel and properties.
  * DIFFERENT, BY DESIGN: the randoms are genDraw's (the GPU generators' scheme, particleRandom3d) keyed
  * by (seedOf3(seed, rank, L), k, j) instead of unitHash(seedOf2(seedOf4(seed, rank, L, k), j)), so
- * individual particles differ while every distribution is the same; and the CPU's MAX_LIVE_PER_SYSTEM
- * cap (the oldest particles dropped past 512) is the newest MAX_LIVE_PER_SYSTEM / MAX_PER_SYSTEM loops
- * here (whole oldest loops dropped). A system that lives forever keeps the CPU's cap exactly: every
+ * individual particles differ while every distribution is the same; and there is no pool to fill, so
+ * the CPU's MAX_LIVE_PER_SYSTEM cap does not hold here: every live particle is drawn, up to
+ * PRT3_INSTANCES_MAX instances a play (whole oldest loops dropped past it). `pack.per`, the instances of one
+ * loop, is the most births the system's own data can ask of a loop. A system that lives forever keeps the CPU's cap exactly: every
  * loop counts by the same rule, so a particle counts the younger ones in closed form and draws only
  * while fewer than MAX_LIVE_PER_SYSTEM are younger (up to MAX_LOOKBACK_LOOPS + 1 loops a play).
  * The ring (shape 2) and the translational offset follow particleAt and spawnOffset; a curve without
@@ -25,12 +26,12 @@
  *
  * ONE-SHOT PLAYS (a scheduled event's burst, a triggered play: simulateSystem's `once`): the play row
  * says so (uP3Once). Then there is one loop, L = 0, unshifted, its time the seconds since the play
- * started, with no wraparound: only loop 0's particles (instances past the first MAX_PER_SYSTEM draw
+ * started, with no wraparound: only loop 0's particles (instances past the first `per` draw
  * nothing), killed-with-event particles die at the event's end, and a system whose emission rate is
  * a curve over the system's age (`ageRate`, the sparks 0eda6192) emits on simulateSystem's
- * 1/60 s grid instead (bit 32): instance MAX_PER_SYSTEM + n * gridC + j is step n's birth j, the
+ * 1/60 s grid instead (bit 32): instance per + n * gridC + j is step n's birth j, the
  * step's count floor(rate(n) * step + random). DIFFERENT, BY DESIGN: the CPU keeps the newest
- * MAX_PER_SYSTEM grid births of the window; the GPU keeps every one (the grid is sized at load).
+ * MAX_LIVE_PER_SYSTEM grid births of the window; the GPU keeps every one (the grid is sized at load).
  *
  * `prt3GpuReasons` names everything this port does not cover; such a system keeps the CPU path
  * (counted in window.__it3dPrt3Gpu). `PRT3_GPU_GLSL` is the vertex-side function; `prt3GpuMirror`
@@ -41,8 +42,8 @@ import {
   APPEARANCE_INTENSITY_ALPHA, APPEARANCE_RANDOM_MIRROR_U, APPEARANCE_RANDOM_MIRROR_V, APPEARANCE_RANDOM_ROTATION,
   CURVE_TABLE_STEPS, EMITTER_INSIDE_SHAPE, EMITTER_OVERRIDE_DIRECTION, FN_CONSTANT, FN_IDENTITY, FN_MULTI_SPLINE, IN_CAMERA_DISTANCE, IN_EMISSION_TIME,
   IN_GAME_TIME, IN_PARTICLE_AGE, IN_PARTICLE_VELOCITY, IN_SCALE_A, IN_SCALE_B, IN_SYSTEM_AGE, IN_SYSTEM_RANDOM, MAX_LIVE_PER_SYSTEM, MAX_LOOKBACK_LOOPS,
-  MAX_PER_SYSTEM, OVERRIDE_TEAM, PARTICLE_BW_POINT_SCALE, SHAPE_CUBE, SYSTEM_KILLED_WITH_EVENT, SYSTEM_LIVE_FOREVER, SYSTEM_NO_VELOCITY, curveAt, curveTable,
-  eventSeconds, movementDrag, movementRotationalDrag, particleBWPoint, seedOf3, unitHash, type CurveSegment, type EffectInputs, type IdleSystem, type LiveParticle, type ParticleFunction,
+  OVERRIDE_TEAM, PARTICLE_BW_POINT_SCALE, SHAPE_CUBE, SYSTEM_KILLED_WITH_EVENT, SYSTEM_LIVE_FOREVER, SYSTEM_NO_VELOCITY, curveAt, curveTable,
+  eventSeconds, movementDrag, movementRotationalDrag, particleBWPoint, propertyAt, seedOf3, unitHash, type CurveSegment, type EffectInputs, type IdleSystem, type LiveParticle, type ParticleFunction,
 } from './weaponIdleEffects3dModel'
 
 /** The property slots the port evaluates, in record order, with particleAt's fallback when absent. */
@@ -59,13 +60,15 @@ export const PRT3_REC = 3
 export const PRT3_STOPS = 4
 /** Curve table width (texels a row). */
 export const PRT3_CURVE_W = CURVE_TABLE_STEPS + 1
-/** The most loops a GPU system draws at once (the CPU's 512-particle cap in whole loops). */
-export const PRT3_MAX_LOOPS = Math.max(1, Math.floor(MAX_LIVE_PER_SYSTEM / MAX_PER_SYSTEM))
+/** The most instances one looping play of a system draws (4096 quads: the vertex program alone, no simulation). */
+export const PRT3_INSTANCES_MAX = 4096
+/** The most births a loop may ask for on the GPU; past it the system keeps the CPU path. */
+export const PRT3_PER_MAX = 1024
 
 /** simulateSystem's RATE_STEP (weaponIdleEffects3dModel): the birth grid of an age-rate one-shot. */
 export const PRT3_RATE_STEP = 1 / 60
 /** The most instances a one-shot play's age-rate grid takes (start particles plus grid births). */
-export const PRT3_GRID_MAX = PRT3_MAX_LOOPS * MAX_PER_SYSTEM
+export const PRT3_GRID_MAX = 512
 
 /** ageRateOf: system `s`'s emission rate when a one-shot play reads it on the grid (simulateSystem's `ageRate`), else null. */
 function ageRateOf(s: IdleSystem): ParticleFunction | null {
@@ -146,6 +149,27 @@ function countFloor(f: ParticleFunction | undefined): number {
   if (!f || f.type !== FN_CONSTANT || f.modifier) return 0
   return Math.max(0, f.ranged ? Math.min(f.min, f.max) : f.min)
 }
+
+/**
+ * countPeak: the most count property `f` reads, its inputs sampled over [0, 1] (the effect scales are 1 on this
+ * path, the randoms and ages within [0, 1]).
+ */
+function countPeak(f: ParticleFunction | undefined): number {
+  if (!f) return 0
+  let most = 0
+  for (let x = 0; x <= 64; x++) for (const r of [0, 1]) for (const m of [0, 1]) most = Math.max(most, propertyAt(f, (k) => (k === f.input && f.type !== FN_CONSTANT ? x / 64 : f.ranged && k === f.rangeInput ? r : m)))
+  return most
+}
+
+/**
+ * birthsPerLoop: the most particles one event of `d` seconds of system `s` can be born with (its starting count and
+ * its rate, each at its most). A rate read on the one-shot's grid has instances of its own (`prt3Instances`), but a
+ * looping play of the same system still reads it at age 0, so it counts here too.
+ */
+function birthsPerLoop(s: IdleSystem, d: number): number {
+  const p = s.emitter.properties
+  return Math.max(1, Math.floor(countPeak(p.startingCount)) + Math.ceil(d * countPeak(p.emissionRate)))
+}
 /** Inputs a curve may read on the GPU: its value is in [0, 1] there, so the table covers it (else the CPU evaluates the curve exactly). */
 const CURVE_INPUT_OUTSIDE = new Set([IN_CAMERA_DISTANCE, IN_GAME_TIME, IN_SCALE_A, IN_SCALE_B, IN_PARTICLE_VELOCITY])
 
@@ -214,16 +238,18 @@ export function prt3GpuReasons(s: IdleSystem, once: boolean): string[] {
   const p = s.emitter.properties
   const e = s.emitter
   const ageRate = once ? ageRateOf(s) : null
+  // The longest the event can last (eventSeconds' max over ranks) sizes its loop and its grid.
+  const longestEvent = Math.max(1e-3, Math.max(s.eventDuration[0] || 1, s.eventDuration[1] || 0))
   if (ageRate) {
-    // The longest the event can last (eventSeconds' max over ranks) sizes the grid.
-    const g = gridOf(ageRate, Math.max(1e-3, Math.max(s.eventDuration[0] || 1, s.eventDuration[1] || 0)))
+    const g = gridOf(ageRate, longestEvent)
     if (!g) out.push('rateGridFunction')
-    else if (MAX_PER_SYSTEM + (g.n + 1) * g.c > PRT3_GRID_MAX) out.push('rateGridSize')
+    else if (birthsPerLoop(s, longestEvent) + (g.n + 1) * g.c > PRT3_GRID_MAX) out.push('rateGridSize')
   }
+  if (birthsPerLoop(s, longestEvent) > PRT3_PER_MAX) out.push('birthsPerLoop')
   if (s.render.model) out.push('mesh')
   if (p.emissionRate?.input === IN_GAME_TIME) out.push('gameTimeRate')
   if (s.flags & SYSTEM_LIVE_FOREVER) {
-    // A one-shot's age-rate grid keeps every birth on the GPU but the newest MAX_PER_SYSTEM on the CPU:
+    // A one-shot's age-rate grid keeps every birth on the GPU but the newest MAX_LIVE_PER_SYSTEM on the CPU:
     // with particles that never die, the difference stays on screen.
     if (ageRate) out.push('liveForeverGrid')
     // The CPU keeps the newest MAX_LIVE_PER_SYSTEM of up to MAX_LOOKBACK_LOOPS + 1 loops; the GPU
@@ -261,6 +287,8 @@ export interface Prt3Pack {
   /** Event seconds (the loop), loops drawn, flags (bit 0 killed, 1 no velocity, 2 cube, 3 sprayer, 4 cube inside, 5 age-rate grid on a one-shot). */
   d: number
   loops: number
+  /** The instances of one loop: the most births the data can ask of it (`birthsPerLoop`). */
+  per: number
   bits: number
   /** The longest lifespan (simulateSystem's `longest`), and an age-rate one-shot's grid: births a step at most, last step (0, 0: none). */
   longest: number
@@ -336,8 +364,9 @@ export function packPrt3(s: IdleSystem, rank: number): Prt3Pack {
   const back = killed ? 0 : Math.min(MAX_LOOKBACK_LOOPS, Math.ceil(life / d))
   // Forever: simulateSystem keeps the newest MAX_LIVE_PER_SYSTEM of every loop back to
   // MAX_LOOKBACK_LOOPS; a full loop holds at least `least`, so no loop past 1 + ceil(cap / least) keeps one.
-  const least = Math.min(MAX_PER_SYSTEM, Math.floor(countFloor(p.startingCount)) + Math.floor(d * countFloor(p.emissionRate)))
-  const loops = forever && !killed ? Math.min(back + 1, least > 0 ? 1 + Math.ceil(MAX_LIVE_PER_SYSTEM / least) : back + 1) : Math.min(back + 1, PRT3_MAX_LOOPS)
+  const per = Math.min(PRT3_PER_MAX, birthsPerLoop(s, d))
+  const least = Math.min(per, Math.floor(countFloor(p.startingCount)) + Math.floor(d * countFloor(p.emissionRate)))
+  const loops = forever && !killed ? Math.min(back + 1, least > 0 ? 1 + Math.ceil(MAX_LIVE_PER_SYSTEM / least) : back + 1) : Math.min(back + 1, Math.max(1, Math.floor(PRT3_INSTANCES_MAX / per)))
   const offset = !!(e.endingInterpolant && p.translationalOffset)
   const dir = unit(e.direction[0], e.direction[1], e.direction[2])
   const near = Math.abs(dir[0]) < 0.9
@@ -352,7 +381,7 @@ export function packPrt3(s: IdleSystem, rank: number): Prt3Pack {
     (e.shape === SHAPE_GLOBE ? BIT_GLOBE : 0)
   const start = [...e.startingInterpolant] as [number, number, number]
   return {
-    props, curves, rows: Math.max(1, rows.length), stops, d, loops, bits, longest: life,
+    props, curves, rows: Math.max(1, rows.length), stops, d, loops, per, bits, longest: life,
     gridC: grid?.c ?? 0, gridN: grid?.n ?? 0, appearance: e.appearance,
     sizeScale: s.sizeScale || 1, dir, perpU: u, perpW: w, start,
     end: offset ? [...e.endingInterpolant!] as [number, number, number] : start,
@@ -379,11 +408,11 @@ export function prt3Frame(pack: Prt3Pack, t: number, seed: number, rank: number,
 }
 
 /**
- * The instances one play of a system draws: a loop's, loops x MAX_PER_SYSTEM; a one-shot's (`once`),
- * MAX_PER_SYSTEM, or with an age-rate grid MAX_PER_SYSTEM start particles plus the grid's births.
+ * The instances one play of a system draws: a loop's, loops x `per`; a one-shot's (`once`),
+ * `per`, or with an age-rate grid `per` start particles plus the grid's births.
  */
 export const prt3Instances = (pack: Prt3Pack, once = false) =>
-  !once ? pack.loops * MAX_PER_SYSTEM : MAX_PER_SYSTEM + (pack.bits & 32 ? (pack.gridN + 1) * pack.gridC : 0)
+  !once ? pack.loops * pack.per : pack.per + (pack.bits & 32 ? (pack.gridN + 1) * pack.gridC : 0)
 
 /**
  * Input modes of the evaluator: a particle's now, its life's (age 0), its spawn's, the system's
@@ -399,7 +428,7 @@ const SYS_INDEX = 0xffffffff
  * fills `o` and returns true when the particle is alive. The test's reference, never the runtime's.
  */
 export function prt3GpuMirror(pack: Prt3Pack, f: Prt3Frame, i: number, o: LiveParticle): boolean {
-  const per = MAX_PER_SYSTEM
+  const per = pack.per
   const once = f.once
   const grid = once && (pack.bits & 32) !== 0
   if (once && !grid && i >= per) return false
@@ -633,6 +662,7 @@ uniform vec4 uP3In;      // scaleA, scaleB, camera distance input, 0
 uniform float uP3Once;   // 1: a one-shot play (loop 0, unshifted, no wraparound)
 uniform int uP3Bits;     // 1 killed with event, 2 no velocity, 4 cube, 8 sprayer, 16 cube inside, 32 age-rate grid
 uniform float uP3Longest;
+uniform int uP3LoopN;    // the instances of one loop (pack.per)
 uniform int uP3GridC;
 uniform int uP3GridN;
 uniform int uP3Appearance;
@@ -732,15 +762,15 @@ vec3 p3Tint(int slot, int t) {
 float p3V(int slot) { return p3Prop(slot, ${M_PARTICLE}); }
 // A forever system's loop l count (every loop reads the same start and rate: prt3GpuReasons).
 float p3Total(float l, float d, float rate, float start) {
-  float e = rate > 0.0 ? min(${MAX_PER_SYSTEM}.0, max(0.0, ceil((l + 1.0) * d * rate - 0.5) - ceil(l * d * rate - 0.5))) : 0.0;
-  return min(${MAX_PER_SYSTEM}.0, start + e);
+  float e = rate > 0.0 ? min(float(uP3LoopN), max(0.0, ceil((l + 1.0) * d * rate - 0.5) - ceil(l * d * rate - 0.5))) : 0.0;
+  return min(float(uP3LoopN), start + e);
 }
 bool prt3Particle(int i) {
   bool once = uP3Once > 0.5;
   bool grid = once && (uP3Bits & 32) != 0;
-  if (once && !grid && i >= ${MAX_PER_SYSTEM}) return false;
-  int b = once ? 0 : i / ${MAX_PER_SYSTEM};
-  int k = once ? i : i - b * ${MAX_PER_SYSTEM};
+  if (once && !grid && i >= uP3LoopN) return false;
+  int b = once ? 0 : i / uP3LoopN;
+  int k = once ? i : i - b * uP3LoopN;
   float d = uP3Frame.z;
   float L = uP3Frame.x - float(b);
   p3Tau = uP3Frame.y + float(b) * d;
@@ -749,11 +779,11 @@ bool prt3Particle(int i) {
   p3AgeNorm = 0.0; p3Born = 0.0; p3RateTs = 0.0; p3Speed = 0.0;
   float start = max(0.0, floor(p3Prop(${PRT3_SLOT.startingCount}, ${M_SYSTEM})));
   if (grid) {
-    if (k < ${MAX_PER_SYSTEM}) {
-      if (float(k) >= min(${MAX_PER_SYSTEM}.0, start)) return false;
+    if (k < uP3LoopN) {
+      if (float(k) >= min(float(uP3LoopN), start)) return false;
     } else {
       if (uP3GridC <= 0) return false;
-      int g = k - ${MAX_PER_SYSTEM};
+      int g = k - uP3LoopN;
       int n = g / uP3GridC;
       int j = g - n * uP3GridC;
       if (n > uP3GridN) return false;
@@ -768,8 +798,8 @@ bool prt3Particle(int i) {
   } else {
     float rate = max(0.0, p3Prop(${PRT3_SLOT.emissionRate}, ${M_SYSTEM}));
     float first = rate > 0.0 ? ceil(L * d * rate - 0.5) : 0.0;
-    float emitted = rate > 0.0 ? min(${MAX_PER_SYSTEM}.0, max(0.0, ceil((L + 1.0) * d * rate - 0.5) - first)) : 0.0;
-    if (float(k) >= min(${MAX_PER_SYSTEM}.0, start + emitted)) return false;
+    float emitted = rate > 0.0 ? min(float(uP3LoopN), max(0.0, ceil((L + 1.0) * d * rate - 0.5) - first)) : 0.0;
+    if (float(k) >= min(float(uP3LoopN), start + emitted)) return false;
     p3Born = float(k) < start ? 0.0 : (first + float(k) - start + 0.5) / rate - L * d;
   }
   if (p3Born > p3Tau) return false;

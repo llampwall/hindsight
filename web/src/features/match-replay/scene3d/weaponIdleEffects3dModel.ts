@@ -476,7 +476,6 @@ export const EMITTER_INSIDE_SHAPE = 0x04
 export const EMITTER_OVERRIDE_DIRECTION = 0x08
 
 /** Bounds against a malformed entry. */
-export const MAX_PER_SYSTEM = 64
 const MAX_FUNCTION_DEPTH = 8
 /**
  * How many loops back a looping system's particles are kept: as many as its longest lifespan
@@ -489,6 +488,29 @@ export const MAX_LOOKBACK_LOOPS = 64
  * `POOL_CAPACITY`, not imported: this file stays free of three). Past it the oldest are dropped.
  */
 export const MAX_LIVE_PER_SYSTEM = 512
+
+/** The inputs whose value can pass 1 (every other one is an age or a random, within [0, 1]). */
+const OPEN_INPUTS = new Set([IN_CAMERA_DISTANCE, IN_GAME_TIME, IN_SCALE_A, IN_SCALE_B, IN_PARTICLE_VELOCITY])
+
+/**
+ * lifeBound: the longest any particle of lifespan `f` can live (seconds), Infinity when a modifier can stretch it
+ * or a curve can leave its ends.
+ */
+function lifeBound(f: ParticleFunction | undefined): number {
+  if (!f) return 1
+  if (f.type !== FN_CONSTANT || f.modifier || (f.ranged && OPEN_INPUTS.has(f.rangeInput))) return Infinity
+  return Math.max(f.min, f.ranged ? f.max : f.min)
+}
+
+/**
+ * firstBirth: of `emitted` births at (n + 0.5) / `rate` (n from 0), the first worth looking at `now` seconds after
+ * the emission began: those before it are dead (`life`, `lifeBound`), or older than the newest `cap` born. One early at most, never late: the caller still tests each age.
+ */
+function firstBirth(emitted: number, rate: number, now: number, life: number, cap: number): number {
+  const born = Math.min(emitted, Math.floor(now * rate + 0.5))
+  const alive = life === Infinity ? 0 : Math.floor((now - life) * rate - 0.5)
+  return Math.max(0, alive, born - cap)
+}
 /** The time grid (seconds) a game-time emission rate is read on (simulateSystem). */
 const RATE_STEP = 1 / 60
 
@@ -960,8 +982,9 @@ function eventDurationBound(s: IdleSystem): number {
  *
  * `once` (seconds on `t`'s clock, null: looping): the event plays a single time from then, unshifted
  * (a triggered effect: Recharge's battery sparks start with their piston's move, levelEffects3d).
+ * `cap`: the most live particles kept, the newest (what a drawn pool holds).
  */
-export function simulateSystem(s: IdleSystem, t: number, seed: number, rank: number, inputs: EffectInputs, out: LiveParticle[], once: number | null = null): LiveParticle[] {
+export function simulateSystem(s: IdleSystem, t: number, seed: number, rank: number, inputs: EffectInputs, out: LiveParticle[], once: number | null = null, cap = MAX_LIVE_PER_SYSTEM): LiveParticle[] {
   const spare = recycle(out)
   const p = s.emitter.properties
   const d = eventSeconds(s, rank)
@@ -1031,23 +1054,28 @@ export function simulateSystem(s: IdleSystem, t: number, seed: number, rank: num
     // The emission runs on across loops (births at (n + 0.5) / rate of the shifted time), so a rate
     // below one particle a loop still emits: the Heatwave's vent emits 2 a second over 0.35 s loops.
     const first = rate > 0 ? Math.ceil(L * d * rate - 0.5) : 0
-    let emitted = rate > 0 ? Math.min(MAX_PER_SYSTEM, Math.max(0, Math.ceil((L + 1) * d * rate - 0.5) - first)) : 0
+    let emitted = rate > 0 ? Math.max(0, Math.ceil((L + 1) * d * rate - 0.5) - first) : 0
     if (gameRate) {
       births.length = 0
       const from = Math.max(L * d, shifted - longest)
       const to = Math.min((L + 1) * d, shifted)
       // Newest first, so the cap keeps the particles on screen now.
-      for (let n = Math.floor(to / RATE_STEP); n * RATE_STEP >= from && births.length < MAX_PER_SYSTEM; n--) {
+      for (let n = Math.floor(to / RATE_STEP); n * RATE_STEP >= from && births.length < cap; n--) {
         const ts = n * RATE_STEP
         rateTs = ts
         const r = Math.max(0, propertyAt(p.emissionRate!, rateInput))
         const c = Math.floor(r * RATE_STEP + unitHash(seedOf4(seed, rank, n, 7)))
-        for (let j = c - 1; j >= 0 && births.length < MAX_PER_SYSTEM; j--) births.push({ born: ts - L * d + ((j + 0.5) / c) * RATE_STEP, key: n * 1024 + j })
+        for (let j = c - 1; j >= 0 && births.length < cap; j--) births.push({ born: ts - L * d + ((j + 0.5) / c) * RATE_STEP, key: n * 1024 + j })
       }
       emitted = births.length
     }
-    const total = Math.min(MAX_PER_SYSTEM, start + emitted)
+    const total = start + emitted
+    // The rate's births that can still show: a long loop's dead ones are passed over, not counted against it.
+    const skip = gameRate || rate <= 0 ? 0 : firstBirth(emitted, rate, tau - ((first + 0.5) / rate - L * d) + 0.5 / rate, forever ? Infinity : lifeBound(p.lifespan), cap)
+    const starting = Math.min(start, cap)
     for (let k = 0; k < total; k++) {
+      if (k === starting && k < start + skip) k = start + skip
+      if (k >= total) break
       const grid = gameRate && k >= start ? births[k - start] : null
       born = k < start ? 0 : grid ? grid.born : (first + k - start + 0.5) / rate - L * d
       if (born > tau) { if (grid) continue; break }
@@ -1063,7 +1091,7 @@ export function simulateSystem(s: IdleSystem, t: number, seed: number, rank: num
       // run through, so its normalized age input stays at 0.
       ageNorm = forever ? 0 : age / life
       // Past the cap the oldest is dropped: its object is moved to the end and rewritten.
-      const target = out.length >= MAX_LIVE_PER_SYSTEM ? out.shift()! : (spare.pop() ?? newParticle())
+      const target = out.length >= cap ? out.shift()! : (spare.pop() ?? newParticle())
       out.push(particleAt(s, particleInput, age, rnd, life, spawnInput, inputs.worldToEmitter ?? null, inputs.teamColor, inputs.colorOverrides, target))
     }
   }
@@ -1796,8 +1824,13 @@ export function simulateOnce(s: IdleSystem, effectAge: number, seed: number, ran
   const rate = Math.max(0, p.emissionRate ? propertyAt(p.emissionRate, sysInput) : 0)
   // Births at (n + 0.5) / rate over the event, as the idle effects' emission.
   const emitted = rate > 0 ? Math.max(0, Math.ceil(d * rate - 0.5)) : 0
-  const total = Math.min(MAX_PER_SYSTEM, start + emitted)
-  for (let k = 0; k < total; k++) {
+  const total = start + emitted
+  // As `simulateSystem`'s: only the births that can still show (all of them when the debug instrument counts the dead).
+  const skip = counts || rate <= 0 ? 0 : firstBirth(emitted, rate, age, lifeBound(p.lifespan), MAX_LIVE_PER_SYSTEM)
+  const starting = Math.min(start, MAX_LIVE_PER_SYSTEM)
+  for (let k = 0; k < total && out.length < MAX_LIVE_PER_SYSTEM; k++) {
+    if (k === starting && k < start + skip) k = start + skip
+    if (k >= total) break
     born = k < start ? 0 : (k - start + 0.5) / rate
     if (born > age) break
     pk = seedOf3(seed, rank, k)
