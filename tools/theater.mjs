@@ -2303,8 +2303,16 @@ switch (cmd) {
     const why = rest.includes('--why')
     const topArg = rest.find((a) => !a.startsWith('--'))
     const topN = Math.max(1, Number(topArg ?? (why ? 12 : 15)))
-    await evaluate(`window.__it3dDrawCensusResult = null, window.__it3dDrawCensus = true, window.__it3dDrawCensusWhy = ${why}, window.__it3dWake?.(), true`)
-    const peek = async (expr) => (await send('Runtime.evaluate', { expression: expr, returnByValue: true }, 4000)).result?.result?.value
+    const arm = `window.__it3dDrawCensusResult = null, window.__it3dDrawCensus = true, window.__it3dDrawCensusWhy = ${why}`
+    // A match on its draw thread has its scene, and so the census's flag and result, in the worker.
+    const threaded = await evaluate(ON_THREAD_JS)
+    if (threaded) await evaluate(`window.__it3dDraw.evaluate(${JSON.stringify(`(${arm}, 1)`)}).then(() => { window.__it3dWake?.(); return true })`)
+    else await evaluate(`${arm}, window.__it3dWake?.(), true`)
+    const peek = async (expr) => {
+      if (!threaded) return (await send('Runtime.evaluate', { expression: expr, returnByValue: true }, 4000)).result?.result?.value
+      const text = await evaluate(`window.__it3dDraw.evaluate(${JSON.stringify(`JSON.stringify(${expr})`)})`)
+      return typeof text === 'string' ? JSON.parse(text) : text
+    }
     let result = null
     for (let i = 0; i < 20; i++) { // up to 5 s at 250 ms
       await new Promise((r) => setTimeout(r, 250))

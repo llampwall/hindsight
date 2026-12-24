@@ -106,7 +106,7 @@ const NOT_NEEDED = {
   'reload-with': { why: '__it3dProbeAtlas is set before the reload, by the tool', hooks: ['__it3dProbeAtlas'] },
   links: { why: 'prints "none recorded" on a build without the log', hooks: ['__it3dLateLinks'] },
   effects: { why: '__it3dPerfOn is the tool\'s switch; the cost table is read after a frame', hooks: ['__it3dPerfOn', '__it3dEffectCosts', '__it3dEffectCostsReset'] },
-  draws: { why: '__it3dDrawCensus and __it3dDrawCensusWhy are the tool\'s request; the result is read after a frame', hooks: ['__it3dDrawCensus', '__it3dDrawCensusWhy', '__it3dDrawCensusResult', '__it3dWake'] },
+  draws: { why: '__it3dDrawCensus and __it3dDrawCensusWhy are the tool\'s request; the result is read after a frame; __it3dDraw is there only when the match draws on its own thread', hooks: ['__it3dDraw', '__it3dDrawCensus', '__it3dDrawCensusWhy', '__it3dDrawCensusResult', '__it3dWake'] },
   warmpass: { why: 'wakes the view when it has a waker; reads __it3dState optionally', hooks: ['__it3dWake', '__it3dState'] },
   defaults: { why: 'the layers row and the match id are read optionally', hooks: ['__it3dLayers', '__it3dState'] },
   shot: { why: 'asks the player for the view\'s proof, and any page without one (no match open) is still shot', hooks: ['__it3dPlayer'] },
@@ -123,6 +123,8 @@ function undeclared(e) {
 test('a match on its draw thread stops only the moves that read the scene on the page, and says how to put it back', () => {
   assert.match(onThreadLine('links', true), /draws on its own thread.*it3d\.drawThread', '0'.*removeItem/)
   assert.equal(onThreadLine('links', false), null)
+  // The draw census asks the draw thread itself.
+  assert.equal(onThreadLine('draws', true), null)
   // The settings and layers are the page's stores: the draw thread follows them.
   assert.equal(onThreadLine('layers', true), null)
   assert.equal(onThreadLine('defaults', true), null)
