@@ -147,8 +147,8 @@ export function readPingFeed(pings: readonly ReplayPingEvent[], ms: number): Pin
 /**
  * The feed's text after the glyph, by the game's strings: "Enemy at <location>" for one enemy
  * (`callout_message_enemy_player`), "<n> Enemies at <location>" for several
- * (`callout_message_enemies_player`), the location alone for a location ping; a missing place
- * leaves "Enemy" / "<n> Enemies" (the game's no-place variants say the same).
+ * (`callout_message_enemies_player`), the location alone for a location ping (`callout_message_location_player`).
+ * When the place does not resolve, it is left out.
  */
 export function pingFeedText(enemies: number, location: string | null): { enemy: string | null; rest: string } {
   if (enemies > 0) return { enemy: enemies === 1 ? 'Enemy' : `${enemies} Enemies`, rest: location ? `at ${location}` : '' }

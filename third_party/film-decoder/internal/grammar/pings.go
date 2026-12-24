@@ -76,9 +76,12 @@ func (c *canalDesPings) Tete(p *lecture.Paquet) {
 // team of four), each with a marker at the same instant to the same recipient. The words of the
 // three text ids are CONFIRMED from the game's string table (Library `awareness.md` 2.2, corrected
 // 2026-12-24: until then this file called the one-enemy line the location line). The location
-// line (f5454b2a holds it 39 times) is not accepted until its slot layout is established; the
-// no-place variants (`8c756e20` one enemy, `52c8978a` several) occur in no stored film read here
-// and are not accepted either.
+// line's layout is CONFIRMED on f5454b2a (38 lines to their pingers): event type 400 (the enemy
+// lines are 372), sub-type 1 the pinger, sub-type 3 the place, no sub-type 4. The one-enemy text
+// also occurs as type 373 with a sub-type 4 slot on copies not sent to the pinger (24 lines),
+// which are not pings here. A line with no marker is still a ping (no position). The no-place
+// variants (`8c756e20` one enemy, `52c8978a` several) occur in no stored film read here and are
+// not accepted.
 const (
 	pingTexteEnnemi           uint32 = 0xfa73402f // callout_message_enemy_player, "Enemy at %s"
 	pingTexteEnnemis          uint32 = 0x34078605 // callout_message_enemies_player, "%i Enemies at %s"
@@ -141,13 +144,12 @@ func (c *canalDesPings) pingsDesEvenements(p *lecture.Paquet) {
 // event (another text, including the two no-place variants, a copy sent to a teammate, a malformed
 // slot list).
 func ligneDePing(e lecture.EvenementCourt) (types.PlayerCallout, bool) {
-	// The location line [pingTexteLieu] is not accepted: its slot layout is not established yet
-	// (docs/TODO.md, ping feed lines).
-	if !e.TextePresent || (e.Texte != pingTexteEnnemi && e.Texte != pingTexteEnnemis) {
+	// No event type is checked: the location line is type 400 where the enemy lines are 372.
+	if !e.TextePresent || (e.Texte != pingTexteLieu && e.Texte != pingTexteEnnemi && e.Texte != pingTexteEnnemis) {
 		return types.PlayerCallout{}, false
 	}
 	// Enemy: one enemy or several (EnemiesOfPingLine reads the count from the text id).
-	ping := types.PlayerCallout{FromEvent: true, Pinger: -1, Enemy: true, Text: e.Texte}
+	ping := types.PlayerCallout{FromEvent: true, Pinger: -1, Enemy: e.Texte != pingTexteLieu, Text: e.Texte}
 	for _, en := range e.Entrees {
 		if !en.AValeur {
 			continue

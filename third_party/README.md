@@ -683,11 +683,11 @@ after upstream schema 115; see [the rebase inventory](REBASE-v1.3.6.md). Kept ca
   `vue_a_pings.go`); on the profile's, f5454b2a's pings landed 20 units above the floor.
   2026-12-24 (fix/ping-feed-lines, `grammar-2026-12-24.2`): the feed line text ids were misnamed.
   By the game's string table 0xfa73402f is "Enemy at %s" (one enemy), 0x34078605 "%i Enemies at
-  %s" (sub-type 4 the count) and 0x5752b16e the location line (still refused: layout not established). `pings.go` names
+  %s" (sub-type 4 the count) and 0x5752b16e the location line (event type 400, pinger and place slots), now accepted. `pings.go` names
   them, sets `Enemy` on both enemy lines and exports `EnemiesOfPingLine`;
   `replay/document_pings.go` keeps its shape and reads both document shapes through
   `Ping.EnemyCount` (text id, then the older `enemy` rule). Tests `TestPingLinesByText`,
-  `TestPingEnemyCountOldDocuments`.
+  `TestPingEnemyCountOldDocuments`, `TestLedgerPingTypes`.
 - Grapple pulls of an object (schema 136, LOCAL-CHANGE, onyx, nit-grapple): when the hook aims
   at an object, the i59 tag==3 body's prefix carries the object's reference instead of a position
   and the attach is label 6, not 3. `grapple_state.go` returned on `!PosCarte` and on any label but

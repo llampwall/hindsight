@@ -22,6 +22,13 @@ func lignePing(texte uint32, pinger int, lieu, compte uint64, a int) lecture.Eve
 	return lecture.EvenementCourt{Type: 372, Texte: texte, TextePresent: true, Entrees: en, Destinataires: masqueDe(a)}
 }
 
+// locationLigne is a location line as f5454b2a writes it: event type 400, pinger and place only.
+func locationLigne(pinger int, lieu uint64) lecture.EvenementCourt {
+	e := lignePing(pingTexteLieu, pinger, lieu, 0, pinger)
+	e.Type = 400
+	return e
+}
+
 func marqueurPing(a int, x float32) lecture.EvenementCourt {
 	return lecture.EvenementCourt{Type: 385, Destinataires: masqueDe(a), Proprietes: []lecture.ProprieteDEvenement{
 		{Nom: pingProprieteProprietaire, Tag: 6, Valeur: 0x40000201},
@@ -40,13 +47,16 @@ func TestPingsDesEvenements(t *testing.T) {
 		marqueurPing(5, 10),                                                    // the teammate's marker
 		lignePing(0x12345678, 1, 7, 0, 1),                                      // another text
 		lignePing(pingTexteEnnemi, 6, 0x5117c8ef, 0, 6),                          // a one-enemy ping, no marker
-		lignePing(pingTexteLieu, 7, 0x5117c8ef, 0, 7),                            // a location line: not accepted yet
+		locationLigne(7, 0x1a8f95f6),                                             // a location line (type 400), no marker
 		{Texte: pingTexteEnnemi, TextePresent: true, Destinataires: masqueDe(2)}, // no pinger slot
 	}
 	c := &canalDesPings{}
 	c.pingsDesEvenements(p)
-	if len(c.out) != 2 || c.st.Events != 2 || c.st.WithPosition != 1 {
-		t.Fatalf("pings %d events %d withPosition %d, want 2 2 1: %+v", len(c.out), c.st.Events, c.st.WithPosition, c.out)
+	if len(c.out) != 3 || c.st.Events != 3 || c.st.WithPosition != 1 {
+		t.Fatalf("pings %d events %d withPosition %d, want 3 3 1: %+v", len(c.out), c.st.Events, c.st.WithPosition, c.out)
+	}
+	if g := c.out[2]; g.Pinger != 7 || g.Enemy || g.HasKind || g.HasPosition || !g.HasLocation || g.Location != 0x1a8f95f6 || g.Text != pingTexteLieu || EnemiesOfPingLine(g) != 0 {
+		t.Fatalf("location ping %+v", g)
 	}
 	e := c.out[0]
 	if !e.FromEvent || e.Pinger != 3 || !e.Enemy || !e.HasKind || e.Kind != 2 || e.Location != 0xad65f45c || !e.HasPosition || e.X != 10 || e.TimestampUS != 42 {
@@ -59,8 +69,8 @@ func TestPingsDesEvenements(t *testing.T) {
 }
 
 // TestPingLinesByText: each feed line's text id says what it is, by the game's string table:
-// "Enemy at %s" one enemy, "%i Enemies at %s" with its count in sub-type 4; the location line
-// (layout not established), the no-place variants and any other id are refused.
+// "Enemy at %s" one enemy, "%i Enemies at %s" with its count in sub-type 4, the location line;
+// the no-place variants and any other id are refused.
 func TestPingLinesByText(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -73,7 +83,7 @@ func TestPingLinesByText(t *testing.T) {
 		{"one enemy", pingTexteEnnemi, 0, true, true, 1},
 		{"three enemies", pingTexteEnnemis, 3, true, true, 3},
 		{"several, count unread", pingTexteEnnemis, 0, true, true, 2},
-		{"location", pingTexteLieu, 0, false, false, 0},
+		{"location", pingTexteLieu, 0, true, false, 0},
 		{"one enemy, no place", 0x8c756e20, 0, false, false, 0},
 		{"several, no place", 0x52c8978a, 2, false, false, 0},
 		{"unknown", 0x12345678, 0, false, false, 0},

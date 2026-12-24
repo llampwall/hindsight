@@ -392,6 +392,7 @@ package grammar
 // ENTREE `grammar-2026-12-24.2` (2026-12-24, LOCAL-CHANGE infinite-theater-3d, fix/ping-feed-lines). THE
 // OUTPUT CHANGES: the ping feed lines are named by the game's string table (pings.go). `fa73402f`, read
 // until now as the location line, is "Enemy at %s" (one enemy) and now publishes `Enemy`; `34078605` is
-// "%i Enemies at %s", its sub-type 4 slot the count ([EnemiesOfPingLine]). `5752b16e`, the location line,
-// and the no-place variants (`8c756e20`, `52c8978a`) stay refused: their slot layout is not established.
-// No bit is read differently.
+// "%i Enemies at %s", its sub-type 4 slot the count ([EnemiesOfPingLine]). `5752b16e`, the location line
+// (event type 400, sub-type 1 the pinger, sub-type 3 the place, CONFIRMED on f5454b2a), is accepted as a
+// location ping, refused before. The no-place variants (`8c756e20`, `52c8978a`) stay refused. No bit is
+// read differently.
