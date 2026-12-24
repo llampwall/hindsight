@@ -81,7 +81,7 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 | `loads` | `[n \| <id> [--steps <name>[,name] \| all]]` | the app's own report of every 3D load: phases, steps, late links, CPU, disk, GPU, rebuilds, build id | reads the server's reports: exit 5 no server, 2 no such report or a build without reports; --steps exits 2 naming a step the report does not hold | app |
 | `freezes` | `[n \| <id> \| --since mark]` | the app's own record of every freeze (>= 250 ms) in a film: film time, causes, CPU/GPU around it; --since mark only those after the last mark, with the move that was running | reads the server's records: exit 5 no server, 2 no such record or a build without the recorder; --since mark exits 1 when no mark was ever set | app |
 | `mark` | `[label]` | sets a mark by hand in <data>/logs/mark.json (every driving move writes one as it starts), for freezes --since mark | reads the file back and exits 2 unless the last mark is the one written | none |
-| `console` | `[seconds]` | the page's exceptions and console errors over some seconds, grouped | no proof yet | NO CASE |
+| `console` | `[seconds] [--stack] [--objects]` | the page's exceptions and console errors over some seconds, grouped | no proof yet | NO CASE |
 | `nodes` | `<id> [...]` | the elements behind DOM node ids from a trace: tag, class, size, paint effects | no proof yet | NO CASE |
 
 ## slot: the app itself: open, install, launch, close, priority, builds
@@ -512,7 +512,9 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 ### console
 
 ```
-  node tools/theater.mjs console [seconds]            the page's exceptions and console errors over <seconds>
+  node tools/theater.mjs console [seconds] [--stack] [--objects]   the page's exceptions and console errors over
+                                                      <seconds>; --stack names what logged each error, --objects
+                                                      describes the geometry it logged (counts, vertices not finite)
 ```
 
 ### nodes
