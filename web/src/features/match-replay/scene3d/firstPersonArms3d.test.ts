@@ -191,7 +191,7 @@ describe("show: the rig shows exactly as it is, never falling back to the static
       dressing: { refresh: (f: string, r: THREE.Object3D) => void; busy: (f?: string) => boolean }
       paint: { refresh: (f: string, r: THREE.Object3D) => void; busy: (f?: string) => boolean }
       xuid: string | null
-      armory: { pending: (x: string) => boolean; regions: (x: string) => unknown; dress: (x: string) => unknown } | null
+      armory: { pending: (x: string) => boolean; defaultArmor: (x: string) => boolean; regions: (x: string) => unknown; dress: (x: string) => unknown } | null
     }
     internal.entries.set(file, { root, materials: [material], mixer: { update: () => {} }, rig, actions: new Map([[clip.name, idle]]), actionList: [idle], clip, counters: [], parts: new Map() })
     internal.weapons.set('weapon', rig)
@@ -199,7 +199,7 @@ describe("show: the rig shows exactly as it is, never falling back to the static
     return root
   }
 
-  function armsScene(): { arms: FirstPersonArms3d; internal: { dressing: { busy: (f?: string) => boolean }; paint: { busy: (f?: string) => boolean }; xuid: string | null; armory: { pending: (x: string) => boolean; regions: (x: string) => unknown; dress: (x: string) => unknown } | null } } {
+  function armsScene(): { arms: FirstPersonArms3d; internal: { dressing: { busy: (f?: string) => boolean }; paint: { busy: (f?: string) => boolean }; xuid: string | null; armory: { pending: (x: string) => boolean; defaultArmor: (x: string) => boolean; regions: (x: string) => unknown; dress: (x: string) => unknown } | null } } {
     const silence = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const arms = new FirstPersonArms3d(new THREE.Scene(), '/first-person')
     const internal = arms as unknown as ReturnType<typeof armsScene>['internal']
