@@ -8,6 +8,8 @@ import { frameAt } from './scrubMath'
 import { GLIDE_TUNING } from './scrubMotion'
 
 vi.mock('../features/match-replay/ui/Replay3DView', () => ({ Replay3DView: () => <div>3D view</div> }))
+// The overview stands in as one button per ask: a click on it is a click on the second player.
+vi.mock('./OverviewMap', () => ({ OverviewMap: (p: { followed: string | null; onPick: (xuid: string) => void }) => <button type="button" onClick={() => p.onPick('b')}>overview of {p.followed}</button> }))
 vi.mock('./useVariantLayer', () => ({ useVariantLayer: () => null, useVariantSource: () => ({ path: null, pending: false }) }))
 vi.mock('./useMatchReplayContext', () => ({ useMatchReplayContext: () => ({ kills: [], medals: [], context: null, playWindow: null, timeLimitMs: null }) }))
 vi.mock('./useMatchSummary', () => ({ useMatchSummary: () => null, useRemoteMatch: () => null }))
@@ -101,6 +103,53 @@ it('L plays and then runs faster, K stops it there and plays again, J runs back'
   await waitFor(() => expect(badge()).toBe('◀◀ 1x'))
   await waitFor(() => expect(now().frame).toBeLessThan(from))
   fireEvent.keyDown(document.body, { key: 'k' })
+})
+
+it('pops the picture out into its own window, its buttons still working there, and brings it back', () => {
+  const popup = {
+    document: document.implementation.createHTMLDocument('popup'), closed: false, innerWidth: 1920, innerHeight: 1080, devicePixelRatio: 1,
+    screenX: 0, screenY: 0, addEventListener: vi.fn(), removeEventListener: vi.fn(), requestAnimationFrame: () => 1, cancelAnimationFrame: vi.fn(),
+    close() { this.closed = true },
+  }
+  const opened = vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
+  render(<ReplayViewer matchId="test" doc={testReplayDoc()} onBack={vi.fn()} />)
+  const picture = screen.getByTestId('replay-view')
+  expect(screen.queryByTestId('picture-out-slot')).toBeNull()
+  const button = screen.getByRole('button', { name: 'Pop out picture' })
+  fireEvent.click(button)
+  expect(popup.document.body.contains(picture)).toBe(true)
+  expect(screen.getByTestId('picture-out-slot')).toBeInTheDocument()
+  expect(button).toHaveAttribute('aria-pressed', 'true')
+  // The shuttle's keys pressed in that window run the film here.
+  const keyThere = popup.addEventListener.mock.calls.find(([type]) => type === 'keydown')![1] as (e: KeyboardEvent) => void
+  act(() => keyThere(new KeyboardEvent('keydown', { key: 'k', cancelable: true })))
+  expect(now().playing).toBe(false)
+  act(() => keyThere(new KeyboardEvent('keydown', { key: 'l', cancelable: true })))
+  expect(now().playing).toBe(true)
+  fireEvent.click(button)
+  expect(popup.closed).toBe(true)
+  expect(screen.getByTestId('replay-view')).toBe(picture)
+  expect(screen.queryByTestId('picture-out-slot')).toBeNull()
+  opened.mockRestore()
+})
+
+it('shows the overview while the picture is out, and a player picked there is watched in first person', () => {
+  const popup = {
+    document: document.implementation.createHTMLDocument('popup'), closed: false, innerWidth: 1920, innerHeight: 1080, devicePixelRatio: 1,
+    screenX: 0, screenY: 0, addEventListener: vi.fn(), removeEventListener: vi.fn(), requestAnimationFrame: () => 1, cancelAnimationFrame: vi.fn(),
+    close() { this.closed = true },
+  }
+  const opened = vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
+  const doc = testReplayDoc({ roster: [{ filmIndex: 0, xuid: 'a', name: 'Alpha', team: 0 }, { filmIndex: 1, xuid: 'b', name: 'Bravo', team: 1 }] })
+  render(<ReplayViewer matchId="test" doc={doc} onBack={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: '2D' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Pop out picture' }))
+  fireEvent.click(screen.getByRole('button', { name: /^overview of/ }))
+  expect(screen.getByRole('button', { name: 'overview of b' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Followed player: Bravo' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '3D' })).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByRole('button', { name: '1st person' })).toHaveAttribute('aria-pressed', 'true')
+  opened.mockRestore()
 })
 
 it('uses a full-window viewer and requests fullscreen on that container', () => {

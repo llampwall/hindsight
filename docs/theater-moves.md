@@ -53,7 +53,8 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 
 | move | args | does | verdict | drill |
 | --- | --- | --- | --- | --- |
-| `click` | `<selector \| label words> [--expect <js that reads true after the click>]` | a real left click (CDP mouse press and release) at a control's center, found by CSS selector, else by its aria-label or text | exit 2 no such control (or several match the words), 7 hidden, off screen or covered at its center (names what covers it); with --expect, exit 7 unless the expression reads true within 10 s | match |
+| `click` | `<selector \| label words> [--expect <js that reads true after the click>]` | a real left click (CDP mouse press and release) at a control's center, found by CSS selector, else by its aria-label or visible text (exactly the words first, else the one that holds them) | exit 2 no such control (or several match the words), 7 hidden, off screen or covered at its center (names what covers it); with --expect, exit 7 unless the expression reads true within 10 s | match |
+| `popout` | `on\|off` | puts the picture in its own window (on) or brings it back (off) by a real click on Pop out picture; on, --page output drives that window (shot, eval, key) | on: exit 7 unless the picture is drawn in that window within 10 s, and prints its size; off: exit 7 unless the picture is back and the window gone; exit 2 when the page has no such button (a clip, a review, an older build); already so: says it, exit 0 | match |
 | `drawer` | `open\|close` | opens or closes the settings drawer by a real click on its own button, returns when the page reads it so, then prints the freeze records written since the click | reads the drawer region back (exit 7 if it does not land in 10 s, or the button is hidden or covered); prints `freezes --since mark` (a page-paint row with its unwarmed names is the freeze verdict); already in that state: says so, exit 0 | match |
 | `key` | `<key> [--hold <seconds>] [--out <file.jpg>]` | presses and releases a key on the page (real input events) | no proof yet | NO CASE |
 | `eval` | `"<js>"` | evaluates JavaScript on the page and prints its value (wakes the view only when it assigns, or with --wake) | no proof yet | NO CASE |
@@ -350,6 +351,14 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 
 ```
   node tools/theater.mjs click "<selector | label words>" [--expect "<js>"]   a real click on any control; refuses a hidden, off-screen or covered one
+```
+
+### popout
+
+```
+  node tools/theater.mjs popout on|off     the picture in its own window, or back in the page. While it is out:
+                                                      shot <out.jpg> --page output, eval "<js>" --page output,
+                                                      key Space --page output
 ```
 
 ### drawer
@@ -798,7 +807,7 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 ```
 
 Options: --port <cdp port, 9333>, --server <app url, http://127.0.0.1:8177>, --page <main|output>
-(which app window: the main one, or the broadcast output window). --priority <idle|below|normal|above>
+(which app window: the main one, or the picture window `popout on` opens). --priority <idle|below|normal|above>
 (default below): the Windows priority class `install` launches the app's whole tree at; raise it
 (--priority normal or above) for frame-rate measurement work.
 Every match a move opens is opened on the measuring settings (1080p, fov 104, nothing else stored), with

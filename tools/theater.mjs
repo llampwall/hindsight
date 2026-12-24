@@ -96,7 +96,7 @@ const dataOpt = flag('data', null)
 // A capture's layers for its run only (`--with name=on|off[,...]`, cdp.mjs withLayers): read here,
 // so the dispatch can wrap a move whose entry declares `with: true`.
 const withOpt = flag('with', null)
-// Which app window: the main one, or the broadcast output window (read here, before the command's
+// Which app window: the main one, or the picture window (read here, before the command's
 // own arguments are taken, so `--page output` works anywhere on the line).
 const pageOpt = flag('page', 'main')
 // lab: which renderer(s) draw the map (webgl, webgpu or both).
@@ -1904,11 +1904,11 @@ switch (cmd) {
     // runs there and leaves the view there (INFERRED: third person adds only the followed body,
     // drawn with the same programs as the others').
     if (!(await clickButton('1st', '1st person'))) console.log('  WARNING: no 1st-person button: the first-person rig is not warmed')
-    // While the broadcast output window holds the picture, the draw runs on ITS frames
+    // While the picture window holds the picture, the draw runs on ITS frames
     // (frameClock), not this window's: a step waits for two of them, or a seek could move on
     // before the picture drew the moment.
     const out = await outputPage()
-    if (out) console.log('  output window open: steps wait for its frames')
+    if (out) console.log('  picture window open: steps wait for its frames')
     const frames = async () => {
       if (!out) return send('Runtime.evaluate', { expression: PICTURE_JS, awaitPromise: true }, 90000)
       await send('Runtime.evaluate', { expression: 'window.__it3dWake?.()' }, 3000)

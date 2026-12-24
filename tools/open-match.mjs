@@ -23,6 +23,7 @@
 import './theater/exitSafe.mjs'
 import { heavyGate } from './theater/heavyLib.mjs'
 import { wsUrlAt } from './theater/rigLib.mjs'
+import { pageOf } from './theater/cdp.mjs'
 import { MATCH_LIST, resolveId } from './theater/idLib.mjs'
 import { openLine, openSettings, SETTINGS_JS, settleSettings } from './theater/defaultsLib.mjs'
 import { matchHash, mustReopen, qualityAsk, qualityProof } from './theater/qualityLib.mjs'
@@ -71,9 +72,8 @@ for (const t0 = Date.now(); ; ) {
   }
 }
 // The app's own page, not another tab it opened (a video export opens edge://downloads first).
-// The main window, never the broadcast output window (an about:blank popup titled "<product> output":
-// Installation 08, or Hindsight after the 2026-12-05 rename).
-const page = pages.find((p) => p.type === 'page' && /^https?:\/\/(127\.0\.0\.1|localhost)[:/]/.test(p.url)) ?? pages.find((p) => p.type === 'page' && !/^(Installation 08|Hindsight) output$/.test(p.title))
+// The main window, never the picture window (cdp.mjs `isPictureWindow`).
+const page = pageOf(pages)
 if (!page) {
   console.log(`FAIL port ${port} has no page`)
   process.exit(5)

@@ -8,7 +8,8 @@
  *    the clock, restart, previous event, play/pause (gold, wider) and next event;
  *  - center: the big clock "/ total";
  *  - right: the speed segments, then sound, a divider, and the icon buttons (scoreboard,
- *    kill feed, settings, camera script, video render, film export, fullscreen) with hover tooltips.
+ *    kill feed, settings, camera script, video render, film export, pop out picture, fullscreen) with hover
+ *    tooltips.
  * In a narrow bar the clock takes a row of its own (still centered) and the two sides share the
  * row under it.
  *
@@ -45,7 +46,6 @@ import type { CameraMode3d } from '../features/match-replay/scene3d/replayScene3
 import { SCENE3D_TEXT } from '../features/match-replay/i18n/scene3dText'
 import { ReplaySoundControls } from '../features/match-replay/sound/ReplaySoundControls'
 import type { ReplaySound } from '../features/match-replay/sound/useReplaySound'
-import { displayPlayerName } from '../lib/players/displayName'
 import { KillSearchChip } from './KillFeedPanel'
 import { setKillFeedOpen, useKillFeedState, useKillSearch } from './killFeedSearch'
 import { NEUTRAL_TEAM, useMatchTeams, type MatchTeam } from './matchTeams'
@@ -69,6 +69,7 @@ import {
   NextEventIcon,
   PauseIcon,
   PlayIcon,
+  PopOutIcon,
   PrevEventIcon,
   RestartIcon,
   ScoreboardIcon,
@@ -139,6 +140,10 @@ export interface PlayerTransportProps {
    *  disabled while it runs and the result is reported to the screen. */
   onExportFilm: () => void
   exportFilmBusy: boolean
+  /** Puts the picture in a window of its own, or brings it back; the button shows only when given. */
+  onTogglePictureWindow?: () => void
+  /** The picture is in its own window (the button is pressed). */
+  pictureWindowOpen?: boolean
   onToggleFullscreen: () => void
   fullscreenActive: boolean
   onScrubbingChange?: (scrubbing: boolean) => void
@@ -602,6 +607,12 @@ export function PlayerTransport(props: PlayerTransportProps) {
             >
               <ExportFilmIcon />
             </IconButton>
+            {props.onTogglePictureWindow && (
+              <IconButton label="Pop out picture" tip={props.pictureWindowOpen ? 'Bring the picture back' : 'Pop out picture'} tipEnd
+                pressed={!!props.pictureWindowOpen} onClick={props.onTogglePictureWindow}>
+                <PopOutIcon />
+              </IconButton>
+            )}
             <IconButton label={fullscreenLabel} tip={`${fullscreenLabel} (F)`} tipEnd onClick={props.onToggleFullscreen}>
               {props.fullscreenActive ? <ExitFullscreenIcon /> : <FullscreenIcon />}
             </IconButton>
