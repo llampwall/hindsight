@@ -21,7 +21,8 @@ export interface CornerTextStyle {
   size: number
   tracking: number
   scaleX: number
-  justify: string
+  /** prop_text_horizontal_alignment as authored (the solver's number). */
+  justify: number
 }
 
 export interface CornerWidget {
@@ -127,7 +128,7 @@ function widgetOf(v: unknown): CornerWidget | null {
   }
   if (v.text !== undefined) {
     const t = v.text
-    if (!isObj(t) || !isNum(t.size) || !isNum(t.tracking) || !isNum(t.scaleX) || typeof t.justify !== 'string') return null
+    if (!isObj(t) || !isNum(t.size) || !isNum(t.tracking) || !isNum(t.scaleX) || !isNum(t.justify)) return null
     w.text = { size: t.size, tracking: t.tracking, scaleX: t.scaleX, justify: t.justify }
   }
   if (v.bound !== undefined) {

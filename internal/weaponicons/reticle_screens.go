@@ -129,6 +129,9 @@ type ReticleScreens struct {
 	// Warps are the HUD globals' `warp params[]` entries (`uihg 0000397e`, hud_warp.go) by name as 8
 	// hex digits: the ellipsoid each screen's `warpdataname` bends it through.
 	Warps map[string]HudWarpParams `json:"warps"`
+	// Layout is the weapon corner's layout record by screen id ("ecab1ddc"), solved by the Library's
+	// CUI layout solver (hud_layout.go).
+	Layout map[string]CornerLayout `json:"layout"`
 	// stringLists are the `uslg` tags the screens name, gathered while reading them.
 	stringLists map[uint32]bool
 }
@@ -379,6 +382,11 @@ func buildReticleScreens(ctx context.Context, ix *tagIndex, out string) (written
 	if r.Warps, err = readHudWarpsFrom(extract); err != nil {
 		return 0, 0, err
 	}
+	corner, err := buildCornerLayout(ix, extract)
+	if err != nil {
+		return 0, 0, fmt.Errorf("weapon corner layout: %w", err)
+	}
+	r.Layout = map[string]CornerLayout{weaponCornerKey: corner}
 	// The bitmaps the screens draw (textured and two-tone quads), as decoded; the kill burst is
 	// written by buildReticleKillBurst.
 	parts := []ReticleSpecPart{r.Template}
@@ -457,11 +465,13 @@ func buildReticleScreens(ctx context.Context, ix *tagIndex, out string) (written
 // and its bitmaps), 8 each weapon's live error fields (ErrorDecel, FiringPenalty, CrouchedPenalty),
 // 9 the HUD wires screen 7f222033 in Hud (and its bitmaps 11a040bc, 707fe9a9), 10 each weapon's
 // sight ADS fraction fields (AdsEnabled, AdsCurve, AdsCurveClamp) and aim assist flags, for the
-// reticle cones' zoom divisor, 11 the HUD globals' warp entries (Warps);
-// an older file (a file without it reads 0)
-// is rebuilt once. The viewer's RETICLE_SCREENS_VERSION (web reticleScreens.ts) must equal it: a page
-// that receives an older file fetches it again until the rebuilt one arrives.
-const ReticleScreensVersion = 11
+// reticle cones' zoom divisor, 11 the HUD globals' warp entries (Warps), 12 the weapon corner's
+// layout record (Layout, hud_layout.go) and its cradle screen 869eb7e0 in Hud;
+// an older file (a file without it reads 0), or one whose layout record came from another solver
+// revision (himap.CuiLayoutSolverRevision), is rebuilt once. The viewer's RETICLE_SCREENS_VERSION
+// (web reticleScreens.ts) must equal it: a page that receives an older file fetches it again until
+// the rebuilt one arrives.
+const ReticleScreensVersion = 12
 
 // hudScreens are the player HUD's screens served whole in Hud: the shield bar screen `cusc 9299c419`
 // (its data context `shieldbardc`; infinite-library docs/research/hud-shield-screen.md), and the
@@ -470,8 +480,10 @@ const ReticleScreensVersion = 11
 // backdrop (fill, dark center, bottom light) is the template's, the same in both (`libtool cui
 // af8a25b4`, `cui 0b461a5f`), drawn from its bitmaps dd5dbc0a and 09904c52. And the HUD wires
 // `cusc 7f222033` (the shield holder 1a714eb8's subscreen #4a8fbfac, template da5b721e), whose
-// meshes are hud-wires.json (hud_wires.go).
-var hudScreens = []uint32{0x9299c419, 0xaf8a25b4, 0x7f222033}
+// meshes are hud-wires.json (hud_wires.go). And the weapon corner's cradle `cusc 869eb7e0` (template
+// of `ecab1ddc`, over the cradle `f79ae875`), for its frame rule bitmaps and weapon slot quads, which
+// the corner's layout record (hud_layout.go) places.
+var hudScreens = []uint32{0x9299c419, 0xaf8a25b4, 0x7f222033, 0x869eb7e0}
 
 // wholeSpecPart reads screen `id` with its templates into one spec part, everything kept (its
 // expressions named by an element only, as the scopes').
@@ -502,8 +514,15 @@ func reticleScreensCurrent(dir string) bool {
 	}
 	var v struct {
 		Version int `json:"version"`
+		Layout  map[string]struct {
+			Solver string `json:"solver"`
+		} `json:"layout"`
 	}
-	return json.Unmarshal(raw, &v) == nil && v.Version == ReticleScreensVersion
+	if json.Unmarshal(raw, &v) != nil || v.Version != ReticleScreensVersion {
+		return false
+	}
+	l, ok := v.Layout[weaponCornerKey]
+	return ok && l.Solver == himap.CuiLayoutSolverRevision
 }
 
 // addScope reads the weapon's sight (sight.go) and, when it names a screen, records the screen's
@@ -542,6 +561,16 @@ func (r *ReticleScreens) addScope(h *HipReticle, weap []byte, extract func(uint3
 // reticleSpecOf reads screen `root` and the templates it instantiates, and the `cure` tables they
 // name, into its drawing spec.
 func reticleSpecOf(root uint32, extract func(uint32) ([]byte, error)) (cuiSpec, error) {
+	tree, screens, err := expandCuiTree(root, extract)
+	if err != nil {
+		return cuiSpec{}, err
+	}
+	return reticleSpecOfTree(tree, screens, extract)
+}
+
+// expandCuiTree reads screen `root` and the templates it instantiates, expanded into one tree, with
+// every screen read.
+func expandCuiTree(root uint32, extract func(uint32) ([]byte, error)) (himap.CuiTree, map[uint32]himap.CuiScreen, error) {
 	screens := map[uint32]himap.CuiScreen{}
 	var readErr error
 	lookup := func(id uint32) (himap.CuiScreen, bool) {
@@ -562,11 +591,16 @@ func reticleSpecOf(root uint32, extract func(uint32) ([]byte, error)) (cuiSpec, 
 	}
 	tree := himap.ExpandCuiScreen(root, lookup)
 	if readErr != nil {
-		return cuiSpec{}, readErr
+		return himap.CuiTree{}, nil, readErr
 	}
 	if len(tree.Nodes) == 0 {
-		return cuiSpec{}, fmt.Errorf("screen not found or empty")
+		return himap.CuiTree{}, nil, fmt.Errorf("screen not found or empty")
 	}
+	return tree, screens, nil
+}
+
+// reticleSpecOfTree is reticleSpecOf on a tree expandCuiTree read.
+func reticleSpecOfTree(tree himap.CuiTree, screens map[uint32]himap.CuiScreen, extract func(uint32) ([]byte, error)) (cuiSpec, error) {
 	var cures, lists []uint32
 	seen := map[uint32]bool{}
 	for _, s := range screens {

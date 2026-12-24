@@ -25,6 +25,7 @@
 import { GAME_FOV_DEFAULT, verticalFovOf } from './fovLogic'
 import { hudOpacityContext } from './hudOpacity'
 import { setServedHudWarps, type ServedHudWarp } from './hudWarp'
+import { type CornerLayout, parseCornerLayout } from './weaponCornerLayout'
 
 /**
  * A mapping function as the HUD set writes it (Go `library.MappingFunction`): type (0 identity, 1
@@ -116,6 +117,8 @@ export interface ReticleScreens {
   hud?: Record<string, SpecPart>
   /** The HUD globals' warp entries (`uihg 0000397e` warp params) by name; absent before format 11. */
   warps?: Record<string, ServedHudWarp>
+  /** The weapon corner's layout record by screen id (weaponCornerLayout.ts); absent before format 12. */
+  layout?: Record<string, unknown>
 }
 
 /** The hit tick's life on screen: uihg 0000397e `hit tick persist time`, 0.25 s. */
@@ -181,6 +184,7 @@ const DATA_CONTEXTS = new Set(['weaponreticledc', 'weaponsightdc', 'overheatdc',
 export const RETICLE_SCREENS_URL = '/static/weapons-assets/halo_infinite/hud/reticle-screens.json'
 
 let served: ReticleScreens | null = null
+let servedLayout: CornerLayout | null = null
 let screenCache = new Map<string, ReticleScreen | null>()
 
 const servedListeners = new Set<() => void>()
@@ -196,6 +200,8 @@ export function setReticleScreens(data: ReticleScreens | null): void {
   screenCache = new Map()
   // The HUD warps the screens bend through (absent from a file before format 11: no warp yet).
   setServedHudWarps(data?.warps ?? null)
+  // The weapon corner's layout record (absent or malformed: null, the corner is not placed from it).
+  servedLayout = parseCornerLayout(data)
   for (const cb of servedListeners) cb()
 }
 
@@ -212,9 +218,10 @@ let pending: Promise<void> | null = null
 /**
  * The file format this viewer draws (Go `weaponicons.ReticleScreensVersion`; keep the two equal). An
  * older file is the HUD set before its rebuild, which runs as a background job after an update.
- * 11 adds the HUD globals' warp entries (`warps`, hudWarp.ts `servedHudWarp`).
+ * 11 adds the HUD globals' warp entries (`warps`, hudWarp.ts `servedHudWarp`), 12 the weapon corner's
+ * layout record (`layout`, `servedCornerLayout`) and its cradle screen 869eb7e0 in `hud`.
  */
-export const RETICLE_SCREENS_VERSION = 11
+export const RETICLE_SCREENS_VERSION = 12
 /** How often an older file is fetched again while the HUD set rebuilds, and for how long at most. */
 const STALE_RETRY_MS = 5000
 const STALE_RETRY_LIMIT_MS = 15 * 60 * 1000
@@ -260,6 +267,11 @@ export function ensureReticleScreens(): Promise<void> {
     }
   })()
   return pending
+}
+
+/** servedCornerLayout: the weapon corner's layout record from the served file, null without one. */
+export function servedCornerLayout(): CornerLayout | null {
+  return servedLayout
 }
 
 /** reticleScreenOf: the merged screen of the weapon family key (hinf_br75), null when the game names none. */

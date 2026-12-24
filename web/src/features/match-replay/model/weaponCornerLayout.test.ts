@@ -35,7 +35,7 @@ describe('warpedBox against the Library (ecab1ddc at 1920x1080 through fe55f816)
 function rawRecord(): { layout: Record<string, unknown> } {
   const base: Record<string, unknown> = {}
   for (const w of widgets) base[w.id] = { name: w.local, type: w.type, rect: w.canvas, anchor: [0, 0] }
-  base['48e88205'] = { ...(base['48e88205'] as object), opacity: 0.8, text: { size: 32, tracking: 0, scaleX: 1, justify: 'right' }, bound: ['prop_visible'] }
+  base['48e88205'] = { ...(base['48e88205'] as object), opacity: 0.8, text: { size: 32, tracking: 0, scaleX: 1, justify: 2 }, bound: ['prop_visible'] }
   return {
     layout: {
       ecab1ddc: {
@@ -75,7 +75,7 @@ describe('parseCornerLayout', () => {
     expect(layout).not.toBeNull()
     expect(layout.warp).toBe('fe55f816')
     expect(Object.keys(layout.widgets)).toHaveLength(widgets.length)
-    expect(layout.widgets['48e88205'].text?.justify).toBe('right')
+    expect(layout.widgets['48e88205'].text?.justify).toBe(2)
     expect(layout.widgets['48e88205'].opacity).toBe(0.8)
     expect(layout.iconWidgets?.active).toEqual(['746711ed'])
   })
