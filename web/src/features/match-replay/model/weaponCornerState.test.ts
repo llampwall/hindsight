@@ -303,7 +303,7 @@ describe('cornerArtNeeded', () => {
 describe('the LB / RB labels (@1e6082, ActivationButtonString)', () => {
   // Go cornerSlotButtons: the gamepad glyph dictionary maps Left Bumper to 1814877d frame 10 and Right
   // Bumper to frame 11 (82 x 44); the grenade slot's button is the left shoulder, the equipment's the right.
-  it('draws each slot''s button glyph centred over its slot at the frame''s size times the label''s 0.8, bottom on its text box', () => {
+  it('draws each slot\'s button glyph centred over its slot at the frame\'s size times the label\'s 0.8, bottom on its text box', () => {
     const s = cornerState({ slots: { grenade: { filled: true, sprite: 0, count: 2 }, equipment: { filled: true, sprite: 1, count: 1 } } })
     const { prims, drawn } = cornerPrims(layout, s, 'static')
     const labels = drawn.filter((d) => local(layout.widgets[d.id].name) === '@1e6082').sort((a, b) => a.rect[0] - b.rect[0])
@@ -320,6 +320,22 @@ describe('the LB / RB labels (@1e6082, ActivationButtonString)', () => {
     // The label's tint 0.859 under the slot's hud_wires, at its opacity 0.85.
     expect(q.rgba[0]).toBeCloseTo(0.5529412 * 0.8588235, 4)
     expect(q.rgba[3]).toBeCloseTo(0.85, 4)
+  })
+})
+
+describe('the damage badge over the slot sheen', () => {
+  // The painter composites in draw order (weaponCornerPaint `inOrder`): the badge, a covering quad,
+  // takes away the light of the additive sheen @4394e3 only when it is drawn after it.
+  it('draws the badge after the grenade slot\'s additive sheen and frame copy', () => {
+    const { drawn } = cornerPrims(layout, cornerState(), 'static')
+    const at = (local_: string) => drawn.map((d, i) => (local(layout.widgets[d.id].name) === local_ ? i : -1)).filter((i) => i >= 0)
+    const badge = at('@db8416')
+    expect(badge).toHaveLength(1)
+    const lights = [...at('@4394e3'), ...at('@4ed69c')]
+    expect(lights.length).toBeGreaterThan(0)
+    // The grenade slot's own lights (left slot) come before its badge.
+    const badgeX = drawn[badge[0]].rect[0]
+    for (const i of lights.filter((i) => Math.abs(drawn[i].rect[0] - badgeX) < 200)) expect(i).toBeLessThan(badge[0])
   })
 })
 

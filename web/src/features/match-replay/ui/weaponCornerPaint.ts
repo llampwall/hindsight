@@ -61,7 +61,11 @@ export function paintCornerFlat(ctx: CanvasRenderingContext2D, layout: CornerLay
   // `light` (a canvas the size of `ctx`) they go there for the 3D view to add over the scene; without
   // it they are added into `ctx` in linear light, which only shows on a canvas that holds the frame
   // (the export): on a transparent canvas the added light keeps the canvas's alpha 0 and is lost.
-  if (prims.length > 0) paintReticleScreen(ctx, prims, -region.x * k, -region.y * k, k, art.images, light ?? undefined)
+  // In draw order (`inOrder`), as the game's UI surface composites: a covering widget drawn after an
+  // additive one takes that light away by its alpha. Laid all on top instead, the slot sheen `@4394e3`
+  // (blend 41) added its white over the damage badge drawn after it, washing the badge's yellow toward
+  // white once the HUD Opacity raised both.
+  if (prims.length > 0) paintReticleScreen(ctx, prims, -region.x * k, -region.y * k, k, art.images, light ?? undefined, true)
   return skipped
 }
 
