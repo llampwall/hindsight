@@ -31,7 +31,12 @@ describe('filmTickDue', () => {
     const s = filmTickState()
     let film = 100
     // A 60 Hz screen under load: late by 10 ms, then back on its beat.
-    for (const now of [0, 16.7, 43.4, 50, 66.7, 81, 100]) expect(filmTickDue(s, ++film, now), `at ${now}`).toBe(true)
+    for (const now of [0, 16.7, 43.4, 50, 66.7]) expect(filmTickDue(s, ++film, now), `at ${now}`).toBe(true)
+    // Pictures 2 ms early and late in turn: the first early one is held, and none after it.
+    const uneven = filmTickState()
+    const held: number[] = []
+    for (let i = 0; i < 600; i++) if (!filmTickDue(uneven, 100 + i / 2, (i * 1000) / 60 + (i % 2 ? -2 : 2))) held.push(i)
+    expect(held).toEqual([1])
     // A 144 Hz screen for a second.
     const fast = filmTickState()
     let ticks = 0
