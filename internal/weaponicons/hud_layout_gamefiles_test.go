@@ -217,8 +217,8 @@ func TestCornerDigitsFromGame(t *testing.T) {
 }
 
 // TestCornerLayoutSample builds the real record with its strings and writes its `layout` block
-// (layout numbers, ids and the screens' own element values: no art) as the page's test fixture
-// web/src/features/match-replay/model/weaponCornerLayout.sample.json.
+// (layout numbers, ids and the screens' own element values: no art) to web/test-output/, the source
+// of the page's test fixture web/src/features/match-replay/model/weaponCornerLayout.sample.json.
 func TestCornerLayoutSample(t *testing.T) {
 	r := NewTagReader()
 	extract := func(id uint32) ([]byte, error) { return r.Tag(id) }
@@ -257,7 +257,13 @@ func TestCornerLayoutSample(t *testing.T) {
 		t.Fatal(err)
 	}
 	blob = append(blob, '\n')
-	out := filepath.Join("..", "..", "web", "src", "features", "match-replay", "model", "weaponCornerLayout.sample.json")
+	// Written under the gitignored test output folder, never into the source tree: a run that leaves a
+	// tracked file changed dirties the checkout. Copy it over the fixture by hand after review.
+	dir := filepath.Join("..", "..", "web", "test-output")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "weaponCornerLayout.sample.json")
 	if err := os.WriteFile(out, blob, 0o644); err != nil {
 		t.Fatal(err)
 	}
