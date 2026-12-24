@@ -314,16 +314,60 @@ void main() {
   #include <colorspace_fragment>
 }`
 
-/** The alpha blend mode rank `alpha_blend` (Z-15 trac.xml enum; `libtool blendstate 3`: SrcAlpha / InvSrcAlpha). */
-const BLEND_ALPHA = 3
+/** A tracer's color blend: three's equation and factors, and whether the source counts as premultiplied. */
+export interface TracerBlend {
+  equation: THREE.BlendingEquation
+  src: THREE.BlendingSrcFactor
+  dst: THREE.BlendingDstFactor
+  /**
+   * The game's mode treats the source as premultiplied (source factor One). Documentation only: it is
+   * never set as the material's `premultipliedAlpha`, which is a program define (a second program).
+   */
+  premultiplied: boolean
+}
+
+/** The additive state every tracer drew with before the mode was mapped, and the fallback. */
+const TRACER_BLEND_ADDITIVE: TracerBlend = { equation: THREE.AddEquation, src: THREE.SrcAlphaFactor, dst: THREE.OneFactor, premultiplied: false }
 
 /**
- * tracerBlendDst: the destination color factor for a tracer's alpha blend mode: straight alpha
- * (rank 3, `alpha_blend`) keeps 1 - alpha of what is behind; anything else draws additive as
- * before (no other rank is read on a tracer yet).
+ * The color blend per alpha blend mode rank (record +0x1bc, Z-15 trac.xml enum; `libtool blendstate`).
+ * The tracer pixel programs write color not multiplied by alpha (tracerExposed; the particle programs
+ * the same, `libtool blendstate` note), so each state applies to that straight output as the game's
+ * does. The alpha channel keeps the target's alpha on every mode (blendSrcAlpha Zero, blendDstAlpha One).
  */
-export function tracerBlendDst(alphaBlend: number): THREE.BlendingDstFactor {
-  return alphaBlend === BLEND_ALPHA ? THREE.OneMinusSrcAlphaFactor : THREE.OneFactor
+const TRACER_BLENDS: ReadonlyMap<number, TracerBlend> = new Map<number, TracerBlend>([
+  // 1 additive (5 tracers): additive, as before.
+  [1, TRACER_BLEND_ADDITIVE],
+  // 2 multiply (4): DestColor / Zero.
+  [2, { equation: THREE.AddEquation, src: THREE.DstColorFactor, dst: THREE.ZeroFactor, premultiplied: false }],
+  // 3 alpha_blend (12): SrcAlpha / InvSrcAlpha, straight alpha.
+  [3, { equation: THREE.AddEquation, src: THREE.SrcAlphaFactor, dst: THREE.OneMinusSrcAlphaFactor, premultiplied: false }],
+  // 5 pre_multiplied_alpha (3): One / InvSrcAlpha. The program's color is not multiplied by alpha, and
+  // the game applies this state to that same output, so it is applied as is (no premultiply here).
+  [5, { equation: THREE.AddEquation, src: THREE.OneFactor, dst: THREE.OneMinusSrcAlphaFactor, premultiplied: true }],
+  // 8 add_src_times_dstalpha (1): DestAlpha / One.
+  [8, { equation: THREE.AddEquation, src: THREE.DstAlphaFactor, dst: THREE.OneFactor, premultiplied: false }],
+  // 9 add_src_times_srcalpha (111): SrcAlpha / One.
+  [9, TRACER_BLEND_ADDITIVE],
+  // 14 revsubtract (1): target minus source. The factors are INFERRED (One / One): `libtool blendstate`
+  // decodes ranks 0 to 10 only.
+  [14, { equation: THREE.ReverseSubtractEquation, src: THREE.OneFactor, dst: THREE.OneFactor, premultiplied: false }],
+])
+
+const unknownTracerBlends = new Set<number>()
+
+/**
+ * tracerBlend: the three.js color blend state for a tracer's alpha blend mode rank. A rank not in the
+ * table draws additive as before and is reported once per rank.
+ */
+export function tracerBlend(alphaBlend: number): TracerBlend {
+  const known = TRACER_BLENDS.get(alphaBlend)
+  if (known) return known
+  if (!unknownTracerBlends.has(alphaBlend)) {
+    unknownTracerBlends.add(alphaBlend)
+    console.warn(`shotTracers3d: tracer alpha blend mode ${alphaBlend} is not mapped; drawn additive`)
+  }
+  return TRACER_BLEND_ADDITIVE
 }
 
 /** A swizzle as the program's mat4 (rows set row-major: mat4 x texel takes dot(row i, texel)) and addend. */
@@ -340,6 +384,7 @@ function swizzleUniforms(s: TracerSwizzle): { m: THREE.Matrix4; add: THREE.Vecto
 function ribbonMaterial(map: THREE.Texture | null, layers: number, t: ShotTracer | null = null, palette: THREE.Texture | null = null): THREE.ShaderMaterial {
   const s0 = swizzleUniforms(tracerSwizzleOf(t?.texture))
   const s1 = swizzleUniforms(tracerSwizzleOf(t?.palette))
+  const blend = tracerBlend(t?.alphaBlend ?? 1)
   const material = drawOnce(new THREE.ShaderMaterial({
     vertexShader: VERTEX, fragmentShader: FRAGMENT,
     uniforms: {
@@ -349,8 +394,8 @@ function ribbonMaterial(map: THREE.Texture | null, layers: number, t: ShotTracer
       uExposure: { value: tracerExposureUniform(t ?? {}, 1, new THREE.Vector4()) },
     },
     transparent: true, depthTest: true, depthWrite: false, side: THREE.DoubleSide,
-    blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
-    blendSrc: THREE.SrcAlphaFactor, blendDst: tracerBlendDst(t?.alphaBlend ?? 1), blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+    blending: THREE.CustomBlending, blendEquation: blend.equation, blendEquationAlpha: THREE.AddEquation,
+    blendSrc: blend.src, blendDst: blend.dst, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
   }))
   // The view's exposure at this draw (lighting sets it before each frame), as the generators read it.
   const exposure = material.uniforms.uExposure.value as THREE.Vector4

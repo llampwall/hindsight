@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
 import { warmDrawn } from './compileReady3d'
 import type { EffectFiles } from './particleDraw3d'
-import { ShotTracers, tracerExposed, tracerExposureUniform, tracerLifespan, tracerSpan, tracerSwizzleOf, type ShotTracer } from './shotTracers3d'
+import { ShotTracers, tracerBlend, tracerExposed, tracerExposureUniform, tracerLifespan, tracerSpan, tracerSwizzleOf, type ShotTracer } from './shotTracers3d'
 import { warmDrawnOf } from './warmup3d'
 
 const constant = (v: number) => ({ input: 0, rangeInput: 0, type: 1, min: v, max: v })
 
 const s7: ShotTracer = {
   event: 0, delay: [0, 0], duration: [10, 10], originFadeRange: 0, originFadeCutoff: 0, edgeFadeRange: 0, edgeFadeCutoff: 0,
-  functions: { profileLifespan: constant(1.5), profileSize: constant(0.1), length: constant(1) }, alphaBlend: 0,
+  functions: { profileLifespan: constant(1.5), profileSize: constant(0.1), length: constant(1) }, alphaBlend: 9,
 }
 
 describe('shotTracers3d', () => {
@@ -37,6 +37,45 @@ describe('shotTracers3d', () => {
   it('draws nothing without a speed or a lifespan', () => {
     expect(tracerSpan(90, 0, 0.1, 1.5)).toBeNull()
     expect(tracerSpan(90, 600, 0.1, 0)).toBeNull()
+  })
+})
+
+describe('tracerBlend', () => {
+  const state = (m: number) => {
+    const b = tracerBlend(m)
+    return [b.equation, b.src, b.dst, b.premultiplied]
+  }
+  it('maps each game alpha blend mode rank to its three.js blend state', () => {
+    const add = [THREE.AddEquation, THREE.SrcAlphaFactor, THREE.OneFactor, false]
+    expect(state(1)).toEqual(add) // additive
+    expect(state(9)).toEqual(add) // add_src_times_srcalpha
+    expect(state(3)).toEqual([THREE.AddEquation, THREE.SrcAlphaFactor, THREE.OneMinusSrcAlphaFactor, false]) // alpha_blend
+    expect(state(5)).toEqual([THREE.AddEquation, THREE.OneFactor, THREE.OneMinusSrcAlphaFactor, true]) // pre_multiplied_alpha
+    expect(state(2)).toEqual([THREE.AddEquation, THREE.DstColorFactor, THREE.ZeroFactor, false]) // multiply
+    expect(state(8)).toEqual([THREE.AddEquation, THREE.DstAlphaFactor, THREE.OneFactor, false]) // add_src_times_dstalpha
+    expect(state(14)).toEqual([THREE.ReverseSubtractEquation, THREE.OneFactor, THREE.OneFactor, false]) // revsubtract
+  })
+
+  it('draws an unknown rank additive and reports it once', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      expect(state(77)).toEqual([THREE.AddEquation, THREE.SrcAlphaFactor, THREE.OneFactor, false])
+      expect(state(77)).toEqual([THREE.AddEquation, THREE.SrcAlphaFactor, THREE.OneFactor, false])
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(String(warn.mock.calls[0][0])).toContain('77')
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('builds the ribbon material in the mode\'s state, one program for every mode', () => {
+    const root = new THREE.Group()
+    const files = { texture: () => new THREE.Texture() } as unknown as EffectFiles
+    const tracers = new ShotTracers(root)
+    tracers.prepare({ ...s7, texture: { file: 'base', srgb: false, layers: 1 } as ShotTracer['texture'], alphaBlend: 14 }, files)
+    const m = (warmDrawnOf(root)[0] as THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>).material
+    expect([m.blending, m.blendEquation, m.blendSrc, m.blendDst, m.premultipliedAlpha]).toEqual([THREE.CustomBlending, THREE.ReverseSubtractEquation, THREE.OneFactor, THREE.OneFactor, false])
+    expect(m.fragmentShader).toBe(tracers.keeper.material.fragmentShader)
   })
 })
 
