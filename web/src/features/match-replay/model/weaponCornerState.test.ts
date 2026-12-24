@@ -141,6 +141,12 @@ describe('the weapon slot cases on the real record', () => {
     const s = cornerState({ slot: 'a+b', stowed: { sprite: 5 } })
     const out = { stat: { skipped: byReason(cornerPrims(layout, s, 'static').skipped), hidden: byReason(cornerPrims(layout, s, 'static').hidden) }, live: { skipped: byReason(cornerPrims(layout, s, 'live').skipped) }, defaultDrawn: cornerPrims(layout, cornerState(), 'static').drawn.map((d) => `${local(layout.widgets[d.id].name)} ${d.image}`), defaultLive: cornerPrims(layout, cornerState(), 'live').drawn.map((d) => `${local(layout.widgets[d.id].name)} ${d.image}`) }
     console.log('DUMP' + JSON.stringify(out))
+    const plain = { ...layout, spec: { ...layout.spec, states: [] } }
+    for (const l of [layout, plain]) {
+      const r = cornerPrims(l, s, 'static')
+      const images = r.prims.filter((p) => p.kind === 'image')
+      console.log('DUMP2' + JSON.stringify(r.drawn.map((d, i) => [local(layout.widgets[d.id].name), layout.widgets[d.id].instance, d.image, images[i].rgba])))
+    }
   })
 
   it('names the three slot instances and has every case', () => {
