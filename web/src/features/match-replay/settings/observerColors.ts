@@ -25,18 +25,18 @@ export interface ObserverState {
   /** The film team the picture calls ally (the followed viewpoint's), null when it has none. */
   allyTeam: number | null
   /**
-   * The color mode the rule chose: true for observer colors (one color per team, a match the user is
-   * not in), false for friend and enemy colors. The score bar's sides follow it (`readScoreHud`).
+   * The team on the left of the score bar, from the rule's color mode (`leftTeamOf`): the user's own
+   * in friend and enemy colors, the lower team id in observer colors; null without team colors.
    */
-  observerColors: boolean
+  leftTeam: number | null
 }
 
-const NONE: ObserverState = { byTeam: null, allyTeam: null, observerColors: false }
+const NONE: ObserverState = { byTeam: null, allyTeam: null, leftTeam: null }
 let state: ObserverState = NONE
 const listeners = new Set<() => void>()
 
 function publish(next: ObserverState): void {
-  if (next.byTeam === state.byTeam && next.allyTeam === state.allyTeam && next.observerColors === state.observerColors) return
+  if (next.byTeam === state.byTeam && next.allyTeam === state.allyTeam && next.leftTeam === state.leftTeam) return
   state = next
   for (const l of listeners) l()
 }
@@ -50,12 +50,12 @@ function sameTeams(a: ReadonlyMap<number, DispositionEntry> | null, b: ReadonlyM
 
 /**
  * setObserverTeams: each film team's color (film team id to entry), or null to drop them, and
- * whether those are observer colors (`usesObserverColors`, the rule's own choice). A map
+ * the team the score bar puts on the left (`leftTeamOf`, the same rule). A map
  * with the same contents is no change: the writer rebuilds it on its own re-renders, and every
  * reader re-rendering on a new map would loop.
  */
-export function setObserverTeams(byTeam: ReadonlyMap<number, DispositionEntry> | null, observerColors = false): void {
-  publish({ ...state, byTeam: sameTeams(byTeam, state.byTeam) ? state.byTeam : byTeam, observerColors })
+export function setObserverTeams(byTeam: ReadonlyMap<number, DispositionEntry> | null, leftTeam: number | null = null): void {
+  publish({ ...state, byTeam: sameTeams(byTeam, state.byTeam) ? state.byTeam : byTeam, leftTeam })
 }
 
 /** setObserverAllyTeam: the film team the picture calls ally (null for none, or a campless film). */

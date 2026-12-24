@@ -83,6 +83,17 @@ export function usesObserverColors(match: Pick<TeamColorInput, 'camps' | 'ownTea
 }
 
 /**
+ * leftTeamOf: the team on the left of the score bar, whoever is followed, so the side and the colors
+ * never disagree (Jordan's rule, 2026-12-24): the user's own team in friend and enemy colors, the
+ * lower team id (Eagle) in observer colors. Null for a match without two camps.
+ */
+export function leftTeamOf(match: Pick<TeamColorInput, 'camps' | 'ownTeam'>): number | null {
+  const camps = campsOf(match.camps)
+  if (camps.length < 2) return null
+  return usesObserverColors(match) ? camps[0] : match.ownTeam
+}
+
+/**
  * teamColorsByTeam: each film team's color under the rule above, or null when the match has fewer
  * than two camps (a free-for-all keeps the personal pair, relative to the followed player).
  * Under rule 2, a third camp or more gets no color here, so its slot keeps the personal one.
@@ -113,7 +124,7 @@ export interface TeamColorMatch {
 
 /**
  * usePublishTeamColors: the match screen's writer. Publishes each team's color under the rule,
- * the color mode it chose and the picture's ally team to the observer store while mounted, and clears both on unmount, so a
+ * the score bar's left team and the picture's ally team to the observer store while mounted, and clears both on unmount, so a
  * screen without a match is back to the personal pair.
  */
 export function usePublishTeamColors(match: TeamColorMatch): void {
@@ -124,8 +135,8 @@ export function usePublishTeamColors(match: TeamColorMatch): void {
     () => teamColorsByTeam({ camps: campsKey ? campsKey.split(',').map(Number) : [], ownTeam: match.ownTeam, freeCamera: match.freeCamera, friendly, enemy, observer }),
     [campsKey, match.ownTeam, match.freeCamera, friendly, enemy, observer],
   )
-  const observerColors = usesObserverColors(match)
-  useEffect(() => { setObserverTeams(byTeam, observerColors) }, [byTeam, observerColors])
+  const leftTeam = leftTeamOf(match)
+  useEffect(() => { setObserverTeams(byTeam, leftTeam) }, [byTeam, leftTeam])
   useEffect(() => { setObserverAllyTeam(match.allyTeam) }, [match.allyTeam])
   useEffect(() => () => {
     setObserverTeams(null)

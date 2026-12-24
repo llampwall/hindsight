@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
-/** ReplayHud3d.sides.test.tsx: the viewer's score bar and its flag icons follow the color mode. */
-import { act, render } from '@testing-library/react'
+/** ReplayHud3d.sides.test.tsx: the viewer's score bar and its flag icons follow the team color rule. */
+import { render } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
-import { resetObserverStateForTests, setObserverTeams } from '../settings/observerColors'
+import { resetObserverStateForTests } from '../settings/observerColors'
+import { usePublishTeamColors } from '../settings/teamColorRule'
 import { testReplayDoc } from '../test/testDoc'
 import { ReplayHud3d } from './ReplayHud3d'
 import type { ScoreBar3d } from './ScoreBar3d'
@@ -39,12 +40,19 @@ function leftOf(): { team: number | undefined; flag: string | undefined } {
   return { team: p.left?.teamId, flag: p.objectives?.find((o) => o.dx < 0)?.ownership }
 }
 
+/** What the match screen does: publish the color rule for the signed-in player's team. */
+function Match({ xuid, ownTeam }: { xuid: string; ownTeam: number | null }) {
+  usePublishTeamColors({ camps: [0, 1], ownTeam, freeCamera: false, allyTeam: xuid === 'A' ? 0 : 1 })
+  return <ReplayHud3d doc={doc} xuid={xuid} frameRef={{ current: 10 }} locale="en" kills={[]} playWindow={null} timeLimitMs={null} hud="score" />
+}
+
 it.each([
-  { xuid: 'A', own: { team: 0, flag: 'friendly' }, observer: { team: 0, flag: 'friendly' } },
-  { xuid: 'B', own: { team: 1, flag: 'friendly' }, observer: { team: 0, flag: 'enemy' } },
-])('watching $xuid: own team left in friend and enemy colors, team 0 left in observer colors', ({ xuid, own, observer }) => {
-  render(<ReplayHud3d doc={doc} xuid={xuid} frameRef={{ current: 10 }} locale="en" kills={[]} playWindow={null} timeLimitMs={null} hud="score" />)
-  expect(leftOf()).toEqual(own)
-  act(() => setObserverTeams(null, true))
-  expect(leftOf()).toEqual(observer)
+  { match: 'his own match, he is Eagle', ownTeam: 0, left: 0 },
+  { match: 'his own match, he is Cobra', ownTeam: 1, left: 1 },
+  { match: "someone else's match", ownTeam: null, left: 0 },
+])('$match: team $left stays on the left whoever is followed', ({ ownTeam, left }) => {
+  const { rerender } = render(<Match xuid="A" ownTeam={ownTeam} />)
+  expect(leftOf()).toEqual({ team: left, flag: left === 0 ? 'friendly' : 'enemy' })
+  rerender(<Match xuid="B" ownTeam={ownTeam} />)
+  expect(leftOf()).toEqual({ team: left, flag: left === 1 ? 'friendly' : 'enemy' })
 })

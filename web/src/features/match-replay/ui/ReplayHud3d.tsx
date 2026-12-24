@@ -233,9 +233,9 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
   const pingFeed = readPingFeed(seenPings(pings, source.allegiance.ofXuid), frameToMs(frame, doc))
   const popups = readKillPopups(source, frame)
   const combo = readComboScore(source, frame)
-  // The bar's sides follow the color mode the team colors are drawn in.
-  const { observerColors } = useObserverState()
-  const score = readScoreHud(source, frame, observerColors)
+  // The bar's sides come from the rule that picks the team colors.
+  const { leftTeam } = useObserverState()
+  const score = readScoreHud(source, frame, leftTeam)
   // Dead or not yet spawned (`ath` null), the player keeps the score, clock and feed: only
   // the shield, reticle and weapon corner belong to a life.
   // The bar's sides (`scoreBarSides`, shared with the video export).

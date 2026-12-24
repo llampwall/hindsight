@@ -236,7 +236,7 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
     // corner about 15% larger than a view taller than 1090 CSS px, where the live em stops at 39 px.
     const size = exportHudEm(h, options.liveViewHeight)
     const ath = readHud(source, frame, locale)
-    const score = readScoreHud(source, frame, getObserverState().observerColors)
+    const score = readScoreHud(source, frame, getObserverState().leftTeam)
     // The shield-break flood is in the 3D frame already (the scene's post chain, `shieldFlood`).
     ctx.save()
     ctx.fillStyle = white

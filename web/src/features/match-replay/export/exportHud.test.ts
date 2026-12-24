@@ -582,7 +582,7 @@ describe('createExportHud', () => {
       expect(warp).toBe(paintWarpedCpu)
     })
 
-    it('puts a team 1 player\'s team on the left in friend and enemy colors, team 0 in observer colors', async () => {
+    it('puts the left team the color rule names on the left, whichever team is watched', async () => {
       const hud = await createExportHud(scoreDoc(), 'C', [], null, null, 'en')
       const scores = () => {
         vi.mocked(paintScoreBarScreen).mockClear()
@@ -591,8 +591,9 @@ describe('createExportHud', () => {
         return [left?.score, right?.score]
       }
       try {
+        setObserverTeams(null, 1)
         expect(scores()).toEqual([5, 10])
-        setObserverTeams(null, true)
+        setObserverTeams(null, 0)
         expect(scores()).toEqual([10, 5])
       } finally {
         resetObserverStateForTests()

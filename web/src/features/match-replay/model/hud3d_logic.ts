@@ -1003,18 +1003,20 @@ export function readKillFeed(source: ReturnType<typeof prepareHud>, frame: numbe
 
 /**
  * The reading of the 3D HUD score banner: the watched player's team (`ally`), the other one, and
- * which of them sits on the left. The side follows the picture's color mode (Jordan, 2026-12-24),
- * `observerColors` of the observer store (`settings/observerColors.ts`):
+ * which of them sits on the left. `leftTeam` comes from the rule that picks the team colors
+ * (`leftTeamOf`, `settings/teamColorRule.ts`), whoever is watched:
  *
- * - Friend and enemy colors (the user's own match): the watched player's team is on the left, as in
- *   live play. CONFIRMED: the game's score bar screen (cusc 7342a592) binds its left bar to the
- *   property `LocalTeam` and its right bar to `OpposingTeam01`, and live first-person footage shows
- *   Cobra (team 1) on the left for a Cobra player.
- * - Observer colors (someone else's match): the lower team id (Eagle) is on the left whoever is
- *   watched, the order seen in the game's Theater.
+ * - Friend and enemy colors (the user's own match): the user's own team. CONFIRMED for live play:
+ *   the game's score bar screen (cusc 7342a592) binds its left bar to the property `LocalTeam` and
+ *   its right bar to `OpposingTeam01`, and live first-person footage shows Cobra (team 1) on the
+ *   left for a Cobra player.
+ * - Observer colors (someone else's match): the lower team id (Eagle), the order seen in the game's
+ *   Theater.
+ *
+ * Null (no team colors published): the watched player's team.
  */
-export function readScoreHud(source: ReturnType<typeof prepareHud>, frame: number, observerColors: boolean): (ScoreBannerReading & { allyOnLeft: boolean }) | null {
+export function readScoreHud(source: ReturnType<typeof prepareHud>, frame: number, leftTeam: number | null): (ScoreBannerReading & { allyOnLeft: boolean }) | null {
   const reading = readScoreBanner(source.score, source.allegiance, frame, source.doc.roundClock)
   if (!reading) return null
-  return { ...reading, allyOnLeft: !observerColors || reading.ally.teamId <= reading.enemy.teamId }
+  return { ...reading, allyOnLeft: leftTeam === null || reading.ally.teamId === leftTeam }
 }

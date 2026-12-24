@@ -349,7 +349,7 @@ describe('HUD 3D display', () => {
   })
 })
 
-describe('HUD 3D score banner: the side follows the color mode', () => {
+describe('HUD 3D score banner: the left team comes from the color rule', () => {
   const docTwoTeams = (me: number) =>
     testReplayDoc({
       scoreTimeline: {
@@ -366,12 +366,14 @@ describe('HUD 3D score banner: the side follows the color mode', () => {
     })
 
   it.each([
-    { mode: 'friend and enemy colors', observer: false, me: 0, left: 0 },
-    { mode: 'friend and enemy colors', observer: false, me: 1, left: 1 },
-    { mode: 'observer colors', observer: true, me: 0, left: 0 },
-    { mode: 'observer colors', observer: true, me: 1, left: 0 },
-  ])('$mode, watching team $me: team $left is on the left', ({ observer, me, left }) => {
-    const sides = scoreBarSides(readScoreHud(prepareHud(docTwoTeams(me), 'a1', []), 150, observer))
+    { me: 0, leftTeam: 0, left: 0 },
+    { me: 1, leftTeam: 0, left: 0 },
+    { me: 0, leftTeam: 1, left: 1 },
+    { me: 1, leftTeam: 1, left: 1 },
+    // No team colors published: the watched player's team.
+    { me: 1, leftTeam: null, left: 1 },
+  ])('watching team $me with left team $leftTeam: team $left is on the left', ({ me, leftTeam, left }) => {
+    const sides = scoreBarSides(readScoreHud(prepareHud(docTwoTeams(me), 'a1', []), 150, leftTeam))
     const side = (teamId: number) => ({ team: teamId === me ? 'team-ally' : 'team-enemy', teamId, score: [43, 30][teamId] })
     expect(sides.left).toMatchObject(side(left))
     expect(sides.right).toMatchObject(side(1 - left))
@@ -482,7 +484,7 @@ describe('HUD 3D score banner: a team 1 viewer whose track carries no team', () 
       ],
     })
     const source = prepareHud(doc, 'A', [])
-    const reading = readScoreHud(source, 5, false)
+    const reading = readScoreHud(source, 5, null)
     expect(reading?.ally.teamId).toBe(1)
     expect(reading?.enemy.teamId).toBe(0)
   })
