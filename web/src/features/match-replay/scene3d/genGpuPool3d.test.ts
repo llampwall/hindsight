@@ -56,6 +56,19 @@ describe('GenGpuPool in GeneratorPools', () => {
     expect(m.visible).toBe(true)
   })
 
+  it('plays that share one scratch anchor each keep their own place (the shots and level effects reuse theirs)', () => {
+    const pools = new GeneratorPools(new THREE.Group(), 'test')
+    const g = gen()
+    pools.prepare(g, files)
+    const scratch = new THREE.Matrix4()
+    pools.begin()
+    for (let p = 0; p < 3; p++) pools.play(`p${p}`, g, files, scratch.makeTranslation(10 * p, 0, 0), 0.1, 7 + p, false)
+    pools.end()
+    const pool = (pools as unknown as { gpu: Map<GeneratorEntry, { info: Array<{ key: string; world: THREE.Vector3 } | null> }> }).gpu.get(g)!
+    const at = Object.fromEntries(pool.info.filter((i) => i !== null).map((i) => [i.key, i.world.x]))
+    expect(at).toEqual({ p0: 0, p1: 10, p2: 20 })
+  })
+
   it('colliding generators run on the GPU pool with the pass collision on', () => {
     const root = new THREE.Group()
     const pools = new GeneratorPools(root, 'test')

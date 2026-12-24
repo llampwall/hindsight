@@ -260,6 +260,8 @@ export class GenGpuPool {
   private readonly byKey = new Map<string, number>()
   private readonly info: Array<RowInfo | null>
   private calls: Call[] = []
+  /** Each call's own copy of its anchor, reused frame to frame: the callers place every play in one scratch matrix. */
+  private readonly anchors: THREE.Matrix4[] = []
   private pending: { from: number; to: number; reset: boolean; maxSteps: number } | null = null
   private uploaded = false
   private readonly region = new THREE.Box2(new THREE.Vector2(), new THREE.Vector2())
@@ -431,7 +433,8 @@ export class GenGpuPool {
 
   /** play records play `key` for this frame (looping plays in a loop pool only); resolved in `end`. True while it can show. */
   play(key: string, anchor: THREE.Matrix4, age: number, seed: number, scaleA: number, scaleB: number, opts: GenPlayOptions): boolean {
-    this.calls.push({ key, anchor, age, seed, scaleA, scaleB, opts })
+    const kept = (this.anchors[this.calls.length] ??= new THREE.Matrix4()).copy(anchor)
+    this.calls.push({ key, anchor: kept, age, seed, scaleA, scaleB, opts })
     return age < this.schedule.playSeconds
   }
 
