@@ -103,6 +103,27 @@ describe('WeaponCorner3d', () => {
     expect(paints()).toContain('static')
   })
 
+  it('a swap between two carried weapons repaints the static layer with the new held and stowed sprites on the same reading as the digits', () => {
+    const { again, scene } = mount(reading({ weaponId: 'w1', heldSlot: 1, away: { id: 'w2', weaponSlot: 0 }, ammo: { mag: 36, res: 87 } }))
+    vi.mocked(paintWeaponCorner).mockClear()
+    again(reading({ weaponId: 'w2', heldSlot: 0, away: { id: 'w1', weaponSlot: 1 }, ammo: { mag: 9, res: 45 } }))
+    const calls = vi.mocked(paintWeaponCorner).mock.calls
+    expect(calls.map((c) => c[8]?.layers?.[0])).toEqual(['static', 'live'])
+    for (const c of calls) {
+      expect(c[2].held).toEqual({ sprite: 5 })
+      expect(c[2].stowed).toEqual({ sprite: 2 })
+      expect(c[2].slot).toBe('a+b')
+      expect(c[2].ammo).toEqual({ magazine: '9', reserve: '45' })
+    }
+    expect(scene.hudLight).toHaveBeenCalledTimes(2)
+  })
+
+  it('clears its light when it unmounts (free camera and the top view drop the corner)', () => {
+    const { unmount, scene } = mount(reading())
+    unmount()
+    expect(vi.mocked(scene.hudLight).mock.calls.at(-1)).toEqual(['corner', null, null, 0])
+  })
+
   it('a resize repaints both layers and lays the backdrop again', () => {
     const { again, scene } = mount(reading())
     vi.mocked(paintWeaponCorner).mockClear()
