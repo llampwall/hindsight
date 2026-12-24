@@ -94,7 +94,7 @@ describe('parseCornerLayout', () => {
   it('is null on a malformed case rectangle or icon box', () => {
     const bad = rawRecord()
     const s = bad.layout.ecab1ddc as { cases: { cradle: Record<string, unknown>; icons: Record<string, unknown> } }
-    s.cradle['ammo:2:2'] = { '1e35aa57': [1, 2, 3] }
+    s.cases.cradle['ammo:2:2'] = { '1e35aa57': [1, 2, 3] }
     expect(parseCornerLayout(bad)).toBeNull()
     const bad2 = rawRecord()
     ;(bad2.layout.ecab1ddc as { cases: { icons: Record<string, unknown> } }).cases.icons['7'] = { active: [0, 0, 1, 1] }
