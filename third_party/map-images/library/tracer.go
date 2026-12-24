@@ -409,7 +409,9 @@ func readTracMaterial(n *tagNavigator, mat int, id uint32, k int) (*TracerMateri
 	// LOCAL-CHANGE (fix/tracer-exposure): the same block read as the postprocess definition's material
 	// constants (16-byte registers, the material shader's $Globals in order; beam.go's postprocess
 	// layout, Z-15 "postprocess definition/material constants"), kept as raw words so a uint field
-	// (manualExposure, u32 1) keeps its bits.
+	// (manualExposure, u32 1) keeps its bits. CONFIRMED by read-back: TestTracerLookReadBack
+	// (internal/weapons, gamefiles) matches `libtool tracer`'s registers word for word on 10 tracers
+	// of 5 tags and 7 shaders.
 	if cb, nc, err := n.records(mat, tracMatOffRT, tracConstSize); err == nil {
 		for w := 0; w < nc*4; w++ {
 			m.ConstantWords = append(m.ConstantWords, uint32(u32(cb, 4*w)))
