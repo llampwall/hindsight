@@ -2,7 +2,7 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 
-import { activeEvents, equipmentPadSources, fadeIn, rowExists, fadeOut, flareWeight, OCCLUSION_EVERY, occlusionBoxRadius, occlusionVisible, PadGlow3d, parsePadFlare, parsePadGlow, parsePadGlows, parseWeaponPadGlows, padGlowsOn, type PadFlare, PAD_FLARES, weaponPadGlowKindOf } from './padGlow3d'
+import { activeEvents, equipmentPadSources, fadeIn, rowExists, fadeOut, flareWeight, OCCLUSION_EVERY, occlusionBoxRadius, occlusionVisible, PadGlow3d, parsePadFlare, parsePadGlow, parsePadGlows, parseWeaponPadGlows, padGlowsOn, type PadFlare, PAD_FLARE_FORWARD, padFlareAngleFade, PAD_FLARES, weaponPadGlowKindOf } from './padGlow3d'
 import { sightBlockOf, type SightCast } from './cameraSight3d'
 import { acceleratedRaycast, computeBoundsTree } from 'three-mesh-bvh'
 
@@ -105,11 +105,42 @@ describe('fades', () => {
     expect(fadeIn(3, 0, 0)).toBe(1)
     expect(fadeOut(3, 0, 0)).toBe(1)
   })
-  it('weighs a flare by distance and angle', () => {
+  it('weighs a flare by distance and its angle fade', () => {
     const f = parsePadGlow(served.pad_glow)!.events[0].flares[0] as PadFlare
-    expect(flareWeight(f, 5, 0)).toBe(1)
-    expect(flareWeight(f, 15, 0)).toBeCloseTo(0.5)
-    expect(flareWeight(f, 5, Math.PI / 2)).toBe(0) // past the 80 degree cutoff
+    expect(flareWeight(f, 5, 1)).toBe(1)
+    expect(flareWeight(f, 15, 1)).toBeCloseTo(0.5)
+    expect(flareWeight(f, 5, 0)).toBe(0)
+  })
+})
+
+describe('padFlareAngleFade', () => {
+  const f = parsePadGlow(served.pad_glow)!.events[0].flares[0] as PadFlare // falloff 65, cutoff 80 degrees
+  const source = new THREE.Vector3(2, 1, -3)
+  it('fades by the marker forward against the direction to the viewer, whatever way the camera looks', () => {
+    const camera = new THREE.PerspectiveCamera()
+    const forward = new THREE.Vector3(1, 0, 0)
+    const facing = source.clone().addScaledVector(forward, 5) // in front of the marker
+    const behind = source.clone().addScaledVector(forward, -5) // behind it
+    for (const look of [source, new THREE.Vector3(100, 0, 0), new THREE.Vector3(-100, 50, 0)]) {
+      camera.position.copy(facing)
+      camera.lookAt(look)
+      expect(padFlareAngleFade(f, forward, source, camera.position)).toBe(1)
+      camera.position.copy(behind)
+      camera.lookAt(look)
+      expect(padFlareAngleFade(f, forward, source, camera.position)).toBe(0)
+    }
+  })
+  it('is linear between the falloff and cutoff angles, and 1 with the eye at the source', () => {
+    const forward = new THREE.Vector3(0, 1, 0)
+    const mid = (1.134464 + 1.3962634) / 2
+    const eye = source.clone().add(new THREE.Vector3(Math.sin(mid), Math.cos(mid), 0).multiplyScalar(4))
+    expect(padFlareAngleFade(f, forward, source, eye)).toBeCloseTo(0.5)
+    expect(padFlareAngleFade(f, forward, source, source.clone())).toBe(1)
+  })
+  it('takes the pad marker forward as world up: a pad seen from above is full, from below faded', () => {
+    expect(PAD_FLARE_FORWARD.toArray()).toEqual([0, 1, 0])
+    expect(padFlareAngleFade(f, PAD_FLARE_FORWARD, source, source.clone().add(new THREE.Vector3(0.5, 4, 0)))).toBe(1)
+    expect(padFlareAngleFade(f, PAD_FLARE_FORWARD, source, source.clone().add(new THREE.Vector3(0.5, -4, 0)))).toBe(0)
   })
 })
 
