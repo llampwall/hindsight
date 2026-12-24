@@ -4,7 +4,8 @@
  *
  * A click or drag on the timeline or an arrow key moves a TARGET, and the picture plays toward it
  * (a glide) at the speed that closes the gap in about `catchUpS`, capped at `capX` and never slower
- * than 1x, so the seek reads as fast-forward or rewind and never as a jump. A shuttle climbs the
+ * than 1x, so the seek reads as fast-forward or rewind. A click or a key seek too far for that
+ * (`tooFarToGlide`) cuts straight there; a drag always glides. A shuttle climbs the
  * ladder 1x, 2x, 4x, 8x, 16x, one rung per press in its direction; the opposite press steps it down
  * first. A shuttle that lands on 1x forward is ordinary playback again.
  *
@@ -17,13 +18,20 @@ export interface GlideTuning {
   catchUpS: number
   /** The fastest a glide runs, in x. */
   capX: number
+  /** A click or a key seek glides only as far as the cap covers in this many wall seconds. */
+  settleS: number
 }
 
-/** The defaults: a 12:30 match end to end glides in about 24 s. */
-export const GLIDE_TUNING: GlideTuning = { catchUpS: 0.4, capX: 32 }
+/** The defaults: a click glides over up to 32 s of the match, and cuts past that. */
+export const GLIDE_TUNING: GlideTuning = { catchUpS: 0.4, capX: 32, settleS: 1 }
 
 /** The shuttle's speeds, in x, each press climbing one rung. */
 export const SHUTTLE_LADDER: readonly number[] = [1, 2, 4, 8, 16]
+
+/** Whether a click or a key seek from `pos` to `target` (frames) is too far to glide, and cuts. */
+export function tooFarToGlide(pos: number, target: number, fps: number, tuning: GlideTuning = GLIDE_TUNING): boolean {
+  return Math.abs(target - pos) > tuning.capX * tuning.settleS * fps
+}
 
 export interface GlideStep {
   /** The next fractional frame. */

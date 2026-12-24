@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it } from 'vitest'
 
-import { glideStep, rateLabel, shuttlePress, GLIDE_TUNING } from './scrubMotion'
+import { glideStep, rateLabel, shuttlePress, tooFarToGlide, GLIDE_TUNING } from './scrubMotion'
 
 const FPS = 30
 
@@ -48,6 +48,17 @@ describe('glideStep', () => {
     // 750 s at 32x is ~23.4 s of wall time, plus the eased landing.
     expect(steps / 60).toBeGreaterThan(23)
     expect(steps / 60).toBeLessThan(26)
+  })
+})
+
+describe('tooFarToGlide', () => {
+  it('glides up to what the cap covers in the settle time, and cuts past it, both ways', () => {
+    const limit = GLIDE_TUNING.capX * GLIDE_TUNING.settleS * FPS
+    for (const way of [1, -1]) {
+      expect(tooFarToGlide(5000, 5000 + way * (limit - 1), FPS)).toBe(false)
+      expect(tooFarToGlide(5000, 5000 + way * limit, FPS)).toBe(false)
+      expect(tooFarToGlide(5000, 5000 + way * (limit + 1), FPS)).toBe(true)
+    }
   })
 })
 

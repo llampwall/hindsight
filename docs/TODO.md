@@ -14,7 +14,7 @@ Nobody is assigned as of 2026-12-16. Add a line here when you take an item, remo
 
 ## Timeline glide
 
-- J and L still seek 10 s like the arrows. The shuttle (1x to 16x, K stops) is built and tested in `useScrubMotion` but no key is on it: Jordan decides whether J, K and L change.
+- J, K and L are the shuttle and a far click cuts (Jordan, 2026-12-24: "cut when far. shuttle."), not seen in the app: look at the speed badge at 1x back and 16x both ways, and at the picture during 16x.
 - `useScrubMotion` takes a `range` (a saved clip's play range, a review), tested in the hook; no view on `main` has one, so nothing passes it yet. A view that keeps to a range passes it there, and each of its own exact seeks calls `motion.cancel()` first.
 - The glide has not been looked at in the app: check the ghost head and the speed badge against the timeline's ruler, and that sound is silent during a glide and comes back once.
 

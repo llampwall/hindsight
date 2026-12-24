@@ -240,13 +240,13 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
   const exporting = !!capture.videoExport && isExportBusy(capture.videoExport.state)
 
   // A hand's click or drag on the timeline and the arrow keys play the picture quickly to their
-  // target (`useScrubMotion`); every seek the page or a tool makes stays exact and ends a glide.
+  // target (`useScrubMotion`; a click or key seek too far for that cuts), and J and L shuttle; every seek the page or a tool makes stays exact and ends a glide.
   // While one runs it owns the frame: the playback loop and the sound stand down, and `playing`
   // says what the film does once it lands.
   const motion = useScrubMotion({ frameCount: doc.frameCount, fps, frameRef, setFrame, playing, setPlaying, soundSeek: sound.seek, still: exporting })
-  const { glideTo, cancel: cancelMotion, heading } = motion
+  const { glideTo, seekTo, shuttle, cancel: cancelMotion, heading } = motion
   const transportRunning = playing && !motion.active
-  const glide = useMemo(() => ({ target: motion.target, rate: motion.rate, to: glideTo }), [motion.target, motion.rate, glideTo])
+  const glide = useMemo(() => ({ target: motion.target, rate: motion.rate, to: glideTo, seek: seekTo }), [motion.target, motion.rate, glideTo, seekTo])
   useEffect(() => sound.setTransportPlaying(transportRunning), [transportRunning, sound.setTransportPlaying])
 
   const stepFrames = useCallback(
@@ -270,7 +270,7 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
     setFrame(Math.round(f))
   }, [fps, sound.seek, cancelMotion])
   // The arrows count from where the picture is headed, so quick presses add up.
-  const seekBy = useCallback((seconds: number) => glideTo(heading() + seconds * fps), [glideTo, heading, fps])
+  const seekBy = useCallback((seconds: number) => seekTo(heading() + seconds * fps), [seekTo, heading, fps])
   const togglePlay = useCallback(() => {
     if (held) return
     // Play or pause where the picture is now: a glide ends here.
@@ -282,6 +282,19 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
     }
     sound.wake(); if (!playing && atPlaybackStart(frameRef.current, startFrame)) sound.intro(); setPlaying((p) => !p)
   }, [held, playing, exporting, startFrame, sound.wake, sound.intro, cancelMotion])
+  // J and L: the shuttle. L on a stopped film is an ordinary play, with all that a play does.
+  const shuttleBy = useCallback((dir: -1 | 1) => {
+    if (held) return
+    if (dir === 1 && !playing && !motion.active) { togglePlay(); return }
+    sound.wake()
+    shuttle(dir)
+  }, [held, playing, motion.active, togglePlay, sound.wake, shuttle])
+  // K: stops a moving picture where it is, and plays a stopped one.
+  const stopOrPlay = useCallback(() => {
+    if (!playing && !motion.active) { togglePlay(); return }
+    cancelMotion()
+    setPlaying(false)
+  }, [playing, motion.active, togglePlay, cancelMotion])
   useEffect(() => {
     if (!countdownTickRef) return
     countdownTickRef.current = sound.countdownTick
@@ -784,6 +797,8 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
     toggleView,
     setCameraMode: view === '3d' ? userSetCameraMode : undefined,
     stepEvent: marks.stepEvent,
+    shuttle: shuttleBy,
+    stop: stopOrPlay,
     skipSeconds: SKIP_SECONDS,
     enabled: !held,
   })

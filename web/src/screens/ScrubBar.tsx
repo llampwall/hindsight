@@ -10,7 +10,7 @@
  *
  * Click or drag anywhere on ruler or lane to seek (the pointer is captured, so a drag keeps
  * following outside the bar); Home and End on the keyboard. With `glide` a click or drag
- * plays the picture quickly to the spot, a ghost head marking it, and a right-click, a
+ * plays the picture quickly to the spot, a ghost head marking it (a click far away cuts), and a right-click, a
  * double-click or a Shift+click cuts straight there (`onScrub`, always exact). A mark is its own
  * hit target: clicking it seeks `MARK_LEAD_SECONDS` before the event (or hands it to
  * `onPickEvent`), always as a cut, and never starts a drag. Hovering a mark names it and its clock (the browser's tooltip: the lane clips).
@@ -67,8 +67,10 @@ export interface ScrubBarProps {
 export interface ScrubGlide {
   target: PlaybackFrameStore
   rate: PlaybackFrameStore
-  /** Plays the picture to this frame. */
+  /** A drag: plays the picture to this frame, however far. */
   to: (frame: number) => void
+  /** A click: plays the picture to this frame, or cuts there when it is far. */
+  seek: (frame: number) => void
 }
 
 /** The ghost head at a glide's target and the speed badge over the head, each subscribed to its
@@ -240,7 +242,6 @@ export function ScrubBar({ doc, frame, events, kinds = [], dead = [], rowInk, on
     if (!rect || rect.width <= 0) return
     send(frameAt(clampUnit((clientX - rect.left) / rect.width), doc.frameCount))
   }, [doc.frameCount])
-  const seekAt = (clientX: number) => sendAt(clientX, glide?.to ?? onScrub)
 
   const endDrag = useCallback(() => {
     if (!dragging.current) return
@@ -256,7 +257,7 @@ export function ScrubBar({ doc, frame, events, kinds = [], dead = [], rowInk, on
     if (glide && event.shiftKey) { sendAt(event.clientX, onScrub); return }
     dragging.current = true
     onScrubbingChange?.(true)
-    seekAt(event.clientX)
+    sendAt(event.clientX, glide?.seek ?? onScrub)
     // Capture keeps a drag following outside the bar. It throws for a pointer the browser no
     // longer tracks (a synthetic or already-released one): the click has still sought.
     try {
@@ -266,7 +267,7 @@ export function ScrubBar({ doc, frame, events, kinds = [], dead = [], rowInk, on
     }
   }
   const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (dragging.current) seekAt(event.clientX)
+    if (dragging.current) sendAt(event.clientX, glide?.to ?? onScrub)
   }
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (event.key === 'Home') { event.preventDefault(); onScrub(0) }

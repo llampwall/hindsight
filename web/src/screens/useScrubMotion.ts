@@ -18,7 +18,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { scriptPlayback, stopScript } from '../features/match-replay/scene3d/cameraScriptStore'
 import { cancelFrame, requestFrame } from '../lib/frameClock'
 import { createFrameStore, type PlaybackFrameStore } from './playbackFrameStore'
-import { glideStep, shuttlePress, GLIDE_TUNING, type GlideTuning } from './scrubMotion'
+import { glideStep, shuttlePress, tooFarToGlide, GLIDE_TUNING, type GlideTuning } from './scrubMotion'
 
 export interface ScrubMotionDeps {
   frameCount: number
@@ -41,11 +41,14 @@ export interface ScrubMotionDeps {
 export interface ScrubMotion {
   /** A glide or a shuttle is running: the ordinary playback loop and its sound must stand down. */
   active: boolean
-  /** Plays toward this frame (a drag, an arrow); replaces a running shuttle. */
+  /** Plays toward this frame however far it is (a drag); replaces a running shuttle. */
   glideTo: (frame: number) => void
+  /** A click or a key seek: plays toward this frame, or cuts there when it is too far
+   *  (`tooFarToGlide`, from where the picture is now). */
+  seekTo: (frame: number) => void
   /** Moves the picture at once; stops any motion. */
   cut: (frame: number) => void
-  /** One press backward (-1) or forward (1). The match view has no keys on it yet. */
+  /** One press backward (-1, the J key) or forward (1, the L key). */
   shuttle: (dir: -1 | 1) => void
   /** Stops any motion where the picture is; ordinary playback keeps its playing state. */
   cancel: () => void
@@ -139,6 +142,11 @@ export function useScrubMotion(deps: ScrubMotionDeps): ScrubMotion {
       target.set(Math.round(goal.current))
       begin()
     }
+    const seekTo = (frame: number) => {
+      const { frameRef, fps, tuning } = live.current
+      if (tooFarToGlide(frameRef.current, clamp(frame), fps, tuning)) cut(frame)
+      else glideTo(frame)
+    }
     const shuttle = (dir: -1 | 1) => {
       const { still, playing, setPlaying } = live.current
       if (still) return
@@ -151,7 +159,7 @@ export function useScrubMotion(deps: ScrubMotionDeps): ScrubMotion {
       begin()
     }
     const heading = () => goal.current ?? live.current.frameRef.current
-    return { glideTo, cut, shuttle, cancel: finish, heading }
+    return { glideTo, seekTo, cut, shuttle, cancel: finish, heading }
   }, [target, rate])
 
   const still = deps.still ?? false

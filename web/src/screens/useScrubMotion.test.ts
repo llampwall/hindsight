@@ -2,6 +2,7 @@
 import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+import { GLIDE_TUNING } from './scrubMotion'
 import { useScrubMotion, type ScrubMotionDeps } from './useScrubMotion'
 
 const FPS = 30
@@ -93,6 +94,34 @@ it('a cut goes straight there and ends a running glide', () => {
   expect(frameRef.current).toBe(200)
   expect(frames.pending.size).toBe(0)
   expect(hook.result.current.active).toBe(false)
+})
+
+it('a click just inside the limit glides, one just past it cuts, and a drag past it still glides', () => {
+  const limit = GLIDE_TUNING.capX * GLIDE_TUNING.settleS * FPS
+  const near = setup()
+  act(() => near.hook.result.current.seekTo(limit))
+  expect(near.frameRef.current).toBe(0)
+  expect(near.hook.result.current.active).toBe(true)
+  runOut(near.shown)
+  expect(near.frameRef.current).toBe(limit)
+  const far = setup()
+  act(() => far.hook.result.current.seekTo(limit + 1))
+  expect(far.shown).toEqual([limit + 1])
+  expect(far.hook.result.current.active).toBe(false)
+  act(() => far.hook.result.current.glideTo(9000))
+  expect(far.frameRef.current).toBe(limit + 1)
+  expect(far.hook.result.current.active).toBe(true)
+  // Measured from where the picture is now: the same spot, now far from the glide, cuts and ends it.
+  act(() => far.hook.result.current.seekTo(9000))
+  expect(far.frameRef.current).toBe(9000)
+  expect(far.hook.result.current.active).toBe(false)
+})
+
+it('the limit is to the edge of the range, not to a spot past it', () => {
+  const { hook, frameRef } = setup({ range: { f0: 300, f1: 600 }, frameRef: { current: 450 } })
+  act(() => hook.result.current.seekTo(9000))
+  expect(frameRef.current).toBe(450)
+  expect(hook.result.current.target.get()).toBe(600)
 })
 
 it('a shuttle runs backward and stops at the start of the film', () => {
