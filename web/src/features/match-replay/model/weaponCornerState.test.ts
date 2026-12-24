@@ -38,7 +38,8 @@ describe('cornerPrims', () => {
     const quad = p.drawn.find((d) => d.id === QUAD_WITH_BITMAP)!
     expect(quad.image).toBe('aa11bb22#3')
     expect(quad.rect).toEqual(layout.widgets[QUAD_WITH_BITMAP].rect)
-    const prim = p.prims.find((q) => q.kind === 'image' && q.bitmap === 'aa11bb22#3')!
+    const prim = p.prims.find((q) => q.kind === 'image' && q.bitmap === 'aa11bb22#3')
+    if (prim?.kind !== 'image') throw new Error('no quad drawn')
     expect(prim.rgba).toEqual([0.2, 0.4, 0.6, 0.5])
     expect(prim.m).toEqual([1, 0, 0, 1, quad.rect[0], quad.rect[1]])
   })

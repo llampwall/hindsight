@@ -34,7 +34,10 @@ beforeEach(() => {
   getContext = HTMLCanvasElement.prototype.getContext
   // jsdom has no 2D context: every offscreen canvas gets a recording one.
   HTMLCanvasElement.prototype.getContext = (() => recorder().ctx) as unknown as typeof HTMLCanvasElement.prototype.getContext
-  ;(globalThis as { ImageData?: unknown }).ImageData ??= class { constructor(public data: Uint8ClampedArray, public width: number, public height: number) {} }
+  ;(globalThis as { ImageData?: unknown }).ImageData ??= class {
+    data: Uint8ClampedArray; width: number; height: number
+    constructor(data: Uint8ClampedArray, width: number, height: number) { this.data = data; this.width = width; this.height = height }
+  }
 })
 afterEach(() => { HTMLCanvasElement.prototype.getContext = getContext })
 
