@@ -56,10 +56,23 @@ func SlotEntriesOf(recs []types.StatRecord) []SlotEntry {
 }
 
 // CompletedByFilmEntries names each round's slots from the film's i57 entries, deaths as the check
-// (see the file header). `seats` holds the xuids of the film's player table, index = film index
-// (empty: nothing changes). A film index without a seat, or whose seat is not on the sheet (when there
-// is one), is not guessed: the slot is left to the other ways and counted
-// ([RoundIdentity.FilmEntryMismatches]). Slots with recycled-seat occupations keep them.
+// (see the file header).
+//
+// `seats` is the bridge's [replay.PontParManche.WithSeats] table, filled by `filmSeats`
+// (internal/build/options.go:201, outside this module): the occupied seats of the film's player table
+// in rank order, and NIL as soon as one seat's rank differs from its position (options.go:212, a vacant
+// seat before an occupied one) or has no xuid. So `seats[i]` is the player at film index i, a gap in
+// the film indexes never shifts later players down (the table is refused instead), and no entry is
+// empty. Empty `seats`: nothing changes.
+//
+// DO NOT GUESS, FILM-WIDE: if ANY entry of the film fails to map (a film index past the table, an empty
+// seat, a seat not on the sheet when there is one), the table is not the one the film's indexes count,
+// and an entry whose index happens to fall in range could name the wrong player. Nothing is named from
+// i57 in that film; the mismatches are counted ([RoundIdentity.FilmEntryMismatches]).
+//
+// A round's assignment OVERWRITES a name the earlier ways gave only when it is FULL: every player slot
+// that emits in the round has an entry, and the entries name distinct players. A partial one only fills
+// the slots the earlier ways left empty. Slots with recycled-seat occupations keep them.
 func (ri RoundIdentity) CompletedByFilmEntries(recs []types.StatRecord, deaths []types.DeathInstant,
 	seats []string, lines []types.PlayerLine) RoundIdentity {
 	entries := SlotEntriesOf(recs)
@@ -83,7 +96,7 @@ func (ri RoundIdentity) CompletedByFilmEntries(recs []types.StatRecord, deaths [
 		byRound[round][e.Slot] = e
 	}
 	mismatches := 0
-	assign := map[int]map[int]string{}
+	raw := map[int]map[int]string{}
 	for round, m := range byRound {
 		a := map[int]string{}
 		for slot, e := range m {
@@ -94,6 +107,15 @@ func (ri RoundIdentity) CompletedByFilmEntries(recs []types.StatRecord, deaths [
 			}
 			a[slot] = seats[e.FilmIndex]
 		}
+		raw[round] = a
+	}
+	if mismatches > 0 {
+		out := ri.copieProfonde()
+		out.entreesNonLiees += mismatches
+		return out
+	}
+	assign := make(map[int]map[int]string, len(raw))
+	for round, a := range raw {
 		assign[round] = withoutContestedXUID(a)
 	}
 	prog := deathProgressionsByRound(recs, ri.consultations)
@@ -104,32 +126,59 @@ func (ri RoundIdentity) CompletedByFilmEntries(recs []types.StatRecord, deaths [
 	}
 	rounds := ri.Rounds()
 	for k, round := range rounds {
-		var prev map[int]string
+		var prev, prevRaw map[int]string
 		if k > 0 {
-			prev = assign[rounds[k-1]]
+			prev, prevRaw = assign[rounds[k-1]], raw[rounds[k-1]]
 		}
-		if chosen := chooseRoundAssignment(assign[round], prev, prog[round], thread); chosen != nil {
-			out.applyRound(round, chosen)
+		chosen, fromPrev := chooseRoundAssignment(assign[round], prev, prog[round], thread)
+		if chosen == nil {
+			continue
+		}
+		chosenRaw := raw[round]
+		if fromPrev {
+			chosenRaw = prevRaw
+		}
+		out.applyRound(round, chosen, fullAssignment(chosenRaw, EmittingPlayerSlots(recs, round)))
+	}
+	return out
+}
+
+// fullAssignment says a round's raw assignment (before contested players are dropped) covers every
+// player slot that emits in the round and names each player once.
+func fullAssignment(raw map[int]string, emitting []int) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	for _, slot := range emitting {
+		if _, ok := raw[slot]; !ok {
+			return false
 		}
 	}
-	out.entreesNonLiees += mismatches
-	return out
+	seen := make(map[string]bool, len(raw))
+	for _, xuid := range raw {
+		if seen[xuid] {
+			return false
+		}
+		seen[xuid] = true
+	}
+	return true
 }
 
 // chooseRoundAssignment is the deaths check: the round's own assignment unless two or more of the
 // round's slot deaths contradict it; then the previous round's, only if every death fits it; else nil
-// (the round is left to the other ways).
-func chooseRoundAssignment(own, prev map[int]string, prog map[int][]int, thread map[string][]int) map[int]string {
+// (the round is left to the other ways). `fromPrev` says the previous round's was taken.
+func chooseRoundAssignment(own, prev map[int]string, prog map[int][]int,
+	thread map[string][]int) (chosen map[int]string, fromPrev bool) {
 	if len(own) == 0 {
-		return nil
+		return nil, false
 	}
 	if contradictions(own, prog, thread) <= filmEntryContradictionsMax {
-		return own
+		return own, false
 	}
 	if len(prev) > 0 && contradictions(prev, prog, thread) == 0 {
-		return prev
+		return prev, true
 	}
-	return nil
+	return nil, false
 }
 
 // contradictions counts the round's slot death ticks that fall on no death of the player the
@@ -143,15 +192,36 @@ func contradictions(assign map[int]string, prog map[int][]int, thread map[string
 	return n
 }
 
-// applyRound writes an assignment over one round: each named slot takes its player, and any other slot
-// of the round that held one of those players loses him (one player, one slot). Slots with
-// recycled-seat occupations are left as they are.
-func (ri *RoundIdentity) applyRound(round int, assign map[int]string) {
+// applyRound writes an assignment over one round. FULL (`overwrite`): each named slot takes its player,
+// and any other slot of the round that held one of those players loses him (one player, one slot).
+// PARTIAL: only a slot the earlier ways left empty is filled, and only with a player no slot of the round
+// holds yet. Slots with recycled-seat occupations are left as they are either way.
+func (ri *RoundIdentity) applyRound(round int, assign map[int]string, overwrite bool) {
 	if ri.byRound[round] == nil {
 		ri.byRound[round] = map[int]string{}
 	}
 	if ri.origins[round] == nil {
 		ri.origins[round] = map[int]string{}
+	}
+	if !overwrite {
+		held := map[string]bool{}
+		for _, xuid := range ri.byRound[round] {
+			held[xuid] = true
+		}
+		for _, occ := range ri.occupations[round] {
+			for _, o := range occ {
+				held[o.XUID] = true
+			}
+		}
+		for _, slot := range slotsOfAssignment(assign) {
+			xuid := assign[slot]
+			if ri.byRound[round][slot] != "" || ri.occupations[round][slot] != nil || held[xuid] {
+				continue
+			}
+			ri.byRound[round][slot], ri.origins[round][slot] = xuid, OriginFilmEntry
+			held[xuid] = true
+		}
+		return
 	}
 	taken := map[string]bool{}
 	for slot, xuid := range assign {
@@ -174,6 +244,16 @@ func (ri *RoundIdentity) applyRound(round int, assign map[int]string) {
 	}
 }
 
+// slotsOfAssignment returns an assignment's slots in order, so a partial fill is the same on every run.
+func slotsOfAssignment(assign map[int]string) []int {
+	out := make([]int, 0, len(assign))
+	for slot := range assign {
+		out = append(out, slot)
+	}
+	sort.Ints(out)
+	return out
+}
+
 // FilmEntryMismatches counts the slot entries whose film index named no seat of the film's player
-// table, or a seat not on the sheet: those slots were left to the other ways.
+// table, or a seat not on the sheet. Any one of them leaves the whole film to the other ways.
 func (ri RoundIdentity) FilmEntryMismatches() int { return ri.entreesNonLiees }

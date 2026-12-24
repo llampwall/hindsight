@@ -64,11 +64,41 @@ func TestFilmEntriesNameTiedOvertimeSlots(t *testing.T) {
 	}
 }
 
-func TestFilmEntriesUnknownFilmIndexLeftAndCounted(t *testing.T) {
-	recs := []types.StatRecord{entryRec(100_100, 10, 8, 0), entryRec(100_100, 12, 0, 0)}
+func TestFilmEntriesOneUnmappedEntryLeavesTheWholeFilm(t *testing.T) {
+	recs := []types.StatRecord{
+		entryRec(0, 10, 1, 1), entryRec(0, 12, 0, 0), // would overwrite round 0 if taken
+		entryRec(100_100, 10, 8, 0), entryRec(100_100, 12, 0, 0), // index 8 is past the table
+	}
 	id := twoRounds().CompletedByFilmEntries(recs, nil, []string{"A", "B"}, nil)
-	if id.AtRound(1, 10) != "" || id.AtRound(1, 12) != "A" || id.FilmEntryMismatches() != 1 {
-		t.Fatalf("slot 10 %q, slot 12 %q, mismatches %d", id.AtRound(1, 10), id.AtRound(1, 12), id.FilmEntryMismatches())
+	if id.AtRound(1, 10) != "" || id.AtRound(1, 12) != "" || id.FilmEntryMismatches() != 1 {
+		t.Fatalf("round 1 slot 10 %q, slot 12 %q, mismatches %d, want nothing named and 1",
+			id.AtRound(1, 10), id.AtRound(1, 12), id.FilmEntryMismatches())
+	}
+	if id.AtRound(0, 10) != "A" || id.Origin(0, 10) != OriginDeathInstants {
+		t.Fatalf("round 0 slot 10 = %q (%q), want the earlier steps' A", id.AtRound(0, 10), id.Origin(0, 10))
+	}
+}
+
+func TestFilmEntriesPartialFillsOnlyEmptySlots(t *testing.T) {
+	ri := twoRounds()
+	ri.byRound[1] = map[int]string{10: "C"}
+	ri.origins[1] = map[int]string{10: OriginElimination}
+	stat := func(slot int) types.StatRecord {
+		return types.StatRecord{TimeMS: 110_000, Slot: slot, Round: 1, Comps: map[int]types.StatValue{2: {}}}
+	}
+	recs := []types.StatRecord{
+		stat(10), stat(12), stat(14), // three slots emit in round 1
+		entryRec(100_100, 10, 1, 1), entryRec(100_100, 12, 0, 0), // slot 14 has no entry: partial
+	}
+	id := ri.CompletedByFilmEntries(recs, nil, []string{"A", "B", "C"}, nil)
+	if id.AtRound(1, 10) != "C" || id.Origin(1, 10) != OriginElimination {
+		t.Fatalf("round 1 slot 10 = %q (%q), want the earlier steps' C kept", id.AtRound(1, 10), id.Origin(1, 10))
+	}
+	if id.AtRound(1, 12) != "A" || id.Origin(1, 12) != OriginFilmEntry {
+		t.Fatalf("round 1 slot 12 = %q (%q), want A from the entry", id.AtRound(1, 12), id.Origin(1, 12))
+	}
+	if id.AtRound(1, 14) != "" {
+		t.Fatalf("round 1 slot 14 = %q, want empty", id.AtRound(1, 14))
 	}
 }
 
@@ -79,22 +109,22 @@ func TestFilmEntriesDeathsCheck(t *testing.T) {
 
 	// The deaths fit the round's own assignment: taken.
 	fitsOwn := map[int][]int{10: {130_000}, 12: {110_000, 120_000}}
-	if got := chooseRoundAssignment(own, prev, fitsOwn, thread); got[10] != "B" {
+	if got, _ := chooseRoundAssignment(own, prev, fitsOwn, thread); got[10] != "B" {
 		t.Fatalf("own fits: got %v", got)
 	}
 	// One stray contradiction is not enough to leave it.
 	oneOff := map[int][]int{10: {130_000, 140_000}, 12: {110_000, 120_000}}
-	if got := chooseRoundAssignment(own, prev, oneOff, thread); got[10] != "B" {
+	if got, _ := chooseRoundAssignment(own, prev, oneOff, thread); got[10] != "B" {
 		t.Fatalf("one contradiction: got %v", got)
 	}
 	// Every death fits the previous round's: it is taken.
 	fitsPrev := map[int][]int{10: {110_000, 120_000}, 12: {130_000}}
-	if got := chooseRoundAssignment(own, prev, fitsPrev, thread); got[10] != "A" || got[12] != "B" {
+	if got, _ := chooseRoundAssignment(own, prev, fitsPrev, thread); got[10] != "A" || got[12] != "B" {
 		t.Fatalf("previous fits: got %v", got)
 	}
 	// The previous round's misses one death too: neither is taken.
 	prevOff := map[int][]int{10: {110_000, 120_000, 150_000}, 12: {130_000}}
-	if got := chooseRoundAssignment(own, prev, prevOff, thread); got != nil {
+	if got, _ := chooseRoundAssignment(own, prev, prevOff, thread); got != nil {
 		t.Fatalf("neither fits: got %v, want nil", got)
 	}
 }
