@@ -7,6 +7,7 @@ import { testReplayDoc } from '../features/match-replay/test/testDoc'
 import { framesPerSecond } from '../lib/replay/replayLogic'
 import { createFrameStore } from './playbackFrameStore'
 import { PlayerTransport } from './PlayerTransport'
+import type { ScrubGlide } from './ScrubBar'
 import { leadFrame } from './scrubMarks'
 import { TeamLanes } from './TeamLanes'
 import { laneTeamsOf } from './teamLanesModel'
@@ -43,12 +44,12 @@ const TEAMS = laneTeamsOf([
   { teamId: 1, name: 'Cobra', color: '#ff3333', players: [{ key: 'b1', name: 'Charlie' }, { key: 'b2', name: 'Delta' }] },
 ])!
 
-function renderLanes(followed: string | null = null) {
+function renderLanes(followed: string | null = null, glide?: ScrubGlide) {
   const { doc, fps } = smallMatch()
   const frameStore = createFrameStore(0)
   const onFollow = vi.fn()
   const onScrub = vi.fn()
-  render(<TeamLanes doc={doc} frameStore={frameStore} teams={TEAMS} kills={KILLS} followed={followed} onFollow={onFollow} onScrub={onScrub} />)
+  render(<TeamLanes doc={doc} frameStore={frameStore} teams={TEAMS} kills={KILLS} followed={followed} onFollow={onFollow} onScrub={onScrub} glide={glide} />)
   return { doc, fps, frameStore, onFollow, onScrub }
 }
 const button = (name: RegExp | string) => screen.getByRole('button', { name })
@@ -119,6 +120,61 @@ describe('TeamLanes', () => {
     ruler.getBoundingClientRect = () => ({ left: 100, right: 300, width: 200, top: 0, bottom: 44, height: 44, x: 100, y: 0, toJSON: () => ({}) })
     fireEvent.pointerDown(ruler, { button: 0, clientX: 200, pointerId: 1 })
     expect(onScrub).toHaveBeenCalledWith(Math.round((doc.frameCount - 1) / 2))
+  })
+})
+
+describe('a glide on the team lanes', () => {
+  function setup() {
+    const glide = { target: createFrameStore(-1), rate: createFrameStore(0), to: vi.fn(), seek: vi.fn() }
+    const page = renderLanes(null, glide)
+    const ruler = screen.getByRole('slider', { name: 'Match time' })
+    ruler.getBoundingClientRect = () => ({ left: 100, right: 300, width: 200, top: 0, bottom: 44, height: 44, x: 100, y: 0, toJSON: () => ({}) })
+    const at = (share: number) => Math.round((page.doc.frameCount - 1) * share)
+    return { ...page, glide, lanes: screen.getByTestId('team-lanes'), at }
+  }
+
+  it('a click on the lanes seeks by hand and a drag glides; a click left of them does nothing', () => {
+    const { glide, lanes, at, onScrub } = setup()
+    lanes.setPointerCapture = vi.fn()
+    fireEvent.pointerDown(lanes, { button: 0, clientX: 200, pointerId: 1 })
+    fireEvent.pointerMove(lanes, { clientX: 250, pointerId: 1 })
+    fireEvent.pointerUp(lanes, { clientX: 250, pointerId: 1 })
+    fireEvent.pointerDown(lanes, { button: 0, clientX: 50, pointerId: 1 })
+    expect(glide.seek.mock.calls).toEqual([[at(0.5)]])
+    expect(glide.to.mock.calls).toEqual([[at(0.75)]])
+    expect(onScrub).not.toHaveBeenCalled()
+  })
+
+  it('a right-click, a double-click and a Shift+click on the lanes cut there', () => {
+    const { glide, lanes, at, onScrub } = setup()
+    fireEvent.contextMenu(lanes, { clientX: 200 })
+    fireEvent.doubleClick(lanes, { clientX: 250 })
+    fireEvent.pointerDown(lanes, { button: 0, shiftKey: true, clientX: 150, pointerId: 1 })
+    expect(onScrub.mock.calls).toEqual([[at(0.5)], [at(0.75)], [at(0.25)]])
+    expect(glide.to).not.toHaveBeenCalled()
+    expect(glide.seek).not.toHaveBeenCalled()
+  })
+
+  it("a kill's mark still cuts to 2 s before it and follows the killer, and its right-click seeks nothing", () => {
+    const { doc, fps, glide, onFollow, onScrub } = setup()
+    const mark = button('Alpha killed Charlie, 0:20')
+    fireEvent.contextMenu(mark, { clientX: 200 })
+    expect(onScrub).not.toHaveBeenCalled()
+    fireEvent.pointerDown(mark, { button: 0, clientX: 200, pointerId: 1 })
+    fireEvent.click(mark)
+    expect(onScrub.mock.calls).toEqual([[leadFrame(20_000, fps, doc.frameCount)]])
+    expect(onFollow).toHaveBeenCalledWith('a1')
+    expect(glide.to).not.toHaveBeenCalled()
+    expect(glide.seek).not.toHaveBeenCalled()
+  })
+
+  it('shows the ghost at the target and the speed over the head, and both go when it ends', () => {
+    const { glide, lanes, at } = setup()
+    act(() => { glide.target.set(at(1)); glide.rate.set(16) })
+    expect((lanes.querySelector('.bc-scrub-ghost') as HTMLElement).style.left).toBe('100%')
+    expect(lanes.querySelector('.bc-scrub-rate')).not.toBeNull()
+    act(() => { glide.target.set(-1); glide.rate.set(0) })
+    expect(lanes.querySelector('.bc-scrub-ghost, .bc-scrub-rate')).toBeNull()
   })
 })
 

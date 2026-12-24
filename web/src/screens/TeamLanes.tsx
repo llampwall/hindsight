@@ -8,7 +8,9 @@
  * and a dark block from each death to his next life. A team can be hidden: its lane becomes a thin
  * strip that brings it back.
  *
- * Moving: a click or a drag on the ruler or a lane's background goes there. A kill's mark goes to
+ * Moving: a click or a drag on the ruler or a lane's background goes there: with `glide` the picture
+ * plays quickly to the spot, and a right-click, a double-click or a Shift+click cuts straight there, as
+ * on the marks lane (`ScrubBar`). A mark or a block always cuts. A kill's mark goes to
  * 2 s before the kill and follows the killer, a death's block follows the player who died, and a
  * player's plate follows him.
  *
@@ -25,6 +27,7 @@ import type { ReplayDocumentReady } from '../lib/replay/replayNormalize'
 import { scoreTimelineOf, teamScoreAtFrame, type ReplayScoreTimelineReady } from '../lib/replay/scoreTimeline'
 import { bright, fit, LANE_PCT, mix, PLATE_PCT, useFontsReady, useWidth, wrapFit } from './laneText'
 import { useFrame, type PlaybackFrameStore } from './playbackFrameStore'
+import { GlideMarks, type ScrubGlide } from './ScrubBar'
 import { clampUnit, fractionAtFrame, frameAt } from './scrubMath'
 import { leadFrame } from './scrubMarks'
 import {
@@ -42,6 +45,8 @@ export interface TeamLanesProps {
   onFollow: (xuid: string) => void
   onScrub: (frame: number) => void
   onScrubbingChange?: (scrubbing: boolean) => void
+  /** The page's glide, for a click or drag on the ruler or a lane's background; absent: they cut. */
+  glide?: ScrubGlide
   /** The kills a search keeps, by key (`killKey`); null or absent while nothing is searched. */
   hitKeys?: ReadonlySet<string> | null
 }
@@ -53,7 +58,7 @@ type Reach = (ms: number, who: LanePlayer | null) => void
 
 // ---------------------------------------------------------------------------------------------
 
-export const TeamLanes = memo(function TeamLanes({ doc, frameStore, teams, kills, followed, onFollow, onScrub, onScrubbingChange, hitKeys = null }: TeamLanesProps) {
+export const TeamLanes = memo(function TeamLanes({ doc, frameStore, teams, kills, followed, onFollow, onScrub, onScrubbingChange, glide, hitKeys = null }: TeamLanesProps) {
   const rootRef = useRef<HTMLDivElement>(null)
   const rulerRef = useRef<HTMLDivElement>(null)
   const width = useWidth(rootRef, DESIGN_WIDTH)
@@ -87,10 +92,21 @@ export const TeamLanes = memo(function TeamLanes({ doc, frameStore, teams, kills
 
   // The pointer on the ruler or a lane's background seeks; marks and plates keep their own clicks.
   const dragging = useRef(false)
-  const seekAt = (clientX: number) => {
+  const sendAt = (clientX: number, send: (frame: number) => void) => {
     const rect = rulerRef.current?.getBoundingClientRect()
     if (!rect || rect.width <= 0) return
-    onScrub(frameAt(clampUnit((clientX - rect.left) / rect.width), frameCount))
+    send(frameAt(clampUnit((clientX - rect.left) / rect.width), frameCount))
+  }
+  /** Over the ruler's span: the plates left of it are not the timeline. */
+  const overLane = (clientX: number) => {
+    const rect = rulerRef.current?.getBoundingClientRect()
+    return rect !== undefined && clientX >= rect.left && clientX <= rect.right
+  }
+  // A right-click or a double-click cuts to the spot; on a mark they are the mark's own.
+  const cutAt = (event: React.MouseEvent) => {
+    if (!overLane(event.clientX) || (event.target as Element).closest('button')) return
+    event.preventDefault()
+    sendAt(event.clientX, onScrub)
   }
   const endDrag = () => {
     if (!dragging.current) return
@@ -98,13 +114,13 @@ export const TeamLanes = memo(function TeamLanes({ doc, frameStore, teams, kills
     onScrubbingChange?.(false)
   }
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    const rect = rulerRef.current?.getBoundingClientRect()
-    if (event.button !== 0 || !rect || event.clientX < rect.left || event.clientX > rect.right) return
+    if (event.button !== 0 || !overLane(event.clientX)) return
     event.preventDefault()
     rulerRef.current?.focus()
+    if (glide && event.shiftKey) { sendAt(event.clientX, onScrub); return }
     dragging.current = true
     onScrubbingChange?.(true)
-    seekAt(event.clientX)
+    sendAt(event.clientX, glide?.seek ?? onScrub)
     // Capture keeps a drag following outside the lanes. It throws for a pointer the browser no
     // longer tracks (a synthetic or already-released one): the click has still sought.
     try { event.currentTarget.setPointerCapture(event.pointerId) } catch { endDrag() }
@@ -113,13 +129,13 @@ export const TeamLanes = memo(function TeamLanes({ doc, frameStore, teams, kills
   return (
     <div ref={rootRef} className="lanes-root" data-testid="team-lanes" style={{ height: layout.rulerH + layout.areaH }}
       onPointerDown={onPointerDown}
-      onPointerMove={(event) => { if (dragging.current) seekAt(event.clientX) }}
-      onPointerUp={endDrag} onPointerCancel={endDrag}>
-      <Ruler rulerRef={rulerRef} frameStore={frameStore} frameCount={frameCount} fps={fps} layout={layout} onScrub={onScrub} X={X} hits={hitKeys ? shownKills : null} />
+      onPointerMove={(event) => { if (dragging.current) sendAt(event.clientX, glide?.to ?? onScrub) }}
+      onPointerUp={endDrag} onPointerCancel={endDrag} onContextMenu={glide ? cutAt : undefined} onDoubleClick={glide ? cutAt : undefined}>
+      <Ruler rulerRef={rulerRef} frameStore={frameStore} frameCount={frameCount} fps={fps} layout={layout} onScrub={onScrub} glides={glide !== undefined} X={X} hits={hitKeys ? shownKills : null} />
       <Lanes teams={teams} on={on} expanded={expanded} layout={layout} kills={shownKills} allKills={laneKills} filtered={hitKeys !== null} X={X} deadUntil={deadUntil} score={score}
         frameStore={frameStore} fps={fps} fontsReady={fontsReady} followed={followed} follow={onFollow} reach={reach}
         flipTeam={flipTeam} flipExpand={flipExpand} />
-      <Head frameStore={frameStore} frameCount={frameCount} fps={fps} layout={layout} />
+      <Head frameStore={frameStore} frameCount={frameCount} fps={fps} layout={layout} glide={glide} />
     </div>
   )
 })
@@ -132,9 +148,9 @@ function flipped(pair: SidePair<boolean>, side: Side): SidePair<boolean> {
 // The ruler and the playhead
 
 /** The ruler, and the timeline's one tab stop: Home and End here, the rest by the page's shortcuts. */
-function Ruler({ rulerRef, frameStore, frameCount, fps, layout, onScrub, X, hits }: {
+function Ruler({ rulerRef, frameStore, frameCount, fps, layout, onScrub, glides, X, hits }: {
   rulerRef: React.RefObject<HTMLDivElement | null>; frameStore: PlaybackFrameStore; frameCount: number; fps: number; layout: LaneLayout
-  onScrub: (frame: number) => void; X: (ms: number) => number
+  onScrub: (frame: number) => void; glides: boolean; X: (ms: number) => number
   /** The kills a search found, each a white tick; null while nothing is searched. */
   hits: readonly LaneKill[] | null
 }) {
@@ -143,7 +159,7 @@ function Ruler({ rulerRef, frameStore, frameCount, fps, layout, onScrub, X, hits
   return (
     <div ref={rulerRef} className="lanes-ruler" role="slider" tabIndex={0} aria-label="Match time" data-replay-timeline=""
       aria-valuemin={0} aria-valuemax={last} aria-valuenow={Math.round(frame)} aria-valuetext={clockText(frame / fps)}
-      title="Click or drag to seek"
+      title={`Click or drag to seek${glides ? '. Right-click, double-click or Shift+click to jump straight there' : ''}`}
       onKeyDown={(event) => {
         if (event.key === 'Home') { event.preventDefault(); onScrub(0) }
         else if (event.key === 'End') { event.preventDefault(); onScrub(last) }
@@ -169,8 +185,8 @@ const HitTicks = memo(function HitTicks({ hits, X, h }: { hits: readonly LaneKil
   return <>{hits.map((k) => <i key={k.key} data-hit="" style={{ position: 'absolute', left: X(k.ms) - 1, bottom: 0, width: 3, height: h, background: '#f0f0f0' }} />)}</>
 })
 
-/** The playhead: its line down the lanes and its handle with the clock on the ruler. */
-function Head({ frameStore, frameCount, fps, layout }: { frameStore: PlaybackFrameStore; frameCount: number; fps: number; layout: LaneLayout }) {
+/** The playhead: its line down the lanes and its handle with the clock on the ruler; a glide's ghost and speed (`GlideMarks`). */
+function Head({ frameStore, frameCount, fps, layout, glide }: { frameStore: PlaybackFrameStore; frameCount: number; fps: number; layout: LaneLayout; glide?: ScrubGlide }) {
   const frame = useFrame(frameStore)
   const { laneW, scale } = layout
   const u = (v: number) => Math.round(v * scale)
@@ -196,6 +212,7 @@ function Head({ frameStore, frameCount, fps, layout }: { frameStore: PlaybackFra
           {grip}
         </div>
       </div>
+      {glide && <GlideMarks glide={glide} pct={`${px}px`} at={(f) => fractionAtFrame(f, frameCount)} />}
     </div>
   )
 }

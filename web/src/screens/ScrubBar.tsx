@@ -75,14 +75,14 @@ export interface ScrubGlide {
 
 /** The ghost head at a glide's target and the speed badge over the head, each subscribed to its
  *  own store so the bar does not re-render with them. */
-function GlideMarks({ glide, frame, frameCount }: { glide: ScrubGlide; frame: number; frameCount: number }) {
+export function GlideMarks({ glide, pct, at }: { glide: ScrubGlide; pct: string; at: (frame: number) => number }) {
   const target = useFrame(glide.target)
   const rate = useFrame(glide.rate)
   const fast = Math.abs(rate) > 1.05 || rate < 0
   return (
     <>
-      {target >= 0 && <div className="bc-scrub-ghost" style={{ left: `${fractionAtFrame(target, frameCount) * 100}%` }} />}
-      {fast && <div className="bc-scrub-rate" style={{ left: `${fractionAtFrame(frame, frameCount) * 100}%` }}>{rateLabel(rate)}</div>}
+      {target >= 0 && <div className="bc-scrub-ghost" style={{ left: `${at(target) * 100}%` }} />}
+      {fast && <div className="bc-scrub-rate" style={{ left: pct }}>{rateLabel(rate)}</div>}
     </>
   )
 }
@@ -356,7 +356,7 @@ export function ScrubBar({ doc, frame, events, kinds = [], dead = [], rowInk, on
         })}
       </div>
       <div className="bc-scrub-head" style={{ left: pct }} />
-      {glide && <GlideMarks glide={glide} frame={frame} frameCount={doc.frameCount} />}
+      {glide && <GlideMarks glide={glide} pct={pct} at={(f) => fractionAtFrame(f, doc.frameCount)} />}
       <div className="bc-tl-tab" style={{ left: `clamp(40px, ${pct}, calc(100% - 40px))` }} aria-hidden="true">
         <span className="bc-tl-tab-grip" />
         <span>{clock}</span>

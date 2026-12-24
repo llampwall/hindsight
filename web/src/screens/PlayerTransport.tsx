@@ -643,7 +643,7 @@ export function PlayerTransport(props: PlayerTransportProps) {
         </div>
         {teamLanes ? (
           <TeamLanes doc={doc} frameStore={props.frameStore} teams={teamLanes} kills={kills ?? NO_KILLS} followed={viewpoint}
-            onFollow={props.onSetViewpoint} onScrub={props.onScrub} onScrubbingChange={props.onScrubbingChange} hitKeys={search.hitKeys} />
+            onFollow={props.onSetViewpoint} onScrub={props.onScrub} glide={props.glide} onScrubbingChange={props.onScrubbingChange} hitKeys={search.hitKeys} />
         ) : (<>
         <button type="button" className="bc-tl-plate" data-tl-menu="" aria-label={viewpoint ? `Followed player: ${followedName}` : 'Followed player: free camera'}
           aria-expanded={menu === 'pov'} title="Follow a player" onClick={() => toggleMenu('pov')}>
