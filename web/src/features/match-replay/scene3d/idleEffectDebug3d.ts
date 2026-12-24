@@ -27,7 +27,7 @@ import * as THREE from 'three'
 import { FP_SQUISH_DEFINE } from './fpDepth3d'
 import { r4 } from './levelEffectDebug3d'
 import { particleExposureShare, POOL_CAPACITY, type Pool } from './particleDraw3d'
-import { MAX_LIVE_PER_SYSTEM, type IdleSystem, type LiveParticle } from './weaponIdleEffects3dModel'
+import { MAX_LIVE_PER_SYSTEM, MAX_PER_SYSTEM, type IdleSystem, type LiveParticle } from './weaponIdleEffects3dModel'
 
 /** The most particles one idle row lists (the rest are counted in the row's `particles`). */
 export const IDLE_DEBUG_PARTICLES_MAX = 6
@@ -143,7 +143,7 @@ export function idleSkipped(s: IdleSystem, firstPerson: boolean, skipped: string
     particle: s.particle, cameraMode: s.cameraMode, view: firstPerson ? 'fp' : '3p', draw: s.render.model ? 'mesh' : 'sprite',
     mode: pool?.mode ?? null, skipped, poolExists: !!pool, squished: pool ? squishedOf(pool) : false,
     visible: pool ? pool.mesh.visible : null, showsThisFrame: pool ? pool.n > 0 && pool.ready : null, ready: pool?.ready ?? null,
-    drawn: 0, poolCount: pool?.n ?? 0, capacity: POOL_CAPACITY, alive: 0, perLoopCap: MAX_LIVE_PER_SYSTEM, liveCap: MAX_LIVE_PER_SYSTEM,
+    drawn: 0, poolCount: pool?.n ?? 0, capacity: POOL_CAPACITY, alive: 0, perLoopCap: MAX_PER_SYSTEM, liveCap: MAX_LIVE_PER_SYSTEM,
     k: r4(k), scaleA: r4(scales.scaleA), scaleB: r4(scales.scaleB), rootScale: 1, sizeScale: r4(s.sizeScale || 1),
     emitter: [0, 0, 0], cameraDistance: NaN, cameraOffset: 0, cameraOffsetTimesK: false, material: null, list: [],
   }
@@ -247,7 +247,7 @@ export function idleSystemDebug(
     poolCount: pool.n,
     capacity: POOL_CAPACITY,
     alive: particles.length,
-    perLoopCap: MAX_LIVE_PER_SYSTEM,
+    perLoopCap: MAX_PER_SYSTEM,
     liveCap: MAX_LIVE_PER_SYSTEM,
     k: r4(k),
     scaleA: r4(scales.scaleA),

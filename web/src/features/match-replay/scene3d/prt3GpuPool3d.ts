@@ -184,7 +184,7 @@ export class Prt3GpuPools {
       uP3Appearance: { value: pack.appearance }, uP3SizeScale: { value: pack.sizeScale },
       uP3Dir: { value: new THREE.Vector3(...pack.dir) }, uP3U: { value: new THREE.Vector3(...pack.perpU) }, uP3W: { value: new THREE.Vector3(...pack.perpW) },
       uP3Start: { value: new THREE.Vector3(...pack.start) }, uP3End: { value: new THREE.Vector3(...pack.end) }, uP3Axis: { value: new THREE.Vector3(...pack.axisScale) },
-      uP3Longest: { value: pack.longest }, uP3LoopN: { value: pack.per }, uP3GridC: { value: pack.gridC }, uP3GridN: { value: pack.gridN },
+      uP3Longest: { value: pack.longest }, uP3GridC: { value: pack.gridC }, uP3GridN: { value: pack.gridN },
       uP3Drag: { value: pack.drag },
     })
     material.vertexShader = prt3VertexSource()

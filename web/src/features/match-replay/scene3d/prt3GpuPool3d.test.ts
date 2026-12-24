@@ -63,7 +63,7 @@ describe('prt3GpuPool3d', () => {
     const once = new Prt3GpuPools(new THREE.Group(), 'level-effect', true).prepare('fx:0', system(), 0, new EffectFiles('/x'), 1, true)!
     expect(once.once).toBe(true)
     expect(pool.once).toBe(false)
-    expect(once.per).toBeGreaterThanOrEqual(once.pack.per)
+    expect(once.per).toBeGreaterThanOrEqual(64)
     pools.begin()
     expect(pools.play(pool, new THREE.Matrix4(), new THREE.Matrix4(), 10, 0, 5, 9.5)).toBe(true)
     expect(pool.data[23]).toBe(1)

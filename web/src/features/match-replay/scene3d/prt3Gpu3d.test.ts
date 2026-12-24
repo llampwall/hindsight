@@ -179,7 +179,7 @@ describe('prt3Gpu3d', () => {
     const pack = packPrt3(s, 1)
     const rows: string[] = []
     for (const t of [0.5, 1.7, 3.3, 7.9, 25.9, 60.1, 333.3]) {
-      const cpu = statsOf(simulateSystem(s, t, 7, 1, inputs, [], null, false, 4096).map((p) => ({ ...p, dir: [...p.dir] as [number, number, number] })))
+      const cpu = statsOf(simulateSystem(s, t, 7, 1, inputs, []).map((p) => ({ ...p, dir: [...p.dir] as [number, number, number] })))
       const f = prt3Frame(pack, t, 7, 1, inputs)!
       const gpu: LiveParticle[] = []
       for (let i = 0; i < prt3Instances(pack); i++) {
@@ -209,7 +209,7 @@ describe('prt3Gpu3d', () => {
     const cpu: LiveParticle[] = [], gpu: LiveParticle[] = []
     for (let seed = 0; seed < seeds; seed++) {
       const playSeed = 3 + 4096 * seed
-      for (const p of simulateSystem(s, 5 + age, playSeed, 1, inputs, [], 5, false, 4096)) cpu.push({ ...p, dir: [...p.dir] as [number, number, number] })
+      for (const p of simulateSystem(s, 5 + age, playSeed, 1, inputs, [], 5)) cpu.push({ ...p, dir: [...p.dir] as [number, number, number] })
       const f = prt3Frame(pack, 5 + age, playSeed, 1, inputs, 5)
       if (!f) continue
       expect(f).toMatchObject({ loop: 0, once: true })
