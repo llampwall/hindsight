@@ -232,9 +232,10 @@ let pending: Promise<void> | null = null
  * 18 each binding's comparisons (`SpecBind.cmp`: the ability slots' empty-state triggers), 19 the LB / RB
  * labels (the record's `buttons` and `buttonGlyphs`, the gamepad glyph atlas 1814877d served with its
  * frames), 20 a template's later instances as their own elements (ids "<screen>:<local>/<n>": the
- * Stalker's four chevrons; 11 on its own branch).
+ * Stalker's four chevrons; 11 on its own branch), 21 frame 0 of a multi-image bitmap read from its own
+ * resource (the MA40's contour and the Thruster were another frame's bytes).
  */
-export const RETICLE_SCREENS_VERSION = 20
+export const RETICLE_SCREENS_VERSION = 21
 /** How often an older file is fetched again while the HUD set rebuilds, and for how long at most. */
 const STALE_RETRY_MS = 5000
 const STALE_RETRY_LIMIT_MS = 15 * 60 * 1000

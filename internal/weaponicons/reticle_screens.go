@@ -502,12 +502,13 @@ func buildReticleScreens(ctx context.Context, ix *tagIndex, out string) (written
 // ability slots' empty-state triggers on State and NumberOfDeployments), 19 the LB / RB labels
 // (the layout record's Buttons and ButtonGlyphs, the gamepad glyph atlas 1814877d served with its
 // frames), 20 a template's later instances as their own elements (ids "<screen>:<local>/<n>": the
-// Stalker's four chevrons; 11 on its own branch); an older file (a file without it reads 0), or one
+// Stalker's four chevrons; 11 on its own branch), 21 frame 0 of a multi-image bitmap from its own resource (the MA40's
+// contour, the Thruster; writeScreenBitmap); an older file (a file without it reads 0), or one
 // whose layout record came from another solver
 // revision (himap.CuiLayoutSolverRevision), is rebuilt once. The viewer's RETICLE_SCREENS_VERSION
 // (web reticleScreens.ts) must equal it: a page that receives an older file fetches it again until
 // the rebuilt one arrives.
-const ReticleScreensVersion = 20
+const ReticleScreensVersion = 21
 
 // hudScreens are the player HUD's screens served whole in Hud: the shield bar screen `cusc 9299c419`
 // (its data context `shieldbardc`; infinite-library docs/research/hud-shield-screen.md), and the
