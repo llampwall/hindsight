@@ -341,7 +341,8 @@ describe('the divider @0958ad (vectorline, angle 90, length 80, both end opaciti
 })
 
 describe('the ability slots\' type-list dashes (@37bdf7 under the list item @badfb6)', () => {
-  // A dash: a light fill about 27 x 3.6 at the slot's bottom (the rim @690803 under it is black).
+  // A dash: a light fill in a 27 x 3.6 box at the slot's bottom (corners on the box's ellipse at 45 degrees,
+  // so about 19 wide; the rim @690803 under it is black).
   const dashes = (grenade: boolean, equipment: boolean) => {
     const slot = (filled: boolean, sprite: number) => (filled ? { filled: true, sprite, count: 1 } : { filled: false, sprite: null, count: null })
     const out = cornerPrims(layout, cornerState({ slots: { grenade: slot(grenade, 0), equipment: slot(equipment, 1) } }), 'static')
@@ -349,7 +350,7 @@ describe('the ability slots\' type-list dashes (@37bdf7 under the list item @bad
       if (p.kind !== 'fill' || p.fade || p.rgba[2] < 0.3) return false
       const xs = p.pts.filter((_, i) => i % 2 === 0), ys = p.pts.filter((_, i) => i % 2 === 1)
       const w = Math.max(...xs) - Math.min(...xs), h = Math.max(...ys) - Math.min(...ys)
-      return w > 20 && w < 32 && h < 6
+      return w > 10 && w < 32 && h < 6
     })
     return { fills: fills.map((p) => Math.round(Math.min(...p.pts.filter((_, i) => i % 2 === 0)))).sort((a, b) => a - b), out }
   }
