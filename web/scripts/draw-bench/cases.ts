@@ -75,13 +75,22 @@ export function makeCases(renderer: THREE.WebGLRenderer): Cases {
   const sparse = (withIt: boolean) => new THREE.ShaderMaterial({ uniforms: withIt ? { uBase: { value: 3 }, uExtra: { value: 7 } } : { uBase: { value: 2 } }, vertexShader: 'void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }', fragmentShader: 'uniform float uBase; uniform float uExtra; void main() { gl_FragColor = vec4(uBase, uExtra, 0.0, 1.0); }' })
   const full = sparse(true)
   add(new THREE.Mesh(box(), sparse(false))); add(new THREE.Mesh(box(), full))
+  // One still material before and after another on the same units, then before and after a hook that draws elsewhere.
+  for (const k of [4, 0, 4]) add(new THREE.Mesh(box(), pair[k]))
+  const between = add(new THREE.Mesh(box(), pair[0])) as THREE.Mesh
+  between.onBeforeRender = mirror.onBeforeRender
+  add(new THREE.Mesh(box(), pair[4]))
+  const direct = add(new THREE.Mesh(box(), pair[4])) as THREE.Mesh
+  direct.onBeforeRender = mirror.onBeforeRender
   for (const m of order) { m.castShadow = order.indexOf(m) % 2 === 0; m.receiveShadow = order.indexOf(m) % 3 === 0 }
   const spare = tex(), extra = new THREE.PointLight(0xff0000, 1)
   const changes: (() => void)[] = [
     () => {}, () => { late.geometry.setDrawRange(0, 12) }, () => { plain.color.set(0xff0000); pair[0].roughness = 0.3 }, () => { uAtlas.value = spare }, () => { uAtlas.value = null },
     () => { meshes[1].geometry = box() }, () => { meshes[2].material = pair[1] }, () => { inst[1].instanceMatrix = inst[0].instanceMatrix.clone() }, () => { inst[2].count = 1 },
     () => { pair[3].map = null; pair[3].needsUpdate = true }, () => { groups.geometry.index!.setX(0, 5); groups.geometry.index!.needsUpdate = true }, () => { scene.add(extra) }, () => { extra.intensity = 3 }, () => { scene.remove(extra) },
-    () => { meshes[0].receiveShadow = !meshes[0].receiveShadow }, () => { (scene.fog as THREE.Fog).far = 50 }, () => { renderer.toneMappingExposure = 2 }, () => { plain.side = THREE.BackSide; plain.depthWrite = false },
+    () => { meshes[0].receiveShadow = !meshes[0].receiveShadow }, () => { (scene.fog as THREE.Fog).far = 50 }, () => { (scene.fog as THREE.Fog).far = 60 }, () => { (scene.fog as THREE.Fog).color.set(0x445566) }, () => { renderer.toneMappingExposure = 2 }, () => { plain.side = THREE.BackSide; plain.depthWrite = false },
+    // A still material's own texture: its picture changed, then freed and made again.
+    () => { pair[4].map!.needsUpdate = true }, () => { pair[4].map!.dispose() }, () => {},
     () => { meshes[3].geometry.setAttribute('uv', box().attributes.uv) }, () => { meshes[4].geometry.dispose() }, () => { pair[4].dispose() }, () => { late.visible = false }, () => { late.visible = true; scene.fog = null },
     () => { spare.needsUpdate = true; uAtlas.value = spare },
   ]

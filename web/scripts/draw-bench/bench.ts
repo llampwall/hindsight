@@ -50,11 +50,11 @@ if (!process.argv.includes('--check')) { timing(false, 600); timing(true, 480); 
  * The picture check: the same frames through three alone and through our path, each on a context of its
  * own, comparing all the card holds at every draw. The mesh ids differ between the two, nothing else may.
  */
-function picture(name: string, frames: number, make: (r: THREE.WebGLRenderer) => (frame: number) => void): number {
+function picture(name: string, make: (r: THREE.WebGLRenderer) => { frames: number; step: (frame: number) => void }): number {
   const run = (flat: boolean) => {
     const { renderer: r, stub: s } = makeRenderer()
     const card = new CardState(s.samplers)
-    const step = make(r)
+    const { step, frames } = make(r)
     const stats = (r as unknown as { __it3dFlat: { flat: number; why: Record<string, number> } }).__it3dFlat
     let taken = 0
     const out: string[][] = []
@@ -78,7 +78,7 @@ function picture(name: string, frames: number, make: (r: THREE.WebGLRenderer) =>
   console.log(`picture check, ${name}: ${a.out.flat().length} draws, ${bad} differ; last renders ours ${c.taken}, three's by reason ${JSON.stringify(c.why)}`)
   return bad
 }
-const wrong = picture('the fight', 6, (r) => { const s = makeScene(); return (f) => { s.tick(f); s.draw(r) } }) + picture('hard cases', 50, (r) => { const s = makeCases(r); return (f) => s.step(r, f) })
+const wrong = picture('the fight', (r) => { const s = makeScene(); return { frames: 6, step: (f) => { s.tick(f); s.draw(r) } } }) + picture('hard cases', (r) => { const s = makeCases(r); return { frames: s.frames, step: (f) => s.step(r, f) } })
 /** A material marked still that moves all the same: put right within its turn, named, and never taken as still again. */
 function brokenPromise(): number {
   const { renderer: r, stub: s } = makeRenderer()

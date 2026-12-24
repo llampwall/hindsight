@@ -36,6 +36,8 @@ export interface FlatDrawStats {
   why: Record<string, number>
   /** Materials taken as still whose values moved, by material and uniform (every material under `verify`). */
   moved: Record<string, number>
+  /** How often a still material's list of textures was made again because one of them was uploaded anew or disposed. */
+  repins: number
   patched: boolean
   reset(): void
 }
@@ -180,6 +182,15 @@ class MatState {
   restBox: UniformBox[] = []
   /** The textures those were when kept: one swapped without a new version breaks the promise too. */
   restWas: unknown[] = []
+  /** Its own plain textures, as numbers: the unit, the texture's own number (`PINNED`), and what binds it. Good while `pinAt` is `textureMoves`. */
+  pinAt = -1
+  pinUnit: Int32Array = NONE
+  pinId: Int32Array = NONE
+  pinTarget: Int32Array = NONE
+  pinGl: WebGLTexture[] = []
+  pinSlot: Slot[] = []
+  pinBox: UniformBox[] = []
+  pinWas: unknown[] = []
   readonly material: THREE.Material
   readonly prog: ProgState
   readonly uniforms: Boxes
@@ -311,6 +322,16 @@ interface Totalled { drawnTotal?: number }
 const TEXPROPS = Symbol('flatDrawTexture')
 type KeptTexture = THREE.Texture & { [TEXPROPS]?: { __version?: number; __webglTexture?: WebGLTexture } | null }
 type Marked = THREE.Object3D & { [RECS]?: Rec[] }
+/** A texture on some still material's list carries a number; `textureMoves` counts the uploads asked for and disposals of those alone. */
+const PINNED = Symbol('flatDrawPinned')
+type PinnedTexture = KeptTexture & { [PINNED]?: number }
+let textureMoves = 0
+let pins = 0
+const askUpload = Object.getOwnPropertyDescriptor(THREE.Texture.prototype, 'needsUpdate')!.set!
+Object.defineProperty(THREE.Texture.prototype, 'needsUpdate', {
+  configurable: true,
+  set(this: PinnedTexture, on: boolean) { askUpload.call(this, on); if (on && this[PINNED] !== undefined) textureMoves++ },
+})
 const F32M3 = new Float32Array(9)
 const F32M4 = new Float32Array(16)
 const _pos = new THREE.Vector3()
@@ -323,7 +344,7 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
   const r = renderer as THREE.WebGLRenderer & { __it3dInternals?: Internals; __it3dFlat?: FlatDrawStats }
   if (r.__it3dFlat) return r.__it3dFlat
   const internals = r.__it3dInternals ?? null
-  const stats: FlatDrawStats = { flat: 0, three: 0, why: {}, moved: {}, patched: internals !== null, reset() { stats.why = {}; stats.moved = {} } }
+  const stats: FlatDrawStats = { flat: 0, three: 0, why: {}, moved: {}, repins: 0, patched: internals !== null, reset() { stats.why = {}; stats.moved = {}; stats.repins = 0 } }
   r.__it3dFlat = stats
   if (typeof window !== 'undefined') window.__it3dFlatDraw = stats
   if (internals === null) return stats
@@ -369,6 +390,9 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
   // What this path last bound to each unit, good only until three or a render hook touches one.
   const unitTexture: (THREE.Texture | null)[] = new Array<THREE.Texture | null>(32).fill(null)
   const unitVersion = new Int32Array(32)
+  /** The same for a still material's textures, by number; 0 where something else was bound. */
+  const unitPin = new Int32Array(32)
+  const forgetUnits = (): void => { unitTexture.fill(null); unitPin.fill(0) }
 
   /** The instance matrices a vertex array was last pointed at: instanced meshes of one geometry share the array. */
   const vaoOf = new WeakMap<WebGLVertexArrayObject, unknown>()
@@ -446,7 +470,11 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
     if (tex.isRenderTargetTexture || (tex as unknown as THREE.VideoTexture).isVideoTexture === true) return (tex[TEXPROPS] = null)
     const own = props.get(tex) as { __version?: number }
     if (own.__version === undefined) return null
-    const gone = () => { tex.removeEventListener('dispose', gone); tex[TEXPROPS] = undefined }
+    const gone = () => {
+      tex.removeEventListener('dispose', gone)
+      tex[TEXPROPS] = undefined
+      if ((tex as PinnedTexture)[PINNED] !== undefined) { (tex as PinnedTexture)[PINNED] = undefined; textureMoves++ }
+    }
     tex.addEventListener('dispose', gone)
     return (tex[TEXPROPS] = own)
   }
@@ -454,6 +482,7 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
   const bind = (how: number, t: THREE.Texture | null | undefined, unit: number): void => {
     const tex = t || (how === 0 ? empty2d : how === 1 ? emptyArray : how === 2 ? empty3d : emptyCube)
     if (unitTexture[unit] === tex && unitVersion[unit] === tex.version && (tex as THREE.VideoTexture).isVideoTexture !== true) return
+    unitPin[unit] = 0
     const known = texProps(tex as KeptTexture)
     if (known !== null && known.__version === tex.version) {
       bindTexture(TARGETS[how], known.__webglTexture, 0x84c0 + unit)
@@ -469,13 +498,40 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
     unitVersion[unit] = tex.version
   }
 
+  /** pinnable: three's record of the texture in a still material's slot when its number may stand for it: one plain texture, uploaded as it is now. */
+  const pinnable = (s: Slot, box: UniformBox): { __webglTexture?: WebGLTexture } | null => {
+    if (s.kind !== TEX || s.count !== 1 || s.entry.size !== undefined || FOLLOWED.has(s.id) || !box.value) return null
+    const tex = box.value as KeptTexture
+    const known = texProps(tex)
+    return known !== null && known.__version === tex.version && known.__webglTexture !== undefined ? known : null
+  }
+
+  /** pin: the numbers of a still material's plain textures, all of them bound a moment ago; false when one can no longer stand by its number. */
+  const pin = (ms: MatState): boolean => {
+    const n = ms.pinSlot.length
+    ms.pinAt = -1
+    ms.pinUnit = new Int32Array(n); ms.pinId = new Int32Array(n); ms.pinTarget = new Int32Array(n); ms.pinGl = []
+    ms.pinWas = ms.pinBox.map((b) => b.value)
+    for (let i = 0; i < n; i++) {
+      const known = pinnable(ms.pinSlot[i], ms.pinBox[i])
+      if (known === null) return false
+      ms.pinUnit[i] = ms.pinSlot[i].unit
+      ms.pinTarget[i] = TARGETS[ms.pinSlot[i].bind]
+      ms.pinId[i] = (ms.pinBox[i].value as PinnedTexture)[PINNED] ??= ++pins
+      ms.pinGl.push(known.__webglTexture!)
+    }
+    ms.pinAt = textureMoves
+    return true
+  }
+
   /** keep: a still material's own numbers read once, in the order of the program's flat table. */
   const keep = (ms: MatState): void => {
     const held = ms.prog.held
     let n = 0
-    ms.rest = []; ms.restBox = []
+    ms.rest = []; ms.restBox = []; ms.pinSlot = []; ms.pinBox = []
     const kept = (s: Slot) => s.kind !== TEX && s.kind !== OTHER && !FOLLOWED.has(s.id)
-    ms.own.forEach((s, i) => { if (kept(s)) n += FLOATS[s.kind]; else { ms.rest.push(s); ms.restBox.push(ms.ownBox[i]) } })
+    ms.own.forEach((s, i) => { if (kept(s)) n += FLOATS[s.kind]; else if (pinnable(s, ms.ownBox[i]) !== null) { ms.pinSlot.push(s); ms.pinBox.push(ms.ownBox[i]) } else { ms.rest.push(s); ms.restBox.push(ms.ownBox[i]) } })
+    pin(ms)
     ms.kept = new Float64Array(n); ms.keptAt = new Int32Array(n); ms.keptSlot = new Int32Array(n)
     let k = 0
     // Sent a moment ago, so the program holds exactly this material's values.
@@ -506,6 +562,21 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
       k += n - 1
     }
     for (let i = 0, l = ms.rest.length; i < l; i++) send(ms.rest[i], held, ms.restBox[i].value)
+    if (ms.pinAt !== textureMoves) {
+      // One of the pinned textures somewhere was changed or freed: through three once, then numbered again.
+      stats.repins++
+      for (let i = 0, l = ms.pinSlot.length; i < l; i++) send(ms.pinSlot[i], held, ms.pinBox[i].value)
+      if (!pin(ms)) ms.kept = null
+      return
+    }
+    const units = ms.pinUnit, ids = ms.pinId
+    for (let i = 0, l = ids.length; i < l; i++) {
+      const u = units[i]
+      if (unitPin[u] === ids[i]) continue
+      bindTexture(ms.pinTarget[i], ms.pinGl[i], 0x84c0 + u)
+      unitPin[u] = ids[i]
+      unitTexture[u] = null
+    }
   }
 
   /** verifyStill: a kept material read again in full: any number that moved is used, named in `stats.moved`, and the material no longer taken as still. */
@@ -518,6 +589,7 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
     }
     ms.own.forEach((s, i) => send(s, held, ms.ownBox[i].value))
     ms.rest.forEach((s, i) => { if (ms.restWas[i] !== undefined && ms.restWas[i] !== ms.restBox[i].value) moved(s) })
+    ms.pinSlot.forEach((s, i) => { if (ms.pinWas[i] !== ms.pinBox[i].value) moved(s) })
     for (let k = 0; k < kept.length; k++) if (!Object.is(held[ms.keptAt[k]], kept[k])) moved(ms.own[ms.keptSlot[k]])
     // Three's own values (its color, roughness) while no second material shares the program: followed with the
     // shared ones, but written from the material's fields only here.
@@ -603,7 +675,7 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
     const { start, count } = span
 
     // A render hook ran just before this draw: it may have bound textures or drawn.
-    if (after || seenTouches !== touches || !quiet(object.onBeforeRender) || !quiet(material.onBeforeRender)) { unitTexture.fill(null); hooks++; seenTouches = touches }
+    if (after || seenTouches !== touches || !quiet(object.onBeforeRender) || !quiet(material.onBeforeRender)) { forgetUnits(); hooks++; seenTouches = touches }
     after = object.onAfterRender !== plainAfter && (object.onAfterRender as { [PURE]?: true })[PURE] !== true
     if (internals.clippingEnabled) {
       internals.clipping.setState(material, camera, false)
@@ -752,7 +824,7 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
   const inner = renderer.renderBufferDirect
   let depth = 0
   let flat = 0, byThree = 0
-  const newEpoch = (camera: THREE.Camera | null) => { epoch++; epochCamera = camera; boundMaterial = -1; unitTexture.fill(null) }
+  const newEpoch = (camera: THREE.Camera | null) => { epoch++; epochCamera = camera; boundMaterial = -1; forgetUnits() }
 
   renderer.renderBufferDirect = function (this: THREE.WebGLRenderer, camera, scene, geometry, material, object, group) {
     if (!flatDrawState.on) {
@@ -775,7 +847,7 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
     after = object.onAfterRender !== plainAfter && (object.onAfterRender as { [PURE]?: true })[PURE] !== true
     inner.call(this, camera, scene, geometry, material, object, group)
     boundMaterial = material.id
-    unitTexture.fill(null)
+    forgetUnits()
     // Three wrote its own look at the fog into the material's uniforms.
     const drawn = mats.get(material)
     if (drawn !== undefined) for (const x of drawn) x.fog = -1
