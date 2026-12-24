@@ -64,13 +64,12 @@ const sideOf = (ally: boolean | null): ScoreObjectiveOwnership => (ally === null
 /**
  * scoreBarObjectivesAt: the icons above the bar at `frame`. Flags first (a film with flag carries),
  * else the lettered zones that have a state at the frame. `ofTeam` places a team on the viewpoint's
- * side; `allyOnLeft` is the bar's own arrangement.
+ * side, and a flag stands over its team's side of the bar: the viewpoint's own on the left.
  */
 export function scoreBarObjectivesAt(
   doc: Pick<ReplayDocumentReady, 'flagCarries' | 'zoneStates'> & Partial<Pick<ReplayDocumentReady, 'mapObjectives'>>,
   frame: number,
   ofTeam: (team: number) => boolean | null,
-  allyOnLeft: boolean,
   gaugeHoldFrames = 0,
 ): ScoreBarObjective[] {
   const flags = doc.flagCarries ?? []
@@ -79,7 +78,7 @@ export function scoreBarObjectivesAt(
     for (const f of flags) {
       const ownership = sideOf(ofTeam(f.team))
       if (ownership === 'neutral') continue
-      const left = (ownership === 'friendly') === allyOnLeft
+      const left = ownership === 'friendly'
       out.push({ kind: 'flag', glyph: 'flag', ownership, dx: left ? -SCORE_OBJECTIVE_PITCH : SCORE_OBJECTIVE_PITCH, flagState: flagSpanAt(f, frame)?.state ?? null })
     }
     return out

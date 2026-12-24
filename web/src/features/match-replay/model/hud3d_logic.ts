@@ -1001,16 +1001,15 @@ export function readKillFeed(source: ReturnType<typeof prepareHud>, frame: numbe
       killer: source.allegiance.ofXuid(kill.xuid), victim: source.allegiance.ofXuid(kill.victimXuid) }))
 }
 
-/** The LEFT team of the 3D banner: the game sorts by team identifier, the smallest on
- * the left. Unknown or equal: the ally team stays on the left. */
-export function allyOnLeft(allyId: number | null | undefined, enemyId: number | null | undefined): boolean {
-  if (allyId == null || enemyId == null) return true
-  return allyId <= enemyId
-}
-
-/** The reading of the 3D HUD score banner: the two camps, and which camp sits on the left. */
-export function readScoreHud(source: ReturnType<typeof prepareHud>, frame: number): (ScoreBannerReading & { allyOnLeft: boolean }) | null {
-  const reading = readScoreBanner(source.score, source.allegiance, frame, source.doc.roundClock)
-  if (!reading) return null
-  return { ...reading, allyOnLeft: allyOnLeft(reading.ally.teamId, reading.enemy.teamId) }
+/**
+ * The reading of the 3D HUD score banner: the watched player's team (`ally`) and the other one.
+ *
+ * WHICH SIDE: the watched player's own team is always on the LEFT, whatever its team id, as in live
+ * play. CONFIRMED: the game's score bar screen (cusc 7342a592) binds its left bar to the property
+ * `LocalTeam` and its right bar to `OpposingTeam01`, and live first-person footage shows Cobra
+ * (team 1) on the left for a Cobra player. The game's Theater differs: its footage keeps Eagle
+ * (team 0) on the left even when the followed player is Cobra.
+ */
+export function readScoreHud(source: ReturnType<typeof prepareHud>, frame: number): ScoreBannerReading | null {
+  return readScoreBanner(source.score, source.allegiance, frame, source.doc.roundClock)
 }

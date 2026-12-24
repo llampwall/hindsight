@@ -286,7 +286,7 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
       paintScoreBarScreen(ctx, scoreSideOf(sides.left, image), scoreSideOf(sides.right, image), formatClock(clockMs), w, h, dpr, paintWarpedCpu)
       if (drawRecorder.on) for (const side of [sides.left, sides.right]) if (side) drawRecorder.mark(ledgerId.score(side.teamId, side.score), 'exportHud/score')
       if (score && scoreObjectives) {
-        const objectives = scoreBarObjectivesAt(doc, Math.floor(frame), source.allegiance.ofTeam, score.allyOnLeft, msToFrames(ZONE_GAUGE_HOLD_MS, doc))
+        const objectives = scoreBarObjectivesAt(doc, Math.floor(frame), source.allegiance.ofTeam, msToFrames(ZONE_GAUGE_HOLD_MS, doc))
         paintScoreObjectivesScreen(ctx, scoreObjectivePaints(objectives), w, h, dpr, paintWarpedCpu)
       }
       ctx.restore()
