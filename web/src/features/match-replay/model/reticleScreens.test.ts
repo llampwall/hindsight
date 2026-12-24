@@ -959,25 +959,35 @@ describe('discs and repeated template instances', () => {
   const weaponOf = (screen: string, spec: SpecPart) => ({ weap: '', screen, aimAssistPixels: [0, 0] as [number, number], bloomPixels: [0, 0] as [number, number], autoaimAngle: 0, errorAngle: null, uiFlags: 0, spec })
   const strokes = (prims: ReticlePrim[]) => prims.filter((p): p is Extract<ReticlePrim, { kind: 'stroke' }> => p.kind === 'stroke')
 
-  // The Shock Rifle's center dot (cusc 27000c0d, #536bab00): an arc 4 x 4, stroke 4 inside, so the
-  // stroke runs from radius -2 to 2: a disc of radius 2. Its centerline was radius 0 and drew nothing.
-  it('a full circle whose inside stroke reaches past its center draws as a disc from the center out', () => {
+  // The Shock Rifle's center dot (cusc 27000c0d, #536bab00): an arc 4 x 4, stroke 4 at alignment 1,
+  // which the exe centers on the edge (0x14384ba78: 0 inside, 1 centered, 2 outside), so the stroke
+  // runs from radius 0 to 4: a disc of radius 4.
+  it('a stroke lies inside, on or outside the edge by its alignment, and a dot\'s reaches the center', () => {
     const dot = { id: '27000c0d:4d701f78a62570bd', order: 0, type: 'vectorarcwidget', name: '#536bab00', screen: '27000c0d', r: { prop_height: 4, prop_width: 4, prop_horizontal_alignment: 0.5, prop_vertical_alignment: 0.5, prop_margin_bottom: 0, prop_margin_left: 0, prop_margin_right: 0, prop_margin_top: 0, prop_visible: 1, segmentcount: 60, strokealignment: 1, strokethickness: 4 } }
     setReticleScreens({ template: empty, weapons: { shock: weaponOf('27000c0d', { ...empty, nodes: [dot] }) } })
     const [s] = strokes(reticlePrims(reticleScreenOf('shock')!, { aimCone: 40, bloomCone: 0 }))
-    expect(s.ring).toMatchObject({ inner: 0, outer: 2 })
-    expect(s.width).toBe(2)
+    expect(s.ring).toMatchObject({ inner: 0, outer: 4 })
+    expect(s.width).toBe(4)
     const radii: number[] = []
     for (let i = 0; i < s.pts.length; i += 2) radii.push(Math.hypot(s.pts[i], s.pts[i + 1]))
-    expect(Math.min(...radii)).toBeCloseTo(1)
-    expect(Math.max(...radii)).toBeCloseTo(1)
-    expect(ringFade(s.ring!)).toEqual([0, 0, 1.5, 2.5])
-    // A ring with a real inner edge is unchanged: 40 x 40, stroke 4 inside, 16 to 20.
-    setReticleScreens({ template: empty, weapons: { shock: weaponOf('27000c0d', { ...empty, nodes: [{ ...dot, r: { ...dot.r, prop_width: 40, prop_height: 40 } }] }) } })
-    const [ring] = strokes(reticlePrims(reticleScreenOf('shock')!, { aimCone: 40, bloomCone: 0 }))
-    expect(ring.ring).toMatchObject({ inner: 16, outer: 20 })
-    expect(ring.width).toBe(4)
-    expect(ringFade(ring.ring!)).toEqual([15.5, 16.5, 19.5, 20.5])
+    expect(Math.min(...radii)).toBeCloseTo(2)
+    expect(Math.max(...radii)).toBeCloseTo(2)
+    expect(ringFade(s.ring!)).toEqual([0, 0, 3.5, 4.5])
+    // A ring of 40 x 40, stroke 4: alignment 0 inside (16 to 20), 1 or none centered (18 to 22), 2 outside (20 to 24).
+    const ringAt = (strokealignment?: number) => {
+      const r: Record<string, number> = { ...dot.r, prop_width: 40, prop_height: 40 }
+      if (strokealignment === undefined) delete r.strokealignment
+      else r.strokealignment = strokealignment
+      setReticleScreens({ template: empty, weapons: { shock: weaponOf('27000c0d', { ...empty, nodes: [{ ...dot, r }] }) } })
+      const [ring] = strokes(reticlePrims(reticleScreenOf('shock')!, { aimCone: 40, bloomCone: 0 }))
+      expect(ring.width).toBe(4)
+      return [ring.ring!.inner, ring.ring!.outer]
+    }
+    expect(ringAt(0)).toEqual([16, 20])
+    expect(ringAt(1)).toEqual([18, 22])
+    expect(ringAt()).toEqual([18, 22])
+    expect(ringAt(2)).toEqual([20, 24])
+    expect(ringFade({ m: [1, 0, 0, 1, 0, 0], x: 20, y: 20, inner: 16, outer: 20 })).toEqual([15.5, 16.5, 19.5, 20.5])
   })
 
   // The Stalker Rifle's hip screen 98d726d4 places the chevron screen bf243f01 four times (format 11

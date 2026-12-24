@@ -1284,11 +1284,17 @@ function arcPrims(out: ReticlePrim[], real: Real, color: Color, id: string, m: M
   }
   const own = real(id, 'strokethickness', 0)
   if (own * scaleOf(m) > 0) {
-    const align = real(id, 'strokealignment', 0)
-    let grow = align === 2 ? own / 2 : align === 1 ? -own / 2 : 0
-    // A full circle whose stroke reaches past its center is a disc, its inner edge the center: the
-    // Shock Rifle's dot #536bab00 (4 x 4, stroke 4 inside) runs from radius -2 to 2. Stroked along its
-    // centerline (radius 0) it drew nothing; the stroke kept is the part from the center out.
+    // The stroke against the ellipse (CONFIRMED, HaloInfinite.exe): `strokealignment` (+0x8c0, getter
+    // 0x14152c840, setter 0x141581d70: 0 to 2) picks a pair from .rdata 0x14384ba78, (-1, 0), (-0.5,
+    // 0.5), (0, 1), by which the arc build 0x141582f90 (0x141583204..0x1415835b6) puts the stroke's
+    // edges at radius + thickness x each: 0 inside, 1 centered on the edge, 2 outside. The arc's
+    // constructor 0x141582a60 sets it to 1 (0x141582cf1), so a screen that sets none is centered.
+    const align = real(id, 'strokealignment', 1)
+    let grow = align === 2 ? own / 2 : align === 0 ? -own / 2 : 0
+    // A full circle whose stroke reaches past its center is a disc, its inner edge the center; stroked
+    // along a centerline of radius 0 or less it drew nothing, so the stroke kept is the part from the
+    // center out. The Shock Rifle's dot #536bab00 (4 x 4, stroke 4, alignment 1) reaches just to it:
+    // a disc of radius 4.
     let stroke = own
     if (full && w === h && w / 2 + grow - own / 2 < 0) {
       stroke = w / 2 + grow + own / 2
