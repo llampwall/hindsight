@@ -116,6 +116,7 @@ export function batchedSibling(source: THREE.BatchedMesh, material: THREE.Materi
   // Read through, like the list's length: a map batch answers the main scene pass with its culled counts (`mapCull3d`).
   Object.defineProperty(mesh, '_multiDrawCounts', { get: () => from._multiDrawCounts, set: () => {}, configurable: true })
   Object.defineProperty(mesh, '_multiDrawCount', { get: () => from._multiDrawCount, set: () => {}, configurable: true })
+  Object.defineProperty(mesh, 'drawnTotal', { get: () => (source as { drawnTotal?: number }).drawnTotal, configurable: true })
   Object.defineProperty(mesh, '_multiDrawInstances', { get: () => from._multiDrawInstances, set: () => {}, configurable: true })
   if (source.boundingSphere === null) source.computeBoundingSphere()
   if (source.boundingBox === null) source.computeBoundingBox()

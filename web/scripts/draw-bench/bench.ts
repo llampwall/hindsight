@@ -36,7 +36,7 @@ function timing(cold: boolean, frames: number, only = ''): void {
     if (cold) for (let i = 0; i < elsewhere.length; i += 8) walked += elsewhere[i]
     stub.reset()
     const t = performance.now()
-    renderer.render(b.scene, b.camera)
+    b.draw(renderer)
     const ms = performance.now() - t
     if (f > frames / 3 && f % 20 > 5) { spent[arm].push(ms); calls[arm] = stub.calls() }
   }
@@ -78,7 +78,7 @@ function picture(name: string, frames: number, make: (r: THREE.WebGLRenderer) =>
   console.log(`picture check, ${name}: ${a.out.flat().length} draws, ${bad} differ; last renders ours ${c.taken}, three's by reason ${JSON.stringify(c.why)}`)
   return bad
 }
-const wrong = picture('the fight', 6, (r) => { const s = makeScene(); return (f) => { s.tick(f); r.render(s.scene, s.camera) } }) + picture('hard cases', 50, (r) => { const s = makeCases(r); return (f) => s.step(r, f) })
+const wrong = picture('the fight', 6, (r) => { const s = makeScene(); return (f) => { s.tick(f); s.draw(r) } }) + picture('hard cases', 50, (r) => { const s = makeCases(r); return (f) => s.step(r, f) })
 /** A material marked still that moves all the same: put right within its turn, named, and never taken as still again. */
 function brokenPromise(): number {
   const { renderer: r, stub: s } = makeRenderer()

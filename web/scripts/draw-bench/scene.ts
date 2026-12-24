@@ -2,17 +2,24 @@
 /**
  * scene.ts: a scene shaped like the Live Fire fight's scene pass (the census of 2026-12-22: 249 draws,
  * 185 materials, 50 programs; BatchedMesh 92, Mesh, SkinnedMesh, InstancedMesh, 36 depth-prepass draws of
- * one shared program), under a tree of thousands of hidden objects and bones. The lit materials carry a
+ * one shared program; the map's own batches hold hundreds of placed objects each, cut by the depth test's
+ * flags, and share their lists with their prepass), under a tree of thousands of hidden objects and bones. The lit materials carry a
  * graft like the map's own: many uniform objects shared by every material, and some of their own.
  */
 import * as THREE from 'three'
 
+import { batchedSibling } from '../../src/features/match-replay/scene3d/depthPrepass3d'
 import { markStill } from '../../src/features/match-replay/scene3d/flatDraw3d'
+import { LevelBatch } from '../../src/features/match-replay/scene3d/levelBatch3d'
+import { mapCullState, registerCullBatch, withMainScenePass } from '../../src/features/match-replay/scene3d/mapCull3d'
 
-export interface BenchScene { scene: THREE.Scene; camera: THREE.PerspectiveCamera; tick(frame: number): void; draws: number }
+export interface BenchScene { scene: THREE.Scene; camera: THREE.PerspectiveCamera; tick(frame: number): void; draw(renderer: THREE.WebGLRenderer): void; draws: number }
 
 const SHARED = 60
 const OWN = 12
+/** The map's own batches, and the placed objects of each (Live Fire's scene pass lists about 28,600 entries, 2026-12). */
+const LEVELLED = 18
+const PLACED = 800
 
 function rng(seed: number): () => number {
   return () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296 }
@@ -62,22 +69,30 @@ export function makeScene(): BenchScene {
   scene.add(root)
   // The still parts of the world: their matrices are made once.
   const still = (o: THREE.Object3D) => { place(o); o.matrixAutoUpdate = false; root.add(o) }
+  const depth = new THREE.MeshBasicMaterial({ colorWrite: false })
   for (let i = 0; i < 92; i++) {
     const g = geometry()
-    const b = new THREE.BatchedMesh(24, 64, 128, lit(i % 14))
+    const map = i < LEVELLED
+    const placed = map ? PLACED : 20
+    const b = map ? new LevelBatch(placed, 64, 128, lit(i % 14)) : new THREE.BatchedMesh(24, 64, 128, lit(i % 14))
     const id = b.addGeometry(g)
-    for (let k = 0; k < 20; k++) b.setMatrixAt(b.addInstance(id), new THREE.Matrix4().makeTranslation(k, 0, 0))
+    for (let k = 0; k < placed; k++) b.setMatrixAt(b.addInstance(id), new THREE.Matrix4().makeTranslation(k, 0, 0))
     b.sortObjects = false
     b.perObjectFrustumCulled = false
-    // three r170 reads colorTexture, which it never sets, and works the program out again every draw; the app sets it.
-    ;(b as unknown as { colorTexture: null }).colorTexture = null
     still(b)
+    if (!map) continue
+    const keys = Array.from({ length: placed }, (_, k) => `${i}#${k}`)
+    ;(b as LevelBatch).cullUnitOf = registerCullBatch(b as LevelBatch, 'bench', { keys, triangles: new Uint32Array(placed).fill(12), boxes: new Float32Array(placed * 6) })
+    const first = batchedSibling(b, depth)
+    first.renderOrder = -1
+    first.position.copy(b.position); first.updateMatrix(); first.matrixAutoUpdate = false
+    first.sortObjects = false; first.perObjectFrustumCulled = false
+    root.add(first)
   }
   for (let i = 0; i < 44; i++) still(new THREE.Mesh(geometry(), lit(14 + (i % 14))))
   for (let i = 0; i < 6; i++) { const m = new THREE.InstancedMesh(geometry(), lit(28 + (i % 3)), 10); m.count = 10; m.computeBoundingSphere(); still(m) }
   const moving: THREE.Object3D[] = []
-  const depth = new THREE.MeshBasicMaterial({ colorWrite: false })
-  for (let i = 0; i < 36; i++) { const m = new THREE.Mesh(geometry(), depth); m.renderOrder = -1; still(m) }
+  for (let i = 0; i < 36 - LEVELLED; i++) { const m = new THREE.Mesh(geometry(), depth); m.renderOrder = -1; still(m) }
   for (let i = 0; i < 24; i++) {
     const g = geometry()
     const n = g.attributes.position.count
@@ -98,6 +113,10 @@ export function makeScene(): BenchScene {
   scene.matrixWorldAutoUpdate = false
   return {
     scene, camera, draws: 249,
+    draw(renderer) {
+      mapCullState.enabled = true
+      withMainScenePass(() => renderer.render(scene, camera))
+    },
     tick(frame) {
       for (let i = 0; i < moving.length; i++) { moving[i].position.x += frame & 1 ? 0.01 : -0.01; moving[i].updateMatrixWorld() }
       for (const f of fades) f.uniforms.uTime.value = frame * 0.016

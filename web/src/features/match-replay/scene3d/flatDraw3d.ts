@@ -166,6 +166,10 @@ class MatState {
   texBox: UniformBox[] = []
   epoch = -1
   why: string | null = null
+  /** Three's own record of the material; null once it was disposed (three then starts a new one). */
+  mp: MatProps | null
+  /** The fog its uniforms hold (`fogNow` in the installer). */
+  fog = -1
   /** A still material's own numbers, in one run: `kept[k]` belongs at `held[keptAt[k]]`; `keptSlot[k]` is its slot. */
   kept: Float64Array | null = null
   keptAt: Int32Array = NONE
@@ -181,7 +185,8 @@ class MatState {
   readonly uniforms: Boxes
   readonly list: readonly Entry[]
   /** `lit`: three points this material's light uniforms at the render state's own arrays. */
-  constructor(material: THREE.Material, prog: ProgState, uniforms: Boxes, list: readonly Entry[], lit: boolean) {
+  constructor(material: THREE.Material, prog: ProgState, uniforms: Boxes, list: readonly Entry[], lit: boolean, mp: MatProps) {
+    this.mp = mp
     this.material = material; this.prog = prog; this.uniforms = uniforms; this.list = list
     const sent = new Set(list.map((e) => String(e.id)))
     prog.slots.forEach((s, i) => {
@@ -212,13 +217,15 @@ interface Rec {
   group: unknown
   mat: MatState
   geometry: THREE.BufferGeometry
-  attributes: unknown[]
+  attributes: object
   index: THREE.BufferAttribute | null
   indexVersion: number
   type: number
   bytes: number
   vao: WebGLVertexArrayObject | null
   session: number
+  /** The geometry's own count of what changed in it, and where it stood. */
+  geo: GeoGen
   gen: number
   instances: unknown
   colors: unknown
@@ -290,6 +297,17 @@ export function refusal(object: THREE.Object3D, material: THREE.Material, geomet
 }
 
 const RECS = Symbol('flatDraws')
+/** Counts a drawn geometry's changes (an attribute set or taken away, its disposal): a record holds good while it stands. */
+interface GeoGen { n: number }
+const GEO = Symbol('flatDrawGeometry')
+type Counted = THREE.BufferGeometry & { [GEO]?: GeoGen }
+for (const name of ['setAttribute', 'deleteAttribute'] as const) {
+  const proto = THREE.BufferGeometry.prototype as unknown as Record<string, (...a: unknown[]) => unknown>
+  const was = proto[name]
+  proto[name] = function (this: Counted, ...a: unknown[]) { const g = this[GEO]; if (g !== undefined) g.n++; return was.apply(this, a) }
+}
+/** A batch that knows how many indices its list draws (`levelBatch3d`), so nobody adds up its thousands of entries. */
+interface Totalled { drawnTotal?: number }
 const TEXPROPS = Symbol('flatDrawTexture')
 type KeptTexture = THREE.Texture & { [TEXPROPS]?: { __version?: number; __webglTexture?: WebGLTexture } | null }
 type Marked = THREE.Object3D & { [RECS]?: Rec[] }
@@ -322,7 +340,6 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
   /** The same states by the context's program: what three's own `useProgram` hands over. */
   const byGl = new WeakMap<WebGLProgram, ProgState>()
   const mats = new WeakMap<object, MatState[]>()
-  const geoGen = new WeakMap<THREE.BufferGeometry, { n: number }>()
   const empty2d = new THREE.Texture()
   const emptyArray = new THREE.DataArrayTexture()
   const empty3d = new THREE.Data3DTexture()
@@ -344,6 +361,10 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
   /** Records made before the knob was last off are not trusted: three rebuilt vertex arrays unseen. */
   let session = 0
   let wasOn = false
+  /** Moves whenever the scene's fog does (looked at once an epoch): a material's own copy is written again only then. */
+  let fogNow = 0
+  let fogEpoch = -1
+  const fogWas = [NaN, NaN, NaN, NaN, NaN, NaN, NaN]
   const span = { start: 0, count: 0 }
   // What this path last bound to each unit, good only until three or a render hook touches one.
   const unitTexture: (THREE.Texture | null)[] = new Array<THREE.Texture | null>(32).fill(null)
@@ -532,7 +553,7 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
   /** Three's `needsProgramChange`, for what belongs to the material and the render call: asked once an epoch. */
   const materialRefusal = (ms: MatState, scene: THREE.Scene | null): string | null => {
     const m = ms.material as THREE.MeshStandardMaterial
-    const mp = props.get(m)
+    const mp = ms.mp!
     if (mp.currentProgram !== ms.prog.program) return 'program'
     if (mp.uniforms !== ms.uniforms) return 'uniforms'
     if (mp.needsLights === true && mp.lightsStateVersion !== (internals.renderState?.state.lights.state.version ?? -1)) return 'lights'
@@ -547,6 +568,16 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
     return null
   }
 
+  /** fogLook: has the scene's fog moved since a material last took it? Its color is also given by the target's kind (three's rule). */
+  const fogLook = (fog: THREE.Fog & THREE.FogExp2): void => {
+    fogEpoch = epoch
+    const { r: red, g, b } = fog.color
+    const now = [red, g, b, fog.near ?? 0, fog.far ?? 0, fog.density ?? 0, renderer.getRenderTarget() === null ? 1 : 0]
+    if (now.every((x, i) => x === fogWas[i])) return
+    now.forEach((x, i) => { fogWas[i] = x })
+    fogNow++
+  }
+
   const take = (camera: THREE.Camera, scene: THREE.Scene | null, geometry: THREE.BufferGeometry, material: THREE.Material, object: THREE.Object3D, group: { start: number; count: number } | null): string | null => {
     const recs = (object as Marked)[RECS]
     if (recs === undefined) return 'new'
@@ -555,15 +586,12 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
     if (rec === null || rec.session !== session) return 'new'
     const ms = rec.mat
     const p = ms.prog
-    const mp = props.get(material)
+    const mp = ms.mp
+    if (mp === null) return 'new'
     if (material.version !== mp.__version) return 'version'
     if (mp.currentProgram !== p.program) return 'program'
-    if (rec.geometry !== geometry || rec.index !== geometry.index || rec.gen !== geoGen.get(geometry)!.n) return 'geometry'
+    if (rec.geometry !== geometry || rec.index !== geometry.index || rec.attributes !== geometry.attributes || rec.gen !== rec.geo.n) return 'geometry'
     if (rec.index !== null && rec.index.version !== rec.indexVersion) return 'index'
-    const attributes = geometry.attributes as Record<string, unknown>
-    let n = 0
-    for (const name in attributes) if (attributes[name] !== rec.attributes[n++]) return 'attributes'
-    if (n !== rec.attributes.length) return 'attributes'
     const inst = object as THREE.InstancedMesh
     if (inst.isInstancedMesh === true && (inst.instanceMatrix !== rec.instances || inst.instanceColor !== rec.colors || vaoOf.get(rec.vao!) !== rec.instances)) return 'instances'
     const batch = object as unknown as { isBatchedMesh?: boolean; _multiDrawInstances: Int32Array | null; _multiDrawStarts: Int32Array; _multiDrawCounts: Int32Array; _multiDrawCount: number; _matricesTexture: THREE.Texture; _indirectTexture: THREE.Texture; _colorsTexture: THREE.Texture | null }
@@ -627,7 +655,10 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
     if (refresh || again) {
       if (refresh) {
         if ((s = by.get('toneMappingExposure'))) send(s, held, renderer.toneMappingExposure)
-        if (scene !== null && scene.fog && (material as { fog?: boolean }).fog === true) internals.materials.refreshFogUniforms(boxes, scene.fog)
+        if (scene !== null && scene.fog && (material as { fog?: boolean }).fog === true) {
+          if (fogEpoch !== epoch) fogLook(scene.fog as THREE.Fog & THREE.FogExp2)
+          if (ms.fog !== fogNow) { ms.fog = fogNow; internals.materials.refreshFogUniforms(boxes, scene.fog) }
+        }
         if (!still) internals.materials.refreshMaterialUniforms(boxes, material, 1, 1, null)
       }
       if (ms.gen !== p.gen) ms.split()
@@ -653,10 +684,12 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
     if (batch.isBatchedMesh === true) {
       const total = batch._multiDrawCount
       if (total > 0) {
-        if (rec.index !== null) multi!.multiDrawElementsWEBGL(4, batch._multiDrawCounts, 0, rec.type, batch._multiDrawStarts, 0, total)
-        else multi!.multiDrawArraysWEBGL(4, batch._multiDrawStarts, 0, batch._multiDrawCounts, 0, total)
-        let sum = 0
-        for (let i = 0; i < total; i++) sum += batch._multiDrawCounts[i]
+        // Read once: a map batch answers with a list it checks at every read (`LevelBatch.drawCounts`).
+        const counts = batch._multiDrawCounts
+        if (rec.index !== null) multi!.multiDrawElementsWEBGL(4, counts, 0, rec.type, batch._multiDrawStarts, 0, total)
+        else multi!.multiDrawArraysWEBGL(4, batch._multiDrawStarts, 0, counts, 0, total)
+        let sum = (object as Totalled).drawnTotal ?? -1
+        if (sum < 0) { sum = 0; for (let i = 0; i < total; i++) sum += counts[i] }
         renderer.info.update(sum, 4, 1)
       }
     } else {
@@ -685,13 +718,19 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
     let p = progs.get(program)
     if (!p) { p = new ProgState(program); progs.set(program, p); byGl.set(program.program, p) }
     if (p.refused !== null) return
-    let gen = geoGen.get(geometry)
-    if (!gen) { const g = { n: 0 }; gen = g; geoGen.set(geometry, g); geometry.addEventListener('dispose', () => { g.n++ }) }
+    let geo = (geometry as Counted)[GEO]
+    if (!geo) { const g = { n: 0 }; geo = g; (geometry as Counted)[GEO] = g; geometry.addEventListener('dispose', () => { g.n++ }) }
     let list = mats.get(material)
-    if (!list) mats.set(material, (list = []))
+    if (!list) {
+      const made: MatState[] = []
+      list = made
+      mats.set(material, made)
+      const gone = () => { material.removeEventListener('dispose', gone); for (const x of made) x.mp = null; mats.delete(material) }
+      material.addEventListener('dispose', gone)
+    }
     let ms = list.find((x) => x.prog === p && x.uniforms === mp.uniforms)
     if (!ms) {
-      ms = new MatState(material, p, mp.uniforms, mp.uniformsList, mp.needsLights === true)
+      ms = new MatState(material, p, mp.uniforms, mp.uniformsList, mp.needsLights === true, mp)
       list.push(ms)
     }
     if (threeVao !== null) vaoOf.set(threeVao, (object as THREE.InstancedMesh).isInstancedMesh === true ? (object as THREE.InstancedMesh).instanceMatrix : null)
@@ -699,9 +738,9 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
     const wide = index?.array instanceof Uint32Array
     const o = object as THREE.InstancedMesh & { isBatchedMesh?: boolean; _colorsTexture?: unknown }
     const rec: Rec = {
-      material, group, mat: ms, geometry, attributes: Object.values(geometry.attributes), index, indexVersion: index?.version ?? 0,
+      material, group, mat: ms, geometry, attributes: geometry.attributes, index, indexVersion: index?.version ?? 0,
       type: wide ? 0x1405 : index?.array instanceof Uint8Array ? 0x1401 : 0x1403, bytes: wide ? 4 : index?.array instanceof Uint8Array ? 1 : 2,
-      vao: threeVao, session, gen: gen.n, instances: o.isInstancedMesh === true ? o.instanceMatrix : null, colors: o.isInstancedMesh === true ? o.instanceColor : o.isBatchedMesh === true ? o._colorsTexture : null,
+      vao: threeVao, session, geo, gen: geo.n, instances: o.isInstancedMesh === true ? o.instanceMatrix : null, colors: o.isInstancedMesh === true ? o.instanceColor : o.isBatchedMesh === true ? o._colorsTexture : null,
     }
     const recs = ((object as Marked)[RECS] ??= [])
     // A material the object no longer wears (a repaint) must not be kept alive by its record.
@@ -722,7 +761,7 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
       inner.call(this, camera, scene, geometry, material, object, group)
       return
     }
-    if (!wasOn) { wasOn = true; session++ }
+    if (!wasOn) { wasOn = true; session++; fogNow++ }
     if (camera !== epochCamera) newEpoch(camera)
     const refused = refusal(object, material, geometry)
     const why = refused ?? (state.buffers.depth.getReversed?.() === true ? 'reversedDepth' : take(camera, scene as THREE.Scene, geometry, material, object, group as unknown as { start: number; count: number } | null))
@@ -737,6 +776,9 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
     inner.call(this, camera, scene, geometry, material, object, group)
     boundMaterial = material.id
     unitTexture.fill(null)
+    // Three wrote its own look at the fog into the material's uniforms.
+    const drawn = mats.get(material)
+    if (drawn !== undefined) for (const x of drawn) x.fog = -1
     if (refused === null && drawSpan(geometry, group as unknown as { start: number; count: number } | null, span)) remember(geometry, material, object, group)
   } as typeof inner
 
