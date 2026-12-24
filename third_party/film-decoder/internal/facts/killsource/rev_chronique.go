@@ -390,3 +390,8 @@ package killsource
 // `grammar-2026-12-22` (a control input change also carries raw flag bit 3 and the main trigger bit). No source
 // of this layer changes and none of its reads consumes the control inputs. Golden regenerated at constant
 // revision.
+//
+// A REVISION CONSTANTE (2026-12-24, LOCAL-CHANGE infinite-theater-3d, fix/overtime-slot-names) : `grammar.Rev`
+// monte a `grammar-2026-12-24` (a statborg record carries component i57, the slot's player, read at its real
+// place). No source of this layer changes and none of its reads consumes the statborg. Golden regenerated at
+// constant revision.
