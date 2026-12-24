@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+import { spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
+import * as THREE from 'three'
+import { describe, expect, it } from 'vitest'
+
+import { patchThree } from '../../../../threeInternals.ts'
+import { drawSpan, installFlatDraw, refusal } from './flatDraw3d'
+
+const box = () => new THREE.BoxGeometry(1, 1, 1)
+
+describe('flatDraw3d', () => {
+  it('leaves to three what it does not know how to draw', () => {
+    const m = new THREE.MeshBasicMaterial()
+    expect(refusal(new THREE.Mesh(box(), m), m, box())).toBeNull()
+    expect(refusal(new THREE.Points(), new THREE.PointsMaterial(), box())).toBe('notMesh')
+    expect(refusal(new THREE.Mesh(), new THREE.MeshBasicMaterial({ wireframe: true }), box())).toBe('wireframe')
+    const morph = box()
+    morph.morphAttributes.position = [morph.attributes.position]
+    expect(refusal(new THREE.Mesh(), m, morph)).toBe('morph')
+  })
+
+  it("takes a draw's range by three's rule", () => {
+    const out = { start: 0, count: 0 }
+    const g = box()
+    expect(drawSpan(g, null, out)).toBe(true)
+    expect(out).toEqual({ start: 0, count: 36 })
+    g.setDrawRange(6, 12)
+    expect(drawSpan(g, { start: 12, count: 100 }, out)).toBe(true)
+    expect(out).toEqual({ start: 12, count: 6 })
+    g.setDrawRange(40, 0)
+    expect(drawSpan(g, null, out)).toBe(false)
+  })
+
+  it('stays off on a three without the patch', () => {
+    const draw = () => {}
+    const renderer = { renderBufferDirect: draw } as unknown as THREE.WebGLRenderer
+    expect(installFlatDraw(renderer).patched).toBe(false)
+    expect(renderer.renderBufferDirect).toBe(draw)
+  })
+
+  it("finds the patch's place in the three we ship", () => {
+    const three = path.resolve('node_modules/three/build/three.module.js')
+    expect(patchThree(fs.readFileSync(three, 'utf8'))).toContain('this.__it3dInternals = {')
+    expect(() => patchThree('nothing here')).toThrow(/anchor/)
+  })
+
+  // The whole path against three's own, on a context that records every call: the program, every uniform,
+  // texture, attribute, buffer and fixed state at each draw must be the same (scripts/draw-bench).
+  it('gives the card the same as three at every draw', () => {
+    const run = spawnSync(process.execPath, ['--experimental-strip-types', '--no-warnings', path.resolve('scripts/draw-bench.mjs'), '--check'], { encoding: 'utf8', windowsHide: true })
+    expect(run.stdout + run.stderr).toMatch(/hard cases: \d{4} draws, 0 differ/)
+    expect(run.status).toBe(0)
+  }, 90_000)
+})

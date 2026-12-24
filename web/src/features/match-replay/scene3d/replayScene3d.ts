@@ -102,6 +102,7 @@ import { BACK_FACE_NAME } from './backFaces3d'
 import { withoutMaterials } from './hiddenMaterials3d'
 import { pickupHullMaterials } from './itemOutline3d'
 import { buildDepthPrepass, DEPTH_PREPASS_NAME, type DepthPrepass } from './depthPrepass3d'
+import { flatDrawState } from './flatDraw3d'
 import { setLiveUploads } from './liveUpload3d'
 import { batchCulling, batchLayer, type LayerBatches } from './layerBatch3d'
 import { beginMapCullCapture, endMapCullCapture, mapCullState, mapCullWanted, withMeterPass } from './mapCull3d'
@@ -3255,6 +3256,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.lighting.split.split = k.shadowSplit
     batchCulling.fog = k.fogCull
     this.mapCullKnob = k.mapCull
+    flatDrawState.on = k.flatDraw
     this.meterCullKnob = k.meterCull
     if (this.model && this.model.root.visible !== k.map) { this.model.root.visible = k.map; this.lighting.invalidateStaticShadows() }
     if (this.layer && this.layer.root.visible !== k.variant) { this.layer.root.visible = k.variant; this.lighting.invalidateStaticShadows() }

@@ -62,6 +62,8 @@ export interface FirstDrawLog {
   late: number
   on: boolean
   setOn(on: boolean): void
+  /** What the next draw calls draw, told by a draw path that does not go through `renderBufferDirect`. */
+  drawing(object: THREE.Object3D | null, material: THREE.Material | null): void
   reset(): void
 }
 
@@ -133,12 +135,15 @@ export function installFirstDrawWatch(renderer: THREE.WebGLRenderer, now: () => 
   const r = renderer as RendererInternals
   const list: FirstDraw[] = []
   const seen = new Set<number>()
+  let drawObject: THREE.Object3D | null = null
+  let drawMaterial: THREE.Material | null = null
   const log: FirstDrawLog = {
     list,
     warmed: 0,
     late: 0,
     on: false,
     setOn(on: boolean) { log.on = on },
+    drawing(object, material) { drawObject = object; drawMaterial = material },
     reset() { list.length = 0; seen.clear(); log.warmed = 0; log.late = 0 },
   }
   if (r[INSTALLED]) return (typeof window !== 'undefined' && window.__it3dFirstDraws) || log
@@ -173,8 +178,6 @@ export function installFirstDrawWatch(renderer: THREE.WebGLRenderer, now: () => 
   // Per program: the layouts, targets and modes it was drawn with (what a new key is new in).
   const programSeen = new Map<number, { layouts: Set<number>; targets: Set<number>; formats: Set<number>; modes: Set<number> }>()
 
-  let drawObject: THREE.Object3D | null = null
-  let drawMaterial: THREE.Material | null = null
   const draw = r.renderBufferDirect
   r.renderBufferDirect = function (this: THREE.WebGLRenderer, ...args: Parameters<typeof draw>) {
     const object = drawObject
@@ -244,15 +247,21 @@ export function installFirstDrawWatch(renderer: THREE.WebGLRenderer, now: () => 
     return id
   }
 
-  const timed = (mode: unknown, run: () => unknown): unknown => {
-    if (!log.on) return run()
-    const m = typeof mode === 'number' && mode >= 0 && mode < 8 ? mode : 7
-    const lay = layoutId()
-    const tgt = targetId()
+  // The state of the draw about to be made, set by `drawnBefore` for `timed`.
+  let m = 0, lay = 0, tgt = 0
+  /** drawnBefore: whether this draw's state was drawn already (or the watch is off): nearly every draw. */
+  const drawnBefore = (mode: unknown): boolean => {
+    if (!log.on) return true
+    m = typeof mode === 'number' && mode >= 0 && mode < 8 ? mode : 7
+    lay = layoutId()
+    tgt = targetId()
     // program < 2^20, layout < 2^14, target < 2^12, mode < 2^3: 49 bits, exact in a double.
     const key = ((program * 16384 + (lay & 16383)) * 4096 + (tgt & 4095)) * 8 + m
-    if (seen.has(key)) return run()
+    if (seen.has(key)) return true
     seen.add(key)
+    return false
+  }
+  const timed = (mode: unknown, run: () => unknown): unknown => {
     let ps = programSeen.get(program)
     if (!ps) { ps = { layouts: new Set(), targets: new Set(), formats: new Set(), modes: new Set() }; programSeen.set(program, ps) }
     const newIn = ps.layouts.size === 0 ? 'program' : [!ps.layouts.has(lay) && 'layout', !ps.targets.has(tgt) && (ps.formats.has(tgtFmt) ? 'size-only' : 'format'), !ps.modes.has(m) && 'mode'].filter(Boolean).join(',')
@@ -300,7 +309,7 @@ export function installFirstDrawWatch(renderer: THREE.WebGLRenderer, now: () => 
     const f = target[name] as ((...a: unknown[]) => unknown) | undefined
     if (typeof f !== 'function') return
     target[name] = function (this: unknown, ...args: unknown[]) {
-      return timed(args[0], () => f.apply(this, args))
+      return drawnBefore(args[0]) ? f.apply(this, args) : timed(args[0], () => f.apply(this, args))
     }
   }
   for (const name of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements']) wrapDraw(g, name)

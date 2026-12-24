@@ -21,6 +21,7 @@ import { installEmissionMarks } from './emissionMark3d'
 import { installDrawFamilies } from './drawFamilies3d'
 import { diagnostics, onDiagnostics } from '../settings/diagnostics3d'
 import { installFirstDrawWatch } from './firstDraws3d'
+import { installFlatDraw } from './flatDraw3d'
 import { installSkinnedBounds } from './skinnedBounds3d'
 import { installFirstPersonSquish } from './fpDepth3d'
 import { installGlBytes } from './glBytes3d'
@@ -108,6 +109,9 @@ export function getSessionRenderer(): THREE.WebGLRenderer {
     // Each draw through a wrapper named for its family while the `drawFamilies` knob is on (a CPU
     // profile's split of three's per-draw cost, docs/FRAME-RATE.md Round 5); off, the base at once.
     installDrawFamilies(renderer)
+    // Our own draw path (`flatDraw3d`, the `flatDraw` knob): last, so the draws it takes pass none of the
+    // wrappers above; it names each for the first-draw watch itself.
+    installFlatDraw(renderer, (object, material) => firstDraws.drawing(object, material))
     // The one-time programs of every map's probe capture start linking now, while the map downloads.
     prewarmSessionPrograms(renderer)
   }

@@ -8,6 +8,8 @@ import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig, type Plugin } from 'vite'
 
+import { threeInternals } from './threeInternals.ts'
+
 const webDir = path.dirname(fileURLToPath(import.meta.url))
 const srcDir = path.resolve(webDir, 'src')
 
@@ -42,14 +44,16 @@ function basisTranscoder(): Plugin {
 const apiTarget = process.env.IT3D_API_TARGET ?? 'http://127.0.0.1:8177'
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), basisTranscoder()],
+  plugins: [react(), tailwindcss(), basisTranscoder(), threeInternals()],
   // Opt-in perf build: IT3D_PERF_BUILD=1 at build time (tools/package.ps1 passes it through)
   // leaves the production bundle unminified, so function names survive for CPU profiles
   // (`node tools/theater.mjs profile`). Default builds stay minified as before.
   build: process.env.IT3D_PERF_BUILD === '1' ? { minify: false } : undefined,
   // Workers are modules with chunks of their own: the draw thread's (drawThread/drawWorker.ts) loads
   // parts of the scene on demand, which the default single-file format cannot build.
-  worker: { format: 'es' },
+  // The page's plugins do not reach a worker's build, and the draw thread is where three draws: the patch
+  // is named again here.
+  worker: { format: 'es', plugins: () => [threeInternals()] },
   resolve: {
     alias: {
       '@': srcDir,

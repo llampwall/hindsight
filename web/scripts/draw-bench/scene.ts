@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+/**
+ * scene.ts: a scene shaped like the Live Fire fight's scene pass (the census of 2026-12-22: 249 draws,
+ * 185 materials, 50 programs; BatchedMesh 92, Mesh, SkinnedMesh, InstancedMesh, 36 depth-prepass draws of
+ * one shared program), under a tree of thousands of hidden objects and bones. The lit materials carry a
+ * graft like the map's own: many uniform objects shared by every material, and some of their own.
+ */
+import * as THREE from 'three'
+
+export interface BenchScene { scene: THREE.Scene; camera: THREE.PerspectiveCamera; tick(frame: number): void; draws: number }
+
+const SHARED = 60
+const OWN = 12
+
+function rng(seed: number): () => number {
+  return () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296 }
+}
+
+export function makeScene(): BenchScene {
+  const rand = rng(7)
+  const scene = new THREE.Scene()
+  const camera = new THREE.PerspectiveCamera(70, 16 / 9, 0.1, 1000)
+  camera.position.set(0, 0, 60)
+  camera.updateMatrixWorld()
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x222222, 1))
+  scene.add(new THREE.DirectionalLight(0xffffff, 1))
+  const shared: Record<string, { value: unknown }> = {}
+  for (let i = 0; i < SHARED; i++) shared[`uShared${i}`] = { value: i % 3 === 0 ? i : i % 3 === 1 ? new THREE.Vector4(i, 1, 2, 3) : new THREE.Vector3(i, 1, 2) }
+  const kindOf = (i: number) => (i % 3 === 0 ? 'float' : i % 3 === 1 ? 'vec4' : 'vec3')
+  const read = (n: string, i: number) => (i % 3 === 0 ? n : `${n}.x`)
+  const tex = () => { const t = new THREE.DataTexture(new Uint8Array(4), 1, 1); t.needsUpdate = true; return t }
+  const textures = Array.from({ length: 220 }, tex)
+  const pick = () => textures[Math.floor(rand() * textures.length)]
+  const lit = (program: number): THREE.MeshStandardMaterial => {
+    const m = new THREE.MeshStandardMaterial({ color: new THREE.Color(rand(), rand(), rand()), roughness: rand(), metalness: rand(), map: pick(), normalMap: pick(), roughnessMap: pick() })
+    const own: Record<string, { value: unknown }> = {}
+    for (let i = 0; i < OWN; i++) own[`uOwn${i}`] = { value: i % 3 === 0 ? rand() : i % 3 === 1 ? new THREE.Vector4(rand(), 1, 2, 3) : new THREE.Vector3(rand(), 1, 2) }
+    own.uLayerA = { value: pick() }
+    own.uLayerB = { value: pick() }
+    m.onBeforeCompile = (s) => {
+      Object.assign(s.uniforms, shared, own)
+      const decl = [...Array.from({ length: SHARED }, (_, i) => `uniform ${kindOf(i)} uShared${i};`), ...Array.from({ length: OWN }, (_, i) => `uniform ${kindOf(i)} uOwn${i};`), 'uniform sampler2D uLayerA;', 'uniform sampler2D uLayerB;'].join('\n')
+      const use = `float bench = ${program}.0 + ${[...Array.from({ length: SHARED }, (_, i) => read(`uShared${i}`, i)), ...Array.from({ length: OWN }, (_, i) => read(`uOwn${i}`, i)), 'texture2D(uLayerA, vec2(0.0)).r', 'texture2D(uLayerB, vec2(0.0)).r'].join(' + ')};`
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\n${decl}`).replace('#include <dithering_fragment>', `${use}\ngl_FragColor.r += bench * 1e-9;\n#include <dithering_fragment>`)
+    }
+    m.customProgramCacheKey = () => `bench-${program}`
+    return m
+  }
+  const effect = (program: number): THREE.ShaderMaterial => new THREE.ShaderMaterial({
+    uniforms: { uTime: { value: 0 }, uTint: { value: new THREE.Color(rand(), rand(), rand()) }, uMap: { value: pick() }, uFade: { value: rand() }, uRect: { value: new THREE.Vector4() } },
+    vertexShader: `void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0) * ${program}.0; }`,
+    fragmentShader: `uniform float uTime; uniform vec3 uTint; uniform sampler2D uMap; uniform float uFade; uniform vec4 uRect;\nvoid main() { gl_FragColor = texture2D(uMap, uRect.xy) * vec4(uTint, uFade) * uTime; }`,
+    transparent: true, depthWrite: false,
+  })
+  const geometry = () => { const g = new THREE.BoxGeometry(1, 1, 1); g.computeBoundingSphere(); return g }
+  const place = (o: THREE.Object3D) => { o.position.set(rand() * 40 - 20, rand() * 20 - 10, rand() * 40 - 20); o.updateMatrix(); return o }
+  const root = new THREE.Group()
+  scene.add(root)
+  // The still parts of the world: their matrices are made once.
+  const still = (o: THREE.Object3D) => { place(o); o.matrixAutoUpdate = false; root.add(o) }
+  for (let i = 0; i < 92; i++) {
+    const g = geometry()
+    const b = new THREE.BatchedMesh(24, 64, 128, lit(i % 14))
+    const id = b.addGeometry(g)
+    for (let k = 0; k < 20; k++) b.setMatrixAt(b.addInstance(id), new THREE.Matrix4().makeTranslation(k, 0, 0))
+    b.sortObjects = false
+    b.perObjectFrustumCulled = false
+    // three r170 reads colorTexture, which it never sets, and works the program out again every draw; the app sets it.
+    ;(b as unknown as { colorTexture: null }).colorTexture = null
+    still(b)
+  }
+  for (let i = 0; i < 44; i++) still(new THREE.Mesh(geometry(), lit(14 + (i % 14))))
+  for (let i = 0; i < 6; i++) { const m = new THREE.InstancedMesh(geometry(), lit(28 + (i % 3)), 10); m.count = 10; m.computeBoundingSphere(); still(m) }
+  const moving: THREE.Object3D[] = []
+  const depth = new THREE.MeshBasicMaterial({ colorWrite: false })
+  for (let i = 0; i < 36; i++) { const m = new THREE.Mesh(geometry(), depth); m.renderOrder = -1; still(m) }
+  for (let i = 0; i < 24; i++) {
+    const g = geometry()
+    const n = g.attributes.position.count
+    g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(new Uint16Array(n * 4), 4))
+    g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(new Float32Array(n * 4).fill(0.25), 4))
+    const bones = Array.from({ length: 40 }, () => new THREE.Bone())
+    for (let k = 1; k < bones.length; k++) bones[k - 1].add(bones[k])
+    const m = new THREE.SkinnedMesh(g, lit(31 + (i % 8)))
+    m.add(bones[0]); m.bind(new THREE.Skeleton(bones)); m.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 2)
+    root.add(place(m)); moving.push(m)
+  }
+  const fades: THREE.ShaderMaterial[] = []
+  for (let i = 0; i < 47; i++) { const mat = effect(1 + (i % 10)); fades.push(mat); const m = new THREE.Mesh(geometry(), mat); root.add(place(m)); moving.push(m) }
+  // Hidden originals and spare rigs: in the tree, never drawn.
+  for (let i = 0; i < 9000; i++) { const o = new THREE.Object3D(); o.visible = false; o.matrixAutoUpdate = false; root.add(o) }
+  scene.updateMatrixWorld(true)
+  // As in the app (matrixWalk3d): the frame walks its own movers, three walks nothing.
+  scene.matrixWorldAutoUpdate = false
+  return {
+    scene, camera, draws: 249,
+    tick(frame) {
+      for (let i = 0; i < moving.length; i++) { moving[i].position.x += frame & 1 ? 0.01 : -0.01; moving[i].updateMatrixWorld() }
+      for (const f of fades) f.uniforms.uTime.value = frame * 0.016
+      ;(shared.uShared3 as { value: number }).value = frame
+    },
+  }
+}

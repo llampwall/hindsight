@@ -1,0 +1,607 @@
+// SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+/**
+ * flatDraw3d.ts: OUR OWN DRAW PATH, for every kind of mesh in every pass (the `flatDraw` console knob).
+ *
+ * WHY. Three r170 works out each draw again each frame: it walks 70 to 120 uniforms per material switch
+ * through a setter each, numbers the texture units afresh, and looks up the vertex array. A frame has
+ * about 500 draws, so the drawing thread spends most of its time on answers that did not change
+ * (docs/RETAINED-RENDERER.md).
+ *
+ * WHAT IT DOES. Three draws an object the first time. This then keeps what three settled on: the program,
+ * the vertex array, and for the program a flat table of its uniforms (`ProgState`). From then on:
+ *  - a program's camera, light and shared values go out once per render call and camera, not per material;
+ *  - a material sends only its own values, and of those only the ones the program does not already hold;
+ *  - each sampler of a program keeps one texture unit for good, so a texture that is already bound there
+ *    costs a comparison;
+ *  - the matrices are compared as the 32-bit values the card gets.
+ * Values are READ every time a material comes up, by three's own rule for when (`refresh`), so a changed
+ * uniform is never missed: what is saved is the walk and the sending.
+ *
+ * Three stays in charge of the scene, the order of draws, compiling and every texture upload. Whatever a
+ * record cannot prove still valid goes to three, which draws it as before and is recorded again.
+ *
+ * TWO OWNERS. Three keeps its own memory of each program's uniforms (`SingleUniform.cache`). A program is
+ * held by one side at a time: taking it over makes the other side's memory stale (`takeForThree`,
+ * `takeForFlat`), so neither ever skips a value the other changed.
+ *
+ * Needs the build-time patch of three (`web/threeInternals.ts`). Without it (the dev server) three draws
+ * everything.
+ */
+import * as THREE from 'three'
+
+export interface FlatDrawStats {
+  /** Draws taken by this path, and by three, in the last whole frame; three's by reason since `reset`. */
+  flat: number
+  three: number
+  why: Record<string, number>
+  patched: boolean
+  reset(): void
+}
+
+/** The switch, read at each draw. */
+export const flatDrawState = { on: false }
+
+declare global {
+  interface Window { __it3dFlatDraw?: FlatDrawStats }
+}
+
+interface UniformBox { value: unknown; needsUpdate?: boolean }
+type Boxes = Record<string, UniformBox>
+interface Entry { id: string | number; type?: number; size?: number; addr?: WebGLUniformLocation; cache?: unknown[]; seq?: Entry[]; setValue(gl: WebGL2RenderingContext, v: unknown, t?: unknown): void }
+interface Program { id: number; program: WebGLProgram; getUniforms(): { seq: Entry[]; map: Record<string, Entry | undefined> } }
+interface Textures {
+  setTexture2D(t: THREE.Texture, unit: number): void
+  setTexture2DArray(t: THREE.Texture, unit: number): void
+  setTexture3D(t: THREE.Texture, unit: number): void
+  setTextureCube(t: THREE.Texture, unit: number): void
+}
+interface Internals {
+  readonly renderState: { state: { lights: { state: { version: number } } } } | null
+  readonly textures: Textures
+  readonly materials: { refreshMaterialUniforms(u: Boxes, m: THREE.Material, pixelRatio: number, height: number, transmission: unknown): void; refreshFogUniforms(u: Boxes, fog: unknown): void }
+  readonly clipping: { setState(m: THREE.Material, camera: THREE.Camera, useCache: boolean): void; numPlanes: number; numIntersection: number }
+  readonly clippingEnabled: boolean
+  readonly envMaps: { get(t: unknown): unknown }
+  readonly cubeMaps: { get(t: unknown): unknown }
+  /** Three's current material and camera: unknown, so its next draw sends everything. */
+  forget(): void
+}
+type MatProps = Record<string, unknown> & { currentProgram?: Program; uniforms?: Boxes; uniformsList?: Entry[] | null; __version?: number; receiveShadow?: boolean }
+
+const F1 = 0, F2 = 1, F3 = 2, F4 = 3, M3 = 4, M4 = 5, I1 = 6, TEX = 7, OTHER = 8
+const KIND: Record<number, number> = { 0x1406: F1, 0x8b50: F2, 0x8b51: F3, 0x8b52: F4, 0x8b5b: M3, 0x8b5c: M4, 0x1404: I1, 0x8b56: I1 }
+const FLOATS = [1, 2, 3, 4, 9, 16, 1, 0, 0]
+/** Sampler types by how three binds them: 0 a 2D texture, 1 an array, 2 a volume, 3 a cube. */
+const SAMPLER: Record<number, number> = {
+  0x8b5e: 0, 0x8d66: 0, 0x8dca: 0, 0x8dd2: 0, 0x8b62: 0, 0x8dc1: 1, 0x8dcf: 1, 0x8dd7: 1, 0x8dc4: 1, 0x8b5f: 2, 0x8dcb: 2, 0x8dd3: 2, 0x8b60: 3, 0x8dcc: 3, 0x8dd4: 3, 0x8dc5: 3,
+}
+
+/** The uniforms three points at the render state's own light arrays: one value for every lit material of a render call. */
+const LIGHTS = new Set(['ambientLightColor', 'lightProbe', 'directionalLights', 'directionalLightShadows', 'pointLights', 'pointLightShadows', 'spotLights', 'spotLightShadows', 'rectAreaLights',
+  'hemisphereLights', 'ltc_1', 'ltc_2', 'directionalShadowMap', 'directionalShadowMatrix', 'spotShadowMap', 'spotLightMatrix', 'spotLightMap', 'pointShadowMap', 'pointShadowMatrix'])
+
+/** One uniform of a program: how it is sent, where its last value sits (`at`), the texture unit of a sampler. */
+interface Slot { entry: Entry; id: string; kind: number; at: number; loc: WebGLUniformLocation | null; unit: number; count: number; bind: number }
+
+/** A slot the program's materials so far carry no value for. */
+const ABSENT = { value: undefined }
+
+class ProgState {
+  readonly slots: Slot[] = []
+  readonly byId = new Map<string, Slot>()
+  /** What the program holds now, as sent: NaN is unknown. */
+  readonly held: Float64Array
+  /** The shared uniform object of each slot while every material of the program has the same one; null once two differ. */
+  readonly shared: (UniformBox | null | typeof ABSENT)[] = []
+  gen = 0
+  epoch = -1
+  /** The render hooks run when its shared values were last sent (`hooks` in the installer). */
+  hooks = -1
+  mine = false
+  readonly mv = new Float32Array(16).fill(NaN)
+  readonly mm = new Float32Array(16).fill(NaN)
+  readonly mn = new Float32Array(9).fill(NaN)
+  readonly locMv: WebGLUniformLocation | null
+  readonly locMm: WebGLUniformLocation | null
+  readonly locMn: WebGLUniformLocation | null
+  /** Why no draw of this program can be taken, or null. */
+  readonly refused: string | null
+  units = 0
+
+  readonly program: Program
+
+  constructor(program: Program) {
+    this.program = program
+    const { seq, map } = program.getUniforms()
+    let floats = 0
+    let refused: string | null = null
+    // The object's own textures first, as three hands out units: the bones', then the batch's.
+    const first = ['boneTexture', 'batchingTexture', 'batchingIdTexture', 'batchingColorTexture']
+    const order = [...first.map((n) => map[n]).filter((e): e is Entry => e !== undefined), ...seq.filter((e) => !first.includes(String(e.id)))]
+    const hasSampler = (e: Entry): boolean => (e.seq ? e.seq.some(hasSampler) : e.type !== undefined && SAMPLER[e.type] !== undefined)
+    for (const entry of order) {
+      const id = String(entry.id)
+      const s: Slot = { entry, id, kind: OTHER, at: 0, loc: entry.addr ?? null, unit: -1, count: 1, bind: 0 }
+      if (entry.seq) { if (hasSampler(entry)) refused = 'samplerInStruct' } else if (SAMPLER[entry.type!] !== undefined) {
+        s.kind = TEX; s.bind = SAMPLER[entry.type!]; s.count = entry.size ?? 1; s.unit = this.units; this.units += s.count
+      } else if (entry.size === undefined && KIND[entry.type!] !== undefined) { s.kind = KIND[entry.type!]; s.at = floats; floats += FLOATS[s.kind] }
+      this.slots.push(s)
+      this.byId.set(id, s)
+    }
+    // Two values three sends by the renderer's own settings, which nothing of ours uses.
+    if (map.logDepthBufFC || map.logDepthBuf) refused = 'logDepth'
+    this.refused = refused ?? (this.units > 32 ? 'units' : null)
+    this.held = new Float64Array(floats).fill(NaN)
+    this.locMv = map.modelViewMatrix?.addr ?? null
+    this.locMm = map.modelMatrix?.addr ?? null
+    this.locMn = map.normalMatrix?.addr ?? null
+  }
+
+  /** forget: the flat memory of the program's values is stale (three drew with it). */
+  forget(): void { this.held.fill(NaN); this.mv.fill(NaN); this.mm.fill(NaN); this.mn.fill(NaN); this.epoch = -1 }
+}
+
+/** One material on one program: the slots its values go to, split into the shared ones and its own. */
+class MatState {
+  gen = -1
+  /** The own slots and their uniform objects. */
+  own: Slot[] = []
+  ownBox: UniformBox[] = []
+  common: Slot[] = []
+  commonBox: UniformBox[] = []
+  /** The shared textures: the program keeps the unit's number, but another program may have used the unit since. */
+  tex: Slot[] = []
+  texBox: UniformBox[] = []
+  epoch = -1
+  why: string | null = null
+  readonly material: THREE.Material
+  readonly prog: ProgState
+  readonly uniforms: Boxes
+  readonly list: readonly Entry[]
+  /** `lit`: three points this material's light uniforms at the render state's own arrays. */
+  constructor(material: THREE.Material, prog: ProgState, uniforms: Boxes, list: readonly Entry[], lit: boolean) {
+    this.material = material; this.prog = prog; this.uniforms = uniforms; this.list = list
+    const sent = new Set(list.map((e) => String(e.id)))
+    prog.slots.forEach((s, i) => {
+      const box = sent.has(s.id) ? uniforms[s.id] : ABSENT
+      const had = prog.shared[i]
+      // three gives every material one clip-plane object and points it at each material's planes in turn.
+      if (had === undefined && s.id !== 'clippingPlanes') prog.shared[i] = box
+      else if (had !== null && had !== box && !(lit && had !== ABSENT && box !== ABSENT && LIGHTS.has(s.id))) { prog.shared[i] = null; prog.gen++ }
+    })
+  }
+
+  split(): void {
+    this.gen = this.prog.gen
+    this.own = []; this.ownBox = []; this.common = []; this.commonBox = []; this.tex = []; this.texBox = []
+    for (const e of this.list) {
+      const s = this.prog.byId.get(String(e.id))!
+      const own = this.prog.shared[this.prog.slots.indexOf(s)] === null
+      ;(own ? this.own : s.kind === TEX ? this.tex : this.common).push(s)
+      ;(own ? this.ownBox : s.kind === TEX ? this.texBox : this.commonBox).push(this.uniforms[s.id])
+    }
+  }
+}
+
+/** One draw three made once: everything about the object and its geometry that decided it. */
+interface Rec {
+  material: THREE.Material
+  group: unknown
+  mat: MatState
+  geometry: THREE.BufferGeometry
+  attributes: unknown[]
+  index: THREE.BufferAttribute | null
+  indexVersion: number
+  type: number
+  bytes: number
+  vao: WebGLVertexArrayObject | null
+  session: number
+  gen: number
+  instances: unknown
+  colors: unknown
+}
+
+const plainBefore = THREE.Object3D.prototype.onBeforeRender
+const batchBefore = THREE.BatchedMesh.prototype.onBeforeRender
+const matBefore = THREE.Material.prototype.onBeforeRender
+
+/** A render hook of ours that changes no uniform and binds nothing: `markPure` says so. */
+const PURE = Symbol('flatDrawPure')
+
+/**
+ * markPure: this render hook changes no uniform value and touches no texture unit or program, so a draw
+ * behind it needs no second look at the shared values. A hook not marked is always taken to have changed them.
+ */
+export function markPure<F extends object>(hook: F): F { (hook as { [PURE]?: true })[PURE] = true; return hook }
+const quiet = (hook: unknown): boolean => hook === plainBefore || hook === batchBefore || hook === matBefore || (hook as { [PURE]?: true })[PURE] === true
+
+/** drawSpan: the first index and the count a draw covers, by three's own rule; a count below 0 or endless draws nothing. */
+export function drawSpan(geometry: THREE.BufferGeometry, group: { start: number; count: number } | null, out: { start: number; count: number }): boolean {
+  const range = geometry.drawRange
+  let start = range.start, end = range.start + range.count
+  if (group !== null) { start = Math.max(start, group.start); end = Math.min(end, group.start + group.count) }
+  const all = geometry.index ?? geometry.attributes.position
+  if (all !== null && all !== undefined) { start = Math.max(start, 0); end = Math.min(end, all.count) }
+  out.start = start; out.count = end - start
+  return out.count >= 0 && out.count !== Infinity
+}
+/** refusal: why a draw of this kind is always three's, or null. Pure. */
+export function refusal(object: THREE.Object3D, material: THREE.Material, geometry: THREE.BufferGeometry): string | null {
+  if ((object as THREE.Mesh).isMesh !== true) return 'notMesh'
+  const m = material as THREE.Material & { wireframe?: boolean; uniformsGroups?: unknown[]; transmission?: number; isMeshPhongMaterial?: boolean; isMeshToonMaterial?: boolean; isMeshLambertMaterial?: boolean; isMeshMatcapMaterial?: boolean }
+  if (m.wireframe === true) return 'wireframe'
+  if (m.transmission !== undefined && m.transmission > 0) return 'transmission'
+  if (m.uniformsGroups !== undefined && m.uniformsGroups.length > 0) return 'uniformGroups'
+  const morph = geometry.morphAttributes
+  if (morph.position !== undefined || morph.normal !== undefined || morph.color !== undefined) return 'morph'
+  const i = object as THREE.InstancedMesh
+  if (i.isInstancedMesh === true && i.morphTexture !== null && i.morphTexture !== undefined) return 'instanceMorph'
+  return null
+}
+
+const RECS = Symbol('flatDraws')
+type Marked = THREE.Object3D & { [RECS]?: Rec[] }
+const F32M3 = new Float32Array(9)
+const F32M4 = new Float32Array(16)
+const _pos = new THREE.Vector3()
+
+/**
+ * installFlatDraw wraps the renderer's `render` and `renderBufferDirect`, once; install it last. `drawing`
+ * is told what each draw of ours is, for a watch on the context's own draw calls.
+ */
+export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object: THREE.Object3D | null, material: THREE.Material | null) => void = () => {}): FlatDrawStats {
+  const r = renderer as THREE.WebGLRenderer & { __it3dInternals?: Internals; __it3dFlat?: FlatDrawStats }
+  if (r.__it3dFlat) return r.__it3dFlat
+  const internals = r.__it3dInternals ?? null
+  const stats: FlatDrawStats = { flat: 0, three: 0, why: {}, patched: internals !== null, reset() { stats.why = {} } }
+  r.__it3dFlat = stats
+  if (typeof window !== 'undefined') window.__it3dFlatDraw = stats
+  if (internals === null) return stats
+  const gl = renderer.getContext() as WebGL2RenderingContext
+  const multi = gl.getExtension('WEBGL_multi_draw') as unknown as {
+    multiDrawElementsWEBGL(mode: number, counts: Int32Array, co: number, type: number, starts: Int32Array, so: number, n: number): void
+    multiDrawArraysWEBGL(mode: number, starts: Int32Array, so: number, counts: Int32Array, co: number, n: number): void
+    multiDrawElementsInstancedWEBGL?: unknown
+  } | null
+  const props = renderer.properties as unknown as { get(o: object): MatProps }
+  const state = renderer.state as unknown as { useProgram(p: WebGLProgram | null): boolean; setMaterial(m: THREE.Material, cw: boolean): void; buffers: { depth: { getReversed?(): boolean } } }
+  const textures = internals.textures
+  const progs = new WeakMap<object, ProgState>()
+  /** The same states by the context's program: what three's own `useProgram` hands over. */
+  const byGl = new WeakMap<WebGLProgram, ProgState>()
+  const mats = new WeakMap<object, MatState[]>()
+  const geoGen = new WeakMap<THREE.BufferGeometry, { n: number }>()
+  const empty2d = new THREE.Texture()
+  const emptyArray = new THREE.DataArrayTexture()
+  const empty3d = new THREE.Data3DTexture()
+  const emptyCube = new THREE.CubeTexture()
+  const emptyShadow = new THREE.DepthTexture(1, 1)
+  emptyShadow.compareFunction = THREE.LessEqualCompare
+
+  // One epoch is one camera within one render call: a program's camera, light and shared values hold for it.
+  let epoch = 0
+  let epochCamera: THREE.Camera | null = null
+  let boundMaterial = -1
+  /** Counts the render hooks that may have changed a shared value. */
+  let hooks = 0
+  /** We drew since three last did: its idea of the current material no longer holds. */
+  let since = false
+  /** Records made before the knob was last off are not trusted: three rebuilt vertex arrays unseen. */
+  let session = 0
+  let wasOn = false
+  const span = { start: 0, count: 0 }
+  // What this path last bound to each unit, good only until three or a render hook touches one.
+  const unitTexture: (THREE.Texture | null)[] = new Array<THREE.Texture | null>(32).fill(null)
+  const unitVersion = new Int32Array(32)
+
+  /** The instance matrices a vertex array was last pointed at: instanced meshes of one geometry share the array. */
+  const vaoOf = new WeakMap<WebGLVertexArrayObject, unknown>()
+  const bindVao = gl.bindVertexArray
+  let threeVao: WebGLVertexArrayObject | null = null
+  let realVao: WebGLVertexArrayObject | null = null
+  gl.bindVertexArray = function (this: WebGL2RenderingContext, v: WebGLVertexArrayObject | null) { threeVao = v; realVao = v; bindVao.call(this, v) }
+  const restoreVao = () => { if (realVao !== threeVao) { bindVao.call(gl, threeVao); realVao = threeVao } }
+
+  /** takeForThree: three is about to use this program: its memory of our values is stale, and ours of its. */
+  const takeForThree = (p: ProgState) => {
+    if (p.mine) {
+      p.mine = false
+      for (const s of p.slots) if (s.kind !== OTHER && s.entry.cache) s.entry.cache.length = 0
+    }
+    p.forget()
+  }
+  // Every program three uses, whichever material or pass asks for it, comes through here.
+  const useProgram = state.useProgram.bind(state)
+  state.useProgram = (program) => {
+    const p = program === null ? undefined : byGl.get(program)
+    if (p !== undefined) takeForThree(p)
+    return useProgram(program)
+  }
+
+  const send = (s: Slot, held: Float64Array, v: unknown): void => {
+    const at = s.at
+    switch (s.kind) {
+      case F1: { const x = v as number; if (held[at] !== x) { held[at] = x; gl.uniform1f(s.loc, x) } return }
+      case I1: { const x = Number(v); if (held[at] !== x) { held[at] = x; gl.uniform1i(s.loc, x) } return }
+      case F2: {
+        const o = v as THREE.Vector2 & ArrayLike<number>
+        const x = o.x !== undefined ? o.x : o[0], y = o.x !== undefined ? o.y : o[1]
+        if (held[at] !== x || held[at + 1] !== y) { held[at] = x; held[at + 1] = y; gl.uniform2f(s.loc, x, y) }
+        return
+      }
+      case F3: {
+        const o = v as THREE.Vector3 & THREE.Color & ArrayLike<number>
+        let x: number, y: number, z: number
+        if (o.x !== undefined) { x = o.x; y = o.y; z = o.z } else if (o.r !== undefined) { x = o.r; y = o.g; z = o.b } else { x = o[0]; y = o[1]; z = o[2] }
+        if (held[at] !== x || held[at + 1] !== y || held[at + 2] !== z) { held[at] = x; held[at + 1] = y; held[at + 2] = z; gl.uniform3f(s.loc, x, y, z) }
+        return
+      }
+      case F4: {
+        const o = v as THREE.Vector4 & ArrayLike<number>
+        let x: number, y: number, z: number, w: number
+        if (o.x !== undefined) { x = o.x; y = o.y; z = o.z; w = o.w } else { x = o[0]; y = o[1]; z = o[2]; w = o[3] }
+        if (held[at] !== x || held[at + 1] !== y || held[at + 2] !== z || held[at + 3] !== w) { held[at] = x; held[at + 1] = y; held[at + 2] = z; held[at + 3] = w; gl.uniform4f(s.loc, x, y, z, w) }
+        return
+      }
+      case M3: case M4: {
+        const e = ((v as THREE.Matrix4).elements ?? v) as ArrayLike<number>
+        const n = s.kind === M3 ? 9 : 16
+        let same = true
+        for (let i = 0; i < n; i++) if (held[at + i] !== e[i]) { held[at + i] = e[i]; same = false }
+        if (same) return
+        if (n === 9) { F32M3.set(e); gl.uniformMatrix3fv(s.loc, false, F32M3) } else { F32M4.set(e); gl.uniformMatrix4fv(s.loc, false, F32M4) }
+        return
+      }
+      case TEX: {
+        if (s.count === 1 && s.entry.size === undefined) { bind(s.bind, (v as THREE.Texture | null) || (s.entry.type === 0x8b62 ? emptyShadow : null), s.unit); return }
+        const list = v as readonly (THREE.Texture | null)[]
+        for (let i = 0; i < s.count; i++) bind(s.bind, list[i], s.unit + i)
+        return
+      }
+      default: s.entry.setValue(gl, v, textures)
+    }
+  }
+
+  const bind = (how: number, t: THREE.Texture | null | undefined, unit: number): void => {
+    const tex = t || (how === 0 ? empty2d : how === 1 ? emptyArray : how === 2 ? empty3d : emptyCube)
+    if (unitTexture[unit] === tex && unitVersion[unit] === tex.version && (tex as THREE.VideoTexture).isVideoTexture !== true) return
+    if (how === 0) textures.setTexture2D(tex, unit)
+    else if (how === 1) textures.setTexture2DArray(tex, unit)
+    else if (how === 2) textures.setTexture3D(tex, unit)
+    else textures.setTextureCube(tex, unit)
+    unitTexture[unit] = tex
+    unitVersion[unit] = tex.version
+  }
+
+  /** takeForFlat: three drew with this program last: every value is unknown, and its samplers point at three's units. */
+  const takeForFlat = (p: ProgState) => {
+    p.mine = true
+    p.forget()
+    for (const s of p.slots) {
+      if (s.kind !== TEX) continue
+      if (s.count === 1 && s.entry.size === undefined) gl.uniform1i(s.loc, s.unit)
+      else gl.uniform1iv(s.loc, Int32Array.from({ length: s.count }, (_, i) => s.unit + i))
+    }
+  }
+
+  const matrix = (loc: WebGLUniformLocation | null, held: Float32Array, m: THREE.Matrix4 | THREE.Matrix3, n: number): void => {
+    if (loc === null) return
+    const e = m.elements
+    let same = true
+    for (let i = 0; i < n; i++) { const x = Math.fround(e[i]); if (held[i] !== x) { held[i] = x; same = false } }
+    if (same) return
+    if (n === 16) gl.uniformMatrix4fv(loc, false, held); else gl.uniformMatrix3fv(loc, false, held)
+  }
+
+  /** Three's `needsProgramChange`, for what belongs to the material and the render call: asked once an epoch. */
+  const materialRefusal = (ms: MatState, scene: THREE.Scene | null): string | null => {
+    const m = ms.material as THREE.MeshStandardMaterial
+    const mp = props.get(m)
+    if (mp.currentProgram !== ms.prog.program) return 'program'
+    if (mp.uniforms !== ms.uniforms) return 'uniforms'
+    if (mp.needsLights === true && mp.lightsStateVersion !== (internals.renderState?.state.lights.state.version ?? -1)) return 'lights'
+    const target = renderer.getRenderTarget() as (THREE.WebGLRenderTarget & { isXRRenderTarget?: boolean }) | null
+    const screen = target === null || target.isXRRenderTarget === true
+    if (mp.outputColorSpace !== (target === null ? renderer.outputColorSpace : screen ? target.texture.colorSpace : THREE.LinearSRGBColorSpace)) return 'colorSpace'
+    if (mp.toneMapping !== (m.toneMapped && screen ? renderer.toneMapping : THREE.NoToneMapping)) return 'toneMapping'
+    const real = scene !== null && scene.isScene === true ? scene : null
+    const lit = m.isMeshStandardMaterial === true
+    if (mp.envMap !== (lit ? internals.envMaps : internals.cubeMaps).get(m.envMap || (lit ? real?.environment ?? null : null))) return 'envMap'
+    if ((m as { fog?: boolean }).fog === true && mp.fog !== (real?.fog ?? null)) return 'fog'
+    return null
+  }
+
+  const take = (camera: THREE.Camera, scene: THREE.Scene | null, geometry: THREE.BufferGeometry, material: THREE.Material, object: THREE.Object3D, group: { start: number; count: number } | null): string | null => {
+    const recs = (object as Marked)[RECS]
+    if (recs === undefined) return 'new'
+    let rec: Rec | null = null
+    for (let i = 0; i < recs.length; i++) if (recs[i].material === material && recs[i].group === group) { rec = recs[i]; break }
+    if (rec === null || rec.session !== session) return 'new'
+    const ms = rec.mat
+    const p = ms.prog
+    const mp = props.get(material)
+    if (material.version !== mp.__version) return 'version'
+    if (mp.currentProgram !== p.program) return 'program'
+    if (rec.geometry !== geometry || rec.index !== geometry.index || rec.gen !== geoGen.get(geometry)!.n) return 'geometry'
+    if (rec.index !== null && rec.index.version !== rec.indexVersion) return 'index'
+    const attributes = geometry.attributes as Record<string, unknown>
+    let n = 0
+    for (const name in attributes) if (attributes[name] !== rec.attributes[n++]) return 'attributes'
+    if (n !== rec.attributes.length) return 'attributes'
+    const inst = object as THREE.InstancedMesh
+    if (inst.isInstancedMesh === true && (inst.instanceMatrix !== rec.instances || inst.instanceColor !== rec.colors || vaoOf.get(rec.vao!) !== rec.instances)) return 'instances'
+    const batch = object as unknown as { isBatchedMesh?: boolean; _multiDrawInstances: Int32Array | null; _multiDrawStarts: Int32Array; _multiDrawCounts: Int32Array; _multiDrawCount: number; _matricesTexture: THREE.Texture; _indirectTexture: THREE.Texture; _colorsTexture: THREE.Texture | null }
+    if (batch.isBatchedMesh === true && (batch._multiDrawInstances !== null || multi === null || batch._colorsTexture !== rec.colors)) return 'batch'
+    if (ms.epoch !== epoch) { ms.epoch = epoch; ms.why = materialRefusal(ms, scene) }
+    if (ms.why !== null) return ms.why
+    // The range, by three's rule.
+    if (!drawSpan(geometry, group, span)) return 'range'
+    const { start, count } = span
+
+    // A render hook ran just before this draw: it may have bound textures or drawn.
+    if (!quiet(object.onBeforeRender) || !quiet(material.onBeforeRender)) { unitTexture.fill(null); hooks++ }
+    if (internals.clippingEnabled) {
+      internals.clipping.setState(material, camera, false)
+      if (mp.numClippingPlanes !== undefined && (mp.numClippingPlanes !== internals.clipping.numPlanes || mp.numIntersection !== internals.clipping.numIntersection)) return 'clip'
+    }
+    const switched = useProgram(p.program.program)
+    if (!p.mine) takeForFlat(p)
+    const held = p.held
+    const first = p.epoch !== epoch
+    const by = p.byId
+    let s: Slot | undefined
+    if (first) {
+      p.epoch = epoch
+      if ((s = by.get('projectionMatrix'))) send(s, held, camera.projectionMatrix)
+      if ((s = by.get('viewMatrix'))) send(s, held, camera.matrixWorldInverse)
+      if ((s = by.get('cameraPosition'))) send(s, held, _pos.setFromMatrixPosition(camera.matrixWorld))
+      if ((s = by.get('isOrthographic'))) send(s, held, (camera as THREE.OrthographicCamera).isOrthographicCamera === true)
+    }
+    const skinned = object as THREE.SkinnedMesh
+    if (skinned.isSkinnedMesh === true) {
+      if ((s = by.get('bindMatrix'))) send(s, held, skinned.bindMatrix)
+      if ((s = by.get('bindMatrixInverse'))) send(s, held, skinned.bindMatrixInverse)
+      if (skinned.skeleton) {
+        if (skinned.skeleton.boneTexture === null) skinned.skeleton.computeBoneTexture()
+        if ((s = by.get('boneTexture'))) send(s, held, skinned.skeleton.boneTexture)
+      }
+    }
+    if (batch.isBatchedMesh === true) {
+      if ((s = by.get('batchingTexture'))) send(s, held, batch._matricesTexture)
+      if ((s = by.get('batchingIdTexture'))) send(s, held, batch._indirectTexture)
+      if (batch._colorsTexture !== null && (s = by.get('batchingColorTexture'))) send(s, held, batch._colorsTexture)
+    }
+    const refresh = first || switched || material.id !== boundMaterial
+    if (refresh || mp.receiveShadow !== object.receiveShadow) {
+      mp.receiveShadow = object.receiveShadow
+      if ((s = by.get('receiveShadow'))) send(s, held, object.receiveShadow)
+    }
+    const boxes = ms.uniforms
+    const std = material as THREE.MeshStandardMaterial
+    if (std.isMeshStandardMaterial === true && std.envMap === null && scene !== null && scene.environment) boxes.envMapIntensity.value = scene.environmentIntensity
+    const again = (material as THREE.ShaderMaterial).isShaderMaterial === true && (material as THREE.ShaderMaterial).uniformsNeedUpdate === true
+    if (refresh || again) {
+      if (refresh) {
+        if ((s = by.get('toneMappingExposure'))) send(s, held, renderer.toneMappingExposure)
+        if (scene !== null && scene.fog && (material as { fog?: boolean }).fog === true) internals.materials.refreshFogUniforms(boxes, scene.fog)
+        internals.materials.refreshMaterialUniforms(boxes, material, 1, 1, null)
+      }
+      if (ms.gen !== p.gen) ms.split()
+      if (first || again || p.hooks !== hooks) {
+        p.hooks = hooks
+        for (let i = 0, l = ms.common.length; i < l; i++) send(ms.common[i], held, ms.commonBox[i].value)
+      }
+      for (let i = 0, l = ms.tex.length; i < l; i++) send(ms.tex[i], held, ms.texBox[i].value)
+      for (let i = 0, l = ms.own.length; i < l; i++) send(ms.own[i], held, ms.ownBox[i].value)
+      if (again) (material as THREE.ShaderMaterial).uniformsNeedUpdate = false
+    }
+    matrix(p.locMv, p.mv, object.modelViewMatrix, 16)
+    matrix(p.locMn, p.mn, object.normalMatrix, 9)
+    matrix(p.locMm, p.mm, object.matrixWorld, 16)
+    state.setMaterial(material, object.matrixWorld.determinant() < 0)
+    drawing(object, material)
+    if (realVao !== rec.vao) { bindVao.call(gl, rec.vao); realVao = rec.vao }
+    if (batch.isBatchedMesh === true) {
+      const total = batch._multiDrawCount
+      if (total > 0) {
+        if (rec.index !== null) multi!.multiDrawElementsWEBGL(4, batch._multiDrawCounts, 0, rec.type, batch._multiDrawStarts, 0, total)
+        else multi!.multiDrawArraysWEBGL(4, batch._multiDrawStarts, 0, batch._multiDrawCounts, 0, total)
+        let sum = 0
+        for (let i = 0; i < total; i++) sum += batch._multiDrawCounts[i]
+        renderer.info.update(sum, 4, 1)
+      }
+    } else {
+      const ig = geometry as THREE.InstancedBufferGeometry & { _maxInstanceCount?: number }
+      const instances = inst.isInstancedMesh === true ? inst.count : ig.isInstancedBufferGeometry === true ? Math.min(ig.instanceCount, ig._maxInstanceCount ?? Infinity) : -1
+      if (instances >= 0) {
+        if (instances > 0) {
+          if (rec.index !== null) gl.drawElementsInstanced(4, count, rec.type, start * rec.bytes, instances)
+          else gl.drawArraysInstanced(4, start, count, instances)
+          renderer.info.update(count, 4, instances)
+        }
+      } else {
+        if (rec.index !== null) gl.drawElements(4, count, rec.type, start * rec.bytes)
+        else gl.drawArrays(4, start, count)
+        renderer.info.update(count, 4, 1)
+      }
+    }
+    boundMaterial = material.id
+    return null
+  }
+
+  const remember = (geometry: THREE.BufferGeometry, material: THREE.Material, object: THREE.Object3D, group: unknown): void => {
+    const mp = props.get(material)
+    const program = mp.currentProgram
+    if (!program || !mp.uniforms || !mp.uniformsList) return
+    let p = progs.get(program)
+    if (!p) { p = new ProgState(program); progs.set(program, p); byGl.set(program.program, p) }
+    if (p.refused !== null) return
+    let gen = geoGen.get(geometry)
+    if (!gen) { const g = { n: 0 }; gen = g; geoGen.set(geometry, g); geometry.addEventListener('dispose', () => { g.n++ }) }
+    let list = mats.get(material)
+    if (!list) mats.set(material, (list = []))
+    let ms = list.find((x) => x.prog === p && x.uniforms === mp.uniforms)
+    if (!ms) {
+      ms = new MatState(material, p, mp.uniforms, mp.uniformsList, mp.needsLights === true)
+      list.push(ms)
+    }
+    if (threeVao !== null) vaoOf.set(threeVao, (object as THREE.InstancedMesh).isInstancedMesh === true ? (object as THREE.InstancedMesh).instanceMatrix : null)
+    const index = geometry.index
+    const wide = index?.array instanceof Uint32Array
+    const o = object as THREE.InstancedMesh & { isBatchedMesh?: boolean; _colorsTexture?: unknown }
+    const rec: Rec = {
+      material, group, mat: ms, geometry, attributes: Object.values(geometry.attributes), index, indexVersion: index?.version ?? 0,
+      type: wide ? 0x1405 : index?.array instanceof Uint8Array ? 0x1401 : 0x1403, bytes: wide ? 4 : index?.array instanceof Uint8Array ? 1 : 2,
+      vao: threeVao, session, gen: gen.n, instances: o.isInstancedMesh === true ? o.instanceMatrix : null, colors: o.isInstancedMesh === true ? o.instanceColor : o.isBatchedMesh === true ? o._colorsTexture : null,
+    }
+    const recs = ((object as Marked)[RECS] ??= [])
+    // A material the object no longer wears (a repaint) must not be kept alive by its record.
+    if (recs.length >= 12) recs.length = 0
+    const at = recs.findIndex((x) => x.material === material && x.group === group)
+    if (at >= 0) recs[at] = rec; else recs.push(rec)
+  }
+
+  const inner = renderer.renderBufferDirect
+  let depth = 0
+  let flat = 0, byThree = 0
+  const newEpoch = (camera: THREE.Camera | null) => { epoch++; epochCamera = camera; boundMaterial = -1; unitTexture.fill(null) }
+
+  renderer.renderBufferDirect = function (this: THREE.WebGLRenderer, camera, scene, geometry, material, object, group) {
+    if (!flatDrawState.on) {
+      if (since) { restoreVao(); internals.forget(); since = false }
+      wasOn = false
+      inner.call(this, camera, scene, geometry, material, object, group)
+      return
+    }
+    if (!wasOn) { wasOn = true; session++ }
+    if (camera !== epochCamera) newEpoch(camera)
+    const refused = refusal(object, material, geometry)
+    const why = refused ?? (state.buffers.depth.getReversed?.() === true ? 'reversedDepth' : take(camera, scene as THREE.Scene, geometry, material, object, group as unknown as { start: number; count: number } | null))
+    if (why === null) { flat++; since = true; return }
+    byThree++
+    stats.why[why] = (stats.why[why] ?? 0) + 1
+    // Three's turn: its own view of the bound vertex array, material and program values made true first.
+    restoreVao()
+    if (since) { internals.forget(); since = false }
+    if (!quiet(object.onBeforeRender) || !quiet(material.onBeforeRender)) hooks++
+    inner.call(this, camera, scene, geometry, material, object, group)
+    boundMaterial = material.id
+    unitTexture.fill(null)
+    if (refused === null && drawSpan(geometry, group as unknown as { start: number; count: number } | null, span)) remember(geometry, material, object, group)
+  } as typeof inner
+
+  const render = renderer.render
+  renderer.render = function (this: THREE.WebGLRenderer, scene: THREE.Object3D, camera: THREE.Camera) {
+    if (depth++ === 0) { flat = 0; byThree = 0 }
+    newEpoch(null)
+    try { render.call(this, scene, camera) } finally {
+      depth--
+      restoreVao()
+      if (since) { internals.forget(); since = false }
+      newEpoch(null)
+      stats.flat = flat
+      stats.three = byThree
+    }
+  } as typeof render
+  return stats
+}
