@@ -54,6 +54,7 @@ import { ShooterRecoil } from './recoilShots3d'
 import { ENGAGED_MS, engagedAt, engagementFrames, markSample, TEAM_MARK_KINDS } from './teamMarks3d'
 import type { PlayerState3d, Tracks3d } from './tracks3d'
 import { weaponModelKey } from './weaponModels3d'
+import { PARTICLE_GAME_TIME } from './particleDraw3d'
 import { prt3GpuReset } from './prt3Gpu3d'
 
 /** What each layer receives at construction. */
@@ -424,6 +425,7 @@ export class ActionScene3d {
   }
 
   update(frame: number): void {
+    PARTICLE_GAME_TIME.value = frameToMs(frame, this.ctx.doc) / 1000
     this.ctx.flashes.begin()
     const layers = this.layers
     for (let i = 0; i < layers.length; i++) {
