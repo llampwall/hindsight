@@ -352,6 +352,7 @@ Test match: 491c8ccc (Forge CTF).
 - `look`'s `object:` kinds are only `weaponPad` (`doc.weaponPads` with a z; the weapon point is 0.35 u above the pad, INFERRED). Add equipment pads and objectives from what the page already places.
 - Last of all: translate the remaining French comments, identifiers, log lines, test names and strings in our code and changed `third_party/` code (upstream text stays; 34 files still have accented letters), then confirm a repo-wide search for French words and accents is empty outside upstream files.
 - `theater.mjs check` reported a Go build failure that was not one (2026-12-23): "go build (.) exit 1" with no compiler output, while `go build ./cmd/infinite-theater-3d` run alone in the same checkout passed. CONFIRMED: every checkout's check builds into the one folder `%TEMP%\theater-check-go` (`tools/theater/moves/checkMove.mjs`, `goOut`). INFERRED: another session's check was writing the same exe at that moment. Give each run its own output folder, and print the build's own error text when it fails.
+- `tools/theater/moves/state.test.mjs` has a wall-clock bound that fails on a busy PC (2026-12-24): its first test asserts `state --json` answers in under 500 ms, and it failed once inside `theater.mjs check` while other jobs ran, then passed alone and on a rerun with nothing changed. A time bound in a test that shares the PC with other agents reports load, not a defect: assert that no process read happened, and leave the time as a diagnostic.
 
 ## Unmerged branches
 
