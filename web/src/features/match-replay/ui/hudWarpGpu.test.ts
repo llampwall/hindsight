@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it } from 'vitest'
 import { HUD_WARP_MODE, HUD_WARP_SHIELD, warpCanvasToView, type HudWarp } from '../model/hudWarp'
-import { HUD_WARP_VERTEX, warpMeshIndices, warpTexcoords, warpVertexTwin } from './hudWarpGpu'
+import { HUD_WARP_VERTEX, readbackToImageData, warpMeshIndices, warpTexcoords, warpVertexTwin } from './hudWarpGpu'
 import { canvasUnitPx, resampleWarped, warpBox, warpLookup, type CanvasRegion } from './hudWarpPaint'
 
 const WARPS: [string, HudWarp][] = [['shield', HUD_WARP_SHIELD], ['mode', HUD_WARP_MODE]]
@@ -135,5 +135,14 @@ describe('hudWarpGpu: the GPU picture is the CPU picture', () => {
     expect(coverMiss / coveredBoth).toBeLessThan(0.005)
     expect(over2).toBe(0)
     expect(worst).toBeLessThanOrEqual(2)
+  })
+})
+
+describe('hudWarpGpu: the read back pixels', () => {
+  it('come out top row first and straight (readPixels gives rows bottom up, premultiplied)', () => {
+    // 2 x 2: bottom row (first in memory) a premultiplied half-alpha blue and a clear pixel; top row a
+    // faint wire texel (premultiplied 1, 2, 3 at alpha 3) and an opaque green.
+    const px = new Uint8Array([0, 0, 128, 128, 0, 0, 0, 0, 1, 2, 3, 3, 0, 255, 0, 255])
+    expect([...readbackToImageData(px, 2, 2)]).toEqual([85, 170, 255, 3, 0, 255, 0, 255, 0, 0, 255, 128, 0, 0, 0, 0])
   })
 })

@@ -313,7 +313,9 @@ export class RigPaint3d {
     const previous = this.rigs.get(file)
     if (previous && !previous.stale && samePaint(file, file, outfit, previous.outfit)) return
     const armory = this.source.armory()
-    const repaint = !!outfit && !!armory && !!xuid
+    // A player in the default armor never gets a dress: his rig paints without one (each list's
+    // default style, `paintArms`). Waiting for an outfit left it raw: flat, pale, no textures.
+    const repaint = !!armory && !!xuid && (!!outfit || armory.defaultArmor(xuid))
     if (previous) {
       // With no new coating to apply, the rig returns to neutral; otherwise the applied coating
       // waits for its replacement (inherited copies are disposed when it arrives).

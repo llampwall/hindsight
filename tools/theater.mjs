@@ -1616,6 +1616,7 @@ switch (cmd) {
     const secs = Math.min(30, Math.max(1, Number(rest[0] ?? 2)))
     const seen = new Map()
     const note = (k) => seen.set(k, (seen.get(k) ?? 0) + 1)
+    const logged = []
     listeners.set('Runtime.exceptionThrown', (p) => note(`exception: ${(p.exceptionDetails.exception?.description ?? p.exceptionDetails.text ?? '').split('\n').slice(0, 6).join('\n    ')}`))
     listeners.set('Runtime.consoleAPICalled', (p) => {
       const text = p.args.map((a) => a.value ?? a.description ?? '').join(' ')
@@ -1623,12 +1624,30 @@ switch (cmd) {
       // maps drawn" or "lamp grid coarsened to ..."), which are logged at info.
       const own = (p.type === 'info' || p.type === 'log') && /^(3D replay|replay 3D):/.test(text)
       if (p.type !== 'error' && p.type !== 'warning' && !own) return
-      note(`${p.type}: ${text.slice(0, 400)}`)
+      // --stack: who logged an error (the page keeps each message's stack), so two callers count apart.
+      const stack = process.argv.includes('--stack') && p.type === 'error' ? (p.stackTrace?.callFrames ?? []).slice(0, 12).map((c) => `\n    at ${c.functionName || '(anonymous)'} ${c.url.split('/').pop()}:${c.lineNumber + 1}:${c.columnNumber + 1}`).join('') : ''
+      note(`${p.type}: ${text.slice(0, 400)}${stack}`)
+      // --objects: what each error's logged geometry is (the page's console keeps the object itself), read and never changed.
+      if (process.argv.includes('--objects') && p.type === 'error') for (const a of p.args) if (a.objectId && logged.length < 200) logged.push(a.objectId)
     })
     await send('Runtime.enable')
     await new Promise((r) => setTimeout(r, secs * 1000))
     if (!seen.size) done(`no exceptions or console errors in ${secs} s`)
     for (const [k, n] of [...seen.entries()].sort((a, b) => b[1] - a[1]).slice(0, 15)) console.log(`${String(n).padStart(5)}x ${k}`)
+    const kinds = new Map()
+    for (const objectId of logged) {
+      const v = await send('Runtime.callFunctionOn', { objectId, returnByValue: true, functionDeclaration: `function () {
+        const at = this.attributes
+        if (!at) return Object.prototype.toString.call(this)
+        const p = at.position, bad = []
+        let n = 0
+        if (p) for (let i = 0; i < p.count; i++) if (![p.getX(i), p.getY(i), p.getZ(i)].every(Number.isFinite)) { n++; if (bad.length < 3) bad.push(i) }
+        return { type: this.type, name: this.name, id: this.id, attributes: Object.entries(at).map(([k, a]) => k + ':' + (a.array?.constructor?.name ?? a.data?.array?.constructor?.name) + 'x' + a.itemSize + ' count ' + a.count + ' length ' + (a.array ?? a.data?.array)?.length).join(', '), index: this.index?.count ?? null, notFinite: n, first: bad, userData: Object.keys(this.userData ?? {}), parameters: this.parameters }
+      }` })
+      const k = JSON.stringify(v.result?.result?.value ?? v.result?.exceptionDetails?.text ?? v.error ?? null)
+      kinds.set(k, (kinds.get(k) ?? 0) + 1)
+    }
+    for (const [k, n] of [...kinds.entries()].sort((a, b) => b[1] - a[1]).slice(0, 15)) console.log(`  object ${n}x ${k}`)
     done()
   }
   case 'eval': {

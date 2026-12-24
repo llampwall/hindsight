@@ -139,11 +139,13 @@ export default [
   ...REPORT_MOVES,
   {
     name: "console",
-    args: "[seconds]",
+    args: "[seconds] [--stack] [--objects]",
     does: "the page's exceptions and console errors over some seconds, grouped",
     verdict: null,
     detail: [
-      "  node tools/theater.mjs console [seconds]            the page's exceptions and console errors over <seconds>",
+      "  node tools/theater.mjs console [seconds] [--stack] [--objects]   the page's exceptions and console errors over",
+      "                                                      <seconds>; --stack names what logged each error, --objects",
+      "                                                      describes the geometry it logged (counts, vertices not finite)",
     ],
     drill: null,
     legacy: true,

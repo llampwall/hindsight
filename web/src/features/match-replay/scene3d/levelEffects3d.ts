@@ -62,7 +62,11 @@ interface Placement {
   /** A function-gated Forge attachment's gate function and its object's labels (ForgeObjectEffect Gate, Labels). */
   gate?: string
   labels?: string[]
-  /** The flag whose away state turns this gated placement on (`flagSpawnGates`). */
+  /**
+   * The flag paired by `flagSpawnGates`: for a Flag Spawn, the flag whose away state turns the
+   * placement on; for a Flag Delivery Plate (FLAG_CAPTURED_GATE), the flag of the plate's own
+   * (capturing) team.
+   */
   flag?: ReplayFlagCarryReady
   /** A gated Forge attachment's object (its mvar index, ForgeObjectEffect Object). */
   object?: number
@@ -124,17 +128,71 @@ function parseMarkerFrames(raw: unknown): Record<string, EffectFrame[]> | undefi
 export const FLAG_SPAWN_LABEL = '590852e1'
 
 /**
+ * FLAG_CAPTURED_GATE: the Flag Delivery Plate's object function `35c56392`, the StringID
+ * `flag_captured` (CONFIRMED, infinite-library zone-walls-and-objectives.md "The flag stand's
+ * effects", SOLVED.md 2026-12-24). `CTF:OnScoringEvent` resolves the delivery plate that just
+ * fired the score (the carrier's OWN base, never the stand the flag was taken from) and runs
+ * `FlagCaptureEffectThread`, which sets the plate's team to the scoring team then sets this
+ * function 1.0 for `flagCaptureEffectLoopTime` 2.5 s (`FLAG_CAPTURE_EFFECT_SECONDS`). Unlike
+ * `flag_missing`, no away-span of a carried flag drives it: the plate plays once per capture, at
+ * the capturing team's own base, in the capturing team's color.
+ */
+export const FLAG_CAPTURED_GATE = '35c56392'
+
+/** FLAG_CAPTURE_EFFECT_SECONDS: `CONFIG.flagCaptureEffectLoopTime` (CONFIRMED, modectf.lua). */
+export const FLAG_CAPTURE_EFFECT_SECONDS = 2.5
+
+/** The statistic name `doc.objectives` publishes for a flag capture (`match_objective_stats`). */
+export const FLAG_CAPTURE_STAT = 'flag_captures'
+
+/**
+ * flagCaptureFramesByTeam: the frame of every `flag_captures` objective action in `objectives`,
+ * grouped by the scoring player's own team (`roster`, by xuid) and sorted ascending. A capture
+ * whose player has no resolved team is left out: there is no team color to draw it in.
+ */
+export function flagCaptureFramesByTeam(
+  objectives: readonly { stat: string; t: number; xuid: string }[],
+  roster: readonly { xuid: string; team?: number }[],
+): Map<number, number[]> {
+  const teamOf = new Map(roster.map((r) => [r.xuid, r.team]))
+  const out = new Map<number, number[]>()
+  for (const a of objectives) {
+    if (a.stat !== FLAG_CAPTURE_STAT) continue
+    const team = teamOf.get(a.xuid)
+    if (team === undefined) continue
+    const list = out.get(team)
+    if (list) list.push(a.t); else out.set(team, [a.t])
+  }
+  for (const list of out.values()) list.sort((a, b) => a - b)
+  return out
+}
+
+/**
+ * flagCaptureSince: the frame since which `team`'s own delivery plate is still playing its
+ * `flag_captured` effect at `frame` — the latest capture frame in the sorted `frames` that is at
+ * or before `frame` and still within `durationFrames` (2.5 s) of it — or null when none is.
+ */
+export function flagCaptureSince(frames: readonly number[], frame: number, durationFrames: number): number | null {
+  let since: number | null = null
+  for (const f of frames) { if (f > frame) break; since = f }
+  return since !== null && frame < since + durationFrames ? since : null
+}
+
+/**
  * flagSpawnGates keeps the gated placements a match state drives and drops the rest (they stay off,
- * as before they were exported): a gated placement on a `flag_spawn` object (FLAG_SPAWN_LABEL)
- * takes the flag whose home (`homeAnchorOf`) is nearest its origin in the plane; one with no flag
- * that came home is dropped. Ungated placements pass unchanged.
+ * as before they were exported): a gated placement on a `flag_spawn` object (FLAG_SPAWN_LABEL), or
+ * a Flag Delivery Plate (FLAG_CAPTURED_GATE), takes the flag whose home (`homeAnchorOf`) is
+ * nearest its origin in the plane — the Delivery Plate sits at the same base as that team's own
+ * stand, so its flag's team is the plate's own (capturing) team. One with no flag that came home
+ * is dropped. Ungated placements pass unchanged.
  */
 export function flagSpawnGates(placements: readonly Placement[], carries: readonly ReplayFlagCarryReady[]): Placement[] {
   const homes = carries.flatMap((c) => { const h = homeAnchorOf(c); return h ? [{ c, h }] : [] })
   const out: Placement[] = []
   for (const p of placements) {
     if (!p.gate) { out.push(p); continue }
-    if (!p.labels?.includes(FLAG_SPAWN_LABEL) || homes.length === 0) continue
+    const paired = p.labels?.includes(FLAG_SPAWN_LABEL) || p.gate === FLAG_CAPTURED_GATE
+    if (!paired || homes.length === 0) continue
     let best = homes[0]
     let bestD = Infinity
     for (const home of homes) {
@@ -794,6 +852,8 @@ export class LevelEffects3dLayer implements ActionLayer3d {
   private triggers: (MotionTrigger | null)[] | null = null
   /** Per placement, its frame in the root's space (`levelEffectAnchor`), built once with the index. */
   private anchors: THREE.Matrix4[] | null = null
+  /** The match's `flag_captures` frames by team (`flagCaptureFramesByTeam`), built once from the document. */
+  private captureFramesByTeam: Map<number, number[]> | null = null
   /**
    * Per placement, its light volumes (generator kind 'volume', shader e11fafc2: the beam drawn as
    * camera-facing profiles, lightVolume3d), made at load (prepareVolumes) with the generator's
@@ -1248,14 +1308,25 @@ export class LevelEffects3dLayer implements ActionLayer3d {
           if (since === null) continue
           pAge = since
         }
-        // A gated attachment plays only from the state that drives it: the flag spawn's
-        // absence marker (`flag_missing`, CONFIRMED) while its flag is away from the stand,
-        // looping from the frame it left (`flagSpawnGates`, `flagAwaySince`). The gate
-        // function's 0.1 s take/reset transition has no scale input reachable through this
-        // path (`ink` only multiplies the particle color), so the effect starts and stops at
-        // the take and the reset rather than ramping; see docs/TODO.md.
+        // A gated attachment plays only from the state that drives it. The flag spawn's absence
+        // marker (`flag_missing`, CONFIRMED) plays while its flag is away from the stand, looping
+        // from the frame it left (`flagSpawnGates`, `flagAwaySince`); its gate function's 0.1 s
+        // take/reset transition has no scale input reachable through this path (`ink` only
+        // multiplies the particle color), so the effect starts and stops at the take and the
+        // reset rather than ramping; see docs/TODO.md. The Delivery Plate's `flag_captured`
+        // (FLAG_CAPTURED_GATE) instead plays once per capture, on the capturing team's own plate
+        // (`p.flag!.team`, paired by `flagSpawnGates`), for FLAG_CAPTURE_EFFECT_SECONDS from the
+        // capture's own frame (`flagCaptureFramesByTeam`, `flagCaptureSince`), in that team's color.
         let ink: THREE.Color | null = null
-        if (p.gate) {
+        if (p.gate === FLAG_CAPTURED_GATE) {
+          const team = p.flag?.team
+          if (team === undefined) continue
+          this.captureFramesByTeam ??= flagCaptureFramesByTeam(this.ctx.doc.objectives, this.ctx.doc.roster)
+          const since = flagCaptureSince(this.captureFramesByTeam.get(team) ?? [], frame, Math.round(FLAG_CAPTURE_EFFECT_SECONDS * fps))
+          if (since === null) continue
+          pAge = Math.max(0, (frame - since) / fps)
+          ink = flagBannerInk(this.ctx.inputs(), team, this.ctx.ink)
+        } else if (p.gate) {
           const away = p.flag ? flagAwaySince(p.flag, frame) : null
           if (away === null) continue
           pAge = Math.max(0, (frame - away) / fps)

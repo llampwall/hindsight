@@ -7,29 +7,39 @@ vi.mock('../model/reticleScreens', () => ({ hudScreenPart: () => served.part, se
 vi.mock('../model/shieldScreen', () => ({ screenLightQuads: () => [{ bitmap: 'b', geo: 'g' }, { bitmap: 'b', geo: 'g' }] }))
 vi.mock('./slotBackdropPaint', () => ({ bitmapPixels: () => ({ w: 1, h: 1, data: new Uint8ClampedArray(4) }) }))
 vi.mock('./reticleImages', () => ({ ensureReticleImages: () => Promise.resolve() }))
-vi.mock('./hudWarpPaint', () => ({ CPU_2D: {}, paintWarped: vi.fn() }))
+vi.mock('./hudWarpPaint', () => ({ CPU_2D: { willReadFrequently: true }, paintWarpedCpu: vi.fn() }))
+vi.mock('./hudWarpGpu', () => ({ paintWarpedGpu: vi.fn(() => true), hudWarpGpuInfo: vi.fn() }))
 vi.mock('../model/hudWires', async (importOriginal) => ({ ...(await importOriginal<object>()), rasterizeWires: vi.fn(() => 1) }))
 
 import { HUD_WIRES_GROUPS, rasterizeWires } from '../model/hudWires'
-import { paintWarped } from './hudWarpPaint'
+import { paintWarpedGpu } from './hudWarpGpu'
+import { paintWarpedCpu } from './hudWarpPaint'
 import { hudWiresCanvas, hudWiresKey, prepareHudWires, resetHudWiresForTests } from './hudWiresPaint'
 
 /** Two quads per wire group (the stand-in `screenLightQuads`), each rastered once. */
 const QUADS = HUD_WIRES_GROUPS.length * 2
 const MESHES = { g: { positions: [], uvs: [], indices: [] } }
 let getContext: typeof HTMLCanvasElement.prototype.getContext
+/** The options each stand-in 2D context was asked with, by canvas. */
+const contextOptions: { canvas: HTMLCanvasElement; options: unknown }[] = []
 
 beforeEach(() => {
   served.part = { nodes: [] }
   resetHudWiresForTests(MESHES)
   vi.mocked(rasterizeWires).mockClear()
-  vi.mocked(paintWarped).mockClear()
+  vi.mocked(paintWarpedGpu).mockClear()
+  vi.mocked(paintWarpedGpu).mockImplementation(() => true)
+  vi.mocked(paintWarpedCpu).mockClear()
+  contextOptions.length = 0
   getContext = HTMLCanvasElement.prototype.getContext
   // jsdom has no 2D context: a stand-in that takes the flat raster's pixels.
-  HTMLCanvasElement.prototype.getContext = (() => ({
-    createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
-    putImageData: () => {},
-  })) as unknown as typeof HTMLCanvasElement.prototype.getContext
+  HTMLCanvasElement.prototype.getContext = (function (this: HTMLCanvasElement, _kind: string, options?: unknown) {
+    contextOptions.push({ canvas: this, options })
+    return {
+      createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+      putImageData: () => {},
+    }
+  }) as unknown as typeof HTMLCanvasElement.prototype.getContext
 })
 afterEach(() => { HTMLCanvasElement.prototype.getContext = getContext })
 
@@ -49,7 +59,7 @@ it('the canvas is built at load and the first show takes it, never rastering', a
   expect(rasterizeWires).toHaveBeenCalledTimes(QUADS)
   expect(hudWiresCanvas(1280, 720, 1)).toBe(a)
   expect(rasterizeWires).toHaveBeenCalledTimes(QUADS)
-  expect(paintWarped).toHaveBeenCalledTimes(1)
+  expect(paintWarpedGpu).toHaveBeenCalledTimes(1)
 })
 
 it('a new size warps again from the kept raster, and the old size keeps its canvas', async () => {
@@ -58,7 +68,7 @@ it('a new size warps again from the kept raster, and the old size keeps its canv
   expect(b).not.toBe(a)
   expect(b!.width).toBe(2880)
   expect(rasterizeWires).toHaveBeenCalledTimes(QUADS)
-  expect(paintWarped).toHaveBeenCalledTimes(2)
+  expect(paintWarpedGpu).toHaveBeenCalledTimes(2)
   expect(hudWiresCanvas(1280, 720, 1)).toBe(a)
   expect(hudWiresCanvas(1920, 1080, 1.5)).toBe(b)
 })
@@ -68,4 +78,23 @@ it('a set that serves no wires gives null, without rejecting', async () => {
   await expect(prepareHudWires(1280, 720, 1)).resolves.toBeNull()
   await expect(prepareHudWires(0, 720, 1)).resolves.toBeNull()
   expect(hudWiresCanvas(1280, 720, 1)).toBeNull()
+})
+
+it('the kept canvas is a CPU one and takes the GPU warp read back at once', async () => {
+  // On a second PC the kept GPU canvas, filled by drawImage from the warp context's shared drawing
+  // buffer, later held 96% (0, 255, 0, 60) where the same flat warped again was right: the copy took
+  // the buffer after the context moved on. The canvas must hold this warp's own pixels.
+  const a = await prepareHudWires(1399.109375, 787, 1)
+  expect(a).not.toBeNull()
+  expect(contextOptions.find((c) => c.canvas === a)?.options).toEqual({ willReadFrequently: true })
+  expect(paintWarpedGpu).toHaveBeenCalledTimes(1)
+  expect(vi.mocked(paintWarpedGpu).mock.calls[0][8]).toBe(true)
+  expect(paintWarpedCpu).not.toHaveBeenCalled()
+})
+
+it('without WebGL the kept canvas is warped on the CPU', async () => {
+  vi.mocked(paintWarpedGpu).mockImplementation(() => false)
+  const a = await prepareHudWires(1280, 720, 1)
+  expect(a).not.toBeNull()
+  expect(paintWarpedCpu).toHaveBeenCalledTimes(1)
 })
