@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 // clickLib.mjs — the pure parts of `click` and `drawer`: the page script that finds a control
-// (by CSS selector, else by its aria-label or text, case and spaces ignored) and reports where it
+// (by CSS selector, else by its aria-label or visible text, case and spaces ignored; one that is
+// exactly the words wins over those that only hold them) and reports where it
 // is and whether it can take a click (on screen, not hidden, not covered at its center), and the
 // script that reads whether the settings drawer is open.
 
@@ -14,10 +15,12 @@ export function findControlJs(target) {
   if (!el) {
     const w = fold(want)
     const all = [...document.querySelectorAll('button, [role=button], a, [role=menuitem], [role=tab], input[type=checkbox], select, summary')]
-    const label = (e) => fold(e.getAttribute('aria-label') || e.textContent)
+    const text = (e) => fold(e.innerText ?? e.textContent)
+    const label = (e) => fold(e.getAttribute('aria-label')) || text(e)
     el = all.find((e) => label(e) === w) ?? null
     if (!el) {
-      const part = all.filter((e) => label(e).includes(w))
+      const said = all.filter((e) => text(e) === w)
+      const part = said.length ? said : all.filter((e) => label(e).includes(w) || text(e).includes(w))
       if (part.length > 1) return { error: 'more than one control matches "' + want + '": ' + part.slice(0, 8).map(label).join(' | ') }
       el = part[0] ?? null
     }
@@ -49,3 +52,9 @@ export function unclickable(found) {
 export const DRAWER_OPEN_JS = `!!document.querySelector('[role=region][aria-label="Settings"]')`
 export const DRAWER_BUTTON = 'button[aria-label="Settings"]'
 export const DRAWER_CLOSE = 'button[aria-label="Close settings"]'
+
+// The picture in its own window (pictureWindow.ts): the transport's button, the box the picture left,
+// and, read in that window, its size in device px once the picture is drawn there.
+export const POPOUT_BUTTON = 'button[aria-label="Pop out picture"]'
+export const POPOUT_JS = `!!document.querySelector('[data-testid="picture-out-slot"]')`
+export const POPOUT_SIZE_JS = `(() => { const c = document.querySelector('[data-testid="replay-view"] canvas'); const r = devicePixelRatio || 1; return c && c.getBoundingClientRect().width > 0 ? { w: Math.round(innerWidth * r), h: Math.round(innerHeight * r) } : null })()`

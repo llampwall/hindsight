@@ -84,7 +84,7 @@ const MEASURES = new Set(['links', 'loads', 'freezes', 'effects', 'draws', 'prof
 /** A move whose own text speaks of these says whether it measures: `measures: false`, or a line here with why. */
 const NUMBERS = /\b(ms|MB|GB|fps|frame rate|freezes?|stalls?|stalled|CPU|GPU|memory|audit|lint)\b/
 const NOT_MEASURING = {
-  pov: 'reads the camera back', view: 'reads the camera back', drawer: 'a click; the freezes it lists are only a note',
+  pov: 'reads the camera back', view: 'reads the camera back', drawer: 'a click; the freezes it lists are only a note', popout: 'a click; the size it reads is the window\'s',
   mark: 'writes a mark', open: 'applies the settings itself', heavy: 'the PC, not the app', watch: 'the PC, not the app',
   diag: 'a switch', check: 'the code, not the app',
 }
@@ -119,7 +119,7 @@ export const HEAD = [
 ]
 export const OPTIONS = [
   'Options: --port <cdp port, 9333>, --server <app url, http://127.0.0.1:8177>, --page <main|output>',
-  '(which app window: the main one, or the broadcast output window). --priority <idle|below|normal|above>',
+  '(which app window: the main one, or the picture window `popout on` opens). --priority <idle|below|normal|above>',
   '(default below): the Windows priority class `install` launches the app\'s whole tree at; raise it',
   '(--priority normal or above) for frame-rate measurement work.',
   'Every match a move opens is opened on the measuring settings (1080p, fov 104, nothing else stored), with',

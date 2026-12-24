@@ -7,7 +7,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { createCdp, PICTURE_JS, PICTURE_WAIT_MS } from '../cdp.mjs'
+import { APP_JS, createCdp, PICTURE_JS, PICTURE_WAIT_MS } from '../cdp.mjs'
 import { jpegSize, proveJpeg, viewportLabel, viewportPixels } from '../captureLib.mjs'
 import { clearShots, notEvidenceLine, writeMarked } from '../markLib.mjs'
 
@@ -62,7 +62,7 @@ async function runShot(ctx, argv) {
     // The viewport the picture is taken at (CSS px and the device ratio): what its size must be.
     const v = await send('Runtime.evaluate', { expression: '({ w: innerWidth, h: innerHeight, dpr: devicePixelRatio || 1 })', returnByValue: true }, 3000)
     vp = v.result?.result?.value ?? null
-    const proof = await send('Runtime.evaluate', { expression: 'window.__it3dPlayer?.viewProof?.() ?? null', returnByValue: true }, 3000)
+    const proof = await send('Runtime.evaluate', { expression: `((window) => window.__it3dPlayer?.viewProof?.() ?? null)(${APP_JS})`, returnByValue: true }, 3000)
     const seen = proof.result?.result?.value ?? null
     if (seen?.hand && seen.why && !ui) unproven = seen.why
     const m = await send('Page.captureScreenshot', { format: 'jpeg', quality: 80 })
