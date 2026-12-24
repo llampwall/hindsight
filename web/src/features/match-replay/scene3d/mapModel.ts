@@ -44,7 +44,7 @@ import { batchLayered } from './layeredBatch3d'
 import { buildDepthPrepass } from './depthPrepass3d'
 import { collectMotionNodes } from './mapMotion3d'
 import { layeredCutDepth, layeredMaterial, prepareLayerUVs, type LayeredInfo } from './layeredMaterial'
-import { convertLayered, MERGE_LAYERED, type LayeredMerge } from './layeredMerge3d'
+import { convertLayered, convertLayeredRest, MERGE_LAYERED, type LayeredMerge } from './layeredMerge3d'
 import { BATCHED_LIMITS, WEBGL2_LIMITS, type ArrayLimits } from './layeredPlan3d'
 import { isPackable, packedNormal } from './normalPack3d'
 import { type GlbOrigin, withKtx2 } from './ktx2Textures3d'
@@ -1375,9 +1375,17 @@ async function prepareSurfaces(buffer: ArrayBuffer, onStep: StepCallback, mergeL
   const instancedMeshes = plants.map((p) => p.mesh)
   const all = [...drawn, ...groups.seeThrough, ...skinned, ...motionMeshes, ...plantMeshes, ...instancedMeshes]
   const merge = mergeLimits ? timedSync(`${label}:merge`, () => convertLayered(drawn, all, owned, mergeLimits)) : null
-  if (mergeLimits && instancedMeshes.length > 0) {
-    const batched: ArrayLimits = { ...mergeLimits, maxArrays: Math.min(mergeLimits.maxArrays, BATCHED_LIMITS.maxArrays) }
+  const batched: ArrayLimits | null = mergeLimits && { ...mergeLimits, maxArrays: Math.min(mergeLimits.maxArrays, BATCHED_LIMITS.maxArrays) }
+  if (batched && instancedMeshes.length > 0) {
     timedSync(`${label}:merge-instanced`, () => convertLayered(instancedMeshes, all, owned, batched))
+  }
+  // What both left apart, together (they share compositions), at the batches' limits: any of these
+  // surfaces may be drawn as one.
+  if (batched) {
+    const rest = timedSync(`${label}:merge-rest`, () => convertLayeredRest([...drawn, ...instancedMeshes], all, owned, batched))
+    if (rest.length > 0) {
+      console.info(`3D replay: layers left apart, ${rest.length} more merges: ` + rest.map((r) => `${r.stats.materialsBefore} -> ${r.stats.materialsAfter} materials (${r.stats.meshes} surfaces, ${r.stats.arrays.length} arrays)`).join(', ') + `; ${rest[rest.length - 1].stats.rejected} still apart`)
+    }
   }
   // The instanced meshes at their game LOD (docs/PERFORMANCE.md 7.2): the instanced nodes of one
   // material, family and flags become one LevelBatch with every node's coarser levels (`plantBatch3d`),
