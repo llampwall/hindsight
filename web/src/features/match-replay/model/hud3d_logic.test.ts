@@ -571,7 +571,7 @@ describe('HUD 3D weapon corner: away weapon, one grenade box, name tag', () => {
     const doc = cornerDoc()
     expect(weaponInHand(doc, 530, 30)?.id).toBe('0x6ACDC44D')
     expect(weaponAway(doc, 530, 30)).toEqual({ id: '0x2B1824D5', weaponSlot: 1 })
-    expect(readHud(prepareHud(doc, 'A', []), 30, 'en')?.away).toEqual({ id: '0x2B1824D5', label: expect.objectContaining({ en: 'Pistol' }) })
+    expect(readHud(prepareHud(doc, 'A', []), 30, 'en')?.away).toEqual({ id: '0x2B1824D5', label: expect.objectContaining({ en: 'Pistol' }), weaponSlot: 1 })
 
     const flipped = cornerDoc({ drawnWeapons: [{ t: 50, slot: 530, d: 1 }] })
     expect(weaponInHand(flipped, 530, 60)?.id).toBe('0x2B1824D5')

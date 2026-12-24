@@ -177,7 +177,7 @@ import type { CanvasRegion } from '../ui/hudWarpPaint'
 import type { Images } from '../ui/shieldLightPaint'
 import type { GpuLightQuad } from '../ui/shieldLightGpu'
 import type { Level, Prepared } from '../ui/shieldLightPaint'
-import { HUD_WARP_SHIELD } from '../model/hudWarp'
+import { HUD_WARP_SHIELD_NAME, servedHudWarp, type HudWarp } from '../model/hudWarp'
 import type { ShieldLightQuad } from '../model/shieldScreen'
 declare global {
   interface Window {
@@ -3474,10 +3474,14 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.post.hudLight.setSurface(source, texture, rect, gain)
     if (was || this.post.hudLight.active) window.__it3dWake?.()
   }
-  /** shieldSurface: the shield screen composed on this renderer's own context (`composeShieldSurface`); null when it cannot draw there. */
-  shieldSurface(region: CanvasRegion, k: number, layers: readonly ShieldSurfaceLayer[], bloom: ShieldSurfaceBloom | null, images: Images, viewW: number, viewH: number): THREE.Texture | null {
+  /**
+   * shieldSurface: the shield screen composed on this renderer's own context (`composeShieldSurface`)
+   * through `warp`, the screen's served warp the caller (`ShieldScreen3d`, on the page) passes with
+   * the layers; null when it cannot draw there.
+   */
+  shieldSurface(region: CanvasRegion, k: number, layers: readonly ShieldSurfaceLayer[], bloom: ShieldSurfaceBloom | null, images: Images, warp: HudWarp, viewW: number, viewH: number): THREE.Texture | null {
     if (!shieldSurfaceCapable(this.renderer)) return null
-    return composeShieldSurface(this.renderer, region, k, layers, bloom, images, HUD_WARP_SHIELD, viewW, viewH)
+    return composeShieldSurface(this.renderer, region, k, layers, bloom, images, warp, viewW, viewH)
   }
   /**
    * warmShieldSurface: the `shieldSurface` knob's GPU materials (`shieldSurfaceGpu.ts`'s quad,
@@ -3505,7 +3509,12 @@ export class ReplayScene3d implements Replay3DExportSource {
     }
     drawShieldExtrasThree(this.renderer, accumulated, at, 1, 4, 4, extras)
     const gl = this.renderer.domElement
-    warpShieldSurfaceThree(this.renderer, accumulated, at, 4, 4, HUD_WARP_SHIELD, Math.max(1, gl.clientWidth), Math.max(1, gl.clientHeight))
+    const viewW = Math.max(1, gl.clientWidth), viewH = Math.max(1, gl.clientHeight)
+    // The shield screen's served warp: on the page from the HUD set's file, on the draw thread from
+    // the page's `hudWarps` message (`DrawClient`). Before it arrives the warp step waits; the shield
+    // screen draws nothing without it either.
+    const warp = servedHudWarp(HUD_WARP_SHIELD_NAME, viewW, viewH)
+    if (warp) warpShieldSurfaceThree(this.renderer, accumulated, at, 4, 4, warp, viewW, viewH)
     warmShieldSurfaceSource(this.renderer)
   }
   redReticle(frame: number, allegiance: Pick<FilmAllegiance, 'ofXuid'>, held: HeldWeapon | null): boolean {

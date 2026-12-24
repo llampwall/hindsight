@@ -272,7 +272,12 @@ export function readbackToImageData(px: Uint8Array, w: number, h: number): Uint8
 
 let readbackCanvas: HTMLCanvasElement | null = null
 
-export function paintWarpedGpu(ctx: CanvasRenderingContext2D, src: HTMLCanvasElement, at: CanvasRegion, warp: HudWarp, viewW: number, viewH: number, dpr: number, alpha = 1, readback = false): boolean {
+/**
+ * paintWarpedGpu: the GPU warp itself (see the note above `readbackToImageData`). `origin`: where
+ * `ctx`'s canvas sits in the view's device pixels (`hudWarpPaint.paintWarped`); `readback`: the
+ * pixels are read back now, for a canvas that is kept or later copied.
+ */
+export function paintWarpedGpu(ctx: CanvasRenderingContext2D, src: HTMLCanvasElement, at: CanvasRegion, warp: HudWarp, viewW: number, viewH: number, dpr: number, alpha = 1, origin?: { x: number; y: number }, readback = false): boolean {
   const g = gpuNow()
   if (!g || g.gl.isContextLost()) return false
   if (!src.width || !src.height || viewW <= 0 || viewH <= 0) return true
@@ -325,7 +330,7 @@ export function paintWarpedGpu(ctx: CanvasRenderingContext2D, src: HTMLCanvasEle
   ctx.setTransform(1, 0, 0, 1, 0, 0)
   ctx.globalAlpha = alpha
   ctx.imageSmoothingEnabled = true
-  ctx.drawImage(from, 0, 0, box.w, box.h, box.x0, box.y0, box.w / box.q, box.h / box.q)
+  ctx.drawImage(from, 0, 0, box.w, box.h, box.x0 - (origin?.x ?? 0), box.y0 - (origin?.y ?? 0), box.w / box.q, box.h / box.q)
   ctx.restore()
   return true
 }

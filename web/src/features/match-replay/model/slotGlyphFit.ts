@@ -25,7 +25,7 @@ export interface CropBox { sourceW: number; sourceH: number; cropX: number; crop
  * same record of bitm baf9c258, CONFIRMED `libtool cui af8a25b4`: quad #d6043e15 under the line art,
  * same frame, same 75 x 75 box). An alt is placed by `slotGlyphFit` with its own crop.
  */
-export interface GlyphCrop extends CropBox { alt?: CropBox & { file: string } }
+export interface GlyphCrop extends CropBox { alt?: CropBox & { file: string }; index?: number; sourceTag?: string }
 
 /** The served glyph image's drawn size and its center's offset from the box's center, in the box's units. */
 export interface GlyphPlace { w: number; h: number; dx: number; dy: number }
@@ -90,9 +90,22 @@ export function parseHudIndex(json: unknown): Map<string, GlyphCrop> {
     if (typeof e?.file !== 'string' || !c) continue
     const a = e.alt as Record<string, unknown> | undefined
     const altBox = a && typeof a === 'object' ? cropBoxOf(a) : null
-    out.set(e.file, altBox && typeof a?.file === 'string' ? { ...c, alt: { ...altBox, file: a.file } } : c)
+    const g: GlyphCrop = altBox && typeof a?.file === 'string' ? { ...c, alt: { ...altBox, file: a.file } } : c
+    // The atlas record the glyph was cut from (hud.go `hudSources`: `index` in `source_tag`).
+    if (typeof e.index === 'number' && typeof e.source_tag === 'string') { g.index = e.index; g.sourceTag = e.source_tag }
+    out.set(e.file, g)
   }
   return out
+}
+
+/**
+ * hudGlyphFrame: the atlas frame a served glyph URL was cut from, when the HUD set's index names
+ * it in `atlas` (the equipment atlas c6b7ad41 for an equipment glyph); null otherwise.
+ */
+export function hudGlyphFrame(crops: ReadonlyMap<string, GlyphCrop>, url: string | null | undefined, atlas: string): number | null {
+  const f = url ? hudGlyphFile(url) : null
+  const c = f ? crops.get(f.file) : undefined
+  return c && c.sourceTag === atlas && typeof c.index === 'number' ? c.index : null
 }
 
 const loads = new Map<string, Promise<Map<string, GlyphCrop>>>()

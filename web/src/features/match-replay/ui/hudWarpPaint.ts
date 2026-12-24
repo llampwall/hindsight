@@ -187,15 +187,17 @@ export function resampleWarped(src: Uint8ClampedArray, sw: number, sh: number, l
  * pixels a unit) through `warp` onto `ctx`, whose canvas covers a view `viewW` x `viewH` CSS
  * pixels at `dpr` device pixels each. `alpha` scales the whole layer. On the GPU
  * (`hudWarpGpu.paintWarpedGpu`, the same grid, filter and output box) when WebGL is there, else
- * on the CPU (`paintWarpedCpu`, the reference).
+ * on the CPU (`paintWarpedCpu`, the reference). `origin`: where `ctx`'s canvas sits in the view's
+ * device pixels, for a canvas smaller than the view (the warped box only); absent, the view's own
+ * top-left (0, 0), as before.
  */
-export function paintWarped(ctx: CanvasRenderingContext2D, src: HTMLCanvasElement, at: CanvasRegion, warp: HudWarp, viewW: number, viewH: number, dpr: number, alpha = 1): void {
-  if (paintWarpedGpu(ctx, src, at, warp, viewW, viewH, dpr, alpha)) return
-  paintWarpedCpu(ctx, src, at, warp, viewW, viewH, dpr, alpha)
+export function paintWarped(ctx: CanvasRenderingContext2D, src: HTMLCanvasElement, at: CanvasRegion, warp: HudWarp, viewW: number, viewH: number, dpr: number, alpha = 1, origin?: { x: number; y: number }): void {
+  if (paintWarpedGpu(ctx, src, at, warp, viewW, viewH, dpr, alpha, origin)) return
+  paintWarpedCpu(ctx, src, at, warp, viewW, viewH, dpr, alpha, origin)
 }
 
 /** paintWarpedCpu: `paintWarped` per pixel on the CPU (`warpLookup`, `resampleWarped`). */
-export function paintWarpedCpu(ctx: CanvasRenderingContext2D, src: HTMLCanvasElement, at: CanvasRegion, warp: HudWarp, viewW: number, viewH: number, dpr: number, alpha = 1): void {
+export function paintWarpedCpu(ctx: CanvasRenderingContext2D, src: HTMLCanvasElement, at: CanvasRegion, warp: HudWarp, viewW: number, viewH: number, dpr: number, alpha = 1, origin?: { x: number; y: number }): void {
   if (!src.width || !src.height || viewW <= 0 || viewH <= 0) return
   const lk = warpLookup(at, src.width, src.height, warp, viewW, viewH, dpr)
   const g = src.getContext('2d', CPU_2D)
@@ -211,7 +213,7 @@ export function paintWarpedCpu(ctx: CanvasRenderingContext2D, src: HTMLCanvasEle
   ctx.setTransform(1, 0, 0, 1, 0, 0)
   ctx.globalAlpha = alpha
   ctx.imageSmoothingEnabled = true
-  ctx.drawImage(outCanvas, lk.x0, lk.y0, lk.w / lk.q, lk.h / lk.q)
+  ctx.drawImage(outCanvas, lk.x0 - (origin?.x ?? 0), lk.y0 - (origin?.y ?? 0), lk.w / lk.q, lk.h / lk.q)
   ctx.restore()
 }
 

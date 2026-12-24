@@ -44,6 +44,7 @@ Every builder brief (Jordan, 2026-12-01, after agents spent 40 to 60 minutes re-
 - Facts the brief states as confirmed are not re-verified.
 - Builders do the work only: no app looks, no verification rounds, no screenshots against references, no freeze hunting (only "do not add a new one": anything new that draws is made at load). The lead merges every branch, packages ONE batch build per round (no interim builds) and does every look on Jordan's app.
 - Keep the agent count low: finish agents fast rather than run many at once.
+- HUD painter changes (reticles, scope screens, the weapon corner): look at your own result with `tools/hud-paint.mjs` before reporting (docs/hud-paint.md: one command paints the screen at a state to PNG, offline, on a build machine).
 
 ## Every game fact comes from the Library's libtool
 

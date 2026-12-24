@@ -11,6 +11,7 @@ import { mirrorLog, playInput, sceneHost, setHostBox, setPageState, asPageCanvas
 
 import * as THREE from 'three'
 
+import { setServedHudWarps } from '../../model/hudWarp'
 import { LoadProgress3d } from '../../model/loading3d_logic'
 import { IDLE_WAKE_EVENTS, IdleDraw } from '../../ui/idleDraw'
 import type { Action3dInputs } from '../action3dInputs'
@@ -213,6 +214,7 @@ class DrawThread {
       case 'page': setPageState(m.page); break
       case 'input': playInput(this.canvas, m.input); return
       case 'light': this.scene?.hudLightBitmap(m.light); break
+      case 'hudWarps': setServedHudWarps(m.warps); break
       case 'global': (globalThis as unknown as Record<string, unknown>)[m.name] = m.value; break
       case 'call': void this.call(m.id, m.method, m.args); return
       case 'close': case 'open': case 'sizes': case 'hold': return

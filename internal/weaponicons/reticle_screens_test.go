@@ -29,11 +29,21 @@ func TestReticleScreensCurrent(t *testing.T) {
 	if reticleScreensCurrent(dir) {
 		t.Fatal("a file without a version reads current")
 	}
-	if err := os.WriteFile(path, []byte(`{"version":`+strconv.Itoa(ReticleScreensVersion)+`,"scopes":{}}`), 0o600); err != nil {
-		t.Fatal(err)
+	write := func(solver string) {
+		t.Helper()
+		body := `{"version":` + strconv.Itoa(ReticleScreensVersion) + `,"scopes":{},"layout":{"ecab1ddc":{"solver":"` + solver + `"}}}`
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
+	write(himap.CuiLayoutSolverRevision)
 	if !reticleScreensCurrent(dir) {
 		t.Fatal("a current file reads stale")
+	}
+	// A layout record from another solver revision is stale: a solver sync rebuilds the file.
+	write("0000000")
+	if reticleScreensCurrent(dir) {
+		t.Fatal("a file from another solver revision reads current")
 	}
 }
 

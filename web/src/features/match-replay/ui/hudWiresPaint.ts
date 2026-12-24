@@ -3,14 +3,14 @@
  * hudWiresPaint.ts — the visor wires (`model/hudWires.ts`) painted into a light canvas for the 3D
  * view's HUD pass (`hudLight3d`, slot 'wires'), at the HUD Opacity. The wires are rastered flat once
  * (they are static) over their region of the HUD canvas, then bent through the shield bar's HUD warp
- * (`HUD_WARP_SHIELD`, `paintWarped`) onto a view-sized canvas, as `ShieldBar3d` does for the bar:
+ * (the served `HUD_WARP_SHIELD_NAME`, `paintWarped`) onto a view-sized canvas, as `ShieldBar3d` does for the bar:
  * the wires screen (subscreen #4a8fbfac) and the bar's (#8ba72744) are stretched siblings of the
  * shield holder 1a714eb8, both 3840 x 2160 (`libtool cui 1a714eb8`, CONFIRMED), so they share its space.
  * INFERRED: the holder's warp is the bar's (the warp is taken per screen; the wires screen names none
  * of its own here).
  */
 import { hudOpacityContext } from '../model/hudOpacity'
-import { HUD_WARP_SHIELD } from '../model/hudWarp'
+import { HUD_WARP_SHIELD_NAME, servedHudWarp } from '../model/hudWarp'
 import { HUD_WIRES_GROUPS, HUD_WIRES_REGION, HUD_WIRES_SCREEN, HUD_WIRES_URL, parseHudWires, rasterizeWires, type HudWireMesh } from '../model/hudWires'
 import { hudScreenPart, servedBitmapSize } from '../model/reticleScreens'
 import { screenLightQuads, type ShieldLightQuad, type TwoToneProgram } from '../model/shieldScreen'
@@ -161,6 +161,9 @@ export function prepareHudWires(vw: number, vh: number, dpr: number): Promise<HT
     await Promise.all([ensureHudWireMeshes(), ensureReticleImages().catch(() => undefined)])
     const src = await flatWires()
     if (!src) return null
+    // The shield holder's warp (served with the HUD set); none yet: no canvas, asked again later.
+    const warp = servedHudWarp(HUD_WARP_SHIELD_NAME, vw, vh)
+    if (!warp) return null
     await yieldSlice()
     const canvas = document.createElement('canvas')
     canvas.width = Math.round(vw * dpr)
@@ -172,7 +175,7 @@ export function prepareHudWires(vw: number, vh: number, dpr: number): Promise<HT
     // the context had moved on, not this warp. Read back here, the canvas holds this warp only.
     const ctx = canvas.getContext('2d', CPU_2D)
     if (!ctx) return null
-    if (!paintWarpedGpu(ctx, src, HUD_WIRES_REGION, HUD_WARP_SHIELD, vw, vh, dpr, 1, true)) paintWarpedCpu(ctx, src, HUD_WIRES_REGION, HUD_WARP_SHIELD, vw, vh, dpr)
+    if (!paintWarpedGpu(ctx, src, HUD_WIRES_REGION, warp, vw, vh, dpr, 1, undefined, true)) paintWarpedCpu(ctx, src, HUD_WIRES_REGION, warp, vw, vh, dpr)
     warped.delete(key)
     warped.set(key, canvas)
     while (warped.size > WARPED_KEEP) warped.delete(warped.keys().next().value as string)
@@ -303,8 +306,9 @@ export function hudWiresReport(): HudWiresReport {
     const fresh = () => { const c = document.createElement('canvas'); c.width = Math.round(vw * dpr); c.height = Math.round(vh * dpr); return c }
     const g = fresh(), c = fresh()
     const gctx = g.getContext('2d'), cctx = c.getContext('2d')
-    const gpuDrew = !!gctx && paintWarpedGpu(gctx, src, HUD_WIRES_REGION, HUD_WARP_SHIELD, vw, vh, dpr)
-    if (cctx) paintWarpedCpu(cctx, src, HUD_WIRES_REGION, HUD_WARP_SHIELD, vw, vh, dpr)
+    const warp = servedHudWarp(HUD_WARP_SHIELD_NAME, vw, vh)
+    const gpuDrew = !!gctx && !!warp && paintWarpedGpu(gctx, src, HUD_WIRES_REGION, warp, vw, vh, dpr)
+    if (cctx && warp) paintWarpedCpu(cctx, src, HUD_WIRES_REGION, warp, vw, vh, dpr)
     rewarp = { key: last, gpu: gpuDrew ? canvasCensus(g) : null, cpu: cctx ? canvasCensus(c) : null }
   }
   const bitmaps: HudWiresReport['bitmaps'] = {}

@@ -12,7 +12,7 @@ import { hudClock, roundClockMsAt, readComboScore, readHud, readKillFeed, readKi
 import { ammoText } from '../model/batteryGauge'
 import { magsForWeapon } from '../model/scopeLogic'
 import { gameReticleScale, inkArgb, memoGameReticle, memoGameScope } from '../model/aimHud'
-import { linearLight, paintReticleScreen, type LightStats, type LinearLight } from '../model/reticleScreens'
+import { linearLight, paintReticleScreen, reticleScreenOf, type LightStats, type LinearLight } from '../model/reticleScreens'
 import { ensureReticleImages, reticleImage, reticleImagesGen } from './reticleImages'
 import { aimHudAt, heldModelKey } from '../model/aimHud'
 import { displayClockMs, type ReplayWindowBounds } from '../model/replayWindow'
@@ -30,9 +30,9 @@ import { shieldFlash } from '../model/shieldHud'
 import { frameToMs, formatClock, msToFrames } from '@/lib/replay/replayLogic'
 import { ZONE_GAUGE_HOLD_MS } from '../layers/zoneStatesLayer'
 import { HUD_ICON_BODY_OPACITY, HUD_ICON_FILL_OPACITY, MIRROR_STYLE, weaponFullIcon, weaponLineIcon, type FullWeaponIcon, type HudWeaponIcon } from '../model/weaponFullIcon'
-import { hudGlyphCrops, hudGlyphFile, slotAltFit, slotGlyphFit, type GlyphCrop, type GlyphPlace } from '../model/slotGlyphFit'
+import { hudGlyphCrops, hudGlyphFile, hudGlyphFrame, slotAltFit, slotGlyphFit, type GlyphCrop, type GlyphPlace } from '../model/slotGlyphFit'
 import { PICKUP_PROMPT_LAYOUT } from '../model/pickupPrompt'
-import { damageGlyphCornerUrl, damageGlyphUrl, damageTypeForIconUrl, DAMAGE_TYPE_COLOR, fetchDamageTypeIndex, fetchWeapIconUrls, promptIconOf } from '../model/damageTypeGlyph'
+import { damageGlyphCornerUrl, damageGlyphUrl, damageTypeForIconUrl, DAMAGE_TYPE_COLOR, fetchDamageTypeIndex, fetchWeapIconUrls, iconIndexFromUrl, promptIconOf } from '../model/damageTypeGlyph'
 import type { ReplayScene3d } from '../scene3d/replayScene3d'
 import type { HeldWeapon } from '../scene3d/redReticle3d'
 import type { HudLevel } from '../model/hudLevel'
@@ -49,6 +49,8 @@ import { useKillFeedShown, useScoreBarShown } from '../settings/useReplayOverlay
 import { FollowedNameplate3d } from './FollowedNameplate3d'
 import { frameColumn, frameRecorder, hudPaintEnd, hudPaintStart } from '../scene3d/frameRecord3d'
 import { hudHoldOn, scopeHoldOn, scopeLinearOn } from '../scene3d/perfToggles3d'
+import { EQUIPMENT_SPRITE_BITMAP, type CornerHudReading, type CornerStateInputs } from '../model/weaponCornerState'
+import { WeaponCorner3d, weaponCornerV2On } from './WeaponCorner3d'
 
 // The scope paint's light layer steps in the frame record (docs/FRAME-RATE.md, Round 5), summed per frame.
 const RECORD_SCOPE_READ = frameColumn('scopeReadMs')
@@ -176,7 +178,11 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
   // The game's HUD Opacity setting (`hudOpacity`): every HUD screen binds it to its root's opacity,
   // the weapon sight screens excepted. The covered layers sit in one group at that opacity; the
   // medal feed takes it on each leaf (its additive band must blend with the scene, not the group).
-  const hudAlpha = hudOpacityAlpha(useReplay3dHudOpacity().hudOpacity)
+  const hudOpacity = useReplay3dHudOpacity().hudOpacity
+  const hudAlpha = hudOpacityAlpha(hudOpacity)
+  // The weapon corner drawn from the game's layout record (`WeaponCorner3d`) in place of the DOM
+  // corner: `localStorage['it3d.weaponCornerV2'] = '1'`, read once at mount. Never both.
+  const [cornerV2] = useState(weaponCornerV2On)
   // The drawer's overlay switches (`useReplayOverlays`): a broadcast turns off what its own graphics cover.
   const scoreBarShown = useScoreBarShown()
   const killFeedShown = useKillFeedShown()
@@ -263,7 +269,7 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
   const hudAssets = `${reticleImagesGen()}|${fontsIn}`
   const scene = sceneRef?.current ?? null
   const gameReticle = hud === 'full' && ath && aimState?.reticleShown
-    ? gameReticleAt(ath.label?.key, ath.hitTick, ath.killMark, ath.weaponId && onEnemy ? inkArgb(resolveToken('team-enemy')) : undefined, outline, aimState.sprint, aimState.bloom, aimState.alt, aimState.vfovRad, aimState.coneZoom)
+    ? gameReticleAt(ath.label?.key, ath.hitTick, ath.killMark, ath.weaponId && onEnemy ? inkArgb(resolveToken('team-enemy')) : undefined, outline, aimState.sprint, aimState.bloom, aimState.alt, aimState.vfovRad, aimState.coneZoom, { canShoot: aimState.canShoot, drawn: aimState.drawn })
     : null
   const reticleCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const reticleLightRef = useRef<HTMLCanvasElement | null>(null)
@@ -384,6 +390,8 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
     let retry: ReturnType<typeof setTimeout> | null = null
     slotPaint.current = () => {
       if (retry) { clearTimeout(retry); retry = null }
+      // The record's corner lays its own backdrop in this slot (`WeaponCorner3d`).
+      if (cornerV2) return
       const el = slotsRef.current
       if (!el || typeof document === 'undefined') { sceneRef?.current?.hudLight('corner', null, null, 0); return }
       const layers = servedSlotLayers()
@@ -404,7 +412,25 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
     }
     slotPaint.current()
     return () => { if (retry) clearTimeout(retry) }
-  }, [cornerShown, hudAlpha, sceneRef])
+  }, [cornerShown, cornerV2, hudAlpha, sceneRef])
+  // The record's corner's inputs: the equipment glyph's frame on its atlas from the HUD set's index
+  // (hud.go `hudSources`, `index` and `source_tag`), fetched once.
+  const [glyphCrops, setGlyphCrops] = useState<ReadonlyMap<string, GlyphCrop> | null>(null)
+  useEffect(() => {
+    if (!cornerV2) return
+    const url = Object.values(doc.abilityLabels ?? {}).map((l) => l?.img).find((u): u is string => !!u && !!hudGlyphFile(u))
+    const dir = url ? hudGlyphFile(url)?.dir : undefined
+    if (!dir) return
+    let gone = false
+    void hudGlyphCrops(dir).then((m) => { if (!gone) setGlyphCrops(m) })
+    return () => { gone = true }
+  }, [cornerV2, doc])
+  const cornerInputs = useMemo((): CornerStateInputs => ({
+    spriteOf: (id) => iconIndexFromUrl(doc.weaponLabels?.[id]?.img),
+    magazineSize: null,
+    hudOpacity,
+    equipmentSprite: (rank) => (glyphCrops ? hudGlyphFrame(glyphCrops, doc.abilityLabels?.[String(rank)]?.img, EQUIPMENT_SPRITE_BITMAP) : null),
+  }), [doc, hudOpacity, glyphCrops])
   useEffect(() => () => sceneRef?.current?.hudLight('corner', null, null, 0), [sceneRef])
   // The visor wires (`hudWires.ts`, screen 7f222033 under the shield holder): static light painted
   // once, laid over the HUD's whole box at the HUD Opacity while the player's own HUD shows.
@@ -475,6 +501,8 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
   if (hud === 'spectator') return <div className="pointer-events-none absolute inset-0" style={HUD_STYLE}><div style={hudGroup}>{feed}{banner}</div></div>
   // The place name under the game's motion tracker (mapCallouts): bottom left, under the kill feed.
   const place = calloutName(calloutOfLivesAt(callouts, lives.get(xuid), frame), locale)
+  // What the record's corner reads of the HUD reading (the DOM corner's own fields).
+  const cornerReading: CornerHudReading | null = ath ? { weaponId: ath.weaponId, ammo: ath.ammo, grenade: ath.grenade, equipment: ath.equipment, away: ath.away, heldSlot: ath.heldSlot, nameTag: ath.nameTag } : null
   // The shield-break flood is drawn by the 3D renderer (`replayScene3d` showShieldFlood, `shieldFlood`).
   return <div ref={hudRootRef} className="pointer-events-none absolute inset-0" style={HUD_STYLE}>
     {/* The HUD screens, at the HUD Opacity setting (`hudGroup`). Paint order is kept: the sight
@@ -504,7 +532,7 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
         weapon's name under it, only right after a swap, fading as the game fades it. The name tag
         hangs out of the column's flow (absolute, below the box) so the corner never shifts when
         the tag appears or fades away. */}
-    {ath && <div ref={cornerRef} style={{ position: 'absolute', right: `${HUD_CORNER_BOX.right * 100}%`, bottom: `${HUD_CORNER_BOX.bottom * 100}%`, display: 'flex', flexDirection: 'column', alignItems: 'end', gap: `${HUD_CORNER_BOX.rowGap}em`, lineHeight: 1, color: tokenCssVar('replay-hud-weapon') }}>
+    {ath && !cornerV2 && <div ref={cornerRef} style={{ position: 'absolute', right: `${HUD_CORNER_BOX.right * 100}%`, bottom: `${HUD_CORNER_BOX.bottom * 100}%`, display: 'flex', flexDirection: 'column', alignItems: 'end', gap: `${HUD_CORNER_BOX.rowGap}em`, lineHeight: 1, color: tokenCssVar('replay-hud-weapon') }}>
       <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
         {/* The away weapon hangs out of the row's flow: its right edge is the weapon slot's offset
             from the corner's right edge (`awayWeaponLayout`), centered on the slot row. */}
@@ -533,6 +561,8 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
       {ath.nameTag && <NameTag3d text={ath.nameTag.text} opacity={ath.nameTag.opacity} iconUrl={ath.label?.img} />}
     </div>}
     </div>
+    {/* The record's corner, outside the opacity group: the HUD Opacity is its painter's alpha. */}
+    {cornerV2 && <WeaponCorner3d reading={cornerReading} inputs={{ ...cornerInputs, magazineSize: reticleScreenOf(ath?.label?.key)?.weapon.magazine ?? null }} hudAlpha={hudAlpha} sceneRef={sceneRef} />}
   </div>
 }
 
