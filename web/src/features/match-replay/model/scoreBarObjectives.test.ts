@@ -17,14 +17,13 @@ describe('scoreBarObjectivesAt', () => {
       ],
       zoneStates: [],
     } as unknown as Doc
-    const out = scoreBarObjectivesAt(doc, 10, ofTeam)
-    expect(out).toEqual([
+    const left = scoreBarObjectivesAt(doc, 10, ofTeam, true)
+    expect(left).toEqual([
       { kind: 'flag', glyph: 'flag', ownership: 'friendly', dx: -SCORE_OBJECTIVE_PITCH, flagState: 'home' },
       { kind: 'flag', glyph: 'flag', ownership: 'enemy', dx: SCORE_OBJECTIVE_PITCH, flagState: 'carried' },
     ])
-    // Watched from team 1, the flags trade sides: the watched player's own stays on the left.
-    const fromTeam1 = scoreBarObjectivesAt(doc, 10, (t) => t === 1)
-    expect(fromTeam1.map((o) => [o.ownership, o.dx])).toEqual([['enemy', SCORE_OBJECTIVE_PITCH], ['friendly', -SCORE_OBJECTIVE_PITCH]])
+    const right = scoreBarObjectivesAt(doc, 10, ofTeam, false)
+    expect(right.map((o) => o.dx)).toEqual([SCORE_OBJECTIVE_PITCH, -SCORE_OBJECTIVE_PITCH])
   })
 
   it('orders the lettered zones A, B, C around the clock, colored by owner', () => {
@@ -38,13 +37,13 @@ describe('scoreBarObjectivesAt', () => {
         { zoneRef: 3, spans: [{ t0: 0, t1: 100, owner: 0 }], gauge: [], gaugeRamps: [] },
       ],
     } as unknown as Doc
-    const out = scoreBarObjectivesAt(doc, 10, ofTeam)
+    const out = scoreBarObjectivesAt(doc, 10, ofTeam, true)
     expect(out.map((o) => [o.glyph, o.ownership, o.dx])).toEqual([
       ['a', 'friendly', -SCORE_OBJECTIVE_PITCH],
       ['b', 'neutral', 0],
       ['c', 'enemy', SCORE_OBJECTIVE_PITCH],
     ])
-    expect(scoreBarObjectivesAt(doc, 200, ofTeam)).toEqual([])
+    expect(scoreBarObjectivesAt(doc, 200, ofTeam, true)).toEqual([])
   })
 
   it('carries a zone capture meter fill and the pushing side', () => {
@@ -54,9 +53,9 @@ describe('scoreBarObjectivesAt', () => {
         { zoneRef: 0, letterRank: 1, spans: [{ t0: 0, t1: 100, owner: 0 }], gauge: [{ t: 5, v: 0.4 }], gaugeRamps: [{ t0: 5, t1: 20, capturingTeam: 1 }] },
       ],
     } as unknown as Doc
-    const [b] = scoreBarObjectivesAt(doc, 10, ofTeam, 10)
+    const [b] = scoreBarObjectivesAt(doc, 10, ofTeam, true, 10)
     expect([b.ownership, b.progress, b.capturer]).toEqual(['friendly', 0.4, 'enemy'])
-    const [rest] = scoreBarObjectivesAt(doc, 2, ofTeam, 10)
+    const [rest] = scoreBarObjectivesAt(doc, 2, ofTeam, true, 10)
     expect(rest.progress).toBeNull()
   })
 })

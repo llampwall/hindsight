@@ -19,6 +19,7 @@ import { paintWarpedCpu } from '../ui/hudWarpPaint'
 import { createExportHud, WATCHED_NAME_TOP_SHARE } from './exportHud'
 import { exportShieldScreen } from './exportShieldScreen'
 import { persistPreference } from '../settings/replayPreferences'
+import { resetObserverStateForTests, setObserverTeams } from '../settings/observerColors'
 import { KILL_FEED_KEY, NAMEPLATE_TOP_KEY, SCORE_BAR_KEY } from '../settings/useReplayOverlays'
 import { EMPTY_NAMEPLATES, indexNameplates, loadNameplates } from '../model/nameplates'
 
@@ -579,6 +580,23 @@ describe('createExportHud', () => {
       expect(typeof clock).toBe('string')
       expect([vw, vh]).toEqual([VIEW.width, VIEW.height])
       expect(warp).toBe(paintWarpedCpu)
+    })
+
+    it('puts a team 1 player\'s team on the left in friend and enemy colors, team 0 in observer colors', async () => {
+      const hud = await createExportHud(scoreDoc(), 'C', [], null, null, 'en')
+      const scores = () => {
+        vi.mocked(paintScoreBarScreen).mockClear()
+        hud(callRecorder().ctx, VIEW, 100)
+        const [, left, right] = vi.mocked(paintScoreBarScreen).mock.calls[0]
+        return [left?.score, right?.score]
+      }
+      try {
+        expect(scores()).toEqual([5, 10])
+        setObserverTeams(null, true)
+        expect(scores()).toEqual([10, 5])
+      } finally {
+        resetObserverStateForTests()
+      }
     })
 
     it('preloads both camps\' emblems for the bar', async () => {

@@ -44,6 +44,7 @@ import { hudOpacityAlpha } from '../model/hudOpacity'
 import { reticleOutlineValues } from '../model/reticleOutline'
 import { useReplay3dReticleOutline } from '../settings/useReplay3dReticleOutline'
 import { useReplay3dFov } from '../settings/useReplay3dFov'
+import { useObserverState } from '../settings/observerColors'
 import { useReplay3dHudOpacity } from '../settings/useReplay3dHudOpacity'
 import { useKillFeedShown, useScoreBarShown } from '../settings/useReplayOverlays'
 import { FollowedNameplate3d } from './FollowedNameplate3d'
@@ -232,13 +233,15 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
   const pingFeed = readPingFeed(seenPings(pings, source.allegiance.ofXuid), frameToMs(frame, doc))
   const popups = readKillPopups(source, frame)
   const combo = readComboScore(source, frame)
-  const score = readScoreHud(source, frame)
+  // The bar's sides follow the color mode the team colors are drawn in.
+  const { observerColors } = useObserverState()
+  const score = readScoreHud(source, frame, observerColors)
   // Dead or not yet spawned (`ath` null), the player keeps the score, clock and feed: only
   // the shield, reticle and weapon corner belong to a life.
   // The bar's sides (`scoreBarSides`, shared with the video export).
   const { left: leftSide, right: rightSide } = scoreBarSides(score)
   // The objective icons above the bar (CTF flags, zone letters), from the film's own flag and zone states.
-  const objectives = score ? scoreBarObjectivesAt(doc, Math.floor(frame), source.allegiance.ofTeam, msToFrames(ZONE_GAUGE_HOLD_MS, doc)) : []
+  const objectives = score ? scoreBarObjectivesAt(doc, Math.floor(frame), source.allegiance.ofTeam, score.allyOnLeft, msToFrames(ZONE_GAUGE_HOLD_MS, doc)) : []
   const weaponKey = heldModelKey(ath?.weaponId)
   // The aim (reticle, scope masks, the red reticle's range) is drawn only at the 'full' level: below
   // it the zoom is not read at all, every frame of a third-person or free view.

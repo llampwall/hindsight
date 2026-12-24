@@ -18,6 +18,7 @@ import { hudOpacityContext, quadBoostFilter } from '../model/hudOpacity'
 import { readFeedBackground } from '../settings/useReplay3dFeedBackground'
 import { currentGameFov } from '../settings/useReplay3dFov'
 import { readUiBloom } from '../settings/useReplay3dUiBloom'
+import { getObserverState } from '../settings/observerColors'
 import { AMMO_SHADOW_INK, cuiInk, WEAPON_BODY_INK, WEAPON_FILL_INK } from '../ui/hudColors'
 import { SHIELD_CHASE_INK, SHIELD_CHASE_URL, SHIELD_QUAD_URL, shieldFlash } from '../model/shieldHud'
 import { shieldBloomIntensity } from '../model/shieldBloom'
@@ -235,7 +236,7 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
     // corner about 15% larger than a view taller than 1090 CSS px, where the live em stops at 39 px.
     const size = exportHudEm(h, options.liveViewHeight)
     const ath = readHud(source, frame, locale)
-    const score = readScoreHud(source, frame)
+    const score = readScoreHud(source, frame, getObserverState().observerColors)
     // The shield-break flood is in the 3D frame already (the scene's post chain, `shieldFlood`).
     ctx.save()
     ctx.fillStyle = white
@@ -286,7 +287,7 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
       paintScoreBarScreen(ctx, scoreSideOf(sides.left, image), scoreSideOf(sides.right, image), formatClock(clockMs), w, h, dpr, paintWarpedCpu)
       if (drawRecorder.on) for (const side of [sides.left, sides.right]) if (side) drawRecorder.mark(ledgerId.score(side.teamId, side.score), 'exportHud/score')
       if (score && scoreObjectives) {
-        const objectives = scoreBarObjectivesAt(doc, Math.floor(frame), source.allegiance.ofTeam, msToFrames(ZONE_GAUGE_HOLD_MS, doc))
+        const objectives = scoreBarObjectivesAt(doc, Math.floor(frame), source.allegiance.ofTeam, score.allyOnLeft, msToFrames(ZONE_GAUGE_HOLD_MS, doc))
         paintScoreObjectivesScreen(ctx, scoreObjectivePaints(objectives), w, h, dpr, paintWarpedCpu)
       }
       ctx.restore()

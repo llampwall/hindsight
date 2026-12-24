@@ -178,16 +178,17 @@ export function paintScoreObjectivesScreen(
 }
 
 /** The score read of a frame, as far as the bar needs it (`readScoreHud`). */
-interface ScoreRead { ally: { teamId: number; score: number; fill: number }; enemy: { teamId: number; score: number; fill: number } }
+interface ScoreRead { allyOnLeft: boolean; ally: { teamId: number; score: number; fill: number }; enemy: { teamId: number; score: number; fill: number } }
 /**
- * scoreBarSides: the bar's two sides from the frame's score read: the watched player's team on the
- * left, the other team on the right, whatever their team ids (the game's binding, `readScoreHud`).
+ * scoreBarSides: the bar's two sides from the frame's score read, arranged as the read says
+ * (`allyOnLeft`: the color mode's rule, `readScoreHud`). The left side carries `towardCenter`, and
+ * the color (`team`) stays that of each team's own allegiance.
  */
 export function scoreBarSides(score: ScoreRead | null | undefined): { left: ScoreBarSide | null; right: ScoreBarSide | null } {
   if (!score) return { left: null, right: null }
   const ally = { team: 'team-ally' as const, teamId: score.ally.teamId, score: score.ally.score, part: score.ally.fill }
   const enemy = { team: 'team-enemy' as const, teamId: score.enemy.teamId, score: score.enemy.score, part: score.enemy.fill }
-  return { left: ally, right: enemy }
+  return score.allyOnLeft ? { left: ally, right: enemy } : { left: enemy, right: ally }
 }
 
 /** scoreSideOf: a side ready to paint: its team's color and its emblem tinted in it (`image`: the emblem's loaded image, or null). */
