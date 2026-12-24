@@ -30,7 +30,7 @@ const doc = testReplayDoc({
     ],
     players: [],
   },
-  flagCarries: [0, 1].map((team) => ({ team, spans: [{ t0: 0, t1: 100, state: 'home', x: 0, y: 0 }] })),
+  flagCarries: [0, 1].map((team) => ({ team, spans: [{ t0: 0, t1: 100, state: 'home', xuid: null, x: 0, y: 0 }] })),
 })
 
 /** The team on the left of the bar, and the side of the flag drawn left of the clock. */
