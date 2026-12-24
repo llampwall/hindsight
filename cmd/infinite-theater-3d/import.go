@@ -117,13 +117,14 @@ func buildStored(root *store.Root, matchID string, f importFlags) error {
 // it against the previous build).
 func buildStoredJSON(root *store.Root, matchID string, f importFlags) ([]byte, error) {
 	chunkDir, _ := root.MatchChunksDir(matchID)
-	_, zone, err := matchObjectiveCatalog(root, matchID)
+	_, objectives, err := matchObjectiveCatalog(root, matchID)
 	if err != nil {
 		slog.Warn("derive build objectives", "id", matchID, "err", err)
 	}
 	doc, report, err := build.Build(context.Background(), build.Input{
 		ChunkDir:     chunkDir,
-		Zone:         zone,
+		Zone:         objectives.ZoneInput,
+		FlagSpawns:   objectives.flagSpawns,
 		ManifestPath: optionalPath(root.MatchManifestPath(matchID)),
 		StatsPath:    optionalPath(root.MatchStatsPath(matchID)),
 		CatalogPath:  f.catalog,

@@ -56,6 +56,8 @@ func buildOptions(ctx context.Context, matchID string, film *decfilm.Film, death
 	kills, matchKills, causes := killRefs(killsource, withFeedXUIDs(killsource, withFilmSeats(ctx, matchID, film, deaths)))
 	live := liveInputs{recs: recs, target: in.ScoreTarget, hill: mode.Family == decfilm.ObjectiveTypeHill, haveStats: haveStats}
 	objectives, unnamed := objectivesOf(ctx, matchID, recs, deaths, objectiveFamily(mode, gates), pont)
+	flag := replay.EntreeDuDrapeau(recs, bursts, pont, gates.Drapeau)
+	flag.Spawns = in.FlagSpawns
 	return replay.Options{
 		MapQuant:          &entry,
 		Zone:              in.Zone,
@@ -65,7 +67,7 @@ func buildOptions(ctx context.Context, matchID string, film *decfilm.Film, death
 		Bots:              botsOf(killsource),
 		ScoreboardTeams:   teams,
 		Score:             scoreInput(recs, lines, teams, stats, in.ScoreTarget, mode.Family == decfilm.ObjectiveTypeHill),
-		Flag:              replay.EntreeDuDrapeau(recs, bursts, pont, gates.Drapeau),
+		Flag:              flag,
 		Vip:               replay.EntreeDeLaCouronne(recs, gates.VIP),
 		Skull:             replay.EntreeDuCrane(recs, gates.Crane, pont),
 		Bomb:              replay.EntreeDeLaBombe(horloge, gates.Bombe),

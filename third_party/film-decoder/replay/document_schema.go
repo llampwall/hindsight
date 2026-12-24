@@ -124,4 +124,7 @@ package replay
 // LOCAL-CHANGE (infinite-theater-3d, projectile-links): 161 -> 166.
 // A contested projectile can now name its shot when the film's launch
 // motion excludes the other candidates. Older documents lack those links.
-const SchemaVersion = 166
+// LOCAL-CHANGE (infinite-theater-3d, flag stands): 166 -> 168 (167 is reserved by
+// another line). Earlier builds never supplied the map's stands to flagCarries, so
+// two simultaneous carries could share a single flag with no home or team.
+const SchemaVersion = 168
