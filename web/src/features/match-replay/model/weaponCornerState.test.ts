@@ -52,6 +52,16 @@ describe('cornerPrims on the real record (a normal state)', () => {
   const stat = cornerPrims(layout, s, 'static')
   const live = cornerPrims(layout, s, 'live')
 
+  it('TEMP dump', async () => {
+    const fs = await import('node:fs')
+    fs.mkdirSync('test-output', { recursive: true })
+    const kinds: Record<string, number> = {}
+    for (const p of [...stat.prims, ...live.prims]) kinds[p.kind] = (kinds[p.kind] ?? 0) + 1
+    const types: Record<string, number> = {}
+    for (const d of stat.drawn) types[layout.widgets[d.id]?.type ?? d.id] = (types[layout.widgets[d.id]?.type ?? d.id] ?? 0) + 1
+    fs.writeFileSync('test-output/corner-dump.json', JSON.stringify({ stat: byReason(stat.skipped), live: byReason(live.skipped), hiddenS: byReason(stat.hidden), hiddenL: byReason(live.hidden), kinds, types, texts: [...stat.prims, ...live.prims].filter((p) => p.kind === 'text').map((p) => p.kind === 'text' ? [p.text, p.m[4], p.m[5]] : null), liveDrawn: live.drawn.map((d) => [d.id, d.image, d.rect]), statDrawn: stat.drawn.map((d) => [local(layout.widgets[d.id].name), d.image, d.rect]), fills: stat.prims.filter((p) => p.kind !== 'image' && p.kind !== 'text').map((p) => [p.kind, p.rgba, 'pts' in p ? p.pts.slice(0, 4) : null]) }, null, 1))
+  })
+
   it('skips only named states and open bindings (static layer)', () => {
     expect(byReason(stat.skipped)).toEqual({})
   })
