@@ -9,7 +9,7 @@ import {
   type GeneratorColor, type GeneratorCurve, type ShieldEventLook, type ShieldGenerator, type ShieldHitLook,
 } from './shieldGenerator3d'
 import { CAMO_OVERLAY_ORDER } from './activeCamo3d'
-import { BODY_EVENTS, eventInputs, eventLive, generatorBlend, inputOf, makeEventShell, makeHealthShell, showEventShell, showHealthShell, type CamoShieldRow } from './shieldEventShell3d'
+import { BODY_EVENTS, eventInputs, eventLive, generatorBlend, inputOf, makeEventShell, makeEventShells, makeHealthShell, showEventShell, showHealthShell, type CamoShieldRow } from './shieldEventShell3d'
 import type { ShieldImpact } from './shieldImpacts3d'
 import { NO_SHIELD_FX } from './shields3d'
 
@@ -414,6 +414,23 @@ describe('shield events (infinite-library c8fdc47, the trigger table)', () => {
     showShell(shell, fx({ shieldEvents: [{ look: camo, age: 1.3 }] }))
     expect(passOf('camo').meshes.every((m) => m.visible)).toBe(true)
     expect(passOf('break').meshes.some((m) => m.visible)).toBe(false)
+  })
+
+  it('draws both sides where the tag says so, fixed when the pass is made, in one pass', () => {
+    const shells = makeEventShells(spartan())
+    const sideOf = (name: (typeof BODY_EVENTS)[number]) => shells.passes[BODY_EVENTS.indexOf(name)].material.side
+    expect(['break', 'recharge', 'camo', 'overshield'].map((n) => sideOf(n as (typeof BODY_EVENTS)[number])))
+      .toEqual([THREE.DoubleSide, THREE.DoubleSide, THREE.DoubleSide, THREE.FrontSide])
+    expect(shells.passes[BODY_EVENTS.indexOf('break')].material.forceSinglePass).toBe(true)
+  })
+
+  it('holds the ripple noise still: the scroll is a fixed offset, not a speed', () => {
+    const shell = makeEventShell(spartan())
+    const look: ShieldEventLook = { ...eventLook(), gen: { ...eventLook().gen, oscillationScrollSpeed: 0.1 } }
+    for (const gameTime of [0, 75.5]) {
+      showEventShell(shell, { look, age: 0.1 }, TEAM, gameTime)
+      expect(shell.material.uniforms.uOscScroll.value).toBeCloseTo(0.1)
+    }
   })
 
   it('the pass is not drawn when every color term is zero', () => {

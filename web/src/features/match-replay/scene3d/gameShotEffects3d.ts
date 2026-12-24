@@ -54,7 +54,7 @@ import { costEnd, costRow, costStart, type CostRow } from './effectCost3d'
 import { billHalfOf, effectDebugArmed, effectSystemHidden, generatorRow, noteOnceEffect, noteSystemTotals, registerEffectDebug, systemRow, type EffectDebugSystem } from './effectDebug3d'
 import { parseBodyMarkerMap, parseHeldTables, type BodyMarker } from './heldEquipment3d'
 import { IndexField, type FetchJson } from './indexField3d'
-import { blendIsAdditive, EffectFiles, meshAxisRule, nearFarOf, ParticlePools } from './particleDraw3d'
+import { blendIsAdditive, EffectFiles, isMeshMode, meshAxisRule, nearFarOf, ParticlePools } from './particleDraw3d'
 // A cycle (levelEffects3d imports cameraInput from here): only functions, called after both load.
 import { emitterFrame, emitterTurn, type EmitterTurn } from './levelEffects3d'
 import { GEN_PLAY_MAX, generatorSeconds, genSeed, GeneratorPools, type GeneratorEntry, type GenPlayOptions } from './particleGenerators3d'
@@ -1430,7 +1430,7 @@ export class GameShotEffects {
         const base = mat.uniforms.uBase?.value as THREE.Texture | undefined
         systemFacts.push({
           si,
-          kind: pool.mode === 'mesh' || pool.mode === 'meshLocal' ? 'mesh' : 'sprite',
+          kind: isMeshMode(pool.mode) ? 'mesh' : 'sprite',
           instanceCount: count,
           worldHalfSize: [pool.bill.getX(i), pool.bill.getY(i)],
           alpha: pool.color.getW(i),

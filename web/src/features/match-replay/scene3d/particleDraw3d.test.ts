@@ -14,6 +14,7 @@ import {
   edgeFadeAt,
   edgeFadeOf,
   type EffectFiles,
+  facingMeshPoint,
   firstPersonPool,
   litEnv,
   litSun,
@@ -77,7 +78,10 @@ describe('programOf', () => {
 
   it('gives a Library sprite its billboard mode, a mesh particle its mesh', () => {
     expect(modeOf(system('4391da18', 'sprite', 1))).toBe('facing')
-    expect(modeOf(system('1b9b5020', 'mesh', 0, 'fx-12345678.bin'))).toBe('mesh')
+    expect(modeOf(system('1b9b5020', 'mesh', 3, 'fx-12345678.bin'))).toBe('mesh')
+    // Styles 0 and 1 stand a mesh on the camera's axes (vertex 8b9fc04d, billboardType 0 and 1).
+    expect(modeOf(system('c047d2b0', 'sprite', 0, 'fx-a16ed9b7.bin'))).toBe('meshFacing')
+    expect(modeOf(system('1b9b5020', 'mesh', 1, 'fx-12345678.bin'))).toBe('meshFacing')
     // A mesh of billboard style 10 lies on the style-10 quad's basis (infinite-library ede2f16).
     expect(modeOf(system('1b9b5020', 'mesh', 10, 'fx-12345678.bin'))).toBe('meshLocal')
     // A no-mesh billboard of style 6 or 10 on the mesh program lies on the marker's XZ plane (1190a1a);
@@ -825,6 +829,48 @@ describe('ParticlePools.write: the raw alpha and its black/white points travel t
     expect(pool.alphaBW.getY(0)).toBeCloseTo(0.6, 5)
     expect(pool.alphaBW.getZ(0)).toBeCloseTo(0, 5)
     expect(pool.color.getW(0)).toBe(0) // aColor.a: the already-remapped particle alpha, left alone.
+  })
+})
+
+describe('a camera-facing mesh particle (the shield break pop, a5580db0)', () => {
+  const files = { texture: () => new THREE.Texture(), mesh: () => new THREE.SphereGeometry(0.3) } as unknown as EffectFiles
+  const pop = (billboard: number) => {
+    const s = system('c047d2b0', 'sprite', billboard, 'fx-a16ed9b7.bin')
+    s.render.textures = [{ name: 'baseTexture', file: 'fx-101be832.png', layers: 1, srgb: true, signed: false }]
+    return s
+  }
+
+  it('turns the band around the sphere\'s middle into a full ring square to the view', () => {
+    // A camera looking down at the player from the side: any pose gives the same ring.
+    const cam = new THREE.PerspectiveCamera()
+    cam.position.set(3, 4, 5)
+    cam.lookAt(0, 0, 0)
+    cam.updateMatrixWorld(true)
+    const right = new THREE.Vector3(), up = new THREE.Vector3(), back = new THREE.Vector3()
+    cam.matrixWorld.extractBasis(right, up, back)
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * 2 * Math.PI
+      // The band lies around the mesh's Halo z, the file's y.
+      const p = facingMeshPoint(new THREE.Vector3(Math.cos(a), 0, Math.sin(a)), right, up, 0.4)
+      expect(p.dot(back)).toBeCloseTo(0, 6)
+      expect(p.length()).toBeCloseTo(1, 6)
+    }
+    expect(facingMeshPoint(new THREE.Vector3(0, 1, 0), right, up, 0.4).dot(back)).toBeCloseTo(1, 6)
+  })
+
+  it('leaves the turn to the shader: the instance matrix holds the size and the place, not the direction', () => {
+    const pools = new ParticlePools(new THREE.Object3D(), 'shot-effect')
+    const pool = pools.poolOf('p', pop(0), files)!
+    pools.write(pool, {
+      x: 1, y: 2, z: 3, dir: [1, 0, 0], size: 2, scaleX: 1, scaleY: 1, angle: 0.7,
+      r: 1, g: 1, b: 1, alpha: 1, alphaRaw: 1, alphaBlack: 0, alphaWhite: 1, palette: 0, frame: 0, age: 0, rand0: 0, rand1: 0, mirror: 0,
+    }, new THREE.Matrix4(), new THREE.Matrix4())
+    const m = new THREE.Matrix4()
+    pool.mesh.getMatrixAt(0, m)
+    expect(m.elements.map((v) => +v.toFixed(6) + 0)).toEqual([2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, 1, 2, 3, 1])
+    const facing = (b: number) => materialOf(pop(b), files, 'meshFacing')!.uniforms.uFacing.value
+    expect([facing(0), facing(1)]).toEqual([7, 8])
+    expect(PARTICLE_VERTEX).toContain('uFacing > 7.5')
   })
 })
 
