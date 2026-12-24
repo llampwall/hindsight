@@ -12,6 +12,7 @@ import {
   type CoatingTable,
   type MaterialStyle,
 } from './armorCoating3d'
+import { packPaint, VEC4_PER_SLOT } from './armorMaterial3d'
 
 function swatch(index: number, top: number, extra: Partial<CoatingSwatch> = {}): CoatingSwatch {
   return {
@@ -116,6 +117,33 @@ describe('paintOf', () => {
     expect(paintOf(style({ region: VISOR_REGION }), src, note).zones[0]).toBe(visor)
     expect(paintOf(style(), src, note).zones[0]).not.toBe(visor)
     expect(note).not.toHaveBeenCalled()
+  })
+
+  it('a zone that names no intention gets no swatch and is packed off, whatever its mask holds', () => {
+    // The Vestige shroud's shape (fb1934a4): zone 0 and zones 1 to 3 name intentions found in
+    // the shared region, zones 4 to 6 name none. Its mask 1 is all blue in the game; the shader
+    // skips a slot packed off (`uPaint[k].x`), so mask 1 cannot paint anything here.
+    const note = vi.fn()
+    const p = paintOf(
+      style({ intentions: [BASE, BASE, BASE, BASE, '00000000', '00000000', '00000000'] }),
+      { table: table(), coating: coating(), visor: null },
+      note,
+    )
+    expect(tops(p.zones)).toEqual([0.7, 0.7, 0.7, 0.7, null, null, null])
+    const packed = packPaint(p, () => 0, note)
+    const on = Array.from({ length: 7 }, (_, k) => packed.data[k * VEC4_PER_SLOT * 4])
+    expect(on).toEqual([1, 1, 1, 1, 0, 0, 0])
+    expect(note).not.toHaveBeenCalled()
+  })
+
+  it('old system: a zone that names no intention stays off even when the region has more layers', () => {
+    const note = vi.fn()
+    const p = paintOf(
+      style({ stylelist: 'aaaaaaaa', intentions: [GLOBAL, '00000000', '00000000'], layers: 1 }),
+      { table: table(), coating: null, visor: null },
+      note,
+    )
+    expect(tops(p.zones)).toEqual([0.31, null, null, null, null, null, null])
   })
 
   it('unknown or absent visor: null, unknown named', () => {
