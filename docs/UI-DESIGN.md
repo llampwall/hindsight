@@ -223,7 +223,8 @@ Shared pieces, each built once:
 | Select | Enter | A |
 | Back | Escape | B |
 | Play/pause | Space | A (in player) |
-| Seek | Left/Right | bumpers |
+| Seek 10 s | Left/Right | bumpers |
+| Shuttle: rewind, stop, fast-forward | J, K, L | |
 | Scoreboard | Tab (hold) | View |
 | Camera mode (3D view) | 1, 2, 3 (1st, 3rd, free) | |
 | Previous / next event of the selected player | [ / ] | |
