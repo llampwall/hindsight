@@ -41,11 +41,11 @@ export interface ScrubMotionDeps {
 export interface ScrubMotion {
   /** A glide or a shuttle is running: the ordinary playback loop and its sound must stand down. */
   active: boolean
-  /** Plays toward this frame (a drag, an arrow, a step to an event); replaces a running shuttle. */
+  /** Plays toward this frame (a drag, an arrow); replaces a running shuttle. */
   glideTo: (frame: number) => void
   /** Moves the picture at once; stops any motion. */
   cut: (frame: number) => void
-  /** One press of J (-1) or L (1). */
+  /** One press backward (-1) or forward (1). The match view has no keys on it yet. */
   shuttle: (dir: -1 | 1) => void
   /** Stops any motion where the picture is; ordinary playback keeps its playing state. */
   cancel: () => void

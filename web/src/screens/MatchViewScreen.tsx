@@ -49,7 +49,6 @@ import { useCameraChoice } from './useCameraChoice'
 import { usePlayerChromeInsets } from './usePlayerChromeInsets'
 import { usePlayerMarks } from './usePlayerMarks'
 import { useScrubMotion } from './useScrubMotion'
-import type { ReachVia } from './useEventFollow'
 import { useTimelineMarks } from './useTimelineMarks'
 import { followingLabel, frameEventSpec, useEventFollow, type ReachVia } from './useEventFollow'
 import { labelOf, objectOf } from './eventFinder'
@@ -240,20 +239,20 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
   // tick moves the camera script on, and a frame still being drawn on the draw thread took that time.
   const exporting = !!capture.videoExport && isExportBusy(capture.videoExport.state)
 
-  // The timeline, the arrows and the steps to an event play the picture quickly to their target,
-  // and J and L shuttle (`useScrubMotion`). While one runs it owns the frame: the playback loop
-  // and the sound stand down, and `playing` says what the film does once it lands.
+  // A hand's click or drag on the timeline and the arrow keys play the picture quickly to their
+  // target (`useScrubMotion`); every seek the page or a tool makes stays exact and ends a glide.
+  // While one runs it owns the frame: the playback loop and the sound stand down, and `playing`
+  // says what the film does once it lands.
   const motion = useScrubMotion({ frameCount: doc.frameCount, fps, frameRef, setFrame, playing, setPlaying, soundSeek: sound.seek, still: exporting })
-  const { glideTo, cut: cutTo, cancel: cancelMotion, heading, shuttle: shuttleMotion } = motion
+  const { glideTo, cancel: cancelMotion, heading } = motion
   const transportRunning = playing && !motion.active
-  const glide = useMemo(() => ({ target: motion.target, rate: motion.rate, cut: cutTo }), [motion.target, motion.rate, cutTo])
+  const glide = useMemo(() => ({ target: motion.target, rate: motion.rate, to: glideTo }), [motion.target, motion.rate, glideTo])
   useEffect(() => sound.setTransportPlaying(transportRunning), [transportRunning, sound.setTransportPlaying])
 
   const stepFrames = useCallback(
     (delta: number) => {
-      // An exact seek (a frame step, restart, a tool's seek): it ends a glide or a shuttle, and a
-      // playing camera script.
       cancelMotion()
+      // The user's own seeks stop a playing camera script (restart runs through here).
       if (scriptPlayback() !== null) stopScript()
       const next = Math.min(doc.frameCount - 1, Math.max(0, frameRef.current + delta))
       frameRef.current = next
@@ -272,11 +271,9 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
   }, [fps, sound.seek, cancelMotion])
   // The arrows count from where the picture is headed, so quick presses add up.
   const seekBy = useCallback((seconds: number) => glideTo(heading() + seconds * fps), [glideTo, heading, fps])
-  const shuttle = useCallback((dir: -1 | 1) => { sound.wake(); shuttleMotion(dir) }, [sound.wake, shuttleMotion])
-  const stopPlayback = useCallback(() => { cancelMotion(); setPlaying(false) }, [cancelMotion])
   const togglePlay = useCallback(() => {
     if (held) return
-    // Play or pause where the picture is now: a glide or a shuttle ends here.
+    // Play or pause where the picture is now: a glide ends here.
     cancelMotion()
     // Pressing play again with a script at its end restarts the script from its first key.
     if (!playing && !exporting) {
@@ -446,8 +443,16 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
   // The playback loop lives here (it did in the old PlaybackBar).
   usePlaybackLoop({ doc, playing: transportRunning && !exporting, speed, fps, frameRef, setFrame, setPlaying, tick: sound.tick, seek: sound.seek, onEnded: sound.endMatch })
 
-  // A mark's click and `[` `]` glide to the event's lead; a tool's reach is there at once.
-  const seekToEvent = useCallback((frame: number, via: ReachVia) => (via === 'tool' ? cutTo : glideTo)(frame), [cutTo, glideTo])
+  // The page's exact seek: the film is at `next` when this returns (a mark's click, a step to an
+  // event and a tool's reach read the frame right after). The bar's own click and drag glide.
+  const onScrub = useCallback((next: number) => {
+    cancelMotion()
+    // The user's own scrub stops a playing camera script.
+    if (scriptPlayback() !== null) stopScript()
+    frameRef.current = next
+    sound.seek(next * 1000 / fps)
+    setFrame(next)
+  }, [frameRef, sound.seek, fps, cancelMotion])
   const { enabled: followEnabled, began: followBegan } = follow
   const frameReached = useCallback((event: PlayerEvent, via: ReachVia) => {
     const spec = frameEventSpec({ follow: followEnabled, via, view, player: camera.player, ledger: timeline.ledger }, event)
@@ -462,7 +467,7 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
     if (camera.mode !== 'orbit') camera.setMode('orbit')
   }, [followEnabled, followBegan, view, camera, timeline.ledger, action])
   const marks = usePlayerMarks({
-    doc, events: timeline.events, frameRef, heading, onSeek: seekToEvent, onReach: frameReached,
+    doc, events: timeline.events, frameRef, onSeek: onScrub, onReach: frameReached,
   })
   // The player for tools (tools/theater.mjs): an exact seek in doc seconds (the ledger's `ms` /
   // 1000, the timeline's labels), play/pause and speed, and `frameLedgerEvent`: the step to one
@@ -774,8 +779,6 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
     seekBy,
     stepFrames,
     restart,
-    shuttle,
-    stop: stopPlayback,
     toggleSound: sound.toggle,
     toggleFullscreen: fullscreen.toggle,
     toggleView,
@@ -970,7 +973,7 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
           onSetViewpoint={userSetViewpoint}
           view={view}
           onSetView={setView}
-          onScrub={glideTo}
+          onScrub={onScrub}
           glide={glide}
           onToggleScoreboard={() => setScoreboard(!scoreboardHeld)}
           scoreboardOn={scoreboardHeld}

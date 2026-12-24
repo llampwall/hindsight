@@ -2,12 +2,11 @@
 /**
  * scrubMotion — the pure rules of the timeline's motion.
  *
- * A click or drag on the timeline, an arrow key or a step to the next kill moves a TARGET, and the
- * picture plays toward it (a glide) at the speed that closes the gap in about `catchUpS`, capped at
- * `capX` and never slower than 1x, so a seek reads as fast-forward or rewind and never as a jump.
- * J and L shuttle: each press climbs the ladder 1x, 2x, 4x, 8x, 16x in its direction; the opposite
- * key steps the current shuttle down first. A shuttle that lands on 1x forward is ordinary
- * playback again.
+ * A click or drag on the timeline or an arrow key moves a TARGET, and the picture plays toward it
+ * (a glide) at the speed that closes the gap in about `catchUpS`, capped at `capX` and never slower
+ * than 1x, so the seek reads as fast-forward or rewind and never as a jump. A shuttle climbs the
+ * ladder 1x, 2x, 4x, 8x, 16x, one rung per press in its direction; the opposite press steps it down
+ * first. A shuttle that lands on 1x forward is ordinary playback again.
  *
  * Rates are in "x" (match seconds per wall second, signed: negative is backward). Positions are
  * fractional document frames, as `frameRef` holds them.
@@ -23,7 +22,7 @@ export interface GlideTuning {
 /** The defaults: a 12:30 match end to end glides in about 24 s. */
 export const GLIDE_TUNING: GlideTuning = { catchUpS: 0.4, capX: 32 }
 
-/** The shuttle's speeds, in x, each press of J or L climbing one rung. */
+/** The shuttle's speeds, in x, each press climbing one rung. */
 export const SHUTTLE_LADDER: readonly number[] = [1, 2, 4, 8, 16]
 
 export interface GlideStep {
@@ -60,8 +59,8 @@ export interface ShuttleState {
 }
 
 /**
- * The shuttle after one press of J (`dir` -1) or L (`dir` 1). The same direction climbs a rung
- * (playing forward counts as the 1x rung of L); the opposite direction steps a fast shuttle down a
+ * The shuttle after one press backward (`dir` -1) or forward (`dir` 1). The same direction climbs a rung
+ * (playing forward counts as the 1x rung forward); the opposite direction steps a fast shuttle down a
  * rung, and turns a 1x one (or playback, or a pause) around at 1x. Landing on 1x forward is
  * ordinary playback (`shuttle` 0, `playing`).
  */

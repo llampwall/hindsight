@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeAll, expect, it, vi } from 'vitest'
 import { testReplayDoc } from '../features/match-replay/test/testDoc'
 import { ReplayViewer } from './MatchViewScreen'
+import { frameAt } from './scrubMath'
 
 vi.mock('../features/match-replay/ui/Replay3DView', () => ({ Replay3DView: () => <div>3D view</div> }))
 vi.mock('./useVariantLayer', () => ({ useVariantLayer: () => null, useVariantSource: () => ({ path: null, pending: false }) }))
@@ -25,6 +26,41 @@ it('offers Render video and Export film on the match view, beside each other', (
   expect(renderVideo).toBeTruthy()
   expect(exportFilm).toBeTruthy()
   expect([...renderVideo.parentElement!.children].indexOf(renderVideo) + 1).toBe([...renderVideo.parentElement!.children].indexOf(exportFilm))
+})
+
+/** The viewer on a paused film, its timeline 200 px wide. */
+function pausedViewer() {
+  const doc = testReplayDoc({ frameCount: 600 })
+  const { container } = render(<ReplayViewer matchId="test" doc={doc} onBack={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+  const bar = container.querySelector('.bc-scrub')!
+  vi.spyOn(bar, 'getBoundingClientRect').mockReturnValue({
+    left: 0, top: 0, width: 200, height: 18, right: 200, bottom: 18, x: 0, y: 0, toJSON: () => ({}),
+  } as DOMRect)
+  return { doc, bar }
+}
+const now = () => window.__it3dPlayer!.now()
+
+it('a click on the timeline of a paused film plays there and stays paused at the spot', async () => {
+  const { doc, bar } = pausedViewer()
+  const target = frameAt(0.5, doc.frameCount)
+  fireEvent.pointerDown(bar, { clientX: 100 })
+  expect(now().frame).toBeLessThan(target) // it does not jump
+  await waitFor(() => expect(now().frame).toBe(target), { timeout: 5000 })
+  expect(now().playing).toBe(false)
+  expect(screen.getByRole('button', { name: 'Play' })).toBeInTheDocument()
+})
+
+it("a tool's seek is exact at once, and the glide it interrupts never moves the film again", async () => {
+  const { doc, bar } = pausedViewer()
+  fireEvent.pointerDown(bar, { clientX: 200 })
+  act(() => window.__it3dPlayer!.seek(0))
+  expect(now().frame).toBe(0)
+  await act(() => new Promise((done) => setTimeout(done, 100)))
+  expect(now().frame).toBe(0)
+  // The page's own cut (a right-click here) is exact as well.
+  fireEvent.contextMenu(bar, { clientX: 100 })
+  expect(now().frame).toBe(frameAt(0.5, doc.frameCount))
 })
 
 it('uses a full-window viewer and requests fullscreen on that container', () => {

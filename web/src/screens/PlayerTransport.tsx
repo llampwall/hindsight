@@ -113,7 +113,7 @@ export interface PlayerTransportProps {
   view: SceneView3d
   onSetView: (view: SceneView3d) => void
   onScrub: (frame: number) => void
-  /** The page's motion, for the bar's ghost head, speed badge and cuts (`ScrubBar`). */
+  /** The page's glide, for a click or drag on the bar (`ScrubBar`). */
   glide?: ScrubGlide
   onToggleScoreboard: () => void
   scoreboardOn: boolean

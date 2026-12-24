@@ -48,26 +48,10 @@ it('steps to the previous and next event with [ and ]', () => {
   expect(stepEvent.mock.calls).toEqual([[-1], [1]])
   unmount()
 })
-
-it('J and L shuttle once per press, however long they are held, and K stops', () => {
-  const h = handlers({ shuttle: vi.fn(), stop: vi.fn() })
-  const { unmount } = renderHook(() => useReplayShortcuts(h))
-  press('j')
-  press('L')
-  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'l', repeat: true, bubbles: true, cancelable: true }))
-  press('k')
-  expect(vi.mocked(h.shuttle!).mock.calls).toEqual([[-1], [1]])
-  expect(h.stop).toHaveBeenCalledOnce()
-  expect(h.seekBy).not.toHaveBeenCalled()
-  expect(h.togglePlay).not.toHaveBeenCalled()
-  unmount()
-})
-
 it('lists every key the player listens to, generated from its table', () => {
   const find = (does: string) => REPLAY_SHORTCUT_LIST.find((s) => s.does === does)?.keys
-  expect(find('Play / pause')).toEqual(['Space'])
-  expect(find('Back 10 seconds')).toEqual(['Left'])
-  expect(find('Stop')).toEqual(['K'])
+  expect(find('Play / pause')).toEqual(['Space', 'K'])
+  expect(find('Back 10 seconds')).toEqual(['Left', 'J'])
   expect(find('Orbit camera')).toEqual(['4'])
   expect(find('Scoreboard')).toEqual(['Tab (hold)'])
   // Each listed single key really does something: pressing it calls a handler.

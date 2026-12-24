@@ -2,8 +2,8 @@
 /**
  * useReplayShortcuts — THE PLAYER'S KEYBOARD (user request of 2026-08-27).
  *
- * THE SHORTCUTS ARE THE ONES EVERYONE ALREADY KNOWS, and not one more: Space for play/pause,
- * ←/→ for ±10 s, J/K/L for the shuttle (backward, stop, forward), M for sound, R to restart, "," and "." for frame by
+ * THE SHORTCUTS ARE THE ONES EVERYONE ALREADY KNOWS, and not one more: Space and K for
+ * play/pause, ←/→ and J/L for ±10 s, M for sound, R to restart, "," and "." for frame by
  * frame, F for fullscreen; for framing, + / − to zoom in and out, 0 for the whole map,
  * Shift + arrow to pan. Inventing a house convention would make the viewer learn what they
  * already know.
@@ -54,10 +54,10 @@ export interface ReplayShortcutHandlers {
   setCameraMode?: (mode: CameraMode3d) => void
   /** Seeks to the selected player's previous (-1) or next (1) kill, death or medal: the keys [ and ]; absent = the keys are not listened to. */
   stepEvent?: (direction: -1 | 1) => void
-  /** J and L shuttle (each press one rung of 1x, 2x, 4x, 8x, 16x; a held key counts once);
+  /** Broadcast: J and L shuttle (each press one rung of 1x, 2x, 4x, 8x, 16x) instead of seeking;
    *  absent = J and L seek like the arrows. */
   shuttle?: (dir: -1 | 1) => void
-  /** K stops, paused; absent = K toggles like Space. */
+  /** Broadcast: K stops, paused, instead of toggling; absent = K toggles like Space. */
   stop?: () => void
   /** The arrow keys' jump, in seconds (cf. SKIP_SECONDS of the bar). */
   skipSeconds: number
@@ -157,9 +157,6 @@ const PLAYER_KEYS = new Map<string, PlayerKeyAction>([
   ['[', 'previousEvent'], [']', 'nextEvent'],
 ])
 
-/** The shuttle's keys, listed by what they do in the match view, which passes `shuttle` and `stop`. */
-const SHUTTLE_KEYS = new Set(['j', 'J', 'k', 'K', 'l', 'L'])
-
 /** What each player action does, in the words of the shortcut list (`REPLAY_SHORTCUT_LIST`). */
 const PLAYER_ACTION_LABEL: Record<PlayerKeyAction, string> = {
   play: 'Play / pause',
@@ -202,16 +199,12 @@ export interface ReplayShortcutEntry {
 export const REPLAY_SHORTCUT_LIST: readonly ReplayShortcutEntry[] = (() => {
   const byAction = new Map<PlayerKeyAction, string[]>()
   for (const [key, action] of PLAYER_KEYS) {
-    if (SHUTTLE_KEYS.has(key)) continue
     const label = keyLabel(key)
     const keys = byAction.get(action) ?? []
     if (!keys.includes(label)) keys.push(label)
     byAction.set(action, keys)
   }
   const out: ReplayShortcutEntry[] = [...byAction].map(([action, keys]) => ({ keys, does: PLAYER_ACTION_LABEL[action] }))
-  out.push({ keys: ['J'], does: 'Play backward; each press is faster, up to 16x' })
-  out.push({ keys: ['L'], does: 'Play forward; each press is faster, up to 16x' })
-  out.push({ keys: ['K'], does: 'Stop' })
   out.push({ keys: ['Tab (hold)'], does: 'Scoreboard' })
   return out
 })()
@@ -297,10 +290,10 @@ export function useReplayShortcuts(h: ReplayShortcutHandlers): void {
       // stays with the browser.
       const action = PLAYER_KEYS.get(e.key)
       if (!action) return
-      // J K L: the shuttle and its stop, before the table's seek and toggle.
+      // Broadcast's J K L: the shuttle and its stop, before the table's seek and toggle.
       const lower = e.key.toLowerCase()
       const { shuttle, stop } = live.current
-      if (shuttle && (lower === 'j' || lower === 'l')) { e.preventDefault(); if (!e.repeat) shuttle(lower === 'j' ? -1 : 1); return }
+      if (shuttle && (lower === 'j' || lower === 'l')) { e.preventDefault(); shuttle(lower === 'j' ? -1 : 1); return }
       if (stop && lower === 'k') { e.preventDefault(); stop(); return }
       if (action === 'view' && !toggleView) return // no view on this page: the key stays with the browser
       if (CAMERA_KEY_MODE[action] && !setCameraMode) return // no camera choice here: the key stays with the browser

@@ -95,7 +95,7 @@ it('a cut goes straight there and ends a running glide', () => {
   expect(hook.result.current.active).toBe(false)
 })
 
-it('J shuttles backward and stops at the start of the film', () => {
+it('a shuttle runs backward and stops at the start of the film', () => {
   const { hook, frameRef, shown, setPlaying } = setup({ frameRef: { current: 30 } })
   act(() => hook.result.current.shuttle(-1))
   expect(setPlaying).toHaveBeenLastCalledWith(false)
@@ -113,5 +113,77 @@ it('a leaving page leaves no frame pending', () => {
   const { hook } = setup()
   act(() => hook.result.current.glideTo(9000))
   hook.unmount()
+  expect(frames.pending.size).toBe(0)
+})
+
+// The page's range (a saved clip, a review): nothing leaves it.
+it('a glide and a cut past the range land on its edges', () => {
+  const { hook, frameRef, shown } = setup({ range: { f0: 300, f1: 600 }, frameRef: { current: 450 } })
+  act(() => hook.result.current.glideTo(9000))
+  expect(hook.result.current.target.get()).toBe(600)
+  runOut(shown)
+  expect(frameRef.current).toBe(600)
+  act(() => hook.result.current.glideTo(0))
+  runOut(shown)
+  expect(frameRef.current).toBe(300)
+  act(() => hook.result.current.cut(9000))
+  expect(frameRef.current).toBe(600)
+  act(() => hook.result.current.cut(0))
+  expect(frameRef.current).toBe(300)
+  expect(Math.min(...shown)).toBeGreaterThanOrEqual(300)
+  expect(Math.max(...shown)).toBeLessThanOrEqual(600)
+})
+
+it('a glide inside the range lands on the frame asked for', () => {
+  const { hook, frameRef, shown } = setup({ range: { f0: 300, f1: 600 }, frameRef: { current: 300 } })
+  act(() => hook.result.current.glideTo(480))
+  runOut(shown)
+  expect(frameRef.current).toBe(480)
+})
+
+it('a range that shrinks under a running glide still holds it', () => {
+  const { hook, deps, frameRef, shown } = setup({ range: { f0: 0, f1: 6000 } })
+  act(() => hook.result.current.glideTo(6000))
+  act(tick)
+  hook.rerender({ ...deps, range: { f0: 0, f1: 400 } })
+  runOut(shown)
+  expect(frameRef.current).toBe(400)
+})
+
+it('a shuttle stops at the range\'s edges, not the film\'s', () => {
+  const { hook, frameRef, shown } = setup({ range: { f0: 300, f1: 600 }, frameRef: { current: 330 } })
+  act(() => hook.result.current.shuttle(-1))
+  runOut(shown)
+  expect(frameRef.current).toBe(300)
+  expect(hook.result.current.active).toBe(false)
+})
+
+it('a frame past the film is held to its last frame', () => {
+  const { hook, frameRef } = setup({ frameCount: 100 })
+  act(() => hook.result.current.cut(500))
+  expect(frameRef.current).toBe(99)
+})
+
+it('a glide on a paused film never starts playback', () => {
+  const { hook, frameRef, shown, setPlaying } = setup({ playing: false })
+  act(() => hook.result.current.glideTo(240))
+  runOut(shown)
+  expect(frameRef.current).toBe(240)
+  expect(setPlaying).not.toHaveBeenCalled()
+})
+
+it('while the film must stand still a running glide ends, a click cuts and the shuttle does nothing', () => {
+  const { hook, deps, frameRef, shown, setPlaying } = setup()
+  act(() => hook.result.current.glideTo(9000))
+  act(tick)
+  hook.rerender({ ...deps, still: true })
+  expect(frames.pending.size).toBe(0)
+  expect(hook.result.current.active).toBe(false)
+  shown.length = 0
+  act(() => hook.result.current.glideTo(240))
+  expect(shown).toEqual([240])
+  expect(frameRef.current).toBe(240)
+  act(() => hook.result.current.shuttle(1))
+  expect(setPlaying).not.toHaveBeenCalled()
   expect(frames.pending.size).toBe(0)
 })

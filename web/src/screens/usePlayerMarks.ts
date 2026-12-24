@@ -20,11 +20,7 @@ export interface UsePlayerMarksParams {
   /** The events the marks filter checked, in time order. */
   events: readonly PlayerEvent[]
   frameRef: RefObject<number>
-  /** Where a step counts from, when that is not the frame shown: a glide under way counts from its
-   *  target, so quick presses walk on through the events. */
-  heading?: () => number
-  /** The seek, and how the event was reached (a tool's reach must land at once). */
-  onSeek: (frame: number, via: ReachVia) => void
+  onSeek: (frame: number) => void
   /** Called with the event a step, a mark or a tool reached, and how, after the seek. */
   onReach?: (event: PlayerEvent, via: ReachVia) => void
 }
@@ -35,19 +31,19 @@ export function usePlayerMarks(p: UsePlayerMarksParams): {
   /** Seek to an event and hand it on; `via` defaults to a mark's pick. */
   reach: (event: PlayerEvent, via?: ReachVia) => void
 } {
-  const { doc, events, frameRef, heading, onSeek, onReach } = p
+  const { doc, events, frameRef, onSeek, onReach } = p
   const reach = useCallback((event: PlayerEvent, via: ReachVia = 'pick') => {
-    onSeek(leadFrame(event.ms, framesPerSecond(doc), doc.frameCount), via)
+    onSeek(leadFrame(event.ms, framesPerSecond(doc), doc.frameCount))
     onReach?.(event, via)
   }, [doc, onSeek, onReach])
   const stepEvent = useCallback(
     (direction: -1 | 1) => {
       const fps = framesPerSecond(doc)
-      const frame = heading?.() ?? frameRef.current ?? 0
+      const frame = frameRef.current ?? 0
       const target = direction > 0 ? nextEvent(events, frame, fps, doc.frameCount) : previousEvent(events, frame, fps, doc.frameCount)
       if (target) reach(target, 'step')
     },
-    [doc, events, frameRef, heading, reach],
+    [doc, events, frameRef, reach],
   )
   return { events, stepEvent, reach }
 }

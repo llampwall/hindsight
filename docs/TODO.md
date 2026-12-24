@@ -12,6 +12,12 @@ Last full audit: 2026-12-16, against main at 0a04345d (0.2.11).
 
 Nobody is assigned as of 2026-12-16. Add a line here when you take an item, remove it when you finish.
 
+## Timeline glide
+
+- J and L still seek 10 s like the arrows. The shuttle (1x to 16x, K stops) is built and tested in `useScrubMotion` but no key is on it: Jordan decides whether J, K and L change.
+- `useScrubMotion` takes a `range` (a saved clip's play range, a review), tested in the hook; no view on `main` has one, so nothing passes it yet. A view that keeps to a range passes it there, and each of its own exact seeks calls `motion.cancel()` first.
+- The glide has not been looked at in the app: check the ghost head and the speed badge against the timeline's ruler, and that sound is silent during a glide and comes back once.
+
 ## First person
 
 - First-person rig of a player in the default armor (a bot, a private profile, no sign-in, an unread GameCMS file) drew raw: flat pale, no coating, while third person painted the same gun. Fixed on `fix/fp-rig-paint` (`rigPaint3d.refresh` waited for a dress that never comes; now painted with each list's default style, `armory3d.paintArms`); unseen in the app. Still open: other default-armor players' rig coats are not prepared at load (`rigPreparation3d.players` plans armored players only; the followed one is), so following one later computes and links his paint then.
