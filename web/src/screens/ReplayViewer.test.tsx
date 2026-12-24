@@ -5,6 +5,8 @@ import { testReplayDoc } from '../features/match-replay/test/testDoc'
 import { ReplayViewer } from './MatchViewScreen'
 
 vi.mock('../features/match-replay/ui/Replay3DView', () => ({ Replay3DView: () => <div>3D view</div> }))
+// The overview stands in as one button per ask: a click on it is a click on the second player.
+vi.mock('./OverviewMap', () => ({ OverviewMap: (p: { followed: string | null; onPick: (xuid: string) => void }) => <button type="button" onClick={() => p.onPick('b')}>overview of {p.followed}</button> }))
 vi.mock('./useVariantLayer', () => ({ useVariantLayer: () => null, useVariantSource: () => ({ path: null, pending: false }) }))
 vi.mock('./useMatchReplayContext', () => ({ useMatchReplayContext: () => ({ kills: [], medals: [], context: null, playWindow: null, timeLimitMs: null }) }))
 vi.mock('./useMatchSummary', () => ({ useMatchSummary: () => null, useRemoteMatch: () => null }))
@@ -46,6 +48,25 @@ it('pops the picture out into its own window, its buttons still working there, a
   expect(popup.closed).toBe(true)
   expect(screen.getByTestId('replay-view')).toBe(picture)
   expect(screen.queryByTestId('picture-out-slot')).toBeNull()
+  opened.mockRestore()
+})
+
+it('shows the overview while the picture is out, and a player picked there is watched in first person', () => {
+  const popup = {
+    document: document.implementation.createHTMLDocument('popup'), closed: false, innerWidth: 1920, innerHeight: 1080, devicePixelRatio: 1,
+    screenX: 0, screenY: 0, addEventListener: vi.fn(), removeEventListener: vi.fn(), requestAnimationFrame: () => 1, cancelAnimationFrame: vi.fn(),
+    close() { this.closed = true },
+  }
+  const opened = vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
+  const doc = testReplayDoc({ roster: [{ filmIndex: 0, xuid: 'a', name: 'Alpha', team: 0 }, { filmIndex: 1, xuid: 'b', name: 'Bravo', team: 1 }] })
+  render(<ReplayViewer matchId="test" doc={doc} onBack={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: '2D' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Pop out picture' }))
+  fireEvent.click(screen.getByRole('button', { name: /^overview of/ }))
+  expect(screen.getByRole('button', { name: 'overview of b' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Followed player: Bravo' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '3D' })).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByRole('button', { name: /first/i })).toHaveAttribute('aria-pressed', 'true')
   opened.mockRestore()
 })
 

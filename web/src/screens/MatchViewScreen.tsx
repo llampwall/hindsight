@@ -72,7 +72,9 @@ import { isExportBusy, ReplayExportDialog } from '../features/match-replay/expor
 import { exportLayoutRequested, useExportLayout } from '../features/match-replay/export/exportLayoutStore'
 import { useReplay3DExport } from '../features/match-replay/export/replay3dExportStore'
 import { PlayerTransport } from './PlayerTransport'
+import { OverviewMap } from './OverviewMap'
 import { usePictureWindow } from './pictureWindow'
+import { useOverviewSource } from '../features/match-replay/ui/overviewSource'
 import { useFilmExport } from './useFilmFiles'
 import { createFrameStore, useFrame, type PlaybackFrameStore } from './playbackFrameStore'
 import { usePlayerChromeVisibility } from './usePlayerChromeVisibility'
@@ -188,6 +190,8 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
     slot?.appendChild(pictureHost)
   }, [pictureHost])
   const pictureWindow = usePictureWindow(pictureHost, () => slotRef.current)
+  // The whole map from above, in the box the picture left (`OverviewMap`).
+  const overview = useOverviewSource()
   const fps = framesPerSecond(doc)
   // The texture-quality preference: which map and variant files the server serves this viewer.
   const { quality } = useTextureQuality()
@@ -368,6 +372,8 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
   const { userSetMode: followUserSetMode, userSetPov: followUserSetPov } = follow
   const userSetCameraMode = useCallback((mode: CameraMode3d) => followUserSetMode(mode), [followUserSetMode])
   const userSetViewpoint = useCallback((xuid: string | null) => followUserSetPov(xuid), [followUserSetPov])
+  // A click on a player on the overview: his own eyes, whatever the camera was.
+  const watchFromOverview = useCallback((xuid: string) => { setView('3d'); followUserSetPov(xuid); followUserSetMode('fp') }, [followUserSetPov, followUserSetMode])
   // The camera-script editor lives in the page, not the panel, so closing the panel keeps the
   // edits. It is always mounted; the panel is a view over it (rendered only in the 3D view).
   const editor = useCameraScriptEditor({
@@ -848,7 +854,11 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
       <div className="bc-player-stage">
         <div ref={boxRef} className="bc-player-box">
           <div ref={pictureSlot} className="absolute inset-0" />
-          {pictureWindow.open && <div data-testid="picture-out-slot" className="bc-picture-out">The picture is in its own window</div>}
+          {pictureWindow.open && (
+            <div data-testid="picture-out-slot" className="absolute inset-0">
+              <OverviewMap source={overview} colorOf={identity.colorOfXuid} nameOf={cameraNameOfXuid} followed={viewpoint} onPick={watchFromOverview} />
+            </div>
+          )}
           {/* The picture is rendered once, into a host element of its own: moving that element to the
               picture window and back moves the live canvas, nothing reloads, and the clicks inside
               it still reach React there. */}
