@@ -317,6 +317,9 @@ type IdleTexture struct {
 	// Mono: a one-channel format, which the game replicates into R, G, B and A; the PNG holds it as
 	// R=G=B=value, A=255, so the view reads its alpha from R where the shader reads the sample's A.
 	Mono bool `json:"mono,omitempty"`
+	// Swizzle: how the pixel program reads the PNG's channels, by the bitmap's format (shot tracers
+	// only, tracer_look.go); absent: the view's own reading.
+	Swizzle *TextureSwizzle `json:"swizzle,omitempty"`
 }
 
 // effectFilePattern names an effect file of the library: fx-<bitmap>.png, fx-<pmdf>.bin.

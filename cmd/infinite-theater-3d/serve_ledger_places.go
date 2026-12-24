@@ -310,7 +310,8 @@ func (l *ledgerResponse) filter(f ledgerFilter) {
 }
 
 // pings lists the match's pings (schema 133, read from their game events): the pinger, the type
-// "enemy" or "location", the location's string id, and the pinged spot when the film wrote one.
+// "enemy" (with `enemies`, how many the line names) or "location", the location's string id, and
+// the pinged spot when the film wrote one.
 func (b *ledgerBuilder) pings() {
 	byIndex := map[int]*replay.RosterEntry{}
 	for i := range b.doc.Roster {
@@ -328,9 +329,13 @@ func (b *ledgerBuilder) pings() {
 		if p.Location != nil {
 			facts["location"] = *p.Location
 		}
+		enemies := p.EnemyCount()
+		if enemies > 0 {
+			facts["enemies"] = enemies
+		}
 		e := b.add(fmt.Sprintf("ping/%d", i), "ping", p.T, actor, nil, "", facts)
 		e.Type = "location"
-		if p.Enemy {
+		if enemies > 0 {
 			e.Type = "enemy"
 		}
 		if p.X != nil && p.Y != nil && p.Z != nil {

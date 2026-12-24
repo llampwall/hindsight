@@ -13,7 +13,7 @@ import { GameBloomPass } from './gameBloom3d'
 import { DofPass } from './dof3d'
 import { FILM_LOOK_DEFAULTS, filmSeed, seedOffset, warmthGain } from './filmLook3d'
 import { HighlightMeter3d } from './highlightMeter3d'
-import { buildPostFx, FILM_AGX_TONE_MAPPING, graftHighlightCeiling, graftRigExclusion, gtaoNoiseOffset, PASS_NAMES, type CeilingUniforms, type PostFx3d } from './postFx3d'
+import { buildPostFx, FILM_AGX_TONE_MAPPING, graftHighlightCeiling, graftEvery, graftRigExclusion, gtaoNoiseOffset, PASS_NAMES, type CeilingUniforms, type PostFx3d } from './postFx3d'
 import type { Outline3d } from './outline3d'
 import { AtmospherePass } from './atmosphere3d'
 
@@ -720,12 +720,30 @@ describe('buildPostFx — the occlusion noise moves per TAA frame (the game: 0x1
     try {
       for (const m of [fx.gtao.gtaoMaterial, fx.gtao.pdMaterial]) {
         expect(m.fragmentShader).toContain('uniform vec2 uNoiseOffset;')
-        expect(m.fragmentShader).toContain('(vUv * resolution + uNoiseOffset) / noiseResolution')
+        expect(m.fragmentShader).toMatch(/\((vUv|at) \* resolution \+ uNoiseOffset\) \/ noiseResolution/)
         expect(m.uniforms.uNoiseOffset).toBeDefined()
       }
     } finally {
       fx.dispose()
     }
+  })
+})
+
+describe('graftEvery: only the occlusion pixels the map store keeps are denoised', () => {
+  it('draws from the kept pixel place, never the smaller target place', () => {
+    const fx = buildPostFx(rendererFactice(), new THREE.Scene(), new THREE.PerspectiveCamera())
+    try {
+      const m = fx.gtao.pdMaterial
+      expect(m.uniforms.uEvery.value).toBe(1)
+      const main = m.fragmentShader.split('void main() {')[1]
+      expect(main).toContain('vec2 at = (floor(gl_FragCoord.xy) * uEvery + 0.5) / resolution;')
+      expect(main).not.toMatch(/\bvUv\b/)
+    } finally {
+      fx.dispose()
+    }
+  })
+  it('throws on a shader without one main', () => {
+    expect(() => graftEvery(new THREE.ShaderMaterial({ fragmentShader: 'void other() {}' }), { value: 1 })).toThrow(/denoise shader changed/)
   })
 })
 

@@ -52,8 +52,16 @@
  * alpha = saturate(blackPoint(base.r) x the vertex alpha) (paletteTextureSuppliesAlpha 0). The
  * vertex alpha is intensity x spawn alpha x saturate(alpha x alpha2) x the fades and the color is
  * color x intensity x tint (both CONFIRMED in 05aeb4fa), so at intensity 5 only the band's thin edge
- * stays translucent. Not applied: the pixel program's exposure lerp by luminance (pvExposure to
- * pvAltExposure).
+ * stays translucent.
+ *
+ * Exposure and swizzle (fix/tracer-exposure, Library SOLVED "Tracer pixel program", CONFIRMED): the
+ * program exposes the color, c x lerp(pvExposure, pvAltExposure, luma(c)), then with the material's
+ * manualExposure lerp(c, that, exposureAmount); alpha takes none (tracerExposed). The scene draws
+ * into an HDR target, where three applies no tone mapping (WebGLPrograms: NoToneMapping on a render
+ * target), and the output pass (or the game exposure pass) multiplies every pixel by the view's
+ * exposure once, so a tracer already got c x pvExposure; the ribbon writes tracerExposed / view
+ * (tracerExposureUniform), which is c for every tracer without manualExposure. Each texture is read
+ * through its format's psTextureInfo swizzle (exe 0x143415358, exported per texture, tracerSwizzleOf).
  *
  * One ribbon program for every tracer: a keeper mesh links it at construction (as `Contrails`), so a
  * first S7 shot draws without a late link.
@@ -86,6 +94,59 @@ export interface ShotTracer {
   uvScroll?: [number, number]
   /** The record's appearance flags (+0x160): bit 6 the origin fade, bit 7 the edge fade. */
   appearanceFlags?: number
+  /**
+   * The material constants' manualExposure and exposureAmount (schema 148; 372f7b60 bytes 48, 52):
+   * with manualExposure set the pixel program takes lerp(c, exposed, exposureAmount). Absent: plain.
+   */
+  manualExposure?: boolean
+  exposureAmount?: number
+}
+
+/** How the pixel program reads a texture's PNG: channel i = dot(rows[i], texel) + add[i] (schema 148, tracer_look.go). */
+export type TracerSwizzle = NonNullable<IdleTexture['swizzle']>
+
+/** tracerSwizzleOf: a texture's swizzle; a library before schema 148 keeps the reading it had (mono: rrrr, else rgba). */
+export function tracerSwizzleOf(t: IdleTexture | undefined): TracerSwizzle {
+  if (t?.swizzle?.rows?.length === 4 && t.swizzle.add?.length === 4) return t.swizzle
+  const r = [1, 0, 0, 0]
+  return t?.mono
+    ? { rows: [r, r, r, r], add: [0, 0, 0, 0] }
+    : { rows: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]], add: [0, 0, 0, 0] }
+}
+
+/** The luma weights of the tracer pixel program's exposure lerp (46a77bf5 lines 704-705). */
+export const TRACER_EXPOSURE_LUMA: [number, number, number] = [0.3086, 0.6094, 0.082]
+
+/**
+ * tracerExposed: the color the tracer pixel program writes (372f7b60/46a77bf5 lines 699-742,
+ * Library SOLVED "Tracer pixel program", CONFIRMED) for color c = palette.rgb x vertex color:
+ * w = saturate(luma(c)), x = c x lerp(pvExposure, pvAltExposure, w), x = lerp(x, c,
+ * ecDisableExposure), and with manualExposure x = lerp(c, x, exposureAmount). Alpha takes none.
+ */
+export function tracerExposed(c: [number, number, number], pvExposure: number, pvAltExposure: number, manualExposure: boolean, exposureAmount: number, ecDisableExposure = 0): [number, number, number] {
+  const w = Math.min(1, Math.max(0, c[0] * TRACER_EXPOSURE_LUMA[0] + c[1] * TRACER_EXPOSURE_LUMA[1] + c[2] * TRACER_EXPOSURE_LUMA[2]))
+  const e = pvExposure + (pvAltExposure - pvExposure) * w
+  return c.map((ci) => {
+    let x = ci * e
+    x = x + (ci - x) * ecDisableExposure
+    if (manualExposure) x = ci + (x - ci) * exposureAmount
+    return x
+  }) as [number, number, number]
+}
+
+/**
+ * tracerExposureUniform: the ribbon program's uExposure (pvExposure, pvAltExposure, the manual
+ * amount, 1 / view). The output (or the game exposure pass) multiplies every pixel of the scene's
+ * HDR target by the view's exposure `view` once after the scene draws, so the program writes
+ * tracerExposed(...) / view and the screen gets the game's value. pvExposure is the view's
+ * exposure; pvAltExposure equals it on the arena maps (Library, INFERRED from one cfxs record), so
+ * the lerp drops out and a tracer without manualExposure is exposed exactly like a lit surface.
+ * ecDisableExposure is 0 for blend 3 (INFERRED in the Library) and taken as 0 on every tracer.
+ */
+export function tracerExposureUniform(t: Pick<ShotTracer, 'manualExposure' | 'exposureAmount'>, view: number, out: THREE.Vector4): THREE.Vector4 {
+  const v = view > 0 && Number.isFinite(view) ? view : 1
+  const a = t.manualExposure && Number.isFinite(t.exposureAmount) ? (t.exposureAmount as number) : 1
+  return out.set(v, v, a, 1 / v)
 }
 
 const APPEARANCE_ORIGIN_FADE = 0x40
@@ -218,17 +279,23 @@ uniform sampler2D uMap;
 uniform sampler2D uPalette;
 uniform float uLayers;
 uniform vec3 uColor;
-// x: the palette is bound (372f7b60), y: the base holds one channel (r8_unorm_rrrr: A is the channel).
-uniform vec2 uMode;
+// x: the palette is bound (372f7b60).
+uniform float uMode;
+// Each texture's psTextureInfo swizzle on its PNG (tracerSwizzleOf): channel i = dot(row i, texel) + add i.
+uniform mat4 uSwizzle0;
+uniform vec4 uSwizzleAdd0;
+uniform mat4 uSwizzle1;
+uniform vec4 uSwizzleAdd1;
+// (pvExposure, pvAltExposure, the manual exposure amount, 1 / the view's exposure): tracerExposureUniform.
+uniform vec4 uExposure;
 varying vec2 vUv;
 varying float vPal;
 varying float vAlpha;
 varying float vBlack;
 void main() {
-  vec4 s = texture2D(uMap, vec2(fract(vUv.x), clamp(vUv.y, 0.0, 1.0) / max(uLayers, 1.0)));
+  vec4 s = uSwizzle0 * texture2D(uMap, vec2(fract(vUv.x), clamp(vUv.y, 0.0, 1.0) / max(uLayers, 1.0))) + uSwizzleAdd0;
   // The black point remap of pixel program f46f7843/a7ae07a1 (blackPointAlpha), then saturate(x vertex alpha).
-  // The pixel programs read the texel through its format's swizzle: a one-channel base (rrrr) is its own alpha.
-  float ta = uMode.y > 0.5 ? s.r : s.a;
+  float ta = s.a;
   if (vBlack > 0.0) {
     float m = (vBlack + 1.0) * 0.5;
     ta = ta > m ? 1.0 - clamp(1.0 - ta, 0.0, 1.0) : clamp((ta - vBlack) / (m - vBlack), 0.0, 1.0) * m;
@@ -236,7 +303,10 @@ void main() {
   float a = clamp(vAlpha * ta, 0.0, 1.0);
   // 372f7b60/46a77bf5: color = palette(base.r, TEXCOORD0.w = the profile's palette value).rgb x the vertex color
   // (paletteTextureSuppliesAlpha 0 on 5bd7f9a7: the alpha stays the base's).
-  vec3 col = uColor * (uMode.x > 0.5 ? texture2D(uPalette, vec2(clamp(s.r, 0.0, 1.0), clamp(vPal, 0.0, 1.0))).rgb : s.rgb);
+  vec3 col = uColor * (uMode > 0.5 ? (uSwizzle1 * texture2D(uPalette, vec2(clamp(s.r, 0.0, 1.0), clamp(vPal, 0.0, 1.0))) + uSwizzleAdd1).rgb : s.rgb);
+  // 46a77bf5 lines 699-742 (tracerExposed), in the frame's units: the output multiplies by the view's exposure after.
+  float w = clamp(dot(col, vec3(0.3086, 0.6094, 0.0820)), 0.0, 1.0);
+  col = mix(col, col * mix(uExposure.x, uExposure.y, w), uExposure.z) * uExposure.w;
   // Written only finite: one NaN pixel poisons the exposure meter for good (comparisons with NaN are false).
   if (!(a > 0.0) || !(col.r >= 0.0 && col.g >= 0.0 && col.b >= 0.0) || !(max(col.r, max(col.g, col.b)) < 65504.0)) discard;
   gl_FragColor = vec4(col, min(a, 1.0));
@@ -244,27 +314,97 @@ void main() {
   #include <colorspace_fragment>
 }`
 
-/** The alpha blend mode rank `alpha_blend` (Z-15 trac.xml enum; `libtool blendstate 3`: SrcAlpha / InvSrcAlpha). */
-const BLEND_ALPHA = 3
-
-/**
- * tracerBlendDst: the destination color factor for a tracer's alpha blend mode: straight alpha
- * (rank 3, `alpha_blend`) keeps 1 - alpha of what is behind; anything else draws additive as
- * before (no other rank is read on a tracer yet).
- */
-export function tracerBlendDst(alphaBlend: number): THREE.BlendingDstFactor {
-  return alphaBlend === BLEND_ALPHA ? THREE.OneMinusSrcAlphaFactor : THREE.OneFactor
+/** A tracer's color blend: three's equation and factors, and whether the source counts as premultiplied. */
+export interface TracerBlend {
+  equation: THREE.BlendingEquation
+  src: THREE.BlendingSrcFactor
+  dst: THREE.BlendingDstFactor
+  /**
+   * The game's mode treats the source as premultiplied (source factor One). Documentation only: it is
+   * never set as the material's `premultipliedAlpha`, which is a program define (a second program).
+   */
+  premultiplied: boolean
 }
 
-// Blend factors are pipeline state, not program state: every tracer still shares one ribbon program.
-function ribbonMaterial(map: THREE.Texture | null, layers: number, alphaBlend = 1, palette: THREE.Texture | null = null, mono = false): THREE.ShaderMaterial {
-  return drawOnce(new THREE.ShaderMaterial({
+/**
+ * SrcAlpha / One: rank 9's state, the one every tracer drew with before the mode was mapped, and the
+ * fallback for an unmapped rank.
+ */
+const TRACER_BLEND_ADDITIVE: TracerBlend = { equation: THREE.AddEquation, src: THREE.SrcAlphaFactor, dst: THREE.OneFactor, premultiplied: false }
+
+/**
+ * The color blend per alpha blend mode rank (record +0x1bc, Z-15 trac.xml enum; `libtool blendstate`).
+ * The tracer pixel programs write color not multiplied by alpha (tracerExposed; the particle programs
+ * the same, `libtool blendstate` note), so each state applies to that straight output as the game's
+ * does. The alpha channel keeps the target's alpha on every mode (blendSrcAlpha Zero, blendDstAlpha One).
+ * Ranks 1, 2, 3, 5, 8 and 9 are `libtool blendstate`'s (exe 0x140bb7db0, CONFIRMED); 14 is not decoded.
+ */
+const TRACER_BLENDS: ReadonlyMap<number, TracerBlend> = new Map<number, TracerBlend>([
+  // 1 additive (5 tracers): One / One (the program's alpha does not scale the color).
+  [1, { equation: THREE.AddEquation, src: THREE.OneFactor, dst: THREE.OneFactor, premultiplied: false }],
+  // 2 multiply (4): DestColor / Zero.
+  [2, { equation: THREE.AddEquation, src: THREE.DstColorFactor, dst: THREE.ZeroFactor, premultiplied: false }],
+  // 3 alpha_blend (12): SrcAlpha / InvSrcAlpha, straight alpha.
+  [3, { equation: THREE.AddEquation, src: THREE.SrcAlphaFactor, dst: THREE.OneMinusSrcAlphaFactor, premultiplied: false }],
+  // 5 pre_multiplied_alpha (3): One / InvSrcAlpha. The program's color is not multiplied by alpha, and
+  // the game applies this state to that same output, so it is applied as is (no premultiply here).
+  [5, { equation: THREE.AddEquation, src: THREE.OneFactor, dst: THREE.OneMinusSrcAlphaFactor, premultiplied: true }],
+  // 8 add_src_times_dstalpha (1): DestAlpha / One.
+  [8, { equation: THREE.AddEquation, src: THREE.DstAlphaFactor, dst: THREE.OneFactor, premultiplied: false }],
+  // 9 add_src_times_srcalpha (111): SrcAlpha / One.
+  [9, TRACER_BLEND_ADDITIVE],
+  // 14 revsubtract (1): target minus source. The factors are INFERRED (One / One): `libtool blendstate`
+  // decodes ranks 0 to 10 only.
+  [14, { equation: THREE.ReverseSubtractEquation, src: THREE.OneFactor, dst: THREE.OneFactor, premultiplied: false }],
+])
+
+const unknownTracerBlends = new Set<number>()
+
+/**
+ * tracerBlend: the three.js color blend state for a tracer's alpha blend mode rank. A rank not in the
+ * table draws additive as before and is reported once per rank.
+ */
+export function tracerBlend(alphaBlend: number): TracerBlend {
+  const known = TRACER_BLENDS.get(alphaBlend)
+  if (known) return known
+  if (!unknownTracerBlends.has(alphaBlend)) {
+    unknownTracerBlends.add(alphaBlend)
+    console.warn(`shotTracers3d: tracer alpha blend mode ${alphaBlend} is not mapped; drawn additive`)
+  }
+  return TRACER_BLEND_ADDITIVE
+}
+
+/** A swizzle as the program's mat4 (rows set row-major: mat4 x texel takes dot(row i, texel)) and addend. */
+function swizzleUniforms(s: TracerSwizzle): { m: THREE.Matrix4; add: THREE.Vector4 } {
+  const r = s.rows
+  return {
+    m: new THREE.Matrix4().set(r[0][0], r[0][1], r[0][2], r[0][3], r[1][0], r[1][1], r[1][2], r[1][3], r[2][0], r[2][1], r[2][2], r[2][3], r[3][0], r[3][1], r[3][2], r[3][3]),
+    add: new THREE.Vector4(s.add[0], s.add[1], s.add[2], s.add[3]),
+  }
+}
+
+// Blend factors are pipeline state, and swizzles and exposure are uniforms, not program state: every
+// tracer still shares one ribbon program (the keeper's, linked at load).
+function ribbonMaterial(map: THREE.Texture | null, layers: number, t: ShotTracer | null = null, palette: THREE.Texture | null = null): THREE.ShaderMaterial {
+  const s0 = swizzleUniforms(tracerSwizzleOf(t?.texture))
+  const s1 = swizzleUniforms(tracerSwizzleOf(t?.palette))
+  const blend = tracerBlend(t?.alphaBlend ?? 1)
+  const material = drawOnce(new THREE.ShaderMaterial({
     vertexShader: VERTEX, fragmentShader: FRAGMENT,
-    uniforms: { uMap: { value: map }, uPalette: { value: palette ?? map }, uMode: { value: new THREE.Vector2(palette ? 1 : 0, mono ? 1 : 0) }, uLayers: { value: layers }, uColor: { value: new THREE.Color(1, 1, 1) }, uEdge: { value: new THREE.Vector3(0, 0, 0) } },
+    uniforms: {
+      uMap: { value: map }, uPalette: { value: palette ?? map }, uMode: { value: palette ? 1 : 0 }, uLayers: { value: layers },
+      uColor: { value: new THREE.Color(1, 1, 1) }, uEdge: { value: new THREE.Vector3(0, 0, 0) },
+      uSwizzle0: { value: s0.m }, uSwizzleAdd0: { value: s0.add }, uSwizzle1: { value: s1.m }, uSwizzleAdd1: { value: s1.add },
+      uExposure: { value: tracerExposureUniform(t ?? {}, 1, new THREE.Vector4()) },
+    },
     transparent: true, depthTest: true, depthWrite: false, side: THREE.DoubleSide,
-    blending: THREE.CustomBlending, blendEquation: THREE.AddEquation,
-    blendSrc: THREE.SrcAlphaFactor, blendDst: tracerBlendDst(alphaBlend), blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
+    blending: THREE.CustomBlending, blendEquation: blend.equation, blendEquationAlpha: THREE.AddEquation,
+    blendSrc: blend.src, blendDst: blend.dst, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor,
   }))
+  // The view's exposure at this draw (lighting sets it before each frame), as the generators read it.
+  const exposure = material.uniforms.uExposure.value as THREE.Vector4
+  material.onBeforeRender = (renderer) => { tracerExposureUniform(t ?? {}, renderer.toneMappingExposure, exposure) }
+  return material
 }
 
 function ribbonGeometry(): THREE.BufferGeometry {
@@ -334,7 +474,7 @@ export class ShotTracers {
     if (had) return had.ready
     const map = t.texture?.file ? files.texture(t.texture.file, t.texture.srgb) : null
     const palette = t.palette?.file ? files.texture(t.palette.file, t.palette.srgb) : null
-    const mesh = new THREE.Mesh(ribbonGeometry(), ribbonMaterial(map, Math.max(1, t.texture?.layers ?? 1), t.alphaBlend, palette, !!t.texture?.mono))
+    const mesh = new THREE.Mesh(ribbonGeometry(), ribbonMaterial(map, Math.max(1, t.texture?.layers ?? 1), t, palette))
     mesh.visible = false
     mesh.frustumCulled = false
     mesh.renderOrder = 10
@@ -385,7 +525,7 @@ export class ShotTracers {
     let r = list[ti]
     if (!r) {
       this.holdProgram()
-      const mesh = new THREE.Mesh(ribbonGeometry(), ribbonMaterial(map, Math.max(1, t.texture.layers), t.alphaBlend, palette, !!t.texture.mono))
+      const mesh = new THREE.Mesh(ribbonGeometry(), ribbonMaterial(map, Math.max(1, t.texture.layers), t, palette))
       mesh.frustumCulled = false
       mesh.renderOrder = 10
       mesh.name = 'shot-tracer'

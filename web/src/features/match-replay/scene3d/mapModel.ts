@@ -25,6 +25,7 @@ import { buildBackFaces } from './backFaces3d'
 import { bvhCacheBytes, deserializeBVHCache, MAX_BVH_SIDECAR_BYTES, serializeBVHCache } from './bvhCache'
 import { forgeSkyColorOf, globalCubeOf, levelExposureStops, lireCiel, skyCubeOf, sunColorOf, sunIntensityOf } from './ciel3d'
 import { loadSkyDome, skyDomeDrawn, skyDomeOf, type SkyDomeData } from './skyDome3d'
+import { splitClumps } from './clumpPatches3d'
 import { isPlantNode } from './levelBatch3d'
 import { batchPlants, type GltfParserLike, type PlantDraw, type PlantEntry } from './plantBatch3d'
 import { buildInstancedRays } from './instancedRays3d'
@@ -1341,6 +1342,8 @@ async function prepareSurfaces(buffer: ArrayBuffer, onStep: StepCallback, mergeL
   // alone (the composition names their cutout and gradient).
   const familyShared = new Set<THREE.Material>(Object.values(mats))
   for (const o of instanced) for (const m of [o.material].flat()) if (!familyShared.has(m)) m.side = THREE.DoubleSide
+  // By patch of ground from here on, so the ones out of view or behind a wall are not drawn (`clumpPatches3d`).
+  for (const o of instanced) splitClumps(o)
   for (const m of decalStencil.values()) owned.push(m)
   for (const m of decalPrints.values()) owned.push(m)
   // The motion nodes (`mapMotion3d`) keep their own surfaces: a static batch would freeze or drop

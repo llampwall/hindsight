@@ -342,4 +342,8 @@ package objectives
 // output of this layer changes (slotidentity_entries.go, with grammar/signaux/statborg_entree.go: each round's
 // stat slots are named from the film's own slot-to-player entry, i57, so a short overtime whose slots tie on
 // every count gets its players and its captures). Stored matches are re-decoded.
+//
+// A REVISION CONSTANTE (2026-12-24, LOCAL-CHANGE infinite-theater-3d, fix/ping-feed-lines) : `grammar.Rev` monte a
+// `grammar-2026-12-24.2` (the ping feed lines are named by the game's string table). No source of this layer changes and none of its reads consumes the pings. Golden regenerated at
+// constant revision.
 const Rev = "objectives-2026-12-24"

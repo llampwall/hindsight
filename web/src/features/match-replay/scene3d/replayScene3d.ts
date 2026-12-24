@@ -101,7 +101,10 @@ import { GpuTimer } from './gpuTimer3d'
 import { BACK_FACE_NAME } from './backFaces3d'
 import { withoutMaterials } from './hiddenMaterials3d'
 import { pickupHullMaterials } from './itemOutline3d'
+import { depthOnceState } from './depthOnce3d'
 import { buildDepthPrepass, DEPTH_PREPASS_NAME, type DepthPrepass } from './depthPrepass3d'
+import { flatDrawState, markStillUnder } from './flatDraw3d'
+import { glowMoves } from './glowAnimation3d'
 import { setLiveUploads } from './liveUpload3d'
 import { batchCulling, batchLayer, type LayerBatches } from './layerBatch3d'
 import { beginMapCullCapture, endMapCullCapture, mapCullState, mapCullWanted, withMeterPass } from './mapCull3d'
@@ -1117,6 +1120,7 @@ export class ReplayScene3d implements Replay3DExportSource {
       // matrices current since `freezeStatic`.
       this.mapFar = this.playCenter ? farPlaneFor(drawnBox([model.root]), this.playCenter, this.playReach) : CAMERA_FAR_MIN
       this.setFar(this.mapFar)
+      markStillUnder(model.root, glowMoves) // every material the map draws is made by now
     })
     seg('avatars', () => {
       for (const p of tracks.players) {
@@ -1842,6 +1846,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     timedSync('variant:attach:floor', () => this.remeasureFloorDrop())
     timedSync('variant:attach:top', () => this.top?.sync(this.ciel, this.mapRoots()))
     timedSync('variant:attach:pad-glow', () => this.padGlow?.setObjects(layerObjects(layer.root)))
+    markStillUnder(layer.root, glowMoves)
   }
 
   /**
@@ -3018,19 +3023,15 @@ export class ReplayScene3d implements Replay3DExportSource {
           // `lastFrameMetered` stays false.
           if (!expFreeze) {
             const meterAt = performance.now()
-            const meterFrame = () => {
-              const draw = () => auto.meter(this.renderer, this.scene, this.camera, (on) => this.lighting.setLightingOnly(on), filmTick, meterAt, this.ciel)
-              // `meterCull` (docs/FRAME-RATE.md section 0, Round 4): the meter's draw reads the
-              // batches' culled list, this frame's camera's answer (the flags the main pass draws
-              // from), instead of three's full one. The meter pass flag is up for this render alone
-              // (`mapCull3d` `withMeterPass`: no after-pass hooks, the pyramid untouched).
-              if (this.meterCullKnob && mapCullState.enabled) withMeterPass(() => withoutHidden(draw))
-              else draw()
-            }
+            const draw = () => auto.meter(this.renderer, this.scene, this.camera, (on) => this.lighting.setLightingOnly(on), filmTick, meterAt, this.ciel)
             // Most frames only poll the last reading or wait for the next: hiding walks every player's
-            // pieces, so it is done for the frames that draw one.
-            if (auto.due(filmTick, meterAt)) this.meterDraw(meterFrame)
-            else meterFrame()
+            // pieces and the map's hidden ones, so it is done for the frames that draw one.
+            if (!auto.due(filmTick, meterAt)) draw()
+            // `meterCull` (docs/FRAME-RATE.md section 0, Round 4): the meter's draw reads the
+            // batches' culled list, this frame's camera's answer (the flags the main pass draws
+            // from), instead of three's full one. The meter pass flag is up for this render alone
+            // (`mapCull3d` `withMeterPass`: no after-pass hooks, the pyramid untouched).
+            else this.meterDraw(this.meterCullKnob && mapCullState.enabled ? () => withMeterPass(() => withoutHidden(draw)) : draw)
             this.lastFrameMetered = auto.justMetered
           }
           passGpu.leave('autoExposure')
@@ -3231,7 +3232,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     if (typeof window !== 'undefined') window.__it3dBakedHwProbe = hwProbe
     // Transparent double-sided materials drawn in one pass (`singlePass3d`), swept at a slow cadence.
     if (k.singlePass !== this.singlePassOn || ++this.singlePassFrames >= SINGLE_PASS_SWEEP_FRAMES) {
-      sweepSinglePass(this.scene, k.singlePass)
+      sweepSinglePass(this.scene, k.singlePass, this.mapRoots())
       this.singlePassOn = k.singlePass
       this.singlePassFrames = 0
     }
@@ -3255,6 +3256,9 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.lighting.split.split = k.shadowSplit
     batchCulling.fog = k.fogCull
     this.mapCullKnob = k.mapCull
+    flatDrawState.on = k.flatDraw
+    depthOnceState.on = k.depthOnce
+    flatDrawState.verify = k.flatDrawVerify
     this.meterCullKnob = k.meterCull
     if (this.model && this.model.root.visible !== k.map) { this.model.root.visible = k.map; this.lighting.invalidateStaticShadows() }
     if (this.layer && this.layer.root.visible !== k.variant) { this.layer.root.visible = k.variant; this.lighting.invalidateStaticShadows() }

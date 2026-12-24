@@ -175,6 +175,17 @@ export class RigPaint3d {
     for (const rig of this.rigs.values()) for (const copy of rig.copies.keys()) f(copy)
   }
 
+  /**
+   * paintStamp moves when the copies `eachPainted` visits may have: what is written to all of them every
+   * picture need not be written again while it stands. Cheap, so not exact (two sets of one size swapped
+   * within a player's own repaint): a caller also writes again every few pictures.
+   */
+  paintStamp(): number {
+    let n = this.made * 1e6 + this.generation * 1e4 + this.bakedShared.size
+    for (const rig of this.rigs.values()) n += rig.copies.size * 100
+    return n
+  }
+
   /** madeCopies: how many material copies the paint has made this session (a follow onto a player held at load makes none). */
   madeCopies(): number { return this.made }
 

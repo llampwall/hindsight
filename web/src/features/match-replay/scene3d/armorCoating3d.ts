@@ -87,7 +87,11 @@ export interface MaterialStyle {
   offset: [number, number]
 }
 
-/** A material's paint: seven zones (null: off), the grime, the global amounts. */
+/**
+ * A material's paint: seven shader slots (null: off; slot 0 the base, slots 1 to 3 on mask 0
+ * red, green, blue, 4 to 6 on mask 1's), the grime, the global amounts. Outside the old system
+ * slot i holds the i-th zone that names an intention, not zone i (`paintOf`).
+ */
 export interface MaterialPaint {
   zones: (CoatingSwatch | null)[]
   grime: CoatingSwatch | null
@@ -113,6 +117,8 @@ export type PaintNote = (kind: PaintIssueKind, what: string) => void
 export const ANY_REGION = '0b7e328b'
 export const VISOR_REGION = '54ad0a58'
 const NO_INTENTION = '00000000'
+/** Intention -1 (the signed id as the export writes it): skipped like 0 by the game. */
+const UNSET_INTENTION = 'ffffffff'
 export const ZONES = 7
 /** At most this many chained global fallbacks (the table never chains more than two). */
 const MAX_FALLBACKS = 4
@@ -150,13 +156,31 @@ export function paintOf(style: MaterialStyle | null, src: PaintSource, note: Pai
   }
   const region = data.regions[style.region]
   const count = data.old_system && region && Object.keys(region).length > style.layers ? ZONES : style.layers
-  const zones = Array.from({ length: ZONES }, (_, k): CoatingSwatch | null => {
-    const intention = style.intentions[k] ?? NO_INTENTION
-    if (k >= count || intention === NO_INTENTION) return null
+  const swatchOf = (intention: string, k: number): CoatingSwatch | null => {
     const s = intentionOf(intention, data, style.region, src.table, k, 0)
     if (!s) note('intention_unknown', intention)
     return s && !s.disabled ? s : null
-  })
+  }
+  const zones: (CoatingSwatch | null)[] = Array.from({ length: ZONES }, () => null)
+  if (data.old_system) {
+    // The old system keeps paint by zone index (its global fallback takes the region's layer
+    // at the zone's own rank, `intentionOf`); the compaction below is the runtime coating's.
+    for (let k = 0; k < Math.min(count, ZONES); k++) {
+      const intention = style.intentions[k] ?? NO_INTENTION
+      if (intention !== NO_INTENTION) zones[k] = swatchOf(intention, k)
+    }
+  } else {
+    // The game's slot writer (Library SOLVED "Coating zone stack", exe 0x1404cfc10): the zones
+    // whose intention is set (neither 0 nor -1) form a list in zone order, and slot i takes the
+    // list's i-th entry, so after an empty zone every later zone moves down one slot and is
+    // placed by that slot's mask channel. An entry whose swatch is missing or disabled still
+    // holds its slot and paints nothing. Slots past the list stay off here: the game fills them
+    // with the coating globals' row 0 (`base`), INFERRED to weigh 0 because its gradient is a
+    // 1x1 a8_unorm read as green 0; that view's channel mapping is still open in the Library.
+    const listed = style.intentions.slice(0, ZONES).map((intention, k) => ({ intention, k }))
+      .filter(({ intention }) => intention !== NO_INTENTION && intention !== UNSET_INTENTION)
+    listed.slice(0, Math.min(count, ZONES)).forEach(({ intention, k }, slot) => { zones[slot] = swatchOf(intention, k) })
+  }
   if (style.region === VISOR_REGION && src.visor) zones[0] = src.visor
   return {
     zones,

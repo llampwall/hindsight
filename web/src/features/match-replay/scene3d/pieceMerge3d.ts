@@ -44,6 +44,7 @@
  */
 import * as THREE from 'three'
 
+import { markPure } from './flatDraw3d'
 import { ARMOR_PROGRAM_KEY, ARMOR_UV_ATTRIBUTE } from './armorMaterial3d'
 import { MERGED_PROGRAM_KEY, ROW_ATTRIBUTE, disposeMergedMaterial, mergedArmorMaterial, type MergedArmorInput } from './armorMerged3d'
 import { linkThenShow } from './compileReady3d'
@@ -607,7 +608,7 @@ export class PieceMerge {
       mesh.userData.noOutline = true
       mesh.matrixAutoUpdate = false
       mesh.raycast = () => {}
-      mesh.onBeforeRender = (renderer) => arrays.flush(renderer)
+      mesh.onBeforeRender = markPure((renderer: THREE.WebGLRenderer) => arrays.flush(renderer)) // it says when it uploads (`noteTouched`)
       mesh.visible = false
       root.add(mesh)
       this.meshes.push(mesh)

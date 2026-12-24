@@ -22,6 +22,7 @@ import { readStoredFlag, subscribePreference, subscribeReset } from '../settings
  *  - map, variant: the map's and the variant layer's meshes (drawn and shadow casting)
  *  - backFaces: the dark back faces of the map's and layer's structure (`backFaces3d`)
  *  - depthPrepass: the map's merged surfaces draw their depth first, so hidden ones are not shaded (`depthPrepass3d`)
+ *  - depthOnce: a map surface whose depth the prepass drew does not write it again (`depthOnce3d`)
  *  - programSort: the opaque draws group by the program three last used for their material (`opaqueSort3d`);
  *    off, three's own painter order, for the program-switch A/B
  *  - liveUploads: effect pools and strips upload only what changed in their live front (`liveUpload3d`); off, the whole array every frame
@@ -81,6 +82,10 @@ import { readStoredFlag, subscribePreference, subscribeReset } from '../settings
  *  - drawFamilies: off by default, a diagnostic only (docs/FRAME-RATE.md, Round 5 step 2): each draw goes
  *    through a wrapper named for its family (`rbdEligible`, `rbdSkinned`, ...) so a CPU profile splits three's
  *    per-draw cost by family; same draws, same order, same state (`drawFamilies3d`)
+ *  - flatDraw: on by default (off: three draws everything); meshes three has drawn once are drawn by our own path
+ *    (`flatDraw3d`, docs/RETAINED-RENDERER.md): the same draws, order and values, less script per draw
+ *  - flatDrawVerify: off by default, a diagnostic only: under `flatDraw` every material is taken as still and read in
+ *    full all the same; `window.__it3dFlatDraw.moved` names each value that changed, so what may be marked still
  *  - exposureFreeze, exposureDiscard: off by default, diagnostics only (docs/FRAME-RATE.md, Round 4's
  *    exposure meter cost); on, the picture's exposure is held at the value `auto.exposure` gave when the
  *    knob turned on (`exposureHold`): freeze stops the meter entirely, discard keeps the meter running
@@ -96,8 +101,10 @@ import { readStoredFlag, subscribePreference, subscribeReset } from '../settings
  *  - pyramidPace: unset ('off') by default, a diagnostic only (docs/FRAME-RATE.md, Round 6 step 2): 'record'
  *    keeps each film frame's cull flags, 'read' and 'skip' replay them with the pyramid's answer read and
  *    discarded or not read at all (`pyramidPace3d`, read there, not by `readPerfToggles`)
- *  - pyramidLand: unset ('mid') by default, a Round 6 candidate: where the pyramid's answer is read, 'mid' inside
- *    the frame's step, 'start' at the frame's start, 'latch' at the start after the fence was seen passed
+ *  - meterLand: unset by default: another thread reads the exposure meter's image (`meterAnswer3d`); 'buffer' reads it here, as before.
+ *  - pyramidLand: unset ('thread') by default: how the pyramid's answer is read, 'thread' by another thread from a
+ *    picture of it, 'mid' inside the frame's step, 'start' at the frame's start, 'latch' at the start after the
+ *    fence was seen passed (also what 'thread' falls back to)
  *    (`pyramidPace3d`, read there, not by `readPerfToggles`)
  *  - pyramidEvery: unset (1) by default, a Round 6 candidate: a new pyramid test (and so its answer's read) at most
  *    once every this many frames, 1 to 8, the boxes grown for the older answer (`pyramidPace3d`, read there)
@@ -116,6 +123,7 @@ export interface PerfToggles {
   variant: boolean
   backFaces: boolean
   depthPrepass: boolean
+  depthOnce: boolean
   programSort: boolean
   liveUploads: boolean
   shadows: boolean
@@ -150,6 +158,8 @@ export interface PerfToggles {
   scopeHold: boolean
   scopeLinear: boolean
   drawFamilies: boolean
+  flatDraw: boolean
+  flatDrawVerify: boolean
   exposureFreeze: boolean
   exposureDiscard: boolean
   shieldSurface: boolean
@@ -169,6 +179,7 @@ export const PERF_TOGGLES_DEFAULT: Readonly<PerfToggles> = Object.freeze({
   variant: true,
   backFaces: true,
   depthPrepass: true,
+  depthOnce: true,
   programSort: true,
   liveUploads: true,
   shadows: true,
@@ -207,13 +218,15 @@ export const PERF_TOGGLES_DEFAULT: Readonly<PerfToggles> = Object.freeze({
   scopeHold: false,
   scopeLinear: false,
   drawFamilies: false,
+  flatDraw: true,
+  flatDrawVerify: false,
   exposureFreeze: false,
   exposureDiscard: false,
   shieldSurface: true,
   pixelRatio: null,
 })
 
-const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'lampRangeFirst', 'lampFacingFirst', 'lampShadowPacked', 'pyramidBlitGate', 'bakedHwProbe', 'mapCull', 'meterCull', 'hudHold', 'scopeHold', 'scopeLinear', 'drawFamilies', 'exposureFreeze', 'exposureDiscard', 'shieldSurface'] as const
+const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'depthOnce', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'lampRangeFirst', 'lampFacingFirst', 'lampShadowPacked', 'pyramidBlitGate', 'bakedHwProbe', 'mapCull', 'meterCull', 'hudHold', 'scopeHold', 'scopeLinear', 'drawFamilies', 'flatDraw', 'flatDrawVerify', 'exposureFreeze', 'exposureDiscard', 'shieldSurface'] as const
 
 /** The pixel ratios accepted from the console. */
 const RATIO_MIN = 0.25

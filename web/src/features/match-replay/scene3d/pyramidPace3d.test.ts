@@ -14,15 +14,15 @@ describe('pyramidPace3d', () => {
     expect(pyramidPaceNow()).toBe('off')
   })
 
-  it('reads pyramidLand (latch when unset or malformed) and pyramidEvery (whole 1 to 8, else 1)', () => {
-    expect(pyramidLandNow()).toBe('latch')
+  it('reads pyramidLand (thread when unset or malformed) and pyramidEvery (whole 1 to 8, else 1)', () => {
+    expect(pyramidLandNow()).toBe('thread')
     expect(pyramidEveryNow()).toBe(1)
     window.__it3dPerfToggles = { pyramidLand: 'latch', pyramidEvery: 3 } as never
     expect(pyramidLandNow()).toBe('latch')
     expect(pyramidEveryNow()).toBe(3)
     for (const bad of [0, 2.5, 9, '2', -1]) {
       window.__it3dPerfToggles = { pyramidLand: 'soon', pyramidEvery: bad } as never
-      expect(pyramidLandNow()).toBe('latch')
+      expect(pyramidLandNow()).toBe('thread')
       expect(pyramidEveryNow()).toBe(1)
     }
     window.__it3dPerfToggles = { pyramidEvery: PYRAMID_EVERY_MAX } as never
