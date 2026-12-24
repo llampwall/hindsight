@@ -174,6 +174,8 @@ interface SlotTimeline {
 
 const ANCHOR = new THREE.Matrix4()
 const ROOT_INV = new THREE.Matrix4()
+/** A gadget lens flare's marker forward (world space: ANCHOR's local +X, Halo forward). */
+const FLARE_FORWARD = new THREE.Vector3()
 /**
  * SIM_INPUTS: the scales one system simulates at, reused per marker instance. `simulateSystem`
  * reads its inputs within the call (the particles are the numbers it computes then), so one object
@@ -433,7 +435,7 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
       const location = f.location && e.markers[f.location]?.length ? f.location : e.marker
       const at = location ? e.markers[location]?.[0] : undefined
       if (!location || !at || !o.anchor(location, 0, at, e.markerRotations?.[location]?.[0], ANCHOR)) return
-      flares.place(gadgetFlareKey(o.xuid, o.key, ei, fi), AT.setFromMatrixPosition(ANCHOR), ROOT_INV)
+      flares.place(gadgetFlareKey(o.xuid, o.key, ei, fi), AT.setFromMatrixPosition(ANCHOR), ROOT_INV, FLARE_FORWARD.setFromMatrixColumn(ANCHOR, 0).normalize())
     })
   }
 

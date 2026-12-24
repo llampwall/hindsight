@@ -67,7 +67,7 @@ export function ReplayHudFeed3d({ fil, pings = [], callouts = null, locale, name
     {rows.map((r, index) => {
       if (r.kind === 'ping') {
         const { ping, opacity } = r.row
-        const text = pingFeedText(ping.enemy, locationNameOf(callouts, ping.location))
+        const text = pingFeedText(ping.enemies, locationNameOf(callouts, ping.location))
         const ally = teamTokenCssVar(true)
         return <div role="listitem" key={`ping-${ping.ms}-${ping.pinger}-${index}`} style={{ ...ROW_STYLE, opacity }}>
           <span style={{ color: ally }}>{displayPlayerName(ping.xuid ? nameOfXuid?.(ping.xuid) : null, ping.xuid ?? '')}</span>

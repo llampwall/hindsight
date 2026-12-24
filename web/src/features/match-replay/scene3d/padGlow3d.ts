@@ -20,7 +20,8 @@
  * - its light is its color curve times its intensity curve (linear RGB) at the
  *   game's strength as it is (`lighting.emissionLevel`), added to the frame;
  * - it fades out between the flare's far fade distances (10 to 20) and between its falloff and
- *   cutoff angles off the view axis (65 to 80 degrees), linearly;
+ *   cutoff angles (65 to 80 degrees) of the viewer off the marker's forward axis, linearly
+ *   (`padFlareAngleFade`, the game's `lensAngleFade`);
  * - it is dimmed by the share of its occlusion box the map hides from the camera, hidden when all of
  *   it is (`occlusionBoxRadius`, `occlusionVisible`; no "no occlusion test" flag, offset 0).
  * Inferred, not read: the radius unit is world units (as a share of the screen, the flare stayed
@@ -35,6 +36,7 @@ import * as THREE from 'three'
 import { linkThenShow } from './compileReady3d'
 import { type FetchJson, IndexField, libraryTexture } from './indexField3d'
 import { type BatchedVolume, batchLightVolumes, type LightVolume, type LightVolumeBatch, parseLightVolume } from './lightVolume3d'
+import { type LensOcclusion, lensAngleFade } from './lensVisibility3d'
 import { emissionLevel } from './lighting'
 
 /**
@@ -57,6 +59,8 @@ export interface PadReflection {
   /** The texture is sampled through an sRGB view (its bitmap's color space). */
   srgb: boolean
   rotationOffset: number
+  /** The reflection's flags (bit 2 "radius scaled by occlusion factor"); 0 when not served. */
+  flags?: number
   radius: Curve
   scaleX: Curve
   scaleY: Curve
@@ -69,13 +73,15 @@ export interface PadReflection {
  * exe (0x14048c56c, 0x14048cc7b-0x14048cca7, 0x14048da6e) sizes the box as reflection `reflection`'s
  * radius times `innerRadius`, then scales it so its size on screen stays within `pixels` (min, max).
  */
-export interface FlareOcclusion {
+export interface FlareOcclusion extends LensOcclusion {
   reflectionRadius: number
   innerRadius: number
   pixels: [number, number]
 }
 
 export interface PadFlare {
+  /** The lens root's flags (bit 1 "no occlusion test"); 0 when not served. */
+  flags?: number
   falloff: [number, number]
   farFade: [number, number]
   nearFade: [number, number]
@@ -285,16 +291,24 @@ export function parsePadFlare(v: unknown): PadFlare | null {
   for (const r of f.reflections as Record<string, unknown>[]) {
     const [radius, scaleX, scaleY, intensity, color] = [r.radius, r.scaleX, r.scaleY, r.intensity, r.color].map(curveOf)
     if (typeof r.texture !== 'string' || !radius || !scaleX || !scaleY || !intensity || !color?.color) continue
-    reflections.push({ texture: r.texture, srgb: r.srgb === true, rotationOffset: typeof r.rotationOffset === 'number' ? r.rotationOffset : 0, radius, scaleX, scaleY, intensity, color })
+    reflections.push({ texture: r.texture, srgb: r.srgb === true, rotationOffset: typeof r.rotationOffset === 'number' ? r.rotationOffset : 0, flags: typeof r.flags === 'number' ? r.flags : 0, radius, scaleX, scaleY, intensity, color })
   }
-  return reflections.length > 0 ? { falloff, farFade, nearFade, occlusion: occlusionOf(f.occlusion), reflections } : null
+  return reflections.length > 0 ? { flags: typeof f.flags === 'number' ? f.flags : 0, falloff, farFade, nearFade, occlusion: occlusionOf(f.occlusion), reflections } : null
 }
 
 function occlusionOf(v: unknown): FlareOcclusion | null {
   const o = v as Record<string, unknown> | null | undefined
   const pixels = pairOf(o?.pixels)
   if (!o || !pixels || typeof o.reflectionRadius !== 'number' || typeof o.innerRadius !== 'number') return null
-  return { reflectionRadius: o.reflectionRadius, innerRadius: o.innerRadius, pixels }
+  const out: FlareOcclusion = { reflectionRadius: o.reflectionRadius, innerRadius: o.innerRadius, pixels }
+  if (typeof o.offset === 'number') out.offset = o.offset
+  if (typeof o.direction === 'number') out.direction = o.direction
+  // Served from library 147 / map build 158 (fix/lens-visibility); an older build has none.
+  if (typeof o.reflectionIntensity === 'number') out.reflectionIntensity = o.reflectionIntensity
+  const scale = pairOf(o.reflectionScale)
+  if (scale) out.reflectionScale = scale
+  if (typeof o.falloffFunction === 'number') out.falloffFunction = o.falloffFunction
+  return out
 }
 
 /**
@@ -373,11 +387,33 @@ export function fadeIn(x: number, begin: number, end: number): number {
 }
 
 /**
- * flareWeight: how much of a flare shows from distance `distance` at angle `angle` (radians) off
- * the view axis: its far fade, its near fade, and its falloff to cutoff angles.
+ * PAD_FLARE_FORWARD: a pad flare's marker forward axis (Halo local +X), world up. The flare plays in
+ * the pad effect's frame, the same frame its cone generator stacks its profiles along (`CONE_AXIS`):
+ * the effect's location marker (54b94882) is not on the pad models the viewer has, so its frame is not
+ * read, and the game shows that frame's +X pointing up from the pad (INFERRED, as for the cone).
  */
-export function flareWeight(f: PadFlare, distance: number, angle: number): number {
-  return fadeOut(distance, f.farFade[0], f.farFade[1]) * fadeIn(distance, f.nearFade[0], f.nearFade[1]) * fadeOut(angle, f.falloff[0], f.falloff[1])
+export const PAD_FLARE_FORWARD: Readonly<THREE.Vector3> = CONE_AXIS
+
+const toViewerScratch = new THREE.Vector3()
+
+/**
+ * padFlareAngleFade: the game's angle fade (`lensAngleFade`) of a flare at `source` whose marker faces
+ * unit `forward`, seen from `eye`: the marker's forward against unit(eye - source), never the camera's
+ * view direction. 1 when the eye is at the source.
+ */
+export function padFlareAngleFade(f: PadFlare, forward: Readonly<THREE.Vector3>, source: THREE.Vector3, eye: THREE.Vector3): number {
+  const toViewer = toViewerScratch.subVectors(eye, source)
+  const d = toViewer.length()
+  if (!(d > 0)) return 1
+  return lensAngleFade(forward as THREE.Vector3, toViewer.divideScalar(d), f.falloff[0], f.falloff[1])
+}
+
+/**
+ * flareWeight: how much of a flare shows from distance `distance` with angle fade `angleFade`
+ * (`padFlareAngleFade`): its far fade, its near fade, and the angle fade.
+ */
+export function flareWeight(f: PadFlare, distance: number, angleFade: number): number {
+  return fadeOut(distance, f.farFade[0], f.farFade[1]) * fadeIn(distance, f.nearFade[0], f.nearFade[1]) * angleFade
 }
 
 /** A Forge object as the layer's table publishes it (game axes). */
@@ -544,7 +580,6 @@ export class PadGlow3d {
   private kinds: Kind[] = []
   private built = false
   private readonly toSource = new THREE.Vector3()
-  private readonly forward = new THREE.Vector3()
   /** Each source's last occlusion test, and the view frames counted for the stagger. */
   private readonly occlusion = new Map<THREE.Vector3, Occlusion>()
   private tick = 0
@@ -668,14 +703,13 @@ export class PadGlow3d {
     const active = this.kinds.map((k) => activeEvents(k.data, seconds))
     const inputs = { systemAge: seconds }
     for (const { batch, pads } of this.volumes) batch.update(camera.position, inputs, (c) => this.padShown(pads[c]))
-    camera.getWorldDirection(this.forward)
     const visible = new Map<THREE.Vector3, number>()
     this.tick++
     for (const d of this.drawn) {
       this.toSource.subVectors(d.source, camera.position)
       const distance = this.toSource.length()
-      const angle = distance > 0 ? this.forward.angleTo(this.toSource) : 0
-      let w = active[d.kind][d.event] && this.padShown(d.pad) ? flareWeight(d.flare, distance, angle) : 0
+      const show = active[d.kind][d.event] && this.padShown(d.pad)
+      let w = show ? flareWeight(d.flare, distance, padFlareAngleFade(d.flare, PAD_FLARE_FORWARD, d.source, camera.position)) : 0
       if (w > 0) {
         let v = visible.get(d.source)
         if (v === undefined) visible.set(d.source, (v = this.visibleNow(d.source, camera.position, occluded, occlusionBoxRadius(d.flare, distance, camera.fov))))

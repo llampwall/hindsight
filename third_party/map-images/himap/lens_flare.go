@@ -52,6 +52,12 @@ const (
 	LensReflectionWorldSpace = 1 << 11
 )
 
+// LOCAL-CHANGE (infinite-theater-3d, fix/lens-visibility): root "falloff function" (u16 enum:
+// linear, late, very late, early, very early, cosine, zero, one), the curve the exe puts a flare's
+// smoothed visible fraction through before it multiplies every reflection's intensity
+// (0x1408484d6; infinite-library coverage-lens.md "Visibility rule").
+const lensOffFalloffFunction = 0x7c
+
 // LensReflection is one drawn reflection of a lens flare.
 type LensReflection struct {
 	Flags  uint32 `json:"flags"`
@@ -93,6 +99,10 @@ type LensFlare struct {
 	OcclusionInnerRadius float32          `json:"occlusionInnerRadius"`
 	OcclusionPixels      [2]float32       `json:"occlusionPixels"`
 	Reflections          []LensReflection `json:"reflections"`
+
+	// FalloffFunction: root +0x7c, the curve applied to the visible fraction (LOCAL-CHANGE,
+	// fix/lens-visibility).
+	FalloffFunction uint16 `json:"falloffFunction"`
 }
 
 // LensFlareTag reads the lens flare `id`.
@@ -129,6 +139,7 @@ func (a *Arsenal) LensFlareTag(id uint32) (*LensFlare, error) {
 		OcclusionReflection:  ti.tag[r+lensOffOcclusionReflection],
 		OcclusionInnerRadius: f32Brut(ti.tag, r+lensOffOcclusionInner),
 		OcclusionPixels:      paire(r + lensOffOcclusionInner + 4),
+		FalloffFunction:      u16(ti.tag, r+lensOffFalloffFunction), // LOCAL-CHANGE (fix/lens-visibility)
 	}
 	blk := ti.subBlockTarget(rb, lensOffReflets)
 	bAbs, bTaille := ti.blockAbs(blk)
