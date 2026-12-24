@@ -67,7 +67,7 @@ State (`--help` prints each key with the code field it sets):
 - `--corner-state <A|B>[,k=v,...]`: the corner's inputs on a preset: held and stowed weapon (a weapon
   key, resolved to its UI sprite through `weap` and `internal/refdata/data/weapon_icons_tags.json`, or
   a sprite number), magazine and reserve, grenade type and count, equipment frame and uses, HUD Opacity.
-  - `A`: VK78 in hand at 20 | 40, MA40 stowed, 1 Frag, equipment frame 0 with 3 uses.
+  - `A`: VK78 in hand at 20 | 40, MA40 stowed, 1 Frag, equipment frame 4 (the Repulsor glyph) with 3 uses.
   - `B`: BR75 in hand at 33 | 108, MA40 stowed, 2 Frags, the equipment slot empty.
 
 Size and look:

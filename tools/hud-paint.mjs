@@ -73,7 +73,7 @@ const CORNER_STATE = [
 
 /** The two look moments the corner was judged at (docs/hud-paint.md). */
 const CORNER_PRESETS = {
-  A: { held: 'hinf_vk78_commando', stowed: 'hinf_ma40_ar', mag: '20', res: '40', grenade: 'Frag', grenades: '1', equipment: '0', uses: '3' },
+  A: { held: 'hinf_vk78_commando', stowed: 'hinf_ma40_ar', mag: '20', res: '40', grenade: 'Frag', grenades: '1', equipment: '4', uses: '3' },
   B: { held: 'hinf_br75', stowed: 'hinf_ma40_ar', mag: '33', res: '108', grenade: 'Frag', grenades: '2', equipment: 'none' },
 }
 
