@@ -92,6 +92,9 @@ var (
 	weaponIconsTags = parseWeaponIconsTags()
 )
 
+// WeaponName is a weapon key's name as the app shows it ("Bandit Evo"), "" for a key it does not know.
+func WeaponName(key string) string { return weaponNames[key].En }
+
 func parseWeaponNames() weaponNamesTable {
 	var t weaponNamesTable
 	if err := json.Unmarshal(weaponNamesJSON, &t); err != nil {

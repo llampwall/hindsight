@@ -3,6 +3,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -11,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/llampwall/infinite-theater-3d/internal/build"
+	"github.com/llampwall/infinite-theater-3d/internal/refdata"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
 	"github.com/llampwall/infinite-theater-3d/internal/weaponicons"
 )
@@ -91,8 +93,15 @@ func decorateContextKills(root *store.Root, id string, events, rows []contextJSO
 			event["weapon_image_url"] = url
 			event["weapon_image_tinted"] = true
 		}
-		if detail.WeaponLabel != "" {
-			event["weapon_label"] = detail.WeaponLabel
+		// The weapon's one name (refdata.WeaponName). The damage table's own label
+		// can name two weapons ("Bandit Evo / M392 Bandit"); it stays only where the film does not
+		// settle which one it was, and for a source with no weapon key.
+		label := detail.WeaponLabel
+		if event["weapon_shared"] == nil {
+			label = cmp.Or(refdata.WeaponName(weapon), label)
+		}
+		if label != "" {
+			event["weapon_label"] = label
 		}
 		if detail.AssistState != "" {
 			event["assist_state"] = detail.AssistState

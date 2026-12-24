@@ -318,6 +318,33 @@ func TestContextKillSourceFromTag(t *testing.T) {
 	}
 }
 
+// TestContextKillWeaponName: a kill names one weapon, by its name in the weapon table, whatever the
+// damage table's label says; a kill the film cannot settle between two weapons keeps both names.
+func TestContextKillWeaponName(t *testing.T) {
+	root := newFakeStore(t)
+	path, _ := root.MatchReplayPath("abc")
+	if err := root.WriteFile(path, gzipJSON(t, []byte(`{"killCauses":[{"feedMs":30000,"killer":"1","victim":"2"},{"feedMs":31000,"killer":"1","victim":"3"},{"feedMs":32000,"killer":"1","victim":"4"}]}`))); err != nil {
+		t.Fatal(err)
+	}
+	const both = "Bandit Evo / M392 Bandit"
+	if err := root.WriteFile(variantPath(root, "abc", "kill-details.json"), []byte(`[{"time_ms":30000,"killer":"1","weapon_key":"hinf_bandit_evo","weapon_label":"`+both+`"},{"time_ms":31000,"killer":"1","weapon_key":"hinf_bandit","weapon_label":"`+both+`"},{"time_ms":32000,"killer":"1","killfeed_sprite":"killfeed-65","weapon_label":"Melee"}]`)); err != nil {
+		t.Fatal(err)
+	}
+	result, err := buildContext(root, "abc", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := result["highlight_events"].([]contextJSON)
+	if len(events) != 3 {
+		t.Fatalf("events: %v", events)
+	}
+	for i, want := range []string{"Bandit Evo", both, "Melee"} {
+		if events[i]["weapon_label"] != want {
+			t.Errorf("kill %d: label %v, want %q", i, events[i]["weapon_label"], want)
+		}
+	}
+}
+
 // TestContextKillDetailsAbsent pins the d01ba030 regression: a match whose film decode
 // left no kill-details.json (stored before the build wrote it, or an unpublishable
 // killsource) must still serve 200 with its kills, minus the weapon fields, and not
