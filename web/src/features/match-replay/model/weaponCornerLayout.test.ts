@@ -6,6 +6,7 @@ import {
   cornerCase, cornerDigits, cornerRects, cornerRegion, glyphImage, parseCornerLayout, warpedBox,
 } from './weaponCornerLayout'
 import fixture from './weaponCornerLayout.fixture.json'
+import sample from './weaponCornerLayout.sample.json'
 
 /** `fe55f816` (`uihg 0000397e` warp params [1]), written the way hudWarp.ts writes HUD_WARP_MODE. */
 const WARP_FE55F816: HudWarp = { name: 'fe55f816', scale: [0.875, 0.91, 0.71], center: [0, 0, 0.15], offset: [0, 0, 0.16], tessellation: [20, 20], descale: 0.0065 }
@@ -278,5 +279,17 @@ describe('ammo digits', () => {
     expect(glyphImage(l.widgets.res.numeric!, '%')).toBe(-1)
     expect(glyphImage(l.widgets.res.numeric!, '.')).toBe(10)
     expect(glyphImage({ ...l.widgets.single.numeric!, images: 12 }, '+')).toBe(-1)
+  })
+})
+describe('the real record (weaponCornerLayout.sample.json, written by TestCornerLayoutSample)', () => {
+  const real = parseCornerLayout(sample) as CornerLayout
+  it('parses, and every widget joins to an element of its spec', () => {
+    expect(real).not.toBeNull()
+    const unjoined = Object.entries(real.widgets).filter(([, w]) => !w.node || !real.spec.nodes[w.node]).map(([id]) => id)
+    expect(unjoined).toEqual([])
+  })
+  it('names the run-time bindings by the Library property name with the stated normal value', () => {
+    const byName = Object.fromEntries(Object.values(real.bindings).map((b) => [b.name, b]))
+    expect(byName.SpriteFrameIndex).toEqual({ name: 'SpriteFrameIndex', normal: 2, mark: 'CONFIRMED' })
   })
 })

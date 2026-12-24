@@ -221,9 +221,10 @@ let pending: Promise<void> | null = null
  * 11 adds the HUD globals' warp entries (`warps`, hudWarp.ts `servedHudWarp`), 12 the weapon corner's
  * layout record (`layout`, `servedCornerLayout`) and its cradle screen 869eb7e0 in `hud`, 13 the
  * record's ammo digits (numeric displays' sheets, the `ammo:` cases' glyph cells, `digitGroups`) and
- * the digit sheets served with their frames.
+ * the digit sheets served with their frames, 14 what each corner widget draws (the record's `spec`
+ * joined by each widget's `node`, `strings`, the named run-time `bindings`) and its bitmaps served.
  */
-export const RETICLE_SCREENS_VERSION = 13
+export const RETICLE_SCREENS_VERSION = 14
 /** How often an older file is fetched again while the HUD set rebuilds, and for how long at most. */
 const STALE_RETRY_MS = 5000
 const STALE_RETRY_LIMIT_MS = 15 * 60 * 1000
@@ -1145,7 +1146,7 @@ export function reticlePrims(s: ReticleScreen, moment: ReticleMoment): ReticlePr
   return prims
 }
 
-function defaultReal(prop: string): number {
+export function defaultReal(prop: string): number {
   switch (prop) {
     case 'prop_opacity': case 'prop_visible': case 'prop_scale_x': case 'prop_scale_y':
     case 'strokeopacity': case 'startstrokeopacity': case 'endstrokeopacity': case 'endcompletion': return 1
@@ -1206,8 +1207,8 @@ export function quadContentSize(scaleToBounds: number, bitmapSize: readonly [num
   return [bitmapSize[0], bitmapSize[1]]
 }
 
-type Real = (id: string, prop: string, fallback?: number) => number
-type Color = (id: string, prop: string) => Argb | undefined
+export type Real = (id: string, prop: string, fallback?: number) => number
+export type Color = (id: string, prop: string) => Argb | undefined
 
 const inked = (c: Argb | undefined, ink: Argb, opacity: number): Argb => {
   const k = c ?? [1, 1, 1, 1]
@@ -1235,7 +1236,7 @@ const inked = (c: Argb | undefined, ink: Argb, opacity: number): Argb => {
  * kill marker's lines, closing to a 6-unit box, crossed the center the same way. These eight template
  * lines are the only ones in every served screen whose pivot is off their box's origin.
  */
-function linePrims(out: ReticlePrim[], real: Real, color: Color, id: string, m: Mat, opacity: number, ink: Argb, outline: number, additive: boolean) {
+export function linePrims(out: ReticlePrim[], real: Real, color: Color, id: string, m: Mat, opacity: number, ink: Argb, outline: number, additive: boolean) {
   const len = real(id, 'length', 0) * real(id, 'endcompletion', 1)
   const thick = real(id, 'strokethickness', 0)
   if (len <= 0 || thick <= 0) return
@@ -1326,7 +1327,7 @@ function arcPrims(out: ReticlePrim[], real: Real, color: Color, id: string, m: M
  * `roundness`, the tapers. The stroke's alignment is CONFIRMED on a 1440p capture of the Cindershot: its
  * corner pieces, end bracket and side brackets sit 2 units (half their stroke) outside their boxes.
  */
-function polygonPrims(out: ReticlePrim[], real: Real, color: Color, id: string, m: Mat, w: number, h: number, opacity: number, ink: Argb, outline: number, additive: boolean) {
+export function polygonPrims(out: ReticlePrim[], real: Real, color: Color, id: string, m: Mat, w: number, h: number, opacity: number, ink: Argb, outline: number, additive: boolean) {
   const sides = Math.max(3, Math.round(real(id, 'sidecount', 4)))
   const base = (real(id, 'baseangle', 0) * Math.PI) / 180
   const unit: [number, number][] = []

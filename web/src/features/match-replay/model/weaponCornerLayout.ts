@@ -13,6 +13,7 @@
  */
 
 import { type HudWarp, warpCanvasToView } from './hudWarp'
+import type { SpecBind, SpecNode } from './reticleScreens'
 
 /** A canvas rectangle: x, y, width, height (HUD canvas units, y down). */
 export type CornerRect = readonly [number, number, number, number]
@@ -72,7 +73,14 @@ export interface CornerWidget {
   tint?: CornerArgb
   /** The properties a binding drives at run time, as the solver names them. */
   bound?: readonly string[]
+  /** The parent record (running opacity and tint multiply down it). */
+  parent?: string
+  /** The element in the record's `spec` this instance draws as (`<screen>:<local id>`, or `.../<record id>` for an instance with its own values). */
+  node?: string
 }
+
+/** A run-time bound source named by the Library's property name, with the normal-case value it states. */
+export interface CornerBinding { name: string; normal?: number | string; mark: string }
 
 /** One case: only the widgets whose rectangles it changes. */
 export type CornerCaseRects = Readonly<Record<string, CornerRect>>
@@ -107,6 +115,12 @@ export interface CornerLayout {
   iconWidgets?: { active: readonly string[]; away: readonly string[] }
   /** The weapon icon atlas the icon quads draw a frame of (the sprite index); absent: no icon is drawn. */
   iconBitmap?: string
+  /** What each element draws (`cuiSpecOf`: reals, linear colors, bitmap, typeface, text id), by node id, and every binding. */
+  spec: { nodes: Readonly<Record<string, SpecNode>>; binds: readonly SpecBind[] }
+  /** The elements' English texts by `prop_text_id`. */
+  strings: Readonly<Record<string, string>>
+  /** The named run-time bindings, by the bind source as `spec.binds` print it. */
+  bindings: Readonly<Record<string, CornerBinding>>
 }
 
 /** The corner's state, read from the film. */
@@ -204,7 +218,43 @@ function widgetOf(v: unknown): CornerWidget | null {
     if (!n) return null
     w.numeric = n
   }
+  for (const k of ['parent', 'node'] as const) {
+    if (v[k] === undefined) continue
+    if (typeof v[k] !== 'string') return null
+    w[k] = v[k]
+  }
   return w
+}
+
+const isStrMap = (v: unknown): v is Record<string, string> => isObj(v) && Object.values(v).every(s => typeof s === 'string')
+
+/** The record's spec (absent in a version 13 record: no node draws). Nodes keep the reader's shape. */
+function specOf(v: unknown): CornerLayout['spec'] | null {
+  if (v === undefined) return { nodes: {}, binds: [] }
+  if (!isObj(v) || !Array.isArray(v.nodes) || !(v.binds === null || v.binds === undefined || Array.isArray(v.binds))) return null
+  const nodes: Record<string, SpecNode> = {}
+  for (const n of v.nodes) {
+    if (!isObj(n) || typeof n.id !== 'string' || typeof n.type !== 'string') return null
+    nodes[n.id] = n as unknown as SpecNode
+  }
+  const binds: SpecBind[] = []
+  for (const b of (v.binds as unknown[] | null | undefined) ?? []) {
+    if (!isObj(b) || typeof b.target !== 'string' || typeof b.prop !== 'string' || typeof b.source !== 'string') return null
+    binds.push(b as unknown as SpecBind)
+  }
+  return { nodes, binds }
+}
+
+function bindingsOf(v: unknown): Record<string, CornerBinding> | null {
+  if (v === undefined) return {}
+  if (!isObj(v)) return null
+  const out: Record<string, CornerBinding> = {}
+  for (const [k, b] of Object.entries(v)) {
+    if (!isObj(b) || typeof b.name !== 'string' || typeof b.mark !== 'string') return null
+    if (b.normal !== undefined && typeof b.normal !== 'number' && typeof b.normal !== 'string') return null
+    out[k] = { name: b.name, mark: b.mark, ...(b.normal !== undefined ? { normal: b.normal as number | string } : {}) }
+  }
+  return out
 }
 
 function numericOf(v: unknown): CornerNumeric | null {
@@ -290,7 +340,11 @@ export function parseCornerLayout(raw: unknown): CornerLayout | null {
     notes = n
   }
 
-  const layout: CornerLayout = { screen: WEAPON_CORNER_SCREEN, warp: s.warp, solver: s.solver, widgets, cases: { abilities, cradle, icons, digits }, digitGroups, notes }
+  const spec = specOf(s.spec)
+  const bindings = bindingsOf(s.bindings)
+  if (!spec || !bindings || (s.strings !== undefined && !isStrMap(s.strings))) return null
+  const strings = s.strings === undefined ? {} : { ...(s.strings as Record<string, string>) }
+  const layout: CornerLayout = { screen: WEAPON_CORNER_SCREEN, warp: s.warp, solver: s.solver, widgets, cases: { abilities, cradle, icons, digits }, digitGroups, notes, spec, strings, bindings }
   if (s.iconWidgets !== undefined) {
     if (!isObj(s.iconWidgets)) return null
     const active = idListOf(s.iconWidgets.active), away = idListOf(s.iconWidgets.away)
