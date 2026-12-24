@@ -23,7 +23,7 @@ function textures(): THREE.Texture[] {
  * Two surfaces of a node on the same four-vertex buffer, which share vertices 1 and 2, and a
  * layer-less glass pane on the same buffer.
  */
-async function scene(layerSet = 2) {
+async function scene(layerSet = 2, more: Partial<LayeredInfo> = {}) {
   const maps = textures()
   const parser = { getDependency: async (_: string, i: number) => maps[i] } as unknown as GLTFParser
   const position = new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0]), 3)
@@ -37,7 +37,7 @@ async function scene(layerSet = 2) {
     return g
   }
   const base = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, flatShading: true })
-  const infoA: LayeredInfo = { couches: [{ sorte: 'couleur', texture: 0, normale: 1 }], masque: 2, jeuMasque: 1, jeuCouches: layerSet }
+  const infoA: LayeredInfo = { couches: [{ sorte: 'couleur', texture: 0, normale: 1 }], masque: 2, jeuMasque: 1, jeuCouches: layerSet, ...more }
   const infoB: LayeredInfo = { couches: [{ sorte: 'degrade', texture: 3 }], masque: -1, jeuMasque: 0, jeuCouches: layerSet }
   const classicA = await layeredMaterial(base, infoA, parser)
   const classicB = await layeredMaterial(base, infoB, parser)
@@ -224,6 +224,34 @@ describe('convertLayered', () => {
     expect(at).toBeLessThan(shadow.fragmentShader.indexOf('#include <alphatest_fragment>'))
     expect(shadow.vertexShader).toContain('vRow = cRow;')
     expect(Object.keys(shadow.uniforms)).toContain('uParams')
+  })
+
+  it('draws the rows with a rare feature with their own program, and leaves its code out of the others', async () => {
+    const { a, b, glass, owned } = await scene(2, { etirementObjet: true })
+    const merge = convertLayered([a, b], [a, b, glass], owned)!
+    const special = a.material as THREE.MeshStandardMaterial
+    const plain = b.material as THREE.MeshStandardMaterial
+    expect(special).not.toBe(plain)
+    expect(special.customProgramCacheKey()).toBe(`${plain.customProgramCacheKey()}-fforge`)
+    const defines = (m: THREE.MeshStandardMaterial) => {
+      const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader }
+      m.onBeforeCompile(shader as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer)
+      return shader.fragmentShader.match(/#define LAYER_(FORGE|WET|CROSS_CONTROL)\b/g) ?? []
+    }
+    expect(defines(special)).toEqual(['#define LAYER_FORGE'])
+    expect(defines(plain)).toEqual([])
+    expect(merge.stats).toMatchObject({ meshes: 2, rejected: 0 })
+  })
+
+  it('reads each control map once, and no map of a layer that does not show', () => {
+    const s = fragmentHead(1, [false], {}, [])
+    const body = s.slice(s.indexOf('Surface layered() {'))
+    // One sample per layer for the weights; layerControl takes it.
+    expect(body.match(/layerSampleK\(/g)).toHaveLength(4)
+    expect(body).toContain('if (!(w > 0.0)) continue;')
+    expect(body.indexOf('if (k < first) {')).toBeLessThan(body.indexOf('vec3 c = layerColor(k);'))
+    // A Forge style row stacks its own normal chain: no layer of it is skipped.
+    expect(s).toContain('return !gForge && w >= 1.0')
   })
 
   it('defines KEEP_ROUGH exactly once per shader (LAYER_COMPOSE only uses it)', () => {
