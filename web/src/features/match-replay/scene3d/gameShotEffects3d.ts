@@ -1989,7 +1989,8 @@ export class GameShotEffects {
     const placesOf = (location: string): readonly THREE.Matrix4[] => (frames ? frames(location) : location === LOC_REPLACE ? fallback : [])
     const a = Math.max(0, age)
     fx.systems.forEach((s, si) => {
-      if (!systemShown(s, firstPerson, false)) return
+      // The hide switch (effectSystemHidden): the pool is still made at load, so nothing new compiles.
+      if (!systemShown(s, firstPerson, false) || effectSystemHidden(fx.effect, si)) return
       const places = placesOf(s.location)
       if (places.length === 0) return
       const pool = this.pools.poolOf(this.poolKey(fx, si), s, this.files)
