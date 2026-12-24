@@ -140,10 +140,19 @@ describe.skipIf(!dir || !existsSync(join(dir ?? '', 'hud-census-record.json')))(
     const asrc = srcOf('./aimHud.ts')
     const passed = { hip: momentKeys(asrc, 'return { prims: reticlePrims(screen, {'), scope: momentKeys(asrc, 'return reticlePrims(screen, {') }
     const HIT_SOURCES = new Set(['ishitother', 'ishitfriendly', 'ishitenemyheadshotorcritical'])
+    const ROUTING = new Set(['prop_data_context', 'prop_item_source', 'prop_active'])
+    // weaponCornerState.ts LAYOUT_PROPS: bound properties the corner's layout solver applied.
+    const csrc = srcOf('./weaponCornerState.ts')
+    const CORNER_LAYOUT_PROPS = codeSet(csrc, 'LAYOUT_PROPS')
+    // A rule probe (arcPrims: `if (to <= from) return`): an arc whose ending angle is below its starting angle.
+    const arcBackward: { screen: string; owners: string[]; id: string; name: string; from: number; to: number; drawnAtRest: boolean }[] = []
     const corner: CornerLayout | null = servedCornerLayout()
 
     // How the painter's code answers a binding's source (reticlePrims' rawValue, mirrored step by step).
-    const bindAnswer = (b: SpecBind, s: ReticleScreen | null, kind: 'hip' | 'scope'): { cls: 'input' | 'constant' | 'element' | 'unresolved'; via: string } => {
+    const bindAnswer = (b: SpecBind, s: ReticleScreen | null, kind: 'hip' | 'scope'): { cls: 'input' | 'constant' | 'element' | 'routing' | 'unresolved'; via: string } => {
+      // Properties that route data rather than set a value (a data context, a list's item source, a
+      // component's active switch): the painter has no use for them; the hit tick list is drawn by its own rule.
+      if (ROUTING.has(b.prop)) return { cls: 'routing', via: `routes data (${b.prop})` }
       const src = s && b.sourceNode ? s.nodes.get(b.sourceNode) : undefined
       if (!src || DATA_CONTEXTS.has(src.type) || DATA_CONTEXTS.has(b.sourceType ?? '') || b.ctx) {
         const ret = CTX.get(b.source)
@@ -165,7 +174,7 @@ describe.skipIf(!dir || !existsSync(join(dir ?? '', 'hud-census-record.json')))(
     const exportedProps = new Set<string>()
     const screensOut: unknown[] = []
     const faults: { screen: string; kind: string; owners: string[]; id: string; name: string; type: string; reason: string }[] = []
-    const totals = { screens: 0, recordWidgets: 0, exportedWidgets: 0, drawnAtRest: 0, bindsResolved: 0, bindsConstant: 0, bindsUnresolved: 0, statesApplied: 0, statesNever: 0, statesEventOnly: 0 }
+    const totals = { screens: 0, recordWidgets: 0, exportedWidgets: 0, drawnAtRest: 0, bindsResolved: 0, bindsConstant: 0, bindsRouting: 0, bindsUnresolved: 0, statesApplied: 0, statesNever: 0, statesEventOnly: 0 }
 
     for (const rec of record.screens) {
       totals.screens++
@@ -265,7 +274,12 @@ describe.skipIf(!dir || !existsSync(join(dir ?? '', 'hud-census-record.json')))(
           bump(binds, `${b.source}${b.sourceType ? ` (${b.sourceType})` : ''}\t${targetType}.${b.target.startsWith('anim:') ? b.target : b.prop}\t${a.cls}\t${a.via}${shadow}`, rec.id)
           if (a.cls === 'unresolved') totals.bindsUnresolved++
           else if (a.cls === 'constant') totals.bindsConstant++
+          else if (a.cls === 'routing') totals.bindsRouting++
           else totals.bindsResolved++
+        }
+        for (const n of rec.spec.nodes) {
+          const a0 = n.r?.startingangle, a1 = n.r?.endingangle
+          if (n.type === 'vectorarcwidget' && a0 !== undefined && a1 !== undefined && a1 < a0) arcBackward.push({ screen: rec.id, owners: rec.owners, id: n.id, name: n.name, from: a0, to: a1, drawnAtRest: !!drawnWhen[n.id]?.includes('rest') })
         }
         // States: the rule reticlePrims plays them by (template states at the hip: sprint and the hit kinds only).
         const recStates: SpecState[] = rec.spec.states
@@ -298,7 +312,8 @@ describe.skipIf(!dir || !existsSync(join(dir ?? '', 'hud-census-record.json')))(
           if (name === HIT_IN_ANIMATION || name === KILL_ANIMATION) status = 'played: event (hit, kill)'
           else if (s.animInputs.has(name)) {
             const a = bindAnswer(s.animInputs.get(name)!, s, rec.kind as 'hip' | 'scope')
-            status = a.cls === 'unresolved' ? `ignored: input ${s.animInputs.get(name)!.source} (${a.via})` : `played: input ${s.animInputs.get(name)!.source}`
+            const src = s.animInputs.get(name)!.source
+            status = a.cls === 'unresolved' ? `ignored: input ${src} (${a.via})` : a.cls === 'constant' ? `held: input ${src} is the constant ${a.via}` : `played: input ${src}`
           } else status = 'ignored: no input binding, not an event the viewer plays'
           bump(anims, `${name}\t${status}\t${tracks.length} tracks${eased ? `, ${eased} eased (played linear)` : ''}${looped ? `, ${looped} looping or with an ending (not honored)` : ''}`, rec.id)
         }
@@ -345,15 +360,19 @@ describe.skipIf(!dir || !existsSync(join(dir ?? '', 'hud-census-record.json')))(
           const later = drawnWhen[wid]
           const why = later ? `${reason}; draws at: ${later.join(', ')}` : reason
           dropped.push({ id: wid, name: wd?.name ?? '', type: wd?.type ?? '', stage: 'paint at rest', reason: why })
-          if (reason.startsWith('skipped')) faults.push({ screen: rec.id, kind: rec.kind, owners: rec.owners, id: wid, name: wd?.name ?? '', type: wd?.type ?? '', reason: why })
+          // A widget the state hides (an empty slot, a flag off) is the record's own rule, not a fault.
+          if (reason.startsWith('skipped') && !reason.startsWith('skipped: hidden')) faults.push({ screen: rec.id, kind: rec.kind, owners: rec.owners, id: wid, name: wd?.name ?? '', type: wd?.type ?? '', reason: why })
         }
         for (const b of rec.spec.binds) {
           const named = corner.bindings[b.source]
           const supplied = named && Object.values(state().bound).some((v) => v && named.name in v)
-          const cls = !named ? 'unresolved' : supplied ? 'input' : named.normal !== undefined ? 'constant' : 'unresolved'
-          bump(binds, `${b.source}\t${b.prop}\t${cls}\t${named ? `corner: ${named.name}${supplied ? ' (state)' : named.normal !== undefined ? ` (record normal ${named.normal})` : ''}` : 'no named binding in the layout record'}`, rec.id)
+          // cornerPrims applies `hudopacity` by name (hudOpacityAbove) and leaves LAYOUT_PROPS to the solver.
+          const cls = b.source === 'hudopacity' ? 'input' : CORNER_LAYOUT_PROPS.has(b.prop) ? 'routing' : !named ? 'unresolved' : supplied ? 'input' : named.normal !== undefined ? 'constant' : 'unresolved'
+          const via = b.source === 'hudopacity' ? 'HUD Opacity setting (hudOpacityAbove)' : cls === 'routing' ? `solver (${b.prop})` : named ? `corner: ${named.name}${supplied ? ' (state)' : named.normal !== undefined ? ` (record normal ${named.normal})` : ''}` : 'no named binding in the layout record'
+          bump(binds, `${b.source}\t${b.prop}\t${cls}\t${via}`, rec.id)
           if (cls === 'unresolved') totals.bindsUnresolved++
           else if (cls === 'constant') totals.bindsConstant++
+          else if (cls === 'routing') totals.bindsRouting++
           else totals.bindsResolved++
         }
         for (const st of rec.spec.states) {
@@ -401,7 +420,7 @@ describe.skipIf(!dir || !existsSync(join(dir ?? '', 'hud-census-record.json')))(
     const out = {
       version: record.version, totals,
       code: { drawn: [...DRAWN], layout: [...LAYOUT], logic: [...LOGIC], dataContexts: [...DATA_CONTEXTS], contextValues: Object.fromEntries(CTX), momentAtHip: [...passed.hip], momentAtScope: [...passed.scope] },
-      screens: screensOut, faults, kinds: tallyRows(kinds), properties: propRows, blendModes: tallyRows(blends), bindings: tallyRows(binds), states: tallyRows(states), animations: tallyRows(anims),
+      screens: screensOut, faults, probes: { arcEndBelowStart: arcBackward }, kinds: tallyRows(kinds), properties: propRows, blendModes: tallyRows(blends), bindings: tallyRows(binds), states: tallyRows(states), animations: tallyRows(anims),
     }
     writeFileSync(join(dir!, 'hud-census.json'), JSON.stringify(out, null, 1))
     const lines: string[] = []
@@ -409,6 +428,8 @@ describe.skipIf(!dir || !existsSync(join(dir ?? '', 'hud-census-record.json')))(
     for (const sc of screensOut as { id: string; kind: string; owners: string[]; widgets: Record<string, number | null>; repeated: unknown[] }[]) lines.push(`${sc.id} ${sc.kind.padEnd(6)} record ${sc.widgets.record} exported ${sc.widgets.exported} rest ${sc.widgets.drawnAtRest ?? '-'} any ${sc.widgets.drawnInAnyMoment ?? '-'} ${sc.owners.slice(0, 4).join(' ')}${sc.owners.length > 4 ? ` +${sc.owners.length - 4}` : ''}`)
     lines.push(`faults (record-visible or unknown-kind widgets that draw nothing at rest): ${faults.length}`)
     for (const f of faults) lines.push(`  ${f.screen} ${f.owners[0]} ${f.type} ${f.name} ${f.id}: ${f.reason}`)
+    lines.push(`arcs whose ending angle is below their starting angle (arcPrims draws none): ${arcBackward.length}`)
+    for (const a of arcBackward) lines.push(`  ${a.screen} ${a.owners.join(' ')} ${a.name} ${a.id} ${a.from} -> ${a.to}${a.drawnAtRest ? ' (drawn at rest?)' : ''}`)
     lines.push('kinds:'); for (const k of out.kinds) lines.push(`  ${k.count}\t${k.screens}\t${k.key}`)
     lines.push('properties not handled:'); for (const p of propRows.filter((r) => !r.status.startsWith('handled'))) lines.push(`  ${p.widgets}\t${p.screens}\t${p.type}\t${p.prop}\t${p.kind}\t${p.status}`)
     lines.push('blend modes:'); for (const b of out.blendModes) lines.push(`  ${b.count}\t${b.screens}\t${b.key}`)
