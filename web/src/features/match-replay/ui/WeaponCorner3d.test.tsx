@@ -28,7 +28,7 @@ const reading = (over: Partial<CornerHudReading> = {}): CornerHudReading => ({
 })
 
 let viewW = 1920
-const paints = () => vi.mocked(paintWeaponCorner).mock.calls.map((c) => c[9]?.layers?.[0])
+const paints = () => vi.mocked(paintWeaponCorner).mock.calls.map((c) => c[8]?.layers?.[0])
 
 beforeEach(() => {
   viewW = 1920
@@ -36,7 +36,7 @@ beforeEach(() => {
   vi.mocked(paintCornerBackdrop).mockClear()
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => viewW)
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(() => 1080)
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => ({ setTransform() {}, clearRect() {} }) as unknown as CanvasRenderingContext2D)
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation((() => ({ setTransform() {}, clearRect() {} })) as never)
 })
 afterEach(() => vi.restoreAllMocks())
 
