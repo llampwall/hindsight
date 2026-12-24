@@ -13,7 +13,8 @@ import { buildBodyShadow, maskMergeOf } from './bodyShadow3d'
 import type { BodyFxState } from './bodyShell3d'
 import { distanceRamp, fillAlpha, LINE_INTENSITY, lineAlpha, maskDrawOf, MAX_WEIGHT_PX, Outline3d, PLAYER_FILL, projectedHeightPx, OBSERVER_OUTLINE, STAND_BELOW_PX, weightPx } from './outline3d'
 import { OUTLINE_PATTERN_SLOTS, parseOutlinePatterns, patternOffset, patternScale } from './outlinePatterns3d'
-import { LINE_FRAGMENT, SUBJECT_FRAGMENT } from './outlineShaders3d'
+import { LINE_FRAGMENT, SUBJECT_FRAGMENT, TILE_FRAGMENT } from './outlineShaders3d'
+import { passMaterials } from './warmup3d'
 import { skeletonOf, STAND_LIMBS, StandFigure } from './outlineStand3d'
 import { PlayerHide } from './playerHide3d'
 import { NO_SHIELD_FX } from './shields3d'
@@ -317,6 +318,38 @@ it('a frame with no player still ends the mask with a render, so the cleared mas
   o.maskPass.render(renderer, read, read, 0, false)
   expect(calls.slice(calls.indexOf('clear'))).toContain('render')
   read.dispose()
+  o.dispose()
+})
+
+it('the line pass notes the blocks of the mask that hold a player, then draws the line into its target', () => {
+  const o = new Outline3d(new THREE.PerspectiveCamera())
+  const targets: (THREE.WebGLRenderTarget | null)[] = [], drawn: { target: THREE.WebGLRenderTarget | null; material: THREE.ShaderMaterial }[] = []
+  const renderer = {
+    getRenderTarget: () => null,
+    getClearColor: (c: THREE.Color) => c,
+    getClearAlpha: () => 0,
+    setRenderTarget: (t: THREE.WebGLRenderTarget | null) => { targets.push(t) },
+    setClearColor: () => {},
+    clear: () => {},
+    render: (root: THREE.Object3D) => { drawn.push({ target: targets.at(-1) ?? null, material: (root as THREE.Mesh).material as THREE.ShaderMaterial }) },
+    autoClear: true,
+  } as unknown as THREE.WebGLRenderer
+  const read = new THREE.WebGLRenderTarget(1921, 1080), write = new THREE.WebGLRenderTarget(1921, 1080)
+  o.begin()
+  o.maskPass.render(renderer, write, read, 0, false)
+  drawn.length = 0
+  o.linePass.render(renderer, write, read, 0, false)
+  expect(drawn).toHaveLength(2)
+  const [note, line] = drawn
+  // A column past a whole block has a block of its own.
+  expect([note.target?.width, note.target?.height]).toEqual([241, 135])
+  expect(note.material.fragmentShader).toBe(TILE_FRAGMENT)
+  expect(line.target).toBe(write)
+  expect(line.material.uniforms.tTiles.value).toBe(note.target?.texture)
+  // Both programs are found by the warm-up's walk of the passes.
+  expect(passMaterials([o.linePass])).toEqual(expect.arrayContaining([note.material, line.material]))
+  read.dispose()
+  write.dispose()
   o.dispose()
 })
 
