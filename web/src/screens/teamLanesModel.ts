@@ -257,3 +257,24 @@ export function clockText(seconds: number, tenths = false): string {
   const txt = `${m}:${w < 10 ? '0' : ''}${w}`
   return tenths ? `${txt}.${Math.min(9, Math.floor((r - w) * 10 + 1e-6))}` : txt
 }
+
+/** A minute label's width at its 11 px size ("12:00"). */
+export const LABEL_W = 44
+
+/** A minute's label on the ruler: its left edge, and whether it sits left of its tick. */
+export interface MinuteLabel { s: number; tick: number; left: number; before: boolean }
+
+/**
+ * The ruler's minute labels. One goes right of its tick, or left of it near the end, where it would
+ * be cut by the lane's edge. A label that would collide with the next one is dropped.
+ */
+export function minuteLabels(durS: number, laneW: number): MinuteLabel[] {
+  const out: MinuteLabel[] = []
+  for (let s = Math.floor(durS / 60) * 60; s >= 60; s -= 60) {
+    const tick = Math.round((s / durS) * laneW * 10) / 10
+    const before = tick + 6 + LABEL_W > laneW
+    const left = before ? tick - 6 - LABEL_W : tick + 6
+    if (out.length === 0 || left + LABEL_W <= out[0].left) out.unshift({ s, tick, left, before })
+  }
+  return out
+}

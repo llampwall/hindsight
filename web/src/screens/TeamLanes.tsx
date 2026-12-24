@@ -28,7 +28,7 @@ import { useFrame, type PlaybackFrameStore } from './playbackFrameStore'
 import { clampUnit, fractionAtFrame, frameAt } from './scrubMath'
 import { leadFrame } from './scrubMarks'
 import {
-  bandRows, chainsOf, clockText, deathEndMs, DESIGN_WIDTH, laneHeights, laneKillsOf, laneLayout, lifeStartsOf,
+  bandRows, chainsOf, clockText, LABEL_W, minuteLabels, deathEndMs, DESIGN_WIDTH, laneHeights, laneKillsOf, laneLayout, lifeStartsOf,
   type LaneKill, type LaneLayout, type LaneMedal, type LanePlayer, type LaneTeam, type Side, type SidePair,
 } from './teamLanesModel'
 
@@ -169,9 +169,6 @@ const HitTicks = memo(function HitTicks({ hits, X, h }: { hits: readonly LaneKil
   return <>{hits.map((k) => <i key={k.key} data-hit="" style={{ position: 'absolute', left: X(k.ms) - 1, bottom: 0, width: 3, height: h, background: '#f0f0f0' }} />)}</>
 })
 
-/** A minute label's width at its 11 px size ("12:00"). */
-const LABEL_W = 44
-
 /** The playhead: its line down the lanes and its handle with the clock on the ruler. */
 function Head({ frameStore, frameCount, fps, layout }: { frameStore: PlaybackFrameStore; frameCount: number; fps: number; layout: LaneLayout }) {
   const frame = useFrame(frameStore)
@@ -183,13 +180,9 @@ function Head({ frameStore, frameCount, fps, layout }: { frameStore: PlaybackFra
   // The minute labels live here so the one under the handle can step aside.
   const durS = Math.max(0, frameCount - 1) / fps
   const labels: ReactNode[] = []
-  for (let s = 60; s <= durS; s += 60) {
-    const x = r1((s / durS) * laneW)
-    // A label too near the end goes on the tick's left, so it is not cut by the lane's edge.
-    const before = x + 6 + LABEL_W > laneW
-    const from = before ? x - 6 - LABEL_W : x + 6
-    if (from + LABEL_W > handleL - 4 && from < handleL + handleW + 4) continue
-    labels.push(<span key={s} className="lanes-label" style={{ left: before ? x - 6 : x + 6, transform: before ? 'translateX(-100%)' : undefined, top: u(12) }}>{clockText(s)}</span>)
+  for (const { s, tick, left, before } of minuteLabels(durS, laneW)) {
+    if (left + LABEL_W > handleL - 4 && left < handleL + handleW + 4) continue
+    labels.push(<span key={s} className="lanes-label" style={{ left: before ? tick - 6 : tick + 6, transform: before ? 'translateX(-100%)' : undefined, top: u(12) }}>{clockText(s)}</span>)
   }
   const grip = <span style={{ width: u(10), height: u(16), background: 'repeating-linear-gradient(90deg, #080808 0 2px, transparent 2px 4px)' }} />
   return (

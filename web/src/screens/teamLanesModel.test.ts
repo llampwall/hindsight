@@ -3,8 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 import type { ReplayKill } from '../features/match-replay/model/killFeedLogic'
 import {
-  bandRows, chainsOf, clockText, deathEndMs, isMajorMedal, laneHeights, laneKillsOf, laneLayout, laneTeamsOf, lifeStartsOf, MIN_SCALE,
-} from './teamLanesModel'
+  bandRows, chainsOf, clockText, deathEndMs, isMajorMedal, laneHeights, laneKillsOf, laneLayout, laneTeamsOf, lifeStartsOf, MIN_SCALE, LABEL_W, minuteLabels } from './teamLanesModel'
 
 const eagle = { teamId: 0, name: 'Eagle', color: '#00f', players: [{ key: 'a1', name: 'Alpha' }, { key: 'a2', name: 'Bravo' }] }
 const cobra = { teamId: 1, name: 'Cobra', color: '#f00', players: [{ key: 'b1', name: 'Charlie' }, { key: 'b2', name: 'Delta' }] }
@@ -128,5 +127,22 @@ describe('clockText', () => {
   it('writes minutes and seconds, with tenths on the handle', () => {
     expect(clockText(235.13, true)).toBe('3:55.1')
     expect(clockText(588)).toBe('9:48')
+  })
+})
+
+describe('the ruler\'s minute labels', () => {
+  it('drops the label the last one would cover, when the last goes left of its tick', () => {
+    // 13:10 on an 820 px lane: 12:00 right of its tick runs into 13:00 left of its own.
+    const labels = minuteLabels(790, 820)
+    expect(labels.at(-1)).toMatchObject({ s: 780, before: true })
+    expect(labels.map((l) => l.s / 60)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13])
+  })
+  it('never lets two labels overlap, and keeps every minute where they fit', () => {
+    for (const laneW of [300, 820, 1400, 2104]) {
+      const labels = minuteLabels(790, laneW)
+      for (let i = 1; i < labels.length; i++) expect(labels[i].left - labels[i - 1].left).toBeGreaterThanOrEqual(LABEL_W)
+    }
+    expect(minuteLabels(790, 2104)).toHaveLength(13)
+    expect(minuteLabels(0, 820)).toEqual([])
   })
 })
