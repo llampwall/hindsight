@@ -8,10 +8,11 @@ or INFERRED (reasoned, with what would confirm it). The detail stays in the sour
 
 ## 0. Status (update this first)
 
-> **PAUSED (Jordan, 2026-12-20, about 11:10 Pacific; relayed by Codex). Jordan moved to feature work.** No
-> replay windows, rebuilds, experiments or cleanup until he resumes it. This supersedes every "next" and
-> "resume here" line below and in the 2026-12-20 handoff (`docs/handoffs/hindsight-opus-2026-12-20.md`).
-> The end state is section 14's "Round 6 end state" block.
+> **RESUMED (Jordan, 2026-12-24).** The target is 120 real frames a second at 1080p, looking at least as good as the
+> game. Only work that keeps the picture counts. Closed on Jordan's word: made-up (interpolated) frames, drawing the
+> map every other picture, a lower drawn resolution, anything that looks worse.
+> The scene draws on its own thread, and our own draw path replaced three's (RETAINED-RENDERER.md, top section). The
+> card is the next limit: section 15. The sections before it are the record of how we got here.
 >
 > **On by default (all exact: the same picture, shown by paused-frame hash overlap):**
 > - `lampRangeFirst`
@@ -21,12 +22,8 @@ or INFERRED (reasoned, with what would confirm it). The detail stays in the sour
 >
 > **Off:**
 > - `bakedHwProbe`: nothing measured, to delete.
-> - `pyramidEvery` at 1, `pyramidLand` 'mid', `pyramidPace` 'off'.
+> - `pyramidEvery` at 1, `pyramidPace` 'off' (`pyramidLand` is 'thread' since 2026-12-24).
 > - `scopeLinear`: waits on Jordan's look.
->
-> **Future options on resume, in order:**
-> 1. A matched whole-app comparison against a build from before 19011fb94.
-> 2. Then measured CPU work on Live Fire and Recharge.
 >
 > **Deferred:** the within-pair outside-GPU sensitivity flag, deleting `bakedHwProbe`, `scopeLinear`.
 
@@ -1474,3 +1471,38 @@ in brackets.
   - deleting `bakedHwProbe`;
   - `scopeLinear` (Jordan's look).
 - **Parked as before:** Rust, WebGPU and a custom renderer.
+
+## 15. The card (2026-12-24)
+
+All on the RTX 3090 PC, Live Fire 343ac86b paused at 33 s, 1920x1080, Standard, with a GPU timer around each draw.
+A picture took the card 13.3 to 14 ms; 120 pictures a second needs 8.3.
+
+**Where it goes (ms):** the instanced objects' one batch 2.9, the merged map 1.9, the terrain 0.75, the depth prepass
+0.75, the fog 0.85, the occlusion 0.8, decals 1.1, grass 1.0 to 1.4, the outline's line 0.45, the sky 0.35, bloom 0.15, SMAA
+0.1. With the map's shading replaced by a flat color the total fell to 9.15, and at a sixteenth of the pixels to 5.97. A
+pixel is lit 1.27 times on average, so hidden surfaces are not the cost: the shader is.
+
+**Done, the picture unchanged:**
+
+| Change | Before | After | Picture |
+| --- | --- | --- | --- |
+| The merged map reads only the layers that show; rare features (Forge chain, wetness, a second control map) get a material of their own (`layeredArrays3d`, `layeredMerge3d`) | 2.81 | 1.96 (the instanced batch) | equal but for 20 pixels where two surfaces lie in one plane, which an untouched copy of the material changes too |
+| Grass writes its depth first, holes cut, then only the blades that show are lit (`depthPrepass3d`, `depthOnce3d`) | 1.09 | 0.71 | every pixel equal |
+| The outline looks for a player only near one (`outlineShaders3d` TILE_FRAGMENT) | 0.436 | 0.078 | every pixel equal, three moments |
+
+**Tried, not worth it:**
+- Decals: leaving the shader where the decal is fully clear saves 0.07 of 1.08.
+- The terrain with the same layer skipping: 0.71 to 0.79, slower. The reads then need explicit gradients, and most of its
+  pixels show most of its layers.
+- The fog: 0.72 of its 0.83 is the light probes read at each of 16 steps. Testing only the regions a ray crosses saves
+  0.04 (picture equal). Merging its two walks over the same probes is INFERRED to save about 0.1.
+- Skipping lights of zero color, and the ambient read that a later line overwrites: nothing.
+
+**Open:** a program for the main view without the debug, meter and top-down branches (1 to 2% each, about 15% of the
+map's shading together; the meter and the top-down view then need their own); the baked light's 15 regions tested at
+every pixel; the depth prepass's vertex cost.
+
+**How to measure.** With `flatDraw` on the map's materials are taken as still, so a changed term does not reach the
+card: set `flatDraw` to false in the worker first. The pass timer (`__it3dPerfOn`) and a timer around each draw cannot run
+together (WebGL allows one at a time). Timing a paused picture is steady to about 0.05 ms a draw. The finished picture carries
+dither that changes each frame, so compare the scene pass's own target, or draw both versions within one frame.
