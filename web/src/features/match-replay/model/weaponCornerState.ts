@@ -18,7 +18,7 @@ import { ammoText } from './batteryGauge'
 import type { EquipmentSlot } from './equipmentSlotHud'
 import type { HudAmmo, HudGrenade } from './hud3d_logic'
 import { defaultReal, expandTokens, formatNumber, linePrims, polygonPrims, quadAlpha, TYPEFACES, type Argb, type Mat, type ReticlePrim, type SpecBind, type SpecNode, type TextFace } from './reticleScreens'
-import { type CornerLayout, type CornerRect, type CornerState, type CornerWidget, cornerDigits, cornerRects, cornerCase } from './weaponCornerLayout'
+import { type CornerLayout, type CornerRect, type CornerSlotKey, type CornerState, type CornerWidget, cornerDigits, cornerRects, cornerCase } from './weaponCornerLayout'
 
 /** A bound value: a number, a string (a bitmap id, a count's text, a name), or null when the state has nothing there (an empty slot). */
 export type CornerValue = number | string | null
@@ -38,8 +38,10 @@ export interface CornerSlotState { filled: boolean; sprite: number | null; count
 export interface WeaponCornerState {
   /** The weapon in hand: its UI sprite index (the icon atlas frame), null when not known. */
   held: { sprite: number | null } | null
-  /** The stowed weapon (not drawn yet: its inactive state's layout is not in the record). */
+  /** The stowed weapon: drawn in the other regular slot from the record's slot case. */
   stowed: { sprite: number | null } | null
+  /** Which weapon slot case holds: `a` (A in hand, B empty), `a+b`, `b+a` (B in hand, A stowed), `d` (support or objective weapon in hand). */
+  slot?: CornerSlotKey
   /** The counts as shown: magazine | reserve, or a single count (`reserve` null). */
   ammo: { magazine: string; reserve: string | null } | null
   /** The run-time padding count of the bound digits (AmmoDisplayDigitCount). */
@@ -58,8 +60,24 @@ export interface CornerHudReading {
   ammo?: HudAmmo
   grenade: HudGrenade
   equipment: EquipmentSlot | null
-  away: { id: string } | null
+  /** The stowed weapon; `weaponSlot` is its film emplacement (0 or 1, `weaponAway`). */
+  away: { id: string; weaponSlot?: number } | null
+  /** The film emplacement of the weapon in hand (0, 1, or 2 for an objective), when known. */
+  heldSlot?: number
   nameTag: { text: string; opacity: number } | null
+}
+
+/**
+ * cornerSlotOf: the weapon slot case for a reading. The cradle fills A then B with the regular
+ * weapons in inventory order and never moves them; a swap only flips which is in hand (Library
+ * hud-layout.md 5.3). INFERRED: the film's emplacement index (0, 1) is that inventory order, so the
+ * weapon in emplacement 0 is slot A; emplacement 2 (an objective) is slot D. Without an emplacement
+ * the documented default holds: the weapon in hand is in A.
+ */
+export function cornerSlotOf(r: Pick<CornerHudReading, 'away' | 'heldSlot'>): CornerSlotKey {
+  if (r.heldSlot === 2) return 'd'
+  if (!r.away) return 'a'
+  return r.away.weaponSlot === 0 || r.heldSlot === 1 ? 'b+a' : 'a+b'
 }
 
 /** What the mapping needs besides the reading: the game data's lookups. */
@@ -102,6 +120,7 @@ export function weaponCornerState(r: CornerHudReading | null, inp: CornerStateIn
   const state: WeaponCornerState = {
     held: r.weaponId ? { sprite: heldSprite } : null,
     stowed: r.away ? { sprite: inp.spriteOf(r.away.id) } : null,
+    slot: cornerSlotOf(r),
     ammo: main != null ? { magazine: main, reserve } : null,
     padding,
     slots: {
@@ -181,6 +200,7 @@ export function cornerLayoutState(s: WeaponCornerState): CornerState {
     resDigits: s.ammo?.reserve ? [...s.ammo.reserve].length : 0,
     spriteIndex: s.held?.sprite ?? null,
     awaySpriteIndex: s.stowed?.sprite ?? null,
+    slot: s.slot ?? (s.stowed ? 'a+b' : 'a'),
   }
 }
 
@@ -256,10 +276,22 @@ export function cornerPrims(layout: CornerLayout, s: WeaponCornerState, layer: C
   const rootCtx = new Map<string, CornerContext>()
   const slotRoots = Object.entries(layout.widgets).filter(([, w]) => SLOT_ROOT.test(w.name)).sort((a, b) => a[1].rect[0] - b[1].rect[0])
   slotRoots.forEach(([id], i) => rootCtx.set(id, i === 0 ? 'grenade' : 'equipment'))
+  // The weapon slots by the record's instances: the case names the slot in hand and the stowed one.
+  const si = layout.slotInstances
+  const slotKey = cornerLayoutState(s).slot ?? 'a'
+  const slotCase = layout.cases.slots?.[slotKey]
+  const slotCtx = (inst: string | undefined): CornerContext | undefined => {
+    if (!si || !inst) return undefined
+    const inHand = slotKey === 'd' ? si.d : slotKey === 'b+a' ? si.b : si.a
+    if (inst === inHand) return 'held'
+    if (inst === si.a || inst === si.b) return 'stowed'
+    if (inst === si.d) return 'objective'
+    return undefined
+  }
   for (const [id, w] of Object.entries(layout.widgets)) {
     if (!CRADLE_ROOT.test(w.name)) continue
     const parent = w.parent ? layout.widgets[w.parent] : undefined
-    rootCtx.set(id, parent && /@a6ddaa\b/.test(parent.name) ? 'objective' : SWAP_SLOT_A.test(w.name) ? 'held' : 'stowed')
+    rootCtx.set(id, slotCtx(w.instance) ?? (parent && /@a6ddaa\b/.test(parent.name) ? 'objective' : SWAP_SLOT_A.test(w.name) ? 'held' : 'stowed'))
   }
 
   const resolve = (w: CornerWidget, ctx: CornerContext, prop: string): Resolved | null => {
@@ -283,7 +315,8 @@ export function cornerPrims(layout: CornerLayout, s: WeaponCornerState, layer: C
     const n = nodeOf(w)
     const ctx = rootCtx.get(id) ?? up.ctx
     const real = (prop: string) => n?.r?.[prop] ?? defaultReal(prop)
-    const own = w.opacity ?? real('prop_opacity')
+    // The slot case's own opacity after its states (the stowed slot's 0.75 root, its fill at 1).
+    const own = slotCase?.opacity[id] ?? w.opacity ?? real('prop_opacity')
     const op = up.op * Math.max(0, own)
     const t = n?.c?.prop_tint_color ?? [1, 1, 1, 1]
     const mode = real('prop_tint_blend_mode')
@@ -297,7 +330,7 @@ export function cornerPrims(layout: CornerLayout, s: WeaponCornerState, layer: C
       const vis = resolve(w, ctx, 'prop_visible')
       if (vis && !vis.open && vis.value !== null && typeof vis.value === 'number' && vis.value === 0) c.stateHides = `hidden: ${vis.name} = ${bindOf(w, 'prop_visible')?.conv === 1 ? 1 : 0}`
       else if (!vis && real('prop_visible') === 0) c.hidden = 'not visible at rest'
-      else if (op <= 0) c.hidden = 'opacity 0 at rest'
+      else if (op <= 0) c.hidden = slotCase?.hidden[id] ? `hidden in slot case ${slotKey}` : 'opacity 0 at rest'
     }
     chains.set(id, c)
     return c
@@ -341,7 +374,7 @@ export function cornerPrims(layout: CornerLayout, s: WeaponCornerState, layer: C
     const c = chainOf(id)
     if (c.hidden) { note(hidden, id, w, l, c.hidden); continue }
     if (c.stateHides) { note(skipped, id, w, l, c.stateHides); continue }
-    if (c.ctx === 'stowed' && s.stowed) { note(skipped, id, w, l, 'stowed weapon: its inactive state\'s layout is not in the record'); continue }
+    if (c.ctx === 'stowed' && s.stowed && !slotCase) { note(skipped, id, w, l, 'stowed weapon: its inactive state\'s layout is not in the record'); continue }
     if (w.type === 'fui_numeric_display') continue // drawn from the digit cells below
     if (!n) { note(skipped, id, w, l, 'no spec node in the record'); continue }
     let rect = rects[id] ?? w.rect
@@ -406,7 +439,7 @@ export function cornerPrims(layout: CornerLayout, s: WeaponCornerState, layer: C
     for (const g of digits?.glyphs ?? []) {
       const w = layout.widgets[g.widget]
       const c = chainOf(g.widget)
-      if (c.hidden || c.stateHides || (c.ctx === 'stowed' && s.stowed) || g.image < 0) continue
+      if (c.hidden || c.stateHides || (c.ctx === 'stowed' && s.stowed && !slotCase) || g.image < 0) continue
       const n = nodeOf(w)
       const blend = n?.r?.prop_alpha_blend_mode ?? 0
       const additive = blend === ALPHA_ADDITIVE || (n?.r?.prop_additive_blend ?? 0) !== 0
@@ -423,13 +456,13 @@ export function cornerStaticKey(layout: CornerLayout, s: WeaponCornerState): str
   const d = s.ammo ? cornerDigits(layout, s.ammo.magazine, s.ammo.reserve, s.padding) : null
   const { CurrentAmmoInMagazineString: _m, ReserveAmmoString: _r, Name: _n, ...heldStatic } = s.bound.held ?? {}
   const slotStatic = (b: Readonly<Record<string, CornerValue>> | undefined) => { const { NumberOfDeployments: _c, ...rest } = b ?? {}; return rest }
-  return JSON.stringify([cornerCase(ls).abilities, d?.key ?? null, s.held?.sprite ?? null, s.held ? 1 : 0, s.stowed?.sprite ?? null, s.stowed ? 1 : 0, s.slots.grenade.sprite, s.slots.grenade.filled, s.slots.equipment.sprite, s.slots.equipment.filled, heldStatic, slotStatic(s.bound.grenade), slotStatic(s.bound.equipment), s.hudOpacity])
+  return JSON.stringify([cornerCase(ls).abilities, d?.key ?? null, s.held?.sprite ?? null, s.held ? 1 : 0, s.stowed?.sprite ?? null, s.stowed ? 1 : 0, ls.slot ?? null, s.slots.grenade.sprite, s.slots.grenade.filled, s.slots.equipment.sprite, s.slots.equipment.filled, heldStatic, slotStatic(s.bound.grenade), slotStatic(s.bound.equipment), s.hudOpacity])
 }
 
 /** cornerLiveKey: changes exactly when the live layer's picture can change. */
 export function cornerLiveKey(layout: CornerLayout, s: WeaponCornerState): string {
   const d = s.ammo ? cornerDigits(layout, s.ammo.magazine, s.ammo.reserve, s.padding) : null
-  return JSON.stringify([d?.key ?? null, s.ammo?.magazine ?? null, s.ammo?.reserve ?? null, s.padding, s.slots.grenade.count, s.slots.equipment.count, s.nameTag?.text ?? null, s.nameTag?.opacity ?? null, s.stowed ? 1 : 0, s.held ? 1 : 0])
+  return JSON.stringify([d?.key ?? null, s.ammo?.magazine ?? null, s.ammo?.reserve ?? null, s.padding, s.slots.grenade.count, s.slots.equipment.count, s.nameTag?.text ?? null, s.nameTag?.opacity ?? null, s.stowed ? 1 : 0, s.held ? 1 : 0, cornerLayoutState(s).slot ?? null])
 }
 
 /**

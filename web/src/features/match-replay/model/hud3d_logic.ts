@@ -496,7 +496,7 @@ export function readHud(source: ReturnType<typeof prepareHud>, frame: number, lo
   const grenade = grenadeHudFrom(box, doc.grenadeLabels, locale)
   // The other emplacement of the in-hand weapon: the small dimmed icon of the upper row.
   const awayWeapon = weaponAway(doc, slot, f)
-  const away = awayWeapon ? { id: awayWeapon.id, label: doc.weaponLabels?.[awayWeapon.id] } : null
+  const away = awayWeapon ? { id: awayWeapon.id, label: doc.weaponLabels?.[awayWeapon.id], weaponSlot: awayWeapon.weaponSlot } : null
   // The in-hand weapon's name tag, dated by the latest change within the life (a life's spawn
   // shows none): full opacity for the first NAME_TAG_HOLD_MS, then a linear fade.
   const changeFrame = handChangeAt(doc, slot, f)

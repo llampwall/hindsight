@@ -65,6 +65,12 @@ export interface CornerWidget {
   rect: CornerRect
   anchor: readonly [number, number]
   opacity?: number
+  /** The solver's settled opacity at rest (own x every ancestor's, 0 under a hidden element). */
+  settled?: number
+  /** Not drawn at rest (settled opacity 0). */
+  hidden?: boolean
+  /** The hosted instance the record belongs to (`slotInstances` names the weapon slots'). */
+  instance?: string
   text?: CornerTextStyle
   numeric?: CornerNumeric
   /** A quad's bitmap (absent from records before the export writes it: the painter skips the quad). */
@@ -87,7 +93,22 @@ export type CornerCaseRects = Readonly<Record<string, CornerRect>>
 
 export interface CornerIconBoxes {
   active: CornerRect
+  /** The stowed fill silhouette's box in slot B (A in hand). */
   away: CornerRect
+  /** The same in slot A (B in hand), when it differs from `away`. */
+  awayA?: CornerRect
+}
+
+/** The weapon slot cases: `a` (A in hand, B empty), `a+b` (A in hand, B stowed), `b+a` (B in hand, A stowed), `d` (D in hand). */
+export type CornerSlotKey = 'a' | 'a+b' | 'b+a' | 'd'
+
+/** One weapon slot case, from one solve: per widget, what differs from the base. */
+export interface CornerSlotCase {
+  rects: CornerCaseRects
+  /** Own opacity after the case's states. */
+  opacity: Readonly<Record<string, number>>
+  settled: Readonly<Record<string, number>>
+  hidden: Readonly<Record<string, boolean>>
 }
 
 export interface CornerLayout {
@@ -106,7 +127,11 @@ export interface CornerLayout {
     icons: Readonly<Record<string, CornerIconBoxes>>
     /** Per `ammo:` cradle case: each numeric display's glyph cell per position, in drawing order. */
     digits: Readonly<Record<string, Readonly<Record<string, readonly CornerRect[]>>>>
+    /** The weapon slot cases (absent in records before version 15). */
+    slots?: Readonly<Partial<Record<CornerSlotKey, CornerSlotCase>>>
   }
+  /** The weapon slots' instance ids (`CornerWidget.instance`): a, b, d. */
+  slotInstances?: Readonly<Partial<Record<'a' | 'b' | 'd', string>>>
   /** The numeric display ids of each count (drawn digits and their glow copy, every instance). */
   digitGroups: { single: readonly string[]; magazine: readonly string[]; reserve: readonly string[] }
   /** The INFERRED inputs the record rests on, as the exporter states them. */
@@ -132,6 +157,8 @@ export interface CornerState {
   resDigits: number
   spriteIndex: number | null
   awaySpriteIndex: number | null
+  /** The weapon slot case (absent: `a+b` with a stowed weapon, else `a`). */
+  slot?: CornerSlotKey
 }
 
 /** The screen this module reads from the record's `layout` block. */
@@ -185,6 +212,18 @@ function widgetOf(v: unknown): CornerWidget | null {
   if (v.opacity !== undefined) {
     if (!isNum(v.opacity)) return null
     w.opacity = v.opacity
+  }
+  if (v.settled !== undefined) {
+    if (!isNum(v.settled)) return null
+    w.settled = v.settled
+  }
+  if (v.hidden !== undefined) {
+    if (typeof v.hidden !== 'boolean') return null
+    w.hidden = v.hidden
+  }
+  if (v.instance !== undefined) {
+    if (typeof v.instance !== 'string') return null
+    w.instance = v.instance
   }
   if (v.text !== undefined) {
     const t = v.text
@@ -297,6 +336,18 @@ function idListOf(v: unknown): string[] | null {
   return Array.isArray(v) && v.every(s => typeof s === 'string') ? v.slice() : null
 }
 
+const SLOT_KEYS = new Set<CornerSlotKey>(['a', 'a+b', 'b+a', 'd'])
+
+function numMapOf(v: unknown): Record<string, number> | null {
+  if (!isObj(v)) return null
+  const out: Record<string, number> = {}
+  for (const [k, n] of Object.entries(v)) {
+    if (!isNum(n)) return null
+    out[k] = n
+  }
+  return out
+}
+
 /**
  * parseCornerLayout: the weapon corner's record from the HUD data's `layout` block (`raw` is the
  * object holding `layout`), or null when anything is missing or malformed.
@@ -324,6 +375,27 @@ export function parseCornerLayout(raw: unknown): CornerLayout | null {
     const active = rectOf(b.active), away = rectOf(b.away)
     if (!active || !away) return null
     icons[k] = { active, away }
+    if (b.awayA !== undefined) {
+      const awayA = rectOf(b.awayA)
+      if (!awayA) return null
+      icons[k].awayA = awayA
+    }
+  }
+  let slots: Partial<Record<CornerSlotKey, CornerSlotCase>> | undefined
+  if (s.cases.slots !== undefined) {
+    if (!isObj(s.cases.slots)) return null
+    slots = {}
+    for (const [k, c] of Object.entries(s.cases.slots)) {
+      if (!SLOT_KEYS.has(k as CornerSlotKey) || !isObj(c)) return null
+      const rects = caseRectsOf(c.rects), opacity = numMapOf(c.opacity), settled = numMapOf(c.settled)
+      if (!rects || !opacity || !settled || !isObj(c.hidden) || !Object.values(c.hidden).every((v) => typeof v === 'boolean')) return null
+      slots[k as CornerSlotKey] = { rects, opacity, settled, hidden: { ...(c.hidden as Record<string, boolean>) } }
+    }
+  }
+  let slotInstances: CornerLayout['slotInstances']
+  if (s.slotInstances !== undefined) {
+    if (!isStrMap(s.slotInstances)) return null
+    slotInstances = { ...(s.slotInstances as Record<string, string>) }
   }
 
   const digits = digitTableOf(s.cases.digits)
@@ -346,7 +418,8 @@ export function parseCornerLayout(raw: unknown): CornerLayout | null {
   const bindings = bindingsOf(s.bindings)
   if (!spec || !bindings || (s.strings !== undefined && !isStrMap(s.strings))) return null
   const strings = s.strings === undefined ? {} : { ...(s.strings as Record<string, string>) }
-  const layout: CornerLayout = { screen: WEAPON_CORNER_SCREEN, warp: s.warp, solver: s.solver, widgets, cases: { abilities, cradle, icons, digits }, digitGroups, notes, spec, strings, bindings }
+  const layout: CornerLayout = { screen: WEAPON_CORNER_SCREEN, warp: s.warp, solver: s.solver, widgets, cases: { abilities, cradle, icons, digits, ...(slots ? { slots } : {}) }, digitGroups, notes, spec, strings, bindings }
+  if (slotInstances) layout.slotInstances = slotInstances
   if (s.iconWidgets !== undefined) {
     if (!isObj(s.iconWidgets)) return null
     const active = idListOf(s.iconWidgets.active), away = idListOf(s.iconWidgets.away)
@@ -368,6 +441,8 @@ export interface CornerCaseKeys {
   cradle: readonly string[]
   /** The icon table keys for the held and the away weapon (null: no icon). */
   icons: { active: string | null; away: string | null }
+  /** The weapon slot case. */
+  slot: CornerSlotKey
 }
 
 /** cornerCase: the case keys a state selects. */
@@ -379,6 +454,7 @@ export function cornerCase(state: CornerState): CornerCaseKeys {
       active: state.spriteIndex === null ? null : String(state.spriteIndex),
       away: state.away && state.awaySpriteIndex !== null ? String(state.awaySpriteIndex) : null,
     },
+    slot: state.slot ?? (state.away ? 'a+b' : 'a'),
   }
 }
 
@@ -407,11 +483,16 @@ export function cornerRects(layout: CornerLayout, state: CornerState): CornerRec
   }
   apply(layout.cases.abilities, 'abilities', keys.abilities)
   for (const k of keys.cradle) apply(layout.cases.cradle, 'cradle', k)
+  const slotCase = layout.cases.slots?.[keys.slot]
+  if (slotCase) for (const [id, r] of Object.entries(slotCase.rects)) rects[id] = r
+  else missing.push(`slots:${keys.slot}`)
 
   const iconBox = (key: string | null, which: 'active' | 'away'): CornerRect | null => {
     if (key === null) return null
     const b = layout.cases.icons[key]
     if (!b) { missing.push(`icons:${key}`); return null }
+    // The stowed silhouette sits in slot A when B is in hand.
+    if (which === 'away' && keys.slot === 'b+a' && b.awayA) return b.awayA
     return b[which]
   }
   const active = iconBox(keys.icons.active, 'active')
