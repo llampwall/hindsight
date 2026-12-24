@@ -3,10 +3,11 @@
  * replayPings.ts — THE MATCH'S PINGS, as the HUD shows them.
  *
  * The film writes a ping as two game events (decoder `grammar/pings.go`, schema 133): the feed
- * line ("<pinger> Enemy at <location>", or the plain "<pinger> <location>") and the marker at the
- * pinged spot. The document publishes each as one `pings[]` entry with `event`, the pinger's
- * participant index (`roster[].filmIndex`), the location's string id (a callout's `id`), `enemy`,
- * and the marker's position.
+ * line ("<pinger> Enemy at <location>", "<pinger> <n> Enemies at <location>", or the location line)
+ * and the marker at the pinged spot. The document publishes each as one `pings[]` entry with
+ * `event`, the pinger's participant index (`roster[].filmIndex`), the location's string id (a
+ * callout's `id`), the line's text id (`text`, which line it is), `enemy`, `kind` (the count of
+ * the several-enemy line), and the marker's position; `enemiesOf` reads the line.
  *
  * WHO SEES A PING: the pinger's team only (the game sends both events to the pinger and each
  * teammate, never to the other team). The viewer shows the pings of the viewpoint's allies.
@@ -32,18 +33,23 @@ export interface ReplayPingEvent {
   /** The pinger's participant index and xuid (null when the roster has no such seat). */
   pinger: number
   xuid: string | null
+  /** An enemy ping (one enemy or several); false for a location ping. */
   enemy: boolean
+  /** How many enemies the line names: 1 ("Enemy at"), 2 or more ("<n> Enemies at"), 0 for a location ping. */
+  enemies: number
   /** The location's string id, null when the feed line named none. */
   location: number | null
   /** The pinged spot, in the tracks' frame; null when the film wrote no marker. */
   pos: readonly [number, number, number] | null
 }
 
-interface RawPing {
+export interface RawPing {
   t?: unknown
   event?: unknown
   pinger?: unknown
   enemy?: unknown
+  kind?: unknown
+  text?: unknown
   location?: unknown
   x?: unknown
   y?: unknown
@@ -51,6 +57,30 @@ interface RawPing {
 }
 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+
+/** The feed line text ids (the game's string table, Library `awareness.md` 2.2). */
+export const PING_TEXT_ENEMY = 0xfa73402f // "Enemy at %s": one enemy
+export const PING_TEXT_ENEMIES = 0x34078605 // "%i Enemies at %s": the count is the line's `kind`
+export const PING_TEXT_LOCATION = 0x5752b16e // the location line
+
+/**
+ * enemiesOf reads how many enemies a ping names (0 for a location ping) from the line's text id,
+ * the count of the several-enemy line from its `kind` (decoder `Ping.EnemyCount`, the same rule).
+ * Without a text id it reads the older rule: that decoder published only the two enemy lines, with
+ * `enemy` set on the several-enemy one, so `enemy: false` there was one enemy, never a location.
+ * Documents written before 2026-12-24 carry `enemy` that way; their `text` reads them right.
+ */
+export function enemiesOf(p: RawPing): number {
+  const kind = num(p.kind)
+  const several = kind !== null && kind >= 2 && kind <= 32 ? Math.trunc(kind) : 2
+  switch (num(p.text)) {
+    case PING_TEXT_ENEMY: return 1
+    case PING_TEXT_ENEMIES: return several
+    case PING_TEXT_LOCATION: return 0
+  }
+  if (num(p.text) !== null && num(p.text) !== 0) return 0
+  return p.enemy === true ? several : 1
+}
 
 /** pingsOf reads the document's event pings (schema 133), in time order; none before it. */
 export function pingsOf(doc: ReplayDocumentReady): ReplayPingEvent[] {
@@ -65,11 +95,13 @@ export function pingsOf(doc: ReplayDocumentReady): ReplayPingEvent[] {
     const x = num(p.x)
     const y = num(p.y)
     const z = num(p.z)
+    const enemies = enemiesOf(p)
     out.push({
       ms: frameToMs(t, doc),
       pinger,
       xuid: byIndex.get(pinger) ?? null,
-      enemy: p.enemy === true,
+      enemy: enemies > 0,
+      enemies,
       location: num(p.location),
       pos: x !== null && y !== null && z !== null ? [x, y, z] : null,
     })
@@ -112,8 +144,13 @@ export function readPingFeed(pings: readonly ReplayPingEvent[], ms: number): Pin
     .map((ping) => ({ ping, opacity: Math.min(1, (PING_FEED_MS - (ms - ping.ms)) / 1000) }))
 }
 
-/** The feed's text after the glyph: "Enemy at <location>", or the location alone; null parts are left out. */
-export function pingFeedText(enemy: boolean, location: string | null): { enemy: string | null; rest: string } {
-  if (enemy) return { enemy: 'Enemy', rest: location ? `at ${location}` : '' }
+/**
+ * The feed's text after the glyph, by the game's strings: "Enemy at <location>" for one enemy
+ * (`callout_message_enemy_player`), "<n> Enemies at <location>" for several
+ * (`callout_message_enemies_player`), the location alone for a location ping; a missing place
+ * leaves "Enemy" / "<n> Enemies" (the game's no-place variants say the same).
+ */
+export function pingFeedText(enemies: number, location: string | null): { enemy: string | null; rest: string } {
+  if (enemies > 0) return { enemy: enemies === 1 ? 'Enemy' : `${enemies} Enemies`, rest: location ? `at ${location}` : '' }
   return { enemy: null, rest: location ?? 'Ping' }
 }

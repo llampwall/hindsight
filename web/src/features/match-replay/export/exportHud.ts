@@ -757,7 +757,7 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
           // enemy color and the place in white (`pingFeedText`).
           const { ping, opacity } = r.ping
           ctx.globalAlpha = opacity
-          const text = pingFeedText(ping.enemy, locationNameOf(options.callouts ?? null, ping.location))
+          const text = pingFeedText(ping.enemies, locationNameOf(options.callouts ?? null, ping.location))
           const pinger = displayPlayerName(ping.xuid ? names.get(ping.xuid) ?? null : null, ping.xuid ?? '')
           let x = textLeft
           ctx.fillStyle = ally; say(pinger, x, y); x += ctx.measureText(pinger).width + gap

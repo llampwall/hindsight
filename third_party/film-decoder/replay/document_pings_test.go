@@ -84,21 +84,47 @@ func TestBuildPingsSansPings(t *testing.T) {
 }
 
 // TestBuildPingsFromEvents: a ping read from its game events publishes its pinger, location,
-// text, enemy flag and kind (LOCAL-CHANGE infinite-theater-3d).
+// text, enemy flag and kind, from which EnemyCount reads the line (LOCAL-CHANGE infinite-theater-3d).
 func TestBuildPingsFromEvents(t *testing.T) {
 	in := []types.PlayerCallout{
-		{TimestampUS: 1_000_000 + 2*33_000, FromEvent: true, Pinger: 2, Enemy: true, Kind: 2, HasKind: true, Location: 7, HasLocation: true, Text: 0x34078605, X: 1, Y: 2, Z: 3, HasPosition: true},
-		{TimestampUS: 1_000_000 + 5*33_000, FromEvent: true, Pinger: 4, Text: 0xfa73402f},
+		{TimestampUS: 1_000_000 + 2*33_000, FromEvent: true, Pinger: 2, Enemy: true, Kind: 3, HasKind: true, Location: 7, HasLocation: true, Text: 0x34078605, X: 1, Y: 2, Z: 3, HasPosition: true},
+		{TimestampUS: 1_000_000 + 5*33_000, FromEvent: true, Pinger: 4, Enemy: true, Text: 0xfa73402f},
+		{TimestampUS: 1_000_000 + 6*33_000, FromEvent: true, Pinger: 5, Location: 9, HasLocation: true, Text: 0x5752b16e},
 	}
 	out, cov := buildPings(in, 1_000_000, 33_000)
-	if len(out) != 2 || cov.FromEvents != 2 || cov.WithPosition != 1 {
+	if len(out) != 3 || cov.FromEvents != 3 || cov.WithPosition != 1 {
 		t.Fatalf("out %d fromEvents %d withPosition %d", len(out), cov.FromEvents, cov.WithPosition)
 	}
-	a, b := out[0], out[1]
-	if !a.Event || a.T != 2 || a.Pinger == nil || *a.Pinger != 2 || !a.Enemy || a.Kind == nil || *a.Kind != 2 || a.Location == nil || *a.Location != 7 || a.X == nil || *a.X != 1 {
-		t.Fatalf("enemy ping %+v", a)
+	a, b, c := out[0], out[1], out[2]
+	if !a.Event || a.T != 2 || a.Pinger == nil || *a.Pinger != 2 || !a.Enemy || a.EnemyCount() != 3 || a.Kind == nil || *a.Kind != 3 || a.Location == nil || *a.Location != 7 || a.X == nil || *a.X != 1 {
+		t.Fatalf("several-enemy ping %+v", a)
 	}
-	if !b.Event || *b.Pinger != 4 || b.Enemy || b.Kind != nil || b.Location != nil || b.X != nil || b.Text != 0xfa73402f {
-		t.Fatalf("location ping %+v", b)
+	if !b.Event || *b.Pinger != 4 || !b.Enemy || b.EnemyCount() != 1 || b.Kind != nil || b.Location != nil || b.X != nil || b.Text != 0xfa73402f {
+		t.Fatalf("one-enemy ping %+v", b)
+	}
+	if c.Enemy || c.EnemyCount() != 0 || c.Location == nil || *c.Location != 9 || c.Text != 0x5752b16e {
+		t.Fatalf("location ping %+v", c)
+	}
+}
+
+// TestPingEnemyCountOldDocuments: a document written before 2026-12-24 reads by its text id, or
+// without one by the rule its decoder applied: `enemy` set only on the several-enemy line.
+func TestPingEnemyCountOldDocuments(t *testing.T) {
+	two, three := uint64(2), uint64(3)
+	cases := []struct {
+		name string
+		p    Ping
+		want int
+	}{
+		{"several, text and kind", Ping{Event: true, Enemy: true, Kind: &three, Text: 0x34078605}, 3},
+		{"one enemy, stored with enemy false", Ping{Event: true, Text: 0xfa73402f}, 1},
+		{"several, no text", Ping{Event: true, Enemy: true, Kind: &two}, 2},
+		{"one enemy, no text", Ping{Event: true}, 1},
+		{"location text", Ping{Event: true, Text: 0x5752b16e}, 0},
+	}
+	for _, tc := range cases {
+		if got := tc.p.EnemyCount(); got != tc.want {
+			t.Errorf("%s: %d, want %d", tc.name, got, tc.want)
+		}
 	}
 }

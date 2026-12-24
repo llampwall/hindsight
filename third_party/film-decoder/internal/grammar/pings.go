@@ -65,21 +65,43 @@ func (c *canalDesPings) Tete(p *lecture.Paquet) {
 // stored here carries a genre-120 request (f5454b2a, 36 callout assists: every view A read to its
 // terminator, genre 120 never listed). A ping is written as two `PlayerGameEventSmall` (genre 82)
 // in one packet, each sent to the pinger and again to each teammate:
-//   - the feed line: text [pingTexteLieu] ("<pinger> <location>") or [pingTexteEnnemi]
-//     ("<pinger> Enemy at <location>"), slots: sub-type 1 the pinger's participant index,
-//     sub-type 4 on an enemy ping (raw), sub-type 3 the location's string id;
+//   - the feed line: text [pingTexteEnnemi] ("<pinger> Enemy at <location>", one enemy),
+//     [pingTexteEnnemis] ("<pinger> <n> Enemies at <location>") or [pingTexteLieu] (the location
+//     line), slots: sub-type 1 the pinger's participant index, sub-type 4 the number of enemies on
+//     the several-enemy line, sub-type 3 the location's string id;
 //   - the marker: properties [pingProprieteProprietaire] (tag 6) and [pingProprietePosition]
 //     (the pinged spot, a level-0x10 position).
 //
 // CONFIRMED on f5454b2a: 110 feed lines to their pingers and 330 to teammates (one per teammate,
-// team of four), each with a marker at the same instant to the same recipient. The two text ids
-// are the only feed texts of that shape seen; their words are INFERRED from Jordan's shot 22.
+// team of four), each with a marker at the same instant to the same recipient. The words of the
+// three text ids are CONFIRMED from the game's string table (Library `awareness.md` 2.2, corrected
+// 2026-12-24: until then this file called the one-enemy line the location line). The location
+// line (f5454b2a holds it 39 times) is not accepted until its slot layout is established; the
+// no-place variants (`8c756e20` one enemy, `52c8978a` several) occur in no stored film read here
+// and are not accepted either.
 const (
-	pingTexteLieu             uint32 = 0xfa73402f
-	pingTexteEnnemi           uint32 = 0x34078605
+	pingTexteEnnemi           uint32 = 0xfa73402f // callout_message_enemy_player, "Enemy at %s"
+	pingTexteEnnemis          uint32 = 0x34078605 // callout_message_enemies_player, "%i Enemies at %s"
+	pingTexteLieu             uint32 = 0x5752b16e // callout_message_location_player
 	pingProprieteProprietaire uint32 = 0x436d4d78
 	pingProprietePosition     uint32 = 0x907156d5
 )
+
+// EnemiesOfPingLine says how many enemies a ping's feed line names, from its text id: 1 for the
+// one-enemy line, the sub-type 4 slot for the several-enemy line (2 when it was not read), 0 for
+// the location line or any other text.
+func EnemiesOfPingLine(p types.PlayerCallout) int {
+	switch p.Text {
+	case pingTexteEnnemi:
+		return 1
+	case pingTexteEnnemis:
+		if p.HasKind && p.Kind >= 2 && p.Kind <= ParticipantsDuFil {
+			return int(p.Kind) //nolint:gosec // bounded above
+		}
+		return 2
+	}
+	return 0
+}
 
 // Text slot sub-types of a ping's feed line.
 const (
@@ -116,12 +138,16 @@ func (c *canalDesPings) pingsDesEvenements(p *lecture.Paquet) {
 }
 
 // ligneDePing reads a game event as a ping's feed line sent to its own pinger; false for any other
-// event (another text, a copy sent to a teammate, a malformed slot list).
+// event (another text, including the two no-place variants, a copy sent to a teammate, a malformed
+// slot list).
 func ligneDePing(e lecture.EvenementCourt) (types.PlayerCallout, bool) {
-	if !e.TextePresent || (e.Texte != pingTexteLieu && e.Texte != pingTexteEnnemi) {
+	// The location line [pingTexteLieu] is not accepted: its slot layout is not established yet
+	// (docs/TODO.md, ping feed lines).
+	if !e.TextePresent || (e.Texte != pingTexteEnnemi && e.Texte != pingTexteEnnemis) {
 		return types.PlayerCallout{}, false
 	}
-	ping := types.PlayerCallout{FromEvent: true, Pinger: -1, Enemy: e.Texte == pingTexteEnnemi, Text: e.Texte}
+	// Enemy: one enemy or several (EnemiesOfPingLine reads the count from the text id).
+	ping := types.PlayerCallout{FromEvent: true, Pinger: -1, Enemy: true, Text: e.Texte}
 	for _, en := range e.Entrees {
 		if !en.AValeur {
 			continue
