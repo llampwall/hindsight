@@ -114,6 +114,19 @@ class ProgState {
   readonly locMv: WebGLUniformLocation | null
   readonly locMm: WebGLUniformLocation | null
   readonly locMn: WebGLUniformLocation | null
+  /** The slots a draw asks for by name, found once: most draws ask for all of them. */
+  readonly projection: Slot | undefined
+  readonly view: Slot | undefined
+  readonly eye: Slot | undefined
+  readonly ortho: Slot | undefined
+  readonly bindMat: Slot | undefined
+  readonly bindInv: Slot | undefined
+  readonly bones: Slot | undefined
+  readonly batchMats: Slot | undefined
+  readonly batchIds: Slot | undefined
+  readonly batchColors: Slot | undefined
+  readonly shadowed: Slot | undefined
+  readonly exposure: Slot | undefined
   /** Why no draw of this program can be taken, or null. */
   readonly refused: string | null
   units = 0
@@ -145,6 +158,11 @@ class ProgState {
     this.locMv = map.modelViewMatrix?.addr ?? null
     this.locMm = map.modelMatrix?.addr ?? null
     this.locMn = map.normalMatrix?.addr ?? null
+    const by = this.byId
+    this.projection = by.get('projectionMatrix'); this.view = by.get('viewMatrix'); this.eye = by.get('cameraPosition'); this.ortho = by.get('isOrthographic')
+    this.bindMat = by.get('bindMatrix'); this.bindInv = by.get('bindMatrixInverse'); this.bones = by.get('boneTexture')
+    this.batchMats = by.get('batchingTexture'); this.batchIds = by.get('batchingIdTexture'); this.batchColors = by.get('batchingColorTexture')
+    this.shadowed = by.get('receiveShadow'); this.exposure = by.get('toneMappingExposure')
   }
 
   /** forget: the flat memory of the program's values is stale (three drew with it). */
@@ -685,33 +703,31 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
     if (!p.mine) takeForFlat(p)
     const held = p.held
     const first = p.epoch !== epoch
-    const by = p.byId
-    let s: Slot | undefined
     if (first) {
       p.epoch = epoch
-      if ((s = by.get('projectionMatrix'))) send(s, held, camera.projectionMatrix)
-      if ((s = by.get('viewMatrix'))) send(s, held, camera.matrixWorldInverse)
-      if ((s = by.get('cameraPosition'))) send(s, held, _pos.setFromMatrixPosition(camera.matrixWorld))
-      if ((s = by.get('isOrthographic'))) send(s, held, (camera as THREE.OrthographicCamera).isOrthographicCamera === true)
+      if (p.projection !== undefined) send(p.projection, held, camera.projectionMatrix)
+      if (p.view !== undefined) send(p.view, held, camera.matrixWorldInverse)
+      if (p.eye !== undefined) send(p.eye, held, _pos.setFromMatrixPosition(camera.matrixWorld))
+      if (p.ortho !== undefined) send(p.ortho, held, (camera as THREE.OrthographicCamera).isOrthographicCamera === true)
     }
     const skinned = object as THREE.SkinnedMesh
     if (skinned.isSkinnedMesh === true) {
-      if ((s = by.get('bindMatrix'))) send(s, held, skinned.bindMatrix)
-      if ((s = by.get('bindMatrixInverse'))) send(s, held, skinned.bindMatrixInverse)
+      if (p.bindMat !== undefined) send(p.bindMat, held, skinned.bindMatrix)
+      if (p.bindInv !== undefined) send(p.bindInv, held, skinned.bindMatrixInverse)
       if (skinned.skeleton) {
         if (skinned.skeleton.boneTexture === null) skinned.skeleton.computeBoneTexture()
-        if ((s = by.get('boneTexture'))) send(s, held, skinned.skeleton.boneTexture)
+        if (p.bones !== undefined) send(p.bones, held, skinned.skeleton.boneTexture)
       }
     }
     if (batch.isBatchedMesh === true) {
-      if ((s = by.get('batchingTexture'))) send(s, held, batch._matricesTexture)
-      if ((s = by.get('batchingIdTexture'))) send(s, held, batch._indirectTexture)
-      if (batch._colorsTexture !== null && (s = by.get('batchingColorTexture'))) send(s, held, batch._colorsTexture)
+      if (p.batchMats !== undefined) send(p.batchMats, held, batch._matricesTexture)
+      if (p.batchIds !== undefined) send(p.batchIds, held, batch._indirectTexture)
+      if (batch._colorsTexture !== null && p.batchColors !== undefined) send(p.batchColors, held, batch._colorsTexture)
     }
     const refresh = first || switched || material.id !== boundMaterial
     if (refresh || mp.receiveShadow !== object.receiveShadow) {
       mp.receiveShadow = object.receiveShadow
-      if ((s = by.get('receiveShadow'))) send(s, held, object.receiveShadow)
+      if (p.shadowed !== undefined) send(p.shadowed, held, object.receiveShadow)
     }
     const boxes = ms.uniforms
     const std = material as THREE.MeshStandardMaterial
@@ -726,7 +742,7 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
     const again = (material as THREE.ShaderMaterial).isShaderMaterial === true && (material as THREE.ShaderMaterial).uniformsNeedUpdate === true
     if (refresh || again) {
       if (refresh) {
-        if ((s = by.get('toneMappingExposure'))) send(s, held, renderer.toneMappingExposure)
+        if (p.exposure !== undefined) send(p.exposure, held, renderer.toneMappingExposure)
         if (scene !== null && scene.fog && (material as { fog?: boolean }).fog === true) {
           if (fogEpoch !== epoch) fogLook(scene.fog as THREE.Fog & THREE.FogExp2)
           if (ms.fog !== fogNow) { ms.fog = fogNow; internals.materials.refreshFogUniforms(boxes, scene.fog) }
