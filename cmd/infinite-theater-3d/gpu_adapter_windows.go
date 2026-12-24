@@ -10,7 +10,6 @@ package main
 
 import (
 	"fmt"
-	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -51,31 +50,24 @@ type dxgiAdapterDesc1 struct {
 // dxgiAdapters lists the hardware adapters DXGI enumerates (software adapters left out).
 type dxgiAdapters struct{}
 
-// comCall calls slot n of a COM object's vtable with the object as its first argument.
-func comCall(obj uintptr, n int, args ...uintptr) uintptr {
-	vtbl := *(*uintptr)(unsafe.Pointer(obj))
-	fn := *(*uintptr)(unsafe.Pointer(vtbl + uintptr(n)*unsafe.Sizeof(uintptr(0))))
-	r, _, _ := syscall.SyscallN(fn, append([]uintptr{obj}, args...)...)
-	return r
-}
-
 func (dxgiAdapters) adapters() ([]gpuAdapter, error) {
 	if err := procCreateDXGIFactory1.Find(); err != nil {
 		return nil, fmt.Errorf("dxgi.dll: %w", err)
 	}
-	var factory uintptr
-	if hr, _, _ := procCreateDXGIFactory1.Call(uintptr(unsafe.Pointer(&iidIDXGIFactory1)), uintptr(unsafe.Pointer(&factory))); int32(hr) < 0 || factory == 0 {
+	// comCall (folderpick_windows.go) calls a vtable slot with the object first.
+	var factory unsafe.Pointer
+	if hr, _, _ := procCreateDXGIFactory1.Call(uintptr(unsafe.Pointer(&iidIDXGIFactory1)), uintptr(unsafe.Pointer(&factory))); int32(hr) < 0 || factory == nil {
 		return nil, fmt.Errorf("CreateDXGIFactory1: HRESULT 0x%08X", uint32(hr))
 	}
 	defer comCall(factory, vtRelease)
 	var out []gpuAdapter
 	for i := uintptr(0); i < dxgiMaxAdapters; i++ {
-		var adapter uintptr
+		var adapter unsafe.Pointer
 		hr := comCall(factory, vtFactory1EnumAdapters1, i, uintptr(unsafe.Pointer(&adapter)))
 		if uint32(hr) == dxgiErrorNotFound {
 			break
 		}
-		if int32(hr) < 0 || adapter == 0 {
+		if int32(hr) < 0 || adapter == nil {
 			return nil, fmt.Errorf("EnumAdapters1(%d): HRESULT 0x%08X", i, uint32(hr))
 		}
 		var d dxgiAdapterDesc1
