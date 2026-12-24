@@ -79,7 +79,7 @@ export async function buildCoat(outfit: Outfit, m: SpartanArmorManifest, lib: Co
   return buildMaterialsCoat(paintedMaterials(outfit), m, lib)
 }
 
-export async function buildMaterialsCoat(materials: readonly THREE.Material[], m: SpartanArmorManifest, lib: CoatSource): Promise<{ coat: Coat; issues: CoatIssue[] }> {
+export async function buildMaterialsCoat(materials: readonly THREE.Material[], m: Pick<SpartanArmorManifest, 'coating' | 'visor'>, lib: CoatSource): Promise<{ coat: Coat; issues: CoatIssue[] }> {
   const counts = new Map<string, CoatIssue>()
   const note: PaintNote = (kind, what) => {
     const k = `${kind} ${what}`
