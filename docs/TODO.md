@@ -14,6 +14,7 @@ Nobody is assigned as of 2026-12-16. Add a line here when you take an item, remo
 
 ## First person
 
+- First-person rig of a player in the default armor (a bot, a private profile, no sign-in, an unread GameCMS file) drew raw: flat pale, no coating, while third person painted the same gun. Fixed on `fix/fp-rig-paint` (`rigPaint3d.refresh` waited for a dress that never comes; now painted with each list's default style, `armory3d.paintArms`); unseen in the app. Still open: other default-armor players' rig coats are not prepared at load (`rigPreparation3d.players` plans armored players only; the followed one is), so following one later computes and links his paint then.
 - Firing a Hydra tracking rocket fills about half the first-person screen with flame. Whether the game does is not known: ask Jordan or find first-person Hydra footage before calling it a defect.
 - Ammo counter digits on the gun (BR75): ours are a deeper blue than the game's cyan and the numerals have another shape (2026-12-21, seen beside the game still of `reticle.br75-hip`). Cause not looked for.
 - First-person coating masks (`uArmorMask0`, `uArmorMask1`) sample at anisotropy 1 while the same materials' normal maps use 8 (2026-12-21, read from the bound textures, BR75). Whether it is visible is not tested.
