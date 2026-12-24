@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { drawOverviewSource } from '../features/match-replay/scene3d/drawThread/drawOverviewSource'
 import { MINIMAP_SPAN_U } from '../features/match-replay/scene3d/minimapLogic'
-import { nameLeft, OverviewMap, overviewFrame, overviewPoint, overviewScale, pickPlayer } from './OverviewMap'
+import { nameLeft, OverviewMap, overviewFrame, overviewPoint, overviewScale, pickPlayer, placeNames } from './OverviewMap'
 
 // An image of a 100 u walked area plus the minimap's room, 1024 px, centered at (10, -20).
 const side = 100 + MINIMAP_SPAN_U * Math.SQRT2
@@ -12,10 +12,10 @@ const image = { px: 1024, center: [10, -20] as [number, number], side }
 
 describe('pickPlayer', () => {
   const marks = [
-    { xuid: 'a', x: 100, y: 100, nameX: 121, nameW: 80 },
-    { xuid: 'b', x: 120, y: 100, nameX: 141, nameW: 60 },
-    { xuid: 'c', x: 500, y: 500, nameX: 521, nameW: 60 },
-    { xuid: 'd', x: 900, y: 300, nameX: 819, nameW: 60 },
+    { xuid: 'a', x: 100, y: 100, nameX: 121, nameY: 100, nameW: 80 },
+    { xuid: 'b', x: 120, y: 100, nameX: 141, nameY: 100, nameW: 60 },
+    { xuid: 'c', x: 500, y: 500, nameX: 521, nameY: 500, nameW: 60 },
+    { xuid: 'd', x: 900, y: 300, nameX: 819, nameY: 300, nameW: 60 },
   ]
 
   it('takes the nearest disc under the point, with some slop', () => {
@@ -27,11 +27,50 @@ describe('pickPlayer', () => {
     expect(pickPlayer(marks, 560, 505)).toBe('c')
     expect(pickPlayer(marks, 830, 305)).toBe('d')
   })
+  it('takes the player whose name is clicked, though another stands nearer', () => {
+    const close = [{ xuid: 'a', x: 100, y: 100, nameX: 121, nameY: 100, nameW: 80 }, { xuid: 'b', x: 103, y: 100, nameX: 124, nameY: 72, nameW: 80 }]
+    expect([pickPlayer(close, 150, 100), pickPlayer(close, 150, 72)]).toEqual(['a', 'b'])
+  })
   it('takes nothing off the players, and less around a smaller disc', () => {
     expect(pickPlayer(marks, 300, 300)).toBeNull()
     expect(pickPlayer(marks, 500, 540)).toBeNull()
     expect(pickPlayer(marks, 500, 521, 0.55)).toBeNull()
     expect(pickPlayer([], 0, 0)).toBeNull()
+  })
+})
+
+describe('placeNames', () => {
+  // A meter is about a third of a unit: a few px on the map, so the two discs all but share one place.
+  const close = [{ xuid: 'a', x: 500, y: 500, nameW: 90 }, { xuid: 'b', x: 503, y: 501, nameW: 120 }]
+  const clash = (players: typeof close, names: ReturnType<typeof placeNames>) => players.flatMap((p, i) => players.slice(i + 1).filter((q) => {
+    const a = names.get(p.xuid)!, b = names.get(q.xuid)!
+    return a.x < b.x + q.nameW && b.x < a.x + p.nameW && Math.abs(a.y - b.y) < 24
+  }))
+
+  it('puts the names of two players a meter apart on either side of them', () => {
+    const names = placeNames(close, 1000, 1000, 1)
+    expect(names.get('a')).toMatchObject({ x: 521, y: 500 })
+    expect(names.get('b')).toMatchObject({ x: 503 - 21 - 120, y: 501 })
+    expect(clash(close, names)).toEqual([])
+  })
+  it('leaves a player alone where he always was, and keeps eight on one spot readable, in the corner too', () => {
+    expect(placeNames(close.slice(0, 1), 1000, 1000, 1).get('a')).toMatchObject({ x: 521, y: 500 })
+    for (const [x, y] of [[500, 500], [970, 40]]) {
+      const all = Array.from({ length: 8 }, (_, i) => ({ xuid: `p${i}`, x: x! + i, y: y!, nameW: 100 }))
+      const names = placeNames(all, 1000, 1000, 1)
+      expect(clash(all, names)).toEqual([])
+      for (const n of names.values()) expect(n.x >= 0 && n.x + 100 <= 1000 && n.y >= 12 && n.y <= 988).toBe(true)
+    }
+  })
+  it('a name keeps its place until there is clear room in its first one', () => {
+    const at = (dx: number, was?: ReadonlyMap<string, number>) => placeNames([close[0]!, { ...close[1]!, x: 500 + dx }], 1000, 1000, 1, was).get('b')!
+    const above = at(50)
+    expect(above.y).toBeLessThan(500)
+    const was = new Map([['b', above.spot]])
+    // The other name ends at 611: 95 to the right, this one only just clears it.
+    expect(at(95).spot).toBe(0)
+    expect(at(95, was).spot).toBe(above.spot)
+    expect(at(110, was).spot).toBe(0)
   })
 })
 

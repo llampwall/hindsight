@@ -25,6 +25,9 @@ const MARGIN = 28
 const DISC = 13
 const NAME_PX = 24
 const NAME_GAP = 8
+/** The height a name takes, and the step between two rows of names. */
+const NAME_H = 26
+const NAME_ROW = 28
 /** How far outside the disc a click still takes it. */
 const PICK_SLOP = 10
 const BACKGROUND = '#05080d'
@@ -68,12 +71,13 @@ export function overviewPoint(f: OverviewFrame, x: number, z: number): [number, 
   return [f.box.x + f.box.side / 2 + (x - f.center[0]) * k, f.box.y + f.box.side / 2 + (z - f.center[1]) * k]
 }
 
-/** A player as drawn (box px): the disc's center, and the name's left edge and width. */
+/** A player as drawn (box px): the disc's center, and the name's left edge, middle and width. */
 export interface OverviewMark {
   xuid: string
   x: number
   y: number
   nameX: number
+  nameY: number
   nameW: number
 }
 
@@ -84,15 +88,55 @@ export function nameLeft(x: number, nameW: number, w: number, scale: number): nu
   return x + off + nameW > w && left >= 0 ? left : x + off
 }
 
-/** pickPlayer — the player under a point: on the disc (and a little around it) or the name; the nearest disc wins. */
+/** The places a name may take beside its disc, the best first: right or left of it, then a row up, a row down, and on. */
+const NAME_SPOTS = [0, ...Array.from({ length: 8 }, (_, i) => [-1 - i, 1 + i]).flat()].flatMap((row) => [{ row, left: false }, { row, left: true }])
+
+/**
+ * placeNames — where each name goes so that none covers another: the first free place beside its
+ * disc, clear of the names already placed, of the other discs and of the box's edge. Earlier in the
+ * list chooses first. With no place free of discs, a name may cross one (names are drawn over the
+ * discs). `was` is each player's last place: he keeps it while his first choice is only just free,
+ * so names do not jump from side to side as two players walk together.
+ */
+export function placeNames(players: readonly { xuid: string; x: number; y: number; nameW: number }[], w: number, h: number, scale: number, was?: ReadonlyMap<string, number>): Map<string, { x: number; y: number; spot: number }> {
+  const off = (DISC + NAME_GAP) * scale
+  const half = (NAME_H * scale) / 2
+  const out = new Map<string, { x: number; y: number; spot: number }>()
+  const taken: { x: number; y: number; w: number }[] = []
+  for (const p of players) {
+    const at = (spot: number) => {
+      const { row, left } = NAME_SPOTS[spot]!
+      return { x: left ? p.x - off - p.nameW : p.x + off, y: p.y + row * NAME_ROW * scale }
+    }
+    const free = (spot: number, discs: boolean, room = 0) => {
+      const { x, y } = at(spot)
+      const right = x + p.nameW
+      if (x < 0 || right > w || y - half < 0 || y + half > h) return false
+      if (taken.some((t) => x < t.x + t.w + room && right > t.x - room && Math.abs(y - t.y) < 2 * half + room)) return false
+      return !discs || !players.some((o) => o !== p && Math.hypot(o.x - Math.max(x, Math.min(right, o.x)), o.y - Math.max(y - half, Math.min(y + half, o.y))) < DISC * scale + room)
+    }
+    const last = was?.get(p.xuid) ?? 0
+    const all = NAME_SPOTS.map((_, i) => i)
+    const spot = last !== 0 && free(last, true) && !free(0, true, NAME_GAP * scale) ? last
+      : all.find((i) => free(i, true)) ?? all.find((i) => free(i, false)) ?? -1
+    const place = spot < 0 ? { x: nameLeft(p.x, p.nameW, w, scale), y: p.y } : at(spot)
+    out.set(p.xuid, { ...place, spot: Math.max(0, spot) })
+    taken.push({ ...place, w: p.nameW })
+  }
+  return out
+}
+
+/** pickPlayer — the player under a point: on his name, else on his disc and a little around it, the nearest. */
 export function pickPlayer(marks: readonly OverviewMark[], x: number, y: number, scale = 1): string | null {
   let best: string | null = null
   let bestD = Infinity
   for (const m of marks) {
+    const onName = x >= m.nameX - 4 && x <= m.nameX + m.nameW + 4
+    const row = Math.abs(y - m.nameY)
+    // On the letters: that player, whoever's disc is near.
+    if (onName && row <= (NAME_H / 2) * scale) return m.xuid
     const d = Math.hypot(x - m.x, y - m.y)
-    const onDisc = d <= (DISC + PICK_SLOP) * scale
-    const onName = x >= m.nameX - 4 && x <= m.nameX + m.nameW + 4 && Math.abs(y - m.y) <= 16 * scale
-    if ((onDisc || onName) && d < bestD) { best = m.xuid; bestD = d }
+    if ((d <= (DISC + PICK_SLOP) * scale || (onName && row <= 16 * scale)) && d < bestD) { best = m.xuid; bestD = d }
   }
   return best
 }
@@ -159,6 +203,8 @@ export function OverviewMap(props: OverviewMapProps) {
     const ground = document.createElement('canvas')
     let groundOf = ''
     let last = ''
+    /** Each player's name place, last time drawn (`placeNames`). */
+    let spots = new Map<string, number>()
     let live = true
     let raf = 0
     // Names drawn before the page's face loaded are drawn again in it.
@@ -213,8 +259,12 @@ export function OverviewMap(props: OverviewMapProps) {
       ctx.font = `700 condensed ${NAME_PX * scale}px ${getComputedStyle(canvas).fontFamily || 'sans-serif'}`
       ctx.textBaseline = 'middle'
       ctx.lineJoin = 'round'
-      for (const p of shown) {
-        const [x, y] = overviewPoint(frame, p.x, p.z)
+      const placed = shown.map((p) => { const [x, y] = overviewPoint(frame, p.x, p.z); return { ...p, x, y, nameW: ctx.measureText(p.name).width } })
+      // The followed player's name chooses first, then the others in an order that does not change.
+      const names = placeNames([...placed].sort((a, b) => Number(b.mine) - Number(a.mine) || (a.xuid < b.xuid ? -1 : 1)), w, h, scale, spots)
+      spots = new Map([...names].map(([xuid, n]) => [xuid, n.spot]))
+      for (const p of placed) {
+        const { x, y } = p
         // Facing: a wedge out of the disc, then the disc over its base.
         const [dx, dy] = dirOf(p.heading)
         ctx.beginPath()
@@ -231,14 +281,16 @@ export function OverviewMap(props: OverviewMapProps) {
         ctx.lineWidth = (p.mine ? 5 : 2.5) * scale
         ctx.strokeStyle = p.mine ? '#ffffff' : OUTLINE
         ctx.stroke()
-        const nameW = ctx.measureText(p.name).width
-        const nameX = nameLeft(x, nameW, w, scale)
+      }
+      // The names over every disc, each in a place of its own.
+      for (const p of placed) {
+        const { x: nameX, y: nameY } = names.get(p.xuid)!
         ctx.lineWidth = 5 * scale
         ctx.strokeStyle = OUTLINE
-        ctx.strokeText(p.name, nameX, y)
+        ctx.strokeText(p.name, nameX, nameY)
         ctx.fillStyle = '#ffffff'
-        ctx.fillText(p.name, nameX, y)
-        marks.push({ xuid: p.xuid, x, y, nameX, nameW })
+        ctx.fillText(p.name, nameX, nameY)
+        marks.push({ xuid: p.xuid, x: p.x, y: p.y, nameX, nameY, nameW: p.nameW })
       }
     }
     raf = requestFrame(draw)
