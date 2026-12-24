@@ -51,9 +51,10 @@ describe('usePictureWindow', () => {
 
   function open() {
     vi.useFakeTimers()
+    const heard = new EventTarget()
     const popup = {
       document: document.implementation.createHTMLDocument('popup'), closed: false, innerWidth: 1920, innerHeight: 1080,
-      devicePixelRatio: 1, screenX: 40, screenY: 60, addEventListener: vi.fn(), removeEventListener: vi.fn(),
+      devicePixelRatio: 1, screenX: 40, screenY: 60, addEventListener: heard.addEventListener.bind(heard), removeEventListener: heard.removeEventListener.bind(heard),
       requestAnimationFrame: () => 1, cancelAnimationFrame: () => {}, close() { this.closed = true },
     }
     vi.stubGlobal('open', vi.fn(() => popup))
@@ -63,7 +64,7 @@ describe('usePictureWindow', () => {
     const style = host.style.cssText
     const hook = renderHook(() => usePictureWindow(host, () => slot))
     act(() => hook.result.current.toggle())
-    return { popup, slot, host, style, hook }
+    return { popup, heard, slot, host, style, hook }
   }
 
   it('moves the picture into its window, and back with its own style on the second press', () => {
@@ -89,6 +90,39 @@ describe('usePictureWindow', () => {
     const { popup, hook } = open()
     hook.unmount()
     expect(popup.closed).toBe(true)
+  })
+  it("gives the picture window's keys to the page while it is open, and not after", () => {
+    const { heard, hook } = open()
+    const keys: string[] = []
+    const hear = (e: Event) => { keys.push(`${e.type} ${(e as KeyboardEvent).code ?? ''}`); if ((e as KeyboardEvent).code === 'Space') e.preventDefault() }
+    const types = ['keydown', 'keyup', 'blur']
+    types.forEach((t) => window.addEventListener(t, hear))
+    const press = (type: string, code: string, key: string) => { const e = new KeyboardEvent(type, { code, key, cancelable: true }); heard.dispatchEvent(e); return e.defaultPrevented }
+    expect(press('keydown', 'Space', ' ')).toBe(true) // the page took it
+    expect(press('keydown', 'KeyW', 'w')).toBe(false)
+    press('keyup', 'KeyW', 'w')
+    heard.dispatchEvent(new Event('blur'))
+    expect(keys).toEqual(['keydown Space', 'keydown KeyW', 'keyup KeyW', 'blur '])
+    act(() => hook.result.current.toggle())
+    keys.length = 0
+    press('keydown', 'Space', ' ')
+    expect(keys).toEqual([])
+    types.forEach((t) => window.removeEventListener(t, hear))
+  })
+  it('F and Escape are its own full screen', async () => {
+    const { heard } = open()
+    const full = vi.fn((on: boolean) => Promise.resolve(on))
+    vi.stubGlobal('it3dOutputFullscreen', full)
+    const page = vi.fn()
+    window.addEventListener('keydown', page)
+    const press = async (key: string) => { heard.dispatchEvent(new KeyboardEvent('keydown', { key, cancelable: true })); await Promise.resolve(); await Promise.resolve() }
+    await press('f')
+    await press('Escape')
+    expect(full.mock.calls).toEqual([[true], [false]])
+    expect(page).not.toHaveBeenCalled()
+    await press('Escape') // not full screen: the page's own Escape
+    expect(page).toHaveBeenCalledTimes(1)
+    window.removeEventListener('keydown', page)
   })
   it('stays put when no window opens', () => {
     vi.stubGlobal('open', vi.fn(() => null))

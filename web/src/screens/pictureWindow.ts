@@ -17,6 +17,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { isTypingTarget } from '../features/match-replay/hooks/useReplayShortcuts'
 import { refreshFrameWindow, setFrameWindow } from '../lib/frameClock'
 
 /** The window.open target the app shell hosts as the picture window (its native name). */
@@ -107,6 +108,23 @@ function rememberPlace(win: Window): void {
   } catch { /* the place is a convenience */ }
 }
 
+/**
+ * relayKey — a key pressed or released in the picture window, given to this page as if it had the
+ * focus: every key listener of the page hears it (the shortcuts, the scoreboard's Tab, the free
+ * camera, the draw thread's), and a key the page takes does nothing else in the picture window.
+ */
+function relayKey(e: KeyboardEvent): void {
+  if (e.defaultPrevented || isTypingTarget(e.target)) return
+  const { key, code, location, repeat, ctrlKey, shiftKey, altKey, metaKey } = e
+  const copy = new KeyboardEvent(e.type, { key, code, location, repeat, ctrlKey, shiftKey, altKey, metaKey, bubbles: true, cancelable: true })
+  if (!document.body.dispatchEvent(copy)) e.preventDefault()
+}
+
+/** relayBlur — the picture window lost the focus: a key held there is let go here too. */
+function relayBlur(): void {
+  window.dispatchEvent(new Event('blur'))
+}
+
 export interface PictureWindow {
   /** The picture is in its own window. */
   open: boolean
@@ -118,7 +136,8 @@ export interface PictureWindow {
  * usePictureWindow — the picture window for `host` (the picture's host element). `home` is where
  * the host goes back to (the layout's picture slot). Closing the window, by its own X or by
  * `toggle`, brings the picture back; so does leaving the match. In the app, a double-click in the
- * window puts it full screen and back, and Escape leaves full screen.
+ * window (or F) puts it full screen and back, and Escape leaves full screen. Every other key does
+ * there what it does in this window (`relayKey`).
  */
 export function usePictureWindow(host: HTMLElement, home: () => HTMLElement | null): PictureWindow {
   const [win, setWin] = useState<Window | null>(null)
@@ -145,7 +164,16 @@ export function usePictureWindow(host: HTMLElement, home: () => HTMLElement | nu
       const bind = window.it3dOutputFullscreen
       if (bind) void Promise.resolve(bind(on)).then((now) => { full = !!now }, () => {})
     }
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && full) setFullscreen(false) }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && full) { e.preventDefault(); return setFullscreen(false) }
+      // F is this window's own full screen: a key pressed here may not put the other one full screen.
+      if (e.key.toLowerCase() === 'f' && !e.ctrlKey && !e.metaKey && !e.altKey && !isTypingTarget(e.target)) {
+        e.preventDefault()
+        if (!e.repeat) setFullscreen(!full)
+        return
+      }
+      relayKey(e)
+    }
     const onDbl = () => setFullscreen(!full)
     const pin = () => {
       if (win.closed || host.parentElement !== win.document?.body) return
@@ -164,7 +192,9 @@ export function usePictureWindow(host: HTMLElement, home: () => HTMLElement | nu
         win.addEventListener('pagehide', bringHome)
         // Minimized, it gives no frames: the clock moves to this window until it is shown again.
         doc.addEventListener('visibilitychange', refreshFrameWindow)
-        doc.addEventListener('keydown', onKey)
+        win.addEventListener('keydown', onKey)
+        win.addEventListener('keyup', relayKey)
+        win.addEventListener('blur', relayBlur)
         doc.addEventListener('dblclick', onDbl)
         win.addEventListener('resize', pin)
       }
@@ -189,7 +219,14 @@ export function usePictureWindow(host: HTMLElement, home: () => HTMLElement | nu
       clearInterval(timer)
       frames.forEach(clearTimeout)
       window.removeEventListener('pagehide', onLeave)
-      try { win.removeEventListener('resize', pin) } catch { /* a closed window */ }
+      try {
+        win.removeEventListener('resize', pin)
+        win.removeEventListener('keydown', onKey)
+        win.removeEventListener('keyup', relayKey)
+        win.removeEventListener('blur', relayBlur)
+      } catch { /* a closed window */ }
+      // A key still held there was let go nowhere: its window is gone.
+      relayBlur()
       setFrameWindow(null)
       stop?.()
       rememberPlace(win)

@@ -856,7 +856,7 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
           <div ref={pictureSlot} className="absolute inset-0" />
           {pictureWindow.open && (
             <div data-testid="picture-out-slot" className="absolute inset-0">
-              <OverviewMap source={overview} colorOf={identity.colorOfXuid} nameOf={cameraNameOfXuid} followed={viewpoint} onPick={watchFromOverview} />
+              <OverviewMap source={overview} colorOf={identity.colorOfXuid} nameOf={cameraNameOfXuid} followed={camera.followed} onPick={watchFromOverview} />
             </div>
           )}
           {/* The picture is rendered once, into a host element of its own: moving that element to the
