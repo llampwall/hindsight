@@ -94,7 +94,7 @@ func alphaOnly(im *image.NRGBA) *image.Alpha {
 	out := image.NewAlpha(r)
 	for y := r.Min.Y; y < r.Max.Y; y++ {
 		for x := r.Min.X; x < r.Max.X; x++ {
-			out.SetAlpha(x, y, im.AlphaAt(x, y))
+			out.Pix[out.PixOffset(x, y)] = im.Pix[im.PixOffset(x, y)+3]
 		}
 	}
 	return out
