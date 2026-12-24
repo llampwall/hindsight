@@ -558,12 +558,59 @@ func buildCornerLayout(ix *tagIndex, extract func(uint32) ([]byte, error)) (Corn
 		n, _ := count(uint32(id))
 		return n
 	}
-	return buildCornerRecord(solveCornerWith(tree, screens, size, count), frames, images)
+	return buildCornerRecord(solveCornerWith(tree, screens, size, count, cornerFonts(ix)), frames, images)
 }
 
-// solveCornerWith is the corner's solver over a read tree; count is a bitmap's image count (nil:
-// unknown).
-func solveCornerWith(tree himap.CuiTree, screens map[uint32]himap.CuiScreen, size func(uint32, int) (float64, float64, bool), count func(uint32) (int, bool)) cornerSolver {
+// cornerFonts indexes the install's font tags by the typeface string id a CUI text names (the
+// face's full name lower-cased, spaces as underscores; the Library's `cui -layout` reader), for a
+// text that resizes to its string: the reserve's pickup spacer `@6eef23` sets the reserve group's
+// width (Library hud-layout.md 4.5). Faces are read on first use.
+func cornerFonts(ix *tagIndex) func(uint32) (*himap.CuiLayoutFont, bool) {
+	var byID map[uint32][]byte
+	cache := map[uint32]*himap.CuiLayoutFont{}
+	return func(face uint32) (*himap.CuiLayoutFont, bool) {
+		if byID == nil {
+			byID = map[uint32][]byte{}
+			for _, r := range ix.byGroup["font"] {
+				blob, err := firstResourceBlob(ix, r)
+				if err != nil {
+					continue
+				}
+				raw, err := fontFromResource(blob)
+				if err != nil {
+					continue
+				}
+				name := himap.CuiFontFaceName(raw)
+				if name == "" {
+					continue
+				}
+				key := himap.CuiID(strings.ReplaceAll(strings.ToLower(name), " ", "_"))
+				if _, dup := byID[key]; !dup {
+					byID[key] = raw
+				}
+			}
+		}
+		if f, ok := cache[face]; ok {
+			return f, f != nil
+		}
+		raw, ok := byID[face]
+		if !ok {
+			cache[face] = nil
+			return nil, false
+		}
+		f, err := himap.ParseCuiLayoutFont(raw)
+		if err != nil {
+			f = nil
+		}
+		cache[face] = f
+		return f, f != nil
+	}
+}
+
+// solveCornerWith is the corner's solver over a read tree; count is a bitmap's image count and
+// font a typeface's metrics (either nil: unknown).
+func solveCornerWith(tree himap.CuiTree, screens map[uint32]himap.CuiScreen, size func(uint32, int) (float64, float64, bool),
+	count func(uint32) (int, bool), font func(uint32) (*himap.CuiLayoutFont, bool)) cornerSolver {
 	return func(o cornerSolve) (cornerFlat, error) {
 		items, texts, sets := o.items, o.texts, o.sets
 		if items == nil {
@@ -576,7 +623,7 @@ func solveCornerWith(tree himap.CuiTree, screens map[uint32]himap.CuiScreen, siz
 			sets = cornerSets
 		}
 		l, err := himap.SolveCuiLayout(tree, screens, himap.CuiLayoutOptions{CanvasW: 3840, CanvasH: 2160,
-			States: o.states, Sets: sets, Sprites: o.sprites, Items: items, Texts: texts, BitmapSize: size, BitmapCount: count})
+			States: o.states, Sets: sets, Sprites: o.sprites, Items: items, Texts: texts, BitmapSize: size, BitmapCount: count, Font: font})
 		if err != nil {
 			return cornerFlat{}, err
 		}

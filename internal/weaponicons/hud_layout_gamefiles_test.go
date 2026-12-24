@@ -50,7 +50,7 @@ func TestCornerLayoutFromGame(t *testing.T) {
 	for _, q := range cornerIconQuads {
 		sprites = append(sprites, fmt.Sprintf("%s=%08x:2", q, cornerIconFill))
 	}
-	f, err := solveCornerWith(tree, screens, size, nil)(cornerSolve{states: []string{stateSlotActive}, sprites: sprites})
+	f, err := solveCornerWith(tree, screens, size, nil, nil)(cornerSolve{states: []string{stateSlotActive}, sprites: sprites})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +197,7 @@ func TestCornerDigitsFromGame(t *testing.T) {
 		bw, bh, err := bitmapSizeOf(r.ix, id)
 		return float64(bw), float64(bh), err == nil
 	}
-	solve := solveCornerWith(tree, screens, size, nil)
+	solve := solveCornerWith(tree, screens, size, nil, cornerFonts(r.ix))
 	a, err := solve(ammoSolve("15", "45"))
 	if err != nil {
 		t.Fatal(err)
