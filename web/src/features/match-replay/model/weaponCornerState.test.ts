@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it } from 'vitest'
-import type { ReticlePrim } from './reticleScreens'
+import { boostTexels, cuiVertexColor, modulateTexels, type ReticlePrim } from './reticleScreens'
 import type { CornerLayout } from './weaponCornerLayout'
 import { type CornerSkip, cornerArtNeeded, cornerLiveKey, cornerPrims, cornerStateRects, cornerStaticKey, stateEntered, weaponCornerState, type CornerHudReading } from './weaponCornerState'
 import { cornerLayout, cornerState } from './weaponCornerState.fixture'
@@ -386,5 +386,42 @@ describe('cornerPrims: the two-tone quads as the record sets them', () => {
   it('an unset meter is 1', () => {
     const glass = twoTones(cornerState(), /^dd5dbc0a$/).find((q) => !q.additive)
     expect(glass?.twoTone?.meter).toBe(1)
+  })
+})
+
+describe('cornerPrims: the HUD Opacity (the canvas container @89d7bc binds hudopacity)', () => {
+  const srgb = (v: number) => (v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055)
+  // What the painter writes for a white, opaque texel of a non-additive quad (`paintReticleScreen`):
+  // the ink sRGB-decoded as the vertex program does, modulated on the canvas (`tintedImage`), then a
+  // col.a over 1 brightened in linear light and saturated (`boostedImage`).
+  const shown = (q: Extract<ReticlePrim, { kind: 'image' }>): number[] => {
+    const ink = cuiVertexColor(q.rgba)
+    const texel = new Uint8ClampedArray([255, 255, 255, 255])
+    modulateTexels(texel, [srgb(ink[0]), srgb(ink[1]), srgb(ink[2])])
+    if (q.rgba[3] <= 1) return [...texel.slice(0, 3)]
+    const out = new Uint8ClampedArray(4)
+    boostTexels(texel, q.rgba[3], false, out)
+    return [...out.slice(0, 3)]
+  }
+  const magazine = (hudOpacity: number) => {
+    const q = cornerPrims(layout, cornerState({ hudOpacity }), 'live').prims.find((p) => p.kind === 'image' && p.bitmap === '704476dd#1')
+    if (q?.kind !== 'image') throw new Error('no magazine digit drawn')
+    return q
+  }
+
+  // Library cui-colors-linear.md "Against the capture": (0.754, 0.881, 1) at 1.1 shows #c8ebff at H 1
+  // and saturates to white at H 2 (`cui 869eb7e0 -ink -hud-opacity=2`).
+  it('the magazine digits show #c8ebff at HUD Opacity 100 and white at 200', () => {
+    const at100 = magazine(100), at200 = magazine(200)
+    expect(at100.rgba[3]).toBeCloseTo(1.1, 5)
+    expect(at200.rgba[3]).toBeCloseTo(2.2, 5)
+    shown(at100).forEach((v, i) => expect(Math.abs(v - [200, 235, 255][i])).toBeLessThanOrEqual(1))
+    expect(shown(at200)).toEqual([255, 255, 255])
+  })
+
+  it('the held fill @3c4b57 draws at its running opacity times the factor above 1', () => {
+    const fill = (hudOpacity: number) => cornerPrims(layout, cornerState({ hudOpacity }), 'static').prims.find((q) => q.kind === 'image' && q.bitmap === 'e39747c8#2' && q.twoTone?.left[3] === 1)
+    expect(fill(100)?.rgba[3]).toBeCloseTo(0.55, 5)
+    expect(fill(200)?.rgba[3]).toBeCloseTo(1.1, 5)
   })
 })

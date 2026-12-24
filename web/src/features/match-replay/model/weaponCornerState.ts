@@ -17,6 +17,7 @@
 import { ammoText } from './batteryGauge'
 import type { EquipmentSlot } from './equipmentSlotHud'
 import type { HudAmmo, HudGrenade } from './hud3d_logic'
+import { hudOpacityAbove } from './hudOpacity'
 import { defaultReal, expandTokens, formatNumber, linePrims, polygonPrims, quadAlpha, TYPEFACES, type Argb, type Mat, type ReticlePrim, type SpecBind, type SpecNode, type TextFace } from './reticleScreens'
 import { type CornerLayout, type CornerRect, type CornerSlotKey, type CornerState, type CornerWidget, cornerDigits, cornerRects, cornerCase } from './weaponCornerLayout'
 
@@ -438,7 +439,14 @@ export function cornerPrims(layout: CornerLayout, s: WeaponCornerState, layer: C
     // The slot case's own opacity after its states (the stowed slot's 0.75 root, its fill at 1); an
     // ability slot's entered state's (the empty slot's root at 0.7).
     const own = slotCase?.opacity[id] ?? stateReal(w, ctx, 'prop_opacity') ?? w.opacity ?? real('prop_opacity')
-    const op = up.op * Math.max(0, own)
+    // The HUD Opacity: the HUD canvas container `@89d7bc` (e84a6b22) binds `hudopacity` to its opacity
+    // (the record's binds; hudOpacity.ts, CONFIRMED). The HUD group's alpha (the 3D slot's gain) takes
+    // the factor's part up to 1, so the part above 1 (`hudOpacityAbove`) multiplies down here,
+    // unclamped: at the menu's maximum (200) every quad draws at twice its running opacity, which the
+    // quad program turns into brightness (`quadAlpha`; Library cui-colors-linear.md: the magazine
+    // digits saturate to white at H 2).
+    const hud = bindOf(w, 'prop_opacity')?.source === 'hudopacity' ? hudOpacityAbove(s.hudOpacity) : 1
+    const op = up.op * Math.max(0, own) * hud
     // A state's trigger reads its own instance's data context (the slot root `@d39bf8` sits above the
     // cradle root that names the widget context).
     const t = stateColor(w, slotCtx(w.instance) ?? ctx, 'prop_tint_color') ?? n?.c?.prop_tint_color ?? [1, 1, 1, 1]
