@@ -175,7 +175,7 @@ export function sprintAt(doc: ReplayDocumentReady, xuid: string, frame: number):
  * the reticle's intro (`RETICLE_IN_ANIMATION`) plays over it. Undefined outside a life.
  */
 export function drawnAt(doc: ReplayDocumentReady, xuid: string, frame: number): { ageMs: number } | undefined {
-  const life = doc.tracks.find((t) => t.xuid === xuid && isAliveAt(t, frame))
+  const life = doc.tracks?.find((t) => t.xuid === xuid && isAliveAt(t, frame))
   if (!life) return undefined
   const change = handChangeAt(doc, life.slot, Math.floor(frame))
   const from = Math.max(trackWindow(life).start, change ?? -Infinity)
@@ -184,7 +184,7 @@ export function drawnAt(doc: ReplayDocumentReady, xuid: string, frame: number): 
 
 /** lifeSlotAt: the slot of the one life of `xuid` whose window covers `frame` (`sprintAt` says why). */
 function lifeSlotAt(doc: ReplayDocumentReady, xuid: string, frame: number): number | undefined {
-  return doc.tracks.find((t) => t.xuid === xuid && isAliveAt(t, frame))?.slot
+  return doc.tracks?.find((t) => t.xuid === xuid && isAliveAt(t, frame))?.slot
 }
 
 /**
@@ -297,7 +297,7 @@ export function aimHudAt(doc: ReplayDocumentReady, xuid: string, frame: number, 
   // are divided by the zoom divisor (`reticleCones`, `coneZoomAt`).
   const weapon = reticleScreenOf(labelKey ?? undefined)?.weapon
   const bloom = bloomFractionAt(doc, xuid, frame, weaponId, weapon)
-  const life = doc.tracks.find((t) => t.xuid === xuid && isAliveAt(t, frame))
+  const life = doc.tracks?.find((t) => t.xuid === xuid && isAliveAt(t, frame))
   const lifeStartMs = life ? frameToMs(trackWindow(life).start, doc) : undefined
   const canShoot = life && lifeStartMs !== undefined ? canShootAt(doc, life.slot, frameToMs(frame, doc), lifeStartMs) : undefined
   return { zoom, gameScope, reticleShown: true, sprint: sprintAt(doc, xuid, frame), alt: altModeAt(doc, xuid, frame, labelKey), canShoot, drawn: drawnAt(doc, xuid, frame), bloom, vfovRad: (verticalFovOf(gameFovDeg) * Math.PI) / 180, coneZoom: coneZoomAt(weapon, zoom, gameFovDeg) }
