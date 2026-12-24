@@ -35,5 +35,5 @@ func TestHudSetForPaint(t *testing.T) {
 		t.Fatalf("hud fonts: %v", err)
 	}
 	abs, _ := filepath.Abs(out)
-	t.Logf("HUD set at %s: %d files (%d bytes), fonts %d of %d", abs, n, bytes, fw, ft)
+	t.Logf("HUD set at %s: %d files (%d bytes), fonts %d (%d bytes)", abs, n, bytes, fw, ft)
 }

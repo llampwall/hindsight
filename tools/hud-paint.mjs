@@ -98,7 +98,7 @@ Size and look:
   --scale <px per unit>      pixels per HUD canvas unit (overrides --at; the canvas is 3840 x 2160)
   --warped                   corner only: bent through the game's HUD warp (the app's exact CPU warp)
                              onto the view, cropped to the look crop 520x240 at (1400,840) of 1920x1080
-  --crop x,y,w,h             crop of the view (reticle default: 480x480 around the center)
+  --crop x,y,w,h             crop of the view (reticle default: 160x160 around the center)
   --bg <#rrggbb|checker|file.jpg>  backdrop for the composite [#202020]
   --zoom <n>                 nearest-neighbour enlargement of every written PNG [1]
   --out <file.png>           the composite [web/test-output/hud-paint/<screen>.png]
@@ -117,10 +117,13 @@ Data:
                              [web/test-output/hud-set, else the committed corner sample record only:
                              image quads then draw as labelled outline boxes, marked NO ATLAS]
 
-Write a HUD set and paint on a build machine that has the game files, then fetch the PNGs:
-  allmind fleet run <repo path> <branch> --npm web --fetch web/test-output/hud-paint/corner-A.png ^
+Write a HUD set and paint on a build machine that has the game files (commit first), fetch the PNGs
+back and read them (<run-on-build-machine> is whatever runs a committed branch there, npm ci in web/,
+and fetches files back; docs/hud-paint.md):
+  <run-on-build-machine> <branch> --fetch web/test-output/hud-paint/corner-A-warped.png ^
     cmd /d /c "go test -tags gamefiles ./internal/weaponicons -run TestHudSetForPaint -count=1 && ^
-    node tools/hud-paint.mjs --corner --corner-state A --warped --layers --widgets --out web/test-output/hud-paint/corner-A.png"
+    node tools/hud-paint.mjs --corner --corner-state A --warped --layers --widgets --out web/test-output/hud-paint/corner-A-warped.png"
+The HUD set stays in web/test-output/hud-set: later paints on that machine skip the go test.
 `
 
 // ---- arguments ------------------------------------------------------------------------------------
@@ -355,7 +358,7 @@ function paintReticle({ rs, aim, opacity, fov, W, H, kView, art, served }) {
   const scopeMag = st.mag !== undefined ? Number(st.mag) : screen?.weapon.magazine ?? null
   const scope = level > 0 ? aim.gameScopeAt(key, zoom, scopeMag) : null
   if (level > 0 && !scope) console.warn(`hud-paint: ${key} has no sight screen for level ${level}`)
-  const crop = args.crop ?? (scope ? [0, 0, W, H] : [Math.round(W / 2 - 240), Math.round(H / 2 - 240), 480, 480])
+  const crop = args.crop ?? (scope ? [0, 0, W, H] : [Math.round(W / 2 - 80), Math.round(H / 2 - 80), 160, 160])
   const [x0, y0, cw, ch] = crop
   const cx = W / 2 - x0, cy = H / 2 - y0
   const cover = createCanvas(cw, ch), light = createCanvas(cw, ch)
@@ -516,7 +519,7 @@ function listPrims(out, group, prims, map, art, label = () => '') {
     const box = b ? `${Math.round(b[0])},${Math.round(b[1])} ${Math.round(b[2] - b[0])}x${Math.round(b[3] - b[1])}` : '-'
     const blend = p.additive ? 'add(light)' : p.multiply ? 'multiply' : 'over'
     const rgba = p.rgba.map((v) => +v.toFixed(3)).join(',')
-    const what = p.kind === 'image' ? `image ${p.bitmap}${art(p.bitmap) ? '' : ' (NO ART)'}${p.twoTone ? ' two-tone' : ''}${p.meter ? ' meter' : ''}${p.tint && p.tint !== 'modulate' ? ` tint ${p.tint}` : ''}` : p.kind === 'text' ? `text "${p.text}" ${p.face.family} ${p.face.weight} ${+p.size.toFixed(1)}` : p.kind === 'stroke' ? `stroke w${+p.width.toFixed(2)}${p.ring ? ' ring' : ''}` : 'fill'
+    const what = p.kind === 'image' ? `image ${p.bitmap}${art(p.bitmap) ? ` (art ${art(p.bitmap).width}x${art(p.bitmap).height})` : ' (NO ART)'}${p.twoTone ? ' two-tone' : ''}${p.meter ? ' meter' : ''}${p.tint && p.tint !== 'modulate' ? ` tint ${p.tint}` : ''}` : p.kind === 'text' ? `text "${p.text}" ${p.face.family} ${p.face.weight} ${+p.size.toFixed(1)}` : p.kind === 'stroke' ? `stroke w${+p.width.toFixed(2)}${p.ring ? ' ring' : ''}` : 'fill'
     out.push(`  ${String(out.length).padStart(3)} ${group.padEnd(7)} ${what}${label(p)}  box ${box}  rgba ${rgba}  opacity ${+p.rgba[3].toFixed(3)}  ${blend}${p.outline > 0 ? ` outline ${+p.outline.toFixed(2)}` : ''}`)
   }
 }
