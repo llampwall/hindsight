@@ -35,6 +35,7 @@ import * as THREE from 'three'
 import { linkThenShow } from './compileReady3d'
 import { type FetchJson, IndexField, libraryTexture } from './indexField3d'
 import { type BatchedVolume, batchLightVolumes, type LightVolume, type LightVolumeBatch, parseLightVolume } from './lightVolume3d'
+import { type LensOcclusion } from './lensVisibility3d'
 import { emissionLevel } from './lighting'
 
 /**
@@ -57,6 +58,8 @@ export interface PadReflection {
   /** The texture is sampled through an sRGB view (its bitmap's color space). */
   srgb: boolean
   rotationOffset: number
+  /** The reflection's flags (bit 2 "radius scaled by occlusion factor"); 0 when not served. */
+  flags?: number
   radius: Curve
   scaleX: Curve
   scaleY: Curve
@@ -69,13 +72,15 @@ export interface PadReflection {
  * exe (0x14048c56c, 0x14048cc7b-0x14048cca7, 0x14048da6e) sizes the box as reflection `reflection`'s
  * radius times `innerRadius`, then scales it so its size on screen stays within `pixels` (min, max).
  */
-export interface FlareOcclusion {
+export interface FlareOcclusion extends LensOcclusion {
   reflectionRadius: number
   innerRadius: number
   pixels: [number, number]
 }
 
 export interface PadFlare {
+  /** The lens root's flags (bit 1 "no occlusion test"); 0 when not served. */
+  flags?: number
   falloff: [number, number]
   farFade: [number, number]
   nearFade: [number, number]
@@ -285,16 +290,24 @@ export function parsePadFlare(v: unknown): PadFlare | null {
   for (const r of f.reflections as Record<string, unknown>[]) {
     const [radius, scaleX, scaleY, intensity, color] = [r.radius, r.scaleX, r.scaleY, r.intensity, r.color].map(curveOf)
     if (typeof r.texture !== 'string' || !radius || !scaleX || !scaleY || !intensity || !color?.color) continue
-    reflections.push({ texture: r.texture, srgb: r.srgb === true, rotationOffset: typeof r.rotationOffset === 'number' ? r.rotationOffset : 0, radius, scaleX, scaleY, intensity, color })
+    reflections.push({ texture: r.texture, srgb: r.srgb === true, rotationOffset: typeof r.rotationOffset === 'number' ? r.rotationOffset : 0, flags: typeof r.flags === 'number' ? r.flags : 0, radius, scaleX, scaleY, intensity, color })
   }
-  return reflections.length > 0 ? { falloff, farFade, nearFade, occlusion: occlusionOf(f.occlusion), reflections } : null
+  return reflections.length > 0 ? { flags: typeof f.flags === 'number' ? f.flags : 0, falloff, farFade, nearFade, occlusion: occlusionOf(f.occlusion), reflections } : null
 }
 
 function occlusionOf(v: unknown): FlareOcclusion | null {
   const o = v as Record<string, unknown> | null | undefined
   const pixels = pairOf(o?.pixels)
   if (!o || !pixels || typeof o.reflectionRadius !== 'number' || typeof o.innerRadius !== 'number') return null
-  return { reflectionRadius: o.reflectionRadius, innerRadius: o.innerRadius, pixels }
+  const out: FlareOcclusion = { reflectionRadius: o.reflectionRadius, innerRadius: o.innerRadius, pixels }
+  if (typeof o.offset === 'number') out.offset = o.offset
+  if (typeof o.direction === 'number') out.direction = o.direction
+  // Served from library 147 / map build 158 (fix/lens-visibility); an older build has none.
+  if (typeof o.reflectionIntensity === 'number') out.reflectionIntensity = o.reflectionIntensity
+  const scale = pairOf(o.reflectionScale)
+  if (scale) out.reflectionScale = scale
+  if (typeof o.falloffFunction === 'number') out.falloffFunction = o.falloffFunction
+  return out
 }
 
 /**

@@ -1211,6 +1211,8 @@ const PAD_CAM_FORWARD = new THREE.Vector3()
 const PAD_ROOT_INV = new THREE.Matrix4()
 const PAD_WORLD = new THREE.Vector3()
 const PAD_LIGHT_COLOR = new THREE.Color()
+/** A moving lens flare's marker forward (world space), handed to `LevelLensFlares3d.place`. */
+const FLARE_FORWARD = new THREE.Vector3()
 
 /**
  * markerTurn: the frame of an effect played at a model's marker, in the action root's axes (GLB
@@ -1806,7 +1808,8 @@ export class GameShotEffects {
         if (!m) return
         // The frames are world space (`drawOnBody`'s), as `place` takes its point.
         PAD_WORLD.setFromMatrixPosition(m)
-        this.padFlares!.place(activateFlareKey(family, fi, holder), PAD_WORLD, PAD_ROOT_INV)
+        // The marker frame's local +X (Halo forward), the flare's angle fade axis.
+        this.padFlares!.place(activateFlareKey(family, fi, holder), PAD_WORLD, PAD_ROOT_INV, FLARE_FORWARD.setFromMatrixColumn(m, 0).normalize())
       })
     }
     return true
@@ -2779,7 +2782,11 @@ export class GameShotEffects {
       PAD_ROOT_INV.copy(root.matrixWorld).invert()
       item.flares.forEach((f, fi) => {
         if (padItemPartScales(item, f).scaleA <= 0 || !place(f.marker)) return
-        if (this.padFlares!.place(padItemFlareKey(key, fi, seed), PAD_WORLD, PAD_ROOT_INV)) drawn = true
+        // The marker's forward (its frame's local +X, turned as `drawPadItem` turns it), in world space.
+        const q = item.markers[f.marker].q
+        PAD_MARKER_Q.set(q[0], q[1], q[2], q[3]).normalize().premultiply(turn)
+        FLARE_FORWARD.set(1, 0, 0).applyQuaternion(PAD_MARKER_Q).transformDirection(root.matrixWorld)
+        if (this.padFlares!.place(padItemFlareKey(key, fi, seed), PAD_WORLD, PAD_ROOT_INV, FLARE_FORWARD)) drawn = true
       })
     }
     const camera = this.ctx.cameraPosition?.(PAD_CAM) ?? null
