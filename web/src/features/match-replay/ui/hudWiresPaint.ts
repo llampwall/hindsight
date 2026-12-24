@@ -249,7 +249,7 @@ function lightStats(light: Float32Array, n: number): HudWiresBuildRecord['light'
 export interface PixelCensus { w: number; h: number; lit: number; top: { rgba: [number, number, number, number]; share: number }[] }
 
 /** pixelCensus: `pixelCensus` of straight RGBA pixels `w` x `h` (the three most common values, transparent included). */
-export function pixelCensus(data: Uint8ClampedArray, w: number, h: number): PixelCensus {
+export function pixelCensus(data: ArrayLike<number>, w: number, h: number): PixelCensus {
   const n = w * h
   const counts = new Map<number, number>()
   let lit = 0
