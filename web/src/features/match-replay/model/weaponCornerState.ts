@@ -345,7 +345,9 @@ export function cornerPrims(layout: CornerLayout, s: WeaponCornerState, layer: C
     // The slot case's own opacity after its states (the stowed slot's 0.75 root, its fill at 1).
     const own = slotCase?.opacity[id] ?? w.opacity ?? real('prop_opacity')
     const op = up.op * Math.max(0, own)
-    const t = stateColor(w, ctx, 'prop_tint_color') ?? n?.c?.prop_tint_color ?? [1, 1, 1, 1]
+    // A state's trigger reads its own instance's data context (the slot root `@d39bf8` sits above the
+    // cradle root that names the widget context).
+    const t = stateColor(w, slotCtx(w.instance) ?? ctx, 'prop_tint_color') ?? n?.c?.prop_tint_color ?? [1, 1, 1, 1]
     const mode = real('prop_tint_blend_mode')
     const wt = n?.r?.prop_tint_blend_alpha ?? 0.5
     const p = up.ink
