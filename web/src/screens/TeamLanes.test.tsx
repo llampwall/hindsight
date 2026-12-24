@@ -122,7 +122,7 @@ describe('TeamLanes', () => {
   })
 })
 
-describe('the Marks | Teams switch', () => {
+describe('the Player | Teams switch', () => {
   beforeEach(() => localStorage.clear())
 
   function renderTransport(roster = ROSTER) {
@@ -140,7 +140,7 @@ describe('the Marks | Teams switch', () => {
 
   it('starts on Marks, shows the team lanes on Teams, and remembers the choice', () => {
     const first = renderTransport()
-    expect(button('Marks timeline')).toHaveAttribute('aria-pressed', 'true')
+    expect(button('Player timeline')).toHaveAttribute('aria-pressed', 'true')
     expect(first.container.querySelector('.bc-scrub')).not.toBeNull()
     fireEvent.click(button('Teams timeline'))
     expect(screen.getByTestId('team-lanes')).toBeInTheDocument()
@@ -150,7 +150,7 @@ describe('the Marks | Teams switch', () => {
 
     renderTransport()
     expect(screen.getByTestId('team-lanes')).toBeInTheDocument()
-    fireEvent.click(button('Marks timeline'))
+    fireEvent.click(button('Player timeline'))
     expect(screen.queryByTestId('team-lanes')).toBeNull()
   })
 

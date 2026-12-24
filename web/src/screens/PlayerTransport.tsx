@@ -22,7 +22,7 @@
  * narrow column names each row. While the camera follows an event, a chip over the transport
  * names it ("Following: plasma grenade") with "Back to my view".
  *
- * In a match with exactly two teams, the "Marks | Teams" switch leads the buttons: Marks is the
+ * In a match with exactly two teams, the "Player | Teams" switch leads the buttons: Player is the
  * lane above, Teams puts `TeamLanes` (a lane per team, or per player) in its place.
  *
  * There are no seek buttons: Left and Right seek from anywhere through the viewer's shortcuts.
@@ -310,11 +310,11 @@ function PovPicker({ teams, viewpoint, onPick }: { teams: MatchTeam[]; viewpoint
 }
 
 const TIMELINE_VIEWS: { view: TimelineView; label: string; title: string }[] = [
-  { view: 'marks', label: 'Marks', title: 'One lane: the followed player, or the whole match' },
+  { view: 'marks', label: 'Player', title: 'One lane: the followed player, or the whole match' },
   { view: 'teams', label: 'Teams', title: 'A lane per team; expand one for a lane per player' },
 ]
 
-/** The timeline's two views, "Marks | Teams". */
+/** The timeline's two views, "Player | Teams". */
 function TimelineViewSwitch({ view, onSet }: { view: TimelineView; onSet: (view: TimelineView) => void }) {
   return (
     <div className="bc-tl-views" role="group" aria-label="Timeline view">

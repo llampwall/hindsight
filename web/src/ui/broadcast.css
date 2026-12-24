@@ -571,7 +571,7 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
 .bc-tl { position: relative; display: grid; grid-template-columns: 232px 30px minmax(0, 1fr); grid-template-rows: 30px auto; column-gap: 4px; }
 @container (max-width: 760px) { .bc-tl { grid-template-columns: 150px 26px minmax(0, 1fr); } }
 .bc-tl-tools { grid-column: 1 / span 2; grid-row: 1; display: flex; align-items: flex-start; gap: 6px; min-width: 0; }
-/* The "Marks | Teams" switch, first of the tools: the plate's column widens to hold all three. */
+/* The "Player | Teams" switch, first of the tools: the plate's column widens to hold all three. */
 .bc-tl-switched { grid-template-columns: 334px 30px minmax(0, 1fr); }
 .bc-tl-switched .bc-tl-tools { z-index: 1; gap: 5px; pointer-events: none; }
 .bc-tl-switched .bc-tl-tools > * { pointer-events: auto; }
