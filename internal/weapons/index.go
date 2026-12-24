@@ -608,7 +608,11 @@ const EquipmentRuleCurrent = 2
 // 146 (feat/heatwave-mode; 144 and 145 were taken by builds of other branches): every barrel of a shot
 // carries its projectile's velocities, range, bounce range and acceleration range and its direction
 // offsets (WeaponShot, WeaponBarrel); a 143 library has none, so the Heatwave draws no spread.
-const SchemaCurrent = 146
+// 147 (fix/lens-visibility): every served lens flare's occlusion box carries its occlusion
+// reflection's intensity and scale X / Y and the lens's falloff function (+0x7c), for the exe's
+// visibility rule (weapons.FlareOcclusion); a 146 library has none, so the viewer cannot apply the
+// drop rule or the game's pixel estimate.
+const SchemaCurrent = 147
 
 // LibraryName is the weapon library's folder in the data folder (internal/librev has the layout).
 const LibraryName = "weapons"
