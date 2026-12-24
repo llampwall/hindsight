@@ -156,8 +156,11 @@ export function cornerBound(s: Omit<WeaponCornerState, 'bound'>): WeaponCornerSt
     held.ShowAmmo = 1
   } else if (s.held) held.ShowAmmo = 0
   if (s.held && s.nameTag) held.Name = s.nameTag.text
+  // An empty slot holds no item and no deployments: State 0 (INFERRED AbilityState Empty, the enum's
+  // first name; Library hud-layout.md 5.6) enters the record's state `@9c9dbf` (the slot root dimmed
+  // to a dark tint at 0.7), and NumberOfDeployments 0 enters `@48cda7` (label 0.25, icon group 0.65).
   const slot = (st: CornerSlotState, bitmap: string, alt: string): Record<string, CornerValue> => {
-    if (!st.filled) return { SpriteBitmap: null, AltSpriteBitmap: null, SpriteFrameIndex: null, NumberOfDeployments: null, HasUnlimitedEnergy: 0 }
+    if (!st.filled) return { SpriteBitmap: null, AltSpriteBitmap: null, SpriteFrameIndex: null, NumberOfDeployments: 0, State: 0, HasUnlimitedEnergy: 0 }
     const v: Record<string, CornerValue> = { SpriteBitmap: bitmap, AltSpriteBitmap: alt, HasUnlimitedEnergy: 0 }
     if (st.sprite !== null) v.SpriteFrameIndex = st.sprite
     if (st.count !== null) v.NumberOfDeployments = st.count
@@ -232,6 +235,22 @@ export function cornerDrawOrder(layout: CornerLayout): string[] {
   for (const id of Object.keys(layout.widgets)) walk(id)
   drawOrders.set(layout, out)
   return out
+}
+
+/**
+ * stateEntered: whether a visual state's trigger holds for the bound value `v`. Conversion 1: `v` is
+ * 0; none or 0: `v` is not 0; 2: every comparison in `cmp` holds (operator 0 equal, CONFIRMED by the
+ * State group's distinct values 0, 2, 3, 4, 5; 3 at most and 5 greater, INFERRED from the
+ * NumberOfDeployments pair the Library reads as "== 0" and "> 0", hud-layout.md 5.6). Any other
+ * conversion or operator, or conversion 2 without its comparisons (a record before format 18), is
+ * not evaluated (false).
+ */
+export function stateEntered(trigger: Pick<SpecBind, 'conv' | 'cmp'>, v: number): boolean {
+  const conv = trigger.conv ?? 0
+  if (conv === 1) return v === 0
+  if (conv === 0) return v !== 0
+  if (conv !== 2 || !trigger.cmp || trigger.cmp.length === 0) return false
+  return trigger.cmp.every(([op, x]) => (op === 0 ? v === x : op === 3 ? v <= x : op === 5 ? v > x : false))
 }
 
 /** The layout state the case tables read. */
@@ -356,12 +375,16 @@ export function cornerPrims(layout: CornerLayout, s: WeaponCornerState, layer: C
   // any other conversion or a trigger from a non-context element is not evaluated), and sets its tracks' settled
   // (last key) colors on their elements. The stowed slot's grey `@d39bf8` tint is state `75380a` on
   // IsWeaponSlotActive with conversion 1 (Library hud-layout.md 5.7); the solver applied its reals.
-  const stateColor = (w: CornerWidget, ctx: CornerContext, prop: string): Argb | undefined => {
+  // Conversion 2 compares the value with each (operator, value) pair (`cmp`, HUD data format 18):
+  // `stateEntered`. Its states also set reals: in the ability slots (whose record opacities are the
+  // rest values, no state applied) a state's settled opacity and visibility are applied too
+  // (`stateReal`); the weapon slots' come from the solver's slot cases.
+  const stateTrack = (w: CornerWidget, ctx: CornerContext, prop: string, color: boolean): number[] | undefined => {
     const node = w.node?.split('/')[0]
     if (!node) return undefined
-    let out: Argb | undefined
+    let out: number[] | undefined
     for (const st of layout.spec.states) {
-      const tr = st.anim.tracks?.find((t) => t.color && t.node === node && t.prop === prop && t.keys.length > 0)
+      const tr = st.anim.tracks?.find((t) => !!t.color === color && t.node === node && t.prop === prop && t.keys.length > 0)
       // A data-context trigger (`ctx`) names its context element in `sourceNode` and is read by name;
       // one from another element (an expression, an animator) is not evaluated here.
       if (!tr || (st.trigger.sourceNode && !st.trigger.ctx)) continue
@@ -369,14 +392,20 @@ export function cornerPrims(layout: CornerLayout, s: WeaponCornerState, layer: C
       if (!named) continue
       const own = s.bound[ctx]
       const v = own && named.name in own ? own[named.name] : named.normal
-      if (typeof v !== 'number') continue
-      const conv = st.trigger.conv ?? 0
-      const entered = conv === 1 ? v === 0 : conv === 0 ? v !== 0 : false
-      if (!entered) continue
-      const k = tr.keys[tr.keys.length - 1]
-      if (k.length >= 5) out = [k[1], k[2], k[3], k[4]]
+      if (typeof v !== 'number' || !stateEntered(st.trigger, v)) continue
+      out = tr.keys[tr.keys.length - 1]
     }
     return out
+  }
+  const stateColor = (w: CornerWidget, ctx: CornerContext, prop: string): Argb | undefined => {
+    const k = stateTrack(w, ctx, prop, true)
+    return k && k.length >= 5 ? [k[1], k[2], k[3], k[4]] : undefined
+  }
+  const abilityCtx = (ctx: CornerContext) => ctx === 'grenade' || ctx === 'equipment'
+  const stateReal = (w: CornerWidget, ctx: CornerContext, prop: string): number | undefined => {
+    if (!abilityCtx(ctx)) return undefined
+    const k = stateTrack(w, ctx, prop, false)
+    return k && k.length >= 2 && Number.isFinite(k[1]) ? k[1] : undefined
   }
 
   const chains = new Map<string, Chain>()
@@ -388,8 +417,9 @@ export function cornerPrims(layout: CornerLayout, s: WeaponCornerState, layer: C
     const n = nodeOf(w)
     const ctx = rootCtx.get(id) ?? up.ctx
     const real = (prop: string) => n?.r?.[prop] ?? defaultReal(prop)
-    // The slot case's own opacity after its states (the stowed slot's 0.75 root, its fill at 1).
-    const own = slotCase?.opacity[id] ?? w.opacity ?? real('prop_opacity')
+    // The slot case's own opacity after its states (the stowed slot's 0.75 root, its fill at 1); an
+    // ability slot's entered state's (the empty slot's root at 0.7).
+    const own = slotCase?.opacity[id] ?? stateReal(w, ctx, 'prop_opacity') ?? w.opacity ?? real('prop_opacity')
     const op = up.op * Math.max(0, own)
     // A state's trigger reads its own instance's data context (the slot root `@d39bf8` sits above the
     // cradle root that names the widget context).
@@ -403,8 +433,10 @@ export function cornerPrims(layout: CornerLayout, s: WeaponCornerState, layer: C
     const c: Chain = { op, ink, ctx, hidden: up.hidden, stateHides: up.stateHides }
     if (!c.hidden && !c.stateHides) {
       const vis = resolve(w, ctx, 'prop_visible')
+      const stVis = stateReal(w, ctx, 'prop_visible')
       if (vis && !vis.open && vis.value !== null && typeof vis.value === 'number' && vis.value === 0) c.stateHides = `hidden: ${vis.name} = ${bindOf(w, 'prop_visible')?.conv === 1 ? 1 : 0}`
-      else if (!vis && real('prop_visible') === 0) c.hidden = 'not visible at rest'
+      else if (!vis && real('prop_visible') === 0 && stVis !== 1) c.hidden = 'not visible at rest'
+      else if (!vis && stVis === 0 && op > 0) c.stateHides = 'hidden: a state of the slot'
       else if (op <= 0) c.hidden = slotCase?.hidden[id] ? `hidden in slot case ${slotKey}` : 'opacity 0 at rest'
     }
     chains.set(id, c)
@@ -425,6 +457,9 @@ export function cornerPrims(layout: CornerLayout, s: WeaponCornerState, layer: C
       const num = v ? v.value : real('prop_number_value')
       if (v?.open) return { text: null, open: v.name }
       if (v && v.value === null) return { text: null, hides: `hidden: empty slot (no ${v.name})` }
+      // An empty ability slot's count: its states dim it, and the frames show no digit there (Library
+      // hud-layout.md 5.6: outline and label only; INFERRED that the "0" is not drawn).
+      if (v && abilityCtx(ctx) && !s.slots[ctx as 'grenade' | 'equipment'].filled) return { text: null, hides: `hidden: empty slot (no item)` }
       if (typeof num !== 'number') return { text: null }
       text = formatNumber(num, real('prop_decimal_count'), real('prop_digit_count'), real('prop_leading_zeroes') !== 0)
     } else {

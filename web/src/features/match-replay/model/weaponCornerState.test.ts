@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it } from 'vitest'
-import { type CornerSkip, cornerArtNeeded, cornerLiveKey, cornerPrims, cornerStateRects, cornerStaticKey, weaponCornerState, type CornerHudReading } from './weaponCornerState'
+import type { CornerLayout } from './weaponCornerLayout'
+import { type CornerSkip, cornerArtNeeded, cornerLiveKey, cornerPrims, cornerStateRects, cornerStaticKey, stateEntered, weaponCornerState, type CornerHudReading } from './weaponCornerState'
 import { cornerLayout, cornerState } from './weaponCornerState.fixture'
 
 const layout = cornerLayout()
@@ -32,7 +33,7 @@ describe('weaponCornerState (from readHud\'s reading)', () => {
     expect(s.bound.held).toMatchObject({ SpriteFrameIndex: 7, AltSpriteFrameIndex: 7, SpriteBitmap: 'bc17adf1', AltSpriteBitmap: 'e39747c8', IsWeaponSlotActive: 1, IsWeaponSlotEmpty: 0, CurrentAmmoInMagazineString: '7', ReserveAmmoString: '120', AmmoDisplayDigitCount: 2, ShowAmmoAsPercentage: 0 })
     expect(s.bound.stowed).toMatchObject({ SpriteFrameIndex: 12, IsWeaponSlotActive: 0, IsWeaponSlotEmpty: 0 })
     expect(s.bound.grenade).toMatchObject({ SpriteBitmap: 'a2dcd69e', AltSpriteBitmap: 'baf9c258', SpriteFrameIndex: 0, NumberOfDeployments: 2 })
-    expect(s.bound.equipment).toMatchObject({ SpriteBitmap: null, NumberOfDeployments: null })
+    expect(s.bound.equipment).toMatchObject({ SpriteBitmap: null, NumberOfDeployments: 0, State: 0 })
   })
 
   it('a battery weapon is a single count; an empty grenade slot holds no glyph or count', () => {
@@ -73,7 +74,7 @@ describe('cornerPrims on the real record (a normal state)', () => {
   it('skips only named states and open bindings (live layer)', () => {
     expect(byReason(live.skipped)).toEqual({
       'hidden: IsWeaponSlotEmpty = 1': ['@238ea3', '@4ddc67', '@6eef23', '@7bc0e4', '@937b23', '@ae9f62', '@bed870', '@dbfd75', '@dc8486'],
-      'hidden: empty slot (no NumberOfDeployments)': ['@d347f2'],
+      'hidden: empty slot (no item)': ['@d347f2'],
       'hidden: ShowAmmoAsPercentage = 0': ['@4ddc67', '@bed870'],
       // ActivationButtonString (Library hud-layout.md 5.6): the LB / RB label, not named in the record's bindings.
       'open binding: #44641413': ['@1e6082', '@1e6082'],
@@ -164,7 +165,7 @@ describe('the weapon slot cases on the real record', () => {
     })
     expect(byReason(live.skipped)).toEqual({
       'open binding: #44641413': ['@1e6082', '@1e6082'],
-      'hidden: empty slot (no NumberOfDeployments)': ['@d347f2'],
+      'hidden: empty slot (no item)': ['@d347f2'],
       'hidden: ShowAmmoAsPercentage = 0': ['@4ddc67', '@bed870'],
     })
   })
@@ -239,5 +240,61 @@ describe('cornerArtNeeded', () => {
     expect(need).toContain('704476dd')
     expect(need).toContain('704476dd#13')
     expect(need).toContain('b3bca237#9')
+  })
+})
+
+describe('the ability slots\' empty state (format 18 comparisons)', () => {
+  it('enters a conversion 2 state by its comparisons, none without them', () => {
+    expect(stateEntered({ conv: 2, cmp: [[0, 0]] }, 0)).toBe(true)
+    expect(stateEntered({ conv: 2, cmp: [[0, 0]] }, 3)).toBe(false)
+    expect(stateEntered({ conv: 2, cmp: [[3, 0]] }, 0)).toBe(true)
+    expect(stateEntered({ conv: 2, cmp: [[5, 0]] }, 0)).toBe(false)
+    expect(stateEntered({ conv: 2, cmp: [[5, 0]] }, 2)).toBe(true)
+    expect(stateEntered({ conv: 2 }, 0)).toBe(false)
+    expect(stateEntered({ conv: 2, cmp: [[9, 0]] }, 0)).toBe(false)
+    expect(stateEntered({ conv: 1 }, 0)).toBe(true)
+    expect(stateEntered({}, 1)).toBe(true)
+  })
+
+  // The record's State and NumberOfDeployments states with the comparisons `libtool cui bd9fbb75`
+  // prints (a sample from before format 18 lacks them; with them this is the record as served).
+  const withCmp: CornerLayout = {
+    ...layout,
+    spec: {
+      ...layout.spec,
+      states: layout.spec.states.map((st) => {
+        if (st.trigger.cmp) return st
+        const name = layout.bindings[st.trigger.source]?.name
+        const cmp: [number, number][] | undefined = name === 'State' ? [[0, 0]] : name === 'NumberOfDeployments' ? [[st.anim.name === '#4b3e20af' ? 3 : 5, 0]] : undefined
+        return cmp ? { ...st, trigger: { ...st.trigger, cmp } } : st
+      }),
+    },
+  }
+  /** The equipment slot glass `@e1f4c9` (additive light, the box's outline): its primitive. */
+  const glass = (s: ReturnType<typeof cornerState>) => {
+    const p = cornerPrims(withCmp, s, 'static').prims.find((q) => q.kind === 'image' && q.bitmap === '3b705542' && q.m[4] > 3500 && q.twoTone?.meter === 0)
+    if (p?.kind !== 'image') throw new Error('no equipment glass drawn')
+    return p
+  }
+
+  it('dims the empty slot to its state 0 tint at 0.7, the filled one as before', () => {
+    const empty = glass(cornerState())
+    const filled = glass(cornerState({ slots: { grenade: { filled: true, sprite: 0, count: 2 }, equipment: { filled: true, sprite: 3, count: 1 } } }))
+    // The root's own tint: the instance's (1, 0.553, 0.784, 1) when filled, the state's (0.255, 0.29, 0.333) when empty.
+    const want = [0.25490198 / 0.5529412, 0.2901961 / 0.7843137, 0.33333334 / 1]
+    for (let i = 0; i < 3; i++) expect(empty.rgba[i] / filled.rgba[i]).toBeCloseTo(want[i], 3)
+    expect(empty.rgba[3] / filled.rgba[3]).toBeCloseTo(0.7, 5)
+    // The filled grenade slot is not dimmed.
+    const grenadeGlass = (s: ReturnType<typeof cornerState>) => cornerPrims(withCmp, s, 'static').prims.find((q) => q.kind === 'image' && q.bitmap === '3b705542' && q.m[4] < 3500 && q.twoTone?.meter === 0)
+    expect(grenadeGlass(cornerState())).toEqual(grenadeGlass(cornerState({ slots: { grenade: { filled: true, sprite: 0, count: 2 }, equipment: { filled: true, sprite: 3, count: 1 } } })))
+  })
+
+  it('an empty grenade slot dims the same way and shows no count', () => {
+    const s = cornerState({ slots: { grenade: { filled: false, sprite: null, count: null }, equipment: { filled: false, sprite: null, count: null } } })
+    const live = cornerPrims(withCmp, s, 'live')
+    expect(live.prims.some((p) => p.kind === 'text' && p.text === '0')).toBe(false)
+    const g = cornerPrims(withCmp, s, 'static').prims.find((q) => q.kind === 'image' && q.bitmap === '3b705542' && q.m[4] < 3500 && q.twoTone?.meter === 0)
+    if (g?.kind !== 'image') throw new Error('no grenade glass drawn')
+    expect(g.rgba.slice(0, 3).every((v) => v < 0.34)).toBe(true)
   })
 })
