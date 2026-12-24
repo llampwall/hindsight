@@ -37,6 +37,8 @@ export interface ReplayFullRateReady {
   aimT: number[]
   h: number[]
   p: number[]
+  /** The velocity recorded with each position (world units a second, NaN where the record has none), and the document's frame (ms); absent before schema 168. */
+  vel?: { frameMs: number; x: number[]; y: number[]; z: number[] }
 }
 
 /**
@@ -62,6 +64,7 @@ function cumulate(col: readonly number[] | null | undefined, divisor: number): n
 export function decodeFullRate(raw: ReplayFullRateTrack, frameIntervalMs: number): ReplayFullRateReady {
   const hq = cumulate(raw.h, 1)
   const pq = cumulate(raw.p, 1)
+  const vel = velocityOf(raw, frameIntervalMs)
   return {
     t: cumulate(raw.t, frameIntervalMs),
     x: cumulate(raw.x, 100),
@@ -71,7 +74,22 @@ export function decodeFullRate(raw: ReplayFullRateTrack, frameIntervalMs: number
     aimT: cumulate(raw.aimT, frameIntervalMs),
     h: hq.map((q) => ((q + 0.5) * 360) / FULL_RATE_HEADING_QUANTA),
     p: pq.map((q) => ((q + 0.5) * 360) / FULL_RATE_PITCH_QUANTA - 180),
+    ...(vel ? { vel } : {}),
   }
+}
+
+/** velocityOf: the velocity columns (schema 168, thousandths of a unit a second at their own instants), one value per position. */
+function velocityOf(raw: ReplayFullRateTrack, frameMs: number): ReplayFullRateReady['vel'] {
+  if (!raw.velT?.length) return undefined
+  const t = cumulate(raw.t, 1), velT = cumulate(raw.velT, 1)
+  const cols = [raw.vx, raw.vy, raw.vz].map((c) => cumulate(c, 1000))
+  const out = cols.map(() => new Array<number>(t.length).fill(NaN))
+  // Every velocity is a position record's: both columns are walked once, in time.
+  for (let i = 0, j = 0; i < t.length && j < velT.length; i++) {
+    while (j < velT.length && velT[j] < t[i]) j++
+    if (velT[j] === t[i]) { cols.forEach((c, k) => { out[k][i] = c[j] }); j++ }
+  }
+  return { frameMs, x: out[0], y: out[1], z: out[2] }
 }
 
 /**

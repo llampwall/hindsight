@@ -70,6 +70,31 @@ func TestLePleinDebitPublieChaqueRecordASonInstant(t *testing.T) {
 	}
 }
 
+// TestLePleinDebitPublieLaVitesse (LOCAL-CHANGE, infinite-theater-3d): the columns carry each record's own
+// velocity at its instant, on either path of i1, and nothing for a record without one.
+func TestLePleinDebitPublieLaVitesse(t *testing.T) {
+	d := &pleinDebit{}
+	exact := grammar.BipedPosition{TimestampUS: 17_000}
+	exact.HasVelExact = true
+	exact.VelExact = [3]uint32{math.Float32bits(2.5), math.Float32bits(-1.25), math.Float32bits(0)}
+	packed := grammar.BipedPosition{TimestampUS: 50_000}
+	packed.HasVel, packed.VelRaw, packed.VelScale = true, 1234, 300
+	d.ajouter(exact, false)
+	d.ajouter(grammar.BipedPosition{TimestampUS: 33_000}, false)
+	d.ajouter(packed, false)
+	f := d.rendre()
+	want, ok := packed.VelocityVector()
+	if !ok || len(f.T) != 3 || len(f.VelT) != 2 || f.VelT[0] != 17 || f.VelT[1] != 33 {
+		t.Fatalf("velocity at %v for %d positions (packed read %v), want at 17 and 50 ms", f.VelT, len(f.T), ok)
+	}
+	if f.VX[0] != 2500 || f.VY[0] != -1250 || f.VZ[0] != 0 {
+		t.Errorf("exact path: %d %d %d, want 2500 -1250 0", f.VX[0], f.VY[0], f.VZ[0])
+	}
+	if got := float64(f.VX[0]+f.VX[1]) / velScale; math.Abs(got-float64(want[0])) > 0.001 {
+		t.Errorf("packed path: x %v, want %v", got, want[0])
+	}
+}
+
 // verifierColonnesDePosition reconstruit t, x, y, z par somme cumulee et les confronte aux records,
 // et verifie que la partie entiere de l image fractionnaire est l index de frame de la decimation.
 func verifierColonnesDePosition(t *testing.T, f *FullRateTrack, pos []grammar.BipedPosition, origin, step uint64) {

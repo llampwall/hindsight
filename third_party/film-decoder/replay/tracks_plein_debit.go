@@ -81,6 +81,14 @@ type FullRateTrack struct {
 	RC   []int32 `json:"rc,omitempty"`
 	DL   []int32 `json:"dl,omitempty"`
 	HP   []int32 `json:"hp,omitempty"`
+	// LOCAL-CHANGE (infinite-theater-3d, schema 162): the body's own velocity (i1), at the instant of each
+	// position record that carries it, in thousandths of a world unit per second, differential like x, y, z.
+	// A position is a cell of the map's grid (0.0155 u on Live Fire: 0.93 u/s from one tick to the next);
+	// this is the game's value to about 0.02 u/s at a run, so it says how the body moves between cells.
+	VelT []int64 `json:"velT,omitempty"`
+	VX   []int32 `json:"vx,omitempty"`
+	VY   []int32 `json:"vy,omitempty"`
+	VZ   []int32 `json:"vz,omitempty"`
 }
 
 // pleinDebit accumule les echantillons d une vie et en tient les derniers absolus, pour ecrire
@@ -90,6 +98,8 @@ type pleinDebit struct {
 	t, aimT     int64
 	x, y, z     int32
 	h, p        int32
+	velT        int64    // LOCAL-CHANGE (infinite-theater-3d): the last velocity record's instant
+	vel         [3]int32 // and its value, thousandths of a unit per second
 	n, visees   int
 	origineGrid uint64
 	// vie : l indice, dans les bornes du slot, de la vie que ce plein debit porte.
@@ -119,6 +129,7 @@ func (d *pleinDebit) ajouter(p grammar.BipedPosition, lacune bool) {
 		*v.Vitals() = *p.Vitals()
 		d.vitales = append(d.vitales, v)
 	}
+	d.ajouterLaVitesse(p, t) // LOCAL-CHANGE (infinite-theater-3d)
 	if !p.HasYaw {
 		return
 	}
@@ -128,6 +139,34 @@ func (d *pleinDebit) ajouter(p grammar.BipedPosition, lacune bool) {
 	d.piste.P = append(d.piste.P, pi-d.p)
 	d.aimT, d.h, d.p = t, h, pi
 	d.visees++
+}
+
+// velScale turns a velocity in world units per second into the integers of the vx, vy, vz columns.
+const velScale = 1000
+
+// ajouterLaVitesse adds the record's own velocity (i1), when it carries one, at the instant t (ms).
+// LOCAL-CHANGE (infinite-theater-3d, schema 162).
+func (d *pleinDebit) ajouterLaVitesse(p grammar.BipedPosition, t int64) {
+	v, ok := p.VelocityVector()
+	if p.HasVelExact {
+		v, ok = [3]float32{math.Float32frombits(p.VelExact[0]), math.Float32frombits(p.VelExact[1]), math.Float32frombits(p.VelExact[2])}, true
+	}
+	if !ok {
+		return
+	}
+	var q [3]int32
+	for k, c := range v {
+		m := math.Round(float64(c) * velScale)
+		if !(math.Abs(m) < math.MaxInt32/2) { // not a number, or no speed a body has
+			return
+		}
+		q[k] = int32(m)
+	}
+	d.piste.VelT = append(d.piste.VelT, t-d.velT)
+	d.piste.VX = append(d.piste.VX, q[0]-d.vel[0])
+	d.piste.VY = append(d.piste.VY, q[1]-d.vel[1])
+	d.piste.VZ = append(d.piste.VZ, q[2]-d.vel[2])
+	d.velT, d.vel = t, q
 }
 
 // rendre rend la piste au plein debit, nil quand la vie n a recu aucun echantillon.
