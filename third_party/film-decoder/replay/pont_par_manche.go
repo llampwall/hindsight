@@ -80,7 +80,10 @@ func (p *PontParManche) Identite() objectives.RoundIdentity {
 			CompletedBySeats(p.seats, p.lines). // LOCAL-CHANGE (slotidentity_seats.go): a first round
 			// named in full lets the sheet's residue name the next one, so both residue steps run again.
 			CompletedByElimination(p.recs, p.lines).
-			CompletedByRoundResidue(p.recs, p.lines)
+			CompletedByRoundResidue(p.recs, p.lines).
+			// LOCAL-CHANGE (slotidentity_entries.go): the film's own slot-to-player entry (i57) names
+			// each round's slots, deaths as the check; it overrides the ways above where it holds.
+			CompletedByFilmEntries(p.recs, p.deaths, p.seats, p.lines)
 		p.resolu = true
 	}
 	return p.id

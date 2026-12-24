@@ -36,11 +36,15 @@ function coatFor(material: THREE.Material): Coat {
   return new Map([[material, paint]])
 }
 
-/** The player's armory: the outfit and the paint computation (one promise per call). */
-function armoryFor(outfit: Dress | null) {
+/**
+ * The player's armory: the outfit and the paint computation (one promise per call). `defaultArmor`:
+ * the player has no manifest (a bot, a private profile, no sign-in), so no outfit ever comes; by
+ * default his manifest is served and a null outfit is one still dressing.
+ */
+function armoryFor(outfit: Dress | null, defaultArmor = false) {
   let resolveInner: (coat: Coat | null) => void = () => {}
-  const paintArms = vi.fn(() => new Promise<Coat | null>((r) => { resolveInner = r }))
-  const armory = { dress: () => outfit, paintArms } as unknown as SpartanArmory
+  const paintArms = vi.fn((..._args: unknown[]) => new Promise<Coat | null>((r) => { resolveInner = r }))
+  const armory = { dress: () => outfit, defaultArmor: () => defaultArmor, paintArms } as unknown as SpartanArmory
   return {
     armory,
     paintArms,
@@ -724,6 +728,25 @@ describe('RigPaint3d', () => {
     paint.refresh('rig1', root)
     expect(paint.busy()).toBe(true)
     expect((root.children[0] as THREE.Mesh).material).toBe(material)
+    expect(armory.paintArms).toHaveBeenCalledTimes(1)
+  })
+
+  it('paints the rig of a player in the default armor (no outfit ever comes), never leaving it raw', async () => {
+    // A followed bot, a private profile or a signed-out install: no manifest, so no dress. The rig
+    // stayed in its raw materials (flat pale, no textures) while third person painted the same gun.
+    const { root, material } = armRig()
+    const armory = armoryFor(null, true)
+    const paint = paintFor(root, armory.armory, preparationFor(null), () => '3e070217')
+    paint.refresh('rig1', root)
+    expect(paint.busy()).toBe(true)
+    expect(armory.paintArms).toHaveBeenCalledTimes(1)
+    expect(armory.paintArms.mock.calls[0]).toEqual(['1', null, [material], '3e070217'])
+    armory.resolve(coatFor(material))
+    await tick()
+    expect(paint.busy()).toBe(false)
+    expect((root.children[0] as THREE.Mesh).material).not.toBe(material)
+    // The same (file, no outfit) pair is not computed again.
+    paint.refresh('rig1', root)
     expect(armory.paintArms).toHaveBeenCalledTimes(1)
   })
 
