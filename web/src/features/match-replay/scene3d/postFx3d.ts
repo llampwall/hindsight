@@ -68,6 +68,7 @@ import { installEmissionMarks } from './emissionMark3d'
 import { clipLuminance } from './highlightCeiling3d'
 import { HighlightMeter3d, makeMeterProbe } from './highlightMeter3d'
 import { PLAYER_QUERY_LAYER } from './playerQuery3d'
+import { withDepthOnce } from './depthOnce3d'
 import { DEPTH_PREPASS_LAYER } from './depthPrepass3d'
 import { withMainScenePass } from './mapCull3d'
 import { withoutHidden } from './mapPieces3d'
@@ -515,7 +516,7 @@ export function buildPostFx(renderer: THREE.WebGLRenderer, scene: THREE.Scene, c
     try {
       // The main scene pass, marked for the instanced batches' own draw list (`mapCull3d`): this
       // render alone, never another render with the same camera (outline mask, exposure meter).
-      withMainScenePass(() => withoutHidden(() => sceneRender(r, writeBuffer, readBuffer, deltaTime, maskActive)))
+      withMainScenePass(() => withoutHidden(() => withDepthOnce(() => sceneRender(r, writeBuffer, readBuffer, deltaTime, maskActive))))
     } finally {
       camera.layers.mask = queryMask
       armed = null

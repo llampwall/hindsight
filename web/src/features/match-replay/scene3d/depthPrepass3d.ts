@@ -33,7 +33,8 @@
 import * as THREE from 'three'
 // three r170's per-draw program check of a BatchedMesh, made to agree with its program (workaround).
 import './batchedColorTexture3d'
-import { pureAs } from './flatDraw3d'
+import { depthOnceHook, noteCopy } from './depthOnce3d'
+import { markPure, pureAs } from './flatDraw3d'
 import { shareCells } from './mapCells3d'
 import { noteSibling } from './mapPieces3d'
 
@@ -173,6 +174,7 @@ function prepassMesh(source: THREE.Mesh, material: THREE.Material): THREE.Mesh {
       ? instancedSibling(source as THREE.InstancedMesh, material)
       : new THREE.Mesh(source.geometry, material)
   mesh.name = DEPTH_PREPASS_NAME
+  noteCopy(mesh, source)
   mesh.position.copy(source.position)
   mesh.quaternion.copy(source.quaternion)
   mesh.scale.copy(source.scale)
@@ -204,6 +206,8 @@ export function buildDepthPrepass(meshes: readonly THREE.Mesh[]): DepthPrepass {
     if (!m) {
       m = new THREE.MeshBasicMaterial({ colorWrite: false })
       m.name = DEPTH_PREPASS_NAME
+      // The first copy of the scene pass finds the surfaces that need not write their depth again (`depthOnce3d`).
+      m.onBeforeRender = markPure((renderer: THREE.WebGLRenderer, scene: THREE.Scene) => depthOnceHook(renderer, scene))
       materials.set(kind, m)
     }
     return m

@@ -101,6 +101,7 @@ import { GpuTimer } from './gpuTimer3d'
 import { BACK_FACE_NAME } from './backFaces3d'
 import { withoutMaterials } from './hiddenMaterials3d'
 import { pickupHullMaterials } from './itemOutline3d'
+import { depthOnceState } from './depthOnce3d'
 import { buildDepthPrepass, DEPTH_PREPASS_NAME, type DepthPrepass } from './depthPrepass3d'
 import { flatDrawState, markStillUnder } from './flatDraw3d'
 import { glowMoves } from './glowAnimation3d'
@@ -3256,6 +3257,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     batchCulling.fog = k.fogCull
     this.mapCullKnob = k.mapCull
     flatDrawState.on = k.flatDraw
+    depthOnceState.on = k.depthOnce
     flatDrawState.verify = k.flatDrawVerify
     this.meterCullKnob = k.meterCull
     if (this.model && this.model.root.visible !== k.map) { this.model.root.visible = k.map; this.lighting.invalidateStaticShadows() }
