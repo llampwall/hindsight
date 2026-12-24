@@ -19,6 +19,16 @@ Whatever a record cannot prove valid goes to three, counted by reason in `window
 - NOT MEASURED YET in the app: frame rate, the picture on a real map, the share of draws still left to three.
 - `getBufferSubData` (about 1 ms a frame, the cull pyramid's answer) has no cheaper form: in Edge 159 the read takes
   0.3 to 0.4 ms for every buffer usage, on the page and in a worker, so Chrome's shared copy is never served.
+  CONFIRMED 2026-12-24 with Edge 159's own warnings: the shared copy is made at the fence and thrown away unread, for a
+  buffer reused, set up again or new at each read. Chromium's main source does serve the read from it
+  (`GLES2Implementation::GetBufferSubDataCHROMIUM`, "Fast path"), so a later WebView2 should make this read free with no
+  change here (INFERRED). Keep `STREAM_READ`: only a READ usage gets the copy.
+- CONFIRMED on an RTX 4080 with an i5-13500 (Live Fire 343ac86b, 31 to 35 s, 1920x1080, Standard): the processor side is
+  the limit there. With a sixteenth of the pixels the scene pass's timer still reads 8 to 10 ms and the card is 23 to
+  28% busy (61 to 68% at full size), at 17 to 18 ms of draw thread a picture. So a GPU timer around the scene pass
+  counts the card's waits for commands: read it with the card's busy share, never alone.
+- The grass by patch (`clumpPatches3d.ts`): 18 to 30 of 42 patches drawn at five moments, the picture equal pixel for
+  pixel with all of them forced on. Scene pass 9.64 against 9.95 ms over six rounds: inside the noise on that PC.
 ## Why
 
 Measured on Live Fire 343ac86b at 30 s, first person, 1080p, the app at AboveNormal (PERFORMANCE.md sections 17 and
