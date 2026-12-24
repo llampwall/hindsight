@@ -1331,7 +1331,8 @@ function weightedPose(script: CameraScript, sMs: number, subjects: ScriptSubject
   let newest = Math.ceil(sMs / step) - 1 // the newest grid time strictly before sMs
   if (newest * step >= sMs) newest-- // float noise at a grid time
   let first = Math.floor(tA / step) + 1 // the oldest grid time strictly after tA
-  if (first * step <= tA) first++
+  // A grid time on tA itself can come out a rounding above it: its sample would sit on the first pose's, and the spring divides by the time between.
+  if (first * step <= tA + 1e-6) first++
   const windowOldest = Math.floor(edge / step) // at or before the window's edge
   const clamped = windowOldest < first // the window reaches back to the run's first key
   let oldest = clamped ? first : windowOldest
