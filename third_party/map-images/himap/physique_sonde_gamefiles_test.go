@@ -5,7 +5,7 @@ package himap
 // SONDE D'INVESTIGATION (2026-08-09, non destinee au commit) — le bloc
 // `instanced physics instances` du sbsp delimite-t-il la zone jouable ?
 //
-// Structure lue dans le plugin sbsp.xml (ligne 913), Reclaimer ne lit PAS ce bloc :
+// Structure lue dans la definition communautaire de sbsp (citee), Reclaimer ne lit PAS ce bloc :
 // la verification vient d'invariants JOUES ici (orthonormalite de la base, bornes,
 // drapeaux declares) et d'une mutation de decalage d'offset qui doit les casser.
 //
@@ -26,7 +26,6 @@ package himap
 
 import (
 	"encoding/binary"
-	"encoding/xml"
 	"fmt"
 	"math"
 	"os"
@@ -36,7 +35,7 @@ import (
 	"github.com/JGtm/halo-infinite-files-reader/himodule"
 )
 
-const physiqueBlockName = "instanced physics instances"
+const physiqueBlockName = physicsBlockName
 
 // MESURE 2026-08-09 : la somme des champs du plugin donne 176, mais les tailles de bloc
 // REELLES (754 176 pour cliffhanger, 1 421 184 pour catalyst) divisees par les comptes du
@@ -78,21 +77,6 @@ func (p physiqueInstance) CollisionID() uint32 {
 	return binary.LittleEndian.Uint32(p.TagRef[refOffGlobalID:])
 }
 
-// pluginStrideDe calcule le stride d'un tag-block quelconque du plugin (meme mecanisme
-// que PluginInstanceStride, parametre par le nom).
-func pluginStrideDe(name string) (int, error) {
-	var root xnode
-	if err := xml.Unmarshal(sbspPlugin, &root); err != nil {
-		return 0, err
-	}
-	n := findPluginNode(root, name)
-	if n == nil {
-		return 0, fmt.Errorf("%q absent du plugin", name)
-	}
-	var tmp []pluginField
-	return walkPlugin(*n, 0, &tmp), nil
-}
-
 func decodePhysique(tag []byte, o, idx, decalage int) physiqueInstance {
 	p := physiqueInstance{
 		Index:    idx,
@@ -113,10 +97,6 @@ func decodePhysique(tag []byte, o, idx, decalage int) physiqueInstance {
 // physiqueEtGuidsDuTag decode, dans le MEME tagInfo valide, le bloc physique et les
 // external_guid (@0x12C) des instances de geometrie.
 func physiqueEtGuidsDuTag(tag []byte, decalage int) ([]physiqueInstance, map[uint32]int, Bounds, error) {
-	pluginOnce.Do(loadPlugin)
-	if pluginErr != nil {
-		return nil, nil, Bounds{}, pluginErr
-	}
 	var last error = fmt.Errorf("en-tete de tag non reconnu")
 	for _, ti := range tagCandidates(tag) {
 		b, _, err := boundsFromTagInfo(ti)
@@ -124,7 +104,7 @@ func physiqueEtGuidsDuTag(tag []byte, decalage int) ([]physiqueInstance, map[uin
 			last = err
 			continue
 		}
-		target, err := ti.blockByPluginName(physiqueBlockName)
+		target, err := ti.sbspBlockByName(physiqueBlockName)
 		if err != nil {
 			last = err
 			continue
@@ -145,7 +125,7 @@ func physiqueEtGuidsDuTag(tag []byte, decalage int) ([]physiqueInstance, map[uin
 			}
 		}
 		guids := map[uint32]int{}
-		if gt, err := ti.blockByPluginName(instancesBlockName); err == nil && gt >= 0 {
+		if gt, err := ti.sbspBlockByName(instancesBlockName); err == nil && gt >= 0 {
 			abs, size := ti.blockAbs(gt)
 			for i := 0; i*instanceStride+0x130 <= size; i++ {
 				guids[uint32(u32(ti.tag, abs+i*instanceStride+0x12C))] = i
@@ -212,7 +192,7 @@ func scanBaseOrthonormee(t *testing.T, tag []byte) {
 		if _, _, err := boundsFromTagInfo(ti); err != nil {
 			continue
 		}
-		target, err := ti.blockByPluginName(physiqueBlockName)
+		target, err := ti.sbspBlockByName(physiqueBlockName)
 		if err != nil || target < 0 {
 			return
 		}
@@ -250,7 +230,7 @@ func guidsRendus(tag []byte) []uint32 {
 		if _, _, err := boundsFromTagInfo(ti); err != nil {
 			continue
 		}
-		gt, err := ti.blockByPluginName(instancesBlockName)
+		gt, err := ti.sbspBlockByName(instancesBlockName)
 		if err != nil || gt < 0 {
 			return nil
 		}
@@ -273,7 +253,7 @@ func dumpEnregistrements(t *testing.T, tag []byte, nb int) {
 		if _, _, err := boundsFromTagInfo(ti); err != nil {
 			continue
 		}
-		target, err := ti.blockByPluginName(physiqueBlockName)
+		target, err := ti.sbspBlockByName(physiqueBlockName)
 		if err != nil || target < 0 {
 			return
 		}
@@ -309,12 +289,8 @@ func TestSondePhysique(t *testing.T) {
 		t.Skip(err)
 	}
 
-	s, err := pluginStrideDe(physiqueBlockName)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("stride du plugin pour %q : %d · stride reel constate %d (ecart %d o)",
-		physiqueBlockName, s, phyStride, phyStride-s)
+	t.Logf("stride de la table sbsp pour %q : %d · stride reel constate %d",
+		physiqueBlockName, sbspRootBlocks[sbspBlockRank(physiqueBlockName)].recordSize, phyStride)
 
 	cartes := []struct{ nom, chemin string }{}
 	if p := moduleDuJeu(t, "pc", "ridgeline"); p != "" {
@@ -343,7 +319,7 @@ func TestSondePhysique(t *testing.T) {
 					break
 				}
 				for _, info := range infos {
-					if info.PluginName == physiqueBlockName {
+					if info.Name == physiqueBlockName {
 						t.Logf("root block : count=%d · taille=%d · taille/%d=%d",
 							info.Count, info.BlockSize, phyStride, info.BlockSize/phyStride)
 					}

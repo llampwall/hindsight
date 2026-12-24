@@ -12,33 +12,27 @@
 // par le film : elles ne se lisent que dans le module de la carte. Sans elles, un
 // quantum décodé n'est PAS une coordonnée monde.
 //
-// COMMENT (robustesse aux versions). Les offsets de champs bougent entre versions de
-// Halo : rien n'est codé en dur. Le plugin sbsp.xml donne l'ORDRE des champs ; les
-// tag-blocks `_40` du root sont appariés PAR RANG avec les TagBlocks de la
-// struct-table du tag, et l'offset réel de `world bounds x` est déduit du tag-block
-// qui le précède. La déduction n'est acceptée que si TOUS les écarts entre
-// tag-blocks jusqu'à l'encadrement sont conservés entre le plugin et le tag.
+// HOW (robust to game builds). Field offsets move between builds, so the reader does not take
+// them on trust. The own sbsp table (sbsp_layout.go) gives the root struct's tag-block fields in
+// order; they are matched BY RANK with the TagBlocks of the tag's own struct table, and the real
+// offset of the world bounds is deduced from the tag-block field before it. The deduction is
+// accepted only if EVERY gap between tag-block fields up to that one is the same in the table and
+// in the tag.
 package himap
 
 // LOCAL-CHANGE: user-visible strings translated to English.
+// LOCAL-CHANGE (infinite-theater-3d, fix/own-sbsp): the embedded sbsp.xml layout and its walker
+// are replaced by the own table of sbsp_layout.go, ported from The Library's copy of this package.
 
 import (
-	_ "embed"
 	"encoding/binary"
-	"encoding/xml"
 	"errors"
 	"fmt"
 	"math"
 	"sort"
-	"sync"
 
 	"github.com/JGtm/halo-infinite-files-reader/himodule"
 )
-
-// sbsp.xml est une copie non modifiée de Plugins/sbsp.xml de Gamergotten/Infinite-runtime-tagviewer, sans licence déclarée en amont : voir NOTICE.md.
-//
-//go:embed sbsp.xml
-var sbspPlugin []byte
 
 // Bounds est l'AABB monde d'un BSP, en unités monde, axe par axe.
 type Bounds struct {
@@ -211,96 +205,6 @@ func bspBoundsFrom(m *himodule.Module, modulePath string) ([]BSP, error) {
 // code de sortie ne veut plus rien dire et plus personne ne le lit.
 var ErrAucunTagSbsp = errors.New("himap: no sbsp tag")
 
-// ---------------- plugin : ordre des champs ----------------
-
-type xnode struct {
-	XMLName xml.Name
-	V       string  `xml:"v,attr"`
-	Length  string  `xml:"length,attr"`
-	Nodes   []xnode `xml:",any"`
-}
-
-// sizeTab = table des tailles de champs du format de plugin (group_lengths_dict).
-// `_38` = struct inline (récursion), `_40` = tag-block (20 o), `_25` = real bounds (8 o).
-var sizeTab = map[string]int{
-	"_0": 32, "_1": 256, "_2": 4, "_3": 4, "_4": 1, "_5": 2, "_6": 4, "_7": 8,
-	"_8": 4, "_9": 4, "_A": 1, "_B": 2, "_C": 4, "_D": 4, "_E": 2, "_F": 1,
-	"_10": 4, "_11": 4, "_12": 4, "_13": 4, "_14": 4, "_15": 4, "_16": 8, "_17": 12,
-	"_18": 8, "_19": 12, "_1A": 16, "_1B": 8, "_1C": 12, "_1D": 12, "_1E": 16, "_1F": 12,
-	"_20": 16, "_21": 4, "_22": 4, "_23": 4, "_24": 8, "_25": 8, "_26": 8, "_27": 4,
-	"_28": 4, "_29": 4, "_2A": 4, "_2B": 4, "_2C": 1, "_2D": 1, "_2E": 2, "_2F": 2,
-	"_30": 4, "_31": 4, "_32": 4, "_33": 4, "_36": 0, "_37": 0, "_38": 0, "_39": 32,
-	"_3A": 4, "_3B": 0, "_3C": 1, "_3D": 2, "_3E": 4, "_3F": 8, "_40": 20, "_41": 28,
-	"_42": 24, "_43": 16, "_44": 4, "_45": 4,
-}
-
-type pluginField struct {
-	name  string
-	off   int
-	block bool
-}
-
-var (
-	pluginOnce   sync.Once
-	pluginBlocks []pluginField
-	pluginWBOff  = -1
-	pluginErr    error
-)
-
-func loadPlugin() {
-	var root xnode
-	if err := xml.Unmarshal(sbspPlugin, &root); err != nil {
-		pluginErr = fmt.Errorf("himap: unreadable sbsp.xml plugin: %w", err)
-		return
-	}
-	var all []pluginField
-	walkPlugin(root, 0, &all)
-	for _, f := range all {
-		if f.block {
-			pluginBlocks = append(pluginBlocks, f)
-			continue
-		}
-		if f.name == "world bounds x" {
-			pluginWBOff = f.off
-		}
-	}
-	if pluginWBOff < 0 || len(pluginBlocks) == 0 {
-		pluginErr = fmt.Errorf("himap: `world bounds x` absent from the sbsp.xml plugin")
-	}
-}
-
-func walkPlugin(n xnode, off int, out *[]pluginField) int {
-	for _, c := range n.Nodes {
-		name := c.XMLName.Local
-		switch name {
-		case "_40":
-			*out = append(*out, pluginField{name: c.V, off: off, block: true})
-			off += 20
-		case "_25":
-			*out = append(*out, pluginField{name: c.V, off: off})
-			off += 8
-		case "_38":
-			off = walkPlugin(c, off, out)
-		case "_34", "_35":
-			l := sizeTab[name]
-			if c.Length != "" {
-				// Repli EXPLICITE : un attribut Length non numérique (ou vide après
-				// le test) laisse la taille par défaut du type. Sscanf peut écrire
-				// une valeur partielle avant d'échouer — on la réécrase.
-				if _, err := fmt.Sscanf(c.Length, "%d", &l); err != nil {
-					l = sizeTab[name]
-				}
-			}
-			off += l
-		case "Flag", "":
-			// valeur d'enum/flag ou commentaire : pas un champ.
-		default:
-			off += sizeTab[name]
-		}
-	}
-	return off
-}
-
 // ---------------- tag : header + struct-table ----------------
 
 func u16(b []byte, o int) uint16 { return binary.LittleEndian.Uint16(b[o:]) }
@@ -406,10 +310,6 @@ func (ti tagInfo) blockAbsSection(idx int) (int, int) {
 }
 
 func boundsFromTag(tag []byte) (Bounds, int, error) {
-	pluginOnce.Do(loadPlugin)
-	if pluginErr != nil {
-		return Bounds{}, 0, pluginErr
-	}
 	cands := tagCandidates(tag)
 	if len(cands) == 0 {
 		return Bounds{}, 0, fmt.Errorf("unrecognized tag header")
@@ -436,7 +336,7 @@ func boundsFromTagInfo(ti tagInfo) (Bounds, int, error) {
 		return Bounds{}, 0, err
 	}
 	rootAbs, rootSize := ti.blockAbs(rootBlock)
-	if rootAbs < 0 || fieldOff+24 > rootSize || rootAbs+fieldOff+24 > len(ti.tag) {
+	if rootAbs < 0 || fieldOff+sbspWorldBoundsSize > rootSize || rootAbs+fieldOff+sbspWorldBoundsSize > len(ti.tag) {
 		return Bounds{}, 0, fmt.Errorf("offset outside the root block")
 	}
 	base := rootAbs + fieldOff
@@ -466,7 +366,7 @@ func rootBlockIndex(ti tagInfo) (int, error) {
 }
 
 // rootTagBlockOffsets rend les field_offsets DISTINCTS des TagBlocks (type 1) référencés
-// depuis le root block, triés croissant — c'est la suite que l'on aligne sur celle du plugin.
+// depuis le root block, triés croissant — the sequence matched against the own sbsp table's (sbsp_layout.go).
 func rootTagBlockOffsets(ti tagInfo, rootBlock int) []int {
 	var offs []int
 	seen := map[int]bool{}
@@ -486,31 +386,31 @@ func rootTagBlockOffsets(ti tagInfo, rootBlock int) []int {
 	return offs
 }
 
-// worldBoundsFieldOffset interpole l'offset de `world bounds x` dans le root block du tag, à
-// partir de sa position connue dans le plugin : on prend le dernier tag-block du plugin situé
-// AVANT le champ, et on reporte le même écart depuis son homologue dans le tag.
+// worldBoundsFieldOffset deduces the offset of the world bounds in the tag's root block from
+// their place in the own sbsp table: the table's last tag-block field BEFORE them, and the same
+// gap carried from that field's counterpart in the tag.
 //
-// Le report n'est légitime que si le préfixe du root block a gardé la même forme : d'où la
-// validation des écarts, rang par rang, jusqu'à l'encadrement. Sans elle, un préfixe modifié
-// donnerait un offset plausible et des bornes fausses, sans que rien ne le signale.
+// Carrying the gap is sound only if the root block's prefix kept its shape: hence the check of
+// the gaps, rank by rank, up to the field after the bounds. Without it, a changed prefix would give
+// a plausible offset and wrong bounds, with nothing to say so.
 func worldBoundsFieldOffset(offs []int) (int, error) {
-	if len(offs) > len(pluginBlocks) {
-		return 0, fmt.Errorf("incompatible rank: plugin %d blocks / tag %d refs",
-			len(pluginBlocks), len(offs))
+	if len(offs) > len(sbspRootBlocks) {
+		return 0, fmt.Errorf("rank mismatch: the sbsp table has %d tag-block fields, the tag %d",
+			len(sbspRootBlocks), len(offs))
 	}
 	k := -1
-	for i, b := range pluginBlocks {
-		if b.off < pluginWBOff {
+	for i, b := range sbspRootBlocks {
+		if b.off < sbspWorldBoundsOff {
 			k = i
 		}
 	}
 	if k < 0 || k+1 >= len(offs) {
-		return 0, fmt.Errorf("`world bounds x` outside the bracketing range")
+		return 0, fmt.Errorf("the world bounds are not between two tag-block fields")
 	}
 	for i := 0; i <= k; i++ {
-		if pluginBlocks[i+1].off-pluginBlocks[i].off != offs[i+1]-offs[i] {
+		if sbspRootBlocks[i+1].off-sbspRootBlocks[i].off != offs[i+1]-offs[i] {
 			return 0, fmt.Errorf("tag-blocks gap not preserved at rank %d", i)
 		}
 	}
-	return offs[k] + (pluginWBOff - pluginBlocks[k].off), nil
+	return offs[k] + (sbspWorldBoundsOff - sbspRootBlocks[k].off), nil
 }
