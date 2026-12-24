@@ -951,13 +951,30 @@ export function reticlePrims(s: ReticleScreen, moment: ReticleMoment): ReticlePr
     const v = real(id, x ? 'prop_width' : 'prop_height', 0)
     return v > 0 ? v : natural(id, x)
   }
+  // A container that resizes to its content is its padding plus its content on that axis, the
+  // padding taken as authored, negative included, and the sum held at 0 or more (CONFIRMED,
+  // HaloInfinite.exe): the layout container's content measure 0x141572db0 and the stacked one
+  // 0x1415730b0 write width = padding_left (+0x780) + padding_right (+0x7d0) + content and height =
+  // padding_top (+0x6e0) + padding_bottom (+0x730) + content (0x141572f99..0x141573066), then clamp
+  // each to [max(0, min size +0x640/+0x660), max size +0x650/+0x670] (0x1415207f0). Arrange then
+  // starts the children at (padding_left, padding_top) in the size less both paddings (0x141572ae0,
+  // 0x141572b50), so a negative trailing padding lets a child hang past the box by that much and no
+  // further. The Stalker chevron's group (bf243f01 #182b4df6, `prop_padding_bottom` -10, a 28-unit
+  // wedge box) is 18 tall: its wedge runs from 21 to 5 units out at a 10-unit cone. Measured without
+  // its padding it was 28 tall, the wedge sat 10 units in, and the four tips crossed the center.
+  // A stretched axis (alignment -1) never resizes: the measure takes the resize flag only with the
+  // stretch flag clear (bits 12 / 13 of +0xf0, 0x141572dfc..0x141572e3a). The Hydra's corner group
+  // (d2162ac9 #6d3d207d, padding -8 each side, alignment -1 both ways) is its room, not its content.
+  const paddingOf = (id: string, x: boolean) => (x ? real(id, 'prop_padding_left', 0) + real(id, 'prop_padding_right', 0) : real(id, 'prop_padding_top', 0) + real(id, 'prop_padding_bottom', 0))
   const sizeOf = (id: string, x: boolean, depth = 0): number => {
-    const fits = real(id, x ? 'prop_resize_width_to_content' : 'prop_resize_height_to_content', 0) !== 0
+    const fits = real(id, x ? 'prop_resize_width_to_content' : 'prop_resize_height_to_content', 0) !== 0 && real(id, x ? 'prop_horizontal_alignment' : 'prop_vertical_alignment', 0) !== -1
     if (!fits || depth > 8) return declared(id, x)
     const kids = (s.children.get(id) ?? []).filter((c) => shown(c.id))
     const each = kids.map((c) => sizeOf(c.id, x, depth + 1) + margins(c.id, x))
-    if (s.nodes.get(id)?.type === STACK && across(id) === x) return each.reduce((a, b) => a + b, 0) + Math.max(0, kids.length - 1) * gutter(id)
-    return each.length ? Math.max(...each) : 0
+    const content = s.nodes.get(id)?.type === STACK && across(id) === x
+      ? each.reduce((a, b) => a + b, 0) + Math.max(0, kids.length - 1) * gutter(id)
+      : each.length ? Math.max(...each) : 0
+    return Math.max(0, paddingOf(id, x) + content)
   }
   // A container that resizes to its content takes its content's size whether it stacks or not. The
   // BR75 sight's #fc4daca8 (centered, resize 1/1, no size of its own) holds the tick ring #ad3c3311,

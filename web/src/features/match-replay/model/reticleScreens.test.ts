@@ -1011,4 +1011,68 @@ describe('discs and repeated template instances', () => {
     }
     expect(new Set(fills.map((f) => quadrant(f.pts))).size).toBe(4)
   })
+
+  // A container that resizes to its content measures padding + content, a negative padding shrinking
+  // it (exe 0x141572db0 / 0x1415730b0). The Stalker chevron (bf243f01, values from `libtool cui
+  // bf243f01`): the group #182b4df6 has `prop_padding_bottom` -10 and holds the wedge (a 24-tall box,
+  // margin_top 4, bottom-aligned) and the 5 x 6 block; the faint copy #8204d42d has -20 and
+  // margin_top -5. At a 10-unit cone each wedge runs from 21 to 5 units out, the faint ones from 26 to
+  // 10: four separate arrows, opposite tips 10 apart.
+  it('a content-sized group counts its padding, so the Stalker wedges stop 5 units from the center', () => {
+    const nodes: SpecPart['nodes'] = []
+    const binds: SpecPart['binds'] = []
+    for (const [suffix, rot] of [['', 225], ['/2', -45], ['/3', 135], ['/4', 45]] as const) {
+      const C = 'bf243f01:43a1a9e94abed340' + suffix
+      nodes.push({ id: C, order: 0, type: 'layout_container_widget', name: '#79c57078', screen: 'bf243f01', r: { prop_resize_width_to_content: 1, prop_height: 120, prop_vertical_alignment: 0.5, prop_horizontal_alignment: 0.5, prop_pivot_x: 0.5, prop_pivot_y: 0.5, prop_rotation_z: rot } })
+      binds.push({ target: C, prop: 'prop_height', source: 'fovadjustedbloom_adjustedconeincanvasunitsx', sourceNode: 'b12b25bd:48cb882552693664', sourceType: 'weaponreticledc', ctx: true, screen: '98d726d4' })
+      for (const [g, pad, top, opacity] of [['8b9473', -10, 0, 1], ['c06fbd', -20, -5, 0.1]] as const) {
+        const G = `bf243f01:0000000000${g}${suffix}`
+        nodes.push({ id: G, parent: C, order: g === '8b9473' ? 0 : 1, type: 'layout_container_widget', name: '#group', screen: 'bf243f01', r: { prop_resize_height_to_content: 1, prop_resize_width_to_content: 1, prop_vertical_alignment: 0, prop_horizontal_alignment: 0.5, prop_padding_bottom: pad, prop_pivot_x: 0.5, prop_pivot_y: 1, prop_width: 24, prop_height: 24, prop_margin_top: top, prop_opacity: opacity, prop_offset_y: -20 } })
+        nodes.push({ id: `${G}L`, parent: G, order: 0, type: 'vectorlinewidget', name: '#wedge', screen: 'bf243f01', r: { prop_width: 0, prop_height: 24, prop_vertical_alignment: 1, prop_horizontal_alignment: 0.5, length: 16, angle: 90, endtaper: 1, starttaper: 8, strokethickness: 4, prop_margin_top: 4 } })
+        nodes.push({ id: `${G}P`, parent: G, order: 1, type: 'vectorpolygonwidget', name: '#block', screen: 'bf243f01', r: { sidecount: 4, expandtobounds: 1, strokealignment: 2, prop_vertical_alignment: 0, prop_horizontal_alignment: 0.5, prop_width: 5, prop_height: 6, prop_pivot_x: 0.5 }, c: { fillcolor: [1, 1, 1, 1] } })
+      }
+    }
+    setReticleScreens({ template: empty, weapons: { hinf_stalker_rifle: weaponOf('98d726d4', { ...empty, nodes, binds }) } })
+    const fills = reticlePrims(reticleScreenOf('hinf_stalker_rifle')!, { aimCone: 44, bloomCone: 10 }).filter((p) => p.kind === 'fill') as Extract<ReticlePrim, { kind: 'fill' }>[]
+    const wedges = fills.filter((f) => f.pts.length === 12)
+    expect(wedges).toHaveLength(8)
+    const radii = (pts: number[]) => {
+      const r: number[] = []
+      for (let i = 0; i < pts.length; i += 2) r.push(Math.hypot(pts[i], pts[i + 1]))
+      return r
+    }
+    // The tip is 1 wide: its two corners sit sqrt(5^2 + 0.5^2) out; the wide end 8 wide at 21.
+    const solid = wedges.filter((f) => f.rgba[3] > 0.5), faint = wedges.filter((f) => f.rgba[3] < 0.5)
+    expect(solid).toHaveLength(4)
+    for (const f of solid) {
+      expect(Math.min(...radii(f.pts))).toBeCloseTo(Math.hypot(5, 0.5), 5)
+      expect(Math.max(...radii(f.pts))).toBeCloseTo(Math.hypot(21, 4), 5)
+    }
+    for (const f of faint) expect(Math.min(...radii(f.pts))).toBeCloseTo(Math.hypot(10, 0.5), 5)
+    // Four separate arrows: no wedge reaches the center, one in each diagonal quadrant.
+    const quadrant = (pts: number[]) => {
+      let x = 0, y = 0
+      for (let i = 0; i < pts.length; i += 2) { x += pts[i]; y += pts[i + 1] }
+      return `${Math.sign(x)},${Math.sign(y)}`
+    }
+    expect(new Set(solid.map((f) => quadrant(f.pts))).size).toBe(4)
+  })
+
+  // A positive padding grows the content-sized box: a bottom-aligned group with padding 10 / 6 over a
+  // 20-tall line is 36 tall, and the line starts 10 below its top (padding_top is the content origin).
+  it('a content-sized group with positive padding is padding + content tall', () => {
+    const R = 'aaaaaaaa:0000000000000001', G = 'aaaaaaaa:0000000000000002', L = 'aaaaaaaa:0000000000000003'
+    const nodes: SpecPart['nodes'] = [
+      { id: R, order: 0, type: 'layout_container_widget', name: '#root', screen: 'aaaaaaaa', r: { prop_width: 100, prop_height: 100, prop_vertical_alignment: 0.5, prop_horizontal_alignment: 0.5 } },
+      { id: G, parent: R, order: 0, type: 'layout_container_widget', name: '#group', screen: 'aaaaaaaa', r: { prop_resize_height_to_content: 1, prop_width: 0, prop_vertical_alignment: 1, prop_horizontal_alignment: 0.5, prop_padding_top: 10, prop_padding_bottom: 6 } },
+      { id: L, parent: G, order: 0, type: 'vectorlinewidget', name: '#line', screen: 'aaaaaaaa', r: { prop_width: 0, prop_height: 20, length: 20, angle: 90, strokethickness: 2 } },
+    ]
+    setReticleScreens({ template: empty, weapons: { hinf_test_rifle: weaponOf('aaaaaaaa', { ...empty, nodes }) } })
+    const fills = reticlePrims(reticleScreenOf('hinf_test_rifle')!, { aimCone: 44, bloomCone: 10 }).filter((p) => p.kind === 'fill') as Extract<ReticlePrim, { kind: 'fill' }>[]
+    expect(fills).toHaveLength(1)
+    const ys = fills[0].pts.filter((_, i) => i % 2 === 1)
+    // The root spans -50..50; the 36-tall group sits on its bottom (14..50), the line from 24 to 44.
+    expect(Math.min(...ys)).toBeCloseTo(24, 5)
+    expect(Math.max(...ys)).toBeCloseTo(44, 5)
+  })
 })
