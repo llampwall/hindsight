@@ -5,7 +5,7 @@
  * A dressed flag is a copy of the flag model with the banner's quads as children, at the marker
  * of the team effects: the cloth (alpha blended, the effect's constant opacity) and the team's
  * emblem (additive, its own opacity). Both are unlit (the game's particles carry their own light),
- * double-sided and do not write depth. Static: the first image of the cloth sheet, no flutter.
+ * double-sided and do not write depth. All copies share the cloth's film-time animation.
  *
  * Color: the effect's color is a white constant; the team color is applied at runtime. The cloth
  * takes the ink the caller gives for the flag's team (the side ink of the followed point of view,
@@ -22,6 +22,8 @@ import * as THREE from 'three'
 
 import {
   BANNER_UP,
+  clothLayerAt,
+  type ClothAnimation,
   emblemFileOf,
   parseBanners,
   quadCenter,
@@ -29,7 +31,7 @@ import {
   type BannerTable,
   type FlagBanner,
 } from './flagBanner3dModel'
-import { IndexField, libraryTexture, type FetchJson } from './indexField3d'
+import { IndexField, libraryTexture, libraryTextureLoaded, type FetchJson } from './indexField3d'
 import { sideInkOf } from './objectives3dModel'
 import type { Action3dInputs } from './action3dInputs'
 import type { InkCache } from './actionKit'
@@ -52,11 +54,27 @@ export function flagBannerInk(
   return css === null ? null : ink.of(css)
 }
 
+interface ClothStrip {
+  sheet: ClothAnimation
+  texture: THREE.Texture
+  layer: number
+}
+
+// libraryTexture flips the source image on decode. The sheet's first frame is the TOP row.
+function setClothLayer(strip: ClothStrip, seconds: number): void {
+  const layer = clothLayerAt(strip.sheet, seconds)
+  if (layer === strip.layer) return
+  strip.layer = layer
+  strip.texture.offset.y = (strip.sheet.layers - 1 - layer) / strip.sheet.layers
+}
+
 export class FlagBanners {
   private readonly table: IndexField<BannerTable>
   private readonly base: string
   private readonly dressedByTeam = new Map<string, { model: THREE.Object3D; dressed: THREE.Object3D; cloth: THREE.MeshBasicMaterial; shown: { value: boolean }; ready: Promise<void> }>()
   private readonly textures = new Map<string, THREE.Texture>()
+  private readonly strips: ClothStrip[] = []
+  private seconds = 0
   private readonly geometry = new THREE.PlaneGeometry(1, 1)
   private readonly materials: THREE.Material[] = []
 
@@ -105,9 +123,15 @@ export class FlagBanners {
     await this.table.read()
     const out = this.dress(model, key, team, null)
     const entry = this.dressedByTeam.get(`${key}:${team ?? 'none'}`)
-    if (!entry || out === entry.dressed) return out
+    if (!entry) return out
     await entry.ready
     return entry.dressed
+  }
+
+  /** One UV translation per sheet for the whole scene. Pool clones share their source material. */
+  update(seconds: number): void {
+    this.seconds = seconds
+    for (let i = 0; i < this.strips.length; i++) setClothLayer(this.strips[i], seconds)
   }
 
   dispose(): void {
@@ -116,6 +140,7 @@ export class FlagBanners {
     for (const m of this.materials) m.dispose()
     for (const t of this.textures.values()) t.dispose()
     this.materials.length = 0
+    this.strips.length = 0
     this.textures.clear()
     this.dressedByTeam.clear()
   }
@@ -124,6 +149,7 @@ export class FlagBanners {
     const group = new THREE.Group()
     group.name = 'team-banner'
     const cloth = this.quad(banner, banner.cloth, banner.cloth.files[0], 0)
+    const imageReady = banner.animation ? this.animateCloth(cloth.material, banner.animation) : Promise.resolve()
     group.add(cloth)
     const emblem = emblemFileOf(banner.emblem, team)
     if (banner.emblem && emblem) group.add(this.quad(banner, banner.emblem, emblem, 1))
@@ -134,7 +160,26 @@ export class FlagBanners {
     group.visible = linkThenShow(group, () => { group.visible = true; shown.value = true; linked() }, false, 'flag-banner')
     shown.value = group.visible
     if (group.visible) linked()
-    return { group, cloth: cloth.material, ready }
+    return { group, cloth: cloth.material, ready: Promise.all([ready, imageReady]).then(() => undefined) }
+  }
+
+  /** Keep the static cloth if the sheet is missing or truncated. Swapping one map for another
+   * retains the program linked at load. Emblems use their own maps and never get this transform. */
+  private async animateCloth(material: THREE.MeshBasicMaterial, sheet: ClothAnimation): Promise<void> {
+    const texture = this.texture(sheet.file)
+    await libraryTextureLoaded(texture)
+    const image = texture.image as { height: number } | null
+    if (!image?.height || image.height % sheet.layers || !this.textures.has(sheet.file)) return
+    if (!this.strips.some((s) => s.texture === texture)) {
+      texture.repeat.y = 1 / sheet.layers
+      // Whole-sheet mip levels blend adjacent frames at a distance.
+      texture.generateMipmaps = false
+      texture.minFilter = THREE.LinearFilter
+      const strip = { sheet, texture, layer: -1 }
+      setClothLayer(strip, this.seconds)
+      this.strips.push(strip)
+    }
+    material.map = texture
   }
 
   /** quad — one layer's quad: unit plane scaled to the layer, its +X along `across`, +Y up. */
