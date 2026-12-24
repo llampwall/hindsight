@@ -5,38 +5,51 @@
  * glyphs: changes on a swap, a pickup, a slot change) and a `live` layer (digits, slot counts, name
  * tag: changes on a shot), each with a key that changes exactly when its picture does.
  *
- * Drawn from the record, never from a list of known widgets: every widget is drawn by its TYPE at
- * its rectangle. Anything the record lacks for a widget (a bitmap, a tint, a typeface, points) is not
- * drawn and is listed in `skipped` with the reason, so the gap shows and is fixed in the export or
- * the Library. Pure functions only (no DOM): `ui/weaponCornerPaint.ts` paints the primitives.
+ * Drawn from the record's `spec`, never from a list of known widgets: each widget draws what its spec
+ * node says (a bitmap quad, a two-tone quad, a text, a line, a polygon) at its solved rectangle, its
+ * running tint and opacity composed down the `parent` chain by the game's rules (Library
+ * cui-colors-linear.md "The rules"). A property a binding drives takes the state's value by the
+ * binding's name (`WeaponCornerState.bound`), else the record's normal-case value. Anything that
+ * cannot be drawn for the state is listed in `skipped` with the reason; what the state leaves unseen
+ * at rest (authored opacity 0 or hidden, collapsed rectangles) is listed in `hidden`. Pure functions
+ * only (no DOM): `ui/weaponCornerPaint.ts` paints the primitives.
  */
 import { ammoText } from './batteryGauge'
 import type { EquipmentSlot } from './equipmentSlotHud'
 import type { HudAmmo, HudGrenade } from './hud3d_logic'
-import { quadAlpha, TYPEFACES, type Argb, type Mat, type ReticlePrim } from './reticleScreens'
+import { defaultReal, expandTokens, formatNumber, linePrims, polygonPrims, quadAlpha, TYPEFACES, type Argb, type Mat, type ReticlePrim, type SpecBind, type SpecNode, type TextFace } from './reticleScreens'
 import { type CornerLayout, type CornerRect, type CornerState, type CornerWidget, cornerDigits, cornerRects, cornerCase } from './weaponCornerLayout'
 
-/** The corner's inks (sRGB `#rrggbb`), as `ui/weaponCornerInk.weaponCornerInks` computes them. */
-export interface CornerInks { icon: string; mag: string; reserve: string }
+/** A bound value: a number, a string (a bitmap id, a count's text, a name), or null when the state has nothing there (an empty slot). */
+export type CornerValue = number | string | null
 
-/** One ability slot: filled or not, the glyph art key the caller resolves, and its count. */
-export interface CornerSlotState { filled: boolean; glyph: string | null; count: number | null }
+/**
+ * The data contexts of the corner's instances: the cradle's weapon slots (`f79ae875` x 3, Library
+ * hud-layout.md 5.3: A and B under `@d359bf`, D under `@a6ddaa`; the weapon in hand draws in A, the
+ * other in B), the two ability slots (`bd9fbb75` under `26dfe4da`, 5.6: left the grenade, right the
+ * equipment), and the screen around them.
+ */
+export type CornerContext = 'held' | 'stowed' | 'objective' | 'grenade' | 'equipment' | 'screen'
+
+/** One ability slot: filled or not, its glyph's sprite frame, and its count. */
+export interface CornerSlotState { filled: boolean; sprite: number | null; count: number | null }
 
 /** Everything the corner shows that the record does not hold. */
 export interface WeaponCornerState {
   /** The weapon in hand: its UI sprite index (the icon atlas frame), null when not known. */
   held: { sprite: number | null } | null
-  /** The stowed weapon (not drawn yet: which cradle instance shows it is not in the record). */
+  /** The stowed weapon (not drawn yet: its inactive state's layout is not in the record). */
   stowed: { sprite: number | null } | null
   /** The counts as shown: magazine | reserve, or a single count (`reserve` null). */
   ammo: { magazine: string; reserve: string | null } | null
-  /** The run-time padding count of the bound digits (INFERRED: the magazine size's digit count). */
+  /** The run-time padding count of the bound digits (AmmoDisplayDigitCount). */
   padding: number
   slots: { grenade: CornerSlotState; equipment: CornerSlotState }
   nameTag: { text: string; opacity: number } | null
-  /** The HUD Opacity setting (0 to 200). */
+  /** The HUD Opacity setting (0 to 200); the painter applies it (the root's `hudopacity` binding). */
   hudOpacity: number
-  inks: CornerInks
+  /** The bound values by context, by the Library's binding name (`CornerLayout.bindings[*].name`). */
+  bound: Partial<Record<CornerContext, Readonly<Record<string, CornerValue>>>>
 }
 
 /** The fields of `readHud`'s answer the corner reads. */
@@ -49,42 +62,94 @@ export interface CornerHudReading {
   nameTag: { text: string; opacity: number } | null
 }
 
-/** What the mapping needs besides the reading: the record's and the game data's lookups. */
+/** What the mapping needs besides the reading: the game data's lookups. */
 export interface CornerStateInputs {
-  /** A weapon id's UI sprite index (the icon atlas frame), null when not known. */
+  /** A weapon id's UI sprite index (the built icon's `hudline-NN`, `iconIndexFromUrl`), null when not known. */
   spriteOf: (weaponId: string) => number | null
   /** The weapon in hand's magazine size (`WeaponReticle.magazine`), null when not known. */
   magazineSize: number | null
   hudOpacity: number
-  inks: CornerInks
-  /** Art keys of a grenade rank's and an equipment rank's slot glyph. */
-  grenadeGlyph?: (rank: number) => string | null
-  equipmentGlyph?: (rank: number) => string | null
+  /** An equipment rank's frame on the equipment atlas (`EQUIPMENT_SPRITE_BITMAP`, hud.go `hudSources`). */
+  equipmentSprite?: (rank: number) => number | null
 }
+
+/** The weapon icon atlases (ItemInfo SpriteBitmap / AltSpriteBitmap, Library hud-layout.md 5.2). */
+export const WEAPON_SPRITE_BITMAP = 'bc17adf1'
+export const WEAPON_ALT_SPRITE_BITMAP = 'e39747c8'
+/** The grenade atlases and frames (internal/weaponicons/hud.go: gggl grenades[i] UI display info). */
+export const GRENADE_SPRITE_BITMAP = 'a2dcd69e'
+export const GRENADE_ALT_SPRITE_BITMAP = 'baf9c258'
+export const GRENADE_SPRITE_FRAMES: Readonly<Record<string, number>> = { Frag: 0, Plasma: 1, Spike: 2, Dynamo: 3 }
+/** The equipment atlas: sprite and alt sprite are the same bitmap and frame (hud.go `hudAltSources`). */
+export const EQUIPMENT_SPRITE_BITMAP = 'c6b7ad41'
 
 /**
  * weaponCornerState: the state from `readHud`'s reading (the same derivation the DOM corner draws:
  * `ammoText` for the main count, the reserve beside a magazine count only, the grenade slot empty at
- * a count of 0, the equipment slot empty without equipment, the name tag as read). Null without a
- * reading (dead, no player).
+ * a count of 0, the equipment slot empty without equipment, the name tag as read), and the bound
+ * values each context takes from it. Null without a reading (dead, no player).
  */
 export function weaponCornerState(r: CornerHudReading | null, inp: CornerStateInputs): WeaponCornerState | null {
   if (!r) return null
   const main = ammoText(r.ammo)
-  const reserve = r.ammo?.pct == null && r.ammo?.mag != null && r.ammo?.res != null ? String(r.ammo.res) : null
+  const percent = r.ammo?.pct != null
+  const reserve = !percent && r.ammo?.mag != null && r.ammo?.res != null ? String(r.ammo.res) : null
+  const padding = inp.magazineSize != null && inp.magazineSize > 0 ? String(Math.round(inp.magazineSize)).length : 0
+  const heldSprite = r.weaponId ? inp.spriteOf(r.weaponId) : null
   const grenadeFilled = r.grenade.count > 0
-  return {
-    held: r.weaponId ? { sprite: inp.spriteOf(r.weaponId) } : null,
+  const grenadeSprite = grenadeFilled ? GRENADE_SPRITE_FRAMES[r.grenade.name] ?? null : null
+  const equipmentSprite = r.equipment ? inp.equipmentSprite?.(r.equipment.rank) ?? null : null
+  const state: WeaponCornerState = {
+    held: r.weaponId ? { sprite: heldSprite } : null,
     stowed: r.away ? { sprite: inp.spriteOf(r.away.id) } : null,
     ammo: main != null ? { magazine: main, reserve } : null,
-    padding: inp.magazineSize != null && inp.magazineSize > 0 ? String(Math.round(inp.magazineSize)).length : 0,
+    padding,
     slots: {
-      grenade: { filled: grenadeFilled, glyph: grenadeFilled ? inp.grenadeGlyph?.(r.grenade.rank) ?? null : null, count: grenadeFilled ? r.grenade.count : null },
-      equipment: { filled: !!r.equipment, glyph: r.equipment ? inp.equipmentGlyph?.(r.equipment.rank) ?? null : null, count: r.equipment?.uses ?? null },
+      grenade: { filled: grenadeFilled, sprite: grenadeSprite, count: grenadeFilled ? r.grenade.count : null },
+      equipment: { filled: !!r.equipment, sprite: equipmentSprite, count: r.equipment?.uses ?? null },
     },
     nameTag: r.nameTag,
     hudOpacity: inp.hudOpacity,
-    inks: inp.inks,
+    bound: {},
+  }
+  state.bound = cornerBound(state)
+  return state
+}
+
+/**
+ * cornerBound: the bound values each context takes from the state (Library hud-layout.md 5.5, 5.6).
+ * A value the state does not know is left out: the record's normal value then applies, or, for a
+ * value that names the item itself (a sprite, a count's text), the widget is skipped as an open
+ * binding.
+ */
+export function cornerBound(s: Omit<WeaponCornerState, 'bound'>): WeaponCornerState['bound'] {
+  const weapon = (sprite: number | null, active: boolean): Record<string, CornerValue> => {
+    const v: Record<string, CornerValue> = { IsWeaponSlotActive: active ? 1 : 0, IsWeaponSlotEmpty: 0, SpriteBitmap: WEAPON_SPRITE_BITMAP, AltSpriteBitmap: WEAPON_ALT_SPRITE_BITMAP }
+    if (sprite !== null) { v.SpriteFrameIndex = sprite; v.AltSpriteFrameIndex = sprite }
+    return v
+  }
+  const held: Record<string, CornerValue> = s.held ? weapon(s.held.sprite, true) : { IsWeaponSlotActive: 0, IsWeaponSlotEmpty: 1 }
+  if (s.held && s.ammo) {
+    held.CurrentAmmoInMagazineString = s.ammo.magazine
+    held.ShowAmmoAsPercentage = s.ammo.reserve === null && s.ammo.magazine.endsWith('%') ? 1 : 0
+    if (s.ammo.reserve !== null) { held.ReserveAmmoString = s.ammo.reserve; held.HasInfiniteAmmo = 0 }
+    held.AmmoDisplayDigitCount = s.padding
+    held.ShowAmmo = 1
+  } else if (s.held) held.ShowAmmo = 0
+  if (s.held && s.nameTag) held.Name = s.nameTag.text
+  const slot = (st: CornerSlotState, bitmap: string, alt: string): Record<string, CornerValue> => {
+    if (!st.filled) return { SpriteBitmap: null, AltSpriteBitmap: null, SpriteFrameIndex: null, NumberOfDeployments: null, HasUnlimitedEnergy: 0 }
+    const v: Record<string, CornerValue> = { SpriteBitmap: bitmap, AltSpriteBitmap: alt, HasUnlimitedEnergy: 0 }
+    if (st.sprite !== null) v.SpriteFrameIndex = st.sprite
+    if (st.count !== null) v.NumberOfDeployments = st.count
+    return v
+  }
+  return {
+    held,
+    stowed: s.stowed ? weapon(s.stowed.sprite, false) : { IsWeaponSlotActive: 0, IsWeaponSlotEmpty: 1 },
+    objective: { IsWeaponSlotActive: 0, IsWeaponSlotEmpty: 1 },
+    grenade: slot(s.slots.grenade, GRENADE_SPRITE_BITMAP, GRENADE_ALT_SPRITE_BITMAP),
+    equipment: slot(s.slots.equipment, EQUIPMENT_SPRITE_BITMAP, EQUIPMENT_SPRITE_BITMAP),
   }
 }
 
@@ -92,7 +157,7 @@ export function weaponCornerState(r: CornerHudReading | null, inp: CornerStateIn
 
 export type CornerLayer = 'static' | 'live'
 
-/** A widget (or a case entry: `icon:active`, `icon:away`) the painter did not draw, and why. */
+/** A widget the painter did not draw, and why. */
 export interface CornerSkip { id: string; name: string; type: string; layer: CornerLayer; reason: string }
 
 export interface CornerPrims {
@@ -100,7 +165,10 @@ export interface CornerPrims {
   prims: ReticlePrim[]
   /** The image key and canvas rectangle each image primitive draws (tests, art warm-up). */
   drawn: { id: string; image: string; rect: CornerRect }[]
+  /** Widgets that should show for the state but are not drawn: the reason names the gap or the state that hides them. */
   skipped: CornerSkip[]
+  /** Widgets the state leaves unseen at rest (authored opacity 0 or not visible above or at them, collapsed rectangles). */
+  hidden: CornerSkip[]
 }
 
 /** The layout state the case tables read. */
@@ -118,26 +186,9 @@ export function cornerLayoutState(s: WeaponCornerState): CornerState {
 
 /** Containers place children and draw nothing (as `cornerRegion` leaves them out). */
 const isContainer = (type: string) => type.endsWith('container_widget') || type === 'viewonlylistwidget' || type === 'viewonlylistitemwidget'
-const QUAD_TYPES = new Set(['fui_textured_quad_widget', 'fui_two_tone_gradient_quad_widget', 'fui_meter_two_tone_quad_widget'])
 
 /** An image key as the served image lookup takes it (`reticleScreens`: frame 0 is the bare id). */
 export const imageKey = (bitmap: string, frame: number) => (frame > 0 ? `${bitmap}#${frame}` : bitmap)
-
-/** An sRGB `#rrggbb` ink as a primitive's color: the vertex decode and the canvas encode give it back. */
-function inkRgba(hex: string, alpha: number): Argb {
-  const h = hex.replace(/^#/, '')
-  const c = (i: number) => parseInt(h.slice(i, i + 2), 16) / 255
-  return [c(0), c(2), c(4), alpha]
-}
-
-const at = (r: CornerRect): Mat => [1, 0, 0, 1, r[0], r[1]]
-
-/** The digits of each count group, and which group (ink) a numeric display belongs to. */
-function digitGroupOf(layout: CornerLayout, id: string): 'mag' | 'reserve' | null {
-  if (layout.digitGroups.reserve.includes(id)) return 'reserve'
-  if (layout.digitGroups.magazine.includes(id) || layout.digitGroups.single.includes(id)) return 'mag'
-  return null
-}
 
 /** The rectangles the state selects: the base, the abilities and cradle cases, then the ammo case's. */
 export function cornerStateRects(layout: CornerLayout, s: WeaponCornerState): { rects: Record<string, CornerRect>; icons: { active: CornerRect | null; away: CornerRect | null }; digits: ReturnType<typeof cornerDigits> } {
@@ -147,120 +198,243 @@ export function cornerStateRects(layout: CornerLayout, s: WeaponCornerState): { 
   return { rects: base.rects, icons: base.icons, digits }
 }
 
+/** `prop_alpha_blend_mode` Additive (41) and Multiply (2), as `reticleScreens` reads them. */
+const ALPHA_ADDITIVE = 41
+const ALPHA_MULTIPLY = 2
+/** The HUD default face for an unset typeface (`reticleScreens` DEFAULT_FACE, INFERRED there). */
+const DEFAULT_FACE: TextFace = { family: 'Normative Pro', weight: 400 }
+/** Bound values that name the item itself: the record's normal value is its example weapon's, never a stand-in. */
+const ITEM_VALUES = new Set(['SpriteFrameIndex', 'AltSpriteFrameIndex', 'SpriteBitmap', 'AltSpriteBitmap', 'CurrentAmmoInMagazineString', 'ReserveAmmoString', 'Name'])
+/** Bound properties that place or route (the solver applied them) rather than change the picture. */
+const LAYOUT_PROPS = new Set(['prop_data_context', 'prop_if', 'prop_trigger', 'prop_padding_top', 'prop_item_source', 'prop_maximum_width', 'asciitext', 'paddingcount'])
+
+/** The slot roots and cradle roots by their template-local ids in the solver's record names. */
+const SLOT_ROOT = /@e383dc\b.*\[bd9fbb75\]/
+const CRADLE_ROOT = /@f61b17\b.*\[f79ae875\]/
+/** SwapSlotA's root (Library hud-layout.md 5.3 table; A against B OPEN there, both lay out the same). */
+const SWAP_SLOT_A = /^#e2adf064\b/
+
+/** What a widget's chain gives it: running opacity and tint, its context, and why it does not draw (if so). */
+interface Chain { op: number; ink: Argb; ctx: CornerContext; hidden?: string; stateHides?: string }
+
+type Resolved = { value: CornerValue | undefined; name: string; open: boolean }
+
 /**
- * cornerPrims: what `layer` draws for the state, each widget by its type at its rectangle:
- * - quads: their bitmap frame, tinted by the record's tint at the widget's opacity (no bitmap, a
- *   bitmap bound at run time, or no tint: skipped);
- * - text: the record's string in its typeface, size and justification (no typeface or string: skipped);
- * - numeric displays: the glyphs `cornerDigits` places, each the sheet image of its character, the
- *   padding glyphs at the padding opacity, in the count's ink (`inks.mag` / `inks.reserve`); a copy of
- *   a glyph at the same cell (the glow copy) is skipped, its light is in the count's ink;
- * - vector lines and polygons: skipped (the record has no points, stroke or color);
- * - containers: nothing.
- * The held weapon's icon is the record's icon box for its sprite (`cases.icons`) on the icon atlas
- * (`iconBitmap`) in `inks.icon`; the stowed weapon is always skipped until the record names its
- * cradle instance. Quads, text and the icon are `static`; numeric displays are `live`.
+ * cornerPrims: what `layer` draws for the state. Per widget, from the root down its `parent` chain
+ * (Library cui-colors-linear.md "The rules", CONFIRMED in the exe):
+ * - running opacity = own opacity x the parent's, unclamped; a widget under (or at) an authored
+ *   opacity 0 or `prop_visible` 0 is `hidden`, one under a bound `prop_visible` the state turns off is
+ *   `skipped` with the binding's name and value;
+ * - running tint: own tint white by default; mode 0 parent x own, mode 1 (and 2) lerp parent -> own
+ *   by `prop_tint_blend_alpha` (default 0.5), any other mode own replaces parent.
+ * Then by the node's type at the solved rectangle: textured quads (bitmap and frame, bound ones
+ * from the state), two-tone quads (left and right colors, meter, edge), text (its formatter's number
+ * or its string, typeface, size, justification), lines and polygons (`linePrims`, `polygonPrims`),
+ * and numeric displays from the digit cells `cornerDigits` places (drawn and glow copies alike,
+ * each in its own chain's ink; padding glyphs at the padding opacity). Numeric displays and texts
+ * whose value is bound are `live`; everything else is `static`. The weapon slots' sprite quads take
+ * the record's icon box for the sprite (`cases.icons`). The stowed weapon is skipped until its
+ * inactive state's layout is in the record.
  */
 export function cornerPrims(layout: CornerLayout, s: WeaponCornerState, layer: CornerLayer): CornerPrims {
   const { rects, icons, digits } = cornerStateRects(layout, s)
   const prims: ReticlePrim[] = []
   const drawn: CornerPrims['drawn'] = []
   const skipped: CornerSkip[] = []
-  const skip = (id: string, w: Pick<CornerWidget, 'name' | 'type'>, l: CornerLayer, reason: string) => { if (l === layer) skipped.push({ id, name: w.name, type: w.type, layer: l, reason }) }
-  const image = (id: string, bitmap: string, frame: number, rect: CornerRect, rgba: Argb) => {
-    prims.push({ kind: 'image', bitmap: imageKey(bitmap, frame), m: at(rect), w: rect[2], h: rect[3], rgba, additive: false })
+  const hidden: CornerSkip[] = []
+  const nodes = layout.spec.nodes
+  const binds = new Map<string, SpecBind>()
+  for (const b of layout.spec.binds) {
+    const key = `${b.target}|${b.prop}`
+    // A prop bound from several screens: the corner's own binding (the record's name table) wins.
+    if (!binds.has(key) || layout.bindings[b.source]) binds.set(key, b)
+  }
+  const nodeOf = (w: CornerWidget): SpecNode | undefined => (w.node ? nodes[w.node] : undefined)
+  const bindOf = (w: CornerWidget, prop: string): SpecBind | undefined => (w.node ? binds.get(`${w.node.split('/')[0]}|${prop}`) : undefined)
+
+  // The context of each instance root, then of every widget by its nearest root.
+  const rootCtx = new Map<string, CornerContext>()
+  const slotRoots = Object.entries(layout.widgets).filter(([, w]) => SLOT_ROOT.test(w.name)).sort((a, b) => a[1].rect[0] - b[1].rect[0])
+  slotRoots.forEach(([id], i) => rootCtx.set(id, i === 0 ? 'grenade' : 'equipment'))
+  for (const [id, w] of Object.entries(layout.widgets)) {
+    if (!CRADLE_ROOT.test(w.name)) continue
+    const parent = w.parent ? layout.widgets[w.parent] : undefined
+    rootCtx.set(id, parent && /@a6ddaa\b/.test(parent.name) ? 'objective' : SWAP_SLOT_A.test(w.name) ? 'held' : 'stowed')
+  }
+
+  const resolve = (w: CornerWidget, ctx: CornerContext, prop: string): Resolved | null => {
+    const b = bindOf(w, prop)
+    if (!b) return null
+    const named = layout.bindings[b.source]
+    if (!named) return { value: undefined, name: b.source, open: true }
+    const own = s.bound[ctx]
+    let value: CornerValue | undefined = own && named.name in own ? own[named.name] : undefined
+    if (value === undefined && !ITEM_VALUES.has(named.name)) value = named.normal
+    if (typeof value === 'number' && b.conv === 1) value = value === 0 ? 1 : 0
+    return { value, name: named.name, open: value === undefined }
+  }
+
+  const chains = new Map<string, Chain>()
+  const chainOf = (id: string, depth = 0): Chain => {
+    const done = chains.get(id)
+    if (done) return done
+    const w = layout.widgets[id]
+    const up: Chain = w.parent && layout.widgets[w.parent] && depth < 64 ? chainOf(w.parent, depth + 1) : { op: 1, ink: [1, 1, 1, 1], ctx: 'screen' }
+    const n = nodeOf(w)
+    const ctx = rootCtx.get(id) ?? up.ctx
+    const real = (prop: string) => n?.r?.[prop] ?? defaultReal(prop)
+    const own = w.opacity ?? real('prop_opacity')
+    const op = up.op * Math.max(0, own)
+    const t = n?.c?.prop_tint_color ?? [1, 1, 1, 1]
+    const mode = real('prop_tint_blend_mode')
+    const wt = n?.r?.prop_tint_blend_alpha ?? 0.5
+    const p = up.ink
+    const ink: Argb = mode === 0 ? [p[0] * t[0], p[1] * t[1], p[2] * t[2], p[3] * t[3]]
+      : mode === 1 || mode === 2 ? [p[0] + (t[0] - p[0]) * wt, p[1] + (t[1] - p[1]) * wt, p[2] + (t[2] - p[2]) * wt, p[3] + (t[3] - p[3]) * wt]
+      : [t[0], t[1], t[2], t[3]]
+    const c: Chain = { op, ink, ctx, hidden: up.hidden, stateHides: up.stateHides }
+    if (!c.hidden && !c.stateHides) {
+      const vis = resolve(w, ctx, 'prop_visible')
+      if (vis && !vis.open && vis.value !== null && typeof vis.value === 'number' && vis.value === 0) c.stateHides = `hidden: ${vis.name} = ${bindOf(w, 'prop_visible')?.conv === 1 ? 1 : 0}`
+      else if (!vis && real('prop_visible') === 0) c.hidden = 'not visible at rest'
+      else if (op <= 0) c.hidden = 'opacity 0 at rest'
+    }
+    chains.set(id, c)
+    return c
+  }
+
+  const note = (list: CornerSkip[], id: string, w: CornerWidget, l: CornerLayer, reason: string) => { if (l === layer) list.push({ id, name: w.name, type: w.type, layer: l, reason }) }
+  const at = (r: CornerRect): Mat => [1, 0, 0, 1, r[0], r[1]]
+  const image = (id: string, bitmap: string, frame: number, rect: CornerRect, rgba: Argb, additive: boolean, extra: Partial<Extract<ReticlePrim, { kind: 'image' }>> = {}) => {
+    prims.push({ kind: 'image', bitmap: imageKey(bitmap, frame), m: at(rect), w: rect[2], h: rect[3], rgba, additive, ...extra })
     drawn.push({ id, image: imageKey(bitmap, frame), rect })
+  }
+  const textOf = (w: CornerWidget, ctx: CornerContext, n: SpecNode): { text: string | null; open?: string; hides?: string } => {
+    const real = (prop: string) => n.r?.[prop] ?? defaultReal(prop)
+    let text: string | null
+    if (real('prop_formatter') === 1) {
+      const v = resolve(w, ctx, 'prop_number_value')
+      const num = v ? v.value : real('prop_number_value')
+      if (v?.open) return { text: null, open: v.name }
+      if (v && v.value === null) return { text: null, hides: `hidden: empty slot (no ${v.name})` }
+      if (typeof num !== 'number') return { text: null }
+      text = formatNumber(num, real('prop_decimal_count'), real('prop_digit_count'), real('prop_leading_zeroes') !== 0)
+    } else {
+      const v = resolve(w, ctx, 'prop_text_id')
+      if (v?.open) return { text: null, open: v.name }
+      if (v) text = typeof v.value === 'string' ? v.value : null
+      else {
+        const raw = n.t?.prop_text_id ? layout.strings[n.t.prop_text_id] : undefined
+        text = raw === undefined ? null : expandTokens(raw, () => undefined)
+      }
+    }
+    if (!text) return { text: null }
+    return { text: real('prop_text_uppercasing') !== 0 ? text.toUpperCase() : text }
   }
 
   for (const [id, w] of Object.entries(layout.widgets)) {
     if (isContainer(w.type)) continue
-    const rect = rects[id] ?? w.rect
-    const l: CornerLayer = w.type === 'fui_numeric_display' ? 'live' : 'static'
+    const n = nodeOf(w)
+    const liveText = w.type === 'fui_text_widget' && !!(bindOf(w, 'prop_number_value') || bindOf(w, 'prop_text_id'))
+    const l: CornerLayer = w.type === 'fui_numeric_display' || liveText ? 'live' : 'static'
     if (l !== layer) continue
+    const c = chainOf(id)
+    if (c.hidden) { note(hidden, id, w, l, c.hidden); continue }
+    if (c.stateHides) { note(skipped, id, w, l, c.stateHides); continue }
+    if (c.ctx === 'stowed' && s.stowed) { note(skipped, id, w, l, 'stowed weapon: its inactive state\'s layout is not in the record'); continue }
     if (w.type === 'fui_numeric_display') continue // drawn from the digit cells below
-    // Collapsed in this case (a line may be zero across one side: only both zero is collapsed for it).
+    if (!n) { note(skipped, id, w, l, 'no spec node in the record'); continue }
+    let rect = rects[id] ?? w.rect
     const line = w.type === 'vectorlinewidget'
-    if (line ? !(rect[2] > 0 || rect[3] > 0) : !(rect[2] > 0 && rect[3] > 0)) continue
-    const op = w.opacity ?? 1
-    if (QUAD_TYPES.has(w.type)) {
-      if (w.type !== 'fui_textured_quad_widget') { skip(id, w, l, 'two-tone and meter colors are not in the record'); continue }
-      if (!w.bitmap) { skip(id, w, l, 'no bitmap in the record'); continue }
-      if (w.bitmap.boundBy) { skip(id, w, l, `bitmap bound at run time (${w.bitmap.boundBy})`); continue }
-      if (!w.tint) { skip(id, w, l, 'no tint in the record'); continue }
-      image(id, w.bitmap.bitmap, w.bitmap.spriteIndex, rect, [w.tint[1], w.tint[2], w.tint[3], quadAlpha(w.tint[0] * op)])
+    // Collapsed in this case (a line draws from its box's origin and a text box may be 0 wide, sized to its text).
+    if (!line && w.type !== 'fui_text_widget' && !(rect[2] > 0 && rect[3] > 0)) { note(hidden, id, w, l, 'collapsed in this case'); continue }
+    const real = (_id: string, prop: string, fallback = defaultReal(prop)) => n.r?.[prop] ?? fallback
+    const color = (_id: string, prop: string) => n.c?.[prop]
+    const blend = real(id, 'prop_alpha_blend_mode', 0)
+    const additive = blend === ALPHA_ADDITIVE || real(id, 'prop_additive_blend', 0) !== 0
+    const multiply = blend === ALPHA_MULTIPLY ? { multiply: true } : {}
+    // A bound property that changes the picture and that the state cannot fill: an open binding.
+    const openBind = layout.spec.binds.find((b) => w.node && b.target === w.node.split('/')[0] && !LAYOUT_PROPS.has(b.prop) && b.prop !== 'prop_visible' && b.prop !== 'prop_number_value' && b.prop !== 'prop_text_id' && resolve(w, c.ctx, b.prop)?.open)
+    if (openBind) { note(skipped, id, w, l, `open binding: ${layout.bindings[openBind.source]?.name ?? openBind.source}`); continue }
+    const first = prims.length
+    if (w.type === 'fui_textured_quad_widget' || w.type === 'fui_two_tone_gradient_quad_widget' || w.type === 'fui_meter_two_tone_quad_widget') {
+      const bm = resolve(w, c.ctx, 'prop_bitmap_reference')
+      const fr = resolve(w, c.ctx, 'prop_sprite_frame')
+      if ((bm && bm.value === null) || (fr && fr.value === null)) { note(skipped, id, w, l, `hidden: empty slot (no ${bm?.value === null ? bm.name : fr?.name})`); continue }
+      const bitmap = bm ? String(bm.value) : n.t?.prop_bitmap_reference?.replace(/^bitm:/, '')
+      if (!bitmap || bitmap.startsWith(':')) { note(skipped, id, w, l, 'no bitmap in the record'); continue }
+      const frame = Math.round(fr ? Number(fr.value) : real(id, 'prop_sprite_frame', 0))
+      // The weapon slots' sprite quads take the record's icon box for the sprite.
+      if (fr && (c.ctx === 'held' || c.ctx === 'stowed')) {
+        const box = c.ctx === 'held' ? icons.active : icons.away
+        if (box) rect = box
+      }
+      const look = {
+        ...(real(id, 'prop_bitmap_flipx', 0) !== 0 ? { flipX: true } : {}),
+        ...(real(id, 'prop_bitmap_flipy', 0) !== 0 ? { flipY: true } : {}),
+        ...(real(id, 'autotileu', 0) !== 0 ? { tileU: true } : {}),
+        ...(real(id, 'autotilev', 0) !== 0 ? { tileV: true } : {}),
+        ...multiply,
+      }
+      const rgba: Argb = [c.ink[1], c.ink[2], c.ink[3], quadAlpha(c.ink[0] * c.op)]
+      const rgbaOf = (k: Argb | undefined): Argb => (k ? [k[1], k[2], k[3], k[0]] : [1, 1, 1, 1])
+      if (w.type === 'fui_two_tone_gradient_quad_widget') {
+        image(id, bitmap, frame, rect, rgba, additive, { ...look, twoTone: { left: rgbaOf(color(id, 'prop_color_left')), right: rgbaOf(color(id, 'prop_color_right')), meter: real(id, 'prop_current_meter_value', 0), edge: real(id, 'prop_edge_filter_amount', 0) } })
+      } else if (w.type === 'fui_meter_two_tone_quad_widget') {
+        image(id, bitmap, frame, rect, rgba, additive, { ...look, meter: { left: rgbaOf(color(id, 'prop_color_left')), right: rgbaOf(color(id, 'prop_color_right')), value: real(id, 'prop_meter_value_current', 0) } })
+      } else image(id, bitmap, frame, rect, rgba, additive, look)
     } else if (w.type === 'fui_text_widget') {
-      const t = w.text
-      if (!t) { skip(id, w, l, 'no text style in the record'); continue }
-      if (!t.typeface || !TYPEFACES[t.typeface]) { skip(id, w, l, t.typeface ? `typeface ${t.typeface} not known` : 'no typeface in the record'); continue }
-      if (t.string === undefined) { skip(id, w, l, 'string bound at run time or not in the record'); continue }
-      if (!w.tint) { skip(id, w, l, 'no tint in the record'); continue }
-      const align = [0, 0.5, 1][Math.round(t.justify)] ?? 0
-      prims.push({ kind: 'text', m: at(rect), w: rect[2], h: rect[3], rgba: [w.tint[1], w.tint[2], w.tint[3], Math.min(1, w.tint[0] * op)], additive: false, text: t.string, size: t.size, tracking: t.tracking, face: TYPEFACES[t.typeface], align, valign: 0.5 })
-    } else if (w.type === 'vectorlinewidget' || w.type === 'vectorpolygonwidget') {
-      skip(id, w, l, 'no points, stroke or color in the record')
-    } else {
-      skip(id, w, l, `type ${w.type} not drawn`)
-    }
+      const t = textOf(w, c.ctx, n)
+      if (t.open) { note(skipped, id, w, l, `open binding: ${t.open}`); continue }
+      if (t.hides) { note(skipped, id, w, l, t.hides); continue }
+      if (t.text === null) { note(skipped, id, w, l, 'no text: the string is not in the record'); continue }
+      const tf = n.t?.typeface
+      const face = tf ? TYPEFACES[tf] : DEFAULT_FACE
+      if (!face) { note(skipped, id, w, l, `typeface ${tf} not known`); continue }
+      const align = [0, 0.5, 1][Math.round(real(id, 'prop_text_horizontal_alignment', 0))] ?? 0
+      const valign = [0, 0.5, 1][Math.round(real(id, 'prop_text_vertical_alignment', 0))] ?? 0
+      prims.push({ kind: 'text', m: at(rect), w: rect[2], h: rect[3], rgba: [c.ink[1], c.ink[2], c.ink[3], c.ink[0] * c.op], additive, ...multiply, text: t.text, size: real(id, 'prop_text_font_size', 0), tracking: real(id, 'prop_text_tracking_horizontal', 0), face, align, valign })
+    } else if (line) {
+      linePrims(prims, real, color, id, at(rect), c.op, c.ink, 0, additive)
+    } else if (w.type === 'vectorpolygonwidget') {
+      polygonPrims(prims, real, color, id, at(rect), rect[2], rect[3], c.op, c.ink, 0, additive)
+    } else { note(skipped, id, w, l, `type ${w.type} not drawn`); continue }
+    if (blend === ALPHA_MULTIPLY) for (let i = first; i < prims.length; i++) prims[i].multiply = true
   }
 
-  if (layer === 'static') {
-    const keys = cornerCase(cornerLayoutState(s)).icons
-    if (s.held) {
-      const w = { name: 'held weapon icon', type: 'icon' }
-      if (s.held.sprite === null) skip('icon:active', w, 'static', 'no sprite index for the weapon in hand')
-      else if (!icons.active) skip('icon:active', w, 'static', `no icon box for sprite ${keys.active}`)
-      else if (!layout.iconBitmap) skip('icon:active', w, 'static', 'no icon atlas (iconBitmap) in the record')
-      else image('icon:active', layout.iconBitmap, s.held.sprite, icons.active, inkRgba(s.inks.icon, 1))
-    }
-    if (s.stowed) skip('icon:away', { name: 'stowed weapon', type: 'icon' }, 'static', 'which cradle instance shows the stowed weapon, and its inactive state, are not in the record')
-  } else {
-    // The digits: one glyph per cell (a second copy at the same cell is the glow copy).
-    const owner = new Map<string, string>()
-    const glowSkipped = new Set<string>()
+  if (layer === 'live') {
     for (const g of digits?.glyphs ?? []) {
-      const group = digitGroupOf(layout, g.widget)
       const w = layout.widgets[g.widget]
-      const cellKey = `${group}|${g.cell.map((v) => v.toFixed(2)).join(',')}`
-      const first = owner.get(cellKey)
-      if (first !== undefined && first !== g.widget) {
-        if (!glowSkipped.has(g.widget)) { glowSkipped.add(g.widget); skip(g.widget, w, 'live', 'a second copy at the same cells (glow): no tint in the record, its light is in the count ink') }
-        continue
-      }
-      owner.set(cellKey, g.widget)
-      if (g.image < 0 || !group) continue
-      image(g.widget, g.bitmap, g.image, g.cell, inkRgba(group === 'reserve' ? s.inks.reserve : s.inks.mag, g.opacity))
+      const c = chainOf(g.widget)
+      if (c.hidden || c.stateHides || (c.ctx === 'stowed' && s.stowed) || g.image < 0) continue
+      const n = nodeOf(w)
+      const blend = n?.r?.prop_alpha_blend_mode ?? 0
+      const additive = blend === ALPHA_ADDITIVE || (n?.r?.prop_additive_blend ?? 0) !== 0
+      image(g.widget, g.bitmap, g.image, g.cell, [c.ink[1], c.ink[2], c.ink[3], quadAlpha(c.ink[0] * c.op * g.opacity)], additive)
     }
     if (s.ammo && !digits) skipped.push({ id: 'digits', name: 'ammo digits', type: 'fui_numeric_display', layer: 'live', reason: `no ammo case for "${s.ammo.magazine}" | "${s.ammo.reserve ?? ''}"` })
-    for (const [k, slot] of Object.entries(s.slots)) {
-      if (slot.filled && slot.count != null) skipped.push({ id: `count:${k}`, name: `${k} count`, type: 'count', layer: 'live', reason: 'no record widget is bound to the slot count' })
-    }
-    if (s.nameTag) skipped.push({ id: 'nametag', name: 'name tag', type: 'fui_text_widget', layer: 'live', reason: 'the name tag text widget has no typeface or string binding in the record' })
   }
-  if (layer === 'static') {
-    for (const [k, slot] of Object.entries(s.slots)) {
-      if (slot.filled && slot.glyph) skipped.push({ id: `glyph:${k}`, name: `${k} glyph`, type: 'icon', layer: 'static', reason: 'no record widget is bound to the slot glyph' })
-    }
-  }
-  return { prims, drawn, skipped }
+  return { prims, drawn, skipped, hidden }
 }
 
 /** cornerStaticKey: changes exactly when the static layer's picture can change. */
 export function cornerStaticKey(layout: CornerLayout, s: WeaponCornerState): string {
   const ls = cornerLayoutState(s)
   const d = s.ammo ? cornerDigits(layout, s.ammo.magazine, s.ammo.reserve, s.padding) : null
-  return JSON.stringify([cornerCase(ls).abilities, d?.key ?? null, s.held?.sprite ?? null, s.held ? 1 : 0, s.stowed?.sprite ?? null, s.stowed ? 1 : 0, s.slots.grenade.glyph, s.slots.equipment.glyph, s.inks.icon, s.hudOpacity])
+  const { CurrentAmmoInMagazineString: _m, ReserveAmmoString: _r, Name: _n, ...heldStatic } = s.bound.held ?? {}
+  const slotStatic = (b: Readonly<Record<string, CornerValue>> | undefined) => { const { NumberOfDeployments: _c, ...rest } = b ?? {}; return rest }
+  return JSON.stringify([cornerCase(ls).abilities, d?.key ?? null, s.held?.sprite ?? null, s.held ? 1 : 0, s.stowed?.sprite ?? null, s.stowed ? 1 : 0, s.slots.grenade.sprite, s.slots.grenade.filled, s.slots.equipment.sprite, s.slots.equipment.filled, heldStatic, slotStatic(s.bound.grenade), slotStatic(s.bound.equipment), s.hudOpacity])
 }
 
 /** cornerLiveKey: changes exactly when the live layer's picture can change. */
 export function cornerLiveKey(layout: CornerLayout, s: WeaponCornerState): string {
   const d = s.ammo ? cornerDigits(layout, s.ammo.magazine, s.ammo.reserve, s.padding) : null
-  return JSON.stringify([d?.key ?? null, s.ammo?.magazine ?? null, s.ammo?.reserve ?? null, s.padding, s.slots.grenade.count, s.slots.equipment.count, s.nameTag?.text ?? null, s.nameTag?.opacity ?? null, s.inks.mag, s.inks.reserve])
+  return JSON.stringify([d?.key ?? null, s.ammo?.magazine ?? null, s.ammo?.reserve ?? null, s.padding, s.slots.grenade.count, s.slots.equipment.count, s.nameTag?.text ?? null, s.nameTag?.opacity ?? null, s.stowed ? 1 : 0, s.held ? 1 : 0])
 }
 
 /**
  * cornerArtNeeded: every image key the state can draw, for a warm-up to decode at load: the static
- * quads' frames, the held icon's frame, and every frame of every digit sheet (a shot can show any
- * digit, so all of them).
+ * layer's frames and every frame of every digit sheet (a shot can show any digit, so all of them).
  */
 export function cornerArtNeeded(layout: CornerLayout, s: WeaponCornerState): string[] {
   const out = new Set<string>()
