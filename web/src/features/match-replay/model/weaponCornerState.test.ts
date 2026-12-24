@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { CornerLayout } from './weaponCornerLayout'
 import { type CornerSkip, cornerArtNeeded, cornerLiveKey, cornerPrims, cornerStateRects, cornerStaticKey, stateEntered, weaponCornerState, type CornerHudReading } from './weaponCornerState'
 import { cornerLayout, cornerState } from './weaponCornerState.fixture'
+import { iconIndexFromUrl } from './damageTypeGlyph'
 
 const layout = cornerLayout()
 
@@ -191,6 +192,43 @@ describe('the weapon slot cases on the real record', () => {
         expect(d.rect).toEqual(slot === 'b+a' ? box.awayA ?? box.away : box.away)
       }
       expect(stat.skipped.filter((x) => /stowed weapon/.test(x.reason))).toEqual([])
+    })
+  }
+
+  // Each weapon draws its own frame of both atlases, the index its built icon names (`contour-NN`):
+  // the served frames `bc17adf1#k` / `e39747c8#k` are the built icon set's image k (the game-files
+  // test TestCornerAtlasFrameOrder: frames 0, 1, 2 and 33 identical, 40 images; 33 is the Bandit
+  // Evo's line art, the rifle with the stock emblem, not the VK78's frame 2).
+  const ICON_URL: Record<string, string> = {
+    '0x6ACDC44D': '/static/weapons-assets/halo_infinite/jeu/contour-33.png', // Bandit Evo
+    '0x2B1824D5': '/static/weapons-assets/halo_infinite/jeu/contour-01.png', // BR75
+    '0xFD98554C': '/static/weapons-assets/halo_infinite/jeu/contour-02.png', // VK78 Commando
+  }
+  const spriteOf = (id: string) => iconIndexFromUrl(ICON_URL[id])
+  const swapReading = (held: string, heldSlot: number, away: string): CornerHudReading => ({
+    weaponId: held, heldSlot, away: { id: away, weaponSlot: 1 - heldSlot }, ammo: { mag: 9, res: 45 }, grenade: { rank: 0, name: 'Frag', count: 2, markers: [] }, equipment: null, nameTag: null,
+  })
+  const iconFrames = (s: NonNullable<ReturnType<typeof weaponCornerState>>, inst: string | undefined) =>
+    [...new Set(cornerPrims(layout, s, 'static').drawn.filter((d) => isIcon(d.image) && instOf(d.id) === inst).map((d) => d.image.replace(/^[0-9a-f]{8}#?/, '') || '0'))]
+
+  it('a+b with the Bandit Evo (33) in hand and the BR75 (1) stowed: the held quads take frame 33 at the active box, the stowed ones frame 1 at the away box', () => {
+    const s = weaponCornerState(swapReading('0x6ACDC44D', 0, '0x2B1824D5'), { spriteOf, magazineSize: 15, hudOpacity: 100 })!
+    expect(s.slot).toBe('a+b')
+    expect(iconFrames(s, si.a)).toEqual(['33'])
+    expect(iconFrames(s, si.b)).toEqual(['1'])
+    const { icons } = cornerStateRects(layout, s)
+    const stat = cornerPrims(layout, s, 'static').drawn
+    const line = stat.filter((d) => d.image === 'bc17adf1#33')
+    expect(line.length).toBeGreaterThan(0)
+    for (const d of line) expect(d.rect).toEqual(icons.active)
+    for (const d of stat.filter((d) => d.image === 'e39747c8#1')) expect(d.rect).toEqual(icons.away)
+  })
+
+  for (const [id, frame] of [['0x6ACDC44D', '33'], ['0x2B1824D5', '1'], ['0xFD98554C', '2']] as const) {
+    it(`the line art in hand is the weapon's own frame: ${id} draws bc17adf1#${frame}`, () => {
+      const s = weaponCornerState(swapReading(id, 1, id === '0x2B1824D5' ? '0x6ACDC44D' : '0x2B1824D5'), { spriteOf, magazineSize: 15, hudOpacity: 100 })!
+      expect(iconFrames(s, si.b)).toEqual([frame])
+      expect(cornerPrims(layout, s, 'static').drawn.some((d) => d.image === `bc17adf1#${frame}` && instOf(d.id) === si.b)).toBe(true)
     })
   }
 
