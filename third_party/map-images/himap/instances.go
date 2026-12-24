@@ -1,10 +1,11 @@
 package himap
 
 // LOCAL-CHANGE: user-visible strings translated to English.
+// LOCAL-CHANGE (infinite-theater-3d, fix/own-sbsp): blocks are resolved by the own sbsp table
+// (sbsp_layout.go) in place of the embedded sbsp.xml, ported from The Library's copy.
 
 import (
 	"encoding/binary"
-	"encoding/xml"
 	"fmt"
 	"math"
 	"sort"
@@ -12,12 +13,11 @@ import (
 	"github.com/JGtm/halo-infinite-files-reader/himodule"
 )
 
-// instanceStride est la taille d'un enregistrement `instanced geometry instances`.
-// Elle est RECALCULÉE depuis le plugin au chargement et confrontée à cette valeur :
-// une divergence signale un plugin désaligné avec le build du jeu.
+// instanceStride est la taille d'un enregistrement `instanced geometry instances`. The own sbsp
+// table (sbsp_layout.go) carries the same record size, and sbsp_layout_test.go holds the two equal.
 const instanceStride = 0x140
 
-// Offsets INTERNES à l'enregistrement (dérivés du plugin, cf. PluginInstanceStride).
+// Offsets INTERNES à l'enregistrement.
 const (
 	insOffScale     = 0x00
 	insOffForward   = 0x0C
@@ -188,10 +188,6 @@ func ReadModuleInstances(modulePath string) ([]BSPInstances, error) {
 }
 
 func instancesFromTag(tag []byte) (BSPInstances, error) {
-	pluginOnce.Do(loadPlugin)
-	if pluginErr != nil {
-		return BSPInstances{}, pluginErr
-	}
 	cands := tagCandidates(tag)
 	if len(cands) == 0 {
 		return BSPInstances{}, fmt.Errorf("unrecognized tag header")
@@ -212,7 +208,7 @@ func instancesFromTagInfo(ti tagInfo) (BSPInstances, error) {
 	if err != nil {
 		return BSPInstances{}, err
 	}
-	target, err := ti.blockByPluginName(instancesBlockName)
+	target, err := ti.sbspBlockByName(instancesBlockName)
 	if err != nil {
 		return BSPInstances{}, err
 	}
@@ -274,36 +270,6 @@ func (ti tagInfo) flottantsDuBloc(cible int) []float32 {
 	return out
 }
 
-const instancesBlockName = "instanced geometry instances"
-
-// PluginInstanceStride recalcule la taille d'un enregistrement d'instance en sommant
-// les champs du plugin. Sert de contrôle : elle doit valoir instanceStride.
-func PluginInstanceStride() (int, error) {
-	var root xnode
-	if err := xml.Unmarshal(sbspPlugin, &root); err != nil {
-		return 0, err
-	}
-	n := findPluginNode(root, instancesBlockName)
-	if n == nil {
-		return 0, fmt.Errorf("himap: %q absent from the plugin", instancesBlockName)
-	}
-	var tmp []pluginField
-	return walkPlugin(*n, 0, &tmp), nil
-}
-
-func findPluginNode(n xnode, name string) *xnode {
-	for i := range n.Nodes {
-		c := n.Nodes[i]
-		if c.XMLName.Local == "_40" && c.V == name {
-			return &n.Nodes[i]
-		}
-		if found := findPluginNode(c, name); found != nil {
-			return found
-		}
-	}
-	return nil
-}
-
 func decodeInstance(tag []byte, o, idx int) Instance {
 	in := Instance{
 		Index:     idx,
@@ -328,18 +294,12 @@ func decodeInstance(tag []byte, o, idx int) Instance {
 	return in
 }
 
-// blockByPluginName résout, PAR RANG (jamais par offset câblé), l'index du data-block
-// du champ tag-block `name` du plugin. Renvoie -1 si le bloc est vide.
-func (ti tagInfo) blockByPluginName(name string) (int, error) {
-	rank := -1
-	for i, pb := range pluginBlocks {
-		if pb.name == name {
-			rank = i
-			break
-		}
-	}
+// sbspBlockByName résout, PAR RANG (jamais par offset câblé), l'index du data-block du champ
+// tag-block `name` of the own sbsp table (sbsp_layout.go). Renvoie -1 si le bloc est vide.
+func (ti tagInfo) sbspBlockByName(name string) (int, error) {
+	rank := sbspBlockRank(name)
 	if rank < 0 {
-		return 0, fmt.Errorf("field %q absent from the plugin", name)
+		return 0, fmt.Errorf("field %q is not in the sbsp table", name)
 	}
 	offs, targets, err := ti.rootBlockRefs()
 	if err != nil {
@@ -351,7 +311,7 @@ func (ti tagInfo) blockByPluginName(name string) (int, error) {
 	// Les écarts entre tag-blocks doivent être conservés jusqu'au rang visé, sinon
 	// le préfixe du root block a changé de forme et l'appariement serait faux.
 	for i := 0; i < rank; i++ {
-		if pluginBlocks[i+1].off-pluginBlocks[i].off != offs[i+1]-offs[i] {
+		if sbspRootBlocks[i+1].off-sbspRootBlocks[i].off != offs[i+1]-offs[i] {
 			return 0, fmt.Errorf("tag-blocks gap not preserved at rank %d", i)
 		}
 	}
@@ -397,12 +357,13 @@ func (ti tagInfo) rootBlockRefs() ([]int, []int, error) {
 	return offs, targets, nil
 }
 
-// RootBlockInfo décrit un champ tag-block du root block d'un sbsp : nom apparié par
-// rang au plugin, offset réel, data-block cible, taille du bloc et compteur lu dans
-// la donnée (TagBlock = 16 o de pointeur + u32 count à +0x10).
+// RootBlockInfo décrit un champ tag-block du root block d'un sbsp : our name for it, matched by
+// rank to the own sbsp table ("" for a field the reader does not read), offset réel, data-block
+// cible, taille du bloc et compteur lu dans la donnée (TagBlock = 16 o de pointeur + u32 count à
+// +0x10).
 type RootBlockInfo struct {
 	Rank        int
-	PluginName  string
+	Name        string
 	FieldOffset int
 	Target      int
 	BlockSize   int
@@ -426,10 +387,6 @@ func DescribeRootBlocks(modulePath string) ([]RootBlockInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	pluginOnce.Do(loadPlugin)
-	if pluginErr != nil {
-		return nil, pluginErr
-	}
 	for _, ti := range tagCandidates(tag) {
 		if _, _, err := boundsFromTagInfo(ti); err != nil {
 			continue
@@ -452,9 +409,7 @@ func (ti tagInfo) describeRootBlocks() ([]RootBlockInfo, error) {
 	out := make([]RootBlockInfo, 0, len(offs))
 	for i, fo := range offs {
 		info := RootBlockInfo{Rank: i, FieldOffset: fo, Target: targets[i], BlockSize: -1, Count: -1}
-		if i < len(pluginBlocks) {
-			info.PluginName = pluginBlocks[i].name
-		}
+		info.Name = sbspBlockName(i)
 		if targets[i] >= 0 {
 			_, info.BlockSize = ti.blockAbs(targets[i])
 		}

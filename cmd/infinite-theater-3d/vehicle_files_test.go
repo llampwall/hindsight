@@ -39,6 +39,7 @@ func TestResolveWeaponFilePrefersVehicleLibrary(t *testing.T) {
 	wantVehicle := write("vehicles", "fe32c0f4.glb")
 	onlyVehicle := write("vehicles", "c52938d3.glb")
 	weaponFx := write(library, "fx-ec0613d1.png")
+	alphaFx := write(library, "fx-00003b45-a8.png")
 	write("vehicles", "fx-ec0613d1.png")
 	vehicleFx := write("vehicles", "fx-3fe2316f.png")
 
@@ -48,6 +49,8 @@ func TestResolveWeaponFilePrefersVehicleLibrary(t *testing.T) {
 		// A vehicle's shield textures: the weapons folder's copy first, else the vehicles folder's.
 		{"weapons/fx-ec0613d1.png", weaponFx},
 		{"weapons/fx-3fe2316f.png", vehicleFx},
+		// A shield generator's alpha-only texture.
+		{"weapons/fx-00003b45-a8.png", alphaFx},
 	} {
 		got, ok := resolveBundleEntry(root, tc.entry)
 		if !ok || got != tc.want {

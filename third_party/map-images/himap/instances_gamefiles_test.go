@@ -32,18 +32,6 @@ func moduleDuJeu(t *testing.T, variante, carte string) string {
 	return p
 }
 
-// TestPluginInstanceStride verrouille l'accord entre le plugin sbsp.xml et la taille
-// d'enregistrement câblée : toute dérive du plugin doit casser ici, pas en silence.
-func TestPluginInstanceStride(t *testing.T) {
-	got, err := PluginInstanceStride()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got != instanceStride {
-		t.Fatalf("stride plugin=%#x, attendu %#x", got, instanceStride)
-	}
-}
-
 // TestRidgelineInstancesGeometry vérifie les invariants géométriques du bloc
 // `instanced geometry instances` : base orthonormée et encadrement sphère/AABB.
 // Ce dernier est l'ORACLE INTERNE par instance — il ne peut passer que si les offsets
