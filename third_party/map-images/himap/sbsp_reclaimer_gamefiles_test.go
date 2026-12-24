@@ -34,7 +34,7 @@ func TestReclaimerBlocsRacine(t *testing.T) {
 	// et le filtrer rendrait le diagnostic muet la ou il est le plus utile.
 	for _, b := range blocs {
 		t.Logf("rang %2d  offset %#06x  %-45s count=%-7d taille=%d",
-			b.Rank, b.FieldOffset, b.PluginName, b.Count, b.BlockSize)
+			b.Rank, b.FieldOffset, b.Name, b.Count, b.BlockSize)
 	}
 }
 
