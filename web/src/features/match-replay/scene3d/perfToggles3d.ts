@@ -82,7 +82,7 @@ import { readStoredFlag, subscribePreference, subscribeReset } from '../settings
  *  - drawFamilies: off by default, a diagnostic only (docs/FRAME-RATE.md, Round 5 step 2): each draw goes
  *    through a wrapper named for its family (`rbdEligible`, `rbdSkinned`, ...) so a CPU profile splits three's
  *    per-draw cost by family; same draws, same order, same state (`drawFamilies3d`)
- *  - flatDraw: off by default until measured in the app; on, meshes three has drawn once are drawn by our own path
+ *  - flatDraw: on by default (off: three draws everything); meshes three has drawn once are drawn by our own path
  *    (`flatDraw3d`, docs/RETAINED-RENDERER.md): the same draws, order and values, less script per draw
  *  - flatDrawVerify: off by default, a diagnostic only: under `flatDraw` every material is taken as still and read in
  *    full all the same; `window.__it3dFlatDraw.moved` names each value that changed, so what may be marked still
@@ -101,8 +101,9 @@ import { readStoredFlag, subscribePreference, subscribeReset } from '../settings
  *  - pyramidPace: unset ('off') by default, a diagnostic only (docs/FRAME-RATE.md, Round 6 step 2): 'record'
  *    keeps each film frame's cull flags, 'read' and 'skip' replay them with the pyramid's answer read and
  *    discarded or not read at all (`pyramidPace3d`, read there, not by `readPerfToggles`)
- *  - pyramidLand: unset ('mid') by default, a Round 6 candidate: where the pyramid's answer is read, 'mid' inside
- *    the frame's step, 'start' at the frame's start, 'latch' at the start after the fence was seen passed
+ *  - pyramidLand: unset ('thread') by default: how the pyramid's answer is read, 'thread' by another thread from a
+ *    picture of it, 'mid' inside the frame's step, 'start' at the frame's start, 'latch' at the start after the
+ *    fence was seen passed (also what 'thread' falls back to)
  *    (`pyramidPace3d`, read there, not by `readPerfToggles`)
  *  - pyramidEvery: unset (1) by default, a Round 6 candidate: a new pyramid test (and so its answer's read) at most
  *    once every this many frames, 1 to 8, the boxes grown for the older answer (`pyramidPace3d`, read there)
@@ -216,7 +217,7 @@ export const PERF_TOGGLES_DEFAULT: Readonly<PerfToggles> = Object.freeze({
   scopeHold: false,
   scopeLinear: false,
   drawFamilies: false,
-  flatDraw: false,
+  flatDraw: true,
   flatDrawVerify: false,
   exposureFreeze: false,
   exposureDiscard: false,

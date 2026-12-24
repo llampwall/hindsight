@@ -6,7 +6,7 @@ numbers (CONFIRMED as measured, or INFERRED with what would confirm it).
 
 ## Where it stands (2026-12-24): `flatDraw`, the draw path for every mesh and pass
 
-`flatDraw3d.ts`, knob `flatDraw`, off by default. It replaces the prototype of plan A below (`perf/retained`, never
+`flatDraw3d.ts`, knob `flatDraw`, on by default since 2026-12-24. It replaces the prototype of plan A below (`perf/retained`, never
 merged). Three draws an object once; from then on we keep the program, the vertex array and a flat table of the
 program's values, and send only what differs. Map materials are marked still (`markStillUnder`): their values are read
 once and kept in one run, and the promise is checked in turn while it plays (`stats.moved` names one that breaks it).
@@ -16,8 +16,18 @@ Whatever a record cannot prove valid goes to three, counted by reason in `window
   web/scripts/draw-bench.mjs`): three 2.8 ms, ours 1.65 ms with a cold cache; 2.3 against 1.1 ms hot.
 - CONFIRMED, same picture (`--check`, also in `flatDraw3d.test.ts`): program, uniforms, textures, attributes and fixed
   state are equal at each of 6,974 draws, hard cases included.
-- NOT MEASURED YET in the app: frame rate, the picture on a real map, the share of draws still left to three.
-- `getBufferSubData` (about 1 ms a frame, the cull pyramid's answer) has no cheaper form: in Edge 159 the read takes
+- CONFIRMED in the app (i5-13500 and RTX 4080, Live Fire 343ac86b, 31 to 35 s, 1920x1080, Standard, seven interleaved
+  rounds of each on a PC other work kept busy, so read the differences and not the levels): as before 34.9 to 48.3 fps;
+  with the pyramid's answer on another thread 36.2 to 51.5; with this path as well 41.6 to 59.4. Against `as before`,
+  round by round, both together gained 6.8 fps on average (17%): faster in six rounds, level in one.
+- CONFIRMED, the picture: paused at 24, 33 and 52 s, on against off differs no more than two shots of one side do (65 dB
+  and up, some pairs identical).
+- NOT CHECKED YET: other maps, and late links (the draw thread keeps those records to itself).
+- The cull pyramid's answer no longer waits on the drawing thread (`cullAnswer3d.ts`, `pyramidLand` `'thread'`, the default):
+  the answer is drawn into a corner of the canvas and another thread reads its picture. CONFIRMED in a browser test on an
+  RTX 4080 (Edge 159): 0.11 to 0.14 ms an answer on the drawing thread, no wrong texel, one picture late instead of two. In
+  the app the wait fell from about 1.4 to 0.2 ms a picture (the rest is the exposure meter's own read). `'latch'` is the old way, and the fallback.
+- The old way, `getBufferSubData`, has no cheaper form: in Edge 159 the read takes
   0.3 to 0.4 ms for every buffer usage, on the page and in a worker, so Chrome's shared copy is never served.
   CONFIRMED 2026-12-24 with Edge 159's own warnings: the shared copy is made at the fence and thrown away unread, for a
   buffer reused, set up again or new at each read. Chromium's main source does serve the read from it
@@ -27,6 +37,9 @@ Whatever a record cannot prove valid goes to three, counted by reason in `window
   the limit there. With a sixteenth of the pixels the scene pass's timer still reads 8 to 10 ms and the card is 23 to
   28% busy (61 to 68% at full size), at 17 to 18 ms of draw thread a picture. So a GPU timer around the scene pass
   counts the card's waits for commands: read it with the card's busy share, never alone.
+- CONFIRMED (profile of the drawing thread, 2026-12-24, RTX 3090 PC, this path on): particles simulated on the processor cost
+  3.3% of the thread, all effect layers together (`simulateSystem`, `simulateOnce`, `write`). Three's scene walk
+  (`projectObject`) is 3.6% of its own time over all renders, 7.5% with what it calls. Neither is the unlock alone.
 - The grass by patch (`clumpPatches3d.ts`): 18 to 30 of 42 patches drawn at five moments, the picture equal pixel for
   pixel with all of them forced on. Scene pass 9.64 against 9.95 ms over six rounds: inside the noise on that PC.
 ## Why
