@@ -19,6 +19,7 @@ import * as THREE from 'three'
 
 import { meterGlowOf } from './emitterMeter3d'
 import { meshReflectionProbe } from './gameReflections3d'
+import { MERGED_ORDER } from './opaqueSort3d'
 import { IMAGE_LIBEREE, LayeredAtlas, mergedCutDepth, mergedMaterial, ROW_FEATURES, type RowFeature } from './layeredArrays3d'
 import { DETAIL_LAYER, familyOf, layeredComposition, layerUvSelectors, ownProgram, usesMaskSet, UV_NAMES, type ControlUV2Info, type LayeredComposition, type MacroControlInfo, type WetInfo } from './layeredMaterial'
 import {
@@ -289,6 +290,8 @@ function assignMaterials(members: readonly Member[], rows: readonly Row[], atlas
     fold.set(position, foldMaskSets(members.filter((o) => o.mesh.geometry.getAttribute('position') === position).map(setsOf)))
   }
   const materials = new Map<string, THREE.MeshStandardMaterial>()
+  /** The materials' order of appearance without their features: one with features sorts beside the one without (MERGED_ORDER). */
+  const orders = new Map<string, number>()
   // The rows with a rare feature draw with one program that carries every feature they use between
   // them, all the others with one that carries none (RowFeature).
   const rare = new Set(members.flatMap((m) => featuresOf(rows[m.row].composition)))
@@ -311,9 +314,14 @@ function assignMaterials(members: readonly Member[], rows: readonly Row[], atlas
     const cut = rows[m.row].clip !== undefined
     const faceted = m.classic.flatShading ? 'f' : 's'
     const features = featuresOf(rows[m.row].composition).length > 0 ? shared : []
-    const key = `${m.classic.side}|${layer}|${mask ?? '-'}|${faceted}|${cut ? 'cut' : ''}|${features.join('.')}`
+    const plain = `${m.classic.side}|${layer}|${mask ?? '-'}|${faceted}|${cut ? 'cut' : ''}`
+    const key = `${plain}|${features.join('.')}`
+    if (!orders.has(plain)) orders.set(plain, orders.size)
     let material = materials.get(key)
-    if (!material) materials.set(key, (material = mergedMaterial(m.classic, atlas, cut, features)))
+    if (!material) {
+      materials.set(key, (material = mergedMaterial(m.classic, atlas, cut, features)))
+      material.userData[MERGED_ORDER] = orders.get(plain)! + (features.length > 0 ? 0.5 : 0)
+    }
     m.mesh.material = material
     // In place of the classic material's (`layeredCutDepth`), whose maps the arrays now hold.
     if (cut) m.mesh.customDepthMaterial = (depth ??= mergedCutDepth(atlas))

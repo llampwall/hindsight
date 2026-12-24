@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it } from 'vitest'
 
-import { painterSortStable, programGroupSort, rendererProgramKey, type OpaqueSortItem } from './opaqueSort3d'
+import { MERGED_ORDER, painterSortStable, programGroupSort, rendererProgramKey, type OpaqueSortItem } from './opaqueSort3d'
 
 /** One render item: the fields the sorts read, the rest defaulted. */
 function item(id: number, materialId: number, over: Partial<OpaqueSortItem> = {}): OpaqueSortItem {
@@ -66,7 +66,7 @@ describe('opaqueSort3d', () => {
     expect(grouped).toEqual(painter)
   })
 
-  it('sorts a program split off for a rare feature right after the one it was split from', () => {
+  it('sorts a material split off for a rare feature right after the one it was split from', () => {
     // As three writes a key: the shader's name, the material's own key, the settings.
     const keyOf = (features: string) => `physical,highp,layers-arrays-v19-12${features}|level-fog4|baked-v8,512,3`
     const common = { id: 90, cacheKey: keyOf('') }
@@ -79,8 +79,12 @@ describe('opaqueSort3d', () => {
     const place = (i: number) => key({ id: i, type: 'MeshStandardMaterial' })
     expect(place(2)).toBe(100) // its origin is not compiled yet
     programs = used
-    expect([0, 1, 2, 3].map(place)).toEqual([90, 96, 90.5, 101]) // the last one's origin has other settings
-    expect([1, 2, 0].map((i) => item(i, i)).sort(programGroupSort(key)).map((x) => x.id)).toEqual([0, 2, 1])
+    expect([0, 1, 2, 3].map(place)).toEqual([90, 96, 90, 101]) // the last one's origin has other settings
+    // Two common materials, then their split ones, then a surface of its own: each split one beside its own.
+    used.push(common, rare)
+    const merged = (id: number, order: number) => item(id, id, { material: { id, type: 'MeshStandardMaterial', userData: { [MERGED_ORDER]: order } } })
+    const items = [item(1, 1), merged(2, 0.5), merged(5, 1.5), merged(4, 1), merged(0, 0)]
+    expect(items.sort(programGroupSort(key)).map((x) => x.id)).toEqual([0, 2, 4, 5, 1])
   })
 
   it('keys by the program three last used, falling back to the cache key or the type', () => {
