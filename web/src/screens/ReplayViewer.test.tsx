@@ -66,7 +66,7 @@ it('shows the overview while the picture is out, and a player picked there is wa
   expect(screen.getByRole('button', { name: 'overview of b' })).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Followed player: Bravo' })).toBeInTheDocument()
   expect(screen.getByRole('button', { name: '3D' })).toHaveAttribute('aria-pressed', 'true')
-  expect(screen.getByRole('button', { name: /first/i })).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByRole('button', { name: '1st person' })).toHaveAttribute('aria-pressed', 'true')
   opened.mockRestore()
 })
 
