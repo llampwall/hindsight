@@ -337,4 +337,9 @@ package objectives
 // `grammar-2026-12-22` (a control input change also carries raw flag bit 3 and the main trigger bit). No source
 // of this layer changes and none of its reads consumes the control inputs. Golden regenerated at constant
 // revision.
-const Rev = "objectives-2026-12-22"
+//
+// ENTREE `objectives-2026-12-24` (2026-12-24, LOCAL-CHANGE infinite-theater-3d, fix/overtime-slot-names): the
+// output of this layer changes (slotidentity_entries.go, with grammar/signaux/statborg_entree.go: each round's
+// stat slots are named from the film's own slot-to-player entry, i57, so a short overtime whose slots tie on
+// every count gets its players and its captures). Stored matches are re-decoded.
+const Rev = "objectives-2026-12-24"
