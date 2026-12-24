@@ -131,6 +131,8 @@ const (
 	tracMatOffRT  = 0x58
 
 	tracRTSize = 0x40
+	// tracConstSize: one material constant register (LOCAL-CHANGE fix/tracer-exposure).
+	tracConstSize = 0x10
 	// tracOffShader: the record's material shader reference (LOCAL-CHANGE fix/s7-streak): a tagRef at
 	// +0x164 (GlobalID +0x16c, group "shdv" +0x178), the efge "actual material" layout (shader +0xc,
 	// blend +0x64) on the record's material at +0x158, whose blend byte is +0x1bc. 5bd7f9a7 reads
@@ -198,11 +200,15 @@ type TracerMaterial struct {
 	// Slots are every texture record's bitmap with the $Globals byte offset of the texture index it
 	// fills (+0x2a; LOCAL-CHANGE fix/s7-streak): 5bd7f9a7 tracer 1 binds 5828aa9d at 0
 	// (basemap_textureIndex) and 82482d69 at 12 (372f7b60's palette_textureIndex).
-	Slots      []TracerTextureSlot `json:"slots,omitempty"`
-	SortOffset float32             `json:"sortOffset"`
-	AlphaBlend int      `json:"alphaBlend"`
-	SortLayer  int      `json:"sortLayer"`
-	Flags      int      `json:"flags"`
+	Slots []TracerTextureSlot `json:"slots,omitempty"`
+	// ConstantWords are the material constants' registers as 32-bit words, register by register
+	// (LOCAL-CHANGE fix/tracer-exposure): 5bd7f9a7 tracer 1's register 3 is (0, 1, u1, 0), so
+	// manualExposure (byte 48) 0, exposureAmount (52) 1.
+	ConstantWords []uint32 `json:"constantWords,omitempty"`
+	SortOffset    float32  `json:"sortOffset"`
+	AlphaBlend    int      `json:"alphaBlend"`
+	SortLayer     int      `json:"sortLayer"`
+	Flags         int      `json:"flags"`
 }
 
 // TracerTextureSlot is one texture record of a tracer material: its bitmap and the byte offset in
@@ -224,7 +230,7 @@ type Tracer struct {
 	Shape float32 `json:"shape"`
 	// Sides is the +0x0c u32 (UNPROVEN: 0 in every tracer of the installation; Z-15's "number of
 	// n-gon sides" does not fit a field that never leaves zero).
-	Sides int `json:"sides"`
+	Sides            int     `json:"sides"`
 	OriginFadeRange  float32 `json:"originFadeRange"`
 	OriginFadeCutoff float32 `json:"originFadeCutoff"`
 	EdgeFadeRange    float32 `json:"edgeFadeRange"`
@@ -400,7 +406,27 @@ func readTracMaterial(n *tagNavigator, mat int, id uint32, k int) (*TracerMateri
 			m.Flags = u32(rb, 0x38)
 		}
 	}
+	// LOCAL-CHANGE (fix/tracer-exposure): the same block read as the postprocess definition's material
+	// constants (16-byte registers, the material shader's $Globals in order; beam.go's postprocess
+	// layout, Z-15 "postprocess definition/material constants"), kept as raw words so a uint field
+	// (manualExposure, u32 1) keeps its bits. CONFIRMED by read-back: TestTracerLookReadBack
+	// (internal/weapons, gamefiles) matches `libtool tracer`'s registers word for word on 10 tracers
+	// of 5 tags and 7 shaders.
+	if cb, nc, err := n.records(mat, tracMatOffRT, tracConstSize); err == nil {
+		for w := 0; w < nc*4; w++ {
+			m.ConstantWords = append(m.ConstantWords, uint32(u32(cb, 4*w)))
+		}
+	}
 	return m, nil
+}
+
+// ConstantWord is the 32-bit word at $Globals byte `off` of the material constants (LOCAL-CHANGE
+// fix/tracer-exposure); false outside them or off a word boundary.
+func (m *TracerMaterial) ConstantWord(off int) (uint32, bool) {
+	if m == nil || off < 0 || off%4 != 0 || off/4 >= len(m.ConstantWords) {
+		return 0, false
+	}
+	return m.ConstantWords[off/4], true
 }
 
 // TracerSystem reads the tracer system `id`.
