@@ -1475,12 +1475,23 @@ in brackets.
 ## 15. The card (2026-12-24)
 
 All on the RTX 3090 PC, Live Fire 343ac86b paused at 33 s, 1920x1080, Standard, with a GPU timer around each draw.
-A picture took the card 13.3 to 14 ms; 120 pictures a second needs 8.3.
+A picture took the card 13.3 to 14 ms, and 11.3 with everything under Done below (CONFIRMED, pass timer, one load of the
+final build). 120 pictures a second needs 8.3.
 
 **Where it goes (ms):** the instanced objects' one batch 2.9, the merged map 1.9, the terrain 0.75, the depth prepass
 0.75, the fog 0.85, the occlusion 0.8, decals 1.1, grass 1.0 to 1.4, the outline's line 0.45, the sky 0.35, bloom 0.15, SMAA
 0.1. With the map's shading replaced by a flat color the total fell to 9.15, and at a sixteenth of the pixels to 5.97. A
 pixel is lit 1.27 times on average, so hidden surfaces are not the cost: the shader is.
+
+A total at a sixteenth of the pixels is not the cost of geometry (CONFIRMED on the final build: 7.2 ms there, but the sky
+dome alone read twice as slow as at full size). The card lowers its clock when it has little to do (INFERRED as the cause),
+so such a reading overstates what does not shrink with the pixels.
+
+**Do not compare the drawing thread's time across hours on the RTX 3090 PC.** The builds of 8:20 and 9:15 AM read 12.2 and
+11.4 ms a picture at 9:17 AM; at noon the 8:20 build read 17.2 and the final one 15 to 17, so the change is the PC's and not
+the code's. A fixed loop in the thread ran at full speed (33 ms, as in a bare process), and the cause is not known. The PC
+dropped out soon after and came back to its BIOS with no drive. The final build's frame rate in play is therefore NOT
+measured. Run old and new builds side by side, with the other work on the PC logged beside each window.
 
 **Done, the picture unchanged:**
 
