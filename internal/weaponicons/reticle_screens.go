@@ -498,11 +498,12 @@ func buildReticleScreens(ctx context.Context, ix *tagIndex, out string) (written
 // (the pickup flash hidden at rest), 16 the layout record's color-setting visual states (Spec.States:
 // the stowed slot's grey tint, which the solver does not apply), 17 the atlases the corner's sprite
 // quads bind at run time served with their frames (cornerItemBitmaps: weapon contour bc17adf1, grenade
-// a2dcd69e and baf9c258, equipment c6b7ad41); an older file (a file without it reads 0), or one whose layout record came from another solver
+// a2dcd69e and baf9c258, equipment c6b7ad41), 18 each binding's comparisons (cuiSpecBind.Cmp: the
+// ability slots' empty-state triggers on State and NumberOfDeployments); an older file (a file without it reads 0), or one whose layout record came from another solver
 // revision (himap.CuiLayoutSolverRevision), is rebuilt once. The viewer's RETICLE_SCREENS_VERSION
 // (web reticleScreens.ts) must equal it: a page that receives an older file fetches it again until
 // the rebuilt one arrives.
-const ReticleScreensVersion = 17
+const ReticleScreensVersion = 18
 
 // hudScreens are the player HUD's screens served whole in Hud: the shield bar screen `cusc 9299c419`
 // (its data context `shieldbardc`; infinite-library docs/research/hud-shield-screen.md), and the
@@ -696,8 +697,12 @@ type cuiSpecBind struct {
 	SourceNode string `json:"sourceNode,omitempty"`
 	SourceType string `json:"sourceType,omitempty"`
 	Conv       int    `json:"conv,omitempty"`
-	Ctx        bool   `json:"ctx,omitempty"`
-	Screen     string `json:"screen"`
+	// Cmp holds a "compare long" conversion's (operator, value) pairs (conversion 2): the ability
+	// slot's states on State (operator 0, values 0, 2, 3, 4, 5) and NumberOfDeployments (operator 3
+	// and 5, value 0), `libtool cui bd9fbb75`.
+	Cmp    [][2]int32 `json:"cmp,omitempty"`
+	Ctx    bool       `json:"ctx,omitempty"`
+	Screen string     `json:"screen"`
 }
 
 type cuiSpecExpr struct {
@@ -846,6 +851,9 @@ func cuiSpecOf(t himap.CuiTree, screens map[uint32]himap.CuiScreen, tables []him
 			} else if !out.Ctx {
 				out.SourceType = n(b.SourceName)
 			}
+		}
+		for _, c := range b.Comparisons {
+			out.Cmp = append(out.Cmp, [2]int32{int32(c.Operator), c.Value})
 		}
 		return out
 	}

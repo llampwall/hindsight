@@ -291,13 +291,22 @@ func TestCornerDrawJoin(t *testing.T) {
 		Anim: cuiSpecAnim{Screen: "f79ae875", Tracks: []cuiSpecTrack{{Node: "f79ae875:0000000000d39bf8", Prop: "prop_tint_color", Color: true, Keys: [][]float64{{0, 1, 0.816, 0.816, 0.816}}}}}}
 	opacityOnly := cuiSpecState{Group: "#g", Trigger: cuiSpecBind{Source: "#0156024e", Screen: "f79ae875"},
 		Anim: cuiSpecAnim{Screen: "f79ae875", Tracks: []cuiSpecTrack{{Node: "f79ae875:0000000000d39bf8", Prop: "prop_opacity", Keys: [][]float64{{0, 1}}}}}}
-	spec.States = []cuiSpecState{grey, grey, opacityOnly}
+	// The ability slot's empty state: State compared with 0 (conversion 2), its comparison kept.
+	empty := cuiSpecState{Group: "#2eb73d1d", Trigger: cuiSpecBind{Source: "state", Conv: 2, Cmp: [][2]int32{{0, 0}}, Ctx: true, Screen: "bd9fbb75"},
+		Anim: cuiSpecAnim{Screen: "bd9fbb75", Tracks: []cuiSpecTrack{{Node: "bd9fbb75:4de42b6148e383dc", Prop: "prop_tint_color", Color: true, Keys: [][]float64{{167, 1, 0.255, 0.29, 0.333}}}}}}
+	spec.States = []cuiSpecState{grey, grey, opacityOnly, empty}
 	if err := attachCornerDraw(&l, spec, func(id string) (cuiSpecNode, bool) { n, ok := inst[id]; return n, ok }); err != nil {
 		t.Fatal(err)
 	}
-	// Only a state that sets a color is kept (once); its trigger's binding is named.
-	if len(l.Spec.States) != 1 || l.Spec.States[0].Trigger.Conv != 1 || l.Bindings["#0156024e"].Name != "IsWeaponSlotActive" {
+	// Only a state that sets a color is kept (once); its trigger's binding is named, its comparison kept.
+	if len(l.Spec.States) != 2 || l.Spec.States[0].Trigger.Conv != 1 || l.Bindings["#0156024e"].Name != "IsWeaponSlotActive" {
 		t.Fatalf("states %+v, binding %+v", l.Spec.States, l.Bindings["#0156024e"])
+	}
+	if c := l.Spec.States[1].Trigger.Cmp; len(c) != 1 || c[0] != [2]int32{0, 0} {
+		t.Fatalf("empty state's comparison %v, want [[0 0]]", c)
+	}
+	if j, _ := json.Marshal(l.Spec.States[1].Trigger); !strings.Contains(string(j), `"cmp":[[0,0]]`) {
+		t.Fatalf("trigger json %s", j)
 	}
 	if got := []string{l.Widgets["a1"].Node, l.Widgets["a2"].Node, l.Widgets["a3"].Node, l.Widgets["p1~2"].Node}; strings.Join(got, ",") !=
 		"f79ae875:0000000000bcee20,f79ae875:0000000000bcee20,f79ae875:0000000000bcee20/a3,bd9fbb75:0000000000aaaaaa" {

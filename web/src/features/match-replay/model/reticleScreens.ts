@@ -56,7 +56,8 @@ export interface SpecNode {
   /** Tag references ("bitm:eb1ce02e"), string ids and element references. */
   t?: Record<string, string>
 }
-export interface SpecBind { target: string; prop: string; source: string; sourceNode?: string; sourceType?: string; conv?: number; ctx?: boolean; screen: string }
+/** `cmp`: a "compare long" conversion's (operator, value) pairs (conversion 2; format 18). */
+export interface SpecBind { target: string; prop: string; source: string; sourceNode?: string; sourceType?: string; conv?: number; cmp?: readonly (readonly [number, number])[]; ctx?: boolean; screen: string }
 /** One animated property: keys are [ms, value] or, for a color, [ms, a, r, g, b], absolute times. */
 export interface SpecTrack { node: string; prop: string; color?: boolean; ending?: number; iterations?: number; keys: number[][]; fn?: string[] }
 export interface SpecAnim { name: string; input: number; screen: string; tracks: SpecTrack[] | null }
@@ -227,9 +228,10 @@ let pending: Promise<void> | null = null
  * `settled`, `hidden` and `instance`, the stowed silhouette's box per slot) with the pickup flash
  * hidden at rest, 16 the record's color-setting visual states (`spec.states`: the stowed slot's grey
  * tint, which the layout solver does not apply), 17 the atlases the corner's sprite quads bind at run
- * time served with their frames (the weapon contour `bc17adf1`, the grenade and equipment glyphs).
+ * time served with their frames (the weapon contour `bc17adf1`, the grenade and equipment glyphs),
+ * 18 each binding's comparisons (`SpecBind.cmp`: the ability slots' empty-state triggers).
  */
-export const RETICLE_SCREENS_VERSION = 17
+export const RETICLE_SCREENS_VERSION = 18
 /** How often an older file is fetched again while the HUD set rebuilds, and for how long at most. */
 const STALE_RETRY_MS = 5000
 const STALE_RETRY_LIMIT_MS = 15 * 60 * 1000
