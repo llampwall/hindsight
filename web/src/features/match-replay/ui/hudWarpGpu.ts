@@ -240,7 +240,7 @@ export function hudWarpGpuReady(): boolean {
  * paintWarpedGpu: `hudWarpPaint.paintWarped` on the GPU (same arguments); false when WebGL is not
  * available, so the caller paints on the CPU instead.
  */
-export function paintWarpedGpu(ctx: CanvasRenderingContext2D, src: HTMLCanvasElement, at: CanvasRegion, warp: HudWarp, viewW: number, viewH: number, dpr: number, alpha = 1): boolean {
+export function paintWarpedGpu(ctx: CanvasRenderingContext2D, src: HTMLCanvasElement, at: CanvasRegion, warp: HudWarp, viewW: number, viewH: number, dpr: number, alpha = 1, origin?: { x: number; y: number }): boolean {
   const g = gpuNow()
   if (!g || g.gl.isContextLost()) return false
   if (!src.width || !src.height || viewW <= 0 || viewH <= 0) return true
@@ -279,7 +279,7 @@ export function paintWarpedGpu(ctx: CanvasRenderingContext2D, src: HTMLCanvasEle
   ctx.setTransform(1, 0, 0, 1, 0, 0)
   ctx.globalAlpha = alpha
   ctx.imageSmoothingEnabled = true
-  ctx.drawImage(canvas, 0, 0, box.w, box.h, box.x0, box.y0, box.w / box.q, box.h / box.q)
+  ctx.drawImage(canvas, 0, 0, box.w, box.h, box.x0 - (origin?.x ?? 0), box.y0 - (origin?.y ?? 0), box.w / box.q, box.h / box.q)
   ctx.restore()
   return true
 }

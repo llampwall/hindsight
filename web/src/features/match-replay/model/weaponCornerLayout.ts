@@ -23,7 +23,20 @@ export interface CornerTextStyle {
   scaleX: number
   /** prop_text_horizontal_alignment as authored (the solver's number). */
   justify: number
+  /** The typeface string id (`TYPEFACES` key) and the authored string, when the record carries them. */
+  typeface?: string
+  string?: string
 }
+
+/** What a quad draws (the solver's `CuiLayoutBitmap`): its bitmap, sprite frame, and the binding that sets it at run time. */
+export interface CornerBitmap {
+  bitmap: string
+  spriteIndex: number
+  boundBy?: string
+}
+
+/** A CUI color as the tags store it: alpha, red, green, blue, 0..1 (linear). */
+export type CornerArgb = readonly [number, number, number, number]
 
 /**
  * A numeric display's drawing inputs (`fui_numeric_display`, Library hud-layout.md section 4): a
@@ -53,6 +66,10 @@ export interface CornerWidget {
   opacity?: number
   text?: CornerTextStyle
   numeric?: CornerNumeric
+  /** A quad's bitmap (absent from records before the export writes it: the painter skips the quad). */
+  bitmap?: CornerBitmap
+  /** The running tint (absent: the painter skips what needs it). */
+  tint?: CornerArgb
   /** The properties a binding drives at run time, as the solver names them. */
   bound?: readonly string[]
 }
@@ -88,6 +105,8 @@ export interface CornerLayout {
   notes: readonly string[]
   /** The element ids that take the held and the away icon box (none named: boxes are returned only). */
   iconWidgets?: { active: readonly string[]; away: readonly string[] }
+  /** The weapon icon atlas the icon quads draw a frame of (the sprite index); absent: no icon is drawn. */
+  iconBitmap?: string
 }
 
 /** The corner's state, read from the film. */
@@ -157,6 +176,24 @@ function widgetOf(v: unknown): CornerWidget | null {
     const t = v.text
     if (!isObj(t) || !isNum(t.size) || !isNum(t.tracking) || !isNum(t.scaleX) || !isNum(t.justify)) return null
     w.text = { size: t.size, tracking: t.tracking, scaleX: t.scaleX, justify: t.justify }
+    if (t.typeface !== undefined) {
+      if (typeof t.typeface !== 'string') return null
+      w.text.typeface = t.typeface
+    }
+    if (t.string !== undefined) {
+      if (typeof t.string !== 'string') return null
+      w.text.string = t.string
+    }
+  }
+  if (v.bitmap !== undefined) {
+    const b = v.bitmap
+    if (!isObj(b) || typeof b.bitmap !== 'string' || !isNum(b.spriteIndex) || (b.boundBy !== undefined && typeof b.boundBy !== 'string')) return null
+    w.bitmap = { bitmap: b.bitmap, spriteIndex: b.spriteIndex, ...(typeof b.boundBy === 'string' ? { boundBy: b.boundBy } : {}) }
+  }
+  if (v.tint !== undefined) {
+    const c = numTuple(v.tint, 4)
+    if (!c) return null
+    w.tint = [c[0], c[1], c[2], c[3]]
   }
   if (v.bound !== undefined) {
     if (!Array.isArray(v.bound) || !v.bound.every(s => typeof s === 'string')) return null
@@ -259,6 +296,10 @@ export function parseCornerLayout(raw: unknown): CornerLayout | null {
     const active = idListOf(s.iconWidgets.active), away = idListOf(s.iconWidgets.away)
     if (!active || !away) return null
     layout.iconWidgets = { active, away }
+  }
+  if (s.iconBitmap !== undefined) {
+    if (typeof s.iconBitmap !== 'string') return null
+    layout.iconBitmap = s.iconBitmap
   }
   return layout
 }
