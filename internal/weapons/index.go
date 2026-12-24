@@ -608,7 +608,9 @@ const EquipmentRuleCurrent = 2
 // 146 (feat/heatwave-mode; 144 and 145 were taken by builds of other branches): every barrel of a shot
 // carries its projectile's velocities, range, bounce range and acceleration range and its direction
 // offsets (WeaponShot, WeaponBarrel); a 143 library has none, so the Heatwave draws no spread.
-const SchemaCurrent = 146
+// 150 (147 through 149 used by other builds): spartan.glb includes two-handed
+// hammer stances and directions for the flag, including airborne and crouch.
+const SchemaCurrent = 150
 
 // LibraryName is the weapon library's folder in the data folder (internal/librev has the layout).
 const LibraryName = "weapons"
