@@ -110,13 +110,21 @@ describe('cornerPrims on the real record (a normal state)', () => {
     expect(live.prims.some((p) => p.kind === 'text' && p.text === '2')).toBe(true)
   })
 
-  it('draws the grenade\'s damage-type badge @db8416 at its frame on 0afb6816 (Frag and Spike 1, Plasma 2, Dynamo 4) and none for an empty slot', () => {
+  it('draws the grenade\'s damage-type badge @db8416 at its frame on 0afb6816 (Frag and Spike 1, Plasma 2, Dynamo 4) in its damage type\'s colour, and none for an empty slot', () => {
     const badge = (grenade: { filled: boolean; sprite: number | null; count: number | null }) =>
       cornerPrims(layout, cornerState({ slots: { grenade, equipment: { filled: false, sprite: null, count: null } } }), 'static')
     for (const [sprite, frame] of [[0, '#1'], [1, '#2'], [2, '#1'], [3, '#4']] as const) {
       const drawn = badge({ filled: true, sprite, count: 1 }).drawn.filter((d) => local(layout.widgets[d.id].name) === '@db8416')
       expect(drawn.map((d) => d.image)).toEqual([`0afb6816${frame}`])
       expect(drawn[0].rect).toEqual(cornerStateRects(layout, cornerState()).rects[drawn[0].id])
+    }
+    // Its colour: the parent `@bd100d` (tint blend 3, replace) enters one state per ItemDamageType
+    // (group #98c0697c, conversion 2, operator 0): 1 kinetic yellow, 2 plasma blue, 4 shock cyan.
+    const colour: Record<number, [number, number, number]> = { 0: [0.8941177, 0.7019608, 0.09411765], 1: [0.1411765, 0.6588235, 1], 2: [0.8941177, 0.7019608, 0.09411765], 3: [0, 1, 0.9843137] }
+    for (const sprite of [0, 1, 2, 3]) {
+      const p = badge({ filled: true, sprite, count: 1 }).prims.find((q) => q.kind === 'image' && q.bitmap.startsWith('0afb6816'))
+      if (p?.kind !== 'image') throw new Error('no badge drawn')
+      for (let k = 0; k < 3; k++) expect(p.rgba[k]).toBeCloseTo(colour[sprite][k], 5)
     }
     const empty = badge({ filled: false, sprite: null, count: null })
     expect(empty.drawn.some((d) => local(layout.widgets[d.id].name) === '@db8416')).toBe(false)
