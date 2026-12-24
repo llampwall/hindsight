@@ -333,9 +333,11 @@ describe('the damage badge over the slot sheen', () => {
     expect(badge).toHaveLength(1)
     const lights = [...at('@4394e3'), ...at('@4ed69c')]
     expect(lights.length).toBeGreaterThan(0)
-    // The grenade slot's own lights (left slot) come before its badge.
-    const badgeX = drawn[badge[0]].rect[0]
-    for (const i of lights.filter((i) => Math.abs(drawn[i].rect[0] - badgeX) < 200)) expect(i).toBeLessThan(badge[0])
+    // The grenade slot's own lights (the left slot's, at the smallest x) come before its badge.
+    const left = Math.min(...lights.map((i) => drawn[i].rect[0]))
+    const own = lights.filter((i) => drawn[i].rect[0] < left + 1)
+    expect(own.length).toBeGreaterThan(0)
+    for (const i of own) expect(i).toBeLessThan(badge[0])
   })
 })
 
