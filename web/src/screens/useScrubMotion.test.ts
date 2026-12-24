@@ -145,7 +145,7 @@ it('a leaving page leaves no frame pending', () => {
   expect(frames.pending.size).toBe(0)
 })
 
-// The page's range (a saved clip, a review): nothing leaves it.
+// The page's range: nothing leaves it.
 it('a glide and a cut past the range land on its edges', () => {
   const { hook, frameRef, shown } = setup({ range: { f0: 300, f1: 600 }, frameRef: { current: 450 } })
   act(() => hook.result.current.glideTo(9000))

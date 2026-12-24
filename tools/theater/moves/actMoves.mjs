@@ -217,7 +217,7 @@ export default [
     drives: true,
     args: 'on|off',
     does: 'puts the picture in its own window (on) or brings it back (off) by a real click on Pop out picture; on, --page output drives that window (shot, eval, key)',
-    verdict: 'on: exit 7 unless the picture is drawn in that window within 10 s, and prints its size; off: exit 7 unless the picture is back and the window gone; exit 2 when the page has no such button (a clip, a review, an older build); already so: says it, exit 0',
+    verdict: 'on: exit 7 unless the picture is drawn in that window within 10 s, and prints its size; off: exit 7 unless the picture is back and the window gone; exit 2 when the page has no such button (an older build); already so: says it, exit 0',
     detail: [
       '  node tools/theater.mjs popout on|off     the picture in its own window, or back in the page. While it is out:',
       '                                                      shot <out.jpg> --page output, eval "<js>" --page output,',
