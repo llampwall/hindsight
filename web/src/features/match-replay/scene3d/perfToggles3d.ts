@@ -83,6 +83,8 @@ import { readStoredFlag, subscribePreference, subscribeReset } from '../settings
  *    per-draw cost by family; same draws, same order, same state (`drawFamilies3d`)
  *  - flatDraw: off by default until measured in the app; on, meshes three has drawn once are drawn by our own path
  *    (`flatDraw3d`, docs/RETAINED-RENDERER.md): the same draws, order and values, less script per draw
+ *  - flatDrawVerify: off by default, a diagnostic only: under `flatDraw` every material is taken as still and read in
+ *    full all the same; `window.__it3dFlatDraw.moved` names each value that changed, so what may be marked still
  *  - exposureFreeze, exposureDiscard: off by default, diagnostics only (docs/FRAME-RATE.md, Round 4's
  *    exposure meter cost); on, the picture's exposure is held at the value `auto.exposure` gave when the
  *    knob turned on (`exposureHold`): freeze stops the meter entirely, discard keeps the meter running
@@ -153,6 +155,7 @@ export interface PerfToggles {
   scopeLinear: boolean
   drawFamilies: boolean
   flatDraw: boolean
+  flatDrawVerify: boolean
   exposureFreeze: boolean
   exposureDiscard: boolean
   shieldSurface: boolean
@@ -211,13 +214,14 @@ export const PERF_TOGGLES_DEFAULT: Readonly<PerfToggles> = Object.freeze({
   scopeLinear: false,
   drawFamilies: false,
   flatDraw: false,
+  flatDrawVerify: false,
   exposureFreeze: false,
   exposureDiscard: false,
   shieldSurface: true,
   pixelRatio: null,
 })
 
-const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'lampRangeFirst', 'lampFacingFirst', 'lampShadowPacked', 'pyramidBlitGate', 'bakedHwProbe', 'mapCull', 'meterCull', 'hudHold', 'scopeHold', 'scopeLinear', 'drawFamilies', 'flatDraw', 'exposureFreeze', 'exposureDiscard', 'shieldSurface'] as const
+const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'lampRangeFirst', 'lampFacingFirst', 'lampShadowPacked', 'pyramidBlitGate', 'bakedHwProbe', 'mapCull', 'meterCull', 'hudHold', 'scopeHold', 'scopeLinear', 'drawFamilies', 'flatDraw', 'flatDrawVerify', 'exposureFreeze', 'exposureDiscard', 'shieldSurface'] as const
 
 /** The pixel ratios accepted from the console. */
 const RATIO_MIN = 0.25

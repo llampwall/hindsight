@@ -2,7 +2,7 @@
 /** bench.ts: the arms `draw-bench.mjs` runs. Times are the script alone: the context is a stub (`glStub.ts`). */
 import * as THREE from 'three'
 
-import { flatDrawState, installFlatDraw } from '../../src/features/match-replay/scene3d/flatDraw3d'
+import { flatDrawState, installFlatDraw, markStill } from '../../src/features/match-replay/scene3d/flatDraw3d'
 import { makeCases } from './cases'
 import { CardState } from './drawnState'
 import { makeGl, type StubGl } from './glStub'
@@ -19,28 +19,32 @@ export function makeRenderer(): { renderer: THREE.WebGLRenderer; stub: StubGl } 
 
 const median = (v: number[]) => [...v].sort((a, b) => a - b)[v.length >> 1]
 
-/** The timing: skipped under `--check`. */
-function timing(): void {
-  const FRAMES = 900
+/** Walked before a cold frame: more than the processor's cache holds, as the app's own work between draws. */
+const elsewhere = new Float64Array(12_000_000)
+let walked = 0
+
+/** The timing: skipped under `--check`. The two paths take turns of 20 frames in one process, so the PC's other load falls on both alike. */
+function timing(cold: boolean, frames: number, only = ''): void {
   const { renderer, stub } = makeRenderer()
   const b = makeScene()
-  // The two paths take turns of 30 frames in one process, so the PC's other load falls on both alike.
   const spent: Record<string, number[]> = { three: [], flat: [] }
   const calls: Record<string, number> = {}
-  for (let f = 0; f < FRAMES; f++) {
-    const arm = Math.floor(f / 30) % 2 === 0 ? 'three' : 'flat'
+  for (let f = 0; f < frames; f++) {
+    const arm = only || (Math.floor(f / 20) % 2 === 0 ? 'three' : 'flat')
     flatDrawState.on = arm === 'flat'
     b.tick(f)
+    if (cold) for (let i = 0; i < elsewhere.length; i += 8) walked += elsewhere[i]
     stub.reset()
     const t = performance.now()
     renderer.render(b.scene, b.camera)
     const ms = performance.now() - t
-    if (f > FRAMES / 3 && f % 30 > 5) { spent[arm].push(ms); calls[arm] = stub.calls() }
+    if (f > frames / 3 && f % 20 > 5) { spent[arm].push(ms); calls[arm] = stub.calls() }
   }
-  for (const [arm, v] of Object.entries(spent)) console.log(`${arm.padEnd(8)} best ${Math.min(...v).toFixed(2)} ms  median ${median(v).toFixed(2)} ms  ${calls[arm]} context calls`)
-  console.log('last flat frame:', JSON.stringify((renderer as unknown as { __it3dFlat: unknown }).__it3dFlat))
+  for (const [arm, v] of Object.entries(spent)) if (v.length > 0) console.log(`${cold ? 'cold' : 'hot '}  ${arm.padEnd(6)} best ${Math.min(...v).toFixed(2)} ms  median ${median(v).toFixed(2)} ms  ${calls[arm]} context calls`)
 }
-if (!process.argv.includes('--check')) timing()
+const only = process.argv.find((a) => a.startsWith('--only='))?.slice(7)
+if (only) { timing(true, 900, only); process.exit(0) }
+if (!process.argv.includes('--check')) { timing(false, 600); timing(true, 480); if (walked !== 0) console.log(walked) }
 
 /**
  * The picture check: the same frames through three alone and through our path, each on a context of its
@@ -75,4 +79,26 @@ function picture(name: string, frames: number, make: (r: THREE.WebGLRenderer) =>
   return bad
 }
 const wrong = picture('the fight', 6, (r) => { const s = makeScene(); return (f) => { s.tick(f); r.render(s.scene, s.camera) } }) + picture('hard cases', 50, (r) => { const s = makeCases(r); return (f) => s.step(r, f) })
-process.exit(wrong > 0 ? 1 : 0)
+/** A material marked still that moves all the same: put right within its turn, named, and never taken as still again. */
+function brokenPromise(): number {
+  const { renderer: r, stub: s } = makeRenderer()
+  const card = new CardState(s.samplers)
+  const m = new THREE.MeshStandardMaterial({ name: 'liar', roughness: 0.25 })
+  markStill(m)
+  const scene = new THREE.Scene()
+  const camera = new THREE.PerspectiveCamera()
+  camera.position.z = 5
+  scene.add(new THREE.Mesh(new THREE.BoxGeometry(), m))
+  flatDrawState.on = true
+  const rough = () => /roughness=(\S+)/.exec(card.draws(s.record(() => r.render(scene, camera)))[0])?.[1]
+  for (let i = 0; i < 4; i++) rough()
+  m.roughness = 0.75
+  let frames = 0
+  while (rough() !== '0.75' && frames < 2000) frames++
+  m.roughness = 0.5
+  const after = rough()
+  const { moved } = (r as unknown as { __it3dFlat: { moved: Record<string, number> } }).__it3dFlat
+  console.log(`broken promise: seen after ${frames} renders, named ${JSON.stringify(moved)}, the next change at once: ${after === '0.5'}`)
+  return frames <= 512 && after === '0.5' && Object.keys(moved).length === 1 ? 0 : 1
+}
+process.exit(wrong + brokenPromise() > 0 ? 1 : 0)

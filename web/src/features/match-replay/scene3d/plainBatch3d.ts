@@ -13,6 +13,7 @@
  */
 import * as THREE from 'three'
 
+import { markPure } from './flatDraw3d'
 import { batchAtlas, type LayeredAtlas } from './layeredArrays3d'
 import { textureFacts } from './layeredMerge3d'
 import { WEBGL2_LIMITS } from './layeredPlan3d'
@@ -574,6 +575,7 @@ export class PlainBatches {
       bucket.frame = frame
       if (writePlainRows(bucket, this.facts)) bucket.rows.needsUpdate = true
     }
+    markPure(mesh.onBeforeRender)
     first.parent?.add(mesh)
     // The map root is frozen (`freezeStatic`): the mesh gets its world matrix here, once.
     mesh.updateMatrixWorld(true)

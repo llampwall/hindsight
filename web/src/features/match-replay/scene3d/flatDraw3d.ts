@@ -34,12 +34,14 @@ export interface FlatDrawStats {
   flat: number
   three: number
   why: Record<string, number>
+  /** Materials taken as still whose values moved, by material and uniform (every material under `verify`). */
+  moved: Record<string, number>
   patched: boolean
   reset(): void
 }
 
 /** The switch, read at each draw. */
-export const flatDrawState = { on: false }
+export const flatDrawState = { on: false, verify: false }
 
 declare global {
   interface Window { __it3dFlatDraw?: FlatDrawStats }
@@ -79,6 +81,12 @@ const SAMPLER: Record<number, number> = {
 /** The uniforms three points at the render state's own light arrays: one value for every lit material of a render call. */
 const LIGHTS = new Set(['ambientLightColor', 'lightProbe', 'directionalLights', 'directionalLightShadows', 'pointLights', 'pointLightShadows', 'spotLights', 'spotLightShadows', 'rectAreaLights',
   'hemisphereLights', 'ltc_1', 'ltc_2', 'directionalShadowMap', 'directionalShadowMatrix', 'spotShadowMap', 'spotLightMatrix', 'spotLightMap', 'pointShadowMap', 'pointShadowMatrix'])
+
+/** Values three writes into a material's own uniforms from the scene: a still material's copy still follows them. */
+const FOLLOWED = new Set([...LIGHTS, 'fogColor', 'fogNear', 'fogFar', 'fogDensity', 'envMap', 'envMapIntensity', 'envMapRotation'])
+
+/** The uniforms three fills from a lit material's own fields. */
+const BUILT_IN = new Set([...Object.keys(THREE.ShaderLib.physical.uniforms), ...Object.keys(THREE.ShaderLib.basic.uniforms)])
 
 /** One uniform of a program: how it is sent, where its last value sits (`at`), the texture unit of a sampler. */
 interface Slot { entry: Entry; id: string; kind: number; at: number; loc: WebGLUniformLocation | null; unit: number; count: number; bind: number }
@@ -141,6 +149,10 @@ class ProgState {
   forget(): void { this.held.fill(NaN); this.mv.fill(NaN); this.mm.fill(NaN); this.mn.fill(NaN); this.epoch = -1 }
 }
 
+const NONE = new Int32Array(0)
+/** A still material is read in full once every 512 render calls (about 13 make a frame), each at its own turn. */
+const RECHECK = 511
+
 /** One material on one program: the slots its values go to, split into the shared ones and its own. */
 class MatState {
   gen = -1
@@ -154,6 +166,16 @@ class MatState {
   texBox: UniformBox[] = []
   epoch = -1
   why: string | null = null
+  /** A still material's own numbers, in one run: `kept[k]` belongs at `held[keptAt[k]]`; `keptSlot[k]` is its slot. */
+  kept: Float64Array | null = null
+  keptAt: Int32Array = NONE
+  keptSlot: Int32Array = NONE
+  keptVersion = -1
+  /** Its own values kept elsewhere: its textures, and what only three's setters can send. */
+  rest: Slot[] = []
+  restBox: UniformBox[] = []
+  /** The textures those were when kept: one swapped without a new version breaks the promise too. */
+  restWas: unknown[] = []
   readonly material: THREE.Material
   readonly prog: ProgState
   readonly uniforms: Boxes
@@ -173,6 +195,7 @@ class MatState {
 
   split(): void {
     this.gen = this.prog.gen
+    this.kept = null
     this.own = []; this.ownBox = []; this.common = []; this.commonBox = []; this.tex = []; this.texBox = []
     for (const e of this.list) {
       const s = this.prog.byId.get(String(e.id))!
@@ -204,16 +227,43 @@ interface Rec {
 const plainBefore = THREE.Object3D.prototype.onBeforeRender
 const batchBefore = THREE.BatchedMesh.prototype.onBeforeRender
 const matBefore = THREE.Material.prototype.onBeforeRender
+const plainAfter = THREE.Object3D.prototype.onAfterRender
 
 /** A render hook of ours that changes no uniform and binds nothing: `markPure` says so. */
 const PURE = Symbol('flatDrawPure')
 
 /**
  * markPure: this render hook changes no uniform value and touches no texture unit or program, so a draw
- * behind it needs no second look at the shared values. A hook not marked is always taken to have changed them.
+ * behind it needs no second look at the shared values. A hook not marked is always taken to have changed them;
+ * one that binds or uploads only now and then is marked, and calls `noteTouched` when it did.
  */
 export function markPure<F extends object>(hook: F): F { (hook as { [PURE]?: true })[PURE] = true; return hook }
+/** pureAs: marks a hook that adds nothing of its own to `from`, which it calls, when `from` is quiet itself. */
+export function pureAs<F extends object>(hook: F, from: object): F { return quiet(from) ? markPure(hook) : hook }
+let touches = 0
+/** noteTouched: a hook marked pure bound a texture or changed a shared value this once. */
+export function noteTouched(): void { touches++ }
 const quiet = (hook: unknown): boolean => hook === plainBefore || hook === batchBefore || hook === matBefore || (hook as { [PURE]?: true })[PURE] === true
+
+/** A material whose own uniform values never change between two bumps of its version: `markStill` says so. */
+const STILL = Symbol('flatDrawStill')
+
+/**
+ * markStill: nothing changes this material's own values after now (its fields, its own uniform objects'
+ * contents) without `needsUpdate`. Its values are then read once and kept flat, not gathered from a hundred
+ * small objects every frame. Values it shares with every other material of its program, its textures' content
+ * and the scene's lights and fog are still followed. The promise is checked in turn all the time (`stats.moved` names what
+ * broke it), and for every material at every draw under `flatDrawState.verify`.
+ */
+export function markStill(material: THREE.Material): void { (material as { [STILL]?: true })[STILL] = true }
+
+/** markStillUnder: `markStill` on every material under `root` that `moves` does not name. */
+export function markStillUnder(root: THREE.Object3D, moves: (material: THREE.Material) => boolean): void {
+  root.traverse((o) => {
+    const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined
+    for (const x of Array.isArray(m) ? m : m ? [m] : []) if (!moves(x)) markStill(x)
+  })
+}
 
 /** drawSpan: the first index and the count a draw covers, by three's own rule; a count below 0 or endless draws nothing. */
 export function drawSpan(geometry: THREE.BufferGeometry, group: { start: number; count: number } | null, out: { start: number; count: number }): boolean {
@@ -240,6 +290,8 @@ export function refusal(object: THREE.Object3D, material: THREE.Material, geomet
 }
 
 const RECS = Symbol('flatDraws')
+const TEXPROPS = Symbol('flatDrawTexture')
+type KeptTexture = THREE.Texture & { [TEXPROPS]?: { __version?: number; __webglTexture?: WebGLTexture } | null }
 type Marked = THREE.Object3D & { [RECS]?: Rec[] }
 const F32M3 = new Float32Array(9)
 const F32M4 = new Float32Array(16)
@@ -253,7 +305,7 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
   const r = renderer as THREE.WebGLRenderer & { __it3dInternals?: Internals; __it3dFlat?: FlatDrawStats }
   if (r.__it3dFlat) return r.__it3dFlat
   const internals = r.__it3dInternals ?? null
-  const stats: FlatDrawStats = { flat: 0, three: 0, why: {}, patched: internals !== null, reset() { stats.why = {} } }
+  const stats: FlatDrawStats = { flat: 0, three: 0, why: {}, moved: {}, patched: internals !== null, reset() { stats.why = {}; stats.moved = {} } }
   r.__it3dFlat = stats
   if (typeof window !== 'undefined') window.__it3dFlatDraw = stats
   if (internals === null) return stats
@@ -284,6 +336,9 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
   let boundMaterial = -1
   /** Counts the render hooks that may have changed a shared value. */
   let hooks = 0
+  let seenTouches = touches
+  /** The last draw's object had a hook to run after it. */
+  let after = false
   /** We drew since three last did: its idea of the current material no longer holds. */
   let since = false
   /** Records made before the knob was last off are not trusted: three rebuilt vertex arrays unseen. */
@@ -362,15 +417,96 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
     }
   }
 
+  const bindTexture = (renderer.state as unknown as { bindTexture(target: number, t: unknown, slot?: number): void }).bindTexture
+  /** texProps: three's own record of a texture, kept on the texture until it is disposed; null where three must look itself. */
+  const texProps = (tex: KeptTexture): { __version?: number; __webglTexture?: WebGLTexture } | null => {
+    const had = tex[TEXPROPS]
+    if (had !== undefined) return had
+    if (tex.isRenderTargetTexture || (tex as unknown as THREE.VideoTexture).isVideoTexture === true) return (tex[TEXPROPS] = null)
+    const own = props.get(tex) as { __version?: number }
+    if (own.__version === undefined) return null
+    const gone = () => { tex.removeEventListener('dispose', gone); tex[TEXPROPS] = undefined }
+    tex.addEventListener('dispose', gone)
+    return (tex[TEXPROPS] = own)
+  }
+  const TARGETS = [0x0de1, 0x8c1a, 0x806f, 0x8513]
   const bind = (how: number, t: THREE.Texture | null | undefined, unit: number): void => {
     const tex = t || (how === 0 ? empty2d : how === 1 ? emptyArray : how === 2 ? empty3d : emptyCube)
     if (unitTexture[unit] === tex && unitVersion[unit] === tex.version && (tex as THREE.VideoTexture).isVideoTexture !== true) return
+    const known = texProps(tex as KeptTexture)
+    if (known !== null && known.__version === tex.version) {
+      bindTexture(TARGETS[how], known.__webglTexture, 0x84c0 + unit)
+      unitTexture[unit] = tex
+      unitVersion[unit] = tex.version
+      return
+    }
     if (how === 0) textures.setTexture2D(tex, unit)
     else if (how === 1) textures.setTexture2DArray(tex, unit)
     else if (how === 2) textures.setTexture3D(tex, unit)
     else textures.setTextureCube(tex, unit)
     unitTexture[unit] = tex
     unitVersion[unit] = tex.version
+  }
+
+  /** keep: a still material's own numbers read once, in the order of the program's flat table. */
+  const keep = (ms: MatState): void => {
+    const held = ms.prog.held
+    let n = 0
+    ms.rest = []; ms.restBox = []
+    const kept = (s: Slot) => s.kind !== TEX && s.kind !== OTHER && !FOLLOWED.has(s.id)
+    ms.own.forEach((s, i) => { if (kept(s)) n += FLOATS[s.kind]; else { ms.rest.push(s); ms.restBox.push(ms.ownBox[i]) } })
+    ms.kept = new Float64Array(n); ms.keptAt = new Int32Array(n); ms.keptSlot = new Int32Array(n)
+    let k = 0
+    // Sent a moment ago, so the program holds exactly this material's values.
+    ms.own.forEach((s, i) => { if (kept(s)) for (let j = 0; j < FLOATS[s.kind]; j++, k++) { ms.kept![k] = held[s.at + j]; ms.keptAt[k] = s.at + j; ms.keptSlot[k] = i } })
+    ms.restWas = ms.rest.map((s, i) => (s.kind === TEX && s.count === 1 && !FOLLOWED.has(s.id) ? ms.restBox[i].value : undefined))
+    ms.keptVersion = ms.material.version
+  }
+
+  const sendKept = (ms: MatState, held: Float64Array): void => {
+    const kept = ms.kept!, at = ms.keptAt
+    for (let k = 0, l = kept.length; k < l; k++) {
+      if (held[at[k]] === kept[k]) continue
+      const s = ms.own[ms.keptSlot[k]]
+      // This number differs: its whole uniform goes, and the loop goes on after it.
+      const n = FLOATS[s.kind]
+      while (at[k] !== s.at) k--
+      for (let j = 0; j < n; j++) held[s.at + j] = kept[k + j]
+      const a = kept[k], b = kept[k + 1], c = kept[k + 2], d = kept[k + 3]
+      switch (s.kind) {
+        case F1: gl.uniform1f(s.loc, a); break
+        case I1: gl.uniform1i(s.loc, a); break
+        case F2: gl.uniform2f(s.loc, a, b); break
+        case F3: gl.uniform3f(s.loc, a, b, c); break
+        case F4: gl.uniform4f(s.loc, a, b, c, d); break
+        case M3: for (let j = 0; j < 9; j++) F32M3[j] = kept[k + j]; gl.uniformMatrix3fv(s.loc, false, F32M3); break
+        case M4: for (let j = 0; j < 16; j++) F32M4[j] = kept[k + j]; gl.uniformMatrix4fv(s.loc, false, F32M4); break
+      }
+      k += n - 1
+    }
+    for (let i = 0, l = ms.rest.length; i < l; i++) send(ms.rest[i], held, ms.restBox[i].value)
+  }
+
+  /** verifyStill: a kept material read again in full: any number that moved is used, named in `stats.moved`, and the material no longer taken as still. */
+  const verifyStill = (ms: MatState, held: Float64Array): void => {
+    const kept = ms.kept!
+    const moved = (s: Slot) => {
+      const name = `${ms.material.name || ms.material.type}.${s.id}`
+      stats.moved[name] = (stats.moved[name] ?? 0) + 1
+      delete (ms.material as { [STILL]?: true })[STILL]
+    }
+    ms.own.forEach((s, i) => send(s, held, ms.ownBox[i].value))
+    ms.rest.forEach((s, i) => { if (ms.restWas[i] !== undefined && ms.restWas[i] !== ms.restBox[i].value) moved(s) })
+    for (let k = 0; k < kept.length; k++) if (!Object.is(held[ms.keptAt[k]], kept[k])) moved(ms.own[ms.keptSlot[k]])
+    // Three's own values (its color, roughness) while no second material shares the program: followed with the
+    // shared ones, but written from the material's fields only here.
+    ms.common.forEach((s, i) => {
+      if (s.kind === OTHER || !BUILT_IN.has(s.id) || FOLLOWED.has(s.id)) return
+      const was = held.slice(s.at, s.at + FLOATS[s.kind])
+      send(s, held, ms.commonBox[i].value)
+      if (was.some((x, j) => x === x && x !== held[s.at + j])) moved(s)
+    })
+    ms.kept = null
   }
 
   /** takeForFlat: three drew with this program last: every value is unknown, and its samplers point at three's units. */
@@ -439,7 +575,8 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
     const { start, count } = span
 
     // A render hook ran just before this draw: it may have bound textures or drawn.
-    if (!quiet(object.onBeforeRender) || !quiet(material.onBeforeRender)) { unitTexture.fill(null); hooks++ }
+    if (after || seenTouches !== touches || !quiet(object.onBeforeRender) || !quiet(material.onBeforeRender)) { unitTexture.fill(null); hooks++; seenTouches = touches }
+    after = object.onAfterRender !== plainAfter && (object.onAfterRender as { [PURE]?: true })[PURE] !== true
     if (internals.clippingEnabled) {
       internals.clipping.setState(material, camera, false)
       if (mp.numClippingPlanes !== undefined && (mp.numClippingPlanes !== internals.clipping.numPlanes || mp.numIntersection !== internals.clipping.numIntersection)) return 'clip'
@@ -478,21 +615,33 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
     }
     const boxes = ms.uniforms
     const std = material as THREE.MeshStandardMaterial
-    if (std.isMeshStandardMaterial === true && std.envMap === null && scene !== null && scene.environment) boxes.envMapIntensity.value = scene.environmentIntensity
+    const marked = (material as { [STILL]?: true })[STILL] === true || flatDrawState.verify
+    const whole = marked && ms.kept !== null && ms.gen === p.gen && ms.keptVersion === material.version
+    // Read again in full now and then, in turn: a promise that did not hold is put right and named within a second or two.
+    const check = whole && (flatDrawState.verify || ((epoch + material.id) & RECHECK) === 0)
+    const still = whole && !check
+    if (std.isMeshStandardMaterial === true) {
+      if (std.envMap === null) { if (scene !== null && scene.environment) boxes.envMapIntensity.value = scene.environmentIntensity } else if (still) boxes.envMapIntensity.value = std.envMapIntensity
+    }
     const again = (material as THREE.ShaderMaterial).isShaderMaterial === true && (material as THREE.ShaderMaterial).uniformsNeedUpdate === true
     if (refresh || again) {
       if (refresh) {
         if ((s = by.get('toneMappingExposure'))) send(s, held, renderer.toneMappingExposure)
         if (scene !== null && scene.fog && (material as { fog?: boolean }).fog === true) internals.materials.refreshFogUniforms(boxes, scene.fog)
-        internals.materials.refreshMaterialUniforms(boxes, material, 1, 1, null)
+        if (!still) internals.materials.refreshMaterialUniforms(boxes, material, 1, 1, null)
       }
       if (ms.gen !== p.gen) ms.split()
+      if (check && !again) verifyStill(ms, held)
       if (first || again || p.hooks !== hooks) {
         p.hooks = hooks
         for (let i = 0, l = ms.common.length; i < l; i++) send(ms.common[i], held, ms.commonBox[i].value)
       }
       for (let i = 0, l = ms.tex.length; i < l; i++) send(ms.tex[i], held, ms.texBox[i].value)
-      for (let i = 0, l = ms.own.length; i < l; i++) send(ms.own[i], held, ms.ownBox[i].value)
+      if (still && !again) sendKept(ms, held)
+      else {
+        if (!check || again) for (let i = 0, l = ms.own.length; i < l; i++) send(ms.own[i], held, ms.ownBox[i].value)
+        if (!again && ((material as { [STILL]?: true })[STILL] === true || flatDrawState.verify)) keep(ms)
+      }
       if (again) (material as THREE.ShaderMaterial).uniformsNeedUpdate = false
     }
     matrix(p.locMv, p.mv, object.modelViewMatrix, 16)
@@ -583,7 +732,8 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
     // Three's turn: its own view of the bound vertex array, material and program values made true first.
     restoreVao()
     if (since) { internals.forget(); since = false }
-    if (!quiet(object.onBeforeRender) || !quiet(material.onBeforeRender)) hooks++
+    if (after || !quiet(object.onBeforeRender) || !quiet(material.onBeforeRender)) hooks++
+    after = object.onAfterRender !== plainAfter && (object.onAfterRender as { [PURE]?: true })[PURE] !== true
     inner.call(this, camera, scene, geometry, material, object, group)
     boundMaterial = material.id
     unitTexture.fill(null)

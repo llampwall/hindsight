@@ -22,6 +22,7 @@
  */
 import * as THREE from 'three'
 
+import { markPure } from './flatDraw3d'
 import { culledCounts, cullUnits, swapActive, type CullTarget } from './mapCull3d'
 
 /** A map node the export wrote as instanced plants (himap glb_plantes.go NoeudPlante*Prefixe). */
@@ -207,3 +208,4 @@ export class LevelCells {
     }
   }
 }
+markPure(LevelBatch.prototype.onBeforeRender)

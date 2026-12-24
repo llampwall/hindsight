@@ -39,6 +39,7 @@ import * as THREE from 'three'
 
 // three r170's per-draw program check of a BatchedMesh, made to agree with its program (workaround).
 import './batchedColorTexture3d'
+import { pureAs } from './flatDraw3d'
 import { motionNodeOf } from './mapMotion3d'
 import { BACK_FACE_NAME } from './backFaces3d'
 import { shareShadowDepth } from './bodyShadow3d'
@@ -371,7 +372,8 @@ function cullOnce(batch: THREE.BatchedMesh, small = false): void {
   const view = new THREE.Matrix4()
   let valid = false
   let full = false
-  const cull = batch.onBeforeRender.bind(batch)
+  const before = batch.onBeforeRender
+  const cull = before.bind(batch)
   const flagged = batch as unknown as { _visibilityChanged: boolean }
   if (small) staticBatches++
   batch.onBeforeRender = (renderer, scene, camera, geometry, material, group) => {
@@ -410,6 +412,7 @@ function cullOnce(batch: THREE.BatchedMesh, small = false): void {
     view.copy(SEEN_VIEW)
     valid = true
   }
+  pureAs(batch.onBeforeRender, before)
   const shadow = batch.onBeforeShadow.bind(batch)
   batch.onBeforeShadow = (...args) => {
     valid = false

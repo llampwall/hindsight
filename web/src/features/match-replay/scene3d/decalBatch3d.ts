@@ -48,6 +48,7 @@
  */
 import * as THREE from 'three'
 
+import { markPure } from './flatDraw3d'
 import { bucketOf, plainPicture, standIn } from './glowBatch3d'
 import { batchAtlas, type LayeredAtlas } from './layeredArrays3d'
 import { textureFacts } from './layeredMerge3d'
@@ -514,6 +515,7 @@ export class DecalBatches {
       bucket.frame = frame
       if (writeDecalRows(bucket, this.facts)) bucket.rows.needsUpdate = true
     }
+    markPure(mesh.onBeforeRender)
     first.parent?.add(mesh)
     // The map root is frozen (`freezeStatic`): the mesh gets its world matrix here, once.
     mesh.updateMatrixWorld(true)

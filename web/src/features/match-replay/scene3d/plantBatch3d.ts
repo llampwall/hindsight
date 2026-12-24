@@ -34,6 +34,7 @@ import * as THREE from 'three'
 
 // three r170's per-draw program check of a BatchedMesh, made to agree with its program (workaround).
 import './batchedColorTexture3d'
+import { markPure } from './flatDraw3d'
 import { MESH_PROBE_KEY } from './gameReflections3d'
 import { isLayersMerged } from './layeredArrays3d'
 import { compactGeometry, kindOf } from './layerBatch3d'
@@ -314,6 +315,7 @@ export function attachLevelPick(batch: LevelBatch, cells: LevelCells): void {
     }
     base(renderer, scene, camera, geometry, material, group)
   }
+  markPure(batch.onBeforeRender)
   batch.onBeforeShadow = (renderer, _object, _camera, shadowCamera, geometry, depthMaterial, group) => {
     base(renderer, null as unknown as THREE.Scene, shadowCamera, geometry, depthMaterial, group)
   }
@@ -523,7 +525,7 @@ export function shadowSibling(source: THREE.Mesh): THREE.Mesh | null {
     let shadow = false
     Object.defineProperty(batched, '_multiDrawCount', { get: () => (shadow ? read() : 0), set: () => {}, configurable: true })
     const build = batched.onBeforeRender
-    batched.onBeforeRender = () => { shadow = false }
+    batched.onBeforeRender = markPure(() => { shadow = false })
     batched.onBeforeShadow = (renderer, _scene, _camera, shadowCamera, geometry, depthMaterial, group) => {
       shadow = true
       build(renderer, null as unknown as THREE.Scene, shadowCamera, geometry, depthMaterial, group)
@@ -532,8 +534,8 @@ export function shadowSibling(source: THREE.Mesh): THREE.Mesh | null {
   } else {
     const inst = source as THREE.InstancedMesh
     const sibling = instancedSibling(inst, material)
-    sibling.onBeforeRender = () => { sibling.count = 0 }
-    sibling.onAfterRender = () => { sibling.count = inst.count }
+    sibling.onBeforeRender = markPure(() => { sibling.count = 0 })
+    sibling.onAfterRender = markPure(() => { sibling.count = inst.count })
     sibling.onBeforeShadow = () => { sibling.count = inst.count }
     mesh = sibling
   }

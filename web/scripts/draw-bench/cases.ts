@@ -7,6 +7,8 @@
  */
 import * as THREE from 'three'
 
+import { markStill } from '../../src/features/match-replay/scene3d/flatDraw3d'
+
 export interface Cases { step(renderer: THREE.WebGLRenderer, frame: number): void; frames: number }
 
 export function makeCases(renderer: THREE.WebGLRenderer): Cases {
@@ -34,6 +36,8 @@ export function makeCases(renderer: THREE.WebGLRenderer): Cases {
         .replace('#include <dithering_fragment>', `gl_FragColor.r += texture2D(uAtlas, vec2(0.0)).r * uPulse * uMine * ${key}.0;\n#include <dithering_fragment>`)
     }
     m.customProgramCacheKey = () => `case-${key}`
+    // Two of them never change: marked still, drawn from what was kept.
+    if (nth === 4 || nth === 5) markStill(m)
     return m
   }
   const order: THREE.Mesh[] = []

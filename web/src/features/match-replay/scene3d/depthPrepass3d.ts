@@ -33,6 +33,7 @@
 import * as THREE from 'three'
 // three r170's per-draw program check of a BatchedMesh, made to agree with its program (workaround).
 import './batchedColorTexture3d'
+import { pureAs } from './flatDraw3d'
 import { shareCells } from './mapCells3d'
 import { noteSibling } from './mapPieces3d'
 
@@ -136,6 +137,8 @@ export function batchedSibling(source: THREE.BatchedMesh, material: THREE.Materi
     }
     sourceBefore.call(this, renderer, scene, camera, geometry, material, group)
   }
+  pureAs(mesh.onBeforeRender, sourceBefore)
+  pureAs(source.onBeforeRender, sourceBefore)
   // With nothing of the source visible, neither is drawn (`mapPieces3d`).
   const forget = noteSibling(source, mesh)
   mesh.userData.restoreSource = () => {

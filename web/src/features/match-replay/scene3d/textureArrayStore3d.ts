@@ -30,6 +30,8 @@
  */
 import * as THREE from 'three'
 
+import { noteTouched } from './flatDraw3d'
+
 export type ArrayTexture = THREE.DataArrayTexture | THREE.CompressedArrayTexture
 
 const FIRST_CAPACITY = 4
@@ -303,6 +305,7 @@ export class TextureArrayStore {
   flush(renderer: THREE.WebGLRenderer): void {
     if (!this.pending) return
     this.pending = false
+    noteTouched()
     const gl = renderer.getContext() as WebGL2RenderingContext
     for (const g of this.groups) {
       if (g.broken || g.uploaded >= g.members.length) continue

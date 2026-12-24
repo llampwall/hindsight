@@ -17,6 +17,7 @@
  */
 import * as THREE from 'three'
 
+import { markPure } from './flatDraw3d'
 import { releaseIndexAfterUpload } from './indexRelease3d'
 
 /** The layer of the shadow meshes; the sun's shadow camera enables it (`lighting`). */
@@ -95,8 +96,8 @@ export function buildShadowProxies(root: THREE.Object3D, meshes: readonly THREE.
     proxy.matrixAutoUpdate = false
     proxy.matrix.multiplyMatrices(toRoot, group[0].matrixWorld)
     proxy.raycast = () => {}
-    proxy.onBeforeRender = () => geometry.setDrawRange(0, 0)
-    proxy.onAfterRender = () => geometry.setDrawRange(0, Infinity)
+    proxy.onBeforeRender = markPure(() => geometry.setDrawRange(0, 0))
+    proxy.onAfterRender = markPure(() => geometry.setDrawRange(0, Infinity))
     root.add(proxy)
     proxies.push(proxy)
   }

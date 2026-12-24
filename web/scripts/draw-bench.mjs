@@ -6,7 +6,7 @@
  * `draw-bench/bench.ts`. Compare arms of one run only: it says how a change moves the script, never what
  * the app's frame rate will be.
  *
- *   node --experimental-strip-types web/scripts/draw-bench.mjs [--check] [--prof <out dir>]
+ *   node --experimental-strip-types web/scripts/draw-bench.mjs [--check] [--only=three|flat] [--prof <out dir>]
  *
  * It then draws the same frames through three alone and through our path and compares all the card holds at
  * every draw (`draw-bench/drawnState.ts`); any difference is exit 1. `--check` runs only that.
@@ -28,7 +28,7 @@ const bundle = await rolldown({ input: path.join(here, 'draw-bench', 'bench.ts')
 await bundle.write({ file, format: 'esm' })
 const at = process.argv.indexOf('--prof')
 const prof = at > 0 ? ['--cpu-prof', `--cpu-prof-dir=${path.resolve(process.argv[at + 1])}`] : []
-const run = spawnSync(process.execPath, [...prof, file, ...(process.argv.includes('--check') ? ['--check'] : [])], { stdio: 'inherit', windowsHide: true })
+const run = spawnSync(process.execPath, [...prof, file, ...process.argv.slice(2).filter((a) => a === '--check' || a.startsWith('--only='))], { stdio: 'inherit', windowsHide: true })
 fs.rmSync(file, { force: true })
 fs.rmdirSync(out)
 process.exit(run.status ?? 1)

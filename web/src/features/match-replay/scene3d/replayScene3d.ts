@@ -102,7 +102,8 @@ import { BACK_FACE_NAME } from './backFaces3d'
 import { withoutMaterials } from './hiddenMaterials3d'
 import { pickupHullMaterials } from './itemOutline3d'
 import { buildDepthPrepass, DEPTH_PREPASS_NAME, type DepthPrepass } from './depthPrepass3d'
-import { flatDrawState } from './flatDraw3d'
+import { flatDrawState, markStillUnder } from './flatDraw3d'
+import { glowMoves } from './glowAnimation3d'
 import { setLiveUploads } from './liveUpload3d'
 import { batchCulling, batchLayer, type LayerBatches } from './layerBatch3d'
 import { beginMapCullCapture, endMapCullCapture, mapCullState, mapCullWanted, withMeterPass } from './mapCull3d'
@@ -1118,6 +1119,7 @@ export class ReplayScene3d implements Replay3DExportSource {
       // matrices current since `freezeStatic`.
       this.mapFar = this.playCenter ? farPlaneFor(drawnBox([model.root]), this.playCenter, this.playReach) : CAMERA_FAR_MIN
       this.setFar(this.mapFar)
+      markStillUnder(model.root, glowMoves) // every material the map draws is made by now
     })
     seg('avatars', () => {
       for (const p of tracks.players) {
@@ -1843,6 +1845,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     timedSync('variant:attach:floor', () => this.remeasureFloorDrop())
     timedSync('variant:attach:top', () => this.top?.sync(this.ciel, this.mapRoots()))
     timedSync('variant:attach:pad-glow', () => this.padGlow?.setObjects(layerObjects(layer.root)))
+    markStillUnder(layer.root, glowMoves)
   }
 
   /**
@@ -3257,6 +3260,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     batchCulling.fog = k.fogCull
     this.mapCullKnob = k.mapCull
     flatDrawState.on = k.flatDraw
+    flatDrawState.verify = k.flatDrawVerify
     this.meterCullKnob = k.meterCull
     if (this.model && this.model.root.visible !== k.map) { this.model.root.visible = k.map; this.lighting.invalidateStaticShadows() }
     if (this.layer && this.layer.root.visible !== k.variant) { this.layer.root.visible = k.variant; this.lighting.invalidateStaticShadows() }

@@ -7,6 +7,8 @@
  */
 import * as THREE from 'three'
 
+import { markStill } from '../../src/features/match-replay/scene3d/flatDraw3d'
+
 export interface BenchScene { scene: THREE.Scene; camera: THREE.PerspectiveCamera; tick(frame: number): void; draws: number }
 
 const SHARED = 60
@@ -44,6 +46,8 @@ export function makeScene(): BenchScene {
       s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>\n${decl}`).replace('#include <dithering_fragment>', `${use}\ngl_FragColor.r += bench * 1e-9;\n#include <dithering_fragment>`)
     }
     m.customProgramCacheKey = () => `bench-${program}`
+    // The map's own materials hold still; the players' (the last eight programs) do not.
+    if (program < 31) markStill(m)
     return m
   }
   const effect = (program: number): THREE.ShaderMaterial => new THREE.ShaderMaterial({

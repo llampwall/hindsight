@@ -50,6 +50,9 @@ const GLOW_ENTRY = 'glowAnimEntry'
 /** The game's periodic function type (the only one the build writes). */
 const PERIODIC = 3
 
+/** glowMoves: whether the animator drives this material (its own values change every frame). */
+export const glowMoves = (material: THREE.Material): boolean => material.userData[GLOW_ENTRY] !== undefined
+
 function fract(x: number): number {
   return x - Math.floor(x)
 }

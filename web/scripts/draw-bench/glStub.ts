@@ -151,6 +151,7 @@ export function makeGl(): StubGl {
       if (p === GL.SHADING_LANGUAGE_VERSION) return 'WebGL GLSL ES 3.00 (stub)'
       if (p === GL.SCISSOR_BOX || p === GL.VIEWPORT) return new Int32Array([0, 0, 1920, 1080])
       if (p === GL.MAX_TEXTURE_IMAGE_UNITS) return 32
+      if (p === GL.MAX_VERTEX_ATTRIBS) return 16
       return 16384
     },
     getShaderPrecisionFormat: () => ({ precision: 23, rangeMin: 127, rangeMax: 127 }),
