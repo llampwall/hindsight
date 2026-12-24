@@ -287,6 +287,15 @@ export function signedArrays(atlas: LayeredAtlas): { key: string; signed: boolea
  */
 export type RowFeature = 'forge' | 'wet' | 'crossControl'
 export const ROW_FEATURES: readonly RowFeature[] = ['forge', 'wet', 'crossControl']
+/**
+ * withoutFeatures: the cache key of the program that draws a merged material's rows without a rare feature
+ * (`mergedMaterial`'s key and settings, its feature part left out); null for a key that has none.
+ */
+export function withoutFeatures(cacheKey: string): string | null {
+  const at = cacheKey.replace(FEATURE_KEY, '$1')
+  return at === cacheKey ? null : at
+}
+const FEATURE_KEY = new RegExp(`(layers-arrays-v[^|,]*?)-f(?:${ROW_FEATURES.join('|')})(?:\\.(?:${ROW_FEATURES.join('|')}))*`, 'g')
 const FEATURE_DEFINE: Record<RowFeature, string> = { forge: 'LAYER_FORGE', wet: 'LAYER_WET', crossControl: 'LAYER_CROSS_CONTROL' }
 
 const ROLE_SUFFIX: Record<SampleRole, string> = { color: 'C', normal: 'N', control: 'K', mask: 'M', coh: 'H', wetMask: 'W', wetNormal: 'R' }

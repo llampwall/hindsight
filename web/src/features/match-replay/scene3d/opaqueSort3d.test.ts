@@ -66,6 +66,23 @@ describe('opaqueSort3d', () => {
     expect(grouped).toEqual(painter)
   })
 
+  it('sorts a program split off for a rare feature right after the one it was split from', () => {
+    // As three writes a key: the shader's name, the material's own key, the settings.
+    const keyOf = (features: string) => `physical,highp,layers-arrays-v19-12${features}|level-fog4|baked-v8,512,3`
+    const common = { id: 90, cacheKey: keyOf('') }
+    const other = { id: 96, cacheKey: 'physical,highp,standard,512,3' }
+    const rare = { id: 100, cacheKey: keyOf('-fforge.wet') }
+    const lone = { id: 101, cacheKey: `depth,${keyOf('-fwet')}` }
+    const used = [common, other, rare, lone]
+    let programs = [other, rare, lone]
+    const key = rendererProgramKey({ get: (o: unknown) => ({ currentProgram: used[(o as { id: number }).id] }) }, () => programs)
+    const place = (i: number) => key({ id: i, type: 'MeshStandardMaterial' })
+    expect(place(2)).toBe(100) // its origin is not compiled yet
+    programs = used
+    expect([0, 1, 2, 3].map(place)).toEqual([90, 96, 90.5, 101]) // the last one's origin has other settings
+    expect([1, 2, 0].map((i) => item(i, i)).sort(programGroupSort(key)).map((x) => x.id)).toEqual([0, 2, 1])
+  })
+
   it('keys by the program three last used, falling back to the cache key or the type', () => {
     const props = new Map<number, { currentProgram?: { id: number } }>([
       [1, { currentProgram: { id: 7 } }],

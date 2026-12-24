@@ -825,7 +825,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.floatLinear = this.renderer.extensions.has('OES_texture_float_linear')
     // The grouped opaque order (the `programSort` knob's on state); the renderer already draws with
     // it (`sessionRenderer3d`), this is the comparator the knob's off/on switch installs.
-    this.programSortOrder = programGroupSort(rendererProgramKey(this.renderer.properties))
+    this.programSortOrder = programGroupSort(rendererProgramKey(this.renderer.properties, () => this.renderer.info.programs))
     const canvas = this.renderer.domElement
     this.cssBox = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => { this.cssW = canvas.clientWidth; this.cssH = canvas.clientHeight })
     this.cssBox?.observe(canvas)

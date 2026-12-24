@@ -77,7 +77,8 @@ export function getSessionRenderer(): THREE.WebGLRenderer {
     // `programSort` knob): one draw run per program instead of one per material, so a frame switches
     // programs once per run. The view's `applyKnobs` swaps in three's own painter order when the
     // knob goes off; a renderer made here starts on the grouped order again.
-    renderer.setOpaqueSort(programGroupSort(rendererProgramKey(renderer.properties)))
+    const made = renderer
+    renderer.setOpaqueSort(programGroupSort(rendererProgramKey(renderer.properties, () => made.info.programs)))
     // three's shader error check reads each new program's link status and info log on first use,
     // a synchronous wait on the compile (3% of the main thread in the 2026-11-29 cold Streets
     // profile). On in dev, or live while `window.__it3dShaderChecks === true` (read at each compile);
