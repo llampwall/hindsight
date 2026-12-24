@@ -571,6 +571,18 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
 .bc-tl { position: relative; display: grid; grid-template-columns: 232px 30px minmax(0, 1fr); grid-template-rows: 30px auto; column-gap: 4px; }
 @container (max-width: 760px) { .bc-tl { grid-template-columns: 150px 26px minmax(0, 1fr); } }
 .bc-tl-tools { grid-column: 1 / span 2; grid-row: 1; display: flex; align-items: flex-start; gap: 6px; min-width: 0; }
+/* The "Marks | Teams" switch, first of the tools: the plate's column widens to hold all three. */
+.bc-tl-switched { grid-template-columns: 334px 30px minmax(0, 1fr); }
+.bc-tl-switched .bc-tl-tools { z-index: 1; gap: 5px; pointer-events: none; }
+.bc-tl-switched .bc-tl-tools > * { pointer-events: auto; }
+@container (max-width: 760px) { .bc-tl-switched { grid-template-columns: 250px 26px minmax(0, 1fr); } }
+.bc-tl-views { flex: none; display: inline-flex; padding-left: 1px; }
+.bc-tl-views button { box-sizing: border-box; height: 26px; margin-left: -1px; padding: 1px 8px 0; border: 1px solid #3a3046; background: none; cursor: pointer;
+  font-family: var(--display); font-stretch: 75%; font-weight: 700; font-size: 12px; letter-spacing: 0.1em; text-transform: uppercase; white-space: nowrap;
+  color: var(--ink-dim); transition: color 120ms, background-color 120ms; }
+.bc-tl-views button:not([aria-pressed="true"]):hover { color: var(--ink); background-color: color-mix(in srgb, var(--air) 12%, transparent); }
+.bc-tl-views button:focus-visible { outline: 2px solid var(--air); outline-offset: -2px; }
+.bc-tl-views button[aria-pressed="true"] { color: var(--studio-950); background: var(--ink); border-color: var(--ink); }
 /* The angled outline buttons (the mockup's `.ol`): the clipped corner's edge is drawn by ::after. */
 .bc-ol { --bc-ol-edge: #3a3046; position: relative; flex: none; display: inline-flex; align-items: center; gap: 8px; box-sizing: border-box;
   height: 26px; padding: 1px 18px 0 12px; border: 1px solid var(--bc-ol-edge); background: none; cursor: pointer;

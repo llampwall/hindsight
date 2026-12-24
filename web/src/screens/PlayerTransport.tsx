@@ -21,6 +21,9 @@
  * narrow column names each row. While the camera follows an event, a chip over the transport
  * names it ("Following: plasma grenade") with "Back to my view".
  *
+ * In a match with exactly two teams, the "Marks | Teams" switch leads the buttons: Marks is the
+ * lane above, Teams puts `TeamLanes` (a lane per team, or per player) in its place.
+ *
  * There are no seek buttons: Left and Right seek from anywhere through the viewer's shortcuts.
  * It owns no playback state: every control calls back into the viewer. Left and Right are not
  * handled on the slider because those shortcuts already seek on them (handling them here too
@@ -47,6 +50,9 @@ import { ReplaySoundControls } from '../features/match-replay/sound/ReplaySoundC
 import type { ReplaySound } from '../features/match-replay/sound/useReplaySound'
 import { displayPlayerName } from '../lib/players/displayName'
 import { ScrubBar } from './ScrubBar'
+import { TeamLanes } from './TeamLanes'
+import { laneTeamsOf } from './teamLanesModel'
+import { useTimelineView, type TimelineView } from './useTimelineView'
 import { markGlyphClass } from './markStyles'
 import { MARK_LEAD_SECONDS, matchCounts, matchEvents, playerEvents, type PlayerEvent, type ScrubMedal } from './scrubMarks'
 import { deadSpans, laneKinds, rowBaseKind, type LaneSpan } from './timelineLane'
@@ -285,6 +291,8 @@ export function MarksPopup({ timeline, style, playerCounts, freeCamera }: {
 
 interface PickerTeam {
   key: string
+  /** The film's team id; absent on the group of players the film files under no team. */
+  teamId?: number
   name: string
   color: string
   players: { key: string; name: string }[]
@@ -310,6 +318,24 @@ function PovPicker({ teams, viewpoint, onPick }: { teams: PickerTeam[]; viewpoin
     </div>
   )
 }
+
+const TIMELINE_VIEWS: { view: TimelineView; label: string; title: string }[] = [
+  { view: 'marks', label: 'Marks', title: 'One lane: the followed player, or the whole match' },
+  { view: 'teams', label: 'Teams', title: 'A lane per team; expand one for a lane per player' },
+]
+
+/** The timeline's two views, "Marks | Teams". */
+function TimelineViewSwitch({ view, onSet }: { view: TimelineView; onSet: (view: TimelineView) => void }) {
+  return (
+    <div className="bc-tl-views" role="group" aria-label="Timeline view">
+      {TIMELINE_VIEWS.map((v) => (
+        <button key={v.view} type="button" aria-label={`${v.label} timeline`} aria-pressed={v.view === view} title={v.title} onClick={() => onSet(v.view)}>{v.label}</button>
+      ))}
+    </div>
+  )
+}
+
+const NO_KILLS: readonly ReplayKill[] = []
 
 type Menu = 'marks' | 'pov' | null
 
@@ -358,6 +384,7 @@ export function PlayerTransport(props: PlayerTransportProps) {
     }
     const out: PickerTeam[] = groups.map((g) => ({
       key: `t${g.team}`,
+      teamId: g.team,
       name: campLabel({ team: g.team, side: g.side }, sheet ?? [], TEAM_TEXT),
       color: (g.players[0] && teamColorOfXuid?.(g.players[0].xuid)) || NEUTRAL_TEAM,
       players: g.players.map((p) => ({ key: p.xuid, name: nameOf(p.xuid) })),
@@ -523,6 +550,10 @@ export function PlayerTransport(props: PlayerTransportProps) {
   // The timeline row's visibility (`model/pageSwitch`, the tools' `timeline` layer): hidden by
   // visibility, so the bar keeps its height and the 3D view its size.
   const tlShown = usePageSwitch(timelineShown)
+  // The Teams view, offered only when the match has exactly two teams.
+  const laneTeams = useMemo(() => laneTeamsOf(teams.flatMap((t) => (t.teamId === undefined ? [] : [{ ...t, teamId: t.teamId }]))), [teams])
+  const [timelineView, setTimelineView] = useTimelineView()
+  const teamLanes = timelineView === 'teams' ? laneTeams : null
 
   return (
     <div ref={props.rootRef} className="bc-player-transport">
@@ -606,9 +637,10 @@ export function PlayerTransport(props: PlayerTransportProps) {
         </div>
       </div>
 
-      <div className="bc-tl" style={{ '--bc-team': teamColor, '--bc-team-ink': inkOn(teamColor), ...(tlShown ? {} : { visibility: 'hidden' }) } as CSSProperties}>
+      <div className={`bc-tl${laneTeams ? ' bc-tl-switched' : ''}`} style={{ '--bc-team': teamColor, '--bc-team-ink': inkOn(teamColor), ...(tlShown ? {} : { visibility: 'hidden' }) } as CSSProperties}>
         <div className="bc-tl-tools" role="group" aria-label="Timeline marks">
-          {timeline && (
+          {laneTeams && <TimelineViewSwitch view={timelineView} onSet={(v) => { setMenu(null); setTimelineView(v) }} />}
+          {timeline && !teamLanes && (
             <>
               <button type="button" className="bc-ol" data-tl-menu="" aria-label="Marks" aria-expanded={menu === 'marks'}
                 title="Marks: which events the timeline shows; the glyphs are the legend" onClick={() => toggleMenu('marks')}>
@@ -625,6 +657,10 @@ export function PlayerTransport(props: PlayerTransportProps) {
             </>
           )}
         </div>
+        {teamLanes ? (
+          <TeamLanes doc={doc} frameStore={props.frameStore} teams={teamLanes} kills={kills ?? NO_KILLS} followed={viewpoint}
+            onFollow={props.onSetViewpoint} onScrub={props.onScrub} onScrubbingChange={props.onScrubbingChange} />
+        ) : (<>
         <button type="button" className="bc-tl-plate" data-tl-menu="" aria-label={viewpoint ? `Followed player: ${followedName}` : 'Followed player: free camera'}
           aria-expanded={menu === 'pov'} title="Follow a player" onClick={() => toggleMenu('pov')}>
           <span className="bc-tl-plate-top">
@@ -659,6 +695,7 @@ export function PlayerTransport(props: PlayerTransportProps) {
           onScrubbingChange={props.onScrubbingChange}
           onPickEvent={props.onPickEvent}
         />
+        </>)}
         {menu === 'marks' && timeline && <MarksPopup timeline={timeline} playerCounts={menuCounts} freeCamera={!viewpoint} />}
         {menu === 'pov' && (
           <PovPicker teams={teams} viewpoint={viewpoint} onPick={(key) => { props.onSetViewpoint(key); setMenu(null) }} />
