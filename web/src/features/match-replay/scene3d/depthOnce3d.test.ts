@@ -63,6 +63,36 @@ describe('depthKnown', () => {
   })
 })
 
+describe('a cutout with a copy that cuts its holes', () => {
+  const grass = () => {
+    const m = new THREE.MeshStandardMaterial({ alphaTest: 0.5, side: THREE.DoubleSide })
+    const patch = new THREE.InstancedMesh(box(), m, 3)
+    patch.customDepthMaterial = new THREE.MeshDepthMaterial()
+    const root = new THREE.Group()
+    root.add(patch)
+    const { meshes } = buildDepthPrepass([], [patch])
+    root.updateMatrixWorld(true)
+    return { patch, m, copies: meshes, list: [...meshes, patch].map(item) }
+  }
+
+  it('is lit at exactly the depth drawn, without writing it, and gets both back', () => {
+    const { m, copies, list } = grass()
+    expect([...depthKnown(list)]).toEqual([m])
+    withDepthOnce(() => {
+      depthOnceHook(renderer(list), new THREE.Scene())
+      expect([m.depthWrite, m.depthFunc]).toEqual([false, THREE.EqualDepth])
+    })
+    expect([m.depthWrite, m.depthFunc]).toEqual([true, THREE.LessEqualDepth])
+    expect(copies).toHaveLength(1)
+  })
+
+  it('draws as before when one patch has no copy in the list', () => {
+    const { patch, m, list } = grass()
+    list.push(item(new THREE.InstancedMesh(patch.geometry, m, 1)))
+    expect(depthKnown(list).size).toBe(0)
+  })
+})
+
 describe('withDepthOnce', () => {
   it('stops the write from the first copy drawn to the end of the pass, also when the render throws', () => {
     const mesh = new THREE.Mesh(box(), new THREE.MeshStandardMaterial())

@@ -48,7 +48,7 @@ class PieceSet implements CullTarget {
   }
 }
 
-/** The prepass and back siblings drawing a batch's own list (`depthPrepass3d.batchedSibling`). */
+/** The prepass and back siblings drawing a batch's own list (`depthPrepass3d.batchedSibling`), and a grass patch's depth. */
 const siblings = new Map<object, Set<THREE.Object3D>>()
 
 /** noteSibling: `sibling` draws what `source` draws; returns its removal. */
@@ -188,7 +188,11 @@ export function hiddenDraws(): readonly THREE.Object3D[] {
   const visible = cullUnits.visible
   for (const [target, { unitOf }] of cullEntries()) {
     if (target instanceof PieceSet) {
-      for (let i = 0; i < unitOf.length; i++) if (visible[unitOf[i]] === 0) hidden.push(target.pieces[i])
+      for (let i = 0; i < unitOf.length; i++) if (visible[unitOf[i]] === 0) {
+        hidden.push(target.pieces[i])
+        const own = siblings.get(target.pieces[i])
+        if (own) hidden.push(...own)
+      }
       continue
     }
     const batch = target as unknown as THREE.Object3D & { isBatchedMesh?: boolean }

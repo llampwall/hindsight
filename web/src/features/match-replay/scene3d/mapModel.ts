@@ -480,6 +480,8 @@ interface Prepared {
    * (`instancedRays3d`), back faces and depth prepass.
    */
   instanced: PlantDraw[]
+  /** The terrain's scattered clumps by patch (`clumpPatches3d`): their depth is drawn first too, with their holes. */
+  clumps: readonly THREE.InstancedMesh[]
   glowAnimation: GlowAnimator
   /**
    * The GLB's decoder (`GLTFParser`): the only reference keeping the pre-merge data alive (JSON,
@@ -758,7 +760,7 @@ export async function loadMapModel(buffer: ArrayBuffer, onStep: StepCallback, kt
       // alone (`depthPrepass3d`). Last of the batches (a part the plain batch took over is hidden and
       // gets none), before the map cut's install and the warm-up, so both cover its materials. The
       // instanced draws get theirs too (a batch's sibling draws its picked levels from its storage).
-      const prepass = buildDepthPrepass([...layered.meshes, ...instancedDraws])
+      const prepass = buildDepthPrepass([...layered.meshes, ...instancedDraws], prepared.clumps)
       unbatch = () => {
         decals?.dispose()
         plains?.dispose()
@@ -1343,7 +1345,7 @@ async function prepareSurfaces(buffer: ArrayBuffer, onStep: StepCallback, mergeL
   const familyShared = new Set<THREE.Material>(Object.values(mats))
   for (const o of instanced) for (const m of [o.material].flat()) if (!familyShared.has(m)) m.side = THREE.DoubleSide
   // By patch of ground from here on, so the ones out of view or behind a wall are not drawn (`clumpPatches3d`).
-  for (const o of instanced) splitClumps(o)
+  const clumps = instanced.flatMap((o) => splitClumps(o))
   for (const m of decalStencil.values()) owned.push(m)
   for (const m of decalPrints.values()) owned.push(m)
   // The motion nodes (`mapMotion3d`) keep their own surfaces: a static batch would freeze or drop
@@ -1388,7 +1390,7 @@ async function prepareSurfaces(buffer: ArrayBuffer, onStep: StepCallback, mergeL
     instancedDraws = await timed(`${label}:plants`, () => batchPlants(plants, gltf.parser as unknown as GltfParserLike, undefined, typeof module === 'string' ? module : null))
   }
   for (const m of owned) guardMaterial(m)
-  const prepared: Prepared = { scene: gltf.scene, groups, skinned, glass, motion, animations: gltf.animations, owned, merge, instanced: instancedDraws, parser: gltf.parser, glowAnimation }
+  const prepared: Prepared = { scene: gltf.scene, groups, skinned, glass, motion, animations: gltf.animations, owned, merge, instanced: instancedDraws, clumps, parser: gltf.parser, glowAnimation }
   // This function's closures (the material copies `glowCopy`, `tintCopy`, `water`..., which the
   // model keeps) share one V8 context with `gltf` and `ctx`, and some of them name `gltf.parser`:
   // the decoder, and the whole GLB body with it, stayed alive for the session (rc.4 heap, Live Fire:

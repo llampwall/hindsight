@@ -109,6 +109,32 @@ describe('buildDepthPrepass', () => {
     expect(geometryFreed).toBe(0)
   })
 
+  it('a cutout given as one gets a sibling with its holes, its sides and its instances, drawn after the solid depth', () => {
+    const root = new THREE.Group()
+    const cut = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking })
+    cut.customProgramCacheKey = () => 'holes'
+    const grass = new THREE.InstancedMesh(surface(new THREE.MeshStandardMaterial()).geometry, new THREE.MeshStandardMaterial({ alphaTest: 0.4, side: THREE.DoubleSide }), 5)
+    grass.customDepthMaterial = cut
+    const bare = new THREE.InstancedMesh(grass.geometry, grass.material, 5)
+    const wall = surface(new THREE.MeshStandardMaterial())
+    root.add(grass, bare, wall)
+    const prepass = buildDepthPrepass([wall], [grass, bare])
+    disposals.push(() => prepass.dispose())
+
+    // The one without a cut depth material keeps drawing as it did.
+    expect(prepass.meshes).toHaveLength(2)
+    const [solid, p] = prepass.meshes as [THREE.Mesh, THREE.InstancedMesh]
+    const m = p.material as THREE.MeshDepthMaterial
+    expect([m.colorWrite, m.depthWrite, m.alphaTest, m.side]).toEqual([false, true, 0.4, THREE.DoubleSide])
+    expect(m).not.toBe(cut)
+    expect(m.onBeforeCompile).toBe(cut.onBeforeCompile)
+    expect(m.customProgramCacheKey()).toBe('holes')
+    expect(p.instanceMatrix).toBe(grass.instanceMatrix)
+    expect(p.count).toBe(5)
+    expect(p.renderOrder).toBeGreaterThan(solid.renderOrder)
+    expect(p.renderOrder).toBeLessThan(0)
+  })
+
   it('a depth-biased or other-depth-test source gets none', () => {
     const root = new THREE.Group()
     const biased = surface(new THREE.MeshStandardMaterial({ polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }))
