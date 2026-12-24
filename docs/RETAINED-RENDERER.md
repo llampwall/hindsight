@@ -22,18 +22,31 @@ Whatever a record cannot prove valid goes to three, counted by reason in `window
   round by round, both together gained 6.8 fps on average (17%): faster in six rounds, level in one.
 - CONFIRMED, the picture: paused at 24, 33 and 52 s, on against off differs no more than two shots of one side do (65 dB
   and up, some pairs identical).
-- NOT CHECKED YET: other maps, and late links (the draw thread keeps those records to itself).
+- CONFIRMED on four more maps (Streets, Aquarius, Empyrean, Serenity, two paused moments each, RTX 3090 PC): on against
+  off differs no more than two shots of one side do. No program linked and no first draw after a match showed, on
+  Live Fire, Empyrean and Serenity (`__it3dLateLinks`, `__it3dFirstDraws` read inside the draw thread).
+- CONFIRMED on a quiet PC (i9-10850K and RTX 3090, Live Fire 343ac86b, 31 to 35 s, 1920x1080, Standard, middle of three
+  interleaved rounds): the drawing thread takes 15.7 ms a picture as before, 12.2 with this path and the pyramid's answer
+  on another thread, 11.4 with the exposure meter's answer there too; its slow pictures (95 in 100) 26.6, 16.5 and 13.8.
+  The frame rate stays at 60 to 61 there: the card is the limit (below).
+- The exposure meter's image is read on another thread too (`meterAnswer3d.ts`; `meterLand` `'buffer'` is the old way). It
+  stood the thread still for 6 to 7 ms about three times a second. CONFIRMED in the app: of 20,736 metered values 6 differ,
+  by 4e-8, as they do between two of the old reads.
+- Treating every material as still (`markStill`) would save at most 5% of this path's own time (the bench): not worth building.
 - The cull pyramid's answer no longer waits on the drawing thread (`cullAnswer3d.ts`, `pyramidLand` `'thread'`, the default):
   the answer is drawn into a corner of the canvas and another thread reads its picture. CONFIRMED in a browser test on an
   RTX 4080 (Edge 159): 0.11 to 0.14 ms an answer on the drawing thread, no wrong texel, one picture late instead of two. In
-  the app the wait fell from about 1.4 to 0.2 ms a picture (the rest is the exposure meter's own read). `'latch'` is the old way, and the fallback.
+  the app the wait fell from about 1.4 to 0.2 ms a picture (the rest was the exposure meter's own read, gone since). `'latch'` is the old way, and the fallback.
 - The old way, `getBufferSubData`, has no cheaper form: in Edge 159 the read takes
   0.3 to 0.4 ms for every buffer usage, on the page and in a worker, so Chrome's shared copy is never served.
   CONFIRMED 2026-12-24 with Edge 159's own warnings: the shared copy is made at the fence and thrown away unread, for a
   buffer reused, set up again or new at each read. Chromium's main source does serve the read from it
   (`GLES2Implementation::GetBufferSubDataCHROMIUM`, "Fast path"), so a later WebView2 should make this read free with no
   change here (INFERRED). Keep `STREAM_READ`: only a READ usage gets the copy.
-- CONFIRMED on an RTX 4080 with an i5-13500 (Live Fire 343ac86b, 31 to 35 s, 1920x1080, Standard): the processor side is
+- BOTH SIDES COUNT. On the RTX 3090 PC with the thread at 11.4 ms the card is 86% busy at 342 of its 350 W, about 14 ms a
+  picture, and 39% busy at a sixteenth of the pixels: most of its work is per pixel (CONFIRMED 2026-12-24). The RTX 4080's
+  61 to 68% below is about 13 ms a picture, so with a free processor it would stop near 80 fps (INFERRED).
+- CONFIRMED on an RTX 4080 with an i5-13500 (Live Fire 343ac86b, 31 to 35 s, 1920x1080, Standard): the processor side was
   the limit there. With a sixteenth of the pixels the scene pass's timer still reads 8 to 10 ms and the card is 23 to
   28% busy (61 to 68% at full size), at 17 to 18 ms of draw thread a picture. So a GPU timer around the scene pass
   counts the card's waits for commands: read it with the card's busy share, never alone.
