@@ -1250,10 +1250,13 @@ export interface Ring { m: Mat; x: number; y: number; inner: number; outer: numb
  * edge - 0.5 (0x141583564..0x1415835b6), and a record on each side carries the color on to alpha 0 one
  * unit further (0x141583d83, 0x14158400d; their alpha is 0 at 0x141583e1e, 0x1415840b0). The unit is the
  * WIDGET's, so its scale widens the fade: the BR75 sight's shade #b47acae3 is a 10-unit circle at scale
- * 146, black from 657 to 803 canvas units. Null for a stroke thinner than its two fades.
+ * 146, black from 657 to 803 canvas units. Null for a stroke thinner than its two fades. A disc (an
+ * inner edge at the center, `arcPrims`) has no inner fade: solid from the center (INFERRED: the
+ * exe's inner records then lie across the center, under the other side's core).
  */
 export function ringFade(r: Ring): [number, number, number, number] | null {
-  return r.outer - r.inner > 1 ? [r.inner - 0.5, r.inner + 0.5, r.outer - 0.5, r.outer + 0.5] : null
+  if (r.outer - r.inner <= 1) return null
+  return r.inner <= 0 ? [0, 0, r.outer - 0.5, r.outer + 0.5] : [r.inner - 0.5, r.inner + 0.5, r.outer - 0.5, r.outer + 0.5]
 }
 
 /** An arc: the ellipse of its box, from `startingangle` to `endingangle` (12 o'clock, clockwise), trimmed by its completions. */
@@ -1279,15 +1282,23 @@ function arcPrims(out: ReticlePrim[], real: Real, color: Color, id: string, m: M
     if (!full) pts.push(...apply(m, w / 2, h / 2))
     out.push({ kind: 'fill', pts, rgba: inked(fillColor, ink, opacity * fillOpacity), outline, additive })
   }
-  const thick = real(id, 'strokethickness', 0) * scaleOf(m)
-  if (thick > 0) {
+  const own = real(id, 'strokethickness', 0)
+  if (own * scaleOf(m) > 0) {
     const align = real(id, 'strokealignment', 0)
-    const grow = align === 2 ? real(id, 'strokethickness', 0) / 2 : align === 1 ? -real(id, 'strokethickness', 0) / 2 : 0
+    let grow = align === 2 ? own / 2 : align === 1 ? -own / 2 : 0
+    // A full circle whose stroke reaches past its center is a disc, its inner edge the center: the
+    // Shock Rifle's dot #536bab00 (4 x 4, stroke 4 inside) runs from radius -2 to 2. Stroked along its
+    // centerline (radius 0) it drew nothing; the stroke kept is the part from the center out.
+    let stroke = own
+    if (full && w === h && w / 2 + grow - own / 2 < 0) {
+      stroke = w / 2 + grow + own / 2
+      grow = stroke / 2 - w / 2
+    }
     // A full circle also carries its exact edges: a stroke along the ring's segments cannot give them
     // when it is wide (the BR75 shade's 80 chords at radius 132,130 cut 102 units into its opening).
-    const half = real(id, 'strokethickness', 0) / 2
+    const half = stroke / 2
     const circle = full && w === h ? { ring: { m, x: w / 2, y: h / 2, inner: w / 2 + grow - half, outer: w / 2 + grow + half } } : {}
-    out.push({ kind: 'stroke', pts: ring(grow), closed: full, width: thick, rgba: inked(color(id, 'strokecolor'), ink, opacity * real(id, 'strokeopacity', 1)), outline, additive, ...circle })
+    out.push({ kind: 'stroke', pts: ring(grow), closed: full, width: stroke * scaleOf(m), rgba: inked(color(id, 'strokecolor'), ink, opacity * real(id, 'strokeopacity', 1)), outline, additive, ...circle })
   }
 }
 
@@ -1783,7 +1794,7 @@ export function paintReticleScreen(ctx: CanvasRenderingContext2D, prims: readonl
         g.save()
         g.setTransform(g.getTransform().multiply(new DOMMatrix([a * k, b * k, c * k, d * k, cx + e * k, cy + f * k])))
         const grad = g.createRadialGradient(x, y, from, x, y, end)
-        grad.addColorStop(0, clear)
+        grad.addColorStop(0, fade[1] > from ? clear : solid)
         grad.addColorStop(at(fade[1]), solid)
         grad.addColorStop(at(fade[2]), solid)
         grad.addColorStop(1, clear)
