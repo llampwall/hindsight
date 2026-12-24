@@ -26,6 +26,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { HEAVY_EXIT, loadProblem, loadsPage, loadsQuietPage } from './heavyLib.mjs'
+import { wsUrlAt } from './rigLib.mjs'
 import { buildLacksLayer, lacksLayerLine, LAYERS_SOURCE, mismatches, parseWith, registryLayerNames, resolveWith } from './layersLib.mjs'
 
 export const fail = (code, line) => {
@@ -87,7 +88,7 @@ export async function peekPage(port, expression, timeoutMs = 3000) {
     let sock
     const end = (v) => { clearTimeout(t); try { sock?.close() } catch {} resolve(v) }
     const t = setTimeout(() => end(undefined), timeoutMs)
-    try { sock = new WebSocket(p.webSocketDebuggerUrl) } catch { end(undefined); return }
+    try { sock = new WebSocket(wsUrlAt(p.webSocketDebuggerUrl, port)) } catch { end(undefined); return }
     sock.addEventListener('open', () => sock.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, returnByValue: true } })))
     sock.addEventListener('message', (e) => { try { end(JSON.parse(e.data).result?.result?.value ?? null) } catch { end(undefined) } })
     sock.addEventListener('error', () => end(undefined))
@@ -126,7 +127,7 @@ export function createCdp({ port = 9333, page = 'main', cmd = '', rest = [], wak
     try {
       pages = await (await fetch(`http://127.0.0.1:${port}/json`, { signal: AbortSignal.timeout(3000) })).json()
     } catch {
-      fail(5, `no app answers CDP on port ${port} (start it with IT3D_DEVTOOLS_PORT=${port}, or its own --devtools-port ${port})`)
+      fail(5, process.env.THEATER_RIG ? `no app answers CDP through the tunnel to rig ${process.env.THEATER_RIG} (local port ${port}); is its app running? node tools/theater.mjs who --rig ${process.env.THEATER_RIG}` : `no app answers CDP on port ${port} (start it with IT3D_DEVTOOLS_PORT=${port}, or its own --devtools-port ${port})`)
     }
     // The app's own page, not another tab it opened (a video export opens edge://downloads first).
     // The main window by default; `--page output` the broadcast output window (an about:blank popup
@@ -138,7 +139,7 @@ export function createCdp({ port = 9333, page = 'main', cmd = '', rest = [], wak
       ? pages.find(isOutput)
       : (pages.find((p) => p.type === 'page' && /^https?:\/\/(127\.0\.0\.1|localhost)[:/]/.test(p.url)) ?? pages.find((p) => p.type === 'page' && !isOutput(p)))
     if (!found) fail(5, `port ${port} has no page`)
-    ws = new WebSocket(found.webSocketDebuggerUrl)
+    ws = new WebSocket(wsUrlAt(found.webSocketDebuggerUrl, port))
     await new Promise((r, j) => {
       ws.addEventListener('open', r)
       ws.addEventListener('error', j)
@@ -159,7 +160,7 @@ export function createCdp({ port = 9333, page = 'main', cmd = '', rest = [], wak
     try { pages = await (await fetch(`http://127.0.0.1:${port}/json`, { signal: AbortSignal.timeout(3000) })).json() } catch { return null }
     const p = pages.find((x) => x.type === 'page' && /output/i.test(x.title ?? '') && !/^https?:/.test(x.url))
     if (!p) return null
-    const sock = new WebSocket(p.webSocketDebuggerUrl)
+    const sock = new WebSocket(wsUrlAt(p.webSocketDebuggerUrl, port))
     try {
       await new Promise((r, j) => { sock.addEventListener('open', r); sock.addEventListener('error', j) })
     } catch { return null }

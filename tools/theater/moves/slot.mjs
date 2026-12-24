@@ -7,6 +7,7 @@
 import SLOT_MOVES from './slotMoves.mjs'
 import HEAVY from './heavyMove.mjs'
 import WATCH from './watchMove.mjs'
+import { RIG_MOVE } from '../rigMoves.mjs'
 
 export default [
   {
@@ -45,6 +46,10 @@ export default [
       "                                                      extra renderer at its own priority in between),",
       "                                                      wait for its rebuilds to finish (as `builds`), open",
       "                                                      the match",
+      "  node tools/theater.mjs install --rig <r> --exe <exe> on a rig: copy the exe beside the installed one over",
+      "                                                      ssh, compare hashes, stop with the rig's control",
+      "                                                      command, swap (old one to <exe>~), launch --rig",
+      "  node tools/theater.mjs install --rig <r> <ref>       the same after the rig entry's build command",
     ],
     drill: null,
     legacy: true,
@@ -123,6 +128,7 @@ export default [
     legacy: true,
   },
   ...SLOT_MOVES,
+  RIG_MOVE,
   ...HEAVY,
   ...WATCH,
 ]

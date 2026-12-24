@@ -22,6 +22,8 @@ import { dataRoot } from './theater/gaps.mjs'
 import { activeAlerts, watchDir } from './theater/watchLib.mjs'
 import { matchHash, qualityAsk } from './theater/qualityLib.mjs'
 import { slotGate } from './theater/slotLib.mjs'
+import { lentPorts, loadRig, openTunnel, PORTS_ENV, RIG_ENV, RIG_REFUSED, rigNameOf, rigPlan, wsUrlAt } from './theater/rigLib.mjs'
+import { rigClose, rigInstall, rigLaunch } from './theater/rigMoves.mjs'
 import { heavyGate, mayForce, sweepLeftovers } from './theater/heavyLib.mjs'
 import { idWordsOf, listsFor, resolveId } from './theater/idLib.mjs'
 import { appPhrase, appWords, argWord, launchArgs, launchData, openAppsLine } from './theater/launchLib.mjs'
@@ -40,8 +42,10 @@ const flag = (name, def) => {
   argv.splice(i, 2)
   return v
 }
-const port = Number(flag('port', 9333))
-const server = flag('server', 'http://127.0.0.1:8177')
+// --port and --server name the app's ports; a rig target (--rig, rigLib.mjs) fills them from its tunnel.
+const portFlag = flag('port', null)
+const serverFlag = flag('server', null)
+const rigFlag = flag('rig', null)
 const from = flag('from', null)
 const speedOpt = flag('speed', null)
 const mp4 = flag('mp4', null)
@@ -113,6 +117,31 @@ const mySettingsOpt = argv.includes('--my-settings') ? (argv.splice(argv.indexOf
 const openMode = openSettings(mySettingsOpt ? 'player' : currentSettingsOpt ? 'keep' : null)
 const [cmd, ...rest] = argv
 const here = path.dirname(fileURLToPath(import.meta.url))
+// The rig target (rigLib.mjs): a refused move exits 11 by name before anything is touched; a move
+// that reads the app gets this command's own ssh tunnel (or the one its parent command lent it).
+const rigT = await (async () => {
+  const name = rigNameOf(rigFlag)
+  if (!name) return null
+  const verb = !cmd || cmd === '--help' ? 'help' : cmd
+  if (verb === 'help' || rest.includes('--help')) return null
+  const plan = rigPlan(verb)
+  if (plan.refuse) fail(RIG_REFUSED, `RIG REFUSED ${verb} on rig ${name}: ${plan.refuse}`)
+  const loaded = loadRig(name, dataRoot({ start: here }))
+  if (loaded.error) fail(1, loaded.error)
+  // Children (clip's steps, compare's, open-match) and the libraries read the target from here.
+  process.env[RIG_ENV] = name
+  const t = { ...loaded.rig, plan, dev: null, srv: null }
+  if (!plan.tunnel || portFlag || serverFlag) return t
+  const lent = lentPorts()
+  if (lent) return { ...t, dev: lent.dev, srv: lent.server }
+  const tun = await openTunnel(loaded.rig)
+  if (tun.error) fail(5, tun.error)
+  process.env[PORTS_ENV] = `${tun.dev},${tun.server}`
+  console.error(`rig ${name}: tunnel pid ${tun.pid}, cdp 127.0.0.1:${tun.dev} -> ${loaded.rig.ssh}:${loaded.rig.devtoolsPort}, server 127.0.0.1:${tun.server} -> ${loaded.rig.serverPort} (ends with this command)`)
+  return { ...t, dev: tun.dev, srv: tun.server }
+})()
+const port = Number(portFlag ?? rigT?.dev ?? 9333)
+const server = serverFlag ?? (rigT?.srv ? `http://127.0.0.1:${rigT.srv}` : 'http://127.0.0.1:8177')
 // The CDP plumbing (connect, send, evaluate, heldShot, done, the wake rule) lives in
 // tools/theater/cdp.mjs, built here over this command line's own words (`cmd`, `rest`, --wake).
 const cdp = createCdp({ port, page: pageOpt, cmd, rest, wakeFlag })
@@ -387,7 +416,9 @@ function sheet(dir, out, first = 0, step = 0, at = null) {
   // A move that loads, exports, records or tests holds the PC's heavy-job lock from here until this
   // process exits (heavyLib.mjs: exit 10 naming the holder, or the numbers over their limits). It is
   // taken before the move starts, so a refused one has changed nothing.
-  if (registry.isHeavy(entry, rest) && !(entry.name === 'compare' && listOpt)) {
+  // On a rig target the load is the rig's: this PC's lock is not taken for it.
+  if (rigT && registry.isHeavy(entry, rest)) console.error(`rig ${rigT.name}: the load runs on the rig; this PC's heavy-job lock is not taken`)
+  else if (registry.isHeavy(entry, rest) && !(entry.name === 'compare' && listOpt)) {
     const li = rest.indexOf('--lane')
     await heavyGate({ name: entry.name, args: rest, lane: li >= 0 ? rest[li + 1] : null, port, dir: here })
   }
@@ -422,8 +453,17 @@ function sheet(dir, out, first = 0, step = 0, at = null) {
   if (entry.run) {
     // `flags`: the shared flags this file takes off the line before any move runs (look reads them).
     const flags = { at: atOpt, from, dist: distOpt, out: outOpt, deadOk: deadOkOpt }
-    const ctx = { port, server, page: pageOpt, match: matchOpt, data: dataOpt, flags, toolPath: fileURLToPath(import.meta.url), repoRoot: path.resolve(here, '..'), registry }
+    const ctx = { port, server, page: pageOpt, match: matchOpt, data: dataOpt, flags, toolPath: fileURLToPath(import.meta.url), repoRoot: path.resolve(here, '..'), registry, rig: rigT }
     process.exit(await entry.run(ctx, rest))
+  }
+  // The rig forms of the legacy app moves: start, stop and install run the rig's control commands (rigMoves.mjs).
+  if (rigT && ['close', 'launch', 'install'].includes(entry.name)) {
+    const forceOpt = rest.includes('--force')
+    const o = { rig: rigT, toolPath: fileURLToPath(import.meta.url), repoRoot: path.resolve(here, '..'), match: matchOpt, quality: qualityWords() }
+    const ei = rest.indexOf('--exe')
+    const exeOpt = ei >= 0 ? rest[ei + 1] ?? null : null
+    const refOpt = rest.find((w, i) => !w.startsWith('--') && (ei < 0 || i !== ei + 1)) ?? null
+    process.exit(entry.name === 'close' ? await rigClose({ ...o, force: forceOpt }) : entry.name === 'launch' ? await rigLaunch(o) : await rigInstall({ ...o, exe: exeOpt ? path.resolve(exeOpt) : null, ref: refOpt }))
   }
 }
 if (cmd === 'sheet') {
@@ -673,7 +713,7 @@ async function readAppState(p) {
   return new Promise((resolve) => {
     let sock
     const t = setTimeout(() => { try { sock?.close() } catch {} resolve(undefined) }, 3000)
-    try { sock = new WebSocket(page.webSocketDebuggerUrl) } catch { clearTimeout(t); resolve(undefined); return }
+    try { sock = new WebSocket(wsUrlAt(page.webSocketDebuggerUrl, p)) } catch { clearTimeout(t); resolve(undefined); return }
     sock.addEventListener('open', () => sock.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression: 'window.__it3dState ?? null', returnByValue: true } })))
     sock.addEventListener('message', (e) => {
       clearTimeout(t)
@@ -895,7 +935,7 @@ if (cmd === 'launch') {
   await launchApp(exe, data, `${exe}: `)
 }
 if (cmd === 'open') {
-  const r = spawnSync(process.execPath, [path.join(here, 'open-match.mjs'), ...rest, ...qualityWords(), '--port', String(port)], { windowsHide: true, stdio: 'inherit' })
+  const r = spawnSync(process.execPath, [path.join(here, 'open-match.mjs'), ...rest, ...qualityWords(), '--port', String(port), '--server', server], { windowsHide: true, stdio: 'inherit' })
   process.exit(r.status ?? 1)
 }
 

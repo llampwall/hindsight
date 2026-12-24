@@ -22,6 +22,7 @@
 // A load is a heavy job: it takes the PC's lock first (tools/theater/heavyLib.mjs; exit 10).
 import './theater/exitSafe.mjs'
 import { heavyGate } from './theater/heavyLib.mjs'
+import { wsUrlAt } from './theater/rigLib.mjs'
 import { MATCH_LIST, resolveId } from './theater/idLib.mjs'
 import { openLine, openSettings, SETTINGS_JS, settleSettings } from './theater/defaultsLib.mjs'
 import { matchHash, mustReopen, qualityAsk, qualityProof } from './theater/qualityLib.mjs'
@@ -51,7 +52,8 @@ if (!matchId || !/^[0-9a-f-]+$/i.test(matchId)) {
   process.exit(1)
 }
 
-await heavyGate({ name: 'open', args: [matchId], port, dir: import.meta.dirname })
+// On a rig target (theater.mjs --rig) the load runs on the rig: this PC's lock is not taken for it.
+if (!process.env.THEATER_RIG) await heavyGate({ name: 'open', args: [matchId], port, dir: import.meta.dirname })
 
 // A just-launched app opens its port a few seconds in: wait up to --wait s for it.
 const waitS = opt('wait', 30)
@@ -77,7 +79,8 @@ if (!page) {
   process.exit(5)
 }
 if (/^https?:/.test(page.url)) {
-  const r = await resolveId(new URL(page.url).origin, matchId, [MATCH_LIST])
+  // --server: the app's server as this PC reaches it (a rig's comes through a tunnel; the page's own origin is the rig's).
+  const r = await resolveId(word('server') || new URL(page.url).origin, matchId, [MATCH_LIST])
   if (r.error) {
     console.log(`FAIL ${r.error}`)
     process.exit(2)
@@ -85,7 +88,7 @@ if (/^https?:/.test(page.url)) {
   if (r.note) console.log(r.note)
   matchId = r.id
 }
-const ws = new WebSocket(page.webSocketDebuggerUrl)
+const ws = new WebSocket(wsUrlAt(page.webSocketDebuggerUrl, port))
 await new Promise((r, j) => {
   ws.addEventListener('open', r)
   ws.addEventListener('error', j)

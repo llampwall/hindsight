@@ -59,7 +59,7 @@ export function recordSettings(view) {
 const FLAG = 'it3d.appDefaults'
 export const BACKUP = 'it3d.prefsBackup'
 /** A copy of the last backup taken, outside the app. */
-export const backupFile = () => path.join(os.tmpdir(), 'hindsight-prefs-backup.json')
+export const backupFile = (rig = process.env.THEATER_RIG || null) => path.join(os.tmpdir(), rig ? `hindsight-prefs-backup-${rig}.json` : 'hindsight-prefs-backup.json')
 
 /**
  * The page expression that stores the measuring settings (they hold from the next page load):
