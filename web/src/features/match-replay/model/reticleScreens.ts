@@ -208,7 +208,7 @@ let pending: Promise<void> | null = null
  * The file format this viewer draws (Go `weaponicons.ReticleScreensVersion`; keep the two equal). An
  * older file is the HUD set before its rebuild, which runs as a background job after an update.
  */
-export const RETICLE_SCREENS_VERSION = 10
+export const RETICLE_SCREENS_VERSION = 11
 /** How often an older file is fetched again while the HUD set rebuilds, and for how long at most. */
 const STALE_RETRY_MS = 5000
 const STALE_RETRY_LIMIT_MS = 15 * 60 * 1000
@@ -951,13 +951,30 @@ export function reticlePrims(s: ReticleScreen, moment: ReticleMoment): ReticlePr
     const v = real(id, x ? 'prop_width' : 'prop_height', 0)
     return v > 0 ? v : natural(id, x)
   }
+  // A container that resizes to its content is its padding plus its content on that axis, the
+  // padding taken as authored, negative included, and the sum held at 0 or more (CONFIRMED,
+  // HaloInfinite.exe): the layout container's content measure 0x141572db0 and the stacked one
+  // 0x1415730b0 write width = padding_left (+0x780) + padding_right (+0x7d0) + content and height =
+  // padding_top (+0x6e0) + padding_bottom (+0x730) + content (0x141572f99..0x141573066), then clamp
+  // each to [max(0, min size +0x640/+0x660), max size +0x650/+0x670] (0x1415207f0). Arrange then
+  // starts the children at (padding_left, padding_top) in the size less both paddings (0x141572ae0,
+  // 0x141572b50), so a negative trailing padding lets a child hang past the box by that much and no
+  // further. The Stalker chevron's group (bf243f01 #182b4df6, `prop_padding_bottom` -10, a 28-unit
+  // wedge box) is 18 tall: its wedge runs from 21 to 5 units out at a 10-unit cone. Measured without
+  // its padding it was 28 tall, the wedge sat 10 units in, and the four tips crossed the center.
+  // A stretched axis (alignment -1) never resizes: the measure takes the resize flag only with the
+  // stretch flag clear (bits 12 / 13 of +0xf0, 0x141572dfc..0x141572e3a). The Hydra's corner group
+  // (d2162ac9 #6d3d207d, padding -8 each side, alignment -1 both ways) is its room, not its content.
+  const paddingOf = (id: string, x: boolean) => (x ? real(id, 'prop_padding_left', 0) + real(id, 'prop_padding_right', 0) : real(id, 'prop_padding_top', 0) + real(id, 'prop_padding_bottom', 0))
   const sizeOf = (id: string, x: boolean, depth = 0): number => {
-    const fits = real(id, x ? 'prop_resize_width_to_content' : 'prop_resize_height_to_content', 0) !== 0
+    const fits = real(id, x ? 'prop_resize_width_to_content' : 'prop_resize_height_to_content', 0) !== 0 && real(id, x ? 'prop_horizontal_alignment' : 'prop_vertical_alignment', 0) !== -1
     if (!fits || depth > 8) return declared(id, x)
     const kids = (s.children.get(id) ?? []).filter((c) => shown(c.id))
     const each = kids.map((c) => sizeOf(c.id, x, depth + 1) + margins(c.id, x))
-    if (s.nodes.get(id)?.type === STACK && across(id) === x) return each.reduce((a, b) => a + b, 0) + Math.max(0, kids.length - 1) * gutter(id)
-    return each.length ? Math.max(...each) : 0
+    const content = s.nodes.get(id)?.type === STACK && across(id) === x
+      ? each.reduce((a, b) => a + b, 0) + Math.max(0, kids.length - 1) * gutter(id)
+      : each.length ? Math.max(...each) : 0
+    return Math.max(0, paddingOf(id, x) + content)
   }
   // A container that resizes to its content takes its content's size whether it stacks or not. The
   // BR75 sight's #fc4daca8 (centered, resize 1/1, no size of its own) holds the tick ring #ad3c3311,
@@ -1250,10 +1267,13 @@ export interface Ring { m: Mat; x: number; y: number; inner: number; outer: numb
  * edge - 0.5 (0x141583564..0x1415835b6), and a record on each side carries the color on to alpha 0 one
  * unit further (0x141583d83, 0x14158400d; their alpha is 0 at 0x141583e1e, 0x1415840b0). The unit is the
  * WIDGET's, so its scale widens the fade: the BR75 sight's shade #b47acae3 is a 10-unit circle at scale
- * 146, black from 657 to 803 canvas units. Null for a stroke thinner than its two fades.
+ * 146, black from 657 to 803 canvas units. Null for a stroke thinner than its two fades. A disc (an
+ * inner edge at the center, `arcPrims`) has no inner fade: solid from the center (INFERRED: the
+ * exe's inner records then lie across the center, under the other side's core).
  */
 export function ringFade(r: Ring): [number, number, number, number] | null {
-  return r.outer - r.inner > 1 ? [r.inner - 0.5, r.inner + 0.5, r.outer - 0.5, r.outer + 0.5] : null
+  if (r.outer - r.inner <= 1) return null
+  return r.inner <= 0 ? [0, 0, r.outer - 0.5, r.outer + 0.5] : [r.inner - 0.5, r.inner + 0.5, r.outer - 0.5, r.outer + 0.5]
 }
 
 /** An arc: the ellipse of its box, from `startingangle` to `endingangle` (12 o'clock, clockwise), trimmed by its completions. */
@@ -1279,15 +1299,29 @@ function arcPrims(out: ReticlePrim[], real: Real, color: Color, id: string, m: M
     if (!full) pts.push(...apply(m, w / 2, h / 2))
     out.push({ kind: 'fill', pts, rgba: inked(fillColor, ink, opacity * fillOpacity), outline, additive })
   }
-  const thick = real(id, 'strokethickness', 0) * scaleOf(m)
-  if (thick > 0) {
-    const align = real(id, 'strokealignment', 0)
-    const grow = align === 2 ? real(id, 'strokethickness', 0) / 2 : align === 1 ? -real(id, 'strokethickness', 0) / 2 : 0
+  const own = real(id, 'strokethickness', 0)
+  if (own * scaleOf(m) > 0) {
+    // The stroke against the ellipse (CONFIRMED, HaloInfinite.exe): `strokealignment` (+0x8c0, getter
+    // 0x14152c840, setter 0x141581d70: 0 to 2) picks a pair from .rdata 0x14384ba78, (-1, 0), (-0.5,
+    // 0.5), (0, 1), by which the arc build 0x141582f90 (0x141583204..0x1415835b6) puts the stroke's
+    // edges at radius + thickness x each: 0 inside, 1 centered on the edge, 2 outside. The arc's
+    // constructor 0x141582a60 sets it to 1 (0x141582cf1), so a screen that sets none is centered.
+    const align = real(id, 'strokealignment', 1)
+    let grow = align === 2 ? own / 2 : align === 0 ? -own / 2 : 0
+    // A full circle whose stroke reaches past its center is a disc, its inner edge the center; stroked
+    // along a centerline of radius 0 or less it drew nothing, so the stroke kept is the part from the
+    // center out. The Shock Rifle's dot #536bab00 (4 x 4, stroke 4, alignment 1) reaches just to it:
+    // a disc of radius 4.
+    let stroke = own
+    if (full && w === h && w / 2 + grow - own / 2 < 0) {
+      stroke = w / 2 + grow + own / 2
+      grow = stroke / 2 - w / 2
+    }
     // A full circle also carries its exact edges: a stroke along the ring's segments cannot give them
     // when it is wide (the BR75 shade's 80 chords at radius 132,130 cut 102 units into its opening).
-    const half = real(id, 'strokethickness', 0) / 2
+    const half = stroke / 2
     const circle = full && w === h ? { ring: { m, x: w / 2, y: h / 2, inner: w / 2 + grow - half, outer: w / 2 + grow + half } } : {}
-    out.push({ kind: 'stroke', pts: ring(grow), closed: full, width: thick, rgba: inked(color(id, 'strokecolor'), ink, opacity * real(id, 'strokeopacity', 1)), outline, additive, ...circle })
+    out.push({ kind: 'stroke', pts: ring(grow), closed: full, width: stroke * scaleOf(m), rgba: inked(color(id, 'strokecolor'), ink, opacity * real(id, 'strokeopacity', 1)), outline, additive, ...circle })
   }
 }
 
@@ -1348,10 +1382,16 @@ function polygonPrims(out: ReticlePrim[], real: Real, color: Color, id: string, 
   if (fillOpacity > 0) out.push({ kind: 'fill', pts: full ? pts : [...pts, ...apply(m, w / 2, h / 2)], rgba: inked(fillColor, ink, opacity * fillOpacity), outline, additive })
   const own = real(id, 'strokethickness', 0), thick = own * scaleOf(m)
   if (thick <= 0) return
-  // The stroke's side of the outline (an arc's rule): 2 outside it, 1 inside, half the thickness off.
-  const align = real(id, 'strokealignment', 0)
+  // The stroke against the outline, the arc's rule (CONFIRMED, HaloInfinite.exe): the polygon's
+  // `strokealignment` (+0x850, setter 0x141589790: 0 to 2, registration 0x1400f5bf2) indexes its own
+  // copy of the arc's table, .rdata 0x14384c208 = (-1, 0), (-0.5, 0.5), (0, 1), and the polygon build
+  // (0x14158b0b1..0x14158b35e) puts the stroke's two edges at the outline + thickness x each: 0
+  // inside, 1 centered on the outline, 2 outside. The constructor sets 1 (0x14158a6b5), so a screen
+  // that sets none is centered. INFERRED: positive is outward, as for the arc (the sign of the
+  // polygon's edge normal is not traced).
+  const align = real(id, 'strokealignment', 1)
   let line = pts
-  if (align === 1 || align === 2) {
+  if (align === 0 || align === 2) {
     const moved = offsetOutline(corners, align === 2 ? own / 2 : -own / 2)
     line = (full ? moved : polygonSpan(moved, w / 2, h / 2, from, to)).flatMap(([x, y]) => apply(m, x, y))
   }
@@ -1783,7 +1823,7 @@ export function paintReticleScreen(ctx: CanvasRenderingContext2D, prims: readonl
         g.save()
         g.setTransform(g.getTransform().multiply(new DOMMatrix([a * k, b * k, c * k, d * k, cx + e * k, cy + f * k])))
         const grad = g.createRadialGradient(x, y, from, x, y, end)
-        grad.addColorStop(0, clear)
+        grad.addColorStop(0, fade[1] > from ? clear : solid)
         grad.addColorStop(at(fade[1]), solid)
         grad.addColorStop(at(fade[2]), solid)
         grad.addColorStop(1, clear)
