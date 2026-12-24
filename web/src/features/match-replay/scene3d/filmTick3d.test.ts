@@ -27,6 +27,19 @@ describe('filmTickDue', () => {
     expect(filmTickDue(s, 2, FILM_TICK_MS + 10)).toBe(false) // same frame again: nothing to do
   })
 
+  it('ticks a picture that comes early after a late one, and still 60 a second at most', () => {
+    const s = filmTickState()
+    let film = 100
+    // A 60 Hz screen under load: late by 10 ms, then back on its beat.
+    for (const now of [0, 16.7, 43.4, 50, 66.7, 81, 100]) expect(filmTickDue(s, ++film, now), `at ${now}`).toBe(true)
+    // A 144 Hz screen for a second.
+    const fast = filmTickState()
+    let ticks = 0
+    for (let i = 0; i < 144; i++) if (filmTickDue(fast, 100 + i / 5, (i * 1000) / 144)) ticks++
+    expect(ticks).toBeLessThanOrEqual(61)
+    expect(ticks).toBeGreaterThan(55)
+  })
+
   it('never ticks while the frame is unchanged (paused), no matter how long the wall clock runs', () => {
     const s = filmTickState()
     expect(filmTickDue(s, 10, 0)).toBe(true)

@@ -8,7 +8,8 @@
  * second of work whose input changed at the film's ~30 fps. The tick is the frame on which that
  * work runs. It runs when the film frame has moved since the last tick and the wall clock has
  * had a 60 Hz budget since it (the 1 ms slack in `FILM_TICK_MS` keeps a true 60 Hz display
- * ticking every frame: a 60 Hz frame arrives after about 16.6 ms, already past 16.6 - 1), and
+ * ticking every frame: a 60 Hz frame arrives after about 16.6 ms, already past 16.6 - 1; the
+ * budget is kept over the run of frames, so one that comes early after a late one ticks too), and
  * it runs at once whenever `forceFilmTick` was asked: new film content must show (a seek, a
  * jump of more than two frames, a POV or camera mode or view change, a match or scene (re)load,
  * the first frame after attach or prime). While the film frame does not move (paused) it never
@@ -24,11 +25,14 @@
 /** Wall budget between ticks (ms): a 60 Hz period minus 1 ms of slack. */
 export const FILM_TICK_MS = 1000 / 60 - 1
 
+/** The period the budget is kept over (ms). */
+const TICK_PERIOD_MS = 1000 / 60
+
 /** The tick's state between frames, carried by the scene. */
 export interface FilmTickState {
   /** The film frame (fractional) the last tick posed; null before the first tick. */
   lastFrame: number | null
-  /** The wall time (ms) of the last tick; null before the first tick. */
+  /** The wall time (ms) the last tick was due, at most a period before it ran; null before the first tick. */
   lastMs: number | null
   /** A tick was asked (`filmTickForce`); it runs at once and clears it. */
   forced: boolean
@@ -88,8 +92,11 @@ export function filmTickDue(state: FilmTickState, frame: number, now: number, of
   const tick = off || state.forced
     || (frame !== state.lastFrame && (state.lastMs === null || now - state.lastMs >= FILM_TICK_MS))
   if (tick) {
+    // Counted from when the tick was due: counted from when it ran, a picture right after a late one
+    // was no tick, and showed every body moved on with its limbs and facing held.
+    const due = state.lastMs === null || state.forced ? now : state.lastMs + TICK_PERIOD_MS
     state.lastFrame = frame
-    state.lastMs = now
+    state.lastMs = Math.min(now, Math.max(due, now - TICK_PERIOD_MS))
     state.forced = false
   }
   return tick
