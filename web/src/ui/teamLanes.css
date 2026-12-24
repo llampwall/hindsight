@@ -1,0 +1,31 @@
+/* SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md. */
+/* The timeline's Teams view (TeamLanes.tsx): the ruler, the playhead, the team and player lanes and
+   their plates. Sizes that follow the bar's width are set inline (`laneLayout`). Fonts: Barlow
+   Condensed and Chakra Petch (SIL OFL 1.1, license texts beside the files). */
+@font-face { font-family: 'Barlow Condensed'; font-weight: 600; font-stretch: 75%; font-display: block; src: url('../assets/fonts/team-lanes/BarlowCondensed-600-latin.woff2') format('woff2'); }
+@font-face { font-family: 'Barlow Condensed'; font-weight: 700; font-stretch: 75%; font-display: block; src: url('../assets/fonts/team-lanes/BarlowCondensed-700-latin.woff2') format('woff2'); }
+@font-face { font-family: 'Barlow Condensed'; font-weight: 800; font-stretch: 75%; font-display: block; src: url('../assets/fonts/team-lanes/BarlowCondensed-800-latin.woff2') format('woff2'); }
+@font-face { font-family: 'Chakra Petch'; font-weight: 600; font-display: block; src: url('../assets/fonts/team-lanes/ChakraPetch-600-latin.woff2') format('woff2'); }
+
+/* Lies over the whole timeline grid (`.bc-tl`); the tools sit over its empty corner, above the plates. */
+.lanes-root { grid-column: 1 / -1; grid-row: 1 / span 2; position: relative; min-width: 0; color: #f0f0f0; user-select: none;
+  font-family: 'Barlow Condensed', 'Bahnschrift', 'DIN Alternate', 'Arial Narrow', sans-serif; font-stretch: 75%; font-variant-numeric: tabular-nums; }
+.lanes-root button { font: inherit; color: inherit; border: 0; padding: 0; margin: 0; background: none; cursor: pointer; text-align: left; }
+.lanes-root button:focus-visible { outline: 2px solid #f0f0f0; outline-offset: -2px; }
+.lanes-ruler { position: absolute; top: 0; cursor: ew-resize; }
+.lanes-ruler:focus-visible { outline: 2px solid var(--air); outline-offset: 2px; }
+.lanes-label { position: absolute; font-family: 'Chakra Petch', 'Bahnschrift', 'Segoe UI', sans-serif; font-stretch: normal; font-weight: 600; font-size: 11px;
+  letter-spacing: 0.16em; color: #b2b2b2; white-space: nowrap; }
+.lanes-handle { width: 100%; height: 100%; box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; background: #ffffff; color: #080808;
+  clip-path: polygon(0 0, 100% 0, 100% 77%, 57% 77%, 50% 100%, 43% 77%, 0 77%); }
+
+/* A plate that is a button (a player's, and a team's strip while it is off). */
+.lanes-plate:hover { box-shadow: inset 0 0 0 2px rgba(255,255,255,.8); }
+/* A team plate's boxes: expand or collapse, and hide. The hit area is larger than the box drawn. */
+.lanes-box > span { box-sizing: border-box; display: grid; place-items: center; border: 2px solid currentColor; }
+.lanes-box:hover > span { background: rgba(255,255,255,.22); }
+
+/* A mark on a lane: a kill's tick, its medals, or a death's block. */
+.lanes-mark { position: absolute; display: block; }
+.lanes-mark:hover { filter: brightness(1.35) drop-shadow(0 0 4px rgba(255,255,255,.8)); }
+.lanes-skull { position: absolute; display: block; opacity: 0.86; background: center / contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23e9f2f8' fill-rule='evenodd' d='M12 2C6.6 2 3 5.8 3 10.8c0 2.8 1.2 5 3 6.4V20a1.4 1.4 0 0 0 1.4 1.4h1.8v-2.2h1.6v2.2h2.4v-2.2h1.6v2.2h1.8A1.4 1.4 0 0 0 18 20v-2.8c1.8-1.4 3-3.6 3-6.4C21 5.8 17.4 2 12 2zM8.4 8.8a2.5 2.5 0 1 0 .01 0zM15.6 8.8a2.5 2.5 0 1 0 .01 0zM12 13.8l-1.4 2.8h2.8z'/%3E%3C/svg%3E"); }
