@@ -362,7 +362,7 @@ describe('simulateSystem', () => {
     s.eventDuration = [2, 2]
     s.eventFlags = 8
     s.flags = 0x00400002
-    s.emitter.properties = { ...s.emitter.properties, maxCount: undefined,
+    s.emitter.properties = { ...s.emitter.properties, maxCount: { type: FN_CONSTANT, input: 1, rangeInput: 8, min: 0, max: 0 },
       lifespan: { type: FN_CONSTANT, input: 1, rangeInput: 24, ranged: true, min: 0.7, max: 0.4 },
       emissionRate: { type: FN_CONSTANT, input: 1, rangeInput: 1, min: 10, max: 10 } }
     const live = (t: number, fromStart: boolean) => simulateSystem(s, t, 5, 3, on, [], null, fromStart)
