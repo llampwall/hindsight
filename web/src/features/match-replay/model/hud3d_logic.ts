@@ -520,7 +520,9 @@ export function readHud(source: ReturnType<typeof prepareHud>, frame: number, lo
   const reach = pickupPromptAt(doc, state.life, f, [weapon?.id, awayWeapon?.id], source.pads, slotFamily, source.flagId ?? null)
   const promptLabel = reach ? promptLabelOf(doc, reach) : undefined
   const prompt = reach && promptLabel ? { ...reach, label: promptLabel, name: (catalogText(promptLabel, locale) ?? '').toLocaleUpperCase(locale) } : null
-  return { shield: shieldState?.fraction ?? null, shieldState, health, damageArcs: damageArcsAt(doc, slot, frame), weaponId: weapon?.id, label, ammo, grenade, away, nameTag, equipment, prompt, hit, elimination, hitTick, killMark }
+  // The in-hand weapon's emplacement (the weapon corner's slot case, `cornerSlotOf`).
+  const heldSlot = weapon?.weaponSlot
+  return { shield: shieldState?.fraction ?? null, shieldState, health, damageArcs: damageArcsAt(doc, slot, frame), weaponId: weapon?.id, heldSlot, label, ammo, grenade, away, nameTag, equipment, prompt, hit, elimination, hitTick, killMark }
 }
 
 /**

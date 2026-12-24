@@ -43,6 +43,11 @@ export const HUD_NAMES = {
   medals: { selector: '[data-hud-medal-feed]', does: 'the medal feed' },
   killband: { selector: '[data-hud-kill-band]', does: 'the kill band' },
   combo: { selector: '[data-hud-combo-score]', does: 'the combo score' },
+  // The weapon corner drawn from the game's layout record (the `it3d.weaponCornerV2` switch on):
+  // empty boxes at the warped places of its parts (`WeaponCorner3d`).
+  weapon: { selector: '[data-hud-weapon]', does: 'the record corner\'s held weapon icon' },
+  ammo: { selector: '[data-hud-ammo]', does: 'the record corner\'s ammo digits' },
+  corner: { selector: '[data-hud-corner]', does: 'the whole record weapon corner' },
 }
 
 /** hudViewReason: why the page's view (`window.__it3dPov()`, povRead.ts) shows no first-person HUD to crop; null when it does. */

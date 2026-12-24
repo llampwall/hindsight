@@ -215,7 +215,8 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
                                                       absent (shot <out.jpg> --crop <selector> is the same path)
   node tools/theater.mjs look hud:<element> --out <file.jpg>   the same crop of a first-person HUD element (callout,
                                                       grenades, equipment, nametag, pickup, medals, killband,
-                                                      combo); exit 7 unless the view is 1st on a followed player
+                                                      combo; with the record corner on: weapon, ammo, corner);
+                                                      exit 7 unless the view is 1st on a followed player
 ```
 
 ### goto
