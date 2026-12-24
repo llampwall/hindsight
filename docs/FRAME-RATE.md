@@ -1497,10 +1497,19 @@ pixel is lit 1.27 times on average, so hidden surfaces are not the cost: the sha
 - The fog: 0.72 of its 0.83 is the light probes read at each of 16 steps. Testing only the regions a ray crosses saves
   0.04 (picture equal). Merging its two walks over the same probes is INFERRED to save about 0.1.
 - Skipping lights of zero color, and the ambient read that a later line overwrites: nothing.
+- The map's triangles in a better order for the card's vertex cache: 1.24 vertices shaded a triangle against 1.22 at best on
+  Live Fire (offline, batches of 32). They already sit well.
+- One index for the depth draws with the vertices that share a place joined: 1.24 to 1.12 on Live Fire, 1.19 to 1.09 on
+  Aquarius, about 10% of the prepass's vertices, so under 0.1 ms (INFERRED). Not built.
 
 **Open:** a program for the main view without the debug, meter and top-down branches (1 to 2% each, about 15% of the
 map's shading together; the meter and the top-down view then need their own); the baked light's 15 regions tested at
 every pixel; the depth prepass's vertex cost.
+
+**The first open after a map shader changes.** The card's driver compiles the new programs, on Streets for minutes on
+an i9-10850K: one of them takes Microsoft's compiler 30 to 50 s, about half of it in the layer code. A load gave up 90 s
+after it started and showed the match with the rest still compiling, and the view then stood still. It now waits as long as any program
+finishes (`compileReady3d`), so the load bar takes that time and later opens skip it.
 
 **How to measure.** With `flatDraw` on the map's materials are taken as still, so a changed term does not reach the
 card: set `flatDraw` to false in the worker first. The pass timer (`__it3dPerfOn`) and a timer around each draw cannot run
