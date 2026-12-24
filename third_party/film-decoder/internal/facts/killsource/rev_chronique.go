@@ -395,3 +395,7 @@ package killsource
 // monte a `grammar-2026-12-24` (a statborg record carries component i57, the slot's player, read at its real
 // place). No source of this layer changes and none of its reads consumes the statborg. Golden regenerated at
 // constant revision.
+//
+// A REVISION CONSTANTE (2026-12-24, LOCAL-CHANGE infinite-theater-3d, fix/ping-feed-lines) : `grammar.Rev`
+// monte a `grammar-2026-12-24.2` (the ping feed lines are named by the game's string table). No source of this layer changes and none of its reads consumes the pings. Golden
+// regenerated at constant revision.
