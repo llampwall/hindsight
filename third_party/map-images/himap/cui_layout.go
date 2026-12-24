@@ -64,6 +64,10 @@ type CuiLayoutOptions struct {
 	// BitmapSize returns the size of a bitmap tag's record (ok false when unknown), for a quad
 	// drawn at its bitmap's own size.
 	BitmapSize func(id uint32, frame int) (w, h float64, ok bool)
+	// BitmapCount returns a bitmap tag's image count (ok false when unknown). Optional: a
+	// numeric display draws nothing for a character whose list index is not below it; without
+	// it, a record BitmapSize does not know draws nothing.
+	BitmapCount func(id uint32) (n int, ok bool)
 	// Font returns the glyph metrics of the face a typeface string id names (ok false when no
 	// font tag carries it), for a text that resizes to its string.
 	Font func(typeface uint32) (*CuiLayoutFont, bool)
@@ -96,7 +100,7 @@ func SolveCuiLayout(t CuiTree, screens map[uint32]CuiScreen, o CuiLayoutOptions)
 	if err := cuiApplyLayoutSprites(&t, o.Sprites); err != nil {
 		return out, err
 	}
-	in := cuiLayoutInputs{BitmapSize: o.BitmapSize, Items: o.Items, Texts: o.Texts, Font: o.Font}
+	in := cuiLayoutInputs{BitmapSize: o.BitmapSize, BitmapCount: o.BitmapCount, Items: o.Items, Texts: o.Texts, Font: o.Font}
 	root := cuiSolveLayout(cuiLayoutBoxes(t, in, cuiLayoutBound(t, screens)), o.CanvasW, o.CanvasH)
 	out.Records = cuiLayoutRecordsOf(root)
 	return out, nil
@@ -145,8 +149,14 @@ type cuiLayoutBox struct {
 	SizeNote         string   // why the measured size may differ in game (text, bitmap size)
 	Bound            []string // layout properties a binding drives at run time ("prop <- source")
 	Taken            []string // what each run-time-bound value was taken as (item count, string)
-	Meta             cuiLayoutMeta
-	Children         []*cuiLayoutBox
+	// BoundTaken is what a bound property was taken as when it is not its rest value (a numeric
+	// display's text, a bound number's resting string), by property name.
+	BoundTaken map[string]cuiLayoutTaken
+	// Numeric is a numeric display's measure and glyphs (cells in its own space after the
+	// measure, on the canvas after place).
+	Numeric  *CuiLayoutNumeric
+	Meta     cuiLayoutMeta
+	Children []*cuiLayoutBox
 
 	// Solved: position and size in the parent's content space, then the canvas rectangle.
 	X, Y, SW, SH   float64
@@ -291,6 +301,22 @@ func (b *cuiLayoutBox) place(parent cuiLayoutAffine) {
 	x0, y0 := m.apply(0, 0)
 	x1, y1 := m.apply(b.SW, b.SH)
 	b.AX, b.AY, b.AW, b.AH = x0, y0, x1-x0, y1-y0
+	if n := b.Numeric; n != nil {
+		// The glyph quads are drawn in the widget's own space and take its transform, so its scale
+		// enters twice (INFERRED, docs/research/hud-layout.md 4.6); without it, only the
+		// translation (glyphs_take_scale 0).
+		g := m
+		if !n.GlyphsTakeScale {
+			g = cuiLayoutAffine{A: parent.A, B: parent.B, C: parent.A*(b.X+b.OffX) + parent.C, D: parent.B*(b.Y+b.OffY) + parent.D}
+		}
+		n.Rect = [4]float64{b.AX, b.AY, b.AW, b.AH}
+		for i := range n.Glyphs {
+			l := n.Glyphs[i].Local
+			gx0, gy0 := g.apply(l[0], l[1])
+			gx1, gy1 := g.apply(l[0]+l[2], l[1]+l[3])
+			n.Glyphs[i].Cell = [4]float64{gx0, gy0, gx1 - gx0, gy1 - gy0}
+		}
+	}
 	for _, c := range b.Children {
 		if !c.Collapsed {
 			c.place(m)
@@ -310,10 +336,17 @@ func cuiSolveLayout(roots []*cuiLayoutBox, cw, ch float64) *cuiLayoutBox {
 // tags: a list's item count and a text's string (keyed by the element's short local id), and the
 // glyph metrics of a typeface.
 type cuiLayoutInputs struct {
-	BitmapSize func(id uint32, frame int) (float64, float64, bool)
-	Items      map[string]int    // list local id -> item count
-	Texts      map[string]string // text local id -> the string shown
-	Font       func(typeface uint32) (*CuiLayoutFont, bool)
+	BitmapSize  func(id uint32, frame int) (float64, float64, bool)
+	BitmapCount func(id uint32) (int, bool)
+	Items       map[string]int    // list local id -> item count
+	Texts       map[string]string // text local id -> the string shown
+	Font        func(typeface uint32) (*CuiLayoutFont, bool)
+}
+
+// cuiLayoutTaken is what a bound property was taken as, and why.
+type cuiLayoutTaken struct {
+	Value any
+	Note  string
 }
 
 // cuiShort is the last 6 hex digits of a component id: the element's local id as -state, -set,
@@ -356,7 +389,10 @@ func cuiLayoutBoxes(t CuiTree, in cuiLayoutInputs, bound map[uint64][]string) []
 			name := fmt.Sprintf("%s @%s [%08x]", n(nd.Name), local, nd.Screen)
 			b := cuiLayoutBoxOf(typ, name, nd.Props, in.BitmapSize)
 			b.Bound = bound[nd.ID]
-			if cuiIsLayoutText(typ) {
+			switch {
+			case typ == "fui_numeric_display":
+				cuiLayoutNumericMeasure(b, local, nd.Props, in)
+			case cuiIsLayoutText(typ):
 				cuiLayoutTextMeasure(b, local, nd.Props, in)
 			}
 			b.Meta = cuiLayoutMetaOf(nd, local, b, in)
@@ -426,6 +462,11 @@ func (b *cuiLayoutBox) clone(suffix string, item int) *cuiLayoutBox {
 	c := *b
 	c.Name = b.Name + suffix
 	c.Meta.ID = fmt.Sprintf("%s~%d", b.Meta.ID, item)
+	if b.Numeric != nil {
+		n := *b.Numeric
+		n.Glyphs = append([]CuiLayoutGlyph(nil), b.Numeric.Glyphs...)
+		c.Numeric = &n
+	}
 	c.Children = nil
 	for _, k := range b.Children {
 		c.Children = append(c.Children, k.clone(suffix, item))
@@ -597,6 +638,9 @@ type CuiLayoutBound struct {
 	Prop    string `json:"prop"`
 	Source  string `json:"source"`
 	TakenAs any    `json:"takenAs"`
+	// Note says where TakenAs came from when it is not the rest value (given, authored, or an
+	// INFERRED default and the option that overrides it).
+	Note string `json:"note,omitempty"`
 }
 
 // cuiLayoutMetaOf reads an element's record fields.
@@ -628,7 +672,19 @@ func cuiLayoutMetaOf(nd CuiNode, local string, b *cuiLayoutBox, in cuiLayoutInpu
 	for _, s := range b.Bound {
 		prop, src, _ := strings.Cut(s, " <- ")
 		boundBy[prop] = src
-		m.Bound = append(m.Bound, CuiLayoutBound{Prop: prop, Source: src, TakenAs: value(prop)})
+		e := CuiLayoutBound{Prop: prop, Source: src, TakenAs: value(prop)}
+		if t, ok := b.BoundTaken[prop]; ok {
+			e.TakenAs, e.Note = t.Value, t.Note
+		}
+		m.Bound = append(m.Bound, e)
+	}
+	if nm := b.Numeric; nm != nil && (nm.Scale[0] != 1 || nm.Scale[1] != 1) {
+		take := 0
+		if nm.GlyphsTakeScale {
+			take = 1
+		}
+		m.Bound = append(m.Bound, CuiLayoutBound{Prop: "glyphs_take_scale", Source: "INFERRED: the glyph quads take the widget's transform, so its scale enters twice (the quad draw is not traced)",
+			TakenAs: take, Note: fmt.Sprintf("INFERRED; override with -set=%s.glyphs_take_scale=0", local)})
 	}
 	if cuiIsLayoutText(b.Type) {
 		t := &CuiLayoutText{Size: r("prop_text_font_size", 0), Tracking: r("prop_text_tracking_horizontal", 0),
@@ -715,6 +771,9 @@ type CuiLayoutRecord struct {
 	Text *CuiLayoutText `json:"text,omitempty"`
 	// Bitmap is what a quad draws.
 	Bitmap *CuiLayoutBitmap `json:"bitmap,omitempty"`
+	// Numeric is a numeric display's measure: the text drawn, the size the widget wrote, and
+	// every glyph's character, image and cell in order (docs/research/hud-layout.md section 4).
+	Numeric *CuiLayoutNumeric `json:"numeric,omitempty"`
 	// Bound lists the layout properties a binding drives at run time and the value taken.
 	Bound []CuiLayoutBound `json:"bound,omitempty"`
 	// TakenAs says what each run-time value without a given one was taken as.
@@ -731,7 +790,7 @@ func cuiLayoutRecordsOf(root *cuiLayoutBox) []CuiLayoutRecord {
 		m := b.Meta
 		j := CuiLayoutRecord{ID: m.ID, Parent: parent, Local: m.Local, Node: m.Node, Screen: m.Screen,
 			Type: b.Type, Name: b.Name, Container: b.Kind != cuiLayoutLeaf, Collapsed: b.Collapsed,
-			Anchor: m.Anchor, Opacity: m.Opacity, Text: m.Text, Bitmap: m.Bitmap, Bound: m.Bound,
+			Anchor: m.Anchor, Opacity: m.Opacity, Text: m.Text, Bitmap: m.Bitmap, Numeric: b.Numeric, Bound: m.Bound,
 			TakenAs: b.Taken, Rule: cuiLayoutRule(b, pk, po),
 			Rect: [4]float64{b.AX, b.AY, b.AW, b.AH}}
 		for _, c := range b.Children {

@@ -4,4 +4,4 @@ package himap
 
 // CuiLayoutSolverRevision is the Library commit the CUI layout solver and HUD warp files were
 // carried from. A HUD data file written by another revision is rebuilt.
-const CuiLayoutSolverRevision = "90d89f5cbae88f99c9fbfabeb06855fd942eb2a2"
+const CuiLayoutSolverRevision = "5d10b1462ed7b32aabb6c53a45f08c6bfe4ad1e2"

@@ -269,3 +269,151 @@ func TestLayoutSolveKeepsTree(t *testing.T) {
 		t.Errorf("caller's quad changed: %+v", tr.Nodes[2].Props)
 	}
 }
+
+// numericProps are a weapon corner digit's tag values (f79ae875): characterlist, tracking,
+// paddingcount, paddingopacity 0.5, prop_scale_x/y, and the digit sheet bitm 704476dd.
+func numericProps(chars string, tracking, paddingCount, scale float32, extra ...CuiString) CuiProperties {
+	re := func(n string, v float32) CuiReal { return CuiReal{Name: CuiID(n), Value: v} }
+	return CuiProperties{
+		Reals:   []CuiReal{re("tracking", tracking), re("paddingopacity", 0.5), re("prop_scale_x", scale), re("prop_scale_y", scale)},
+		Longs:   []CuiLong{{Name: CuiID("paddingcount"), Value: int32(paddingCount)}},
+		Strings: append([]CuiString{{Name: CuiID("characterlist"), Value: chars}}, extra...),
+		TagRefs: []CuiTagRefProperty{{Name: CuiID("prop_bitmap_reference"), Value: CuiTagRef{ID: 0x704476dd, Group: "bitm"}}},
+	}
+}
+
+// numericInputs serve the digit sheet: 14 images of 64 x 64 (libtool bitmap 704476dd).
+func numericInputs(local, text string) cuiLayoutInputs {
+	return cuiLayoutInputs{
+		Texts: map[string]string{local: text},
+		BitmapSize: func(id uint32, frame int) (float64, float64, bool) {
+			return 64, 64, id == 0x704476dd && frame >= 0 && frame < 14
+		},
+		BitmapCount: func(id uint32) (int, bool) { return 14, id == 0x704476dd },
+	}
+}
+
+// numericBox builds a numeric display's box from its props and measures it.
+func numericBox(p CuiProperties, local string, in cuiLayoutInputs) *cuiLayoutBox {
+	b := cuiLayoutBoxOf("fui_numeric_display", "n", p, nil)
+	cuiLayoutNumericMeasure(b, local, p, in)
+	return b
+}
+
+func near(a, b float64) bool { return math.Abs(a-b) < 1e-4 }
+
+// TestLayoutNumericWorkedExample is docs/research/hud-layout.md 4.6: the magazine "15" (sheet
+// cells 64 x 64, scale 1, tracking -26) and the reserve "45" (scale 0.85, tracking -21). Each
+// cell is the image size x scale; the pen moves by cell + tracking; width = the cells + (n - 1)
+// x tracking, height = the largest cell.
+func TestLayoutNumericWorkedExample(t *testing.T) {
+	for _, c := range []struct {
+		name, chars, text string
+		tracking, scale   float32
+		pens              []float64
+		cell, w, h        float64
+		images            []int
+	}{
+		{"magazine 15", "0123456789%", "15", -26, 1, []float64{0, 38}, 64, 102, 64, []int{1, 5}},
+		{"reserve 45", "0123456789.", "45", -21, 0.85, []float64{0, 33.4}, 54.4, 87.8, 54.4, []int{4, 5}},
+	} {
+		b := numericBox(numericProps(c.chars, c.tracking, 2, c.scale), "ae9f62", numericInputs("ae9f62", c.text))
+		n := b.Numeric
+		if n == nil || !n.Measured || len(n.Glyphs) != len(c.pens) {
+			t.Fatalf("%s: numeric %+v", c.name, n)
+		}
+		for i, g := range n.Glyphs {
+			if g.Padding || g.Image != c.images[i] || g.Opacity != 1 || !near(g.Local[0], c.pens[i]) || g.Local[1] != 0 ||
+				!near(g.Local[2], c.cell) || !near(g.Local[3], c.cell) {
+				t.Errorf("%s glyph %d %+v, want image %d at %g, cell %g", c.name, i, g, c.images[i], c.pens[i], c.cell)
+			}
+		}
+		if !near(b.W, c.w) || !near(b.H, c.h) || !near(n.Size[0], c.w) || !near(n.Size[1], c.h) {
+			t.Errorf("%s: %gx%g (record %v), want %gx%g", c.name, b.W, b.H, n.Size, c.w, c.h)
+		}
+	}
+	// The reserve laid out: the layout scales the widget by its 0.85 about pivot (0, 0.5), and
+	// the glyph cells take that transform too (INFERRED), so a cell is 64 x 0.85 x 0.85 = 46.24
+	// on the canvas; with glyphs_take_scale 0 it stays 54.4.
+	for _, take := range []float32{1, 0} {
+		p := numericProps("0123456789.", -21, 2, 0.85)
+		p.Reals = append(p.Reals, CuiReal{Name: CuiID("prop_pivot_y"), Value: 0.5}, CuiReal{Name: CuiID("glyphs_take_scale"), Value: take})
+		b := numericBox(p, "dc8486", numericInputs("dc8486", "45"))
+		cuiSolveLayout([]*cuiLayoutBox{b}, 3840, 2160)
+		g := b.Numeric.Glyphs[1]
+		want := 54.4 * 0.85
+		if take == 0 {
+			want = 54.4
+		}
+		if !near(b.AW, 87.8*0.85) || !near(g.Cell[2], want) || !near(g.Cell[3], want) {
+			t.Errorf("glyphs_take_scale %g: widget %gx%g, cell %v, want widget 74.63 wide and cell %g", take, b.AW, b.AH, g.Cell, want)
+		}
+		if take == 1 && !near(g.Cell[0], b.AX+33.4*0.85) {
+			t.Errorf("second cell x %g, want %g", g.Cell[0], b.AX+33.4*0.85)
+		}
+	}
+}
+
+// TestLayoutNumericPadding: PaddingCount - len(text) copies of the padding character ("0" by
+// default) come first, at PaddingOpacity, and count as glyphs; an empty padding character adds
+// none; an empty text keeps the authored size.
+func TestLayoutNumericPadding(t *testing.T) {
+	b := numericBox(numericProps("0123456789%.+", -26, 4, 1), "4ddc67", numericInputs("4ddc67", "15"))
+	n := b.Numeric
+	if len(n.Glyphs) != 4 {
+		t.Fatalf("%d glyphs, want 4", len(n.Glyphs))
+	}
+	for i, want := range []struct {
+		char string
+		pad  bool
+		op   float64
+		pen  float64
+	}{{"0", true, 0.5, 0}, {"0", true, 0.5, 38}, {"1", false, 1, 76}, {"5", false, 1, 114}} {
+		g := n.Glyphs[i]
+		if g.Char != want.char || g.Padding != want.pad || g.Opacity != want.op || !near(g.Local[0], want.pen) {
+			t.Errorf("glyph %d %+v, want %+v", i, g, want)
+		}
+	}
+	if !near(b.W, 4*64-3*26) || b.H != 64 {
+		t.Errorf("padded %gx%g, want 178x64", b.W, b.H)
+	}
+	b = numericBox(numericProps("0123456789%", -26, 4, 1, CuiString{Name: CuiID("paddingcharacter"), Value: ""}), "937b23", numericInputs("937b23", "15"))
+	if len(b.Numeric.Glyphs) != 2 || !near(b.W, 102) {
+		t.Errorf("empty padding character: %d glyphs, width %g; want 2, 102", len(b.Numeric.Glyphs), b.W)
+	}
+	b = numericBox(numericProps("0123456789%", -26, 2, 1), "937b23", numericInputs("937b23", ""))
+	if b.Numeric.Measured || b.W != 240 || b.H != 160 {
+		t.Errorf("empty text: measured %v, %gx%g; want the authored 240x160", b.Numeric.Measured, b.W, b.H)
+	}
+}
+
+// TestLayoutNumericThreeDigits: a three-digit count is three cells (more than PaddingCount adds
+// no padding), and a character not in the CharacterList places no quad: a zero cell that still
+// moves the pen by the tracking.
+func TestLayoutNumericThreeDigits(t *testing.T) {
+	b := numericBox(numericProps("0123456789%", -26, 2, 1), "ae9f62", numericInputs("ae9f62", "120"))
+	if len(b.Numeric.Glyphs) != 3 || !near(b.W, 3*64-2*26) || b.H != 64 {
+		t.Errorf("\"120\": %d glyphs %gx%g, want 3, 140x64", len(b.Numeric.Glyphs), b.W, b.H)
+	}
+	if g := b.Numeric.Glyphs[2]; g.Image != 0 || !near(g.Local[0], 76) {
+		t.Errorf("third glyph %+v, want image 0 at 76", g)
+	}
+	b = numericBox(numericProps("0123456789%", -26, 0, 1), "ae9f62", numericInputs("ae9f62", "1+5"))
+	g := b.Numeric.Glyphs
+	if len(g) != 3 || g[1].Image != -1 || g[1].Local[2] != 0 || !near(g[2].Local[0], 12) || !near(b.W, 76) {
+		t.Errorf("\"1+5\": glyphs %+v width %g; want \"+\" empty, \"5\" at 12, width 76", g, b.W)
+	}
+	// An authored text is taken when none is given, and a bound asciitext says what it was taken as.
+	p := numericProps("0123456789%", -26, 2, 1, CuiString{Name: CuiID("asciitext"), Value: "7"})
+	b = cuiLayoutBoxOf("fui_numeric_display", "n", p, nil)
+	b.Bound = []string{"asciitext <- layout_container_widget @f61b17.#eb870048"}
+	in := numericInputs("x", "")
+	in.Texts = nil
+	cuiLayoutNumericMeasure(b, "ae9f62", p, in)
+	if b.Numeric.Text != "7" || !strings.HasPrefix(b.Numeric.TextFrom, "authored asciitext") || b.BoundTaken["asciitext"].Value != "7" {
+		t.Errorf("authored text: %q from %q, bound taken %+v", b.Numeric.Text, b.Numeric.TextFrom, b.BoundTaken)
+	}
+	if len(b.Numeric.Glyphs) != 2 || !b.Numeric.Glyphs[0].Padding {
+		t.Errorf("\"7\" with paddingcount 2: glyphs %+v, want a padding 0 then 7", b.Numeric.Glyphs)
+	}
+}

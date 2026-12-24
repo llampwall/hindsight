@@ -27,12 +27,18 @@
 //
 // The face's metrics come from the caller (CuiLayoutOptions.Font); ParseCuiLayoutFont reads them
 // from the TrueType/OpenType bytes a `font` tag holds.
+//
+// A numeric display (`fui_numeric_display`, the ammo digits) is not sized by its typeface: it
+// draws each character as an image of its sprite sheet and writes its own width and height from
+// those images (cuiLayoutNumericMeasure; docs/research/hud-layout.md section 4).
 package himap
 
 import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
+	"strings"
 	"unicode/utf16"
 )
 
@@ -94,27 +100,27 @@ func cuiLayoutTextMeasure(b *cuiLayoutBox, local string, p CuiProperties, in cui
 	if !resizeW && !resizeH {
 		return
 	}
-	// A numeric display with a characterlist draws each character as a frame of its
-	// prop_bitmap_reference sprite sheet (the ammo digits: bitm b3bca237, 14 frames of 64x64),
-	// spaced by its own `tracking`; its measure is not decoded, so its typeface's glyphs do not
-	// apply.
-	if b.Type == "fui_numeric_display" {
-		chars := ""
-		for _, a := range p.Strings {
-			if CuiName(a.Name) == "characterlist" {
-				chars = a.Value
-			}
-		}
-		if ref, ok := p.TagRef("prop_bitmap_reference"); ok && chars != "" {
-			b.SizeNote = fmt.Sprintf("digits drawn from bitm %08x frames (characterlist %q, tracking %g); measure not decoded; authored size used", ref.ID, chars, r("tracking", 0))
-			if s, ok := in.Texts[local]; ok {
-				b.Taken = append(b.Taken, fmt.Sprintf("text %q (given; not measured)", s))
-			}
-			return
-		}
-	}
 	s, given := in.Texts[local]
 	src := "given"
+	authored := false
+	for _, a := range p.Strings {
+		if CuiName(a.Name) == "prop_ascii_text" && a.Value != "" {
+			authored = true
+		}
+	}
+	if !given && authored && cuiLayoutBoundProp(b, "prop_number_value") {
+		// A text showing a bound number whose authored string is the editor's placeholder (the
+		// weapon corner's "+N" pickup spacer @6eef23, "100", whose width sets the reserve
+		// group's): its resting value is taken as one digit (INFERRED,
+		// docs/research/hud-layout.md 4.5), not the placeholder. A bound number with no
+		// authored string keeps its authored size, as before.
+		s, given = "0", true
+		src = "prop_number_value bound at run time, INFERRED one digit at rest; give -text"
+		if b.BoundTaken == nil {
+			b.BoundTaken = map[string]cuiLayoutTaken{}
+		}
+		b.BoundTaken["prop_number_value"] = cuiLayoutTaken{Value: s, Note: fmt.Sprintf("INFERRED resting value (one digit); override with -text=%s=<text>", local)}
+	}
 	if !given {
 		for _, a := range p.Strings {
 			if CuiName(a.Name) == "prop_ascii_text" {
@@ -164,6 +170,190 @@ func cuiLayoutTextMeasure(b *cuiLayoutBox, local string, p CuiProperties, in cui
 		note += fmt.Sprintf("; no glyph for %q (glyph 0's advance used)", string(missing))
 	}
 	b.SizeNote = note
+}
+
+// cuiLayoutBoundProp reports whether a binding drives prop on b.
+func cuiLayoutBoundProp(b *cuiLayoutBox, prop string) bool {
+	for _, s := range b.Bound {
+		if p, _, _ := strings.Cut(s, " <- "); p == prop {
+			return true
+		}
+	}
+	return false
+}
+
+// CuiLayoutNumeric is a numeric display's measure (docs/research/hud-layout.md section 4).
+type CuiLayoutNumeric struct {
+	// Text is the string drawn; TextFrom says where it came from (given with -text, or the
+	// authored asciitext while the shown text is bound at run time).
+	Text     string `json:"text"`
+	TextFrom string `json:"textFrom"`
+	// Characters is the CharacterList a character's image index is looked up in; Bitmap the
+	// sprite sheet (prop_bitmap_reference, bitm GlobalID) whose image at that index is drawn.
+	Characters string `json:"characters"`
+	Bitmap     string `json:"bitmap,omitempty"`
+	// Tracking is added between glyphs and Padding before the first, both as they are (layout
+	// units, not scaled).
+	Tracking float64 `json:"tracking"`
+	Padding  float64 `json:"padding"`
+	// PaddingCount, PaddingCharacter and PaddingOpacity make the leading padding glyphs:
+	// PaddingCount - len(Text) copies of PaddingCharacter at PaddingOpacity.
+	PaddingCount     int     `json:"paddingCount"`
+	PaddingCharacter string  `json:"paddingCharacter"`
+	PaddingOpacity   float64 `json:"paddingOpacity"`
+	// Scale is the widget's ScaleX, ScaleY as the measure takes them; K the bitmap pixel to
+	// layout unit factor (1 on the HUD).
+	Scale [2]float64 `json:"scale"`
+	K     float64    `json:"k"`
+	// GlyphsTakeScale is set when the glyph cells on the canvas take the widget's transform, its
+	// scale included (so the scale enters twice; INFERRED, -set=<local>.glyphs_take_scale=0).
+	GlyphsTakeScale bool `json:"glyphsTakeScale"`
+	// Measured is set when the rule sized the widget; when it is not (no text, no bitmap) the
+	// widget keeps its authored size and Size is that.
+	Measured bool `json:"measured"`
+	// Size is the width and height the widget writes, in its own layout units.
+	Size [2]float64 `json:"size"`
+	// Rect is the widget's resulting rectangle on the canvas: x, y, width, height.
+	Rect [4]float64 `json:"rect"`
+	// Glyphs are the quads in drawing order, padding glyphs first.
+	Glyphs []CuiLayoutGlyph `json:"glyphs,omitempty"`
+}
+
+// CuiLayoutGlyph is one character a numeric display places.
+type CuiLayoutGlyph struct {
+	// Char is the character; Image its index in the CharacterList, the bitmap image drawn (-1:
+	// not in the list, or not below the bitmap's image count: no quad, a zero cell).
+	Char  string `json:"char"`
+	Image int    `json:"image"`
+	// Padding marks a leading padding glyph; Opacity is PaddingOpacity for one, else 1.
+	Padding bool    `json:"padding,omitempty"`
+	Opacity float64 `json:"opacity"`
+	// Local is the cell in the widget's own space (top-aligned at y 0); Cell the same on the
+	// canvas: x, y, width, height. The cell is the whole bitmap image: the ink lies inside it.
+	Local [4]float64 `json:"local"`
+	Cell  [4]float64 `json:"cell"`
+}
+
+// cuiLayoutNumericMeasure sizes a numeric display from its glyphs (`fui_numeric_display`, class
+// NumericDisplay, vtable 0x14384a410; the rebuild 0x141578aa0, per glyph 0x141578850;
+// docs/research/hud-layout.md 4.3). The widget writes its own width and height on every rebuild,
+// whatever prop_text_resize_to_width/height say; the font size, text tracking and alignment are
+// not read. With text t, CharacterList C, padding character c0 ("0" by default), PaddingCount N,
+// PaddingOpacity a0, Tracking T, Padding P, the widget's ScaleX/ScaleY and K (1 on the HUD):
+//
+//   - an empty text or a missing bitmap stops the rebuild: the widget keeps its size;
+//   - pen = (P, 0), W = 0, H = 0; padding glyphs first (when c0 is not empty: N - len(t) copies of
+//     c0 at opacity a0), then each character of t (at most 32) at opacity 1;
+//   - a character's image i is its first index in C (33 characters searched); when i is -1 or
+//     not below the bitmap's image count there is no quad and its size is 0 x 0; otherwise its
+//     cell is image i's width x ScaleX x K by height x ScaleY x K, top-left at the pen (the
+//     per-player text scale remap 0x141444bd0 is identity at the default setting);
+//   - W += cell width + T; pen.x = W; H = max(H, cell height);
+//   - when W > 0, W = W - T + P. Width = W, height = H.
+func cuiLayoutNumericMeasure(b *cuiLayoutBox, local string, p CuiProperties, in cuiLayoutInputs) {
+	r := func(prop string, def float64) float64 { return cuiLayoutReal(p, prop, def) }
+	str := func(prop, def string) string {
+		for _, a := range p.Strings {
+			if CuiName(a.Name) == prop {
+				return a.Value
+			}
+		}
+		return def
+	}
+	n := &CuiLayoutNumeric{
+		Characters: str("characterlist", "0123456789."), PaddingCharacter: str("paddingcharacter", "0"),
+		Tracking: r("tracking", 0), Padding: r("padding", 0), PaddingCount: int(r("paddingcount", 0)),
+		PaddingOpacity: r("paddingopacity", 1), Scale: [2]float64{b.ScaleX, b.ScaleY}, K: 1,
+		GlyphsTakeScale: r("glyphs_take_scale", 1) != 0, Size: [2]float64{b.W, b.H},
+	}
+	b.Numeric = n
+	text, given := in.Texts[local]
+	n.TextFrom = "given"
+	if !given {
+		text = str("asciitext", "")
+		n.TextFrom = "authored asciitext"
+		if cuiLayoutBoundProp(b, "asciitext") {
+			n.TextFrom += " (the shown text is bound at run time; give -text)"
+		}
+	}
+	n.Text = text
+	if cuiLayoutBoundProp(b, "asciitext") {
+		if b.BoundTaken == nil {
+			b.BoundTaken = map[string]cuiLayoutTaken{}
+		}
+		b.BoundTaken["asciitext"] = cuiLayoutTaken{Value: text, Note: n.TextFrom}
+	}
+	b.Taken = append(b.Taken, fmt.Sprintf("text %q (%s)", text, n.TextFrom))
+	ref, okRef := p.TagRef("prop_bitmap_reference")
+	if okRef {
+		n.Bitmap = fmt.Sprintf("%08x", ref.ID)
+	}
+	if text == "" {
+		b.SizeNote = "numeric display: no text, so no rebuild; authored size used"
+		return
+	}
+	if !okRef || ref.ID == 0 || ref.ID == 0xffffffff || in.BitmapSize == nil {
+		b.SizeNote = "numeric display: no bitmap, so no rebuild; authored size used"
+		return
+	}
+	count, okCount := -1, false
+	if in.BitmapCount != nil {
+		count, okCount = in.BitmapCount(ref.ID)
+	}
+	list := []rune(n.Characters)
+	if len(list) > 33 {
+		list = list[:33]
+	}
+	sx, sy, k := n.Scale[0], n.Scale[1], n.K
+	var w, h float64
+	pen := n.Padding
+	place := func(ch rune, pad bool, opacity float64) {
+		g := CuiLayoutGlyph{Char: string(ch), Image: -1, Padding: pad, Opacity: opacity}
+		for i, c := range list {
+			if c == ch {
+				g.Image = i
+				break
+			}
+		}
+		var cw, chh float64
+		if g.Image >= 0 && (!okCount || g.Image < count) {
+			if iw, ih, ok := in.BitmapSize(ref.ID, g.Image); ok {
+				cw, chh = iw*sx*k, ih*sy*k
+			} else {
+				g.Image = -1
+			}
+		} else {
+			g.Image = -1
+		}
+		g.Local = [4]float64{pen, 0, cw, chh}
+		n.Glyphs = append(n.Glyphs, g)
+		w += cw + n.Tracking
+		pen = w
+		h = math.Max(h, chh)
+	}
+	rs := []rune(text)
+	if len(rs) > 32 {
+		rs = rs[:32]
+	}
+	if c0 := []rune(n.PaddingCharacter); len(c0) > 0 {
+		for i := 0; i < n.PaddingCount-len(rs); i++ {
+			place(c0[0], true, n.PaddingOpacity)
+		}
+	}
+	for _, ch := range rs {
+		place(ch, false, 1)
+	}
+	if w > 0 {
+		w = w - n.Tracking + n.Padding
+	}
+	b.W, b.H = w, h
+	n.Size, n.Measured = [2]float64{w, h}, true
+	cell := ""
+	if len(n.Glyphs) > 0 {
+		cell = fmt.Sprintf(", first cell %gx%g", n.Glyphs[0].Local[2], n.Glyphs[0].Local[3])
+	}
+	b.SizeNote = fmt.Sprintf("numeric %q: %d glyphs from bitm %s (characterlist %q, scale %g,%g, K %g%s), tracking %g, padding %g: width %g height %g",
+		text, len(n.Glyphs), n.Bitmap, n.Characters, sx, sy, k, cell, n.Tracking, n.Padding, w, h)
 }
 
 // cuiSfntTables maps a TrueType/OpenType file's table tags to their bytes.

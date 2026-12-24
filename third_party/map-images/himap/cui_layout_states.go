@@ -25,6 +25,10 @@ var cuiLayoutProps = map[string]bool{
 	"prop_visible": true, "prop_collapse_when_not_visible": true, "prop_offset_x": true, "prop_offset_y": true,
 	"prop_pivot_x": true, "prop_pivot_y": true, "prop_scale_x": true, "prop_scale_y": true,
 	"prop_bitmap_reference": true, "prop_sprite_frame": true, "prop_scale_to_bounds": true,
+	// A numeric display sizes itself from these (cui_layout_measure.go), and a text from its
+	// string (a bound number's included).
+	"asciitext": true, "characterlist": true, "paddingcharacter": true, "paddingcount": true,
+	"tracking": true, "prop_number_value": true,
 }
 
 // CuiLayoutState is one visual state that moves or resizes an element.
