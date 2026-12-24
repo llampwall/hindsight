@@ -64,7 +64,8 @@ describe('WeaponCorner3d', () => {
       expect(c.style.width).not.toBe('')
       expect(c.style.visibility).toBe('hidden')
     }
-    expect(paintCornerBackdrop).toHaveBeenCalledTimes(1)
+    // The DOM corner's slot backdrop is not laid: the record draws the slot glass itself.
+    expect(paintCornerBackdrop).not.toHaveBeenCalled()
     expect(scene.hudLight).toHaveBeenCalledTimes(1)
     const [slot, light, over, gain, cover] = vi.mocked(scene.hudLight).mock.calls[0]
     expect(slot).toBe('corner')
@@ -73,10 +74,8 @@ describe('WeaponCorner3d', () => {
     expect(light).not.toBe(cover)
     expect(over).toBe(container.querySelector('[data-weapon-corner-layer="static"]'))
     expect(gain).toBe(1)
-    // The cover is the backdrop's, then the static and live layers; the light the backdrop's and both layers'.
+    // The cover is the static and live layers; the light both layers'.
     const drawn = draws.mock.calls.map((c) => c[0])
-    expect(drawn).toContain(backdrop.cover)
-    expect(drawn).toContain(backdrop.light)
     for (const c of canvases) expect(drawn).toContain(c)
   })
 
@@ -85,7 +84,6 @@ describe('WeaponCorner3d', () => {
     vi.mocked(paintWeaponCorner).mockClear()
     again(reading({ ammo: { mag: 14, res: 45 } }))
     expect(paints()).toEqual(['live'])
-    expect(paintCornerBackdrop).toHaveBeenCalledTimes(1)
     expect(scene.hudLight).toHaveBeenCalledTimes(2)
   })
 
@@ -103,7 +101,7 @@ describe('WeaponCorner3d', () => {
     expect(paints()).toContain('static')
   })
 
-  it('a resize repaints both layers and lays the backdrop again', () => {
+  it('a resize repaints both layers and lays the slot again', () => {
     const { again, scene } = mount(reading())
     vi.mocked(paintWeaponCorner).mockClear()
     viewW = 1280
@@ -112,13 +110,13 @@ describe('WeaponCorner3d', () => {
     expect(scene.hudLight).toHaveBeenCalledTimes(2)
   })
 
-  it('a pickup into the empty equipment slot lays the backdrop again', () => {
+  it('a pickup into the empty equipment slot lays the slot again', () => {
     const { again, scene } = mount(reading())
     again(reading({ equipment: { rank: 3, uses: 1 } as CornerHudReading['equipment'] }))
     expect(scene.hudLight).toHaveBeenCalledTimes(2)
   })
 
-  it('draws nothing and clears the backdrop without a reading', () => {
+  it('draws nothing and clears the slot without a reading', () => {
     const { again, scene } = mount(reading())
     vi.mocked(paintWeaponCorner).mockClear()
     again(null)

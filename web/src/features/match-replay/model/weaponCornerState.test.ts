@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it } from 'vitest'
+import type { ReticlePrim } from './reticleScreens'
 import type { CornerLayout } from './weaponCornerLayout'
 import { type CornerSkip, cornerArtNeeded, cornerLiveKey, cornerPrims, cornerStateRects, cornerStaticKey, stateEntered, weaponCornerState, type CornerHudReading } from './weaponCornerState'
 import { cornerLayout, cornerState } from './weaponCornerState.fixture'
@@ -270,7 +271,7 @@ describe('the ability slots\' empty state (format 18 comparisons)', () => {
       }),
     },
   }
-  /** The equipment slot glass `@e1f4c9` (additive light, the box's outline): its primitive. */
+  /** The equipment slot glass `@e1f4c9` (the box's outline, alpha-blended): its primitive. */
   const glass = (s: ReturnType<typeof cornerState>) => {
     const p = cornerPrims(withCmp, s, 'static').prims.find((q) => q.kind === 'image' && q.bitmap === '3b705542' && q.m[4] > 3500 && q.twoTone?.meter === 0)
     if (p?.kind !== 'image') throw new Error('no equipment glass drawn')
@@ -296,5 +297,37 @@ describe('the ability slots\' empty state (format 18 comparisons)', () => {
     const g = cornerPrims(withCmp, s, 'static').prims.find((q) => q.kind === 'image' && q.bitmap === '3b705542' && q.m[4] < 3500 && q.twoTone?.meter === 0)
     if (g?.kind !== 'image') throw new Error('no grenade glass drawn')
     expect(g.rgba.slice(0, 3).every((v) => v < 0.34)).toBe(true)
+  })
+})
+describe('cornerPrims: the two-tone quads as the record sets them', () => {
+  const twoTones = (s: ReturnType<typeof cornerState>, bitmap: RegExp) =>
+    cornerPrims(layout, s, 'static').prims.filter((q): q is Extract<ReticlePrim, { kind: 'image' }> => q.kind === 'image' && bitmap.test(q.bitmap) && !!q.twoTone)
+
+  // Library hud-layout.md 5.4: the inactive state 75380a sets the fill @3c4b57 to meter 1, edge 0 (the
+  // solid silhouette); the active state keeps its rest 0.22 / 0.4. The slot cases carry no meter.
+  it('the stowed fill takes its inactive state\'s meter 1 and edge 0, the held fill its own 0.22 / 0.4', () => {
+    const s = cornerState({ stowed: { sprite: 12 } })
+    const fills = twoTones(s, /^e39747c8#/).filter((q) => q.twoTone?.left[3] === 1)
+    const stowed = fills.find((q) => q.bitmap === 'e39747c8#12')
+    const held = fills.find((q) => q.bitmap === 'e39747c8#2')
+    expect(stowed?.twoTone).toMatchObject({ meter: 1, edge: 0 })
+    expect(stowed?.rgba[3]).toBeCloseTo(0.825, 5)
+    expect(held?.twoTone).toMatchObject({ meter: 0.22, edge: 0.4 })
+  })
+
+  // Additiveness is 1 for blend 41 only (shieldScreen.ts, 0x1415872f2): the frame @e1f4c9 sets only
+  // prop_additive_blend and alpha-blends; the sheen @4394e3 (blend 41) and the frame copy @4ed69c add.
+  it('adds only the quads whose blend is 41', () => {
+    const frames = twoTones(cornerState(), /^3b705542$/)
+    expect(frames.find((q) => q.twoTone?.meter === 0 && q.twoTone.edge === 0.5)?.additive).toBe(false)
+    expect(frames.find((q) => Math.abs(q.rgba[3] - 0.05) < 1e-6)?.additive).toBe(true)
+    const sheen = twoTones(cornerState(), /^dd5dbc0a$/).find((q) => q.twoTone?.meter === 0.25)
+    expect(sheen?.additive).toBe(true)
+  })
+
+  // An unset current meter is 1 (the two-tone constructor, Library hud-wires.md); the glass @d2d1d3 sets none.
+  it('an unset meter is 1', () => {
+    const glass = twoTones(cornerState(), /^dd5dbc0a$/).find((q) => !q.additive)
+    expect(glass?.twoTone?.meter).toBe(1)
   })
 })
