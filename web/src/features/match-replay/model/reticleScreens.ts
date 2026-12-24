@@ -226,9 +226,10 @@ let pending: Promise<void> | null = null
  * 15 the weapon slot cases from per-instance solves (`cases.slots`, `slotInstances`, each widget's
  * `settled`, `hidden` and `instance`, the stowed silhouette's box per slot) with the pickup flash
  * hidden at rest, 16 the record's color-setting visual states (`spec.states`: the stowed slot's grey
- * tint, which the layout solver does not apply).
+ * tint, which the layout solver does not apply), 17 the atlases the corner's sprite quads bind at run
+ * time served with their frames (the weapon contour `bc17adf1`, the grenade and equipment glyphs).
  */
-export const RETICLE_SCREENS_VERSION = 16
+export const RETICLE_SCREENS_VERSION = 17
 /** How often an older file is fetched again while the HUD set rebuilds, and for how long at most. */
 const STALE_RETRY_MS = 5000
 const STALE_RETRY_LIMIT_MS = 15 * 60 * 1000

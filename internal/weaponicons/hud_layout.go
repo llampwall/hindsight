@@ -568,6 +568,35 @@ func cornerDigitBitmaps(l CornerLayout) []string {
 	return out
 }
 
+// cornerItemBitmaps are the atlases the corner's sprite quads take from their ItemInfo at run time
+// (Library hud-layout.md 5.5, 5.6): the weapon contour and fill (the SpriteBitmap and
+// AltSpriteBitmap bindings' normal values), the grenades' sprite and alt sprite, and the
+// equipment's sprite (`hudSources`, `grenadeAltSprite`). No spec node names them (their quads
+// author the fill atlas or nothing), so the served set would lack them. Sorted.
+func cornerItemBitmaps() []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(id string) {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	for _, name := range []string{"SpriteBitmap", "AltSpriteBitmap"} {
+		for _, b := range cornerBindingTable {
+			if s, ok := b.Normal.(string); ok && b.Name == name {
+				add(s)
+			}
+		}
+	}
+	for _, src := range hudSources {
+		add(fmt.Sprintf("%08x", src.atlas))
+	}
+	add(fmt.Sprintf("%08x", uint32(grenadeAltSprite)))
+	sort.Strings(out)
+	return out
+}
+
 // digitGroupsOf names the numeric displays of each count, every instance.
 func digitGroupsOf(f cornerFlat) CornerDigitGroups {
 	ids := func(locals []string) []string {
