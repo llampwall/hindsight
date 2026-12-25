@@ -38,6 +38,7 @@ import { newClipMix, type ClipMix } from './clipSample3d'
 import { compileLate } from './compileReady3d'
 import type { BodyMarker } from './heldEquipment3d'
 import { graftHeroLights } from './heroLightShader3d'
+import { leftHandTarget, leftHandWeight, solveLeftArm, type HandIk } from './leftHandIk3d'
 import { poseSpartan, refreshSpartanMatrices, type SpartanPose } from './pose3d'
 import { assignPlayerProbes, onAtlas, playerAtlasVariant, playerReflectionVariant, standardMaterials, withReflection, type CarriedReflection } from './playerProbe3d'
 import { recoilActive, type Recoil } from './recoil3d'
@@ -446,6 +447,9 @@ export function placeBody(a: Avatar, feet: THREE.Vector3, pose: SpartanPose & { 
  * the switch and its first draw froze the view (3.2 s, Live Fire deb8c6b1 at 0:40, 2026-12-02).
  * `charm`: the player's charm on this weapon (`weaponCharm3d`), hung on the copy at its marker
  * before the camo, coat and merge below read the copy; null: none.
+ * `leftHand`: the weapon's left-hand IK (`leftHandIk3d`), with `mix` the frame's clip mix the pose
+ * was made from: on a fresh third-person pose, the left arm is pulled onto the weapon's marker by
+ * the weight the mix gives it. Null: the left hand plays its clip as baked.
  */
 export function showWeapon(
   a: Avatar,
@@ -455,6 +459,8 @@ export function showWeapon(
   coat: Coat | null = null,
   kept = false,
   charm: WeaponCharm | null = null,
+  leftHand: HandIk | null = null,
+  mix: ClipMix | null = null,
 ): void {
   const firstPerson = view !== null || kept
   const spartan = view !== null ? null : a.spartan
@@ -488,6 +494,13 @@ export function showWeapon(
     const armed = spartan ? (fresh ? recoilArms(spartan.rig.arms, spartan.rig.rightGrip, GRIP_TO_WEAPON, recoil) : spartan.rig.arms.length > 0) : false
     if (!armed) recoilModel(a.model, recoil)
   }
+  // The left hand onto the weapon, after the recoil (the grip has moved with it), on a fresh pose
+  // only: a held pose keeps the arm it was solved with (its bones' local rotations).
+  const arm = spartan?.rig.leftArm
+  if (a.model && spartan && arm && leftHand && !kept && a.armsFresh !== false) {
+    const w = leftHandWeight(mix, leftHand.modes)
+    if (w > 0) solveLeftArm(arm, leftHandTarget(spartan.rig.rightGrip, a.model, leftHand.marker, IK_TARGET), w)
+  }
   if (spartan) a.armsFresh = false
   syncWeaponMerge(a)
   if (a.spartan) a.spartan.rig.root.visible = !firstPerson && a.spartanLinked !== false
@@ -498,6 +511,8 @@ export function showWeapon(
   ;(a.aim.material as THREE.Material).visible = a.model === null && !firstPerson && !a.spartan
   if (held) (a.gun.material as THREE.MeshLambertMaterial).color.copy(held.color)
 }
+
+const IK_TARGET = new THREE.Vector3()
 
 /**
  * dressHeld puts on the copy in hand what it wears: the charm, the Spartan's camo, the coat (with

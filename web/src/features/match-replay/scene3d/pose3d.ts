@@ -16,6 +16,7 @@
 import * as THREE from 'three'
 
 import { newClipMix, type ClipMix, type ClipRig } from './clipSample3d'
+import type { LeftArm } from './leftHandIk3d'
 import { markRefreshed, refreshBones } from './matrixWalk3d'
 import { aimDirThree } from './tracks3d'
 
@@ -39,6 +40,9 @@ export const SPARTAN_BONES = {
  * with a single motion, after the clips. Optional: without them, the weapon recoils alone in the hand.
  */
 const ARM_BONES = { left: 'b_l_clav', right: 'b_r_clav' } as const
+
+/** The left arm's chain the left-hand IK moves (`leftHandIk3d`): a two-bone solve. */
+const LEFT_ARM_BONES = { upper: 'b_l_upperarm', fore: 'b_l_forearm', hand: 'b_l_hand' } as const
 
 /**
  * The share of the pitch carried by each bone, bottom to top; they sum to 1: the upper torso,
@@ -65,6 +69,8 @@ export interface SpartanRig {
   arms: THREE.Bone[]
   /** Their whole rest pose (position, orientation, scale): every pose starts back from it before the clips. */
   armRest: [THREE.Bone, THREE.Vector3, THREE.Quaternion, THREE.Vector3][]
+  /** The left arm the left-hand IK moves (`LEFT_ARM_BONES`); null if the copy lacks one of its bones. */
+  leftArm?: LeftArm | null
 }
 
 export interface SpartanPose {
@@ -112,6 +118,7 @@ export function rigSpartan(root: THREE.Object3D, clips: ClipRig | null): Spartan
     rest: joints.map((bone) => [bone, bone.quaternion.clone()]),
     arms,
     armRest: arms.map((bone) => [bone, bone.position.clone(), bone.quaternion.clone(), bone.scale.clone()]),
+    leftArm: findBones(root, LEFT_ARM_BONES),
   }
 }
 
