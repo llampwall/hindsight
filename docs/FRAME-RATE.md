@@ -1480,8 +1480,10 @@ final build). 120 pictures a second needs 8.3.
 
 **Where it goes (ms):** the instanced objects' one batch 2.9, the merged map 1.9, the terrain 0.75, the depth prepass
 0.75, the fog 0.85, the occlusion 0.8, decals 1.1, grass 1.0 to 1.4, the outline's line 0.45, the sky 0.35, bloom 0.15, SMAA
-0.1. With the map's shading replaced by a flat color the total fell to 9.15, and at a sixteenth of the pixels to 5.97. A
-pixel is lit 1.27 times on average, so hidden surfaces are not the cost: the shader is.
+0.1. With the map's shading replaced by a flat color the total fell to 9.15, and at a sixteenth of the pixels to 5.97. Corrected 2026-12-25: this said "a pixel is lit 1.27 times on average, so hidden surfaces are not the cost". That does not follow. The
+1.27 is an estimate of the extra shading at triangle edges, from the final picture of the opaque map alone: grass and other see-through
+surfaces, depth-only draws, players and effects were hidden, and a surface covered by a later one leaves no trace in it. How much hidden,
+see-through and hole-cut shading the card does is NOT measured. The flat color test bounds the map's share: about 4 to 5 ms, hidden pixels included.
 
 A total at a sixteenth of the pixels is not the cost of geometry (CONFIRMED on the final build: 7.2 ms there, but the sky
 dome alone read twice as slow as at full size). The card lowers its clock when it has little to do (INFERRED as the cause),
