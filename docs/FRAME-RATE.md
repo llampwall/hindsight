@@ -1685,14 +1685,14 @@ The picture changes too: 40 to 46 dB against the usual one in six paused views, 
 
 **Tried, worse: starting the next picture at once instead of at the browser's animation callback** (2026-12-25, 12:28 PM, i5-13500 and RTX 4080, 120 Hz, High, 1920x1080, six windows each in turns). The drawing thread waits about 2 ms a picture for that callback on average, up to 6. Without the wait it draws more, and fewer of them are seen:
 
-| | Drawn a second | New pictures on screen a second | Screen updates a second |
+| | Drawn a second | New pictures presented a second | Window updates a second |
 | --- | --- | --- | --- |
-| Usual | 67, 75, 74, 65, 75, 76 | 76 | 103 |
-| At once | 82, 83, 86, 103, 100, 96 | 37 | 45 |
+| Usual | 67, 75, 74, 65, 75, 76 | 74 | 103 |
+| At once | 82, 83, 86, 103, 100, 96 | 36 | 45 |
 | At once, at most two pictures ahead of the card | 80, 74, 87, 76, 79, 83 | 49 | 103 |
 
-The first column counts draws in play; the other two come from one browser trace of 3 s each. A canvas on a worker hands its picture over at the browser's own frame signal, so those drawn between are replaced before anyone sees them, and with no limit the card has no time left to put the page on screen.
-**A rate counted at the drawing thread says nothing about the screen when the loop itself is what changed: count the canvas's own commits that a swap follows** (`Surface::CommitFrame` and `Display::DrawAndSwap` in the trace). In the usual loop the two agree: 79 handed over a second, 76 shown.
+The first column counts draws in play; the other two come from one browser trace of 3 s each, taken at another moment, so a row's columns are not to be subtracted from one another. A canvas on a worker hands its picture over at the browser's own frame signal, so those drawn between are replaced before anyone sees them, and with no limit the card has no time left to put the page on screen.
+**A rate counted at the drawing thread says nothing about the screen when the loop itself is what changed: count the canvas's own commits that a presented swap follows**: `Surface::CommitFrame` of the canvas's surface, the start of `Display::DrawAndSwap`, and the time the screen reported for that swap (the end of `Graphics.Pipeline.DrawAndSwap`, the same time `Display::FrameDisplayed` carries; swaps that report one time count once). In the usual loop 79 pictures are handed over a second and 74 presented, one refresh of the 120 Hz screen apart 98 times in the 3 s, two apart 103 times and three apart 18 times. That each holds another film frame was not checked.
 Left open: using that wait for the next picture's players and effects, which need no signal, and drawing at the signal. At most the 2 ms, INFERRED.
 
 One picture's 7.3 million triangles at 33 s: map depth pass 1.2 and wall backs 1.1 (33 and 16 batches), grass and plants in the depth pass 0.9, one batch of repeated map meshes 0.65, terrain 0.52, players'
