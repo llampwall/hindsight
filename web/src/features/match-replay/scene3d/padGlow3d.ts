@@ -43,10 +43,12 @@ import { emissionLevel } from './lighting'
 import { lightAge, lightAt, lightSeed, type ShotLight } from './shotLights3d'
 
 /**
- * The cone's axis: world up. The generator stacks its profiles along its emitter's local +X, and
- * the effect names a location marker (54b94882) the pad's models do not carry, so the emitter's
- * frame is not read; the game shows the cone pointing up from the pad (an inference from the game,
- * Jordan's capture of 2026-11-21).
+ * The cone's axis: world up. The generator stacks its profiles along its emitter's local +X. The
+ * effect's location 54b94882 is `replace` (murmur3), the frame its caller passes: the item placement
+ * script (`hsc*` c2cf3cf4, RunClientScript "DisplaySpawnerParticleEffect") plays the glow on the
+ * container object at marker `fx_root` (CONST.effectMarkerName). On the weapon pad's device (`mach`
+ * fca8a400, model 3269c62f) `fx_root` (c510bc96) sits 0.03 up node 1, turned -90 degrees about Y, so
+ * its +X is the model's up (CONFIRMED, `libtool markers fca8a400`).
  */
 const CONE_AXIS = new THREE.Vector3(0, 1, 0)
 
@@ -272,8 +274,11 @@ export function parseWeaponPadGlows(doc: unknown): WeaponPadGlows | null {
  * distance 0, direction 0) and is depth-tested there. This layer's sight test cannot see the pad's
  * own model, so it drew the star at the pad (the weapon pad's ball at its foot, Jordan 2026-12-06;
  * the grenade dispenser's starburst once the flare drew at its full intensity, 10 for c2f90227's
- * star, 2026-12-09: the game shows neither). INFERRED: the game's depth test hides the box under
- * the pad's own top; not drawn until the pad model takes part in the sight test.
+ * star, 2026-12-09: the game shows neither). The source is the container's `fx_root` (`CONE_AXIS`):
+ * on the weapon pad's device it is 0.03 above the model's base, inside a model 0.07 tall (CONFIRMED,
+ * `libtool markers fca8a400 -bounds`), so the game's depth test meets the pad's own top before the
+ * box (INFERRED: the top's height at the pad's center is not read). Not drawn until the pad model
+ * takes part in the sight test.
  */
 export const PAD_FLARES = false
 
@@ -436,8 +441,8 @@ export function fadeIn(x: number, begin: number, end: number): number {
 /**
  * PAD_FLARE_FORWARD: a pad flare's marker forward axis (Halo local +X), world up. The flare plays in
  * the pad effect's frame, the same frame its cone generator stacks its profiles along (`CONE_AXIS`):
- * the effect's location marker (54b94882) is not on the pad models the viewer has, so its frame is not
- * read, and the game shows that frame's +X pointing up from the pad (INFERRED, as for the cone).
+ * the container's `fx_root` marker, whose +X is the device's up (CONFIRMED on the weapon pad device,
+ * see `CONE_AXIS`).
  */
 export const PAD_FLARE_FORWARD: Readonly<THREE.Vector3> = CONE_AXIS
 
