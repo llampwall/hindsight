@@ -630,7 +630,9 @@ const EquipmentRuleCurrent = 2
 // 157 (merge of feat/weapon-charge into main; 151 to 156 are held by other branches): the further
 // barrels' own projectile detonations of feat/weapon-charge's 148 (WeaponBarrel.Roles, Surface) on
 // top of main's 150, so a library any of those builds wrote rebuilds.
-const SchemaCurrent = 157
+// 158 (fix/dim-glows): each pad glow carries its effect's cheap lights (PadGlow.ShotLights, the
+// weapon pad's b24d2ea2 and fd507a55 two each); a 157 library has none, so its pads draw no light.
+const SchemaCurrent = 158
 
 // LibraryName is the weapon library's folder in the data folder (internal/librev has the layout).
 const LibraryName = "weapons"

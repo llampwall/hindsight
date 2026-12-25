@@ -1246,7 +1246,7 @@ export class ReplayScene3d implements Replay3DExportSource {
         this.camera.getWorldPosition(out)
         out.addScaledVector(dir, distance)
       },
-      flashes: this.lighting.flashes, baked: this.model?.baked ?? null, probeAt: (p) => this.lighting.probeAt(p), reflectionAt: (p) => this.lighting.reflectionAt(p),
+      flashes: this.lighting.flashes, moreFlashes: (frame) => this.addPadLights(frame), baked:this.model?.baked ?? null, probeAt: (p) => this.lighting.probeAt(p), reflectionAt: (p) => this.lighting.reflectionAt(p),
       sunLight: () => this.lighting.sun,
       restingGrenades: () => this.forgeProps?.restingGrenades(this.restingGrenadeList) ?? [],
     })
@@ -1994,6 +1994,19 @@ export class ReplayScene3d implements Replay3DExportSource {
   private async preparePadGlow(): Promise<THREE.Object3D | null> {
     if (!this.ensurePadGlow()) return null
     return this.padGlow!.prepare()
+  }
+
+  /**
+   * addPadLights adds the weapon pads' cheap lights to the flash set (`PadGlow3d.addLights`), inside
+   * the action's begin/end window: each pad's shown state read for this very frame (the pickups
+   * layer's `full`, as `placePadGlow`), none in the top view.
+   */
+  private addPadLights(frame: number): void {
+    const glow = this.weaponPadGlow
+    if (!glow || this.view === 'top') return
+    this.weaponPadGlowSpots.forEach((s, i) => { this.weaponPadGlowShown[i] = padStateAt(s.pad, frame) === 'full' })
+    glow.setWeaponPadsShown(this.weaponPadGlowShown)
+    glow.addLights(this.lighting.flashes, this.camera.position, (frame * this.msPerFrame) / 1000)
   }
 
   /** placePadGlow sets the pads' lens flares for the camera as placed (made on the library's arrival). */

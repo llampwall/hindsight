@@ -679,7 +679,7 @@ func readTagFields(ctx context.Context, a *himap.Arsenal, src tagSource, idx *In
 		return fmt.Errorf("drop wall: %w", err)
 	}
 	announce("reading the pad glows")
-	idx.PadGlows = readPadGlows(ctx, a, src.dir)
+	idx.PadGlows = readPadGlows(ctx, a, src.gameRoot, src.module, src.dir)
 	announce("reading the active camo distortion")
 	idx.ActiveCamo = readActiveCamo(ctx, a, src.dir, idx.WeapKeys)
 	announce("reading the outline patterns")
