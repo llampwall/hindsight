@@ -859,6 +859,24 @@ export function dataScale(fns: readonly IdleFunction[], name: string, depth = 0)
 
 const CAMO_DEFAULT_IMPORTS = Object.freeze({ active_camouflage: 0 })
 
+/**
+ * fedScale is the value of scale function `name` on an object whose functions are `fns`, when every
+ * import its chain reaches is one the view feeds (`imports`) or the chain ends on a function with no
+ * import (its default); null when the chain reaches an import the view does not feed, or `name` is
+ * neither a function of `fns` nor a fed import. An empty name is no scale: 1. Used for an effect's
+ * own scale overrides (`firingScales`), where an unfed import must not fall back to the function's
+ * default: the engine's evaluator starts from 0 and the import's value function writes it
+ * (infinite-library firing-effect-scales.md), so a value the view does not have is left open.
+ */
+export function fedScale(fns: readonly IdleFunction[], imports: Readonly<Record<string, number>>, name: string, depth = 0): number | null {
+  if (!name) return 1
+  const f = fns.findLast((g) => g.export === name)
+  if (!f) return name in imports ? Math.min(1, Math.max(0, imports[name])) : null
+  if (depth > MAX_FUNCTION_DEPTH) return null
+  if (f.import && !(f.import in imports) && fedScale(fns, imports, f.import, depth + 1) === null) return null
+  return functionValue(fns, imports, name)
+}
+
 /** An object's attachments, each with the names of its scale functions, and the object's functions. */
 export interface AttachedScales {
   effects: readonly { effect: string; scaleA: string; scaleB: string }[]

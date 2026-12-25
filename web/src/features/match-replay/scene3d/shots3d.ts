@@ -55,6 +55,7 @@ import * as THREE from 'three'
 import type { ShotFamily } from '../layers/shotEffects'
 import type { ShotFxEntry } from '../model/shotFx'
 import { chargedBlastShots } from '../model/shotImpactFx'
+import { zoomAt } from '../model/scopeLogic'
 import { InstancePool, SegmentPool, firstFrom } from './actionKit'
 import { drawRecorder, ledgerId } from './drawRecorder3d'
 import type { ActionContext, ActionLayer3d } from './actionScene3d'
@@ -318,6 +319,8 @@ export class Shots3dLayer implements ActionLayer3d {
   private readonly fromView = new Map<ShotFxEntry, ShotPath | null>()
   /** Each shot's held weapon (id), read once. */
   private readonly held = new Map<ShotFxEntry, string | null>()
+  /** Per shot, its shooter's scope level at the shot (`zoomLevelOf`), read once. */
+  private readonly zoomLevels = new Map<ShotFxEntry, number>()
   private readonly probe = new MuzzleProbe()
   private recoil: ShooterRecoil
   private readonly kick = newRecoil()
@@ -501,6 +504,7 @@ export class Shots3dLayer implements ActionLayer3d {
     this.fromMuzzle.clear()
     this.fromView.clear()
     this.held.clear()
+    this.zoomLevels.clear()
     this.bursts = null
   }
 
@@ -598,7 +602,7 @@ export class Shots3dLayer implements ActionLayer3d {
       this.spreads.set(path, bolts)
     }
     const xuid = shot.e.vehicleShot ? null : this.xuidOf(shot.e.slot)
-    this.gameEffects().drawSpread({ e: shot.e, key, xuid, firstPerson: shot.view, from: path.from, dir, age }, bolts)
+    this.gameEffects().drawSpread({ e: shot.e, key, xuid, firstPerson: shot.view, zoomLevel: this.zoomLevelOf(shot.e, xuid), from: path.from, dir, age }, bolts)
   }
 
   /**
@@ -742,7 +746,7 @@ export class Shots3dLayer implements ActionLayer3d {
     const blastElsewhere = !!(held && this.ctx.doc.weaponLabels?.[held]?.impact) || (vehicleWeapon && flightElsewhere)
       // A held charge's release too, whatever its weapon's label says (`chargedBlastShots`).
       || (shot.e.index !== undefined && chargedBlastShots(this.ctx.doc).has(shot.e.index))
-    this.gameEffects().draw({ e: shot.e, key, xuid, firstPerson: shot.view, from: path.from, dir, age, blastElsewhere, flightElsewhere })
+    this.gameEffects().draw({ e: shot.e, key, xuid, firstPerson: shot.view, zoomLevel: this.zoomLevelOf(shot.e, xuid), from: path.from, dir, age, blastElsewhere, flightElsewhere })
   }
 
   /** The shot indices whose projectile flight the film publishes (`doc.projectiles[].shot`), made on first use. */
@@ -781,7 +785,7 @@ export class Shots3dLayer implements ActionLayer3d {
     if (!this.gameEffects().drawsBeam(key)) this.standInBeam(path.from, to, age, shot.e.seed)
     const dir = this.b.subVectors(to, path.from).divideScalar(path.length)
     const xuid = shot.e.vehicleShot ? null : this.xuidOf(shot.e.slot)
-    this.gameEffects().draw({ e: shot.e, key, xuid, firstPerson: shot.view, from: path.from, dir, age })
+    this.gameEffects().draw({ e: shot.e, key, xuid, firstPerson: shot.view, zoomLevel: this.zoomLevelOf(shot.e, xuid), from: path.from, dir, age })
   }
 
   /**
@@ -849,7 +853,7 @@ export class Shots3dLayer implements ActionLayer3d {
       // The round's beam ends where it lands: on its victim, at its record's wall, else as far as the pull's first flight.
       const end = target ? target.point : own?.to ?? this.roundTo.copy(from).addScaledVector(dir, path.length)
       if (!game.drawsBeam(key)) this.standInBeam(from, end, roundAge, shot.e.seed + 101 * r.k)
-      game.draw({ e: shot.e, key, xuid, firstPerson: shot.view, from, dir, age: roundAge, seed: shot.e.seed + 101 * r.k, target })
+      game.draw({ e: shot.e, key, xuid, firstPerson: shot.view, zoomLevel: this.zoomLevelOf(r.e ?? shot.e, xuid), from, dir, age: roundAge, seed: shot.e.seed + 101 * r.k, target })
     }
   }
 
@@ -1020,6 +1024,20 @@ export class Shots3dLayer implements ActionLayer3d {
       this.held.set(e, held)
     }
     return held
+  }
+
+  /**
+   * zoomLevelOf: shot `e`'s shooter's scope level at the shot's frame (0 unzoomed), by the viewer's
+   * own level rule (`zoomAt`, the one the HUD and the scope screen use), read once per shot: the
+   * game reads its firing effect's scale overrides once, at the effect's creation (`firingScales`).
+   */
+  private zoomLevelOf(e: ShotFxEntry, xuid: string | null): number {
+    let level = this.zoomLevels.get(e)
+    if (level === undefined) {
+      level = xuid ? zoomAt(this.ctx.doc, xuid, Math.floor(e.frame), null).level : 0
+      this.zoomLevels.set(e, level)
+    }
+    return level
   }
 
   /** xuidOf: the player of biped slot `slot`, null for a biped with no player. */
