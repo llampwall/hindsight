@@ -1755,13 +1755,17 @@ export function materialOf(s: IdleSystem, files: EffectFiles, mode: Pool['mode']
   if (plasmaNoiseB && plasmaDepthFades(c, r.appearance)) defines.PLASMA_DEPTH_FADE = ''
   if (colorFade) defines.COLOR_DEPTH_FADE = ''
   // The flow warp and frame blend: a sprite-core shader that carries flowStrength and its flow map
-  // (particle_look.go flowCores, schema 117: c8fefad4, 9c8f6a88). The flow program keeps its own path.
-  const flowMap = !flow && !model && c.flowStrength !== undefined ? tex('oflowmap') : undefined
+  // (particle_look.go flowCores, schema 117: c8fefad4, 9c8f6a88), and the flow program itself
+  // (0461c4a7: "the base read twice at offsets from two oflowmap layers and blended, then the
+  // palette", pixel lines 807-867, infinite-library SOLVED.md "Pixel program tracer"; all 70 of its
+  // prt3 carry a flowStrength of 0.005 to 0.125). The flow program has no alpha map: its alpha is the
+  // blended base's own (INFERRED: one base read gives both), so it takes the flow-pushed alpha reads.
+  const flowMap = !model && c.flowStrength !== undefined ? tex('oflowmap') : undefined
   if (flowMap) {
     defines.FLOW_BLEND = ''
     uniforms.uFlowMap = { value: files.texture(flowMap.file, flowMap.srgb) }
     uniforms.uFlowLayers = { value: Math.max(1, flowMap.layers) }
-    uniforms.uFlow = { value: new THREE.Vector4(Math.max(1, num(c, 'oflowmap_texture_frameCount', 0, 1)), num(c, 'flowStrength'), num(c, 'oflowLooped'), num(c, 'flowAffectsAlpha')) }
+    uniforms.uFlow = { value: new THREE.Vector4(Math.max(1, num(c, 'oflowmap_texture_frameCount', 0, 1)), num(c, 'flowStrength'), num(c, 'oflowLooped'), flow ? 1 : num(c, 'flowAffectsAlpha')) }
     uniforms.uFlowXf = { value: vec4Of(c, 'oflowmap_texture_transform') }
     uniforms.uFlowSigned = { value: flowMap.signed ? 1 : 0 }
   }
