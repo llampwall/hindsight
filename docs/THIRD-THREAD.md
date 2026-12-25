@@ -72,7 +72,7 @@ One scene, one three.js, both on the thread that has them now. The new thread ow
    Writing the calls down costs the scene thread 1 to 2.3 ms more than making them does. The calls themselves are only about 1.5 ms of it (section 17), so there was never more than that to win here. The earlier gain was under heavy outside load, where the calls
    may have waited for the graphics process (INFERRED). **A third thread has to take real work, not calls: posing the players and playing the effects are 9 of the 19 ms there.**
    On the i5-13500 and RTX 4080 PC (9:05 to 9:13 AM, High, 1920x1080, 120 Hz screen, three starts of three windows each; a fourth start did not fit) it is level: as usual 45, 52, 63 pictures a second, then the third thread 51, 58, 70, then as usual 56, 65, 67. The rate climbs for the
-   first windows after every load (script 21.1, 17.6, 14.9 ms in the first start), which is more than any difference between the two. **So the tape is not worth shipping; it stays on the branch behind its switch.**
+   The first windows after every load are the slowest (script 21.1, 17.6, 14.9 ms in the first start), which is more than any difference between the two. **So the tape is not worth shipping; it stays on the branch behind its switch.**
    The 7:49 AM runs on the 3090 (53 against 54) were under a 59 Hz ceiling and say nothing: the PC's only screen runs at 59 Hz and the app draws in step with it.
    Not shown: on a fast turn, over a second match (`held()`), or in the export and stills. **Trap:** a copied `ImageBitmap` that lives on the card is read back from it, about 30 ms; the HUD's lights were
    a fifth of the thread that way until they were passed on instead (`giveAway`).

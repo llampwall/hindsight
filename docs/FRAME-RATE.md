@@ -1671,6 +1671,11 @@ So about 0.5 to 0.75 ms (CONFIRMED in two pairs), and the limit perhaps 0.3 more
 geometry, 25 to 9 for materials, 19 to 7 for textures; still split: `geometry.attributes` (36) and the uniform dictionaries (35).
  `draw-bench --layouts` counts them and a test holds it: **a new mark on three's objects goes into `FIELDS`.**
 
+**Slow matrices: understood, and mending them gained nothing.** The engine keeps an array of numbers either as plain doubles or as one object a number. A line of code that has met one array of the second kind turns every array of
+doubles it meets into it, even one it only reads (CONFIRMED with a tracer in the app and a repro in Node). On some starts 1,500 to 2,400 of the 25,000 matrices were of the slow kind, on others none. It only spreads inside one family of arrays, so a
+mark (a symbol property) on each matrix's array kept all of them plain. Four starts in turns, the app held to one group of cores (below), windows four to nine, with the thread's middle time over a fixed sum's to take out the clock: before 160 and 173,
+marked 166 and 169 (13.6 and 13.9 ms marked, 11.9 and 14.5 before). No gain, and every matrix carries the mark, so it is not in the app.
+
 **The card under load, by its own meter** (2026-12-25, 8:02 AM, the same fight, three windows, the PC quiet): 53 to 54 pictures a second, busy 77 to 78%, 1,850 to 1,870 MHz, about 290 W, its memory at full clock, and
 its power limit the reason it gives for the clock. So in play it does not idle down: the 14 to 16 ms our timer reads are at full speed. Paused or loading it drops to a few hundred MHz, so a single draw timed on a paused picture reads
 about twice too high; use such timings for shares only.
@@ -1709,6 +1714,13 @@ or three and more (8%). At a quarter of the pixels one refresh 78 to 80%. The br
 `projectObject` 6.2 and the shadow map 4.9), the matrix walk before them 5.9, effects 17.4 (spread over a dozen layers, the largest 3.7), placing and posing the players 13.3 (bodies 4.6, body effects 2.0, motion 1.2, weapon 1.1), the camera, the dead and Forge props 4.
 Pure bone arithmetic is about 10% wherever it is called from: the pose 2.6, the bones' world matrices 2.2, the skeletons' matrices 3.6, the body spheres 1.5.
 **Leave the first two seconds of a recording out**: V8 lists every function it has when the recorder attaches, on the page's own thread, and that time is counted under whatever function was running (10% of the whole recording under one small Oddball function).
+
+**The players' bones are not a thread's worth of work.** A bench of the bone arithmetic alone (`web/scripts/bone-bench.mjs`, seven players, cold cache): blending the clips 0.28 ms, giving the bones their pose 0.11, their world matrices 0.15, the skeletons' matrices 0.13:
+under 0.7 ms a picture. Leaving out the terms that are always 0 takes the last from 0.13 to 0.08 with the same bits out (`skinPlain`, `matrixWalk3d.ts`; every skeleton of the Live Fire film qualifies: 77,318 of 77,318, `window.__it3dSkinning.plain`). Everything in
+flat arrays would save about 0.3. So a posing thread would win no more than that.
+
+**What a draw costs us, by material** (a timer around each, 178 pictures of the fight, Ryzen 9 9950X): 435 draws a picture through our draw path at 8.5 us, 3.7 ms, and 7 through three's at 28 us. No material stands out: the largest group, the map's depth batches, is 0.2 ms, the players' shadows 0.2,
+the merged map 0.17, the map's layered batches 0.16, then a tail of some three hundred groups under 0.05. So this part comes down with fewer draws or a cheaper draw for all of them, not by mending one material.
 
 How to read these recordings again: `wpr` with processor samples and stacks (0.12 ms), plus V8's provider `57277741-3638-4A4B-BDBA-0AC6E45DA56C` for our function names; `xperf -symbols` with Microsoft's
 symbol server for `msedge.dll`. A build made with `IT3D_PERF_BUILD=1` keeps readable names. Recording slows the page by about a third to a half, so read shares, not milliseconds.
