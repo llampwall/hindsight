@@ -51,6 +51,12 @@ import {
   simulateSystem,
   systemShown,
   cameraModeShown,
+  DEBRIS_LIFT,
+  DEBRIS_RAY_DOWN,
+  DEBRIS_RAY_UP,
+  launchSpeed,
+  VELOCITY_FLOOR,
+  type GroundProbe,
   type IdleEffect,
   type IdleFunction,
   type MagazineEvent,
@@ -1092,5 +1098,88 @@ describe('renderedSystems', () => {
     const plain = withRenderedSystems({ effect: 'x', systems: [{ flags: 0x80, emitter: {} }, drawn] })
     expect(plain.systems).toEqual([drawn])
     expect(plain.carriers).toBeUndefined()
+  })
+})
+
+describe('emission shape 6 drops onto the ground (coverage-billboard-type.md section 8)', () => {
+  const k = (v: number) => ({ type: FN_CONSTANT, input: 1, rangeInput: 3, min: v, max: v })
+  /**
+   * The Ravager's charged burn (effe 13afb919 event 1, prt3 6f755fad) trimmed: shape 6, world
+   * coordinates, billboard 2, radius 2.5, 40 at the start living the 3.5 s event, speed `speed`
+   * (absent: the velocity property reads 0).
+   */
+  const burn = (speed: number | null, coordinateSystem = 0, emitterFlags = 0): IdleSystem => ({
+    ...arcs(), eventDuration: [3.5, 3.5], flags: 0, eventFlags: 0, coordinateSystem,
+    emitter: {
+      ...arcs().emitter, shape: 6, axisScale: [1, 1, 1], direction: [1, 0, 0], billboard: 2, emitterFlags,
+      properties: { startingCount: k(40), lifespan: k(3.5), size: k(0.5), emissionRadius: k(2.5), ...(speed === null ? {} : { velocity: k(speed) }) },
+    },
+  })
+  const on = { scaleA: 1, scaleB: 1, cameraDistance: 0 }
+  const FLOOR = -0.5
+  /** A flat floor at y = FLOOR (the frame's up is +y): hit when it lies within the ray's 1 unit above and below. */
+  const casts: number[][] = []
+  const floor: GroundProbe = {
+    down(x, y, z, out) {
+      casts.push([x, y, z])
+      if (FLOOR > y + DEBRIS_RAY_UP || FLOOR < y - DEBRIS_RAY_DOWN) return false
+      Object.assign(out, { x, y: FLOOR, z, nx: 0, ny: 1, nz: 0 })
+      return true
+    },
+  }
+  const nothing: GroundProbe = { down: () => false }
+  const axis = (d: readonly number[], e: readonly number[]) => d.forEach((v, i) => expect(v).toBeCloseTo(e[i], 9))
+
+  it('starts every particle 0.005 above the floor and moves it along the normal at its speed', () => {
+    casts.length = 0
+    const ps = simulateOnce(burn(0.1), 1.2, 7, 3, { ...on, ground: floor }, [])
+    // The starts within 1 unit of the floor hit (the sphere of radius 2.5 about the origin spans y -2.5 to 2.5).
+    const hits = casts.filter(([, y]) => Math.abs(y - FLOOR) <= 1).length
+    expect(casts).toHaveLength(40)
+    expect(hits).toBeGreaterThan(0)
+    expect(ps).toHaveLength(hits)
+    for (const p of ps) {
+      expect(p.y).toBeCloseTo(FLOOR + DEBRIS_LIFT + 0.1 * p.age, 9)
+      axis(p.dir, [0, 1, 0])
+    }
+    // The start's x and z are kept: the ray is straight down.
+    for (const p of ps) expect(casts.some(([x, , z]) => Math.abs(x - p.x) < 1e-12 && Math.abs(z - p.z) < 1e-12)).toBe(true)
+  })
+
+  it('draws nothing for a particle whose ray misses', () => {
+    expect(simulateOnce(burn(0.1), 1.2, 7, 3, { ...on, ground: nothing }, [])).toHaveLength(0)
+    expect(simulateSystem(burn(0.1), 1.2, 7, 3, { ...on, ground: nothing }, [], 0)).toHaveLength(0)
+  })
+
+  it('snaps only a world-coordinate system, and only with the map given', () => {
+    casts.length = 0
+    expect(simulateOnce(burn(0.1, 1), 1.2, 7, 3, { ...on, ground: floor }, [])).toHaveLength(40)
+    expect(casts).toHaveLength(0)
+    expect(simulateOnce(burn(0.1), 1.2, 7, 3, on, [])).toHaveLength(40)
+  })
+
+  it('keeps the emitter direction when the emitter overrides the particle direction (flag bit 3)', () => {
+    const ps = simulateOnce(burn(0.1, 0, EMITTER_OVERRIDE_DIRECTION), 1.2, 7, 3, { ...on, ground: floor }, [])
+    expect(ps.length).toBeGreaterThan(0)
+    for (const p of ps) {
+      axis(p.dir, [1, 0, 0])
+      expect(p.y).toBeCloseTo(FLOOR + DEBRIS_LIFT, 9)
+    }
+  })
+
+  it('spawns a velocity of exactly 0 at 0.001 under billboard styles 2, 3 and 9 (exe 0x14099e60b)', () => {
+    expect([2, 3, 9].map((b) => launchSpeed(0, b))).toEqual([VELOCITY_FLOOR, VELOCITY_FLOOR, VELOCITY_FLOOR])
+    expect(VELOCITY_FLOOR).toBe(0.001)
+    expect([0, 1, 4, 10].map((b) => launchSpeed(0, b))).toEqual([0, 0, 0, 0])
+    expect(launchSpeed(0.1, 2)).toBe(0.1)
+    // The burn's system 0 (speed 0): its quads stand along the normal, rising at 0.001 a second.
+    for (const s of [burn(0), burn(null)]) {
+      const ps = simulateOnce(s, 2, 7, 3, { ...on, ground: floor }, [])
+      expect(ps.length).toBeGreaterThan(0)
+      for (const p of ps) {
+        expect(p.y).toBeCloseTo(FLOOR + DEBRIS_LIFT + 0.001 * p.age, 9)
+        axis(p.dir, [0, 1, 0])
+      }
+    }
   })
 })
