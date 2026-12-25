@@ -1143,7 +1143,8 @@ switch (cmd) {
     for (const [, ms] of selfTable) total += ms
     const selfOf = (key) => selfTable.find(([k]) => k === key)?.[1] ?? 0
     const idle = selfOf('(idle)') + selfOf('(program)')
-    console.log(`${(dts.length / secs).toFixed(1)} fps over ${secs} s (frame ms p50 ${q(0.5)}, p90 ${q(0.9)}, max ${q(1)}); JS busy ${(((total - idle) / total) * 100).toFixed(0)}% of the ${on ? 'draw' : 'main'} thread`)
+    // With --draw the 3D view's own rate is another number: 110 here was 40 pictures a second there (2026-12-24).
+    console.log(`${on ? "PAGE ONLY, not the 3D view: " : ""}${(dts.length / secs).toFixed(1)} fps over ${secs} s (frame ms p50 ${q(0.5)}, p90 ${q(0.9)}, max ${q(1)}); JS busy ${(((total - idle) / total) * 100).toFixed(0)}% of the ${on ? 'draw' : 'main'} thread`)
     for (const [k, ms] of selfTable.slice(0, 30)) console.log(`${ms.toFixed(0).padStart(6)} ms ${((ms / total) * 100).toFixed(1).padStart(5)}%  ${k}`)
     // The total (inclusive) table: who OWNS the time, not just where samples landed. --under
     // narrows it to samples whose stack contains a function whose key includes the substring
