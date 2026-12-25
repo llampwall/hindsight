@@ -43,7 +43,7 @@ describe('flatDraw3d', () => {
   it("finds the patch's place in the three we ship", () => {
     const three = path.resolve('node_modules/three/build/three.module.js')
     expect(patchThree(fs.readFileSync(three, 'utf8'))).toContain('this.__it3dInternals = {')
-    expect(() => patchThree('nothing here')).toThrow(/anchor/)
+    expect(() => patchThree('nothing here')).toThrow(/three upgraded/)
   })
 
   // The whole path against three's own, on a context that records every call: the program, every uniform,
@@ -54,4 +54,12 @@ describe('flatDraw3d', () => {
     expect(run.stdout).toMatch(/failed pictures: 3 threw, 3 left unfinished and dropped, 0 after the next one/)
     expect(run.status).toBe(0)
   }, 90_000)
+
+  // A mark or a hook put on some of three's objects and missing from FIELDS (threeInternals.ts) splits a class into many
+  // layouts, and every line that reads such objects goes the engine's slow way (docs/FRAME-RATE.md section 17).
+  it('gives the objects of a class one layout, whatever is put on them later', () => {
+    const run = spawnSync(process.execPath, ['--experimental-strip-types', '--no-warnings', path.resolve('scripts/draw-bench.mjs'), '--layouts'], { encoding: 'utf8', windowsHide: true })
+    expect(run.stdout + run.stderr).toMatch(/layouts, object: \d+ .*\bMesh 1\b.*SkinnedMesh 1\b/)
+    expect(run.status).toBe(0)
+  }, 60_000)
 })
