@@ -493,8 +493,13 @@ func matchlistAccountOutcomes(e *matchlistEntry, account matchlistAccount) {
 // with the account's xuid when it is known, else the roster player whose stored name
 // matches the gamertag, case and spacing insensitive (the same match the web does). ""
 // when the account is not in the match or has no xuid there.
+//
+// An id beats a name: with the account's xuid known, a roster player whose own xuid is
+// different never matches by name (another person can carry the same gamertag text). The
+// name match applies only when the account's xuid is unknown.
 func matchlistAccountXUID(players []build.StatsPlayer, account matchlistAccount) string {
-	if want := matchlistBareXUID(account.XUID); want != "" {
+	want := matchlistBareXUID(account.XUID)
+	if want != "" {
 		for _, p := range players {
 			if matchlistBareXUID(p.XUID) == want {
 				return p.XUID
@@ -506,6 +511,9 @@ func matchlistAccountXUID(players []build.StatsPlayer, account matchlistAccount)
 		return ""
 	}
 	for _, p := range players {
+		if want != "" && p.XUID != "" {
+			continue // its own xuid is not the account's (checked above): a name alone never matches it
+		}
 		if p.XUID != "" && matchlistFoldName(p.Name) == wanted {
 			return p.XUID
 		}
