@@ -119,6 +119,25 @@ export function livesJs(xuids, ms = null) {
   return `(() => { const p = window.__it3dPlayer; if (!p || typeof p.lifeAt !== 'function') return null; const ms = ${ms == null ? 'p.now().seconds * 1000' : Number(ms)}; const out = {}; for (const x of ${JSON.stringify(xuids)}) { try { out[x] = p.lifeAt(x, ms) } catch (e) { out[x] = { error: String(e) } } } return out })()`
 }
 
+/** The page expression that answers [[seconds, [xuids alive then]], ...], one row a second over <from>..<to> (doc seconds). */
+export function aliveRowsJs(xuids, from, to) {
+  return `(() => { const p = window.__it3dPlayer; if (!p || typeof p.lifeAt !== 'function') return null; const rows = []; for (let s = ${Math.max(0, Math.floor(from))}; s <= ${Math.floor(to)}; s++) rows.push([s, ${JSON.stringify(xuids)}.filter((x) => { try { const l = p.lifeAt(x, s * 1000); return !!l && !l.error && l.alive === true } catch { return false } })]); return rows })()`
+}
+
+/**
+ * The time nearest <at> when at least two players are alive and were for the 3 s before, from
+ * aliveRowsJs rows: { at, players: [xuids] }, or null.
+ */
+export function liveMoment(rows, at) {
+  const by = new Map(rows ?? [])
+  let best = null
+  for (const [s, now] of rows ?? []) {
+    const players = now.filter((x) => [1, 2, 3].every((k) => by.get(s - k)?.includes(x)))
+    if (players.length >= 2 && (!best || Math.abs(s - at) < Math.abs(best.at - at))) best = { at: s, players }
+  }
+  return best
+}
+
 /** The followed xuid as the page reads it (window.__it3dPov), undefined when the build has no read. */
 export const FOLLOWED_JS = 'window.__it3dPov ? (window.__it3dPov()?.followed ?? null) : undefined'
 
