@@ -268,7 +268,7 @@ func matchlistEnriched(root *store.Root, ms []store.Match, account matchlistAcco
 				s.ModeName, s.ModeCategory = e.ModeName, e.ModeCategory
 				s.PlaylistName, s.IsRanked = e.PlaylistName, e.IsRanked
 				s.StartTime, s.MapImageUrl = e.StartTime, e.MapImageUrl
-				s.TeamScores = &e.TeamScores
+				s.TeamScores = matchlistTeamScores(e)
 				if e.AccountInMatch {
 					row := e.AccountRow
 					s.Outcome = textValue(row["outcome"])
@@ -444,6 +444,23 @@ func matchlistReading(mode string, teamScores *[2]int, roundsWon *[2][3]int) ([2
 		return *teamScores, true
 	}
 	return [2]int{}, false
+}
+
+// scorePairReal says whether a team score pair is one a row may show: both zero or more. The
+// service can give a team a negative score (seen as -1 on a ranked game with no result), which
+// is never a real score; the row then shows none, as contextScore already does.
+func scorePairReal(p [2]int) bool {
+	return p[0] >= 0 && p[1] >= 0
+}
+
+// matchlistTeamScores is the team score pair a stored row sends: the entry's, or nil when
+// either team's is negative.
+func matchlistTeamScores(e *matchlistEntry) *[2]int {
+	if !scorePairReal(e.TeamScores) {
+		return nil
+	}
+	pair := e.TeamScores
+	return &pair
 }
 
 // matchlistAccount is the signed-in account the list is made for: its gamertag and, when the

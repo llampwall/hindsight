@@ -66,7 +66,9 @@ func remoteScoreOf(raw []byte, variant string) (remoteScoreRead, bool) {
 		mode = decfilm.ModeOddball
 	}
 	scores, ok := matchlistReading(mode, facts.TeamScores, facts.TeamRoundsWon)
-	if !ok {
+	if !ok || !scorePairReal(scores) {
+		// A negative team score is the service's own value for a team without a real score
+		// (a ranked game with no result): the row shows no score rather than "-1 - 0".
 		return remoteScoreRead{}, false
 	}
 	var teams struct {

@@ -176,6 +176,13 @@ describe('scoreLabel', () => {
     expect(scoreLabel(stored({ teamScores: [9, 5] }))).toBe('9 - 5')
     expect(scoreLabel(stored({}))).toBeNull()
   })
+
+  it('shows no score when one is negative, but a real 0 - 0', () => {
+    expect(scoreLabel(stored({ teamScores: [-1, 0] }))).toBeNull()
+    expect(scoreLabel(stored({ scoreMine: -1, scoreTheirs: 0 }))).toBeNull()
+    expect(storedAside(stored({ teamScores: [-1, 0] }))).toBeNull()
+    expect(scoreLabel(stored({ teamScores: [0, 0] }))).toBe('0 - 0')
+  })
 })
 
 describe('eyebrowOf', () => {
@@ -353,6 +360,15 @@ describe('remoteAside', () => {
   it('reads team 1 against team 2 without a mark when the player is not in the match', () => {
     const score = { teamScores: [50, 49] as [number, number], outcomes: ['win', 'loss'] as [string, string], viewerTeam: -1 }
     expect(remoteAside(score)).toEqual({ score: '50 - 49', result: '', win: false })
+  })
+
+  it('gives no score when a team score is negative, but a real 0 - 0', () => {
+    const score = { teamScores: [-1, 0] as [number, number], outcomes: ['', ''] as [string, string], viewerTeam: -1 }
+    expect(remoteAside(score)).toBeNull()
+    expect(remoteAside({ ...score, viewerTeam: 0 })).toBeNull()
+    const row = { kind: 'remote' as const, id: 'r', match: remote({ id: 'r' }) }
+    expect(previewOf(row, null, score).facts).toEqual([])
+    expect(remoteAside({ ...score, teamScores: [0, 0] })).toEqual({ score: '0 - 0', result: '', win: false })
   })
 
   it('puts the final score in a not-stored row preview once it has arrived', () => {
