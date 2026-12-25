@@ -315,6 +315,34 @@ describe('prt3Gpu3d', () => {
     expect(prt3Frame(pack, 7, 3, 1, inputs)).toMatchObject({ once: false })
   })
 
+  it('spawns shape 6 (debris) on the sphere of the emission radius, keeping the emission direction, as simulateSystem does', () => {
+    // The Ravager's charged blast 13afb919 event 1: shape 6 of radius 2.5, no velocity of note.
+    const s = starfield()
+    s.emitter.shape = 6
+    s.emitter.properties = { ...s.emitter.properties, emissionRadius: constant(2.5) }
+    expect(prt3GpuReasons(s, false)).toEqual([])
+    const check = (ps: LiveParticle[]) => {
+      expect(ps.length).toBeGreaterThan(20)
+      let off = 0
+      for (const p of ps) {
+        expect(Math.hypot(p.x, p.y, p.z)).toBeCloseTo(2.5, 5)
+        expect(p.dir[0]).toBeCloseTo(1, 6)
+        // Off the plane across the emission direction: a sphere, not a ring around it.
+        if (Math.abs(p.x) > 1) off++
+      }
+      expect(off).toBeGreaterThan(ps.length / 4)
+    }
+    check(simulateSystem(s, 3.3, 7, 1, inputs, []))
+    const pack = packPrt3(s, 1)
+    const f = prt3Frame(pack, 3.3, 7, 1, inputs)!
+    const gpu: LiveParticle[] = []
+    for (let i = 0; i < prt3Instances(pack); i++) {
+      const o = blank()
+      if (prt3GpuMirror(pack, f, i, o)) gpu.push(o)
+    }
+    check(gpu)
+  })
+
   it('reads input 18 as 0.1 x the speed and lays the axis along the velocity, as simulateSystem does', () => {
     const s = starfield()
     // A backward launch at 4 wu/s, scaleX 10 x input 18: 4 on both paths, the axis along -X.
