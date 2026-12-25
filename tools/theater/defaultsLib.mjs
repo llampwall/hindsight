@@ -112,6 +112,13 @@ export function openSettings(mode = null, env = process.env, { pid = process.pid
   return m
 }
 
+/**
+ * The environment for a child of this process that opens on the settings as the page holds them
+ * ('keep'), whatever this process said itself: withLookKept's reopen, after it has put the settings
+ * mode back, where the parent's own word ('player' under --my-settings) would undo that restore.
+ */
+export const keepSettingsEnv = (env = process.env, pid = process.pid) => ({ ...env, [MODE]: `keep:${pid}` })
+
 /** The field of view a 'compare-<fov>' open uses, null for any other. */
 const compareFov = (mode) => /^compare-(\d+)$/.exec(mode)?.[1] ?? null
 

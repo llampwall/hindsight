@@ -451,7 +451,7 @@ function sheet(dir, out, first = 0, step = 0, at = null) {
   // the reference's fov): it runs as a child, and what it changed is put back here, in a finally
   // (keepLook.mjs: the settings mode, the stored settings, every layer, read back in one line).
   if (entry.name === 'compare' && !listOpt && !process.env[KEEP_ENV]) {
-    process.exit(await withLookKept({ name: entry.name, port, page: pageOpt, repoRoot: path.resolve(here, '..'), run: () => new Promise((resolve) => {
+    process.exit(await withLookKept({ name: entry.name, port, repoRoot: path.resolve(here, '..'), run: () => new Promise((resolve) => {
       const child = spawn(process.execPath, [fileURLToPath(import.meta.url), ...process.argv.slice(2)], { windowsHide: true, stdio: 'inherit', env: { ...process.env, [KEEP_ENV]: '1' } })
       child.on('close', (code) => resolve(code ?? 1))
     }) }))
