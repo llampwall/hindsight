@@ -1779,3 +1779,37 @@ the merged map 0.17, the map's layered batches 0.16, then a tail of some three h
 
 How to read these recordings again: `wpr` with processor samples and stacks (0.12 ms), plus V8's provider `57277741-3638-4A4B-BDBA-0AC6E45DA56C` for our function names; `xperf -symbols` with Microsoft's
 symbol server for `msedge.dll`. A build made with `IT3D_PERF_BUILD=1` keeps readable names. Recording slows the page by about a third to a half, so read shares, not milliseconds.
+
+## 18. How a finished picture reaches the screen (2026-12-25, afternoon)
+
+Read from eleven browser recordings of the same fight (i5-13500 and RTX 4080, 120 Hz, High, 1920x1080, Live Fire 343ac86b first person) and from the source of Chromium 159.0.8154.113, the version inside WebView2
+159.0.4402.78. No new run. "Shown" is new match pictures the screen reported.
+
+**The browser's rules** (CONFIRMED in the source, seen in the recordings):
+- A canvas on a worker may have two pictures the browser has not acknowledged. A refresh signal read with two out is refused, and the next chance is the next refresh.
+- The refresh signal and the acknowledgment come by two connections into one queue, and only the first letter of a connection is read at a time. When a picture reaches the screen the browser sends two notes in front of the
+  acknowledgment, just as the next picture starts, so the signal is read first and the start refused though the acknowledgment has arrived. In the fast recording that is 92 of 111 refusals in 3 s; the refusals cost the thread about a fifth of its time.
+  Any turn between two pictures lets it read the acknowledgment.
+- One window update may be in flight, and it waits for the calls of the picture it shows. The graphics thread that carries out our calls also reads pixels back for the hidden-map cull and paints the page: 11.6 ms a
+  picture (our calls 6.1, read-backs 2.2, the page 1.3, the update itself 0.6), against 9.8 on the drawing thread and about 10 on the card.
+
+**The page changed on every refresh for nothing.** The damage ring's full-view canvas was cleared on every page frame, arcs or not. The player followed takes no hit in the recorded seconds, and over the match a player has an arc
+up 19% of the time alive. It was the only new thing in about half of the page's frames that had one (82 a second, 43 without it). The timeline's playhead moved 30 times a second by a tenth of a pixel; by whole pixels it is about 3,
+which leaves 19. Both now stay still while they show the same (`arcLayerStale`, `atWholePixel`).
+
+**A model of these rules, fed with each recording's own costs,** comes within about 8% of the recorded rate in ten of the eleven, nearly always above it (it is wrong for "at most two pictures ahead", 62 against 49). Hiding the page was measured at +8% and
+came out at +7%. Its forecasts, all INFERRED until measured, shown a second:
+
+| Change | Fast recording (75) | Slow recording (50, the model says 53) |
+| --- | --- | --- |
+| The next picture placed ahead of the signal | 82 | 53 |
+| The page quiet (ring and playhead) | 82 | 56 |
+| The hidden-map answers read every other picture | 76 | 56 |
+| Ahead, page quiet | 91 | 57 |
+| All three | 96 | 57 |
+| All three, and 20% off the drawing thread | 106 (the card stops at about 100) | 68 |
+| Two window updates in flight (a browser switch), in any combination | 0 to 6% fewer, at best 1% more | the same |
+
+- **A faster drawing thread alone does not show more**: the graphics thread is 91 to 97% busy, so the extra pictures pile up behind it (59 to 85 shown against 75). That is also why starting at once showed half (section 17).
+  First take work off the graphics thread, then the drawing thread's savings count.
+- The slow recordings run the same calls 1.5 to 2.2 times slower on every thread, with the threads on a processor 98 to 100% of that time. Slow cores, shared cores or clock: not settled by a recording.
