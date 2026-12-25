@@ -123,9 +123,24 @@ const handTracksCache = new WeakMap<ReplayDocumentReady, Map<number, HandTrack>>
  * The ledger's Go port (cmd/infinite-theater-3d/serve_ledger_hand.go, the type of a `zoom` event)
  * is pinned to this rule by the shared fixture testdata/hand_rule.json (weaponInHand.fixture.test.ts).
  */
-export function weaponInHand(doc: ReplayDocumentReady, slot: number, frame: number): { id: string; weaponSlot: number } | null {
-  return handOn(withPlacedPickups(doc), slot, stateFrame(frame))
+export function weaponInHand(doc: ReplayDocumentReady, slot: number, frame: number): Readonly<{ id: string; weaponSlot: number }> | null {
+  const at = stateFrame(frame)
+  let bySlot = lastHands.get(doc)
+  if (!bySlot) lastHands.set(doc, (bySlot = new Map()))
+  let last = bySlot.get(slot)
+  if (last?.frame === at) return last.hand
+  const hand = handOn(withPlacedPickups(doc), slot, at)
+  if (!last) bySlot.set(slot, (last = { frame: at, hand }))
+  last.frame = at
+  last.hand = hand
+  return hand
 }
+
+/**
+ * Each slot's last answer: several layers ask for the same hand in one drawn frame, and a film frame
+ * spans several drawn ones above the film's own rate (1.8% of the draw thread, 2026-12-24).
+ */
+const lastHands = new WeakMap<ReplayDocumentReady, Map<number, { frame: number; hand: { id: string; weaponSlot: number } | null }>>()
 
 /**
  * weaponAway: the OTHER emplacement of the in-hand weapon of the life of `slot` at `frame` —

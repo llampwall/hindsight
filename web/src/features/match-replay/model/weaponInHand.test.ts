@@ -61,6 +61,20 @@ describe('carriedObjectAt', () => {
   })
 })
 
+describe('weaponInHand asked again', () => {
+  it('keeps one answer per player and document for the film frame, and reads a new frame anew', () => {
+    const doc = ctfDoc()
+    const other = ctfDoc({ loadouts: [{ t: 10, slot: 512, w: ['0xCCCC', '0xBBBB'] }] })
+    const first = weaponInHand(doc, 512, 15)
+    expect(first?.id).toBe('0xAAAA')
+    expect(weaponInHand(doc, 513, 15)).toBeNull()
+    expect(weaponInHand(doc, 512, 15.7)).toBe(first)
+    expect(weaponInHand(other, 512, 15)?.id).toBe('0xCCCC')
+    expect(weaponInHand(doc, 512, 30)).toBeNull()
+    expect(weaponInHand(doc, 512, 15)?.id).toBe('0xAAAA')
+  })
+})
+
 describe('the flag in hand', () => {
   it('replaces the weapon while it is carried, and gives it back after', () => {
     const doc = ctfDoc()
