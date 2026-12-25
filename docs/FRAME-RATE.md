@@ -1676,6 +1676,10 @@ Adding shows what more would cost; that taking away saves as much is INFERRED. I
 
 Where the drawn pieces are (97 pictures, a mean of 7,060): the map's depth copies 2,156, its repeated meshes' lit surfaces 2,027, their wall backs 1,994, see-through ones 599, the rest 285. **The same 2,000 pieces go three times.**
 
+**Tried, not worth it: the depth copy and the wall back of a repeated mesh in one double-sided draw** (2026-12-25, 11:49 AM, switched live in 20 batches, four windows each in turns). It draws 5,900 pieces for 8,050 and 16 draws fewer, and the card's timer goes from
+14.3, 14.4, 14.4, 14.8 ms to 14.3, 14.2, 14.3, 14.3, the rate from 59 to 60 a second. The shared draw has to be pushed back in depth like the backs, so the lit surface writes its depth again and the copy writes color, which may be where the rest goes (INFERRED).
+The picture changes too: 40 to 46 dB against the usual one in six paused views, where the usual one twice gives 64 dB to identical.
+
 One picture's 7.3 million triangles at 33 s: map depth pass 1.2 and wall backs 1.1 (33 and 16 batches), grass and plants in the depth pass 0.9, one batch of repeated map meshes 0.65, terrain 0.52, players'
 and guns' shadows 0.72, two grass kinds 0.7.
 
