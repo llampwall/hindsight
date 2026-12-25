@@ -62,7 +62,7 @@ export function drawStamp(): number {
  * The skeleton updates (`Skeleton.update`): all of them, those the stamp spared, and the last drawn
  * frame's. Published on `window.__it3dSkinning` (read it live: `lastUpdates` per frame).
  */
-export const skinning = { updates: 0, skipped: 0, frames: 0, lastUpdates: 0, lastSkipped: 0, rigBones: 0 }
+export const skinning = { updates: 0, plain: 0, skipped: 0, frames: 0, lastUpdates: 0, lastSkipped: 0, rigBones: 0 }
 
 /**
  * THE SKELETONS, UPDATED ONCE PER DRAWN FRAME. three r170 recomputes a skeleton's bone matrices and
@@ -88,9 +88,52 @@ proto.update = function (this: Stamped) {
     this[UPDATED] = stamp
   }
   skinning.updates++
-  threeUpdate.call(this)
+  if (skinPlain(this)) skinning.plain++
+  else threeUpdate.call(this)
 }
-if (typeof window !== 'undefined') (window as unknown as { __it3dSkinning?: typeof skinning }).__it3dSkinning = skinning
+
+/** A skeleton's matrices side by side: its bones' own numbers, one hop away, and its inverses in one run of 12 a bone. */
+interface PlainSkin { bones: readonly THREE.Bone[]; inverses: readonly THREE.Matrix4[]; worlds: ArrayLike<number>[]; inverse: Float64Array | null }
+const PLAIN = Symbol('it3dPlainSkin')
+/** plainOf: null inverses where one is not a plain placement (its last row not 0, 0, 0, 1): three's own arithmetic then. */
+function plainOf(s: THREE.Skeleton): PlainSkin {
+  const n = s.bones.length, inverse = new Float64Array(12 * n)
+  let plain = s.boneInverses.length === n
+  for (let i = 0; i < n && plain; i++) {
+    const e = s.boneInverses[i].elements
+    if (!s.bones[i] || e[3] !== 0 || e[7] !== 0 || e[11] !== 0 || e[15] !== 1) plain = false
+    else for (let c = 0; c < 4; c++) for (let r = 0; r < 3; r++) inverse[12 * i + 3 * c + r] = e[4 * c + r]
+  }
+  return { bones: s.bones, inverses: s.boneInverses, worlds: plain ? s.bones.map((b) => b.matrixWorld.elements) : [], inverse: plain ? inverse : null }
+}
+
+/**
+ * skinPlain is three's `Skeleton.update` for placements, whose last row is 0, 0, 0, 1: the same sums in the same order
+ * without the terms that are always 0, over arrays in a row in place of 240 small objects. Six tenths of the time in the
+ * bench with a cold cache (scripts/bone-bench.mjs), the same numbers. False: this skeleton is three's to do.
+ */
+export function skinPlain(s: THREE.Skeleton): boolean {
+  const kept = s as THREE.Skeleton & { [PLAIN]?: PlainSkin }
+  let p = kept[PLAIN]
+  if (p === undefined || p.bones !== s.bones || p.inverses !== s.boneInverses || p.bones.length !== s.bones.length) p = kept[PLAIN] = plainOf(s)
+  const inv = p.inverse
+  if (inv === null) return false
+  const worlds = p.worlds, out = s.boneMatrices
+  for (let i = 0, n = worlds.length, b = 0, o = 0; i < n; i++, b += 12, o += 16) {
+    const e = worlds[i]
+    const a0 = e[0], a1 = e[1], a2 = e[2], a4 = e[4], a5 = e[5], a6 = e[6], a8 = e[8], a9 = e[9], a10 = e[10]
+    let x = inv[b], y = inv[b + 1], z = inv[b + 2]
+    out[o] = a0 * x + a4 * y + a8 * z; out[o + 1] = a1 * x + a5 * y + a9 * z; out[o + 2] = a2 * x + a6 * y + a10 * z; out[o + 3] = 0
+    x = inv[b + 3]; y = inv[b + 4]; z = inv[b + 5]
+    out[o + 4] = a0 * x + a4 * y + a8 * z; out[o + 5] = a1 * x + a5 * y + a9 * z; out[o + 6] = a2 * x + a6 * y + a10 * z; out[o + 7] = 0
+    x = inv[b + 6]; y = inv[b + 7]; z = inv[b + 8]
+    out[o + 8] = a0 * x + a4 * y + a8 * z; out[o + 9] = a1 * x + a5 * y + a9 * z; out[o + 10] = a2 * x + a6 * y + a10 * z; out[o + 11] = 0
+    x = inv[b + 9]; y = inv[b + 10]; z = inv[b + 11]
+    out[o + 12] = a0 * x + a4 * y + a8 * z + e[12]; out[o + 13] = a1 * x + a5 * y + a9 * z + e[13]; out[o + 14] = a2 * x + a6 * y + a10 * z + e[14]; out[o + 15] = 1
+  }
+  if (s.boneTexture !== null) s.boneTexture.needsUpdate = true
+  return true
+}if (typeof window !== 'undefined') (window as unknown as { __it3dSkinning?: typeof skinning }).__it3dSkinning = skinning
 
 /**
  * updateVisibleMatrices is three's `updateMatrixWorld` that does not descend into a hidden object,

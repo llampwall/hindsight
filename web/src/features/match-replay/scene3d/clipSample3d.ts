@@ -75,6 +75,7 @@ export class ClipRig {
       if (o instanceof THREE.Bone && !this.byName.has(o.name)) this.byName.set(o.name, o)
     })
     this._bones = clips.bones().flatMap((n) => this.byName.get(n) ?? [])
+    this.drives(this._bones)
     const n = this._bones.length
     this.restQ = new Float32Array(4 * n)
     this.restT = new Float32Array(3 * n)
@@ -91,6 +92,14 @@ export class ClipRig {
       const clip = clips.get(name) as SpartanClip
       this.bindings.set(clip, this.bind(clip))
     }
+  }
+
+  /**
+   * drives: three works a bone's Euler angles out again at every write of its quaternion (a matrix, an
+   * arcsine, two arctangents). Nobody reads those of a bone a clip drives: they stay at rest from here on.
+   */
+  private drives(bones: readonly THREE.Bone[]): void {
+    for (const b of bones) b.quaternion._onChange(() => {})
   }
 
   /** bind: the clip's tracks' bone indices (-1 when the bone is absent from the copy). */
@@ -121,6 +130,7 @@ export class ClipRig {
 
   /** grow: the per-bone buffers grown to cover `fresh` (their rest captured from the current pose). */
   private grow(fresh: THREE.Bone[]): void {
+    this.drives(fresh)
     const n0 = this._bones.length - fresh.length
     const n = this._bones.length
     const restQ = new Float32Array(4 * n)
