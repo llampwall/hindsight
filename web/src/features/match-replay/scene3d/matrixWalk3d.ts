@@ -133,7 +133,8 @@ export function skinPlain(s: THREE.Skeleton): boolean {
   }
   if (s.boneTexture !== null) s.boneTexture.needsUpdate = true
   return true
-}if (typeof window !== 'undefined') (window as unknown as { __it3dSkinning?: typeof skinning }).__it3dSkinning = skinning
+}
+if (typeof window !== 'undefined') (window as unknown as { __it3dSkinning?: typeof skinning }).__it3dSkinning = skinning
 
 /**
  * updateVisibleMatrices is three's `updateMatrixWorld` that does not descend into a hidden object,
