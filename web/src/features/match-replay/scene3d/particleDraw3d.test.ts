@@ -348,7 +348,9 @@ describe('materialOf: the traced recipes (Library 0facd51)', () => {
     expect(m?.uniforms.uPlasmaFade.value.toArray()).toEqual([expect.closeTo(1, 6), 0, 1, 0])
     expect(m?.uniforms.uWaterDepth).toBe(sharedWaterSnapshot().uniforms.uWaterDepth)
     expect(depthFadeRangeOf('4391da18', { DepthFadeRange: [0.2] }, { sizeScale: 1, effectScale: 0.5 })).toBeCloseTo(0.1, 6)
-    expect(depthFadeRangeOf('e478aa64', { DepthFadeRange: [0.8] }, { sizeScale: 2 })).toBeCloseTo(0.8, 6)
+    // Every sprite-core listing divides by the same product (e478aa64 1e0b2286 L716); the plasma program keeps the bare range.
+    expect(depthFadeRangeOf('e478aa64', { DepthFadeRange: [0.8] }, { sizeScale: 2 })).toBeCloseTo(1.6, 6)
+    expect(depthFadeRangeOf('7094f70e', { DepthFadeRange: [0.8] }, { sizeScale: 2 })).toBeCloseTo(0.8, 6)
     // DepthFadeAsVCoord forces its fade to 1, as e478aa64's.
     sphere.render.constants = { DepthFadeRange: [0.5], DepthFadeAsVCoord: [1] }
     expect(materialOf(sphere, files, 'facing')?.defines.COLOR_DEPTH_FADE).toBeUndefined()

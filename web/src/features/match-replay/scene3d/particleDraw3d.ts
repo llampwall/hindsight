@@ -1863,14 +1863,16 @@ export const DERIVED_SPRITE_SHADER = '4391da18'
 const COLOR_DEPTH_FADE_SHADERS: ReadonlySet<string> = new Set([FLAME_SHADER, SPRITE_SHADER, PARTICLE_MODEL_SHADER, DERIVED_SPRITE_SHADER])
 
 /**
- * depthFadeRangeOf: the depth fade's range (uPlasmaFade.x) for system `s`: DepthFadeRange, times the
- * system's sizeScale (effect scale x system +0x3c, cameraOffsetOf's product) for the shaders whose
- * listing scales it (DERIVED_SPRITE_SHADER). The others keep the bare range their listings were
- * read with.
+ * depthFadeRangeOf: the depth fade's range (uPlasmaFade.x) for system `s`: DepthFadeRange times the
+ * system's sizeScale (effect scale x system +0x3c, cameraOffsetOf's product), as every
+ * COLOR_DEPTH_FADE_SHADERS listing divides by it (cbParticleRenderConstants.sizeScale x
+ * DepthFadeRange, CONFIRMED with libtool dxslice -from cb:DepthFadeRange: e478aa64 1e0b2286 L716,
+ * c8fefad4 98683624 L777, e2ec040c f3b6d27e L781, 4391da18 41a9bb4d L725). Other shaders (the plasma
+ * program, not read for it) keep the bare range.
  */
 export function depthFadeRangeOf(shader: string | undefined, c: Record<string, number[]>, s: Pick<IdleSystem, 'sizeScale' | 'effectScale'>): number {
   const range = num(c, 'DepthFadeRange')
-  if (shader !== DERIVED_SPRITE_SHADER) return range
+  if (shader === undefined || !COLOR_DEPTH_FADE_SHADERS.has(shader)) return range
   const k = s.sizeScale
   return range * (typeof k === 'number' && Number.isFinite(k) && k > 0 ? k : 1) * effectScaleOf(s)
 }
