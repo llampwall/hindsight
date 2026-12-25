@@ -142,6 +142,18 @@ export const FLAG_CAPTURED_GATE = '35c56392'
 /** FLAG_CAPTURE_EFFECT_SECONDS: `CONFIG.flagCaptureEffectLoopTime` (CONFIRMED, modectf.lua). */
 export const FLAG_CAPTURE_EFFECT_SECONDS = 2.5
 
+/**
+ * playsFromGateStart: whether a placement's systems run their loops from its gate's start (true for
+ * every function-gated attachment) instead of a seeded phase. Each time the gate's function turns
+ * on, the attachment update creates a new looping effect from event 0 (CONFIRMED in the exe,
+ * infinite-library forge-objects.md "Non-looping attachments", gate 0x1405fbbc4, creator
+ * 0x140898b9c with the loop request): the Delivery Plate's 53467df6 on `flag_captured` and the flag
+ * spawn's 8e0fadad on `flag_missing` alike, looping in their own tags or not.
+ */
+export function playsFromGateStart(p: Pick<Placement, 'gate'>): boolean {
+  return !!p.gate
+}
+
 /** The statistic name `doc.objectives` publishes for a flag capture (`match_objective_stats`). */
 export const FLAG_CAPTURE_STAT = 'flag_captures'
 
@@ -1332,6 +1344,11 @@ export class LevelEffects3dLayer implements ActionLayer3d {
           pAge = Math.max(0, (frame - away) / fps)
           ink = flagBannerInk(this.ctx.inputs(), p.flag!.team, this.ctx.ink)
         }
+        // Each time a gate turns on, a new looping effect starts from event 0 (`playsFromGateStart`).
+        // So every system of a gated placement runs its loops from the gate's start, `pAge`
+        // (simulateSystem's and the GPU play's `fromStart`), not from a seeded phase as if it had
+        // always been on: at a capture's frame each column system of the plate is at age 0.
+        const gateStart = playsFromGateStart(p)
         const trigger = p.pad || p.gate ? null : (this.triggers?.[i] ?? null)
         if (!placementPlays(p, trigger)) continue
         const once = trigger && motion ? lastMoveStart(trigger, motion.clipAt(trigger.info, age), age) : null
@@ -1407,7 +1424,7 @@ export class LevelEffects3dLayer implements ActionLayer3d {
             if (turn === undefined) this.turns.set(s, (turn = emitterTurn(s)))
             const local = turn ? emitterFrame(base, turn, this.emitterLocal) : null
             const frame = local ? this.emitterWorld.multiplyMatrices(rootMatrix, local) : baseWorld
-            this.gpu.play(gpu, frame, inverse, pAge, sysSeed, cameraInput(fx, distance, s), sysOnce)
+            this.gpu.play(gpu, frame, inverse, pAge, sysSeed, cameraInput(fx, distance, s), sysOnce, gateStart)
             if (debug) this.noteDebug(i, p.effect, j, s, 'gpu', null, null, gpu, frame, camera, distance, fx)
             continue
           }
@@ -1433,7 +1450,7 @@ export class LevelEffects3dLayer implements ActionLayer3d {
           if (turn === undefined) this.turns.set(s, (turn = emitterTurn(s)))
           const local = turn ? emitterFrame(base, turn, this.emitterLocal) : null
           const toFrame = local ? worldToEmitter(local, this.toFrame) : ownAnchors ? worldToEmitter(base, this.markerToFrame) : toEmitter[i]
-          simulateSystem(s, pAge, sysSeed, j, { scaleA: 1, scaleB: 1, cameraDistance: cameraInput(fx, distance, s), worldToEmitter: toFrame, colorOverrides: p.colorOverrides }, this.particles, sysOnce)
+          simulateSystem(s, pAge, sysSeed, j, { scaleA: 1, scaleB: 1, cameraDistance: cameraInput(fx, distance, s), worldToEmitter: toFrame, colorOverrides: p.colorOverrides }, this.particles, sysOnce, gateStart)
           // A flag spawn's absence effect takes its flag's team ink, the rule the flag's own idle
           // effects use (`weaponIdleEffects3d`: particle color times the cloth's ink).
           if (ink) for (const q of this.particles) { q.r *= ink.r; q.g *= ink.g; q.b *= ink.b }

@@ -213,19 +213,20 @@ export class Prt3GpuPools {
    * play adds one placement's play of `pool` this frame: `frame` its emitter frame in world space,
    * `rootInv` the pools' root inverse, `t` the film time (seconds), `seed` the placement's seed,
    * `cam` its camera distance input, `once` a one-shot play's start (seconds on t's clock,
-   * simulateSystem's `once`; null: the loop). Returns false when the play draws nothing (before its
-   * start, a one-shot past its end, or the pool full).
+   * simulateSystem's `once`; null: the loop), `fromStart` a loop whose `t` is the seconds since it
+   * was made (simulateSystem's `fromStart`: loop 0 at 0, unshifted, none before it). Returns false
+   * when the play draws nothing (before its start, a one-shot past its end, or the pool full).
    */
-  play(pool: Prt3GpuPool, frame: THREE.Matrix4, rootInv: THREE.Matrix4, t: number, seed: number, cam: number, once: number | null = null): boolean {
+  play(pool: Prt3GpuPool, frame: THREE.Matrix4, rootInv: THREE.Matrix4, t: number, seed: number, cam: number, once: number | null = null, fromStart = false): boolean {
     if (pool.n >= pool.capacity) return false
-    const f = prt3Frame(pool.pack, t, seed, pool.rank, { scaleA: 1, scaleB: 1, cameraDistance: cam }, once)
+    const f = prt3Frame(pool.pack, t, seed, pool.rank, { scaleA: 1, scaleB: 1, cameraDistance: cam }, once, fromStart)
     if (!f) return false
     const o = pool.n++ * PRT3_PLAY_W * 4
     const d = pool.data
     d.set(SCRATCH.copy(rootInv).multiply(frame).elements, o)
     const sr = f.seedRank >>> 0
     d[o + 16] = f.loop; d[o + 17] = f.tau0; d[o + 18] = t; d[o + 19] = cam
-    d[o + 20] = sr >>> 16; d[o + 21] = sr & 0xffff; d[o + 22] = frame.getMaxScaleOnAxis(); d[o + 23] = f.once ? 1 : 0
+    d[o + 20] = sr >>> 16; d[o + 21] = sr & 0xffff; d[o + 22] = frame.getMaxScaleOnAxis(); d[o + 23] = f.once ? 1 : f.fromStart ? -1 : 0
     return true
   }
 

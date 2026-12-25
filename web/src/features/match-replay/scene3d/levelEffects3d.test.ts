@@ -23,7 +23,10 @@ import {
   systemReach,
   triggerOf,
   worldToEmitter,
+  FLAG_CAPTURED_GATE,
+  playsFromGateStart,
 } from './levelEffects3d'
+import { packPrt3, prt3Frame, prt3GpuMirror, prt3Instances } from './prt3Gpu3d'
 import type { MotionInfo, MotionTrigger } from './mapMotion3d'
 import type { PadSpot } from './pickups3d'
 import {
@@ -101,6 +104,71 @@ describe('level effect culling bounds', () => {
   it('never culls a system whose position follows the game time', () => {
     const s = busySystem({ ...BUSY, velocity: { ...BUSY.velocity, input: IN_GAME_TIME } })
     expect(systemReach(s, Math.SQRT2)).toBe(Infinity)
+  })
+})
+
+describe('a gated placement plays from its gate\'s start', () => {
+  // The Flag Delivery Plate's capture effect 53467df6, its big column (systems 0, 1 and 4): one
+  // particle a loop (startingCount 1, emissionRate 0), lifespans 0.85, 1 and 0.85 s, on event 0
+  // of 1 s. The effect does not loop in its own tag (forceLooping false, loopStartEvent -1), but the
+  // attachment update creates it with the loop request, so it reruns event 0 while `flag_captured`
+  // is on (2.5 s): from the capture at 0, 1 and 2 s (forge-objects.md "Non-looping attachments").
+  const constant = (v: number): ParticleFunction => ({ input: 0, rangeInput: 0, type: FN_CONSTANT, min: v, max: v })
+  const column = (life: number): IdleSystem => ({
+    location: '00000000', event: 0, eventFlags: 0, eventDuration: [1, 1], coordinateSystem: 0, cameraMode: 0, flags: 0, sizeScale: 1,
+    emitter: { flags: 0, appearance: 0, particleFlags: 0, shape: 0, axisScale: [1, 1, 1], direction: [1, 0, 0], startingInterpolant: [0, 0, 0], billboard: 2, properties: {
+      startingCount: constant(1), emissionRate: constant(0), lifespan: constant(life), velocity: constant(0.1), size: constant(1),
+    } },
+    render: { appearance: 0, blendMode: 0, shader: '', textures: [], constants: {} },
+    particle: 'column',
+  })
+  const columns: [number, IdleSystem][] = [[0, column(0.85)], [1, column(1)], [4, column(0.85)]]
+  const on = { scaleA: 1, scaleB: 1, cameraDistance: 0 }
+  const blank = (): LiveParticle => ({
+    x: 0, y: 0, z: 0, dir: [0, 0, 0], size: 0, scaleX: 0, scaleY: 0, aspect: 0, angle: 0, r: 0, g: 0, b: 0, alpha: 0,
+    alphaRaw: 0, alphaBlack: 0, alphaWhite: 0, palette: 0, frame: 0, age: 0, rand0: 0, rand1: 0, mirror: 0,
+  })
+  const gpuAges = (s: IdleSystem, rank: number, t: number, seed: number): number[] => {
+    const pack = packPrt3(s, rank)
+    const f = prt3Frame(pack, t, seed, rank, on, null, true)
+    if (!f) return []
+    const ages: number[] = []
+    for (let i = 0; i < prt3Instances(pack); i++) {
+      const o = blank()
+      if (prt3GpuMirror(pack, f, i, o)) ages.push(o.age)
+    }
+    return ages
+  }
+
+  it('covers both gated kinds and no ungated placement', () => {
+    expect(playsFromGateStart({ gate: FLAG_CAPTURED_GATE })).toBe(true)
+    expect(playsFromGateStart({ gate: 'bd8059b5' })).toBe(true) // the flag spawn's flag_missing
+    expect(playsFromGateStart({})).toBe(false)
+  })
+
+  it('at the capture\'s frame every column system is at age 0, none born later, none already aged', () => {
+    // The seed is the placement index (levelEffects3d's `seed` for a placement with no trigger).
+    for (let seed = 0; seed < 24; seed++) {
+      for (const [rank, s] of columns) {
+        const first = simulateSystem(s, 0, seed, rank, on, [], null, true)
+        expect(first.map((p) => p.age)).toEqual([0])
+        expect(gpuAges(s, rank, 0, seed)).toEqual([0])
+        const life = s.emitter.properties.lifespan!.min
+        for (let f = 0; f <= 150; f++) {
+          const t = f / 60
+          // Born only at the loop starts 0, 1, 2 s after the capture: one particle of age t mod 1
+          // while it lives, every system on that one clock.
+          const into = t - Math.floor(t)
+          const want = into < life ? [into] : []
+          const cpu = simulateSystem(s, t, seed, rank, on, [], null, true).map((p) => p.age)
+          expect(cpu.length).toBe(want.length)
+          for (let k = 0; k < want.length; k++) expect(cpu[k]).toBeCloseTo(want[k], 9)
+          const gpu = gpuAges(s, rank, t, seed)
+          expect(gpu.length).toBe(want.length)
+          for (let k = 0; k < want.length; k++) expect(gpu[k]).toBeCloseTo(want[k], 6)
+        }
+      }
+    }
   })
 })
 
