@@ -52,6 +52,12 @@ export interface SpartanClip {
   /** The direction of a cycle's travel (x, z of the model frame, unit vector), [0, 0] in place. */
   dir: readonly [number, number]
   tracks: ClipTrack[]
+  /**
+   * The left hand's IK weight per frame, when the clip sets `animation_event_function_left_hand_ik`
+   * (the extras' `leftHandIk`, `internal/mapmesh/spartan_hand_ik.go`); absent: the default 1.0
+   * (`leftHandIk3d`).
+   */
+  leftHandIk?: Float32Array
 }
 
 export class SpartanClips {
@@ -119,7 +125,10 @@ export function clipsOf(
     }
     const frameRate = extras?.frameRate && extras.frameRate > 0 ? extras.frameRate : CLIP_FPS
     const travel = travelOf(extras?.rootMotion ?? [])
+    const ik = extras?.leftHandIk
+    const leftHandIk = Array.isArray(ik) && ik.length > 0 && ik.every((v) => typeof v === 'number' && Number.isFinite(v)) ? Float32Array.from(ik) : undefined
     out.push({
+      ...(leftHandIk ? { leftHandIk } : {}),
       name: a.name,
       frames,
       frameRate,
@@ -138,6 +147,7 @@ interface AnimationExtras {
   frameCount?: number
   frameRate?: number
   rootMotion?: readonly (readonly number[])[]
+  leftHandIk?: readonly unknown[]
 }
 
 /** Below this (u per cycle), a clip is in place: its steps don't scale to distance. */

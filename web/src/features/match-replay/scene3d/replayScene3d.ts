@@ -4073,7 +4073,7 @@ export class ReplayScene3d implements Replay3DExportSource {
         const weaponModel = weaponKey ? this.playerWeapon(p.xuid, weaponKey, heldWeapon?.model ?? null) : null
         if (weaponModel && weaponKey && this.armory) void this.armory.paintWeapon(p.xuid, weaponKey, weaponModel)
         const weaponCoat = weaponModel && weaponKey ? (this.armory?.weaponCoat(p.xuid, weaponKey, weaponModel) ?? null) : null
-        showWeapon(a, heldWeapon, weaponModel, firstPerson ? viewGripOf(heldWeapon?.key ?? null) : null, weaponCoat, false, this.charms?.charmFor(p.xuid, weaponKey) ?? null)
+        showWeapon(a, heldWeapon, weaponModel, firstPerson ? viewGripOf(heldWeapon?.key ?? null) : null, weaponCoat, false, this.charms?.charmFor(p.xuid, weaponKey) ?? null, weaponKey ? this.weaponModels?.leftHandIk?.(weaponKey) ?? null : null, mix)
         showBodyFx(a, fx)
         this.showCarried(p.xuid, a, held.slot, atFrame, firstPerson, fx?.equip.camo ?? 0)
         if (fx && !firstPerson) this.post.outline.add(a.group, fx) // team outline: every visible player, self excepted in first person
@@ -4142,7 +4142,7 @@ export class ReplayScene3d implements Replay3DExportSource {
       const weaponModel = weaponKey ? this.playerWeapon(p.xuid, weaponKey, held?.model ?? null) : null
       if (weaponModel && weaponKey && this.armory) void this.armory.paintWeapon(p.xuid, weaponKey, weaponModel)
       const weaponCoat = weaponModel && weaponKey ? (this.armory?.weaponCoat(p.xuid, weaponKey, weaponModel) ?? null) : null
-      showWeapon(a, held, weaponModel, firstPerson && !rigVisible ? viewGripOf(held?.key ?? null) : null, weaponCoat, rigVisible, this.charms?.charmFor(p.xuid, weaponKey) ?? null)
+      showWeapon(a, held, weaponModel, firstPerson && !rigVisible ? viewGripOf(held?.key ?? null) : null, weaponCoat, rigVisible, this.charms?.charmFor(p.xuid, weaponKey) ?? null, weaponKey ? this.weaponModels?.leftHandIk?.(weaponKey) ?? null : null, pose.mix)
       showBodyFx(a, fx)
       this.showCarried(p.xuid, a, s?.slot ?? null, f, firstPerson, fx?.equip.camo ?? 0)
       if (drawRecorder.on && s) this.recordBodyDraws(s.slot, f, held && (weaponModel || rigVisible) ? held.key : null, fx, firstPerson)
