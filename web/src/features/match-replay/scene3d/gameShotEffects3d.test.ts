@@ -946,6 +946,24 @@ describe('GameShotEffects', () => {
     fx.dispose()
   })
 
+  it('draws a firing effect\'s first-person-only system squished like the rig, its third-person one unsquished (oddball-fp-depth.md 1.2-1.4)', async () => {
+    // The BR75's effe 54e44bf4: first-person systems at primary_trigger and the brake ports, third-person ones apart.
+    const root = new THREE.Group()
+    const ctx = { root, weaponLibrary: () => '/api/weapons', cameraPosition: (out: THREE.Vector3) => out.set(0, 0, 0) } as unknown as ActionContext
+    const firing: ShotEffect = {
+      effect: '54e44bf4', cameraRange: [0, 0], deathDelay: 0.1,
+      systems: [system('fpFlame', 'ee18be86', 0.1, 0.07, { cameraMode: CAMERA_FIRST_PERSON }, 2), system('tpFlame', 'ee18be86', 0.05, 0.07, { cameraMode: CAMERA_THIRD_PERSON }, 2)],
+    }
+    const br75: WeaponShot = { ...SHOCK, firing: '54e44bf4', flight: [], impact: '' }
+    const fx = new GameShotEffects(ctx, () => Promise.resolve<unknown>({ shot_effects: { weapons: { '2b1824d5': br75 }, effects: { '54e44bf4': firing } } }))
+    await fx.prepareShots(['2b1824d5'])
+    const material = (name: string) => (root.children.find((c) => c.name === `game-shot-effect:${name}`) as THREE.InstancedMesh).material as THREE.ShaderMaterial
+    expect(material('fpFlame').defines.FIRST_PERSON_SQUISH).toBe('')
+    expect(material('fpFlame').vertexShader).toContain('gl_Position.z = 0.85 * gl_Position.z - 0.15 * gl_Position.w;')
+    expect(material('tpFlame').defines.FIRST_PERSON_SQUISH).toBeUndefined()
+    fx.dispose()
+  })
+
   it('prepareGrenades makes a grenade\'s detonation pools, not a first-person system (a grenade draws third person)', async () => {
     const root = new THREE.Group()
     const ctx = { root, weaponLibrary: () => '/api/weapons', cameraPosition: (out: THREE.Vector3) => out.set(0, 0, 0) } as unknown as ActionContext

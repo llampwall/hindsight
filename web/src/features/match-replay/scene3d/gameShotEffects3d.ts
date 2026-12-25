@@ -1396,7 +1396,14 @@ export class GameShotEffects {
     // (MESH_LOCAL) was fitted to the Energy Sword's idle plasma and stays with the idle pools. 19
     // shot systems are style 10: muzzle effects 57d43f00, aeb2f380, 798e1510, 4c94fd24 and the
     // translocator anchor 6f791d23 (its disk 5b759074 among them); no grenade effect. NOT SEEN LIVE.
-    }, true, meshAxisRule('shot'))
+    // firstPersonSquish: a first-person-only system (camera mode 1) draws only for the viewer's own
+    // instance (`systemShown`: the firing effect on the first-person rig, an effect on the followed
+    // player's own body), so its pool is a first-person pool, depth-tested squished like the rig
+    // (`firstPersonPool`, infinite-library oddball-fp-depth.md 1.2-1.4). Unsquished, every muzzle
+    // flame pixel in front of the barrel lost the depth test to the rig drawn at 0.85 of its depth:
+    // the BR75's and MA40's first-person flames (effe 54e44bf4 systems 0 and 1, at primary_trigger and
+    // the brake ports 4372ce4c) sit on the barrel's own silhouette.
+    }, true, meshAxisRule('shot'), true)
     // The lit generators (GEN_LIT_SHADERS: the Frag's surface debris 62830502) read the same light.
     this.gens = new GeneratorPools(ctx.root, debug ? 'game-shot-generator' : 'game-grenade-generator', ctx.particleCast ?? null, true, false, {
       sun: () => ctx.sunLight?.() ?? null,
