@@ -32,6 +32,7 @@ import { appPhrase, appWords, argWord, launchArgs, launchData, makeHome, openApp
 import { appsOf, readProcesses } from './theater/procs.mjs'
 import { hooksCheckJs, missingHookLine, ON_THREAD_JS, onThreadLine } from './theater/hooksLib.mjs'
 import { clipPlan, eventAtOf, eventFrame, nowAtOf } from './theater/clipLib.mjs'
+import { KEEP_ENV, withLookKept } from './theater/keepLook.mjs'
 import { applyJs, BACKUP, backupFile, openSettings, restoreDiff, restoreJs, restoreLine, restoreSource, SETTINGS_JS, settingsGate, settingsLine, settingsProblems } from './theater/defaultsLib.mjs'
 import { LINKS_EXPR, SLOW_FIRST_DRAW_MS, firstDrawLine, GEN_LINK_EXPR, genLinkLine, PROGRAM_LINK_EXPR, programLinkLine, lateNote as lateNoteOf, soundNote as soundNoteOf } from './theater/notes.mjs'
 import { validatePriority, priorityConstant, priorityClassName, descendantPids, priorityReportLine, parsePidPpidNameRows, findHostPid, isBusy } from './priorityLib.mjs'
@@ -443,6 +444,15 @@ function sheet(dir, out, first = 0, step = 0, at = null) {
     const childArgs = [...raw.slice(0, wi), ...raw.slice(wi + 2)]
     process.exit(await withLayers({ port, page: pageOpt, spec: withOpt, repoRoot: path.resolve(here, '..'), run: () => new Promise((resolve) => {
       const child = spawn(process.execPath, [fileURLToPath(import.meta.url), ...childArgs], { windowsHide: true, stdio: 'inherit' })
+      child.on('close', (code) => resolve(code ?? 1))
+    }) }))
+  }
+  // compare changes the look for its picture (the comparison settings: the player's own at 1080p and
+  // the reference's fov): it runs as a child, and what it changed is put back here, in a finally
+  // (keepLook.mjs: the settings mode, the stored settings, every layer, read back in one line).
+  if (entry.name === 'compare' && !listOpt && !process.env[KEEP_ENV]) {
+    process.exit(await withLookKept({ name: entry.name, port, page: pageOpt, repoRoot: path.resolve(here, '..'), run: () => new Promise((resolve) => {
+      const child = spawn(process.execPath, [fileURLToPath(import.meta.url), ...process.argv.slice(2)], { windowsHide: true, stdio: 'inherit', env: { ...process.env, [KEEP_ENV]: '1' } })
       child.on('close', (code) => resolve(code ?? 1))
     }) }))
   }
