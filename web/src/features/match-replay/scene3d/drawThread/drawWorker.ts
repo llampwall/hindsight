@@ -222,7 +222,7 @@ class DrawThread {  private readonly canvas: HTMLCanvasElement
   private readonly placeAhead = () => {
     const { scene } = this
     // A one-picture census is armed in the first half and put away in the second: its picture is drawn whole.
-    if (window.__it3dDrawCensus || window.__it3dMultiDrawCensus || window.__it3dDrawCapture) return
+    if (window.__it3dDrawCensus === true || window.__it3dMultiDrawCensus === true || window.__it3dDrawCapture) return
     if (!scene || !this.ready || this.ahead || !this.film.running || (this.view.mode !== 'fp' && this.view.mode !== 'tp')) return
     const start = performance.now()
     const film = this.film.read(absoluteNow() + this.signals.spare(start, this.placing), this.doc.frameCount - 1)
