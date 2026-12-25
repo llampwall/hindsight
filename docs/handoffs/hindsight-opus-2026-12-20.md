@@ -1,5 +1,8 @@
 # Handoff: hindsight-opus, frame-rate lead, 2026-12-20
 
+> **Superseded 2026-12-25.** The work was resumed on 2026-12-22. Open items are in [TODO.md](../TODO.md); the current numbers are in
+> [FRAME-RATE.md](../FRAME-RATE.md) sections 15 and 16.
+
 > **PAUSED, end of Round 6 (2026-12-20, about 11:10 Pacific).** Jordan paused the frame-rate effort and moved
 > to feature work (relayed by Codex). **This block supersedes everything below:** the restart point, section 4's
 > steps, and every "next". Nothing runs until Jordan resumes it.
