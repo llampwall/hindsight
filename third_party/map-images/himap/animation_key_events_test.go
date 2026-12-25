@@ -4,10 +4,10 @@ package himap
 
 import "testing"
 
-// TestDecodeKeyEvents: the 4-byte member +0x10 records (type u16, frame u16) of the CTF flag's draw
+// TestKeyEventsDecode: the 4-byte member +0x10 records (type u16, frame u16) of the CTF flag's draw
 // `relaxed/any/any/any/ready_initial` (jmad 34bf179a [48]: allow_sprint_interrupt on frame 25,
 // allow_interruption on 28, `libtool clipkeys`), written by hand.
-func TestDecodeKeyEvents(t *testing.T) {
+func TestKeyEventsDecode(t *testing.T) {
 	b := []byte{52, 0, 25, 0, 6, 0, 28, 0}
 	got := decodeKeyEvents(b, 2)
 	if len(got) != 2 {

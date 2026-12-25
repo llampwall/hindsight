@@ -240,9 +240,9 @@ func TestDepotDedup(t *testing.T) {
 // readAll reads a whole file (test helper).
 func readAll(path string) ([]byte, error) { return os.ReadFile(path) }
 
-// TestClipEventsInIndex: a clip's frame events reach the index by their enum names, in the clip's
+// TestKeyEventsInIndex: a clip's frame events reach the index by their enum names, in the clip's
 // order, and a clip without any leaves the field out (schema 22).
-func TestClipEventsInIndex(t *testing.T) {
+func TestKeyEventsInIndex(t *testing.T) {
 	got := clipEvents([]himap.ClipKeyEvent{{Type: 52, Frame: 25}, {Type: 6, Frame: 28}})
 	if len(got) != 2 || got[0] != (ClipEvent{Name: "allow_sprint_interrupt", Frame: 25}) || got[1] != (ClipEvent{Name: "allow_interruption", Frame: 28}) {
 		t.Fatalf("events = %+v", got)
