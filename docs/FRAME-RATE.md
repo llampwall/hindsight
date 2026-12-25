@@ -1659,8 +1659,22 @@ The cut pictures draw more, because the hidden-map cull reads a depth nobody dre
 | | 190 | 11.1, 9.4 ms | 8.3, 7.4 ms |
 
 So a cheap depth-only draw costs the card nothing that shows here, and joining the map's depth copies and wall backs into one draw would save it nothing either. Our own thread's script time moved by more than the
-effect between windows (12.6 to 15.7 ms), so this run does not price the calls there. What the fixed 8 ms is stays OPEN. Not tested: the changes of texture, program and values between shaded draws, the passes whose size does not follow
-the screen (the 4096 shadow map), and the card waiting for the graphics process, which its meters may count as busy.
+effect between windows (12.6 to 15.7 ms), so this run does not price the calls there. What the fixed 8 ms is, in parts, is below.
+
+**What does cost the card: the pieces inside the batch draws, and the state changes between lit draws** (2026-12-25, 11:21 to 11:41 AM, in turns). A batch draw carries a list: about 30,000 pieces a picture, of which 7,000 to 8,600 draw something and the rest are
+emptied by the hidden-map cull. "Again" is one triangle for each piece or draw repeated:
+
+| Added at 1920x1080 | Card's timer without | With | Busy x time without | With |
+| --- | --- | --- | --- | --- |
+| 30,800 empty pieces | 13.9, 14.4, 14.3 ms | 14.2, 14.2, 14.5 | 14.6, 14.8, 14.6 | 14.7, 14.9, 14.6 |
+| The 8,200 to 8,800 drawn pieces again | 13.9, 14.4, 14.3 | **16.6, 16.8, 17.1** | 14.6, 14.8, 14.6 | 15.0, 15.9, 16.4 |
+| 125 lit solid draws again, with the textures, programs and values they change | 14.0, 14.6 | **16.1, 15.5** | 14.3, 14.8 | 16.1, 15.4 |
+| The same 125 draws again at once, nothing changed between | 14.0, 14.6 | 14.4, 14.3 | 14.3, 14.8 | 14.4, 14.6 |
+
+At 480x270 the pieces add 0.8 ms to the timer (9.5 to 10.4, means of three) and 0.5 to busy x time. Without the 4096 shadow map's draws busy x time falls by 0.8 ms at both sizes. With no draw issued at all, every bind and value still sent, it is 1.2 to 2.1 ms: the meters' floor.
+Adding shows what more would cost; that taking away saves as much is INFERRED. It does fit step 4 of round 4 above: its runs cut the pieces to a quarter and gained nothing, because the lookup they needed cost 1.8 ms by itself.
+
+Where the drawn pieces are (97 pictures, a mean of 7,060): the map's depth copies 2,156, its repeated meshes' lit surfaces 2,027, their wall backs 1,994, see-through ones 599, the rest 285. **The same 2,000 pieces go three times.**
 
 One picture's 7.3 million triangles at 33 s: map depth pass 1.2 and wall backs 1.1 (33 and 16 batches), grass and plants in the depth pass 0.9, one batch of repeated map meshes 0.65, terrain 0.52, players'
 and guns' shadows 0.72, two grass kinds 0.7.
