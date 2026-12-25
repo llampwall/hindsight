@@ -6,6 +6,7 @@
 // prove its result yet (help and the drill print `no proof yet`); `drill: null` is a NO CASE.
 import fs from 'node:fs'
 import path from 'node:path'
+import { lookIsPageCrop } from '../../lookLib.mjs'
 import { lookDrill, runLookMove } from './lookMove.mjs'
 
 /**
@@ -72,12 +73,15 @@ export default [
       "                                                      row:<player>, plate, followed, timeline, mark:<n>",
       "                                                      or any CSS selector (its first match); exit 7 when it is",
       "                                                      hidden or covered at its center (elementFromPoint), 2 when",
-      "                                                      absent (shot <out.jpg> --crop <selector> is the same path)",
+      "                                                      absent (shot <out.jpg> --crop <selector> is the same path);",
+      "                                                      on any route (Home, the match list, a match): no match needed",
       "  node tools/theater.mjs look hud:<element> --out <file.jpg>   the same crop of a first-person HUD element (callout,",
       "                                                      grenades, equipment, nametag, pickup, medals, killband,",
       "                                                      combo; with the record corner on: weapon, ammo, corner);",
       "                                                      exit 7 unless the view is 1st on a followed player",
     ],
+    // A ui: subject is a page crop (shot --crop's path) on any route: no match and no look hook needed.
+    hooksFree: lookIsPageCrop,
     drill: { needs: "match", run: (ctx) => lookDrill(ctx) },
     run: (ctx, argv) => runLookMove(ctx, argv),
   },

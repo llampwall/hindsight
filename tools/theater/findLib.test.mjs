@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { aliveAt, decodeProgressLine, decodeStartLine, decodeWaits, eventLine, findLines, parseFindArgs, revisionNote, rosterRows, trackPosAt } from './findLib.mjs'
+import { aliveAt, decodeProgressLine, decodeStartLine, decodeWaits, eventLine, findLines, parseFindArgs, revisionNote, rosterRows, takeWait, trackPosAt, waitForAnswer } from './findLib.mjs'
 
 test('events lines: a span names its end and length, a kill its weapon', () => {
   assert.equal(eventLine({ id: 'stance/3', kind: 'stance', type: 'crouch', ms: 10000, facts: { endMs: 14250 }, actor: { gamertag: 'A' } }),
@@ -63,4 +63,36 @@ test('roster: weapons from kills, alive spans from spawns; alive at an instant',
   assert.equal(aliveAt(events, 800).length, 2)
   assert.deepEqual(trackPosAt({ points: [{ t: 0, x: 1, y: 2 }, { t: 10, x: 3, y: 4, z: 5 }] }, 12), { x: 3, y: 4, z: 5 })
   assert.equal(trackPosAt({ points: [{ t: 5, x: 1, y: 2 }] }, 1), null)
+})
+
+test('roster waits on a busy server, says what it waits on every tick, and gives up naming the request and the limit', async () => {
+  const lines = []
+  const log = (l) => lines.push(l)
+  const what = 'GET /api/find?id=<matchId>&limit=1'
+  // Answers after two ticks: the answer comes back, with a waiting line per tick.
+  const slow = await waitForAnswer({ what, limitMs: 200, tickMs: 5, log, ask: () => new Promise((ok) => setTimeout(() => ok({ status: 200, body: { matches: [] } }), 14)) })
+  assert.equal(slow.status, 200)
+  assert.ok(lines.length >= 1 && lines.every((l) => l.startsWith(`waiting on ${what}: `) && / of 0\.20 s$/.test(l)), lines.join(' / '))
+  // A 202 (index rebuilding) is asked again; the second ask answers.
+  lines.length = 0
+  let asks = 0
+  const busy = await waitForAnswer({ what, limitMs: 200, tickMs: 2, log, ask: async () => (++asks === 1 ? { status: 202, body: {} } : { status: 200, body: {} }) })
+  assert.deepEqual([busy.status, asks], [200, 2])
+  assert.match(lines[0], /answered 202 \(the match index is being rebuilt\): asking again/)
+  // Never answers: exit 4 naming the request and the limit.
+  const never = await waitForAnswer({ what, limitMs: 20, tickMs: 5, log: () => {}, ask: () => new Promise(() => {}) })
+  assert.equal(never.code, 4)
+  assert.match(never.error, /^no answer to GET \/api\/find\?id=<matchId>&limit=1 within 0\.02 s .*--wait <s>/)
+  // The ask's own timeout ends the wait the same way; a dead server is exit 5 at once.
+  const timedOut = await waitForAnswer({ what, limitMs: 20, tickMs: 50, log: () => {}, ask: async () => { throw Object.assign(new Error('t'), { name: 'TimeoutError' }) } })
+  assert.equal(timedOut.code, 4)
+  const dead = await waitForAnswer({ what, limitMs: 20, tickMs: 5, log: () => {}, ask: async () => { throw new Error('ECONNREFUSED') } })
+  assert.deepEqual([dead.code, /no app server answers .*ECONNREFUSED/.test(dead.error)], [5, true])
+})
+
+test('roster --wait takes seconds, 90 by default', () => {
+  assert.deepEqual(takeWait(['m1']), { argv: ['m1'], waitS: 90 })
+  assert.deepEqual(takeWait(['m1', '--wait', '30']), { argv: ['m1'], waitS: 30 })
+  assert.match(takeWait(['m1', '--wait', 'x']).error, /--wait takes seconds/)
+  assert.match(takeWait(['m1', '--wait']).error, /not nothing/)
 })

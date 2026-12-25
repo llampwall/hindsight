@@ -35,6 +35,15 @@ export function onThreadLine(move, onThread, brief = false) {
   return `the match draws on its own thread, and ${move} reads the scene on the page. Put it there first: eval "localStorage.setItem('it3d.drawThread', '0'); location.reload()", open the match again, and afterwards eval "localStorage.removeItem('it3d.drawThread')"`
 }
 
+/**
+ * The hooks one run of a move needs: its `needsHooks`, or none when the entry's `hooksFree(argv)`
+ * says this form of the move reads no hook (look's `ui:` page crop, on any route).
+ */
+export function neededHooks(entry, argv) {
+  if (typeof entry?.hooksFree === 'function' && entry.hooksFree(argv ?? [])) return []
+  return entry?.needsHooks ?? []
+}
+
 /** The page expression that answers { miss: [names not on the page], route } in one read. */
 export function hooksCheckJs(names) {
   return `(() => {

@@ -149,3 +149,48 @@ export function trackPosAt(track, frame) {
   }
   return best ? { x: best.x, y: best.y, z: best.z ?? 0 } : null
 }
+
+/** How long roster waits on its find summary by default (s), and how often it says so while it waits (ms). */
+export const ROSTER_WAIT_S = 90
+export const WAIT_TICK_MS = 5000
+
+/** `--wait <s>` out of argv: { argv without it, waitS } or { error }. */
+export function takeWait(argv, defaultS = ROSTER_WAIT_S) {
+  const i = argv.indexOf('--wait')
+  if (i < 0) return { argv: [...argv], waitS: defaultS }
+  const s = Number(argv[i + 1])
+  if (!Number.isFinite(s) || s <= 0) return { error: `--wait takes seconds (a number above 0), not ${argv[i + 1] ?? 'nothing'}` }
+  return { argv: [...argv.slice(0, i), ...argv.slice(i + 2)], waitS: s }
+}
+
+/**
+ * Asks the app server one request and waits for its answer up to `limitMs`, never silently: a line
+ * every `tickMs` names the request and how long it has waited. `ask(msLeft)` makes the request with
+ * that much time left (rejecting with a TimeoutError when it runs out) and resolves to { status, body }.
+ * A 202 (the match index is being rebuilt while the app reads films) is asked again after a tick.
+ * Resolves to the answer, or { error, code }: 4 no answer within the limit (names the request and
+ * the limit), 5 no server answers at all.
+ */
+export async function waitForAnswer({ ask, what, limitMs = ROSTER_WAIT_S * 1000, tickMs = WAIT_TICK_MS, log = console.log, now = Date.now, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+  const t0 = now()
+  const left = () => limitMs - (now() - t0)
+  const secs = (ms) => `${ms >= 1000 ? Math.round(ms / 1000) : (ms / 1000).toFixed(2)} s`
+  let pending = null
+  while (left() > 0) {
+    if (!pending) pending = Promise.resolve().then(() => ask(Math.max(1, left()))).then((r) => ({ r }), (e) => ({ e }))
+    const got = await Promise.race([pending, sleep(Math.min(tickMs, Math.max(1, left()))).then(() => null)])
+    if (!got) {
+      if (left() > 0) log(`waiting on ${what}: ${secs(now() - t0)} of ${secs(limitMs)}`)
+      continue
+    }
+    pending = null
+    if (got.e) {
+      if (got.e.name === 'TimeoutError' || got.e.name === 'AbortError') break
+      return { error: `no app server answers ${what} (${got.e.message})`, code: 5 }
+    }
+    if (got.r?.status !== 202) return got.r
+    log(`${what} answered 202 (the match index is being rebuilt): asking again, ${secs(now() - t0)} of ${secs(limitMs)}`)
+    await sleep(Math.min(tickMs, Math.max(1, left())))
+  }
+  return { error: `no answer to ${what} within ${secs(limitMs)} (the app may be busy reading films; --wait <s> waits longer)`, code: 4 }
+}

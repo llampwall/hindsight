@@ -4,7 +4,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { keyEventOf } from './cdp.mjs'
-import { charKeyEvents, chooseOption, DRAWER_OPEN_JS, findControlJs, findFieldJs, findSelectJs, KEY_READ_JS, KEY_WATCH_JS, keyProblem, pickOption, POPOUT_JS, POPOUT_SIZE_JS, unclickable } from './clickLib.mjs'
+import { charKeyEvents, choosePressed, chooseOption, CONTROL_SELECTOR, DRAWER_OPEN_JS, findPressedJs, findControlJs, findFieldJs, findSelectJs, KEY_READ_JS, KEY_WATCH_JS, keyProblem, pickOption, POPOUT_JS, POPOUT_SIZE_JS, unclickable } from './clickLib.mjs'
 
 test('a control is refused when hidden, off screen or covered, with the reason; else clickable', () => {
   const base = { x: 10, y: 10, w: 20, h: 20, label: 'Settings', hidden: false, onScreen: true, covered: false, coveredBy: null }
@@ -45,6 +45,41 @@ test('the control that says exactly the words wins over those that only hold the
   assert.match(clickOn(lanes, 'lanes').error, /more than one control matches/)
   assert.match(clickOn(lanes, 'Expand').error, /more than one control matches/)
   assert.match(clickOn(lanes, 'medals').error, /no control matches/)
+})
+
+test('a row that acts as a control by its role (a menu option, a tab, a switch) is found by its words like a button', () => {
+  // The page answers only for the roles the search asks for: a div with role=option is a Home menu row.
+  const row = (text, role, aria = null) => ({ tagName: 'DIV', role, textContent: text, contains: () => false,
+    getAttribute: (n) => (n === 'aria-label' ? aria : n === 'role' ? role : null),
+    getBoundingClientRect: () => ({ left: 10, top: 10, width: 200, height: 30 }) })
+  const els = [row('Matches', 'option'), row('Replays', 'option'), row('Weapons', 'tab'), row('Sound', 'switch', 'Sound on'), row('Matches', null)]
+  const asked = (sel) => els.filter((e) => e.role && sel.includes(`[role=${e.role}]`))
+  const on = (target) => new Function('document', 'getComputedStyle', 'innerWidth', 'innerHeight', `return ${findControlJs(target)}`)(
+    { querySelector: () => null, querySelectorAll: asked, elementFromPoint: () => null }, () => ({ visibility: 'visible', display: 'block', opacity: '1' }), 1280, 720)
+  assert.equal(on('Matches').label, 'Matches')
+  assert.equal(unclickable(on('Matches')), null)
+  assert.equal(on('weapons').label, 'Weapons')
+  assert.equal(on('sound on').label, 'Sound on')
+  assert.match(on('s').error, /more than one control matches "s"/)
+  assert.match(on('Medals').error, /no control matches "Medals" \(a CSS selector, or the aria-label or text of .*role .*option, tab/)
+  for (const r of ['option', 'tab', 'menuitem', 'menuitemradio', 'radio', 'button', 'link', 'switch']) assert.ok(CONTROL_SELECTOR.includes(`[role=${r}]`), r)
+  for (const t of ['button', 'a', 'summary']) assert.ok(CONTROL_SELECTOR.split(', ').includes(t), t)
+})
+
+test('a menu row is found by its first line (its name) even when another row\'s line under it holds the same word', () => {
+  // A Home row's text is its name and a line under it; the second row's line holds the first row's name.
+  const row = (name, sub) => ({ tagName: 'DIV', innerText: `${name}\n${sub}`, textContent: `${name}${sub}`, contains: () => false,
+    getAttribute: (n) => (n === 'role' ? 'option' : null), getBoundingClientRect: () => ({ left: 10, top: 10, width: 200, height: 30 }) })
+  const els = [row('Matches', 'Every film you copied'), row('Replays', 'Open the matches you saved')]
+  const on = (target) => new Function('document', 'getComputedStyle', 'innerWidth', 'innerHeight', `return ${findControlJs(target)}`)(
+    { querySelector: () => null, querySelectorAll: () => els, elementFromPoint: () => null }, () => ({ visibility: 'visible', display: 'block', opacity: '1' }), 1280, 720)
+  const m = on('Matches')
+  assert.equal(m.error, undefined)
+  // The success line names the row by its name, not its name and sub line run together.
+  assert.equal(m.label, 'Matches')
+  assert.equal(on('replays').label, 'Replays')
+  // Words on no row's first line still go by the holds-them rule, and refuse when several hold them.
+  assert.match(on('you').error, /more than one control matches "you"/)
 })
 
 /** Runs findControlJs on a 1280x720 page whose one button's top is at <y>, in a box that scrolls it to <to>. */
@@ -108,6 +143,64 @@ test('choose refuses what it cannot do, by name', async () => {
   assert.match(await say({ options, error: 'no dropdown matches "x"' }, 'Live Fire'), /^2 FAIL no dropdown matches/)
   // The page keeps the old choice.
   assert.match(await say({ options, held: (from) => from }, 'Live Fire'), /^7 .*stayed on "All maps"/)
+})
+
+/**
+ * A page with a pressed group (Recent / All matches, aria-pressed), a lone toggle (Sound, pressed, its
+ * own parent) and one dropdown; a click on a group button presses it unless `stuck`.
+ */
+function pressedPage({ stuck = false, pressedAt = 0 } = {}) {
+  const grp = { getAttribute: (n) => (n === 'aria-label' ? null : null) }
+  const btn = (text, i) => ({ tagName: 'BUTTON', textContent: text, parentElement: grp, contains: () => false,
+    getAttribute: (n) => (n === 'aria-pressed' ? String(page.at === i) : null),
+    getBoundingClientRect: () => ({ left: 10 + i * 100, top: 10, width: 90, height: 20 }) })
+  const sel = { tagName: 'SELECT', labels: [], getAttribute: (n) => (n === 'aria-label' ? 'map' : null) }
+  const page = { at: pressedAt, clicks: 0 }
+  const buttons = [btn('Recent', 0), btn('All matches', 1)]
+  const solo = { tagName: 'BUTTON', textContent: 'Sound', parentElement: { getAttribute: () => null }, contains: () => false,
+    getAttribute: (n) => (n === 'aria-pressed' ? 'true' : null), getBoundingClientRect: () => ({ left: 400, top: 10, width: 30, height: 20 }) }
+  const doc = { querySelector: () => null, elementFromPoint: () => null, querySelectorAll: (s) => (s === 'select' ? [sel] : s.includes('aria-pressed') ? [...buttons, solo] : []) }
+  const run = (target, o) => new Function('document', 'getComputedStyle', 'innerWidth', 'innerHeight', `return ${findPressedJs(target, o)}`)(doc, () => ({ visibility: 'visible', display: 'block', opacity: '1' }), 1280, 720)
+  return { page, run, args: (target, o) => ({ read: async () => run(target, o), click: async () => { page.clicks++; if (!stuck) page.at = buttons.findIndex((b) => b.textContent.toLowerCase().includes(target.toLowerCase())); return { found: run(target, o) } }, sleep: async () => {}, waitMs: 100 }) }
+}
+
+test('choose presses a button of a pressed group by a real click and reads it pressed, printing before and after', async () => {
+  const p = pressedPage()
+  const r = await choosePressed(p.args('All matches'))
+  assert.deepEqual([r.code, p.page.at, p.page.clicks], [0, 1, 1])
+  assert.match(r.line, /^READ BACK "All matches" reads pressed \(group recent \/ all matches; pressed before: recent, after: all matches\)/)
+  // Already pressed: said, and not clicked.
+  const there = pressedPage({ pressedAt: 1 })
+  const again = await choosePressed(there.args('all matches'))
+  assert.deepEqual([again.code, there.page.clicks], [0, 0])
+  assert.match(again.line, /already pressed/)
+  // A group word list that names the group keeps its buttons.
+  assert.equal(pressedPage().run('Recent', { group: 'recent / all' }).label, 'Recent')
+})
+
+test('choose with group words that name no group refuses and clicks nothing (a mistyped dropdown never presses a toggle)', async () => {
+  const p = pressedPage()
+  const r = await choosePressed(p.args('All matches', { group: 'no such dropdown here' }))
+  assert.equal(p.page.clicks, 0)
+  assert.match(`${r.code} ${r.line}`, /^2 FAIL no dropdown or pressed group matches "no such dropdown here"; dropdowns on the page: map; pressed groups: recent \/ all matches$/)
+  // A group that is named but holds no such button says so.
+  assert.match(p.run('Social', { group: 'recent' }).error, /^no pressed button of the group "recent" matches "Social"/)
+})
+
+test('a lone toggle is not a pressed group: choose never acts on it and refusals do not list it', async () => {
+  const p = pressedPage()
+  const r = await choosePressed(p.args('Sound'))
+  assert.equal(p.page.clicks, 0)
+  assert.match(`${r.code} ${r.line}`, /^2 FAIL no dropdown or pressed button matches "Sound"; dropdowns on the page: map; pressed groups: recent \/ all matches$/)
+})
+
+test('choose refuses a pressed button it cannot find or the page does not press, listing dropdowns and pressed groups', async () => {
+  const say = async (target, o, page = pressedPage()) => { const r = await choosePressed(page.args(target, o)); return `${r.code} ${r.line}` }
+  assert.match(await say('Social'), /^2 FAIL no dropdown or pressed button matches "Social"; dropdowns on the page: map; pressed groups: recent \/ all matches$/)
+  assert.match(await say('Social', { group: 'Playlist' }), /^2 FAIL no dropdown or pressed group matches "Playlist"/)
+  assert.match(await say('e'), /^2 FAIL more than one pressed button matches "e": recent \| all matches/)
+  assert.match(await say('All matches', {}, pressedPage({ stuck: true })), /^7 FAIL "All matches" is not pressed after the click \(pressed: recent\)/)
+  for (const js of [findPressedJs("it's \"odd\"", { scroll: true, group: 'x' }), findPressedJs('a')]) assert.doesNotThrow(() => new Function(`return ${js}`))
 })
 
 test('an option is the one that says exactly the words, else the only one that holds them', () => {

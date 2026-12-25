@@ -5,8 +5,17 @@ import assert from 'node:assert/strict'
 import {
   calloutLookPoints, eventLandingFrame, findCallout, guaranteeLine, landingLine, ledgerIdsOf, LOOK_AREA_BODY, LOOK_AREA_LIFT, LOOK_AREA_SHARE, objectLines, parseLens, parseLensLadder, parseLookAt, parseLookSubject, parseSeconds, placeNames,
   resolveLookSubject, subjectKindsLacking, verdictLines,
-  cameraPitch, isSeveral, steepReason,
+  cameraPitch, isSeveral, steepReason, lookIsPageCrop,
 } from './lookLib.mjs'
+
+test('lookIsPageCrop: only a ui: subject is a page crop that needs no match; every other look needs the 3D hook', () => {
+  assert.equal(lookIsPageCrop(['ui:.panel-busy']), true)
+  assert.equal(lookIsPageCrop(['ui:scoreboard']), true)
+  assert.equal(lookIsPageCrop(['ui:div', '+', 'span']), true)
+  for (const argv of [['hud:grenades'], ['player:<gamertag>'], ['shot/3'], ['--places'], ['--objects'], ['shot/3', '--shooter'], ['point:1,2,3', '--lens', '50mm'], [], ['ui:']]) {
+    assert.equal(lookIsPageCrop(argv), false, argv.join(' '))
+  }
+})
 
 test('objectLines: look --objects names each object as object: takes it, its place, facing and holding', () => {
   const { lines, code } = objectLines([

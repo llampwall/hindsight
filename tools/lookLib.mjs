@@ -12,6 +12,24 @@
  * `hud:<element>` -> { hud } (crops, never framed by the 3D look), `a+b` -> { all: [a, b] }.
  * Throws on anything else.
  */
+/**
+ * lookIsPageCrop: whether `look <argv>` is a `ui:` subject, a crop of a page element that needs no
+ * match and no 3D hook (the same path as `shot <out.jpg> --crop`, on any route). Every other subject,
+ * `hud:` and `--places`/`--objects` included, needs the open match's look hook. argv is the move's
+ * words after theater.mjs took its shared flags off (`--lens <v>` and `--shooter` stay in it).
+ */
+export function lookIsPageCrop(argv) {
+  const words = []
+  for (let i = 0; i < (argv?.length ?? 0); i++) {
+    const w = String(argv[i])
+    if (w === '--lens') { i++; continue }
+    if (w === '--shooter') continue
+    if (w === '--places' || w === '--objects') return false
+    words.push(w)
+  }
+  try { return parseLookSubject(words.join(' ')).ui !== undefined } catch { return false }
+}
+
 export function parseLookSubject(text) {
   const s = String(text ?? '').trim()
   if (!s) throw new Error('look needs a subject: shot/<n>, <ledger id>, player:<gamertag>, plate:<gamertag>, weapon:<gamertag>, path:<gamertag>@<t1>-<t2>, shooter:shot/<n>, point:x,y,z, points:x,y,z;x,y,z, object:<kind>[#n], place:<callout>, capture:<n|role[#n]>, ui:<name|selector>, hud:<element>, or a+b')
