@@ -25,6 +25,7 @@ import { setLabelSender } from './onDrawThread'
 import type { DrawnFrame, FromWorker, MatchSource, ToWorker, ViewState } from './protocol'
 import { exportFrame, exportListeners, exportWait, type ExportFrameWire, type SceneOrder } from './exportWire'
 import { FilmClock } from './filmClock'
+import { takeStoredPage } from './prefsWire'
 import { loadScene } from './sceneLoad'
 import { holdDrawLock } from './threadLock'
 
@@ -47,6 +48,12 @@ for (const level of ['warn', 'error'] as const) {
 }
 
 setLabelSender(() => say({ type: 'labels', dom: mirrorLog.take(), warm: true }))
+
+/** takePage: the page's size and theme, and its settings into this thread's storage copy, its readers told of each change (`prefsWire`). */
+const takePage = (page: Parameters<typeof setPageState>[0]) => {
+  setPageState(page)
+  takeStoredPage(localStorage, page)
+}
 
 /** This moment in ms since the epoch, the clock the page and this thread share. */
 const absoluteNow = () => performance.timeOrigin + performance.now()
@@ -87,7 +94,7 @@ class DrawThread {
   private readonly wake = () => this.idle.wake(performance.now())
 
   constructor(m: Extract<ToWorker, { type: 'open' }>) {
-    setPageState(m.page)
+    takePage(m.page)
     this.number = m.number
     if (m.canvas) {
       sessionCanvas = asPageCanvas(m.canvas)
@@ -211,7 +218,7 @@ class DrawThread {
         this.inputs = unpackActionInputs(m.inputs, m.doc)
         this.extend()
         break
-      case 'page': setPageState(m.page); break
+      case 'page': takePage(m.page); break
       case 'input': playInput(this.canvas, m.input); return
       case 'light': this.scene?.hudLightBitmap(m.light); break
       case 'hudWarps': setServedHudWarps(m.warps); break

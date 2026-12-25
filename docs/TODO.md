@@ -224,6 +224,7 @@ Test match: 491c8ccc (Forge CTF).
 
 ## HUD and viewer UI
 
+- Settings live on the draw thread (`fix/prefs-to-draw-thread`, not seen yet): the worker got the page's storage once at open and its own copy of `replayPreferences` never heard a write, so the scene's cached drawer knobs (`perfToggles3d.ts` `drawerPerfNow`, cached once per worker, so not even a reopen fixed it, only a reload), Sharpening (`postFx3d.ts`) and screen effects (`screenEffectSettings3d.ts`) kept their first value, and the player's Halo settings never reached the worker at all. Now every `persistPreference` / `resetPreference` / `applyHaloDefaults` goes to each open draw session (`drawThread/prefsWire.ts`) and the worker tells its readers (`announcePreference`). Lead checks: open an arena match, turn the drawer's player outline off and on, then Shadow updates and SMAA (or Sharpening), each takes effect at once; `node tools/theater.mjs layer team-outline off` then `layers`.
 - Timeline Teams view (`TeamLanes.tsx`): not seen in the app yet; look at 1280x720, 1920x1080 and 2560x1440, merged, one team expanded, both expanded.
 - Kill feed panel (`KillFeedPanel.tsx`): not seen in the app yet; look at 1280x720, 1920x1080, 2560x1440 and fullscreen, and at the transport's right side under 1480 px, where its buttons draw in to fit the new one.
 - Timeline Teams view: an expanded team of more than four players (Big Team Battle) gets rows too thin to read.
