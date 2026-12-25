@@ -1509,6 +1509,12 @@ they came from (`opaqueSort3d` MERGED_ORDER), so the picture is as it was. Compa
 Live Fire alone did not show it: check a map shading change on Streets too.
 
 **Tried, not worth it:**
+- A simpler map surface for Standard (RTX 3090, 1758x989, the main scene pass drawn 12 times a picture so the card keeps its clock, base and changed
+  pictures alternating): with ALL of the merged map's shading off the pass fell by 0.5 to 0.8 of 4.2 ms and 0.9 of 3.8 on Streets (263 and 500 s), and by
+  0.9 to 2.0 of 5.3 and 0.35 of 6.1 on Aquarius (40 and 95 s). A simpler shader can only save part of that. Not built.
+- Standard without its visual extras (Aquarius 40 to 46 s playing, settled, 2 to 4 windows each): 85 fps as it is; 89 with the outline, minimap, occlusion,
+  volumetric light, back faces, bloom, light cones and antialiasing off; 91 with the shadow updates and the exposure meter off as well. The drawing thread went 9.2, 8.4,
+  8.2 ms. Not measured on a weaker card.
 - Decals: leaving the shader where the decal is fully clear saves 0.07 of 1.08.
 - The terrain with the same layer skipping: 0.71 to 0.79, slower. The reads then need explicit gradients, and most of its
   pixels show most of its layers.
