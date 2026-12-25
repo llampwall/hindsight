@@ -17,6 +17,8 @@ import type { SceneOrder } from './exportWire'
 import { playersOnPicture, playerUnder, type PlayerOnPicture } from './framePick'
 import { INSETS_EVERY_MS, chromeInsets } from '../topDownView3d'
 import { drawSession, type DrawSession } from './drawSession'
+import { forwardPreferences } from './prefsWire'
+import { haloPreferences } from '../../settings/replayPreferences'
 import type { DrawnFrame, FromWorker, HudLightWire, MatchSource, ToWorker, ViewState } from './protocol'
 import type { PageState, WireInput } from './workerPage'
 
@@ -50,7 +52,7 @@ export function themeVars(): Record<string, string> {
 export function readPageState(): PageState {
   const storage: Record<string, string> = {}
   try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k) storage[k] = localStorage.getItem(k) ?? '' } } catch { /* no storage: the defaults */ }
-  return { innerWidth: window.innerWidth, innerHeight: window.innerHeight, devicePixelRatio: window.devicePixelRatio || 1, storage, cssVars: themeVars() }
+  return { innerWidth: window.innerWidth, innerHeight: window.innerHeight, devicePixelRatio: window.devicePixelRatio || 1, storage, halo: haloPreferences(), cssVars: themeVars() }
 }
 
 export interface DrawClientEvents {
@@ -110,6 +112,9 @@ export class DrawClient {
   open(m: OpenMatch): void {
     const canvas = this.session.handOver()
     this.post({ type: 'open', number: this.number, canvas, page: readPageState(), ...m }, canvas ? [canvas] : [])
+    // Every preference written from now on, sent as it is written: the scene's readers on the draw
+    // thread hear it the same frame the page's do (`prefsWire`).
+    this.stops.push(forwardPreferences((page) => this.page(page)))
     // The HUD warps the page was served, sent now and whenever they change: the draw thread fetches
     // no HUD data of its own (its shield surface warm-up warps through them, `warmShieldSurface`).
     const sendWarps = () => this.post({ type: 'hudWarps', warps: servedHudWarps() })
