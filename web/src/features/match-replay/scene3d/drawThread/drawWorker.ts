@@ -15,7 +15,8 @@ import { setServedHudWarps } from '../../model/hudWarp'
 import { LoadProgress3d } from '../../model/loading3d_logic'
 import { IDLE_WAKE_EVENTS, IdleDraw } from '../../ui/idleDraw'
 import type { Action3dInputs } from '../action3dInputs'
-import { ReplayScene3d, type PovStatus } from '../replayScene3d'
+import { poseAheadOn } from '../perfToggles3d'
+import { finishPicture, ReplayScene3d, type PovStatus } from '../replayScene3d'
 import { setSessionCanvas } from '../sessionRenderer3d'
 import { blockedMoves } from '../../camera-script/pathCheck'
 import type { CameraScript } from '../cameraScript3d'
@@ -27,6 +28,7 @@ import { exportFrame, exportListeners, exportWait, type ExportFrameWire, type Sc
 import { FilmClock } from './filmClock'
 import { takeStoredPage } from './prefsWire'
 import { loadScene } from './sceneLoad'
+import { SignalClock } from './signalClock'
 import { holdDrawLock } from './threadLock'
 
 const port = globalThis as unknown as { postMessage: (m: FromWorker, transfer?: Transferable[]) => void; addEventListener: (t: 'message', f: (e: MessageEvent<ToWorker>) => void) => void }
@@ -90,6 +92,13 @@ class DrawThread {
   private raf = 0
   private readonly releases: (() => void)[] = []
   private failed = 0
+  /** The next picture, placed and not drawn (placeAhead): its second half, its film frame, and what placing it took. */
+  private ahead: { rest: ReturnType<ReplayScene3d['picture']>; film: number; ms: number } | null = null
+  private readonly signals = new SignalClock()
+  /** What placing a picture takes (ms), smoothed. */
+  private placing = 0
+  /** placeAhead is asked for by message, so that whatever the page sent meanwhile is taken first. */
+  private readonly turn = new MessageChannel()
 
   private readonly wake = () => this.idle.wake(performance.now())
 
@@ -111,6 +120,7 @@ class DrawThread {
     setHostBox(this.canvas, m.view.width, m.view.height)
     for (const e of IDLE_WAKE_EVENTS) window.addEventListener(e, this.wake)
     window.__it3dWake = this.wake
+    this.turn.port1.onmessage = this.placeAhead
   }
 
   async open(): Promise<void> {
@@ -166,18 +176,27 @@ class DrawThread {
     preloadAssets3d(this.doc, this.assets?.weapons ?? null, this.assets?.armory ?? null)
   }
 
-  private readonly step = () => {
+  private readonly step = (at: number) => {
+    this.signals.signal(at)
     // Asked for first: a frame that throws costs that frame, never the loop.
     this.raf = requestAnimationFrame(this.step)
-    const scene = this.scene
-    const film = this.film.read(absoluteNow(), this.doc.frameCount - 1)
-    if (!scene || !this.idle.shouldDraw(film)) return
-    if (this.idle.isResting) scene.noteRest()
-    const start = performance.now()
+    if (this.ahead) this.drawAhead()
+    else {
+      const scene = this.scene
+      const film = this.film.read(absoluteNow(), this.doc.frameCount - 1)
+      if (!scene || !this.idle.shouldDraw(film)) return
+      if (this.idle.isResting) scene.noteRest()
+      this.finish(scene, () => scene.render(film), film, performance.now())
+    }
+    if (poseAheadOn()) this.turn.port2.postMessage(0)
+  }
+
+  /** finish draws what is left of a picture begun `start` and tells the page of it. */
+  private finish(scene: ReplayScene3d, draw: () => PovStatus, film: number, start: number): void {
     const askedAt = this.askedAt
     let status: PovStatus = 'none'
     try {
-      status = scene.render(film)
+      status = draw()
     } catch (e) {
       if (this.failed++ < 3) console.error('draw thread: a frame failed to render', e)
     }
@@ -186,6 +205,35 @@ class DrawThread {
     this.send(scene, film, askedAt, status, script, performance.timeOrigin + start)
   }
 
+  /**
+   * placeAhead places the next picture while the thread would stand waiting for the browser's signal; the
+   * signal then finds only the drawing left. Only a playing film seen through a player: a camera the viewer
+   * turns by hand is read at the signal. The film frame is the one a picture begun at the signal would show.
+   */
+  private readonly placeAhead = () => {
+    const { scene } = this
+    if (!scene || !this.ready || this.ahead || !this.film.running || (this.view.mode !== 'fp' && this.view.mode !== 'tp')) return
+    const start = performance.now()
+    const film = this.film.read(absoluteNow() + this.signals.spare(start, this.placing), this.doc.frameCount - 1)
+    if (!this.idle.shouldDraw(film)) return
+    const rest = scene.picture(film)
+    try {
+      if (rest.next().done) return
+    } catch (e) {
+      if (this.failed++ < 3) console.error('draw thread: a frame failed to place', e)
+      return
+    }
+    const ms = performance.now() - start
+    this.placing += (ms - this.placing) * (this.placing ? 0.1 : 1)
+    this.ahead = { rest, film, ms }
+  }
+
+  /** drawAhead draws the picture placed ahead, if one is. */
+  private drawAhead(): void {
+    const { ahead, scene } = this
+    this.ahead = null
+    if (ahead && scene) this.finish(scene, () => finishPicture(ahead.rest), ahead.film, performance.now() - ahead.ms)
+  }
   private send(scene: ReplayScene3d, film: number, askedAt: number, status: PovStatus, script: number, began: number): void {
     const players = scene.framePlayers()
     const camera = new Float32Array(32)
@@ -204,6 +252,8 @@ class DrawThread {
   }
 
   take(m: ToWorker): void {
+    // What changes the scene or draws with it finds no picture half made.
+    if (this.ahead && (m.type === 'view' || m.type === 'inputs' || m.type === 'document' || m.type === 'call')) this.drawAhead()
     switch (m.type) {
       case 'film': this.film.set(m.film, m.at); this.askedAt = m.at; return
       case 'view': {
@@ -253,6 +303,8 @@ class DrawThread {
   close(): void {
     this.abort.abort()
     cancelAnimationFrame(this.raf)
+    this.turn.port1.close()
+    this.ahead = null
     for (const e of IDLE_WAKE_EVENTS) window.removeEventListener(e, this.wake)
     this.scene?.dispose()
     // After the scene let go of them: the next match on this map finds its map and models here.

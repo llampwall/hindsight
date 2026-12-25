@@ -49,6 +49,9 @@ export class FilmClock {
     this.baseAt = at
   }
 
+  /** Whether the film runs by itself now: it plays, and was seen to. */
+  get running(): boolean { return this.rate > 0 }
+
   /** read gives the film frame of a picture begun `at`, never past `end` (the film's last frame). */
   read(at: number, end = Infinity): number {
     if (this.rate === 0) return (this.shown = this.film)

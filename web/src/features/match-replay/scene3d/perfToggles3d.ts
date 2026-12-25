@@ -163,6 +163,7 @@ export interface PerfToggles {
   exposureFreeze: boolean
   exposureDiscard: boolean
   shieldSurface: boolean
+  poseAhead: boolean
   pixelRatio: number | null
 }
 
@@ -223,10 +224,11 @@ export const PERF_TOGGLES_DEFAULT: Readonly<PerfToggles> = Object.freeze({
   exposureFreeze: false,
   exposureDiscard: false,
   shieldSurface: true,
+  poseAhead: false,
   pixelRatio: null,
 })
 
-const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'depthOnce', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'lampRangeFirst', 'lampFacingFirst', 'lampShadowPacked', 'pyramidBlitGate', 'bakedHwProbe', 'mapCull', 'meterCull', 'hudHold', 'scopeHold', 'scopeLinear', 'drawFamilies', 'flatDraw', 'flatDrawVerify', 'exposureFreeze', 'exposureDiscard', 'shieldSurface'] as const
+const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'depthOnce', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'lampRangeFirst', 'lampFacingFirst', 'lampShadowPacked', 'pyramidBlitGate', 'bakedHwProbe', 'mapCull', 'meterCull', 'hudHold', 'scopeHold', 'scopeLinear', 'drawFamilies', 'flatDraw', 'flatDrawVerify', 'exposureFreeze', 'exposureDiscard', 'shieldSurface', 'poseAhead'] as const
 
 /** The pixel ratios accepted from the console. */
 const RATIO_MIN = 0.25
@@ -256,6 +258,11 @@ export function installPerfToggles(): void {
 /** rayVerifyOn: the console's `rayVerify` knob now (read at each map ray cast, without a full read of the knobs). */
 export function rayVerifyOn(): boolean {
   return typeof window !== 'undefined' && window.__it3dPerfToggles?.rayVerify === true
+}
+
+/** poseAheadOn: the console's `poseAhead` knob now (read by the draw thread at each signal, without a full read of the knobs). */
+export function poseAheadOn(): boolean {
+  return typeof window !== 'undefined' && window.__it3dPerfToggles?.poseAhead === true
 }
 
 /** hudHoldOn: the console's `hudHold` knob now (read at each HUD paint, without a full read of the knobs). */
