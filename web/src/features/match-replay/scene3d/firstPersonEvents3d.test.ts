@@ -29,8 +29,10 @@ it('sees the switch between two weapons carried: selector and magazine read', ()
 
 it('marks the end of a flag carry that drops with the carrier alive as a throw, not a death', () => {
   const doc = {
-    grenades: [], stances: [], loadouts: [], inventory: [], weaponChanges: [], drawnWeapons: [], ammoReads: [],
-    tracks: [{ slot: 1, xuid: 'x', startFrame: 0, endFrame: 300, points: [] }, { slot: 2, xuid: 'y', startFrame: 0, endFrame: 225, points: [] }],
+    grenades: [], stances: [], loadouts: [], inventory: [], drawnWeapons: [], ammoReads: [],
+    // The film's own let-go: slot 1 drops the flag weapon on its carry's last frame; slot 2 dies with it.
+    weaponChanges: [{ slot: 1, t: 79, kind: 'dropped', from: 'flag', k: 1 }, { slot: 1, t: 149, kind: 'dropped', from: 'flag', k: 1 }],
+    tracks: [{ slot: 1, xuid: 'x', startFrame: 0, endFrame: 300, points: [] }, { slot: 2, xuid: 'y', startFrame: 0, endFrame: 221, points: [] }],
     flagCarries: [{ team: 0, spans: [
       { xuid: 'x', state: 'carried', t0: 50, t1: 79 }, { state: 'dropped', t0: 80, t1: 99 },
       { xuid: 'x', state: 'carried', t0: 100, t1: 149 }, { state: 'home', t0: 150, t1: 199 },
@@ -41,6 +43,6 @@ it('marks the end of a flag carry that drops with the carrier alive as a throw, 
   const result = prepareFirstPersonEvents(doc, (slot, t) => ({ id: carrying(slot, t) ? 'flag' : 'gun', name: '', tint: 'kinetic' }))
   // Slot 1: taken at 50, thrown at 80 (the next span is dropped, he lives on), taken at 100, captured at 150.
   expect(result.weaponSwitches.get(1)?.map((c) => [c.frame, !!c.thrown])).toEqual([[50, false], [80, true], [100, false], [150, false]])
-  // Slot 2 dies just after the flag drops (the track ends on 225): no throw.
+  // Slot 2 dies with the flag (the track ends on 221, no let-go row): no throw.
   expect(result.weaponSwitches.get(2)?.some((c) => c.thrown)).toBe(false)
 })
