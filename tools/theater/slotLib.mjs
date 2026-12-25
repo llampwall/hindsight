@@ -117,9 +117,27 @@ export function gateOf(slot, lane, alive = pidAlive) {
   return {}
 }
 
-/** The mark file after one more mark. */
-export function addMark(marks, mark) {
-  return { last: mark, recent: [...(marks.recent ?? []), mark].slice(-MARKS_KEPT) }
+/**
+ * The mark file after one more mark. `named`: a hand mark's label, kept by that name until another
+ * hand mark with the same label replaces it (the automatic marks every driving move writes only move
+ * `last`, so `freezes --since <label>` still reads from the hand mark).
+ */
+export function addMark(marks, mark, { named = null } = {}) {
+  const kept = { ...(marks.named ?? {}), ...(named ? { [named]: mark } : {}) }
+  return { last: mark, recent: [...(marks.recent ?? []), mark].slice(-MARKS_KEPT), ...(Object.keys(kept).length ? { named: kept } : {}) }
+}
+
+/**
+ * The mark `freezes --since <word>` reads from: { mark, which } or { error }. `mark` is the latest
+ * mark (hand or automatic); `mark:<label>` or `<label>` the hand mark set with that label.
+ */
+export function pickMark(marks, word) {
+  if (word === 'mark') return marks?.last ? { mark: marks.last, which: 'the latest mark' } : { error: 'no mark yet: a driving move writes one as it starts, or `mark [label]`' }
+  const label = String(word ?? '').replace(/^mark:/, '')
+  const m = marks?.named?.[label]
+  if (m) return { mark: m, which: `the hand mark "${label}"` }
+  const known = Object.keys(marks?.named ?? {})
+  return { error: `no hand mark "${label}" (set one with: mark ${label}${known.length ? `; hand marks: ${known.join(', ')}` : ''})` }
 }
 export const readMarks = (file) => readJson(file, { last: null, recent: [] })
 

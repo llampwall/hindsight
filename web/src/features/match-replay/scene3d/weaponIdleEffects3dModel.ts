@@ -456,11 +456,66 @@ export function withRenderedSystems<E extends { systems: { flags?: number }[] }>
   return carriers.length > 0 ? { ...e, systems: kept, carriers } : { ...e, systems: kept }
 }
 
-/** Emission shapes (plugin enum) whose routines are decoded (`shapeSpawn`). */
+/**
+ * Emission shapes (Z-15's enum: 0 sprayer, 1 globe, 2 tube, 3 halo, 4 impact contour, 5 impact area,
+ * 6 debris, 7 line, 8 custom points, 9 cube, 10 cylinder) whose routines are decoded (`shapeSpawn`).
+ */
 export const SHAPE_GLOBE = 1
-const SHAPE_RING = 2
-/** Emission shape 6: a globe's positions without its outward direction (`shapeSpawn`). */
-const SHAPE_GLOBE_POSITION = 6
+/** Emission shape 2, Z-15's "tube": the exe's routine 0x14099f9a4, a circle in local YZ (`shapeSpawn`). */
+const SHAPE_TUBE = 2
+/**
+ * Emission shape 6, Z-15's "debris": a globe's positions without its outward direction (`shapeSpawn`),
+ * then, in a world-coordinate system, dropped onto the ground (`groundSnap`).
+ * GPU systems spawn on the same CPU routine (the spawn compute d0c4797a only copies the records).
+ */
+export const SHAPE_DEBRIS = 6
+
+/**
+ * The ground snap of emission shape 6 (infinite-library coverage-billboard-type.md section 8,
+ * CONFIRMED from the exe: 0x14063a428 -> 0x14063aa36 -> 0x1410b26c4, hit handler 0x1424a7edc). For a
+ * world-coordinate system the spawner casts a ray straight down from DEBRIS_RAY_UP above the
+ * particle's start to DEBRIS_RAY_DOWN below it; on a hit the particle starts DEBRIS_LIFT along the
+ * surface normal from the hit point and, unless the emitter overrides the particle direction, moves
+ * along the normal at its speed. On a miss its position and velocity are not stored (`0x14063aa5c`);
+ * INFERRED (the reader of the record's flag is not read): it never draws.
+ */
+export const DEBRIS_RAY_UP = 1
+export const DEBRIS_RAY_DOWN = 1
+export const DEBRIS_LIFT = 0.005
+
+/** A ground hit in the particles' frame (`GroundProbe`): the point and the surface's unit normal. */
+export interface GroundHit {
+  x: number
+  y: number
+  z: number
+  nx: number
+  ny: number
+  nz: number
+}
+
+/**
+ * GroundProbe: the map's ground for emission shape 6's snap (`EffectInputs.ground`). `down` casts the
+ * game's ray from the point (x, y, z) of the particles' frame (GLB axes, the frame `Pools.write`
+ * places them in): straight down in world axes, from DEBRIS_RAY_UP above it to DEBRIS_RAY_DOWN below
+ * it. On a hit it writes the hit point and the surface's normal (facing up the ray), in the same
+ * frame, into `out` and returns true; false on a miss.
+ */
+export interface GroundProbe {
+  down(x: number, y: number, z: number, out: GroundHit): boolean
+}
+
+/**
+ * The billboard styles whose particles never spawn at speed 0 (CONFIRMED, exe 0x14099e60b..0x14099e628:
+ * a velocity property of exactly 0 is replaced by VELOCITY_FLOOR for styles 2, 3 and 9), so a
+ * velocity-aligned quad (billboard 2: Right = normalize(v)) always has an axis.
+ */
+const VELOCITY_FLOOR_STYLES = new Set([2, 3, 9])
+export const VELOCITY_FLOOR = 0.001
+
+/** launchSpeed: the velocity property `v` of a particle under billboard style `billboard` as the spawner stores it (`VELOCITY_FLOOR_STYLES`). */
+export function launchSpeed(v: number, billboard: number): number {
+  return v === 0 && VELOCITY_FLOOR_STYLES.has(billboard) ? VELOCITY_FLOOR : v
+}
 const SHAPE_LINE = 7
 const SHAPE_CYLINDER = 10
 /**
@@ -889,6 +944,12 @@ export interface EffectInputs {
    * (`forge_object_effects.json` colorOverrides, meshbuild forgeFXColors). Absent: the authored tint stays.
    */
   colorOverrides?: ObjectColorOverrides
+  /**
+   * The map's ground under the particles (`GroundProbe`), for emission shape 6's snap in a
+   * world-coordinate system. Absent (a weapon's idle effect, a caller without the map): shape 6
+   * spawns on its globe unsnapped.
+   */
+  ground?: GroundProbe
 }
 
 /** A placed object's Color Override 1 and 2 (`EffectInputs.colorOverrides`). */
@@ -1072,7 +1133,9 @@ export function simulateSystem(s: IdleSystem, t: number, seed: number, rank: num
       ageNorm = forever ? 0 : age / life
       // Past the cap the oldest is dropped: its object is moved to the end and rewritten.
       const target = out.length >= MAX_LIVE_PER_SYSTEM ? out.shift()! : (spare.pop() ?? newParticle())
-      out.push(particleAt(s, particleInput, age, rnd, life, spawnInput, inputs.worldToEmitter ?? null, inputs.teamColor, inputs.colorOverrides, target))
+      // A shape 6 particle whose ground ray misses draws nothing (`particleAt` answers null).
+      if (particleAt(s, particleInput, age, rnd, life, spawnInput, inputs.worldToEmitter ?? null, inputs.teamColor, inputs.colorOverrides, target, inputs.ground)) out.push(target)
+      else spare.push(target)
     }
   }
   return out
@@ -1366,9 +1429,11 @@ export function spawnOffset(s: IdleSystem, spawnInput: (k: number) => number, se
 /**
  * particleAt evaluates one particle's state from its inputs: `input` now, `spawnInput` at its birth,
  * `life` its lifespan (seconds, Infinity: forever), `worldToEmitter` the location's rotation from
- * world axes (`EffectInputs.worldToEmitter`). Written into `o` (every field), which it returns.
+ * world axes (`EffectInputs.worldToEmitter`), `ground` the map's ground (`EffectInputs.ground`).
+ * Written into `o` (every field), which it returns; null (nothing written) for a shape 6 particle
+ * whose ground ray misses (`groundSnap`).
  */
-function particleAt(s: IdleSystem, input: (k: number) => number, age: number, rnd: (j: number) => number, life: number, spawnInput: (k: number) => number, worldToEmitter: readonly number[] | null, team: readonly [number, number, number] | undefined, objectColors: ObjectColorOverrides | undefined, o: LiveParticle): LiveParticle {
+function particleAt(s: IdleSystem, input: (k: number) => number, age: number, rnd: (j: number) => number, life: number, spawnInput: (k: number) => number, worldToEmitter: readonly number[] | null, team: readonly [number, number, number] | undefined, objectColors: ObjectColorOverrides | undefined, o: LiveParticle, ground?: GroundProbe): LiveParticle | null {
   const p = s.emitter.properties
   PA_PROPS = p
   PA_RAW_INPUT = input
@@ -1389,10 +1454,25 @@ function particleAt(s: IdleSystem, input: (k: number) => number, age: number, rn
   const emission = v('emissionRadius', 0)
   const flags = s.emitter.emitterFlags ?? 0
   const shaped = SHAPES_DECODED.has(s.emitter.shape) ? shapeSpawn(s.emitter.shape, emission, v('emissionAngle', 0), flags, s.emitter.axisScale, rnd, PA_SHAPE) : null
-  let dir0 = shaped && s.emitter.shape !== SHAPE_GLOBE_POSITION && (flags & EMITTER_OVERRIDE_DIRECTION) === 0 ? shaped.dir : unitInto(s.emitter.direction[0], s.emitter.direction[1], s.emitter.direction[2], PA_DIR)
+  let dir0 = shaped && s.emitter.shape !== SHAPE_DEBRIS && (flags & EMITTER_OVERRIDE_DIRECTION) === 0 ? shaped.dir : unitInto(s.emitter.direction[0], s.emitter.direction[1], s.emitter.direction[2], PA_DIR)
   if (sprayer && (flags & EMITTER_OVERRIDE_DIRECTION) === 0) {
     const angle = v('emissionAngle', 0)
     if (angle !== 0) dir0 = sprayerCone(dir0, angle, rnd, PA_DIR)
+  }
+  const si = spawnOffset(s, spawnInput, seedFor('translationalOffset'), PA_SPAWN)
+  const c = cube ? cubeSpawn(emission, (flags & EMITTER_INSIDE_SHAPE) !== 0, s.emitter.axisScale, rnd, PA_CUBE) : shaped ? shaped.pos : ZERO3
+  // The start point before the travel: the spawn point's offset plus the shape's point.
+  let bx = si[0] + c[0]
+  let by = si[1] + c[1]
+  let bz = si[2] + c[2]
+  // Emission shape 6 in a world-coordinate system: dropped onto the ground under its start (`groundSnap`),
+  // moving along the surface's normal; a miss draws nothing.
+  if (ground && s.emitter.shape === SHAPE_DEBRIS && s.coordinateSystem === 0) {
+    if (!ground.down(bx, by, bz, PA_HIT)) return null
+    bx = PA_HIT.x + DEBRIS_LIFT * PA_HIT.nx
+    by = PA_HIT.y + DEBRIS_LIFT * PA_HIT.ny
+    bz = PA_HIT.z + DEBRIS_LIFT * PA_HIT.nz
+    if ((flags & EMITTER_OVERRIDE_DIRECTION) === 0) dir0 = vec3(PA_DIR, PA_HIT.nx, PA_HIT.ny, PA_HIT.nz)
   }
   const dx = dir0[0]
   const dy = dir0[1]
@@ -1400,7 +1480,8 @@ function particleAt(s: IdleSystem, input: (k: number) => number, age: number, rn
   const along = sprayer ? emission : 0
   const radius = sprayer || cube || shaped ? 0 : emission
   const ra = rnd(201) * Math.PI * 2
-  const speed0 = (s.flags & SYSTEM_NO_VELOCITY) !== 0 ? 0 : v('velocity', 0)
+  // The spawner's speed floor for velocity-aligned styles (`launchSpeed`).
+  const speed0 = (s.flags & SYSTEM_NO_VELOCITY) !== 0 ? 0 : launchSpeed(v('velocity', 0), s.emitter.billboard)
   // The movement template's drag damps the launch speed: v = v0 e^(-drag age), travel v0 (1 - e^(-drag age)) / drag.
   const drag = movementDrag(s)
   const travel = drag > 0 ? speed0 * dragKernels(drag, age)[0] : speed0 * age
@@ -1412,11 +1493,6 @@ function particleAt(s: IdleSystem, input: (k: number) => number, age: number, rn
   const wx = dy * uz - dz * uy
   const wy = dz * ux - dx * uz
   const wz = dx * uy - dy * ux
-  const si = spawnOffset(s, spawnInput, seedFor('translationalOffset'), PA_SPAWN)
-  const c = cube ? cubeSpawn(emission, (flags & EMITTER_INSIDE_SHAPE) !== 0, s.emitter.axisScale, rnd, PA_CUBE) : shaped ? shaped.pos : ZERO3
-  const cx = c[0]
-  const cy = c[1]
-  const cz = c[2]
   const mo = motionOffset(s, input, age, life, seedFor('selfAcceleration'), worldToEmitter, PA_MOTION, PA_ACCVEL) ?? ZERO3
   const av = mo === ZERO3 ? ZERO3 : PA_ACCVEL
   // The physics movement's gravity (`gravityOffset`), under the same drag.
@@ -1437,9 +1513,9 @@ function particleAt(s: IdleSystem, input: (k: number) => number, age: number, rn
   const lvz = dz * launch + av[2] + gv[2]
   const lv = Math.sqrt(lvx * lvx + lvy * lvy + lvz * lvz)
   PA_SPEED = 0.1 * lv
-  const x = si[0] + cx + mx + dx * (along + travel) + radius * (ux * Math.cos(ra) + wx * Math.sin(ra))
-  const y = si[1] + cy + my + dy * (along + travel) + radius * (uy * Math.cos(ra) + wy * Math.sin(ra))
-  const z = si[2] + cz + mz + dz * (along + travel) + radius * (uz * Math.cos(ra) + wz * Math.sin(ra))
+  const x = bx + mx + dx * (along + travel) + radius * (ux * Math.cos(ra) + wx * Math.sin(ra))
+  const y = by + my + dy * (along + travel) + radius * (uy * Math.cos(ra) + wy * Math.sin(ra))
+  const z = bz + mz + dz * (along + travel) + radius * (uz * Math.cos(ra) + wz * Math.sin(ra))
   // The emitter's color override (Team Color: the play's team slot; Color Override 1 and 2: the placed
   // object's colors; replacing or tinting). A Forge FX object's override replaces the color (CONFIRMED,
   // infinite-library forge-objects.md N-forgefx); that it is the tint property it replaces is INFERRED.
@@ -1529,6 +1605,7 @@ const PA_DIR: [number, number, number] = [0, 0, 0]
 const PA_PERP: [number, number, number] = [0, 0, 0]
 const PA_SPAWN: [number, number, number] = [0, 0, 0]
 const PA_CUBE: [number, number, number] = [0, 0, 0]
+const PA_HIT: GroundHit = { x: 0, y: 0, z: 0, nx: 0, ny: 1, nz: 0 }
 const PA_MOTION: [number, number, number] = [0, 0, 0]
 const PA_ACCVEL: [number, number, number] = [0, 0, 0]
 const PA_GRAVITY: [number, number, number] = [0, 0, 0]
@@ -1582,7 +1659,7 @@ function recycle(out: LiveParticle[]): LiveParticle[] {
   return spare
 }
 
-const SHAPES_DECODED = new Set([SHAPE_GLOBE, SHAPE_RING, SHAPE_GLOBE_POSITION, SHAPE_LINE, SHAPE_CYLINDER])
+const SHAPES_DECODED = new Set([SHAPE_GLOBE, SHAPE_TUBE, SHAPE_DEBRIS, SHAPE_LINE, SHAPE_CYLINDER])
 
 /** Emitter flag (`emitterFlags`): a cylinder's direction is a random unit vector (the exe draws it from a table). */
 export const EMITTER_RANDOM_DIRECTION = 0x01
@@ -1626,7 +1703,7 @@ export function shapeSpawn(shape: number, r: number, angleDeg: number, flags: nu
   let d0: number
   let d1: number
   let d2: number
-  if (shape === SHAPE_GLOBE || shape === SHAPE_GLOBE_POSITION) {
+  if (shape === SHAPE_GLOBE || shape === SHAPE_DEBRIS) {
     const zc = 2 * rnd(221) - 1
     const k = Math.sqrt(Math.max(0, 1 - zc * zc))
     d0 = k * Math.cos(th)
@@ -1644,7 +1721,7 @@ export function shapeSpawn(shape: number, r: number, angleDeg: number, flags: nu
     d0 = Math.cos(phi)
     d1 = Math.sin(phi) * Math.sin(th)
     d2 = Math.sin(phi) * Math.cos(th)
-  } else if (shape === SHAPE_RING) {
+  } else if (shape === SHAPE_TUBE) {
     const rr = inside ? r * Math.sqrt(rnd(223)) : r
     p0 = 0
     p1 = rr * Math.sin(th)
@@ -1824,7 +1901,10 @@ export function simulateOnce(s: IdleSystem, effectAge: number, seed: number, ran
     if (maxCount > 0 && out.length >= maxCount) break
     if (counts) counts.spawned++
     ageNorm = pAge / life
-    out.push(particleAt(s, particleInput, pAge, rnd, life, spawnInput, inputs.worldToEmitter ?? null, inputs.teamColor, inputs.colorOverrides, spare.pop() ?? newParticle()))
+    const target = spare.pop() ?? newParticle()
+    // A shape 6 particle whose ground ray misses draws nothing (`particleAt` answers null).
+    if (particleAt(s, particleInput, pAge, rnd, life, spawnInput, inputs.worldToEmitter ?? null, inputs.teamColor, inputs.colorOverrides, target, inputs.ground)) out.push(target)
+    else spare.push(target)
   }
   return out
 }

@@ -44,6 +44,10 @@ func TestGrenadeSurfaceDetonationFromGame(t *testing.T) {
 	if !found {
 		t.Fatalf("frag surface detonation %v, 61b3e97b expected", frag.Surface)
 	}
+	// proj 580b8831 +0x958, the detonation's downward ray (exe 0x1408eed90).
+	if frag.MaterialEffectRadius != 0.5 {
+		t.Fatalf("frag material effect radius %g, 0.5 expected", frag.MaterialEffectRadius)
+	}
 	fx := tab.Effects["61b3e97b"]
 	if len(fx.Systems) < 7 || len(fx.Decals) != 1 {
 		t.Fatalf("61b3e97b: %d systems, decals %+v", len(fx.Systems), fx.Decals)

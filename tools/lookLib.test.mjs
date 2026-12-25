@@ -3,10 +3,24 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
-  calloutLookPoints, eventLandingFrame, findCallout, guaranteeLine, landingLine, ledgerIdsOf, LOOK_AREA_BODY, LOOK_AREA_LIFT, LOOK_AREA_SHARE, parseLens, parseLensLadder, parseLookAt, parseLookSubject, parseSeconds, placeNames,
+  calloutLookPoints, eventLandingFrame, findCallout, guaranteeLine, landingLine, ledgerIdsOf, LOOK_AREA_BODY, LOOK_AREA_LIFT, LOOK_AREA_SHARE, objectLines, parseLens, parseLensLadder, parseLookAt, parseLookSubject, parseSeconds, placeNames,
   resolveLookSubject, subjectKindsLacking, verdictLines,
   cameraPitch, isSeveral, steepReason,
 } from './lookLib.mjs'
+
+test('objectLines: look --objects names each object as object: takes it, its place, facing and holding', () => {
+  const { lines, code } = objectLines([
+    { kind: 'weaponPad', index: 0, pos: [1, 2, 3.456], heading: 90, holds: 'hinf_br75' },
+    { kind: 'weaponPad', index: 1, pos: [-4, 5, 6], heading: null },
+  ], 'm1')
+  assert.equal(code, 0)
+  assert.deepEqual(lines, [
+    'object:weaponPad#0  at (1.00, 2.00, 3.46)  facing 90 deg  holds hinf_br75',
+    'object:weaponPad#1  at (-4.00, 5.00, 6.00)',
+    "2 objects on m1's map (look object:<kind>#<n>)",
+  ])
+  assert.deepEqual(objectLines([], 'm1'), { lines: ["m1's match offers no objects to look at"], code: 7 })
+})
 
 test('parseLookSubject reads a two-shot, a path stretch, a plate, a weapon and a shooter', () => {
   assert.deepEqual(parseLookSubject('player:A+player:B'), { all: [{ player: 'A' }, { player: 'B' }] })

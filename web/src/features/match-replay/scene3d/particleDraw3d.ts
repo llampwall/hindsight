@@ -306,7 +306,8 @@ export function spriteQuad(): THREE.BufferGeometry {
 
 /**
  * uFacing: 0 the instance's own frame (perpendicular sprite, mesh), 1 facing the view, 2 parallel
- * to the instance's direction (its frame's Z) and turned about it toward the camera.
+ * to the instance's direction (its frame's Z) and turned about it toward the camera. 7 and 8 a mesh
+ * on the camera's axes (billboard styles 0 and 1, `facingMeshPoint`).
  */
 const VERTEX = /* glsl */ `
 attribute vec4 aColor;
@@ -383,7 +384,29 @@ void main() {
   vec2 q = position.xy + uSpriteShift;
   vec2 p = vec2(q.x * aBill.x, q.y * aBill.y);
   vec2 r = vec2(c * p.x - s * p.y, s * p.x + c * p.y);
-  if (uFacing > 5.5) {
+  if (uFacing > 6.5) {
+    // A mesh particle of billboard style 0 (uFacing 7, the camera's right and up) or 1 (uFacing 8,
+    // right and up about the view ray): the vertex program places a mesh vertex on the same basis as
+    // a quad's corner, Halo x on R, y on U and z on R x U, back at the camera (8b9fc04d: the style 0
+    // case reads pvCameraRight and pvCameraUp, the mesh vertex is x R + y U + z N; facingMeshPoint
+    // is this math). The instance matrix carries only the mesh's scale (Pools.write 'meshFacing').
+    vec3 at = center + camShift;
+    vec3 back = vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]);
+    vec3 side = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
+    if (uFacing > 7.5) {
+      back = normalize(cameraPosition - at);
+      side = normalize(cross(abs(back.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), back));
+    }
+    vec3 up = cross(back, side);
+    vec3 k = vec3(length(m[0].xyz), length(m[1].xyz), length(m[2].xyz));
+    // The mesh file's axes (x, y, z) are Halo's (x, z, -y).
+    vec3 v = position * k;
+    vec3 n = normal / max(k, vec3(1e-6));
+    vec3 w = at + side * (c * v.x + s * v.z) + up * (s * v.x - c * v.z) + back * v.y;
+    vNormalW = normalize(side * (c * n.x + s * n.z) + up * (s * n.x - c * n.z) + back * n.y);
+    vViewW = cameraPosition - w;
+    gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
+  } else if (uFacing > 5.5) {
     // Billboard style 4 "vertical" (uFacing 6, BILLBOARD_VERTICAL): up is world up, the side
     // horizontal and facing the camera (Halo A = normalize(cross((0, 0, 1), cam - at)), B = (0, 0, 1);
     // the axis change to three's is a rotation, so the cross product keeps its form).
@@ -1094,7 +1117,7 @@ export interface Pool {
   rand: THREE.InstancedBufferAttribute
   /** x the particle's raw (pre-remap) alpha, y/z its alphaBlackPoint/alphaWhitePoint (4bddb93). */
   alphaBW: THREE.InstancedBufferAttribute
-  mode: 'perpendicular' | 'facing' | 'parallel' | 'mesh' | 'meshLocal' | 'local' | 'localVertical' | 'vertical'
+  mode: 'perpendicular' | 'facing' | 'parallel' | 'mesh' | 'meshLocal' | 'meshFacing' | 'local' | 'localVertical' | 'vertical'
   /** A 'meshLocal' pool on the CONFIRMED style-10 mesh basis (STYLE_TEN_YZ) whatever its owner's rule (`styleTenMeshOf`). */
   styleTenMesh: boolean
   n: number
@@ -1143,11 +1166,36 @@ export function programOf(s: IdleSystem): ParticleProgram | null {
   return p && DRAWN_PROGRAMS.has(p) ? (p as ParticleProgram) : null
 }
 
+/** isMeshMode: the pool draws a particle model's mesh, not a quad. */
+export function isMeshMode(mode: Pool['mode']): boolean {
+  return mode === 'mesh' || mode === 'meshLocal' || mode === 'meshFacing'
+}
+
+/**
+ * facingMeshPoint is VERTEX's uFacing 7 (its math, for tests): the offset from the particle's center
+ * of mesh vertex `v` (the mesh file's axes, scaled), rolled by `angle`, on the camera's `right` and
+ * `up`. The mesh file's (x, y, z) are Halo's (x, z, -y): Halo x on right, y on up, z back at the camera.
+ */
+export function facingMeshPoint(v: THREE.Vector3, right: THREE.Vector3, up: THREE.Vector3, angle: number): THREE.Vector3 {
+  const c = Math.cos(angle), s = Math.sin(angle)
+  const back = new THREE.Vector3().crossVectors(right, up)
+  return new THREE.Vector3()
+    .addScaledVector(right, c * v.x + s * v.z)
+    .addScaledVector(up, s * v.x - c * v.z)
+    .addScaledVector(back, v.y)
+}
+
 /** The pool's mode for system `s`, null when the view does not draw it (a program or billboard it lacks). */
 export function modeOf(s: IdleSystem): Pool['mode'] | null {
   if (!programOf(s)) return null
   // A mesh of billboard style 10 lies on the style-10 quad's basis (Pools.write 'meshLocal').
-  if (s.render.model) return s.emitter.billboard === BILLBOARD_LOCAL ? 'meshLocal' : 'mesh'
+  if (s.render.model) {
+    if (s.emitter.billboard === BILLBOARD_LOCAL) return 'meshLocal'
+    // Styles 0 and 1 stand a mesh on the camera's axes, as a quad (the shield break's pop, a5580db0,
+    // a sphere whose texture is a band around its middle: a full ring from every side). The exe copies
+    // the emitter's style to the program as it is (0x140830074).
+    return s.emitter.billboard === BILLBOARD_SCREEN || s.emitter.billboard === BILLBOARD_CAMERA ? 'meshFacing' : 'mesh'
+  }
   // A mesh-program sprite (no mesh, billboard style 6 or 10) lies on its style's quad basis: the mesh
   // program's vertex places a quad corner on the basis its style picks, as it does a mesh's vertex
   // (style 10: `localFacingOf`, the emitter's Y/Z plane).
@@ -1247,7 +1295,7 @@ export const SPRITE_RECT_SQUARE: readonly [number, number, number, number] = [-1
  */
 export function spriteRectOf(s: IdleSystem, mode: Pool['mode']): [number, number, number, number] {
   const r = uploadedSpriteRect(s)
-  if (!r || mode === 'mesh' || mode === 'meshLocal' || !(r[2] > 0) || !(r[3] > 0)) return [1, 1, 0, 0]
+  if (!r || isMeshMode(mode) || !(r[2] > 0) || !(r[3] > 0)) return [1, 1, 0, 0]
   const hx = r[2] / 2
   const hy = r[3] / 2
   return [hx, hy, (r[0] + hx) / hx, (r[1] + hy) / hy]
@@ -1308,7 +1356,7 @@ export function parallelQuadAxes(v: THREE.Vector3, toCamera: THREE.Vector3, side
  * particle's programs are not that template and keep it.
  */
 export function quadCenterOffsetOf(s: IdleSystem, mode: Pool['mode']): [number, number] | null {
-  if (mode !== 'mesh' && mode !== 'meshLocal') return null
+  if (!isMeshMode(mode)) return null
   const co = s.render.centerOffset
   return co && (co[0] || co[1]) ? [co[0], co[1]] : null
 }
@@ -1516,7 +1564,7 @@ export function materialOf(s: IdleSystem, files: EffectFiles, mode: Pool['mode']
   const alphaName = flow ? 'baseTexture' : 'alphaMap'
   const c = r.constants
   const uniforms: Record<string, THREE.IUniform> = {
-    uFacing: { value: mode === 'facing' ? 1 : mode === 'parallel' ? 2 : mode === 'local' ? 3 : mode === 'localVertical' ? 4 : mode === 'vertical' ? 6 : 0 },
+    uFacing: { value: mode === 'facing' ? 1 : mode === 'parallel' ? 2 : mode === 'local' ? 3 : mode === 'localVertical' ? 4 : mode === 'vertical' ? 6 : mode === 'meshFacing' ? (s.emitter.billboard === BILLBOARD_CAMERA ? 8 : 7) : 0 },
     uSpriteShift: { value: new THREE.Vector2(...spriteRectOf(s, mode).slice(2, 4)) },
     // The base and alpha maps with their mip chains (EffectFiles.texture `mips`, read by layerAt).
     uBase: { value: files.texture(base.file, base.srgb, true) },
@@ -2183,6 +2231,10 @@ export class ParticlePools {
     } else if (pool.mode === 'mesh') {
       // The mesh in the marker's frame, rolled about the direction by its rotation, scaled by its size.
       LOCAL.makeRotationAxis(Z, p.angle).scale(this.meshScale(p))
+    } else if (pool.mode === 'meshFacing') {
+      // The shader stands the mesh on the camera's axes and rolls it (uFacing 7 and 8): its scale only.
+      const k = this.meshScale(p)
+      LOCAL.makeScale(k.x, k.y, k.z)
     } else if (pool.mode === 'meshLocal') {
       // The particle-model vertex program places a mesh vertex on the basis a sprite's quad corner
       // takes for the system's billboard style (4391da18 vertex 422b6e85 lines 1138-1158 and

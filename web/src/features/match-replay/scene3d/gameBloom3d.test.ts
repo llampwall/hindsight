@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it } from 'vitest'
 
-import { BLOOM_BLUR_TAP_CEILING, BLUR_FRAGMENT, DEFAULT_GAME_BLOOM, GameBloomPass, bloomExposure, dwsgBloomOf, gameBloomOf, levelBloomOf } from './gameBloom3d'
+import { BLOOM_BLUR_TAP_CEILING, BLOOM_BOX_TAPS, BLOOM_SIZES, BLUR_FRAGMENT, BOX_DOWN_FRAGMENT, DEFAULT_GAME_BLOOM, GameBloomPass, bloomExposure, bloomSizes, dwsgBloomOf, gameBloomOf, levelBloomOf } from './gameBloom3d'
 
 // Live Fire's dwsg 2a914ee0 Bloom as exported (`libtool look sgh_interlock`; Library
 // livefire-look-audit.md "Sun glare and bloom"), and its LigS cfxs 8529952c bloom (layers 0).
@@ -85,5 +85,44 @@ describe('the combine layer order (49cc8f57, exe BloomLayerIntensityLarge/Medium
     expect(p.combineMat.uniforms.tSmall.value).toBe(p.layers[2].texture)
     expect(p.layers[0].width).toBeGreaterThan(p.layers[2].width)
     pass.dispose()
+  })
+})
+
+describe('the bloom target sizes (exe surfaces: bloomHDR, bloomLarge, bloomMedium, bloomSmall; allocator 0x140c72940)', () => {
+  it('are the game fixed pixel sizes at 1920 x 1080 and at 2560 x 1440 alike', () => {
+    for (const [w, h] of [[1920, 1080], [2560, 1440]]) {
+      expect(bloomSizes(w, h)).toEqual({ source: [640, 360], layers: [[320, 180], [80, 45], [20, 11]] })
+      const pass = new GameBloomPass(DEFAULT_GAME_BLOOM)
+      pass.setSize(w, h)
+      const p = pass as unknown as { source: { width: number; height: number }; layers: { width: number; height: number }[]; temps: { width: number; height: number }[] }
+      expect([p.source.width, p.source.height]).toEqual([640, 360])
+      expect(p.layers.map((t) => [t.width, t.height])).toEqual([[320, 180], [80, 45], [20, 11]])
+      expect(p.temps.map((t) => [t.width, t.height])).toEqual([[320, 180], [80, 45], [20, 11]])
+      pass.dispose()
+    }
+  })
+
+  it('step down by a quarter per axis between the layers (the box downsample)', () => {
+    expect(BLOOM_SIZES.layers[1][0] * 4).toBe(BLOOM_SIZES.layers[0][0])
+    expect(BLOOM_SIZES.layers[1][1] * 4).toBe(BLOOM_SIZES.layers[0][1])
+    expect(Math.floor(BLOOM_SIZES.layers[1][1] / 4)).toBe(BLOOM_SIZES.layers[2][1])
+  })
+})
+
+describe('the box downsample (7c126439, shdv e3dff301)', () => {
+  it('has 16 taps at (-3, -1, 1, 3) x (-3, -1, 1, 3) source pixels whose weights sum to 1', () => {
+    expect(BLOOM_BOX_TAPS).toHaveLength(16)
+    expect(BLOOM_BOX_TAPS.reduce((s, t) => s + t.weight, 0)).toBeCloseTo(1, 12)
+    expect(new Set(BLOOM_BOX_TAPS.map((t) => t.x))).toEqual(new Set([-3, -1, 1, 3]))
+    expect(new Set(BLOOM_BOX_TAPS.map((t) => t.y))).toEqual(new Set([-3, -1, 1, 3]))
+    expect(new Set(BLOOM_BOX_TAPS.map((t) => `${t.x},${t.y}`)).size).toBe(16)
+    for (const t of BLOOM_BOX_TAPS) expect(t.weight).toBe(1 / 16)
+  })
+
+  it('samples 4 x 4 clamped coordinates and scales the sum by 1/16', () => {
+    expect(BOX_DOWN_FRAGMENT).toContain('3.0 * uPixel.x')
+    expect(BOX_DOWN_FRAGMENT).toContain('sum * 0.0625')
+    expect(BOX_DOWN_FRAGMENT.match(/max\(vUv/g)?.length).toBe(4)
+    expect(BOX_DOWN_FRAGMENT.match(/min\(vUv/g)?.length).toBe(4)
   })
 })

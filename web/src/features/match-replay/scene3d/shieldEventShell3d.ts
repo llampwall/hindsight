@@ -41,6 +41,7 @@ import {
 import { CAMO_OVERLAY_ORDER } from './activeCamo3d'
 import { particleBlendOf } from './particleDraw3d'
 import { shellDouble, shellSources } from './shellSources3d'
+import { drawOnce } from './singlePass3d'
 
 /**
  * The events' pass draws after a cloaking body's camo overlay (`CAMO_OVERLAY_ORDER`), which writes the
@@ -247,7 +248,7 @@ void main() {
  * passMaterial: a generator pass's material (the events' and the health pass's: one
  * program, the generator shader a1a016e3's traced vertex and pixel programs).
  */
-function passMaterial(): THREE.ShaderMaterial {
+function passMaterial(side: THREE.Side = THREE.FrontSide): THREE.ShaderMaterial {
   const material = new THREE.ShaderMaterial({
     vertexShader: VERTEX,
     fragmentShader: FRAGMENT,
@@ -262,6 +263,7 @@ function passMaterial(): THREE.ShaderMaterial {
       uPlasmaEdgeCol: { value: new THREE.Color() }, uFlatCol: { value: new THREE.Color() }, uExposure: { value: 1 },
     },
     transparent: true,
+    side,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     depthFunc: THREE.LessEqualDepth,
@@ -275,12 +277,24 @@ function passMaterial(): THREE.ShaderMaterial {
   material.onBeforeRender = (renderer) => {
     material.uniforms.uExposure.value = shieldExposure(material.userData.exposureAmount ?? 1, renderer.toneMappingExposure)
   }
-  return material
+  return drawOnce(material)
 }
 
-/** makeEventShell doubles `root`'s meshes (a Spartan copy, `shellSources3d`) with the events' pass, hidden. */
-export function makeEventShell(root: THREE.Object3D): ShieldEventShell {
-  const material = passMaterial()
+/**
+ * The events whose generator is single sided (the tag's "Double sided" flag, `libtool shieldgen`):
+ * the overshield's 5567ff61; the break, the recharge and the camo activation draw both sides. Fixed
+ * when the pass is made, before the library is read: a side set at the first play would link then.
+ */
+const SINGLE_SIDED_EVENTS: ReadonlySet<BodyEventName> = new Set<BodyEventName>(['overshield'])
+
+/** eventSide: the faces event `name`'s pass draws. */
+export function eventSide(name: BodyEventName): THREE.Side {
+  return SINGLE_SIDED_EVENTS.has(name) ? THREE.FrontSide : THREE.DoubleSide
+}
+
+/** makeEventShell doubles `root`'s meshes (a Spartan copy, `shellSources3d`) with event `name`'s pass, hidden. */
+export function makeEventShell(root: THREE.Object3D, name: BodyEventName = 'break'): ShieldEventShell {
+  const material = passMaterial(eventSide(name))
   const sources = shellSources(root)
   const bounds = new THREE.Box3()
   for (const src of sources) {
@@ -324,7 +338,7 @@ export interface ShieldEventShells {
  * draws"); each pass doubles only the body's own pieces (the others' doubles carry noOutline).
  */
 export function makeEventShells(root: THREE.Object3D): ShieldEventShells {
-  return { root, passes: BODY_EVENTS.map(() => makeEventShell(root)) }
+  return { root, passes: BODY_EVENTS.map((name) => makeEventShell(root, name)) }
 }
 
 /** releaseEventShells releases every pass of `shells`. */
@@ -481,7 +495,8 @@ function setPass(material: THREE.ShaderMaterial, g: ShieldGenerator, look: { noi
   u.uExtrude.value = at(g.extrusionDistance)
   u.uOscillation.value = at(g.oscillationAmplitude)
   u.uOscScale.value = g.oscillationTextureScale ?? 0
-  u.uOscScroll.value = (g.oscillationScrollSpeed ?? 0) * gameTime
+  // A fixed offset: the vertex program adds oscillationScrollSpeed itself, with no time factor (66fd2829 %605-%614).
+  u.uOscScroll.value = g.oscillationScrollSpeed ?? 0
   u.uNoise1.value = look.noise1
   u.uNoise2.value = look.noise2
   u.uHitBlob.value = look.hitBlob

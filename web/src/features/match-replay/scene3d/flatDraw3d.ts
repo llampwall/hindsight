@@ -69,6 +69,8 @@ interface Internals {
   readonly cubeMaps: { get(t: unknown): unknown }
   /** Three's current material and camera: unknown, so its next draw sends everything. */
   forget(): void
+  /** Empties the stacks of renders begun and not finished; how many there were. */
+  unwind(): number
 }
 type MatProps = Record<string, unknown> & { currentProgram?: Program; uniforms?: Boxes; uniformsList?: Entry[] | null; __version?: number; receiveShadow?: boolean }
 
@@ -353,6 +355,16 @@ Object.defineProperty(THREE.Texture.prototype, 'needsUpdate', {
 const F32M3 = new Float32Array(9)
 const F32M4 = new Float32Array(16)
 const _pos = new THREE.Vector3()
+
+/**
+ * dropUnfinished: called at the start of a picture, when no render is under way. Three puts its render state
+ * and list on a stack before it draws and takes them off after, so a render that threw left both there: every
+ * later one then worked one level deeper on lists of its own, kept for good (34 MB per 400 failed pictures on
+ * Aquarius, 2026-12-24). Returns how many were left.
+ */
+export function dropUnfinished(renderer: THREE.WebGLRenderer): number {
+  return (renderer as unknown as { __it3dInternals?: Internals }).__it3dInternals?.unwind() ?? 0
+}
 
 /**
  * installFlatDraw wraps the renderer's `render` and `renderBufferDirect`, once; install it last. `drawing`

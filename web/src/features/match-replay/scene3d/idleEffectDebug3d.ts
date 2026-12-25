@@ -17,7 +17,8 @@
  *
  * Half sides: the program a pool draws with reads its quad size from aBill (x, y) for the 'facing',
  * 'parallel', 'vertical', 'local' and 'localVertical' modes, and from the instance matrix's axes
- * for 'perpendicular', 'mesh' and 'meshLocal' (VERTEX's uFacing 0 branch: `m * vec4(q, z, 1)`).
+ * for 'perpendicular', 'mesh' and 'meshLocal' (VERTEX's uFacing 0 branch: `m * vec4(q, z, 1)`) and
+ * 'meshFacing' (uFacing 7 and 8).
  * `half` is the one the program uses; `bill` and `axes` are both listed.
  *
  * Skipped systems of the named effect are listed too, with `skipped` saying why (camera mode not
@@ -35,7 +36,7 @@ export const IDLE_DEBUG_PARTICLES_MAX = 6
 type V3 = [number, number, number]
 
 /** The pool modes whose program reads its quad or mesh size from the instance matrix, not aBill. */
-const MATRIX_SIZED: ReadonlySet<Pool['mode']> = new Set<Pool['mode']>(['perpendicular', 'mesh', 'meshLocal'])
+const MATRIX_SIZED: ReadonlySet<Pool['mode']> = new Set<Pool['mode']>(['perpendicular', 'mesh', 'meshLocal', 'meshFacing'])
 
 const BLENDING: Readonly<Record<number, string>> = { 0: 'none', 1: 'normal', 2: 'additive', 3: 'subtractive', 4: 'multiply', 5: 'custom' }
 

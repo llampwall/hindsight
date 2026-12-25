@@ -13,7 +13,7 @@ import { fail } from '../cdp.mjs'
 import { recordSettings } from '../defaultsLib.mjs'
 import { dataRoot } from '../gaps.mjs'
 import { firstDrawLine } from '../notes.mjs'
-import { addMark, markAt, markFile, readMarks } from '../slotLib.mjs'
+import { addMark, markAt, markFile, pickMark, readMarks } from '../slotLib.mjs'
 import { takeOpt } from '../toolMoves.mjs'
 import fs from 'node:fs'
 
@@ -48,9 +48,12 @@ export function pickSteps(steps, want) {
 
 /** What the list cannot show: the recorder times the page's frames, so a stall of the draw thread leaves no record. */
 const THREAD_NOTE = ' (the page only: a match drawing on its own thread can stall without a record here)'
-/** The freeze list rows started at or after the last mark, each with the mark that was the latest at its start. */
-export function freezesSince(list, marks) {
-  const since = Date.parse(marks?.last?.at ?? '')
+/**
+ * The freeze list rows started at or after mark `from` (the last mark by default), each with the
+ * mark that was the latest at its start.
+ */
+export function freezesSince(list, marks, from = marks?.last) {
+  const since = Date.parse(from?.at ?? '')
   if (!Number.isFinite(since)) return null
   return list.filter((l) => Date.parse(l.started) >= since).map((l) => ({ ...l, during: markAt(marks, Date.parse(l.started)) }))
 }
@@ -160,15 +163,17 @@ export default [
   },
   {
     name: 'freezes',
-    args: '[n | <id> | --since mark]',
-    does: 'the app\'s own record of every freeze (>= 250 ms) in a film: film time, causes, CPU/GPU around it; --since mark only those after the last mark, with the move that was running',
-    verdict: 'reads the server\'s records: exit 5 no server, 2 no such record or a build without the recorder; --since mark exits 1 when no mark was ever set',
+    args: '[n | <id> | --since mark | --since <label>]',
+    does: 'the app\'s own record of every freeze (>= 250 ms) in a film: film time, causes, CPU/GPU around it; --since mark only those after the last mark, --since <label> after the hand mark of that label, with the move that was running',
+    verdict: 'reads the server\'s records: exit 5 no server, 2 no such record or a build without the recorder; --since exits 1 when no such mark was set, and says which mark it read and when it was set',
     detail: [
       '  node tools/theater.mjs freezes [n | <id>]           the app\'s own record of every freeze (>= 250 ms) in a film:',
       '                                                      film time, causes (late links, pools, paint, scripts), CPU/GPU',
       '  node tools/theater.mjs freezes --since mark         only the freezes after the last mark (every driving move',
       '                                                      writes one; `mark [label]` sets one), each with the move',
       '                                                      that was running',
+      '  node tools/theater.mjs freezes --since <label>      after the hand mark `mark <label>` (also mark:<label>): kept',
+      '                                                      until the next `mark <label>`, whatever moves ran since',
     ],
     drill: { needs: 'app', run: async (ctx) => {
       const m = await ctx.tool(['mark', 'drill'])
@@ -177,8 +182,9 @@ export default [
       return { ok, detail: ok ? r.last : `mark exit ${m.code}, freezes exit ${r.code}: ${r.last}` }
     } },
     run: async (ctx, argv) => {
+      const hasSince = argv.includes('--since')
       const since = takeOpt(argv, 'since')
-      if (since !== null && since !== 'mark') { console.log('FAIL freezes --since mark'); return 1 }
+      if (hasSince && !since) { console.log('FAIL freezes --since mark | <label> | mark:<label>'); return 1 }
       // The app's own freeze records (serve_freezes.go, freezeWatch3d.ts): with Diagnostics on, every
       // frame of 250 ms or more while a film shows writes one, with nobody watching. `freezes [n]` lists
       // the latest; `freezes <id>` details one. Server only.
@@ -219,10 +225,11 @@ export default [
       if (since) {
         let marks
         try { marks = readMarks(marksOf(ctx)) } catch (e) { console.log(`FAIL ${e.message}`); return 2 }
-        if (!marks.last) { console.log('FAIL no mark yet: a driving move writes one as it starts, or `mark [label]`'); return 1 }
-        const list = freezesSince(await get('/api/freezes?limit=200'), marks)
+        const picked = pickMark(marks, since)
+        if (picked.error) { console.log(`FAIL ${picked.error}`); return 1 }
+        const list = freezesSince(await get('/api/freezes?limit=200'), marks, picked.mark)
         for (const l of list) console.log(`${row(l)}\n    during ${markPhrase(l.during)}`)
-        console.log(`${list.length} freeze(s) since the mark ${markPhrase(marks.last)}${list.length ? '' : await diagNote(ctx.server)}${THREAD_NOTE}`)
+        console.log(`${list.length} freeze(s) since the mark ${markPhrase(picked.mark)}, ${picked.which}${list.length ? '' : await diagNote(ctx.server)}${THREAD_NOTE}`)
         return 0
       }
       const lines = await get(`/api/freezes?limit=${arg ?? 20}`)
@@ -234,9 +241,13 @@ export default [
   {
     name: 'mark',
     args: '[label]',
-    does: 'sets a mark by hand in <data>/logs/mark.json (every driving move writes one as it starts), for freezes --since mark',
-    verdict: 'reads the file back and exits 2 unless the last mark is the one written',
-    detail: ['  node tools/theater.mjs mark [label]                a hand mark: `freezes --since mark` lists only what came after it'],
+    does: 'sets a mark by hand in <data>/logs/mark.json (every driving move writes one as it starts), for freezes --since mark; a labeled one is also kept by its label',
+    verdict: 'reads the file back and exits 2 unless the last mark (and the labeled one) is the one written',
+    detail: [
+      '  node tools/theater.mjs mark [label]                a hand mark: `freezes --since mark` lists only what came after it',
+      '                                                      until the next driving move; with a label it is kept by name until',
+      '                                                      the next `mark <label>`: `freezes --since <label>`',
+    ],
     drill: { needs: 'none', run: async (ctx) => {
       const data = path.join((await import('node:os')).tmpdir(), 'theater-drill-mark')
       const r = await ctx.tool(['mark', 'drill label', '--data', data])
@@ -252,10 +263,13 @@ export default [
       let marks = { last: null, recent: [] }
       try { marks = readMarks(file) } catch {}
       fs.mkdirSync(path.dirname(file), { recursive: true })
-      fs.writeFileSync(file, JSON.stringify(addMark(marks, mark), null, 1) + '\n')
-      const back = readMarks(file).last
-      if (back?.at !== mark.at || back.args !== mark.args) { console.log(`FAIL ${file} does not read back the mark`); return 2 }
-      console.log(`marked ${mark.args || '(no label)'} at ${mark.at}`)
+      // A labeled hand mark is also kept by its label: the driving moves' own marks move only `last`.
+      const label = mark.args || null
+      fs.writeFileSync(file, JSON.stringify(addMark(marks, mark, { named: label }), null, 1) + '\n')
+      const read = readMarks(file)
+      const back = read.last
+      if (back?.at !== mark.at || back.args !== mark.args || (label && read.named?.[label]?.at !== mark.at)) { console.log(`FAIL ${file} does not read back the mark`); return 2 }
+      console.log(`marked ${mark.args || '(no label)'} at ${mark.at}${label ? `; kept as "${label}" until the next \`mark ${label}\`: freezes --since ${label.includes(' ') ? `"${label}"` : label}` : ''}`)
       return 0
     },
   },

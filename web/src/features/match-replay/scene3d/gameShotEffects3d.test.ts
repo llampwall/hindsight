@@ -16,6 +16,7 @@ import {
   activateFlareShown,
   burstSpec,
   cameraInput,
+  detonatesAirborne,
   parseShieldBody,
   flightDrawn,
   frameAlong,
@@ -680,6 +681,23 @@ describe('GameShotEffects', () => {
     expect(count('cloud')).toBe(0)
     expect(count('ring')).toBe(1)
     fx.dispose()
+  })
+
+  it("picks ground or airborne by the game's downward ray of the projectile's material effect radius (exe 0x1408eed90)", async () => {
+    // The Frag's radius, 0.5: at rest on the floor, and just inside the ray, the ground; above it, or
+    // with no floor under it, the air; a library without the radius leaves the pick to the caller.
+    expect(detonatesAirborne(0.5, 0.05)).toBe(false)
+    expect(detonatesAirborne(0.5, 0.5)).toBe(false)
+    expect(detonatesAirborne(0.5, 0.51)).toBe(true)
+    expect(detonatesAirborne(0.5, Infinity)).toBe(true)
+    expect(detonatesAirborne(undefined, 0.05)).toBeNull()
+    const ctx = { root: new THREE.Group(), weaponLibrary: () => '/api/weapons' } as unknown as ActionContext
+    const doc = { shot_effects: { weapons: {}, effects: {}, grenades: { 0: { projectile: '580b8831', flight: [], materialEffectRadius: 0.5 }, 1: { projectile: '6071a622', flight: [] } } } }
+    const fx = new GameShotEffects(ctx, () => Promise.resolve<unknown>(doc))
+    fx.has('x')
+    await Promise.resolve()
+    await Promise.resolve()
+    expect([fx.grenadeAirborne(0, 0.1), fx.grenadeAirborne(0, 1.2), fx.grenadeAirborne(1, 1.2)]).toEqual([false, true, null])
   })
 
   it('on the ground plays the surface effects of a grenade naming no ground detonation, with their scorch; in the air its own (the Frag)', async () => {

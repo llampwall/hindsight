@@ -54,7 +54,7 @@ import { costEnd, costRow, costStart, type CostRow } from './effectCost3d'
 import { billHalfOf, effectDebugArmed, effectSystemHidden, generatorRow, noteOnceEffect, noteSystemTotals, registerEffectDebug, systemRow, type EffectDebugSystem } from './effectDebug3d'
 import { parseBodyMarkerMap, parseHeldTables, type BodyMarker } from './heldEquipment3d'
 import { IndexField, type FetchJson } from './indexField3d'
-import { blendIsAdditive, EffectFiles, meshAxisRule, nearFarOf, ParticlePools } from './particleDraw3d'
+import { blendIsAdditive, EffectFiles, isMeshMode, meshAxisRule, nearFarOf, ParticlePools } from './particleDraw3d'
 // A cycle (levelEffects3d imports cameraInput from here): only functions, called after both load.
 import { emitterFrame, emitterTurn, type EmitterTurn } from './levelEffects3d'
 import { GEN_PLAY_MAX, generatorSeconds, genSeed, GeneratorPools, type GeneratorEntry, type GenPlayOptions } from './particleGenerators3d'
@@ -72,6 +72,7 @@ import { ShotTracers, tracerLifespan, type ShotTracer } from './shotTracers3d'
 import { flightDistance, flightSeconds, type ProjectileFlight } from './shotFlight3d'
 import { boltAt, type BoltPath } from './spreadShots3d'
 import { setActivateCamoParts, type CamoPart } from './equip3d'
+import { FrameGroundProbe } from './groundProbe3d'
 import {
   attachedScales,
   type AttachedScales,
@@ -81,6 +82,7 @@ import {
   oneShotSeconds,
   onceDone,
   propertyAt,
+  SHAPE_DEBRIS,
   simulateOnce,
   simulateSystem,
   systemShown,
@@ -196,6 +198,12 @@ export interface GrenadeShot {
    * Absent in an older library.
    */
   surface?: string[]
+  /**
+   * The projectile's material effect radius (`weapons.GrenadeShot.MaterialEffectRadius`, the Frag's
+   * 0.5): the downward ray that picks its ground or airborne detonation (`detonatesAirborne`).
+   * Absent in a library older than schema 159.
+   */
+  materialEffectRadius?: number
 }
 
 /** One effect the translocator's anchor object attaches (`weapons.AnchorEffect`). */
@@ -818,6 +826,19 @@ export function grenadeDetonationsOf(t: ShotTable, rank: number, airborne: boole
 }
 
 /**
+ * detonatesAirborne: the game's pick between a loose grenade's ground and airborne detonation
+ * (exe 0x1408eed90, infinite-library effect-placement-flags.md section 8, CONFIRMED): one ray
+ * straight down from the detonation, `radius` long (the projectile's material effect radius, proj
+ * +0x958, the Frag's 0.5); a hit plays the ground's effects, a miss only the airborne one, never
+ * both. `floorGap`: the height of the detonation over the floor under it (Infinity when no floor
+ * is under it). FILL: the floor under the film's detonation point (`floorY`), not the game's ray
+ * against the collision geometry. Null without a radius (a library older than schema 159).
+ */
+export function detonatesAirborne(radius: number | undefined, floorGap: number): boolean | null {
+  return radius === undefined || !(radius >= 0) ? null : !(floorGap <= radius)
+}
+
+/**
  * weaponDetonationsOf: what weapon `key`'s shot projectile plays where the film says it blows up
  * (`Projectile.deto`), by the grenades' rule (`grenadeDetonationsOf`): its detonation roles, else its
  * surface's effects (`WeaponShot.surface`). The M41 SPNKr (267e2ad4) names no detonation role: it
@@ -1316,6 +1337,12 @@ export class GameShotEffects {
   /** Per flight start (the shots layer keeps one per shot and view), its hit. */
   private readonly hits = new WeakMap<THREE.Vector3, Hit | null>()
   private readonly particles: LiveParticle[] = []
+  /** The map's ground under emission shape 6's particles (`FrameGroundProbe`), made at its first cast; null without a map. */
+  private probe: FrameGroundProbe | null = null
+  private groundProbe(frame: THREE.Matrix4): FrameGroundProbe | undefined {
+    if (!this.ctx.ground) return undefined
+    return (this.probe ??= new FrameGroundProbe(this.ctx.ground)).at(frame)
+  }
   /** The carriers' particles, one array per nesting depth (`playCarried`), apart from `particles`, which each child's systems fill. */
   private readonly carried: LiveParticle[][] = Array.from({ length: MAX_CARRIED_DEPTH }, () => [])
   private readonly debugRows: GameShotDebugRow[] = []
@@ -1443,7 +1470,7 @@ export class GameShotEffects {
         const base = mat.uniforms.uBase?.value as THREE.Texture | undefined
         systemFacts.push({
           si,
-          kind: pool.mode === 'mesh' || pool.mode === 'meshLocal' ? 'mesh' : 'sprite',
+          kind: isMeshMode(pool.mode) ? 'mesh' : 'sprite',
           instanceCount: count,
           worldHalfSize: [pool.bill.getX(i), pool.bill.getY(i)],
           alpha: pool.color.getW(i),
@@ -2658,8 +2685,12 @@ export class GameShotEffects {
     const cost = costStart()
     const distance = camera ? camera.distanceTo(AT.setFromMatrixPosition(ANCHOR)) : 0
     const input = cameraInput(fx, distance, s)
-    simulateOnce(s, age, seed, rank * 32 + si, simInputs(scales.scaleA, scales.scaleB, input), this.particles, killAt, armed ? DEBUG_COUNTS : null)
     const frame = shotEmitterFrame(s, ANCHOR)
+    const inputs = simInputs(scales.scaleA, scales.scaleB, input)
+    // Emission shape 6 in a world system drops onto the map under each particle (`groundSnap`, `FrameGroundProbe`).
+    inputs.ground = s.emitter.shape === SHAPE_DEBRIS && s.coordinateSystem === 0 ? this.groundProbe(frame) : undefined
+    simulateOnce(s, age, seed, rank * 32 + si, inputs, this.particles, killAt, armed ? DEBUG_COUNTS : null)
+    inputs.ground = undefined
     const from = pool.n
     for (const p of this.particles) this.pools.write(pool, p, frame, ROOT_INV)
     if (armed) {
@@ -2932,6 +2963,14 @@ export class GameShotEffects {
       this.generators(fx, 'flight', Math.max(0, age), seed | 0, slot + fi, ANCHOR, true, scales, path)
       this.lights(fx, Math.max(0, age), seed | 0, ANCHOR, true, false)
     })
+  }
+
+  /**
+   * grenadeAirborne: whether grenade rank `rank`, detonating `floorGap` over the floor under it,
+   * plays its airborne detonation (`detonatesAirborne`); null when the library names no radius.
+   */
+  grenadeAirborne(rank: number, floorGap: number): boolean | null {
+    return detonatesAirborne(this.shotTable()?.grenades[String(rank)]?.materialEffectRadius, floorGap)
   }
 
   /** grenadeDetonations: `grenadeDetonationsOf` the library's table (empty before it is read). */

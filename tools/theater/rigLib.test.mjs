@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { atPath, buildArgv, controlVerb, freePort, lentPorts, LOCAL_PORTS, rigFrom, rigNameOf, rigPlan, rigState, stateLine, stateOf, THROUGH_TUNNEL, tunnelArgs, wsUrlAt } from './rigLib.mjs'
+import { atPath, buildArgv, controlVerb, freePort, lentPorts, LOCAL_PORTS, rigFrom, rigInstallTarget, rigNameOf, rigPlan, rigState, stateLine, stateOf, THROUGH_TUNNEL, tunnelArgs, wsUrlAt } from './rigLib.mjs'
 import { cardRefusal, swapScript } from './rigMoves.mjs'
 import { MOVES } from './registry.mjs'
 import { slotFile, markFile } from './slotLib.mjs'
@@ -20,6 +20,16 @@ test('the rig name: --rig, then $env:THEATER_RIG; local and empty mean this PC',
   assert.equal(rigNameOf(null, { THEATER_RIG: 'box' }), 'box')
   assert.equal(rigNameOf('local', { THEATER_RIG: 'box' }), null)
   assert.equal(rigNameOf(null, {}), null)
+})
+
+test('install on a rig: install <exe> and install --exe <exe> are the same; another word is a ref', () => {
+  const opts = { exists: (f) => f === 'builds/app', resolve: (f) => `/abs/${f}` }
+  assert.deepEqual(rigInstallTarget(['dist/hindsight.exe'], opts), { exe: '/abs/dist/hindsight.exe', ref: null })
+  assert.deepEqual(rigInstallTarget(['--exe', 'dist/hindsight.exe'], opts), { exe: '/abs/dist/hindsight.exe', ref: null })
+  assert.deepEqual(rigInstallTarget(['builds/app'], opts), { exe: '/abs/builds/app', ref: null })
+  assert.deepEqual(rigInstallTarget(['--force', 'main'], opts), { exe: null, ref: 'main' })
+  assert.deepEqual(rigInstallTarget([], opts), { exe: null, ref: null })
+  assert.match(rigInstallTarget(['--exe'], opts).error, /needs the local exe/)
 })
 
 test('a rig from the private file: defaults for the ports, missing fields and unknown names named', () => {

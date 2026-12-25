@@ -1368,7 +1368,14 @@ var tracedCores = map[uint32][]string{
 // ef15af85) added: its pixel 189b6342 L1140-1163 multiplies the alpha by fresnelIntensity x
 // |N.V|^fresnelPower, inverted by fresnelInvert, with opacityMin 0 on the skull (infinite-library
 // decode/oddball-materials 486e318b, docs/research/oddball-materials.md section 1.2, CONFIRMED).
-var fresnelCores = map[uint32]bool{0xc7e13323: true, 0x9c8f6a88: true}
+//
+// LOCAL-CHANGE (infinite-theater-3d land/shield-ring): c047d2b0 (the shield break's ring, prt3
+// a5580db0 on pmdf a16ed9b7, a sphere of radius 0.3) added: its forward pixel program d2a3172b
+// L936-L951 takes f = saturate(|dot(normalize(P - pvCameraPosition), NORMAL1)|), 1 - f when
+// fresnelInvert (reg 7.z), and multiplies the alpha by opacityMin + (1 - opacityMin) x
+// fresnelIntensity x f^fresnelPower (reg 6.w, 7.x, 7.y); NORMAL1 is the mesh normal on the
+// billboard basis (vertex 8b9fc04d %692-%698). a5580db0 sets 2, 1.25, 0, 0.
+var fresnelCores = map[uint32]bool{0xc7e13323: true, 0x9c8f6a88: true, 0xc047d2b0: true}
 
 var fresnelConstantNames = []string{"fresnelIntensity", "fresnelPower", "opacityMin", "fresnelInvert"}
 
