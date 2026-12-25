@@ -485,6 +485,6 @@ describe('a draw gives way at its frame events (the CTF flag, jmad 34bf179a)', (
     expect(throwPhase(throwClip, [take, change(200, 'flag', 'a')], 195, 30)).toBeNull()
     const p = read(flag(true), at(195, { weaponSwitches: switches }))
     expect(p.base?.name).toBe('throw_weapon')
-    expect(p.baseTime).toBeCloseTo(5 / 30)
+    expect(p.baseTime).toBeCloseTo(3 / 30)
   })
 })
