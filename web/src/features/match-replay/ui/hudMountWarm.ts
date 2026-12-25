@@ -30,6 +30,8 @@ import { DAMAGE_ARC_URL, paintDamageArcs } from './damageArcPaint'
 import { warmSightScreens } from './hudWarm'
 import { weaponCornerV2On } from './WeaponCorner3d'
 import { warmWeaponCorner } from './weaponCornerWarm'
+import { ensurePingGlyph } from '../model/pingFeedLine'
+import { decodeImages } from '../scene3d/hudWarmStage3d'
 
 /** The scene methods the guard holds during the load: the HUD's light into the 3D scene. */
 export const HELD_SCENE_CALLS = ['hudLight', 'hudLightSurface'] as const
@@ -149,7 +151,7 @@ export async function warmHudMount(input: HudMountWarmInput): Promise<number> {
   let painted = 0
   const k = gameReticleScale(height)
   // The hip reticle's states: at rest, hit tick (each kind), kill marker, sprint on and off, bloom, the
-  // alternate mode on and off (a weapon without one draws its rest state again);
+  // alternate mode on and off, half charged, fully charged (a weapon without the state draws its rest again);
   // each also in the enemy ink, which builds its tinted bitmaps now (`tintedImage`, a readback).
   const inks = input.enemyInk ? [undefined, input.enemyInk] : [undefined]
   for (const key of keys.length > 0 ? keys : [undefined as string | undefined]) {
@@ -164,6 +166,8 @@ export async function warmHudMount(input: HudMountWarmInput): Promise<number> {
         [key, null, null, tint, undefined, undefined, 0.02],
         [key, null, null, tint, undefined, undefined, 0, { on: true, ageMs: 1000, priorMs: 1000 }],
         [key, null, null, tint, undefined, undefined, 0, { on: false, ageMs: 1000, priorMs: 1000 }],
+        [key, null, null, tint, undefined, undefined, 0, undefined, undefined, undefined, { charge: { fraction: 0.5 } }],
+        [key, null, null, tint, undefined, undefined, 0, undefined, undefined, undefined, { charge: { fraction: 1, fullMs: 100 } }],
       ]
       for (const state of states) {
         const reticle = gameReticleAt(...state)
@@ -199,6 +203,10 @@ export async function warmHudFor(doc: Pick<ReplayDocumentReady, 'weaponLabels'> 
   const arcImage = new Image()
   arcImage.src = DAMAGE_ARC_URL
   await arcImage.decode().catch(() => undefined)
+  // The ping lines' glyph (`model/pingFeedLine`): its URL read and its bitmap decoded before ready,
+  // on this page path too (the draw thread's page runs no `hudPaintSamples`).
+  const pingGlyph = await ensurePingGlyph().catch(() => null)
+  if (pingGlyph) await decodeImages([pingGlyph]).catch(() => undefined)
   const painted = await warmHudMount({
     keys, width: Math.round(window.innerWidth * dpr), height: Math.round(window.innerHeight * dpr),
     enemyInk: enemyHex ? inkArgb(enemyHex) : null, arcImage: arcImage.naturalWidth > 0 ? arcImage : null,

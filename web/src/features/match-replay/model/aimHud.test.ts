@@ -211,6 +211,58 @@ describe('altModeAt', () => {
     expect(draw(5000)).toBe(settled)
   })
 })
+// The charge comes from the film's trigger holds, over the reticle's own charging time.
+describe('the reticle charge', () => {
+  const part = { nodes: [], binds: [], exprs: [], anims: [], states: [] }
+  const weapon = { weap: '0', screen: 'h', aimAssistPixels: [0, 0] as [number, number], bloomPixels: [0, 0] as [number, number], autoaimAngle: 0, errorAngle: null, uiFlags: 0, chargeSeconds: 2, spec: part }
+  afterEach(() => setReticleScreens(null))
+  const doc = testReplayDoc({
+    frameIntervalMs: 100, frameCount: 101,
+    tracks: [{ slot: 1, team: 0, xuid: 'A', startFrame: 0, endFrame: 100, points: [{ t: 0, x: 0, y: 0, z: 0, h: 0 }] }],
+    loadouts: [{ t: 0, slot: 1, w: ['0xC3542946'] }],
+    inventory: [{ t: 0, slot: 1, d: 0 }],
+    controlSpans: [{ slot: 1, kind: 'trigger', t0: 20, t1: 50, ms0: 2000, ms1: 5000 }],
+  } as unknown as Parameters<typeof testReplayDoc>[0])
+
+  it('climbs with the hold for a weapon that charges, and stays 0 for one that does not', () => {
+    setReticleScreens({ template: part, weapons: { hinf_a: weapon, hinf_b: { ...weapon, chargeSeconds: undefined } } })
+    expect(aimHudAt(doc, 'A', 30, 'hinf_a', null).charge).toEqual({ fraction: 0.5 })
+    expect(aimHudAt(doc, 'A', 45, 'hinf_a', null).charge).toEqual({ fraction: 1, fullMs: 500 })
+    expect(aimHudAt(doc, 'A', 60, 'hinf_a', null).charge).toEqual({ fraction: 0 })
+    expect(aimHudAt(doc, 'A', 30, 'hinf_b', null).charge).toEqual({ fraction: 0 })
+  })
+
+  it('drives the screen: an animation on `charge` plays at the fraction', () => {
+    const arc = { id: 'h:arc', order: 1, type: 'vectorarcwidget', name: 'arc', screen: 'h', r: { prop_width: 100, prop_height: 100, strokethickness: 3, endcompletion: 0 } }
+    const spec = {
+      ...part, nodes: [arc],
+      binds: [{ target: 'anim:fill', prop: 'prop_animation_input', source: 'charge', screen: 'h' }],
+      anims: [{ name: 'fill', input: 1, screen: 'h', tracks: [{ node: 'h:arc', prop: 'endcompletion', keys: [[0, 0], [1000, 1]] }] }],
+    }
+    setReticleScreens({ template: part, weapons: { hinf_a: { ...weapon, spec } } })
+    const at = memoGameReticle()
+    const draw = (fraction: number) => at('hinf_a', null, null, undefined, undefined, undefined, 0, undefined, undefined, undefined, { charge: { fraction } })
+    expect(JSON.stringify(draw(0.5)?.prims)).not.toBe(JSON.stringify(draw(1)?.prims))
+    expect(draw(1)).toBe(draw(1))
+  })
+
+  // The template holds the trigger and an empty animation, the weapon's screen the tracks and no trigger.
+  it('pulses once full, by the template\'s state of the same group and animation, and repeats', () => {
+    const arc = { id: 'h:arc', order: 1, type: 'vectorarcwidget', name: 'arc', screen: 'h', r: { prop_width: 100, prop_height: 100, strokethickness: 6, endcompletion: 1 } }
+    const template = { ...part, states: [{ group: 'charge', trigger: { target: 't', prop: 'prop_active', source: 'charge', screen: 'tpl' }, anim: { name: 'pulse', input: 0, screen: 'tpl', tracks: [] } }] }
+    const own = { group: 'charge', trigger: { target: 't', prop: 'prop_active', source: '#00000000', screen: 'h' }, anim: { name: 'pulse', input: 0, screen: 'h', tracks: [{ node: 'h:arc', prop: 'strokethickness', ending: 1, iterations: -1, keys: [[0, 6], [200, 4], [400, 6]] }] } }
+    const draw = (state: typeof own, charge: { fraction: number; fullMs?: number }) => {
+      setReticleScreens({ template, weapons: { hinf_a: { ...weapon, spec: { ...part, nodes: [arc], states: [state] } } } })
+      return JSON.stringify(gameReticleAt('hinf_a', null, null, undefined, undefined, undefined, 0, undefined, undefined, undefined, { charge })?.prims)
+    }
+    const rest = draw(own, { fraction: 0 })
+    expect(draw(own, { fraction: 0.9 })).toBe(rest)
+    expect(draw(own, { fraction: 1, fullMs: 200 })).not.toBe(rest)
+    expect(draw(own, { fraction: 1, fullMs: 600 })).toBe(draw(own, { fraction: 1, fullMs: 200 }))
+    // A state of another group has no such trigger in the template.
+    expect(draw({ ...own, group: 'other' }, { fraction: 1, fullMs: 200 })).toBe(rest)
+  })
+})
 // The sprint state comes from the film's sprint stances (`doc.stances` kind `sprint`) of the player's lives.
 describe('sprintAt', () => {
   const doc = {

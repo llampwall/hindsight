@@ -47,6 +47,8 @@ const (
 	LoopStopEventOff        = 0x14
 	LoopFirstPersonEventOff = 0x18
 	LoopFirstPersonBankOff  = 0x44
+	// LoopFirstPersonStopEventOff is the shooter's stop event, in the first-person bank.
+	LoopFirstPersonStopEventOff = 0x1c
 	// MaxRadiusOff is the offset, in a one-shot sound tag's (`snd!`) data, of its maximum radius:
 	// the farthest a listener can be from the emitter and still hear it, in world units (0 = no
 	// cap). Do NOT read it on a looping sound tag (`lsnd`), which is laid out differently.
@@ -105,6 +107,12 @@ func LoopFirstPersonEvent(t *announcer.Tag) (event, bank uint32, ok bool) {
 // of its bank (the same bank as LoopEvent); false when it has none.
 func LoopStopEvent(t *announcer.Tag) (event, bank uint32, ok bool) {
 	return eventAt(t, LoopStopEventOff, LoopBankOff)
+}
+
+// LoopFirstPersonStopEvent returns the first-person STOP event of a looping sound tag (`lsnd`) and
+// the tag of its bank (the same bank as LoopFirstPersonEvent); false when it has none.
+func LoopFirstPersonStopEvent(t *announcer.Tag) (event, bank uint32, ok bool) {
+	return eventAt(t, LoopFirstPersonStopEventOff, LoopFirstPersonBankOff)
 }
 
 // eventAt reads the event at evOff of the tag data and its bank tag at bankOff, the bank one of

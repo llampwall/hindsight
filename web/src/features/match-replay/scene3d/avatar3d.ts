@@ -36,6 +36,7 @@ import { costEnd, costRow, costStart } from './effectCost3d'
 import { buildRigidShadow, releaseMergedShadow } from './bodyShadow3d'
 import { newClipMix, type ClipMix } from './clipSample3d'
 import { compileLate } from './compileReady3d'
+import type { BodyMarker } from './heldEquipment3d'
 import { graftHeroLights } from './heroLightShader3d'
 import { poseSpartan, refreshSpartanMatrices, type SpartanPose } from './pose3d'
 import { assignPlayerProbes, onAtlas, playerAtlasVariant, playerReflectionVariant, standardMaterials, withReflection, type CarriedReflection } from './playerProbe3d'
@@ -76,6 +77,15 @@ function gripToWeapon(barrel: THREE.Vector3, up: THREE.Vector3): THREE.Quaternio
   const z = barrel.clone().cross(y)
   return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(barrel, y, z))
 }
+// Flag 2a392328 has its pole along local +Y. In graph 000033ce, the direction
+// from b_l_grip to b_r_grip in the right grip's frame is (0.2513, 0.9321,
+// -0.2607) at combat:hammer:idle frame 0, also in sprint and airborne_arc.
+// Correct only the pole's axis, preserving the banner's twist. A rifle's up
+// axis misses the lower hand by 0.040 world units (pole radius 0.012).
+const FLAG_POLE = new THREE.Vector3(0.2513, 0.9321, -0.2607).normalize()
+const GRIP_TO_FLAG = new THREE.Quaternion()
+  .setFromUnitVectors(new THREE.Vector3(0, 1, 0).applyQuaternion(GRIP_TO_WEAPON), FLAG_POLE)
+  .multiply(GRIP_TO_WEAPON)
 // The first-person rig's and held equipment's camo fade (`cloak`, `camouflageRig3d`, `heldEquipment3d`)
 // still uses this; the third-person Spartan draws the game's camo (`activeCamo3d`).
 const CAMO_OPACITY = 0.08
@@ -146,6 +156,8 @@ export interface Avatar {
   mark: MarkLabel
   /** `tag`'s opacity as placed by `placeTag` for the last frame; the export paints it (0: hidden). */
   tagOpacity: number
+  /** How far (u) `tag` is down with his lowered head this frame (`nameTags3d.tagDropOf`). Unset counts as 0. */
+  tagDrop?: number
   name: string
   color: string
   /** The team tint, which multiplies the Spartan's colors. */
@@ -437,7 +449,7 @@ export function placeBody(a: Avatar, feet: THREE.Vector3, pose: SpartanPose & { 
  */
 export function showWeapon(
   a: Avatar,
-  held: { color: THREE.Color; recoil?: Recoil | null } | null,
+  held: { color: THREE.Color; key?: string | null; recoil?: Recoil | null } | null,
   model: THREE.Object3D | null,
   view: ViewGrip | null,
   coat: Coat | null = null,
@@ -456,7 +468,7 @@ export function showWeapon(
     a.model.quaternion.setFromAxisAngle(BARREL, view.roll).multiply(MODEL_TURN)
   } else if (a.model && spartan) {
     a.model.position.set(0, 0, 0)
-    a.model.quaternion.copy(GRIP_TO_WEAPON)
+    a.model.quaternion.copy(held?.key === '2a392328' ? GRIP_TO_FLAG : GRIP_TO_WEAPON)
   } else if (a.model) {
     a.model.position.copy(MODEL_GRIP)
     a.model.quaternion.copy(MODEL_TURN)
@@ -607,6 +619,18 @@ export function attachBoneNamedOf(
   bone.updateWorldMatrix(true, false)
   out.copy(bone.matrixWorld)
   return 'drawn'
+}
+
+/**
+ * markerHeightOf: body marker `marker`'s world height on player `a`'s Spartan as posed, read off the
+ * bone's world matrix `refreshPoseMatrices` left this frame (no recompute); null without a Spartan,
+ * the marker or its bone.
+ */
+export function markerHeightOf(a: Avatar, marker: BodyMarker | undefined): number | null {
+  const bone = marker && a.spartan?.skeletons[0]?.bones.find((b) => b.name === marker.bone)
+  if (!marker || !bone) return null
+  const e = bone.matrixWorld.elements
+  return e[1] * marker.p.x + e[5] * marker.p.y + e[9] * marker.p.z + e[13]
 }
 
 export interface DrawnWeapon {

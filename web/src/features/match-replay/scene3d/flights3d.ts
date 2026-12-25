@@ -59,6 +59,7 @@ import { buildRestFx } from '../model/shotImpactFx'
 import { dispenserGrenadesOf } from '../model/dispenserGrenades'
 import { flightSegmentAt } from '../model/flightSegment'
 import { vehicleShotStyleOf } from '../model/vehicleWeaponRegistry'
+import { releasesCharge } from '../model/weaponCharge'
 import { InstancePool, SegmentPool, firstFrom } from './actionKit'
 import { grenadeLookOf, plasmaPulse, PLASMA_CORE_MIX, PLASMA_CORE_RADIUS, PLASMA_HALO_DIM, PLASMA_HALO_MULT, PLASMA_PULSE_DEPTH, SHOT_ORB_RADIUS, type GrenadeFlightLook } from './grenadeLook3d'
 import { drawRecorder, ledgerId } from './drawRecorder3d'
@@ -137,6 +138,8 @@ interface Blast {
   tint: FxTint
   /** How far the explosion's center rises over `at` (`blastLiftOver`): none for a detonation already in the air. */
   lift: number
+  /** The detonation's height over the floor under it (Infinity when none is under it): `detonatesAirborne`'s ray. */
+  floorGap: number
   /** The grenade's heading at the end of its flight (`lastHeading`), null without one: where its scorch looks for the surface it stuck into. */
   into: THREE.Vector3 | null
 }
@@ -277,14 +280,17 @@ export class Flights3dLayer implements ActionLayer3d {
       // 796fa99c): the game's effects at the film's detonation point, in place of this layer's
       // staging. No stand-in light: a blast whose effects carry none lights nothing.
       const shotKey = b.rest.tint && b.rest.weapon ? weaponModelKey(b.rest.weapon) : null
-      if (shotKey && this.game.drawWeaponDetonation(shotKey, b.at, b.lift === 0, age, b.rest.seed, b.into)) {
+      if (shotKey && this.game.drawWeaponDetonation(shotKey, b.at, b.lift === 0, age, b.rest.seed, b.into, !!b.rest.charged)) {
         if (drawRecorder.on && b.rest.id && drawRecorder.adds > before) drawRecorder.mark(b.rest.id, 'flights3d/game-detonation')
         continue
       }
       // A thrown grenade whose projectile names a detonation effect: the game's effect, in place of
       // this layer's staging (its fallback light stays when the effect has no game light).
-      if (!b.rest.tint && b.rest.rank >= 0 && this.game.drawGrenadeDetonation(b.rest.rank, b.at, b.lift === 0, age, b.rest.seed, b.into)) {
-        if (b.kind === 'explosion' && !this.game.hasGrenadeDetonationLight(b.rest.rank, b.lift === 0)) {
+      // Ground or airborne by the game's downward ray (`detonatesAirborne`); a library without the
+      // projectile's radius keeps the lift's rule (in the air once 0.35 u over the floor).
+      const airborne = b.rest.rank >= 0 ? (this.game.grenadeAirborne(b.rest.rank, b.floorGap) ?? b.lift === 0) : b.lift === 0
+      if (!b.rest.tint && b.rest.rank >= 0 && this.game.drawGrenadeDetonation(b.rest.rank, b.at, airborne, age, b.rest.seed, b.into)) {
+        if (b.kind === 'explosion' && !this.game.hasGrenadeDetonationLight(b.rest.rank, airborne)) {
           const light = blastLight(blastStyleOf(b.tint), age)
           if (light > 0) this.ctx.flashes.add(b.at, this.flashInk.copy(ink(b.tint)).lerp(core, DETONATION_CORE_MIX), light, DETONATION_LIGHT_RANGE)
         }
@@ -662,7 +668,7 @@ function ownersOf(ctx: ActionContext): Map<number, FlightOwner> {
     if (!shot) return
     const label = shot.w ? doc.weaponLabels?.[shot.w] : undefined
     const tint = fxTintOf(label?.tint ?? vehicleShotStyleOf(doc, shot.w)?.tint)
-    owners.set(i, { slot: shot.slot, grenade: null, tint, key: label?.key, weapon: (shot.w ? weaponModelKey(shot.w) : null) ?? undefined, charged: shot.charged })
+    owners.set(i, { slot: shot.slot, grenade: null, tint, key: label?.key, weapon: (shot.w ? weaponModelKey(shot.w) : null) ?? undefined, charged: releasesCharge(doc, shot) })
   }
   const grenadeOwner = (gi: number) => {
     const g = doc.grenades[gi]
@@ -899,10 +905,12 @@ function buildBlasts(ctx: ActionContext, flights: readonly Flight[]): Blast[] {
     // A detonation published with its height (on the body it stuck to) is in the air: it keeps its
     // point; so does one carried by its host, or stuck to a body its host's track does not carry.
     const onBody = rest.z !== undefined || carried !== null || (stuck !== null && !!own?.attach)
-    const lift = onBody ? blastLiftOver(y, ctx.ground.floorY(rest.x, rest.y, y)) : BLAST_LIFT
+    const floor = ctx.ground.floorY(rest.x, rest.y, y)
+    const lift = onBody ? blastLiftOver(y, floor) : BLAST_LIFT
     return {
       rest,
       lift,
+      floorGap: floor === null ? Infinity : y - floor,
       into: (stuck !== null && own ? lastHeading(own.pts) : null) ?? ended?.into ?? null,
       at: new THREE.Vector3(x, y, z),
       hold: kind === 'nappe' ? holdNappe : holdBlast,

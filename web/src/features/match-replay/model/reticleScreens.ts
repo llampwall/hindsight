@@ -103,6 +103,8 @@ export interface WeaponReticle {
   aimAssistFlags?: number
   /** The rounds its first magazine holds loaded (the weap tag's `rounds loaded maximum`); absent without one. */
   magazine?: number
+  /** Its first charging trigger's charging time in seconds (format 22); absent for a weapon that does not charge. */
+  chargeSeconds?: number
 }
 /** reticle-screens.json: the template, the weapons, and the HUD set's file of each bitmap they draw. */
 export interface ReticleScreens {
@@ -250,9 +252,10 @@ let pending: Promise<void> | null = null
  * labels (the record's `buttons` and `buttonGlyphs`, the gamepad glyph atlas 1814877d served with its
  * frames), 20 a template's later instances as their own elements (ids "<screen>:<local>/<n>": the
  * Stalker's four chevrons; 11 on its own branch), 21 frame 0 of a multi-image bitmap read from its own
- * resource (the MA40's contour and the Thruster were another frame's bytes).
+ * resource (the MA40's contour and the Thruster were another frame's bytes), 22 each weapon's
+ * charging time (`WeaponReticle.chargeSeconds`; 11 on the weapon charge branch) with everything of 21.
  */
-export const RETICLE_SCREENS_VERSION = 21
+export const RETICLE_SCREENS_VERSION = 22
 /** How often an older file is fetched again while the HUD set rebuilds, and for how long at most. */
 const STALE_RETRY_MS = 5000
 const STALE_RETRY_LIMIT_MS = 15 * 60 * 1000
@@ -535,6 +538,10 @@ export interface ReticleMoment {
    * follows the sight (`contextValue`).
    */
   alt?: StateMoment
+  /** `charge`, 0..1: how charged the weapon is (`weaponCharge.chargeFractionAt`). Absent: 0. */
+  charge?: number
+  /** Once the weapon is fully charged, for how long it has been (ms, `ChargeMoment.fullMs`). */
+  chargedMs?: number
   /**
    * `canshootweapon` (`aimHud.canShootAt`): `on` while the weapon can fire, aged from the last change.
    * The template's pair plays from it: the reticle body group #5da220ac to opacity 0.35 over 133 ms
@@ -552,6 +559,9 @@ export interface StateMoment { on: boolean; ageMs: number; priorMs?: number }
 const SPRINT_SOURCE = 'issprinting'
 /** The one a weapon's own alternate mode switches on (the Heatwave's, the Hydra's and the Mutilator's screens). */
 const ALT_MODE_SOURCE = 'isinaltmode'
+
+/** The state group a fully charged weapon plays (`playHooked`). */
+const CHARGE_GROUP = 'charge'
 
 type States = readonly SpecState[]
 
@@ -863,8 +873,10 @@ function contextValue(name: string, moment: ReticleMoment): number | Argb | unde
     // `normalizedbloom`: the barrel's error fraction (`normalizedBloom`). `normalizedspread`'s writer
     // is not decoded: it stays at rest.
     case 'normalizedbloom': return moment.bloom ?? 0
-    case 'normalizedspread':
-    case 'charge': return 0
+    case 'normalizedspread': return 0
+    // INFERRED: the property is the weapon's charge fraction (`primary_charged`), read by its name and by
+    // the screens' own 0..1 animations; its writer in the HUD is not traced.
+    case 'charge': return moment.charge ?? 0
     case 'issprinting': return moment.sprint?.on ? 1 : 0
     // The weapon can fire (`aimHud.canShootAt`); unknown without it, so the pair is not played.
     case CAN_SHOOT_SOURCE: return moment.canShoot ? (moment.canShoot.on ? 1 : 0) : undefined
@@ -981,6 +993,24 @@ export function reticlePrims(s: ReticleScreen, moment: ReticleMoment): ReticlePr
     if (DRAWN.has(src.type) || LAYOUT.has(src.type)) return real(src.id, b.source)
     return undefined
   }
+  /**
+   * playHooked plays a weapon's state that names no trigger of its own (source #00000000) when the
+   * shared template declares a state of the same group and animation name on the charge: the template
+   * holds the trigger and an empty animation, the weapon's screen the tracks (the Plasma Pistol's
+   * group `charge`, anim #988f8a49, on the template's expression `a==1` of `charge`: once full, its
+   * arcs' strokes pulse 6, 4, 6 every 433 ms and its body turns half a turn). INFERRED: the two states
+   * are one by those names. Aged from the full charge; a track of endless iterations (-1) repeats.
+   */
+  const playHooked = (st: SpecState) => {
+    if (st.group !== CHARGE_GROUP || moment.chargedMs === undefined) return
+    const hook = s.states.find((h) => h !== st && h.group === st.group && h.anim.name === st.anim.name && !!h.trigger.source && !h.trigger.source.startsWith('#0000'))
+    if (!hook || !rawValue(hook.trigger)) return
+    for (const tr of st.anim.tracks ?? []) {
+      const last = tr.keys.at(-1)?.[0] ?? 0
+      const t = tr.iterations === -1 && last > 0 ? moment.chargedMs % last : moment.chargedMs
+      animated.set(`${tr.node}|${tr.prop}`, evalTrack(tr.keys, t, baseOf(tr.node, tr.prop, tr.color === true)))
+    }
+  }
   // A screen's own state groups play from their sources: a state is active when its source holds
   // (or, with `conv` 1, when it does not; libtool cui prints `conv 1` on the second of a pair). A
   // state with another conversion (a comparison, `conv` 2), no source, or a source whose value the
@@ -990,6 +1020,7 @@ export function reticlePrims(s: ReticleScreen, moment: ReticleMoment): ReticlePr
   // template's being its events and the sprint group, played above.
   {
     for (const st of s.scope ? s.states : s.ownStates) {
+      if (st.trigger.source?.startsWith('#0000') && !s.scope) { playHooked(st); continue }
       if (!st.trigger.source || st.trigger.source.startsWith('#0000') || st.trigger.source === SPRINT_SOURCE || st.trigger.source === CAN_SHOOT_SOURCE) continue
       // The alternate mode with its age plays its transition (the Heatwave's 400 ms turn), below.
       if (moment.alt && st.trigger.source === ALT_MODE_SOURCE) continue

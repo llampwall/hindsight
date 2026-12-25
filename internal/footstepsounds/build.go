@@ -145,6 +145,9 @@ func Build(ctx context.Context, opts Options) (*Result, error) {
 	if err := b.shots(); err != nil {
 		return nil, err
 	}
+	if err := b.charges(); err != nil {
+		return nil, err
+	}
 	if err := b.flybys(); err != nil {
 		return nil, err
 	}

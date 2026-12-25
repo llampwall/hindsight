@@ -29,7 +29,7 @@ import * as THREE from 'three'
 import { frameToMs } from '@/lib/replay/replayLogic'
 
 import { assetsOf } from '../model/assetsOf'
-import { chargeHeldAt, heldCharges, type HeldCharge } from '../model/batteryGauge'
+import { chargeFractionAt } from '../model/weaponCharge'
 import { weaponInHand } from '../model/weaponInHand'
 import { reloadEpisodesBySlot } from './filmActions3d'
 import { costEnd, costRow, costStart, type CostRow } from './effectCost3d'
@@ -38,6 +38,7 @@ import { idleSkipped, idleSystemDebug } from './idleEffectDebug3d'
 import type { ActionContext, ActionLayer3d } from './actionScene3d'
 import { heldWeaponAt, HeldWeapons3d, type HeldWeapon3d } from './heldWeapon3d'
 import { flagBannerInk } from './flagBanner3d'
+import { clothAnimation, clothLayerAt, type ClothAnimation } from './flagBanner3dModel'
 import { IndexField, type FetchJson } from './indexField3d'
 import { bannerDrawsSystem, flagVariantOf, objectiveVariants } from './objectiveEffects3dModel'
 import type { PlacedObjective } from './objectives3d'
@@ -67,6 +68,7 @@ import {
   type EffectInputs,
   type IdleEffect,
   type IdleEffectTable,
+  type IdleSystem,
   type IdleFlareEntry,
   type LiveParticle,
   type MagazineEvent,
@@ -99,6 +101,7 @@ const HELD_UNDRAWN_EFFECTS: ReadonlySet<string> = new Set(['7dddc2bb'])
 /** The weapon library's idle effects and their files, read on first use. */
 export class IdleEffectAssets extends EffectFiles {
   private readonly table: IndexField<IdleEffectTable>
+  readonly clothMasks = new WeakMap<IdleSystem, ClothAnimation>()
   /** The equipment gadgets' effects (gadget_effects, same shape), by gadget model key. */
   private readonly gadgets: IndexField<IdleEffectTable>
   /** Each equipment family's gadget model key (held_equipment's `model`), the key `gadgetEffects` takes. */
@@ -111,7 +114,21 @@ export class IdleEffectAssets extends EffectFiles {
 
   constructor(base: string, fetchJson?: FetchJson) {
     super(base)
-    this.table = new IndexField(base, parseIdleEffects, fetchJson)
+    this.table = new IndexField(base, (doc) => {
+      const table = parseIdleEffects(doc)
+      if (!table) return null
+      // The flag's additive passes mask their light with the very same waving cloth.
+      // Match the actual sheet, not a list of glow particle IDs or the team's emblem.
+      for (const key of Object.keys(table)) {
+        const sheet = clothAnimation(table, key)
+        if (!sheet) continue
+        for (const effect of table[key]) for (const system of effect.systems) {
+          const mask = system.render?.textures?.find((t) => t.name === 'alphaMap')
+          if (mask?.file === sheet.file && mask.layers === sheet.layers) this.clothMasks.set(system, sheet)
+        }
+      }
+      return table
+    }, fetchJson)
     this.gadgets = new IndexField(base, (doc) => parseIdleEffects({ idle_effects: (doc as { gadget_effects?: unknown } | null)?.gadget_effects }), fetchJson)
     this.heldModels = new IndexField(base, (doc) => {
       const held = (doc as { held_equipment?: Record<string, { model?: unknown } | null> } | null)?.held_equipment
@@ -295,8 +312,6 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
   private readonly trails: Trails
   private readonly particles: LiveParticle[] = []
   private timelines: Map<number, SlotTimeline> | null = null
-  /** The film's held charges (`chargesOf`), null until read or after a later document. */
-  private charges: HeldCharge[] | null = null
   private slotSeed: Map<number, number> | null = null
   private readonly fetchJson?: FetchJson
   private readonly debugRows: IdleEffectDebugRow[] = []
@@ -519,12 +534,12 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
       if (drawn) drawn.model.updateWorldMatrix(true, false)
       // The holder's camo (ctive_camouflage, per instance): his weapon's camo-gated glows go dark.
       const camo = this.camoAt(track.slot, f, fps)
-      // A held charge of the weapon in hand (the Plasma Pistol's): its charging effects are on, from
-      // the drain's start to the release frame (`chargeHeldAt`; the charge-up before it is not in the film).
-      const charging = !!hand && chargeHeldAt(this.chargesOf(), track.slot, hand.weaponSlot, atMs)
+      // How charged the weapon in hand is (the Plasma Pistol's, the Ravager's held trigger), over its
+      // charging effect's own time.
+      const charge = hand ? chargeFractionAt(this.ctx.doc, track.slot, hand.weaponSlot, atMs, effects.find((e) => e.charge)?.chargeTime) : 0
       // The weapon state the effect's functions import, the magazine filled per effect (`effectScales`
       // reads it within the call, so one object serves every effect of the holder).
-      const fxState: WeaponFxState = { ready, reloading, camo, charging, ammo: 1 }
+      const fxState: WeaponFxState = { ready, reloading, camo, charge, ammo: 1 }
       // A held flag shows its team's effects, tinted by its cloth's ink (as on the ground, `drawObjectives`).
       const flag = held!.flagTeam
       this.drawEffects({
@@ -700,6 +715,14 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
         if (typeof window !== 'undefined' && window.__it3dIdleEffectsHide?.includes(debugKey)) return skip('hidden by __it3dIdleEffectsHide')
         const pool = this.pools.poolOf(`${key}:${ei}:${si}`, s, this.assets)
         if (!pool) return skip('no pool (refused or mesh loading)')
+        const sheet = this.assets?.clothMasks.get(s)
+        if (sheet) {
+          // These passes have no separate alphaMapAnimationRate or SYNC_TEXTURE_ANIM.
+          // Left at zero, they project a stationary copy over the moving cloth. Address the
+          // center of the selected frame to survive the float32 uniform's rounding.
+          const uniforms = (pool.mesh.material as THREE.ShaderMaterial).uniforms
+          uniforms.uAlphaAnim.value.x = (clothLayerAt(sheet, t) + 0.5) / sheet.layers
+        }
         // Every instance of the marker (the Heatwave's vent marker is on both fins), in both views.
         const anchors = e.markers[s.location]?.length ?? 0
         for (let m = 0; m < anchors; m++) {
@@ -821,11 +844,6 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
     }
     return out.sort((a, b) => a.ms - b.ms)
   }
-  /** The film's held charges (`heldCharges`), read once per document. */
-  private chargesOf(): HeldCharge[] {
-    return (this.charges ??= heldCharges(this.ctx.doc))
-  }
-
   private timelinesOf(): Map<number, SlotTimeline> {
     if (this.timelines) return this.timelines
     const doc = this.ctx.doc

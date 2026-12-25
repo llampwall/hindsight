@@ -128,6 +128,8 @@ export interface GrenadeRestFx {
   /** The shot's weapon (`Shot.w`, `0x...`) of a SHOT PROJECTILE's explosion: the 3D plays its
    *  projectile's own detonation effects (`GameShotEffects.drawWeaponDetonation`). */
   weapon?: string
+  /** The shot was a held charge's release (`releasesCharge`): its projectile is the charged barrel's. */
+  charged?: boolean
   /** Stem of the sound of the detonation of a shot projectile (register of the weapon). Absent on a
    *  shot projectile = silent explosion; a grenade (without `tint`) sounds by its rank. */
   impactStem?: string

@@ -13,6 +13,7 @@ const clear = (_c: LookVec3, _t: LookVec3, points: readonly LookVec3[]): LookPro
 describe('lookSubjects3d', () => {
   it('puts the plate anchor TAG_HEIGHT above the drawn feet', () => {
     expect(lookPlateAnchor([1, 2, 3])).toEqual([1, 2, 3 + TAG_HEIGHT])
+    expect(lookPlateAnchor([1, 2, 3], 0.2)).toEqual([1, 2, 3 + TAG_HEIGHT - 0.2])
   })
 
   it('samples a path stretch at both ends and evenly between', () => {

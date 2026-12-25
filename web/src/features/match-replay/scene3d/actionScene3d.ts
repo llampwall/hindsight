@@ -253,6 +253,11 @@ export interface ActionContext {
   screenToWorld?: (sx: number, sy: number, distance: number, out: THREE.Vector3) => void
   /** The brief flash lights: the set opens and closes them around the layers. */
   readonly flashes: FlashLights
+  /**
+   * Lights a layer outside the action adds to the flash set this frame, after the action's layers
+   * and before the set picks its strongest (the weapon pads' cheap lights, `PadGlow3d.addLights`).
+   */
+  readonly moreFlashes?: (frame: number) => void
   /** The map's baked light (`lighting.takeGameLight`), grafted onto players' armor. */
   readonly baked?: BakedLight | null
   /** The environment probe nearest a point (reflections off: null); without one, players stand with no probe. */
@@ -433,6 +438,7 @@ export class ActionScene3d {
       layers[i].update(frame)
       if (c) costEnd(this.layerCosts[i], c)
     }
+    this.ctx.moreFlashes?.(frame)
     this.ctx.flashes.end()
   }
 

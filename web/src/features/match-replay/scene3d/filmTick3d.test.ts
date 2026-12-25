@@ -27,6 +27,24 @@ describe('filmTickDue', () => {
     expect(filmTickDue(s, 2, FILM_TICK_MS + 10)).toBe(false) // same frame again: nothing to do
   })
 
+  it('ticks a picture that comes early after a late one, and still 60 a second at most', () => {
+    const s = filmTickState()
+    let film = 100
+    // A 60 Hz screen under load: late by 10 ms, then back on its beat.
+    for (const now of [0, 16.7, 43.4, 50, 66.7]) expect(filmTickDue(s, ++film, now), `at ${now}`).toBe(true)
+    // Pictures 2 ms early and late in turn: the first early one is held, and none after it.
+    const uneven = filmTickState()
+    const held: number[] = []
+    for (let i = 0; i < 600; i++) if (!filmTickDue(uneven, 100 + i / 2, (i * 1000) / 60 + (i % 2 ? -2 : 2))) held.push(i)
+    expect(held).toEqual([1])
+    // A 144 Hz screen for a second.
+    const fast = filmTickState()
+    let ticks = 0
+    for (let i = 0; i < 144; i++) if (filmTickDue(fast, 100 + i / 5, (i * 1000) / 144)) ticks++
+    expect(ticks).toBeLessThanOrEqual(61)
+    expect(ticks).toBeGreaterThan(55)
+  })
+
   it('never ticks while the frame is unchanged (paused), no matter how long the wall clock runs', () => {
     const s = filmTickState()
     expect(filmTickDue(s, 10, 0)).toBe(true)
@@ -67,11 +85,19 @@ describe('filmTickDue', () => {
   })
 
   it('holds an unseen player on his off frame, and nobody on the frame a seek forces', () => {
-    expect(poseHeldOn(true, false, true, true)).toBe(true)
-    expect(poseHeldOn(true, false, true, false)).toBe(false)
-    expect(poseHeldOn(true, false, false, true)).toBe(false)
-    expect(poseHeldOn(true, true, true, true)).toBe(false)
-    expect(poseHeldOn(false, false, false, false)).toBe(true)
+    const tick = { tick: true, forced: false, moved: true }
+    expect(poseHeldOn(tick, true, true)).toBe(true)
+    expect(poseHeldOn(tick, true, false)).toBe(false)
+    expect(poseHeldOn(tick, false, true)).toBe(false)
+    expect(poseHeldOn({ ...tick, forced: true }, true, true)).toBe(false)
+  })
+
+  it('poses a player in view on every picture of a moving film, an unseen one on ticks only', () => {
+    const between = { tick: false, forced: false, moved: true }
+    expect(poseHeldOn(between, false, true)).toBe(false)
+    expect(poseHeldOn(between, true, false)).toBe(true)
+    // At rest his pose is the one he has.
+    expect(poseHeldOn({ ...between, moved: false }, false, false)).toBe(true)
   })
 })
 

@@ -54,7 +54,7 @@ import { costEnd, costRow, costStart, type CostRow } from './effectCost3d'
 import { billHalfOf, effectDebugArmed, effectSystemHidden, generatorRow, noteOnceEffect, noteSystemTotals, registerEffectDebug, systemRow, type EffectDebugSystem } from './effectDebug3d'
 import { parseBodyMarkerMap, parseHeldTables, type BodyMarker } from './heldEquipment3d'
 import { IndexField, type FetchJson } from './indexField3d'
-import { blendIsAdditive, EffectFiles, meshAxisRule, nearFarOf, ParticlePools } from './particleDraw3d'
+import { blendIsAdditive, EffectFiles, isMeshMode, meshAxisRule, nearFarOf, ParticlePools } from './particleDraw3d'
 // A cycle (levelEffects3d imports cameraInput from here): only functions, called after both load.
 import { emitterFrame, emitterTurn, type EmitterTurn } from './levelEffects3d'
 import { GEN_PLAY_MAX, generatorSeconds, genSeed, GeneratorPools, type GeneratorEntry, type GenPlayOptions } from './particleGenerators3d'
@@ -170,6 +170,9 @@ export interface WeaponBarrel extends Partial<ProjectileFlight> {
   flightScales?: AttachedScales
   /** This projectile's own "charged visual" effect (the Plasma Pistol's 38a5150e); absent without one. */
   chargedVisual?: string
+  /** What this projectile plays where it blows up, as `WeaponShot.roles` and `surface` (schema 148). */
+  roles?: Readonly<Record<string, string>>
+  surface?: string[]
 }
 
 /** What a thrown grenade's projectile carries (`weapons.GrenadeShot`). */
@@ -193,6 +196,12 @@ export interface GrenadeShot {
    * Absent in an older library.
    */
   surface?: string[]
+  /**
+   * The projectile's material effect radius (`weapons.GrenadeShot.MaterialEffectRadius`, the Frag's
+   * 0.5): the downward ray that picks its ground or airborne detonation (`detonatesAirborne`).
+   * Absent in a library older than schema 159.
+   */
+  materialEffectRadius?: number
 }
 
 /** One effect the translocator's anchor object attaches (`weapons.AnchorEffect`). */
@@ -815,16 +824,39 @@ export function grenadeDetonationsOf(t: ShotTable, rank: number, airborne: boole
 }
 
 /**
+ * detonatesAirborne: the game's pick between a loose grenade's ground and airborne detonation
+ * (exe 0x1408eed90, infinite-library effect-placement-flags.md section 8, CONFIRMED): one ray
+ * straight down from the detonation, `radius` long (the projectile's material effect radius, proj
+ * +0x958, the Frag's 0.5); a hit plays the ground's effects, a miss only the airborne one, never
+ * both. `floorGap`: the height of the detonation over the floor under it (Infinity when no floor
+ * is under it). FILL: the floor under the film's detonation point (`floorY`), not the game's ray
+ * against the collision geometry. Null without a radius (a library older than schema 159).
+ */
+export function detonatesAirborne(radius: number | undefined, floorGap: number): boolean | null {
+  return radius === undefined || !(radius >= 0) ? null : !(floorGap <= radius)
+}
+
+/**
  * weaponDetonationsOf: what weapon `key`'s shot projectile plays where the film says it blows up
  * (`Projectile.deto`), by the grenades' rule (`grenadeDetonationsOf`): its detonation roles, else its
  * surface's effects (`WeaponShot.surface`). The M41 SPNKr (267e2ad4) names no detonation role: it
  * plays 62830502 (debris) and 61b3e97b (the blast: flare, particles, scorch decal); the Fuel Rod
  * ff3a099f, the Cindershot 06a69000 (airborne only), the Hydra 796fa99c. Empty for a library older
- * than schema 78 or a weapon without one.
+ * than schema 78 or a weapon without one. `charged`: the shot is a held charge's release, so its
+ * projectile is the charged barrel's (the Ravager's 58aee1fa: 13afb919, the ground left burning); a
+ * library older than schema 148 names none there, and the weapon's first barrel's plays.
  */
-export function weaponDetonationsOf(t: ShotTable, key: string, airborne: boolean): ShotEffect[] {
+export function weaponDetonationsOf(t: ShotTable, key: string, airborne: boolean, charged = false): ShotEffect[] {
   const w = t.weapons[key]
-  return w ? detonationsOf(t, w.roles, w.surface, airborne) : []
+  if (!w) return []
+  const barrel = charged && w.chargedBarrel != null ? w.barrels?.[w.chargedBarrel - 1] : undefined
+  const own = barrel ? detonationsOf(t, barrel.roles, barrel.surface, airborne) : []
+  return own.length > 0 ? own : detonationsOf(t, w.roles, w.surface, airborne)
+}
+
+/** allWeaponDetonationsOf: every effect weapon `key`'s projectiles can blow up with, a normal shot's and a charged one's. */
+function allWeaponDetonationsOf(t: ShotTable, key: string): ShotEffect[] {
+  return [false, true].flatMap((charged) => [true, false].flatMap((airborne) => weaponDetonationsOf(t, key, airborne, charged)))
 }
 
 /** detonationsOf: a projectile's detonation effects from its roles and surface entry (`grenadeDetonationsOf`). */
@@ -1430,7 +1462,7 @@ export class GameShotEffects {
         const base = mat.uniforms.uBase?.value as THREE.Texture | undefined
         systemFacts.push({
           si,
-          kind: pool.mode === 'mesh' || pool.mode === 'meshLocal' ? 'mesh' : 'sprite',
+          kind: isMeshMode(pool.mode) ? 'mesh' : 'sprite',
           instanceCount: count,
           worldHalfSize: [pool.bill.getX(i), pool.bill.getY(i)],
           alpha: pool.color.getW(i),
@@ -2318,7 +2350,7 @@ export class GameShotEffects {
     }
     // The impact, where it hit, from the projectile's arrival.
     const impact = w.impact ? t.effects[w.impact] : undefined
-    const blastElsewhere = !!g.blastElsewhere && (this.weaponDetonations(t, g.key, false).length > 0 || this.weaponDetonations(t, g.key, true).length > 0)
+    const blastElsewhere = !!g.blastElsewhere && [false, true].some((airborne) => this.weaponDetonations(t, g.key, airborne, !!g.e.charged).length > 0)
     if (impact && hit && g.age >= arrive && !blastElsewhere) {
       // The impact's frames (`impactFrame`, one function made once): placed at the hit, on its normal.
       this.impactPoint = hit.point
@@ -2921,6 +2953,14 @@ export class GameShotEffects {
     })
   }
 
+  /**
+   * grenadeAirborne: whether grenade rank `rank`, detonating `floorGap` over the floor under it,
+   * plays its airborne detonation (`detonatesAirborne`); null when the library names no radius.
+   */
+  grenadeAirborne(rank: number, floorGap: number): boolean | null {
+    return detonatesAirborne(this.shotTable()?.grenades[String(rank)]?.materialEffectRadius, floorGap)
+  }
+
   /** grenadeDetonations: `grenadeDetonationsOf` the library's table (empty before it is read). */
   private grenadeDetonations(rank: number, airborne: boolean): readonly ShotEffect[] {
     const t = this.shotTable()
@@ -2934,15 +2974,14 @@ export class GameShotEffects {
   }
 
   /** weaponDetonations: `weaponDetonationsOf` memoized per table (asked per shot per frame). */
-  private weaponDetonations(t: ShotTable, key: string, airborne: boolean): readonly ShotEffect[] {
+  private weaponDetonations(t: ShotTable, key: string, airborne: boolean, charged = false): readonly ShotEffect[] {
     if (this.detonationMemo?.of !== t) this.detonationMemo = { of: t, grenades: new Map(), weapons: new Map() }
-    let pair = this.detonationMemo.weapons.get(key)
-    if (!pair) this.detonationMemo.weapons.set(key, (pair = [null, null]))
-    const i = airborne ? 1 : 0
-    return (pair[i] ??= weaponDetonationsOf(t, key, airborne))
+    let four = this.detonationMemo.weapons.get(key)
+    if (!four) this.detonationMemo.weapons.set(key, (four = [null, null, null, null]))
+    return (four[(airborne ? 1 : 0) + (charged ? 2 : 0)] ??= weaponDetonationsOf(t, key, airborne, charged))
   }
 
-  private detonationMemo: { of: ShotTable; grenades: Map<number, readonly ShotEffect[]>; weapons: Map<string, [readonly ShotEffect[] | null, readonly ShotEffect[] | null]> } | null = null
+  private detonationMemo: { of: ShotTable; grenades: Map<number, readonly ShotEffect[]>; weapons: Map<string, (readonly ShotEffect[] | null)[]> } | null = null
 
   /**
    * grenadeNearFadeEnd: how far a camera keeps from grenade rank `rank` to see all of its flight and
@@ -2968,7 +3007,7 @@ export class GameShotEffects {
     let m = 0
     const all = [
       ...Object.keys(t.grenades).map(Number).flatMap((rank) => [...grenadeDetonationsOf(t, rank, true), ...grenadeDetonationsOf(t, rank, false)]),
-      ...Object.keys(t.weapons).flatMap((key) => [...weaponDetonationsOf(t, key, true), ...weaponDetonationsOf(t, key, false)]),
+      ...Object.keys(t.weapons).flatMap((key) => allWeaponDetonationsOf(t, key)),
     ]
     for (const fx of new Set(all)) m = Math.max(m, effectSeconds(fx), ...(fx.decals ?? []).map(decalSeconds))
     this.detonationLife = { of: t, seconds: m }
@@ -2983,7 +3022,7 @@ export class GameShotEffects {
     const t = await this.readTable()
     if (!t) return
     const effects = new Set<ShotEffect>()
-    for (const key of keys) for (const fx of [...weaponDetonationsOf(t, key, true), ...weaponDetonationsOf(t, key, false)]) effects.add(fx)
+    for (const key of keys) for (const fx of allWeaponDetonationsOf(t, key)) effects.add(fx)
     await Promise.all([...effects].map((fx) => this.prepareEffect(fx, true, true)))
   }
 
@@ -2997,12 +3036,12 @@ export class GameShotEffects {
    * drawWeaponDetonation draws weapon `key`'s shot projectile blowing up (`weaponDetonationsOf`) at
    * `at` (the action root's space), `age` seconds after the film's detonation, as
    * `drawGrenadeDetonation` draws a grenade's (the same fills: the world up as the surface normal,
-   * the flight straight down; `into`, the flight's last heading, for the decals). False when the
-   * library has none: the flights layer then stages its own.
+   * the flight straight down; `into`, the flight's last heading, for the decals); `charged`, a held
+   * charge's release. False when the library has none: the flights layer then stages its own.
    */
-  drawWeaponDetonation(key: string, at: THREE.Vector3, airborne: boolean, age: number, seed: number, into: THREE.Vector3 | null = null): boolean {
+  drawWeaponDetonation(key: string, at: THREE.Vector3, airborne: boolean, age: number, seed: number, into: THREE.Vector3 | null = null, charged = false): boolean {
     const t = this.shotTable()
-    const effects = t ? this.weaponDetonations(t, key, airborne) : []
+    const effects = t ? this.weaponDetonations(t, key, airborne, charged) : []
     if (effects.length === 0) return false
     if (age < 0) return true
     this.playOnce(effects, at, age, seed, 500, into)

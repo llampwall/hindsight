@@ -4,7 +4,7 @@ import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js'
 import { describe, expect, it } from 'vitest'
 
 import { TAG_HEIGHT } from './body3d'
-import { NAME_TAG_FULL_U, NAME_TAG_RANGE_U, nameTagOpacity, ownTagHidden, placeTag } from './nameTags3d'
+import { NAME_TAG_FULL_U, NAME_TAG_RANGE_U, nameTagOpacity, ownTagHidden, placeTag, TAG_HEAD_CLAMP, tagDropOf } from './nameTags3d'
 
 describe('ownTagHidden — the followed player has no own tag in first or third person', () => {
   it('hidden in 3D first person and third person, kept in free and top view', () => {
@@ -50,6 +50,19 @@ describe('nameTagOpacity — player tags by distance', () => {
   })
 })
 
+describe('tagDropOf — the game lowers a tag to the head marker + 0.125', () => {
+  it('no drop while the head is high enough, the shortfall below that', () => {
+    expect(tagDropOf(0.73, 0.65)).toBe(0)
+    expect(tagDropOf(0.73, 0.73 - TAG_HEAD_CLAMP)).toBeCloseTo(0, 6)
+    expect(tagDropOf(0.73, 0.4)).toBeCloseTo(0.205, 6)
+  })
+
+  it('no drop without a drawn marker', () => {
+    expect(tagDropOf(null, 0.4)).toBe(0)
+    expect(tagDropOf(0.73, null)).toBe(0)
+  })
+})
+
 describe('placeTag — placement and visibility of the tag', () => {
   const tagAt = () => new CSS2DObject(document.createElement('div'))
   const feet = new THREE.Vector3(0, 0, 0)
@@ -60,6 +73,12 @@ describe('placeTag — placement and visibility of the tag', () => {
     expect(tag.position.y).toBe(TAG_HEIGHT)
     expect(tag.visible).toBe(true)
     expect(tag.element.style.opacity).toBe('')
+  })
+
+  it('comes down by the drop of a lowered head', () => {
+    const tag = tagAt()
+    placeTag(tag, feet, new THREE.Vector3(0, TAG_HEIGHT, 2), false, 0.2)
+    expect(tag.position.y).toBeCloseTo(TAG_HEIGHT - 0.2, 6)
   })
 
   it('fades in the transition, hides beyond it, returns full when getting closer', () => {

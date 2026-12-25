@@ -4,10 +4,12 @@ package weapons
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 
 	"github.com/JGtm/halo-infinite-map-images/himap"
+	"github.com/JGtm/halo-infinite-map-images/library"
 )
 
 // equipmentPadEffect is the equipment pad's glow effect. The pad's Forge kit (`foki e444bcc9`,
@@ -85,6 +87,19 @@ type PadGlow struct {
 	Looping  bool       `json:"looping"`
 	Parallel bool       `json:"parallel"`
 	Events   []PadEvent `json:"events"`
+	// ShotLights: the effect's cheap lights (`gldf` parts) as the weapon idle and shot effects serve
+	// theirs (ShotLight: the part's event, timing, location, camera mode and offset, and the light's
+	// color, intensity and radius functions), read by the Library (readShotLights). The view draws
+	// them through the light pool as the idle path does. Empty when the Library cannot open.
+	ShotLights []PadLight `json:"shotLights,omitempty"`
+}
+
+// PadLight is one cheap light of a pad glow: the light as a shot effect serves it (readShotLights:
+// the part's event, location, camera mode and offset) and its camera distance fade (start, end;
+// gldf +0x94, +0x98).
+type PadLight struct {
+	CameraFade [2]float32 `json:"cameraFade"`
+	ShotLight
 }
 
 // PadEvent is one event of the pad effect: its delay and duration bounds (seconds) and its parts.
@@ -158,13 +173,54 @@ type PadReflection struct {
 }
 
 // readPadGlows reads every pad kind's glow and writes their textures into dir; a kind whose effect
-// the game holds no readable one of is left out (the view draws none for it).
-func readPadGlows(ctx context.Context, a *himap.Arsenal, dir string) []PadGlow {
+// the game holds no readable one of is left out (the view draws none for it). Each glow's cheap
+// lights come from the Library's readers over the game's modules (gameRoot, module); without them
+// a glow keeps its other parts.
+func readPadGlows(ctx context.Context, a *himap.Arsenal, gameRoot, module, dir string) []PadGlow {
+	var gm *library.Game
+	if gameRoot != "" {
+		ix, g, err := openEffectModules(ctx, true, gameRoot, module)
+		if err != nil {
+			slog.WarnContext(ctx, "pad glow cheap lights unavailable", "err", err)
+		} else {
+			defer closeModuleIndex(ctx, ix)
+			if g != nil {
+				gm = g
+				defer func() { _ = gm.Close() }()
+			}
+		}
+	}
 	out := []PadGlow{}
 	for _, k := range padKinds {
 		if g := readPadGlow(ctx, a, dir, k); g != nil {
+			g.ShotLights = padShotLights(ctx, gm, k.effect)
 			out = append(out, *g)
 		}
+	}
+	return out
+}
+
+// padShotLights reads effect `id`'s cheap lights through the Library (nil without it), as the shot
+// effects read theirs (shotReader.lights).
+func padShotLights(ctx context.Context, gm *library.Game, id uint32) []PadLight {
+	if gm == nil {
+		return nil
+	}
+	pe, err := gm.ParticleEffect(id)
+	if pe == nil || (err != nil && !errors.Is(err, library.ErrNoParticles)) {
+		return nil
+	}
+	fades := map[string][2]float32{}
+	read := func(lid uint32) (*library.CheapLight, error) {
+		l, err := gm.CheapLight(lid)
+		if err == nil && l != nil {
+			fades[fmt.Sprintf("%08x", lid)] = l.CameraFade
+		}
+		return l, err
+	}
+	var out []PadLight
+	for _, l := range readShotLights(ctx, pe, read) {
+		out = append(out, PadLight{CameraFade: fades[l.Light], ShotLight: l})
 	}
 	return out
 }

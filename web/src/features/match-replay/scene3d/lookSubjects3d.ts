@@ -25,9 +25,9 @@ export type LookToolSubject =
   | { path: string; from: number; to: number }
   | { all: LookToolSubject[] }
 
-/** lookPlateAnchor: a player's name plate anchor from his drawn feet: TAG_HEIGHT up, where `nameTags3d.placeTag` puts the tag. */
-export function lookPlateAnchor(feet: readonly number[]): LookVec3 {
-  return [feet[0], feet[1], feet[2] + TAG_HEIGHT]
+/** lookPlateAnchor: a player's name plate anchor from his drawn feet: TAG_HEIGHT up less `drop` (a lowered head's), where `nameTags3d.placeTag` puts the tag. */
+export function lookPlateAnchor(feet: readonly number[], drop = 0): LookVec3 {
+  return [feet[0], feet[1], feet[2] + TAG_HEIGHT - drop]
 }
 
 /** The longest a plate look may stand from the plate (u): past it the tag fades (`nameTags3d` NAME_TAG_FULL_U). */

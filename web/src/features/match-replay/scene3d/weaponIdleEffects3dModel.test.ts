@@ -177,14 +177,15 @@ describe('weapon idle effect functions', () => {
     expect(effectScales(sword, { ready: true, reloading: false }).scaleA).toBe(1)
   })
 
-  it('turns a charging effect on only over a held charge (the Plasma Pistol 3515e05a)', () => {
+  it('scales a charging effect by how charged the weapon is (the Plasma Pistol 3515e05a)', () => {
     const charge = { effect: '3515e05a', functions: [], scaleA: '', scaleB: '', charge: true, chargeTime: 1.2 } as unknown as IdleEffect
     expect(effectScales(charge, { ready: true, reloading: false })).toEqual({ scaleA: 0, scaleB: 0 })
-    expect(effectScales(charge, { ready: true, reloading: false, charging: false }).scaleA).toBe(0)
-    expect(effectScales(charge, { ready: true, reloading: false, charging: true })).toEqual({ scaleA: 1, scaleB: 1 })
+    expect(effectScales(charge, { ready: true, reloading: false, charge: 0 }).scaleA).toBe(0)
+    expect(effectScales(charge, { ready: true, reloading: false, charge: 0.5 })).toEqual({ scaleA: 0.5, scaleB: 0.5 })
+    expect(effectScales(charge, { ready: true, reloading: false, charge: 1 })).toEqual({ scaleA: 1, scaleB: 1 })
     // An attachment effect ignores the hold.
     const e = { functions: SHOCK_FUNCTIONS, scaleA: 'fx_ready', scaleB: '#118a9c27' } as IdleEffect
-    expect(effectScales(e, { ready: true, reloading: false, charging: true })).toEqual({ scaleA: 1, scaleB: 1 })
+    expect(effectScales(e, { ready: true, reloading: false, charge: 1 })).toEqual({ scaleA: 1, scaleB: 1 })
   })
 })
 
@@ -943,6 +944,8 @@ describe('shapeSpawn (decoded shape routines, dispatcher 0x14099e27c)', () => {
       expect(s.dir[2]).toBeCloseTo(s.pos[2] / 0.015, 9)
     }
     // Inside the shape: a ball (r cbrt(u)).
+    // Shape 6 spawns where the globe does.
+    expect(shapeSpawn(6, 0.5, 0, 0, [1, 1, 1], fixed({ 220: 0.2, 221: 0.7 })).pos).toEqual(shapeSpawn(1, 0.5, 0, 0, [1, 1, 1], fixed({ 220: 0.2, 221: 0.7 })).pos)
     const ball = shapeSpawn(1, 0.5, 0, EMITTER_INSIDE_SHAPE, [1, 1, 1], fixed({ 223: 0.125 }))
     expect(Math.hypot(...ball.pos)).toBeCloseTo(0.25, 9)
   })

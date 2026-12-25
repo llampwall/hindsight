@@ -33,17 +33,22 @@
  */
 import * as THREE from 'three'
 
+import { cameraFadeFactor } from './clusteredLights'
 import { linkThenShow } from './compileReady3d'
+import type { FlashLights } from './flash3d'
 import { type FetchJson, IndexField, libraryTexture } from './indexField3d'
 import { type BatchedVolume, batchLightVolumes, type LightVolume, type LightVolumeBatch, parseLightVolume } from './lightVolume3d'
 import { type LensOcclusion, lensAngleFade } from './lensVisibility3d'
 import { emissionLevel } from './lighting'
+import { lightAge, lightAt, lightSeed, type ShotLight } from './shotLights3d'
 
 /**
- * The cone's axis: world up. The generator stacks its profiles along its emitter's local +X, and
- * the effect names a location marker (54b94882) the pad's models do not carry, so the emitter's
- * frame is not read; the game shows the cone pointing up from the pad (an inference from the game,
- * Jordan's capture of 2026-11-21).
+ * The cone's axis: world up. The generator stacks its profiles along its emitter's local +X. The
+ * effect's location 54b94882 is `replace` (murmur3), the frame its caller passes: the item placement
+ * script (`hsc*` c2cf3cf4, RunClientScript "DisplaySpawnerParticleEffect") plays the glow on the
+ * container object at marker `fx_root` (CONST.effectMarkerName). On the weapon pad's device (`mach`
+ * fca8a400, model 3269c62f) `fx_root` (c510bc96) sits 0.03 up node 1, turned -90 degrees about Y, so
+ * its +X is the model's up (CONFIRMED, `libtool markers fca8a400`).
  */
 const CONE_AXIS = new THREE.Vector3(0, 1, 0)
 
@@ -99,11 +104,54 @@ export interface PadEvent {
   volumes: LightVolume[]
 }
 
+/**
+ * One cheap light of a pad glow (Go `weapons.PadLight`): the light as a shot effect serves it
+ * (its event, offset in the effect's frame, color, intensity and radius functions) and its camera
+ * distance fade (start, end, game units; gldf +0x94, +0x98).
+ */
+export type PadLight = ShotLight & { cameraFade: [number, number] }
+
 export interface PadGlowData {
   looping: boolean
   /** The events play together (each from the effect's start) instead of one after the other. */
   parallel: boolean
   events: PadEvent[]
+  /** The effect's cheap lights (schema 158; none from an older library). */
+  lights?: PadLight[]
+}
+
+/** parsePadLights reads a served glow's `shotLights` (malformed entries dropped). */
+export function parsePadLights(v: unknown): PadLight[] {
+  if (!Array.isArray(v)) return []
+  const fn = (f: unknown): boolean => !!f && typeof f === 'object' && typeof (f as { input?: unknown }).input === 'number' && !!(f as { function?: unknown }).function
+  return (v as Record<string, unknown>[]).filter((l): l is Record<string, unknown> =>
+    !!l && typeof l.event === 'number' && Array.isArray(l.offset) && l.offset.length === 3 && fn(l.color) && fn(l.intensity) && fn(l.radius),
+  ).map((l) => ({ ...(l as unknown as ShotLight), cameraFade: pairOf(l.cameraFade) ?? [0, 0] }))
+}
+
+/**
+ * padLightAt: what pad light `l` (index `li`) adds to the light pool at pad `source` (world, three
+ * axes), `seconds` into the effect, seen from `eye`: null past its camera fade or dark. The light
+ * sits at its part's offset in the effect's frame, whose +X points up from the pad
+ * (`PAD_FLARE_FORWARD`, as the cone's axis), and plays its own functions looping over its event's
+ * duration (`lightAge`, as a weapon's idle light) at scales 1 (a pad's effect has no weapon
+ * state). Like the cones (`buildKind`), it stays on whatever event plays (INFERRED: the game shows
+ * the pad's glow steadily while the weapon is up). Intensity is the pool's `Math.PI x intensity` (`weaponIdleEffects3d`
+ * drawLights) times the camera fade; the scene is in game units, so no scale applies.
+ */
+export function padLightAt(l: PadLight, li: number, source: THREE.Vector3, eye: THREE.Vector3 | null, seconds: number, out: THREE.Vector3, color: THREE.Color): { intensity: number; radius: number } | null {
+  // The frame's +X is world up; its other two axes are not read (its location marker is not on
+  // the pad's model), so Y and Z go to world X and Z as they are (0 on every weapon pad light:
+  // b24d2ea2 offsets 0.25 and 0.2 along X).
+  out.set(l.offset[1], l.offset[0], l.offset[2]).add(source)
+  const fade = eye ? cameraFadeFactor(l, eye.distanceTo(out)) : 1
+  if (fade <= 0) return null
+  const x = lightAge(l, seconds, true)
+  if (x === null) return null
+  const v = lightAt(l, x, 1, 1, {}, lightSeed(li, 0x9ad))
+  if (v.radius <= 0 || v.intensity <= 0) return null
+  color.setRGB(v.color[0], v.color[1], v.color[2], THREE.LinearSRGBColorSpace)
+  return { intensity: Math.PI * v.intensity * fade, radius: v.radius }
 }
 
 /**
@@ -226,8 +274,11 @@ export function parseWeaponPadGlows(doc: unknown): WeaponPadGlows | null {
  * distance 0, direction 0) and is depth-tested there. This layer's sight test cannot see the pad's
  * own model, so it drew the star at the pad (the weapon pad's ball at its foot, Jordan 2026-12-06;
  * the grenade dispenser's starburst once the flare drew at its full intensity, 10 for c2f90227's
- * star, 2026-12-09: the game shows neither). INFERRED: the game's depth test hides the box under
- * the pad's own top; not drawn until the pad model takes part in the sight test.
+ * star, 2026-12-09: the game shows neither). The source is the container's `fx_root` (`CONE_AXIS`):
+ * on the weapon pad's device it is 0.03 above the model's base, inside a model 0.07 tall (CONFIRMED,
+ * `libtool markers fca8a400 -bounds`), so the game's depth test meets the pad's own top before the
+ * box (INFERRED: the top's height at the pad's center is not read). Not drawn until the pad model
+ * takes part in the sight test.
  */
 export const PAD_FLARES = false
 
@@ -270,8 +321,9 @@ export function parsePadGlow(entry: unknown): PadGlowData | null {
     const volumes = Array.isArray(e.volumes) ? e.volumes.map(parseLightVolume).filter((v): v is LightVolume => v !== null) : []
     events.push({ delay, duration, flares: parseFlares(e.flares), volumes })
   }
-  if (!events.some((e) => e.flares.length > 0 || e.volumes.length > 0)) return null
-  return { looping: g.looping === true, parallel: g.parallel === true, events }
+  const lights = parsePadLights(g.shotLights)
+  if (!events.some((e) => e.flares.length > 0 || e.volumes.length > 0) && lights.length === 0) return null
+  return { looping: g.looping === true, parallel: g.parallel === true, events, ...(lights.length > 0 ? { lights } : {}) }
 }
 
 /**
@@ -389,12 +441,15 @@ export function fadeIn(x: number, begin: number, end: number): number {
 /**
  * PAD_FLARE_FORWARD: a pad flare's marker forward axis (Halo local +X), world up. The flare plays in
  * the pad effect's frame, the same frame its cone generator stacks its profiles along (`CONE_AXIS`):
- * the effect's location marker (54b94882) is not on the pad models the viewer has, so its frame is not
- * read, and the game shows that frame's +X pointing up from the pad (INFERRED, as for the cone).
+ * the container's `fx_root` marker, whose +X is the device's up (CONFIRMED on the weapon pad device,
+ * see `CONE_AXIS`).
  */
 export const PAD_FLARE_FORWARD: Readonly<THREE.Vector3> = CONE_AXIS
 
 const toViewerScratch = new THREE.Vector3()
+// Scratch for `PadGlow3d.addLights`: no frame allocates.
+const PAD_LIGHT_POS = new THREE.Vector3()
+const PAD_LIGHT_COLOR = new THREE.Color()
 
 /**
  * padFlareAngleFade: the game's angle fade (`lensAngleFade`) of a flare at `source` whose marker faces
@@ -676,6 +731,32 @@ export class PadGlow3d {
 
   private padShown(pad: number): boolean {
     return pad < 0 || this.weaponShown[pad] === true
+  }
+
+  /**
+   * addLights hands the light pool (`FlashLights`, a fixed set of point lights made with the
+   * scene's lighting: no new program when one turns on) each shown pad's cheap lights
+   * (`padLightAt`), `seconds` into the effect, seen from `eye`. Call it inside the pool's
+   * begin/end window (`ActionSceneContext.moreFlashes`); the root hidden (the top view) adds none.
+   * Returns how many lights it added (tests, debug).
+   */
+  addLights(flashes: FlashLights, eye: THREE.Vector3 | null, seconds: number): number {
+    if (!this.root.visible) return 0
+    let n = 0
+    for (const k of this.kinds) {
+      const lights = k.data.lights
+      if (!lights?.length) continue
+      k.sources.forEach((source, s) => {
+        if (!this.padShown(k.pads?.[s] ?? -1)) return
+        lights.forEach((l, li) => {
+          const v = padLightAt(l, li, source, eye, seconds, PAD_LIGHT_POS, PAD_LIGHT_COLOR)
+          if (!v) return
+          flashes.add(PAD_LIGHT_POS, PAD_LIGHT_COLOR, v.intensity, v.radius)
+          n++
+        })
+      })
+    }
+    return n
   }
 
   /** setEquipmentPads takes the map's resolved equipment pads (`mapWeaponPads.equipmentPads`). */

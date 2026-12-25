@@ -68,8 +68,9 @@ export function objectiveVariants(doc: ReplayDocumentReady): Map<string, string[
  *    not the neutral one, and the nine effects differ only by that selector); the index does not carry
  *    the selector, so drawn here it would show some other team's emblem.
  */
+export const FLAG_CLOTH_PARTICLE = '89299b6f'
 const BANNER_SYSTEMS: Readonly<Record<string, ReadonlySet<string>>> = {
-  '2a392328': new Set(['89299b6f', 'e40c5d9f', '5653df7d']),
+  '2a392328': new Set([FLAG_CLOTH_PARTICLE, 'e40c5d9f', '5653df7d']),
 }
 
 /** bannerDrawsSystem: whether the banner dressing already draws system `particle` of weapon `key` (above). */

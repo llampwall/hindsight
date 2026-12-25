@@ -202,6 +202,14 @@
       "note": "Smart-Link (zoom) scope view; generic/unlabeled weapon, best available ADS reference until a per-weapon one is captured."
     }
   ],
+  "weapon.ravager-charged-fire": [
+    {
+      "image": "P:\\software\\infinite-library\\references\\web\\weapons\\ravager\\charged-fire.png",
+      "note": "The burning ground a charged Ravager shot leaves, first person, the gun's heat vents lit red (Halopedia, HINF_Ravager_AOE_fire). Our moment is another map and distance: shot/385, about 1 s after its blast.",
+      "unsure": true,
+      "ours": { "match": "05dfe4e9-8a5f-4175-b6f8-457db9b2c630", "t": 203.5 }
+    }
+  ],
   "weapon.br75-hip": [
     {
       "video": "C:\\Users\\Jordan\\Videos\\halo\\map_reference\\tours\\aquarius_tour.mp4",

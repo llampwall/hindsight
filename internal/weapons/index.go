@@ -608,6 +608,9 @@ const EquipmentRuleCurrent = 2
 // 146 (feat/heatwave-mode; 144 and 145 were taken by builds of other branches): every barrel of a shot
 // carries its projectile's velocities, range, bounce range and acceleration range and its direction
 // offsets (WeaponShot, WeaponBarrel); a 143 library has none, so the Heatwave draws no spread.
+// 148 (feat/weapon-charge; 147 was taken by a build of another branch): a further barrel carries its own
+// projectile's detonation (WeaponBarrel.Roles, Surface); a 146 library has none, so the Ravager's
+// charged shot blew up as its normal one, without the burning ground it leaves.
 // 147 (fix/lens-visibility): every served lens flare's occlusion box carries its occlusion
 // reflection's intensity and scale X / Y and the lens's falloff function (+0x7c), for the exe's
 // visibility rule (weapons.FlareOcclusion); a 146 library has none, so the viewer cannot apply the
@@ -621,7 +624,21 @@ const EquipmentRuleCurrent = 2
 // movementRotationalDrag come from its own inline movement block only, never from the pmov its
 // template names (the GPU update's slots 17-19); a 149 library gave the Oddball starburst
 // c18204c9 and every Shock Rifle idle system (1e471031) their templates' gravity, so they fell.
-const SchemaCurrent = 150
+// 151 (fix/flag-hands): the Spartan body's BodyAnimations (spartan.glb) gains the hammer class's
+// two-handed stances and directions for the flag, airborne and crouch included; a 150 library
+// blends rifle hands into the flag carrier's grip.
+// 157 (merge of feat/weapon-charge into main; 151 to 156 are held by other branches): the further
+// barrels' own projectile detonations of feat/weapon-charge's 148 (WeaponBarrel.Roles, Surface) on
+// top of main's 150, so a library any of those builds wrote rebuilds.
+// 158 (fix/dim-glows): each pad glow carries its effect's cheap lights (PadGlow.ShotLights, the
+// weapon pad's b24d2ea2 and fd507a55 two each); a 157 library has none, so its pads draw no light.
+// 159 (fix/ground-fire; 158 is held by another branch): a grenade carries its projectile's material
+// effect radius (GrenadeShot.MaterialEffectRadius, proj +0x958), the length of the downward ray that
+// picks its ground or airborne detonation; a 157 library has none, so the view keeps its own rule.
+// 160 (land/shield-ring; 158 and 159 are held by other branches): a particle on shader c047d2b0
+// (the shield break's ring a5580db0) carries its fresnel constants (third_party particle_look.go
+// fresnelCores); a 157 library draws the ring's sphere without its fresnel opacity.
+const SchemaCurrent = 160
 
 // LibraryName is the weapon library's folder in the data folder (internal/librev has the layout).
 const LibraryName = "weapons"

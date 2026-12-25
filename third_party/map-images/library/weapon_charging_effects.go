@@ -52,3 +52,36 @@ func ReadWeaponChargingEffects(id uint32, tag []byte) ([]TriggerCharging, error)
 	}
 	return out, nil
 }
+
+// ChargeScale is StringID "primary_charged", the object import that carries the first trigger's
+// charge. Its evaluator (exe 0x143214170 -> 0x140613234) answers 1 - time left / charging time while
+// the trigger charges and 1 once charged, 0 otherwise.
+const ChargeScale uint32 = 0x2be313e6
+
+// ReadWeaponChargeSound returns the looping sound (`lsnd`) the decompressed `weap` tag (GlobalID id)
+// attaches with [ChargeScale] as its primary scale: the sound it makes while it charges (the Plasma
+// Pistol's 61056194, the Ravager's 31826b4f). 0 for a weapon without one.
+func ReadWeaponChargeSound(id uint32, tag []byte) (uint32, error) {
+	n, err := newTagNavigator(tag)
+	if err != nil {
+		return 0, fmt.Errorf("library: weapon %08x: %w", id, err)
+	}
+	r, err := n.root()
+	if err != nil {
+		return 0, fmt.Errorf("library: weapon %08x: %w", id, err)
+	}
+	if size := len(n.bytes(r)); size < weapOffAttachments+weapAttachmentSize {
+		return 0, fmt.Errorf("library: weapon %08x: root of %d bytes, too short for the shared object base", id, size)
+	}
+	att, na, err := n.records(r, weapOffAttachments, weapAttachmentSize)
+	if err != nil {
+		return 0, fmt.Errorf("library: weapon %08x attachments: %w", id, err)
+	}
+	for k := 0; k < na; k++ {
+		o := k * weapAttachmentSize
+		if s, g := tagRef(att, o+weapAttachOffType); s != 0 && g == groupSoundLoop && uint32(u32(att, o+weapAttachOffPrimary)) == ChargeScale {
+			return s, nil
+		}
+	}
+	return 0, nil
+}

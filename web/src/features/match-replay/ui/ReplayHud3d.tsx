@@ -272,7 +272,7 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
   const hudAssets = `${reticleImagesGen()}|${fontsIn}`
   const scene = sceneRef?.current ?? null
   const gameReticle = hud === 'full' && ath && aimState?.reticleShown
-    ? gameReticleAt(ath.label?.key, ath.hitTick, ath.killMark, ath.weaponId && onEnemy ? inkArgb(resolveToken('team-enemy')) : undefined, outline, aimState.sprint, aimState.bloom, aimState.alt, aimState.vfovRad, aimState.coneZoom, { canShoot: aimState.canShoot, drawn: aimState.drawn })
+    ? gameReticleAt(ath.label?.key, ath.hitTick, ath.killMark, ath.weaponId && onEnemy ? inkArgb(resolveToken('team-enemy')) : undefined, outline, aimState.sprint, aimState.bloom, aimState.alt, aimState.vfovRad, aimState.coneZoom, { canShoot: aimState.canShoot, drawn: aimState.drawn, charge: aimState.charge })
     : null
   const reticleCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const reticleLightRef = useRef<HTMLCanvasElement | null>(null)
@@ -500,7 +500,7 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
   // The levels (`hudLevel`): 2D keeps the score strip, free view adds the kill feed, third person
   // is the full HUD without the aim (reticle, scope masks, Bandit frame), first person is all of it.
   if (hud === 'score') return <div className="pointer-events-none absolute inset-0" style={HUD_STYLE}><div style={hudGroup}>{banner}</div></div>
-  const feed = killFeedShown ? <ReplayHudFeed3d fil={fil} pings={pingFeed} callouts={callouts} locale={locale} nameOfXuid={nameOfXuid} /> : null
+  const feed = killFeedShown ? <ReplayHudFeed3d fil={fil} pings={pingFeed} callouts={callouts} locale={locale} nameOfXuid={nameOfXuid} followedXuid={xuid} /> : null
   if (hud === 'spectator') return <div className="pointer-events-none absolute inset-0" style={HUD_STYLE}><div style={hudGroup}>{feed}{banner}</div></div>
   // The place name under the game's motion tracker (mapCallouts): bottom left, under the kill feed.
   const place = calloutName(calloutOfLivesAt(callouts, lives.get(xuid), frame), locale)

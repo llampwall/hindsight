@@ -9,7 +9,8 @@ import { describe, expect, it, vi } from 'vitest'
 
 import { clearLateCompiler, setLateCompiler } from './compileReady3d'
 import { FlagBanners, flagBannerInk } from './flagBanner3d'
-import { emblemFileOf, parseBanners, quadCenter } from './flagBanner3dModel'
+import * as library from './indexField3d'
+import { clothLayerAt, emblemFileOf, parseBanners, quadCenter } from './flagBanner3dModel'
 
 const FLAG = '2a392328'
 
@@ -41,6 +42,85 @@ describe('parseBanners', () => {
 
   it('treats an index without the field as not read yet', () => {
     expect(parseBanners({ schema: 1, reticle_ranges: {} })).toBeNull()
+  })
+})
+
+function wavingFlag(layers = 30) {
+  const properties = { frameIndex: { type: 1, min: 0, max: 0 }, animationRate: { type: 1, min: 0.5, max: 0.5 } }
+  const render = {
+    textures: [{ name: 'alphaMap', file: 'fx-ce45c9ba.png', layers }],
+    constants: { alphaMap_texture_frameCount: [30] },
+  }
+  const systems = [
+    { particle: 'e40c5d9f', emitter: { properties }, render: { textures: [{ name: 'alphaMap', file: 'fx-932de821.png', layers: 8 }] } },
+    { particle: '89299b6f', emitter: { properties }, render },
+  ]
+  return { ...index, idle_effects: { [FLAG]: [{ systems }] } }
+}
+
+describe('the cloth animation', () => {
+  it('reads the cloth alone and cycles its 30 frames every two film seconds', () => {
+    const sheet = parseBanners(wavingFlag())![FLAG].animation!
+    expect(sheet.file).toBe('fx-ce45c9ba.png')
+    expect(Array.from({ length: 30 }, (_, i) => clothLayerAt(sheet, (i + 0.5) / 15))).toEqual(Array.from({ length: 30 }, (_, i) => i))
+    expect(clothLayerAt(sheet, 2)).toBe(0)
+    expect(clothLayerAt(sheet, -0.01)).toBe(29)
+    expect(clothLayerAt({ ...sheet, start: 0.25, cyclesPerSecond: 1 }, 0.25)).toBe(15)
+    expect(parseBanners(index)![FLAG].animation).toBeNull()
+    expect(parseBanners(wavingFlag(8))![FLAG].animation).toBeNull()
+  })
+
+  it('shares a single top-first strip across teams and clones through pause, seek and rewind', async () => {
+    const load = vi.spyOn(library, 'libraryTexture').mockImplementation(() => {
+      const texture = new THREE.Texture()
+      texture.image = { height: 4920, width: 256 }
+      return texture
+    })
+    const banners = new FlagBanners('/api/weapons', async () => wavingFlag())
+    try {
+      banners.update(1)
+      const model = new THREE.Group()
+      const a = await banners.prepare(model, FLAG, 0)
+      const b = await banners.prepare(model, FLAG, 1)
+      const mapOf = (flag: THREE.Object3D, i: number) =>
+        (flag.getObjectByName('team-banner')!.children[i] as THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>).material.map!
+      const map = mapOf(a.clone(), 0)
+      expect(map).toBe(mapOf(b, 0))
+      expect(map.repeat.y).toBeCloseTo(1 / 30)
+      expect(map.offset.y).toBeCloseTo(14 / 30)
+      const version = map.version
+      banners.update(1)
+      expect(map.offset.y).toBeCloseTo(14 / 30)
+      banners.update(1.99)
+      expect(map.offset.y).toBe(0)
+      banners.update(0)
+      expect(map.offset.y).toBeCloseTo(29 / 30)
+      expect(map.version).toBe(version)
+      expect(mapOf(a, 1).repeat.y).toBe(1)
+      expect(mapOf(a, 1).offset.y).toBe(0)
+      expect(mapOf(a, 1)).not.toBe(mapOf(b, 1))
+      expect(load.mock.calls.filter(([url]) => url.endsWith('fx-ce45c9ba.png'))).toHaveLength(1)
+    } finally {
+      banners.dispose()
+      load.mockRestore()
+    }
+  })
+
+  it('retains the cloth PNG when a sheet fails to decode', async () => {
+    const load = vi.spyOn(library, 'libraryTexture').mockImplementation((url) => {
+      const texture = new THREE.Texture()
+      texture.name = url
+      return texture
+    })
+    const banners = new FlagBanners('/api/weapons', async () => wavingFlag())
+    try {
+      const flag = await banners.prepare(new THREE.Group(), FLAG, null)
+      const cloth = flag.getObjectByName('team-banner')!.children[0] as THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>
+      expect(cloth.material.map?.name).toBe(`/api/weapons/banner-${FLAG}-cloth.png`)
+    } finally {
+      banners.dispose()
+      load.mockRestore()
+    }
   })
 })
 

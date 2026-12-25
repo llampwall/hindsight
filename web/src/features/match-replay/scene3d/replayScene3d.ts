@@ -44,7 +44,7 @@ import { AutoExposure3d, METER_H, METER_W, viewPvExposure } from './autoExposure
 import { meterRegionMeans } from './autoExposure3d_logic'
 import { FILM_TICK_JUMP, filmTickDue, filmTickForce, filmTickRest, filmTickState, poseHeldOn } from './filmTick3d'
 import type { SpartanArmory } from './armory3d'
-import { attachBoneNamedOf, attachBoneOf, drawnWeapon, makeAvatar, placeBody, placePlayer, prepareHeldCopy, refreshPoseMatrices, releaseWeapon, showBodyFx, showWeapon, wearSpartan, type Avatar } from './avatar3d'
+import { attachBoneNamedOf, attachBoneOf, drawnWeapon, makeAvatar, markerHeightOf, placeBody, placePlayer, prepareHeldCopy, refreshPoseMatrices, releaseWeapon, showBodyFx, showWeapon, wearSpartan, type Avatar } from './avatar3d'
 import { NO_IMPACTS, setShellWarmLook, withShellsLit, type BodyFxState, type BodyShell } from './bodyShell3d'
 import { drawRecorder, ledgerId, markHeldWeapon } from './drawRecorder3d'
 import { viewGripOf } from './viewGrip3d'
@@ -55,7 +55,7 @@ import { withMatricesOnce } from './matrixWalk3d'
 import { installBodyCull } from './bodyCull3d'
 import { installParticleFadeDepth } from './nearFadeDepth3d'
 import { SINGLE_PASS_SWEEP_FRAMES, sweepSinglePass } from './singlePass3d'
-import { ownTagHidden, placeTag } from './nameTags3d'
+import { ownTagHidden, placeTag, tagDropOf } from './nameTags3d'
 import { gameTagLook, setMark, type TeamMark } from './teamMarks3d'
 import { FreeFly } from './freeFly3d'
 import { clipTime, MapMotion } from './mapMotion3d'
@@ -762,12 +762,12 @@ export class ReplayScene3d implements Replay3DExportSource {
    * most 60 times a second of wall time, and not at all while the film frame does not move.
    * NOT behind it: `action.update` (effects read the camera: their camera-distance input, the
    * level effects' frustum cull, the pad navpoints docked in front of it, the 1st-person muzzle).
-   * BEHIND the tick (a non-tick frame keeps their previous results): `animateGlow`, the pose family (`placeAvatars`'s bone poses, `poseMotion`,
+   * BEHIND the tick (a non-tick frame keeps their previous results): `animateGlow`, the pose family (the bone poses of unseen players, `poseMotion`,
    * `poseForgeProps`), `lighting.updateShadows(frame)` (the dynamic shadow pass then redraws
    * only on ticks), and the half rate's stagger (the auto exposure meters on its own wall-clock
    * interval, `METER_MS`) (`renderCount` advances on ticks). AT DISPLAY RATE,
    * every frame: the place half of `placeAvatars` (positions, weapons, tags, the outline list,
-   * the top-view markers: every player placed at the film frame, held pose), `syncScriptPov`,
+   * the top-view markers: every player placed at the film frame) and the poses of the players in view, `syncScriptPov`,
    * `applyFilmLook`/`applyKnobs`, camera placement, hero lights, scope, arms, `retagTags`,
    * free/orbit camera, haze, pad glow, light cones, the occlusion census, and the whole draw.
    * A tick is FORCED by anything that must show new film content at once: a seek or a jump (the
@@ -1246,7 +1246,7 @@ export class ReplayScene3d implements Replay3DExportSource {
         this.camera.getWorldPosition(out)
         out.addScaledVector(dir, distance)
       },
-      flashes: this.lighting.flashes, baked: this.model?.baked ?? null, probeAt: (p) => this.lighting.probeAt(p), reflectionAt: (p) => this.lighting.reflectionAt(p),
+      flashes: this.lighting.flashes, moreFlashes: (frame) => this.addPadLights(frame), baked:this.model?.baked ?? null, probeAt: (p) => this.lighting.probeAt(p), reflectionAt: (p) => this.lighting.reflectionAt(p),
       sunLight: () => this.lighting.sun,
       restingGrenades: () => this.forgeProps?.restingGrenades(this.restingGrenadeList) ?? [],
     })
@@ -1996,6 +1996,19 @@ export class ReplayScene3d implements Replay3DExportSource {
     return this.padGlow!.prepare()
   }
 
+  /**
+   * addPadLights adds the weapon pads' cheap lights to the flash set (`PadGlow3d.addLights`), inside
+   * the action's begin/end window: each pad's shown state read for this very frame (the pickups
+   * layer's `full`, as `placePadGlow`), none in the top view.
+   */
+  private addPadLights(frame: number): void {
+    const glow = this.weaponPadGlow
+    if (!glow || this.view === 'top') return
+    this.weaponPadGlowSpots.forEach((s, i) => { this.weaponPadGlowShown[i] = padStateAt(s.pad, frame) === 'full' })
+    glow.setWeaponPadsShown(this.weaponPadGlowShown)
+    glow.addLights(this.lighting.flashes, this.camera.position, (frame * this.msPerFrame) / 1000)
+  }
+
   /** placePadGlow sets the pads' lens flares for the camera as placed (made on the library's arrival). */
   private placePadGlow(top: boolean, seconds: number, frame: number): void {
     this.padGlowFrame = frame
@@ -2125,6 +2138,7 @@ export class ReplayScene3d implements Replay3DExportSource {
   private animateGlow(seconds: number): void {
     this.model?.lightCones?.update(seconds)
     this.layer?.lightCones?.update(seconds)
+    this.weaponModels?.updateFlags(seconds)
     if (!this.lookGlow) return
     this.model?.glowAnimation.update(seconds)
     this.layer?.glowAnimation.update(seconds)
@@ -2343,6 +2357,17 @@ export class ReplayScene3d implements Replay3DExportSource {
     if (box.isEmpty()) return null
     const game = (v: THREE.Vector3): ScriptVec3 => [v.x, -v.z, v.y]
     return [game(box.min), game(box.max)]
+  }
+
+  /** lookPlateDrop: how far (u) a player's name tag is down with his lowered head at the shown frame (`tagDropNow`). */
+  lookPlateDrop(xuid: string): number {
+    return this.avatars.get(xuid)?.tagDrop ?? 0
+  }
+
+  /** tagDropNow: how far player `a`'s tag comes down with his head as posed this frame (`tagDropOf`, the library's body markers). */
+  private tagDropNow(a: Avatar): number {
+    const markers = this.weaponModels?.heldTables()?.markers
+    return markers ? tagDropOf(markerHeightOf(a, markers.get('chud_nav_point')?.[0]), markerHeightOf(a, markers.get('head')?.[0])) : 0
   }
 
   /** lookObject: a film object's center at the shown frame, GAME coordinates (`objectCenter`); null when the scene cannot place it. */
@@ -2875,6 +2900,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     // (either direction, the fractional film frame) and the next frame must show it at once.
     const filmJump = this.filmTick.lastFrame !== null && Math.abs(frame - this.filmTick.lastFrame) > FILM_TICK_JUMP
     if (filmJump) filmTickForce(this.filmTick)
+    const filmMoved = frame !== this.filmTick.seen
     filmTickRest(this.filmTick, frame, slowAt) // a short step of a paused film, and the film coming to rest
     const forcedTick = this.filmTick.forced
     const filmTick = filmTickDue(this.filmTick, frame, performance.now(), typeof window !== 'undefined' && window.__it3dFilmTick === false)
@@ -2909,8 +2935,8 @@ export class ReplayScene3d implements Replay3DExportSource {
     const shadowCost = this.lighting.split.cost
     shadowCost.calls = shadowCost.triangles = 0
     if (this.tracks) {
-      // The screen's half rate on ticks; between ticks every pose is held (places at display rate).
-      this.placeAvatars(frame, true, !filmTick, forcedTick)
+      // Places, and the poses of the players in view, at display rate; an unseen player's pose on ticks, at the half rate.
+      this.placeAvatars(frame, true, { tick: filmTick, forced: forcedTick, moved: filmMoved })
       t = markStep(p, 0, t)
       this.syncScriptPov()
       status = this.cameraPlacement.placeCamera(frame)
@@ -3958,19 +3984,19 @@ export class ReplayScene3d implements Replay3DExportSource {
    * `render`, so the "last two frames" memory is the occlusion code's decision for the previous
    * frame (the latest available when `placeAvatars` runs) and the frame before.
    * `halfRate` false (the export, `primeFirstFrame`): every pose, every frame, as before. On a
-   * NON-FILM-TICK screen frame (the two-rate frame, `filmTick3d`): the place half still runs for
-   * every player at the film frame (his group follows the film at display rate) but the pose is
-   * held for everyone (`placePlayer(..., posed=false)` + `refreshPoseMatrices`, the half rate's
-   * own held path): the limbs update on ticks, the place at display rate. `renderCount` (the
-   * stagger's counter) advances only on ticks. `poseAll` (a forced tick: a seek, a view change): nobody is held (`poseHeldOn`).
+   * NON-FILM-TICK screen frame (the two-rate frame, `filmTick3d`): every player is placed at the film
+   * frame and a player in view is posed there too, so his limbs keep step with his body; an unseen one's
+   * pose is held (`placePlayer(..., posed=false)` + `refreshPoseMatrices`, the half rate's own held
+   * path). `renderCount` (the stagger's counter) advances only on ticks. `on.forced` (a seek, a view
+   * change): nobody is held (`poseHeldOn`).
    */
-  private placeAvatars(f: number, halfRate: boolean, holdAll = false, poseAll = false): void {
+  private placeAvatars(f: number, halfRate: boolean, on = { tick: true, forced: false, moved: true }): void {
     const tracks = this.tracks as Tracks3d
     const renderFrame = this.renderCount
     // On by default (any value but 1, unset included); `__it3dAvatarPoseRate = 1` poses every frame.
     const rate = typeof window === 'undefined' ? 1 : (window.__it3dAvatarPoseRate ?? 0.5)
     const canSkip = halfRate && rate !== 1 && this.view !== 'top'
-    if (halfRate && !holdAll) this.renderCount++ // the stagger is in ticks: a hold frame (`holdAll`) does not count
+    if (halfRate && on.tick) this.renderCount++ // the stagger is in ticks
     this.inView = null
     this.arms?.hide()
     this.translocScreen?.show(null)
@@ -4024,7 +4050,7 @@ export class ReplayScene3d implements Replay3DExportSource {
         if (!halfRate) {
           placeBody(a, feet, heldPose, firstPerson, heldProbe)
           this.poseSkips.posed++
-        } else if (!firstPerson && poseHeldOn(!holdAll, poseAll, canSkip && this.unseenTwoInARow(p.xuid, renderFrame), (renderFrame + index) % 2 === 1)) {
+        } else if (!firstPerson && poseHeldOn(on, canSkip && this.unseenTwoInARow(p.xuid, renderFrame), (renderFrame + index) % 2 === 1)) {
           // The half rate: the pose is held (his bones keep the previous frame's pose); the place
           // step still runs (group, capsule, aim, probe), so the shadow and outline stay current.
           // The bones' world matrices still follow this frame's group (the scene does not update
@@ -4052,7 +4078,8 @@ export class ReplayScene3d implements Replay3DExportSource {
         this.showCarried(p.xuid, a, held.slot, atFrame, firstPerson, fx?.equip.camo ?? 0)
         if (fx && !firstPerson) this.post.outline.add(a.group, fx) // team outline: every visible player, self excepted in first person
         a.group.visible = true
-        a.tagOpacity = placeTag(a.tag, feet, firstPerson || ownTagHidden(p.xuid, this.povXuid, this.mode, this.view) ? null : eye, this.view === 'top' || p.xuid === this.povXuid || !!this.action?.aids().allNameTags) // top: every tag, a map key
+        a.tagDrop = firstPerson ? 0 : this.tagDropNow(a)
+        a.tagOpacity = placeTag(a.tag, feet, firstPerson || ownTagHidden(p.xuid, this.povXuid, this.mode, this.view) ? null : eye, this.view === 'top' || p.xuid === this.povXuid || !!this.action?.aids().allNameTags, a.tagDrop) // top: every tag, a map key
         this.markTeam(a, p.xuid, firstPerson, this.action?.engaged(held.slot, atFrame) ? 'engaged' : 'none')
         this.topPlayers.push({ xuid: p.xuid, feet, heading: h, avatar: a })
         continue
@@ -4060,6 +4087,7 @@ export class ReplayScene3d implements Replay3DExportSource {
       if (!s && !rider) {
         a.group.visible = false
         a.tag.visible = false
+        a.tagDrop = 0
         const fell = tracks.firstLifeAfter(p.xuid, f) ? tracks.lastLifeBefore(p.xuid, f) : null // dead, coming back: a cross where he fell
         if (fell) this.topDead.push({ xuid: p.xuid, feet: feetOf(fell, this.originAboveFloor), avatar: a })
         // In 3D, a dead teammate's name and X stay where he fell until he is back (the game's, shot 20).
@@ -4080,7 +4108,7 @@ export class ReplayScene3d implements Replay3DExportSource {
       if (!halfRate) {
         placeBody(a, feet, pose, firstPerson, probe)
         this.poseSkips.posed++
-      } else if (!firstPerson && poseHeldOn(!holdAll, poseAll, canSkip && this.unseenTwoInARow(p.xuid, renderFrame), (renderFrame + index) % 2 === 1)) {
+      } else if (!firstPerson && poseHeldOn(on, canSkip && this.unseenTwoInARow(p.xuid, renderFrame), (renderFrame + index) % 2 === 1)) {
         // The half rate: the pose is held (his bones keep the previous frame's pose); the place
         // step still runs (group, capsule, aim, probe), so the shadow and outline stay current.
         // The bones' world matrices still follow this frame's group (the scene does not update
@@ -4121,7 +4149,8 @@ export class ReplayScene3d implements Replay3DExportSource {
       if (fx && !firstPerson) this.post.outline.add(a.group, fx) // team outline: every visible player, self excepted in first person
       if (firstPerson) this.inView = held?.key ? { key: held.key, name: held.name, rig: rigVisible } : null
       a.group.visible = !(firstPerson && rider) // aboard in first person: no weapon shown
-      a.tagOpacity = placeTag(a.tag, feet, firstPerson || ownTagHidden(p.xuid, this.povXuid, this.mode, this.view) ? null : eye, this.view === 'top' || p.xuid === this.povXuid || !!this.action?.aids().allNameTags) // top: every tag, a map key
+      a.tagDrop = firstPerson || rider ? 0 : this.tagDropNow(a) // aboard a vehicle the tag keeps its height: the game's rule there is not read
+      a.tagOpacity = placeTag(a.tag, feet, firstPerson || ownTagHidden(p.xuid, this.povXuid, this.mode, this.view) ? null : eye, this.view === 'top' || p.xuid === this.povXuid || !!this.action?.aids().allNameTags, a.tagDrop) // top: every tag, a map key
       this.markTeam(a, p.xuid, firstPerson, s && this.action?.engaged(s.slot, f) ? 'engaged' : 'none')
       this.topPlayers.push({ xuid: p.xuid, feet, heading: h, avatar: a })
     }
@@ -4399,7 +4428,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     const eye = this.view === 'top' && this.top ? this.top.camera.position : this.camera.position
     for (const m of this.topPlayers) {
       const firstPerson = m.xuid === this.povXuid && this.mode === 'fp' && this.view === '3d'
-      m.avatar.tagOpacity = placeTag(m.avatar.tag, m.feet, firstPerson || ownTagHidden(m.xuid, this.povXuid, this.mode, this.view) ? null : eye, this.view === 'top' || m.xuid === this.povXuid || !!this.action?.aids().allNameTags)
+      m.avatar.tagOpacity = placeTag(m.avatar.tag, m.feet, firstPerson || ownTagHidden(m.xuid, this.povXuid, this.mode, this.view) ? null : eye, this.view === 'top' || m.xuid === this.povXuid || !!this.action?.aids().allNameTags, m.avatar.tagDrop)
     }
   }
 
