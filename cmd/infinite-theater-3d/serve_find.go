@@ -9,7 +9,8 @@ package main
 //	GET /api/find?map=&mode=&arena=&weapon=&medal=&kind=&player=&limit=
 //
 // Every filter is case-insensitive and a comma list means "any of". A copied match answers with
-// the facts that matched (the player, the BR75 kill count, the medal).
+// the facts that matched (the player, the BR75 kill count, the medal). A find that names its
+// matches (id=, the roster move) reads those folders alone: no store listing, no other summary.
 //
 // THE SUMMARY reads the small files of a match folder only, never the replay document:
 // match.json (map, roster, teams), stats.json (the variant name), stats-full.json (start time,
@@ -145,9 +146,15 @@ func (c *findCache) summary(root *store.Root, id string) findSummary {
 	return s
 }
 
+// findSummaryBuilt, when set (tests only), is told each summary findSummaryOf derives.
+var findSummaryBuilt func(id string)
+
 // findSummaryOf reads one match's small files. A file that is missing or unreadable leaves its
 // facts out; the summary never fails.
 func findSummaryOf(root *store.Root, id string) findSummary {
+	if findSummaryBuilt != nil {
+		findSummaryBuilt(id)
+	}
 	s := findSummary{MatchID: id, Players: []findPlayer{}}
 	readJSON := func(name string, v any) bool {
 		raw, err := os.ReadFile(variantPath(root, id, name))
@@ -249,6 +256,8 @@ func findSummaryOf(root *store.Root, id string) findSummary {
 type findQuery struct {
 	// ids (`id=`) names matches; their rows then carry the whole summary (the roster move).
 	ids                                          []string
+	// named is the id= words as written (trimmed): the folders a named find reads directly.
+	named                                        []string
 	maps, modes, weapons, medals, kinds, players []string
 	format                                       string // "", "arena" or "btb"
 	limit                                        int
@@ -278,6 +287,11 @@ func findQueryOf(r *http.Request) (findQuery, error) {
 	}
 	f := findQuery{ids: list("id"), maps: list("map"), modes: list("mode"), weapons: list("weapon"), medals: list("medal"),
 		kinds: list("kind"), players: list("player"), limit: findDefaultLimit}
+	for _, v := range strings.Split(q.Get("id"), ",") {
+		if v = strings.TrimSpace(v); v != "" {
+			f.named = append(f.named, v)
+		}
+	}
 	if q.Has("arena") {
 		switch strings.ToLower(strings.TrimSpace(q.Get("arena"))) {
 		case "", "1", "true", "yes", "arena":
@@ -427,6 +441,10 @@ type findResponse struct {
 // (shot, jump, grenade...) that only the replay document answers.
 var findSummaryKinds = []string{"kill", "death", "medal", "mode", "killdetail"}
 
+// findListStore is the full find's store listing: the find's one path into the index's locks
+// (idx.mu, idx.repair) and index.lock. A seam so a test can hold a listing open.
+var findListStore = (*store.Root).ListMatchesNow
+
 // handleFind answers GET /api/find.
 func (h serverHandlers) handleFind(w http.ResponseWriter, r *http.Request) {
 	f, err := findQueryOf(r)
@@ -434,7 +452,13 @@ func (h serverHandlers) handleFind(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	ms, progress, err := h.root.ListMatchesNow()
+	if len(f.named) > 0 {
+		// A find that names its matches reads those folders alone: no store listing (which can
+		// wait on an index repair) and no summary of any other match.
+		writeJSON(w, http.StatusOK, findAnswer(h.root, findNamedMatches(h.root, f.named), f))
+		return
+	}
+	ms, progress, err := findListStore(h.root)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
@@ -444,6 +468,49 @@ func (h serverHandlers) handleFind(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, findAnswer(h.root, ms, f))
+}
+
+// findNamedCandidates are the folder names a named id is tried as: as written, in lower and upper
+// case (a case-sensitive store), then without its dashes and, for a uuid's 32 digits, in the
+// dashed uuid form. The id filter compares folded ids (findFold drops the dashes on both sides),
+// so a uuid written without its dashes names the same match as with them.
+func findNamedCandidates(name string) []string {
+	out := []string{name, strings.ToLower(name), strings.ToUpper(name)}
+	fold := findFold(name)
+	if !store.MatchIDValid(fold) {
+		return out
+	}
+	out = append(out, fold, strings.ToUpper(fold))
+	if len(fold) == 32 {
+		dashed := fold[0:8] + "-" + fold[8:12] + "-" + fold[12:16] + "-" + fold[16:20] + "-" + fold[20:32]
+		out = append(out, dashed, strings.ToUpper(dashed))
+	}
+	return out
+}
+
+// findNamedMatches is each named copied match (a folder with a readable match.json, the index's
+// "listed" rule), read from its own folder (findNamedCandidates). A name that is no copied match
+// is left out.
+func findNamedMatches(root *store.Root, names []string) []store.Match {
+	var out []store.Match
+	seen := map[string]bool{}
+	for _, name := range names {
+		for _, id := range findNamedCandidates(name) {
+			if !store.MatchIDValid(id) {
+				continue
+			}
+			m, err := root.MatchMeta(id)
+			if err != nil || m.MatchID == "" {
+				continue
+			}
+			if !seen[m.MatchID] {
+				seen[m.MatchID] = true
+				out = append(out, m)
+			}
+			break
+		}
+	}
+	return out
 }
 
 // findAnswer runs the query over the copied matches ms.

@@ -25,6 +25,8 @@ const LEDGER_TIMEOUT_MS = 300000
 async function getJSON(ctx, p, timeoutMs = 30000) {
   let res
   try { res = await fetch(`${ctx.server}${p}`, { signal: AbortSignal.timeout(timeoutMs) }) } catch (e) {
+    // A timeout is a server that is up but slow on this ask (another long request): not "no server".
+    if (e.name === 'TimeoutError') fail(4, `the app is busy: no answer to ${p} in ${Math.round(timeoutMs / 1000)} s; ask again in a moment (theater.mjs state shows what it is doing)`)
     fail(5, `no app server answers at ${ctx.server} (${e.message})`)
   }
   let body = null
@@ -122,7 +124,7 @@ export default [
     name: 'find',
     args: '<filters...>',
     does: 'one query across every copied match: map=, mode=, arena|btb, weapon=, medal=, kind=, player= (comma lists, any case); each match with what matched',
-    verdict: 'one server query (GET /api/find): exit 0 with every hit and what matched, 3 "none", 1 a bad filter, 5 no server',
+    verdict: 'one server query (GET /api/find): exit 0 with every hit and what matched, 3 "none", 1 a bad filter, 4 the app is busy (no answer in 30 s), 5 no server',
     detail: [
       '  node tools/theater.mjs find <filters...>            map=live fire  mode=ctf  arena | btb  weapon=br  medal=perfect',
       '                                                      kind=medal  player=<gamertag>  limit=50   (a word without = continues the value before)',
@@ -181,7 +183,7 @@ export default [
     name: 'alive',
     args: '<matchId> <t>',
     does: 'who is alive at doc time t (seconds) and where; onScreen from the page when an app has that match open',
-    verdict: 'ledger spawn spans and the document\'s tracks: exit 2 not copied or not decoded, 3 no one alive at t; prints whether onScreen was read from the page or not',
+    verdict: 'ledger spawn spans and the document\'s tracks: exit 2 not copied or not decoded, 3 no one alive at t, 4 the app is busy (no ledger or document answer in time); prints whether onScreen was read from the page or not',
     detail: [
       '  node tools/theater.mjs alive <matchId> <t>          who is alive at doc time t (s): team, gamertag, position; onScreen when the app has it open',
     ],
@@ -261,7 +263,7 @@ export default [
     name: 'decode',
     args: '<matchId>',
     does: 'the match document\'s decode state (revision against the decoder\'s); a document behind it, or none, is decoded now through a ledger ask, with progress at least every 5 s and the time it took',
-    verdict: 'reads GET /api/matches/<id>/decode before and after: exit 0 only when the document is current at the end, 2 when the decode failed or there is no film, 4 when the ledger ask outlasts 300 s (with what it last saw), 5 no server',
+    verdict: 'reads GET /api/matches/<id>/decode before and after: exit 0 only when the document is current at the end, 2 when the decode failed or there is no film, 4 when the ledger ask outlasts 300 s (with what it last saw) or the app is busy, 5 no server',
     detail: [
       '  node tools/theater.mjs decode <matchId>             state and revision; an outdated or undecoded match is decoded now, with progress',
     ],
@@ -290,7 +292,7 @@ export default [
       if (!matchId) fail(1, 'decode <matchId>')
       const st = await decodeState(ctx, matchId)
       if (!st) {
-        await getJSON(ctx, '/api/find?limit=1') // exit 5 when no server answers at all
+        await getJSON(ctx, '/api/find?limit=1') // exit 5 when no server answers at all, 4 when it is busy
         fail(2, 'this build has no GET /api/matches/<id>/decode (too old)')
       }
       console.log(`${matchId}  ${st.state}  document rev ${st.docRevision || '-'}, decoder rev ${st.revision}`)
