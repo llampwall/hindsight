@@ -31,9 +31,10 @@ type ActionPremierePersonne struct {
 	// d'un equipement est l'action `equipment_activate` sous le jeu de cet equipement ; son clip
 	// s'appelle `<jeu>:<action>` (NomActionDuJeu).
 	Jeu string
-	// Mode (LOCAL-CHANGE, infinite-theater-3d): the path's first level (`<mode>/any/any/any/<action>`,
-	// clipsDuMode), empty for `any`. The CTF flag's FP graph (jmad 34bf179a) carries its draw only as
-	// `relaxed/any/any/any/ready_initial` (67 frames) and no `ready` at any mode.
+	// Mode (LOCAL-CHANGE, infinite-theater-3d): a fallback first level (`<mode>/any/any/any/<action>`,
+	// clipsDuMode) for a graph whose `any` row lacks the action; empty for none. The `any` row comes
+	// first: the game plays a weapon's `relaxed` row only while a script relaxes the unit, never for a
+	// match's flag carrier (the CTF flag, jmad 34bf179a: draw 48 in `any`, 72 in `relaxed`).
 	Mode string
 }
 
@@ -467,6 +468,10 @@ func (r *RigPremierePersonne) litClips(gs *GraphesAnimation) error {
 // du jeu sinon.
 func clipsDeLActionRig(gs *GraphesAnimation, ac ActionPremierePersonne) ([]ClipAction, string, error) {
 	if ac.Mode != "" {
+		// LOCAL-CHANGE (infinite-theater-3d): the `any` row first, the mode's row when it lacks the action.
+		if clips, err := gs.ClipsDeLAction(ac.Nom, false); err == nil && len(clips) > 0 {
+			return clips, PrefixeNomPremierePersonne + ac.Nom, nil
+		}
 		return clipsDuMode(gs, ac.Mode, ac.Nom)
 	}
 	if ac.Jeu == "" {

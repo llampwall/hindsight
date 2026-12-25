@@ -197,7 +197,7 @@ function clipsForRig(rig: FirstPersonRig) {
       exit: clipOfRig(rig, 'reload_exit') ?? clipOfRig(rig, 'chamber_1'), vent: ventClipsForRig(rig) },
       strike: clipOfRig(rig, 'melee_strike_1'), fire: clipOfRig(rig, 'fire_1'),
       // A graph with no `ready` draws with its first draw (`ready_initial`): the CTF flag's graph
-      // (jmad 34bf179a) carries only `relaxed/any/any/any/ready_initial`, played as it is taken.
+      // (jmad 34bf179a) draws with its `any` row's `ready_initial` (clip 48), played as it is taken.
       grenade: clipOfRig(rig, 'throw_grenade'), switchReady: clipOfRig(rig, 'ready') ?? clipOfRig(rig, 'ready_initial'),
       putAway: clipOfRig(rig, 'put_away'), sprint: clipOfRig(rig, 'sprint_loop'),
       sprintEnter: clipOfRig(rig, 'sprint_enter'), sprintExit: clipOfRig(rig, 'sprint_exit'),

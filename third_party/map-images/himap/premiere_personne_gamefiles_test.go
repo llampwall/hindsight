@@ -239,6 +239,20 @@ func TestActionsPremierePersonne(t *testing.T) {
 	}
 }
 
+// TestFlagDrawAnyRow (LOCAL-CHANGE, infinite-theater-3d): the CTF flag's draw is baked from its
+// graph's `any` row (jmad 34bf179a clip 48), not the `relaxed` row (72), which a match's carrier
+// never plays.
+func TestFlagDrawAnyRow(t *testing.T) {
+	gs, err := ouvreArsenalRecharge(t).GraphesDepuis(context.Background(), 0x34bf179a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clips, _, err := clipsDeLActionRig(gs, ActionPremierePersonne{Nom: "ready_initial", Mode: ModeDecontracte})
+	if err != nil || len(clips) == 0 || clips[0].Rang != 48 {
+		t.Fatalf("ready_initial: %v (%v), want rank 48 first", clips, err)
+	}
+}
+
 // TestJeuxDEquipementPremierePersonne : les quatre jeux d'equipement cuits (repulseur, capteur,
 // camouflage actif, translocateur) designent chacun une animation dans l'arbre des modes du BR75 ;
 // un jeu absent designe rien.

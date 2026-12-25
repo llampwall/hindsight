@@ -63,7 +63,8 @@ import (
 // 22 (fix/flag-sprint-fp, 2026-12-24): each clip carries its frame events (Clip.Events: member
 // +0x10, himap animation_key_events.go), so the viewer lets a draw give way to a sprint at its
 // `allow_sprint_interrupt` and to any action at its `allow_interruption`; and rigs bake
-// `any/any/any/any/throw_weapon` (the flag's juggle and throw, jmad 34bf179a [60]).
+// `any/any/any/any/throw_weapon` (the flag's juggle and throw, jmad 34bf179a [60]); `ready_initial`
+// comes from the `any` row (the flag's draw 48), the `relaxed` row (72) only when `any` lacks it.
 const SchemaFirstPerson = 22
 
 // LibraryName is the first-person library's folder in the data folder (internal/librev has the layout).
