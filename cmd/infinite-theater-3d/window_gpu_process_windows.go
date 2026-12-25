@@ -214,7 +214,7 @@ func processesGone(handles map[uint32]windows.Handle, limit time.Duration) (left
 func openForWait(pids []uint32) map[uint32]windows.Handle {
 	out := map[uint32]windows.Handle{}
 	for _, pid := range pids {
-		if h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, pid); err == nil {
+		if h, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid); err == nil {
 			out[pid] = h
 		}
 	}
