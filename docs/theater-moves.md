@@ -67,7 +67,7 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 | move | args | does | verdict | drill |
 | --- | --- | --- | --- | --- |
 | `shot` | `<out.jpg> [<w>x<h>] [--ui] \| <out.jpg> --crop <selector\|ui name>` | shoots the page to a jpg, optionally laid out at a given viewport size, or one element's crop | reads the written file back: on disk, a decodable JPEG (its SOF dimensions) and, for the page, the size of the viewport it was laid out at (CSS px times devicePixelRatio; the asked WxH); exit 7 otherwise, and exit 7 with the picture saved as <name>.UNPROVEN.jpg on the free camera at a view the last look did not prove (--ui: not asked, and says so); 3 no picture from the page; --crop exits 7 hidden or covered, 2 absent | app |
-| `record` | `<dir> <seconds> [--from <docSeconds>] [--speed <x>] [--mp4 <out.mp4>]` | records frames of the film for some seconds (c-NNNN.jpg, frames.txt), optionally an mp4 | no proof yet | NO CASE |
+| `record` | `<dir> <seconds> [--from <docSeconds>] [--until <docSeconds>] [--speed <x>] [--mp4 <out.mp4>]` | records frames of the film for some seconds (c-NNNN.jpg, frames.txt), optionally an mp4 | no proof yet | NO CASE |
 | `intro` | `<dir> [--mp4 <out.mp4>]` | replays the map intro flythrough and records it | no proof yet | NO CASE |
 | `clip` | `<matchId> <eventId> <outDir> [--seconds 7] [--speed 0.5] [--follow <gamertag>] [--view <1st\|3rd\|...>]` | THE way to look at an event: reaches it, records frames riding its object, writes an mp4 and a sheet | no proof yet | NO CASE |
 | `sheet` | `<dir> <out.jpg> [first] [step]` | a 4x4 contact sheet of recorded frames | no proof yet | NO CASE |
@@ -82,8 +82,8 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 | `effects` | `[n] [--reset]` | the act step's CPU ms by layer and effect (effectCost3d) | no proof yet | NO CASE |
 | `draws` | `[--why] [n]` | the one-frame draw census per pass, and with --why which material properties split shared programs | no proof yet | NO CASE |
 | `loads` | `[n \| <id> [--steps <name>[,name] \| all]]` | the app's own report of every 3D load: phases, steps, late links, CPU, disk, GPU, rebuilds, build id | reads the server's reports: exit 5 no server, 2 no such report or a build without reports; --steps exits 2 naming a step the report does not hold | app |
-| `freezes` | `[n \| <id> \| --since mark]` | the app's own record of every freeze (>= 250 ms) in a film: film time, causes, CPU/GPU around it; --since mark only those after the last mark, with the move that was running | reads the server's records: exit 5 no server, 2 no such record or a build without the recorder; --since mark exits 1 when no mark was ever set | app |
-| `mark` | `[label]` | sets a mark by hand in <data>/logs/mark.json (every driving move writes one as it starts), for freezes --since mark | reads the file back and exits 2 unless the last mark is the one written | none |
+| `freezes` | `[n \| <id> \| --since mark \| --since <label>]` | the app's own record of every freeze (>= 250 ms) in a film: film time, causes, CPU/GPU around it; --since mark only those after the last mark, --since <label> after the hand mark of that label, with the move that was running | reads the server's records: exit 5 no server, 2 no such record or a build without the recorder; --since exits 1 when no such mark was set, and says which mark it read and when it was set | app |
+| `mark` | `[label]` | sets a mark by hand in <data>/logs/mark.json (every driving move writes one as it starts), for freezes --since mark; a labeled one is also kept by its label | reads the file back and exits 2 unless the last mark (and the labeled one) is the one written | none |
 | `console` | `[seconds] [--stack] [--objects]` | the page's exceptions and console errors over some seconds, grouped | no proof yet | NO CASE |
 | `nodes` | `<id> [...]` | the elements behind DOM node ids from a trace: tag, class, size, paint effects | no proof yet | NO CASE |
 
@@ -260,6 +260,8 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
                                                       the same, ad hoc, without a references.json entry
       The match opens at 1080p on the player's own look and Halo files, at the field of view the reference
       names (ours.fov, the game's setting of the capture), else the app's default, and says which.
+      When it ends (passed or failed) the settings mode, stored settings and layers it changed are put
+      back (a page load and a reopen when the mode changed) and one `kept:` line says what, read back.
   node tools/theater.mjs compare --list              lists the reference index's keys
 
 ```
@@ -434,7 +436,9 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 ### record
 
 ```
-  node tools/theater.mjs record <dir> <seconds> [--from <docSeconds>] [--speed <x>] [--mp4 <out.mp4>]
+  node tools/theater.mjs record <dir> <seconds> [--from <docSeconds>] [--until <docSeconds>] [--speed <x>] [--mp4 <out.mp4>]
+                                                      <seconds> are wall seconds; --until stops once the film reaches
+                                                      that doc time (the seconds then only bound it)
 ```
 
 ### intro
@@ -452,7 +456,11 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
                                                       <outDir>.mp4 and <outDir>-sheet.jpg; --follow/--view frame it from
                                                       a player's eyes instead (a ping from its pinger: --view 1st --follow <pinger>)
                                                       then the LATE notes (links --brief); a match on its own draw thread
-                                                      prints NOT CHECKED there instead, and the clip still exits 0
+                                                      prints NOT CHECKED there instead, and the clip still exits 0;
+                                                      --seconds counts FILM seconds from the lead frame (about 2 s before
+                                                      the event), at least the lead plus 1 s; the wall time is film / speed
+                                                      (printed, refused over 120 s); the sheet names the frame nearest the
+                                                      event, or exits 2 saying the event is outside the frames
 ```
 
 ### sheet
@@ -547,12 +555,16 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
   node tools/theater.mjs freezes --since mark         only the freezes after the last mark (every driving move
                                                       writes one; `mark [label]` sets one), each with the move
                                                       that was running
+  node tools/theater.mjs freezes --since <label>      after the hand mark `mark <label>` (also mark:<label>): kept
+                                                      until the next `mark <label>`, whatever moves ran since
 ```
 
 ### mark
 
 ```
   node tools/theater.mjs mark [label]                a hand mark: `freezes --since mark` lists only what came after it
+                                                      until the next driving move; with a label it is kept by name until
+                                                      the next `mark <label>`: `freezes --since <label>`
 ```
 
 ### console
