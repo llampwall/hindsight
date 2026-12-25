@@ -182,6 +182,8 @@ export default [
       "                                                      reaches the event, records <outDir>\\c-NNNN.jpg, writes",
       "                                                      <outDir>.mp4 and <outDir>-sheet.jpg; --follow/--view frame it from",
       "                                                      a player's eyes instead (a ping from its pinger: --view 1st --follow <pinger>)",
+      "                                                      then the LATE notes (links --brief); a match on its own draw thread",
+      "                                                      prints NOT CHECKED there instead, and the clip still exits 0",
     ],
     drill: null,
     legacy: true,

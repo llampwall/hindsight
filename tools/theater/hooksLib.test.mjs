@@ -129,6 +129,13 @@ test('a match on its draw thread stops only the moves that read the scene on the
   assert.equal(onThreadLine('seek', true), null)
 })
 
+test('links --brief (the note clip ends with) passes on the draw thread; every direct scene move still fails', () => {
+  assert.equal(onThreadLine('links', true, true), null)
+  for (const m of ['links', 'readycheck', 'draws', 'effects', 'pick', 'nodes']) assert.match(onThreadLine(m, true, false), /draws on its own thread/, m)
+  // --brief is links' own flag: it lets no other move through.
+  for (const m of ['readycheck', 'draws', 'effects', 'pick', 'nodes']) assert.match(onThreadLine(m, true, true), /draws on its own thread/, m)
+})
+
 test('the scan finds a legacy body and its hooks', () => {
   assert.ok(hooksIn(legacyBody('seek')).has('__it3dPlayer'))
   assert.ok(hooksIn(legacyBody('links')).has('__it3dLateLinks'))

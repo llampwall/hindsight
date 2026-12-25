@@ -87,6 +87,8 @@ export default [
     verdict: null,
     detail: [
       "  node tools/theater.mjs links [--all]              shader programs a draw linked while the match was on",
+      "                                                      exits 6 on a match on its own draw thread; --brief prints only",
+      "                                                      the LATE notes other moves end with (NOT CHECKED there, exit 0)",
     ],
     drill: null,
     legacy: true,

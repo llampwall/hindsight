@@ -448,6 +448,8 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
                                                       reaches the event, records <outDir>\c-NNNN.jpg, writes
                                                       <outDir>.mp4 and <outDir>-sheet.jpg; --follow/--view frame it from
                                                       a player's eyes instead (a ping from its pinger: --view 1st --follow <pinger>)
+                                                      then the LATE notes (links --brief); a match on its own draw thread
+                                                      prints NOT CHECKED there instead, and the clip still exits 0
 ```
 
 ### sheet
@@ -487,6 +489,8 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 
 ```
   node tools/theater.mjs links [--all]              shader programs a draw linked while the match was on
+                                                      exits 6 on a match on its own draw thread; --brief prints only
+                                                      the LATE notes other moves end with (NOT CHECKED there, exit 0)
 ```
 
 ### effects
