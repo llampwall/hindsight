@@ -25,6 +25,8 @@ const LEDGER_TIMEOUT_MS = 300000
 async function getJSON(ctx, p, timeoutMs = 30000) {
   let res
   try { res = await fetch(`${ctx.server}${p}`, { signal: AbortSignal.timeout(timeoutMs) }) } catch (e) {
+    // A timeout is a server that is up but slow on this ask (another long request): not "no server".
+    if (e.name === 'TimeoutError') fail(4, `the app is busy: no answer to ${p} in ${Math.round(timeoutMs / 1000)} s; ask again in a moment (theater.mjs state shows what it is doing)`)
     fail(5, `no app server answers at ${ctx.server} (${e.message})`)
   }
   let body = null
@@ -106,7 +108,7 @@ export default [
     name: 'find',
     args: '<filters...>',
     does: 'one query across every copied match: map=, mode=, arena|btb, weapon=, medal=, kind=, player= (comma lists, any case); each match with what matched',
-    verdict: 'one server query (GET /api/find): exit 0 with every hit and what matched, 3 "none", 1 a bad filter, 5 no server',
+    verdict: 'one server query (GET /api/find): exit 0 with every hit and what matched, 3 "none", 1 a bad filter, 4 the app is busy (no answer in 30 s), 5 no server',
     detail: [
       '  node tools/theater.mjs find <filters...>            map=live fire  mode=ctf  arena | btb  weapon=br  medal=perfect',
       '                                                      kind=medal  player=<gamertag>  limit=50   (a word without = continues the value before)',
@@ -134,7 +136,7 @@ export default [
     name: 'roster',
     args: '<matchId>',
     does: 'a match\'s players: team, gamertag, the weapons of their kills and their alive spans (doc seconds); slot `who` lists the running apps instead',
-    verdict: 'reads the find summary (id=) and the ledger\'s kill and spawn events: exit 2 when the match is not copied or cannot be decoded, 7 when the summary has no players or no one has an alive span',
+    verdict: 'reads the find summary (id=) and the ledger\'s kill and spawn events: exit 2 when the match is not copied or cannot be decoded, 4 when the app is busy (no summary or ledger answer in time), 7 when the summary has no players or no one has an alive span',
     detail: [
       '  node tools/theater.mjs roster <matchId>             team, gamertag, kill weapons, alive spans (doc s); not `who` (the apps)',
     ],
