@@ -118,12 +118,8 @@ func openWindowApp(url string) error {
 	initJS := ""
 	// The watch over a shown match's heartbeat (window_gpu_heartbeat_windows.go).
 	startGpuHeartbeatWatch()
-	job, err := newWindowJob()
-	if err != nil {
-		log.Printf("app window: its processes are not tied to the app: %v", err)
-	} else {
-		defer job.letGo()
-	}
+	job := tieWindow()
+	defer func() { job.letGo() }()
 	for {
 		relaunch, err := openWindowOnce(address, appOrigin, placement, initJS, job)
 		if appGpuStuck.Load() {
@@ -156,6 +152,14 @@ func openWindowApp(url string) error {
 		} else {
 			log.Printf("app window: graphics process restarted; window recreated (old browser process %v exited: %v)", relaunch.browsers, gone)
 		}
+		// A job that held one browser refuses the next (access denied): the new window gets its own.
+		// What a crashed browser left running ends with the old one.
+		if relaunch.lost {
+			job.end()
+		} else {
+			job.letGo()
+		}
+		job = tieWindow()
 		address = relaunch.href
 		if relaunch.placement.Width > 0 && relaunch.placement.Height > 0 {
 			placement = relaunch.placement
