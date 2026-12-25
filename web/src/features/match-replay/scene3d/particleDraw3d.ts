@@ -1656,7 +1656,7 @@ export function materialOf(s: IdleSystem, files: EffectFiles, mode: Pool['mode']
   }
   const colorFade = !plasmaNoiseB && colorDepthFades(r.shader, c, r.appearance)
   if (colorFade) {
-    uniforms.uPlasmaFade = { value: new THREE.Vector4(num(c, 'DepthFadeRange'), num(c, 'DepthFadeInvert'), num(c, 'DepthFadeExponent', 0, 1), depthFadeInscatterOf(r.blendMode)) }
+    uniforms.uPlasmaFade = { value: new THREE.Vector4(depthFadeRangeOf(r.shader, c, s), num(c, 'DepthFadeInvert'), num(c, 'DepthFadeExponent', 0, 1), depthFadeInscatterOf(r.blendMode)) }
     const snap = sharedWaterSnapshot().uniforms
     uniforms.uWaterDepth = snap.uWaterDepth
     uniforms.uWaterSnap = snap.uWaterSnap
@@ -1838,6 +1838,17 @@ export const PARTICLE_GAME_TIME: { value: number } = { value: 0 }
 export const SPRITE_SHADER = 'e478aa64'
 
 /**
+ * The derived sprite shader (base and palette, particle_look.go derivedLayout): the Frag ground
+ * blast's flash sprite 38fb540b (DepthFadeRange 0.2) and its expanding sphere c9316f79 (pmdf
+ * a16ed9b7, 0.5), both with appearance bit 2 set; 253 prt3 bind it. Its forward pixel program 41a9bb4d
+ * (entry 0) ends with the same depth-fade lerp pair (L693-L744 the fade, L925-L937 the lerps), with
+ * the range times cbParticleRenderConstants.sizeScale (reg 6 .z, L696-L697, L724-L726:
+ * t = (sceneDepth - TEXCOORD3.z) / (DepthFadeRange x sizeScale)) and DepthFadeAsVCoord forcing the
+ * fade to 1 (L736-L740), CONFIRMED from the listing (libtool shader 4391da18 -stage pixel).
+ */
+export const DERIVED_SPRITE_SHADER = '4391da18'
+
+/**
  * The shaders whose pixel programs end with the same depth-fade lerp pair: rgb = lerp(rgb, rgb x
  * fade, 1 - ecInscatterScale), a = lerp(a, a x fade, ecInscatterScale), fade = sat((sceneDepth -
  * particleDepth) / DepthFadeRange) (inverted by DepthFadeInvert) ^ DepthFadeExponent, 1 while the
@@ -1849,7 +1860,22 @@ export const SPRITE_SHADER = 'e478aa64'
  * is gone 0.1 wu in front of it. Which channel fades follows the
  * draw's engine-constants entry (depthFadeInscatterOf), not the shader family.
  */
-const COLOR_DEPTH_FADE_SHADERS: ReadonlySet<string> = new Set([FLAME_SHADER, SPRITE_SHADER, PARTICLE_MODEL_SHADER])
+const COLOR_DEPTH_FADE_SHADERS: ReadonlySet<string> = new Set([FLAME_SHADER, SPRITE_SHADER, PARTICLE_MODEL_SHADER, DERIVED_SPRITE_SHADER])
+
+/**
+ * depthFadeRangeOf: the depth fade's range (uPlasmaFade.x) for system `s`: DepthFadeRange times the
+ * system's sizeScale (effect scale x system +0x3c, cameraOffsetOf's product), as every
+ * COLOR_DEPTH_FADE_SHADERS listing divides by it (cbParticleRenderConstants.sizeScale x
+ * DepthFadeRange, CONFIRMED with libtool dxslice -from cb:DepthFadeRange: e478aa64 1e0b2286 L716,
+ * c8fefad4 98683624 L777, e2ec040c f3b6d27e L781, 4391da18 41a9bb4d L725). Other shaders (the plasma
+ * program, not read for it) keep the bare range.
+ */
+export function depthFadeRangeOf(shader: string | undefined, c: Record<string, number[]>, s: Pick<IdleSystem, 'sizeScale' | 'effectScale'>): number {
+  const range = num(c, 'DepthFadeRange')
+  if (shader === undefined || !COLOR_DEPTH_FADE_SHADERS.has(shader)) return range
+  const k = s.sizeScale
+  return range * (typeof k === 'number' && Number.isFinite(k) && k > 0 ? k : 1) * effectScaleOf(s)
+}
 
 /**
  * depthFadeInscatterOf: the draw's cbEngineConstants.ecInscatterScale for blend rank `rank`, the k
@@ -1873,7 +1899,7 @@ export function depthFadeInscatterOf(rank: number): number {
  */
 export function colorDepthFades(shader: string | undefined, c: Record<string, number[]>, appearance?: number): boolean {
   if (shader === undefined || !COLOR_DEPTH_FADE_SHADERS.has(shader)) return false
-  if (shader === SPRITE_SHADER && num(c, 'DepthFadeAsVCoord') !== 0) return false
+  if ((shader === SPRITE_SHADER || shader === DERIVED_SPRITE_SHADER) && num(c, 'DepthFadeAsVCoord') !== 0) return false
   return depthFadeEnabled(appearance) && num(c, 'DepthFadeRange') > 0
 }
 
