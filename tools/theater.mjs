@@ -438,10 +438,11 @@ function sheet(dir, out, first = 0, step = 0, at = null) {
       child.on('close', (code) => resolve(code ?? 1))
     }) }))
   }
-  if (onThreadLine(entry.name, true)) {
+  // `links --brief` passes (clip's last step): its lateNote prints the NOT CHECKED line there instead.
+  if (onThreadLine(entry.name, true, briefOpt)) {
     const tc = createCdp({ port, page: pageOpt, cmd: 'state', rest: [] })
     await tc.connect()
-    const line = onThreadLine(entry.name, await tc.evaluate(ON_THREAD_JS))
+    const line = onThreadLine(entry.name, await tc.evaluate(ON_THREAD_JS), briefOpt)
     tc.close()
     if (line) fail(6, line)
   }
