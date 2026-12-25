@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
+import { isAliveAt } from '@/lib/replay/replayLogic'
 import type { HeldWeapon3d } from './heldWeapon3d'
 import { filmPosture } from './posturesFilm3d'
 import { weaponModelKey } from './weaponModels3d'
@@ -38,16 +39,29 @@ export function prepareFirstPersonEvents(doc: ReplayDocumentReady, held: (slot: 
   // so the take is a weapon change and the flag's first-person draw plays from it.
   const slotsOf = new Map<string, number[]>()
   for (const t of doc.tracks ?? []) if (t.xuid) slotsOf.set(t.xuid, [...(slotsOf.get(t.xuid) ?? []), t.slot])
-  for (const f of doc.flagCarries ?? []) for (const sp of f.spans) {
+  // The carry's end is a candidate too: the frame after the last carried one is where the flag
+  // leaves the hand. A carry that ends in a drop (the next span is `dropped`) with the carrier
+  // still alive is a throw (a juggle or a pass): `flagThrows` keeps the frame for each slot.
+  const flagThrows = new Map<number, Set<number>>()
+  for (const f of doc.flagCarries ?? []) for (const [k, sp] of f.spans.entries()) {
     if (!sp.xuid || (sp.state !== 'carried' && sp.state !== 'carried_open')) continue
-    for (const slot of slotsOf.get(sp.xuid) ?? []) candidate(slot, sp.t0)
+    const drop = sp.t1 + 1
+    const thrown = f.spans[k + 1]?.state === 'dropped'
+    for (const slot of slotsOf.get(sp.xuid) ?? []) {
+      candidate(slot, sp.t0)
+      candidate(slot, drop)
+      const alive = (doc.tracks ?? []).some((t) => t.slot === slot && t.xuid === sp.xuid && isAliveAt(t, drop))
+      if (thrown && alive) flagThrows.set(slot, (flagThrows.get(slot) ?? new Set()).add(drop))
+    }
   }
   for (const [slot, times] of candidates) {
     const list: WeaponSwitch[] = []
     for (const t of [...times].sort((a, b) => a - b)) {
       const before = held(slot, t - 1), after = held(slot, t)
       if (before && after && before.id !== after.id) {
-        list.push({ frame: t, before: weaponModelKey(before.id), after: weaponModelKey(after.id) })
+        const change: WeaponSwitch = { frame: t, before: weaponModelKey(before.id), after: weaponModelKey(after.id) }
+        if (flagThrows.get(slot)?.has(t)) change.thrown = true
+        list.push(change)
       }
     }
     changes.set(slot, list)

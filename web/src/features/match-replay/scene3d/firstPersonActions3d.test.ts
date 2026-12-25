@@ -5,6 +5,8 @@ import {
   newFirstPersonPose,
   weaponSwitchPhase,
   firstPersonPose,
+  givesWayAt,
+  throwPhase,
   type WeaponSwitch,
   type FirstPersonFrameEvents,
 } from './firstPersonActions3d'
@@ -423,4 +425,66 @@ describe('first-person actions', () => {
     e.frame = 16; expect(read(r, e).base?.action).toBe('sprint_loop')
   })
 
+})
+
+describe('a draw gives way at its frame events (the CTF flag, jmad 34bf179a)', () => {
+  // ready_initial [48]: 67 frames at 30, allow_sprint_interrupt 25 (0.833 s), allow_interruption 28 (0.933 s);
+  // throw_weapon [60]: 35 frames, primary_keyframe 8 (0.267 s).
+  const clip = (name: string, frameCount: number, events?: { name: string; frame: number }[]) =>
+    ({ name, action: name, variant: 0, type: 'base', overlay: false, frameCount, frameRate: 30, durationSeconds: frameCount / 30, events })
+  const flag = (withEvents: boolean): FirstPersonRig => {
+    const clips = [
+      clip('ready_initial', 67, withEvents ? [{ name: 'allow_sprint_interrupt', frame: 25 }, { name: 'allow_interruption', frame: 28 }] : undefined),
+      clip('sprint_loop', 30), clip('crouch', 30), clip('fire_1', 6),
+      clip('throw_weapon', 35, withEvents ? [{ name: 'primary_keyframe', frame: 8 }] : undefined),
+    ]
+    return { file: '', bones: 0, triangles: 0, bytes: 0, missingActions: [], clips, actions: clips.map((c) => ({ action: c.name, variant: 0, clip: c.name })) }
+  }
+  const take = change(100, 'a', 'flag')
+  const at = (frame: number, extra: Partial<FirstPersonFrameEvents>) =>
+    ({ ...events(), reloads: [], weaponSwitches: [take], fps: 30, frame, ...extra })
+
+  it('holds the draw before allow_sprint_interrupt, then gives way to the sprint', () => {
+    const sprints = [{ t0: 105, t1: 200 }]
+    expect(read(flag(true), at(110, { sprints })).base?.name).toBe('ready_initial')
+    expect(read(flag(true), at(124, { sprints })).base?.name).toBe('ready_initial')
+    expect(read(flag(true), at(126, { sprints })).base?.name).toBe('sprint_loop')
+  })
+  it('gives way to another action only from allow_interruption', () => {
+    const crouches = [{ t0: 105, t1: 200 }]
+    expect(read(flag(true), at(126, { crouches })).base?.name).toBe('ready_initial')
+    expect(read(flag(true), at(129, { crouches })).base?.name).toBe('crouch')
+  })
+  it('does not come back once cut', () => {
+    expect(read(flag(true), at(140, { sprints: [{ t0: 105, t1: 130 }] })).base?.name).not.toBe('ready_initial')
+  })
+  it('lets a shot after allow_interruption cut the draw', () => {
+    const p = read(flag(true), at(135, { shots: [131] }))
+    expect(p.base).toBeNull()
+    expect(p.fire?.name).toBe('fire_1')
+    expect(read(flag(true), at(125, { shots: [120] })).base?.name).toBe('ready_initial')
+  })
+  it('holds a clip with no frame events to its end, as before', () => {
+    expect(read(flag(false), at(126, { sprints: [{ t0: 105, t1: 200 }] })).base?.name).toBe('ready_initial')
+  })
+  it('finds the cut frame from the events', () => {
+    const draw = flag(true).clips[0]
+    const none = { ...events(), reloads: [], fps: 30 }
+    expect(givesWayAt(draw, 100, { ...none, sprints: [{ t0: 90, t1: 200 }] })).toBe(125)
+    expect(givesWayAt(draw, 100, { ...none, jumps: [{ t0: 110, t1: 140 }] })).toBe(128)
+    expect(givesWayAt(draw, 100, { ...none, jumps: [{ t0: 110, t1: 120 }] })).toBe(Infinity)
+    expect(givesWayAt(draw, 100, { ...none, sprints: [{ t0: 180, t1: 200 }] })).toBe(Infinity)
+  })
+  it('starts the throw so the flag leaves the hand on the drop frame', () => {
+    const throwClip = flag(true).clips[4]
+    const switches = [take, { frame: 200, before: 'flag', after: 'a', thrown: true }]
+    expect(throwPhase(throwClip, switches, 191, 30)).toBeNull()
+    expect(throwPhase(throwClip, switches, 192, 30)?.time).toBeCloseTo(0)
+    expect(throwPhase(throwClip, switches, 199, 30)?.time).toBeCloseTo(7 / 30)
+    expect(throwPhase(throwClip, switches, 200, 30)).toBeNull()
+    expect(throwPhase(throwClip, [take, change(200, 'flag', 'a')], 195, 30)).toBeNull()
+    const p = read(flag(true), at(195, { weaponSwitches: switches }))
+    expect(p.base?.name).toBe('throw_weapon')
+    expect(p.baseTime).toBeCloseTo(5 / 30)
+  })
 })
