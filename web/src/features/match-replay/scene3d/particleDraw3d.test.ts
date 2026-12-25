@@ -1097,6 +1097,21 @@ describe('materialOf: the flow warp and frame blend (FLOW_BLEND, flowCores)', ()
     delete s.render.constants.flowStrength
     expect(materialOf(s, files, 'facing')!.defines.FLOW_BLEND).toBeUndefined()
   })
+
+  it('turns on for the flow program (0461c4a7), its alpha the blended base through the flow-pushed reads', () => {
+    const files = { texture: () => new THREE.Texture() } as unknown as EffectFiles
+    // The charged Ravager burn's ground flames, f2a32055 (base fe7d996e, palette b9d0637a, flow 40f50de3).
+    const s = system('0461c4a7', 'flow', 0)
+    s.render.textures = [
+      { name: 'baseTexture', file: 'fx-fe7d996e.png', layers: 15, srgb: true, signed: false },
+      { name: 'paletteTexture', file: 'fx-b9d0637a.png', layers: 1, srgb: true, signed: false },
+      { name: 'oflowmap', file: 'fx-40f50de3.png', layers: 15, srgb: false, signed: true },
+    ]
+    s.render.constants = { baseTexture_texture_frameCount: [15], oflowmap_texture_frameCount: [15], flowStrength: [0.1], oflowmap_texture_transform: [1, 1, 0, 0] }
+    const m = materialOf(s, files, 'facing')!
+    expect(m.defines.FLOW_BLEND).toBe('')
+    expect((m.uniforms.uFlow.value as THREE.Vector4).toArray().map((v) => +v.toFixed(4))).toEqual([15, 0.1, 0, 1])
+  })
 })
 
 describe('ParticlePools.write: the Oddball skull shells sit unrotated in fx_root (STYLE_TEN_MESH_SHADERS)', () => {
