@@ -378,6 +378,22 @@ export const CAMERA_THIRD_PERSON = 2
 export const APPEARANCE_RANDOM_MIRROR_U = 1 << 0
 export const APPEARANCE_RANDOM_MIRROR_V = 1 << 1
 export const APPEARANCE_RANDOM_ROTATION = 1 << 2
+/**
+ * Bit 3, "bitmap authored vertically": a starting rotation of 0.75 turn when bit 2 (random
+ * rotation) is off (the particle spawner 0x14099e27c tests bit 2 at 0x14099e35e, then bit 3 at
+ * 0x14099e368, and writes 0x3f400000 at 0x14099ea7d; infinite-library appearance-bits-wired.md,
+ * CONFIRMED from the exe). The vertex program 8b9fc04d turns the quad by (starting rotation +
+ * rotation) x 2 pi about the particle's axis, counterclockwise from Right toward Up as this
+ * viewer's own turn (the Rodrigues matrix at e478aa64_8b9fc04d lines 813-840, applied to the
+ * basis at 1168-1176), so at 0.75 turn the picture's up lies along Right: the travel direction
+ * on a style 2 billboard (muzzle flames along the barrel).
+ */
+export const APPEARANCE_BITMAP_VERTICAL = 1 << 3
+/** startingRotation is the turn (0..1) a particle starts at from its emitter's appearance bits 2 and 3; `rnd302` its own random draw. */
+export function startingRotation(appearance: number, rnd302: () => number): number {
+  if (appearance & APPEARANCE_RANDOM_ROTATION) return rnd302()
+  return appearance & APPEARANCE_BITMAP_VERTICAL ? 0.75 : 0
+}
 export const APPEARANCE_INTENSITY_ALPHA = 1 << 4
 export const APPEARANCE_EDGE_FADE = 1 << 5
 /** Double-sided (no backface culling): the emitter's own bit 6 of `emitter.appearance`. */
@@ -1546,7 +1562,8 @@ function particleAt(s: IdleSystem, input: (k: number) => number, age: number, rn
   // has added by `age` is rate (1 - e^(-r age)) / r (`movementRotationalDrag`).
   const rotDrag = movementRotationalDrag(s)
   const turned = rotDrag > 0 ? dragKernels(rotDrag, age)[0] : age
-  const rotation = v('rotation', 0) + v('rotationRate', 0) * turned + (appearance & APPEARANCE_RANDOM_ROTATION ? rnd(302) : 0)
+  // bitmapVertical (bit 3, without bit 2): a fixed 0.75 turn instead (startingRotation).
+  const rotation = v('rotation', 0) + v('rotationRate', 0) * turned + startingRotation(appearance, () => rnd(302))
   // randomMirrorU/V (bits 0/1): a per-particle random flip of the billboard's U/V, chosen once per
   // particle (rnd(303)/rnd(304), fixed for its life) and packed as one 0-3 code (bit 0 U, bit 1 V)
   // for the instanced aBill.w slot (particleDraw3d's Pools.write/VERTEX decode it).

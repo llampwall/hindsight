@@ -12,6 +12,8 @@ import {
   APPEARANCE_RANDOM_MIRROR_U,
   APPEARANCE_RANDOM_MIRROR_V,
   APPEARANCE_RANDOM_ROTATION,
+  APPEARANCE_BITMAP_VERTICAL,
+  startingRotation,
   CAMERA_FIRST_PERSON,
   CAMERA_THIRD_PERSON,
   FN_CONSTANT,
@@ -817,6 +819,20 @@ describe('appearance bits (emitter.appearance 0/1/2/4, render/prt3)', () => {
     expect(set.some((a) => a !== 0)).toBe(true)
     // Deterministic: the same particles (same seed/time) always get the same random turns.
     expect(allOverASecond(s).map((p) => p.angle)).toEqual(set)
+  })
+
+  it('bit 3, bitmap authored vertically: starts every particle at 0.75 turn unless bit 2 is set (exe 0x14099e368)', () => {
+    const s = arcs()
+    s.emitter.properties.rotation = { type: FN_CONSTANT, input: 1, rangeInput: 3, min: 0, max: 0 }
+    s.emitter.appearance |= APPEARANCE_BITMAP_VERTICAL
+    const vertical = allOverASecond(s).map((p) => p.angle)
+    expect(vertical.length).toBeGreaterThan(0)
+    expect(vertical.every((a) => Math.abs(a - 1.5 * Math.PI) < 1e-9)).toBe(true)
+    s.emitter.appearance |= APPEARANCE_RANDOM_ROTATION
+    expect(allOverASecond(s).some((p) => Math.abs(p.angle - 1.5 * Math.PI) > 1e-3)).toBe(true)
+    expect(startingRotation(APPEARANCE_BITMAP_VERTICAL, () => 0.2)).toBe(0.75)
+    expect(startingRotation(APPEARANCE_BITMAP_VERTICAL | APPEARANCE_RANDOM_ROTATION, () => 0.2)).toBe(0.2)
+    expect(startingRotation(0, () => 0.2)).toBe(0)
   })
 
   it('bits 0/1, randomMirrorU/V: packs a per-particle 0-3 mirror code only when their bits are set', () => {
