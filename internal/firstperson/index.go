@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"regexp"
 
+	"github.com/JGtm/halo-infinite-map-images/himap"
 	"github.com/llampwall/infinite-theater-3d/internal/librev"
 )
 
@@ -59,7 +60,12 @@ import (
 // arsenal's 1024 side instead of 256 (himap pieces_armure.go ignored SurfaceCote).
 // 21 (feat/fp-flag-pickup, 2026-12-10): rigs bake `relaxed/any/any/any/ready_initial` as action
 // `ready_initial` (the CTF flag's draw, jmad 34bf179a, played at its pickup).
-const SchemaFirstPerson = 21
+// 22 (fix/flag-sprint-fp, 2026-12-24): each clip carries its frame events (Clip.Events: member
+// +0x10, himap animation_key_events.go), so the viewer lets a draw give way to a sprint at its
+// `allow_sprint_interrupt` and to any action at its `allow_interruption`; and rigs bake
+// `any/any/any/any/throw_weapon` (the flag's juggle and throw, jmad 34bf179a [60]); `ready_initial`
+// comes from the `any` row (the flag's draw 48), the `relaxed` row (72) only when `any` lacks it.
+const SchemaFirstPerson = 22
 
 // LibraryName is the first-person library's folder in the data folder (internal/librev has the layout).
 const LibraryName = "first-person"
@@ -204,6 +210,28 @@ type Clip struct {
 	FrameCount      int     `json:"frameCount"`
 	FrameRate       int     `json:"frameRate"`
 	DurationSeconds float64 `json:"durationSeconds"`
+	// Events: the clip's frame (key) events in the clip's own order (schema 22), each named as the
+	// game's frame event enum names it (`allow_interruption`, `allow_sprint_interrupt`,
+	// `primary_keyframe`...). Left out for a clip without any.
+	Events []ClipEvent `json:"events,omitempty"`
+}
+
+// ClipEvent is one frame event of a clip: its type's name and the clip frame it lies on.
+type ClipEvent struct {
+	Name  string `json:"name"`
+	Frame int    `json:"frame"`
+}
+
+// clipEvents converts a clip's frame events for the index; nil without any.
+func clipEvents(keys []himap.ClipKeyEvent) []ClipEvent {
+	if len(keys) == 0 {
+		return nil
+	}
+	out := make([]ClipEvent, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, ClipEvent{Name: k.Name(), Frame: k.Frame})
+	}
+	return out
 }
 
 // Action is one game action, one variant, and the clip that plays it.

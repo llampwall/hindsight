@@ -82,6 +82,9 @@ var BodyAnimations = []string{
 	"combat:hammer:dodge_front", "combat:hammer:dodge_left",
 	"combat:hammer:dodge_right", "combat:hammer:put_away",
 	"combat:hammer:ready", "combat:hammer:throw_grenade",
+	// The flag's own throw (type ctf under the hammer class; graph 000033ce clip 356, 20 frames
+	// at 30, mode-tree slot overlay, animation type replacement, no frame event).
+	"combat:hammer:ctf:throw_ball",
 	// other classes: idle, walk and run forward
 	"combat:missile:idle", "combat:missile:locomote_walk_front", "combat:missile:locomote_run_front",
 	"combat:sword:idle", "combat:sword:locomote_walk_front", "combat:sword:locomote_run_front",

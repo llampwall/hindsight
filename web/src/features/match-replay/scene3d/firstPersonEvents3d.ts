@@ -4,6 +4,7 @@ import type { HeldWeapon3d } from './heldWeapon3d'
 import { filmPosture } from './posturesFilm3d'
 import { weaponModelKey } from './weaponModels3d'
 import type { WeaponSwitch } from './firstPersonActions3d'
+import { flagCarryEnds } from './flagThrows3d'
 
 export interface SprintInterval { t0: number; t1: number }
 
@@ -36,18 +37,22 @@ export function prepareFirstPersonEvents(doc: ReplayDocumentReady, held: (slot: 
   // A flag carry puts the flag in hand from its span's start (`handObject` dates the carry by the
   // flag spans, its pickup event can trail them by a few frames): that start is a candidate too,
   // so the take is a weapon change and the flag's first-person draw plays from it.
-  const slotsOf = new Map<string, number[]>()
-  for (const t of doc.tracks ?? []) if (t.xuid) slotsOf.set(t.xuid, [...(slotsOf.get(t.xuid) ?? []), t.slot])
-  for (const f of doc.flagCarries ?? []) for (const sp of f.spans) {
-    if (!sp.xuid || (sp.state !== 'carried' && sp.state !== 'carried_open')) continue
-    for (const slot of slotsOf.get(sp.xuid) ?? []) candidate(slot, sp.t0)
+  // The carry's end is a candidate too: the frame after the last carried one is where the flag
+  // leaves the hand. A throw (`flagThrows3d`, the rule the third-person body reads too) marks its change.
+  const flagThrows = new Map<number, Set<number>>()
+  for (const [slot, ends] of flagCarryEnds(doc)) for (const end of ends) {
+    candidate(slot, end.t0)
+    candidate(slot, end.drop)
+    if (end.thrown) flagThrows.set(slot, (flagThrows.get(slot) ?? new Set()).add(end.drop))
   }
   for (const [slot, times] of candidates) {
     const list: WeaponSwitch[] = []
     for (const t of [...times].sort((a, b) => a - b)) {
       const before = held(slot, t - 1), after = held(slot, t)
       if (before && after && before.id !== after.id) {
-        list.push({ frame: t, before: weaponModelKey(before.id), after: weaponModelKey(after.id) })
+        const change: WeaponSwitch = { frame: t, before: weaponModelKey(before.id), after: weaponModelKey(after.id) }
+        if (flagThrows.get(slot)?.has(t)) change.thrown = true
+        list.push(change)
       }
     }
     changes.set(slot, list)

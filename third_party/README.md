@@ -1095,9 +1095,10 @@ These two modules are modified copies. The changes come from the LevelUp 3D repl
     `himap/premiere_personne_jeux_gamefiles_test.go` (new), which reads each family A ability's
     item set field (eqip root +0x904, word +0x338).
   - `himap/premiere_personne_rig.go` (LOCAL-CHANGE): `ActionPremierePersonne.Mode` and
-    `clipsDuMode` look an action up under a mode other than `any`; the rig bakes
-    `relaxed/any/any/any/ready_initial` as action `ready_initial` (the CTF flag's draw, jmad
-    34bf179a, which has no `ready`).
+    `clipsDuMode` look an action up under a mode other than `any` when the `any` row lacks it;
+    the rig bakes `ready_initial` (the CTF flag's draw, jmad 34bf179a, which has no `ready`) from
+    `any/any/any/any/ready_initial` (clip 48), `relaxed/any/any/any/ready_initial` (72) only as
+    the fallback.
   - `himap/terrain_melange.go`, `himap/terrain_melange_bake.go` (new, LOCAL-CHANGE) and
     `terrain_collecte.go`, `terrain_maillage.go`, `maillage_monde.go` (modified): an `rtrn`
     terrain now publishes its palette blend instead of one palette color. Each node's weight
@@ -1468,6 +1469,12 @@ These two modules are modified copies. The changes come from the LevelUp 3D repl
     effect events (frame, default effect, marker), ported from The Library's `clip_events.go`;
     `GraphesDeIndex` reads a graph chain from a module index. Covered by
     `himap/animation_effect_events_gamefiles_test.go` (translocator device jmad 2ec1ad99).
+  - `himap/animation_key_events.go` (new, LOCAL-CHANGE), `animations.go` (modified: a member keeps
+    its frame events, member +0x10, 4-byte type/frame records), `premiere_personne_rig.go`
+    (modified: `RigPremierePersonne.Cles` holds each baked clip's frame events by clip name, and
+    `ActionsPremierePersonne` bakes `throw_weapon`): `GrapheAnimation.KeyEvents` gives a clip's
+    frame events (`allow_interruption`, `allow_sprint_interrupt`, `primary_keyframe`...), ported
+    from The Library's `clip_keys.go`. Covered by `himap/animation_key_events_test.go`.
   - `himap/animation_functions.go` (new, LOCAL-CHANGE), `animations.go` (modified: a member keeps
     its function list): `GrapheAnimation.Functions` decodes the functions an animation sets (the
     member's list at +216, its curves in blob section 16) and `Arsenal.ReloadFunctions`

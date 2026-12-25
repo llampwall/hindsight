@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/JGtm/halo-infinite-map-images/himap"
 )
 
 // indexFixture mirrors the index of the viewer's test: one weapon, one rig whose idle clip
@@ -237,3 +239,23 @@ func TestDepotDedup(t *testing.T) {
 
 // readAll reads a whole file (test helper).
 func readAll(path string) ([]byte, error) { return os.ReadFile(path) }
+
+// TestKeyEventsInIndex: a clip's frame events reach the index by their enum names, in the clip's
+// order, and a clip without any leaves the field out (schema 22).
+func TestKeyEventsInIndex(t *testing.T) {
+	got := clipEvents([]himap.ClipKeyEvent{{Type: 52, Frame: 25}, {Type: 6, Frame: 28}})
+	if len(got) != 2 || got[0] != (ClipEvent{Name: "allow_sprint_interrupt", Frame: 25}) || got[1] != (ClipEvent{Name: "allow_interruption", Frame: 28}) {
+		t.Fatalf("events = %+v", got)
+	}
+	raw, err := json.Marshal(Clip{Name: "ready_initial", Events: got})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"events":[{"name":"allow_sprint_interrupt","frame":25},{"name":"allow_interruption","frame":28}]`) {
+		t.Errorf("clip JSON = %s", raw)
+	}
+	raw, _ = json.Marshal(Clip{Name: "idle", Events: clipEvents(nil)})
+	if strings.Contains(string(raw), "events") {
+		t.Errorf("a clip without events must leave the field out: %s", raw)
+	}
+}

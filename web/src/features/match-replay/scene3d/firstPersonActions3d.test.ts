@@ -5,6 +5,11 @@ import {
   newFirstPersonPose,
   weaponSwitchPhase,
   firstPersonPose,
+  givesWayAt,
+  throwPhase,
+  throwWindow,
+  thrownShown,
+  drawFrame,
   type WeaponSwitch,
   type FirstPersonFrameEvents,
 } from './firstPersonActions3d'
@@ -423,4 +428,123 @@ describe('first-person actions', () => {
     e.frame = 16; expect(read(r, e).base?.action).toBe('sprint_loop')
   })
 
+})
+
+describe('a draw gives way at its frame events (the CTF flag, jmad 34bf179a)', () => {
+  // ready_initial [48]: 67 frames at 30, allow_sprint_interrupt 25 (0.833 s), allow_interruption 28 (0.933 s);
+  // throw_weapon [60]: 35 frames, primary_keyframe 8 (0.267 s).
+  const clip = (name: string, frameCount: number, events?: { name: string; frame: number }[]) =>
+    ({ name, action: name, variant: 0, type: 'base', overlay: false, frameCount, frameRate: 30, durationSeconds: frameCount / 30, events })
+  const flag = (withEvents: boolean): FirstPersonRig => {
+    const clips = [
+      clip('ready_initial', 67, withEvents ? [{ name: 'allow_sprint_interrupt', frame: 25 }, { name: 'allow_interruption', frame: 28 }] : undefined),
+      clip('sprint_loop', 30), clip('crouch', 30), clip('fire_1', 6),
+      clip('throw_weapon', 35, withEvents ? [{ name: 'primary_keyframe', frame: 8 }] : undefined),
+    ]
+    return { file: '', bones: 0, triangles: 0, bytes: 0, missingActions: [], clips, actions: clips.map((c) => ({ action: c.name, variant: 0, clip: c.name })) }
+  }
+  const take = change(100, 'a', 'flag')
+  const at = (frame: number, extra: Partial<FirstPersonFrameEvents>) =>
+    ({ ...events(), reloads: [], weaponSwitches: [take], fps: 30, frame, ...extra })
+
+  it('holds the draw before allow_sprint_interrupt, then gives way to the sprint', () => {
+    const sprints = [{ t0: 105, t1: 200 }]
+    expect(read(flag(true), at(110, { sprints })).base?.name).toBe('ready_initial')
+    expect(read(flag(true), at(124, { sprints })).base?.name).toBe('ready_initial')
+    expect(read(flag(true), at(126, { sprints })).base?.name).toBe('sprint_loop')
+  })
+  it('gives way to another action only from allow_interruption', () => {
+    const crouches = [{ t0: 105, t1: 200 }]
+    expect(read(flag(true), at(126, { crouches })).base?.name).toBe('ready_initial')
+    expect(read(flag(true), at(129, { crouches })).base?.name).toBe('crouch')
+  })
+  it('crossfades the cut draw out over its own exit fade while the sprint comes in', () => {
+    // The take at 100, a sprint from 128 (after allow_sprint_interrupt at 125): cut at 128.
+    const sprints = [{ t0: 128, t1: 200 }]
+    const before = read(flag(true), at(127, { sprints }))
+    expect(before.base?.name).toBe('ready_initial')
+    expect(before.outgoing).toBeNull()
+    const cut = read(flag(true), at(128, { sprints }))
+    expect(cut.base?.name).toBe('sprint_loop')
+    expect(cut.outgoing?.name).toBe('ready_initial')
+    expect(cut.outgoingTime).toBeCloseTo(28 / 30)
+    expect(cut.outgoingWeight).toBeCloseTo(1)
+    const mid = read(flag(true), at(129, { sprints }))
+    expect(mid.outgoingTime).toBeCloseTo(29 / 30)
+    expect(mid.outgoingWeight).toBeCloseTo(2 / 3)
+    // 0.1 s (3 frames at 30) after the cut the draw is gone.
+    expect(read(flag(true), at(131, { sprints })).outgoing).toBeNull()
+  })
+  it('does not come back once cut', () => {
+    expect(read(flag(true), at(140, { sprints: [{ t0: 105, t1: 130 }] })).base?.name).not.toBe('ready_initial')
+  })
+  it('lets a shot after allow_interruption cut the draw', () => {
+    const p = read(flag(true), at(135, { shots: [131] }))
+    expect(p.base).toBeNull()
+    expect(p.fire?.name).toBe('fire_1')
+    expect(read(flag(true), at(125, { shots: [120] })).base?.name).toBe('ready_initial')
+  })
+  it('holds a clip with no frame events to its end, as before', () => {
+    expect(read(flag(false), at(126, { sprints: [{ t0: 105, t1: 200 }] })).base?.name).toBe('ready_initial')
+  })
+  it('finds the cut frame from the events', () => {
+    const draw = flag(true).clips[0]
+    const none = { ...events(), reloads: [], fps: 30 }
+    expect(givesWayAt(draw, 100, { ...none, sprints: [{ t0: 90, t1: 200 }] })).toBe(125)
+    expect(givesWayAt(draw, 100, { ...none, jumps: [{ t0: 110, t1: 140 }] })).toBe(128)
+    expect(givesWayAt(draw, 100, { ...none, jumps: [{ t0: 110, t1: 120 }] })).toBe(Infinity)
+    expect(givesWayAt(draw, 100, { ...none, sprints: [{ t0: 180, t1: 200 }] })).toBe(Infinity)
+  })
+  it('starts the throw so the flag leaves the hand on the drop frame', () => {
+    const throwClip = flag(true).clips[4]
+    const switches = [take, { frame: 200, before: 'flag', after: 'a', thrown: true }]
+    expect(throwPhase(throwClip, switches, 191, 30)).toBeNull()
+    expect(throwPhase(throwClip, switches, 192, 30)?.time).toBeCloseTo(0)
+    expect(throwPhase(throwClip, switches, 199, 30)?.time).toBeCloseTo(7 / 30)
+    expect(throwPhase(throwClip, switches, 199, 30)?.released).toBe(false)
+    expect(throwPhase(throwClip, [take, change(200, 'flag', 'a')], 195, 30)).toBeNull()
+    const p = read(flag(true), at(195, { weaponSwitches: switches }))
+    expect(p.base?.name).toBe('throw_weapon')
+    expect(p.baseTime).toBeCloseTo(3 / 30)
+  })
+  // The throw released at 200: the clip started at 192 (keyframe 8) and runs its 35 frames to 227.
+  const thrownAt = (switches: WeaponSwitch[]) => {
+    const flagRig = flag(true)
+    const clipOf = (key: string) => (key === 'flag' ? flagRig.clips[4] : null)
+    return { flagRig, clipOf, switches }
+  }
+  it('keeps the flag rig through the follow-through, the flag released', () => {
+    const { flagRig, clipOf, switches } = thrownAt([take, { frame: 200, before: 'flag', after: 'a', thrown: true }])
+    // 0.5 s after the drop: still the throw on the flag rig, past its release.
+    const half = throwPhase(flagRig.clips[4], switches, 215, 30)
+    expect(half?.released).toBe(true)
+    expect(half?.time).toBeCloseTo(23 / 30)
+    expect(thrownShown(switches, 215, 30, clipOf)?.key).toBe('flag')
+    const p = read(flagRig, at(215, { weaponSwitches: switches, throwClipOf: clipOf }))
+    expect(p.base?.name).toBe('throw_weapon')
+    expect(p.baseTime).toBeCloseTo(23 / 30)
+    // The window ends with the clip: the next rig takes over.
+    expect(thrownShown(switches, 226, 30, clipOf)?.key).toBe('flag')
+    expect(thrownShown(switches, 227, 30, clipOf)).toBeNull()
+  })
+  it('starts the next draw when the throw ends, not on the drop frame', () => {
+    const { clipOf, switches } = thrownAt([take, { frame: 200, before: 'flag', after: 'a', thrown: true }])
+    const next = rigWith('ready')
+    expect(drawFrame(switches[1], null, 30, clipOf)).toBe(227)
+    expect(weaponSwitchPhase(next, switches, 210, 30, 0, clipOf)).toBeNull()
+    expect(weaponSwitchPhase(next, switches, 227, 30, 0, clipOf)).toMatchObject({ phase: 'ready', time: 0 })
+    // Without the rig index the draw keeps the change's frame.
+    expect(weaponSwitchPhase(next, switches, 200, 30)).toMatchObject({ phase: 'ready', time: 0 })
+  })
+  it('gives way at allow_interruption when the throw has one after its release', () => {
+    const c = { ...flag(true).clips[4], events: [{ name: 'primary_keyframe', frame: 8 }, { name: 'allow_interruption', frame: 20 }] }
+    expect(throwWindow(c, 200, 30)).toEqual({ start: 192, end: 212 })
+  })
+  it('cuts the follow-through at a regrab, whose draw plays from its own frame', () => {
+    const { flagRig, clipOf, switches } = thrownAt([take, { frame: 200, before: 'flag', after: 'a', thrown: true }, change(210, 'a', 'flag')])
+    expect(thrownShown(switches, 209, 30, clipOf)?.key).toBe('flag')
+    expect(thrownShown(switches, 210, 30, clipOf)).toBeNull()
+    expect(throwPhase(flagRig.clips[4], switches, 210, 30)).toBeNull()
+    expect(read(flagRig, at(212, { weaponSwitches: switches, throwClipOf: clipOf })).base?.name).toBe('ready_initial')
+  })
 })
