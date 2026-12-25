@@ -126,7 +126,7 @@ export function clipsOf(
     const frameRate = extras?.frameRate && extras.frameRate > 0 ? extras.frameRate : CLIP_FPS
     const travel = travelOf(extras?.rootMotion ?? [])
     const ik = extras?.leftHandIk
-    const leftHandIk = Array.isArray(ik) && ik.length > 0 && ik.every((v) => typeof v === 'number' && Number.isFinite(v)) ? Float32Array.from(ik) : undefined
+    const leftHandIk = Array.isArray(ik) && ik.length > 0 && ik.every((v) => typeof v === 'number' && Number.isFinite(v)) ? Float32Array.from(ik as number[]) : undefined
     out.push({
       ...(leftHandIk ? { leftHandIk } : {}),
       name: a.name,
