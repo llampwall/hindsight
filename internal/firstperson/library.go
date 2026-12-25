@@ -395,6 +395,7 @@ func rigIndex(r *himap.RigPremierePersonne, file string) Rig {
 			FrameCount:      c.Clip.Images,
 			FrameRate:       frameRate,
 			DurationSeconds: float64(c.Clip.Images) / float64(frameRate),
+			Events:          clipEvents(r.Cles[c.Nom]),
 		})
 	}
 	for _, ac := range r.Actions {

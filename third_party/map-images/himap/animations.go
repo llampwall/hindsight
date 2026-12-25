@@ -141,6 +141,9 @@ type membreRessource struct {
 	// effects: the member's effect events (LOCAL-CHANGE (infinite-theater-3d),
 	// animation_effect_events.go), nil without any.
 	effects []memberEffectEvent
+	// keys: the member's frame (key) events (LOCAL-CHANGE (infinite-theater-3d),
+	// animation_key_events.go), nil without any.
+	keys []ClipKeyEvent
 }
 
 // GrapheAnimation : un graphe `jmad` lu.
@@ -302,6 +305,7 @@ func (g *GrapheAnimation) litGroupe(n *navigateurTag, k, rac int) error {
 			}
 			mr.functions = memberFunctions(n, l.cible, o)
 			mr.effects = memberEffectEvents(n, l.cible, o)
+			mr.keys = memberKeyEvents(n, l.cible, o) // LOCAL-CHANGE (infinite-theater-3d)
 			if len(mr.blob) != somme {
 				return fmt.Errorf("member %d: blob of %d bytes for %d of sections", m, len(mr.blob), somme)
 			}

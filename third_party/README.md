@@ -1468,6 +1468,12 @@ These two modules are modified copies. The changes come from the LevelUp 3D repl
     effect events (frame, default effect, marker), ported from The Library's `clip_events.go`;
     `GraphesDeIndex` reads a graph chain from a module index. Covered by
     `himap/animation_effect_events_gamefiles_test.go` (translocator device jmad 2ec1ad99).
+  - `himap/animation_key_events.go` (new, LOCAL-CHANGE), `animations.go` (modified: a member keeps
+    its frame events, member +0x10, 4-byte type/frame records), `premiere_personne_rig.go`
+    (modified: `RigPremierePersonne.Cles` holds each baked clip's frame events by clip name, and
+    `ActionsPremierePersonne` bakes `throw_weapon`): `GrapheAnimation.KeyEvents` gives a clip's
+    frame events (`allow_interruption`, `allow_sprint_interrupt`, `primary_keyframe`...), ported
+    from The Library's `clip_keys.go`. Covered by `himap/animation_key_events_test.go`.
   - `himap/animation_functions.go` (new, LOCAL-CHANGE), `animations.go` (modified: a member keeps
     its function list): `GrapheAnimation.Functions` decodes the functions an animation sets (the
     member's list at +216, its curves in blob section 16) and `Arsenal.ReloadFunctions`
