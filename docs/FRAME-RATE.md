@@ -1565,6 +1565,23 @@ and by two 5 s profiles of the draw thread: **53.6 pictures a second**, 18.5 ms 
 - Players and effects together, drawing alone on the other side: the only split with a large gain. Its best case is to be measured before it is built, by holding both still on a
   running build while the fight is drawn.
 
+**Its best case, measured (2026-12-25, 4:18 AM; Ryzen 9 9950X and RTX 3090, High, 1920x1080, Live Fire 343ac86b from about 32 s, first person, playing, middle picture of 800 to 990):**
+
+| | Drawing thread | Card (smoothed) | Pictures a second |
+| --- | --- | --- | --- |
+| As usual | 13.0 ms | 13.7 ms | 52 |
+| Players held | 11.0 ms | 13.4 ms | 56 |
+| Players and effects held | 8.8 ms | 13.4 ms | 57 |
+
+- The thread loses 4.2 ms, about a third. The card does not move, and 120 pictures a second needs 8.3 ms of both. So on this card a third thread alone cannot pass about 75 a second (INFERRED:
+  the card's timer may include waits for commands; a system trace would tell).
+- A bound: holding effects also skips the uploads and list changes they cause. The pictures a second say little: that screen runs at 59 Hz.
+- Weak points: other work took about a quarter of that processor in bursts, and the three cases did not cover the same film seconds (32 to 41, 32 to 43 and 32 to 36). The three took turns.
+- NOT measured yet: the i5-13500 and RTX 4080 PC, where the processor is slower and the card faster.
+- Another split, not built (Codex, 2026-12-25): one side keeps the one scene and prepares the next picture whole (poses, effects, matrices, which draws in which pass); the other only owns the card's
+  resources and draws from that list. By the profiles about 44 against 56 parts, better balanced than 31 against 69, and no second copy of the scene. In its way: draws three still makes itself, render hooks
+  that upload in mid-draw, answers from the card that steer the next picture, and what may be freed when.
+
 **Posing and drawing on two threads: not started.** Today one thread poses (about 6 ms) and then draws (about 12). Side by side a picture
 could be ready about every 12 ms, so at best about 80 a second there (INFERRED). What posing hands to drawing was counted over 28 pictures (CONFIRMED): at most 756 objects moved,
 of about 30,800; 84 uniforms on 55 materials; 179 buffers; 232 KB. So the copy is small. The work is ownership: the posing thread needs its own players, weapons, effects and
