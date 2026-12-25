@@ -650,7 +650,12 @@ const EquipmentRuleCurrent = 2
 // 175 (fix/flag-sprint-fp; 174 is held): spartan.glb bakes combat:hammer:ctf:throw_ball (graph
 // 000033ce clip 356), the flag carrier's throw; a 173 library has no third-person flag throw, so
 // the body snaps from the carry to the next weapon's pose.
-const SchemaCurrent = 175
+// 176 (fix/particle-decodes): every shot effect carries its effe root's scale A and B override
+// function names (ShotEffect.ScaleAOverride/ScaleBOverride, root +0x40/+0x44), and a weapon whose
+// firing effect names one carries its object functions and magnification levels
+// (WeaponShot.Functions, ZoomLevels; effect_scales.go); a 175 library fires the BR75's and MA40's
+// first-person flash at scale B 1, which draws it at alpha 0.
+const SchemaCurrent = 176
 
 // LibraryName is the weapon library's folder in the data folder (internal/librev has the layout).
 const LibraryName = "weapons"

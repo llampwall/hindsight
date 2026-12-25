@@ -361,7 +361,10 @@ var knownFunctionNames = func() map[uint32]string {
 		"age", "turned_on", "stowed", "alive",
 		// The Spartan biped's shield functions (shield_health.go; infinite-library shield-break.md,
 		// cracked from the exe's object function names).
-		"shield_effects_vitality", "shield_vitality", "body_vitality", "fx_camo", "active_camouflage"} {
+		"shield_effects_vitality", "shield_vitality", "body_vitality", "fx_camo", "active_camouflage",
+		// The weapon imports firing effects' scale overrides read (effect_scales.go; infinite-library
+		// firing-effect-scales.md: 877f91ef, c29e6e52).
+		"zoom_level", "precision_aim_percent"} {
 		out[uint32(mapvar.LabelHash(n))] = n
 	}
 	return out
