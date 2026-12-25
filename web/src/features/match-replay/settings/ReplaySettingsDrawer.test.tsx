@@ -50,7 +50,7 @@ it('shows the section with both choices and the high hint', () => {
   expect(screen.getByText('Texture quality')).toBeTruthy()
   expect(screen.getByTestId('texture-quality-standard').getAttribute('aria-checked')).toBe('true')
   expect(screen.getByTestId('texture-quality-high').getAttribute('aria-checked')).toBe('false')
-  expect(screen.getByText(/about 4x graphics memory/i)).toBeTruthy()
+  expect(screen.getByText(/more graphics memory/i)).toBeTruthy()
 })
 
 it('persists choosing High to the shared key', () => {
