@@ -2,6 +2,7 @@
 // launchLib.mjs — the pure parts of `launch [<exe>] [--ignore <pid>[,<pid>]]`: its words, and what it
 // says about the apps already open. The launch itself is theater.mjs's launchApp, which `install`
 // uses too. launchLib.test.mjs covers this file.
+import fs from 'node:fs'
 import path from 'node:path'
 import { dataRootOf } from './gaps.mjs'
 
@@ -40,6 +41,16 @@ export function launchData({ exe, flag = null, env = process.env, cwd = process.
   const dir = path.resolve(found.how === 'flag' ? cwd : home, found.dir)
   if (found.how === 'user') return { error: `${exe} is in no checkout, so it would use the user's own data folder, ${dir}. Nothing was started. Pass --data <folder>: the checkout's data, or that folder by name` }
   return { dir, line: `data: ${dir} (${HOW[found.how]})` }
+}
+
+/** Makes the folder <exe> is to be installed in: {}, { line } when it was missing, or { error } naming why it cannot be. */
+export function makeHome(exe) {
+  const home = path.dirname(exe)
+  try {
+    return fs.mkdirSync(home, { recursive: true }) ? { line: `made ${home}` } : {}
+  } catch (e) {
+    return { error: `no folder to install into: ${home} (${e.code}). Nothing was closed` }
+  }
 }
 
 /** One word of Start-Process's -ArgumentList, which joins its words with spaces and quotes none. */

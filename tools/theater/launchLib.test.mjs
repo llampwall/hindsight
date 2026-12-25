@@ -2,13 +2,26 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { repoRoot } from './gaps.mjs'
-import { appWords, argWord, launchArgs, launchData, openAppsLine } from './launchLib.mjs'
+import { appWords, argWord, launchArgs, launchData, makeHome, openAppsLine } from './launchLib.mjs'
 
 const app = (pid) => ({ pid, exe: `C:\\apps\\${pid}\\hindsight.exe` })
+
+test('install makes the folder it installs into, or names it', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'install-'))
+  const exe = path.join(dir, 'dist', 'hindsight.exe')
+  const file = path.join(dir, 'a file')
+  try {
+    assert.deepEqual(makeHome(exe), { line: `made ${path.dirname(exe)}` })
+    assert.deepEqual(makeHome(exe), {})
+    fs.writeFileSync(file, '')
+    assert.match(makeHome(path.join(file, 'dist', 'hindsight.exe')).error, /no folder to install into: .*a file.*Nothing was closed/)
+  } finally { fs.rmSync(file, { force: true }); fs.rmdirSync(path.dirname(exe)); fs.rmdirSync(dir) }
+})
 
 test('the words: an exe or none, and the apps to start beside', () => {
   assert.deepEqual(launchArgs([]), { exe: null, ignore: [] })

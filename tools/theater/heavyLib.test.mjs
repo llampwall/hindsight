@@ -6,8 +6,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { appMemory, giveLock, HEAVY_MOVES, holderIn, holderPhrase, inBoth, laneName, leftoversIn, LIMITS, limitsFor, mayForce, onRig, overLimits, readLock, stopScript, takeLock, testProblem, under } from './heavyLib.mjs'
-import { cmdLine, drawsNothing, parseRun } from './moves/heavyMove.mjs'
+import { appMemory, extendLock, giveLock, HEAVY_MOVES, holderIn, holderPhrase, inBoth, laneName, leftoversIn, LIMITS, limitsFor, mayForce, onRig, overLimits, readLock, stopScript, takeLock, testProblem, under } from './heavyLib.mjs'
+import { cmdLine, drawsNothing, parseRun, takeTwice } from './moves/heavyMove.mjs'
 import { findMove } from './registry.mjs'
 
 const calm = { cpuPct: 10, memFreeGB: 40, memTotalGB: 64, videoFreeGB: 12, videoTotalGB: 16, appVideoGB: 0, stuck: [], procs: [{ pid: 7, ppid: 1, start: 1000 }] }
@@ -84,6 +84,32 @@ test('takeLock: one holder; the next is refused by name; many at once give one w
     const over = await takeLock(file, { ...me('b'), pid: 8 }, { ...calm, procs: [{ pid: 8, start: 1 }] })
     assert.equal(over.gone.lane, 'a')
   } finally { fs.rmSync(file, { force: true }); fs.rmdirSync(dir) }
+})
+
+test('extendLock: the session that holds it by hand moves its end, never to earlier; nobody else does', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'heavy-'))
+  const file = path.join(dir, 'heavy.json')
+  const at = (s) => new Date(s * 1000).toISOString()
+  const mine = { now: 60000, env: { CLAUDE_PID: '7' } }
+  try {
+    assert.equal(await extendLock(file, { until: at(900) }, calm.procs, mine), null)
+    const { lock } = await takeLock(file, { lane: 'a', what: 'look', hand: true, pid: 7, start: 1000, until: at(300) }, calm, { now: 0 })
+    assert.equal(await extendLock(file, { until: at(900) }, calm.procs, { ...mine, env: { CLAUDE_PID: '8' } }), null)
+    const longer = await extendLock(file, { until: at(900) }, calm.procs, mine)
+    assert.deepEqual(longer.lock, { ...lock, until: at(900) })
+    assert.deepEqual(readLock(file), longer.lock)
+    assert.equal((await extendLock(file, { until: at(400), note: 'the drill' }, calm.procs, mine)).lock.until, at(900))
+    assert.equal(readLock(file).what, 'the drill')
+    // Past its end it is free, and is taken anew.
+    assert.equal(await extendLock(file, { until: at(2000) }, calm.procs, { ...mine, now: 901000 }), null)
+    // A lock a running command holds is not a hold by hand.
+    fs.writeFileSync(file, JSON.stringify({ ...lock, hand: undefined }))
+    assert.equal(await extendLock(file, { until: at(900) }, calm.procs, mine), null)
+  } finally { fs.rmSync(file, { force: true }); fs.rmdirSync(dir) }
+})
+
+test('heavy take, taken again by its holder, extends the hold', { skip: process.platform !== 'win32' }, () => {
+  assert.equal(takeTwice(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'theater.mjs')), null)
 })
 
 test('leftoversIn: only WebView2 of the app whose app is gone', () => {

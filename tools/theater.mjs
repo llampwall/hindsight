@@ -24,10 +24,11 @@ import { matchHash, qualityAsk } from './theater/qualityLib.mjs'
 import { slotGate } from './theater/slotLib.mjs'
 import { lentPorts, loadRig, openTunnel, PORTS_ENV, RIG_ENV, RIG_REFUSED, rigNameOf, rigPlan, wsUrlAt } from './theater/rigLib.mjs'
 import { rigClose, rigInstall, rigLaunch } from './theater/rigMoves.mjs'
+import { KEY_READ_JS, KEY_WATCH_JS, keyProblem } from './theater/clickLib.mjs'
 import { exportStall, RENDER_STALL_S } from './theater/exportStall.mjs'
 import { heavyGate, mayForce, sweepLeftovers } from './theater/heavyLib.mjs'
 import { idWordsOf, listsFor, resolveId } from './theater/idLib.mjs'
-import { appPhrase, appWords, argWord, launchArgs, launchData, openAppsLine } from './theater/launchLib.mjs'
+import { appPhrase, appWords, argWord, launchArgs, launchData, makeHome, openAppsLine } from './theater/launchLib.mjs'
 import { appsOf, readProcesses } from './theater/procs.mjs'
 import { hooksCheckJs, missingHookLine, ON_THREAD_JS, onThreadLine } from './theater/hooksLib.mjs'
 import { applyJs, BACKUP, backupFile, openSettings, restoreDiff, restoreJs, restoreLine, restoreSource, SETTINGS_JS, settingsGate, settingsLine, settingsProblems } from './theater/defaultsLib.mjs'
@@ -894,6 +895,10 @@ if (cmd === 'install') {
   const exe = rest[0] && path.resolve(rest[0])
   if (!exe || !fs.existsSync(exe)) fail(1, 'install <new exe> [--match <matchId>] [--dist <installed exe>] [--data <folder>]')
   const dist = distOpt ? path.resolve(distOpt) : distExe()
+  // Before anything is closed: a build with nowhere to go leaves the open app alone.
+  const home = makeHome(dist)
+  if (home.error) fail(1, home.error)
+  if (home.line) console.log(home.line)
   const data = dataFor(dist)
   // The same build under the other product name in the same folder (installation-08.exe <->
   // hindsight.exe, renamed 2026-12-05): a running older build is closed too, by its path.
@@ -1859,6 +1864,8 @@ switch (cmd) {
     const holdS = holdOpt === null ? 0 : Number(holdOpt)
     if (!(holdS >= 0 && holdS <= 30)) fail(1, `key --hold <seconds>: 0 to 30, not "${holdOpt}"`)
     const k = keyEventOf(name)
+    // Sent as it is, not through evaluate: that would wake a resting view, which is the key's own to do.
+    await send('Runtime.evaluate', { expression: KEY_WATCH_JS })
     await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...k })
     try {
       if (holdS) await new Promise((r) => setTimeout(r, holdS * 1000))
@@ -1866,7 +1873,10 @@ switch (cmd) {
     } finally {
       await send('Input.dispatchKeyEvent', { type: 'keyUp', ...k })
     }
-    done(`key ${name}${holdS ? ` held ${holdS} s` : ''}${outOpt ? `, shot ${outOpt}` : ''}`)
+    const read = await send('Runtime.evaluate', { expression: KEY_READ_JS, returnByValue: true }, 3000)
+    const lost = keyProblem(read.result?.result?.value, k.code)
+    if (lost) fail(7, `key ${name}: ${lost}`)
+    done(`key ${name}: the page got it${holdS ? ` held ${holdS} s` : ''}${outOpt ? `, shot ${outOpt}` : ''}`)
   }
   case 'goto': {
     // `--look` takes 3 numbers right after it: pull them out before the positional x y z are read.

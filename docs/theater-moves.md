@@ -53,11 +53,12 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 
 | move | args | does | verdict | drill |
 | --- | --- | --- | --- | --- |
-| `click` | `<selector \| label words> [--expect <js that reads true after the click>]` | a real left click (CDP mouse press and release) at a control's center, found by CSS selector, else by its aria-label or visible text (exactly the words first, else the one that holds them) | exit 2 no such control (or several match the words), 7 hidden, off screen or covered at its center (names what covers it); with --expect, exit 7 unless the expression reads true within 10 s | match |
+| `click` | `<selector \| label words> [--expect <js that reads true after the click>]` | a real left click (CDP mouse press and release) at a control's center, found by CSS selector, else by its aria-label or visible text (exactly the words first, else the one that holds them); one out of view is scrolled into it first, and it says so | exit 2 no such control (or several match the words), 7 hidden, or still off screen or covered at its center after the scroll (names what covers it); with --expect, exit 7 unless the expression reads true within 10 s | match |
 | `type` | `<selector \| label words> <text>` | types into a text field with real key presses (a click focuses it; what it held is replaced); "" empties it | reads the field's value back: exit 7 unless it is the text within 2 s, or when the field is hidden, covered, read-only or does not take the focus; exit 2 no such text field, or several match | match |
+| `choose` | `<selector \| label words> <option words>` | chooses an option of a native dropdown (a <select>) with real arrow keys, its list closed; the page hears each option on the way, as from the keyboard | reads the dropdown back: exit 7 unless it shows the option and keeps it, or when it is hidden, disabled, a list box, or the option is disabled; exit 2 no such dropdown or option (names what there is), or several match; already chosen: says so, exit 0 | match |
 | `popout` | `on\|off` | puts the picture in its own window (on) or brings it back (off) by a real click on Pop out picture; on, --page output drives that window (shot, eval, key) | on: exit 7 unless the picture is drawn in that window within 10 s, and prints its size; off: exit 7 unless the picture is back and the window gone; exit 2 when the page has no such button (an older build); already so: says it, exit 0 | match |
 | `drawer` | `open\|close` | opens or closes the settings drawer by a real click on its own button, returns when the page reads it so, then prints the freeze records written since the click | reads the drawer region back (exit 7 if it does not land in 10 s, or the button is hidden or covered); prints `freezes --since mark` (a page-paint row with its unwarmed names is the freeze verdict); already in that state: says so, exit 0 | match |
-| `key` | `<key> [--hold <seconds>] [--out <file.jpg>]` | presses and releases a key on the page (real input events) | no proof yet | NO CASE |
+| `key` | `<key> [--hold <seconds>] [--out <file.jpg>]` | presses and releases a key on the page (real input events) | exit 7 unless the page's window got the key down and up; exit 1 a key it does not know; what the page does with the key is not checked | match |
 | `eval` | `"<js>"` | evaluates JavaScript on the page and prints its value (wakes the view only when it assigns, or with --wake) | no proof yet | NO CASE |
 | `reload-with` | `"<js>"` | reloads the page with a script run before its first script (build-time switches) | no proof yet | NO CASE |
 
@@ -91,7 +92,7 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 | move | args | does | verdict | drill |
 | --- | --- | --- | --- | --- |
 | `open` | `<matchId> [--quality <standard\|high\|saved>] [--my-settings]` | opens a match through tools/open-match.mjs and returns when it is ready | open-match.mjs reads window.__it3dState: exit 0 ready, 2 error, 3 stalled, 4 timed out, 5 no app on the port, 7 the page opened at another map quality than --quality (6: a build that cannot choose) | NO CASE |
-| `install` | `<exe> [--data <folder>] [--match <id>] [--quality <standard\|high\|saved>] [--my-settings] [--priority <idle\|below\|normal\|above>]` | closes the installed app, swaps the exe in dist (old to .exe~), launches it at BelowNormal and waits for its rebuilds | prints the data folder; exit 1 (nothing closed) when that is the user's own and --data did not name it, 3 the old app or its ports still busy after 30 s, 2 the new app exited before its port opened, 4 no port 60 s after launch; then waits for the build queue as builds does | NO CASE |
+| `install` | `<exe> [--data <folder>] [--match <id>] [--quality <standard\|high\|saved>] [--my-settings] [--priority <idle\|below\|normal\|above>]` | closes the installed app, swaps the exe in dist (made when missing; old to .exe~), launches it at BelowNormal and waits for its rebuilds | prints the data folder; exit 1 (nothing closed) when that is the user's own and --data did not name it, or when the folder to install into cannot be made, 3 the old app or its ports still busy after 30 s, 2 the new app exited before its port opened, 4 no port 60 s after launch; then waits for the build queue as builds does | none |
 | `launch` | `[<exe>] [--data <folder>] [--ignore <pid>[,<pid>]] [--match <id>] [--quality <standard\|high\|saved>] [--my-settings] [--priority <idle\|below\|normal\|above>]` | starts an exe where it lies (default dist\hindsight.exe) as install does, copying and closing nothing; refuses while another app is open | prints the data folder and the PID; exit 1 no such exe or the data folder is the user's own and --data did not name it, 2 the process table could not be read or the app exited before its port opened, 3 an app is open (its PID and path) or the ports are busy after 30 s, 4 no port 60 s after launch; then waits for the build queue as builds does | NO CASE |
 | `builds` |  | waits until the app's build queue is idle, printing each change | no proof yet | app |
 | `close` | `[--force] [--pid <n>]` | closes the whole process tree of the app on the dev port (graceful, else by PID), never mid-load without --force | refuses (nonzero) while the page reports a load in progress or does not answer; after the close, names every PID still running | NO CASE |
@@ -99,7 +100,7 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 | `who` | `[--json]` | every running Hindsight app (hindsight.exe, installation-08.exe): PID, exe, priority, start, CDP and server ports, build commit, the open match, and who holds the app slot (a match's players: `roster`) | reads the live process table (one hidden pwsh call), each app's server and page; exit 2 when the process table cannot be read; 0 apps is a line, not an error | none |
 | `slot` | `[take <lane> [--note <text>] [--steal <reason>] \| give [<lane>]]` | the app slot (<data>/logs/slot.json): who holds the app on the port; take it for a lane, give it back; every driving move checks it | take and give read the file back and exit 2 unless it says what was written; take exits 9 naming the holder while another lane holds it (unless --steal, logged in the history); give exits 9 unless the caller holds it | none |
 | `rig` | `[list \| status]` | the rig target: the rigs the private rigs file names (list), or the targeted rig's state as its control command reports it (status, with --rig); every app move takes --rig <name> or $env:THEATER_RIG | list exits 1 with no rigs file; status exits 2 when the rig's status command fails or names no state; refusals of other moves on a rig exit 11 by name | none |
-| `heavy` | `status \| run [--wait <s>] [--lane <l>] [--no-gpu] -- <command...> \| take [<lane>] [--minutes <n>] [--note <text>] \| give` | the one heavy-job lock of this PC: a load, an export, a recording, a check, a test run or a decode holds it alone, and none starts while CPU, memory or video memory is over its limit | exit 10 with the holder or the measured numbers when it is refused; run exits with the command's own code; status prints who holds it and whether a job may start | none |
+| `heavy` | `status \| run [--wait <s>] [--lane <l>] [--no-gpu] -- <command...> \| take [<lane>] [--minutes <n>] [--note <text>] \| give` | the one heavy-job lock of this PC: a load, an export, a recording, a check, a test run or a decode holds it alone, and none starts while CPU, memory or video memory is over its limit | exit 10 with the holder or the measured numbers when it is refused; take prints when the hold ends; run exits with the command's own code; status prints who holds it and whether a job may start | none |
 | `watch` | `[status] \| log [<minutes>] [--all] \| wait [--minutes <n>] \| build \| start \| stop \| install \| uninstall` | the hidden watcher of this PC: every 3 s it logs CPU, memory, video memory, who holds the heavy-job lock and which sessions the load belongs to; it names who is over a limit, stops an app's leftover processes, and reports one that has ended but will not go | start and stop read the watcher's own reading back (exit 2 when it does not follow); wait exits 0 on an alert, 4 when its time is up, 2 when nothing is watching | none |
 
 ## diag: profiling, memory, loads and freezes, and the tool's own moves
@@ -351,7 +352,7 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 ### click
 
 ```
-  node tools/theater.mjs click "<selector | label words>" [--expect "<js>"]   a real click on any control; refuses a hidden, off-screen or covered one
+  node tools/theater.mjs click "<selector | label words>" [--expect "<js>"]   a real click on any control, scrolled into view first; refuses a hidden or covered one
 ```
 
 ### type
@@ -361,6 +362,15 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
                                                       by its aria-label, placeholder or label; every character is
                                                       a real key press, so the page's shortcuts are tested too;
                                                       the text replaces what the field held ("" empties it)
+```
+
+### choose
+
+```
+  node tools/theater.mjs choose "<selector | label words>" "<option>"   an option of a native dropdown, found by
+                                                      CSS selector or by its aria-label or label; the option by
+                                                      its text (exactly the words first, else the one that
+                                                      holds them)
 ```
 
 ### popout
@@ -380,8 +390,8 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 ### key
 
 ```
-  node tools/theater.mjs key <key> [--out <file.jpg>] press and release a key on the page (Tab, Escape, B, V, a
-                                                      letter); --out shoots the page while it is held (Tab: the
+  node tools/theater.mjs key <key> [--out <file.jpg>] press and release a key on the page (Tab, Escape, Enter,
+                                                      Space, ArrowLeft, [ ] , . or a letter or digit); --out shoots the page while it is held (Tab: the
                                                       scoreboard); --hold <seconds> holds it down that long first
 ```
 
@@ -666,7 +676,9 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
                                                       gives it back when the command ends, however it ends;
                                                       --wait <s> before the -- waits its turn that long
   node tools/theater.mjs heavy take [<lane>]          holds it for this session by hand; it ends by itself
-                                                      after 30 minutes (--minutes) or with the session
+                                                      after 30 minutes (--minutes) or with the session;
+                                                      taken again by the session that holds it, it ends
+                                                      that long from now instead, never earlier
   node tools/theater.mjs heavy give                   gives back the one this session took
       Limits: CPU at most 50%, at least 20 GB memory and 8 GB video memory free (the app a move
       drives does not count against the video memory; a smaller PC gets smaller ones).
