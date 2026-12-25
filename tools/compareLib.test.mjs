@@ -9,6 +9,8 @@ import {
   resolveReference,
   sanitizeKey,
   planCompare,
+  momentLine,
+  secondsOf,
   buildFrameExtractArgs,
   buildCropArgs,
   buildCopyArgs,
@@ -95,6 +97,40 @@ test('planCompare honors an explicit outDir after the key', () => {
   const index = loadReferenceIndex(JSON.stringify(GOOD))
   const plan = planCompare({ rest: ['weapon.idle', 'my-out'], index, cwd: 'C:\\work' })
   assert.equal(plan.outDir, 'C:\\work\\my-out')
+})
+
+test('planCompare: --match, --at and --follow override the key, which then only supplies the game frame', () => {
+  const index = loadReferenceIndex(JSON.stringify(GOOD))
+  const plan = planCompare({ rest: ['weapon.clip'], matchOpt: 'other', atOpt: '1:02.5', followOpt: 'red:2', index, cwd: 'C:\\work' })
+  assert.deepEqual(plan.ref.ours, { match: 'other', t: 62.5, view: '3rd', follow: 'red:2' })
+  assert.equal(plan.ref.video, 'C:\\refs\\clip.mp4')
+  assert.equal(plan.ref.t, 10)
+  assert.deepEqual(plan.overridden, ['match', 't', 'follow'])
+  assert.equal(momentLine(plan), 'moment: match other at 62.50 s, follow red:2, view 3rd (overrides match, at, follow; game frame from "weapon.clip")')
+  // The index entry itself is untouched.
+  assert.equal(resolveReference(index, 'weapon.clip').ours.match, 'abc123')
+})
+
+test('planCompare: no overrides keep the key moment, and the line says so', () => {
+  const index = loadReferenceIndex(JSON.stringify(GOOD))
+  const plan = planCompare({ rest: ['weapon.idle'], index })
+  assert.deepEqual(plan.overridden, [])
+  assert.equal(momentLine(plan), 'moment: match abc123 at 1.50 s, follow Player, view 1st (from "weapon.idle")')
+})
+
+test('planCompare: an override drops the key camera and unsure mark; a key with no moment needs --match and --at', () => {
+  const index = loadReferenceIndex(JSON.stringify({
+    cam: [{ image: 'a.png', unsure: true, ours: { match: 'm', t: 1, camera: { position: [1, 2, 3], target: [0, 0, 0] } } }],
+    bare: [{ image: 'b.png' }],
+  }))
+  const p = planCompare({ rest: ['cam'], atOpt: '5', index })
+  assert.equal(p.ref.ours.camera, undefined)
+  assert.equal(p.ref.unsure, undefined)
+  assert.equal(p.ref.ours.match, 'm')
+  assert.throws(() => planCompare({ rest: ['bare'], atOpt: '5', index }), /pass both --match <id> and --at <s>/)
+  assert.equal(planCompare({ rest: ['bare'], matchOpt: 'x', atOpt: '5', index }).ref.ours.t, 5)
+  assert.throws(() => planCompare({ rest: ['cam'], atOpt: 'soon', index }), /not seconds or mm:ss/)
+  assert.equal(secondsOf('2:03'), 123)
 })
 
 test('planCompare fails without a key or --video', () => {

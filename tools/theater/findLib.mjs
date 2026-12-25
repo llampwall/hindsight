@@ -115,6 +115,26 @@ export function rosterLines(rows) {
   return rows.map((r) => `t${r.team}  ${r.gamertag.padEnd(16)}  weapons ${Object.entries(r.weapons).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} x${n}`).join(', ') || '-'}  alive ${r.spans.map(([a, b]) => `${fmtS(a)}-${fmtS(b)}`).join(' ') || '-'}`)
 }
 
+/**
+ * One `events` line for a ledger event: doc seconds, then the end and length of a span (any event
+ * with facts.endMs: stance, zoom, hand, spawn), kind and type, the weapon when the event carries one
+ * apart from its type (a kill's `weapon`, its facts.weapon_label and headshot), who, where and the id.
+ */
+export function eventLine(e) {
+  const who = [e.actor?.gamertag, e.target?.gamertag].filter(Boolean).join(' > ')
+  const pos = e.pos ? ` at (${e.pos.x}, ${e.pos.y}, ${e.pos.z ?? '?'})` : ''
+  const end = typeof e.facts?.endMs === 'number' ? e.facts.endMs : null
+  const span = end == null ? '' : ` - ${(end / 1000).toFixed(2)} s (${((end - e.ms) / 1000).toFixed(2)} s)`
+  const bits = []
+  if (e.type) bits.push(e.type)
+  if (e.weapon && e.weapon !== e.type) bits.push(e.kind === 'shot' && !e.type ? e.weapon : `weapon ${e.weapon}`)
+  const label = e.facts?.weapon_label
+  if (label && label !== e.weapon) bits.push(`"${label}"`)
+  if (e.kind === 'kill' && e.facts?.headshot === true) bits.push('headshot')
+  const what = bits.length ? ` ${bits.join(' ')}` : ''
+  return `${(e.ms / 1000).toFixed(2).padStart(8)} s${span}  ${e.kind}${what}  ${who}${pos}  [${e.id}]`
+}
+
 /** The spawn events whose life covers <ms> (doc ms). */
 export function aliveAt(events, ms) {
   return (events ?? []).filter((e) => e.kind === 'spawn' && e.ms <= ms && (e.facts?.endMs ?? Infinity) >= ms)

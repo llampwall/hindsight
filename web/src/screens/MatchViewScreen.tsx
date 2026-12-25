@@ -40,7 +40,7 @@ import { cameraScriptHost, scriptPlayback, setScriptPlaybackTime, stopScript } f
 import { GOTO_DEFAULT_DIST, gotoFramePose } from '../features/match-replay/scene3d/replayCamera3d'
 import { headingOf, lookBodyAim, lookBodyPoints, LOOK_DETONATION_EXTENT, LOOK_DETONATION_LEAD_S, LOOK_SAFE_DEFAULT, LOOK_SHOT_LEAD_S, lookObjectsOf, runLook, settleFrames, type LookResolved, type LookVec3 } from '../features/match-replay/scene3d/cameraLook3d'
 import { cutHeight, handVerdict, unprovenWhy, type LookProof } from '../features/match-replay/scene3d/lookPose3d'
-import { followUp, lensReason, lookPathFrames, lookPlateAnchor, otherBodies, pathOf, twoShotOf, type LookToolSubject } from '../features/match-replay/scene3d/lookSubjects3d'
+import { followUp, lensReason, lookObjectRows, lookPathFrames, lookPlateAnchor, otherBodies, pathOf, twoShotOf, type LookToolSubject } from '../features/match-replay/scene3d/lookSubjects3d'
 import { povReadOf } from './povRead'
 import { useScoreboardHold } from './useScoreboardHold'
 import { timelineShown, uiHidden, usePageSwitch } from '../features/match-replay/model/pageSwitch'
@@ -546,6 +546,8 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
       // and refuses a subject the build cannot resolve by name (exit 6), so an older build never
       // answers a new subject with a wrong frame. Add a kind here when look learns one.
       lookSubjects: ['event', 'player', 'plate', 'weapon', 'path', 'point', 'points', 'object', 'all'],
+      // The objects an `object:<kind>#<n>` subject names, read from the document (`look --objects`).
+      lookObjects: () => lookObjectRows(doc),
       // Point the free camera at a subject and prove it is in the frame (`theater.mjs look`,
       // `cameraLook3d`): seek there paused, choose a clear pose, draw, judge the screen.
       look: async (subject, opts) => {

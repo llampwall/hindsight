@@ -9,7 +9,7 @@
  * per subject, a path stretch at every sampled time. `followUpReasons` is that second judgement.
  * GAME coordinates (z up) throughout.
  */
-import { headingOf, lookBodyPoints, pointReasons, poseVerdictDetail, shotVerdict, subjectFrame, type LookProbeFn, type LookResolved, type LookVec3, type LookVerdictOpts, type LookView } from './cameraLook3d'
+import { headingOf, lookBodyPoints, lookObjectsOf, pointReasons, poseVerdictDetail, shotVerdict, subjectFrame, type LookProbeFn, type LookResolved, type LookVec3, type LookVerdictOpts, type LookView } from './cameraLook3d'
 import { TAG_HEIGHT } from './body3d'
 import { NAME_TAG_FULL_U } from './nameTags3d'
 
@@ -32,6 +32,34 @@ export function lookPlateAnchor(feet: readonly number[], drop = 0): LookVec3 {
 
 /** The longest a plate look may stand from the plate (u): past it the tag fades (`nameTags3d` NAME_TAG_FULL_U). */
 export const LOOK_PLATE_MAX_DIST = NAME_TAG_FULL_U
+
+/** One placed object a look can name (`object:<kind>#<index>`), as `lookObjectRows` lists it. */
+export interface LookObjectRow { kind: string; index: number; pos: LookVec3; heading: number | null; holds?: string }
+
+/**
+ * lookObjectRows: every placed object `look` can name (`lookObjectsOf`, the same kinds and the same
+ * indexes `object:<kind>#<n>` resolves), with its place (its first point), its heading and, for a
+ * weapon pad, what it holds (the weapon's key from `doc.weaponLabels`, else its label, else its id).
+ * A pure read of the document: it works the same whether the scene draws on the page or its draw thread.
+ */
+export function lookObjectRows(doc: {
+  weaponPads?: readonly { x: number; y: number; z?: number; weapon?: string }[] | null
+  mapWeaponPads?: Parameters<typeof lookObjectsOf>[0]['mapWeaponPads']
+  weaponLabels?: Readonly<Record<string, { key?: string; en?: string } | undefined>> | null
+}): LookObjectRow[] {
+  // lookObjectsOf leaves out a pad without a z: the same filter keeps each row's index its subject's.
+  const pads = (doc.weaponPads ?? []).filter((p) => typeof p.z === 'number')
+  const rows: LookObjectRow[] = []
+  for (const [kind, list] of Object.entries(lookObjectsOf(doc))) {
+    list.forEach((o, index) => {
+      const row: LookObjectRow = { kind, index, pos: o.points[0], heading: o.heading }
+      const w = kind === 'weaponPad' ? pads[index]?.weapon : undefined
+      if (w) row.holds = doc.weaponLabels?.[w]?.key ?? doc.weaponLabels?.[w]?.en ?? w
+      rows.push(row)
+    })
+  }
+  return rows
+}
 
 /** lookPathFrames: the document frames a path stretch from `t1` to `t2` (s) is sampled at: both ends and evenly between, about every `step` s, at most `max`. */
 export function lookPathFrames(t1: number, t2: number, fps: number, step = 0.5, max = 13): number[] {

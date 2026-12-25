@@ -103,6 +103,12 @@ export interface It3dPlayer {
   /** The subject kinds `look` resolves (subject keys); absent on older builds. */
   lookSubjects?: readonly string[]
   /**
+   * The placed objects `look` can name (`object:<kind>#<index>`, `lookSubjects3d.lookObjectRows`):
+   * kind, index, place (GAME), heading and, for a weapon pad, what it holds. A pure read of the
+   * match document (`theater.mjs look --objects`); absent on older builds.
+   */
+  lookObjects?: () => { kind: string; index: number; pos: LookVec3; heading: number | null; holds?: string }[]
+  /**
    * Whether a player (xuid or gamertag) is alive at document time `docMs` (`Tracks3d.lifeAt`), a
    * pure read: nothing seeks or moves. Between lives: when he died and respawns (doc ms; `diedMs`
    * null before his first spawn, `respawnMs` null after his last life) and his death spot's feet in

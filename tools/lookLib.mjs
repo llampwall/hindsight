@@ -107,6 +107,18 @@ export function findCallout(zones, name) {
   return hits[0]
 }
 
+/**
+ * objectLines: `look --objects`, one line per object the page offers (`__it3dPlayer.lookObjects`):
+ * the subject to type (`object:<kind>#<n>`), its place (GAME u), its facing when the map names one
+ * and what a pad holds; then the count. `{ lines, code }`: exit 7 when the page offers none.
+ */
+export function objectLines(rows, matchId) {
+  const f = (n) => Number(n).toFixed(2)
+  const lines = (rows ?? []).map((r) => `object:${r.kind}#${r.index}  at (${r.pos.map(f).join(', ')})${typeof r.heading === 'number' ? `  facing ${r.heading.toFixed(0)} deg` : ''}${r.holds ? `  holds ${r.holds}` : ''}`)
+  lines.push(rows?.length ? `${rows.length} objects on ${matchId}'s map (look object:<kind>#<n>)` : `${matchId}'s match offers no objects to look at`)
+  return { lines, code: rows?.length ? 0 : 7 }
+}
+
 /** placeNames: the callouts' English names in served order, a repeated one numbered `#n` as `findCallout` takes it. */
 export function placeNames(zones) {
   const seen = new Map()

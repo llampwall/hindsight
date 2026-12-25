@@ -98,9 +98,38 @@ export function planCompare({ rest, videoOpt, tOpt, matchOpt, atOpt, followOpt, 
   const key = rest[0]
   if (!key) throw new Error('compare <key> [outDir] | compare --video <path> --t <s> --match <id> --at <s> [--follow X] [--view V] [outDir] | compare --list')
   if (!index) throw new Error('no reference index loaded')
-  const ref = resolveReference(index, key)
+  const keyed = resolveReference(index, key)
   const outDir = rest[1] ? path.resolve(cwd, rest[1]) : path.resolve(cwd, 'out', 'compare', sanitizeKey(key))
-  return { ref, outDir, key }
+  // --match, --at, --follow and --view replace the key's own moment: the key then only supplies the
+  // game image or video frame (and the fov the capture was made at).
+  const over = { match: matchOpt ?? undefined, t: atOpt == null ? undefined : secondsOf(atOpt), follow: followOpt ?? undefined, view: viewOpt ?? undefined }
+  const overridden = Object.keys(over).filter((k) => over[k] !== undefined)
+  if (!overridden.length) return { ref: keyed, outDir, key, overridden }
+  if (over.t !== undefined && !Number.isFinite(over.t)) throw new Error(`--at ${atOpt}: not seconds or mm:ss`)
+  const base = keyed.ours ?? {}
+  const ours = { ...base, ...Object.fromEntries(overridden.map((k) => [k, over[k]])) }
+  // A camera stored for the key's own moment means nothing at another match or time.
+  if (over.match !== undefined || over.t !== undefined) delete ours.camera
+  if (ours.match == null || ours.t == null) throw new Error(`"${key}" has no ours moment to fill in: pass both --match <id> and --at <s>`)
+  const ref = { ...keyed, ours }
+  // The key's "unsure" mark is about its own moment, not the one asked for.
+  if (over.match !== undefined || over.t !== undefined) delete ref.unsure
+  return { ref, outDir, key, overridden }
+}
+
+/** Doc seconds from "12.5" or "m:ss(.s)" (NaN otherwise). */
+export function secondsOf(v) {
+  const s = String(v).trim()
+  const m = /^(\d+):(\d+(?:\.\d+)?)$/.exec(s)
+  if (m) return Number(m[1]) * 60 + Number(m[2])
+  return s === '' ? NaN : Number(s)
+}
+
+/** The one line compare prints about the moment it opens: match, time, follow, and what overrode the key. */
+export function momentLine({ ref, key, overridden = [] }) {
+  const o = ref.ours
+  const src = !key ? 'ad hoc' : overridden.length ? `overrides ${overridden.map((k) => (k === 't' ? 'at' : k)).join(', ')}; game frame from "${key}"` : `from "${key}"`
+  return `moment: match ${o.match} at ${Number(o.t).toFixed(2)} s, follow ${o.follow ?? 'none'}, view ${o.view ?? 'as is'} (${src})`
 }
 
 /** ffmpeg args that pull one frame at `t` seconds from `video` into `outPath` (-ss before -i: fast seek). */
