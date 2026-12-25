@@ -1552,9 +1552,18 @@ and by two 5 s profiles of the draw thread: **53.6 pictures a second**, 18.5 ms 
 | Effects | 3.4 |
 | Players | 2.25 |
 
-465 draws a picture, 6.76 ms inside the WebGL calls: 86 effect meshes at 12.8 us each, 44 lit meshes at 23.8, 35 lit batches at 21.4, 27 skinned at 23.4.
+465 draws a picture, 6.76 ms inside `renderBufferDirect`, our own work for a draw and its WebGL calls together: 86 effect meshes at 12.8 us each, 44 lit meshes at 23.8,
+35 lit batches at 21.4, 27 skinned at 23.4. (Corrected 2026-12-25: this said "inside the WebGL calls".) The browser's own WebGL functions are 2.1 to 2.6 ms of a picture
+(CONFIRMED, self time in six profiles of that night, the profiler's own cost included), which fits the 1.0 to 1.6 ms of the lean replay in section 12.
 
-**Posing and drawing on two threads: an idea, not started, waiting on Jordan's yes.** Today one thread poses (about 6 ms) and then draws (about 12). Side by side a picture
+**What a third thread could take, on paper (2026-12-25, Jordan's go the same day):**
+- The graphics calls alone: out. At most about 2 ms, less what recording and passing them costs.
+- The players' pose math alone (clips, pitch, bone matrices): out. 1.0 of the 2.9 to 3.1 ms of players in two profiles, so about 0.8 of the 18.5 ms unprofiled. The rest of the
+  players' step is weapons in hand, tags, body effects and motion choice, which read and write the scene.
+- Players and effects together, drawing alone on the other side: the only split with a large gain. Its best case is to be measured before it is built, by holding both still on a
+  running build while the fight is drawn.
+
+**Posing and drawing on two threads: not started.** Today one thread poses (about 6 ms) and then draws (about 12). Side by side a picture
 could be ready about every 12 ms, so at best about 80 a second there (INFERRED). What posing hands to drawing was counted over 28 pictures (CONFIRMED): at most 756 objects moved,
 of about 30,800; 84 uniforms on 55 materials; 179 buffers; 232 KB. So the copy is small. The work is ownership: the posing thread needs its own players, weapons, effects and
 the map's shape for its rays, and what posing reads back from drawing is not counted. Costs: up to one picture of delay, and memory for the second copy (not measured).
