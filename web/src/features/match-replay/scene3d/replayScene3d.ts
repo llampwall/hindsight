@@ -762,12 +762,12 @@ export class ReplayScene3d implements Replay3DExportSource {
    * most 60 times a second of wall time, and not at all while the film frame does not move.
    * NOT behind it: `action.update` (effects read the camera: their camera-distance input, the
    * level effects' frustum cull, the pad navpoints docked in front of it, the 1st-person muzzle).
-   * BEHIND the tick (a non-tick frame keeps their previous results): `animateGlow`, the pose family (`placeAvatars`'s bone poses, `poseMotion`,
+   * BEHIND the tick (a non-tick frame keeps their previous results): `animateGlow`, the pose family (the bone poses of unseen players, `poseMotion`,
    * `poseForgeProps`), `lighting.updateShadows(frame)` (the dynamic shadow pass then redraws
    * only on ticks), and the half rate's stagger (the auto exposure meters on its own wall-clock
    * interval, `METER_MS`) (`renderCount` advances on ticks). AT DISPLAY RATE,
    * every frame: the place half of `placeAvatars` (positions, weapons, tags, the outline list,
-   * the top-view markers: every player placed at the film frame, held pose), `syncScriptPov`,
+   * the top-view markers: every player placed at the film frame) and the poses of the players in view, `syncScriptPov`,
    * `applyFilmLook`/`applyKnobs`, camera placement, hero lights, scope, arms, `retagTags`,
    * free/orbit camera, haze, pad glow, light cones, the occlusion census, and the whole draw.
    * A tick is FORCED by anything that must show new film content at once: a seek or a jump (the
@@ -2887,6 +2887,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     // (either direction, the fractional film frame) and the next frame must show it at once.
     const filmJump = this.filmTick.lastFrame !== null && Math.abs(frame - this.filmTick.lastFrame) > FILM_TICK_JUMP
     if (filmJump) filmTickForce(this.filmTick)
+    const filmMoved = frame !== this.filmTick.seen
     filmTickRest(this.filmTick, frame, slowAt) // a short step of a paused film, and the film coming to rest
     const forcedTick = this.filmTick.forced
     const filmTick = filmTickDue(this.filmTick, frame, performance.now(), typeof window !== 'undefined' && window.__it3dFilmTick === false)
@@ -2921,8 +2922,8 @@ export class ReplayScene3d implements Replay3DExportSource {
     const shadowCost = this.lighting.split.cost
     shadowCost.calls = shadowCost.triangles = 0
     if (this.tracks) {
-      // The screen's half rate on ticks; between ticks every pose is held (places at display rate).
-      this.placeAvatars(frame, true, !filmTick, forcedTick)
+      // Places, and the poses of the players in view, at display rate; an unseen player's pose on ticks, at the half rate.
+      this.placeAvatars(frame, true, { tick: filmTick, forced: forcedTick, moved: filmMoved })
       t = markStep(p, 0, t)
       this.syncScriptPov()
       status = this.cameraPlacement.placeCamera(frame)
@@ -3970,19 +3971,19 @@ export class ReplayScene3d implements Replay3DExportSource {
    * `render`, so the "last two frames" memory is the occlusion code's decision for the previous
    * frame (the latest available when `placeAvatars` runs) and the frame before.
    * `halfRate` false (the export, `primeFirstFrame`): every pose, every frame, as before. On a
-   * NON-FILM-TICK screen frame (the two-rate frame, `filmTick3d`): the place half still runs for
-   * every player at the film frame (his group follows the film at display rate) but the pose is
-   * held for everyone (`placePlayer(..., posed=false)` + `refreshPoseMatrices`, the half rate's
-   * own held path): the limbs update on ticks, the place at display rate. `renderCount` (the
-   * stagger's counter) advances only on ticks. `poseAll` (a forced tick: a seek, a view change): nobody is held (`poseHeldOn`).
+   * NON-FILM-TICK screen frame (the two-rate frame, `filmTick3d`): every player is placed at the film
+   * frame and a player in view is posed there too, so his limbs keep step with his body; an unseen one's
+   * pose is held (`placePlayer(..., posed=false)` + `refreshPoseMatrices`, the half rate's own held
+   * path). `renderCount` (the stagger's counter) advances only on ticks. `on.forced` (a seek, a view
+   * change): nobody is held (`poseHeldOn`).
    */
-  private placeAvatars(f: number, halfRate: boolean, holdAll = false, poseAll = false): void {
+  private placeAvatars(f: number, halfRate: boolean, on = { tick: true, forced: false, moved: true }): void {
     const tracks = this.tracks as Tracks3d
     const renderFrame = this.renderCount
     // On by default (any value but 1, unset included); `__it3dAvatarPoseRate = 1` poses every frame.
     const rate = typeof window === 'undefined' ? 1 : (window.__it3dAvatarPoseRate ?? 0.5)
     const canSkip = halfRate && rate !== 1 && this.view !== 'top'
-    if (halfRate && !holdAll) this.renderCount++ // the stagger is in ticks: a hold frame (`holdAll`) does not count
+    if (halfRate && on.tick) this.renderCount++ // the stagger is in ticks
     this.inView = null
     this.arms?.hide()
     this.translocScreen?.show(null)
@@ -4036,7 +4037,7 @@ export class ReplayScene3d implements Replay3DExportSource {
         if (!halfRate) {
           placeBody(a, feet, heldPose, firstPerson, heldProbe)
           this.poseSkips.posed++
-        } else if (!firstPerson && poseHeldOn(!holdAll, poseAll, canSkip && this.unseenTwoInARow(p.xuid, renderFrame), (renderFrame + index) % 2 === 1)) {
+        } else if (!firstPerson && poseHeldOn(on, canSkip && this.unseenTwoInARow(p.xuid, renderFrame), (renderFrame + index) % 2 === 1)) {
           // The half rate: the pose is held (his bones keep the previous frame's pose); the place
           // step still runs (group, capsule, aim, probe), so the shadow and outline stay current.
           // The bones' world matrices still follow this frame's group (the scene does not update
@@ -4094,7 +4095,7 @@ export class ReplayScene3d implements Replay3DExportSource {
       if (!halfRate) {
         placeBody(a, feet, pose, firstPerson, probe)
         this.poseSkips.posed++
-      } else if (!firstPerson && poseHeldOn(!holdAll, poseAll, canSkip && this.unseenTwoInARow(p.xuid, renderFrame), (renderFrame + index) % 2 === 1)) {
+      } else if (!firstPerson && poseHeldOn(on, canSkip && this.unseenTwoInARow(p.xuid, renderFrame), (renderFrame + index) % 2 === 1)) {
         // The half rate: the pose is held (his bones keep the previous frame's pose); the place
         // step still runs (group, capsule, aim, probe), so the shadow and outline stay current.
         // The bones' world matrices still follow this frame's group (the scene does not update

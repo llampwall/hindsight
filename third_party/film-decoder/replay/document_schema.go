@@ -127,4 +127,7 @@ package replay
 // LOCAL-CHANGE (infinite-theater-3d, flag stands): 166 -> 168 (167 is reserved by
 // another line). Earlier builds never supplied the map's stands to flagCarries, so
 // two simultaneous carries could share a single flag with no home or team.
-const SchemaVersion = 168
+// LOCAL-CHANGE (infinite-theater-3d, body-velocity): 166 -> 169 (167 and 168 are taken), `tracks[].fullRate`
+// carries the velocity each position record holds (i1; velT, vx, vy, vz, tracks_plein_debit.go); an older
+// artifact has positions only, cells of the map's grid, and a running body drawn from them shakes.
+const SchemaVersion = 169

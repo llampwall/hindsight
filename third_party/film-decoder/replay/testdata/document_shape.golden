@@ -1,9 +1,9 @@
 # EMPREINTE DE FORME DU DOCUMENT DE REJEU — fige par document_shape_test.go.
 # Ne s'edite JAMAIS a la main : regeneration decrite en tete de ce test.
-schema 168
-empreinte-stockee 0031370263a27d7d
-empreinte-servie 0031370263a27d7d
-empreinte-cuite 8334d5baefb20c9e
+schema 169
+empreinte-stockee 290f05aa0f6124ca
+empreinte-servie 290f05aa0f6124ca
+empreinte-cuite d1177f20f70dae8b
 empreinte-cuite-regle 4
 
 AbilityCharge
@@ -641,6 +641,10 @@ FullRateTrack
   SY json:"sy,omitempty" []int32
   StickT json:"stickT,omitempty" []int64
   T json:"t" []int64
+  VX json:"vx,omitempty" []int32
+  VY json:"vy,omitempty" []int32
+  VZ json:"vz,omitempty" []int32
+  VelT json:"velT,omitempty" []int64
   VitT json:"vitT,omitempty" []int64
   X json:"x" []int32
   Y json:"y" []int32
