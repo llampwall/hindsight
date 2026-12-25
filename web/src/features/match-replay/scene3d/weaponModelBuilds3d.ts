@@ -7,7 +7,7 @@
  * A weapon model file's GET waits on its build, so asking for each file while the batch runs held
  * the browser's few connections per host open for minutes and the load gate saw nothing finish.
  * The load polls `GET /api/matches/<id>/weapon-model-builds` instead, counted by the load gate (one
- * finished load per pair built, so `idleWhileProgress` sees the batch advance), and the weapon
+ * finished load per answer of a running build, so `idleWhileProgress` keeps waiting), and the weapon
  * model files are fetched only once it has settled (`weaponModelBuildsSettled`, `fetchMesh`): they
  * then answer from the cache.
  */

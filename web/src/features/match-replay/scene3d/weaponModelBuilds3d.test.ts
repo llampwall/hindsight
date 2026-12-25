@@ -1,10 +1,28 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { LoadGate } from './loadGate3d'
 import { waitWeaponModelBuilds, weaponModelBuildsSettled, type WeaponModelBuilds } from './weaponModelBuilds3d'
 
+afterEach(() => { vi.useRealTimers() })
+
 describe('waitWeaponModelBuilds', () => {
+  it('holds the load through a three minute batch that finishes nothing until its end', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    const t0 = performance.now()
+    const gate = new LoadGate()
+    const running = () => performance.now() - t0 < 171_000
+    void waitWeaponModelBuilds('m1', gate, new AbortController().signal, {
+      read: async () => (running() ? { known: true, total: 52, done: 0, failed: 0, running: 52 } : { known: true, total: 52, done: 52, failed: 0, running: 0 }),
+    })
+    let shown: { at: number; timedOut: boolean } | null = null
+    void gate.idleWhileProgress(20_000, 600_000).then((r) => { shown = { at: performance.now() - t0, timedOut: r.timedOut } })
+    await vi.advanceTimersByTimeAsync(170_000)
+    expect(shown).toBeNull()
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(shown).toMatchObject({ timedOut: false })
+  })
+
   it('polls until nothing runs, each answer of a build under way a finished load of the gate', async () => {
     const answers: WeaponModelBuilds[] = [
       { known: true, total: 4, done: 0, failed: 0, running: 4 },
