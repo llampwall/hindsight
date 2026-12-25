@@ -10,6 +10,7 @@ import {
   cameraOffsetOf,
   cameraOffsetShift,
   depthFadeInscatterOf,
+  depthFadeRangeOf,
   PARTICLE_GAME_TIME,
   edgeFadeAt,
   edgeFadeOf,
@@ -330,6 +331,27 @@ describe('materialOf: the traced recipes (Library 0facd51)', () => {
     expect(m?.uniforms.uWaterDepth).toBe(sharedWaterSnapshot().uniforms.uWaterDepth)
     flame.render.constants = {}
     expect(materialOf(flame, files, 'facing')?.defines.COLOR_DEPTH_FADE).toBeUndefined()
+  })
+
+  it('fades the derived sprite shader 4391da18 by DepthFadeRange x sizeScale (the Frag sphere c9316f79, 41a9bb4d L693-L744)', () => {
+    const sphere = system('4391da18', 'sprite', 1)
+    sphere.render.blendMode = 9
+    sphere.render.textures = [tex('baseTexture')]
+    sphere.render.constants = { DepthFadeRange: [0.5], DepthFadeExponent: [1] }
+    sphere.render.appearance = 0x90
+    expect(materialOf(sphere, files, 'facing')?.defines.COLOR_DEPTH_FADE).toBeUndefined()
+    sphere.render.appearance = 0x94
+    sphere.sizeScale = 2
+    const m = materialOf(sphere, files, 'facing')
+    expect(m?.defines.COLOR_DEPTH_FADE).toBe('')
+    // The listing divides by DepthFadeRange x sizeScale; rank 9 binds ecInscatterScale 0: the color fades.
+    expect(m?.uniforms.uPlasmaFade.value.toArray()).toEqual([expect.closeTo(1, 6), 0, 1, 0])
+    expect(m?.uniforms.uWaterDepth).toBe(sharedWaterSnapshot().uniforms.uWaterDepth)
+    expect(depthFadeRangeOf('4391da18', { DepthFadeRange: [0.2] }, { sizeScale: 1, effectScale: 0.5 })).toBeCloseTo(0.1, 6)
+    expect(depthFadeRangeOf('e478aa64', { DepthFadeRange: [0.8] }, { sizeScale: 2 })).toBeCloseTo(0.8, 6)
+    // DepthFadeAsVCoord forces its fade to 1, as e478aa64's.
+    sphere.render.constants = { DepthFadeRange: [0.5], DepthFadeAsVCoord: [1] }
+    expect(materialOf(sphere, files, 'facing')?.defines.COLOR_DEPTH_FADE).toBeUndefined()
   })
 
   it('fades the sprite program e478aa64 color by its DepthFadeRange (the Spike glow c862e267, 1e0b2286 L684-735)', () => {
