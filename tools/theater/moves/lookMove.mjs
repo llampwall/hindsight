@@ -14,7 +14,7 @@ import { cropTargetOf, hudViewReason, shootCrop } from '../cropLib.mjs'
 import { extensionsOf } from '../extend.mjs'
 import { clearShots, markedPath, notEvidenceLine, writeMarked } from '../markLib.mjs'
 import { aliveRowsJs, drillPlayers, liveMoment, resolvePlayerOnPage } from '../playersLib.mjs'
-import { calloutLookPoints, eventLandingFrame, findCallout, guaranteeLine, isSeveral, landingLine, ledgerIdsOf, LOOK_AREA_SHARE, LOOK_LEVEL_DISTS, LOOK_SEVERAL_SAFE, objectLines, parseLensLadder, parseLookAt, parseLookSubject, placeNames, resolveLookSubject, steepReason, subjectKindsLacking, verdictLines } from '../../lookLib.mjs'
+import { calloutLookPoints, eventLandingFrame, findCallout, guaranteeLine, isSeveral, landingLine, ledgerIdsOf, LOOK_AREA_SHARE, LOOK_LEVEL_DISTS, LOOK_SEVERAL_SAFE, levelRetryOpts, objectLines, parseLensLadder, parseLookAt, parseLookSubject, placeNames, resolveLookSubject, steepReason, subjectKindsLacking, verdictLines } from '../../lookLib.mjs'
 
 const USAGE = 'look <subject> [--at <s|mm:ss|ledger id>] [--from side|above|behind|front|x,y,z] [--dist <u>] [--lens <n>mm|<n>deg[,...]] [--shooter] [--out <file.jpg>] [--dead-ok] | look --places | look --objects'
 /** The 3D view's own rect (the largest canvas), CSS px; null when there is none. */
@@ -272,8 +272,10 @@ export async function runLookMove(ctx, argv) {
     const first = v
     const { position: p, target: t } = v.camera
     const dist = Math.hypot(p[0] - t[0], p[1] - t[1], p[2] - t[2])
+    // `distRetry`: these distances are the tool's own, not a typed --dist; the page keeps the size
+    // band and prints no override line for them (cameraLook3d `lookAsked`).
     for (const k of opts.dist === undefined ? LOOK_LEVEL_DISTS : []) {
-      v = await lookWith({ ...opts, dist: dist * k })
+      v = await lookWith(levelRetryOpts(opts, dist * k))
       if (v?.ok && !steep(v)) break
     }
     if (!v?.ok || steep(v)) {

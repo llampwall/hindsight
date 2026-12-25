@@ -276,6 +276,26 @@ describe('cameraLook3d', () => {
       expect(lookAsked(null, LOOK_MIN_EXTENT, { dist: 0.5 }).insideWhy).toMatch(/nearest a look stands/)
     })
 
+    it('treats a caller retry distance (distRetry) as not asked: the size band judged, no override line', async () => {
+      // The tool's steep-view retry sends its own distance; the page cannot keep it as a typed --dist.
+      expect(lookAsked(null, LOOK_MIN_EXTENT, { dist: 3, distRetry: true, from: 'side' })).toEqual({ dist: null, insideWhy: null, axis: 90 })
+      expect(lookAsked(null, LOOK_MIN_EXTENT, { dist: 0.2, distRetry: true })).toEqual({ dist: null, insideWhy: null, axis: null })
+      const v = await runLook(deps(() => ({ points: [[0, 0, 0]], heading: null })), 1, { dist: 6, distRetry: true, from: 'front', stable: true })
+      if ('error' in v) throw new Error(v.error)
+      // 0.35 u at 6 u fills under 15%: as a ladder middle, a nearer rung that fills the view wins.
+      expect(dist(v.camera.position)).toBeLessThan(5)
+      expect(v.unsized).toBeUndefined()
+      expect(v.overridden).toBeUndefined()
+      expect(v.ok).toBe(true)
+      // The typed --from is still kept.
+      expect(Math.round(az(v.camera.position))).toBe(0)
+      // The same distance typed by the user is kept, the band not judged (the case above).
+      const typed = await runLook(deps(() => ({ points: [[0, 0, 0]], heading: null })), 1, { dist: 6, from: 'front', stable: true })
+      if ('error' in typed) throw new Error(typed.error)
+      expect(dist(typed.camera.position)).toBeCloseTo(6)
+      expect(typed.unsized).toBe(true)
+    })
+
     it('leaves a subject with a facing (a player) as it was: --dist the ladder middle, the fill order', async () => {
       expect(lookAsked(0, LOOK_MIN_EXTENT, { dist: 6, from: 'front' })).toEqual({ dist: null, insideWhy: null, axis: null })
       const body = () => ({ points: [[0, 0, 0], [0, 0, 0.69]] as LookVec3[], heading: 0 })

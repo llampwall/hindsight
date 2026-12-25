@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import {
   calloutLookPoints, eventLandingFrame, findCallout, guaranteeLine, landingLine, ledgerIdsOf, LOOK_AREA_BODY, LOOK_AREA_LIFT, LOOK_AREA_SHARE, objectLines, parseLens, parseLensLadder, parseLookAt, parseLookSubject, parseSeconds, placeNames,
   resolveLookSubject, subjectKindsLacking, verdictLines,
-  cameraPitch, isSeveral, steepReason,
+  cameraPitch, isSeveral, steepReason, levelRetryOpts, LOOK_LEVEL_DISTS,
 } from './lookLib.mjs'
 
 test('objectLines: look --objects names each object as object: takes it, its place, facing and holding', () => {
@@ -235,6 +235,14 @@ test('a side view that looks down says so; a level one and a view from above do 
   assert.equal(steepReason(v(3), 'above'), null)
   assert.equal(steepReason(v(3), undefined), null)
   assert.match(guaranteeLine({ reasons: [steepReason(v(3), 'behind')] }), /drawn as asked BROKEN/)
+})
+
+test('a steep-view retry marks its distance as the tool\'s own, never a typed --dist', () => {
+  const opts = { from: 'side', at: 12 }
+  const r = levelRetryOpts(opts, 4.375)
+  assert.deepEqual(r, { from: 'side', at: 12, dist: 4.375, distRetry: true })
+  assert.deepEqual(opts, { from: 'side', at: 12 }) // the asked options are left as they were
+  assert.deepEqual(LOOK_LEVEL_DISTS.map((k) => levelRetryOpts(opts, 2 * k).distRetry), [true, true, true])
 })
 
 test('several subjects: a two-shot or two points, not one player or one point', () => {

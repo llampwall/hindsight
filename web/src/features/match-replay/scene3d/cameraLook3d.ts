@@ -58,6 +58,12 @@ export interface LookOpts {
   from?: LookFrom | LookVec3
   /** Camera distance (u) from the subject's center; absent: from the subject's extent. */
   dist?: number
+  /**
+   * `dist` is the caller's own retry (the tool's steep-view retry at other distances), not a
+   * distance the user asked: it is the middle of the distance ladder for every subject, never kept
+   * as an asked one (`lookAsked`), so the size band is judged and no override line is printed.
+   */
+  distRetry?: boolean
   /** Every subject point inside this rectangle (`LookSafe`); absent: the frustum only. */
   safe?: LookSafe
   /** Other players' body points (`lookBodyPoints`) the sight must not pass through, added to the subject's own `clearOf`. */
@@ -378,12 +384,13 @@ export interface LookAsked { dist: number | null; insideWhy: string | null; axis
  * lookAsked: the asked framing a look honors (`LookAsked`). Only a subject with no facing
  * (`heading` null): a subject with one (a player) is searched as it always was, `--dist` the
  * middle of its distance ladder. An asked distance under the subject's extent, or under
- * LOOK_MIN_DIST, would put the camera inside it and is refused.
+ * LOOK_MIN_DIST, would put the camera inside it and is refused. A caller's retry distance
+ * (`distRetry`) is not asked: it stays the ladder's middle, as for a subject with a facing.
  */
-export function lookAsked(heading: number | null, extent: number, opts: Pick<LookOpts, 'dist' | 'from' | 'azimuths'>): LookAsked {
+export function lookAsked(heading: number | null, extent: number, opts: Pick<LookOpts, 'dist' | 'distRetry' | 'from' | 'azimuths'>): LookAsked {
   if (heading !== null) return { dist: null, insideWhy: null, axis: null }
   const axis = typeof opts.from === 'string' && !opts.azimuths ? LOOK_HEADINGLESS_AXIS_DEG[opts.from] : null
-  const d = opts.dist
+  const d = opts.distRetry ? undefined : opts.dist
   if (d === undefined || !Number.isFinite(d)) return { dist: null, insideWhy: null, axis }
   if (d < extent) return { dist: null, insideWhy: `would put the camera inside the subject (its extent is ${extent.toFixed(2)} u)`, axis }
   if (d < LOOK_MIN_DIST) return { dist: null, insideWhy: `is under the nearest a look stands (${LOOK_MIN_DIST} u)`, axis }

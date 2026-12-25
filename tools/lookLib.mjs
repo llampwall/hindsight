@@ -305,6 +305,13 @@ export const LOOK_SEVERAL_SAFE = { x0: 0.15, y0: 0.15, x1: 0.85, y1: 0.85 }
 /** The distances tried again, as shares of the first answer's, when that one was too steep. */
 export const LOOK_LEVEL_DISTS = [0.75, 1.35, 1.75]
 
+/**
+ * levelRetryOpts: the page's look options for one steep-view retry at `dist`. Marked `distRetry`:
+ * the distance is the tool's, not a typed --dist, so the page keeps it as the middle of its ladder
+ * with the size band judged, and never reports it as an asked distance kept or overridden.
+ */
+export const levelRetryOpts = (opts, dist) => ({ ...opts, dist, distRetry: true })
+
 /** Whether a look's subject is several (a two-shot, or two points or more). */
 export const isSeveral = (subject) => (subject.all?.length ?? 0) > 1 || (subject.points?.length ?? 0) > 1
 
