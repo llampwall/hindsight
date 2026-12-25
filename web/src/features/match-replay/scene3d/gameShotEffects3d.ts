@@ -78,6 +78,7 @@ import {
   type AttachedScales,
   CAMERA_FIRST_PERSON,
   CAMERA_THIRD_PERSON,
+  fedScale,
   functionValue,
   oneShotSeconds,
   onceDone,
@@ -119,6 +120,13 @@ export interface ShotEffect {
   decals?: ShotDecal[]
   /** Its tracer parts (`shotTracers3d`): the S7's smoke trail 5c5324ed; absent before schema 87. */
   tracers?: ShotTracer[]
+  /**
+   * The object function names the effect's root gives as its scale A and B overrides (effe +0x40,
+   * +0x44; Go effect_scales.go): evaluated on the firing weapon at the shot (`firingScales`). Absent:
+   * none, or a library before schema 176.
+   */
+  scaleAOverride?: string
+  scaleBOverride?: string
 }
 
 /** What a weapon's shot plays (`weapons.WeaponShot`). */
@@ -159,6 +167,12 @@ export interface WeaponShot extends ProjectileFlight {
    * one. The Plasma Pistol's is 1: `barrels[chargedBarrel - 1]` is that barrel.
    */
   chargedBarrel?: number
+  /**
+   * The weapon's object functions and its magnification levels, served when its firing effect names a
+   * scale override (schema 176): what `firingScales` evaluates the override on. Absent otherwise.
+   */
+  functions?: IdleFunction[]
+  zoomLevels?: number
 }
 
 /** One of a weapon's further barrels (`weapons.WeaponBarrel`, schema 111); its flight and spread, schema 146. */
@@ -765,6 +779,26 @@ export function flightDrawn(t: ShotTable, w: WeaponShot): boolean {
 }
 
 /**
+ * firingDrawn: weapon `w` has a firing effect with a system, a generator or a light to draw. The
+ * muzzle's effect plays at every shot whatever the projectile's flight (`constantSpeed` gates the
+ * flight's game look only, `flightDrawn`): the Mangler's slowing round (75 to 45 u/s) fires its
+ * 0365be00 as the BR75's constant one fires its 54e44bf4.
+ */
+export function firingDrawn(t: ShotTable, w: WeaponShot | undefined): boolean {
+  const fx = w?.firing ? t.effects[w.firing] : undefined
+  return !!fx && fx.systems.length + (fx.generators?.length ?? 0) + (fx.lights?.length ?? 0) > 0
+}
+
+/**
+ * muzzleStandIn: a shot draws the shots layer's stand-in spray at its muzzle only when the game
+ * look draws nothing there: neither its whole shot (`gameLook`) nor its weapon's own firing effect
+ * (`firingDrawn`). A weapon without a table entry or a firing effect keeps the stand-in.
+ */
+export function muzzleStandIn(t: ShotTable | null, w: WeaponShot | undefined, gameLook: boolean): boolean {
+  return !gameLook && !(t && firingDrawn(t, w))
+}
+
+/**
  * effectSeconds: how long effect `e` can show particles once started (its systems, its carriers,
  * whose particles carry child effects for their lives (`playCarried`), and its generators).
  */
@@ -1000,6 +1034,12 @@ export interface GameShot {
   xuid: string | null
   /** The camera is the shooter (first person). */
   firstPerson: boolean
+  /**
+   * The shooter's scope level at the shot (the viewer's own level rule, `zoomAt`): 0 unzoomed, n the
+   * n-th zoom level. Read once, at the shot: what the firing effect's scale overrides see
+   * (`firingScales`). Absent: 0.
+   */
+  zoomLevel?: number
   /** The flight's start and unit direction (the action root's space). */
   from: THREE.Vector3
   dir: THREE.Vector3
@@ -1211,6 +1251,42 @@ const KEY_RANKS = 1024
 const KEY_MEMO_MAX = 65536
 /** An effect's A and B scales when nothing gates it: 1 and 1. */
 const UNIT_SCALES: Readonly<{ scaleA: number; scaleB: number }> = { scaleA: 1, scaleB: 1 }
+
+/**
+ * zoomLevelInput is the engine's `zoom_level` of a weapon with `levels` magnification levels held at
+ * scope level `level` (0 unzoomed): (zoom byte + 1) / levels, the byte -1 when not zoomed, so
+ * level / levels; 0 with no level (the MA40's 0 levels) or unzoomed. It steps, with no ramp between
+ * (infinite-library firing-effect-scales.md, exe 0x140c1c338, CONFIRMED).
+ */
+export function zoomLevelInput(level: number, levels: number | undefined): number {
+  if (!levels || levels <= 0 || !(level > 0)) return 0
+  return Math.min(1, level / levels)
+}
+
+/**
+ * firingScales: firing effect `fx`'s A and B scales for one shot of weapon `w`, its shooter at scope
+ * level `zoomLevel` at the shot. The game's rule (infinite-library firing-effect-scales.md,
+ * CONFIRMED): a firing effect is created with no scale function named by its caller, so the effect
+ * creator evaluates the effe root's own scale overrides (`scaleAOverride`, `scaleBOverride`) on the
+ * weapon, once, at creation; with no override the scale stays 1, and a name nothing exports reads 0
+ * (the Shock Rifle's and Skewer's B, 3d52840a: their first-person flash draws at the hip). The
+ * imports the view feeds: `zoom_level` (`zoomLevelInput`), and `precision_aim_percent` at the hip,
+ * 0 (the Bulldog's size is 1 at the hip, the Mangler's third-person alpha 1). A chain that reaches
+ * any other import (`precision_aim_percent` while zoomed, its ramp; `primary_ammunition` at a shot)
+ * is not fed and its scale stays 1 (`fedScale`; OPEN, docs/TODO.md): 1 is the Needler's on a full
+ * magazine. BR75 (54e44bf4, B = min(1, 40 x zoom_level)): hip B 0, the first-person flash's alpha
+ * 1 - curve(0); scoped B 1, the flash hidden in the scope. MA40 (0 levels): B 0 always.
+ */
+export function firingScales(fx: ShotEffect, w: WeaponShot, zoomLevel: number): Readonly<{ scaleA: number; scaleB: number }> {
+  if (!fx.scaleAOverride && !fx.scaleBOverride) return UNIT_SCALES
+  const fns = w.functions ?? []
+  const imports: Record<string, number> = { zoom_level: zoomLevelInput(zoomLevel, w.zoomLevels) }
+  if (!(zoomLevel > 0)) imports.precision_aim_percent = 0
+  return {
+    scaleA: fx.scaleAOverride ? fedScale(fns, imports, fx.scaleAOverride) ?? 1 : 1,
+    scaleB: fx.scaleBOverride ? fedScale(fns, imports, fx.scaleBOverride) ?? 1 : 1,
+  }
+}
 /**
  * The one inputs object every system's simulation reads (`system`, `drawAttached`, the placed
  * shots): `simulateOnce`/`simulateSystem` read it only during the call and keep nothing, so it is
@@ -1396,7 +1472,14 @@ export class GameShotEffects {
     // (MESH_LOCAL) was fitted to the Energy Sword's idle plasma and stays with the idle pools. 19
     // shot systems are style 10: muzzle effects 57d43f00, aeb2f380, 798e1510, 4c94fd24 and the
     // translocator anchor 6f791d23 (its disk 5b759074 among them); no grenade effect. NOT SEEN LIVE.
-    }, true, meshAxisRule('shot'))
+    // firstPersonSquish: a first-person-only system (camera mode 1) draws only for the viewer's own
+    // instance (`systemShown`: the firing effect on the first-person rig, an effect on the followed
+    // player's own body), so its pool is a first-person pool, depth-tested squished like the rig
+    // (`firstPersonPool`, infinite-library oddball-fp-depth.md 1.2-1.4). Unsquished, every muzzle
+    // flame pixel in front of the barrel lost the depth test to the rig drawn at 0.85 of its depth:
+    // the BR75's and MA40's first-person flames (effe 54e44bf4 systems 0 and 1, at primary_trigger and
+    // the brake ports 4372ce4c) sit on the barrel's own silhouette.
+    }, true, meshAxisRule('shot'), true)
     // The lit generators (GEN_LIT_SHADERS: the Frag's surface debris 62830502) read the same light.
     this.gens = new GeneratorPools(ctx.root, debug ? 'game-shot-generator' : 'game-grenade-generator', ctx.particleCast ?? null, true, false, {
       sun: () => ctx.sunLight?.() ?? null,
@@ -2563,6 +2646,9 @@ export class GameShotEffects {
     const drawn = g.firstPerson || !g.xuid ? null : this.ctx.drawnWeapon(g.xuid)
     if (!g.firstPerson && !drawn) return
     if (drawn) drawn.model.updateWorldMatrix(true, false)
+    // This shot's own scales, from its shooter's zoom at the shot (`firingScales`): every system and
+    // generator play of this instance carries them, so two shots of one weapon keep their own.
+    const scales = firingScales(fx, w, g.zoomLevel ?? 0)
     fx.systems.forEach((s, si) => {
       if (!systemShown(s, g.firstPerson, scoped)) return
       const n = w.markers[s.location]?.length ?? 0
@@ -2576,14 +2662,14 @@ export class GameShotEffects {
           ANCHOR.copy(drawn!.model.matrixWorld).multiply(MARKER)
         }
         // FILL: a world-space firing system is drawn in the weapon's frame (header).
-        this.system(fx, s, si, 'firing', g.age, Infinity, seed * 8 + m, 0, camera)
+        this.system(fx, s, si, 'firing', g.age, Infinity, seed * 8 + m, 0, camera, scales)
       }
     })
     if (!fx.generators?.length && !fx.lights?.length) return
     if (!this.firingAnchor(g, w, fx, drawn)) return
-    this.generators(fx, 'firing', g.age, seed, 0, ANCHOR, false)
+    this.generators(fx, 'firing', g.age, seed, 0, ANCHOR, false, scales)
     this.lights(fx, g.age, seed, ANCHOR, false, g.firstPerson)
-    this.firingBeams(g, fx, seed, camera, end)
+    this.firingBeams(g, fx, seed, camera, end, scales)
   }
 
   /**
@@ -2618,6 +2704,61 @@ export class GameShotEffects {
   }
 
   /**
+   * drawsFiring: weapon `key` has a firing effect that draws something (`firingDrawn`); starts
+   * reading the table.
+   */
+  drawsFiring(key: string | null): boolean {
+    const t = key ? this.shotTable() : null
+    const w = t && key ? t.weapons[key] : undefined
+    return !!t && !!w && firingDrawn(t, w)
+  }
+
+  /** standInSpray: a shot of weapon `key` draws the stand-in spray (`muzzleStandIn`). */
+  standInSpray(key: string | null, gameLook: boolean): boolean {
+    const t = key ? this.shotTable() : null
+    return muzzleStandIn(t, key ? t?.weapons[key] : undefined, gameLook)
+  }
+
+  /**
+   * drawFiring plays shot `g`'s firing effect alone (`firing`: its systems at every marker instance,
+   * the first-person ones on the rig for the camera's own shot, the third-person ones on the weapon
+   * drawn in any other shooter's hand; its generators, lights and beams), for a shot whose
+   * projectile's flight the game look does not draw (`flightDrawn` false: its speed changes, or its
+   * flight is the flights layer's). The muzzle's effect does not depend on the flight. False
+   * without a firing effect.
+   */
+  drawFiring(g: GameShot): boolean {
+    const t = this.shotTable()
+    const w = t?.weapons[g.key]
+    const fx = w?.firing ? t?.effects[w.firing] : undefined
+    if (!t || !w || !fx) return false
+    if (g.age < 0) return true
+    const root = this.ctx.root
+    root.updateWorldMatrix(true, false)
+    ROOT_INV.copy(root.matrixWorld).invert()
+    const camera = this.ctx.cameraPosition?.(CAM) ?? null
+    const scoped = this.ctx.scopeMounted?.() ?? false
+    // Its beams (if any) run along the aim to the barrel's range: no flight is traced here.
+    this.firing(g, w, fx, (g.seed ?? g.e.seed) | 0, camera, scoped, END.copy(g.from).addScaledVector(g.dir, shotBarrel(w, g.e).maxRange))
+    return true
+  }
+
+  /**
+   * prepareFiring makes, at load, the pools of weapons `keys`' firing effects alone (`drawFiring`),
+   * so the warm-up compiles and draws them (`warmDrawn`); nothing is made at a first shot.
+   */
+  async prepareFiring(keys: Iterable<string>): Promise<void> {
+    const t = await this.readTable()
+    if (!t) return
+    const effects = new Set<ShotEffect>()
+    for (const key of keys) {
+      const w = t.weapons[key]
+      if (w?.firing && t.effects[w.firing]) effects.add(t.effects[w.firing])
+    }
+    await Promise.all([...effects].map((fx) => this.prepareEffect(fx, false)))
+  }
+
+  /**
    * firingBeams: the firing effect's beam generators of the shot's view (the Shock Rifle's 02db6752,
    * shader db4e7b09: one in each view, 0.2 s), from the firing anchor (ANCHOR) to `end`, where the shot
    * ends (the action root's space). FILLS (INFERRED): the beam's own location (f674aea6) is no marker
@@ -2626,7 +2767,7 @@ export class GameShotEffects {
    * beam reads it through its end tensions only). Only the beam shaders whose programs are traced
    * draw (`BEAM_TRACED`, the Sentinel Beam's b3afcad4 and 5d7a9098 among them since 2026-12-01).
    */
-  private firingBeams(g: GameShot, fx: ShotEffect, seed: number, camera: THREE.Vector3 | null, end: THREE.Vector3): void {
+  private firingBeams(g: GameShot, fx: ShotEffect, seed: number, camera: THREE.Vector3 | null, end: THREE.Vector3, scales: Readonly<{ scaleA: number; scaleB: number }> = UNIT_SCALES): void {
     const gens = fx.generators ?? []
     const files = gens.length ? this.effectFiles() : null
     if (!files) return
@@ -2640,7 +2781,7 @@ export class GameShotEffects {
       const at = g.age - Math.max(0, gen.delay?.[0] ?? 0)
       const distance = camera ? camera.distanceTo(AT.setFromMatrixPosition(ANCHOR)) : 0
       const drawn = this.beams.play(`firing:${fx.effect}:${gi}:${seed}`, gen as unknown as BeamEntry, files, ANCHOR, GOAL, at,
-        { ...UNIT_SCALES, cameraDistance: cameraInput(fx, distance) }, genSeed(seed, gi, 900))
+        { ...scales, cameraDistance: cameraInput(fx, distance) }, genSeed(seed, gi, 900))
       if (drawn && this.debugWatched) this.debugRows.push({ effect: fx.effect, system: -1, generator: gi, role: 'firing', particles: 0 })
     })
   }

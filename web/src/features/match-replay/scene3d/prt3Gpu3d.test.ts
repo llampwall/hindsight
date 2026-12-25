@@ -199,6 +199,27 @@ describe('prt3Gpu3d', () => {
     if (process.env.PRT3_GPU_NUMBERS) process.stdout.write(`${rows.join('\n')}\n`)
   })
 
+  it('starts a bitmap authored vertically (appearance bit 3) at 0.75 turn unless bit 2 draws a random one', () => {
+    const anglesOf = (appearance: number) => {
+      const s = starfield()
+      s.emitter.appearance = appearance
+      const pack = packPrt3(s, 1)
+      const f = prt3Frame(pack, 7.9, 7, 1, inputs)!
+      const out: number[] = []
+      for (let i = 0; i < prt3Instances(pack); i++) {
+        const o = blank()
+        if (prt3GpuMirror(pack, f, i, o)) out.push(o.angle)
+      }
+      expect(out.length).toBeGreaterThan(0)
+      return out
+    }
+    expect(anglesOf(0).every((a) => a === 0)).toBe(true)
+    expect(anglesOf(1 << 3).every((a) => Math.abs(a - 1.5 * Math.PI) < 1e-9)).toBe(true)
+    expect(anglesOf((1 << 3) | (1 << 2)).some((a) => Math.abs(a - 1.5 * Math.PI) > 1e-3)).toBe(true)
+    // The GLSL takes the same branch on the uniform every program already has (no new variant).
+    expect(PRT3_GPU_GLSL).toContain('(uP3Appearance & 8) != 0 ? 0.75 : 0.0')
+  })
+
   /**
    * oneShotTotals: every particle alive at `ages` seconds into a one-shot started at 5 s, over many
    * play seeds (a pass's seed, as levelEffects3d passes it), CPU (`simulateSystem` with `once`) and

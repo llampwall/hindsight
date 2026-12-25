@@ -378,6 +378,22 @@ export const CAMERA_THIRD_PERSON = 2
 export const APPEARANCE_RANDOM_MIRROR_U = 1 << 0
 export const APPEARANCE_RANDOM_MIRROR_V = 1 << 1
 export const APPEARANCE_RANDOM_ROTATION = 1 << 2
+/**
+ * Bit 3, "bitmap authored vertically": a starting rotation of 0.75 turn when bit 2 (random
+ * rotation) is off (the particle spawner 0x14099e27c tests bit 2 at 0x14099e35e, then bit 3 at
+ * 0x14099e368, and writes 0x3f400000 at 0x14099ea7d; infinite-library appearance-bits-wired.md,
+ * CONFIRMED from the exe). The vertex program 8b9fc04d turns the quad by (starting rotation +
+ * rotation) x 2 pi about the particle's axis, counterclockwise from Right toward Up as this
+ * viewer's own turn (the Rodrigues matrix at e478aa64_8b9fc04d lines 813-840, applied to the
+ * basis at 1168-1176), so at 0.75 turn the picture's up lies along Right: the travel direction
+ * on a style 2 billboard (muzzle flames along the barrel).
+ */
+export const APPEARANCE_BITMAP_VERTICAL = 1 << 3
+/** startingRotation is the turn (0..1) a particle starts at from its emitter's appearance bits 2 and 3; `rnd302` its own random draw. */
+export function startingRotation(appearance: number, rnd302: () => number): number {
+  if (appearance & APPEARANCE_RANDOM_ROTATION) return rnd302()
+  return appearance & APPEARANCE_BITMAP_VERTICAL ? 0.75 : 0
+}
 export const APPEARANCE_INTENSITY_ALPHA = 1 << 4
 export const APPEARANCE_EDGE_FADE = 1 << 5
 /** Double-sided (no backface culling): the emitter's own bit 6 of `emitter.appearance`. */
@@ -842,6 +858,33 @@ export function dataScale(fns: readonly IdleFunction[], name: string, depth = 0)
 }
 
 const CAMO_DEFAULT_IMPORTS = Object.freeze({ active_camouflage: 0 })
+
+/**
+ * fedScale is the value of an effect's scale override `name` evaluated on an object whose functions
+ * are `fns` (`firingScales`), by the engine's rule (infinite-library firing-effect-scales.md,
+ * CONFIRMED, exe 0x1404dfc64): the result starts at 0, so a name nothing exports reads 0; a name
+ * that is a fed import reads it (`imports`); an exported function is evaluated (`functionValue`).
+ * Null when the function's chain reaches an import the view does not feed at that moment: the
+ * engine's value would come from game state the view does not have, so the caller leaves it open
+ * (never the function's own default: its `no import default` applies only with no import). A
+ * function whose mapping is a constant does not depend on its import (the Ravager's heat function,
+ * the constant 1). An empty name is no override: 1. FILL: the lookup also asks the object's parent
+ * (the unit holding the weapon) and an engine table; the view has neither, so a name only they
+ * export reads 0 here (3d52840a is exported by neither weapon nor the Spartan ce809021).
+ */
+export function fedScale(fns: readonly IdleFunction[], imports: Readonly<Record<string, number>>, name: string, depth = 0): number | null {
+  if (!name) return 1
+  const f = fns.findLast((g) => g.export === name)
+  if (!f) return name in imports ? Math.min(1, Math.max(0, imports[name])) : 0
+  if (depth > MAX_FUNCTION_DEPTH) return null
+  const constant = f.mapping?.type === FN_CONSTANT && !f.mapping.ranged
+  if (f.import && !(f.import in imports) && !constant) {
+    // An import that is another of the object's functions chains; any other is a game value.
+    if (!fns.some((g) => g.export === f.import)) return null
+    if (fedScale(fns, imports, f.import, depth + 1) === null) return null
+  }
+  return functionValue(fns, imports, name)
+}
 
 /** An object's attachments, each with the names of its scale functions, and the object's functions. */
 export interface AttachedScales {
@@ -1546,7 +1589,8 @@ function particleAt(s: IdleSystem, input: (k: number) => number, age: number, rn
   // has added by `age` is rate (1 - e^(-r age)) / r (`movementRotationalDrag`).
   const rotDrag = movementRotationalDrag(s)
   const turned = rotDrag > 0 ? dragKernels(rotDrag, age)[0] : age
-  const rotation = v('rotation', 0) + v('rotationRate', 0) * turned + (appearance & APPEARANCE_RANDOM_ROTATION ? rnd(302) : 0)
+  // bitmapVertical (bit 3, without bit 2): a fixed 0.75 turn instead (startingRotation).
+  const rotation = v('rotation', 0) + v('rotationRate', 0) * turned + startingRotation(appearance, () => rnd(302))
   // randomMirrorU/V (bits 0/1): a per-particle random flip of the billboard's U/V, chosen once per
   // particle (rnd(303)/rnd(304), fixed for its life) and packed as one 0-3 code (bit 0 U, bit 1 V)
   // for the instanced aBill.w slot (particleDraw3d's Pools.write/VERTEX decode it).

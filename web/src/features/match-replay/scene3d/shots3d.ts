@@ -55,6 +55,7 @@ import * as THREE from 'three'
 import type { ShotFamily } from '../layers/shotEffects'
 import type { ShotFxEntry } from '../model/shotFx'
 import { chargedBlastShots } from '../model/shotImpactFx'
+import { zoomAt } from '../model/scopeLogic'
 import { InstancePool, SegmentPool, firstFrom } from './actionKit'
 import { drawRecorder, ledgerId } from './drawRecorder3d'
 import type { ActionContext, ActionLayer3d } from './actionScene3d'
@@ -65,7 +66,7 @@ import { heldWeaponAt } from './heldWeapon3d'
 import { Motion3d } from './motion3d'
 import { catchUpBounded } from './particleGenerators3d'
 import { MuzzleProbe, muzzleOfModel, viewMuzzle } from './muzzle3d'
-import { burstSpec, flightDrawn, GameShotEffects, shotBarrel } from './gameShotEffects3d'
+import { burstSpec, firingDrawn, flightDrawn, GameShotEffects, shotBarrel } from './gameShotEffects3d'
 import { aimAt } from './shockBurst3d'
 import { buildBursts, type BurstShots } from './shockBurstTargets3d'
 import { flashPetals, mountFlashSite, muzzleFlashSite, muzzleFlashStrength, MUZZLE_FLASH_SECONDS, rigFlashSite, type FlashPetal } from './muzzleFlash3d'
@@ -318,6 +319,8 @@ export class Shots3dLayer implements ActionLayer3d {
   private readonly fromView = new Map<ShotFxEntry, ShotPath | null>()
   /** Each shot's held weapon (id), read once. */
   private readonly held = new Map<ShotFxEntry, string | null>()
+  /** Per shot, its shooter's scope level at the shot (`zoomLevelOf`), read once. */
+  private readonly zoomLevels = new Map<ShotFxEntry, number>()
   private readonly probe = new MuzzleProbe()
   private recoil: ShooterRecoil
   private readonly kick = newRecoil()
@@ -501,6 +504,7 @@ export class Shots3dLayer implements ActionLayer3d {
     this.fromMuzzle.clear()
     this.fromView.clear()
     this.held.clear()
+    this.zoomLevels.clear()
     this.bursts = null
   }
 
@@ -519,11 +523,21 @@ export class Shots3dLayer implements ActionLayer3d {
     const projectile = !game && path.to !== null && this.projectileGame(shot)
     // A spread is the game look or nothing: its firing effect takes the place of the spray too.
     const spread = path.to !== null && flightForm(shot.fam) === 'spread' && this.gameEffects().drawsSpread(this.modelKeyOf(this.weaponOf(shot.e)))
+    const gameLook = game || projectile || spread
+    // Any other shot still fires its weapon's own firing effect at the muzzle (`drawFiring`: the
+    // first-person systems on the rig for the followed player, the third-person ones on any other
+    // shooter's gun), whatever its flight: the Mangler's slowing round, a flight the flights layer
+    // flies. The arc look keeps its own discharge alone.
+    const key = this.modelKeyOf(this.weaponOf(shot.e))
+    const firing = !gameLook && !this.arcLook(shot) && this.gameEffects().drawsFiring(key)
     const k = muzzleFlashStrength(age)
-    if (k > 0) this.flash(path, k, tint, core, shot, !game && !projectile && !spread)
-    // A shot this layer stages itself still takes its weapon's own firing light (gldf), when its data
-    // has one; the game look's shots draw theirs with their firing effect.
-    if (!game && !projectile && !spread) this.firingLight(path, age, shot)
+    // The stand-in spray only where the game draws nothing at the muzzle (`muzzleStandIn`); the arc
+    // look keeps it as before.
+    const spray = this.arcLook(shot) ? !gameLook : this.gameEffects().standInSpray(key, gameLook)
+    if (k > 0) this.flash(path, k, tint, core, shot, spray)
+    if (firing) this.drawFiring(path, age, shot)
+    // A weapon with no firing effect still takes its own firing light (gldf), when its data has one.
+    else if (!gameLook) this.firingLight(path, age, shot)
     if (!path.to) return
     if (projectile) {
       if (shotLineShown(age, shot.hold)) this.lines.add(path.from, path.to, LINE_RADIUS, this.lineInk.copy(tint).multiplyScalar(LINE_DIM))
@@ -598,7 +612,7 @@ export class Shots3dLayer implements ActionLayer3d {
       this.spreads.set(path, bolts)
     }
     const xuid = shot.e.vehicleShot ? null : this.xuidOf(shot.e.slot)
-    this.gameEffects().drawSpread({ e: shot.e, key, xuid, firstPerson: shot.view, from: path.from, dir, age }, bolts)
+    this.gameEffects().drawSpread({ e: shot.e, key, xuid, firstPerson: shot.view, zoomLevel: this.zoomLevelOf(shot.e, xuid), from: path.from, dir, age }, bolts)
   }
 
   /**
@@ -742,7 +756,7 @@ export class Shots3dLayer implements ActionLayer3d {
     const blastElsewhere = !!(held && this.ctx.doc.weaponLabels?.[held]?.impact) || (vehicleWeapon && flightElsewhere)
       // A held charge's release too, whatever its weapon's label says (`chargedBlastShots`).
       || (shot.e.index !== undefined && chargedBlastShots(this.ctx.doc).has(shot.e.index))
-    this.gameEffects().draw({ e: shot.e, key, xuid, firstPerson: shot.view, from: path.from, dir, age, blastElsewhere, flightElsewhere })
+    this.gameEffects().draw({ e: shot.e, key, xuid, firstPerson: shot.view, zoomLevel: this.zoomLevelOf(shot.e, xuid), from: path.from, dir, age, blastElsewhere, flightElsewhere })
   }
 
   /** The shot indices whose projectile flight the film publishes (`doc.projectiles[].shot`), made on first use. */
@@ -758,6 +772,20 @@ export class Shots3dLayer implements ActionLayer3d {
     const game = this.gameEffects()
     // Or its proj's render model (schema 79), which the flights layer flies.
     return game.hasShotFlight(key) || !!game.shotModelKey(key)
+  }
+
+  /** arcLook: a beam-form shot under the camera script's arc look (`shockLook: 'arc'`), which draws its own discharge. */
+  private arcLook(shot: ShotLook): boolean {
+    return flightForm(shot.fam) === 'beam' && this.ctx.scriptShockLook?.() === 'arc'
+  }
+
+  /** drawFiring: the weapon's whole firing effect at the muzzle, without its flight (`GameShotEffects.drawFiring`). */
+  private drawFiring(path: ShotPath, age: number, shot: ShotLook): void {
+    const key = this.modelKeyOf(this.weaponOf(shot.e))
+    if (!key) return
+    const dir = path.to && path.length > 1e-6 ? this.b.subVectors(path.to, path.from).divideScalar(path.length) : this.b.set(0, 0, 0)
+    const xuid = shot.e.vehicleShot ? null : this.xuidOf(shot.e.slot)
+    this.gameEffects().drawFiring({ e: shot.e, key, xuid, firstPerson: shot.view, from: path.from, dir, age })
   }
 
   /** firingLight: the held weapon's firing effect lights alone (`GameShotEffects.firingLights`). */
@@ -781,7 +809,7 @@ export class Shots3dLayer implements ActionLayer3d {
     if (!this.gameEffects().drawsBeam(key)) this.standInBeam(path.from, to, age, shot.e.seed)
     const dir = this.b.subVectors(to, path.from).divideScalar(path.length)
     const xuid = shot.e.vehicleShot ? null : this.xuidOf(shot.e.slot)
-    this.gameEffects().draw({ e: shot.e, key, xuid, firstPerson: shot.view, from: path.from, dir, age })
+    this.gameEffects().draw({ e: shot.e, key, xuid, firstPerson: shot.view, zoomLevel: this.zoomLevelOf(shot.e, xuid), from: path.from, dir, age })
   }
 
   /**
@@ -849,7 +877,7 @@ export class Shots3dLayer implements ActionLayer3d {
       // The round's beam ends where it lands: on its victim, at its record's wall, else as far as the pull's first flight.
       const end = target ? target.point : own?.to ?? this.roundTo.copy(from).addScaledVector(dir, path.length)
       if (!game.drawsBeam(key)) this.standInBeam(from, end, roundAge, shot.e.seed + 101 * r.k)
-      game.draw({ e: shot.e, key, xuid, firstPerson: shot.view, from, dir, age: roundAge, seed: shot.e.seed + 101 * r.k, target })
+      game.draw({ e: shot.e, key, xuid, firstPerson: shot.view, zoomLevel: this.zoomLevelOf(r.e ?? shot.e, xuid), from, dir, age: roundAge, seed: shot.e.seed + 101 * r.k, target })
     }
   }
 
@@ -875,15 +903,19 @@ export class Shots3dLayer implements ActionLayer3d {
     const projectiles = new Set<string>()
     const look = this.ctx.scriptShockLook?.() ?? 'beam'
     const spreads = new Set<string>()
+    // Every weapon the match fires (the arc look's beams aside): its firing effect draws at every
+    // shot (`drawFiring`) when the game look does not draw the whole shot.
+    const fired = new Set<string>()
     for (const e of this.ctx.inputs().shotFx) {
       const form = flightForm(e.fam)
-      const into = form === 'spread' ? spreads : form === 'beam' ? (look !== 'arc' ? beams : null) : form === 'bolt' || form === 'tracer' ? projectiles : null
-      if (!into) continue
       const held = this.weaponOf(e)
       const key = this.modelKeyOf(held)
+      if (key && !(form === 'beam' && look === 'arc')) fired.add(key)
+      const into = form === 'spread' ? spreads : form === 'beam' ? (look !== 'arc' ? beams : null) : form === 'bolt' || form === 'tracer' ? projectiles : null
+      if (!into) continue
       if (key) into.add(key)
     }
-    if (beams.size + projectiles.size + spreads.size === 0) return
+    if (fired.size === 0) return
     const game = this.gameEffects()
     const t = await game.readTable()
     if (!t) return
@@ -892,7 +924,9 @@ export class Shots3dLayer implements ActionLayer3d {
     const drawn = [...beams].filter((k) => t.weapons[k] && (look === 'game' || game.drawsBeam(k)))
     for (const k of projectiles) if (t.weapons[k] && (flightDrawn(t, t.weapons[k]) || game.drawsBeam(k))) drawn.push(k)
     for (const k of spreads) if (game.drawsSpread(k)) drawn.push(k)
-    await game.prepareShots(drawn)
+    // The others fire their firing effect alone: its pools made now too, never at a first shot.
+    const firingOnly = [...fired].filter((k) => !drawn.includes(k) && firingDrawn(t, t.weapons[k]))
+    await Promise.all([game.prepareShots(drawn), game.prepareFiring(firingOnly)])
   }
 
   /** gameEffects: the game look's effects, made on first use (the default look's scene has none). */
@@ -1020,6 +1054,20 @@ export class Shots3dLayer implements ActionLayer3d {
       this.held.set(e, held)
     }
     return held
+  }
+
+  /**
+   * zoomLevelOf: shot `e`'s shooter's scope level at the shot's frame (0 unzoomed), by the viewer's
+   * own level rule (`zoomAt`, the one the HUD and the scope screen use), read once per shot: the
+   * game reads its firing effect's scale overrides once, at the effect's creation (`firingScales`).
+   */
+  private zoomLevelOf(e: ShotFxEntry, xuid: string | null): number {
+    let level = this.zoomLevels.get(e)
+    if (level === undefined) {
+      level = xuid ? zoomAt(this.ctx.doc, xuid, Math.floor(e.frame), null).level : 0
+      this.zoomLevels.set(e, level)
+    }
+    return level
   }
 
   /** xuidOf: the player of biped slot `slot`, null for a biped with no player. */

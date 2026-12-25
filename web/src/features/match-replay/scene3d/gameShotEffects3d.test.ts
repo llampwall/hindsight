@@ -18,7 +18,9 @@ import {
   cameraInput,
   detonatesAirborne,
   parseShieldBody,
+  firingDrawn,
   flightDrawn,
+  muzzleStandIn,
   frameAlong,
   GameShotEffects,
   genPlayOptions,
@@ -292,6 +294,98 @@ async function setup(hit = true) {
   }
   return { fx, at, count, position, hitFace }
 }
+
+describe('GameShotEffects: the firing effect whatever the flight', () => {
+  // The Mangler's shape (80977ba5, weapon library): a slowing round (75 to 45 u/s), its firing
+  // effect 0365be00 with third-person systems at one marker and first-person ones at the same.
+  const firingFx: ShotEffect = {
+    effect: '0365be00', cameraRange: [0, 0], deathDelay: 0,
+    systems: [
+      system('tpFlame', '4372ce4c', 0.2, 0.2, { cameraMode: CAMERA_THIRD_PERSON }),
+      system('fpFlame', '4372ce4c', 0.2, 0.2, { cameraMode: CAMERA_FIRST_PERSON }),
+    ],
+  }
+  const slowing: WeaponShot = {
+    projectile: 'p', initialVelocity: 75, finalVelocity: 45, maxRange: 100,
+    firing: '0365be00', markers: { '4372ce4c': [[0.3, 0.05, 0]] }, markerRotations: {}, flight: ['9f69be2d'],
+  }
+  const doc = { shot_effects: { weapons: { '80977ba5': slowing, '1a22fee6': SHOCK, bare: { ...slowing, firing: undefined } }, effects: { ...EFFECTS, '0365be00': firingFx } } }
+
+  async function harness() {
+    const root = new THREE.Group()
+    const other = new THREE.Object3D()
+    other.position.set(20, 1, 0)
+    const rig = new THREE.Matrix4().makeTranslation(-5, 3, 0)
+    const ctx = {
+      root,
+      ground: { hitFace: () => null },
+      weaponLibrary: () => '/api/weapons',
+      drawnWeapon: (xuid: string) => (xuid === 'B' ? { model: other, source: other } : null),
+      // The followed player's first-person rig: its muzzle marker at (-5, 3, 0).
+      firstPersonEffectAnchor: (_key: string, _loc: string, out: THREE.Matrix4) => { out.copy(rig); return true },
+      scopeMounted: () => false,
+      cameraPosition: (out: THREE.Vector3) => out.set(0, 0, 0),
+    } as unknown as ActionContext
+    const fx = new GameShotEffects(ctx, () => Promise.resolve<unknown>(doc))
+    await fx.readTable()
+    const pools = () => root.children.filter((c): c is THREE.InstancedMesh => c instanceof THREE.InstancedMesh)
+    const count = (name: string) => pools().filter((p) => p.name === `game-shot-effect:${name}`).reduce((n, p) => n + (p.visible ? p.count : 0), 0)
+    const position = (name: string) => {
+      const p = pools().find((x) => x.name === `game-shot-effect:${name}`)!
+      const m = new THREE.Matrix4()
+      p.getMatrixAt(0, m)
+      return new THREE.Vector3().setFromMatrixPosition(m)
+    }
+    return { fx, count, position }
+  }
+  const shot = (xuid: string | null, firstPerson: boolean, key = '80977ba5') => ({ e: { seed: 5 } as unknown as ShotFxEntry, key, xuid, firstPerson, from: new THREE.Vector3(), dir: new THREE.Vector3(1, 0, 0), age: 0.05 })
+
+  it('fires a slowing round\'s firing effect, though its flight is not the game look\'s', async () => {
+    const h = await harness()
+    const t = parseShotEffects(doc)!
+    expect(flightDrawn(t, slowing)).toBe(false)
+    expect(h.fx.drawsFiring('80977ba5')).toBe(true)
+    expect(h.fx.drawsFiring('bare')).toBe(false)
+    h.fx.dispose()
+  })
+
+  it('plays the followed player\'s first-person systems on his rig and another shooter\'s third-person ones on that shooter\'s gun, in the same frame', async () => {
+    const h = await harness()
+    h.fx.begin()
+    expect(h.fx.drawFiring(shot(null, true))).toBe(true)
+    expect(h.fx.drawFiring(shot('B', false))).toBe(true)
+    h.fx.end()
+    // One first-person flame, at the rig's muzzle; one third-person flame, at B's gun's marker.
+    expect(h.count('fpFlame')).toBe(1)
+    expect(h.position('fpFlame').x).toBeCloseTo(-5)
+    expect(h.position('fpFlame').y).toBeCloseTo(3)
+    expect(h.count('tpFlame')).toBe(1)
+    expect(h.position('tpFlame').x).toBeCloseTo(20.3)
+    // No flight drawn by the firing alone.
+    expect(h.count('plume')).toBe(0)
+    h.fx.dispose()
+  })
+
+  it('keeps a constant-speed weapon\'s whole game look, and the stand-in spray only where nothing fires at the muzzle', async () => {
+    const h = await harness()
+    const t = parseShotEffects(doc)!
+    expect(flightDrawn(t, SHOCK)).toBe(true)
+    h.fx.begin()
+    expect(h.fx.draw({ ...shot('B', false, '1a22fee6'), age: 0.1 })).toBe(true)
+    h.fx.end()
+    expect(h.count('muzzle')).toBe(2)
+    expect(h.count('plume')).toBe(1)
+    // The stand-in: off for the game look and for a weapon with a firing effect; on without one.
+    expect(muzzleStandIn(t, SHOCK, true)).toBe(false)
+    expect(muzzleStandIn(t, slowing, false)).toBe(false)
+    expect(h.fx.standInSpray('80977ba5', false)).toBe(false)
+    expect(muzzleStandIn(t, t.weapons.bare, false)).toBe(true)
+    expect(muzzleStandIn(t, undefined, false)).toBe(true)
+    expect(muzzleStandIn(null, slowing, false)).toBe(true)
+    expect(firingDrawn(t, slowing)).toBe(true)
+    h.fx.dispose()
+  })
+})
 
 describe('GameShotEffects', () => {
   it('runs the firing effect\'s traced beam of the shot\'s view from the muzzle to where the shot ends', async () => {
@@ -943,6 +1037,24 @@ describe('GameShotEffects', () => {
     fx.draw({ e: { seed: 3 } as unknown as ShotFxEntry, key: '1a22fee6', xuid: null, firstPerson: false, from: new THREE.Vector3(), dir: new THREE.Vector3(1, 0, 0), age: 0.1, target: { point: new THREE.Vector3(10, 0, 0), normal: new THREE.Vector3(-1, 0, 0) } })
     fx.end()
     expect(root.children.filter((c) => c instanceof THREE.InstancedMesh)).toHaveLength(3)
+    fx.dispose()
+  })
+
+  it('draws a firing effect\'s first-person-only system squished like the rig, its third-person one unsquished (oddball-fp-depth.md 1.2-1.4)', async () => {
+    // The BR75's effe 54e44bf4: first-person systems at primary_trigger and the brake ports, third-person ones apart.
+    const root = new THREE.Group()
+    const ctx = { root, weaponLibrary: () => '/api/weapons', cameraPosition: (out: THREE.Vector3) => out.set(0, 0, 0) } as unknown as ActionContext
+    const firing: ShotEffect = {
+      effect: '54e44bf4', cameraRange: [0, 0], deathDelay: 0.1,
+      systems: [system('fpFlame', 'ee18be86', 0.1, 0.07, { cameraMode: CAMERA_FIRST_PERSON }, 2), system('tpFlame', 'ee18be86', 0.05, 0.07, { cameraMode: CAMERA_THIRD_PERSON }, 2)],
+    }
+    const br75: WeaponShot = { ...SHOCK, firing: '54e44bf4', flight: [], impact: '' }
+    const fx = new GameShotEffects(ctx, () => Promise.resolve<unknown>({ shot_effects: { weapons: { '2b1824d5': br75 }, effects: { '54e44bf4': firing } } }))
+    await fx.prepareShots(['2b1824d5'])
+    const material = (name: string) => (root.children.find((c) => c.name === `game-shot-effect:${name}`) as THREE.InstancedMesh).material as THREE.ShaderMaterial
+    expect(material('fpFlame').defines.FIRST_PERSON_SQUISH).toBe('')
+    expect(material('fpFlame').vertexShader).toContain('gl_Position.z = 0.85 * gl_Position.z - 0.15 * gl_Position.w;')
+    expect(material('tpFlame').defines.FIRST_PERSON_SQUISH).toBeUndefined()
     fx.dispose()
   })
 

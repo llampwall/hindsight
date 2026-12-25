@@ -289,6 +289,12 @@ type WeaponShot struct {
 	// (proj root +0xc78, projRoles) -- read from the weapon tag, not assumed to be "barrel 1" (the
 	// Plasma Pistol and the Ravager both happen to land on 1, but nothing here hardcodes it).
 	ChargedBarrel *int `json:"chargedBarrel,omitempty"`
+	// Functions: the weapon's object functions, kept when its firing effect names a scale override
+	// (ShotEffect.ScaleAOverride/ScaleBOverride): the view evaluates the override on the firing
+	// weapon at the shot (effect_scales.go). ZoomLevels: the weapon's magnification levels (weap
+	// "magnification levels"), the denominator of the engine's zoom_level. Both absent otherwise.
+	Functions  []IdleFunction `json:"functions,omitempty"`
+	ZoomLevels int            `json:"zoomLevels,omitempty"`
 }
 
 // WeaponBarrel is one of a weapon's FURTHER barrels (Barrels[i] is barrel i+1 of the weap tag's
@@ -350,6 +356,12 @@ type ShotEffect struct {
 	// Tracers: the effect's tracer parts (`trac`, shot_tracers.go), read where the effect has no
 	// system himap reads (the S7's smoke trail 5c5324ed).
 	Tracers []ShotTracer `json:"tracers,omitempty"`
+	// ScaleAOverride, ScaleBOverride: the object function names the effe root gives as its scale A
+	// and scale B override (root +0x40, +0x44, effect_scales.go); "" when it names none. The game
+	// evaluates them on the effect's object when the effect is created with no scale function named
+	// by its creator (a weapon's firing effect), once, at creation.
+	ScaleAOverride string `json:"scaleAOverride,omitempty"`
+	ScaleBOverride string `json:"scaleBOverride,omitempty"`
 }
 
 // ShotFlare is one lens flare part of a shot effect: when its event plays (Start, seconds into
@@ -715,6 +727,7 @@ func readShotEffects(ctx context.Context, a *himap.Arsenal, gameRoot, module, di
 	if err := r.killEffects(ctx, out); err != nil {
 		slog.WarnContext(ctx, "kill effects unreadable", "err", err)
 	}
+	r.scaleOverrides(ctx, out)
 	slog.InfoContext(ctx, "weapon shot effects read", "weapons", len(out.Weapons), "grenades", len(out.Grenades), "effects", len(out.Effects))
 	return out, nil
 }
