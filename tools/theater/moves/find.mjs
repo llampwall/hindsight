@@ -16,7 +16,7 @@
 //   player from the ledger's spans (momentMove.mjs, momentLib.mjs).
 // The pure parts are findLib.mjs (findLib.test.mjs).
 import { fail, peekPage } from '../cdp.mjs'
-import { aliveAt, decodeProgressLine, decodeStartLine, decodeWaits, findLines, parseFindArgs, rosterLines, rosterRows, trackPosAt } from '../findLib.mjs'
+import { aliveAt, decodeProgressLine, decodeStartLine, decodeWaits, eventLine, findLines, parseFindArgs, rosterLines, rosterRows, trackPosAt } from '../findLib.mjs'
 import momentMove from './momentMove.mjs'
 
 // A ledger ask may decode the match first (the open path's re-code: up to a few minutes).
@@ -212,13 +212,18 @@ export default [
       '  node tools/theater.mjs events <matchId> [k=v ...]   the match ledger: kind=, type=, player=, fromMs=, toMs=  (kind=jump, kind=spawn,',
       '                                                      kind=shot type=hinf_br75, kind=reload, kind=stance type=slide,',
       '                                                      kind=round type=end|match);',
+      '                                                      a span (facts.endMs: stance, zoom, hand, spawn) prints',
+      '                                                      "<start> s - <end> s (<length> s)"; a kill prints its',
+      '                                                      weapon, label and headshot when the ledger carries them;',
       '                                                      a copied match never opened is decoded first',
     ],
     drill: { needs: 'match', run: async (ctx) => {
       const r = await ctx.tool(['events', drillMatch(ctx), 'kind=spawn'], { timeoutMs: LEDGER_TIMEOUT_MS })
       const n = Number(r.out.match(/^(\d+) events/m)?.[1] ?? 0)
-      const ok = r.code === 0 && n >= 8
-      return { ok, detail: ok ? `${drillMatch(ctx)} kind=spawn: ${n} lives` : `exit ${r.code}: ${r.last}` }
+      // Each life is a span: its line names its end and length.
+      const spans = (r.out.match(/ s - [\d.]+ s \([\d.]+ s\) {2}spawn/g) ?? []).length
+      const ok = r.code === 0 && n >= 8 && spans === n
+      return { ok, detail: ok ? `${drillMatch(ctx)} kind=spawn: ${n} lives, each with its end` : r.code === 0 ? `${n} lives, ${spans} lines with an end` : `exit ${r.code}: ${r.last}` }
     } },
     run: async (ctx, argv) => {
       const [matchId, ...kv] = argv
@@ -226,12 +231,7 @@ export default [
       const q = new URLSearchParams(kv.map((p) => { const i = p.indexOf('='); return i > 0 ? [p.slice(0, i), p.slice(i + 1)] : [p, ''] }))
       const body = await ledger(ctx, matchId, String(q))
       const evs = body.events ?? []
-      for (const e of evs) {
-        const who = [e.actor?.gamertag, e.target?.gamertag].filter(Boolean).join(' > ')
-        const pos = e.pos ? ` at (${e.pos.x}, ${e.pos.y}, ${e.pos.z ?? '?'})` : ''
-        const what = e.type ? ` ${e.type}` : e.kind === 'shot' && e.weapon ? ` ${e.weapon}` : ''
-        console.log(`${(e.ms / 1000).toFixed(2).padStart(8)} s  ${e.kind}${what}  ${who}${pos}  [${e.id}]`)
-      }
+      for (const e of evs) console.log(eventLine(e))
       console.log(`${evs.length} events (seconds are doc time: seek to them directly)`)
       if (!evs.length && body.types) console.log(`askable kinds/types: ${JSON.stringify(body.types).slice(0, 600)}`)
       return 0

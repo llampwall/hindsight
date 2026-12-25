@@ -2,7 +2,7 @@
 /** bench.ts: the arms `draw-bench.mjs` runs. Times are the script alone: the context is a stub (`glStub.ts`). */
 import * as THREE from 'three'
 
-import { flatDrawState, installFlatDraw, markStill } from '../../src/features/match-replay/scene3d/flatDraw3d'
+import { dropUnfinished, flatDrawState, installFlatDraw, markStill } from '../../src/features/match-replay/scene3d/flatDraw3d'
 import { makeCases } from './cases'
 import { CardState } from './drawnState'
 import { makeGl, type StubGl } from './glStub'
@@ -101,4 +101,22 @@ function brokenPromise(): number {
   console.log(`broken promise: seen after ${frames} renders, named ${JSON.stringify(moved)}, the next change at once: ${after === '0.5'}`)
   return frames <= 512 && after === '0.5' && Object.keys(moved).length === 1 ? 0 : 1
 }
-process.exit(wrong + brokenPromise() > 0 ? 1 : 0)
+/** Renders that throw partway: what they leave on three's stacks is dropped, and the next render leaves nothing. */
+function failedPictures(): number {
+  const { renderer: r } = makeRenderer()
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial())
+  const scene = new THREE.Scene()
+  const camera = new THREE.PerspectiveCamera()
+  camera.position.z = 5
+  scene.add(mesh)
+  mesh.onBeforeRender = () => { throw new Error('a draw that fails') }
+  let threw = 0
+  for (let i = 0; i < 3; i++) try { r.render(scene, camera) } catch { threw++ }
+  const left = dropUnfinished(r)
+  mesh.onBeforeRender = () => {}
+  r.render(scene, camera)
+  const after = dropUnfinished(r)
+  console.log(`failed pictures: ${threw} threw, ${left} left unfinished and dropped, ${after} after the next one`)
+  return threw === 3 && left === 3 && after === 0 ? 0 : 1
+}
+process.exit(wrong + brokenPromise() + failedPictures() > 0 ? 1 : 0)

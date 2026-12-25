@@ -320,6 +320,25 @@ export async function waitState(rig, want, { timeoutMs = 90000, log = console.lo
   return { error: `the status still reads ${last || 'unknown'} after ${timeoutMs / 1000} s, not ${want}` }
 }
 
+/**
+ * What `install` on a rig installs, from its own words (pure but for `exists`): `--exe <file>`, else
+ * the first word that is not a flag. That word is a local exe when it names a file or ends in .exe
+ * (`install <exe>`, the form this PC's install takes), else a ref for the rig entry's build command.
+ * Returns { exe, ref } with the exe resolved, or { error } for an --exe with no file after it.
+ */
+export function rigInstallTarget(words, { exists = fs.existsSync, resolve = path.resolve } = {}) {
+  const ei = words.indexOf('--exe')
+  if (ei >= 0) {
+    const f = words[ei + 1]
+    if (!f || f.startsWith('--')) return { error: 'install --exe needs the local exe after it' }
+    return { exe: resolve(f), ref: null }
+  }
+  const word = words.find((w) => !w.startsWith('--')) ?? null
+  if (!word) return { exe: null, ref: null }
+  if (/\.exe$/i.test(word) || exists(word)) return { exe: resolve(word), ref: null }
+  return { exe: null, ref: word }
+}
+
 /** The build command with its placeholders filled (pure). */
 export function buildArgv(rig, { repo, ref, result }) {
   return rig.control.build.map((w) => w.replaceAll('{repo}', repo).replaceAll('{ref}', ref).replaceAll('{result}', result))

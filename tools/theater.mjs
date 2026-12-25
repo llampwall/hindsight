@@ -22,7 +22,7 @@ import { dataRoot } from './theater/gaps.mjs'
 import { activeAlerts, watchDir } from './theater/watchLib.mjs'
 import { matchHash, qualityAsk } from './theater/qualityLib.mjs'
 import { slotGate } from './theater/slotLib.mjs'
-import { lentPorts, loadRig, openTunnel, PORTS_ENV, RIG_ENV, RIG_REFUSED, rigNameOf, rigPlan, wsUrlAt } from './theater/rigLib.mjs'
+import { lentPorts, loadRig, openTunnel, PORTS_ENV, RIG_ENV, RIG_REFUSED, rigInstallTarget, rigNameOf, rigPlan, wsUrlAt } from './theater/rigLib.mjs'
 import { rigClose, rigInstall, rigLaunch } from './theater/rigMoves.mjs'
 import { KEY_READ_JS, KEY_WATCH_JS, keyProblem } from './theater/clickLib.mjs'
 import { exportStall, RENDER_STALL_S } from './theater/exportStall.mjs'
@@ -31,6 +31,8 @@ import { idWordsOf, listsFor, resolveId } from './theater/idLib.mjs'
 import { appPhrase, appWords, argWord, launchArgs, launchData, makeHome, openAppsLine } from './theater/launchLib.mjs'
 import { appsOf, readProcesses } from './theater/procs.mjs'
 import { hooksCheckJs, missingHookLine, ON_THREAD_JS, onThreadLine } from './theater/hooksLib.mjs'
+import { clipPlan, eventAtOf, eventFrame, nowAtOf } from './theater/clipLib.mjs'
+import { KEEP_ENV, withLookKept } from './theater/keepLook.mjs'
 import { applyJs, BACKUP, backupFile, openSettings, restoreDiff, restoreJs, restoreLine, restoreSource, SETTINGS_JS, settingsGate, settingsLine, settingsProblems } from './theater/defaultsLib.mjs'
 import { LINKS_EXPR, SLOW_FIRST_DRAW_MS, firstDrawLine, GEN_LINK_EXPR, genLinkLine, PROGRAM_LINK_EXPR, programLinkLine, lateNote as lateNoteOf, soundNote as soundNoteOf } from './theater/notes.mjs'
 import { validatePriority, priorityConstant, priorityClassName, descendantPids, priorityReportLine, parsePidPpidNameRows, findHostPid, isBusy } from './priorityLib.mjs'
@@ -52,6 +54,8 @@ const from = flag('from', null)
 const speedOpt = flag('speed', null)
 const mp4 = flag('mp4', null)
 const secondsOpt = flag('seconds', '7')
+// record: stop once the film reaches this doc time (clip's film span), the seconds being the wall bound.
+const untilOpt = flag('until', null)
 const followOpt = flag('follow', null)
 const viewOpt = flag('view', null)
 const atOpt = flag('at', null)
@@ -165,7 +169,7 @@ async function needPlayer() {
 // pauses and writes frames.txt/frames.json (each frame's doc time) and, with --mp4, the mp4.
 // `dropBefore`: frames that arrive before `startMotion` resolves are not kept (a motion that moves
 // the camera and the frame at once: what came before it is the old view).
-async function recordFrames(dir, secs, startMotion, { dropBefore = false, keepFrom = null } = {}) {
+async function recordFrames(dir, secs, startMotion, { dropBefore = false, keepFrom = null, untilFilm = null } = {}) {
   fs.mkdirSync(dir, { recursive: true })
   for (const f of fs.readdirSync(dir)) if (/^c-\d+\.jpg$/.test(f)) fs.unlinkSync(path.join(dir, f))
   // The match view keeps its speed until the match is closed: a recording's speed is put back
@@ -201,11 +205,15 @@ async function recordFrames(dir, secs, startMotion, { dropBefore = false, keepFr
   }
   // `secs` may be a function, read once the motion has started (a length known only once the
   // motion is under way).
-  const until = Date.now() + Number(typeof secs === 'function' ? secs() : secs) * 1000
-  while (Date.now() < until) {
+  const wallSecs = Number(typeof secs === 'function' ? secs() : secs)
+  const until = Date.now() + wallSecs * 1000
+  // `untilFilm`: the film time the recording ends at (clip's span); the wall seconds only bound it.
+  const reached = () => untilFilm !== null && clock.length && clock[clock.length - 1][1] >= untilFilm
+  while (Date.now() < until && !reached()) {
     await sample()
     await new Promise((r) => setTimeout(r, 100))
   }
+  if (untilFilm !== null && !reached()) console.log(`WARN the film did not reach ${untilFilm.toFixed(2)} s within ${wallSecs.toFixed(0)} wall s (it stalled or ran slow)`)
   await evaluate('window.__it3dPlayer.play(false)')
   await sample()
   await send('Page.stopScreencast')
@@ -374,9 +382,10 @@ function sheet(dir, out, first = 0, step = 0, at = null) {
   if (r.status !== 0) fail(2, `ffmpeg exit ${r.status}`)
   console.log(`sheet ${out}: frames ${files.length}, first ${first}, step ${step}; each tile is labeled frame, game time${at !== null ? ', time from the event' : ''}`)
   if (at !== null && times) {
-    let best = 0
-    for (let i = 1; i < times.length; i++) if (Math.abs(times[i] - at) < Math.abs(times[best] - at)) best = i
-    console.log(`the event (${at.toFixed(2)} s) is frame ${files[best]} (${times[best].toFixed(2)} s)`)
+    // The frame nearest the event, or plainly outside the frames (exit 2: the recording missed it).
+    const ev = eventFrame(times, files, at)
+    console.log(ev.line)
+    if (!ev.inside) process.exit(2)
   }
 }
 
@@ -438,6 +447,15 @@ function sheet(dir, out, first = 0, step = 0, at = null) {
       child.on('close', (code) => resolve(code ?? 1))
     }) }))
   }
+  // compare changes the look for its picture (the comparison settings: the player's own at 1080p and
+  // the reference's fov): it runs as a child, and what it changed is put back here, in a finally
+  // (keepLook.mjs: the settings mode, the stored settings, every layer, read back in one line).
+  if (entry.name === 'compare' && !listOpt && !process.env[KEEP_ENV]) {
+    process.exit(await withLookKept({ name: entry.name, port, repoRoot: path.resolve(here, '..'), run: () => new Promise((resolve) => {
+      const child = spawn(process.execPath, [fileURLToPath(import.meta.url), ...process.argv.slice(2)], { windowsHide: true, stdio: 'inherit', env: { ...process.env, [KEEP_ENV]: '1' } })
+      child.on('close', (code) => resolve(code ?? 1))
+    }) }))
+  }
   // `links --brief` passes (clip's last step): its lateNote prints the NOT CHECKED line there instead.
   if (onThreadLine(entry.name, true, briefOpt)) {
     const tc = createCdp({ port, page: pageOpt, cmd: 'state', rest: [] })
@@ -465,10 +483,11 @@ function sheet(dir, out, first = 0, step = 0, at = null) {
   if (rigT && ['close', 'launch', 'install'].includes(entry.name)) {
     const forceOpt = rest.includes('--force')
     const o = { rig: rigT, toolPath: fileURLToPath(import.meta.url), repoRoot: path.resolve(here, '..'), match: matchOpt, quality: qualityWords() }
-    const ei = rest.indexOf('--exe')
-    const exeOpt = ei >= 0 ? rest[ei + 1] ?? null : null
-    const refOpt = rest.find((w, i) => !w.startsWith('--') && (ei < 0 || i !== ei + 1)) ?? null
-    process.exit(entry.name === 'close' ? await rigClose({ ...o, force: forceOpt }) : entry.name === 'launch' ? await rigLaunch(o) : await rigInstall({ ...o, exe: exeOpt ? path.resolve(exeOpt) : null, ref: refOpt }))
+    // install <exe>, install --exe <exe> and install <ref> read the same whichever way the rig was
+    // named (--rig or $env:THEATER_RIG): a positional word that names a file is the exe (rigLib.mjs).
+    const target = entry.name === 'install' ? rigInstallTarget(rest) : {}
+    if (target.error) fail(1, target.error)
+    process.exit(entry.name === 'close' ? await rigClose({ ...o, force: forceOpt }) : entry.name === 'launch' ? await rigLaunch(o) : await rigInstall({ ...o, exe: target.exe, ref: target.ref }))
   }
 }
 if (cmd === 'sheet') {
@@ -494,7 +513,7 @@ if (cmd === 'diag') {
 if (cmd === 'clip') {
   // open, event, record (with its mp4), sheet: each step this script's own command, stopping at the first failure.
   const [matchId, eventId, out] = rest
-  if (!matchId || !eventId || !out) fail(1, 'clip <matchId> <eventId> <outDir> [--seconds 7] [--speed 0.5]')
+  if (!matchId || !eventId || !out) fail(1, 'clip <matchId> <eventId> <outDir> [--seconds 7] [--speed 0.5] [--follow <gamertag>] [--view <1st|3rd|...>]; --seconds counts FILM seconds from the lead frame (about 2 s before the event)')
   const dir = path.resolve(out)
   const step = (...a) => {
     const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), ...a, '--port', String(port), '--server', server], { windowsHide: true, encoding: 'utf8' })
@@ -511,7 +530,12 @@ if (cmd === 'clip') {
   if (followOpt) console.log(step('follow', followOpt))
   if (viewOpt) console.log(step('view', viewOpt))
   const at = /event at ([\d.]+) s/.exec(reached)?.[1]
-  console.log(step('record', dir, secondsOpt, '--speed', speedOpt ?? '0.5', '--mp4', `${dir}.mp4`))
+  // --seconds is film seconds from the lead frame (clipLib.mjs): the recording stops when the film
+  // reaches the span's end, with the wall time (film / speed) as its bound.
+  const plan = clipPlan({ seconds: secondsOpt, speed: speedOpt ?? '0.5', startAt: nowAtOf(reached), eventAt: eventAtOf(reached) })
+  if (plan.error) fail(1, `clip: ${plan.error}`)
+  console.log(plan.line)
+  console.log(step('record', dir, plan.bound.toFixed(1), '--until', plan.endAt.toFixed(3), '--speed', speedOpt ?? '0.5', '--mp4', `${dir}.mp4`))
   const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), 'sheet', dir, `${dir}-sheet.jpg`, ...(at ? ['--at', at] : [])], { windowsHide: true, encoding: 'utf8' })
   if (r.status !== 0) fail(r.status ?? 1, `sheet: ${(r.stdout ?? '').trim().split('\n').pop()}`)
   console.log((r.stdout ?? '').trim())
@@ -551,6 +575,7 @@ if (cmd === 'compare') {
   const { ref, outDir, key } = plan
   if (!ref.ours) fail(2, `${key ? `"${key}"` : 'this reference'} has no "ours" moment yet (add one to docs/references.json, or pass --match/--at)`)
   if (ref.unsure) console.log(`NOTE "${key}"'s ours moment is marked unsure — check it still lands on the right frame`)
+  console.log(lib.momentLine(plan))
   fs.mkdirSync(outDir, { recursive: true })
 
   // Reach the moment the way `clip` and `seek` do: open, then follow/view, then seek. Never a hand wait.
@@ -2066,11 +2091,12 @@ switch (cmd) {
   }
   case 'record': {
     const [dir, secs = '4'] = rest
-    if (!dir) fail(1, 'record <dir> <seconds> [--from <docSeconds>] [--speed <x>] [--mp4 <out.mp4>]')
+    if (!dir) fail(1, 'record <dir> <seconds> [--from <docSeconds>] [--until <docSeconds>] [--speed <x>] [--mp4 <out.mp4>]')
+    if (untilOpt !== null && !Number.isFinite(Number(untilOpt))) fail(1, '--until takes a doc time in seconds')
     await needPlayer()
     await evaluate('window.__it3dPlayer.play(false)')
     if (from !== null) await evaluate(`window.__it3dPlayer.seek(${Number(from)})`)
-    await recordFrames(dir, secs, async () => { await evaluate('window.__it3dPlayer.play(true)') })
+    await recordFrames(dir, secs, async () => { await evaluate('window.__it3dPlayer.play(true)') }, { untilFilm: untilOpt === null ? null : Number(untilOpt) })
     done()
   }
   case 'intro': {

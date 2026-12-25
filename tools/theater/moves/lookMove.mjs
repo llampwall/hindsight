@@ -14,9 +14,9 @@ import { cropTargetOf, hudViewReason, shootCrop } from '../cropLib.mjs'
 import { extensionsOf } from '../extend.mjs'
 import { clearShots, markedPath, notEvidenceLine, writeMarked } from '../markLib.mjs'
 import { aliveRowsJs, drillPlayers, liveMoment, resolvePlayerOnPage } from '../playersLib.mjs'
-import { calloutLookPoints, eventLandingFrame, findCallout, guaranteeLine, isSeveral, landingLine, ledgerIdsOf, LOOK_AREA_SHARE, LOOK_LEVEL_DISTS, LOOK_SEVERAL_SAFE, parseLensLadder, parseLookAt, parseLookSubject, placeNames, resolveLookSubject, steepReason, subjectKindsLacking, verdictLines } from '../../lookLib.mjs'
+import { calloutLookPoints, eventLandingFrame, findCallout, guaranteeLine, isSeveral, landingLine, ledgerIdsOf, LOOK_AREA_SHARE, LOOK_LEVEL_DISTS, LOOK_SEVERAL_SAFE, objectLines, parseLensLadder, parseLookAt, parseLookSubject, placeNames, resolveLookSubject, steepReason, subjectKindsLacking, verdictLines } from '../../lookLib.mjs'
 
-const USAGE = 'look <subject> [--at <s|mm:ss|ledger id>] [--from side|above|behind|front|x,y,z] [--dist <u>] [--lens <n>mm|<n>deg[,...]] [--shooter] [--out <file.jpg>] [--dead-ok] | look --places'
+const USAGE = 'look <subject> [--at <s|mm:ss|ledger id>] [--from side|above|behind|front|x,y,z] [--dist <u>] [--lens <n>mm|<n>deg[,...]] [--shooter] [--out <file.jpg>] [--dead-ok] | look --places | look --objects'
 /** The 3D view's own rect (the largest canvas), CSS px; null when there is none. */
 const VIEW_RECT_JS = `(() => { const c = [...document.querySelectorAll('canvas')].sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0]; if (!c) return null; const r = c.getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height } })()`
 
@@ -95,6 +95,19 @@ export async function runLookMove(ctx, argv) {
     zones.forEach((z, i) => console.log(`${names[i]}${z.fr ? ` (${z.fr})` : ''}: floor ${Number(z.zBottom).toFixed(2)} to ${Number(z.zTop).toFixed(2)}, ${z.polygon?.length ?? 0} corners`))
     console.log(`${zones.length} places on ${matchId}'s map (look place:<name>)`)
     return 0
+  }
+  // `look --objects`: the placed objects the page offers (`__it3dPlayer.lookObjects`), the subjects `object:` takes.
+  if (take(words, 'objects', true)) {
+    const cdp = createCdp({ port: ctx.port, page: ctx.page, cmd: 'look', rest: argv })
+    await cdp.connect()
+    const matchId = await cdp.evaluate('window.__it3dState?.matchId ?? null')
+    if (!matchId) fail(2, 'no match open')
+    const rows = await cdp.evaluate('typeof window.__it3dPlayer?.lookObjects === "function" ? window.__it3dPlayer.lookObjects() : null')
+    cdp.close()
+    if (rows === null) fail(6, 'this build has no __it3dPlayer.lookObjects; package a current build')
+    const { lines, code } = objectLines(rows, matchId)
+    for (const l of lines) console.log(l)
+    return code
   }
   let parsed
   try { parsed = parseLookSubject(words.join(' ')) } catch (e) { fail(1, `${USAGE}: ${e.message}`) }
@@ -369,6 +382,11 @@ async function areaSteps(ctx, at) {
     steps.push([`place (${names.length} listed)`, { code: framed ? 0 : 7, last: framed ? `framed ${framed}${why.length ? ` (after ${why.length} that did not)` : ''}` : `none of ${tried.length} framed: ${why.join('; ')}` }])
   }
   steps.push(['capture:0', zeroOr(await ctx.tool(['look', 'capture:0', '--at', at], { timeoutMs: 40000 }), /no objectives/)])
+  // `look --objects` lists what `object:` names (an arena map has weapon pads), and its first listed subject frames.
+  const objs = await ctx.tool(['look', '--objects'], { timeoutMs: 30000 })
+  const firstObj = objs.code === 0 ? /^(object:\S+)/m.exec(objs.out ?? '')?.[1] ?? null : null
+  if (!firstObj) steps.push(['objects', { code: objs.code || 7, last: `look --objects: ${objs.last}` }])
+  else steps.push([`objects (${firstObj} of ${/^(\d+) objects/m.exec(objs.out ?? '')?.[1] ?? '?'} listed)`, await ctx.tool(['look', firstObj, '--at', at], { timeoutMs: 40000 })])
   for (const more of extensionsOf('drill.look.steps')) steps.push(...(await more(ctx, at, { zeroOr })))
   return steps
 }
