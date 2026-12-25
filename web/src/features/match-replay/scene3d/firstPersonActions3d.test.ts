@@ -455,6 +455,23 @@ describe('a draw gives way at its frame events (the CTF flag, jmad 34bf179a)', (
     expect(read(flag(true), at(126, { crouches })).base?.name).toBe('ready_initial')
     expect(read(flag(true), at(129, { crouches })).base?.name).toBe('crouch')
   })
+  it('crossfades the cut draw out over its own exit fade while the sprint comes in', () => {
+    // The take at 100, a sprint from 128 (after allow_sprint_interrupt at 125): cut at 128.
+    const sprints = [{ t0: 128, t1: 200 }]
+    const before = read(flag(true), at(127, { sprints }))
+    expect(before.base?.name).toBe('ready_initial')
+    expect(before.outgoing).toBeNull()
+    const cut = read(flag(true), at(128, { sprints }))
+    expect(cut.base?.name).toBe('sprint_loop')
+    expect(cut.outgoing?.name).toBe('ready_initial')
+    expect(cut.outgoingTime).toBeCloseTo(28 / 30)
+    expect(cut.outgoingWeight).toBeCloseTo(1)
+    const mid = read(flag(true), at(129, { sprints }))
+    expect(mid.outgoingTime).toBeCloseTo(29 / 30)
+    expect(mid.outgoingWeight).toBeCloseTo(2 / 3)
+    // 0.1 s (3 frames at 30) after the cut the draw is gone.
+    expect(read(flag(true), at(131, { sprints })).outgoing).toBeNull()
+  })
   it('does not come back once cut', () => {
     expect(read(flag(true), at(140, { sprints: [{ t0: 105, t1: 130 }] })).base?.name).not.toBe('ready_initial')
   })

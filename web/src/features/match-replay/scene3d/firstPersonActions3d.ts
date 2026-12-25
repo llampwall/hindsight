@@ -74,11 +74,20 @@ export interface FirstPersonPose {
   moveSide: FirstPersonClip | null
   moveSideTime: number
   moveSideWeight: number
+  /**
+   * A one-shot clip that was just cut (a draw giving way at its frame events, `givesWayAt`), fading
+   * out over the draw's own exit fade while what cut it plays: everything else on the rig (base,
+   * idle) is weighted by `1 - outgoingWeight`, so the cut crossfades instead of popping.
+   */
+  outgoing: FirstPersonClip | null
+  outgoingTime: number
+  outgoingWeight: number
 }
 
 export function newFirstPersonPose(): FirstPersonPose {
   return { base: null, baseTime: 0, baseWeight: 0, fire: null, fireTime: 0, fireWeight: 0,
-    move: null, moveTime: 0, moveWeight: 0, moveSide: null, moveSideTime: 0, moveSideWeight: 0 }
+    move: null, moveTime: 0, moveWeight: 0, moveSide: null, moveSideTime: 0, moveSideWeight: 0,
+    outgoing: null, outgoingTime: 0, outgoingWeight: 0 }
 }
 
 /** lastAtOrBefore: the last entry of `list` at or before `frame`, or -Infinity if none. */
@@ -472,6 +481,9 @@ export function firstPersonPose(rig: FirstPersonRig, e: FirstPersonFrameEvents, 
   pose.moveSide = null
   pose.moveSideTime = 0
   pose.moveSideWeight = 0
+  pose.outgoing = null
+  pose.outgoingTime = 0
+  pose.outgoingWeight = 0
   if (e.fps <= 0) return pose
   // A shot or reload from before the last weapon change belongs to the holstered weapon:
   // it doesn't play on the rig of the one that's arriving.
@@ -518,11 +530,21 @@ export function firstPersonPose(rig: FirstPersonRig, e: FirstPersonFrameEvents, 
     const clip = phase.phase === 'ready' ? clips.switchReady : clips.putAway
     // The draw gives way to a sprint or an action at the game's own frames (its frame events),
     // and does not come back once cut.
-    const cut = clip && phase.phase === 'ready' && e.frame >= givesWayAt(clip, e.frame - phase.time * e.fps, e)
-    if (clip && phase.time < clip.durationSeconds && !cut) {
+    const cutAt = clip && phase.phase === 'ready' ? givesWayAt(clip, e.frame - phase.time * e.fps, e) : Infinity
+    if (clip && phase.time < clip.durationSeconds && e.frame < cutAt) {
       pose.base = clip
       pose.baseTime = phase.time
       pose.baseWeight = phase.weight
+    } else if (clip && phase.time < clip.durationSeconds) {
+      // Cut: the draw fades out as at its own end (WEAPON_CHANGE_FADE), from the cut frame, while
+      // what cut it comes in. The graph's own blend time for this transition is not decoded (the
+      // jmad's transition and blend blocks have no reader), so this is the viewer's draw fade.
+      const fade = 1 - (e.frame - cutAt) / (WEAPON_CHANGE_FADE * e.fps)
+      if (fade > 0) {
+        pose.outgoing = clip
+        pose.outgoingTime = phase.time
+        pose.outgoingWeight = phase.weight * fade
+      }
     }
   }
   // Throwing the object in hand (the flag's juggle): released on the change's frame.

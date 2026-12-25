@@ -664,9 +664,14 @@ export class FirstPersonArms3d {
     const fireWeight = fire ? pose.fireWeight : 0
     const fireReplaces = !!fire && !pose.fire?.overlay && pose.fire?.type !== 'overlay' && pose.fire?.type !== 'replacement'
     const baseWeight = base ? pose.baseWeight * (fireReplaces ? 1 - fireWeight : 1) : 0
+    // A clip just cut (a draw giving way, `FirstPersonPose.outgoing`) fades out under everything else.
+    const outgoing = pose.outgoing && pose.outgoing !== pose.base && pose.outgoing !== pose.fire ? entry.actions.get(pose.outgoing.name) : null
+    const outgoingWeight = outgoing ? pose.outgoingWeight * (fireReplaces ? 1 - fireWeight : 1) : 0
+    const rest = outgoing ? 1 - pose.outgoingWeight : 1
     idle.time = clipTime(entry.clip, events.frame, events.fps)
-    idle.weight = (pose.base?.type === 'replacement' || pose.base?.type === 'overlay' || pose.base?.overlay ? 1 : 1 - baseWeight) * (fireReplaces ? 1 - fireWeight : 1)
-    if (base) { base.time = pose.baseTime; base.weight = baseWeight }
+    idle.weight = (pose.base?.type === 'replacement' || pose.base?.type === 'overlay' || pose.base?.overlay ? 1 : 1 - baseWeight) * (fireReplaces ? 1 - fireWeight : 1) * rest
+    if (base) { base.time = pose.baseTime; base.weight = baseWeight * rest }
+    if (outgoing) { outgoing.time = pose.outgoingTime; outgoing.weight = outgoingWeight }
     if (fire) { fire.time = pose.fireTime; fire.weight = fireWeight }
     // The walk/run sway, additive (an overlay clip), on top of whatever the rig plays. The
     // front/back variant and the strafe variant on the move's side both play concurrently, each
