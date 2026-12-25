@@ -435,7 +435,7 @@ export const EN_TEXT = {
   textureQualityStandard: 'Standard',
   textureQualityHigh: 'High',
   textureQualityHighHint:
-    'Uses about 4x graphics memory and builds a larger map file the first time.',
+    'Sharper map textures. About 1.5 GB more graphics memory, and a larger map file.',
   buildStage: {
     geometry: 'Reading the map geometry',
     lighting: 'Reading the lighting',
