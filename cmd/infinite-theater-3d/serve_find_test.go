@@ -4,11 +4,15 @@ package main
 
 import (
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/llampwall/infinite-theater-3d/internal/store"
 )
@@ -112,5 +116,105 @@ func TestFindAcrossMatches(t *testing.T) {
 	after := findIndex.summary(root, "aaa1")
 	if len(before.Weapons) != 2 || len(after.Weapons) != 1 || after.Weapons[0].Key != "hinf_s7_sniper" {
 		t.Fatalf("cache: before %+v after %+v", before.Weapons, after.Weapons)
+	}
+}
+
+// findGet asks the handler and decodes its answer.
+func findGet(t *testing.T, h serverHandlers, q string) findResponse {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	h.handleFind(rec, httptest.NewRequest("GET", "/api/find"+q, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("%s: HTTP %d %s", q, rec.Code, rec.Body.String())
+	}
+	var out findResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("%s: %v", q, err)
+	}
+	return out
+}
+
+// TestFindOneIDBuildsOneSummary — with several copied matches and no summary cached, a find that
+// names one id derives that match's summary alone, and its row still carries the whole summary.
+func TestFindOneIDBuildsOneSummary(t *testing.T) {
+	root := newFakeStore(t)
+	for _, id := range []string{"c0c1", "c0c2", "c0c3"} {
+		findFixture(t, root, id, "Live Fire", []string{"hinf_br75"})
+	}
+	var mu sync.Mutex
+	var built []string
+	findSummaryBuilt = func(id string) { mu.Lock(); built = append(built, id); mu.Unlock() }
+	t.Cleanup(func() { findSummaryBuilt = nil })
+
+	h := serverHandlers{root: root}
+	out := findGet(t, h, "?id=C0C2&limit=1")
+	if len(out.Matches) != 1 || out.Matches[0].MatchID != "c0c2" || out.Matches[0].Summary == nil || len(out.Matches[0].Summary.Players) != 8 {
+		t.Fatalf("by id = %+v", out)
+	}
+	if out.Scanned != 1 {
+		t.Fatalf("scanned %d matches, want 1", out.Scanned)
+	}
+	mu.Lock()
+	got := slices.Clone(built)
+	mu.Unlock()
+	if len(got) != 1 || got[0] != "c0c2" {
+		t.Fatalf("summaries built = %v, want [c0c2]", got)
+	}
+	// Asked again, the cached summary answers: nothing is built.
+	findGet(t, h, "?id=c0c2&limit=1")
+	// A name that is no copied match answers none, and builds nothing.
+	if out := findGet(t, h, "?id=ffff9&limit=1"); len(out.Matches) != 0 {
+		t.Fatalf("unknown id = %+v", out)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(built) != 1 {
+		t.Fatalf("summaries built after repeat and unknown = %v, want [c0c2]", built)
+	}
+}
+
+// TestFindOneIDNotBehindFullFind — while a find over every match is stuck deriving another
+// match's summary, a find that names one id still answers.
+func TestFindOneIDNotBehindFullFind(t *testing.T) {
+	root := newFakeStore(t)
+	findFixture(t, root, "d0d1", "Live Fire", []string{"hinf_br75"})
+	findFixture(t, root, "d0d2", "Recharge", []string{"hinf_bandit"})
+	entered, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	findSummaryBuilt = func(id string) {
+		if id == "d0d2" {
+			once.Do(func() { close(entered) })
+			<-release
+		}
+	}
+	h := serverHandlers{root: root}
+	fullDone := make(chan struct{})
+	go func() {
+		defer close(fullDone)
+		rec := httptest.NewRecorder()
+		h.handleFind(rec, httptest.NewRequest("GET", "/api/find?limit=500", nil))
+	}()
+	t.Cleanup(func() {
+		close(release)
+		<-fullDone
+		findSummaryBuilt = nil
+	})
+	<-entered // the full find now holds d0d2's summary build
+
+	answered := make(chan findResponse, 1)
+	go func() {
+		rec := httptest.NewRecorder()
+		h.handleFind(rec, httptest.NewRequest("GET", "/api/find?id=d0d1&limit=1", nil))
+		var out findResponse
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		answered <- out
+	}()
+	select {
+	case out := <-answered:
+		if len(out.Matches) != 1 || out.Matches[0].MatchID != "d0d1" || out.Matches[0].Summary == nil {
+			t.Fatalf("by id while a full find runs = %+v", out)
+		}
+	case <-time.After(30 * time.Second): // a bound on a hang, not a wait the answer needs
+		t.Fatal("the one-id find waited behind the full find")
 	}
 }
