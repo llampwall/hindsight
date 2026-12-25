@@ -156,8 +156,13 @@ type GrapheAnimation struct {
 	// LOCAL-CHANGE (infinite-theater-3d): Surcouches are the sets' overlays (set record +0x1c), level
 	// 4 being the overlay's label (animations_modes.go litSurcouches).
 	Surcouches []EntreeMode
+	// LOCAL-CHANGE (infinite-theater-3d): the mode tree's `ik set` per node, and the graph's IK
+	// points and sets (animations_ik.go).
+	NoeudsIK []NoeudIK
+	PointsIK []PointIK
+	JeuxIK   []JeuIK
 
-	rotationsPartagees    [][4]float64
+	rotationsPartagees   [][4]float64
 	translationsPartagees [][3]float64
 	echellesPartagees     []float64
 	membres               map[[2]int]membreRessource
@@ -177,7 +182,8 @@ func LitGrapheAnimation(id uint32, tag []byte) (*GrapheAnimation, error) {
 		return nil, fmt.Errorf("%w : %08x : %w", ErrGrapheIllisible, id, err)
 	}
 	g := &GrapheAnimation{ID: id}
-	etapes := []func(*navigateurTag, int) error{g.litHeritage, g.litOs, g.litAnimations, g.litPartagees, g.litMembres, g.litModes, g.litEffectRefs}
+	// LOCAL-CHANGE (infinite-theater-3d): litIK, the IK points and sets (animations_ik.go).
+	etapes := []func(*navigateurTag, int) error{g.litHeritage, g.litOs, g.litAnimations, g.litPartagees, g.litMembres, g.litModes, g.litEffectRefs, g.litIK}
 	for _, f := range etapes {
 		if err := f(n, r); err != nil {
 			return nil, fmt.Errorf("%w : %08x : %w", ErrGrapheIllisible, id, err)

@@ -4,13 +4,28 @@ import { describe, expect, it } from 'vitest'
 import { TAG_HEIGHT } from './body3d'
 import { lookBodyPoints, type LookProbe, type LookVec3 } from './cameraLook3d'
 import {
-  followUp, followUpReasons, lensReason, LOOK_PLATE_MAX_DIST, lookPathFrames, lookPlateAnchor, otherBodies, pathOf, twoShotOf,
+  followUp, followUpReasons, lensReason, LOOK_PLATE_MAX_DIST, lookObjectRows, lookPathFrames, lookPlateAnchor, otherBodies, pathOf, twoShotOf,
 } from './lookSubjects3d'
 
 const view = { width: 1600, height: 900, vfov: 60, aspect: 16 / 9 }
 const clear = (_c: LookVec3, _t: LookVec3, points: readonly LookVec3[]): LookProbe => ({ blocked: points.map(() => null), floorDrop: 1, inside: false, nearCover: 0 })
 
 describe('lookSubjects3d', () => {
+  it('lists the objects look can name, with the indexes object:<kind>#<n> resolves and what a pad holds', () => {
+    const rows = lookObjectRows({
+      // The first pad has no z: look leaves it out, so the second pad is weaponPad#0.
+      weaponPads: [{ x: 0, y: 0, weapon: 'w0' }, { x: 1, y: 2, z: 3, weapon: 'w1' }, { x: 4, y: 5, z: 6, weapon: 'w2' }, { x: 7, y: 8, z: 9 }],
+      mapWeaponPads: { pads: [{ pad: 1, forward: [0, 1, 0] }] },
+      weaponLabels: { w1: { key: 'hinf_br75', en: 'BR75' }, w2: { en: 'Sniper' } },
+    })
+    expect(rows).toEqual([
+      { kind: 'weaponPad', index: 0, pos: [1, 2, 3], heading: 90, holds: 'hinf_br75' },
+      { kind: 'weaponPad', index: 1, pos: [4, 5, 6], heading: null, holds: 'Sniper' },
+      { kind: 'weaponPad', index: 2, pos: [7, 8, 9], heading: null },
+    ])
+    expect(lookObjectRows({})).toEqual([])
+  })
+
   it('puts the plate anchor TAG_HEIGHT above the drawn feet', () => {
     expect(lookPlateAnchor([1, 2, 3])).toEqual([1, 2, 3 + TAG_HEIGHT])
     expect(lookPlateAnchor([1, 2, 3], 0.2)).toEqual([1, 2, 3 + TAG_HEIGHT - 0.2])

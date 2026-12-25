@@ -9,6 +9,7 @@ import { type LevelLensFlareData, LevelLensFlares3d, parseLevelLensFlares, parti
 import { EffectFiles, meshAxisRule, modeOf, ParticlePools, type Pool } from './particleDraw3d'
 import { billHalfOf, effectDebugArmed, effectDebugTarget, registerEffectDebug, systemRow, type EffectDebugSystem } from './effectDebug3d'
 import { haloOf, materialFacts, meshFacts, particleRows, r4, type LevelDrawPath } from './levelEffectDebug3d'
+import { FrameGroundProbe } from './groundProbe3d'
 import { prt3GpuCount, prt3GpuOff, prt3GpuReasons } from './prt3Gpu3d'
 import { Prt3GpuPools, type Prt3GpuPool } from './prt3GpuPool3d'
 import { GeneratorPools, genSeed } from './particleGenerators3d'
@@ -33,6 +34,7 @@ import {
   IN_SCALE_A,
   IN_SCALE_B,
   SHAPE_CUBE,
+  SHAPE_DEBRIS,
   SYSTEM_WORLD_ORIENTATION,
   propertyAt,
   simulateSystem,
@@ -931,6 +933,8 @@ export class LevelEffects3dLayer implements ActionLayer3d {
   private volumes: { placement: number; mesh: LightVolumeMesh; delay: number; duration: number }[] = []
   /** Per placement, the rotation from the map's axes into its frame (`worldToEmitter`), built with the anchors. */
   private toEmitter: number[][] | null = null
+  /** The map's ground under emission shape 6's particles (`FrameGroundProbe`), made at its first cast. */
+  private probe: FrameGroundProbe | null = null
   /** Per placement of a sequential effect (`sequentialEvents`), its walk through the events (`eventStartsAt`). */
   private readonly clocks = new Map<number, EventClock>()
   /** Per drawn pool, the radius that holds its system's particles (`systemReach`), measured once. */
@@ -1520,11 +1524,13 @@ export class LevelEffects3dLayer implements ActionLayer3d {
           if (turn === undefined) this.turns.set(s, (turn = emitterTurn(s)))
           const local = turn ? emitterFrame(base, turn, this.emitterLocal) : null
           const toFrame = local ? worldToEmitter(local, this.toFrame) : ownAnchors ? worldToEmitter(base, this.markerToFrame) : toEmitter[i]
-          simulateSystem(s, pAge, sysSeed, j, { scaleA: 1, scaleB: 1, cameraDistance: cameraInput(fx, distance, s), worldToEmitter: toFrame, colorOverrides: p.colorOverrides }, this.particles, sysOnce, gateStart)
+          const frame = local ? this.emitterWorld.multiplyMatrices(rootMatrix, local) : baseWorld
+          // Emission shape 6 in a world system drops onto the map under each particle (`groundSnap`, `FrameGroundProbe`).
+          const ground = s.emitter.shape === SHAPE_DEBRIS && s.coordinateSystem === 0 && this.ctx.ground ? (this.probe ??= new FrameGroundProbe(this.ctx.ground)).at(frame) : undefined
+          simulateSystem(s, pAge, sysSeed, j, { scaleA: 1, scaleB: 1, cameraDistance: cameraInput(fx, distance, s), worldToEmitter: toFrame, colorOverrides: p.colorOverrides, ground }, this.particles, sysOnce, gateStart)
           // A flag spawn's absence effect takes its flag's team ink, the rule the flag's own idle
           // effects use (`weaponIdleEffects3d`: particle color times the cloth's ink).
           if (ink) for (const q of this.particles) { q.r *= ink.r; q.g *= ink.g; q.b *= ink.b }
-          const frame = local ? this.emitterWorld.multiplyMatrices(rootMatrix, local) : baseWorld
           const from = pool.n
           for (const particle of this.particles) this.pools.write(pool, particle, frame, inverse)
           stats.particles += this.particles.length

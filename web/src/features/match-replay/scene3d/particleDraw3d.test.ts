@@ -10,6 +10,7 @@ import {
   cameraOffsetOf,
   cameraOffsetShift,
   depthFadeInscatterOf,
+  depthFadeRangeOf,
   PARTICLE_GAME_TIME,
   edgeFadeAt,
   edgeFadeOf,
@@ -330,6 +331,29 @@ describe('materialOf: the traced recipes (Library 0facd51)', () => {
     expect(m?.uniforms.uWaterDepth).toBe(sharedWaterSnapshot().uniforms.uWaterDepth)
     flame.render.constants = {}
     expect(materialOf(flame, files, 'facing')?.defines.COLOR_DEPTH_FADE).toBeUndefined()
+  })
+
+  it('fades the derived sprite shader 4391da18 by DepthFadeRange x sizeScale (the Frag sphere c9316f79, 41a9bb4d L693-L744)', () => {
+    const sphere = system('4391da18', 'sprite', 1)
+    sphere.render.blendMode = 9
+    sphere.render.textures = [tex('baseTexture')]
+    sphere.render.constants = { DepthFadeRange: [0.5], DepthFadeExponent: [1] }
+    sphere.render.appearance = 0x90
+    expect(materialOf(sphere, files, 'facing')?.defines.COLOR_DEPTH_FADE).toBeUndefined()
+    sphere.render.appearance = 0x94
+    sphere.sizeScale = 2
+    const m = materialOf(sphere, files, 'facing')
+    expect(m?.defines.COLOR_DEPTH_FADE).toBe('')
+    // The listing divides by DepthFadeRange x sizeScale; rank 9 binds ecInscatterScale 0: the color fades.
+    expect(m?.uniforms.uPlasmaFade.value.toArray()).toEqual([expect.closeTo(1, 6), 0, 1, 0])
+    expect(m?.uniforms.uWaterDepth).toBe(sharedWaterSnapshot().uniforms.uWaterDepth)
+    expect(depthFadeRangeOf('4391da18', { DepthFadeRange: [0.2] }, { sizeScale: 1, effectScale: 0.5 })).toBeCloseTo(0.1, 6)
+    // Every sprite-core listing divides by the same product (e478aa64 1e0b2286 L716); the plasma program keeps the bare range.
+    expect(depthFadeRangeOf('e478aa64', { DepthFadeRange: [0.8] }, { sizeScale: 2 })).toBeCloseTo(1.6, 6)
+    expect(depthFadeRangeOf('7094f70e', { DepthFadeRange: [0.8] }, { sizeScale: 2 })).toBeCloseTo(0.8, 6)
+    // DepthFadeAsVCoord forces its fade to 1, as e478aa64's.
+    sphere.render.constants = { DepthFadeRange: [0.5], DepthFadeAsVCoord: [1] }
+    expect(materialOf(sphere, files, 'facing')?.defines.COLOR_DEPTH_FADE).toBeUndefined()
   })
 
   it('fades the sprite program e478aa64 color by its DepthFadeRange (the Spike glow c862e267, 1e0b2286 L684-735)', () => {
@@ -1072,6 +1096,21 @@ describe('materialOf: the flow warp and frame blend (FLOW_BLEND, flowCores)', ()
     // A 116 library (no flowStrength): the plain flipbook.
     delete s.render.constants.flowStrength
     expect(materialOf(s, files, 'facing')!.defines.FLOW_BLEND).toBeUndefined()
+  })
+
+  it('turns on for the flow program (0461c4a7), its alpha the blended base through the flow-pushed reads', () => {
+    const files = { texture: () => new THREE.Texture() } as unknown as EffectFiles
+    // The charged Ravager burn's ground flames, f2a32055 (base fe7d996e, palette b9d0637a, flow 40f50de3).
+    const s = system('0461c4a7', 'flow', 0)
+    s.render.textures = [
+      { name: 'baseTexture', file: 'fx-fe7d996e.png', layers: 15, srgb: true, signed: false },
+      { name: 'paletteTexture', file: 'fx-b9d0637a.png', layers: 1, srgb: true, signed: false },
+      { name: 'oflowmap', file: 'fx-40f50de3.png', layers: 15, srgb: false, signed: true },
+    ]
+    s.render.constants = { baseTexture_texture_frameCount: [15], oflowmap_texture_frameCount: [15], flowStrength: [0.1], oflowmap_texture_transform: [1, 1, 0, 0] }
+    const m = materialOf(s, files, 'facing')!
+    expect(m.defines.FLOW_BLEND).toBe('')
+    expect((m.uniforms.uFlow.value as THREE.Vector4).toArray().map((v) => +v.toFixed(4))).toEqual([15, 0.1, 0, 1])
   })
 })
 

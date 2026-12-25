@@ -65,6 +65,9 @@ func (g *GrapheAnimation) litNiveau(n *navigateurTag, proprio, champ, niv int, c
 		return fmt.Errorf("mode level %d: %d bytes for %d records", niv, len(b), nb)
 	}
 	pas := len(b) / nb
+	// LOCAL-CHANGE (infinite-theater-3d): every level's record carries its `ik set` (i16 +6),
+	// kept per node (animations_ik.go).
+	g.noteIK(b, nb, pas, niv, chemin)
 	if niv == NiveauxModes-1 {
 		if pas < actionPasMin {
 			return fmt.Errorf("actions of %d bytes", pas)

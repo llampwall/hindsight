@@ -42,7 +42,7 @@ import {
   CURVE_TABLE_STEPS, EMITTER_INSIDE_SHAPE, EMITTER_OVERRIDE_DIRECTION, FN_CONSTANT, FN_IDENTITY, FN_MULTI_SPLINE, IN_CAMERA_DISTANCE, IN_EMISSION_TIME,
   IN_GAME_TIME, IN_PARTICLE_AGE, IN_PARTICLE_VELOCITY, IN_SCALE_A, IN_SCALE_B, IN_SYSTEM_AGE, IN_SYSTEM_RANDOM, MAX_LIVE_PER_SYSTEM, MAX_LOOKBACK_LOOPS,
   MAX_PER_SYSTEM, OVERRIDE_TEAM, PARTICLE_BW_POINT_SCALE, SHAPE_CUBE, SYSTEM_KILLED_WITH_EVENT, SYSTEM_LIVE_FOREVER, SYSTEM_NO_VELOCITY, curveAt, curveTable,
-  eventSeconds, movementDrag, movementRotationalDrag, particleBWPoint, seedOf3, unitHash, type CurveSegment, type EffectInputs, type IdleSystem, type LiveParticle, type ParticleFunction,
+  VELOCITY_FLOOR, eventSeconds, launchSpeed, movementDrag, movementRotationalDrag, particleBWPoint, seedOf3, unitHash, type CurveSegment, type EffectInputs, type IdleSystem, type LiveParticle, type ParticleFunction,
 } from './weaponIdleEffects3dModel'
 
 /** The property slots the port evaluates, in record order, with particleAt's fallback when absent. */
@@ -131,11 +131,16 @@ const SHAPE_GLOBE = 1
  * The exe's spawn (dispatcher 0x14099e27c, shape byte at emitter +0x19) sends it to 0x14110d560, a
  * point of the unit-vector table 0x143b5e6a0 times the radius (inside: times a random's root,
  * 0x1424bb0e2); GPU systems spawn on that same CPU path (the spawn compute d0c4797a only copies the
- * records). It packs as the globe with the emission direction kept.
+ * records). It packs as the globe with the emission direction kept. In a world-coordinate system the
+ * spawner then drops it onto the ground (particleAt's ground snap, a ray against the map): the vertex
+ * program has no map to cast against, so such a system keeps the CPU path (`debrisGround`).
  */
 const SHAPE_DEBRIS = 6
-/** Pack bits past the first six: 64 ring, 128 the ring keeps the emitter's direction, 256 lives forever, 512 translational offset. */
-const BIT_RING = 64, BIT_OVERRIDE_DIR = 128, BIT_FOREVER = 256, BIT_OFFSET = 512, BIT_GLOBE = 1024
+/**
+ * Pack bits past the first six: 64 ring, 128 the ring keeps the emitter's direction, 256 lives forever,
+ * 512 translational offset, 1024 globe, 2048 a velocity of exactly 0 spawns at VELOCITY_FLOOR (`launchSpeed`).
+ */
+const BIT_RING = 64, BIT_OVERRIDE_DIR = 128, BIT_FOREVER = 256, BIT_OFFSET = 512, BIT_GLOBE = 1024, BIT_SPEED_FLOOR = 2048
 /** A lifespan standing for "forever" on the GPU (finite, so float32 uniforms stay exact). */
 const FOREVER = 1e30
 /** System inputs that are the same in every loop (simulateSystem's `si`): a function of only these gives every loop the same count. */
@@ -241,6 +246,8 @@ export function prt3GpuReasons(s: IdleSystem, once: boolean): string[] {
   const mc = p.maxCount
   if (mc && !(mc.type === FN_CONSTANT && Math.max(mc.min, mc.ranged ? mc.max : mc.min) <= 0 && !mc.modifier)) out.push('maxCount')
   if (SHAPES_NOT_PORTED.has(e.shape)) out.push(`shape${e.shape}`)
+  // Shape 6 in a world-coordinate system snaps to the ground at spawn (a ray against the map, particleAt).
+  if (e.shape === SHAPE_DEBRIS && s.coordinateSystem === 0) out.push('debrisGround')
   if (e.accelerationStart && e.accelerationEnd && !(s.flags & SYSTEM_NO_VELOCITY)) out.push('selfAcceleration')
   // The physics movement's gravity and rotational drag run in particleAt only (gravityOffset,
   // movementRotationalDrag); the GPU step has the drag alone.
@@ -357,7 +364,8 @@ export function packPrt3(s: IdleSystem, rank: number): Prt3Pack {
   const bits = (killed ? 1 : 0) | (s.flags & SYSTEM_NO_VELOCITY ? 2 : 0) | (e.shape === SHAPE_CUBE ? 4 : 0) | (e.shape === 0 ? 8 : 0) |
     ((e.emitterFlags ?? 0) & EMITTER_INSIDE_SHAPE ? 16 : 0) | (ageRate ? 32 : 0) | (e.shape === SHAPE_RING ? BIT_RING : 0) |
     ((e.emitterFlags ?? 0) & EMITTER_OVERRIDE_DIRECTION || e.shape === SHAPE_DEBRIS ? BIT_OVERRIDE_DIR : 0) | (forever ? BIT_FOREVER : 0) | (offset ? BIT_OFFSET : 0) |
-    (e.shape === SHAPE_GLOBE || e.shape === SHAPE_DEBRIS ? BIT_GLOBE : 0)
+    (e.shape === SHAPE_GLOBE || e.shape === SHAPE_DEBRIS ? BIT_GLOBE : 0) |
+    (!(s.flags & SYSTEM_NO_VELOCITY) && launchSpeed(0, e.billboard) !== 0 ? BIT_SPEED_FLOOR : 0)
   const start = [...e.startingInterpolant] as [number, number, number]
   return {
     props, curves, rows: Math.max(1, rows.length), stops, d, loops, bits, longest: life,
@@ -576,7 +584,8 @@ export function prt3GpuMirror(pack: Prt3Pack, f: Prt3Frame, i: number, o: LivePa
   // Input 18 is 0.1 x the live speed, and the draw axis lies along the velocity (particleAt). With no
   // self-acceleration here, the velocity is the launch speed along the direction, damped by the
   // movement template's drag (particleAt: v0 e^(-drag age), travel v0 (1 - e^(-drag age)) / drag).
-  const vel = pack.bits & 2 ? 0 : v('velocity')
+  const vel0 = pack.bits & 2 ? 0 : v('velocity')
+  const vel = vel0 === 0 && pack.bits & BIT_SPEED_FLOOR ? VELOCITY_FLOOR : vel0
   const dk = pack.drag
   const travel = dk > 0 ? vel * (-Math.expm1(-dk * age) / dk) : vel * age
   speed = 0.1 * Math.abs(dk > 0 ? vel * Math.exp(-dk * age) : vel)
@@ -828,6 +837,7 @@ bool prt3Particle(int i) {
   }
   float ra = p3Rnd(201) * 6.283185307179586;
   float vel = (uP3Bits & 2) != 0 ? 0.0 : p3V(${PRT3_SLOT.velocity});
+  if (vel == 0.0 && (uP3Bits & ${BIT_SPEED_FLOOR}) != 0) vel = ${VELOCITY_FLOOR.toFixed(3)};
   float damp = uP3Drag > 0.0 ? exp(-uP3Drag * age) : 1.0;
   float travel = uP3Drag > 0.0 ? vel * (1.0 - damp) / uP3Drag : vel * age;
   p3Speed = 0.1 * abs(vel * damp);

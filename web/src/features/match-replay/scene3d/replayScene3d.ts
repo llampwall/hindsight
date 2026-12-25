@@ -103,7 +103,7 @@ import { withoutMaterials } from './hiddenMaterials3d'
 import { pickupHullMaterials } from './itemOutline3d'
 import { depthOnceState } from './depthOnce3d'
 import { buildDepthPrepass, DEPTH_PREPASS_NAME, type DepthPrepass } from './depthPrepass3d'
-import { flatDrawState, markStillUnder } from './flatDraw3d'
+import { dropUnfinished, flatDrawState, markStillUnder } from './flatDraw3d'
 import { glowMoves } from './glowAnimation3d'
 import { setLiveUploads } from './liveUpload3d'
 import { batchCulling, batchLayer, type LayerBatches } from './layerBatch3d'
@@ -2886,6 +2886,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     // frame's, already run.
     const recording = frameRecorder.active
     const renderAt = recording ? performance.now() : 0
+    dropUnfinished(this.renderer) // what a picture that threw left on three's stacks
     landShieldReadbacks()
     if (recording) frameRecorder.set(RECORD_READBACK, performance.now() - renderAt)
     // The depth pyramid's answer, read here too when `pyramidLand` asks (its own frame columns; `mapCullPyramid3d.land`).
@@ -4073,7 +4074,7 @@ export class ReplayScene3d implements Replay3DExportSource {
         const weaponModel = weaponKey ? this.playerWeapon(p.xuid, weaponKey, heldWeapon?.model ?? null) : null
         if (weaponModel && weaponKey && this.armory) void this.armory.paintWeapon(p.xuid, weaponKey, weaponModel)
         const weaponCoat = weaponModel && weaponKey ? (this.armory?.weaponCoat(p.xuid, weaponKey, weaponModel) ?? null) : null
-        showWeapon(a, heldWeapon, weaponModel, firstPerson ? viewGripOf(heldWeapon?.key ?? null) : null, weaponCoat, false, this.charms?.charmFor(p.xuid, weaponKey) ?? null)
+        showWeapon(a, heldWeapon, weaponModel, firstPerson ? viewGripOf(heldWeapon?.key ?? null) : null, weaponCoat, false, this.charms?.charmFor(p.xuid, weaponKey) ?? null, weaponKey ? this.weaponModels?.leftHandIk?.(weaponKey) ?? null : null, mix)
         showBodyFx(a, fx)
         this.showCarried(p.xuid, a, held.slot, atFrame, firstPerson, fx?.equip.camo ?? 0)
         if (fx && !firstPerson) this.post.outline.add(a.group, fx) // team outline: every visible player, self excepted in first person
@@ -4142,7 +4143,7 @@ export class ReplayScene3d implements Replay3DExportSource {
       const weaponModel = weaponKey ? this.playerWeapon(p.xuid, weaponKey, held?.model ?? null) : null
       if (weaponModel && weaponKey && this.armory) void this.armory.paintWeapon(p.xuid, weaponKey, weaponModel)
       const weaponCoat = weaponModel && weaponKey ? (this.armory?.weaponCoat(p.xuid, weaponKey, weaponModel) ?? null) : null
-      showWeapon(a, held, weaponModel, firstPerson && !rigVisible ? viewGripOf(held?.key ?? null) : null, weaponCoat, rigVisible, this.charms?.charmFor(p.xuid, weaponKey) ?? null)
+      showWeapon(a, held, weaponModel, firstPerson && !rigVisible ? viewGripOf(held?.key ?? null) : null, weaponCoat, rigVisible, this.charms?.charmFor(p.xuid, weaponKey) ?? null, weaponKey ? this.weaponModels?.leftHandIk?.(weaponKey) ?? null : null, pose.mix)
       showBodyFx(a, fx)
       this.showCarried(p.xuid, a, s?.slot ?? null, f, firstPerson, fx?.equip.camo ?? 0)
       if (drawRecorder.on && s) this.recordBodyDraws(s.slot, f, held && (weaponModel || rigVisible) ? held.key : null, fx, firstPerson)

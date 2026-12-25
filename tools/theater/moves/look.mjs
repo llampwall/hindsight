@@ -4,14 +4,33 @@
 // still run from theater.mjs's own dispatch; `detail` is their usage text as the old hand usage
 // comment at the top of theater.mjs had it, word for word. `verdict: null` means the move does not
 // prove its result yet (help and the drill print `no proof yet`); `drill: null` is a NO CASE.
+import fs from 'node:fs'
+import path from 'node:path'
 import { lookDrill, runLookMove } from './lookMove.mjs'
+
+/**
+ * compare's case opens nothing (a compare loads a match at High): it plans the first checked-in key
+ * with --match, --at and --follow and checks each override replaced the key's own moment while the
+ * game frame stays the key's.
+ */
+async function compareDrill(ctx) {
+  const lib = await import('../../compareLib.mjs')
+  const index = lib.loadReferenceIndex(fs.readFileSync(path.join(ctx.repoRoot, 'docs', 'references.json'), 'utf8'))
+  const key = lib.listKeys(index)[0]
+  if (!key) return { skip: true, detail: 'the reference index has no key' }
+  const plan = lib.planCompare({ rest: [key], matchOpt: 'drill-match', atOpt: '1:02', followOpt: 'red:1', index })
+  const keyed = lib.resolveReference(index, key)
+  const o = plan.ref.ours
+  const ok = o.match === 'drill-match' && o.t === 62 && o.follow === 'red:1' && (plan.ref.video ?? plan.ref.image) === (keyed.video ?? keyed.image)
+  return { ok, detail: `${key}: ${lib.momentLine(plan)}` }
+}
 
 export default [
   {
     name: "look",
     with: true,
     drives: true,
-    args: "<subject> [--at <s|mm:ss|ledger id>] [--from side|above|behind|front|x,y,z] [--dist <u>] [--lens <n>mm|<n>deg[,...]] [--shooter] [--out <file.jpg>] [--dead-ok] | --places | ui:<name|selector> --out <file.jpg> | hud:<element> --out <file.jpg>",
+    args: "<subject> [--at <s|mm:ss|ledger id>] [--from side|above|behind|front|x,y,z] [--dist <u>] [--lens <n>mm|<n>deg[,...]] [--shooter] [--out <file.jpg>] [--dead-ok] | --places | --objects | ui:<name|selector> --out <file.jpg> | hud:<element> --out <file.jpg>",
     does: "points the free camera at a subject (ledger id, player, plate, weapon, path stretch, shooter, point, points, map object, callout, objective zone, or a two-shot a+b) from a pose with a clear sight",
     verdict: "exit 7 with the named reasons unless, judged after the frame is drawn, the sight is clear both ways, the camera is not inside or against a surface, a floor lies within 15 u below, every subject point is in frame and the subject fills 15 to 85% of the view along its tighter axis (max of width and height shares; a two-shot: the pair's union in that band, each subject in frame and at least 3%; a path at every sample, a plate within 10 u; --lens set on the free camera, read back, restored after; a --lens ladder a,b,c tries every pose at each lens in order and is judged in the chosen one, the lens: chose line names it, read back on the camera, exit 7 when it did not take and exit 6 on a build without the ladder); a dead player is exit 7 without --dead-ok, and with it the framed: line names his drawn body (corpseAt) or, on a page without corpseAt, the death spot; a missing callout or objective is exit 2 naming what there is; the guarantees line names each one held or broken; a ui: crop is exit 7 unless the element is shown (checkVisibility), has a size, lies at least half inside the viewport and is its own hit at its center (or, taking no pointer events, its ancestor's or the 3D view's), exit 2 when absent; a hud: crop the same, and exit 7 unless the view is first person on a followed player; a subject kind the build's look does not list (__it3dPlayer.lookSubjects; an older build without the list resolves ledger ids, players, plates, weapons, paths, points and map objects) is exit 6 naming it, and the drill counts that as skipped",
     detail: [
@@ -46,6 +65,9 @@ export default [
       "                                                      frames his drawn body (corpseAt) on purpose, or his",
       "                                                      death spot on a page without corpseAt; a framed: line says which",
       "  node tools/theater.mjs look --places                the open match's callouts (the names place: takes)",
+      "  node tools/theater.mjs look --objects               the placed objects the page offers (__it3dPlayer.lookObjects):",
+      "                                                      object:<kind>#<n> as look takes it, place, facing and what",
+      "                                                      a weapon pad holds; exit 7 when none, 6 on an older build",
       "  node tools/theater.mjs look ui:<name|selector> --out <file.jpg>   a crop of one page element: scoreboard,",
       "                                                      row:<player>, plate, followed, timeline, mark:<n>",
       "                                                      or any CSS selector (its first match); exit 7 when it is",
@@ -82,7 +104,7 @@ export default [
   {
     name: "compare",
     drives: true,
-    args: "<key> [outDir] | --video <path> --t <s> --match <id> --at <s> [--follow X] [--view V] [outDir] | --list",
+    args: "<key> [outDir] [--match <id>] [--at <s|mm:ss>] [--follow X] [--view V] | --video <path> --t <s> --match <id> --at <s> [--follow X] [--view V] [outDir] | --list",
     does: "writes one labeled side-by-side jpg of a game reference frame and our own 3D view at the matched moment",
     verdict: null,
     detail: [
@@ -92,14 +114,21 @@ export default [
       "                                                      pulls the reference frame with ffmpeg, shoots our own 3D",
       "                                                      view (its own rect, read from the page) and writes one",
       "                                                      labeled side-by-side jpg; prints its path",
+      "  node tools/theater.mjs compare <key> --match <id> --at <s> [--follow X] [--view V]",
+      "                                                      the key's game frame beside another moment: each override",
+      "                                                      replaces the key's own (the key's camera and unsure mark",
+      "                                                      drop with a new match or time); one moment: line says",
+      "                                                      which match, time, follow and view were used",
       "  node tools/theater.mjs compare --video <path> --t <s> --match <id> --at <s> [--follow X] [--view V] [outDir]",
       "                                                      the same, ad hoc, without a references.json entry",
       "      The match opens at 1080p on the player's own look and Halo files, at the field of view the reference",
       "      names (ours.fov, the game's setting of the capture), else the app's default, and says which.",
+      "      When it ends (passed or failed) the settings mode, stored settings and layers it changed are put",
+      "      back (a page load and a reopen when the mode changed) and one `kept:` line says what, read back.",
       "  node tools/theater.mjs compare --list              lists the reference index's keys",
       "",
     ],
-    drill: null,
+    drill: { needs: "none", run: compareDrill },
     legacy: true,
   },
   {
