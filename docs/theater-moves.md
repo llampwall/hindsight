@@ -66,7 +66,7 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 
 | move | args | does | verdict | drill |
 | --- | --- | --- | --- | --- |
-| `shot` | `<out.jpg> [<w>x<h>] [--ui] \| <out.jpg> --crop <selector\|ui name>` | shoots the page to a jpg, optionally laid out at a given viewport size, or one element's crop | reads the written file back: on disk, a decodable JPEG (its SOF dimensions) and, for the page, the size of the viewport it was laid out at (CSS px times devicePixelRatio; the asked WxH); exit 7 otherwise, and exit 7 with the picture saved as <name>.UNPROVEN.jpg on the free camera at a view the last look did not prove (--ui: not asked, and says so); 3 no picture from the page; --crop exits 7 hidden or covered, 2 absent | app |
+| `shot` | `<out.jpg> [<w>x<h>] [--ui] \| <out.jpg> --crop <selector\|ui name>` | shoots the page to a jpg, optionally laid out at a given viewport size, or one element's crop | reads the written file back: on disk, a decodable JPEG (its SOF dimensions) and, for the page, the size of the viewport it was laid out at (CSS px times devicePixelRatio; the asked WxH); exit 7 otherwise, and exit 7 with the picture saved as <name>.UNPROVEN.jpg on the free camera at a view the last look did not prove (--ui: not asked, and says so); on a scene drawn on its own thread, exit 7 with the picture saved as <name>.UNPROVEN.jpg when the frame it drew is not the page's within 30 s (both frames named; every picture move waits the same way: look and goto --subject --out, compare, key --out, --crop, and record refuses to start); 3 no picture from the page; --crop exits 7 hidden or covered, 2 absent | app |
 | `record` | `<dir> <seconds> [--from <docSeconds>] [--until <docSeconds>] [--speed <x>] [--mp4 <out.mp4>]` | records frames of the film for some seconds (c-NNNN.jpg, frames.txt), optionally an mp4 | no proof yet | NO CASE |
 | `intro` | `<dir> [--mp4 <out.mp4>]` | replays the map intro flythrough and records it | no proof yet | NO CASE |
 | `clip` | `<matchId> <eventId> <outDir> [--seconds 7] [--speed 0.5] [--follow <gamertag>] [--view <1st\|3rd\|...>]` | THE way to look at an event: reaches it, records frames riding its object, writes an mp4 and a sheet | no proof yet | NO CASE |
@@ -325,6 +325,8 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 
 ```
   node tools/theater.mjs seek <docSeconds>           exact; doc seconds = a ledger event's ms / 1000
+                                                      on a scene drawn on its own thread the line also names the frame it
+                                                      drew; a paused seek it has not drawn within 30 s exits 7 naming both
 ```
 
 ### play
