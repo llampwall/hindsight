@@ -89,7 +89,7 @@ export function withLightsDark(scene: THREE.Object3D, draw: () => void): void {
  * The mark of an object this walk moved (and only those: it never takes another layer's object back
  * to 0): a property read per object, not a WeakSet lookup.
  */
-const MOVED = Symbol('afterAoMoved')
+const MOVED = Symbol.for('afterAoMoved')
 type Drawable = THREE.Object3D & { isMesh?: boolean; isPoints?: boolean; isLine?: boolean; isSprite?: boolean; material?: THREE.Material | THREE.Material[]; [MOVED]?: boolean }
 
 /** The walk's time has been reported (once, `console.info`). */

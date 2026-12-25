@@ -284,7 +284,7 @@ export function noteTouched(): void { touches++ }
 const quiet = (hook: unknown): boolean => hook === plainBefore || hook === batchBefore || hook === matBefore || (hook as { [PURE]?: true })[PURE] === true
 
 /** A material whose own uniform values never change between two bumps of its version: `markStill` says so. */
-const STILL = Symbol('flatDrawStill')
+const STILL = Symbol.for('flatDrawStill')
 
 /**
  * markStill: nothing changes this material's own values after now (its fields, its own uniform objects'
@@ -327,10 +327,10 @@ export function refusal(object: THREE.Object3D, material: THREE.Material, geomet
   return null
 }
 
-const RECS = Symbol('flatDraws')
+const RECS = Symbol.for('flatDraws')
 /** Counts a drawn geometry's changes (an attribute set or taken away, its disposal): a record holds good while it stands. */
 interface GeoGen { n: number }
-const GEO = Symbol('flatDrawGeometry')
+const GEO = Symbol.for('flatDrawGeometry')
 type Counted = THREE.BufferGeometry & { [GEO]?: GeoGen }
 for (const name of ['setAttribute', 'deleteAttribute'] as const) {
   const proto = THREE.BufferGeometry.prototype as unknown as Record<string, (...a: unknown[]) => unknown>
@@ -339,11 +339,11 @@ for (const name of ['setAttribute', 'deleteAttribute'] as const) {
 }
 /** A batch that knows how many indices its list draws (`levelBatch3d`), so nobody adds up its thousands of entries. */
 interface Totalled { drawnTotal?: number }
-const TEXPROPS = Symbol('flatDrawTexture')
+const TEXPROPS = Symbol.for('flatDrawTexture')
 type KeptTexture = THREE.Texture & { [TEXPROPS]?: { __version?: number; __webglTexture?: WebGLTexture } | null }
 type Marked = THREE.Object3D & { [RECS]?: Rec[] }
 /** A texture on some still material's list carries a number; `textureMoves` counts the uploads asked for and disposals of those alone. */
-const PINNED = Symbol('flatDrawPinned')
+const PINNED = Symbol.for('flatDrawPinned')
 type PinnedTexture = KeptTexture & { [PINNED]?: number }
 let textureMoves = 0
 let pins = 0
@@ -615,7 +615,7 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
     const moved = (s: Slot) => {
       const name = `${ms.material.name || ms.material.type}.${s.id}`
       stats.moved[name] = (stats.moved[name] ?? 0) + 1
-      delete (ms.material as { [STILL]?: true })[STILL]
+      ;(ms.material as { [STILL]?: true })[STILL] = undefined
     }
     ms.own.forEach((s, i) => send(s, held, ms.ownBox[i].value))
     ms.rest.forEach((s, i) => { if (ms.restWas[i] !== undefined && ms.restWas[i] !== ms.restBox[i].value) moved(s) })

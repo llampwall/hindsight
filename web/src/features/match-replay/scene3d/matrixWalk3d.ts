@@ -113,7 +113,7 @@ export function updateVisibleMatrices(root: THREE.Object3D, force: boolean): voi
 
 /** The walk's number: an object visited by walk n carries it (`reached`). */
 let walk = 0
-const REACHED = Symbol('it3dWalkReached')
+const REACHED = Symbol.for('it3dWalkReached')
 type Walked = THREE.Object3D & { [REACHED]?: number }
 /** The skeletons of the visible skinned meshes the walk met. */
 const skeletons = new Set<THREE.Skeleton>()
@@ -129,7 +129,7 @@ const skeletons = new Set<THREE.Skeleton>()
  * recomputed from its bone's current matrix. A bone whose local pose changes after the refresh must
  * bring its own subtree up to date (`recoilArms` does: `bone.updateMatrixWorld(true)`).
  */
-const RIG = Symbol('it3dRigRefreshed')
+const RIG = Symbol.for('it3dRigRefreshed')
 interface RigMark {
   walk: number
   position: THREE.Vector3

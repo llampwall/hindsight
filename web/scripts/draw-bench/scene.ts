@@ -111,6 +111,7 @@ export function makeScene(): BenchScene {
   scene.updateMatrixWorld(true)
   // As in the app (matrixWalk3d): the frame walks its own movers, three walks nothing.
   scene.matrixWorldAutoUpdate = false
+  dress(scene)
   return {
     scene, camera, draws: 249,
     draw(renderer) {
@@ -123,4 +124,29 @@ export function makeScene(): BenchScene {
       ;(shared.uShared3 as { value: number }).value = frame
     },
   }
+}
+
+/**
+ * dress puts on the objects what the app's passes put on them, each on some and in several orders (a snapshot of Live Fire
+ * had plain meshes in 38 layouts, skinned ones in 17, materials in 26, geometry in 25): the engine's slow path for reading
+ * a field starts when one line of code meets more than four.
+ */
+function dress(scene: THREE.Scene): void {
+  const none = () => {}, depth = new THREE.MeshDepthMaterial(), mark = (o: object, name: string, v: unknown) => { (o as Record<symbol, unknown>)[Symbol.for(name)] = v }
+  const ON_OBJECT: ((o: THREE.Object3D) => void)[] = [
+    (o) => mark(o, 'afterAoMoved', false), (o) => mark(o, 'it3dWalkReached', 0), (o) => { o.raycast = none }, (o) => { o.customDepthMaterial = depth }, (o) => o.addEventListener('removed', none),
+  ]
+  const ON_GEOMETRY: ((g: THREE.BufferGeometry) => void)[] = [(g) => g.addEventListener('dispose', none), (g) => { (g as unknown as { boundsTree: unknown }).boundsTree = undefined }]
+  const ON_MATERIAL: ((m: THREE.Material) => void)[] = [(m) => { m.customProgramCacheKey = THREE.Material.prototype.customProgramCacheKey }, (m) => { (m as unknown as { defaultAttributeValues: unknown }).defaultAttributeValues ??= {} }, (m) => m.addEventListener('dispose', none)]
+  const put = <T>(o: T, marks: ((o: T) => void)[], n: number) => { for (let k = 0; k < marks.length; k++) { const at = (k + n) % marks.length; if ((n * 7) >> at & 1) marks[at](o) } }
+  const seen = new Set<object>()
+  let n = 0
+  scene.traverse((o) => {
+    const m = o as THREE.Mesh
+    if (!m.isMesh) return
+    put<THREE.Object3D>(o, ON_OBJECT, n++)
+    if (!seen.has(m.geometry)) { seen.add(m.geometry); put(m.geometry, ON_GEOMETRY, n) }
+    const mat = m.material as THREE.Material
+    if (!seen.has(mat)) { seen.add(mat); put(mat, ON_MATERIAL, n) }
+  })
 }

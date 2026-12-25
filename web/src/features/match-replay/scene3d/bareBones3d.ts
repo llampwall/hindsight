@@ -18,7 +18,7 @@
  */
 import * as THREE from 'three'
 
-const BARE = Symbol('it3dBareBone')
+const BARE = Symbol.for('it3dBareBone')
 type Marked = THREE.Object3D & { [BARE]?: boolean }
 
 /** isBare: `o` is hidden only because nothing hangs from it: its matrices still count. */

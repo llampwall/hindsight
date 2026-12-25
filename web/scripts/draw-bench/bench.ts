@@ -42,6 +42,35 @@ function timing(cold: boolean, frames: number, only = ''): void {
   }
   for (const [arm, v] of Object.entries(spent)) if (v.length > 0) console.log(`${cold ? 'cold' : 'hot '}  ${arm.padEnd(6)} best ${Math.min(...v).toFixed(2)} ms  median ${median(v).toFixed(2)} ms  ${calls[arm]} context calls`)
 }
+/** `--layouts`: how many object layouts (V8 maps) the scene's live objects have after 60 frames, by class. A line of code that meets more than four looks every field up in a table (FRAME-RATE.md section 17). */
+function layouts(): number {
+  const same = new Function('a', 'b', 'return %HaveSameMap(a, b)') as (a: object, b: object) => boolean
+  const { renderer } = makeRenderer(), b = makeScene(), kinds = new Map<string, object[]>(), seen = new Set<object>()
+  flatDrawState.on = true
+  for (let f = 0; f < 60; f++) { b.tick(f); b.draw(renderer) }
+  const see = (family: string, o: object | null | undefined) => {
+    if (!o || seen.has(o)) return
+    seen.add(o)
+    const name = `${family}: ${o.constructor.name}`, known = kinds.get(name) ?? []
+    if (!known.some((k) => same(k, o))) kinds.set(name, [...known, o])
+  }
+  b.scene.traverse((o) => {
+    see('object', o)
+    const m = o as THREE.Mesh
+    if (!m.isMesh) return
+    see('geometry', m.geometry); see('material', m.material as THREE.Material)
+    for (const v of Object.values(m.material)) if (v instanceof THREE.Texture) see('texture', v)
+    for (const a of Object.values(m.geometry.attributes)) see('attribute', a)
+  })
+  let many = 0
+  for (const family of ['object', 'geometry', 'material', 'texture', 'attribute']) {
+    const mine = [...kinds].filter(([k]) => k.startsWith(`${family}:`))
+    for (const [k, v] of mine) if (v.length > 2) { many = 1; console.log(`  ${k} has ${v.length}: a field some have and others do not is missing from FIELDS (web/threeInternals.ts)`) }
+    console.log(`layouts, ${family}: ${mine.reduce((n, [, v]) => n + v.length, 0)} (${mine.map(([k, v]) => `${k.slice(family.length + 2)} ${v.length}`).join(', ')})`)
+  }
+  return many
+}
+if (process.argv.includes('--layouts')) process.exit(layouts())
 const only = process.argv.find((a) => a.startsWith('--only='))?.slice(7)
 if (only) { timing(true, 900, only); process.exit(0) }
 if (!process.argv.includes('--check')) { timing(false, 600); timing(true, 480); if (walked !== 0) console.log(walked) }
