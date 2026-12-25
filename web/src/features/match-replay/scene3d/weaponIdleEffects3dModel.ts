@@ -456,11 +456,18 @@ export function withRenderedSystems<E extends { systems: { flags?: number }[] }>
   return carriers.length > 0 ? { ...e, systems: kept, carriers } : { ...e, systems: kept }
 }
 
-/** Emission shapes (plugin enum) whose routines are decoded (`shapeSpawn`). */
+/**
+ * Emission shapes (Z-15's enum: 0 sprayer, 1 globe, 2 tube, 3 halo, 4 impact contour, 5 impact area,
+ * 6 debris, 7 line, 8 custom points, 9 cube, 10 cylinder) whose routines are decoded (`shapeSpawn`).
+ */
 export const SHAPE_GLOBE = 1
-const SHAPE_RING = 2
-/** Emission shape 6: a globe's positions without its outward direction (`shapeSpawn`). */
-const SHAPE_GLOBE_POSITION = 6
+/** Emission shape 2, Z-15's "tube": the exe's routine 0x14099f9a4, a circle in local YZ (`shapeSpawn`). */
+const SHAPE_TUBE = 2
+/**
+ * Emission shape 6, Z-15's "debris": a globe's positions without its outward direction (`shapeSpawn`).
+ * GPU systems spawn on the same CPU routine (the spawn compute d0c4797a only copies the records).
+ */
+const SHAPE_DEBRIS = 6
 const SHAPE_LINE = 7
 const SHAPE_CYLINDER = 10
 /**
@@ -1389,7 +1396,7 @@ function particleAt(s: IdleSystem, input: (k: number) => number, age: number, rn
   const emission = v('emissionRadius', 0)
   const flags = s.emitter.emitterFlags ?? 0
   const shaped = SHAPES_DECODED.has(s.emitter.shape) ? shapeSpawn(s.emitter.shape, emission, v('emissionAngle', 0), flags, s.emitter.axisScale, rnd, PA_SHAPE) : null
-  let dir0 = shaped && s.emitter.shape !== SHAPE_GLOBE_POSITION && (flags & EMITTER_OVERRIDE_DIRECTION) === 0 ? shaped.dir : unitInto(s.emitter.direction[0], s.emitter.direction[1], s.emitter.direction[2], PA_DIR)
+  let dir0 = shaped && s.emitter.shape !== SHAPE_DEBRIS && (flags & EMITTER_OVERRIDE_DIRECTION) === 0 ? shaped.dir : unitInto(s.emitter.direction[0], s.emitter.direction[1], s.emitter.direction[2], PA_DIR)
   if (sprayer && (flags & EMITTER_OVERRIDE_DIRECTION) === 0) {
     const angle = v('emissionAngle', 0)
     if (angle !== 0) dir0 = sprayerCone(dir0, angle, rnd, PA_DIR)
@@ -1582,7 +1589,7 @@ function recycle(out: LiveParticle[]): LiveParticle[] {
   return spare
 }
 
-const SHAPES_DECODED = new Set([SHAPE_GLOBE, SHAPE_RING, SHAPE_GLOBE_POSITION, SHAPE_LINE, SHAPE_CYLINDER])
+const SHAPES_DECODED = new Set([SHAPE_GLOBE, SHAPE_TUBE, SHAPE_DEBRIS, SHAPE_LINE, SHAPE_CYLINDER])
 
 /** Emitter flag (`emitterFlags`): a cylinder's direction is a random unit vector (the exe draws it from a table). */
 export const EMITTER_RANDOM_DIRECTION = 0x01
@@ -1626,7 +1633,7 @@ export function shapeSpawn(shape: number, r: number, angleDeg: number, flags: nu
   let d0: number
   let d1: number
   let d2: number
-  if (shape === SHAPE_GLOBE || shape === SHAPE_GLOBE_POSITION) {
+  if (shape === SHAPE_GLOBE || shape === SHAPE_DEBRIS) {
     const zc = 2 * rnd(221) - 1
     const k = Math.sqrt(Math.max(0, 1 - zc * zc))
     d0 = k * Math.cos(th)
@@ -1644,7 +1651,7 @@ export function shapeSpawn(shape: number, r: number, angleDeg: number, flags: nu
     d0 = Math.cos(phi)
     d1 = Math.sin(phi) * Math.sin(th)
     d2 = Math.sin(phi) * Math.cos(th)
-  } else if (shape === SHAPE_RING) {
+  } else if (shape === SHAPE_TUBE) {
     const rr = inside ? r * Math.sqrt(rnd(223)) : r
     p0 = 0
     p1 = rr * Math.sin(th)

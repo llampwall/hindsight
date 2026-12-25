@@ -632,7 +632,10 @@ const EquipmentRuleCurrent = 2
 // top of main's 150, so a library any of those builds wrote rebuilds.
 // 158 (fix/dim-glows): each pad glow carries its effect's cheap lights (PadGlow.ShotLights, the
 // weapon pad's b24d2ea2 and fd507a55 two each); a 157 library has none, so its pads draw no light.
-const SchemaCurrent = 158
+// 159 (fix/ground-fire; 158 is held by another branch): a grenade carries its projectile's material
+// effect radius (GrenadeShot.MaterialEffectRadius, proj +0x958), the length of the downward ray that
+// picks its ground or airborne detonation; a 157 library has none, so the view keeps its own rule.
+const SchemaCurrent = 159
 
 // LibraryName is the weapon library's folder in the data folder (internal/librev has the layout).
 const LibraryName = "weapons"
