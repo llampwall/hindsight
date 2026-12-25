@@ -178,23 +178,38 @@ export const SNAPSHOT_JS = `(() => {
   return JSON.stringify({ route: s?.route ?? null, matchId: s?.matchId ?? null, followed: pov ? (pov.followed ?? 'free') : null, camera: pov?.camera ?? null, view: pov?.view ?? null, modes: pressed, seconds: n ? n.seconds : null, playing: n ? n.playing : null, speed: n ? n.speed : null, aids })
 })()`
 
-/** The page expression that puts a snapshot back: aids, followed player, camera mode, film time, speed, playing. */
+/**
+ * The page expression that puts a snapshot back: aids, followed player, camera mode, film time, speed, playing.
+ *
+ * A playing map intro (useMapIntro) shows the free camera following nobody, and ends on the first
+ * tool seek or follow by putting back the camera mode from before it (1st person, the reference
+ * player). The restore used to seek last, so the seek's intro skip switched the page to 1st person
+ * after the viewpoint had been put back ("restore FAIL (followed free -> player, camera free ->
+ * 1st)"). So the intro is ended first, then the viewpoint and the camera are put back and read
+ * back from __it3dPov, and the time last.
+ */
 export function restoreJs(snap) {
   return `(async () => {
   const snap = ${JSON.stringify(snap)}
+  const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+  const until = async (ok) => { for (let i = 0; i < 20 && !ok(); i++) await new Promise((r) => setTimeout(r, 100)) }
+  if (window.__it3dIntro?.playing?.()) { window.__it3dIntro.skip(); await frames() }
   const t = window.__it3dAids, p = window.__it3dPrefs
   if (t && p) for (const k of t.order) { const v = snap.aids?.[k]; if (v == null) p.reset(t.keys[k]); else p.set(t.keys[k], v) }
-  const pl = window.__it3dPlayer
-  const followed = () => { const r = window.__it3dPov ? window.__it3dPov() : null; return r ? (r.followed ?? 'free') : null }
+  const pl = () => window.__it3dPlayer
+  const pov = () => window.__it3dPov ? window.__it3dPov() : null
+  const followed = () => { const r = pov(); return r ? (r.followed ?? 'free') : null }
   // The viewpoint through the viewer's own follow (userSetViewpoint), read back from __it3dPov
   // (up to 2 s) before the camera buttons, so the follow landing cannot undo the camera mode.
-  if (followed() !== null && pl?.follow && snap.followed != null && followed() !== snap.followed) {
-    pl.follow(snap.followed === 'free' ? null : snap.followed)
-    for (let i = 0; i < 20 && followed() !== snap.followed; i++) await new Promise((r) => setTimeout(r, 100))
+  if (followed() !== null && pl()?.follow && snap.followed != null && followed() !== snap.followed) {
+    pl().follow(snap.followed === 'free' ? null : snap.followed)
+    await until(() => followed() === snap.followed)
   }
   for (const m of snap.modes ?? []) { const b = [...document.querySelectorAll('button')].find((x) => x.textContent.trim() === m); if (b && b.getAttribute('aria-pressed') !== 'true') b.click() }
-  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
-  if (pl && snap.seconds != null) { pl.seek(snap.seconds); if (snap.speed != null) pl.speed(snap.speed); if (snap.playing != null) pl.play(snap.playing) }
+  if (pov() && snap.camera != null) await until(() => pov()?.camera === snap.camera)
+  await frames()
+  const P = pl()
+  if (P && snap.seconds != null) { P.seek(snap.seconds); if (snap.speed != null) P.speed(snap.speed); if (snap.playing != null) P.play(snap.playing) }
   return true
 })()`
 }
