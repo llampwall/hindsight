@@ -11,6 +11,19 @@ export interface FirstPersonClip {
   frameCount: number
   frameRate: number
   durationSeconds: number
+  /**
+   * The clip's frame events (schema 22; absent in an older library or for a clip without any), named
+   * as the game's frame event enum names them: `allow_sprint_interrupt` (a sprint may cut the clip
+   * from that frame), `allow_interruption` (any action may), `primary_keyframe` (the action takes
+   * effect: a reload's ammo, a throw's release).
+   */
+  events?: { name: string; frame: number }[]
+}
+
+/** clipEventSeconds: the clip time (s) of the clip's first frame event named `name`, null without one. */
+export function clipEventSeconds(clip: FirstPersonClip, name: string): number | null {
+  const e = clip.events?.find((k) => k.name === name)
+  return e && clip.frameRate > 0 ? e.frame / clip.frameRate : null
 }
 
 export interface FirstPersonRig {

@@ -31,9 +31,10 @@ type ActionPremierePersonne struct {
 	// d'un equipement est l'action `equipment_activate` sous le jeu de cet equipement ; son clip
 	// s'appelle `<jeu>:<action>` (NomActionDuJeu).
 	Jeu string
-	// Mode (LOCAL-CHANGE, infinite-theater-3d): the path's first level (`<mode>/any/any/any/<action>`,
-	// clipsDuMode), empty for `any`. The CTF flag's FP graph (jmad 34bf179a) carries its draw only as
-	// `relaxed/any/any/any/ready_initial` (67 frames) and no `ready` at any mode.
+	// Mode (LOCAL-CHANGE, infinite-theater-3d): a fallback first level (`<mode>/any/any/any/<action>`,
+	// clipsDuMode) for a graph whose `any` row lacks the action; empty for none. The `any` row comes
+	// first: the game plays a weapon's `relaxed` row only while a script relaxes the unit, never for a
+	// match's flag carrier (the CTF flag, jmad 34bf179a: draw 48 in `any`, 72 in `relaxed`).
 	Mode string
 }
 
@@ -93,6 +94,9 @@ var ActionsPremierePersonne = []ActionPremierePersonne{
 	{Nom: ActionUsageEquipement, Jeu: JeuCamo}, {Nom: ActionUsageEquipement, Jeu: JeuTranslocateur},
 	// LOCAL-CHANGE (infinite-theater-3d): the first draw of a carried objective (the flag's pickup).
 	{Nom: "ready_initial", Mode: ModeDecontracte},
+	// LOCAL-CHANGE (infinite-theater-3d): throwing the held object (`any/any/any/any/throw_weapon`,
+	// the CTF flag's juggle and throw, jmad 34bf179a [60]).
+	{Nom: "throw_weapon"},
 }
 
 // RigPremierePersonne : le rig d'une arme.
@@ -105,6 +109,9 @@ type RigPremierePersonne struct {
 	// animation : Hydra, rechargements plein, vide et continuation).
 	Clips   []ClipGLB
 	Actions []ActionRig
+	// Cles (LOCAL-CHANGE (infinite-theater-3d), animation_key_events.go): each baked clip's frame
+	// events, by clip name (ClipGLB.Nom); a clip without any has no entry.
+	Cles map[string][]ClipKeyEvent
 	// Absentes : les actions de ActionsPremierePersonne que le graphe ne porte pas.
 	Absentes []string
 	// OsSansPose : les os du graphe qu'aucun `mode` ne porte.
@@ -442,6 +449,13 @@ func (r *RigPremierePersonne) litClips(gs *GraphesAnimation) error {
 					Cadence: CadenceAnimation(decode.Animation),
 					Extras:  map[string]any{"action": c.Action, "variant": c.Variante, "source": c.Source}})
 				parAnimation[cle] = nom
+				// LOCAL-CHANGE (infinite-theater-3d): the clip's frame events, read on its own graph.
+				if k := c.Graphe.KeyEvents(c.Rang); len(k) > 0 {
+					if r.Cles == nil {
+						r.Cles = map[string][]ClipKeyEvent{}
+					}
+					r.Cles[nom] = k
+				}
 			}
 			r.Actions = append(r.Actions, ActionRig{Action: c.Action, Variante: c.Variante, Source: c.Source, Clip: nom})
 		}
@@ -454,6 +468,10 @@ func (r *RigPremierePersonne) litClips(gs *GraphesAnimation) error {
 // du jeu sinon.
 func clipsDeLActionRig(gs *GraphesAnimation, ac ActionPremierePersonne) ([]ClipAction, string, error) {
 	if ac.Mode != "" {
+		// LOCAL-CHANGE (infinite-theater-3d): the `any` row first, the mode's row when it lacks the action.
+		if clips, err := gs.ClipsDeLAction(ac.Nom, false); err == nil && len(clips) > 0 {
+			return clips, PrefixeNomPremierePersonne + ac.Nom, nil
+		}
 		return clipsDuMode(gs, ac.Mode, ac.Nom)
 	}
 	if ac.Jeu == "" {

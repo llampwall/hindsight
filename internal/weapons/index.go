@@ -647,7 +647,10 @@ const EquipmentRuleCurrent = 2
 // it (hand_ik.go), and spartan.glb's body clips that set animation_event_function_left_hand_ik carry
 // its curve (mapmesh spartan_hand_ik.go); a 160 library has neither, so every left hand plays its
 // clip as baked.
-const SchemaCurrent = 173
+// 175 (fix/flag-sprint-fp; 174 is held): spartan.glb bakes combat:hammer:ctf:throw_ball (graph
+// 000033ce clip 356), the flag carrier's throw; a 173 library has no third-person flag throw, so
+// the body snaps from the carry to the next weapon's pose.
+const SchemaCurrent = 175
 
 // LibraryName is the weapon library's folder in the data folder (internal/librev has the layout).
 const LibraryName = "weapons"

@@ -12,7 +12,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { jpegSize } from '../captureLib.mjs'
 import { createCdp, keyEventOf } from '../cdp.mjs'
-import { charKeyEvents, chooseOption, DRAWER_BUTTON, DRAWER_CLOSE, DRAWER_OPEN_JS, FEED_BUTTON, FEED_SEARCH, findControlJs, findFieldJs, findSelectJs, POPOUT_BUTTON, POPOUT_JS, POPOUT_SIZE_JS, unclickable } from '../clickLib.mjs'
+import { charKeyEvents, choosePressed, chooseOption, DRAWER_BUTTON, DRAWER_CLOSE, DRAWER_OPEN_JS, FEED_BUTTON, FEED_SEARCH, findControlJs, findFieldJs, findPressedJs, findSelectJs, POPOUT_BUTTON, POPOUT_JS, POPOUT_SIZE_JS, unclickable } from '../clickLib.mjs'
 
 const POLL_MS = 100
 const LAND_MS = 10000
@@ -131,9 +131,12 @@ export default [
     name: 'click',
     drives: true,
     args: '<selector | label words> [--expect <js that reads true after the click>]',
-    does: "a real left click (CDP mouse press and release) at a control's center, found by CSS selector, else by its aria-label or visible text (exactly the words first, else the one that holds them); one out of view is scrolled into it first, and it says so",
+    does: "a real left click (CDP mouse press and release) at a control's center, found by CSS selector, else by its aria-label or visible text (exactly the words, or a row's first line, first; else the one that holds them) among buttons, links, summaries and elements with a control role (option, tab, menuitem, menuitemradio, menuitemcheckbox, radio, button, link, switch: a Home menu row is one, its first line its name); one out of view is scrolled into it first, and it says so",
     verdict: 'exit 2 no such control (or several match the words), 7 hidden, or still off screen or covered at its center after the scroll (names what covers it); with --expect, exit 7 unless the expression reads true within 10 s',
-    detail: ['  node tools/theater.mjs click "<selector | label words>" [--expect "<js>"]   a real click on any control, scrolled into view first; refuses a hidden or covered one'],
+    detail: [
+      '  node tools/theater.mjs click "<selector | label words>" [--expect "<js>"]   a real click on any control, scrolled into view first; refuses a hidden or covered one',
+      '                                                      (words find buttons, links and role=option/tab/menuitem/radio/switch rows)',
+    ],
     drill: { needs: 'match', run: async (ctx) => {
       const open = await ctx.tool(['click', DRAWER_BUTTON, '--expect', DRAWER_OPEN_JS], { timeoutMs: 20000 })
       const close = await ctx.tool(['click', DRAWER_CLOSE, '--expect', `!(${DRAWER_OPEN_JS})`], { timeoutMs: 20000 })
@@ -231,14 +234,17 @@ export default [
   {
     name: 'choose',
     drives: true,
-    args: '<selector | label words> <option words>',
-    does: 'chooses an option of a native dropdown (a <select>) with real arrow keys, its list closed; the page hears each option on the way, as from the keyboard',
-    verdict: 'reads the dropdown back: exit 7 unless it shows the option and keeps it, or when it is hidden, disabled, a list box, or the option is disabled; exit 2 no such dropdown or option (names what there is), or several match; already chosen: says so, exit 0',
+    args: '<selector | label words> <option words> | <pressed button words>',
+    does: 'chooses a dropdown option or a pressed-button option: an option of a native dropdown (a <select>) with real arrow keys, its list closed, the page hearing each option on the way as from the keyboard; or, when no dropdown matches, one button of a pressed group (aria-pressed, role=radio aria-checked, role=tab aria-selected; two or more under one group, a lone toggle is not one) with the click move\'s real click',
+    verdict: 'reads the dropdown back: exit 7 unless it shows the option and keeps it, or when it is hidden, disabled, a list box, or the option is disabled; a pressed button: exit 7 unless the page reads it pressed (aria-pressed, aria-checked or aria-selected true) within 5 s, printing what was pressed before and after, or when it is disabled, hidden or covered; exit 2 no such dropdown, option or pressed button (names the dropdowns and the pressed groups there are), or several match; already chosen or pressed: says so, exit 0',
     detail: [
       '  node tools/theater.mjs choose "<selector | label words>" "<option>"   an option of a native dropdown, found by',
       '                                                      CSS selector or by its aria-label or label; the option by',
       '                                                      its text (exactly the words first, else the one that',
       '                                                      holds them)',
+      '  node tools/theater.mjs choose "<pressed button words>"   one button of a pressed group (two or more toggles),',
+      '                                                      by a real click, read back pressed; with two word lists',
+      '                                                      and no dropdown of the first name, the first names the group, and naming no group is exit 2',
     ],
     drill: { needs: 'match', run: async (ctx) => {
       const heard = async (t) => { const r = await ctx.tool(['eval', "document.getElementById('theater-drill-choose')?.dataset.heard ?? 'nothing'"], { timeoutMs: 20000 }); return { code: r.last === t ? 0 : 7, last: `it heard ${r.last}` } }
@@ -248,7 +254,7 @@ export default [
       try {
         steps.push(['the last option', await choose('Drill choice', 'Drill four'), 0], ['the page after it', await heard('Drill four'), 0])
         steps.push(['back to the first', await choose('drill choice', 'one'), 0], ['the page after that', await heard('Drill one'), 0])
-        steps.push(['a disabled option', await choose('Drill choice', 'Drill two'), 7], ['an unknown option', await choose('Drill choice', 'Drill nine'), 2], ['an unknown dropdown', await choose('no such dropdown here', 'x'), 2])
+        steps.push(['a disabled option', await choose('Drill choice', 'Drill two'), 7], ['an unknown option', await choose('Drill choice', 'Drill nine'), 2], ['an unknown dropdown or pressed button', await choose('no such dropdown here', 'x'), 2])
       } finally {
         await ctx.tool(['eval', "document.getElementById('theater-drill-choose')?.remove()"], { timeoutMs: 20000 })
       }
@@ -257,9 +263,22 @@ export default [
     } },
     run: async (ctx, argv) => {
       const [target, ...words] = argv
-      if (!target || !words.join(' ').trim()) { console.log('FAIL choose "<selector | label words>" "<option>"'); return 1 }
+      const option = words.join(' ').trim()
+      if (!target?.trim()) { console.log('FAIL choose "<selector | label words>" "<option>", or choose "<pressed button words>"'); return 1 }
       const cdp = await connected(ctx, 'choose', argv)
       try {
+        // A pressed-button group (two toggles side by side): one word list names the button; with two, the
+        // first names its group and is a dropdown's name first.
+        const dropdown = option ? await cdp.evaluate(findSelectJs(target)) : null
+        if (!option || /^no dropdown matches/.test(dropdown?.error ?? '')) {
+          const [button, group] = option ? [option, target] : [target, null]
+          const r = await choosePressed({
+            read: () => cdp.evaluate(findPressedJs(button, { group })),
+            click: () => realClick(cdp, button, (t, o) => findPressedJs(t, { ...o, group })),
+          })
+          console.log(r.line)
+          return r.code
+        }
         const r = await chooseOption({
           words: words.join(' '),
           read: (opts) => cdp.evaluate(findSelectJs(target, opts)),

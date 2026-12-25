@@ -6,6 +6,7 @@
 // prove its result yet (help and the drill print `no proof yet`); `drill: null` is a NO CASE.
 import fs from 'node:fs'
 import path from 'node:path'
+import { lookIsPageCrop } from '../../lookLib.mjs'
 import { lookDrill, runLookMove } from './lookMove.mjs'
 
 /**
@@ -31,7 +32,7 @@ export default [
     with: true,
     drives: true,
     args: "<subject> [--at <s|mm:ss|ledger id>] [--from side|above|behind|front|x,y,z] [--dist <u>] [--lens <n>mm|<n>deg[,...]] [--shooter] [--out <file.jpg>] [--dead-ok] | --places | --objects | ui:<name|selector> --out <file.jpg> | hud:<element> --out <file.jpg>",
-    does: "points the free camera at a subject (ledger id, player, plate, weapon, path stretch, shooter, point, points, map object, callout, objective zone, or a two-shot a+b) from a pose with a clear sight",
+    does: "points the free camera at a subject (ledger id, player, plate, weapon, path stretch, shooter, point, points, map object, a match's flag, callout, objective zone, or a two-shot a+b) from a pose with a clear sight",
     verdict: "exit 7 with the named reasons unless, judged after the frame is drawn, the sight is clear both ways, the camera is not inside or against a surface, a floor lies within 15 u below, every subject point is in frame and the subject fills 15 to 85% of the view along its tighter axis (max of width and height shares; a two-shot: the pair's union in that band, each subject in frame and at least 3%; a path at every sample, a plate within 10 u; --lens set on the free camera, read back, restored after; a --lens ladder a,b,c tries every pose at each lens in order and is judged in the chosen one, the lens: chose line names it, read back on the camera, exit 7 when it did not take and exit 6 on a build without the ladder); a dead player is exit 7 without --dead-ok, and with it the framed: line names his drawn body (corpseAt) or, on a page without corpseAt, the death spot; a missing callout or objective is exit 2 naming what there is; the guarantees line names each one held or broken; a ui: crop is exit 7 unless the element is shown (checkVisibility), has a size, lies at least half inside the viewport and is its own hit at its center (or, taking no pointer events, its ancestor's or the 3D view's), exit 2 when absent; a hud: crop the same, and exit 7 unless the view is first person on a followed player; a subject kind the build's look does not list (__it3dPlayer.lookSubjects; an older build without the list resolves ledger ids, players, plates, weapons, paths, points and map objects) is exit 6 naming it, and the drill counts that as skipped",
     detail: [
       "  node tools/theater.mjs look <subject> [--at <s|mm:ss|ledger id>] [--from side|above|behind|front|x,y,z] [--dist <u>]",
@@ -42,7 +43,10 @@ export default [
       "                                                      hand), path:<p>@<t1>-<t2> (or trail:, his path between two",
       "                                                      film times, s or mm:ss), shooter:shot/<n> (or shot/<n>",
       "                                                      --shooter: the shooter at the shot's time), point:x,y,z,",
-      "                                                      points:x,y,z;x,y,z, object:weaponPad[#n], place:<callout>",
+      "                                                      points:x,y,z;x,y,z, object:weaponPad[#n], object:flag[#team]",
+      "                                                      (a Capture the Flag match's flag where it is at that time:",
+      "                                                      on its stand, carried or on the ground, a framed: line says",
+      "                                                      which; #team its owner team, absent the first), place:<callout>",
       "                                                      (a map callout's area, inner 75%; look --places lists",
       "                                                      them), capture:<n|role[#n]> (objective zone or marker n,",
       "                                                      served order), or two of them joined by + (a two-shot). --at takes a ledger id too (its",
@@ -63,7 +67,19 @@ export default [
       "                                                      and for a player: who is dead at that time (it names when",
       "                                                      he died and respawns and the death spot); --dead-ok",
       "                                                      frames his drawn body (corpseAt) on purpose, or his",
-      "                                                      death spot on a page without corpseAt; a framed: line says which",
+      "                                                      death spot on a page without corpseAt; a framed: line says which.",
+      "                                                      A subject with no facing of its own (point:, points:,",
+      "                                                      place:, a round zone or marker, a flag): --from names world axes, four",
+      "                                                      poses 90 deg apart: front = camera on the game +x side,",
+      "                                                      side = +y, behind = -x, above = high on -y; --dist <u> is",
+      "                                                      tried first and kept when its sight is clear (the size",
+      "                                                      band is then not judged, a size: line says so), unless it",
+      "                                                      is inside the subject; when either is not kept, one",
+      "                                                      overridden: line says what was used and why. A subject",
+      "                                                      with a facing (a player, a weapon pad with a placement",
+      "                                                      forward, a box zone with a forward) is searched as before:",
+      "                                                      --dist is the middle of its distance ladder. The tool's own",
+      "                                                      retries of a steep side view are never taken as a --dist",
       "  node tools/theater.mjs look --places                the open match's callouts (the names place: takes)",
       "  node tools/theater.mjs look --objects               the placed objects the page offers (__it3dPlayer.lookObjects):",
       "                                                      object:<kind>#<n> as look takes it, place, facing and what",
@@ -72,12 +88,15 @@ export default [
       "                                                      row:<player>, plate, followed, timeline, mark:<n>",
       "                                                      or any CSS selector (its first match); exit 7 when it is",
       "                                                      hidden or covered at its center (elementFromPoint), 2 when",
-      "                                                      absent (shot <out.jpg> --crop <selector> is the same path)",
+      "                                                      absent (shot <out.jpg> --crop <selector> is the same path);",
+      "                                                      on any route (Home, the match list, a match): no match needed",
       "  node tools/theater.mjs look hud:<element> --out <file.jpg>   the same crop of a first-person HUD element (callout,",
       "                                                      grenades, equipment, nametag, pickup, medals, killband,",
       "                                                      combo; with the record corner on: weapon, ammo, corner);",
       "                                                      exit 7 unless the view is 1st on a followed player",
     ],
+    // A ui: subject is a page crop (shot --crop's path) on any route: no match and no look hook needed.
+    hooksFree: lookIsPageCrop,
     drill: { needs: "match", run: (ctx) => lookDrill(ctx) },
     run: (ctx, argv) => runLookMove(ctx, argv),
   },

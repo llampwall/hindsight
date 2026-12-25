@@ -212,7 +212,45 @@ export function persistPreference(key: string, value: string): void {
   keepInBackup(key, value)
   // Subscribers are notified EVEN IF storage refused: the setting must work within the
   // session, it is its survival across reload that is lost, not its effect.
-  for (const fn of subscribers.get(key) ?? []) fn(value)
+  announcePreference(key, value)
+  for (const fn of writeListeners) fn({ key, value })
+}
+
+/**
+ * THE OTHER THREADS' COPY (2026-12-24). The 3D scene draws on a worker (the draw thread), whose
+ * storage is a copy of the page's and whose readers are this module's own copy. Every write here
+ * (a set, a reset, the player's Halo settings) is told to the write listeners, which the page's end
+ * of each open draw session forwards (`prefsWire`); that thread's readers then hear it through
+ * `announcePreference`, the same frame the page's own do.
+ */
+export type PreferenceWrite = { key: string; value: string | null } | { halo: Record<string, string> }
+const writeListeners = new Set<(write: PreferenceWrite) => void>()
+
+/** subscribePreferenceWrites — listens to every preference write; returns the unsubscribe. */
+export function subscribePreferenceWrites(fn: (write: PreferenceWrite) => void): () => void {
+  writeListeners.add(fn)
+  return () => writeListeners.delete(fn)
+}
+
+/** haloPreferences: the player's Halo settings now applied, by preference key. */
+export function haloPreferences(): Record<string, string> {
+  return Object.fromEntries(haloDefaults)
+}
+
+/**
+ * announcePreference tells this module's readers of `key` that its stored value is now `value`
+ * (null: removed), as `persistPreference` and `resetPreference` do, without writing it: the draw
+ * thread's storage copy already holds what the page wrote.
+ */
+export function announcePreference(key: string, value: string | null): void {
+  if (value !== null) {
+    for (const fn of subscribers.get(key) ?? []) fn(value)
+  } else {
+    for (const fn of resetters.get(key) ?? []) fn()
+    // The default a reset returns to is the player's Halo setting when there is one.
+    const halo = haloDefaults.get(key)
+    if (halo !== undefined) for (const fn of subscribers.get(key) ?? []) fn(halo)
+  }
   notifySources()
 }
 
@@ -235,11 +273,8 @@ export function resetPreference(key: string): void {
     /* storage refused: the readers still take their default. */
   }
   keepInBackup(key, null)
-  for (const fn of resetters.get(key) ?? []) fn()
-  // The default a reset returns to is the player's Halo setting when there is one.
-  const halo = haloDefaults.get(key)
-  if (halo !== undefined) for (const fn of subscribers.get(key) ?? []) fn(halo)
-  notifySources()
+  announcePreference(key, null)
+  for (const fn of writeListeners) fn({ key, value: null })
 }
 
 /** The listeners of where values come from (`preferenceFromHalo`): the drawer's Halo marks. */
@@ -267,6 +302,10 @@ export function applyHaloDefaults(values: ReadonlyMap<string, string>): void {
     if (storedPreference(key) === null) for (const fn of subscribers.get(key) ?? []) fn(value)
   }
   notifySources()
+  if (writeListeners.size > 0) {
+    const halo = haloPreferences()
+    for (const fn of writeListeners) fn({ halo })
+  }
 }
 
 /** preferenceFromHalo: whether `key`'s current value is the player's Halo setting (none stored). */

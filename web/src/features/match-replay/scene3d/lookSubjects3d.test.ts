@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { TAG_HEIGHT } from './body3d'
 import { lookBodyPoints, type LookProbe, type LookVec3 } from './cameraLook3d'
 import {
-  followUp, followUpReasons, lensReason, LOOK_PLATE_MAX_DIST, lookObjectRows, lookPathFrames, lookPlateAnchor, otherBodies, pathOf, twoShotOf,
+  followUp, followUpReasons, lensReason, LOOK_PLATE_MAX_DIST, lookFlagNote, lookFlagPick, lookObjectRows, lookPathFrames, lookPlateAnchor, otherBodies, pathOf, twoShotOf,
 } from './lookSubjects3d'
 
 const view = { width: 1600, height: 900, vfov: 60, aspect: 16 / 9 }
@@ -99,5 +99,21 @@ describe('lookSubjects3d', () => {
     expect(lensReason(undefined, 60)).toBeNull()
     expect(lensReason(60.2, 60)).toBeNull()
     expect(lensReason(35, 60)).toMatch(/not the asked lens 35.0/)
+  })
+
+  it('names a whole match\'s flag by its team, the first one by default, and says why there is none', () => {
+    const carries = [{ team: 0, spans: [] }, { team: 1, spans: [] }]
+    expect(lookFlagPick(carries)).toBe(carries[0])
+    expect(lookFlagPick(carries, 1)).toBe(carries[1])
+    expect(lookFlagPick(carries, 2)).toBe('no flag of team 2; this match\'s flags: object:flag#0, object:flag#1')
+    expect(lookFlagPick([])).toMatch(/^this match has no flags/)
+  })
+
+  it('says where a framed flag is: on its stand, carried (by whom), on the ground', () => {
+    expect(lookFlagNote(0, 'home', null)).toBe('team 0\'s flag, on its stand')
+    expect(lookFlagNote(1, 'carried', 'Carrier')).toBe('team 1\'s flag, carried by Carrier')
+    expect(lookFlagNote(1, 'carried_open', null)).toBe('team 1\'s flag, carried')
+    expect(lookFlagNote(1, 'dropped', null)).toBe('team 1\'s flag, on the ground')
+    expect(lookFlagNote(1, null, null)).toMatch(/not in the document/)
   })
 })

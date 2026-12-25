@@ -27,10 +27,10 @@ import { rigClose, rigInstall, rigLaunch } from './theater/rigMoves.mjs'
 import { KEY_READ_JS, KEY_WATCH_JS, keyProblem } from './theater/clickLib.mjs'
 import { exportStall, RENDER_STALL_S } from './theater/exportStall.mjs'
 import { heavyGate, mayForce, sweepLeftovers } from './theater/heavyLib.mjs'
-import { idWordsOf, listsFor, resolveId } from './theater/idLib.mjs'
+import { idLookupWait, idWordsOf, listsFor, resolveId } from './theater/idLib.mjs'
 import { appPhrase, appWords, argWord, launchArgs, launchData, makeHome, openAppsLine } from './theater/launchLib.mjs'
 import { appsOf, readProcesses } from './theater/procs.mjs'
-import { hooksCheckJs, missingHookLine, ON_THREAD_JS, onThreadLine } from './theater/hooksLib.mjs'
+import { hooksCheckJs, missingHookLine, neededHooks, ON_THREAD_JS, onThreadLine } from './theater/hooksLib.mjs'
 import { clipPlan, eventAtOf, eventFrame, nowAtOf } from './theater/clipLib.mjs'
 import { KEEP_ENV, withLookKept } from './theater/keepLook.mjs'
 import { applyJs, BACKUP, backupFile, openSettings, restoreDiff, restoreJs, restoreLine, restoreSource, SETTINGS_JS, settingsGate, settingsLine, settingsProblems } from './theater/defaultsLib.mjs'
@@ -404,8 +404,10 @@ function sheet(dir, out, first = 0, step = 0, at = null) {
   if (!process.env.THEATER_NESTED && !['watch', 'heavy'].includes(entry.name)) for (const t of activeAlerts(watchDir())) console.error(`WATCHER ${t}`)
   // A match (or other) id may be given by its start: the usage's leading id words and --match are
   // looked up here once, for every move (idLib.mjs). None or several fail now, not at a timeout.
+  // A move that waits on a busy app (`--wait <s>` in its usage, roster) waits as long for the lookup.
+  const idWait = idLookupWait(entry.args, rest)
   const wholeId = async (given, key) => {
-    const r = await resolveId(server, given, listsFor(key))
+    const r = await resolveId(server, given, listsFor(key), idWait)
     if (r.error) fail(2, r.error)
     if (r.note) console.error(r.note)
     return r.id
@@ -466,10 +468,12 @@ function sheet(dir, out, first = 0, step = 0, at = null) {
   }
   // The page hooks the move reads (its `needsHooks`, hooksLib.mjs): ONE evaluate tests them all,
   // and a missing one exits 6 by name before the move runs, legacy or not.
-  if (entry.needsHooks?.length) {
+  // A form of the move that reads no hook (look ui:, a page crop on any route) skips the check.
+  const hooks = neededHooks(entry, rest)
+  if (hooks.length) {
     const hc = createCdp({ port, page: pageOpt, cmd: 'state', rest: [] })
     await hc.connect()
-    const line = missingHookLine(entry.name, await hc.evaluate(hooksCheckJs(entry.needsHooks)))
+    const line = missingHookLine(entry.name, await hc.evaluate(hooksCheckJs(hooks)))
     hc.close()
     if (line) fail(6, line)
   }
@@ -1139,7 +1143,8 @@ switch (cmd) {
     for (const [, ms] of selfTable) total += ms
     const selfOf = (key) => selfTable.find(([k]) => k === key)?.[1] ?? 0
     const idle = selfOf('(idle)') + selfOf('(program)')
-    console.log(`${(dts.length / secs).toFixed(1)} fps over ${secs} s (frame ms p50 ${q(0.5)}, p90 ${q(0.9)}, max ${q(1)}); JS busy ${(((total - idle) / total) * 100).toFixed(0)}% of the ${on ? 'draw' : 'main'} thread`)
+    // With --draw the 3D view's own rate is another number: 110 here was 40 pictures a second there (2026-12-24).
+    console.log(`${on ? "PAGE ONLY, not the 3D view: " : ""}${(dts.length / secs).toFixed(1)} fps over ${secs} s (frame ms p50 ${q(0.5)}, p90 ${q(0.9)}, max ${q(1)}); JS busy ${(((total - idle) / total) * 100).toFixed(0)}% of the ${on ? 'draw' : 'main'} thread`)
     for (const [k, ms] of selfTable.slice(0, 30)) console.log(`${ms.toFixed(0).padStart(6)} ms ${((ms / total) * 100).toFixed(1).padStart(5)}%  ${k}`)
     // The total (inclusive) table: who OWNS the time, not just where samples landed. --under
     // narrows it to samples whose stack contains a function whose key includes the substring

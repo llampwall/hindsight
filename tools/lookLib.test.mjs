@@ -5,8 +5,17 @@ import assert from 'node:assert/strict'
 import {
   calloutLookPoints, eventLandingFrame, findCallout, guaranteeLine, landingLine, ledgerIdsOf, LOOK_AREA_BODY, LOOK_AREA_LIFT, LOOK_AREA_SHARE, objectLines, parseLens, parseLensLadder, parseLookAt, parseLookSubject, parseSeconds, placeNames,
   resolveLookSubject, subjectKindsLacking, verdictLines,
-  cameraPitch, isSeveral, steepReason,
+  cameraPitch, isSeveral, steepReason, lookIsPageCrop, levelRetryOpts, LOOK_LEVEL_DISTS,
 } from './lookLib.mjs'
+
+test('lookIsPageCrop: only a ui: subject is a page crop that needs no match; every other look needs the 3D hook', () => {
+  assert.equal(lookIsPageCrop(['ui:.panel-busy']), true)
+  assert.equal(lookIsPageCrop(['ui:scoreboard']), true)
+  assert.equal(lookIsPageCrop(['ui:div', '+', 'span']), true)
+  for (const argv of [['hud:grenades'], ['player:<gamertag>'], ['shot/3'], ['--places'], ['--objects'], ['shot/3', '--shooter'], ['point:1,2,3', '--lens', '50mm'], [], ['ui:']]) {
+    assert.equal(lookIsPageCrop(argv), false, argv.join(' '))
+  }
+})
 
 test('objectLines: look --objects names each object as object: takes it, its place, facing and holding', () => {
   const { lines, code } = objectLines([
@@ -205,6 +214,19 @@ test('verdictLines prints the verdict and its reasons', () => {
   assert.match(lines.at(-1), /reason: too small/)
 })
 
+test('verdictLines prints one overridden: line and the size: line of a kept --dist, none when absent', () => {
+  const base = {
+    ok: true, at: 1, tried: 1, camera: { position: [0, 0, 0], target: [1, 1, 1] },
+    subject: { points: [[1, 1, 1]], extent: 0.35 },
+    screen: { bbox: { x: 1, y: 2, w: 3, h: 4 }, fraction: 0.1, inFrustum: true },
+    sight: { clear: true }, reasons: [],
+  }
+  assert.equal(verdictLines(base).filter((l) => /^(overridden|size): /.test(l)).length, 0)
+  const over = verdictLines({ ...base, overridden: '--dist 6 u had no pose that passed (sight blocked): used 2.10 u' })
+  assert.deepEqual(over.filter((l) => /^overridden: /.test(l)), ['overridden: --dist 6 u had no pose that passed (sight blocked): used 2.10 u'])
+  assert.equal(verdictLines({ ...base, unsized: true }).filter((l) => /^size: not judged/.test(l)).length, 1)
+})
+
 test('subjectKindsLacking: an older build (no list) resolves the first kinds only, and a listed build what it lists', () => {
   assert.deepEqual(subjectKindsLacking({ player: 'x' }, null), [])
   assert.deepEqual(subjectKindsLacking({ all: [{ player: 'x' }, { point: [0, 0, 0] }] }, null), [])
@@ -222,6 +244,14 @@ test('a side view that looks down says so; a level one and a view from above do 
   assert.equal(steepReason(v(3), 'above'), null)
   assert.equal(steepReason(v(3), undefined), null)
   assert.match(guaranteeLine({ reasons: [steepReason(v(3), 'behind')] }), /drawn as asked BROKEN/)
+})
+
+test('a steep-view retry marks its distance as the tool\'s own, never a typed --dist', () => {
+  const opts = { from: 'side', at: 12 }
+  const r = levelRetryOpts(opts, 4.375)
+  assert.deepEqual(r, { from: 'side', at: 12, dist: 4.375, distRetry: true })
+  assert.deepEqual(opts, { from: 'side', at: 12 }) // the asked options are left as they were
+  assert.deepEqual(LOOK_LEVEL_DISTS.map((k) => levelRetryOpts(opts, 2 * k).distRetry), [true, true, true])
 })
 
 test('several subjects: a two-shot or two points, not one player or one point', () => {

@@ -7,6 +7,9 @@ import { newClipMix, type ClipMix } from './clipSample3d'
 import {
   ACTION_FADE_IN,
   dirWeights,
+  FLAG_THROW_CLIP,
+  FLAG_THROW_RELEASE,
+  flagThrowAt,
   IDLE_BELOW,
   LAND_SECONDS,
   MELEE_IMPACT,
@@ -288,5 +291,44 @@ describe('selectClips : equipment activation', () => {
 
   it('a family the library names no activation for plays nothing', () => {
     expect(at({ frame: 501, events: ev([{ t: 500, family: 'grapple' }]) })).toEqual([])
+  })
+})
+
+describe('selectClips : the flag throw (combat:hammer:ctf:throw_ball)', () => {
+  // The graph's clip: 20 frames at 30 (once 19/30 s). A throw dropped at frame 300 (FPS 10).
+  const throwClip = fakeClip(FLAG_THROW_CLIP, 20)
+  const cat = new SpartanClips([
+    fakeClip('combat:rifle:idle', 156), fakeClip('combat:rifle:ready', 14), fakeClip('combat:hammer:idle', 156), throwClip,
+  ])
+  const ev = (throws: number[]) => ({ melee: [], grenade: [], reload: [], swaps: [], throws })
+  const pick = (frame: number, weapon: MotionInput['weapon']) => selectClips(input({ frame, weapon, events: ev([300]) }), cat, newClipMix())
+
+  it('puts the release on the drop frame', () => {
+    const t = flagThrowAt([300], 300, FPS, throwClip)
+    expect(t?.time).toBeCloseTo(FLAG_THROW_RELEASE, 9)
+    expect(flagThrowAt([300], 300 - FLAG_THROW_RELEASE * FPS - 0.1, FPS, throwClip)).toBeNull()
+    expect(over(pick(300, 'hammer')).at(-1)).toMatchObject({ name: FLAG_THROW_CLIP, time: expect.closeTo(FLAG_THROW_RELEASE, 9) })
+  })
+
+  it('plays the throw 0.2 s after the drop, on the carry set, not the next weapon idle', () => {
+    const f = 300 + 0.2 * FPS
+    const t = flagThrowAt([300], f, FPS, throwClip)
+    // The handover (the throw's fade-out start, where the class turns) is after this frame.
+    expect(t && f < t.handover).toBe(true)
+    const m = pick(f, 'hammer')
+    expect(over(m).at(-1)).toMatchObject({ name: FLAG_THROW_CLIP, weight: 1 })
+    expect([...base(m).keys()]).toEqual(['combat:hammer:idle'])
+  })
+
+  it('hands over to the next class ready while the throw fades out, then lets the throw go', () => {
+    const t = flagThrowAt([300], 300, FPS, throwClip)
+    if (!t) throw new Error('throw')
+    const f = t.handover + 0.1 * FPS
+    const o = over(pick(f, 'rifle'))
+    expect(o.map((l) => l.name)).toEqual(['combat:rifle:ready', FLAG_THROW_CLIP])
+    expect(o[1].weight).toBeGreaterThan(0)
+    expect(o[1].weight).toBeLessThan(1)
+    const later = over(pick(t.handover + 0.3 * FPS, 'rifle'))
+    expect(later.map((l) => l.name)).toEqual(['combat:rifle:ready'])
   })
 })

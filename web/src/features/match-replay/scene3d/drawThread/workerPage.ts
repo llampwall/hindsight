@@ -12,9 +12,10 @@
 import { MIRROR_BODY, MIRROR_HOST, MirrorElement, MirrorLog } from './mirrorDom'
 import { pngUrl } from './pngUrl'
 import { markDrawThread, setPageInsets } from './onDrawThread'
+import type { StoredPage } from './prefsWire'
 
-/** What the page sends of itself. */
-export interface PageState {
+/** What the page sends of itself; its settings (`storage`, then each write) are taken by `takeStoredPage`. */
+export interface PageState extends StoredPage {
   innerWidth: number
   innerHeight: number
   devicePixelRatio: number
@@ -39,8 +40,7 @@ let cssVars: Record<string, string> = {}
 
 /** A copy of the page's storage: what the scene writes stays on this thread. */
 class MemoryStorage {
-  private map = new Map<string, string>()
-  fill(from: Record<string, string>): void { this.map = new Map(Object.entries(from)) }
+  private readonly map = new Map<string, string>()
   get length(): number { return this.map.size }
   key(i: number): string | null { return [...this.map.keys()][i] ?? null }
   getItem(k: string): string | null { return this.map.get(k) ?? null }
@@ -169,9 +169,8 @@ for (const name of ['texImage2D', 'texSubImage2D']) {
   }
 }
 
-/** setPageState: the page's own size, settings and theme, before the scene is made and at each change. */
+/** setPageState: the page's own size and theme, before the scene is made and at each change (its settings: `takeStoredPage`). */
 export function setPageState(s: Partial<PageState>): void {
-  if (s.storage) storage.fill(s.storage)
   if (s.cssVars) cssVars = s.cssVars
   if (s.insets) setPageInsets(s.insets)
   for (const k of ['innerWidth', 'innerHeight', 'devicePixelRatio'] as const) if (s[k] !== undefined) G[k] = s[k]

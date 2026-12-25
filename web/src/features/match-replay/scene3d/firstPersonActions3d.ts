@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
-import { clipOfRig, type FirstPersonClip, type FirstPersonRig } from './firstPersonRig3d'
+import { clipEventSeconds, clipOfRig, type FirstPersonClip, type FirstPersonRig } from './firstPersonRig3d'
 import { useAt, type UseShot } from './equipmentUse3d_logic'
 import type { SprintInterval } from './firstPersonEvents3d'
 import { firstAbove } from './recoilShots3d'
@@ -13,6 +13,12 @@ export interface WeaponSwitch {
   frame: number
   before: string | null
   after: string | null
+  /**
+   * The object in hand was thrown at this frame (a CTF flag carry that ends in a drop while the
+   * carrier lives on: a juggle or a pass, `prepareFirstPersonEvents`): the outgoing rig plays its
+   * `throw_weapon` clip so that the object leaves the hand on this frame.
+   */
+  thrown?: boolean
 }
 
 export interface FirstPersonFrameEvents {
@@ -44,6 +50,12 @@ export interface FirstPersonFrameEvents {
   frame: number
   fps: number
   reloadValid: (since: number, frame: number) => boolean
+  /**
+   * A rig key's `throw_weapon` clip (from the rig index), so the rig that comes in after a throw
+   * starts its draw at the end of the throwing rig's follow-through (`drawFrame`); absent: at the
+   * change's frame.
+   */
+  throwClipOf?: (key: string) => FirstPersonClip | null
 }
 export interface FirstPersonPose {
   base: FirstPersonClip | null
@@ -68,11 +80,20 @@ export interface FirstPersonPose {
   moveSide: FirstPersonClip | null
   moveSideTime: number
   moveSideWeight: number
+  /**
+   * A one-shot clip that was just cut (a draw giving way at its frame events, `givesWayAt`), fading
+   * out over the draw's own exit fade while what cut it plays: everything else on the rig (base,
+   * idle) is weighted by `1 - outgoingWeight`, so the cut crossfades instead of popping.
+   */
+  outgoing: FirstPersonClip | null
+  outgoingTime: number
+  outgoingWeight: number
 }
 
 export function newFirstPersonPose(): FirstPersonPose {
   return { base: null, baseTime: 0, baseWeight: 0, fire: null, fireTime: 0, fireWeight: 0,
-    move: null, moveTime: 0, moveWeight: 0, moveSide: null, moveSideTime: 0, moveSideWeight: 0 }
+    move: null, moveTime: 0, moveWeight: 0, moveSide: null, moveSideTime: 0, moveSideWeight: 0,
+    outgoing: null, outgoingTime: 0, outgoingWeight: 0 }
 }
 
 /** lastAtOrBefore: the last entry of `list` at or before `frame`, or -Infinity if none. */
@@ -100,6 +121,8 @@ interface RigClips {
   slideEnter: FirstPersonClip | null
   slideLoop: FirstPersonClip | null
   slideExit: FirstPersonClip | null
+  /** Throwing the object in hand (`throw_weapon`: the CTF flag's juggle and pass). */
+  throwWeapon: FirstPersonClip | null
   /** The `moving` overlay's variants (the rigs carry 3); which one the game plays is not decoded. */
   moving: readonly (FirstPersonClip | null)[]
 }
@@ -174,7 +197,7 @@ function clipsForRig(rig: FirstPersonRig) {
       exit: clipOfRig(rig, 'reload_exit') ?? clipOfRig(rig, 'chamber_1'), vent: ventClipsForRig(rig) },
       strike: clipOfRig(rig, 'melee_strike_1'), fire: clipOfRig(rig, 'fire_1'),
       // A graph with no `ready` draws with its first draw (`ready_initial`): the CTF flag's graph
-      // (jmad 34bf179a) carries only `relaxed/any/any/any/ready_initial`, played as it is taken.
+      // (jmad 34bf179a) draws with its `any` row's `ready_initial` (clip 48), played as it is taken.
       grenade: clipOfRig(rig, 'throw_grenade'), switchReady: clipOfRig(rig, 'ready') ?? clipOfRig(rig, 'ready_initial'),
       putAway: clipOfRig(rig, 'put_away'), sprint: clipOfRig(rig, 'sprint_loop'),
       sprintEnter: clipOfRig(rig, 'sprint_enter'), sprintExit: clipOfRig(rig, 'sprint_exit'),
@@ -182,6 +205,7 @@ function clipsForRig(rig: FirstPersonRig) {
       jump: clipOfRig(rig, 'jump'), landSoft: clipOfRig(rig, 'land_soft'),
       landHard: clipOfRig(rig, 'land_hard'), climb: clipOfRig(rig, 'clamber'),
       slideEnter: clipOfRig(rig, 'slide_enter'), slideLoop: clipOfRig(rig, 'slide_loop'), slideExit: clipOfRig(rig, 'slide_exit'),
+      throwWeapon: clipOfRig(rig, 'throw_weapon'),
       moving: [0, 1, 2].map((v) => clipOfRig(rig, 'moving', v)) }
     clipsByRig.set(rig, clips)
   }
@@ -251,11 +275,13 @@ export function weaponSwitchPhase(
   frame: number,
   fps: number,
   offset: number = WEAPON_SWITCH_OFFSET,
+  throwClipOf?: (key: string) => FirstPersonClip | null,
 ): WeaponSwitchPhase | null {
   if (fps <= 0) return null
   const i = firstChangeAfter(switches, frame - offset * fps) - 1
   const next = i + 1 < switches.length ? switches[i + 1] : null
-  if (next && next.before !== null) {
+  // A throw replaces the holster: the outgoing rig plays `throw_weapon` instead (`throwPhase`).
+  if (next && next.before !== null && !next.thrown) {
     const clips = clipsForRig(rig)
     const putAway = clips.putAway
     const start = (frame - next.frame) / fps - offset + (putAway?.durationSeconds ?? 0)
@@ -268,7 +294,8 @@ export function weaponSwitchPhase(
   }
   if (i >= 0) {
     const change = switches[i]
-    const time = (frame - change.frame) / fps - offset
+    // After a throw the draw starts when the throwing rig's follow-through ends (`drawFrame`).
+    const time = (frame - drawFrame(change, next, fps, throwClipOf)) / fps - offset
     const ready = clipsForRig(rig).switchReady
     if (ready && ready.durationSeconds > 0 && time >= 0 && time < ready.durationSeconds) {
       // The draw starts from the weapon offscreen: full weight from its first frame, fading out only at the end.
@@ -276,6 +303,115 @@ export function weaponSwitchPhase(
     }
   }
   return null
+}
+
+/** The events that can cut a one-shot clip: the film's stances and actions around the frame. */
+export type InterruptEvents = Pick<FirstPersonFrameEvents,
+  'fps' | 'sprints' | 'slides' | 'crouches' | 'jumps' | 'falls' | 'climbs' | 'shots' | 'strikes' | 'grenades' | 'usages' | 'reloads'>
+
+/**
+ * givesWayAt: the frame from which the one-shot clip `clip`, started at frame `start`, gives way
+ * to what the player does, by the clip's own frame events: to a sprint from its
+ * `allow_sprint_interrupt` time, to any other action (a shot, a melee, a grenade, a reload, an
+ * equipment use, a crouch, a slide, a jump or fall, a clamber) from its `allow_interruption` time.
+ * A sprint also gives way at `allow_interruption` when the clip has no sprint event. An action
+ * already under way at the event time cuts the clip at that time; the earliest cut wins. Infinity
+ * when nothing cuts it before its end, or when the clip carries no such event (an older library):
+ * then the clip holds to its end, as it always did.
+ */
+export function givesWayAt(clip: FirstPersonClip, start: number, e: InterruptEvents): number {
+  const action = clipEventSeconds(clip, 'allow_interruption')
+  const sprint = clipEventSeconds(clip, 'allow_sprint_interrupt') ?? action
+  if (action === null && sprint === null) return Infinity
+  const end = start + clip.durationSeconds * e.fps
+  let cut = Infinity
+  const spans = (from: number | null, list: readonly SprintInterval[]) => {
+    if (from === null) return
+    const allowed = start + from * e.fps
+    for (const s of list) {
+      const f = Math.max(s.t0, allowed)
+      if (f <= s.t1 && f < end && f < cut) cut = f
+    }
+  }
+  const point = (f: number) => {
+    if (action !== null && f >= start + action * e.fps && f < end && f < cut) cut = f
+  }
+  spans(sprint, e.sprints)
+  spans(action, e.slides)
+  spans(action, e.crouches)
+  spans(action, e.jumps)
+  spans(action, e.falls)
+  spans(action, e.climbs)
+  for (let i = 0; i < e.shots.length; i++) point(e.shots[i])
+  for (let i = 0; i < e.strikes.length; i++) point(e.strikes[i])
+  // A grenade's clip starts a quarter second before the throw the film records (`firstPersonPose`).
+  for (let i = 0; i < e.grenades.length; i++) point(e.grenades[i] - 0.25 * e.fps)
+  for (const u of e.usages) point(u.frame)
+  for (const r of e.reloads) point(r.stages[0]?.t ?? Infinity)
+  return cut
+}
+
+/**
+ * throwWindow: the frames of a throw released at frame `drop` by the outgoing rig's `throw_weapon`
+ * clip: it starts so that its `primary_keyframe` (the object leaves the hand) falls on `drop`, and
+ * gives way at its `allow_interruption` event when it has one after the release, else at its end.
+ * Null without the clip or its keyframe.
+ */
+export function throwWindow(clip: FirstPersonClip | null, drop: number, fps: number): { start: number; end: number } | null {
+  if (!clip || fps <= 0) return null
+  const release = clipEventSeconds(clip, 'primary_keyframe')
+  if (release === null) return null
+  const cut = clipEventSeconds(clip, 'allow_interruption')
+  const length = cut !== null && cut > release ? cut : clip.durationSeconds
+  const start = drop - release * fps
+  return { start, end: start + length * fps }
+}
+
+/**
+ * throwPhase: the `throw_weapon` clip's time at `frame` when it lies in the window of a throw
+ * (`WeaponSwitch.thrown`, `throwWindow`): the wind-up before the change's frame, and the
+ * follow-through after it (`released`), on the outgoing rig, which the view keeps shown until the
+ * window's end (`firstPersonArms3d.show`). A regrab inside the follow-through (the next change)
+ * ends it there: the pickup's draw plays from its own frame. Null outside every throw's window.
+ */
+export function throwPhase(clip: FirstPersonClip | null, switches: ArrayLike<WeaponSwitch>, frame: number, fps: number): { time: number; released: boolean; drop: number; end: number } | null {
+  if (!clip || fps <= 0) return null
+  const after = firstChangeAfter(switches, frame)
+  // The change at or before the frame (a follow-through), then the next one (a wind-up).
+  for (const i of [after - 1, after]) {
+    const s = i >= 0 && i < switches.length ? switches[i] : null
+    if (!s?.thrown) continue
+    const w = throwWindow(clip, s.frame, fps)
+    if (!w) return null
+    const regrab = i + 1 < switches.length ? switches[i + 1].frame : Infinity
+    const end = Math.min(w.end, regrab)
+    if (frame >= w.start && frame < end) return { time: (frame - w.start) / fps, released: frame >= s.frame, drop: s.frame, end }
+  }
+  return null
+}
+
+/**
+ * thrownShown: the throw whose follow-through is under way at `frame` (between its change's frame
+ * and its window's end, or a regrab), with the key of the rig that threw (the change's `before`),
+ * which stays shown over that span; null otherwise. `clipOf` gives a rig key's `throw_weapon`.
+ */
+export function thrownShown(switches: ArrayLike<WeaponSwitch>, frame: number, fps: number, clipOf: (key: string) => FirstPersonClip | null): { key: string; change: WeaponSwitch } | null {
+  const i = firstChangeAfter(switches, frame) - 1
+  const s = i >= 0 ? switches[i] : null
+  if (!s?.thrown || !s.before) return null
+  const p = throwPhase(clipOf(s.before), switches, frame, fps)
+  return p?.released ? { key: s.before, change: s } : null
+}
+
+/**
+ * drawFrame: the frame the incoming rig's draw starts for change `change`: its own frame, or for a
+ * throw the end of the throwing rig's follow-through (`throwWindow` with `clipOf(change.before)`),
+ * unless a regrab (`next`) comes first.
+ */
+export function drawFrame(change: WeaponSwitch, next: WeaponSwitch | null, fps: number, clipOf: ((key: string) => FirstPersonClip | null) | undefined): number {
+  if (!change.thrown || !change.before || !clipOf) return change.frame
+  const w = throwWindow(clipOf(change.before), change.frame, fps)
+  return w ? Math.min(w.end, next?.frame ?? Infinity) : change.frame
 }
 
 /** Slide: entry (if there is a clip) at the start of the interval, loop until the end of the
@@ -401,6 +537,9 @@ export function firstPersonPose(rig: FirstPersonRig, e: FirstPersonFrameEvents, 
   pose.moveSide = null
   pose.moveSideTime = 0
   pose.moveSideWeight = 0
+  pose.outgoing = null
+  pose.outgoingTime = 0
+  pose.outgoingWeight = 0
   if (e.fps <= 0) return pose
   // A shot or reload from before the last weapon change belongs to the holstered weapon:
   // it doesn't play on the rig of the one that's arriving.
@@ -442,14 +581,34 @@ export function firstPersonPose(rig: FirstPersonRig, e: FirstPersonFrameEvents, 
       }
     }
   }
-  const phase = weaponSwitchPhase(rig, e.weaponSwitches, e.frame, e.fps)
+  // Throwing the object in hand (the flag's juggle): released on the change's frame, then the
+  // follow-through on the same rig (which the view keeps shown), in place of its draw.
+  const thrown = throwPhase(clips.throwWeapon, e.weaponSwitches, e.frame, e.fps)
+  const phase = thrown ? null : weaponSwitchPhase(rig, e.weaponSwitches, e.frame, e.fps, WEAPON_SWITCH_OFFSET, e.throwClipOf)
   if (phase) {
     const clip = phase.phase === 'ready' ? clips.switchReady : clips.putAway
-    if (clip && phase.time < clip.durationSeconds) {
+    // The draw gives way to a sprint or an action at the game's own frames (its frame events),
+    // and does not come back once cut.
+    const cutAt = clip && phase.phase === 'ready' ? givesWayAt(clip, e.frame - phase.time * e.fps, e) : Infinity
+    if (clip && phase.time < clip.durationSeconds && e.frame < cutAt) {
       pose.base = clip
       pose.baseTime = phase.time
       pose.baseWeight = phase.weight
+    } else if (clip && phase.time < clip.durationSeconds) {
+      // Cut: the draw fades out as at its own end (WEAPON_CHANGE_FADE), from the cut frame, while
+      // what cut it comes in. The graph's own blend time for this transition is not decoded (the
+      // jmad's transition and blend blocks have no reader), so this is the viewer's draw fade.
+      const fade = 1 - (e.frame - cutAt) / (WEAPON_CHANGE_FADE * e.fps)
+      if (fade > 0) {
+        pose.outgoing = clip
+        pose.outgoingTime = phase.time
+        pose.outgoingWeight = phase.weight * fade
+      }
     }
+  }
+  if (thrown && clips.throwWeapon) {
+    pose.base = clips.throwWeapon
+    pose.baseTime = thrown.time
   }
   const grenadeTime = (e.frame - grenade) / e.fps + 0.25
   if (clips.grenade && grenadeTime < clips.grenade.durationSeconds) {

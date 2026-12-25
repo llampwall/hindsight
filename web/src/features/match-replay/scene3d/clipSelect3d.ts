@@ -66,6 +66,8 @@ export interface MotionEvents {
   dodges?: readonly DodgeShot[]
   /** The carried equipment uses: their frame and family (`activationShots`). */
   activations?: readonly ActivationShot[]
+  /** The flag throws: the drop frames (`flagThrows3d`), sorted. */
+  throws?: readonly number[]
 }
 
 /** Gait: ground speed (u/s), direction relative to heading (degrees, + = left), phase (cycles). */
@@ -122,6 +124,37 @@ export const ACTION_FADE_OUT = 0.15
 export const MELEE_IMPACT = 0.1
 /** The release holds the pose of the clip's frame 15 at 60 Hz. */
 export const THROW_RELEASE = 0.25
+/**
+ * The flag carrier's throw, the Spartan graph's own clip for the flag (class hammer, type ctf;
+ * graph 000033ce clip 356, 20 frames at 30): mode-tree slot overlay, animation type replacement,
+ * so it plays as an over action like the melee, the grenade throw and the equipment activations.
+ */
+export const FLAG_THROW_CLIP = 'combat:hammer:ctf:throw_ball'
+/**
+ * The flag's release within `FLAG_THROW_CLIP` (s), put on the drop frame. The clip carries no frame
+ * event; its one sound event, `7e6bcc03` at frame 4, is the sound `combat:ball:throw_ball` (clip 321)
+ * plays at frame 3 next to its `primary_keyframe` at frame 4 (Library graph clips, 2026-12-24), so
+ * frame 4 is taken as the release. INFERRED: the game's own third-person release is not read.
+ */
+export const FLAG_THROW_RELEASE = 4 / 30
+
+/**
+ * flagThrowAt: the flag throw the body plays at `frame`: the latest throw (drop frame in `throws`)
+ * whose clip, started so its release (`FLAG_THROW_RELEASE`) falls on the drop, still runs; its
+ * clip time (past the clip's `once` when it has ended), and `handover`, the frame where the throw
+ * starts its fade-out and the body takes the next weapon's set (its `ready` plays from there). Null
+ * before the first throw's start.
+ */
+export function flagThrowAt(throws: readonly number[] | undefined, frame: number, fps: number, clip: SpartanClip | null): { time: number; drop: number; handover: number } | null {
+  if (!throws || !clip || fps <= 0) return null
+  const i = lastBefore(throws, frame + FLAG_THROW_RELEASE * fps)
+  if (i < 0) return null
+  const drop = throws[i]
+  const time = (frame - drop) / fps + FLAG_THROW_RELEASE
+  if (time < 0) return null
+  const start = drop - FLAG_THROW_RELEASE * fps
+  return { time, drop, handover: start + Math.max(0, clip.once - ACTION_FADE_OUT) * fps }
+}
 
 /** The clips' eight directions and their angle (degrees, + = left), within [-180, 180). */
 const DIRECTIONS: readonly (readonly [string, number])[] = [
@@ -524,6 +557,23 @@ function actions(q: MotionInput, cat: ClipCatalog, c: ClassClips, out: ClipMix):
     if (ready) pushOver(out, ready, since, actionWeight(since, ready.once))
     if (q.played && ((away && actionWeight(since + away.once, away.once) > 0) || (ready && actionWeight(since, ready.once) > 0))) q.played('swap', s.t)
   }
+  flagThrow(q, cat, c, out)
+}
+
+/**
+ * flagThrow: the flag throw (`flagThrowAt`), last so it covers the actions under it, released on the
+ * drop frame. From its handover the class is the next weapon's (`Motion3d` holds the carry's class
+ * until then) and that class's `ready` comes in from the handover while the throw fades out.
+ */
+function flagThrow(q: MotionInput, cat: ClipCatalog, c: ClassClips, out: ClipMix): void {
+  const clip = cat.get(FLAG_THROW_CLIP) ?? null
+  const t = flagThrowAt(q.events.throws, q.frame, q.fps, clip)
+  if (!t || !clip) return
+  if (q.frame >= t.handover && c.ready) {
+    const since = (q.frame - t.handover) / q.fps
+    pushOver(out, c.ready, since, actionWeight(since, c.ready.once))
+  }
+  if (t.time <= clip.once) pushOver(out, clip, t.time, actionWeight(t.time, clip.once))
 }
 
 /**
