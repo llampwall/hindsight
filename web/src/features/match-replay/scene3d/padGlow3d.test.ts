@@ -2,7 +2,8 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 
-import { activeEvents, equipmentPadSources, fadeIn, rowExists, fadeOut, flareWeight, OCCLUSION_EVERY, occlusionBoxRadius, occlusionVisible, PadGlow3d, parsePadFlare, parsePadGlow, parsePadGlows, parseWeaponPadGlows, padGlowsOn, type PadFlare, PAD_FLARE_FORWARD, padFlareAngleFade, PAD_FLARES, weaponPadGlowKindOf } from './padGlow3d'
+import { activeEvents, equipmentPadSources, fadeIn, rowExists, fadeOut, flareWeight, OCCLUSION_EVERY, occlusionBoxRadius, occlusionVisible, PadGlow3d, parsePadFlare, parsePadGlow, parsePadGlows, parseWeaponPadGlows, padGlowsOn, type PadFlare, PAD_FLARE_FORWARD, padFlareAngleFade, PAD_FLARES, padLightAt, parsePadLights, weaponPadGlowKindOf } from './padGlow3d'
+import type { FlashLights } from './flash3d'
 import { sightBlockOf, type SightCast } from './cameraSight3d'
 import { acceleratedRaycast, computeBoundsTree } from 'three-mesh-bvh'
 
@@ -304,5 +305,50 @@ describe('the flare occlusion tests', () => {
       expect(g.visibleNow(a, eye, occluded, 0)).toBe(0)
     }
     expect(casts).toBe(1)
+  })
+})
+
+describe('weapon pad cheap lights', () => {
+  const fn = (min: number, max: number) => ({ input: 0, function: { input: 0, rangeInput: 0, type: 0, min, max } })
+  // b24d2ea2's first light (gldf 92275534) as schema 158 serves it, the intensity held at 0.45 (its
+  // periodic 0.4 to 0.5), radius 1, camera fade 15 to 25, 0.25 along the effect frame's +X.
+  const light = {
+    light: '92275534', event: 0, start: 0, delay: [0, 0], duration: [1, 1], camera: 0, offset: [0.25, 0, 0], flags: 0, override: 0,
+    color: { ...fn(0, 0), colors: [[0.2, 0.6, 0.7]] }, intensity: fn(0.45, 0.45), radius: fn(1, 1), cameraFade: [15, 25],
+  }
+  const entry = { weaponPad: 'other', effect: 'b24d2ea2', looping: true, parallel: false, events: [{ delay: [0, 0], duration: [1, 1], flares: [], volumes: [] }], shotLights: [light] }
+
+  it('parses the served lights and keeps a glow that has only lights', () => {
+    const g = parsePadGlow(entry)
+    expect(g?.lights).toHaveLength(1)
+    expect(g?.lights?.[0].cameraFade).toEqual([15, 25])
+    expect(parsePadLights([{ event: 0 }])).toEqual([])
+  })
+
+  it('adds each shown pad\'s light to the pool at its offset up from the pad, faded by camera distance', async () => {
+    const glow = new PadGlow3d(new THREE.Scene(), 'base', async () => ({ pad_glows: [entry] }))
+    await glow.prepareWeaponPads([{ source: new THREE.Vector3(1, 0, 2), power: false }])
+    const added: { at: THREE.Vector3; intensity: number; radius: number }[] = []
+    const pool = { add: (at: THREE.Vector3, _c: THREE.Color, intensity: number, radius: number) => { added.push({ at: at.clone(), intensity, radius }) } } as unknown as FlashLights
+    // Not spawned: no light.
+    expect(glow.addLights(pool, new THREE.Vector3(1, 2, 2), 0.5)).toBe(0)
+    glow.setWeaponPadsShown([true])
+    expect(glow.addLights(pool, new THREE.Vector3(1, 2, 2), 0.5)).toBe(1)
+    expect(added[0].at.toArray()).toEqual([1, 0.25, 2])
+    expect(added[0].intensity).toBeCloseTo(Math.PI * 0.45)
+    expect(added[0].radius).toBe(1)
+    // Halfway through the 15 to 25 fade: half the light; past it, none.
+    added.length = 0
+    glow.addLights(pool, new THREE.Vector3(1, 20.25, 2), 0.5)
+    expect(added[0].intensity).toBeCloseTo(Math.PI * 0.45 * 0.5)
+    expect(glow.addLights(pool, new THREE.Vector3(1, 30, 2), 0.5)).toBe(0)
+    // The top view hides the root: no light.
+    glow.root.visible = false
+    expect(glow.addLights(pool, new THREE.Vector3(1, 2, 2), 0.5)).toBe(0)
+  })
+
+  it('padLightAt is null past the camera fade', () => {
+    const l = parsePadLights([light])[0]
+    expect(padLightAt(l, 0, new THREE.Vector3(), new THREE.Vector3(0, 40, 0), 0, new THREE.Vector3(), new THREE.Color())).toBeNull()
   })
 })
