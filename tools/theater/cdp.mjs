@@ -18,7 +18,10 @@
 //     post(method, params)    one CDP call nobody waits for (a screencast frame's ack)
 //     evaluate(expr, timeoutMs)   the expression's value, waking a resting view first when the
 //                             command changes the picture (exit 3 no answer, 2 a page error)
-//     heldShot(file)          the whole page after two drawn frames, while a key is held
+//     heldShot(file)          the whole page after two drawn frames, while a key is held (its exit code)
+//   awaitPicture(send)        what every picture waits for: PICTURE_JS, then the draw thread's drawn
+//                             frame against the page's (up to 30 s); `proven` false when they never meet
+//   writePicture(file, data, pic)   the picture under its name, or <name>.UNPROVEN.jpg and exit code 7
 //     done(line)              prints <line> (JSON for a non-string), closes the socket, exit 0
 //     close()                 closes the socket
 //     listeners               CDP event name -> handler
@@ -28,6 +31,7 @@ import path from 'node:path'
 import { HEAVY_EXIT, loadProblem, loadsPage, loadsQuietPage } from './heavyLib.mjs'
 import { wsUrlAt } from './rigLib.mjs'
 import { buildLacksLayer, lacksLayerLine, LAYERS_SOURCE, mismatches, parseWith, registryLayerNames, resolveWith } from './layersLib.mjs'
+import { notEvidenceLine, writeMarked } from './markLib.mjs'
 
 export const fail = (code, line) => {
   console.log(`FAIL ${line}`)
@@ -125,6 +129,107 @@ export const PICTURE_JS = `(async () => {
   if (drawn) await Promise.race([drawn, new Promise((r) => setTimeout(r, ${PICTURE_WAIT_MS}))])
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
 })()`
+
+/**
+ * The drawn frame against the asked one. `settle` resolves on a count of draws, not on the page's
+ * frame being drawn (drawClient.ts settle), and PICTURE_JS gives up on it after PICTURE_WAIT_MS: on
+ * a busy PC a seek's picture was shot with the draw thread still showing the moment before it (a
+ * seek to 779.7 s shot the scene of 29 s). So after that wait every picture reads the frame the draw
+ * thread last drew (`__it3dDraw.frame.film`, protocol.ts DrawnFrame: a film frame, fractional while
+ * the film plays) and the page's own (`__it3dPlayer.now().frame`, the frameRef the page sends to the
+ * draw thread each animation frame), and waits on for them to meet. A scene with no draw thread
+ * (no `__it3dDraw`) reads null and nothing changes.
+ */
+export const DRAWN_WAIT_MS = 30000
+export const DRAWN_POLL_MS = 250
+export const DRAWN_SAY_MS = 3000
+/** The exit code of a picture that is not proven (markLib's UNPROVEN mark): the tool's own 7. */
+export const PICTURE_UNPROVEN_EXIT = 7
+/** DRAWN_JS: { drawn, asked, playing, fps, speed } on a scene drawn on its own thread, null without one. A resting view is woken. */
+export const DRAWN_JS = `((app) => {
+  const d = app.__it3dDraw
+  if (!d) return null
+  app.__it3dWake?.()
+  const n = app.__it3dPlayer?.now?.() ?? null
+  return { drawn: d.frame?.film ?? null, asked: n?.frame ?? null, playing: !!n?.playing, fps: n && n.seconds > 0 ? n.frame / n.seconds : null, speed: n?.speed ?? 1 }
+})(${APP_JS})`
+
+const frameText = (f) => (typeof f === 'number' ? (Number.isInteger(f) ? String(f) : f.toFixed(1)) : 'none')
+
+/**
+ * drawnGap: a DRAWN_JS answer judged. null: no draw thread (nothing to check). Otherwise
+ * { drawn, asked, allowed, ok }: ok when the drawn frame is within one frame of the asked one (a
+ * playing film also the frames it moves in one poll). `undefined` (the page did not answer) is
+ * not ok, with both frames unknown. No asked frame (no film player) has nothing to compare: ok.
+ */
+export function drawnGap(r) {
+  if (r === null) return null
+  if (r === undefined || typeof r !== 'object') return { drawn: null, asked: null, allowed: 1, ok: false }
+  const allowed = 1 + (r.playing && r.fps ? (r.fps * (r.speed || 1) * DRAWN_POLL_MS) / 1000 : 0)
+  if (typeof r.asked !== 'number') return { drawn: r.drawn ?? null, asked: null, allowed, ok: true, playing: !!r.playing }
+  const ok = typeof r.drawn === 'number' && Math.abs(r.drawn - r.asked) <= allowed
+  return { drawn: r.drawn ?? null, asked: r.asked, allowed, ok, playing: !!r.playing }
+}
+
+/**
+ * awaitPicture: what every picture waits for before it is taken. PICTURE_JS first; then, on a scene
+ * drawn on its own thread, the drawn frame is read against the page's every DRAWN_POLL_MS until they
+ * meet, saying both every DRAWN_SAY_MS, for at most DRAWN_WAIT_MS. Returns { thread, proven, drawn,
+ * asked, waitedMs, line, why }: `proven` false means the picture would show another moment than the
+ * page's (`writePicture` marks it). No draw thread: { thread: false, proven: true }.
+ */
+export async function awaitPicture(send, { limitMs = DRAWN_WAIT_MS, pollMs = DRAWN_POLL_MS, sayMs = DRAWN_SAY_MS, log = console.log, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), clock = Date.now, settle = true } = {}) {
+  if (settle) await send('Runtime.evaluate', { expression: PICTURE_JS, awaitPromise: true }, PICTURE_WAIT_MS + 3000)
+  const read = async () => {
+    const m = await send('Runtime.evaluate', { expression: DRAWN_JS, returnByValue: true }, 3000)
+    if (m?.timeout || m?.result?.exceptionDetails) return undefined
+    return m?.result?.result?.value ?? null
+  }
+  let g = drawnGap(await read())
+  if (!g) return { thread: false, proven: true, drawn: null, asked: null, waitedMs: 0, line: null, why: null }
+  const t0 = clock()
+  let said = t0
+  while (!g.ok && clock() - t0 < limitMs) {
+    if (clock() - said >= sayMs) {
+      said = clock()
+      log(`waiting for the draw thread: it drew frame ${frameText(g.drawn)}, the page's frame is ${frameText(g.asked)} (${((said - t0) / 1000).toFixed(0)} of ${limitMs / 1000} s)`)
+    }
+    await sleep(pollMs)
+    // The view went away mid-wait (closed, or no longer on its own thread): nothing drawn to prove.
+    const next = drawnGap(await read())
+    g = next ?? { ...g, ok: false }
+  }
+  const waitedMs = clock() - t0
+  const both = `the draw thread drew frame ${frameText(g.drawn)}, the page's frame is ${frameText(g.asked)}`
+  if (g.ok) {
+    const line = `drawn: ${both}${waitedMs > 0 ? ` (waited ${(waitedMs / 1000).toFixed(1)} s for it)` : ''}`
+    if (waitedMs > 0) log(line)
+    return { thread: true, proven: true, drawn: g.drawn, asked: g.asked, waitedMs, line, why: null }
+  }
+  const why = `${both} after ${(waitedMs / 1000).toFixed(0)} s: the picture shows another moment than the page`
+  return { thread: true, proven: false, drawn: g.drawn, asked: g.asked, waitedMs, line: `not drawn: ${why}`, why }
+}
+
+/**
+ * writePicture: picture bytes `data` (a JPEG) to `file` when `pic` (awaitPicture's answer) is
+ * proven: { code: 0, file }. When it is not, never under the asked name: `<name>.UNPROVEN.jpg` with
+ * the bar (markLib), a FAIL line and, last, the NOT EVIDENCE line naming both frames:
+ * { code: PICTURE_UNPROVEN_EXIT, marked }.
+ */
+export function writePicture(file, data, pic, { log = console.log } = {}) {
+  if (pic.proven) {
+    fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true })
+    fs.writeFileSync(file, data)
+    return { code: 0, file, marked: null }
+  }
+  const marked = writeMarked(data, file, 'UNPROVEN', pic.why)
+  log(`FAIL ${pic.line}`)
+  log(notDrawnLine(file, marked, pic))
+  return { code: PICTURE_UNPROVEN_EXIT, file: null, marked }
+}
+
+/** The last line of a picture the draw thread had not drawn the page's frame for: both frames, and where its marked picture is. */
+export const notDrawnLine = (file, marked, pic) => notEvidenceLine(path.resolve(file), marked, `the draw thread drew frame ${frameText(pic.drawn)}, not the page's frame ${frameText(pic.asked)}`)
 
 /**
  * One page connection built from the caller's own command line. `rest` is read when a call is
@@ -236,13 +341,18 @@ export function createCdp({ port = 9333, page = 'main', cmd = '', rest = [], wak
     if (m.result?.exceptionDetails) fail(2, `page error: ${m.result.exceptionDetails.exception?.description ?? m.result.exceptionDetails.text}`)
     return m.result?.result?.value
   }
-  /** Shoot the whole page after two drawn frames (a resting view woken first), while a key is held. */
+  /**
+   * Shoot the whole page after two drawn frames (a resting view woken first), while a key is held.
+   * Returns its exit code: 0, or 7 with the picture marked UNPROVEN (`writePicture`), so the caller
+   * lets the key go before it exits.
+   */
   async function heldShot(file) {
-    await send('Runtime.evaluate', { expression: PICTURE_JS, awaitPromise: true }, PICTURE_WAIT_MS + 3000)
+    const pic = await awaitPicture(send)
     const m = await send('Page.captureScreenshot', { format: 'jpeg', quality: 90 })
     if (!m.result?.data) fail(3, 'no screenshot (page busy?)')
-    fs.writeFileSync(file, Buffer.from(m.result.data, 'base64'))
-    console.log(`shot ${file}`)
+    const w = writePicture(file, Buffer.from(m.result.data, 'base64'), pic)
+    if (w.code === 0) console.log(`shot ${file}`)
+    return w.code
   }
   const close = () => ws?.close()
   const done = (line) => {

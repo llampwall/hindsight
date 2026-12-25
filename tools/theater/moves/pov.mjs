@@ -16,6 +16,8 @@ export default [
     verdict: null,
     detail: [
       "  node tools/theater.mjs seek <docSeconds>           exact; doc seconds = a ledger event's ms / 1000",
+      "                                                      on a scene drawn on its own thread the line also names the frame it",
+      "                                                      drew; a paused seek it has not drawn within 30 s exits 7 naming both",
     ],
     drill: null,
     legacy: true,

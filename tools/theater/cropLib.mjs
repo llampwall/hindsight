@@ -12,7 +12,8 @@
 // there (a popup, a drawer, a dialog) covers it.
 //
 // The pure parts (the names, the crop rect, the verdict) are covered by cropLib.test.mjs.
-import { PICTURE_JS, PICTURE_WAIT_MS } from './cdp.mjs'
+import { awaitPicture, writePicture } from './cdp.mjs'
+import { notEvidenceLine } from './markLib.mjs'
 
 /**
  * The UI elements `ui:<name>` names (anything else after `ui:` is a CSS selector). `n` takes a
@@ -160,10 +161,15 @@ export async function shootCrop({ send, evaluate }, target, out, { fs, path }) {
   if (reasons.length > 0) return { ok: false, lines, reasons }
   const clip = cropRect(read.rect, read.viewport)
   if (!clip) return { ok: false, lines, reasons: [`${target.label}: no area left inside the viewport`] }
-  // A resting paused view (Replay3DView's IdleDraw) draws again before the picture is taken.
-  await send('Runtime.evaluate', { expression: PICTURE_JS, awaitPromise: true }, PICTURE_WAIT_MS + 3000)
+  // A resting paused view (Replay3DView's IdleDraw) draws again before the picture is taken, and a
+  // scene on its own thread has drawn the page's frame (awaitPicture).
+  const pic = await awaitPicture(send)
   const m = await send('Page.captureScreenshot', { format: 'jpeg', quality: 90, clip: { ...clip, scale: 1 } })
   if (!m.result?.data) return { ok: false, lines, reasons: ['no screenshot (page busy?)'] }
+  if (!pic.proven) {
+    const w = writePicture(out, Buffer.from(m.result.data, 'base64'), pic, { log: () => {} })
+    return { ok: false, lines, reasons: [`${pic.why}; ${notEvidenceLine(path.resolve(out), w.marked, 'the picture is marked UNPROVEN')}`] }
+  }
   fs.mkdirSync(path.dirname(path.resolve(out)), { recursive: true })
   fs.writeFileSync(out, Buffer.from(m.result.data, 'base64'))
   lines.push(`crop: ${clip.width}x${clip.height} px at ${clip.x},${clip.y} -> ${path.resolve(out)}`)

@@ -7,7 +7,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { APP_JS, createCdp, PICTURE_JS, PICTURE_WAIT_MS } from '../cdp.mjs'
+import { APP_JS, awaitPicture, createCdp, notDrawnLine, writePicture } from '../cdp.mjs'
 import { jpegSize, proveJpeg, viewportLabel, viewportPixels } from '../captureLib.mjs'
 import { clearShots, notEvidenceLine, writeMarked } from '../markLib.mjs'
 
@@ -50,6 +50,8 @@ async function runShot(ctx, argv) {
   // The free camera at a view no look has proven (`viewProof`): the picture is marked, exit 7.
   let unproven = null
   let marked = null
+  let pic = null
+  let stale = null
   try {
     if (size) {
       await send('Emulation.setDeviceMetricsOverride', { width: Number(size[1]), height: Number(size[2]), deviceScaleFactor: 0, mobile: false })
@@ -57,8 +59,9 @@ async function runShot(ctx, argv) {
       // (settledResize3d RESIZE_SETTLE_MS, 150 ms): wait past it, or the HUD is the old layout's.
       await new Promise((r) => setTimeout(r, 750))
     }
-    // A resting paused view (Replay3DView's IdleDraw) draws again before the picture is taken.
-    await send('Runtime.evaluate', { expression: PICTURE_JS, awaitPromise: true }, PICTURE_WAIT_MS + 3000)
+    // A resting paused view (Replay3DView's IdleDraw) draws again before the picture is taken, and a
+    // scene on its own thread has drawn the page's frame (cdp.mjs awaitPicture).
+    pic = await awaitPicture(send)
     // The viewport the picture is taken at (CSS px and the device ratio): what its size must be.
     const v = await send('Runtime.evaluate', { expression: '({ w: innerWidth, h: innerHeight, dpr: devicePixelRatio || 1 })', returnByValue: true }, 3000)
     vp = v.result?.result?.value ?? null
@@ -66,7 +69,9 @@ async function runShot(ctx, argv) {
     const seen = proof.result?.result?.value ?? null
     if (seen?.hand && seen.why && !ui) unproven = seen.why
     const m = await send('Page.captureScreenshot', { format: 'jpeg', quality: 80 })
-    if (m.result?.data && unproven) marked = writeMarked(Buffer.from(m.result.data, 'base64'), file, 'UNPROVEN', `${unproven}. Prove it: look <subject>, or goto ... --subject <subject>`)
+    // Not drawn at the page's frame: marked UNPROVEN by writePicture, ahead of any other reason.
+    if (m.result?.data && !pic.proven) stale = writePicture(file, Buffer.from(m.result.data, 'base64'), pic, { log: () => {} })
+    else if (m.result?.data && unproven) marked = writeMarked(Buffer.from(m.result.data, 'base64'), file, 'UNPROVEN', `${unproven}. Prove it: look <subject>, or goto ... --subject <subject>`)
     else if (m.result?.data) {
       fs.mkdirSync(path.dirname(file), { recursive: true })
       fs.writeFileSync(file, Buffer.from(m.result.data, 'base64'))
@@ -75,6 +80,12 @@ async function runShot(ctx, argv) {
   } finally {
     if (size) await send('Emulation.clearDeviceMetricsOverride', {})
     cdp.close()
+  }
+  if (stale) {
+    // Printed after the finally, so the NOT EVIDENCE line with both frames is the last one.
+    console.log(`FAIL ${pic.line}`)
+    console.log(notDrawnLine(file, stale.marked, pic))
+    return stale.code
   }
   if (marked) {
     console.log(`FAIL shot of an unproven view: ${unproven} (look <subject> or goto ... --subject <subject> proves one; --ui for a picture of the interface)`)
@@ -106,7 +117,7 @@ export default [
     drives: true,
     args: "<out.jpg> [<w>x<h>] [--ui] | <out.jpg> --crop <selector|ui name>",
     does: "shoots the page to a jpg, optionally laid out at a given viewport size, or one element's crop",
-    verdict: "reads the written file back: on disk, a decodable JPEG (its SOF dimensions) and, for the page, the size of the viewport it was laid out at (CSS px times devicePixelRatio; the asked WxH); exit 7 otherwise, and exit 7 with the picture saved as <name>.UNPROVEN.jpg on the free camera at a view the last look did not prove (--ui: not asked, and says so); 3 no picture from the page; --crop exits 7 hidden or covered, 2 absent",
+    verdict: "reads the written file back: on disk, a decodable JPEG (its SOF dimensions) and, for the page, the size of the viewport it was laid out at (CSS px times devicePixelRatio; the asked WxH); exit 7 otherwise, and exit 7 with the picture saved as <name>.UNPROVEN.jpg on the free camera at a view the last look did not prove (--ui: not asked, and says so); on a scene drawn on its own thread, exit 7 with the picture saved as <name>.UNPROVEN.jpg when the frame it drew is not the page's within 30 s (both frames named; every picture move waits the same way: look and goto --subject --out, compare, key --out, --crop, and record refuses to start); 3 no picture from the page; --crop exits 7 hidden or covered, 2 absent",
     detail: [
       "  node tools/theater.mjs shot <out.jpg> [<w>x<h>]          with a size: laid out at that viewport for this picture only;",
       "                                                      the file is read back (a JPEG of the viewport's size) or exit 7;",
