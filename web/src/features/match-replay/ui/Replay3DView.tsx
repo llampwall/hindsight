@@ -106,9 +106,12 @@ const NEUTRAL = new THREE.Color(0.8, 0.8, 0.8)
 const MB = 1024 * 1024
 /** The session renderer for a load report's counts, never made for it. */
 const sessionRendererOrNull = () => peekSessionRenderer()
-/** The models' wait: over after this long with none finished, or at the cap. */
+/**
+ * The models' wait: over after this long with none finished, or at the cap. The cap is long because a first
+ * open builds the players' own guns, minutes on a slow or busy PC.
+ */
 const ASSET_STALL_MS = 20_000
-const ASSET_WAIT_CAP_MS = 180_000
+const ASSET_WAIT_CAP_MS = 600_000
 /** How long the load waits on the warm-up with no program finishing: its two compiles' own limits (the scene's, the minimap's) and its passes. */
 const WARMUP_WAIT_MS = 2 * COMPILE_WAIT_MAX_MS + 30_000
 /** The stall watchdog's period. */

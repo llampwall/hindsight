@@ -5,10 +5,10 @@ import { LoadGate } from './loadGate3d'
 import { waitWeaponModelBuilds, weaponModelBuildsSettled, type WeaponModelBuilds } from './weaponModelBuilds3d'
 
 describe('waitWeaponModelBuilds', () => {
-  it('polls until nothing runs, counting each pair built as a finished load of the gate', async () => {
+  it('polls until nothing runs, each answer of a build under way a finished load of the gate', async () => {
     const answers: WeaponModelBuilds[] = [
       { known: true, total: 4, done: 0, failed: 0, running: 4 },
-      { known: true, total: 4, done: 2, failed: 0, running: 2 },
+      { known: true, total: 4, done: 0, failed: 0, running: 4 },
       { known: true, total: 4, done: 3, failed: 1, running: 0 },
     ]
     const paths: string[] = []
@@ -22,8 +22,8 @@ describe('waitWeaponModelBuilds', () => {
     await weaponModelBuildsSettled()
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(paths).toEqual(Array(3).fill('/api/matches/m1/weapon-model-builds'))
-    // The wait itself, plus one per pair finished after the first read (2, then 2 more).
-    expect(gate.started).toBe(5)
+    // The wait itself, plus one per answer that said it was still building, none of them finished.
+    expect(gate.started).toBe(3)
     expect(gate.pending).toBe(0)
   })
 
