@@ -25,6 +25,9 @@ type WeaponIconRef struct {
 
 // LabelCatalog porte les tables de libellés et d'icônes d'un titre pour le rejeu 2D.
 type LabelCatalog struct {
+	// LOCAL-CHANGE: initial speeds in world units per second, by weapon key
+	// and barrel (primary, alternate). Zero means the speed is unknown.
+	LaunchSpeeds map[string][2]float32
 	// Weapons associe une FAMILLE d'arme (high-32 du weapon-id) à son libellé et à
 	// l'effet de rendu de ses tirs. Une famille absente n'est pas nommée.
 	Weapons map[uint32]WeaponLabel
