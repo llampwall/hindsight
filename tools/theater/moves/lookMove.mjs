@@ -9,7 +9,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { createCdp, fail, PICTURE_JS, PICTURE_WAIT_MS } from '../cdp.mjs'
+import { awaitPicture, createCdp, fail, writePicture } from '../cdp.mjs'
 import { cropTargetOf, hudViewReason, shootCrop } from '../cropLib.mjs'
 import { extensionsOf } from '../extend.mjs'
 import { clearShots, markedPath, notEvidenceLine, writeMarked } from '../markLib.mjs'
@@ -302,10 +302,16 @@ export async function runLookMove(ctx, argv) {
   if (flags.out) {
     const rect = await evaluate(VIEW_RECT_JS)
     if (!rect || !rect.width || !rect.height) await failRestored(2, 'no 3D canvas on the page to shoot')
-    await cdp.send('Runtime.evaluate', { expression: PICTURE_JS, awaitPromise: true }, PICTURE_WAIT_MS + 3000)
+    const pic = await awaitPicture(cdp.send)
     const m = await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 90, clip: { x: rect.x, y: rect.y, width: rect.width, height: rect.height, scale: 1 } })
     if (!m.result?.data) await failRestored(3, 'no screenshot (page busy?)')
     const jpg = Buffer.from(m.result.data, 'base64')
+    if (!pic.proven) {
+      // The draw thread never drew the page's frame: whatever the verdict, the picture is not of this moment.
+      await restoreLens()
+      cdp.close()
+      return writePicture(flags.out, jpg, pic).code
+    }
     if (v.ok) {
       fs.mkdirSync(path.dirname(path.resolve(flags.out)), { recursive: true })
       fs.writeFileSync(flags.out, jpg)

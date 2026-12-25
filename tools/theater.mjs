@@ -16,7 +16,8 @@ import { fileURLToPath } from 'node:url'
 import os from 'node:os'
 import { selfRows, totalRows } from './profileLib.mjs'
 import { censusLines, whyLines } from './drawCensusLib.mjs'
-import { createCdp, fail, keyEventOf, PICTURE_JS, PICTURE_WAIT_MS, withLayers } from './theater/cdp.mjs'
+import { awaitPicture, createCdp, fail, keyEventOf, PICTURE_JS, withLayers, writePicture } from './theater/cdp.mjs'
+import { clearShots } from './theater/markLib.mjs'
 import * as registry from './theater/registry.mjs'
 import { dataRoot } from './theater/gaps.mjs'
 import { activeAlerts, watchDir } from './theater/watchLib.mjs'
@@ -172,6 +173,10 @@ async function needPlayer() {
 async function recordFrames(dir, secs, startMotion, { dropBefore = false, keepFrom = null, untilFilm = null } = {}) {
   fs.mkdirSync(dir, { recursive: true })
   for (const f of fs.readdirSync(dir)) if (/^c-\d+\.jpg$/.test(f)) fs.unlinkSync(path.join(dir, f))
+  // The first frame is the moment the page is at (a seek before it, clip's event): a scene on its own
+  // thread that has not drawn it records nothing, rather than frames of the moment before.
+  const pic = await awaitPicture(send)
+  if (!pic.proven) fail(7, `record: no frame recorded: ${pic.why}`)
   // The match view keeps its speed until the match is closed: a recording's speed is put back
   // when it ends, or Jordan, sharing the app, goes on watching at the recording's speed.
   const priorSpeed = await evaluate('window.__it3dPlayer.now()?.speed ?? 1')
@@ -616,13 +621,16 @@ if (cmd === 'compare') {
 
   // Our own frame: the 3D view's own rect, read from the page (the largest canvas), never a fixed box.
   await connect()
-  await send('Runtime.evaluate', { expression: PICTURE_JS, awaitPromise: true }, PICTURE_WAIT_MS + 3000)
+  const pic = await awaitPicture(send)
   const rect = await evaluate(`(() => { const c = [...document.querySelectorAll('canvas')].sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0]; if (!c) return null; const r = c.getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height } })()`)
   if (!rect || !rect.width || !rect.height) fail(2, 'no 3D canvas on the page to shoot (is a match open and the view 3D?)')
   const shotM = await send('Page.captureScreenshot', { format: 'jpeg', quality: 90, clip: { x: rect.x, y: rect.y, width: rect.width, height: rect.height, scale: 1 } })
   if (!shotM.result?.data) fail(3, 'no screenshot (page busy?)')
   const oursFrame = path.join(outDir, 'ours-frame.jpg')
-  fs.writeFileSync(oursFrame, Buffer.from(shotM.result.data, 'base64'))
+  clearShots(oursFrame)
+  // Not drawn at the page's frame: our frame is saved marked, and no side-by-side is made of it.
+  const wroteOurs = writePicture(oursFrame, Buffer.from(shotM.result.data, 'base64'), pic)
+  if (wroteOurs.code !== 0) { cdp.close(); process.exit(wroteOurs.code) }
   const shotAt = await evaluate('window.__it3dPlayer?.now()?.seconds ?? null')
   if (typeof shotAt === 'number' && Math.abs(shotAt - Number(ref.ours.t)) > 0.1) fail(3, `our frame was shot at ${shotAt.toFixed(2)} s, not ${Number(ref.ours.t).toFixed(2)} s (did something play the film?)`)
 
@@ -1898,12 +1906,15 @@ switch (cmd) {
     // Sent as it is, not through evaluate: that would wake a resting view, which is the key's own to do.
     await send('Runtime.evaluate', { expression: KEY_WATCH_JS })
     await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...k })
+    let shotCode = 0
     try {
       if (holdS) await new Promise((r) => setTimeout(r, holdS * 1000))
-      if (outOpt) await heldShot(outOpt)
+      if (outOpt) shotCode = await heldShot(outOpt)
     } finally {
       await send('Input.dispatchKeyEvent', { type: 'keyUp', ...k })
     }
+    // A picture the draw thread had not drawn the page's frame for: marked, its lines already said.
+    if (shotCode) { cdp.close(); process.exit(shotCode) }
     const read = await send('Runtime.evaluate', { expression: KEY_READ_JS, returnByValue: true }, 3000)
     const lost = keyProblem(read.result?.result?.value, k.code)
     if (lost) fail(7, `key ${name}: ${lost}`)
@@ -2079,7 +2090,13 @@ switch (cmd) {
   case 'seek': {
     await needPlayer()
     await evaluate(`window.__it3dPlayer.seek(${Number(rest[0])})`)
-    done(await nowLine())
+    // A scene on its own thread: the frame it drew read back with the page's (awaitPicture), and a
+    // paused seek it never drew exits 7 naming both. No draw thread: the line as it always was.
+    const pic = await awaitPicture(send)
+    const line = await nowLine()
+    if (!pic.thread) done(line)
+    if (!pic.proven && /\bpaused\b/.test(line)) fail(7, `seek ${rest[0]}: ${line}; ${pic.why}`)
+    done(`${line}; ${pic.line} (draw thread)`)
   }
   case 'play':
   case 'pause': {
