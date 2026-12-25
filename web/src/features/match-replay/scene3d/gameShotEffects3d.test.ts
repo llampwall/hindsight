@@ -86,8 +86,11 @@ describe('weaponDetonationsOf', () => {
       // The Cindershot (83314c19): an airborne detonation only, no surface entry.
       '230447b1': shot({ roles: { detonationAirborne: '06a69000' } }),
       old: shot({}),
+      // The Ravager: a normal shot's blast, and its charged barrel's burning ground (schema 148).
+      ravager: shot({ roles: { detonationAirborne: 'a1041770' }, chargedBarrel: 1, barrels: [{ projectile: '58aee1fa', flight: [], roles: { detonationAirborne: '13afb919', detonationGround: '13afb919' } }] }),
+      ravagerOld: shot({ roles: { detonationAirborne: 'a1041770' }, chargedBarrel: 1, barrels: [{ projectile: '58aee1fa', flight: [] }] }),
     },
-    effects: { '62830502': fx('62830502'), '61b3e97b': fx('61b3e97b'), '06a69000': fx('06a69000') },
+    effects: { a1041770: fx('a1041770'), '13afb919': fx('13afb919'), '62830502': fx('62830502'), '61b3e97b': fx('61b3e97b'), '06a69000': fx('06a69000') },
     grenades: {},
   }
   it('plays a projectile\'s surface detonation, debris and blast, when it names no detonation role', () => {
@@ -96,6 +99,12 @@ describe('weaponDetonationsOf', () => {
   it('plays its airborne detonation where it names only that one, and nothing for an older library', () => {
     expect(weaponDetonationsOf(t, '230447b1', false).map((e) => e.effect)).toEqual(['06a69000'])
     expect(weaponDetonationsOf(t, 'old', false)).toEqual([])
+  })
+  it('plays the charged barrel\'s own detonation for a charged shot, the first barrel\'s in an older library', () => {
+    const ids = (key: string, charged: boolean) => [true, false].map((airborne) => weaponDetonationsOf(t, key, airborne, charged).map((e) => e.effect))
+    expect(ids('ravager', false)).toEqual([['a1041770'], ['a1041770']])
+    expect(ids('ravager', true)).toEqual([['13afb919'], ['13afb919']])
+    expect(ids('ravagerOld', true)).toEqual([['a1041770'], ['a1041770']])
   })
 })
 

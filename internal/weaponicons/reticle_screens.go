@@ -91,7 +91,7 @@ type HipReticle struct {
 	// Scope is the weapon's sight screen (`west` 0x1b8, sight.go), a key of ReticleScreens.Scopes;
 	// empty when its sight names none. Mags are the sight's zoom levels (index = level - 1).
 	Scope string    `json:"scope,omitempty"`
-	Mags []float64 `json:"mags,omitempty"`
+	Mags  []float64 `json:"mags,omitempty"`
 	// AdsEnabled, AdsCurve and AdsCurveClamp are the sight's ADS fraction fields (Sight: west +0x188,
 	// +0x18c), which with Mags give the reticle cones' zoom divisor d = 1 + (m - 1) x t (0x14049b57c).
 	AdsEnabled    float64                  `json:"adsEnabled,omitempty"`
@@ -103,6 +103,9 @@ type HipReticle struct {
 	// Magazine is the rounds the weapon's first magazine holds loaded (ReadMagazineSize); 0 for a
 	// weapon without one. A screen's "hudweapon" magazine fill (#fb7c58fa) is the rounds in it over this.
 	Magazine int `json:"magazine,omitempty"`
+	// ChargeSeconds is the charging time of its first charging trigger (`new triggers` +0x20), the time
+	// the screen's `charge` takes from 0 to 1; 0 for a weapon that does not charge.
+	ChargeSeconds float64 `json:"chargeSeconds,omitempty"`
 }
 
 // ReticleScreens is reticle-screens.json. Bitmaps maps each bitmap a screen draws ("eb1ce02e") to its
@@ -363,6 +366,9 @@ func buildReticleScreens(ctx context.Context, ix *tagIndex, out string) (written
 		if n, err := ReadMagazineSize(raw); err == nil && n > 0 {
 			h.Magazine = n
 		}
+		if triggers, err := library.ReadWeaponChargingEffects(fam.ID, raw); err == nil {
+			h.ChargeSeconds = chargeSecondsOf(triggers)
+		}
 		if err := r.addScope(&h, raw, extract); err != nil {
 			return 0, 0, fmt.Errorf("%s: sight: %w", fam.Key, err)
 		}
@@ -503,12 +509,13 @@ func buildReticleScreens(ctx context.Context, ix *tagIndex, out string) (written
 // (the layout record's Buttons and ButtonGlyphs, the gamepad glyph atlas 1814877d served with its
 // frames), 20 a template's later instances as their own elements (ids "<screen>:<local>/<n>": the
 // Stalker's four chevrons; 11 on its own branch), 21 frame 0 of a multi-image bitmap from its own resource (the MA40's
-// contour, the Thruster; writeScreenBitmap); an older file (a file without it reads 0), or one
+// contour, the Thruster; writeScreenBitmap), 22 each weapon's charging time (ChargeSeconds; 11 on
+// feat/weapon-charge) with everything of 21; an older file (a file without it reads 0), or one
 // whose layout record came from another solver
 // revision (himap.CuiLayoutSolverRevision), is rebuilt once. The viewer's RETICLE_SCREENS_VERSION
 // (web reticleScreens.ts) must equal it: a page that receives an older file fetches it again until
 // the rebuilt one arrives.
-const ReticleScreensVersion = 21
+const ReticleScreensVersion = 22
 
 // hudScreens are the player HUD's screens served whole in Hud: the shield bar screen `cusc 9299c419`
 // (its data context `shieldbardc`; infinite-library docs/research/hud-shield-screen.md), and the
@@ -541,6 +548,16 @@ func wholeSpecPart(r *ReticleScreens, id uint32, extract func(uint32) ([]byte, e
 	part.Anims = append(part.Anims, spec.Anims...)
 	part.States = append(part.States, spec.States...)
 	return part, nil
+}
+
+// chargeSecondsOf is the charging time of the first trigger that names a charging effect, 0 without one.
+func chargeSecondsOf(triggers []library.TriggerCharging) float64 {
+	for _, t := range triggers {
+		if t.Effect != 0 && t.Time > 0 {
+			return roundF32(float64(t.Time))
+		}
+	}
+	return 0
 }
 
 // reticleScreensCurrent says whether dir's reticle-screens.json is at ReticleScreensVersion.

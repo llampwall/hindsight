@@ -93,3 +93,50 @@ func TestPlasmaPistolChargingEffectFromGame(t *testing.T) {
 		t.Logf("light %s camera %d location %q", l.Light, l.Camera, l.Location)
 	}
 }
+
+// TestRavagerChargedDetonationFromGame — the Ravager's charged barrel carries its own projectile's
+// detonation: 58aee1fa blows up as 13afb919 on the ground and in the air, where the normal shot's
+// e16e6169 plays a1041770, and the effect is in the table with the flames of its second event.
+func TestRavagerChargedDetonationFromGame(t *testing.T) {
+	root, err := himap.DeployRoot()
+	if err != nil {
+		t.Skip(err)
+	}
+	module := filepath.Join(root, "pc", "levels", "multi", "sgh_blueprint", "sgh_blueprint-rtx-new.module")
+	if _, err := os.Stat(module); err != nil {
+		t.Skip(err)
+	}
+	a, err := himap.OuvreArsenal(root, module)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = a.Close() }()
+	got, err := readShotEffects(context.Background(), a, root, module, t.TempDir(), []string{"c30d87c7", plasmaPistolKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := got.Weapons["c30d87c7"]
+	t.Logf("ravager roles %v surface %v; plasma pistol barrels %+v", w.Roles, w.Surface, got.Weapons[plasmaPistolKey].Barrels)
+	if w.ChargedBarrel == nil || *w.ChargedBarrel != 1 || len(w.Barrels) != 1 {
+		t.Fatalf("charged barrel %v of %d", w.ChargedBarrel, len(w.Barrels))
+	}
+	b := w.Barrels[0]
+	if b.Projectile != "58aee1fa" || b.Roles["detonationAirborne"] != "13afb919" || b.Roles["detonationGround"] != "13afb919" {
+		t.Errorf("charged barrel %+v", b)
+	}
+	if w.Roles["detonationAirborne"] != "a1041770" {
+		t.Errorf("normal shot roles %v", w.Roles)
+	}
+	fx := got.Effects["13afb919"]
+	flames := 0
+	for _, s := range fx.Systems {
+		t.Logf("system %s event %d start %v shape %d program %q", s.Particle, s.Event, s.EventStart, s.Emitter.Shape, s.Render.Program)
+		if s.Event == 1 {
+			flames++
+		}
+	}
+	t.Logf("systems %d (event 1: %d) generators %d lights %d flares %d decals %d", len(fx.Systems), flames, len(fx.Generators), len(fx.Lights), len(fx.Flares), len(fx.Decals))
+	if flames == 0 || len(fx.Decals) == 0 {
+		t.Errorf("13afb919: %d systems in event 1, %d decals", flames, len(fx.Decals))
+	}
+}

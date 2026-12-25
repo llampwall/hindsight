@@ -608,6 +608,9 @@ const EquipmentRuleCurrent = 2
 // 146 (feat/heatwave-mode; 144 and 145 were taken by builds of other branches): every barrel of a shot
 // carries its projectile's velocities, range, bounce range and acceleration range and its direction
 // offsets (WeaponShot, WeaponBarrel); a 143 library has none, so the Heatwave draws no spread.
+// 148 (feat/weapon-charge; 147 was taken by a build of another branch): a further barrel carries its own
+// projectile's detonation (WeaponBarrel.Roles, Surface); a 146 library has none, so the Ravager's
+// charged shot blew up as its normal one, without the burning ground it leaves.
 // 147 (fix/lens-visibility): every served lens flare's occlusion box carries its occlusion
 // reflection's intensity and scale X / Y and the lens's falloff function (+0x7c), for the exe's
 // visibility rule (weapons.FlareOcclusion); a 146 library has none, so the viewer cannot apply the
@@ -624,7 +627,10 @@ const EquipmentRuleCurrent = 2
 // 151 (fix/flag-hands): the Spartan body's BodyAnimations (spartan.glb) gains the hammer class's
 // two-handed stances and directions for the flag, airborne and crouch included; a 150 library
 // blends rifle hands into the flag carrier's grip.
-const SchemaCurrent = 151
+// 157 (merge of feat/weapon-charge into main; 151 to 156 are held by other branches): the further
+// barrels' own projectile detonations of feat/weapon-charge's 148 (WeaponBarrel.Roles, Surface) on
+// top of main's 150, so a library any of those builds wrote rebuilds.
+const SchemaCurrent = 157
 
 // LibraryName is the weapon library's folder in the data folder (internal/librev has the layout).
 const LibraryName = "weapons"

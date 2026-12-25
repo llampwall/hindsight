@@ -59,6 +59,7 @@ import { buildRestFx } from '../model/shotImpactFx'
 import { dispenserGrenadesOf } from '../model/dispenserGrenades'
 import { flightSegmentAt } from '../model/flightSegment'
 import { vehicleShotStyleOf } from '../model/vehicleWeaponRegistry'
+import { releasesCharge } from '../model/weaponCharge'
 import { InstancePool, SegmentPool, firstFrom } from './actionKit'
 import { grenadeLookOf, plasmaPulse, PLASMA_CORE_MIX, PLASMA_CORE_RADIUS, PLASMA_HALO_DIM, PLASMA_HALO_MULT, PLASMA_PULSE_DEPTH, SHOT_ORB_RADIUS, type GrenadeFlightLook } from './grenadeLook3d'
 import { drawRecorder, ledgerId } from './drawRecorder3d'
@@ -277,7 +278,7 @@ export class Flights3dLayer implements ActionLayer3d {
       // 796fa99c): the game's effects at the film's detonation point, in place of this layer's
       // staging. No stand-in light: a blast whose effects carry none lights nothing.
       const shotKey = b.rest.tint && b.rest.weapon ? weaponModelKey(b.rest.weapon) : null
-      if (shotKey && this.game.drawWeaponDetonation(shotKey, b.at, b.lift === 0, age, b.rest.seed, b.into)) {
+      if (shotKey && this.game.drawWeaponDetonation(shotKey, b.at, b.lift === 0, age, b.rest.seed, b.into, !!b.rest.charged)) {
         if (drawRecorder.on && b.rest.id && drawRecorder.adds > before) drawRecorder.mark(b.rest.id, 'flights3d/game-detonation')
         continue
       }
@@ -662,7 +663,7 @@ function ownersOf(ctx: ActionContext): Map<number, FlightOwner> {
     if (!shot) return
     const label = shot.w ? doc.weaponLabels?.[shot.w] : undefined
     const tint = fxTintOf(label?.tint ?? vehicleShotStyleOf(doc, shot.w)?.tint)
-    owners.set(i, { slot: shot.slot, grenade: null, tint, key: label?.key, weapon: (shot.w ? weaponModelKey(shot.w) : null) ?? undefined, charged: shot.charged })
+    owners.set(i, { slot: shot.slot, grenade: null, tint, key: label?.key, weapon: (shot.w ? weaponModelKey(shot.w) : null) ?? undefined, charged: releasesCharge(doc, shot) })
   }
   const grenadeOwner = (gi: number) => {
     const g = doc.grenades[gi]
