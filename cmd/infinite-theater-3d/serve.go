@@ -484,33 +484,31 @@ func (h serverHandlers) handleMatches(w http.ResponseWriter, r *http.Request) {
 	if ms == nil {
 		ms = []store.Match{}
 	}
-	rows := matchlistEnriched(h.root, ms, h.matchlistAccountName(), h.listCache)
+	rows := matchlistEnriched(h.root, ms, h.matchlistAccount(), h.listCache)
 	h.mapBuildStates(rows)
 	writeJSON(w, http.StatusOK, rows)
 }
 
-// matchlistAccountName is the signed-in account's gamertag ("" when none is known): the
-// session's in-memory value when a login completed in this process, else the stored
+// matchlistAccount is the signed-in account's gamertag and xuid (empty when none is known):
+// the session's in-memory values when a login completed in this process, else the stored
 // credentials (the same code path the auth state route uses). The roster match is on the
-// name, not the xuid: the stored summary may predate a sign-in that has no gamertag here,
-// and the name is what the web already matches on.
-func (h serverHandlers) matchlistAccountName() string {
+// xuid when it is known: the stored payload's PlayerId is always there, while its Gamertag
+// usually is not, so a match on the name alone misses the account's own games.
+func (h serverHandlers) matchlistAccount() matchlistAccount {
 	if h.auth == nil {
-		return ""
+		return matchlistAccount{}
 	}
 	s := h.auth
 	s.mu.Lock()
-	gamer := s.gamer
+	gamer, xuid := s.gamer, s.xuid
 	s.mu.Unlock()
 	if gamer != "" {
-		return gamer
+		return matchlistAccount{Name: gamer, XUID: xuid}
 	}
-	if st := storedAuthState(h.root.Dir()); st["gamertag"] != nil {
-		if tag, ok := st["gamertag"].(string); ok {
-			return tag
-		}
+	if c, ok := storedAuthCredentials(h.root.Dir()); ok {
+		return matchlistAccount{Name: c.Gamertag, XUID: c.XUID}
 	}
-	return ""
+	return matchlistAccount{}
 }
 
 // handleReplay answers /api/matches/{id}/replay with the document: gzip-encoded as stored

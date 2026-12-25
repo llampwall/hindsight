@@ -152,7 +152,8 @@ type matchlistEntry struct {
 	AccountInMatch  bool
 	accountName     string
 	payload         map[string]any // the raw API payload, kept for per-account re-runs
-	accountXUID     string         // the xuid the name resolved to in this match
+	accountWant     string         // the signed-in xuid the entry was made for ("" when unknown)
+	accountXUID     string         // the xuid the account resolved to in this match
 	declaredMode    string         // the declared mode (build.StoredDeclaration): the rounds rule
 	AccountRow      contextJSON    // the score and outcome row for that xuid
 }
@@ -193,6 +194,7 @@ func newMatchlistCacheAt(path string) *matchlistCache {
 type matchlistDisk struct {
 	Key          int64          `json:"key"`
 	Account      string         `json:"account"`
+	AccountWant  string         `json:"accountWant,omitempty"`
 	AccountXUID  string         `json:"accountXuid,omitempty"`
 	DeclaredMode string         `json:"declaredMode,omitempty"`
 	Entry        matchlistEntry `json:"entry"`
@@ -220,7 +222,7 @@ func (c *matchlistCache) load() {
 	}
 	for id, d := range doc.Entries {
 		e := d.Entry
-		e.accountName, e.accountXUID, e.declaredMode = d.Account, d.AccountXUID, d.DeclaredMode
+		e.accountName, e.accountWant, e.accountXUID, e.declaredMode = d.Account, d.AccountWant, d.AccountXUID, d.DeclaredMode
 		c.data[id], c.files[id] = e, d.Key
 	}
 }
@@ -236,7 +238,7 @@ func (c *matchlistCache) save(ms []store.Match) {
 	entries := make(map[string]matchlistDisk, len(ms))
 	for _, m := range ms {
 		if e, ok := c.data[m.MatchID]; ok {
-			entries[m.MatchID] = matchlistDisk{Key: c.files[m.MatchID], Account: e.accountName, AccountXUID: e.accountXUID, DeclaredMode: e.declaredMode, Entry: e}
+			entries[m.MatchID] = matchlistDisk{Key: c.files[m.MatchID], Account: e.accountName, AccountWant: e.accountWant, AccountXUID: e.accountXUID, DeclaredMode: e.declaredMode, Entry: e}
 		}
 	}
 	raw, err := json.Marshal(map[string]any{"version": matchlistCacheVersion, "entries": entries})
@@ -252,17 +254,17 @@ func (c *matchlistCache) save(ms []store.Match) {
 
 // matchlistEnriched answers the match list with the stored summaries plus the list fields.
 // A match whose context data is absent or unreadable keeps today's fields and omits the
-// new ones; it never fails the list. accountName is the signed-in account ("" when none
+// new ones; it never fails the list. account is the signed-in account (empty when none
 // is known): when that player is in a match, the row carries that player's outcome and
 // score.
-func matchlistEnriched(root *store.Root, ms []store.Match, accountName string, cache *matchlistCache) []listSummary {
+func matchlistEnriched(root *store.Root, ms []store.Match, account matchlistAccount, cache *matchlistCache) []listSummary {
 	out := make([]listSummary, 0, len(ms))
 	mods := root.IndexMods()
 	defer cache.save(ms)
 	for _, m := range ms {
 		s := listSummary{Match: m}
 		if m.MatchID != "" {
-			if e := cache.entry(root, m.MatchID, accountName, mods[m.MatchID]); e != nil {
+			if e := cache.entry(root, m.MatchID, account, mods[m.MatchID]); e != nil {
 				s.ModeName, s.ModeCategory = e.ModeName, e.ModeCategory
 				s.PlaylistName, s.IsRanked = e.PlaylistName, e.IsRanked
 				s.StartTime, s.MapImageUrl = e.StartTime, e.MapImageUrl
@@ -289,7 +291,7 @@ func matchlistEnriched(root *store.Root, ms []store.Match, accountName string, c
 // entry returns the derived fields for id (nil when the match has no context data),
 // re-deriving the entry when the stored files changed and re-applying the per-player
 // values when the signed-in account changed.
-func (c *matchlistCache) entry(root *store.Root, id, accountName string, folderMod int64) *matchlistEntry {
+func (c *matchlistCache) entry(root *store.Root, id string, account matchlistAccount, folderMod int64) *matchlistEntry {
 	// The invalidation key is the match folder's time from the match index's listing
 	// (folderMod), which changes with every file written into the folder; without one (0) it
 	// is the newest modtime of the folder's files, read here. A key that moves re-derives the
@@ -303,18 +305,18 @@ func (c *matchlistCache) entry(root *store.Root, id, accountName string, folderM
 	c.load()
 	e, ok := c.data[id]
 	stale := !ok || newest == 0 || newest != c.files[id]
-	if !stale && e.accountName != accountName {
+	if !stale && (e.accountName != account.Name || e.accountWant != account.XUID) {
 		if e.payload == nil {
 			stale = true // read back from disk without its payload: derive it again
 		} else {
-			matchlistAccountOutcomes(&e, accountName)
+			matchlistAccountOutcomes(&e, account)
 			c.data[id] = e
 			c.dirty = true
 		}
 	}
 	c.mu.Unlock()
 	if stale {
-		d := matchlistDerive(root, id, dir, accountName)
+		d := matchlistDerive(root, id, dir, account)
 		if d == nil {
 			return nil // no context data: the row keeps only its stored fields
 		}
@@ -371,7 +373,7 @@ func matchlistNewestModtime(dir string) int64 {
 // the context route's own code (matchFacts, contextHeader, contextCachedFieldsFor and the
 // per-player score and outcome). A match without stats-full.json (the full API payload
 // the context header reads from) has no list fields at all and returns nil.
-func matchlistDerive(root *store.Root, id, dir, accountName string) *matchlistEntry {
+func matchlistDerive(root *store.Root, id, dir string, account matchlistAccount) *matchlistEntry {
 	if dir == "" {
 		return nil
 	}
@@ -424,7 +426,7 @@ func matchlistDerive(root *store.Root, id, dir, accountName string) *matchlistEn
 	}
 	e.MapImageUrl = cached.MapImageURL
 	e.payload = payload
-	matchlistAccountOutcomes(&e, accountName)
+	matchlistAccountOutcomes(&e, account)
 	return &e
 }
 
@@ -444,24 +446,29 @@ func matchlistReading(mode string, teamScores *[2]int, roundsWon *[2][3]int) ([2
 	return [2]int{}, false
 }
 
+// matchlistAccount is the signed-in account the list is made for: its gamertag and, when the
+// credentials carry it, its xuid (both "" when no one is signed in).
+type matchlistAccount struct {
+	Name string
+	XUID string
+}
+
 // matchlistAccountOutcomes runs the context route's own score and outcome code for the one
-// account the list may name ("" when none is signed in) and stores the player's values on
-// the entry: e.accountXUID, e.AccountInMatch and e.AccountRow. The account is matched to
-// the roster by name, case and spacing insensitive (the same match the web does): the
-// stored summary may predate a sign-in, and the name is what the credentials carry. The
-// score is fed to contextScore as the entry's per-team reading (fresh rounds for a
-// rounds-deciding variant, else final points), so the row shows what the header's score
-// source gives it, from that player's point of view; the outcome is read from the stored
-// raw payload, narrowed to the xuid the name resolved to.
-func matchlistAccountOutcomes(e *matchlistEntry, accountName string) {
+// account the list may name (none when no one is signed in) and stores the player's values
+// on the entry: e.accountXUID, e.AccountInMatch and e.AccountRow. The account is matched to
+// the roster by xuid when the credentials carry one (the stored payload's PlayerId is always
+// there, its Gamertag usually is not), else by name, case and spacing insensitive (the same
+// match the web does). The score is fed to contextScore as the entry's per-team reading
+// (fresh rounds for a rounds-deciding variant, else final points), so the row shows what
+// the header's score source gives it, from that player's point of view; the outcome is read
+// from the stored raw payload, narrowed to the xuid the account resolved to.
+func matchlistAccountOutcomes(e *matchlistEntry, account matchlistAccount) {
 	e.AccountInMatch = false
 	e.AccountRow = contextJSON{}
-	e.accountName = accountName
+	e.accountName = account.Name
+	e.accountWant = account.XUID
 	e.accountXUID = ""
-	if accountName == "" {
-		return
-	}
-	xuid := matchlistAccountXUID(e.Players, accountName)
+	xuid := matchlistAccountXUID(e.Players, account)
 	if xuid == "" {
 		return
 	}
@@ -483,16 +490,32 @@ func matchlistAccountOutcomes(e *matchlistEntry, accountName string) {
 }
 
 // matchlistAccountXUID resolves the signed-in account's xuid in a match: the roster player
-// whose stored name matches the gamertag, case and spacing insensitive (the same match the
-// web does). "" when the account is not in the match or has no xuid there.
-func matchlistAccountXUID(players []build.StatsPlayer, accountName string) string {
-	wanted := matchlistFoldName(accountName)
+// with the account's xuid when it is known, else the roster player whose stored name
+// matches the gamertag, case and spacing insensitive (the same match the web does). ""
+// when the account is not in the match or has no xuid there.
+func matchlistAccountXUID(players []build.StatsPlayer, account matchlistAccount) string {
+	if want := matchlistBareXUID(account.XUID); want != "" {
+		for _, p := range players {
+			if matchlistBareXUID(p.XUID) == want {
+				return p.XUID
+			}
+		}
+	}
+	wanted := matchlistFoldName(account.Name)
+	if wanted == "" {
+		return ""
+	}
 	for _, p := range players {
-		if matchlistFoldName(p.Name) == wanted {
+		if p.XUID != "" && matchlistFoldName(p.Name) == wanted {
 			return p.XUID
 		}
 	}
 	return ""
+}
+
+// matchlistBareXUID is an xuid without the payload's "xuid(...)" wrapper.
+func matchlistBareXUID(xuid string) string {
+	return strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(xuid), "xuid("), ")")
 }
 
 // matchlistFoldName is the roster match key: case-folded with whitespace removed, so a

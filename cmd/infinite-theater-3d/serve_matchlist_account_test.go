@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+
+package main
+
+import (
+	"testing"
+
+	"github.com/llampwall/infinite-theater-3d/internal/build"
+)
+
+// matchlistAccountTestEntry is a stored match whose payload carries no gamertags (the
+// roster names are empty, as matchFacts reads them from such a payload): the account plays
+// on team 1 and lost 47 to 50.
+func matchlistAccountTestEntry() matchlistEntry {
+	return matchlistEntry{
+		Players: []build.StatsPlayer{
+			{XUID: "2533000000000002", TeamID: 0},
+			{XUID: "2533000000000001", TeamID: 1},
+		},
+		TeamScores: [2]int{50, 47},
+		payload: map[string]any{"Players": []any{
+			map[string]any{"PlayerId": "xuid(2533000000000002)", "Outcome": float64(2)},
+			map[string]any{"PlayerId": "xuid(2533000000000001)", "Outcome": float64(3)},
+		}},
+	}
+}
+
+// TestMatchlistAccountByXUID — with the signed-in xuid known, a roster without names
+// resolves the account by its player id and fills its outcome and score.
+func TestMatchlistAccountByXUID(t *testing.T) {
+	e := matchlistAccountTestEntry()
+	matchlistAccountOutcomes(&e, matchlistAccount{Name: "Player One", XUID: "2533000000000001"})
+	if !e.AccountInMatch || e.accountXUID != "2533000000000001" {
+		t.Fatalf("account not resolved by xuid: in=%v xuid=%q", e.AccountInMatch, e.accountXUID)
+	}
+	if got := textValue(e.AccountRow["outcome"]); got != "loss" {
+		t.Fatalf("outcome = %q, want loss", got)
+	}
+	mine, okMine := contextNumber(e.AccountRow["score_mine"])
+	theirs, okTheirs := contextNumber(e.AccountRow["score_theirs"])
+	if !okMine || !okTheirs || int(mine) != 47 || int(theirs) != 50 {
+		t.Fatalf("score = %v - %v, want 47 - 50", e.AccountRow["score_mine"], e.AccountRow["score_theirs"])
+	}
+}
+
+// TestMatchlistAccountNotInMatch — an account whose xuid and name are not on the roster
+// stays not in the match, with no outcome or score.
+func TestMatchlistAccountNotInMatch(t *testing.T) {
+	e := matchlistAccountTestEntry()
+	matchlistAccountOutcomes(&e, matchlistAccount{Name: "Player One", XUID: "2533000000000009"})
+	if e.AccountInMatch || e.accountXUID != "" || len(e.AccountRow) != 0 {
+		t.Fatalf("absent account counted in the match: in=%v xuid=%q row=%v", e.AccountInMatch, e.accountXUID, e.AccountRow)
+	}
+	// No one signed in: never in the match, even with nameless roster players.
+	matchlistAccountOutcomes(&e, matchlistAccount{})
+	if e.AccountInMatch {
+		t.Fatal("no account counted in the match")
+	}
+}
+
+// TestMatchlistAccountNameFallback — without a known xuid, the roster name still resolves
+// the account, case and spacing insensitive.
+func TestMatchlistAccountNameFallback(t *testing.T) {
+	e := matchlistAccountTestEntry()
+	e.Players[1].Name = "Player One"
+	matchlistAccountOutcomes(&e, matchlistAccount{Name: "playerone"})
+	if !e.AccountInMatch || e.accountXUID != "2533000000000001" {
+		t.Fatalf("account not resolved by name: in=%v xuid=%q", e.AccountInMatch, e.accountXUID)
+	}
+	if got := textValue(e.AccountRow["outcome"]); got != "loss" {
+		t.Fatalf("outcome = %q, want loss", got)
+	}
+}
