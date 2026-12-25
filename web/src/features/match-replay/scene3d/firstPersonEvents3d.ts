@@ -8,6 +8,12 @@ import type { WeaponSwitch } from './firstPersonActions3d'
 
 export interface SprintInterval { t0: number; t1: number }
 
+/**
+ * A carry that ends in a drop is a throw when the carrier still lives this many frames (about half a
+ * second at the films' 33 ms) after it: a carrier killed with the flag drops it as their life ends.
+ */
+const ALIVE_AFTER_THROW = 15
+
 export function prepareFirstPersonEvents(doc: ReplayDocumentReady, held: (slot: number, frame: number) => HeldWeapon3d | null) {
   const grenades = new Map<number, number[]>()
   const changes = new Map<number, WeaponSwitch[]>()
@@ -50,7 +56,7 @@ export function prepareFirstPersonEvents(doc: ReplayDocumentReady, held: (slot: 
     for (const slot of slotsOf.get(sp.xuid) ?? []) {
       candidate(slot, sp.t0)
       candidate(slot, drop)
-      const alive = (doc.tracks ?? []).some((t) => t.slot === slot && t.xuid === sp.xuid && isAliveAt(t, drop))
+      const alive = (doc.tracks ?? []).some((t) => t.slot === slot && t.xuid === sp.xuid && isAliveAt(t, drop + ALIVE_AFTER_THROW))
       if (thrown && alive) flagThrows.set(slot, (flagThrows.get(slot) ?? new Set()).add(drop))
     }
   }
