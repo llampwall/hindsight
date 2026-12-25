@@ -24,6 +24,7 @@ import { matchHash, qualityAsk } from './theater/qualityLib.mjs'
 import { slotGate } from './theater/slotLib.mjs'
 import { lentPorts, loadRig, openTunnel, PORTS_ENV, RIG_ENV, RIG_REFUSED, rigNameOf, rigPlan, wsUrlAt } from './theater/rigLib.mjs'
 import { rigClose, rigInstall, rigLaunch } from './theater/rigMoves.mjs'
+import { exportStall, RENDER_STALL_S } from './theater/exportStall.mjs'
 import { heavyGate, mayForce, sweepLeftovers } from './theater/heavyLib.mjs'
 import { idWordsOf, listsFor, resolveId } from './theater/idLib.mjs'
 import { appPhrase, appWords, argWord, launchArgs, launchData, openAppsLine } from './theater/launchLib.mjs'
@@ -92,6 +93,8 @@ const videoOpt = flag('video', null)
 const tOpt = flag('t', null)
 // autoexport: give up after this many seconds with no change; where the app keeps its data (the clip's folder).
 const stallOpt = flag('stall', '300')
+// ... and close the app after this many with no new frame once it renders (exportStall.mjs).
+const renderStallOpt = flag('render-stall', String(RENDER_STALL_S))
 const dataOpt = flag('data', null)
 // A capture's layers for its run only (`--with name=on|off[,...]`, cdp.mjs withLayers): read here,
 // so the dispatch can wrap a move whose entry declares `with: true`.
@@ -944,7 +947,8 @@ if (cmd === 'open') {
 // the last two are uploaded first (PUT /api/matches/<id>/camera-scripts/<its name>). The page reads
 // the request once, when the match screen mounts, so the page leaves for the match list and comes
 // back with the query: the match loads again. Polls every 3 s, prints each change, stops (fail) on
-// a failure, a page that left the match, or no change for --stall s (default 300). Returns the
+// a failure, a page that left the match, or no change for --stall s (default 300); a rendering with
+// no new frame for --render-stall s closes the app too (exportStall.mjs). Returns the
 // output's name, the seconds it took, the pill's last text and the path the pill says it saved.
 async function runAutoexport(matchId, script, kv) {
   let name = script
@@ -984,12 +988,27 @@ async function runAutoexport(matchId, script, kv) {
   // The pill (useAutoExport.ts) lives for the whole run once the viewer has mounted: a pill seen
   // and then gone means the page's React tree died, and no later poll will ever see it again.
   let pillSeen = false
+  let status = null
+  // Found now: a lookup during a driver hang may not come back.
+  const hostPid = rigT ? null : hostPidOnPort(port)
+  const checkStall = async (now) => {
+    const stop = exportStall({ status, stillMs: Date.now() - lastChange, stallS, renderStallS: Number(renderStallOpt) || RENDER_STALL_S })
+    if (!stop) return
+    if (!stop.close) fail(3, `STALLED ${now} for ${stop.afterS} s`)
+    console.log(`no new frame for ${stop.afterS} s at ${now}: closing the app (exportStall.mjs)`)
+    if (rigT) {
+      const code = await rigClose({ rig: rigT, force: true })
+      fail(3, `${code === 0 ? 'the app is closed' : 'the app is NOT closed'}: the export stopped at ${now}`)
+    }
+    const { pids, survivors } = await closeTree(hostPid)
+    fail(3, survivors.length ? `the app is NOT closed, PID ${survivors.join(', ')} still running: the export stopped at ${now}` : `the app is closed (pid ${hostPid} and ${pids.size - 1} children): the export stopped at ${now}`)
+  }
   for (;;) {
     await new Promise((r) => setTimeout(r, 3000))
     const m = await send('Runtime.evaluate', { expression: `(() => { const s = window.__it3dState ?? null; const pill = document.querySelector('[data-autoexport-state]'); return { route: s?.route, matchId: s?.matchId, stage: s?.match?.stage, phase: s?.match?.phase ?? s?.match?.build, fraction: s?.match?.fraction ?? s?.match?.progress, quality: s?.quality ?? '', status: pill?.dataset.autoexportState ?? null, text: pill?.textContent ?? null, title: document.title } })()`, returnByValue: true }, 8000)
     if (m.timeout) {
       console.log(`${secs()} s  page busy (no answer in 8 s)`)
-      if (Date.now() - lastChange > stallS * 1000) fail(3, `STALLED busy for ${stallS} s`)
+      await checkStall('busy')
       continue
     }
     const v = m.result?.result?.value ?? {}
@@ -998,6 +1017,7 @@ async function runAutoexport(matchId, script, kv) {
       await evaluate(`(() => { const b = document.querySelector('[data-testid="build-quality-${v.quality}"]') ?? document.querySelector('.bc-quality-option.on') ?? document.querySelector('[data-testid^="build-quality-"]'); b?.click() })()`)
     }
     if (v.stage === 'error') fail(2, `the match failed to load after ${secs()} s`)
+    status = v.status ?? null
     if (v.status) pillSeen = true
     else if (pillSeen) fail(2, `the autoexport pill vanished (the page's React tree likely crashed) after ${secs()} s, stage ${v.stage ?? 'none'}`)
     const now = v.status ? v.text : `${v.stage ?? 'no stage'}${v.phase ? ` ${v.phase} ${Math.round((v.fraction ?? 0) * 100)}%` : ''}`
@@ -1015,7 +1035,7 @@ async function runAutoexport(matchId, script, kv) {
       const savedPath = /saved (.+)$/.exec(v.text ?? '')?.[1]?.trim() || null
       return { out, secs: secs(), text: v.text, savedPath }
     }
-    if (Date.now() - lastChange > stallS * 1000) fail(3, `STALLED at "${now}" for ${stallS} s`)
+    await checkStall(`at "${now}"`)
   }
 }
 // sizeNote: with --data <app data folder>, the saved mp4's size (or NOT FOUND); nothing without it.

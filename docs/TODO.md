@@ -385,6 +385,7 @@ Test match: 491c8ccc (Forge CTF).
 
 ## Export and camera scripts
 
+- (2026-12-24, 5:41 PM) An export stuck at frame 0 of 391 (Origin, 1080p, High, no blur or supersampling) and the graphics driver then stopped answering until the app was gone. CAUSE NOT KNOWN: the same exe had exported 2,065 frames of that match half an hour before, and video memory was not full (12.4 GB free at the start, 3.2 GB during the hang). `autoexport` now closes the app after 150 s without a new frame (`--render-stall`); that closing has not run against a stuck app yet. Next time: which step of the first frame it is in, and what else used the GPU.
 - Film export has not been run end to end since the UI redesign. Run a `.film` export once in the redesigned viewer and file anything broken.
 - A whole-match export with sound sits in "Preparing" for minutes while the offline mix renders the whole range, and Cancel waits for the mix (`ReplayExportDialog.tsx` shows only an indeterminate pulse). Add mix progress and make the mix interruptible.
 - Camera scripts (`docs/design/camera-scripts-audit.md`) still need: "Raise path" and "Add cutaway" fixes for a flagged move, "Look at" centering the subject (6), keys and range on the timeline (7), retiming a key in place (8), the export panel (9), undo (10), shot presets (11), and folding the panel while a script plays.
