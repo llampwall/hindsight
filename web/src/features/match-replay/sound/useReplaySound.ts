@@ -459,6 +459,7 @@ export function useReplaySound(
   // Whether `layersRef` holds the manifest's answer yet (`loadSoundLayersOnce` always resolves, to an
   // empty map when the manifest is missing). Until then no stem's single file is requested, by the
   // window or by playback (`bareURLOf`): a layered stem has none, and which stems are layered is unknown.
+  // The track waits for it too (`tick` consumes no event before), so nothing due meanwhile is lost.
   const layersKnownRef = useRef(false)
   // `prefetchWindow`, declared below: the layers' arrival takes the window again with them.
   const prefetchWindowRef = useRef<(ms: number) => void>(() => {})
@@ -719,6 +720,13 @@ export function useReplaySound(
       player.cancelPending()
       return
     }
+    // BEFORE THE LAYERS MANIFEST ANSWERS, THE TRACK WAITS: no event is consumed, the cursor stays put.
+    // Which stems are layered is unknown, so no event can be voiced yet (`bareURLOf`), and one read
+    // now would be lost for good. Once it answers, the next beat reads them by the cursor's own rule
+    // (`advanceSoundCursor`): within `SOUND_RESYNC_JUMP_MS` they go out late (at "now"), past it the
+    // cursor reseeds in silence, as after any jump. `loadSoundLayersOnce` always resolves (to an
+    // empty map when the manifest is missing), so the track never waits for good.
+    if (!layersKnownRef.current) return
     // PLAYING, THE TRACK IS SCHEDULED AHEAD (`SOUND_LOOKAHEAD_S`) on the audio clock: each sound
     // starts at its own moment, not at the beat that reads it — a long frame no longer delays the
     // sounds it holds, nor piles them on one instant. A frame step (stopped) plays what it crosses, now.
@@ -740,8 +748,8 @@ export function useReplaySound(
       const stem = pickVariantStem(e)
       const layers = layersRef.current.get(stem)
       // The single file only for a stem known to have no layers (`bareURLOf`): a layered stem's every
-      // voice carries its own take URL, and before the manifest answers nothing is decoded to play.
-      const url = bareURLOf(stem, urlsRef.current, layersKnownRef.current ? layersRef.current : null)
+      // voice carries its own take URL. The manifest is known here (the guard above).
+      const url = bareURLOf(stem, urlsRef.current, layersRef.current)
       if (!layers && !url) continue
       const shape = soundShapeOf(e)
       // At the stop (no frame, jump to a landmark), a short sound lands with the frame, but
