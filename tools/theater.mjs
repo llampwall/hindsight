@@ -22,7 +22,7 @@ import { dataRoot } from './theater/gaps.mjs'
 import { activeAlerts, watchDir } from './theater/watchLib.mjs'
 import { matchHash, qualityAsk } from './theater/qualityLib.mjs'
 import { slotGate } from './theater/slotLib.mjs'
-import { lentPorts, loadRig, openTunnel, PORTS_ENV, RIG_ENV, RIG_REFUSED, rigNameOf, rigPlan, wsUrlAt } from './theater/rigLib.mjs'
+import { lentPorts, loadRig, openTunnel, PORTS_ENV, RIG_ENV, RIG_REFUSED, rigInstallTarget, rigNameOf, rigPlan, wsUrlAt } from './theater/rigLib.mjs'
 import { rigClose, rigInstall, rigLaunch } from './theater/rigMoves.mjs'
 import { KEY_READ_JS, KEY_WATCH_JS, keyProblem } from './theater/clickLib.mjs'
 import { exportStall, RENDER_STALL_S } from './theater/exportStall.mjs'
@@ -464,10 +464,11 @@ function sheet(dir, out, first = 0, step = 0, at = null) {
   if (rigT && ['close', 'launch', 'install'].includes(entry.name)) {
     const forceOpt = rest.includes('--force')
     const o = { rig: rigT, toolPath: fileURLToPath(import.meta.url), repoRoot: path.resolve(here, '..'), match: matchOpt, quality: qualityWords() }
-    const ei = rest.indexOf('--exe')
-    const exeOpt = ei >= 0 ? rest[ei + 1] ?? null : null
-    const refOpt = rest.find((w, i) => !w.startsWith('--') && (ei < 0 || i !== ei + 1)) ?? null
-    process.exit(entry.name === 'close' ? await rigClose({ ...o, force: forceOpt }) : entry.name === 'launch' ? await rigLaunch(o) : await rigInstall({ ...o, exe: exeOpt ? path.resolve(exeOpt) : null, ref: refOpt }))
+    // install <exe>, install --exe <exe> and install <ref> read the same whichever way the rig was
+    // named (--rig or $env:THEATER_RIG): a positional word that names a file is the exe (rigLib.mjs).
+    const target = entry.name === 'install' ? rigInstallTarget(rest) : {}
+    if (target.error) fail(1, target.error)
+    process.exit(entry.name === 'close' ? await rigClose({ ...o, force: forceOpt }) : entry.name === 'launch' ? await rigLaunch(o) : await rigInstall({ ...o, exe: target.exe, ref: target.ref }))
   }
 }
 if (cmd === 'sheet') {
