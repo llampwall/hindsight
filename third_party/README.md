@@ -554,9 +554,9 @@ after upstream schema 115; see [the rebase inventory](REBASE-v1.3.6.md). Kept ca
   (`replay/tracks_vitales_seules.go` `ecrireLesVitalites`). Shape golden regenerated; chronicle cap 4576;
   killsource/objectives goldens restamped at constant revision. Test `TestRecordsSansPositionHorsDeLaMarche`
   (000d5950 mini reel counts), `TestVitalesSansPositionFactsRoundTrip` extended.
-- The body's own velocity is published (schema 168, LOCAL-CHANGE, infinite-theater-3d, body-velocity):
+- The body's own velocity is published (schema 169, LOCAL-CHANGE, infinite-theater-3d, body-velocity):
   `replay/tracks_plein_debit.go` `ajouterLaVitesse` adds the `velT, vx, vy, vz` columns to `tracks[].fullRate` from
-  each position record's i1; `document_schema.go` 166 -> 168 (167 is reserved) and its chronicle entry. Test
+  each position record's i1; `document_schema.go` 166 -> 169 (167 and 168 are taken) and its chronicle entry. Test
   `TestLePleinDebitPublieLaVitesse`.
 - Zone modes name their captures (schema 149, LOCAL-CHANGE, onyx, stronghold-states): `replay/document_schema.go`
   148 -> 149 and its `replay/document_chronicle.go` entry, so stored Strongholds, Total Control and Land Grab

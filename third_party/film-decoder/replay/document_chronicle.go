@@ -4778,7 +4778,7 @@ package replay
 //
 //	LE PARC         un artefact 160 : a republier, its facts are current.
 //
-// v168 (2026-12-24, LOCAL-CHANGE infinite-theater-3d, body-velocity) : the body's own velocity.
+// v169 (2026-12-24, LOCAL-CHANGE infinite-theater-3d, body-velocity) : the body's own velocity.
 //
 //	`tracks[].fullRate.velT, vx, vy, vz`  the velocity (i1) of every position record that carries it, at
 //	                the record's instant, in thousandths of a world unit per second, differential like
@@ -4786,6 +4786,6 @@ package replay
 //	                step to a position is its own record's velocity over one tick, to within the grid's
 //	                cell. A record without it has kept the last one.
 //
-//	CE QUI MONTE    `SchemaVersion` 166 -> 168 (167 is reserved).
+//	CE QUI MONTE    `SchemaVersion` 166 -> 169 (167 and 168 are taken).
 //
 //	LE PARC         un artefact 166 : a republier, its facts are current (they carry i1 since facts 29).

@@ -124,7 +124,7 @@ package replay
 // LOCAL-CHANGE (infinite-theater-3d, projectile-links): 161 -> 166.
 // A contested projectile can now name its shot when the film's launch
 // motion excludes the other candidates. Older documents lack those links.
-// LOCAL-CHANGE (infinite-theater-3d, body-velocity): 166 -> 168 (167 is reserved), `tracks[].fullRate`
+// LOCAL-CHANGE (infinite-theater-3d, body-velocity): 166 -> 169 (167 and 168 are taken), `tracks[].fullRate`
 // carries the velocity each position record holds (i1; velT, vx, vy, vz, tracks_plein_debit.go); an older
 // artifact has positions only, cells of the map's grid, and a running body drawn from them shakes.
-const SchemaVersion = 168
+const SchemaVersion = 169

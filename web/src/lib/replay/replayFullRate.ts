@@ -37,7 +37,7 @@ export interface ReplayFullRateReady {
   aimT: number[]
   h: number[]
   p: number[]
-  /** The velocity recorded with each position (world units a second, NaN where the record has none), and the document's frame (ms); absent before schema 168. */
+  /** The velocity recorded with each position (world units a second, NaN where the record has none), and the document's frame (ms); absent before schema 169. */
   vel?: { frameMs: number; x: number[]; y: number[]; z: number[] }
 }
 
@@ -78,7 +78,7 @@ export function decodeFullRate(raw: ReplayFullRateTrack, frameIntervalMs: number
   }
 }
 
-/** velocityOf: the velocity columns (schema 168, thousandths of a unit a second at their own instants), one value per position. */
+/** velocityOf: the velocity columns (schema 169, thousandths of a unit a second at their own instants), one value per position. */
 function velocityOf(raw: ReplayFullRateTrack, frameMs: number): ReplayFullRateReady['vel'] {
   if (!raw.velT?.length) return undefined
   const t = cumulate(raw.t, 1), velT = cumulate(raw.velT, 1)
