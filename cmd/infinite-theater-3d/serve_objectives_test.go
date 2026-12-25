@@ -14,6 +14,36 @@ import (
 	"github.com/JGtm/halo-infinite-film-decoder/replay"
 )
 
+func TestCTFBuildUsesAllFlagStands(t *testing.T) {
+	// Some neutral stands carry team index zero. Preserve the variant label
+	// through the build, even though the served CTF markers are team markers.
+	const flagSpawn, neutral = 1493717729, 2045313975
+	v := &mapvar.Variant{Objects: []mapvar.Object{
+		{Pos: mapvar.Vec3{X: -12, Y: 3}, TeamIndex: 0, Labels: []int32{flagSpawn}},
+		{Pos: mapvar.Vec3{X: 12, Y: -3}, TeamIndex: 1, Labels: []int32{flagSpawn}},
+		{Pos: mapvar.Vec3{}, TeamIndex: 0, Labels: []int32{flagSpawn, neutral}},
+	}}
+	_, in, err := objectiveCatalogFromVariant(v, decfilm.ModeCTF, objectiveSpecs(decfilm.ModeCTF))
+	if err != nil || len(in.flagSpawns) != 3 {
+		t.Fatalf("flag stands: %+v, %v", in.flagSpawns, err)
+	}
+	want := map[int]replay.FlagSpawn{
+		0:                  {Team: 0, X: -12, Y: 3},
+		1:                  {Team: 1, X: 12, Y: -3},
+		replay.TeamNeutral: {Team: replay.TeamNeutral, Neutral: true},
+	}
+	for _, s := range in.flagSpawns {
+		if entry, ok := want[s.Team]; !ok || entry != s {
+			t.Fatalf("unexpected flag stand %+v", s)
+		}
+		delete(want, s.Team)
+	}
+	_, other, err := objectiveCatalogFromVariant(v, decfilm.ModeKOTH, objectiveSpecs(decfilm.ModeKOTH))
+	if err != nil || len(other.flagSpawns) != 0 {
+		t.Fatalf("flag stands in a hill game: %+v, %v", other.flagSpawns, err)
+	}
+}
+
 func TestObjectiveModesAndOrdering(t *testing.T) {
 	v := &mapvar.Variant{Objects: []mapvar.Object{
 		{Pos: mapvar.Vec3{X: 5}, Up: mapvar.Vec3{Z: 1}, Forward: mapvar.Vec3{X: 1}, Labels: []int32{mapvar.LabelHashHillRole}, ShapeRaw: &mapvar.ShapeRaw{Family: 2, S5: 393216, S7: 65536, S8: 65536}},

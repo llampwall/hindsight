@@ -38,6 +38,7 @@ import { idleSkipped, idleSystemDebug } from './idleEffectDebug3d'
 import type { ActionContext, ActionLayer3d } from './actionScene3d'
 import { heldWeaponAt, HeldWeapons3d, type HeldWeapon3d } from './heldWeapon3d'
 import { flagBannerInk } from './flagBanner3d'
+import { clothAnimation, clothLayerAt, type ClothAnimation } from './flagBanner3dModel'
 import { IndexField, type FetchJson } from './indexField3d'
 import { bannerDrawsSystem, flagVariantOf, objectiveVariants } from './objectiveEffects3dModel'
 import type { PlacedObjective } from './objectives3d'
@@ -67,6 +68,7 @@ import {
   type EffectInputs,
   type IdleEffect,
   type IdleEffectTable,
+  type IdleSystem,
   type IdleFlareEntry,
   type LiveParticle,
   type MagazineEvent,
@@ -99,6 +101,7 @@ const HELD_UNDRAWN_EFFECTS: ReadonlySet<string> = new Set(['7dddc2bb'])
 /** The weapon library's idle effects and their files, read on first use. */
 export class IdleEffectAssets extends EffectFiles {
   private readonly table: IndexField<IdleEffectTable>
+  readonly clothMasks = new WeakMap<IdleSystem, ClothAnimation>()
   /** The equipment gadgets' effects (gadget_effects, same shape), by gadget model key. */
   private readonly gadgets: IndexField<IdleEffectTable>
   /** Each equipment family's gadget model key (held_equipment's `model`), the key `gadgetEffects` takes. */
@@ -111,7 +114,21 @@ export class IdleEffectAssets extends EffectFiles {
 
   constructor(base: string, fetchJson?: FetchJson) {
     super(base)
-    this.table = new IndexField(base, parseIdleEffects, fetchJson)
+    this.table = new IndexField(base, (doc) => {
+      const table = parseIdleEffects(doc)
+      if (!table) return null
+      // The flag's additive passes mask their light with the very same waving cloth.
+      // Match the actual sheet, not a list of glow particle IDs or the team's emblem.
+      for (const key of Object.keys(table)) {
+        const sheet = clothAnimation(table, key)
+        if (!sheet) continue
+        for (const effect of table[key]) for (const system of effect.systems) {
+          const mask = system.render?.textures?.find((t) => t.name === 'alphaMap')
+          if (mask?.file === sheet.file && mask.layers === sheet.layers) this.clothMasks.set(system, sheet)
+        }
+      }
+      return table
+    }, fetchJson)
     this.gadgets = new IndexField(base, (doc) => parseIdleEffects({ idle_effects: (doc as { gadget_effects?: unknown } | null)?.gadget_effects }), fetchJson)
     this.heldModels = new IndexField(base, (doc) => {
       const held = (doc as { held_equipment?: Record<string, { model?: unknown } | null> } | null)?.held_equipment
@@ -700,6 +717,14 @@ export class WeaponIdleEffects3dLayer implements ActionLayer3d {
         if (typeof window !== 'undefined' && window.__it3dIdleEffectsHide?.includes(debugKey)) return skip('hidden by __it3dIdleEffectsHide')
         const pool = this.pools.poolOf(`${key}:${ei}:${si}`, s, this.assets)
         if (!pool) return skip('no pool (refused or mesh loading)')
+        const sheet = this.assets?.clothMasks.get(s)
+        if (sheet) {
+          // These passes have no separate alphaMapAnimationRate or SYNC_TEXTURE_ANIM.
+          // Left at zero, they project a stationary copy over the moving cloth. Address the
+          // center of the selected frame to survive the float32 uniform's rounding.
+          const uniforms = (pool.mesh.material as THREE.ShaderMaterial).uniforms
+          uniforms.uAlphaAnim.value.x = (clothLayerAt(sheet, t) + 0.5) / sheet.layers
+        }
         // Every instance of the marker (the Heatwave's vent marker is on both fins), in both views.
         const anchors = e.markers[s.location]?.length ?? 0
         for (let m = 0; m < anchors; m++) {

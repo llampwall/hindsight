@@ -4777,3 +4777,14 @@ package replay
 //	CE QUI MONTE    `SchemaVersion` 160 -> 161.
 //
 //	LE PARC         un artefact 160 : a republier, its facts are current.
+//
+// v168 (2026-12-24, LOCAL-CHANGE infinite-theater-3d, flag stands) : both CTF flags placed.
+//
+//	`flagCarries[]`  the caller now passes the stored map variant's flag stands (team and
+//	                neutral, `FlagInput.Spawns`), so two carries at once resolve to two flags
+//	                with a home and a team instead of one shared flag with neither.
+//	                No shape change; 167 is reserved by another line.
+//
+//	CE QUI MONTE    `SchemaVersion` 166 -> 168.
+//
+//	LE PARC         un artefact 166 : a republier (CTF only), its facts are current.

@@ -64,26 +64,36 @@ func objectiveSpecs(mode string) []replay.ObjectiveRoleSpec {
 	return out
 }
 
-// objectiveCatalog derives, from a raw map variant and the match's mode, both the served
-// mapObjectives and the zone input the document build bakes live zone states from: one
-// derivation, so the served zones and the baked zoneRef indexes share one order.
-func objectiveCatalog(raw []byte, mode string) (*replay.MapObjectives, replay.ZoneInput, error) {
+// buildObjectives keeps the zone order and the raw flag stands from the same
+// variant used for the served markers. A display marker loses the neutral label.
+type buildObjectives struct {
+	replay.ZoneInput
+	flagSpawns []replay.FlagSpawn
+}
+
+// objectiveCatalog derives both served objectives and the decoder inputs from a single parse.
+func objectiveCatalog(raw []byte, mode string) (*replay.MapObjectives, buildObjectives, error) {
 	specs := objectiveSpecs(mode)
 	if len(specs) == 0 {
-		return nil, replay.ZoneInput{}, nil
+		return nil, buildObjectives{}, nil
 	}
 	variant, err := mapvar.Parse(raw)
 	if err != nil {
-		return nil, replay.ZoneInput{}, err
+		return nil, buildObjectives{}, err
 	}
 	return objectiveCatalogFromVariant(variant, mode, specs)
 }
 
 // objectiveCatalogFromVariant is objectiveCatalog over an already parsed variant.
-func objectiveCatalogFromVariant(variant *mapvar.Variant, mode string, specs []replay.ObjectiveRoleSpec) (*replay.MapObjectives, replay.ZoneInput, error) {
+func objectiveCatalogFromVariant(variant *mapvar.Variant, mode string, specs []replay.ObjectiveRoleSpec) (*replay.MapObjectives, buildObjectives, error) {
 	entry := replay.MapObjectivesEntry{Objectives: variant.Objectives()}
 	objectives := replay.BuildMapObjectives(entry, specs)
-	var zone replay.ZoneInput
+	var zone buildObjectives
+	if mode == decfilm.ModeCTF {
+		// Give the decoder both base flags and any neutral stand. The film
+		// decides which are in play, even when two flags move at once.
+		zone.flagSpawns = entry.SoclesDeDrapeau()
+	}
 	for _, spec := range specs {
 		if spec.Role != mapvar.RoleHill && spec.Role != mapvar.RoleStrongholdZone {
 			continue
@@ -108,17 +118,17 @@ func matchDeclaration(root *store.Root, id string) build.Declaration {
 
 // matchObjectiveCatalog is objectiveCatalog over a stored match's map.mvar and its declared
 // mode; a missing file or an undeclared mode yields no catalog, never an error.
-func matchObjectiveCatalog(root *store.Root, id string) (*replay.MapObjectives, replay.ZoneInput, error) {
+func matchObjectiveCatalog(root *store.Root, id string) (*replay.MapObjectives, buildObjectives, error) {
 	mode := matchDeclaration(root, id).Mode.Mode
 	if len(objectiveSpecs(mode)) == 0 {
-		return nil, replay.ZoneInput{}, nil
+		return nil, buildObjectives{}, nil
 	}
 	raw, err := os.ReadFile(variantPath(root, id, "map.mvar"))
 	if os.IsNotExist(err) {
-		return nil, replay.ZoneInput{}, nil
+		return nil, buildObjectives{}, nil
 	}
 	if err != nil {
-		return nil, replay.ZoneInput{}, err
+		return nil, buildObjectives{}, err
 	}
 	return objectiveCatalog(raw, mode)
 }
