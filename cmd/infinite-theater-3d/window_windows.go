@@ -86,6 +86,9 @@ func webviewBrowserArgs(portText string, gpu gpuAdapterChoice) string {
 	if luid := useAdapterLuidArg(gpu); luid != "" {
 		args += " " + luid
 	}
+	if extra := os.Getenv(browserArgsEnv); extra != "" {
+		args += " " + extra
+	}
 	return args
 }
 

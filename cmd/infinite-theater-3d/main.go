@@ -136,6 +136,7 @@ func main() {
 			}
 		}
 	}
+	loadEnvFile(envFilePath())
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		if len(os.Args) == 1 && hasConsole {
