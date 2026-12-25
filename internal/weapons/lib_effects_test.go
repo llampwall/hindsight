@@ -218,6 +218,10 @@ func TestEmitterInlineMovement(t *testing.T) {
 // "Particle gravity" section 4). The Oddball starburst c18204c9 names pmov dffed034 (gravity 1) with
 // an empty own block: no gravity. Effect 0eda6192 system 0 names pmov 7b6b8e9a (1 / 2 / 0) and holds
 // own 0.5 / 0 / 3: its own values. A block with gravity but no drag still gives its gravity.
+// The Flag Delivery Plate's capture effect 53467df6 (systems 0, 1 and 4: its blue column, a
+// billboard 2 sprite launched at 0.1 along its marker's x) names the same pmov 7b6b8e9a with an
+// empty own block: no gravity and no drag, so the column keeps its launch direction. Under the
+// template's 1 / 2 its live velocity turned about 77 degrees off the launch by 0.094 s.
 func TestEmitterOwnBlockGravity(t *testing.T) {
 	c := func(v float32) library.MappingFunction { return library.MappingFunction{Type: mappingConstant, Min: v, Max: v} }
 	entry := func(em library.ParticleEmitter) IdleEmitter {
@@ -230,6 +234,10 @@ func TestEmitterOwnBlockGravity(t *testing.T) {
 	empty := entry(library.ParticleEmitter{Movement: 0xdffed034})
 	if empty.MovementGravity != nil || empty.MovementDrag != nil || empty.MovementRotationalDrag != nil {
 		t.Errorf("empty own block under pmov dffed034: %+v %+v %+v", empty.MovementGravity, empty.MovementDrag, empty.MovementRotationalDrag)
+	}
+	plate := entry(library.ParticleEmitter{Movement: 0x7b6b8e9a})
+	if plate.MovementGravity != nil || plate.MovementDrag != nil || plate.MovementRotationalDrag != nil {
+		t.Errorf("53467df6 column, empty own block under pmov 7b6b8e9a: %+v %+v %+v", plate.MovementGravity, plate.MovementDrag, plate.MovementRotationalDrag)
 	}
 	own := entry(library.ParticleEmitter{Movement: 0x7b6b8e9a, Movements: []library.Movement{{Type: library.MovementPhysics, Parameters: []library.MovementParameter{
 		{ID: library.PhysicsGravity, Function: c(0.5)}, {ID: library.PhysicsDrag, Function: c(0)}, {ID: library.PhysicsRotationalDrag, Function: c(3)}}}}})
