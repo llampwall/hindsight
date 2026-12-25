@@ -630,7 +630,10 @@ const EquipmentRuleCurrent = 2
 // 157 (merge of feat/weapon-charge into main; 151 to 156 are held by other branches): the further
 // barrels' own projectile detonations of feat/weapon-charge's 148 (WeaponBarrel.Roles, Surface) on
 // top of main's 150, so a library any of those builds wrote rebuilds.
-const SchemaCurrent = 157
+// 159 (fix/ground-fire; 158 is held by another branch): a grenade carries its projectile's material
+// effect radius (GrenadeShot.MaterialEffectRadius, proj +0x958), the length of the downward ray that
+// picks its ground or airborne detonation; a 157 library has none, so the view keeps its own rule.
+const SchemaCurrent = 159
 
 // LibraryName is the weapon library's folder in the data folder (internal/librev has the layout).
 const LibraryName = "weapons"

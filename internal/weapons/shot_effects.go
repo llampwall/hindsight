@@ -83,6 +83,7 @@ const (
 	projOffInitialSpeed    = 2784  // initial velocity (world units a second)
 	projOffFinalSpeed      = 2788  // final velocity
 	projOffAccelRange      = 0xb18 // acceleration range: two distances flown (world units)
+	projOffMaterialFxRange = 0x958 // material effect radius: the detonation's downward ray (world units)
 	projOffChargedVisual   = 0xc78 // charged visual effect
 	projOffChargedDet      = 0xc94 // charged detonation effect
 )
@@ -194,6 +195,11 @@ type GrenadeShot struct {
 	// material effects entry for the default material, in place of its own detonation effect (the
 	// Frag: 62830502 and 61b3e97b, the latter its blast at the surface normal with the scorch decal).
 	Surface []string `json:"surface,omitempty"`
+	// MaterialEffectRadius: the projectile's material effect radius (proj +0x958; the Frag's 0.5).
+	// At detonation a loose projectile casts one ray this long straight down (exe 0x1408eed90): a
+	// hit plays the surface's effects (Surface) and its ground detonation, a miss only its airborne
+	// one, never both.
+	MaterialEffectRadius float32 `json:"materialEffectRadius,omitempty"`
 }
 
 // grenadeEquipmentBefore is the distance, in the grenade settings (`gggl`) types block, from a
@@ -389,6 +395,7 @@ type projectileShot struct {
 	initial, final, maxRange float32
 	bounceRange              float32
 	accelRange               [2]float32
+	materialFxRadius         float32 // material effect radius (`GrenadeShot.MaterialEffectRadius`)
 	flight                   []uint32
 	impact                   uint32 // the projectile's own impact or detonation effect
 	impactFrom               string
@@ -468,6 +475,9 @@ func readProjectile(raw []byte) (projectileShot, error) {
 		if p.accelRange[k], err = f(projOffAccelRange + 4*k); err != nil {
 			return projectileShot{}, err
 		}
+	}
+	if p.materialFxRadius, err = f(projOffMaterialFxRange); err != nil {
+		return projectileShot{}, err
 	}
 	atts, err := root.Block(projOffAttachments, attachStride)
 	if err != nil {
@@ -969,7 +979,7 @@ func (r shotReader) grenades(ctx context.Context, out *ShotTable) error {
 		if err := r.libDetonations(ctx, p, roles, out.Effects); err != nil {
 			return err
 		}
-		g := GrenadeShot{Projectile: fmt.Sprintf("%08x", id), Flight: []string{}, Roles: roles}
+		g := GrenadeShot{Projectile: fmt.Sprintf("%08x", id), Flight: []string{}, Roles: roles, MaterialEffectRadius: p.materialFxRadius}
 		for _, fid := range p.flight {
 			fx, err := r.effect(ctx, fid, out.Effects)
 			if err != nil {

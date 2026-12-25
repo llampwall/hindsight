@@ -196,6 +196,12 @@ export interface GrenadeShot {
    * Absent in an older library.
    */
   surface?: string[]
+  /**
+   * The projectile's material effect radius (`weapons.GrenadeShot.MaterialEffectRadius`, the Frag's
+   * 0.5): the downward ray that picks its ground or airborne detonation (`detonatesAirborne`).
+   * Absent in a library older than schema 159.
+   */
+  materialEffectRadius?: number
 }
 
 /** One effect the translocator's anchor object attaches (`weapons.AnchorEffect`). */
@@ -815,6 +821,19 @@ export function nearFadeEnd(fx: ShotEffect | undefined | null): number {
 export function grenadeDetonationsOf(t: ShotTable, rank: number, airborne: boolean): ShotEffect[] {
   const g = t.grenades[String(rank)]
   return g ? detonationsOf(t, g.roles, g.surface, airborne) : []
+}
+
+/**
+ * detonatesAirborne: the game's pick between a loose grenade's ground and airborne detonation
+ * (exe 0x1408eed90, infinite-library effect-placement-flags.md section 8, CONFIRMED): one ray
+ * straight down from the detonation, `radius` long (the projectile's material effect radius, proj
+ * +0x958, the Frag's 0.5); a hit plays the ground's effects, a miss only the airborne one, never
+ * both. `floorGap`: the height of the detonation over the floor under it (Infinity when no floor
+ * is under it). FILL: the floor under the film's detonation point (`floorY`), not the game's ray
+ * against the collision geometry. Null without a radius (a library older than schema 159).
+ */
+export function detonatesAirborne(radius: number | undefined, floorGap: number): boolean | null {
+  return radius === undefined || !(radius >= 0) ? null : !(floorGap <= radius)
 }
 
 /**
@@ -2932,6 +2951,14 @@ export class GameShotEffects {
       this.generators(fx, 'flight', Math.max(0, age), seed | 0, slot + fi, ANCHOR, true, scales, path)
       this.lights(fx, Math.max(0, age), seed | 0, ANCHOR, true, false)
     })
+  }
+
+  /**
+   * grenadeAirborne: whether grenade rank `rank`, detonating `floorGap` over the floor under it,
+   * plays its airborne detonation (`detonatesAirborne`); null when the library names no radius.
+   */
+  grenadeAirborne(rank: number, floorGap: number): boolean | null {
+    return detonatesAirborne(this.shotTable()?.grenades[String(rank)]?.materialEffectRadius, floorGap)
   }
 
   /** grenadeDetonations: `grenadeDetonationsOf` the library's table (empty before it is read). */
