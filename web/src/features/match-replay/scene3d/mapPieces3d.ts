@@ -48,8 +48,12 @@ class PieceSet implements CullTarget {
   }
 }
 
-/** The prepass and back siblings drawing a batch's own list (`depthPrepass3d.batchedSibling`), and a grass patch's depth. */
-const siblings = new Map<object, Set<THREE.Object3D>>()
+/**
+ * The prepass, back and shadow siblings drawing a batch's own list (`depthPrepass3d.batchedSibling`), and a grass patch's
+ * depth. Held by the batch: a shadow sibling (`plantBatch3d.shadowSibling`) lasts as long as its map and is never taken
+ * back, and a plain Map kept every closed map alive through it (0.6 to 1.2 GB an open, 2026-12-25).
+ */
+const siblings = new WeakMap<object, Set<THREE.Object3D>>()
 
 /** noteSibling: `sibling` draws what `source` draws; returns its removal. */
 export function noteSibling(source: object, sibling: THREE.Object3D): () => void {

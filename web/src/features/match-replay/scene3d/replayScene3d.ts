@@ -1539,11 +1539,11 @@ export class ReplayScene3d implements Replay3DExportSource {
     // The S7 scope lens's bitmaps (scopeLens3d), counted by the index reads like the shield's.
     if (models) loadScopeLensBitmaps(models.base)
     // The lens's CVW mask draws the players' Spartan copies (bodies and armor).
-    setScopeLensSubjects(() => {
+    setScopeLensSubjects(models && (() => {
       const roots: THREE.Object3D[] = []
       for (const a of this.avatars.values()) if (a.spartan) roots.push(a.spartan.rig.root)
       return roots
-    })
+    }))
     // The weapons' animated lights follow the look's glow animation, as the map's (`animateGlow`).
     models?.glowAnimation.setEnabled(this.lookGlow)
     this.arms?.glowAnimation.setEnabled(this.lookGlow)

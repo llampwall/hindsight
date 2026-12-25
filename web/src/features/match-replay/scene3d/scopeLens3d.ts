@@ -393,17 +393,28 @@ function cvwWarmMaterial(): THREE.MeshBasicMaterial {
   m.visible = false
   return m
 }
-const cvwScene = new THREE.Scene()
-cvwScene.matrixWorldAutoUpdate = false
+/** A new scene for the mask: its children are this frame's players, their world matrices already current. */
+function maskScene(): THREE.Scene {
+  const scene = new THREE.Scene()
+  scene.matrixWorldAutoUpdate = false
+  return scene
+}
+let cvwScene = maskScene()
 const cvwCam = new THREE.PerspectiveCamera()
 cvwCam.matrixWorldAutoUpdate = false
 let cvwTarget: THREE.WebGLRenderTarget | null = null
 let cvwFrame = -1
-let cvwSubjects: () => readonly THREE.Object3D[] = () => []
+const nobody = (): readonly THREE.Object3D[] => []
+let cvwSubjects = nobody
 
-/** setScopeLensSubjects names the roots the CVW mask draws (the players' Spartan copies). */
-export function setScopeLensSubjects(roots: () => readonly THREE.Object3D[]): void {
-  cvwSubjects = roots
+/**
+ * setScopeLensSubjects names the roots the CVW mask draws (the players' Spartan copies); null when the match is over.
+ * three keeps what a scene last drew with that scene, so the mask gets a new one: the old one held the earlier match's
+ * players, armor and all.
+ */
+export function setScopeLensSubjects(roots: (() => readonly THREE.Object3D[]) | null): void {
+  cvwSubjects = roots ?? nobody
+  cvwScene = maskScene()
 }
 
 function shown(o: THREE.Object3D): boolean {

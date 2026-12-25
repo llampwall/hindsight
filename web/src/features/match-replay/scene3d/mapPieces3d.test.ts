@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
+
 import * as THREE from 'three'
 import { afterEach, describe, expect, it } from 'vitest'
 
@@ -150,5 +153,25 @@ describe('cullSpots', () => {
     first.dispose()
     spotsAt(30)
     expect(cullUnits.size).toBe(size)
+  })
+})
+
+describe('noteSibling', () => {
+  it('does not keep a map batch whose sibling is never taken back', async () => {
+    setFlagsFromString('--expose_gc')
+    const collect = runInNewContext('gc') as () => void
+    const note = () => {
+      const source = box()
+      const sibling = box()
+      sibling.userData.source = source
+      noteSibling(source, sibling)
+      return new WeakRef(source)
+    }
+    const gone = note()
+    for (let i = 0; i < 5 && gone.deref(); i++) {
+      await new Promise((r) => setTimeout(r, 0))
+      collect()
+    }
+    expect(gone.deref()).toBeUndefined()
   })
 })
