@@ -377,21 +377,24 @@ export function packPrt3(s: IdleSystem, rank: number): Prt3Pack {
 }
 
 /** The frame's uniforms of one play of a system: the loop it is in and the time into that loop (CPU, float64). */
-export interface Prt3Frame { loop: number; tau0: number; seedRank: number; t: number; scaleA: number; scaleB: number; cam: number; once: boolean }
+export interface Prt3Frame { loop: number; tau0: number; seedRank: number; t: number; scaleA: number; scaleB: number; cam: number; once: boolean; fromStart?: boolean }
 
 /**
  * prt3Frame: simulateSystem's loop phase at time t for (seed, rank) (the same shift), null before the
  * start. `once` (seconds on t's clock, simulateSystem's `once`): a one-shot play from then, loop 0
  * unshifted; null too once nothing of it can be alive (past its event, or past the event and the
- * longest life).
+ * longest life). `fromStart` (simulateSystem's `fromStart`, a loop only): t is the seconds since the
+ * loop was made, so loop 0 starts at 0, unshifted, and no loop before it draws (the play row's
+ * uP3Once -1).
  */
-export function prt3Frame(pack: Prt3Pack, t: number, seed: number, rank: number, inputs: EffectInputs, once: number | null = null): Prt3Frame | null {
-  const shifted = once !== null ? t - once : t + unitHash(seedOf3(seed, rank, 1)) * pack.d
+export function prt3Frame(pack: Prt3Pack, t: number, seed: number, rank: number, inputs: EffectInputs, once: number | null = null, fromStart = false): Prt3Frame | null {
+  const begun = fromStart && once === null
+  const shifted = once !== null ? t - once : begun ? t : t + unitHash(seedOf3(seed, rank, 1)) * pack.d
   if (shifted < 0) return null
   if (once !== null && shifted >= ((pack.bits & 1) ? pack.d : pack.d + PRT3_RATE_STEP + pack.longest)) return null
   const loop = once !== null ? 0 : Math.floor(shifted / pack.d)
   return { loop, tau0: shifted - loop * pack.d, seedRank: Math.imul(Math.imul(0x811c9dc5 ^ (seed | 0), 0x01000193) ^ (rank | 0), 0x01000193), t,
-    scaleA: inputs.scaleA, scaleB: inputs.scaleB, cam: inputs.cameraDistance, once: once !== null }
+    scaleA: inputs.scaleA, scaleB: inputs.scaleB, cam: inputs.cameraDistance, once: once !== null, fromStart: begun }
 }
 
 /**
@@ -422,6 +425,7 @@ export function prt3GpuMirror(pack: Prt3Pack, f: Prt3Frame, i: number, o: LivePa
   const b = once ? 0 : Math.floor(i / per), k = once ? i : i % per
   const d = pack.d
   const L = f.loop - b
+  if (f.fromStart && L < 0) return false
   const tau = f.tau0 + b * d
   const ps = Math.imul(f.seedRank ^ (L | 0), 0x01000193) >>> 0
   let ageNorm = 0, born = 0, rateTs = 0, speed = 0
@@ -647,7 +651,7 @@ uniform vec3 uP3Stops[${PRT3_STOPS * 2}];
 uniform vec4 uP3Frame;   // loop, tau0, event seconds d, film time t
 uniform uint uP3Seed;    // seedOf2(seed, rank)
 uniform vec4 uP3In;      // scaleA, scaleB, camera distance input, 0
-uniform float uP3Once;   // 1: a one-shot play (loop 0, unshifted, no wraparound)
+uniform float uP3Once;   // 1: a one-shot play (loop 0, unshifted, no wraparound); -1: a loop from its start (no loop before 0)
 uniform int uP3Bits;     // 1 killed with event, 2 no velocity, 4 cube, 8 sprayer, 16 cube inside, 32 age-rate grid
 uniform float uP3Longest;
 uniform int uP3GridC;
@@ -760,6 +764,7 @@ bool prt3Particle(int i) {
   int k = once ? i : i - b * ${MAX_PER_SYSTEM};
   float d = uP3Frame.z;
   float L = uP3Frame.x - float(b);
+  if (uP3Once < -0.5 && L < 0.0) return false;
   p3Tau = uP3Frame.y + float(b) * d;
   p3Ps = (uP3Seed ^ uint(int(L))) * 16777619u;
   p3K = uint(k);

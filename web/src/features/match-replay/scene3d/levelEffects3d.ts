@@ -144,6 +144,18 @@ export const FLAG_CAPTURED_GATE = '35c56392'
 /** FLAG_CAPTURE_EFFECT_SECONDS: `CONFIG.flagCaptureEffectLoopTime` (CONFIRMED, modectf.lua). */
 export const FLAG_CAPTURE_EFFECT_SECONDS = 2.5
 
+/**
+ * playsFromGateStart: whether a placement's systems run their loops from its gate's start (true for
+ * every function-gated attachment) instead of a seeded phase. Each time the gate's function turns
+ * on, the attachment update creates a new looping effect from event 0 (CONFIRMED in the exe,
+ * infinite-library forge-objects.md "Non-looping attachments", gate 0x1405fbbc4, creator
+ * 0x140898b9c with the loop request): the Delivery Plate's 53467df6 on `flag_captured` and the flag
+ * spawn's 8e0fadad on `flag_missing` alike, looping in their own tags or not.
+ */
+export function playsFromGateStart(p: Pick<Placement, 'gate'>): boolean {
+  return !!p.gate
+}
+
 /** The statistic name `doc.objectives` publishes for a flag capture (`match_objective_stats`). */
 export const FLAG_CAPTURE_STAT = 'flag_captures'
 
@@ -469,6 +481,63 @@ export function eventStartsAt(l: EffectLoop & { events: EffectEventTimes[] }, se
       clock.next = back
       clock.pass++
     }
+  }
+  return clock.starts
+}
+
+/** An event's length (seconds) from a duration value: 0 reads as 1 s, as `eventSeconds` reads a system's. */
+const eventLength = (v: number) => Math.max(1e-3, v || 1)
+
+/**
+ * parallelSetSpans: for a looping parallel effect `l` whose events do not all last the whole set,
+ * per event whether it spans the set (no delay, a fixed duration equal to the set's period, every
+ * bound fixed); null when the effect is not parallel or every event spans it. A parallel LOD starts
+ * every event together (each after its own delay); an event that ends waits, and only when the last
+ * one ends does a looping effect restart them all; the period is the longest event's delay plus
+ * duration, and the loop start event is not read (CONFIRMED in the exe, infinite-library
+ * oddball-effect-chain.md 12.2: start 0x1404e2bac, end of set 0x1404f3cb8, restart 0x140581934).
+ * So a spanning event loops on its own duration, and a shorter one plays once per set
+ * (`parallelStartsAt`), not every time its own duration runs out: the Delivery Plate's 53467df6,
+ * event 0 of 1 s and event 1 of 0.3 s, plays event 1 at 0, 1 and 2 s after a capture.
+ */
+export function parallelSetSpans(l: EffectLoop | undefined): boolean[] | null {
+  if (!l || l.parallel !== true || !l.events || l.events.length < 2) return null
+  const evs = l.events
+  const fixed = evs.every((e) => !(e.delay[1] > e.delay[0]) && !(e.duration[1] > e.duration[0]))
+  const period = Math.max(...evs.map((e) => Math.max(0, e.delay[0]) + eventLength(e.duration[0])))
+  const spans = evs.map((e) => fixed && Math.max(0, e.delay[0]) === 0 && eventLength(e.duration[0]) === period)
+  return spans.every(Boolean) ? null : spans
+}
+
+/**
+ * parallelStartsAt: for the looping parallel effect `l` (`parallelSetSpans`) of the placement seeded
+ * `seed`, started at age 0, the start (seconds) of each event's latest play at or before `age`
+ * (-Infinity: not played yet). Each pass starts every event at the pass's start plus its own delay
+ * (drawn in its bounds for each pass); the next pass starts when the last event of this one ends.
+ * `clock` carries the walk between frames, as `eventStartsAt`'s does (rewound when `age` goes back).
+ */
+export function parallelStartsAt(l: EffectLoop & { events: EffectEventTimes[] }, seed: number, age: number, clock: EventClock): number[] {
+  const n = l.events.length
+  if (age < clock.age || clock.starts.length !== n) {
+    clock.t = 0
+    clock.next = 0
+    clock.pass = 0
+    clock.starts.length = n
+    clock.starts.fill(-Infinity)
+  }
+  clock.age = age
+  for (let guard = 0; guard < 4096; guard++) {
+    let end = clock.t
+    for (let e = 0; e < n; e++) {
+      const ev = l.events[e]
+      const key = Math.imul(seed + 1, 0x9e3779b1) ^ Math.imul(clock.pass + 1, 0x85ebca6b) ^ Math.imul(e + 1, 0xc2b2ae35)
+      const start = clock.t + Math.max(0, pickIn(ev.delay, unitHash(key)))
+      if (start <= age) clock.starts[e] = start
+      end = Math.max(end, start + eventLength(pickIn(ev.duration, unitHash(key ^ 0x2545f491))))
+    }
+    if (end > age) break
+    clock.t = end
+    clock.pass++
   }
   return clock.starts
 }
@@ -1049,18 +1118,22 @@ export class LevelEffects3dLayer implements ActionLayer3d {
       const scheduled = this.alwaysOn && sequentialEvents(index.loops?.[effect])
       for (const g of fx.generators ?? []) if (g.kind === 'particles' && g.camera !== 1) this.gens.prepare(g, files)
       const atEffect = index.placements.filter((p) => p.effect === effect)
+      // A gated placement of a parallel effect whose events differ in length (`parallelSetSpans`,
+      // update's `starts`): a system on an event shorter than the set plays once from each pass.
+      const spans = atEffect.some(playsFromGateStart) ? parallelSetSpans(index.loops?.[effect]) : null
       fx.systems.forEach((s, j) => {
         if (!systemShown(s, false, false) || DROPPED_LEVEL_PARTICLES.has(s.particle)) return
         const id = `${effect}:${j}`
+        const scheduledSys = scheduled || (spans !== null && spans[s.event] !== true)
         // A system at its own marker plays once per instance (`systemFrames`): its plays scale with them.
         const per = systemPlayCount(atEffect, s.location)
         // The GPU path (prt3GpuPool3d, window.__it3dPrt3Gpu) for every play of an eligible system,
         // looping or one-shot (a scheduled event, a trigger): an eligible system has no CPU pool.
         // A system whose one-shot the port does not cover (its age-rate grid) still loops on the GPU,
         // its one-shots on the CPU pool.
-        const once = scheduled || n.once > 0
+        const once = scheduledSys || n.once > 0
         const eligible = prt3GpuCount(s, once)
-        const loopOnly = !eligible && once && !scheduled && n.loop > 0 && !prt3GpuOff() && prt3GpuReasons(s, false).length === 0
+        const loopOnly = !eligible && once && !scheduledSys && n.loop > 0 && !prt3GpuOff() && prt3GpuReasons(s, false).length === 0
         const gpu = eligible || loopOnly ? this.gpu.prepare(id, s, j, files, (eligible ? n.loop + n.once : n.loop) * per, eligible && once) : null
         if (gpu && eligible) return
         made.push(Promise.resolve(s.render.model ? files.meshRead(s.render.model) : null).then(() => this.pools.poolOf(id, s, files)))
@@ -1336,6 +1409,12 @@ export class LevelEffects3dLayer implements ActionLayer3d {
           pAge = Math.max(0, (frame - away) / fps)
           ink = flagBannerInk(this.ctx.inputs(), p.flag!.team, this.ctx.ink)
         }
+        // Each time a gate turns on, a new looping effect starts from event 0 (`playsFromGateStart`).
+        // So every system of a gated placement runs its loops from the gate's start, `pAge`
+        // (simulateSystem's and the GPU play's `fromStart`), not from a seeded phase as if it had
+        // always been on: at a capture's frame each column system of the plate is at age 0. A system
+        // on an event shorter than its parallel set plays once a pass instead (`parallelSetSpans`).
+        const gateStart = playsFromGateStart(p)
         const trigger = p.pad || p.gate ? null : (this.triggers?.[i] ?? null)
         if (!placementPlays(p, trigger)) continue
         const once = trigger && motion ? lastMoveStart(trigger, motion.clipAt(trigger.info, age), age) : null
@@ -1351,10 +1430,18 @@ export class LevelEffects3dLayer implements ActionLayer3d {
         // volumes and lights keep the looping rule below (the sparks 0eda6192 draw none).
         const loopRule = index.loops?.[p.effect]
         let starts: number[] | null = null
+        // A gated placement of a parallel effect whose events differ in length (`parallelSetSpans`):
+        // a system on an event that spans the set loops from the gate's start (`gateStart`); one on
+        // a shorter event plays once from its event's latest start in the set's passes.
+        const spans = gateStart ? parallelSetSpans(loopRule) : null
         if (this.alwaysOn && !trigger && sequentialEvents(loopRule)) {
           let clock = this.clocks.get(i)
           if (!clock) this.clocks.set(i, (clock = newEventClock()))
           starts = eventStartsAt(loopRule, i, pAge, clock)
+        } else if (spans && loopRule?.events) {
+          let clock = this.clocks.get(i)
+          if (!clock) this.clocks.set(i, (clock = newEventClock()))
+          starts = parallelStartsAt(loopRule as EffectLoop & { events: EffectEventTimes[] }, i, pAge, clock)
         }
         const fxAge = once === null ? pAge : age - once
         const at = this.at.setFromMatrixPosition(anchor)
@@ -1369,7 +1456,7 @@ export class LevelEffects3dLayer implements ActionLayer3d {
             if (debug) this.noteDebug(i, p.effect, j, s, 'skipped', DROPPED_LEVEL_PARTICLES.has(s.particle) ? 'particle dropped (DROPPED_LEVEL_PARTICLES)' : 'not shown (systemShown: its flags hide it)', null, null, anchor, camera, distance, fx)
             continue
           }
-          const sysOnce = starts ? (starts[s.event] ?? -Infinity) : once
+          const sysOnce = spans?.[s.event] === true ? once : starts ? (starts[s.event] ?? -Infinity) : once
           if (sysOnce === -Infinity) {
             if (debug) this.noteDebug(i, p.effect, j, s, 'skipped', 'its event has not started', null, null, anchor, camera, distance, fx)
             continue
@@ -1411,7 +1498,7 @@ export class LevelEffects3dLayer implements ActionLayer3d {
             if (turn === undefined) this.turns.set(s, (turn = emitterTurn(s)))
             const local = turn ? emitterFrame(base, turn, this.emitterLocal) : null
             const frame = local ? this.emitterWorld.multiplyMatrices(rootMatrix, local) : baseWorld
-            this.gpu.play(gpu, frame, inverse, pAge, sysSeed, cameraInput(fx, distance, s), sysOnce)
+            this.gpu.play(gpu, frame, inverse, pAge, sysSeed, cameraInput(fx, distance, s), sysOnce, gateStart)
             if (debug) this.noteDebug(i, p.effect, j, s, 'gpu', null, null, gpu, frame, camera, distance, fx)
             continue
           }
@@ -1440,7 +1527,7 @@ export class LevelEffects3dLayer implements ActionLayer3d {
           const frame = local ? this.emitterWorld.multiplyMatrices(rootMatrix, local) : baseWorld
           // Emission shape 6 in a world system drops onto the map under each particle (`groundSnap`, `FrameGroundProbe`).
           const ground = s.emitter.shape === SHAPE_DEBRIS && s.coordinateSystem === 0 && this.ctx.ground ? (this.probe ??= new FrameGroundProbe(this.ctx.ground)).at(frame) : undefined
-          simulateSystem(s, pAge, sysSeed, j, { scaleA: 1, scaleB: 1, cameraDistance: cameraInput(fx, distance, s), worldToEmitter: toFrame, colorOverrides: p.colorOverrides, ground }, this.particles, sysOnce)
+          simulateSystem(s, pAge, sysSeed, j, { scaleA: 1, scaleB: 1, cameraDistance: cameraInput(fx, distance, s), worldToEmitter: toFrame, colorOverrides: p.colorOverrides, ground }, this.particles, sysOnce, gateStart)
           // A flag spawn's absence effect takes its flag's team ink, the rule the flag's own idle
           // effects use (`weaponIdleEffects3d`: particle color times the cloth's ink).
           if (ink) for (const q of this.particles) { q.r *= ink.r; q.g *= ink.g; q.b *= ink.b }
@@ -1477,7 +1564,10 @@ export class LevelEffects3dLayer implements ActionLayer3d {
           for (let j = 0; j < fx.lights.length; j++) {
             const l = fx.lights[j]
             if (l.camera === 1) continue
-            const x = lightAge(l, fxAge, once === null)
+            // A light on a shorter event of a gated parallel set (`spans`) lives through its event once
+            // a pass, from that event's latest start, as its particle systems do.
+            const lightStart = spans && starts && spans[l.event] !== true ? (starts[l.event] ?? -Infinity) : null
+            const x = lightStart !== null ? lightAge(l, fxAge - lightStart, false) : lightAge(l, fxAge, once === null)
             if (x === null) continue
             const v = lightAt(l, x, 1, 1, {}, lightSeed(i, j, 0))
             if (v.radius <= 0) continue
