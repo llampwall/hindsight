@@ -83,6 +83,28 @@ func TestMatchlistAccountIDBeatsName(t *testing.T) {
 	}
 }
 
+// TestMatchlistNegativeScore — a stored match with a negative team score sends no team scores
+// and no score for the account (its outcome is not invented); a real 0 - 0 is still sent.
+func TestMatchlistNegativeScore(t *testing.T) {
+	e := matchlistAccountTestEntry()
+	e.TeamScores = [2]int{-1, 0}
+	e.payload = map[string]any{}
+	matchlistAccountOutcomes(&e, matchlistAccount{XUID: "2533000000000001"})
+	if got := matchlistTeamScores(&e); got != nil {
+		t.Fatalf("team scores = %v, want none", *got)
+	}
+	if _, ok := e.AccountRow["score_mine"]; ok {
+		t.Fatalf("account score sent: %v", e.AccountRow)
+	}
+	if got := textValue(e.AccountRow["outcome"]); got != "" {
+		t.Fatalf("outcome = %q, want none", got)
+	}
+	e.TeamScores = [2]int{0, 0}
+	if got := matchlistTeamScores(&e); got == nil || *got != [2]int{0, 0} {
+		t.Fatalf("0 - 0 not sent: %v", got)
+	}
+}
+
 // TestMatchlistAccountIDUnderOtherName — the account's xuid on the roster under a different
 // name is the account (by id).
 func TestMatchlistAccountIDUnderOtherName(t *testing.T) {

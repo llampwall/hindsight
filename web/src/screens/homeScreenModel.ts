@@ -82,12 +82,13 @@ export function playedLabel(m: MatchSummary): string {
 }
 
 /** The score line: "3 : 1" from `scoreMine`/`scoreTheirs` when present, else the team
- *  scores, else nothing. */
+ *  scores, else nothing. A pair with a negative score (the service's -1 for a team without
+ *  a real score) is no score. */
 export function scoreLabel(m: MatchSummary): string {
   if (m.scoreMine !== undefined && m.scoreTheirs !== undefined) {
-    return `${m.scoreMine} - ${m.scoreTheirs}`
+    return m.scoreMine >= 0 && m.scoreTheirs >= 0 ? `${m.scoreMine} - ${m.scoreTheirs}` : ''
   }
-  if (m.teamScores) return `${m.teamScores[0]} - ${m.teamScores[1]}`
+  if (m.teamScores && m.teamScores[0] >= 0 && m.teamScores[1] >= 0) return `${m.teamScores[0]} - ${m.teamScores[1]}`
   return ''
 }
 

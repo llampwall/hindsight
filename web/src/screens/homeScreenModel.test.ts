@@ -90,6 +90,13 @@ describe('scoreLabel', () => {
   it('stays empty when no score is known', () => {
     expect(scoreLabel(match({}))).toBe('')
   })
+
+  it('shows no score when one is negative, but a real 0 - 0', () => {
+    expect(scoreLabel(match({ teamScores: [-1, 0] }))).toBe('')
+    expect(scoreLabel(match({ scoreMine: -1, scoreTheirs: 0, teamScores: [0, -1] }))).toBe('')
+    expect(scoreLabel(match({ teamScores: [0, 0] }))).toBe('0 - 0')
+    expect(scoreLabel(match({ scoreMine: 0, scoreTheirs: 0 }))).toBe('0 - 0')
+  })
 })
 
 describe('resultLabel', () => {

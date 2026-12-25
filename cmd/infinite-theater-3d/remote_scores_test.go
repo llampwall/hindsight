@@ -18,6 +18,23 @@ import (
 	"github.com/llampwall/infinite-theater-3d/internal/weapons"
 )
 
+// TestRemoteScoreNegative — a team score below zero (the service's value for a team without a
+// real score) answers no score at all, while a real 0 - 0 is still a score.
+func TestRemoteScoreNegative(t *testing.T) {
+	payload := func(a, b int) []byte {
+		return []byte(fmt.Sprintf(`{"MatchInfo":{},"Players":[{"PlayerId":"xuid(123)","LastTeamId":0}],"Teams":[`+
+			`{"TeamId":0,"Outcome":0,"Stats":{"CoreStats":{"Score":%d}}},`+
+			`{"TeamId":1,"Outcome":0,"Stats":{"CoreStats":{"Score":%d}}}]}`, a, b))
+	}
+	if read, ok := remoteScoreOf(payload(-1, 0), "Ranked:Slayer"); ok {
+		t.Fatalf("negative score answered: %+v", read.score)
+	}
+	read, ok := remoteScoreOf(payload(0, 0), "Ranked:Slayer")
+	if !ok || read.score.TeamScores != [2]int{0, 0} {
+		t.Fatalf("0 - 0 not answered: ok=%v %+v", ok, read.score)
+	}
+}
+
 // TestRemoteScores — the scores route reads each id's stats once: an Oddball variant by
 // rounds and anything else by points, each team's outcome, and the side of the signed-in
 // account or of the searched gamertag; a failed id is left out, a repeat is served from the

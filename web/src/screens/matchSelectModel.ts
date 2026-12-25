@@ -247,21 +247,30 @@ export function cleanMapName(name: string): string {
   return name.replace(/\s*-\s*Ranked$/i, '')
 }
 
+/** Whether two scores are a pair a row may show: both zero or more. The service can give a
+ *  team a negative score (-1 on a ranked game with no result), which is never a real score. */
+export function scorePairReal(a: number | undefined, b: number | undefined): boolean {
+  return a !== undefined && b !== undefined && a >= 0 && b >= 0
+}
+
 /** The score line: "3 - 1" from `scoreMine`/`scoreTheirs` when present, else the team
- *  scores, else `null`. */
+ *  scores, else `null`. A pair with a negative score is no score. */
 export function scoreLabel(match: MatchSummary): string | null {
   if (match.scoreMine !== undefined && match.scoreTheirs !== undefined) {
-    return `${match.scoreMine} - ${match.scoreTheirs}`
+    return scorePairReal(match.scoreMine, match.scoreTheirs) ? `${match.scoreMine} - ${match.scoreTheirs}` : null
   }
-  if (match.teamScores) return `${match.teamScores[0]} - ${match.teamScores[1]}`
+  if (match.teamScores && scorePairReal(match.teamScores[0], match.teamScores[1])) {
+    return `${match.teamScores[0]} - ${match.teamScores[1]}`
+  }
   return null
 }
 
 /** A not-stored row's score and result mark, from its `GET /api/remote/scores` answer: from the
  *  listed player's side ("mine - theirs" and Victory or Defeat) when they played on team 0 or 1,
- *  else "team 1 - team 2" with no mark. */
-export function remoteAside(score: RemoteScore): { score: string; result: string; win: boolean } {
+ *  else "team 1 - team 2" with no mark. `null` when a team's score is negative (no score). */
+export function remoteAside(score: RemoteScore): { score: string; result: string; win: boolean } | null {
   const [a, b] = score.teamScores
+  if (!scorePairReal(a, b)) return null
   if (score.viewerTeam !== 0 && score.viewerTeam !== 1) return { score: `${a} - ${b}`, result: '', win: false }
   const mine = score.viewerTeam
   const outcome = score.outcomes[mine]
