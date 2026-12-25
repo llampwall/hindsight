@@ -153,6 +153,9 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
   node tools/theater.mjs events <matchId> [k=v ...]   the match ledger: kind=, type=, player=, fromMs=, toMs=  (kind=jump, kind=spawn,
                                                       kind=shot type=hinf_br75, kind=reload, kind=stance type=slide,
                                                       kind=round type=end|match);
+                                                      a span (facts.endMs: stance, zoom, hand, spawn) prints
+                                                      "<start> s - <end> s (<length> s)"; a kill prints its
+                                                      weapon, label and headshot when the ledger carries them;
                                                       a copied match never opened is decoded first
 ```
 

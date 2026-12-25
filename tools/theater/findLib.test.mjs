@@ -1,7 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { aliveAt, decodeProgressLine, decodeStartLine, decodeWaits, findLines, parseFindArgs, revisionNote, rosterRows, trackPosAt } from './findLib.mjs'
+import { aliveAt, decodeProgressLine, decodeStartLine, decodeWaits, eventLine, findLines, parseFindArgs, revisionNote, rosterRows, trackPosAt } from './findLib.mjs'
+
+test('events lines: a span names its end and length, a kill its weapon', () => {
+  assert.equal(eventLine({ id: 'stance/3', kind: 'stance', type: 'crouch', ms: 10000, facts: { endMs: 14250 }, actor: { gamertag: 'A' } }),
+    '   10.00 s - 14.25 s (4.25 s)  stance crouch  A  [stance/3]')
+  assert.equal(eventLine({ id: 'kill/1/2/0', kind: 'kill', ms: 412869, weapon: 'hinf_br75', facts: { weapon_label: 'BR75', headshot: true }, actor: { gamertag: 'A' }, target: { gamertag: 'B' } }),
+    '  412.87 s  kill weapon hinf_br75 "BR75" headshot  A > B  [kill/1/2/0]')
+  // A kill the ledger names no weapon for prints none; a shot typed by its weapon prints it once.
+  assert.equal(eventLine({ id: 'kill/x', kind: 'kill', ms: 1000, facts: {} }), '    1.00 s  kill    [kill/x]')
+  assert.equal(eventLine({ id: 'shot/1', kind: 'shot', ms: 500, type: 'hinf_br75', weapon: 'hinf_br75', pos: { x: 1, y: 2, z: 3 } }), '    0.50 s  shot hinf_br75   at (1, 2, 3)  [shot/1]')
+  assert.equal(eventLine({ id: 'shot/2', kind: 'shot', ms: 500, weapon: 'hinf_br75' }), '    0.50 s  shot hinf_br75    [shot/2]')
+})
 
 test('decode waits: the start line, progress lines and the find row note', () => {
   assert.equal(decodeWaits({ state: 'outdated' }), true)
