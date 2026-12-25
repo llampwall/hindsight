@@ -136,6 +136,12 @@ export interface ArrayLimits {
   maxArrays: number
   /** Rows of the parameter texture (its height). */
   maxRows: number
+  /**
+   * Which arrays a plan over `maxArrays` keeps: the most used ones (default), or those of the
+   * compositions that fit together (`fittingRows`), for what an earlier merge left apart: its maps
+   * are of rare sizes, which no count of uses would pick.
+   */
+  pick?: 'mostUsed' | 'fitting'
 }
 
 /**
@@ -212,6 +218,35 @@ function usedArrays<T>(arrays: readonly PlannedArray<T>[], rows: readonly Slots<
 }
 
 /**
+ * fittingRows: the compositions one set of at most `max` arrays holds, chosen to be many: the one
+ * that reads the most arrays first, then each time the one that adds the fewest (the one reading the
+ * most among equals). A composition that reads more than `max` alone is never chosen.
+ */
+function fittingRows<T>(arrays: readonly PlannedArray<T>[], rows: readonly Slots<T>[], kept: readonly number[], max: number): number[] {
+  const arrayOf = new Map<T, number>()
+  arrays.forEach((a, i) => a.members.forEach((t) => arrayOf.set(t, i)))
+  const reads = new Map(kept.map((i) => [i, new Set(rows[i].filter((t): t is T => t !== null).map((t) => arrayOf.get(t) as number))]))
+  const held = new Set<number>()
+  const chosen: number[] = []
+  for (;;) {
+    let best: number | null = null
+    let bestAdds = Infinity
+    for (const [i, needs] of reads) {
+      const adds = chosen.length === 0 ? -needs.size : [...needs].filter((a) => !held.has(a)).length
+      if (chosen.length === 0 ? needs.size > max : held.size + adds > max) continue
+      if (best === null || adds < bestAdds || (adds === bestAdds && needs.size > (reads.get(best) as Set<number>).size)) {
+        best = i
+        bestAdds = adds
+      }
+    }
+    if (best === null) return chosen.sort((a, b) => a - b)
+    for (const a of reads.get(best) as Set<number>) held.add(a)
+    reads.delete(best)
+    chosen.push(best)
+  }
+}
+
+/**
  * planArrays packs the maps of compositions `rows` (SLOT_COUNT slots each, null for a missing
  * map) into arrays. A composition is rejected if one of its maps is unreadable (`facts` returns
  * null), if its array no longer fits within `maxArrays` (the least-used arrays are dropped), or
@@ -227,7 +262,9 @@ export function planArrays<T>(rows: readonly Slots<T>[], facts: (t: T) => Textur
   let kept = rows.map((_, i) => i).filter((i) => rows[i].every((t) => t === null || factsOf(t) !== null))
   let arrays = groupArrays(rows, kept, readable, limits.maxLayers)
   // One pass is enough: arrays recomposed on the kept maps are never more numerous.
-  if (arrays.length > limits.maxArrays) {
+  if (arrays.length > limits.maxArrays && limits.pick === 'fitting') {
+    kept = fittingRows(arrays, rows, kept, limits.maxArrays)
+  } else if (arrays.length > limits.maxArrays) {
     const allowed = usedArrays(arrays, rows, kept, limits.maxArrays)
     kept = kept.filter((i) => rows[i].every((t) => t === null || allowed.has(t)))
   }

@@ -402,12 +402,39 @@ function retire(replaced: ReadonlySet<THREE.Material>, owned: THREE.Material[], 
  * nothing could be merged.
  */
 export function convertLayered(drawn: readonly THREE.Mesh[], all: readonly THREE.Mesh[], owned: THREE.Material[], limits: ArrayLimits = WEBGL2_LIMITS): LayeredMerge | null {
+  return convertOnce(drawn, all, owned, limits, true)
+}
+
+/** The merges `convertLayeredRest` makes at most: each is one more program or so to compile at the load. */
+export const MAX_REST_MERGES = 6
+
+/**
+ * convertLayeredRest merges what the merges before it left apart for want of texture units, in as
+ * few more merges as their maps allow (`ArrayLimits.pick`). A map at High has more map sizes than one
+ * merge reads (Live Fire: 19 groups for 12 units), and each surface left apart is a draw of its
+ * own, front and back, with the per-material shader, which reads neither the coh, the wetness nor the
+ * macro control map: 53 surfaces at High against 5 at Standard (2026-12-24). Returns the
+ * merges made.
+ */
+export function convertLayeredRest(drawn: readonly THREE.Mesh[], all: readonly THREE.Mesh[], owned: THREE.Material[], limits: ArrayLimits): LayeredMerge[] {
+  const merges: LayeredMerge[] = []
+  while (merges.length < MAX_REST_MERGES) {
+    const merge = convertOnce(drawn, all, owned, { ...limits, pick: 'fitting' }, false)
+    if (!merge) break
+    merges.push(merge)
+    if (merge.stats.rejected === 0) break
+  }
+  return merges
+}
+
+/** One merge (`convertLayered`); `first`: its row table is the console's (`__it3dLayerRows`). */
+function convertOnce(drawn: readonly THREE.Mesh[], all: readonly THREE.Mesh[], owned: THREE.Material[], limits: ArrayLimits, first: boolean): LayeredMerge | null {
   const start = performance.now()
   const { rows, members } = collect(drawn)
   if (rows.length === 0) return null
   const plan = planArrays(rows.map((r) => r.slots), textureFacts, limits)
   if (plan.rejected.length > 0) {
-    console.warn('3D replay: layered compositions beyond the arrays\' limits, left to their own material', plan.rejected.length)
+    console.info('3D replay: layered compositions beyond the arrays\' limits, left to the next merge', plan.rejected.length)
   }
   if (plan.accepted.length === 0) return null
   const rowOf: number[] = rows.map(() => -1)
@@ -433,7 +460,7 @@ export function convertLayered(drawn: readonly THREE.Mesh[], all: readonly THREE
   // Each kind of read chooses only among the arrays its maps live in (fragmentHead's roleSampling).
   const atlas = new LayeredAtlas(plan.arrays, data, plan.accepted.length, roleArrays(packedSlots))
   const merged = members.filter((m) => rowOf[m.row] >= 0)
-  if (typeof window !== 'undefined') window.__it3dLayerRows = layerRowTable(merged, rowOf, rows, plan.accepted.length)
+  if (first && typeof window !== 'undefined') window.__it3dLayerRows = layerRowTable(merged, rowOf, rows, plan.accepted.length)
   const duplicated = applyVertexRows(merged, rowOf, all)
   const materials = assignMaterials(merged, rows, atlas)
   const replaced = retire(new Set(merged.map((m) => m.classic)), owned, all)

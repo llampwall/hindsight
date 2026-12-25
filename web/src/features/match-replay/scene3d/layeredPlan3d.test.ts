@@ -51,6 +51,18 @@ describe('planArrays', () => {
     expect([plan.accepted, plan.rejected]).toEqual([[0, 2], [1, 3]])
   })
 
+  it('picks the compositions that fit one set of arrays together when asked to', () => {
+    // Counting uses keeps e and one of a to d, which no composition reads both of alone but the last.
+    const table = { a: lin(4), b: lin(8), c: lin(16), d: lin(32), e: lin(64) }
+    const rows = [row('a', 'b'), row('c', 'd'), row('b', 'a'), row('e'), row('e', 'c')]
+    const plan = planArrays(rows, facts(table), { ...limits, maxArrays: 2, pick: 'fitting' })
+    expect([plan.accepted, plan.rejected]).toEqual([[0, 2], [1, 3, 4]])
+    expect(plan.arrays.map((a) => a.members)).toEqual([['a'], ['b']])
+    // A composition that reads more arrays than the budget is never picked.
+    const wide = planArrays([row('a', 'b', 'c'), row('d')], facts(table), { ...limits, maxArrays: 2, pick: 'fitting' })
+    expect([wide.accepted, wide.rejected]).toEqual([[1], [0]])
+  })
+
   it('keeps no more compositions than the parameter texture has rows', () => {
     const plan = planArrays([row('a'), row('b'), row('c')], facts({ a: lin(4), b: lin(4), c: lin(8) }), { ...limits, maxRows: 2 })
     expect([plan.accepted, plan.rejected]).toEqual([[0, 1], [2]])

@@ -168,6 +168,7 @@ func (b *weaponModelBatcher) run(kind weaponModelKind, mapKey string, todo []wea
 		}
 		if e.err != nil && !errors.Is(e.err, firstperson.ErrNoWeaponModelRig) && !errors.Is(e.err, weapons.ErrNoWeaponModel) {
 			failed++
+			slog.Warn("weapon model not built; its file is built again when asked for", "kind", kind.String(), "pair", todo[i].Key(), "err", e.err)
 		}
 	}
 	b.mu.Lock()
@@ -291,12 +292,12 @@ func (b *weaponModelBatcher) status(id string) weaponModelBuildsStatus {
 	for _, kind := range []weaponModelKind{weaponModelFirstPerson, weaponModelThirdPerson} {
 		for _, p := range pairs {
 			switch {
+			case b.cached(kind, p): // first: a pair of a running batch is done once its file is there
+				st.Done++
 			case b.inFlight[kind][p.Key()] != nil:
 				st.Running++
 			case b.failed[kind][p.Key()]:
 				st.Failed++
-			case b.cached(kind, p):
-				st.Done++
 			}
 		}
 	}

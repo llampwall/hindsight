@@ -35,7 +35,7 @@ const NEUTRAL = new THREE.Color(0.8, 0.8, 0.8)
 /** The view's own limits (`Replay3DView`). */
 const MODELS_FIRST_WAIT_MS = 20_000
 const ASSET_STALL_MS = 20_000
-const ASSET_WAIT_CAP_MS = 180_000
+const ASSET_WAIT_CAP_MS = 600_000
 const WARMUP_WAIT_MS = 2 * COMPILE_WAIT_MAX_MS + 30_000
 
 export interface SceneLoad {

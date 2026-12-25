@@ -214,7 +214,7 @@ func processesGone(handles map[uint32]windows.Handle, limit time.Duration) (left
 func openForWait(pids []uint32) map[uint32]windows.Handle {
 	out := map[uint32]windows.Handle{}
 	for _, pid := range pids {
-		if h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, pid); err == nil {
+		if h, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid); err == nil {
 			out[pid] = h
 		}
 	}
@@ -267,9 +267,29 @@ func (j *windowJob) hold(pids []uint32) error {
 	return nil
 }
 
+// tieWindow makes the job for one window; nil, logged, when Windows refuses one.
+func tieWindow() *windowJob {
+	j, err := newWindowJob()
+	if err != nil {
+		log.Printf("app window: its processes are not tied to the app: %v", err)
+		return nil
+	}
+	return j
+}
+
+// end ends whatever the job still holds.
+func (j *windowJob) end() {
+	if j != nil {
+		windows.CloseHandle(j.h)
+	}
+}
+
 // letGo ends the hold without ending the processes: on a normal close WebView2 still writes its
 // profile (settings, shader cache) and leaves by itself.
 func (j *windowJob) letGo() {
+	if j == nil {
+		return
+	}
 	if err := j.limit(0); err != nil {
 		log.Printf("app window: the window's processes could not be let go: %v", err)
 		return // closing the job now would end them mid-write

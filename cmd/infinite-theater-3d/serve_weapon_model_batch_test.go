@@ -69,6 +69,16 @@ func TestWeaponModelBatchSharesBuilds(t *testing.T) {
 		got <- f
 	}()
 	time.Sleep(20 * time.Millisecond)
+	// A pair whose file is there counts as done while its batch still runs.
+	b.mu.Lock()
+	b.matches = map[string][]weapons.WeaponModelPair{"m1": pairs}
+	b.mu.Unlock()
+	mu.Lock()
+	cachedSet[weaponModelFirstPerson.String()+pairs[1].Key()] = true
+	mu.Unlock()
+	if st := b.status("m1"); st.Done != 1 || st.Running != 3 {
+		t.Fatalf("status of a running batch: %+v, want 1 done and 3 running", st)
+	}
 	close(release)
 	if f := <-got; f != "first-person/0a1992bc@model-988a28d1" {
 		t.Fatalf("waited file: %q", f)

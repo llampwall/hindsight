@@ -145,14 +145,21 @@ let lastAt = 0
 let lastMove = Date.now()
 let reopened = false
 let settled = false
+let unanswered = 0
 let target = matchHash(matchId, ask.want)
 for (;;) {
   const read = await evaluate('window.__it3dState ?? null')
   if (read === BUSY) {
     console.log(`${secs()} s  page busy (no answer in 5 s), last seen: ${last}`)
+    // A busy page's browser still lists its pages; a dead window's does not (the second PC, 2026-12-24:
+    // 15 minutes of "page busy" with the window gone 4 s in).
+    const listed = ws.readyState === WebSocket.OPEN && (await fetch(`http://127.0.0.1:${port}/json`, { signal: AbortSignal.timeout(5000) }).then((r) => r.ok, () => false))
+    unanswered = listed ? 0 : unanswered + 1
+    if (unanswered >= 3) done(5, `FAIL the app's window is gone (its browser stopped answering at "${last}", ${secs()} s in): close the app with --force and open it again`)
     if (Date.now() - t0 > timeoutS * 1000) done(4, `TIMEOUT at "${last}" after ${timeoutS} s`)
     continue
   }
+  unanswered = 0
   const s = read
   if (s === null && Date.now() - t0 > 10000) done(6, 'FAIL this build does not publish window.__it3dState (older than tools/open-match.mjs); package a current build')
   if (s && s.at !== lastAt) {

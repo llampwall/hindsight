@@ -7,7 +7,7 @@
  * A weapon model file's GET waits on its build, so asking for each file while the batch runs held
  * the browser's few connections per host open for minutes and the load gate saw nothing finish.
  * The load polls `GET /api/matches/<id>/weapon-model-builds` instead, counted by the load gate (one
- * finished load per pair built, so `idleWhileProgress` sees the batch advance), and the weapon
+ * finished load per answer of a running build, so `idleWhileProgress` keeps waiting), and the weapon
  * model files are fetched only once it has settled (`weaponModelBuildsSettled`, `fetchMesh`): they
  * then answer from the cache.
  */
@@ -37,8 +37,9 @@ export function weaponModelBuildsSettled(): Promise<void> {
 /**
  * waitWeaponModelBuilds polls the match's batch until nothing is running (or the signal aborts,
  * or the route fails: the files then build on their own GETs as before). The wait is one load of
- * `gate`; each pair finished in between counts one more finished load, so the gate's stall timer
- * restarts while the batch advances.
+ * `gate`; each answer that the server is still building counts one more finished load, so the gate's
+ * stall timer restarts. Pairs build side by side and can all end together, minutes in: counting only
+ * finished ones gave up after 20 s and showed the match with a stand-in gun and no arms (Streets, 2026-12-24).
  */
 export function waitWeaponModelBuilds(
   matchId: string,
@@ -51,7 +52,6 @@ export function waitWeaponModelBuilds(
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
   const path = `/api/matches/${encodeURIComponent(matchId)}/weapon-model-builds`
   const wait = (async () => {
-    let finished = -1
     for (;;) {
       if (signal.aborted) return
       let state: WeaponModelBuilds
@@ -60,12 +60,8 @@ export function waitWeaponModelBuilds(
       } catch {
         return
       }
-      const now = state.done + state.failed
-      if (finished >= 0 && now > finished && gate) {
-        for (let i = finished; i < now; i++) void gate.track(Promise.resolve())
-      }
-      finished = now
       if (!state.known || state.running === 0) return
+      if (gate) void gate.track(Promise.resolve()) // still building: not a stall
       await sleep(pollMs)
     }
   })()

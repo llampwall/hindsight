@@ -32,6 +32,8 @@ type gpuRelaunch struct {
 	browsers []uint32
 	// gpu: that window's GPU processes, open to wait on: no new window while one is still there.
 	gpu map[uint32]windows.Handle
+	// lost: the browser process ended by itself (window_lost_windows.go), no request of the page's.
+	lost bool
 }
 
 // gpuRelaunchEvery: at most one automatic window relaunch in this long; a second restart inside it

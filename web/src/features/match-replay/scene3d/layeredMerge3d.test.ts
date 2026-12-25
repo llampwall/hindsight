@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { fragmentHead, isMergedMaterial, MERGED_CUT_DEPTH_CACHE_KEY, MERGED_CUT_TEST } from './layeredArrays3d'
 import { batchLayered } from './layeredBatch3d'
 import { FRAGMENT_HEAD, layeredMaterial, prepareLayerUVs, type LayeredInfo } from './layeredMaterial'
-import { convertLayered } from './layeredMerge3d'
+import { convertLayered, convertLayeredRest } from './layeredMerge3d'
 import { guardMaterial, Lighting } from './lighting'
 import { CLIP_TEXEL, GLOW_TEXEL, KEEP_METAL_TEXEL, KEEP_ROUGH_TEXEL, METER_GLOW_TEXEL, ROW_TEXELS } from './layeredPlan3d'
 import { setMeterGlow } from './emitterMeter3d'
@@ -79,6 +79,27 @@ describe('convertLayered', () => {
     }
     lighting.setLevelHaze(false)
     for (const shader of programs) expect(shader.uniforms.levelFogEnabled.value).toBe(0)
+  })
+  it('merges what the first merge had no texture unit for, on arrays of its own', async () => {
+    const { a, b, glass, owned } = await scene()
+    // Two units: the first merge keeps a (4x4 maps, color and data), b's 8x8 map is left apart.
+    const units = { maxLayers: 256, maxArrays: 2, maxRows: 2048 }
+    const first = convertLayered([a, b], [a, b, glass], owned, units)!
+    expect([isMergedMaterial(a.material), isMergedMaterial(b.material), first.stats.rejected]).toEqual([true, false, 1])
+    const [aMaterial, aRows] = [a.material, a.geometry.getAttribute('cRow')]
+    const rest = convertLayeredRest([a, b], [a, b, glass], owned, units)
+    expect(rest).toHaveLength(1)
+    expect(rest[0].stats).toMatchObject({ rejected: 0, meshes: 1, arrays: ['8x8x1'] })
+    expect(isMergedMaterial(b.material)).toBe(true)
+    // The first merge's surface keeps its material, and its own rows for the vertices it draws.
+    expect(a.material).toBe(aMaterial)
+    expect(b.material).not.toBe(a.material)
+    const rowsOf = (m: THREE.Mesh) => Array.from((m.geometry.index as THREE.BufferAttribute).array, (v) => m.geometry.getAttribute('cRow').getX(v))
+    expect([rowsOf(a), rowsOf(b)]).toEqual([[0, 0, 0], [0, 0, 0]])
+    expect(a.geometry.getAttribute('cRow').array.slice(0, 3)).toEqual(aRows.array.slice(0, 3))
+    expect(owned).toContain(b.material)
+    // Nothing left: no more merges.
+    expect(convertLayeredRest([a, b], [a, b, glass], owned, units)).toHaveLength(0)
   })
   it('places a merged material, one row per composition, and duplicates shared vertices', async () => {
     const { maps, a, b, glass, owned } = await scene()

@@ -118,12 +118,8 @@ func openWindowApp(url string) error {
 	initJS := ""
 	// The watch over a shown match's heartbeat (window_gpu_heartbeat_windows.go).
 	startGpuHeartbeatWatch()
-	job, err := newWindowJob()
-	if err != nil {
-		log.Printf("app window: its processes are not tied to the app: %v", err)
-	} else {
-		defer job.letGo()
-	}
+	job := tieWindow()
+	defer func() { job.letGo() }()
 	for {
 		relaunch, err := openWindowOnce(address, appOrigin, placement, initJS, job)
 		if appGpuStuck.Load() {
@@ -132,6 +128,10 @@ func openWindowApp(url string) error {
 		}
 		if err != nil || relaunch == nil {
 			return err
+		}
+		if relaunch.lost && !appWindowLostGuard.allow(time.Now()) {
+			messageBoxText(windowLostText)
+			return nil
 		}
 		// The GPU process restarted (window_gpu_relaunch_windows.go): the same window again, in
 		// a new browser process, at the page's address and place.
@@ -147,7 +147,19 @@ func openWindowApp(url string) error {
 			messageBoxText(gpuStuckText)
 			return nil
 		}
-		log.Printf("app window: graphics process restarted; window recreated (old browser process %v exited: %v)", relaunch.browsers, gone)
+		if relaunch.lost {
+			log.Print("app window: made again after its browser process ended")
+		} else {
+			log.Printf("app window: graphics process restarted; window recreated (old browser process %v exited: %v)", relaunch.browsers, gone)
+		}
+		// A job that held one browser refuses the next (access denied): the new window gets its own.
+		// What a crashed browser left running ends with the old one.
+		if relaunch.lost {
+			job.end()
+		} else {
+			job.letGo()
+		}
+		job = tieWindow()
 		address = relaunch.href
 		if relaunch.placement.Width > 0 && relaunch.placement.Height > 0 {
 			placement = relaunch.placement
@@ -298,7 +310,20 @@ func openWindowOnce(address, appOrigin string, placement windowPlacement, initJS
 		w.Init(initJS)
 	}
 	w.Navigate(address)
+	stopWatch := watchBrowserExit(webviewBrowserPIDs(), func(pid, code uint32) {
+		w.Dispatch(func() {
+			if open, _, _ := procIsWindow.Call(uintptr(hwnd)); open == 0 || relaunch != nil {
+				return // the window is closing, or already being made again
+			}
+			log.Printf("app window: its browser process %d ended by itself (code %#x)", pid, code)
+			appGpuHeartbeat.disarm()
+			relaunch = &gpuRelaunch{href: address, placement: captureWindowPlacement(hwnd), lost: true}
+			closeOutputWindow()
+			w.Terminate()
+		})
+	})
 	w.Run() // returns when the window closes, or at the relaunch's Terminate
+	stopWatch()
 	if relaunch != nil {
 		// The browser processes serving this window, taken while it exists: the wait for them to
 		// exit must not start from a list taken before the first window had any (4067d153 did, so

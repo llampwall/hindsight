@@ -12,6 +12,8 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
+	"time"
 )
 
 // ioWriter is the slice of the write target writeFile needs.
@@ -29,13 +31,18 @@ const axesGLBKey = "axes"
 // arms (also raw) by it.
 const RigWeaponKey = "rigWeapon"
 
-// writeFile writes what `write` produces under path+".tmp" then renames it, and returns
+// tempCount numbers this process's temporary files.
+var tempCount atomic.Int64
+
+// writeFile writes what `write` produces under a temporary name then renames it, and returns
 // its size. A crash mid-write never leaves a torn file.
 func writeFile(path string, write func(ioWriter) error) (int64, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return 0, fmt.Errorf("directory: %w", err)
 	}
-	tmp := path + ".tmp"
+	// Its own name for each write: rigs built side by side share images, and two writers of one
+	// temporary file broke each other's rename (4 of 26 rigs on a first open, 2026-12-24).
+	tmp := fmt.Sprintf("%s.%d-%d.tmp", path, os.Getpid(), tempCount.Add(1))
 	f, err := os.Create(tmp) //nolint:gosec // cache path, set by the caller
 	if err != nil {
 		return 0, fmt.Errorf("create: %w", err)
@@ -71,7 +78,28 @@ func writeFileIfAbsent(path string, data []byte) (bool, error) {
 		_, werr := w.Write(data)
 		return werr
 	})
+	if err != nil && becomesWhole(path, int64(len(data))) {
+		return false, nil
+	}
 	return err == nil, err
+}
+
+// isWhole: the file is there at its full size.
+func isWhole(path string, size int64) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Size() == size
+}
+
+// becomesWhole: after a write that failed, whether another writer of the same content put the file
+// there. Windows refuses one of two renames onto the same name while the other is under way.
+func becomesWhole(path string, size int64) bool {
+	for range 10 {
+		if isWhole(path, size) {
+			return true
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return false
 }
 
 // depot covers each rig image once, named by the digest of its content: two rigs that
@@ -104,12 +132,17 @@ func (d *depot) store(data []byte, mime string) (string, error) {
 	if d.seen[name] {
 		return name, nil
 	}
-	written, err := writeFile(filepath.Join(d.dir, name), func(w ioWriter) error {
-		_, werr := w.Write(data)
-		return werr
-	})
-	if err != nil {
-		return "", fmt.Errorf("image %s: %w", name, err)
+	// The name is the content's digest, so a whole file of that name is this image: another rig's
+	// depot wrote it, and replacing it fails while a viewer reads it.
+	file := filepath.Join(d.dir, name)
+	written := int64(len(data))
+	if !isWhole(file, written) {
+		if _, err := writeFile(file, func(w ioWriter) error {
+			_, werr := w.Write(data)
+			return werr
+		}); err != nil && !becomesWhole(file, written) {
+			return "", fmt.Errorf("image %s: %w", name, err)
+		}
 	}
 	d.seen[name] = true
 	d.files++
