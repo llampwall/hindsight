@@ -102,6 +102,8 @@ describe('cubeSpawn', () => {
   it('places a cube emitter\'s particle by the emitter flags', () => {
     const s = birds()
     s.emitter.properties.velocity = constant(0)
+    // A screen-facing style: under billboard 2 a velocity of 0 spawns at 0.001 (`launchSpeed`) and the particle drifts off the cube.
+    s.emitter.billboard = 0
     s.emitter.accelerationStart = s.emitter.accelerationEnd = undefined
     s.emitter.endingInterpolant = undefined
     s.emitter.properties.emissionRadius = constant(2)
@@ -254,6 +256,8 @@ describe('translational offset', () => {
   it('keeps a live particle where it spawned while the emitter sweeps on', () => {
     const s = birds()
     s.emitter.properties.velocity = constant(0)
+    // A screen-facing style: under billboard 2 a velocity of 0 spawns at 0.001 (`launchSpeed`) and the particle drifts off the cube.
+    s.emitter.billboard = 0
     s.emitter.accelerationStart = s.emitter.accelerationEnd = undefined
     s.emitter.properties.emissionRadius = constant(0)
     s.emitter.properties.translationalOffset = { input: 1, rangeInput: 0, type: 0, min: 0, max: 1 }

@@ -20,6 +20,7 @@ const PATCH = `\t\tinitGLContext();
 \t\t\tget envMaps() { return cubeuvmaps; },
 \t\t\tget cubeMaps() { return cubemaps; },
 \t\t\tforget() { _currentMaterialId = - 1; _currentCamera = null; },
+\t\t\tunwind() { const left = renderStateStack.length; renderStateStack.length = 0; renderListStack.length = 0; currentRenderState = null; currentRenderList = null; return left; },
 \t\t};
 
 \t\t// xr
