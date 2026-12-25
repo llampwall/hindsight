@@ -72,6 +72,7 @@ import { ShotTracers, tracerLifespan, type ShotTracer } from './shotTracers3d'
 import { flightDistance, flightSeconds, type ProjectileFlight } from './shotFlight3d'
 import { boltAt, type BoltPath } from './spreadShots3d'
 import { setActivateCamoParts, type CamoPart } from './equip3d'
+import { FrameGroundProbe } from './groundProbe3d'
 import {
   attachedScales,
   type AttachedScales,
@@ -81,6 +82,7 @@ import {
   oneShotSeconds,
   onceDone,
   propertyAt,
+  SHAPE_DEBRIS,
   simulateOnce,
   simulateSystem,
   systemShown,
@@ -1335,6 +1337,12 @@ export class GameShotEffects {
   /** Per flight start (the shots layer keeps one per shot and view), its hit. */
   private readonly hits = new WeakMap<THREE.Vector3, Hit | null>()
   private readonly particles: LiveParticle[] = []
+  /** The map's ground under emission shape 6's particles (`FrameGroundProbe`), made at its first cast; null without a map. */
+  private probe: FrameGroundProbe | null = null
+  private groundProbe(frame: THREE.Matrix4): FrameGroundProbe | undefined {
+    if (!this.ctx.ground) return undefined
+    return (this.probe ??= new FrameGroundProbe(this.ctx.ground)).at(frame)
+  }
   /** The carriers' particles, one array per nesting depth (`playCarried`), apart from `particles`, which each child's systems fill. */
   private readonly carried: LiveParticle[][] = Array.from({ length: MAX_CARRIED_DEPTH }, () => [])
   private readonly debugRows: GameShotDebugRow[] = []
@@ -2677,8 +2685,12 @@ export class GameShotEffects {
     const cost = costStart()
     const distance = camera ? camera.distanceTo(AT.setFromMatrixPosition(ANCHOR)) : 0
     const input = cameraInput(fx, distance, s)
-    simulateOnce(s, age, seed, rank * 32 + si, simInputs(scales.scaleA, scales.scaleB, input), this.particles, killAt, armed ? DEBUG_COUNTS : null)
     const frame = shotEmitterFrame(s, ANCHOR)
+    const inputs = simInputs(scales.scaleA, scales.scaleB, input)
+    // Emission shape 6 in a world system drops onto the map under each particle (`groundSnap`, `FrameGroundProbe`).
+    inputs.ground = s.emitter.shape === SHAPE_DEBRIS && s.coordinateSystem === 0 ? this.groundProbe(frame) : undefined
+    simulateOnce(s, age, seed, rank * 32 + si, inputs, this.particles, killAt, armed ? DEBUG_COUNTS : null)
+    inputs.ground = undefined
     const from = pool.n
     for (const p of this.particles) this.pools.write(pool, p, frame, ROOT_INV)
     if (armed) {
