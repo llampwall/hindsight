@@ -1577,7 +1577,18 @@ and by two 5 s profiles of the draw thread: **53.6 pictures a second**, 18.5 ms 
   the card's timer may include waits for commands; a system trace would tell).
 - A bound: holding effects also skips the uploads and list changes they cause. The pictures a second say little: that screen runs at 59 Hz.
 - Weak points: other work took about a quarter of that processor in bursts, and the three cases did not cover the same film seconds (32 to 41, 32 to 43 and 32 to 36). The three took turns.
-- NOT measured yet: the i5-13500 and RTX 4080 PC, where the processor is slower and the card faster.
+- **The i5-13500 and RTX 4080 PC (4:34 AM, a downstream build with main to fb62e0437, diagnostics on, app at Normal, other work at 37 to 50% of the processor; four rounds, every window the same film
+  32.1 to 34.4 s, 1919x1079):**
+
+  | | Drawing thread, middle (quietest quarter) | Card (smoothed) | Pictures a second | Draws |
+  | --- | --- | --- | --- | --- |
+  | As usual | 19.0 (16.7) ms | 15.0 ms | 45 | 475 |
+  | Players held | 14.7 (12.9) ms | 13.2 ms | 58 | 431 |
+  | Players and effects held | 10.1 (9.0) ms | 10.6 ms | 72 | 416 |
+
+  The processor is the limit there: the thread loses 8.9 ms and the rate goes from 45 to 72. The card's time falls with it, so part of that time was waiting for commands or the 59 fewer draws (which of the
+  two is not known). The first window after the load was slow (30.4 ms) and is in the numbers; without the first round the three cases read 16.6 to 20.1, 13.6 to 15.0 and 9.4 to 10.7. For 120 a second
+  both sides still need about 2 ms less than this best case.
 - Another split, not built (Codex, 2026-12-25): one side keeps the one scene and prepares the next picture whole (poses, effects, matrices, which draws in which pass); the other only owns the card's
   resources and draws from that list. By the profiles about 44 against 56 parts, better balanced than 31 against 69, and no second copy of the scene. In its way: draws three still makes itself, render hooks
   that upload in mid-draw, answers from the card that steer the next picture, and what may be freed when.
