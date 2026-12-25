@@ -1638,7 +1638,7 @@ size (1,856 to 1,920 MHz), so these ms compare. The timer also counts the card's
 | Effects after the occlusion | 1.4 | 1.3 | 1.1 |
 | Occlusion and light shafts | 1.7 | 0.7 | 0.4 |
 
-So about 8 of the 15 ms do not go with the pixels. **Most of that is the draws, not the triangles** (2026-12-25, 10:57 AM, 480x270, the same fight, two windows each in turns; every draw call cut to one triangle, or to half its triangles, in the drawing thread):
+So about 8 of the 15 ms do not go with the pixels. **It is not the triangles** (2026-12-25, 10:57 AM, 480x270, the same fight, two windows each in turns; every draw call cut to one triangle, or to half its triangles, in the drawing thread):
 
 | | Draws | Triangles | Busy x time a picture |
 | --- | --- | --- | --- |
@@ -1646,9 +1646,21 @@ So about 8 of the 15 ms do not go with the pixels. **Most of that is the draws, 
 | One triangle a draw | 590, 585 | 0.05, 0.04 M | 8.2, 8.3 ms |
 | Half the triangles | 531, 553 | 9.0, 9.5 M | 8.6, 9.2 ms |
 
-The cut pictures draw more, because the hidden-map cull reads a depth nobody drew. If all of the time went with the draws, 150 more of them would hide at most 2.3 ms of triangles; so triangles are between nothing and 2.3 of the 8 ms, and more
-distance levels cannot win more than a part of that. INFERRED: the meter calls the card busy while it waits for the next call, so this part is the pace at which the graphics process hands the calls over (8 to 9.5 ms a picture, below). **Fewer draws and fewer texture binds are
-then the one thing that shortens all three: our thread, the graphics process and the card.**
+The cut pictures draw more, because the hidden-map cull reads a depth nobody drew.
+
+**Nor is it the number of cheap draws.** The same fight with the map's depth copies and wall backs drawn again, one entry and one triangle each, so that only the calls and their binds are added (2026-12-25, 11:10 AM, two windows each in turns):
+
+| | Draws added | Card's timer | Busy x time a picture |
+| --- | --- | --- | --- |
+| 1920x1080 | 0 | 14.5, 14.4 ms | 14.9, 14.7 ms |
+| | 64 | 14.3, 14.7 ms | 14.5, 15.1 ms |
+| | 193 | 14.0, 14.7 ms | 14.6, 14.9 ms |
+| 480x270 | 0 | 8.7, 11.3 ms | 7.9, 8.9 ms |
+| | 190 | 11.1, 9.4 ms | 8.3, 7.4 ms |
+
+So a cheap depth-only draw costs the card nothing that shows here, and joining the map's depth copies and wall backs into one draw would save it nothing either. Our own thread's script time moved by more than the
+effect between windows (12.6 to 15.7 ms), so this run does not price the calls there. What the fixed 8 ms is stays OPEN. Not tested: the changes of texture, program and values between shaded draws, the passes whose size does not follow
+the screen (the 4096 shadow map), and the card waiting for the graphics process, which its meters may count as busy.
 
 One picture's 7.3 million triangles at 33 s: map depth pass 1.2 and wall backs 1.1 (33 and 16 batches), grass and plants in the depth pass 0.9, one batch of repeated map meshes 0.65, terrain 0.52, players'
 and guns' shadows 0.72, two grass kinds 0.7.
