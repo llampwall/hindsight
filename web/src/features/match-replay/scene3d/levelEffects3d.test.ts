@@ -154,8 +154,10 @@ describe('a gated placement plays from its gate\'s start', () => {
         expect(first.map((p) => p.age)).toEqual([0])
         expect(gpuAges(s, rank, 0, seed)).toEqual([0])
         const life = s.emitter.properties.lifespan!.min
-        for (let f = 0; f <= 150; f++) {
-          const t = f / 60
+        // The loop starts themselves, then the half-frames between them (the GPU pack holds the
+        // lifespan as float32, so a time landing exactly on 0.85 s would test the rounding instead).
+        const times = [0, 1, 2, ...Array.from({ length: 150 }, (_, f) => (f + 0.5) / 60)]
+        for (const t of times) {
           // Born only at the loop starts 0, 1, 2 s after the capture: one particle of age t mod 1
           // while it lives, every system on that one clock.
           const into = t - Math.floor(t)
