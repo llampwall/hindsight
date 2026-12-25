@@ -527,8 +527,10 @@ export class Shots3dLayer implements ActionLayer3d {
     const key = this.modelKeyOf(this.weaponOf(shot.e))
     const firing = !gameLook && !this.arcLook(shot) && this.gameEffects().drawsFiring(key)
     const k = muzzleFlashStrength(age)
-    // The stand-in spray only where the game draws nothing at the muzzle (`muzzleStandIn`).
-    if (k > 0) this.flash(path, k, tint, core, shot, !firing && this.gameEffects().standInSpray(key, gameLook))
+    // The stand-in spray only where the game draws nothing at the muzzle (`muzzleStandIn`); the arc
+    // look keeps it as before.
+    const spray = this.arcLook(shot) ? !gameLook : this.gameEffects().standInSpray(key, gameLook)
+    if (k > 0) this.flash(path, k, tint, core, shot, spray)
     if (firing) this.drawFiring(path, age, shot)
     // A weapon with no firing effect still takes its own firing light (gldf), when its data has one.
     else if (!gameLook) this.firingLight(path, age, shot)
