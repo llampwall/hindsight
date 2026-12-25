@@ -139,6 +139,24 @@ describe('selection', () => {
     expect(leftHandWeight(null, rifle.modes)).toBe(0)
   })
 
+  it('takes the hand off during the flag throw (combat ctf selects no set), at the throw weight', () => {
+    if (!flag || !rifle) throw new Error('table')
+    const withOver = (w: number) => {
+      const m = mix([clip('combat:hammer:idle'), 1])
+      m.over = [{ clip: clip('combat:hammer:ctf:throw_ball'), time: 0.2, weight: w, loop: false }]
+      m.overCount = 1
+      return m
+    }
+    expect(leftHandWeight(withOver(1), rifle.modes)).toBe(0)
+    expect(leftHandWeight(withOver(1), flag.modes)).toBe(0)
+    expect(leftHandWeight(withOver(0.25), flag.modes)).toBeCloseTo(0.75)
+    // An untyped over (a rifle reload) leaves the base's weight as it was.
+    const reload = mix([clip('combat:rifle:idle'), 1])
+    reload.over = [{ clip: clip('combat:rifle:reload_1'), time: 0, weight: 1, loop: false }]
+    reload.overCount = 1
+    expect(leftHandWeight(reload, rifle.modes)).toBe(1)
+  })
+
   it('fades with the cross-fade between a selecting and a non-selecting clip', () => {
     if (!flag) throw new Error('table')
     expect(leftHandWeight(mix([clip('combat:hammer:idle'), 0.25], [clip('sprint:hammer:locomote'), 0.75]), flag.modes)).toBeCloseTo(0.25, 6)

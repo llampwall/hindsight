@@ -16,8 +16,9 @@
  * `internal/mapmesh/spartan_hand_ik.go`); a clip that does not set it weighs 1.0. Each base layer
  * of the frame's mix whose mode selects the set adds its blend weight times that value, so the IK
  * fades in and out with the viewer's own cross-fade between clips. The game's own IK blend time is
- * NOT read: the cross-fade stands in for it. Over layers do not count (INFERRED: the set is chosen
- * by the base mode).
+ * NOT read: the cross-fade stands in for it. Over layers do not add (INFERRED: the set is chosen
+ * by the base mode), except that an over layer of a typed path whose type selects no set (the flag's
+ * `combat:hammer:ctf:throw_ball`) takes the hand off at its weight (`selectsNoIk`).
  *
  * The solve: two bones, `b_l_upperarm` and `b_l_forearm`, so that `b_l_hand` lands on the target.
  * The point's pole vector is (0, 0, 0) in the tag; we keep the clip's own bend plane (the plane of
@@ -90,7 +91,19 @@ export function leftHandWeight(mix: ClipMix | null | undefined, modes: ReadonlyS
     if (!l.clip || l.weight <= 0 || !modes.has(clipMode(l.clip.name))) continue
     w += l.weight * curveAt(l.clip, l.time, l.loop)
   }
+  // An over layer from a typed path selects its own set, and the only typed paths the body bakes
+  // (combat hammer ctf: the flag's throw and melee) select none (Library coverage-jmad-ik-sets.md):
+  // it takes the hand off the IK at its weight.
+  for (let i = 0; i < mix.overCount; i++) {
+    const l = mix.over[i]
+    if (l.clip && l.weight > 0 && selectsNoIk(l.clip.name)) w *= 1 - Math.min(1, l.weight)
+  }
   return Math.min(1, Math.max(0, w))
+}
+
+/** selectsNoIk: a clip of a typed path (`posture:class:type:action`), whose type selects no IK set. */
+export function selectsNoIk(name: string): boolean {
+  return name.split(':').length === 4
 }
 
 /** The arm the solve moves: upper arm, forearm, hand. */
