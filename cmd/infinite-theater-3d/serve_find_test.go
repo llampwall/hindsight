@@ -199,7 +199,11 @@ func TestFindOneIDNotBehindFullFind(t *testing.T) {
 		<-fullDone
 		findSummaryBuilt = nil
 	})
-	<-entered // the full find now holds d0d2's summary build
+	select { // the full find now holds d0d2's summary build
+	case <-entered:
+	case <-fullDone:
+		t.Fatal("the full find answered without deriving d0d2's summary")
+	}
 
 	answered := make(chan findResponse, 1)
 	go func() {
@@ -216,6 +220,68 @@ func TestFindOneIDNotBehindFullFind(t *testing.T) {
 		}
 	case <-time.After(30 * time.Second): // a bound on a hang, not a wait the answer needs
 		t.Fatal("the one-id find waited behind the full find")
+	}
+}
+
+// TestFindOneIDNotBehindStoreListing — while a full find is held inside the store listing (the
+// find's one path into the index's locks and index.lock: a repair, a commit waiting on the lock
+// file), a find that names one id answers, and the named find never lists the store.
+func TestFindOneIDNotBehindStoreListing(t *testing.T) {
+	root := newFakeStore(t)
+	findFixture(t, root, "e0e1", "Live Fire", []string{"hinf_br75"})
+	findFixture(t, root, "e0e2", "Recharge", []string{"hinf_bandit"})
+	entered, release := make(chan struct{}), make(chan struct{})
+	var mu sync.Mutex
+	listings := 0
+	findListStore = func(r *store.Root) ([]store.Match, store.IndexProgress, error) {
+		mu.Lock()
+		listings++
+		first := listings == 1
+		mu.Unlock()
+		if first {
+			close(entered)
+			<-release
+		}
+		return r.ListMatchesNow()
+	}
+	h := serverHandlers{root: root}
+	fullDone := make(chan struct{})
+	go func() {
+		defer close(fullDone)
+		rec := httptest.NewRecorder()
+		h.handleFind(rec, httptest.NewRequest("GET", "/api/find?limit=500", nil))
+	}()
+	t.Cleanup(func() {
+		close(release)
+		<-fullDone
+		findListStore = (*store.Root).ListMatchesNow
+	})
+	select { // the full find now holds the store listing
+	case <-entered:
+	case <-fullDone:
+		t.Fatal("the full find answered without listing the store")
+	}
+
+	answered := make(chan findResponse, 1)
+	go func() {
+		rec := httptest.NewRecorder()
+		h.handleFind(rec, httptest.NewRequest("GET", "/api/find?id=e0e1&limit=1", nil))
+		var out findResponse
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		answered <- out
+	}()
+	select {
+	case out := <-answered:
+		if len(out.Matches) != 1 || out.Matches[0].MatchID != "e0e1" || out.Matches[0].Summary == nil {
+			t.Fatalf("by id while the listing is held = %+v", out)
+		}
+	case <-time.After(30 * time.Second): // a bound on a hang, not a wait the answer needs
+		t.Fatal("the one-id find waited behind the store listing")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if listings != 1 {
+		t.Fatalf("store listings = %d, want 1 (the full find's alone)", listings)
 	}
 }
 

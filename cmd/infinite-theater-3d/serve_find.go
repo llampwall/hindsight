@@ -441,6 +441,10 @@ type findResponse struct {
 // (shot, jump, grenade...) that only the replay document answers.
 var findSummaryKinds = []string{"kill", "death", "medal", "mode", "killdetail"}
 
+// findListStore is the full find's store listing: the find's one path into the index's locks
+// (idx.mu, idx.repair) and index.lock. A seam so a test can hold a listing open.
+var findListStore = (*store.Root).ListMatchesNow
+
 // handleFind answers GET /api/find.
 func (h serverHandlers) handleFind(w http.ResponseWriter, r *http.Request) {
 	f, err := findQueryOf(r)
@@ -454,7 +458,7 @@ func (h serverHandlers) handleFind(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, findAnswer(h.root, findNamedMatches(h.root, f.named), f))
 		return
 	}
-	ms, progress, err := h.root.ListMatchesNow()
+	ms, progress, err := findListStore(h.root)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return

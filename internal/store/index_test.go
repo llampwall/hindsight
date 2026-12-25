@@ -258,3 +258,39 @@ func TestMatchIndexMissingStore(t *testing.T) {
 		t.Fatal("listing created the match store")
 	}
 }
+
+// TestMatchMetaNotBehindIndexLocks — one match's own reads (MatchMeta, its paths) answer while
+// the index lock and the repair lock are held, as by a long repair: the find for one id
+// (serve_find.go findNamedMatches) reads through them alone.
+func TestMatchMetaNotBehindIndexLocks(t *testing.T) {
+	r, err := New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SaveMatchMeta("a0a1", Match{MatchID: "a0a1", MapName: "Live Fire"}); err != nil {
+		t.Fatal(err)
+	}
+	r.idx.repair.Lock()
+	r.idx.mu.Lock()
+	defer r.idx.repair.Unlock()
+	defer r.idx.mu.Unlock()
+	done := make(chan error, 1)
+	go func() {
+		m, err := r.MatchMeta("a0a1")
+		if err == nil && m.MapName != "Live Fire" {
+			err = fmt.Errorf("map %q", m.MapName)
+		}
+		if err == nil {
+			_, err = r.MatchReplayPath("a0a1")
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(30 * time.Second): // a bound on a hang, not a wait the answer needs
+		t.Fatal("MatchMeta waited on the index locks")
+	}
+}
