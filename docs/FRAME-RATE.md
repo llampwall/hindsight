@@ -1539,3 +1539,29 @@ finishes (`compileReady3d`), so the load bar takes that time and later opens ski
 card: set `flatDraw` to false in the worker first. The pass timer (`__it3dPerfOn`) and a timer around each draw cannot run
 together (WebGL allows one at a time). Timing a paused picture is steady to about 0.05 ms a draw. The finished picture carries
 dither that changes each frame, so compare the scene pass's own target, or draw both versions within one frame.
+
+## 16. The drawing thread at High (2026-12-24 night, to 2026-12-25)
+
+Live Fire 343ac86b's fight from 31 s, High, 1920x1080, RTX 3090 PC (i9-10850K), main 674f607c5, playing. CONFIRMED by counting `scene.render`
+and by two 5 s profiles of the draw thread: **53.6 pictures a second**, 18.5 ms of thread each. `theater.mjs profile --draw` prints the PAGE's rate
+(104 to 110 there), not the 3D view's: never quote it.
+
+| Part of a picture | ms |
+| --- | --- |
+| Drawing: scene pass 7.0, after-occlusion layer 2.9, moved matrices 0.7, minimap or mask 0.7, exposure meter 0.3 | 11.85 |
+| Effects | 3.4 |
+| Players | 2.25 |
+
+465 draws a picture, 6.76 ms inside the WebGL calls: 86 effect meshes at 12.8 us each, 44 lit meshes at 23.8, 35 lit batches at 21.4, 27 skinned at 23.4.
+
+**Posing and drawing on two threads: an idea, not started, waiting on Jordan's yes.** Today one thread poses (about 6 ms) and then draws (about 12). Side by side a picture
+could be ready about every 12 ms, so at best about 80 a second there (INFERRED). What posing hands to drawing was counted over 28 pictures (CONFIRMED): at most 756 objects moved,
+of about 30,800; 84 uniforms on 55 materials; 179 buffers; 232 KB. So the copy is small. The work is ownership: the posing thread needs its own players, weapons, effects and
+the map's shape for its rays, and what posing reads back from drawing is not counted. Costs: up to one picture of delay, and memory for the second copy (not measured).
+First test: players only, on a branch of its own, timed before anything else moves.
+
+**Tried, not worth it:**
+- One draw for the depth-only copies and the wall backs: at most 0.9 ms, for a second copy of the map's positions on the card.
+- High's guns at twice the texture size: at 1080p the one gun compared up close looks the same, a hair crisper zoomed twice. Standard's sun shadow at half size: thin shadows close up
+  (Streets, the slats on the floor at 500.19 s), for about 0.25 GB (from the formats, not measured) and at most a few percent. Jordan agreed to drop both, tentatively
+  (2026-12-24). They are kept on the local branch `feat/picture-levels`.
