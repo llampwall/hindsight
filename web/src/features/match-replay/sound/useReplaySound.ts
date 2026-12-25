@@ -225,10 +225,48 @@ export function layerURLsFor(layers: ReadonlyMap<string, readonly SoundLayer[]>,
   return out
 }
 
+/**
+ * bareURLOf — the stem's own single file (`soundURLsFor`'s value), or nothing when the stem must not
+ * be asked for it: before the layers manifest is known (`layers` null), a stem's layers are unknown,
+ * and once known a stem with layers has no bare file at all (`internal/eventsounds` extracts the frag
+ * and plasma blasts, the plasma fuse, the flag steal and the like as layered takes only), so its bare
+ * URL would answer 404 on every match that plays it. A stem with no layers keeps its one file.
+ */
+export function bareURLOf(
+  stem: string,
+  bare: ReadonlyMap<string, string>,
+  layers: ReadonlyMap<string, readonly SoundLayer[]> | null,
+): string | undefined {
+  if (!layers) return undefined
+  if ((layers.get(stem)?.length ?? 0) > 0) return undefined
+  return bare.get(stem)
+}
+
+/**
+ * preloadURLsFor — what the decode window asks for `stems`: a layered stem's take files only, an
+ * unlayered stem's single file (`bareURLOf`). Nothing until the layers are known (`layers` null):
+ * their arrival takes the window again (`useReplaySound`'s manifest effect).
+ */
+export function preloadURLsFor(
+  stems: Iterable<string>,
+  bare: ReadonlyMap<string, string>,
+  layers: ReadonlyMap<string, readonly SoundLayer[]> | null,
+): string[] {
+  if (!layers) return []
+  const out: string[] = []
+  for (const stem of stems) {
+    const u = bareURLOf(stem, bare, layers)
+    if (u) out.push(u)
+    for (const l of layers.get(stem) ?? []) out.push(...l.urls)
+  }
+  return out
+}
+
 /** The URLs of the sounds EFFECTIVELY present in a track: we never preload the full
  * pack (58 files) for a match that only plays five of them. `extra` carries the stems that
  * have no moment on the clock — the end-of-match takes, whose drawing will
- * only take place at the arrival at the end. */
+ * only take place at the arrival at the end. Every stem gets its bare URL here, layered or not: what
+ * is actually requested goes through `bareURLOf`, which drops a layered stem's. */
 function soundURLsFor(
   timeline: readonly { stem: string; variants?: readonly string[] }[],
   extra: readonly string[],
@@ -418,6 +456,10 @@ export function useReplaySound(
   // single file, exactly as before this existed. Read once, independent of the track — the set of
   // layered stems is fixed by the install's own extraction, not by what a match happens to play.
   const layersRef = useRef<Map<string, SoundLayer[]>>(new Map())
+  // Whether `layersRef` holds the manifest's answer yet (`loadSoundLayersOnce` always resolves, to an
+  // empty map when the manifest is missing). Until then no stem's single file is requested, by the
+  // window or by playback (`bareURLOf`): a layered stem has none, and which stems are layered is unknown.
+  const layersKnownRef = useRef(false)
   // `prefetchWindow`, declared below: the layers' arrival takes the window again with them.
   const prefetchWindowRef = useRef<(ms: number) => void>(() => {})
   // The acoustic space of a layered sound's place (`acousticSpace.ts`), from the beds' zones once
@@ -435,6 +477,7 @@ export function useReplaySound(
     void loadSoundLayersOnce().then((m) => {
       if (!live) return
       layersRef.current = m
+      layersKnownRef.current = true
       // Already-opened player: preload the layer files of the stems this match plays now, so the
       // first occurrence of a layered gesture does not miss its layers while they decode
       // (`ReplayAudioPlayer.preload`, itself idempotent per URL).
@@ -508,16 +551,15 @@ export function useReplaySound(
    */
   const prefetchWindow = useCallback((ms: number) => {
     const player = playerRef.current
-    if (!player) return
+    // Before the layers manifest answers, nothing: which stems have a single file is not known yet,
+    // and the manifest's arrival takes the window again (the effect above).
+    if (!player || !layersKnownRef.current) return
     prefetchAtRef.current = ms
-    const keep = new Set<string>()
-    for (const stem of extraStemsRef.current) { const u = urlsRef.current.get(stem); if (u) keep.add(u) }
-    for (const u of layerURLsFor(layersRef.current, extraStemsRef.current)) keep.add(u)
+    const layers = layersRef.current
+    const keep = new Set(preloadURLsFor(extraStemsRef.current, urlsRef.current, layers))
     const aheadMs = SOUND_PREFETCH_AHEAD_S * 1000 * Math.max(1, speedRef.current)
     const stems = windowStems(timelineRef.current, ms - SOUND_PREFETCH_BEHIND_S * 1000, ms + aheadMs)
-    const want = new Set<string>()
-    for (const stem of stems) { const u = urlsRef.current.get(stem); if (u) want.add(u) }
-    for (const u of layerURLsFor(layersRef.current, stems)) want.add(u)
+    const want = new Set(preloadURLsFor(stems, urlsRef.current, layers))
     player.preload(keep)
     player.preload(want)
     player.evict([...windowedRef.current].filter((u) => !want.has(u) && !keep.has(u)))
@@ -697,7 +739,9 @@ export function useReplaySound(
       // occurrence of the gesture — exactly what the variant avoids (`replaySoundVariants.ts`).
       const stem = pickVariantStem(e)
       const layers = layersRef.current.get(stem)
-      const url = urlsRef.current.get(stem)
+      // The single file only for a stem known to have no layers (`bareURLOf`): a layered stem's every
+      // voice carries its own take URL, and before the manifest answers nothing is decoded to play.
+      const url = bareURLOf(stem, urlsRef.current, layersKnownRef.current ? layersRef.current : null)
       if (!layers && !url) continue
       const shape = soundShapeOf(e)
       // At the stop (no frame, jump to a landmark), a short sound lands with the frame, but
