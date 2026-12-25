@@ -426,8 +426,10 @@ describe('materialOf: Recharge skylight rain 41fb083d (fades, mid point, lit scr
     s.sizeScale = 2
     expect(cameraOffsetOf(s)).toBeCloseTo(-0.2)
     expect(materialOf(s, files, 'meshLocal')?.uniforms.uCameraOffset.value).toBeCloseTo(-0.2)
-    // Every branch builds from the shifted center (and the mesh branch shifts its vertex).
-    expect(PARTICLE_VERTEX.match(/vec3 at = center \+ camShift;/g)).toHaveLength(4)
+    // Every branch builds from the shifted center (and the mesh branch shifts its vertex): the
+    // camera-facing mesh (uFacing 7/8), vertical, local, parallel and facing branches.
+    expect(PARTICLE_VERTEX.match(/vec3 at = center \+ camShift;/g)).toHaveLength(5)
+    expect(PARTICLE_VERTEX).toMatch(/if \(uFacing > 6\.5\) \{[^}]*vec3 at = center \+ camShift;/)
     expect(PARTICLE_VERTEX).toContain('w.xyz += camShift;')
   })
 
