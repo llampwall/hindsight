@@ -71,3 +71,26 @@ func TestMatchlistAccountNameFallback(t *testing.T) {
 		t.Fatalf("outcome = %q, want loss", got)
 	}
 }
+
+// TestMatchlistAccountIDBeatsName — with the account's xuid known, a roster player carrying the
+// same name under another xuid is someone else: the account is not in the match.
+func TestMatchlistAccountIDBeatsName(t *testing.T) {
+	e := matchlistAccountTestEntry()
+	e.Players[0].Name = "Player One" // the same gamertag text, the other xuid
+	matchlistAccountOutcomes(&e, matchlistAccount{Name: "Player One", XUID: "2533000000000009"})
+	if e.AccountInMatch || e.accountXUID != "" || len(e.AccountRow) != 0 {
+		t.Fatalf("a namesake with another xuid counted as the account: in=%v xuid=%q", e.AccountInMatch, e.accountXUID)
+	}
+}
+
+// TestMatchlistAccountIDUnderOtherName — the account's xuid on the roster under a different
+// name is the account (by id).
+func TestMatchlistAccountIDUnderOtherName(t *testing.T) {
+	e := matchlistAccountTestEntry()
+	e.Players[1].Name = "Renamed Player"
+	e.Players[0].Name = "Player One"
+	matchlistAccountOutcomes(&e, matchlistAccount{Name: "Player One", XUID: "xuid(2533000000000001)"})
+	if !e.AccountInMatch || e.accountXUID != "2533000000000001" {
+		t.Fatalf("account not resolved by xuid under another name: in=%v xuid=%q", e.AccountInMatch, e.accountXUID)
+	}
+}
