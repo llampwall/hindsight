@@ -779,6 +779,26 @@ export function flightDrawn(t: ShotTable, w: WeaponShot): boolean {
 }
 
 /**
+ * firingDrawn: weapon `w` has a firing effect with a system, a generator or a light to draw. The
+ * muzzle's effect plays at every shot whatever the projectile's flight (`constantSpeed` gates the
+ * flight's game look only, `flightDrawn`): the Mangler's slowing round (75 to 45 u/s) fires its
+ * 0365be00 as the BR75's constant one fires its 54e44bf4.
+ */
+export function firingDrawn(t: ShotTable, w: WeaponShot | undefined): boolean {
+  const fx = w?.firing ? t.effects[w.firing] : undefined
+  return !!fx && fx.systems.length + (fx.generators?.length ?? 0) + (fx.lights?.length ?? 0) > 0
+}
+
+/**
+ * muzzleStandIn: a shot draws the shots layer's stand-in spray at its muzzle only when the game
+ * look draws nothing there: neither its whole shot (`gameLook`) nor its weapon's own firing effect
+ * (`firingDrawn`). A weapon without a table entry or a firing effect keeps the stand-in.
+ */
+export function muzzleStandIn(t: ShotTable | null, w: WeaponShot | undefined, gameLook: boolean): boolean {
+  return !gameLook && !(t && firingDrawn(t, w))
+}
+
+/**
  * effectSeconds: how long effect `e` can show particles once started (its systems, its carriers,
  * whose particles carry child effects for their lives (`playCarried`), and its generators).
  */
@@ -2681,6 +2701,61 @@ export class GameShotEffects {
     if (drawn) drawn.model.updateWorldMatrix(true, false)
     if (!this.firingAnchor(g, w, fx, drawn)) return
     this.lights(fx, g.age, (g.seed ?? g.e.seed) | 0, ANCHOR, false, g.firstPerson)
+  }
+
+  /**
+   * drawsFiring: weapon `key` has a firing effect that draws something (`firingDrawn`); starts
+   * reading the table.
+   */
+  drawsFiring(key: string | null): boolean {
+    const t = key ? this.shotTable() : null
+    const w = t && key ? t.weapons[key] : undefined
+    return !!t && !!w && firingDrawn(t, w)
+  }
+
+  /** standInSpray: a shot of weapon `key` draws the stand-in spray (`muzzleStandIn`). */
+  standInSpray(key: string | null, gameLook: boolean): boolean {
+    const t = key ? this.shotTable() : null
+    return muzzleStandIn(t, key ? t?.weapons[key] : undefined, gameLook)
+  }
+
+  /**
+   * drawFiring plays shot `g`'s firing effect alone (`firing`: its systems at every marker instance,
+   * the first-person ones on the rig for the camera's own shot, the third-person ones on the weapon
+   * drawn in any other shooter's hand; its generators, lights and beams), for a shot whose
+   * projectile's flight the game look does not draw (`flightDrawn` false: its speed changes, or its
+   * flight is the flights layer's). The muzzle's effect does not depend on the flight. False
+   * without a firing effect.
+   */
+  drawFiring(g: GameShot): boolean {
+    const t = this.shotTable()
+    const w = t?.weapons[g.key]
+    const fx = w?.firing ? t?.effects[w.firing] : undefined
+    if (!t || !w || !fx) return false
+    if (g.age < 0) return true
+    const root = this.ctx.root
+    root.updateWorldMatrix(true, false)
+    ROOT_INV.copy(root.matrixWorld).invert()
+    const camera = this.ctx.cameraPosition?.(CAM) ?? null
+    const scoped = this.ctx.scopeMounted?.() ?? false
+    // Its beams (if any) run along the aim to the barrel's range: no flight is traced here.
+    this.firing(g, w, fx, (g.seed ?? g.e.seed) | 0, camera, scoped, END.copy(g.from).addScaledVector(g.dir, shotBarrel(w, g.e).maxRange))
+    return true
+  }
+
+  /**
+   * prepareFiring makes, at load, the pools of weapons `keys`' firing effects alone (`drawFiring`),
+   * so the warm-up compiles and draws them (`warmDrawn`); nothing is made at a first shot.
+   */
+  async prepareFiring(keys: Iterable<string>): Promise<void> {
+    const t = await this.readTable()
+    if (!t) return
+    const effects = new Set<ShotEffect>()
+    for (const key of keys) {
+      const w = t.weapons[key]
+      if (w?.firing && t.effects[w.firing]) effects.add(t.effects[w.firing])
+    }
+    await Promise.all([...effects].map((fx) => this.prepareEffect(fx, false)))
   }
 
   /**
