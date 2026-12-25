@@ -11,11 +11,16 @@
  * The game's chain, in the order bloom_pass (exe 0x140692610) runs it (infinite-library 3837f04,
  * SOLVED.md "Bloom", every step traced in the disassembly):
  *   1. Firefly downsample (cfff1fba, rasg explicit shader 0x18), ONCE, first: the exposed HDR frame
- *      through a 3x3 filter weighted 1 / (luma + 10) into the bloom source.
+ *      through a 3x3 filter weighted 1 / (luma + 10) into the bloom source, eSurface_bloomHDR
+ *      (manager slot +0x110), 640 x 360.
  *   2. Blur (shdv 8e0ad8fc) of that source, H then V.
- *   3. Extraction (shbc 31771cf3): from the exposed HDR color c, m = max(r, g, b);
- *      k = highlight * (m - threshold) / m when m > threshold, else 0; out = (k + ambient) * c.
- *   4. The large, medium and small layers, each blurred H then V.
+ *   3. Extraction (shbc 31771cf3), +0x110 -> +0x218: from the exposed HDR color c, m = max(r, g, b);
+ *      k = highlight * (m - threshold) / m when m > threshold, else 0; out = (k + ambient) * c. It
+ *      writes the large layer itself, eSurface_bloomLarge, 320 x 180: there is no separate
+ *      extraction target.
+ *   4. The large layer blurred; the 16-tap box downsample (7c126439, rasg explicit shader 0x2e) to
+ *      eSurface_bloomMedium (+0x4d8), 80 x 45, blurred; the same box to eSurface_bloomSmall (+0x588),
+ *      20 x 11, blurred (bloom_pass 0x140692ccf..0x140692f2c).
  *   5. Combine (shbc 49cc8f57): (large * L0 + medium * L1 + small * L2) * tint x intensity, plus its
  *      fourth source, the crepuscular rays surface (`godRays3d`, drawn just before it), unweighted.
  *   6. Blur of the combined bloom, H then V.
@@ -26,14 +31,27 @@
  * tap is not clamped): what keeps a few hundred-times-paper-white texels (the grenade sparks) from
  * spreading into round orbs.
  *
- * INFERRED (the Library's choices, each the simplest): the layer sizes (the bloom source and the
- * extraction at half the frame, the large, medium and small layers at a quarter, an eighth and a
- * sixteenth, each the blurred previous one halved by one bilinear tap; the game's own downsamples
- * are a 16-tap 8x8 box, 7c126439, not ported); the blur's step the blurred target's own texel.
- * The game's sizes differ (`exe surfaces`, livefire-look-audit.md "The bloom layer order",
- * CONFIRMED at its reference size): large 320 x 180 (a sixth of 1080p), medium 80 x 45, small 20 x 11,
- * each step a quarter per axis; here at 1080p they are 480 x 270, 240 x 135, 120 x 67 (halving).
- * Not changed yet: whether the game's targets scale with the output resolution is OPEN.
+ * The target sizes are fixed pixels at every output size, CONFIRMED (`libtool exe surfaces`, the
+ * descriptor table 0x1445aa880, and its allocator): the manager copies each record (0x140c72580)
+ * and 0x140c72940 computes a size from the screen only when the record's flags set bit 0 (screen /
+ * divisor, through 0x140c72ab8) or bit 16; otherwise the descriptor keeps the record's own size
+ * pair (record +0x20 / +0x24, 0x140c72b98). The bloom records' flags are 0x840 (bloomHDR) and 0x42
+ * (large, medium, small): neither bit, so 640 x 360, 320 x 180, 80 x 45 and 20 x 11 at 1080p, 1440p
+ * and 4K alike (`BLOOM_SIZES`). Until 2026-12-24 they followed the frame here (half, then a quarter,
+ * an eighth and a sixteenth: 480 x 270, 240 x 135, 120 x 67 at 1080p), each halved by one bilinear
+ * tap, so the smallest layer was six times finer than the game's and a small bright source fell
+ * between taps.
+ * The box downsample (7c126439, `BOX_DOWN_FRAGMENT`, `BLOOM_BOX_TAPS`), CONFIRMED from its DXIL:
+ * 16 bilinear taps at (+-1, +-3) x (+-1, +-3) ps_pixel_size, weight 1/16 each (plus 1e-8), every
+ * coordinate clamped one pixel inside psViewportBounds (x to [.x + p, .y - p], y to [.z + p, .w - p]).
+ * Each tap sits on a texel corner, so the 16 cover an 8 x 8 texel box around the target texel.
+ * INFERRED: ps_pixel_size is the SOURCE surface's texel (CONFIRMED for the draw helper 0x140847c90;
+ * the bloom's dispatch 0x140756cfc fills it from a descriptor at 0x1407577bb not traced to source or
+ * target; the source reading is the one where the taps cover every texel); the viewport bounds the
+ * whole surface (0..1).
+ * INFERRED: the extraction reads its 640 x 360 source with one bilinear tap per 320 x 180 texel; the
+ * blur's step the blurred target's own texel. OPEN: the combine's target size (kept at half the
+ * frame here; bloom_pass 0x140692fbc's surfaces not read).
  * Exposure: three applies it in the output pass, after this one, so the chain runs on the frame
  * times the renderer's exposure (the game's exposed HDR) and the composite divides the bloom by it
  * again; the 64 ceiling is in those exposed units. On the level-grade path the game exposure pass
@@ -165,7 +183,7 @@ void main() {
 /**
  * The firefly downsample (cfff1fba, shdv 65a50d84): the frame times the exposure, read through the
  * game's 3x3 filter, each tap weighted 1 / (luma + 10) with luma 0.3086 / 0.6094 / 0.082, one frame
- * texel apart, into the half-size bloom source. Its place, first and once, is CONFIRMED (rasg
+ * texel apart, into the 640 x 360 bloom source (at 1080p the 3 x 3 taps tile the frame exactly). Its place, first and once, is CONFIRMED (rasg
  * explicit shader 0x18, run at bloom_pass's entry, exe 0x1405593bc; infinite-library 3837f04). A NaN
  * or infinite pixel gives no bloom (the game writes it magenta, a debug marker). localStorage
  * `it3d.bloomFirefly` = '0' reads the frame through one tap instead (a debug switch, read when the
@@ -217,12 +235,74 @@ void main() {
 /** The blur's per-tap ceiling, ps_scale.x: rasg 0000005c +0xb8 = 64.0, passed to every blur dispatch (exe 0x140683224 to 0x140757860). */
 export const BLOOM_BLUR_TAP_CEILING = 64
 
-/** Halves a layer: one bilinear tap at the target texel's center (a 2x2 box). */
+/**
+ * One bilinear tap at the target texel's center. The bloom chain itself no longer uses it (its
+ * layers are the game's box downsample, `BOX_DOWN_FRAGMENT`); the crepuscular rays' step into
+ * 320 x 180 keeps it (livefire-look-audit.md "The three draws", draw 2).
+ */
 export const DOWN_FRAGMENT = /* glsl */ `
 uniform sampler2D tSource;
 varying vec2 vUv;
 void main() {
   gl_FragColor = vec4(texture2D(tSource, vUv).rgb, 1.0);
+}`
+
+/**
+ * The game's bloom target sizes in pixels (eSurface_bloomHDR, bloomLarge, bloomMedium, bloomSmall;
+ * `libtool exe surfaces`): fixed at every output size (see the header). `source` is the firefly
+ * downsample's target, blurred, which the extraction reads; the extraction writes `layers[0]`.
+ */
+export const BLOOM_SIZES = {
+  source: [640, 360],
+  layers: [[320, 180], [80, 45], [20, 11]],
+} as const satisfies { source: readonly [number, number]; layers: readonly (readonly [number, number])[] }
+
+/**
+ * bloomSizes: the bloom targets for an output of `width` x `height`. The game's do not depend on
+ * it (flags 0x840 / 0x42: no screen divisor, allocator 0x140c72940), so neither do these; the
+ * arguments are kept so a caller states the frame it asked for.
+ */
+export function bloomSizes(_width: number, _height: number): { source: [number, number]; layers: [number, number][] } {
+  return { source: [BLOOM_SIZES.source[0], BLOOM_SIZES.source[1]], layers: BLOOM_SIZES.layers.map(([w, h]) => [w, h] as [number, number]) }
+}
+
+/**
+ * The box downsample's taps (7c126439, shdv e3dff301): per axis at -3, -1, +1, +3 times
+ * ps_pixel_size (the source texel), 4 x 4 bilinear taps, weight 1/16 each. CONFIRMED from the DXIL
+ * listing (lines 133-160 offsets and clamps, 169-432 the 16 samples, 433-436 the x 0.0625).
+ */
+export const BLOOM_BOX_TAPS: readonly { x: number; y: number; weight: number }[] = [-3, -1, 1, 3].flatMap((y) => [-3, -1, 1, 3].map((x) => ({ x, y, weight: 1 / 16 })))
+
+/**
+ * The box downsample (7c126439): `BLOOM_BOX_TAPS`, each coordinate clamped one source pixel inside
+ * the viewport bounds (min(uv + k p, 1 - p) and max(uv - k p, p) with psViewportBounds the whole
+ * surface), the sum plus 1e-8 (the listing adds it to the first tap) times 1/16. uPixel is the
+ * source texel.
+ */
+export const BOX_DOWN_FRAGMENT = /* glsl */ `
+uniform sampler2D tSource;
+uniform vec2 uPixel;
+varying vec2 vUv;
+void main() {
+  vec2 lo = uPixel;
+  vec2 hi = vec2(1.0) - uPixel;
+  float xs[4];
+  float ys[4];
+  xs[0] = max(vUv.x - 3.0 * uPixel.x, lo.x);
+  xs[1] = max(vUv.x - uPixel.x, lo.x);
+  xs[2] = min(vUv.x + uPixel.x, hi.x);
+  xs[3] = min(vUv.x + 3.0 * uPixel.x, hi.x);
+  ys[0] = max(vUv.y - 3.0 * uPixel.y, lo.y);
+  ys[1] = max(vUv.y - uPixel.y, lo.y);
+  ys[2] = min(vUv.y + uPixel.y, hi.y);
+  ys[3] = min(vUv.y + 3.0 * uPixel.y, hi.y);
+  vec3 sum = vec3(1e-8);
+  for (int j = 0; j < 4; j++) {
+    for (int i = 0; i < 4; i++) {
+      sum += texture2D(tSource, vec2(xs[i], ys[j])).rgb;
+    }
+  }
+  gl_FragColor = vec4(sum * 0.0625, 1.0);
 }`
 
 /**
@@ -330,10 +410,10 @@ export function gameBloomWarmMaterials(): THREE.Material[] {
 export class GameBloomPass extends Pass {
   /** The frame reaching this pass is already exposed (the level-grade path's game exposure pass ran first). */
   frameExposed = false
-  /** The bloom source (the firefly downsample, then blurred), at half the frame. */
+  /** The bloom source (the firefly downsample, then blurred), eSurface_bloomHDR, 640 x 360. */
   private readonly source = target()
   private readonly sourceTemp = target()
-  private readonly extract = target()
+  /** bloomLarge (the extraction's target), bloomMedium, bloomSmall: `BLOOM_SIZES.layers`. */
   private readonly layers = Array.from({ length: BLOOM_LAYERS }, target)
   private readonly temps = Array.from({ length: BLOOM_LAYERS }, target)
   /** The combined bloom, then blurred, at half the frame. */
@@ -348,6 +428,7 @@ export class GameBloomPass extends Pass {
   noBloom: { texture: THREE.Texture; scale: number } | null = null
   private readonly extractMat = material(EXTRACT_FRAGMENT, { tSource: { value: null }, uCurve: { value: new THREE.Vector3() } })
   private readonly downMat = material(DOWN_FRAGMENT, { tSource: { value: null } })
+  private readonly boxMat = material(BOX_DOWN_FRAGMENT, { tSource: { value: null }, uPixel: { value: new THREE.Vector2() } })
   private readonly blurMat = material(BLUR_FRAGMENT, { tSource: { value: null }, uStep: { value: new THREE.Vector2() }, uCeiling: { value: BLOOM_BLUR_TAP_CEILING } })
   private readonly combineMat: THREE.ShaderMaterial
   private readonly compositeMat = material(COMPOSITE_FRAGMENT, { tScene: { value: null }, tBloom: { value: this.bloom.texture }, uInvExposure: { value: 1 } })
@@ -396,7 +477,7 @@ export class GameBloomPass extends Pass {
 
   /** Its programs (the warm-up compiles them: `gameBloomWarmMaterials`). */
   materials(): THREE.Material[] {
-    return [this.fireflyMat, this.extractMat, this.downMat, this.blurMat, this.combineMat, this.compositeMat, this.shaftCutMat, this.shaftMarchMat, this.shaftMarchRedMat]
+    return [this.fireflyMat, this.extractMat, this.downMat, this.boxMat, this.blurMat, this.combineMat, this.compositeMat, this.shaftCutMat, this.shaftMarchMat, this.shaftMarchRedMat]
   }
 
   /** setSettings takes a level's bloom (`gameBloomOf`). */
@@ -408,13 +489,15 @@ export class GameBloomPass extends Pass {
   }
 
   override setSize(width: number, height: number): void {
+    // The combined bloom stays at half the frame (its game target is OPEN, see the header).
     const w = Math.max(1, Math.floor(width / 2))
     const h = Math.max(1, Math.floor(height / 2))
-    for (const t of [this.source, this.sourceTemp, this.extract, this.bloom, this.bloomTemp]) t.setSize(w, h)
+    for (const t of [this.bloom, this.bloomTemp]) t.setSize(w, h)
+    const sizes = bloomSizes(width, height)
+    for (const t of [this.source, this.sourceTemp]) t.setSize(sizes.source[0], sizes.source[1])
     this.shaftCut.setSize(Math.max(1, width), Math.max(1, height))
     for (let i = 0; i < BLOOM_LAYERS; i++) {
-      const lw = Math.max(1, w >> (i + 1))
-      const lh = Math.max(1, h >> (i + 1))
+      const [lw, lh] = sizes.layers[i]
       this.layers[i].setSize(lw, lh)
       this.temps[i].setSize(lw, lh)
     }
@@ -449,16 +532,18 @@ export class GameBloomPass extends Pass {
     ;(this.fireflyMat.uniforms.uTexel.value as THREE.Vector2).set(1 / readBuffer.width, 1 / readBuffer.height)
     this.draw(renderer, this.fireflyMat, this.source)
     this.blur(renderer, this.source, this.sourceTemp)
-    // 3. The extraction.
+    // 3. The extraction, 640 x 360 into the large layer (320 x 180).
     this.extractMat.uniforms.tSource.value = this.source.texture
-    this.draw(renderer, this.extractMat, this.extract)
-    // 4. The layers, each halved from the previous one and blurred.
-    let from = this.extract
-    for (let i = 0; i < BLOOM_LAYERS; i++) {
-      this.downMat.uniforms.tSource.value = from.texture
-      this.draw(renderer, this.downMat, this.layers[i])
+    this.draw(renderer, this.extractMat, this.layers[0])
+    // 4. The large layer blurred; each smaller one the box downsample (7c126439) of the blurred
+    // previous one, then blurred.
+    this.blur(renderer, this.layers[0], this.temps[0])
+    for (let i = 1; i < BLOOM_LAYERS; i++) {
+      const from = this.layers[i - 1]
+      this.boxMat.uniforms.tSource.value = from.texture
+      ;(this.boxMat.uniforms.uPixel.value as THREE.Vector2).set(1 / from.width, 1 / from.height)
+      this.draw(renderer, this.boxMat, this.layers[i])
       this.blur(renderer, this.layers[i], this.temps[i])
-      from = this.layers[i]
     }
     // 4b. The crepuscular rays (godRays3d), S3 of the combine.
     this.combineMat.uniforms.uShafts.value = this.drawShafts(renderer, readBuffer, exposure)
@@ -513,7 +598,7 @@ export class GameBloomPass extends Pass {
   }
 
   override dispose(): void {
-    for (const t of [this.source, this.sourceTemp, this.extract, this.bloom, this.bloomTemp, this.shaftCut, this.shaftSmall, this.shafts, ...this.layers, ...this.temps]) t.dispose()
+    for (const t of [this.source, this.sourceTemp, this.bloom, this.bloomTemp, this.shaftCut, this.shaftSmall, this.shafts, ...this.layers, ...this.temps]) t.dispose()
     for (const m of this.materials()) m.dispose()
     this.quad.dispose()
   }
