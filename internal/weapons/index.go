@@ -635,7 +635,10 @@ const EquipmentRuleCurrent = 2
 // 159 (fix/ground-fire; 158 is held by another branch): a grenade carries its projectile's material
 // effect radius (GrenadeShot.MaterialEffectRadius, proj +0x958), the length of the downward ray that
 // picks its ground or airborne detonation; a 157 library has none, so the view keeps its own rule.
-const SchemaCurrent = 159
+// 160 (land/shield-ring; 158 and 159 are held by other branches): a particle on shader c047d2b0
+// (the shield break's ring a5580db0) carries its fresnel constants (third_party particle_look.go
+// fresnelCores); a 157 library draws the ring's sphere without its fresnel opacity.
+const SchemaCurrent = 160
 
 // LibraryName is the weapon library's folder in the data folder (internal/librev has the layout).
 const LibraryName = "weapons"
