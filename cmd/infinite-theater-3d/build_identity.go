@@ -39,11 +39,14 @@ type buildIdentity struct {
 	// Env: every IT3D_ variable the process started with, "NAME=value", sorted. A value that
 	// holds a path is replaced by "(path)": the record names hardware and switches, never paths.
 	Env []string `json:"env"`
+	// GPUAdapter: what --gpu-adapter or IT3D_GPU_ADAPTER resolved to (gpu_adapter.go): the
+	// adapter's name, PCI id and LUID, or why it did not resolve; "" when neither was given.
+	GPUAdapter string `json:"gpuAdapter,omitempty"`
 }
 
 // appBuildIdentity: read once.
 var appBuildIdentity = sync.OnceValue(func() buildIdentity {
-	b := buildIdentity{Version: Version, Stamp: buildStamp(), Env: it3dEnv(os.Environ())}
+	b := buildIdentity{Version: Version, Stamp: buildStamp(), Env: it3dEnv(os.Environ()), GPUAdapter: appGPUAdapter().summary()}
 	b.Commit, b.CommitFrom = commitOf(Commit, debug.ReadBuildInfo)
 	if sum := exeSHA256(); len(sum) >= 16 {
 		b.Exe = sum[:16]
@@ -119,5 +122,5 @@ func it3dEnv(env []string) []string {
 // logAttrs: the identity as the server log's start-line fields.
 func (b buildIdentity) logAttrs() []any {
 	return []any{"version", b.Version, "built", strings.TrimSpace(strings.TrimPrefix(b.Stamp, b.Version)),
-		"commit", b.Commit, "commitFrom", b.CommitFrom, "exe", b.Exe, "env", strings.Join(b.Env, " ")}
+		"commit", b.Commit, "commitFrom", b.CommitFrom, "exe", b.Exe, "env", strings.Join(b.Env, " "), "gpuAdapter", b.GPUAdapter}
 }

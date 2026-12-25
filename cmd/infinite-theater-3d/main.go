@@ -34,7 +34,7 @@ const usage = `usage: hindsight <command> [flags]
   import-sounds --from <dir> [--data <dir>]
   rebuild <match-id> [--data <dir>]
   recode-all [--data <dir>]
-  serve [--addr <host:port>] [--web <dir>] [--data <dir>] [--devtools-port <n>] [--priority <idle|below|normal|above>]
+  serve [--addr <host:port>] [--web <dir>] [--data <dir>] [--devtools-port <n>] [--priority <idle|below|normal|above>] [--gpu-adapter <VVVV:DDDD|name part>]
   build-mesh --map <key> [--game <root>] --out <file.glb>
   build-variant --map <key> --mvar <file.mvar> [--game <root>] --out <file.glb>
   build-weapon --weapon <hex-id> --map <key> [--game <root>] --out <file.glb>

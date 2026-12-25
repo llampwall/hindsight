@@ -11,6 +11,7 @@ import { mirrorLog, playInput, sceneHost, setHostBox, setPageState, asPageCanvas
 
 import * as THREE from 'three'
 
+import { setServedHudWarps } from '../../model/hudWarp'
 import { LoadProgress3d } from '../../model/loading3d_logic'
 import { IDLE_WAKE_EVENTS, IdleDraw } from '../../ui/idleDraw'
 import type { Action3dInputs } from '../action3dInputs'
@@ -25,6 +26,7 @@ import type { DrawnFrame, FromWorker, MatchSource, ToWorker, ViewState } from '.
 import { exportFrame, exportListeners, exportWait, type ExportFrameWire, type SceneOrder } from './exportWire'
 import { FilmClock } from './filmClock'
 import { loadScene } from './sceneLoad'
+import { holdDrawLock } from './threadLock'
 
 const port = globalThis as unknown as { postMessage: (m: FromWorker, transfer?: Transferable[]) => void; addEventListener: (t: 'message', f: (e: MessageEvent<ToWorker>) => void) => void }
 
@@ -212,9 +214,10 @@ class DrawThread {
       case 'page': setPageState(m.page); break
       case 'input': playInput(this.canvas, m.input); return
       case 'light': this.scene?.hudLightBitmap(m.light); break
+      case 'hudWarps': setServedHudWarps(m.warps); break
       case 'global': (globalThis as unknown as Record<string, unknown>)[m.name] = m.value; break
       case 'call': void this.call(m.id, m.method, m.args); return
-      case 'close': case 'open': return
+      case 'close': case 'open': case 'sizes': case 'hold': return
     }
     this.idle.wake(performance.now())
   }
@@ -255,7 +258,9 @@ class DrawThread {
 
 let thread: DrawThread | null = null
 port.addEventListener('message', ({ data }) => {
-  if (data.type === 'open') {
+  if (data.type === 'hold') holdDrawLock(data.lock)
+  else if (data.type === 'sizes') mirrorLog.sized(data.sizes)
+  else if (data.type === 'open') {
     thread?.close()
     speaking = data.number
     thread = new DrawThread(data)

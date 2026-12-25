@@ -22,6 +22,7 @@
  */
 import * as THREE from 'three'
 
+import { markPure } from './flatDraw3d'
 import { culledCounts, cullUnits, swapActive, type CullTarget } from './mapCull3d'
 
 /** A map node the export wrote as instanced plants (himap glb_plantes.go NoeudPlante*Prefixe). */
@@ -71,6 +72,9 @@ export class LevelBatch extends THREE.BatchedMesh implements CullTarget {
   private culled: Int32Array | null = null
   private culledList = -1
   private culledUnits = -1
+  private culledTotal = 0
+  private threeTotal = 0
+  private threeTotalAt = -1
 
   override setGeometryIdAt(instanceId: number, geometryId: number): this {
     const done = super.setGeometryIdAt(instanceId, geometryId)
@@ -104,11 +108,23 @@ export class LevelBatch extends THREE.BatchedMesh implements CullTarget {
     if (this.culledList !== this.listVersion || this.culledUnits !== cullUnits.version) {
       const indirect = inner._indirectTexture?.image.data as ArrayLike<number> | undefined
       if (!indirect) return three
-      culledCounts(three, indirect, inner._multiDrawCount, unitOf, cullUnits.visible, this.culled)
+      this.culledTotal = culledCounts(three, indirect, inner._multiDrawCount, unitOf, cullUnits.visible, this.culled)
       this.culledList = this.listVersion
       this.culledUnits = cullUnits.version
     }
     return this.culled
+  }
+
+  /** The indices a draw takes now: `drawCounts` added up, once for each list. */
+  get drawnTotal(): number {
+    const inner = this as unknown as BatchedInner
+    if (this.drawCounts() !== inner.__threeCounts) return this.culledTotal
+    if (this.threeTotalAt !== this.listVersion) {
+      this.threeTotalAt = this.listVersion
+      this.threeTotal = 0
+      for (let i = 0; i < inner._multiDrawCount; i++) this.threeTotal += inner.__threeCounts[i]
+    }
+    return this.threeTotal
   }
 }
 
@@ -207,3 +223,4 @@ export class LevelCells {
     }
   }
 }
+markPure(LevelBatch.prototype.onBeforeRender)

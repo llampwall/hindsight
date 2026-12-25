@@ -46,6 +46,8 @@ export function pickSteps(steps, want) {
   return { rows: names.filter((n) => n in (steps ?? {})).map((n) => [n, steps[n]]), missing: names.filter((n) => !(n in (steps ?? {}))) }
 }
 
+/** What the list cannot show: the recorder times the page's frames, so a stall of the draw thread leaves no record. */
+const THREAD_NOTE = ' (the page only: a match drawing on its own thread can stall without a record here)'
 /** The freeze list rows started at or after the last mark, each with the mark that was the latest at its start. */
 export function freezesSince(list, marks) {
   const since = Date.parse(marks?.last?.at ?? '')
@@ -220,11 +222,11 @@ export default [
         if (!marks.last) { console.log('FAIL no mark yet: a driving move writes one as it starts, or `mark [label]`'); return 1 }
         const list = freezesSince(await get('/api/freezes?limit=200'), marks)
         for (const l of list) console.log(`${row(l)}\n    during ${markPhrase(l.during)}`)
-        console.log(`${list.length} freeze(s) since the mark ${markPhrase(marks.last)}${list.length ? '' : await diagNote(ctx.server)}`)
+        console.log(`${list.length} freeze(s) since the mark ${markPhrase(marks.last)}${list.length ? '' : await diagNote(ctx.server)}${THREAD_NOTE}`)
         return 0
       }
       const lines = await get(`/api/freezes?limit=${arg ?? 20}`)
-      if (!lines.length) { console.log(`no freezes recorded${await diagNote(ctx.server)}`); return 0 }
+      if (!lines.length) { console.log(`no freezes recorded${await diagNote(ctx.server)}${THREAD_NOTE}`); return 0 }
       for (const l of lines) console.log(row(l))
       return 0
     },

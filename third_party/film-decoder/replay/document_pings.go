@@ -50,14 +50,44 @@ type Ping struct {
 
 	// A ping read from its game events (grammar/pings.go; LOCAL-CHANGE infinite-theater-3d) has
 	// `event`, the pinger's participant index (`roster[].filmIndex`), the feed line's location
-	// string id and raw text id, `enemy` for the enemy line, and `kind` (the enemy line's raw
-	// sub-type 4 slot). X, Y, Z are then its marker's pinged spot.
+	// string id and raw text id (which line it is: one enemy, several, or the location line),
+	// `enemy` for an enemy line (one enemy or several), and `kind` (the line's raw sub-type 4 slot,
+	// the count on the several-enemy line). X, Y, Z are then its marker's pinged spot. In a document
+	// written before 2026-12-24 `enemy` marks only the several-enemy line; [Ping.EnemyCount] reads
+	// both.
 	Event    bool    `json:"event,omitempty"`
 	Pinger   *int    `json:"pinger,omitempty"`
 	Enemy    bool    `json:"enemy,omitempty"`
 	Kind     *uint64 `json:"kind,omitempty"`
 	Location *uint32 `json:"location,omitempty"`
 	Text     uint32  `json:"text,omitempty"`
+}
+
+// The feed line text ids of an event ping (grammar/pings.go), for reading older documents.
+const (
+	pingTextEnemy   uint32 = 0xfa73402f // "Enemy at %s"
+	pingTextEnemies uint32 = 0x34078605 // "%i Enemies at %s"
+)
+
+// EnemyCount is how many enemies an event ping's line names, 0 for a location ping: by the text
+// id, as grammar.EnemiesOfPingLine reads it; with no text id, by the older rule, under which the
+// decoder published only the two enemy lines and set `enemy` on the several-enemy one.
+func (p Ping) EnemyCount() int {
+	several := 2
+	if p.Kind != nil && *p.Kind >= 2 && *p.Kind <= 32 {
+		several = int(*p.Kind) //nolint:gosec // bounded above
+	}
+	switch {
+	case p.Text == pingTextEnemy:
+		return 1
+	case p.Text == pingTextEnemies:
+		return several
+	case p.Text != 0:
+		return 0
+	case p.Enemy:
+		return several
+	}
+	return 1
 }
 
 // PingRef est une référence d'entité brute portée par un ping : son index var-width et sa

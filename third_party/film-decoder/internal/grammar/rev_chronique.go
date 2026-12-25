@@ -381,3 +381,18 @@ package grammar
 // action block (`Trigger`), and a change of either alone is a change. Both were already read by
 // [consumeEntreeControle] and dropped; no bit is read differently. A fire
 // event carries flag `i`, the bit after its weapon ([FireEvent.SecondBarrel]), read and dropped until now.
+
+// ENTREE `grammar-2026-12-24` (2026-12-24, LOCAL-CHANGE infinite-theater-3d, fix/overtime-slot-names). THE
+// OUTPUT CHANGES: a statborg record that lists component i57 (`statborg-entry-index-and-type-component`)
+// carries it as `Comps[57]` = {film index, team}, read after walking i0..i56 at their real widths
+// (signaux/statborg_entree.go), instead of an i0-type reading of its bits; a record listing i57 alone, or a
+// dense record the i0-type reading refuses, is kept as an entry-only record. No other component is read
+// differently. `objectives.Rev` rises with it (slotidentity_entries.go names slots from it).
+
+// ENTREE `grammar-2026-12-24.2` (2026-12-24, LOCAL-CHANGE infinite-theater-3d, fix/ping-feed-lines). THE
+// OUTPUT CHANGES: the ping feed lines are named by the game's string table (pings.go). `fa73402f`, read
+// until now as the location line, is "Enemy at %s" (one enemy) and now publishes `Enemy`; `34078605` is
+// "%i Enemies at %s", its sub-type 4 slot the count ([EnemiesOfPingLine]). `5752b16e`, the location line
+// (event type 400, sub-type 1 the pinger, sub-type 3 the place, CONFIRMED on f5454b2a), is accepted as a
+// location ping, refused before. The no-place variants (`8c756e20`, `52c8978a`) stay refused. No bit is
+// read differently.

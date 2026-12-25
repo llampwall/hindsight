@@ -590,6 +590,10 @@ func TestReadParticleLookExposureOverride(t *testing.T) {
 			t.Errorf("%08x: override at %d, amount at %d, want 24, 28", shader, c["useExposureOverride"], c["exposureAmount"])
 		}
 	}
+	// LOCAL-CHANGE (fix/shield-depleted-arcs): the plasma program's two flags.
+	if c, _ := ParticleShaderConstants(0x7094f70e); c["plasmaDepthFadeAsPaletteV"] != 196 || c["plasmaDistortRandomOffset"] != 200 {
+		t.Errorf("7094f70e: palette V flag at %d, random offset at %d, want 196, 200", c["plasmaDepthFadeAsPaletteV"], c["plasmaDistortRandomOffset"])
+	}
 	// The heat black/white point, each at its shader's own $Globals offset (libtool shader -head).
 	for shader, at := range map[uint32]int{0x881b405d: 232, 0xd6b89d52: 296, 0x16d89a79: 168} {
 		c, _ := ParticleShaderConstants(shader)

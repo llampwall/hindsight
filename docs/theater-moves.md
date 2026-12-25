@@ -53,7 +53,9 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 
 | move | args | does | verdict | drill |
 | --- | --- | --- | --- | --- |
-| `click` | `<selector \| label words> [--expect <js that reads true after the click>]` | a real left click (CDP mouse press and release) at a control's center, found by CSS selector, else by its aria-label or text | exit 2 no such control (or several match the words), 7 hidden, off screen or covered at its center (names what covers it); with --expect, exit 7 unless the expression reads true within 10 s | match |
+| `click` | `<selector \| label words> [--expect <js that reads true after the click>]` | a real left click (CDP mouse press and release) at a control's center, found by CSS selector, else by its aria-label or visible text (exactly the words first, else the one that holds them) | exit 2 no such control (or several match the words), 7 hidden, off screen or covered at its center (names what covers it); with --expect, exit 7 unless the expression reads true within 10 s | match |
+| `type` | `<selector \| label words> <text>` | types into a text field with real key presses (a click focuses it; what it held is replaced); "" empties it | reads the field's value back: exit 7 unless it is the text within 2 s, or when the field is hidden, covered, read-only or does not take the focus; exit 2 no such text field, or several match | match |
+| `popout` | `on\|off` | puts the picture in its own window (on) or brings it back (off) by a real click on Pop out picture; on, --page output drives that window (shot, eval, key) | on: exit 7 unless the picture is drawn in that window within 10 s, and prints its size; off: exit 7 unless the picture is back and the window gone; exit 2 when the page has no such button (an older build); already so: says it, exit 0 | match |
 | `drawer` | `open\|close` | opens or closes the settings drawer by a real click on its own button, returns when the page reads it so, then prints the freeze records written since the click | reads the drawer region back (exit 7 if it does not land in 10 s, or the button is hidden or covered); prints `freezes --since mark` (a page-paint row with its unwarmed names is the freeze verdict); already in that state: says so, exit 0 | match |
 | `key` | `<key> [--hold <seconds>] [--out <file.jpg>]` | presses and releases a key on the page (real input events) | no proof yet | NO CASE |
 | `eval` | `"<js>"` | evaluates JavaScript on the page and prints its value (wakes the view only when it assigns, or with --wake) | no proof yet | NO CASE |
@@ -68,7 +70,7 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 | `intro` | `<dir> [--mp4 <out.mp4>]` | replays the map intro flythrough and records it | no proof yet | NO CASE |
 | `clip` | `<matchId> <eventId> <outDir> [--seconds 7] [--speed 0.5] [--follow <gamertag>] [--view <1st\|3rd\|...>]` | THE way to look at an event: reaches it, records frames riding its object, writes an mp4 and a sheet | no proof yet | NO CASE |
 | `sheet` | `<dir> <out.jpg> [first] [step]` | a 4x4 contact sheet of recorded frames | no proof yet | NO CASE |
-| `autoexport` | `<matchId> <script name \| script.json> [blur=8] [ss=2] [clean=1] [sound=0] [format=1080p] [out=<name>] [stills=<ms>,...] [--data <dir>] [--stall 300]` | uploads a camera script and renders it through the page's URL export, printing the saved path | no proof yet | NO CASE |
+| `autoexport` | `<matchId> <script name \| script.json> [blur=8] [ss=2] [clean=1] [sound=0] [format=1080p] [out=<name>] [stills=<ms>,...] [--data <dir>] [--stall 300] [--render-stall 150]` | uploads a camera script and renders it through the page's URL export, printing the saved path | no proof yet | NO CASE |
 
 ## state: what the page and the app report about themselves
 
@@ -81,7 +83,7 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 | `loads` | `[n \| <id> [--steps <name>[,name] \| all]]` | the app's own report of every 3D load: phases, steps, late links, CPU, disk, GPU, rebuilds, build id | reads the server's reports: exit 5 no server, 2 no such report or a build without reports; --steps exits 2 naming a step the report does not hold | app |
 | `freezes` | `[n \| <id> \| --since mark]` | the app's own record of every freeze (>= 250 ms) in a film: film time, causes, CPU/GPU around it; --since mark only those after the last mark, with the move that was running | reads the server's records: exit 5 no server, 2 no such record or a build without the recorder; --since mark exits 1 when no mark was ever set | app |
 | `mark` | `[label]` | sets a mark by hand in <data>/logs/mark.json (every driving move writes one as it starts), for freezes --since mark | reads the file back and exits 2 unless the last mark is the one written | none |
-| `console` | `[seconds]` | the page's exceptions and console errors over some seconds, grouped | no proof yet | NO CASE |
+| `console` | `[seconds] [--stack] [--objects]` | the page's exceptions and console errors over some seconds, grouped | no proof yet | NO CASE |
 | `nodes` | `<id> [...]` | the elements behind DOM node ids from a trace: tag, class, size, paint effects | no proof yet | NO CASE |
 
 ## slot: the app itself: open, install, launch, close, priority, builds
@@ -96,6 +98,7 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 | `priority` | `<idle\|below\|normal\|above>` | sets a Windows priority class on the whole tree of the app on the dev port, printing each PID, name and new class | no proof yet | NO CASE |
 | `who` | `[--json]` | every running Hindsight app (hindsight.exe, installation-08.exe): PID, exe, priority, start, CDP and server ports, build commit, the open match, and who holds the app slot (a match's players: `roster`) | reads the live process table (one hidden pwsh call), each app's server and page; exit 2 when the process table cannot be read; 0 apps is a line, not an error | none |
 | `slot` | `[take <lane> [--note <text>] [--steal <reason>] \| give [<lane>]]` | the app slot (<data>/logs/slot.json): who holds the app on the port; take it for a lane, give it back; every driving move checks it | take and give read the file back and exit 2 unless it says what was written; take exits 9 naming the holder while another lane holds it (unless --steal, logged in the history); give exits 9 unless the caller holds it | none |
+| `rig` | `[list \| status]` | the rig target: the rigs the private rigs file names (list), or the targeted rig's state as its control command reports it (status, with --rig); every app move takes --rig <name> or $env:THEATER_RIG | list exits 1 with no rigs file; status exits 2 when the rig's status command fails or names no state; refusals of other moves on a rig exit 11 by name | none |
 | `heavy` | `status \| run [--wait <s>] [--lane <l>] [--no-gpu] -- <command...> \| take [<lane>] [--minutes <n>] [--note <text>] \| give` | the one heavy-job lock of this PC: a load, an export, a recording, a check, a test run or a decode holds it alone, and none starts while CPU, memory or video memory is over its limit | exit 10 with the holder or the measured numbers when it is refused; run exits with the command's own code; status prints who holds it and whether a job may start | none |
 | `watch` | `[status] \| log [<minutes>] [--all] \| wait [--minutes <n>] \| build \| start \| stop \| install \| uninstall` | the hidden watcher of this PC: every 3 s it logs CPU, memory, video memory, who holds the heavy-job lock and which sessions the load belongs to; it names who is over a limit, stops an app's leftover processes, and reports one that has ended but will not go | start and stop read the watcher's own reading back (exit 2 when it does not follow); wait exits 0 on an alert, 4 when its time is up, 2 when nothing is watching | none |
 
@@ -214,7 +217,8 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
                                                       absent (shot <out.jpg> --crop <selector> is the same path)
   node tools/theater.mjs look hud:<element> --out <file.jpg>   the same crop of a first-person HUD element (callout,
                                                       grenades, equipment, nametag, pickup, medals, killband,
-                                                      combo); exit 7 unless the view is 1st on a followed player
+                                                      combo; with the record corner on: weapon, ammo, corner);
+                                                      exit 7 unless the view is 1st on a followed player
 ```
 
 ### goto
@@ -350,6 +354,23 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
   node tools/theater.mjs click "<selector | label words>" [--expect "<js>"]   a real click on any control; refuses a hidden, off-screen or covered one
 ```
 
+### type
+
+```
+  node tools/theater.mjs type "<selector | label words>" "<text>"   type into a text field, found by CSS selector or
+                                                      by its aria-label, placeholder or label; every character is
+                                                      a real key press, so the page's shortcuts are tested too;
+                                                      the text replaces what the field held ("" empties it)
+```
+
+### popout
+
+```
+  node tools/theater.mjs popout on|off     the picture in its own window, or back in the page. While it is out:
+                                                      shot <out.jpg> --page output, eval "<js>" --page output,
+                                                      key Space --page output
+```
+
 ### drawer
 
 ```
@@ -420,9 +441,11 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 ### autoexport
 
 ```
-  node tools/theater.mjs autoexport <matchId> <script name | script.json> [blur=8] [ss=2] [clean=1] [sound=0] [format=1080p] [out=<name>] [stills=<ms>,...] [--data <dir>] [--stall 300]
+  node tools/theater.mjs autoexport <matchId> <script name | script.json> [blur=8] [ss=2] [clean=1] [sound=0] [format=1080p] [out=<name>] [stills=<ms>,...] [--data <dir>] [--stall 300] [--render-stall 150]
                                                       upload a camera script (a .json), render it through the page's URL export
-                                                      (useAutoExport.ts; the match reloads), poll every 3 s, print the saved path
+                                                      (useAutoExport.ts; the match reloads), poll every 3 s, print the saved path;
+                                                      no change for --stall s ends the waiting; no new frame for --render-stall s
+                                                      while it renders also CLOSES the app (the driver hung during a stuck export)
 ```
 
 ### state
@@ -510,7 +533,9 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 ### console
 
 ```
-  node tools/theater.mjs console [seconds]            the page's exceptions and console errors over <seconds>
+  node tools/theater.mjs console [seconds] [--stack] [--objects]   the page's exceptions and console errors over
+                                                      <seconds>; --stack names what logged each error, --objects
+                                                      describes the geometry it logged (counts, vertices not finite)
 ```
 
 ### nodes
@@ -546,6 +571,10 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
                                                       extra renderer at its own priority in between),
                                                       wait for its rebuilds to finish (as `builds`), open
                                                       the match
+  node tools/theater.mjs install --rig <r> --exe <exe> on a rig: copy the exe beside the installed one over
+                                                      ssh, compare hashes, stop with the rig's control
+                                                      command, swap (old one to <exe>~), launch --rig
+  node tools/theater.mjs install --rig <r> <ref>       the same after the rig entry's build command
 ```
 
 ### launch
@@ -618,6 +647,17 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
   warns once when nobody does; the lane comes from --lane or $env:THEATER_LANE.
 ```
 
+### rig
+
+```
+  node tools/theater.mjs rig [list]                   the rigs <data>/theater/rigs.json names (ssh destination, ports, install forms)
+  node tools/theater.mjs rig status --rig <name>      the rig app's state, the entry's show fields and its card, from the rig's control command
+  Any move with --rig <name> (or $env:THEATER_RIG=<name>) drives the app on that rig: one ssh tunnel per
+  command to free local ports, ended with the command; launch and close run the rig's control command
+  (launch reads the card first), install --exe <file> copies a local build over, install <ref> runs the
+  rig entry's build command; a move that assumes this PC exits 11 naming why. Shape: tools/theater/rigs.example.json.
+```
+
 ### heavy
 
 ```
@@ -632,6 +672,8 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
       drives does not count against the video memory; a smaller PC gets smaller ones).
       These moves take it themselves: install, launch, open, reload-with, readycheck, compare, clip, record, autoexport, check, lab, defaults on, an eval that
       loads the page, tools/open-match.mjs, and every other move whose help says heavy.
+      An eval that only goes to a page with no match on it takes no lock and has no floor: location.hash =
+      '<address>', written out, one of #/ #/?storage=1 #/matches. It is refused only while a job uses the app.
       run --no-gpu: the command draws nothing, so video memory an open app holds does not stop it;
       said by itself for check and for node --test, vitest, tsc, go test, go build and go vet.
       Wrap everything else that is heavy by hand: npx vitest, npx tsc, go test, go build, node --test over
@@ -690,7 +732,7 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
                                                       the shown scene, detached trees by name, render targets);
                                                       --diff records a baseline, then prints the growth
   node tools/theater.mjs heap who "<test of x>"      every live object the test accepts (who holds what)
-  node tools/theater.mjs heap free                    lets go of anything earlier heap runs pinned
+  node tools/theater.mjs heap free                    lets go of anything earlier heap runs pinned, collects the page and its draw thread, prints the memory each still holds
   node tools/theater.mjs heap snapshot <out>          a full heap snapshot after a GC (closure scopes included)
 ```
 
@@ -777,11 +819,15 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 ```
 
 Options: --port <cdp port, 9333>, --server <app url, http://127.0.0.1:8177>, --page <main|output>
-(which app window: the main one, or the broadcast output window). --priority <idle|below|normal|above>
+(which app window: the main one, or the picture window `popout on` opens). --priority <idle|below|normal|above>
 (default below): the Windows priority class `install` launches the app's whole tree at; raise it
 (--priority normal or above) for frame-rate measurement work.
 Every match a move opens is opened on the measuring settings (1080p, fov 104, nothing else stored), with
 the player's own saved first and put back at the app's next start or by `defaults off`. --my-settings
 opens it on the player's own settings instead.
+--rig <name> (or $env:THEATER_RIG): drive the app that runs as a service on a rig, named in the
+private <data>/theater/rigs.json (tools/theater/rigs.example.json): one ssh tunnel per command to free
+local ports, ended with the command; launch, close and install run the rig's control command; a move that assumes
+this PC exits 11 naming why (`rig` lists the rigs, rigLib.mjs classifies the moves).
 An id a move starts with (<matchId>) may be its first characters: it is looked up and named, and one
 that names nothing, or several, exits 2 at once.

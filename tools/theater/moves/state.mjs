@@ -24,7 +24,8 @@ import REPORT_MOVES from './reports.mjs'
 export async function readState(ctx, cdp, { readProcs = readProcesses } = {}) {
   const [page, sys, diag] = await Promise.all([cdp.evaluate(STATE_READ_JS), systemOf(ctx.server), diagnosticsOf(ctx.server)])
   let pid = sys.pid
-  if (pid == null) {
+  // A rig's app is not in this PC's process table: its server's PID or none.
+  if (pid == null && !ctx.rig) {
     const read = readProcs()
     pid = read.error ? null : appOnPort(appsOf(read), ctx.port)?.pid ?? null
   }
@@ -138,11 +139,13 @@ export default [
   ...REPORT_MOVES,
   {
     name: "console",
-    args: "[seconds]",
+    args: "[seconds] [--stack] [--objects]",
     does: "the page's exceptions and console errors over some seconds, grouped",
     verdict: null,
     detail: [
-      "  node tools/theater.mjs console [seconds]            the page's exceptions and console errors over <seconds>",
+      "  node tools/theater.mjs console [seconds] [--stack] [--objects]   the page's exceptions and console errors over",
+      "                                                      <seconds>; --stack names what logged each error, --objects",
+      "                                                      describes the geometry it logged (counts, vertices not finite)",
     ],
     drill: null,
     legacy: true,

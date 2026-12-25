@@ -164,10 +164,31 @@ func scanFrameAvecReplis(pay []byte, tMS int, c *LectureDuStatborg) []types.Stat
 		if !ok {
 			continue
 		}
+		// LOCAL-CHANGE (infinite-theater-3d): a record carrying only the slot-to-player entry has no
+		// round header; it is kept with the entry alone (statborg_entree.go).
+		if len(idx) == 1 && idx[0] == StatborgEntreeComp {
+			if e, ok := lireEntree(pay, slot, at, idx); ok {
+				out = append(out, types.StatRecord{TimeMS: tMS, Slot: slot,
+					Comps: map[int]types.StatValue{StatborgEntreeComp: e}})
+			}
+			continue
+		}
 		comps, round, arrete := decodeComponentsAvecArret(pay, at, idx)
+		// LOCAL-CHANGE (infinite-theater-3d): i57 read at its real place, or not at all. A dense
+		// round-start record whose other values the i0-type reading refuses still gives its entry, as
+		// an entry-only record of the round its header names.
+		entree, aEntree := lireEntree(pay, slot, at, idx)
+		delete(comps, StatborgEntreeComp)
 		if len(comps) == 0 || !statCountersInDomain(comps) {
 			abandonnes++
+			if aEntree {
+				out = append(out, types.StatRecord{TimeMS: tMS, Slot: slot, Round: round,
+					Comps: map[int]types.StatValue{StatborgEntreeComp: entree}})
+			}
 			continue
+		}
+		if aEntree {
+			comps[StatborgEntreeComp] = entree
 		}
 		if arrete {
 			arretes++

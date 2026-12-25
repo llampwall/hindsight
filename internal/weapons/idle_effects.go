@@ -246,10 +246,11 @@ type IdleEmitter struct {
 	Tint2OverrideMode int `json:"tint2OverrideMode,omitempty"`
 	// MovementGravity, MovementDrag and MovementRotationalDrag: the physics movement (parameters 0,
 	// 1 and 2; library pmov.go) of the emitter's own inline movement struct (emitter +0x3cc, its
-	// movements at +0x400), else of its movement template (`pmov` at +0x3dc). Each step the game
-	// does v.z -= dt gravity 4.1712594, v *= 1 - dt drag, rotation rate *= 1 - dt rotationalDrag
-	// (infinite-library effects-gaps.md "Particle gravity", CONFIRMED). Absent when the value is a
-	// constant 0 or the emitter has no physics movement.
+	// movements at +0x400), the GPU update's slots 17, 18, 19. Never the movement template's (`pmov`
+	// at +0x3dc): the game does not read it for these (effects-gaps.md "Particle gravity" section 4,
+	// CONFIRMED). Each step the game does v.z -= dt gravity 4.1712594, v *= 1 - dt drag, rotation
+	// rate *= 1 - dt rotationalDrag (CONFIRMED). Absent when the value is a constant 0 or the
+	// emitter's own block lacks it (the slot is then 0).
 	MovementGravity        *himap.FonctionParticule `json:"movementGravity,omitempty"`
 	MovementDrag           *himap.FonctionParticule `json:"movementDrag,omitempty"`
 	MovementRotationalDrag *himap.FonctionParticule `json:"movementRotationalDrag,omitempty"`
@@ -317,17 +318,30 @@ type IdleTexture struct {
 	// Mono: a one-channel format, which the game replicates into R, G, B and A; the PNG holds it as
 	// R=G=B=value, A=255, so the view reads its alpha from R where the shader reads the sample's A.
 	Mono bool `json:"mono,omitempty"`
+	// Swizzle: how the pixel program reads the PNG's channels, by the bitmap's format (shot tracers
+	// only, tracer_look.go); absent: the view's own reading.
+	Swizzle *TextureSwizzle `json:"swizzle,omitempty"`
 }
 
-// effectFilePattern names an effect file of the library: fx-<bitmap>.png, fx-<pmdf>.bin.
-var effectFilePattern = regexp.MustCompile(`^fx-[0-9a-f]{8}\.(png|bin)$`)
+// The library's effect file names. Every writer takes its name from one of these, and the routes serve
+// only what effectFilePattern matches: a new form goes in both, and in TestEffectFile.
+func effectTextureFile(id uint32) string { return fmt.Sprintf("fx-%08x.png", id) }
+
+// effectAlphaTextureFile: an a8_unorm bitmap written as the GPU samples it (alphaOnlyTexture).
+func effectAlphaTextureFile(id uint32) string { return fmt.Sprintf("fx-%08x-a8.png", id) }
+
+// effectModelFile: a particle mesh (pmdf).
+func effectModelFile(id uint32) string { return fmt.Sprintf("fx-%08x.bin", id) }
+
+// effectFilePattern matches those names and nothing else.
+var effectFilePattern = regexp.MustCompile(`^fx-[0-9a-f]{8}(\.bin|(-a8)?\.png)$`)
 
 // libIdleEffects: the idle effects himap reads none of are taken through the Library's readers
 // (the Energy Sword's plasma, 1dc92177 and 308e2e2d). Held back between 527b82e8 and the port of
 // infinite-library ede2f16 (its ribbon drew as a black band turned from the blade): on again.
 const libIdleEffects = true
 
-// EffectFile says whether name is an idle-effect file of the library.
+// EffectFile says whether name is an effect file of the library.
 func EffectFile(name string) bool { return effectFilePattern.MatchString(name) }
 
 // effectTextureSide caps an effect texture's side (the arcs are 512, the palette 448).
@@ -1028,7 +1042,7 @@ func (w effectWriter) render(r himap.RenduParticule) (IdleRender, error) {
 // texture writes the bitmap `id` as fx-<id>.png, its layers stacked top to bottom; mono says its
 // format has one channel (IdleTexture.Mono).
 func (w effectWriter) texture(id uint32) (file string, layers int, mono bool, err error) {
-	file = fmt.Sprintf("fx-%08x.png", id)
+	file = effectTextureFile(id)
 	first, layers, err := w.a.BitmapParticule(id, 0, effectTextureSide)
 	if err != nil {
 		return "", 0, false, fmt.Errorf("bitmap %08x: %w", id, err)
@@ -1063,7 +1077,7 @@ func (w effectWriter) texture(id uint32) (file string, layers int, mono bool, er
 // model writes the particle mesh `id` as fx-<id>.bin: little-endian float32 records of
 // (x, y, z, u, v), GLB axes, three per triangle.
 func (w effectWriter) model(id uint32) (string, error) {
-	file := fmt.Sprintf("fx-%08x.bin", id)
+	file := effectModelFile(id)
 	if w.written[file] {
 		return file, nil
 	}

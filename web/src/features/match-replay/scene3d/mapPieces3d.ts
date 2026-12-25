@@ -22,10 +22,12 @@
  * hidden. That was 60 to 130 more draws a frame on the same fight.
  *
  * What a piece is: a plain mesh that three may already leave out of a view (`frustumCulled`, so no
- * hook of its own is counted on every frame), depth tested, not a moving node, not drawn by cell.
+ * hook of its own is counted on every frame), depth tested, not a moving node, not drawn by cell; and a
+ * patch of a terrain's grass (`clumpPatches3d`), the one instanced mesh that stands still by construction.
  */
 import * as THREE from 'three'
 
+import { isClumpPatch } from './clumpPatches3d'
 import { cullEntries, cullRegistrations, cullUnits, mapCullState, registerCullBatch, unregisterCullBatch, type CullTarget } from './mapCull3d'
 import { geometryCells } from './mapCells3d'
 import { motionNodeOf } from './mapMotion3d'
@@ -46,7 +48,7 @@ class PieceSet implements CullTarget {
   }
 }
 
-/** The prepass and back siblings drawing a batch's own list (`depthPrepass3d.batchedSibling`). */
+/** The prepass and back siblings drawing a batch's own list (`depthPrepass3d.batchedSibling`), and a grass patch's depth. */
 const siblings = new Map<object, Set<THREE.Object3D>>()
 
 /** noteSibling: `sibling` draws what `source` draws; returns its removal. */
@@ -72,7 +74,7 @@ const walls = (m: THREE.Material): boolean => m.depthTest && (m.depthFunc === TH
 /** isPiece: `o` is a map draw of its own that a wall may hide (see the header). */
 export function isPiece(o: THREE.Object3D): o is THREE.Mesh {
   const m = o as THREE.Mesh & { isSkinnedMesh?: boolean; isInstancedMesh?: boolean; isBatchedMesh?: boolean }
-  if (!m.isMesh || m.isSkinnedMesh || m.isInstancedMesh || m.isBatchedMesh || !m.frustumCulled || !m.material) return false
+  if (!m.isMesh || m.isSkinnedMesh || (m.isInstancedMesh && !isClumpPatch(m)) || m.isBatchedMesh || !m.frustumCulled || !m.material) return false
   return m.geometry.getAttribute('position') !== undefined && !geometryCells(m.geometry) && depthTested(m) && motionNodeOf(m) === null
 }
 
@@ -83,8 +85,10 @@ export function cullPieces(root: THREE.Object3D, name: string): () => void {
   const box = new THREE.Box3()
   root.traverseVisible((o) => {
     if (!isPiece(o)) return
-    if (!o.geometry.boundingBox) o.geometry.computeBoundingBox()
-    box.copy(o.geometry.boundingBox as THREE.Box3).applyMatrix4(o.matrixWorld)
+    // A patch of clumps: the box over all of them (three keeps it on the mesh).
+    const own: { boundingBox?: THREE.Box3 | null; computeBoundingBox(): void } = (o as THREE.InstancedMesh).isInstancedMesh ? (o as THREE.InstancedMesh) : o.geometry
+    if (!own.boundingBox) own.computeBoundingBox()
+    box.copy(own.boundingBox as THREE.Box3).applyMatrix4(o.matrixWorld)
     if (box.isEmpty() || ![...box.min, ...box.max].every(Number.isFinite)) return
     pieces.push(o)
     boxes.push(...box.min, ...box.max)
@@ -92,7 +96,7 @@ export function cullPieces(root: THREE.Object3D, name: string): () => void {
   const set = new PieceSet(pieces)
   registerCullBatch(set, name, {
     keys: pieces.map((m) => `piece|${m.uuid}`),
-    triangles: Uint32Array.from(pieces, (m) => Math.floor((m.geometry.index?.count ?? m.geometry.getAttribute('position').count) / 3)),
+    triangles: Uint32Array.from(pieces, (m) => Math.floor((m.geometry.index?.count ?? m.geometry.getAttribute('position').count) / 3) * ((m as THREE.InstancedMesh).isInstancedMesh ? (m as THREE.InstancedMesh).count : 1)),
     boxes: Float32Array.from(boxes),
   })
   return () => unregisterCullBatch(set)
@@ -184,7 +188,11 @@ export function hiddenDraws(): readonly THREE.Object3D[] {
   const visible = cullUnits.visible
   for (const [target, { unitOf }] of cullEntries()) {
     if (target instanceof PieceSet) {
-      for (let i = 0; i < unitOf.length; i++) if (visible[unitOf[i]] === 0) hidden.push(target.pieces[i])
+      for (let i = 0; i < unitOf.length; i++) if (visible[unitOf[i]] === 0) {
+        hidden.push(target.pieces[i])
+        const own = siblings.get(target.pieces[i])
+        if (own) hidden.push(...own)
+      }
       continue
     }
     const batch = target as unknown as THREE.Object3D & { isBatchedMesh?: boolean }

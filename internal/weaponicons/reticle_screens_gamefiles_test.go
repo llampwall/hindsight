@@ -168,3 +168,47 @@ func TestReticleScreensFromGame(t *testing.T) {
 		}
 	}
 }
+
+// TestStalkerChevronsFromGame reads the Stalker Rifle's hip screen 98d726d4: it places the chevron
+// screen bf243f01 four times under the reticle body (`libtool cui 98d726d4`), so the spec holds four
+// chevron containers (#79c57078, #3e2e1dc8, #2e9372a6, #a307d376) at 225, -45, 135 and 45 degrees, each
+// with its own id and its own height bound to the bloom cone. Before format 11 the four shared one id.
+func TestStalkerChevronsFromGame(t *testing.T) {
+	ix := buildIndex("")
+	extract := func(id uint32) ([]byte, error) {
+		ref, ok := pickRef(ix.byID[id])
+		if !ok {
+			return nil, os.ErrNotExist
+		}
+		return ix.extract(ref)
+	}
+	spec, err := reticleSpecOf(0x98d726d4, extract)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const local = "bf243f01:43a1a9e94abed340"
+	rot := map[string]float64{}
+	for _, n := range spec.Nodes {
+		if strings.HasPrefix(n.ID, local) {
+			rot[n.ID] = n.R["prop_rotation_z"]
+		}
+	}
+	want := map[string]float64{local: 225, local + "/2": -45, local + "/3": 135, local + "/4": 45}
+	if len(rot) != 4 {
+		t.Fatalf("chevron containers %v, want %v", rot, want)
+	}
+	for id, r := range want {
+		if got, ok := rot[id]; !ok || got != r {
+			t.Errorf("%s: rotation %v (%v), want %v", id, got, ok, r)
+		}
+	}
+	heights := map[string]bool{}
+	for _, b := range spec.Binds {
+		if strings.HasPrefix(b.Target, local) && b.Prop == "prop_height" && b.Source == "fovadjustedbloom_adjustedconeincanvasunitsx" {
+			heights[b.Target] = true
+		}
+	}
+	if len(heights) != 4 {
+		t.Errorf("bloom-bound chevron heights %v, want all four", heights)
+	}
+}

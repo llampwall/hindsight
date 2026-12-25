@@ -24,13 +24,19 @@ export interface ObserverState {
   byTeam: ReadonlyMap<number, DispositionEntry> | null
   /** The film team the picture calls ally (the followed viewpoint's), null when it has none. */
   allyTeam: number | null
+  /**
+   * The team on the left of the score bar, from the rule's color mode (`leftTeamOf`): the user's own
+   * in friend and enemy colors, the lower team id in observer colors; null without team colors.
+   */
+  leftTeam: number | null
 }
 
-let state: ObserverState = { byTeam: null, allyTeam: null }
+const NONE: ObserverState = { byTeam: null, allyTeam: null, leftTeam: null }
+let state: ObserverState = NONE
 const listeners = new Set<() => void>()
 
 function publish(next: ObserverState): void {
-  if (next.byTeam === state.byTeam && next.allyTeam === state.allyTeam) return
+  if (next.byTeam === state.byTeam && next.allyTeam === state.allyTeam && next.leftTeam === state.leftTeam) return
   state = next
   for (const l of listeners) l()
 }
@@ -43,13 +49,13 @@ function sameTeams(a: ReadonlyMap<number, DispositionEntry> | null, b: ReadonlyM
 }
 
 /**
- * setObserverTeams: each film team's color (film team id to entry), or null to drop them. A map
+ * setObserverTeams: each film team's color (film team id to entry), or null to drop them, and
+ * the team the score bar puts on the left (`leftTeamOf`, the same rule). A map
  * with the same contents is no change: the writer rebuilds it on its own re-renders, and every
  * reader re-rendering on a new map would loop.
  */
-export function setObserverTeams(byTeam: ReadonlyMap<number, DispositionEntry> | null): void {
-  if (sameTeams(byTeam, state.byTeam)) return
-  publish({ ...state, byTeam })
+export function setObserverTeams(byTeam: ReadonlyMap<number, DispositionEntry> | null, leftTeam: number | null = null): void {
+  publish({ ...state, byTeam: sameTeams(byTeam, state.byTeam) ? state.byTeam : byTeam, leftTeam })
 }
 
 /** setObserverAllyTeam: the film team the picture calls ally (null for none, or a campless film). */
@@ -78,7 +84,7 @@ export function useObserverState(): ObserverState {
 export function observerPair(
   ally: DispositionEntry,
   enemy: DispositionEntry,
-  s: ObserverState,
+  s: Pick<ObserverState, 'byTeam' | 'allyTeam'>,
 ): { ally: DispositionEntry; enemy: DispositionEntry } {
   if (!s.byTeam || s.allyTeam === null) return { ally, enemy }
   const mine = s.byTeam.get(s.allyTeam)
@@ -89,5 +95,5 @@ export function observerPair(
 
 /** Test seam: back to no observer state. */
 export function resetObserverStateForTests(): void {
-  state = { byTeam: null, allyTeam: null }
+  state = NONE
 }

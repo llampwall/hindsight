@@ -122,6 +122,9 @@ type RoundIdentity struct {
 	// `byRound` garde son lien de manche entiere pour [RoundIdentity.AtRound]. Nil : aucun siege
 	// recycle.
 	occupations map[int]map[int][]Occupation
+	// entreesNonLiees (LOCAL-CHANGE, infinite-theater-3d): the film's slot entries whose film index
+	// named no seat ([RoundIdentity.FilmEntryMismatches], slotidentity_entries.go).
+	entreesNonLiees int
 }
 
 // roundOfInstant rend la manche qui repond pour un instant : l unique manche sans regarder le temps,

@@ -121,4 +121,7 @@ package replay
 // LOCAL-CHANGE (infinite-theater-3d, ranked-heatwave): 160 -> 161, a picked-up weapon's `family`
 // (pickups[], by the caller's Labels.Keys) names the ranked Heatwave 5ac6cfb2 and the second CQS48
 // Bulldog cc7fe33f; 160 artifacts written before the two names exist beside it with none.
-const SchemaVersion = 161
+// LOCAL-CHANGE (infinite-theater-3d, projectile-links): 161 -> 166.
+// A contested projectile can now name its shot when the film's launch
+// motion excludes the other candidates. Older documents lack those links.
+const SchemaVersion = 166

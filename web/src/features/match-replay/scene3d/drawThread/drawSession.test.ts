@@ -2,7 +2,7 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 
 import { DrawClient } from './drawClient'
-import { drawSession, dropDrawSession } from './drawSession'
+import { CLOSE_AFTER_MS, drawSession, dropDrawSession } from './drawSession'
 import type { FromWorker, ToWorker } from './protocol'
 
 const sent: ToWorker[] = []
@@ -42,6 +42,29 @@ it('keeps one thread and one canvas from match to match, and hears only the show
   expect(host.contains(session.canvas)).toBe(true)
 })
 
+it('closes a left match a moment later, never the one opened after it, and not at all when the page goes first', () => {
+  vi.useFakeTimers()
+  try {
+    const session = drawSession(() => worker as unknown as Worker)
+    const host = document.createElement('div')
+    const closes = () => sent.filter((m) => m.type === 'close').length
+    const a = new DrawClient(host, {}, session)
+    a.open(match)
+    a.close()
+    expect(closes()).toBe(0) // a reload now ends the thread with its match open
+    vi.advanceTimersByTime(CLOSE_AFTER_MS)
+    expect(closes()).toBe(1)
+    const b = new DrawClient(host, {}, session)
+    b.open(match)
+    b.close()
+    const c = new DrawClient(host, {}, session)
+    c.open(match)
+    b.close() // late: the thread already has the next match
+    vi.advanceTimersByTime(CLOSE_AFTER_MS * 2)
+    expect(closes()).toBe(1)
+  } finally { vi.useRealTimers() }
+})
+
 it('plays the labels a closed match took down', () => {
   const session = drawSession(() => worker as unknown as Worker)
   new DrawClient(document.createElement('div'), {}, session)
@@ -50,4 +73,14 @@ it('plays the labels a closed match took down', () => {
   session.match++
   say({ type: 'labels', match: 1, dom: [['kids', 0, []]] })
   expect(session.labels.textContent).toBe('')
+})
+
+it('ends the thread when the page goes away, not when the page is only set aside', () => {
+  worker.terminate.mockClear()
+  drawSession(() => worker as unknown as Worker)
+  const hide = (persisted: boolean) => window.dispatchEvent(Object.assign(new Event('pagehide'), { persisted }))
+  hide(true)
+  expect(worker.terminate).not.toHaveBeenCalled()
+  hide(false)
+  expect(worker.terminate).toHaveBeenCalled()
 })

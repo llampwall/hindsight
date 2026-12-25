@@ -13,7 +13,7 @@
 //   keyEventOf(name)          the CDP key event fields for Tab, Escape, Enter, Space, a letter or digit
 //   createCdp({ port, page, cmd, rest, wakeFlag })   one page connection:
 //     connect()               the app's page on <port> (exit 5 when nothing answers or no page)
-//     outputPage()            the broadcast output window's page, null when none is open
+//     outputPage()            the picture window's page (`isPictureWindow`), null when none is open
 //     send(method, params, timeoutMs)   one CDP call; `{ timeout: true }` when it does not answer
 //     post(method, params)    one CDP call nobody waits for (a screencast frame's ack)
 //     evaluate(expr, timeoutMs)   the expression's value, waking a resting view first when the
@@ -25,8 +25,8 @@
 //     wakes(expr)             the wake rule itself (for a caller that checks it)
 import fs from 'node:fs'
 import path from 'node:path'
-import { ON_THREAD_JS, onThreadLine } from './hooksLib.mjs'
-import { HEAVY_EXIT, loadProblem, loadsPage } from './heavyLib.mjs'
+import { HEAVY_EXIT, loadProblem, loadsPage, loadsQuietPage } from './heavyLib.mjs'
+import { wsUrlAt } from './rigLib.mjs'
 import { buildLacksLayer, lacksLayerLine, LAYERS_SOURCE, mismatches, parseWith, registryLayerNames, resolveWith } from './layersLib.mjs'
 
 export const fail = (code, line) => {
@@ -88,12 +88,24 @@ export async function peekPage(port, expression, timeoutMs = 3000) {
     let sock
     const end = (v) => { clearTimeout(t); try { sock?.close() } catch {} resolve(v) }
     const t = setTimeout(() => end(undefined), timeoutMs)
-    try { sock = new WebSocket(p.webSocketDebuggerUrl) } catch { end(undefined); return }
+    try { sock = new WebSocket(wsUrlAt(p.webSocketDebuggerUrl, port)) } catch { end(undefined); return }
     sock.addEventListener('open', () => sock.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, returnByValue: true } })))
     sock.addEventListener('message', (e) => { try { end(JSON.parse(e.data).result?.result?.value ?? null) } catch { end(undefined) } })
     sock.addEventListener('error', () => end(undefined))
   })
 }
+
+/** The picture in its own window (web/src/screens/pictureWindow.ts): an about:blank popup of the app's page, by its title; "output" on older builds. */
+export const isPictureWindow = (p) => p.type === 'page' && /^(Installation 08|Hindsight) (output|picture)$/.test(p.title ?? '')
+
+/** The page a command drives among the port's: the app's own, or (<want> 'output') the picture window. */
+export function pageOf(pages, want = 'main') {
+  if (want === 'output') return pages.find(isPictureWindow)
+  return pages.find((p) => p.type === 'page' && /^https?:\/\/(127\.0\.0\.1|localhost)[:/]/.test(p.url)) ?? pages.find((p) => p.type === 'page' && !isPictureWindow(p))
+}
+
+/** The window that holds the app's own hooks: the picture window has none, the page that opened it does. */
+export const APP_JS = '(window.opener?.__it3dState ? window.opener : window)'
 
 /** How long a picture may take to be drawn before it is shot as it is. */
 export const PICTURE_WAIT_MS = 10000
@@ -104,8 +116,9 @@ export const PICTURE_WAIT_MS = 10000
  * frames of the page, for the HUD that follows the picture.
  */
 export const PICTURE_JS = `(async () => {
-  window.__it3dWake?.()
-  const drawn = window.__it3dDraw?.settle?.(2)
+  const app = ${APP_JS}
+  app.__it3dWake?.()
+  const drawn = app.__it3dDraw?.settle?.(2)
   if (drawn) await Promise.race([drawn, new Promise((r) => setTimeout(r, ${PICTURE_WAIT_MS}))])
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
 })()`
@@ -127,19 +140,13 @@ export function createCdp({ port = 9333, page = 'main', cmd = '', rest = [], wak
     try {
       pages = await (await fetch(`http://127.0.0.1:${port}/json`, { signal: AbortSignal.timeout(3000) })).json()
     } catch {
-      fail(5, `no app answers CDP on port ${port} (start it with IT3D_DEVTOOLS_PORT=${port}, or its own --devtools-port ${port})`)
+      fail(5, process.env.THEATER_RIG ? `no app answers CDP through the tunnel to rig ${process.env.THEATER_RIG} (local port ${port}); is its app running? node tools/theater.mjs who --rig ${process.env.THEATER_RIG}` : `no app answers CDP on port ${port} (start it with IT3D_DEVTOOLS_PORT=${port}, or its own --devtools-port ${port})`)
     }
     // The app's own page, not another tab it opened (a video export opens edge://downloads first).
-    // The main window by default; `--page output` the broadcast output window (an about:blank popup
-    // of the main page, titled by web/src/screens/broadcastOutput.ts).
-    const want = page
-    // Either product name: the app is being renamed Hindsight (2026-12-05), and older builds stay installed.
-    const isOutput = (p) => p.type === 'page' && /^(Installation 08|Hindsight) output$/.test(p.title)
-    const found = want === 'output'
-      ? pages.find(isOutput)
-      : (pages.find((p) => p.type === 'page' && /^https?:\/\/(127\.0\.0\.1|localhost)[:/]/.test(p.url)) ?? pages.find((p) => p.type === 'page' && !isOutput(p)))
-    if (!found) fail(5, `port ${port} has no page`)
-    ws = new WebSocket(found.webSocketDebuggerUrl)
+    // The main window by default; `--page output` the picture window.
+    const found = pageOf(pages, page)
+    if (!found) fail(5, page === 'output' ? `the picture is not in its own window on port ${port} (popout on puts it there)` : `port ${port} has no page`)
+    ws = new WebSocket(wsUrlAt(found.webSocketDebuggerUrl, port))
     await new Promise((r, j) => {
       ws.addEventListener('open', r)
       ws.addEventListener('error', j)
@@ -152,15 +159,15 @@ export function createCdp({ port = 9333, page = 'main', cmd = '', rest = [], wak
       } else if (m.method && listeners.has(m.method)) listeners.get(m.method)(m.params)
     })
   }
-  // outputPage connects to the broadcast output window's page (a popup titled "Hindsight
-  // output", or "Installation 08 output" on older builds, about:blank, holding the main page's picture), null when none is open. Its `evaluate`
-  // awaits the expression there; `{ timeout: true }` when it does not answer in time.
+  // outputPage connects to the picture window's page (an about:blank popup holding the main page's
+  // picture), null when none is open. Its `evaluate` awaits the expression there;
+  // `{ timeout: true }` when it does not answer in time.
   async function outputPage() {
     let pages = []
     try { pages = await (await fetch(`http://127.0.0.1:${port}/json`, { signal: AbortSignal.timeout(3000) })).json() } catch { return null }
-    const p = pages.find((x) => x.type === 'page' && /output/i.test(x.title ?? '') && !/^https?:/.test(x.url))
+    const p = pageOf(pages, 'output')
     if (!p) return null
-    const sock = new WebSocket(p.webSocketDebuggerUrl)
+    const sock = new WebSocket(wsUrlAt(p.webSocketDebuggerUrl, port))
     try {
       await new Promise((r, j) => { sock.addEventListener('open', r); sock.addEventListener('error', j) })
     } catch { return null }
@@ -168,6 +175,7 @@ export function createCdp({ port = 9333, page = 'main', cmd = '', rest = [], wak
     const waiting = new Map()
     sock.addEventListener('message', (e) => { const m = JSON.parse(e.data); if (m.id != null && waiting.has(m.id)) { waiting.get(m.id)(m); waiting.delete(m.id) } })
     return {
+      close: () => sock.close(),
       evaluate: (expression, timeoutMs) => new Promise((resolve) => {
         const n = ++id
         const t = setTimeout(() => { waiting.delete(n); resolve({ timeout: true }) }, timeoutMs)
@@ -180,12 +188,12 @@ export function createCdp({ port = 9333, page = 'main', cmd = '', rest = [], wak
   function send(method, params = {}, timeoutMs = 10000, sessionId = undefined) {
     // The last guard: a move that loads a page holds the lock before it gets here.
     if (method === 'Page.reload' || method === 'Page.navigate' || (method === 'Runtime.evaluate' && loadsPage(params.expression ?? ''))) {
-      const why = loadProblem(import.meta.dirname)
+      const why = loadProblem(import.meta.dirname, undefined, { quiet: method === 'Runtime.evaluate' && loadsQuietPage(params.expression ?? '') })
       if (why) fail(HEAVY_EXIT, why)
     }
     // A tool's click looks like the player's own to the page, which keeps a setting they change by hand
     // (replayPreferences.ts): told first that this one is not theirs.
-    if (method.startsWith('Input.dispatch')) post('Runtime.evaluate', { expression: 'window.__it3dToolInput = performance.now()' })
+    if (method.startsWith('Input.dispatch')) post('Runtime.evaluate', { expression: `(() => { const app = ${APP_JS}; app.__it3dToolInput = app.performance.now() })()` })
     return new Promise((resolve) => {
       const id = ++nextId
       const t = setTimeout(() => {
@@ -216,7 +224,7 @@ export function createCdp({ port = 9333, page = 'main', cmd = '', rest = [], wak
   async function evaluate(expression, timeoutMs = 10000, sessionId = undefined) {
     // What a tool changes (a seek, a toggle, a uniform) must reach the picture: a resting paused
     // view (Replay3DView's IdleDraw) draws again. Reads leave it resting (`wakes`).
-    if (wakes(expression)) await send('Runtime.evaluate', { expression: 'window.__it3dWake?.()' }, 3000)
+    if (wakes(expression)) await send('Runtime.evaluate', { expression: `${APP_JS}.__it3dWake?.()` }, 3000)
     const m = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, timeoutMs, sessionId)
     if (m.timeout) fail(3, `the page did not answer in ${timeoutMs / 1000} s (busy loading?)`)
     if (m.result?.exceptionDetails) fail(2, `page error: ${m.result.exceptionDetails.exception?.description ?? m.result.exceptionDetails.text}`)
@@ -253,8 +261,6 @@ export async function withLayers({ port = 9333, page = 'main', spec, run, repoRo
   const open = async () => {
     const c = createCdp({ port, page, cmd: 'layer', rest: ['with'] })
     await c.connect()
-    const threaded = onThreadLine('layers', await c.evaluate(ON_THREAD_JS))
-    if (threaded) fail(6, `--with: ${threaded}`)
     if (!(await c.evaluate('typeof window.__it3dLayers === "object"'))) fail(6, '--with: this page has no window.__it3dLayers (no 3D view open, or a build older than the layer registry)')
     return c
   }

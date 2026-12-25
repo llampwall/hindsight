@@ -28,9 +28,10 @@ manifest. Never add one.
    `main` and a new candidate is cut until Jordan says go.
 2. **Docs.** `docs/CHANGELOG.md` gets the version's section and `docs/KNOWN-ISSUES.md` is brought
    up to date, in the same commit range as the release.
-3. **Package the release** from the same commit, with no update channel variables set:
-   `tools\package.ps1 -Version <version> -Installer -OutDir tmp\pkg-<version>`; it writes the zip
-   and `hindsight-setup.exe`, the fixed name the release's download link uses. Check its commit is clean:
+3. **Package the signed release** from the same commit with no update channel variables set.
+   Run `tools\package.ps1 -Version <version> -Installer -Sign -OutDir tmp\pkg-<version>`.
+   This [signs and verifies](#windows-signing) the app, uninstaller and installer. If signing
+   fails, fix the error and rerun with `-Sign` before publishing. Check that the build is clean.
    `hindsight.exe build-id --out <file>` must name the commit without `-dirty` (run it with
    `Start-Process -Wait`: the GUI exe prints nothing to an agent's shell).
 4. **Tag** (after Jordan's go): `git tag v<version>`, `git push origin v<version>`.
@@ -44,18 +45,44 @@ manifest. Never add one.
    The zip stays because it is where the license files of the bundled code ship.
    The notes open with a direct download heading,
    `## [⬇ Download Hindsight <version> (hindsight-setup.exe)](https://github.com/llampwall/hindsight/releases/download/v<version>/hindsight-setup.exe)`,
-   and one line: run the installer to install (per user, no administrator needed), the
-   unsigned-app prompt, and that later versions install from inside the app. Then a `---` line
+   and one line about running the signed installer (per user, no administrator needed)
+   and getting updates from inside the app. Then a `---` line
    and the marker `<!-- app -->` (GitHub hides it):
    the app's update window shows only what follows the marker, so the download link and
    first-install help stay on the page (`web/src/screens/updateNotes.ts`, `inAppNotes`).
-   v0.2.4's notes are the model.
    Marking it the latest release is what publishes the update.
 6. **Check.** `gh api repos/llampwall/hindsight/releases/latest` names the new tag and its
    `hindsight.exe` digest equals the local exe's SHA-256; open an older install and confirm it
    offers the update and installs it.
 7. **Private build.** Every public release is followed, the same day, by the private build: merge
-   `main` into the private branch and cut and publish its build by that branch's own release doc.
+   `main` into the private branch and follow that branch's release doc. Omit `-Sign`.
+
+## Windows signing
+
+Only `-Sign` uses Azure Artifact Signing. Ordinary builds and candidates need no signing
+tools or Azure login. The private update channel has its own separate signature.
+
+On a release machine, set up the following once.
+
+1. Install the Windows SDK with x64 SignTool (10.0.22621 or newer), the x64 .NET 8 runtime
+   and [Azure CLI](https://learn.microsoft.com/en-us/cli/azure/install-azure-cli-windows).
+   The script also recognizes the portable CLI at `%LOCALAPPDATA%\Programs\AzureCLI\bin\az.cmd`.
+2. Extract the full [Microsoft.ArtifactSigning.Client 1.0.146 package](https://www.nuget.org/packages/Microsoft.ArtifactSigning.Client/1.0.146)
+   to `%LOCALAPPDATA%\Hindsight\Signing`. Keep `bin\x64\Azure.CodeSigning.Dlib.dll` and its
+   dependencies together.
+3. In that same `Signing` folder, create `metadata.json` using
+   [Microsoft's SignTool instructions](https://learn.microsoft.com/en-us/azure/artifact-signing/how-to-signing-integrations).
+   Set `Endpoint` to the account's regional URL, `CodeSigningAccountName` to the account name
+   and `CertificateProfileName` to the Public Trust profile. Use `ExcludeCredentials` to leave
+   only `AzureCliCredential` enabled. Keep the settings outside the checkout.
+4. Run `az login` as a user with the **Artifact Signing Certificate Profile Signer** role
+   on that profile. For the portable CLI use `& "$env:LOCALAPPDATA\Programs\AzureCLI\bin\az.cmd" login`.
+   Repeat the login if the session expires. Run `tools\sign.ps1 -Check` to check the local
+   tools, files and CLI sign-in.
+
+Each signed build requests a SHA-256 timestamp and checks the Windows Authenticode
+signature with `signtool verify /pa /tw`. A missing timestamp or failed verification stops
+packaging. `SHA256SUMS.txt` covers the final signed files and zip.
 
 ## Rules
 

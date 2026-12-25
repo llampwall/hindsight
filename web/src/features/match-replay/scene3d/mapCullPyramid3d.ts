@@ -24,7 +24,8 @@
  *    (`occluded`). A box crossing the near plane is written visible. A box wholly behind the camera,
  *    off the (turn-grown) screen rectangle or past the far plane is written hidden: the map batches
  *    run with `perObjectFrustumCulled` off on purpose, so this test is their frustum cull too.
- * 3. THE ANSWER. `readPixels` into our own PIXEL_PACK buffer, unbound at once, plus a fence, polled
+ * 3. THE ANSWER. Drawn into a corner of the canvas and read by another thread (`cullAnswer3d`, the default).
+ *    Where that cannot run: `readPixels` into our own PIXEL_PACK buffer, unbound at once, plus a fence, polled
  *    (never waited) at each next frame; the answer is read when the fence has passed, inside the frame's
  *    step by default or at the frame's start (`land`, the `pyramidLand` knob, `pyramidPace3d`). r170 has
  *    `readRenderTargetPixelsAsync`, but it leaves its pack buffer bound until the answer lands, so any
@@ -54,6 +55,7 @@
 import * as THREE from 'three'
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
 
+import { CullAnswerReader } from './cullAnswer3d'
 import { DEPTH_PREPASS_LAYER, DEPTH_PREPASS_ORDER } from './depthPrepass3d'
 import { cullRegistrations, cullUnits, mapCullState, onAfterMainPass, setLoopReport, unitBounds } from './mapCull3d'
 import { cameraMove, inflation } from './mapCullLoop3d'
@@ -306,6 +308,14 @@ void main() {
   if (nearest > farthest + ${DEPTH_EPS.toExponential()}) gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
 }`
 
+/** The answer onto the canvas (`showAnswer`): the quad cut to the answer's part of it, one texel a pixel. */
+const SHOW_VERTEX = `
+uniform vec2 uPart;
+void main() { gl_Position = vec4((position.xy * 0.5 + 0.5) * uPart * 2.0 - 1.0, 0.0, 1.0); }`
+const SHOW = `
+uniform sampler2D tAnswer;
+void main() { gl_FragColor = vec4(texelFetch(tAnswer, ivec2(gl_FragCoord.xy), 0).rgb, 1.0); }`
+
 function shader(fragmentShader: string, uniforms: Record<string, THREE.IUniform>): THREE.ShaderMaterial {
   const m = new THREE.ShaderMaterial({ vertexShader: QUAD_VERTEX, fragmentShader, uniforms, depthTest: false, depthWrite: false, blending: THREE.NoBlending })
   m.name = 'map-cull-pyramid'
@@ -324,7 +334,8 @@ function depthCopyTarget(w: number, h: number): THREE.WebGLRenderTarget {
 }
 
 interface InFlight {
-  sync: WebGLSync
+  /** The buffer read's fence; null when another thread reads the answer (`cullAnswer3d`). */
+  sync: WebGLSync | null
   frame: number
   epoch: number
   units: number
@@ -341,6 +352,9 @@ export class MapCullPyramid {
   private readonly reduceDepth: THREE.ShaderMaterial
   private readonly reduce2: THREE.ShaderMaterial
   private readonly test: THREE.ShaderMaterial
+  /** The other thread's reader, and the draw that puts the answer on the canvas for it; null without a canvas or that thread. */
+  private readonly reader: CullAnswerReader | null = null
+  private readonly show: THREE.ShaderMaterial | null = null
   private copy: THREE.WebGLRenderTarget
   private levels: THREE.WebGLRenderTarget[]
   private levelCount = 1
@@ -348,7 +362,7 @@ export class MapCullPyramid {
   private boxTexture: THREE.DataTexture
   private readonly pack: WebGLBuffer | null
   private packBytes = 0
-  private answer = new Uint8Array(4)
+  private answer: Uint8Array<ArrayBuffer> = new Uint8Array(4)
   private inFlight: InFlight | null = null
   /** An answer read into `answer`, not applied yet (`fetch` reads, `applyLanded` applies in `frame`). */
   private landed: InFlight | null = null
@@ -412,6 +426,14 @@ export class MapCullPyramid {
     }
     for (let k = 0; k < MAX_LEVELS; k++) testUniforms[`tL${k}`] = { value: this.levels[k].texture }
     this.test = shader(TEST, testUniforms)
+    if (this.gl?.canvas) {
+      const reader = new CullAnswerReader()
+      if (!reader.failed) {
+        this.reader = reader
+        this.show = shader(SHOW, { tAnswer: { value: this.result.texture }, uPart: { value: new THREE.Vector2(1, 1) } })
+        this.show.vertexShader = SHOW_VERTEX
+      }
+    }
 
     const geometry = new THREE.BufferGeometry()
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(9), 3))
@@ -447,7 +469,7 @@ export class MapCullPyramid {
   }
 
   /** withTarget: `draw` into `target`, the renderer's target (face, level) given back after. */
-  private withTarget(target: THREE.WebGLRenderTarget, draw: () => void): void {
+  private withTarget(target: THREE.WebGLRenderTarget | null, draw: () => void): void {
     const r = this.renderer
     const prev = r.getRenderTarget()
     const face = r.getActiveCubeFace()
@@ -473,11 +495,52 @@ export class MapCullPyramid {
     this.quad.material = this.reduce2
     this.withTarget(this.levels[1], () => this.quad.render(this.renderer))
     this.runTest()
+    this.showAnswer()
   }
 
-  /** The three programs (reduce from depth, reduce 2 x 2, test): what `warm` draws (tests). */
+  /** The programs (reduce from depth, reduce 2 x 2, test, and the answer's draw when another thread reads it): what `warm` draws (tests). */
   get programs(): THREE.ShaderMaterial[] {
-    return [this.reduceDepth, this.reduce2, this.test]
+    return [this.reduceDepth, this.reduce2, this.test, ...(this.show ? [this.show] : [])]
+  }
+
+  /**
+   * showAnswer draws the answer texel for pixel into the canvas's bottom left corner, for the other thread's
+   * picture of it. A draw, not a blit: the canvas is multisampled. The frame's last pass covers it.
+   */
+  private showAnswer(): void {
+    const canvas = this.gl?.canvas
+    if (!this.show || !canvas) return
+    this.show.uniforms.uPart.value.set(this.result.width / canvas.width, this.result.height / canvas.height)
+    this.quad.material = this.show
+    const clear = this.renderer.autoClear
+    this.renderer.autoClear = false
+    try {
+      this.withTarget(null, () => this.quad.render(this.renderer))
+    } finally {
+      this.renderer.autoClear = clear
+    }
+  }
+
+  /**
+   * handOff gives this test's answer to the other thread. False when it cannot (the knob asks for a buffer read,
+   * the pacing experiment runs, the thread broke, a canvas smaller than the answer): the buffer is read instead.
+   */
+  private handOff(): boolean {
+    const canvas = this.gl?.canvas
+    if (!this.reader || this.reader.failed || !canvas || pyramidLandNow() !== 'thread' || pyramidPaceNow() !== 'off') return false
+    const { width, height } = this.result
+    if (canvas.width < width || canvas.height < height) return false
+    this.showAnswer()
+    const flight: InFlight = { sync: null, frame: this.frameNo, epoch: this.epoch, units: this.units, passed: true }
+    this.inFlight = flight
+    this.reader.read(canvas, width, height, (bytes) => {
+      if (this.inFlight !== flight) return
+      this.inFlight = null
+      if (!bytes || bytes.length !== this.answer.length) return
+      this.answer = bytes
+      this.landed = flight
+    })
+    return true
   }
 
   private runPyramid(): void {
@@ -534,7 +597,7 @@ export class MapCullPyramid {
 
   /** mayStartTest: no answer in flight, a pack buffer, and `pyramidEvery` frames since the last test. */
   private mayStartTest(): boolean {
-    return !this.inFlight && !!this.pack && this.frameNo - this.lastTestFrame >= pyramidEveryNow()
+    return !this.inFlight && !this.landed && !!this.pack && this.frameNo - this.lastTestFrame >= pyramidEveryNow()
   }
 
   /** blit: the hook's turn in the scene pass, right after the prepass: its depth into ours. */
@@ -583,6 +646,12 @@ export class MapCullPyramid {
     this.runPyramid()
     this.runTest()
     const t1 = performance.now()
+    this.tests++
+    this.pyramidMs += t1 - t0
+    if (this.handOff()) {
+      this.issueMs += performance.now() - t1
+      return
+    }
     this.withTarget(this.result, () => {
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pack)
       gl.readPixels(0, 0, this.result.width, this.result.height, gl.RGBA, gl.UNSIGNED_BYTE, 0)
@@ -591,8 +660,6 @@ export class MapCullPyramid {
     const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
     gl.flush()
     if (sync) this.inFlight = { sync, frame: this.frameNo, epoch: this.epoch, units: this.units, passed: false }
-    this.tests++
-    this.pyramidMs += t1 - t0
     this.issueMs += performance.now() - t1
   }
 
@@ -600,11 +667,11 @@ export class MapCullPyramid {
    * land: the frame's start (`ReplayScene3d.render`, beside `landShieldReadbacks`), before any of this frame's GL
    * work is queued (the frame before's may still be). With `pyramidLand` 'start' or 'latch' the answer in flight is
    * polled and read here instead of inside `frame` (`getBufferSubData` answers only after every command queued before it); `frame` applies it.
-   * 'latch' is the default; 'mid': nothing here.
+   * 'thread' (the default) reads here, as 'latch' does, only an answer the other thread did not take; 'mid': nothing here.
    */
   land(): void {
     const mode = pyramidLandNow()
-    if (mode !== 'mid') this.fetch(pyramidPaceNow(), mode === 'latch')
+    if (mode !== 'mid') this.fetch(pyramidPaceNow(), mode === 'latch' || mode === 'thread')
   }
 
   /**
@@ -614,8 +681,8 @@ export class MapCullPyramid {
   private fetch(pace: PyramidPace, latch: boolean): void {
     const gl = this.gl
     const f = this.inFlight
-    if (!gl || !f || !this.pack || this.landed) return
-    if (!f.passed) {
+    if (!gl || !f || !this.pack || this.landed || (f.passed && !f.sync)) return
+    if (!f.passed && f.sync) {
       const t0 = performance.now()
       const status = gl.clientWaitSync(f.sync, 0, 0)
       const polled = performance.now()
@@ -786,7 +853,9 @@ export class MapCullPyramid {
     this.offAfterPass()
     setLoopReport(null)
     const gl = this.gl
-    if (gl && this.inFlight && !this.inFlight.passed) gl.deleteSync(this.inFlight.sync)
+    if (gl && this.inFlight?.sync && !this.inFlight.passed) gl.deleteSync(this.inFlight.sync)
+    this.reader?.dispose()
+    this.show?.dispose()
     this.inFlight = null
     this.landed = null
     if (gl && this.pack) gl.deleteBuffer(this.pack)

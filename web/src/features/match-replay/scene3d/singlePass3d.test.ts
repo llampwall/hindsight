@@ -19,6 +19,17 @@ describe('sweepSinglePass', () => {
     sweepSinglePass(root, false)
     expect(both.forceSinglePass).toBe(false)
   })
+
+  it('leaves a still root alone after a few sweeps, until the switch moves', () => {
+    const map = new THREE.Group(), scene = new THREE.Group().add(map)
+    const late = new THREE.MeshBasicMaterial({ transparent: true, side: THREE.DoubleSide })
+    map.add(new THREE.Mesh(new THREE.BufferGeometry(), late))
+    for (let i = 0; i < 5; i++) expect(sweepSinglePass(scene, true, [map])).toBe(1)
+    expect(sweepSinglePass(scene, true, [map])).toBe(0)
+    expect(sweepSinglePass(scene, false, [map])).toBe(1)
+    expect(late.forceSinglePass).toBe(false)
+    sweepSinglePass(scene, true, [map])
+  })
 })
 
 describe('applySinglePass', () => {

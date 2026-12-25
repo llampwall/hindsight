@@ -20,12 +20,20 @@
  * flares), is transparent (the decal, camo and shell materials, sorted apart), or shares a single
  * material (the map's back faces, whose relative order three's ties keep inside one program).
  *
+ * Two surfaces of the map in the same place do exist (Streets: a cabinet drawn grey by the merged map and
+ * dark by a surface of its own), and there the last one drawn shows. So a merged material whose rows have a
+ * rare feature (layeredArrays3d's RowFeature) sorts at the program of the rows without and right after the
+ * material it was split from (`MERGED_ORDER`): with its own program's later place the cabinet turned grey
+ * (2026-12-24).
+ *
  * The comparators are pure: they read only the render item's fields and the program key function
  * handed to `programGroupSort`, so `opaqueSort3d.test.ts` tests them with plain objects.
  * `rendererProgramKey` is the live key: the id of the program three last used for the material
  * (`renderer.properties.get(material).currentProgram`), or, for a material with none yet, its
  * custom program cache key or type, so it still groups until its first draw.
  */
+import { withoutFeatures } from './layeredArrays3d'
+
 
 /** The render item fields the opaque sorts read (three's `WebGLRenderList` render items). */
 export interface OpaqueSortItem {
@@ -42,7 +50,12 @@ export interface OpaqueSortMaterial {
   id: number
   type: string
   customProgramCacheKey?: () => string
+  userData?: Record<string, unknown>
 }
+
+/** `userData`: a merged map material's place among them, copied with it (layeredMerge3d's assignMaterials). */
+export const MERGED_ORDER = 'mergedOrder'
+const mergedOrder = (material: OpaqueSortMaterial): number | undefined => material.userData?.[MERGED_ORDER] as number | undefined
 
 /**
  * painterSortStable: three r170's own opaque order, copied: groupOrder, renderOrder, material.id, z,
@@ -54,6 +67,12 @@ export function painterSortStable(a: OpaqueSortItem, b: OpaqueSortItem): number 
   if (a.material.id !== b.material.id) return a.material.id - b.material.id
   if (a.z !== b.z) return a.z - b.z
   return a.id - b.id
+}
+
+/** What the sort reads of three's program. */
+export interface SortProgram {
+  id?: number
+  cacheKey?: string
 }
 
 /** The program key of a material: what the grouped sort puts between renderOrder and material.id. */
@@ -71,6 +90,11 @@ export function programGroupSort(programKey: OpaqueProgramKey): (a: OpaqueSortIt
     const ka = programKey(a.material)
     const kb = programKey(b.material)
     if (ka !== kb) return ka < kb ? -1 : 1
+    if (a.material !== b.material) {
+      const ma = mergedOrder(a.material)
+      const mb = mergedOrder(b.material)
+      if (ma !== undefined && mb !== undefined && ma !== mb) return ma - mb
+    }
     if (a.material.id !== b.material.id) return a.material.id - b.material.id
     if (a.z !== b.z) return a.z - b.z
     return a.id - b.id
@@ -82,11 +106,24 @@ export function programGroupSort(programKey: OpaqueProgramKey): (a: OpaqueSortIt
  * last used for the material. A material with none yet (never drawn since the renderer was made)
  * keys by its custom program cache key, or its type, so it still groups with its own kind.
  */
-export function rendererProgramKey(properties: { get(object: unknown): unknown }): OpaqueProgramKey {
+export function rendererProgramKey(properties: { get(object: unknown): unknown }, programs: () => readonly SortProgram[] | null | undefined = () => null): OpaqueProgramKey {
+  const places = new WeakMap<SortProgram, { place: number; seen: number }>()
+  /** Where a program sorts: its id, or the id of the one it was split from. */
+  const placeOf = (program: SortProgram, id: number): number => {
+    const known = places.get(program)
+    const list = programs() ?? []
+    if (known && (known.seen < 0 || known.seen === list.length)) return known.place
+    const from = withoutFeatures(program.cacheKey ?? '')
+    const origin = from === null ? undefined : list.find((p) => p.cacheKey === from)?.id
+    const place = origin ?? id
+    // Settled, unless its origin is not compiled yet: looked for again once the renderer has another program.
+    places.set(program, { place, seen: from === null || origin !== undefined ? -1 : list.length })
+    return place
+  }
   return (material) => {
-    const props = properties.get(material) as { currentProgram?: { id?: number } } | undefined | null
-    const id = props?.currentProgram?.id
-    if (typeof id === 'number') return id
+    const props = properties.get(material) as { currentProgram?: SortProgram } | undefined | null
+    const program = props?.currentProgram
+    if (program && typeof program.id === 'number') return placeOf(program, program.id)
     try {
       return material.customProgramCacheKey?.() ?? material.type
     } catch {

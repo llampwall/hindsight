@@ -19,7 +19,8 @@ import * as THREE from 'three'
 
 import { meterGlowOf } from './emitterMeter3d'
 import { meshReflectionProbe } from './gameReflections3d'
-import { IMAGE_LIBEREE, LayeredAtlas, mergedCutDepth, mergedMaterial } from './layeredArrays3d'
+import { MERGED_ORDER } from './opaqueSort3d'
+import { IMAGE_LIBEREE, LayeredAtlas, mergedCutDepth, mergedMaterial, ROW_FEATURES, type RowFeature } from './layeredArrays3d'
 import { DETAIL_LAYER, familyOf, layeredComposition, layerUvSelectors, ownProgram, usesMaskSet, UV_NAMES, type ControlUV2Info, type LayeredComposition, type MacroControlInfo, type WetInfo } from './layeredMaterial'
 import {
   CLIP_TEXEL, COH_SLOT, CTL_UV2_SLOT, GLOW_TEXEL, MACRO_CTL_SLOT, MASK_SLOT, METER_GLOW_TEXEL, ROW_TEXELS, SLOT_COUNT, WEBGL2_LIMITS, WET_HEIGHT_SLOT, WET_MASK_SLOT, WET_NORMAL_SLOT, assignVertexRows, colorSlot, controlSlot, foldMaskSets, normalSlot, packRow, planArrays, roleArrays,
@@ -266,6 +267,12 @@ function applyVertexRows(members: readonly Member[], rowOf: readonly number[], a
   return duplicated
 }
 
+/** featuresOf: the rare layer features a composition's row draws with (layeredArrays3d's RowFeature). */
+export function featuresOf(c: LayeredComposition): RowFeature[] {
+  const has: Record<RowFeature, boolean> = { forge: c.info.etirementObjet === true, wet: c.info.mouille !== undefined, crossControl: c.layers[0]?.controleUV2 !== undefined }
+  return ROW_FEATURES.filter((f) => has[f])
+}
+
 /**
  * assignMaterials sets on each surface the merged material for its drawn face and its
  * coordinate sets. A composition with no mask takes its neighbors' mask set (same buffer, same
@@ -283,6 +290,12 @@ function assignMaterials(members: readonly Member[], rows: readonly Row[], atlas
     fold.set(position, foldMaskSets(members.filter((o) => o.mesh.geometry.getAttribute('position') === position).map(setsOf)))
   }
   const materials = new Map<string, THREE.MeshStandardMaterial>()
+  /** The materials' order of appearance without their features: one with features sorts beside the one without (MERGED_ORDER). */
+  const orders = new Map<string, number>()
+  // The rows with a rare feature draw with one program that carries every feature they use between
+  // them, all the others with one that carries none (RowFeature).
+  const rare = new Set(members.flatMap((m) => featuresOf(rows[m.row].composition)))
+  const shared = ROW_FEATURES.filter((f) => rare.has(f))
   let depth: THREE.MeshDepthMaterial | undefined
   for (const m of members) {
     const g = m.mesh.geometry
@@ -300,9 +313,15 @@ function assignMaterials(members: readonly Member[], rows: readonly Row[], atlas
     // merged material is never shared with a surface whose geometry carries no normals.
     const cut = rows[m.row].clip !== undefined
     const faceted = m.classic.flatShading ? 'f' : 's'
-    const key = `${m.classic.side}|${layer}|${mask ?? '-'}|${faceted}|${cut ? 'cut' : ''}`
+    const features = featuresOf(rows[m.row].composition).length > 0 ? shared : []
+    const plain = `${m.classic.side}|${layer}|${mask ?? '-'}|${faceted}|${cut ? 'cut' : ''}`
+    const key = `${plain}|${features.join('.')}`
+    if (!orders.has(plain)) orders.set(plain, orders.size)
     let material = materials.get(key)
-    if (!material) materials.set(key, (material = mergedMaterial(m.classic, atlas, cut)))
+    if (!material) {
+      materials.set(key, (material = mergedMaterial(m.classic, atlas, cut, features)))
+      material.userData[MERGED_ORDER] = orders.get(plain)! + (features.length > 0 ? 0.5 : 0)
+    }
     m.mesh.material = material
     // In place of the classic material's (`layeredCutDepth`), whose maps the arrays now hold.
     if (cut) m.mesh.customDepthMaterial = (depth ??= mergedCutDepth(atlas))

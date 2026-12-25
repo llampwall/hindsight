@@ -56,10 +56,9 @@ anywhere.
    this is the only download. If you ran a downloaded `hindsight.exe` before 0.2.10, the
    installed app uses the same matches and sign-in, and the old file can be deleted.
 
-   The app is not code-signed, so the first time Windows shows **"Windows protected your PC"**.
-   Click **More info**, then **Run anyway**. That is the normal prompt for unsigned software.
-   (If Windows instead says it found a threat and removed the file, that is a different problem:
-   please report it rather than work around it.)
+   Windows SmartScreen may still show **"Windows protected your PC"** for a new download.
+   [Check the download](#checking-a-download) before running it. If Windows reports a threat,
+   keep the file blocked and please report it.
 
    Or from a terminal, if you have Node 18 or later: `npx hindsight-app`. It downloads the same
    `hindsight-setup.exe` from the latest release, checks its SHA-256 against the release's,
@@ -93,6 +92,10 @@ the app's menu.
 
 ### Checking a download
 
+For a signed release, right-click `hindsight-setup.exe`, open **Properties > Digital Signatures**,
+select the signature and click **Details**. Windows should say the digital signature is OK.
+Older unsigned builds have no Digital Signatures tab.
+
 Each file on the [release page](https://github.com/llampwall/hindsight/releases/latest) shows its
 SHA-256. To confirm your copy is the one that was published, hash it and compare:
 
@@ -110,8 +113,10 @@ same list is under **Keyboard shortcuts** at the bottom of the viewer's settings
 
 | Key | Does |
 |---|---|
-| Space or K | Play / pause |
-| Left / Right, or J / L | Back / forward 10 seconds |
+| Space | Play / pause |
+| J / L | Rewind / fast-forward: each press goes faster, 1x, 2x, 4x, 8x, 16x; the other key slows it down |
+| K | Stop, or play when stopped |
+| Left / Right | Back / forward 10 seconds |
 | `,` / `.` | Previous / next frame |
 | `[` / `]` | Previous / next kill, death or medal of the selected player |
 | 1 / 2 / 3 / 4 | First person / third person / free / orbit camera |

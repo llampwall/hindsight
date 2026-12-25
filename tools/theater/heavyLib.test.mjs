@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { giveLock, HEAVY_MOVES, holderIn, holderPhrase, inBoth, laneName, leftoversIn, LIMITS, limitsFor, mayForce, onRig, overLimits, readLock, stopScript, takeLock, testProblem, under } from './heavyLib.mjs'
+import { appMemory, giveLock, HEAVY_MOVES, holderIn, holderPhrase, inBoth, laneName, leftoversIn, LIMITS, limitsFor, mayForce, onRig, overLimits, readLock, stopScript, takeLock, testProblem, under } from './heavyLib.mjs'
 import { cmdLine, drawsNothing, parseRun } from './moves/heavyMove.mjs'
 import { findMove } from './registry.mjs'
 
@@ -16,7 +16,8 @@ const wv = (pid, ppid, start, more = {}) => ({ pid, ppid, start, name: 'msedgewe
 test('overLimits: each limit refuses with its number, and a calm PC passes', () => {
   assert.deepEqual(overLimits(calm), [])
   assert.match(overLimits({ ...calm, cpuPct: 94 })[0], /CPU 94% is over 50%/)
-  assert.match(overLimits({ ...calm, memFreeGB: 12 })[0], /12\.0 GB memory free is under 20 GB/)
+  assert.match(overLimits({ ...calm, memFreeGB: 12 })[0], /12\.0 GB memory free is under 20 GB$/)
+  assert.match(overLimits({ ...calm, memFreeGB: 19.1, appMemGB: 10.1 })[0], /19\.1 GB memory free is under 20 GB, and the open app holds about 10\.1 GB$/)
   assert.match(overLimits({ ...calm, videoFreeGB: 3 })[0], /3\.0 GB video memory free is under 8 GB/)
 })
 
@@ -24,6 +25,13 @@ test('the video memory of the app the job drives does not count; an unreadable c
   assert.deepEqual(overLimits({ ...calm, videoFreeGB: 3, appVideoGB: 7 }), [])
   assert.match(overLimits({ ...calm, videoFreeGB: null })[0], /did not answer/)
   assert.deepEqual(overLimits({ ...calm, videoFreeGB: null, videoTotalGB: null }), [])
+})
+
+test('appMemory: every open copy of the app with its processes, and nothing else', () => {
+  const GB = 1024 ** 3
+  const procs = [{ pid: 1, ppid: 0, start: 1, name: 'hindsight.exe', mem: GB }, wv(2, 1, 2, { mem: GB }), wv(3, 2, 3, { mem: 9 * GB }), { pid: 4, ppid: 0, start: 1, name: 'chrome.exe', mem: 4 * GB }]
+  assert.equal(appMemory(procs), 11)
+  assert.equal(appMemory(procs.slice(1)), 0)
 })
 
 test('a process that has ended but is still there refuses every heavy job', () => {

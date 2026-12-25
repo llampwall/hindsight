@@ -18,6 +18,7 @@ import { hudOpacityContext, quadBoostFilter } from '../model/hudOpacity'
 import { readFeedBackground } from '../settings/useReplay3dFeedBackground'
 import { currentGameFov } from '../settings/useReplay3dFov'
 import { readUiBloom } from '../settings/useReplay3dUiBloom'
+import { getObserverState } from '../settings/observerColors'
 import { AMMO_SHADOW_INK, cuiInk, WEAPON_BODY_INK, WEAPON_FILL_INK } from '../ui/hudColors'
 import { SHIELD_CHASE_INK, SHIELD_CHASE_URL, SHIELD_QUAD_URL, shieldFlash } from '../model/shieldHud'
 import { shieldBloomIntensity } from '../model/shieldBloom'
@@ -235,7 +236,7 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
     // corner about 15% larger than a view taller than 1090 CSS px, where the live em stops at 39 px.
     const size = exportHudEm(h, options.liveViewHeight)
     const ath = readHud(source, frame, locale)
-    const score = readScoreHud(source, frame)
+    const score = readScoreHud(source, frame, getObserverState().leftTeam)
     // The shield-break flood is in the 3D frame already (the scene's post chain, `shieldFlood`).
     ctx.save()
     ctx.fillStyle = white
@@ -311,7 +312,7 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
         const quadBitmap = images.get(SHIELD_QUAD_URL)
         if (quadBitmap) {
           // THE GAME'S SHIELD SCREEN, the same paint as the live HUD's `ShieldScreen3d`
-          // (`paintShieldScreen`, bent by `HUD_WARP_SHIELD`, its light by `paintShieldLight`),
+          // (`paintShieldScreen`, bent by its served warp, its light by `paintShieldLight`),
           // composited into the frame as the 3D view's HUD pass composites it (`exportShieldScreen`).
           const stateAgeMs = frameToMs(frame, doc) - frameToMs(ath.shieldState.since, doc)
           exportShieldScreen(ctx, { w, h }, {
@@ -412,7 +413,7 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
     // The hip reticle, over the rest (the ADS overlay was painted first, under everything).
     if (aim && ath) {
       const onEnemy = !!ath.weaponId && !!options.redReticle?.(frame, source.allegiance, { weaponId: ath.weaponId, zoomLevel: aim.zoom.level })
-      const game = aim.reticleShown ? gameReticleAt(ath.label?.key, ath.hitTick, ath.killMark, onEnemy ? inkArgb(resolveToken('team-enemy')) : undefined, exportReticleOutline(), aim.sprint, aim.bloom, aim.alt, aim.vfovRad, aim.coneZoom, aim.charge) : null
+      const game = aim.reticleShown ? gameReticleAt(ath.label?.key, ath.hitTick, ath.killMark, onEnemy ? inkArgb(resolveToken('team-enemy')) : undefined, exportReticleOutline(), aim.sprint, aim.bloom, aim.alt, aim.vfovRad, aim.coneZoom, { canShoot: aim.canShoot, drawn: aim.drawn, charge: aim.charge }) : null
       // The weapon's own hip screen is the only hip reticle (a weapon whose data names none: the
       // template's hit tick and kill marker alone).
       if (game) paintReticleScreen(ctx, game.prims, w / 2, h / 2, gameReticleScale(h), reticleImage)
@@ -757,7 +758,7 @@ export async function createExportHud(doc: ReplayDocumentReady, xuid: string, ki
           // enemy color and the place in white (`pingFeedText`).
           const { ping, opacity } = r.ping
           ctx.globalAlpha = opacity
-          const text = pingFeedText(ping.enemy, locationNameOf(options.callouts ?? null, ping.location))
+          const text = pingFeedText(ping.enemies, locationNameOf(options.callouts ?? null, ping.location))
           const pinger = displayPlayerName(ping.xuid ? names.get(ping.xuid) ?? null : null, ping.xuid ?? '')
           let x = textLeft
           ctx.fillStyle = ally; say(pinger, x, y); x += ctx.measureText(pinger).width + gap

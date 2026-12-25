@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { useEffect, useRef, useState } from 'react'
 import { resolveToken } from '@/lib/accessibility/resolveToken'
-import { HUD_WARP_MODE, warpCanvasToView } from '../model/hudWarp'
+import { HUD_WARP_MODE_NAME, onServedHudWarps, servedHudWarp, warpCanvasToView } from '../model/hudWarp'
 import { teamEmblemUrl } from '../model/teamEmblem'
 import { tintedIconCanvas } from '../layers/replayDraw'
 import { ensureHudFonts } from './hudFonts'
@@ -164,6 +164,9 @@ export function paintScoreObjectivesScreen(
   warp: (ctx: CanvasRenderingContext2D, src: HTMLCanvasElement, at: { x: number; y: number; w: number; h: number }, mode: HudWarp, vw: number, vh: number, dpr: number) => void = paintWarped,
 ): void {
   if (icons.length === 0) return
+  // No served warp yet (the HUD set's file has not arrived, or predates it): not drawn.
+  const mode = servedHudWarp(HUD_WARP_MODE_NAME, vw, vh)
+  if (!mode) return
   const k = Math.max(0.5, canvasUnitPx(vh, dpr))
   const at = scoreObjectivesRegion(SCORE_OBJECTIVE_PITCH, SCORE_OBJECTIVE_LIFT, Math.max(SCORE_OBJECTIVE_SIZE, ZONE_ICON_CANVAS / 2))
   const o = document.createElement('canvas')
@@ -171,15 +174,15 @@ export function paintScoreObjectivesScreen(
   const g = o.getContext('2d', CPU_2D)
   if (!g) return
   paintScoreObjectives(g, icons, SCORE_OBJECTIVE_LIFT, at, o.width / at.w)
-  warp(ctx, o, at, HUD_WARP_MODE, vw, vh, dpr)
+  warp(ctx, o, at, mode, vw, vh, dpr)
 }
 
 /** The score read of a frame, as far as the bar needs it (`readScoreHud`). */
 interface ScoreRead { allyOnLeft: boolean; ally: { teamId: number; score: number; fill: number }; enemy: { teamId: number; score: number; fill: number } }
 /**
- * scoreBarSides: the bar's two sides from the frame's score read. The game arranges the bars by
- * team id, not by allegiance: the left side carries `towardCenter`, and the color (`team`) stays
- * that of each team's own allegiance.
+ * scoreBarSides: the bar's two sides from the frame's score read, arranged as the read says
+ * (`allyOnLeft`: the team color rule, `readScoreHud`). The left side carries `towardCenter`, and
+ * the color (`team`) stays that of each team's own allegiance.
  */
 export function scoreBarSides(score: ScoreRead | null | undefined): { left: ScoreBarSide | null; right: ScoreBarSide | null } {
   if (!score) return { left: null, right: null }
@@ -214,6 +217,9 @@ export function paintScoreBarScreen(
   dpr: number,
   warp: (ctx: CanvasRenderingContext2D, src: HTMLCanvasElement, at: { x: number; y: number; w: number; h: number }, mode: HudWarp, vw: number, vh: number, dpr: number) => void = paintWarped,
 ): { x: number; y: number; w: number; h: number } | null {
+  // No served warp yet (the HUD set's file has not arrived, or predates it): not drawn.
+  const mode = servedHudWarp(HUD_WARP_MODE_NAME, vw, vh)
+  if (!mode) return null
   const region = scoreBarRegion()
   const k = Math.max(0.5, canvasUnitPx(vh, dpr))
   const flat = document.createElement('canvas')
@@ -221,13 +227,13 @@ export function paintScoreBarScreen(
   const f = flat.getContext('2d', CPU_2D)
   if (!f) return null
   paintScoreBar(f, left, right, clock, region, flat.width / region.w)
-  warp(ctx, flat, region, HUD_WARP_MODE, vw, vh, dpr)
+  warp(ctx, flat, region, mode, vw, vh, dpr)
   return region
 }
 /**
  * ScoreBar3d — the score and clock, bottom center, as the game's team score bar screen draws
  * them (`scoreBarPaint`, cusc 7342a592 / 21a7dab4): painted flat on the HUD canvas, then bent
- * through the mode screens' HUD warp (`HUD_WARP_MODE`) onto a canvas over the whole view. The
+ * through the mode screens' HUD warp (`HUD_WARP_MODE_NAME`, served) onto a canvas over the whole view. The
  * game's Text Size is 0 (its default; the setting's other sizes widen the clock's gap). A box over
  * the bar's warped extent carries `data-map-inset` (the 2D view's map fits above it) and the clock
  * as text for screen readers.
@@ -241,6 +247,8 @@ export function ScoreBar3d({ left, right, clock, label, clockLabel, objectives =
   const [tick, setTick] = useState(0)
   const repaint = () => setTick((n) => n + 1)
   const paintedKey = useRef('')
+  // The served warps arriving (or a rebuilt HUD set replacing them) repaint the bar.
+  useEffect(() => onServedHudWarps(repaint), [])
   useEffect(() => { let live = true; void ensureHudFonts().then(() => { if (live) repaint() }); return () => { live = false } }, [])
   // The objective icons' style, fetched once the bar has icons to show.
   const wantsObjectives = objectives.length > 0
@@ -281,8 +289,10 @@ export function ScoreBar3d({ left, right, clock, label, clockLabel, objectives =
     paintScoreObjectivesScreen(ctx, icons, vw, vh, dpr)
 
     // The bar's warped extent, for the 2D view's inset.
+    const mode = servedHudWarp(HUD_WARP_MODE_NAME, vw, vh)
+    if (!mode) return
     const corners = [[region.x, region.y + 30], [region.x + region.w, region.y + 30], [region.x, region.y + region.h - 30], [region.x + region.w, region.y + region.h - 30], [1920, region.y + region.h - 30]]
-      .map(([x, y]) => warpCanvasToView(HUD_WARP_MODE, x, y, vw, vh))
+      .map(([x, y]) => warpCanvasToView(mode, x, y, vw, vh))
     const xs = corners.map((c) => c[0]), ys = corners.map((c) => c[1])
     const next = { left: Math.min(...xs), top: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) }
     if (!inset || Math.abs(inset.left - next.left) > 0.5 || Math.abs(inset.top - next.top) > 0.5 || Math.abs(inset.width - next.width) > 0.5 || Math.abs(inset.height - next.height) > 0.5) setInset(next)

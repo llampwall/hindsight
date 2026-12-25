@@ -2,7 +2,7 @@
 /**
  * scoreBarPaint.ts — the team modes' score bar (`cusc 7342a592`, two `scorebaritem` 21a7dab4)
  * painted flat on the HUD canvas, in canvas units, to be bent through the mode screens' HUD warp
- * (`HUD_WARP_MODE`, `hudWarpPaint`).
+ * (`HUD_WARP_MODE_NAME`, served; `hudWarpPaint`).
  *
  * LAYOUT (CONFIRMED from the screens, the CUI layout rules of `model/reticleScreens`: alignment -1
  * stretches, else start + margin + align x (room - size)):

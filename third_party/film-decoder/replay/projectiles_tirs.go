@@ -24,7 +24,7 @@ const (
 // lierLesProjectilesAuxTirs pose les liens sur le document en construction et en publie le
 // compte dans la couverture des projectiles (absente, donc rien à compter, sans piste).
 func (a *assemblage) lierLesProjectilesAuxTirs() {
-	linked, ambiguous := linkShotsToProjectiles(a.doc.Projectiles, a.doc.Shots, a.doc.Grenades, a.interval)
+	linked, ambiguous := linkShotsToProjectiles(a.doc.Projectiles, a.doc.Shots, a.doc.Grenades, a.interval, &a.opt.Labels)
 	if a.projCov != nil {
 		a.projCov.ShotLinked, a.projCov.ShotAmbiguous = linked, ambiguous
 	}
@@ -46,13 +46,14 @@ type tirCandidat struct {
 // ranger les tirs par frame pour ne parcourir que ceux qui peuvent tomber dans la fenêtre — et dont le point est à
 // `projShotMaxDistM` de son premier point. Le lien est publié quand tous les candidats sont de la
 // MÊME arme et du MÊME tireur (un seul tir, ou une salve) : le plus proche l'emporte, à égalité le plus petit index — l'ordre de `shots` est
-// déterministe, donc le lien aussi. Deux armes ou deux tireurs candidats : ambigu, aucun lien.
+// déterministe, donc le lien aussi.
+// LOCAL-CHANGE: see resolveLaunch for competing weapons and shooters.
 // Un projectile sans candidat n'est ni lié ni ambigu (balle, trace, tir non publié).
 //
 // Les projectiles que référence un lancer de grenade ([Grenade.Proj]) sont exclus : leur lien
 // est celui du lancer.
 func linkShotsToProjectiles(projs []Projectile, shots []Shot, grenades []Grenade,
-	intervalMS int) (linked, ambiguous int) {
+	intervalMS int, labels *LabelCatalog) (linked, ambiguous int) {
 	if len(projs) == 0 || len(shots) == 0 {
 		return 0, 0
 	}
@@ -82,6 +83,10 @@ func linkShotsToProjectiles(projs []Projectile, shots []Shot, grenades []Grenade
 			continue
 		}
 		best, ok := pickShot(cands, shots)
+		if !ok {
+			// LOCAL-CHANGE: a nearby rifle shot cannot veto a recorded rocket.
+			best, ok = resolveLaunch(projs[i], cands, shots, labels)
+		}
 		if !ok {
 			ambiguous++
 			continue

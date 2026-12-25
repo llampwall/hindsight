@@ -42,20 +42,22 @@ export function pyramidPaceNow(): PyramidPace {
  *    first-play freezes on Live Fire (round 6, the freeze records' JS stacks: fetch < frame < render).
  *  - 'start': polled and read at the frame's start (`MapCullPyramid.land`, beside `landShieldReadbacks`), before any of
  *    the frame's GL work is queued.
- *  - 'latch' (default since 2026-12-21): polled at the frame's start; a fence first seen passed is read at the next
+ *  - 'thread' (default since 2026-12-24): the answer goes to another thread as a picture and comes back as bytes
+ *    (`cullAnswer3d`); this thread never waits. Without it (an old browser, or it broke) 'latch' is what runs.
+ *  - 'latch' (default 2026-12-21 to 2026-12-24): polled at the frame's start; a fence first seen passed is read at the next
  *    frame's start (the shield readback's rule, `readbackMayRead`): one frame more latency, and nothing of the frame
  *    queued ahead of the read.
  * The answer is applied in the frame's step in every mode.
  */
-export type PyramidLand = 'mid' | 'start' | 'latch'
+export type PyramidLand = 'mid' | 'start' | 'latch' | 'thread'
 
-const LANDS: readonly PyramidLand[] = ['mid', 'start', 'latch']
+const LANDS: readonly PyramidLand[] = ['mid', 'start', 'latch', 'thread']
 
-/** pyramidLandNow: the console's `pyramidLand` knob now, 'latch' when unset or malformed. */
+/** pyramidLandNow: the console's `pyramidLand` knob now, 'thread' when unset or malformed. */
 export function pyramidLandNow(): PyramidLand {
-  if (typeof window === 'undefined') return 'latch'
+  if (typeof window === 'undefined') return 'thread'
   const v = (window.__it3dPerfToggles as { pyramidLand?: unknown } | undefined)?.pyramidLand
-  return LANDS.includes(v as PyramidLand) ? (v as PyramidLand) : 'latch'
+  return LANDS.includes(v as PyramidLand) ? (v as PyramidLand) : 'thread'
 }
 
 /** The most frames `pyramidEvery` may space the tests. */

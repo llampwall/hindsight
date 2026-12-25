@@ -19,7 +19,31 @@
  * nearest covered pixel is on the silhouette's edge) and the edge pixels (inside: a covered pixel
  * with an uncovered neighbour, s = 0; INFERRED, the seed pass was not read). At weight 1 the
  * pixels touching the silhouette are drawn (s = 0), its diagonal ones at s = 0.41 more faintly.
+ *
+ * Most of the screen is near no player, and there the search for a seed read its whole square (81
+ * texels a pixel at 1080 lines) to find none. `TILE_FRAGMENT` notes first which blocks of
+ * `MASK_TILE` pixels hold a covered one, and the line searches only where a block in its reach does.
  */
+
+/** The side of a block of the mask's note (`TILE_FRAGMENT`), in pixels. */
+export const MASK_TILE = 8
+
+/** One texel a block of the mask: 1 where any of its pixels is covered (the line's own test). */
+export const TILE_FRAGMENT = /* glsl */ `
+uniform sampler2D tMask;
+void main() {
+  ivec2 size = textureSize(tMask, 0);
+  ivec2 from = ivec2(gl_FragCoord.xy) * ${MASK_TILE};
+  ivec2 to = min(from + ${MASK_TILE}, size);
+  float any = 0.0;
+  for (int y = from.y; y < to.y; y++) {
+    for (int x = from.x; x < to.x; x++) {
+      vec4 q = texelFetch(tMask, ivec2(x, y), 0);
+      if (q.r + q.g >= 0.5) any = 1.0;
+    }
+  }
+  gl_FragColor = vec4(any);
+}`
 
 export const QUAD_VERTEX = /* glsl */ `
 varying vec2 vUv;
@@ -97,6 +121,7 @@ void main() {
 export const LINE_FRAGMENT = /* glsl */ `
 uniform sampler2D tDiffuse;
 uniform sampler2D tMask;
+uniform sampler2D tTiles;
 uniform vec2 uWeight;
 uniform vec3 uThin;
 uniform vec3 uFade;
@@ -165,6 +190,13 @@ void main() {
   }
   // The reach: the widest line plus the first ring.
   int r = int(ceil(uWeight.x)) + 1;
+  // No covered pixel in any block the reach touches: no line here.
+  ivec2 lo = max(p - r, ivec2(0)) / ${MASK_TILE}, hi = min(p + r, size - 1) / ${MASK_TILE};
+  float near = 0.0;
+  for (int y = lo.y; y <= hi.y; y++) {
+    for (int x = lo.x; x <= hi.x; x++) near = max(near, texelFetch(tTiles, ivec2(x, y), 0).r);
+  }
+  if (near < 0.5) return;
   float nearest = 1e9;
   vec4 hit = vec4(0.0);
   for (int y = -r; y <= r; y++) {

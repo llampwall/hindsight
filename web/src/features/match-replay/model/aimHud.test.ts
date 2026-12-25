@@ -65,13 +65,20 @@ describe('heldModelKey', () => {
 
 /** A life of 'A' zoomed to `level` from frame 0 to 100, at the hip after (20 ms frames). */
 function zoomDoc(level: number): ReplayDocumentReady {
-  return {
+  // A normalized document: the reticle's inputs (reloads, hand changes) read its arrays.
+  return testReplayDoc({
     frameIntervalMs: 20,
-    tracks: [{ slot: 1, team: -1, xuid: 'A', startFrame: 0, endFrame: 1000, points: [{ t: 0, x: 0, y: 0, h: 0, s: level }, { t: 100, x: 0, y: 0, h: 0, s: 0 }] }],
-  } as ReplayDocumentReady
+    tracks: [{ slot: 1, team: -1, xuid: 'A', startFrame: 0, endFrame: 1000, points: [{ t: 0, x: 0, y: 0, z: 0, h: 0, s: level }, { t: 100, x: 0, y: 0, z: 0, h: 0, s: 0 }] }],
+  })
 }
 
 describe('aimHudAt', () => {
+  it('feeds neither can-shoot nor the intro from the film (2026-12-24: the game keeps the reticle whole through a reload, a swap and a spawn)', () => {
+    const doc = { ...zoomDoc(0), actions: [{ t: 40, ms: 800, slot: 1, kind: 'reload' }] } as ReplayDocumentReady
+    const aim = aimHudAt(doc, 'A', 50, 'hinf_br75', null)
+    expect(aim.canShoot).toBeUndefined()
+    expect(aim.drawn).toBeUndefined()
+  })
   it('without the HUD set: the zoom, no ADS overlay, the hip reticle at full size', () => {
     const aim = aimHudAt(zoomDoc(2), 'A', 50, 'hinf_s7_sniper', null)
     expect(aim.zoom.amount).toBe(1)
@@ -234,7 +241,7 @@ describe('the reticle charge', () => {
     }
     setReticleScreens({ template: part, weapons: { hinf_a: { ...weapon, spec } } })
     const at = memoGameReticle()
-    const draw = (fraction: number) => at('hinf_a', null, null, undefined, undefined, undefined, 0, undefined, undefined, undefined, { fraction })
+    const draw = (fraction: number) => at('hinf_a', null, null, undefined, undefined, undefined, 0, undefined, undefined, undefined, { charge: { fraction } })
     expect(JSON.stringify(draw(0.5)?.prims)).not.toBe(JSON.stringify(draw(1)?.prims))
     expect(draw(1)).toBe(draw(1))
   })
@@ -246,7 +253,7 @@ describe('the reticle charge', () => {
     const own = { group: 'charge', trigger: { target: 't', prop: 'prop_active', source: '#00000000', screen: 'h' }, anim: { name: 'pulse', input: 0, screen: 'h', tracks: [{ node: 'h:arc', prop: 'strokethickness', ending: 1, iterations: -1, keys: [[0, 6], [200, 4], [400, 6]] }] } }
     const draw = (state: typeof own, charge: { fraction: number; fullMs?: number }) => {
       setReticleScreens({ template, weapons: { hinf_a: { ...weapon, spec: { ...part, nodes: [arc], states: [state] } } } })
-      return JSON.stringify(gameReticleAt('hinf_a', null, null, undefined, undefined, undefined, 0, undefined, undefined, undefined, charge)?.prims)
+      return JSON.stringify(gameReticleAt('hinf_a', null, null, undefined, undefined, undefined, 0, undefined, undefined, undefined, { charge })?.prims)
     }
     const rest = draw(own, { fraction: 0 })
     expect(draw(own, { fraction: 0.9 })).toBe(rest)

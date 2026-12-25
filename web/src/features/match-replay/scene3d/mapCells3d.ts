@@ -20,6 +20,7 @@
  */
 import * as THREE from 'three'
 
+import { markPure } from './flatDraw3d'
 import { cullUnits, mapCullState, registerCullBatch, unregisterCullBatch, type CullTarget } from './mapCull3d'
 
 /** The cell's side, in the map's meters: 4 m kept 21 to 38% of Live Fire's fight, 2 m 16 to 32%. */
@@ -277,6 +278,7 @@ export class CellDraw implements CullTarget {
       cut = r
       geometry.setDrawRange(r.n > 0 ? r.starts[0] : 0, r.n > 0 ? r.counts[0] : 0)
     }
+    markPure(mesh.onBeforeRender)
     mesh.onAfterRender = (renderer) => {
       const r = cut
       if (!r) return
@@ -291,6 +293,7 @@ export class CellDraw implements CullTarget {
       else for (let i = 1; i < r.n; i++) gl.drawElements(gl.TRIANGLES, r.counts[i], type, this.byteOffsets[i])
       renderer.info.update(r.drawn - r.counts[0], gl.TRIANGLES, 1)
     }
+    markPure(mesh.onAfterRender)
   }
 
   dispose(): void {

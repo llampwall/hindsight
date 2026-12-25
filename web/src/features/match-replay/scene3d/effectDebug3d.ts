@@ -237,7 +237,9 @@ export function noteOnceEffect(effect: string): void {
  * (`'187ef3ed:g1'`, its trail, contrail or particle generator) or a carrier system `c<index>` of
  * `effect.carriers` (`'61b3e97b:c0'`: every child its particles carry). A listed part of a one-shot
  * effect (detonations, impacts, carried children) is not simulated or written, so it draws
- * nothing: no scene traversal and no new program. Unset (the default) costs one global read.
+ * nothing: no scene traversal and no new program. So does a listed system of an effect played on a
+ * body (the broken shield's hip plasma, `'5f5e948b:6'`). Unset (the default) costs one global read. With
+ * the scene on its draw thread the switch is the worker's own global, not the page's.
  */
 export function effectSystemHidden(effect: string, system: number | string): boolean {
   const hide = (globalThis as { __it3dEffectHide?: unknown }).__it3dEffectHide

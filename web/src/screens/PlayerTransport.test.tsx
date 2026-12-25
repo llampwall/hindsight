@@ -195,10 +195,10 @@ it('lays the row out as left side, centered clock, right side', () => {
   expect(row.querySelector('.bc-ctl-left button')).toHaveTextContent('3D')
 })
 
-it('draws scoreboard, settings, render video, export film and fullscreen as icon buttons with tooltips, in that order', () => {
+it('draws scoreboard, kill feed, settings, render video, export film and fullscreen as icon buttons with tooltips, in that order', () => {
   const { utils } = renderTransport({ exportDisabled: false })
   const tools = [...utils.container.querySelectorAll('.bc-ctl-tools .bc-icon-btn')]
-  expect(tools.map((b) => b.getAttribute('aria-label'))).toEqual(['Scoreboard', 'Settings', 'Render video', 'Export film', 'Fullscreen'])
+  expect(tools.map((b) => b.getAttribute('aria-label'))).toEqual(['Scoreboard', 'Kill feed', 'Settings', 'Render video', 'Export film', 'Fullscreen'])
   for (const button of tools) {
     expect(button.textContent).toBe('')
     expect(button.querySelector('svg')).toBeTruthy()
@@ -226,7 +226,7 @@ it('shows the camera-script button only when onToggleCamera is given, and calls 
 it('sits between settings and render video and is pressed while the panel is open', () => {
   const { utils } = renderTransport({ onToggleCamera: noop, cameraOpen: true })
   const tools = [...utils.container.querySelectorAll('.bc-ctl-tools .bc-icon-btn')].map((b) => b.getAttribute('aria-label'))
-  expect(tools).toEqual(['Scoreboard', 'Settings', 'Camera script', 'Render video', 'Export film', 'Fullscreen'])
+  expect(tools).toEqual(['Scoreboard', 'Kill feed', 'Settings', 'Camera script', 'Render video', 'Export film', 'Fullscreen'])
   expect(screen.getByRole('button', { name: 'Camera script' })).toHaveAttribute('aria-pressed', 'true')
 })
 
@@ -237,7 +237,7 @@ it('fires the handler of every icon button', () => {
   }
   const settingsRef = { current: null as HTMLButtonElement | null }
   renderTransport({ ...handlers, settingsRef, exportDisabled: false })
-  for (const name of ['Scoreboard', 'Settings', 'Render video', 'Export film', 'Fullscreen', 'Restart', 'Play']) {
+  for (const name of ['Scoreboard', 'Kill feed', 'Settings', 'Render video', 'Export film', 'Fullscreen', 'Restart', 'Play']) {
     fireEvent.click(screen.getByRole('button', { name }))
   }
   for (const handler of Object.values(handlers)) expect(handler).toHaveBeenCalledOnce()
@@ -317,6 +317,78 @@ it('seeks to the lead frame of a clicked mark without a track seek', () => {
   fireEvent.click(kill)
   expect(onScrub).toHaveBeenCalledOnce()
   expect(onScrub).toHaveBeenCalledWith(leadFrame(20_000, framesPerSecond(doc), doc.frameCount))
+})
+
+const glideStub = () => ({ target: createFrameStore(-1), rate: createFrameStore(0), to: vi.fn(), seek: vi.fn() })
+const barAt200 = (bar: Element) => vi.spyOn(bar, 'getBoundingClientRect').mockReturnValue({
+  left: 0, top: 0, width: 200, height: 18, right: 200, bottom: 18, x: 0, y: 0, toJSON: () => ({}),
+} as DOMRect)
+
+it('a click on the scrub bar seeks by hand and a drag glides', () => {
+  const onScrub = vi.fn()
+  const glide = glideStub()
+  const { doc, utils } = renderTransport({ onScrub, glide })
+  const bar = utils.container.querySelector('.bc-scrub')!
+  barAt200(bar)
+  ;(bar as HTMLElement).setPointerCapture = vi.fn()
+  fireEvent.pointerDown(bar, { clientX: 100 })
+  fireEvent.pointerMove(bar, { clientX: 150 })
+  expect(glide.seek.mock.calls).toEqual([[frameAt(0.5, doc.frameCount)]])
+  expect(glide.to.mock.calls).toEqual([[frameAt(0.75, doc.frameCount)]])
+  expect(onScrub).not.toHaveBeenCalled()
+})
+
+it('a right-click on the scrub bar cuts there and never starts a glide', () => {
+  const onScrub = vi.fn()
+  const glide = glideStub()
+  const { doc, utils } = renderTransport({ onScrub, glide })
+  const bar = utils.container.querySelector('.bc-scrub')!
+  barAt200(bar)
+  fireEvent.pointerDown(bar, { clientX: 50, button: 2 })
+  const menu = fireEvent.contextMenu(bar, { clientX: 50 })
+  expect(menu).toBe(false) // the browser's menu is suppressed
+  expect(glide.to).not.toHaveBeenCalled()
+  expect(glide.seek).not.toHaveBeenCalled()
+  expect(onScrub).toHaveBeenCalledWith(frameAt(0.25, doc.frameCount))
+})
+
+it('a double-click or a Shift+click on the scrub bar cuts there', () => {
+  const onScrub = vi.fn()
+  const glide = glideStub()
+  const { doc, utils } = renderTransport({ onScrub, glide })
+  const bar = utils.container.querySelector('.bc-scrub')!
+  barAt200(bar)
+  fireEvent.doubleClick(bar, { clientX: 150 })
+  expect(onScrub).toHaveBeenLastCalledWith(frameAt(0.75, doc.frameCount))
+  fireEvent.pointerDown(bar, { clientX: 50, shiftKey: true })
+  expect(onScrub).toHaveBeenLastCalledWith(frameAt(0.25, doc.frameCount))
+  expect(glide.to).not.toHaveBeenCalled()
+  expect(glide.seek).not.toHaveBeenCalled()
+})
+
+it("a click, a right-click and a Shift+click on a mark all cut to the mark's lead frame", () => {
+  const onScrub = vi.fn()
+  const glide = glideStub()
+  const doc = testReplayDoc()
+  renderTransport({ onScrub, glide, events: playerEvents('A', markKills, markMedals, markName) })
+  const kill = screen.getByRole('button', { name: /^Kill: Bravo \(BR75\)/ })
+  fireEvent.click(kill)
+  fireEvent.contextMenu(kill)
+  fireEvent.click(kill, { shiftKey: true })
+  expect(glide.to).not.toHaveBeenCalled()
+  expect(glide.seek).not.toHaveBeenCalled()
+  expect(onScrub.mock.calls).toEqual(Array(3).fill([leadFrame(20_000, framesPerSecond(doc), doc.frameCount)]))
+})
+
+it('a glide shows its ghost head and its speed, and both go when it ends', () => {
+  const glide = glideStub()
+  const { doc, utils } = renderTransport({ glide })
+  expect(utils.container.querySelector('.bc-scrub-ghost, .bc-scrub-rate')).toBeNull()
+  act(() => { glide.target.set(doc.frameCount - 1); glide.rate.set(16) })
+  expect(utils.container.querySelector<HTMLElement>('.bc-scrub-ghost')!.style.left).toBe('100%')
+  expect(utils.container.querySelector('.bc-scrub-rate')!.textContent).toBe('16x ▶▶')
+  act(() => { glide.target.set(-1); glide.rate.set(0) })
+  expect(utils.container.querySelector('.bc-scrub-ghost, .bc-scrub-rate')).toBeNull()
 })
 
 it("draws the selected player's kill, death and medal marks, and changes them with the viewpoint", () => {

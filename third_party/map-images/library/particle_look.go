@@ -380,6 +380,8 @@ var (
 		{"plasmaNoiseASlideU", 176, constFloat}, {"plasmaNoiseASlideV", 180, constFloat},
 		{"plasmaNoiseBSlideU", 184, constFloat}, {"plasmaNoiseBSlideV", 188, constFloat},
 		{"plasmaValueMultiplier", 192, constFloat},
+		// LOCAL-CHANGE (fix/shield-depleted-arcs): 7094f70e's two flags, bytes of its own $Globals.
+		{"plasmaDepthFadeAsPaletteV", 196, constInt}, {"plasmaDistortRandomOffset", 200, constInt},
 		{"DepthFadeRange", 224, constFloat}, {"DepthFadeInvert", 228, constInt}, {"DepthFadeExponent", 232, constFloat},
 	}
 )

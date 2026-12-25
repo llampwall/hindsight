@@ -496,7 +496,7 @@ export function readHud(source: ReturnType<typeof prepareHud>, frame: number, lo
   const grenade = grenadeHudFrom(box, doc.grenadeLabels, locale)
   // The other emplacement of the in-hand weapon: the small dimmed icon of the upper row.
   const awayWeapon = weaponAway(doc, slot, f)
-  const away = awayWeapon ? { id: awayWeapon.id, label: doc.weaponLabels?.[awayWeapon.id] } : null
+  const away = awayWeapon ? { id: awayWeapon.id, label: doc.weaponLabels?.[awayWeapon.id], weaponSlot: awayWeapon.weaponSlot } : null
   // The in-hand weapon's name tag, dated by the latest change within the life (a life's spawn
   // shows none): full opacity for the first NAME_TAG_HOLD_MS, then a linear fade.
   const changeFrame = handChangeAt(doc, slot, f)
@@ -520,7 +520,9 @@ export function readHud(source: ReturnType<typeof prepareHud>, frame: number, lo
   const reach = pickupPromptAt(doc, state.life, f, [weapon?.id, awayWeapon?.id], source.pads, slotFamily, source.flagId ?? null)
   const promptLabel = reach ? promptLabelOf(doc, reach) : undefined
   const prompt = reach && promptLabel ? { ...reach, label: promptLabel, name: (catalogText(promptLabel, locale) ?? '').toLocaleUpperCase(locale) } : null
-  return { shield: shieldState?.fraction ?? null, shieldState, health, damageArcs: damageArcsAt(doc, slot, frame), weaponId: weapon?.id, label, ammo, grenade, away, nameTag, equipment, prompt, hit, elimination, hitTick, killMark }
+  // The in-hand weapon's emplacement (the weapon corner's slot case, `cornerSlotOf`).
+  const heldSlot = weapon?.weaponSlot
+  return { shield: shieldState?.fraction ?? null, shieldState, health, damageArcs: damageArcsAt(doc, slot, frame), weaponId: weapon?.id, heldSlot, label, ammo, grenade, away, nameTag, equipment, prompt, hit, elimination, hitTick, killMark }
 }
 
 /**
@@ -999,16 +1001,22 @@ export function readKillFeed(source: ReturnType<typeof prepareHud>, frame: numbe
       killer: source.allegiance.ofXuid(kill.xuid), victim: source.allegiance.ofXuid(kill.victimXuid) }))
 }
 
-/** The LEFT team of the 3D banner: the game sorts by team identifier, the smallest on
- * the left. Unknown or equal: the ally team stays on the left. */
-export function allyOnLeft(allyId: number | null | undefined, enemyId: number | null | undefined): boolean {
-  if (allyId == null || enemyId == null) return true
-  return allyId <= enemyId
-}
-
-/** The reading of the 3D HUD score banner: the two camps, and which camp sits on the left. */
-export function readScoreHud(source: ReturnType<typeof prepareHud>, frame: number): (ScoreBannerReading & { allyOnLeft: boolean }) | null {
+/**
+ * The reading of the 3D HUD score banner: the watched player's team (`ally`), the other one, and
+ * which of them sits on the left. `leftTeam` comes from the rule that picks the team colors
+ * (`leftTeamOf`, `settings/teamColorRule.ts`), whoever is watched:
+ *
+ * - Friend and enemy colors (the user's own match): the user's own team. CONFIRMED for live play:
+ *   the game's score bar screen (cusc 7342a592) binds its left bar to the property `LocalTeam` and
+ *   its right bar to `OpposingTeam01`, and live first-person footage shows Cobra (team 1) on the
+ *   left for a Cobra player.
+ * - Observer colors (someone else's match): the lower team id (Eagle), the order seen in the game's
+ *   Theater.
+ *
+ * Null (no team colors published): the watched player's team.
+ */
+export function readScoreHud(source: ReturnType<typeof prepareHud>, frame: number, leftTeam: number | null): (ScoreBannerReading & { allyOnLeft: boolean }) | null {
   const reading = readScoreBanner(source.score, source.allegiance, frame, source.doc.roundClock)
   if (!reading) return null
-  return { ...reading, allyOnLeft: allyOnLeft(reading.ally.teamId, reading.enemy.teamId) }
+  return { ...reading, allyOnLeft: leftTeam === null || reading.ally.teamId === leftTeam }
 }

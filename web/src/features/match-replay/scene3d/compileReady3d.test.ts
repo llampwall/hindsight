@@ -2,7 +2,7 @@
 import * as THREE from 'three'
 import { expect, it, vi } from 'vitest'
 
-import { clearLateCompiler, compileByClipping, compileReady, linkThenShow, setLateCompiler } from './compileReady3d'
+import { clearLateCompiler, compileByClipping, compileReady, linkThenShow, setLateCompiler, waitWhileLinking } from './compileReady3d'
 
 type Program = { isReady: () => boolean | null; getUniforms?: () => unknown; name?: string; cacheKey?: string }
 
@@ -71,6 +71,24 @@ it('counts a deleted program (isReady null) as done, and gives up after maxMs', 
   // The programs that outlasted the wait are named, for the load's report.
   const timeouts = (globalThis as { __it3dCompileTimeouts?: { total: number; pending: { material: string; program: string }[] }[] }).__it3dCompileTimeouts
   expect(timeouts?.at(-1)).toMatchObject({ total: 1, pending: [{ material: 'MeshStandardMaterial:mat_slow', program: 'MeshStandardMaterial layers-arrays-v16-9' }] })
+  expect(warn).toHaveBeenCalledTimes(1)
+  warn.mockRestore()
+})
+
+it('keeps waiting past maxMs while programs finish, here or in another wait, and gives up once none does', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const start = performance.now(), after = (ms: number) => ({ isReady: () => performance.now() - start > ms })
+  const wait = (...programs: Program[]) => compileReady(fakeRenderer(new Map(programs.map((p) => [new THREE.MeshBasicMaterial(), p]))), new THREE.Scene(), new THREE.PerspectiveCamera(), null, 80)
+  const ended: Record<string, number> = {}
+  const other = wait(after(50), after(100), after(150), after(200))
+  const last = wait(after(240)).then(() => { ended.last = performance.now() - start })
+  const never = wait({ isReady: () => false }).then(() => { ended.never = performance.now() - start })
+  const outer = waitWhileLinking(new Promise(() => {}), 80).then(() => { ended.outer = performance.now() - start })
+  await Promise.all([other, last, never, outer])
+  expect(ended.last).toBeGreaterThan(200)
+  expect(ended.never).toBeGreaterThan(300)
+  expect(ended.outer).toBeGreaterThan(300)
+  // Only the wait with a program that never links gave up.
   expect(warn).toHaveBeenCalledTimes(1)
   warn.mockRestore()
 })

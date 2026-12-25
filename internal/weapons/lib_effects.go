@@ -113,7 +113,7 @@ func (w effectWriter) libSystems(ctx context.Context, gm *library.Game, effect s
 	// A carrier (carrierSystem) draws nothing of its own, so its look is neither read nor written:
 	// its entry keeps an empty render and the view simulates it for its children alone.
 	if carrierSystem(s) {
-		return w.libEntries(ctx, gm, effect, s, IdleRender{}), true, nil
+		return w.libEntries(s, IdleRender{}), true, nil
 	}
 	look, err := gm.ParticleLook(s.Particle)
 	if err != nil {
@@ -134,7 +134,7 @@ func (w effectWriter) libSystems(ctx context.Context, gm *library.Game, effect s
 	if err != nil {
 		return nil, false, err
 	}
-	return w.libEntries(ctx, gm, effect, s, r), true, nil
+	return w.libEntries(s, r), true, nil
 }
 
 // systemDontRender is effect system flags bit 7, "don't render system": the game creates and
@@ -167,7 +167,7 @@ func effectIDs(ids []uint32) []string {
 }
 
 // libEntries builds a system's entries, one per emitter (libSystems), all with the render r.
-func (w effectWriter) libEntries(ctx context.Context, gm *library.Game, effect string, s library.ParticleSystem, r IdleRender) []IdleSystem {
+func (w effectWriter) libEntries(s library.ParticleSystem, r IdleRender) []IdleSystem {
 	out := make([]IdleSystem, 0, len(s.Emitters))
 	for _, em := range s.Emitters {
 		emitter := IdleEmitter{
@@ -181,18 +181,12 @@ func (w effectWriter) libEntries(ctx context.Context, gm *library.Game, effect s
 			Effects: effectIDs(em.Effects),
 		}
 		emitterMotion(&emitter, em)
-		// The emitter's own inline movement block first (its per-system values); the shared
-		// template only when the inline block has no physics movement.
-		if _, _, _, ok := library.PhysicsTerms(em.Movements); ok {
-			emitterMovement(&emitter, em.Movements)
-		} else if em.Movement != 0 {
-			mt, err := gm.MovementTemplate(em.Movement)
-			if err != nil {
-				slog.WarnContext(ctx, "particle movement template unread", "effect", effect, "pmov", fmt.Sprintf("%08x", em.Movement), "err", err)
-			} else {
-				emitterMovement(&emitter, mt.Movements)
-			}
-		}
+		// Gravity, drag and rotational drag come from the emitter's own inline movement block
+		// only, never from the pmov its template field (+0x3dc) names: the GPU update fills
+		// slots 17-19 from the tag's gpu_property_block, which holds the emitter's own
+		// parameters 0-2, and an empty block gives 0 (infinite-library effects-gaps.md
+		// "Particle gravity" section 4; c18204c9 and 1e471031 have empty blocks).
+		emitterMovement(&emitter, em.Movements)
 		out = append(out, IdleSystem{
 			Location: fmt.Sprintf("%08x", s.Location), Event: s.Event, EventFlags: s.EventFlags, EventDuration: s.EventDuration,
 			CoordinateSystem: s.Coordinate, CameraMode: s.CameraMode, Flags: s.Flags, SizeScale: s.SizeScale,
@@ -224,14 +218,14 @@ func emitterMotion(out *IdleEmitter, em library.ParticleEmitter) {
 	}
 }
 
-// emitterMovement copies a physics movement's gravity, drag and rotational drag (the emitter's
-// inline movements, or its template's) into the entry (IdleEmitter.MovementGravity, MovementDrag,
-// MovementRotationalDrag); a constant 0 is left out.
+// emitterMovement copies the emitter's own physics movement's gravity, drag and rotational drag
+// (parameters 0, 1, 2 of its inline movement block, the GPU update's slots 17, 18, 19) into the
+// entry (IdleEmitter.MovementGravity, MovementDrag, MovementRotationalDrag). Each parameter stands
+// alone: a block holding gravity without drag still gives its gravity. An absent parameter, an
+// empty block and a constant 0 are left out (the game's slot is 0). The named pmov template is
+// never read for these.
 func emitterMovement(out *IdleEmitter, moves []library.Movement) {
-	g, d, r, ok := library.PhysicsTerms(moves)
-	if !ok {
-		return
-	}
+	g, d, r, _ := library.PhysicsTerms(moves)
 	pick := func(f *library.MappingFunction) *himap.FonctionParticule {
 		if f == nil || f.Type == mappingConstant && f.Min == 0 && (!f.Ranged || f.Max == 0) && f.Modifier == 0 {
 			return nil
@@ -270,7 +264,7 @@ func (w effectWriter) libRender(gm *library.Game, l *library.ParticleLook) (Idle
 // libModel writes the Library's particle mesh `id` as fx-<id>.bin, in the records model() writes
 // (x, y, z, u, v little-endian float32, GLB axes, three per triangle).
 func (w effectWriter) libModel(gm *library.Game, id uint32) (string, error) {
-	file := fmt.Sprintf("fx-%08x.bin", id)
+	file := effectModelFile(id)
 	if w.written[file] {
 		return file, nil
 	}

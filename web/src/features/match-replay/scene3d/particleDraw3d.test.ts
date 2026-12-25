@@ -10,6 +10,7 @@ import {
   cameraOffsetOf,
   cameraOffsetShift,
   depthFadeInscatterOf,
+  PARTICLE_GAME_TIME,
   edgeFadeAt,
   edgeFadeOf,
   type EffectFiles,
@@ -273,6 +274,40 @@ describe('materialOf: the traced recipes (Library 0facd51)', () => {
     expect(faded?.defines.PLASMA_DEPTH_FADE).toBe('')
     expect(faded?.uniforms.uPlasmaFade.value.toArray()).toEqual([expect.closeTo(0.1, 9), 0, 1, 1])
     expect(faded?.uniforms.uWaterDepth).toBe(sharedWaterSnapshot().uniforms.uWaterDepth)
+  })
+
+  it('reads the plasma palette by noise difference and height off the surface, its noises crawling on the game clock (66607b16, 172bcccb)', () => {
+    const plasma = system('7094f70e', 'sprite', 1)
+    plasma.render.textures = [tex('baseTexture'), tex('paletteTexture'), tex('plasmaNoiseTextureB')]
+    plasma.render.appearance = 0x84
+    plasma.render.constants = { DepthFadeRange: [0.1], DepthFadeInvert: [1], DepthFadeExponent: [1], plasmaValueMultiplier: [1], plasmaNoiseASlideU: [0.55], plasmaNoiseASlideV: [0.55], plasmaNoiseBSlideU: [-0.55], plasmaNoiseBSlideV: [-0.55] }
+    const m = materialOf(plasma, files, 'facing')!
+    expect(m.uniforms.uPlasmaFade.value.toArray()).toEqual([expect.closeTo(0.1, 6), 1, 1, 1])
+    expect(m.uniforms.uPlasmaSlide.value.toArray()).toEqual([0.55, 0.55, -0.55, -0.55])
+    // One shared clock, never a copy: the action scene writes it once a frame.
+    expect(m.uniforms.uPlasmaTime).toBe(PARTICLE_GAME_TIME)
+    // An export without the two flags has them on; an exported 0 turns each off.
+    expect(m.uniforms.uPlasmaMode.value.toArray()).toEqual([1, 1])
+    plasma.render.constants = { ...plasma.render.constants, plasmaDistortRandomOffset: [0], plasmaDepthFadeAsPaletteV: [0] }
+    expect(materialOf(plasma, files, 'facing')!.uniforms.uPlasmaMode.value.toArray()).toEqual([0, 0])
+    expect(m.fragmentShader).toContain('float paletteV = plasmaFadeV ? plasmaFade : vParams.x;')
+    // With nothing known behind it, a fade is that of a surface out of range: none when inverted.
+    expect(m.fragmentShader).toContain('if (uWaterSnap < 0.5) return uPlasmaFade.y > 0.5 ? 0.0 : 1.0;')
+  })
+
+  it('draws the broken shield crackle b7ebbb87 only against the surface behind it (e2ec040c f3b6d27e, inverted fade)', () => {
+    const crackle = system('e2ec040c', 'mesh', 1)
+    crackle.render.blendMode = 9
+    crackle.render.textures = [tex('baseTexture'), tex('uvDistortionMap'), tex('alphaMap', 4)]
+    crackle.render.constants = { DepthFadeRange: [0.1], DepthFadeInvert: [1], DepthFadeExponent: [1] }
+    crackle.render.appearance = 0x84
+    const m = materialOf(crackle, files, 'facing')!
+    expect(m.defines.COLOR_DEPTH_FADE).toBe('')
+    // Range 0.1 wu, inverted, exponent 1; blend 9 fades the color (ecInscatterScale 0).
+    expect(m.uniforms.uPlasmaFade.value.toArray()).toEqual([expect.closeTo(0.1, 6), 1, 1, 0])
+    expect(m.uniforms.uWaterDepth).toBe(sharedWaterSnapshot().uniforms.uWaterDepth)
+    crackle.render.appearance = 0x80
+    expect(materialOf(crackle, files, 'facing')!.defines.COLOR_DEPTH_FADE).toBeUndefined()
   })
 
   it('fades the flame flipbook c8fefad4 color by its DepthFadeRange (Oddball flames 029c944c)', () => {

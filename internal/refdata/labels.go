@@ -92,6 +92,9 @@ var (
 	weaponIconsTags = parseWeaponIconsTags()
 )
 
+// WeaponName is a weapon key's name as the app shows it ("Bandit Evo"), "" for a key it does not know.
+func WeaponName(key string) string { return weaponNames[key].En }
+
 func parseWeaponNames() weaponNamesTable {
 	var t weaponNamesTable
 	if err := json.Unmarshal(weaponNamesJSON, &t); err != nil {
@@ -171,6 +174,41 @@ var familyToKey = map[uint32]string{
 	0x1d63a8cd: "hinf_coil_kinetic",
 }
 
+// LOCAL-CHANGE: initial barrel velocities in world units per second, keyed
+// by weapon_key. From the weapon library's WeaponShot.InitialVelocity and
+// Barrels[0] for the alternate barrel (proj tag, not a velocity inferred
+// from linked shots). Shared identifiers have the same barrel speeds.
+// Missing or unverified barrels stay unknown. The decoder runs without
+// a local game install, including on the archive machines.
+var launchSpeeds = map[string][2]float32{
+	"hinf_br75":            {480},
+	"hinf_bandit":          {480},
+	"hinf_bandit_evo":      {480},
+	"hinf_ma40_ar":         {360},
+	"hinf_ma5k_avenger":    {360},
+	"hinf_vk78_commando":   {450},
+	"hinf_s7_sniper":       {600},
+	"hinf_cqs48_bulldog":   {3000},
+	"hinf_hydra":           {50, 13},
+	"hinf_m41_spnkr":       {12},
+	"hinf_fuel_rod_spnkr":  {17},
+	"hinf_sidekick":        {240},
+	"hinf_plasma_pistol":   {65, 20},
+	"hinf_needler":         {9.5},
+	"hinf_sentinel_beam":   {1000},
+	"hinf_skewer":          {120},
+	"hinf_cindershot":      {20},
+	"hinf_heatwave":        {40, 40},
+	"hinf_ravager":         {45, 45},
+	"hinf_shock_rifle":     {5000},
+	"hinf_disruptor":       {150},
+	"hinf_mangler":         {75},
+	"hinf_mutilator":       {3000, 3000},
+	"hinf_pulse_carbine":   {15},
+	"hinf_stalker_rifle":   {310, 4000},
+	"hinf_vestige_carbine": {450},
+}
+
 // rolesByKey is the weapon_key to combat role join, from LevelUp's weapon registry.
 var rolesByKey = map[string]string{
 	"hinf_br75":            "precision",
@@ -220,6 +258,7 @@ func Labels() replay.LabelCatalog {
 
 	cat.Icons = buildIcons()
 	cat.Tints = replayLabels.ShotTints
+	cat.LaunchSpeeds = launchSpeeds
 	cat.Impacts = replayLabels.ShotImpact
 	cat.Roles = rolesByKey
 	cat.EquipmentFamilies = buildEquipmentFamilies()

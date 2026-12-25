@@ -19,6 +19,10 @@ test('cropTargetOf names the DOM HUD elements only, and hudViewReason wants a fo
   assert.deepEqual(cropTargetOf('hud', 'Grenades'), { selector: '[data-hud-grenade]', nth: 0, row: null, label: 'hud:Grenades', hud: true })
   assert.throws(() => cropTargetOf('hud', 'reticle'), /no HUD element reticle; have: callout, .*draw over the whole view/)
   assert.ok(Object.values(HUD_NAMES).every((h) => /^\[data-hud-[a-z-]+\]$/.test(h.selector)))
+  // The record weapon corner's parts (`WeaponCorner3d`'s empty boxes).
+  assert.equal(cropTargetOf('hud', 'weapon').selector, '[data-hud-weapon]')
+  assert.equal(cropTargetOf('hud', 'ammo').selector, '[data-hud-ammo]')
+  assert.equal(cropTargetOf('hud', 'corner').selector, '[data-hud-corner]')
   assert.equal(hudViewReason({ camera: '1st', followed: 'x1' }), null)
   assert.match(hudViewReason({ camera: '3rd', followed: 'x1' }), /first-person view, and the view is 3rd: run pov <gamertag> 1st/)
   assert.match(hudViewReason({ camera: 'free', followed: null }), /free with nobody followed/)

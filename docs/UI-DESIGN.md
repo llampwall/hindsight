@@ -149,7 +149,13 @@ Sparse on purpose: the 3D view takes all the room the chrome leaves.
   left, then view and camera mode; then restart, previous event, play/pause and next event
   next to the time. Right: speed next to the time; at the far right sound, then
   scoreboard, settings, film export and fullscreen as icon buttons with hover tooltips.
-  No seek buttons: Left and Right seek 10 s from the keyboard.
+  No seek buttons: Left and Right seek 10 s from the keyboard; J and L run the film back and
+  forward, 1x to 16x, a step faster per press, and K stops it.
+- A click or drag on the scrub bar and the seek keys play the picture quickly to their target
+  (at most 32x). A click or key seek more than 32 s of match away cuts there instead; a drag
+  always plays. A dashed box marks the target
+  and a badge over the head shows the speed. Right-click, double-click or Shift+click cuts
+  straight there, and so do a mark's click and the previous / next event keys.
 - The scrub bar marks the selected player's events only, as the game's theater does: his
   kills, deaths and medals (the selected player is the followed one, or in free view the
   last one followed; no player, no marks). One lane per kind so none hides another:
@@ -217,7 +223,8 @@ Shared pieces, each built once:
 | Select | Enter | A |
 | Back | Escape | B |
 | Play/pause | Space | A (in player) |
-| Seek | Left/Right, J/L | bumpers |
+| Seek 10 s | Left/Right | bumpers |
+| Shuttle: rewind, stop, fast-forward | J, K, L | |
 | Scoreboard | Tab (hold) | View |
 | Camera mode (3D view) | 1, 2, 3 (1st, 3rd, free) | |
 | Previous / next event of the selected player | [ / ] | |

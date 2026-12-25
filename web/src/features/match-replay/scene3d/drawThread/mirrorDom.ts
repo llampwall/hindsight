@@ -9,7 +9,8 @@
  * layers' code is the same on both threads.
  *
  * Only what the layers use is here: classes, dataset, styles, text, attributes and the child calls.
- * A layout read (`offsetWidth`) answers 0, which its callers already take as "not laid out yet".
+ * A layout read (`offsetWidth`) asks the page, which answers with the size it laid out (`MirrorSize`);
+ * until then it is 0, which its callers already take as "not laid out yet".
  */
 
 /** One write, as a flat tuple: the kind, the element's id, then its arguments. */
@@ -23,6 +24,11 @@ export type MirrorOp =
   /** The element's children, whole and in order: element ids, or text. */
   | readonly ['kids', number, readonly (number | string)[]]
   | readonly ['drop', number]
+  /** The page is asked for the element's laid-out size, as of its content number. */
+  | readonly ['size', number, number]
+
+/** An element's laid-out size as the page answers it: id, content number, width, height. */
+export type MirrorSize = readonly [number, number, number, number]
 
 /** The page's own element the scene's host stands for (id 0) and its `document.body` stage (id 1). */
 export const MIRROR_HOST = 0
@@ -37,6 +43,8 @@ export class MirrorLog {
   /** Style writes of this take, by element and property: the last one wins, in place. */
   private readonly styleAt = new Map<string, number>()
   private nextId = MIRROR_BODY + 1
+  /** The elements whose size the page was asked for. */
+  private readonly asked = new Map<number, MirrorElement>()
   private readonly dropped = typeof FinalizationRegistry === 'undefined'
     ? null
     : new FinalizationRegistry<number>((id) => this.ops.push(['drop', id]))
@@ -64,6 +72,21 @@ export class MirrorLog {
 
   kids(el: MirrorElement): void {
     this.dirtyKids.add(el)
+    el.changed()
+  }
+
+  askSize(el: MirrorElement, content: number): void {
+    if (this.asked.has(el.id)) return
+    this.asked.set(el.id, el)
+    this.ops.push(['size', el.id, content])
+  }
+
+  /** sized: the page's answers. */
+  sized(sizes: readonly MirrorSize[]): void {
+    for (const [id, content, width, height] of sizes) {
+      this.asked.get(id)?.laidOut(content, width, height)
+      this.asked.delete(id)
+    }
   }
 
   /** take: the operations since the last take, each changed child list once at the end. */
@@ -125,8 +148,9 @@ export class MirrorElement extends EventTarget {
   /** The laid-out box: known for the scene's host only (`setBox`), 0 elsewhere. */
   clientWidth = 0
   clientHeight = 0
-  readonly offsetWidth = 0
-  readonly offsetHeight = 0
+  private laid: { width: number; height: number } | null = null
+  /** Counts what changes the element's size: its own and its children's text, classes and looks. */
+  private content = 0
   readonly ownerDocument: unknown
   private readonly log: MirrorLog
   private readonly attributes = new Map<string, string>()
@@ -146,16 +170,35 @@ export class MirrorElement extends EventTarget {
         const text = String(value)
         if (target[name] === text) return true
         target[name] = text
+        this.changed()
         log.push(['data', id, name, text])
         return true
       },
     })
   }
 
+  /** changed: the size known no longer holds, nor its parents'. */
+  changed(): void {
+    for (let el: MirrorElement | null = this; el; el = el.parentNode) {
+      el.content++
+      el.laid = null
+    }
+  }
+  laidOut(content: number, width: number, height: number): void {
+    if (content === this.content && width > 0) this.laid = { width, height }
+  }
+  private size(): { width: number; height: number } | null {
+    if (!this.laid && this.isConnected) this.log.askSize(this, this.content)
+    return this.laid
+  }
+  get offsetWidth(): number { return this.size()?.width ?? 0 }
+  get offsetHeight(): number { return this.size()?.height ?? 0 }
+
   get className(): string { return this.classText }
   set className(value: string) {
     if (value === this.classText) return
     this.classText = value
+    this.changed()
     this.log.push(['class', this.id, value])
   }
 
@@ -187,6 +230,7 @@ export class MirrorElement extends EventTarget {
     const text = value ?? ''
     for (const c of this.children) c.parentNode = null
     this.childNodes = text ? [text] : []
+    this.changed()
     this.log.push(['text', this.id, text])
   }
 
@@ -265,8 +309,11 @@ export class MirrorPage {
     this.els.set(MIRROR_BODY, body)
   }
 
-  play(ops: readonly MirrorOp[]): void {
+  /** play: the operations done; the sizes asked for, read once at the end. */
+  play(ops: readonly MirrorOp[]): MirrorSize[] {
+    const sizes: (readonly ['size', number, number])[] = []
     for (const op of ops) {
+      if (op[0] === 'size') { sizes.push(op); continue }
       if (op[0] === 'new') {
         const el = op[3] ? document.createElementNS(op[3], op[2]) : document.createElement(op[2])
         this.els.set(op[1], el as HTMLElement | SVGElement)
@@ -287,6 +334,10 @@ export class MirrorPage {
         case 'kids': this.setKids(el, op[2]); break
       }
     }
+    return sizes.map(([, id, content]) => {
+      const el = this.els.get(id) as Partial<HTMLElement> | undefined
+      return [id, content, el?.offsetWidth ?? 0, el?.offsetHeight ?? 0]
+    })
   }
 
   /** The children in order; ones already in place are not touched (a moved element restarts its transitions). */

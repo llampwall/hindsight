@@ -60,7 +60,7 @@ func TestShieldHitFromGame(t *testing.T) {
 	if g.PlasmaTileScale != 2 || g.PlasmaScrollSpeed != 0.1 || g.EdgeInnerFadeRadius != 0.75 {
 		t.Errorf("parameters %+v", g)
 	}
-	if g.Noise1.File != "fx-83a84c7e.png" || !g.Noise1.SRGB || g.Noise2.File != "fx-00003b45.png" || g.HitBlob.File != "fx-00002520.png" {
+	if g.Noise1.File != "fx-83a84c7e.png" || !g.Noise1.SRGB || g.Noise2.File != "fx-00003b45-a8.png" || g.HitBlob.File != "fx-00002520.png" {
 		t.Errorf("textures %+v %+v %+v", g.Noise1, g.Noise2, g.HitBlob)
 	}
 	for _, tx := range []GeneratorTexture{g.Noise1, g.Noise2, g.HitBlob} {

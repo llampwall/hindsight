@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /** hud3d_logic.test.ts — HUD 3D: ammo, kill feed, score banner, and reticle logic. */
 import { describe, expect, it } from 'vitest'
-import { COMBO_SCORE_MS, KILL_POPUP_SECONDS, NAME_TAG_HOLD_MS, comboScoreAt, NAME_TAG_TOTAL_MS, allyOnLeft, nameTagOpacity, hudClock, roundClockMsAt, readHud, readKillFeed, readKillPopups, readScoreHud, impactMark, prepareHud, exportHudEm, hudEmPx, HUD_EM_CSS, HUD_CORNER, HUD_CORNER_UNITS_PER_EM, WEAPON_SLOT_ICON, awayWeaponLayout, weaponArtSize, ABILITY_SLOT, cornerEm, grenadeMarkersFrom, grenadeHudFrom } from './hud3d_logic'
+import { COMBO_SCORE_MS, KILL_POPUP_SECONDS, NAME_TAG_HOLD_MS, comboScoreAt, NAME_TAG_TOTAL_MS, nameTagOpacity, hudClock, roundClockMsAt, readHud, readKillFeed, readKillPopups, readScoreHud, impactMark, prepareHud, exportHudEm, hudEmPx, HUD_EM_CSS, HUD_CORNER, HUD_CORNER_UNITS_PER_EM, WEAPON_SLOT_ICON, awayWeaponLayout, weaponArtSize, ABILITY_SLOT, cornerEm, grenadeMarkersFrom, grenadeHudFrom } from './hud3d_logic'
+import { scoreBarSides } from '../ui/ScoreBar3d'
 import type { ReplayRoundClockReady } from '@/lib/replay/replayNormalize'
 import { handChangeAt, weaponAway, weaponInHand } from './weaponInHand'
 import { testReplayDoc } from '../test/testDoc'
@@ -348,7 +349,7 @@ describe('HUD 3D display', () => {
   })
 })
 
-describe('HUD 3D score banner: team order', () => {
+describe('HUD 3D score banner: the left team comes from the color rule', () => {
   const docTwoTeams = (me: number) =>
     testReplayDoc({
       scoreTimeline: {
@@ -364,24 +365,18 @@ describe('HUD 3D score banner: team order', () => {
       ],
     })
 
-  it('puts the ally on the left when the followed player is team 0', () => {
-    const reading = readScoreHud(prepareHud(docTwoTeams(0), 'a1', []), 150)
-    expect(reading?.allyOnLeft).toBe(true)
-    expect(reading?.ally.teamId).toBe(0)
-    expect(reading?.enemy.teamId).toBe(1)
-  })
-
-  it('puts the enemy on the left when the followed player is team 1', () => {
-    const reading = readScoreHud(prepareHud(docTwoTeams(1), 'a1', []), 150)
-    expect(reading?.allyOnLeft).toBe(false)
-    expect(reading?.ally.teamId).toBe(1)
-    expect(reading?.enemy.teamId).toBe(0)
-  })
-
-  it('keeps the ally on the left when team ids are unknown or equal', () => {
-    expect(allyOnLeft(null, 1)).toBe(true)
-    expect(allyOnLeft(0, null)).toBe(true)
-    expect(allyOnLeft(3, 3)).toBe(true)
+  it.each([
+    { me: 0, leftTeam: 0, left: 0 },
+    { me: 1, leftTeam: 0, left: 0 },
+    { me: 0, leftTeam: 1, left: 1 },
+    { me: 1, leftTeam: 1, left: 1 },
+    // No team colors published: the watched player's team.
+    { me: 1, leftTeam: null, left: 1 },
+  ])('watching team $me with left team $leftTeam: team $left is on the left', ({ me, leftTeam, left }) => {
+    const sides = scoreBarSides(readScoreHud(prepareHud(docTwoTeams(me), 'a1', []), 150, leftTeam))
+    const side = (teamId: number) => ({ team: teamId === me ? 'team-ally' : 'team-enemy', teamId, score: [43, 30][teamId] })
+    expect(sides.left).toMatchObject(side(left))
+    expect(sides.right).toMatchObject(side(1 - left))
   })
 })
 
@@ -472,8 +467,8 @@ describe('HUD 3D kill feed', () => {
   })
 })
 
-describe('HUD 3D score banner: enemy bar first when followed player is team 1', () => {
-  it('places the enemy bar before the ally bar for a team-1 viewer', () => {
+describe('HUD 3D score banner: a team 1 viewer whose track carries no team', () => {
+  it('reads the side from the roster', () => {
     const doc = testReplayDoc({
       tracks: [{ slot: 512, xuid: 'A', team: -1, startFrame: 0, endFrame: 10, points: [{ t: 0, x: 0, y: 0 }] }],
       scoreTimeline: {
@@ -489,8 +484,7 @@ describe('HUD 3D score banner: enemy bar first when followed player is team 1', 
       ],
     })
     const source = prepareHud(doc, 'A', [])
-    const reading = readScoreHud(source, 5)
-    expect(reading?.allyOnLeft).toBe(false)
+    const reading = readScoreHud(source, 5, null)
     expect(reading?.ally.teamId).toBe(1)
     expect(reading?.enemy.teamId).toBe(0)
   })
@@ -571,7 +565,7 @@ describe('HUD 3D weapon corner: away weapon, one grenade box, name tag', () => {
     const doc = cornerDoc()
     expect(weaponInHand(doc, 530, 30)?.id).toBe('0x6ACDC44D')
     expect(weaponAway(doc, 530, 30)).toEqual({ id: '0x2B1824D5', weaponSlot: 1 })
-    expect(readHud(prepareHud(doc, 'A', []), 30, 'en')?.away).toEqual({ id: '0x2B1824D5', label: expect.objectContaining({ en: 'Pistol' }) })
+    expect(readHud(prepareHud(doc, 'A', []), 30, 'en')?.away).toEqual({ id: '0x2B1824D5', label: expect.objectContaining({ en: 'Pistol' }), weaponSlot: 1 })
 
     const flipped = cornerDoc({ drawnWeapons: [{ t: 50, slot: 530, d: 1 }] })
     expect(weaponInHand(flipped, 530, 60)?.id).toBe('0x2B1824D5')

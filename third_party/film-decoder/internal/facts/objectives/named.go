@@ -241,6 +241,9 @@ func NamedEventsFrom(recs []types.StatRecord, objectiveType string, cons *Replis
 	// (huit emplacements non redondants) cela faisait seize marches completes de la liste
 	// d'enregistrements pour en tirer huit series.
 	real := RealRounds(recs)
+	if objectiveType == ObjectiveTypeFlag {
+		recs = withTeamFlagCounters(recs) // LOCAL-CHANGE (flag_team_counter.go)
+	}
 	byKey := rawSeriesByKey(recs, table, cons)
 	changes := seatChangesBySeat(recs) // LOCAL-CHANGE (departures.go): each occupant of a seat keeps his events
 	// LE BUDGET EST OUVERT ICI, ET LE PARCOURS EST TRIE POUR LUI. Le plafond total appartient

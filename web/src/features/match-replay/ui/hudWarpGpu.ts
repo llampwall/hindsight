@@ -230,6 +230,19 @@ function boxOf(at: CanvasRegion, warp: HudWarp, viewW: number, viewH: number, dp
   return box
 }
 
+/**
+ * hudWarpGpuInfo: the GPU warp's context as a read hook reports it (whether it paints, its renderer,
+ * its largest texture); read only when asked.
+ */
+export function hudWarpGpuInfo(): { ready: boolean; renderer: string | null; maxTexture: number | null; drawingBuffer: [number, number] | null } {
+  const g = gpuNow()
+  if (!g || g.gl.isContextLost()) return { ready: false, renderer: null, maxTexture: null, drawingBuffer: null }
+  const { gl } = g
+  const dbg = gl.getExtension('WEBGL_debug_renderer_info')
+  const renderer = String(gl.getParameter(dbg ? dbg.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? '')
+  return { ready: true, renderer, maxTexture: Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)), drawingBuffer: [gl.drawingBufferWidth, gl.drawingBufferHeight] }
+}
+
 /** hudWarpGpuReady: the GPU warp can paint now (it is the only path that takes a WebGL canvas as its layer). */
 export function hudWarpGpuReady(): boolean {
   const g = gpuNow()
@@ -240,7 +253,31 @@ export function hudWarpGpuReady(): boolean {
  * paintWarpedGpu: `hudWarpPaint.paintWarped` on the GPU (same arguments); false when WebGL is not
  * available, so the caller paints on the CPU instead.
  */
-export function paintWarpedGpu(ctx: CanvasRenderingContext2D, src: HTMLCanvasElement, at: CanvasRegion, warp: HudWarp, viewW: number, viewH: number, dpr: number, alpha = 1): boolean {
+/**
+ * readbackToImageData: `gl.readPixels` output of a `w` x `h` box (rows bottom up, premultiplied, as a
+ * premultiplied-alpha context holds them) as straight RGBA rows top down, as `putImageData` takes them.
+ */
+export function readbackToImageData(px: Uint8Array, w: number, h: number): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(w * h * 4)
+  for (let y = 0; y < h; y++) {
+    let s = (h - 1 - y) * w * 4, d = y * w * 4
+    for (let x = 0; x < w; x++, s += 4, d += 4) {
+      const a = px[s + 3]
+      if (a === 0) continue
+      out[d] = (px[s] * 255) / a; out[d + 1] = (px[s + 1] * 255) / a; out[d + 2] = (px[s + 2] * 255) / a; out[d + 3] = a
+    }
+  }
+  return out
+}
+
+let readbackCanvas: HTMLCanvasElement | null = null
+
+/**
+ * paintWarpedGpu: the GPU warp itself (see the note above `readbackToImageData`). `origin`: where
+ * `ctx`'s canvas sits in the view's device pixels (`hudWarpPaint.paintWarped`); `readback`: the
+ * pixels are read back now, for a canvas that is kept or later copied.
+ */
+export function paintWarpedGpu(ctx: CanvasRenderingContext2D, src: HTMLCanvasElement, at: CanvasRegion, warp: HudWarp, viewW: number, viewH: number, dpr: number, alpha = 1, origin?: { x: number; y: number }, readback = false): boolean {
   const g = gpuNow()
   if (!g || g.gl.isContextLost()) return false
   if (!src.width || !src.height || viewW <= 0 || viewH <= 0) return true
@@ -275,11 +312,25 @@ export function paintWarpedGpu(ctx: CanvasRenderingContext2D, src: HTMLCanvasEle
   gl.vertexAttribPointer(g.aUv, 2, gl.FLOAT, false, 0, 0)
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.indices)
   gl.drawElements(gl.TRIANGLES, mesh.count, mesh.type, 0)
+  // readback: the pixels leave the context now, in its own command stream, so a kept canvas holds
+  // this warp and nothing the shared drawing buffer is given later (see `prepareHudWires`).
+  let from: HTMLCanvasElement = canvas
+  if (readback) {
+    const px = new Uint8Array(box.w * box.h * 4)
+    gl.readPixels(0, canvas.height - box.h, box.w, box.h, gl.RGBA, gl.UNSIGNED_BYTE, px)
+    if (!readbackCanvas) readbackCanvas = document.createElement('canvas')
+    if (readbackCanvas.width !== box.w) readbackCanvas.width = box.w
+    if (readbackCanvas.height !== box.h) readbackCanvas.height = box.h
+    const r = readbackCanvas.getContext('2d', { willReadFrequently: true })
+    if (!r) return false
+    r.putImageData(new ImageData(readbackToImageData(px, box.w, box.h) as unknown as Uint8ClampedArray<ArrayBuffer>, box.w, box.h), 0, 0)
+    from = readbackCanvas
+  }
   ctx.save()
   ctx.setTransform(1, 0, 0, 1, 0, 0)
   ctx.globalAlpha = alpha
   ctx.imageSmoothingEnabled = true
-  ctx.drawImage(canvas, 0, 0, box.w, box.h, box.x0, box.y0, box.w / box.q, box.h / box.q)
+  ctx.drawImage(from, 0, 0, box.w, box.h, box.x0 - (origin?.x ?? 0), box.y0 - (origin?.y ?? 0), box.w / box.q, box.h / box.q)
   ctx.restore()
   return true
 }

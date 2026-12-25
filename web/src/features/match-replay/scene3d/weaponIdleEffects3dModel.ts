@@ -152,9 +152,9 @@ export interface IdleEmitter {
   accelerationStart?: [number, number, number]
   accelerationEnd?: [number, number, number]
   /**
-   * The physics movement's gravity, drag and rotational drag (`pmov` parameters 0, 1 and 2; the
-   * emitter's own inline movement block, else its template; internal/weapons/lib_effects.go
-   * `emitterMovement`), absent when 0 or from older data. Each step the game does
+   * The physics movement's gravity, drag and rotational drag (parameters 0, 1 and 2 of the
+   * emitter's own inline movement block, the GPU update's slots 17-19; never the `pmov` template it
+   * names; internal/weapons/lib_effects.go `emitterMovement`), absent when 0 or from older data. Each step the game does
    * v.z -= dt gravity GRAVITY_SCALE, v *= 1 - dt drag, rotation rate *= 1 - dt rotationalDrag
    * (infinite-library effects-gaps.md "Particle gravity", CONFIRMED): `gravityOffset`,
    * `movementDrag`, `movementRotationalDrag`.
@@ -174,6 +174,8 @@ export interface IdleTexture {
   signed: boolean
   /** One channel (the game replicates it into R, G, B, A); written R=G=B=value, A=255. */
   mono?: boolean
+  /** Shot tracers (schema 148): the pixel program's swizzle on the PNG, channel i = dot(rows[i], texel) + add[i]. */
+  swizzle?: { rows: number[][]; add: number[] }
 }
 
 export interface IdleRender {
@@ -962,12 +964,16 @@ function eventDurationBound(s: IdleSystem): number {
  *
  * `once` (seconds on `t`'s clock, null: looping): the event plays a single time from then, unshifted
  * (a triggered effect: Recharge's battery sparks start with their piston's move, levelEffects3d).
+ *
+ * `fromStart`: `t` is the time since the looping effect was made (the broken shield's arcs, made when
+ * the shield breaks), so loop 0 starts at 0, unshifted, and no particle was born before it. Without it
+ * the effect is taken as already running, its loop at a seeded phase.
  */
-export function simulateSystem(s: IdleSystem, t: number, seed: number, rank: number, inputs: EffectInputs, out: LiveParticle[], once: number | null = null): LiveParticle[] {
+export function simulateSystem(s: IdleSystem, t: number, seed: number, rank: number, inputs: EffectInputs, out: LiveParticle[], once: number | null = null, fromStart = false): LiveParticle[] {
   const spare = recycle(out)
   const p = s.emitter.properties
   const d = eventSeconds(s, rank)
-  const shifted = once !== null ? t - once : t + unitHash(seedOf3(seed, rank, 1)) * d
+  const shifted = once !== null ? t - once : fromStart ? t : t + unitHash(seedOf3(seed, rank, 1)) * d
   if (shifted < 0) return out
   const loop = once !== null ? 0 : Math.floor(shifted / d)
   // The closures below are made once a call over mutable state (no per-particle garbage): `sysLoop`
@@ -1025,7 +1031,7 @@ export function simulateSystem(s: IdleSystem, t: number, seed: number, rank: num
   // The loops whose particles may still live: as far back as the longest lifespan reaches.
   const longest = forever ? Infinity : p.lifespan ? Math.max(Math.abs(p.lifespan.min), Math.abs(p.lifespan.max)) : 1
   const back = killed || once !== null ? 0 : Math.min(MAX_LOOKBACK_LOOPS, Math.ceil(longest / d))
-  for (let L = loop - back; L <= loop; L++) {
+  for (let L = fromStart ? Math.max(0, loop - back) : loop - back; L <= loop; L++) {
     tau = shifted - L * d
     sysLoop = L
     const start = Math.max(0, Math.floor(p.startingCount ? propertyAt(p.startingCount, si) : 0))
@@ -1316,7 +1322,7 @@ export function motionOffset(s: IdleSystem, input: (k: number) => number, age: n
   const E = s.emitter.accelerationEnd
   if (!S || !E || (s.flags & SYSTEM_NO_VELOCITY) !== 0) return null
   const f = s.emitter.properties.selfAcceleration
-  // Drag (the movement template's, `movementDrag`) damps the whole velocity: dv/dt = a - drag v, so
+  // Drag (the emitter's own movement block's, `movementDrag`) damps the whole velocity: dv/dt = a - drag v, so
   // the added velocity is ∫ e^(-drag (age - s)) a(s) ds and the displacement ∫ (1 - e^(-drag (age - s))) / drag a(s) ds.
   const drag = movementDrag(s)
   const [k1, k2] = drag > 0 ? dragKernels(drag, age) : [age, (age * age) / 2]
@@ -1905,8 +1911,22 @@ function perpendicular(x: number, y: number, z: number, out: [number, number, nu
  */
 export function systemShown(s: IdleSystem, firstPerson: boolean, scoped: boolean): boolean {
   if (scoped && (s.flags & SYSTEM_NO_ADS) !== 0) return false
+  if (firstPerson && FP_SWITCHED_OFF_PARTICLES.has(s.particle)) return false
   return cameraModeShown(s.cameraMode, firstPerson)
 }
+
+/**
+ * FP_SWITCHED_OFF_PARTICLES: particle systems not drawn in the holder's own first-person view.
+ *
+ * c18204c9, the Oddball's forehead starburst (effect 1bd5f740 LOD 0 event 0, at marker 69d15ac1):
+ * SWITCHED OFF on the owner's order (2026-12-24). Its falling through the skull was the
+ * template-gravity error (gravity taken from the pmov dffed034 it names instead of its own empty
+ * movement block), now fixed for every system in the export (weapons 150): it sits on its marker.
+ * The entry stays until its brightness is checked against game footage (it was also reported far
+ * too bright when still). The data says: first person only (camera mode 1), 0.06 to 0.40 u
+ * across, no near fade, no depth fade; the one game still on file shows no starburst.
+ */
+const FP_SWITCHED_OFF_PARTICLES: ReadonlySet<string> = new Set(['c18204c9'])
 
 /**
  * cameraModeShown: does an effect part of camera mode `mode` (a system's, a generator's, a light's, a

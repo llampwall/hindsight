@@ -121,8 +121,11 @@ function undeclared(e) {
 }
 
 test('a match on its draw thread stops only the moves that read the scene on the page, and says how to put it back', () => {
-  assert.match(onThreadLine('layers', true), /draws on its own thread.*it3d\.drawThread', '0'.*removeItem/)
-  assert.equal(onThreadLine('layers', false), null)
+  assert.match(onThreadLine('links', true), /draws on its own thread.*it3d\.drawThread', '0'.*removeItem/)
+  assert.equal(onThreadLine('links', false), null)
+  // The settings and layers are the page's stores: the draw thread follows them.
+  assert.equal(onThreadLine('layers', true), null)
+  assert.equal(onThreadLine('defaults', true), null)
   assert.equal(onThreadLine('seek', true), null)
 })
 

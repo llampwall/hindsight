@@ -24,6 +24,12 @@
  * source's instances from the source's own storage (`batchedSibling`), an instanced mesh's from its
  * instance buffer (`instancedSibling`): nothing is copied, at load or per frame.
  *
+ * THE GRASS TOO, WITH ITS HOLES. A terrain's clumps (`clumpPatches3d`) are cutout cards in front of each
+ * other: Live Fire lit about seven blades for each one that showed. Their sibling (`cutSibling`) draws
+ * their shadow depth program, which cuts the same holes, and the pass then lights the blades at exactly
+ * that depth (`depthOnce3d`): 1.09 -> 0.71 ms of the card, the sibling included (RTX 3090, 1080p,
+ * 2026-12-24). After the depth pyramid's own draw, so no cutout ever counts as a wall.
+ *
  * MADE AT LOAD. Built with the merged meshes (`MapModel.batchDraws`) and the layer's batches
  * (`ReplayScene3d.finishLayer`, before the variant settles and the warm-up runs), before the map cut installs
  * its plane on every map material (`mapCut3d`: the prepass is cut with the map, so a cut wall
@@ -33,6 +39,8 @@
 import * as THREE from 'three'
 // three r170's per-draw program check of a BatchedMesh, made to agree with its program (workaround).
 import './batchedColorTexture3d'
+import { depthOnceHook, noteCopy, noteCutCopy } from './depthOnce3d'
+import { markPure, pureAs } from './flatDraw3d'
 import { shareCells } from './mapCells3d'
 import { noteSibling } from './mapPieces3d'
 
@@ -42,6 +50,8 @@ export const DEPTH_PREPASS_NAME = 'depth-prepass'
 export const DEPTH_PREPASS_LAYER = 13
 /** Their render order: before every other opaque draw (the map and its back faces are at 0). */
 export const DEPTH_PREPASS_ORDER = -1
+/** The cutouts' render order: after the solid depth and the pyramid made from it, before every shaded draw. */
+export const CUT_PREPASS_ORDER = DEPTH_PREPASS_ORDER + 0.75
 
 export interface DepthPrepass {
   /** The depth-only siblings, already placed beside their sources. */
@@ -115,6 +125,7 @@ export function batchedSibling(source: THREE.BatchedMesh, material: THREE.Materi
   // Read through, like the list's length: a map batch answers the main scene pass with its culled counts (`mapCull3d`).
   Object.defineProperty(mesh, '_multiDrawCounts', { get: () => from._multiDrawCounts, set: () => {}, configurable: true })
   Object.defineProperty(mesh, '_multiDrawCount', { get: () => from._multiDrawCount, set: () => {}, configurable: true })
+  Object.defineProperty(mesh, 'drawnTotal', { get: () => (source as { drawnTotal?: number }).drawnTotal, configurable: true })
   Object.defineProperty(mesh, '_multiDrawInstances', { get: () => from._multiDrawInstances, set: () => {}, configurable: true })
   if (source.boundingSphere === null) source.computeBoundingSphere()
   if (source.boundingBox === null) source.computeBoundingBox()
@@ -136,6 +147,8 @@ export function batchedSibling(source: THREE.BatchedMesh, material: THREE.Materi
     }
     sourceBefore.call(this, renderer, scene, camera, geometry, material, group)
   }
+  pureAs(mesh.onBeforeRender, sourceBefore)
+  pureAs(source.onBeforeRender, sourceBefore)
   // With nothing of the source visible, neither is drawn (`mapPieces3d`).
   const forget = noteSibling(source, mesh)
   mesh.userData.restoreSource = () => {
@@ -169,6 +182,7 @@ function prepassMesh(source: THREE.Mesh, material: THREE.Material): THREE.Mesh {
       ? instancedSibling(source as THREE.InstancedMesh, material)
       : new THREE.Mesh(source.geometry, material)
   mesh.name = DEPTH_PREPASS_NAME
+  noteCopy(mesh, source)
   mesh.position.copy(source.position)
   mesh.quaternion.copy(source.quaternion)
   mesh.scale.copy(source.scale)
@@ -188,23 +202,61 @@ function prepassMesh(source: THREE.Mesh, material: THREE.Material): THREE.Mesh {
 }
 
 /**
+ * hasCutPrepass: a cutout whose shadow depth material cuts the same holes (`layeredCutDepth`), so its
+ * depth can be drawn first with them.
+ */
+export function hasCutPrepass(mesh: THREE.Mesh): boolean {
+  const m = mesh.material
+  if (Array.isArray(m) || !mesh.visible || !(mesh.customDepthMaterial instanceof THREE.MeshDepthMaterial)) return false
+  return m.visible && !m.transparent && m.alphaTest > 0 && m.depthWrite && m.depthTest && m.colorWrite && !m.polygonOffset && m.depthFunc === THREE.LessEqualDepth
+}
+
+/** cutDepthOf: `source`'s shadow depth material as a depth-only one of the scene pass: its cut, the drawn sides. */
+function cutDepthOf(source: THREE.Mesh): THREE.MeshDepthMaterial {
+  const cut = source.customDepthMaterial as THREE.MeshDepthMaterial
+  const drawn = source.material as THREE.Material
+  const m = new THREE.MeshDepthMaterial({ depthPacking: cut.depthPacking, colorWrite: false, side: drawn.side, alphaTest: drawn.alphaTest })
+  m.name = DEPTH_PREPASS_NAME
+  m.onBeforeCompile = cut.onBeforeCompile
+  m.customProgramCacheKey = cut.customProgramCacheKey
+  m.onBeforeRender = markPure((renderer: THREE.WebGLRenderer, scene: THREE.Scene) => depthOnceHook(renderer, scene))
+  return m
+}
+
+/**
  * buildDepthPrepass places a depth-only sibling beside each mesh of `meshes` that has one
  * (`hasPrepass`): plain meshes, instanced meshes and batches alike. One material per kind (a plain,
  * an instanced and a batched draw are three programs: one material shared by all would switch
- * programs between them at every draw).
+ * programs between them at every draw). `cutouts`: meshes that get theirs with their holes (`hasCutPrepass`).
  */
-export function buildDepthPrepass(meshes: readonly THREE.Mesh[]): DepthPrepass {
+export function buildDepthPrepass(meshes: readonly THREE.Mesh[], cutouts: readonly THREE.Mesh[] = []): DepthPrepass {
   const materials = new Map<Kind, THREE.MeshBasicMaterial>()
   const materialOf = (kind: Kind) => {
     let m = materials.get(kind)
     if (!m) {
       m = new THREE.MeshBasicMaterial({ colorWrite: false })
       m.name = DEPTH_PREPASS_NAME
+      // The first copy of the scene pass finds the surfaces that need not write their depth again (`depthOnce3d`).
+      m.onBeforeRender = markPure((renderer: THREE.WebGLRenderer, scene: THREE.Scene) => depthOnceHook(renderer, scene))
       materials.set(kind, m)
     }
     return m
   }
   const placed = meshes.filter((m) => m.parent && hasPrepass(m)).map((m) => prepassMesh(m, materialOf(kindOf(m))))
+  const cuts = new Map<string, THREE.MeshDepthMaterial>()
+  for (const source of cutouts) {
+    if (!source.parent || !hasCutPrepass(source)) continue
+    const drawn = source.material as THREE.Material
+    const key = `${source.customDepthMaterial!.uuid}|${drawn.side}|${drawn.alphaTest}`
+    let m = cuts.get(key)
+    if (!m) cuts.set(key, (m = cutDepthOf(source)))
+    const mesh = prepassMesh(source, m)
+    mesh.renderOrder = CUT_PREPASS_ORDER
+    noteCutCopy(mesh)
+    // Hidden with its source (`mapPieces3d`); a batch's sibling has noted itself.
+    mesh.userData.restoreSource ??= noteSibling(source, mesh)
+    placed.push(mesh)
+  }
   return {
     meshes: placed,
     dispose() {
@@ -214,6 +266,7 @@ export function buildDepthPrepass(meshes: readonly THREE.Mesh[]): DepthPrepass {
         mesh.removeFromParent()
       }
       for (const m of materials.values()) m.dispose()
+      for (const m of cuts.values()) m.dispose()
     },
   }
 }

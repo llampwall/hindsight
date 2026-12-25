@@ -66,17 +66,27 @@ func applyWebViewEnvDefaults() {
 		_ = os.Setenv("WEBVIEW2_USER_DATA_FOLDER", webviewUserDataFolder())
 	}
 	if os.Getenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS") == "" {
-		args := webviewAdditionalBrowserArguments
 		// The variable (IT3D_DEVTOOLS_PORT_<ID> for a variant build) wins over the build's default.
 		portText := variantEnv(devToolsPortEnv)
 		if portText == "" {
 			portText = VariantDevToolsPort
 		}
-		if port, err := strconv.Atoi(portText); err == nil && port > 0 && port < 65536 {
-			args += " --remote-debugging-port=" + strconv.Itoa(port)
-		}
-		_ = os.Setenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", args)
+		_ = os.Setenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", webviewBrowserArgs(portText, appGPUAdapter()))
 	}
+}
+
+// webviewBrowserArgs is the app's WebView2 browser arguments: the defaults, the DevTools port
+// when portText is one, and --use-adapter-luid when --gpu-adapter or IT3D_GPU_ADAPTER resolved
+// to one adapter (gpu_adapter.go). Nothing is added for an unset or unresolved adapter.
+func webviewBrowserArgs(portText string, gpu gpuAdapterChoice) string {
+	args := webviewAdditionalBrowserArguments
+	if port, err := strconv.Atoi(portText); err == nil && port > 0 && port < 65536 {
+		args += " --remote-debugging-port=" + strconv.Itoa(port)
+	}
+	if luid := useAdapterLuidArg(gpu); luid != "" {
+		args += " " + luid
+	}
+	return args
 }
 
 // openWindow opens url in the app's own window (titled appDisplayName, 1920x1080,
@@ -171,6 +181,9 @@ func openWindowOnce(address, appOrigin string, placement windowPlacement, initJS
 	giveUp := func() {
 		w.Dispatch(func() {
 			_, _, _ = procShowWindow.Call(uintptr(hwnd), swHide)
+			if out := outputWindow(); out != 0 {
+				_, _, _ = procShowWindow.Call(uintptr(out), swHide)
+			}
 			w.Terminate()
 		})
 	}
@@ -201,11 +214,25 @@ func openWindowOnce(address, appOrigin string, placement windowPlacement, initJS
 		w.Destroy()
 		return nil, err
 	}
+	// The picture's own window, opened by the page (window_output_windows.go): framed on its call.
+	frameOutput := func() { w.Dispatch(frameOutputWindow) }
+	if err := w.Bind("it3dOutputFrame", frameOutput); err != nil {
+		w.Destroy()
+		return nil, err
+	}
+	// Its full screen: answers whether it is full screen after the call. Called directly: a binding
+	// runs on the UI thread already (webview_go's callback is synchronous in the webview's message
+	// handler), so waiting here on a Dispatch would deadlock.
+	if err := w.Bind("it3dOutputFullscreen", setOutputFullScreen); err != nil {
+		w.Destroy()
+		return nil, err
+	}
 	// The Match storage panel's restart closes the window the way its X does (serve_matchstore.go),
 	// and its folder picker is owned by it.
 	appWindowClose = func() { _, _, _ = procPostMessageW.Call(uintptr(hwnd), wmClose, 0, 0) }
 	appWindowHandle = uintptr(hwnd)
 	installAppWindowMenu(w, menuActions{
+		closing: closeOutputWindow,
 		openDataFolder: func() error {
 			dir, err := appWindowDataDirNow()
 			if err != nil {
@@ -250,6 +277,7 @@ func openWindowOnce(address, appOrigin string, placement windowPlacement, initJS
 			// No watch while the window is recreated; the reopened match arms it at ready.
 			appGpuHeartbeat.disarm()
 			relaunch = &gpuRelaunch{href: href, resume: resume, placement: captureWindowPlacement(hwnd)}
+			closeOutputWindow()
 			w.Terminate()
 		})
 		return true

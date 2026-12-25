@@ -2,7 +2,7 @@
 // moves/heavyMove.mjs — `heavy`: the PC's heavy-job lock by hand (heavyLib.mjs has the rules).
 import { spawn } from 'node:child_process'
 import os from 'node:os'
-import { giveLock, HAND_MINUTES, HEAVY_EXIT, HEAVY_MOVES, heavyFile, holderIn, holderPhrase, holdHeavy, laneName, leftoversIn, LIMITS, limitsFor, measure, nameJob, onRig, overLimits, readingPhrase, readLock, takeLock, under } from '../heavyLib.mjs'
+import { giveLock, HAND_MINUTES, HEAVY_EXIT, HEAVY_MOVES, heavyFile, holderIn, holderPhrase, holdHeavy, laneName, leftoversIn, LIMITS, limitsFor, measure, nameJob, onRig, overLimits, QUIET_PAGES, readingPhrase, readLock, takeLock, under } from '../heavyLib.mjs'
 import { takeOpt } from '../toolMoves.mjs'
 
 const USAGE = 'heavy status | run [--wait <s>] [--lane <l>] [--no-gpu] -- <command...> | take [<lane>] [--minutes <n>] [--note <text>] | give'
@@ -83,6 +83,8 @@ export default [
       '      drives does not count against the video memory; a smaller PC gets smaller ones).',
       `      These moves take it themselves: ${HEAVY_MOVES.join(', ')}, defaults on, an eval that`,
       '      loads the page, tools/open-match.mjs, and every other move whose help says heavy.',
+      `      An eval that only goes to a page with no match on it takes no lock and has no floor: location.hash =`,
+      `      '<address>', written out, one of ${QUIET_PAGES.join(' ')}. It is refused only while a job uses the app.`,
       '      run --no-gpu: the command draws nothing, so video memory an open app holds does not stop it;',
       '      said by itself for check and for node --test, vitest, tsc, go test, go build and go vet.',
       '      Wrap everything else that is heavy by hand: npx vitest, npx tsc, go test, go build, node --test over',

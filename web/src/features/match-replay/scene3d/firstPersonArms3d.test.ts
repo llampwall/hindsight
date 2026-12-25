@@ -191,7 +191,7 @@ describe("show: the rig shows exactly as it is, never falling back to the static
       dressing: { refresh: (f: string, r: THREE.Object3D) => void; busy: (f?: string) => boolean }
       paint: { refresh: (f: string, r: THREE.Object3D) => void; busy: (f?: string) => boolean }
       xuid: string | null
-      armory: { pending: (x: string) => boolean; regions: (x: string) => unknown; dress: (x: string) => unknown } | null
+      armory: { pending: (x: string) => boolean; defaultArmor: (x: string) => boolean; regions: (x: string) => unknown; dress: (x: string) => unknown } | null
     }
     internal.entries.set(file, { root, materials: [material], mixer: { update: () => {} }, rig, actions: new Map([[clip.name, idle]]), actionList: [idle], clip, counters: [], parts: new Map() })
     internal.weapons.set('weapon', rig)
@@ -199,7 +199,7 @@ describe("show: the rig shows exactly as it is, never falling back to the static
     return root
   }
 
-  function armsScene(): { arms: FirstPersonArms3d; internal: { dressing: { busy: (f?: string) => boolean }; paint: { busy: (f?: string) => boolean }; xuid: string | null; armory: { pending: (x: string) => boolean; regions: (x: string) => unknown; dress: (x: string) => unknown } | null } } {
+  function armsScene(): { arms: FirstPersonArms3d; internal: { dressing: { busy: (f?: string) => boolean }; paint: { busy: (f?: string) => boolean }; xuid: string | null; armory: { pending: (x: string) => boolean; defaultArmor: (x: string) => boolean; regions: (x: string) => unknown; dress: (x: string) => unknown } | null } } {
     const silence = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const arms = new FirstPersonArms3d(new THREE.Scene(), '/first-person')
     const internal = arms as unknown as ReturnType<typeof armsScene>['internal']
@@ -230,7 +230,7 @@ describe("show: the rig shows exactly as it is, never falling back to the static
     setupLoadedRig('a.glb', arms)
     const camera = new THREE.PerspectiveCamera(55, 16 / 9)
     internal.xuid = '1'
-    internal.armory = { pending: () => true, regions: () => null, dress: () => null }
+    internal.armory = { pending: () => true, defaultArmor: () => false, regions: () => null, dress: () => null }
     expect(arms.show(camera, 'weapon', events, null)).toBe(true)
   })
 })
@@ -277,7 +277,7 @@ describe('gate: first-person rig loading', () => {
     const { arms } = armsWithWeapon(gate)
     const models: Record<string, string> = { '1': 'aaaa0001', '2': 'bbbb0002' }
     const armory = {
-      pending: () => true, regions: () => null, dress: () => null,
+      pending: () => true, defaultArmor: () => false, regions: () => null, dress: () => null,
       weaponModels: () => Object.entries(models).map(([xuid, weaponModel]) => ({ xuid, modelKey: 'weapon', weaponModel })),
       weaponModelOf: (xuid: string, key: string) => (key === 'weapon' ? models[xuid] ?? null : null),
     } as unknown as Parameters<FirstPersonArms3d['prepareArmory']>[0]

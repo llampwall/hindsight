@@ -21,6 +21,7 @@ import { installEmissionMarks } from './emissionMark3d'
 import { installDrawFamilies } from './drawFamilies3d'
 import { diagnostics, onDiagnostics } from '../settings/diagnostics3d'
 import { installFirstDrawWatch } from './firstDraws3d'
+import { installFlatDraw } from './flatDraw3d'
 import { installSkinnedBounds } from './skinnedBounds3d'
 import { installFirstPersonSquish } from './fpDepth3d'
 import { installGlBytes } from './glBytes3d'
@@ -76,7 +77,8 @@ export function getSessionRenderer(): THREE.WebGLRenderer {
     // `programSort` knob): one draw run per program instead of one per material, so a frame switches
     // programs once per run. The view's `applyKnobs` swaps in three's own painter order when the
     // knob goes off; a renderer made here starts on the grouped order again.
-    renderer.setOpaqueSort(programGroupSort(rendererProgramKey(renderer.properties)))
+    const made = renderer
+    renderer.setOpaqueSort(programGroupSort(rendererProgramKey(renderer.properties, () => made.info.programs)))
     // three's shader error check reads each new program's link status and info log on first use,
     // a synchronous wait on the compile (3% of the main thread in the 2026-11-29 cold Streets
     // profile). On in dev, or live while `window.__it3dShaderChecks === true` (read at each compile);
@@ -108,6 +110,9 @@ export function getSessionRenderer(): THREE.WebGLRenderer {
     // Each draw through a wrapper named for its family while the `drawFamilies` knob is on (a CPU
     // profile's split of three's per-draw cost, docs/FRAME-RATE.md Round 5); off, the base at once.
     installDrawFamilies(renderer)
+    // Our own draw path (`flatDraw3d`, the `flatDraw` knob): last, so the draws it takes pass none of the
+    // wrappers above; it names each for the first-draw watch itself.
+    installFlatDraw(renderer, (object, material) => firstDraws.drawing(object, material))
     // The one-time programs of every map's probe capture start linking now, while the map downloads.
     prewarmSessionPrograms(renderer)
   }

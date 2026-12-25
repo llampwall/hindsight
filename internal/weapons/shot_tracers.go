@@ -46,6 +46,12 @@ type ShotTracer struct {
 	UVScroll [2]float32 `json:"uvScroll"`
 	// AppearanceFlags: the record's +0x160 (bit 6 origin fade, bit 7 edge fade; 5bd7f9a7 0xc2).
 	AppearanceFlags int `json:"appearanceFlags"`
+	// ManualExposure, ExposureAmount: the material constants' manualExposure and exposureAmount at
+	// the bytes its shader declares (372f7b60: 48, 52). The pixel program exposes the color by the
+	// view (c x pvExposure on the arena maps) and, with manualExposure set, takes
+	// lerp(c, exposed, exposureAmount) (Library SOLVED "Tracer pixel program"; 5bd7f9a7: 0 and 1).
+	ManualExposure bool    `json:"manualExposure,omitempty"`
+	ExposureAmount float32 `json:"exposureAmount"`
 }
 
 // tracerTextureRoles names a tracer material's bitmaps by role (baseMap, paletteMap): each texture
@@ -104,12 +110,27 @@ func (w effectWriter) tracers(ctx context.Context, gm *library.Game, effect uint
 					"bitmap", fmt.Sprintf("%08x", t.Material.Textures[0]), "err", err)
 				continue
 			}
+			// Each texture's swizzle, by its bitmap's format (the exe builds psTextureInfo from it, the
+			// tag stores none; tracer_look.go). A format the reader cannot name keeps the view's default.
+			for role, id := range roles {
+				t, ok := textures[role]
+				if !ok {
+					continue
+				}
+				if format, ok := w.a.FormatBitmap(id); ok {
+					s := tracerTextureSwizzle(format)
+					t.Swizzle = &s
+					textures[role] = t
+				}
+			}
 			tex := textures["baseMap"]
 			var palette *IdleTexture
 			if p, ok := textures["paletteMap"]; ok {
 				palette = &p
 			}
-			st := ShotTracer{Palette: palette,Event: p.Event, Delay: p.Delay, Duration: p.Duration,
+			manual, amount := tracerExposure(gm, t.Material)
+			st := ShotTracer{Palette: palette, Event: p.Event, Delay: p.Delay, Duration: p.Duration,
+				ManualExposure: manual, ExposureAmount: amount,
 				OriginFadeRange: t.OriginFadeRange, OriginFadeCutoff: t.OriginFadeCutoff,
 				EdgeFadeRange: t.EdgeFadeRange, EdgeFadeCutoff: t.EdgeFadeCutoff,
 				Functions: particleFunctions(t.Properties), Texture: &tex, AlphaBlend: t.Material.AlphaBlend,

@@ -91,7 +91,7 @@ type HipReticle struct {
 	// Scope is the weapon's sight screen (`west` 0x1b8, sight.go), a key of ReticleScreens.Scopes;
 	// empty when its sight names none. Mags are the sight's zoom levels (index = level - 1).
 	Scope string    `json:"scope,omitempty"`
-	Mags []float64 `json:"mags,omitempty"`
+	Mags  []float64 `json:"mags,omitempty"`
 	// AdsEnabled, AdsCurve and AdsCurveClamp are the sight's ADS fraction fields (Sight: west +0x188,
 	// +0x18c), which with Mags give the reticle cones' zoom divisor d = 1 + (m - 1) x t (0x14049b57c).
 	AdsEnabled    float64                  `json:"adsEnabled,omitempty"`
@@ -129,6 +129,12 @@ type ReticleScreens struct {
 	// BitmapSizes are each Bitmaps entry's own size [w, h], for a quad that sets none (it draws at
 	// its bitmap's size, and a stack lays it out at that size: the S7's zoom tabs).
 	BitmapSizes map[string][2]int `json:"bitmapSizes,omitempty"`
+	// Warps are the HUD globals' `warp params[]` entries (`uihg 0000397e`, hud_warp.go) by name as 8
+	// hex digits: the ellipsoid each screen's `warpdataname` bends it through.
+	Warps map[string]HudWarpParams `json:"warps"`
+	// Layout is the weapon corner's layout record by screen id ("ecab1ddc"), solved by the Library's
+	// CUI layout solver (hud_layout.go).
+	Layout map[string]CornerLayout `json:"layout"`
 	// stringLists are the `uslg` tags the screens name, gathered while reading them.
 	stringLists map[uint32]bool
 }
@@ -379,6 +385,14 @@ func buildReticleScreens(ctx context.Context, ix *tagIndex, out string) (written
 		}
 		r.Hud[fmt.Sprintf("%08x", id)] = part
 	}
+	if r.Warps, err = readHudWarpsFrom(extract); err != nil {
+		return 0, 0, err
+	}
+	corner, err := buildCornerLayout(ix, extract)
+	if err != nil {
+		return 0, 0, fmt.Errorf("weapon corner layout: %w", err)
+	}
+	r.Layout = map[string]CornerLayout{weaponCornerKey: corner}
 	// The bitmaps the screens draw (textured and two-tone quads), as decoded; the kill burst is
 	// written by buildReticleKillBurst.
 	parts := []ReticleSpecPart{r.Template}
@@ -391,54 +405,76 @@ func buildReticleScreens(ctx context.Context, ix *tagIndex, out string) (written
 	for _, s := range r.Hud {
 		parts = append(parts, s)
 	}
+	// The weapon corner's elements (its layout record's Spec): their bitmaps served, their texts read.
+	parts = append(parts, corner.Spec)
+	var drawn []string
 	for _, p := range parts {
 		for _, n := range p.Nodes {
 			for _, v := range n.T {
-				hexID, isBitmap := strings.CutPrefix(v, "bitm:")
-				if !isBitmap || r.Bitmaps[hexID] != "" {
-					continue
-				}
-				id, err := strconv.ParseUint(hexID, 16, 32)
-				if err != nil || id == 0 {
-					continue
-				}
-				name := ReticleBitmapFile(uint32(id))
-				if uint32(id) != reticleKillBurstTag {
-					n, b, err := writeScreenBitmap(ctx, ix, uint32(id), out, name)
-					if err != nil {
-						return 0, 0, fmt.Errorf("reticle bitmap: %w", err)
-					}
-					written += n
-					bytes += b
-					frames, sizes, fn, fb, err := writeBitmapFramesSized(ctx, ix, uint32(id), out)
-					if err != nil {
-						return 0, 0, fmt.Errorf("reticle bitmap frames: %w", err)
-					}
-					for k, v := range frames {
-						r.Bitmaps[k] = v
-					}
-					for k, v := range sizes {
-						if r.BitmapSizes == nil {
-							r.BitmapSizes = map[string][2]int{}
-						}
-						r.BitmapSizes[k] = v
-					}
-					written += fn
-					bytes += fb
-				}
-				r.Bitmaps[hexID] = name
-				if w, h, err := bitmapSizeOf(ix, uint32(id)); err == nil {
-					if r.BitmapSizes == nil {
-						r.BitmapSizes = map[string][2]int{}
-					}
-					r.BitmapSizes[hexID] = [2]int{w, h}
+				if hexID, isBitmap := strings.CutPrefix(v, "bitm:"); isBitmap {
+					drawn = append(drawn, hexID)
 				}
 			}
+		}
+	}
+	// And the weapon corner's digit sheets, which the layout record's numeric displays name
+	// (served with their frames `<id>#<k>`, whether or not a served screen draws them).
+	drawn = append(drawn, cornerDigitBitmaps(corner)...)
+	// And the atlases the corner's sprite quads bind at run time (weapon contour, grenade and
+	// equipment glyphs), which no spec node names.
+	drawn = append(drawn, cornerItemBitmaps()...)
+	for _, hexID := range drawn {
+		if r.Bitmaps[hexID] != "" {
+			continue
+		}
+		id, err := strconv.ParseUint(hexID, 16, 32)
+		if err != nil || id == 0 {
+			continue
+		}
+		name := ReticleBitmapFile(uint32(id))
+		if uint32(id) != reticleKillBurstTag {
+			n, b, err := writeScreenBitmap(ctx, ix, uint32(id), out, name)
+			if err != nil {
+				return 0, 0, fmt.Errorf("reticle bitmap: %w", err)
+			}
+			written += n
+			bytes += b
+			frames, sizes, fn, fb, err := writeBitmapFramesSized(ctx, ix, uint32(id), out)
+			if err != nil {
+				return 0, 0, fmt.Errorf("reticle bitmap frames: %w", err)
+			}
+			for k, v := range frames {
+				r.Bitmaps[k] = v
+			}
+			for k, v := range sizes {
+				if r.BitmapSizes == nil {
+					r.BitmapSizes = map[string][2]int{}
+				}
+				r.BitmapSizes[k] = v
+			}
+			written += fn
+			bytes += fb
+		}
+		r.Bitmaps[hexID] = name
+		if w, h, err := bitmapSizeOf(ix, uint32(id)); err == nil {
+			if r.BitmapSizes == nil {
+				r.BitmapSizes = map[string][2]int{}
+			}
+			r.BitmapSizes[hexID] = [2]int{w, h}
 		}
 	}
 	if err := r.readReticleStrings(ctx, ix, parts); err != nil {
 		return 0, 0, err
 	}
+	for _, n := range corner.Spec.Nodes {
+		if id := n.T["prop_text_id"]; id != "" && r.Strings[id] != "" {
+			if corner.Strings == nil {
+				corner.Strings = map[string]string{}
+			}
+			corner.Strings[id] = r.Strings[id]
+		}
+	}
+	r.Layout[weaponCornerKey] = corner
 	blob, err := json.Marshal(r)
 	if err != nil {
 		return 0, 0, err
@@ -457,11 +493,29 @@ func buildReticleScreens(ctx context.Context, ix *tagIndex, out string) (written
 // and its bitmaps), 8 each weapon's live error fields (ErrorDecel, FiringPenalty, CrouchedPenalty),
 // 9 the HUD wires screen 7f222033 in Hud (and its bitmaps 11a040bc, 707fe9a9), 10 each weapon's
 // sight ADS fraction fields (AdsEnabled, AdsCurve, AdsCurveClamp) and aim assist flags, for the
-// reticle cones' zoom divisor, 11 each weapon's charging time (ChargeSeconds);
-// an older file (a file without it reads 0)
-// is rebuilt once. The viewer's RETICLE_SCREENS_VERSION (web reticleScreens.ts) must equal it: a page
-// that receives an older file fetches it again until the rebuilt one arrives.
-const ReticleScreensVersion = 11
+// reticle cones' zoom divisor, 11 the HUD globals' warp entries (Warps), 12 the weapon corner's
+// layout record (Layout, hud_layout.go) and its cradle screen 869eb7e0 in Hud, 13 the layout record's
+// digits (each numeric display's sheet and characters, the ammo: cradle cases with their glyph
+// cells in Cases.Digits, DigitGroups, Notes) and the digit sheets served with their frames, 14 what
+// each corner widget draws (the layout record's Spec from cuiSpecOf, each widget's Node joining it,
+// Parent and Bitmap, the elements' Strings, and the named run-time Bindings), its bitmaps served,
+// 15 the weapon slot cases from per-instance solves (Cases.Slots, SlotInstances, each widget's
+// Settled, Hidden and Instance, the icon boxes' stowed silhouette per slot) with the rest states
+// (the pickup flash hidden at rest), 16 the layout record's color-setting visual states (Spec.States:
+// the stowed slot's grey tint, which the solver does not apply), 17 the atlases the corner's sprite
+// quads bind at run time served with their frames (cornerItemBitmaps: weapon contour bc17adf1, grenade
+// a2dcd69e and baf9c258, equipment c6b7ad41), 18 each binding's comparisons (cuiSpecBind.Cmp: the
+// ability slots' empty-state triggers on State and NumberOfDeployments), 19 the LB / RB labels
+// (the layout record's Buttons and ButtonGlyphs, the gamepad glyph atlas 1814877d served with its
+// frames), 20 a template's later instances as their own elements (ids "<screen>:<local>/<n>": the
+// Stalker's four chevrons; 11 on its own branch), 21 frame 0 of a multi-image bitmap from its own resource (the MA40's
+// contour, the Thruster; writeScreenBitmap), 22 each weapon's charging time (ChargeSeconds; 11 on
+// feat/weapon-charge) with everything of 21; an older file (a file without it reads 0), or one
+// whose layout record came from another solver
+// revision (himap.CuiLayoutSolverRevision), is rebuilt once. The viewer's RETICLE_SCREENS_VERSION
+// (web reticleScreens.ts) must equal it: a page that receives an older file fetches it again until
+// the rebuilt one arrives.
+const ReticleScreensVersion = 22
 
 // hudScreens are the player HUD's screens served whole in Hud: the shield bar screen `cusc 9299c419`
 // (its data context `shieldbardc`; infinite-library docs/research/hud-shield-screen.md), and the
@@ -470,8 +524,10 @@ const ReticleScreensVersion = 11
 // backdrop (fill, dark center, bottom light) is the template's, the same in both (`libtool cui
 // af8a25b4`, `cui 0b461a5f`), drawn from its bitmaps dd5dbc0a and 09904c52. And the HUD wires
 // `cusc 7f222033` (the shield holder 1a714eb8's subscreen #4a8fbfac, template da5b721e), whose
-// meshes are hud-wires.json (hud_wires.go).
-var hudScreens = []uint32{0x9299c419, 0xaf8a25b4, 0x7f222033}
+// meshes are hud-wires.json (hud_wires.go). And the weapon corner's cradle `cusc 869eb7e0` (template
+// of `ecab1ddc`, over the cradle `f79ae875`), for its frame rule bitmaps and weapon slot quads, which
+// the corner's layout record (hud_layout.go) places.
+var hudScreens = []uint32{0x9299c419, 0xaf8a25b4, 0x7f222033, 0x869eb7e0}
 
 // wholeSpecPart reads screen `id` with its templates into one spec part, everything kept (its
 // expressions named by an element only, as the scopes').
@@ -512,8 +568,15 @@ func reticleScreensCurrent(dir string) bool {
 	}
 	var v struct {
 		Version int `json:"version"`
+		Layout  map[string]struct {
+			Solver string `json:"solver"`
+		} `json:"layout"`
 	}
-	return json.Unmarshal(raw, &v) == nil && v.Version == ReticleScreensVersion
+	if json.Unmarshal(raw, &v) != nil || v.Version != ReticleScreensVersion {
+		return false
+	}
+	l, ok := v.Layout[weaponCornerKey]
+	return ok && l.Solver == himap.CuiLayoutSolverRevision
 }
 
 // addScope reads the weapon's sight (sight.go) and, when it names a screen, records the screen's
@@ -552,6 +615,16 @@ func (r *ReticleScreens) addScope(h *HipReticle, weap []byte, extract func(uint3
 // reticleSpecOf reads screen `root` and the templates it instantiates, and the `cure` tables they
 // name, into its drawing spec.
 func reticleSpecOf(root uint32, extract func(uint32) ([]byte, error)) (cuiSpec, error) {
+	tree, screens, err := expandCuiTree(root, extract)
+	if err != nil {
+		return cuiSpec{}, err
+	}
+	return reticleSpecOfTree(tree, screens, extract)
+}
+
+// expandCuiTree reads screen `root` and the templates it instantiates, expanded into one tree, with
+// every screen read.
+func expandCuiTree(root uint32, extract func(uint32) ([]byte, error)) (himap.CuiTree, map[uint32]himap.CuiScreen, error) {
 	screens := map[uint32]himap.CuiScreen{}
 	var readErr error
 	lookup := func(id uint32) (himap.CuiScreen, bool) {
@@ -572,11 +645,16 @@ func reticleSpecOf(root uint32, extract func(uint32) ([]byte, error)) (cuiSpec, 
 	}
 	tree := himap.ExpandCuiScreen(root, lookup)
 	if readErr != nil {
-		return cuiSpec{}, readErr
+		return himap.CuiTree{}, nil, readErr
 	}
 	if len(tree.Nodes) == 0 {
-		return cuiSpec{}, fmt.Errorf("screen not found or empty")
+		return himap.CuiTree{}, nil, fmt.Errorf("screen not found or empty")
 	}
+	return tree, screens, nil
+}
+
+// reticleSpecOfTree is reticleSpecOf on a tree expandCuiTree read.
+func reticleSpecOfTree(tree himap.CuiTree, screens map[uint32]himap.CuiScreen, extract func(uint32) ([]byte, error)) (cuiSpec, error) {
 	var cures, lists []uint32
 	seen := map[uint32]bool{}
 	for _, s := range screens {
@@ -641,8 +719,12 @@ type cuiSpecBind struct {
 	SourceNode string `json:"sourceNode,omitempty"`
 	SourceType string `json:"sourceType,omitempty"`
 	Conv       int    `json:"conv,omitempty"`
-	Ctx        bool   `json:"ctx,omitempty"`
-	Screen     string `json:"screen"`
+	// Cmp holds a "compare long" conversion's (operator, value) pairs (conversion 2): the ability
+	// slot's states on State (operator 0, values 0, 2, 3, 4, 5) and NumberOfDeployments (operator 3
+	// and 5, value 0), `libtool cui bd9fbb75`.
+	Cmp    [][2]int32 `json:"cmp,omitempty"`
+	Ctx    bool       `json:"ctx,omitempty"`
+	Screen string     `json:"screen"`
 }
 
 type cuiSpecExpr struct {
@@ -715,21 +797,31 @@ func cuiSpecOf(t himap.CuiTree, screens map[uint32]himap.CuiScreen, tables []him
 		}
 		return v
 	}
-	// keyOf maps a screen's own ids to the top screen's namespace (its first instance).
-	keyOf := map[uint32]uint64{}
-	for _, in := range t.Instances {
-		if _, ok := keyOf[in.Screen]; !ok {
-			keyOf[in.Screen] = in.Key
-		}
+	// instancesOf lists each screen's instances in tree order, and ordinal is an instance's place
+	// among its screen's (0 the first). A template can be placed more than once: the Stalker's hip
+	// screen 98d726d4 places bf243f01 four times under the reticle body (keys 483109bf74961363,
+	// 44a1af52d12014f9, 44f868bf0cda237a, 4bfcd17d9596be8a; `libtool cui 98d726d4`), one chevron
+	// each at 225, -45, 135 and 45 degrees.
+	instancesOf := map[uint32][]int{}
+	ordinal := make([]int, len(t.Instances))
+	for i, in := range t.Instances {
+		ordinal[i] = len(instancesOf[in.Screen])
+		instancesOf[in.Screen] = append(instancesOf[in.Screen], i)
 	}
-	// id names an element by its defining screen and its id in that screen's own namespace; an
-	// id that names no element prints as its raw value.
+	// id names an element by its defining screen and its id in that screen's own namespace, and
+	// an element of a screen's later instance with "/<n>" after it (n = 2 for the second): every
+	// instance has its own elements, and named alike they were one element in the viewer, so the
+	// Stalker drew one chevron of four. An id that names no element prints as its raw value.
 	id := func(v uint64) string {
 		if v == 0 {
 			return ""
 		}
 		if nd, ok := t.Node(v); ok {
-			return fmt.Sprintf("%08x:%016x", nd.Screen, t.Local(nd))
+			s := fmt.Sprintf("%08x:%016x", nd.Screen, t.Local(nd))
+			if k := ordinal[nd.Instance]; k > 0 {
+				s += fmt.Sprintf("/%d", k+1)
+			}
+			return s
 		}
 		return fmt.Sprintf("%016x", v)
 	}
@@ -775,7 +867,7 @@ func cuiSpecOf(t himap.CuiTree, screens map[uint32]himap.CuiScreen, tables []him
 			setT(n(v.Name), n(v.Value))
 		}
 		for _, v := range p.ComponentPtrs {
-			setT(n(v.Name), id(v.Component^keyOf[nd.Screen]))
+			setT(n(v.Name), id(v.Component^t.Instances[nd.Instance].Key))
 		}
 		spec.Nodes = append(spec.Nodes, sn)
 	}
@@ -791,6 +883,9 @@ func cuiSpecOf(t himap.CuiTree, screens map[uint32]himap.CuiScreen, tables []him
 			} else if !out.Ctx {
 				out.SourceType = n(b.SourceName)
 			}
+		}
+		for _, c := range b.Comparisons {
+			out.Cmp = append(out.Cmp, [2]int32{int32(c.Operator), c.Value})
 		}
 		return out
 	}
@@ -833,30 +928,39 @@ func cuiSpecOf(t himap.CuiTree, screens map[uint32]himap.CuiScreen, tables []him
 		ids = append(ids, sid)
 	}
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	// Each instance of a screen brings its bindings, expressions and states on its own elements. An
+	// overlay animation is the screen's, played by name: a later instance's tracks join the first
+	// instance's animation of that name, so playing it moves every instance.
 	for _, sid := range ids {
-		key, placed := keyOf[sid]
-		if !placed {
-			continue
-		}
 		s := screens[sid]
-		for _, b := range s.Bindings {
-			spec.Binds = append(spec.Binds, bind(b, key, sid))
-		}
-		for _, e := range s.Expressions {
-			spec.Exprs = append(spec.Exprs, cuiSpecExpr{ID: id(e.ID ^ key), Text: e.Text})
-		}
-		for _, g := range s.StateGroups {
-			ctx := ""
-			if g.ContextID != 0 {
-				ctx = id(g.ContextID ^ key)
+		first := len(spec.Anims)
+		for k, inst := range instancesOf[sid] {
+			key := t.Instances[inst].Key
+			for _, b := range s.Bindings {
+				spec.Binds = append(spec.Binds, bind(b, key, sid))
 			}
-			for _, st := range g.States {
-				spec.States = append(spec.States, cuiSpecState{Group: n(g.Name), Context: ctx, Trigger: bind(st.Trigger, key, sid), Anim: anim(st.Animation, key, sid)})
+			for _, e := range s.Expressions {
+				spec.Exprs = append(spec.Exprs, cuiSpecExpr{ID: id(e.ID ^ key), Text: e.Text})
 			}
-		}
-		if o, ok := himap.CuiOverlayFor(s); ok {
-			for _, a := range o.Animations {
-				spec.Anims = append(spec.Anims, anim(a, key, sid))
+			for _, g := range s.StateGroups {
+				ctx := ""
+				if g.ContextID != 0 {
+					ctx = id(g.ContextID ^ key)
+				}
+				for _, st := range g.States {
+					spec.States = append(spec.States, cuiSpecState{Group: n(g.Name), Context: ctx, Trigger: bind(st.Trigger, key, sid), Anim: anim(st.Animation, key, sid)})
+				}
+			}
+			o, ok := himap.CuiOverlayFor(s)
+			if !ok {
+				continue
+			}
+			for j, a := range o.Animations {
+				if k == 0 {
+					spec.Anims = append(spec.Anims, anim(a, key, sid))
+				} else {
+					spec.Anims[first+j].Tracks = append(spec.Anims[first+j].Tracks, anim(a, key, sid).Tracks...)
+				}
 			}
 		}
 	}
@@ -938,11 +1042,20 @@ func bitmapFrames(ctx context.Context, ix *tagIndex, id uint32) (int, func(k int
 	}, nil
 }
 
-// writeScreenBitmap writes bitm `id`'s first image as `name`: as decoded when its pixels are inline or
-// its levels are its resources (writeBitmapAsIs), else, for a bitmap of several images whose first
-// image is its first resource as the others are, or a container of its levels (the shield screen's
-// hex layer eecc434e and red rim 6a4c867b), that image.
+// writeScreenBitmap writes bitm `id`'s first image as `name`. A bitmap whose header declares several
+// images, each its own resource, writes image 0 from resource 0 at record 0's size (bitmapFrames, the
+// read frames 1.. take): writeBitmapAsIs takes the resources for one image's levels and decodes the
+// largest at record 0's size, which is image 0 only when no other image is larger (the equal-size
+// zoom tabs 707a0e95), and noise for the weapon contour atlas bc17adf1 (frame 0 333x117, frame 8
+// 366x148) and the equipment atlas c6b7ad41. Otherwise it is written as decoded when its pixels are
+// inline or its levels are its resources (writeBitmapAsIs), else, for a container of its levels (the
+// shield screen's hex layer eecc434e and red rim 6a4c867b), that image.
 func writeScreenBitmap(ctx context.Context, ix *tagIndex, id uint32, out, name string) (int, int, error) {
+	if count, frame, ferr := bitmapFrames(ctx, ix, id); ferr == nil && count > 1 {
+		if img, ferr := frame(0); ferr == nil {
+			return writeHudFile(out, name, img)
+		}
+	}
 	n, b, err := writeBitmapAsIs(ctx, ix, id, out, name)
 	if err == nil {
 		return n, b, nil

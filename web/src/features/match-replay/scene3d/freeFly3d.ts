@@ -48,8 +48,10 @@ export function flyDelta(held: ReadonlySet<string>, forward: THREE.Vector3, dt: 
   return move.normalize().multiplyScalar(SPEED * (boost ? BOOST : 1) * Math.min(dt, MAX_STEP_S))
 }
 
+/** Read by the element's own name: on the draw thread, where keys are passed on to the worker's global, there are no page classes to ask. */
 function typing(target: EventTarget | null): boolean {
-  return target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || (target instanceof HTMLElement && target.isContentEditable)
+  const el = target as Partial<HTMLElement> | null
+  return el?.tagName === 'INPUT' || el?.tagName === 'TEXTAREA' || el?.isContentEditable === true
 }
 
 /** FreeFly holds the keyboard state; `step` moves the free camera on every frame. */

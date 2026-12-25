@@ -101,7 +101,10 @@ import { GpuTimer } from './gpuTimer3d'
 import { BACK_FACE_NAME } from './backFaces3d'
 import { withoutMaterials } from './hiddenMaterials3d'
 import { pickupHullMaterials } from './itemOutline3d'
+import { depthOnceState } from './depthOnce3d'
 import { buildDepthPrepass, DEPTH_PREPASS_NAME, type DepthPrepass } from './depthPrepass3d'
+import { flatDrawState, markStillUnder } from './flatDraw3d'
+import { glowMoves } from './glowAnimation3d'
 import { setLiveUploads } from './liveUpload3d'
 import { batchCulling, batchLayer, type LayerBatches } from './layerBatch3d'
 import { beginMapCullCapture, endMapCullCapture, mapCullState, mapCullWanted, withMeterPass } from './mapCull3d'
@@ -174,7 +177,7 @@ import type { CanvasRegion } from '../ui/hudWarpPaint'
 import type { Images } from '../ui/shieldLightPaint'
 import type { GpuLightQuad } from '../ui/shieldLightGpu'
 import type { Level, Prepared } from '../ui/shieldLightPaint'
-import { HUD_WARP_SHIELD } from '../model/hudWarp'
+import { HUD_WARP_SHIELD_NAME, servedHudWarp, type HudWarp } from '../model/hudWarp'
 import type { ShieldLightQuad } from '../model/shieldScreen'
 declare global {
   interface Window {
@@ -822,7 +825,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.floatLinear = this.renderer.extensions.has('OES_texture_float_linear')
     // The grouped opaque order (the `programSort` knob's on state); the renderer already draws with
     // it (`sessionRenderer3d`), this is the comparator the knob's off/on switch installs.
-    this.programSortOrder = programGroupSort(rendererProgramKey(this.renderer.properties))
+    this.programSortOrder = programGroupSort(rendererProgramKey(this.renderer.properties, () => this.renderer.info.programs))
     const canvas = this.renderer.domElement
     this.cssBox = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => { this.cssW = canvas.clientWidth; this.cssH = canvas.clientHeight })
     this.cssBox?.observe(canvas)
@@ -1117,6 +1120,7 @@ export class ReplayScene3d implements Replay3DExportSource {
       // matrices current since `freezeStatic`.
       this.mapFar = this.playCenter ? farPlaneFor(drawnBox([model.root]), this.playCenter, this.playReach) : CAMERA_FAR_MIN
       this.setFar(this.mapFar)
+      markStillUnder(model.root, glowMoves) // every material the map draws is made by now
     })
     seg('avatars', () => {
       for (const p of tracks.players) {
@@ -1842,6 +1846,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     timedSync('variant:attach:floor', () => this.remeasureFloorDrop())
     timedSync('variant:attach:top', () => this.top?.sync(this.ciel, this.mapRoots()))
     timedSync('variant:attach:pad-glow', () => this.padGlow?.setObjects(layerObjects(layer.root)))
+    markStillUnder(layer.root, glowMoves)
   }
 
   /**
@@ -3018,19 +3023,15 @@ export class ReplayScene3d implements Replay3DExportSource {
           // `lastFrameMetered` stays false.
           if (!expFreeze) {
             const meterAt = performance.now()
-            const meterFrame = () => {
-              const draw = () => auto.meter(this.renderer, this.scene, this.camera, (on) => this.lighting.setLightingOnly(on), filmTick, meterAt, this.ciel)
-              // `meterCull` (docs/FRAME-RATE.md section 0, Round 4): the meter's draw reads the
-              // batches' culled list, this frame's camera's answer (the flags the main pass draws
-              // from), instead of three's full one. The meter pass flag is up for this render alone
-              // (`mapCull3d` `withMeterPass`: no after-pass hooks, the pyramid untouched).
-              if (this.meterCullKnob && mapCullState.enabled) withMeterPass(() => withoutHidden(draw))
-              else draw()
-            }
+            const draw = () => auto.meter(this.renderer, this.scene, this.camera, (on) => this.lighting.setLightingOnly(on), filmTick, meterAt, this.ciel)
             // Most frames only poll the last reading or wait for the next: hiding walks every player's
-            // pieces, so it is done for the frames that draw one.
-            if (auto.due(filmTick, meterAt)) this.meterDraw(meterFrame)
-            else meterFrame()
+            // pieces and the map's hidden ones, so it is done for the frames that draw one.
+            if (!auto.due(filmTick, meterAt)) draw()
+            // `meterCull` (docs/FRAME-RATE.md section 0, Round 4): the meter's draw reads the
+            // batches' culled list, this frame's camera's answer (the flags the main pass draws
+            // from), instead of three's full one. The meter pass flag is up for this render alone
+            // (`mapCull3d` `withMeterPass`: no after-pass hooks, the pyramid untouched).
+            else this.meterDraw(this.meterCullKnob && mapCullState.enabled ? () => withMeterPass(() => withoutHidden(draw)) : draw)
             this.lastFrameMetered = auto.justMetered
           }
           passGpu.leave('autoExposure')
@@ -3231,7 +3232,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     if (typeof window !== 'undefined') window.__it3dBakedHwProbe = hwProbe
     // Transparent double-sided materials drawn in one pass (`singlePass3d`), swept at a slow cadence.
     if (k.singlePass !== this.singlePassOn || ++this.singlePassFrames >= SINGLE_PASS_SWEEP_FRAMES) {
-      sweepSinglePass(this.scene, k.singlePass)
+      sweepSinglePass(this.scene, k.singlePass, this.mapRoots())
       this.singlePassOn = k.singlePass
       this.singlePassFrames = 0
     }
@@ -3255,6 +3256,9 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.lighting.split.split = k.shadowSplit
     batchCulling.fog = k.fogCull
     this.mapCullKnob = k.mapCull
+    flatDrawState.on = k.flatDraw
+    depthOnceState.on = k.depthOnce
+    flatDrawState.verify = k.flatDrawVerify
     this.meterCullKnob = k.meterCull
     if (this.model && this.model.root.visible !== k.map) { this.model.root.visible = k.map; this.lighting.invalidateStaticShadows() }
     if (this.layer && this.layer.root.visible !== k.variant) { this.layer.root.visible = k.variant; this.lighting.invalidateStaticShadows() }
@@ -3470,10 +3474,14 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.post.hudLight.setSurface(source, texture, rect, gain)
     if (was || this.post.hudLight.active) window.__it3dWake?.()
   }
-  /** shieldSurface: the shield screen composed on this renderer's own context (`composeShieldSurface`); null when it cannot draw there. */
-  shieldSurface(region: CanvasRegion, k: number, layers: readonly ShieldSurfaceLayer[], bloom: ShieldSurfaceBloom | null, images: Images, viewW: number, viewH: number): THREE.Texture | null {
+  /**
+   * shieldSurface: the shield screen composed on this renderer's own context (`composeShieldSurface`)
+   * through `warp`, the screen's served warp the caller (`ShieldScreen3d`, on the page) passes with
+   * the layers; null when it cannot draw there.
+   */
+  shieldSurface(region: CanvasRegion, k: number, layers: readonly ShieldSurfaceLayer[], bloom: ShieldSurfaceBloom | null, images: Images, warp: HudWarp, viewW: number, viewH: number): THREE.Texture | null {
     if (!shieldSurfaceCapable(this.renderer)) return null
-    return composeShieldSurface(this.renderer, region, k, layers, bloom, images, HUD_WARP_SHIELD, viewW, viewH)
+    return composeShieldSurface(this.renderer, region, k, layers, bloom, images, warp, viewW, viewH)
   }
   /**
    * warmShieldSurface: the `shieldSurface` knob's GPU materials (`shieldSurfaceGpu.ts`'s quad,
@@ -3501,7 +3509,12 @@ export class ReplayScene3d implements Replay3DExportSource {
     }
     drawShieldExtrasThree(this.renderer, accumulated, at, 1, 4, 4, extras)
     const gl = this.renderer.domElement
-    warpShieldSurfaceThree(this.renderer, accumulated, at, 4, 4, HUD_WARP_SHIELD, Math.max(1, gl.clientWidth), Math.max(1, gl.clientHeight))
+    const viewW = Math.max(1, gl.clientWidth), viewH = Math.max(1, gl.clientHeight)
+    // The shield screen's served warp: on the page from the HUD set's file, on the draw thread from
+    // the page's `hudWarps` message (`DrawClient`). Before it arrives the warp step waits; the shield
+    // screen draws nothing without it either.
+    const warp = servedHudWarp(HUD_WARP_SHIELD_NAME, viewW, viewH)
+    if (warp) warpShieldSurfaceThree(this.renderer, accumulated, at, 4, 4, warp, viewW, viewH)
     warmShieldSurfaceSource(this.renderer)
   }
   redReticle(frame: number, allegiance: Pick<FilmAllegiance, 'ofXuid'>, held: HeldWeapon | null): boolean {

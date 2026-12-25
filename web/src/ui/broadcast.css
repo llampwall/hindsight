@@ -571,6 +571,18 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
 .bc-tl { position: relative; display: grid; grid-template-columns: 232px 30px minmax(0, 1fr); grid-template-rows: 30px auto; column-gap: 4px; }
 @container (max-width: 760px) { .bc-tl { grid-template-columns: 150px 26px minmax(0, 1fr); } }
 .bc-tl-tools { grid-column: 1 / span 2; grid-row: 1; display: flex; align-items: flex-start; gap: 6px; min-width: 0; }
+/* The "Player | Teams" switch, first of the tools: the plate's column widens to hold all three. */
+.bc-tl-switched { grid-template-columns: 334px 30px minmax(0, 1fr); }
+.bc-tl-switched .bc-tl-tools { z-index: 1; gap: 5px; pointer-events: none; }
+.bc-tl-switched .bc-tl-tools > * { pointer-events: auto; }
+@container (max-width: 760px) { .bc-tl-switched { grid-template-columns: 250px 26px minmax(0, 1fr); } }
+.bc-tl-views { flex: none; display: inline-flex; padding-left: 1px; }
+.bc-tl-views button { box-sizing: border-box; height: 26px; margin-left: -1px; padding: 1px 8px 0; border: 1px solid #3a3046; background: none; cursor: pointer;
+  font-family: var(--display); font-stretch: 75%; font-weight: 700; font-size: 12px; letter-spacing: 0.1em; text-transform: uppercase; white-space: nowrap;
+  color: var(--ink-dim); transition: color 120ms, background-color 120ms; }
+.bc-tl-views button:not([aria-pressed="true"]):hover { color: var(--ink); background-color: color-mix(in srgb, var(--air) 12%, transparent); }
+.bc-tl-views button:focus-visible { outline: 2px solid var(--air); outline-offset: -2px; }
+.bc-tl-views button[aria-pressed="true"] { color: var(--studio-950); background: var(--ink); border-color: var(--ink); }
 /* The angled outline buttons (the mockup's `.ol`): the clipped corner's edge is drawn by ::after. */
 .bc-ol { --bc-ol-edge: #3a3046; position: relative; flex: none; display: inline-flex; align-items: center; gap: 8px; box-sizing: border-box;
   height: 26px; padding: 1px 18px 0 12px; border: 1px solid var(--bc-ol-edge); background: none; cursor: pointer;
@@ -654,8 +666,8 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
   clip-path: polygon(0 0, 100% 0, 100% 77%, 58% 77%, 50% 100%, 42% 77%, 0 77%); pointer-events: none; z-index: 3;
   font-stretch: 75%; font-size: 19px; font-weight: 700; line-height: 1; letter-spacing: 0.02em; font-variant-numeric: tabular-nums; }
 .bc-tl-tab-grip { width: 6px; height: 11px; background: repeating-linear-gradient(90deg, var(--air-ink) 0 2px, transparent 2px 4px); }
-/* Broadcast: where a glide is headed (a dashed box), and the speed the picture runs at over the
-   head while it glides or shuttles (`useBroadcastMotion`). */
+/* Where a glide is headed (a dashed box), and the speed the picture runs at over the head while it
+   glides (`useScrubMotion`). */
 .bc-scrub-ghost { position: absolute; top: 3px; width: 11px; height: 21px; margin-left: -5px; border: 2px dashed var(--air); border-radius: 3px; pointer-events: none; }
 .bc-scrub-rate { position: absolute; top: -20px; transform: translateX(-50%); padding: 3px 6px; border-radius: 3px; background: var(--air); color: var(--air-ink, #000); font-size: 12px; font-weight: 700; letter-spacing: 0.04em; white-space: nowrap; font-variant-numeric: tabular-nums; pointer-events: none; z-index: 2; }
 
@@ -744,7 +756,7 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
   min-height: 56px; padding: 4px 0; box-sizing: border-box; font-family: var(--display); font-stretch: 75%;
   letter-spacing: 0.1em; font-size: 14px; color: var(--ink); white-space: nowrap; }
 .bc-ctl-side { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
-@container (max-width: 1100px) {
+@container (max-width: 1230px) {
   .bc-ctl { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .bc-ctl .bc-time { grid-column: 1 / -1; grid-row: 1; justify-self: center; }
   .bc-ctl-side { flex-wrap: wrap; row-gap: 6px; }
@@ -766,6 +778,12 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
 .bc-ctl .bc-time i { font-size: 20px; font-weight: 600; color: var(--ink-faint); font-style: normal; }
 .bc-ctl .bc-time span { font-size: 20px; font-weight: 600; color: var(--ink-dim); }
 .bc-ctl-divider { flex: none; width: 1px; height: 22px; margin: 0 8px; background: rgba(255,255,255,0.14); }
+/* The right side is the longest: below this width its buttons draw in, so all of it stays in the bar. */
+@container (max-width: 1480px) {
+  .bc-ctl .bc-speed button { min-width: 32px; padding: 1px 4px 0; font-size: 13px; letter-spacing: 0.04em; }
+  .bc-ctl .bc-ctl-tools .bc-icon-btn { width: 32px; }
+  .bc-ctl .bc-ctl-tools .bc-ctl-divider { margin: 0 4px; }
+}
 /* Live (a match being played now, `liveEdge.ts`): beside the clock, dim until it follows the live
  * edge, then lit with a red dot, as a livestream's own Live badge. */
 .bc-ctl .bc-live { display: inline-flex; align-items: center; gap: 6px; height: 22px; margin-left: 12px; padding: 0 8px;

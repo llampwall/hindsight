@@ -505,7 +505,7 @@ describe('the game\'s own BC blocks (bcTexture)', () => {
     // Each read site calls its own role's functions: the base color, normal and control reads.
     expect(head).toContain('vec4 c = layerSampleC(')
     expect(head).toContain('normalOf(layerSampleOnN(')
-    expect(head).toContain('vec4 c = layerSampleOnK(')
+    expect(head).toContain('c = layerSampleOnK(')
     expect(head).not.toMatch(/[^A-Za-z](fromArray|layerSample|layerSampleOn|arraySample)\(/)
   })
 })

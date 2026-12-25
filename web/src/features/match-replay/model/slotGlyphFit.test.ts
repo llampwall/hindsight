@@ -51,7 +51,9 @@ describe('the HUD set index', () => {
       alt: { file: 'Frag-alt.png', source_w: 128, source_h: 128, crop_x: 0, crop_y: 10, crop_w: 100, crop_h: 108 } }]).get('Frag.png')
     const a = slotAltFit(dir, c, [75, 75])!
     expect(a.url).toBe(`${dir}Frag-alt.png`)
-    expect(a.place.w).toBeCloseTo(100 * 75 / 128)
+    // slotAltFit places the alt with slotGlyphFit, same as the main glyph: a square, the crop's
+    // longer side (108) on both axes, not its own 100 x 108 aspect.
+    expect(a.place.w).toBeCloseTo(108 * 75 / 128)
     expect(a.place.h).toBeCloseTo(108 * 75 / 128)
     expect(a.place.dx).toBeCloseTo((50 - 64) * 75 / 128)
     expect(a.place.dy).toBeCloseTo((64 - 64) * 75 / 128)

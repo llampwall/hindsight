@@ -1,0 +1,51 @@
+/* SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md. */
+/* The kill feed panel (KillFeedPanel.tsx), at the right inside the player's box. The picture gives
+   up the panel's width, and the panels opened from the bar move left of it, so nothing is covered.
+   A quarter of the window, about: 307 px in a 1280 window, 461 in 1920, 614 in 2560. */
+.bc-player-box:has(> .feed-panel) { --feed-w: clamp(300px, 24cqw, 640px); }
+/* The picture is deep in the box, inside its own host element (`pictureWindow.ts`); while it is out in its
+   own window, the overview map stands in its place. */
+.bc-player-box:has(> .feed-panel) [data-testid="replay-view"], .bc-player-box:has(> .feed-panel) > [data-testid="picture-out-slot"] { right: var(--feed-w); }
+.bc-player-box:has(> .feed-panel) > .bc-panel { right: calc(var(--feed-w) + 16px); }
+
+/* In fullscreen the strip and the bar lie over the box: the panel's content keeps between them. */
+.feed-panel { position: absolute; top: 0; right: 0; bottom: 0; width: var(--feed-w); box-sizing: border-box; display: flex; flex-direction: column;
+  padding: var(--bc-chrome-top, 0px) 0 var(--bc-chrome-bottom, 0px); border-left: 1px solid rgba(255,255,255,0.14); background: #0d0d0d; color: #f0f0f0; user-select: none;
+  font-family: 'Barlow Condensed', 'Bahnschrift', 'DIN Alternate', 'Arial Narrow', sans-serif; font-stretch: 75%; font-variant-numeric: tabular-nums; }
+.feed-panel button { font: inherit; color: inherit; border: 0; padding: 0; margin: 0; background: none; cursor: pointer; text-align: left; }
+.feed-panel button:focus-visible { outline: 2px solid #f0f0f0; outline-offset: -2px; }
+
+.feed-top { flex: none; padding: 12px; border-bottom: 1px solid rgba(255,255,255,0.08); }
+.feed-search { display: flex; align-items: center; gap: 10px; height: 40px; box-sizing: border-box; padding-left: 12px; border: 1px solid rgba(255,255,255,0.1); background: #161616; }
+.feed-search > svg { flex: none; }
+.feed-search[data-on], .feed-search:focus-within { box-shadow: inset 0 0 0 2px #f0f0f0; }
+.feed-search input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; outline: 0; background: transparent; color: #f0f0f0; font: inherit; font-size: 18px; font-weight: 600; letter-spacing: 0.02em; }
+.feed-search input::placeholder { color: #969696; }
+.feed-count { flex: none; padding-right: 12px; font-size: 14px; font-weight: 600; letter-spacing: 0.08em; color: #969696; white-space: nowrap; }
+.feed-panel .feed-clear { flex: none; align-self: stretch; width: 40px; display: grid; place-items: center; background: #f0f0f0; color: #080808; }
+.feed-panel .feed-clear:hover { background: #fff; }
+
+.feed-frame { flex: 1; min-height: 0; }
+.feed-list { display: flex; flex-direction: column; box-sizing: border-box; overflow: hidden auto; scrollbar-width: thin; scrollbar-color: #3a3a3a transparent; }
+.feed-none { margin: 0; padding: 8px 0; font-size: 16px; font-weight: 600; color: #969696; }
+/* Flat rows with a thin rule between them; the lit row is a lighter gray, its time white. */
+.feed-panel .feed-row { flex: none; display: grid; width: 100%; box-shadow: inset 0 -1px 0 rgba(255,255,255,.06); }
+.feed-panel .feed-row:hover { background: #1a1a1a; }
+.feed-panel .feed-row[aria-current="true"] { background: #222; }
+.feed-time { display: grid; place-items: center; font-weight: 700; letter-spacing: 0.02em; color: #969696; }
+.feed-row[aria-current="true"] .feed-time { color: #fff; }
+.feed-body { min-width: 0; display: flex; flex-direction: column; justify-content: center; }
+.feed-line { display: flex; align-items: center; min-width: 0; }
+.feed-name { flex: 0 1 auto; min-width: 0; line-height: 1.2; letter-spacing: 0.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.feed-weapon { color: #e9f2f8; }
+.feed-detail { display: flex; align-items: center; gap: 12px; min-width: 0; height: 16px; overflow: hidden; white-space: nowrap; text-transform: uppercase; color: #b2b2b2;
+  font-family: 'Chakra Petch', 'Bahnschrift', 'Segoe UI', sans-serif; font-stretch: normal; font-weight: 600; font-size: 11px; letter-spacing: 0.12em; }
+.feed-medal { display: flex; align-items: center; gap: 6px; color: #f0f0f0; }
+.feed-medal img { flex: none; max-width: none; object-fit: contain; }
+
+/* The search's chip, beside the "Player | Teams" switch while Teams shows. */
+.feed-chip { flex: 0 1 auto; min-width: 0; max-width: 260px; height: 26px; box-sizing: border-box; display: flex; align-items: center; gap: 8px; padding-left: 8px; background: #f0f0f0; color: #080808;
+  font-family: 'Barlow Condensed', 'Bahnschrift', sans-serif; font-stretch: 75%; font-size: 15px; font-weight: 700; letter-spacing: 0.04em; white-space: nowrap; }
+.feed-chip-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; text-transform: uppercase; }
+.feed-chip .feed-count { padding: 0; font-size: 13px; color: #4a4a4a; }
+.feed-chip button { flex: none; align-self: stretch; width: 26px; display: grid; place-items: center; padding: 0; border: 0; background: #080808; color: #f0f0f0; box-shadow: inset 0 0 0 1px #f0f0f0; cursor: pointer; }

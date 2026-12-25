@@ -278,6 +278,26 @@ export function signedArrays(atlas: LayeredAtlas): { key: string; signed: boolea
 }
 
 /** The GLSL suffix of each role's sampling functions (`fromArrayC`, `layerSampleOnK`...). */
+/**
+ * RowFeature: a layer feature few rows have, compiled only into the program of the surfaces that need
+ * it: the Forge style chain, the wetness layer, the base layer's second control map. A program holds
+ * registers for the code it carries whether or not a pixel runs it, and the card then keeps fewer
+ * pixels in flight: without these three the merged shading costs 15% less (Live Fire, RTX 3090,
+ * 2026-12-24).
+ */
+export type RowFeature = 'forge' | 'wet' | 'crossControl'
+export const ROW_FEATURES: readonly RowFeature[] = ['forge', 'wet', 'crossControl']
+/**
+ * withoutFeatures: the cache key of the program that draws a merged material's rows without a rare feature
+ * (`mergedMaterial`'s key and settings, its feature part left out); null for a key that has none.
+ */
+export function withoutFeatures(cacheKey: string): string | null {
+  const at = cacheKey.replace(FEATURE_KEY, '$1')
+  return at === cacheKey ? null : at
+}
+const FEATURE_KEY = new RegExp(`(layers-arrays-v[^|,]*?)-f(?:${ROW_FEATURES.join('|')})(?:\\.(?:${ROW_FEATURES.join('|')}))*`, 'g')
+const FEATURE_DEFINE: Record<RowFeature, string> = { forge: 'LAYER_FORGE', wet: 'LAYER_WET', crossControl: 'LAYER_CROSS_CONTROL' }
+
 const ROLE_SUFFIX: Record<SampleRole, string> = { color: 'C', normal: 'N', control: 'K', mask: 'M', coh: 'H', wetMask: 'W', wetNormal: 'R' }
 
 /**
@@ -316,9 +336,9 @@ function rolesKey(atlas: LayeredAtlas): string {
  * fragmentHead: the merged shader's declarations and sampling, for `arrays` arrays. A signed array
  * (`signed[a]`, the game's BC5 normal maps, -1..1) is read back in the 0..1 convention of the
  * encoded normal maps (rg * 0.5 + 0.5, exact: himap's decode wrote (s / 127 + 1) / 2), so every
- * reader's `* 2.0 - 1.0` stays as it is.
+ * reader's `* 2.0 - 1.0` stays as it is. `features`: the rare layer features the program carries (RowFeature).
  */
-export function fragmentHead(arrays: number, signed: readonly boolean[] = [], roles: RoleArrays = {}): string {
+export function fragmentHead(arrays: number, signed: readonly boolean[] = [], roles: RoleArrays = {}, features: readonly RowFeature[] = ROW_FEATURES): string {
   const ids = Array.from({ length: arrays }, (_, a) => a)
   const samplers = ids.map((a) => `uniform highp sampler2DArray uArr${a};`).join('\n')
   // One set of sampling functions per role (ROLE_SUFFIX), each choosing only among the arrays that
@@ -326,8 +346,9 @@ export function fragmentHead(arrays: number, signed: readonly boolean[] = [], ro
   // textureGrad per array it may choose. With one choice over all arrays (up to 12) at ~55 sites,
   // the merged program linked in 16-26 s cold on Live Fire (2026-12-01).
   const sampling = SAMPLE_ROLES.map((r) => roleSampling(ROLE_SUFFIX[r], (roles[r] ?? ids).filter((a) => a < arrays), signed)).join('\n')
+  const defines = features.map((f) => `#define ${FEATURE_DEFINE[f]}\n`).join('')
   return /* glsl */ `
-${samplers}
+${defines}${samplers}
 uniform highp sampler2D uParams;
 varying float vRow;
 // The console's map shading knobs (mapTerms3d): uniforms, never a new program.
@@ -399,21 +420,17 @@ vec3 layerNormal(int k) {
   return normalOf(layerSampleOnN(P_TEXEL(${SLOT_TEXEL} + 2 * k).zw, L_NXFORM(k), L_HAS_NRM(k)).rg, k);
 }
 
-vec3 layerControl(int k) {
-  if (L_HAS_CTL(k) < 0.5) return vec3(1.0, ROUGH_DEFAULT, 0.0);
-  vec4 c = layerSampleOnK(P_TEXEL(${SLOT_TEXEL} + 2 * k + 1).xy, L_CXFORM(k), L_HAS_CTL(k));
-  if (k == 0) c = crossControl(c);
+// had: layer k's control sample on the layers' own coordinates, as layered() read it for the weights
+// (the base's through crossControl). Only a map flagged 2, on the mask's coordinates, is read here.
+vec3 layerControl(int k, vec4 had) {
+  float on = L_HAS_CTL(k);
+  if (on < 0.5) return vec3(1.0, ROUGH_DEFAULT, 0.0);
+  vec4 c = had;
+  if (on > 1.5) {
+    c = layerSampleOnK(P_TEXEL(${SLOT_TEXEL} + 2 * k + 1).xy, L_CXFORM(k), on);
+    if (k == 0) c = crossControl(c);
+  }
   return controlOf(c.rgb, k);
-}
-
-// Layer k stacked over s (stack), with a Forge style row's gradient-green weight and normal chain
-// (forgeStack, layeredMaterial's LAYER_COMPOSE).
-void stackLayer(inout Surface s, float w, int k) {
-  vec3 c = layerColor(k);
-  float g = gForge ? gColorG : 1.0;
-  vec3 n = layerNormal(k);
-  stack(s, c, n, layerControl(k), w * g, k);
-  if (gForge) forgeStack(n, clamp(w * g, 0.0, 1.0), k);
 }
 
 // THE WETNESS LAYER (infinite-library wetness-dxil.md, DXIL of ad1c73c1 / program 5b53188f,
@@ -460,9 +477,22 @@ void applyWetness(inout Surface s) {
   }
 }
 
+// A layer that hides all below it: at full weight, its color not an overlay, its normal not added to
+// the one below, its roughness and metal its own. A Forge style row stacks its own chain (forgeStack).
+bool layerCovers(float w, int k) {
+  return !gForge && w >= 1.0 && L_BLEND(k) <= 0.5 && L_NBLEND(k) <= 0.5 && KEEP_ROUGH(k) <= 0.5 && KEEP_METAL(k) <= 0.5;
+}
+
+// THE WEIGHTS FIRST, THEN ONLY THE LAYERS THAT SHOW: every weight comes from the mask and the control
+// maps (each read once, k0 to k3, and kept for the layer's own occlusion, roughness and metal), so a
+// layer of weight 0 (stack leaves the surface as it is) and every layer under one that covers it read
+// no color, normal or control map of their own. The same picture as stacking all of them in turn
+// (Live Fire, every pixel of a paused view, 2026-12-24), at 0.6 of the card time.
 Surface layered() {
   gRow = int(vRow + 0.5);
+#ifdef LAYER_FORGE
   gForge = P_TEXEL(${CLIP_TEXEL}).z > 0.5;
+#endif
   stretchLayers(gForge);
   gDx = dFdx(vCouche) * gStretch;
   gDy = dFdy(vCouche) * gStretch;
@@ -475,6 +505,8 @@ Surface layered() {
   vec4 head = P_TEXEL(${HEAD_TEXEL});
   int count = int(head.x + 0.5);
   vec4 m = head.y > 0.5 ? fromArrayM(head.zw, vMacro, mdx, mdy) : vec4(0.0);
+  vec4 k0 = layerSampleK(P_TEXEL(${SLOT_TEXEL} + 1).xy, L_CXFORM(0));
+#ifdef LAYER_CROSS_CONTROL
   // The base layer's second control map's weight (see crossControl), before any read of the base
   // control.
   vec4 c2t = P_TEXEL(${CTL_UV2_TEXEL});
@@ -487,73 +519,112 @@ Surface layered() {
     gC2W = clamp(-1.0 - g0 + gC2.a + clamp(c2t.z + m.a, 0.0, 1.0) * 3.0, 0.0, 1.0);
     gC2Index = c2t.w > 1.5;
   }
-  bool useHeight = head.y > 0.5 && L_HEIGHT(0).w > 0.5 && L_HAS_CTL(0) > 0.5;
-  float h = useHeight ? startHeight(crossControl(layerSampleK(P_TEXEL(${SLOT_TEXEL} + 1).xy, L_CXFORM(0))).a, m.a) : 0.0;
-  vec3 c0 = layerColor(0);
-  float g0 = gForge ? gColorG : 1.0;
-  vec3 n0 = layerNormal(0);
-  Surface s = Surface(baseColorGate(c0 * g0, m.a, useHeight), n0, layerControl(0), L_F0(0).y > 0.5 ? L_F0(0).x : 0.04);
-  gForgeXY = n0.xy * g0;
+  k0 = crossControl(k0);
+#endif
+  vec4 height0 = L_HEIGHT(0);
+  bool baseHeight = height0.w > 0.5 && L_HAS_CTL(0) > 0.5;
+  bool useHeight = head.y > 0.5 && baseHeight;
+  vec4 k1 = vec4(0.0);
+  vec4 k2 = vec4(0.0);
+  vec4 k3 = vec4(0.0);
+  float w1 = 0.0;
+  float w2 = 0.0;
+  float w3 = 0.0;
+  lhRunning = 0.5;
+  vec4 cohT = P_TEXEL(${COH_TEXEL});
+  // mapLayers off (uMapTermsA.z 0): the base layer alone, no blend weights or upper layers read.
+  if (uMapTermsA.z > 0.5) {
+    if (count > 1) k1 = layerSampleK(P_TEXEL(${SLOT_TEXEL} + 3).xy, L_CXFORM(1));
+    if (count > 2) k2 = layerSampleK(P_TEXEL(${SLOT_TEXEL} + 5).xy, L_CXFORM(2));
+    if (count > 3) k3 = layerSampleK(P_TEXEL(${SLOT_TEXEL} + 7).xy, L_CXFORM(3));
+    if (cohT.a > 0.5) {
+      // The base layer's coh height (levelHeight3d's LEVEL_HEIGHT_GLSL, the game's level blend):
+      // its weights replace the mask x opacity ones of the template layers 1 to 3.
+      // The height each layer's control gives the blend. Variant "macro" (cohT.a 2): the control's
+      // RAW ALPHA on every rank, the base's included (Library macro-blend-inputs.md, CONFIRMED in
+      // the DXIL of 13dbef74 / 72991dc4), which the export puts in .r (canauxControle: raw A, G, R
+      // as R, G, B); the export's .a is raw blue, a fine grain that switched the layers in hard
+      // speckles. Variant "coh" (3ee58c8d) keeps .a, not re-traced.
+      bool rawAlpha = cohT.a > 1.5;
+      // The base layer's own height and occlusion (program 72991dc4: layer1_heightAccumulation x
+      // (ctl height - 0.5) x layer1_heightScale, and sat((ctl.g - 1) x layer1_normal_intensity + 1));
+      // a base without height settings is the neutral 0.5 and 1 (program f0399499).
+      // A rohm base (COH_BASE_TEXEL.z, a couleur layer: shader b43894aa) keeps its height in raw
+      // blue, the export's .a (infinite-library aquarius-floor-macro.md, DXIL lines 545-549); a
+      // control-map base (13dbef74) in raw alpha, .r.
+      bool baseBlue = P_TEXEL(${COH_BASE_TEXEL}).z > 0.5;
+      float hb = baseHeight ? height0.z * ((rawAlpha && !baseBlue ? k0.r : k0.a) - 0.5) * height0.x + 0.5 : 0.5;
+      float occB = baseHeight ? clamp((k0.g - 1.0) * L_NINT(0) + 1.0, 0.0, 1.0) : 1.0;
+      // The coh sample: the material's own coh texture when it binds one (its slot in the base
+      // control texel's .zw, its transform in COH_XFORM_TEXEL), else the per-material constant.
+      // UV: mesh UV0 with the coh's own transform (infinite-library coh-binding.md, CONFIRMED
+      // from vertex permutations 1e0bd25c / 22a22b56); the mask reads its own set.
+      vec3 cohS = cohT.rgb;
+      vec4 cohSlot = P_TEXEL(${SLOT_TEXEL} + 1);
+      if (cohSlot.z > -0.5) {
+        vec4 cx = P_TEXEL(${COH_XFORM_TEXEL});
+        cohS = fromArrayH(cohSlot.zw, vCoh * cx.xy + cx.zw, cdx * cx.xy, cdy * cx.xy).rgb;
+      }
+      levelHeightWeights(int(cohT.a + 0.5), cohS, m, hb, occB, rawAlpha ? k1.r : k1.a, k1.g, rawAlpha ? k2.r : k2.a, k2.g, rawAlpha ? k3.r : k3.a, k3.g, w1, w2, w3);
+    } else {
+      // The Default family without a coh source (layeredMaterial's defaultWeight): the base layer's
+      // height and occlusion, from the same control sample the running height starts from.
+      float h = useHeight ? startHeight(k0.a, m.a) : 0.0;
+      bool byDefault = useHeight && defaultFamily();
+      vec2 run = byDefault ? defaultBase(k0) : vec2(0.5, 1.0);
+      for (int k = 1; k < 4; k++) {
+        if (k >= count) break;
+        float mw = maskWeight(m, k);
+        vec4 c = k == 1 ? k1 : (k == 2 ? k2 : k3);
+        float w = useHeight && L_HEIGHT(k).w > 0.5 && L_HAS_CTL(k) > 0.5 ? (byDefault ? defaultWeight(run, c, m, k) : heightWeight(h, c.a, mw, k)) : mw * L_OPACITY(k);
+        if (k == 1) w1 = w;
+        else if (k == 2) w2 = w;
+        else w3 = w;
+      }
+      // The wetness's previous height is the Default stack's running height after the last layer
+      // (3e65bef5 program 5a2835fa: wetness_previous_height_influence x (%851 + %900), the base
+      // height plus each layer's t^2 x accumulation step), not the neutral 0.5.
+      if (byDefault) lhRunning = run.x;
+    }
+    if (count < 2) w1 = 0.0;
+    if (count < 3) w2 = 0.0;
+    if (count < 4) w3 = 0.0;
+  }
+  int first = 0;
+  if (layerCovers(w1, 1)) first = 1;
+  if (layerCovers(w2, 2)) first = 2;
+  if (layerCovers(w3, 3)) first = 3;
+  Surface s = Surface(vec3(0.0), vec3(0.0, 0.0, 1.0), vec3(1.0, ROUGH_DEFAULT, 0.0), 0.04);
+  for (int k = 0; k < 4; k++) {
+    float w = k == 0 ? 1.0 : (k == 1 ? w1 : (k == 2 ? w2 : w3));
+    if (!(w > 0.0)) continue;
+    if (k < first) {
+      // Hidden, but its reflectance stays under a layer that declares none.
+      vec4 f = L_F0(k);
+      if (f.y > 0.5) s.f0 = mix(s.f0, f.x, min(w, 1.0));
+      continue;
+    }
+    vec3 c = layerColor(k);
+    float g = gForge ? gColorG : 1.0;
+    vec3 n = layerNormal(k);
+    vec3 ctl = layerControl(k, k == 0 ? k0 : (k == 1 ? k1 : (k == 2 ? k2 : k3)));
+    if (k == first) {
+      vec4 f = L_F0(k);
+      s = Surface(k == 0 ? baseColorGate(c * g, m.a, useHeight) : c, n, ctl, f.y > 0.5 ? f.x : s.f0);
+      gForgeXY = n.xy * g;
+    } else {
+      // A Forge style row's gradient-green weight and normal chain (forgeStack, LAYER_COMPOSE).
+      stack(s, c, n, ctl, w * g, k);
+      if (gForge) forgeStack(n, clamp(w * g, 0.0, 1.0), k);
+    }
+  }
+#ifdef LAYER_FORGE
   // A Forge style row's own normal map rides the detail block's normal slot (a Forge row has no
   // detail block; layeredMerge3d's slotsOf), on the mask's coordinates.
   vec4 baseSlot = P_TEXEL(${SLOT_TEXEL} + 2 * DETAIL_LAYER);
   gForgeHasBase = gForge && baseSlot.z > -0.5 && uMapTermsA.w > 0.5;
   gForgeBase = gForgeHasBase ? forgeBaseOf(fromArrayN(baseSlot.zw, vMacro, mdx, mdy).rg) : vec3(0.0, 0.0, 1.0);
-  lhRunning = 0.5;
-  vec4 cohT = P_TEXEL(${COH_TEXEL});
-  // mapLayers off (uMapTermsA.z 0): the base layer alone, no blend weights or upper layers read.
-  if (uMapTermsA.z < 0.5) {
-  } else if (cohT.a > 0.5) {
-    // The base layer's coh height (levelHeight3d's LEVEL_HEIGHT_GLSL, the game's level blend):
-    // its weights replace the mask x opacity ones of the template layers 1 to 3.
-    vec4 ct1 = layerSampleK(P_TEXEL(${SLOT_TEXEL} + 3).xy, L_CXFORM(1));
-    vec4 ct2 = layerSampleK(P_TEXEL(${SLOT_TEXEL} + 5).xy, L_CXFORM(2));
-    vec4 ct3 = layerSampleK(P_TEXEL(${SLOT_TEXEL} + 7).xy, L_CXFORM(3));
-    // The height each layer's control gives the blend. Variant "macro" (cohT.a 2): the control's
-    // RAW ALPHA on every rank, the base's included (Library macro-blend-inputs.md, CONFIRMED in
-    // the DXIL of 13dbef74 / 72991dc4), which the export puts in .r (canauxControle: raw A, G, R
-    // as R, G, B); the export's .a is raw blue, a fine grain that switched the layers in hard
-    // speckles. Variant "coh" (3ee58c8d) keeps .a, not re-traced.
-    bool rawAlpha = cohT.a > 1.5;
-    // The base layer's own height and occlusion (program 72991dc4: layer1_heightAccumulation x
-    // (ctl height - 0.5) x layer1_heightScale, and sat((ctl.g - 1) x layer1_normal_intensity + 1));
-    // a base without height settings is the neutral 0.5 and 1 (program f0399499).
-    vec4 ct0 = crossControl(layerSampleK(P_TEXEL(${SLOT_TEXEL} + 1).xy, L_CXFORM(0)));
-    bool baseHeight = L_HEIGHT(0).w > 0.5 && L_HAS_CTL(0) > 0.5;
-    // A rohm base (COH_BASE_TEXEL.z, a couleur layer: shader b43894aa) keeps its height in raw
-    // blue, the export's .a (infinite-library aquarius-floor-macro.md, DXIL lines 545-549); a
-    // control-map base (13dbef74) in raw alpha, .r.
-    bool baseBlue = P_TEXEL(${COH_BASE_TEXEL}).z > 0.5;
-    float hb = baseHeight ? L_HEIGHT(0).z * ((rawAlpha && !baseBlue ? ct0.r : ct0.a) - 0.5) * L_HEIGHT(0).x + 0.5 : 0.5;
-    float occB = baseHeight ? clamp((ct0.g - 1.0) * L_NINT(0) + 1.0, 0.0, 1.0) : 1.0;
-    float w1, w2, w3;
-    // The coh sample: the material's own coh texture when it binds one (its slot in the base
-    // control texel's .zw, its transform in COH_XFORM_TEXEL), else the per-material constant.
-    // UV: mesh UV0 with the coh's own transform (infinite-library coh-binding.md, CONFIRMED
-    // from vertex permutations 1e0bd25c / 22a22b56); the mask reads its own set.
-    vec3 cohS = cohT.rgb;
-    vec4 cohSlot = P_TEXEL(${SLOT_TEXEL} + 1);
-    if (cohSlot.z > -0.5) {
-      vec4 cx = P_TEXEL(${COH_XFORM_TEXEL});
-      cohS = fromArrayH(cohSlot.zw, vCoh * cx.xy + cx.zw, cdx * cx.xy, cdy * cx.xy).rgb;
-    }
-    levelHeightWeights(int(cohT.a + 0.5), cohS, m, hb, occB, rawAlpha ? ct1.r : ct1.a, ct1.g, rawAlpha ? ct2.r : ct2.a, ct2.g, rawAlpha ? ct3.r : ct3.a, ct3.g, w1, w2, w3);
-    if (count > 1) stackLayer(s, w1, 1);
-    if (count > 2) stackLayer(s, w2, 2);
-    if (count > 3) stackLayer(s, w3, 3);
-  } else {
-    // The Default family without a coh source (layeredMaterial's defaultWeight): the base layer's
-    // height and occlusion, from the same control sample the running height starts from.
-    bool byDefault = useHeight && defaultFamily();
-    vec2 run = byDefault ? defaultBase(crossControl(layerSampleK(P_TEXEL(${SLOT_TEXEL} + 1).xy, L_CXFORM(0)))) : vec2(0.5, 1.0);
-    if (count > 1) { float mw = maskWeight(m, 1); vec4 c = layerSampleK(P_TEXEL(${SLOT_TEXEL} + 3).xy, L_CXFORM(1)); float w = useHeight && L_HEIGHT(1).w > 0.5 && L_HAS_CTL(1) > 0.5 ? (byDefault ? defaultWeight(run, c, m, 1) : heightWeight(h, c.a, mw, 1)) : mw * L_OPACITY(1); stackLayer(s, w, 1); }
-    if (count > 2) { float mw = maskWeight(m, 2); vec4 c = layerSampleK(P_TEXEL(${SLOT_TEXEL} + 5).xy, L_CXFORM(2)); float w = useHeight && L_HEIGHT(2).w > 0.5 && L_HAS_CTL(2) > 0.5 ? (byDefault ? defaultWeight(run, c, m, 2) : heightWeight(h, c.a, mw, 2)) : mw * L_OPACITY(2); stackLayer(s, w, 2); }
-    if (count > 3) { float mw = maskWeight(m, 3); vec4 c = layerSampleK(P_TEXEL(${SLOT_TEXEL} + 7).xy, L_CXFORM(3)); float w = useHeight && L_HEIGHT(3).w > 0.5 && L_HAS_CTL(3) > 0.5 ? (byDefault ? defaultWeight(run, c, m, 3) : heightWeight(h, c.a, mw, 3)) : mw * L_OPACITY(3); stackLayer(s, w, 3); }
-    // The wetness's previous height is the Default stack's running height after the last layer
-    // (3e65bef5 program 5a2835fa: wetness_previous_height_influence x (%851 + %900), the base
-    // height plus each layer's t^2 x accumulation step), not the neutral 0.5.
-    if (byDefault) lhRunning = run.x;
-  }
+#endif
   if (hasDetail() && uMapTermsA.w > 0.5) {
     int d = DETAIL_LAYER;
     vec4 slots = P_TEXEL(${SLOT_TEXEL} + 2 * DETAIL_LAYER);
@@ -567,7 +638,9 @@ Surface layered() {
     vec4 mx = P_TEXEL(${MACRO_CTL_XFORM_TEXEL});
     applyMacroControl(s, fromArrayK(mct.xy, vCoh * mx.xy + mx.zw, cdx * mx.xy, cdy * mx.xy), P_TEXEL(${MACRO_CTL_K_TEXEL}).xyz);
   }
+#ifdef LAYER_WET
   if (P_TEXEL(${WET_TEXEL}).w > 0.5) applyWetness(s);
+#endif
   return s;
 }`
 }
@@ -612,9 +685,10 @@ export const LAYERED_PROBE_SLOT = {
  * `atlas`'s arrays. The textures live in the uniforms: the material names them for whoever
  * releases them (`userData.textures`, see mapModel). `cut`: the material draws cut rows
  * (CLIP_TEXEL): it alpha-tests at MERGED_CUT_TEST, each row at its own threshold, and stays opaque
- * with depth write on; without it, no alpha test whatever `base` carries.
+ * with depth write on; without it, no alpha test whatever `base` carries. `features`: the rare layer
+ * features the rows it draws have (RowFeature); a row with one missing here would lose it.
  */
-export function mergedMaterial(base: THREE.MeshStandardMaterial, atlas: LayeredAtlas, cut = false): THREE.MeshStandardMaterial {
+export function mergedMaterial(base: THREE.MeshStandardMaterial, atlas: LayeredAtlas, cut = false, features: readonly RowFeature[] = ROW_FEATURES): THREE.MeshStandardMaterial {
   const saved = base.userData
   // `clone` copies `userData` via JSON: a layered material's textures live there.
   base.userData = {}
@@ -630,7 +704,7 @@ export function mergedMaterial(base: THREE.MeshStandardMaterial, atlas: LayeredA
   const injections = LAYER_INJECTIONS.map(([from, to]) => [from, to.replace(LAYER_CUT_ALPHA, MERGED_CUT_ALPHA)] as const)
   // The row's exposure-meter factor (emitterMeter3d), read by the baked light's lighting-only chunk.
   const { key: signedKey, signed } = signedArrays(atlas)
-  const head = `${fragmentHead(atlas.arrays.length, signed, atlas.roles)}\n#define METER_GLOW_K ( P_TEXEL(${METER_GLOW_TEXEL}).w )\n`
+  const head = `${fragmentHead(atlas.arrays.length, signed, atlas.roles, features)}\n#define METER_GLOW_K ( P_TEXEL(${METER_GLOW_TEXEL}).w )\n`
   m.onBeforeCompile = (shader, renderer) => {
     if (renderer instanceof THREE.WebGLRenderer) atlas.upload(renderer)
     // The map shading knobs (mapTerms3d): the same two uniform objects on every merged material.
@@ -645,7 +719,8 @@ export function mergedMaterial(base: THREE.MeshStandardMaterial, atlas: LayeredA
     )
   }
   const roleKey = rolesKey(atlas)
-  m.customProgramCacheKey = () => `layers-arrays-v18-${atlas.arrays.length}${signedKey}${roleKey}`
+  const featureKey = features.length > 0 ? `-f${ROW_FEATURES.filter((f) => features.includes(f)).join('.')}` : ''
+  m.customProgramCacheKey = () => `layers-arrays-v19-${atlas.arrays.length}${signedKey}${roleKey}${featureKey}`
   return m
 }
 
@@ -664,7 +739,7 @@ export function mergedCutDepth(atlas: LayeredAtlas): THREE.MeshDepthMaterial {
   const uniforms: Record<string, THREE.IUniform> = { uParams: { value: atlas.params } }
   atlas.arrays.forEach((t, a) => (uniforms[`uArr${a}`] = { value: t }))
   const { key: signedKey, signed } = signedArrays(atlas)
-  const head = fragmentHead(atlas.arrays.length, signed, atlas.roles)
+  const head = fragmentHead(atlas.arrays.length, signed, atlas.roles, [])
   depth.onBeforeCompile = (shader, renderer) => {
     // The shadow pass may compile first: the arrays are filled at the first compile either way.
     if (renderer instanceof THREE.WebGLRenderer) atlas.upload(renderer)

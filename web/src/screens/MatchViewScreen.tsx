@@ -4,6 +4,7 @@
  * its map mesh is built, and mounts the lifted 3D view with its match context.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react'
+import { createPortal } from 'react-dom'
 
 import { answered } from '../features/match-replay/scene3d/drawThread/answered'
 import { DrawThread3DView, drawThreadOn } from '../features/match-replay/ui/DrawThread3DView'
@@ -48,6 +49,7 @@ import { ReplayScoreboardOverlay } from '../features/match-replay/ui/ReplayScore
 import { useCameraChoice } from './useCameraChoice'
 import { usePlayerChromeInsets } from './usePlayerChromeInsets'
 import { usePlayerMarks } from './usePlayerMarks'
+import { useScrubMotion } from './useScrubMotion'
 import { useTimelineMarks } from './useTimelineMarks'
 import { followingLabel, frameEventSpec, useEventFollow, type ReachVia } from './useEventFollow'
 import { labelOf, objectOf } from './eventFinder'
@@ -70,7 +72,11 @@ import { useReplayCapture } from '../features/match-replay/export/useReplayCaptu
 import { isExportBusy, ReplayExportDialog } from '../features/match-replay/export/ReplayExportDialog'
 import { exportLayoutRequested, useExportLayout } from '../features/match-replay/export/exportLayoutStore'
 import { useReplay3DExport } from '../features/match-replay/export/replay3dExportStore'
+import { KillFeedPanel } from './KillFeedPanel'
 import { PlayerTransport } from './PlayerTransport'
+import { OverviewMap } from './OverviewMap'
+import { usePictureWindow } from './pictureWindow'
+import { useOverviewSource } from '../features/match-replay/ui/overviewSource'
 import { useFilmExport } from './useFilmFiles'
 import { createFrameStore, useFrame, type PlaybackFrameStore } from './playbackFrameStore'
 import { usePlayerChromeVisibility } from './usePlayerChromeVisibility'
@@ -174,6 +180,20 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
   const [scrubbing, setScrubbing] = useState(false)
   const { show, toggle } = useAction3dShow()
   const fullscreen = useReplayFullscreen(viewerRef)
+  // The picture's own host element, in the box's slot or in its own window (`pictureWindow`).
+  const [pictureHost] = useState(() => {
+    const el = document.createElement('div')
+    el.style.cssText = 'position:absolute;inset:0'
+    return el
+  })
+  const slotRef = useRef<HTMLElement | null>(null)
+  const pictureSlot = useCallback((slot: HTMLDivElement | null) => {
+    slotRef.current = slot
+    slot?.appendChild(pictureHost)
+  }, [pictureHost])
+  const pictureWindow = usePictureWindow(pictureHost, () => slotRef.current)
+  // The whole map from above, in the box the picture left (`OverviewMap`).
+  const overview = useOverviewSource()
   const fps = framesPerSecond(doc)
   // The texture-quality preference: which map and variant files the server serves this viewer.
   const { quality } = useTextureQuality()
@@ -210,7 +230,6 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
   // render would dispose and rebuild the beds at every re-render of this screen.
   const ambience = useMemo(() => ({ layoutUrl: ambienceLayoutUrl(matchId), fileUrl: (file: string) => ambienceFileUrl(matchId, file) }), [matchId])
   const sound = useReplaySound(doc, replayContext.kills, speed, { allegiance: identity.allegiance, endMatch, locale: 'en', followed: camera.followed, medals: replayContext.medals, match: replayContext.announcerMatch, ambience, modeCategory: replayContext.context?.header.mode_category ?? null })
-  useEffect(() => sound.setTransportPlaying(playing), [playing, sound.setTransportPlaying])
   const exportCanvasRef = useRef<HTMLCanvasElement>(null)
   const exportLayout = useExportLayout()
   const exportScene = useReplay3DExport()
@@ -239,34 +258,62 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
   // tick moves the camera script on, and a frame still being drawn on the draw thread took that time.
   const exporting = !!capture.videoExport && isExportBusy(capture.videoExport.state)
 
+  // A hand's click or drag on the timeline and the arrow keys play the picture quickly to their
+  // target (`useScrubMotion`; a click or key seek too far for that cuts), and J and L shuttle; every seek the page or a tool makes stays exact and ends a glide.
+  // While one runs it owns the frame: the playback loop and the sound stand down, and `playing`
+  // says what the film does once it lands.
+  const motion = useScrubMotion({ frameCount: doc.frameCount, fps, frameRef, setFrame, playing, setPlaying, soundSeek: sound.seek, still: exporting })
+  const { glideTo, seekTo, shuttle, cancel: cancelMotion, heading } = motion
+  const transportRunning = playing && !motion.active
+  const glide = useMemo(() => ({ target: motion.target, rate: motion.rate, to: glideTo, seek: seekTo }), [motion.target, motion.rate, glideTo, seekTo])
+  useEffect(() => sound.setTransportPlaying(transportRunning), [transportRunning, sound.setTransportPlaying])
+
   const stepFrames = useCallback(
     (delta: number) => {
-      // The user's own seeks stop a playing camera script (seekBy and restart run through here).
+      cancelMotion()
+      // The user's own seeks stop a playing camera script (restart runs through here).
       if (scriptPlayback() !== null) stopScript()
       const next = Math.min(doc.frameCount - 1, Math.max(0, frameRef.current + delta))
       frameRef.current = next
       sound.seek(next * 1000 / fps)
       setFrame(Math.round(next))
     },
-    [doc.frameCount, fps, sound.seek],
+    [doc.frameCount, fps, sound.seek, cancelMotion],
   )
   // showFrame moves the film to a frame WITHOUT stopping a playing script: the camera script's
   // preview/playback drives the camera here, so a script must keep its own set time.
   const showFrame = useCallback((f: number) => {
+    cancelMotion()
     frameRef.current = f
     sound.seek(f * 1000 / fps)
     setFrame(Math.round(f))
-  }, [fps, sound.seek])
-  const seekBy = useCallback((seconds: number) => stepFrames(seconds * fps), [stepFrames, fps])
+  }, [fps, sound.seek, cancelMotion])
+  // The arrows count from where the picture is headed, so quick presses add up.
+  const seekBy = useCallback((seconds: number) => seekTo(heading() + seconds * fps), [seekTo, heading, fps])
   const togglePlay = useCallback(() => {
     if (held) return
+    // Play or pause where the picture is now: a glide ends here.
+    cancelMotion()
     // Pressing play again with a script at its end restarts the script from its first key.
     if (!playing && !exporting) {
       const script = scriptPlayback()
       if (script !== null && script.sMs >= script.clock.lengthMs) setScriptPlaybackTime(script.clock.startMs)
     }
     sound.wake(); if (!playing && atPlaybackStart(frameRef.current, startFrame)) sound.intro(); setPlaying((p) => !p)
-  }, [held, playing, exporting, startFrame, sound.wake, sound.intro])
+  }, [held, playing, exporting, startFrame, sound.wake, sound.intro, cancelMotion])
+  // J and L: the shuttle. L on a stopped film is an ordinary play, with all that a play does.
+  const shuttleBy = useCallback((dir: -1 | 1) => {
+    if (held) return
+    if (dir === 1 && !playing && !motion.active) { togglePlay(); return }
+    sound.wake()
+    shuttle(dir)
+  }, [held, playing, motion.active, togglePlay, sound.wake, shuttle])
+  // K: stops a moving picture where it is, and plays a stopped one.
+  const stopOrPlay = useCallback(() => {
+    if (!playing && !motion.active) { togglePlay(); return }
+    cancelMotion()
+    setPlaying(false)
+  }, [playing, motion.active, togglePlay, cancelMotion])
   useEffect(() => {
     if (!countdownTickRef) return
     countdownTickRef.current = sound.countdownTick
@@ -354,6 +401,8 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
   const { userSetMode: followUserSetMode, userSetPov: followUserSetPov } = follow
   const userSetCameraMode = useCallback((mode: CameraMode3d) => followUserSetMode(mode), [followUserSetMode])
   const userSetViewpoint = useCallback((xuid: string | null) => followUserSetPov(xuid), [followUserSetPov])
+  // A click on a player on the overview: his own eyes, whatever the camera was.
+  const watchFromOverview = useCallback((xuid: string) => { setView('3d'); followUserSetPov(xuid); followUserSetMode('fp') }, [followUserSetPov, followUserSetMode])
   // The camera-script editor lives in the page, not the panel, so closing the panel keeps the
   // edits. It is always mounted; the panel is a view over it (rendered only in the 3D view).
   const editor = useCameraScriptEditor({
@@ -426,15 +475,18 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
   }, [camera])
 
   // The playback loop lives here (it did in the old PlaybackBar).
-  usePlaybackLoop({ doc, playing: playing && !exporting, speed, fps, frameRef, setFrame, setPlaying, tick: sound.tick, seek: sound.seek, onEnded: sound.endMatch })
+  usePlaybackLoop({ doc, playing: transportRunning && !exporting, speed, fps, frameRef, setFrame, setPlaying, tick: sound.tick, seek: sound.seek, onEnded: sound.endMatch })
 
+  // The page's exact seek: the film is at `next` when this returns (a mark's click, a step to an
+  // event and a tool's reach read the frame right after). The bar's own click and drag glide.
   const onScrub = useCallback((next: number) => {
+    cancelMotion()
     // The user's own scrub stops a playing camera script.
     if (scriptPlayback() !== null) stopScript()
     frameRef.current = next
     sound.seek(next * 1000 / fps)
     setFrame(next)
-  }, [frameRef, sound.seek, fps])
+  }, [frameRef, sound.seek, fps, cancelMotion])
   const { enabled: followEnabled, began: followBegan } = follow
   const frameReached = useCallback((event: PlayerEvent, via: ReachVia) => {
     const spec = frameEventSpec({ follow: followEnabled, via, view, player: camera.player, ledger: timeline.ledger }, event)
@@ -766,6 +818,8 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
     toggleView,
     setCameraMode: view === '3d' ? userSetCameraMode : undefined,
     stepEvent: marks.stepEvent,
+    shuttle: shuttleBy,
+    stop: stopOrPlay,
     skipSeconds: SKIP_SECONDS,
     enabled: !held,
   })
@@ -833,59 +887,73 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
 
       <div className="bc-player-stage">
         <div ref={boxRef} className="bc-player-box">
-          <div ref={hostRef} data-testid="replay-view" className="absolute inset-0">
-            {meshReady ? (
-              <View3D
-                meshPath={meshPath}
-                variantPath={variant.path}
-                variantPending={variant.pending}
-                variantProgress={variant.progress}
-                weaponsPath="/api/weapons"
-                armor={armor}
-                doc={doc}
-                frameRef={frameRef}
-                viewpoint={viewpoint}
-                colorOfXuid={identity.colorOfXuid}
-                locale="en"
-                width={size.width}
-                height={size.height}
-                action={action}
-                playWindow={replayContext.playWindow}
-                timeLimitMs={replayContext.timeLimitMs}
-                soundListenerRef={sound.listener}
-                onLoadState={onLoadState}
-                view={view}
-                onMinimapClick={onMinimapClick}
-                cameraMode={camera.mode}
-                hideHud={intro.playing}
-                scoreboardSheet={scoreboardSheet}
-              />
-            ) : (
-              <MeshBuildGate line={buildLine} build={gate.build} cancel={gate.cancel} cancelling={gate.cancelling} />
-            )}
-            {scoreboardHeld && (
-              <ScoreboardReading
-                store={frameStore}
-                context={replayContext.context}
-                doc={doc}
-                sheet={scoreboardSheet}
-                followedXuid={camera.followed}
-                teamColorOfXuid={identity.colorOfXuid}
-              />
-            )}
-            <canvas ref={exportCanvasRef} hidden />
-            {intro.playing && <div ref={intro.blackRef} className={INTRO_BLACK_CLASS} style={{ opacity: 0 }} />}
-            {intro.playing && (
-              <button
-                type="button"
-                data-testid="skip-intro"
-                onClick={intro.skip}
-                className={SKIP_INTRO_CLASS}
-              >
-                Skip intro
-              </button>
-            )}
-          </div>
+          <div ref={pictureSlot} className="absolute inset-0" />
+          {pictureWindow.open && (
+            <div data-testid="picture-out-slot" className="absolute inset-0">
+              <OverviewMap source={overview} colorOf={identity.colorOfXuid} nameOf={cameraNameOfXuid} followed={camera.followed} onPick={watchFromOverview} />
+            </div>
+          )}
+          {/* The picture is rendered once, into a host element of its own: moving that element to the
+              picture window and back moves the live canvas, nothing reloads, and the clicks inside
+              it still reach React there. */}
+          {createPortal(
+            <div ref={hostRef} data-testid="replay-view" className="absolute inset-0">
+              {meshReady ? (
+                <View3D
+                  meshPath={meshPath}
+                  variantPath={variant.path}
+                  variantPending={variant.pending}
+                  variantProgress={variant.progress}
+                  weaponsPath="/api/weapons"
+                  armor={armor}
+                  doc={doc}
+                  frameRef={frameRef}
+                  viewpoint={viewpoint}
+                  colorOfXuid={identity.colorOfXuid}
+                  locale="en"
+                  width={size.width}
+                  height={size.height}
+                  action={action}
+                  playWindow={replayContext.playWindow}
+                  timeLimitMs={replayContext.timeLimitMs}
+                  soundListenerRef={sound.listener}
+                  onLoadState={onLoadState}
+                  view={view}
+                  onMinimapClick={onMinimapClick}
+                  cameraMode={camera.mode}
+                  hideHud={intro.playing}
+                  scoreboardSheet={scoreboardSheet}
+                />
+              ) : (
+                <MeshBuildGate line={buildLine} build={gate.build} cancel={gate.cancel} cancelling={gate.cancelling} />
+              )}
+              {scoreboardHeld && (
+                <ScoreboardReading
+                  store={frameStore}
+                  context={replayContext.context}
+                  doc={doc}
+                  sheet={scoreboardSheet}
+                  followedXuid={camera.followed}
+                  teamColorOfXuid={identity.colorOfXuid}
+                />
+              )}
+              <canvas ref={exportCanvasRef} hidden />
+              {intro.playing && <div ref={intro.blackRef} className={INTRO_BLACK_CLASS} style={{ opacity: 0 }} />}
+              {intro.playing && (
+                <button
+                  type="button"
+                  data-testid="skip-intro"
+                  onClick={intro.skip}
+                  className={SKIP_INTRO_CLASS}
+                >
+                  Skip intro
+                </button>
+              )}
+            </div>,
+            pictureHost,
+          )}
+
+          <KillFeedPanel doc={doc} frameStore={frameStore} kills={kills} sheet={scoreboardSheet} teamColorOfXuid={identity.colorOfXuid} onFollow={userSetViewpoint} onScrub={onScrub} />
 
           {(settingsOpen || cameraOpen || (exportOpen && exportScene)) && (
             <div className="bc-panel">
@@ -956,6 +1024,7 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
           view={view}
           onSetView={setView}
           onScrub={onScrub}
+          glide={glide}
           onToggleScoreboard={() => setScoreboard(!scoreboardHeld)}
           scoreboardOn={scoreboardHeld}
           onToggleSettings={() => togglePanel('settings')}
@@ -967,6 +1036,8 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
           exportProgress={capture.videoExport && isExportBusy(capture.videoExport.state) ? capture.videoExport.state.pct : null}
           onExportFilm={() => filmExport.start(matchId)}
           exportFilmBusy={filmExport.note === 'Exporting…'}
+          onTogglePictureWindow={pictureWindow.toggle}
+          pictureWindowOpen={pictureWindow.open}
           onToggleFullscreen={fullscreen.toggle}
           fullscreenActive={fullscreen.active}
           onScrubbingChange={setScrubbing}

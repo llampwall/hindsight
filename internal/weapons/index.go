@@ -611,7 +611,23 @@ const EquipmentRuleCurrent = 2
 // 148 (feat/weapon-charge; 147 was taken by a build of another branch): a further barrel carries its own
 // projectile's detonation (WeaponBarrel.Roles, Surface); a 146 library has none, so the Ravager's
 // charged shot blew up as its normal one, without the burning ground it leaves.
-const SchemaCurrent = 148
+// 147 (fix/lens-visibility): every served lens flare's occlusion box carries its occlusion
+// reflection's intensity and scale X / Y and the lens's falloff function (+0x7c), for the exe's
+// visibility rule (weapons.FlareOcclusion); a 146 library has none, so the viewer cannot apply the
+// drop rule or the game's pixel estimate.
+// 148 (fix/tracer-exposure): a shot tracer carries its material's manualExposure and exposureAmount
+// and each texture its format's swizzle (tracer_look.go); a 146 library has none, so the view
+// exposes every tracer plainly and reads its textures as before.
+// 149 (147 and 148 were each taken by builds of more than one branch): the lens flare fields of 147
+// and the tracer fields of 148 together, so a library any of those builds wrote rebuilds.
+// 150 (fix/particle-gravity): an emitter's movementGravity, movementDrag and
+// movementRotationalDrag come from its own inline movement block only, never from the pmov its
+// template names (the GPU update's slots 17-19); a 149 library gave the Oddball starburst
+// c18204c9 and every Shock Rifle idle system (1e471031) their templates' gravity, so they fell.
+// 157 (merge of feat/weapon-charge into main; 151 to 156 are held by other branches): the further
+// barrels' own projectile detonations of feat/weapon-charge's 148 (WeaponBarrel.Roles, Surface) on
+// top of main's 150, so a library any of those builds wrote rebuilds.
+const SchemaCurrent = 157
 
 // LibraryName is the weapon library's folder in the data folder (internal/librev has the layout).
 const LibraryName = "weapons"

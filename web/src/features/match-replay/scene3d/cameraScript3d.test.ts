@@ -1149,6 +1149,15 @@ describe('camera weight', () => {
     expect(eval_(s, 1000 + 3 * 600 + 20)).toEqual(eval_(raw, 1000 + 3 * 600 + 20))
   })
 
+  it('has a pose at every time of a run, wherever on the sample grid the run starts', () => {
+    for (const from of [250, 1000, 1800, 3400, 100000]) for (const weight of [0.15, 0.2, 0.4, 0.5, 1, 3]) {
+      const s = script([wk(from, w([0, 0, 2]), w([10, 0, 0]), { weight }), wk(from + 2000, w([10, 0, 2]), w([20, 0, 0]))])
+      for (let t = from; t <= from + 2000; t += 50) {
+        const p = eval_(s, t)!
+        expect([...p.position, ...p.target].every(Number.isFinite), `from ${from}, weight ${weight}, at ${t}`).toBe(true)
+      }
+    }
+  })
   it('follows a fast move like a heavy rig: monotone, overshoot under 3%, settled by the weight', () => {
     const T = 0.6
     const s = script([wk(0, w([0, 0, 2]), w([0, 20, 0]), { weight: T }), wk(250, w([10, 0, 2]), w([10, 20, 0]))])

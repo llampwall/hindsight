@@ -3,13 +3,14 @@
 import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 import type { ReplaySpartans } from '@/lib/replay/spartanArmor'
 
+import type { ServedHudWarp } from '../../model/hudWarp'
 import type { LoadState } from '../../model/loading3d_logic'
 import type { HudLightSource } from '../hudLightSources3d'
 import type { Look3d } from '../look3d'
 import type { CameraMode3d, PovStatus } from '../replayScene3d'
 import type { SceneView3d } from '../topDownLogic'
 import type { ActionInputsWire } from './actionInputsWire'
-import type { MirrorOp } from './mirrorDom'
+import type { MirrorOp, MirrorSize } from './mirrorDom'
 import type { PageState, WireInput } from './workerPage'
 
 /** What the view shows, as the page's controls set it; each change is sent whole. */
@@ -58,9 +59,15 @@ export type ToWorker =
   | { type: 'page'; page: Partial<PageState> }
   | { type: 'input'; input: WireInput }
   | { type: 'light'; light: HudLightWire }
+  /** The HUD warps the page was served (reticle-screens.json `warps`, `setServedHudWarps`); null for none. */
+  | { type: 'hudWarps'; warps: Readonly<Record<string, ServedHudWarp>> | null }
   | { type: 'call'; id: number; method: string; args: unknown[] }
   | { type: 'global'; name: string; value: unknown }
+  /** The laid-out sizes the labels asked for. */
+  | { type: 'sizes'; sizes: MirrorSize[] }
   | { type: 'close' }
+  /** The lock the thread holds while it lives (`threadLock`). */
+  | { type: 'hold'; lock: string }
 
 /** A drawn frame, as the page needs it: the labels' changes, the camera it was drawn from and where the players stood. */
 export interface DrawnFrame {

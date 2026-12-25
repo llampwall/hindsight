@@ -121,7 +121,8 @@ describe('packLayers', () => {
       const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader }
       material.onBeforeCompile(shader as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer)
       expect(shader.fragmentShader).toContain('material.specularColor = mix(vec3(clamp(surf.f0, 0.0, 1.0))')
-      expect(shader.fragmentShader).toContain('L_F0(0).y > 0.5 ? L_F0(0).x : 0.04')
+      // The merged shader takes the first drawn layer's, 0.04 under it (layered()).
+      expect(shader.fragmentShader).toContain(material === single ? 'L_F0(0).y > 0.5 ? L_F0(0).x : 0.04' : 'f.y > 0.5 ? f.x : s.f0')
     }
     atlas.dispose()
   })

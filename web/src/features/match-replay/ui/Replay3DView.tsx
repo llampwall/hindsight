@@ -54,7 +54,7 @@ import { SCENE3D_TEXT } from '../i18n/scene3dText'
 import type { Action3dInputs, PageAction3dInputs } from '../scene3d/action3dInputs'
 import { ArmorLibrary } from '../scene3d/armorLibrary3d'
 import { SpartanArmory } from '../scene3d/armory3d'
-import { COMPILE_WAIT_MAX_MS } from '../scene3d/compileReady3d'
+import { COMPILE_WAIT_MAX_MS, waitWhileLinking } from '../scene3d/compileReady3d'
 import { mark, runWhenIdle, timed, timedSync } from '../scene3d/perf3d'
 import { cssColor } from '../scene3d/cssColor'
 import { mapFileAddress } from '../scene3d/mapFileAddress3d'
@@ -109,7 +109,7 @@ const sessionRendererOrNull = () => peekSessionRenderer()
 /** The models' wait: over after this long with none finished, or at the cap. */
 const ASSET_STALL_MS = 20_000
 const ASSET_WAIT_CAP_MS = 180_000
-/** How long the load waits on the warm-up: its two compiles' own limits (the scene's, the minimap's) and its passes. */
+/** How long the load waits on the warm-up with no program finishing: its two compiles' own limits (the scene's, the minimap's) and its passes. */
 const WARMUP_WAIT_MS = 2 * COMPILE_WAIT_MAX_MS + 30_000
 /** The stall watchdog's period. */
 const STALL_CHECK_MS = 5000
@@ -664,7 +664,7 @@ export const Replay3DView = memo(function Replay3DView({
       // Bounded by the compile's own limit, not 20 s: a cold warm-up runs 55 to 96 s (2026-11-30),
       // and a cut-off one left its programs to link inside the final render and the first frames
       // after ready.
-      await bounded(timed('warmup', () => mapScene.warmUp()), WARMUP_WAIT_MS)
+      await waitWhileLinking(timed('warmup', () => mapScene.warmUp()), WARMUP_WAIT_MS)
       mapScene.onWarmProgress = null
       if (abort.signal.aborted) return
       progress.finish('warmup')

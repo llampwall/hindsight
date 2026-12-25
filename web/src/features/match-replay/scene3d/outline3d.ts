@@ -50,7 +50,7 @@ import { maskMergeOf, type MaskMerge } from './bodyShadow3d'
 import { disposeVariants, kindVariant } from './kindVariant3d'
 import { drawStamp } from './matrixWalk3d'
 import type { BodyFxState } from './bodyShell3d'
-import { LINE_FRAGMENT, QUAD_VERTEX, SUBJECT_FRAGMENT, SUBJECT_VERTEX } from './outlineShaders3d'
+import { LINE_FRAGMENT, MASK_TILE, QUAD_VERTEX, SUBJECT_FRAGMENT, SUBJECT_VERTEX, TILE_FRAGMENT } from './outlineShaders3d'
 import { patternUniforms, setPatternTime } from './outlinePatterns3d'
 import { skeletonOf, StandFigure } from './outlineStand3d'
 import { seeOccluded } from './playerHide3d'
@@ -199,6 +199,14 @@ export class Outline3d {
     magFilter: THREE.NearestFilter,
     depthBuffer: true,
   })
+  /** Which blocks of the mask hold a player, so the line searches only near one (`TILE_FRAGMENT`). */
+  private readonly tiles = new THREE.WebGLRenderTarget(1, 1, {
+    format: THREE.RedFormat,
+    minFilter: THREE.NearestFilter,
+    magFilter: THREE.NearestFilter,
+    depthBuffer: false,
+  })
+  private readonly tileQuad: FullScreenQuad
   private readonly lineQuad: FullScreenQuad
   private readonly subjects: Subject[] = []
   private count = 0
@@ -230,6 +238,16 @@ export class Outline3d {
     this.camera = camera
     this.stands.matrixWorldAutoUpdate = false
     this.wholes.matrixWorldAutoUpdate = false
+    this.tileQuad = new FullScreenQuad(
+      new THREE.ShaderMaterial({
+        vertexShader: QUAD_VERTEX,
+        fragmentShader: TILE_FRAGMENT,
+        uniforms: { tMask: { value: this.mask.texture } },
+        depthTest: false,
+        depthWrite: false,
+        blending: THREE.NoBlending,
+      }),
+    )
     this.lineQuad = new FullScreenQuad(
       new THREE.ShaderMaterial({
         vertexShader: QUAD_VERTEX,
@@ -237,6 +255,7 @@ export class Outline3d {
         uniforms: {
           tDiffuse: { value: null },
           tMask: { value: this.mask.texture },
+          tTiles: { value: this.tiles.texture },
           uWeight: { value: new THREE.Vector2(1, 0.1) },
           uThin: { value: new THREE.Vector3(OBSERVER_OUTLINE.distanceThinStart, OBSERVER_OUTLINE.distanceThinEnd, OBSERVER_OUTLINE.distanceThinEndValue) },
           uFade: { value: new THREE.Vector3(OBSERVER_OUTLINE.distanceFadeStart, OBSERVER_OUTLINE.distanceFadeEnd, OBSERVER_OUTLINE.distanceFadeEndValue) },
@@ -252,7 +271,7 @@ export class Outline3d {
       }),
     )
     this.maskPass = new OutlinePass((renderer, read) => this.drawMask(renderer, read), false)
-    this.linePass = new OutlinePass((renderer, read, write, screen) => this.drawLine(renderer, read, write, screen), true, this.lineQuad.material as THREE.ShaderMaterial)
+    this.linePass = new OutlinePass((renderer, read, write, screen) => this.drawLine(renderer, read, write, screen), true, this.lineQuad.material as THREE.ShaderMaterial, this.tileQuad.material as THREE.ShaderMaterial)
   }
 
   /** drawn: both passes are in the frame. */
@@ -384,7 +403,11 @@ export class Outline3d {
 
   dispose(): void {
     this.mask.dispose()
-    this.lineQuad.dispose()
+    this.tiles.dispose()
+    for (const quad of [this.tileQuad, this.lineQuad]) {
+      ;(quad.material as THREE.ShaderMaterial).dispose()
+      quad.dispose()
+    }
     for (const m of this.materials) {
       disposeVariants(m)
       m.dispose()
@@ -463,6 +486,10 @@ export class Outline3d {
     u.tDiffuse.value = read.texture
     // The style's weights in pixels of this target (device pixels: its height / 1080, as the game).
     ;(u.uWeight.value as THREE.Vector2).set(weightPx(OBSERVER_OUTLINE.outlineWeight, read.height), weightPx(OBSERVER_OUTLINE.inlineWeight, read.height))
+    const across = Math.ceil(this.mask.width / MASK_TILE), down = Math.ceil(this.mask.height / MASK_TILE)
+    if (this.tiles.width !== across || this.tiles.height !== down) this.tiles.setSize(across, down)
+    renderer.setRenderTarget(this.tiles)
+    this.tileQuad.render(renderer)
     renderer.setRenderTarget(screen ? null : write)
     this.lineQuad.render(renderer)
   }
@@ -571,11 +598,14 @@ class OutlinePass extends Pass {
    * render (Recharge, nit53 2026-12-02: 5.3 s), and its screen variant when it drew last.
    */
   readonly material: THREE.Material | null
+  /** The program it draws before that one, found the same way. */
+  readonly before: THREE.Material | null
 
-  constructor(body: PassBody, swap: boolean, material: THREE.Material | null = null) {
+  constructor(body: PassBody, swap: boolean, material: THREE.Material | null = null, before: THREE.Material | null = null) {
     super()
     this.body = body
     this.material = material
+    this.before = before
     this.needsSwap = swap
   }
 

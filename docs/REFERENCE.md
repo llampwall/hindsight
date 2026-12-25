@@ -262,6 +262,17 @@ play.
 - `--read-only` refuses every state-changing request (403): for a server shown to others
   through a tunnel, so a viewer cannot start a sign-in, a fetch or a build.
 - `--data`, `--game` and `--map` are as above.
+- `--gpu-adapter <value>` (or the `IT3D_GPU_ADAPTER` variable; the flag wins) chooses the graphics
+  card the app window draws on, on a machine with more than one. The value is a PCI vendor and
+  device id (`10DE:2204`, hex, any case) or a part of the adapter's name as Windows lists it
+  (`3090`, any case); software adapters are never candidates. At start the app lists the adapters
+  through DXGI, takes the one the value names, and passes that boot's LUID to WebView2 as
+  Chromium's `--use-adapter-luid=<high>,<low>` (the browser hands it to the GPU process, which
+  gives it to ANGLE's D3D11 display: `ui/gl/gl_display.cc`). A value that names no adapter or
+  more than one is logged with the list of adapters, and the app draws on the card Windows picks,
+  as with no value. The server log's start line and every load report's build record name the
+  result (`gpuAdapter=`). A `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` you set yourself replaces all
+  of the app's own WebView2 arguments, this one included.
 
 Routes (all under `/api` unless noted; state-changing routes accept loopback origins only):
 
@@ -366,18 +377,25 @@ link (no `libwinpthread-1.dll` or other MinGW runtime DLLs on the target machine
 load check, and writes:
 
 ```
-dist\installation-08-<version>-windows-amd64\
-    installation-08.exe
+dist\hindsight.exe
+dist\hindsight-<version>-windows-amd64\
+    hindsight.exe
     LICENSE
     NOTICE.md
     README.md
     third_party\...
-dist\installation-08-<version>-windows-amd64.zip
+dist\hindsight-<version>-windows-amd64.zip
 dist\SHA256SUMS.txt
 ```
 
-`-OutDir <dir>` writes them somewhere other than `dist\`. `SHA256SUMS.txt` holds one SHA-256
-per release file in standard `sha256sum` format (`<lowercase hex>  <file name>`).
+`-OutDir <dir>` changes the output folder. `SHA256SUMS.txt` lists the zip and any installer
+in standard `sha256sum` format (`<lowercase hex>  <file name>`). With `-Sign` it also lists
+the standalone exe.
+
+`-Sign` uses [Azure Artifact Signing](RELEASING.md#windows-signing) after embedding the
+manifest and running the load check. The standalone exe, zip and installer carry the same
+signed app. With `-Installer -Sign`, Inno Setup also signs the uninstaller and the installer.
+Omitting `-Sign` skips Azure entirely.
 
 The load check (`web\scripts\release-check.mjs`) runs before the zip. It starts the new exe on
 this machine's app data folder (`%LOCALAPPDATA%\infinite-theater-3d\data`; when the app is open,
