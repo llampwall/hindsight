@@ -1680,6 +1680,21 @@ Where the drawn pieces are (97 pictures, a mean of 7,060): the map's depth copie
 14.3, 14.4, 14.4, 14.8 ms to 14.3, 14.2, 14.3, 14.3, the rate from 59 to 60 a second. The shared draw has to be pushed back in depth like the backs, so the lit surface writes its depth again and the copy writes color, which may be where the rest goes (INFERRED).
 The picture changes too: 40 to 46 dB against the usual one in six paused views, where the usual one twice gives 64 dB to identical.
 
+**The map's lighting, part by part** (2026-12-25, noon, 1920x1080, one part switched off at a time, two settled windows each). The card's busy time a picture is 15.1 and 15.0 ms with everything on. The whole map in one flat color: 11.0, 11.2. Without the baked light: 13.7, 13.7. Without the light shafts:
+14.3, 14.3. The lamps, the texture layers, the fine detail and the ambient occlusion: within a millisecond of the usual, up or down. The rate stays at 57 to 60 in all of them, the flat map included: on that PC the card is not alone in holding it.
+
+**Tried, worse: starting the next picture at once instead of at the browser's animation callback** (2026-12-25, 12:28 PM, i5-13500 and RTX 4080, 120 Hz, High, 1920x1080, six windows each in turns). The drawing thread waits about 2 ms a picture for that callback on average, up to 6. Without the wait it draws more, and fewer of them are seen:
+
+| | Drawn a second | New pictures on screen a second | Screen updates a second |
+| --- | --- | --- | --- |
+| Usual | 67, 75, 74, 65, 75, 76 | 76 | 103 |
+| At once | 82, 83, 86, 103, 100, 96 | 37 | 45 |
+| At once, at most two pictures ahead of the card | 80, 74, 87, 76, 79, 83 | 49 | 103 |
+
+The first column counts draws in play; the other two come from one browser trace of 3 s each. A canvas on a worker hands its picture over at the browser's own frame signal, so those drawn between are replaced before anyone sees them, and with no limit the card has no time left to put the page on screen.
+**A rate counted at the drawing thread says nothing about the screen when the loop itself is what changed: count the canvas's own commits that a swap follows** (`Surface::CommitFrame` and `Display::DrawAndSwap` in the trace). In the usual loop the two agree: 79 handed over a second, 76 shown.
+Left open: using that wait for the next picture's players and effects, which need no signal, and drawing at the signal. At most the 2 ms, INFERRED.
+
 One picture's 7.3 million triangles at 33 s: map depth pass 1.2 and wall backs 1.1 (33 and 16 batches), grass and plants in the depth pass 0.9, one batch of repeated map meshes 0.65, terrain 0.52, players'
 and guns' shadows 0.72, two grass kinds 0.7.
 
