@@ -179,6 +179,8 @@ export interface FootstepManifest {
   /** The tails whose first-person event plays nothing (version 28): the shooter's own shot plays
    *  no tail for them (the BR75's, `libtool sound -event e33301cc`: no actions). */
   staiTailsFirstPersonEmpty?: readonly string[]
+  /** The sound a weapon makes while its trigger charges, by weapon key (version 30, `chargeSound.ts`). */
+  charges?: Readonly<Record<string, ChargeEntry>>
   /**
    * The sound a weapon's projectile makes passing near the listener, by weapon key: its flyby
    * tag's enter sound, with volumes and falloffs (version 8, `internal/footstepsounds/flybys.go`,
@@ -204,6 +206,20 @@ export interface FootstepManifest {
   falloffs?: Readonly<Record<string, RawFalloff>>
   /** The chains' positionings the takes name, by deciding node id (version 25, `panLaw.ChainPositioning`). */
   positionings?: Readonly<Record<string, ChainPositioning>>
+}
+
+/**
+ * One weapon's charge sound (`internal/footstepsounds/charges.go`): what starts with the charge and what
+ * plays when it ends, as the world and as the holder hear them. `held` marks the `start` layers that
+ * repeat until the end (absent: none does), `heldFirstPerson` those of `startFirstPerson`.
+ */
+export interface ChargeEntry {
+  start: FootstepEntry
+  stop: FootstepEntry
+  startFirstPerson?: FootstepEntry
+  stopFirstPerson?: FootstepEntry
+  held?: readonly boolean[]
+  heldFirstPerson?: readonly boolean[]
 }
 
 /**

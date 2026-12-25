@@ -459,6 +459,8 @@ export function withRenderedSystems<E extends { systems: { flags?: number }[] }>
 /** Emission shapes (plugin enum) whose routines are decoded (`shapeSpawn`). */
 export const SHAPE_GLOBE = 1
 const SHAPE_RING = 2
+/** Emission shape 6: a globe's positions without its outward direction (`shapeSpawn`). */
+const SHAPE_GLOBE_POSITION = 6
 const SHAPE_LINE = 7
 const SHAPE_CYLINDER = 10
 /**
@@ -1387,7 +1389,7 @@ function particleAt(s: IdleSystem, input: (k: number) => number, age: number, rn
   const emission = v('emissionRadius', 0)
   const flags = s.emitter.emitterFlags ?? 0
   const shaped = SHAPES_DECODED.has(s.emitter.shape) ? shapeSpawn(s.emitter.shape, emission, v('emissionAngle', 0), flags, s.emitter.axisScale, rnd, PA_SHAPE) : null
-  let dir0 = shaped && (flags & EMITTER_OVERRIDE_DIRECTION) === 0 ? shaped.dir : unitInto(s.emitter.direction[0], s.emitter.direction[1], s.emitter.direction[2], PA_DIR)
+  let dir0 = shaped && s.emitter.shape !== SHAPE_GLOBE_POSITION && (flags & EMITTER_OVERRIDE_DIRECTION) === 0 ? shaped.dir : unitInto(s.emitter.direction[0], s.emitter.direction[1], s.emitter.direction[2], PA_DIR)
   if (sprayer && (flags & EMITTER_OVERRIDE_DIRECTION) === 0) {
     const angle = v('emissionAngle', 0)
     if (angle !== 0) dir0 = sprayerCone(dir0, angle, rnd, PA_DIR)
@@ -1580,7 +1582,7 @@ function recycle(out: LiveParticle[]): LiveParticle[] {
   return spare
 }
 
-const SHAPES_DECODED = new Set([SHAPE_GLOBE, SHAPE_RING, SHAPE_LINE, SHAPE_CYLINDER])
+const SHAPES_DECODED = new Set([SHAPE_GLOBE, SHAPE_RING, SHAPE_GLOBE_POSITION, SHAPE_LINE, SHAPE_CYLINDER])
 
 /** Emitter flag (`emitterFlags`): a cylinder's direction is a random unit vector (the exe draws it from a table). */
 export const EMITTER_RANDOM_DIRECTION = 0x01
@@ -1598,6 +1600,10 @@ export const EMITTER_RANDOM_DIRECTION = 0x01
  *    EMITTER_OVERRIDE_DIRECTION (the routine then leaves the direction unwritten). The Oddball
  *    crackle 00407324 is a globe of radius 0.01 and 0.015 (infinite-library oddball-effect-chain.md
  *    14 item 6); it was spawned on a ring before.
+ *  - GLOBE POSITION (6, 0x14110d560, read 2026-12-22 with libtool exe func): the globe's position,
+ *    EMITTER_INSIDE_SHAPE included; the routine writes no direction, so the particle keeps the
+ *    emission direction (INFERRED: what the record holds before it is not read). The flames of the
+ *    Ravager's charged blast 13afb919 (radius 2 to 2.5) stood on one ring before.
  *  - LINE (7, 0x14099f460): position (0, t, 0), t uniform in [-r, r]: along local Y, half-length
  *    r × the Y scale, a point at r = 0; direction a cone about +X of half-angle A, (cos φ, sin φ sin θ,
  *    sin φ cos θ), φ uniform in [0, A], θ in [0, 2π).
@@ -1620,7 +1626,7 @@ export function shapeSpawn(shape: number, r: number, angleDeg: number, flags: nu
   let d0: number
   let d1: number
   let d2: number
-  if (shape === SHAPE_GLOBE) {
+  if (shape === SHAPE_GLOBE || shape === SHAPE_GLOBE_POSITION) {
     const zc = 2 * rnd(221) - 1
     const k = Math.sqrt(Math.max(0, 1 - zc * zc))
     d0 = k * Math.cos(th)
@@ -1950,10 +1956,10 @@ export interface WeaponFxState {
   /** The holder's active camo amount (`active_camouflage`, per instance); absent: 0, not camouflaged. */
   camo?: number
   /**
-   * The holder holds a charge of this weapon (batteryGauge `chargeHeldAt`): its charging effects
-   * (`IdleEffect.charge`) are on. Absent: not charging, they are off.
+   * How charged the weapon is, 0..1 (`weaponCharge.chargeFractionAt`): its `primary_charged`, which
+   * its charging effects (`IdleEffect.charge`) follow. Absent: not charging, they are off.
    */
-  charging?: boolean
+  charge?: number
   /**
    * The carrier biped's `fx_camo` (bipd ce809021 function 9: 1 - active_camouflage), fed to an object
    * attached to it: the camo module's bloc d2939254 scales both its glows by 2bfb7ae0, which turns off
@@ -1991,11 +1997,10 @@ export const ENGINE_CONSTANT_IMPORTS = Object.freeze({ '#869186cc': 1 })
 
 /** effectScales are the effect's A and B scales for the weapon state `w` (its functions, `functionValue`). */
 export function effectScales(e: IdleEffect, w: WeaponFxState): { scaleA: number; scaleB: number } {
-  // A charging effect has no attachment function: on at 1 over a held charge, else off. Scale A 1
-  // during the hold is INFERRED (the hold is the fully charged state; the trigger's charge fraction
-  // as scale A is not traced in the exe).
-  if (e.charge) return w.charging ? { scaleA: 1, scaleB: 1 } : { scaleA: 0, scaleB: 0 }
-  const imports = { ...ENGINE_CONSTANT_IMPORTS, ...(w.reloading ? e.reloadFunctions : undefined), ready: w.ready ? 1 : 0, is_reloading: w.reloading ? 1 : 0, primary_ammunition: w.ammo ?? 1, camo: 0, ...WEAPON_RUNTIME_IMPORTS, ...WEAPON_OBJECT_IMPORTS, active_camouflage: w.camo ?? 0, ...(w.carrierFxCamo === undefined ? undefined : { fx_camo: w.carrierFxCamo }) }
+  // A charging effect has no attachment function: it follows the trigger's charge fraction. That its
+  // scales are that fraction is INFERRED (the fraction is the exe's, the effect's use of it not traced).
+  if (e.charge) return { scaleA: w.charge ?? 0, scaleB: w.charge ?? 0 }
+  const imports = { ...ENGINE_CONSTANT_IMPORTS, ...(w.reloading ? e.reloadFunctions : undefined), ready: w.ready ? 1 : 0, is_reloading: w.reloading ? 1 : 0, primary_ammunition: w.ammo ?? 1, camo: 0, ...WEAPON_RUNTIME_IMPORTS, primary_charged: w.charge ?? 0, ...WEAPON_OBJECT_IMPORTS, active_camouflage: w.camo ?? 0, ...(w.carrierFxCamo === undefined ? undefined : { fx_camo: w.carrierFxCamo }) }
   return { scaleA: functionValue(e.functions, imports, e.scaleA), scaleB: functionValue(e.functions, imports, e.scaleB) }
 }
 

@@ -845,6 +845,7 @@ export const Replay3DView = memo(function Replay3DView({
       lens: () => scene.lens(),
       lookObject: (object) => scene.lookObject(object),
       lookWeapon: (xuid) => scene.lookWeapon(xuid),
+      lookPlateDrop: (xuid) => scene.lookPlateDrop(xuid),
       scriptSubjects: () => scene.cameraScriptSubjects(),
       get frameMs() { return scene.frameMs }, // read live: the document's rate is set when its action scene builds
     })

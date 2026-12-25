@@ -41,6 +41,8 @@ import { NameplateCard } from './FollowedNameplate3d'
 import { noteWarmed } from './hudPaintKinds'
 import { MedalBadges } from './MedalBadges'
 import { ReplayHudFeed3d } from './ReplayHudFeed3d'
+import { pingsOf, type PingFeedRow } from '../model/replayPings'
+import { ensurePingGlyph } from '../model/pingFeedLine'
 import { ReplayKillPopup3d } from './ReplayKillPopup3d'
 
 const LOCALE: ReplayLocale = 'en'
@@ -118,6 +120,11 @@ const firstMedalArt = (s: HudPaintSources) => {
 const BLANK_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='
 /** A sample nameplate, gamertag and service tag in the plate's text faces. */
 const SAMPLE_PLATE: Nameplate = { gamertag: 'Player', serviceTag: 'TAG', textColor: '#ffffff', image: BLANK_PNG, emblem: BLANK_PNG }
+/** Two sample ping lines: the followed player's own ("1") and a teammate's. */
+const SAMPLE_PINGS: readonly PingFeedRow[] = [
+  { ping: { ms: 0, pinger: 0, xuid: '1', enemies: 1, location: null } as unknown as PingFeedRow['ping'], opacity: 1 },
+  { ping: { ms: 1, pinger: 1, xuid: '2', enemies: 1, location: null } as unknown as PingFeedRow['ping'], opacity: 1 },
+]
 const feedRow = (kill: ReplayKill) => [{ kill, opacity: 1, mine: true, killer: true, victim: false }] as unknown as FeedRows
 const popupOf = (kill: ReplayKill) => ({ kill, opacity: 1, ageMs: 100, victimAlly: false }) as KillPopup
 
@@ -141,6 +148,8 @@ export const HUD_PAINT_KINDS: readonly HudPaintKind[] = [
   { kind: 'view-grip-readout', sample: () => view(el('div', VIEW_GRIP_CLASS, '', 'view 12.3 4.5 6.7')) },
   { kind: 'round-break', sample: (s) => { const r = firstRoundBreak(s); return r ? react(<ReplayRoundBreakOverlay doc={r.doc} frame={r.frame} locale={LOCALE} />) : null } },
   { kind: 'kill-feed-row', sample: () => react(<ReplayHudFeed3d fil={SAMPLE_FEED} locale={LOCALE} />) },
+  // A ping line of the followed player (blue plate, edge mark) and of a teammate, with the game's glyph mask.
+  { kind: 'ping-feed-row', sample: (s) => (s.doc && pingsOf(s.doc).length > 0 ? react(<ReplayHudFeed3d fil={[]} pings={SAMPLE_PINGS} followedXuid="1" locale={LOCALE} />) : null) },
   { kind: 'kill-popup', sample: () => react(<ReplayKillPopup3d popups={[SAMPLE_POPUP]} combo={{ total: 100, opacity: 1 }} locale={LOCALE} />) },
   { kind: 'medal-badge', sample: () => react(<MedalBadges medals={[SAMPLE_MEDAL]} />) },
   { kind: 'lane-marks', sample: () => lane(...MARK_KINDS.map((k, i) => mark((i + 0.5) * (100 / MARK_KINDS.length), k === 'death' ? ' bc-lane-mark-death' : '', el('i', `bc-mark-glyph ${markGlyphClass(k)}`)))) },
@@ -163,6 +172,8 @@ export const HUD_PAINT_KINDS: readonly HudPaintKind[] = [
 export async function hudPaintSamples(sources: HudPaintSources = { kills: [] }, kinds: readonly HudPaintKind[] = HUD_PAINT_KINDS): Promise<HTMLElement[]> {
   if (typeof document === 'undefined') return []
   await ensureHudFonts().catch(() => undefined)
+  // The ping lines' glyph URL, so the ping sample carries its mask (`model/pingFeedLine`).
+  await ensurePingGlyph().catch(() => null)
   const out: HTMLElement[] = []
   for (const k of kinds) {
     try {

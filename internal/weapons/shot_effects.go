@@ -314,6 +314,11 @@ type WeaponBarrel struct {
 	// a shot the film marks charged (replay.Shot.Charged, shot_charge.go) draws this barrel's
 	// flight AND this chargedVisual together; a normal shot draws neither.
 	ChargedVisual string `json:"chargedVisual,omitempty"`
+	// Roles and Surface: what this barrel's own projectile plays where it blows up, as
+	// WeaponShot.Roles and WeaponShot.Surface (schema 148). The Ravager's charged projectile 58aee1fa
+	// detonates as 13afb919, 3.5 s of flames on the ground, where its normal one plays a1041770.
+	Roles   map[string]string `json:"roles,omitempty"`
+	Surface []string          `json:"surface,omitempty"`
 }
 
 // ShotEffect is one effect a shot plays: its camera distance range (the view feeds the camera
@@ -900,6 +905,15 @@ func (r shotReader) barrel(ctx context.Context, b weaponicons.BarrelShot, effect
 			wb.ChargedVisual = fmt.Sprintf("%08x", cv)
 			charged = true
 		}
+	}
+	if wb.Roles, err = r.roles(ctx, p, effects); err != nil {
+		return WeaponBarrel{}, false, err
+	}
+	if err := r.libDetonations(ctx, p, wb.Roles, effects); err != nil {
+		return WeaponBarrel{}, false, err
+	}
+	if wb.Surface, err = r.surfaceDetonation(ctx, p, effects); err != nil {
+		return WeaponBarrel{}, false, err
 	}
 	return wb, charged, nil
 }

@@ -158,17 +158,22 @@ export function heldCharges(doc: Pick<ReplayDocumentReady, 'ammoReads'>): HeldCh
   return out.sort((a, b) => a.startMs - b.startMs)
 }
 
+/** chargeHeldAt: `gaugeChargeAt` finds one. */
+export function chargeHeldAt(charges: readonly HeldCharge[], slot: number, w: number, ms: number): boolean {
+  return gaugeChargeAt(charges, slot, w, ms) !== null
+}
+
 /**
- * chargeHeldAt says whether life `slot` holds a charge of emplacement `w` at `ms`: from the hold's
+ * gaugeChargeAt is the hold in which life `slot` holds a charge of emplacement `w` at `ms`, or null: from the hold's
  * start (the drain's first read) up to its release (the shot's jump; without one, the last drain read),
  * the release frame included. The charge-up before the drain is not in the film, so it is not covered.
  */
-export function chargeHeldAt(charges: readonly HeldCharge[], slot: number, w: number, ms: number): boolean {
+export function gaugeChargeAt(charges: readonly HeldCharge[], slot: number, w: number, ms: number): HeldCharge | null {
   for (const c of charges) {
     if (c.startMs > ms) break
-    if (c.slot === slot && c.w === w && ms <= (c.releaseMs ?? c.endMs)) return true
+    if (c.slot === slot && c.w === w && ms <= (c.releaseMs ?? c.endMs)) return c
   }
-  return false
+  return null
 }
 
 /** heldChargeAt: the held charge of life `slot` that covers `ms`, or null. */

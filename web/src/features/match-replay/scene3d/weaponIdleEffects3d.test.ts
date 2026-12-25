@@ -301,6 +301,43 @@ describe('WeaponIdleEffects3dLayer', () => {
     layer.dispose()
   })
 
+  it('uses the cloth layer for its glow masks through a seek, leaving the other flag effects alone', async () => {
+    const fx = INDEX.idle_effects['1a22fee6'][0]
+    const sys = (particle: string, file: string) => {
+      const s = system(CAMERA_THIRD_PERSON, 0)
+      s.particle = particle
+      s.render.textures = TEXTURES.map(t => t.name === 'alphaMap' ? { ...t, file, layers: 30 } : t)
+      s.render.constants.alphaMap_texture_frameCount = [30]
+      const k = (v: number) => ({ type: FN_CONSTANT, input: 0, rangeInput: 4, min: v, max: v })
+      s.emitter.properties.frameIndex = k(0)
+      s.emitter.properties.animationRate = k(0.5)
+      return s
+    }
+    const file = 'fx-ce45c9ba.png'
+    const systems = [sys('89299b6f', file), sys('cb2f5c51', file), sys('c4546903', file), sys('other', 'fx-11111111.png')]
+    const effect = { ...fx, scaleA: '#869186cc', scaleB: '#869186cc', functions: null, variants: ['6565cd0e'], drawnVariant: '42c9679f', systems }
+    const index = { idle_effects: { '2a392328': [effect] } }
+    const placed = [{ key: '2a392328', object: new THREE.Object3D(), variant: '6565cd0e', ink: new THREE.Color() }]
+    const { layer, pools } = await layerFor({ index, placed })
+    const mask = (id: string) => {
+      const mesh = pools().find(p => p.name === 'weapon-idle-effect:' + id)!
+      const u = (mesh.material as THREE.ShaderMaterial).uniforms
+      return Math.floor(u.uAlphaAnim.value.x * u.uFrames.value.y)
+    }
+    try {
+      layer.update(50) // 5 s at 10 fps, halfway through the sheet
+      expect(mask('cb2f5c51')).toBe(15)
+      expect(mask('c4546903')).toBe(15)
+      expect(mask('other')).toBe(0)
+      layer.update(41)
+      expect(mask('cb2f5c51')).toBe(1)
+      layer.update(40)
+      expect(mask('cb2f5c51')).toBe(0)
+    } finally {
+      layer.dispose()
+    }
+  })
+
   it('prepareEffects makes the pools of every system of the match\'s weapons before any frame, hidden and marked for the warm-up', async () => {
     const root = new THREE.Group()
     const ctx = { doc: shockDoc(), root, weaponLibrary: () => '/api/weapons' } as unknown as ActionContext

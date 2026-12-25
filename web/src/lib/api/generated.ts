@@ -7868,7 +7868,11 @@ export interface components {
             sx?: number[] | null;
             sy?: number[] | null;
             t: number[] | null;
+            velT?: number[] | null;
             vitT?: number[] | null;
+            vx?: number[] | null;
+            vy?: number[] | null;
+            vz?: number[] | null;
             x: number[] | null;
             y: number[] | null;
             z: number[] | null;

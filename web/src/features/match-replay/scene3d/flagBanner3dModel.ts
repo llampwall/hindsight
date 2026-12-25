@@ -5,8 +5,8 @@
  * effects, `internal/weapons/banners.go`).
  *
  * The game draws the banner as long-lived single particles of the effect attached at a marker of
- * the flag model, one effect per team: a CLOTH quad (alpha blended, anchored at its edge, the first
- * image of the waving-flag sheet) and an EMBLEM quad (additive), the emblem being the layer of the
+ * the flag model, one effect per team: a CLOTH quad (alpha blended, anchored at its edge, animated
+ * by the cloth emitter) and an EMBLEM quad (additive), the emblem being the layer of the
  * emblem sheet that the team's effect selects. Layer k is the emblem of team k (0 eagle, 1 cobra,
  * 2 hades, ...: the order of the effects' selectors, the order of the game's team ids). A flag of
  * no team (one-flag CTF) has the cloth only. The effects' colors are white constants: the quads
@@ -17,8 +17,8 @@
 
 import * as THREE from 'three'
 import { emitterFrame, emitterTurn } from './levelEffects3d'
-import { bannerDrawsSystem } from './objectiveEffects3dModel'
-import type { IdleSystem } from './weaponIdleEffects3dModel'
+import { bannerDrawsSystem, FLAG_CLOTH_PARTICLE } from './objectiveEffects3dModel'
+import { FN_CONSTANT, type IdleSystem } from './weaponIdleEffects3dModel'
 
 export type Vec3 = readonly [number, number, number]
 
@@ -37,9 +37,50 @@ export interface BannerLayer {
   additive: boolean
 }
 
+/** The cloth's sprite sheet. Only the cloth cycles. The emblem's layer is the team selector. */
+export interface ClothAnimation {
+  file: string
+  layers: number
+  start: number
+  cyclesPerSecond: number
+}
+
+/** Every team has the same cloth emitter. Keep the single cloth PNG for older or incomplete libraries. */
+export function clothAnimation(idle: unknown, key: string): ClothAnimation | null {
+  const effects = (idle as Record<string, unknown> | null | undefined)?.[key]
+  if (!Array.isArray(effects) || !bannerDrawsSystem(key, FLAG_CLOTH_PARTICLE)) return null
+  for (const effect of effects) {
+    if (!Array.isArray(effect?.systems)) continue
+    for (const system of effect.systems as IdleSystem[]) {
+      if (system?.particle !== FLAG_CLOTH_PARTICLE) continue
+      const images = system.render?.textures
+      if (!Array.isArray(images)) continue
+      const sheet = images.find((t) => t?.name === 'alphaMap')
+      if (!sheet || !/^fx-[0-9a-f]{8}\.png$/i.test(sheet.file) || !Number.isInteger(sheet.layers) || sheet.layers < 2) continue
+      const count = system.render.constants?.alphaMap_texture_frameCount?.[0]
+      if (count !== undefined && count !== sheet.layers) continue
+      const props = system.emitter?.properties
+      const rate = props?.animationRate
+      const start = props?.frameIndex
+      if (rate?.type !== FN_CONSTANT || !Number.isFinite(rate.min) || rate.min !== rate.max || rate.min === 0) continue
+      if (start?.type !== FN_CONSTANT || !Number.isFinite(start.min) || start.min !== start.max) continue
+      return { file: sheet.file, layers: sheet.layers, start: start.min, cyclesPerSecond: rate.min }
+    }
+  }
+  return null
+}
+
+/** Same normalized phase and layer rule as prt3Gpu3d and particleDraw3d. Anchor age to film time:
+ * a handoff, camera cut, seek or change of playback rate must never restart the flag. */
+export function clothLayerAt(sheet: ClothAnimation, seconds: number): number {
+  const phase = sheet.start + seconds * sheet.cyclesPerSecond
+  return Math.floor((phase - Math.floor(phase)) * sheet.layers)
+}
+
 export interface FlagBanner {
   marker: Vec3
   cloth: BannerLayer
+  animation: ClothAnimation | null
   emblem: BannerLayer | null
 }
 
@@ -60,7 +101,7 @@ export function parseBanners(doc: unknown): BannerTable | null {
     const frame = bannerSystemFrame(idle, key)
     const cloth = turnLayer(layerOf(b?.cloth), frame)
     if (!marker || !cloth || cloth.files.length !== 1) continue
-    out[key] = { marker, cloth, emblem: turnLayer(layerOf(b?.emblem), frame) }
+    out[key] = { marker, cloth, animation: clothAnimation(idle, key), emblem: turnLayer(layerOf(b?.emblem), frame) }
   }
   return out
 }

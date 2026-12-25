@@ -21,6 +21,7 @@
  * interpolation does not cross it (`gait3d.bracketAt`).
  */
 import type { ReplayFullRateReady } from '@/lib/replay/replayFullRate'
+import { recordedMotion } from './recordedMotion3d'
 
 /** A life point at the film's rate: the shape `tracks3d.ts` interpolates. */
 export interface FineLifePoint {
@@ -81,14 +82,17 @@ function holdFraction(a: number, b: number, f: number, tick: number): number {
  * than `HOLD_AFTER_TICKS` ticks (outside a gap), a holding point repeats the previous position
  * one tick before the sample that follows the silence, so `tracks3d`'s interpolation holds the
  * body still during the silence (its monotone cubic keeps a flat stretch flat, `gait3d.cubicAt`).
+ * Where the film's velocity is published, the places and their times are `recordedMotion3d`'s.
  */
 export function fineLifePoints(fr: ReplayFullRateReady): FineLifePoint[] {
   const tick = lifeTick(fr.t)
   const gaps = new Set(fr.gaps)
   const out: FineLifePoint[] = []
-  const at = (t: number, i: number, g: number): FineLifePoint => {
+  const motion = recordedMotion(fr)
+  // `t` is the record's own time, on the aim's axis; `shown` is when the point is.
+  const at = (t: number, i: number, g: number, shown = t): FineLifePoint => {
     const a = aimAt(fr, t, tick)
-    return { t, x: fr.x[i], y: fr.y[i], z: fr.z[i], g, h: a.h, p: a.p, aim: a.known }
+    return { t: shown, x: motion.x[i], y: motion.y[i], z: motion.z[i], g, h: a.h, p: a.p, aim: a.known }
   }
   // AIM WITHOUT POSITION. A motionless body that turns sends aim-only records: on 2b58d3c0
   // (Recharge) TasteThePainbow stands still from frame 1432.8 to 1572.3 while his aim turns from
@@ -117,7 +121,7 @@ export function fineLifePoints(fr: ReplayFullRateReady): FineLifePoint[] {
     }
     // Aims of a short stretch (the position interpolates) or across a gap are not points.
     while (j < fr.aimT.length && fr.aimT[j] <= fr.t[i]) j++
-    out.push(at(fr.t[i], i, gap ? 1 : 0))
+    out.push(at(fr.t[i], i, gap ? 1 : 0, motion.t[i]))
   }
   // After the last position, the body holds it while the aim may still turn.
   if (fr.t.length > 0) aimPointsBefore(Infinity, fr.t.length - 1)

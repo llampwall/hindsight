@@ -77,6 +77,8 @@ export interface CameraScriptHost {
   lookObject?(object: SceneObject): ScriptVec3 | null
   /** The weapon drawn in a player's hand at the shown frame, its box's two far corners (`ReplayScene3d.lookWeapon`); null when none draws. */
   lookWeapon?(xuid: string): ScriptVec3[] | null
+  /** How far (u) a player's name tag is down with his lowered head at the shown frame (`ReplayScene3d.lookPlateDrop`). */
+  lookPlateDrop?(xuid: string): number
   /** The subjects a script's anchors resolve against, as the camera uses them (the panel's path check); absent on hosts that cannot. */
   scriptSubjects?(): ScriptSubjects
 }

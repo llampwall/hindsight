@@ -42,12 +42,30 @@ export function ownTagHidden(xuid: string, povXuid: string | null, mode: string,
 }
 
 /**
+ * The game's cap on a player tag's anchor: at most this far above his `head` marker (u; exe
+ * 0x1414723d0, the constant at 0x143cd8884, CONFIRMED).
+ */
+export const TAG_HEAD_CLAMP = 0.125
+
+/**
+ * tagDropOf — how far (u) a player's tag comes down with his head, from the heights of his
+ * `chud_nav_point` and `head` markers on the drawn body; 0 without either. The game's rule
+ * (CONFIRMED, exe): a player's navpoint takes the `chud_nav_point` marker with no offset
+ * (0x141b278b0) and stands at the lower of that marker and the head + `TAG_HEAD_CLAMP`
+ * (0x1414723d0). With the head high enough nothing changes; a lowered head takes the tag down.
+ */
+export function tagDropOf(navY: number | null, headY: number | null): number {
+  return navY === null || headY === null ? 0 : Math.max(0, navY - (headY + TAG_HEAD_CLAMP))
+}
+
+/**
  * placeTag — places the tag above feet position `feet` and sets its visibility; returns the
  * applied opacity (the export paints it, the screen carries it in the style). `eye`: the
- * camera's position, null when the tag doesn't show (yourself in first person).
+ * camera's position, null when the tag doesn't show (yourself in first person). `drop`: how far
+ * the tag comes down with a lowered head (`tagDropOf`).
  */
-export function placeTag(tag: CSS2DObject, feet: THREE.Vector3, eye: THREE.Vector3 | null, always: boolean): number {
-  tag.position.set(feet.x, feet.y + TAG_HEIGHT, feet.z)
+export function placeTag(tag: CSS2DObject, feet: THREE.Vector3, eye: THREE.Vector3 | null, always: boolean, drop = 0): number {
+  tag.position.set(feet.x, feet.y + TAG_HEIGHT - drop, feet.z)
   // To the hundredth: a tag that would read "0" is hidden, not left transparent.
   const opacity = eye ? Math.round(nameTagOpacity(tag.position.distanceTo(eye), always) * 100) / 100 : 0
   tag.visible = opacity > 0

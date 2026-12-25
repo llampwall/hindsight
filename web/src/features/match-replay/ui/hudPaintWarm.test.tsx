@@ -9,7 +9,7 @@ import { HUD_PAINT_KINDS, hudPaintSamples, sampleImageUrls } from './hudPaintWar
 afterEach(() => resetWarmedForTests())
 
 /** The kinds that draw the match's own images (or its round ends): skipped when the match has none. */
-const SOURCE_KINDS = ['kill-feed-weapon-icon', 'medal-feed-art', 'medal-badge-art', 'lane-medal-art', 'round-break', 'scoreboard']
+const SOURCE_KINDS = ['kill-feed-weapon-icon', 'medal-feed-art', 'medal-badge-art', 'lane-medal-art', 'round-break', 'scoreboard', 'ping-feed-row']
 
 beforeEach(() => {
   // jsdom decodes nothing: each decode answers at once.

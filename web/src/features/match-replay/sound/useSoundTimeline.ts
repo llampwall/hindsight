@@ -17,6 +17,7 @@ import { spaceLookupOf } from './acousticSpace'
 import type { AmbienceLayout } from './ambienceZones'
 import type { AnnouncerTrackInput } from './announcerSound'
 import type { ObjectiveSide } from './objectiveSound'
+import { chargeSoundEvents } from './chargeSound'
 import { footTakeStem } from './footstepManifest'
 import { flybySoundEventsLive, type FlybyLiveState } from './flybySound'
 import { footstepSoundEventsLive, type FootstepLiveState } from './footstepSound'
@@ -130,6 +131,8 @@ export function useSoundTimeline(
       footstepState.current = steps
       extras.push(steps.events)
     }
+    // The charge-up of the weapons that charge, over the film's own trigger holds.
+    if (categories.weapon && footsteps?.charges) extras.push(chargeSoundEvents(doc, footsteps, followed))
     // The rounds passing the followed player, where the extraction found the weapon's flyby. A live
     // update reads again only the shots it can move (equal to the whole `flybySoundEvents`).
     if (categories.weapon && footsteps?.flybys) {
