@@ -323,6 +323,13 @@ export const LOOK_SEVERAL_SAFE = { x0: 0.15, y0: 0.15, x1: 0.85, y1: 0.85 }
 /** The distances tried again, as shares of the first answer's, when that one was too steep. */
 export const LOOK_LEVEL_DISTS = [0.75, 1.35, 1.75]
 
+/**
+ * levelRetryOpts: the page's look options for one steep-view retry at `dist`. Marked `distRetry`:
+ * the distance is the tool's, not a typed --dist, so the page keeps it as the middle of its ladder
+ * with the size band judged, and never reports it as an asked distance kept or overridden.
+ */
+export const levelRetryOpts = (opts, dist) => ({ ...opts, dist, distRetry: true })
+
 /** Whether a look's subject is several (a two-shot, or two points or more). */
 export const isSeveral = (subject) => (subject.all?.length ?? 0) > 1 || (subject.points?.length ?? 0) > 1
 
@@ -382,6 +389,9 @@ export function verdictLines(v) {
   if (typeof v.cutAbove === 'number') lines.push(`cut: map above z = ${v.cutAbove.toFixed(2)} hidden, for this look and its picture only (no clear pose from above with it)`)
   // A dead player's look (--dead-ok): his drawn body (corpseAt) or, without one, his death spot.
   if (v.note) lines.push(`framed: ${v.note}`)
+  // A subject with no facing: what the look used instead of an asked --dist or --from, and why (one line).
+  if (v.overridden) lines.push(`overridden: ${v.overridden}`)
+  if (v.unsized) lines.push('size: not judged (the asked --dist was kept; the subject is the size it is there)')
   for (const r of v.reasons) lines.push(`  reason: ${r}`)
   return lines
 }
