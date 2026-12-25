@@ -118,7 +118,8 @@ export default [
       if (twice) return { ok: false, detail: `a second take by the holder did not extend its hold: ${twice}` }
       const s = await ctx.tool(['heavy', 'status'], { timeoutMs: 60000 })
       if (s.code !== 0) return { ok: false, detail: `status exit ${s.code}: ${s.last}` }
-      const r = await ctx.tool(['heavy', 'run', '--', 'node', '-e', 'process.exit(5)'], { timeoutMs: 60000 })
+      // The last -- keeps the port and server ctx.tool adds from being read as node's own options.
+      const r = await ctx.tool(['heavy', 'run', '--', 'node', '-e', 'process.exit(5)', '--'], { timeoutMs: 60000 })
       const refused = r.code === HEAVY_EXIT
       return { ok: r.code === 5 || refused, detail: `a second take extended the hold; ${refused ? `run refused by name: ${r.last}` : `run passed the command's exit ${r.code} through`}` }
     } },
