@@ -70,6 +70,8 @@ export default [
       "  node tools/theater.mjs heap who \"<test of x>\"      every live object the test accepts (who holds what)",
       "  node tools/theater.mjs heap free                    lets go of anything earlier heap runs pinned, collects the page and its draw thread, prints the memory each still holds",
       "  node tools/theater.mjs heap snapshot <out>          a full heap snapshot after a GC (closure scopes included)",
+    "  node tools/theater.mjs heap holders <out> [n]       the same snapshot read: the buffers of 64 KB and up summed by the path that keeps them, largest first",
+    "      --draw on heap live, who, snapshot, holders, retained and retainers reads the match's draw thread instead of the page",
     ],
     drill: null,
     legacy: true,

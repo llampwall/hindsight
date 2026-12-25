@@ -108,6 +108,7 @@ export const THROUGH_TUNNEL = new Set([
   'shot', 'record', 'intro', 'clip',
   'state', 'links', 'effects', 'draws', 'loads', 'freezes', 'console', 'nodes', 'runs',
   'open', 'open-clip', 'compare-runs', 'builds', 'diag', 'gap', 'who',
+  'heap', 'retained', 'retainers',
 ])
 /** Moves with their own rig form (rigMoves / theater.mjs): the control commands' start and stop, install, the per-rig slot. */
 export const RIG_FORMS = new Set(['who', 'slot', 'close', 'launch', 'install', 'rig'])

@@ -137,6 +137,7 @@ export function createCdp({ port = 9333, page = 'main', cmd = '', rest = [], wak
   const pending = new Map()
   const listeners = new Map()
   const wakes = wakeRule(cmd, rest, wakeFlag)
+  let focus
 
   async function connect() {
     let pages
@@ -187,8 +188,8 @@ export function createCdp({ port = 9333, page = 'main', cmd = '', rest = [], wak
       }),
     }
   }
-  /** `sessionId`: a worker of the page (`drawThreadSession`), the page itself without one. */
-  function send(method, params = {}, timeoutMs = 10000, sessionId = undefined) {
+  /** `sessionId`: a worker of the page (`drawThreadSession`); without one the page, or the thread in `focusOn`. */
+  function send(method, params = {}, timeoutMs = 10000, sessionId = focus) {
     // The last guard: a move that loads a page holds the lock before it gets here.
     if (method === 'Page.reload' || method === 'Page.navigate' || (method === 'Runtime.evaluate' && loadsPage(params.expression ?? ''))) {
       const why = loadProblem(import.meta.dirname, undefined, { quiet: method === 'Runtime.evaluate' && loadsQuietPage(params.expression ?? '') })
@@ -219,12 +220,14 @@ export function createCdp({ port = 9333, page = 'main', cmd = '', rest = [], wak
     listeners.delete('Target.attachedToTarget')
     return found[0] ?? null
   }
+  /** focusOn: every later call that names no session goes to this one (`--draw` on the heap verbs). */
+  const focusOn = (sessionId) => { focus = sessionId }
   /** A CDP call nobody waits for (its answer is dropped): a screencast frame's ack. */
   function post(method, params = {}) {
     ws.send(JSON.stringify({ id: ++nextId, method, params }))
   }
   /** `sessionId`: a worker of the page (`drawThreadSession`), the page itself without one. */
-  async function evaluate(expression, timeoutMs = 10000, sessionId = undefined) {
+  async function evaluate(expression, timeoutMs = 10000, sessionId = focus) {
     // What a tool changes (a seek, a toggle, a uniform) must reach the picture: a resting paused
     // view (Replay3DView's IdleDraw) draws again. Reads leave it resting (`wakes`).
     if (wakes(expression)) await send('Runtime.evaluate', { expression: `${APP_JS}.__it3dWake?.()` }, 3000)
@@ -247,7 +250,7 @@ export function createCdp({ port = 9333, page = 'main', cmd = '', rest = [], wak
     close()
     process.exit(0)
   }
-  return { connect, outputPage, drawThreadSession, send, post, evaluate, heldShot, done, close, listeners, wakes, get connected() { return ws !== null } }
+  return { connect, outputPage, drawThreadSession, focusOn, send, post, evaluate, heldShot, done, close, listeners, wakes, get connected() { return ws !== null } }
 }
 
 /**

@@ -1080,6 +1080,11 @@ function sizeNote(matchId, out) {
 }
 
 await connect()
+// The memory verbs read the page's heap; with --draw the draw thread's, where a match and its map are.
+if (['heap', 'retained', 'retainers'].includes(cmd) && rest.includes('--draw')) {
+  rest.splice(rest.indexOf('--draw'), 1)
+  cdp.focusOn((await cdp.drawThreadSession()) ?? fail(2, 'this page has no draw thread'))
+}
 switch (cmd) {
   case 'autoexport': {
     const [matchId, scriptArg, ...kv] = rest
@@ -1306,12 +1311,13 @@ switch (cmd) {
       }
       done(`released the inspector object groups and the heap profiler, collected; ${mb.join('; ')}`)
     }
-    if (rest[0] === 'snapshot') {
+    if (rest[0] === 'snapshot' || rest[0] === 'holders') {
+      // `holders` reads the snapshot it took: the buffers of 64 KB and up by the path that keeps them.
       // A full heap snapshot to <out.heapsnapshot> after a GC (the page stalls while it is taken):
       // the one view of closure scopes, which `heap who` cannot walk. Off-heap bytes (ArrayBuffer
       // backing stores) are sizes only, so the file is about the JS heap's size, not the process's.
       const out = rest[1]
-      if (!out) fail(1, 'heap snapshot <out.heapsnapshot>')
+      if (!out) fail(1, `heap ${rest[0]} <out.heapsnapshot>`)
       const fd = fs.openSync(out, 'w')
       let bytes = 0
       listeners.set('HeapProfiler.addHeapSnapshotChunk', (p) => { fs.writeSync(fd, p.chunk); bytes += p.chunk.length })
@@ -1322,7 +1328,13 @@ switch (cmd) {
       listeners.delete('HeapProfiler.addHeapSnapshotChunk')
       await send('HeapProfiler.disable')
       if (r.error) fail(3, `takeHeapSnapshot: ${r.error.message}`)
-      done(`wrote ${(bytes / 1048576).toFixed(0)} MB to ${out}`)
+      console.log(`wrote ${(bytes / 1048576).toFixed(0)} MB to ${out}`)
+      if (rest[0] === 'snapshot') done()
+      const { holders, readSnapshot } = await import('./theater/heapSnapshot.mjs')
+      const rows = holders(readSnapshot(out))
+      console.log(`  ${rows.reduce((n, r) => n + r.count, 0)} buffers, ${(rows.reduce((n, r) => n + r.bytes, 0) / 1048576).toFixed(0)} MB, by what keeps them:`)
+      for (const r of rows.slice(0, Number(rest[2] ?? 25))) console.log(`  ${String(r.count).padStart(6)}  ${(r.bytes / 1048576).toFixed(0).padStart(6)} MB  ${r.path}`)
+      done()
     }
     if (rest[0] === 'who') {
       // Which live objects hold a value: `heap who "<js test of x>"` walks every object on the heap
