@@ -551,6 +551,7 @@ if (cmd === 'compare') {
   const { ref, outDir, key } = plan
   if (!ref.ours) fail(2, `${key ? `"${key}"` : 'this reference'} has no "ours" moment yet (add one to docs/references.json, or pass --match/--at)`)
   if (ref.unsure) console.log(`NOTE "${key}"'s ours moment is marked unsure — check it still lands on the right frame`)
+  console.log(lib.momentLine(plan))
   fs.mkdirSync(outDir, { recursive: true })
 
   // Reach the moment the way `clip` and `seek` do: open, then follow/view, then seek. Never a hand wait.

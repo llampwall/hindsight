@@ -4,7 +4,26 @@
 // still run from theater.mjs's own dispatch; `detail` is their usage text as the old hand usage
 // comment at the top of theater.mjs had it, word for word. `verdict: null` means the move does not
 // prove its result yet (help and the drill print `no proof yet`); `drill: null` is a NO CASE.
+import fs from 'node:fs'
+import path from 'node:path'
 import { lookDrill, runLookMove } from './lookMove.mjs'
+
+/**
+ * compare's case opens nothing (a compare loads a match at High): it plans the first checked-in key
+ * with --match, --at and --follow and checks each override replaced the key's own moment while the
+ * game frame stays the key's.
+ */
+async function compareDrill(ctx) {
+  const lib = await import('../../compareLib.mjs')
+  const index = lib.loadReferenceIndex(fs.readFileSync(path.join(ctx.repoRoot, 'docs', 'references.json'), 'utf8'))
+  const key = lib.listKeys(index)[0]
+  if (!key) return { skip: true, detail: 'the reference index has no key' }
+  const plan = lib.planCompare({ rest: [key], matchOpt: 'drill-match', atOpt: '1:02', followOpt: 'red:1', index })
+  const keyed = lib.resolveReference(index, key)
+  const o = plan.ref.ours
+  const ok = o.match === 'drill-match' && o.t === 62 && o.follow === 'red:1' && (plan.ref.video ?? plan.ref.image) === (keyed.video ?? keyed.image)
+  return { ok, detail: `${key}: ${lib.momentLine(plan)}` }
+}
 
 export default [
   {
@@ -82,7 +101,7 @@ export default [
   {
     name: "compare",
     drives: true,
-    args: "<key> [outDir] | --video <path> --t <s> --match <id> --at <s> [--follow X] [--view V] [outDir] | --list",
+    args: "<key> [outDir] [--match <id>] [--at <s|mm:ss>] [--follow X] [--view V] | --video <path> --t <s> --match <id> --at <s> [--follow X] [--view V] [outDir] | --list",
     does: "writes one labeled side-by-side jpg of a game reference frame and our own 3D view at the matched moment",
     verdict: null,
     detail: [
@@ -92,6 +111,11 @@ export default [
       "                                                      pulls the reference frame with ffmpeg, shoots our own 3D",
       "                                                      view (its own rect, read from the page) and writes one",
       "                                                      labeled side-by-side jpg; prints its path",
+      "  node tools/theater.mjs compare <key> --match <id> --at <s> [--follow X] [--view V]",
+      "                                                      the key's game frame beside another moment: each override",
+      "                                                      replaces the key's own (the key's camera and unsure mark",
+      "                                                      drop with a new match or time); one moment: line says",
+      "                                                      which match, time, follow and view were used",
       "  node tools/theater.mjs compare --video <path> --t <s> --match <id> --at <s> [--follow X] [--view V] [outDir]",
       "                                                      the same, ad hoc, without a references.json entry",
       "      The match opens at 1080p on the player's own look and Halo files, at the field of view the reference",
@@ -99,7 +123,7 @@ export default [
       "  node tools/theater.mjs compare --list              lists the reference index's keys",
       "",
     ],
-    drill: null,
+    drill: { needs: "none", run: compareDrill },
     legacy: true,
   },
   {
