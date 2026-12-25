@@ -1248,17 +1248,20 @@ export function zoomLevelInput(level: number, levels: number | undefined): numbe
  * level `zoomLevel` at the shot. The game's rule (infinite-library firing-effect-scales.md,
  * CONFIRMED): a firing effect is created with no scale function named by its caller, so the effect
  * creator evaluates the effe root's own scale overrides (`scaleAOverride`, `scaleBOverride`) on the
- * weapon, once, at creation; with no override the scale stays 1. The imports the view feeds:
- * `zoom_level` (`zoomLevelInput`). A chain that reaches any other import (`precision_aim_percent`,
- * `primary_ammunition` and `heat` at a shot, a name the weapon does not export such as the Shock
- * Rifle's and Skewer's 3d52840a) is not fed and its scale stays 1 (`fedScale`; OPEN, docs/TODO.md).
- * BR75 (54e44bf4, B = min(1, 40 x zoom_level)): hip B 0, the first-person flash's alpha 1 - curve(0);
- * scoped B 1, the flash hidden in the scope. MA40 (0 levels): B 0 always.
+ * weapon, once, at creation; with no override the scale stays 1, and a name nothing exports reads 0
+ * (the Shock Rifle's and Skewer's B, 3d52840a: their first-person flash draws at the hip). The
+ * imports the view feeds: `zoom_level` (`zoomLevelInput`), and `precision_aim_percent` at the hip,
+ * 0 (the Bulldog's size is 1 at the hip, the Mangler's third-person alpha 1). A chain that reaches
+ * any other import (`precision_aim_percent` while zoomed, its ramp; `primary_ammunition` at a shot)
+ * is not fed and its scale stays 1 (`fedScale`; OPEN, docs/TODO.md): 1 is the Needler's on a full
+ * magazine. BR75 (54e44bf4, B = min(1, 40 x zoom_level)): hip B 0, the first-person flash's alpha
+ * 1 - curve(0); scoped B 1, the flash hidden in the scope. MA40 (0 levels): B 0 always.
  */
 export function firingScales(fx: ShotEffect, w: WeaponShot, zoomLevel: number): Readonly<{ scaleA: number; scaleB: number }> {
   if (!fx.scaleAOverride && !fx.scaleBOverride) return UNIT_SCALES
   const fns = w.functions ?? []
-  const imports = { zoom_level: zoomLevelInput(zoomLevel, w.zoomLevels) }
+  const imports: Record<string, number> = { zoom_level: zoomLevelInput(zoomLevel, w.zoomLevels) }
+  if (!(zoomLevel > 0)) imports.precision_aim_percent = 0
   return {
     scaleA: fx.scaleAOverride ? fedScale(fns, imports, fx.scaleAOverride) ?? 1 : 1,
     scaleB: fx.scaleBOverride ? fedScale(fns, imports, fx.scaleBOverride) ?? 1 : 1,

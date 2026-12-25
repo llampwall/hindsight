@@ -7,11 +7,11 @@
  */
 import { describe, expect, it } from 'vitest'
 import { firingScales, zoomLevelInput, type ShotEffect, type WeaponShot } from './gameShotEffects3d'
-import { FN_IDENTITY, IN_SCALE_B, propertyAt, type IdleFunction, type ParticleFunction } from './weaponIdleEffects3dModel'
+import { FN_CONSTANT, FN_IDENTITY, IN_SCALE_B, propertyAt, type IdleFunction, type ParticleFunction } from './weaponIdleEffects3dModel'
 
 /** a7442a48 as both rifles export it: zoom_level through 40x, clamped to 1. */
 const ZOOM_B: IdleFunction = { import: 'zoom_level', default: 0, export: '#a7442a48', mapping: { type: FN_IDENTITY, input: 0, rangeInput: 0, min: 0, max: 40 } }
-/** 8a55b5c9: precision_aim_percent, which the view does not feed (OPEN), turned off with a4878874. */
+/** 8a55b5c9: precision_aim_percent (0 at the hip; zoomed, not fed: OPEN), turned off with a4878874. */
 const AIM_A: IdleFunction = { import: 'precision_aim_percent', default: 1, export: '#8a55b5c9', turnOffWith: '#a4878874' }
 
 const FIRING = { effect: '54e44bf4', cameraRange: [0, 1], deathDelay: 0, systems: [], scaleAOverride: '#8a55b5c9', scaleBOverride: '#a7442a48' } as unknown as ShotEffect
@@ -56,8 +56,21 @@ describe('firing effect scale overrides', () => {
     expect(firingScales(FIRING, MA40, 1).scaleB).toBe(0)
   })
 
-  it('A from precision_aim_percent, which the view does not feed: stays 1 (OPEN), never the function default', () => {
-    expect(firingScales(FIRING, { ...BR75, functions: [{ ...AIM_A, default: 0.25 }, ZOOM_B] }, 0).scaleA).toBe(1)
+  it('A from precision_aim_percent: 0 at the hip; zoomed, its ramp is not fed and A stays 1 (OPEN), never the function default', () => {
+    expect(firingScales(FIRING, BR75, 0).scaleA).toBe(0)
+    expect(firingScales(FIRING, { ...BR75, functions: [{ ...AIM_A, default: 0.25 }, ZOOM_B] }, 1).scaleA).toBe(1)
+  })
+
+  it('an import the view does not feed at a shot keeps 1 (the Needler on a full magazine)', () => {
+    const needler = { ...FIRING, scaleAOverride: undefined, scaleBOverride: '#0ba647d6' } as unknown as ShotEffect
+    const w = { functions: [{ import: 'primary_ammunition', default: 0, export: '#0ba647d6' }] } as unknown as WeaponShot
+    expect(firingScales(needler, w, 0).scaleB).toBe(1)
+  })
+
+  it('a function whose mapping is a constant does not wait on its import (the Ravager heat function, 1)', () => {
+    const ravager = { ...FIRING, scaleAOverride: undefined, scaleBOverride: '#86b59a72' } as unknown as ShotEffect
+    const w = { functions: [{ import: 'heat', default: 0, export: '#86b59a72', mapping: { type: FN_CONSTANT, input: 0, rangeInput: 0, min: 1, max: 1 } }] } as unknown as WeaponShot
+    expect(firingScales(ravager, w, 0).scaleB).toBe(1)
   })
 
   it('an effect with no override keeps 1 and 1', () => {
@@ -65,9 +78,11 @@ describe('firing effect scale overrides', () => {
     expect(firingScales(plain, BR75, 1)).toEqual({ scaleA: 1, scaleB: 1 })
   })
 
-  it('an override the weapon does not export (the Shock Rifle and Skewer 3d52840a) keeps 1', () => {
-    const shock = { ...FIRING, scaleAOverride: undefined, scaleBOverride: '#3d52840a' } as ShotEffect
-    expect(firingScales(shock, BR75, 0).scaleB).toBe(1)
+  it('an override name nothing exports reads 0 (the Shock Rifle and Skewer 3d52840a), at the hip and zoomed', () => {
+    const shock = { ...FIRING, scaleAOverride: undefined, scaleBOverride: '#3d52840a' } as unknown as ShotEffect
+    expect(firingScales(shock, BR75, 0)).toEqual({ scaleA: 1, scaleB: 0 })
+    expect(firingScales(shock, BR75, 1).scaleB).toBe(0)
+    expect(alphaAt(firingScales(shock, BR75, 0).scaleB)).toBe(1)
   })
 
   it('two simultaneous shots of one weapon, one scoped and one not, keep their own scales', () => {

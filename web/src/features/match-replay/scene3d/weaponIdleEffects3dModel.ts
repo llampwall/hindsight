@@ -860,20 +860,29 @@ export function dataScale(fns: readonly IdleFunction[], name: string, depth = 0)
 const CAMO_DEFAULT_IMPORTS = Object.freeze({ active_camouflage: 0 })
 
 /**
- * fedScale is the value of scale function `name` on an object whose functions are `fns`, when every
- * import its chain reaches is one the view feeds (`imports`) or the chain ends on a function with no
- * import (its default); null when the chain reaches an import the view does not feed, or `name` is
- * neither a function of `fns` nor a fed import. An empty name is no scale: 1. Used for an effect's
- * own scale overrides (`firingScales`), where an unfed import must not fall back to the function's
- * default: the engine's evaluator starts from 0 and the import's value function writes it
- * (infinite-library firing-effect-scales.md), so a value the view does not have is left open.
+ * fedScale is the value of an effect's scale override `name` evaluated on an object whose functions
+ * are `fns` (`firingScales`), by the engine's rule (infinite-library firing-effect-scales.md,
+ * CONFIRMED, exe 0x1404dfc64): the result starts at 0, so a name nothing exports reads 0; a name
+ * that is a fed import reads it (`imports`); an exported function is evaluated (`functionValue`).
+ * Null when the function's chain reaches an import the view does not feed at that moment: the
+ * engine's value would come from game state the view does not have, so the caller leaves it open
+ * (never the function's own default: its `no import default` applies only with no import). A
+ * function whose mapping is a constant does not depend on its import (the Ravager's heat function,
+ * the constant 1). An empty name is no override: 1. FILL: the lookup also asks the object's parent
+ * (the unit holding the weapon) and an engine table; the view has neither, so a name only they
+ * export reads 0 here (3d52840a is exported by neither weapon nor the Spartan ce809021).
  */
 export function fedScale(fns: readonly IdleFunction[], imports: Readonly<Record<string, number>>, name: string, depth = 0): number | null {
   if (!name) return 1
   const f = fns.findLast((g) => g.export === name)
-  if (!f) return name in imports ? Math.min(1, Math.max(0, imports[name])) : null
+  if (!f) return name in imports ? Math.min(1, Math.max(0, imports[name])) : 0
   if (depth > MAX_FUNCTION_DEPTH) return null
-  if (f.import && !(f.import in imports) && fedScale(fns, imports, f.import, depth + 1) === null) return null
+  const constant = f.mapping?.type === FN_CONSTANT && !f.mapping.ranged
+  if (f.import && !(f.import in imports) && !constant) {
+    // An import that is another of the object's functions chains; any other is a game value.
+    if (!fns.some((g) => g.export === f.import)) return null
+    if (fedScale(fns, imports, f.import, depth + 1) === null) return null
+  }
   return functionValue(fns, imports, name)
 }
 
