@@ -218,3 +218,19 @@ func TestFindOneIDNotBehindFullFind(t *testing.T) {
 		t.Fatal("the one-id find waited behind the full find")
 	}
 }
+
+// TestFindIDWithoutDashes — a uuid named without its dashes, or in upper case, finds the dashed
+// folder, as the folded id filter always did.
+func TestFindIDWithoutDashes(t *testing.T) {
+	root := newFakeStore(t)
+	const id = "0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9"
+	findFixture(t, root, id, "Live Fire", []string{"hinf_br75"})
+	findFixture(t, root, "f0f2", "Recharge", []string{"hinf_bandit"})
+	h := serverHandlers{root: root}
+	for _, q := range []string{id, "0a1b2c3d4e5f60718293a4b5c6d7e8f9", "0A1B2C3D4E5F60718293A4B5C6D7E8F9", "0A1B2C3D-4E5F-6071-8293-A4B5C6D7E8F9"} {
+		out := findGet(t, h, "?id="+q+"&limit=1")
+		if len(out.Matches) != 1 || out.Matches[0].MatchID != id || out.Matches[0].Summary == nil {
+			t.Fatalf("id=%s: %+v", q, out)
+		}
+	}
+}

@@ -466,14 +466,32 @@ func (h serverHandlers) handleFind(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, findAnswer(h.root, ms, f))
 }
 
+// findNamedCandidates are the folder names a named id is tried as: as written, in lower and upper
+// case (a case-sensitive store), then without its dashes and, for a uuid's 32 digits, in the
+// dashed uuid form. The id filter compares folded ids (findFold drops the dashes on both sides),
+// so a uuid written without its dashes names the same match as with them.
+func findNamedCandidates(name string) []string {
+	out := []string{name, strings.ToLower(name), strings.ToUpper(name)}
+	fold := findFold(name)
+	if !store.MatchIDValid(fold) {
+		return out
+	}
+	out = append(out, fold, strings.ToUpper(fold))
+	if len(fold) == 32 {
+		dashed := fold[0:8] + "-" + fold[8:12] + "-" + fold[12:16] + "-" + fold[16:20] + "-" + fold[20:32]
+		out = append(out, dashed, strings.ToUpper(dashed))
+	}
+	return out
+}
+
 // findNamedMatches is each named copied match (a folder with a readable match.json, the index's
-// "listed" rule), read from its own folder; a name is tried as written, then in lower and upper
-// case (a case-sensitive store). A name that is no copied match is left out.
+// "listed" rule), read from its own folder (findNamedCandidates). A name that is no copied match
+// is left out.
 func findNamedMatches(root *store.Root, names []string) []store.Match {
 	var out []store.Match
 	seen := map[string]bool{}
 	for _, name := range names {
-		for _, id := range []string{name, strings.ToLower(name), strings.ToUpper(name)} {
+		for _, id := range findNamedCandidates(name) {
 			if !store.MatchIDValid(id) {
 				continue
 			}
