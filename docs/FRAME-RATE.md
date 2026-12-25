@@ -1604,3 +1604,111 @@ First test: players only, on a branch of its own, timed before anything else mov
 - High's guns at twice the texture size: at 1080p the one gun compared up close looks the same, a hair crisper zoomed twice. Standard's sun shadow at half size: thin shadows close up
   (Streets, the slats on the floor at 500.19 s), for about 0.25 GB (from the formats, not measured) and at most a few percent. Jordan agreed to drop both, tentatively
   (2026-12-24). They are kept on the local branch `feat/picture-levels`.
+
+## 17. Where a picture's time really is, read from the whole PC (2026-12-25, morning)
+
+Ryzen 9 9950X and RTX 3090, High, 1920x1080, Live Fire 343ac86b first person in the fight from 28 to 34 s, no third thread, unless said otherwise. "In turns" means a switch flipped between windows
+of one open match, so other load falls on both sides alike.
+
+**The three limits side by side.** The drawing thread 13.0 ms, the card 13.8 ms, the browser's graphics process 8.1 to 9.5 ms on its main thread (and 4.5 on the driver's). The first two each look as if they held the rate near 54 a second (corrected below: a 59 Hz screen did);
+the third would hold it near 110 with both of those gone. On the i5-13500 and RTX 4080 PC, prepared pictures played back with none of our script came out at about 103 a second and about 60 of them were shown
+(CONFIRMED twice, one PC): so taking our script away is not enough for 120 there either.
+
+**The card, pass by pass** (ms at 1920x1080, then 960x540; the card may clock down at the smaller size, so what "does not shrink" is an upper bound):
+
+| Pass | Full | Quarter of the pixels |
+| --- | --- | --- |
+| Scene (259 draws, 7 to 11 million triangles by moment) | 9.41 | 6.10 |
+| Effects after the occlusion | 1.44 | 2.09 |
+| Sun shadow | 1.10 | 1.12 |
+| Light shafts | 0.93 | 0.46 |
+| Occlusion | 0.84 | 0.23 |
+| Exposure, bloom, SMAA, outline | 0.76 | 0.67 |
+| All | 13.52 | 9.84 |
+
+Three sizes in play, with the card's own meter read beside the timer (2026-12-25, 9:18 AM, High, 28 to 34 s, no refresh ceiling, two windows each, the build with one object layout). In play the clock does not drop at a smaller
+size (1,856 to 1,920 MHz), so these ms compare. The timer also counts the card's waits inside a picture, so where the card is half idle "busy x time" is the better number:
+
+| | 1920x1080 | 960x540 | 480x270 |
+| --- | --- | --- | --- |
+| Timer, whole picture | 15.1 | 12.1 | 10.5 |
+| Busy x time a picture | 14.9 | 9.0 | 8.0 |
+| Scene pass | 8.5 | 6.9 | 5.9 |
+| Sun shadow | 2.2 | 1.5 | 1.4 |
+| Effects after the occlusion | 1.4 | 1.3 | 1.1 |
+| Occlusion and light shafts | 1.7 | 0.7 | 0.4 |
+
+So about 8 of the 15 ms do not go with the pixels: 16 to 19 million triangles a picture (all passes) and the draws themselves. Which of the two it is, is not measured.
+
+One picture's 7.3 million triangles at 33 s: map depth pass 1.2 and wall backs 1.1 (33 and 16 batches), grass and plants in the depth pass 0.9, one batch of repeated map meshes 0.65, terrain 0.52, players'
+and guns' shadows 0.72, two grass kinds 0.7.
+
+**The graphics process** (Windows' sampled profile with Microsoft's public symbols, 160 pictures). Of the time it spends on our calls: batches 25%, binding textures 20%, indexed draws 14%, instanced draws 6%, vertex arrays 5%.
+- Leaving the map batches out saves nothing there (8.1 ms with and without), though they hold 29,980 single draws of which 24,320 are empty. Plain meshes cost the most: without them 5.2 ms.
+- Chromium names a texture for its debugger at every bind, with no condition (`GLES2DecoderPassthroughImpl::DoBindTexture`, main, read 2026-12-25): 1.27 of the 1.52 ms the binds take under the profiler, a sixth of
+  all our calls. Only fewer binds avoid it. Units chosen better would not: replaying 13 recorded pictures, 1,394 binds a picture as now, 1,233 to 1,290 with a unit for each sampler name, 1,136 at the very least.
+
+**The drawing thread** (the same recording, then one with V8's own names for our functions). WebGL's calls are only about 1.5 of its 17.5 ms under the profiler. About 21% is the engine's slow path for reading a field:
+a line of code that has met more than four kinds of object looks the field up in a table every time. No JavaScript profile shows it, it counts as the calling function's own time. It is spread thin: `take` 2.5% of the thread,
+the matrix walk 1.3%, three's two `update`s 1.7%, `projectObject` 1.6%, `renderBufferDirect` 0.9%, `send` 0.7%, then some hundred functions. The limit of four is a setting of the engine
+(`--max-valid-polymorphic-map-count`).
+
+**One layout for every class of object** (built 2026-12-25; measured in the drawing bench and in the app). An object's fields in the order they were added are its layout, and four layouts at one line is the most the
+engine handles fast. A memory snapshot of Live Fire's drawing thread has plain meshes in 38 layouts, skinned ones in 17, instanced ones in 11, geometry in 25, standard materials in 26: listeners, render hooks, `raycast`, depth
+materials and our own marks (after-occlusion, matrix walk, draw records) are put on some objects and not on others, in whatever order. `web/threeInternals.ts` (`FIELDS`) now has three's constructors declare them all.
+In the bench, whose scene is dressed the same way (more varied than the app's: 175 layouts among its objects, 12 with the fields declared), our draw path takes 0.9 ms against 2.5 warm (best of 200 pictures) and 1.5 against 3.0 to 4.7 with a cold cache; the same
+9,634 draws. Raising the engine's limit to 16 instead (`--max-valid-polymorphic-map-count=16`) helped little.
+In the app the gain is much smaller (each row a fresh start, four windows; ms are the middle picture; before and one layout ran twice):
+
+| Build | Drawing thread | Card | Pictures a second |
+| --- | --- | --- | --- |
+| Before | 15.5, 14.2 | 13.8, 14.2 | 42 to 53 |
+| One layout | 14.7, 13.5 | 13.9, 14.2 | 41 to 56 |
+| One layout, the engine's limit at 16 | 13.2 | 14.3 | 47 to 56 |
+| One layout, ANGLE on Vulkan | 35.0 | 23.1 | 19 to 22, and the players' outlines are missing |
+
+So about 0.5 to 0.75 ms (CONFIRMED in two pairs), and the limit perhaps 0.3 more (one run, inside the spread between two runs of one build). These rates were under a 59 Hz ceiling (below), so compare the ms. Layouts in the app went 80 to 16 for objects, 25 to 13 for
+geometry, 25 to 9 for materials, 19 to 7 for textures; still split: `geometry.attributes` (36) and the uniform dictionaries (35).
+ `draw-bench --layouts` counts them and a test holds it: **a new mark on three's objects goes into `FIELDS`.**
+
+**The card under load, by its own meter** (2026-12-25, 8:02 AM, the same fight, three windows, the PC quiet): 53 to 54 pictures a second, busy 77 to 78%, 1,850 to 1,870 MHz, about 290 W, its memory at full clock, and
+its power limit the reason it gives for the clock. So in play it does not idle down: the 14 to 16 ms our timer reads are at full speed. Paused or loading it drops to a few hundred MHz, so a single draw timed on a paused picture reads
+about twice too high; use such timings for shares only.
+
+**Shares of a paused picture at 33 s** (a timer around every draw, seven pictures): opaque plain meshes 31% of the scene pass (the merged map 15, the terrain 13), batches 25% (the batch of repeated map meshes 12), see-through ground
+decals 13%, draws this timer could not name (our own draw path) 19%. Two decal batches of 21 and 53 quads take most of the decals' share, and they are really seen: hidden, each changes about 120,000 of 2.07 million pixels by more than 1%.
+The exposure meter draws the scene again into 192x108 (152 draws) every 250 to 350 ms. A comparison of pixels with a thing hidden has to be read after the see-through layer (`AfterAoPass`), not after the scene pass.
+
+**A screen's refresh is a ceiling, and it was missed until 8:30 AM on 2026-12-25.** The app draws in step with the screen. The Ryzen 9 9950X PC's only screen runs at 59 Hz, so no rate taken there before that time could pass 59, and a picture that takes 13 ms beside one that takes 18 still reads as 50 to 57 a second. The ms
+in this file stand; the rates from that PC are floors. To measure without it: `IT3D_BROWSER_ARGS=--disable-frame-rate-limit --disable-gpu-vsync` in the app's `env.txt` (never for looking at the picture, only for timing). Without the ceiling, High, 1920x1080, the same fight:
+
+| Card | Pictures a second | Drawing thread | Card |
+| --- | --- | --- | --- |
+| RTX 3090 | 61 | 11.8 ms | 14.3 ms |
+| RTX 5090 | 78 (78 to 88 but for each start's first window) | 11.5 ms (10.4 in the quietest quarter) | 8.2 ms |
+
+So the card holds the rate on the 3090 and the drawing thread holds it on the 5090. With the fastest desktop parts there are, High does not reach 120: the drawing thread has to come down from 11 to 8 ms first.
+
+**The first seconds of play after a load are the slowest.** On the i5-13500 and RTX 4080 PC three windows one after the other of the same seconds of film read 21.1, 17.6 and 14.9 ms of drawing thread in one start, 14.8, 14.1, 13.6 in another and 19.0, 15.3, 14.8 in a third; the RTX 5090 PC
+goes 15.9 to 10.6. Two things follow: compare windows of the same rank only, and what makes them slow is what a viewer meets first. The graphics process is still busy then: on the Ryzen 9 9950X PC its threads that carry no
+name take 3 to 8 cores for the first 8 to 12 s after "ready", then 0.2 to 2.5 in bursts (CPU time of every thread, 2 s slices, two starts, CONFIRMED). That they are the card driver's shader threads, and that they are what slows the drawing thread, are INFERRED.
+
+**One PC, two speeds.** The Ryzen 9 9950X is two groups of eight cores, and the drawing thread runs faster on the first. The app held to one group, then the other, in turns of one start (High, 1920x1080, the same six seconds, 14 windows): 10.1 to 11.8 ms on the
+first, 11.8 to 14.6 on the second, 10.7 to 12.0 left alone; a fixed sum beside each picture 0.080 to 0.085 against 0.100 ms. Windows picks the group, so two starts there can differ by 2 to 3 ms with nothing changed. **Compare builds there with the app held to the
+first group** (its processes' affinity mask 65535). Differences of that size between single starts in the tables above are not evidence.
+
+**Made is not shown.** On the i5-13500 and RTX 4080 PC (120 Hz) the kept pictures played back were made 103 a second; the window presented 83 a second (PresentMon) and each present stayed for one refresh (52%), two (40%)
+or three and more (8%). At a quarter of the pixels one refresh 78 to 80%. The browser draws the page itself on the same thread that carries out our calls, so our calls delay its presents (INFERRED from the two sharing that thread; not shown by a trace).
+**Tried in turns, saved nothing, taken out again** (built on the renderer branch, checked draw by draw against three's, then reverted):
+- A list of what the scene can draw instead of climbing its tree in every pass. Written whole at every change it was slower (15.4 ms against 14.0: tracers and trails change the tree about every fourth picture); kept by
+  branch, with cheap joins and leaves, equal (13.0 against 12.9). The time is in reading each object's fields, however the objects are found.
+- The 4096 shadow map put back only where something had moved (0.5% of it, checked texel by texel): 14.03 ms of card both ways. A plain copy of the map is cheap.
+- The canvas without its own antialiasing and alpha: 14.2 ms of card against 13.8, two starts of the app.
+
+**The drawing thread as a tree** (the recording of the build with one object layout, High, 21.6 s, 143,788 samples, shares of the thread): drawing the passes 50.7% (the scene pass 35, of it our draw path `take` 12.6, climbing the tree
+`projectObject` 6.2 and the shadow map 4.9), the matrix walk before them 5.9, effects 17.4 (spread over a dozen layers, the largest 3.7), placing and posing the players 13.3 (bodies 4.6, body effects 2.0, motion 1.2, weapon 1.1), the camera, the dead and Forge props 4.
+Pure bone arithmetic is about 10% wherever it is called from: the pose 2.6, the bones' world matrices 2.2, the skeletons' matrices 3.6, the body spheres 1.5.
+**Leave the first two seconds of a recording out**: V8 lists every function it has when the recorder attaches, on the page's own thread, and that time is counted under whatever function was running (10% of the whole recording under one small Oddball function).
+
+How to read these recordings again: `wpr` with processor samples and stacks (0.12 ms), plus V8's provider `57277741-3638-4A4B-BDBA-0AC6E45DA56C` for our function names; `xperf -symbols` with Microsoft's
+symbol server for `msedge.dll`. A build made with `IT3D_PERF_BUILD=1` keeps readable names. Recording slows the page by about a third to a half, so read shares, not milliseconds.
