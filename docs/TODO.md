@@ -559,6 +559,7 @@ The 125 local branches with commits not on main and no worktree were reviewed on
 ## On main, look not recorded
 
 - `look --from above` under a roof (the map over the subject hidden by the flat map cut, `mapCut3d`), `goto --subject` and the UNPROVEN mark on `shot`: on a build, run the `look` and `shot` drills on an indoor arena map, and read the LATE LINKS line with the cut on and off (no new program expected, INFERRED).
+- Drill restore with a playing map intro (fix/drill-restore-free): rerun `drill --only choose,click,key --quick` on an arena match right after `open`, free camera; the restore row should PASS. Page side, INFERRED: `useMapIntro` starts the intro when its camera fetch resolves even after a tool's `__it3dIntro.skip()` (the `.then` checks `intro.current`, not the skip), so a page `open-match` reported ready can still be in the intro.
 - Oddball carry end at the ball weapon's drop (91865563): Recharge 512155b9 at 448.3 s and 457.8 s.
 - Dropped flag and loose Oddball falling through the air (96b2a4cd): a drop and a throw on a CTF and an Oddball arena match.
 - CTF first-person flag pickup playing `ready_initial` (7618e6ad): a CTF film in first person.

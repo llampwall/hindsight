@@ -171,6 +171,79 @@ test('the snapshot reads the viewpoint from __it3dPov and restore puts it back w
     globalThis.requestAnimationFrame = globalRaf
   }
 })
+// A fake match page with the viewer's camera rule (cameraChoiceLogic: free follows no one, the
+// reference player stays; 1st/3rd follow him), the camera buttons, and a map intro that, like
+// useMapIntro, shows the free camera and puts its own mode back when a tool seek or follow ends it.
+function fakePage({ mode, player, intro = false }) {
+  const s = { mode, lastFollow: mode === 'tp' ? 'tp' : 'fp', player }
+  const isFollow = (m) => m === 'fp' || m === 'tp'
+  const setMode = (m) => { s.mode = m; if (isFollow(m)) s.lastFollow = m }
+  let run = intro ? { mode: s.mode } : null
+  if (run) s.mode = 'free'
+  const skip = () => { if (run) { setMode(run.mode); run = null } }
+  const CAM = { fp: '1st', tp: '3rd', free: 'free', orbit: 'orbit' }
+  const BTN = { '1st': 'fp', '3rd': 'tp', Free: 'free', Orbit: 'orbit' }
+  const buttons = () => Object.entries(BTN).map(([text, m]) => ({ textContent: text, getAttribute: () => String(s.mode === m), click: () => { skip(); setMode(m) } }))
+  let seconds = 5
+  const window = {
+    __it3dState: { route: 'match', matchId: 'm1' },
+    __it3dPov: () => ({ followed: isFollow(s.mode) ? s.player : null, camera: CAM[s.mode], view: '3d' }),
+    __it3dIntro: { playing: () => run !== null, skip },
+    __it3dPlayer: {
+      now: () => ({ seconds, playing: false, speed: 1 }),
+      follow: (x) => { skip(); if (x === null) s.mode = 'free'; else { s.player = x; if (!isFollow(s.mode)) s.mode = s.lastFollow } },
+      seek: (x) => { skip(); seconds = x },
+      speed() {}, play() {},
+    },
+  }
+  const document = { querySelectorAll: (sel) => buttons().filter((b) => !sel.includes('aria-pressed') || b.getAttribute() === 'true') }
+  const read = () => JSON.parse(new Function('window', 'document', `return ${SNAPSHOT_JS}`)(window, document))
+  const restore = (snap) => new Function('window', 'document', `return ${restoreJs(snap)}`)(window, document)
+  return { window, document, read, restore, key: (m) => { skip(); setMode(m) } }
+}
+
+async function withRaf(f) {
+  const globalRaf = globalThis.requestAnimationFrame
+  globalThis.requestAnimationFrame = (cb) => setTimeout(cb, 0)
+  try { await f() } finally { globalThis.requestAnimationFrame = globalRaf }
+}
+
+test('a page on the free camera following nobody is back on it after a drill moved it to a player in 1st person', () => withRaf(async () => {
+  const page = fakePage({ mode: 'free', player: 'x1' })
+  const before = page.read()
+  assert.equal(before.followed, 'free')
+  assert.equal(before.camera, 'free')
+  page.window.__it3dPlayer.follow('x2')
+  page.key('fp')
+  assert.equal(page.read().followed, 'x2')
+  await page.restore(before)
+  assert.equal(snapshotDiff(before, page.read()), null)
+}))
+
+test('a page found in a playing map intro (free, nobody followed) is not put in 1st person by the restore\'s seek', () => withRaf(async () => {
+  const page = fakePage({ mode: 'fp', player: 'x1', intro: true })
+  const before = page.read()
+  assert.equal(before.followed, 'free')
+  assert.equal(before.camera, 'free')
+  // The drill's cases touch nothing that ends the intro; the restore's own seek used to.
+  await page.restore(before)
+  assert.equal(snapshotDiff(before, page.read()), null)
+  assert.equal(page.window.__it3dIntro.playing(), false)
+}))
+
+test('a page following a player in 3rd or 1st person comes back as it was', () => withRaf(async () => {
+  for (const mode of ['tp', 'fp']) {
+    const page = fakePage({ mode, player: 'x1' })
+    const before = page.read()
+    assert.equal(before.followed, 'x1')
+    page.window.__it3dPlayer.follow(null)
+    page.window.__it3dPlayer.follow('x2')
+    page.key(mode === 'tp' ? 'fp' : 'tp')
+    await page.restore(before)
+    assert.equal(snapshotDiff(before, page.read()), null, mode)
+  }
+}))
+
 test('the restore row is PASS only when the follow was read and put back: the free camera reads, and only a build without __it3dPov is NO PROOF', async () => {
   const run = (page) => runDrill({
     entries: [entry('x', { needs: 'app', run: async () => ({ ok: true }) })],
