@@ -30,7 +30,7 @@ export default [
     name: "look",
     with: true,
     drives: true,
-    args: "<subject> [--at <s|mm:ss|ledger id>] [--from side|above|behind|front|x,y,z] [--dist <u>] [--lens <n>mm|<n>deg[,...]] [--shooter] [--out <file.jpg>] [--dead-ok] | --places | ui:<name|selector> --out <file.jpg> | hud:<element> --out <file.jpg>",
+    args: "<subject> [--at <s|mm:ss|ledger id>] [--from side|above|behind|front|x,y,z] [--dist <u>] [--lens <n>mm|<n>deg[,...]] [--shooter] [--out <file.jpg>] [--dead-ok] | --places | --objects | ui:<name|selector> --out <file.jpg> | hud:<element> --out <file.jpg>",
     does: "points the free camera at a subject (ledger id, player, plate, weapon, path stretch, shooter, point, points, map object, callout, objective zone, or a two-shot a+b) from a pose with a clear sight",
     verdict: "exit 7 with the named reasons unless, judged after the frame is drawn, the sight is clear both ways, the camera is not inside or against a surface, a floor lies within 15 u below, every subject point is in frame and the subject fills 15 to 85% of the view along its tighter axis (max of width and height shares; a two-shot: the pair's union in that band, each subject in frame and at least 3%; a path at every sample, a plate within 10 u; --lens set on the free camera, read back, restored after; a --lens ladder a,b,c tries every pose at each lens in order and is judged in the chosen one, the lens: chose line names it, read back on the camera, exit 7 when it did not take and exit 6 on a build without the ladder); a dead player is exit 7 without --dead-ok, and with it the framed: line names his drawn body (corpseAt) or, on a page without corpseAt, the death spot; a missing callout or objective is exit 2 naming what there is; the guarantees line names each one held or broken; a ui: crop is exit 7 unless the element is shown (checkVisibility), has a size, lies at least half inside the viewport and is its own hit at its center (or, taking no pointer events, its ancestor's or the 3D view's), exit 2 when absent; a hud: crop the same, and exit 7 unless the view is first person on a followed player; a subject kind the build's look does not list (__it3dPlayer.lookSubjects; an older build without the list resolves ledger ids, players, plates, weapons, paths, points and map objects) is exit 6 naming it, and the drill counts that as skipped",
     detail: [
@@ -65,6 +65,9 @@ export default [
       "                                                      frames his drawn body (corpseAt) on purpose, or his",
       "                                                      death spot on a page without corpseAt; a framed: line says which",
       "  node tools/theater.mjs look --places                the open match's callouts (the names place: takes)",
+      "  node tools/theater.mjs look --objects               the placed objects the page offers (__it3dPlayer.lookObjects):",
+      "                                                      object:<kind>#<n> as look takes it, place, facing and what",
+      "                                                      a weapon pad holds; exit 7 when none, 6 on an older build",
       "  node tools/theater.mjs look ui:<name|selector> --out <file.jpg>   a crop of one page element: scoreboard,",
       "                                                      row:<player>, plate, followed, timeline, mark:<n>",
       "                                                      or any CSS selector (its first match); exit 7 when it is",
