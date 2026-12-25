@@ -40,7 +40,8 @@ import { cameraScriptHost, scriptPlayback, setScriptPlaybackTime, stopScript } f
 import { GOTO_DEFAULT_DIST, gotoFramePose } from '../features/match-replay/scene3d/replayCamera3d'
 import { headingOf, isSizeReason, lookBodyAim, lookBodyPoints, LOOK_DETONATION_EXTENT, LOOK_DETONATION_LEAD_S, LOOK_SAFE_DEFAULT, LOOK_SHOT_LEAD_S, lookObjectsOf, runLook, settleFrames, type LookResolved, type LookVec3 } from '../features/match-replay/scene3d/cameraLook3d'
 import { cutHeight, handVerdict, unprovenWhy, type LookProof } from '../features/match-replay/scene3d/lookPose3d'
-import { followUp, lensReason, lookObjectRows, lookPathFrames, lookPlateAnchor, otherBodies, pathOf, twoShotOf, type LookToolSubject } from '../features/match-replay/scene3d/lookSubjects3d'
+import { flagSpanAt } from '../features/match-replay/layers/flagCarriesLayer'
+import { followUp, lensReason, lookFlagNote, lookFlagPick, lookObjectRows, lookPathFrames, lookPlateAnchor, otherBodies, pathOf, twoShotOf, type LookToolSubject } from '../features/match-replay/scene3d/lookSubjects3d'
 import { povReadOf } from './povRead'
 import { useScoreboardHold } from './useScoreboardHold'
 import { timelineShown, uiHidden, usePageSwitch } from '../features/match-replay/model/pageSwitch'
@@ -573,7 +574,8 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
         }
         // One subject's resolver (a two-shot is several), its own time, and what the follow-up judges.
         // `who`: the subject's own players, whose bodies the sight need not clear; `path`: a moving subject (no body clearance).
-        type Part = { resolve: () => LookResolved | string; at?: number; kind?: 'plate' | 'path'; who?: string[] }
+        // `note`: what was framed, when the subject's state says more (a flag: on its stand, carried, on the ground).
+        type Part = { resolve: () => LookResolved | string; at?: number; kind?: 'plate' | 'path'; who?: string[]; note?: () => string }
         const partOf = (s: LookToolSubject): Part | { error: string } => {
           if ('event' in s) {
             const e = s.event as LedgerEvent & { id?: string }
@@ -679,9 +681,26 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
               },
             }
           }
+          // A flag in a whole match (`object:flag[#team]`): where the scene places it at the asked
+          // frame (`lookObject`: on its stand, carried, on the ground), the same read on the draw thread.
+          if (s.object === 'flag') {
+            const carry = lookFlagPick(doc.flagCarries, s.index)
+            if (typeof carry === 'string') return { error: carry }
+            return {
+              resolve: () => {
+                if (!host.lookObject) return 'this build cannot place a flag'
+                const c = host.lookObject({ kind: 'flag', team: carry.team })
+                return c ? { points: [c], heading: null } : `team ${carry.team}'s flag is not placed at frame ${docFrame()} (not in play then)`
+              },
+              note: () => {
+                const now = flagSpanAt(carry, docFrame())
+                return lookFlagNote(carry.team, now?.state ?? null, now?.xuid ? action.nameOfXuid(now.xuid) ?? now.xuid : null)
+              },
+            }
+          }
           const objects = lookObjectsOf(doc)
           const list = objects[s.object]
-          if (!list) return { error: `no object kind ${s.object}; have: ${Object.keys(objects).join(', ')}` }
+          if (!list) return { error: `no object kind ${s.object}; have: ${[...Object.keys(objects), ...(doc.flagCarries.length > 0 ? ['flag'] : [])].join(', ')}` }
           const one = list[s.index ?? 0]
           if (!one) return { error: `${s.object} #${s.index ?? 0} not found (${list.length})` }
           return { resolve: () => ({ points: one.points, heading: one.heading, ...(one.heading !== null ? { prefer: 'front' as const } : {}) }) }
@@ -754,7 +773,8 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
           // An asked distance the look kept (`v.unsized`, `lookAsked`): the size band is not judged here either.
           const moreReasons = v.unsized ? more.reasons.filter((x) => !isSizeReason(x)) : more.reasons
           const reasons = [...v.reasons, ...moreReasons.filter((x) => !v.reasons.includes(x)), ...(lensWhy ? [lensWhy] : [])]
-          return { ...v, ok: reasons.length === 0, reasons, ...(more.points.length > 0 ? { detail: more.points } : {}) }
+          const note = part.note?.()
+          return { ...v, ok: reasons.length === 0, reasons, ...(more.points.length > 0 ? { detail: more.points } : {}), ...(note ? { note } : {}) }
         }
         let v: Awaited<ReturnType<NonNullable<typeof window.__it3dPlayer>['look']>> = await judged()
         // From above with no clear pose: under a roof, tried again with the map over the subject hidden.

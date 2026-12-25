@@ -61,6 +61,28 @@ export function lookObjectRows(doc: {
   return rows
 }
 
+/**
+ * lookFlagPick: the flag `object:flag[#team]` names in a whole match (`doc.flagCarries`, one life
+ * per team): `#n` is the flag's team (its owner, whose stand it starts on), absent the first flag
+ * the document lists. A string says why there is none. Where the flag is at the look's frame (on
+ * its stand, carried, on the ground) is the scene's (`lookObject`, `objectAt`), on the page or its
+ * draw thread alike.
+ */
+export function lookFlagPick<F extends { team: number }>(carries: readonly F[], team?: number): F | string {
+  if (carries.length === 0) return 'this match has no flags (its document carries no flag lives: not a Capture the Flag match)'
+  if (team === undefined) return carries[0]
+  return carries.find((c) => c.team === team) ?? `no flag of team ${team}; this match's flags: ${carries.map((c) => `object:flag#${c.team}`).join(', ')}`
+}
+
+/** lookFlagNote: what a flag look framed, from the flag's state at that frame (`flagSpanAt`: home, carried, carried_open, dropped) and its carrier's name. */
+export function lookFlagNote(team: number, state: string | null, carrier: string | null): string {
+  const where = state === 'home' ? 'on its stand'
+    : state === 'carried' || state === 'carried_open' ? `carried${carrier ? ` by ${carrier}` : ''}`
+    : state === 'dropped' ? 'on the ground'
+    : 'its state at this frame is not in the document'
+  return `team ${team}'s flag, ${where}`
+}
+
 /** lookPathFrames: the document frames a path stretch from `t1` to `t2` (s) is sampled at: both ends and evenly between, about every `step` s, at most `max`. */
 export function lookPathFrames(t1: number, t2: number, fps: number, step = 0.5, max = 13): number[] {
   const a = Math.min(t1, t2)
