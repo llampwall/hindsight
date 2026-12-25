@@ -187,7 +187,11 @@ func bodyAnimationClips(ctx context.Context, a *himap.Arsenal, nodes []himap.Noe
 			missing++
 			continue
 		}
-		out = append(out, himap.ClipGLB{Nom: name, Clip: c, Chemin: name, Cadence: himap.CadenceAnimation(c.Animation)})
+		clip := himap.ClipGLB{Nom: name, Clip: c, Chemin: name, Cadence: himap.CadenceAnimation(c.Animation)}
+		if curve := leftHandIKCurve(gs, c); curve != nil {
+			clip.Extras = map[string]any{LeftHandIKKey: curve}
+		}
+		out = append(out, clip)
 	}
 	slog.InfoContext(ctx, "spartan body animations", "baked", len(out), "missing", missing)
 	actions := map[uint32]bool{}

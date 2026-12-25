@@ -644,7 +644,9 @@ const EquipmentRuleCurrent = 2
 // fresnelCores); a 157 library draws the ring's sphere without its fresnel opacity.
 // 173 (feat/left-hand-ik; 161 to 172 are held by other lines): the index carries hand_ik, each
 // weapon's left_hand_spartan marker and the modes whose IK set pulls the Spartan's left hand onto
-// it (hand_ik.go); a 160 library has none, so every left hand plays its clip as baked.
+// it (hand_ik.go), and spartan.glb's body clips that set animation_event_function_left_hand_ik carry
+// its curve (mapmesh spartan_hand_ik.go); a 160 library has neither, so every left hand plays its
+// clip as baked.
 const SchemaCurrent = 173
 
 // LibraryName is the weapon library's folder in the data folder (internal/librev has the layout).
