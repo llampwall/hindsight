@@ -83,6 +83,10 @@ export function tool(port, file, args, lock = null, slot = null) {
     const c = spawn(process.execPath, [new URL(file, import.meta.url).pathname.slice(1), ...args, '--port', String(port), '--server', `http://127.0.0.1:${port}`, '--data', dir], { windowsHide: true, env: { ...process.env, TEMP: dir, TMP: dir, THEATER_LANE: 'test', THEATER_SLOT_TEST: dir, THEATER_HEAVY_TEST: path.join(dir, 'heavy.json') } })
     let out = ''
     for (const s of [c.stdout, c.stderr]) s.on('data', (d) => { out += d })
-    c.on('close', (code) => resolve({ code, out }))
+    c.on('close', (code) => {
+      // The folder is this run's alone: every run left one behind in the temp folder before (2,289 on one PC).
+      try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }) } catch { /* still held by a child: the test's answer stands */ }
+      resolve({ code, out })
+    })
   })
 }
