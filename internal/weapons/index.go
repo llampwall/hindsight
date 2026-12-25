@@ -630,7 +630,10 @@ const EquipmentRuleCurrent = 2
 // 157 (merge of feat/weapon-charge into main; 151 to 156 are held by other branches): the further
 // barrels' own projectile detonations of feat/weapon-charge's 148 (WeaponBarrel.Roles, Surface) on
 // top of main's 150, so a library any of those builds wrote rebuilds.
-const SchemaCurrent = 157
+// 160 (land/shield-ring; 158 and 159 are held by other branches): a particle on shader c047d2b0
+// (the shield break's ring a5580db0) carries its fresnel constants (third_party particle_look.go
+// fresnelCores); a 157 library draws the ring's sphere without its fresnel opacity.
+const SchemaCurrent = 160
 
 // LibraryName is the weapon library's folder in the data folder (internal/librev has the layout).
 const LibraryName = "weapons"
