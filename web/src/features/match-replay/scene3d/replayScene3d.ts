@@ -2892,7 +2892,8 @@ export class ReplayScene3d implements Replay3DExportSource {
   /**
    * picture is one `render` in two halves: it stops once, with everything placed (players, camera, effects,
    * the sun's shadows) and nothing drawn to the canvas yet, so the draw thread can place the next picture
-   * while it waits for the browser's signal (`drawWorker.placeAhead`). Begun, it is finished before any other.
+   * while it waits for the browser's signal (`drawWorker.placeAhead`). One left after its first half draws nothing;
+   * the next picture places everything again.
    */
   *picture(frame: number): Generator<undefined, PovStatus> {
     // The shield readbacks land here, at the frame's start, before any draw of this frame is queued:

@@ -72,8 +72,14 @@ const CALLS: Record<string, (scene: ReplayScene3d, inputs: Action3dInputs, ...ar
   checkPath: (scene, _inputs, script: CameraScript) => scene.withGameSightCast((cast) => blockedMoves(script, scene.cameraScriptSubjects(), cast)),
 }
 
-class DrawThread {
-  private readonly canvas: HTMLCanvasElement
+/** How far (ms of film) a picture placed ahead may be from the one its signal asks for: under one step of a 120 Hz screen. */
+const AHEAD_OFF_MS = 8
+/** What the page sends that leaves a placed picture as it is: `film` is checked at the signal, the rest does not touch the placing. */
+const LEAVES_PLACED = new Set<ToWorker['type']>(['film', 'light', 'input', 'hudWarps'])
+/** The HUD's questions of every page frame: they read the scene and change nothing. */
+const ONLY_READS = new Set(['redReticle', 'magnifications', 'scopeTiming'])
+
+class DrawThread {  private readonly canvas: HTMLCanvasElement
   private readonly number: number
   private readonly match: MatchSource
   private applied: ViewState | null = null
@@ -92,8 +98,8 @@ class DrawThread {
   private raf = 0
   private readonly releases: (() => void)[] = []
   private failed = 0
-  /** The next picture, placed and not drawn (placeAhead): its second half, its film frame, and what placing it took. */
-  private ahead: { rest: ReturnType<ReplayScene3d['picture']>; film: number; ms: number } | null = null
+  /** The next picture, placed and not drawn (placeAhead): its second half, its film frame, the page's request it answers, and what placing it took. */
+  private ahead: { rest: ReturnType<ReplayScene3d['picture']>; film: number; askedAt: number; ms: number } | null = null
   private readonly signals = new SignalClock()
   /** What placing a picture takes (ms), smoothed. */
   private placing = 0
@@ -180,20 +186,23 @@ class DrawThread {
     this.signals.signal(at)
     // Asked for first: a frame that throws costs that frame, never the loop.
     this.raf = requestAnimationFrame(this.step)
-    if (this.ahead) this.drawAhead()
-    else {
-      const scene = this.scene
-      const film = this.film.read(absoluteNow(), this.doc.frameCount - 1)
+    const { ahead, scene } = this
+    const now = absoluteNow()
+    const last = this.doc.frameCount - 1
+    this.ahead = null
+    // Placed for a film that has since paused, jumped or run on: left undrawn, and the picture made anew.
+    if (scene && ahead && this.film.near(ahead.film, now, AHEAD_OFF_MS, last)) {
+      this.finish(scene, () => finishPicture(ahead.rest), ahead.film, ahead.askedAt, performance.now() - ahead.ms)
+    } else {
+      const film = this.film.read(now, last)
       if (!scene || !this.idle.shouldDraw(film)) return
       if (this.idle.isResting) scene.noteRest()
-      this.finish(scene, () => scene.render(film), film, performance.now())
-    }
-    if (poseAheadOn()) this.turn.port2.postMessage(0)
+      this.finish(scene, () => scene.render(film), film, this.askedAt, performance.now())
+    }    if (poseAheadOn()) this.turn.port2.postMessage(0)
   }
 
   /** finish draws what is left of a picture begun `start` and tells the page of it. */
-  private finish(scene: ReplayScene3d, draw: () => PovStatus, film: number, start: number): void {
-    const askedAt = this.askedAt
+  private finish(scene: ReplayScene3d, draw: () => PovStatus, film: number, askedAt: number, start: number): void {
     let status: PovStatus = 'none'
     try {
       status = draw()
@@ -212,6 +221,8 @@ class DrawThread {
    */
   private readonly placeAhead = () => {
     const { scene } = this
+    // A one-picture census is armed in the first half and put away in the second: its picture is drawn whole.
+    if (window.__it3dDrawCensus || window.__it3dMultiDrawCensus || window.__it3dDrawCapture) return
     if (!scene || !this.ready || this.ahead || !this.film.running || (this.view.mode !== 'fp' && this.view.mode !== 'tp')) return
     const start = performance.now()
     const film = this.film.read(absoluteNow() + this.signals.spare(start, this.placing), this.doc.frameCount - 1)
@@ -225,14 +236,7 @@ class DrawThread {
     }
     const ms = performance.now() - start
     this.placing += (ms - this.placing) * (this.placing ? 0.1 : 1)
-    this.ahead = { rest, film, ms }
-  }
-
-  /** drawAhead draws the picture placed ahead, if one is. */
-  private drawAhead(): void {
-    const { ahead, scene } = this
-    this.ahead = null
-    if (ahead && scene) this.finish(scene, () => finishPicture(ahead.rest), ahead.film, performance.now() - ahead.ms)
+    this.ahead = { rest, film, askedAt: this.askedAt, ms }
   }
   private send(scene: ReplayScene3d, film: number, askedAt: number, status: PovStatus, script: number, began: number): void {
     const players = scene.framePlayers()
@@ -252,8 +256,8 @@ class DrawThread {
   }
 
   take(m: ToWorker): void {
-    // What changes the scene or draws with it finds no picture half made.
-    if (this.ahead && (m.type === 'view' || m.type === 'inputs' || m.type === 'document' || m.type === 'call')) this.drawAhead()
+    // What can change the scene, or draws with it, makes the placed picture an old one: it is left undrawn.
+    if (!LEAVES_PLACED.has(m.type) && !(m.type === 'call' && ONLY_READS.has(m.method))) this.ahead = null
     switch (m.type) {
       case 'film': this.film.set(m.film, m.at); this.askedAt = m.at; return
       case 'view': {
