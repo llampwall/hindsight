@@ -18,6 +18,16 @@ export function frameAt(fraction: number, frameCount: number): number {
   return Math.round(clampUnit(fraction) * last)
 }
 
+/**
+ * A bar position moved to the nearest whole screen pixel of a bar `width` CSS pixels wide on a screen of `dpr` pixels
+ * to one; unchanged while the width is not known (`Infinity`, 0). The browser draws the playhead at whole pixels
+ * anyway, so a smaller step shows nothing new and still costs the page a layout and a repaint.
+ */
+export function atWholePixel(fraction: number, width: number, dpr = 1): number {
+  const pixels = Math.round(width * dpr)
+  return Number.isFinite(pixels) && pixels > 0 ? clampUnit(Math.round(fraction * pixels) / pixels) : fraction
+}
+
 /** The bar position of a frame (fraction of the played axis). Clamped to [0, 1]. */
 export function fractionAtFrame(frame: number, frameCount: number): number {
   const last = Math.max(0, frameCount - 1)

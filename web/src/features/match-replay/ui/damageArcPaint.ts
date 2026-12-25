@@ -91,6 +91,17 @@ function buildRevealed(img: HTMLImageElement | ImageBitmap, meter: number): HTML
 }
 
 /**
+ * arcLayerStale: whether the live ring's layer must be redrawn: it has arcs to show, still shows some, or was
+ * resized (which wipes it). With none of these it already shows what it should. Clearing the empty full-view layer
+ * anyway changed it on every refresh, so the page handed the browser a new frame each time for nothing: about half of
+ * the page's frames in a Live Fire fight (docs/FRAME-RATE.md, section 18), and a player has an arc up only about a
+ * fifth of the time.
+ */
+export function arcLayerStale(arcs: number, shown: boolean, resized: boolean): boolean {
+  return arcs > 0 || shown || resized
+}
+
+/**
  * paintDamageArcs: the live and exported ring. For each arc, the revealed canvas is drawn with
  * the image's ring center on the screen center, rotated to the arc's bearing, scaled to the
  * screen (scale = H / 2160) and faded by the arc's age; a second additive copy carries the hit

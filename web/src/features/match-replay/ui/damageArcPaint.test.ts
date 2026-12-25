@@ -7,9 +7,18 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { DAMAGE_ARC_MS, type DamageArc } from '../model/damageArcs'
-import { DAMAGE_ARC_CENTER, DAMAGE_ARC_REFERENCE_H, paintDamageArcs, revealedArc } from './damageArcPaint'
+import { arcLayerStale, DAMAGE_ARC_CENTER, DAMAGE_ARC_REFERENCE_H, paintDamageArcs, revealedArc } from './damageArcPaint'
 
 afterEach(() => vi.restoreAllMocks())
+
+it('leaves an empty layer alone, and wipes it once when its last arc goes', () => {
+  expect(arcLayerStale(0, false, false)).toBe(false)
+  expect(arcLayerStale(2, false, false)).toBe(true)
+  expect(arcLayerStale(2, true, false)).toBe(true)
+  expect(arcLayerStale(0, true, false)).toBe(true)
+  // A resize wipes the canvas, so it is set up again even with nothing on it.
+  expect(arcLayerStale(0, false, true)).toBe(true)
+})
 
 const ARC_W = 720
 const ARC_H = 390
