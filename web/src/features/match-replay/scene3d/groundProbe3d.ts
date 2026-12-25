@@ -35,8 +35,11 @@ export class FrameGroundProbe implements GroundProbe {
   private readonly from = new THREE.Vector3()
   private readonly cache = new Map<string, Kept>()
   private version = -1
+  private readonly ground: Ground
 
-  constructor(private readonly ground: Ground) {}
+  constructor(ground: Ground) {
+    this.ground = ground
+  }
 
   /** at: the particles' frame (world space) for the casts that follow; returns the probe. */
   at(frame: THREE.Matrix4): this {
