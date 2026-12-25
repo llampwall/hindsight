@@ -346,4 +346,9 @@ package objectives
 // A REVISION CONSTANTE (2026-12-24, LOCAL-CHANGE infinite-theater-3d, fix/ping-feed-lines) : `grammar.Rev` monte a
 // `grammar-2026-12-24.2` (the ping feed lines are named by the game's string table). No source of this layer changes and none of its reads consumes the pings. Golden regenerated at
 // constant revision.
-const Rev = "objectives-2026-12-24"
+//
+// ENTREE `objectives-2026-12-24.2` (2026-12-24, LOCAL-CHANGE infinite-theater-3d, fix/ghost-flag-steal): the
+// output of this layer changes (flag_team_counter.go: a player's flag counter no team counter was written with
+// is not read, so a record found where none was written no longer gives a flag event, nor hides a real one
+// after it). Stored matches are re-decoded.
+const Rev = "objectives-2026-12-24.2"
