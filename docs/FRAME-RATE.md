@@ -1696,7 +1696,7 @@ So the card holds the rate on the 3090 and the drawing thread holds it on the 50
 
 **The first seconds of play after a load are the slowest.** On the i5-13500 and RTX 4080 PC three windows one after the other of the same seconds of film read 21.1, 17.6 and 14.9 ms of drawing thread in one start, 14.8, 14.1, 13.6 in another and 19.0, 15.3, 14.8 in a third; the RTX 5090 PC
 goes 15.9 to 10.6. Two things follow: compare windows of the same rank only, and what makes them slow is what a viewer meets first. The graphics process is still busy then: on the Ryzen 9 9950X PC its threads that carry no
-name take 3 to 8 cores for the first 8 to 12 s after "ready", then 0.2 to 2.5 in bursts (CPU time of every thread, 2 s slices, two starts, CONFIRMED). That they are the card driver's shader threads, and that they are what slows the drawing thread, are INFERRED.
+name take 3 to 8 cores for the first 8 to 12 s after "ready", then 0.2 to 2.5 in bursts (CPU time of every thread, 2 s slices, two starts, CONFIRMED). They are the card driver's own (`nvwgf2umx.dll`, by the module each thread starts in, a third start, up to 5 cores, CONFIRMED). That they are compiling shaders, and that they are what slows the drawing thread, are INFERRED.
 
 **One PC, two speeds.** The Ryzen 9 9950X is two groups of eight cores, and the drawing thread runs faster on the first. The app held to one group, then the other, in turns of one start (High, 1920x1080, the same six seconds, 14 windows): 10.1 to 11.8 ms on the
 first, 11.8 to 14.6 on the second, 10.7 to 12.0 left alone; a fixed sum beside each picture 0.080 to 0.085 against 0.100 ms. Windows picks the group, so two starts there can differ by 2 to 3 ms with nothing changed. **Compare builds there with the app held to the
