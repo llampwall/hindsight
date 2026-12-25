@@ -25,8 +25,13 @@ import {
   worldToEmitter,
   FLAG_CAPTURED_GATE,
   playsFromGateStart,
+  parallelSetSpans,
+  parallelStartsAt,
+  type EffectEventTimes,
+  type EffectLoop,
 } from './levelEffects3d'
 import { packPrt3, prt3Frame, prt3GpuMirror, prt3Instances } from './prt3Gpu3d'
+import { lightAge, type ShotLight } from './shotLights3d'
 import type { MotionInfo, MotionTrigger } from './mapMotion3d'
 import type { PadSpot } from './pickups3d'
 import {
@@ -169,6 +174,70 @@ describe('a gated placement plays from its gate\'s start', () => {
           expect(gpu.length).toBe(want.length)
           for (let k = 0; k < want.length; k++) expect(gpu[k]).toBeCloseTo(want[k], 6)
         }
+      }
+    }
+  })
+
+  // The plate's loops entry: parallel, event 0 of 1 s and event 1 of 0.3 s (systems 5 and 6 and the
+  // light 67a4f75b). A parallel set restarts every event together when the longest ends
+  // (oddball-effect-chain.md 12.2), so event 1 plays at 0, 1 and 2 s, not every 0.3 s.
+  const plate: EffectLoop = { forceLooping: false, loopStartEvent: -1, parallel: true, events: [{ delay: [0, 0], duration: [1, 1] }, { delay: [0, 0], duration: [0.3, 0.3] }] }
+  const plateEvents = plate as EffectLoop & { events: EffectEventTimes[] }
+  const frames = Array.from({ length: 150 }, (_, f) => (f + 0.5) / 60)
+
+  it('marks which events of a parallel set span it', () => {
+    expect(parallelSetSpans(plate)).toEqual([true, false])
+    // The flag spawn's 8e0fadad: one event, nothing to restart apart.
+    expect(parallelSetSpans({ forceLooping: true, loopStartEvent: -1, parallel: true, events: [{ delay: [0, 0], duration: [1, 1] }] })).toBeNull()
+    expect(parallelSetSpans({ ...plate, parallel: false })).toBeNull()
+    expect(parallelSetSpans({ ...plate, events: [{ delay: [0, 0], duration: [1, 1] }, { delay: [0, 0], duration: [1, 1] }] })).toBeNull()
+    // A delayed event ends the set later than event 0 does: neither spans it.
+    expect(parallelSetSpans({ ...plate, events: [{ delay: [0, 0], duration: [1, 1] }, { delay: [0.5, 0.5], duration: [0.8, 0.8] }] })).toEqual([false, false])
+  })
+
+  it('starts the shorter event once a pass, with the set, over the capture\'s 2.5 s', () => {
+    const clock = newEventClock()
+    const seen = new Set<number>()
+    for (const t of frames) {
+      const starts = parallelStartsAt(plateEvents, 3, t, clock)
+      expect(starts[0]).toBeCloseTo(Math.floor(t), 9)
+      expect(starts[1]).toBeCloseTo(Math.floor(t), 9)
+      seen.add(Math.round(starts[1] * 1000))
+    }
+    expect([...seen].sort((a, b) => a - b)).toEqual([0, 1000, 2000])
+    // A delayed shorter event starts after its delay, then waits for the set.
+    const delayed = { ...plate, events: [{ delay: [0, 0], duration: [1, 1] }, { delay: [0.4, 0.4], duration: [0.3, 0.3] }] } as EffectLoop & { events: EffectEventTimes[] }
+    const c2 = newEventClock()
+    expect(parallelStartsAt(delayed, 3, 0.2, c2)[1]).toBe(-Infinity)
+    expect(parallelStartsAt(delayed, 3, 0.5, c2)[1]).toBeCloseTo(0.4, 9)
+    expect(parallelStartsAt(delayed, 3, 1.3, c2)[1]).toBeCloseTo(0.4, 9)
+    expect(parallelStartsAt(delayed, 3, 1.45, c2)[1]).toBeCloseTo(1.4, 9)
+    // Rewound (a new capture): the walk starts over.
+    expect(parallelStartsAt(delayed, 3, 0.5, c2)[1]).toBeCloseTo(0.4, 9)
+  })
+
+  it('draws an event-1 system once a pass, CPU and GPU alike, and its light through its event', () => {
+    // An event-1 system shaped as system 5: one particle a play, lifespan 0.5 s, on the 0.3 s event.
+    const ev1: IdleSystem = { ...column(0.5), event: 1, eventDuration: [0.3, 0.3] }
+    const rank = 5
+    for (const seed of [0, 7]) {
+      const clock = newEventClock()
+      for (const t of frames) {
+        const once = parallelStartsAt(plateEvents, seed, t, clock)[1]
+        const into = t - Math.floor(t)
+        const want = into < 0.5 ? [into] : []
+        const cpu = simulateSystem(ev1, t, seed, rank, on, [], once).map((p) => p.age)
+        expect(cpu.length).toBe(want.length)
+        for (let k = 0; k < want.length; k++) expect(cpu[k]).toBeCloseTo(want[k], 9)
+        const pack = packPrt3(ev1, rank)
+        const f = prt3Frame(pack, t, seed, rank, on, once)
+        const gpu: number[] = []
+        if (f) for (let i = 0; i < prt3Instances(pack, true); i++) { const o = blank(); if (prt3GpuMirror(pack, f, i, o)) gpu.push(o.age) }
+        expect(gpu.length).toBe(want.length)
+        for (let k = 0; k < want.length; k++) expect(gpu[k]).toBeCloseTo(want[k], 6)
+        // The light 67a4f75b (event 1, 0.3 s): lit over the first 0.3 s of each pass only.
+        const light = lightAge({ duration: [0.3, 0.3] } as ShotLight, t - once, false)
+        expect(light === null).toBe(into >= 0.3)
       }
     }
   })
