@@ -208,15 +208,17 @@ func (h serverHandlers) buildLedgerFromStore(ctx context.Context, id string, han
 		return fail(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	}
 	step("loadMs")
-	enriched := replayWithEnrichments(ctx, h.root, id, h.labelCat, raw)
+	enriched, doc := replayEnriched(ctx, h.root, id, h.labelCat, raw)
 	step("enrichMs")
-	doc, err := decodeReplayDocument(enriched)
+	if doc == nil {
+		doc, err = decodeReplayDocument(enriched)
+	}
 	step("decodeMs")
 	if err != nil {
 		slog.Error("decode replay for ledger", "err", err, "id", id)
 		return fail(http.StatusInternalServerError, map[string]string{"error": err.Error()})
 	}
-	ctxRes, err := buildContext(h.root, id, "")
+	ctxRes, err := buildContextFrom(contextFilmOf(h.root, id, doc), "")
 	if err != nil {
 		slog.Error("build context for ledger", "err", err, "id", id)
 		return fail(http.StatusInternalServerError, map[string]string{"error": "context unavailable"})

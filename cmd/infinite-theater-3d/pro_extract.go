@@ -3,7 +3,7 @@
 // pro_extract.go — `pro-extract`: turn every decoded match of the pro film archive into SQL
 // tables, so most analyses are queries on <out>\index\pros.db rather than Go code. For each
 // match whose replay document is current (recodeReady), it reads the document the way the
-// app's match ledger does (enrichReplayDocument, buildContext, buildLedger: serve_ledger.go)
+// app's match ledger does (enrichedDocument, buildContextFrom, buildLedger: serve_ledger.go)
 // and writes four tables into <out>\index:
 //
 //   - events.csv: every ledger event (kill, death, shot, damage, detonation, pickup, medal...),
@@ -240,14 +240,11 @@ func proExtractMatch(ctx context.Context, root *store.Root, cat weaponsCatalog, 
 	if err != nil {
 		return nil, err
 	}
-	if enriched, err := enrichReplayDocument(ctx, root, id, cat, raw); err == nil {
-		raw = enriched
-	}
-	doc, err := decodeReplayDocument(raw)
+	doc, err := enrichedDocument(ctx, root, id, cat, raw)
 	if err != nil {
 		return nil, err
 	}
-	ctxRes, err := buildContext(root, id, "")
+	ctxRes, err := buildContextFrom(contextFilmOf(root, id, doc), "")
 	if err != nil {
 		return nil, fmt.Errorf("context: %w", err)
 	}

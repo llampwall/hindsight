@@ -12,21 +12,54 @@ import (
 	"strings"
 
 	"github.com/JGtm/halo-infinite-film-decoder/highlightevent"
+	"github.com/JGtm/halo-infinite-film-decoder/replay"
 	"github.com/llampwall/infinite-theater-3d/internal/build"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
 )
 
-func contextFilmT0(root *store.Root, id string) (int64, bool) {
-	raw, err := root.LoadReplay(id)
-	if err != nil {
-		return 0, false
+// contextFilm is a match's document as the context reads it: opened once for the kickoff and the kills, and
+// not at all when the caller has it decoded (contextFilmOf).
+type contextFilm struct {
+	root *store.Root
+	id   string
+	// full is the decoded document a caller handed over; nil: read from the store.
+	full *replay.ReplayDocument
+	doc  *contextDocument
+	err  error
+}
+
+// contextFilmOf is the film of a document already decoded, stored or enriched: enrichDocument writes none of
+// the fields the context reads (T0FilmMs, KillCauses, Roster, and newKillWeapons' clock, tracks, shots and loadouts).
+func contextFilmOf(root *store.Root, id string, doc *replay.ReplayDocument) *contextFilm {
+	return &contextFilm{root: root, id: id, full: doc,
+		doc: &contextDocument{T0FilmMS: doc.T0FilmMs, KillCauses: doc.KillCauses, Roster: doc.Roster}}
+}
+
+// document is what the context reads of the document; the error is the store's or the decode's, kept.
+func (f *contextFilm) document() (*contextDocument, error) {
+	if f.doc != nil || f.err != nil {
+		return f.doc, f.err
 	}
-	decoded, err := gunzipBytes(raw)
-	if err != nil {
-		return 0, false
+	raw, err := f.root.LoadReplay(f.id)
+	if err == nil {
+		raw, err = gunzipBytes(raw)
 	}
-	var doc contextDocument
-	if json.Unmarshal(decoded, &doc) != nil || doc.T0FilmMS == nil {
+	doc := &contextDocument{}
+	if err == nil {
+		err = json.Unmarshal(raw, doc)
+	}
+	if err != nil {
+		f.err = err
+		return nil, err
+	}
+	f.doc = doc
+	return doc, nil
+}
+
+// t0 is the kickoff the film itself gives; false when it has none or cannot be read.
+func (f *contextFilm) t0() (int64, bool) {
+	doc, err := f.document()
+	if err != nil || doc.T0FilmMS == nil {
 		return 0, false
 	}
 	return *doc.T0FilmMS, true
@@ -210,21 +243,21 @@ func withCountedKills(events, kills []contextJSON) []contextJSON {
 	return out
 }
 
-func contextEvents(root *store.Root, id string, rows []contextJSON, t0 int64) ([]contextJSON, error) {
-	events, found, err := contextSidecarEvents(root, id, rows, t0)
+func contextEvents(film *contextFilm, rows []contextJSON, t0 int64) ([]contextJSON, error) {
+	events, found, err := contextSidecarEvents(film.root, film.id, rows, t0)
 	if err != nil {
 		return nil, err
 	}
 	if !found {
-		return contextDocumentEvents(root, id, rows, t0)
+		return contextDocumentEvents(film, rows, t0)
 	}
-	kills, err := contextDocumentEvents(root, id, rows, t0)
+	kills, err := contextDocumentEvents(film, rows, t0)
 	if err != nil {
 		return nil, err
 	}
 	if countedKills(kills) {
 		events = withCountedKills(events, kills)
-		if err := decorateContextKills(root, id, events, rows, t0); err != nil {
+		if err := decorateContextKills(film, events, rows, t0); err != nil {
 			return nil, err
 		}
 		return events, nil
@@ -248,7 +281,7 @@ func contextEvents(root *store.Root, id string, rows []contextJSON, t0 int64) ([
 		}
 	}
 	fillKillVictims(events, caused, rows)
-	if err := decorateContextKills(root, id, events, rows, t0); err != nil {
+	if err := decorateContextKills(film, events, rows, t0); err != nil {
 		return nil, err
 	}
 	return events, nil

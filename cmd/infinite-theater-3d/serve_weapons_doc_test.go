@@ -603,11 +603,7 @@ func TestServedPromotedPadPickupsMatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := enrichReplayDocument(context.Background(), root, id, weaponsCatalog{}, raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	served, err := decodeReplayDocument(out)
+	served, err := enrichedDocument(context.Background(), root, id, weaponsCatalog{}, raw)
 	if err != nil {
 		t.Fatal(err)
 	}

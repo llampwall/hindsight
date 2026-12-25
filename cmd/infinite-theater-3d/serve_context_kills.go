@@ -27,7 +27,8 @@ type contextKillKey struct {
 
 // decorateContextKills stamps the per-kill facts that only the film decode knows
 // (weapon, assist, damage shares) onto the kill events built from the death feed.
-func decorateContextKills(root *store.Root, id string, events, rows []contextJSON, t0 int64) error {
+func decorateContextKills(film *contextFilm, events, rows []contextJSON, t0 int64) error {
+	root, id := film.root, film.id
 	var details []build.KillDetail
 	if details = readKillDetails(root, id); details == nil {
 		// No kill-details file at all. The match was stored before the build learned to
@@ -69,7 +70,7 @@ func decorateContextKills(root *store.Root, id string, events, rows []contextJSO
 		weapon, sprite, candidates := killSource(detail)
 		if candidates != nil {
 			if kw == nil {
-				kw = matchKillWeapons(root, id)
+				kw = matchKillWeapons(root, id, film.full)
 			}
 			resolved, shared := kw.resolveContextAmong(weapon, candidates, textValue(event["actor_xuid"]), event["event_time_ms"].(int64), t0)
 			if shared != nil {

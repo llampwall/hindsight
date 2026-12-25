@@ -17,6 +17,7 @@ import (
 	"unicode"
 
 	"github.com/JGtm/halo-infinite-film-decoder/decfilm"
+	"github.com/JGtm/halo-infinite-film-decoder/replay"
 	"github.com/llampwall/infinite-theater-3d/internal/build"
 	"github.com/llampwall/infinite-theater-3d/internal/store"
 )
@@ -24,19 +25,10 @@ import (
 type contextJSON map[string]any
 
 type contextDocument struct {
-	T0FilmMS   *int64 `json:"t0FilmMs"`
-	KillCauses []struct {
-		FeedMS   int    `json:"feedMs"`
-		Killer   string `json:"killer"`
-		Victim   string `json:"victim"`
-		Category string `json:"category"`
-		Source   string `json:"source"`
-	} `json:"killCauses"`
+	T0FilmMS   *int64             `json:"t0FilmMs"`
+	KillCauses []replay.KillCause `json:"killCauses"`
 	// Roster names the bots: a kill cause names a bot by its `bid(N.0)` (no xuid).
-	Roster []struct {
-		Name string `json:"name"`
-		Bid  string `json:"bid"`
-	} `json:"roster"`
+	Roster []replay.RosterEntry `json:"roster"`
 }
 
 func (h serverHandlers) handleContext(w http.ResponseWriter, r *http.Request) {
@@ -59,6 +51,12 @@ func (h serverHandlers) handleContext(w http.ResponseWriter, r *http.Request) {
 }
 
 func buildContext(root *store.Root, id, xuid string) (contextJSON, error) {
+	return buildContextFrom(&contextFilm{root: root, id: id}, xuid)
+}
+
+// buildContextFrom is buildContext over a document that may already be in hand (contextFilm).
+func buildContextFrom(film *contextFilm, xuid string) (contextJSON, error) {
+	root, id := film.root, film.id
 	meta, err := root.MatchMeta(id)
 	if err != nil {
 		return nil, err
@@ -102,7 +100,7 @@ func buildContext(root *store.Root, id, xuid string) (contextJSON, error) {
 	}
 	header["replay_available"] = err == nil
 	t0 := contextT0(payload)
-	if filmT0, ok := contextFilmT0(root, id); ok {
+	if filmT0, ok := film.t0(); ok {
 		t0 = filmT0
 	}
 	if t0 > 0 {
@@ -110,7 +108,7 @@ func buildContext(root *store.Root, id, xuid string) (contextJSON, error) {
 	}
 	contextTiming(header, payload, t0)
 	contextOutcome(header, payload, xuid)
-	events, err := contextEvents(root, id, rows, t0)
+	events, err := contextEvents(film, rows, t0)
 	if err != nil {
 		return nil, err
 	}
@@ -360,21 +358,13 @@ func contextPlaylistLabel(name string) string {
 	return trimmed
 }
 
-func contextDocumentEvents(root *store.Root, id string, rows []contextJSON, t0 int64) ([]contextJSON, error) {
+func contextDocumentEvents(film *contextFilm, rows []contextJSON, t0 int64) ([]contextJSON, error) {
 	events := []contextJSON{}
-	raw, err := root.LoadReplay(id)
+	doc, err := film.document()
 	if errors.Is(err, store.ErrNotFound) {
 		return events, nil
 	}
 	if err != nil {
-		return nil, err
-	}
-	decoded, err := gunzipBytes(raw)
-	if err != nil {
-		return nil, err
-	}
-	var doc contextDocument
-	if err = json.Unmarshal(decoded, &doc); err != nil {
 		return nil, err
 	}
 	names := map[string]string{}
@@ -394,8 +384,8 @@ func contextDocumentEvents(root *store.Root, id string, rows []contextJSON, t0 i
 	}
 	for _, kill := range doc.KillCauses {
 		// A kill dated before T0 is kept with its negative match time (docs/EVENT-DROPS.md, C1).
-		event := contextJSON{"event_type": "kill", "event_time_ms": int64(kill.FeedMS) - t0, "actor_xuid": kill.Killer}
-		if int64(kill.FeedMS) < t0 {
+		event := contextJSON{"event_type": "kill", "event_time_ms": int64(kill.FeedMs) - t0, "actor_xuid": kill.Killer}
+		if int64(kill.FeedMs) < t0 {
 			event["before_t0"] = true
 		}
 		if kill.Source != "" {
@@ -444,7 +434,7 @@ func contextDocumentEvents(root *store.Root, id string, rows []contextJSON, t0 i
 		}
 		events = append(events, event)
 	}
-	if err := decorateContextKills(root, id, events, rows, t0); err != nil {
+	if err := decorateContextKills(film, events, rows, t0); err != nil {
 		return nil, err
 	}
 	return events, nil

@@ -228,9 +228,9 @@ type killWeaponsEntry struct {
 	w     *killWeapons
 }
 
-// matchKillWeapons is the match's resolver from its stored document; nil when the document
-// cannot be read (kills then keep their keys).
-func matchKillWeapons(root *store.Root, id string) *killWeapons {
+// matchKillWeapons is the match's resolver from its document: doc when the caller has it decoded, else the
+// stored one; nil when that cannot be read (kills then keep their keys).
+func matchKillWeapons(root *store.Root, id string, doc *replay.ReplayDocument) *killWeapons {
 	stamp := servedDocInputsStamp(root, id)
 	killWeaponsCache.Lock()
 	// Keyed by the store too: the stamp is sizes and times, which two stores can share.
@@ -241,7 +241,9 @@ func matchKillWeapons(root *store.Root, id string) *killWeapons {
 		return cached.w
 	}
 	var w *killWeapons
-	if raw, err := root.LoadReplay(id); err == nil {
+	if doc != nil {
+		w = newKillWeapons(doc)
+	} else if raw, err := root.LoadReplay(id); err == nil {
 		if doc, err := decodeReplayDocument(raw); err == nil {
 			w = newKillWeapons(doc)
 		} else {

@@ -152,6 +152,13 @@ var servedReplays = struct {
 // LevelUp's GetReplay order. The document is decoded once and re-encoded once. A failure to
 // decode it is logged and serves the stored document raw unchanged.
 func replayWithEnrichments(ctx context.Context, root *store.Root, id string, cat weaponsCatalog, raw []byte) []byte {
+	gz, _ := replayEnriched(ctx, root, id, cat, raw)
+	return gz
+}
+
+// replayEnriched is replayWithEnrichments, and the document itself when this call decoded it (nil when the
+// answer is a kept one or the stored bytes: decode it from them).
+func replayEnriched(ctx context.Context, root *store.Root, id string, cat weaponsCatalog, raw []byte) ([]byte, *replay.ReplayDocument) {
 	key := variantPath(root, id, "replay.json.gz")
 	// A match stored before game variants were fetched gets its own now (warning on failure).
 	backfillGameVariant(ctx, root, id)
@@ -165,19 +172,24 @@ func replayWithEnrichments(ctx context.Context, root *store.Root, id string, cat
 	cached, ok := servedReplays.byPath[key]
 	servedReplays.Unlock()
 	if ok && cached.stamp == stamp {
-		return cached.gz
+		return cached.gz, nil
 	}
-	enriched, err := enrichReplayDocument(ctx, root, id, cat, raw)
+	doc, err := enrichedDocument(ctx, root, id, cat, raw)
 	if err != nil {
 		slog.WarnContext(ctx, "enrich replay document", "id", id, "err", err)
-		return raw
+		return raw, nil
+	}
+	enriched, err := encodeReplayDocument(doc)
+	if err != nil {
+		slog.WarnContext(ctx, "enrich replay document", "id", id, "err", err)
+		return raw, nil
 	}
 	if docPart+servedDocInputsStamp(root, id) == stamp {
 		servedReplays.Lock()
 		servedReplays.byPath[key] = servedReplay{stamp: stamp, gz: enriched}
 		servedReplays.Unlock()
 	}
-	return enriched
+	return enriched, doc
 }
 
 // servedDocTable is the checksum table naming a served document's stored bytes (Castagnoli: the
@@ -215,11 +227,11 @@ func servedDocInputsStamp(root *store.Root, id string) string {
 	return b.String()
 }
 
-// enrichReplayDocument is the single decode-enrich-encode pass: the document is read once,
-// every enrichment is applied to the struct, then it is written back once. Each enrichment
-// is best-effort on its own inputs (an absent field is logged, never an error); the one
-// hard failure is a document that does not decode at all.
-func enrichReplayDocument(ctx context.Context, root *store.Root, id string, cat weaponsCatalog, raw []byte) ([]byte, error) {
+// enrichedDocument is the stored document decoded once with every enrichment applied. A reader that wants the
+// document, not the served bytes, takes it here: writing it out and reading it back costs more than all the
+// rest. Each enrichment is best-effort on its own inputs (an absent field is logged, never an error); the
+// one hard failure is a document that does not decode at all.
+func enrichedDocument(ctx context.Context, root *store.Root, id string, cat weaponsCatalog, raw []byte) (*replay.ReplayDocument, error) {
 	doc, err := decodeReplayDocument(raw)
 	if err != nil {
 		return nil, err
@@ -303,7 +315,7 @@ func enrichReplayDocument(ctx context.Context, root *store.Root, id string, cat 
 	enrichWeaponLabels(ctx, cat, doc)
 	checkWeaponTierJoin(ctx, id, cat, doc)
 
-	return encodeReplayDocument(doc)
+	return doc, nil
 }
 
 // matchVariantFor reads and parses the match's map variant; a missing or unparsable file
