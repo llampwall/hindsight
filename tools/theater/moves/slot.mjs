@@ -4,10 +4,28 @@
 // still run from theater.mjs's own dispatch; `detail` is their usage text as the old hand usage
 // comment at the top of theater.mjs had it, word for word. `verdict: null` means the move does not
 // prove its result yet (help and the drill print `no proof yet`); `drill: null` is a NO CASE.
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import SLOT_MOVES from './slotMoves.mjs'
 import HEAVY from './heavyMove.mjs'
 import WATCH from './watchMove.mjs'
 import { RIG_MOVE } from '../rigMoves.mjs'
+
+/** install's drill opens and closes no app: it checks the refusal that comes before anything is closed. */
+async function installDrill(ctx) {
+  if (ctx.rig || process.env.THEATER_RIG) return { skip: true, detail: "a rig target installs through its own command" }
+  const file = path.join(os.tmpdir(), `theater-drill-install-${process.pid}`)
+  fs.writeFileSync(file, "")
+  try {
+    const r = await ctx.tool(["install", process.execPath, "--dist", path.join(file, "dist", "hindsight.exe"), "--data", os.tmpdir()], { timeoutMs: 60000 })
+    if (r.code === 9 || r.code === 10) return { skip: true, detail: r.last }
+    const ok = r.code === 1 && /no folder to install into/.test(r.last)
+    return { ok, detail: ok ? "a folder that cannot be made is refused by name before anything is closed" : `exit ${r.code}: ${r.last}` }
+  } finally {
+    fs.rmSync(file, { force: true })
+  }
+}
 
 export default [
   {
@@ -32,8 +50,8 @@ export default [
     name: "install",
     drives: true,
     args: "<exe> [--data <folder>] [--match <id>] [--quality <standard|high|saved>] [--my-settings] [--priority <idle|below|normal|above>]",
-    does: "closes the installed app, swaps the exe in dist (old to .exe~), launches it at BelowNormal and waits for its rebuilds",
-    verdict: "prints the data folder; exit 1 (nothing closed) when that is the user's own and --data did not name it, 3 the old app or its ports still busy after 30 s, 2 the new app exited before its port opened, 4 no port 60 s after launch; then waits for the build queue as builds does",
+    does: "closes the installed app, swaps the exe in dist (made when missing; old to .exe~), launches it at BelowNormal and waits for its rebuilds",
+    verdict: "prints the data folder; exit 1 (nothing closed) when that is the user's own and --data did not name it, or when the folder to install into cannot be made, 3 the old app or its ports still busy after 30 s, 2 the new app exited before its port opened, 4 no port 60 s after launch; then waits for the build queue as builds does",
     detail: [
       "  node tools/theater.mjs install <exe> [--match <id>] close the installed app (its own close, else by PID after",
       "                                                      10 s), wait for it to exit and its",
@@ -51,7 +69,7 @@ export default [
       "                                                      command, swap (old one to <exe>~), launch --rig",
       "  node tools/theater.mjs install --rig <r> <ref>       the same after the rig entry's build command",
     ],
-    drill: null,
+    drill: { needs: "none", run: installDrill },
     legacy: true,
   },
   {

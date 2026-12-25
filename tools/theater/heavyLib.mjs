@@ -287,6 +287,21 @@ export async function takeLock(file, me, reading, { now = Date.now(), gpu = true
   })
 }
 
+/**
+ * Moves the end of the hold this session took by hand to <until>, never to earlier: { lock }, or null when
+ * it holds none now. The PC's numbers are not asked: the job already runs, and they are its own.
+ */
+export async function extendLock(file, { until, note = null }, procs, { now = Date.now(), env = process.env } = {}) {
+  return alone(file, () => {
+    const lock = holderIn(readLock(file), procs, now)
+    if (!lock?.hand || !under(lock, env)) return null
+    const end = Math.max(Date.parse(until), Date.parse(lock.until) || 0)
+    const longer = { ...lock, until: new Date(end).toISOString(), ...(note ? { what: note } : {}) }
+    fs.writeFileSync(file, JSON.stringify(longer, null, 1) + '\n')
+    return { lock: longer }
+  })
+}
+
 /** Gives the lock back if it is still this one (synchronous: it runs as the process exits). */
 export function giveLock(file, token) {
   if (readLock(file)?.token !== token) return false

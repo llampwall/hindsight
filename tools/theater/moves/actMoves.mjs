@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 // moves/actMoves.mjs — ACT moves with their own run: `click` (a real left click on any control,
-// found by selector, aria-label or text), `type` (real key presses into a text field) and
+// found by selector, aria-label or text), `type` (real key presses into a text field), `choose` (an
+// option of a native dropdown, by real arrow keys) and
 // `drawer open|close` (the settings drawer through its own button). All use real CDP input events at the control's center, refuse a control that is
 // hidden, off screen or covered, and return only when the page reads the result back. `drawer`
 // then prints the freeze records written since the click (`freezes --since mark`: the dispatch
@@ -10,11 +11,13 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { jpegSize } from '../captureLib.mjs'
-import { createCdp } from '../cdp.mjs'
-import { charKeyEvents, DRAWER_BUTTON, DRAWER_CLOSE, DRAWER_OPEN_JS, FEED_BUTTON, FEED_SEARCH, findControlJs, findFieldJs, POPOUT_BUTTON, POPOUT_JS, POPOUT_SIZE_JS, unclickable } from '../clickLib.mjs'
+import { createCdp, keyEventOf } from '../cdp.mjs'
+import { charKeyEvents, chooseOption, DRAWER_BUTTON, DRAWER_CLOSE, DRAWER_OPEN_JS, FEED_BUTTON, FEED_SEARCH, findControlJs, findFieldJs, findSelectJs, POPOUT_BUTTON, POPOUT_JS, POPOUT_SIZE_JS, unclickable } from '../clickLib.mjs'
 
 const POLL_MS = 100
 const LAND_MS = 10000
+// After a control is scrolled into view, what the page moves for the scroll has settled.
+const SCROLLED_MS = 150
 // How long a typed field may take to read its text back (a page that redraws on each key).
 const TYPED_MS = 2000
 // The freeze watch writes a record once the long frame has ended; wait this long after the
@@ -30,15 +33,24 @@ const BLANK_BYTES = 40000
 const DRILL_WORDS = 'drill lane'
 const DRILL_BUTTONS = `(() => { const box = document.createElement('div'); box.id = 'theater-drill-click'; box.style.cssText = 'position:fixed;left:40%;top:40%;z-index:2147483647;display:flex;gap:8px'; for (const [text, label] of [['a', 'expand a to drill lane rows'], ['Drill lane', 'drill lane timeline'], ['b', 'expand b to drill lane rows']]) { const b = document.createElement('button'); b.textContent = text; b.setAttribute('aria-label', label); b.onclick = () => { box.dataset.hit = label }; box.append(b) } document.body.append(box); return true })()`
 
+// A box laid over the page whose button lies far below its fold, for click's drill.
+const DRILL_FOLD = `(() => { const box = document.createElement('div'); box.id = 'theater-drill-fold'; box.style.cssText = 'position:fixed;left:40%;top:40%;width:200px;height:120px;overflow:auto;z-index:2147483647'; const gap = document.createElement('div'); gap.style.height = '5000px'; const b = document.createElement('button'); b.textContent = 'Drill below the fold'; b.onclick = () => { box.dataset.hit = 'yes' }; box.append(gap, b); document.body.append(box); return true })()`
+// A dropdown laid over the page for choose's drill, with an option on the way that cannot be chosen; it writes down what it hears.
+const DRILL_SELECT = `(() => { const box = document.createElement('div'); box.id = 'theater-drill-choose'; box.style.cssText = 'position:fixed;left:40%;top:40%;z-index:2147483647'; const s = document.createElement('select'); s.setAttribute('aria-label', 'Drill choice'); for (const t of ['Drill one', 'Drill two', 'Drill three', 'Drill four']) { const o = document.createElement('option'); o.textContent = t; o.disabled = t === 'Drill two'; s.append(o) } s.onchange = () => { box.dataset.heard = s.selectedOptions[0].text }; box.append(s); document.body.append(box); return true })()`
+
 async function connected(ctx, name, argv) {
   const cdp = createCdp({ port: ctx.port, page: ctx.page, cmd: name, rest: argv })
   await cdp.connect()
   return cdp
 }
 
-/** A real left click (press and release) at the control's center; the found control, or the reason it cannot be clicked. */
-async function realClick(cdp, target, findJs = findControlJs(target)) {
-  const found = await cdp.evaluate(findJs)
+/** A real left click (press and release) at the control's center, scrolled into view first when it is out of it; the found control, or the reason it cannot be clicked. */
+async function realClick(cdp, target, findJs = findControlJs) {
+  let found = await cdp.evaluate(findJs(target, { scroll: true }))
+  if (found?.scrolled) {
+    await new Promise((r) => setTimeout(r, SCROLLED_MS))
+    found = { ...(await cdp.evaluate(findJs(target))), scrolled: true }
+  }
   const why = unclickable(found)
   if (why) return { why }
   const at = { x: found.x, y: found.y }
@@ -119,9 +131,9 @@ export default [
     name: 'click',
     drives: true,
     args: '<selector | label words> [--expect <js that reads true after the click>]',
-    does: "a real left click (CDP mouse press and release) at a control's center, found by CSS selector, else by its aria-label or visible text (exactly the words first, else the one that holds them)",
-    verdict: 'exit 2 no such control (or several match the words), 7 hidden, off screen or covered at its center (names what covers it); with --expect, exit 7 unless the expression reads true within 10 s',
-    detail: ['  node tools/theater.mjs click "<selector | label words>" [--expect "<js>"]   a real click on any control; refuses a hidden, off-screen or covered one'],
+    does: "a real left click (CDP mouse press and release) at a control's center, found by CSS selector, else by its aria-label or visible text (exactly the words first, else the one that holds them); one out of view is scrolled into it first, and it says so",
+    verdict: 'exit 2 no such control (or several match the words), 7 hidden, or still off screen or covered at its center after the scroll (names what covers it); with --expect, exit 7 unless the expression reads true within 10 s',
+    detail: ['  node tools/theater.mjs click "<selector | label words>" [--expect "<js>"]   a real click on any control, scrolled into view first; refuses a hidden or covered one'],
     drill: { needs: 'match', run: async (ctx) => {
       const open = await ctx.tool(['click', DRAWER_BUTTON, '--expect', DRAWER_OPEN_JS], { timeoutMs: 20000 })
       const close = await ctx.tool(['click', DRAWER_CLOSE, '--expect', `!(${DRAWER_OPEN_JS})`], { timeoutMs: 20000 })
@@ -129,8 +141,11 @@ export default [
       await ctx.tool(['eval', DRILL_BUTTONS], { timeoutMs: 20000 })
       const exact = await ctx.tool(['click', DRILL_WORDS, '--expect', "document.getElementById('theater-drill-click')?.dataset.hit === 'drill lane timeline'"], { timeoutMs: 20000 })
       await ctx.tool(['eval', "document.getElementById('theater-drill-click')?.remove()"], { timeoutMs: 20000 })
-      const ok = open.code === 0 && close.code === 0 && bad.code === 2 && exact.code === 0
-      return { ok, detail: ok ? 'settings opened and closed by real clicks; the control that says exactly the words was clicked among three that hold them; an unknown control exits 2' : `exact words ${exact.code}: ${exact.last} / open ${open.code}: ${open.last} / close ${close.code}: ${close.last} / unknown ${bad.code}: ${bad.last}` }
+      await ctx.tool(['eval', DRILL_FOLD], { timeoutMs: 20000 })
+      const fold = await ctx.tool(['click', 'Drill below the fold', '--expect', "document.getElementById('theater-drill-fold')?.dataset.hit === 'yes'"], { timeoutMs: 20000 })
+      await ctx.tool(['eval', "document.getElementById('theater-drill-fold')?.remove()"], { timeoutMs: 20000 })
+      const ok = open.code === 0 && close.code === 0 && bad.code === 2 && exact.code === 0 && fold.code === 0 && /scrolled into view/.test(fold.out)
+      return { ok, detail: ok ? 'settings opened and closed by real clicks; the control that says exactly the words was clicked among three that hold them; one below the fold was scrolled into view and clicked; an unknown control exits 2' : `below the fold ${fold.code}: ${fold.last} / exact words ${exact.code}: ${exact.last} / open ${open.code}: ${open.last} / close ${close.code}: ${close.last} / unknown ${bad.code}: ${bad.last}` }
     } },
     run: async (ctx, argv) => {
       const ei = argv.indexOf('--expect')
@@ -141,6 +156,7 @@ export default [
       try {
         const c = await realClick(cdp, target)
         if (c.why) { console.log(`FAIL ${c.why}`); return /no control|more than one/.test(c.why) ? 2 : 7 }
+        if (c.found.scrolled) console.log(`scrolled into view: "${c.found.label}"`)
         console.log(`clicked "${c.found.label}" at ${Math.round(c.found.x)},${Math.round(c.found.y)}`)
         if (!expect) return 0
         const r = await until(cdp, `Boolean(${expect})`, true)
@@ -186,7 +202,7 @@ export default [
       if (/\p{Cc}/u.test(text)) { console.log('FAIL the text holds a line break or another control character: one line of text only'); return 1 }
       const cdp = await connected(ctx, 'type', argv)
       try {
-        const c = await realClick(cdp, target, findFieldJs(target))
+        const c = await realClick(cdp, target, findFieldJs)
         if (c.why) { console.log(`FAIL ${c.why}`); return /no text field|more than one|not a text field/.test(c.why) ? 2 : 7 }
         if (c.found.readOnly) { console.log(`FAIL "${c.found.label}" is disabled or read-only`); return 7 }
         const at = await cdp.evaluate(findFieldJs(target, { select: true }))
@@ -207,6 +223,50 @@ export default [
         const ok = now?.value === text
         console.log(ok ? `READ BACK "${c.found.label}" holds ${JSON.stringify(text)}` : `FAIL "${c.found.label}" ${now?.error ? `is gone: ${now.error}` : `holds ${JSON.stringify(now?.value)}`}, not ${JSON.stringify(text)}`)
         return ok ? 0 : 7
+      } finally {
+        cdp.close()
+      }
+    },
+  },
+  {
+    name: 'choose',
+    drives: true,
+    args: '<selector | label words> <option words>',
+    does: 'chooses an option of a native dropdown (a <select>) with real arrow keys, its list closed; the page hears each option on the way, as from the keyboard',
+    verdict: 'reads the dropdown back: exit 7 unless it shows the option and keeps it, or when it is hidden, disabled, a list box, or the option is disabled; exit 2 no such dropdown or option (names what there is), or several match; already chosen: says so, exit 0',
+    detail: [
+      '  node tools/theater.mjs choose "<selector | label words>" "<option>"   an option of a native dropdown, found by',
+      '                                                      CSS selector or by its aria-label or label; the option by',
+      '                                                      its text (exactly the words first, else the one that',
+      '                                                      holds them)',
+    ],
+    drill: { needs: 'match', run: async (ctx) => {
+      const heard = async (t) => { const r = await ctx.tool(['eval', "document.getElementById('theater-drill-choose')?.dataset.heard ?? 'nothing'"], { timeoutMs: 20000 }); return { code: r.last === t ? 0 : 7, last: `it heard ${r.last}` } }
+      const choose = (...words) => ctx.tool(['choose', ...words], { timeoutMs: 30000 })
+      await ctx.tool(['eval', DRILL_SELECT], { timeoutMs: 20000 })
+      const steps = []
+      try {
+        steps.push(['the last option', await choose('Drill choice', 'Drill four'), 0], ['the page after it', await heard('Drill four'), 0])
+        steps.push(['back to the first', await choose('drill choice', 'one'), 0], ['the page after that', await heard('Drill one'), 0])
+        steps.push(['a disabled option', await choose('Drill choice', 'Drill two'), 7], ['an unknown option', await choose('Drill choice', 'Drill nine'), 2], ['an unknown dropdown', await choose('no such dropdown here', 'x'), 2])
+      } finally {
+        await ctx.tool(['eval', "document.getElementById('theater-drill-choose')?.remove()"], { timeoutMs: 20000 })
+      }
+      const wrong = steps.filter(([, r, code]) => r.code !== code)
+      return { ok: !wrong.length, detail: wrong.map(([what, r]) => `${what}: exit ${r.code}, ${r.last}`).join(' / ') || 'the last option and back, past a disabled one, each read back and heard by the page; a disabled option exits 7, an unknown one 2' }
+    } },
+    run: async (ctx, argv) => {
+      const [target, ...words] = argv
+      if (!target || !words.join(' ').trim()) { console.log('FAIL choose "<selector | label words>" "<option>"'); return 1 }
+      const cdp = await connected(ctx, 'choose', argv)
+      try {
+        const r = await chooseOption({
+          words: words.join(' '),
+          read: (opts) => cdp.evaluate(findSelectJs(target, opts)),
+          press: async (key) => { for (const type of ['rawKeyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', { type, ...keyEventOf(key) }) },
+        })
+        console.log(r.line)
+        return r.code
       } finally {
         cdp.close()
       }

@@ -3,7 +3,8 @@
 // `type` finds a field and sends a character.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { charKeyEvents, DRAWER_OPEN_JS, findControlJs, findFieldJs, POPOUT_JS, POPOUT_SIZE_JS, unclickable } from './clickLib.mjs'
+import { keyEventOf } from './cdp.mjs'
+import { charKeyEvents, chooseOption, DRAWER_OPEN_JS, findControlJs, findFieldJs, findSelectJs, KEY_READ_JS, KEY_WATCH_JS, keyProblem, pickOption, POPOUT_JS, POPOUT_SIZE_JS, unclickable } from './clickLib.mjs'
 
 test('a control is refused when hidden, off screen or covered, with the reason; else clickable', () => {
   const base = { x: 10, y: 10, w: 20, h: 20, label: 'Settings', hidden: false, onScreen: true, covered: false, coveredBy: null }
@@ -20,6 +21,7 @@ test('the page scripts are valid JavaScript, with the target quoted safely', () 
   assert.doesNotThrow(() => new Function(`return ${findControlJs("it's \"odd\" \\ text")}`))
   assert.doesNotThrow(() => new Function(`return ${findFieldJs("it's \"odd\" \\ text")}`))
   assert.doesNotThrow(() => new Function(`return ${DRAWER_OPEN_JS}`))
+  for (const js of [findControlJs('a', { scroll: true }), findFieldJs('a', { scroll: true, select: true }), findSelectJs("it's \"odd\"", { focus: true, fresh: true }), KEY_WATCH_JS, KEY_READ_JS]) assert.doesNotThrow(() => new Function(`return ${js}`))
   for (const js of [POPOUT_JS, POPOUT_SIZE_JS]) assert.doesNotThrow(() => new Function(`return ${js}`))
 })
 
@@ -43,6 +45,100 @@ test('the control that says exactly the words wins over those that only hold the
   assert.match(clickOn(lanes, 'lanes').error, /more than one control matches/)
   assert.match(clickOn(lanes, 'Expand').error, /more than one control matches/)
   assert.match(clickOn(lanes, 'medals').error, /no control matches/)
+})
+
+/** Runs findControlJs on a 1280x720 page whose one button's top is at <y>, in a box that scrolls it to <to>. */
+function clickAt(y, to, opts) {
+  const el = { scrolls: 0, innerText: 'Tile', textContent: 'Tile', contains: () => false, getAttribute: () => null,
+    getBoundingClientRect: () => ({ left: 10, top: y, width: 100, height: 20 }), scrollIntoView(o) { this.scrolls++; this.how = o; y = to } }
+  const doc = { querySelector: () => el, elementFromPoint: () => (y < 700 ? el : null) }
+  const style = () => ({ visibility: 'visible', display: 'block', opacity: '1' })
+  const found = new Function('document', 'getComputedStyle', 'innerWidth', 'innerHeight', `return ${findControlJs('#tile', opts)}`)(doc, style, 1280, 720)
+  return { found, el }
+}
+
+test('a control below the fold is scrolled into view before the click; one in view is not moved', () => {
+  const low = clickAt(1291, 690, { scroll: true })
+  assert.deepEqual([low.el.scrolls, low.found.scrolled, low.found.y, unclickable(low.found)], [1, true, 700, null])
+  assert.equal(low.el.how.block, 'nearest')
+  const seen = clickAt(100, 0, { scroll: true })
+  assert.deepEqual([seen.el.scrolls, seen.found.scrolled, seen.found.y], [0, false, 110])
+  // Nothing scrolls it: still refused by name.
+  assert.match(unclickable(clickAt(1291, 1291, { scroll: true }).found), /off screen/)
+  assert.match(unclickable(clickAt(1291, 690).found), /off screen/)
+})
+
+/** A native dropdown and its page: an arrow key chooses the next option that can be. `held(from, to)` is what the page leaves it on. */
+function dropdown({ options, index = 0, held = (from, to) => to, ...more }) {
+  const d = { index, keys: [], opts: [] }
+  const off = (i) => options[i].startsWith('-')
+  return { d, words: null, waitMs: 100, settleMs: 0, sleep: async () => {},
+    read: async (o) => { d.opts.push(o); return { label: 'map', index: d.index, options: options.map((t, i) => ({ text: t.replace(/^-/, ''), off: off(i) })), hidden: false, off: false, list: false, focused: true, ...more } },
+    press: async (key) => {
+      d.keys.push(key)
+      const by = key === 'ArrowDown' ? 1 : -1
+      let i = d.index + by
+      while (i >= 0 && i < options.length && off(i)) i += by
+      if (i >= 0 && i < options.length) d.index = held(d.index, i)
+    } }
+}
+
+test('choose steps to the option by arrow keys, past a disabled one, and reads it back', async () => {
+  const maps = ['All maps', '-Bazaar', 'Live Fire', 'Recharge']
+  const go = dropdown({ options: maps })
+  const r = await chooseOption({ ...go, words: 'recharge' })
+  assert.deepEqual([r.code, go.d.index, go.d.keys], [0, 3, ['ArrowDown', 'ArrowDown']])
+  assert.match(r.line, /reads "Recharge" \(was "All maps", 2 arrow key/)
+  // An open list is closed (the focus let go and taken again) before the first key.
+  assert.deepEqual(go.d.opts[1], { focus: true, fresh: true })
+  const back = dropdown({ options: maps, index: 3 })
+  assert.deepEqual([(await chooseOption({ ...back, words: 'all' })).code, back.d.index], [0, 0])
+  const there = dropdown({ options: maps, index: 2 })
+  assert.match((await chooseOption({ ...there, words: 'Live Fire' })).line, /already "Live Fire"/)
+  assert.deepEqual(there.d.keys, [])
+})
+
+test('choose refuses what it cannot do, by name', async () => {
+  const say = async (page, words) => { const r = await chooseOption({ ...dropdown(page), words }); return `${r.code} ${r.line}` }
+  const options = ['All maps', '-Bazaar', 'Live Fire']
+  assert.match(await say({ options }, 'Bazaar'), /^7 .*"Bazaar" is disabled/)
+  assert.match(await say({ options }, 'Streets'), /^2 .*no option matches "Streets"; it has: All maps \| Bazaar \| Live Fire/)
+  assert.match(await say({ options, hidden: true }, 'Live Fire'), /^7 .*is hidden/)
+  assert.match(await say({ options, focused: false }, 'Live Fire'), /^7 .*did not take the focus/)
+  assert.match(await say({ options, error: 'no dropdown matches "x"' }, 'Live Fire'), /^2 FAIL no dropdown matches/)
+  // The page keeps the old choice.
+  assert.match(await say({ options, held: (from) => from }, 'Live Fire'), /^7 .*stayed on "All maps"/)
+})
+
+test('an option is the one that says exactly the words, else the only one that holds them', () => {
+  const options = ['Slayer', 'Ranked Slayer', 'Ranked CTF'].map((text) => ({ text, off: false }))
+  assert.deepEqual(pickOption(options, 'slayer'), { index: 0 })
+  assert.deepEqual(pickOption(options, 'ctf'), { index: 2 })
+  assert.match(pickOption(options, 'ranked').error, /more than one option/)
+  assert.match(pickOption(options, ' ').error, /no option/)
+})
+
+test('a dropdown is found by its label without its options, and never taken for another control', () => {
+  const sel = (aria, wrap) => ({ tagName: 'SELECT', selectedIndex: 0, options: [{ label: 'All', text: 'All' }], getAttribute: (n) => (n === 'aria-label' ? aria : null),
+    labels: wrap ? [{ cloneNode: () => { const c = { textContent: `${wrap} All`, querySelectorAll: () => [{ remove: () => { c.textContent = wrap } }] }; return c } }] : [],
+    getBoundingClientRect: () => ({ width: 80, height: 20 }) })
+  const page = (els, target, hit = null) => new Function('document', 'getComputedStyle', `return ${findSelectJs(target)}`)(
+    { querySelector: () => hit, querySelectorAll: () => els, activeElement: null }, () => ({ visibility: 'visible', display: 'block', opacity: '1' }))
+  const els = [sel('Map'), sel(null, 'Mode')]
+  assert.deepEqual([page(els, 'map').label, page(els, 'mode').label], ['map', 'mode'])
+  assert.match(page(els, 'all').error, /no dropdown matches "all".*on the page: map \| mode/)
+  assert.match(page(els, 'm').error, /more than one dropdown/)
+  assert.match(page(els, '#x', { tagName: 'BUTTON' }).error, /is not a dropdown \(button\)/)
+})
+
+test('key knows the punctuation the page uses and the arrows, and is proven by what the page got', () => {
+  assert.deepEqual(['[', ']', ',', '.', 'ArrowLeft', 'up', 'b', '7'].map((k) => { const e = keyEventOf(k); return [e.key, e.code, e.windowsVirtualKeyCode] }), [
+    ['[', 'BracketLeft', 219], [']', 'BracketRight', 221], [',', 'Comma', 188], ['.', 'Period', 190],
+    ['ArrowLeft', 'ArrowLeft', 37], ['ArrowUp', 'ArrowUp', 38], ['b', 'KeyB', 66], ['7', 'Digit7', 55]])
+  assert.equal(keyProblem(['keydown Comma', 'keyup Comma'], 'Comma'), null)
+  assert.match(keyProblem(['keydown Comma'], 'Comma'), /no keyup of Comma/)
+  assert.match(keyProblem([], 'Comma'), /no keydown and no keyup/)
+  assert.match(keyProblem(undefined, 'Comma'), /did not say/)
 })
 
 /** Runs findFieldJs on a page that holds these fields, each { type, aria, placeholder, value }. */

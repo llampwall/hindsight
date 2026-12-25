@@ -104,7 +104,7 @@ export const THROUGH_TUNNEL = new Set([
   'look', 'goto', 'compare', 'inspect', 'pick', 'sight',
   'pov', 'follow', 'view', 'seek', 'play', 'pause', 'speed',
   'layers', 'layer', 'clean', 'aid', 'trails', 'crowd', 'flagpath',
-  'click', 'type', 'drawer', 'popout', 'key', 'eval', 'hover', 'menu', 'scoreboard-tip', 'altclick',
+  'click', 'type', 'choose', 'drawer', 'popout', 'key', 'eval', 'hover', 'menu', 'scoreboard-tip', 'altclick',
   'shot', 'record', 'intro', 'clip',
   'state', 'links', 'effects', 'draws', 'loads', 'freezes', 'console', 'nodes', 'runs',
   'open', 'open-clip', 'compare-runs', 'builds', 'diag', 'gap', 'who',
