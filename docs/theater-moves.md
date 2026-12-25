@@ -71,7 +71,7 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 | `intro` | `<dir> [--mp4 <out.mp4>]` | replays the map intro flythrough and records it | no proof yet | NO CASE |
 | `clip` | `<matchId> <eventId> <outDir> [--seconds 7] [--speed 0.5] [--follow <gamertag>] [--view <1st\|3rd\|...>]` | THE way to look at an event: reaches it, records frames riding its object, writes an mp4 and a sheet | no proof yet | NO CASE |
 | `sheet` | `<dir> <out.jpg> [first] [step]` | a 4x4 contact sheet of recorded frames | no proof yet | NO CASE |
-| `autoexport` | `<matchId> <script name \| script.json> [blur=8] [ss=2] [clean=1] [sound=0] [format=1080p] [out=<name>] [stills=<ms>,...] [--data <dir>] [--stall 300]` | uploads a camera script and renders it through the page's URL export, printing the saved path | no proof yet | NO CASE |
+| `autoexport` | `<matchId> <script name \| script.json> [blur=8] [ss=2] [clean=1] [sound=0] [format=1080p] [out=<name>] [stills=<ms>,...] [--data <dir>] [--stall 300] [--render-stall 150]` | uploads a camera script and renders it through the page's URL export, printing the saved path | no proof yet | NO CASE |
 
 ## state: what the page and the app report about themselves
 
@@ -451,9 +451,11 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 ### autoexport
 
 ```
-  node tools/theater.mjs autoexport <matchId> <script name | script.json> [blur=8] [ss=2] [clean=1] [sound=0] [format=1080p] [out=<name>] [stills=<ms>,...] [--data <dir>] [--stall 300]
+  node tools/theater.mjs autoexport <matchId> <script name | script.json> [blur=8] [ss=2] [clean=1] [sound=0] [format=1080p] [out=<name>] [stills=<ms>,...] [--data <dir>] [--stall 300] [--render-stall 150]
                                                       upload a camera script (a .json), render it through the page's URL export
-                                                      (useAutoExport.ts; the match reloads), poll every 3 s, print the saved path
+                                                      (useAutoExport.ts; the match reloads), poll every 3 s, print the saved path;
+                                                      no change for --stall s ends the waiting; no new frame for --render-stall s
+                                                      while it renders also CLOSES the app (the driver hung during a stuck export)
 ```
 
 ### state

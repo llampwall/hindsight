@@ -133,7 +133,7 @@ func TestFenetreTirProjectileSurDesInstantsMultiplesDuPas(t *testing.T) {
 		} {
 			projs := []Projectile{projectileNeAuMS(naissanceMS, interval, 0, 0)}
 			shots := []Shot{tirAuMS(c.tirM, interval, 1, "A", 0, 0)}
-			linked, _ := linkShotsToProjectiles(projs, shots, nil, interval)
+			linked, _ := linkShotsToProjectiles(projs, shots, nil, interval, nil)
 			if (linked == 1) != c.lie {
 				t.Errorf("pas %d ms, %s : lie = %v, attendu %v", interval, c.nom, linked == 1, c.lie)
 			}
@@ -361,7 +361,7 @@ func TestFenetresEnMsEgalesAUneImagePres(t *testing.T) {
 	}
 	regles := []regle{
 		{"tir / naissance du projectile", projShotWindowMS, func(pas, a, b int) bool {
-			n, _ := linkShotsToProjectiles([]Projectile{projectileNeAuMS(b, pas, 0, 0)}, []Shot{tirAuMS(a, pas, 1, "A", 0, 0)}, nil, pas)
+			n, _ := linkShotsToProjectiles([]Projectile{projectileNeAuMS(b, pas, 0, 0)}, []Shot{tirAuMS(a, pas, 1, "A", 0, 0)}, nil, pas, nil)
 			return n == 1
 		}},
 		{"naissance d'un objet engendre", toleranceDeNaissanceMS, func(pas, a, b int) bool {

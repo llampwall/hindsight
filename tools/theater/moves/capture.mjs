@@ -200,13 +200,15 @@ export default [
   {
     name: "autoexport",
     drives: true,
-    args: "<matchId> <script name | script.json> [blur=8] [ss=2] [clean=1] [sound=0] [format=1080p] [out=<name>] [stills=<ms>,...] [--data <dir>] [--stall 300]",
+    args: "<matchId> <script name | script.json> [blur=8] [ss=2] [clean=1] [sound=0] [format=1080p] [out=<name>] [stills=<ms>,...] [--data <dir>] [--stall 300] [--render-stall 150]",
     does: "uploads a camera script and renders it through the page's URL export, printing the saved path",
     verdict: null,
     detail: [
-      "  node tools/theater.mjs autoexport <matchId> <script name | script.json> [blur=8] [ss=2] [clean=1] [sound=0] [format=1080p] [out=<name>] [stills=<ms>,...] [--data <dir>] [--stall 300]",
+      "  node tools/theater.mjs autoexport <matchId> <script name | script.json> [blur=8] [ss=2] [clean=1] [sound=0] [format=1080p] [out=<name>] [stills=<ms>,...] [--data <dir>] [--stall 300] [--render-stall 150]",
       "                                                      upload a camera script (a .json), render it through the page's URL export",
-      "                                                      (useAutoExport.ts; the match reloads), poll every 3 s, print the saved path",
+      "                                                      (useAutoExport.ts; the match reloads), poll every 3 s, print the saved path;",
+      "                                                      no change for --stall s ends the waiting; no new frame for --render-stall s",
+      "                                                      while it renders also CLOSES the app (the driver hung during a stuck export)",
     ],
     drill: null,
     legacy: true,
