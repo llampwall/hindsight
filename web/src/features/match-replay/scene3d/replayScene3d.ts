@@ -103,7 +103,7 @@ import { withoutMaterials } from './hiddenMaterials3d'
 import { pickupHullMaterials } from './itemOutline3d'
 import { depthOnceState } from './depthOnce3d'
 import { buildDepthPrepass, DEPTH_PREPASS_NAME, type DepthPrepass } from './depthPrepass3d'
-import { flatDrawState, markStillUnder } from './flatDraw3d'
+import { dropUnfinished, flatDrawState, markStillUnder } from './flatDraw3d'
 import { glowMoves } from './glowAnimation3d'
 import { setLiveUploads } from './liveUpload3d'
 import { batchCulling, batchLayer, type LayerBatches } from './layerBatch3d'
@@ -2886,6 +2886,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     // frame's, already run.
     const recording = frameRecorder.active
     const renderAt = recording ? performance.now() : 0
+    dropUnfinished(this.renderer) // what a picture that threw left on three's stacks
     landShieldReadbacks()
     if (recording) frameRecorder.set(RECORD_READBACK, performance.now() - renderAt)
     // The depth pyramid's answer, read here too when `pyramidLand` asks (its own frame columns; `mapCullPyramid3d.land`).

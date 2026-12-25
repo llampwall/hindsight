@@ -51,6 +51,7 @@ describe('flatDraw3d', () => {
   it('gives the card the same as three at every draw', () => {
     const run = spawnSync(process.execPath, ['--experimental-strip-types', '--no-warnings', path.resolve('scripts/draw-bench.mjs'), '--check'], { encoding: 'utf8', windowsHide: true })
     expect(run.stdout + run.stderr).toMatch(/hard cases: \d{4} draws, 0 differ/)
+    expect(run.stdout).toMatch(/failed pictures: 3 threw, 3 left unfinished and dropped, 0 after the next one/)
     expect(run.status).toBe(0)
   }, 90_000)
 })
