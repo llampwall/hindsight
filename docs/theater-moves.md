@@ -82,8 +82,8 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 | `effects` | `[n] [--reset]` | the act step's CPU ms by layer and effect (effectCost3d) | no proof yet | NO CASE |
 | `draws` | `[--why] [n]` | the one-frame draw census per pass, and with --why which material properties split shared programs | no proof yet | NO CASE |
 | `loads` | `[n \| <id> [--steps <name>[,name] \| all]]` | the app's own report of every 3D load: phases, steps, late links, CPU, disk, GPU, rebuilds, build id | reads the server's reports: exit 5 no server, 2 no such report or a build without reports; --steps exits 2 naming a step the report does not hold | app |
-| `freezes` | `[n \| <id> \| --since mark]` | the app's own record of every freeze (>= 250 ms) in a film: film time, causes, CPU/GPU around it; --since mark only those after the last mark, with the move that was running | reads the server's records: exit 5 no server, 2 no such record or a build without the recorder; --since mark exits 1 when no mark was ever set | app |
-| `mark` | `[label]` | sets a mark by hand in <data>/logs/mark.json (every driving move writes one as it starts), for freezes --since mark | reads the file back and exits 2 unless the last mark is the one written | none |
+| `freezes` | `[n \| <id> \| --since mark \| --since <label>]` | the app's own record of every freeze (>= 250 ms) in a film: film time, causes, CPU/GPU around it; --since mark only those after the last mark, --since <label> after the hand mark of that label, with the move that was running | reads the server's records: exit 5 no server, 2 no such record or a build without the recorder; --since exits 1 when no such mark was set, and says which mark it read and when it was set | app |
+| `mark` | `[label]` | sets a mark by hand in <data>/logs/mark.json (every driving move writes one as it starts), for freezes --since mark; a labeled one is also kept by its label | reads the file back and exits 2 unless the last mark (and the labeled one) is the one written | none |
 | `console` | `[seconds] [--stack] [--objects]` | the page's exceptions and console errors over some seconds, grouped | no proof yet | NO CASE |
 | `nodes` | `<id> [...]` | the elements behind DOM node ids from a trace: tag, class, size, paint effects | no proof yet | NO CASE |
 
@@ -538,12 +538,16 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
   node tools/theater.mjs freezes --since mark         only the freezes after the last mark (every driving move
                                                       writes one; `mark [label]` sets one), each with the move
                                                       that was running
+  node tools/theater.mjs freezes --since <label>      after the hand mark `mark <label>` (also mark:<label>): kept
+                                                      until the next `mark <label>`, whatever moves ran since
 ```
 
 ### mark
 
 ```
   node tools/theater.mjs mark [label]                a hand mark: `freezes --since mark` lists only what came after it
+                                                      until the next driving move; with a label it is kept by name until
+                                                      the next `mark <label>`: `freezes --since <label>`
 ```
 
 ### console
