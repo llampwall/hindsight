@@ -172,6 +172,10 @@ type Index struct {
 	// (pad_offsets.go), the frame a pad holds the item by; a key without a readable marker is
 	// absent. Always written, empty included.
 	PadOffsets map[string]PadOffset `json:"pad_offsets"`
+	// HandIK: per weapon model key, its `left_hand_spartan` marker and the modes whose IK set pulls
+	// the third-person Spartan's left hand onto it (hand_ik.go); a weapon without the marker or the
+	// set is absent. Always written, empty included.
+	HandIK map[string]HandIK `json:"hand_ik"`
 	// GroundScales: per weapon and equipment model key, the item's ground scale (the scale the game
 	// draws it at while it lies in the world or floats on a pad, `weaponicons.ReadGroundScale`); a
 	// key whose tag does not read is absent. Always written, empty included.
@@ -638,7 +642,12 @@ const EquipmentRuleCurrent = 2
 // 160 (land/shield-ring; 158 and 159 are held by other branches): a particle on shader c047d2b0
 // (the shield break's ring a5580db0) carries its fresnel constants (third_party particle_look.go
 // fresnelCores); a 157 library draws the ring's sphere without its fresnel opacity.
-const SchemaCurrent = 160
+// 173 (feat/left-hand-ik; 161 to 172 are held by other lines): the index carries hand_ik, each
+// weapon's left_hand_spartan marker and the modes whose IK set pulls the Spartan's left hand onto
+// it (hand_ik.go), and spartan.glb's body clips that set animation_event_function_left_hand_ik carry
+// its curve (mapmesh spartan_hand_ik.go); a 160 library has neither, so every left hand plays its
+// clip as baked.
+const SchemaCurrent = 173
 
 // LibraryName is the weapon library's folder in the data folder (internal/librev has the layout).
 const LibraryName = "weapons"
@@ -656,7 +665,7 @@ func LibraryBuildDir(dataDir string) string {
 func NewIndex(weaponKeys []string, generator string) Index {
 	return Index{Schema: SchemaCurrent, Generator: generator, WeapKeys: weaponKeys, SpartanKey: KeySpartan,
 		ReticleRanges: map[string]ReticleRange{}, Banners: map[string]Banner{}, Equipment: map[string]string{},
-		IdleEffects: map[string][]IdleEffect{}, EquipmentRule: EquipmentRuleCurrent, PadOffsets: map[string]PadOffset{},
+		IdleEffects: map[string][]IdleEffect{}, EquipmentRule: EquipmentRuleCurrent, PadOffsets: map[string]PadOffset{}, HandIK: map[string]HandIK{},
 		GroundScales: map[string]float64{}, BodyMarkers: map[string][]BodyMarker{}, HeldEquipment: map[string]HeldEquipment{}, HeldAttach: map[string]PadOffset{},
 		GadgetEffects: map[string][]IdleEffect{}, DeployedModels: map[string]string{}}
 }

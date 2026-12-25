@@ -690,6 +690,8 @@ func readTagFields(ctx context.Context, a *himap.Arsenal, src tagSource, idx *In
 		keys = append(keys, k)
 	}
 	idx.PadOffsets = readPadOffsets(ctx, a, keys)
+	announce("reading the left hand's IK")
+	idx.HandIK = readHandIK(ctx, a, idx.WeapKeys)
 	announce("reading ground scales")
 	if idx.GroundScales, err = readGroundScales(ctx, src.gameRoot, src.module, keys); err != nil {
 		return fmt.Errorf("ground scales: %w", err)

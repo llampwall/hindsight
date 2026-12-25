@@ -32,6 +32,8 @@ import { measureSyncPhases } from './clipSample3d'
 import { EquipmentKeys } from './equipmentKeys3d'
 import { PadOffsets, type PadOffset } from './padOffsets3d'
 import { HeldEquipmentTables, type HeldTables } from './heldEquipment3d'
+import { IndexField } from './indexField3d'
+import { parseHandIk, type HandIk, type HandIkTable } from './leftHandIk3d'
 import { drawRecorder } from './drawRecorder3d'
 import { darkMetalFallback } from './fallbackMetal3d'
 import { drawHolograms, type HologramTextureLoader } from './energyField3d'
@@ -130,6 +132,8 @@ export class WeaponModels {
   private readonly pads: PadOffsets
   /** Where held equipment hangs on the Spartan (`body_markers`, `held_equipment`), from the library's index. */
   private readonly held: HeldEquipmentTables
+  /** Each weapon's left-hand IK (`hand_ik`: its `left_hand_spartan` marker and modes), from the library's index. */
+  private readonly handIk: IndexField<HandIkTable>
   /** The renderer's KTX2 loader (ktx2Textures3d); null = load PNG only (older cache). */
   private readonly ktx2: KTX2Loader | null
   /** Called after a weapon/Spartan/grenade GLB finishes loading: `loadedBytes()` just grew, so
@@ -160,6 +164,7 @@ export class WeaponModels {
     this.equipment = equipment
     this.pads = new PadOffsets(base)
     this.held = new HeldEquipmentTables(base)
+    this.handIk = new IndexField(base, parseHandIk)
     this.ktx2 = ktx2
     this.onGrowth = onGrowth
   }
@@ -201,6 +206,12 @@ export class WeaponModels {
   padOffset(id: string): PadOffset | null {
     const key = this.modelKey(id)
     return key ? this.pads.of(key) : null
+  }
+
+  /** leftHandIk: the left-hand IK of weapon `id` (`leftHandIk3d`), null when it has none or the index is not read (yet). */
+  leftHandIk(id: string): HandIk | null {
+    const key = weaponModelKey(id)
+    return key ? this.handIk.get()?.get(key) ?? null : null
   }
 
   /** groundScale: the ground scale of weapon or equipment family `id`'s item (its size in the world and on a pad), null when not known (yet). */
@@ -351,6 +362,7 @@ export class WeaponModels {
     this.banners.dispose()
     this.equipment.dispose()
     this.pads.dispose()
+    this.handIk.dispose()
     this.held.dispose()
     for (const t of this.shieldTextures) t.dispose()
     this.shieldTextures = []
