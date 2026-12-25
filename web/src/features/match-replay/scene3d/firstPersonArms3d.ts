@@ -43,7 +43,7 @@ import { fetchMesh } from './meshFetch'
 import { hideBareBones } from './bareBones3d'
 import { rawMaps } from './armorLibrary3d'
 import { ARMURE_NEUTRE, RUGOSITE_ARMURE_NEUTRE } from './armorMaterial3d'
-import { newFirstPersonPose, firstPersonPose, type FirstPersonFrameEvents } from './firstPersonActions3d'
+import { newFirstPersonPose, firstPersonPose, thrownShown, throwPhase, type FirstPersonFrameEvents } from './firstPersonActions3d'
 import { WeaponHeatSimulation, type WeaponHeatRules } from './weaponHeat3d'
 import { clipOfRig, ROTATION_RIG_CAMERA, clipTime, rigUrl, type FirstPersonClip, type FirstPersonIndex, type RigEffectMarker, type FirstPersonRig } from './firstPersonRig3d'
 import { rigGripOf, type ViewGrip } from './viewGrip3d'
@@ -126,7 +126,7 @@ type StMuzzle = {
   point?: THREE.Vector3
   localAxis?: THREE.Vector3
 }
-type Entry = { materials: THREE.Material[]; root: THREE.Object3D; mixer: THREE.AnimationMixer; rig: FirstPersonRig; actions: Map<string, THREE.AnimationAction>; actionList: THREE.AnimationAction[]; clip: FirstPersonClip; muzzle?: StMuzzle; pivot: THREE.Vector3 | null; leftHand: THREE.Object3D | null; counters: CounterQuad[]; parts: Map<string, THREE.Object3D[]> } | null
+type Entry = { materials: THREE.Material[]; root: THREE.Object3D; mixer: THREE.AnimationMixer; rig: FirstPersonRig; actions: Map<string, THREE.AnimationAction>; actionList: THREE.AnimationAction[]; clip: FirstPersonClip; muzzle?: StMuzzle; pivot: THREE.Vector3 | null; leftHand: THREE.Object3D | null; counters: CounterQuad[]; parts: Map<string, THREE.Object3D[]>; held: THREE.Object3D[]; heldHidden?: boolean } | null
 
 // The vertical field (degrees) the grips and the rig's muzzle were tuned at: the game's own
 // first-person render camera. CONFIRMED (exe): Camera Globals (glca) +0xcc (64 deg) times 0.6908.
@@ -290,6 +290,11 @@ export class FirstPersonArms3d {
   /** A re-read of the index is in flight: at most one at a time. */
   private refreshingIndex = false
   private readonly pose = newFirstPersonPose()
+  /** A weapon key's `throw_weapon` clip, from the rig index (`FirstPersonFrameEvents.throwClipOf`). */
+  private readonly throwClipOf = (key: string): FirstPersonClip | null => {
+    const rig = this.rigFor(key)
+    return rig ? clipOfRig(rig, 'throw_weapon') : null
+  }
   /** The followed player's active camo on the visible rig (`camouflageRig3d`). */
   private readonly camouflage = new CamouflageRig3d()
   /** The equipment gadget in the left hand or on the forearm during its use clip (`showGadget`). */
@@ -616,6 +621,11 @@ export class FirstPersonArms3d {
    */
   show(camera: THREE.PerspectiveCamera, weaponKey: string | null, events: FirstPersonFrameEvents, recoil: Recoil | null, camo = 0, rounds: number | null = null): boolean {
     this.hide()
+    // After a throw the throwing rig stays shown through its follow-through (`thrownShown`), and the
+    // incoming rig's draw starts at its end (`throwClipOf`, `drawFrame`).
+    events.throwClipOf = this.throwClipOf
+    const throwing = thrownShown(events.weaponSwitches, events.frame, events.fps, this.throwClipOf)
+    if (throwing) weaponKey = throwing.key
     const rig = weaponKey && this.rigFor(weaponKey)
     if (!rig) {
       if (weaponKey) this.maybeRefreshIndex()
@@ -657,6 +667,13 @@ export class FirstPersonArms3d {
     this.showGadget(entry, events, camo)
     if (this.gadgetDebug) this.gadgetDebug.cameraLayers = camera.layers.mask
     const pose = firstPersonPose(entry.rig, events, this.pose)
+    // The thrown object has left the hand from its release on (wind-up before it, regrab draw after).
+    const thrown = throwPhase(clipOfRig(entry.rig, 'throw_weapon'), events.weaponSwitches, events.frame, events.fps)
+    const released = !!thrown?.released
+    if (released || entry.heldHidden) {
+      for (const o of entry.held) o.visible = !released
+      entry.heldHidden = released
+    }
     for (let i = 0; i < entry.actionList.length; i++) entry.actionList[i].weight = 0
     const idle = entry.actions.get(entry.clip.name)!
     const base = pose.base && entry.actions.get(pose.base.name)
@@ -1500,6 +1517,15 @@ export class FirstPersonArms3d {
           actions.set(meta.name, action)
         }
         const actionList = [...actions.values()]
+        // The object in hand's own meshes: every rig mesh with no arm material (the classing the muzzle
+        // reads too), taken before shells, lenses, charms, sights and gadgets hang on it. A thrown flag
+        // hides them from its release (`show`).
+        const held: THREE.Object3D[] = []
+        gltf.scene.traverse((o) => {
+          if (!(o instanceof THREE.Mesh)) return
+          const ms = Array.isArray(o.material) ? o.material : [o.material]
+          if (ms.length > 0 && ms.every((m) => !isArmMaterial(this.paint.sourceMaterial(m)))) held.push(o)
+        })
         gltf.scene.visible = false
         // The rig (and everything hung on it) draws with the game's first-person depth squish (`fpDepth3d`).
         gltf.scene.userData[FP_SQUISH_MARK] = true
@@ -1512,7 +1538,7 @@ export class FirstPersonArms3d {
         this.healthShells.set(gltf.scene, makeHealthShell(gltf.scene, (m) => !Array.isArray(m.material) && isArmMaterial(this.paint.sourceMaterial(m.material))))
         // The S7 Sniper's hip scope lens (scopeLens3d), in the rig before the warm-up; none on other weapons.
         gltf.scene.userData.scopeLensOverlays = buildScopeLens(gltf.scene)
-        const entry: NonNullable<Entry> = { root: gltf.scene, mixer, clip, rig, actions, actionList, materials: [], pivot: recoilPivot(rig.idleWeapon), leftHand: gltf.scene.getObjectByName('b_l_hand') ?? null, counters: findCounterQuads(gltf.scene), parts: new Map() }
+        const entry: NonNullable<Entry> = { root: gltf.scene, mixer, clip, rig, actions, actionList, materials: [], pivot: recoilPivot(rig.idleWeapon), leftHand: gltf.scene.getObjectByName('b_l_hand') ?? null, counters: findCounterQuads(gltf.scene), parts: new Map(), held }
         // The weapon muzzle, once, at the idle pose: the rig is at rest, its resting position.
         this.measureMuzzle(entry)
         // What each weapon's sight puts on it, hidden on its bone until that weapon shows (after the

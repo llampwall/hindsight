@@ -1,18 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
-import { isAliveAt } from '@/lib/replay/replayLogic'
 import type { HeldWeapon3d } from './heldWeapon3d'
 import { filmPosture } from './posturesFilm3d'
 import { weaponModelKey } from './weaponModels3d'
 import type { WeaponSwitch } from './firstPersonActions3d'
+import { flagCarryEnds } from './flagThrows3d'
 
 export interface SprintInterval { t0: number; t1: number }
-
-/**
- * A carry that ends in a drop is a throw when the carrier still lives this many frames (about half a
- * second at the films' 33 ms) after it: a carrier killed with the flag drops it as their life ends.
- */
-const ALIVE_AFTER_THROW = 15
 
 export function prepareFirstPersonEvents(doc: ReplayDocumentReady, held: (slot: number, frame: number) => HeldWeapon3d | null) {
   const grenades = new Map<number, number[]>()
@@ -43,22 +37,13 @@ export function prepareFirstPersonEvents(doc: ReplayDocumentReady, held: (slot: 
   // A flag carry puts the flag in hand from its span's start (`handObject` dates the carry by the
   // flag spans, its pickup event can trail them by a few frames): that start is a candidate too,
   // so the take is a weapon change and the flag's first-person draw plays from it.
-  const slotsOf = new Map<string, number[]>()
-  for (const t of doc.tracks ?? []) if (t.xuid) slotsOf.set(t.xuid, [...(slotsOf.get(t.xuid) ?? []), t.slot])
   // The carry's end is a candidate too: the frame after the last carried one is where the flag
-  // leaves the hand. A carry that ends in a drop (the next span is `dropped`) with the carrier
-  // still alive is a throw (a juggle or a pass): `flagThrows` keeps the frame for each slot.
+  // leaves the hand. A throw (`flagThrows3d`, the rule the third-person body reads too) marks its change.
   const flagThrows = new Map<number, Set<number>>()
-  for (const f of doc.flagCarries ?? []) for (const [k, sp] of f.spans.entries()) {
-    if (!sp.xuid || (sp.state !== 'carried' && sp.state !== 'carried_open')) continue
-    const drop = sp.t1 + 1
-    const thrown = f.spans[k + 1]?.state === 'dropped'
-    for (const slot of slotsOf.get(sp.xuid) ?? []) {
-      candidate(slot, sp.t0)
-      candidate(slot, drop)
-      const alive = (doc.tracks ?? []).some((t) => t.slot === slot && t.xuid === sp.xuid && isAliveAt(t, drop + ALIVE_AFTER_THROW))
-      if (thrown && alive) flagThrows.set(slot, (flagThrows.get(slot) ?? new Set()).add(drop))
-    }
+  for (const [slot, ends] of flagCarryEnds(doc)) for (const end of ends) {
+    candidate(slot, end.t0)
+    candidate(slot, end.drop)
+    if (end.thrown) flagThrows.set(slot, (flagThrows.get(slot) ?? new Set()).add(end.drop))
   }
   for (const [slot, times] of candidates) {
     const list: WeaponSwitch[] = []
