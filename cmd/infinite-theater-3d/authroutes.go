@@ -54,6 +54,7 @@ type authSession struct {
 	code    string
 	expires time.Time
 	gamer   string
+	xuid    string // the signed-in account's xuid, next to gamer ("" when not known)
 	err     string
 }
 
@@ -181,6 +182,7 @@ func (h serverHandlers) runLoginFlow() {
 		s.cancel = nil
 		s.flow = nil
 		s.gamer = identity.Gamertag
+		s.xuid = identity.XUID
 		s.mu.Unlock()
 		return
 	}
@@ -235,15 +237,25 @@ func (h serverHandlers) authStateRoute(w http.ResponseWriter, r *http.Request) {
 // storedAuthState renders the stored credentials (no session in flight): signed_in with
 // the gamertag when valid tokens are on disk, signed_out otherwise.
 func storedAuthState(dir string) map[string]any {
-	raw, err := haloauth.Load(dir)
-	if err != nil {
-		return map[string]any{"state": "signed_out", "signedIn": false}
-	}
-	var c haloauth.Credentials
-	if json.Unmarshal(raw, &c) != nil || c.Refresh == "" {
+	c, ok := storedAuthCredentials(dir)
+	if !ok {
 		return map[string]any{"state": "signed_out", "signedIn": false}
 	}
 	return map[string]any{"state": "signed_in", "gamertag": c.Gamertag, "signedIn": true}
+}
+
+// storedAuthCredentials reads the stored credentials; ok is false when none are valid (no
+// refresh token). Callers use only the identity fields; nothing here is logged.
+func storedAuthCredentials(dir string) (haloauth.Credentials, bool) {
+	raw, err := haloauth.Load(dir)
+	if err != nil {
+		return haloauth.Credentials{}, false
+	}
+	var c haloauth.Credentials
+	if json.Unmarshal(raw, &c) != nil || c.Refresh == "" {
+		return haloauth.Credentials{}, false
+	}
+	return c, true
 }
 
 // authLogoutRoute cancels a pending login and removes the stored tokens, then answers the
@@ -260,6 +272,7 @@ func (h serverHandlers) authLogoutRoute(w http.ResponseWriter, r *http.Request) 
 	s := h.auth
 	s.mu.Lock()
 	s.gamer = ""
+	s.xuid = ""
 	s.err = ""
 	if s.wait != nil {
 		s.cancel()

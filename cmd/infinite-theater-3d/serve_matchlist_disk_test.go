@@ -22,7 +22,7 @@ func TestMatchesListCacheOnDisk(t *testing.T) {
 	ms := []store.Match{{MatchID: "abc"}}
 	path := filepath.Join(root.Dir(), "cache", "matchlist.json")
 	first := newMatchlistCacheAt(path)
-	if e := first.entry(root, "abc", "", 1000); e == nil || e.PlaylistName != "Firefight: Slayer" {
+	if e := first.entry(root, "abc", matchlistAccount{}, 1000); e == nil || e.PlaylistName != "Firefight: Slayer" {
 		t.Fatalf("first derive: %+v", e)
 	}
 	first.save(ms)
@@ -34,16 +34,16 @@ func TestMatchesListCacheOnDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	restarted := newMatchlistCacheAt(path)
-	if e := restarted.entry(root, "abc", "", 1000); e == nil || e.PlaylistName != "Firefight: Slayer" {
+	if e := restarted.entry(root, "abc", matchlistAccount{}, 1000); e == nil || e.PlaylistName != "Firefight: Slayer" {
 		t.Fatalf("restart at the same key re-read the context files: %+v", e)
 	}
-	if e := restarted.entry(root, "abc", "", 1001); e == nil || e.PlaylistName != "" {
+	if e := restarted.entry(root, "abc", matchlistAccount{}, 1001); e == nil || e.PlaylistName != "" {
 		t.Fatalf("a new key kept the cached fields: %+v", e)
 	}
 	// An account change on an entry read back from disk (no payload kept) derives it again
 	// rather than answering another account's outcome.
 	restarted2 := newMatchlistCacheAt(path)
-	if e := restarted2.entry(root, "abc", "SomeoneElse", 1000); e == nil || e.accountName != "SomeoneElse" {
+	if e := restarted2.entry(root, "abc", matchlistAccount{Name: "SomeoneElse"}, 1000); e == nil || e.accountName != "SomeoneElse" {
 		t.Fatalf("account change: %+v", e)
 	}
 }
