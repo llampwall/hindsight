@@ -212,8 +212,18 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
                                                       and for a player: who is dead at that time (it names when
                                                       he died and respawns and the death spot); --dead-ok
                                                       frames his drawn body (corpseAt) on purpose, or his
-                                                      death spot on a page without corpseAt; a framed: line says which
-  node tools/theater.mjs look --places                the open match's callouts (the names place: takes)
+                                                      death spot on a page without corpseAt; a framed: line says which.
+                                                      A subject with no facing of its own (point:, points:,
+                                                      place:, capture:, a flag): --from names world axes, four
+                                                      poses 90 deg apart: front = camera on the game +x side,
+                                                      side = +y, behind = -x, above = high on -y; --dist <u> is
+                                                      tried first and kept when its sight is clear (the size
+                                                      band is then not judged, a size: line says so), unless it
+                                                      is inside the subject; when either is not kept, one
+                                                      overridden: line says what was used and why. A subject
+                                                      with a facing (a player, a weapon pad with a placement
+                                                      forward) is searched as before
+  node tools/theater.mjs look --places               the open match's callouts (the names place: takes)
   node tools/theater.mjs look --objects               the placed objects the page offers (__it3dPlayer.lookObjects):
                                                       object:<kind>#<n> as look takes it, place, facing and what
                                                       a weapon pad holds; exit 7 when none, 6 on an older build

@@ -38,7 +38,7 @@ import { INTRO_BLACK_CLASS, SKIP_INTRO_CLASS } from './introChrome'
 import { usePlaybackLoop } from './usePlaybackLoop'
 import { cameraScriptHost, scriptPlayback, setScriptPlaybackTime, stopScript } from '../features/match-replay/scene3d/cameraScriptStore'
 import { GOTO_DEFAULT_DIST, gotoFramePose } from '../features/match-replay/scene3d/replayCamera3d'
-import { headingOf, lookBodyAim, lookBodyPoints, LOOK_DETONATION_EXTENT, LOOK_DETONATION_LEAD_S, LOOK_SAFE_DEFAULT, LOOK_SHOT_LEAD_S, lookObjectsOf, runLook, settleFrames, type LookResolved, type LookVec3 } from '../features/match-replay/scene3d/cameraLook3d'
+import { headingOf, isSizeReason, lookBodyAim, lookBodyPoints, LOOK_DETONATION_EXTENT, LOOK_DETONATION_LEAD_S, LOOK_SAFE_DEFAULT, LOOK_SHOT_LEAD_S, lookObjectsOf, runLook, settleFrames, type LookResolved, type LookVec3 } from '../features/match-replay/scene3d/cameraLook3d'
 import { cutHeight, handVerdict, unprovenWhy, type LookProof } from '../features/match-replay/scene3d/lookPose3d'
 import { followUp, lensReason, lookObjectRows, lookPathFrames, lookPlateAnchor, otherBodies, pathOf, twoShotOf, type LookToolSubject } from '../features/match-replay/scene3d/lookSubjects3d'
 import { povReadOf } from './povRead'
@@ -751,7 +751,9 @@ export function ReplayViewer({ matchId, doc, onBack, held = false, onLoadState, 
             safe, ...(clearOf.length > 0 ? { clearOf } : {}), ...(r.extent !== undefined ? { minExtent: r.extent } : {}),
           }))
           const lensWhy = lensReason(used, shownView.vfov)
-          const reasons = [...v.reasons, ...more.reasons.filter((x) => !v.reasons.includes(x)), ...(lensWhy ? [lensWhy] : [])]
+          // An asked distance the look kept (`v.unsized`, `lookAsked`): the size band is not judged here either.
+          const moreReasons = v.unsized ? more.reasons.filter((x) => !isSizeReason(x)) : more.reasons
+          const reasons = [...v.reasons, ...moreReasons.filter((x) => !v.reasons.includes(x)), ...(lensWhy ? [lensWhy] : [])]
           return { ...v, ok: reasons.length === 0, reasons, ...(more.points.length > 0 ? { detail: more.points } : {}) }
         }
         let v: Awaited<ReturnType<NonNullable<typeof window.__it3dPlayer>['look']>> = await judged()

@@ -5,6 +5,7 @@ import {
   chooseLook, fitReasons, flightSamples, headingOf, LOOK_DIST_STEPS, LOOK_FLIGHT_RULE, LOOK_MIN_DIST, LOOK_MIN_EXTENT, lookCandidates, lookDistance, lookObjectsOf,
   probeReasons, runLook, screenVerdict, sightPasses, subjectFrame, surfaceClear,
   LOOK_DETONATION_EXTENT, LOOK_MAX_FRACTION, LOOK_SHELL_DIRS, lookFraction, poseFit, projectPose, shellInside,
+  LOOK_HEADINGLESS_AXIS_DEG, lookAsked, lookAtAsked, lookOverride,
   type LookProbe, type LookVec3,
 } from './cameraLook3d'
 
@@ -208,6 +209,85 @@ describe('cameraLook3d', () => {
     expect(o[0].heading).toBeCloseTo(-90)
     const first = lookCandidates([1, 2, 3], 2, 'front', o[0].heading, null)[0]
     expect(first[1]).toBeLessThan(2) // on the -y side, the rack's front
+  })
+
+  describe('a subject with no facing: --from and --dist', () => {
+    const az = (c: LookVec3, o: LookVec3 = [0, 0, 0]) => (Math.atan2(c[1] - o[1], c[0] - o[0]) * 180) / Math.PI
+    const deps = (resolve: () => { points: LookVec3[]; heading: number | null; aim?: LookVec3 }, probe: (cam: LookVec3) => LookProbe = () => clear) => ({
+      probe, resolve,
+      project: (points: readonly LookVec3[]) => ({ points: points.map(() => ({ x: 500, y: 500, inFrustum: true })), width: 1000, height: 1000, vfov: 60, aspect: 1 }),
+      currentCamera: () => [0, -10, 3] as LookVec3, seekPaused: () => {}, pose: () => {}, settle: async () => {},
+    })
+    const dist = (c: LookVec3, o: LookVec3 = [0, 0, 0]) => Math.hypot(c[0] - o[0], c[1] - o[1], c[2] - o[2])
+
+    it('gives four poses 90 degrees apart on the world axes, whatever side the camera is on', () => {
+      const words = ['front', 'side', 'behind', 'above'] as const
+      const firsts = words.map((w) => lookCandidates([0, 0, 0], 2, w, null, [0, -10, 3])[0])
+      expect(firsts.map((c) => Math.round(az(c)))).toEqual([LOOK_HEADINGLESS_AXIS_DEG.front, LOOK_HEADINGLESS_AXIS_DEG.side, LOOK_HEADINGLESS_AXIS_DEG.behind, LOOK_HEADINGLESS_AXIS_DEG.above])
+      expect(firsts.map((c) => Math.round(az(c)))).toEqual([0, 90, 180, -90])
+      // The camera's own side no longer decides: another current camera, the same four.
+      expect(words.map((w) => lookCandidates([0, 0, 0], 2, w, null, [7, 7, 1])[0])).toEqual(firsts)
+      expect(firsts[3][2]).toBeGreaterThan(firsts[0][2]) // above is high
+    })
+
+    it('a look from each word lands on its own side', async () => {
+      const got: number[] = []
+      for (const from of ['front', 'side', 'behind', 'above'] as const) {
+        const v = await runLook(deps(() => ({ points: [[0, 0, 0]], heading: null })), 1, { from, stable: true })
+        if ('error' in v) throw new Error(v.error)
+        got.push(Math.round(az(v.camera.position)))
+        expect(v.overridden).toBeUndefined()
+      }
+      expect(got).toEqual([0, 90, 180, -90])
+    })
+
+    it('honors an asked distance even where the subject is small, and says nothing', async () => {
+      const v = await runLook(deps(() => ({ points: [[0, 0, 0]], heading: null })), 1, { dist: 6, from: 'front', stable: true })
+      if ('error' in v) throw new Error(v.error)
+      expect(dist(v.camera.position)).toBeCloseTo(6)
+      expect(Math.round(az(v.camera.position))).toBe(0)
+      expect(v.unsized).toBe(true)
+      expect(v.ok).toBe(true) // 0.35 u at 6 u is under 15% of the view: the band is not judged for an asked distance
+      expect(v.overridden).toBeUndefined()
+    })
+
+    it('overrides an asked distance with no clear sight, or one inside the subject, in one line', async () => {
+      const blockedFar = (cam: LookVec3) => (dist(cam) > 5 ? { ...clear, blocked: [3] } : clear)
+      const v = await runLook(deps(() => ({ points: [[0, 0, 0]], heading: null }), blockedFar), 1, { dist: 6, stable: true })
+      if ('error' in v) throw new Error(v.error)
+      expect(dist(v.camera.position)).toBeLessThan(5)
+      expect(v.unsized).toBeUndefined()
+      expect(v.overridden).toMatch(/^--dist 6 u had no pose that passed \(sight to 1 of 1 subject point\(s\) blocked\): used \d+\.\d\d u$/)
+      const inside = await runLook(deps(() => ({ points: [[0, 0, 0]], heading: null })), 1, { dist: 0.2, stable: true })
+      if ('error' in inside) throw new Error(inside.error)
+      expect(inside.overridden).toMatch(/^--dist 0\.2 u would put the camera inside the subject \(its extent is 0\.35 u\): used /)
+    })
+
+    it('names the override condition: only what was asked and not kept', () => {
+      const asked = lookAsked(null, LOOK_MIN_EXTENT, { dist: 3, from: 'side' })
+      expect(asked).toEqual({ dist: 3, insideWhy: null, axis: 90 })
+      const kept: LookVec3 = [0, 3, 0]
+      expect(lookAtAsked(asked, kept, [0, 0, 0])).toEqual({ dist: true, side: true })
+      expect(lookOverride({ dist: 3, from: 'side' }, asked, kept, [0, 0, 0], null, null)).toBeNull()
+      expect(lookOverride({ dist: 3, from: 'side' }, asked, [0, 2, 0], [0, 0, 0], 'x', null)).toMatch(/^--dist 3 u had no pose that passed \(x\): used 2\.00 u$/)
+      expect(lookOverride({ dist: 3, from: 'side' }, asked, [3, 0, 0], [0, 0, 0], null, 'y')).toMatch(/^--from side .* \(y\): used 0 deg$/)
+      expect(lookOverride({}, lookAsked(null, LOOK_MIN_EXTENT, {}), [3, 0, 0], [0, 0, 0], null, null)).toBeNull()
+      expect(lookAsked(null, 1, { dist: 0.5 }).insideWhy).toMatch(/inside the subject/)
+      expect(lookAsked(null, LOOK_MIN_EXTENT, { dist: 0.5 }).insideWhy).toMatch(/nearest a look stands/)
+    })
+
+    it('leaves a subject with a facing (a player) as it was: --dist the ladder middle, the fill order', async () => {
+      expect(lookAsked(0, LOOK_MIN_EXTENT, { dist: 6, from: 'front' })).toEqual({ dist: null, insideWhy: null, axis: null })
+      const body = () => ({ points: [[0, 0, 0], [0, 0, 0.69]] as LookVec3[], heading: 0 })
+      const v = await runLook(deps(body), 1, { dist: 6, stable: true })
+      if ('error' in v) throw new Error(v.error)
+      // The ladder around 6 u (6, 4.5, 8.1, 3, 10.5, 2.1, 15): the rung nearest half the view wins, 2.1 u.
+      expect(dist(v.camera.position, [0, 0, 0.345])).toBeCloseTo(2.1)
+      expect(v.unsized).toBeUndefined()
+      expect(v.overridden).toBeUndefined()
+      // The side of the heading, as before (heading 0: +90 first).
+      expect(Math.round(az(v.camera.position))).toBe(90)
+    })
   })
 
   it('frames a detonation for its blast extent', async () => {

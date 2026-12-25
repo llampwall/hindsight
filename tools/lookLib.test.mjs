@@ -205,6 +205,19 @@ test('verdictLines prints the verdict and its reasons', () => {
   assert.match(lines.at(-1), /reason: too small/)
 })
 
+test('verdictLines prints one overridden: line and the size: line of a kept --dist, none when absent', () => {
+  const base = {
+    ok: true, at: 1, tried: 1, camera: { position: [0, 0, 0], target: [1, 1, 1] },
+    subject: { points: [[1, 1, 1]], extent: 0.35 },
+    screen: { bbox: { x: 1, y: 2, w: 3, h: 4 }, fraction: 0.1, inFrustum: true },
+    sight: { clear: true }, reasons: [],
+  }
+  assert.equal(verdictLines(base).filter((l) => /^(overridden|size): /.test(l)).length, 0)
+  const over = verdictLines({ ...base, overridden: '--dist 6 u had no pose that passed (sight blocked): used 2.10 u' })
+  assert.deepEqual(over.filter((l) => /^overridden: /.test(l)), ['overridden: --dist 6 u had no pose that passed (sight blocked): used 2.10 u'])
+  assert.equal(verdictLines({ ...base, unsized: true }).filter((l) => /^size: not judged/.test(l)).length, 1)
+})
+
 test('subjectKindsLacking: an older build (no list) resolves the first kinds only, and a listed build what it lists', () => {
   assert.deepEqual(subjectKindsLacking({ player: 'x' }, null), [])
   assert.deepEqual(subjectKindsLacking({ all: [{ player: 'x' }, { point: [0, 0, 0] }] }, null), [])

@@ -364,6 +364,9 @@ export function verdictLines(v) {
   if (typeof v.cutAbove === 'number') lines.push(`cut: map above z = ${v.cutAbove.toFixed(2)} hidden, for this look and its picture only (no clear pose from above with it)`)
   // A dead player's look (--dead-ok): his drawn body (corpseAt) or, without one, his death spot.
   if (v.note) lines.push(`framed: ${v.note}`)
+  // A subject with no facing: what the look used instead of an asked --dist or --from, and why (one line).
+  if (v.overridden) lines.push(`overridden: ${v.overridden}`)
+  if (v.unsized) lines.push('size: not judged (the asked --dist was kept; the subject is the size it is there)')
   for (const r of v.reasons) lines.push(`  reason: ${r}`)
   return lines
 }

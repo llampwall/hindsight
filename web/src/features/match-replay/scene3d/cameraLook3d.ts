@@ -113,6 +113,12 @@ export interface LookVerdict {
   reasons: string[]
   /** Per subject point, why its sight fails (`pointReasons` of `poseVerdictDetail`), when a caller judged the pose with it. */
   detail?: string[]
+  /** What the look used instead of an asked `--dist` or `--from` and why (`lookOverride`), one line; absent when it kept them. */
+  overridden?: string
+  /** The asked distance was kept (`lookAsked`): the size band was not judged, the subject is the size it is there. */
+  unsized?: true
+  /** What was framed, when the subject's own state says more (a flag: on its stand, carried, on the ground). */
+  note?: string
 }
 
 /** A resolved subject: the points framed, the heading, and for a shot its flight (sighted along samples, `flightSamples`). */
@@ -205,6 +211,16 @@ const AZIMUTHS_DEG: Record<LookFrom | 'keep', number[]> = {
   keep: [0, 45, -45, 90, -90, 135, -135, 180],
 }
 
+/**
+ * A subject with no facing of its own (a point, an objective zone, a flag): the named sides are
+ * world axes, so the four words give four poses 90 degrees apart around it: `front` from game +x,
+ * `side` from game +y, `behind` from game -x, `above` from high on game -y (its elevations, not the
+ * level ones). Azimuth of the camera seen from the subject, game degrees.
+ */
+export const LOOK_HEADINGLESS_AXIS_DEG: Record<LookFrom, number> = { front: 0, side: 90, behind: 180, above: -90 }
+/** The azimuth offsets (deg) from each LOOK_HEADINGLESS_AXIS_DEG axis, in preference order: the asked axis, then its neighbors. */
+const HEADINGLESS_OFFSETS_DEG = [0, 45, -45, 90, -90, 135, -135, 180]
+
 /** subjectFrame: the points' center (bounding box middle) and extent (the farthest point from it, at least LOOK_MIN_EXTENT). */
 export function subjectFrame(points: readonly LookVec3[], minExtent = LOOK_MIN_EXTENT): { center: LookVec3; extent: number } {
   if (points.length === 0) return { center: [0, 0, 0], extent: minExtent }
@@ -231,7 +247,8 @@ export function lookDistance(extent: number, vfovDeg: number, aspect: number): n
 /**
  * lookCandidates: the camera places to try, in preference order (GAME coordinates): an explicit
  * `from` point first, then the elevations x azimuth offsets around `headingDeg` (the subject's
- * facing; null keeps the side the camera is on, `currentCamera`) x LOOK_DIST_STEPS. With `line`
+ * facing; null keeps the side the camera is on, `currentCamera`, unless `from` names a side: then
+ * that side's world axis, LOOK_HEADINGLESS_AXIS_DEG) x LOOK_DIST_STEPS. With `line`
  * (a shot's flight direction), each distance's poses go side views first: by how square the view
  * is to the line (`|cos|` in 0.1 steps), the preference order kept among equals.
  */
@@ -242,8 +259,13 @@ export function lookCandidates(center: LookVec3, dist: number, from: LookFrom | 
   let base = headingDeg
   // `azimuths` (offsets from the heading, in preference order) replace the named order: a caller's preferred side of a line.
   let order: readonly number[] = azimuths ?? AZIMUTHS_DEG[named ?? 'side']
-  if (base === null) {
-    order = azimuths ?? (named && named !== 'side' ? AZIMUTHS_DEG[named] : AZIMUTHS_DEG.keep)
+  if (base === null && named && !azimuths) {
+    // No facing, a side named: that side's world axis (front +x, side +y, behind -x, above -y), so
+    // each word is its own pose; the camera's current side would make front and side one pose.
+    order = HEADINGLESS_OFFSETS_DEG
+    base = LOOK_HEADINGLESS_AXIS_DEG[named]
+  } else if (base === null) {
+    order = azimuths ?? AZIMUTHS_DEG.keep
     base = currentCamera && Math.hypot(currentCamera[0] - center[0], currentCamera[1] - center[1]) > 1e-6
       ? (Math.atan2(currentCamera[1] - center[1], currentCamera[0] - center[0]) * 180) / Math.PI
       : 0
@@ -338,6 +360,67 @@ export function fitReasons(fraction: number, offScreen: number, count: number, o
 }
 
 const pct = (v: number) => `${Math.round(v * 100)}%`
+
+/** isSizeReason: whether a fit reason is the size band's (`fitReasons`, `groupFitReasons`: "fills N% of the view"), not a point off screen or outside the safe frame. */
+export function isSizeReason(reason: string): boolean {
+  return /fills [\d.]+% of the view along its tighter axis/.test(reason)
+}
+
+/**
+ * What a look's `--dist` and `--from` ask of a subject with no facing of its own (`lookAsked`):
+ * `dist`, the distance kept (tried first, its size band not judged), null when none was asked or
+ * it is refused; `insideWhy`, why an asked distance is refused; `axis`, the asked side's world
+ * azimuth (LOOK_HEADINGLESS_AXIS_DEG), tried first.
+ */
+export interface LookAsked { dist: number | null; insideWhy: string | null; axis: number | null }
+
+/**
+ * lookAsked: the asked framing a look honors (`LookAsked`). Only a subject with no facing
+ * (`heading` null): a subject with one (a player) is searched as it always was, `--dist` the
+ * middle of its distance ladder. An asked distance under the subject's extent, or under
+ * LOOK_MIN_DIST, would put the camera inside it and is refused.
+ */
+export function lookAsked(heading: number | null, extent: number, opts: Pick<LookOpts, 'dist' | 'from' | 'azimuths'>): LookAsked {
+  if (heading !== null) return { dist: null, insideWhy: null, axis: null }
+  const axis = typeof opts.from === 'string' && !opts.azimuths ? LOOK_HEADINGLESS_AXIS_DEG[opts.from] : null
+  const d = opts.dist
+  if (d === undefined || !Number.isFinite(d)) return { dist: null, insideWhy: null, axis }
+  if (d < extent) return { dist: null, insideWhy: `would put the camera inside the subject (its extent is ${extent.toFixed(2)} u)`, axis }
+  if (d < LOOK_MIN_DIST) return { dist: null, insideWhy: `is under the nearest a look stands (${LOOK_MIN_DIST} u)`, axis }
+  return { dist: d, insideWhy: null, axis }
+}
+
+/** azimuthDiff: the angle between two azimuths (deg), 0 to 180. */
+const azimuthDiff = (a: number, b: number) => Math.abs((((a - b) % 360) + 540) % 360 - 180)
+
+/** lookAtAsked: whether a camera stands at the asked distance and on the asked side (`LookAsked`) of `center`; each false when not asked. */
+export function lookAtAsked(asked: LookAsked, cam: LookVec3, center: LookVec3): { dist: boolean; side: boolean } {
+  const d = Math.hypot(cam[0] - center[0], cam[1] - center[1], cam[2] - center[2])
+  const az = headingOf(center, cam)
+  return {
+    dist: asked.dist !== null && Math.abs(d - asked.dist) <= 1e-6 * Math.max(1, asked.dist),
+    side: asked.axis !== null && az !== null && azimuthDiff(az, asked.axis) < 1e-6,
+  }
+}
+
+/**
+ * lookOverride: the one line a look prints when it did not keep what was asked of a subject with
+ * no facing (`lookAsked`): the distance it used instead of the asked `--dist` and why (inside the
+ * subject, or `distWhy`: the first refusal at that distance), the side it used instead of the
+ * asked `--from` and why (`sideWhy`). Null when the pose is the asked one, or nothing was asked.
+ */
+export function lookOverride(ask: { dist?: number; from?: LookFrom | LookVec3 }, asked: LookAsked, cam: LookVec3, center: LookVec3, distWhy: string | null, sideWhy: string | null): string | null {
+  const at = lookAtAsked(asked, cam, center)
+  const used = Math.hypot(cam[0] - center[0], cam[1] - center[1], cam[2] - center[2])
+  const parts: string[] = []
+  if (ask.dist !== undefined && asked.insideWhy) parts.push(`--dist ${ask.dist} u ${asked.insideWhy}: used ${used.toFixed(2)} u`)
+  else if (asked.dist !== null && !at.dist) parts.push(`--dist ${asked.dist} u had no pose that passed (${distWhy ?? 'none fit the frame'}): used ${used.toFixed(2)} u`)
+  if (asked.axis !== null && typeof ask.from === 'string' && !at.side) {
+    const az = headingOf(center, cam)
+    parts.push(`--from ${ask.from} (the camera at ${asked.axis} deg, a subject with no facing) had no pose that passed (${sideWhy ?? 'none fit the frame'}): used ${az === null ? 'straight above' : `${az.toFixed(0)} deg`}`)
+  }
+  return parts.length > 0 ? parts.join('; ') : null
+}
 
 /** outsideSafe: how many in-frustum points land outside `safe` (normalized: x / width, y / height); 0 without one. Off-screen points are counted as off screen, not here. */
 export function outsideSafe(points: readonly LookScreenPoint[], width: number, height: number, safe?: LookSafe): number {
@@ -525,6 +608,10 @@ export interface PoseSearchInput<T extends LookPose = LookPose> {
   probe?: (pose: T) => LookProbe
   rule?: LookSightRule
   fallback?: boolean
+  /** A tier per pose, lower first, ahead of the size order (`order`): a look's asked distance and side (`lookAsked`) are tried before the rest. Absent: one tier. */
+  tier?: (pose: T, orbit: number) => number
+  /** Poses whose size band is not judged (`isSizeReason`): an asked distance is kept whatever size the subject has there. */
+  unsized?: (pose: T) => boolean
 }
 
 /** One candidate as the search judged it; `vfov`: the lens it was judged in, when a ladder or the pose named one (absent: the search's `view`). */
@@ -563,9 +650,11 @@ export function searchPose<T extends LookPose = LookPose>(input: PoseSearchInput
     // The fit in the candidate's own lens (its `vfov`), else the search's view.
     const view = p.vfov !== undefined ? { ...input.view, vfov: p.vfov } : input.view
     const all = poseFit(p.cam, p.aim, p.subjects.flat(), input.minExtent ?? LOOK_MIN_EXTENT, view, input.safe)
-    return { ...all, reasons: poseVerdict(p.cam, p.aim, p.subjects, view, undefined, opts) }
+    const reasons = poseVerdict(p.cam, p.aim, p.subjects, view, undefined, opts)
+    return { ...all, reasons: input.unsized?.(p) ? reasons.filter((x) => !isSizeReason(x)) : reasons }
   }
-  const r = searchLoop(laddered, fit, input.order ?? 'fill', (input.checks ?? []).map((ch) => (c: C) => ch(c.pose)), input.probe ? (c) => input.probe!(c.pose) : undefined, input.rule, input.fallback ?? false)
+  const tier = input.tier ? (c: C) => input.tier!(c.pose, c.orbit) : undefined
+  const r = searchLoop(laddered, fit, input.order ?? 'fill', (input.checks ?? []).map((ch) => (c: C) => ch(c.pose)), input.probe ? (c) => input.probe!(c.pose) : undefined, input.rule, input.fallback ?? false, tier)
   const pick = (x: (typeof r)['refused'][number]): PoseSearchPick<T> => ({ pose: x.pose.pose, orbit: x.pose.orbit, index: x.index, ...(x.pose.pose.vfov !== undefined ? { vfov: x.pose.pose.vfov } : {}), ...(x.fit ? { fit: x.fit } : {}), ...(x.probe ? { probe: x.probe } : {}), reasons: x.reasons })
   return { pose: r.pose ? pick(r.pose) : null, best: r.best ? pick(r.best) : null, refused: r.refused.map(pick), tried: r.tried }
 }
@@ -585,6 +674,7 @@ function searchLoop<C extends { cam: LookVec3; pinned: boolean }>(
   probe: ((c: C) => LookProbe) | undefined,
   rule: LookSightRule | undefined,
   fallback: boolean,
+  tier?: (c: C) => number,
 ): { pose: Judged<C> | null; best: Judged<C> | null; refused: Judged<C>[]; tried: number } {
   const fits = cands.map((c) => (fit ? fit(c) : undefined))
   const idx = cands.map((_c, i) => i)
@@ -592,10 +682,14 @@ function searchLoop<C extends { cam: LookVec3; pinned: boolean }>(
   const rest = idx.filter((i) => !cands[i].pinned)
   const fitting = rest.filter((i) => !fits[i] || fits[i]!.reasons.length === 0)
   const misfit = rest.filter((i) => fits[i] && fits[i]!.reasons.length > 0)
+  // The tier first (an asked distance and side), then the order's own key; stable among equals.
+  const tierOf = tier ? cands.map((c) => tier(c)) : null
+  const byTier = (a: number, b: number) => (tierOf ? tierOf[a] - tierOf[b] : 0)
   if (order === 'fill') {
     const near = (i: number) => (fits[i] ? Math.round(Math.abs(fits[i]!.fraction - LOOK_FILL) / 0.05) : 0)
-    fitting.sort((a, b) => near(a) - near(b)) // stable
-  }
+    fitting.sort((a, b) => byTier(a, b) || near(a) - near(b)) // stable
+  } else if (tierOf) fitting.sort(byTier)
+  if (tierOf) misfit.sort(byTier)
   const refused: Judged<C>[] = []
   let best: Judged<C> | null = null
   let tried = 0
@@ -712,7 +806,13 @@ export async function runLook(deps: LookDeps, at: number, opts: LookOpts): Promi
     const sight = flight ? flightSamples(flight.from, flight.to) : points
     const rule = flight ? LOOK_FLIGHT_RULE : undefined
     // A ladder's distance band is read from its first lens (the candidates' places are the same at every lens).
-    const dist = opts.dist ?? lookDistance(extent, ladder ? ladder[0] : view.vfov, view.aspect)
+    const auto = () => lookDistance(extent, ladder ? ladder[0] : view.vfov, view.aspect)
+    // A subject with no facing keeps an asked distance and side (`lookAsked`): tried first, the
+    // asked distance whatever size the subject has there. One with a facing: as it always was.
+    const asked = lookAsked(subject.heading, extent, opts)
+    const dist = asked.dist ?? (asked.insideWhy !== null ? auto() : opts.dist ?? auto())
+    const askedAny = asked.dist !== null || asked.axis !== null
+    const atAsked = (cam: LookVec3) => lookAtAsked(asked, cam, center)
     const line: LookVec3 | undefined = flight ? [flight.to[0] - flight.from[0], flight.to[1] - flight.from[1], flight.to[2] - flight.from[2]] : undefined
     // THE pose search (`searchPose`), a director's too: a two-shot (`groups`) is fitted by the
     // one verdict per subject (`poseVerdict`), the size order goes by all of them.
@@ -729,10 +829,18 @@ export async function runLook(deps: LookDeps, at: number, opts: LookOpts): Promi
       },
       ...(rule ? { rule } : {}),
       fallback: true,
+      ...(askedAny ? {
+        tier: ({ cam }: LookPose) => { const a = atAsked(cam); return (a.dist ? 0 : 2) + (a.side ? 0 : 1) },
+        unsized: ({ cam }: LookPose) => atAsked(cam).dist,
+      } : {}),
     })
     const pick = found.pose ?? found.best
     const chosen = pick ? { camera: pick.pose.cam, probe: pick.probe!, reasons: pick.reasons, tried: found.tried, ...(pick.vfov !== undefined ? { vfov: pick.vfov } : {}) } : null
-    return { points, center, extent, chosen }
+    // What was asked and not kept, in one line: the first refusal at the asked distance and side.
+    const firstWhy = (want: (cam: LookVec3) => boolean) => found.refused.find((x) => want(x.pose.cam))?.reasons[0] ?? null
+    const overridden = chosen ? lookOverride(opts, asked, chosen.camera, center, firstWhy((c) => atAsked(c).dist), firstWhy((c) => atAsked(c).side)) : null
+    const unsized = chosen !== null && atAsked(chosen.camera).dist
+    return { points, center, extent, chosen, overridden, unsized }
   }
   let framed = await answered(() => plan(subject.points, subject.flight, subject.groups))
   let part: LookVerdict['part']
@@ -744,7 +852,7 @@ export async function runLook(deps: LookDeps, at: number, opts: LookOpts): Promi
     tried += half.chosen?.tried ?? 0
     if (half.chosen && half.chosen.reasons.length < framed.chosen.reasons.length) { framed = half; part = 'muzzle half' }
   }
-  const { chosen, center, extent } = framed
+  const { chosen, center, extent, overridden, unsized } = framed
   if (!chosen) return { error: 'no candidate pose' }
   // The chosen lens drawn for the shot (the screen verdict below reads the drawn field, so a lens that did not take shows there).
   if (chosen.vfov !== undefined) deps.lens!(chosen.vfov)
@@ -755,7 +863,9 @@ export async function runLook(deps: LookDeps, at: number, opts: LookOpts): Promi
   const camDist = Math.hypot(chosen.camera[0] - center[0], chosen.camera[1] - center[1], chosen.camera[2] - center[2])
   // The same size as the pose check (`lookFraction`): coincident points read their floor extent.
   const fraction = lookFraction(shown.points, shown.width, shown.height, minExtent, camDist, shown.vfov, shown.aspect)
-  const drawn = fitReasons(fraction, shown.points.filter((p) => !p.inFrustum).length, shown.points.length, outsideSafe(shown.points, shown.width, shown.height, safe), safe)
+  const drawnAll = fitReasons(fraction, shown.points.filter((p) => !p.inFrustum).length, shown.points.length, outsideSafe(shown.points, shown.width, shown.height, safe), safe)
+  // An asked distance kept (`lookAsked`): the subject is the size it is there, the band not judged.
+  const drawn = unsized ? drawnAll.filter((x) => !isSizeReason(x)) : drawnAll
   const reasons = [...probeReasons(chosen.probe, subject.flight ? LOOK_FLIGHT_RULE : undefined), ...drawn]
   if (framed.points.length === 0) reasons.push(...screen.reasons) // 'no subject points'
   const blockedAt = chosen.probe.blocked.find((b) => b !== null)
@@ -774,6 +884,8 @@ export async function runLook(deps: LookDeps, at: number, opts: LookOpts): Promi
     tried,
     ...(part ? { part } : {}),
     ...(chosen.vfov !== undefined ? { lens: chosen.vfov } : {}),
+    ...(overridden ? { overridden } : {}),
+    ...(unsized ? { unsized: true as const } : {}),
     reasons,
   }
 }
