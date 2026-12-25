@@ -8,7 +8,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import vm from 'node:vm'
 import { fileURLToPath } from 'node:url'
-import { hooksCheckJs, hookRoot, missingHookLine, onThreadLine } from './hooksLib.mjs'
+import { hooksCheckJs, hookRoot, missingHookLine, neededHooks, onThreadLine } from './hooksLib.mjs'
 import { runDrill } from './drill.mjs'
 import { MOVES } from './registry.mjs'
 
@@ -153,4 +153,13 @@ test('NOT_NEEDED names only hooks the body really reads', () => {
 
 test('every needsHooks entry is a window.__it3d name', () => {
   for (const e of MOVES) for (const h of e.needsHooks ?? []) assert.match(h, /^__it3d\w+(\.\w+)?$/, `${e.name}: ${h}`)
+})
+
+test('look ui: is checked for no hook (a page crop on any route); every other look still needs __it3dPlayer.look', () => {
+  const look = MOVES.find((e) => e.name === 'look')
+  assert.deepEqual(neededHooks(look, ['ui:.panel-busy']), [])
+  assert.deepEqual(neededHooks(look, ['player:<gamertag>']), ['__it3dPlayer.look'])
+  assert.deepEqual(neededHooks(look, ['hud:grenades']), ['__it3dPlayer.look'])
+  assert.deepEqual(neededHooks({ name: 'x', needsHooks: ['__it3dPov'] }, ['ui:a']), ['__it3dPov'])
+  assert.deepEqual(neededHooks({ name: 'x' }, []), [])
 })

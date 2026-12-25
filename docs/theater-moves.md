@@ -10,7 +10,7 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 | move | args | does | verdict | drill |
 | --- | --- | --- | --- | --- |
 | `find` | `<filters...>` | one query across every copied match: map=, mode=, arena\|btb, weapon=, medal=, kind=, player= (comma lists, any case); each match with what matched | one server query (GET /api/find): exit 0 with every hit and what matched, 3 "none", 1 a bad filter, 5 no server | app |
-| `roster` | `<matchId>` | a match's players: team, gamertag, the weapons of their kills and their alive spans (doc seconds); slot `who` lists the running apps instead | reads the find summary (id=) and the ledger's kill and spawn events: exit 2 when the match is not copied or cannot be decoded, 7 when the summary has no players or no one has an alive span | match |
+| `roster` | `<matchId> [--wait <s>]` | a match's players: team, gamertag, the weapons of their kills and their alive spans (doc seconds); slot `who` lists the running apps instead | reads the find summary (id=) and the ledger's kill and spawn events: exit 2 when the match is not copied or cannot be decoded, 7 when the summary has no players or no one has an alive span; a busy app (reading films, or a match just opened) is waited on up to --wait seconds (default 90) for the summary, and as long for the match list a short id is looked up in, with a line every 5 s naming the request, then exit 4 naming the request and the limit (exit 2 for the id lookup) | match |
 | `alive` | `<matchId> <t>` | who is alive at doc time t (seconds) and where; onScreen from the page when an app has that match open | ledger spawn spans and the document's tracks: exit 2 not copied or not decoded, 3 no one alive at t; prints whether onScreen was read from the page or not | match |
 | `events` | `<matchId> [k=v ...]` | lists the match ledger's events (kind=, type=, player=, fromMs=, toMs=) with ids, doc seconds, actors and positions; kinds include jump, spawn, reload (typed by the weapon in hand) and stance (spans typed crouch, slide, sprint, clamber, jumpDerived, with facts.endMs) and round (type end at each round break, facts.round the round that ended; type match at the match end) and hand (spans of one weapon in hand per life, typed by the weapon key, with facts.endMs and facts.inferred where the shot rule names it; built only when kind=hand is asked), shot types are weapons; a never-opened copied match is decoded on the first ask | reads the server's ledger: exit 0 with the count (and the askable types on none), 2 not_decoded or not a copied match, 5 no server | match |
 | `moment` | `<matchId> <player> hip\|scoped [--weapon <key or name>] [--near <s>]` | a provably hip (clear of every scope-in by 1 s, of sprint/slide/clamber by 0.3 s, 1 s before death; --weapon: held, not inferred) or provably scoped (at the span's max level, held weapon) first-person moment of one player, from the ledger | rules over the ledger's spawn, zoom, stance and hand spans, every candidate a film frame: exit 0 with the time, frame and the spans it ruled on; 3 no moment (the rule that removed the last candidate and what each removed); 1 bad arguments or an unknown player; 2 not decoded; 5 no server | match |
@@ -53,9 +53,9 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 
 | move | args | does | verdict | drill |
 | --- | --- | --- | --- | --- |
-| `click` | `<selector \| label words> [--expect <js that reads true after the click>]` | a real left click (CDP mouse press and release) at a control's center, found by CSS selector, else by its aria-label or visible text (exactly the words first, else the one that holds them); one out of view is scrolled into it first, and it says so | exit 2 no such control (or several match the words), 7 hidden, or still off screen or covered at its center after the scroll (names what covers it); with --expect, exit 7 unless the expression reads true within 10 s | match |
+| `click` | `<selector \| label words> [--expect <js that reads true after the click>]` | a real left click (CDP mouse press and release) at a control's center, found by CSS selector, else by its aria-label or visible text (exactly the words, or a row's first line, first; else the one that holds them) among buttons, links, summaries and elements with a control role (option, tab, menuitem, menuitemradio, menuitemcheckbox, radio, button, link, switch: a Home menu row is one, its first line its name); one out of view is scrolled into it first, and it says so | exit 2 no such control (or several match the words), 7 hidden, or still off screen or covered at its center after the scroll (names what covers it); with --expect, exit 7 unless the expression reads true within 10 s | match |
 | `type` | `<selector \| label words> <text>` | types into a text field with real key presses (a click focuses it; what it held is replaced); "" empties it | reads the field's value back: exit 7 unless it is the text within 2 s, or when the field is hidden, covered, read-only or does not take the focus; exit 2 no such text field, or several match | match |
-| `choose` | `<selector \| label words> <option words>` | chooses an option of a native dropdown (a <select>) with real arrow keys, its list closed; the page hears each option on the way, as from the keyboard | reads the dropdown back: exit 7 unless it shows the option and keeps it, or when it is hidden, disabled, a list box, or the option is disabled; exit 2 no such dropdown or option (names what there is), or several match; already chosen: says so, exit 0 | match |
+| `choose` | `<selector \| label words> <option words> \| <pressed button words>` | chooses a dropdown option or a pressed-button option: an option of a native dropdown (a <select>) with real arrow keys, its list closed, the page hearing each option on the way as from the keyboard; or, when no dropdown matches, one button of a pressed group (aria-pressed, role=radio aria-checked, role=tab aria-selected; two or more under one group, a lone toggle is not one) with the click move's real click | reads the dropdown back: exit 7 unless it shows the option and keeps it, or when it is hidden, disabled, a list box, or the option is disabled; a pressed button: exit 7 unless the page reads it pressed (aria-pressed, aria-checked or aria-selected true) within 5 s, printing what was pressed before and after, or when it is disabled, hidden or covered; exit 2 no such dropdown, option or pressed button (names the dropdowns and the pressed groups there are), or several match; already chosen or pressed: says so, exit 0 | match |
 | `popout` | `on\|off` | puts the picture in its own window (on) or brings it back (off) by a real click on Pop out picture; on, --page output drives that window (shot, eval, key) | on: exit 7 unless the picture is drawn in that window within 10 s, and prints its size; off: exit 7 unless the picture is back and the window gone; exit 2 when the page has no such button (an older build); already so: says it, exit 0 | match |
 | `drawer` | `open\|close` | opens or closes the settings drawer by a real click on its own button, returns when the page reads it so, then prints the freeze records written since the click | reads the drawer region back (exit 7 if it does not land in 10 s, or the button is hidden or covered); prints `freezes --since mark` (a page-paint row with its unwarmed names is the freeze verdict); already in that state: says so, exit 0 | match |
 | `key` | `<key> [--hold <seconds>] [--out <file.jpg>]` | presses and releases a key on the page (real input events) | exit 7 unless the page's window got the key down and up; exit 1 a key it does not know; what the page does with the key is not checked | match |
@@ -138,7 +138,8 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 ### roster
 
 ```
-  node tools/theater.mjs roster <matchId>             team, gamertag, kill weapons, alive spans (doc s); not `who` (the apps)
+  node tools/theater.mjs roster <matchId> [--wait <s>]   team, gamertag, kill weapons, alive spans (doc s); not `who` (the apps);
+                                                      waits up to 90 s (or --wait <s>) on a busy app, saying so every 5 s
 ```
 
 ### alive
@@ -221,7 +222,8 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
                                                       row:<player>, plate, followed, timeline, mark:<n>
                                                       or any CSS selector (its first match); exit 7 when it is
                                                       hidden or covered at its center (elementFromPoint), 2 when
-                                                      absent (shot <out.jpg> --crop <selector> is the same path)
+                                                      absent (shot <out.jpg> --crop <selector> is the same path);
+                                                      on any route (Home, the match list, a match): no match needed
   node tools/theater.mjs look hud:<element> --out <file.jpg>   the same crop of a first-person HUD element (callout,
                                                       grenades, equipment, nametag, pickup, medals, killband,
                                                       combo; with the record corner on: weapon, ammo, corner);
@@ -366,6 +368,7 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 
 ```
   node tools/theater.mjs click "<selector | label words>" [--expect "<js>"]   a real click on any control, scrolled into view first; refuses a hidden or covered one
+                                                      (words find buttons, links and role=option/tab/menuitem/radio/switch rows)
 ```
 
 ### type
@@ -384,6 +387,9 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
                                                       CSS selector or by its aria-label or label; the option by
                                                       its text (exactly the words first, else the one that
                                                       holds them)
+  node tools/theater.mjs choose "<pressed button words>"   one button of a pressed group (two or more toggles),
+                                                      by a real click, read back pressed; with two word lists
+                                                      and no dropdown of the first name, the first names the group, and naming no group is exit 2
 ```
 
 ### popout

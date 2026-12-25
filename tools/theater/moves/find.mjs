@@ -16,7 +16,7 @@
 //   player from the ledger's spans (momentMove.mjs, momentLib.mjs).
 // The pure parts are findLib.mjs (findLib.test.mjs).
 import { fail, peekPage } from '../cdp.mjs'
-import { aliveAt, decodeProgressLine, decodeStartLine, decodeWaits, eventLine, findLines, parseFindArgs, rosterLines, rosterRows, trackPosAt } from '../findLib.mjs'
+import { aliveAt, decodeProgressLine, decodeStartLine, decodeWaits, eventLine, findLines, parseFindArgs, rosterLines, rosterRows, takeWait, trackPosAt, waitForAnswer } from '../findLib.mjs'
 import momentMove from './momentMove.mjs'
 
 // A ledger ask may decode the match first (the open path's re-code: up to a few minutes).
@@ -89,8 +89,24 @@ async function ledger(ctx, matchId, q = '') {
   return body
 }
 
-async function summaryOf(ctx, matchId) {
-  const { status, body } = await getJSON(ctx, `/api/find?id=${encodeURIComponent(matchId)}&limit=1`)
+/**
+ * The match's find summary. With `waitS`, the ask waits that long (a busy app reading films for its
+ * own pages answers /api/find slowly, or 202 while it rebuilds the index), saying so every 5 s,
+ * and gives up with exit 4 naming the request and the limit; without, the old 30 s getJSON.
+ */
+async function summaryOf(ctx, matchId, waitS = null) {
+  const p = `/api/find?id=${encodeURIComponent(matchId)}&limit=1`
+  let status
+  let body
+  if (waitS) {
+    const r = await waitForAnswer({
+      what: `GET ${p}`,
+      limitMs: waitS * 1000,
+      ask: async (ms) => { const res = await fetch(`${ctx.server}${p}`, { signal: AbortSignal.timeout(ms) }); let b = null; try { b = await res.json() } catch {} return { status: res.status, body: b } },
+    })
+    if (r.error) fail(r.code, r.error)
+    ;({ status, body } = r)
+  } else ({ status, body } = await getJSON(ctx, p))
   if (status === 404) fail(2, 'this build has no /api/find (too old)')
   if (status !== 200) fail(2, `/api/find: HTTP ${status}${body?.error ? ` ${body.error}` : ''}`)
   const row = body?.matches?.[0]
@@ -132,11 +148,12 @@ export default [
   },
   {
     name: 'roster',
-    args: '<matchId>',
+    args: '<matchId> [--wait <s>]',
     does: 'a match\'s players: team, gamertag, the weapons of their kills and their alive spans (doc seconds); slot `who` lists the running apps instead',
-    verdict: 'reads the find summary (id=) and the ledger\'s kill and spawn events: exit 2 when the match is not copied or cannot be decoded, 7 when the summary has no players or no one has an alive span',
+    verdict: 'reads the find summary (id=) and the ledger\'s kill and spawn events: exit 2 when the match is not copied or cannot be decoded, 7 when the summary has no players or no one has an alive span; a busy app (reading films, or a match just opened) is waited on up to --wait seconds (default 90) for the summary, and as long for the match list a short id is looked up in, with a line every 5 s naming the request, then exit 4 naming the request and the limit (exit 2 for the id lookup)',
     detail: [
-      '  node tools/theater.mjs roster <matchId>             team, gamertag, kill weapons, alive spans (doc s); not `who` (the apps)',
+      '  node tools/theater.mjs roster <matchId> [--wait <s>]   team, gamertag, kill weapons, alive spans (doc s); not `who` (the apps);',
+      '                                                      waits up to 90 s (or --wait <s>) on a busy app, saying so every 5 s',
     ],
     drill: { needs: 'match', run: async (ctx) => {
       const r = await ctx.tool(['roster', drillMatch(ctx)], { timeoutMs: LEDGER_TIMEOUT_MS })
@@ -145,9 +162,11 @@ export default [
       return { ok, detail: ok ? `${drillMatch(ctx)}: 8 players listed` : `exit ${r.code}, ${n} players: ${r.last}` }
     } },
     run: async (ctx, argv) => {
-      const [matchId] = argv
-      if (!matchId) fail(1, 'roster <matchId>')
-      const summary = await summaryOf(ctx, matchId)
+      const w = takeWait(argv)
+      if (w.error) fail(1, w.error)
+      const [matchId] = w.argv
+      if (!matchId) fail(1, 'roster <matchId> [--wait <s>]')
+      const summary = await summaryOf(ctx, matchId, w.waitS)
       const l = await ledger(ctx, matchId, 'kind=kill,spawn')
       const rows = rosterRows(summary, l.events)
       console.log(`${matchId}  ${summary.map || '-'}  ${summary.mode || summary.playlist || '-'}  ${summary.format}`)

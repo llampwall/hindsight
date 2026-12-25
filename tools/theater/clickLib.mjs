@@ -24,6 +24,15 @@ const SCROLL_JS = `
   }`
 
 /**
+ * What the label-word search looks at: buttons, links, summaries, checkboxes and dropdowns, and any
+ * element that acts as a control by its role (a menu row that is a div with role=option, a tab, a
+ * switch). All are matched by one rule, on their aria-label or own text.
+ */
+export const CONTROL_SELECTOR = 'button, a, summary, input[type=checkbox], select, ' + ['button', 'link', 'option', 'tab', 'menuitem', 'menuitemradio', 'menuitemcheckbox', 'radio', 'switch'].map((r) => `[role=${r}]`).join(', ')
+/** The roles the label-word search takes, as its refusal names them. */
+export const CONTROL_KINDS = 'a button, link or summary, or an element with role button, link, option, tab, menuitem, menuitemradio, menuitemcheckbox, radio or switch'
+
+/**
  * The page script that finds a control and returns { x, y, w, h, label, covered, hidden } or { error }.
  * With `scroll`, one that is out of view is scrolled into it first (`scrolled`).
  */
@@ -35,18 +44,20 @@ export function findControlJs(target, { scroll = false } = {}) {
   try { el = document.querySelector(want) } catch {}
   if (!el) {
     const w = fold(want)
-    const all = [...document.querySelectorAll('button, [role=button], a, [role=menuitem], [role=tab], input[type=checkbox], select, summary')]
+    const all = [...document.querySelectorAll(${JSON.stringify(CONTROL_SELECTOR)})]
     const text = (e) => fold(e.innerText ?? e.textContent)
+    // A menu row's text is its name and a line under it: its first line is its name.
+    const head = (e) => fold(String(e.innerText ?? e.textContent ?? '').split('\\n').find((s) => s.trim()))
     const label = (e) => fold(e.getAttribute('aria-label')) || text(e)
     el = all.find((e) => label(e) === w) ?? null
     if (!el) {
-      const said = all.filter((e) => text(e) === w)
+      const said = all.filter((e) => text(e) === w || head(e) === w)
       const part = said.length ? said : all.filter((e) => label(e).includes(w) || text(e).includes(w))
       if (part.length > 1) return { error: 'more than one control matches "' + want + '": ' + part.slice(0, 8).map(label).join(' | ') }
       el = part[0] ?? null
     }
   }
-  if (!el) return { error: 'no control matches "' + want + '" (a CSS selector, or a button\\'s aria-label or text)' }${scroll ? SCROLL_JS : ''}
+  if (!el) return { error: 'no control matches "' + want + '" (a CSS selector, or the aria-label or text of ${CONTROL_KINDS})' }${scroll ? SCROLL_JS : ''}
   const r = el.getBoundingClientRect()
   const cs = getComputedStyle(el)
   const hidden = r.width < 1 || r.height < 1 || cs.visibility === 'hidden' || cs.display === 'none' || Number(cs.opacity) === 0
@@ -55,7 +66,8 @@ export function findControlJs(target, { scroll = false } = {}) {
   const onScreen = x >= 0 && y >= 0 && x <= innerWidth && y <= innerHeight
   const top = onScreen ? document.elementFromPoint(x, y) : null
   const covered = onScreen && top !== null && top !== el && !el.contains(top)
-  return { x, y, w: r.width, h: r.height, label: (el.getAttribute('aria-label') || el.textContent || '').trim().slice(0, 60), hidden, onScreen, covered, coveredBy: covered ? (top.getAttribute('aria-label') || top.className || top.tagName).toString().slice(0, 60) : null${scroll ? ', scrolled' : ''} }
+  const shown = String(el.innerText ?? el.textContent ?? '').split('\\n').find((s) => s.trim()) ?? ''
+  return { x, y, w: r.width, h: r.height, label: (el.getAttribute('aria-label') || shown).replace(/\\s+/g, ' ').trim().slice(0, 60), hidden, onScreen, covered, coveredBy: covered ? (top.getAttribute('aria-label') || top.className || top.tagName).toString().slice(0, 60) : null${scroll ? ', scrolled' : ''} }
 })()`
 }
 
@@ -209,6 +221,84 @@ export async function chooseOption({ read, press, words, sleep = (ms) => new Pro
     s = await until((n) => n.index !== from, { focus: true })
     if (s && !s.error && s.index === from) return { code: 7, line: `FAIL "${label}" stayed on "${shown(s)}" after an arrow key` }
   }
+}
+
+/**
+ * The page script that finds one button of a pressed group (two or more buttons with aria-pressed,
+ * role=radio with aria-checked, role=tab with aria-selected, under one group element or one parent; a
+ * lone toggle is not a group), by its aria-label or own text with click's rule (exactly the words
+ * first, else the only one that holds them). `group` words, when given, keep the groups whose name
+ * (its aria-label, else its buttons' names) holds them, and naming none is a refusal. Returns what findControlJs returns plus
+ * { pressed, group, was: [names pressed in its group] }, or { error } that lists the dropdowns and
+ * pressed groups on the page. `scroll` as findControlJs's, so realClick can take it as its finder.
+ */
+export function findPressedJs(target, { group = null, scroll = false } = {}) {
+  return `(() => {
+  const want = ${JSON.stringify(String(target))}
+  const gw = ${JSON.stringify(group ? String(group) : '')}
+  const fold = (s) => String(s ?? '').toLowerCase().replace(/\\s+/g, ' ').trim()
+  const text = (e) => fold(e.innerText ?? e.textContent)
+  const label = (e) => fold(e.getAttribute('aria-label')) || text(e)
+  const found = [...document.querySelectorAll('[aria-pressed], [role=radio][aria-checked], [role=tab][aria-selected]')]
+  const isOn = (e) => ['aria-pressed', 'aria-checked', 'aria-selected'].some((a) => e.getAttribute(a) === 'true')
+  const groupOf = (e) => (e.closest ? e.closest('[role=group], [role=radiogroup], [role=tablist], [role=toolbar]') : null) ?? e.parentElement ?? null
+  // A group is two or more of them: a lone toggle (a sound button) is an on/off switch, not an option.
+  const all = found.filter((e) => found.filter((o) => groupOf(o) === groupOf(e)).length >= 2)
+  const members = (g) => all.filter((e) => groupOf(e) === g)
+  const groupName = (g) => fold(g?.getAttribute?.('aria-label')) || members(g).map(label).join(' / ')
+  const groups = [...new Set(all.map(groupOf))]
+  const said = (e) => [e.getAttribute('aria-label'), ...[...(e.labels ?? [])].map((l) => l.textContent), e.getAttribute('name')].map(fold).find(Boolean) ?? 'one with no name'
+  const miss = (why) => ({ error: why + '; dropdowns on the page: ' + ([...document.querySelectorAll('select')].slice(0, 8).map(said).join(' | ') || 'none') + '; pressed groups: ' + (groups.slice(0, 8).map(groupName).join(' | ') || 'none') })
+  const w = fold(want)
+  const g = fold(gw)
+  // Group words that name no group are a refusal: never a search of every pressed button on the page.
+  const pool = g ? all.filter((e) => groupName(groupOf(e)).includes(g)) : all
+  if (g && !pool.length) return miss('no dropdown or pressed group matches "' + gw + '"')
+  let el = pool.find((e) => label(e) === w) ?? null
+  if (!el) {
+    const exact = pool.filter((e) => text(e) === w)
+    const part = exact.length ? exact : pool.filter((e) => w && (label(e).includes(w) || text(e).includes(w)))
+    if (part.length > 1) return { error: 'more than one pressed button matches "' + want + '": ' + part.slice(0, 8).map(label).join(' | ') }
+    el = part[0] ?? null
+  }
+  if (!el) return miss(gw ? 'no pressed button of the group "' + gw + '" matches "' + want + '"' : 'no dropdown or pressed button matches "' + want + '"')${scroll ? SCROLL_JS : ''}
+  const r = el.getBoundingClientRect()
+  const cs = getComputedStyle(el)
+  const hidden = r.width < 1 || r.height < 1 || cs.visibility === 'hidden' || cs.display === 'none' || Number(cs.opacity) === 0
+  const x = r.left + r.width / 2
+  const y = r.top + r.height / 2
+  const onScreen = x >= 0 && y >= 0 && x <= innerWidth && y <= innerHeight
+  const top = onScreen ? document.elementFromPoint(x, y) : null
+  const covered = onScreen && top !== null && top !== el && !el.contains(top)
+  const grp = groupOf(el)
+  return { x, y, w: r.width, h: r.height, label: (el.getAttribute('aria-label') || el.textContent || '').trim().slice(0, 60), hidden, onScreen, covered, coveredBy: covered ? (top.getAttribute('aria-label') || top.className || top.tagName).toString().slice(0, 60) : null,
+    pressed: isOn(el), off: Boolean(el.disabled || el.getAttribute('aria-disabled') === 'true'), group: groupName(grp), was: members(grp).filter(isOn).map(label)${scroll ? ', scrolled' : ''} }
+})()`
+}
+
+/**
+ * Presses one button of a pressed group with a real click, and returns only when the page reads it
+ * pressed. `read()` runs findPressedJs on the page; `click()` is the click move's real click on it
+ * (resolves to { why } or { found }). Resolves to { code, line }: 0 pressed and read back (or already
+ * pressed, without a click), 2 no such button, 7 it cannot be clicked or the page did not press it.
+ */
+export async function choosePressed({ read, click, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), waitMs = 5000 }) {
+  const POLL = 50
+  const s = await read()
+  if (!s || s.error) return { code: 2, line: `FAIL ${s?.error ?? 'no answer from the page'}` }
+  const names = (list) => (list?.length ? list.join(', ') : 'nothing')
+  if (s.pressed) return { code: 0, line: `READ BACK "${s.label}" is already pressed (group ${s.group})` }
+  if (s.off) return { code: 7, line: `FAIL "${s.label}" is disabled (group ${s.group})` }
+  const c = await click()
+  if (c?.why) return { code: /no dropdown|no pressed button|more than one|no answer/.test(c.why) ? 2 : 7, line: `FAIL ${c.why}` }
+  let now = null
+  for (let t = 0; ; t += POLL) {
+    now = await read()
+    if ((now && !now.error && now.pressed) || t >= waitMs) break
+    await sleep(POLL)
+  }
+  if (now && !now.error && now.pressed) return { code: 0, line: `READ BACK "${s.label}" reads pressed (group ${s.group}; pressed before: ${names(s.was)}, after: ${names(now.was)})` }
+  return { code: 7, line: `FAIL "${s.label}" ${now?.error ? `is gone: ${now.error}` : `is not pressed after the click (pressed: ${names(now?.was)})`}` }
 }
 
 // `key`'s read back: the real key events the page's window got, listened for from before the press.
