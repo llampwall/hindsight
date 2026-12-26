@@ -41,44 +41,70 @@ export function useMatchReplayContext(matchId: string, doc: ReplayDocumentReady)
   // When the last context fetch started (0: none yet for this match): a live update re-reads the
   // context at most once per LIVE_CONTEXT_REFETCH_MS.
   const lastFetch = useRef(0)
+  // What a growth step calls: a re-read for the current match and viewer (null before the first load).
+  const grew = useRef<(() => void) | null>(null)
   useEffect(() => {
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
+    // One request in flight per match and viewer; a growth step during one re-reads after it lands.
+    let refreshTimer: ReturnType<typeof setTimeout> | undefined
+    let busy = false
+    let again = false
     setContext(null)
     lastFetch.current = 0
+    const landed = () => {
+      busy = false
+      if (again) { again = false; refreshSoon() }
+    }
     const load = async () => {
       try {
         lastFetch.current = Date.now()
+        busy = true
         const data = await fetchReplayContext(matchId, xuid, controller.signal)
         if (controller.signal.aborted) return
         setContext(data)
         if (data.source_unavailable) timer = setTimeout(() => void load(), 30_000)
       } catch (err) {
         if (!controller.signal.aborted) console.warn('Failed to load match context', err)
+      } finally {
+        if (!controller.signal.aborted) landed()
       }
     }
+    const refresh = () => {
+      refreshTimer = undefined
+      if (busy) { again = true; return }
+      lastFetch.current = Date.now()
+      busy = true
+      fetchReplayContext(matchId, xuid, controller.signal)
+        .then((data) => { if (!controller.signal.aborted) setContext(data) })
+        .catch((err: unknown) => { if (!controller.signal.aborted) console.warn('Failed to refresh match context', err) })
+        .finally(() => { if (!controller.signal.aborted) landed() })
+    }
+    // The gap counts from the last request's start; a re-read already waiting takes this growth too.
+    function refreshSoon() {
+      if (refreshTimer !== undefined) return
+      refreshTimer = setTimeout(refresh, Math.max(0, lastFetch.current + LIVE_CONTEXT_REFETCH_MS - Date.now()))
+    }
+    grew.current = refreshSoon
     void load()
-    return () => { controller.abort(); if (timer) clearTimeout(timer) }
+    return () => {
+      controller.abort()
+      if (timer) clearTimeout(timer)
+      if (refreshTimer !== undefined) clearTimeout(refreshTimer)
+      if (grew.current === refreshSoon) grew.current = null
+    }
   }, [matchId, xuid])
 
   // A live match grows its document (`frameCount`) at each update, and its kill feed and
   // scoreboard grow with it on the server: the context is re-read, throttled, and the one on screen
-  // stays until the new one lands (no reset to null, so the feed never blinks out).
+  // stays until the new one lands (no reset to null, so the feed never blinks out). A growth step
+  // never aborts a request in flight; only a change of match or viewer, or an unmount, does.
   const frameCount = doc.frameCount
   const seenFrames = useRef(frameCount)
   useEffect(() => {
     if (seenFrames.current === frameCount || lastFetch.current === 0) return
     seenFrames.current = frameCount
-    const controller = new AbortController()
-    const wait = Math.max(0, lastFetch.current + LIVE_CONTEXT_REFETCH_MS - Date.now())
-    const timer = setTimeout(() => {
-      lastFetch.current = Date.now()
-      fetchReplayContext(matchId, xuid, controller.signal)
-        .then((data) => { if (!controller.signal.aborted) setContext(data) })
-        .catch((err) => { if (!controller.signal.aborted) console.warn('Failed to refresh match context', err) })
-    }, wait)
-    return () => { clearTimeout(timer); controller.abort() }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-read on growth only; the match and viewer reset above
+    grew.current?.()
   }, [frameCount])
 
   // The feed aligns the kills to the tracks' life ends, so it is re-read at every new `doc` (a live
