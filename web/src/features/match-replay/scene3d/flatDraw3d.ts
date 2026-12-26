@@ -63,6 +63,8 @@ interface Internals {
   readonly renderState: { state: { lights: { state: { version: number } } } } | null
   readonly textures: Textures
   readonly materials: { refreshMaterialUniforms(u: Boxes, m: THREE.Material, pixelRatio: number, height: number, transmission: unknown): void; refreshFogUniforms(u: Boxes, fog: unknown): void }
+  /** Three's buffers: `update` puts an attribute (or an index) whose version moved on the card. */
+  readonly attributes: { update(a: THREE.BufferAttribute, bufferType: number): void }
   readonly clipping: { setState(m: THREE.Material, camera: THREE.Camera, useCache: boolean): void; numPlanes: number; numIntersection: number }
   readonly clippingEnabled: boolean
   readonly envMaps: { get(t: unknown): unknown }
@@ -693,7 +695,6 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
     if (material.version !== mp.__version) return 'version'
     if (mp.currentProgram !== p.program) return 'program'
     if (rec.geometry !== geometry || rec.index !== geometry.index || rec.attributes !== geometry.attributes || rec.gen !== rec.geo.n) return 'geometry'
-    if (rec.index !== null && rec.index.version !== rec.indexVersion) return 'index'
     const inst = object as THREE.InstancedMesh
     if (inst.isInstancedMesh === true && (inst.instanceMatrix !== rec.instances || inst.instanceColor !== rec.colors || vaoOf.get(rec.vao!) !== rec.instances)) return 'instances'
     const batch = object as unknown as { isBatchedMesh?: boolean; _multiDrawInstances: Int32Array | null; _multiDrawStarts: Int32Array; _multiDrawCounts: Int32Array; _multiDrawCount: number; _matricesTexture: THREE.Texture; _indirectTexture: THREE.Texture; _colorsTexture: THREE.Texture | null }
@@ -781,6 +782,8 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
     state.setMaterial(material, object.matrixWorld.determinant() < 0)
     drawing(object, material)
     if (realVao !== rec.vao) { bindVao.call(gl, rec.vao); realVao = rec.vao }
+    // Indices written again (a trail's, every picture): three uploads them here too, into the array just bound.
+    if (rec.index !== null && rec.index.version !== rec.indexVersion) { internals.attributes.update(rec.index, 0x8893); rec.indexVersion = rec.index.version }
     if (batch.isBatchedMesh === true) {
       const total = batch._multiDrawCount
       if (total > 0) {

@@ -16,6 +16,7 @@ const PATCH = `\t\tinitGLContext();
 \t\t\tget renderState() { return currentRenderState; },
 \t\t\tget textures() { return textures; },
 \t\t\tget materials() { return materials; },
+\t\t\tget attributes() { return attributes; },
 \t\t\tget clipping() { return clipping; },
 \t\t\tget clippingEnabled() { return _clippingEnabled; },
 \t\t\tget envMaps() { return cubeuvmaps; },
