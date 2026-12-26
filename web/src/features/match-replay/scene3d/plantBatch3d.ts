@@ -46,6 +46,7 @@ import { tagInstances } from './surfaceProbe3d'
 import { surfaceFamily } from './surfaceProbe3d'
 import { LevelBatch, LevelCells, type LevelInstance } from './levelBatch3d'
 import { registerCullBatch, unregisterCullBatch, type BatchPlacements } from './mapCull3d'
+import { attachPieceStream } from './pieceStream3d'
 
 /** The side of a pick cell, in world units (meters): cells take the nearest point of their box. */
 export const PLANT_CELL_SIZE = 8
@@ -183,6 +184,7 @@ export function buildLevelBatch(parts: readonly BatchPart[], pinFinest: boolean,
       placements.push({ id, part: p, index: i, world: world.clone() })
     }
   })
+  attachPieceStream(batch)
   // The inspector names the part an instance draws, not the batch's first (`tagInstances`).
   const sources: THREE.Object3D[] = []
   for (const { id, part } of placements) sources[id] = parts[part].inst

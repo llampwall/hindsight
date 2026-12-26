@@ -24,6 +24,7 @@ import * as THREE from 'three'
 
 import { markPure } from './flatDraw3d'
 import { culledCounts, cullUnits, swapActive, type CullTarget } from './mapCull3d'
+import { pieceListChanged, pieceMoved } from './pieceStream3d'
 
 /** A map node the export wrote as instanced plants (himap glb_plantes.go NoeudPlante*Prefixe). */
 export function isPlantNode(name: string): boolean {
@@ -82,6 +83,12 @@ export class LevelBatch extends THREE.BatchedMesh implements CullTarget {
     return done as this
   }
 
+  override setMatrixAt(instanceId: number, matrix: THREE.Matrix4): this {
+    const done = super.setMatrixAt(instanceId, matrix)
+    pieceMoved(this)
+    return done as this
+  }
+
   /**
    * three's rebuild (which writes three's counts: disarmed while it runs), then armed for the main
    * list. A shadow render reaches here with no scene (three's `onBeforeShadow`, `attachLevelPick`):
@@ -91,7 +98,10 @@ export class LevelBatch extends THREE.BatchedMesh implements CullTarget {
     this.armed = false
     const rebuilds = (this as unknown as BatchedInner)._visibilityChanged || this.perObjectFrustumCulled || this.sortObjects
     super.onBeforeRender(renderer, scene, camera, geometry, material, group)
-    if (rebuilds) this.listVersion++
+    if (rebuilds) {
+      this.listVersion++
+      pieceListChanged((this as unknown as BatchedInner).__threeCounts)
+    }
     this.armed = scene !== null && scene !== undefined
   }
 
@@ -111,6 +121,7 @@ export class LevelBatch extends THREE.BatchedMesh implements CullTarget {
       this.culledTotal = culledCounts(three, indirect, inner._multiDrawCount, unitOf, cullUnits.visible, this.culled)
       this.culledList = this.listVersion
       this.culledUnits = cullUnits.version
+      pieceListChanged(this.culled)
     }
     return this.culled
   }
