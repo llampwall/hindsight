@@ -124,10 +124,10 @@ describe('labelPaint3d', () => {
 
   it('paints the looks of a load twice when they fill the sheet, and all of them once the taller one holds them', async () => {
     const p = painter()
-    const wide = 'W'.repeat(100) // 100 letters of 20 px at two texels a pixel: a row of its own
-    const looks = Array.from({ length: 12 }, (_, i) => mark([{ kind: 'text', text: `${wide}${i}`, font: 'X', em: 38, color: '#fff', dx: 0, dy: 0, alpha: 1 }]))
+    const wide = 'W'.repeat(100) // about 1,900 texels wide and 64 high with its room: a row of its own
+    const looks = Array.from({ length: 20 }, (_, i) => mark([{ kind: 'text', text: `${wide}${i}`, font: 'X', em: 38, color: '#fff', dx: 0, dy: 0, alpha: 1 }]))
     await p.prepare(looks, VIEW)
-    expect([p.sheet.height, p.sheet.full, p.sheet.count]).toEqual([2048, false, 12])
+    expect([p.sheet.height, p.sheet.full, p.sheet.count]).toEqual([2048, false, 20])
   })
 
   it('paints its tiles again for a view of another size once that size has held', () => {
