@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
+import { ofSlot } from '@/lib/replay/ofSlot'
 import { frameToMs, isAliveAt, trackWindow } from '@/lib/replay/replayLogic'
 import type { ReplayDocumentReady, ReplayTrackReady } from '@/lib/replay/replayNormalize'
 import { LOADOUT_SRC_BIRTH, currentLifeOf, loadoutAt, nearestReading, type LoadoutReading } from '@/lib/replay/rosterLogic'
@@ -274,8 +275,8 @@ export function changesInto(doc: ReplayDocumentReady, slot: number, emplacement:
   let last = -Infinity, next = Infinity
   if (!life) return { last, next }
   const { start, end } = trackWindow(life)
-  for (const c of withPlacedPickups(doc).weaponChanges) {
-    if (c.slot !== slot || c.t < start || c.t > end || (c.k != null && c.k !== emplacement)) continue
+  for (const c of ofSlot(withPlacedPickups(doc).weaponChanges, slot)) {
+    if (c.t < start || c.t > end || (c.k != null && c.k !== emplacement)) continue
     if (c.t <= frame) { if (c.t > last) last = c.t }
     else if (c.t < next) next = c.t
   }
@@ -460,13 +461,13 @@ function weaponOfShot(
   events: HandTrack | undefined,
 ): string | null {
   let best: { id: string; gap: number } | null = null
-  for (const s of doc.shots) {
-    if (s.slot !== life.slot || s.v != null || !s.w || s.t < life.birth || s.t > end) continue
+  for (const s of ofSlot(doc.shots, life.slot)) {
+    if (s.v != null || !s.w || s.t < life.birth || s.t > end) continue
     const gap = Math.abs(s.t - life.frame)
     if (best && gap >= best.gap) continue
     if (handAt(doc, { ...life, frame: s.t }, events) !== d) continue
     const [from, to] = s.t <= life.frame ? [s.t, life.frame] : [life.frame, s.t]
-    if (doc.weaponChanges.some((c) => c.slot === life.slot && c.k === d && c.t > from && c.t <= to)) continue
+    if (ofSlot(doc.weaponChanges, life.slot).some((c) => c.k === d && c.t > from && c.t <= to)) continue
     best = { id: familyOf(s.w), gap }
   }
   return best?.id ?? null
@@ -491,7 +492,7 @@ function familyOf(w: string): string {
 function weaponOfEmplacement(doc: ReplayDocumentReady, slot: number, frame: number, lo: LoadoutReading, d: number, birth: number): string | undefined {
   const id = lo.weapons[d]
   if (id) return id
-  const changes = doc.weaponChanges.filter((c) => c.slot === slot && c.k === d && c.t >= birth && c.t <= frame).sort((a, b) => b.t - a.t)
+  const changes = ofSlot(doc.weaponChanges, slot).filter((c) => c.k === d && c.t >= birth && c.t <= frame).sort((a, b) => b.t - a.t)
   const w = changes[0]?.w
   if (!w) return undefined
   return /^[0-9a-f]{8}$/i.test(w) ? `0x${w.toUpperCase()}` : w
@@ -499,7 +500,7 @@ function weaponOfEmplacement(doc: ReplayDocumentReady, slot: number, frame: numb
 
 /** Is a weapon change of the slot dated between frame `from` and instant `toMs`, bounds included? */
 function changeBetween(doc: ReplayDocumentReady, slot: number, from: number, toMs: number): boolean {
-  return doc.weaponChanges.some((c) => c.slot === slot && c.t >= from && frameToMs(c.t, doc) <= toMs)
+  return ofSlot(doc.weaponChanges, slot).some((c) => c.t >= from && frameToMs(c.t, doc) <= toMs)
 }
 
 /**
@@ -555,14 +556,14 @@ function spawnWeaponEmplacement(
   const candidates = lo.weapons
     .map((id, k) => ({ id, k }))
     .filter((x) => (x.k === 0 || x.k === 1) && x.id)
-    .filter((x) => !doc.weaponChanges.some((c) =>
-      c.slot === life.slot && c.kind === 'taken' && c.k === x.k &&
+    .filter((x) => !ofSlot(doc.weaponChanges, life.slot).some((c) =>
+      c.kind === 'taken' && c.k === x.k &&
       frameToMs(c.t, doc) >= birthMs && frameToMs(c.t, doc) <= readMs))
   if (candidates.length !== 1) return undefined
   const k = candidates[0].k
   const frameMs = frameToMs(life.frame, doc)
-  return doc.weaponChanges.some((c) =>
-    c.slot === life.slot && c.k === k && c.kind !== 'taken' &&
+  return ofSlot(doc.weaponChanges, life.slot).some((c) =>
+    c.k === k && c.kind !== 'taken' &&
     frameToMs(c.t, doc) >= birthMs && frameToMs(c.t, doc) <= frameMs)
     ? undefined : k
 }
