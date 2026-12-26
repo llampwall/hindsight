@@ -246,12 +246,28 @@ describe('useTimelineMarks ledger fetch', () => {
     h.unmount()
   })
 
-  it('a failed fetch is retried after the interval, not at once', async () => {
+  it('a stored match\'s failed fetch is not asked again', async () => {
     vi.mocked(fetchLedger).mockClear()
     vi.mocked(fetchLedger).mockRejectedValueOnce(new Error('HTTP 500'))
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const h = liveHook(100)
-    await tick(LEDGER_REFETCH_MS - 1000)
+    for (let i = 0; i < 60; i++) {
+      await tick(1000)
+      h.rerender({ matchId: 'm1', frames: 100 })
+    }
+    expect(vi.mocked(fetchLedger)).toHaveBeenCalledTimes(1)
+    warn.mockRestore()
+    h.unmount()
+  })
+
+  it('a live match\'s failed fetch is asked again at the next growth, no sooner than the interval', async () => {
+    vi.mocked(fetchLedger).mockClear()
+    vi.mocked(fetchLedger).mockRejectedValueOnce(new Error('HTTP 500'))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const h = liveHook(100)
+    await tick(1000)
+    h.rerender({ matchId: 'm1', frames: 101 })
+    await tick(LEDGER_REFETCH_MS - 2000)
     expect(vi.mocked(fetchLedger)).toHaveBeenCalledTimes(1)
     await tick(2000)
     expect(vi.mocked(fetchLedger)).toHaveBeenCalledTimes(2)

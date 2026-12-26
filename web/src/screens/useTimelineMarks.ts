@@ -110,8 +110,9 @@ export function useTimelineMarks(p: {
   // The ledger is fetched once per match, and again as a live match grows (`frameCount` moves at
   // a live update). At most one fetch is in flight, a growth step never aborts it, and two fetch
   // starts are at least LEDGER_REFETCH_MS apart: the newest length waits for the fetch in flight
-  // and the rest of the interval, so the last update is always fetched. A failed fetch is retried
-  // a whole interval after it failed. Only a match change or an unmount aborts.
+  // and the rest of the interval, so the last update is always fetched. A failed fetch is not
+  // retried on its own (the server keeps no failed ledger, so each ask rebuilds it): the next
+  // growth asks again, a whole interval after the failure. Only a match change or an unmount aborts.
   const endMs = frameToMs(doc.frameCount, doc)
   const ledgerFetch = useRef<{
     matchId: string
@@ -155,7 +156,7 @@ export function useTimelineMarks(p: {
           if (abort.signal.aborted) return
           f.abort = null
           if (failed) f.lastStart = Date.now()
-          if (failed || f.wantEnd !== end) schedule()
+          if (f.wantEnd !== end) schedule()
         })
     }
     const schedule = () => {
