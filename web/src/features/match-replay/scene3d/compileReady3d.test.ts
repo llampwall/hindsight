@@ -2,7 +2,7 @@
 import * as THREE from 'three'
 import { expect, it, vi } from 'vitest'
 
-import { clearLateCompiler, compileByClipping, compileReady, linkThenShow, setLateCompiler, waitWhileLinking } from './compileReady3d'
+import { clearLateCompiler, compileByClipping, compileReady, linkThenShow, neverDrawn, setLateCompiler, waitWhileLinking } from './compileReady3d'
 
 type Program = { isReady: () => boolean | null; getUniforms?: () => unknown; name?: string; cacheKey?: string }
 
@@ -153,6 +153,33 @@ it('compileByClipping compiles each clip-plane group primed to its own plane cou
   expect(passes).toEqual([{ primed: 1, materials: [cut] }, { primed: 0, materials: [free] }])
   expect([...pending]).toEqual([cut, free])
   expect([map.material, player.material]).toEqual([cut, free])
+})
+
+it('builds no program for a mesh hidden for good, and leaves it its material', () => {
+  const old = window.__it3dPerfToggles
+  const root = new THREE.Scene()
+  const [drawn, later, never] = [0, 1, 2].map(() => new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial()))
+  later.visible = never.visible = false
+  neverDrawn.add(never)
+  root.add(drawn, later, never)
+  const materials = [drawn, later, never].map((m) => m.material)
+  const renderer = {
+    localClippingEnabled: false,
+    compile: (s: THREE.Object3D) => {
+      const out = new Set<THREE.Material>()
+      s.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.Material | null; if (m) out.add(m) })
+      return out
+    },
+  } as unknown as THREE.WebGLRenderer
+  const compiled = () => [...compileByClipping(renderer, root, new THREE.PerspectiveCamera(), null)]
+  try {
+    window.__it3dPerfToggles = {}
+    expect(compiled()).toEqual(materials)
+    window.__it3dPerfToggles = { compileDrawnOnly: true }
+    // One only hidden now is still compiled: it may be shown later.
+    expect(compiled()).toEqual(materials.slice(0, 2))
+    expect([drawn, later, never].map((m) => m.material)).toEqual(materials)
+  } finally { window.__it3dPerfToggles = old }
 })
 
 it('linkThenShow hides a late object until its programs link, and draws at once with no scene', async () => {

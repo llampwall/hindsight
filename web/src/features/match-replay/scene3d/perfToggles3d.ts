@@ -145,6 +145,8 @@ export interface PerfToggles {
   onePlayerCompile: boolean
   /** Omit the color program of a shadow-only batch outside the compiling camera's layers. */
   skipShadowColorCompile: boolean
+  /** Compile only what can draw: no map node hidden for good, and no more than the masks for the outline. */
+  compileDrawnOnly: boolean
   rayVerify: boolean
   casterVerify: boolean
   mapLamps: boolean
@@ -208,6 +210,7 @@ export const PERF_TOGGLES_DEFAULT: Readonly<PerfToggles> = Object.freeze({
   oneMapCompile: true,
   onePlayerCompile: true,
   skipShadowColorCompile: true,
+  compileDrawnOnly: true,
   rayVerify: false,
   casterVerify: false,
   mapLamps: true,
@@ -242,7 +245,7 @@ export const PERF_TOGGLES_DEFAULT: Readonly<PerfToggles> = Object.freeze({
   pixelRatio: null,
 })
 
-const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'depthOnce', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'labelsInPicture', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'oneMapCompile', 'onePlayerCompile', 'skipShadowColorCompile', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'lampRangeFirst', 'lampFacingFirst', 'lampShadowPacked', 'pyramidBlitGate', 'bakedHwProbe', 'mapCull', 'meterCull', 'hudHold', 'scopeHold', 'scopeLinear', 'drawFamilies', 'flatDraw', 'flatDrawVerify', 'exposureFreeze', 'exposureDiscard', 'shieldSurface', 'poseAhead'] as const
+const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'depthOnce', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'labelsInPicture', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'oneMapCompile', 'onePlayerCompile', 'skipShadowColorCompile', 'compileDrawnOnly', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'lampRangeFirst', 'lampFacingFirst', 'lampShadowPacked', 'pyramidBlitGate', 'bakedHwProbe', 'mapCull', 'meterCull', 'hudHold', 'scopeHold', 'scopeLinear', 'drawFamilies', 'flatDraw', 'flatDrawVerify', 'exposureFreeze', 'exposureDiscard', 'shieldSurface', 'poseAhead'] as const
 
 /** The pixel ratios accepted from the console. */
 const RATIO_MIN = 0.25

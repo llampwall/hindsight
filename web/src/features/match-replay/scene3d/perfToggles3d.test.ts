@@ -9,9 +9,9 @@ const fresh = (): PerfToggles => ({ ...PERF_TOGGLES_DEFAULT })
 describe('perfToggles3d', () => {
   afterEach(() => { delete window.__it3dPerfToggles })
 
-  it('compiles the map, the players and the shadow-only copies once by default, each with its own switch', () => {
-    const three = ['oneMapCompile', 'onePlayerCompile', 'skipShadowColorCompile'] as const
-    for (const name of three) {
+  it('compiles the map, the players and the shadow-only copies once, and only what can draw, each with its own switch', () => {
+    const steps = ['oneMapCompile', 'onePlayerCompile', 'skipShadowColorCompile', 'compileDrawnOnly'] as const
+    for (const name of steps) {
       expect(PERF_TOGGLES_DEFAULT[name]).toBe(true)
       expect(readPerfToggles({ [name]: false }, fresh())).toEqual({ ...PERF_TOGGLES_DEFAULT, [name]: false })
     }

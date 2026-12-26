@@ -40,6 +40,7 @@ import { batchGlows } from './glowBatch3d'
 import { batchPlainSurfaces, type PlainFacts } from './plainBatch3d'
 import { loadLightCones, type LightCones3d } from './lightCones3d'
 import { isForgeProbeBake, loadBakedLight, type BakedLight } from './bakedLightShader'
+import { neverDrawn } from './compileReady3d'
 import { batchLayered } from './layeredBatch3d'
 import { buildDepthPrepass } from './depthPrepass3d'
 import { collectMotionNodes } from './mapMotion3d'
@@ -1271,6 +1272,7 @@ async function prepareSurfaces(buffer: ArrayBuffer, onStep: StepCallback, mergeL
     if (probe !== null) o.userData[MESH_PROBE_KEY] = probe
     if (isShadowOnlyNode(o) || (extras.shader !== undefined && SCREEN_EFFECT_SHADERS.has(extras.shader))) {
       o.visible = false
+      neverDrawn.add(o)
       return
     }
     if (!(o instanceof THREE.InstancedMesh) || isPlantNode(node)) o.geometry = geometryOf(o.geometry, source)

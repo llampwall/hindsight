@@ -546,6 +546,54 @@ it('draws a player hidden from the main view (playerHide3d) in the mask as if it
   o.dispose()
 })
 
+it('compiles the masks alone: what the mask leaves out wears no material meanwhile, and its own again after', () => {
+  const old = window.__it3dPerfToggles
+  const o = new Outline3d(new THREE.PerspectiveCamera())
+  const p = mergedPlayer()
+  const hidden = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial())
+  hidden.visible = false
+  p.player.add(hidden)
+  const own = new Map<THREE.Object3D, unknown>()
+  p.player.traverse((x) => { if (x instanceof THREE.Mesh) own.set(x, x.material) })
+  const kinds = (fails = false) => {
+    const seen = { masks: 0, own: 0, none: 0 }
+    const run = () => o.compileMasks([p.player], (root) => {
+      if (root !== p.player) return Promise.resolve()
+      root.traverse((x) => {
+        if (!(x instanceof THREE.Mesh)) return
+        const m = x.material as THREE.Material | null
+        if (m === null) seen.none++
+        else if (m === own.get(x)) seen.own++
+        else {
+          expect((m as THREE.ShaderMaterial).fragmentShader).toBe(SUBJECT_FRAGMENT)
+          seen.masks++
+        }
+      })
+      if (fails) throw new Error('compile failed')
+      return Promise.resolve()
+    })
+    if (fails) expect(run).toThrow('compile failed')
+    else void run()
+    for (const [mesh, material] of own) expect((mesh as THREE.Mesh).material).toBe(material)
+    return seen
+  }
+  try {
+    window.__it3dPerfToggles = {}
+    // Before: the two merged pieces, the shell, the nest and the mesh under it, and the hidden mesh in their own.
+    const before = kinds()
+    expect(before.none).toBe(0)
+    expect(before.own).toBeGreaterThanOrEqual(6)
+    window.__it3dPerfToggles = { compileDrawnOnly: true }
+    expect(kinds()).toEqual({ masks: before.masks, own: 0, none: before.own })
+    expect(before.masks).toBeGreaterThan(0)
+    expect(kinds(true).own).toBe(0)
+  } finally {
+    window.__it3dPerfToggles = old
+    p.shadow.dispose()
+    o.dispose()
+  }
+})
+
 it('prepares both mask paths and restores the subjects even if the render fails', () => {
   const o = new Outline3d(new THREE.PerspectiveCamera())
   const previous = new THREE.Group()

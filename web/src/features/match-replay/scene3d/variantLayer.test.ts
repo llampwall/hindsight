@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { Ground } from './actionKit'
 import { BACK_FACE_NAME } from './backFaces3d'
+import { neverDrawn } from './compileReady3d'
 import type { BakedLight } from './bakedLightShader'
 import { loadLayerModel } from './mapModel'
 import { fetchMesh } from './meshFetch'
@@ -106,6 +107,7 @@ describe('loadLayerModel', () => {
     expect(crate.userData.surface as SurfaceTag).toEqual({ material: 'mat_caisse', shader: '377bfad9', family: 'structure' })
     expect((meshUnder(layer.root, 'decor_fond').userData.surface as SurfaceTag).family).toBe('decor')
     expect(meshUnder(layer.root, 'ombre_mandataire').visible).toBe(false)
+    expect(neverDrawn.has(meshUnder(layer.root, 'ombre_mandataire'))).toBe(true)
     expect(crate.geometry.boundsTree).toBeDefined()
     layer.dispose()
   })
@@ -118,6 +120,7 @@ describe('loadLayerModel', () => {
     expect(shadow).toBeInstanceOf(THREE.Mesh)
     expect(shadow?.name).toBe('ombre')
     expect(shadow?.visible).toBe(false)
+    expect([shadow, drawn].map((x) => neverDrawn.has(x as THREE.Object3D))).toEqual([true, false])
     expect(drawn?.visible).toBe(true)
     layer.dispose()
   })
