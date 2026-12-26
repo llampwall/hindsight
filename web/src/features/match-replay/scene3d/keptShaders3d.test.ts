@@ -128,7 +128,8 @@ it('looks on its way through a compile that holds the thread', () => {
   const { gl, seen } = fakeContext()
   let t = 0
   installKeptShaders(gl, () => t)
-  for (; t <= 60; t += 10) {
+  // A look every 20 ms here: sent, the one ahead answered, the first one seen, and still the same.
+  for (; t <= 80; t += 10) {
     gl.linkProgram(program(`p${t}`, 500))
     vi.advanceTimersByTime(2) // the graphics process, not the page's own timer
   }
