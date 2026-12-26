@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it } from 'vitest'
 
-import { loopFrameOf, projectilePointAt, type LoopPos } from './projectileLoopPlayer'
+import { keepsVoices, loopFrameOf, projectilePointAt, type LoopPos } from './projectileLoopPlayer'
 import { loopVoicesOf, type LoopCurve, type ProjectileLoopEntry } from './projectileLoops'
 import { falloffFrom } from './soundSpatial'
 
@@ -49,6 +49,16 @@ describe('ProjectileLoopPlayer — what it holds for a frame', () => {
     const [e] = loopFrameOf(voices, 1_500, null, posOf)
     expect(e.gain).toBe(0)
     expect(e.rate).toBe(1)
+  })
+})
+
+describe('ProjectileLoopPlayer — reverse play keeps its voices', () => {
+  it('a beat backward within the resync jump keeps them; a seek or the first beat restarts them', () => {
+    expect(keepsVoices(2_000, 2_016)).toBe(true) // playing forward
+    expect(keepsVoices(2_000, 1_984)).toBe(true) // playing backward
+    expect(keepsVoices(2_000, 500)).toBe(false) // a seek back
+    expect(keepsVoices(2_000, 5_000)).toBe(false) // a seek forward
+    expect(keepsVoices(null, 2_000)).toBe(false) // after a stop
   })
 })
 

@@ -93,6 +93,7 @@ export function useReplayEngineSound(doc: ReplayDocumentReady, on: boolean, foll
     engineRef.current = null
     loopsRef.current?.dispose()
     loopsRef.current = null
+    if (typeof window !== 'undefined') delete window.__it3dProjectileLoops
   }, [])
 
   // The followed player: the vehicle he drives plays its first-person event on the own bus.
@@ -129,6 +130,8 @@ export function useReplayEngineSound(doc: ReplayDocumentReady, on: boolean, foll
     })
     loops.setVoices(loopInputsRef.current.voices, loopInputsRef.current.posOf)
     loopsRef.current = loops
+    // The state read for tools (the `window.__it3dSound` pattern, soundDebugHook.ts): computed on call only.
+    if (typeof window !== 'undefined') window.__it3dProjectileLoops = () => loops.read()
   }, [])
 
   const sync = useCallback((ms: number, listener: SoundListener | null = null) => {

@@ -4,9 +4,10 @@
  * (`projectileLoops.ts`), modeled on `vehicleEnginePlayer.ts` and held to its conventions:
  *
  *  - `sync(ms, listener)` at each audible beat, from the same place as the engines
- *    (`useReplayEngineSound`): a forward move of at most `ENGINE_RESYNC_JUMP_MS` is continuous;
- *    anything else (a seek, a rewind, a resume) reconciles in silence: every held voice is cut and
- *    the voices alive at `ms` start again at their offset into the take (film time minus launch).
+ *    (`useReplayEngineSound`): a step of at most `ENGINE_RESYNC_JUMP_MS` either way (playing, or
+ *    playing backward) keeps the held voices and reconciles them by key (`keepsVoices`); a longer
+ *    jump (a seek) or a resume cuts them and the voices alive at `ms` start again at their offset
+ *    into the take (film time minus launch).
  *  - PAUSE / CUT / SPEED OVER SOUND_MAX_SPEED: the wiring calls `stopAll` (20 ms ramp,
  *    `ENGINE_STOP_RAMP_S`), as for the engines.
  *  - PLAYBACK SPEED ≠ 1: the takes play at natural speed; the only playback rate is the loop's own
@@ -79,6 +80,32 @@ export interface LoopFrameEntry {
   /** The playback rate from the distance pitch: 2^(cents / 1200). */
   rate: number
   at: LoopPos | null
+  /** The listener distance used (world units), null without a listener or place. */
+  distance: number | null
+}
+
+/** What `window.__it3dProjectileLoops()` returns: the voices alive at the last sync, and counts. */
+export interface ProjectileLoopsRead {
+  voices: { projectile: number; weapon: string; loop: string; take: string; offsetMs: number; gain: number; rate: number; distance: number | null }[]
+  /** Loop takes of this match decoded, and voices alive. */
+  loaded: number
+  alive: number
+}
+
+declare global {
+  interface Window {
+    __it3dProjectileLoops?: () => ProjectileLoopsRead
+  }
+}
+
+/**
+ * keepsVoices — whether a beat from `lastMs` to `ms` keeps the held voices: a step of at most
+ * `ENGINE_RESYNC_JUMP_MS` either way (playing forward, or backward in reverse play, which the engine
+ * player reconciles without restarting its loops). A longer jump (a seek) or no previous beat
+ * restarts every voice at its offset.
+ */
+export function keepsVoices(lastMs: number | null, ms: number): boolean {
+  return lastMs !== null && Math.abs(ms - lastMs) <= ENGINE_RESYNC_JUMP_MS
 }
 
 /** distanceTo — listener to place, world units (on the ground plane when the listener has no height). */
@@ -96,11 +123,11 @@ export function loopFrameOf(
   return voicesAt(voices, ms).map(({ voice, offsetMs }) => {
     const at = posOf(voice.projectile, ms)
     const key = `${voice.projectile}:${voice.loop}:${voice.layer}`
-    if (!listener || !at) return { key, voice, offsetMs, gain: 0, level: 0, rate: 1, at }
+    if (!listener || !at) return { key, voice, offsetMs, gain: 0, level: 0, rate: 1, at, distance: null }
     const d = distanceTo(listener, at)
     const whole = loopLevelAt(voice, d)
     const own = loopLevelAt({ ...voice, falloff: undefined }, d)
-    return { key, voice, offsetMs, gain: whole.gain, level: own.gain, rate: 2 ** (whole.cents / 1200), at }
+    return { key, voice, offsetMs, gain: whole.gain, level: own.gain, rate: 2 ** (whole.cents / 1200), at, distance: d }
   })
 }
 
@@ -119,6 +146,8 @@ interface HeldLoop {
   chain: ReturnType<typeof wireEmitterChain>
   f: AmbienceFalloff | undefined
   channels: number
+  /** The decision last applied to it (`read`). */
+  entry: LoopFrameEntry
 }
 
 export class ProjectileLoopPlayer {
@@ -141,9 +170,9 @@ export class ProjectileLoopPlayer {
 
   /** sync makes the held voices follow moment `ms` of the replay (header). */
   sync(ms: number, listener: SoundListener | null = null): void {
-    const continuous = this.lastMs !== null && ms >= this.lastMs && ms - this.lastMs <= ENGINE_RESYNC_JUMP_MS
+    const keep = keepsVoices(this.lastMs, ms)
     this.lastMs = ms
-    if (!continuous) this.releaseAll()
+    if (!keep) this.releaseAll()
     const now = this.port.ctx.currentTime
     const frame = loopFrameOf(this.voices, ms, listener, this.posOf)
     const alive = new Set(frame.map((e) => e.key))
@@ -160,6 +189,7 @@ export class ProjectileLoopPlayer {
         h = spawned
         this.held.set(e.key, h)
       }
+      h.entry = e
       h.level.gain.setTargetAtTime(e.level * 10 ** (e.voice.take.gainDb / 20), now, EMITTER_SMOOTH_S)
       h.src.playbackRate.setTargetAtTime(e.rate, now, EMITTER_SMOOTH_S)
       const p = emitterPlacementAt({ position: e.at ? [e.at.x, e.at.y, e.at.z] : [0, 0, 0] } as AmbienceEmitter, h.f, e.at ? listener : null, h.channels)
@@ -210,7 +240,25 @@ export class ProjectileLoopPlayer {
       chain.gain.disconnect()
     }
     src.start(now, offsetS)
-    return { src, level, chain, f, channels }
+    return { src, level, chain, f, channels, entry: e }
+  }
+
+  /** read — the state read (`window.__it3dProjectileLoops`): plain data, computed only when called. */
+  read(): ProjectileLoopsRead {
+    const voices = [...this.held.values()].map(({ entry: e }) => ({
+      projectile: e.voice.projectile,
+      weapon: e.voice.weapon,
+      loop: e.voice.lsnd,
+      take: e.voice.take.file,
+      offsetMs: e.offsetMs,
+      gain: e.gain,
+      rate: e.rate,
+      distance: e.distance,
+    }))
+    const files = new Set(this.voices.map((v) => v.take.file))
+    let loaded = 0
+    for (const f of files) if (this.port.bufferOf(footTakeStem(f))) loaded++
+    return { voices, loaded, alive: voices.length }
   }
 
   /** release — the short ramp (`ENGINE_STOP_RAMP_S`), never a click, then the stop. */

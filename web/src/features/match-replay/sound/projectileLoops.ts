@@ -66,6 +66,10 @@ export interface LoopFlight {
 /** One voice: a take of one loop layer, held on projectile `projectile` from `startMs` to `endMs`. */
 export interface LoopVoice {
   projectile: number
+  /** The flight's loops key: a weapon key or `grenade_<rank>`. */
+  weapon: string
+  /** The loop's lsnd id (8 hex digits). */
+  lsnd: string
   loop: number
   layer: number
   take: LoopTake
@@ -127,6 +131,8 @@ export function loopVoicesOf(flight: LoopFlight, loops: readonly ProjectileLoopE
       const raw = take.falloff ? l.falloffs?.[take.falloff] : undefined
       out.push({
         projectile: flight.index,
+        weapon: flight.key,
+        lsnd: l.lsnd,
         loop: li,
         layer: gi,
         take,
