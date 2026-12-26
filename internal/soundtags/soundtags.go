@@ -148,6 +148,25 @@ func MaxRadius(t *announcer.Tag) (float32, bool) {
 	return v, true
 }
 
+// LoopMaxRadiusOff is the offset, in a looping sound tag's (`lsnd`) data, of its own maximum radius
+// in world units. CONFIRMED by the Library (2026-12-25): 20 on the SPNKr rocket's two flight loops
+// (73d08a7c, 7fef284d), 15 on the Plasma Grenade's (f6b7cc8d), each the end of its falloff curve.
+const LoopMaxRadiusOff = 0x58
+
+// LoopMaxRadius reads a looping sound tag's maximum radius (LoopMaxRadiusOff); false when the data
+// is too short or the value is not a finite non-negative number.
+func LoopMaxRadius(t *announcer.Tag) (float32, bool) {
+	data := t.TagData()
+	if len(data) < LoopMaxRadiusOff+4 {
+		return 0, false
+	}
+	v := math.Float32frombits(binary.LittleEndian.Uint32(data[LoopMaxRadiusOff:]))
+	if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) || v < 0 {
+		return 0, false
+	}
+	return v, true
+}
+
 // Media reads banks from the tags on demand and the streamed media from the game's SFX file
 // packages, opened the first time a media is not embedded in its bank.
 type Media struct {
