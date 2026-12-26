@@ -115,7 +115,7 @@ soak's profiler-off numbers); script `firstplay.ps1` in fable-fps's job folder.
 
 | View | Cold fps (0-5 / 5-10 / 10-15 s) | Warm fps | Scene pass GPU cold / warm | Main thread busy |
 |---|---|---|---|---|
-| First person, the most kills in 0-15 s (2535440401401284) | 41.5 (37.0 / 44.3 / 43.1) | 45.8 (44.1 / 43.9 / 49.2) | 14.9 / 14.2 ms, 15.2 M tris | 92% / 93% |
+| First person, the most kills in 0-15 s (red:2) | 41.5 (37.0 / 44.3 / 43.1) | 45.8 (44.1 / 43.9 / 49.2) | 14.9 / 14.2 ms, 15.2 M tris | 92% / 93% |
 | Free camera (landing view) | 52.1 (53.6 / 51.9 / 50.7) | 54.8 | 8.2 / 8.1 ms, 14.3 M tris | 91% / 92% |
 
 Cold and warm have the same GPU time per pass, the same triangles and draw calls, and the same top
@@ -549,7 +549,7 @@ architecture cannot, and how the branch gives it back:
 ## 8. Where Aquarius's busiest frame goes, and what reaches 60 (fable-fps, 2026-12-04 6:12-6:24 PM)
 
 One app session, pkg93, Aquarius 139134df at 25 s (the audit's busiest window), first person
-following 2533274851996701, 1x, after a full warm pass, app tree at AboveNormal, 1920x1080, pixel ratio 1.
+following red:3, 1x, after a full warm pass, app tree at AboveNormal, 1920x1080, pixel ratio 1.
 Each row: 6 s of the page's rAF and `__it3dPerf` readings (medians) from 2 s after play, with one live
 switch off, then back on; base readings at the start, middle and end. Script `budget.ps1` in fable-fps's
 job folder. CONFIRMED as measured; run-to-run spread at base is GPU 26.8 / 27.2 / 29.4 ms and script

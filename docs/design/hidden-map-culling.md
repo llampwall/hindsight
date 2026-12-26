@@ -195,7 +195,7 @@ Reviewed by fable-release-helper the same day; its points are folded in.
    Per-batch rows not read yet (the next loan, with round 2).
 
    **Gate run, 2026-12-17 7:40 PM** (hindsight-hook's build 3b80cde61 = feat/hook-all + main e20b8d76c,
-   aids off; Aquarius, first person following 2533274851996701 at 25.7 s, paused; four alternating
+   aids off; Aquarius, first person following red:3 at 25.7 s, paused; four alternating
    pairs, median of the deltas). CONFIRMED as measured:
 
    | Case | Scene triangles | Draw calls | Scene GPU deltas | Median | Picture |
@@ -240,7 +240,7 @@ Reviewed by fable-release-helper the same day; its points are folded in.
    framesSinceCut, loopMs, drawMs, msPer1000Queries, cutsSeen). All thresholds INFERRED.
 
    **Read on the app, 2026-12-17 8:05 PM** (hindsight-hook's build b0c4c77c6 = feat/hook-all + main
-   48c09b9ac, aids off; Aquarius, first person following 2533274851996701). CONFIRMED as measured:
+   48c09b9ac, aids off; Aquarius, first person following red:3). CONFIRMED as measured:
 
    - Paused at 25.7 s: settles in about 40 frames (from 13,021 units drawn to 3,718 kept, 4.40 M finest
      triangles); scene pass 29.19 to 13.39 M. Nodes: 51 cells, 1,256 structural, 265 clusters.
@@ -479,7 +479,7 @@ The queries:
   Aquarius tour film (match 43cbb810) at the export change's four moments.
 - The `mapCull` switch (default off until the default flip above) for the A/B.
 
-## Step 1, first numbers (2026-12-17, Aquarius 139134df, first person following 2533274851996701 at 26 s, paused, app at its defaults)
+## Step 1, first numbers (2026-12-17, Aquarius 139134df, first person following red:3 at 26 s, paused, app at its defaults)
 
 Run with the census injected live (`tools/live-scene.mjs` on `mapCensus3d.ts`, surfaces found by
 shared position attributes), on hindsight-hook's combined build (no map changes against main).
