@@ -1834,6 +1834,17 @@ came out at +7%. Its forecasts, all INFERRED until measured, shown a second:
   A missed deadline is now tried again after 1, 2, 4 seconds and so on, up to 32; an error or a lost context still ends it.
 - Tried that evening and not kept, none of them outside the noise of about 4 a second: bodies placed once and reused, textures kept on shared units, only the used part of the particle buffers uploaded, the outline mask's roots skipped,
   the page's HUD painted on the drawing thread's message.
+- **The name tags cost more than anything else on the page.** Measured the same night with section 19's pieces in, one start, the three ways in turns over three laps of 3 s:
+
+  | Name tags and markers | Shown a second | Page frames a second | Graphics thread, ms a picture |
+  | --- | --- | --- | --- |
+  | As they are, page elements over the picture | 57 | 57 to 70 | 13.4 |
+  | Not shown (`display: none` on their layer) | 69 | 15 to 16 | 9.2 |
+  | Each on a layer of its own (`will-change: transform`) | 59 | 58 to 69 | 12.4 |
+
+  Not shown was ahead in every lap (by 8, 9 and 20). Each picture moves the labels' page elements (`labelRenderer3d.ts`, played on the page by `mirrorDom.ts`), so the page sends a frame of its own after nearly every picture: a second window
+  update, the labels' tiles painted anew, and the tags a refresh behind the players. Pictures waiting for those updates lose at most half a picture a second; the work itself is the price. A layer for each tag keeps the updates and most of the
+  painting. The way out is to draw the tags as part of the 3D picture. The gain on a quiet PC, where the card is the limit, is not measured.
 - **What else runs on the PC sets the rate more than any of this.** Sixteen turns with the threads left alone, raised in priority or kept on the fast cores: shown = 75.6 less 0.378 for each percent of the processor other programs
   use (r -0.945), and the four ways lie within 3 pictures of each other once that is taken off. On the slow cores it is 46 where 61 was due: Windows already puts the busy threads on the fast ones. No core or priority setting ships.
 - The card needs about 10.5 ms (timed with a dummy job queued ahead of the picture, so that it never waits for our calls); its timers read 12.6 to 13.4 as usual, because they count that waiting.
@@ -1861,3 +1872,12 @@ without it `installPieceStream` changes nothing and the old way draws. 48 of abo
 - What the card itself saves is not settled: 9.2 and 9.3 ms in the first start, 10.9 and 11.4 in the third, against 11.4 the old way. The dummy job was shorter than our calls took that evening, so the timers may still hold waiting.
 - **The first open after the update compiles every shader once more** (the switch changes what the browser keys its stored shaders by, INFERRED): ten minutes on that busy PC, about two afterwards.
 - Gathering equal pieces that do not stand next to each other would leave about 3,000 entries of the 3,700, and sorting by natural neighbors saves a tenth of the pieces: neither is worth its bookkeeping.
+
+## 20. Shaders kept between starts (2026-12-25, night)
+
+**The browser threw its stored shaders out of memory at every start** (CONFIRMED in Chromium 159's source). The graphics process reads the whole store on disk into memory as it starts, newest first, whatever its memory limit. The first program
+compiled after that cuts the memory down to its limit, beginning with the newest. With 1 GB on disk and 256 MB in memory, one new shader made nearly every program of the match compile again, at every start. Both limits are now 512 MB
+(`webviewShaderCacheArguments`, `window_windows.go`), so what is on disk fits in memory.
+
+The same match opened at High with the PC busy: 205 and 244 s before, the graphics process at 636 and 796 s of processor time; 126 s and 330 s once the store fitted. That start had both limits at 1 GB, to keep a store that was already over 512 MB
+whole, and the PC was less busy, so the processor time compares better than the clock. One start. INFERRED: a store over 512 MB is cut once more, at the first start with the new limits, and is whole from then on.
