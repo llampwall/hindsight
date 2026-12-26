@@ -1883,8 +1883,28 @@ The same match opened at High with the PC busy: 205 and 244 s before, the graphi
 512 MB, and with the PC less busy, so the processor time compares better than the clock).
 
 **A store far over its limit is thrown away whole.** Chromium drops the store when it holds over 80 MB more than the limit (`backend_impl.cc`, `CheckIndex`), it does not trim it. The first two starts with the 512 MB limits on this PC took
-449 and 386 s, the graphics process at 3572 and 3180 s: the first found the old large store, dropped it and saved nothing of its own (CONFIRMED: every program in the store dates from the second start; why that session saved nothing is not
-known). The app now reads the store's size before it opens its window and lowers a large store's limit by 64 MB a start (`shaderStoreKB`), so nothing is lost at once.
+449 and 386 s, the graphics process at 3572 and 3180 s: the first found the old large store, dropped it and saved nothing of its own (CONFIRMED: every program in the store dates from the second start). The app now reads the store's size
+before it opens its window and lowers a large store's limit by 64 MB a start (`shaderStoreKB`), so nothing is lost at once.
+
+**Most compiled programs never reached the disk** (CONFIRMED 2026-12-26 in Chromium 159's source, on a bare page and in the app). The page asks for each compile with `KHR_parallel_shader_compile`, which gives every link a completion query. The
+graphics process collects finished links as it switches to the page's context (`GLES2DecoderPassthroughImpl::MakeCurrent`, `ProcessQueries`), and sets the function that writes a program to disk only after that (`CommandBufferStub`). A program
+found finished in that moment is never written, and with many compiles running that is most of them. So a session could save nothing, and a match's third and fourth opens still compiled dozens of programs.
+
+**Now** (`keptShaders3d.ts`) the page takes a program out of that query before the browser finds it finished. A page holds at most 128 completion queries and drops the oldest for a new one, so 128 links of empty programs push a real one's out.
+From then on its state is asked for directly, which the browser answers after the writing function is set. The page looks every 15 ms: finished programs leave the front of the line, and only one that stands still for a whole look is pushed
+out. A push costs 0.1 to 0.3 ms on the calling thread.
+
+Live Fire at High, 1920x1080, on the second PC (RTX 3090, Ryzen 9 9950X), from an empty store:
+
+| | First open | Second open | Programs stored after each |
+| --- | --- | --- | --- |
+| Before (a third open took 98 s, a fourth 91 s) | 202 s | 111 s | 276, 353 (396, 419) |
+| Now, another job on 20 of the 32 threads | 164 s | 86 s | 375, 423 |
+| Now, the PC quiet (the fix's first version) | 129 s | 56 s | 381, 411 |
+
+- The clock depends on what else the PC runs. The graphics process's own processor time does not: 188 and 141 s in the third and fourth open before, 82 and 59 s in the second open now.
+- 35 of the match's 446 different programs are still never written: effects and small map programs, about 10 ms each when compiled alone. Everything that costs time is.
+- The stored programs are keyed by browser version, card and driver version, so an update of WebView2 or of the driver still compiles every map once more.
 
 ## 21. The name tags drawn in the picture (2026-12-25, night)
 
@@ -1916,6 +1936,16 @@ before, and `labelPaint3d.ts` turns every part into a quad of one texture. A pic
 
 The first lap in the picture on the first PC was the first of all laps after the match opened. What slowed it is not known, so both means are given.
 
-Compared at the same paused moments the two ways differ by 0.1 of 255 on average, only at the labels, on both PCs. Not seen in the app yet, only on the test page: a ping, a countdown, a docked pad's arrow, a zone's capture ring, and an exported frame.
+Compared at the same paused moments the two ways differ by 0.04 to 0.14 of 255 on average, only at the labels, on both PCs, and in a Strongholds match too: pings (one of them off screen), a countdown, a docked pad, zones with their capture rings, seen from both
+teams' eyes. Not seen in the app yet: an exported frame.
+
+**The two teams' colors come from the page, and the draw thread got them only once, as a match opened.** With one color per team they change places when the player followed is of the other team, so from then on the draw thread painted with them swapped: zone and flag
+icons in the HTML way as well (since the scene moved to its own thread), and in the picture the distances and pings too. Every later change of the page's root colors is now sent on (`themeWire.ts`), and a zone's or flag's icon is painted anew when they change
+(`objectiveNavpoints3d.ts`). A setting that only changes a page variable reaches the draw thread the same way.
 
 **Left:** the page still sends about 10 frames a second of its own. The score bar's clock is one source (every 30 film frames); four bursts in the fight are INFERRED to be the reticle's full-view canvas (`ReplayHud3d.tsx`).
+
+**Where the drawing thread stands with all of this in** (2026-12-26; the middle picture of each lap above, without a recorder): 8.0 to 8.9 ms on the quiet second PC (placing 2.6 to 2.8, drawing 5.3 to 6.1) and 15.1 to 16.3 ms on the busy first one (4.4 to 4.6 and
+10.7 to 11.7), where the thread is what holds the rate. By a profile of the first PC, scaled to 15.5 ms: scene pass 4.4, effects 2.7, players 2.1, late pass 1.7, sun shadow 0.95, the rest of placing 0.75, outline mask 0.6, other passes 0.5, matrices before drawing 0.5,
+exposure meter 0.25, outside the picture 0.9. By kind of work: walking the scene tree 2.8, our draw code 2.25, WebGL's own calls 1.55, values to the card 1.4, the loop around the draws 0.75. The next limits there are the graphics thread (9.4 to 10.2 ms a picture) and the
+card (about 9.4).
