@@ -224,6 +224,20 @@
       }
     }
   ],
+  "weapon.stalker-rifle-coat": [
+    {
+      "video": "map_reference/tours/streets_tour.mp4",
+      "t": 44.48,
+      "note": "Stalker Rifle held at the hip under a coating (style 27ea091e), first person, 1080p: the orange upper shell, the tan ring behind the sight housing, the magenta side panel and the dark body under them. The body material 53d4f5d6 has a zero base under this style (a slot-0 swatch that is disabled with all zero colours), so this is the frame for the coating's base colour. Streets, the Main Street Alley callout on screen, looking down the alley, clock 11:18. Our moment is the tour's own film, 10.73 s later (pinned by the first shot and by the weapon pickup, which agree within 0.15 s). Judge the paint; the gun's place on screen is not the subject.",
+      "ours": {
+        "match": "6b7e3adc-9a11-4b22-9088-c47acb1b6af2",
+        "t": 55.21,
+        "follow": "TasteThePainbow",
+        "view": "1st",
+        "fov": 108
+      }
+    }
+  ],
   "reticle.br75-hip": [
     {
       "image": "P:\\software\\infinite-library\\references\\web\\weapons\\br75-battle-rifle\\br75-hud-firstperson.png",
