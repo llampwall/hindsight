@@ -16,7 +16,8 @@ type Fake = { name?: string; takes: number; doneAt?: number }
  */
 function fakeContext(parallel = true) {
   const held: Fake[] = [], answered = new Set<Fake>(), listeners: (() => void)[] = []
-  const seen = { made: 0, trips: 0, busy: false, kept: [] as string[], lost: [] as string[], deleted: [] as string[], stood: 0 }
+  const deleted = new Set<Fake>()
+  const seen = { askedAfterDelete: 0, made: 0, trips: 0, busy: false, kept: [] as string[], lost: [] as string[], deleted: [] as string[], stood: 0 }
   let list: Fake[] = [], commands: (() => void)[] = [], sent = false
   const finished = (p: Fake): boolean => p.doneAt !== undefined && p.doneAt <= Date.now()
   const found = (p: Fake, into: string[]): void => {
@@ -42,6 +43,7 @@ function fakeContext(parallel = true) {
     getExtension: () => (parallel ? {} : null),
     createProgram: (): Fake => { seen.made++; return { takes: 0 } },
     getProgramParameter(p: Fake) {
+      if (deleted.has(p)) { seen.askedAfterDelete++; return null }
       if (held.includes(p)) { send(); return answered.has(p) }
       seen.trips++
       visit()
@@ -58,6 +60,7 @@ function fakeContext(parallel = true) {
     },
     deleteProgram(p: Fake | null) {
       if (!p) return
+      deleted.add(p)
       commands.push(() => {
         if (!finished(p)) seen.stood += p.doneAt! - Date.now()
         seen.deleted.push(p.name ?? '')
@@ -199,6 +202,40 @@ it('deletes a program seen done at once, without a question', () => {
   expect(seen.deleted).toEqual(names(3))
   expect(seen.trips).toBe(trips)
   expect(seen.stood).toBe(0)
+})
+
+it('never polls a finished program deleted before the first scheduled look', () => {
+  const { gl, seen } = fakeContext()
+  installKeptShaders(gl, Date.now)
+  const [done, next] = batch(2, 0)
+  gl.linkProgram(done)
+  gl.linkProgram(next)
+  // Two visits send the links and then answer them, before the timer looks at the batch.
+  for (let i = 0; i < 2; i++) {
+    gl.getProgramParameter(next, COMPLETION_STATUS_KHR)
+    vi.advanceTimersByTime(1)
+  }
+  gl.deleteProgram(done)
+  vi.advanceTimersByTime(2 * LINK_LOOK_MS)
+  expect(seen.deleted).toEqual(['p0'])
+  expect(seen.askedAfterDelete).toBe(0)
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('holds a repeated delete only once, even after completion but before the sweep', () => {
+  const { gl, seen } = fakeContext()
+  installKeptShaders(gl, Date.now)
+  const p = program('slow', 60)
+  gl.linkProgram(p)
+  gl.deleteProgram(p)
+  gl.deleteProgram(p)
+  wait(gl, [p], 200)
+  gl.deleteProgram(p)
+  vi.advanceTimersByTime(DELETE_LOOK_MS)
+  expect(seen.deleted).toEqual(['slow'])
+  expect(seen.askedAfterDelete).toBe(0)
+  expect(seen.stood).toBe(0)
+  expect(heldDeletes.waiting).toBe(0)
 })
 
 it('drops the held deletes with a lost context', () => {
