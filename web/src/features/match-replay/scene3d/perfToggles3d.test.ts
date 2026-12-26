@@ -9,9 +9,12 @@ const fresh = (): PerfToggles => ({ ...PERF_TOGGLES_DEFAULT })
 describe('perfToggles3d', () => {
   afterEach(() => { delete window.__it3dPerfToggles })
 
-  it('keeps player warm-up independent of the map experiment and opt-in', () => {
-    expect(PERF_TOGGLES_DEFAULT.onePlayerCompile).toBe(false)
-    expect(readPerfToggles({ onePlayerCompile: true }, fresh())).toEqual({ ...PERF_TOGGLES_DEFAULT, onePlayerCompile: true })
+  it('compiles the map, the players and the shadow-only copies once by default, each with its own switch', () => {
+    const three = ['oneMapCompile', 'onePlayerCompile', 'skipShadowColorCompile'] as const
+    for (const name of three) {
+      expect(PERF_TOGGLES_DEFAULT[name]).toBe(true)
+      expect(readPerfToggles({ [name]: false }, fresh())).toEqual({ ...PERF_TOGGLES_DEFAULT, [name]: false })
+    }
   })
 
   it('reads defaults from nothing or garbage', () => {
