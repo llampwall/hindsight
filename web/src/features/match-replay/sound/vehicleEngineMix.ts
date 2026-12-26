@@ -67,8 +67,8 @@ export interface EngineSegment {
   layer?: { level: number; rtpcs?: EngineLayerStem['rtpcs']; series?: RtpcSeries; originMs: number }
 }
 
-/** The step of the export's RTPC automation, seconds (the live player follows at each beat). */
-const RTPC_STEP_S = 0.05
+/** The step of the export's RTPC automation, seconds (the live player follows at each beat; the projectile loops step by it too). */
+export const RTPC_STEP_S = 0.05
 
 /** The RUNNING periods of an episode bounded to [a, b], in order (the stops removed). */
 function courseSpans(ep: EngineEpisode, a: number, b: number): EngineSpan[] {

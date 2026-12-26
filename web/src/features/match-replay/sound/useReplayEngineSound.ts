@@ -31,6 +31,7 @@ import { footTakeStem } from './footstepManifest'
 import { useFootstepTrack } from './useFootstepTrack'
 import { loopFilesOf, projectileLoopVoices } from './projectileLoops'
 import { ProjectileLoopPlayer, projectilePointAt } from './projectileLoopPlayer'
+import type { ProjectileLoopTrack } from './projectileLoopMix'
 
 export interface ReplayEngineSound {
   /** The stems to PRELOAD with the track: an engine requested at T0 would sound late. */
@@ -43,6 +44,8 @@ export interface ReplayEngineSound {
   stop: () => void
   /** The plan, for the out-of-real-time export (read at call, never at render). */
   plansForExport: () => readonly EnginePlan[]
+  /** The flight loops' voices and places, for the export (`projectileLoopMix.ts`; read at call). */
+  loopsForExport: () => ProjectileLoopTrack
 }
 
 export function useReplayEngineSound(doc: ReplayDocumentReady, on: boolean, followed: string | null = null): ReplayEngineSound {
@@ -143,6 +146,8 @@ export function useReplayEngineSound(doc: ReplayDocumentReady, on: boolean, foll
     loopsRef.current?.stopAll()
   }, [])
   const plansForExport = useCallback(() => plansRef.current, [])
+  // The same voices and place reader the live player holds: the clip cannot invent or miss a loop.
+  const loopsForExport = useCallback((): ProjectileLoopTrack => ({ ...loopInputsRef.current }), [])
 
-  return { stems, attach, sync, stop, plansForExport }
+  return { stems, attach, sync, stop, plansForExport, loopsForExport }
 }

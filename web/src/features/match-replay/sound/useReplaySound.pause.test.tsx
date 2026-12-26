@@ -21,6 +21,7 @@ const engine = vi.hoisted(() => ({
   sync: vi.fn(),
   stop: vi.fn(),
   plansForExport: vi.fn(() => []),
+  loopsForExport: vi.fn(() => ({ voices: [], posOf: () => null })),
 }))
 vi.mock('./useReplayEngineSound', () => ({ useReplayEngineSound: () => engine }))
 
