@@ -48,7 +48,13 @@ export function mergeMatchRows(
   for (const m of remote) {
     if (!localIds.has(m.id)) rows.push({ kind: 'remote', id: m.id, match: m })
   }
-  return rows.sort((a, b) => playTimeOf(b).localeCompare(playTimeOf(a)))
+  // The times are ISO instants in UTC, which a plain compare puts in the same order as a locale
+  // compare does, at a fraction of its cost on a store of thousands.
+  return rows.sort((a, b) => {
+    const at = playTimeOf(a)
+    const bt = playTimeOf(b)
+    return at < bt ? 1 : at > bt ? -1 : 0
+  })
 }
 
 /** The tabs the page shows (the same three signed in or out). */
@@ -70,6 +76,13 @@ export function savedRows(rows: MatchRow[], saved: SavedMatch[]): MatchRow[] {
   const byId = new Map(rows.map((r) => [r.id, r]))
   const sorted = [...saved].sort((a, b) => b.savedAt.localeCompare(a.savedAt))
   return sorted.map((s) => byId.get(s.matchId) ?? { kind: 'remote', id: s.matchId, match: remoteOfSaved(s) })
+}
+
+/** `rows`, then those of `more` that are not among them (the Favorites tab's rows built from saved
+ *  summaries). */
+export function withMissingRows(rows: MatchRow[], more: MatchRow[]): MatchRow[] {
+  const ids = new Set(rows.map((r) => r.id))
+  return [...rows, ...more.filter((r) => !ids.has(r.id))]
 }
 
 /** A saved entry as a not-stored row's match. */
