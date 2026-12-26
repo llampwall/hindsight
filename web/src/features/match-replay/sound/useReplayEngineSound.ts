@@ -15,7 +15,7 @@ import { useCallback, useEffect, useMemo, useRef } from 'react'
 
 import { soundUrlOf } from './replayAudioMix'
 import type { ReplayAudioPlayer } from './replayAudio'
-import { frameToMs } from '../../../lib/replay/replayLogic'
+import { frameToMs, msToFrames } from '../../../lib/replay/replayLogic'
 import type { ReplayDocumentReady } from '../../../lib/replay/replayNormalize'
 import { VehicleEnginePlayer } from './vehicleEnginePlayer'
 import {
@@ -27,6 +27,10 @@ import {
 import { engineStemsNeeded } from './vehicleEngineMix'
 import { useVehicleEngineManifest } from './vehicleGunManifest'
 import type { SoundListener } from './soundSpatial'
+import { footTakeStem } from './footstepManifest'
+import { useFootstepTrack } from './useFootstepTrack'
+import { loopFilesOf, projectileLoopVoices } from './projectileLoops'
+import { ProjectileLoopPlayer, projectilePointAt } from './projectileLoopPlayer'
 
 export interface ReplayEngineSound {
   /** The stems to PRELOAD with the track: an engine requested at T0 would sound late. */
@@ -52,7 +56,19 @@ export function useReplayEngineSound(doc: ReplayDocumentReady, on: boolean, foll
   const engines = useVehicleEngineManifest(on)
   const stemsByFamily = useMemo(() => engineStemsOf(engines?.vehicleEngines, engines?.falloffs), [engines])
   const plans = useMemo(() => planVehicleEngines(vehicles, frameMs, stemsByFamily), [vehicles, frameMs, stemsByFamily])
-  const stems = useMemo(() => engineStemsNeeded(plans), [plans])
+  // THE PROJECTILES' FLIGHT LOOPS (projectileLoopPlayer.ts): continuous states like the engines,
+  // beaten from the same place. Their takes preload with the track (stems), for the weapons and
+  // grenade types this match fires or throws only (projectileLoopVoices reads the film's projectiles).
+  const footsteps = useFootstepTrack(on)
+  const loopVoices = useMemo(() => (footsteps ? projectileLoopVoices(doc, footsteps) : []), [doc, footsteps])
+  const loopPosOf = useMemo(() => {
+    const projectiles = doc.projectiles
+    return (i: number, ms: number) => {
+      const pr = projectiles[i]
+      return pr ? projectilePointAt(pr, msToFrames(ms, doc)) : null
+    }
+  }, [doc])
+  const stems = useMemo(() => [...engineStemsNeeded(plans), ...loopFilesOf(loopVoices).map(footTakeStem)], [plans, loopVoices])
 
   const engineRef = useRef<VehicleEnginePlayer | null>(null)
   const plansRef = useRef(plans)
@@ -64,10 +80,19 @@ export function useReplayEngineSound(doc: ReplayDocumentReady, on: boolean, foll
     engineRef.current?.setPlans(plans)
   }, [plans])
 
+  const loopsRef = useRef<ProjectileLoopPlayer | null>(null)
+  const loopInputsRef = useRef({ voices: loopVoices, posOf: loopPosOf })
+  useEffect(() => {
+    loopInputsRef.current = { voices: loopVoices, posOf: loopPosOf }
+    loopsRef.current?.setVoices(loopVoices, loopPosOf)
+  }, [loopVoices, loopPosOf])
+
   // The engine player dies WITH the component, like the main player just above.
   useEffect(() => () => {
     engineRef.current?.dispose()
     engineRef.current = null
+    loopsRef.current?.dispose()
+    loopsRef.current = null
   }, [])
 
   // The followed player: the vehicle he drives plays its first-person event on the own bus.
@@ -95,10 +120,25 @@ export function useReplayEngineSound(doc: ReplayDocumentReady, on: boolean, foll
     engine.setPlans(plansRef.current)
     engine.setFollowed(followedRef.current)
     engineRef.current = engine
+    // The flight loops play on each take's own output bus at unit gain (no engine bus rule).
+    const loopBus = player.engineBus(1)
+    const loops = new ProjectileLoopPlayer({
+      ctx: loopBus.ctx,
+      outOf: loopBus.busOut,
+      bufferOf: (stem) => loopBus.bufferOf(soundUrlOf(stem)),
+    })
+    loops.setVoices(loopInputsRef.current.voices, loopInputsRef.current.posOf)
+    loopsRef.current = loops
   }, [])
 
-  const sync = useCallback((ms: number, listener: SoundListener | null = null) => engineRef.current?.sync(ms, listener), [])
-  const stop = useCallback(() => engineRef.current?.stopAll(), [])
+  const sync = useCallback((ms: number, listener: SoundListener | null = null) => {
+    engineRef.current?.sync(ms, listener)
+    loopsRef.current?.sync(ms, listener)
+  }, [])
+  const stop = useCallback(() => {
+    engineRef.current?.stopAll()
+    loopsRef.current?.stopAll()
+  }, [])
   const plansForExport = useCallback(() => plansRef.current, [])
 
   return { stems, attach, sync, stop, plansForExport }

@@ -29,6 +29,8 @@ export interface LoopTake {
   durationMs: number
   gainDb: number
   falloff?: string
+  /** The take's output bus id (`Take.bus`), where it plays. */
+  bus?: string
 }
 
 /** One RTPC curve (`wwise.CurveRTPC`). */
