@@ -96,6 +96,9 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
 /* Focus list: game-menu rows */
 .bc-list { display: flex; flex-direction: column; gap: 6px; min-height: 0; overflow-y: auto; padding-right: 10px;
   scrollbar-width: thin; scrollbar-color: var(--studio-700) transparent; }
+/* The rows of a long list that are not in the page (FocusList): an empty box as tall as they are.
+ * The column must not shrink it, nor the browser hold the scroll position by it. */
+.bc-list-rest { flex: none; overflow-anchor: none; }
 .bc-row { position: relative; display: grid; align-items: center; text-align: left; width: 100%;
   padding: 12px 22px 12px 26px; background: linear-gradient(90deg, color-mix(in srgb, var(--studio-800) 82%, transparent), color-mix(in srgb, var(--studio-800) 45%, transparent));
   clip-path: polygon(0 0, 100% 0, calc(100% - var(--slant)) 100%, 0 100%);

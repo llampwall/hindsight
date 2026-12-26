@@ -29,6 +29,7 @@ import {
   localMatchIdSet,
   mergeMatchRows,
   playerTopMeta,
+  playTimeOf,
   previewOf,
   openLine,
   formatPlayedAtTime,
@@ -38,6 +39,8 @@ import {
   scoreLabel,
   storedAside,
   visibleTabs,
+  withMissingRows,
+  type MatchRow,
 } from './matchSelectModel'
 
 function stored(over: Partial<MatchSummary> = {}): MatchSummary {
@@ -78,6 +81,42 @@ describe('mergeMatchRows', () => {
     const r = remote({ id: 'r', time: '2026-11-04T00:00:00Z' })
     const rows = mergeMatchRows([c, a, b], [r], localMatchIdSet([a, b, c]))
     expect(rows.map((row) => row.id)).toEqual(['r', 'b', 'c', 'a'])
+  })
+
+  it('puts a large mixed list in the order a locale compare of the times gives', () => {
+    // Start times to the second or to any part of it, many of them equal; imports with none; and
+    // recent matches with a day alone or no time at all (those sort by their id).
+    const second = (n: number) => new Date(Date.UTC(2022, 0, 1, 0, 0, n)).toISOString().slice(0, 19)
+    const parts = ['Z', '.5Z', '.52Z', '.521Z', '.000Z']
+    const local: MatchSummary[] = []
+    const recent: RemoteMatch[] = []
+    for (let i = 0; i < 2000; i++) {
+      const n = (i * 7919) % 2000 // every number once, in no order
+      const id = `${((n * 2654435761) % 2 ** 32).toString(16).padStart(8, '0')}-0000-4000-8000-000000000000`
+      if (n % 10 === 0) recent.push(remote({ id, time: n % 20 === 0 ? '' : second(n * 3600).slice(0, 10) }))
+      else if (n % 7 === 0) local.push(stored({ matchId: id, importedAt: `${second(n >> 3)}Z` }))
+      else local.push(stored({ matchId: id, startTime: second(n >> 3) + parts[n % parts.length] }))
+    }
+    const byLocale: MatchRow[] = [
+      ...local.map((m) => ({ kind: 'stored' as const, id: m.matchId, match: m })),
+      ...recent.map((m) => ({ kind: 'remote' as const, id: m.id, match: m })),
+    ]
+    byLocale.sort((a, b) => playTimeOf(b).localeCompare(playTimeOf(a)))
+    expect(new Set(byLocale.map((row) => playTimeOf(row))).size).toBeLessThan(2000) // equal times took part
+    expect(mergeMatchRows(local, recent, localMatchIdSet(local)).map((row) => row.id)).toEqual(byLocale.map((row) => row.id))
+  })
+})
+
+describe('withMissingRows', () => {
+  it('adds the rows the list does not hold after its own, in their order', () => {
+    const rows = mergeMatchRows([stored({ matchId: 'a' })], [remote({ id: 'r' })], new Set(['a']))
+    const favorites = filterByTab(rows, 'Favorites', [
+      { matchId: 'gone', savedAt: '2026-12-03T00:00:00Z' },
+      { matchId: 'a', savedAt: '2026-12-02T00:00:00Z' },
+      { matchId: 'lost', savedAt: '2026-12-01T00:00:00Z' },
+    ])
+    expect(withMissingRows(rows, favorites).map((row) => row.id)).toEqual(['r', 'a', 'gone', 'lost'])
+    expect(withMissingRows(rows, [])).toEqual(rows)
   })
 })
 
