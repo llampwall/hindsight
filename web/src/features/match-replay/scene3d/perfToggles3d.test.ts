@@ -9,6 +9,11 @@ const fresh = (): PerfToggles => ({ ...PERF_TOGGLES_DEFAULT })
 describe('perfToggles3d', () => {
   afterEach(() => { delete window.__it3dPerfToggles })
 
+  it('keeps player warm-up independent of the map experiment and opt-in', () => {
+    expect(PERF_TOGGLES_DEFAULT.onePlayerCompile).toBe(false)
+    expect(readPerfToggles({ onePlayerCompile: true }, fresh())).toEqual({ ...PERF_TOGGLES_DEFAULT, onePlayerCompile: true })
+  })
+
   it('reads defaults from nothing or garbage', () => {
     expect(readPerfToggles(undefined, fresh())).toEqual(PERF_TOGGLES_DEFAULT)
     expect(readPerfToggles('x', fresh())).toEqual(PERF_TOGGLES_DEFAULT)

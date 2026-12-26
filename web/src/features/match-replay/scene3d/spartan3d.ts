@@ -30,6 +30,7 @@ import { dressSpartan } from './spartanArmor3d'
 import { SpartanMerge, spartanMergeOn } from './spartanMerge3d'
 import { cloneMaterial } from './cloneMaterial3d'
 import { guardLevelFog } from './lighting'
+import { markProbeRecipient } from './playerProbe3d'
 
 export interface SpartanCopy {
   source: THREE.Object3D
@@ -69,7 +70,10 @@ export function copySpartan(source: THREE.Object3D, tint: THREE.Color, dress: Dr
     return null
   }
   const materials = dressed ? copyMaterials(root, (m) => paintMaterial(m, dress.coat.get(m))) : copyMaterials(root, (m) => tinted(m, tint))
-  for (const m of materials) guardLevelFog(m)
+  for (const m of materials) {
+    markProbeRecipient(m, 'world')
+    guardLevelFog(m)
+  }
   if (baked) for (const m of materials) baked.apply(m)
   // A third-person player takes the level's CVW character light (bit 0, `playerCvwFlags`); under a
   // team override its team is not known yet (`syncSpartanCvw` sets it on its first frame).

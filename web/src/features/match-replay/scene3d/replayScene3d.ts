@@ -121,7 +121,7 @@ import { makeLateDrawer } from './lateDraw3d'
 import { clearCachedCompiler, clearLateCompiler, clearLateDrawer, compileReady, setCachedCompiler, setLateCompiler, setLateDrawer } from './compileReady3d'
 import { parseKtx2Bytes } from './ktx2Textures3d'
 import { releaseUploadedTexels } from './texelRelease3d'
-import { clearPlayerReflectionVariant, setPlayerReflectionVariant } from './playerProbe3d'
+import { clearPlayerReflectionVariant, setPlayerCompileProbes, setPlayerReflectionVariant, withPlayerCompileProbes } from './playerProbe3d'
 import { serialize } from './serialiser3d'
 import { now, measureDuration, timed, timedSync } from './perf3d'
 import { decodeImages, mountHudWarmStage } from './hudWarmStage3d'
@@ -905,9 +905,11 @@ export class ReplayScene3d implements Replay3DExportSource {
       try {
         this.renderer.setRenderTarget(this.post.composer.readBuffer)
         object.traverse((o) => { if (!o.visible) { hidden.push(o); o.visible = true } })
-        const withScene = compileReady(this.renderer, object, this.camera, this.scene)
-        // Drawn on its own too (no lights: another program key), into a buffer of the same format.
-        return alone ? Promise.all([withScene, compileReady(this.renderer, object, this.camera, null)]).then(() => undefined) : withScene
+        return withPlayerCompileProbes([object], () => {
+          const withScene = compileReady(this.renderer, object, this.camera, this.scene)
+          // Drawn on its own too (no lights: another program key), into a buffer of the same format.
+          return alone ? Promise.all([withScene, compileReady(this.renderer, object, this.camera, null)]).then(() => undefined) : withScene
+        })
       } finally {
         for (const o of hidden) o.visible = false
         this.renderer.setRenderTarget(target)
@@ -923,7 +925,7 @@ export class ReplayScene3d implements Replay3DExportSource {
       try {
         this.renderer.setRenderTarget(this.post.composer.readBuffer)
         object.traverse((o) => { if (!o.visible) { hidden.push(o); o.visible = true } })
-        this.renderer.compile(object, this.camera, this.scene)
+        withPlayerCompileProbes([object], () => this.renderer.compile(object, this.camera, this.scene))
       } finally {
         for (const o of hidden) o.visible = false
         this.renderer.setRenderTarget(target)
@@ -932,13 +934,14 @@ export class ReplayScene3d implements Replay3DExportSource {
     })
     // Objects made after the warm-up (a remade shield shell, anything through linkThenShow): drawn
     // once while hidden into the scene pass's next buffer and the exposure meter's target (lateDraw3d).
-    setLateDrawer(this.lateDrawer = makeLateDrawer({
+    const drawOnce = makeLateDrawer({
       renderer: this.renderer,
       scene: this.scene,
       camera: this.camera,
       buffer: () => this.post.composer.readBuffer,
       meter: () => this.autoExposure?.warmDraw(this.renderer, this.scene, this.camera, (on) => this.lighting.setLightingOnly(on), this.ciel),
-    }))
+    })
+    setLateDrawer(this.lateDrawer = (objects) => withPlayerCompileProbes(objects, () => drawOnce(objects)))
     this.gpu = new GpuTimer(this.renderer)
     this.lighting.split.gpu = this.post.gpu // the shadow updates timed apart from the render they run in
     installPerfToggles()
@@ -1037,8 +1040,35 @@ export class ReplayScene3d implements Replay3DExportSource {
       },
     })
   }
+  private playPointsOf(tracks: Tracks3d): THREE.Vector3[] {
+    return tracks.players
+      .flatMap((p) => tracks.allPoints(p.xuid))
+      .map((p) => new THREE.Vector3(...toThree(p.x, p.y, p.z)))
+  }
+
+  private probeEyes(points: readonly THREE.Vector3[]): THREE.Vector3[] {
+    return points.map((p) => p.clone().setY(p.y + EYE_HEIGHT))
+  }
+
+  /** Shared by the page and draw thread. Never hold a temporary material change across the await. */
+  async compileAndAttachMap(model: MapModel, tracks: Tracks3d, colorOf: (xuid: string) => THREE.Color, reflections: boolean, signal: AbortSignal): Promise<void> {
+    let points: THREE.Vector3[] | undefined
+    try {
+      if (reflections && currentPerfToggles(this.knobs).oneMapCompile) {
+        points = this.playPointsOf(tracks)
+        const eyes = this.probeEyes(points)
+        timedSync('map:prepare-probes', () => this.lighting.prepareMapProbes(eyes, model))
+      }
+      await timed('map:capture-compile', () => this.compileForCapture(model.root))
+      if (signal.aborted || this.disposed) return
+      timedSync('map:attach', () => this.attach(model, tracks, colorOf, points))
+    } finally {
+      this.lighting.cancelPreparedMap()
+    }
+  }
+
   /** attach poses the map and the players, lights the play area, and captures the environment. */
-  attach(model: MapModel, tracks: Tracks3d, colorOf: (xuid: string) => THREE.Color): void {
+  attach(model: MapModel, tracks: Tracks3d, colorOf: (xuid: string) => THREE.Color, preparedPoints?: THREE.Vector3[]): void {
     this.model = model
     this.tracks = tracks
     this.colorOf = colorOf
@@ -1078,9 +1108,7 @@ export class ReplayScene3d implements Replay3DExportSource {
       this.applyLevelGrade()
     })
     this.lighting.setMapSurfaces(model.surfaces)
-    const playPoints = tracks.players
-      .flatMap((p) => tracks.allPoints(p.xuid))
-      .map((p) => new THREE.Vector3(...toThree(p.x, p.y, p.z)))
+    const playPoints = preparedPoints ?? this.playPointsOf(tracks)
     if (playPoints.length > 0) {
       const playBox = new THREE.Box3().setFromPoints(playPoints).expandByScalar(PLAY_MARGIN)
       playBox.max.y += PLAY_HEADROOM
@@ -1096,7 +1124,11 @@ export class ReplayScene3d implements Replay3DExportSource {
         // A model reused from the session cache keeps its previous match's probe copies until
         // this reset: without it `adoptCopies` would pile new ones on top on every reattach.
         model.glowAnimation.resetCopies()
-        this.lighting.captureProbes(playPoints.map((p) => p.clone().setY(p.y + EYE_HEIGHT)), model.surfaces, model.reflections, model.reflectionPlaces, model.reflectionVolumes, model.deferredReflections, model.forgeReflectionVolumes, model.forgeProbeBake ? model.globalCube : null, model.globalCubeReferenced)
+        this.lighting.captureProbes(this.probeEyes(playPoints), model.surfaces, model.reflections, model.reflectionPlaces, model.reflectionVolumes, model.deferredReflections, model.forgeReflectionVolumes, model.forgeProbeBake ? model.globalCube : null, model.globalCubeReferenced)
+        if (this.reflectionVariant) {
+          const enabled = currentPerfToggles(this.knobs).onePlayerCompile && !model.forgeProbeBake && !model.forgeReflectionVolumes.length
+          setPlayerCompileProbes(this.reflectionVariant, enabled ? this.lighting.playerCompileProbes() : null)
+        }
         model.glowAnimation.adoptCopies(model.surfaces) // the probes copied shared materials
       })
       this.playTop = playBox.max.y
@@ -1393,7 +1425,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     const target = this.renderer.getRenderTarget()
     try {
       this.renderer.setRenderTarget(this.post.composer.readBuffer)
-      void compileReady(this.renderer, this.scene, this.camera, null)
+      void withPlayerCompileProbes([this.scene], () => compileReady(this.renderer, this.scene, this.camera, null))
     } catch (error) {
       console.warn('3D replay: early compile unavailable', error)
     } finally { this.renderer.setRenderTarget(target) }

@@ -32,7 +32,10 @@ export function firstPersonCharmCopy(source: THREE.Object3D, grafted: (original:
     o.material = Array.isArray(o.material) ? o.material.map(grafted) : grafted(o.material)
     // The map's sampler (MAP_ANISOTROPY). The textures are the world charm's: if it uploaded them
     // first, three keeps their old sampler until a re-upload.
-    for (const m of Array.isArray(o.material) ? o.material : [o.material]) filterAnisotropically(m)
+    for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+      markProbeRecipient(m, 'first')
+      filterAnisotropically(m)
+    }
   })
   copy.name = CHARM_NAME
   return copy
@@ -52,7 +55,7 @@ import { muzzleWorldPose, muzzlePose, muzzlePoseCamera, muzzleLocalPose, type Mu
 import type { Dress, SpartanArmory } from './armory3d'
 import { RigPreparation3d } from './rigPreparation3d'
 import type { BakedLight } from './bakedLightShader'
-import { assignPlayerProbe, assignPlayerProbes, playerReflectionVariant, standardMaterials, withReflection, type CarriedReflection } from './playerProbe3d'
+import { assignPlayerProbe, assignPlayerProbes, markProbeRecipient, playerReflectionVariant, standardMaterials, withReflection, type CarriedReflection } from './playerProbe3d'
 import { compileCloaked } from './warmup3d'
 import { RigDressing3d } from './rigDressing3d'
 import { RigPaint3d } from './rigPaint3d'

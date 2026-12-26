@@ -7,6 +7,9 @@ import * as THREE from 'three'
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
 import { passMaterials, shadowProxies, shadowVariantCasters, shadowVariants, withCamouflage, withUnculled, withVisibleObjects, warmDrawnOf, warmUp3d, texturesOf } from './warmup3d'
 import { warmDrawn } from './compileReady3d'
+import { clearPlayerReflectionVariant, markProbeRecipient, setPlayerCompileProbes, setPlayerReflectionVariant } from './playerProbe3d'
+import { BakedLight } from './bakedLightShader'
+import { packAtlas } from './bakedLight'
 
 it('shadowVariantCasters picks one drawable caster per shadow depth program', () => {
   const scene = new THREE.Scene()
@@ -190,6 +193,54 @@ it("compiles the players' materials under the level probe too when its size diff
     expect(seen).toContainEqual([level, level])
     expect([armor.envMap, bare.envMap]).toEqual([captured, null])
   } finally { outline.dispose(); readBuffer.dispose() }
+})
+
+it('selects the assigned reflection in the compile, both draws and meter, including late paint stand-ins', async () => {
+  const scene = new THREE.Scene()
+  const root = new THREE.Group()
+  const light = new BakedLight([], packAtlas([]), 1)
+  const material = () => new THREE.MeshStandardMaterial()
+  const armor = material(), paint = material(), bare = material(), late = material(), gun = material()
+  const level = new THREE.Texture(), atlas = new THREE.Texture()
+  const read = () => level
+  setPlayerReflectionVariant(read, () => atlas)
+  setPlayerCompileProbes(read, { level, atlas })
+  for (const m of [armor, paint, gun]) light.apply(m)
+  markProbeRecipient(armor, 'world')
+  markProbeRecipient(paint, 'first')
+  markProbeRecipient(gun, 'held')
+  root.add(new THREE.Mesh(new THREE.BoxGeometry(), [armor, paint, bare, gun]))
+  scene.add(root)
+  const avatar = { group: root, spartan: { materials: [armor] } } as unknown as Avatar
+  const readBuffer = new THREE.WebGLRenderTarget()
+  const state = () => [armor.envMap, paint.envMap, bare.envMap, gun.envMap, late.envMap, armor.transparent]
+  const draws: unknown[][] = [], compiles: unknown[][] = []
+  const renderer = {
+    getRenderTarget: () => null, setRenderTarget: () => {},
+    compile: (o: THREE.Object3D) => {
+      if ((o === scene || o === root) && armor.envMap) compiles.push(state())
+      return new Set()
+    },
+    properties: { get: () => ({}) }, initTexture: () => {}, shadowMap: { needsUpdate: false },
+  } as unknown as THREE.WebGLRenderer
+  const outline = new Outline3d(new THREE.PerspectiveCamera())
+  const composer = { readBuffer, render: () => draws.push(state()) } as unknown as EffectComposer
+  try {
+    await warmUp3d(renderer, scene, new THREE.PerspectiveCamera(), {
+      roots: [root], detaches: [], composer, outline, avatars: [avatar], playerReflection: level, playerAtlas: atlas,
+      stateCompiles: [async () => {
+        markProbeRecipient(late, 'first')
+        root.add(new THREE.Mesh(new THREE.BoxGeometry(), late))
+      }],
+      meterWarm: () => { draws.push(state()) },
+    })
+    expect(compiles).toContainEqual([atlas, level, null, null, null, false])
+    expect(compiles).toContainEqual([atlas, level, null, atlas, null, false])
+    expect(compiles).toContainEqual([atlas, level, null, null, null, true])
+    expect(compiles.every(([a, p, b]) => a === atlas && p === level && b === null)).toBe(true)
+    expect(draws).toEqual([false, false, true].map((camo) => [atlas, level, null, null, level, camo]))
+    expect(state()).toEqual([null, null, null, null, null, false])
+  } finally { clearPlayerReflectionVariant(read); outline.dispose(); readBuffer.dispose(); light.dispose() }
 })
 
 it('draws the scene\'s empty effect pools once, at one degenerate instance, and puts them back', async () => {
