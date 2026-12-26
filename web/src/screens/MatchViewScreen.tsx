@@ -1135,6 +1135,7 @@ function ScoreboardReading({
       sheet={sheet}
       followedXuid={followedXuid}
       teamColorOfXuid={teamColorOfXuid}
+      teamMmrs={context?.header.team_mmrs}
     />
   )
 }

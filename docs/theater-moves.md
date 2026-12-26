@@ -431,7 +431,7 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 
 ```
   node tools/theater.mjs key <key> [--out <file.jpg>] press and release a key on the page (Tab, Escape, Enter,
-                                                      Space, ArrowLeft, [ ] , . or a letter or digit); --out shoots the page while it is held (Tab: the
+                                                      Space, ArrowLeft, PageDown, PageUp, Home, End, [ ] , . or a letter or digit); --out shoots the page while it is held (Tab: the
                                                       scoreboard); --hold <seconds> holds it down that long first
 ```
 

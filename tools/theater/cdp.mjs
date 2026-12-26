@@ -10,7 +10,7 @@
 // the same lines.
 //
 //   fail(code, line)          prints `FAIL <line>` and exits with <code>
-//   keyEventOf(name)          the CDP key event fields for Tab, Escape, Enter, Space, an arrow, [ ] , . or a letter or digit
+//   keyEventOf(name)          the CDP key event fields for Tab, Escape, Enter, Space, an arrow, PageUp/PageDown/Home/End, [ ] , . or a letter or digit
 //   createCdp({ port, page, cmd, rest, wakeFlag, rig })   one page connection (rig: through a rig's tunnel):
 //     connect()               the app's page on <port> (exit 5 when nothing answers or no page)
 //     outputPage()            the picture window's page (`isPictureWindow`), null when none is open
@@ -57,11 +57,13 @@ export function wakeRule(cmd, rest, wakeFlag) {
   }
 }
 
-/** CDP key event fields for a key name: Tab, Escape, Enter, Space, an arrow (ArrowLeft or left), [ ] , . or one letter or digit. */
+/** CDP key event fields for a key name: Tab, Escape, Enter, Space, an arrow (ArrowLeft or left), PageUp, PageDown, Home, End, [ ] , . or one letter or digit. */
 export function keyEventOf(name) {
   const named = { tab: ['Tab', 'Tab', 9], escape: ['Escape', 'Escape', 27], esc: ['Escape', 'Escape', 27], enter: ['Enter', 'Enter', 13], space: [' ', 'Space', 32],
     '[': ['[', 'BracketLeft', 219], ']': [']', 'BracketRight', 221], ',': [',', 'Comma', 188], '.': ['.', 'Period', 190],
-    arrowleft: ['ArrowLeft', 'ArrowLeft', 37], arrowup: ['ArrowUp', 'ArrowUp', 38], arrowright: ['ArrowRight', 'ArrowRight', 39], arrowdown: ['ArrowDown', 'ArrowDown', 40] }
+    arrowleft: ['ArrowLeft', 'ArrowLeft', 37], arrowup: ['ArrowUp', 'ArrowUp', 38], arrowright: ['ArrowRight', 'ArrowRight', 39], arrowdown: ['ArrowDown', 'ArrowDown', 40],
+    // The keys a long page or list scrolls by.
+    pageup: ['PageUp', 'PageUp', 33], pagedown: ['PageDown', 'PageDown', 34], end: ['End', 'End', 35], home: ['Home', 'Home', 36] }
   const low = name.toLowerCase()
   const n = named[low] ?? named[`arrow${low}`]
   if (n) return { key: n[0], code: n[1], windowsVirtualKeyCode: n[2], nativeVirtualKeyCode: n[2] }
@@ -69,7 +71,7 @@ export function keyEventOf(name) {
     const up = name.toUpperCase()
     return { key: name.toLowerCase(), code: /\d/.test(up) ? `Digit${up}` : `Key${up}`, windowsVirtualKeyCode: up.charCodeAt(0), nativeVirtualKeyCode: up.charCodeAt(0) }
   }
-  fail(1, `key ${name}: use Tab, Escape, Enter, Space, an arrow (ArrowLeft), [ ] , . or one letter or digit`)
+  fail(1, `key ${name}: use Tab, Escape, Enter, Space, an arrow (ArrowLeft), PageUp, PageDown, Home, End, [ ] , . or one letter or digit`)
 }
 
 /** Whether anything answers CDP on <port> (no connection made): the drill's `needs: app` check. */

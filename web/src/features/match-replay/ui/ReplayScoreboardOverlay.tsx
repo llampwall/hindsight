@@ -10,7 +10,8 @@
  * the mode stat is the match total from the match stats (the film has no series for it), and
  * the panel says so under the table. Each team header is filled with its team color
  * (`teamColorOfXuid`, the in-game team color), so the light blue is the chrome and the team
- * color is the identity. A column is drawn only when the data has it (score and assists when
+ * color is the identity. Beside a team's name sits its MMR ("MMR 1512") when the match's skill
+ * answer carries team MMRs (`teamMmrs`, the context header's `team_mmrs`). A column is drawn only when the data has it (score and assists when
  * the film records any, the mode stat when the sheet has one). A counter the film does not
  * publish is left out, never a zero. The followed player's row is highlighted.
  *
@@ -85,30 +86,52 @@ function ColumnHead({ columns }: { columns: Columns }) {
   )
 }
 
-/** One team's column: the camp's name, its score at the frame read, and its players. */
+/**
+ * teamMmrLabel — a team's MMR as the team header writes it ("MMR 1512", rounded to a whole
+ * number), or `null` when there is nothing to show. `teamMmrs` is the context header's
+ * `team_mmrs` (the skill answer's `TeamMmrs`, keyed by the team id as a string); the camp's
+ * sheet side `t{N}` carries the same team id (the server writes it from the match stats'
+ * team id), so `N` is the key.
+ */
+export function teamMmrLabel(
+  teamMmrs: Readonly<Record<string, number>> | null | undefined,
+  side: string | null,
+): string | null {
+  if (!teamMmrs || !side || !side.startsWith('t')) return null
+  const mmr = teamMmrs[side.slice(1)]
+  return typeof mmr === 'number' && Number.isFinite(mmr) ? `MMR ${Math.round(mmr)}` : null
+}
+
+/** One team's column: the camp's name, its MMR when known, its score at the frame read, and its players. */
 function TeamTable({
   team,
   sheet,
   columns,
   followedXuid,
   teamColorOfXuid,
+  teamMmrs,
 }: {
   team: ReplayScoreboardTeam
   sheet: ReadonlyArray<MatchScoreboardRow>
   columns: Columns
   followedXuid: string | null
   teamColorOfXuid?: (xuid: string) => string | null
+  teamMmrs?: Readonly<Record<string, number>> | null
 }) {
   const first = team.players[0]
   const color = first ? teamColorOfXuid?.(first.xuid) : null
   const style = color ? ({ '--bc-sb-team': color } as CSSProperties) : undefined
+  const mmr = teamMmrLabel(teamMmrs, team.side)
   return (
     <table className="bc-sb-team" style={style}>
       <thead>
         <tr className="bc-sb-teamhead">
           <th colSpan={columnCount(columns)}>
             <span className="bc-sb-teamline">
-              <span className="bc-sb-teamname">{campLabel({ team: team.teamId, side: team.side }, sheet, TEAM_TEXT)}</span>
+              <span className="bc-sb-teamname">
+                {campLabel({ team: team.teamId, side: team.side }, sheet, TEAM_TEXT)}
+                {mmr && <span className="bc-sb-mmr" data-testid="replay-scoreboard-mmr">{mmr}</span>}
+              </span>
               <span className="bc-sb-score">{team.score}</span>
             </span>
           </th>
@@ -134,12 +157,15 @@ export function ReplayScoreboardOverlay({
   sheet,
   followedXuid,
   teamColorOfXuid,
+  teamMmrs,
 }: {
   reading: ReplayScoreboardReading | null
   sheet: ReadonlyArray<MatchScoreboardRow>
   followedXuid: string | null
   /** The in-game team color of a player, for each team header's fill. */
   teamColorOfXuid?: (xuid: string) => string | null
+  /** The context header's `team_mmrs`; a team header shows its MMR only when this has it. */
+  teamMmrs?: Readonly<Record<string, number>> | null
 }) {
   if (!reading) return null
   const columns: Columns = { hasScore: reading.hasScore, hasAssists: reading.hasAssists, modeStat: reading.modeStat }
@@ -167,6 +193,7 @@ export function ReplayScoreboardOverlay({
                 columns={columns}
                 followedXuid={followedXuid}
                 teamColorOfXuid={teamColorOfXuid}
+                teamMmrs={teamMmrs}
               />
             ))}
           </div>
