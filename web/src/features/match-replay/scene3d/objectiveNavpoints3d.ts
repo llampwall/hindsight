@@ -247,6 +247,8 @@ export class ObjectiveNavpoints3dLayer implements ActionLayer3d {
   private readonly meterSources = new Map<string, ImageData>()
   /** The ring masks made so far, by file and fill step. */
   private readonly meterMasks = new Map<string, string>()
+  /** The two sides' colors the images were painted in (`repaintOnNewSides`). */
+  private sides = ''
 
   constructor(ctx: ActionContext, objectives: Objectives3dLayer) {
     this.ctx = ctx
@@ -513,6 +515,7 @@ export class ObjectiveNavpoints3dLayer implements ActionLayer3d {
     ;(window as { __it3dObjectiveNavpoints?: ObjectiveNavpointState }).__it3dObjectiveNavpoints = state
     for (const m of this.markers.values()) m.obj.visible = false
     if (!style) return
+    this.repaintOnNewSides()
     const inputs = this.ctx.inputs()
     const { flags, vipCrown, bombCarrier } = inputs.show
     const shown = objectivesShown(inputs.show.objectives, { flags, vipCrown, bombCarrier })
@@ -560,6 +563,18 @@ export class ObjectiveNavpoints3dLayer implements ActionLayer3d {
       const dock = r?.inside ? dockSlot(slot++, docked) : null
       this.placeWaypoint(z.key, m, z.at, style, own, 'center', state, dock)
     }
+  }
+
+  /**
+   * repaintOnNewSides: an image is tinted in its side's color when it is painted, and painted on a
+   * change of owner only. The ally's and the enemy's color change places with the team of the player
+   * followed (`observerColors`), sometimes a picture after the owner's side did: paint them all anew.
+   */
+  private repaintOnNewSides(): void {
+    const sides = `${resolveToken('team-ally')} ${resolveToken('team-enemy')}`
+    if (sides === this.sides) return
+    this.sides = sides
+    for (const m of this.markers.values()) m.ownership = null
   }
 
   /**
