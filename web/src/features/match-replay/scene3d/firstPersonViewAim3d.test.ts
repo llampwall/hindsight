@@ -47,7 +47,8 @@ function filmLife(): { fr: ReplayFullRateReady; aimT: number[]; p: number[] } {
 function tracksOf(fr: ReplayFullRateReady) {
   const doc = testReplayDoc({
     frameIntervalMs: FRAME_MS,
-    tracks: [{ slot: 1, team: 0, xuid: 'A', startFrame: 0, endFrame: 10, points: [{ t: 0, x: 0, y: 0, z: 0 }, { t: 10, x: 3, y: 0, z: 0 }] }],
+    // The life ends after the last aim sample: 60 * AIM_STEP is 10.000000000000002 in floating point, past frame 10.
+    tracks: [{ slot: 1, team: 0, xuid: 'A', startFrame: 0, endFrame: 11, points: [{ t: 0, x: 0, y: 0, z: 0 }, { t: 11, x: 3.3, y: 0, z: 0 }] }],
   })
   ;(doc.tracks[0] as { fullRate?: ReplayFullRateReady }).fullRate = fr
   return buildTracks3d(doc)
