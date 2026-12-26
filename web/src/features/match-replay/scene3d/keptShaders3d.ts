@@ -13,10 +13,10 @@
  *
  * A context holds at most 128 of these queries and drops the oldest for a new one
  * (`WebGLRenderingContextBase::addProgramCompletionQuery`). So once a link proves to be a real
- * compile, 128 links of empty programs push its query out, and the first look at it is our own
- * (`compileReady`), inside a command: 58 of the same 60 written. A program from the store is linked
- * before that and keeps its query, and so is a small one, which costs as little again at the next
- * start (of the 167 programs timed one by one, the 68 under 60 ms took 1.6 s together, all 548 s).
+ * compile, 128 links of empty programs push its query out, with those of the links around it, and
+ * the first look at them is our own (`compileReady`), inside a command. A program from the store is
+ * linked before that and keeps its query, and so is one that compiles within a look or two, which
+ * costs as little again at the next start.
  *
  * Without its query a program's COMPLETION_STATUS_KHR is a round trip to the graphics process, which
  * is why all waits share one paced look (`compileReady3d`).
@@ -40,50 +40,70 @@ export function installKeptShaders(gl: WebGL2RenderingContext, now: () => number
   /** By its completion query, without waiting for the graphics process. */
   const linked = (program: WebGLProgram): boolean => getProgramParameter.call(gl, program, COMPLETION_STATUS_KHR) !== false
   let empty: WebGLProgram[] = []
-  const linkEmpty = (i: number): void => { linkProgram.call(gl, (empty[i] ??= gl.createProgram())) }
-  /** Linked behind the mark, for the next round. */
-  let fresh: WebGLProgram[] = []
-  /** Linked ahead of the mark, an empty program: once that is linked, the graphics process has had them all. */
-  let marked: WebGLProgram[] = []
-  let reached = false
+  const linkEmpty = (i: number): WebGLProgram => {
+    linkProgram.call(gl, (empty[i] ??= gl.createProgram()))
+    return empty[i]
+  }
+  /**
+   * The links not seen done yet, in their order, behind an empty program (`empty[0]`): once that is
+   * linked, the graphics process has come to them. It works a query off only when it is the first in
+   * its list, and puts an unfinished one last, one a visit: how far it is shows at the front alone.
+   */
+  let open: WebGLProgram[] = []
+  /** The first of `open` at the last look, the graphics process being at it. */
+  let at: WebGLProgram | undefined
+  /** The programs whose queries were pushed out. */
+  let bare = new WeakSet<WebGLProgram>()
+  /** The last empty link of that, until the graphics process has come to it. */
+  let behind: WebGLProgram | undefined
   let lookedAt = 0
   let timer: ReturnType<typeof setTimeout> | undefined
+  const pushOut = (): void => {
+    for (const program of open) bare.add(program)
+    for (let i = 0; i < LINK_QUERIES_HELD; i++) behind = linkEmpty(i)
+    open = []
+    at = undefined
+  }
   const look = (): void => {
     clearTimeout(timer)
     timer = undefined
     lookedAt = now()
-    if (!marked.length) reached = false
-    else if (!reached) reached = linked(empty[0])
-    else {
-      // A whole look after the graphics process had them: what is not linked now is compiling.
-      if (!marked.every(linked)) {
-        for (let i = 0; i < LINK_QUERIES_HELD; i++) linkEmpty(i)
-        fresh = []
-      }
-      marked = []
-      reached = false
-    }
-    if (!marked.length && fresh.length) {
-      marked = fresh.slice(1 - LINK_QUERIES_HELD) // the ones before these have lost their queries to these
-      fresh = []
-      linkEmpty(0)
-    }
-    if (marked.length) timer = setTimeout(look, LINK_LOOK_MS)
+    let done = 0
+    while (done < open.length && linked(open[done])) done++
+    open.splice(0, done)
+    // A whole look at the same one: it is compiling. At the limit the next link takes the first one's query.
+    if (open.length && (open[0] === at || open.length >= LINK_QUERIES_HELD)) pushOut()
+    if (!open.length) return
+    at = open[0] === empty[0] ? undefined : open[0]
+    timer = setTimeout(look, LINK_LOOK_MS)
   }
   gl.linkProgram = function (this: WebGL2RenderingContext, program: WebGLProgram) {
-    linkProgram.call(this, program)
-    fresh.push(program)
-    if (timer === undefined) {
+    if (!open.length) {
+      open.push(linkEmpty(0))
+      at = undefined
       lookedAt = now()
       timer = setTimeout(look, LINK_LOOK_MS)
-    } else if (now() - lookedAt >= LINK_LOOK_MS) look() // a compile that holds the thread: its timer cannot run
+    }
+    linkProgram.call(this, program)
+    open.push(program)
+    // A compile that holds the thread: its timer cannot run.
+    if (now() - lookedAt >= LINK_LOOK_MS || open.length >= LINK_QUERIES_HELD) look()
+  }
+  gl.getProgramParameter = function (this: WebGL2RenderingContext, program: WebGLProgram, name: number) {
+    // A round trip waits for everything handed over before it: not while that is still those links.
+    if (name === COMPLETION_STATUS_KHR && behind && bare.has(program)) {
+      if (!linked(behind)) return false
+      behind = undefined
+    }
+    return getProgramParameter.call(this, program, name)
   }
   // The programs of a lost context are not the restored one's.
   gl.canvas.addEventListener('webglcontextlost', () => {
     clearTimeout(timer)
     timer = undefined
     empty = []
-    fresh = []
-    marked = []
+    open = []
+    at = behind = undefined
+    bare = new WeakSet()
   })
 }
