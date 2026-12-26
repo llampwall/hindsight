@@ -74,7 +74,7 @@ export function installKeptShaders(gl: WebGL2RenderingContext, now: () => number
   /** The programs linked and not seen done: a delete of one would wait for its compile. */
   let compiling = new WeakSet<WebGLProgram>()
   /** The programs to delete once they are done, with the time of the delete. */
-  let doomed: { program: WebGLProgram; since: number }[] = []
+  const doomed = new Map<WebGLProgram, number>()
   let sweeper: ReturnType<typeof setTimeout> | undefined
   const pushOut = (): void => {
     for (const program of open) bare.add(program)
@@ -87,7 +87,14 @@ export function installKeptShaders(gl: WebGL2RenderingContext, now: () => number
     timer = undefined
     lookedAt = now()
     let done = 0
-    while (done < open.length && linked(open[done])) compiling.delete(open[done++])
+    while (done < open.length) {
+      const program = open[done]
+      // A caller can finish and delete a program between looks. Only the leading empty
+      // link is polled outside the compiling set, since it was linked directly.
+      if ((program === empty[0] || compiling.has(program)) && !linked(program)) break
+      compiling.delete(program)
+      done++
+    }
     open.splice(0, done)
     // A whole look at the same one: it is compiling. At the limit the next link takes the first one's query.
     if (open.length && (open[0] === at || open.length >= LINK_QUERIES_HELD)) pushOut()
@@ -123,22 +130,24 @@ export function installKeptShaders(gl: WebGL2RenderingContext, now: () => number
   /** Deletes what is done, in the order of the deletes: one question a look while the first is not. */
   const sweep = (): void => {
     sweeper = undefined
-    while (doomed.length && ask(doomed[0].program, COMPLETION_STATUS_KHR) !== false) {
-      const { program, since } = doomed.shift()!
+    for (const [program, since] of doomed) {
+      if (ask(program, COMPLETION_STATUS_KHR) === false) break
+      doomed.delete(program)
       deleteProgram.call(gl, program)
       heldDeletes.longest = Math.max(heldDeletes.longest, now() - since)
     }
-    heldDeletes.waiting = doomed.length
-    if (doomed.length) sweeper = setTimeout(sweep, DELETE_LOOK_MS)
+    heldDeletes.waiting = doomed.size
+    if (doomed.size) sweeper = setTimeout(sweep, DELETE_LOOK_MS)
   }
   gl.deleteProgram = function (this: WebGL2RenderingContext, program: WebGLProgram | null) {
+    if (program && doomed.has(program)) return
     if (!program || !compiling.has(program) || ask(program, COMPLETION_STATUS_KHR) !== false) {
       deleteProgram.call(this, program)
       return
     }
-    doomed.push({ program, since: now() })
+    doomed.set(program, now())
     heldDeletes.held++
-    heldDeletes.waiting = doomed.length
+    heldDeletes.waiting = doomed.size
     sweeper ??= setTimeout(sweep, DELETE_LOOK_MS)
   }
   // The programs of a lost context are not the restored one's.
@@ -146,7 +155,7 @@ export function installKeptShaders(gl: WebGL2RenderingContext, now: () => number
     clearTimeout(timer)
     clearTimeout(sweeper)
     timer = sweeper = undefined
-    doomed = []
+    doomed.clear()
     heldDeletes.waiting = 0
     compiling = new WeakSet()
     empty = []
