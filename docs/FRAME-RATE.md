@@ -2007,3 +2007,19 @@ picture where it was 21.
 
 **Where the drawing thread stands** (first PC, High, the kept lists, the browser's own trace, two recordings of 3 s): 13.6 and 13.8 ms of processor time a picture (the middle one 13, nine of ten under 17.5), the graphics thread 9.0. By share: the main pass 31%, effects 15%, the pass
 after the occlusion 13%, players 12%, the sun's shadow 5%, the outline mask 4%, matrices 4%. 120 pictures a second need all three, this thread, the graphics thread and the card, at 8.3 ms.
+
+## 23. What draws, and how, is kept from one picture to the next (2026-12-26, morning)
+
+**Half of what the walks still met draws nothing:** bones, groups, a map's empty nodes. Every object now also keeps the flat list of the meshes, lines, points, sprites and lights under it, in the order a walk meets them (`DRAWS` in `web/threeInternals.ts`). The main pass,
+the sun's shadow, the pass after the occlusion, the outline mask and the hiding of players go over that one list. A change of visibility or of a child marks the object and those above it, and the next use makes only the marked lists again.
+
+**A draw's entry stays with its mesh** (`drawItems3d.ts`). Three hands the entries of its draw list from object to object, and asks each object for its place, its bounds, its order and its material's program again in every render. An entry now keeps the numbers it was worked
+out from. A render compares them and works out again only what moved, by three's own sums and in three's order.
+
+**What the card has is not asked twice.** A buffer says itself which version the card holds, where three looked it up per attribute and draw. A scene's light arrays, its fog and the clip planes go to a program once per camera, and only when they moved. The opaque sort takes one
+note per entry and looks nothing up while it compares. A map's level-of-detail cell is asked again only once the camera has gone as far as the cell was from its next edge.
+
+- **Exact.** `window.__it3dShownLists.mode = 1` on the draw thread compares every kept list, buffer and entry with a fresh one before it is used: 31.5 million on Live Fire and Outlook, none differed. Offline, `draw-bench.mjs --check` compares all the card holds at 41,000 draws
+  over three scenes: none differed. `mode = 3` puts the way of section 22 back, to time it.
+- **For code that draws:** `add`, `remove` and `visible` need nothing. A child list changed in place needs `forgetShown`. An attribute's version moves by `needsUpdate` alone, and a geometry's attributes by `setAttribute` and `deleteAttribute`. A `Group` with a draw order makes
+  every pass walk again (none has one today). A wrapper put around `renderer.renderBufferDirect` later on switches the kept entries off.
