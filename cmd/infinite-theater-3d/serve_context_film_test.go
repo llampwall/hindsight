@@ -55,7 +55,7 @@ func TestContextFilmEvents(t *testing.T) {
 // same instant names him. A medal code the name table lacks is served under a name that says so.
 func TestContextFilmEventsKeepEveryKillAndMedal(t *testing.T) {
 	root := newFakeStore(t)
-	const killer, victim, other = "2535466448597254", "2533274821755933", "2535417901143733"
+	const killer, victim, other = "2535000000001017", "2533000000001003", "2535000000001004"
 	raw := `[` +
 		`{"XUID":` + killer + `,"EventType":"kill","TypeHint":50,"TimeMS":360267},` +
 		`{"XUID":` + victim + `,"EventType":"death","TypeHint":20,"TimeMS":360267},` +

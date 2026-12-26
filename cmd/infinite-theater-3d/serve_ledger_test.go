@@ -14,9 +14,9 @@ import (
 func ledgerPtr[T any](v T) *T { return &v }
 
 const (
-	ledgerLomEx = "2535437204862672"
-	ledgerDT3N  = "2535424106554688"
-	ledgerPlorg = "2535433453438424"
+	ledgerLomEx = "2535000000001012"
+	ledgerDT3N  = "2535000000001007"
+	ledgerPlorg = "2535000000001011"
 )
 
 // ledgerGameWinner is a small document with the facts of 9220185c's game winner: LomEx starts a
@@ -228,7 +228,7 @@ func TestLedgerFacts(t *testing.T) {
 func TestLedgerListsEntityDamage(t *testing.T) {
 	doc := &replay.ReplayDocument{
 		MatchID: "e851e2ad-14e4-4894-bf3b-b25a12085919", FrameIntervalMS: 33, OriginMs: ledgerPtr[int64](4000),
-		Tracks:  []replay.Track{{Slot: 902, XUID: "2535418461057593", StartFrame: 0, EndFrame: 900, Points: []replay.Point{{T: 0}, {T: 900}}}},
+		Tracks:  []replay.Track{{Slot: 902, XUID: "2535000000001005", StartFrame: 0, EndFrame: 900, Points: []replay.Point{{T: 0}, {T: 900}}}},
 		Vehicles: []replay.VehicleTrack{{Slot: 800, T0: 100, T1: 500, Family: "warthog",
 			Samples: []replay.VehicleSample{{T: 100, X: 1, Y: 2, Z: 3}, {T: 300, X: 4, Y: 5, Z: 6}}}},
 		EntityDamages: []replay.EntityDamage{
@@ -286,7 +286,7 @@ func TestLedgerListsShieldBreaks(t *testing.T) {
 // 387955 ms (a kill cause without a victim xuid) and 7d798138's kill at 330284 ms, whose victim's
 // life is not in the document.
 func TestLedgerKeepsEveryDeath(t *testing.T) {
-	const killer, human, absent = "2535418461057593", "2533274821755933", "2535426934861879"
+	const killer, human, absent = "2535000000001005", "2533000000001003", "2535000000001008"
 	doc := &replay.ReplayDocument{
 		MatchID: "e851e2ad-14e4-4894-bf3b-b25a12085919", FrameIntervalMS: 33, OriginMs: ledgerPtr[int64](4000),
 		Tracks: []replay.Track{
