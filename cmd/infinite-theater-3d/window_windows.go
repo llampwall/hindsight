@@ -42,9 +42,15 @@ func webviewUserDataFolder() string {
 }
 
 // webviewAdditionalBrowserArguments keeps a render at full speed when the window is not
-// focused, so an export does not slow down while the user looks at another window, and
-// raises the GPU shader caches (webviewShaderCacheArguments).
-const webviewAdditionalBrowserArguments = "--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows " + webviewShaderCacheArguments
+// focused, so an export does not slow down while the user looks at another window, raises
+// the GPU shader caches (webviewShaderCacheArguments), and offers the draw call the map is
+// sent with (webviewPieceStreamArgument).
+const webviewAdditionalBrowserArguments = "--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows " + webviewShaderCacheArguments + " " + webviewPieceStreamArgument
+
+// webviewPieceStreamArgument makes Chromium offer its draft WebGL extensions to the page: the
+// map's pieces are drawn with one of them, WEBGL_multi_draw_instanced_base_vertex_base_instance
+// (pieceStream3d.ts; docs/FRAME-RATE.md section 19). Without it the page draws them the old way.
+const webviewPieceStreamArgument = "--enable-webgl-draft-extensions"
 
 // webviewShaderCacheArguments raises Chromium's GPU program caches from their 6 MB default
 // (gpu/config/gpu_preferences.h kDefaultMaxProgramCacheMemoryBytes, which also sizes the
