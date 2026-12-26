@@ -48,16 +48,18 @@ describe('buildActivityView', () => {
 })
 
 describe('BuildActivity', () => {
-  it('resolves a mesh key and cancels the active map through its match', async () => {
+  it('cancels a build through the match the server names, asking nothing per stored match', async () => {
     const calls: string[] = []
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       calls.push(`${init?.method || 'GET'} ${url}`)
-      const body = url === '/api/builds' ? { active: { key: 'forge_hash.high', label: 'Forge' }, queued: [] } : url === '/api/matches' ? [{ matchId: 'abc' }] : url.includes('/mesh/state?quality=high') ? { moduleKey: 'forge_hash.high' } : { moduleKey: 'forge_hash' }
+      const body = url === '/api/builds' ? { active: { key: 'forge_hash.high', label: 'Forge', matchId: 'abc' }, queued: [{ key: 'weapons', label: 'Weapons' }] } : {}
       return { ok: true, status: 200, json: async () => body }
     }))
     render(<BuildActivity pollMs={{ active: 1000, idle: 1000 }} />)
     fireEvent.click(await screen.findByRole('button', { name: /Building: Forge/ }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }))
+    expect(screen.getAllByRole('button', { name: 'Cancel' })).toHaveLength(1)
+    expect(calls.filter((c) => !c.endsWith('/api/builds'))).toEqual([])
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(calls).toContain('POST /api/matches/abc/mesh/cancel?quality=high'))
     expect(calls).toContain('POST /api/matches/abc/variant/cancel?quality=high')
   })

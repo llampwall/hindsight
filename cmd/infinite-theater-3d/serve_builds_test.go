@@ -40,6 +40,29 @@ func TestBuildLabels(t *testing.T) {
 	}
 }
 
+// TestBuildMatch — a map and a Forge layer carry the stored match they are cancelled through, at
+// either quality; a library, a re-decoded document and a key no match has carry none.
+func TestBuildMatch(t *testing.T) {
+	l := &buildLabeler{root: newFakeStore(t)}
+	for key, want := range map[string]string{
+		"moda": "abc",
+		meshjobs.JobKey("moda", meshjobs.QualityHigh): "abc",
+		"variant:abc": "abc",
+		meshjobs.JobKey("variant:abc", meshjobs.QualityHigh): "abc",
+		"variant:zzz": "",
+		"recode:abc":  "",
+		"weapons":     "",
+		"modz":        "",
+	} {
+		if _, got := l.job(key); got != want {
+			t.Errorf("job(%q) match = %q, want %q", key, got, want)
+		}
+		if got, has := l.jobJSON(key)["matchId"]; has != (want != "") || has && got != want {
+			t.Errorf("jobJSON(%q) matchId = %v (%v), want %q", key, got, has, want)
+		}
+	}
+}
+
 // TestBuildsRoute — idle: nothing active, an empty queue; while a build runs, the active
 // build and the queue in order, labeled, and the read-only mode serves it.
 func TestBuildsRoute(t *testing.T) {
