@@ -5,7 +5,7 @@
 import * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
 
-import { ATLAS_ENVMAP_STATEMENTS, NEAREST_SLOT, PROBE_SPOTS, atlasCacheKey, atlasChunk, fillProbeSpots, fillProbeTables, packProbeTiles, probeSlotOf, probeTables, probeTablesSlots, setDeferredReflection, setProbeSlot, setUncoveredFill, uncoveredFillValue } from './probeAtlas3d'
+import { ATLAS_ENVMAP_STATEMENTS, NEAREST_SLOT, PROBE_SPOTS, atlasCacheKey, atlasChunk, fillProbePlace, fillProbeSpots, fillProbeTables, packProbeTiles, probeFragmentVectors, probeSlotOf, probeTables, probeTablesSlots, setDeferredReflection, setProbeSlot, setUncoveredFill, uncoveredFillValue } from './probeAtlas3d'
 
 const CAPTURED = { width: 768, height: 1024 }
 const LEVEL = { width: 336, height: 256 }
@@ -197,6 +197,28 @@ describe('setProbeSlot and the shared tables', () => {
     probeTablesSlots(3)
     expect(params.value).toHaveLength(3)
     expect(params.value[1].toArray()).toEqual([6, 1, 1, 0])
+  })
+  it('excludes unused places from the face search, including after a larger map', () => {
+    const places = probeTables().places.value
+    const small = () => {
+      probeTablesSlots(2 + PROBE_SPOTS, 3)
+      fillProbePlace(0, new THREE.Vector3(-2, 0, 0))
+      fillProbePlace(1, new THREE.Vector3(10, 0, 0))
+      fillProbePlace(2, null)
+      // With the first probe behind a face at x = -1 looking along +x, only
+      // slot 1 should be in front. The shader searches the full table.
+      expect(places.flatMap((p, i) => p.w > 0.5 && p.x > -1 ? [i] : [])).toEqual([1])
+      expect(places.slice(3).every((p) => p.w === 0)).toBe(true)
+    }
+    small()
+    expect(places).toHaveLength(10)
+    expect(probeFragmentVectors(10)).toBe(3 * 10 + PROBE_SPOTS + 64)
+    probeTablesSlots(7 + PROBE_SPOTS, 15)
+    fillProbePlace(4, new THREE.Vector3(-0.5, 0, 0))
+    small()
+    expect(places).toHaveLength(15)
+    expect(probeFragmentVectors(10)).toBe(3 * 15 + PROBE_SPOTS + 64)
+    expect(probeFragmentVectors(20)).toBe(3 * 20 + PROBE_SPOTS + 64)
   })
 })
 
