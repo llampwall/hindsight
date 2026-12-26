@@ -362,6 +362,7 @@ Test match: 491c8ccc (Forge CTF).
 - "Back to my view" after an event click made from Orbit leaves the orbit riding the event: only `placeAround` clears `orbitObject` (`replayScene3d.ts:2221`). If wanted, give the scene host a call to drop it so the orbit returns where it was.
 - Fullscreen has only unit tests (a synthetic click is refused). Check it once in the real app (F11 or a trusted input over CDP), including the button label and the in-player layout.
 - The home screen lacks Settings and Quit rows, gamepad input and live 3D backdrops.
+- A stored game without `stats-full.json` (a film stored without its stats) gets no list details at all (`matchlistDerive`, `serve_matchlist.go`), so its Matches row shows no result, score or mode. Filling it needs the stats fetched for stored games that lack them (the existing downloader); not built.
 - The viewer has no error boundary: an uncaught render or effect error unmounts the whole React root (`#root` empty, `__it3dState` frozen, later hash changes ignored), as the autoexport render loop did (fixed by 9f43d0958). Add one boundary around the match view that shows the house error state with the message and a Back to matches action, keeps `__it3dState` reporting `error`, and lets a hash change leave the page. Build it off origin/main.
 
 - The ammo count turns over between 25 and 62 ms after a shot in ours where the game's has by 26 ms (Origin `dfc00732`, 2026-12-26): at most one frame late, cause not looked at.

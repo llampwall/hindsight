@@ -169,14 +169,13 @@ type matchlistEntry struct {
 // of the raw API payload. It is kept with the entry, so another account signing in reads no file
 // again: with thousands of matches on a hard drive that was the whole first list once more.
 type matchlistResult struct {
-	Outcomes     map[string]int `json:"outcomes,omitempty"`     // the outcome code by the payload's PlayerId
-	Rounds       map[int][3]int `json:"rounds,omitempty"`       // won, lost and tied by TeamId
-	TeamOutcomes map[int]int    `json:"teamOutcomes,omitempty"` // the team's outcome code by TeamId (Teams[].Outcome)
+	Outcomes map[string]int `json:"outcomes,omitempty"` // the outcome code by the payload's PlayerId
+	Rounds   map[int][3]int `json:"rounds,omitempty"`   // won, lost and tied by TeamId
 }
 
 // matchlistResultOf takes the result out of a raw payload.
 func matchlistResultOf(payload map[string]any) *matchlistResult {
-	r := &matchlistResult{Outcomes: map[string]int{}, Rounds: map[int][3]int{}, TeamOutcomes: map[int]int{}}
+	r := &matchlistResult{Outcomes: map[string]int{}, Rounds: map[int][3]int{}}
 	for _, v := range array(payload["Players"]) {
 		p := object(v)
 		if code, ok := p["Outcome"].(float64); ok {
@@ -185,15 +184,9 @@ func matchlistResultOf(payload map[string]any) *matchlistResult {
 	}
 	for _, v := range array(payload["Teams"]) {
 		team := object(v)
-		id, ok := team["TeamId"].(float64)
-		if !ok {
-			continue
-		}
-		if code, ok := team["Outcome"].(float64); ok {
-			r.TeamOutcomes[int(id)] = int(code)
-		}
 		core := object(object(team["Stats"])["CoreStats"])
-		if core == nil {
+		id, ok := team["TeamId"].(float64)
+		if !ok || core == nil {
 			continue
 		}
 		won, _ := core["RoundsWon"].(float64)
@@ -269,9 +262,7 @@ type matchlistDisk struct {
 }
 
 // matchlistCacheVersion is the on-disk format; another version is ignored (re-derived).
-// 2: the result keeps each team's outcome (matchlistResult.TeamOutcomes), so a row whose
-// player line has no outcome reads the player's team's.
-const matchlistCacheVersion = 2
+const matchlistCacheVersion = 1
 
 // load reads the on-disk copy once. Caller holds c.mu.
 func (c *matchlistCache) load() {
@@ -717,30 +708,7 @@ func matchlistAccountOutcomes(e *matchlistEntry, account matchlistAccount) {
 	row, payload := contextJSON{}, e.Result.payload()
 	contextScore(row, stats, payload, xuid)
 	contextOutcome(row, payload, xuid)
-	if _, named := row["outcome"]; !named {
-		if code, ok := matchlistTeamOutcome(e, xuid); ok {
-			contextOutcome(row, map[string]any{"Players": []any{map[string]any{"PlayerId": "xuid(" + xuid + ")", "Outcome": float64(code)}}}, xuid)
-		}
-	}
 	e.AccountRow = row
-}
-
-// matchlistTeamOutcome is the outcome code of the team the player (xuid) ended the match on,
-// from the payload's Teams[].Outcome (the same value the not-stored rows read, remoteScoreOf).
-// It stands in only when the player's own line names no outcome (absent or 0). ok is false
-// when the result carries no team outcome for that team.
-func matchlistTeamOutcome(e *matchlistEntry, xuid string) (int, bool) {
-	if e.Result == nil {
-		return 0, false
-	}
-	for _, p := range e.Players {
-		if matchlistBareXUID(p.XUID) != xuid {
-			continue
-		}
-		code, ok := e.Result.TeamOutcomes[p.TeamID]
-		return code, ok && code != 0
-	}
-	return 0, false
 }
 
 // matchlistAccountXUID resolves the signed-in account's xuid in a match: the roster player

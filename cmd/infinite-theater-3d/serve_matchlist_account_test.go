@@ -3,7 +3,6 @@
 package main
 
 import (
-	"encoding/json"
 	"testing"
 
 	"github.com/llampwall/infinite-theater-3d/internal/build"
@@ -106,59 +105,19 @@ func TestMatchlistNegativeScore(t *testing.T) {
 	}
 }
 
-// TestMatchlistAccountTeamOutcome — a player line without an outcome (absent or 0) reads the
-// outcome of the team the player ended on (Teams[].Outcome); the player's own outcome, a DNF
-// included, wins over the team's; no outcome anywhere stays no outcome.
-func TestMatchlistAccountTeamOutcome(t *testing.T) {
-	players := func(own map[string]any) []any {
-		return []any{map[string]any{"PlayerId": "xuid(2533000000000002)", "Outcome": float64(2)}, own}
-	}
-	teams := []any{
-		map[string]any{"TeamId": float64(0), "Outcome": float64(2)},
-		map[string]any{"TeamId": float64(1), "Outcome": float64(3)},
-	}
-	cases := []struct {
-		name  string
-		own   map[string]any
-		teams []any
-		want  string
-	}{
-		{"absent", map[string]any{"PlayerId": "xuid(2533000000000001)"}, teams, "loss"},
-		{"zero", map[string]any{"PlayerId": "xuid(2533000000000001)", "Outcome": float64(0)}, teams, "loss"},
-		{"own dnf", map[string]any{"PlayerId": "xuid(2533000000000001)", "Outcome": float64(4)}, teams, "dnf"},
-		{"own tie", map[string]any{"PlayerId": "xuid(2533000000000001)", "Outcome": float64(1)}, teams, "tie"},
-		{"no team outcome", map[string]any{"PlayerId": "xuid(2533000000000001)"}, nil, ""},
-	}
-	for _, tc := range cases {
+// TestMatchlistAccountTieAndDNF — the player's own outcome codes 1 and 4 reach the row as
+// "tie" and "dnf", the values the page labels Tie and Did not finish.
+func TestMatchlistAccountTieAndDNF(t *testing.T) {
+	for code, want := range map[int]string{1: "tie", 4: "dnf"} {
 		e := matchlistAccountTestEntry()
-		e.Result = matchlistResultOf(map[string]any{"Players": players(tc.own), "Teams": tc.teams})
+		e.Result = matchlistResultOf(map[string]any{"Players": []any{
+			map[string]any{"PlayerId": "xuid(2533000000000002)", "Outcome": float64(code)},
+			map[string]any{"PlayerId": "xuid(2533000000000001)", "Outcome": float64(code)},
+		}})
 		matchlistAccountOutcomes(&e, matchlistAccount{XUID: "2533000000000001"})
-		if got := textValue(e.AccountRow["outcome"]); got != tc.want {
-			t.Fatalf("%s: outcome = %q, want %q", tc.name, got, tc.want)
+		if got := textValue(e.AccountRow["outcome"]); got != want {
+			t.Fatalf("code %d: outcome = %q, want %q", code, got, want)
 		}
-	}
-	// A team tie is the game's own word too.
-	e := matchlistAccountTestEntry()
-	e.Result = matchlistResultOf(map[string]any{"Teams": []any{map[string]any{"TeamId": float64(1), "Outcome": float64(1)}}})
-	matchlistAccountOutcomes(&e, matchlistAccount{XUID: "2533000000000001"})
-	if got := textValue(e.AccountRow["outcome"]); got != "tie" {
-		t.Fatalf("team tie: outcome = %q, want tie", got)
-	}
-}
-
-// TestMatchlistResultTeamOutcomesRoundTrip — the team outcomes survive the on-disk cache's JSON.
-func TestMatchlistResultTeamOutcomesRoundTrip(t *testing.T) {
-	r := matchlistResultOf(map[string]any{"Teams": []any{map[string]any{"TeamId": float64(1), "Outcome": float64(3)}}})
-	raw, err := json.Marshal(r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var back matchlistResult
-	if err := json.Unmarshal(raw, &back); err != nil {
-		t.Fatal(err)
-	}
-	if back.TeamOutcomes[1] != 3 {
-		t.Fatalf("team outcomes after the round trip = %v, want team 1: 3", back.TeamOutcomes)
 	}
 }
 
