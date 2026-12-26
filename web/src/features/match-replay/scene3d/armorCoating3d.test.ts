@@ -205,6 +205,79 @@ describe('paintOf', () => {
   })
 })
 
+describe('paintOf: the zero base', () => {
+  // A real disabled swatch: it keeps its gradient transform, its three colours are zero.
+  const ZERO = swatch(0, 0, { mid: [0, 0, 0], disabled: true })
+  // A null swatch reference as the export writes it: disabled, every field zero.
+  const NULL_REF: CoatingSwatch = {
+    index: 0, disabled: true, gradient_scale: [0, 0], roughness: 0, roughness_white: 0, roughness_black: 0, metallic: 0, emissive: 0,
+    top: [0, 0, 0], mid: [0, 0, 0], bot: [0, 0, 0], scratch_color: [0, 0, 0], scratch_roughness: 0, scratch_metallic: 0,
+  }
+  const SLOT = VEC4_PER_SLOT * 4
+  /** The coating with `base` as the own region's BASE swatch (and `rest` merged into the style). */
+  function withBase(base: CoatingSwatch, rest: Partial<CoatingFile['styles'][string]> = {}): CoatingFile {
+    const c = coating()
+    c.styles.cccccccc.regions[OWN][BASE] = base
+    Object.assign(c.styles.cccccccc, rest)
+    return c
+  }
+  const weaponPaint = (c: CoatingFile, s: MaterialStyle = style(), weapon = true) => paintOf(s, { table: table(), coating: c, visor: null, weapon }, vi.fn())
+
+  it("a weapon's slot-0 swatch that is real, disabled and all zero colours packs an active, all-zero base", () => {
+    const note = vi.fn()
+    const p = paintOf(style({ intentions: [BASE, GLOBAL, CHAINED, RED] }), { table: table(), coating: withBase(ZERO), visor: null, weapon: true }, note)
+    expect(p.zeroBase).toBe(true)
+    // The later slots keep today's rule: GLOBAL falls back to the disabled BASE (off), RED is disabled (off).
+    expect(tops(p.zones).slice(0, 4)).toEqual([null, null, 0.22, null])
+    const data = packPaint(p, () => 2, note).data
+    expect([data[0], data[1]]).toEqual([1, -1])
+    expect([...data.slice(2, SLOT)]).toEqual(Array(SLOT - 2).fill(0))
+    expect(data[SLOT]).toBe(0)
+    expect(data[2 * SLOT]).toBe(1)
+    expect(note).not.toHaveBeenCalled()
+  })
+
+  it('the same swatch on a material that is not a weapon: no zero base, the slot stays off', () => {
+    const p = weaponPaint(withBase(ZERO), style(), false)
+    expect(p.zeroBase).toBeUndefined()
+    expect(p.zones[0]).toBeNull()
+    expect(packPaint(p, () => 2, vi.fn()).data[0]).toBe(0)
+  })
+
+  it('a null reference at slot 0 (every field zero): no zero base', () => {
+    const p = weaponPaint(withBase(NULL_REF))
+    expect(p.zeroBase).toBeUndefined()
+    expect(packPaint(p, () => 2, vi.fn()).data[0]).toBe(0)
+  })
+
+  it('the old system: no zero base', () => {
+    const p = weaponPaint(withBase(ZERO, { old_system: true }))
+    expect(p.zeroBase).toBeUndefined()
+    expect(p.zones[0]).toBeNull()
+  })
+
+  it('a disabled all-zero swatch at a later slot: no zero base, the slot stays off', () => {
+    const c = coating()
+    c.styles.cccccccc.regions[OWN][RED] = ZERO
+    const p = weaponPaint(c, style({ intentions: [BASE, RED] }))
+    expect(p.zeroBase).toBeUndefined()
+    expect(tops(p.zones).slice(0, 2)).toEqual([0.7, null])
+  })
+
+  it('a slot-0 swatch with any non-zero colour: no zero base', () => {
+    const overs: Partial<CoatingSwatch>[] = [{ top: [0.01, 0, 0] }, { mid: [0, 0.2, 0] }, { bot: [0, 0, 0.5] }]
+    for (const over of overs) {
+      expect(weaponPaint(withBase({ ...ZERO, ...over })).zeroBase).toBeUndefined()
+    }
+  })
+
+  it('a weapon material without a style: neutral, no zero base', () => {
+    const p = paintOf(null, { table: table(), coating: withBase(ZERO), visor: null, weapon: true }, vi.fn())
+    expect(p.zeroBase).toBeUndefined()
+    expect(packPaint(p, () => 2, vi.fn()).data[0]).toBe(0)
+  })
+})
+
 describe('hexId', () => {
   it('signed API identifiers as an 8-digit key', () => {
     expect([hexId(743592380), hexId(-382869120), hexId(1)]).toEqual(['2c5251bc', 'e92de180', '00000001'])

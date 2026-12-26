@@ -93,6 +93,11 @@ export interface MaterialStyle {
  * slot i holds the i-th zone that names an intention, not zone i (`paintOf`).
  */
 export interface MaterialPaint {
+  /**
+   * Slot 0 is a real swatch that contributes zero (a weapon's black base, `zeroBaseOf`): packed
+   * as an active slot of all-zero values, where an absent zone keeps the neutral fallback.
+   */
+  zeroBase?: boolean
   zones: (CoatingSwatch | null)[]
   grime: CoatingSwatch | null
   grimeAmount: number
@@ -125,6 +130,8 @@ const MAX_FALLBACKS = 4
 
 /** What paints a player: the table, their coating (null: absent) and their visor (null: none). */
 export interface PaintSource {
+  /** The material belongs to a weapon (`weaponCoat3d`): only a weapon's base can be the zero base. */
+  weapon?: boolean
   table: CoatingTable
   coating: CoatingFile | null
   visor: CoatingSwatch | null
@@ -156,11 +163,14 @@ export function paintOf(style: MaterialStyle | null, src: PaintSource, note: Pai
   }
   const region = data.regions[style.region]
   const count = data.old_system && region && Object.keys(region).length > style.layers ? ZONES : style.layers
-  const swatchOf = (intention: string, k: number): CoatingSwatch | null => {
+  const resolve = (intention: string, k: number): CoatingSwatch | null => {
     const s = intentionOf(intention, data, style.region, src.table, k, 0)
     if (!s) note('intention_unknown', intention)
-    return s && !s.disabled ? s : null
+    return s
   }
+  const live = (s: CoatingSwatch | null): CoatingSwatch | null => (s && !s.disabled ? s : null)
+  const swatchOf = (intention: string, k: number): CoatingSwatch | null => live(resolve(intention, k))
+  let zeroBase = false
   const zones: (CoatingSwatch | null)[] = Array.from({ length: ZONES }, () => null)
   if (data.old_system) {
     // The old system keeps paint by zone index (its global fallback takes the region's layer
@@ -179,10 +189,16 @@ export function paintOf(style: MaterialStyle | null, src: PaintSource, note: Pai
     // 1x1 a8_unorm read as green 0; that view's channel mapping is still open in the Library.
     const listed = style.intentions.slice(0, ZONES).map((intention, k) => ({ intention, k }))
       .filter(({ intention }) => intention !== NO_INTENTION && intention !== UNSET_INTENTION)
-    listed.slice(0, Math.min(count, ZONES)).forEach(({ intention, k }, slot) => { zones[slot] = swatchOf(intention, k) })
+    for (const [slot, { intention, k }] of listed.slice(0, Math.min(count, ZONES)).entries()) {
+      const s = resolve(intention, k)
+      // A weapon's base slot that holds a real all-zero swatch paints black (`zeroBaseOf`).
+      if (slot === 0 && src.weapon && zeroBaseOf(s)) zeroBase = true
+      zones[slot] = live(s)
+    }
   }
   if (style.region === VISOR_REGION && src.visor) zones[0] = src.visor
   return {
+    ...(zeroBase && !zones[0] ? { zeroBase: true } : {}),
     zones,
     grime: data.grime_swatch && !data.grime_swatch.disabled ? data.grime_swatch : null,
     grimeAmount: data.grime_amount,
@@ -190,6 +206,21 @@ export function paintOf(style: MaterialStyle | null, src: PaintSource, note: Pai
     density: style.texel_density,
     offset: style.offset,
   }
+}
+
+/**
+ * zeroBaseOf: whether slot 0's resolved swatch `s` is a real swatch that contributes zero. The
+ * game (Library SOLVED "Coating zone stack"): the first step that holds the intention wins even
+ * when its swatch is disabled, with no fallthrough to the shared region, and slot 0 is the base
+ * with no lerp, colour = gradient x green or 0, so a swatch whose three colours are zero paints
+ * black whatever its gradient's green; the shader has no per-zone enable. A disabled swatch keeps
+ * its gradient transform in the export (`export_layer.go` layerFromRuntime), a null reference
+ * has every field zero: that one stays neutral here (its weight is still open in the Library).
+ */
+function zeroBaseOf(s: CoatingSwatch | null): boolean {
+  if (!s?.disabled || s.gradient) return false
+  if (!s.gradient_scale.some((v) => v !== 0)) return false
+  return [...s.top, ...s.mid, ...s.bot].every((v) => v === 0)
 }
 
 /**
