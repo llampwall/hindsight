@@ -129,6 +129,9 @@ type ActionRig struct {
 	Variante int
 	Source   string
 	Clip     string
+	// Poids (LOCAL-CHANGE (infinite-theater-3d, clip-weights)): the variant's stored weight
+	// (AnimationGraphe.Poids), for the viewer's variant pick.
+	Poids float32
 }
 
 // NomClipPremierePersonne rend le nom glTF de la variante `v` d'une action : l'action seule pour la
@@ -457,7 +460,9 @@ func (r *RigPremierePersonne) litClips(gs *GraphesAnimation) error {
 					r.Cles[nom] = k
 				}
 			}
-			r.Actions = append(r.Actions, ActionRig{Action: c.Action, Variante: c.Variante, Source: c.Source, Clip: nom})
+			// LOCAL-CHANGE (infinite-theater-3d, clip-weights): Poids.
+			r.Actions = append(r.Actions, ActionRig{Action: c.Action, Variante: c.Variante, Source: c.Source, Clip: nom,
+				Poids: c.Animation().Poids})
 		}
 	}
 	return nil
