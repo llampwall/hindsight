@@ -454,6 +454,7 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
                                                       the file is read back (a JPEG of the viewport's size) or exit 7;
                                                       on the free camera, a view no look has proven is saved as
                                                       <name>.UNPROVEN.jpg (exit 7); --ui: a picture of the interface
+                                                      <out.png> keeps every pixel (to compare two pictures exactly);
   node tools/theater.mjs shot <out.jpg> --crop <selector|ui name>   one element's rect (look ui:'s path): exit 7
                                                       when it is hidden or covered at its center, 2 when absent
   --with name=on|off[,...] (shot, record, clip, look): those layers for this capture only, read back
