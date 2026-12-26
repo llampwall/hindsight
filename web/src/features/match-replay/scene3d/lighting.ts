@@ -1492,11 +1492,12 @@ export class Lighting {
     // that did not load is left out (its slot holds a stand-in).
     fillProbeVolumes(null, null)
     const plan = planVolumeTexels(this.gameProbeVolumes.slice(0, levelCount), (i) => this.gameProbes[i] !== null)
-    this.probeAtlas = ProbeAtlas.build(this.renderer, probes, plan?.count ?? 0)
+    const slots = levelCount + PROBE_SPOTS
+    this.probeAtlas = ProbeAtlas.build(this.renderer, probes, plan?.count ?? 0, slots)
     if (!this.probeAtlas) return
     // The table length is the map's (its level probes plus the most captured ones a film can
     // have): the programs' PROBE_SLOTS, hence their keys, do not change with the film.
-    probeTablesSlots(levelCount + PROBE_SPOTS)
+    probeTablesSlots(slots, probes.length)
     probes.forEach((probe, i) => {
       const level = i < levelCount
       const missing = level && this.gameProbes[i] === null
