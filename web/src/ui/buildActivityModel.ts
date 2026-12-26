@@ -7,9 +7,16 @@
  */
 import { useEffect, useState } from 'react'
 
+/** One build: `matchId` is the stored match it is cancelled through (a map or a Forge layer). */
+export interface BuildJob {
+  key: string
+  label: string
+  matchId?: string
+}
+
 export interface BuildsBody {
-  active: { key: string; label: string; elapsedMs?: number; step?: string } | null
-  queued: { key: string; label: string }[]
+  active: (BuildJob & { elapsedMs?: number; step?: string }) | null
+  queued: BuildJob[]
   /** Across every job the server has ever queued this run (LOCAL-CHANGE (infinite-theater-3d),
    * OptimizeBanner.tsx): `done` finished jobs plus the active job's own fraction, over
    * `total`; `fraction` is that already divided, 0 when `total` is 0. */
@@ -23,7 +30,7 @@ export interface BuildActivityView {
   queued: number
   /** The tooltip: the active build, then the queue in order. */
   title: string
-  jobs: { key: string; label: string }[]
+  jobs: BuildJob[]
 }
 
 export const BUILDS_ACTIVE_POLL_MS = 3000
