@@ -450,6 +450,7 @@ function renderCvwMask(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveC
   // The players' roots as the mask scene's children, without reparenting them (their world
   // matrices are this frame's; the scene does not update them).
   cvwScene.children = roots as THREE.Object3D[]
+  forgetShown(cvwScene)
   cvwScene.overrideMaterial = cvwOverride
   try {
     renderer.setRenderTarget(cvwTarget)

@@ -3,10 +3,18 @@
 import * as THREE from 'three'
 
 import { dropUnfinished, flatDrawState, installFlatDraw, markStill } from '../../src/features/match-replay/scene3d/flatDraw3d'
+import { shownLists } from '../../src/features/match-replay/scene3d/shownChildren3d'
 import { makeCases } from './cases'
 import { CardState } from './drawnState'
 import { makeGl, type StubGl } from './glStub'
 import { makeScene } from './scene'
+import { makeTree } from './tree'
+
+/** The arms: three alone, our own draw path, and that over the kept lists of shown children. */
+const ARMS: Record<string, { flat: boolean; lists: boolean }> = { three: { flat: false, lists: false }, flat: { flat: true, lists: false }, lists: { flat: true, lists: true } }
+if (!shownLists) throw new Error('three is not patched: the lists of shown children are missing')
+const lists = shownLists
+const wear = (arm: { flat: boolean; lists: boolean }): void => { flatDrawState.on = arm.flat; lists.mode = arm.lists ? 0 : 2 }
 
 export function makeRenderer(): { renderer: THREE.WebGLRenderer; stub: StubGl } {
   const stub = makeGl()
@@ -23,15 +31,15 @@ const median = (v: number[]) => [...v].sort((a, b) => a - b)[v.length >> 1]
 const elsewhere = new Float64Array(12_000_000)
 let walked = 0
 
-/** The timing: skipped under `--check`. The two paths take turns of 20 frames in one process, so the PC's other load falls on both alike. */
+/** The timing: skipped under `--check`. The arms take turns of 20 frames in one process, so the PC's other load falls on all alike. */
 function timing(cold: boolean, frames: number, only = ''): void {
   const { renderer, stub } = makeRenderer()
   const b = makeScene()
-  const spent: Record<string, number[]> = { three: [], flat: [] }
+  const spent: Record<string, number[]> = Object.fromEntries(Object.keys(ARMS).map((arm) => [arm, []]))
   const calls: Record<string, number> = {}
   for (let f = 0; f < frames; f++) {
-    const arm = only || (Math.floor(f / 20) % 2 === 0 ? 'three' : 'flat')
-    flatDrawState.on = arm === 'flat'
+    const arm = only || Object.keys(ARMS)[Math.floor(f / 20) % 3]
+    wear(ARMS[arm])
     b.tick(f)
     if (cold) for (let i = 0; i < elsewhere.length; i += 8) walked += elsewhere[i]
     stub.reset()
@@ -46,7 +54,7 @@ function timing(cold: boolean, frames: number, only = ''): void {
 function layouts(): number {
   const same = new Function('a', 'b', 'return %HaveSameMap(a, b)') as (a: object, b: object) => boolean
   const { renderer } = makeRenderer(), b = makeScene(), kinds = new Map<string, object[]>(), seen = new Set<object>()
-  flatDrawState.on = true
+  wear(ARMS.lists)
   for (let f = 0; f < 60; f++) { b.tick(f); b.draw(renderer) }
   const see = (family: string, o: object | null | undefined) => {
     if (!o || seen.has(o)) return
@@ -73,13 +81,14 @@ function layouts(): number {
 if (process.argv.includes('--layouts')) process.exit(layouts())
 const only = process.argv.find((a) => a.startsWith('--only='))?.slice(7)
 if (only) { timing(true, 900, only); process.exit(0) }
-if (!process.argv.includes('--check')) { timing(false, 600); timing(true, 480); if (walked !== 0) console.log(walked) }
+if (!process.argv.includes('--check')) { timing(false, 900); timing(true, 720); if (walked !== 0) console.log(walked) }
 
 /**
- * The picture check: the same frames through three alone and through our path, each on a context of its
- * own, comparing all the card holds at every draw. The mesh ids differ between the two, nothing else may.
+ * The picture check: the same frames through three alone, every child walked, and through our path over the kept lists, each
+ * on a context of its own, comparing all the card holds at every draw and the lines `step` returns. The mesh ids differ
+ * between the two, nothing else may.
  */
-function picture(name: string, make: (r: THREE.WebGLRenderer) => { frames: number; step: (frame: number) => void }): number {
+function picture(name: string, make: (r: THREE.WebGLRenderer) => { frames: number; step: (frame: number) => string[] | void }): number {
   const run = (flat: boolean) => {
     const { renderer: r, stub: s } = makeRenderer()
     const card = new CardState(s.samplers)
@@ -87,7 +96,13 @@ function picture(name: string, make: (r: THREE.WebGLRenderer) => { frames: numbe
     const stats = (r as unknown as { __it3dFlat: { flat: number; why: Record<string, number> } }).__it3dFlat
     let taken = 0
     const out: string[][] = []
-    for (let f = 0; f < frames; f++) { flatDrawState.on = flat; out.push(card.draws(s.record(() => step(f)))); taken += stats.flat }
+    for (let f = 0; f < frames; f++) {
+      wear(flat ? ARMS.lists : ARMS.three)
+      let said: string[] | void
+      const drawn = card.draws(s.record(() => { said = step(f) }))
+      out.push([...drawn, ...(said! ?? [])])
+      taken += stats.flat
+    }
     // Three's one shared shadow material keeps the last map it was given, which its shader multiplies into a
     // color nobody stores: whichever map is bound there changes nothing.
     const depth = (r.info.programs ?? []).filter((p) => (p as unknown as { type: string }).type === 'MeshDepthMaterial').map((p) => (p as unknown as { program: { __h: string } }).program.__h)
@@ -107,8 +122,17 @@ function picture(name: string, make: (r: THREE.WebGLRenderer) => { frames: numbe
   console.log(`picture check, ${name}: ${a.out.flat().length} draws, ${bad} differ; last renders ours ${c.taken}, three's by reason ${JSON.stringify(c.why)}`)
   return bad
 }
-const wrong = picture('the fight', (r) => { const s = makeScene(); return { frames: 6, step: (f) => { s.tick(f); s.draw(r) } } }) + picture('hard cases', (r) => { const s = makeCases(r); return { frames: s.frames, step: (f) => s.step(r, f) } })
-/** A material marked still that moves all the same: put right within its turn, named, and never taken as still again. */
+const tree = (r: THREE.WebGLRenderer) => { const s = makeTree(r); return { frames: s.frames, step: (f: number) => s.step(r, f) } }
+const wrong = picture('the fight', (r) => { const s = makeScene(); return { frames: 6, step: (f) => { s.tick(f); s.draw(r) } } }) + picture('hard cases', (r) => { const s = makeCases(r); return { frames: s.frames, step: (f) => s.step(r, f) } }) + picture('a tree that changes', tree)
+/** The lists' own check (`mode` 1, which the app can turn on too): each list made again and compared with the kept one. */
+function keptLists(): number {
+  const { renderer: r } = makeRenderer(), { frames, step } = tree(r)
+  flatDrawState.on = true
+  Object.assign(lists, { mode: 1, built: 0, read: 0, checked: 0, faults: {} })
+  for (let f = 0; f < frames; f++) step(f)
+  console.log(`kept lists: ${lists.checked} compared, wrong ${JSON.stringify(lists.faults)}`)
+  return lists.checked > 1000 && Object.keys(lists.faults).length === 0 ? 0 : 1
+}/** A material marked still that moves all the same: put right within its turn, named, and never taken as still again. */
 function brokenPromise(): number {
   const { renderer: r, stub: s } = makeRenderer()
   const card = new CardState(s.samplers)
@@ -148,4 +172,4 @@ function failedPictures(): number {
   console.log(`failed pictures: ${threw} threw, ${left} left unfinished and dropped, ${after} after the next one`)
   return threw === 3 && left === 3 && after === 0 ? 0 : 1
 }
-process.exit(wrong + brokenPromise() + failedPictures() > 0 ? 1 : 0)
+process.exit(wrong + keptLists() + brokenPromise() + failedPictures() > 0 ? 1 : 0)

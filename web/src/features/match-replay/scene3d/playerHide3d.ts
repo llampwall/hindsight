@@ -32,6 +32,7 @@
 import * as THREE from 'three'
 
 import { AFTER_AO_LAYER, settleAfterAo } from './afterAoLayer3d'
+import { shownOf } from './shownChildren3d'
 
 /** The layer a hidden player's layer-0 meshes go to (layers 3 to 8 are the exposure meter's). */
 export const OCCLUDED_LAYER = 9
@@ -139,10 +140,10 @@ export class PlayerHide {
         o.layers.mask = next
       }
     }
-    const children = o.children
+    const children = shownOf(o)
     for (let i = 0; i < children.length; i++) {
       const c = children[i]
-      if (c.visible) this.visit(c as Hideable)
+      if (c.it3dVisible) this.visit(c as Hideable)
     }
   }
 }
