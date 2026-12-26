@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
-  calloutLookPoints, eventLandingFrame, findCallout, guaranteeLine, landingLine, ledgerIdsOf, LOOK_AREA_BODY, LOOK_AREA_LIFT, LOOK_AREA_SHARE, objectLines, parseLens, parseLensLadder, parseLookAt, parseLookSubject, parseSeconds, placeNames,
+  calloutLookPoints, eventLandingFrame, eventOwnMs, findCallout, guaranteeLine, landingLine, ledgerIdsOf, LOOK_AREA_BODY, LOOK_AREA_LIFT, LOOK_AREA_SHARE, objectLines, parseLens, parseLensLadder, parseLookAt, parseLookSubject, parseSeconds, placeNames,
   resolveLookSubject, subjectKindsLacking, verdictLines,
   cameraPitch, isSeveral, steepReason, lookIsPageCrop, levelRetryOpts, LOOK_LEVEL_DISTS,
 } from './lookLib.mjs'
@@ -136,6 +136,32 @@ test('resolveLookSubject fills ledger ids and a shooter from the ledger', () => 
   assert.equal(two.at, null)
   assert.throws(() => resolveLookSubject({ ledgerId: 'shot/9' }, events), /no ledger event shot\/9/)
   assert.throws(() => resolveLookSubject({ shooterOf: 'shot/156' }, [{ id: 'shot/156', ms: 1 }]), /no shooter/)
+})
+
+test('eventOwnMs: a shot with an offset is its step ms plus the offset', () => {
+  assert.equal(eventOwnMs({ id: 'shot/12', kind: 'shot', ms: 196020, facts: { offsetMs: 11 } }), 196031)
+  // A shot named by its id alone (no kind) is a shot too; an offset of 0 is its step.
+  assert.equal(eventOwnMs({ id: 'shot/13', ms: 196053, facts: { offsetMs: 26 } }), 196079)
+  assert.equal(eventOwnMs({ id: 'shot/14', kind: 'shot', ms: 500, facts: { offsetMs: 0 } }), 500)
+})
+
+test('eventOwnMs: a shot without a numeric offset is its ms', () => {
+  assert.equal(eventOwnMs({ id: 'shot/1', kind: 'shot', ms: 500 }), 500)
+  assert.equal(eventOwnMs({ id: 'shot/2', kind: 'shot', ms: 500, facts: {} }), 500)
+  assert.equal(eventOwnMs({ id: 'shot/3', kind: 'shot', ms: 500, facts: { offsetMs: '11' } }), 500)
+})
+
+test('eventOwnMs: every other kind is its ms, an offsetMs fact or not', () => {
+  assert.equal(eventOwnMs({ id: 'kill/2', kind: 'kill', ms: 990 }), 990)
+  assert.equal(eventOwnMs({ id: 'detonation/frag/3', kind: 'detonation', ms: 1200, facts: { offsetMs: 7 } }), 1200)
+})
+
+test('eventLandingFrame with no interval seeks a shot to its own time', () => {
+  const l = eventLandingFrame({ id: 'shot/12', kind: 'shot', ms: 196020, frame: 5940, facts: { offsetMs: 11 } }, null)
+  assert.equal(l.frame, 5940)
+  assert.equal(l.seconds, 196.031)
+  assert.equal(l.eventMs, 196031)
+  assert.match(l.note, /own time/)
 })
 
 test('eventLandingFrame lands a shot between two frames on the next whole frame', () => {
