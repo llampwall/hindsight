@@ -9,23 +9,23 @@
  * (`labelPass3d`).
  *
  * The look is the HTML's: the same images, inks, fonts, sizes and shadows, each text on the line a
- * browser puts it (`baselineUnder`), and an icon's layers put together before its opacity applies. A
- * text that changes all the time (a distance, a countdown) is set from its letters' tiles; any other
- * text is one tile.
+ * browser puts it (`baselineUnder`) and as heavy as a browser draws its color (`inkWeight`), and an
+ * icon's layers put together before its opacity applies, with the arrow over it. A text that changes
+ * all the time (a distance, a countdown) is set from its letters' tiles; any other text is one tile.
  */
 import type * as THREE from 'three'
 
 import { fontWithSize, loadNavMarkImages, NavMarkPainter, resolveInk } from '../export/exportNavMarks'
 import { ensureHudFonts } from '../ui/hudFonts'
-import { LabelPass3d, QUAD_IMAGE, QUAD_RING, QUAD_TEXT, type Ink } from './labelPass3d'
-import { LabelSheet, type TilePaint } from './labelSheet3d'
+import { LabelPass3d, QUAD_IMAGE, QUAD_RING, textKind, type Ink, type Over } from './labelPass3d'
+import { LabelSheet, type Tile, type TilePaint } from './labelSheet3d'
 import type { LabelMark3d, NavMarkImage, NavMarkShape, NavMarkText, TextShadow } from './navMarks3d'
 import { NAVPOINT_UI_HEIGHT } from './padNavpointMarkers3d'
 
 /** A tile's texels for each pixel it is drawn over (`labelPass3d` reads it one size down). */
 const TEXELS_PER_PX = 2
-/** The size (px) the letters' widths are measured at: large enough that no rounding shows. */
-const MEASURE_PX = 200
+/** The size (px) a font is measured at: large enough that no rounding shows, its rise and fall in whole pixels too. */
+const MEASURE_PX = 2000
 /** Texts set letter by letter: a distance ("53.8m") or a countdown ("0:28"). */
 const LETTERS = /^[0-9.:m]+$/
 /** Room around a letter for a slant that leaves its width, ems. */
@@ -35,6 +35,8 @@ const EDGE = 2
 /** The view's size must change by this share, and hold for this many pictures, before the tiles are painted for it. */
 const RESIZE_SHARE = 0.1
 const RESIZE_PICTURES = 30
+/** The color a tile's letters are painted in, for every ink: the sheet's red channel. */
+const LETTER_INK = '#f00'
 /** Where a label is drawn at load, out of sight. */
 const OUT_OF_SIGHT = -1e5
 
@@ -60,23 +62,23 @@ interface Face {
 }
 
 /**
- * baselineUnder: how far below the middle of a line its baseline lies (px), for a line as high as its
- * font size `em` (px). A browser rounds the font's rise and fall to whole pixels, and half of what
- * they leave of the line down.
+ * baselineUnder: how far below the middle of a line its baseline lies (px), for a font of size `em`
+ * (px). A browser rounds the font's rise and fall to whole pixels. They are the line; a `tight` line
+ * is as high as the font size, and half of what they leave of it is rounded down.
  */
-export function baselineUnder(em: number, up: number, down: number): number {
-  const rise = Math.round(em * up)
-  return Math.floor((em - rise - Math.round(em * down)) / 2) + rise - em / 2
+export function baselineUnder(em: number, up: number, down: number, tight = false): number {
+  const [rise, fall] = [Math.round(em * up), Math.round(em * down)]
+  return tight ? Math.floor((em - rise - fall) / 2) + rise - em / 2 : (rise - fall) / 2
 }
 
 /** iconEnd: where the icon that starts at part `from` ends: the images after it on the same spot are its other layers. */
 export function iconEnd(parts: LabelMark3d['parts'], from: number): number {
   const first = parts[from] as NavMarkImage
   let end = from + 1
-  if (first.rotate) return end
+  if (first.rotate !== undefined) return end
   while (end < parts.length) {
     const p = parts[end]
-    if (p.kind !== 'image' || p.rotate || p.sweep !== undefined || p.dx !== first.dx || p.dy !== first.dy) break
+    if (p.kind !== 'image' || p.rotate !== undefined || p.sweep !== undefined || p.dx !== first.dx || p.dy !== first.dy) break
     end++
   }
   return end
@@ -98,6 +100,8 @@ export class LabelPainter {
   /** Inks as written (a CSS variable follows the player's team colors), resolved once a picture. */
   private readonly resolved = new Map<string, string>()
   private readonly inks = new Map<string, Ink>()
+  /** How heavy a text is in each ink (`inkWeight`). */
+  private readonly weights = new Map<string, number>()
   private readonly ruler = canvas2d(1, 1)
   private view: LabelView = { width: 1, height: 1, cssWidth: 1, cssHeight: 1 }
   /** The pixels of a navpoint unit and of a CSS px now, and those the tiles were painted for. */
@@ -163,8 +167,10 @@ export class LabelPainter {
       else if (p.sweep !== undefined) this.ring(p, mark, px0, py0, scale)
       else {
         const end = iconEnd(mark.parts, i)
-        this.icon(mark.parts.slice(i, end) as NavMarkImage[], mark, px0, py0, scale)
-        i = end
+        const next = mark.parts[end]
+        const over = next?.kind === 'image' && next.rotate !== undefined && next.dx === p.dx && next.dy === p.dy ? next : undefined
+        this.icon(mark.parts.slice(i, end) as NavMarkImage[], mark, px0, py0, scale, over)
+        i = over ? end + 1 : end
         continue
       }
       i++
@@ -206,12 +212,13 @@ export class LabelPainter {
     const face = this.face(p)
     const unit = mark.css ? this.px.css : this.px.ui
     const density = this.density(mark)
-    const base = y + (baselineUnder(p.em * unit, face.up, face.down) / unit) * scale
+    const base = y + (baselineUnder(p.em * unit, face.up, face.down, p.tight) / unit) * scale
     const ink = this.ink(p.color)
+    const kind = textKind(this.weight(p.color))
     const em = p.em * scale
     const add = (text: string, left: number) => {
       const tile = this.tile(`${face.key}|${p.em}|${text}`, () => paintText(face, p.em, density, text, this.width(face, text)))
-      if (tile) this.pass.add(this.sheet, tile, left, base, scale, opacity, QUAD_TEXT, ink)
+      if (tile) this.pass.add(this.sheet, tile, left, base, scale, opacity, kind, ink)
     }
     if (!LETTERS.test(p.text)) {
       add(p.text, x - (this.width(face, p.text) / 2) * em)
@@ -258,19 +265,28 @@ export class LabelPainter {
 
   /**
    * An icon: its layers on one tile, their sizes kept as shares of the first one's, so an icon that
-   * grows is the same tile. Layers of one opacity (a group's) leave it to the quad.
+   * grows is the same tile. Layers of one opacity (a group's) leave it to the quad. `over`: the arrow
+   * that turns on top of it.
    */
-  private icon(layers: readonly NavMarkImage[], mark: LabelMark3d, x: number, y: number, scale: number): void {
-    if (!this.served(layers)) return
+  private icon(layers: readonly NavMarkImage[], mark: LabelMark3d, x: number, y: number, scale: number, over?: NavMarkImage): void {
     const [first] = layers
     const alike = layers.every((p) => p.alpha === first.alpha)
-    const opacity = mark.opacity * (alike ? first.alpha : 1)
-    if (!(opacity > 0)) return
+    const alpha = alike ? first.alpha : 1
+    const tile = alpha > 0 || over ? this.iconTile(layers, alike) : null
+    const arrow = over && over.alpha > 0 ? this.iconTile([over], true) : null
+    if (tile && over && arrow) {
+      const top: Over = { tile: arrow, scale: scale * over.width, turn: over.rotate ?? 0 }
+      this.pass.add(this.sheet, tile, x, y, scale * first.width, mark.opacity * over.alpha, QUAD_IMAGE, [1, 1, 1, alpha / over.alpha], first.rotate, top)
+    } else if (tile) this.pass.add(this.sheet, tile, x, y, scale * first.width, mark.opacity * alpha, QUAD_IMAGE, undefined, first.rotate)
+  }
+
+  private iconTile(layers: readonly NavMarkImage[], alike: boolean): Tile | null {
+    if (!this.served(layers)) return null
+    const [first] = layers
     const share = (n: number) => Math.round((n / first.width) * 1e4)
     let key = 'icon'
     for (const p of layers) key += `|${p.url} ${share(p.width)} ${share(p.height)} ${p.mirrored ? 'm' : ''} ${p.ink ? this.css(p.ink) : ''} ${p.tint ?? ''} ${alike ? '' : p.alpha}`
-    const tile = this.tile(key, () => this.paintIcon(layers, alike))
-    if (tile) this.pass.add(this.sheet, tile, x, y, scale * first.width, opacity, QUAD_IMAGE, undefined, first.rotate)
+    return this.tile(key, () => this.paintIcon(layers, alike))
   }
 
   private paintIcon(layers: readonly NavMarkImage[], alike: boolean): TilePaint | null {
@@ -311,6 +327,14 @@ export class LabelPainter {
     let ink = this.inks.get(css)
     if (!ink) this.inks.set(css, ink = readInk(css))
     return ink
+  }
+
+  /** The weight of a text in `color` (`inkWeight`), measured once an ink. */
+  private weight(color: string): number {
+    const css = this.css(color)
+    let w = this.weights.get(css)
+    if (w === undefined) this.weights.set(css, w = inkWeight(this.ink(color)))
+    return w
   }
 
   private face(p: NavMarkText): Face {
@@ -371,6 +395,42 @@ function readInk(css: string): Ink {
   return [r / 255, gr / 255, b / 255, a / 255]
 }
 
+/**
+ * inkWeight: how heavy this browser draws a text in `ink`, as the power its letters' cover takes on
+ * the cover of the tiles' own (`LETTER_INK`). A browser draws light letters thicker than dark ones,
+ * by how light their color is and by Windows' text contrast and gamma, so it is asked: the same text
+ * in both colors, and the power that gives their edges the same cover in all.
+ */
+function inkWeight(ink: Ink): number {
+  const cover = (color: string) => {
+    const g = canvas2d(150, 40)
+    if (!g) return null
+    g.font = '30px sans-serif'
+    g.fillStyle = color
+    g.fillText('Weg 0258', 4, 30)
+    return g.getImageData(0, 0, 150, 40).data
+  }
+  const plain = cover(LETTER_INK)
+  const own = cover(`rgb(${ink.slice(0, 3).map((v) => Math.round(v * 255)).join(',')})`)
+  const edges: number[] = []
+  let wanted = 0
+  if (plain && own) {
+    for (let i = 3; i < plain.length; i += 4) {
+      if (plain[i] === 0 || plain[i] === 255) continue
+      edges.push(plain[i] / 255)
+      wanted += own[i] / 255
+    }
+  }
+  if (edges.length === 0) return 1
+  let [thick, thin] = [0, 2]
+  for (let i = 0; i < 12; i++) {
+    const power = (thick + thin) / 2
+    if (edges.reduce((sum, v) => sum + v ** power, 0) > wanted) thick = power
+    else thin = power
+  }
+  return (thick + thin) / 2
+}
+
 function setFont(g: CanvasRenderingContext2D, face: Face, px: number): void {
   g.font = fontWithSize(face.font, px)
   g.letterSpacing = `${face.spacing * px}px`
@@ -399,7 +459,7 @@ function paintText(face: Face, em: number, density: number, text: string, width:
   }
   g.shadowColor = 'transparent'
   g.globalCompositeOperation = 'lighter'
-  g.fillStyle = '#f00'
+  g.fillStyle = LETTER_INK
   g.fillText(text, side, above)
   return { canvas: g.canvas, density, px: side, py: above }
 }

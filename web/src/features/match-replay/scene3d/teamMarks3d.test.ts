@@ -44,7 +44,7 @@ describe('the name tag and a teammate\'s mark, as the picture draws them', () =>
     expect(tagMark(obj, 'Player One', '#7df', 0.4)).toEqual({
       obj, scale: 1, opacity: 0.4, css: true,
       parts: [{
-        kind: 'text', text: 'Player One', font: `500 ${HUD_FONT_FAMILY}`, em: 13, color: '#7df', spacing: 0.02,
+        kind: 'text', text: 'Player One', font: `500 ${HUD_FONT_FAMILY}`, em: 13, tight: true, color: '#7df', spacing: 0.02,
         shadows: [[0, 0, 1, 0.95], [0, 0, 2, 0.8], [0, 1, 1, 0.6]], dx: 0, dy: 0, alpha: 1,
       }],
     })

@@ -47,7 +47,7 @@ export const GAME_TAG_STYLE: Readonly<Record<string, string>> = {
 export function tagMark(obj: THREE.Object3D, name: string, ink: string, opacity: number): LabelMark3d {
   return {
     obj, scale: 1, opacity, css: true,
-    parts: [{ kind: 'text', text: name, font: `${TAG_TEXT.weight} ${HUD_FONT_FAMILY}`, em: TAG_TEXT.px, color: ink, spacing: TAG_TEXT.spacing, shadows: TAG_TEXT.shadows, dx: 0, dy: 0, alpha: 1 }],
+    parts: [{ kind: 'text', text: name, font: `${TAG_TEXT.weight} ${HUD_FONT_FAMILY}`, em: TAG_TEXT.px, tight: true, color: ink, spacing: TAG_TEXT.spacing, shadows: TAG_TEXT.shadows, dx: 0, dy: 0, alpha: 1 }],
   }
 }
 

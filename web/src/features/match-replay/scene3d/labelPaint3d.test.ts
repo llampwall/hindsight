@@ -3,16 +3,23 @@ import * as THREE from 'three'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { baselineUnder, iconEnd, LabelPainter, type LabelView } from './labelPaint3d'
-import { LabelPass3d, QUAD_IMAGE, QUAD_RING, QUAD_TEXT } from './labelPass3d'
+import { LABEL_QUAD_FLOATS, LabelPass3d, QUAD_IMAGE, QUAD_RING, QUAD_TEXT } from './labelPass3d'
 import type { LabelMark3d, NavMarkImage } from './navMarks3d'
 
-/** A 2D context that draws nothing. Every letter is half an em wide; "1." sits a tenth of an em closer. */
+/**
+ * A 2D context that draws nothing. Every letter is half an em wide; "1." sits a tenth of an em closer.
+ * A text's edges come out a quarter covered, half covered in white: this browser thickens white letters.
+ */
 function fakeContext(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
   const state: Record<string, unknown> = { canvas, font: '10px X' }
   const em = () => Number(/([\d.]+)px/.exec(String(state.font))?.[1])
   const own: Record<string, unknown> = {
     measureText: (t: string) => ({ width: (t.length * 0.5 - (t.split('1.').length - 1) * 0.1) * em(), fontBoundingBoxAscent: 0.9 * em(), fontBoundingBoxDescent: 0.3 * em() }),
-    getImageData: () => ({ data: new Uint8ClampedArray([255, 0, 0, 255]) }),
+    getImageData: (_x: number, _y: number, w: number) => {
+      const color = String(state.fillStyle)
+      if (w > 1) return { data: new Uint8ClampedArray([0, 0, 0, color === 'rgb(255,255,255)' ? 128 : 64]) }
+      return { data: new Uint8ClampedArray(color === '#fff' ? [255, 255, 255, 255] : [255, 0, 0, 255]) }
+    },
   }
   return new Proxy(state, {
     get: (t, k) => own[k as string] ?? (k in t ? t[k as string] : () => {}),
@@ -48,18 +55,20 @@ describe('labelPaint3d', () => {
   })
 
   const painter = () => new LabelPainter({ initTexture: () => {}, copyTextureToTexture: () => {}, getRenderTarget: () => null, setRenderTarget: () => {}, render: () => {} } as unknown as THREE.WebGLRenderer)
-  /** The quads one picture of `marks` makes, their point at the middle of the view: 16 numbers each. */
+  /** The quads one picture of `marks` makes, their point at the middle of the view: `LABEL_QUAD_FLOATS` numbers each. */
   const quads = (p: LabelPainter, marks: LabelMark3d[], view = VIEW): number[][] => {
     p.begin(view)
     for (const m of marks) p.paint(m, view.cssWidth / 2, view.cssHeight / 2)
     const all = Array.from(p.pass.quads)
     p.end()
-    return Array.from({ length: all.length / 16 }, (_, i) => all.slice(i * 16, i * 16 + 16))
+    return Array.from({ length: all.length / LABEL_QUAD_FLOATS }, (_, i) => all.slice(i * LABEL_QUAD_FLOATS, (i + 1) * LABEL_QUAD_FLOATS))
   }
 
-  it('finds the baseline as a browser does: the rise and fall in whole pixels, half of what is left rounded down', () => {
+  it('finds the baseline as a browser does: the rise and fall in whole pixels, half of what a tight line leaves rounded down', () => {
+    expect(baselineUnder(13, 0.9, 0.25, true)).toBe(4.5)
+    expect(baselineUnder(24.5, 0.9, 0.25, true)).toBe(7.75)
     expect(baselineUnder(13, 0.9, 0.25)).toBe(4.5)
-    expect(baselineUnder(24.5, 0.9, 0.25)).toBe(7.75)
+    expect(baselineUnder(24.5, 0.9, 0.25)).toBe(8)
   })
 
   it('takes the images on one spot as one icon, a turned one or one moved aside alone', () => {
@@ -67,7 +76,7 @@ describe('labelPaint3d', () => {
     expect(iconEnd([sprite('a'), sprite('b'), text, sprite('c')], 0)).toBe(2)
     expect(iconEnd([sprite('a'), sprite('b', { dx: 1 })], 0)).toBe(1)
     expect(iconEnd([sprite('a', { rotate: 1 }), sprite('b')], 0)).toBe(1)
-    expect(iconEnd([sprite('a'), sprite('b', { rotate: 1 })], 0)).toBe(1)
+    expect(iconEnd([sprite('a'), sprite('b', { rotate: 0 })], 0)).toBe(1)
   })
 
   it('sets a distance letter by letter, each as far from the next as the font sets the two', () => {
@@ -77,8 +86,8 @@ describe('labelPaint3d', () => {
     // 40 units are 20 px: letters 10 px apart, "1." 8.
     expect([1, 2, 3, 4].map((i) => +(q[i][0] - q[i - 1][0]).toFixed(3))).toEqual([10, 8, 10, 10])
     expect(q.map((x) => +x[2].toFixed(3))).toEqual([0.4, 0.4, 0.4, 0.4, 0.4])
-    expect(new Set(q.map((x) => x[3]))).toEqual(new Set([QUAD_TEXT]))
-    expect(q[0].slice(12)).toEqual([1, 0, 0, 1])
+    for (const x of q) expect(x[3]).toBeCloseTo(QUAD_TEXT, 2)
+    expect(q[0].slice(12, 16)).toEqual([1, 0, 0, 1])
     // The digit that repeats is one tile.
     expect(p.sheet.count).toBe(4)
   })
@@ -87,8 +96,17 @@ describe('labelPaint3d', () => {
     const p = painter()
     const [q, ...more] = quads(p, [mark([{ kind: 'text', text: 'Player One', font: '500 X', em: 13, color: '#fff', dx: 0, dy: 0, alpha: 1, spacing: 0.02, shadows: [[0, 1, 1, 0.6]] }], { css: true })])
     expect(more).toHaveLength(0)
-    expect(q[3]).toBe(QUAD_TEXT)
     expect(Math.abs(q[0] - 960)).toBeLessThan(0.5)
+  })
+
+  it('draws a text as heavy as the browser draws its color: a cover of a quarter in red is a half in white', () => {
+    const text = (color: string): LabelMark3d => mark([{ kind: 'text', text: 'Player', font: 'X', em: 13, color, dx: 0, dy: 0, alpha: 1 }])
+    const p = painter()
+    const [[red], [white]] = [quads(p, [text('#f00')]), quads(p, [text('#fff')])]
+    expect(red[3]).toBeCloseTo(QUAD_TEXT, 2)
+    expect(0.25 ** (1 - (white[3] - QUAD_TEXT))).toBeCloseTo(0.5, 2)
+    // One tile serves every color.
+    expect(p.sheet.count).toBe(1)
   })
 
   it('draws an icon as one tile whatever its size, its layers\' shared opacity on the quad', async () => {
@@ -108,9 +126,25 @@ describe('labelPaint3d', () => {
     await p.prepare([docked], VIEW)
     const [ring, arrow] = quads(p, [docked])
     expect(ring[3]).toBe(QUAD_RING + 0.25)
-    expect(ring.slice(12)).toEqual([1, 0, 0, 1])
+    expect(ring.slice(12, 16)).toEqual([1, 0, 0, 1])
     expect(arrow[3]).toBe(QUAD_IMAGE)
     expect([Math.abs(arrow[4]) < 1e-4, arrow[5] > 0]).toEqual([true, true])
+  })
+
+  it('puts the arrow over its icon in one quad, so the marker\'s opacity takes them together', async () => {
+    const p = painter()
+    const docked = (rotate: number) => mark([sprite('fill', { alpha: 0.5 }), sprite('arrow', { width: 192, height: 192, rotate, ink: '#fff' })], { opacity: 0.7 })
+    await p.prepare([docked(0)], VIEW)
+    const made = p.stats.tiles
+    const [[level, ...rest], [turned]] = [quads(p, [docked(0)]), quads(p, [docked(Math.PI / 2)])]
+    expect(rest).toHaveLength(0)
+    expect(level[2]).toBeCloseTo(0.7, 5)
+    // The icon's own opacity stays under the arrow.
+    expect(level[15]).toBeCloseTo(0.5, 5)
+    // The icon's side is half as far from the middle as the arrow's: a quarter turn swaps its axes.
+    expect(level.slice(20)).toEqual([expect.closeTo(level[23], 5), expect.closeTo(0, 5), expect.closeTo(0, 5), expect.closeTo(0.5, 1)])
+    expect(turned.slice(20)).toEqual([expect.closeTo(0, 5), expect.closeTo(-level[23], 5), expect.closeTo(level[23], 5), expect.closeTo(0, 5)])
+    expect(p.stats.tiles).toBe(made)
   })
 
   it('leaves out an image that is not served, and asks for one it was not told of', async () => {

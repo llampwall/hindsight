@@ -2,7 +2,7 @@
 import type * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
 
-import { LabelPass3d, MAX_LABEL_QUADS, QUAD_IMAGE, QUAD_TEXT } from './labelPass3d'
+import { LabelPass3d, MAX_LABEL_QUADS, QUAD_IMAGE, QUAD_RING, QUAD_TEXT, textKind } from './labelPass3d'
 import type { LabelSheet, Tile } from './labelSheet3d'
 
 const SHEET = { width: 200, height: 100 }
@@ -18,7 +18,20 @@ describe('LabelPass3d', () => {
       20, 0, 0, 10,
       0.1, 0.1, 0.2, 0.2,
       1, 0, 0, 1,
+      0, 0, 0, 0, 0, 0, 0, 0,
     ])
+  })
+
+  it('tells how far a text thickens its edges in its kind, and never makes it a ring', () => {
+    expect([textKind(1), textKind(0.4), textKind(1.2)]).toEqual([QUAD_TEXT, QUAD_TEXT + 0.6, QUAD_TEXT])
+    expect(textKind(0)).toBeLessThan(QUAD_RING)
+  })
+
+  it('lays a second tile over an image about the same point', () => {
+    const pass = new LabelPass3d()
+    // Two pixels a texel; the tile on top, twice as large on the screen, is turned a quarter.
+    pass.add(SHEET, tile(10, 5), 100, 50, 4, 1, QUAD_IMAGE, undefined, 0, { tile: { ...tile(20, 10), x: 100, y: 40, w: 40, h: 20 }, scale: 4, turn: Math.PI / 2 })
+    expect(rounded(pass.quads).slice(16)).toEqual([0.5, 0.4, 0.7, 0.6, 0, -1, 0.25, 0])
   })
 
   it('turns a tile clockwise about its point', () => {

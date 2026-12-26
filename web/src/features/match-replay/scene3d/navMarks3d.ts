@@ -42,7 +42,7 @@ export interface NavMarkImage {
 /** A black shadow behind a text (CSS `text-shadow`): its offset and blur, in the mark's units, and its alpha. */
 export type TextShadow = readonly [x: number, y: number, blur: number, alpha: number]
 
-/** One text line, centred on (`dx`, `dy`) UI units from the marker's point (`translate(-50%,-50%)`, `line-height:1`). */
+/** One text line, centred on (`dx`, `dy`) UI units from the marker's point (`translate(-50%,-50%)`). */
 export interface NavMarkText {
   kind: 'text'
   text: string
@@ -54,6 +54,8 @@ export interface NavMarkText {
   dx: number
   dy: number
   alpha: number
+  /** The line is as high as the font size (CSS `line-height: 1`), not as the font sets it. */
+  tight?: boolean
   /** Extra space after each letter, ems (CSS `letter-spacing`). */
   spacing?: number
   shadows?: readonly TextShadow[]
