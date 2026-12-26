@@ -26,7 +26,7 @@ import { setLabelSender } from './onDrawThread'
 import type { DrawnFrame, FromWorker, MatchSource, ToWorker, ViewState } from './protocol'
 import { exportFrame, exportListeners, exportWait, type ExportFrameWire, type SceneOrder } from './exportWire'
 import { FilmClock } from './filmClock'
-import { takeStoredPage } from './prefsWire'
+import { followNavpointOpacity, takeStoredPage } from './prefsWire'
 import { loadScene } from './sceneLoad'
 import { SignalClock } from './signalClock'
 import { holdDrawLock } from './threadLock'
@@ -50,6 +50,7 @@ for (const level of ['warn', 'error'] as const) {
 }
 
 setLabelSender(() => say({ type: 'labels', dom: mirrorLog.take(), warm: true }))
+followNavpointOpacity()
 
 /** takePage: the page's size and theme, and its settings into this thread's storage copy, its readers told of each change (`prefsWire`). */
 const takePage = (page: Parameters<typeof setPageState>[0]) => {

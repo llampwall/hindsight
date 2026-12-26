@@ -10,10 +10,14 @@
  * copy and tells its readers (`takeStoredPage`), so a drawer switch takes effect the same frame it does
  * when the scene draws on the page. The worker never writes back: what the scene stores stays there.
  */
+import { applyNavpointOpacity, isNavpointOpacity, NAVPOINT_OPACITY_DEFAULT, NAVPOINT_OPACITY_KEY } from '../../model/navpointOpacity'
 import {
   announcePreference,
   applyHaloDefaults,
+  readStoredNumber,
+  subscribePreference,
   subscribePreferenceWrites,
+  subscribeReset,
 } from '../../settings/replayPreferences'
 
 /** The settings part of what the page sends of itself (`PageState`). */
@@ -71,4 +75,12 @@ export function takeStoredPage(into: StorageLike, page: StoredPage): void {
   }
   if (page.halo) applyHaloDefaults(new Map(Object.entries(page.halo)))
   for (const [k, v] of changed) announcePreference(k, v)
+}
+
+/** followNavpointOpacity: the markers at the stored HUD Marker Opacity from now on, as the drawer's hook has them on the page. */
+export function followNavpointOpacity(): void {
+  const apply = () => applyNavpointOpacity(readStoredNumber(NAVPOINT_OPACITY_KEY, NAVPOINT_OPACITY_DEFAULT, isNavpointOpacity))
+  apply()
+  subscribePreference(NAVPOINT_OPACITY_KEY, apply)
+  subscribeReset(NAVPOINT_OPACITY_KEY, apply)
 }
