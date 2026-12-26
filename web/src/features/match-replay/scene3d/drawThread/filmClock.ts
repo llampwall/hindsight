@@ -49,6 +49,17 @@ export class FilmClock {
     this.baseAt = at
   }
 
+  /** Whether the film runs by itself now: it plays, and was seen to. */
+  get running(): boolean { return this.rate > 0 }
+
+  /**
+   * near says whether `film`, read for a picture begun a little later, is still what a picture begun `at` shows,
+   * within `ms` of film: not after a pause, a seek either way or a signal that came much later than expected.
+   */
+  near(film: number, at: number, ms: number, end = Infinity): boolean {
+    return this.running && Math.abs(this.read(at, end) - film) <= ms * this.rate
+  }
+
   /** read gives the film frame of a picture begun `at`, never past `end` (the film's last frame). */
   read(at: number, end = Infinity): number {
     if (this.rate === 0) return (this.shown = this.film)
