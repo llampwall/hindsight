@@ -11,7 +11,7 @@ import * as THREE from 'three'
 
 import { Lighting } from './lighting'
 import type { Look3d } from './look3d'
-import { assignPlayerProbe, assignPlayerProbes, onAtlas } from './playerProbe3d'
+import { assignPlayerProbe, assignPlayerProbes, clearPlayerReflectionVariant, markProbeRecipient, mirrorProbeRecipient, onAtlas, playerCompileProbes, playerReflectionVariant, setPlayerCompileProbes, setPlayerReflectionVariant, withHeldWorldProbes, withPlayerCompileProbes } from './playerProbe3d'
 import { BakedLight, levelReflectionOf } from './bakedLightShader'
 import { packAtlas } from './bakedLight'
 import { probeSlotOf } from './probeAtlas3d'
@@ -121,6 +121,63 @@ describe('assignPlayerProbe', () => {
     assignPlayerProbes([a, b], probe1)
     expect(a.envMap).toBe(probe1)
     expect(b.envMap).toBe(probe1)
+  })
+})
+
+describe('player compile probes', () => {
+  it('follows only assigned copies and mirrors, keeping slot, intensity and material version even on failure', () => {
+    const light = new BakedLight([], packAtlas([]), 1)
+    const [armor, merged, plain, paint, gun, gadget, source] = Array.from({ length: 7 }, lamp)
+    const all = [armor, merged, plain, paint, gun, gadget, source]
+    const root = new THREE.Mesh(new THREE.BoxGeometry(), [...all, armor])
+    const level = probe('level'), atlas = probe('atlas'), own = probe('own')
+    const read = () => level
+    setPlayerReflectionVariant(read, () => atlas)
+    try {
+      setPlayerCompileProbes(read, { level, atlas })
+      for (const m of [armor, merged, paint, gun, gadget]) light.apply(m)
+      assignPlayerProbe(armor, { probe: level, level: true, atlas: { texture: own, slot: 7 }, intensity: 0.35 })
+      const version = armor.version
+      gadget.envMap = own
+      markProbeRecipient(armor, 'world')
+      mirrorProbeRecipient(armor, merged)
+      markProbeRecipient(plain, 'world')
+      markProbeRecipient(paint, 'first')
+      markProbeRecipient(gun, 'held')
+      const maps = () => all.map((m) => m.envMap)
+      const before = maps()
+      const chosen = [atlas, atlas, level, level, null, own, null]
+      expect(() => withPlayerCompileProbes([root, root], () => {
+        expect(maps()).toEqual(chosen)
+        withHeldWorldProbes(root, { level, atlas }, () => expect(gun.envMap).toBe(atlas))
+        expect(maps()).toEqual(chosen)
+        throw new Error('link')
+      })).toThrow('link')
+      expect(maps()).toEqual(before)
+      expect([armor.version, armor.envMapIntensity, levelReflectionOf(armor), probeSlotOf(armor).value]).toEqual([version, 0.35, 1, 7])
+      const linking = Promise.resolve()
+      expect(withPlayerCompileProbes([root], () => linking)).toBe(linking)
+      expect(maps()).toEqual(before)
+    } finally { clearPlayerReflectionVariant(read); light.dispose() }
+  })
+
+  it('keeps the original pass with the switch off, with no live atlas or on scene replacement', () => {
+    const level = probe('level'), atlas = probe('atlas')
+    let live: THREE.Texture | null = atlas
+    const read = () => level, next = () => level
+    setPlayerReflectionVariant(read, () => live)
+    try {
+      expect(playerReflectionVariant()).toBe(level)
+      setPlayerCompileProbes(read, { level, atlas })
+      expect(playerReflectionVariant()).toBeNull()
+      live = null
+      expect(playerReflectionVariant()).toBe(level)
+      setPlayerReflectionVariant(next, () => atlas)
+      setPlayerCompileProbes(read, { level, atlas })
+      clearPlayerReflectionVariant(read)
+      expect(playerCompileProbes()).toBeNull()
+      expect(playerReflectionVariant()).toBe(level)
+    } finally { clearPlayerReflectionVariant(read); clearPlayerReflectionVariant(next) }
   })
 })
 

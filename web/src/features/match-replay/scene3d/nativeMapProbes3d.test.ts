@@ -99,6 +99,33 @@ function fixture(refuse = false) {
 }
 
 describe('a native map prepared before the first capture compile', () => {
+  it('specializes players only with full level coverage and a live tile for every usable probe', () => {
+    for (const prepared of [false, true]) {
+      const f = fixture()
+      try {
+        if (prepared) f.prepare()
+        expect(f.lighting.playerCompileProbes()).toBeNull()
+        f.capture()
+        const p = f.lighting.playerCompileProbes()!
+        const far = new THREE.Vector3(-900, 800, 700)
+        expect(p.level).toBe(f.lighting.firstPersonReflectionAt(far)?.probe)
+        expect(p.atlas).toBe(f.lighting.reflectionAt(far)?.atlas?.texture)
+        const inner = f.lighting as unknown as { probeTileOf: Map<THREE.Texture, number>; gameProbes: THREE.Texture[] }
+        const extra = target('extra', 336, 256)
+        inner.gameProbes[1] = extra.texture
+        expect(f.lighting.playerCompileProbes()).toBeNull()
+        inner.probeTileOf.set(extra.texture, 1)
+        expect(f.lighting.playerCompileProbes()?.level).toBe(p.level)
+        f.model.reflectionPlaces[0] = null
+        expect(f.lighting.firstPersonReflectionAt(far)?.level).toBe(false)
+        expect(f.lighting.playerCompileProbes()).toBeNull()
+        f.model.reflectionPlaces[0] = new THREE.Vector3(Number.NaN, 0, 0)
+        expect(f.lighting.playerCompileProbes()).toBeNull()
+        extra.dispose()
+      } finally { f.close() }
+    }
+  })
+
   it('uses the final atlas program with zero reflections and ends with the ordinary state', () => {
     const original = fixture()
     let expected

@@ -40,7 +40,7 @@ import type { BodyMarker } from './heldEquipment3d'
 import { graftHeroLights } from './heroLightShader3d'
 import { leftHandTarget, leftHandWeight, solveLeftArm, type HandIk } from './leftHandIk3d'
 import { poseSpartan, refreshSpartanMatrices, type SpartanPose } from './pose3d'
-import { assignPlayerProbes, onAtlas, playerAtlasVariant, playerReflectionVariant, standardMaterials, withReflection, type CarriedReflection } from './playerProbe3d'
+import { assignPlayerProbes, markProbeRecipient, onAtlas, playerCompileProbes, withHeldWorldProbes, playerAtlasVariant, playerReflectionVariant, standardMaterials, withReflection, type CarriedReflection } from './playerProbe3d'
 import { recoilActive, type Recoil } from './recoil3d'
 import { recoilArms, recoilModel } from './recoilPose3d'
 import { makeShellMergeDoubles, releaseShellMergeDoubles, syncShellMergeDoubles, type ShellMergeDoubles } from './shellMerge3d'
@@ -280,6 +280,11 @@ export function compilePlayerCopy(root: THREE.Object3D, cloaked: readonly THREE.
   }
   states()
   if (all[0] === null) return null
+  const probes = playerCompileProbes()
+  if (probes) {
+    withHeldWorldProbes(root, probes, states)
+    return Promise.all(all).then(() => undefined)
+  }
   // The level probe, and the probe atlas on the grafted armor (`Lighting.reflectionAt`).
   const atlas = playerAtlasVariant()
   for (const variant of [playerReflectionVariant(), atlas ? onAtlas(atlas) : null]) {
@@ -539,6 +544,7 @@ function dressHeld(a: Avatar, coat: Coat | null, charm: WeaponCharm | null, firs
     // armor holding them and on a pad's coated item (`pickups3d.paintedObject`): without it the
     // weapon in hand had no lamp light at all (audit 2026-12-01 row 5). Once per copy (the copies
     // are kept for the match, `coatCopies`).
+    if (a.weaponCoat) for (const m of a.weaponCoat.values()) markProbeRecipient(m, 'held')
     if (a.weaponCoat && a.baked) {
       for (const m of a.weaponCoat.values()) if (!bakedLightOf(m)) a.baked.apply(m)
       if (!firstPerson) assignPlayerProbes([...a.weaponCoat.values()], a.reflection ?? null)

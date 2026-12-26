@@ -44,7 +44,7 @@ import { graftHeroLights } from './heroLightShader3d'
 import { releasePickupOutline } from './itemOutline3d'
 import { copyPerProbe, giveFiniteNormal, shadesFaceted } from './lighting'
 import type { BakedLight } from './bakedLightShader'
-import { assignPlayerProbes, type CarriedReflection } from './playerProbe3d'
+import { assignPlayerProbes, markProbeRecipient, type CarriedReflection } from './playerProbe3d'
 import { fetchMesh } from './meshFetch'
 import { ReticleRanges, type SightPart } from './reticleRanges3d'
 import { surfaceModelBytes } from './sessionResourceBytes3d'
@@ -615,6 +615,7 @@ export class WeaponModelPool {
     const baked = this.light?.baked() ?? null
     if (baked) {
       const materials = lightCopyMaterials(copy, baked)
+      if (this.light?.reflectionAt) for (const m of materials.values()) markProbeRecipient(m, 'world')
       const entry: LitCopy = { materials, linked: true }
       this.lit.set(copy, entry)
       if (!atLoad && materials.size > 0) {

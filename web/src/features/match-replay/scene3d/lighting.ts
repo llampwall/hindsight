@@ -29,7 +29,7 @@ import { touchArrayValue } from './arrayUniformCache3d'
 import { NEAREST_SLOT, PROBE_SPOTS, ProbeAtlas, fillProbePlace, fillProbeSpots, fillProbeTables, fillProbeVolumes, liveProbeAtlas, probeSlotOf, probeTables, probeTablesSlots, setDeferredReflection, setLiveProbeAtlas, setProbeSlot, setProbeVolumesOn, setUncoveredFill } from './probeAtlas3d'
 import { ownedTexture } from './ownedTexture3d'
 import type { MapModel } from './mapModel'
-import type { CarriedReflection } from './playerProbe3d'
+import type { CarriedReflection, PlayerCompileProbes } from './playerProbe3d'
 import { MAX_REGIONS, PROBE_MEAN_WEIGHTS, type BakedAtlas, type BakedRegion } from './bakedLight'
 import { FlashLights } from './flash3d'
 import { setMeterPass } from './emitterMeter3d'
@@ -1966,6 +1966,28 @@ export class Lighting {
     const level = this.gameProbes.find((t) => t) ?? null
     const height = (t: THREE.Texture | null | undefined) => (t?.image as { height?: number } | undefined)?.height
     return level && height(level) !== height(this.probes[0]) ? level : null
+  }
+
+  /**
+   * The nearest-place fallback in levelProbeAt guarantees a level probe even outside
+   * every volume if one usable probe has a finite place. Every probe that can win
+   * must also have a tile. Otherwise keep the full set of warm-up variants.
+   */
+  playerCompileProbes(): PlayerCompileProbes | null {
+    const level = this.playerReflectionVariant()
+    const atlas = this.playerAtlasVariant()
+    if (!level || !atlas || !this.probes.length || this.forgeVolumes.length || this.globalCubeOnly) return null
+    const height = (level.image as { height?: number } | undefined)?.height
+    if (!height) return null
+    let placed = false
+    for (let i = 0; i < this.gameProbes.length; i++) {
+      const t = this.gameProbes[i]
+      if (!t || (t.image as { height?: number } | undefined)?.height !== height) continue
+      if (!this.atlasSlotOf(t)) return null
+      const p = this.gameProbePlaces[i]
+      if (p && Number.isFinite(p.lengthSq())) placed = true
+    }
+    return placed ? { level, atlas } : null
   }
 
   /** levelProbeAt: the loaded level probe `reflectionAt` takes at `position` (three.js frame), or null when none loaded. */

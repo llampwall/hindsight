@@ -33,7 +33,7 @@ import type { Coat } from './armorCoat3d'
 import { energyCopy, energyTintOf, isEnergized } from './energyField3d'
 import type { PreparedPaint, RigPreparation3d } from './rigPreparation3d'
 import { compileCloaked } from './warmup3d'
-import { playerReflectionVariant, standardMaterials, withReflection } from './playerProbe3d'
+import { markProbeRecipient, playerReflectionVariant, standardMaterials, withReflection } from './playerProbe3d'
 
 /** What painting reads from `FirstPersonArms3d`. */
 export interface SourcePaint {
@@ -244,6 +244,7 @@ export class RigPaint3d {
     let copy = this.bakedShared.get(original)
     if (!copy) {
       copy = bakedRigCopy(original, baked)
+      markProbeRecipient(copy, 'first')
       this.bakedShared.set(original, copy)
       this.copies.set(copy, original)
       this.kept.add(copy)
@@ -457,6 +458,7 @@ export class RigPaint3d {
     const baked = this.source.baked ?? null
     const kept = keepCopies ? this.copiesOf(coat) : new Map<THREE.Material, THREE.Material>()
     const keep = (copy: THREE.Material, original: THREE.Material) => {
+      markProbeRecipient(copy, 'first')
       kept.set(original, copy)
       this.copies.set(copy, original)
       if (keepCopies) this.kept.add(copy)

@@ -8,7 +8,7 @@ import { compileLate, compileReady, warmDrawn, warmKeepers } from './compileRead
 import { squishFirstPersonIn } from './fpDepth3d'
 import { timed, timedSync } from './perf3d'
 import type { Outline3d } from './outline3d'
-import { onAtlas, standardMaterials, withReflection } from './playerProbe3d'
+import { onAtlas, playerCompileProbes, standardMaterials, withHeldWorldProbes, withPlayerCompileProbes, withReflection } from './playerProbe3d'
 import { compileShadowDepth, shadowVariants } from './shadowDepth3d'
 
 type WarmupObjects = {
@@ -86,6 +86,11 @@ async function compileAndLoad(
   objects: WarmupObjects,
 ): Promise<void> {
   const { roots, detaches, composer } = objects
+  // A previous scene can finish warming after a new one has taken the live atlas.
+  const selected = () => {
+    const p = playerCompileProbes()
+    return p && p.atlas === objects.playerAtlas && p.level === objects.playerReflection ? p : null
+  }
   const target = renderer.getRenderTarget()
   const shadows = renderer.shadowMap.needsUpdate
   // One count over every compile: each reports its own done/total, the sum is reported.
@@ -103,17 +108,23 @@ async function compileAndLoad(
   const compilations = timedSync('warmup-compile-start', () => {
     try {
       renderer.setRenderTarget(composer.readBuffer)
-      const all: Promise<unknown>[] = [
-        compileReady(renderer, scene, camera, null, undefined, part(0)),
-        ...detaches.map((source, i) => compileReady(renderer, source, camera, scene, undefined, part(i + 1))),
-      ]
-      // The camouflaged armor's programs (transparent: another key) compile here too, in parallel.
-      // Left to the camouflage render pass below, each linked inside its draw (16 s of Breaker's
-      // load, 2026-11-30: one Spartan material after another, 0.9 to 6 s each).
+      const probes = selected()
       const cloaked = objects.avatars.filter((a) => a.spartan)
-      withCamouflage(cloaked.map((a) => a.spartan!.materials), () => {
-        cloaked.forEach((a, i) => all.push(compileReady(renderer, a.group, camera, scene, undefined, part(1 + detaches.length + i))))
-      })
+      const all: Promise<unknown>[] = []
+      let n = 2 + detaches.length + cloaked.length
+      withPlayerCompileProbes([...roots, ...detaches], () => {
+        all.push(compileReady(renderer, scene, camera, null, undefined, part(0)))
+        detaches.forEach((source, i) => all.push(compileReady(renderer, source, camera, scene, undefined, part(i + 1))))
+        // A held gun can double as the fallback view model. Keep its current state
+        // above and cover the third-person state before the gun comes off the rack.
+        if (probes) for (const a of objects.avatars) {
+          withHeldWorldProbes(a.group, probes, () => all.push(compileReady(renderer, a.group, camera, scene, undefined, part(n++))))
+        }
+        // Transparent armor uses another key even with the same reflection.
+        withCamouflage(cloaked.map((a) => a.spartan!.materials), () => {
+          cloaked.forEach((a, i) => all.push(compileReady(renderer, a.group, camera, scene, undefined, part(1 + detaches.length + i))))
+        })
+      }, probes)
       // Every pass's programs, on or off now (`passMaterials`), the output pass with the defines its
       // render sets.
       primeOutputPasses(renderer, composer.passes ?? [])
@@ -128,8 +139,7 @@ async function compileAndLoad(
       // The same players under the level's probe when it is another size than the captured ones
       // (Streets d2d08aa2, 2026-12-01: a held weapon's coat linked inside its first draw after
       // ready, 16.6 s, envMapCubeUVHeight 1024 -> 256), plain and camouflaged.
-      const reflection = objects.playerReflection ?? null
-      let n = 2 + detaches.length + cloaked.length
+      const reflection = probes ? null : objects.playerReflection
       if (reflection) {
         withReflection(standardMaterials([...roots, ...detaches]), reflection, () => {
           for (const root of [...roots, ...detaches]) all.push(compileReady(renderer, root, camera, scene, undefined, part(n++)))
@@ -140,7 +150,7 @@ async function compileAndLoad(
       }
       // The players' grafted armor under the probe atlas (`Lighting.reflectionAt` hands it to them:
       // the level's per-pixel reflection), plain and camouflaged; everything else keeps its state.
-      const atlas = objects.playerAtlas ?? null
+      const atlas = probes ? null : objects.playerAtlas
       if (atlas) {
         withReflection(standardMaterials(cloaked.map((a) => a.group)), onAtlas(atlas), () => {
           for (const a of cloaked) all.push(compileReady(renderer, a.group, camera, scene, undefined, part(n++)))
@@ -203,7 +213,12 @@ async function compileAndLoad(
   timedSync('warmup-render-passes', () => {
     const removeProxies = shadowProxies(scene, casters.hidden)
     for (const keeper of keepers) scene.add(keeper)
-    const lit = objects.withLit ?? ((render: () => void) => render())
+    // Paint stand-ins can have appeared during the state compiles. Select again for
+    // both real draws, including the meter, without holding overrides over the await.
+    const lit = (render: () => void) => withPlayerCompileProbes([...roots, ...detaches], () => {
+      if (objects.withLit) objects.withLit(render)
+      else render()
+    }, selected())
     try {
       // Every visible object unculled as well (`withUnculled`): a map piece out of the warm-up camera's
       // view was compiled but never drawn, and its first draw in a target format (the composer's
