@@ -9,6 +9,14 @@ function withoutName(source: string): string {
   return source.replace(/^#define SHADER_NAME[ \t]+[^\r\n\\]*$/m, '')
 }
 
+// The atlas splice replaces every dimension read with a tile lookup. Three still
+// prefixes the fragment with map-specific numbers. Keep them all on a partial splice.
+function withoutAtlasDimensions(source: string): string {
+  if (!source.includes('#define PROBE_SLOTS ') || !source.includes('uniform vec4 uProbeTiles[')) return source
+  const stripped = source.replace(/^#define CUBEUV_(?:TEXEL_WIDTH|TEXEL_HEIGHT|MAX_MIP)[ \t]+[0-9.eE+-]+$/gm, '')
+  return /\bCUBEUV_(?:TEXEL_WIDTH|TEXEL_HEIGHT|MAX_MIP)\b/.test(stripped) ? source : stripped
+}
+
 const installed = new WeakSet<WebGL2RenderingContext>()
 
 /** Read switches at submission. A new session is needed to retest already linked programs. */
@@ -19,6 +27,7 @@ export function installShaderSource(gl: WebGL2RenderingContext): void {
   gl.shaderSource = (shader, source) => {
     const flags = typeof window === 'undefined' ? undefined : window.__it3dPerfToggles
     if (flags?.omitShaderName === true) source = withoutName(source)
+    if (flags?.omitAtlasCubeUV === true) source = withoutAtlasDimensions(source)
     submit(shader, source)
   }
 }
