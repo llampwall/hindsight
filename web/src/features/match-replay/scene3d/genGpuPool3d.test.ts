@@ -228,6 +228,50 @@ describe('GenGpuPool in GeneratorPools', () => {
     expect(String(errors[0])).toContain('reserved word')
   })
 
+  it('frames with nothing playing leave a pool as the whole of `end` leaves it, whatever plays before and after', () => {
+    interface Inside { byKey: Map<string, number>; clock: number; pending: unknown; info: unknown[]; schedule: { table: Float32Array; dirty: Set<number>; loopIters: number } }
+    const g = gen()
+    const side = (whole: boolean) => {
+      const root = new THREE.Group()
+      const pools = new GeneratorPools(root, 'test')
+      pools.prepare(g, files)
+      const [m] = gpuMeshes(root)
+      const pool = (pools as unknown as { gpu: Map<GeneratorEntry, Inside> }).gpu.get(g)!
+      // A map that never says it is empty: this side goes the whole way every frame.
+      if (whole) Object.defineProperty(pool.byKey, 'size', { get: () => 1 })
+      return { pools, m, pool }
+    }
+    const idle = side(false), whole = side(true)
+    const gl = { MAX_DRAW_BUFFERS: 1, MAX_TEXTURE_SIZE: 2, getParameter: (p: number) => (p === 1 ? 8 : 16384) }
+    const renderer = { getContext: () => gl, properties: { get: () => ({}) }, extensions: { has: () => true }, initTexture() {}, copyTextureToTexture() {},
+      getRenderTarget: () => null, setRenderTarget() {}, render() {}, xr: { enabled: false } } as unknown as THREE.WebGLRenderer
+    let shown = 0, hidden = 0
+    const frame = (n: number, plays: [key: string, age: number][]) => {
+      const states = [idle, whole].map(({ pools, m, pool }) => {
+        // What the warm-up does to an empty pool in between: one instance, shown.
+        if (n % 50 === 7) { m.geometry.instanceCount = 1; m.visible = true }
+        pools.begin()
+        for (const [key, age] of plays) pools.play(key, g, files, new THREE.Matrix4().makeTranslation(1, 2, 3), age, 5, false)
+        pools.end()
+        const before = { count: m.geometry.instanceCount, visible: m.visible, pending: pool.pending === null }
+        if (m.visible) m.onBeforeRender(renderer, new THREE.Scene(), new THREE.Camera(), m.geometry, m.material, null as unknown as THREE.Group)
+        const u = m.material.uniforms
+        return { ...before, clock: pool.clock, i: u.uSToI.value, f: u.uSToF.value, keys: [...pool.byKey], rows: pool.info.filter(Boolean).length, dirty: [...pool.schedule.dirty], table: Array.from(pool.schedule.table) }
+      })
+      expect(states[0], `frame ${n}`).toEqual(states[1])
+      if (states[0].visible) shown++; else hidden++
+    }
+    let n = 0
+    for (let k = 0; k < 20; k++) frame(n++, []) // nothing has ever played
+    for (let k = 0; k < 40; k++) frame(n++, [['a', k / 60], ...(k > 10 ? [['b', (k - 10) / 60] as [string, number]] : [])])
+    for (let k = 0; k < 90; k++) frame(n++, []) // over
+    for (let k = 0; k < 40; k++) frame(n++, [['c', k / 60]])
+    for (let k = 0; k < 5; k++) frame(n++, [['c', 30]]) // past its end: a call, no row
+    for (let k = 0; k < 30; k++) frame(n++, k % 3 ? [] : [['d', 0.2]])
+    expect(shown).toBeGreaterThan(80)
+    expect(hidden).toBeGreaterThan(100)
+  })
+
   it('a growth carries the state into the taller target: no re-simulation', () => {
     const root = new THREE.Group()
     const pools = new GeneratorPools(root, 'test')

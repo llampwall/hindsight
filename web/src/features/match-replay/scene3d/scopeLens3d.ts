@@ -26,6 +26,7 @@ import * as THREE from 'three'
 import { sceneGrab } from './activeCamo3d'
 import { viewPvExposure } from './autoExposure3d'
 import { IndexField, libraryTexture } from './indexField3d'
+import { forgetShown } from './shownChildren3d'
 
 /** The lens material's glTF name (himap writes `mat_<tag id>`). */
 export const SCOPE_LENS_MATERIAL = 'mat_d070ed05'
@@ -450,6 +451,7 @@ function renderCvwMask(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveC
   // The players' roots as the mask scene's children, without reparenting them (their world
   // matrices are this frame's; the scene does not update them).
   cvwScene.children = roots as THREE.Object3D[]
+  forgetShown(cvwScene)
   cvwScene.overrideMaterial = cvwOverride
   try {
     renderer.setRenderTarget(cvwTarget)

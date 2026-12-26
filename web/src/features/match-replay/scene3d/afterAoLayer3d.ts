@@ -30,6 +30,7 @@
 import * as THREE from 'three'
 
 import { METER_PROBE_NAME } from './highlightMeter3d'
+import { shownOf } from './shownChildren3d'
 
 /** The layer of the objects drawn after the ambient occlusion (`moveAfterAoObjects` moves them on it). */
 export const AFTER_AO_LAYER = 2
@@ -296,10 +297,10 @@ function visit(o: Drawable, collecting: boolean): number {
     }
   }
   let moved = movedHere
-  const children = o.children
+  const children = shownOf(o)
   for (let i = 0; i < children.length; i++) {
     const c = children[i]
-    if (c.visible) {
+    if (c.it3dVisible) {
       const n = visit(c as Drawable, collecting && !collected)
       moved += n
     }

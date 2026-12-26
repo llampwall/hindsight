@@ -2,6 +2,7 @@
 import * as THREE from 'three'
 import { describe, expect, it } from 'vitest'
 
+import { shadowDepthOfKind } from './bodyShadow3d'
 import { CHARM_NAME, hangCharm, parseCharmIndex, WeaponCharms } from './weaponCharm3d'
 
 // War Hero (ocad 42cdacc0 -> bloc c19bbd36) on the BR75, as TestCharmsFromGame reads it; the
@@ -70,6 +71,24 @@ describe('WeaponCharms', () => {
     expect(held.children).toHaveLength(0)
     charms.dispose()
     expect(scene.children).toHaveLength(0)
+  })
+
+  it('gives a hung charm\'s skinned casters the shadow material of their kind', () => {
+    const source = new THREE.Group()
+    const bone = new THREE.Bone()
+    const skinned = new THREE.SkinnedMesh(new THREE.BoxGeometry(0.01, 0.01, 0.01), new THREE.MeshStandardMaterial())
+    skinned.add(bone)
+    skinned.bind(new THREE.Skeleton([bone]))
+    const plain = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.01, 0.01), new THREE.MeshStandardMaterial())
+    skinned.castShadow = plain.castShadow = true
+    source.add(skinned, plain)
+    const held = new THREE.Group()
+    hangCharm(held, { key: '42cdacc0', model: source, frame: FRAME })
+    const [a, b] = held.children[0].children
+    // Three keeps one depth material for every caster without one, and one program per material: a skinned
+    // caster among plain ones made it look its program up again at each, 100 microseconds a draw.
+    expect(a.customDepthMaterial).toBe(shadowDepthOfKind('skinned'))
+    expect(b.customDepthMaterial).toBeUndefined()
   })
 
   it('hangs nothing for a charm whose model was not prepared', async () => {

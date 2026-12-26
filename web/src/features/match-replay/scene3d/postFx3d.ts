@@ -72,6 +72,7 @@ import { withDepthOnce } from './depthOnce3d'
 import { DEPTH_PREPASS_LAYER } from './depthPrepass3d'
 import { withMainScenePass } from './mapCull3d'
 import { withoutHidden } from './mapPieces3d'
+import { forgetShown } from './shownChildren3d'
 import { GTAO_FINAL_INTENSITY, type IndirectAo } from './indirectAo3d'
 import { Outline3d } from './outline3d'
 import { VolumetricPass, type FogLampTile } from './volumetric3d'
@@ -1272,6 +1273,7 @@ class AfterAoPass extends Pass {
           const listed = flat.length
           scene.matrixWorldAutoUpdate = false
           scene.children = flat as THREE.Object3D[]
+          forgetShown(scene)
           try {
             this.camera.layers.set(AFTER_AO_LAYER)
             renderer.setRenderTarget(readBuffer)

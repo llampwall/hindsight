@@ -1949,3 +1949,40 @@ icons in the HTML way as well (since the scene moved to its own thread), and in 
 10.7 to 11.7), where the thread is what holds the rate. By a profile of the first PC, scaled to 15.5 ms: scene pass 4.4, effects 2.7, players 2.1, late pass 1.7, sun shadow 0.95, the rest of placing 0.75, outline mask 0.6, other passes 0.5, matrices before drawing 0.5,
 exposure meter 0.25, outside the picture 0.9. By kind of work: walking the scene tree 2.8, our draw code 2.25, WebGL's own calls 1.55, values to the card 1.4, the loop around the draws 0.75. The next limits there are the graphics thread (9.4 to 10.2 ms a picture) and the
 card (about 9.4).
+
+## 22. Hidden objects out of every walk, and what was not worth keeping (2026-12-26, night)
+
+**The scene holds three hidden objects for each one that shows.** In Live Fire's fight about 5,000 hidden ones stand beside 1,500 shown (weapons put away, pools waiting for their effect, copies of armor). Every render, the sun's shadow and our own walks went past
+each of them to read that it is hidden, five or six times a picture.
+
+**Now** every object keeps the list of its children that show, and the walks, three's and ours, go over that (`SHOWN` in `web/threeInternals.ts`, `shownChildren3d.ts`). A child that joins or leaves drops the list. `visible` is a setter that counts how many children
+differ from the list, so one that is hidden and shown again before anyone walks leaves it good: that fight has 180 of those a picture. The shells over the armor are lit once now and not shown and hidden in every picture (`shellMerge3d.ts`), so 5 lists are made anew a
+picture where it was 21.
+
+- **Exact.** `window.__it3dShownLists.mode = 1` on the draw thread compares every kept list with a new one before it is used, and `faults` names those that differ. None of about 18 million differed (two PCs, five matches, both qualities). Four paused moments drawn both ways are
+  the same to the last pixel. `mode = 2` switches the lists off, to time them.
+- **A new mark on three's objects goes into `FIELDS`**, and code that edits a child list in place calls `forgetShown`.
+
+**Smaller steps with it:**
+- A value that many shaders share (the camera, a light, the fog) is read once for all of them in a render, and not once per material: 2.64 to 2.50 ms in the drawing bench.
+- The draws our own path left to three were 6.5 of about 430 a picture and took 7% of all draw time: charms cast their shadow with a material of their own, and trails rewrite their index. Both go through our path; 0.6 a picture are left.
+- The red reticle's wall test asks the wall that answered last time first. A particle pool with nothing playing closes its frame at once. A player's life, loadout, abilities and hand are looked up in his own entries of the film: 3 to 8 times as fast, the same answer in 443,000
+  lookups over four matches.
+
+**Measured** (High, 1920x1080, the fight at film 29.3 s, windows of 12 pictures in turns, three rounds, one start of the app):
+
+| | every child walked | kept lists |
+| --- | --- | --- |
+| First PC (RTX 4080, i5-13500, other programs taking 26 to 48% of the processor), the drawing thread's time a picture | 16.4 ms | **16.0 ms** |
+| Second PC (RTX 3090, Ryzen 9 9950X, the screen's 59 Hz), the same by its profile | 18.5 ms | **17.5 ms** |
+
+**Measured and not kept:**
+- **Joining draws** (depth copies, minimap dots, grass into one call each): 433 draws a picture became 349, and the thread gained 0.1 ms, less than one round differs from the next. The graphics thread gained nothing: INFERRED that the browser hands a joined draw's parts to Direct3D one
+  by one.
+- **Marking the players' materials as unchanging:** nothing.
+- **Leaving out effects outside the view:** they cost 0.15 to 0.19 ms in all.
+- **Placing effects on another worker:** shots, flights and the weapons' idle effects take 0.57 ms a picture offline; putting a finished recording of the same pictures in place takes 0.21. The most a worker could save is 0.36 ms, before it hands anything over.
+- **Holding players nobody can see:** their bones are held already, and what is left is about 0.05 ms.
+
+**Where the drawing thread stands** (first PC, High, the kept lists, the browser's own trace, two recordings of 3 s): 13.6 and 13.8 ms of processor time a picture (the middle one 13, nine of ten under 17.5), the graphics thread 9.0. By share: the main pass 31%, effects 15%, the pass
+after the occlusion 13%, players 12%, the sun's shadow 5%, the outline mask 4%, matrices 4%. 120 pictures a second need all three, this thread, the graphics thread and the card, at 8.3 ms.

@@ -32,6 +32,7 @@ import { showHidden } from './mapPieces3d'
 import type { PassGpuTimer } from './passGpuTimer3d'
 import { seeOccluded } from './playerHide3d'
 import { SHADOW_PROXY_LAYER } from './shadowProxy3d'
+import { forgetShown } from './shownChildren3d'
 
 type ShadowRender = (lights: THREE.Light[], scene: THREE.Object3D, camera: THREE.Camera) => void
 
@@ -251,6 +252,7 @@ export class ShadowSplit {
     const shadow = this.sun.shadow
     if (this.dirty || !this.kept) {
       this.staticPart.children = this.statics
+      forgetShown(this.staticPart)
       this.stock(lights, this.staticPart, camera)
       this.kept?.dispose()
       this.kept = shadow.map
@@ -272,6 +274,7 @@ export class ShadowSplit {
       if (this.restingSet.size === 0) moving.push(root)
       else for (const c of root.children) if (!this.restingSet.has(c)) moving.push(c)
     }
+    forgetShown(this.movingPart)
     this.stock(lights, this.movingPart, camera)
     // The resting tier's merge waits until every caster is drawn: a merge is a nested
     // `renderer.render`, whose end tells three's clipping the shadow pass is over, and the moving

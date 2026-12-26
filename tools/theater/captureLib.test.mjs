@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { jpegSize, proveJpeg, viewportLabel, viewportPixels } from './captureLib.mjs'
+import { captureFormat, jpegSize, pngSize, proveJpeg, viewportLabel, viewportPixels } from './captureLib.mjs'
 
 /** A JPEG's header bytes: SOI, APP0, a DHT (0xC4, a SOF-range marker that is not a frame), SOF<n> w x h, SOS. */
 function fakeJpeg(width, height, sof = 0xc0) {
@@ -19,6 +19,39 @@ test('jpegSize reads the frame header past APP0, a DHT and a fill byte', () => {
   assert.match(jpegSize(Buffer.from('\x89PNG....', 'latin1')).error, /no SOI/)
   assert.match(jpegSize(fakeJpeg(10, 10).subarray(0, 30)).error, /truncated|ends before/)
   assert.match(jpegSize(Buffer.from([0xff, 0xd8, 0xff, 0xda, 0, 2])).error, /SOF missing/)
+})
+
+/** A PNG's first bytes: the signature and its IHDR chunk. */
+function fakePng(width, height) {
+  const b = Buffer.alloc(33)
+  Buffer.from('89504e470d0a1a0a0000000d', 'hex').copy(b)
+  b.write('IHDR', 12, 'latin1')
+  b.writeUInt32BE(width, 16)
+  b.writeUInt32BE(height, 20)
+  return b
+}
+
+test('a .png name is captured and proven as a PNG, any other as a JPEG', () => {
+  assert.deepEqual(captureFormat('C:\\x\\a.PNG'), { format: 'png' })
+  assert.deepEqual(captureFormat('a.jpg'), { format: 'jpeg', quality: 80 })
+  assert.deepEqual(captureFormat('a.png.bak'), { format: 'jpeg', quality: 80 })
+  assert.deepEqual(pngSize(fakePng(1904, 1021)), { width: 1904, height: 1021 })
+  assert.match(pngSize(fakeJpeg(10, 10)).error, /no signature/)
+  assert.match(pngSize(fakePng(0, 5)).error, /header of 0x5/)
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'capturelib-'))
+  const f = path.join(dir, 'a.png')
+  try {
+    fs.writeFileSync(f, fakePng(1920, 1080))
+    const p = proveJpeg(f, { width: 1920, height: 1080 })
+    assert.equal(p.ok, true, p.line)
+    assert.match(p.line, /a 1920x1080 PNG/)
+    // A JPEG under a .png name is what `shot` wrote before: refused now.
+    fs.writeFileSync(f, fakeJpeg(1920, 1080))
+    assert.match(proveJpeg(f).line, /does not decode: not a PNG/)
+  } finally {
+    try { fs.unlinkSync(f) } catch {}
+    fs.rmdirSync(dir)
+  }
 })
 
 test('proveJpeg: written, decodes, and the size wanted (within a pixel)', () => {

@@ -3,20 +3,29 @@
  * scene.ts: a scene shaped like the Live Fire fight's scene pass (the census of 2026-12-22: 249 draws,
  * 185 materials, 50 programs; BatchedMesh 92, Mesh, SkinnedMesh, InstancedMesh, 36 depth-prepass draws of
  * one shared program; the map's own batches hold hundreds of placed objects each, cut by the depth test's
- * flags, and share their lists with their prepass), under a tree of thousands of hidden objects and bones. The lit materials carry a
+ * flags, and share their lists with their prepass), in a tree shaped like the live one (counted 2026-12-26: about 1,500 objects shown
+ * beside 4,600 hidden ones, most of them under the map's root, the effects' group and the eight players). The lit materials carry a
  * graft like the map's own: many uniform objects shared by every material, and some of their own.
  */
 import * as THREE from 'three'
 
+import { AFTER_AO_LAYER, moveAfterAoObjects } from '../../src/features/match-replay/scene3d/afterAoLayer3d'
+import { hideBareBones } from '../../src/features/match-replay/scene3d/bareBones3d'
 import { batchedSibling } from '../../src/features/match-replay/scene3d/depthPrepass3d'
 import { markStill } from '../../src/features/match-replay/scene3d/flatDraw3d'
 import { LevelBatch } from '../../src/features/match-replay/scene3d/levelBatch3d'
 import { mapCullState, registerCullBatch, withMainScenePass } from '../../src/features/match-replay/scene3d/mapCull3d'
+import { withMatricesOnce } from '../../src/features/match-replay/scene3d/matrixWalk3d'
+import { MERGED_PIECE_LAYER } from '../../src/features/match-replay/scene3d/playerHide3d'
 
 export interface BenchScene { scene: THREE.Scene; camera: THREE.PerspectiveCamera; tick(frame: number): void; draw(renderer: THREE.WebGLRenderer): void; draws: number }
 
 const SHARED = 60
 const OWN = 12
+/** What the tree holds that no pass draws: hidden objects under the map's root, the effects' group and each player, and each player's shown pieces that a merged mesh draws for them. */
+const HIDDEN = { map: 1700, effects: 700, player: 270 }
+const PLAYERS = 8
+const MERGED_PIECES = 60
 /** The map's own batches, and the placed objects of each (Live Fire's scene pass lists about 28,600 entries, 2026-12). */
 const LEVELLED = 18
 const PLACED = 800
@@ -65,8 +74,11 @@ export function makeScene(): BenchScene {
   })
   const geometry = () => { const g = new THREE.BoxGeometry(1, 1, 1); g.computeBoundingSphere(); return g }
   const place = (o: THREE.Object3D) => { o.position.set(rand() * 40 - 20, rand() * 20 - 10, rand() * 40 - 20); o.updateMatrix(); return o }
-  const root = new THREE.Group()
-  scene.add(root)
+  // The late pass draws the see-through ones in the app: here one render draws all.
+  camera.layers.enable(AFTER_AO_LAYER)
+  const root = new THREE.Group(), effects = new THREE.Group(), players = Array.from({ length: PLAYERS }, () => new THREE.Group())
+  scene.add(root, effects, ...players)
+  const hide = (parent: THREE.Object3D, n: number) => { for (let i = 0; i < n; i++) { const o = new THREE.Object3D(); o.visible = false; o.matrixAutoUpdate = false; parent.add(o) } }
   // The still parts of the world: their matrices are made once.
   const still = (o: THREE.Object3D) => { place(o); o.matrixAutoUpdate = false; root.add(o) }
   const depth = new THREE.MeshBasicMaterial({ colorWrite: false })
@@ -102,24 +114,29 @@ export function makeScene(): BenchScene {
     for (let k = 1; k < bones.length; k++) bones[k - 1].add(bones[k])
     const m = new THREE.SkinnedMesh(g, lit(31 + (i % 8)))
     m.add(bones[0]); m.bind(new THREE.Skeleton(bones)); m.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 2)
-    root.add(place(m)); moving.push(m)
+    hideBareBones(bones[0])
+    players[i % PLAYERS].add(place(m)); moving.push(m)
+  }
+  const piece = geometry(), pieceMaterial = new THREE.MeshStandardMaterial()
+  for (const p of players) {
+    for (let i = 0; i < MERGED_PIECES; i++) { const m = new THREE.Mesh(piece, pieceMaterial); m.layers.set(MERGED_PIECE_LAYER); m.matrixAutoUpdate = false; p.add(m) }
+    hide(p, HIDDEN.player)
   }
   const fades: THREE.ShaderMaterial[] = []
-  for (let i = 0; i < 47; i++) { const mat = effect(1 + (i % 10)); fades.push(mat); const m = new THREE.Mesh(geometry(), mat); root.add(place(m)); moving.push(m) }
-  // Hidden originals and spare rigs: in the tree, never drawn.
-  for (let i = 0; i < 9000; i++) { const o = new THREE.Object3D(); o.visible = false; o.matrixAutoUpdate = false; root.add(o) }
+  for (let i = 0; i < 47; i++) { const mat = effect(1 + (i % 10)); fades.push(mat); const m = new THREE.Mesh(geometry(), mat); effects.add(place(m)); moving.push(m) }
+  hide(root, HIDDEN.map); hide(effects, HIDDEN.effects)
   scene.updateMatrixWorld(true)
-  // As in the app (matrixWalk3d): the frame walks its own movers, three walks nothing.
-  scene.matrixWorldAutoUpdate = false
+  // As in the app: the map is frozen, the frame's own walk goes through the rest once, three walks nothing.
+  root.matrixWorldAutoUpdate = false
   dress(scene)
   return {
     scene, camera, draws: 249,
     draw(renderer) {
       mapCullState.enabled = true
-      withMainScenePass(() => renderer.render(scene, camera))
+      withMatricesOnce(scene, () => { moveAfterAoObjects(scene); withMainScenePass(() => renderer.render(scene, camera)) })
     },
     tick(frame) {
-      for (let i = 0; i < moving.length; i++) { moving[i].position.x += frame & 1 ? 0.01 : -0.01; moving[i].updateMatrixWorld() }
+      for (let i = 0; i < moving.length; i++) moving[i].position.x += frame & 1 ? 0.01 : -0.01
       for (const f of fades) f.uniforms.uTime.value = frame * 0.016
       ;(shared.uShared3 as { value: number }).value = frame
     },

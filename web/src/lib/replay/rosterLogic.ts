@@ -21,6 +21,7 @@ import type { MatchScoreboardRow, ReplayRosterEntry } from '@/lib/api/types'
 import { displayPlayerName, stripBotSuffix } from '@/lib/players/displayName'
 
 import { refineAbilityReading, refineWeaponsReading } from './changeRefine'
+import { ofSlot } from './ofSlot'
 import type { PlayerMarkKind } from './playerMarks'
 import { groupByCamp, type ReplayCamp } from './replayCamps'
 import { heldReading, isAliveAt, trackWindow } from './replayLogic'
@@ -654,9 +655,7 @@ function lifeHasBirthLoadout(
   slot: number,
   window: { start: number; end: number },
 ): boolean {
-  return loadouts.some(
-    (l) => l.slot === slot && l.src === LOADOUT_SRC_BIRTH && l.t >= window.start && l.t <= window.end,
-  )
+  return ofSlot(loadouts, slot).some((l) => l.src === LOADOUT_SRC_BIRTH && l.t >= window.start && l.t <= window.end)
 }
 
 /**
@@ -667,10 +666,8 @@ function lifeHasBirthLoadout(
  * one-way direction, no production file reverses it) — and this module's callers
  * (`loadoutAt`, `abilityAt`, and `inventoryAt`/`grenadeReadingAt` on the feature side, which reuse
  * this same function) only have a slot and a frame, never the already-built per-slot
- * map: rebuilding it on every call would cost more than a direct scan of
- * `doc.tracks`, already `nearestReading`'s own complexity. The same direct scan already
- * exists in production (`abilityChargeLogic.ts:133`) and the 2026-09-06 audit examined it and
- * cleared it as not at fault — same guard, same verdict.
+ * map. The lives of the slot come from `ofSlot`, in the order of `doc.tracks`: the draw thread asks
+ * for each player's life at every film frame.
  *
  * SAME RULE AS `lifeOfSlotAt`: "taking whichever one comes first would be a bug" — a slot
  * with no life at that instant returns nothing, never a neighboring life.
@@ -680,7 +677,8 @@ export function currentLifeOf(
   slot: number,
   frame: number,
 ): ReplayTrackReady | undefined {
-  return doc.tracks.find((t) => t.slot === slot && isAliveAt(t, frame))
+  for (const t of ofSlot(doc.tracks, slot)) if (isAliveAt(t, frame)) return t
+  return undefined
 }
 
 /**
@@ -725,8 +723,7 @@ export function nearestReading<T extends { slot: number; t: number }>(
   if (!life) return null
   let best: { value: T; age: number } | null = null
   let ahead: { value: T; age: number } | null = null
-  for (const s of samples) {
-    if (s.slot !== slot) continue
+  for (const s of ofSlot(samples, slot)) {
     // LIFE BOUNDARY: a reading outside [life.start, life.end] belongs to ANOTHER life of the
     // same slot (recycled) — never a candidate, neither as "best" nor as "ahead".
     if (s.t < life.start || s.t > life.end) continue

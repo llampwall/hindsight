@@ -479,6 +479,14 @@ export class GenGpuPool {
    * particle.
    */
   end(): void {
+    // Nothing plays and nothing did last frame: most pools, most of the time. No row to free or write, the
+    // clock and its uniforms stay (0 before the first play), and the rest below comes to these two lines.
+    if (this.calls.length === 0 && this.byKey.size === 0) {
+      if (!Number.isFinite(this.clock)) this.clock = 0
+      this.pending = null
+      setGeometryInstanceCount(this.mesh, 0, !this.failed && !this.linkFailed)
+      return
+    }
     const calls = this.calls
     this.calls = []
     // The frame clock: what most known plays agree on (start + age). One play whose key now names

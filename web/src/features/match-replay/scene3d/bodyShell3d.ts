@@ -52,7 +52,8 @@ import { drawLate } from './compileReady3d'
 import { refreshBones } from './matrixWalk3d'
 import { eventLive, generatorBlend, makeEventShells, makeHealthShell, releaseEventShells, releaseHealthShell, showEventShells, showHealthShell, type HealthPlay, type HealthShell, type ShieldEventPlay, type ShieldEventShells } from './shieldEventShell3d'
 import { MAX_SHIELD_IMPACTS, type ShieldImpact } from './shieldImpacts3d'
-import { shellDouble, shellSources } from './shellSources3d'
+import { lightShell, shellDouble, shellSources } from './shellSources3d'
+import type { ShellPieces } from './shellSources3d'
 import type { TranslocatorScreenPlay } from './translocatorScreen3d'
 import { makeTranslocatorShell, releaseTranslocatorShell, showTranslocatorShell, type TranslocatorShell, type TranslocatorShellPlay } from './translocatorShell3d'
 import type { ShieldFx } from './shields3d'
@@ -101,9 +102,8 @@ const NO_EVENTS: readonly ShieldEventPlay[] = []
 /** No hit. */
 export const NO_IMPACTS: readonly ShieldImpact[] = []
 
-export interface BodyShell {
-  /** The doubles, index-aligned with the copy's shell sources (`shellSources3d`): skinned and rigid. */
-  meshes: THREE.Mesh[]
+/** Its `meshes`: the doubles, index-aligned with the copy's shell sources (`shellSources3d`), skinned and rigid. */
+export interface BodyShell extends ShellPieces {
   material: THREE.ShaderMaterial
   /** The body's sample points (built on the first hit). */
   samples: BodySamples | null
@@ -433,7 +433,7 @@ export function showShell(shell: BodyShell, fx: BodyFxState | null): void {
   showHealthShell(shell.health, fx?.health ?? null, fx?.teamColor ?? WHITE_TEAM, fx?.phase ?? 0)
   const on = fx !== null && shellLit(fx)
   if (!on || !fx) {
-    for (const m of shell.meshes) m.visible = false
+    lightShell(shell, false)
     return
   }
   const u = shell.material.uniforms
@@ -452,8 +452,7 @@ export function showShell(shell: BodyShell, fx: BodyFxState | null): void {
   // states that land here while `shellLit` holds: the overshield lit while its own event plays (the
   // continuous shimmer stands aside, uOvershield 0) and hits the curves still light whose rays meet
   // no front of the body (uGen 0).
-  const shows = u.uOvershield.value > 0 || u.uCamo.value > 0 || u.uGen.value > 0
-  for (const m of shell.meshes) m.visible = shows
+  lightShell(shell, u.uOvershield.value > 0 || u.uCamo.value > 0 || u.uGen.value > 0)
 }
 
 /** buildSamples: every k-th vertex of the shell's meshes (skinned and rigid alike), SAMPLE_MAX at most. */
