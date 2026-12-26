@@ -21,7 +21,7 @@ export interface PageState extends StoredPage {
   devicePixelRatio: number
   /** The page's `localStorage`, copied. */
   storage: Record<string, string>
-  /** The theme's custom properties (`--name`), resolved on the page's root element. */
+  /** The theme's custom properties (`--name`), resolved on the page's root element: all of them, then each that changes (`themeWire`). */
   cssVars: Record<string, string>
   /** The player's chrome over the canvas (`chromeInsets`), for the overview. */
   insets?: { top: number; bottom: number }
@@ -172,7 +172,7 @@ for (const name of ['texImage2D', 'texSubImage2D']) {
 
 /** setPageState: the page's own size and theme, before the scene is made and at each change (its settings: `takeStoredPage`). */
 export function setPageState(s: Partial<PageState>): void {
-  if (s.cssVars) cssVars = s.cssVars
+  if (s.cssVars) cssVars = { ...cssVars, ...s.cssVars }
   if (s.insets) setPageInsets(s.insets)
   for (const k of ['innerWidth', 'innerHeight', 'devicePixelRatio'] as const) if (s[k] !== undefined) G[k] = s[k]
 }
