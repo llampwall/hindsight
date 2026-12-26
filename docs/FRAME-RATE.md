@@ -1919,9 +1919,13 @@ Live Fire at High, 1920x1080, on the second PC (RTX 3090) with its processor ful
 | --- | --- | --- | --- | --- |
 | Before | 456 | 387 (11.9 MB) | 1,692 s | 126 s |
 | The map once | 421 | 344 (10.1 MB) | 1,198 s | 92 s |
-| All three | 390 | not measured | not measured | not measured |
+| All three (this row with the PC quiet) | 390 | 333 (8.0 MB) | 996 s | 85 s |
 
-The seconds are processor time over all threads, not waiting time. Pictures were compared at 29 places on two maps at both quality levels: the same, and no program linked while a match was shown.
+The seconds are processor time over all threads, not waiting time: that first open took 123 s on the clock and the next one 60 s. Pictures were compared at 29 places on two maps at both quality levels: the same, and no program linked while a match was shown.
+
+**A program is not deleted while it compiles** (2026-12-26). The graphics process answers `deleteProgram` only once the program's link is done, and its one main thread stands still until then. A material thrown away during a map's first open so
+waited behind the whole queue. On a busy PC that took over 90 s, the browser ended the graphics process as hung, the window came back on Home and the load was lost (CONFIRMED: the browser's crash record of that moment names the call).
+`keptShaders3d.ts` holds such a delete until the program is done; `window.__it3dHeldDeletes` on the draw thread counts them. Live Fire's first open has none on a quiet PC.
 
 ## 21. The name tags drawn in the picture (2026-12-25, night)
 
