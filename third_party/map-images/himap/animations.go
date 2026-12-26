@@ -63,6 +63,8 @@ const (
 	animOffType         = 8
 	animOffMouvement    = 9
 	animOffSuivante     = 16
+	// LOCAL-CHANGE (infinite-theater-3d, clip-weights): the variant weight, an f32 (AnimationGraphe.Poids).
+	animOffPoids        = 20
 	animOffBoucle       = 24
 	animOffDrapeaux     = 72
 	animOffCap          = 76
@@ -120,6 +122,11 @@ type AnimationGraphe struct {
 	Type      TypeAnimation
 	Mouvement Mouvement
 	Suivante  int
+	// Poids (LOCAL-CHANGE (infinite-theater-3d, clip-weights)): the variant weight at +0x14, stored
+	// as a running total over the chain Suivante links (0.4 then 1; 0.333, 0.667, 1). The game's
+	// pick (exe 0x140639c38) plays the first when its weight is >= 1, else draws rand01 times the
+	// SUM of the chain's weights and walks Suivante while the weight is below the draw.
+	Poids     float32
 	Boucle    int
 	Drapeaux  uint16
 	Cap       [3]float64
@@ -235,7 +242,8 @@ func (g *GrapheAnimation) litAnimations(n *navigateurTag, r int) error {
 			Type: TypeAnimation(b[o+animOffType]), Mouvement: Mouvement(b[o+animOffMouvement]),
 			Suivante: int(int16(u16(b, o+animOffSuivante))), Boucle: int(u16(b, o+animOffBoucle)),
 			Drapeaux: u16(b, o+animOffDrapeaux),
-			Groupe:   int(int16(u16(b, o+animOffGroupe))), Membre: int(int16(u16(b, o+animOffMembre))),
+			Poids:    float32(f32(b, o+animOffPoids)), // LOCAL-CHANGE (infinite-theater-3d, clip-weights)
+			Groupe:  int(int16(u16(b, o+animOffGroupe))), Membre: int(int16(u16(b, o+animOffMembre))),
 		}
 		for c := 0; c < 3; c++ {
 			a.Cap[c] = f32(b, o+animOffCap+4*c)
