@@ -5,6 +5,7 @@
 package main
 
 import (
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"strings"
@@ -41,6 +42,8 @@ func TestWebViewUserDataFolder(t *testing.T) {
 // TestApplyWebViewEnvDefaults — the WebView2 environment variables are set only when
 // unset: a value the user already chose is never overwritten.
 func TestApplyWebViewEnvDefaults(t *testing.T) {
+	t.Setenv("LOCALAPPDATA", t.TempDir()) // no shader store: the default limit
+	defaults := webviewDefaultArguments(webviewShaderStoreKB)
 	t.Run("unset values take the defaults", func(t *testing.T) {
 		t.Setenv("WEBVIEW2_USER_DATA_FOLDER", "")
 		t.Setenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "")
@@ -51,7 +54,7 @@ func TestApplyWebViewEnvDefaults(t *testing.T) {
 		if got := os.Getenv("WEBVIEW2_USER_DATA_FOLDER"); got != webviewUserDataFolder() {
 			t.Errorf("WEBVIEW2_USER_DATA_FOLDER = %q, want the app's fixed folder", got)
 		}
-		if got := os.Getenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"); got != webviewAdditionalBrowserArguments {
+		if got := os.Getenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"); got != defaults {
 			t.Errorf("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = %q, want the defaults", got)
 		}
 	})
@@ -60,26 +63,26 @@ func TestApplyWebViewEnvDefaults(t *testing.T) {
 		t.Setenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "")
 		t.Setenv(devToolsPortEnv, "9333")
 		applyWebViewEnvDefaults()
-		if got, want := os.Getenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"), webviewAdditionalBrowserArguments+" --remote-debugging-port=9333"; got != want {
+		if got, want := os.Getenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"), defaults+" --remote-debugging-port=9333"; got != want {
 			t.Errorf("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = %q, want %q", got, want)
 		}
 		t.Setenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "")
 		t.Setenv(devToolsPortEnv, "nope")
 		applyWebViewEnvDefaults()
-		if got := os.Getenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"); got != webviewAdditionalBrowserArguments {
+		if got := os.Getenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"); got != defaults {
 			t.Errorf("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = %q, want the defaults alone", got)
 		}
 	})
 
 	t.Run("a resolved GPU adapter adds --use-adapter-luid, none adds nothing", func(t *testing.T) {
 		three := gpuAdapter{Description: "NVIDIA GeForce RTX 3090", VendorID: 0x10DE, DeviceID: 0x2204, LUIDLow: 0x15FBC}
-		if got, want := webviewBrowserArgs("9333", gpuAdapterChoice{Asked: "3090", Adapter: &three}), webviewAdditionalBrowserArguments+" --remote-debugging-port=9333 --use-adapter-luid=0,90044"; got != want {
+		if got, want := webviewBrowserArgs("9333", gpuAdapterChoice{Asked: "3090", Adapter: &three}, webviewShaderStoreKB), defaults+" --remote-debugging-port=9333 --use-adapter-luid=0,90044"; got != want {
 			t.Errorf("args = %q, want %q", got, want)
 		}
-		if got := webviewBrowserArgs("", gpuAdapterChoice{Asked: "nvidia", Err: "matches 2 adapters"}); got != webviewAdditionalBrowserArguments {
+		if got := webviewBrowserArgs("", gpuAdapterChoice{Asked: "nvidia", Err: "matches 2 adapters"}, webviewShaderStoreKB); got != defaults {
 			t.Errorf("unresolved adapter: args = %q, want the defaults alone", got)
 		}
-		if got := webviewBrowserArgs("", gpuAdapterChoice{}); got != webviewAdditionalBrowserArguments {
+		if got := webviewBrowserArgs("", gpuAdapterChoice{}, webviewShaderStoreKB); got != defaults {
 			t.Errorf("no adapter: args = %q, want the defaults alone", got)
 		}
 	})
@@ -95,4 +98,41 @@ func TestApplyWebViewEnvDefaults(t *testing.T) {
 			t.Errorf("user's WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS was replaced by %q", got)
 		}
 	})
+}
+
+// TestShaderStoreKB — a store larger than the limit lowers its limit step by step: over 80 MB
+// above it, Chromium would throw the whole store away at this start.
+func TestShaderStoreKB(t *testing.T) {
+	const mb = 1 << 20
+	for _, c := range []struct {
+		name   string
+		bytes  int64
+		wantMB int
+	}{
+		{"a store under the limit", 300 * mb, 512},
+		{"a store a little over it is trimmed by Chromium", 560 * mb, 512},
+		{"a larger one", 700 * mb, 636},
+		{"the most an older build kept", 1024 * mb, 960},
+		{"a size no build ever allowed", 9000 * mb, 1024},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			folder := t.TempDir()
+			store := filepath.Join(folder, "EBWebView", "Default", "GPUCache")
+			if err := os.MkdirAll(store, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			index := binary.LittleEndian.AppendUint32(nil, 0xC103CAC3)
+			index = append(index, make([]byte, 44)...)
+			index = binary.LittleEndian.AppendUint64(index, uint64(c.bytes))
+			if err := os.WriteFile(filepath.Join(store, "index"), append(index, make([]byte, 64)...), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if got := shaderStoreKB(folder); got != c.wantMB*1024 {
+				t.Errorf("limit = %d KB, want %d MB", got, c.wantMB)
+			}
+		})
+	}
+	if got := shaderStoreKB(t.TempDir()); got != webviewShaderStoreKB {
+		t.Errorf("no store: limit = %d KB, want the default", got)
+	}
 }

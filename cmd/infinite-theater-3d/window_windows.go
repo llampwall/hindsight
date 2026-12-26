@@ -3,6 +3,7 @@
 package main
 
 import (
+	"encoding/binary"
 	"errors"
 	"log"
 	"os"
@@ -41,18 +42,22 @@ func webviewUserDataFolder() string {
 	return filepath.Join(local, "infinite-theater-3d", "webview2"+variantSuffix())
 }
 
-// webviewAdditionalBrowserArguments keeps a render at full speed when the window is not
-// focused, so an export does not slow down while the user looks at another window, raises
-// the GPU shader caches (webviewShaderCacheArguments), and offers the draw call the map is
-// sent with (webviewPieceStreamArgument).
-const webviewAdditionalBrowserArguments = "--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows " + webviewShaderCacheArguments + " " + webviewPieceStreamArgument
+// webviewDefaultArguments keeps a render at full speed when the window is not focused, so an
+// export does not slow down while the user looks at another window, gives both of Chromium's
+// shader stores storeKB (webviewShaderStoreKB), and offers the draw call the map is sent with
+// (webviewPieceStreamArgument).
+func webviewDefaultArguments(storeKB int) string {
+	size := strconv.Itoa(storeKB)
+	return "--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows" +
+		" --gpu-disk-cache-size-kb=" + size + " --gpu-program-cache-size-kb=" + size + " " + webviewPieceStreamArgument
+}
 
 // webviewPieceStreamArgument makes Chromium offer its draft WebGL extensions to the page: the
 // map's pieces are drawn with one of them, WEBGL_multi_draw_instanced_base_vertex_base_instance
 // (pieceStream3d.ts; docs/FRAME-RATE.md section 19). Without it the page draws them the old way.
 const webviewPieceStreamArgument = "--enable-webgl-draft-extensions"
 
-// webviewShaderCacheArguments raises Chromium's GPU program caches from their 6 MB default
+// webviewShaderStoreKB raises Chromium's GPU program caches from their 6 MB default
 // (gpu/config/gpu_preferences.h kDefaultMaxProgramCacheMemoryBytes, which also sizes the
 // on-disk GPUCache). One match links 270-350 programs (21-29 MB of GLSL); at 6 MB the
 // window's GPUCache sat full and evicted as each map compiled (2026-11-30: a first Empyrean
@@ -69,8 +74,31 @@ const webviewPieceStreamArgument = "--enable-webgl-draft-extensions"
 // on a build whose programs were all in the store). The entries are a third larger on disk
 // (base64), so at equal limits memory always holds them all.
 // 512 MB is about 8,000 programs; one map at one quality links about 450.
-const webviewShaderCacheArguments = "--gpu-disk-cache-size-kb=524288 --gpu-program-cache-size-kb=524288"
+const webviewShaderStoreKB = 512 * 1024
 
+// shaderStoreKB is the two stores' limit for this start: webviewShaderStoreKB, or 64 MB under what
+// the store in userDataFolder holds while that is more (the builds before 2026-12-25 allowed 1 GB).
+// Chromium throws a store away WHOLE when it holds over 80 MB more than its limit (159,
+// backend_impl.cc CheckIndex); one a little over is trimmed, oldest first. The first start with the
+// lower limit lost every program that way (2026-12-25: opens of 449 and 386 s). So a large store
+// comes down 64 MB a start and stays useful all the way.
+func shaderStoreKB(userDataFolder string) int {
+	f, err := os.Open(filepath.Join(userDataFolder, "EBWebView", "Default", "GPUCache", "index"))
+	if err != nil {
+		return webviewShaderStoreKB
+	}
+	defer f.Close()
+	// The head of the store's index (net/disk_cache/blockfile/disk_format.h, IndexHeader).
+	var head struct {
+		Magic, Version uint32
+		_              [10]int32
+		Bytes          int64
+	}
+	if binary.Read(f, binary.LittleEndian, &head) != nil || head.Magic != 0xC103CAC3 {
+		return webviewShaderStoreKB
+	}
+	return int(min(max(head.Bytes>>10-64*1024, webviewShaderStoreKB), 2*webviewShaderStoreKB))
+}
 // applyWebViewEnvDefaults sets the WebView2 environment variables the app window needs
 // (the runtime reads them when it starts). A value the user already set is never
 // overwritten.
@@ -84,15 +112,15 @@ func applyWebViewEnvDefaults() {
 		if portText == "" {
 			portText = VariantDevToolsPort
 		}
-		_ = os.Setenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", webviewBrowserArgs(portText, appGPUAdapter()))
+		_ = os.Setenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", webviewBrowserArgs(portText, appGPUAdapter(), shaderStoreKB(os.Getenv("WEBVIEW2_USER_DATA_FOLDER"))))
 	}
 }
 
-// webviewBrowserArgs is the app's WebView2 browser arguments: the defaults, the DevTools port
-// when portText is one, and --use-adapter-luid when --gpu-adapter or IT3D_GPU_ADAPTER resolved
+// webviewBrowserArgs is the app's WebView2 browser arguments: the defaults with shader stores of
+// storeKB, the DevTools port when portText is one, and --use-adapter-luid when --gpu-adapter or IT3D_GPU_ADAPTER resolved
 // to one adapter (gpu_adapter.go). Nothing is added for an unset or unresolved adapter.
-func webviewBrowserArgs(portText string, gpu gpuAdapterChoice) string {
-	args := webviewAdditionalBrowserArguments
+func webviewBrowserArgs(portText string, gpu gpuAdapterChoice, storeKB int) string {
+	args := webviewDefaultArguments(storeKB)
 	if port, err := strconv.Atoi(portText); err == nil && port > 0 && port < 65536 {
 		args += " --remote-debugging-port=" + strconv.Itoa(port)
 	}
