@@ -171,8 +171,9 @@ export function makeGl(): StubGl {
     getActiveAttrib: (p: StubProgram, i: number) => p.attributes[i],
     getUniformLocation: (p: StubProgram & { __h: string }, name: string) => {
       const loc = `${p.__h}.${name}`
-      if (p.uniforms.some((u) => u.name === name && SAMPLERS.has(u.type))) samplers.add(loc)
-      return { __h: loc }
+      const u = p.uniforms.find((x) => x.name === name)
+      if (u !== undefined && SAMPLERS.has(u.type)) samplers.add(loc)
+      return { __h: loc, size: u?.size ?? 1 }
     },
     getAttribLocation: (p: StubProgram, name: string) => p.attributes.findIndex((a) => a.name === name),
     checkFramebufferStatus: () => GL.FRAMEBUFFER_COMPLETE,
@@ -190,6 +191,8 @@ export function makeGl(): StubGl {
   // The hot calls take fixed arguments and do nothing but count, so the stub's own cost stays flat.
   const hot = (name: string) => function (a: unknown, b: unknown, c: unknown, d: unknown, e: unknown) {
     count++
+    // Numbers past the uniform's own array never reach the card (three sends its whole buffer of clip planes, however few are in use).
+    if (log !== null && name === 'uniform4fv') b = Array.prototype.slice.call(b, 0, (a as { size: number }).size * 4)
     if (log !== null) log.push(`${name}(${[a, b, c, d, e].filter((x) => x !== undefined).map(show).join(', ')})`)
   }
   const HOT = ['useProgram', 'bindVertexArray', 'activeTexture', 'bindTexture', 'uniform1f', 'uniform2f', 'uniform3f', 'uniform4f', 'uniform1i', 'uniform1iv', 'uniform1fv', 'uniform2fv', 'uniform3fv', 'uniform4fv',

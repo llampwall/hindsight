@@ -6,7 +6,7 @@
  * `draw-bench/bench.ts`. Compare arms of one run only: it says how a change moves the script, never what
  * the app's frame rate will be.
  *
- *   node --experimental-strip-types web/scripts/draw-bench.mjs [--check] [--layouts] [--no-fields] [--only=three|flat] [--prof <out dir>]
+ *   node --experimental-strip-types web/scripts/draw-bench.mjs [--check] [--layouts] [--no-fields] [--only=three|flat|lists|draws [--frames=900]] [--prof <out dir>]
  *
  * It then draws the same frames through three alone and through our path and compares all the card holds at
  * every draw (`draw-bench/drawnState.ts`); any difference is exit 1. `--check` runs only that.
@@ -29,8 +29,8 @@ await bundle.write({ file, format: 'esm' })
 const at = process.argv.indexOf('--prof')
 // The engine's own settings to try, DRAW_BENCH_V8='--max-valid-polymorphic-map-count=16 ...'.
 const v8 = (process.env.DRAW_BENCH_V8 ?? '').split(' ').filter(Boolean).concat(process.argv.includes('--layouts') ? ['--allow-natives-syntax'] : [])
-const prof = at > 0 ? ['--cpu-prof', `--cpu-prof-dir=${path.resolve(process.argv[at + 1])}`] : []
-const run = spawnSync(process.execPath, [...v8, ...prof, file, ...process.argv.slice(2).filter((a) => a === '--check' || a === '--layouts' || a.startsWith('--only='))], { stdio: 'inherit', windowsHide: true })
+const prof = at > 0 ? ['--cpu-prof', '--cpu-prof-interval=200', `--cpu-prof-dir=${path.resolve(process.argv[at + 1])}`] : []
+const run = spawnSync(process.execPath, [...v8, ...prof, file, ...process.argv.slice(2).filter((a) => a === '--check' || a === '--layouts' || a.startsWith('--only=') || a.startsWith('--frames='))], { stdio: 'inherit', windowsHide: true })
 fs.rmSync(file, { force: true })
 fs.rmdirSync(out)
 process.exit(run.status ?? 1)

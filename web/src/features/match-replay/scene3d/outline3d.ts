@@ -54,7 +54,7 @@ import { LINE_FRAGMENT, MASK_TILE, QUAD_VERTEX, SUBJECT_FRAGMENT, SUBJECT_VERTEX
 import { patternUniforms, setPatternTime } from './outlinePatterns3d'
 import { skeletonOf, StandFigure } from './outlineStand3d'
 import { seeOccluded } from './playerHide3d'
-import { forgetShown } from './shownChildren3d'
+import { drawsOf, forgetShown } from './shownChildren3d'
 
 /**
  * The outline style every player gets in the viewer's free and observer views: `ostd 747b452e`, the
@@ -532,33 +532,38 @@ export class Outline3d {
    * one instance drawn on both kinds re-ran three's program choice at every switch.
    */
   private wear(root: THREE.Object3D, m: THREE.Material): void {
-    root.traverseVisible((o) => {
-      if (!(o instanceof THREE.Mesh)) return
-      const merge = maskMergeOf(o)
-      if (merge) {
-        if (merge.beginMask(kindVariant(m, merge.mesh), this.camera)) this.merges.push(merge)
-        if (o === merge.mesh) {
-          if (merge.maskPieces > 0) return
-        } else if (merge.drawsPiece(o)) {
-          this.mute(o)
-          return
-        }
-      }
-      if (o.userData.noOutline) {
-        // Off the layers, not hidden: hiding it would have its parent's list of shown children made again twice a
-        // picture (`shownChildren3d`). With children of its own it is hidden, for theirs not to be drawn either.
-        if (o.children.length === 0) this.mute(o)
-        else {
-          o.visible = false
-          this.hidden.push(o)
-        }
+    const all = root.visible ? drawsOf(root) : null
+    if (all === null) root.traverseVisible((o) => this.dress(o, m))
+    else for (let i = 0; i < all.length; i++) this.dress(all[i], m)
+  }
+
+  /** dress: `wear` for one object. */
+  private dress(o: THREE.Object3D, m: THREE.Material): void {
+    if (!(o instanceof THREE.Mesh)) return
+    const merge = maskMergeOf(o)
+    if (merge) {
+      if (merge.beginMask(kindVariant(m, merge.mesh), this.camera)) this.merges.push(merge)
+      if (o === merge.mesh) {
+        if (merge.maskPieces > 0) return
+      } else if (merge.drawsPiece(o)) {
+        this.mute(o)
         return
       }
-      const mats = Array.isArray(o.material) ? o.material : [o.material]
-      if (!mats.some((x: THREE.Material) => x.visible)) return
-      this.swapped.push({ mesh: o, material: o.material })
-      o.material = kindVariant(m, o)
-    })
+    }
+    if (o.userData.noOutline) {
+      // Off the layers, not hidden: hiding it would have its parent's list of shown children made again twice a
+      // picture (`shownChildren3d`). With children of its own it is hidden, for theirs not to be drawn either.
+      if (o.children.length === 0) this.mute(o)
+      else {
+        o.visible = false
+        this.hidden.push(o)
+      }
+      return
+    }
+    const mats = Array.isArray(o.material) ? o.material : [o.material]
+    if (!mats.some((x: THREE.Material) => x.visible)) return
+    this.swapped.push({ mesh: o, material: o.material })
+    o.material = kindVariant(m, o)
   }
 
   /** mute takes `o` off every layer until `undress`: the mask does not draw it, but still walks its children. */

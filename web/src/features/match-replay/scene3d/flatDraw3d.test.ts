@@ -34,10 +34,12 @@ describe('flatDraw3d', () => {
   })
 
   it('stays off on a three without the patch', () => {
-    const draw = () => {}
-    const renderer = { renderBufferDirect: draw } as unknown as THREE.WebGLRenderer
+    const drawn: unknown[] = []
+    const renderer = { renderBufferDirect: (...a: unknown[]) => { drawn.push(a) } } as unknown as THREE.WebGLRenderer
     expect(installFlatDraw(renderer).patched).toBe(false)
-    expect(renderer.renderBufferDirect).toBe(draw)
+    const mesh = new THREE.Mesh(box(), new THREE.MeshBasicMaterial()), camera = new THREE.Camera(), scene = new THREE.Scene()
+    renderer.renderBufferDirect(camera, scene, mesh.geometry, mesh.material, mesh, null as never)
+    expect(drawn).toEqual([[camera, scene, mesh.geometry, mesh.material, mesh, null]])
   })
 
   it("finds the patch's place in the three we ship", () => {
@@ -50,7 +52,7 @@ describe('flatDraw3d', () => {
   // texture, attribute, buffer and fixed state at each draw must be the same (scripts/draw-bench).
   it('gives the card the same as three at every draw', () => {
     const run = spawnSync(process.execPath, ['--experimental-strip-types', '--no-warnings', path.resolve('scripts/draw-bench.mjs'), '--check'], { encoding: 'utf8', windowsHide: true })
-    expect(run.stdout + run.stderr).toMatch(/hard cases: \d{4} draws, 0 differ/)
+    expect(run.stdout + run.stderr).toMatch(/hard cases: \d{5} draws, 0 differ/)
     expect(run.stdout).toMatch(/failed pictures: 3 threw, 3 left unfinished and dropped, 0 after the next one/)
     expect(run.status).toBe(0)
   }, 90_000)

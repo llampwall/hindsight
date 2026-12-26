@@ -30,7 +30,7 @@
 import * as THREE from 'three'
 
 import { METER_PROBE_NAME } from './highlightMeter3d'
-import { shownOf } from './shownChildren3d'
+import { drawsOf, shownOf } from './shownChildren3d'
 
 /** The layer of the objects drawn after the ambient occlusion (`moveAfterAoObjects` moves them on it). */
 export const AFTER_AO_LAYER = 2
@@ -173,8 +173,14 @@ export function settleAfterAo(o: THREE.Object3D): void {
  *
  * The list is this frame's only (cleared at each walk's start): the pass must render a list the
  * walk built for the same frame it is drawing.
+ *
+ * On the three we ship there is no walk (`collect`): the scene keeps the list of all that draws in it
+ * (`drawsOf`), and every object of the pass is taken from there, not the topmost alone. The pass hands
+ * three that list to draw each object by itself (`drawNext`), the scene's `children` untouched.
  */
 const flatList: THREE.Object3D[] = []
+/** The list holds every object of the pass (`collect`), not the topmost ones for three to walk into. */
+let flatAlone = false
 /** The current frame's collection is unusable (see the list's comment); a render must be full. */
 let flatUnusable = true
 /** Leaves with nothing to draw this frame left out of the flat list by the last walk (`emptyDraw`). */
@@ -219,7 +225,7 @@ export function afterAoCensus(): Record<string, number> {
       const kind = o.name || o.parent?.name || m?.type || 'unnamed'
       out[kind] = (out[kind] ?? 0) + 1
     }
-    for (const c of o.children) if (c.visible) count(c)
+    if (!flatAlone) for (const c of o.children) if (c.visible) count(c)
   }
   for (const o of flatList) count(o)
   out['(skipped: nothing to draw)'] = flatSkipped
@@ -274,6 +280,26 @@ export function afterAoList(): readonly THREE.Object3D[] | null {
   return list
 }
 
+/** Whether each object of `afterAoList` is to be drawn alone (`drawNext`), or with its children. */
+export function afterAoAlone(): boolean {
+  return flatAlone
+}
+
+/** The walk's work over the scene's kept list of what draws: each object settled, the pass's own ones and the lights taken. Returns the moves. */
+function collect(all: readonly Drawable[]): number {
+  let moved = 0
+  for (let i = 0; i < all.length; i++) {
+    const o = all[i]
+    moved += settle(o)
+    const light = (o as { isLight?: boolean }).isLight === true
+    if (!light && (o.layers.mask & (1 << AFTER_AO_LAYER)) === 0) continue
+    if (!light && emptyDraw(o)) flatSkipped++
+    else flatList.push(o)
+  }
+  flatUnusable = false
+  return moved
+}
+
 /**
  * One object and its visible children (see `moveAfterAoObjects`). `collecting`: descend into this
  * branch with the flat list on. Returns the number of `settle`-moves (objects this branch put on
@@ -300,7 +326,7 @@ function visit(o: Drawable, collecting: boolean): number {
   const children = shownOf(o)
   for (let i = 0; i < children.length; i++) {
     const c = children[i]
-    if (c.it3dVisible) {
+    if (c.it3dVisible !== false) {
       const n = visit(c as Drawable, collecting && !collected)
       moved += n
     }
@@ -335,7 +361,9 @@ export function moveAfterAoObjects(scene: THREE.Object3D): void {
   flatUnusable = true
   flatGroupTainted = false
   flatSkipped = 0
-  const moved = scene.visible ? visit(scene as Drawable, true) : 0
+  const all = scene.visible ? drawsOf(scene) : null
+  flatAlone = all !== null
+  const moved = all !== null ? collect(all as readonly Drawable[]) : scene.visible ? visit(scene as Drawable, true) : 0
   const ms = performance.now() - t0
   if (!reported && ms > 1) {
     reported = true

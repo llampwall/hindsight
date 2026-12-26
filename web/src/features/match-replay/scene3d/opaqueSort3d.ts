@@ -43,7 +43,14 @@ export interface OpaqueSortItem {
   groupOrder: number
   renderOrder: number
   z: number
+  /** What the grouped sort asks of the material, noted before a sort (`noteKeys`): its program's key, its place among merged ones, its id. */
+  it3dProgram?: string | number
+  it3dMerged?: number
+  it3dMaterial?: number
 }
+
+/** An opaque sort; `noteKeys` runs over the items before each sort (web/threeInternals.ts calls it), so no comparison looks a program up. */
+export type OpaqueSort = ((a: OpaqueSortItem, b: OpaqueSortItem) => number) & { noteKeys?: (items: readonly OpaqueSortItem[]) => void }
 
 /** The material fields the opaque sorts read. */
 export interface OpaqueSortMaterial {
@@ -83,22 +90,30 @@ export type OpaqueProgramKey = (material: OpaqueSortMaterial) => string | number
  * material's program key, then material.id, z and id. Draws of one program form one contiguous
  * run; inside a run the order is three's own, so the two sorts differ only across programs.
  */
-export function programGroupSort(programKey: OpaqueProgramKey): (a: OpaqueSortItem, b: OpaqueSortItem) => number {
-  return (a, b) => {
+export function programGroupSort(programKey: OpaqueProgramKey): OpaqueSort {
+  let noted = false
+  const note = (item: OpaqueSortItem): void => {
+    const m = item.material
+    item.it3dProgram = programKey(m)
+    item.it3dMerged = mergedOrder(m)
+    item.it3dMaterial = m.id
+  }
+  const sort: OpaqueSort = (a, b) => {
     if (a.groupOrder !== b.groupOrder) return a.groupOrder - b.groupOrder
     if (a.renderOrder !== b.renderOrder) return a.renderOrder - b.renderOrder
-    const ka = programKey(a.material)
-    const kb = programKey(b.material)
+    // A three without our patch (the dev server) never asks for the notes: made at each comparison then.
+    if (!noted) { note(a); note(b) }
+    const ka = a.it3dProgram!, kb = b.it3dProgram!
     if (ka !== kb) return ka < kb ? -1 : 1
-    if (a.material !== b.material) {
-      const ma = mergedOrder(a.material)
-      const mb = mergedOrder(b.material)
-      if (ma !== undefined && mb !== undefined && ma !== mb) return ma - mb
+    if (a.it3dMaterial !== b.it3dMaterial) {
+      const ma = a.it3dMerged, mb = b.it3dMerged
+      return ma !== undefined && mb !== undefined && ma !== mb ? ma - mb : a.it3dMaterial! - b.it3dMaterial!
     }
-    if (a.material.id !== b.material.id) return a.material.id - b.material.id
     if (a.z !== b.z) return a.z - b.z
     return a.id - b.id
   }
+  sort.noteKeys = (items) => { noted = true; for (let i = 0; i < items.length; i++) note(items[i]) }
+  return sort
 }
 
 /**
