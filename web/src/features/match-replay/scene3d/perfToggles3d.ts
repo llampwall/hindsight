@@ -23,6 +23,7 @@ import { readStoredFlag, subscribePreference, subscribeReset } from '../settings
  *  - backFaces: the dark back faces of the map's and layer's structure (`backFaces3d`)
  *  - depthPrepass: the map's merged surfaces draw their depth first, so hidden ones are not shaded (`depthPrepass3d`)
  *  - joinDepth: combine adjacent map depth and back-face batches (off by default)
+ *  - joinDots: draw the corner minimap markers in one ordered call (off by default)
  *  - depthOnce: a map surface whose depth the prepass drew does not write it again (`depthOnce3d`)
  *  - programSort: the opaque draws group by the program three last used for their material (`opaqueSort3d`);
  *    off, three's own painter order, for the program-switch A/B
@@ -128,6 +129,7 @@ export interface PerfToggles {
   backFaces: boolean
   depthPrepass: boolean
   joinDepth: boolean
+  joinDots: boolean
   depthOnce: boolean
   programSort: boolean
   liveUploads: boolean
@@ -187,6 +189,7 @@ export const PERF_TOGGLES_DEFAULT: Readonly<PerfToggles> = Object.freeze({
   backFaces: true,
   depthPrepass: true,
   joinDepth: false,
+  joinDots: false,
   depthOnce: true,
   programSort: true,
   liveUploads: true,
@@ -236,7 +239,7 @@ export const PERF_TOGGLES_DEFAULT: Readonly<PerfToggles> = Object.freeze({
   pixelRatio: null,
 })
 
-const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'joinDepth', 'depthOnce', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'labelsInPicture', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'lampRangeFirst', 'lampFacingFirst', 'lampShadowPacked', 'pyramidBlitGate', 'bakedHwProbe', 'mapCull', 'meterCull', 'hudHold', 'scopeHold', 'scopeLinear', 'drawFamilies', 'flatDraw', 'flatDrawVerify', 'exposureFreeze', 'exposureDiscard', 'shieldSurface', 'poseAhead'] as const
+const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'joinDepth', 'joinDots', 'depthOnce', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'labelsInPicture', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'lampRangeFirst', 'lampFacingFirst', 'lampShadowPacked', 'pyramidBlitGate', 'bakedHwProbe', 'mapCull', 'meterCull', 'hudHold', 'scopeHold', 'scopeLinear', 'drawFamilies', 'flatDraw', 'flatDrawVerify', 'exposureFreeze', 'exposureDiscard', 'shieldSurface', 'poseAhead'] as const
 
 /** The pixel ratios accepted from the console. */
 const RATIO_MIN = 0.25

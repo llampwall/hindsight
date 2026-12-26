@@ -16,6 +16,7 @@ import * as THREE from 'three'
 
 import { compileReady } from './compileReady3d'
 import { cssColor } from './cssColor'
+import { minimapDots } from './minimapDots3d'
 import { SCREEN_UP_HEADING_DEG, minimapAngle, minimapHit, minimapImageOf, minimapPoint, minimapRect, minimapUvRows, type MinimapBounds, type MinimapImage, type MinimapPose, type MinimapRect } from './minimapLogic'
 import type { MarkerPose } from './playerMarkers3d'
 import { DIMMED_MARKER_OPACITY, MARKER_RADIUS_PX, floorOf } from './playerMarkers3d_logic'
@@ -138,6 +139,7 @@ export class TopDownMinimap {
   private readonly quad: THREE.Mesh<THREE.PlaneGeometry, THREE.ShaderMaterial>
   private readonly dots = new Map<string, Dot>()
   private readonly geo = { disc: new THREE.CircleGeometry(1, 20), wedge: wedgeGeometry() }
+  private readonly joined = minimapDots(this.geo.disc, this.geo.wedge)
   private readonly haloMaterial = new THREE.MeshBasicMaterial({ transparent: true, depthTest: false, depthWrite: false })
   /** The frame color, the page's `--air` token, set once. */
   private frameRead = false
@@ -173,7 +175,7 @@ export class TopDownMinimap {
     // `prepare` compile it before any dot exists (a compile walks hidden objects too).
     const template = new THREE.Mesh(this.geo.disc, this.haloMaterial)
     template.visible = false
-    this.overlay.add(template)
+    this.overlay.add(template, this.joined.mesh)
   }
 
   /**
@@ -236,6 +238,7 @@ export class TopDownMinimap {
     this.rect = rect
     this.paint(pose, image, rect.side)
     this.placeDots(d, pose, cutY, rect.side)
+    this.joined.update(this.dots, typeof window !== 'undefined' && window.__it3dPerfToggles?.joinDots === true)
     this.renderOverlay(view, rect)
   }
 
@@ -291,6 +294,7 @@ export class TopDownMinimap {
     this.overview?.material.dispose()
     this.overview = null
     for (const dot of this.dots.values()) dot.material.dispose()
+    this.joined.dispose()
     this.haloMaterial.dispose()
     this.geo.disc.dispose()
     this.geo.wedge.dispose()
