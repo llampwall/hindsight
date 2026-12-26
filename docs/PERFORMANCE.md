@@ -26,7 +26,7 @@ ratio 1, 120 Hz display.
 
 ### Frame rate at the audit moments
 
-Method: `audit.ps1` (fable-fps scratch, `C:\Users\Jordan\.claude\jobs\fcb1b8d9\tmp\audit.ps1`):
+Method: `audit.ps1` (a scratch script in the fable-fps session's own job folder, not kept in the repo):
 open, `warmpass` plus three play-throughs, app raised to AboveNormal, then 15 s of the page's own
 rAF timing at 1x in first person, starting 2 s after play. Moments: busiest fight (most kills,
 blasts and breaks in 15 s) and mid-match.

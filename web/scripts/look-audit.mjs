@@ -13,6 +13,10 @@
  *   node scripts/look-audit.mjs --label <name> [--tours <dir>] [--samples 12]
  *     [--only <comma list of tour names>] [--against <label>]
  *
+ * Without --tours, the tours folder is map_reference/tours under the references root (the folder
+ * `theater.mjs compare` resolves relative reference videos against: tools/compareLib.mjs
+ * readReferencesRoot, $env:IT3D_REFERENCES_ROOT or <data>/logs/references-root.json).
+ *
  * A failure on one map is recorded (its row's exit, its cells dashed) and the next map still
  * runs. Exits 0 when every run succeeded, 1 when any failed.
  */
@@ -21,14 +25,22 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { basename, dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { readReferencesRoot } from '../../tools/compareLib.mjs'
+import { dataRoot } from '../../tools/theater/gaps.mjs'
 import { auditMarkdown, auditRow } from './look-audit-lib.mjs'
 
 const webDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const DEFAULT_TOURS = 'C:\\Users\\Jordan\\Videos\\halo\\map_reference\\tours'
 const log = (msg) => console.log(`[look-audit] ${msg}`)
 
+/** The tours folder when --tours is not given: map_reference/tours under the references root. */
+function defaultTours() {
+  const got = readReferencesRoot({ data: dataRoot({ start: webDir }), readFile: (f) => readFileSync(f, 'utf8') })
+  if (got.missing) throw new Error(`pass --tours <dir>, or set the references root: ${got.missing}`)
+  return join(got.root, 'map_reference', 'tours')
+}
+
 function parseArgs(argv) {
-  const out = { samples: 12, tours: DEFAULT_TOURS, only: [], against: null }
+  const out = { samples: 12, tours: null, only: [], against: null }
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i]
     const v = argv[i + 1]
@@ -40,6 +52,7 @@ function parseArgs(argv) {
     else throw new Error(`unknown argument ${k}`)
   }
   if (!out.label) throw new Error('--label <name> is required (the run\'s folder name)')
+  out.tours ??= defaultTours()
   if (!Number.isInteger(out.samples) || out.samples < 1) throw new Error('--samples takes a whole number of samples per map')
   if (!existsSync(out.tours)) throw new Error(`--tours <dir> does not exist: ${out.tours}`)
   return out
