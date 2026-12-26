@@ -97,7 +97,7 @@ describe('the pre-game quality choice', () => {
     await flush()
     await flush()
 
-    expect(screen.getByTestId('quality-choice').textContent).toContain('not built at High yet')
+    expect(screen.getByTestId('quality-choice').textContent).toContain('Not built at High yet · pick one')
     expect(screen.getByTestId('build-quality-standard').textContent).toBe('Standard')
     expect(screen.getByTestId('build-quality-high').textContent).toContain('Build High')
     expect(document.body.textContent).toContain('Waiting for a texture quality pick')
