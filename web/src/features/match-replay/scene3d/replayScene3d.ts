@@ -4130,7 +4130,8 @@ export class ReplayScene3d implements Replay3DExportSource {
         this.armsPlayerReady = p.xuid
         this.arms?.preparePlayer(p.xuid, this.armory)
       }
-      const rigVisible = firstPerson && !rider && !!s && !!this.action && !!this.arms?.show(this.camera, held?.key ?? null, this.action.firstPersonFrameEvents(p.xuid, s.slot, f, this.fps), held?.recoil ?? null, fx?.equip.camo ?? 0, this.action.magazineInHand(p.xuid, f))
+      // The rig's recoil: the weapon's first-person row where it has one (`firstPersonKick3d`, the zoom read with the sight timing `placeScope` uses), else the family's.
+      const rigVisible = firstPerson && !rider && !!s && !!this.action && !!this.arms?.show(this.camera, held?.key ?? null, this.action.firstPersonFrameEvents(p.xuid, s.slot, f, this.fps), (held ? this.action.firstPersonRecoil(p.xuid, s.slot, f, held.key ? this.scopeTiming(held.key) : null) : null) ?? held?.recoil ?? null, fx?.equip.camo ?? 0, this.action.magazineInHand(p.xuid, f))
       if (firstPerson && p.xuid === this.povXuid) this.arms?.showTranslocator(rigVisible ? fx?.transloc ?? null : null) // the translocator's shell on his own arms
       if (firstPerson && p.xuid === this.povXuid) this.arms?.showHealth(rigVisible ? fx?.health ?? null : null, fx?.teamColor ?? null, fx?.phase ?? 0) // the health pass on his own arms
       if (firstPerson && !rider && p.xuid === this.povXuid) this.translocScreen?.show(fx?.translocScreen ?? null, this.screenSettings.shader) // its screen effect over his own view

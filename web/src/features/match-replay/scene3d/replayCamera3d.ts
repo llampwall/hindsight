@@ -204,8 +204,12 @@ export class ReplayCamera3d {
     const eye = rider
       ? rider.clone().setY(rider.y + EYE_HEIGHT)
       : new THREE.Vector3(x, y - this.state.originAboveFloor + EYE_HEIGHT - s.dropOeil, z)
-    const heading = rider && this.state.povXuid ? this.state.action?.riderHeadingAt(this.state.povXuid, f) ?? s.h : s.h
-    const d = new THREE.Vector3(...aimDirThree(heading, rider ? 0 : s.p))
+    // On foot in first person, the eye looks along the film's own aim at its full rate
+    // (`Tracks3d.viewAim`, linear between the aim samples): the game's per-shot view kick is in
+    // that recorded aim, so nothing adds a kick here. Without a full-rate aim, the track's aim.
+    const own = this.state.mode === 'fp' && !rider && status === 'alive' && this.state.povXuid ? this.state.tracks?.viewAim?.(this.state.povXuid, f) ?? null : null
+    const heading = rider && this.state.povXuid ? this.state.action?.riderHeadingAt(this.state.povXuid, f) ?? s.h : own?.h ?? s.h
+    const d = new THREE.Vector3(...aimDirThree(heading, rider ? 0 : own?.p ?? s.p))
     this.state.camera.position.copy(eye)
     if (this.state.mode === 'tp' || rider) this.springArm(eye, d)
     this.state.camera.lookAt(eye.clone().addScaledVector(d, 10))
