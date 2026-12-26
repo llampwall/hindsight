@@ -104,7 +104,7 @@ export async function buildMaterialsCoat(materials: readonly THREE.Material[], m
 export async function paintMaterials(
   materials: readonly THREE.Material[],
   table: CoatingTable | null,
-  playerPaint: { coating: CoatingFile | null; visor: CoatingSwatch | null },
+  playerPaint: { coating: CoatingFile | null; visor: CoatingSwatch | null; weapon?: boolean },
   lib: Pick<CoatSource, 'swatch' | 'gradients'>,
   note: PaintNote,
 ): Promise<Coat> {
@@ -112,7 +112,7 @@ export async function paintMaterials(
   await Promise.all(
     materials.map(async (mat) => {
       const style = (mat.userData.style as MaterialStyle | undefined) ?? null
-      const paint = table ? paintOf(style, { table, coating: playerPaint.coating, visor: playerPaint.visor }, note) : neutralPaint()
+      const paint = table ? paintOf(style, { table, coating: playerPaint.coating, visor: playerPaint.visor, weapon: playerPaint.weapon }, note) : neutralPaint()
       await Promise.all(gradientsOf(paint).map((g) => lib.swatch(g)))
       const packed = packPaint(paint, (g) => lib.gradients.layer(g), note)
       coat.set(mat, { maps: mat.userData.armorMaps as ArmorMaps, paint: packed, gradients: lib.gradients.uniform })
