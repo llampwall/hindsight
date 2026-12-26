@@ -238,6 +238,7 @@ export const Replay3DView = memo(function Replay3DView({
   // The drawer's "Map effects" switch, read as the match opens (`enableAction`): it decides whether
   // the level effects layer is built for this match; set from the look below on every render.
   const mapEffectsRef = useRef(false)
+  const reflectionsRef = useRef(false)
   const killEffectsRef = useRef(true)
   // The document the scene LOADED with: the first one of this match. A later document of the same
   // match (a growing film rebuilt while it is played) extends the open scene in place
@@ -434,11 +435,9 @@ export const Replay3DView = memo(function Replay3DView({
         if (!alive) return
         // The probe captures inside `attach` draw the map for the first time: its programs are
         // compiled off the main thread first.
-        await timed('map:capture-compile', () => scene.compileForCapture(model.root))
-        if (!alive) return
-        const posedModel = model
         const tracks = buildTracks3d(loadDoc)
-        timedSync('map:attach', () => scene.attach(posedModel, tracks, (xuid) => cssColor(colorRef.current(xuid), NEUTRAL)))
+        await scene.compileAndAttachMap(model, tracks, (xuid) => cssColor(colorRef.current(xuid), NEUTRAL), reflectionsRef.current, abort.signal)
+        if (!alive) return
         // The layers re-read these inputs every frame. During an export the scene's aids choice
         // (`exportAids`, set by the export before its first frame) stands in for the stored aids
         // for the export's duration only; otherwise the inputs pass through unchanged. The same
@@ -773,6 +772,7 @@ export const Replay3DView = memo(function Replay3DView({
   const { look } = useReplay3dLook()
   // The HUD Marker Opacity setting's document token, applied while the view shows (`navpointOpacity`).
   useReplay3dNavpointOpacity()
+  reflectionsRef.current = look.reflections
   mapEffectsRef.current = look.levelEffects ?? false
   killEffectsRef.current = look.killEffects ?? true
   useEffect(() => {

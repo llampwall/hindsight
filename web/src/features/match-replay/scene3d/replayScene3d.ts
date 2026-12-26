@@ -1037,8 +1037,35 @@ export class ReplayScene3d implements Replay3DExportSource {
       },
     })
   }
+  private playPointsOf(tracks: Tracks3d): THREE.Vector3[] {
+    return tracks.players
+      .flatMap((p) => tracks.allPoints(p.xuid))
+      .map((p) => new THREE.Vector3(...toThree(p.x, p.y, p.z)))
+  }
+
+  private probeEyes(points: readonly THREE.Vector3[]): THREE.Vector3[] {
+    return points.map((p) => p.clone().setY(p.y + EYE_HEIGHT))
+  }
+
+  /** Shared by the page and draw thread. Never hold a temporary material change across the await. */
+  async compileAndAttachMap(model: MapModel, tracks: Tracks3d, colorOf: (xuid: string) => THREE.Color, reflections: boolean, signal: AbortSignal): Promise<void> {
+    let points: THREE.Vector3[] | undefined
+    try {
+      if (reflections && currentPerfToggles(this.knobs).oneMapCompile) {
+        points = this.playPointsOf(tracks)
+        const eyes = this.probeEyes(points)
+        timedSync('map:prepare-probes', () => this.lighting.prepareMapProbes(eyes, model))
+      }
+      await timed('map:capture-compile', () => this.compileForCapture(model.root))
+      if (signal.aborted || this.disposed) return
+      timedSync('map:attach', () => this.attach(model, tracks, colorOf, points))
+    } finally {
+      this.lighting.cancelPreparedMap()
+    }
+  }
+
   /** attach poses the map and the players, lights the play area, and captures the environment. */
-  attach(model: MapModel, tracks: Tracks3d, colorOf: (xuid: string) => THREE.Color): void {
+  attach(model: MapModel, tracks: Tracks3d, colorOf: (xuid: string) => THREE.Color, preparedPoints?: THREE.Vector3[]): void {
     this.model = model
     this.tracks = tracks
     this.colorOf = colorOf
@@ -1078,9 +1105,7 @@ export class ReplayScene3d implements Replay3DExportSource {
       this.applyLevelGrade()
     })
     this.lighting.setMapSurfaces(model.surfaces)
-    const playPoints = tracks.players
-      .flatMap((p) => tracks.allPoints(p.xuid))
-      .map((p) => new THREE.Vector3(...toThree(p.x, p.y, p.z)))
+    const playPoints = preparedPoints ?? this.playPointsOf(tracks)
     if (playPoints.length > 0) {
       const playBox = new THREE.Box3().setFromPoints(playPoints).expandByScalar(PLAY_MARGIN)
       playBox.max.y += PLAY_HEADROOM
@@ -1096,7 +1121,7 @@ export class ReplayScene3d implements Replay3DExportSource {
         // A model reused from the session cache keeps its previous match's probe copies until
         // this reset: without it `adoptCopies` would pile new ones on top on every reattach.
         model.glowAnimation.resetCopies()
-        this.lighting.captureProbes(playPoints.map((p) => p.clone().setY(p.y + EYE_HEIGHT)), model.surfaces, model.reflections, model.reflectionPlaces, model.reflectionVolumes, model.deferredReflections, model.forgeReflectionVolumes, model.forgeProbeBake ? model.globalCube : null, model.globalCubeReferenced)
+        this.lighting.captureProbes(this.probeEyes(playPoints), model.surfaces, model.reflections, model.reflectionPlaces, model.reflectionVolumes, model.deferredReflections, model.forgeReflectionVolumes, model.forgeProbeBake ? model.globalCube : null, model.globalCubeReferenced)
         model.glowAnimation.adoptCopies(model.surfaces) // the probes copied shared materials
       })
       this.playTop = playBox.max.y
