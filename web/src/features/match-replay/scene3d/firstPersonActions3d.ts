@@ -4,6 +4,7 @@ import { useAt, type UseShot } from './equipmentUse3d_logic'
 import type { SprintInterval } from './firstPersonEvents3d'
 import { firstAbove } from './recoilShots3d'
 import { reloadPhase, type ReloadClips, type VentClips, type ReloadEpisode } from './firstPersonReload3d'
+import { pickVariant, shotDraw } from './clipVariant3d'
 
 /**
  * WeaponSwitch: the swap of the held weapon at a frame, with the model key of the weapon that
@@ -106,6 +107,13 @@ interface RigClips {
   reload: ReloadClips
   strike: FirstPersonClip | null
   fire: FirstPersonClip | null
+  /**
+   * `fire_1`'s variant chain in chain order (variant 0 first, `fire` itself) and the stored weight
+   * of each (the index's `actions[].weight`), which each shot picks among (`fireClipOf`). Null when
+   * the rig has one fire clip, or its index carries no weights (an older library): then every shot
+   * plays `fire`, as before.
+   */
+  fireVariants: { clips: readonly FirstPersonClip[]; weights: readonly number[] } | null
   grenade: FirstPersonClip | null
   switchReady: FirstPersonClip | null
   putAway: FirstPersonClip | null
@@ -206,10 +214,43 @@ function clipsForRig(rig: FirstPersonRig) {
       landHard: clipOfRig(rig, 'land_hard'), climb: clipOfRig(rig, 'clamber'),
       slideEnter: clipOfRig(rig, 'slide_enter'), slideLoop: clipOfRig(rig, 'slide_loop'), slideExit: clipOfRig(rig, 'slide_exit'),
       throwWeapon: clipOfRig(rig, 'throw_weapon'),
-      moving: [0, 1, 2].map((v) => clipOfRig(rig, 'moving', v)) }
+      moving: [0, 1, 2].map((v) => clipOfRig(rig, 'moving', v)),
+      fireVariants: variantChain(rig, 'fire_1') }
     clipsByRig.set(rig, clips)
   }
   return clips
+}
+
+/**
+ * variantChain: the variants of `action` on the rig in chain order (variant 0, 1, ...) with their
+ * stored weights; null when the rig has fewer than two, a variant has no clip, or any lacks its
+ * weight (an older library). Every clip named here is already on the rig's mixer from its load
+ * (each rig clip gets an action, `firstPersonArms3d`), so a pick creates nothing at a shot.
+ */
+function variantChain(rig: FirstPersonRig, action: string): { clips: FirstPersonClip[]; weights: number[] } | null {
+  const entries = rig.actions.filter((a) => a.action === action).sort((a, b) => a.variant - b.variant)
+  if (entries.length < 2) return null
+  const clips: FirstPersonClip[] = []
+  const weights: number[] = []
+  for (let k = 0; k < entries.length; k++) {
+    const entry = entries[k]
+    const clip = rig.clips.find((c) => c.name === entry.clip)
+    if (entry.variant !== k || !clip || typeof entry.weight !== 'number' || !Number.isFinite(entry.weight)) return null
+    clips.push(clip)
+    weights.push(entry.weight)
+  }
+  return { clips, weights }
+}
+
+/**
+ * fireClipOf: the fire clip the shot fired at film frame `shot` plays: the variant the game's
+ * weighted pick (`pickVariant`) gives for the shot's fixed draw (`shotDraw`), so the same shot
+ * plays the same variant on every play and seek; `fire` when the rig has no weighted chain.
+ */
+function fireClipOf(clips: RigClips, shot: number): FirstPersonClip | null {
+  const chain = clips.fireVariants
+  if (!chain || !Number.isFinite(shot)) return clips.fire
+  return chain.clips[pickVariant(chain.weights, shotDraw(shot))] ?? clips.fire
 }
 
 /** The index of the first weapon change past `v` (the list is sorted by frame). */
@@ -648,7 +689,8 @@ export function firstPersonPose(rig: FirstPersonRig, e: FirstPersonFrameEvents, 
     const enterWeight = pose.base === strikeClip ? 1 : pose.baseTime / 0.1
     pose.baseWeight = Math.min(1, enterWeight, (pose.base.durationSeconds - pose.baseTime) / 0.1)
   }
-  const fireClip = clips.fire
+  // Each shot plays the fire variant the game's weighted pick gives it (`fireClipOf`).
+  const fireClip = fireClipOf(clips, shot)
   // A melee strike given after the last shot cuts its animation: it would hide the strike.
   const fireCut = pose.base === strikeClip && strikeClip !== null && strike >= shot
   if (fireClip && fireTime < fireClip.durationSeconds && !fireCut) {

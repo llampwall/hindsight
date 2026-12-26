@@ -33,7 +33,12 @@ export interface FirstPersonRig {
   bytes: number
   idleWeapon?: { position: [number, number, number]; forward: [number, number, number] }
   clips: FirstPersonClip[]
-  actions: { action: string; variant: number; clip: string }[]
+  /**
+   * `weight`: the variant's stored weight (schema 23: animation graph clip record +0x14, a running
+   * total over the action's variant chain; absent in an older library), read by the variant pick
+   * (`clipVariant3d.pickVariant`).
+   */
+  actions: { action: string; variant: number; clip: string; weight?: number }[]
   missingActions: unknown[]
 }
 

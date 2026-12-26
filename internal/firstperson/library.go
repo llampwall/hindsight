@@ -399,7 +399,7 @@ func rigIndex(r *himap.RigPremierePersonne, file string) Rig {
 		})
 	}
 	for _, ac := range r.Actions {
-		out.Actions = append(out.Actions, Action{Action: ac.Action, Variant: ac.Variante, Clip: ac.Clip})
+		out.Actions = append(out.Actions, Action{Action: ac.Action, Variant: ac.Variante, Clip: ac.Clip, Weight: ac.Poids})
 	}
 	return out
 }

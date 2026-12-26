@@ -82,6 +82,7 @@ import {
 } from './shieldMix'
 import { SHIELD_SOUND_STEMS } from './shieldSound'
 import type { EnginePlan } from './vehicleEngineSound'
+import { planLoopSegments, projectileLoopSources, type ProjectileLoopTrack } from './projectileLoopMix'
 import { staticAssetURL } from '@/lib/staticAssets'
 
 /**
@@ -197,6 +198,12 @@ export interface MixOptions {
    * SOUND EFFECTS (family `sfx`) and do not count in the voice ceiling, as in live.
    */
   engines?: readonly EnginePlan[]
+  /**
+   * THE PROJECTILES' FLIGHT LOOPS (`projectileLoops.ts`, the page's voices): placed by
+   * `projectileLoopMix.ts` for the clip's listener (`listenerAt`), stepped as the engines are. A
+   * 2D export has no listener and plays none, as the page in 2D. SOUND EFFECTS, out of the voice ceiling.
+   */
+  projectileLoops?: ProjectileLoopTrack
   /**
    * THE SHIELD of the followed player (`followedShieldReader`, a first-person export only: the
    * bar's alarms are his own, the page plays them for whoever is followed). Its loops and
@@ -529,17 +536,21 @@ export async function mixReplayAudio(
   if (typeof OfflineAudioContext !== 'function') return null
   const planned = planAudioMix(timeline, bounds, options)
   const enginePlans = options.engines ?? []
+  // THE FLIGHT LOOPS: the page's voices bounded to the range, stepped for the clip's listener; each
+  // cut at the range's end, so none overflows into the tail. Only for a listener (a 3D export), as
+  // live, and planned before decoding: a clip decodes only the takes its own flights play.
+  const loopSegs = options.listenerAt && options.projectileLoops ? planLoopSegments(options.projectileLoops, bounds, options.listenerAt) : []
   // "Nothing to mix" counts the ENGINES and the SHIELD: a match without an event but with a
   // vehicle occupied in the range, or a followed Spartan with a low bar, has well a sound
   // track to render.
-  if (planned.length === 0 && enginePlans.length === 0 && !options.shield && !options.ambience) return null
+  if (planned.length === 0 && enginePlans.length === 0 && loopSegs.length === 0 && !options.shield && !options.ambience) return null
   const durationMs = bounds.endMs - bounds.startMs
   // A THROWAWAY CONTEXT FOR THE SOLE DECODING: `decodeAudioData` needs a context, but
   // not the one that will render the mixing — whose length depends precisely on the decoded durations.
   const probe = new OfflineAudioContext(MIX_CHANNELS, 1, MIX_SAMPLE_RATE)
   const buffers = await decodeMixSources(
     // The shield's files too: unloaded, every shield segment reads as "file absent" and skips.
-    [...planned.map((s) => s.stem), ...engineStemsNeeded(enginePlans), ...(options.shield ? SHIELD_SOUND_STEMS : [])],
+    [...planned.map((s) => s.stem), ...engineStemsNeeded(enginePlans), ...new Set(loopSegs.map((s) => s.stem)), ...(options.shield ? SHIELD_SOUND_STEMS : [])],
     // A layer voice's key is already its take's URL (`eventVoices.ts`); a stem goes through `urlOf`.
     (key) => (isLayerUrl(key) ? key : options.urlOf(key)),
     probe,
@@ -564,7 +575,14 @@ export async function mixReplayAudio(
   const engineSegments = enginePlans.flatMap((p) => planEngineSegments(p, bounds, durOf))
   // THE SHIELD SEGMENTS: the followed Spartan's bar, first person only, out of the voice ceiling.
   const shieldSegments = options.shield ? planShieldSegments(options.shield, bounds, durOf) : []
-  if (kept.length === 0 && engineSegments.length === 0 && shieldSegments.length === 0 && ambience.length === 0) return null
+  // THE FLIGHT LOOP SOURCES, from the plan made before decoding.
+  const gameAudio = options.gameAudio
+  const loops = projectileLoopSources(
+    loopSegs,
+    (stem) => buffers.get(stem),
+    gameAudio ? (bus) => chainGainBelowMaster(gameAudio.buses, bus, gameAudio.settings) : undefined,
+  )
+  if (kept.length === 0 && engineSegments.length === 0 && shieldSegments.length === 0 && ambience.length === 0 && loops.length === 0) return null
   // THE DURATION IS THAT OF THE COMPLETE MIXING FOR ALL TRACKS: tracks of different
   // lengths would offset in playback in a montage. The tail takes the longest of the
   // worlds — the last enveloped event, an engine `exit` engraved, or a shield one-shot
@@ -576,7 +594,7 @@ export async function mixReplayAudio(
   )
   const total = durationMs + (options.trimToBounds ? 0 : tail * 1000)
   const level = { volume: options.volume, distancePercent: options.distancePercent ?? 0, ...(options.gameAudio ? { masters: gameMasters(options.gameAudio.buses, options.gameAudio.settings) } : {}) }
-  return renderTracks(trackJobs(kept, engineSegments, shieldSegments, ambience, reverb), (job, hooks) => renderAudioMix(job, buffers, total, level, hooks), options.hooks)
+  return renderTracks(trackJobs(kept, engineSegments, shieldSegments, ambience, reverb, loops), (job, hooks) => renderAudioMix(job, buffers, total, level, hooks), options.hooks)
 }
 
 /**
@@ -649,11 +667,12 @@ function trackJobs(
   shields: readonly ShieldSegment[],
   ambience: readonly MixSource[] = [],
   reverb?: MixReverb,
+  loops: readonly MixSource[] = [],
 ): TrackJob[] {
   // Every track carries the zone reverb: each convolves its own sounds' sends, so the families sum
   // back to the complete mixing (a track without a sending voice wires no convolver).
   const rv = reverb ? { reverb } : {}
-  const jobs: TrackJob[] = [{ family: null, sounds: kept, engines, shields, ambience, ...rv }]
+  const jobs: TrackJob[] = [{ family: null, sounds: kept, engines, shields, ambience, loops, ...rv }]
   for (const family of FAMILY_ORDER) {
     const sounds = kept.filter((s) => s.family === family)
     // The engines, the shield and the ambience are SOUND EFFECTS: they come out in the `sfx`
@@ -662,8 +681,9 @@ function trackJobs(
     const familyEngines = sfx ? engines : []
     const familyShields = sfx ? shields : []
     const familyAmbience = sfx ? ambience : []
-    if (sounds.length > 0 || familyEngines.length > 0 || familyShields.length > 0 || familyAmbience.length > 0) {
-      jobs.push({ family, sounds, engines: familyEngines, shields: familyShields, ambience: familyAmbience, ...rv })
+    const familyLoops = sfx ? loops : []
+    if (sounds.length > 0 || familyEngines.length > 0 || familyShields.length > 0 || familyAmbience.length > 0 || familyLoops.length > 0) {
+      jobs.push({ family, sounds, engines: familyEngines, shields: familyShields, ambience: familyAmbience, loops: familyLoops, ...rv })
     }
   }
   return jobs

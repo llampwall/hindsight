@@ -37,14 +37,17 @@ export function recoilPivot(idleWeapon: { position: readonly [number, number, nu
 /**
  * applyRigRecoil recomposes rig root `root` from rest: offset `recoil` (null or zero: rest),
  * `back` and `pitch` multiplied by `FP_RECOIL_GAIN`, rotated around `pivot` (rig frame) then
- * pulled back along forward: x' = R (x - p) + p - back X.
+ * pulled back along forward: x' = R (x - p) + p - back X. A `rig` offset (a weapon's own
+ * first-person step, `firstPersonKick3d`) goes on as is, without the gain.
  */
 export function applyRigRecoil(root: THREE.Object3D, recoil: Recoil | null, pivot: THREE.Vector3): void {
   root.position.set(0, 0, 0)
   root.quaternion.identity()
   if (!recoilActive(recoil)) return
-  SCRATCH_RECOIL.back = recoil.back * FP_RECOIL_GAIN
-  SCRATCH_RECOIL.pitch = recoil.pitch * FP_RECOIL_GAIN
+  // A weapon's own first-person step (`firstPersonKick3d`, `rig`) is already in world units: no gain.
+  const gain = recoil.rig ? 1 : FP_RECOIL_GAIN
+  SCRATCH_RECOIL.back = recoil.back * gain
+  SCRATCH_RECOIL.pitch = recoil.pitch * gain
   SCRATCH_RECOIL.yaw = recoil.yaw
   SCRATCH_RECOIL.roll = recoil.roll
   const rotation = recoilRotation(SCRATCH_RECOIL, SCRATCH_ROTATION)
