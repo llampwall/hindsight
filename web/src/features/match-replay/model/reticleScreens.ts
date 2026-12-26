@@ -255,7 +255,8 @@ let pending: Promise<void> | null = null
  * frames), 20 a template's later instances as their own elements (ids "<screen>:<local>/<n>": the
  * Stalker's four chevrons; 11 on its own branch), 21 frame 0 of a multi-image bitmap read from its own
  * resource (the MA40's contour and the Thruster were another frame's bytes), 22 each weapon's
- * charging time (`WeaponReticle.chargeSeconds`; 11 on the weapon charge branch) with everything of 21.
+ * charging time (`WeaponReticle.chargeSeconds`; 11 on the weapon charge branch) with everything of 21,
+ * 23 each magazine-less weapon's `noMagazine`.
  */
 export const RETICLE_SCREENS_VERSION = 23
 /** How often an older file is fetched again while the HUD set rebuilds, and for how long at most. */

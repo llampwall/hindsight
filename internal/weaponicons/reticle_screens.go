@@ -367,8 +367,13 @@ func buildReticleScreens(ctx context.Context, ix *tagIndex, out string) (written
 			}
 		}
 		h.Spec = own
-		if n, err := ReadMagazineSize(raw); err == nil && n > 0 {
-			h.Magazine = n
+		if n, err := ReadMagazineSize(raw); err == nil {
+			// Format 23: a tag read with no magazines entry is written as NoMagazine.
+			if n > 0 {
+				h.Magazine = n
+			} else {
+				h.NoMagazine = true
+			}
 		}
 		if triggers, err := library.ReadWeaponChargingEffects(fam.ID, raw); err == nil {
 			h.ChargeSeconds = chargeSecondsOf(triggers)
@@ -518,7 +523,7 @@ func buildReticleScreens(ctx context.Context, ix *tagIndex, out string) (written
 // whose layout record came from another solver
 // revision (himap.CuiLayoutSolverRevision), is rebuilt once. The viewer's RETICLE_SCREENS_VERSION
 // (web reticleScreens.ts) must equal it: a page that receives an older file fetches it again until
-// the rebuilt one arrives. 23 (LOCAL fix/hud-last-round) writes NoMagazine for a weapon whose tag has
+// the rebuilt one arrives. 23 writes NoMagazine for a weapon whose tag has
 // no magazine entry, so "no magazine" and "not read" differ.
 const ReticleScreensVersion = 23
 
