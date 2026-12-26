@@ -40,11 +40,67 @@ func TestMatchesListCacheOnDisk(t *testing.T) {
 	if e := restarted.entry(root, "abc", matchlistAccount{}, 1001); e == nil || e.PlaylistName != "" {
 		t.Fatalf("a new key kept the cached fields: %+v", e)
 	}
-	// An account change on an entry read back from disk (no payload kept) derives it again
-	// rather than answering another account's outcome.
+	// Another account on an entry read back from disk gets its own outcome, out of what was kept
+	// of the payload: the match's files (emptied above) are not read again.
 	restarted2 := newMatchlistCacheAt(path)
-	if e := restarted2.entry(root, "abc", matchlistAccount{Name: "SomeoneElse"}, 1000); e == nil || e.accountName != "SomeoneElse" {
+	e := restarted2.entry(root, "abc", matchlistAccount{XUID: "1"}, 1000)
+	if e == nil || e.accountWant != "1" || e.PlaylistName != "Firefight: Slayer" {
 		t.Fatalf("account change: %+v", e)
+	}
+	if got := textValue(e.AccountRow["outcome"]); got != "win" {
+		t.Fatalf("outcome of the new account = %q, want win", got)
+	}
+}
+
+// TestMatchlistOlderCacheAccountChange — an entry from a cache written before the outcomes were
+// kept is derived again when the account changes, never answered without its outcome.
+func TestMatchlistOlderCacheAccountChange(t *testing.T) {
+	root := newFakeStore(t)
+	writeListMatchFiles(t, root, "abc", store.Match{MatchID: "abc", MapName: "Test Map", MapModule: "moda"})
+	c := newMatchlistCache()
+	c.data["abc"], c.files["abc"] = matchlistEntry{PlaylistName: "Old"}, 1000
+	if e, known := c.cached("abc", matchlistAccount{}, 1000); !known || e.PlaylistName != "Old" {
+		t.Fatalf("same account: known=%v %+v", known, e)
+	}
+	e := c.entry(root, "abc", matchlistAccount{XUID: "1"}, 1000)
+	if e == nil || e.PlaylistName != "Firefight: Slayer" || textValue(e.AccountRow["outcome"]) != "win" {
+		t.Fatalf("another account on an older entry: %+v", e)
+	}
+}
+
+// TestMatchlistNoContextLookedAtOnce — a match without context data is looked at once per folder
+// time, also after a restart: with thousands of such folders every start would read them again.
+func TestMatchlistNoContextLookedAtOnce(t *testing.T) {
+	root := newFakeStore(t)
+	path := filepath.Join(root.Dir(), "cache", "matchlist.json")
+	c := newMatchlistCacheAt(path)
+	if e := c.entry(root, "abc", matchlistAccount{}, 1000); e != nil {
+		t.Fatalf("no context data, yet: %+v", e)
+	}
+	c.save([]store.Match{{MatchID: "abc"}})
+	restarted := newMatchlistCacheAt(path)
+	if e, known := restarted.cached("abc", matchlistAccount{XUID: "1"}, 1000); !known || e != nil {
+		t.Fatalf("after a restart: known=%v %+v", known, e)
+	}
+	if _, known := restarted.cached("abc", matchlistAccount{}, 1001); known {
+		t.Fatal("a folder written to since is not looked at again")
+	}
+}
+
+// TestMatchlistReadErrorAskedAgain — a file that cannot be read (here a folder stands in its
+// place) says nothing about the match: it is asked again, not kept as a match without context
+// data. A drive unplugged during the first reading would otherwise cost every match its details.
+func TestMatchlistReadErrorAskedAgain(t *testing.T) {
+	root := newFakeStore(t)
+	if err := os.Mkdir(filepath.Join(root.MatchesDir(), "abc", "stats-full.json"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c := newMatchlistCache()
+	if e := c.entry(root, "abc", matchlistAccount{}, 1000); e != nil {
+		t.Fatalf("unreadable, yet: %+v", e)
+	}
+	if e, known := c.cached("abc", matchlistAccount{}, 1000); known {
+		t.Fatalf("a read error was kept as an answer: %+v", e)
 	}
 }
 

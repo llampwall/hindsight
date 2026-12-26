@@ -470,6 +470,7 @@ func (h serverHandlers) buildMux() *http.ServeMux {
 	mux.HandleFunc("GET /api/coatings/setup/state", h.handleCoatingsSetupState)
 	mux.HandleFunc("POST /api/coatings/setup", h.handleCoatingsSetup)
 	mux.HandleFunc("GET /api/matches", h.handleMatches)
+	mux.HandleFunc("GET /api/matches/details", h.handleMatchDetails)
 	mux.HandleFunc("GET /api/find", h.handleFind)
 	mux.HandleFunc("GET /api/match-store", h.handleMatchStore)
 	mux.HandleFunc("POST /api/match-store/retry", h.handleMatchStoreRetry)

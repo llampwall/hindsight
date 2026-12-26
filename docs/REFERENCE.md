@@ -276,7 +276,7 @@ play.
 
 Routes (all under `/api` unless noted; state-changing routes accept loopback origins only):
 
-- `GET /api/health` (ok, version, commit, viewer; a second launch opens its UI on a running copy only when the commits match, else it names both builds and exits) and `GET /api/matches` (summaries, newest first).
+- `GET /api/health` (ok, version, commit, viewer; a second launch opens its UI on a running copy only when the commits match, else it names both builds and exits) and `GET /api/matches` (summaries, newest first). The list never waits for the matches' own files when more than 64 of them are unread: one background pass reads them, rows show without their details until it gets there, and `GET /api/matches/details` says how far it is (`running`, `done`, `total`).
 - `GET /api/matches/{id}/replay` (the built replay document, gzip as stored or decompressed)
   and `GET /api/matches/{id}/context` (header, scoreboard, regulation, kill and medal events,
   media; `?xuid=` for one player's perspective).

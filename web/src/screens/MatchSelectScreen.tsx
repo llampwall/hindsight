@@ -18,7 +18,8 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type Keyboard
 
 import { fetchSaved, saveMatch, unsaveMatch, type SavedMatch } from '../lib/api/saved'
 import { fetchMatches, type IndexingProgress, type MatchSummary, type MeshQuality, type MapBuildState, type RemoteScore } from '../lib/api/standalone'
-import { indexingFraction, indexingLabel } from './matchIndexModel'
+import { detailsLabel, indexingFraction, indexingLabel } from './matchIndexModel'
+import { useMatchDetails } from './useMatchDetails'
 import { ProgressLine } from './ProgressLine'
 import { useTextureQuality } from '../features/match-replay/settings/useTextureQuality'
 import { buildMap, cancelMap, fetchFilm } from './mapBuilds'
@@ -210,6 +211,14 @@ export function MatchSelectScreen() {
     loadMatches(controller.signal)
     return () => controller.abort()
   }, [loadMatches])
+
+  // A large store copied in or moved is listed at once; its modes and scores come in while the
+  // server reads the match folders.
+  const details = useMatchDetails(matches.phase === 'ready', () => {
+    fetchMatches()
+      .then((list) => setMatches((now) => (now.phase === 'ready' ? { phase: 'ready', matches: list } : now)))
+      .catch(() => {}) // the last list stays on screen
+  })
 
   const auth = useAuthState()
   const authPhase = auth.phase
@@ -733,6 +742,7 @@ export function MatchSelectScreen() {
                 </button>
               </div>
             ) : null}
+            {details ? <ProgressLine label={detailsLabel(details)} fraction={indexingFraction(details)} /> : null}
           </div>
 
           <div className="bc-list-body">

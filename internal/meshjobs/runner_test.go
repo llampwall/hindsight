@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -340,6 +341,37 @@ func TestRunnerAbsentAndReady(t *testing.T) {
 	f.mu.Unlock()
 	if n != 0 {
 		t.Fatalf("prebuilt builds = %d, want 0 (already on disk)", n)
+	}
+}
+
+// TestRunnerUnderway — the runner answers for a module it is building or has queued without
+// looking at any file, and says so when it holds no state of its own for one.
+func TestRunnerUnderway(t *testing.T) {
+	f := newFakeStore(t)
+	f.delay = 300 * time.Millisecond
+	var looked atomic.Int32
+	r, err := New(f.build, "", func(module string) bool { looked.Add(1); return f.ready(module) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.SetDest(f.path)
+	r.Start()
+	defer r.Stop(2 * time.Second)
+	r.Enqueue("one")
+	waitBuilding(t, r, "one")
+	r.Enqueue("two")
+	before := looked.Load()
+	if s, ok := r.Underway("one"); !ok || s.State != StateBuilding {
+		t.Fatalf("one: %v %s, want building", ok, s.State)
+	}
+	if s, ok := r.Underway("two"); !ok || s.State != StateQueued || s.QueuePosition != 1 {
+		t.Fatalf("two: %v %s at %d, want queued at 1", ok, s.State, s.QueuePosition)
+	}
+	if s, ok := r.Underway("ghost"); ok {
+		t.Fatalf("ghost: %s, want no state", s.State)
+	}
+	if n := looked.Load(); n != before {
+		t.Fatalf("asking looked at %d files, want none", n-before)
 	}
 }
 

@@ -650,31 +650,22 @@ func (r *Runner) Activity() (*Snapshot, []string) {
 	return &s, queued
 }
 
-// snapshotLocked is Snapshot with the lock already held. It re-derives ready from the
-// store first, so a file built out-of-band reports ready; a file present in an older
-// build format reports StateOutdated (the ready check covers the format, so ready is
+// Underway is the state the runner itself holds for module: building, queued, cancelled or
+// failed. It looks at no file, so it can be asked for every stored match; false when the runner
+// holds no such state (the module is then ready, outdated or absent, which Snapshot tells).
+func (r *Runner) Underway(module string) (Snapshot, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.underwayLocked(module)
+}
+
+// snapshotLocked is Snapshot with the lock already held: the runner's own state when it holds
+// one, else what the store has. A file built out-of-band reports ready; a file present in an
+// older build format reports StateOutdated (the ready check covers the format, so ready is
 // false here).
 func (r *Runner) snapshotLocked(module string) Snapshot {
-	// A build of this module in progress (or queued) wins: while it runs the old file is still
-	// on disk, so the outdated check would otherwise mask the building/queued state.
-	if r.active == module {
-		st := r.started[module]
-		elapsed := int64(0)
-		if !st.IsZero() {
-			elapsed = time.Since(st).Milliseconds()
-		}
-		p := r.progress[module]
-		return Snapshot{State: StateBuilding, ModuleKey: module, StartedAt: st, ElapsedMs: elapsed,
-			Progress: p.frac, Stage: p.stage}
-	}
-	if pos, ok := r.queuePosition(module); ok {
-		return Snapshot{State: StateQueued, ModuleKey: module, QueuePosition: pos}
-	}
-	if r.cancelled[module] {
-		return Snapshot{State: StateCancelled, ModuleKey: module}
-	}
-	if errText, ok := r.failed[module]; ok {
-		return Snapshot{State: StateFailed, ModuleKey: module, Error: errText}
+	if s, ok := r.underwayLocked(module); ok {
+		return s
 	}
 	if r.outdated != nil && r.outdated(module) {
 		return Snapshot{State: StateOutdated, ModuleKey: module}
@@ -692,10 +683,33 @@ func (r *Runner) snapshotLocked(module string) Snapshot {
 		}
 		return s
 	}
-	if errText, ok := r.failed[module]; ok {
-		return Snapshot{State: StateFailed, ModuleKey: module, Error: errText}
-	}
 	return Snapshot{State: StateAbsent, ModuleKey: module}
+}
+
+// underwayLocked is Underway with the lock already held.
+func (r *Runner) underwayLocked(module string) (Snapshot, bool) {
+	// A build of this module in progress (or queued) wins: while it runs the old file is still
+	// on disk, so the outdated check would otherwise mask the building/queued state.
+	if r.active == module {
+		st := r.started[module]
+		elapsed := int64(0)
+		if !st.IsZero() {
+			elapsed = time.Since(st).Milliseconds()
+		}
+		p := r.progress[module]
+		return Snapshot{State: StateBuilding, ModuleKey: module, StartedAt: st, ElapsedMs: elapsed,
+			Progress: p.frac, Stage: p.stage}, true
+	}
+	if pos, ok := r.queuePosition(module); ok {
+		return Snapshot{State: StateQueued, ModuleKey: module, QueuePosition: pos}, true
+	}
+	if r.cancelled[module] {
+		return Snapshot{State: StateCancelled, ModuleKey: module}, true
+	}
+	if errText, ok := r.failed[module]; ok {
+		return Snapshot{State: StateFailed, ModuleKey: module, Error: errText}, true
+	}
+	return Snapshot{}, false
 }
 
 // queuePosition is module's 1-based position in the queue, and whether it is queued.

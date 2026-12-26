@@ -9,11 +9,14 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
 
 	"github.com/llampwall/infinite-theater-3d/internal/build"
@@ -76,13 +79,17 @@ func (h serverHandlers) mapBuildStates(rows []listSummary) {
 			state := mapBuildState{State: "missing-or-stale"}
 			if key := meshKeyOf(row.Match); key != "" {
 				parts := []meshjobs.Snapshot{snapshot(meshjobs.JobKey(key, q))}
-				if hasMatchMvar(h.root, row.MatchID) {
-					parts = append(parts, snapshot(variantJobKey(row.MatchID, q)))
-				}
 				state.State = "ready"
 				// The match's own variant layer counts only while it is queued, building or failed:
 				// not built yet, it does not hold the row back, since opening the match builds it
-				// first (seconds) and the shared map is what takes the time.
+				// first (seconds) and the shared map is what takes the time. The runner knows those
+				// three without a look at the match's folder, so a list of thousands of matches does
+				// not visit every one of theirs on each request.
+				if h.jobs != nil {
+					if s, ok := h.jobs.Underway(variantJobKey(row.MatchID, q)); ok {
+						parts = append(parts, s)
+					}
+				}
 				for i, part := range parts {
 					switch part.State {
 					case meshjobs.StateBuilding:
@@ -150,12 +157,62 @@ type matchlistEntry struct {
 	RoundsAvailable bool
 	Players         []build.StatsPlayer
 	AccountInMatch  bool
+	Result          *matchlistResult // the payload's outcomes and rounds, for another account (nil: an older cache's entry)
 	accountName     string
-	payload         map[string]any // the raw API payload, kept for per-account re-runs
-	accountWant     string         // the signed-in xuid the entry was made for ("" when unknown)
-	accountXUID     string         // the xuid the account resolved to in this match
-	declaredMode    string         // the declared mode (build.StoredDeclaration): the rounds rule
-	AccountRow      contextJSON    // the score and outcome row for that xuid
+	accountWant     string      // the signed-in xuid the entry was made for ("" when unknown)
+	accountXUID     string      // the xuid the account resolved to in this match
+	declaredMode    string      // the declared mode (build.StoredDeclaration): the rounds rule
+	AccountRow      contextJSON // the score and outcome row for that xuid
+}
+
+// matchlistResult is all that an account's score and outcome (contextScore, contextOutcome) read
+// of the raw API payload. It is kept with the entry, so another account signing in reads no file
+// again: with thousands of matches on a hard drive that was the whole first list once more.
+type matchlistResult struct {
+	Outcomes map[string]int `json:"outcomes,omitempty"` // the outcome code by the payload's PlayerId
+	Rounds   map[int][3]int `json:"rounds,omitempty"`   // won, lost and tied by TeamId
+}
+
+// matchlistResultOf takes the result out of a raw payload.
+func matchlistResultOf(payload map[string]any) *matchlistResult {
+	r := &matchlistResult{Outcomes: map[string]int{}, Rounds: map[int][3]int{}}
+	for _, v := range array(payload["Players"]) {
+		p := object(v)
+		if code, ok := p["Outcome"].(float64); ok {
+			r.Outcomes[textValue(p["PlayerId"])] = int(code)
+		}
+	}
+	for _, v := range array(payload["Teams"]) {
+		team := object(v)
+		core := object(object(team["Stats"])["CoreStats"])
+		id, ok := team["TeamId"].(float64)
+		if !ok || core == nil {
+			continue
+		}
+		won, _ := core["RoundsWon"].(float64)
+		lost, _ := core["RoundsLost"].(float64)
+		tied, _ := core["RoundsTied"].(float64)
+		r.Rounds[int(id)] = [3]int{int(won), int(lost), int(tied)}
+	}
+	return r
+}
+
+// payload gives the result back in the payload's own shape, for the context route's code.
+func (r *matchlistResult) payload() map[string]any {
+	if r == nil {
+		return map[string]any{}
+	}
+	players := make([]any, 0, len(r.Outcomes))
+	for id, code := range r.Outcomes {
+		players = append(players, map[string]any{"PlayerId": id, "Outcome": float64(code)})
+	}
+	teams := make([]any, 0, len(r.Rounds))
+	for id, n := range r.Rounds {
+		teams = append(teams, map[string]any{"TeamId": float64(id), "Stats": map[string]any{"CoreStats": map[string]any{
+			"RoundsWon": float64(n[0]), "RoundsLost": float64(n[1]), "RoundsTied": float64(n[2]),
+		}}})
+	}
+	return map[string]any{"Players": players, "Teams": teams}
 }
 
 // matchlistCache is the per-match list enrichment, keyed by match id and re-derived only
@@ -172,13 +229,18 @@ type matchlistCache struct {
 	mu    sync.Mutex
 	files map[string]int64 // the invalidation key the entry was made at
 	data  map[string]matchlistEntry
-	path  string // the on-disk copy ("" keeps the cache in memory only)
-	read  bool   // the on-disk copy was read
-	dirty bool   // an entry changed since the on-disk copy was written
+	none  map[string]int64 // matches with no context data, at the key they were looked at
+	path  string           // the on-disk copy ("" keeps the cache in memory only)
+	read  bool             // the on-disk copy was read
+	dirty bool             // an entry changed since the on-disk copy was written
+
+	fillMu  sync.Mutex
+	filling store.IndexProgress // the background pass (fill)
+	pass    map[string]bool     // the matches it reads
 }
 
 func newMatchlistCache() *matchlistCache {
-	return &matchlistCache{files: map[string]int64{}, data: map[string]matchlistEntry{}}
+	return &matchlistCache{files: map[string]int64{}, data: map[string]matchlistEntry{}, none: map[string]int64{}}
 }
 
 // newMatchlistCacheAt is a cache kept on disk at path as well.
@@ -189,8 +251,7 @@ func newMatchlistCacheAt(path string) *matchlistCache {
 }
 
 // matchlistDisk is one entry on disk: the derived fields for the account they were made for,
-// at the key they were made at. The raw payload is not kept: an entry read back is re-derived
-// when the signed-in account changes.
+// at the key they were made at.
 type matchlistDisk struct {
 	Key          int64          `json:"key"`
 	Account      string         `json:"account"`
@@ -216,6 +277,7 @@ func (c *matchlistCache) load() {
 	var doc struct {
 		Version int                      `json:"version"`
 		Entries map[string]matchlistDisk `json:"entries"`
+		None    map[string]int64         `json:"none"`
 	}
 	if json.Unmarshal(raw, &doc) != nil || doc.Version != matchlistCacheVersion {
 		return // unreadable or another format: every entry is derived again
@@ -224,6 +286,9 @@ func (c *matchlistCache) load() {
 		e := d.Entry
 		e.accountName, e.accountWant, e.accountXUID, e.declaredMode = d.Account, d.AccountWant, d.AccountXUID, d.DeclaredMode
 		c.data[id], c.files[id] = e, d.Key
+	}
+	for id, key := range doc.None {
+		c.none[id] = key
 	}
 }
 
@@ -236,12 +301,15 @@ func (c *matchlistCache) save(ms []store.Match) {
 		return
 	}
 	entries := make(map[string]matchlistDisk, len(ms))
+	none := map[string]int64{}
 	for _, m := range ms {
 		if e, ok := c.data[m.MatchID]; ok {
 			entries[m.MatchID] = matchlistDisk{Key: c.files[m.MatchID], Account: e.accountName, AccountWant: e.accountWant, AccountXUID: e.accountXUID, DeclaredMode: e.declaredMode, Entry: e}
+		} else if key, ok := c.none[m.MatchID]; ok {
+			none[m.MatchID] = key
 		}
 	}
-	raw, err := json.Marshal(map[string]any{"version": matchlistCacheVersion, "entries": entries})
+	raw, err := json.Marshal(map[string]any{"version": matchlistCacheVersion, "entries": entries, "none": none})
 	if err != nil {
 		return
 	}
@@ -252,19 +320,126 @@ func (c *matchlistCache) save(ms []store.Match) {
 	c.dirty = false
 }
 
+const (
+	// matchlistInlineDerive is the most matches a list request reads the files of itself; more
+	// are read in the background (fill) while the list shows without their details.
+	matchlistInlineDerive = 64
+	// matchlistWorkers is how many matches a background pass reads at once: each is a handful of
+	// small files, which a drive answers faster when several are asked for.
+	matchlistWorkers = 4
+	// matchlistSaveEvery is how often a background pass writes what it has read, so one that is
+	// stopped halfway keeps most of it.
+	matchlistSaveEvery = 20 * time.Second
+)
+
+// fill starts reading the list fields of ms in the background when more than
+// matchlistInlineDerive matches need it: a match store copied in or moved, thousands of matches
+// on a hard drive, is many minutes. It answers the matches the running pass reads, nil when none
+// runs (the request then reads the few it needs itself). One pass runs at a time, in the order
+// of ms, so the top of the list gets its details first.
+func (c *matchlistCache) fill(root *store.Root, ms []store.Match, account matchlistAccount, mods map[string]int64) map[string]bool {
+	c.fillMu.Lock()
+	defer c.fillMu.Unlock()
+	if c.filling.Running {
+		return c.pass
+	}
+	var ids []string
+	for _, m := range ms {
+		key := mods[m.MatchID]
+		if key == 0 {
+			continue // not in the index: the request reads its folder for a key
+		}
+		if _, known := c.cached(m.MatchID, account, key); !known {
+			ids = append(ids, m.MatchID)
+		}
+	}
+	if len(ids) <= matchlistInlineDerive {
+		return nil
+	}
+	c.pass = make(map[string]bool, len(ids))
+	for _, id := range ids {
+		c.pass[id] = true
+	}
+	c.filling = store.IndexProgress{Running: true, Total: len(ids)}
+	go func() {
+		c.deriveAll(root, ms, ids, account, mods)
+		c.fillMu.Lock()
+		c.filling.Running, c.pass = false, nil
+		c.fillMu.Unlock()
+	}()
+	return c.pass
+}
+
+// details is how far the background pass is; Running is false when none runs.
+func (c *matchlistCache) details() store.IndexProgress {
+	c.fillMu.Lock()
+	defer c.fillMu.Unlock()
+	return c.filling
+}
+
+// deriveAll derives the entries of ids, matchlistWorkers at a time, counting each, and writes the
+// cache as it goes and at the end.
+func (c *matchlistCache) deriveAll(root *store.Root, ms []store.Match, ids []string, account matchlistAccount, mods map[string]int64) {
+	next := make(chan string)
+	var wg sync.WaitGroup
+	for range matchlistWorkers {
+		wg.Go(func() {
+			for id := range next {
+				c.deriveOne(root, id, account, mods[id])
+				c.fillMu.Lock()
+				c.filling.Done++
+				c.fillMu.Unlock()
+			}
+		})
+	}
+	started, saved := time.Now(), time.Now()
+	for _, id := range ids {
+		next <- id
+		if time.Since(saved) >= matchlistSaveEvery {
+			c.save(ms)
+			saved = time.Now()
+		}
+	}
+	close(next)
+	wg.Wait()
+	c.save(ms)
+	slog.Info("match list details read", "matches", len(ids), "seconds", int(time.Since(started).Seconds()))
+}
+
+// deriveOne derives one match for a background pass. A match whose stored data breaks the
+// reading costs its own row's details, never the server.
+func (c *matchlistCache) deriveOne(root *store.Root, id string, account matchlistAccount, key int64) {
+	defer func() {
+		if e := recover(); e != nil {
+			slog.Error("match list details not read", "match_id", id, "err", e)
+			c.keep(id, nil, key)
+		}
+	}()
+	c.entry(root, id, account, key)
+}
+
 // matchlistEnriched answers the match list with the stored summaries plus the list fields.
 // A match whose context data is absent or unreadable keeps today's fields and omits the
-// new ones; it never fails the list. account is the signed-in account (empty when none
-// is known): when that player is in a match, the row carries that player's outcome and
-// score.
+// new ones; it never fails the list. So does one whose files a background pass has yet to
+// read (fill). account is the signed-in account (empty when none is known): when that player
+// is in a match, the row carries that player's outcome and score.
 func matchlistEnriched(root *store.Root, ms []store.Match, account matchlistAccount, cache *matchlistCache) []listSummary {
 	out := make([]listSummary, 0, len(ms))
 	mods := root.IndexMods()
-	defer cache.save(ms)
+	pass, read := cache.fill(root, ms, account, mods), 0
+	if pass == nil {
+		defer cache.save(ms) // a running pass writes the cache itself
+	}
 	for _, m := range ms {
 		s := listSummary{Match: m}
 		if m.MatchID != "" {
-			if e := cache.entry(root, m.MatchID, account, mods[m.MatchID]); e != nil {
+			e, known := cache.cached(m.MatchID, account, mods[m.MatchID])
+			// While a pass runs, its own matches wait for it; one stored since is read here.
+			if !known && (pass == nil || !pass[m.MatchID] && read < matchlistInlineDerive) {
+				e = cache.entry(root, m.MatchID, account, mods[m.MatchID])
+				read++
+			}
+			if e != nil {
 				s.ModeName, s.ModeCategory = e.ModeName, e.ModeCategory
 				s.PlaylistName, s.IsRanked = e.PlaylistName, e.IsRanked
 				s.StartTime, s.MapImageUrl = e.StartTime, e.MapImageUrl
@@ -297,40 +472,61 @@ func (c *matchlistCache) entry(root *store.Root, id string, account matchlistAcc
 	// is the newest modtime of the folder's files, read here. A key that moves re-derives the
 	// entry: a stale key is a re-derivation, never a wrong answer.
 	dir := matchlistDir(root, id)
-	newest := folderMod
-	if newest == 0 {
-		newest = matchlistNewestModtime(dir)
+	key := folderMod
+	if key == 0 {
+		key = matchlistNewestModtime(dir)
 	}
+	if e, known := c.cached(id, account, key); known {
+		return e
+	}
+	e, err := matchlistDerive(root, id, dir, account)
+	if err == nil || errors.Is(err, errNoContextData) {
+		c.keep(id, e, key)
+	}
+	return e
+}
+
+// cached is the derived fields of id made at key, for account (nil when the match was looked at
+// and has no context data). known is false when the match's files have to be read for them.
+func (c *matchlistCache) cached(id string, account matchlistAccount, key int64) (entry *matchlistEntry, known bool) {
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	c.load()
+	if key == 0 {
+		return nil, false
+	}
+	if c.none[id] == key {
+		return nil, true
+	}
 	e, ok := c.data[id]
-	stale := !ok || newest == 0 || newest != c.files[id]
-	if !stale && (e.accountName != account.Name || e.accountWant != account.XUID) {
-		if e.payload == nil {
-			stale = true // read back from disk without its payload: derive it again
-		} else {
-			matchlistAccountOutcomes(&e, account)
-			c.data[id] = e
-			c.dirty = true
-		}
+	if !ok || c.files[id] != key {
+		return nil, false
 	}
-	c.mu.Unlock()
-	if stale {
-		d := matchlistDerive(root, id, dir, account)
-		if d == nil {
-			return nil // no context data: the row keeps only its stored fields
+	if e.accountName != account.Name || e.accountWant != account.XUID {
+		if e.Result == nil {
+			return nil, false // from a cache written before the result was kept
 		}
-		// The raw payload is not kept: for thousands of matches it is hundreds of megabytes.
-		// An account change re-derives instead (the payload is read again then).
-		d.payload = nil
-		c.mu.Lock()
-		c.files[id] = newest
-		c.data[id] = *d
+		matchlistAccountOutcomes(&e, account)
+		c.data[id] = e
 		c.dirty = true
-		c.mu.Unlock()
-		e = *d
 	}
-	return &e
+	return &e, true
+}
+
+// keep records what the files of id gave at key: the derived fields, or nil for a match with no
+// context data.
+func (c *matchlistCache) keep(id string, e *matchlistEntry, key int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.dirty = true
+	if e == nil {
+		delete(c.data, id)
+		delete(c.files, id)
+		c.none[id] = key
+		return
+	}
+	delete(c.none, id)
+	c.data[id], c.files[id] = *e, key
 }
 
 // matchlistDir is the stored context data of one match (the match folder, the same folder
@@ -369,25 +565,34 @@ func matchlistNewestModtime(dir string) int64 {
 	return newest
 }
 
+// errNoContextData says a match has no context data to list: its stored files were looked at.
+var errNoContextData = errors.New("no context data stored")
+
 // matchlistDerive reads the match's stored context files and derives the list fields with
 // the context route's own code (matchFacts, contextHeader, contextCachedFieldsFor and the
-// per-player score and outcome). A match without stats-full.json (the full API payload
-// the context header reads from) has no list fields at all and returns nil.
-func matchlistDerive(root *store.Root, id, dir string, account matchlistAccount) *matchlistEntry {
+// per-player score and outcome). A match without a readable stats-full.json (the full API
+// payload the context header reads from) has no list fields at all: errNoContextData. Any other
+// error is the drive's (gone, busy), which says nothing about the match: it is asked again.
+func matchlistDerive(root *store.Root, id, dir string, account matchlistAccount) (*matchlistEntry, error) {
 	if dir == "" {
-		return nil
+		return nil, errNoContextData
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, "stats-full.json"))
+	if errors.Is(err, fs.ErrNotExist) {
+		if _, gone := os.Stat(dir); gone == nil {
+			return nil, errNoContextData
+		}
+	}
 	if err != nil {
-		return nil // no full payload: no context data to list
+		return nil, err
 	}
 	var payload map[string]any
 	if json.Unmarshal(raw, &payload) != nil {
-		return nil
+		return nil, errNoContextData
 	}
 	facts, _, _, _, err := matchFacts(raw)
 	if err != nil {
-		return nil
+		return nil, errNoContextData
 	}
 	meta, err := root.MatchMeta(id)
 	if err != nil {
@@ -425,9 +630,9 @@ func matchlistDerive(root *store.Root, id, dir string, account matchlistAccount)
 		e.PlaylistName = cached.PlaylistLabel
 	}
 	e.MapImageUrl = cached.MapImageURL
-	e.payload = payload
+	e.Result = matchlistResultOf(payload)
 	matchlistAccountOutcomes(&e, account)
-	return &e
+	return &e, nil
 }
 
 // matchlistReading is the per-team reading of the header's score source: the fresh rounds
@@ -477,8 +682,8 @@ type matchlistAccount struct {
 // there, its Gamertag usually is not), else by name, case and spacing insensitive (the same
 // match the web does). The score is fed to contextScore as the entry's per-team reading
 // (fresh rounds for a rounds-deciding variant, else final points), so the row shows what
-// the header's score source gives it, from that player's point of view; the outcome is read
-// from the stored raw payload, narrowed to the xuid the account resolved to.
+// the header's score source gives it, from that player's point of view; the outcome is the raw
+// payload's (kept as e.Result), narrowed to the xuid the account resolved to.
 func matchlistAccountOutcomes(e *matchlistEntry, account matchlistAccount) {
 	e.AccountInMatch = false
 	e.AccountRow = contextJSON{}
@@ -500,9 +705,9 @@ func matchlistAccountOutcomes(e *matchlistEntry, account matchlistAccount) {
 		stats.GameVariantName = e.GameVariant
 		stats.DeclaredMode = e.declaredMode
 	}
-	row := contextJSON{}
-	contextScore(row, stats, e.payload, xuid)
-	contextOutcome(row, e.payload, xuid)
+	row, payload := contextJSON{}, e.Result.payload()
+	contextScore(row, stats, payload, xuid)
+	contextOutcome(row, payload, xuid)
 	e.AccountRow = row
 }
 

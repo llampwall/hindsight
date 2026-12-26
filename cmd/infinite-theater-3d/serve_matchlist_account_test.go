@@ -18,10 +18,10 @@ func matchlistAccountTestEntry() matchlistEntry {
 			{XUID: "2533000000000001", TeamID: 1},
 		},
 		TeamScores: [2]int{50, 47},
-		payload: map[string]any{"Players": []any{
+		Result: matchlistResultOf(map[string]any{"Players": []any{
 			map[string]any{"PlayerId": "xuid(2533000000000002)", "Outcome": float64(2)},
 			map[string]any{"PlayerId": "xuid(2533000000000001)", "Outcome": float64(3)},
-		}},
+		}}),
 	}
 }
 
@@ -88,7 +88,7 @@ func TestMatchlistAccountIDBeatsName(t *testing.T) {
 func TestMatchlistNegativeScore(t *testing.T) {
 	e := matchlistAccountTestEntry()
 	e.TeamScores = [2]int{-1, 0}
-	e.payload = map[string]any{}
+	e.Result = matchlistResultOf(map[string]any{})
 	matchlistAccountOutcomes(&e, matchlistAccount{XUID: "2533000000000001"})
 	if got := matchlistTeamScores(&e); got != nil {
 		t.Fatalf("team scores = %v, want none", *got)

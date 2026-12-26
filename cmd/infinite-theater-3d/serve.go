@@ -489,6 +489,13 @@ func (h serverHandlers) handleMatches(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, rows)
 }
 
+// handleMatchDetails answers /api/matches/details with how far the list fields of a large match
+// store are read, {"running","done","total"}. While running is true, /api/matches leaves the new
+// fields of the matches not read yet out, and a client that asks for it again gets more of them.
+func (h serverHandlers) handleMatchDetails(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, h.listCache.details())
+}
+
 // matchlistAccount is the signed-in account's gamertag and xuid (empty when none is known):
 // the session's in-memory values when a login completed in this process, else the stored
 // credentials (the same code path the auth state route uses). The roster match is on the
