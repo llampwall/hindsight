@@ -1877,7 +1877,11 @@ without it `installPieceStream` changes nothing and the old way draws. 48 of abo
 
 **The browser threw its stored shaders out of memory at every start** (CONFIRMED in Chromium 159's source). The graphics process reads the whole store on disk into memory as it starts, newest first, whatever its memory limit. The first program
 compiled after that cuts the memory down to its limit, beginning with the newest. With 1 GB on disk and 256 MB in memory, one new shader made nearly every program of the match compile again, at every start. Both limits are now 512 MB
-(`webviewShaderCacheArguments`, `window_windows.go`), so what is on disk fits in memory.
+(`webviewShaderStoreKB`, `window_windows.go`), so what is on disk fits in memory.
 
-The same match opened at High with the PC busy: 205 and 244 s before, the graphics process at 636 and 796 s of processor time; 126 s and 330 s once the store fitted. That start had both limits at 1 GB, to keep a store that was already over 512 MB
-whole, and the PC was less busy, so the processor time compares better than the clock. One start. INFERRED: a store over 512 MB is cut once more, at the first start with the new limits, and is whole from then on.
+The same match opened at High with the PC busy: 205 and 244 s before, the graphics process at 636 and 796 s of processor time; 126 s and 330 s once the store fitted (that start with both limits at 1 GB, because the store was already over
+512 MB, and with the PC less busy, so the processor time compares better than the clock).
+
+**A store far over its limit is thrown away whole.** Chromium drops the store when it holds over 80 MB more than the limit (`backend_impl.cc`, `CheckIndex`), it does not trim it. The first two starts with the 512 MB limits on this PC took
+449 and 386 s, the graphics process at 3572 and 3180 s: the first found the old large store, dropped it and saved nothing of its own (CONFIRMED: every program in the store dates from the second start; why that session saved nothing is not
+known). The app now reads the store's size before it opens its window and lowers a large store's limit by 64 MB a start (`shaderStoreKB`), so nothing is lost at once.

@@ -24,7 +24,7 @@ func TestLoadEnvFile(t *testing.T) {
 	if os.Getenv("PATH") != was || os.Getenv("IT3D_GPU_ADAPTER") != "5090" {
 		t.Error("a name that is not ours, or one already set, was changed")
 	}
-	if got := webviewBrowserArgs("", gpuAdapterChoice{}); !strings.HasSuffix(got, " --js-flags=--a=1") {
+	if got := webviewBrowserArgs("", gpuAdapterChoice{}, webviewShaderStoreKB); !strings.HasSuffix(got, " --js-flags=--a=1") {
 		t.Errorf("browser arguments = %q", got)
 	}
 	loadEnvFile(filepath.Join(t.TempDir(), "none.txt"))
