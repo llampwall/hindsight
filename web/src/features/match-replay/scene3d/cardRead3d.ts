@@ -16,8 +16,9 @@ type Bytes = Uint8Array<ArrayBuffer>
 
 /** The longest a fence is waited for (ms). */
 const GIVE_UP_MS = 1000
-/** Keep reading through the canvas for a second before one recovery attempt. */
+/** After a missed deadline the canvas reads for this long (ms) before the card is tried again, twice as long after each further miss, up to the second. */
 const RETRY_AFTER_MS = 1000
+const RETRY_AT_MOST_MS = 32_000
 
 export class CardRead {
   private readonly gl: WebGL2RenderingContext
@@ -93,33 +94,46 @@ export class CardRead {
 
 /**
  * PictureRead: a picture's bytes through `CardRead`, or through a 2D canvas where there is no such context, for
- * one picture when asked (`answerByCanvas`, cullAnswer3d), or while recovering from a slow start.
+ * one picture when asked (`answerByCanvas`, cullAnswer3d), or for a while after the card missed the deadline. A load
+ * keeps the browser's graphics thread busy for minutes, so a miss says nothing about later: given up at the first
+ * one, a whole viewing read the slow way (3 to 3.5 ms a picture of that thread, 2026-12-25). An error or a lost
+ * context does end it.
  */
 export class PictureRead {
   private card: CardRead | null
+  /** When the card is tried again; 0 when it is in use, or given up. */
   private retryAt = 0
+  private wait = RETRY_AFTER_MS
   private sheet: OffscreenCanvasRenderingContext2D | null = null
 
   constructor(card?: CardRead | null) {
     // An explicit null requests canvas only. A busy startup may not have a context yet.
     this.card = card === undefined ? CardRead.open() : card
-    if (card === undefined && !this.card) this.retryAt = performance.now() + RETRY_AFTER_MS
+    if (card === undefined && !this.card) this.tryLater()
+  }
+
+  private tryLater(): void {
+    this.retryAt = performance.now() + this.wait
+    this.wait = Math.min(this.wait * 2, RETRY_AT_MOST_MS)
   }
 
   /** bytes: RGBA rows, top row first, or null when neither way works. */
   async bytes(picture: ImageBitmap, byCanvas = false): Promise<Bytes | Uint8ClampedArray | null> {
     if (byCanvas) return this.bySheet(picture)
-    const retry = this.retryAt !== 0
-    if (retry) {
+    if (this.retryAt !== 0) {
       if (performance.now() < this.retryAt) return this.bySheet(picture)
       this.retryAt = 0
       // Reuse the existing context after a timeout. Open only if none was available at startup.
       this.card ??= CardRead.open()
+      if (!this.card) this.tryLater()
     }
     if (this.card) {
       const got = await this.card.bytes(picture).catch(() => null)
-      if (got) return got
-      if (!retry && this.card.timedOut) this.retryAt = performance.now() + RETRY_AFTER_MS
+      if (got) {
+        this.wait = RETRY_AFTER_MS
+        return got
+      }
+      if (this.card.timedOut) this.tryLater()
       else this.card = null
     }
     return this.bySheet(picture)

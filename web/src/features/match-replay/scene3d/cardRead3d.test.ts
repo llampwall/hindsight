@@ -84,7 +84,7 @@ describe('PictureRead', () => {
     expect(drawn).toHaveLength(1)
   })
 
-  it('retries an unavailable initial context once, leaving forced canvas reads out of recovery', async () => {
+  it('asks again for a context that was not there at first, leaving forced canvas reads out of it', async () => {
     const drawn = sheets()
     const now = vi.spyOn(performance, 'now').mockReturnValue(0)
     const card = new CardRead(fakeCard().gl)
@@ -101,18 +101,21 @@ describe('PictureRead', () => {
     expect(drawn).toHaveLength(2)
   })
 
-  it('stops after the second missing context and never probes when given an explicit null', async () => {
+  it('asks for a missing context after longer and longer waits, and never when given an explicit null', async () => {
     sheets()
     const now = vi.spyOn(performance, 'now').mockReturnValue(0)
     const open = vi.spyOn(CardRead, 'open').mockReturnValue(null)
     const read = new PictureRead()
     const forced = new PictureRead(null)
-    for (const at of [0, 1000, 2000, 10000]) {
+    const askedAt: number[] = []
+    for (let at = 0; at <= 80_000; at += 500) {
       now.mockReturnValue(at)
+      const before = open.mock.calls.length
       expect((await read.bytes(picture()))![0]).toBe(9)
       expect((await forced.bytes(picture()))![0]).toBe(9)
+      if (open.mock.calls.length > before) askedAt.push(at)
     }
-    expect(open).toHaveBeenCalledTimes(2)
+    expect(askedAt).toEqual([1000, 3000, 7000, 15_000, 31_000, 63_000])
   })
 
   const slowStart = () => {
@@ -141,11 +144,27 @@ describe('PictureRead', () => {
     expect(open).not.toHaveBeenCalled()
   })
 
-  it.each(['timeout', 'lost', 'error'])('stays on canvas after a persistent failure (%s)', async (kind) => {
-    const { read, advance, expire, state, calls, open } = slowStart()
+  it('goes back to the card however many deadlines a long load missed, waiting twice as long after each', async () => {
+    const { read, advance, expire, calls } = slowStart()
+    expect((await read.bytes(picture()))![0]).toBe(9)
+    const waits: number[] = []
+    for (let miss = 0; miss < 3; miss++) {
+      const before = calls.filter(c => c === 'fence').length
+      expire()
+      let steps = 0
+      do { advance(); steps++; expect((await read.bytes(picture()))![0]).toBe(9) } while (calls.filter(c => c === 'fence').length === before)
+      waits.push(steps)
+    }
+    expect(waits).toEqual([1, 2, 4])
+    for (let i = 0; i < 8; i++) advance()
+    expect((await read.bytes(picture()))![0]).toBe(7)
+    expect((await read.bytes(picture()))![0]).toBe(7)
+  })
+
+  it.each(['lost', 'error'])('stays on canvas after a failure that will not mend (%s)', async (kind) => {
+    const { read, advance, state, calls, open } = slowStart()
     state.lost = kind === 'lost'
     expect((await read.bytes(picture()))![0]).toBe(9)
-    if (kind === 'timeout') expire()
     if (kind === 'error') state.error = 1282
     advance()
     expect((await read.bytes(picture()))![0]).toBe(9)
