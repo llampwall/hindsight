@@ -228,6 +228,9 @@ test('key knows the punctuation the page uses and the arrows, and is proven by w
   assert.deepEqual(['[', ']', ',', '.', 'ArrowLeft', 'up', 'b', '7'].map((k) => { const e = keyEventOf(k); return [e.key, e.code, e.windowsVirtualKeyCode] }), [
     ['[', 'BracketLeft', 219], [']', 'BracketRight', 221], [',', 'Comma', 188], ['.', 'Period', 190],
     ['ArrowLeft', 'ArrowLeft', 37], ['ArrowUp', 'ArrowUp', 38], ['b', 'KeyB', 66], ['7', 'Digit7', 55]])
+  // The keys a long page scrolls by, in any case.
+  assert.deepEqual(['PageDown', 'pageup', 'End', 'home'].map((k) => { const e = keyEventOf(k); return [e.key, e.code, e.windowsVirtualKeyCode] }), [
+    ['PageDown', 'PageDown', 34], ['PageUp', 'PageUp', 33], ['End', 'End', 35], ['Home', 'Home', 36]])
   assert.equal(keyProblem(['keydown Comma', 'keyup Comma'], 'Comma'), null)
   assert.match(keyProblem(['keydown Comma'], 'Comma'), /no keyup of Comma/)
   assert.match(keyProblem([], 'Comma'), /no keydown and no keyup/)

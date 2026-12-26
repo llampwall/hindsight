@@ -37,7 +37,7 @@ export default [
     verdict: "exit 7 unless the page's window got the key down and up; exit 1 a key it does not know; what the page does with the key is not checked",
     detail: [
       "  node tools/theater.mjs key <key> [--out <file.jpg>] press and release a key on the page (Tab, Escape, Enter,",
-      "                                                      Space, ArrowLeft, [ ] , . or a letter or digit); --out shoots the page while it is held (Tab: the",
+      "                                                      Space, ArrowLeft, PageDown, PageUp, Home, End, [ ] , . or a letter or digit); --out shoots the page while it is held (Tab: the",
       "                                                      scoreboard); --hold <seconds> holds it down that long first",
     ],
     drill: { needs: "match", run: keyDrill },
