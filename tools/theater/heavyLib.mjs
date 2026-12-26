@@ -29,9 +29,10 @@
 // that is gone, while no copy of the app runs at all: two copies on one profile share one browser,
 // whose parent is whichever started first, so with any copy open a missing parent proves nothing.
 // Only those are ever stopped, by PID and start time, after two reads that agree.
-// A stuck process has ended but is still listed (its driver never let it go): nothing but a reboot
-// clears it, and no heavy job starts while one is there. Signal 0 calls such a process gone, so it
-// is read from the process table instead.
+// A stuck process has ended but is still listed. Nearly every one is on its way out, holding
+// gigabytes, and is gone within a minute; one whose driver never lets it go stays until a reboot.
+// No heavy job starts while one is there. Signal 0 calls such a process gone, so it is read from
+// the process table instead.
 import { spawn, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
@@ -88,7 +89,7 @@ export function overLimits(r, limits = limitsFor(r), { gpu = true } = {}) {
     if (r.videoFreeGB == null) why.push('the video memory did not answer: the graphics driver may be stuck')
     else if (gpu && r.videoFreeGB + (r.appVideoGB ?? 0) < limits.freeVideoGB) why.push(`${r.videoFreeGB.toFixed(1)} GB video memory free is under ${limits.freeVideoGB.toFixed(0)} GB`)
   }
-  for (const s of r.stuck ?? []) why.push(`${s.name} PID ${s.pid} has ended but is still there (${s.handles} handles): only a reboot clears it`)
+  for (const s of r.stuck ?? []) why.push(`${s.name} PID ${s.pid} has ended but is still there (${s.handles} handles): try again in a minute, only one that stays for minutes needs a reboot`)
   return why
 }
 
@@ -468,6 +469,6 @@ export async function sweepLeftovers({ log = console.log } = {}) {
   const kind = (p) => /--type=([\w-]+)/.exec(p.cmd ?? '')?.[1] ?? 'browser'
   for (const p of due) if (!still.includes(p) && !stuck.includes(p)) log(`stopped a leftover: PID ${p.pid} (${kind(p)}), its app was gone`)
   for (const p of still) log(`LEFTOVER WILL NOT STOP: PID ${p.pid} (${kind(p)})`)
-  for (const p of stuck) log(`STUCK: ${p.name} PID ${p.pid} has ended but is still there (${p.handles} handles); only a reboot clears it`)
+  for (const p of stuck) log(`STUCK: ${p.name} PID ${p.pid} has ended but is still there (${p.handles} handles); one that stays for minutes needs a reboot`)
   return { stopped: due.filter((p) => !still.includes(p) && !stuck.includes(p)), left: still, stuck }
 }

@@ -5,6 +5,7 @@ package main
 import (
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -146,17 +147,40 @@ func TestStuckIsToldOnceAfterItsTime(t *testing.T) {
 	w := watching(map[int]string{11: appProfile, 12: appProfile, 14: `--user-data-dir="C:\u\Other\EBWebView"`})
 	gone := func(x proc) bool { return x.PID == 11 || x.PID == 14 }
 	told := 0
-	for s := 0.0; s <= 30; s += 3 {
+	for s := 0.0; s <= 90; s += 3 {
 		r := read(s, p(11, 1, "msedgewebview2.exe", 0), p(12, 1, "msedgewebview2.exe", 0), p(13, 1, "node.exe", 0), p(14, 1, "msedgewebview2.exe", 0))
 		w.learn(r)
-		all, news := w.stuck(r, gone)
+		all, news, went := w.stuck(r, gone)
 		told += len(news)
-		if want := s >= stuckAfter.Seconds(); (len(all) == 1) != want {
-			t.Errorf("at %v s: %v", s, pids(all))
+		if want := s >= stuckAfter.Seconds(); (len(all) == 1) != want || len(went) != 0 {
+			t.Errorf("at %v s: %v, went %v", s, pids(all), went)
 		}
 	}
 	if told != 1 {
 		t.Errorf("told %d times", told)
+	}
+	// It goes after all, and its number is a younger process's: said once.
+	r := read(93, p(11, 1, "msedgewebview2.exe", 92), p(12, 1, "msedgewebview2.exe", 0))
+	w.learn(r)
+	if _, _, went := w.stuck(r, running); len(went) != 1 || went[0] != "11 went by itself, 1m33s after its end" {
+		t.Errorf("after it went: %v", went)
+	}
+	if _, _, went := w.stuck(r, running); len(went) != 0 {
+		t.Errorf("said again: %v", went)
+	}
+}
+
+// Speed is kept for the app and for the heavy job, by the processes everything else of theirs hangs under.
+func TestFastAreTheAppAndTheLocksHolder(t *testing.T) {
+	w := watching(nil)
+	r := read(9, p(10, 1, "hindsight.exe", 1), p(11, 10, "msedgewebview2.exe", 2), p(20, 1, "claude.exe", 1), p(21, 20, "node.exe", 3), p(30, 1, "node.exe", 1))
+	for _, c := range []struct {
+		holder []int
+		want   []uint32
+	}{{nil, []uint32{10}}, {[]int{21}, []uint32{10, 21}}, {[]int{77}, []uint32{10}}} {
+		if got := w.fast(r, c.holder); !slices.Equal(got, c.want) {
+			t.Errorf("held by %v: %v, want %v", c.holder, got, c.want)
+		}
 	}
 }
 

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 
-// Command pcwatch runs hidden on a PC several sessions share and does four things: it logs the
+// Command pcwatch runs hidden on a PC several sessions share and does five things: it logs the
 // load and which session it belongs to, names who is over the limits, stops an app's leftover
-// WebView2 processes, and reports a process that has ended but will not go. `theater.mjs watch`
+// WebView2 processes, reports a process that has ended but will not go, and keeps the heavy job
+// and the app at full speed while nobody is at the PC (internal/awayspeed). `theater.mjs watch`
 // starts, stops and reads it.
 //
 // It is built as a GUI program (-H=windowsgui), so neither it nor its one child ever has a console.
@@ -15,6 +16,7 @@ package main
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -28,10 +30,12 @@ const (
 )
 
 const (
-	every       = 3 * time.Second
-	overFor     = 9 * time.Second  // over a limit this long before it is an alert
-	clearFor    = 30 * time.Second // back under it this long before it can alert again
-	stuckAfter  = 10 * time.Second
+	every    = 3 * time.Second
+	overFor  = 9 * time.Second  // over a limit this long before it is an alert
+	clearFor = 30 * time.Second // back under it this long before it can alert again
+	// An app's process holds gigabytes and needs its time to go: all 14 that were told after 10 s
+	// between two restarts of a PC went by themselves.
+	stuckAfter  = time.Minute
 	forgetAfter = time.Hour // how long an ended process still explains its children
 	keepDays    = 14
 	gb          = 1 << 30
@@ -289,8 +293,8 @@ func (w *watcher) dueLeftovers(r *reading, hasEnded func(proc) bool) []proc {
 }
 
 // stuck are the app's processes (or a WebView2 nobody can read) that ended (`hasEnded`) stuckAfter ago and are still listed. `news`
-// are the ones not told before.
-func (w *watcher) stuck(r *reading, hasEnded func(proc) bool) (all, news []proc) {
+// are the ones not told before, `went` the told ones that have gone since, with the time that took.
+func (w *watcher) stuck(r *reading, hasEnded func(proc) bool) (all, news []proc, went []string) {
 	now := map[int]endedProc{}
 	for _, p := range r.Procs {
 		k := w.know[p.PID]
@@ -310,8 +314,25 @@ func (w *watcher) stuck(r *reading, hasEnded func(proc) bool) (all, news []proc)
 		}
 		now[p.PID] = e
 	}
+	for pid, e := range w.ended {
+		if n, still := now[pid]; e.told && !(still && sameStart(n.start, e.start)) {
+			went = append(went, fmt.Sprintf("%d went by itself, %s after its end", pid, r.At.Sub(e.since).Round(time.Second)))
+		}
+	}
 	w.ended = now
-	return all, news
+	return all, news, went
+}
+
+// fast are the processes whose speed is kept while nobody is at the PC, each with all it started:
+// the app, and whoever holds the heavy-job lock.
+func (w *watcher) fast(r *reading, holder []int) []uint32 {
+	out := []uint32{}
+	for _, p := range r.Procs {
+		if isHost(p.Name) || slices.Contains(holder, p.PID) {
+			out = append(out, uint32(p.PID))
+		}
+	}
+	return out
 }
 
 // host is the app's own program under any name a build of it has had, as HOST in heavyLib.mjs.

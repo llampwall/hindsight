@@ -6,6 +6,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,12 +17,15 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
+
+	"github.com/llampwall/infinite-theater-3d/internal/awayspeed"
 )
 
 var (
@@ -63,6 +67,28 @@ func run(dir, lockFile, sessionsDir string) {
 	idle0, all0 := systemTimes()
 	at0 := time.Now()
 	out.say("START watching, PID %d", os.Getpid())
+
+	// A build starts programs that live for less than a second, so while nobody is there they are
+	// looked for more often than the PC is read. What it says is logged by the loop below.
+	var fast atomic.Pointer[[]uint32]
+	fast.Store(&[]uint32{})
+	speedNews := make(chan string, 8)
+	ctx, stopSpeed := context.WithCancel(context.Background())
+	speedDone := make(chan struct{})
+	go func() {
+		defer close(speedDone)
+		awayspeed.New(func() []uint32 { return *fast.Load() }, func(on bool, n int) {
+			text := fmt.Sprintf("SPEED kept: nobody is at the PC, and %d processes of the heavy job or the app asked for the fast cores", n)
+			if !on {
+				text = "SPEED is Windows' choice again"
+			}
+			select {
+			case speedNews <- text:
+			default:
+			}
+		}).Run(ctx, 250*time.Millisecond)
+	}()
+	defer func() { stopSpeed(); <-speedDone }()
 	lastSessions, videoBad, lastLock := time.Time{}, false, ""
 	for {
 		if _, err := os.Stat(stop); err == nil {
@@ -107,10 +133,20 @@ func run(dir, lockFile, sessionsDir string) {
 			r.VideoUsed, r.VideoAll, r.VideoBy = video.Used, video.Total, video.By
 		}
 
-		lock, holder := lockLine(lockFile, last)
+		lock, holder, holding := lockLine(lockFile, last)
 		if lock != lastLock {
 			out.say("LOCK %s", lock)
 			lastLock = lock
+		}
+		kept := w.fast(r, holding)
+		fast.Store(&kept)
+		for more := true; more; {
+			select {
+			case text := <-speedNews:
+				out.say("%s", text)
+			default:
+				more = false
+			}
 		}
 		if !first { // the first has nothing to measure each process against
 			out.load("%s", w.line(r, lock))
@@ -149,7 +185,10 @@ func run(dir, lockFile, sessionsDir string) {
 				out.say("STOPPED a leftover: %s %d, its app was gone (%s)", p.Name, p.PID, w.who(p.PID))
 			}
 		}
-		stuck, news := w.stuck(r, hasEnded)
+		stuck, news, went := w.stuck(r, hasEnded)
+		for _, text := range went {
+			out.say("NOTE the STUCK process %s", text)
+		}
 		for _, p := range news {
 			out.say("ALERT %s", stuckText(p, r))
 		}
@@ -162,7 +201,7 @@ func run(dir, lockFile, sessionsDir string) {
 }
 
 func stuckText(p proc, r *reading) string {
-	return fmt.Sprintf("STUCK %s %d has ended but is still there (%d handles, %s video memory): only a restart of the PC clears it, start nothing", p.Name, p.PID, p.Handles, gbs(r.VideoBy[p.PID]))
+	return fmt.Sprintf("STUCK %s %d ended a minute ago and is still there (%d handles, %s video memory): start nothing until it is gone, one that stays for minutes needs a restart of the PC", p.Name, p.PID, p.Handles, gbs(r.VideoBy[p.PID]))
 }
 
 // appStarted looks once more, right before a leftover is ended.
@@ -176,8 +215,9 @@ func appStarted() bool {
 	return err != nil
 }
 
-// lockLine is who holds the heavy-job lock (heavyLib.mjs writes the file), and the holder's name.
-func lockLine(file string, live map[int]proc) (line, holder string) {
+// lockLine is who holds the heavy-job lock (heavyLib.mjs writes the file), the holder's name, and
+// the processes that hold it: the one that took it and the command it wraps.
+func lockLine(file string, live map[int]proc) (line, holder string, pids []int) {
 	var l struct {
 		Token, Lane, What string
 		PID               int
@@ -186,19 +226,22 @@ func lockLine(file string, live map[int]proc) (line, holder string) {
 	}
 	b, err := os.ReadFile(file)
 	if err != nil || json.Unmarshal(b, &l) != nil || l.Token == "" || (l.Until != nil && time.Now().After(*l.Until)) {
-		return "free", ""
+		return "free", "", nil
 	}
-	_, held := live[l.PID]
-	if l.Job != nil && !held {
-		_, held = live[l.Job.PID]
+	if _, ok := live[l.PID]; ok {
+		pids = append(pids, l.PID)
+	}
+	if l.Job != nil {
 		for _, p := range live {
-			held = held || p.PPID == l.Job.PID
+			if p.PID == l.Job.PID || p.PPID == l.Job.PID {
+				pids = append(pids, p.PID)
+			}
 		}
 	}
-	if !held {
-		return "free, the last job CRASHED or was killed without giving it back: " + l.Lane + " (" + l.What + ")", ""
+	if len(pids) == 0 {
+		return "free, the last job CRASHED or was killed without giving it back: " + l.Lane + " (" + l.What + ")", "", nil
 	}
-	return l.Lane + " (" + l.What + ")", l.Lane
+	return l.Lane + " (" + l.What + ")", l.Lane, pids
 }
 
 // sessionNames are the PIDs of the running Claude Code sessions and what each is called.

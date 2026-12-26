@@ -1812,7 +1812,7 @@ came out at +7%. Its forecasts, all INFERRED until measured, shown a second:
 
 - **A faster drawing thread alone does not show more**: the graphics thread is 91 to 97% busy, so the extra pictures pile up behind it (59 to 85 shown against 75). That is also why starting at once showed half (section 17).
   First take work off the graphics thread, then the drawing thread's savings count.
-- The slow recordings run the same calls 1.5 to 2.2 times slower on every thread, with the threads on a processor 98 to 100% of that time. Slow cores, shared cores or clock: not settled by a recording.
+- The slow recordings run the same calls 1.5 to 2.2 times slower on every thread, with the threads on a processor 98 to 100% of that time. A recording did not settle why. Probably section 24 (INFERRED): with nobody at the PC, Windows runs everything on the slow cores.
 
 **Measured that evening** (one build, the three switched in turns, four laps of 3 s each, the PC busy with other work, 1920x1080 at High). About a tenth more, and noisy:
 
@@ -1846,7 +1846,7 @@ came out at +7%. Its forecasts, all INFERRED until measured, shown a second:
   update, the labels' tiles painted anew, and the tags a refresh behind the players. Pictures waiting for those updates lose at most half a picture a second; the work itself is the price. A layer for each tag keeps the updates and most of the
   painting. The way out is to draw the tags as part of the 3D picture. The gain on a quiet PC, where the card is the limit, is not measured.
 - **What else runs on the PC sets the rate more than any of this.** Sixteen turns with the threads left alone, raised in priority or kept on the fast cores: shown = 75.6 less 0.378 for each percent of the processor other programs
-  use (r -0.945), and the four ways lie within 3 pictures of each other once that is taken off. On the slow cores it is 46 where 61 was due: Windows already puts the busy threads on the fast ones. No core or priority setting ships.
+  use (r -0.945), and the four ways lie within 3 pictures of each other once that is taken off. On the slow cores it is 46 where 61 was due: Windows already puts the busy threads on the fast ones while somebody uses the PC (section 24). No core or priority setting ships.
 - The card needs about 10.5 ms (timed with a dummy job queued ahead of the picture, so that it never waits for our calls); its timers read 12.6 to 13.4 as usual, because they count that waiting.
 
 ## 19. The map's pieces named by their draws (2026-12-25, evening)
@@ -2021,7 +2021,8 @@ note per entry and looks nothing up while it compares. A map's level-of-detail c
 
 - **Exact.** `window.__it3dShownLists.mode = 1` on the draw thread compares every kept list, buffer and entry with a fresh one before it is used: 55.4 million on Live Fire (High and Standard) and Outlook (High), none differed. Offline, `draw-bench.mjs --check` compares all the card holds at 41,000 draws
   over three scenes: none differed. `mode = 3` puts the way of section 22 back, to time it.
-- **Measured** on the second PC (Ryzen 9950X, RTX 3090, High, 1920x1080, a Live Fire fight, four laps in turns): a picture takes 10.07 ms of the drawing thread where it took 10.64. Faster in all four laps, and the slowest tenth of the pictures takes about 0.9 ms less.
+- **Measured** at High, 1920x1080, in a Live Fire fight, four laps in turns: on the first PC (i5-13500, RTX 4080) a picture takes 10.64 ms of the drawing thread where it took 11.74, on the second (Ryzen 9950X, RTX 3090) 10.07 where it took 10.64. Faster in every lap on both.
+  The slowest tenth of the pictures takes 1.5 ms less on the first and about 0.9 ms less on the second.
 - **For code that draws:** `add`, `remove` and `visible` need nothing. A child list changed in place needs `forgetShown`. An attribute's version moves by `needsUpdate` alone, and a geometry's attributes by `setAttribute` and `deleteAttribute`. A `Group` with a draw order makes
   every pass walk again (none has one today). A wrapper put around `renderer.renderBufferDirect` later on switches the kept entries off.
 
@@ -2040,13 +2041,45 @@ note per entry and looks nothing up while it compares. A map's level-of-detail c
 
 No part of this thread is large on its own any more. A draw of the scene pass costs about 6.5 µs, spread over looking at the object, comparing, and the calls to the browser.
 
-**The graphics thread is the next one.** Windows' own recorder, read with Microsoft's symbols (Live Fire, High, second PC, about 3,000 samples of a millisecond on the graphics process's main thread):
+**The graphics thread, by function.** Windows' own recorder, read with Microsoft's symbols, on the second PC (Live Fire, High), twice on the same morning with the same film and the same calls:
 
-| Part | Share |
-|---|---|
-| sending a program's block of values again (`UpdateSubresource`, called from ANGLE's `StateManager11::updateState`) | 28% |
-| the rest of setting a draw's state (`updateState`) | 19% |
-| naming textures: Chromium calls `glObjectLabel` at every `bindTexture` | 8% |
-| the map's pieces, once their batch's state is set | 0.6% |
+| Part of the graphics process's main thread | First recording (8.2 ms a picture) | Second (5.9 ms) |
+|---|---|---|
+| sending a program's block of values again (`UpdateSubresource`, mostly from ANGLE's `StateManager11::updateState`) | 2.4 ms | 0.35 ms |
+| the rest of setting a draw's state (`updateState`) | 1.54 ms | 1.68 ms |
+| naming textures: Chromium calls `glObjectLabel` at every `bindTexture` | 0.65 ms | 0.75 ms |
+| the map's pieces, once their batch's state is set | 0.05 ms | about the same |
 
-On Direct3D 11 a program's values are one block for each shader stage, and one changed number sends that stage's whole block again at the next draw. Which numbers change between draws, and what a shared block would save, is the next thing to measure (TODO 4i).
+On Direct3D 11 a program's values are one block for each shader stage, and one changed number sends that stage's whole block again at the next draw. The first recording made that look like the next thing to remove.
+
+**It is not: sending no values at all saves nothing** (the bound, measured before building anything). The page held back every number after the first pictures, or only those all programs share, or the texture binds, in turns on one build:
+
+| Held back | Graphics thread, ms a picture, playing | Standing still |
+|---|---|---|
+| nothing | 6.3 (one window) | 4.86 |
+| the values every program shares | 5.9 | 4.90 |
+| every value | 5.6 to 6.0 | 4.76 |
+| every texture bind | 4.9 | 4.18 |
+| both | 4.6 | 3.6 |
+
+- Values: at most 0.1 ms with the picture standing, where the comparison is cleanest. A first run with shorter windows agreed. Texture binds: 0.7 ms standing, and only if all of them went. A picture binds 955 textures; with the most useful 32 kept in place 668 would be left.
+- The driver has two ways of taking those uploads. In the first recording it spent 1.6 ms a picture on this thread while its helper thread kept polling for work; in the second 0.45 ms, and the helper waited to be woken. The first was made in a session's fourth match, with the graphics process held to
+  four processor threads during the first one. What decides it is open (TODO 4i). The first PC, sampled while a match played, spends 9% of this thread in the driver, as in the second recording.
+- So a share read from one recording is a lead, not a saving. Take the work out first and time that.
+
+## 24. With nobody at the PC, Windows uses only the slow cores (2026-12-26)
+
+**On a processor with fast and slow cores, Windows 11 moves every program to the slow ones once the mouse and keyboard have rested for a while** (CONFIRMED on an i5-13500, Windows 11 build 26300). It calls this user interaction-aware power management; the switch is in Settings,
+under Power & battery. Somewhere between 23 and 58 minutes after the last input, all work ran on the eight slow cores and the six fast ones stood idle, whatever a program's priority. The app's start took 5 to 6 minutes there: its HUD icon step 5 minutes instead of 35 seconds.
+
+| The same job, nobody at the PC | As it is | Asked for speed |
+|---|---|---|
+| a second of arithmetic | 1.02 s, slow cores only | 0.70 s, fast cores only |
+| PowerShell starting and compiling | 7.3 s | 3.7 s |
+
+A program that asks Windows to keep its speed (`SetProcessInformation`, power throttling, execution speed off) stays on the fast cores. High priority does not do it, keeping the PC or the screen awake does not, and what a program starts does not inherit it.
+
+- **The app asks for itself** (`internal/awayspeed`, `away_speed.go`): for all its processes, while nobody has touched the PC for two minutes and it is on mains power. A first setup, an export or a long match keeps its speed when its owner walks away. It gives it back
+  when somebody returns, when the PC goes to its battery and when it ends, and it asks for nothing while another program fills the screen: somebody plays that with a controller. Seen on 2026-12-26: `nobody is at the PC` in the server log, and the load of the fast cores from about 10% to 88% while a match opened.
+- **The PC watcher asks for the heavy job and the open apps** (`tools/pcwatch`), so a build or a test run on a PC nobody is using takes as long as it does with somebody there. Its log says so: `SPEED kept`.
+- **Before timing anything on such a PC,** look at the load of the single cores. A number taken after half an hour without input may be the slow cores'. The second PC has cores of one kind: the same job takes the same time there with and without asking.
