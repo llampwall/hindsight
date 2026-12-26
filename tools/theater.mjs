@@ -31,6 +31,7 @@ import { heavyGate, mayForce, sweepLeftovers } from './theater/heavyLib.mjs'
 import { idLookupWait, idWordsOf, listsFor, resolveId } from './theater/idLib.mjs'
 import { appPhrase, appWords, argWord, launchArgs, launchData, makeHome, openAppsLine } from './theater/launchLib.mjs'
 import { appsOf, readProcesses } from './theater/procs.mjs'
+import { installRefusal } from './theater/installGuardLib.mjs'
 import { hooksCheckJs, missingHookLine, neededHooks, ON_THREAD_JS, onThreadLine, sceneJs } from './theater/hooksLib.mjs'
 import { clipPlan, eventAtOf, eventFrame, nowAtOf } from './theater/clipLib.mjs'
 import { KEEP_ENV, withLookKept } from './theater/keepLook.mjs'
@@ -930,9 +931,13 @@ if (cmd === 'install') {
   // Close the installed copy (its own close, else by PID with its WebView tree), wait until it is gone and its ports
   // are free, swap in the new exe (the old one kept as <name>.exe~), launch it with the dev port,
   // watch that it stays up, and open the match.
-  const exe = rest[0] && path.resolve(rest[0])
-  if (!exe || !fs.existsSync(exe)) fail(1, 'install <new exe> [--match <matchId>] [--dist <installed exe>] [--data <folder>]')
   const dist = distOpt ? path.resolve(distOpt) : distExe()
+  // Before anything is stopped, moved or copied: a source that is the installed exe or its `~` backup
+  // would be moved aside and lost (installGuardLib.mjs).
+  const refusal = installRefusal(rest[0], dist, process.cwd())
+  if (refusal) fail(2, `install refused: ${refusal}`)
+  const exe = path.resolve(rest[0])
+  if (!fs.existsSync(exe)) fail(1, 'install <new exe> [--match <matchId>] [--dist <installed exe>] [--data <folder>]')
   // Before anything is closed: a build with nowhere to go leaves the open app alone.
   const home = makeHome(dist)
   if (home.error) fail(1, home.error)
