@@ -45,7 +45,7 @@ export async function buildWeaponCoat(
   const coating = table && styleKey ? await lib.coating(styleKey) : null
   if (!table) note('coatings_unavailable', '')
   else if (!coating && styleKey) note('coating_unknown', styleKey)
-  const coat = await paintMaterials(materials, table, { coating, visor: null }, lib, note)
+  const coat = await paintMaterials(materials, table, { coating, visor: null, weapon: true }, lib, note)
   return { coat, issues: [...counts.values()] }
 }
 

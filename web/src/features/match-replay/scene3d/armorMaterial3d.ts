@@ -75,6 +75,9 @@ export function packPaint(p: MaterialPaint, layerOf: (id: string) => number | un
     data.set([...s.scratch_color, s.scratch_metallic], o + 16)
     data.set([s.roughness_black, s.roughness_white, s.scratch_roughness, 0], o + 20)
   }
+  // The zero base (`MaterialPaint.zeroBase`): slot 0 on with no gradient and every value zero,
+  // so the base overwrites ARMOR_NEUTRAL with black at weight 1; same program, uniforms only.
+  if (p.zeroBase) data.set([1, NO_GRADIENT], 0)
   p.zones.forEach((z, k) => put(k, z))
   put(GRIME_SLOT, p.grime)
   return { data, globals: [p.grime ? p.grimeAmount : 0, p.scratchAmount, p.density[0], p.density[1]], offset: p.offset }
