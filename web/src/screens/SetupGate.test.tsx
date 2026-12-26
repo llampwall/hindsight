@@ -1,10 +1,32 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
-import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SetupGate } from './SetupGate'
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.useRealTimers() })
 describe('SetupGate', () => {
+  it('never starts a poll while the last one is unanswered', async () => {
+    vi.useFakeTimers()
+    const running = { phase: 'running', overall: 0, steps: [] }
+    const fetcher = vi.fn((_url: string) => new Promise((resolve) => {
+      setTimeout(() => resolve({ ok: true, json: async () => running }), 5000)
+    }))
+    vi.stubGlobal('fetch', fetcher)
+    render(<SetupGate><div>Match route</div></SetupGate>)
+    // Just under 10 s: answers take 5 s, so only the first poll and the one after its answer start
+    // (a poll every second regardless would have started ten).
+    await act(async () => { await vi.advanceTimersByTimeAsync(9_900) })
+    expect(fetcher.mock.calls.filter(([url]) => url === '/api/setup/state').length).toBeLessThanOrEqual(2)
+  })
+  it('a poll that never answers holds the next one off 10 s, not for good', async () => {
+    vi.useFakeTimers()
+    const fetcher = vi.fn((_url: string) => new Promise(() => {}))
+    vi.stubGlobal('fetch', fetcher)
+    render(<SetupGate><div>Match route</div></SetupGate>)
+    // Polls start at 0, 10 and 20 s: one per 10 s, not one per second and not one only.
+    await act(async () => { await vi.advanceTimersByTimeAsync(25_000) })
+    expect(fetcher.mock.calls.filter(([url]) => url === '/api/setup/state').length).toBe(3)
+  })
   it('lands on the match picker when setup finishes', async () => {
     window.location.hash = '#/'
     let calls = 0

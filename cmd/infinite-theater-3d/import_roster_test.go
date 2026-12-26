@@ -11,7 +11,7 @@ import (
 )
 
 // A roster entry whose team the film left unnamed takes the team from Halo's match stats
-// (27de812c: Mikeyy AB listed on team 0, making a 4v4 read 5v3).
+// (27de812c: a player listed on team 0, making a 4v4 read 5v3).
 func TestRosterOfFallsBackToStatsTeam(t *testing.T) {
 	zero, one := 0, 1
 	doc := replay.ReplayDocument{Roster: []replay.RosterEntry{

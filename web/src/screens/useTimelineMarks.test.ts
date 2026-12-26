@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { act, renderHook } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { LedgerEvent } from '../features/match-replay/export/renderCoverage'
 import { testReplayDoc } from '../features/match-replay/test/testDoc'
-import { useTimelineMarks } from './useTimelineMarks'
+import { frameToMs } from '../lib/replay/replayLogic'
+import { LEDGER_REFETCH_MS, useTimelineMarks } from './useTimelineMarks'
 
 vi.mock('../features/match-replay/export/renderCoverage', () => ({
   fetchLedger: vi.fn(),
@@ -140,5 +141,138 @@ describe('useTimelineMarks', () => {
     expect(result.current.ledgerOn('objective')).toBe(false)
     // Only the player's own checked kill draws; the remembered kind adds nothing.
     expect(result.current.events.map((e) => [e.kind, e.ms])).toEqual([['kill', 7000]])
+  })
+})
+
+/** A hook on a document of `frames` frames; rerender with more frames to grow it like a live match. */
+function liveHook(frames: number, matchId = 'm1') {
+  return renderHook(
+    (props: { matchId: string; frames: number }) =>
+      useTimelineMarks({
+        matchId: props.matchId,
+        doc: testReplayDoc({ frameCount: props.frames }),
+        player: 'a',
+        kills: [kill as never],
+        medals: [medal],
+        nameOfXuid: (xuid: string) => (xuid === 'a' ? 'Alpha' : 'Bravo'),
+      }),
+    { initialProps: { matchId, frames } },
+  )
+}
+
+/** A ledger server that answers after `ms`, and drops a request whose signal aborts. */
+function slowServer(ms: number): AbortSignal[] {
+  const signals: AbortSignal[] = []
+  vi.mocked(fetchLedger).mockClear()
+  vi.mocked(fetchLedger).mockImplementation((_matchId: string, _fromMs: number, _toMs: number, signal?: AbortSignal) => {
+    if (signal) signals.push(signal)
+    return new Promise<Awaited<ReturnType<typeof fetchLedger>>>((resolve, reject) => {
+      const timer = setTimeout(() => resolve({ events: LEDGER, clock: { frameIntervalMs: 33 } }), ms)
+      signal?.addEventListener('abort', () => {
+        clearTimeout(timer)
+        reject(new DOMException('Aborted', 'AbortError'))
+      })
+    })
+  })
+  return signals
+}
+
+const tick = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+
+describe('useTimelineMarks ledger fetch', () => {
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => { vi.useRealTimers() })
+
+  it('a match growing every 100 ms with a 500 ms server fetches at most once per interval, never aborting, and fetches the newest length last', async () => {
+    const signals = slowServer(500)
+    const h = liveHook(100)
+    let frames = 100
+    for (let i = 0; i < 300; i++) {
+      await tick(100)
+      frames++
+      h.rerender({ matchId: 'm1', frames })
+    }
+    expect(vi.mocked(fetchLedger).mock.calls.length).toBeLessThanOrEqual(4)
+    expect(signals.some((s) => s.aborted)).toBe(false)
+    expect(h.result.current.ledger).toHaveLength(LEDGER.length)
+    // Once the gap has passed, the newest length is fetched.
+    await tick(LEDGER_REFETCH_MS + 1000)
+    const calls = vi.mocked(fetchLedger).mock.calls
+    expect(calls[calls.length - 1][2]).toBe(frameToMs(frames, testReplayDoc({ frameCount: frames })))
+    h.unmount()
+  })
+
+  it('a server slower than the growth interval still lands its answer', async () => {
+    const signals = slowServer(2000)
+    const h = liveHook(100)
+    for (let i = 1; i <= 50; i++) {
+      await tick(100)
+      h.rerender({ matchId: 'm1', frames: 100 + i })
+    }
+    expect(vi.mocked(fetchLedger)).toHaveBeenCalledTimes(1)
+    expect(signals[0].aborted).toBe(false)
+    expect(h.result.current.ledger).toHaveLength(LEDGER.length)
+    h.unmount()
+  })
+
+  it('a match change aborts the fetch in flight and fetches the new match at once', async () => {
+    const signals = slowServer(500)
+    const h = liveHook(100)
+    await tick(100)
+    h.rerender({ matchId: 'm2', frames: 100 })
+    expect(signals[0].aborted).toBe(true)
+    expect(vi.mocked(fetchLedger)).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(fetchLedger).mock.calls[1][0]).toBe('m2')
+    h.unmount()
+  })
+
+  it('an unmount aborts the fetch in flight', async () => {
+    const signals = slowServer(500)
+    const h = liveHook(100)
+    await tick(100)
+    h.unmount()
+    expect(signals[0].aborted).toBe(true)
+  })
+
+  it('a stored match (its length never moves) makes one fetch', async () => {
+    slowServer(500)
+    const h = liveHook(100)
+    for (let i = 0; i < 30; i++) {
+      await tick(1000)
+      h.rerender({ matchId: 'm1', frames: 100 })
+    }
+    expect(vi.mocked(fetchLedger)).toHaveBeenCalledTimes(1)
+    expect(h.result.current.ledger).toHaveLength(LEDGER.length)
+    h.unmount()
+  })
+
+  it('a stored match\'s failed fetch is not asked again', async () => {
+    vi.mocked(fetchLedger).mockClear()
+    vi.mocked(fetchLedger).mockRejectedValueOnce(new Error('HTTP 500'))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const h = liveHook(100)
+    for (let i = 0; i < 60; i++) {
+      await tick(1000)
+      h.rerender({ matchId: 'm1', frames: 100 })
+    }
+    expect(vi.mocked(fetchLedger)).toHaveBeenCalledTimes(1)
+    warn.mockRestore()
+    h.unmount()
+  })
+
+  it('a live match\'s failed fetch is asked again at the next growth, no sooner than the interval', async () => {
+    vi.mocked(fetchLedger).mockClear()
+    vi.mocked(fetchLedger).mockRejectedValueOnce(new Error('HTTP 500'))
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const h = liveHook(100)
+    await tick(1000)
+    h.rerender({ matchId: 'm1', frames: 101 })
+    await tick(LEDGER_REFETCH_MS - 2000)
+    expect(vi.mocked(fetchLedger)).toHaveBeenCalledTimes(1)
+    await tick(2000)
+    expect(vi.mocked(fetchLedger)).toHaveBeenCalledTimes(2)
+    expect(h.result.current.ledger).toHaveLength(LEDGER.length)
+    warn.mockRestore()
+    h.unmount()
   })
 })

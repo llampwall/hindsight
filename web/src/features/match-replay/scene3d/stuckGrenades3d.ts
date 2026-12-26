@@ -6,8 +6,8 @@
  * flight and no attach record: the film carries the throw's frame (`t`, when the grenade is created
  * and sticks), the body type it stuck to, and the detonation's frame and position WITH its height
  * (`deto`). Drawn from the film alone, the grenade would not exist between the stick and the
- * explosion, yet in the game it rides the victim the whole time (9220185c, the game winner: KamUz's
- * plasma sticks to BC0R at frame 13193 and goes off at 13222, killing him from the grave).
+ * explosion, yet in the game it rides the victim the whole time (9220185c, the game winner: a player's
+ * plasma sticks to an enemy at frame 13193 and goes off at 13222, killing him from the grave).
  *
  * The body is the living player nearest the detonation point at the detonation (the published
  * point is ON that body); the grenade's place on it is the detonation point taken into that body's

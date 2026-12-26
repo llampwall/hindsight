@@ -89,17 +89,17 @@ func TestKillDetailsCarryTheDecoderRevision(t *testing.T) {
 	}
 }
 
-// TestWithFeedXUIDsNamesAKillerOnlyTheFeedCarries: 96809be1, HWNKLR joined in progress and never
+// TestWithFeedXUIDsNamesAKillerOnlyTheFeedCarries: 96809be1, QZPTMV joined in progress and never
 // died; only the kill feed carries his xuid, and his kill keeps its line.
 func TestWithFeedXUIDsNamesAKillerOnlyTheFeedCarries(t *testing.T) {
-	result := &decfilm.Result{BijectionDetermined: true, FeedXUIDs: map[string]uint64{"HWNKLR": 2533274821658023},
-		Kills: []decfilm.Kill{{TimeMS: 341586, Feed: decfilm.FeedTruth{Killer: "HWNKLR"}}}}
-	if got := killDetails(result, []types.Death{{XUID: 1, Gamertag: "gtftbee"}}); len(got) != 0 {
+	result := &decfilm.Result{BijectionDetermined: true, FeedXUIDs: map[string]uint64{"QZPTMV": 2533000000001002},
+		Kills: []decfilm.Kill{{TimeMS: 341586, Feed: decfilm.FeedTruth{Killer: "QZPTMV"}}}}
+	if got := killDetails(result, []types.Death{{XUID: 1, Gamertag: "kplrodo"}}); len(got) != 0 {
 		t.Fatalf("witness without value: the death feed alone names him: %+v", got)
 	}
-	got := killDetails(result, withFeedXUIDs(result, []types.Death{{XUID: 1, Gamertag: "gtftbee"}}))
-	if len(got) != 1 || got[0].Killer != "2533274821658023" {
-		t.Fatalf("details %+v, want the line credited to xuid 2533274821658023", got)
+	got := killDetails(result, withFeedXUIDs(result, []types.Death{{XUID: 1, Gamertag: "kplrodo"}}))
+	if len(got) != 1 || got[0].Killer != "2533000000001002" {
+		t.Fatalf("details %+v, want the line credited to xuid 2533000000001002", got)
 	}
 	// A feed xuid that disagrees with a death makes the gamertag ambiguous, never one over the other.
 	if ids, n := gamertagXUIDIndex(withFeedXUIDs(&decfilm.Result{FeedXUIDs: map[string]uint64{"Alpha": 2}}, []types.Death{{XUID: 1, Gamertag: "Alpha"}})); n != 1 || len(ids) != 0 {

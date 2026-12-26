@@ -190,7 +190,7 @@ export class Deaths3dLayer implements ActionLayer3d {
     // The center follows the body, and stays where the body was last drawn once it is removed
     // (Jordan, 2026-12-01: "the center stays at the head position after we remove the corpse").
     // Held at the death spot instead (658817df), the ragdoll carried the body out of the shot
-    // (pkg-nit16, Trippy at 62.4 s on d2d08aa2).
+    // (pkg-nit16, the followed player at 62.4 s on d2d08aa2).
     const center = this.corpses.centerOf(this.corpseStyle(xuid).key, d.body.fall, this.center)
     if (center) out.set(center.x, out.y, center.z)
     return out

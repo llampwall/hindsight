@@ -281,6 +281,8 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
       names (ours.fov, the game's setting of the capture), else the app's default, and says which.
       When it ends (passed or failed) the settings mode, stored settings and layers it changed are put
       back (a page load and a reopen when the mode changed) and one `kept:` line says what, read back.
+      A key's relative video or image path is under the references root: $env:IT3D_REFERENCES_ROOT, else
+      <data>\logs\references-root.json holding {"root": "<folder>"}; an absolute path is used as given.
   node tools/theater.mjs compare --list              lists the reference index's keys
 
 ```

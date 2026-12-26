@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { requestedPlayer, xuidOfGamertag } from './useDefaultViewpoint'
 
 const roster = [
-  { xuid: '1', name: 'Rekkles AP' },
+  { xuid: '1', name: 'Vappund ZK' },
   { xuid: '2', name: 'TasteThePainbow' },
 ]
 
@@ -13,7 +13,7 @@ describe('xuidOfGamertag', () => {
     expect(xuidOfGamertag(roster, 'TasteThePainbow')).toBe('2')
   })
   it('ignores case and spacing', () => {
-    expect(xuidOfGamertag(roster, 'rekklesap')).toBe('1')
+    expect(xuidOfGamertag(roster, 'vappundzk')).toBe('1')
   })
   it('returns null when the player is not in the match or no one is signed in', () => {
     expect(xuidOfGamertag(roster, 'Someone Else')).toBeNull()
@@ -23,8 +23,8 @@ describe('xuidOfGamertag', () => {
 
 describe('requestedPlayer', () => {
   it('reads the player a match link asks to follow', () => {
-    expect(requestedPlayer('#/matches/abc?player=Gotenk%20Super')).toBe('Gotenk Super')
-    expect(xuidOfGamertag(roster, requestedPlayer('#/matches/abc?player=rekkles%20ap'))).toBe('1')
+    expect(requestedPlayer('#/matches/abc?player=Malvir%20Quent')).toBe('Malvir Quent')
+    expect(xuidOfGamertag(roster, requestedPlayer('#/matches/abc?player=vappund%20zk'))).toBe('1')
   })
   it('is empty without the query', () => {
     expect(requestedPlayer('#/matches/abc')).toBe('')

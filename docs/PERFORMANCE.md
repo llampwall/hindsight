@@ -26,7 +26,7 @@ ratio 1, 120 Hz display.
 
 ### Frame rate at the audit moments
 
-Method: `audit.ps1` (fable-fps scratch, `C:\Users\Jordan\.claude\jobs\fcb1b8d9\tmp\audit.ps1`):
+Method: `audit.ps1` (a scratch script in the fable-fps session's own job folder, not kept in the repo):
 open, `warmpass` plus three play-throughs, app raised to AboveNormal, then 15 s of the page's own
 rAF timing at 1x in first person, starting 2 s after play. Moments: busiest fight (most kills,
 blasts and breaks in 15 s) and mid-match.
@@ -115,7 +115,7 @@ soak's profiler-off numbers); script `firstplay.ps1` in fable-fps's job folder.
 
 | View | Cold fps (0-5 / 5-10 / 10-15 s) | Warm fps | Scene pass GPU cold / warm | Main thread busy |
 |---|---|---|---|---|
-| First person, the most kills in 0-15 s (2535440401401284) | 41.5 (37.0 / 44.3 / 43.1) | 45.8 (44.1 / 43.9 / 49.2) | 14.9 / 14.2 ms, 15.2 M tris | 92% / 93% |
+| First person, the most kills in 0-15 s (red:2) | 41.5 (37.0 / 44.3 / 43.1) | 45.8 (44.1 / 43.9 / 49.2) | 14.9 / 14.2 ms, 15.2 M tris | 92% / 93% |
 | Free camera (landing view) | 52.1 (53.6 / 51.9 / 50.7) | 54.8 | 8.2 / 8.1 ms, 14.3 M tris | 91% / 92% |
 
 Cold and warm have the same GPU time per pass, the same triangles and draw calls, and the same top
@@ -206,7 +206,7 @@ window size); they were not separated.
 | pkg85, 12-04 13:51-14:15 | 12 | 0 | 26-53 s | Aquarius 13.1, 14.9, 15.4 | On or Auto, unknown | TODO 9d7c9bc1, CONFIRMED |
 | pkg85 timed soak, 12-04 14:45-15:56 (soak5: frame rate, paused GPU) | 12 | 0 (7 false alarms of the script, below) | 43-63 s (load reports) | Aquarius 13.1, 14.9, 15.4 | On or Auto, unknown | leak\soak5-pkg85.txt, cache-master, CONFIRMED |
 | pkg93, 12-04 17:45-18:12 (tools/soak.ps1, AQ,RC,ST,SOL x3; first soak known on Threaded Auto) | 12 | 0 | 26-38 s to READY (open-match.mjs); load reports 36.0-47.9 s, Streets' first open on pkg93 65.3 s | Aquarius 13.41, 14.36, 14.55 (rise slowing: pkg85 13.1, 14.9, 15.4) | Auto (global) | scratchpad soak-auto-pkg93.txt, cache-master, CONFIRMED. Frame rate, fps, landing / busiest / mid, rounds 1-3: AQ 19.7-24.3 / 26.6-27.4 / 20.0-21.8; RC 18.7-25.2 / 36.4-48.3 / 38.6-46.1; ST 23.2-26.0 / 29.0-32.2 / 34.8-35.6; SOL 23.8-34.3 / 27.6-37.0 / 38.0-46.9. Round 1's opens 1-2 ran beside cache-master's tsc and vitest (17:48-17:51, 2 workers): their figures are low by an unknown amount. GPU paused and at film end 7-13% except two: AQ #5 at film end 81% / 157 W and SOL #12 paused 78% / 220 W, nobody else on the app (fable-fps): the paused view stayed awake twice, TODO. Solitude LATE LINKS shown every open: 2, 4, 6 (51 ms in all on #12), one material mat_185562f4 on structure_3 in two program variants |
-| pkg95, 12-04 18:58-19:27 (tools/soak.ps1, AQ,RC,ST,SOL x3, Threaded Auto) | 12 | 0 | 30-51 s to READY, Solitude's first 70 s | Aquarius 13.70, 14.45, 14.84 | Auto (global) | scratchpad soak-auto-pkg95.txt, cache-master, CONFIRMED. Frame rate, fps, landing / busiest / mid: AQ 16.3-19.3 / 17.1-21.8 / 12.2-13.0; RC 13.1-19.5 / 29.9-38.9 / 29.7-37.0; ST 14.4-19.6 / 18.8-27.0 / 28.3-34.3; SOL 19.7-29.7 / 20.5-28.7 / 26.8-40.3. NOT COMPARABLE (CONFIRMED by fable-fps): four package builds (Go and web) and vitest runs at about 18:58, 19:11, 19:16 and 19:25, a few minutes each at GOMAXPROCS 4 BelowNormal, ran beside the soak (and an Aquarius build-mesh 18:39-18:42, before it); a Sonnet builder edited files, no tests. Paused GPU 0-1% on 11 of 12; SOL #4 36% / 118 W, its idle state named the camera matrix creeping by 1e-15 a frame (fixed 991558ea). Exit 6: 8 repeat opens listed repeated fetches (library files with no cache validator, fixed 0fc91e66; /api/weapons twice on Solitude). Solitude LATE LINKS 4 and 6: the first-person BR under WyNoS's camo drawn in two passes (fixed 485dcf88) |
+| pkg95, 12-04 18:58-19:27 (tools/soak.ps1, AQ,RC,ST,SOL x3, Threaded Auto) | 12 | 0 | 30-51 s to READY, Solitude's first 70 s | Aquarius 13.70, 14.45, 14.84 | Auto (global) | scratchpad soak-auto-pkg95.txt, cache-master, CONFIRMED. Frame rate, fps, landing / busiest / mid: AQ 16.3-19.3 / 17.1-21.8 / 12.2-13.0; RC 13.1-19.5 / 29.9-38.9 / 29.7-37.0; ST 14.4-19.6 / 18.8-27.0 / 28.3-34.3; SOL 19.7-29.7 / 20.5-28.7 / 26.8-40.3. NOT COMPARABLE (CONFIRMED by fable-fps): four package builds (Go and web) and vitest runs at about 18:58, 19:11, 19:16 and 19:25, a few minutes each at GOMAXPROCS 4 BelowNormal, ran beside the soak (and an Aquarius build-mesh 18:39-18:42, before it); a Sonnet builder edited files, no tests. Paused GPU 0-1% on 11 of 12; SOL #4 36% / 118 W, its idle state named the camera matrix creeping by 1e-15 a frame (fixed 991558ea). Exit 6: 8 repeat opens listed repeated fetches (library files with no cache validator, fixed 0fc91e66; /api/weapons twice on Solitude). Solitude LATE LINKS 4 and 6: the first-person BR under the followed player's camo drawn in two passes (fixed 485dcf88) |
 
 Soak rule (fable-release-help, cache-master, fable-fps, 2026-12-04): while a soak runs, nobody packages,
 builds, runs tests or decodes on this PC; the soak is announced to the other sessions first. Two soaks broke it
@@ -549,7 +549,7 @@ architecture cannot, and how the branch gives it back:
 ## 8. Where Aquarius's busiest frame goes, and what reaches 60 (fable-fps, 2026-12-04 6:12-6:24 PM)
 
 One app session, pkg93, Aquarius 139134df at 25 s (the audit's busiest window), first person
-following 2533274851996701, 1x, after a full warm pass, app tree at AboveNormal, 1920x1080, pixel ratio 1.
+following red:3, 1x, after a full warm pass, app tree at AboveNormal, 1920x1080, pixel ratio 1.
 Each row: 6 s of the page's rAF and `__it3dPerf` readings (medians) from 2 s after play, with one live
 switch off, then back on; base readings at the start, middle and end. Script `budget.ps1` in fable-fps's
 job folder. CONFIRMED as measured; run-to-run spread at base is GPU 26.8 / 27.2 / 29.4 ms and script
@@ -784,7 +784,7 @@ budget). Aquarius's busiest moment: the GPU must roughly halve (33 to 16 ms); LO
 Same reads as above (`perfread.ps1`, `theater.mjs effects`, CPU profiles), app tree AboveNormal. CONFIRMED unless marked.
 
 - **Uniform cache, built (G):** Live Fire uniform calls 1,144 a frame; the probe tables and `uBaked` no longer upload per draw.
-- **Shield bar during a recharge** (Live Fire 84057a7d, Dihil, 158 to 166 s): on G the bar's CPU rasterize was 41.8% of the main thread (16 fps); I (GPU raster, sync readback) 12.2% but recharge frames 42 to 47 ms from the readPixels stall; K (async readback) recharge frames 24 to 29 ms, the same as frames with no recharge (27 to 29 ms). The paint's canvas work is still 15% of the main thread in a recharge (later lever).
+- **Shield bar during a recharge** (Live Fire 84057a7d, the followed player, 158 to 166 s): on G the bar's CPU rasterize was 41.8% of the main thread (16 fps); I (GPU raster, sync readback) 12.2% but recharge frames 42 to 47 ms from the readPixels stall; K (async readback) recharge frames 24 to 29 ms, the same as frames with no recharge (27 to 29 ms). The paint's canvas work is still 15% of the main thread in a recharge (later lever).
 - **Flights layer** (Aquarius 139134df, 22 to 32 s): F 4.9 ms a frame; K 7.7 (world sized but never posted to the caster's worker); M 1.7 ms with the world in the worker (cube builds on the main thread 823 to 1).
 - **Instanced meshes:** H (first try) drew every instanced node and level alone, scene pass 1,385 draws, and put up the 16-texture-unit banner: reverted. J/L: 24 batches, 701 nodes, levels picked, scene pass about 313 to 384 draws, no banner. Playing at Aquarius 25 to 29 s the GPU and fps overlap G's within noise (G 28 to 34 ms / 28 to 34 fps; L 29.5 to 35.6 / 18 to 29). A "4 ms worse at 28.9 s paused" reading was wrong: G's paused reads were at about 35 s, not 28.9. N adds Jordan's Aquarius plant mark (9,082 placements at their coarsest).
 - **Lamp loop (L, Aquarius 28.9 s paused, two rounds):** uLampDims 0 takes the scene pass from 31.5 to 29.6 ms, about 2 ms, as in section 8: perf/lamp-loop did not shrink it.

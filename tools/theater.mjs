@@ -582,6 +582,17 @@ if (cmd === 'compare') {
   } catch (e) {
     fail(1, e.message)
   }
+  // A keyed reference's relative video or image is under the references root (compareLib.mjs
+  // readReferencesRoot: $env:IT3D_REFERENCES_ROOT, else <data>/logs/references-root.json); an
+  // absolute one, and every ad hoc --video, is used as given.
+  if (plan.key) {
+    const rootOf = () => lib.readReferencesRoot({ data: dataRoot({ flag: dataOpt, start: here }), readFile: (f) => fs.readFileSync(f, 'utf8') })
+    try {
+      plan = { ...plan, ref: lib.resolveReferenceMedia(plan.ref, rootOf, plan.key) }
+    } catch (e) {
+      fail(2, e.message)
+    }
+  }
   const { ref, outDir, key } = plan
   if (!ref.ours) fail(2, `${key ? `"${key}"` : 'this reference'} has no "ours" moment yet (add one to docs/references.json, or pass --match/--at)`)
   if (ref.unsure) console.log(`NOTE "${key}"'s ours moment is marked unsure — check it still lands on the right frame`)

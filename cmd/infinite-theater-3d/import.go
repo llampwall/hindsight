@@ -220,7 +220,7 @@ func rosterOf(doc replay.ReplayDocument, statsPath string) []store.Player {
 		if e.Team != nil {
 			pl.TeamID = *e.Team
 		} else if t, ok := teamByXUID[e.XUID]; ok && e.XUID != "" {
-			// The film did not name this player's team (27de812c: Mikeyy AB): Halo's own match
+			// The film did not name this player's team (27de812c, one player): Halo's own match
 			// stats do. Without this the player defaulted to team 0 and a 4v4 listed as 5v3.
 			pl.TeamID = t
 		}

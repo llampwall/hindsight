@@ -56,7 +56,7 @@ export function trackHand(doc: ReplayDocumentReady): Map<number, HandTrack> {
  * 9220185c (Recharge, 99 kills): 23 flip-and-back pairs last 3 to 6 frames and none fires from
  * the other emplacement; the next shortest flip-and-back lasts 9 frames; the earliest shot after
  * a real swap comes 15 frames after its flip. Read literally, each one drew the other weapon for
- * 3 to 6 frames (demo-9: Rekkles' Shock Rifle became his Bandit for frames 7690-7692).
+ * 3 to 6 frames (demo-9: one player's Shock Rifle became his Bandit for frames 7690-7692).
  */
 export const CANCELLED_SWAP_MAX_FRAMES = 8
 
