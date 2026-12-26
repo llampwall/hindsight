@@ -86,7 +86,7 @@ const NUMBERS = /\b(ms|MB|GB|fps|frame rate|freezes?|stalls?|stalled|CPU|GPU|mem
 const NOT_MEASURING = {
   pov: 'reads the camera back', view: 'reads the camera back', drawer: 'a click; the freezes it lists are only a note', popout: 'a click; the size it reads is the window\'s',
   mark: 'writes a mark', open: 'applies the settings itself', heavy: 'the PC, not the app', watch: 'the PC, not the app',
-  diag: 'a switch', check: 'the code, not the app',
+  diag: 'a switch', check: 'the code, not the app', events: 'the film\'s times, not the app\'s',
 }
 // `heavy`: the move opens, reloads, exports or records (true, or a test of its words), so it holds the
 // PC's heavy-job lock before it touches anything (heavyLib.mjs, exit 10 with nothing changed).
