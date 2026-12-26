@@ -132,6 +132,69 @@ export function momentLine({ ref, key, overridden = [] }) {
   return `moment: match ${o.match} at ${Number(o.t).toFixed(2)} s, follow ${o.follow ?? 'none'}, view ${o.view ?? 'as is'} (${src})`
 }
 
+/**
+ * The references root: the folder a reference's relative `video` or `image` path is under. The
+ * tracked index holds no machine's own folders, so the root is machine state, kept in ONE file
+ * beside the tool's other shared state (the slot, the marks, the gaps log): <data>/logs/
+ * references-root.json, `{ "root": "<absolute folder>" }`, where <data> is the data root as
+ * gaps.mjs resolves it (--data, IT3D_DATA_DIR, the checkout's data, LOCALAPPDATA), so every
+ * worktree of a checkout reads the same file. $env:IT3D_REFERENCES_ROOT overrides the file.
+ */
+export const REFERENCES_ROOT_ENV = 'IT3D_REFERENCES_ROOT'
+export const referencesRootFile = (data) => path.join(data, 'logs', 'references-root.json')
+
+/** A path that names its own place (a drive, a UNC share or a rooted path): passed through untouched. */
+export function isAbsoluteMedia(p) {
+  return /^[a-z]:[\\/]/i.test(p) || /^[\\/]/.test(p) || path.isAbsolute(p)
+}
+
+/**
+ * The references root: { root, how } ('env' or the file's path), or { missing } with the refusal
+ * that names the file to create and what goes in it. <readFile> returns the file's text or throws
+ * (ENOENT when absent).
+ */
+export function readReferencesRoot({ env = process.env, data, readFile }) {
+  const file = referencesRootFile(data)
+  const fix = `create ${file} holding {"root": "<the absolute folder the reference videos sit under>"} (or set $env:${REFERENCES_ROOT_ENV})`
+  if (env[REFERENCES_ROOT_ENV]) {
+    const root = env[REFERENCES_ROOT_ENV]
+    return isAbsoluteMedia(root) ? { root, how: `$env:${REFERENCES_ROOT_ENV}` } : { missing: `$env:${REFERENCES_ROOT_ENV} is "${root}", not an absolute folder` }
+  }
+  let text
+  try {
+    text = readFile(file)
+  } catch (e) {
+    return { missing: e?.code === 'ENOENT' ? `no references root: ${fix}` : `${file} is not readable (${e?.message ?? e}): ${fix}` }
+  }
+  let root
+  try {
+    root = JSON.parse(text)?.root
+  } catch (e) {
+    return { missing: `${file} is not valid JSON (${e.message}): it must hold {"root": "<the absolute folder the reference videos sit under>"}` }
+  }
+  if (typeof root !== 'string' || !isAbsoluteMedia(root)) return { missing: `${file} names no absolute "root": it must hold {"root": "<the absolute folder the reference videos sit under>"}` }
+  return { root, how: file }
+}
+
+/**
+ * A keyed reference with its `video` / `image` made absolute: a relative one is joined to the
+ * references root, an absolute one passes through. <rootOf> is called only when a relative path
+ * needs the root, and answers readReferencesRoot's { root } or { missing }. Throws the refusal
+ * (naming the key, the path and the file to create) when the root is needed and missing.
+ */
+export function resolveReferenceMedia(ref, rootOf, key = null) {
+  const out = { ...ref }
+  let got = null
+  for (const field of ['video', 'image']) {
+    const p = ref[field]
+    if (typeof p !== 'string' || isAbsoluteMedia(p)) continue
+    got ??= rootOf()
+    if (got.missing) throw new Error(`${key ? `"${key}"` : 'this reference'} names its ${field} relative to the references root (${p}); ${got.missing}`)
+    out[field] = path.join(got.root, p)
+  }
+  return out
+}
+
 /** ffmpeg args that pull one frame at `t` seconds from `video` into `outPath` (-ss before -i: fast seek). */
 export function buildFrameExtractArgs(video, t, outPath) {
   return ['-hide_banner', '-loglevel', 'error', '-y', '-ss', String(t), '-i', video, '-frames:v', '1', outPath]
