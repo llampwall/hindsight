@@ -13,6 +13,7 @@ import { MIRROR_BODY, MIRROR_HOST, MirrorElement, MirrorLog } from './mirrorDom'
 import { pngUrl } from './pngUrl'
 import { markDrawThread, setPageInsets } from './onDrawThread'
 import type { StoredPage } from './prefsWire'
+import type { PageMoment } from './stateWire'
 
 /** What the page sends of itself; its settings (`storage`, then each write) are taken by `takeStoredPage`. */
 export interface PageState extends StoredPage {
@@ -25,6 +26,8 @@ export interface PageState extends StoredPage {
   cssVars: Record<string, string>
   /** The player's chrome over the canvas (`chromeInsets`), for the overview. */
   insets?: { top: number; bottom: number }
+  /** The match and its stage (`stateWire`), this thread's `window.__it3dState`. */
+  state?: PageMoment
 }
 
 /** An input event as it crosses: its type, where it was heard, and the fields the cameras read. */
@@ -174,6 +177,7 @@ for (const name of ['texImage2D', 'texSubImage2D']) {
 export function setPageState(s: Partial<PageState>): void {
   if (s.cssVars) cssVars = { ...cssVars, ...s.cssVars }
   if (s.insets) setPageInsets(s.insets)
+  if (s.state) G.__it3dState = s.state
   for (const k of ['innerWidth', 'innerHeight', 'devicePixelRatio'] as const) if (s[k] !== undefined) G[k] = s[k]
 }
 

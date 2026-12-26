@@ -18,6 +18,7 @@ import { playersOnPicture, playerUnder, type PlayerOnPicture } from './framePick
 import { INSETS_EVERY_MS, chromeInsets } from '../topDownView3d'
 import { drawSession, type DrawSession } from './drawSession'
 import { forwardPreferences } from './prefsWire'
+import { forwardState, momentOf } from './stateWire'
 import { forwardTheme } from './themeWire'
 import { haloPreferences } from '../../settings/replayPreferences'
 import type { DrawnFrame, FromWorker, HudLightWire, MatchSource, ToWorker, ViewState } from './protocol'
@@ -53,7 +54,7 @@ export function themeVars(): Record<string, string> {
 export function readPageState(): PageState {
   const storage: Record<string, string> = {}
   try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k) storage[k] = localStorage.getItem(k) ?? '' } } catch { /* no storage: the defaults */ }
-  return { innerWidth: window.innerWidth, innerHeight: window.innerHeight, devicePixelRatio: window.devicePixelRatio || 1, storage, halo: haloPreferences(), cssVars: themeVars() }
+  return { innerWidth: window.innerWidth, innerHeight: window.innerHeight, devicePixelRatio: window.devicePixelRatio || 1, storage, halo: haloPreferences(), cssVars: themeVars(), state: momentOf(window.__it3dState) }
 }
 
 export interface DrawClientEvents {
@@ -118,6 +119,8 @@ export class DrawClient {
     this.stops.push(forwardPreferences((page) => this.page(page)))
     // The colors the page writes from now on: the two sides' change places with the player followed.
     this.stops.push(forwardTheme((cssVars) => this.page({ cssVars })))
+    // Loading, counting down, shown: the scene's records tell a freeze from a load by it.
+    this.stops.push(forwardState((state) => this.page({ state })))
     // The HUD warps the page was served, sent now and whenever they change: the draw thread fetches
     // no HUD data of its own (its shield surface warm-up warps through them, `warmShieldSurface`).
     const sendWarps = () => this.post({ type: 'hudWarps', warps: servedHudWarps() })
