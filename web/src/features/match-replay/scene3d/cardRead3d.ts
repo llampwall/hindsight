@@ -18,13 +18,15 @@ type Bytes = Uint8Array<ArrayBuffer>
 const GIVE_UP_MS = 1000
 
 export class CardRead {
+  private readonly gl: WebGL2RenderingContext
   private readonly frame: WebGLFramebuffer
   private readonly pack: WebGLBuffer
   private texture: WebGLTexture | null = null
   private width = 0
   private height = 0
 
-  constructor(private readonly gl: WebGL2RenderingContext) {
+  constructor(gl: WebGL2RenderingContext) {
+    this.gl = gl
     this.frame = gl.createFramebuffer()
     this.pack = gl.createBuffer()
   }
@@ -85,9 +87,12 @@ export class CardRead {
  * good once it failed, and for one picture when the console asks (`answerByCanvas`, cullAnswer3d).
  */
 export class PictureRead {
+  private card: CardRead | null
   private sheet: OffscreenCanvasRenderingContext2D | null = null
 
-  constructor(private card: CardRead | null = CardRead.open()) {}
+  constructor(card: CardRead | null = CardRead.open()) {
+    this.card = card
+  }
 
   /** bytes: RGBA rows, top row first, or null when neither way works. */
   async bytes(picture: ImageBitmap, byCanvas = false): Promise<Bytes | Uint8ClampedArray | null> {
