@@ -71,7 +71,9 @@ const ManifestName = "footsteps.json"
 // (shots_loop.go's loopPerShotMedia): the Needler's no longer draws its 3.8 s takes or its
 // release takes as a grain.
 // 30: Charges, the sound a charge weapon makes while its trigger is held (charges.go).
-const ManifestVersion = 30
+// 31: ProjectileLoops, the looping sounds a weapon's or a grenade's projectile attaches for its
+// flight (projloops.go), with their filtered falloffs, distance curves and lsnd max radius.
+const ManifestVersion = 31
 
 // rtpcNames labels the RTPC ids a layer is known to carry (FNV-1 of the lowercase name): the Bandit
 // click's weapon_clipcount, and the gates on a step's world layers (`libtool sound a25b3e34 -tree`,
@@ -158,6 +160,10 @@ type Manifest struct {
 	// (the proj tag's, version 9, flybys.go): the round's travel time to a point is the distance
 	// over this speed. Absent when the projectile's speed is not readable.
 	FlybySpeeds map[string]float32 `json:"flybySpeeds,omitempty"`
+	// ProjectileLoops maps a weapon key (its barrel projectile's) or a grenade type
+	// (GrenadeLoopKey, "grenade_<rank>") to the looping sounds its projectile attaches, each
+	// played on the projectile from its launch to its end (version 31, projloops.go).
+	ProjectileLoops map[string][]ProjectileLoop `json:"projectileLoops,omitempty"`
 	// Intro is the whole multiplayer theme the replay's intro plays the rise of, with its own ring-out
 	// (version 5, intro.go); absent when the install lacks it.
 	Intro *Take `json:"intro,omitempty"`
@@ -334,6 +340,13 @@ func removeStaleTakes(dir string, m *Manifest) (int, error) {
 	for _, set := range []map[string]Footstep{m.ShotsTail, m.ShotsCharged, m.ShotsChargedFirstPerson, m.StaiTails, m.StaiTailsFirstPerson, m.Flybys, m.FlybyExits} {
 		for _, f := range set {
 			for _, t := range f.Takes {
+				keep[t.File] = true
+			}
+		}
+	}
+	for _, loops := range m.ProjectileLoops {
+		for _, l := range loops {
+			for _, t := range l.Sound.Takes {
 				keep[t.File] = true
 			}
 		}

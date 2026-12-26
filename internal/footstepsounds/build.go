@@ -76,6 +76,15 @@ type builder struct {
 	// worldCurves is set while the foot and movement sounds are read: their third-person layers
 	// carry their RTPC curves too (version 27), the gates that pick which world layers sound.
 	worldCurves bool
+	// filtered, when set (while a projectile's flight loops are read, projloops.go), also receives
+	// each take's falloff WITH its high-pass and low-pass curves (soundtags.FalloffWithFiltersOf),
+	// keyed like Take.Falloff; Manifest.Falloffs keeps its volume-only entries.
+	filtered map[string]soundtags.Falloff
+	// loopFalloffs keeps each flight loop's filtered falloffs by lsnd id, for a second projectile
+	// that attaches a loop already read (its takes come from the cache).
+	loopFalloffs map[uint32]map[string]soundtags.Falloff
+	// grenadeProjs reads each grenade type's projectile by rank (himap.GrenadeProjectiles).
+	grenadeProjs func() ([]uint32, error)
 }
 
 // events returns the reader of a tag's third-person or first-person event: a looping sound's
@@ -111,7 +120,7 @@ func Build(ctx context.Context, opts Options) (*Result, error) {
 	res := &Result{Manifest: &Manifest{Version: ManifestVersion, Feet: map[string]map[string]Footstep{}, Movement: map[string]Footstep{}}, Silent: map[string][]string{}}
 	b := &builder{tags: ix, media: soundtags.NewMedia(ix, opts.GameRoot), out: opts.OutDir,
 		parsed: map[uint32]*announcer.Tag{}, takes: map[uint32]Footstep{}, firstPerson: map[uint32]Footstep{}, written: map[uint32]Take{}, res: res,
-		loops: map[uint32]bool{}}
+		loops: map[uint32]bool{}, grenadeProjs: func() ([]uint32, error) { return himap.GrenadeProjectiles(ix) }}
 	surfaces := make([]string, 0, len(feetIDs))
 	for surface := range feetIDs {
 		surfaces = append(surfaces, surface)
@@ -149,6 +158,9 @@ func Build(ctx context.Context, opts Options) (*Result, error) {
 		return nil, err
 	}
 	if err := b.flybys(); err != nil {
+		return nil, err
+	}
+	if err := b.projectileLoops(); err != nil {
 		return nil, err
 	}
 	if err := b.intro(); err != nil {
@@ -486,6 +498,15 @@ func (b *builder) mixed(bk *wwise.Bank, t Take, m wwise.MediaMix) Take {
 		return t
 	}
 	key := fmt.Sprintf("%08x", m.Attenuation)
+	if b.filtered != nil {
+		if _, ok := b.filtered[key]; !ok {
+			if a, ok := b.media.Attenuation(bk, m.Attenuation); ok {
+				if f, ok := soundtags.FalloffWithFiltersOf(a); ok {
+					b.filtered[key] = f
+				}
+			}
+		}
+	}
 	if _, ok := b.res.Manifest.Falloffs[key]; !ok {
 		a, ok := b.media.Attenuation(bk, m.Attenuation)
 		if !ok {
