@@ -12,7 +12,7 @@ import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 
 import type { ShotFxEntry } from '../model/shotFx'
 import type { Action3dInputs } from './action3dInputs'
-import { firstPersonKickAt, firstPersonKickOfKey, firstPersonKickWindow, type FirstPersonKick } from './firstPersonKick3d'
+import { KICK_TICKS_PER_SECOND, firstPersonKickAt, firstPersonKickOfKey, firstPersonKickWindow, type FirstPersonKick } from './firstPersonKick3d'
 import { RECOIL_PROFILES, clearRecoil, recoilAt, recoilKindOfKey, recoilWindow, type Recoil, type RecoilKind } from './recoil3d'
 
 /** A slot's shots: their fractional frames (sorted) and their seeds, in the same order. */
@@ -90,10 +90,10 @@ export class ShooterRecoil {
   /**
    * firstPersonAt writes to `out` the FIRST-PERSON offset of weapon `weaponId` held by slot `slot`
    * at frame `frame` when the weapon has a first-person row (`firstPersonKick3d`), and returns
-   * null without one (the rig then takes `at`'s offset, as before). `zoomedAt(shotFrame)`: the
-   * shooter was zoomed at that shot.
+   * null without one (the rig then takes `at`'s offset, as before). `zoomAt(shotFrame)`: how far
+   * the shooter's zoom had gone at that shot (0 hip, 1 zoomed).
    */
-  firstPersonAt(slot: number, frame: number, weaponId: string, zoomedAt: (shotFrame: number) => boolean, out: Recoil): Recoil | null {
+  firstPersonAt(slot: number, frame: number, weaponId: string, zoomAt: (shotFrame: number) => number, out: Recoil): Recoil | null {
     let kick = this.kicks.get(weaponId)
     if (kick === undefined) this.kicks.set(weaponId, (kick = firstPersonKickOfKey(this.doc.weaponLabels?.[weaponId]?.key)))
     if (!kick) return null
@@ -104,8 +104,9 @@ export class ShooterRecoil {
     span.frames = shots.frames
     span.seeds = shots.seeds
     span.from = firstAbove(shots.frames, frame - firstPersonKickWindow(kick) * fps, false)
-    span.to = firstAbove(shots.frames, frame, true)
-    return firstPersonKickAt(span, frame, fps, kick, zoomedAt, out)
+    // A tick past the frame: a shot just after it in time can round onto the frame's tick (`tickOf`).
+    span.to = firstAbove(shots.frames, frame + fps / KICK_TICKS_PER_SECOND, true)
+    return firstPersonKickAt(span, frame, fps, kick, zoomAt, out)
   }
 
   /** at writes to `out` the offset of weapon `weaponId` held by slot `slot` at frame `frame`. */

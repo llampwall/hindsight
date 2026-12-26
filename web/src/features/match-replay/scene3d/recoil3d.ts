@@ -135,6 +135,11 @@ export interface Recoil {
   pitch: number
   yaw: number
   roll: number
+  /**
+   * The deviation is already the first-person rig's own offset in world units, the game's step
+   * (`firstPersonKick3d`): `applyRigRecoil` puts it on as is, without the first-person gain.
+   */
+  rig?: boolean
 }
 
 export function newRecoil(): Recoil {
@@ -158,9 +163,10 @@ export function recoilActive(r: Recoil | null | undefined): r is Recoil {
 /**
  * signedHash: a number in [-1, 1) drawn from seed `seed` and channel `channel` (integer mix, the
  * same as `muzzleFlash3d`'s spray: neighboring seeds are unrelated). Copied rather than imported:
- * this module stays dependency-free, and the avatar imports it.
+ * this module stays dependency-free, and the avatar imports it. `firstPersonKick3d` draws its
+ * impulses from it too.
  */
-function signedHash(seed: number, channel: number): number {
+export function signedHash(seed: number, channel: number): number {
   let h = Math.floor(seed * 7 + channel) | 0
   h = Math.imul(h ^ (h >>> 16), 0x45d9f3b)
   h = Math.imul(h ^ (h >>> 16), 0x45d9f3b)

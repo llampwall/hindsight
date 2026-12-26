@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
- * firstPersonKick3d.test.ts — the SPNKr's first-person gun kick follows its tag (71ab0a2c,
- * "procedural animation fp fire kickback impulse": hip 3, zoomed 0, spring 200, damping 0.7):
- * a push back along the barrel only, none while zoomed, the spring's impulse response in time.
+ * firstPersonKick3d.test.ts — the SPNKr's first-person gun kick is the game's step (the Library,
+ * from the game's exe) with its tag's values (71ab0a2c, "procedural animation fp fire kickback
+ * impulse": hip 3 world units a second, zoomed 0, k 200, ratio 0.7): a push back along the barrel
+ * only, none zoomed, the Library's own numbers tick by tick.
  */
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
@@ -10,37 +11,40 @@ import * as THREE from 'three'
 import type { ShotFxEntry } from '../model/shotFx'
 import {
   FIRST_PERSON_KICKS,
+  KICK_END_SHARE,
+  KICK_TICKS_PER_SECOND,
   firstPersonKickAt,
   firstPersonKickOfKey,
   firstPersonKickWindow,
-  KICK_END_SHARE,
-  springResponse,
-  springShapeOf,
+  kickStepOfRow,
+  shotImpulse,
+  stepOnce,
 } from './firstPersonKick3d'
-import { applyRigRecoil } from './firstPersonRecoil3d'
-import { RECOIL_PROFILES, newRecoil, recoilKindOfKey } from './recoil3d'
+import { FP_RECOIL_GAIN, applyRigRecoil } from './firstPersonRecoil3d'
+import { newRecoil } from './recoil3d'
 import { ShooterRecoil } from './recoilShots3d'
 
-const FPS = 60
+const FPS = 60 // a document at the game's tick rate: one frame per tick
 const SPNKR = FIRST_PERSON_KICKS.hinf_m41_spnkr
-const SHAPE = springShapeOf(200, 0.7)
-const HIP = () => false
-const ZOOMED = () => true
+const HIP = () => 0
+const ZOOMED = () => 1
+const SHOT = 100
 
-/** The kick at frame `frame` for shots at `frames`, zoomed or not at every shot. */
-function kickAt(frames: number[], frame: number, zoomed: (f: number) => boolean = HIP) {
-  return firstPersonKickAt({ frames, from: 0, to: frames.length }, frame, FPS, SPNKR, zoomed, newRecoil())
+/** The Library's x for one hip shot, ticks 1 to 12 after it (world units, three decimals). */
+const LIBRARY_X = [-0.034, -0.054, -0.065, -0.068, -0.067, -0.062, -0.056, -0.048, -0.041, -0.033, -0.026, -0.02]
+
+/** The kick at frame `frame` for shots at `frames` (seed 7 each), the zoom's amount at every shot from `zoom`. */
+function kickAt(frames: number[], frame: number, zoom: (f: number) => number = HIP) {
+  return firstPersonKickAt({ frames, seeds: frames.map(() => 7), from: 0, to: frames.length }, frame, FPS, SPNKR, zoom, newRecoil())
 }
 
 describe('the SPNKr row', () => {
-  it('is the tag\'s spring, its zoomed push is zero, its hip distance the one it had before the table', () => {
+  it('carries the tag\'s values', () => {
     expect(firstPersonKickOfKey('hinf_m41_spnkr')).toBe(SPNKR)
+    expect(SPNKR.hip).toEqual([3, 3])
+    expect(SPNKR.zoomed).toEqual([0, 0])
     expect(SPNKR.stiffness).toBe(200)
     expect(SPNKR.damping).toBe(0.7)
-    expect(SPNKR.zoomedBack).toBe(0)
-    // HAND-MADE until the Library reads the impulse's unit: the SPNKr's family distance, unchanged.
-    expect(recoilKindOfKey('hinf_m41_spnkr')).toBe('heavy')
-    expect(SPNKR.hipBack).toBe(RECOIL_PROFILES.heavy.kick)
   })
 
   it('a weapon without a row has none', () => {
@@ -49,85 +53,99 @@ describe('the SPNKr row', () => {
     expect(firstPersonKickOfKey('toString')).toBeNull()
   })
 
-  it('every row is an underdamped spring', () => {
-    for (const row of Object.values(FIRST_PERSON_KICKS)) {
-      expect(row.damping).toBeGreaterThan(0)
-      expect(row.damping).toBeLessThan(1)
-      expect(row.stiffness).toBeGreaterThan(0)
+  it('a shot\'s impulse: 3 from the hip whatever the seed, 0 zoomed, mixed by the zoom\'s amount', () => {
+    for (const seed of [1, 7, 12345]) {
+      expect(shotImpulse(SPNKR, seed, 0)).toBe(3)
+      expect(shotImpulse(SPNKR, seed, 1)).toBe(0)
+      expect(shotImpulse(SPNKR, seed, 0.25)).toBeCloseTo(2.25, 12)
     }
   })
 })
 
-describe('the spring\'s impulse response', () => {
-  it('peaks at 1 about 0.079 s after the shot', () => {
-    expect(SHAPE.peakAge).toBeCloseTo(0.0788, 3)
-    expect(springResponse(SHAPE.peakAge, SHAPE)).toBeCloseTo(1, 12)
-    // The sampled maximum sits at the peak age: nothing higher anywhere in the window.
-    let best = 0
-    let bestAge = 0
-    for (let age = 0; age < SHAPE.window; age += 0.0001) {
-      const r = springResponse(age, SHAPE)
-      if (r > best) { best = r; bestAge = age }
+describe('the game\'s step', () => {
+  it('gives the Library\'s x for one hip shot, ticks 1 to 12', () => {
+    for (let m = 1; m <= 12; m++) {
+      // back = -x; the Library's values are rounded to three decimals.
+      expect(Math.abs(-kickAt([SHOT], SHOT + m).back - LIBRARY_X[m - 1])).toBeLessThanOrEqual(0.0005 + 1e-9)
     }
-    expect(best).toBeLessThanOrEqual(1 + 1e-12)
-    expect(bestAge).toBeCloseTo(0.079, 3)
   })
 
-  it('is zero at and before the shot', () => {
-    expect(springResponse(0, SHAPE)).toBe(0)
-    expect(springResponse(-0.01, SHAPE)).toBe(0)
+  it('is deepest at tick 4 (0.067 s), 0.0685 world units back', () => {
+    const step = kickStepOfRow(SPNKR)
+    expect(step.peakTick).toBe(4)
+    expect(3 * step.peak).toBeCloseTo(0.0685, 4)
+    expect(kickAt([SHOT], SHOT + 4).back).toBeCloseTo(0.0685, 4)
+    for (let m = 0; m <= 60; m++) expect(kickAt([SHOT], SHOT + m).back).toBeLessThanOrEqual(kickAt([SHOT], SHOT + 4).back)
   })
 
-  it('stays under 1% of its peak from the window\'s end on, and the window ends there', () => {
-    for (let age = SHAPE.window; age < SHAPE.window + 2; age += 0.001) {
-      expect(Math.abs(springResponse(age, SHAPE))).toBeLessThan(KICK_END_SHARE)
+  it('is within 5% of rest by 0.28 s', () => {
+    const deepest = kickAt([SHOT], SHOT + 4).back
+    for (let m = Math.ceil(0.28 * KICK_TICKS_PER_SECOND); m <= 120; m++) {
+      expect(Math.abs(kickAt([SHOT], SHOT + m).back)).toBeLessThan(0.05 * deepest)
     }
-    // Before the end the envelope is still at or above 1%: the window is not longer than it needs.
-    const envelope = (t: number) => Math.exp(-SHAPE.a * t) / SHAPE.peak
-    expect(envelope(SHAPE.window)).toBeCloseTo(KICK_END_SHARE, 12)
-    expect(envelope(SHAPE.window - 0.01)).toBeGreaterThan(KICK_END_SHARE)
-    expect(firstPersonKickWindow(SPNKR)).toBe(SHAPE.window)
+  })
+
+  it('stays under 1% of the deepest point from the window on, and the window is about 0.5 s', () => {
+    const step = kickStepOfRow(SPNKR)
+    const window = firstPersonKickWindow(SPNKR)
+    expect(window).toBeGreaterThan(0.4)
+    expect(window).toBeLessThan(0.6)
+    // The step run on, never cut: from the window on, under 1% for good.
+    const s = { x: 0, v: -1 }
+    for (let m = 1; m <= 600; m++) {
+      stepOnce(s, step)
+      if (m >= step.windowTicks) expect(Math.abs(s.x)).toBeLessThan(KICK_END_SHARE * step.peak)
+    }
+  })
+
+  it('is at rest at and before the shot\'s tick', () => {
+    expect(kickAt([SHOT], SHOT - 1).back).toBe(0)
+    expect(kickAt([SHOT], SHOT).back).toBe(0)
+  })
+
+  it('a quick second shot adds to what is left of the first', () => {
+    const second = SHOT + 3
+    const both = kickAt([SHOT, second], second + 2).back
+    expect(both).toBeGreaterThan(kickAt([SHOT], second + 2).back)
+    expect(both).toBeGreaterThan(kickAt([second], second + 2).back)
+  })
+
+  it('is linear between two ticks', () => {
+    const a = kickAt([SHOT], SHOT + 2).back
+    const b = kickAt([SHOT], SHOT + 3).back
+    expect(kickAt([SHOT], SHOT + 2.25).back).toBeCloseTo(a + (b - a) * 0.25, 12)
   })
 })
 
 describe('firstPersonKickAt', () => {
-  const shot = 100
-  const peakFrame = shot + SHAPE.peakAge * FPS
-
-  it('pushes straight back from the hip, the row\'s distance at the peak, with no rotation', () => {
-    const k = kickAt([shot], peakFrame)
-    expect(k.back).toBeCloseTo(SPNKR.hipBack, 12)
-    for (let f = shot; f < shot + SHAPE.window * FPS + 5; f += 0.5) {
-      const r = kickAt([shot], f)
+  it('pushes only back along the barrel: no rotation, flagged as the rig\'s own offset', () => {
+    for (let f = SHOT; f < SHOT + 40; f += 0.5) {
+      const r = kickAt([SHOT], f)
       expect(r.pitch).toBe(0)
       expect(r.yaw).toBe(0)
       expect(r.roll).toBe(0)
+      expect(r.rig).toBe(true)
     }
   })
 
   it('does not push for a shot fired zoomed', () => {
-    for (let f = shot; f < shot + SHAPE.window * FPS + 5; f += 0.5) {
-      expect(kickAt([shot], f, ZOOMED)).toEqual({ back: 0, pitch: 0, yaw: 0, roll: 0 })
-    }
-    // Zoomed at one shot, from the hip at the next, the first still inside its window: only the hip shot pushes.
-    const second = shot + 20
-    expect(20 / FPS + SHAPE.peakAge).toBeLessThan(SHAPE.window)
-    const mixed = kickAt([shot, second], second + SHAPE.peakAge * FPS, (f) => f === shot)
-    expect(mixed.back).toBeCloseTo(SPNKR.hipBack, 12)
+    for (let f = SHOT; f < SHOT + 40; f += 0.5) expect(kickAt([SHOT], f, ZOOMED).back).toBe(0)
+    // Zoomed at the first shot, from the hip at the second: only the hip shot pushes.
+    const second = SHOT + 10
+    expect(kickAt([SHOT, second], second + 4, (f) => (f === SHOT ? 1 : 0)).back).toBeCloseTo(kickAt([second], second + 4).back, 12)
   })
 
-  it('is at rest before the shot and once the window has passed', () => {
-    expect(kickAt([shot], shot - 1).back).toBe(0)
-    expect(kickAt([shot], shot + SHAPE.window * FPS + 0.01).back).toBe(0)
-  })
-
-  it('puts the rig back only along the barrel: the root never turns', () => {
+  it('puts the rig back along the barrel by x itself, in world units, without the first-person gain', () => {
+    const k = kickAt([SHOT], SHOT + 4)
     const root = new THREE.Object3D()
-    applyRigRecoil(root, kickAt([shot], peakFrame), new THREE.Vector3(0.1, -0.05, 0.02))
+    applyRigRecoil(root, k, new THREE.Vector3(0.1, -0.05, 0.02))
     expect(root.quaternion.equals(new THREE.Quaternion())).toBe(true)
-    expect(root.position.x).toBeLessThan(0)
+    expect(root.position.x).toBeCloseTo(-k.back, 12)
     expect(root.position.y).toBeCloseTo(0, 12)
     expect(root.position.z).toBeCloseTo(0, 12)
+    // A family recoil still takes the gain.
+    applyRigRecoil(root, { ...newRecoil(), back: 0.01 }, new THREE.Vector3())
+    expect(root.position.x).toBeCloseTo(-0.01 * FP_RECOIL_GAIN, 12)
   })
 })
 
@@ -139,8 +157,7 @@ describe('ShooterRecoil.firstPersonAt', () => {
   const recoil = new ShooterRecoil(doc as never, () => ({ shotFx: shots, framesPerSecond: FPS }))
 
   it('reads the SPNKr\'s row; a weapon without a row gets null (the family recoil, as before)', () => {
-    const out = recoil.firstPersonAt(3, 100 + SHAPE.peakAge * FPS, 'rl', HIP, newRecoil())
-    expect(out?.back).toBeCloseTo(SPNKR.hipBack, 12)
+    expect(recoil.firstPersonAt(3, 104, 'rl', HIP, newRecoil())?.back).toBeCloseTo(0.0685, 4)
     expect(recoil.firstPersonAt(3, 104, 'br', HIP, newRecoil())).toBeNull()
   })
 
@@ -151,5 +168,10 @@ describe('ShooterRecoil.firstPersonAt', () => {
     at(20) // back before both
     expect(at(104.5)).toEqual(first)
     expect(first.back).toBeGreaterThan(0)
+  })
+
+  it('a shot past the window no longer counts', () => {
+    const late = 100 + Math.ceil(firstPersonKickWindow(SPNKR) * FPS) + 1
+    expect(recoil.firstPersonAt(3, late, 'rl', HIP, newRecoil())?.back).toBe(0)
   })
 })

@@ -49,7 +49,7 @@ import type { WeaponSwitch, FirstPersonFrameEvents } from './firstPersonActions3
 import type { ReloadEpisode } from './firstPersonReload3d'
 import type { ShotFxEntry } from '../model/shotFx'
 import { magazineInHand, prepareHud } from '../model/hud3d_logic'
-import { zoomAt } from '../model/scopeLogic'
+import { zoomAt, type ScopeTiming } from '../model/scopeLogic'
 import { newRecoil, type Recoil } from './recoil3d'
 import { ShooterRecoil } from './recoilShots3d'
 import { ENGAGED_MS, engagedAt, engagementFrames, markSample, TEAM_MARK_KINDS } from './teamMarks3d'
@@ -371,8 +371,8 @@ export class ActionScene3d {
   private readonly kicks = new Map<number, Recoil>()
   /** The first-person rig's offset (`firstPersonRecoil`), overwritten on each call: one followed player. */
   private readonly fpKick = newRecoil()
-  /** The zoom test `firstPersonRecoil` hands the shots, made once per followed player. */
-  private fpZoomed: { xuid: string; at: (shotFrame: number) => boolean } | null = null
+  /** How far the followed player's zoom had gone at a shot, the function `firstPersonRecoil` hands the shots, made once per player; `timing` the last sight timing given. */
+  private fpZoom: { xuid: string; timing: ScopeTiming | null; at: (shotFrame: number) => number } | null = null
   /** The HUD's readings of the followed player (`magazineInHand`), built for the last one asked. */
   private hud: ReturnType<typeof prepareHud> | null = null
   /** Each slot's damage frames and the engagement window in frames (`engaged`), built on first use. */
@@ -548,18 +548,24 @@ export class ActionScene3d {
   /**
    * firstPersonRecoil: the FIRST-PERSON rig's offset for the followed player `xuid` (life `slot`)
    * at `frame`, when the weapon in hand has a first-person row (`firstPersonKick3d`, read from its
-   * tag); null without one, and the rig takes `heldWeapon`'s recoil as before. Third person never
-   * reads this. Zoomed at a shot: the viewer's own level rule at the shot's frame (`zoomAt`, the
-   * rule the HUD and the scope screen use, read per shot as `shots3d` reads it).
+   * tag and the game's step); null without one, and the rig takes `heldWeapon`'s recoil as before.
+   * Third person never reads this. How far the zoom had gone at a shot: the first-person view's own
+   * zoom (`zoomAt`'s `amount` at the shot, with the sight timing `timing` the scope view is given,
+   * `ScopeView3d.apply`).
    */
-  firstPersonRecoil(xuid: string, slot: number, frame: number): Recoil | null {
+  firstPersonRecoil(xuid: string, slot: number, frame: number, timing: ScopeTiming | null): Recoil | null {
     const w = this.held.at(slot, frame)
     if (!w) return null
-    if (this.fpZoomed?.xuid !== xuid) {
+    let zoom = this.fpZoom
+    if (!zoom || zoom.xuid !== xuid) {
       const doc = this.ctx.doc
-      this.fpZoomed = { xuid, at: (shotFrame) => zoomAt(doc, xuid, Math.floor(shotFrame), null).level > 0 }
+      const made: { xuid: string; timing: ScopeTiming | null; at: (shotFrame: number) => number } = {
+        xuid, timing, at: (shotFrame) => zoomAt(doc, xuid, shotFrame, null, made.timing).amount,
+      }
+      this.fpZoom = zoom = made
     }
-    return this.recoil.firstPersonAt(slot, frame, w.id, this.fpZoomed.at, this.fpKick)
+    zoom.timing = timing
+    return this.recoil.firstPersonAt(slot, frame, w.id, zoom.at, this.fpKick)
   }
 
   /**
