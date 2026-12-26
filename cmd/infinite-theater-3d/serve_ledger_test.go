@@ -625,12 +625,12 @@ func TestLedgerFilters(t *testing.T) {
 		t.Fatalf("plasma kills and deaths = %v", out.Counts)
 	}
 	// A player by gamertag, actor or target.
-	for _, e := range query("?player=bc0r&kind=kill").Events {
+	for _, e := range query("?player=dt3n&kind=kill").Events {
 		if e.Actor.XUID != ledgerDT3N && e.Target.XUID != ledgerDT3N {
 			t.Fatalf("player filter kept %+v", e)
 		}
 	}
-	if out := query("?player=bc0r&kind=kill"); len(out.Events) != 2 {
+	if out := query("?player=dt3n&kind=kill"); len(out.Events) != 2 {
 		t.Fatalf("DT3N's kills = %d", len(out.Events))
 	}
 }
