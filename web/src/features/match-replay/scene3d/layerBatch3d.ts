@@ -48,6 +48,7 @@ import { isMergedMaterial } from './layeredArrays3d'
 import { LevelBatch } from './levelBatch3d'
 import { registerCullBatch, unregisterCullBatch, type BatchPlacements } from './mapCull3d'
 import { attachPieceStream } from './pieceStream3d'
+import { batchedLayerSources } from './compileReady3d'
 import { clearDrawnBy, drawnBy, markDrawnBy, surfaceFamily } from './surfaceProbe3d'
 
 /** The attributes a merged layered material reads (`layeredArrays3d`); `normal` too when it is smooth. */
@@ -230,7 +231,7 @@ interface Member {
  * batchLayer regroups the surfaces under `root` (a posed, lit variant layer; see the header) and
  * writes one console line; the result's `dispose` removes and frees the batches.
  */
-export function batchLayer(root: THREE.Object3D): LayerBatches {
+export function batchLayer(root: THREE.Object3D, beforeCapture = false): LayerBatches {
   const start = performance.now()
   root.updateMatrixWorld(true)
   const toRoot = root.matrixWorld.clone().invert()
@@ -332,6 +333,7 @@ export function batchLayer(root: THREE.Object3D): LayerBatches {
     for (const { mesh } of members) {
       mesh.visible = false
       markDrawnBy(mesh, drawer)
+      if (beforeCapture) batchedLayerSources.add(mesh)
       hidden.push(mesh)
     }
     batched += members.length
@@ -360,6 +362,7 @@ export function batchLayer(root: THREE.Object3D): LayerBatches {
       for (const m of hidden) {
         m.visible = true
         clearDrawnBy(m)
+        if (beforeCapture) batchedLayerSources.delete(m)
       }
     },
   }

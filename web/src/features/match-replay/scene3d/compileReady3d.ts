@@ -399,6 +399,10 @@ export const shadowOnlyBatches = new WeakSet<THREE.Object3D>()
  */
 export const neverDrawn = new WeakSet<THREE.Object3D>()
 
+// Early layer batches keep their hidden originals for picking. Skip just those objects
+// in every color compile until the layer detaches, including a cancelled load.
+export const batchedLayerSources = new WeakSet<THREE.Object3D>()
+
 type Drawable = THREE.Object3D & { material?: THREE.Material | THREE.Material[] | null }
 type ClipGroup = { planes: readonly THREE.Plane[]; intersection: boolean; objects: Drawable[] }
 
@@ -430,7 +434,9 @@ export function compileByClipping(
     // Three compiles even objects outside the camera's layers. A shadow sibling
     // still holds the original layered material after the visible batch gets its
     // own reflection atlas copy. Only its depth material will ever be drawn here.
-    if ((skip && shadowOnlyBatches.has(o) && !camera.layers.test(o.layers)) || (drawnOnly && neverDrawn.has(o))) {
+    if ((skip && shadowOnlyBatches.has(o) && !camera.layers.test(o.layers))
+      || (drawnOnly && neverDrawn.has(o))
+      || (!o.visible && batchedLayerSources.has(o))) {
       left.push([x, x.material])
       return
     }

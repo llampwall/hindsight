@@ -1851,8 +1851,20 @@ export class ReplayScene3d implements Replay3DExportSource {
     // of a program's key, and installed only after the recapture, the compile in between built every
     // layer program without it and the recapture linked 26 again synchronously with it (Streets,
     // 2026-11-29: 34 s of the open's page freeze). `finishLayer` installs again for the batches.
+    // lightLayer chose the materials. Recapture only refreshes their reflections.
+    // Let both capture compiles and the cube cameras see the same draws as playback.
+    if (currentPerfToggles(this.knobs).oneLayerCompile) this.batchLitLayer(layer, true)
     timedSync('variant:attach:cut-early', () => this.mapCut.install([layer.root]))
     return true
+  }
+
+  private batchLitLayer(layer: SurfaceModel, beforeCapture: boolean): void {
+    // Re-adopt this attach's probe copies even on a session cache hit.
+    timedSync('variant:attach:glow', () => {
+      layer.glowAnimation.resetCopies()
+      layer.glowAnimation.adoptCopies(layer.surfaces)
+    })
+    this.layerBatches = timedSync('variant:attach:batch', () => batchLayer(layer.root, beforeCapture))
   }
 
   /** finishLayer: the rest of `attachLayer` after `beginLayer`; nothing when `layer` is no longer the posed one (detached meanwhile). */
@@ -1861,14 +1873,8 @@ export class ReplayScene3d implements Replay3DExportSource {
     // The probes were captured before the layer existed: capture them again so they see it (a
     // Forge map's look is its layer; the canvas alone is an open, empty sky).
     timedSync('variant:attach:recapture', () => this.recaptureSkyLight())
-    // See `attach`: a layer reused from the session cache keeps its previous match's probe copies
-    // until this reset.
-    timedSync('variant:attach:glow', () => {
-      layer.glowAnimation.resetCopies()
-      layer.glowAnimation.adoptCopies(layer.surfaces)
-    })
-    // After the probes chose each surface's material: the batches share it.
-    this.layerBatches = timedSync('variant:attach:batch', () => batchLayer(layer.root))
+    // Latch the order at beginLayer, even if a switch changes during the compile waits.
+    if (!this.layerBatches) this.batchLitLayer(layer, false)
     // The batches' depth, drawn first by the scene pass alone (`depthPrepass3d`): before the cut's
     // install below and the warm-up, so both cover its materials.
     this.layerPrepass = timedSync('variant:attach:prepass', () => buildDepthPrepass(this.layerBatches?.meshes ?? []))

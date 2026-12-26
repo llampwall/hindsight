@@ -17,6 +17,12 @@ describe('perfToggles3d', () => {
     }
   })
 
+  it('opts into early layer batching independently of other warm-up switches', () => {
+    expect(PERF_TOGGLES_DEFAULT.oneLayerCompile).toBe(false)
+    expect(readPerfToggles({ oneLayerCompile: true }, fresh())).toEqual({ ...PERF_TOGGLES_DEFAULT, oneLayerCompile: true })
+    expect(readPerfToggles({ oneLayerCompile: 1 }, fresh()).oneLayerCompile).toBe(false)
+  })
+
   it('reads defaults from nothing or garbage', () => {
     expect(readPerfToggles(undefined, fresh())).toEqual(PERF_TOGGLES_DEFAULT)
     expect(readPerfToggles('x', fresh())).toEqual(PERF_TOGGLES_DEFAULT)
