@@ -57,12 +57,19 @@ const webviewPieceStreamArgument = "--enable-webgl-draft-extensions"
 // on-disk GPUCache). One match links 270-350 programs (21-29 MB of GLSL); at 6 MB the
 // window's GPUCache sat full and evicted as each map compiled (2026-11-30: a first Empyrean
 // open spent 130 s compiling, and the cache shrank from 11.4 to 10.7 MB afterwards), so a
-// map opened again recompiled. --gpu-program-cache-size-kb is passed too; whether WebView2's
-// browser process forwards it to the GPU process is not confirmed (docs/TODO.md).
-// The disk cache is 1 GB: at 256 MB it sat full (261 MB, 4,442 entries, Batch D, 2026-12-05), and
-// the first return to Solitude after Aquarius's first open recompiled everything (135 s, nothing
-// else redone). The memory cache stays at 256 MB: it lives in the GPU process's RAM.
-const webviewShaderCacheArguments = "--gpu-disk-cache-size-kb=1048576 --gpu-program-cache-size-kb=262144"
+// map opened again recompiled.
+//
+// THE TWO SIZES ARE EQUAL ON PURPOSE. At a start the GPU process reads the whole store from disk
+// into memory, whatever the memory limit, newest entry first; each one read goes to the front of
+// its list, so the newest end up last. The first program compiled after that cuts the memory down
+// to its limit from the back: the newest go first (Chromium 159, passthrough_program_cache.cc
+// LoadProgram and TrimLocked, backend_impl.cc OpenNextEntryImpl). With 1 GB on disk and 256 MB in
+// memory, one new shader made nearly every program of the current build compile again, at each
+// start (2026-12-25: opens of 205 and 244 s with 640 to 800 s of the GPU process's processor time,
+// on a build whose programs were all in the store). The entries are a third larger on disk
+// (base64), so at equal limits memory always holds them all.
+// 512 MB is about 8,000 programs; one map at one quality links about 450.
+const webviewShaderCacheArguments = "--gpu-disk-cache-size-kb=524288 --gpu-program-cache-size-kb=524288"
 
 // applyWebViewEnvDefaults sets the WebView2 environment variables the app window needs
 // (the runtime reads them when it starts). A value the user already set is never
