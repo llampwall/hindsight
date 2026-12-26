@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
- * keptShaders3d.ts: the browser keeps every shader program that takes it time to compile.
+ * keptShaders3d.ts: the browser keeps every shader program that takes it time to compile, and
+ * deletes none while it compiles.
  *
  * Chromium writes a compiled program to its shader store on disk at the first look at its link, and
  * only while one of our commands runs. With KHR_parallel_shader_compile on, every link also carries
@@ -20,12 +21,24 @@
  *
  * Without its query a program's COMPLETION_STATUS_KHR is a round trip to the graphics process, which
  * is why all waits share one paced look (`compileReady3d`).
+ *
+ * THE DELETE THAT WAITS. ANGLE answers `deleteProgram` only once the program's link is done
+ * (`ValidateDeleteProgram` resolves it), and the graphics process's one main thread stands still
+ * until then, the page's own picture with it. A material dropped during a load has its compile
+ * behind every other one in the queue: on a busy PC that took over 90 s on a map's first open, and
+ * the browser ended the graphics process as hung, the load with it (the crash record of 2026-12-26,
+ * 8:08 AM, names the call). So a program still compiling is deleted once it is done.
  */
 
 /** How many completion queries a context holds (Chromium's `kMaxProgramCompletionQueries`). */
 export const LINK_QUERIES_HELD = 128
 /** The time between two looks at the links still open. */
 export const LINK_LOOK_MS = 15
+/** The time between two looks at the programs to delete once they are done. */
+export const DELETE_LOOK_MS = 250
+/** The deletes held back since the page started, those waiting now, and the longest wait so far (ms): `window.__it3dHeldDeletes`. */
+export const heldDeletes = { held: 0, waiting: 0, longest: 0 }
+if (typeof window !== 'undefined') (window as unknown as { __it3dHeldDeletes?: typeof heldDeletes }).__it3dHeldDeletes = heldDeletes
 const COMPLETION_STATUS_KHR = 0x91b1
 
 /**
@@ -36,7 +49,7 @@ const COMPLETION_STATUS_KHR = 0x91b1
  */
 export function installKeptShaders(gl: WebGL2RenderingContext, now: () => number = () => performance.now()): void {
   if (!gl.getExtension('KHR_parallel_shader_compile')) return // no query on a link: every program is written
-  const { linkProgram, getProgramParameter } = gl
+  const { linkProgram, getProgramParameter, deleteProgram } = gl
   /** By its completion query, without waiting for the graphics process. */
   const linked = (program: WebGLProgram): boolean => getProgramParameter.call(gl, program, COMPLETION_STATUS_KHR) !== false
   let empty: WebGLProgram[] = []
@@ -58,6 +71,11 @@ export function installKeptShaders(gl: WebGL2RenderingContext, now: () => number
   let behind: WebGLProgram | undefined
   let lookedAt = 0
   let timer: ReturnType<typeof setTimeout> | undefined
+  /** The programs linked and not seen done: a delete of one would wait for its compile. */
+  let compiling = new WeakSet<WebGLProgram>()
+  /** The programs to delete once they are done, with the time of the delete. */
+  let doomed: { program: WebGLProgram; since: number }[] = []
+  let sweeper: ReturnType<typeof setTimeout> | undefined
   const pushOut = (): void => {
     for (const program of open) bare.add(program)
     for (let i = 0; i < LINK_QUERIES_HELD; i++) behind = linkEmpty(i)
@@ -69,7 +87,7 @@ export function installKeptShaders(gl: WebGL2RenderingContext, now: () => number
     timer = undefined
     lookedAt = now()
     let done = 0
-    while (done < open.length && linked(open[done])) done++
+    while (done < open.length && linked(open[done])) compiling.delete(open[done++])
     open.splice(0, done)
     // A whole look at the same one: it is compiling. At the limit the next link takes the first one's query.
     if (open.length && (open[0] === at || open.length >= LINK_QUERIES_HELD)) pushOut()
@@ -85,22 +103,52 @@ export function installKeptShaders(gl: WebGL2RenderingContext, now: () => number
       timer = setTimeout(look, LINK_LOOK_MS)
     }
     linkProgram.call(this, program)
+    compiling.add(program)
     open.push(program)
     // A compile that holds the thread: its timer cannot run.
     if (now() - lookedAt >= LINK_LOOK_MS || open.length >= LINK_QUERIES_HELD) look()
   }
-  gl.getProgramParameter = function (this: WebGL2RenderingContext, program: WebGLProgram, name: number) {
+  const ask = (program: WebGLProgram, name: number): unknown => {
     // A round trip waits for everything handed over before it: not while that is still those links.
     if (name === COMPLETION_STATUS_KHR && behind && bare.has(program)) {
       if (!linked(behind)) return false
       behind = undefined
     }
-    return getProgramParameter.call(this, program, name)
+    const answer: unknown = getProgramParameter.call(gl, program, name)
+    // Done, or a question that has just waited for it (its link status, its uniforms).
+    if (answer !== false) compiling.delete(program)
+    return answer
+  }
+  gl.getProgramParameter = (program: WebGLProgram, name: number) => ask(program, name)
+  /** Deletes what is done, in the order of the deletes: one question a look while the first is not. */
+  const sweep = (): void => {
+    sweeper = undefined
+    while (doomed.length && ask(doomed[0].program, COMPLETION_STATUS_KHR) !== false) {
+      const { program, since } = doomed.shift()!
+      deleteProgram.call(gl, program)
+      heldDeletes.longest = Math.max(heldDeletes.longest, now() - since)
+    }
+    heldDeletes.waiting = doomed.length
+    if (doomed.length) sweeper = setTimeout(sweep, DELETE_LOOK_MS)
+  }
+  gl.deleteProgram = function (this: WebGL2RenderingContext, program: WebGLProgram | null) {
+    if (!program || !compiling.has(program) || ask(program, COMPLETION_STATUS_KHR) !== false) {
+      deleteProgram.call(this, program)
+      return
+    }
+    doomed.push({ program, since: now() })
+    heldDeletes.held++
+    heldDeletes.waiting = doomed.length
+    sweeper ??= setTimeout(sweep, DELETE_LOOK_MS)
   }
   // The programs of a lost context are not the restored one's.
   gl.canvas.addEventListener('webglcontextlost', () => {
     clearTimeout(timer)
-    timer = undefined
+    clearTimeout(sweeper)
+    timer = sweeper = undefined
+    doomed = []
+    heldDeletes.waiting = 0
+    compiling = new WeakSet()
     empty = []
     open = []
     at = behind = undefined
