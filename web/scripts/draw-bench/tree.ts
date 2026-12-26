@@ -61,6 +61,14 @@ export function makeTree(renderer: THREE.WebGLRenderer): Tree {
     () => { const o = some(); if (under(o, scene)) home(o).attach(o) },
     () => { const o = some(); if (o.children.length > 0 && o.children.length < 4) { spare.push(...o.children); o.clear() } },
     () => { const a = some(), b = some(); if (a.parent) a.parent.visible = b.visible },
+    // Hidden and shown again before anyone looks, as the shells over the armor are: alone, all of one parent's, with a child leaving in between.
+    () => { const o = some(); o.visible = !o.visible; o.visible = !o.visible },
+    () => { const kids = some().children; for (const c of kids) c.visible = !c.visible; for (const c of kids) c.visible = !c.visible },
+    () => { const o = some(), at = o.parent; o.visible = !o.visible; if (at && at.children.length > 1) takeOut(at.children[rand(at.children.length)]); o.visible = !o.visible },
+    () => { for (const c of some().children) c.visible = !c.visible },
+    // Not false is shown, as three takes it.
+    () => { (some() as unknown as { visible: unknown }).visible = undefined },
+    () => { (some() as unknown as { visible: unknown }).visible = 1 },
   ]
   // A mesh whose draw hides one object and shows another in the middle of the picture.
   const hook = all.find((o) => (o as THREE.Mesh).isMesh) as THREE.Mesh
@@ -85,6 +93,8 @@ export function makeTree(renderer: THREE.WebGLRenderer): Tree {
       // The outline mask's way: what it meets it may hide, and shows again after the draw.
       const away: THREE.Object3D[] = []
       scene.traverseVisible((o) => { seen.push(o.name); if (rand(12) === 0) { o.visible = false; away.push(o) } })
+      // Half of them back before the draw: their lists stand as they were.
+      if (frame % 2 === 0) for (const o of away.splice(0)) o.visible = true
       met.push(`seen ${seen.join(' ')}`)
       r.render(scene, camera)
       for (const o of away) o.visible = true

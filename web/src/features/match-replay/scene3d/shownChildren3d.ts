@@ -21,7 +21,7 @@ interface ShownLists {
   shown(o: THREE.Object3D): readonly THREE.Object3D[]
   posed(o: THREE.Object3D): readonly THREE.Object3D[]
   forget(o: THREE.Object3D): void
-  /** 0: the kept lists. 1: every list is made again and compared with the kept one (`faults`). 2: no lists. */
+  /** 0: the kept lists. 1: the same, each compared with one made anew before it is used (`faults`). 2: no lists. */
   mode: number
   /** Lists made, the children read to make them, the lists compared under `mode` 1, and those that were wrong, by object. */
   built: number

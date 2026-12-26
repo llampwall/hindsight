@@ -51,10 +51,12 @@ const FIELDS: [anchor: string, patch: string][] = [
 /**
  * THE CHILDREN THAT SHOW. Every render, the shadow map and our own walks went past each hidden object to read that it is
  * hidden: about 5,000 of them beside 1,500 shown in a Live Fire fight, five or six times a picture. Each object now keeps the
- * list of its shown children, and the walks go over that. The list is dropped when a child's `visible` changes or a child
- * joins or leaves, less than once a picture in a fight. `visible` is a getter and a setter over the field `it3dVisible`: code
- * that runs per object per picture reads the field. A list given to `children` whole is noticed by itself; code that edits
- * one in place calls `forgetShown` (src/features/match-replay/scene3d/shownChildren3d.ts, which our own walks go through).
+ * list of its shown children, and the walks go over that. A child that joins or leaves drops the list. A child's `visible`
+ * counts how many children differ from the list (`it3dOff`), so one hidden and shown again before anyone walks leaves it good:
+ * that fight has 180 of those a picture (the shells over the armor, pools that hide everything and show what they use) and
+ * less than one change that stays. `visible` is a getter and a setter over the field `it3dVisible`: code that runs per object
+ * per picture reads the field. A list given to `children` whole is noticed by itself; code that edits one in place calls
+ * `forgetShown` (src/features/match-replay/scene3d/shownChildren3d.ts, which our own walks go through).
  */
 const SHOWN = `let _object3DId = 0;
 
@@ -69,7 +71,7 @@ const it3dLists = {
 	shown: it3dShownOf,
 	posed: it3dPosedOf,
 	forget( object ) { object.it3dShown = null; },
-	// 0: the kept lists. 1: every list made again and compared with the kept one (\`faults\`). 2: no lists, every child is walked.
+	// 0: the kept lists. 1: the same, each compared with one made anew before it is used (\`faults\`). 2: no lists, every child is walked.
 	get mode() { return it3dMode; },
 	set mode( value ) { it3dMode = value; },
 	built: 0,
@@ -80,14 +82,14 @@ const it3dLists = {
 
 function it3dShownOf( object ) {
 
-	return it3dMode === 0 && object.it3dShown !== null && object.it3dFrom === object.children ? object.it3dShown : it3dListOf( object, false );
+	return it3dMode === 0 && object.it3dShown !== null && object.it3dOff === 0 && object.it3dFrom === object.children ? object.it3dShown : it3dListOf( object, false );
 
 }
 
 // The shown children and the hidden bones whose places still count (bareBones3d.ts).
 function it3dPosedOf( object ) {
 
-	return it3dMode === 0 && object.it3dShown !== null && object.it3dFrom === object.children ? object.it3dPosed : it3dListOf( object, true );
+	return it3dMode === 0 && object.it3dShown !== null && object.it3dOff === 0 && object.it3dFrom === object.children ? object.it3dPosed : it3dListOf( object, true );
 
 }
 
@@ -113,20 +115,19 @@ function it3dListOf( object, posed ) {
 	const shown = all.length === 0 ? it3dNone : hidden === 0 ? all : all.filter( it3dShows );
 	const poses = bare === 0 ? shown : bare === hidden ? all : all.filter( it3dPoses );
 
-	if ( it3dMode === 1 && object.it3dShown !== null && object.it3dFrom === all ) {
+	if ( it3dMode === 1 && object.it3dShown !== null && object.it3dOff === 0 && object.it3dFrom === all ) {
 
 		it3dLists.checked ++;
-		if ( it3dDiffer( object.it3dShown, shown ) || it3dDiffer( object.it3dPosed, poses ) ) {
-
-			const name = object.type + ' ' + ( object.name || ( object.parent !== null ? 'in ' + ( object.parent.name || object.parent.type ) : 'at the top' ) );
-			it3dLists.faults[ name ] = ( it3dLists.faults[ name ] || 0 ) + 1;
-
-		}
+		if ( ! it3dDiffer( object.it3dShown, shown ) && ! it3dDiffer( object.it3dPosed, poses ) ) return posed ? object.it3dPosed : object.it3dShown;
+		const name = object.type + ' ' + ( object.name || ( object.parent !== null ? 'in ' + ( object.parent.name || object.parent.type ) : 'at the top' ) );
+		it3dLists.faults[ name ] = ( it3dLists.faults[ name ] || 0 ) + 1;
 
 	}
 
 	it3dLists.built ++;
 	it3dLists.read += all.length;
+	for ( let i = 0, l = all.length; i < l; i ++ ) all[ i ].it3dListed = all[ i ].it3dVisible !== false;
+	object.it3dOff = 0;
 	object.it3dShown = shown;
 	object.it3dPosed = poses;
 	object.it3dFrom = all;
@@ -148,7 +149,7 @@ const WALK = (at: string, call: string, of: string): [from: string, to: string] 
 }
 const LISTS: [from: string, to: string][] = [
   ['let _object3DId = 0;\n', SHOWN],
-  ['\t\tthis.layers = new Layers();\n\t\tthis.visible = true;\n', '\t\tthis.layers = new Layers();\n\t\tthis.it3dVisible = true;\n\t\tthis.it3dShown = null;\n\t\tthis.it3dPosed = null;\n\t\tthis.it3dFrom = null;\n'],
+  ['\t\tthis.layers = new Layers();\n\t\tthis.visible = true;\n', '\t\tthis.layers = new Layers();\n\t\tthis.it3dVisible = true;\n\t\tthis.it3dListed = true;\n\t\tthis.it3dOff = 0;\n\t\tthis.it3dShown = null;\n\t\tthis.it3dPosed = null;\n\t\tthis.it3dFrom = null;\n'],
   ['\tonBeforeShadow( /* renderer, object, camera, shadowCamera, geometry, depthMaterial, group */ ) {}\n', `\tget visible() {
 
 		return this.it3dVisible;
@@ -157,9 +158,12 @@ const LISTS: [from: string, to: string][] = [
 
 	set visible( value ) {
 
-		if ( this.it3dVisible === value ) return;
+		const was = this.it3dVisible;
+		if ( was === value ) return;
 		this.it3dVisible = value;
-		if ( this.parent !== null ) this.parent.it3dShown = null;
+		const shows = value !== false;
+		// \`it3dListed\`: whether it showed when its parent's list was made.
+		if ( this.parent !== null && shows !== ( was !== false ) ) this.parent.it3dOff += shows === this.it3dListed ? - 1 : 1;
 
 	}
 
