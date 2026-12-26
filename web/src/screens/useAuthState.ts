@@ -24,7 +24,7 @@ export type AuthPhase =
   | { phase: 'loading' }
   | { phase: 'signed_out' }
   | { phase: 'pending'; verificationUri: string; userCode: string; expiresAt: string }
-  | { phase: 'signed_in'; gamertag: string }
+  | { phase: 'signed_in'; gamertag: string; xuid?: string }
   | { phase: 'failed'; error: string }
 
 /** Default polling interval while sign-in is pending. */
@@ -44,10 +44,16 @@ export function phaseOfAuthState(body: AuthStateBody): AuthPhase {
         expiresAt: body.expiresAt ?? '',
       }
     case 'signed_in':
-      return { phase: 'signed_in', gamertag: body.gamertag ?? '' }
+      return { phase: 'signed_in', gamertag: body.gamertag ?? '', xuid: body.xuid }
     case 'failed':
       return { phase: 'failed', error: body.error ?? 'sign-in failed' }
   }
+}
+
+/** The signed-in player as a per-player route asks for one (`?player=`): the xuid, which a new
+ *  gamertag does not change, else the gamertag; null when nobody is signed in. */
+export function signedInPlayer(phase: AuthPhase): string | null {
+  return phase.phase === 'signed_in' ? phase.xuid || phase.gamertag || null : null
 }
 
 /** Whether `phase` needs another poll (a sign-in is waiting on the device code). */

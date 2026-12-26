@@ -9,7 +9,7 @@ import { act, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { AuthStateBody } from '../lib/api/standalone'
-import { isAuthPending, phaseOfAuthState, useAuthState } from './useAuthState'
+import { isAuthPending, phaseOfAuthState, signedInPlayer, useAuthState } from './useAuthState'
 
 function jsonResponse(body: unknown, ok = true, status = ok ? 200 : 500): Response {
   return {
@@ -55,6 +55,15 @@ describe('isAuthPending', () => {
     ).toBe(true)
     expect(isAuthPending({ phase: 'signed_in', gamertag: '' })).toBe(false)
     expect(isAuthPending({ phase: 'failed', error: '' })).toBe(false)
+  })
+})
+
+describe('signedInPlayer', () => {
+  it('is the xuid, else the gamertag, else nobody', () => {
+    expect(signedInPlayer(phaseOfAuthState({ state: 'signed_in', gamertag: 'Alpha', xuid: '123' }))).toBe('123')
+    expect(signedInPlayer(phaseOfAuthState({ state: 'signed_in', gamertag: 'Alpha' }))).toBe('Alpha')
+    expect(signedInPlayer({ phase: 'signed_out' })).toBeNull()
+    expect(signedInPlayer({ phase: 'loading' })).toBeNull()
   })
 })
 
