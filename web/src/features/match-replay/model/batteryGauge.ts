@@ -78,14 +78,19 @@ export function gaugeWeapons(doc: ReplayDocumentReady): Set<string> {
     const family = familyOf(r)
     if (family) set.add(family)
   }
+  // A magazine of 0 says nothing of the kind: the game stores 0 in the magazine of an empty
+  // magazine weapon and of every battery weapon (the reader FUN_140ea1018 with the gate closed), so
+  // only a count above 0 makes a magazine weapon. The decoder takes a full battery's 0 out
+  // (film-decoder `replay/ammo_reads_battery.go`, the same rule); this keeps one row it missed
+  // from costing a battery weapon its percent for the whole match.
   for (const r of doc.ammoReads) {
     if (r.gauge != null) note(gauged, r)
-    if (r.mag != null) note(magazine, r)
+    if (r.mag != null && r.mag > 0) note(magazine, r)
   }
   for (const inv of doc.inventory ?? []) {
     ;(inv.am ?? []).forEach((a, w) => {
       if (a?.gauge != null) note(gauged, { slot: inv.slot, t: inv.t, w })
-      if (a?.mag != null) note(magazine, { slot: inv.slot, t: inv.t, w })
+      if (a?.mag != null && a.mag > 0) note(magazine, { slot: inv.slot, t: inv.t, w })
     })
   }
   return new Set([...gauged].filter((family) => !magazine.has(family)))

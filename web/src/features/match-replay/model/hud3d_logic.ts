@@ -454,7 +454,8 @@ function heldAmmo(source: ReturnType<typeof prepareHud>, life: ReplayTrackReady,
 export function batteryAmmo(ammo: HudAmmo | undefined, battery: boolean): HudAmmo | undefined {
   const gauge = ammo?.gauge
   if (!battery) return ammo
-  if (ammo?.mag != null && gauge == null) return ammo
+  // A battery weapon's magazine of 0 is no count (the game stores 0 there): without a gauge it is full.
+  if (ammo?.mag != null && ammo.mag > 0 && gauge == null) return ammo
   return { gauge, pct: batteryPercent(gauge ?? 0) }
 }
 
