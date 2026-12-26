@@ -69,7 +69,10 @@ export function installOpaqueJoins(renderer: THREE.WebGLRenderer): void {
   api.joinOpaque = (list, scene, camera, objects) => {
     if (!mapCullState.mainPass || scene.overrideMaterial || typeof window === 'undefined') return
     const flags = window.__it3dPerfToggles
-    if (flags?.joinDepth !== true) return
+    if (flags?.joinDepth !== true && flags?.joinGrass !== true) {
+      if (out.length) out.length = 0
+      return
+    }
     pass++
     let n = 0
     for (let i = 0; i < list.length;) {

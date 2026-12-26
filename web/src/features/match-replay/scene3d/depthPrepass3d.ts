@@ -41,6 +41,7 @@ import * as THREE from 'three'
 import './batchedColorTexture3d'
 import { depthOnceHook, noteCopy, noteCutCopy } from './depthOnce3d'
 import { markPure, pureAs } from './flatDraw3d'
+import { joinClumps } from './joinedClumps3d'
 import { joinDepthBatches } from './joinedDepth3d'
 import { shareCells } from './mapCells3d'
 import { noteSibling } from './mapPieces3d'
@@ -244,6 +245,7 @@ export function buildDepthPrepass(meshes: readonly THREE.Mesh[], cutouts: readon
     return m
   }
   const placed = meshes.filter((m) => m.parent && hasPrepass(m)).map((m) => prepassMesh(m, materialOf(kindOf(m))))
+  const grass: [THREE.InstancedMesh, THREE.InstancedMesh][] = []
   const cuts = new Map<string, THREE.MeshDepthMaterial>()
   for (const source of cutouts) {
     if (!source.parent || !hasCutPrepass(source)) continue
@@ -254,15 +256,18 @@ export function buildDepthPrepass(meshes: readonly THREE.Mesh[], cutouts: readon
     const mesh = prepassMesh(source, m)
     mesh.renderOrder = CUT_PREPASS_ORDER
     noteCutCopy(mesh)
+    if (source instanceof THREE.InstancedMesh && mesh instanceof THREE.InstancedMesh) grass.push([source, mesh])
     // Hidden with its source (`mapPieces3d`); a batch's sibling has noted itself.
     mesh.userData.restoreSource ??= noteSibling(source, mesh)
     placed.push(mesh)
   }
   const release = joinDepthBatches(placed)
+  const releaseGrass = joinClumps(grass)
   return {
     meshes: placed,
     dispose() {
       release()
+      releaseGrass()
       for (const mesh of placed) {
         // A sibling's storage is its source's: removed only, never disposed (three would free the source's buffers).
         ;(mesh.userData.restoreSource as (() => void) | undefined)?.()

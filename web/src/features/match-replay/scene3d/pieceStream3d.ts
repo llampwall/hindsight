@@ -43,6 +43,25 @@ type DraftMulti = {
   ): void
 }
 
+/** A joined group of static grass patches. The shader remains an ordinary instancing shader. */
+export interface PatchList extends PieceList {
+  zeros: Int32Array
+  indices: number
+}
+export const patchDraws = new WeakMap<THREE.Object3D, PatchList>()
+let activePatches: PatchList | undefined
+
+/** Three and flatDraw both issue this exact indexed call. Only a named patch group substitutes ranges. */
+function installPatchCall(gl: WebGL2RenderingContext, draft: DraftMulti): void {
+  const plain = gl.drawElementsInstanced
+  if (!plain) return
+  gl.drawElementsInstanced = function (mode, count, type, offset, instances) {
+    const l = activePatches
+    if (!l) return plain.call(gl, mode, count, type, offset, instances)
+    draft.multiDrawElementsInstancedBaseVertexBaseInstanceWEBGL(mode, l.counts, 0, type, l.starts, 0, l.instances, 0, l.zeros, 0, l.first, 0, l.n)
+  }
+}
+
 /** three's `batching_pars_vertex` and `batching_vertex` over the stream. No batch here carries colors: one that did would fail to compile. */
 const PARS = /* glsl */ `
 #ifdef USE_BATCHING
@@ -153,6 +172,7 @@ export function installPieceStream(gl: WebGL2RenderingContext): boolean {
     const l = listOf(counts, starts, ids, n)
     if (l.n > 0) draft.multiDrawElementsInstancedBaseVertexBaseInstanceWEBGL(mode, l.counts, 0, type, l.starts, 0, l.instances, 0, l.zeros, 0, l.first, 0, l.n)
   }
+  installPatchCall(gl, draft)
   pieceStream.on = true
   return true
 }
@@ -163,7 +183,17 @@ export function namePieceDraws(renderer: THREE.WebGLRenderer): void {
   const inner = renderer.renderBufferDirect
   renderer.renderBufferDirect = function (this: THREE.WebGLRenderer, camera, scene, geometry, material, object, group) {
     pieceStream.drawing = (object as { isBatchedMesh?: boolean }).isBatchedMesh === true ? object : null
-    inner.call(this, camera, scene, geometry, material, object, group)
+    const patches = (object as THREE.InstancedMesh).isInstancedMesh ? patchDraws.get(object) : undefined
+    if (!patches) return inner.call(this, camera, scene, geometry, material, object, group)
+    activePatches = patches
+    try {
+      const calls = this.info.render.calls
+      inner.call(this, camera, scene, geometry, material, object, group)
+      // Both renderers charge one instance of the complete geometry. Count the actual ranges instead.
+      if (this.info.render.calls > calls) this.info.render.triangles += (patches.indices - geometry.index!.count) / 3
+    } finally {
+      activePatches = undefined
+    }
   } as typeof inner
 }
 
