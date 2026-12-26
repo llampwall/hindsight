@@ -108,31 +108,62 @@ export function useTimelineMarks(p: {
   const [searchQuery, setSearchQuery] = useState('')
 
   // The ledger is fetched once per match, and again as a live match grows (`frameCount` moves at
-  // a live update), at most once every LEDGER_REFETCH_MS: the newest length waits out the rest
-  // of the interval, so the last update is always fetched.
+  // a live update). At most one fetch is in flight, a growth step never aborts it, and two fetch
+  // starts are at least LEDGER_REFETCH_MS apart: the newest length waits for the fetch in flight
+  // and the rest of the interval, so the last update is always fetched. A failed fetch is retried
+  // a whole interval after it failed. Only a match change or an unmount aborts.
   const endMs = frameToMs(doc.frameCount, doc)
-  const lastFetch = useRef<{ matchId: string; at: number } | null>(null)
+  const ledgerFetch = useRef<{
+    matchId: string
+    wantEnd: number
+    abort: AbortController | null
+    timer: ReturnType<typeof setTimeout> | undefined
+    lastStart: number
+  } | null>(null)
   useEffect(() => {
-    const abort = new AbortController()
-    const run = () => {
-      fetchLedger(matchId, 0, endMs, abort.signal)
+    const f = { matchId, wantEnd: 0, abort: null as AbortController | null, timer: undefined as ReturnType<typeof setTimeout> | undefined, lastStart: 0 }
+    ledgerFetch.current = f
+    return () => {
+      f.abort?.abort()
+      if (f.timer !== undefined) clearTimeout(f.timer)
+      if (ledgerFetch.current === f) ledgerFetch.current = null
+    }
+  }, [matchId])
+  useEffect(() => {
+    const f = ledgerFetch.current
+    if (!f || f.matchId !== matchId) return
+    f.wantEnd = endMs
+    // A fetch in flight or one already waiting picks the newest length up when its turn comes.
+    if (f.abort || f.timer !== undefined) return
+    const start = () => {
+      f.timer = undefined
+      const abort = new AbortController()
+      const end = f.wantEnd
+      f.abort = abort
+      f.lastStart = Date.now()
+      let failed = false
+      fetchLedger(matchId, 0, end, abort.signal)
         .then((l) => {
-          // Only a fetch that landed counts (an aborted one, a StrictMode double run say, does not).
-          lastFetch.current = { matchId, at: Date.now() }
-          setLedger(l.events)
+          if (!abort.signal.aborted) setLedger(l.events)
         })
         .catch((err: unknown) => {
-          if (!abort.signal.aborted) console.warn('[timeline-marks] ledger unavailable', err)
+          if (abort.signal.aborted) return
+          failed = true
+          console.warn('[timeline-marks] ledger unavailable', err)
+        })
+        .finally(() => {
+          if (abort.signal.aborted) return
+          f.abort = null
+          if (failed) f.lastStart = Date.now()
+          if (failed || f.wantEnd !== end) schedule()
         })
     }
-    const last = lastFetch.current
-    const wait = last && last.matchId === matchId ? last.at + LEDGER_REFETCH_MS - Date.now() : 0
-    if (wait <= 0) {
-      run()
-      return () => abort.abort()
+    const schedule = () => {
+      const wait = f.lastStart + LEDGER_REFETCH_MS - Date.now()
+      if (f.lastStart === 0 || wait <= 0) start()
+      else f.timer = setTimeout(start, wait)
     }
-    const timer = setTimeout(run, wait)
-    return () => { clearTimeout(timer); abort.abort() }
+    schedule()
   }, [matchId, endMs])
 
   // What a checked kind draws: with a player selected, his events and the match's own (no player in
