@@ -739,6 +739,7 @@ function periodicAt(p: PeriodicPart, x: number, seed: number): number {
  * noise): the same seed, the same values.
  */
 export function propertyAt(f: ParticleFunction, input: (k: number) => number, seed = 0): number {
+  if (f.type === FN_CONSTANT && !f.ranged && !f.modifier) return f.min
   const r = f.ranged ? input(f.rangeInput) : 0
   let v: number
   switch (f.type) {
@@ -1478,11 +1479,8 @@ export function spawnOffset(s: IdleSystem, spawnInput: (k: number) => number, se
  */
 function particleAt(s: IdleSystem, input: (k: number) => number, age: number, rnd: (j: number) => number, life: number, spawnInput: (k: number) => number, worldToEmitter: readonly number[] | null, team: readonly [number, number, number] | undefined, objectColors: ObjectColorOverrides | undefined, o: LiveParticle, ground?: GroundProbe): LiveParticle | null {
   const p = s.emitter.properties
-  PA_PROPS = p
   PA_RAW_INPUT = input
-  PA_INPUT = paInput
   PA_RND = rnd
-  const seedFor = paSeedFor
   const v = paValue
   // The particle velocity input (18) is set from the live velocity below, once the motion is known;
   // anything read before that (the spawn, the speed itself) sees 0.
@@ -1494,15 +1492,15 @@ function particleAt(s: IdleSystem, input: (k: number) => number, age: number, rn
   // INFERRED (Library 6eba6a2): a sprayer (shape 0) starts at its radius along its direction.
   const sprayer = s.emitter.shape === 0
   const cube = s.emitter.shape === SHAPE_CUBE
-  const emission = v('emissionRadius', 0)
+  const emission = v(p.emissionRadius, 0, 'emissionRadius')
   const flags = s.emitter.emitterFlags ?? 0
-  const shaped = SHAPES_DECODED.has(s.emitter.shape) ? shapeSpawn(s.emitter.shape, emission, v('emissionAngle', 0), flags, s.emitter.axisScale, rnd, PA_SHAPE) : null
+  const shaped = SHAPES_DECODED.has(s.emitter.shape) ? shapeSpawn(s.emitter.shape, emission, v(p.emissionAngle, 0, 'emissionAngle'), flags, s.emitter.axisScale, rnd, PA_SHAPE) : null
   let dir0 = shaped && s.emitter.shape !== SHAPE_DEBRIS && (flags & EMITTER_OVERRIDE_DIRECTION) === 0 ? shaped.dir : unitInto(s.emitter.direction[0], s.emitter.direction[1], s.emitter.direction[2], PA_DIR)
   if (sprayer && (flags & EMITTER_OVERRIDE_DIRECTION) === 0) {
-    const angle = v('emissionAngle', 0)
+    const angle = v(p.emissionAngle, 0, 'emissionAngle')
     if (angle !== 0) dir0 = sprayerCone(dir0, angle, rnd, PA_DIR)
   }
-  const si = spawnOffset(s, spawnInput, seedFor('translationalOffset'), PA_SPAWN)
+  const si = spawnOffset(s, spawnInput, paSeedFor(p.translationalOffset, 'translationalOffset'), PA_SPAWN)
   const c = cube ? cubeSpawn(emission, (flags & EMITTER_INSIDE_SHAPE) !== 0, s.emitter.axisScale, rnd, PA_CUBE) : shaped ? shaped.pos : ZERO3
   // The start point before the travel: the spawn point's offset plus the shape's point.
   let bx = si[0] + c[0]
@@ -1524,7 +1522,7 @@ function particleAt(s: IdleSystem, input: (k: number) => number, age: number, rn
   const radius = sprayer || cube || shaped ? 0 : emission
   const ra = rnd(201) * Math.PI * 2
   // The spawner's speed floor for velocity-aligned styles (`launchSpeed`).
-  const speed0 = (s.flags & SYSTEM_NO_VELOCITY) !== 0 ? 0 : launchSpeed(v('velocity', 0), s.emitter.billboard)
+  const speed0 = (s.flags & SYSTEM_NO_VELOCITY) !== 0 ? 0 : launchSpeed(v(p.velocity, 0, 'velocity'), s.emitter.billboard)
   // The movement template's drag damps the launch speed: v = v0 e^(-drag age), travel v0 (1 - e^(-drag age)) / drag.
   const drag = movementDrag(s)
   const travel = drag > 0 ? speed0 * dragKernels(drag, age)[0] : speed0 * age
@@ -1536,10 +1534,10 @@ function particleAt(s: IdleSystem, input: (k: number) => number, age: number, rn
   const wx = dy * uz - dz * uy
   const wy = dz * ux - dx * uz
   const wz = dx * uy - dy * ux
-  const mo = motionOffset(s, input, age, life, seedFor('selfAcceleration'), worldToEmitter, PA_MOTION, PA_ACCVEL) ?? ZERO3
+  const mo = motionOffset(s, input, age, life, paSeedFor(p.selfAcceleration, 'selfAcceleration'), worldToEmitter, PA_MOTION, PA_ACCVEL) ?? ZERO3
   const av = mo === ZERO3 ? ZERO3 : PA_ACCVEL
   // The physics movement's gravity (`gravityOffset`), under the same drag.
-  const go = gravityOffset(s, input, age, life, paGravitySeed(s), worldToEmitter, PA_GRAVITY, PA_GRAVVEL)
+  const go = gravityOffset(s, input, age, life, paSeedFor(s.emitter.movementGravity, 'movementGravity'), worldToEmitter, PA_GRAVITY, PA_GRAVVEL)
   const gv = go ? PA_GRAVVEL : ZERO3
   const gp = go ?? ZERO3
   const mx = mo[0] + gp[0]
@@ -1556,17 +1554,19 @@ function particleAt(s: IdleSystem, input: (k: number) => number, age: number, rn
   const lvz = dz * launch + av[2] + gv[2]
   const lv = Math.sqrt(lvx * lvx + lvy * lvy + lvz * lvz)
   PA_SPEED = 0.1 * lv
-  const x = bx + mx + dx * (along + travel) + radius * (ux * Math.cos(ra) + wx * Math.sin(ra))
-  const y = by + my + dy * (along + travel) + radius * (uy * Math.cos(ra) + wy * Math.sin(ra))
-  const z = bz + mz + dz * (along + travel) + radius * (uz * Math.cos(ra) + wz * Math.sin(ra))
+  const cos = Math.cos(ra)
+  const sin = Math.sin(ra)
+  const x = bx + mx + dx * (along + travel) + radius * (ux * cos + wx * sin)
+  const y = by + my + dy * (along + travel) + radius * (uy * cos + wy * sin)
+  const z = bz + mz + dz * (along + travel) + radius * (uz * cos + wz * sin)
   // The emitter's color override (Team Color: the play's team slot; Color Override 1 and 2: the placed
   // object's colors; replacing or tinting). A Forge FX object's override replaces the color (CONFIRMED,
   // infinite-library forge-objects.md N-forgefx); that it is the tint property it replaces is INFERRED.
-  const tint = overrideTint(colorPropertyAt(p.tint, input, seedFor('tint'), PA_TINT), s.emitter.tintOverrideMode, flags, team, PA_TINT, objectColors)
-  const tint2 = overrideTint(colorPropertyAt(p.tint2, input, seedFor('tint2'), PA_TINT2), s.emitter.tint2OverrideMode, flags, team, PA_TINT2, objectColors)
-  const intensity = Math.max(0, v('intensity', 1))
+  const tint = overrideTint(colorPropertyAt(p.tint, input, paSeedFor(p.tint, 'tint'), PA_TINT), s.emitter.tintOverrideMode, flags, team, PA_TINT, objectColors)
+  const tint2 = overrideTint(colorPropertyAt(p.tint2, input, paSeedFor(p.tint2, 'tint2'), PA_TINT2), s.emitter.tint2OverrideMode, flags, team, PA_TINT2, objectColors)
+  const intensity = Math.max(0, v(p.intensity, 1, 'intensity'))
   const glow = emissionLevel(intensity)
-  const scale = v('scale', 1)
+  const scale = v(p.scale, 1, 'scale')
   const appearance = s.emitter.appearance
   // alphaBlackPoint/alphaWhitePoint travel with the particle (alphaBlack, alphaWhite) and are applied
   // by the pixel program to its FINAL alpha (texture alpha x this alpha x the fades), as every
@@ -1574,9 +1574,9 @@ function particleAt(s: IdleSystem, input: (k: number) => number, age: number, rn
   // particleBlackWhite). The particle's own alpha is not remapped here: remapping it at the vertex
   // (the earlier port of the Library's effects-model.js) left an alpha of 1 at 1 whatever the points,
   // so no emitter ever eroded.
-  const alphaBlack = particleBWPoint(v('alphaBlackPoint', 0))
-  const alphaWhite = particleBWPoint(v('alphaWhitePoint', 1))
-  const alphaRaw = Math.min(1, Math.max(0, v('alpha', 1) * v('alpha2', 1)))
+  const alphaBlack = particleBWPoint(v(p.alphaBlackPoint, 0, 'alphaBlackPoint'))
+  const alphaWhite = particleBWPoint(v(p.alphaWhitePoint, 1, 'alphaWhitePoint'))
+  const alphaRaw = Math.min(1, Math.max(0, v(p.alpha, 1, 'alpha') * v(p.alpha2, 1, 'alpha2')))
   let alpha = alphaRaw
   // intensityAffectsAlpha (bit 4, appearance-bits-wired.md): on top of the glow color term above,
   // the particle's own alpha also scales with its (unbounded) intensity, clamped so a bright
@@ -1590,7 +1590,7 @@ function particleAt(s: IdleSystem, input: (k: number) => number, age: number, rn
   const rotDrag = movementRotationalDrag(s)
   const turned = rotDrag > 0 ? dragKernels(rotDrag, age)[0] : age
   // bitmapVertical (bit 3, without bit 2): a fixed 0.75 turn instead (startingRotation).
-  const rotation = v('rotation', 0) + v('rotationRate', 0) * turned + startingRotation(appearance, () => rnd(302))
+  const rotation = v(p.rotation, 0, 'rotation') + v(p.rotationRate, 0, 'rotationRate') * turned + startingRotation(appearance, paRotationSeed)
   // randomMirrorU/V (bits 0/1): a per-particle random flip of the billboard's U/V, chosen once per
   // particle (rnd(303)/rnd(304), fixed for its life) and packed as one 0-3 code (bit 0 U, bit 1 V)
   // for the instanced aBill.w slot (particleDraw3d's Pools.write/VERTEX decode it).
@@ -1605,10 +1605,11 @@ function particleAt(s: IdleSystem, input: (k: number) => number, age: number, rn
   dir[0] = live ? lvx / lv : dx
   dir[1] = live ? lvy / lv : dy
   dir[2] = live ? lvz / lv : dz
-  o.size = Math.max(0, v('size', 0) * scale * (s.sizeScale || 1))
-  o.scaleX = v('scaleX', 1)
-  o.scaleY = v('scaleY', 1) * v('aspectRatio', 1)
-  o.aspect = v('aspectRatio', 1)
+  o.size = Math.max(0, v(p.size, 0, 'size') * scale * (s.sizeScale || 1))
+  o.scaleX = v(p.scaleX, 1, 'scaleX')
+  const aspect = v(p.aspectRatio, 1, 'aspectRatio')
+  o.scaleY = v(p.scaleY, 1, 'scaleY') * aspect
+  o.aspect = aspect
   o.angle = 2 * Math.PI * rotation
   o.r = tint[0] * tint2[0] * glow
   o.g = tint[1] * tint2[1] * glow
@@ -1617,8 +1618,8 @@ function particleAt(s: IdleSystem, input: (k: number) => number, age: number, rn
   o.alphaRaw = alphaRaw
   o.alphaBlack = alphaBlack
   o.alphaWhite = alphaWhite
-  o.palette = Math.min(1, Math.max(0, v('paletteAnimation', 0)))
-  o.frame = v('frameIndex', 0) + v('animationRate', 0) * age
+  o.palette = Math.min(1, Math.max(0, v(p.paletteAnimation, 0, 'paletteAnimation')))
+  o.frame = v(p.frameIndex, 0, 'frameIndex') + v(p.animationRate, 0, 'animationRate') * age
   o.age = age
   o.life = life
   o.intensity = intensity
@@ -1630,13 +1631,8 @@ function particleAt(s: IdleSystem, input: (k: number) => number, age: number, rn
 
 /**
  * particleAt's state and scratch (module-level, so a particle makes no closures or arrays;
- * particleAt is not reentrant). `PA_PROPS`/`PA_INPUT`/`PA_RND` are the particle's properties,
- * inputs and randoms for `paValue`/`paSeedFor`; the vectors are the helpers' outputs, each read
- * before the next particle.
+ * particleAt is not reentrant). The vectors are read before the next particle.
  */
-let PA_PROPS: Record<string, ParticleFunction> = {}
-let PA_INPUT: (k: number) => number = () => 0
-/** The particle's own inputs (simulateSystem's) and speed, read by `paInput`. */
 let PA_RAW_INPUT: (k: number) => number = () => 0
 let PA_SPEED = 0
 /** paInput: the particle's inputs, its speed for the particle velocity input. */
@@ -1654,10 +1650,7 @@ const PA_MOTION: [number, number, number] = [0, 0, 0]
 const PA_ACCVEL: [number, number, number] = [0, 0, 0]
 const PA_GRAVITY: [number, number, number] = [0, 0, 0]
 const PA_GRAVVEL: [number, number, number] = [0, 0, 0]
-/** The gravity function's seed: drawn like a property's (`paSeedFor`), only when it is periodic. */
-function paGravitySeed(s: IdleSystem): number {
-  return s.emitter.movementGravity?.type === FN_PERIODIC ? Math.floor(PA_RND(500 + nameCode('movementGravity')) * 0x7fffffff) : 0
-}
+function paRotationSeed(): number { return PA_RND(302) }
 const PA_TINT: [number, number, number] = [0, 0, 0]
 const PA_TINT2: [number, number, number] = [0, 0, 0]
 const ZERO3: readonly number[] = Object.freeze([0, 0, 0])
@@ -1667,14 +1660,17 @@ const ZERO3: readonly number[] = Object.freeze([0, 0, 0])
  * property. Only a periodic function reads its seed (propertyAt; blendIntegrals and colorPropertyAt
  * hand it on to propertyAt): any other gets 0 without the draw, which is pure, so every value is the same.
  */
-function paSeedFor(name: string): number {
-  return PA_PROPS[name]?.type === FN_PERIODIC ? Math.floor(PA_RND(500 + nameCode(name)) * 0x7fffffff) : 0
+function paSeedFor(f: ParticleFunction | undefined, name: string): number {
+  return f?.type === FN_PERIODIC ? Math.floor(PA_RND(500 + nameCode(name)) * 0x7fffffff) : 0
 }
 
-/** paValue: property `name` of the current particle, `fallback` when the emitter has none. */
-function paValue(name: string, fallback: number): number {
-  const f = PA_PROPS[name]
-  return f ? propertyAt(f, PA_INPUT, f.type === FN_PERIODIC ? Math.floor(PA_RND(500 + nameCode(name)) * 0x7fffffff) : 0) : fallback
+/**
+ * Read each field at its own call site. Only a periodic property needs its name, to salt the seed.
+ * Keep the emitter live, including any change to a function or its range between plays.
+ */
+function paValue(f: ParticleFunction | undefined, fallback: number, name: string): number {
+  if (!f) return fallback
+  return propertyAt(f, paInput, paSeedFor(f, name))
 }
 
 /** A blank particle, every field present in `particleAt`'s order (one object shape). */

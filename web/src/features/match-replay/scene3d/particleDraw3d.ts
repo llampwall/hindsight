@@ -2231,13 +2231,22 @@ export class ParticlePools {
   write(pool: Pool, p: LiveParticle, anchor: THREE.Matrix4, rootInv: THREE.Matrix4): void {
     if (pool.n >= POOL_CAPACITY) return
     const i = pool.n++
-    Z.set(p.dir[0], p.dir[1], p.dir[2])
-    perpendicularTo(Z, U)
-    W.crossVectors(Z, U)
-    const c = Math.cos(p.angle)
-    const sn = Math.sin(p.angle)
-    X.copy(U).multiplyScalar(c).addScaledVector(W, sn)
-    Y.copy(W).multiplyScalar(c).addScaledVector(U, -sn)
+    // Billboards derive their axes in the shader. Only a center offset or a
+    // perpendicular quad needs the rotated basis here. Parallel uses the unrotated pair.
+    const rotate = pool.mode === 'perpendicular' || pool.centerOffset !== null
+    if (rotate || pool.mode === 'parallel') {
+      Z.set(p.dir[0], p.dir[1], p.dir[2])
+      perpendicularTo(Z, U)
+      W.crossVectors(Z, U)
+      if (rotate) {
+        const c = Math.cos(p.angle)
+        const sn = Math.sin(p.angle)
+        X.copy(U).multiplyScalar(c).addScaledVector(W, sn)
+        Y.copy(W).multiplyScalar(c).addScaledVector(U, -sn)
+      }
+    } else if (pool.mode === 'mesh' || pool.mode === 'meshLocal') {
+      Z.set(p.dir[0], p.dir[1], p.dir[2])
+    }
     // centerOffset (port list item 10): X/Y are still the particle's own unit billboard-plane basis
     // here, before the per-mode scaling below mutates them in place, exactly the frame
     // IdleRender.centerOffset is declared in (the Library's effects.js Pools.write, same block,
