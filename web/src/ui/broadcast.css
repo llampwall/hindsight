@@ -887,6 +887,9 @@ body.bc-has-optimize-bar .bc-stage, body.bc-has-optimize-bar .bc-player { top: v
   border-top: 4px solid var(--bc-sb-team, var(--air)); border-bottom: 1px solid var(--air); }
 .bc-sb-teamline { display: flex; align-items: baseline; justify-content: space-between; gap: 1.5em; }
 .bc-sb-teamname { font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; white-space: nowrap; }
+/* The team's MMR beside its name: the panel note's small dim type, on one line with the name. */
+.bc-sb-mmr { margin-left: 0.9em; font-size: 0.68em; font-weight: 600; letter-spacing: 0.1em; color: var(--ink-dim);
+  font-variant-numeric: tabular-nums; }
 .bc-sb-score { font-size: 1.35em; font-weight: 700; font-variant-numeric: tabular-nums; color: #fff; }
 .bc-sb-cols th { padding: 0.45em 0.8em 0.25em; font-size: 0.7em; font-weight: 600; letter-spacing: 0.18em; text-transform: uppercase;
   color: var(--air); text-align: right; }

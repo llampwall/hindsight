@@ -1771,7 +1771,12 @@ export interface MediaUploadResponse {
 // Match View (Slice 4B)
 // ---------------------------------------------------------------------------
 
-export type MatchViewHeader = components['schemas']['MatchViewHeader']
+export type MatchViewHeader = components['schemas']['MatchViewHeader'] & {
+  /** Each team's MMR, keyed by the team id as a string ("0", "1"): the skill answer's own
+   *  `Result.TeamMmrs` (`contextTeamMmrs`, serve_context_cached.go). Absent when the match's
+   *  skill answer has none (unranked or old matches). */
+  team_mmrs?: Record<string, number> | null
+}
 
 export type MatchViewRank = components['schemas']['MatchViewRank']
 

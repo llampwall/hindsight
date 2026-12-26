@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/llampwall/infinite-theater-3d/internal/build"
@@ -491,6 +492,48 @@ func TestContextCachedMetadata(t *testing.T) {
 	rank, _ := row["skill_rank"].(map[string]any)
 	if got.Header["is_ranked"] != true || got.Header["mode_ui"] != "Oddball" || got.Header["mode_category"] != "Ranked" || got.Header["playlist_label"] != "Ranked Arena" || row["expected_kills"] != 3.5 || row["deaths_stddev"] != 0.8 || rank["rating_value"] != float64(1505) || len(medals) != 1 || medals[0].(map[string]any)["label"] != "Test Medal" || medals[0].(map[string]any)["difficulty"] != "Heroic" {
 		t.Fatalf("%s", rec.Body.String())
+	}
+}
+
+// The skill answer's Result.TeamMmrs (team id to the team's MMR, the same on every entry) is
+// carried to header.team_mmrs; a failed entry is skipped, and a skill answer without TeamMmrs
+// (unranked or old matches) leaves the field absent.
+func TestContextTeamMmrs(t *testing.T) {
+	stats := `{"MatchInfo":{},"Players":[{"PlayerId":"xuid(2533000000000001)","Gamertag":"A","PlayerTeamStats":[{"Stats":{"CoreStats":{"Kills":2}}}]},{"PlayerId":"xuid(2533000000000002)","Gamertag":"B","PlayerTeamStats":[{"Stats":{"CoreStats":{"Kills":1}}}]}]}`
+	for _, tc := range []struct {
+		name  string
+		skill string
+		want  map[string]any
+	}{
+		{"present", `{"Value":[{"Id":"xuid(2533000000000003)","ResultCode":1,"Result":{"TeamMmrs":{"0":1.0,"1":2.0}}},{"Id":"xuid(2533000000000001)","ResultCode":0,"Result":{"TeamId":0,"TeamMmr":1512.3,"TeamMmrs":{"0":1512.3,"1":1498.7,"2":"NaN"}}},{"Id":"xuid(2533000000000002)","ResultCode":0,"Result":{"TeamId":1,"TeamMmr":1498.7,"TeamMmrs":{"0":9.0,"1":9.0}}}]}`, map[string]any{"0": 1512.3, "1": 1498.7}},
+		{"absent", `{"Value":[{"Id":"xuid(2533000000000001)","ResultCode":0,"Result":{"StatPerformances":{"Kills":{"Expected":3.5}}}}]}`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := newFakeStore(t)
+			if err := root.WriteFile(variantPath(root, "abc", "stats-full.json"), []byte(stats)); err != nil {
+				t.Fatal(err)
+			}
+			if err := root.WriteFile(variantPath(root, "abc", "skill.json"), []byte(tc.skill)); err != nil {
+				t.Fatal(err)
+			}
+			rec := get(t, newTestHandlers(root, nil), "/api/matches/abc/context", nil)
+			var got struct {
+				Header map[string]any `json:"header"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			mmrs, has := got.Header["team_mmrs"]
+			if tc.want == nil {
+				if has {
+					t.Fatalf("team_mmrs must be absent: %s", rec.Body.String())
+				}
+				return
+			}
+			if !reflect.DeepEqual(mmrs, tc.want) {
+				t.Fatalf("team_mmrs = %v, want %v", mmrs, tc.want)
+			}
+		})
 	}
 }
 
