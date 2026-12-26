@@ -347,8 +347,8 @@ Reviewed by fable-release-helper the same day; its points are folded in.
 
    | Map, moment | Scene triangles off / on | Paused scene GPU delta | Motion scene GPU off / on | Motion fps off / on |
    |---|---|---|---|---|
-   | Recharge 512155b9, 649 s (Ojitos A99) | 12.5 / 10.1 to 10.5 M | -0.80 ms | 7.95, 8.84 / 8.39, 7.95 ms | 51.0, 50.7 / 45.8, 50.6 |
-   | Live Fire abb84d42, 237 s (HardyHobos13) | 26.8 / 16.1 to 16.5 M | -0.92 ms | 12.42, 12.56 / 10.11, 10.17 ms | 41.7, 44.1 / 47.3, 49.2 |
+   | Recharge 512155b9, 649 s (a followed player) | 12.5 / 10.1 to 10.5 M | -0.80 ms | 7.95, 8.84 / 8.39, 7.95 ms | 51.0, 50.7 / 45.8, 50.6 |
+   | Live Fire abb84d42, 237 s (a followed player) | 26.8 / 16.1 to 16.5 M | -0.92 ms | 12.42, 12.56 / 10.11, 10.17 ms | 41.7, 44.1 / 47.3, 49.2 |
 
    - Recharge: nothing gained; the scene pass is about 8 ms of an 18 ms frame, so another stage holds
      it near 50 fps. Live Fire: 2.3 ms of scene GPU and about 5 fps in motion. Culling CPU median 0.3 to

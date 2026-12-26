@@ -485,7 +485,7 @@
     {
       "video": "P:\\software\\infinite-library\\references\\jordan\\inbox\\simple_frag.mp4",
       "t": 7.3,
-      "note": "The same far blast at +0.7 s: the fireball gone, a dark grey cloud rising. Ours: Pznguin's view of detonation/projectile/17 (61.51 s); his distance to it is not measured.",
+      "note": "The same far blast at +0.7 s: the fireball gone, a dark grey cloud rising. Ours: the followed player's view of detonation/projectile/17 (61.51 s); his distance to it is not measured.",
       "ours": {
         "match": "d2d08aa2-6c94-4693-95c3-429b94feeff0",
         "t": 62.2,
@@ -542,7 +542,7 @@
   "shield.break-sequence": [
     {
       "image": "P:\\software\\infinite-library\\references\\jordan\\players\\02-break-sequence-11.5-11.8s.png",
-      "note": "The break at medium range, 2 x 2 at 11.5, 11.6, 11.7, 11.8 s: a soft pink sphere, hex-lattice fragments thrown out with a white-pink silhouette, the silhouette glow, then the armor's own colors with drifting motes. Ours: the ledger's shieldBreak/7 on d2d08aa2 (Lqgend breaks at 42.37 s), a different player, distance and team color. (Cut from P:\\software\\infinite-library\\references\\jordan\\inbox\\damaged_shield_close.mp4 at 11.5 s.)",
+      "note": "The break at medium range, 2 x 2 at 11.5, 11.6, 11.7, 11.8 s: a soft pink sphere, hex-lattice fragments thrown out with a white-pink silhouette, the silhouette glow, then the armor's own colors with drifting motes. Ours: the ledger's shieldBreak/7 on d2d08aa2 (a player breaks at 42.37 s), a different player, distance and team color. (Cut from P:\\software\\infinite-library\\references\\jordan\\inbox\\damaged_shield_close.mp4 at 11.5 s.)",
       "ours": {
         "match": "d2d08aa2-6c94-4693-95c3-429b94feeff0",
         "t": 42.37,
