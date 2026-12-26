@@ -33,6 +33,25 @@ export function shellSources(root: THREE.Object3D, keep: (m: THREE.Mesh) => bool
   return out
 }
 
+/** A shell kind's doubles: `lit`, as its show function left the set; `aside`, by index, the doubles a merged one stands in for (`shellMerge3d`). */
+export interface ShellPieces {
+  meshes: THREE.Mesh[]
+  lit?: boolean
+  aside?: Uint8Array | null
+}
+
+/**
+ * lightShell shows the set's doubles, or none; those set aside stay hidden. A set already so is not gone through: a player
+ * has seven sets of some twenty doubles, dark nearly always, and each was written every picture.
+ */
+export function lightShell(set: ShellPieces, on: boolean, aside: Uint8Array | null = set.aside ?? null): void {
+  if (set.lit === on && (set.aside ?? null) === aside) return
+  set.lit = on
+  set.aside = aside
+  const meshes = set.meshes
+  for (let k = 0; k < meshes.length; k++) meshes[k].visible = on && (aside === null || aside[k] === 0)
+}
+
 /**
  * shellDouble: a hidden `noOutline` double of piece `src` under `src`'s parent, with a shells'
  * per-player `material`: a skinned mesh bound to `src`'s skeleton for a skinned piece, a plain mesh

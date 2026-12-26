@@ -40,7 +40,8 @@ import {
 } from './shieldGenerator3d'
 import { CAMO_OVERLAY_ORDER } from './activeCamo3d'
 import { particleBlendOf } from './particleDraw3d'
-import { shellDouble, shellSources } from './shellSources3d'
+import { lightShell, shellDouble, shellSources } from './shellSources3d'
+import type { ShellPieces } from './shellSources3d'
 import { drawOnce } from './singlePass3d'
 
 /**
@@ -88,8 +89,8 @@ function passReadout(shell: ShieldEventShell): Record<string, unknown> {
   const first = shell.meshes[0]
   const at = new THREE.Vector3()
   if (first) new THREE.Box3().setFromObject(first).getCenter(at)
-  let shown = true
-  for (let o: THREE.Object3D | null = first ?? null; o; o = o.parent) shown &&= o.visible
+  let shown = shell.lit ?? false
+  for (let o = first?.parent ?? null; o; o = o.parent) shown &&= o.visible
   return {
     blendMode: u.uBlendMode.value,
     noise1: loaded(u.uNoise1.value), noise2: loaded(u.uNoise2.value),
@@ -124,7 +125,7 @@ function noteCamo(shell: ShieldEventShell, play: ShieldEventPlay | null): void {
   camoRows.set(shell, {
     slot: play.slot ?? -1,
     age: play.age,
-    visible: shell.meshes.some((m) => m.visible),
+    visible: shell.lit ?? false,
     edge: peak(u.uEdgeCol.value as THREE.Color),
     flat: peak(u.uFlatCol.value as THREE.Color),
     center: peak(u.uCenterCol.value as THREE.Color),
@@ -136,9 +137,8 @@ function noteCamo(shell: ShieldEventShell, play: ShieldEventPlay | null): void {
   publishCamoRows()
 }
 
-export interface ShieldEventShell {
-  /** The doubles, index-aligned with the copy's shell sources (`shellSources3d`): skinned and rigid. */
-  meshes: THREE.Mesh[]
+/** Its `meshes`: the doubles, index-aligned with the copy's shell sources (`shellSources3d`), skinned and rigid. */
+export interface ShieldEventShell extends ShellPieces {
   material: THREE.ShaderMaterial
   root: THREE.Object3D
   /** The body's center in the root's frame (its rest bounds): fx_root's stand-in on a copy with no `b_pelvis`. */
@@ -426,9 +426,8 @@ function passDark(material: THREE.ShaderMaterial): boolean {
  * properties at its age, its hit centered on its point, `team` in the team color's slot.
  */
 export function showEventShell(shell: ShieldEventShell, play: ShieldEventPlay | null, team: THREE.Color, gameTime: number): void {
-  const on = play !== null && eventLive(play)
-  for (const m of shell.meshes) m.visible = on
-  if (!on || !play) {
+  if (play === null || !eventLive(play)) {
+    lightShell(shell, false)
     noteCamo(shell, null)
     return
   }
@@ -449,7 +448,7 @@ export function showEventShell(shell: ShieldEventShell, play: ShieldEventPlay | 
     POINT.applyMatrix4(shell.root.matrixWorld)
   }
   ;(u.uHitPos.value as THREE.Vector3).copy(POINT)
-  if (passDark(shell.material)) for (const m of shell.meshes) m.visible = false
+  lightShell(shell, !passDark(shell.material))
   noteCamo(shell, play)
 }
 
@@ -535,10 +534,8 @@ export interface HealthPlay {
   b: number
 }
 
-/** A pass of the health generator over a body's or a rig's meshes. */
-export interface HealthShell {
-  /** The doubles, index-aligned with the sources (`shellSources3d`): skinned and rigid. */
-  meshes: THREE.Mesh[]
+/** A pass of the health generator over a body's or a rig's meshes (`meshes`: the doubles, index-aligned with the sources). */
+export interface HealthShell extends ShellPieces {
   material: THREE.ShaderMaterial
 }
 
@@ -567,11 +564,12 @@ function healthInput(name: string | undefined, play: HealthPlay): number {
 
 /** showHealthShell draws `play` on the pass (hidden for null or a scale A of 0: the attachment is off). */
 export function showHealthShell(shell: HealthShell, play: HealthPlay | null, team: THREE.Color, gameTime: number): void {
-  const on = play !== null && play.a > 0
-  for (const m of shell.meshes) m.visible = on
-  if (!on || !play) return
+  if (play === null || !(play.a > 0)) {
+    lightShell(shell, false)
+    return
+  }
   const at = (p: GeneratorProperty) => propertyAt(p, healthInput(p.input, play), p.combineInput !== undefined ? healthInput(p.combineInput, play) : undefined) ?? 0
   setPass(shell.material, play.look.gen, play.look, at, (c) => healthInput(c.input, play), team, gameTime)
   // Camo (B = 0) colors every term black: the pass outputs nothing and is not shown (a pure skip).
-  if (passDark(shell.material)) for (const m of shell.meshes) m.visible = false
+  lightShell(shell, !passDark(shell.material))
 }
