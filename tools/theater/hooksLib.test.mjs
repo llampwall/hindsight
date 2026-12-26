@@ -97,7 +97,7 @@ const NOT_NEEDED = {
   who: { why: 'reads each app\'s state optionally (peekPage)', hooks: ['__it3dState'] },
   alive: { why: 'reads the match id and film time optionally, falling back to --match', hooks: ['__it3dState', '__it3dPlayer'] },
   lab: { why: 'navigates to the lab route, then waits for __it3dLab', hooks: ['__it3dLab'] },
-  readycheck: { why: 'reopens the match itself; the LATE and ready reads come after the load', hooks: ['__it3dLateLinks', '__it3dState', '__it3dFirstDraws', '__it3dGenGpu', '__it3dPlayer', '__it3dReadyFrames', '__it3dGenGpuPools'] },
+  readycheck: { why: 'reopens the match itself; the LATE and ready reads come after the load', hooks: ['__it3dLateLinks', '__it3dState', '__it3dFirstDraws', '__it3dGenGpu', '__it3dPlayer', '__it3dReadyFrames', '__it3dGenGpuPools', '__it3dDraw'] },
   intro: { why: 'waits for __it3dIntro after the replay starts', hooks: ['__it3dIntro'] },
   trace: { why: '__it3dAdded, __it3dAddedObs and __it3dMark0 are made by the tool; __it3dProfileFrames is the tool\'s own counter', hooks: ['__it3dAdded', '__it3dAddedObs', '__it3dMark0', '__it3dProfileFrames'] },
   profile: { why: '__it3dProfileFrames is the tool\'s own counter', hooks: ['__it3dProfileFrames'] },
@@ -121,24 +121,12 @@ function undeclared(e) {
 }
 
 test('a match on its draw thread stops only the moves that read the scene on the page, and says how to put it back', () => {
-  assert.match(onThreadLine('links', true), /draws on its own thread.*it3d\.drawThread', '0'.*removeItem/)
-  assert.equal(onThreadLine('links', false), null)
-  // The draw census and the effect costs ask the draw thread themselves.
-  assert.equal(onThreadLine('draws', true), null)
-  assert.equal(onThreadLine('effects', true), null)
-  // The settings and layers are the page's stores: the draw thread follows them.
-  assert.equal(onThreadLine('layers', true), null)
-  assert.equal(onThreadLine('defaults', true), null)
-  assert.equal(onThreadLine('seek', true), null)
+  for (const m of ['pick', 'nodes']) assert.match(onThreadLine(m, true), /draws on its own thread.*it3d\.drawThread', '0'.*removeItem/, m)
+  assert.equal(onThreadLine('pick', false), null)
+  // The draw census, the effect costs and the late links ask the draw thread themselves; the
+  // settings and layers are the page's stores, which it follows.
+  for (const m of ['draws', 'effects', 'links', 'readycheck', 'layers', 'defaults', 'seek']) assert.equal(onThreadLine(m, true), null, m)
 })
-
-test('links --brief (the note clip ends with) passes on the draw thread; every direct scene move still fails', () => {
-  assert.equal(onThreadLine('links', true, true), null)
-  for (const m of ['links', 'readycheck', 'pick', 'nodes']) assert.match(onThreadLine(m, true, false), /draws on its own thread/, m)
-  // --brief is links' own flag: it lets no other move through.
-  for (const m of ['readycheck', 'pick', 'nodes']) assert.match(onThreadLine(m, true, true), /draws on its own thread/, m)
-})
-
 // ---- the effect costs, read where the scene is ----
 
 /** A fake window with the effect costs in it, as effectCost3d.ts installs them wherever the scene's code runs. */

@@ -20,7 +20,7 @@ export const PAGE_WIDE = new Set(['__it3dState', '__it3dPrefs', '__it3dLateLinks
 export const hookRoot = (name) => String(name).split('.')[0]
 
 /** The moves that read or change the scene on the page itself, which a match on its draw thread does not have there. */
-const SCENE_ON_PAGE = new Set(['links', 'readycheck', 'pick', 'nodes'])
+const SCENE_ON_PAGE = new Set(['pick', 'nodes'])
 /** Whether the open match draws on its own thread. */
 export const ON_THREAD_JS = '!!window.__it3dDraw'
 /**
@@ -28,15 +28,9 @@ export const ON_THREAD_JS = '!!window.__it3dDraw'
  * page, or in the worker of a match on its draw thread (`DrawClient.evaluate`, a promise).
  */
 export const sceneJs = (expr, onThread) => (onThread ? `window.__it3dDraw.evaluate(${JSON.stringify(expr)})` : expr)
-/**
- * The FAIL line for a move that cannot reach a scene on its draw thread, or null. `brief`: the move
- * runs as `links --brief`, the note other moves end with (clip runs it as a sub-step). That one is
- * never refused: notes.mjs lateNote prints NOT_CHECKED_LINE for it on a match on its own thread, so
- * the calling move still finishes with exit 0 and says the late-link check was not run.
- */
-export function onThreadLine(move, onThread, brief = false) {
+/** The FAIL line for a move that cannot reach a scene on its draw thread, or null. */
+export function onThreadLine(move, onThread) {
   if (!onThread || !SCENE_ON_PAGE.has(move)) return null
-  if (brief && move === 'links') return null
   return `the match draws on its own thread, and ${move} reads the scene on the page. Put it there first: eval "localStorage.setItem('it3d.drawThread', '0'); location.reload()", open the match again, and afterwards eval "localStorage.removeItem('it3d.drawThread')"`
 }
 
