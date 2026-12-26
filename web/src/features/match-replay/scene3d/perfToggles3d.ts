@@ -102,6 +102,7 @@ import { readStoredFlag, subscribePreference, subscribeReset } from '../settings
  *    keeps each film frame's cull flags, 'read' and 'skip' replay them with the pyramid's answer read and
  *    discarded or not read at all (`pyramidPace3d`, read there, not by `readPerfToggles`)
  *  - meterLand: unset by default: another thread reads the exposure meter's image (`meterAnswer3d`); 'buffer' reads it here, as before.
+ *  - answerRead: unset by default: that thread, and the pyramid's, read behind a fence (`cardRead3d`); 'canvas' reads through a 2D canvas, as before.
  *  - pyramidLand: unset ('thread') by default: how the pyramid's answer is read, 'thread' by another thread from a
  *    picture of it, 'mid' inside the frame's step, 'start' at the frame's start, 'latch' at the start after the
  *    fence was seen passed (also what 'thread' falls back to)

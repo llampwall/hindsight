@@ -7,8 +7,8 @@
  * read an answer, 10 to 21 ms at worst (Live Fire, 2026-12-24). Here the drawing thread only draws the
  * answer into a corner of its own canvas, before the frame's last pass covers the whole canvas, takes a
  * picture of that corner (`createImageBitmap`: a copy on the card, nothing waits) and posts it to
- * `cullAnswerWorker3d.ts`, which reads it and posts the bytes back. The answer is one texel a unit, black
- * or white and opaque, so the trip through a picture changes nothing.
+ * `cullAnswerWorker3d.ts`, which reads it behind a fence (`cardRead3d.ts`) and posts the bytes back. The
+ * answer is one texel a unit, black or white and opaque, so the trip through a picture changes nothing.
  *
  * Where a browser has no such call, or it fails once, `failed` says so and `MapCullPyramid` goes back to
  * reading the buffer itself for good.
@@ -23,6 +23,14 @@ export function answerRows(data: Uint8ClampedArray | Uint8Array, width: number, 
 }
 
 type AnswerCanvas = HTMLCanvasElement | OffscreenCanvas
+
+/** What the worker is asked: a picture's bytes, `byCanvas` the way it read them before 2026-12-25. */
+export interface AnswerAsk { id: number; picture: ImageBitmap; byCanvas?: boolean }
+
+/** answerByCanvas: the console asks for the old read, a 2D canvas's (`__it3dPerfToggles.answerRead = 'canvas'`). */
+export function answerByCanvas(): boolean {
+  return typeof window !== 'undefined' && (window.__it3dPerfToggles as { answerRead?: unknown } | undefined)?.answerRead === 'canvas'
+}
 
 export class CullAnswerReader {
   /** It could not be used, or broke: never tried again. */
@@ -58,7 +66,7 @@ export class CullAnswerReader {
     const id = ++this.last
     this.waiting = { id, done }
     createImageBitmap(canvas, 0, canvas.height - height, width, height).then((picture) => {
-      if (this.worker && this.waiting?.id === id) this.worker.postMessage({ id, picture }, [picture])
+      if (this.worker && this.waiting?.id === id) this.worker.postMessage({ id, picture, ...(answerByCanvas() ? { byCanvas: true } : {}) } satisfies AnswerAsk, [picture])
       else picture.close()
     }).catch(() => this.fail())
   }
