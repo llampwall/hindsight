@@ -56,44 +56,69 @@ func (l *buildLabeler) stored() []store.Match {
 // Standard key with " (HQ)" after it, never shown raw. Bare match IDs are no build key since
 // 919c7729 (map builds key by meshKeyOf), so one is shown as itself.
 func (l *buildLabeler) label(key string) string {
-	base, q := meshjobs.SplitQuality(key)
-	name := l.baseLabel(base)
-	if q == meshjobs.QualityHigh {
-		name += " (HQ)"
-	}
+	name, _ := l.job(key)
 	return name
 }
 
-func (l *buildLabeler) baseLabel(key string) string {
+// job names one build key as label does, with the stored match the build can be cancelled
+// through: a map's or a Forge layer's ("" for a library, a re-decoded document, or a key no
+// stored match has). The header's build menu reads it, so it asks nothing per stored match.
+func (l *buildLabeler) job(key string) (name, matchID string) {
+	base, q := meshjobs.SplitQuality(key)
+	name, matchID = l.baseJob(base)
+	if q == meshjobs.QualityHigh {
+		name += " (HQ)"
+	}
+	return name, matchID
+}
+
+// jobJSON is one build of the GET /api/builds answer: its key, its name and, when it has one,
+// the match it is cancelled through.
+func (l *buildLabeler) jobJSON(key string) map[string]any {
+	name, matchID := l.job(key)
+	out := map[string]any{"key": key, "label": name}
+	if matchID != "" {
+		out["matchId"] = matchID
+	}
+	return out
+}
+
+func (l *buildLabeler) baseJob(key string) (name, matchID string) {
 	if s, ok := libraryLabels[key]; ok {
-		return s
+		return s, ""
 	}
 	if id, ok := strings.CutPrefix(key, variantPrefix); ok {
 		for _, m := range l.stored() {
-			if m.MatchID == id && m.MapName != "" {
-				return m.MapName + " Forge layer"
+			if m.MatchID == id {
+				if m.MapName == "" {
+					return "Forge layer", id
+				}
+				return m.MapName + " Forge layer", id
 			}
 		}
-		return "Forge layer"
+		return "Forge layer", ""
 	}
 	if id, ok := strings.CutPrefix(key, recodePrefix); ok {
 		for _, m := range l.stored() {
 			if m.MatchID == id && m.MapName != "" {
-				return m.MapName + " match update"
+				return m.MapName + " match update", ""
 			}
 		}
-		return "Match update"
+		return "Match update", ""
 	}
 	for _, m := range l.stored() {
-		if meshKeyOf(m) == key && m.MapName != "" {
-			return m.MapName + " map"
+		if meshKeyOf(m) == key {
+			if m.MapName != "" {
+				return m.MapName + " map", m.MatchID
+			}
+			matchID = m.MatchID
 		}
 	}
-	return key
+	return key, matchID
 }
 
-// handleBuilds answers GET /api/builds with {"active": {key, label, elapsedMs, step} | null,
-// "queued": [{key, label}...], "overall": {done, total, fraction}}; with no build runner,
+// handleBuilds answers GET /api/builds with {"active": {key, label, matchId?, elapsedMs, step} | null,
+// "queued": [{key, label, matchId?}...], "overall": {done, total, fraction}}; with no build runner,
 // nothing is active and nothing queued, and overall is zero. "overall" (LOCAL-CHANGE
 // (infinite-theater-3d)) is what the top-of-page "Optimizing assets" banner reads
 // (web/src/ui/OptimizeBanner.tsx): fraction folds in the active job's own progress (Runner.
@@ -111,12 +136,14 @@ func (h serverHandlers) handleBuilds(w http.ResponseWriter, r *http.Request) {
 	active, queued := h.jobs.Activity()
 	l := &buildLabeler{root: h.root}
 	if active != nil {
-		label := l.label(active.ModuleKey)
-		out["active"] = map[string]any{"key": active.ModuleKey, "label": label, "elapsedMs": active.ElapsedMs, "step": stepLabel(label, active.Stage)}
+		job := l.jobJSON(active.ModuleKey)
+		job["elapsedMs"] = active.ElapsedMs
+		job["step"] = stepLabel(job["label"].(string), active.Stage)
+		out["active"] = job
 	}
 	list := make([]map[string]any, 0, len(queued))
 	for _, k := range queued {
-		list = append(list, map[string]any{"key": k, "label": l.label(k)})
+		list = append(list, l.jobJSON(k))
 	}
 	out["queued"] = list
 	done, total := h.jobs.Progress()
