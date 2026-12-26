@@ -128,6 +128,14 @@ declare global {
   }
 }
 
+const heard = new Set<(state: AppState) => void>()
+
+/** onAppState: told of every publish (the draw thread's copy, `stateWire`); returns the unsubscribe. */
+export function onAppState(hear: (state: AppState) => void): () => void {
+  heard.add(hear)
+  return () => { heard.delete(hear) }
+}
+
 /** publishAppState merges `part` into `window.__it3dState`; `match` is dropped when the route leaves a match. */
 export function publishAppState(part: Partial<Omit<AppState, 'at'>>): void {
   if (typeof window === 'undefined') return
@@ -139,6 +147,7 @@ export function publishAppState(part: Partial<Omit<AppState, 'at'>>): void {
     delete next.quality
   }
   window.__it3dState = next
+  for (const hear of heard) hear(next)
 }
 
 /** matchStageOf: the opened match's stage from the pre-game screen's own state. */

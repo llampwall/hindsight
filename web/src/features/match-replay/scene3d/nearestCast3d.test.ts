@@ -105,6 +105,32 @@ describe('NearestCaster', () => {
     expect(visited / rays).toBeLessThan(40)
   })
 
+  it('an aim held on a wall asks that wall first, and answers as the full cast wherever it goes next', () => {
+    const { objects, mover, rand } = scene(0x51ed270b)
+    const caster = new NearestCaster(objects)
+    const raycaster = new THREE.Raycaster()
+    raycaster.firstHitOnly = true
+    const from = new THREE.Vector3(), dir = new THREE.Vector3(), aim = new THREE.Vector3()
+    let blocked = 0, free = 0, again = 0, asked = 0
+    for (let n = 0; n < 900; n++) {
+      // Thirty frames of an aim that drifts a little, then a jump somewhere else; the mover goes on moving.
+      if (n % 30 === 0) { from.set(rand() * 50 - 25, rand() * 12 - 2, rand() * 50 - 25); aim.set(rand() * 2 - 1, rand() * 1.2 - 0.6, rand() * 2 - 1) }
+      aim.x += (rand() - 0.5) * 0.02; aim.z += (rand() - 0.5) * 0.02
+      mover.position.set(Math.sin(n / 9) * 8, 2, Math.cos(n / 7) * 8); mover.updateMatrixWorld(true)
+      raycaster.set(from, dir.copy(aim).normalize())
+      raycaster.far = 2 + (n % 30) * 0.8
+      const old = raycaster.intersectObjects(objects, false).length > 0
+      const before = asked
+      expect(caster.occludes(raycaster)).toBe(old)
+      asked += caster.visited
+      if (old) { blocked++; if (asked - before === 1) again++ } else free++
+    }
+    expect(blocked).toBeGreaterThan(200)
+    expect(free).toBeGreaterThan(100)
+    // Most blocked tests ask one object.
+    expect(again / blocked).toBeGreaterThan(0.8)
+  })
+
   it('a tie between coplanar twins goes to the earlier one, as three sorts it', () => {
     const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })
     const a = new THREE.Mesh(new THREE.PlaneGeometry(4, 4).rotateX(-Math.PI / 2), material)

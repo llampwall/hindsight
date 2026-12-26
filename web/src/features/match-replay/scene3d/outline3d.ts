@@ -54,6 +54,7 @@ import { LINE_FRAGMENT, MASK_TILE, QUAD_VERTEX, SUBJECT_FRAGMENT, SUBJECT_VERTEX
 import { patternUniforms, setPatternTime } from './outlinePatterns3d'
 import { skeletonOf, StandFigure } from './outlineStand3d'
 import { seeOccluded } from './playerHide3d'
+import { forgetShown } from './shownChildren3d'
 
 /**
  * The outline style every player gets in the viewer's free and observer views: `ostd 747b452e`, the
@@ -463,10 +464,12 @@ export class Outline3d {
           this.wear(s.root, m)
           wholes.push(s.root)
         }
+        forgetShown(this.wholes)
         if (wholes.length > 0) renderer.render(this.wholes, this.camera)
       } finally {
         this.undress()
         wholes.length = 0
+        forgetShown(this.wholes)
       }
       for (let i = 0; i < this.stands.children.length; i++) this.stands.children[i].visible = i < stands
       // Always, even with no stick figure (kept from the multisampled mask, where three copied the
@@ -515,7 +518,7 @@ export class Outline3d {
 
   /**
    * wear dresses `root`'s visible meshes with the mask material; the energy shell
-   * (`noOutline`) is hidden for the mask's duration, where its own shader would write its
+   * (`noOutline`) is left out for the mask's duration, where its own shader would write its
    * color.
    *
    * A merged shadow mesh (`bodyShadow3d`: a Spartan's pieces, a held weapon's parts) draws the
@@ -537,15 +540,18 @@ export class Outline3d {
         if (o === merge.mesh) {
           if (merge.maskPieces > 0) return
         } else if (merge.drawsPiece(o)) {
-          this.muted.push(o)
-          this.mutedLayers.push(o.layers.mask)
-          o.layers.mask = 0
+          this.mute(o)
           return
         }
       }
       if (o.userData.noOutline) {
-        o.visible = false
-        this.hidden.push(o)
+        // Off the layers, not hidden: hiding it would have its parent's list of shown children made again twice a
+        // picture (`shownChildren3d`). With children of its own it is hidden, for theirs not to be drawn either.
+        if (o.children.length === 0) this.mute(o)
+        else {
+          o.visible = false
+          this.hidden.push(o)
+        }
         return
       }
       const mats = Array.isArray(o.material) ? o.material : [o.material]
@@ -553,6 +559,13 @@ export class Outline3d {
       this.swapped.push({ mesh: o, material: o.material })
       o.material = kindVariant(m, o)
     })
+  }
+
+  /** mute takes `o` off every layer until `undress`: the mask does not draw it, but still walks its children. */
+  private mute(o: THREE.Object3D): void {
+    this.muted.push(o)
+    this.mutedLayers.push(o.layers.mask)
+    o.layers.mask = 0
   }
 
   private undress(): void {

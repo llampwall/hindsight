@@ -3,7 +3,7 @@
 // match (LATE LINKS, SLOW FIRST DRAWS, LATE POOLS, GPU GENERATOR / PROGRAM LINK FAILED, SOUND),
 // moved out of theater.mjs so a registry move (moves/state.mjs) prints them the same way.
 // `lateNote(send)` and `soundNote(send)` take the caller's CDP `send` (cdp.mjs).
-import { ON_THREAD_JS } from './hooksLib.mjs'
+import { ON_THREAD_JS, sceneJs } from './hooksLib.mjs'
 
 // ---- late links (web/src/features/match-replay/scene3d/lateLinks3d.ts) ----
 // Every shader program a draw linked instead of a compile froze the page for its link. The
@@ -15,7 +15,9 @@ import { ON_THREAD_JS } from './hooksLib.mjs'
 // `prepareEffects`), and counts as a failure like a late link.
 // First draws (firstDraws3d.ts, with Diagnostics on): each draw in a state the session had not drawn
 // before, timed once the match showed; a slow one is ANGLE building a D3D executable for that state.
-export const LINKS_EXPR = `(() => { const l = window.__it3dLateLinks; if (!l) return null; const m = window.__it3dState?.matchId ?? null; const f = window.__it3dFirstDraws; return { matchId: m, s: l.summary(), list: l.list.filter((x) => !m || x.matchId === m), objects: (l.objects ?? []).filter((x) => !m || x.matchId === m), firstDraws: f ? { on: f.on, warmed: f.warmed, late: f.late, list: f.list.filter((x) => !m || x.matchId === m) } : null } })()`
+// The expressions below run where the scene draws: the page, or the match's draw thread (`sceneJs`),
+// which holds the match and its stage too (`stateWire.ts`). `now` is that side's clock, as `at` is.
+export const LINKS_EXPR = `(() => { const l = window.__it3dLateLinks; if (!l) return null; const m = window.__it3dState?.matchId ?? null; const f = window.__it3dFirstDraws; return { matchId: m, stage: window.__it3dState?.match?.stage ?? null, now: performance.now(), s: l.summary(), list: l.list.filter((x) => !m || x.matchId === m), objects: (l.objects ?? []).filter((x) => !m || x.matchId === m), firstDraws: f ? { on: f.on, warmed: f.warmed, late: f.late, list: f.list.filter((x) => !m || x.matchId === m) } : null } })()`
 export const SLOW_FIRST_DRAW_MS = 100
 export function firstDrawLine(d) {
   return `${String(d.ms).padStart(8)} ms  film ${d.filmS ?? '-'} s  ${d.material}  at ${d.path}  into ${d.target}  ${d.mode}  layout ${d.layout || '(none)'}  (new ${d.newIn})`
@@ -42,20 +44,21 @@ export function programLinkLine(v) {
   const first = v.bad[0]
   return `PROGRAM LINK FAILED ${v.bad.length} of ${v.total} programs draw nothing (${first.name || first.key}: ${first.log})`
 }
-/** What a match on its draw thread gets instead: the records are kept in the worker, so silence would read as clean. */
-export const NOT_CHECKED_LINE = "NOT CHECKED: late links, first draws, late pools and failed programs (the match draws on its own thread, which keeps those records to itself); to check them, node tools/theater.mjs links says how"
+/** What is said when the draw thread does not answer, or does not know that its match shows: silence would read as clean. */
+export const NOT_CHECKED_LINE = 'NOT CHECKED: late links, first draws, late pools and failed programs (the draw thread gave no answer in time, or this build is older than its record of the match\'s stage)'
+/** Whether `v`, LINKS_EXPR's answer, tells play from loading. */
+export const linksKnown = (v, onThread) => !!v && (!onThread || !!v.stage)
 /** One line when programs linked inside draws, or effect pools were made, while the match was shown, or when that cannot be read; nothing otherwise. */
 export async function lateNote(send) {
   const t = await send('Runtime.evaluate', { expression: ON_THREAD_JS, returnByValue: true }, 3000)
-  if (t.result?.result?.value === true) return console.log(NOT_CHECKED_LINE)
-  const g = await send('Runtime.evaluate', { expression: GEN_LINK_EXPR, returnByValue: true }, 3000)
-  const genLine = genLinkLine(g.result?.result?.value)
+  const onThread = t.result?.result?.value === true
+  const read = async (expr) => (await send('Runtime.evaluate', { expression: sceneJs(expr, onThread), returnByValue: true, awaitPromise: true }, 3000)).result?.result?.value
+  const v = await read(LINKS_EXPR)
+  if (onThread && !linksKnown(v, onThread)) return console.log(NOT_CHECKED_LINE)
+  const genLine = genLinkLine(await read(GEN_LINK_EXPR))
   if (genLine) console.log(genLine)
-  const pl = await send('Runtime.evaluate', { expression: PROGRAM_LINK_EXPR, returnByValue: true }, 3000)
-  const progLine = programLinkLine(pl.result?.result?.value)
+  const progLine = programLinkLine(await read(PROGRAM_LINK_EXPR))
   if (progLine) console.log(progLine)
-  const m = await send('Runtime.evaluate', { expression: LINKS_EXPR, returnByValue: true }, 3000)
-  const v = m.result?.result?.value
   if (!v) return
   const shown = v.list.filter((l) => l.shown)
   if (shown.length) {

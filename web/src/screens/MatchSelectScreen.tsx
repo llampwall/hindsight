@@ -783,7 +783,7 @@ export function MatchSelectScreen() {
                         ? `Looking for ${filterText}…`
                         : `No ${filterText} matches.`
                       : tab === 'Favorites'
-                        ? 'No favorites yet. Star a match to keep it.'
+                        ? 'No favorites yet.'
                         : 'No matches in this list.'}
                   </div>
                 ) : (

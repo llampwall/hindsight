@@ -20,6 +20,7 @@
 import * as THREE from 'three'
 
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js'
+import { shareShadowDepth } from './bodyShadow3d'
 import { swingCharm } from './charmSwing3d'
 import { IndexField, type FetchJson } from './indexField3d'
 
@@ -130,6 +131,8 @@ export function hangCharm(weapon: THREE.Object3D | null, charm: WeaponCharm | nu
   copy.position.set(charm.frame.p[0], charm.frame.p[1], charm.frame.p[2])
   copy.quaternion.set(charm.frame.q[0], charm.frame.q[1], charm.frame.q[2], charm.frame.q[3])
   copy.scale.setScalar(1)
+  // Hung after the warm-up gave every caster its kind's shadow material, and a clone does not carry it over.
+  copy.traverse((o) => { if ((o as THREE.Mesh).isMesh) shareShadowDepth(o as THREE.Mesh) })
   weapon.add(copy)
   swingCharm(copy, charm.collision ?? null)
 }

@@ -43,6 +43,8 @@ export class NearestCaster {
   private readonly byEntry = (a: number, b: number): number => this.entries[a] - this.entries[b] || a - b
   /** The last cast's count of objects raycast (for tests and stats). */
   visited = 0
+  /** The object the last occlusion test met on the ray, -1 for none yet (`occludes`). */
+  private blocker = -1
 
   private built = false
 
@@ -129,32 +131,41 @@ export class NearestCaster {
 
   /**
    * occludes: whether `raycaster.intersectObjects(objects, false).length > 0` for the raycaster as set:
-   * any hit, in list order, stopping at the first (an occlusion test needs no nearest).
+   * any hit, stopping at the first (an occlusion test needs no nearest). Whether one object is hit does
+   * not depend on the others, so the order is free: the object that was in the way last time goes first,
+   * since an aim held on a wall meets the same one frame after frame. Then the rest, in list order.
    */
   occludes(raycaster: THREE.Raycaster): boolean {
     if (!this.built) this.build()
-    const { objects, kinds, hits } = this
-    const ray = raycaster.ray
-    const scale = ray.direction.length()
+    this.visited = 0
+    const scale = raycaster.ray.direction.length()
     const reach = scale > 0 ? (raycaster.far + STOP_SLACK) / scale : 0
-    let visited = 0
-    let found = false
-    for (let n = 0; n < objects.length && !found; n++) {
-      const kind = kinds[n]
-      if (kind !== Kind.Always && scale > 0) {
-        const t = kind === Kind.Fixed ? this.entryFixed(n, ray, reach) : this.entryMoving(n, ray, reach)
-        if (t === Infinity) continue
-      }
-      const o = objects[n]
-      if (!o.layers.test(raycaster.layers)) continue
-      hits.length = 0
-      o.raycast(raycaster, hits)
-      visited++
-      found = hits.length > 0
+    const last = this.blocker
+    if (last >= 0 && this.blocks(last, raycaster, scale, reach)) return true
+    for (let n = 0, l = this.objects.length; n < l; n++) {
+      if (n === last || !this.blocks(n, raycaster, scale, reach)) continue
+      this.blocker = n
+      return true
     }
+    return false
+  }
+
+  /** blocks: whether object `n` is hit by the raycaster as set (`scale`: its direction's length, `reach`: its far in those units). */
+  private blocks(n: number, raycaster: THREE.Raycaster, scale: number, reach: number): boolean {
+    const kind = this.kinds[n]
+    if (kind !== Kind.Always && scale > 0) {
+      const t = kind === Kind.Fixed ? this.entryFixed(n, raycaster.ray, reach) : this.entryMoving(n, raycaster.ray, reach)
+      if (t === Infinity) return false
+    }
+    const o = this.objects[n]
+    if (!o.layers.test(raycaster.layers)) return false
+    const hits = this.hits
     hits.length = 0
-    this.visited = visited
-    return found
+    o.raycast(raycaster, hits)
+    this.visited++
+    const hit = hits.length > 0
+    hits.length = 0
+    return hit
   }
 
   /** entryFixed: the ray's entry distance into object `n`'s world box (grown), Infinity when it misses within [0, far]. */

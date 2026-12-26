@@ -37,7 +37,7 @@ import { clipPlan, eventAtOf, eventFrame, nowAtOf } from './theater/clipLib.mjs'
 import { eventOwnMs } from './lookLib.mjs'
 import { KEEP_ENV, withLookKept } from './theater/keepLook.mjs'
 import { applyJs, BACKUP, backupFile, openSettings, restoreDiff, restoreJs, restoreLine, restoreSource, SETTINGS_JS, settingsGate, settingsLine, settingsProblems } from './theater/defaultsLib.mjs'
-import { LINKS_EXPR, SLOW_FIRST_DRAW_MS, firstDrawLine, GEN_LINK_EXPR, genLinkLine, PROGRAM_LINK_EXPR, programLinkLine, lateNote as lateNoteOf, soundNote as soundNoteOf } from './theater/notes.mjs'
+import { LINKS_EXPR, linksKnown, NOT_CHECKED_LINE, SLOW_FIRST_DRAW_MS, firstDrawLine, GEN_LINK_EXPR, genLinkLine, PROGRAM_LINK_EXPR, programLinkLine, lateNote as lateNoteOf, soundNote as soundNoteOf } from './theater/notes.mjs'
 import { validatePriority, priorityConstant, priorityClassName, descendantPids, priorityReportLine, parsePidPpidNameRows, findHostPid, isBusy } from './priorityLib.mjs'
 
 // `heavy run` wraps another command: none of that command's words are this tool's flags.
@@ -465,11 +465,10 @@ function sheet(dir, out, first = 0, step = 0, at = null) {
       child.on('close', (code) => resolve(code ?? 1))
     }) }))
   }
-  // `links --brief` passes (clip's last step): its lateNote prints the NOT CHECKED line there instead.
-  if (onThreadLine(entry.name, true, briefOpt)) {
+  if (onThreadLine(entry.name, true)) {
     const tc = createCdp({ port, page: pageOpt, cmd: 'state', rest: [] })
     await tc.connect()
-    const line = onThreadLine(entry.name, await tc.evaluate(ON_THREAD_JS), briefOpt)
+    const line = onThreadLine(entry.name, await tc.evaluate(ON_THREAD_JS))
     tc.close()
     if (line) fail(6, line)
   }
@@ -2309,8 +2308,10 @@ switch (cmd) {
       await lateNote()
       done()
     }
-    const v = await evaluate(LINKS_EXPR)
+    const onThread = await evaluate(ON_THREAD_JS)
+    const v = await evaluate(sceneJs(LINKS_EXPR, onThread))
     if (!v) fail(6, 'this build has no window.__it3dLateLinks (older than the late-link watch); package a current build')
+    if (!linksKnown(v, onThread)) fail(6, NOT_CHECKED_LINE)
     printLinks(v, allOpt)
     done()
   }
@@ -2422,7 +2423,7 @@ switch (cmd) {
     if (scriptOpt !== null && (profileOpt || traceFromOpt)) fail(1, 'readycheck --script takes --trace <out.json> (one trace a step), not --profile or --trace-from')
     const watch = Math.max(10, Number(watchOpt))
     // A long freeze can hold the page past evaluate's 10 s: these reads just come back empty.
-    const peek = async (expression) => (await send('Runtime.evaluate', { expression, returnByValue: true }, 4000)).result?.result?.value
+    const peek = async (expression) => (await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }, 4000)).result?.result?.value
     // The log exists once the session's renderer does (the first match); a just-launched app has none yet.
     const hadLog = await evaluate('!!window.__it3dLateLinks')
     const s0 = await evaluate('window.__it3dState ?? null')
@@ -2435,6 +2436,7 @@ switch (cmd) {
       console.log('left the open match, so it reopens fresh')
     }
     if (hadLog) await evaluate('window.__it3dLateLinks.reset(); window.__it3dFirstDraws?.reset(); true')
+    // A draw thread outlives its match with its records: only this open's are counted (`linksNow`).
     await evaluate('(() => { const l = window.__it3dGenGpu?.linkFailures; if (l) l.length = 0; return true })()')
     const t0 = Date.now()
     // open-match runs beside this loop, so a profile can start at the countdown: the stall a viewer
@@ -2480,8 +2482,18 @@ switch (cmd) {
     }
     if (openCode !== 0) fail(openCode ?? 1, 'the match did not open (see above)')
     const readyS = ((Date.now() - t0) / 1000).toFixed(0)
-    if (await evaluate(ON_THREAD_JS)) fail(6, onThreadLine('readycheck', true))
-    if (!(await evaluate('!!window.__it3dLateLinks'))) fail(6, 'this build has no window.__it3dLateLinks (older than the late-link watch); package a current build')
+    const onThread = await evaluate(ON_THREAD_JS)
+    const inScene = (expr) => sceneJs(expr, onThread)
+    /** The records of this open: `at` and `now` are the clock of the thread that draws. */
+    const linksNow = (v) => {
+      const from = v.now - (Date.now() - t0)
+      const mine = (list) => (list ?? []).filter((x) => x.at >= from)
+      return { ...v, list: mine(v.list), objects: mine(v.objects), firstDraws: v.firstDraws && { ...v.firstDraws, list: mine(v.firstDraws.list) } }
+    }
+    const first = await evaluate(inScene(LINKS_EXPR))
+    if (!first) fail(6, 'this build has no window.__it3dLateLinks (older than the late-link watch); package a current build')
+    if (!linksKnown(first, onThread)) fail(6, NOT_CHECKED_LINE)
+    if (onThread && scriptOpt === 'firstplay') fail(6, 'readycheck --script firstplay gates each step on the freezes the page records, and the page records none of a match that draws on its own thread; plain readycheck reads that thread')
     await needPlayer()
     if (scriptOpt === 'firstplay') {
       // The scripted cold first play (tools/theater/firstplay.mjs): its steps go through the moves
@@ -2497,7 +2509,7 @@ switch (cmd) {
       }
       const endChecks = async () => {
         const out = []
-        const v = await evaluate(LINKS_EXPR)
+        const v = linksNow(await evaluate(inScene(LINKS_EXPR)))
         printLinks(v, true)
         const shown = v.list.filter((l) => l.shown)
         if (shown.length) out.push(`LATE LINKS: ${shown.length} programs linked inside draws while the match was shown (${Math.round(shown.reduce((t, l) => t + l.ms, 0))} ms)`)
@@ -2505,9 +2517,9 @@ switch (cmd) {
         const latePools = objects.filter((o) => o.pool)
         if (latePools.length) out.push(`LATE POOLS: ${latePools.length} effect pools made while the match was shown`)
         if (objects.length > latePools.length) out.push(`${objects.length - latePools.length} objects made after load`)
-        const genLine = genLinkLine(await evaluate(GEN_LINK_EXPR))
+        const genLine = genLinkLine(await evaluate(inScene(GEN_LINK_EXPR)))
         if (genLine) out.push(genLine)
-        const progLine = programLinkLine(await evaluate(PROGRAM_LINK_EXPR))
+        const progLine = programLinkLine(await evaluate(inScene(PROGRAM_LINK_EXPR)))
         if (progLine) out.push(progLine)
         return out
       }
@@ -2518,19 +2530,21 @@ switch (cmd) {
     }
     const priorSpeed = await evaluate('window.__it3dPlayer.now()?.speed ?? 1')
     await evaluate('window.__it3dPlayer.speed(1)')
-    // Frame gaps from the page's own rAF: the stalls a viewer sees, whatever their cause.
-    await evaluate(`(() => { const s = window.__it3dReadyFrames = { n: 0, max: 0, over100: 0, over500: 0, last: performance.now(), on: true }; const tick = (t) => { if (!s.on) return; const d = t - s.last; s.last = t; s.n++; if (d > s.max) s.max = d; if (d > 100) s.over100++; if (d > 500) s.over500++; requestAnimationFrame(tick) }; requestAnimationFrame(tick); return true })()`)
+    // Frame gaps from the page's own rAF: the stalls a viewer sees, whatever their cause. With a draw
+    // thread, a page frame counts when a new picture has come from it.
+    await evaluate(`(() => { const s = window.__it3dReadyFrames = { n: 0, max: 0, over100: 0, over500: 0, last: performance.now(), on: true, drawn: window.__it3dDraw?.drawn }; s.count = (t) => { const d = t - s.last; s.last = t; s.n++; if (d > s.max) s.max = d; if (d > 100) s.over100++; if (d > 500) s.over500++ }; const tick = (t) => { if (!s.on) return; requestAnimationFrame(tick); const drawn = window.__it3dDraw?.drawn; if (drawn !== undefined && drawn === s.drawn) return; s.drawn = drawn; s.count(t) }; requestAnimationFrame(tick); return true })()`)
     await evaluate('window.__it3dPlayer.play(true)')
     console.log(`playing ${watch} s at 1x`)
     for (const until = Date.now() + watch * 1000; Date.now() < until; ) {
       await new Promise((r) => setTimeout(r, 5000))
-      const v = await peek(LINKS_EXPR)
+      const answer = await peek(inScene(LINKS_EXPR))
+      const v = answer ? linksNow(answer) : null
       const shown = v ? v.list.filter((l) => l.shown) : null
       console.log(`${((Date.now() - t0) / 1000).toFixed(0)} s  ${shown ? `${shown.length} late links shown so far, ${(v.objects ?? []).filter((o) => o.pool).length} late pools` : 'page busy'}`)
     }
     await evaluate('window.__it3dPlayer.play(false)')
     await evaluate(`window.__it3dPlayer.speed(${Number(priorSpeed) || 1})`)
-    const f = await evaluate('(() => { const s = window.__it3dReadyFrames; s.on = false; return { n: s.n, max: Math.round(s.max), over100: s.over100, over500: s.over500 } })()')
+    const f = await evaluate('(() => { const s = window.__it3dReadyFrames; s.on = false; if (performance.now() - s.last > 500) s.count(performance.now()); return { n: s.n, max: Math.round(s.max), over100: s.over100, over500: s.over500 } })()')
     console.log(`ready after ${readyS} s; then ${f.n} frames in ${watch} s, worst ${f.max} ms, ${f.over100} over 100 ms, ${f.over500} over 500 ms`)
     if (profiling) {
       const m = await send('Profiler.stop', {}, 300000)
@@ -2556,15 +2570,15 @@ switch (cmd) {
       printGpu(traceEvents)
       writeTrace(traceOpt, traceEvents)
     }
-    const v = await evaluate(LINKS_EXPR)
+    const v = linksNow(await evaluate(inScene(LINKS_EXPR)))
     printLinks(v, true)
     const shown = v.list.filter((l) => l.shown)
     if (shown.length) fail(7, `${shown.length} programs linked inside draws while the match was shown (${Math.round(shown.reduce((t, l) => t + l.ms, 0))} ms of freeze)`)
     const latePools = (v.objects ?? []).filter((o) => o.pool)
     if (latePools.length) fail(7, `${latePools.length} effect pools were made while the match was shown instead of at load (prepareEffects)`)
-    const genLine = genLinkLine(await evaluate(GEN_LINK_EXPR))
+    const genLine = genLinkLine(await evaluate(inScene(GEN_LINK_EXPR)))
     if (genLine) fail(7, `${genLine}; window.__it3dGenGpuPools() lists each pool's link state`)
-    const progLine = programLinkLine(await evaluate(PROGRAM_LINK_EXPR))
+    const progLine = programLinkLine(await evaluate(inScene(PROGRAM_LINK_EXPR)))
     if (progLine) fail(7, progLine)
     done(`OK nothing linked inside a draw after the match showed, no effect pool made late, every GPU generator and every program linked${f.over500 ? ` (but ${f.over500} frames over 500 ms had another cause: profile them)` : ''}`)
   }

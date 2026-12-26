@@ -82,6 +82,24 @@ export function makeCases(renderer: THREE.WebGLRenderer): Cases {
   add(new THREE.Mesh(box(), pair[4]))
   const direct = add(new THREE.Mesh(box(), pair[4])) as THREE.Mesh
   direct.onBeforeRender = mirror.onBeforeRender
+  // A line, which three always draws itself: a shared number holds another value just while it does, and its program goes on after it.
+  const calm = [grafted(1), grafted(1)]
+  add(new THREE.Mesh(box(), calm[0]))
+  const line = add(new THREE.Line(box(), calm[1]))
+  line.onBeforeRender = () => { uPulse.value += 40 }
+  line.onAfterRender = () => { uPulse.value -= 40 }
+  add(new THREE.Mesh(box(), calm[0]))
+  // Indices written again before every picture, part of them or all, under two materials: a trail's strip.
+  const strip = box()
+  strip.index!.setUsage(THREE.DynamicDrawUsage)
+  add(new THREE.Mesh(strip, fx[0])); add(new THREE.Mesh(strip, pair[0]))
+  const rewrite = (frame: number) => {
+    const index = strip.index!
+    index.setX(frame % 36, frame % 24)
+    if (frame % 3 !== 0) index.addUpdateRange(frame % 36, 1)
+    index.needsUpdate = true
+    strip.setDrawRange(0, 6 + (frame % 5) * 6)
+  }
   for (const m of order) { m.castShadow = order.indexOf(m) % 2 === 0; m.receiveShadow = order.indexOf(m) % 3 === 0 }
   const spare = tex(), extra = new THREE.PointLight(0xff0000, 1)
   const changes: (() => void)[] = [
@@ -99,6 +117,7 @@ export function makeCases(renderer: THREE.WebGLRenderer): Cases {
     step(r, frame) {
       uPulse.value = 1
       full.uniforms.uExtra.value = frame
+      rewrite(frame)
       if (frame % 2 === 1 && changes[frame >> 1]) changes[frame >> 1]()
       for (const m of order) m.rotation.y = frame * 0.01 * (m.renderOrder % 3)
       // The screen has its own color space, so its own programs: most frames stay on targets, as the app's do.
