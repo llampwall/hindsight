@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"sort"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 // processes with what each has settled about its speed.
 type fakePC struct {
 	away    time.Duration
+	front   uint32 // whose window fills the screen; 0 none
 	battery bool
 	procs   []process
 	set     map[uint32]qos
@@ -23,6 +25,7 @@ type fakePC struct {
 }
 
 func (p *fakePC) idle() (time.Duration, bool)   { return p.away, true }
+func (p *fakePC) busy(mine []uint32) bool       { return p.front != 0 && !slices.Contains(mine, p.front) }
 func (p *fakePC) mains() bool                   { return !p.battery }
 func (p *fakePC) processes() ([]process, error) { p.lists++; return p.procs, nil }
 func (p *fakePC) read(pid uint32) (qos, error) {
@@ -81,6 +84,20 @@ func TestLeavesAPersonsPCAlone(t *testing.T) {
 	}
 }
 
+// Somebody plays a game with a controller: hours without mouse or keyboard, and the game keeps the
+// fast cores. The app's own window over the whole screen is no reason.
+func TestLeavesAGameAlone(t *testing.T) {
+	p, k, _ := app(time.Hour)
+	p.front = 90
+	if k.step() || p.writes != 0 {
+		t.Errorf("a game fills the screen: %d requests, want none", p.writes)
+	}
+	p.front = 10
+	if !k.step() || p.set[10] != (qos{control: speed}) {
+		t.Errorf("the app fills the screen: %v", p.set)
+	}
+}
+
 func TestAsksForTheProgramAndAllItStarted(t *testing.T) {
 	p, k, said := app(after)
 	if !k.step() {
@@ -111,6 +128,7 @@ func TestGivesItBack(t *testing.T) {
 	}{
 		{"somebody is back", func(p *fakePC, _ *Keeper) { p.away = 0 }},
 		{"on battery", func(p *fakePC, _ *Keeper) { p.battery = true }},
+		{"a game fills the screen", func(p *fakePC, _ *Keeper) { p.front = 90 }},
 		{"the program is no longer one of them", func(_ *fakePC, k *Keeper) { k.roots = func() []uint32 { return nil } }},
 		{"the keeper ends", nil},
 	} {

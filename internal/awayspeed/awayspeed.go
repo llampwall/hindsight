@@ -12,7 +12,9 @@
 // A program that asks to keep its speed stays on the fast cores. A Keeper asks for its programs and
 // everything they started (a child does not inherit it) while nobody is there and the PC is on
 // mains power, and takes it back when somebody returns: then Windows' own choice is the right one,
-// and work in the background must not take the fast cores from what the person does.
+// and work in the background must not take the fast cores from what the person does. Who plays with
+// a controller or watches a film touches neither mouse nor keyboard, so while another program fills
+// the screen somebody is there.
 package awayspeed
 
 import (
@@ -45,6 +47,7 @@ type process struct {
 // pc is what a Keeper sees of the PC and does to it.
 type pc interface {
 	idle() (time.Duration, bool) // since the last mouse or keyboard input; false when unread
+	busy(mine []uint32) bool     // a program that is none of `mine` fills the screen
 	mains() bool
 	processes() ([]process, error)
 	read(pid uint32) (qos, error)
@@ -88,14 +91,14 @@ func (k *Keeper) Run(ctx context.Context, every time.Duration) {
 
 // step looks once and asks for, or gives back, what the moment needs. It answers whether nobody is there.
 func (k *Keeper) step() bool {
-	idle, ok := k.pc.idle()
-	away := ok && idle >= after && k.pc.mains()
-	if away {
-		k.settle(k.roots())
-	} else {
-		k.end()
+	if idle, ok := k.pc.idle(); ok && idle >= after && k.pc.mains() {
+		if roots := k.roots(); !k.pc.busy(roots) {
+			k.settle(roots)
+			return true
+		}
 	}
-	return away
+	k.end()
+	return false
 }
 
 // end gives back everything this asked for.

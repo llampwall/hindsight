@@ -7,6 +7,7 @@ package awayspeed
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 	"unsafe"
 
@@ -20,6 +21,15 @@ var (
 	getProcessInformation = kernel32.NewProc("GetProcessInformation")
 	setProcessInformation = kernel32.NewProc("SetProcessInformation")
 	getLastInputInfo      = windows.NewLazySystemDLL("user32.dll").NewProc("GetLastInputInfo")
+	// SHQueryUserNotificationState: what Windows itself asks before it shows a notification.
+	userState = windows.NewLazySystemDLL("shell32.dll").NewProc("SHQueryUserNotificationState")
+)
+
+// QUERY_USER_NOTIFICATION_STATE: these three say a full-screen program, a full-screen game or a
+// presentation is running. A locked PC and a screen saver have a value of their own.
+const (
+	stateBusy         uint32 = 2 // QUNS_BUSY
+	statePresentation uint32 = 4 // QUNS_PRESENTATION_MODE
 )
 
 // processPowerThrottling is PROCESS_INFORMATION_CLASS's ProcessPowerThrottling.
@@ -41,6 +51,18 @@ func (*windowsPC) idle() (time.Duration, bool) {
 	now, _, _ := getTickCount.Call()
 	// Both count milliseconds in 32 bits, so the difference holds across the wrap.
 	return time.Duration(uint32(now)-last.tick) * time.Millisecond, true
+}
+
+func (*windowsPC) busy(mine []uint32) bool {
+	var state uint32
+	if hr, _, _ := userState.Call(uintptr(unsafe.Pointer(&state))); hr != 0 || state < stateBusy || state > statePresentation {
+		return false
+	}
+	var pid uint32
+	if _, err := windows.GetWindowThreadProcessId(windows.GetForegroundWindow(), &pid); err != nil {
+		return true
+	}
+	return !slices.Contains(mine, pid)
 }
 
 // mains: false only when Windows says the PC runs on its battery.
