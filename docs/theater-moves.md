@@ -737,7 +737,8 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
                                                       that long from now instead, never earlier
   node tools/theater.mjs heavy give                   gives back the one this session took
       Limits: CPU at most 50%, at least 20 GB memory and 8 GB video memory free (the app a move
-      drives does not count against the video memory; a smaller PC gets smaller ones).
+      drives does not count against the video memory; 12 GB memory are enough for a job that draws
+      nothing; a smaller PC gets smaller ones).
       These moves take it themselves: install, launch, open, reload-with, readycheck, compare, clip, record, autoexport, check, lab, defaults on, an eval that
       loads the page, tools/open-match.mjs, and every other move whose help says heavy.
       An eval that only goes to a page with no match on it takes no lock and has no floor: location.hash =

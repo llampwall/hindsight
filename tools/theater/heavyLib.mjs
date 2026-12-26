@@ -16,7 +16,9 @@
 // - An open app sent to a page with no match on it (QUIET_PAGES) loads nothing heavy: it takes no lock
 //   and has no floor, and is refused only while a job is using the app, which it would cut off.
 // - A job that draws nothing (`gpu: false`: a test run, a check, `heavy run --no-gpu`) skips the
-//   video memory limit, and nothing that draws may start under it.
+//   video memory limit and has a lower memory floor, and nothing that draws may start under it.
+// - A job that waits its turn reads only what costs nothing (`waitsStill`) until that passes: the full
+//   read starts a shell that lists every process, and two waiting jobs held the CPU over the limit with it.
 // - A job inside a job does not take it twice: children inherit THEATER_HEAVY (the token), and a
 //   lock taken by hand belongs to the session (CLAUDE_PID), so that session's moves run under it.
 // - A test never takes this lock or reads this PC: THEATER_HEAVY_TEST=<temp file> is its lock, on a
@@ -40,6 +42,8 @@ import { descendantPids, findHostPid } from '../priorityLib.mjs'
 
 /** Over any of these no heavy job starts. The only settings there are. */
 export const LIMITS = { cpuPct: 50, freeMemGB: 20, freeVideoGB: 8 }
+/** The memory floor of a job that draws nothing: a compile or a test run takes about 4 GB at most, an open match 8 to 10. */
+export const PLAIN_FREE_MEM_GB = 12
 /** The core moves that take the lock, whatever their words (registry.mjs; a move's own `heavy` adds to these). */
 export const HEAVY_MOVES = ['install', 'launch', 'open', 'reload-with', 'readycheck', 'compare', 'clip', 'record', 'autoexport', 'check', 'lab']
 export const HEAVY_EXIT = 10
@@ -71,11 +75,12 @@ export function readingPhrase(r) {
   return `CPU ${Math.round(r.cpuPct)}%, ${r.memFreeGB.toFixed(1)} of ${r.memTotalGB.toFixed(1)} GB memory free, ${video}`
 }
 
-/** Why a heavy job may not start on this reading: [] when it may (pure). The app the job drives (`appVideoGB`) does not count against video memory, and a job that draws nothing has no floor there. The memory an open app holds (`appMemGB`) does count, and is named. */
+/** Why a heavy job may not start on this reading: [] when it may (pure). The app the job drives (`appVideoGB`) does not count against video memory, and a job that draws nothing has no floor there and a lower one for memory. The memory an open app holds (`appMemGB`) does count, and is named. */
 export function overLimits(r, limits = limitsFor(r), { gpu = true } = {}) {
   const why = []
+  const memFloor = gpu ? limits.freeMemGB : Math.min(limits.freeMemGB, PLAIN_FREE_MEM_GB)
   if (r.cpuPct > limits.cpuPct) why.push(`CPU ${Math.round(r.cpuPct)}% is over ${limits.cpuPct}%`)
-  if (r.memFreeGB < limits.freeMemGB) why.push(`${r.memFreeGB.toFixed(1)} GB memory free is under ${limits.freeMemGB.toFixed(0)} GB${r.appMemGB ? `, and the open app holds about ${r.appMemGB.toFixed(1)} GB` : ''}`)
+  if (r.memFreeGB < memFloor) why.push(`${r.memFreeGB.toFixed(1)} GB memory free is under ${memFloor.toFixed(0)} GB${r.appMemGB ? `, and the open app holds about ${r.appMemGB.toFixed(1)} GB` : ''}`)
   if (limits.freeVideoGB != null) {
     if (r.videoFreeGB == null) why.push('the video memory did not answer: the graphics driver may be stuck')
     else if (gpu && r.videoFreeGB + (r.appVideoGB ?? 0) < limits.freeVideoGB) why.push(`${r.videoFreeGB.toFixed(1)} GB video memory free is under ${limits.freeVideoGB.toFixed(0)} GB`)
@@ -205,6 +210,20 @@ export async function readTable({ port = null, video = false, timeoutMs = 15000 
 
 const cpuTimes = () => os.cpus().reduce((s, c) => { const t = c.times; const all = t.user + t.nice + t.sys + t.idle + t.irq; return { idle: s.idle + t.idle, all: s.all + all } }, { idle: 0, all: 0 })
 
+/** The CPU over 2 s and the memory: { cpuPct, memFreeGB, memTotalGB }, read without starting anything. */
+async function glance() {
+  const a = cpuTimes()
+  await new Promise((r) => setTimeout(r, 2000))
+  const b = cpuTimes()
+  return { cpuPct: 100 * (1 - (b.idle - a.idle) / Math.max(1, b.all - a.all)), memFreeGB: os.freemem() / GB, memTotalGB: os.totalmem() / GB }
+}
+
+/** Whether a waiting job is still refused by what a glance and the lock file show (pure but for <alive>): no need for the full read yet. */
+export function waitsStill(seen, lock, { gpu = true, now = Date.now(), isAlive = alive } = {}) {
+  if (lock?.token && !(lock.until && now > Date.parse(lock.until)) && [lock.pid, lock.job?.pid].some((pid) => pid && isAlive(pid))) return true
+  return overLimits({ ...seen, videoFreeGB: null, videoTotalGB: null }, undefined, { gpu }).length > 0
+}
+
 /**
  * This PC now: { cpuPct, memFreeGB, memTotalGB, appMemGB, videoFreeGB, videoTotalGB, appVideoGB, procs, stuck },
  * or { error }. `port`: the CDP port of the app the job drives, whose video memory is `appVideoGB`.
@@ -212,10 +231,7 @@ const cpuTimes = () => os.cpus().reduce((s, c) => { const t = c.times; const all
  */
 export async function measure({ port = null } = {}) {
   if (process.env.THEATER_HEAVY_TEST) return testReading(process.env.THEATER_HEAVY_TEST)
-  const a = cpuTimes()
-  await new Promise((r) => setTimeout(r, 2000))
-  const b = cpuTimes()
-  const mem = { memFreeGB: os.freemem() / GB, memTotalGB: os.totalmem() / GB }
+  const quick = await glance()
   let t = await readTable({ port, video: true })
   let videoDead = false
   // The video counters may be what hung: the table alone, and the video memory as unreadable.
@@ -226,8 +242,7 @@ export async function measure({ port = null } = {}) {
   const host = t.port ? findHostPid(t.procs, t.port) : null
   const tree = host ? descendantPids(t.procs, host) : new Set()
   return {
-    cpuPct: 100 * (1 - (b.idle - a.idle) / Math.max(1, b.all - a.all)),
-    ...mem,
+    ...quick,
     appMemGB: appMemory(t.procs),
     videoTotalGB: videoDead ? LIMITS.freeVideoGB : total,
     videoFreeGB: total && use != null ? total - use : null,
@@ -336,6 +351,8 @@ export async function holdHeavy({ what, lane = null, port = null, dir, gpu = tru
   if (under(mine)) return gpu && mine.noGpu ? { ok: false, line: `${holderPhrase(mine)} said it draws nothing (no GPU), and this does: run it without --no-gpu` } : { ok: true, note: 'under the heavy job already running' }
   let last = null
   for (const t0 = Date.now(); ; ) {
+    const late = () => Date.now() - t0 >= waitS * 1000
+    while (last && !process.env.THEATER_HEAVY_TEST && !late() && waitsStill(await glance(), readLock(file), { gpu })) await new Promise((x) => setTimeout(x, 3000))
     const r = await measure({ port })
     if (r.error) return { ok: false, line: `no heavy job without a reading of this PC: ${r.error}` }
     const start = r.procs.find((p) => p.pid === process.pid)?.start ?? null
@@ -352,7 +369,7 @@ export async function holdHeavy({ what, lane = null, port = null, dir, gpu = tru
       for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(s, () => process.exit(130))
       return { ok: true, lock: got.lock, note: `heavy job lock taken (${readingPhrase(r)})` }
     }
-    if (Date.now() - t0 >= waitS * 1000) return { ok: false, line: `${got.refused}. See: node tools/theater.mjs heavy status; to queue behind it: heavy run --wait <seconds> -- <command>` }
+    if (late()) return { ok: false, line: `${got.refused}. See: node tools/theater.mjs heavy status; to queue behind it: heavy run --wait <seconds> -- <command>` }
     if (got.refused !== last) log(`waiting: ${got.refused}`)
     last = got.refused
     await new Promise((x) => setTimeout(x, 5000))
