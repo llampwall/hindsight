@@ -99,6 +99,8 @@ func runBuildSounds(args []string) error {
 		return err
 	}
 	fmt.Printf("audio mix built into %s: %d buses\n", soundsBuildDir(dir), len(mix.Manifest.Buses))
+	// Every extraction above has written its files and removed its stale takes: the folder is final.
+	logSoundSetCheck(context.Background(), soundsBuildDir(dir))
 	return nil
 }
 
