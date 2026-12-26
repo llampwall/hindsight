@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
 import type { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js'
-import nyexc from './testdata/nyexc-arms.json'
+import armsFixture from './testdata/prosthetic-arms.json'
 import { fetchMesh } from './meshFetch'
 import { ArmPieces3d, attachPiece, armPlan, type ArmIndex, type ArmPiece } from './armPieces3d'
 
@@ -17,12 +17,12 @@ function piece(key: string, region: string, permutation: string): ArmPiece {
 }
 
 describe('armPlan', () => {
-  it('selects Nyexc’s live prosthetic arm pieces', () => {
-    const pieces = armPlan(nyexc.catalog, nyexc.player.regions)
+  it('selects the live prosthetic arm pieces of a player', () => {
+    const pieces = armPlan(armsFixture.catalog, armsFixture.player.regions)
     expect(pieces).toHaveLength(8)
     expect(pieces.map((p) => p.key)).toContain('3f91af6a-16a12dd4')
     expect(pieces.map((p) => p.key)).toContain('62059329-16a12dd4')
-    expect(nyexc.player.regions.find((r) => r.region_key === '3f91af6a')?.source).toBe('prosthetic_left_arm')
+    expect(armsFixture.player.regions.find((r) => r.region_key === '3f91af6a')?.source).toBe('prosthetic_left_arm')
   })
 
   it(`selects the player's permutation when the piece exists`, () => {

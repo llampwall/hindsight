@@ -137,8 +137,7 @@ whose midpoint fell outside the regions or in a buried cell with the camera's ow
 
 **Screen evidence (scratch build, Recharge match 0d4244de, 2026-11-24 5:50 PM, 1600 x 900).** Each
 view is shot three ways: full, haze only (`-novol`), no fog (`-nofog`). The before shots are the
-shipped haze (f991182d); the after shots are ce43e18b + 797ecec0. All under
-`C:\Users\Jordan\AppData\Local\Temp\claude\d5fd62da1b1388f5\8608fa1e-c108-481a-8ba5-ac4ec70a5128\scratchpad\fog-lead\`:
+shipped haze (f991182d); the after shots are ce43e18b + 797ecec0. All in the fog lead session's scratchpad folder (`fog-lead\`, not kept in the repo):
 
 - `shots-before\bridge.png`: the central tower washed beige-white, a hard vertical edge at
   x = 565 (no wash left of it), a glowing rectangle lower right.
@@ -253,7 +252,7 @@ disk; field roles by cbuffer name, height-fog-table.md):
 
 Every term of the height fog is STAND-IN; its first check is Solitude against
 `P:\software\infinite-library\docs\reference\forge-solitude\atmosphere-*.png` and the footage frames
-`C:\Users\Jordan\Videos\halo\map_reference\compare\solitude\frames\*-game.png`, and the same equation
+`map_reference\compare\solitude\frames\*-game.png` under the references root, and the same equation
 must then hold on Empyrean (a129c58d) with no change: one mapping for every map.
 
 Light rays (CONFIRMED from the `licn` shaders, `cones.go` header in `.worktrees\onyx-rays`): a
@@ -293,7 +292,7 @@ the decoder's listings). Also landed since this plan: the fill's indirect / pi (
 terrain density factor (fe172d46) and the terrain heightmap ground layer (94b48291).
 U3, U4 and U5 touch `lighting.ts` / `volumetric3d.ts`: run them one after another (U3, then U5, then
 U4), each merging the previous into its branch, or expect conflicts. U1 is independent. Briefs live in
-`C:\Users\Jordan\AppData\Local\Temp\claude\d5fd62da1b1388f5\8608fa1e-c108-481a-8ba5-ac4ec70a5128\scratchpad\fog-lead\briefs\`.
+the fog lead session's scratchpad (`fog-lead\briefs\`), not in the repo.
 
 ## 6. What only Jordan can do
 

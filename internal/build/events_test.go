@@ -10,7 +10,7 @@ import (
 )
 
 func TestEventSidecarRoundTrip(t *testing.T) {
-	want := []highlightevent.HighlightEvent{{XUID: 2535444383025750, Gamertag: "Player", EventType: "medal", TypeHint: 50, IsMedal: true, TimeMS: 12345, MedalType: 26}}
+	want := []highlightevent.HighlightEvent{{XUID: 2535000000001014, Gamertag: "Player", EventType: "medal", TypeHint: 50, IsMedal: true, TimeMS: 12345, MedalType: 26}}
 	data, err := json.Marshal(want)
 	if err != nil {
 		t.Fatal(err)

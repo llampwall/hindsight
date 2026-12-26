@@ -402,7 +402,7 @@ func withFilmTableXUIDs(ctx context.Context, matchID string, film *decfilm.Film,
 
 // withFeedXUIDs adds the kill feed's own gamertag -> xuid pairs (decfilm.Result.FeedXUIDs,
 // LOCAL-CHANGE) to the deaths. The feed names every killer, including one who joined in progress
-// and never died: neither the film's table nor the death feed carries him (96809be1, HWNKLR), and
+// and never died: neither the film's table nor the death feed carries him (96809be1, one such player), and
 // his kills had no killer xuid. A disagreement with a seat or a death makes the gamertag
 // ambiguous, as for the seats.
 func withFeedXUIDs(res *decfilm.Result, deaths []types.Death) []types.Death {

@@ -429,7 +429,7 @@ describe('Flights3dLayer — a grenade stuck to a player (schema 128)', () => {
 /**
  * A plasma thrown POINT-BLANK (schema 129): it sticks before replicating a flight, so the document has
  * no projectile for it and the throw has no `proj`; its explosion is the throw's own `deto`, the film's
- * detonation of the projectile the throw created (match 9220185c, the game-winning stick on BC0R).
+ * detonation of the projectile the throw created (match 9220185c, the game-winning stick).
  */
 function documentCollageABoutPortant(withDeto: boolean): ReplayDocumentReady {
   return normalizeReplayDocument({

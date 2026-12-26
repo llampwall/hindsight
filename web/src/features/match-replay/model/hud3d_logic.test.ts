@@ -98,7 +98,7 @@ describe('HUD 3D display', () => {
     expect(readHud(source, 4, 'en')?.ammo).toMatchObject({ mag: 6, res: 20 })
   })
 
-  // f5454b2a (Streets): R One Oh 7 respawns at frame 2376 with the 0x6ACDC44D and no read of his
+  // f5454b2a (Streets): a player respawns at frame 2376 with the 0x6ACDC44D and no read of his
   // ammo until his first shot at 2668 (~10 s); the HUD showed no count. Other lives of the film
   // read the same weapon by keyframe before firing: 15 | 45.
   describe('a fresh spawn before any read of its ammo', () => {

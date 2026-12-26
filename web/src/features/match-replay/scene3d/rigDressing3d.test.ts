@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
-import nyexc from './testdata/nyexc-arms.json'
+import armsFixture from './testdata/prosthetic-arms.json'
 
 import { type ArmIndex, type ArmPieces3d } from './armPieces3d'
 import type { SpartanArmory } from './armory3d'
@@ -69,15 +69,15 @@ function piecesOf(root: THREE.Object3D): THREE.SkinnedMesh[] {
 }
 
 describe('rigDressing3d', () => {
-  it('dresses a rig with the selected Nyexc arm pieces', async () => {
+  it('dresses a rig with the selected arm pieces of a player', async () => {
     const { root, builtin } = rigRoot('b_l_forearm')
     const loader = { piece: vi.fn(async () => pieceScene('b_l_forearm')) }
-    const armory = { regions: () => nyexc.player.regions } as unknown as SpartanArmory
+    const armory = { regions: () => armsFixture.player.regions } as unknown as SpartanArmory
     const dressing = new RigDressing3d({
-      pieceIndex: Promise.resolve(nyexc.catalog),
+      pieceIndex: Promise.resolve(armsFixture.catalog),
       loader: loader as unknown as ArmPieces3d,
       signal: new AbortController().signal,
-      xuid: () => nyexc.player.xuid,
+      xuid: () => armsFixture.player.xuid,
       armory: () => armory,
       sourceMaterial: (m) => m,
       invalidatePaint: vi.fn(),

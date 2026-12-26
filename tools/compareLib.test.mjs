@@ -3,6 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import path from 'node:path'
 import {
   loadReferenceIndex,
   listKeys,
@@ -16,6 +17,10 @@ import {
   buildCopyArgs,
   escDrawtext,
   buildSideBySideArgs,
+  readReferencesRoot,
+  referencesRootFile,
+  resolveReferenceMedia,
+  REFERENCES_ROOT_ENV,
 } from './compareLib.mjs'
 
 const GOOD = {
@@ -215,4 +220,49 @@ test('a reference may name the field of view its capture was made at', () => {
 test('the checked-in reference index loads: one bad entry would fail every compare', () => {
   const index = loadReferenceIndex(fs.readFileSync(new URL('../docs/references.json', import.meta.url), 'utf8'))
   assert.ok(listKeys(index).length > 10)
+})
+
+const ROOT = path.join(path.sep, 'refs', 'halo')
+const DATA = path.join(path.sep, 'data')
+const enoent = () => { const e = new Error('no such file'); e.code = 'ENOENT'; throw e }
+
+test('a relative reference video is joined to the references root from its file', () => {
+  const got = readReferencesRoot({ env: {}, data: DATA, readFile: (f) => { assert.equal(f, path.join(DATA, 'logs', 'references-root.json')); return JSON.stringify({ root: ROOT }) } })
+  assert.deepEqual(got, { root: ROOT, how: referencesRootFile(DATA) })
+  const ref = resolveReferenceMedia({ video: 'map_reference/tours/x_tour.mp4', t: 1 }, () => got, 'a.b')
+  assert.equal(ref.video, path.join(ROOT, 'map_reference', 'tours', 'x_tour.mp4'))
+})
+
+test('the environment variable overrides the references root file', () => {
+  const got = readReferencesRoot({ env: { [REFERENCES_ROOT_ENV]: ROOT }, data: DATA, readFile: () => assert.fail('the file is not read when the variable is set') })
+  assert.equal(got.root, ROOT)
+  assert.match(readReferencesRoot({ env: { [REFERENCES_ROOT_ENV]: 'relative' }, data: DATA, readFile: enoent }).missing, /not an absolute folder/)
+})
+
+test('an absolute reference path passes through and never asks for the root', () => {
+  const rootOf = () => assert.fail('no root is needed for absolute paths')
+  assert.equal(resolveReferenceMedia({ video: 'C:\\refs\\clip.mp4', t: 1 }, rootOf, 'a.b').video, 'C:\\refs\\clip.mp4')
+  assert.equal(resolveReferenceMedia({ image: 'P:\\lib\\x.png' }, rootOf, 'a.b').image, 'P:\\lib\\x.png')
+  assert.equal(resolveReferenceMedia({ image: '\\\\host\\share\\x.png' }, rootOf, 'a.b').image, '\\\\host\\share\\x.png')
+})
+
+test('a relative reference path with no root is refused naming the file to create and what goes in it', () => {
+  const missing = readReferencesRoot({ env: {}, data: DATA, readFile: enoent })
+  assert.ok(missing.missing)
+  assert.ok(missing.missing.includes(referencesRootFile(DATA)))
+  assert.match(missing.missing, /\{"root": "<the absolute folder the reference videos sit under>"\}/)
+  assert.match(missing.missing, new RegExp(REFERENCES_ROOT_ENV))
+  assert.throws(() => resolveReferenceMedia({ video: 'tours/x.mp4', t: 1 }, () => missing, 'a.b'), (e) => e.message.startsWith('"a.b" names its video relative to the references root (tours/x.mp4)') && e.message.includes(referencesRootFile(DATA)))
+  assert.match(readReferencesRoot({ env: {}, data: DATA, readFile: () => '{"root": 3}' }).missing, /names no absolute "root"/)
+  assert.match(readReferencesRoot({ env: {}, data: DATA, readFile: () => 'not json' }).missing, /not valid JSON/)
+})
+
+test('every checked-in reference path is absolute or relative to the root, never a home folder', () => {
+  const index = loadReferenceIndex(fs.readFileSync(new URL('../docs/references.json', import.meta.url), 'utf8'))
+  for (const key of listKeys(index)) {
+    for (const ref of index[key]) {
+      for (const p of [ref.video, ref.image].filter(Boolean)) assert.ok(!/\\Users\\|\/Users\//i.test(p), `${key}: ${p} names a home folder`)
+      assert.doesNotThrow(() => resolveReferenceMedia(ref, () => ({ root: ROOT }), key))
+    }
+  }
 })

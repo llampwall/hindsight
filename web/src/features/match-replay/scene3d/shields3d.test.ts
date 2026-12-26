@@ -54,7 +54,7 @@ describe('shieldFxAt', () => {
   })
 
   it('a life whose first measurement is the break (full implied before it) breaks there', () => {
-    // 05dfe4e9, melvo man1: no shield sample before 13101, then 0 (nit37: no flood at 432.4).
+    // 05dfe4e9, one player: no shield sample before 13101, then 0 (nit37: no flood at 432.4).
     const life = shieldSamplesOf([{ t: 100 }, { t: 131, sh: 0 }, { t: 140 }])
     const at = fx(life, 132)
     expect(at.breakAge).toBeCloseTo(0.1, 6)

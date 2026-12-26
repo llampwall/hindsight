@@ -5,7 +5,7 @@
  * WHY. The film sends a weapon's ammo on change (a per-shot delta) and in keyframes about every
  * 20 s. A Spartan who spawns and does not fire has neither: on Streets (f5454b2a) 100 of 151 lives
  * with a birth loadout have no inventory reading before their first shot, and the HUD showed no ammo
- * count for up to ten seconds after a respawn (R One Oh 7's third life, frames 2376 to 2668).
+ * count for up to ten seconds after a respawn (one player's third life, frames 2376 to 2668).
  *
  * WHERE THE NUMBER COMES FROM. Every life the film reads by keyframe BEFORE anything moved its ammo
  * (no shot, no per-shot read, no weapon change since its birth) gives the spawn state of each weapon
