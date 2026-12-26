@@ -189,7 +189,7 @@ func TestLedgerCacheServesWhatTheBuildServes(t *testing.T) {
 		raw, _ := json.Marshal(serveLedger(built, "x", from, to, ledgerFilterOf(r), false))
 		return raw
 	}
-	for _, q := range []string{"?kind=zoom", "?kind=shot&player=" + ledgerBC0R, "?kind=zoom", "", "?fromMs=434000&toMs=436000", "?kind=shot&player=" + ledgerBC0R} {
+	for _, q := range []string{"?kind=zoom", "?kind=shot&player=" + ledgerDT3N, "?kind=zoom", "", "?fromMs=434000&toMs=436000", "?kind=shot&player=" + ledgerDT3N} {
 		if want, got := uncached(q), cached(q); !bytes.Equal(want, got) {
 			t.Fatalf("%q:\nuncached %s\ncached   %s", q, want, got)
 		}

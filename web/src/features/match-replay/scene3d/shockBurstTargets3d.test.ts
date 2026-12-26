@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
- * Tests: the demo-9 kill's pull (match 9220185c: Rekkles, slot 553, kills Luciid, slot 562, by a
+ * Tests: the demo-9 kill's pull (match 9220185c: the player in slot 553 kills the one in slot 562, by a
  * headshot) groups its two records into one pull of three rounds, pairs them with the three damages
  * and lands all three on the victim's head; the same pull without the headshot lands on the body.
  */
@@ -21,8 +21,8 @@ function ctxOf(headshot: boolean) {
   const doc = {
     frameIntervalMs: MS,
     tracks: [
-      { slot: 553, xuid: 'rekkles', startFrame: 7000, endFrame: 9000, points: [] },
-      { slot: 562, xuid: 'luciid', startFrame: 6663, endFrame: 7685, points: [] },
+      { slot: 553, xuid: 'vappund', startFrame: 7000, endFrame: 9000, points: [] },
+      { slot: 562, xuid: 'morpha', startFrame: 6663, endFrame: 7685, points: [] },
     ],
     damages: [{ t: 7684, slot: 562, by: 553 }, { t: 7685, slot: 562, by: 553 }, { t: 7686, slot: 562, by: 553 }],
   } as unknown as ReplayDocumentReady
@@ -31,7 +31,7 @@ function ctxOf(headshot: boolean) {
     doc,
     originAboveFloor: 0,
     slotState: (slot: number, f: number) => (slot === 553 ? state(26.44, -9.8, 4.4) : slot === 562 && f <= 7685 ? state(26.86, 0.5, 2.2) : null),
-    inputs: () => ({ kills: [{ xuid: 'rekkles', victimXuid: 'luciid', headshot, replayMs: 7686 * MS }] }),
+    inputs: () => ({ kills: [{ xuid: 'vappund', victimXuid: 'morpha', headshot, replayMs: 7686 * MS }] }),
   } as unknown as ActionContext
   return ctx
 }

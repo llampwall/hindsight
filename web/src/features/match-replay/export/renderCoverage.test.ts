@@ -3,27 +3,27 @@ import { describe, expect, it } from 'vitest'
 
 import { buildCoverage, coverageWarning, renderDrawsOf, type Ledger } from './renderCoverage'
 
-const KAMUZ = { gamertag: 'KamUz 7w7', xuid: 'K', team: 0 }
-const BC0R = { gamertag: 'BC0R', xuid: 'B', team: 1 }
+const LOMEX = { gamertag: 'LomEx 4k4', xuid: 'K', team: 0 }
+const DT3N = { gamertag: 'DT3N', xuid: 'B', team: 1 }
 
 /** The game winner of 9220185c as the ledger answers it (frames x 33 ms). */
 const LEDGER: Ledger = {
   events: [
-    { id: 'action/1219', kind: 'throwStart', frame: 13184, ms: 435072, actor: KAMUZ },
-    { id: 'action/1220', kind: 'melee', frame: 13191, ms: 435303, actor: BC0R },
-    { id: 'grenade/146', kind: 'grenade', frame: 13193, ms: 435369, actor: KAMUZ },
-    { id: 'death/613', kind: 'death', frame: 13195, ms: 435435, actor: KAMUZ },
+    { id: 'action/1219', kind: 'throwStart', frame: 13184, ms: 435072, actor: LOMEX },
+    { id: 'action/1220', kind: 'melee', frame: 13191, ms: 435303, actor: DT3N },
+    { id: 'grenade/146', kind: 'grenade', frame: 13193, ms: 435369, actor: LOMEX },
+    { id: 'death/613', kind: 'death', frame: 13195, ms: 435435, actor: LOMEX },
     { id: 'score/1/49', kind: 'score', frame: 13195, ms: 435435, actor: { team: 1 } },
-    { id: 'kill/B/K/2', kind: 'kill', frame: 13196, ms: 435474, actor: BC0R, target: KAMUZ },
-    { id: 'detonation/grenade/146', kind: 'detonation', frame: 13222, ms: 436326, actor: KAMUZ },
-    { id: 'death/606', kind: 'death', frame: 13222, ms: 436326, actor: BC0R },
+    { id: 'kill/B/K/2', kind: 'kill', frame: 13196, ms: 435474, actor: DT3N, target: LOMEX },
+    { id: 'detonation/grenade/146', kind: 'detonation', frame: 13222, ms: 436326, actor: LOMEX },
+    { id: 'death/606', kind: 'death', frame: 13222, ms: 436326, actor: DT3N },
     { id: 'score/0/50', kind: 'score', frame: 13222, ms: 436326, actor: { team: 0 } },
-    { id: 'kill/K/B/2', kind: 'kill', frame: 13223, ms: 436356, actor: KAMUZ, target: BC0R },
-    { id: 'medal/K/413752/Stick', kind: 'medal', frame: 13223, ms: 436357, actor: KAMUZ },
+    { id: 'kill/K/B/2', kind: 'kill', frame: 13223, ms: 436356, actor: LOMEX, target: DT3N },
+    { id: 'medal/K/413752/Stick', kind: 'medal', frame: 13223, ms: 436357, actor: LOMEX },
     // A lookup kind the renderer keeps no draw records for: not covered.
-    { id: 'vehicle/0/ride/0/enter', kind: 'vehicleEnter', frame: 13224, ms: 436392, actor: BC0R, pos: { x: 1, y: 2, z: 3, from: 'track', frame: 13220 } },
+    { id: 'vehicle/0/ride/0/enter', kind: 'vehicleEnter', frame: 13224, ms: 436392, actor: DT3N, pos: { x: 1, y: 2, z: 3, from: 'track', frame: 13220 } },
     // Outside the window.
-    { id: 'shot/9', kind: 'shot', frame: 13300, ms: 438900, actor: BC0R },
+    { id: 'shot/9', kind: 'shot', frame: 13300, ms: 438900, actor: DT3N },
   ],
   notes: [],
 }
@@ -67,7 +67,7 @@ describe('buildCoverage', () => {
       ['kill', false, 'hud-hidden'],
       ['medal', false, 'hud-hidden'],
     ])
-    expect(c.events[5]).toEqual({ id: 'kill/B/K/2', kind: 'kill', frame: 13196, actor: 'BC0R', target: 'KamUz 7w7', drawn: false, by: 'hud-hidden' })
+    expect(c.events[5]).toEqual({ id: 'kill/B/K/2', kind: 'kill', frame: 13196, actor: 'DT3N', target: 'LomEx 4k4', drawn: false, by: 'hud-hidden' })
     expect(c.events[4].actor).toBe('team 1')
     expect(c.summary).toEqual({
       events: 11,

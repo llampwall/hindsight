@@ -54,7 +54,7 @@ function sideOf(ally: readonly string[]): (xuid: string) => ObjectiveSide {
   return (xuid) => (team.has(xuid) ? 'ally' : 'enemy')
 }
 
-describe('05dfe4e9 — Outlook CTF, followed DrakonReborn (team 1)', () => {
+describe('05dfe4e9 — Outlook CTF, followed player on team 1', () => {
   const ALLEYS = ['2535412919378105', '2535449707262783', '2585548714643410', '2533274814157392']
   const ACTIONS: Action[] = [
     { t: 2412, xuid: '2535449707262783', stat: 'flag_steals', timeMs: 88517 },
@@ -143,7 +143,7 @@ describe('05dfe4e9 — Outlook CTF, followed DrakonReborn (team 1)', () => {
   })
 })
 
-describe('dea65712 — Fortress CTF, followed urbanflow1657 (team 1)', () => {
+describe('dea65712 — Fortress CTF, followed player on team 1', () => {
   const ALLEYS = ['2535439250209847', '2533274923385571', '2535471766926838', '2535431638540170']
   const ACTIONS: Action[] = [
     { t: 2549, xuid: '2535471766926838', stat: 'flag_steals', timeMs: 94303 },

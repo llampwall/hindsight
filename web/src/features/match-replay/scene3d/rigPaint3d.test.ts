@@ -634,7 +634,7 @@ describe('RigPaint3d', () => {
   })
 
   it('paints a part the camo holds see-through in its own blend state, so the copy drops the camo with it', async () => {
-    // Jordan, Solitude de4e1bc4 2026-12-04: WyNoS's BR stayed see-through after his camo, every life.
+    // Jordan, Solitude de4e1bc4 2026-12-04: a player's BR stayed see-through after his camo, every life.
     const { root, material } = armRig()
     const camo = new CamouflageRig3d()
     camo.apply(root, 1)

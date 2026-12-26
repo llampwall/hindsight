@@ -5,7 +5,7 @@ import type { ReplayGrenadeReady } from '@/lib/replay/replayReadyTypes'
 
 import { stuckGrenadesOf, stuckPointAt, type BodyAt } from './stuckGrenades3d'
 
-// The game winner of 9220185c: KamUz (613) sticks BC0R (606) at 13193, it goes off at 13222.
+// The game winner of 9220185c: one player (613) sticks another (606) at 13193, it goes off at 13222.
 const STICK = { t: 13193, slot: 613, i: 3, x: 10.15, y: 5.3, rank: 1, s: 'biped', deto: { t: 13222, x: 9.69, y: 5.09, z: 5.02 } } as unknown as ReplayGrenadeReady
 
 /** Bodies: the victim walks +x and turns from heading 0 to 90; the thrower dies at 13195. */
