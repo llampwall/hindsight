@@ -97,6 +97,35 @@ describe('LevelCells', () => {
     expect(visible.get(3)).toBe(true)
   })
 
+  it('leaves cells alone only while the camera cannot have reached their next edge', () => {
+    let seed = 11
+    const next = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647 }
+    const cells = new LevelCells(1.3), all: { box: THREE.Box3; id: number; starts: number[] }[] = []
+    for (let id = 0; id < 60; id++) {
+      const min = new THREE.Vector3(next() * 80 - 40, next() * 10, next() * 80 - 40), first = 2 + next() * 20
+      const cell = { box: new THREE.Box3(min, min.clone().addScalar(1 + next() * 6)), id, starts: [0, first, first + next() * 30] }
+      all.push(cell)
+      cells.addCell(cell.box, [{ instanceId: id, starts: cell.starts, levelGeometry: [0, 1, 2] }])
+    }
+    const { t, geometry } = stubTarget()
+    const camera = new THREE.Vector3(0, 2, 0), heading = new THREE.Vector3()
+    let wrong = 0
+    for (let i = 0; i < 4000; i++) {
+      // Steps and creeping, a standstill now and then, and a jump across the map.
+      if (i % 40 === 0) heading.set(next() - 0.5, (next() - 0.5) * 0.2, next() - 0.5).multiplyScalar(i % 3 === 0 ? 0.002 : next())
+      if (i % 700 === 699) camera.set(next() * 80 - 40, 3, next() * 80 - 40)
+      else if (i % 9 !== 0) camera.add(heading)
+      if (i === 2500) cells.pinFinest(t)
+      cells.update(camera, t)
+      for (const c of all) if (geometry.get(c.id) !== levelAt(c.box.distanceToPoint(camera), c.starts, 1.3)) wrong++
+    }
+    expect(wrong).toBe(0)
+    // One that is no number (a camera not placed yet) asks every cell again afterwards.
+    cells.update(new THREE.Vector3(NaN, 0, 0), t)
+    cells.update(camera, t)
+    for (const c of all) expect(geometry.get(c.id)).toBe(levelAt(c.box.distanceToPoint(camera), c.starts, 1.3))
+  })
+
   it('pins every instance to its finest level for the gate', () => {
     const cells = new LevelCells()
     cells.addCell(box, plants)

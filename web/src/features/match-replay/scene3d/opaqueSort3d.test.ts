@@ -87,6 +87,20 @@ describe('opaqueSort3d', () => {
     expect(items.sort(programGroupSort(key)).map((x) => x.id)).toEqual([0, 2, 4, 5, 1])
   })
 
+  it('orders by the notes taken before a sort as by asking at every comparison', () => {
+    let seed = 7
+    const next = (n: number) => { seed = (seed * 16807) % 2147483647; return seed % n }
+    const materials = Array.from({ length: 40 }, (_, id) => ({ id, type: 'MeshStandardMaterial', userData: id % 3 === 0 ? { [MERGED_ORDER]: next(9) } : {} }))
+    const key = (m: { id: number }) => (m.id % 11 === 0 ? 'none yet' : m.id % 7)
+    for (let round = 0; round < 20; round++) {
+      const items = Array.from({ length: 120 }, (_, id) => item(id, 0, { material: materials[next(40)], groupOrder: next(2), renderOrder: next(3), z: next(5) }))
+      const asked = [...items].sort(programGroupSort(key)).map((x) => x.id)
+      const noting = programGroupSort(key)
+      noting.noteKeys!(items)
+      expect([...items].sort(noting).map((x) => x.id)).toEqual(asked)
+    }
+  })
+
   it('keys by the program three last used, falling back to the cache key or the type', () => {
     const props = new Map<number, { currentProgram?: { id: number } }>([
       [1, { currentProgram: { id: 7 } }],

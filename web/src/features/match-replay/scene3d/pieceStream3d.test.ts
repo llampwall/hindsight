@@ -3,7 +3,7 @@ import * as THREE from 'three'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { LevelBatch } from './levelBatch3d'
-import { attachPieceStream, fillPieceList, installPieceStream, namePieceDraws, PIECE_MATRIX, pieceListChanged, pieceStream, type PieceList } from './pieceStream3d'
+import { attachPieceStream, fillPieceList, installPieceStream, namePieces, PIECE_MATRIX, pieceListChanged, pieceStream, type PieceList } from './pieceStream3d'
 
 const room = (n: number): PieceList => ({ counts: new Int32Array(n), starts: new Int32Array(n), instances: new Int32Array(n), first: new Uint32Array(n), n: 0 })
 const rows = (l: PieceList) => Array.from({ length: l.n }, (_, k) => [l.counts[k], l.starts[k], l.instances[k], l.first[k]])
@@ -76,9 +76,7 @@ describe('installPieceStream', () => {
     attachPieceStream(batch)
     const inner = batch as unknown as { _multiDrawStarts: Int32Array; _multiDrawCounts: Int32Array; _multiDrawCount: number; _matricesTexture: THREE.DataTexture }
     const draw = () => multi.multiDrawElementsWEBGL(4, inner._multiDrawCounts, 0, 0x1403, inner._multiDrawStarts, 0, inner._multiDrawCount)
-    const renderer = { renderBufferDirect: draw } as unknown as THREE.WebGLRenderer
-    namePieceDraws(renderer)
-    const each = (o: THREE.Object3D) => renderer.renderBufferDirect(null as never, null as never, null as never, null as never, o, null as never)
+    const each = (o: THREE.Object3D) => { namePieces(o); draw() }
     batch.onBeforeRender(null as never, new THREE.Scene(), new THREE.PerspectiveCamera(), batch.geometry, batch.material as THREE.Material, null as never)
     each(batch)
     expect(plain).not.toHaveBeenCalled()

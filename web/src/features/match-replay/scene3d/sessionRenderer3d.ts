@@ -31,7 +31,7 @@ import { installKeptShaders } from './keptShaders3d'
 import { createKtx2Loader } from './ktx2Textures3d'
 import { installLateLinkWatch } from './lateLinks3d'
 import { programGroupSort, rendererProgramKey } from './opaqueSort3d'
-import { installPieceStream, namePieceDraws } from './pieceStream3d'
+import { installPieceStream } from './pieceStream3d'
 import { disposeSessionPmrem, prewarmSessionPrograms } from './sessionPmrem3d'
 import { installTextureUnitGuard } from './textureUnitGuard3d'
 
@@ -63,7 +63,7 @@ export function getSessionRenderer(): THREE.WebGLRenderer {
     // scene draws straight to the screen.
     renderer = new THREE.WebGLRenderer({ antialias: true, stencil: true, ...(givenCanvas ? { canvas: givenCanvas } : {}) })
     // Before any program is compiled too: the map batches' pieces named by their draws, where the browser offers the call (`pieceStream3d`).
-    const pieces = installPieceStream(renderer.getContext() as WebGL2RenderingContext)
+    installPieceStream(renderer.getContext() as WebGL2RenderingContext)
     // Every program linked from here on is one the browser writes to its shader store (`keptShaders3d`).
     installKeptShaders(renderer.getContext() as WebGL2RenderingContext)
     // Before anything is allocated: what the context holds by kind (the load report's gpuBytes).
@@ -119,7 +119,7 @@ export function getSessionRenderer(): THREE.WebGLRenderer {
     // Our own draw path (`flatDraw3d`, the `flatDraw` knob): last, so the draws it takes pass none of the
     // wrappers above; it names each for the first-draw watch itself.
     installFlatDraw(renderer, (object, material) => firstDraws.drawing(object, material))
-    if (pieces) namePieceDraws(renderer)
+
     // The one-time programs of every map's probe capture start linking now, while the map downloads.
     prewarmSessionPrograms(renderer)
   }

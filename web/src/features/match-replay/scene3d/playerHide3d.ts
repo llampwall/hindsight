@@ -32,7 +32,7 @@
 import * as THREE from 'three'
 
 import { AFTER_AO_LAYER, settleAfterAo } from './afterAoLayer3d'
-import { shownOf } from './shownChildren3d'
+import { drawsOf, shownOf } from './shownChildren3d'
 
 /** The layer a hidden player's layer-0 meshes go to (layers 3 to 8 are the exposure meter's). */
 export const OCCLUDED_LAYER = 9
@@ -101,7 +101,10 @@ export class PlayerHide {
     if (this.objects.length > 0) this.restore()
     for (let i = 0; i < roots.length; i++) {
       const root = roots[i]
-      if (root.visible) this.visit(root as Hideable)
+      if (!root.visible) continue
+      const all = drawsOf(root)
+      if (all === null) this.visit(root as Hideable)
+      else for (let k = 0; k < all.length; k++) this.take(all[k])
     }
   }
 
@@ -128,22 +131,25 @@ export class PlayerHide {
     }
   }
 
-  private visit(o: Hideable): void {
-    if (hideable(o)) {
-      settleAfterAo(o)
-      const mask = o.layers.mask
-      if (mask & SEEN_BITS) {
-        const next = occludedMask(mask)
-        this.objects.push(o)
-        this.saved.push(mask)
-        this.written.push(next)
-        o.layers.mask = next
-      }
+  private take(o: Hideable): void {
+    if (!hideable(o)) return
+    settleAfterAo(o)
+    const mask = o.layers.mask
+    if (mask & SEEN_BITS) {
+      const next = occludedMask(mask)
+      this.objects.push(o)
+      this.saved.push(mask)
+      this.written.push(next)
+      o.layers.mask = next
     }
+  }
+
+  private visit(o: Hideable): void {
+    this.take(o)
     const children = shownOf(o)
     for (let i = 0; i < children.length; i++) {
       const c = children[i]
-      if (c.it3dVisible) this.visit(c as Hideable)
+      if (c.it3dVisible !== false) this.visit(c as Hideable)
     }
   }
 }
