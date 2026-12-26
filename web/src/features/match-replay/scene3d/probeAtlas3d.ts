@@ -22,10 +22,9 @@
  * values — the tile, the max mip, the `envMapIntensity` (the volume's Intensity Scale for a level probe, 1
  * for a captured one) and the level-reflection flag — so those live in `uProbeTiles` /
  * `uProbeParams`, one entry per tile, and each material carries ONE number, `uProbeSlot`, the
- * tile index. A table entry costs one vec4; a float array would cost one vec4 SLOT per
- * element (WebGL2 guarantees only 224 fragment uniform vectors, two arrays of `n` probes take
- * `2n` of them, checked against `renderer.capabilities.maxFragmentUniforms` before a build),
- * and nothing may be a sampler (the 16-unit limit above).
+ * tile index. Together with `uProbePlaces` that costs three vec4s per allocated slot.
+ * The build checks the full table capacity against `renderer.capabilities.maxFragmentUniforms`
+ * and adds no sampler (the 16-unit limit above).
  *
  * HOW THE SAMPLING STAYS EXACT. three's `cube_uv_reflection_fragment` (the only home of
  * `CUBEUV_TEXEL_WIDTH`, `CUBEUV_TEXEL_HEIGHT` and `CUBEUV_MAX_MIP`) builds `uv` in PIXELS of
@@ -144,9 +143,9 @@ export function packProbeTiles(sizes: { width: number; height: number }[], maxSi
  * - `clamp( roughnessToMip( roughness ), cubeUV_m0, CUBEUV_MAX_MIP )` -> `clamp( roughnessToMip( roughness ), cubeUV_m0, gProbeParam.x )`
  * (`gProbeTile` and `gProbeParam` are the slot's rows, resolved once per fragment by `probeSlotInit`)
  * - the declarations prepended: `#define PROBE_SLOTS <n>` and `#define PROBE_SPOTS 8`, the
- * three `vec4` shared arrays (`uProbeTiles` (tile x, tile y in pixels, 1/atlasWidth,
- * 1/atlasHeight) and `uProbeParams` (max mip, envMapIntensity, level reflection, spare), one
- * entry per tile, and `uProbeSpots`, one entry per capture spot: the spot's world position
+ * shared `vec4` arrays (`uProbeTiles` (tile x, tile y in pixels, 1/atlasWidth,
+ * 1/atlasHeight), `uProbeParams` (max mip, intensity, level, redirect) and `uProbePlaces`
+ * (level position and enabled flag) per slot, plus `uProbeSpots` per capture spot, its position
  * and the captured probe's tile), the per-material slot `uProbeSlot`, the debug `uProbeDebug`,
  * and `probeSlotRaw()` returning `uProbeSlot` unless `PROBE_SLOT_OVERRIDE` is defined (the
  * plain batch then defines it itself, reading the fragment's row); `probeSlot()` picks the
@@ -654,18 +653,29 @@ if (typeof window !== 'undefined') {
 }
 
 /**
+ * Fragment uniform budget for the current program key, including any larger retained table.
+ * Each slot has a tile, parameters and a place. Leave the existing allowance for other uniforms.
+ */
+export function probeFragmentVectors(slots: number): number {
+  return 3 * Math.max(slots, probeTableSlots()) + PROBE_SPOTS + 64
+}
+
+/**
  * probeTablesSlots: grow the shared tables to at least `n` slots, keeping the entries
  * (shrinking is a no-op: a program compiled for a larger table would read past the shorter
  * array, and the next build's `PROBE_SLOTS` key rewrites that program). `Lighting
  * .buildProbeAtlas` calls it once per atlas; a recapture that re-copies a slot rewrites that
  * entry in place (same count).
  */
-export function probeTablesSlots(n: number): void {
+export function probeTablesSlots(n: number, used = n): void {
   while (probeTilesUniform.value.length < n) {
     probeTilesUniform.value.push(new THREE.Vector4())
     probeParamsUniform.value.push(new THREE.Vector4())
     probePlacesUniform.value.push(new THREE.Vector4())
   }
+  // The face search walks PROBE_SLOTS, including spare and retained entries.
+  // New Vector4s have w = 1, and an older map can leave a real place here.
+  for (let i = used; i < probeTableSlots(); i++) fillProbePlace(i, null)
   touchArrayValue(probeTilesUniform.value)
   touchArrayValue(probeParamsUniform.value)
   touchArrayValue(probePlacesUniform.value)
@@ -850,18 +860,18 @@ export class ProbeAtlas {
    * tables would not fit the renderer's fragment uniforms (each logs once). The caller keeps
    * the originals.
    */
-  static build(renderer: THREE.WebGLRenderer, probes: readonly THREE.Texture[], dataTexels = 0): ProbeAtlas | null {
+  static build(renderer: THREE.WebGLRenderer, probes: readonly THREE.Texture[], dataTexels = 0, slots = probes.length): ProbeAtlas | null {
     // A build that does not happen must not leave the previous match's stats behind.
     if (typeof window !== 'undefined') delete window.__it3dProbeAtlasStats
     if (typeof window !== 'undefined' && window.__it3dProbeAtlas === false) return null
     // Without the rewritten chunk no shader could read a tile: never bind the atlas.
     if (atlasReflectionChunk === null) return null
-    // The tables are vec4 arrays of the tile count (plus the fixed spots table); WebGL2
+    // The tables are vec4 arrays of the retained capacity (plus the fixed spots table); WebGL2
     // guarantees only 224 fragment uniform vectors, and the grafted programs already take a
     // share (the baked light, the lamp grid, the rows): check headroom before committing to
     // the atlas.
     const maxFragmentUniforms = renderer.capabilities.maxFragmentUniforms
-    if (2 * probes.length + PROBE_SPOTS + 64 > maxFragmentUniforms) {
+    if (probeFragmentVectors(Math.max(probes.length, slots)) > maxFragmentUniforms) {
       console.warn('[probe-atlas] too many probes for the uniform tables; the map keeps its own probe textures')
       return null
     }
