@@ -6,7 +6,8 @@
  * (`labelRenderer3d`). A worker has no document, so there `document.createElement` gives a
  * `MirrorElement`: it keeps what was written to it (the layers read some of it back) and records each
  * write as an operation. The page plays the operations into real elements (`MirrorPage`), so the
- * layers' code is the same on both threads.
+ * layers' code is the same on both threads. An element is made on the page when it is first placed
+ * there: a label drawn in the picture instead (`labelPaint3d`) never is, and costs the page nothing.
  *
  * Only what the layers use is here: classes, dataset, styles, text, attributes and the child calls.
  * A layout read (`offsetWidth`) asks the page, which answers with the size it laid out (`MirrorSize`);
@@ -49,12 +50,12 @@ export class MirrorLog {
     ? null
     : new FinalizationRegistry<number>((id) => this.ops.push(['drop', id]))
 
-  /** The id of a new element, forgotten on the page once the element is collected here. */
-  register(el: MirrorElement, tag: string, ns: string | null): number {
-    const id = this.nextId++
-    this.ops.push(['new', id, tag, ns])
-    this.dropped?.register(el, id)
-    return id
+  newId(): number { return this.nextId++ }
+
+  /** made: a new element of the page, forgotten there once it is collected here. */
+  made(el: MirrorElement, tag: string, ns: string | null): void {
+    this.ops.push(['new', el.id, tag, ns])
+    this.dropped?.register(el, el.id)
   }
 
   push(op: MirrorOp): void {
@@ -72,7 +73,6 @@ export class MirrorLog {
 
   kids(el: MirrorElement): void {
     this.dirtyKids.add(el)
-    el.changed()
   }
 
   askSize(el: MirrorElement, content: number): void {
@@ -102,15 +102,14 @@ export class MirrorLog {
 
 type StyleBag = Record<string, unknown>
 
-/** A style object: named properties and `setProperty`, each change recorded, the last value read back. */
-function mirrorStyle(log: MirrorLog, id: number): CSSStyleDeclaration {
-  const values: Record<string, string> = {}
+/** A style object over `values`: named properties and `setProperty`, each change recorded, the last value read back. */
+function mirrorStyle(values: Record<string, string>, record: (name: string, value: string) => void): CSSStyleDeclaration {
   const write = (name: string, value: unknown) => {
     const key = camelToKebab(name)
     const text = value === null || value === undefined ? '' : String(value)
     if ((values[key] ?? '') === text) return
     values[key] = text
-    log.push(['style', id, key, text])
+    record(key, text)
   }
   const methods: StyleBag = {
     setProperty: write,
@@ -153,17 +152,24 @@ export class MirrorElement extends EventTarget {
   private content = 0
   readonly ownerDocument: unknown
   private readonly log: MirrorLog
+  private readonly tag: string
+  private readonly ns: string | null
+  private readonly styles: Record<string, string> = {}
   private readonly attributes = new Map<string, string>()
   private classText = ''
+  /** Whether the page has this element: from its first place under one that it has. Until then its writes stay here. */
+  private sent: boolean
 
   constructor(log: MirrorLog, tag: string, ns: string | null, ownerDocument: unknown, fixedId?: number) {
     super()
     this.log = log
+    this.tag = tag
+    this.ns = ns
     this.tagName = tag.toUpperCase()
     this.ownerDocument = ownerDocument
-    this.id = fixedId ?? log.register(this, tag, ns)
-    const id = this.id
-    this.style = mirrorStyle(log, id)
+    this.id = fixedId ?? log.newId()
+    this.sent = fixedId !== undefined
+    this.style = mirrorStyle(this.styles, (name, value) => this.tell(['style', this.id, name, value]))
     this.dataset = new Proxy({} as Record<string, string>, {
       set: (target, name, value) => {
         if (typeof name !== 'string') return true
@@ -171,10 +177,32 @@ export class MirrorElement extends EventTarget {
         if (target[name] === text) return true
         target[name] = text
         this.changed()
-        log.push(['data', id, name, text])
+        this.tell(['data', this.id, name, text])
         return true
       },
     })
+  }
+
+  private tell(op: MirrorOp): void {
+    if (this.sent) this.log.push(op)
+  }
+  private tellKids(): void {
+    this.changed()
+    if (this.sent) this.log.kids(this)
+  }
+
+  /** send: the element made on the page as it stands here, with what is in it. */
+  private send(): void {
+    if (this.sent) return
+    this.sent = true
+    const { id, log } = this
+    log.made(this, this.tag, this.ns)
+    if (this.classText) log.push(['class', id, this.classText])
+    for (const [name, value] of Object.entries(this.dataset)) log.push(['data', id, name, value])
+    for (const [name, value] of Object.entries(this.styles)) if (value) log.push(['style', id, name, value])
+    for (const [name, value] of this.attributes) log.push(['attr', id, name, value])
+    for (const c of this.children) c.send()
+    if (this.childNodes.length > 0) log.kids(this)
   }
 
   /** changed: the size known no longer holds, nor its parents'. */
@@ -199,7 +227,7 @@ export class MirrorElement extends EventTarget {
     if (value === this.classText) return
     this.classText = value
     this.changed()
-    this.log.push(['class', this.id, value])
+    this.tell(['class', this.id, value])
   }
 
   get classList(): { add: (...n: string[]) => void; remove: (...n: string[]) => void; toggle: (n: string, on?: boolean) => boolean; contains: (n: string) => boolean } {
@@ -231,19 +259,19 @@ export class MirrorElement extends EventTarget {
     for (const c of this.children) c.parentNode = null
     this.childNodes = text ? [text] : []
     this.changed()
-    this.log.push(['text', this.id, text])
+    this.tell(['text', this.id, text])
   }
 
   setAttribute(name: string, value: unknown): void {
     const text = String(value)
     if (this.attributes.get(name) === text) return
     this.attributes.set(name, text)
-    this.log.push(['attr', this.id, name, text])
+    this.tell(['attr', this.id, name, text])
   }
   getAttribute(name: string): string | null { return this.attributes.get(name) ?? null }
   hasAttribute(name: string): boolean { return this.attributes.has(name) }
   removeAttribute(name: string): void {
-    if (this.attributes.delete(name)) this.log.push(['attr', this.id, name, null])
+    if (this.attributes.delete(name)) this.tell(['attr', this.id, name, null])
   }
 
   private place(nodes: readonly unknown[], at: number): void {
@@ -255,9 +283,10 @@ export class MirrorElement extends EventTarget {
       if (was >= 0 && was < at) at--
       n.remove()
       n.parentNode = this
+      if (this.sent) n.send()
     }
     this.childNodes.splice(at, 0, ...added)
-    this.log.kids(this)
+    this.tellKids()
   }
 
   append(...nodes: unknown[]): void { this.place(nodes, this.childNodes.length) }
@@ -274,7 +303,7 @@ export class MirrorElement extends EventTarget {
   replaceChildren(...nodes: unknown[]): void {
     for (const c of this.children) c.parentNode = null
     this.childNodes = []
-    this.log.kids(this)
+    this.tellKids()
     this.append(...nodes)
   }
   removeChild<T>(node: T): T {
@@ -286,7 +315,7 @@ export class MirrorElement extends EventTarget {
     if (!parent) return
     parent.childNodes = parent.childNodes.filter((c) => c !== this)
     this.parentNode = null
-    this.log.kids(parent)
+    parent.tellKids()
   }
 
   getBoundingClientRect(): DOMRect {

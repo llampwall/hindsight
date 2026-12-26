@@ -65,6 +65,31 @@ describe('mirrorDom', () => {
     expect((real.firstChild as HTMLElement).style.transform).toBe('translate(2px, 2px)')
   })
 
+  it('sends an element once it stands on the page, as it is then, and nothing of one that never does', () => {
+    const { log, host, make, real, sync } = pair()
+    const [el, name] = [make('div'), make('span')]
+    el.className = 'tag'
+    el.style.color = 'red'
+    name.textContent = 'Player'
+    el.append(name)
+    expect(sync()).toEqual([])
+    el.style.color = 'blue'
+    name.textContent = 'P1'
+    expect(sync()).toEqual([])
+    host.appendChild(el)
+    sync()
+    expect(real.innerHTML).toBe('<div class="tag" style="color: blue;"><span>P1</span></div>')
+    // The page keeps one that was taken off again: what is written meanwhile shows when it is back.
+    el.remove()
+    el.style.color = 'green'
+    sync()
+    expect(real.innerHTML).toBe('')
+    host.appendChild(el)
+    expect(sync()).toEqual([['kids', 0, [el.id]]])
+    expect(real.innerHTML).toBe('<div class="tag" style="color: green;"><span>P1</span></div>')
+    expect(log.take()).toEqual([])
+  })
+
   it('reads back what was written, and 0 for a layout', () => {
     const { make } = pair()
     const el = make('div')
