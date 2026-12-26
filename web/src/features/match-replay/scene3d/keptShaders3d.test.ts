@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-import { installKeptShaders, LINK_LOOK_MS, LINK_QUERIES_HELD } from './keptShaders3d'
+import { DELETE_LOOK_MS, heldDeletes, installKeptShaders, LINK_LOOK_MS, LINK_QUERIES_HELD } from './keptShaders3d'
 
 /** A program: how long its compile takes once the graphics process has come to its link (0: from the store). */
 type Fake = { name?: string; takes: number; doneAt?: number }
@@ -11,11 +11,12 @@ type Fake = { name?: string; takes: number; doneAt?: number }
  * queries and drops the oldest for a new one. The graphics process, at every switch to the context,
  * works its own list of them off from the front, puts an unfinished one last and stops there; a
  * compile it finds finished that way is lost. Then it runs the commands: a question about a program
- * without a query, which writes a finished one to the store, is one of them.
+ * without a query, which writes a finished one to the store, is one of them, and a delete, which
+ * waits for the compile (`stood`: for how long the graphics process stood still).
  */
 function fakeContext(parallel = true) {
   const held: Fake[] = [], answered = new Set<Fake>(), listeners: (() => void)[] = []
-  const seen = { made: 0, trips: 0, busy: false, kept: [] as string[], lost: [] as string[] }
+  const seen = { made: 0, trips: 0, busy: false, kept: [] as string[], lost: [] as string[], deleted: [] as string[], stood: 0 }
   let list: Fake[] = [], commands: (() => void)[] = [], sent = false
   const finished = (p: Fake): boolean => p.doneAt !== undefined && p.doneAt <= Date.now()
   const found = (p: Fake, into: string[]): void => {
@@ -54,6 +55,14 @@ function fakeContext(parallel = true) {
       commands.push(() => { p.doneAt = Date.now() + p.takes; list.push(p) })
       held.push(p)
       if (held.length > 128) drop(held.shift()!)
+    },
+    deleteProgram(p: Fake | null) {
+      if (!p) return
+      commands.push(() => {
+        if (!finished(p)) seen.stood += p.doneAt! - Date.now()
+        seen.deleted.push(p.name ?? '')
+      })
+      send()
     },
   }
   return { gl: gl as unknown as WebGL2RenderingContext, seen, lose: () => { listeners.forEach((f) => f()) } }
@@ -148,6 +157,61 @@ it('takes more links than there are queries, and asks for none before the graphi
   seen.busy = false
   wait(gl, programs)
   expect(seen.kept.length).toBe(LINK_QUERIES_HELD - 1)
+})
+
+it('holds the delete of a program back until its compile is done', () => {
+  const { gl, seen } = fakeContext()
+  installKeptShaders(gl, Date.now)
+  const before = heldDeletes.held, programs = batch(4, 90_000)
+  for (const p of programs) gl.linkProgram(p)
+  gl.deleteProgram(programs[1])
+  gl.deleteProgram(programs[2])
+  expect(heldDeletes).toMatchObject({ held: before + 2, waiting: 2 })
+  vi.advanceTimersByTime(80_000)
+  expect(seen.deleted).toEqual([])
+  vi.advanceTimersByTime(10_000 + 2 * DELETE_LOOK_MS)
+  expect(seen.deleted).toEqual(['p1', 'p2'])
+  expect(seen.stood).toBe(0)
+  expect(heldDeletes.waiting).toBe(0)
+  expect(heldDeletes.longest).toBeGreaterThanOrEqual(90_000)
+  vi.advanceTimersByTime(4 * LINK_LOOK_MS)
+  expect(vi.getTimerCount()).toBe(0)
+})
+
+it('stands still for as long as the compile takes without it (the browser as it is)', () => {
+  const { gl, seen } = fakeContext(), slow = program('slow', 90_000)
+  gl.linkProgram(slow)
+  gl.deleteProgram(slow)
+  vi.advanceTimersByTime(10)
+  expect(seen.stood).toBeGreaterThan(89_000)
+})
+
+it('deletes a program seen done at once, without a question', () => {
+  const { gl, seen } = fakeContext()
+  installKeptShaders(gl, Date.now)
+  const programs = batch(3, 60)
+  for (const p of programs) gl.linkProgram(p)
+  wait(gl, programs)
+  const trips = seen.trips
+  for (const p of programs) gl.deleteProgram(p)
+  gl.deleteProgram(null)
+  vi.advanceTimersByTime(2)
+  expect(seen.deleted).toEqual(names(3))
+  expect(seen.trips).toBe(trips)
+  expect(seen.stood).toBe(0)
+})
+
+it('drops the held deletes with a lost context', () => {
+  const { gl, seen, lose } = fakeContext()
+  installKeptShaders(gl, Date.now)
+  const slow = program('slow', 500)
+  gl.linkProgram(slow)
+  gl.deleteProgram(slow)
+  lose()
+  vi.advanceTimersByTime(1000)
+  expect(seen.deleted).toEqual([])
+  expect(heldDeletes.waiting).toBe(0)
+  expect(vi.getTimerCount()).toBe(0)
 })
 
 it('does nothing without the extension, and starts over after a lost context', () => {
