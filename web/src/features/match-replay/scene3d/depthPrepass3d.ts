@@ -41,6 +41,7 @@ import * as THREE from 'three'
 import './batchedColorTexture3d'
 import { depthOnceHook, noteCopy, noteCutCopy } from './depthOnce3d'
 import { markPure, pureAs } from './flatDraw3d'
+import { joinDepthBatches } from './joinedDepth3d'
 import { shareCells } from './mapCells3d'
 import { noteSibling } from './mapPieces3d'
 
@@ -257,9 +258,11 @@ export function buildDepthPrepass(meshes: readonly THREE.Mesh[], cutouts: readon
     mesh.userData.restoreSource ??= noteSibling(source, mesh)
     placed.push(mesh)
   }
+  const release = joinDepthBatches(placed)
   return {
     meshes: placed,
     dispose() {
+      release()
       for (const mesh of placed) {
         // A sibling's storage is its source's: removed only, never disposed (three would free the source's buffers).
         ;(mesh.userData.restoreSource as (() => void) | undefined)?.()

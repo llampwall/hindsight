@@ -21,6 +21,8 @@
  */
 import * as THREE from 'three'
 
+import { installOpaqueJoins } from './opaqueJoins3d'
+
 /** The stream's name in the shaders and on a batch's geometry (which its siblings share). */
 export const PIECE_MATRIX = 'pieceMatrix'
 
@@ -96,13 +98,24 @@ interface Kept extends PieceList {
 /** By three's own counts, or the cull's: a batch, its depth copy and its wall back draw one list. */
 const kept = new WeakMap<Int32Array, Kept>()
 
+/**
+ * A joined batch already has a compact list. Three still counts indices from its own counts array,
+ * one total per entry (count times instances). Its length selects the ready list in listOf.
+ */
+export function joinedList(counts: Int32Array): Kept {
+  const n = counts.length
+  const list = { counts: new Int32Array(n), starts: new Int32Array(n), instances: new Int32Array(n), first: new Uint32Array(n), zeros: new Int32Array(n), n: 0, of: 0, stale: false }
+  kept.set(counts, list)
+  return list
+}
+
 /** pieceListChanged: these counts (or the starts and ids beside them) were written again. */
 export function pieceListChanged(counts: Int32Array): void {
   const k = kept.get(counts)
   if (k !== undefined) k.stale = true
 }
 
-function listOf(counts: Int32Array, starts: Int32Array, ids: ArrayLike<number>, n: number): Kept {
+export function listOf(counts: Int32Array, starts: Int32Array, ids: ArrayLike<number>, n: number): Kept {
   let k = kept.get(counts)
   if (k === undefined) {
     const size = counts.length
@@ -146,6 +159,7 @@ export function installPieceStream(gl: WebGL2RenderingContext): boolean {
 
 /** namePieceDraws: says which batch each draw is of; wraps `renderBufferDirect` last, outside our own draw path. */
 export function namePieceDraws(renderer: THREE.WebGLRenderer): void {
+  installOpaqueJoins(renderer)
   const inner = renderer.renderBufferDirect
   renderer.renderBufferDirect = function (this: THREE.WebGLRenderer, camera, scene, geometry, material, object, group) {
     pieceStream.drawing = (object as { isBatchedMesh?: boolean }).isBatchedMesh === true ? object : null

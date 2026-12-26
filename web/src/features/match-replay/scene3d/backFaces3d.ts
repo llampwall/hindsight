@@ -19,6 +19,7 @@ import * as THREE from 'three'
 
 import { batchedSibling } from './depthPrepass3d'
 import { releaseIndexAfterUpload } from './indexRelease3d'
+import { joinDepthBatches } from './joinedDepth3d'
 import { concatIndices } from './layeredPlan3d'
 import { drawByCell, localCellSize, orderByCell } from './mapCells3d'
 
@@ -172,10 +173,12 @@ export function buildBackFaces(root: THREE.Object3D, meshes: readonly THREE.Mesh
     batchBacks.push(batchBack(batch as unknown as THREE.BatchedMesh, batchMaterial) as unknown as THREE.Mesh)
     covered++
   }
+  const release = joinDepthBatches(batchBacks)
   return {
     meshes: [...backs, ...batchBacks],
     covered,
     dispose() {
+      release()
       for (const c of cells) c?.dispose()
       for (const mesh of backs) mesh.removeFromParent()
       // A sibling's storage is its batch's: removed only, never disposed; the batch's own hook comes back.

@@ -13,6 +13,7 @@ const PATCH = `\t\tinitGLContext();
 
 \t\t// it3d (web/threeInternals.ts): what our own draw path reads.
 \t\tthis.__it3dInternals = {
+\t\t\tjoinOpaque: null,
 \t\t\tget renderState() { return currentRenderState; },
 \t\t\tget textures() { return textures; },
 \t\t\tget materials() { return materials; },
@@ -186,6 +187,9 @@ const SWAPS: [from: string, to: string][] = [
   ['_mesh$1.raycast( raycaster', 'Mesh.prototype.raycast.call( _mesh$1, raycaster'],
   ['_mesh.raycast( raycaster', 'Mesh.prototype.raycast.call( _mesh, raycaster'],
   ['delete geometry._maxInstanceCount;', 'geometry._maxInstanceCount = undefined;'],
+  // After culling and shadows. The original opaque list remains available to depthOnce3d.
+  ['if ( opaqueObjects.length > 0 ) renderObjects( opaqueObjects, scene, camera );',
+    'if ( opaqueObjects.length > 0 ) renderObjects( ( renderStateStack.length === 1 ? _this.__it3dInternals.joinOpaque?.( opaqueObjects, scene, camera, objects ) : null ) ?? opaqueObjects, scene, camera );'],
 ]
 
 export function patchThree(code: string, fields = true): string {
