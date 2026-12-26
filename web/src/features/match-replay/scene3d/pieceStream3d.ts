@@ -27,7 +27,7 @@ export const PIECE_MATRIX = 'pieceMatrix'
 export const pieceStream = {
   /** The browser has the call, and the shaders read the stream: from then on every batch needs one. */
   on: false,
-  /** The batch being drawn (`namePieceDraws`), null for anything else. */
+  /** The batch being drawn (`namePieces`), null for anything else. */
   drawing: null as THREE.Object3D | null,
 }
 
@@ -144,13 +144,9 @@ export function installPieceStream(gl: WebGL2RenderingContext): boolean {
   return true
 }
 
-/** namePieceDraws: says which batch each draw is of; wraps `renderBufferDirect` last, outside our own draw path. */
-export function namePieceDraws(renderer: THREE.WebGLRenderer): void {
-  const inner = renderer.renderBufferDirect
-  renderer.renderBufferDirect = function (this: THREE.WebGLRenderer, camera, scene, geometry, material, object, group) {
-    pieceStream.drawing = (object as { isBatchedMesh?: boolean }).isBatchedMesh === true ? object : null
-    inner.call(this, camera, scene, geometry, material, object, group)
-  } as typeof inner
+/** namePieces: what the draw about to be made is of; our draw path says it before each one (`flatDraw3d`). */
+export function namePieces(object: THREE.Object3D): void {
+  pieceStream.drawing = (object as { isBatchedMesh?: boolean }).isBatchedMesh === true ? object : null
 }
 
 /** attachPieceStream: `batch`'s matrices as its geometry's stream (the array itself, no copy); nothing while the stream is off. */

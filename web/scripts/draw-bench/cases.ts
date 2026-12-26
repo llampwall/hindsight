@@ -13,6 +13,7 @@ export interface Cases { step(renderer: THREE.WebGLRenderer, frame: number): voi
 
 export function makeCases(renderer: THREE.WebGLRenderer): Cases {
   renderer.shadowMap.enabled = true
+  renderer.localClippingEnabled = true
   const scene = new THREE.Scene()
   scene.fog = new THREE.Fog(0x112233, 1, 100)
   const sun = new THREE.DirectionalLight(0xffffff, 1)
@@ -100,6 +101,29 @@ export function makeCases(renderer: THREE.WebGLRenderer): Cases {
     index.needsUpdate = true
     strip.setDrawRange(0, 6 + (frame % 5) * 6)
   }
+  // Clip planes: one array on two materials of a program and another array on a third, two planes at once, a cut that its shadow follows, an intersection.
+  const cut = [new THREE.Plane(new THREE.Vector3(0, 1, 0), 9)], aside = [new THREE.Plane(new THREE.Vector3(1, 0, 0), 3)], corner = [...cut, ...aside]
+  const clipped = (planes: THREE.Plane[], o: THREE.MeshStandardMaterialParameters = {}) => new THREE.MeshStandardMaterial({ clippingPlanes: planes, ...o })
+  const worn = [clipped(cut), clipped(cut, { roughness: 0.2 }), clipped(aside), clipped(corner), clipped(corner, { clipShadows: true }), clipped(corner, { clipIntersection: true }), clipped(cut)]
+  markStill(worn[6])
+  for (const m of [...worn, worn[0], worn[6], plain, worn[2]]) add(new THREE.Mesh(box(), m))
+  // A second scene with lights of the same kinds: one program for both, and each scene's own light arrays.
+  const other = new THREE.Scene(), moon = new THREE.DirectionalLight(0x8899ff, 0.4), torches = [new THREE.PointLight(0xffaa00, 2), new THREE.PointLight(0x00ff00, 5)]
+  moon.position.set(-3, 8, 1); moon.castShadow = true; torches[0].position.x = 4; torches[1].position.y = -6; torches[1].visible = false
+  other.add(moon, new THREE.HemisphereLight(0x445566, 0x111111, 2), new THREE.Mesh(box(), pair[0]), new THREE.Mesh(box(), plain), new THREE.Mesh(box(), worn[0]))
+  // Vertices written again: before every picture, whole or in part (`wave`), or once long after the card took them (`calmer`), by meshes that cast a shadow
+  // and by meshes that do not; two geometries with one attribute between them, of which one is freed; positions and colors side by side in one buffer.
+  const wave = box(), calmer = box(), lent = box(), borrower = box()
+  borrower.setAttribute('position', lent.attributes.position)
+  const woven = new THREE.BufferGeometry(), both = new THREE.InterleavedBuffer(new Float32Array(36 * 6).map((_, i) => i % 7), 6)
+  woven.setAttribute('position', new THREE.InterleavedBufferAttribute(both, 3, 0)); woven.setAttribute('normal', new THREE.InterleavedBufferAttribute(both, 3, 3))
+  for (const g of [wave, wave, calmer, calmer, lent, borrower, borrower, woven, woven]) add(new THREE.Mesh(g, plain))
+  const ripple = (frame: number) => {
+    const at = wave.attributes.position as THREE.BufferAttribute
+    at.setX(frame % 24, frame)
+    if (frame % 3 !== 0) at.addUpdateRange((frame % 24) * 3, 3)
+    at.needsUpdate = true
+  }
   for (const m of order) { m.castShadow = order.indexOf(m) % 2 === 0; m.receiveShadow = order.indexOf(m) % 3 === 0 }
   const spare = tex(), extra = new THREE.PointLight(0xff0000, 1)
   const changes: (() => void)[] = [
@@ -111,18 +135,25 @@ export function makeCases(renderer: THREE.WebGLRenderer): Cases {
     () => { pair[4].map!.needsUpdate = true }, () => { pair[4].map!.dispose() }, () => {},
     () => { meshes[3].geometry.setAttribute('uv', box().attributes.uv) }, () => { meshes[4].geometry.dispose() }, () => { pair[4].dispose() }, () => { late.visible = false }, () => { late.visible = true; scene.fog = null },
     () => { spare.needsUpdate = true; uAtlas.value = spare },
+    () => { (calmer.attributes.normal as THREE.BufferAttribute).setX(1, 5); calmer.attributes.normal.needsUpdate = true }, () => { both.set([9, 8, 7], 12); both.needsUpdate = true }, () => { lent.dispose() }, () => { both.needsUpdate = true; calmer.attributes.normal.needsUpdate = true },
+    () => { calmer.setAttribute('normal', box().attributes.normal) }, () => { calmer.deleteAttribute('uv') }, () => { borrower.dispose(); lent.attributes.position.needsUpdate = true },
+    // Lights that change places while their number stays.
+    () => { scene.add(torches[0], torches[1]) }, () => { torches[0].visible = false; torches[1].visible = true }, () => { torches[1].visible = false; torches[0].visible = true }, () => { sun.color.set(0xffeedd); sun.position.x = -5 }, () => { scene.remove(...torches); moon.intensity = 3 },
+    () => { cut[0].constant = 2 }, () => { aside[0].normal.set(0, 0, -1) }, () => { worn[0].clippingPlanes = aside }, () => { worn[1].clippingPlanes = null; worn[2].clippingPlanes = corner }, () => { renderer.localClippingEnabled = false }, () => { cut[0].constant = 4; renderer.localClippingEnabled = true },
+    () => { renderer.clippingPlanes = [new THREE.Plane(new THREE.Vector3(0, 0, 1), 20)] }, () => { renderer.clippingPlanes = [] },
   ]
   return {
     frames: changes.length * 2 + 2,
     step(r, frame) {
       uPulse.value = 1
       full.uniforms.uExtra.value = frame
-      rewrite(frame)
+      rewrite(frame); ripple(frame)
       if (frame % 2 === 1 && changes[frame >> 1]) changes[frame >> 1]()
       for (const m of order) m.rotation.y = frame * 0.01 * (m.renderOrder % 3)
       // The screen has its own color space, so its own programs: most frames stay on targets, as the app's do.
       r.setRenderTarget(frame % 8 === 7 ? null : main); r.render(scene, camera)
-      r.setRenderTarget(main); r.render(scene, ortho); r.setRenderTarget(null)
+      r.setRenderTarget(main); r.render(scene, ortho); if (frame % 3 !== 1) r.render(other, camera)
+      r.setRenderTarget(null)
     },
   }
 }

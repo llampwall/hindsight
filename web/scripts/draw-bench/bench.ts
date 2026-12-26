@@ -80,7 +80,7 @@ function layouts(): number {
 }
 if (process.argv.includes('--layouts')) process.exit(layouts())
 const only = process.argv.find((a) => a.startsWith('--only='))?.slice(7)
-if (only) { timing(true, 900, only); process.exit(0) }
+if (only) { timing(true, Number(process.argv.find((a) => a.startsWith('--frames='))?.slice(9) ?? 900), only); process.exit(0) }
 if (!process.argv.includes('--check')) { timing(false, 1200); timing(true, 960); if (walked !== 0) console.log(walked) }
 
 /**

@@ -10,7 +10,8 @@
  * No per-frame walk over instances: instances are grouped in cells, each cell measures the camera's
  * distance to its box (the nearest point, so a cell never draws an instance coarser than the game would
  * at that instance), and only when that distance crosses one of the cell's band edges (the union of its
- * instances' O[k]) are its instances re-picked. A still camera does nothing.
+ * instances' O[k]) are its instances re-picked. A still camera does nothing, and a moving one asks a cell
+ * again only once it has gone as far as the cell was from its next edge (`LevelCells.update`).
  *
  * three r170's `BatchedMesh.setGeometryIdAt` does not raise `_visibilityChanged`, and with per-object
  * culling and sorting off `onBeforeRender` returns early on a clear flag, so a level swap would never
@@ -183,10 +184,20 @@ export function bandOf(d: number, edges: readonly number[]): number {
   return lo
 }
 
+/** How much earlier than its edge a cell is asked again (u): far above what the sums can be off by. */
+const EARLY = 1e-3
+/** A step longer than this (u), or one that is no number, asks every cell. */
+const JUMP = 1e6
+
 /** Instances grouped by cell; `update` re-picks only the cells whose band changed. */
 export class LevelCells {
   private readonly cells: Cell[] = []
   private readonly multiplier: number
+  /** How far the camera has gone in all, step by step, and how far it must have gone before a cell can be in another band; the least of those. */
+  private way = 0
+  private due: Float64Array = new Float64Array(0)
+  private soonest = -Infinity
+  private readonly last = new THREE.Vector3(NaN, NaN, NaN)
 
   constructor(multiplier = 1) {
     this.multiplier = multiplier
@@ -198,14 +209,33 @@ export class LevelCells {
     for (const inst of instances) for (let k = 1; k < inst.starts.length; k++) set.add(inst.starts[k] * this.multiplier)
     const edges = [...set].filter((e) => e > 0).sort((a, b) => a - b)
     this.cells.push({ box: box.clone(), edges, band: -1, instances })
+    this.askAll()
   }
 
-  /** Re-picks the cells whose distance band changed; returns the number of instances walked. */
+  private askAll(): void {
+    this.due = new Float64Array(this.cells.length).fill(-Infinity)
+    this.soonest = -Infinity
+  }
+
+  /**
+   * Re-picks the cells whose distance band changed; returns the number of instances walked. The distance to a box changes by no
+   * more than the camera moves, so a cell that was `m` from its nearest edge is left alone until the camera has gone `m`.
+   */
   update(camera: THREE.Vector3, target: LevelTarget): number {
-    let walked = 0
-    for (const cell of this.cells) {
+    const step = this.last.distanceTo(camera)
+    this.last.copy(camera)
+    if (step < JUMP) this.way += step
+    else this.askAll()
+    const { way, due } = this
+    if (way < this.soonest) return 0
+    let walked = 0, soonest = Infinity
+    for (let i = 0; i < due.length; i++) {
+      if (way < due[i]) { if (due[i] < soonest) soonest = due[i]; continue }
+      const cell = this.cells[i], edges = cell.edges
       const d = cell.box.distanceToPoint(camera)
-      const band = bandOf(d, cell.edges)
+      const band = bandOf(d, edges)
+      due[i] = way - EARLY + Math.min(band > 0 ? d - edges[band - 1] : Infinity, band < edges.length ? edges[band] - d : Infinity)
+      if (!(due[i] >= soonest)) soonest = due[i]
       if (band === cell.band) continue
       cell.band = band
       for (const inst of cell.instances) {
@@ -218,11 +248,13 @@ export class LevelCells {
         walked++
       }
     }
+    this.soonest = soonest
     return walked
   }
 
   /** Pins every instance to its finest level (the gate: the instanced path alone changes nothing). */
   pinFinest(target: LevelTarget): void {
+    this.askAll()
     for (const cell of this.cells) {
       cell.band = -1
       for (const inst of cell.instances) {

@@ -9,7 +9,7 @@
  *
  * WHAT IT DOES. Three draws an object the first time. This then keeps what three settled on: the program,
  * the vertex array, and for the program a flat table of its uniforms (`ProgState`). From then on:
- *  - a program's camera, light and shared values go out once per render call and camera, not per material, and a value
+ *  - a program's camera, light, fog and shared values go out once per render call and camera, not per material, and a value
  *    many programs share is read once for all of them (`Watch`), and sent only to those that do not hold it yet;
  *  - a material sends only its own values, and of those only the ones the program does not already hold;
  *  - each sampler of a program keeps one texture unit for good, so a texture that is already bound there
@@ -29,6 +29,8 @@
  * everything.
  */
 import * as THREE from 'three'
+
+import { namePieces, pieceStream } from './pieceStream3d'
 
 export interface FlatDrawStats {
   /** Draws taken by this path, and by three, in the last whole frame; three's by reason since `reset`. */
@@ -66,7 +68,6 @@ interface Internals {
   readonly materials: { refreshMaterialUniforms(u: Boxes, m: THREE.Material, pixelRatio: number, height: number, transmission: unknown): void; refreshFogUniforms(u: Boxes, fog: unknown): void }
   /** Three's buffers: `update` puts an attribute (or an index) whose version moved on the card. */
   readonly attributes: { update(a: THREE.BufferAttribute, bufferType: number): void }
-  readonly clipping: { setState(m: THREE.Material, camera: THREE.Camera, useCache: boolean): void; numPlanes: number; numIntersection: number }
   readonly clippingEnabled: boolean
   readonly envMaps: { get(t: unknown): unknown }
   readonly cubeMaps: { get(t: unknown): unknown }
@@ -77,9 +78,9 @@ interface Internals {
 }
 type MatProps = Record<string, unknown> & { currentProgram?: Program; uniforms?: Boxes; uniformsList?: Entry[] | null; __version?: number; receiveShadow?: boolean }
 
-const F1 = 0, F2 = 1, F3 = 2, F4 = 3, M3 = 4, M4 = 5, I1 = 6, TEX = 7, OTHER = 8
+const F1 = 0, F2 = 1, F3 = 2, F4 = 3, M3 = 4, M4 = 5, I1 = 6, TEX = 7, OTHER = 8, LAMPS = 9, CLIP = 10
 const KIND: Record<number, number> = { 0x1406: F1, 0x8b50: F2, 0x8b51: F3, 0x8b52: F4, 0x8b5b: M3, 0x8b5c: M4, 0x1404: I1, 0x8b56: I1 }
-const FLOATS = [1, 2, 3, 4, 9, 16, 1, 0, 0]
+const FLOATS = [1, 2, 3, 4, 9, 16, 1, 0, 0, 0, 0]
 /** Sampler types by how three binds them: 0 a 2D texture, 1 an array, 2 a volume, 3 a cube. */
 const SAMPLER: Record<number, number> = {
   0x8b5e: 0, 0x8d66: 0, 0x8dca: 0, 0x8dd2: 0, 0x8b62: 0, 0x8dc1: 1, 0x8dcf: 1, 0x8dd7: 1, 0x8dc4: 1, 0x8b5f: 2, 0x8dcb: 2, 0x8dd3: 2, 0x8b60: 3, 0x8dcc: 3, 0x8dd4: 3, 0x8dc5: 3,
@@ -89,14 +90,50 @@ const SAMPLER: Record<number, number> = {
 const LIGHTS = new Set(['ambientLightColor', 'lightProbe', 'directionalLights', 'directionalLightShadows', 'pointLights', 'pointLightShadows', 'spotLights', 'spotLightShadows', 'rectAreaLights',
   'hemisphereLights', 'ltc_1', 'ltc_2', 'directionalShadowMap', 'directionalShadowMatrix', 'spotShadowMap', 'spotLightMatrix', 'spotLightMap', 'pointShadowMap', 'pointShadowMatrix'])
 
+/** The uniforms three fills from the scene's fog in every material that takes part in it: one value for a program. */
+const FOG = ['fogColor', 'fogNear', 'fogFar', 'fogDensity']
+
 /** Values three writes into a material's own uniforms from the scene: a still material's copy still follows them. */
-const FOLLOWED = new Set([...LIGHTS, 'fogColor', 'fogNear', 'fogFar', 'fogDensity', 'envMap', 'envMapIntensity', 'envMapRotation'])
+const FOLLOWED = new Set([...LIGHTS, ...FOG, 'envMap', 'envMapIntensity', 'envMapRotation'])
 
 /** The uniforms three fills from a lit material's own fields. */
 const BUILT_IN = new Set([...Object.keys(THREE.ShaderLib.physical.uniforms), ...Object.keys(THREE.ShaderLib.basic.uniforms)])
 
 /** One uniform of a program: how it is sent, where its last value sits (`at`), the texture unit of a sampler. */
 interface Slot { entry: Entry; id: string; kind: number; at: number; loc: WebGLUniformLocation | null; unit: number; count: number; bind: number }
+
+/** One number, vector or matrix of a light array: which light, which of its fields (null: the array holds the value itself). */
+interface Leaf extends Slot { light: number; field: string | null }
+/** A light array's numbers as they stood in one epoch, in the order of a program's leaves; `moved` as a `Watch` has it. */
+interface Lamps { epoch: number; moved: number; readonly was: Float64Array }
+/**
+ * THE LIGHT ARRAYS (`pointLights` and its like: 26 numbers, vectors and matrices in each of 175 programs on Live Fire). Three writes
+ * them when a render starts and hands every program all of them through a setter each. Here they are read once an epoch, and a
+ * program that holds an older one takes the values that differ.
+ */
+interface LampSlot extends Slot { leaves: Leaf[]; key: string; from: object | null; lamps: Lamps | null; sent: number }
+/** leavesOf: a light array's entry taken apart, or null when it holds something else than an array of values or of plain structs. */
+function leavesOf(e: Entry): Leaf[] | null {
+  const out: Leaf[] = []
+  const leaf = (x: Entry, light: number, field: string | null): boolean => {
+    const kind = x.type === undefined || x.seq !== undefined || (x.size ?? 1) !== 1 ? undefined : KIND[x.type]
+    if (kind === undefined) return false
+    out.push({ entry: x, id: `${light}.${field ?? ''}`, kind, at: 0, loc: x.addr ?? null, unit: -1, count: 1, bind: 0, light, field })
+    return true
+  }
+  if (e.seq === undefined) return e.size === 1 && leaf(e, 0, null) ? out : null
+  for (const one of e.seq) {
+    if (typeof one.id !== 'number' || one.seq === undefined) return null
+    for (const x of one.seq) if (!leaf(x, one.id, String(x.id))) return null
+  }
+  return out
+}
+
+/**
+ * A material's clip planes as the camera sees them. Three works them out again at every draw and sends them with every material;
+ * a map's materials all wear one array, so here it is worked out once a look and goes to each program once. `moved` as a `Watch` has it.
+ */
+interface Clip { look: number; moved: number; readonly values: Float32Array }
 
 /** A slot the program's materials so far carry no value for. */
 const ABSENT = { value: undefined }
@@ -158,6 +195,14 @@ class ProgState {
   readonly batchColors: Slot | undefined
   readonly shadowed: Slot | undefined
   readonly exposure: Slot | undefined
+  /** The light arrays, and the fog's slots with the fog they hold (`fogNow` in the installer). */
+  readonly lamps: LampSlot[] = []
+  readonly fogSlots: Slot[]
+  fog = -1
+  /** The clip planes' slot, and the planes the program holds. */
+  readonly clip: Slot | undefined
+  clipFrom: Clip | null = null
+  clipSent = -1
   /** Why no draw of this program can be taken, or null. */
   readonly refused: string | null
   units = 0
@@ -176,7 +221,13 @@ class ProgState {
     for (const entry of order) {
       const id = String(entry.id)
       const s: Slot = { entry, id, kind: OTHER, at: 0, loc: entry.addr ?? null, unit: -1, count: 1, bind: 0 }
-      if (entry.seq) { if (hasSampler(entry)) refused = 'samplerInStruct' } else if (SAMPLER[entry.type!] !== undefined) {
+      const leaves = LIGHTS.has(id) && (entry.seq !== undefined || entry.type === 0x8b5c) ? leavesOf(entry) : null
+      if (leaves !== null) {
+        for (const l of leaves) { l.at = floats; floats += FLOATS[l.kind] }
+        const lamp: LampSlot = Object.assign(s, { kind: LAMPS, leaves, key: leaves.map((l) => `${l.id}:${l.kind}`).join(), from: null, lamps: null, sent: -1 })
+        this.lamps.push(lamp)
+      } else if (id === 'clippingPlanes') s.kind = CLIP
+      else if (entry.seq) { if (hasSampler(entry)) refused = 'samplerInStruct' } else if (SAMPLER[entry.type!] !== undefined) {
         s.kind = TEX; s.bind = SAMPLER[entry.type!]; s.count = entry.size ?? 1; s.unit = this.units; this.units += s.count
       } else if (entry.size === undefined && KIND[entry.type!] !== undefined) { s.kind = KIND[entry.type!]; s.at = floats; floats += FLOATS[s.kind] }
       this.slots.push(s)
@@ -194,10 +245,16 @@ class ProgState {
     this.bindMat = by.get('bindMatrix'); this.bindInv = by.get('bindMatrixInverse'); this.bones = by.get('boneTexture')
     this.batchMats = by.get('batchingTexture'); this.batchIds = by.get('batchingIdTexture'); this.batchColors = by.get('batchingColorTexture')
     this.shadowed = by.get('receiveShadow'); this.exposure = by.get('toneMappingExposure')
+    this.fogSlots = FOG.map((id) => by.get(id)).filter((s): s is Slot => s !== undefined)
+    this.clip = by.get('clippingPlanes')
   }
 
   /** forget: the flat memory of the program's values is stale (three drew with it). */
-  forget(): void { this.held.fill(NaN); this.mv.fill(NaN); this.mm.fill(NaN); this.mn.fill(NaN); this.epoch = this.look = this.seen = -1 }
+  forget(): void {
+    this.held.fill(NaN); this.mv.fill(NaN); this.mm.fill(NaN); this.mn.fill(NaN); this.epoch = this.look = this.seen = this.fog = -1
+    this.clipFrom = null
+    for (const l of this.lamps) l.sent = -1
+  }
 }
 
 const NONE = new Int32Array(0)
@@ -220,8 +277,6 @@ class MatState {
   why: string | null = null
   /** Three's own record of the material; null once it was disposed (three then starts a new one). */
   mp: MatProps | null
-  /** The fog its uniforms hold (`fogNow` in the installer). */
-  fog = -1
   /** A still material's own numbers, in one run: `kept[k]` belongs at `held[keptAt[k]]`; `keptSlot[k]` is its slot. */
   kept: Float64Array | null = null
   keptAt: Int32Array = NONE
@@ -253,8 +308,7 @@ class MatState {
     prog.slots.forEach((s, i) => {
       const box = sent.has(s.id) ? uniforms[s.id] : ABSENT
       const had = prog.shared[i]
-      // three gives every material one clip-plane object and points it at each material's planes in turn.
-      if (had === undefined && s.id !== 'clippingPlanes') prog.shared[i] = box
+      if (had === undefined) prog.shared[i] = box
       else if (had !== null && had !== box && !(lit && had !== ABSENT && box !== ABSENT && LIGHTS.has(s.id))) { prog.shared[i] = null; prog.gen++ }
     })
   }
@@ -263,8 +317,11 @@ class MatState {
     this.gen = this.prog.gen
     this.kept = null
     this.own = []; this.ownBox = []; this.common = []; this.commonBox = []; this.commonWatch = []; this.tex = []; this.texBox = []
+    const fog = (this.material as { fog?: boolean }).fog === true
     for (const e of this.list) {
       const s = this.prog.byId.get(String(e.id))!
+      // The program gets the scene's fog once (`fogLook`), not each material's copy of it, and the clip planes by themselves.
+      if (s.kind === CLIP || (fog && FOG.includes(s.id))) continue
       const own = this.prog.shared[this.prog.slots.indexOf(s)] === null
       ;(own ? this.own : s.kind === TEX ? this.tex : this.common).push(s)
       ;(own ? this.ownBox : s.kind === TEX ? this.texBox : this.commonBox).push(this.uniforms[s.id])
@@ -386,6 +443,8 @@ Object.defineProperty(THREE.Texture.prototype, 'needsUpdate', {
 const F32M3 = new Float32Array(9)
 const F32M4 = new Float32Array(16)
 const _pos = new THREE.Vector3()
+const _plane = new THREE.Plane()
+const _viewNormal = new THREE.Matrix3()
 
 /**
  * dropUnfinished: called at the start of a picture, when no render is under way. Three puts its render state
@@ -408,7 +467,14 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
   const stats: FlatDrawStats = { flat: 0, three: 0, why: {}, moved: {}, repins: 0, patched: internals !== null, reset() { stats.why = {}; stats.moved = {}; stats.repins = 0 } }
   r.__it3dFlat = stats
   if (typeof window !== 'undefined') window.__it3dFlatDraw = stats
-  if (internals === null) return stats
+  const inner = renderer.renderBufferDirect
+  if (internals === null) {
+    renderer.renderBufferDirect = function (this: THREE.WebGLRenderer, camera, scene, geometry, material, object, group) {
+      namePieces(object)
+      inner.call(this, camera, scene, geometry, material, object, group)
+    } as typeof inner
+    return stats
+  }
   const gl = renderer.getContext() as WebGL2RenderingContext
   const multi = gl.getExtension('WEBGL_multi_draw') as unknown as {
     multiDrawElementsWEBGL(mode: number, counts: Int32Array, co: number, type: number, starts: Int32Array, so: number, n: number): void
@@ -442,10 +508,17 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
   /** Records made before the knob was last off are not trusted: three rebuilt vertex arrays unseen. */
   let session = 0
   let wasOn = false
-  /** Moves whenever the scene's fog does (looked at once an epoch): a material's own copy is written again only then. */
+  /** Moves whenever the scene's fog does (looked at once an epoch), and the fog as three hands it to a material. */
   let fogNow = 0
   let fogEpoch = -1
   const fogWas = [NaN, NaN, NaN, NaN, NaN, NaN, NaN]
+  const fogBoxes: Boxes = { fogColor: { value: new THREE.Color() }, fogNear: { value: 0 }, fogFar: { value: 0 }, fogDensity: { value: 0 } }
+  /** The light arrays read in this epoch, by array and by the leaves a program has of it. */
+  const lampsOf = new WeakMap<object, Map<string, Lamps>>()
+  /** The clip planes by the array a material wears, and the last one asked for. */
+  const clips = new WeakMap<readonly THREE.Plane[], Clip>()
+  let clipArray: readonly THREE.Plane[] | null = null
+  let clipNow: Clip | undefined
   const span = { start: 0, count: 0 }
   // What this path last bound to each unit, good only until three or a render hook touches one.
   const unitTexture: (THREE.Texture | null)[] = new Array<THREE.Texture | null>(32).fill(null)
@@ -469,6 +542,7 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
     if (p.mine) {
       p.mine = false
       for (const s of p.slots) if (s.kind !== OTHER && s.entry.cache) s.entry.cache.length = 0
+      for (const s of p.lamps) for (const l of s.leaves) if (l.entry.cache) l.entry.cache.length = 0
     }
     p.forget()
   }
@@ -531,9 +605,59 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
   const send = (s: Slot, held: Float64Array, v: unknown): void => {
     if (s.kind < TEX) { if (store(s.kind, s.at, held, v)) upload(s, held); return }
     if (s.kind === OTHER) { s.entry.setValue(gl, v, textures); return }
+    if (s.kind === LAMPS) { sendLamps(s as LampSlot, held, v as readonly unknown[]); return }
     if (s.count === 1 && s.entry.size === undefined) { bind(s.bind, (v as THREE.Texture | null) || (s.entry.type === 0x8b62 ? emptyShadow : null), s.unit); return }
     const list = v as readonly (THREE.Texture | null)[]
     for (let i = 0; i < s.count; i++) bind(s.bind, list[i], s.unit + i)
+  }
+  /** sendLamps: a light array to a program: the numbers that moved since it last took them, or all that differ after another array. */
+  const sendLamps = (s: LampSlot, held: Float64Array, v: readonly unknown[]): void => {
+    const leaves = s.leaves
+    if (s.from !== v || s.lamps === null) {
+      let of = lampsOf.get(v)
+      if (of === undefined) lampsOf.set(v, (of = new Map()))
+      let known = of.get(s.key)
+      if (known === undefined) of.set(s.key, (known = { epoch: -1, moved: 0, was: new Float64Array(leaves.reduce((n, l) => n + FLOATS[l.kind], 0)).fill(NaN) }))
+      s.from = v; s.lamps = known; s.sent = -1
+    }
+    const w = s.lamps, was = w.was
+    if (w.epoch !== epoch) {
+      w.epoch = epoch
+      let moved = false
+      for (let i = 0, k = 0, n = leaves.length; i < n; i++) {
+        const l = leaves[i], one = v[l.light]
+        if (store(l.kind, k, was, l.field === null ? one : (one as Record<string, unknown>)[l.field])) moved = true
+        k += FLOATS[l.kind]
+      }
+      if (moved) w.moved = ++moves
+    }
+    if (w.moved <= s.sent) return
+    s.sent = moves
+    for (let i = 0, k = 0, n = leaves.length; i < n; i++) {
+      const l = leaves[i], m = FLOATS[l.kind]
+      let same = true
+      for (let j = 0; j < m; j++) if (held[l.at + j] !== was[k + j]) { held[l.at + j] = was[k + j]; same = false }
+      if (!same) upload(l, held)
+      k += m
+    }
+  }
+  /** clipOf: `planes` in the camera's space, by three's own sums. */
+  const clipOf = (planes: readonly THREE.Plane[], camera: THREE.Camera): Clip => {
+    let c = planes === clipArray ? clipNow : clips.get(planes)
+    if (c === undefined || c.values.length !== planes.length * 4) clips.set(planes, (c = { look: -1, moved: 0, values: new Float32Array(planes.length * 4).fill(NaN) }))
+    clipArray = planes
+    clipNow = c
+    if (c.look === look) return c
+    c.look = look
+    const view = camera.matrixWorldInverse, was = c.values
+    _viewNormal.getNormalMatrix(view)
+    let moved = false
+    for (let i = 0, k = 0; i < planes.length; i++) {
+      const { normal, constant } = _plane.copy(planes[i]).applyMatrix4(view, _viewNormal)
+      for (const x of [normal.x, normal.y, normal.z, constant]) { const y = Math.fround(x); if (was[k] !== y) { was[k] = y; moved = true } k++ }
+    }
+    if (moved) c.moved = ++moves
+    return c
   }
   /** sendShared: the values every material of `p` shares, each read once a look and sent when the program holds an older one. */
   const sendShared = (p: ProgState, ms: MatState, held: Float64Array): void => {
@@ -710,6 +834,7 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
     const screen = target === null || target.isXRRenderTarget === true
     if (mp.outputColorSpace !== (target === null ? renderer.outputColorSpace : screen ? target.texture.colorSpace : THREE.LinearSRGBColorSpace)) return 'colorSpace'
     if (mp.toneMapping !== (m.toneMapped && screen ? renderer.toneMapping : THREE.NoToneMapping)) return 'toneMapping'
+    if (renderer.clippingPlanes.length > 0) return 'clip'
     const real = scene !== null && scene.isScene === true ? scene : null
     const lit = m.isMeshStandardMaterial === true
     if (mp.envMap !== (lit ? internals.envMaps : internals.cubeMaps).get(m.envMap || (lit ? real?.environment ?? null : null))) return 'envMap'
@@ -725,6 +850,7 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
     if (now.every((x, i) => x === fogWas[i])) return
     now.forEach((x, i) => { fogWas[i] = x })
     fogNow++
+    internals.materials.refreshFogUniforms(fogBoxes, fog)
   }
 
   const take = (camera: THREE.Camera, scene: THREE.Scene | null, geometry: THREE.BufferGeometry, material: THREE.Material, object: THREE.Object3D, group: { start: number; count: number } | null): string | null => {
@@ -755,10 +881,10 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
     // A render hook ran just before this draw: it may have bound textures or drawn.
     if (after || seenTouches !== touches || !quiet(object.onBeforeRender) || !quiet(material.onBeforeRender)) { forgetUnits(); look++; seenTouches = touches }
     after = object.onAfterRender !== plainAfter && (object.onAfterRender as { [PURE]?: true })[PURE] !== true
-    if (internals.clippingEnabled) {
-      internals.clipping.setState(material, camera, false)
-      if (mp.numClippingPlanes !== undefined && (mp.numClippingPlanes !== internals.clipping.numPlanes || mp.numIntersection !== internals.clipping.numIntersection)) return 'clip'
-    }
+    // The planes this draw is cut by, by three's rule: a shadow (drawn with no scene) only by its material's leave.
+    const planes = internals.clippingEnabled && renderer.localClippingEnabled && (scene !== null || material.clipShadows) ? material.clippingPlanes : null
+    const cuts = planes === null ? 0 : planes.length
+    if (mp.numClippingPlanes !== cuts || mp.numIntersection !== (material.clipIntersection ? cuts : 0)) return 'clip'
     const switched = useProgram(p.program.program)
     if (!p.mine) takeForFlat(p)
     const held = p.held
@@ -805,9 +931,13 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
         if (p.exposure !== undefined) send(p.exposure, held, renderer.toneMappingExposure)
         if (scene !== null && scene.fog && (material as { fog?: boolean }).fog === true) {
           if (fogEpoch !== epoch) fogLook(scene.fog as THREE.Fog & THREE.FogExp2)
-          if (ms.fog !== fogNow) { ms.fog = fogNow; internals.materials.refreshFogUniforms(boxes, scene.fog) }
+          if (p.fog !== fogNow) { p.fog = fogNow; for (let i = 0, l = p.fogSlots.length; i < l; i++) send(p.fogSlots[i], held, fogBoxes[p.fogSlots[i].id].value) }
         }
         if (!still) internals.materials.refreshMaterialUniforms(boxes, material, 1, 1, null)
+      }
+      if (p.clip !== undefined) {
+        const clip = clipOf(planes!, camera)
+        if (p.clipFrom !== clip || p.clipSent !== clip.moved) { p.clipFrom = clip; p.clipSent = clip.moved; gl.uniform4fv(p.clip.loc, clip.values) }
       }
       if (ms.gen !== p.gen) ms.split()
       if (check && !again) verifyStill(ms, held)
@@ -833,6 +963,7 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
     if (batch.isBatchedMesh === true) {
       const total = batch._multiDrawCount
       if (total > 0) {
+        pieceStream.drawing = object
         // Read once: a map batch answers with a list it checks at every read (`LevelBatch.drawCounts`).
         const counts = batch._multiDrawCounts
         if (rec.index !== null) multi!.multiDrawElementsWEBGL(4, counts, 0, rec.type, batch._multiDrawStarts, 0, total)
@@ -898,7 +1029,6 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
     if (at >= 0) recs[at] = rec; else recs.push(rec)
   }
 
-  const inner = renderer.renderBufferDirect
   let depth = 0
   let flat = 0, byThree = 0
   const newEpoch = (camera: THREE.Camera | null) => { epoch++; look++; epochCamera = camera; boundMaterial = -1; forgetUnits() }
@@ -907,10 +1037,11 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
     if (!flatDrawState.on) {
       if (since) { restoreVao(); internals.forget(); since = false }
       wasOn = false
+      namePieces(object)
       inner.call(this, camera, scene, geometry, material, object, group)
       return
     }
-    if (!wasOn) { wasOn = true; session++; fogNow++ }
+    if (!wasOn) { wasOn = true; session++ }
     if (camera !== epochCamera) newEpoch(camera)
     const why = take(camera, scene as THREE.Scene, geometry, material, object, group as unknown as { start: number; count: number } | null)
     if (why === null) { flat++; since = true; return }
@@ -923,12 +1054,10 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
     if (since) { internals.forget(); since = false }
     if (after || !quiet(object.onBeforeRender) || !quiet(material.onBeforeRender)) look++
     after = object.onAfterRender !== plainAfter && (object.onAfterRender as { [PURE]?: true })[PURE] !== true
+    namePieces(object)
     inner.call(this, camera, scene, geometry, material, object, group)
     boundMaterial = material.id
     forgetUnits()
-    // Three wrote its own look at the fog into the material's uniforms.
-    const drawn = mats.get(material)
-    if (drawn !== undefined) for (const x of drawn) x.fog = -1
     if (refused === null && drawSpan(geometry, group as unknown as { start: number; count: number } | null, span)) remember(geometry, material, object, group)
   } as typeof inner
 

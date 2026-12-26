@@ -38,6 +38,8 @@ const PATCH = `\t\tinitGLContext();
 const symbols = (...names: string[]) => names.map((n) => `this[ Symbol.for( '${n}' ) ] = undefined;`)
 const itself = (...names: string[]) => names.map((n) => `this.${n} = this.${n};`)
 const empty = (...names: string[]) => names.map((n) => `this.${n} = undefined;`)
+const from = (starts: Record<string, string>) => Object.entries(starts).map(([n, v]) => `this.${n} = ${v};`)
+const attribute = from({ it3dHolder: 'null', it3dHeld: '- 1', it3dWritten: 'false' })
 const lines = (l: string[]) => l.map((s) => `\t\t${s}\n`).join('')
 const FIELDS: [anchor: string, patch: string][] = [
   ['\t\tthis.animations = [];\n\n\t\tthis.userData = {};\n', lines([
@@ -45,7 +47,11 @@ const FIELDS: [anchor: string, patch: string][] = [
     ...symbols('it3dWalkReached', 'it3dRigRefreshed', 'it3dBareBone', 'afterAoMoved', 'flatDraws'),
   ])],
   ['\t\tthis.bindMatrixInverse = new Matrix4();\n', lines(empty('skeleton'))],
-  ['\t\tthis.drawRange = { start: 0, count: Infinity };\n\n\t\tthis.userData = {};\n', lines([...empty('_listeners', 'boundsTree', '_maxInstanceCount'), ...symbols('flatDrawGeometry')])],
+  ['\t\tthis.drawRange = { start: 0, count: Infinity };\n\n\t\tthis.userData = {};\n', lines([...empty('_listeners', 'boundsTree', '_maxInstanceCount'), ...from({ it3dHome: 'null', it3dClean: '- 1', it3dSeen: '0' }), ...symbols('flatDrawGeometry')])],
+  ['\t\tthis.gpuType = FloatType;\n\n\t\tthis.version = 0;\n', lines(attribute)],
+  ['\t\tthis.version = 0;\n\n\t\tthis.uuid = generateUUID();\n', lines(attribute)],
+  ['\t\tthis.isInstancedMesh = true;\n', lines(from({ it3dSeen: '0' }))],
+  ['\t\tthis.boneTexture = null;\n\n\t\tthis.init();\n', lines(from({ it3dSeen: '0' }))],
   ['\t\tthis._alphaTest = 0;\n', lines([...empty('_listeners', 'defaultAttributeValues'), ...itself('onBeforeCompile', 'customProgramCacheKey'), ...symbols('flatDrawStill')])],
   ['\t\tthis.version = 0;\n\t\tthis.onUpdate = null;\n', lines([...empty('_listeners'), ...symbols('flatDrawTexture', 'flatDrawPinned')])],
 ]
@@ -293,13 +299,162 @@ function it3dCheckDraws( object, kept ) {
 
 }
 `
+/**
+ * WHAT THE CARD HOLDS ALREADY. For every object a pass meets, three looks up in a WeakMap whether this render has seen its
+ * geometry (its instances, its bones), and in another, for each attribute, at which version the card has it: 0.3 ms a picture
+ * on Live Fire for answers that change for a few dozen attributes. They stand on the objects themselves here:
+ *  - an attribute says who holds it (`it3dHolder`: one renderer's name) and at which version (`it3dHeld`);
+ *  - a geometry whose attributes were never written again once the card had them (`it3dWritten`) is good as a whole, and none
+ *    is asked, until such an attribute anywhere is written for the first time or one is taken off the card (`it3dStirs`).
+ * Three's order of uploads stays: one look per geometry, instances and bones in each render (`it3dSeen`). A second renderer of
+ * the same geometry finds the other's name and looks again. An attribute's `version` moves by `needsUpdate` alone, and a
+ * geometry's attributes by `setAttribute` and `deleteAttribute`. Modes 2 and 3 of `it3dLists` leave all this to three.
+ */
+const HELD: [from: string, to: string, times?: number][] = [
+  ['\tonUploadCallback() {}\n\n\tset needsUpdate( value ) {\n\n\t\tif ( value === true ) this.version ++;\n\n\t}\n', `\tonUploadCallback() {}
+
+	set needsUpdate( value ) {
+
+		if ( value !== true ) return;
+		this.version ++;
+
+		if ( this.it3dWritten === false && this.it3dHolder !== null ) {
+
+			this.it3dWritten = true;
+			it3dStirs ++;
+
+		}
+
+	}
+`, 2],
+  ['\t\tthis.attributes[ name ] = attribute;\n', '\t\tthis.attributes[ name ] = attribute;\n\t\tthis.it3dHome = null;\n'],
+  ['\t\tdelete this.attributes[ name ];\n', '\t\tdelete this.attributes[ name ];\n\t\tthis.it3dHome = null;\n'],
+  ['function WebGLAttributes( gl ) {\n\n\tconst buffers = new WeakMap();\n', `function WebGLAttributes( gl ) {
+
+	const buffers = new WeakMap();
+	const it3dMe = {};
+
+	function it3dHolds( attribute ) {
+
+		if ( attribute.isInterleavedBufferAttribute ) attribute = attribute.data;
+		const data = buffers.get( attribute );
+		return data !== undefined && data.version === attribute.version;
+
+	}
+`],
+  ['\t\t\tgl.deleteBuffer( data.buffer );\n\n\t\t\tbuffers.delete( attribute );\n', '\t\t\tgl.deleteBuffer( data.buffer );\n\n\t\t\tbuffers.delete( attribute );\n\t\t\tattribute.it3dHolder = null;\n\t\t\tit3dStirs ++;\n'],
+  ['\tfunction update( attribute, bufferType ) {\n\n\t\tif ( attribute.isInterleavedBufferAttribute ) attribute = attribute.data;\n', `\tfunction update( attribute, bufferType ) {
+
+		if ( attribute.isInterleavedBufferAttribute ) attribute = attribute.data;
+		if ( it3dMode < 2 && attribute.it3dHolder === it3dMe && attribute.it3dHeld === attribute.version && ( it3dMode === 0 || it3dStands( it3dHolds( attribute ), 'an attribute' ) ) ) return;
+`],
+  ['\t\t\tupdateBuffer( data.buffer, attribute, bufferType );\n\n\t\t\tdata.version = attribute.version;\n\n\t\t}\n', `\t\t\tupdateBuffer( data.buffer, attribute, bufferType );
+
+			data.version = attribute.version;
+
+		}
+
+		attribute.it3dHolder = it3dMe;
+		attribute.it3dHeld = attribute.version;
+`],
+  ['\t\tget: get,\n\t\tremove: remove,\n\t\tupdate: update\n', '\t\tget: get,\n\t\tremove: remove,\n\t\tupdate: update,\n\t\tit3dHolds: it3dHolds\n'],
+  ['\t\tdelete geometries[ geometry.id ];\n', '\t\tdelete geometries[ geometry.id ];\n\t\tgeometry.it3dHome = null;\n'],
+  ['\t\tfor ( const name in geometryAttributes ) {\n\n\t\t\tattributes.update( geometryAttributes[ name ], gl.ARRAY_BUFFER );\n\n\t\t}\n', `\t\tlet quiet = true;
+
+		for ( const name in geometryAttributes ) {
+
+			const attribute = geometryAttributes[ name ];
+			attributes.update( attribute, gl.ARRAY_BUFFER );
+			if ( ( attribute.isInterleavedBufferAttribute ? attribute.data : attribute ).it3dWritten !== false ) quiet = false;
+
+		}
+`],
+  ['\t\t\t\tattributes.update( array[ i ], gl.ARRAY_BUFFER );\n\n\t\t\t}\n\n\t\t}\n\n\t}\n', '\t\t\t\tattributes.update( array[ i ], gl.ARRAY_BUFFER );\n\t\t\t\tquiet = false;\n\n\t\t\t}\n\n\t\t}\n\n\t\treturn quiet;\n\n\t}\n'],
+  ['\tfunction update( object ) {\n\n\t\tconst frame = info.render.frame;\n', `\tconst it3dMe = {};
+	let it3dFrame = - 1, it3dTurn = 0;
+
+	function it3dUpdate( object ) {
+
+		if ( info.render.frame !== it3dFrame ) {
+
+			it3dFrame = info.render.frame;
+			it3dTurn = ++ it3dTurns;
+
+		}
+
+		const geometry = object.geometry;
+
+		if ( geometry.it3dHome !== it3dMe || geometry.it3dClean !== it3dStirs || ( it3dMode === 1 && ! it3dCheckHeld( geometry, attributes ) ) ) {
+
+			geometries.get( object, geometry );
+
+			if ( geometry.it3dSeen !== it3dTurn ) {
+
+				geometry.it3dClean = geometries.update( geometry ) ? it3dStirs : - 1;
+				geometry.it3dHome = it3dMe;
+
+			}
+
+		}
+
+		geometry.it3dSeen = it3dTurn;
+
+		if ( object.isInstancedMesh === true && object.it3dSeen !== it3dTurn ) {
+
+			if ( object.hasEventListener( 'dispose', onInstancedMeshDispose ) === false ) object.addEventListener( 'dispose', onInstancedMeshDispose );
+			attributes.update( object.instanceMatrix, gl.ARRAY_BUFFER );
+			if ( object.instanceColor !== null ) attributes.update( object.instanceColor, gl.ARRAY_BUFFER );
+			object.it3dSeen = it3dTurn;
+
+		}
+
+		if ( object.isSkinnedMesh === true && object.skeleton.it3dSeen !== it3dTurn ) {
+
+			object.skeleton.update();
+			object.skeleton.it3dSeen = it3dTurn;
+
+		}
+
+		return geometry;
+
+	}
+
+	function update( object ) {
+
+		if ( it3dMode < 2 ) return it3dUpdate( object );
+
+		const frame = info.render.frame;
+`],
+]
+const HELD_BY = `
+// What the card holds: counts the first writes to attributes it had, and the attributes taken off it; the renders of every renderer.
+let it3dStirs = 0;
+let it3dTurns = 0;
+
+// Mode 1: what the marks say against three's own maps.
+function it3dStands( good, name ) {
+
+	it3dLists.checked ++;
+	if ( ! good ) it3dLists.faults[ name ] = ( it3dLists.faults[ name ] || 0 ) + 1;
+	return good;
+
+}
+
+function it3dCheckHeld( geometry, attributes ) {
+
+	let good = true;
+	for ( const name in geometry.attributes ) if ( ! attributes.it3dHolds( geometry.attributes[ name ] ) ) good = false;
+	return it3dStands( good, 'attributes of ' + ( geometry.name || geometry.type ) );
+
+}
+`
 /** A walk over the children goes over those that show; `flat`: and not at all where the object stands alone. */
 const WALK = (at: string, call: string, of: string, flat = false): [from: string, to: string] => {
   const loop = (list: string, does: string) => `${at}const children = ${list};\n\n${at}for ( let i = 0, l = children.length; i < l; i ++ ) {\n\n${at}\t${does}`
   return [loop(`${of}.children`, call), (flat ? `${at}if ( alone === true ) return;\n\n` : '') + loop(`it3dShownOf( ${of} )`, flat ? call.replace(' );', ', false );') : call)]
 }
 const LISTS: [from: string, to: string][] = [
-  ['let _object3DId = 0;\n', SHOWN + DRAWS],
+  ['let _object3DId = 0;\n', SHOWN + DRAWS + HELD_BY],
   ['\t\tthis.layers = new Layers();\n\t\tthis.visible = true;\n', '\t\tthis.layers = new Layers();\n\t\tthis.it3dVisible = true;\n\t\tthis.it3dListed = true;\n\t\tthis.it3dOff = 0;\n\t\tthis.it3dShown = null;\n\t\tthis.it3dPosed = null;\n\t\tthis.it3dFrom = null;\n\t\tthis.it3dStale = true;\n\t\tthis.it3dDraws = null;\n\t\tthis.it3dDrawn = null;\n\t\tthis.it3dMade = 0;\n'],
   ['\tonBeforeShadow( /* renderer, object, camera, shadowCamera, geometry, depthMaterial, group */ ) {}\n', `\tget visible() {
 
@@ -365,19 +520,23 @@ const SWAPS: [from: string, to: string][] = [
   ['_mesh$1.raycast( raycaster', 'Mesh.prototype.raycast.call( _mesh$1, raycaster'],
   ['_mesh.raycast( raycaster', 'Mesh.prototype.raycast.call( _mesh, raycaster'],
   ['delete geometry._maxInstanceCount;', 'geometry._maxInstanceCount = undefined;'],
+  // Our opaque sort takes one note per item before it compares (opaqueSort3d.ts).
+  ['\t\t\t\trenderOrder: object.renderOrder,\n\t\t\t\tz: z,\n\t\t\t\tgroup: group\n\t\t\t};\n', '\t\t\t\trenderOrder: object.renderOrder,\n\t\t\t\tz: z,\n\t\t\t\tgroup: group,\n\t\t\t\tit3dProgram: 0,\n\t\t\t\tit3dMerged: undefined,\n\t\t\t\tit3dMaterial: 0\n\t\t\t};\n'],
+  ['\t\tif ( opaque.length > 1 ) opaque.sort( customOpaqueSort || painterSortStable );\n', '\t\tif ( opaque.length > 1 && customOpaqueSort && customOpaqueSort.noteKeys !== undefined ) customOpaqueSort.noteKeys( opaque );\n\t\tif ( opaque.length > 1 ) opaque.sort( customOpaqueSort || painterSortStable );\n'],
 ]
 
 export function patchThree(code: string, fields = true): string {
   let out = code.replace(/\r\n/g, '\n')
-  const swap = (from: string, to: string) => {
+  const swap = (from: string, to: string, times = 1) => {
     const parts = out.split(from)
-    if (parts.length !== 2) throw new Error(`threeInternals: ${JSON.stringify(from)} is not in three.module.js exactly once (three upgraded?)`)
+    if (parts.length !== times + 1) throw new Error(`threeInternals: ${JSON.stringify(from)} is in three.module.js ${parts.length - 1} times, not ${times} (three upgraded?)`)
     out = parts.join(to)
   }
   swap(ANCHOR, PATCH)
   if (fields) for (const [anchor, patch] of FIELDS) swap(anchor, anchor + patch)
   for (const [from, to] of SWAPS) swap(from, to)
   for (const [from, to] of LISTS) swap(from, to)
+  for (const [from, to, times] of HELD) swap(from, to, times)
   return out
 }
 

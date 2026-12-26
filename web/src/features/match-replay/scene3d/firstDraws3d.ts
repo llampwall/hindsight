@@ -85,7 +85,11 @@ const TYPES: Record<number, string> = {
 }
 
 type Attrib = { fmt: string; on: boolean }
-type Vao = { attribs: Map<number, Attrib>; sig: number }
+/** `sig`: the attributes' layout, or -1. `era` to `mode`: the last draw with it that was known; `era` -1 for none. */
+type Vao = { attribs: Map<number, Attrib>; sig: number; era: number; program: number; target: number; mode: unknown }
+/** What the watch keeps on a program and on a vertex array: every draw asks for both. */
+type Watched = { it3dWatch?: number }
+type WatchedVao = { it3dWatch?: Vao }
 type RendererInternals = THREE.WebGLRenderer & { [INSTALLED]?: boolean }
 type Drawable = Record<string, unknown>
 
@@ -144,8 +148,10 @@ export function installFirstDrawWatch(renderer: THREE.WebGLRenderer, now: () => 
     on: false,
     setOn(on: boolean) { log.on = on },
     drawing(object, material) { drawObject = object; drawMaterial = material },
-    reset() { list.length = 0; seen.clear(); log.warmed = 0; log.late = 0 },
+    reset() { list.length = 0; seen.clear(); era++; log.warmed = 0; log.late = 0 },
   }
+  /** Moves when `seen` is emptied. */
+  let era = 0
   if (r[INSTALLED]) return (typeof window !== 'undefined' && window.__it3dFirstDraws) || log
   r[INSTALLED] = true
   if (typeof window !== 'undefined') window.__it3dFirstDraws = log
@@ -165,26 +171,28 @@ export function installFirstDrawWatch(renderer: THREE.WebGLRenderer, now: () => 
   const targets = interner()
   // A target's format: its draw buffer count, each buffer's format/type and its MSAA, without its size.
   const formats = interner()
-  const programIds = new WeakMap<WebGLProgram, number>()
   let nextProgram = 1
   let program = 0
-  const defaultVao: Vao = { attribs: new Map(), sig: -1 }
-  const vaos = new WeakMap<WebGLVertexArrayObject, Vao>()
+  const newVao = (): Vao => ({ attribs: new Map(), sig: -1, era: -1, program: 0, target: 0, mode: 0 })
+  const defaultVao = newVao()
   let vao = defaultVao
   const targetIds = new WeakMap<THREE.WebGLRenderTarget, { n: number; id: number; fmt: number }>()
   const screenId = targets.id('screen')
   const screenFmt = formats.id('screen')
   let tgtFmt = screenFmt
+  // The target asked for last: a pass draws all of its things into one.
+  let lastTarget: THREE.WebGLRenderTarget | null = null
+  let lastParts = 0, lastId = 0, lastFmt = 0
   // Per program: the layouts, targets and modes it was drawn with (what a new key is new in).
   const programSeen = new Map<number, { layouts: Set<number>; targets: Set<number>; formats: Set<number>; modes: Set<number> }>()
 
   const draw = r.renderBufferDirect
-  r.renderBufferDirect = function (this: THREE.WebGLRenderer, ...args: Parameters<typeof draw>) {
-    const object = drawObject
-    const material = drawMaterial
-    drawMaterial = args[3] as THREE.Material
-    drawObject = args[4] as THREE.Object3D
-    try { return draw.apply(this, args) } finally { drawObject = object; drawMaterial = material }
+  r.renderBufferDirect = function (this: THREE.WebGLRenderer, camera, scene, geometry, material, object, group) {
+    const outer = drawObject
+    const worn = drawMaterial
+    drawMaterial = material
+    drawObject = object
+    try { return draw.call(this, camera, scene, geometry, material, object, group) } finally { drawObject = outer; drawMaterial = worn }
   } as typeof draw
 
   const wrap = (target: Drawable, name: string, before: (args: unknown[]) => void) => {
@@ -196,18 +204,19 @@ export function installFirstDrawWatch(renderer: THREE.WebGLRenderer, now: () => 
     }
   }
   const g = gl as unknown as Drawable
-  wrap(g, 'useProgram', ([p]) => {
-    if (!p) { program = 0; return }
-    let id = programIds.get(p as WebGLProgram)
-    if (id === undefined) { id = nextProgram++; programIds.set(p as WebGLProgram, id) }
-    program = id
-  })
-  wrap(g, 'bindVertexArray', ([v]) => {
-    if (!v) { vao = defaultVao; return }
-    let s = vaos.get(v as WebGLVertexArrayObject)
-    if (!s) { s = { attribs: new Map(), sig: -1 }; vaos.set(v as WebGLVertexArrayObject, s) }
-    vao = s
-  })
+  // The calls below run at every draw, so they take their arguments as they are named: no lists, no lookups.
+  const use = gl.useProgram as (this: unknown, p: WebGLProgram | null) => void
+  gl.useProgram = function (this: unknown, p: (WebGLProgram & Watched) | null) {
+    program = p === null ? 0 : (p.it3dWatch ??= nextProgram++)
+    use.call(this, p)
+  }
+  const bind = gl.bindVertexArray as (this: unknown, v: WebGLVertexArrayObject | null) => void
+  gl.bindVertexArray = function (this: unknown, v: (WebGLVertexArrayObject & WatchedVao) | null) {
+    vao = v === null ? defaultVao : (v.it3dWatch ??= newVao())
+    bind.call(this, v)
+  }
+  /** changed: the bound vertex array's attributes are another layout from here on. */
+  const changed = () => { vao.sig = -1; vao.era = -1 }
   const attrib = (loc: number): Attrib => {
     let a = vao.attribs.get(loc)
     if (!a) { a = { fmt: 'f32x4', on: false }; vao.attribs.set(loc, a) }
@@ -217,17 +226,17 @@ export function installFirstDrawWatch(renderer: THREE.WebGLRenderer, now: () => 
     const a = attrib(loc)
     const divisor = a.fmt.includes('/') ? a.fmt.slice(a.fmt.indexOf('/')) : ''
     a.fmt = fmt + divisor
-    vao.sig = -1
+    changed()
   }
-  wrap(g, 'enableVertexAttribArray', ([loc]) => { attrib(loc as number).on = true; vao.sig = -1 })
-  wrap(g, 'disableVertexAttribArray', ([loc]) => { attrib(loc as number).on = false; vao.sig = -1 })
+  wrap(g, 'enableVertexAttribArray', ([loc]) => { attrib(loc as number).on = true; changed() })
+  wrap(g, 'disableVertexAttribArray', ([loc]) => { attrib(loc as number).on = false; changed() })
   wrap(g, 'vertexAttribPointer', ([loc, size, type, norm]) => setFmt(loc as number, `${TYPES[type as number] ?? type}x${size}${norm ? 'n' : ''}`))
   wrap(g, 'vertexAttribIPointer', ([loc, size, type]) => setFmt(loc as number, `${TYPES[type as number] ?? type}x${size}i`))
   wrap(g, 'vertexAttribDivisor', ([loc, d]) => {
     const a = attrib(loc as number)
     const base = a.fmt.includes('/') ? a.fmt.slice(0, a.fmt.indexOf('/')) : a.fmt
     a.fmt = d ? `${base}/${d}` : base
-    vao.sig = -1
+    changed()
   })
 
   const layoutId = (): number => {
@@ -237,14 +246,15 @@ export function installFirstDrawWatch(renderer: THREE.WebGLRenderer, now: () => 
   const targetId = (): number => {
     const t = r.getRenderTarget()
     if (!t) { tgtFmt = screenFmt; return screenId }
-    const n = ((t as { textures?: THREE.Texture[] }).textures ?? [t.texture]).length
-    const c = targetIds.get(t)
-    if (c && c.n === n) { tgtFmt = c.fmt; return c.id }
-    const id = targets.id(targetLabel(t))
-    const fmt = formats.id(targetFormat(t))
-    targetIds.set(t, { n, id, fmt })
-    tgtFmt = fmt
-    return id
+    const n = (t as { textures?: THREE.Texture[] }).textures?.length ?? 1
+    if (t === lastTarget && n === lastParts) { tgtFmt = lastFmt; return lastId }
+    let c = targetIds.get(t)
+    if (c === undefined || c.n !== n) targetIds.set(t, (c = { n, id: targets.id(targetLabel(t)), fmt: formats.id(targetFormat(t)) }))
+    lastTarget = t
+    lastParts = n
+    lastId = c.id
+    tgtFmt = lastFmt = c.fmt
+    return lastId
   }
 
   // The state of the draw about to be made, set by `drawnBefore` for `timed`.
@@ -252,9 +262,14 @@ export function installFirstDrawWatch(renderer: THREE.WebGLRenderer, now: () => 
   /** drawnBefore: whether this draw's state was drawn already (or the watch is off): nearly every draw. */
   const drawnBefore = (mode: unknown): boolean => {
     if (!log.on) return true
+    tgt = targetId()
+    if (vao.era === era && vao.program === program && vao.target === tgt && vao.mode === mode) return true
     m = typeof mode === 'number' && mode >= 0 && mode < 8 ? mode : 7
     lay = layoutId()
-    tgt = targetId()
+    vao.era = era
+    vao.program = program
+    vao.target = tgt
+    vao.mode = mode
     // program < 2^20, layout < 2^14, target < 2^12, mode < 2^3: 49 bits, exact in a double.
     const key = ((program * 16384 + (lay & 16383)) * 4096 + (tgt & 4095)) * 8 + m
     if (seen.has(key)) return true
@@ -308,8 +323,9 @@ export function installFirstDrawWatch(renderer: THREE.WebGLRenderer, now: () => 
   const wrapDraw = (target: Drawable, name: string) => {
     const f = target[name] as ((...a: unknown[]) => unknown) | undefined
     if (typeof f !== 'function') return
-    target[name] = function (this: unknown, ...args: unknown[]) {
-      return drawnBefore(args[0]) ? f.apply(this, args) : timed(args[0], () => f.apply(this, args))
+    // Nine places: as many as the longest of these calls takes. The context looks at no more than its call has.
+    target[name] = function (this: unknown, mode: unknown, b: unknown, c: unknown, d: unknown, e: unknown, h: unknown, i: unknown, j: unknown, k: unknown) {
+      return drawnBefore(mode) ? f.call(this, mode, b, c, d, e, h, i, j, k) : timed(mode, () => f.call(this, mode, b, c, d, e, h, i, j, k))
     }
   }
   for (const name of ['drawArrays', 'drawElements', 'drawArraysInstanced', 'drawElementsInstanced', 'drawRangeElements']) wrapDraw(g, name)
