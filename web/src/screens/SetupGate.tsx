@@ -49,7 +49,12 @@ export function SetupGate({ children }: { children: ReactNode }) {
   }, [setup?.phase, waited])
   useEffect(() => {
     let mounted = true
+    // One poll at a time: a tick that finds the last poll unanswered skips it, so slow answers
+    // never pile requests up on the server's connections.
+    let polling = false
     async function poll() {
+      if (polling) return
+      polling = true
       try {
         const response = await fetch('/api/setup/state', { cache: 'no-store' })
         if (!response.ok) throw new Error(`Setup unavailable (${response.status})`)
@@ -63,6 +68,7 @@ export function SetupGate({ children }: { children: ReactNode }) {
           void warming.catch((e: unknown) => { if (mounted) setConnectionError(String(e)) })
         }
       } catch (e) { if (mounted) setConnectionError(e instanceof Error ? e.message : String(e)) }
+      finally { polling = false }
     }
     void poll()
     const timer = window.setInterval(() => void poll(), 1000)
