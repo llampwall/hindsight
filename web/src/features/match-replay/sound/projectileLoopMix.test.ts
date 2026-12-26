@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { describe, expect, it } from 'vitest'
 
-import { loopMixStems, planLoopSegments } from './projectileLoopMix'
+import { planLoopSegments } from './projectileLoopMix'
 import type { LoopPos } from './projectileLoopPlayer'
 import { loopLevelAt, loopVoicesOf, type LoopCurve, type ProjectileLoopEntry } from './projectileLoops'
 import { RTPC_STEP_S } from './vehicleEngineMix'
@@ -51,7 +51,6 @@ describe('planLoopSegments — one rocket flight in the export', () => {
     expect(p.gain).toBeCloseTo(0.18, 6)
     expect(p.level).toBeCloseTo(1, 6)
     expect(p.rate).toBeCloseTo(rateAt(-227 + ((18 - 1.45) / (35.8 - 1.45)) * (-417 + 227)), 6)
-    expect(loopMixStems(track)).toEqual(['foot_00000001'])
   })
 
   it('a voice launched before the range starts at the range start, mid-take at its offset', () => {
@@ -71,6 +70,15 @@ describe('planLoopSegments — one rocket flight in the export', () => {
     expect(s.offsetS).toBe(0)
     expect(s.stopS).toBe(2)
     expect(s.points[s.points.length - 1].tS).toBeLessThan(2)
+  })
+
+  it('a launch at a fractional doc time inside the range has its first point at the launch', () => {
+    const v = loopVoicesOf({ index: 0, key: 'rocket', startMs: 1_000.4, endMs: 3_000 }, [rocket])
+    const [s] = planLoopSegments({ voices: v, posOf }, { startMs: 0, endMs: 4_000 }, listenerAt)
+    expect(s.startS).toBeCloseTo(1.0004, 9)
+    expect(s.offsetS).toBe(0)
+    expect(s.points[0].tS).toBe(s.startS)
+    expect(s.points[0].rate).not.toBe(1) // a voice was found there: placed, not the silent default
   })
 
   it('a range that misses the flight places nothing; without a listener the voice is silent', () => {

@@ -73,7 +73,9 @@ export function planLoopSegments(
     // Stepped from the voice's start in the clip, by whole steps (no drift).
     for (let k = 0; startS + k * RTPC_STEP_S < stopS; k++) {
       const tS = startS + k * RTPC_STEP_S
-      const ms = bounds.startMs + tS * 1000
+      // The first point is the voice's own start, exactly: a fractional doc time recomputed from
+      // seconds could land just before it, find no voice, and silence the launch's first step.
+      const ms = k === 0 ? a : bounds.startMs + tS * 1000
       const listener = listenerAt?.(ms) ?? null
       const e = loopFrameOf([v], ms, listener, track.posOf)[0]
       if (!e) continue
@@ -84,10 +86,6 @@ export function planLoopSegments(
   return out
 }
 
-/** The stems the export decodes for the loops (every take a voice of the match names). */
-export function loopMixStems(track: ProjectileLoopTrack | undefined): string[] {
-  return track ? [...new Set(track.voices.map((v) => footTakeStem(v.take.file)))] : []
-}
 
 /**
  * projectileLoopSources — the segments as mix sources through the live emitter chain. `chainGainOf`

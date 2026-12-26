@@ -82,7 +82,7 @@ import {
 } from './shieldMix'
 import { SHIELD_SOUND_STEMS } from './shieldSound'
 import type { EnginePlan } from './vehicleEngineSound'
-import { loopMixStems, planLoopSegments, projectileLoopSources, type ProjectileLoopTrack } from './projectileLoopMix'
+import { planLoopSegments, projectileLoopSources, type ProjectileLoopTrack } from './projectileLoopMix'
 import { staticAssetURL } from '@/lib/staticAssets'
 
 /**
@@ -536,19 +536,21 @@ export async function mixReplayAudio(
   if (typeof OfflineAudioContext !== 'function') return null
   const planned = planAudioMix(timeline, bounds, options)
   const enginePlans = options.engines ?? []
-  // The flight loops play only for a listener (a 3D export), as live.
-  const loopTrack = options.listenerAt && options.projectileLoops && options.projectileLoops.voices.length > 0 ? options.projectileLoops : undefined
+  // THE FLIGHT LOOPS: the page's voices bounded to the range, stepped for the clip's listener; each
+  // cut at the range's end, so none overflows into the tail. Only for a listener (a 3D export), as
+  // live, and planned before decoding: a clip decodes only the takes its own flights play.
+  const loopSegs = options.listenerAt && options.projectileLoops ? planLoopSegments(options.projectileLoops, bounds, options.listenerAt) : []
   // "Nothing to mix" counts the ENGINES and the SHIELD: a match without an event but with a
   // vehicle occupied in the range, or a followed Spartan with a low bar, has well a sound
   // track to render.
-  if (planned.length === 0 && enginePlans.length === 0 && !loopTrack && !options.shield && !options.ambience) return null
+  if (planned.length === 0 && enginePlans.length === 0 && loopSegs.length === 0 && !options.shield && !options.ambience) return null
   const durationMs = bounds.endMs - bounds.startMs
   // A THROWAWAY CONTEXT FOR THE SOLE DECODING: `decodeAudioData` needs a context, but
   // not the one that will render the mixing — whose length depends precisely on the decoded durations.
   const probe = new OfflineAudioContext(MIX_CHANNELS, 1, MIX_SAMPLE_RATE)
   const buffers = await decodeMixSources(
     // The shield's files too: unloaded, every shield segment reads as "file absent" and skips.
-    [...planned.map((s) => s.stem), ...engineStemsNeeded(enginePlans), ...loopMixStems(loopTrack), ...(options.shield ? SHIELD_SOUND_STEMS : [])],
+    [...planned.map((s) => s.stem), ...engineStemsNeeded(enginePlans), ...new Set(loopSegs.map((s) => s.stem)), ...(options.shield ? SHIELD_SOUND_STEMS : [])],
     // A layer voice's key is already its take's URL (`eventVoices.ts`); a stem goes through `urlOf`.
     (key) => (isLayerUrl(key) ? key : options.urlOf(key)),
     probe,
@@ -573,16 +575,13 @@ export async function mixReplayAudio(
   const engineSegments = enginePlans.flatMap((p) => planEngineSegments(p, bounds, durOf))
   // THE SHIELD SEGMENTS: the followed Spartan's bar, first person only, out of the voice ceiling.
   const shieldSegments = options.shield ? planShieldSegments(options.shield, bounds, durOf) : []
-  // THE FLIGHT LOOPS: the page's voices bounded to the range, stepped for the clip's listener; each
-  // cut at the range's end, so none overflows into the tail.
+  // THE FLIGHT LOOP SOURCES, from the plan made before decoding.
   const gameAudio = options.gameAudio
-  const loops = loopTrack
-    ? projectileLoopSources(
-        planLoopSegments(loopTrack, bounds, options.listenerAt),
-        (stem) => buffers.get(stem),
-        gameAudio ? (bus) => chainGainBelowMaster(gameAudio.buses, bus, gameAudio.settings) : undefined,
-      )
-    : []
+  const loops = projectileLoopSources(
+    loopSegs,
+    (stem) => buffers.get(stem),
+    gameAudio ? (bus) => chainGainBelowMaster(gameAudio.buses, bus, gameAudio.settings) : undefined,
+  )
   if (kept.length === 0 && engineSegments.length === 0 && shieldSegments.length === 0 && ambience.length === 0 && loops.length === 0) return null
   // THE DURATION IS THAT OF THE COMPLETE MIXING FOR ALL TRACKS: tracks of different
   // lengths would offset in playback in a montage. The tail takes the longest of the
