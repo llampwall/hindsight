@@ -1827,6 +1827,13 @@ came out at +7%. Its forecasts, all INFERRED until measured, shown a second:
 - The graphics thread was still 88 to 98% busy: it held the rate. Of 15.2 ms a picture, 10.5 were our own calls, which section 19 takes up.
 - **Placing ahead gave nothing because it threw its work away** (CONFIRMED by a count: 208 pictures placed and dropped beside 533 drawn, 3.5 ms a drawn picture). The gate compared a picture placed for "the signal less the placing time" with the
   film at the signal itself, so once placing took 8 ms or more, the gate's own limit, every one was made anew.
+- **The gate now compares like with like** (`FilmClock.forecast` and `acceptPlacement`, `SignalClock.waitAfterPlacement`): the picture is placed for the film time it is expected to be drawn at, and accepted against that. Same fight, one start,
+  three matched laps: 53 shown a second with it, 44 with the old gate, 52 with placing ahead off; 8 to 17 placements dropped in five seconds instead of 36 to 45. So it no longer loses, and it gains nothing while the drawing thread has only 1 to 2 ms
+  a picture to spare. It stays off (`poseAhead`) until a quiet PC shows its gain.
+- **The fence way was given up for good at the first late answer.** A load keeps the graphics thread busy for minutes, so one start in three read its answers through the old 2D canvas for the whole viewing, at 3 to 3.5 ms a picture instead of 0.4.
+  A missed deadline is now tried again after 1, 2, 4 seconds and so on, up to 32; an error or a lost context still ends it.
+- Tried that evening and not kept, none of them outside the noise of about 4 a second: bodies placed once and reused, textures kept on shared units, only the used part of the particle buffers uploaded, the outline mask's roots skipped,
+  the page's HUD painted on the drawing thread's message.
 - **What else runs on the PC sets the rate more than any of this.** Sixteen turns with the threads left alone, raised in priority or kept on the fast cores: shown = 75.6 less 0.378 for each percent of the processor other programs
   use (r -0.945), and the four ways lie within 3 pictures of each other once that is taken off. On the slow cores it is 46 where 61 was due: Windows already puts the busy threads on the fast ones. No core or priority setting ships.
 - The card needs about 10.5 ms (timed with a dummy job queued ahead of the picture, so that it never waits for our calls); its timers read 12.6 to 13.4 as usual, because they count that waiting.
