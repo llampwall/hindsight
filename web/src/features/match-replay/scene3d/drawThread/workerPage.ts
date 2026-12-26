@@ -121,6 +121,7 @@ const doc: Record<string, unknown> & EventTarget = Object.assign(new EventTarget
   hidden: false,
   readyState: 'complete',
   nodeType: 9,
+  fonts: G.fonts, // a worker has its own (`ensureHudFonts`)
 })
 const host = new MirrorElement(log, 'div', null, doc, MIRROR_HOST)
 const body = new MirrorElement(log, 'div', null, doc, MIRROR_BODY)

@@ -4,6 +4,7 @@ import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js'
 import { describe, expect, it } from 'vitest'
 
 import { Label, LabelRenderer } from './labelRenderer3d'
+import type { LabelMark3d } from './navMarks3d'
 
 function camera(): THREE.PerspectiveCamera {
   const c = new THREE.PerspectiveCamera(60, 2, 0.1, 100)
@@ -62,6 +63,33 @@ describe('LabelRenderer', () => {
     })
     expect(mine[1].d).toBe('none')
     expect(mine[3].d).toBe('none')
+  })
+
+  it('hands a label with a mark to the painter, farthest first, and never puts it on the page', () => {
+    const { scene: s, labels, groups } = scene(5)
+    groups[3].position.z = 20 // behind the camera
+    s.updateMatrixWorld()
+    const cam = camera()
+    const html = new LabelRenderer()
+    html.setSize(800, 400)
+    html.render(s, cam)
+    const at = labels.map((l) => (l.element.style.transform.match(/[-\d.e]+(?=px)/g) ?? []).map(Number))
+    labels.forEach((l) => l.element.remove())
+    const r = new LabelRenderer()
+    r.setSize(800, 400)
+    const mark = (l: Label): LabelMark3d => ({ obj: l, scale: 1, opacity: 1, parts: [] })
+    const painted: { obj: unknown; at: number[] }[] = []
+    r.render(s, cam, {
+      marks: new Map([0, 1, 3, 4].map((i) => [labels[i], mark(labels[i])])),
+      paint: (m, x, y) => painted.push({ obj: m.obj, at: [x, y] }),
+    })
+    // The third label has no mark: it alone is on the page. The fourth is behind the camera.
+    expect(labels.map((l) => l.element.parentNode === r.domElement)).toEqual([false, false, true, false, false])
+    expect(painted.map((p) => p.obj)).toEqual([labels[4], labels[1], labels[0]])
+    expect(painted.map((p) => p.at)).toEqual([at[4], at[1], at[0]])
+    // The painter off: the page has them all again, one behind the camera hidden.
+    r.render(s, cam)
+    expect(labels.map((l) => l.element.style.display)).toEqual(['', '', '', 'none', ''])
   })
 
   it('leaves another scene\'s labels alone and writes a style only when it changes', () => {

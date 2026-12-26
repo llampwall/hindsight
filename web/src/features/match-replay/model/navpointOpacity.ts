@@ -16,8 +16,8 @@
  * How it applies: one document-level CSS token, `--replay-navpoint-opacity` (setting / 100), that
  * each marker's outer element reads as its CSS opacity (`navpointOpacityCss`), multiplied into any
  * fade the layer writes there. A change of the setting is one token write, live, with no reload
- * and no new shader program (the markers are DOM labels). The video export reads the same factor
- * (`navpointOpacityFactor`) into each mark's `opacity`.
+ * and no new shader program. Markers drawn without HTML (in the picture, `labelPaint3d`, and in the
+ * video export) read the same factor (`navpointOpacityFactor`) into each mark's `opacity`.
  */
 
 export const NAVPOINT_OPACITY_MIN = 0
@@ -57,7 +57,7 @@ export function applyNavpointOpacity(setting: number): void {
   if (typeof document !== 'undefined') document.documentElement.style.setProperty(NAVPOINT_OPACITY_TOKEN, String(setting / 100))
 }
 
-/** navpointOpacityFactor: the factor the markers draw at now (the export's read). */
+/** navpointOpacityFactor: the factor the markers draw at now, where they are no HTML. */
 export function navpointOpacityFactor(): number {
   return navpointOpacityOf(currentSetting)
 }

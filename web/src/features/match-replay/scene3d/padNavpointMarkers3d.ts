@@ -59,7 +59,7 @@ import type { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js'
 
 import { Label } from './labelRenderer3d'
 import { navpointOpacityCss, navpointOpacityFactor } from '../model/navpointOpacity'
-import type { NavMark3d, NavMarkPart } from './navMarks3d'
+import { COUNTDOWN_LETTERS, DISTANCE_LETTERS, type NavMark3d, type NavMarkPart } from './navMarks3d'
 import type { ActionContext, ActionLayer3d } from './actionScene3d'
 import { padItemCenter, type PadSpot, type Pickups3dLayer } from './pickups3d'
 import { POWERUP_CLASS } from './padGlow3d'
@@ -331,10 +331,39 @@ interface Marker {
   upTier: NavpointTier
   /** The screen state last written (the Draw Flags and ScreenRegion alphas follow it). */
   screenState: NavpointScreenState | null
+  /** The groups' opacities now, easing to that state's as the elements' transitions do. */
+  fades: { icon: GroupFade; text: GroupFade; timer: GroupFade }
   /** A badged marker's glyph: a powerup's HUD icon (white mask), or its sprite; neither: the weapon glyph. */
   glyphIcon?: { url: string; mirrored: boolean }
   glyphSprite?: BadgeSprite
 }
+
+/** GroupFade: a group's opacity on its way to `to`, linear over NAV_STATE_FADE_S (the element's CSS transition). */
+export class GroupFade {
+  now: number
+  to: number
+  private rate = 0
+
+  constructor(at: number) {
+    this.now = this.to = at
+  }
+
+  /** aim: the opacity to reach; at once when the marker was not on screen (`snap`: an element just shown has no transition). */
+  aim(to: number, snap: boolean): void {
+    if (to !== this.to) this.rate = Math.abs(to - this.to) / NAV_STATE_FADE_S
+    this.to = to
+    if (snap) this.now = to
+  }
+
+  step(seconds: number): void {
+    const left = this.to - this.now
+    const by = this.rate * seconds
+    this.now = Math.abs(left) <= by ? this.to : this.now + Math.sign(left) * by
+  }
+}
+
+/** A marker's fades before its first state: the elements' own starting opacities. */
+const startFades = (): Marker['fades'] => ({ icon: new GroupFade(1), text: new GroupFade(0), timer: new GroupFade(1) })
 
 /** A marker's per-frame fields at their initial values. */
 const MARKER_INIT = { docked: false, dockDir: 0, distanceText: '', focused: false, region: 'onscreen', fade: 0, fadeWritten: -1, countdownText: '', hidden: false, scale: 1, tier: null, upTier: 'power', screenState: null, nameText: '' } as const
@@ -357,29 +386,6 @@ export class PadNavpoints3dLayer implements ActionLayer3d {
   private readonly frameMs: number
   /** The last update's time (performance.now), for the AutoFade step. */
   private lastNow: number | null = null
-  /** The marker host's CSS size, read once per box change (a ResizeObserver) instead of every
-   *  frame: `clientWidth`/`clientHeight` in `viewAspect` forced a layout per marker per frame.
-   *  -1 until the observer's first answer (the read then goes direct). */
-  private hostW = -1
-  private hostH = -1
-  private hostEl: HTMLElement | null = null
-  private hostBox: ResizeObserver | null = null
-  private hostAspect(): number {
-    const el = this.hostEl
-    if (el && this.hostW > 0 && this.hostH > 0) return this.hostW / this.hostH
-    if (el && el.clientHeight > 0) return el.clientWidth / el.clientHeight
-    return 16 / 9
-  }
-  private bindHost(el: HTMLElement): void {
-    if (this.hostEl === el) return
-    this.hostEl = el
-    this.hostW = -1; this.hostH = -1
-    this.hostBox?.disconnect(); this.hostBox = null
-    if (typeof ResizeObserver !== 'undefined') {
-      this.hostBox = new ResizeObserver(() => { this.hostW = el.clientWidth; this.hostH = el.clientHeight })
-      this.hostBox.observe(el)
-    }
-  }
 
   constructor(ctx: ActionContext, pickups: Pickups3dLayer) {
     this.ctx = ctx
@@ -521,7 +527,7 @@ export class PadNavpoints3dLayer implements ActionLayer3d {
     point.appendChild(box)
     const arrow = this.style?.badge ? this.arrowEl(this.style.badge, point) : null
     const obj = this.labelOf(point, attach)
-    return { ...MARKER_INIT, spot, obj, icon: { url: icon.url, mirrored: icon.mirrored }, box, arrow, power: false, distance: null, focus: null, name: null, countdown: null, badge: null }
+    return { ...MARKER_INIT, fades: startFades(), spot, obj, icon: { url: icon.url, mirrored: icon.mirrored }, box, arrow, power: false, distance: null, focus: null, name: null, countdown: null, badge: null }
   }
 
   /**
@@ -583,7 +589,7 @@ export class PadNavpoints3dLayer implements ActionLayer3d {
     const arrow = this.arrowEl(badge, point)
     const obj = this.labelOf(point, attach)
     const upTier = item?.upTier ?? 'power'
-    const m: Marker = { ...MARKER_INIT, spot, obj, icon: null, box, arrow, power: item?.docks ?? true, distance, focus, name, nameText, countdown, badge: layers, upTier, glyphIcon: item?.icon, glyphSprite: item?.sprite }
+    const m: Marker = { ...MARKER_INIT, fades: startFades(), spot, obj, icon: null, box, arrow, power: item?.docks ?? true, distance, focus, name, nameText, countdown, badge: layers, upTier, glyphIcon: item?.icon, glyphSprite: item?.sprite }
     this.paintTier(m, upTier)
     return m
   }
@@ -680,7 +686,7 @@ export class PadNavpoints3dLayer implements ActionLayer3d {
       // A power weapon (VisibleOffscreen true, the stand-in for a delayed pad, INFERRED): the widget
       // clamps its anchor onto the ClipBounds' rounded rectangle when it is outside it, on screen or
       // not (0x1415a31ef, R2.3).
-      const aspect = this.viewAspect(m)
+      const aspect = this.viewAspect()
       const screen = project([_anchor.x, _anchor.y, _anchor.z])
       let ux: number
       let uy: number
@@ -721,6 +727,8 @@ export class PadNavpoints3dLayer implements ActionLayer3d {
     // whole marker's AutoFade in and out (NAV_AUTO_FADE_S, linear INFERRED).
     const step = dt / NAV_AUTO_FADE_S
     for (const m of this.markers) {
+      const wasShown = m.obj.visible
+      for (const f of Object.values(m.fades)) f.step(dt)
       m.fade = m.hidden ? Math.max(0, m.fade - step) : Math.min(1, m.fade + step)
       m.obj.visible = m.fade > 0
       if (Math.abs(m.fade - m.fadeWritten) > 0.001) {
@@ -734,7 +742,7 @@ export class PadNavpoints3dLayer implements ActionLayer3d {
       // Clamped to the ClipBounds, the marker stays at ScaleNear (I08's rule, kept).
       if (docked) this.setIconScale(m, NAV_SCALE_NEAR)
       const state: NavpointScreenState = docked ? 'offscreen' : m.region
-      if (state !== m.screenState) this.writeScreenState(m, state)
+      if (state !== m.screenState) this.writeScreenState(m, state, !wasShown)
       // The arrow's frame points down (+y on screen): turn it toward the item.
       if (docked && m.arrow) m.arrow.style.transform = `translate(-50%,-50%) rotate(${m.dockDir - Math.PI / 2}rad)`
     }
@@ -743,14 +751,13 @@ export class PadNavpoints3dLayer implements ActionLayer3d {
   /**
    * viewAspect is the projection's width over its height: the exported file's during a video export
    * (`ActionContext.exportAspect`: the export camera's, so docking and the screen region follow the
-   * file, not the on-screen view), else the marker host's (16:9 before it lays out).
+   * file, not the on-screen view), else the view's (16:9 before it lays out).
    */
-  private viewAspect(m: Marker): number {
+  private viewAspect(): number {
     const exported = this.ctx.exportAspect?.()
     if (exported) return exported
-    const host = m.obj.element.parentElement
-    if (host) this.bindHost(host)
-    return this.hostAspect()
+    const [width, height] = this.ctx.viewSize?.() ?? [0, 0]
+    return width > 0 && height > 0 ? width / height : 16 / 9
   }
 
   /**
@@ -764,10 +771,14 @@ export class PadNavpoints3dLayer implements ActionLayer3d {
   /**
    * writeScreenState shows each of a marker's elements by its Draw Flags (`NAV_DRAW_FLAGS`) in
    * `state`, at the ScreenRegion group alphas: the arrow off screen only, the name and distance
-   * centered or aimed at only, the timer never off screen, the badge always.
+   * centered or aimed at only, the timer never off screen, the badge always. `snap`: the marker was
+   * not on screen, so nothing eases.
    */
-  private writeScreenState(m: Marker, state: NavpointScreenState): void {
+  private writeScreenState(m: Marker, state: NavpointScreenState, snap = true): void {
     const alpha = navpointGroupAlpha(state)
+    m.fades.icon.aim(alpha.icon, snap)
+    m.fades.text.aim(navpointDrawn('text', state) ? alpha.text : 0, snap)
+    m.fades.timer.aim(alpha.timer, snap)
     if (m.arrow) m.arrow.style.display = navpointDrawn('arrow', state) ? '' : 'none'
     if (m.badge) m.badge.hex.style.opacity = String(alpha.icon)
     if (m.focus) {
@@ -793,7 +804,7 @@ export class PadNavpoints3dLayer implements ActionLayer3d {
     this.ctx.cameraPosition?.(_camPos)
     this.setIconScale(m, navpointDistanceScale(_camPos.distanceTo(_anchor)))
     const a = project([_anchor.x, _anchor.y, _anchor.z])
-    const aspect = this.viewAspect(m)
+    const aspect = this.viewAspect()
     // The screen region: the anchor's offset from the screen center in UI units (2160-unit
     // height) against AimedAtRadius and CenterScreenRadius (0x1415a31ef, CONFIRMED).
     m.region = a ? navpointScreenRegion((a[0] - 0.5) * aspect * NAVPOINT_UI_HEIGHT, (a[1] - 0.5) * NAVPOINT_UI_HEIGHT) : 'onscreen'
@@ -843,57 +854,77 @@ export class PadNavpoints3dLayer implements ActionLayer3d {
   /**
    * navMarks: each marker shown at the last `update`, as the parts its DOM shows (`navMarks3d`):
    * the hex layers in their tier's tints, the name and distance, the countdown and the arrow by
-   * the screen state's Draw Flags and group alphas, at the marker's scale and AutoFade opacity.
+   * the screen state's Draw Flags and group alphas (`live`: the alphas as they ease, `GroupFade`),
+   * at the marker's scale and AutoFade opacity.
    */
-  navMarks(out: NavMark3d[]): void {
+  navMarks(out: NavMark3d[], live = false): void {
     const style = this.style
     if (!style) return
     for (const m of this.markers) {
       if (!m.obj.visible || m.fade <= 0) continue
-      const state: NavpointScreenState = m.screenState ?? 'onscreen'
-      const alpha = navpointGroupAlpha(state)
-      const parts: NavMarkPart[] = []
-      let scale = 1
-      if (m.badge && m.tier) {
-        scale = m.scale * NAV_WIDGET_K
-        const tints = NAV_TIER_TINTS[m.tier]
-        const inks = NAV_TIER_INKS[m.tier]
-        const badge = style.badge
-        if (badge) {
-          const sprite = (s: BadgeSprite, tint: LinearRgba | null) => {
-            if (tint) parts.push({ kind: 'image', url: `${HUD_SET}${s.file}`, width: s.width, height: s.height, dx: 0, dy: 0, tint, alpha: alpha.icon })
-          }
-          sprite(badge.fill, tints.fill)
-          sprite(badge.outline, tints.rechargeOutline)
-          sprite(badge.outline, tints.outline)
-          const item = m.glyphIcon
-          if (item) parts.push({ kind: 'image', url: item.url, width: ITEM_GLYPH_UI, height: ITEM_GLYPH_UI, dx: 0, dy: 0, mirrored: item.mirrored, ink: '#fff', alpha: alpha.icon })
-          else sprite(m.glyphSprite ?? badge.glyphs.weapon, tints.glyph)
-        }
-        const top = -style.iconHeight / 2
-        const nameEm = (style.nameTextSize ?? style.timerSize) * NAV_TEXT_EM_PER_SIZE
-        if (navpointDrawn('text', state)) {
-          const name = m.name?.textContent ?? ''
-          if (name) parts.push({ kind: 'text', text: name.toUpperCase(), font: `600 Industry, ${HUD_FONT_FAMILY}`, em: nameEm, color: '#fff', dx: 0, dy: top + style.timerOffsetY, alpha: alpha.text })
-          if (m.distanceText) parts.push({ kind: 'text', text: m.distanceText, font: `italic 700 'Normative Pro', ${HUD_FONT_FAMILY}`, em: style.timerSize * NAV_TEXT_EM_PER_SIZE, color: inks.distance, dx: 0, dy: top + style.timerOffsetY - NAV_TEXT_LINE_EM * nameEm, alpha: alpha.text })
-        }
-        if (m.countdownText && navpointDrawn('timer', state)) {
-          const countEm = style.numericTimerSize * NAV_TEXT_EM_PER_SIZE
-          parts.push({ kind: 'text', text: m.countdownText.toUpperCase(), font: `600 Industry, ${HUD_FONT_FAMILY}`, em: countEm, color: inks.timer ?? NAV_TIER_INKS.recharging.timer ?? '#fff', dx: 0, dy: style.iconHeight / 2 + style.numericTimerOffsetY + 0.35 * countEm, alpha: alpha.timer })
-        }
-      } else if (m.icon) {
-        // The item icon: a mask in the HUD's weapon ink, its box sized by the marker's scale.
-        parts.push({ kind: 'image', url: m.icon.url, width: style.iconWidth * m.scale, height: style.iconHeight * m.scale, dx: 0, dy: 0, mirrored: m.icon.mirrored, ink: 'var(--replay-hud-weapon,#c7ebfa)', alpha: style.iconAlpha })
-      }
-      // The arrow is the point's own child, outside the scaled box: its parts are listed unscaled
-      // by dividing its size by the box's scale.
-      if (m.arrow && style.badge && navpointDrawn('arrow', state) && m.docked) {
-        const a = style.badge.arrow
-        const ink = NAV_TIER_INKS[m.tier ?? 'power'].arrow
-        parts.push({ kind: 'image', url: `${HUD_SET}${a.file}`, width: a.width / scale, height: a.height / scale, dx: 0, dy: 0, rotate: m.dockDir - Math.PI / 2, ink, alpha: 1 })
-      }
-      if (parts.length > 0) out.push({ obj: m.obj, scale, opacity: Math.min(1, m.fade) * navpointOpacityFactor(), parts })
+      const mark = this.markOf(m, style, live)
+      if (live || mark.parts.length > 0) out.push(mark)
     }
+  }
+
+  /** navMarkLooks: each marker in every tier it can take, aimed at with all its texts, then docked with its arrow. */
+  async navMarkLooks(): Promise<NavMark3d[]> {
+    await this.styleLoad
+    const style = this.style
+    if (!style) return []
+    return this.markers.flatMap((m) => {
+      const tiers: (NavpointTier | null)[] = m.badge ? (Object.keys(NAV_TIER_INKS) as NavpointTier[]) : [null]
+      return tiers.flatMap((tier) => (['aimedat', 'offscreen'] as const).map((screenState) =>
+        this.markOf({ ...m, tier, screenState, dockDir: 0, fade: 1, distanceText: DISTANCE_LETTERS, countdownText: COUNTDOWN_LETTERS }, style, false)))
+    })
+  }
+
+  /** markOf: a marker as its state shows it. */
+  private markOf(m: Marker, style: NavpointStyle, live: boolean): NavMark3d {
+    const state: NavpointScreenState = m.screenState ?? 'onscreen'
+    const { icon, text, timer } = m.fades
+    const alpha = live ? { icon: icon.now, text: text.now, timer: timer.now } : navpointGroupAlpha(state)
+    const parts: NavMarkPart[] = []
+    let scale = 1
+    if (m.badge && m.tier) {
+      scale = m.scale * NAV_WIDGET_K
+      const tints = NAV_TIER_TINTS[m.tier]
+      const inks = NAV_TIER_INKS[m.tier]
+      const badge = style.badge
+      if (badge) {
+        const sprite = (s: BadgeSprite, tint: LinearRgba | null) => {
+          if (tint) parts.push({ kind: 'image', url: `${HUD_SET}${s.file}`, width: s.width, height: s.height, dx: 0, dy: 0, tint, alpha: alpha.icon })
+        }
+        sprite(badge.fill, tints.fill)
+        sprite(badge.outline, tints.rechargeOutline)
+        sprite(badge.outline, tints.outline)
+        const item = m.glyphIcon
+        if (item) parts.push({ kind: 'image', url: item.url, width: ITEM_GLYPH_UI, height: ITEM_GLYPH_UI, dx: 0, dy: 0, mirrored: item.mirrored, ink: '#fff', alpha: alpha.icon })
+        else sprite(m.glyphSprite ?? badge.glyphs.weapon, tints.glyph)
+      }
+      const top = -style.iconHeight / 2
+      const nameEm = (style.nameTextSize ?? style.timerSize) * NAV_TEXT_EM_PER_SIZE
+      if (live ? alpha.text > 0 : navpointDrawn('text', state)) {
+        const name = m.name?.textContent ?? ''
+        if (name) parts.push({ kind: 'text', text: name.toUpperCase(), font: `600 Industry, ${HUD_FONT_FAMILY}`, em: nameEm, color: '#fff', dx: 0, dy: top + style.timerOffsetY, alpha: alpha.text })
+        if (m.distanceText) parts.push({ kind: 'text', text: m.distanceText, font: `italic 700 'Normative Pro', ${HUD_FONT_FAMILY}`, em: style.timerSize * NAV_TEXT_EM_PER_SIZE, color: inks.distance, dx: 0, dy: top + style.timerOffsetY - NAV_TEXT_LINE_EM * nameEm, alpha: alpha.text })
+      }
+      if (m.countdownText && navpointDrawn('timer', state)) {
+        const countEm = style.numericTimerSize * NAV_TEXT_EM_PER_SIZE
+        parts.push({ kind: 'text', text: m.countdownText.toUpperCase(), font: `600 Industry, ${HUD_FONT_FAMILY}`, em: countEm, color: inks.timer ?? NAV_TIER_INKS.recharging.timer ?? '#fff', dx: 0, dy: style.iconHeight / 2 + style.numericTimerOffsetY + 0.35 * countEm, alpha: alpha.timer })
+      }
+    } else if (m.icon) {
+      // The item icon: a mask in the HUD's weapon ink, its box sized by the marker's scale.
+      parts.push({ kind: 'image', url: m.icon.url, width: style.iconWidth * m.scale, height: style.iconHeight * m.scale, dx: 0, dy: 0, mirrored: m.icon.mirrored, ink: 'var(--replay-hud-weapon,#c7ebfa)', alpha: style.iconAlpha })
+    }
+    // The arrow is the point's own child, outside the scaled box: its parts are listed unscaled
+    // by dividing its size by the box's scale.
+    if (m.arrow && style.badge && navpointDrawn('arrow', state)) {
+      const a = style.badge.arrow
+      const ink = NAV_TIER_INKS[m.tier ?? 'power'].arrow
+      parts.push({ kind: 'image', url: `${HUD_SET}${a.file}`, width: a.width / scale, height: a.height / scale, dx: 0, dy: 0, rotate: m.dockDir - Math.PI / 2, ink, alpha: 1 })
+    }
+    return { obj: m.obj, scale, opacity: Math.min(1, m.fade) * navpointOpacityFactor(), parts }
   }
 
   /** navMarkFiles: every sprite and item icon the markers may paint. */
@@ -914,8 +945,5 @@ export class PadNavpoints3dLayer implements ActionLayer3d {
       m.obj.removeFromParent()
     }
     this.markers.length = 0
-    this.hostBox?.disconnect()
-    this.hostBox = null
-    this.hostEl = null
   }
 }

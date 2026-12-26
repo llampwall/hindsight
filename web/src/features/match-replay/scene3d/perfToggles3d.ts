@@ -28,7 +28,9 @@ import { readStoredFlag, subscribePreference, subscribeReset } from '../settings
  *  - liveUploads: effect pools and strips upload only what changed in their live front (`liveUpload3d`); off, the whole array every frame
  *  - shadows: the shadow map follows the replay (off: it keeps its last state)
  *  - shadowSplit: the static map is kept in the shadow map (`shadowSplit3d`; off: every caster each update)
- *  - labels: the HTML name tags
+ *  - labels: the name tags and markers
+ *  - labelsInPicture: on by default; the draw thread draws them in the picture (`labelPaint3d`); off, as HTML over it,
+ *    which is how the page draws them when the scene runs there (the A/B of docs/FRAME-RATE.md section 21)
  *  - fogCull: off by default; on, the variant's batches leave out what lies past the fog (`layerBatch3d`)
  *  - fastWalk: the frame's matrix walk skips hidden and frozen subtrees (`matrixWalk3d`); off, three's own walk
  *  - singlePass: transparent double-sided materials draw in one pass (`singlePass3d`); off, three's two
@@ -130,6 +132,7 @@ export interface PerfToggles {
   shadows: boolean
   shadowSplit: boolean
   labels: boolean
+  labelsInPicture: boolean
   fogCull: boolean
   fastWalk: boolean
   bodyCull: boolean
@@ -187,6 +190,7 @@ export const PERF_TOGGLES_DEFAULT: Readonly<PerfToggles> = Object.freeze({
   shadows: true,
   shadowSplit: true,
   labels: true,
+  labelsInPicture: true,
   fogCull: false,
   fastWalk: true,
   bodyCull: true,
@@ -229,7 +233,7 @@ export const PERF_TOGGLES_DEFAULT: Readonly<PerfToggles> = Object.freeze({
   pixelRatio: null,
 })
 
-const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'depthOnce', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'lampRangeFirst', 'lampFacingFirst', 'lampShadowPacked', 'pyramidBlitGate', 'bakedHwProbe', 'mapCull', 'meterCull', 'hudHold', 'scopeHold', 'scopeLinear', 'drawFamilies', 'flatDraw', 'flatDrawVerify', 'exposureFreeze', 'exposureDiscard', 'shieldSurface', 'poseAhead'] as const
+const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'depthOnce', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'labelsInPicture', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'lampRangeFirst', 'lampFacingFirst', 'lampShadowPacked', 'pyramidBlitGate', 'bakedHwProbe', 'mapCull', 'meterCull', 'hudHold', 'scopeHold', 'scopeLinear', 'drawFamilies', 'flatDraw', 'flatDrawVerify', 'exposureFreeze', 'exposureDiscard', 'shieldSurface', 'poseAhead'] as const
 
 /** The pixel ratios accepted from the console. */
 const RATIO_MIN = 0.25

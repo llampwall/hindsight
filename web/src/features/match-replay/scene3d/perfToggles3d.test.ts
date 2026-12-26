@@ -22,6 +22,11 @@ describe('perfToggles3d', () => {
     expect(readPerfToggles({ pixelRatio: NaN }, fresh()).pixelRatio).toBeNull()
   })
 
+  it('reads the switch that draws the name tags in the picture, on by default', () => {
+    expect(PERF_TOGGLES_DEFAULT.labelsInPicture).toBe(true)
+    expect(readPerfToggles({ labelsInPicture: false }, fresh()).labelsInPicture).toBe(false)
+  })
+
   it('reads the map cull knob, on by default', () => {
     expect(PERF_TOGGLES_DEFAULT.mapCull).toBe(true)
     expect(readPerfToggles({}, fresh()).mapCull).toBe(true)

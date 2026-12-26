@@ -184,6 +184,7 @@ export async function loadScene(load: SceneLoad): Promise<{ weapons: WeaponModel
     }
     scene.enableAction(match.doc, actionInputs, match.meshPath, match.mapEffects, match.killEffects)
     scene.setLook(view().look)
+    scene.setResolutionCap(view().resolutionCap) // the labels' tiles are made for it in the warm-up
     scene.resize(view().width, view().height)
 
     // A map built before its collision index was kept has none yet: made here once, read by every later load.

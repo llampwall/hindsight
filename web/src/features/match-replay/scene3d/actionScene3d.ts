@@ -12,7 +12,7 @@
  * `motion3d`), and an embarked player's position (`riderAt`): a biped aboard no longer replicates
  * his own position, he follows his vehicle.
  */
-import type { NavMark3d } from './navMarks3d'
+import type { LabelMark3d, NavMark3d } from './navMarks3d'
 import * as THREE from 'three'
 
 import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
@@ -51,7 +51,7 @@ import type { ShotFxEntry } from '../model/shotFx'
 import { magazineInHand, prepareHud } from '../model/hud3d_logic'
 import { newRecoil, type Recoil } from './recoil3d'
 import { ShooterRecoil } from './recoilShots3d'
-import { ENGAGED_MS, engagedAt, engagementFrames, markSample, TEAM_MARK_KINDS } from './teamMarks3d'
+import { ENGAGED_MS, engagedAt, engagementFrames, markSample, TEAM_MARK_KINDS, teamMarkMark } from './teamMarks3d'
 import type { PlayerState3d, Tracks3d } from './tracks3d'
 import { weaponModelKey } from './weaponModels3d'
 import { PARTICLE_GAME_TIME } from './particleDraw3d'
@@ -296,10 +296,12 @@ export interface ActionLayer3d {
   movers?(out: THREE.Object3D[]): void
   /** The layer's labels (repainted in the exported frame). */
   readonly labels?: LabelPool
-  /** The navpoint markers the layer shows as HTML labels, as paint lists for the video export (`navMarks3d`). */
-  navMarks?(out: NavMark3d[]): void
+  /** The navpoint markers the layer shows, as paint lists: for the picture (`live`) and the video export (`navMarks3d`). */
+  navMarks?(out: NavMark3d[], live?: boolean): void
   /** Every image URL `navMarks` may name. */
   navMarkFiles?(): string[]
+  /** A mark of every look `navMarks` can give on this film, for the load (after `prepareEffects`). */
+  navMarkLooks?(): Promise<NavMark3d[]>
   /**
    * deviceTargets: the device position targets of the placed Forge devices a match state drives,
    * by object (the Flag Spawns, levelEffects3d `flagSpawnTargets`); null while not known yet.
@@ -502,10 +504,12 @@ export class ActionScene3d {
    * (a mark takes its player's `teamInk`; a change of viewpoint swaps which team is the ally).
    */
   private teamMarkSamples(): HTMLElement[] {
+    return this.teamMarkInks().flatMap((c) => TEAM_MARK_KINDS.map((k) => markSample(k, c)))
+  }
+  private teamMarkInks(): string[] {
     try {
       const inks = this.ctx.inputs().inks
-      const colors = [...new Set([inks.teamOf(true).navpoint, inks.teamOf(false).navpoint])]
-      return colors.flatMap((c) => TEAM_MARK_KINDS.map((k) => markSample(k, c)))
+      return [...new Set([inks.teamOf(true).navpoint, inks.teamOf(false).navpoint])]
     } catch {
       return []
     }
@@ -661,11 +665,17 @@ export class ActionScene3d {
     return this.layers.flatMap((l) => (l.labels ? [l.labels] : []))
   }
 
-  /** navMarks: every navpoint marker shown at the last update, as paint lists (`navMarks3d`). */
-  navMarks(): NavMark3d[] {
+  /** navMarks: every navpoint marker shown at the last update, as paint lists (`NavMarkSource.navMarks`). */
+  navMarks(live = false): NavMark3d[] {
     const out: NavMark3d[] = []
-    for (const l of this.layers) l.navMarks?.(out)
+    for (const l of this.layers) l.navMarks?.(out, live)
     return out
+  }
+
+  /** labelLooks: a mark of every look the layers' navpoint markers and the teammates' marks can show; never rejects. */
+  async labelLooks(): Promise<LabelMark3d[]> {
+    const looks = await Promise.all(this.layers.map((l) => l.navMarkLooks?.().catch(() => []) ?? []))
+    return [...looks.flat(), ...this.teamMarkInks().flatMap((c) => TEAM_MARK_KINDS.map((k) => teamMarkMark(this.ctx.root, k, c)))]
   }
 
   /** deviceTargets: the first layer's known device targets (`ActionLayer3d.deviceTargets`), null while none knows them. */

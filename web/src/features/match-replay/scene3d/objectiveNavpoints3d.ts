@@ -56,7 +56,7 @@ import type { BodyMarker } from './heldEquipment3d'
 import { IndexField } from './indexField3d'
 import { Label } from './labelRenderer3d'
 import { navpointOpacityCss, navpointOpacityFactor } from '../model/navpointOpacity'
-import type { NavMark3d, NavMarkPart } from './navMarks3d'
+import { DISTANCE_LETTERS, type NavMark3d, type NavMarkPart } from './navMarks3d'
 import {
   ballHiddenForViewer,
   carrierAffiliationOf,
@@ -72,6 +72,7 @@ import {
   zoneImages,
   zoneMeterSprite,
   zoneOwnershipOf,
+  FLAG_LABEL_TEXT,
   flagLabelFor,
   flagReturnRemaining,
   type ObjectiveAnchors,
@@ -186,12 +187,15 @@ interface Marker {
   distanceInk: string
   dockDir: number
   offset: [number, number] | null
-  meterPaint: { url: string; width: number; height: number; ink: string } | null
+  meterPaint: { url: string; file: string; step: number; width: number; height: number; ink: string } | null
   /** The scaled box every part sits in (the Label's own element keeps the CSS2D transform). */
   box: HTMLDivElement
   /** The widget's scale now: NAV_WIDGET_K times the navpoint distance scale (`navpointScaleAt`). */
   scale: number
 }
+
+/** What a waypoint shows, without its elements (`markOf`). */
+type Shown = Pick<Marker, 'scale' | 'sprites' | 'offset' | 'meterPaint' | 'distanceText' | 'distanceInk' | 'dock2d' | 'labelText' | 'docked' | 'dockDir'> & { obj: THREE.Object3D }
 
 /**
  * navpointScaleAt — the waypoint's whole-widget scale: the navpoint shader's distance scale
@@ -304,49 +308,50 @@ export class ObjectiveNavpoints3dLayer implements ActionLayer3d {
   async hudWarmSamples(): Promise<HTMLElement[]> {
     const style = this.style
     if (!style) return []
+    return this.looks(style).map(({ own, images, zone }) => {
+      const box = document.createElement('div')
+      box.style.cssText = `position:absolute;left:0;top:0;width:0;height:0;transform-origin:0 0;transform:scale(${navpointScaleAt(null).toFixed(3)});`
+      // As `markerOf` lays a waypoint out: the ring, then the images in their own group.
+      if (zone) box.appendChild(this.meterSample(style, own))
+      const group = document.createElement('div')
+      for (const l of images) group.appendChild(spriteEl(l, style))
+      box.appendChild(group)
+      const distance = distanceEl(style)
+      distance.textContent = navpointDistanceText(12.3)
+      distance.style.color = inkOf(style.states[own].distanceColor, style.colors)
+      box.appendChild(distance)
+      const arrow = arrowEl(style)
+      arrow.style.display = 'block'
+      box.appendChild(arrow)
+      if (zone) {
+        const label = labelEl(style)
+        label.textContent = ZONE_LABEL_TEXT.contested
+        label.style.display = 'block'
+        box.appendChild(label)
+      }
+      // In a root of the waypoint's own kind, as `markerOf` lays it out (the freeze watch's name).
+      const point = markLabelKind(document.createElement('div'), 'navpoint')
+      point.style.cssText = `width:0;height:0;opacity:${navpointOpacityCss()};`
+      point.appendChild(box)
+      return point
+    })
+  }
+
+  /** looks: the images the film's waypoints can show: each object kind's, its carrier's and each zone glyph's, in each ownership. */
+  private looks(style: ObjectiveNavpointStyle): { own: ObjectiveOwnership; images: ObjectiveSprite[]; zone: boolean }[] {
     const kinds = this.objectives.objectiveKinds()
     const objectKinds: ('flag' | 'ball')[] = [...(kinds.flagTeams.length > 0 ? ['flag' as const] : []), ...(kinds.ball ? ['ball' as const] : [])]
     const glyphs = style.zoneGlyphs ? [...new Set(this.objectives.zoneGlyphs().map((z) => z.glyph))] : []
-    const out: HTMLElement[] = []
-    for (const own of ['neutral', 'friendly', 'enemy'] as const) {
-      const looks: { images: ObjectiveSprite[]; zone: boolean }[] = []
-      for (const kind of objectKinds) {
-        looks.push({ images: objectiveImages(style, own, kind), zone: false })
-        if (style.carrier) looks.push({ images: carrierImages(style.carrier, own, kind), zone: false })
-      }
-      for (const g of glyphs) {
+    return (['neutral', 'friendly', 'enemy'] as const).flatMap((own) => [
+      ...objectKinds.flatMap((kind) => [
+        { own, images: objectiveImages(style, own, kind), zone: false },
+        ...(style.carrier ? [{ own, images: carrierImages(style.carrier, own, kind), zone: false }] : []),
+      ]),
+      ...glyphs.flatMap((g) => {
         const glyph = zoneGlyphSprite(style, g)
-        if (glyph) looks.push({ images: zoneImages(style, own, glyph), zone: true })
-      }
-      for (const { images, zone } of looks) {
-        const box = document.createElement('div')
-        box.style.cssText = `position:absolute;left:0;top:0;width:0;height:0;transform-origin:0 0;transform:scale(${navpointScaleAt(null).toFixed(3)});`
-        // As `markerOf` lays a waypoint out: the ring, then the images in their own group.
-        if (zone) box.appendChild(this.meterSample(style, own))
-        const group = document.createElement('div')
-        for (const l of images) group.appendChild(spriteEl(l, style))
-        box.appendChild(group)
-        const distance = distanceEl(style)
-        distance.textContent = navpointDistanceText(12.3)
-        distance.style.color = inkOf(style.states[own].distanceColor, style.colors)
-        box.appendChild(distance)
-        const arrow = arrowEl(style)
-        arrow.style.display = 'block'
-        box.appendChild(arrow)
-        if (zone) {
-          const label = labelEl(style)
-          label.textContent = ZONE_LABEL_TEXT.contested
-          label.style.display = 'block'
-          box.appendChild(label)
-        }
-        // In a root of the waypoint's own kind, as `markerOf` lays it out (the freeze watch's name).
-        const point = markLabelKind(document.createElement('div'), 'navpoint')
-        point.style.cssText = `width:0;height:0;opacity:${navpointOpacityCss()};`
-        point.appendChild(box)
-        out.push(point)
-      }
-    }
-    return out
+        return glyph ? [{ own, images: zoneImages(style, own, glyph), zone: true }] : []
+      }),
+    ])
   }
 
   /** meterSample: a zone's capture ring of ownership `own`, half full, as `paintMeter` draws it. */
@@ -461,7 +466,7 @@ export class ObjectiveNavpoints3dLayer implements ActionLayer3d {
     el.setProperty('-webkit-mask', mask)
     el.setProperty('mask', mask)
     el.display = 'block'
-    m.meterPaint = { url, width: s.width, height: s.height, ink: inkOf(color, style.colors) }
+    m.meterPaint = { url, file: s.file, step, width: s.width, height: s.height, ink: inkOf(color, style.colors) }
   }
 
   /**
@@ -721,32 +726,57 @@ export class ObjectiveNavpoints3dLayer implements ActionLayer3d {
 
   /**
    * navMarks: each waypoint shown at the last `update`, as the parts its DOM shows (`navMarks3d`):
-   * the capture ring under the images, the images (bitmap colors or masks in their ink), the
-   * distance (not in the 2D docking row), the label (not on the edge oval) and the arrow (docked).
+   * the capture ring under the images (`live`: the ring's own image and how far round it shows,
+   * else its mask for that fill), the images (bitmap colors or masks in their ink), the distance
+   * (not in the 2D docking row), the label (not on the edge oval) and the arrow (docked).
    */
-  navMarks(out: NavMark3d[]): void {
+  navMarks(out: NavMark3d[], live = false): void {
     const style = this.style
     if (!style) return
     for (const m of this.markers.values()) {
       if (!m.obj.visible) continue
-      const parts: NavMarkPart[] = []
-      const [ox, oy] = m.offset ?? [0, 0]
-      if (m.meterPaint) parts.push({ kind: 'image', url: m.meterPaint.url, width: m.meterPaint.width, height: m.meterPaint.height, dx: 0, dy: 0, ink: m.meterPaint.ink, alpha: 1 })
-      for (const l of m.sprites) {
-        parts.push({ kind: 'image', url: `${HUD_SET}${l.file}`, width: l.width, height: l.height, dx: ox, dy: oy, ...(l.color === '' ? {} : { tint: tintOf(l.color, style.colors) }), alpha: 1 })
-      }
-      if (m.distance && !m.dock2d && m.distanceText) {
-        parts.push({ kind: 'text', text: m.distanceText, font: `italic 700 'Normative Pro', ${HUD_FONT_FAMILY}`, em: style.distanceSize * NAV_TEXT_EM_PER_SIZE, color: m.distanceInk || inkOf('white', style.colors), dx: 0, dy: style.distanceOffsetY, alpha: 1 })
-      }
-      if (m.label && m.labelText && !m.docked) {
-        parts.push({ kind: 'text', text: m.labelText, font: `600 Industry, ${HUD_FONT_FAMILY}`, em: LABEL_SIZE * NAV_TEXT_EM_PER_SIZE, color: inkOf('white', style.colors), dx: 0, dy: LABEL_OFFSET_Y, alpha: 1 })
-      }
-      if (m.arrow && m.docked) {
-        const r = style.arrowOffset
-        parts.push({ kind: 'image', url: `${HUD_SET}${style.arrow.file}`, width: style.arrow.width, height: style.arrow.height, dx: Math.cos(m.dockDir) * r, dy: Math.sin(m.dockDir) * r, rotate: m.dockDir - Math.PI / 2, ink: inkOf(style.arrow.color, style.colors), alpha: 1 })
-      }
-      if (parts.length > 0) out.push({ obj: m.obj, scale: m.scale, opacity: navpointOpacityFactor(), parts })
+      const mark = this.markOf(m, style, live)
+      if (live || mark.parts.length > 0) out.push(mark)
     }
+  }
+
+  /** navMarkLooks: every waypoint's images in each ownership, with its distance, arrow, capture ring and each label. */
+  async navMarkLooks(): Promise<NavMark3d[]> {
+    const style = this.style
+    if (!style) return []
+    const look: Shown = { obj: this.ctx.root, scale: 1, sprites: [], offset: null, meterPaint: null, distanceText: '', distanceInk: '', dock2d: null, labelText: '', docked: false, dockDir: 0 }
+    const shown: Shown[] = this.looks(style).map(({ own, images }) => {
+      const s = zoneMeterSprite(style, own)
+      return { ...look, sprites: images, meterPaint: s ? { url: '', file: s.file, step: METER_STEPS, width: s.width, height: s.height, ink: '#fff' } : null }
+    })
+    if (shown.length === 0) return []
+    shown.push({ ...look, docked: true, distanceText: DISTANCE_LETTERS })
+    for (const labelText of [...Object.values(ZONE_LABEL_TEXT), ...Object.values(FLAG_LABEL_TEXT)]) shown.push({ ...look, labelText })
+    return shown.map((m) => this.markOf(m, style, true))
+  }
+
+  /** markOf: a waypoint as its state shows it (a carrier's has no distance, label or arrow). */
+  private markOf(m: Shown, style: ObjectiveNavpointStyle, live: boolean): NavMark3d {
+    const parts: NavMarkPart[] = []
+    const [ox, oy] = m.offset ?? [0, 0]
+    if (m.meterPaint) {
+      const { url, file, step, width, height, ink } = m.meterPaint
+      parts.push({ kind: 'image', ...(live ? { url: `${HUD_SET}${file}`, sweep: step / METER_STEPS } : { url }), width, height, dx: 0, dy: 0, ink, alpha: 1 })
+    }
+    for (const l of m.sprites) {
+      parts.push({ kind: 'image', url: `${HUD_SET}${l.file}`, width: l.width, height: l.height, dx: ox, dy: oy, ...(l.color === '' ? {} : { tint: tintOf(l.color, style.colors) }), alpha: 1 })
+    }
+    if (m.distanceText && !m.dock2d) {
+      parts.push({ kind: 'text', text: m.distanceText, font: `italic 700 'Normative Pro', ${HUD_FONT_FAMILY}`, em: style.distanceSize * NAV_TEXT_EM_PER_SIZE, color: m.distanceInk || inkOf('white', style.colors), dx: 0, dy: style.distanceOffsetY, alpha: 1 })
+    }
+    if (m.labelText && !m.docked) {
+      parts.push({ kind: 'text', text: m.labelText, font: `600 Industry, ${HUD_FONT_FAMILY}`, em: LABEL_SIZE * NAV_TEXT_EM_PER_SIZE, color: inkOf('white', style.colors), dx: 0, dy: LABEL_OFFSET_Y, alpha: 1 })
+    }
+    if (m.docked) {
+      const r = style.arrowOffset
+      parts.push({ kind: 'image', url: `${HUD_SET}${style.arrow.file}`, width: style.arrow.width, height: style.arrow.height, dx: Math.cos(m.dockDir) * r, dy: Math.sin(m.dockDir) * r, rotate: m.dockDir - Math.PI / 2, ink: inkOf(style.arrow.color, style.colors), alpha: 1 })
+    }
+    return { obj: m.obj, scale: m.scale, opacity: navpointOpacityFactor(), parts }
   }
 
   /** navMarkFiles: every image a waypoint may paint (the style's, and the capture ring's masks). */
