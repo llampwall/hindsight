@@ -9,6 +9,7 @@
 import * as THREE from 'three'
 
 import { isBare } from './bareBones3d'
+import { posedOf } from './shownChildren3d'
 
 /**
  * withMatricesOnce runs `draw` (the composer's passes: the scene, the outline mask, the occlusion
@@ -227,10 +228,10 @@ function refreshedNow(o: THREE.Object3D): boolean {
 function passRig(o: THREE.Object3D): void {
   ;(o as Walked)[REACHED] = walk
   o.matrixWorldNeedsUpdate = false
-  const children = o.children
+  const children = posedOf(o)
   for (let i = 0; i < children.length; i++) {
     const c = children[i]
-    if (!c.visible && !isBare(c)) continue
+    if (!c.it3dVisible && !isBare(c)) continue
     if ((c as THREE.Bone).isBone) {
       skinning.rigBones++
       passRig(c)
@@ -255,10 +256,10 @@ function visit(o: THREE.Object3D, force: boolean): void {
     force = true
   }
   if ((o as THREE.SkinnedMesh).isSkinnedMesh) skeletons.add((o as THREE.SkinnedMesh).skeleton)
-  const children = o.children
+  const children = posedOf(o)
   for (let i = 0; i < children.length; i++) {
     const c = children[i]
-    if ((c.visible || isBare(c)) && (c.matrixWorldAutoUpdate || force)) visit(c, force)
+    if ((c.it3dVisible || isBare(c)) && (c.matrixWorldAutoUpdate || force)) visit(c, force)
   }
 }
 

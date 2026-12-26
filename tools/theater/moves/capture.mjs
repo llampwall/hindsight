@@ -8,7 +8,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { APP_JS, awaitPicture, createCdp, notDrawnLine, writePicture } from '../cdp.mjs'
-import { jpegSize, proveJpeg, viewportLabel, viewportPixels } from '../captureLib.mjs'
+import { captureFormat, jpegSize, proveJpeg, viewportLabel, viewportPixels } from '../captureLib.mjs'
 import { clearShots, notEvidenceLine, writeMarked } from '../markLib.mjs'
 
 /**
@@ -18,7 +18,9 @@ import { clearShots, notEvidenceLine, writeMarked } from '../markLib.mjs'
  * path `look ui:` takes (cropLib: found, proven shown and uncovered, shot by its rect; exit 7 when
  * hidden or covered, 2 when absent). Either way the written file is proven (captureLib.mjs
  * proveJpeg): on disk and a decodable JPEG, and the whole page's the size of the viewport it was
- * laid out at; exit 7 otherwise. The drill showed `shot` as NO PROOF before this.
+ * laid out at; exit 7 otherwise. The drill showed `shot` as NO PROOF before this. A name ending in
+ * .png is written as a PNG: two pictures compared pixel by pixel need one, because a JPEG turns a
+ * difference of one step into a whole 8x8 or 16x16 block.
  */
 async function runShot(ctx, argv) {
   const ui = argv.includes('--ui')
@@ -68,7 +70,7 @@ async function runShot(ctx, argv) {
     const proof = await send('Runtime.evaluate', { expression: `((window) => window.__it3dPlayer?.viewProof?.() ?? null)(${APP_JS})`, returnByValue: true }, 3000)
     const seen = proof.result?.result?.value ?? null
     if (seen?.hand && seen.why && !ui) unproven = seen.why
-    const m = await send('Page.captureScreenshot', { format: 'jpeg', quality: 80 })
+    const m = await send('Page.captureScreenshot', captureFormat(file))
     // Not drawn at the page's frame: marked UNPROVEN by writePicture, ahead of any other reason.
     if (m.result?.data && !pic.proven) stale = writePicture(file, Buffer.from(m.result.data, 'base64'), pic, { log: () => {} })
     else if (m.result?.data && unproven) marked = writeMarked(Buffer.from(m.result.data, 'base64'), file, 'UNPROVEN', `${unproven}. Prove it: look <subject>, or goto ... --subject <subject>`)
@@ -123,6 +125,7 @@ export default [
       "                                                      the file is read back (a JPEG of the viewport's size) or exit 7;",
       "                                                      on the free camera, a view no look has proven is saved as",
       "                                                      <name>.UNPROVEN.jpg (exit 7); --ui: a picture of the interface",
+      "                                                      <out.png> keeps every pixel (to compare two pictures exactly);",
       "  node tools/theater.mjs shot <out.jpg> --crop <selector|ui name>   one element's rect (look ui:'s path): exit 7",
       "                                                      when it is hidden or covered at its center, 2 when absent",
       "  --with name=on|off[,...] (shot, record, clip, look): those layers for this capture only, read back",
@@ -195,8 +198,7 @@ export default [
       "                                                      reaches the event, records <outDir>\\c-NNNN.jpg, writes",
       "                                                      <outDir>.mp4 and <outDir>-sheet.jpg; --follow/--view frame it from",
       "                                                      a player's eyes instead (a ping from its pinger: --view 1st --follow <pinger>)",
-      "                                                      then the LATE notes (links --brief); a match on its own draw thread",
-      "                                                      prints NOT CHECKED there instead, and the clip still exits 0;",
+      "                                                      then the LATE notes (links --brief);",
       "                                                      --seconds counts FILM seconds from the lead frame (about 2 s before",
       "                                                      the event), at least the lead plus 1 s; the wall time is film / speed",
       "                                                      (printed, refused over 120 s); the sheet names the frame nearest the",

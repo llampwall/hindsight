@@ -52,6 +52,8 @@ import {
   type ReplayWeaponChange,
 } from '@/lib/api/types'
 
+import { ofSlot } from './ofSlot'
+
 /**
  * The PROVENANCE of an ability reading that comes from the changes overlay.
  *
@@ -108,8 +110,8 @@ export function refineWeaponsReading(
   // CHRONOLOGICAL ORDER IS MANDATORY, and the document's list does not guarantee it: two
   // substitutions on the same slot must chain in the order they happened, otherwise the card
   // would show the second-to-last weapon.
-  const due = changes
-    .filter((c) => c.slot === slot && c.t > readFrame && c.t <= frame)
+  const due = ofSlot(changes, slot)
+    .filter((c) => c.t > readFrame && c.t <= frame)
     .sort((a, b) => a.t - b.t)
   for (const c of due) {
     if (applyChange(row, c)) applied = c.t
@@ -217,8 +219,8 @@ export function refineAbilityReading(
   lifeStart: number,
 ): AbilityRankReading | null {
   let last: ReplayEquipmentChange | null = null
-  for (const c of changes) {
-    if (c.slot !== slot || c.t > frame || c.t < lifeStart) continue
+  for (const c of ofSlot(changes, slot)) {
+    if (c.t > frame || c.t < lifeStart) continue
     if (!last || c.t > last.t) last = c
   }
   if (!last) return base

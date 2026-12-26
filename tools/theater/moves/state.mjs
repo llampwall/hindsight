@@ -89,8 +89,8 @@ export default [
     detail: [
       "  node tools/theater.mjs links [--all]              shader programs a draw linked while the match was on",
       "                                                      screen (each one froze the view); --all adds the load's;",
-      "                                                      exits 6 on a match on its own draw thread; --brief prints only",
-      "                                                      the LATE notes other moves end with (NOT CHECKED there, exit 0)",
+      "                                                      read where the scene draws, the page or its own draw thread;",
+      "                                                      --brief prints only the LATE notes other moves end with",
     ],
     drill: null,
     legacy: true,

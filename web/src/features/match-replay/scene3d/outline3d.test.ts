@@ -425,10 +425,15 @@ function mergedPlayer() {
   const shell = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial())
   shell.userData.noOutline = true
   copy.add(shell)
+  // One with a mesh under it: neither is drawn in the mask.
+  const nest = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial())
+  nest.userData.noOutline = true
+  nest.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial()))
+  copy.add(nest)
   const shadow = buildBodyShadow(copy)
   const proxy = shadow.meshes[0]
   player.updateMatrixWorld(true)
-  return { player, pieces, cutout, shell, shadow, proxy, materials: { pieces: pieces.map((p) => p.material), cutout: cutout.material, proxy: proxy.material } }
+  return { player, pieces, cutout, shell, nest, shadow, proxy, materials: { pieces: pieces.map((p) => p.material), cutout: cutout.material, proxy: proxy.material } }
 }
 
 it('draws a merged body in the mask through its merged mesh, its pieces left out, a cutout on its own, restored after', () => {
@@ -437,7 +442,9 @@ it('draws a merged body in the mask through its merged mesh, its pieces left out
   const o = new Outline3d(camera)
   const p = mergedPlayer()
   expect(p.shadow.merged).toBe(2)
-  const layers = { proxy: p.proxy.layers.mask, pieces: p.pieces.map((m) => m.layers.mask) }
+  const layers = { proxy: p.proxy.layers.mask, pieces: p.pieces.map((m) => m.layers.mask), shell: p.shell.layers.mask, nest: p.nest.layers.mask }
+  /** What the mask's render draws of `m` and below it. */
+  const drawn = (m: THREE.Object3D) => { let n = 0; m.traverseVisible((o) => { if (o.layers.test(camera.layers)) n++ }); return n }
   let seen: Record<string, unknown> | null = null
   const renderer = {
     getRenderTarget: () => null,
@@ -455,7 +462,8 @@ it('draws a merged body in the mask through its merged mesh, its pieces left out
         piecesSeen: p.pieces.map((m) => m.layers.test(camera.layers)),
         piecesMaterial: p.pieces.map((m, i) => m.material === p.materials.pieces[i]),
         cutoutSwapped: p.cutout.material !== p.materials.cutout,
-        shellVisible: p.shell.visible,
+        shellDrawn: drawn(p.shell),
+        nestDrawn: drawn(p.nest),
       }
     },
     autoClear: true,
@@ -471,14 +479,16 @@ it('draws a merged body in the mask through its merged mesh, its pieces left out
     piecesSeen: [false, false],
     piecesMaterial: [true, true],
     cutoutSwapped: true,
-    shellVisible: false,
+    shellDrawn: 0,
+    nestDrawn: 0,
   })
   const restored = () => {
     expect(p.proxy.material).toBe(p.materials.proxy)
     expect(p.proxy.layers.mask).toBe(layers.proxy)
     expect(p.pieces.map((m) => m.layers.mask)).toEqual(layers.pieces)
     expect(p.cutout.material).toBe(p.materials.cutout)
-    expect(p.shell.visible).toBe(true)
+    expect([p.shell.visible, p.nest.visible]).toEqual([true, true])
+    expect([p.shell.layers.mask, p.nest.layers.mask]).toEqual([layers.shell, layers.nest])
     expect(maskMergeOf(p.proxy)?.maskPieces).toBe(0)
   }
   restored()
