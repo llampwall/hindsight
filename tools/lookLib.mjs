@@ -178,7 +178,8 @@ export function parseSeconds(text) {
 
 /**
  * parseLookAt: `--at`'s value: seconds or mm:ss -> { seconds }, a ledger id (`kill/12`, `shot/156`)
- * -> { ledgerId } (its `ms` is the time). Throws on anything else.
+ * -> { ledgerId } (its own time is the time, `eventOwnMs`: a shot's `ms + facts.offsetMs`).
+ * Throws on anything else.
  */
 export function parseLookAt(text) {
   const t = String(text ?? '').trim()
@@ -233,21 +234,33 @@ export function ledgerIdsOf(subject) {
 }
 
 /**
+ * eventOwnMs: a ledger event's own time (doc ms). The ledger's `ms` is the start of the film step
+ * the event falls in (steps are 33 ms); a shot carries its place inside that step as
+ * `facts.offsetMs` (0 to 32, serve_ledger.go), so a shot's own time is `ms + facts.offsetMs`, the
+ * time the page fires it at. A shot without a numeric offsetMs, and every other kind, is `ms`.
+ * A shot is `kind: 'shot'` or an id `shot/<n>`.
+ */
+export function eventOwnMs(event) {
+  const isShot = event?.kind === 'shot' || /^shot\//.test(String(event?.id ?? ''))
+  const offset = event?.facts?.offsetMs
+  return isShot && typeof offset === 'number' && Number.isFinite(offset) ? event.ms + offset : event.ms
+}
+
+/**
  * eventLandingFrame: the film frame a look at a ledger event shows. A seek snaps to a whole film
  * frame (floor), and a layer draws an event only once the shown frame is at or past its time (the
- * shots layer: `time <= frame`, shots3d.ts). An event's time is `ms + facts.offsetMs` (a shot 19 ms
+ * shots layer: `time <= frame`, shots3d.ts). An event's time is its own (`eventOwnMs`: a shot 19 ms
  * into its frame has offsetMs 19), so a look at `ms` shows the frame before the event is drawn.
- * The landing frame is the first whole frame at or past the event's time; `seconds` is that
+ * The landing frame is the first whole frame at or past the event's own time; `seconds` is that
  * frame's start plus half a millisecond, so the page's floor-snapping seek keeps that frame.
  * With no frame interval (`clock.frameIntervalMs` of the ledger), the event's own `frame` and
- * `ms` are used as before, and `note` says so.
+ * own time are used, and `note` says so.
  */
 export function eventLandingFrame(event, frameIntervalMs) {
-  const offset = Number(event.facts?.offsetMs ?? 0) || 0
-  const eventMs = event.ms + offset
+  const eventMs = eventOwnMs(event)
   const interval = Number(frameIntervalMs)
   if (!(interval > 0)) {
-    return { frame: event.frame ?? null, seconds: event.ms / 1000, eventMs, note: 'no frame interval in the ledger: the event\'s own frame and ms' }
+    return { frame: event.frame ?? null, seconds: eventMs / 1000, eventMs, note: 'no frame interval in the ledger: the event\'s own frame and own time' }
   }
   // A time on an exact frame boundary (to a microsecond) stays on its own frame.
   const frame = Math.ceil((eventMs - 1e-3) / interval)
@@ -256,7 +269,7 @@ export function eventLandingFrame(event, frameIntervalMs) {
 
 /** landingLine: the line `look` prints for the time it seeks a ledger event to. */
 export function landingLine(event, landing) {
-  const offset = Number(event.facts?.offsetMs ?? 0) || 0
+  const offset = eventOwnMs(event) - event.ms
   const head = `at: frame ${landing.frame ?? '?'} (${landing.seconds.toFixed(4)} s), the event at ${(landing.eventMs / 1000).toFixed(3)} s (${event.ms} + ${offset} ms)`
   return landing.note ? `${head}; ${landing.note}` : head
 }

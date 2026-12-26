@@ -34,6 +34,7 @@ import { appsOf, readProcesses } from './theater/procs.mjs'
 import { installRefusal } from './theater/installGuardLib.mjs'
 import { hooksCheckJs, missingHookLine, neededHooks, ON_THREAD_JS, onThreadLine, sceneJs } from './theater/hooksLib.mjs'
 import { clipPlan, eventAtOf, eventFrame, nowAtOf } from './theater/clipLib.mjs'
+import { eventOwnMs } from './lookLib.mjs'
 import { KEEP_ENV, withLookKept } from './theater/keepLook.mjs'
 import { applyJs, BACKUP, backupFile, openSettings, restoreDiff, restoreJs, restoreLine, restoreSource, SETTINGS_JS, settingsGate, settingsLine, settingsProblems } from './theater/defaultsLib.mjs'
 import { LINKS_EXPR, SLOW_FIRST_DRAW_MS, firstDrawLine, GEN_LINK_EXPR, genLinkLine, PROGRAM_LINK_EXPR, programLinkLine, lateNote as lateNoteOf, soundNote as soundNoteOf } from './theater/notes.mjs'
@@ -1126,7 +1127,8 @@ switch (cmd) {
     for (let i = 0; i < 20; i++) {
       await new Promise((r) => setTimeout(r, 150))
       said = await evaluate(`window.__it3dPlayer.frameLedgerEvent(${JSON.stringify(e)})`)
-      if (said.startsWith('reached')) done(`${said}; event at ${(e.ms / 1000).toFixed(2)} s; now at ${(await nowLine()).replace(/^at /, '')}. Play or record from here (record without --from).`)
+      // The event's own time (a shot's step ms plus its offset): clip reads it from this line.
+      if (said.startsWith('reached')) done(`${said}; event at ${(eventOwnMs(e) / 1000).toFixed(3)} s; now at ${(await nowLine()).replace(/^at /, '')}. Play or record from here (record without --from).`)
       if (said.startsWith('the view is 2D')) continue
       break
     }
@@ -2017,7 +2019,7 @@ switch (cmd) {
         else unfollowed++
       }
       for (const off of offsets) {
-        const at = Math.max(0, e.ms / 1000 + off)
+        const at = Math.max(0, eventOwnMs(e) / 1000 + off)
         const t = Date.now()
         await send('Runtime.evaluate', { expression: `window.__it3dPlayer.seek(${at})` }, 90000)
         const m = await frames()

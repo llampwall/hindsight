@@ -14,6 +14,15 @@ test('events lines: a span names its end and length, a kill its weapon', () => {
   assert.equal(eventLine({ id: 'shot/2', kind: 'shot', ms: 500, weapon: 'hinf_br75' }), '    0.50 s  shot hinf_br75    [shot/2]')
 })
 
+test('events lines: a shot with an offset prints its own time to the ms and names its step', () => {
+  assert.equal(eventLine({ id: 'shot/12', kind: 'shot', ms: 196020, type: 'hinf_br75', weapon: 'hinf_br75', facts: { offsetMs: 11 }, actor: { gamertag: 'A' } }),
+    ' 196.031 s  shot hinf_br75 step 196.020  A  [shot/12]')
+  // An offset of 0 is the step itself, still to the ms.
+  assert.equal(eventLine({ id: 'shot/3', kind: 'shot', ms: 500, facts: { offsetMs: 0 } }), '   0.500 s  shot step 0.500    [shot/3]')
+  // Another kind carrying an offsetMs fact prints its ms as before.
+  assert.equal(eventLine({ id: 'kill/y', kind: 'kill', ms: 1000, facts: { offsetMs: 7 } }), '    1.00 s  kill    [kill/y]')
+})
+
 test('decode waits: the start line, progress lines and the find row note', () => {
   assert.equal(decodeWaits({ state: 'outdated' }), true)
   assert.equal(decodeWaits({ state: 'current' }), false)
