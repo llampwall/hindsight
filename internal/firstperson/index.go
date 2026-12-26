@@ -65,7 +65,10 @@ import (
 // `allow_sprint_interrupt` and to any action at its `allow_interruption`; and rigs bake
 // `any/any/any/any/throw_weapon` (the flag's juggle and throw, jmad 34bf179a [60]); `ready_initial`
 // comes from the `any` row (the flag's draw 48), the `relaxed` row (72) only when `any` lacks it.
-const SchemaFirstPerson = 22
+// 23 (fix/fp-fire-variants, 2026-12-25): each action variant carries its stored weight
+// (Action.Weight: clip record +0x14, himap AnimationGraphe.Poids), so the viewer picks among an
+// action's variants by the game's rule on every shot instead of always playing variant 0.
+const SchemaFirstPerson = 23
 
 // LibraryName is the first-person library's folder in the data folder (internal/librev has the layout).
 const LibraryName = "first-person"
@@ -239,6 +242,10 @@ type Action struct {
 	Action  string `json:"action"`
 	Variant int    `json:"variant"`
 	Clip    string `json:"clip"`
+	// Weight: the variant's stored weight (schema 23: animation graph clip record +0x14, a running
+	// total over the action's variant chain), which the viewer's variant pick reads
+	// (web clipVariant3d.ts, the game's rule at exe 0x140639c38).
+	Weight float32 `json:"weight"`
 }
 
 // Failure is one weapon whose rig could not be written.

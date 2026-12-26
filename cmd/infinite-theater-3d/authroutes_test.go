@@ -165,6 +165,31 @@ func TestAuthLoginAlreadySignedIn(t *testing.T) {
 	}
 }
 
+// TestAuthStateNamesThePlayer: the signed-in state carries the xuid, in the run that signed in and
+// from the stored sign-in after a restart; signing out takes it away, and a read-only server never
+// answers it.
+func TestAuthStateNamesThePlayer(t *testing.T) {
+	h, _ := newTestServer(t,
+		`{"device_code":"device-secret","user_code":"ABCD","verification_uri":"https://example.test","expires_in":30,"interval":1}`,
+		`{"access_token":"access-secret","refresh_token":"refresh-secret"}`)
+	h.ServeHTTP(httptest.NewRecorder(), authReq("POST", "/api/auth/login"))
+	if st := waitState(t, h, "signed_in"); st["xuid"] != "123" {
+		t.Fatalf("signed in: %v", st)
+	}
+	restarted := newServerHandlers(h.root, "", nil, weapons.Catalog{}, testLabelCatalog)
+	if st := stateBody(t, restarted); st["xuid"] != "123" || st["gamertag"] != "Player" || st["signedIn"] != true {
+		t.Fatalf("stored sign-in: %v", st)
+	}
+	restarted.readOnly = true
+	if rec := get(t, restarted.readOnlyHandler(), "/api/auth/state", nil); strings.Contains(rec.Body.String(), "xuid") {
+		t.Fatalf("a read-only server names the account: %s", rec.Body)
+	}
+	h.ServeHTTP(httptest.NewRecorder(), authReq("POST", "/api/auth/logout"))
+	if st := stateBody(t, h); st["state"] != "signed_out" || st["xuid"] != nil {
+		t.Fatalf("signed out: %v", st)
+	}
+}
+
 // TestAuthLoginRefusedAndRestart — a token-endpoint refusal ends the session failed with
 // a short human error; a new POST starts a fresh flow.
 func TestAuthLoginRefusedAndRestart(t *testing.T) {

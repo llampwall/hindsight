@@ -74,12 +74,23 @@ func (s *authSession) stateLocked() map[string]any {
 		return out
 	}
 	if s.gamer != "" {
-		return map[string]any{"state": "signed_in", "gamertag": s.gamer}
+		return signedInState(s.gamer, s.xuid)
 	}
 	if s.err != "" {
 		return map[string]any{"state": "failed", "error": s.err}
 	}
 	return map[string]any{"state": "signed_out"}
+}
+
+// signedInState names the signed-in player. The xuid is what a stored match knows them by, so a
+// screen can keep something per player across a gamertag change; it is left out when the sign-in
+// has none.
+func signedInState(gamertag, xuid string) map[string]any {
+	out := map[string]any{"state": "signed_in", "gamertag": gamertag}
+	if xuid != "" {
+		out["xuid"] = xuid
+	}
+	return out
 }
 
 // runLoginRoute starts or joins the one login session. Already signed in answers 200 with
@@ -210,8 +221,8 @@ func (h serverHandlers) loginFailed(message string) {
 // authStateRoute answers GET /api/auth/state with the one shape for all cases. While a
 // login is in flight, or one has just finished in this process, it reports that session;
 // otherwise it reads the stored credentials (a sign-in from an earlier run, or from the
-// CLI). It keeps the legacy signedIn key (web and tests read it) alongside state and
-// gamertag.
+// CLI). It keeps the legacy signedIn key (web and tests read it) alongside state, gamertag
+// and xuid.
 func (h serverHandlers) authStateRoute(w http.ResponseWriter, r *http.Request) {
 	if h.readOnly {
 		// A shared server never exposes the owner's account, even if the data folder holds a
@@ -241,7 +252,9 @@ func storedAuthState(dir string) map[string]any {
 	if !ok {
 		return map[string]any{"state": "signed_out", "signedIn": false}
 	}
-	return map[string]any{"state": "signed_in", "gamertag": c.Gamertag, "signedIn": true}
+	st := signedInState(c.Gamertag, c.XUID)
+	st["signedIn"] = true
+	return st
 }
 
 // storedAuthCredentials reads the stored credentials; ok is false when none are valid (no

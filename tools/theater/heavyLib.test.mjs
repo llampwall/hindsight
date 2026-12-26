@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { appMemory, extendLock, giveLock, HEAVY_MOVES, holderIn, holderPhrase, inBoth, laneName, leftoversIn, LIMITS, limitsFor, mayForce, onRig, overLimits, readLock, stopScript, takeLock, testProblem, under } from './heavyLib.mjs'
+import { appMemory, extendLock, giveLock, HEAVY_MOVES, holderIn, holderPhrase, inBoth, laneName, leftoversIn, LIMITS, limitsFor, mayForce, onRig, overLimits, PLAIN_FREE_MEM_GB, readLock, stopScript, takeLock, testProblem, under, waitsStill } from './heavyLib.mjs'
 import { cmdLine, drawsNothing, parseRun, takeTwice } from './moves/heavyMove.mjs'
 import { findMove } from './registry.mjs'
 
@@ -16,8 +16,8 @@ const wv = (pid, ppid, start, more = {}) => ({ pid, ppid, start, name: 'msedgewe
 test('overLimits: each limit refuses with its number, and a calm PC passes', () => {
   assert.deepEqual(overLimits(calm), [])
   assert.match(overLimits({ ...calm, cpuPct: 94 })[0], /CPU 94% is over 50%/)
-  assert.match(overLimits({ ...calm, memFreeGB: 12 })[0], /12\.0 GB memory free is under 20 GB$/)
-  assert.match(overLimits({ ...calm, memFreeGB: 19.1, appMemGB: 10.1 })[0], /19\.1 GB memory free is under 20 GB, and the open app holds about 10\.1 GB$/)
+  assert.match(overLimits({ ...calm, memFreeGB: 12 })[0], /12\.0 GB memory free is under 16 GB$/)
+  assert.match(overLimits({ ...calm, memFreeGB: 15.1, appMemGB: 10.1 })[0], /15\.1 GB memory free is under 16 GB, and the open app holds about 10\.1 GB$/)
   assert.match(overLimits({ ...calm, videoFreeGB: 3 })[0], /3\.0 GB video memory free is under 8 GB/)
 })
 
@@ -25,6 +25,24 @@ test('the video memory of the app the job drives does not count; an unreadable c
   assert.deepEqual(overLimits({ ...calm, videoFreeGB: 3, appVideoGB: 7 }), [])
   assert.match(overLimits({ ...calm, videoFreeGB: null })[0], /did not answer/)
   assert.deepEqual(overLimits({ ...calm, videoFreeGB: null, videoTotalGB: null }), [])
+})
+
+test('a job that draws nothing has a lower memory floor, never one above the PC\'s own', () => {
+  assert.deepEqual(overLimits({ ...calm, memFreeGB: 13 }, undefined, { gpu: false }), [])
+  assert.match(overLimits({ ...calm, memFreeGB: 13 })[0], /under 16 GB/)
+  assert.match(overLimits({ ...calm, memFreeGB: PLAIN_FREE_MEM_GB - 1 }, undefined, { gpu: false })[0], /11\.0 GB memory free is under 12 GB/)
+  assert.deepEqual(overLimits({ ...calm, memFreeGB: 6, memTotalGB: 16 }, undefined, { gpu: false }), [])
+})
+
+test('waitsStill: a waiting job asks for the full read only when the lock looks free and CPU and memory pass', () => {
+  const seen = { cpuPct: 10, memFreeGB: 40, memTotalGB: 64 }, gone = { isAlive: () => false }, there = { isAlive: (pid) => pid === 8 }
+  assert.equal(waitsStill(seen, null, gone), false)
+  assert.equal(waitsStill({ ...seen, cpuPct: 60 }, null, gone), true)
+  assert.equal(waitsStill({ ...seen, memFreeGB: 15 }, null, gone), true)
+  assert.equal(waitsStill({ ...seen, memFreeGB: 15 }, null, { ...gone, gpu: false }), false)
+  assert.equal(waitsStill(seen, { token: 't', pid: 7 }, gone), false)
+  assert.equal(waitsStill(seen, { token: 't', pid: 7, job: { pid: 8 } }, there), true)
+  assert.equal(waitsStill(seen, { token: 't', pid: 8, until: new Date(5000).toISOString() }, { ...there, now: 6000 }), false)
 })
 
 test('appMemory: every open copy of the app with its processes, and nothing else', () => {

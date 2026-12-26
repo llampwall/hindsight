@@ -349,6 +349,8 @@ export type AuthStateValue = 'signed_out' | 'pending' | 'signed_in' | 'failed'
 export interface AuthStateBody {
   state: AuthStateValue
   gamertag?: string
+  /** The signed-in player's id, which a new gamertag does not change. */
+  xuid?: string
   verificationUri?: string
   userCode?: string
   expiresAt?: string

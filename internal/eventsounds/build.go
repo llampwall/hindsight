@@ -538,7 +538,8 @@ var Sounds = []Sound{
 	// snd! 6f4f4830 (sbnk 1db55179, max radius 20): its SFX event 72a3551e plays random 067a36d3,
 	// 4 takes 1.62-1.92 s, longer than the fuse: the viewer cuts it at the detonation. The Frag,
 	// Dynamo and Spike projs (and their parents) name no "detonation started" effect. The proj's
-	// attached lsnd f6b7cc8d (the in-flight loop, 4.8-8.1 s takes) is not extracted.
+	// attached lsnd f6b7cc8d (the in-flight loop, 4.8-8.1 s takes) is extracted with every other
+	// projectile's flight loops by footstepsounds (projloops.go, ProjectileLoops "grenade_1").
 	//
 	// fuse_plasma_player (ManifestVersion 26): the same snd!'s "SFX Player Event Name" ca6df955
 	// (same bank tag 1db55179) plays random 0640df1c, 4 other takes 1.56-1.74 s; `libtool sound

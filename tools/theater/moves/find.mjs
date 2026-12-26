@@ -227,7 +227,7 @@ export default [
   {
     name: 'events',
     args: '<matchId> [k=v ...]',
-    does: 'lists the match ledger\'s events (kind=, type=, player=, fromMs=, toMs=) with ids, doc seconds, actors and positions; kinds include jump, spawn, reload (typed by the weapon in hand) and stance (spans typed crouch, slide, sprint, clamber, jumpDerived, with facts.endMs) and round (type end at each round break, facts.round the round that ended; type match at the match end) and hand (spans of one weapon in hand per life, typed by the weapon key, with facts.endMs and facts.inferred where the shot rule names it; built only when kind=hand is asked), shot types are weapons; a never-opened copied match is decoded on the first ask',
+    does: 'lists the match ledger\'s events (kind=, type=, player=, fromMs=, toMs=) with ids, doc seconds, actors and positions; kinds include jump, spawn, reload (typed by the weapon in hand) and stance (spans typed crouch, slide, sprint, clamber, jumpDerived, with facts.endMs) and round (type end at each round break, facts.round the round that ended; type match at the match end) and hand (spans of one weapon in hand per life, typed by the weapon key, with facts.endMs and facts.inferred where the shot rule names it; built only when kind=hand is asked), shot types are weapons, and a shot\'s time is its own (step ms + facts.offsetMs, with its step named); a never-opened copied match is decoded on the first ask',
     verdict: 'reads the server\'s ledger: exit 0 with the count (and the askable types on none), 2 not_decoded or not a copied match, 5 no server',
     detail: [
       '  node tools/theater.mjs events <matchId> [k=v ...]   the match ledger: kind=, type=, player=, fromMs=, toMs=  (kind=jump, kind=spawn,',
@@ -236,7 +236,9 @@ export default [
       '                                                      a span (facts.endMs: stance, zoom, hand, spawn) prints',
       '                                                      "<start> s - <end> s (<length> s)"; a kill prints its',
       '                                                      weapon, label and headshot when the ledger carries them;',
-      '                                                      a copied match never opened is decoded first',
+      '                                                      a shot prints its own time (the step ms + facts.offsetMs,',
+      '                                                      to the ms, the time the page fires it) and its film step',
+      '                                                      as "step <s>"; a copied match never opened is decoded first',
     ],
     drill: { needs: 'match', run: async (ctx) => {
       const r = await ctx.tool(['events', drillMatch(ctx), 'kind=spawn'], { timeoutMs: LEDGER_TIMEOUT_MS })

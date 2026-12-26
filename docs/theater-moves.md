@@ -12,7 +12,7 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
 | `find` | `<filters...>` | one query across every copied match: map=, mode=, arena\|btb, weapon=, medal=, kind=, player= (comma lists, any case); each match with what matched | one server query (GET /api/find): exit 0 with every hit and what matched, 3 "none", 1 a bad filter, 4 the app is busy (no answer in 30 s), 5 no server | app |
 | `roster` | `<matchId> [--wait <s>]` | a match's players: team, gamertag, the weapons of their kills and their alive spans (doc seconds); slot `who` lists the running apps instead | reads the find summary (id=) and the ledger's kill and spawn events: exit 2 when the match is not copied or cannot be decoded, 7 when the summary has no players or no one has an alive span; a busy app (reading films, or a match just opened) is waited on up to --wait seconds (default 90) for the summary, and as long for the match list a short id is looked up in, with a line every 5 s naming the request, then exit 4 naming the request and the limit (exit 2 for the id lookup) | match |
 | `alive` | `<matchId> <t>` | who is alive at doc time t (seconds) and where; onScreen from the page when an app has that match open | ledger spawn spans and the document's tracks: exit 2 not copied or not decoded, 3 no one alive at t, 4 the app is busy (no ledger or document answer in time); prints whether onScreen was read from the page or not | match |
-| `events` | `<matchId> [k=v ...]` | lists the match ledger's events (kind=, type=, player=, fromMs=, toMs=) with ids, doc seconds, actors and positions; kinds include jump, spawn, reload (typed by the weapon in hand) and stance (spans typed crouch, slide, sprint, clamber, jumpDerived, with facts.endMs) and round (type end at each round break, facts.round the round that ended; type match at the match end) and hand (spans of one weapon in hand per life, typed by the weapon key, with facts.endMs and facts.inferred where the shot rule names it; built only when kind=hand is asked), shot types are weapons; a never-opened copied match is decoded on the first ask | reads the server's ledger: exit 0 with the count (and the askable types on none), 2 not_decoded or not a copied match, 5 no server | match |
+| `events` | `<matchId> [k=v ...]` | lists the match ledger's events (kind=, type=, player=, fromMs=, toMs=) with ids, doc seconds, actors and positions; kinds include jump, spawn, reload (typed by the weapon in hand) and stance (spans typed crouch, slide, sprint, clamber, jumpDerived, with facts.endMs) and round (type end at each round break, facts.round the round that ended; type match at the match end) and hand (spans of one weapon in hand per life, typed by the weapon key, with facts.endMs and facts.inferred where the shot rule names it; built only when kind=hand is asked), shot types are weapons, and a shot's time is its own (step ms + facts.offsetMs, with its step named); a never-opened copied match is decoded on the first ask | reads the server's ledger: exit 0 with the count (and the askable types on none), 2 not_decoded or not a copied match, 5 no server | match |
 | `moment` | `<matchId> <player> hip\|scoped [--weapon <key or name>] [--near <s>]` | a provably hip (clear of every scope-in by 1 s, of sprint/slide/clamber by 0.3 s, 1 s before death; --weapon: held, not inferred) or provably scoped (at the span's max level, held weapon) first-person moment of one player, from the ledger | rules over the ledger's spawn, zoom, stance and hand spans, every candidate a film frame: exit 0 with the time, frame and the spans it ruled on; 3 no moment (the rule that removed the last candidate and what each removed); 1 bad arguments or an unknown player; 2 not decoded; 5 no server | match |
 | `decode` | `<matchId>` | the match document's decode state (revision against the decoder's); a document behind it, or none, is decoded now through a ledger ask, with progress at least every 5 s and the time it took | reads GET /api/matches/<id>/decode before and after: exit 0 only when the document is current at the end, 2 when the decode failed or there is no film, 4 when the ledger ask outlasts 300 s (with what it last saw) or the app is busy, 5 no server | app |
 | `event` | `<matchId> <eventId>` | the event finder's own step: the 3D view, a 2 s lead seek, paused, the orbit camera riding the event's object | no proof yet | NO CASE |
@@ -157,7 +157,9 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
                                                       a span (facts.endMs: stance, zoom, hand, spawn) prints
                                                       "<start> s - <end> s (<length> s)"; a kill prints its
                                                       weapon, label and headshot when the ledger carries them;
-                                                      a copied match never opened is decoded first
+                                                      a shot prints its own time (the step ms + facts.offsetMs,
+                                                      to the ms, the time the page fires it) and its film step
+                                                      as "step <s>"; a copied match never opened is decoded first
 ```
 
 ### moment
@@ -199,12 +201,12 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
                                                       (a map callout's area, inner 75%; look --places lists
                                                       them), capture:<n|role[#n]> (objective zone or marker n,
                                                       served order), or two of them joined by + (a two-shot). --at takes a ledger id too (its
-                                                      ms). --lens sets the free camera's field (mm on a full
+                                                      own time: a shot's is its step ms + offsetMs). --lens sets the free camera's field (mm on a full
                                                       frame, or degrees), read back, restored after the look;
                                                       a comma ladder (35mm,45mm,60mm) tries every pose at each
                                                       lens in order, sets the chosen one and names it.
                                                       Seeks there paused (a ledger event, its shooter or an --at
-                                                      id: the first whole film frame at or past ms + offsetMs,
+                                                      id: the first whole film frame at or past its own time,
                                                       printed as an at: line), picks the first pose
                                                       with a clear sight, a floor below and no near cover,
                                                       prints the verdict and the guarantees; exit 7 when off
@@ -733,8 +735,9 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
                                                       taken again by the session that holds it, it ends
                                                       that long from now instead, never earlier
   node tools/theater.mjs heavy give                   gives back the one this session took
-      Limits: CPU at most 50%, at least 20 GB memory and 8 GB video memory free (the app a move
-      drives does not count against the video memory; a smaller PC gets smaller ones).
+      Limits: CPU at most 50%, at least 16 GB memory and 8 GB video memory free (the app a move
+      drives does not count against the video memory; 12 GB memory are enough for a job that draws
+      nothing; a smaller PC gets smaller ones).
       These moves take it themselves: install, launch, open, reload-with, readycheck, compare, clip, record, autoexport, check, lab, defaults on, an eval that
       loads the page, tools/open-match.mjs, and every other move whose help says heavy.
       An eval that only goes to a page with no match on it takes no lock and has no floor: location.hash =

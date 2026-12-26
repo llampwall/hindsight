@@ -169,6 +169,33 @@ func TestRemoveStaleTakesKeepsHitTakes(t *testing.T) {
 	}
 }
 
+// The friendly hit and shield break takes (version 5) are kept by a rebuild too: before version
+// 13 they were deleted right after being written, and the viewer asked for files that were gone.
+func TestRemoveStaleTakesKeepsFriendlyHitAndShieldBreakTakes(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range []string{"reload_00000001.ogg", "reload_00000002.ogg", "reload_00000003.ogg"} {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := &Manifest{Version: ManifestVersion, Hits: map[string]Hits{"2b1824d5": {
+		FriendlyHit: []HitTake{{Take: Take{File: "reload_00000001.ogg"}, DelayMs: 50}},
+		ShieldBreak: []HitTake{{Take: Take{File: "reload_00000002.ogg"}, DelayMs: 160}},
+	}}}
+	removed, err := removeStaleTakes(dir, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if removed != 1 {
+		t.Errorf("removed %d takes, want 1", removed)
+	}
+	for _, f := range []string{"reload_00000001.ogg", "reload_00000002.ogg"} {
+		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
+			t.Errorf("take %s was removed: %v", f, err)
+		}
+	}
+}
+
 func TestRemoveStaleTakesKeepsZoomTakes(t *testing.T) {
 	dir := t.TempDir()
 	for _, f := range []string{"reload_00000001.ogg", "reload_00000002.ogg", "reload_00000003.ogg", "reload_00000004.ogg"} {

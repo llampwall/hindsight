@@ -63,12 +63,17 @@ func RangGrenadeItem(id uint32) (int, bool) {
 }
 
 // projectilesDeGrenade rend le projectile de chaque type de grenade, par rang.
-func (a *Arsenal) projectilesDeGrenade() ([]uint32, error) {
-	ids := a.geo.EntreesDuGroupe(GroupeReglagesGrenades)
+func (a *Arsenal) projectilesDeGrenade() ([]uint32, error) { return GrenadeProjectiles(a.geo) }
+
+// GrenadeProjectiles is Arsenal.ProjectilesDeGrenade read from a geometry module index alone.
+// LOCAL-CHANGE (infinite-theater-3d, projectile-loops): the sound extraction has the index, not an
+// Arsenal (the grenades' flight loops, internal/footstepsounds/projloops.go).
+func GrenadeProjectiles(geo *ModuleIndex) ([]uint32, error) {
+	ids := geo.EntreesDuGroupe(GroupeReglagesGrenades)
 	if len(ids) != 1 {
 		return nil, fmt.Errorf("%w: %d %q tags", ErrSansModele, len(ids), GroupeReglagesGrenades)
 	}
-	raw, err := a.geo.Extract(ids[0])
+	raw, err := geo.Extract(ids[0])
 	if err != nil {
 		return nil, fmt.Errorf("grenade settings: %w", err)
 	}

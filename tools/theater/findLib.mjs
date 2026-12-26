@@ -3,6 +3,8 @@
 // the lines of a /api/find answer, the roster from a find summary and a ledger, and who is alive
 // at an instant. No page, no server: find.test.mjs checks it.
 
+import { eventOwnMs } from '../lookLib.mjs'
+
 export const FIND_KEYS = ['map', 'mode', 'arena', 'weapon', 'medal', 'kind', 'player', 'limit', 'id']
 
 /**
@@ -119,6 +121,8 @@ export function rosterLines(rows) {
  * One `events` line for a ledger event: doc seconds, then the end and length of a span (any event
  * with facts.endMs: stance, zoom, hand, spawn), kind and type, the weapon when the event carries one
  * apart from its type (a kill's `weapon`, its facts.weapon_label and headshot), who, where and the id.
+ * A shot with facts.offsetMs prints its own time (`eventOwnMs`: the step's ms plus the offset, to the
+ * ms) and names the step it falls in as `step <s>`; every other line is the event's `ms`.
  */
 export function eventLine(e) {
   const who = [e.actor?.gamertag, e.target?.gamertag].filter(Boolean).join(' > ')
@@ -131,8 +135,12 @@ export function eventLine(e) {
   const label = e.facts?.weapon_label
   if (label && label !== e.weapon) bits.push(`"${label}"`)
   if (e.kind === 'kill' && e.facts?.headshot === true) bits.push('headshot')
+  const own = eventOwnMs(e)
+  const stepped = e.kind === 'shot' && typeof e.facts?.offsetMs === 'number'
+  if (stepped) bits.push(`step ${(e.ms / 1000).toFixed(3)}`)
   const what = bits.length ? ` ${bits.join(' ')}` : ''
-  return `${(e.ms / 1000).toFixed(2).padStart(8)} s${span}  ${e.kind}${what}  ${who}${pos}  [${e.id}]`
+  const at = stepped ? (own / 1000).toFixed(3) : (e.ms / 1000).toFixed(2)
+  return `${at.padStart(8)} s${span}  ${e.kind}${what}  ${who}${pos}  [${e.id}]`
 }
 
 /** The spawn events whose life covers <ms> (doc ms). */

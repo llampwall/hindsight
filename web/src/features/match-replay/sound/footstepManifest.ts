@@ -14,6 +14,7 @@
  */
 
 import type { ChainPositioning } from './panLaw'
+import type { ProjectileLoopEntry } from './projectileLoops'
 import { falloffFrom, type RawFalloff, type SoundFalloff } from './soundSpatial'
 
 /** The surfaces the extraction knows. */
@@ -200,6 +201,8 @@ export interface FootstepManifest {
    * this speed. Absent when the projectile's speed is not readable.
    */
   flybySpeeds?: Readonly<Record<string, number>>
+  /** The looping sounds each weapon's or grenade type's projectile attaches for its flight (version 31, `projectileLoops.ts`). */
+  projectileLoops?: Record<string, ProjectileLoopEntry[]>
   /** The whole multiplayer theme the intro plays the rise of, ringing out on its own (version 5, `introSound.ts`). */
   intro?: FootstepTake
   /** The distance falloffs the takes name, by attenuation id (version 3). */

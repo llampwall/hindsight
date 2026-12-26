@@ -88,6 +88,8 @@ func buildAnnouncer(ctx context.Context, root *store.Root, gameRoot string) (mes
 	if _, err := buildAudioMix(ctx, gameRoot, root.Dir()); err != nil {
 		return meshjobs.BuildResult{}, err
 	}
+	// Every extraction above has written its files and removed its stale takes: the folder is final.
+	logSoundSetCheck(ctx, soundsBuildDir(root.Dir()))
 	return meshjobs.BuildResult{Bytes: res.Bytes + reloads.Bytes + footsteps.Bytes + ui.Bytes + beds.Bytes + events.Bytes + voice.Bytes + vehicles.Bytes, Triangles: 0}, nil
 }
 
