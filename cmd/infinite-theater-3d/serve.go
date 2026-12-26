@@ -230,7 +230,7 @@ func runServe(args []string) error {
 	defer stop()
 	// The Match storage restart closes a server without a window this way (serve_matchstore.go).
 	appQuit = stop
-	startAwaySpeed(ctx)
+	go keepSpeedWhileAway(ctx)
 
 	// A pending device-code login dies with the server (its wait fires, the session ends
 	// failed; no goroutine is left polling Microsoft).
