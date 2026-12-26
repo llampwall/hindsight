@@ -12,7 +12,8 @@ const FILE = /[\\/]three[\\/]build[\\/]three\.module\.js$/
 const ANCHOR = '\t\tinitGLContext();\n\n\t\t// xr\n'
 const PATCH = `\t\tinitGLContext();
 
-\t\t// it3d (web/threeInternals.ts): what our own draw path reads.
+\t\t// it3d (web/threeInternals.ts): what our own draw path reads, and its own way through a scene's list.
+\t\tlet it3dItems = null;
 \t\tthis.__it3dInternals = {
 \t\t\tget renderState() { return currentRenderState; },
 \t\t\tget textures() { return textures; },
@@ -22,6 +23,7 @@ const PATCH = `\t\tinitGLContext();
 \t\t\tget clippingEnabled() { return _clippingEnabled; },
 \t\t\tget envMaps() { return cubeuvmaps; },
 \t\t\tget cubeMaps() { return cubemaps; },
+\t\t\tset items( value ) { it3dItems = value; },
 \t\t\tforget() { _currentMaterialId = - 1; _currentCamera = null; },
 \t\t\tunwind() { const left = renderStateStack.length; renderStateStack.length = 0; renderListStack.length = 0; currentRenderState = null; currentRenderList = null; return left; },
 \t\t};
@@ -44,7 +46,7 @@ const lines = (l: string[]) => l.map((s) => `\t\t${s}\n`).join('')
 const FIELDS: [anchor: string, patch: string][] = [
   ['\t\tthis.animations = [];\n\n\t\tthis.userData = {};\n', lines([
     ...empty('_listeners', 'customDepthMaterial', 'customDistanceMaterial'), ...itself('onBeforeRender', 'onAfterRender', 'onBeforeShadow', 'onAfterShadow', 'raycast'),
-    ...symbols('it3dWalkReached', 'it3dRigRefreshed', 'it3dBareBone', 'afterAoMoved', 'flatDraws'),
+    ...symbols('it3dWalkReached', 'it3dRigRefreshed', 'it3dBareBone', 'afterAoMoved', 'flatDraws'), ...from({ it3dItem: 'null' }),
   ])],
   ['\t\tthis.bindMatrixInverse = new Matrix4();\n', lines(empty('skeleton'))],
   ['\t\tthis.drawRange = { start: 0, count: Infinity };\n\n\t\tthis.userData = {};\n', lines([...empty('_listeners', 'boundsTree', '_maxInstanceCount'), ...from({ it3dHome: 'null', it3dClean: '- 1', it3dSeen: '0' }), ...symbols('flatDrawGeometry')])],
@@ -501,6 +503,8 @@ const LISTS: [from: string, to: string][] = [
 			it3dGiven = null;
 			const draws = scene.it3dVisible === false ? it3dNone : given !== null ? given : it3dDrawsOf( scene );
 			if ( draws === null ) projectObject( scene, camera, 0, sortObjects, false );
+			// A render inside another one stays three's: the items of the one around it are still being drawn.
+			else if ( it3dItems !== null && it3dMode < 2 && sortObjects === true && renderListStack.length === 1 ) it3dItems.project( draws, camera, currentRenderList, _frustum, _projScreenMatrix, objects.update, projectObject, it3dMode === 1 );
 			else for ( let i = 0, l = draws.length; i < l; i ++ ) projectObject( draws[ i ], camera, 0, sortObjects, true );
 
 		}
@@ -520,6 +524,8 @@ const SWAPS: [from: string, to: string][] = [
   ['_mesh$1.raycast( raycaster', 'Mesh.prototype.raycast.call( _mesh$1, raycaster'],
   ['_mesh.raycast( raycaster', 'Mesh.prototype.raycast.call( _mesh, raycaster'],
   ['delete geometry._maxInstanceCount;', 'geometry._maxInstanceCount = undefined;'],
+  // A list's draws go through our own loop, unless a material stands in for all of them.
+  ['\t\t\tconst overrideMaterial = scene.isScene === true ? scene.overrideMaterial : null;\n\n\t\t\tfor ( let i = 0, l = renderList.length; i < l; i ++ ) {\n', '\t\t\tconst overrideMaterial = scene.isScene === true ? scene.overrideMaterial : null;\n\n\t\t\tif ( it3dItems !== null && overrideMaterial === null && it3dMode < 2 && it3dItems.draw( renderList, scene, camera, renderObject ) === true ) return;\n\n\t\t\tfor ( let i = 0, l = renderList.length; i < l; i ++ ) {\n'],
   // Our opaque sort takes one note per item before it compares (opaqueSort3d.ts).
   ['\t\t\t\trenderOrder: object.renderOrder,\n\t\t\t\tz: z,\n\t\t\t\tgroup: group\n\t\t\t};\n', '\t\t\t\trenderOrder: object.renderOrder,\n\t\t\t\tz: z,\n\t\t\t\tgroup: group,\n\t\t\t\tit3dProgram: 0,\n\t\t\t\tit3dMerged: undefined,\n\t\t\t\tit3dMaterial: 0\n\t\t\t};\n'],
   ['\t\tif ( opaque.length > 1 ) opaque.sort( customOpaqueSort || painterSortStable );\n', '\t\tif ( opaque.length > 1 && customOpaqueSort && customOpaqueSort.noteKeys !== undefined ) customOpaqueSort.noteKeys( opaque );\n\t\tif ( opaque.length > 1 ) opaque.sort( customOpaqueSort || painterSortStable );\n'],

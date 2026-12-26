@@ -124,6 +124,29 @@ export function makeCases(renderer: THREE.WebGLRenderer): Cases {
     if (frame % 3 !== 0) at.addUpdateRange((frame % 24) * 3, 3)
     at.needsUpdate = true
   }
+  // A crowd that wanders in and out of the view, sorted by depth: some stand still, turn their faces over, sit on another layer or are hidden for a while,
+  // wear another material; one has a ball of its own that grows, one places itself in its own hook, one draws the whole crowd again from elsewhere.
+  const crowd = new THREE.Scene(), skins = [plain, pair[0], new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.4 }), worn[0], pair[4]]
+  const crew = Array.from({ length: 48 }, (_, i) => new THREE.Mesh(i % 3 === 0 ? box() : meshes[0].geometry, skins[i % 5]))
+  crowd.add(new THREE.HemisphereLight(0xffffff, 0x222222, 1), ...crew)
+  crew[7].onBeforeRender = (_r, _s, c) => { crew[7].matrixWorld.setPosition(c.position.x + 2, 1, c.position.z - 9) }
+  let again = false
+  crew[13].onBeforeRender = (r) => {
+    if (again) return
+    again = true
+    const was = r.getRenderTarget(); r.setRenderTarget(target); r.render(crowd, ortho); r.setRenderTarget(was)
+    again = false
+  }
+  const wander = (frame: number) => crew.forEach((m, i) => {
+    if (i % 5 === 1) return
+    m.position.set(Math.sin(i * 7 + frame * 0.31) * 34, Math.cos(i * 3 + frame * 0.17) * 26, Math.sin(i + frame * 0.05) * 60)
+    m.scale.x = i % 6 === 5 && frame % 8 < 4 ? -1.5 : 1
+    m.layers.mask = (i + frame) % 11 === 0 ? 2 : 1
+    m.visible = (i * 3 + frame) % 13 !== 0
+    if (i % 9 === 4) m.material = skins[(i + (frame >> 3)) % 5]
+    if (i === 24) (m as unknown as { boundingSphere: THREE.Sphere }).boundingSphere = new THREE.Sphere(new THREE.Vector3(frame % 5, 0, 0), 1 + (frame % 7))
+    m.frustumCulled = i !== 30
+  })
   for (const m of order) { m.castShadow = order.indexOf(m) % 2 === 0; m.receiveShadow = order.indexOf(m) % 3 === 0 }
   const spare = tex(), extra = new THREE.PointLight(0xff0000, 1)
   const changes: (() => void)[] = [
@@ -153,6 +176,7 @@ export function makeCases(renderer: THREE.WebGLRenderer): Cases {
       // The screen has its own color space, so its own programs: most frames stay on targets, as the app's do.
       r.setRenderTarget(frame % 8 === 7 ? null : main); r.render(scene, camera)
       r.setRenderTarget(main); r.render(scene, ortho); if (frame % 3 !== 1) r.render(other, camera)
+      wander(frame); r.render(crowd, camera); if (frame % 2 === 0) r.render(crowd, camera)
       r.setRenderTarget(null)
     },
   }

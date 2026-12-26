@@ -30,6 +30,7 @@
  */
 import * as THREE from 'three'
 
+import { DrawItem, projectItems, type ListItem } from './drawItems3d'
 import { namePieces, pieceStream } from './pieceStream3d'
 
 export interface FlatDrawStats {
@@ -52,6 +53,7 @@ declare global {
   interface Window { __it3dFlatDraw?: FlatDrawStats }
 }
 
+type DrawOne = (object: THREE.Object3D, scene: THREE.Scene, camera: THREE.Camera, geometry: THREE.BufferGeometry, material: THREE.Material, group: ListItem['group']) => void
 interface UniformBox { value: unknown; needsUpdate?: boolean }
 type Boxes = Record<string, UniformBox>
 interface Entry { id: string | number; type?: number; size?: number; addr?: WebGLUniformLocation; cache?: unknown[]; seq?: Entry[]; setValue(gl: WebGL2RenderingContext, v: unknown, t?: unknown): void }
@@ -71,6 +73,8 @@ interface Internals {
   readonly clippingEnabled: boolean
   readonly envMaps: { get(t: unknown): unknown }
   readonly cubeMaps: { get(t: unknown): unknown }
+  /** Our own way through a scene's list and through a draw list (`drawItems3d`); null: three's. */
+  items: { project: typeof projectItems; draw(list: readonly ListItem[], scene: THREE.Scene, camera: THREE.Camera, one: DrawOne): boolean } | null
   /** Three's current material and camera: unknown, so its next draw sends everything. */
   forget(): void
   /** Empties the stacks of renders begun and not finished; how many there were. */
@@ -182,6 +186,8 @@ class ProgState {
   readonly locMv: WebGLUniformLocation | null
   readonly locMm: WebGLUniformLocation | null
   readonly locMn: WebGLUniformLocation | null
+  /** The epoch in which it last took the three matrices of a thing whose own world matrix changes nothing: one set for all of those. */
+  unmoved = -1
   /** The slots a draw asks for by name, found once: most draws ask for all of them. */
   readonly projection: Slot | undefined
   readonly view: Slot | undefined
@@ -251,7 +257,7 @@ class ProgState {
 
   /** forget: the flat memory of the program's values is stale (three drew with it). */
   forget(): void {
-    this.held.fill(NaN); this.mv.fill(NaN); this.mm.fill(NaN); this.mn.fill(NaN); this.epoch = this.look = this.seen = this.fog = -1
+    this.held.fill(NaN); this.mv.fill(NaN); this.mm.fill(NaN); this.mn.fill(NaN); this.epoch = this.look = this.seen = this.fog = this.unmoved = -1
     this.clipFrom = null
     for (const l of this.lamps) l.sent = -1
   }
@@ -330,8 +336,12 @@ class MatState {
   }
 }
 
+/** What an object is, for the fields a draw reads of it: asked once, for a class never changes. */
+const PLAIN = 0, INSTANCED = 1, BATCHED = 2, SKINNED = 3
+
 /** One draw three made once: everything about the object and its geometry that decided it. */
 interface Rec {
+  kind: number
   material: THREE.Material
   group: unknown
   mat: MatState
@@ -445,6 +455,7 @@ const F32M4 = new Float32Array(16)
 const _pos = new THREE.Vector3()
 const _plane = new THREE.Plane()
 const _viewNormal = new THREE.Matrix3()
+const UNMOVED = new THREE.Matrix4()
 
 /**
  * dropUnfinished: called at the start of a picture, when no render is under way. Three puts its render state
@@ -814,6 +825,19 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
     }
   }
 
+  /** Three's two matrices of a draw: what `renderObject` works out for each before it. */
+  const seenFrom = (camera: THREE.Camera, o: THREE.Object3D): void => {
+    o.modelViewMatrix.multiplyMatrices(camera.matrixWorldInverse, o.matrixWorld)
+    o.normalMatrix.getNormalMatrix(o.modelViewMatrix)
+  }
+  /** The view's own two: those of every object that stands where it was made. */
+  let viewEpoch = -1
+  const viewNormal = new THREE.Matrix3()
+  /** The material the context's state was set for last, with its version and the side it turned; null once anything else may have touched it. */
+  let stateOf: THREE.Material | null = null
+  let stateVersion = 0
+  let stateTurned = false
+
   const matrix = (loc: WebGLUniformLocation | null, held: Float32Array, m: THREE.Matrix4 | THREE.Matrix3, n: number): void => {
     if (loc === null) return
     const e = m.elements
@@ -853,11 +877,20 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
     internals.materials.refreshFogUniforms(fogBoxes, fog)
   }
 
-  const take = (camera: THREE.Camera, scene: THREE.Scene | null, geometry: THREE.BufferGeometry, material: THREE.Material, object: THREE.Object3D, group: { start: number; count: number } | null): string | null => {
+  /** recordOf: the object's record for this material and range. */
+  const recordOf = (object: THREE.Object3D, material: THREE.Material, group: ListItem['group']): Rec | null => {
     const recs = (object as Marked)[RECS]
-    if (recs === undefined) return 'new'
-    let rec: Rec | null = null
-    for (let i = 0; i < recs.length; i++) if (recs[i].material === material && recs[i].group === group) { rec = recs[i]; break }
+    if (recs !== undefined) for (let i = 0; i < recs.length; i++) if (recs[i].material === material && recs[i].group === group) return recs[i]
+    return null
+  }
+
+  /** take: the draw by our own path, or why it is three's. `item`: the object's kept entry when the draw comes from a list of those; `hooked`: a render hook ran just before that may have changed a shared value or bound something. */
+  const take = (camera: THREE.Camera, scene: THREE.Scene | null, geometry: THREE.BufferGeometry, material: THREE.Material, object: THREE.Object3D, group: ListItem['group'], item: DrawItem | null, hooked: boolean): string | null => {
+    let rec = item === null ? null : item.rec as Rec | null
+    if (rec === null || rec.material !== material) {
+      rec = recordOf(object, material, group)
+      if (item !== null) item.rec = rec
+    }
     if (rec === null || rec.session !== session) return 'new'
     const ms = rec.mat
     const p = ms.prog
@@ -868,10 +901,10 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
     // The one refusal a record can grow into without a new version: a debug view's lines.
     if ((material as THREE.MeshStandardMaterial).wireframe === true) return 'wireframe'
     if (rec.geometry !== geometry || rec.index !== geometry.index || rec.attributes !== geometry.attributes || rec.gen !== rec.geo.n) return 'geometry'
-    const inst = object as THREE.InstancedMesh
-    if (inst.isInstancedMesh === true && (inst.instanceMatrix !== rec.instances || inst.instanceColor !== rec.colors || vaoOf.get(rec.vao!) !== rec.instances)) return 'instances'
+    const inst = object as THREE.InstancedMesh, kind = rec.kind
+    if (kind === INSTANCED && (inst.instanceMatrix !== rec.instances || inst.instanceColor !== rec.colors || vaoOf.get(rec.vao!) !== rec.instances)) return 'instances'
     const batch = object as unknown as { isBatchedMesh?: boolean; _multiDrawInstances: Int32Array | null; _multiDrawStarts: Int32Array; _multiDrawCounts: Int32Array; _multiDrawCount: number; _matricesTexture: THREE.Texture; _indirectTexture: THREE.Texture; _colorsTexture: THREE.Texture | null }
-    if (batch.isBatchedMesh === true && (batch._multiDrawInstances !== null || multi === null || batch._colorsTexture !== rec.colors)) return 'batch'
+    if (kind === BATCHED && (batch._multiDrawInstances !== null || multi === null || batch._colorsTexture !== rec.colors)) return 'batch'
     if (ms.epoch !== epoch) { ms.epoch = epoch; ms.why = materialRefusal(ms, scene) }
     if (ms.why !== null) return ms.why
     // The range, by three's rule.
@@ -879,7 +912,7 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
     const { start, count } = span
 
     // A render hook ran just before this draw: it may have bound textures or drawn.
-    if (after || seenTouches !== touches || !quiet(object.onBeforeRender) || !quiet(material.onBeforeRender)) { forgetUnits(); look++; seenTouches = touches }
+    if (after || hooked || seenTouches !== touches) { forgetUnits(); look++; seenTouches = touches }
     after = object.onAfterRender !== plainAfter && (object.onAfterRender as { [PURE]?: true })[PURE] !== true
     // The planes this draw is cut by, by three's rule: a shadow (drawn with no scene) only by its material's leave.
     const planes = internals.clippingEnabled && renderer.localClippingEnabled && (scene !== null || material.clipShadows) ? material.clippingPlanes : null
@@ -897,7 +930,7 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
       if (p.ortho !== undefined) send(p.ortho, held, (camera as THREE.OrthographicCamera).isOrthographicCamera === true)
     }
     const skinned = object as THREE.SkinnedMesh
-    if (skinned.isSkinnedMesh === true) {
+    if (kind === SKINNED) {
       if (p.bindMat !== undefined) send(p.bindMat, held, skinned.bindMatrix)
       if (p.bindInv !== undefined) send(p.bindInv, held, skinned.bindMatrixInverse)
       if (skinned.skeleton) {
@@ -905,7 +938,7 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
         if (p.bones !== undefined) send(p.bones, held, skinned.skeleton.boneTexture)
       }
     }
-    if (batch.isBatchedMesh === true) {
+    if (kind === BATCHED) {
       if (p.batchMats !== undefined) send(p.batchMats, held, batch._matricesTexture)
       if (p.batchIds !== undefined) send(p.batchIds, held, batch._indirectTexture)
       if (batch._colorsTexture !== null && p.batchColors !== undefined) send(p.batchColors, held, batch._colorsTexture)
@@ -952,15 +985,36 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
       }
       if (again) (material as THREE.ShaderMaterial).uniformsNeedUpdate = false
     }
-    matrix(p.locMv, p.mv, object.modelViewMatrix, 16)
-    matrix(p.locMn, p.mn, object.normalMatrix, 9)
-    matrix(p.locMm, p.mm, object.matrixWorld, 16)
-    state.setMaterial(material, object.matrixWorld.determinant() < 0)
+    let turned = false
+    if (item !== null && item.unmoved) {
+      if (p.unmoved !== epoch) {
+        p.unmoved = epoch
+        if (viewEpoch !== epoch) { viewEpoch = epoch; viewNormal.getNormalMatrix(camera.matrixWorldInverse) }
+        matrix(p.locMv, p.mv, camera.matrixWorldInverse, 16)
+        matrix(p.locMn, p.mn, viewNormal, 9)
+        matrix(p.locMm, p.mm, UNMOVED, 16)
+      }
+    } else {
+      p.unmoved = -1
+      if (item === null) turned = object.matrixWorld.determinant() < 0
+      else {
+        if (item.turned < 0) item.turned = object.matrixWorld.determinant() < 0 ? 1 : 0
+        turned = item.turned === 1
+        if (p.locMv !== null || p.locMn !== null) seenFrom(camera, object)
+      }
+      matrix(p.locMv, p.mv, object.modelViewMatrix, 16)
+      matrix(p.locMn, p.mn, object.normalMatrix, 9)
+      matrix(p.locMm, p.mm, object.matrixWorld, 16)
+    }
+    if (stateOf !== material || stateVersion !== material.version || stateTurned !== turned) {
+      state.setMaterial(material, turned)
+      stateOf = material; stateVersion = material.version; stateTurned = turned
+    }
     drawing(object, material)
     if (realVao !== rec.vao) { bindVao.call(gl, rec.vao); realVao = rec.vao }
     // Indices written again (a trail's, every picture): three uploads them here too, into the array just bound.
     if (rec.index !== null && rec.index.version !== rec.indexVersion) { internals.attributes.update(rec.index, 0x8893); rec.indexVersion = rec.index.version }
-    if (batch.isBatchedMesh === true) {
+    if (kind === BATCHED) {
       const total = batch._multiDrawCount
       if (total > 0) {
         pieceStream.drawing = object
@@ -974,7 +1028,7 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
       }
     } else {
       const ig = geometry as THREE.InstancedBufferGeometry & { _maxInstanceCount?: number }
-      const instances = inst.isInstancedMesh === true ? inst.count : ig.isInstancedBufferGeometry === true ? Math.min(ig.instanceCount, ig._maxInstanceCount ?? Infinity) : -1
+      const instances = kind === INSTANCED ? inst.count : ig.isInstancedBufferGeometry === true ? Math.min(ig.instanceCount, ig._maxInstanceCount ?? Infinity) : -1
       if (instances >= 0) {
         if (instances > 0) {
           if (rec.index !== null) gl.drawElementsInstanced(4, count, rec.type, start * rec.bytes, instances)
@@ -1018,7 +1072,7 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
     const wide = index?.array instanceof Uint32Array
     const o = object as THREE.InstancedMesh & { isBatchedMesh?: boolean; _colorsTexture?: unknown }
     const rec: Rec = {
-      material, group, mat: ms, geometry, attributes: geometry.attributes, index, indexVersion: index?.version ?? 0,
+      kind: o.isInstancedMesh === true ? INSTANCED : o.isBatchedMesh === true ? BATCHED : (object as THREE.SkinnedMesh).isSkinnedMesh === true ? SKINNED : PLAIN, material, group, mat: ms, geometry, attributes: geometry.attributes, index, indexVersion: index?.version ?? 0,
       type: wide ? 0x1405 : index?.array instanceof Uint8Array ? 0x1401 : 0x1403, bytes: wide ? 4 : index?.array instanceof Uint8Array ? 1 : 2,
       vao: threeVao, session, geo, gen: geo.n, instances: o.isInstancedMesh === true ? o.instanceMatrix : null, colors: o.isInstancedMesh === true ? o.instanceColor : o.isBatchedMesh === true ? o._colorsTexture : null,
     }
@@ -1031,20 +1085,15 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
 
   let depth = 0
   let flat = 0, byThree = 0
-  const newEpoch = (camera: THREE.Camera | null) => { epoch++; look++; epochCamera = camera; boundMaterial = -1; forgetUnits() }
+  const newEpoch = (camera: THREE.Camera | null) => { epoch++; look++; epochCamera = camera; boundMaterial = -1; stateOf = null; forgetUnits() }
 
-  renderer.renderBufferDirect = function (this: THREE.WebGLRenderer, camera, scene, geometry, material, object, group) {
-    if (!flatDrawState.on) {
-      if (since) { restoreVao(); internals.forget(); since = false }
-      wasOn = false
-      namePieces(object)
-      inner.call(this, camera, scene, geometry, material, object, group)
-      return
-    }
+  /** draw: ours, or three's when `take` says why. */
+  const draw = (camera: THREE.Camera, scene: THREE.Scene, geometry: THREE.BufferGeometry, material: THREE.Material, object: THREE.Object3D, group: ListItem['group'], item: DrawItem | null, hooked: boolean): void => {
     if (!wasOn) { wasOn = true; session++ }
     if (camera !== epochCamera) newEpoch(camera)
-    const why = take(camera, scene as THREE.Scene, geometry, material, object, group as unknown as { start: number; count: number } | null)
+    const why = take(camera, scene, geometry, material, object, group, item, hooked)
     if (why === null) { flat++; since = true; return }
+    if (item !== null) item.rec = null
     byThree++
     // Nothing refused has a record: only a draw without one is asked what it is.
     const refused = refusal(object, material, geometry) ?? (state.buffers.depth.getReversed?.() === true ? 'reversedDepth' : null)
@@ -1052,14 +1101,66 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
     // Three's turn: its own view of the bound vertex array, material and program values made true first.
     restoreVao()
     if (since) { internals.forget(); since = false }
-    if (after || !quiet(object.onBeforeRender) || !quiet(material.onBeforeRender)) look++
+    if (after || hooked) look++
     after = object.onAfterRender !== plainAfter && (object.onAfterRender as { [PURE]?: true })[PURE] !== true
     namePieces(object)
-    inner.call(this, camera, scene, geometry, material, object, group)
+    if (item !== null) seenFrom(camera, object)
+    inner.call(renderer, camera, scene, geometry, material, object, group as unknown as THREE.Group)
     boundMaterial = material.id
+    stateOf = null
     forgetUnits()
-    if (refused === null && drawSpan(geometry, group as unknown as { start: number; count: number } | null, span)) remember(geometry, material, object, group)
+    if (refused === null && drawSpan(geometry, group, span)) remember(geometry, material, object, group)
+  }
+
+  const direct = function (this: THREE.WebGLRenderer, camera, scene, geometry, material, object, group) {
+    if (flatDrawState.on) { stateOf = null; draw(camera, scene as THREE.Scene, geometry, material, object, group as unknown as ListItem['group'], null, !quiet(object.onBeforeRender) || !quiet(material.onBeforeRender)); return }
+    if (since) { restoreVao(); internals.forget(); since = false }
+    wasOn = false
+    namePieces(object)
+    inner.call(this, camera, scene, geometry, material, object, group)
   } as typeof inner
+  renderer.renderBufferDirect = direct
+
+  /**
+   * drawList: a draw list by its entries, as three's `renderObjects` and `renderObject` go through it, with the hooks where they
+   * are and the matrices only where the draw asks for them. Not while something else stands around the renderer's draws to
+   * watch or count them: then every draw goes the long way, through it.
+   */
+  const drawList = (list: readonly ListItem[], scene: THREE.Scene, camera: THREE.Camera, one: DrawOne): boolean => {
+    if (!flatDrawState.on || renderer.renderBufferDirect !== direct) return false
+    for (let i = 0, l = list.length; i < l; i++) {
+      const item = list[i], object = item.object
+      if ((object.layers.mask & camera.layers.mask) === 0) continue
+      const { geometry, material, group } = item
+      if (!(item instanceof DrawItem)) { one(object, scene, camera, geometry, material, group); continue }
+      const before = object.onBeforeRender, worn = material.onBeforeRender
+      let hooked = false
+      if (before !== plainBefore) {
+        object.onBeforeRender(renderer, scene, camera, geometry, material, group as unknown as THREE.Group)
+        stateOf = null
+        if (!quiet(before)) hooked = true
+        if (!item.stands(object.matrixWorld)) item.move(object.matrixWorld)
+      }
+      if (worn !== matBefore) {
+        seenFrom(camera, object)
+        material.onBeforeRender(renderer, scene, camera, geometry, object, group as unknown as THREE.Group)
+        stateOf = null
+        if (!quiet(worn)) hooked = true
+      }
+      if (material.transparent === true && material.side === THREE.DoubleSide && material.forceSinglePass === false) {
+        seenFrom(camera, object)
+        for (const side of [THREE.BackSide, THREE.FrontSide]) {
+          material.side = side
+          material.needsUpdate = true
+          direct.call(renderer, camera, scene, geometry, material, object, group as unknown as THREE.Group)
+        }
+        material.side = THREE.DoubleSide
+      } else draw(camera, scene, geometry, material, object, group, item, hooked)
+      if (object.onAfterRender !== plainAfter) { object.onAfterRender(renderer, scene, camera, geometry, material, group as unknown as THREE.Group); stateOf = null }
+    }
+    return true
+  }
+  internals.items = { project: projectItems, draw: drawList }
 
   const render = renderer.render
   renderer.render = function (this: THREE.WebGLRenderer, scene: THREE.Object3D, camera: THREE.Camera) {
