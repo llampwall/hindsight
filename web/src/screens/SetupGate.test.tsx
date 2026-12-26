@@ -18,6 +18,15 @@ describe('SetupGate', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(9_900) })
     expect(fetcher.mock.calls.filter(([url]) => url === '/api/setup/state').length).toBeLessThanOrEqual(2)
   })
+  it('a poll that never answers holds the next one off 10 s, not for good', async () => {
+    vi.useFakeTimers()
+    const fetcher = vi.fn((_url: string) => new Promise(() => {}))
+    vi.stubGlobal('fetch', fetcher)
+    render(<SetupGate><div>Match route</div></SetupGate>)
+    // Polls start at 0, 10 and 20 s: one per 10 s, not one per second and not one only.
+    await act(async () => { await vi.advanceTimersByTimeAsync(25_000) })
+    expect(fetcher.mock.calls.filter(([url]) => url === '/api/setup/state').length).toBe(3)
+  })
   it('lands on the match picker when setup finishes', async () => {
     window.location.hash = '#/'
     let calls = 0

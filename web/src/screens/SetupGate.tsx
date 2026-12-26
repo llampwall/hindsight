@@ -7,6 +7,8 @@ import { getSessionRenderer } from '../features/match-replay/scene3d/sessionRend
 
 type Step = { key: string; label: string; state: 'pending' | 'running' | 'done' | 'failed'; progress: number; error?: string }
 type Setup = { phase: 'running' | 'ready' | 'failed'; steps: Step[]; overall: number }
+/** How long a setup poll may stay unanswered before the next tick starts another beside it. */
+const POLL_HUNG_MS = 10_000
 let warming: Promise<void> | undefined
 async function warmup() {
   const start = performance.now()
@@ -50,11 +52,13 @@ export function SetupGate({ children }: { children: ReactNode }) {
   useEffect(() => {
     let mounted = true
     // One poll at a time: a tick that finds the last poll unanswered skips it, so slow answers
-    // never pile requests up on the server's connections.
-    let polling = false
+    // never pile requests up on the server's connections, unless that poll is older than
+    // POLL_HUNG_MS (it may still land, but polling goes on).
+    let inFlight: { at: number } | null = null
     async function poll() {
-      if (polling) return
-      polling = true
+      if (inFlight && Date.now() - inFlight.at < POLL_HUNG_MS) return
+      const mine = { at: Date.now() }
+      inFlight = mine
       try {
         const response = await fetch('/api/setup/state', { cache: 'no-store' })
         if (!response.ok) throw new Error(`Setup unavailable (${response.status})`)
@@ -68,7 +72,8 @@ export function SetupGate({ children }: { children: ReactNode }) {
           void warming.catch((e: unknown) => { if (mounted) setConnectionError(String(e)) })
         }
       } catch (e) { if (mounted) setConnectionError(e instanceof Error ? e.message : String(e)) }
-      finally { polling = false }
+      // Only the newest poll clears the mark: an older hung one landing late leaves it alone.
+      finally { if (inFlight === mine) inFlight = null }
     }
     void poll()
     const timer = window.setInterval(() => void poll(), 1000)
