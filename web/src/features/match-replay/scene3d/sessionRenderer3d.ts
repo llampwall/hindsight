@@ -28,6 +28,7 @@ import { installGlBytes } from './glBytes3d'
 import { installGpuHeartbeat } from './gpuHeartbeat3d'
 import { installGpuRecovery } from './gpuRecovery3d'
 import { installKeptShaders } from './keptShaders3d'
+import { installShaderSource } from './shaderSource3d'
 import { createKtx2Loader } from './ktx2Textures3d'
 import { installLateLinkWatch } from './lateLinks3d'
 import { programGroupSort, rendererProgramKey } from './opaqueSort3d'
@@ -66,6 +67,7 @@ export function getSessionRenderer(): THREE.WebGLRenderer {
     const pieces = installPieceStream(renderer.getContext() as WebGL2RenderingContext)
     // Every program linked from here on is one the browser writes to its shader store (`keptShaders3d`).
     installKeptShaders(renderer.getContext() as WebGL2RenderingContext)
+    installShaderSource(renderer.getContext() as WebGL2RenderingContext)
     // Before anything is allocated: what the context holds by kind (the load report's gpuBytes).
     const bytes = installGlBytes(renderer.getContext() as WebGL2RenderingContext)
     renderer.domElement.addEventListener('webglcontextlost', () => bytes.clear())
