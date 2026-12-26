@@ -103,6 +103,8 @@ export interface WeaponReticle {
   aimAssistFlags?: number
   /** The rounds its first magazine holds loaded (the weap tag's `rounds loaded maximum`); absent without one. */
   magazine?: number
+  /** The weap tag was read and has no `magazines` entry (format 23): no magazine count, ever. Absent with no `magazine`: not read. */
+  noMagazine?: boolean
   /** Its first charging trigger's charging time in seconds (format 22); absent for a weapon that does not charge. */
   chargeSeconds?: number
 }
@@ -255,7 +257,7 @@ let pending: Promise<void> | null = null
  * resource (the MA40's contour and the Thruster were another frame's bytes), 22 each weapon's
  * charging time (`WeaponReticle.chargeSeconds`; 11 on the weapon charge branch) with everything of 21.
  */
-export const RETICLE_SCREENS_VERSION = 22
+export const RETICLE_SCREENS_VERSION = 23
 /** How often an older file is fetched again while the HUD set rebuilds, and for how long at most. */
 const STALE_RETRY_MS = 5000
 const STALE_RETRY_LIMIT_MS = 15 * 60 * 1000

@@ -13,7 +13,12 @@
 import { frameToMs, msToFrames } from '@/lib/replay/replayLogic'
 import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 
+import { gaugeWeapons, weaponFamilyKey } from './batteryGauge'
 import { changesInto, weaponInHand } from './weaponInHand'
+import { isBatteryWeapon } from './weaponMagazine'
+
+/** Each document's film-gauged families (gaugeWeapons), read once: the fallback for a weapon its tag does not name. */
+const gaugedOfDoc = new WeakMap<object, Set<string>>()
 
 /** The model key of a weapon id: its first eight hex digits, lower case. */
 function modelKeyOf(id: string | undefined): string {
@@ -29,6 +34,12 @@ export function magazineAtReload(doc: ReplayDocumentReady, slot: number, ms: num
   const frame = msToFrames(ms, doc)
   const main = weaponInHand(doc, slot, frame)
   if (!main) return null
+  // A battery weapon has no magazine (its weap tag, `isBatteryWeapon`): the film's 0 there is no count,
+  // so neither the reload's empty clip nor the shot's low-ammo layer reads one.
+  let gauged = gaugedOfDoc.get(doc)
+  if (!gauged) gaugedOfDoc.set(doc, (gauged = gaugeWeapons(doc)))
+  const filmGauged = gauged
+  if (isBatteryWeapon(doc, main.id, (id) => filmGauged.has(weaponFamilyKey(id)))) return null
   // A read dated before the latest weapon change into the emplacement counts the replaced weapon.
   const since = changesInto(doc, slot, main.weaponSlot, frame).last
   let read: ReplayDocumentReady['ammoReads'][number] | null = null

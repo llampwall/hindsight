@@ -103,6 +103,10 @@ type HipReticle struct {
 	// Magazine is the rounds the weapon's first magazine holds loaded (ReadMagazineSize); 0 for a
 	// weapon without one. A screen's "hudweapon" magazine fill (#fb7c58fa) is the rounds in it over this.
 	Magazine int `json:"magazine,omitempty"`
+	// NoMagazine says the tag was read and its `magazines` block has no entry (ReadMagazineSize 0):
+	// the weapon has no magazine, so the HUD never shows a magazine count for it. Absent with no
+	// Magazine: the tag's magazines were not read, the weapon is unknown (the viewer's film rule).
+	NoMagazine bool `json:"noMagazine,omitempty"`
 	// ChargeSeconds is the charging time of its first charging trigger (`new triggers` +0x20), the time
 	// the screen's `charge` takes from 0 to 1; 0 for a weapon that does not charge.
 	ChargeSeconds float64 `json:"chargeSeconds,omitempty"`
@@ -514,8 +518,9 @@ func buildReticleScreens(ctx context.Context, ix *tagIndex, out string) (written
 // whose layout record came from another solver
 // revision (himap.CuiLayoutSolverRevision), is rebuilt once. The viewer's RETICLE_SCREENS_VERSION
 // (web reticleScreens.ts) must equal it: a page that receives an older file fetches it again until
-// the rebuilt one arrives.
-const ReticleScreensVersion = 22
+// the rebuilt one arrives. 23 (LOCAL fix/hud-last-round) writes NoMagazine for a weapon whose tag has
+// no magazine entry, so "no magazine" and "not read" differ.
+const ReticleScreensVersion = 23
 
 // hudScreens are the player HUD's screens served whole in Hud: the shield bar screen `cusc 9299c419`
 // (its data context `shieldbardc`; infinite-library docs/research/hud-shield-screen.md), and the

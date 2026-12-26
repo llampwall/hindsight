@@ -18,6 +18,7 @@ import { grenadeBoxAt, inventoryAt, selectedGrenadeFrom, type GrenadeBox } from 
 import { spawnAmmoAt, spawnAmmoIndex } from './spawnAmmo'
 import { pickupAmmoAt, pickupAmmoIndex } from './pickupAmmo'
 import { batteryPercent, gaugeWeapons, weaponFamilyKey } from './batteryGauge'
+import { isBatteryWeapon } from './weaponMagazine'
 import { pickupPromptAt, type PickupPrompt } from './pickupPrompt'
 import { applyGrapplePadTakes } from './padGrappleTake'
 import { applyPadPickupDating } from './padPickupDating'
@@ -441,15 +442,18 @@ function heldAmmo(source: ReturnType<typeof prepareHud>, life: ReplayTrackReady,
   const counted = fine
     ? { ...keyframe, mag: fine.mag ?? spawn?.mag ?? keyframe?.mag, res: fine.res ?? spawn?.res ?? keyframe?.res, gauge: fine.gauge ?? keyframe?.gauge }
     : spawn ? { ...keyframe, mag: spawn.mag ?? keyframe?.mag, res: spawn.res ?? keyframe?.res } : keyframe
-  return { inventory, now, held, ammo: batteryAmmo(counted, held ? source.gaugeWeapons.has(weaponFamilyKey(held.id)) : false) }
+  // Battery or magazine: the weapon's tag decides (`isBatteryWeapon`); the film's rule only for a weapon it does not name.
+  const battery = held ? isBatteryWeapon(doc, held.id, (id) => source.gaugeWeapons.has(weaponFamilyKey(id))) : false
+  return { inventory, now, held, ammo: batteryAmmo(counted, battery) }
 }
 
 /**
  * batteryAmmo: a battery weapon's ammo as the HUD shows it, its remaining battery in percent
  * (`pct`, from the film's consumed gauge) in place of the magazine and reserve (the film's `res: 0`
  * on a battery slot is no count the game shows). A battery weapon the film has written no gauge
- * for since it came into the hand is full: 100. Any other weapon is returned unchanged: a stray
- * gauge on a magazine weapon (`gaugeWeapons`) never turns its count into a percent.
+ * for since it came into the hand is full: 100, with no magazine count (the film's 0 there is no
+ * count). Any other weapon is returned unchanged: a stray gauge on a magazine weapon never turns its
+ * count into a percent, and its last round reads 0. `battery` is `isBatteryWeapon` (the weap tag).
  */
 export function batteryAmmo(ammo: HudAmmo | undefined, battery: boolean): HudAmmo | undefined {
   const gauge = ammo?.gauge

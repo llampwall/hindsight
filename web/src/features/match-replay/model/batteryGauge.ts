@@ -80,9 +80,9 @@ export function gaugeWeapons(doc: ReplayDocumentReady): Set<string> {
   }
   // A magazine of 0 says nothing of the kind: the game stores 0 in the magazine of an empty
   // magazine weapon and of every battery weapon (the reader FUN_140ea1018 with the gate closed), so
-  // only a count above 0 makes a magazine weapon. The decoder takes a full battery's 0 out
-  // (film-decoder `replay/ammo_reads_battery.go`, the same rule); this keeps one row it missed
-  // from costing a battery weapon its percent for the whole match.
+  // only a count above 0 makes a magazine weapon. This set is the FALLBACK for a weapon its tag does
+  // not name (`weaponMagazine.isBatteryWeapon`): the tag decides every weapon it names, so an unfired
+  // battery weapon, which the film never gauges, still reads full.
   for (const r of doc.ammoReads) {
     if (r.gauge != null) note(gauged, r)
     if (r.mag != null && r.mag > 0) note(magazine, r)

@@ -111,6 +111,11 @@ func TestReticleScreensFromGame(t *testing.T) {
 	if m, s := r.Weapons["hinf_ma40_ar"].Magazine, r.Weapons["hinf_s7_sniper"].Magazine; m != 36 || s != 4 {
 		t.Errorf("magazines: MA40 %d, S7 %d", m, s)
 	}
+	// Format 23: a weapon whose tag has no magazine entry says so (the Plasma Pistol, the Library's
+	// CONFIRMED case); a magazine weapon never does.
+	if pp, ma := r.Weapons["hinf_plasma_pistol"], r.Weapons["hinf_ma40_ar"]; !pp.NoMagazine || pp.Magazine != 0 || ma.NoMagazine {
+		t.Errorf("no magazine: Plasma Pistol %v (%d), MA40 %v", pp.NoMagazine, pp.Magazine, ma.NoMagazine)
+	}
 	// Format 11: the charging time, for the weapons that charge only.
 	for key, w := range r.Weapons {
 		want := map[string]float64{"hinf_plasma_pistol": 1.2, "hinf_ravager": 1.5}[key]
