@@ -77,11 +77,11 @@ export function standardMaterials(roots: readonly THREE.Object3D[]): THREE.MeshS
  * withReflection gives `materials` probe `probe` while `render` (a compile) runs, then puts back
  * each one's own: a compile takes its programs at the call, as the warm-up's camouflage pass does.
  */
-export function withReflection(materials: readonly THREE.MeshStandardMaterial[], probe: THREE.Texture | ((material: THREE.MeshStandardMaterial) => THREE.Texture | null), render: () => void): void {
+export function withReflection<T>(materials: readonly THREE.MeshStandardMaterial[], probe: THREE.Texture | ((material: THREE.MeshStandardMaterial) => THREE.Texture | null), render: () => T): T {
   const own = materials.map((m) => m.envMap)
   try {
     for (const m of materials) m.envMap = typeof probe === 'function' ? (probe(m) ?? m.envMap) : probe
-    render()
+    return render()
   } finally {
     materials.forEach((m, i) => { m.envMap = own[i] ?? null })
   }
@@ -95,9 +95,11 @@ export function withReflection(materials: readonly THREE.MeshStandardMaterial[],
 let reflectionVariant: (() => THREE.Texture | null) | null = null
 
 let atlasVariant: (() => THREE.Texture | null) | null = null
+let compileProbes: PlayerCompileProbes | null = null
 
 /** setPlayerReflectionVariant: the live scene's source of that probe, and of the probe atlas players draw (`Lighting.playerAtlasVariant`). */
 export function setPlayerReflectionVariant(source: () => THREE.Texture | null, atlas: (() => THREE.Texture | null) | null = null): void {
+  compileProbes = null
   reflectionVariant = source
   atlasVariant = atlas
 }
@@ -107,10 +109,11 @@ export function clearPlayerReflectionVariant(source: () => THREE.Texture | null)
   if (reflectionVariant !== source) return
   reflectionVariant = null
   atlasVariant = null
+  compileProbes = null
 }
 
-/** playerReflectionVariant: that probe now, or null. */
-export function playerReflectionVariant(): THREE.Texture | null { return reflectionVariant?.() ?? null }
+/** Extra level pass for the original warm-up. A selected copy already compiled with its probe. */
+export function playerReflectionVariant(): THREE.Texture | null { return playerCompileProbes() ? null : reflectionVariant?.() ?? null }
 
 /** playerAtlasVariant: the probe atlas players' grafted materials draw under now, or null. */
 export function playerAtlasVariant(): THREE.Texture | null { return atlasVariant?.() ?? null }
@@ -121,4 +124,55 @@ export function playerAtlasVariant(): THREE.Texture | null { return atlasVariant
  */
 export function onAtlas(atlas: THREE.Texture): (material: THREE.MeshStandardMaterial) => THREE.Texture | null {
   return (material) => (bakedLightOf(material) ? atlas : null)
+}
+
+export interface PlayerCompileProbes {
+  level: THREE.Texture
+  atlas: THREE.Texture
+}
+
+/** A late attach from an old scene cannot replace the live scene's choices. */
+export function setPlayerCompileProbes(source: () => THREE.Texture | null, probes: PlayerCompileProbes | null): void {
+  if (reflectionVariant !== source) return
+  compileProbes = probes
+  recipients = new WeakMap()
+}
+
+/** Stop specializing if the scene loses the atlas or turns reflections off. */
+export function playerCompileProbes(): PlayerCompileProbes | null {
+  return compileProbes && playerAtlasVariant() === compileProbes.atlas ? compileProbes : null
+}
+
+// Tag only copies that receive assignPlayerProbe. Shared sources, attached gadgets and
+// unpainted pieces can live under the same root and still use the scene environment.
+type Recipient = 'first' | 'world' | 'held'
+let recipients = new WeakMap<THREE.Material, Recipient>()
+
+export function markProbeRecipient(material: THREE.Material, role: Recipient): void {
+  if (compileProbes) recipients.set(material, role)
+}
+
+export function mirrorProbeRecipient(source: THREE.Material, merged: THREE.Material): void {
+  const role = recipients.get(source)
+  if (role) recipients.set(merged, role)
+}
+
+/**
+ * Only the program key matters here. Leave intensity, slot and level flag intact.
+ * Restore synchronously, even when the caller returns an outstanding link promise.
+ * Held guns keep their base state too. They can double as the first-person fallback.
+ */
+export function withPlayerCompileProbes<T>(roots: readonly THREE.Object3D[], run: () => T, probes = playerCompileProbes()): T {
+  if (!probes) return run()
+  const materials = standardMaterials(roots).filter((m) => {
+    const role = recipients.get(m)
+    return role === 'first' || role === 'world'
+  })
+  return withReflection(materials, (m) => recipients.get(m) === 'world' && bakedLightOf(m) ? probes.atlas : probes.level, run)
+}
+
+/** Also cover a parked gun when taken into a third-person hand, including its merged draw. */
+export function withHeldWorldProbes(root: THREE.Object3D, probes: PlayerCompileProbes, run: () => void): void {
+  const held = standardMaterials([root]).filter((m) => recipients.get(m) === 'held')
+  if (held.length) withReflection(held, (m) => bakedLightOf(m) ? probes.atlas : probes.level, run)
 }

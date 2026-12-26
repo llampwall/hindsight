@@ -105,6 +105,22 @@ func TestMatchlistNegativeScore(t *testing.T) {
 	}
 }
 
+// TestMatchlistAccountTieAndDNF — the player's own outcome codes 1 and 4 reach the row as
+// "tie" and "dnf", the values the page labels Tie and Did not finish.
+func TestMatchlistAccountTieAndDNF(t *testing.T) {
+	for code, want := range map[int]string{1: "tie", 4: "dnf"} {
+		e := matchlistAccountTestEntry()
+		e.Result = matchlistResultOf(map[string]any{"Players": []any{
+			map[string]any{"PlayerId": "xuid(2533000000000002)", "Outcome": float64(code)},
+			map[string]any{"PlayerId": "xuid(2533000000000001)", "Outcome": float64(code)},
+		}})
+		matchlistAccountOutcomes(&e, matchlistAccount{XUID: "2533000000000001"})
+		if got := textValue(e.AccountRow["outcome"]); got != want {
+			t.Fatalf("code %d: outcome = %q, want %q", code, got, want)
+		}
+	}
+}
+
 // TestMatchlistAccountIDUnderOtherName — the account's xuid on the roster under a different
 // name is the account (by id).
 func TestMatchlistAccountIDUnderOtherName(t *testing.T) {

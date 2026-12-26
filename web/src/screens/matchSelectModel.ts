@@ -289,16 +289,24 @@ export function remoteAside(score: RemoteScore): { score: string; result: string
   const outcome = score.outcomes[mine]
   return {
     score: `${score.teamScores[mine]} - ${score.teamScores[1 - mine]}`,
-    result: outcome === 'win' ? 'Victory' : outcome === 'loss' ? 'Defeat' : '',
+    result: outcomeLabel(outcome),
     win: outcome === 'win',
   }
 }
 
-/** "Victory" or "Defeat", and only for a win or loss outcome. */
-export function resultLabel(match: MatchSummary): string {
-  if (match.outcome === 'win') return 'Victory'
-  if (match.outcome === 'loss') return 'Defeat'
+/** The label for the game's own outcome value (the stats service's Outcome codes 1 to 4: tie,
+ *  win, loss, did not finish), '' for none or any other value. */
+export function outcomeLabel(outcome: string | undefined): string {
+  if (outcome === 'win') return 'Victory'
+  if (outcome === 'loss') return 'Defeat'
+  if (outcome === 'tie') return 'Tie'
+  if (outcome === 'dnf') return 'Did not finish'
   return ''
+}
+
+/** The row's result label: Victory, Defeat, Tie or Did not finish, as the game names it. */
+export function resultLabel(match: MatchSummary): string {
+  return outcomeLabel(match.outcome)
 }
 
 /** Formats a duration in ms as `M:SS`. */

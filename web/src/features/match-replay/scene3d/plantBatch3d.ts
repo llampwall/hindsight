@@ -35,6 +35,7 @@ import * as THREE from 'three'
 // three r170's per-draw program check of a BatchedMesh, made to agree with its program (workaround).
 import './batchedColorTexture3d'
 import { markPure } from './flatDraw3d'
+import { shadowOnlyBatches } from './compileReady3d'
 import { MESH_PROBE_KEY } from './gameReflections3d'
 import { isLayersMerged } from './layeredArrays3d'
 import { compactGeometry, kindOf } from './layerBatch3d'
@@ -533,6 +534,7 @@ export function shadowSibling(source: THREE.Mesh): THREE.Mesh | null {
       build(renderer, null as unknown as THREE.Scene, shadowCamera, geometry, depthMaterial, group)
     }
     mesh = batched as unknown as THREE.Mesh
+    shadowOnlyBatches.add(mesh)
   } else {
     const inst = source as THREE.InstancedMesh
     const sibling = instancedSibling(inst, material)

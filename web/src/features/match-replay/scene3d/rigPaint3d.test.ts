@@ -11,7 +11,7 @@ import { packAtlas } from './bakedLight'
 import { BakedLight, bakedLightOf, CVW_FIRST_PERSON, cvwFlagsOf } from './bakedLightShader'
 import { CamouflageRig3d } from './camouflageRig3d'
 import { clearCachedCompiler, clearLateCompiler, setCachedCompiler, setLateCompiler } from './compileReady3d'
-import { clearPlayerReflectionVariant, setPlayerReflectionVariant } from './playerProbe3d'
+import { clearPlayerReflectionVariant, setPlayerCompileProbes, setPlayerReflectionVariant, standardMaterials, withPlayerCompileProbes } from './playerProbe3d'
 
 const tick = () => new Promise<void>((r) => setTimeout(r, 0))
 
@@ -201,6 +201,39 @@ describe('the rig parts the paint does not cover take the baked light', () => {
 })
 
 describe('RigPaint3d', () => {
+  it('warms only the first-person copies on the level texture, including kept arm and weapon paint', async () => {
+    const arm = armRig(), gun = armRig()
+    gun.material.userData.rigWeapon = true
+    arm.root.add(gun.root)
+    const light = bakedLight()
+    const paint = new RigPaint3d({ xuid: () => '1', armory: () => null, preparation: preparationFor(null), weaponKeyFor: () => null, baked: light })
+    const level = new THREE.Texture(), atlas = new THREE.Texture()
+    const read = () => level
+    const seen: (THREE.Texture | null)[][] = []
+    const compiler = (root: THREE.Object3D) => withPlayerCompileProbes([root], () => {
+      seen.push(standardMaterials([root]).map((m) => m.envMap))
+      return Promise.resolve()
+    })
+    setPlayerReflectionVariant(read, () => atlas)
+    setPlayerCompileProbes(read, { level, atlas })
+    setLateCompiler(compiler)
+    try {
+      await paint.prepareBaked(arm.root)
+      const coat = new Map([...coatFor(arm.material), ...coatFor(gun.material)])
+      await paint.holdPrograms('rig', arm.root, [{ coat, pieces: [] }])
+      expect(seen).toHaveLength(2)
+      expect(seen[0]).toEqual([level, level])
+      expect(seen[1].filter((v) => v === level)).toHaveLength(2)
+      expect(seen[1].filter((v) => v === null)).toHaveLength(2)
+      expect(standardMaterials([arm.root]).every((m) => m.envMap === null)).toBe(true)
+    } finally {
+      clearLateCompiler(compiler)
+      clearPlayerReflectionVariant(read)
+      paint.dispose()
+      light.dispose()
+    }
+  })
+
   afterEach(() => { vi.restoreAllMocks() })
 
   it("keeps each prepared player's copy for the session: an invalidated rig and a player change reuse it, never dispose it", () => {

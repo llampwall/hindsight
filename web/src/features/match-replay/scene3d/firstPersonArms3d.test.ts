@@ -3,9 +3,10 @@ import { describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three'
 import type { Dress } from './armory3d'
 import { verticalFovOf, viewmodelScale, zoomedVerticalFovOf } from '../model/fovLogic'
-import { FirstPersonArms3d, isArmMaterial, isPaintedMaterial, linkLateRig, samePaint, paintArmMaterial, VIEWMODEL_FOV } from './firstPersonArms3d'
+import { FirstPersonArms3d, firstPersonCharmCopy, isArmMaterial, isPaintedMaterial, linkLateRig, samePaint, paintArmMaterial, VIEWMODEL_FOV } from './firstPersonArms3d'
 import { clearLateCompiler, setLateCompiler } from './compileReady3d'
 import { LoadGate } from './loadGate3d'
+import { clearPlayerReflectionVariant, setPlayerCompileProbes, setPlayerReflectionVariant, standardMaterials, withPlayerCompileProbes } from './playerProbe3d'
 import type { FirstPersonFrameEvents } from './firstPersonActions3d'
 import type { FirstPersonRig } from './firstPersonRig3d'
 
@@ -16,6 +17,28 @@ vi.mock('./meshFetch', () => ({ fetchMesh }))
 // The index and the arm catalog come over the api client; the tests answer them by URL.
 const { getResponse } = vi.hoisted(() => ({ getResponse: vi.fn() }))
 vi.mock('@/lib/api/client', () => ({ api: { getResponse }, API_BASE_URL: '' }))
+
+it('warms the first-person charm copy on the level probe without changing its source or an attached gadget', () => {
+  const level = new THREE.Texture(), atlas = new THREE.Texture()
+  const read = () => level
+  setPlayerReflectionVariant(read, () => atlas)
+  setPlayerCompileProbes(read, { level, atlas })
+  try {
+    const original = new THREE.MeshStandardMaterial()
+    const source = new THREE.Mesh(new THREE.BoxGeometry(), [original])
+    const charm = firstPersonCharmCopy(source, (m) => m.clone())
+    const gadget = new THREE.MeshStandardMaterial()
+    const rig = new THREE.Group()
+    rig.add(charm, new THREE.Mesh(new THREE.BoxGeometry(), gadget))
+    const [copy] = standardMaterials([charm])
+    withPlayerCompileProbes([rig, source], () => {
+      expect(copy.envMap).toBe(level)
+      expect(gadget.envMap).toBeNull()
+      expect(original.envMap).toBeNull()
+    })
+    expect(copy.envMap).toBeNull()
+  } finally { clearPlayerReflectionVariant(read) }
+})
 
 describe('isArmMaterial', () => {
   it('recognizes the raw surface without picking up the weapon\'s materials', () => {

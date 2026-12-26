@@ -21,7 +21,7 @@ import { loadLayerModel, loadMapModel } from '../mapModel'
 import { applyMapOverrides } from '../mapOverrides3d'
 import { fetchMesh } from '../meshFetch'
 import { missingTexturesSince } from '../missingTextures3d'
-import { mark, runWhenIdle, timed, timedSync } from '../perf3d'
+import { mark, runWhenIdle, timed } from '../perf3d'
 import { preloadAssets3d } from '../preloadAssets3d'
 import type { ReplayScene3d } from '../replayScene3d'
 import { armorLibraryKey, cachedArmorLibrary, cachedLayerModel, cachedMapModel, cachedWeaponCoatLibrary, cachedWeaponModels, evictOtherLayers, evictOtherMaps, layerModelKey, mapModelKey, sessionAssetCache, storeArmorLibrary, storeLayerModel, storeMapModel, storeWeaponCoatLibrary, storeWeaponModels, weaponCoatLibraryKey, weaponModelsKey } from '../sessionAssetCache3d'
@@ -173,9 +173,8 @@ export async function loadScene(load: SceneLoad): Promise<{ weapons: WeaponModel
     load.onClose(() => sessionAssetCache.release(mapKey))
     await gate.track(applyMapOverrides(model.root, signal))
     if (signal.aborted) return null
-    await timed('map:capture-compile', () => scene.compileForCapture(model.root))
+    await scene.compileAndAttachMap(model, buildTracks3d(match.doc), (xuid) => cssColor(inputs().colorOfXuid(xuid), NEUTRAL), view().look.reflections, signal)
     if (signal.aborted) return null
-    timedSync('map:attach', () => scene.attach(model, buildTracks3d(match.doc), (xuid) => cssColor(inputs().colorOfXuid(xuid), NEUTRAL)))
     // An export's own aids over the stored ones while it runs (`exportAidsNow`), as the view gives them.
     const actionInputs = () => {
       const base = inputs()

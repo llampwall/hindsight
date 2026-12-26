@@ -390,6 +390,9 @@ export function compileReady(
   })
 }
 
+/** Shadow-only siblings created by plantBatch3d. Their source can share the same material. */
+export const shadowOnlyBatches = new WeakSet<THREE.Object3D>()
+
 type Drawable = THREE.Object3D & { material?: THREE.Material | THREE.Material[] | null }
 type ClipGroup = { planes: readonly THREE.Plane[]; intersection: boolean; objects: Drawable[] }
 
@@ -411,9 +414,18 @@ export function compileByClipping(
   targetScene: THREE.Scene | null,
 ): Set<THREE.Material> {
   const groups = new Map<string, ClipGroup>()
+  const skip = typeof window !== 'undefined' && window.__it3dPerfToggles?.skipShadowColorCompile === true
+  const shadows: [Drawable, THREE.Material | THREE.Material[]][] = []
   root.traverse((o) => {
     const x = o as Drawable & { isMesh?: boolean; isPoints?: boolean; isLine?: boolean; isSprite?: boolean }
     if (!(x.isMesh || x.isPoints || x.isLine || x.isSprite) || !x.material) return
+    // Three compiles even objects outside the camera's layers. A shadow sibling
+    // still holds the original layered material after the visible batch gets its
+    // own reflection atlas copy. Only its depth material will ever be drawn here.
+    if (skip && shadowOnlyBatches.has(o) && !camera.layers.test(o.layers)) {
+      shadows.push([x, x.material])
+      return
+    }
     const first = Array.isArray(x.material) ? x.material[0] : x.material
     if (!first) return
     const planes = first.clippingPlanes ?? []
@@ -426,7 +438,14 @@ export function compileByClipping(
   const pending = new Set<THREE.Material>()
   const compileAs = (g: ClipGroup | undefined): void => {
     if (g && renderer.localClippingEnabled) primeClipping(renderer, camera, g.planes, g.intersection)
-    for (const m of renderer.compile(root, camera, targetScene)) pending.add(m)
+    // Limit the change to the synchronous color compile. Real shadows and
+    // compileShadowDepth still see the original alpha test, maps and depth hooks.
+    try {
+      for (const [o] of shadows) o.material = null
+      for (const m of renderer.compile(root, camera, targetScene)) pending.add(m)
+    } finally {
+      for (const [o, m] of shadows) o.material = m
+    }
   }
   if (groups.size <= 1) {
     compileAs(groups.values().next().value)
