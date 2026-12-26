@@ -170,6 +170,26 @@ func contextCachedFieldsFor(root *store.Root, id, mapID string) contextCachedFie
 	return out
 }
 
+// contextTeamMmrs sets header["team_mmrs"] (team id as a string, "0", "1", to the team's MMR)
+// from one skill entry's Result.TeamMmrs, the skill answer's own per-team MMR object. The skill
+// answer has no per-player MMR: every entry of a match carries the same TeamMmrs, so the first
+// entry that has one decides and later entries leave it alone. A value that is not a finite
+// number is dropped; nothing is set when no entry carries one (unranked or old matches).
+func contextTeamMmrs(header contextJSON, result map[string]any) {
+	if _, done := header["team_mmrs"]; done {
+		return
+	}
+	mmrs := contextJSON{}
+	for team, v := range object(result["TeamMmrs"]) {
+		if n, ok := contextNumber(v); ok {
+			mmrs[team] = n
+		}
+	}
+	if len(mmrs) > 0 {
+		header["team_mmrs"] = mmrs
+	}
+}
+
 // contextSkill decorates the scoreboard rows with the per-player CSR rank from the
 // cached skill.json. icon_url is set only when the badge file is in the built set: a
 // badge the build did not write would 404, and an empty URL is the documented fallback
@@ -182,6 +202,7 @@ func contextSkill(header contextJSON, rows []contextJSON, skill map[string]any, 
 		}
 		xuid := strings.TrimSuffix(strings.TrimPrefix(textValue(entry["Id"]), "xuid("), ")")
 		result := object(entry["Result"])
+		contextTeamMmrs(header, result)
 		recap := object(result["RankRecap"])
 		post := object(recap["PostMatchCsr"])
 		initial, _ := contextNumber(post["InitialMeasurementMatches"])
