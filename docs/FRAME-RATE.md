@@ -2019,7 +2019,34 @@ out from. A render compares them and works out again only what moved, by three's
 **What the card has is not asked twice.** A buffer says itself which version the card holds, where three looked it up per attribute and draw. A scene's light arrays, its fog and the clip planes go to a program once per camera, and only when they moved. The opaque sort takes one
 note per entry and looks nothing up while it compares. A map's level-of-detail cell is asked again only once the camera has gone as far as the cell was from its next edge.
 
-- **Exact.** `window.__it3dShownLists.mode = 1` on the draw thread compares every kept list, buffer and entry with a fresh one before it is used: 31.5 million on Live Fire and Outlook, none differed. Offline, `draw-bench.mjs --check` compares all the card holds at 41,000 draws
+- **Exact.** `window.__it3dShownLists.mode = 1` on the draw thread compares every kept list, buffer and entry with a fresh one before it is used: 55.4 million on Live Fire (High and Standard) and Outlook (High), none differed. Offline, `draw-bench.mjs --check` compares all the card holds at 41,000 draws
   over three scenes: none differed. `mode = 3` puts the way of section 22 back, to time it.
+- **Measured** on the second PC (Ryzen 9950X, RTX 3090, High, 1920x1080, a Live Fire fight, four laps in turns): a picture takes 10.07 ms of the drawing thread where it took 10.64. Faster in all four laps, and the slowest tenth of the pictures takes about 0.9 ms less.
 - **For code that draws:** `add`, `remove` and `visible` need nothing. A child list changed in place needs `forgetShown`. An attribute's version moves by `needsUpdate` alone, and a geometry's attributes by `setAttribute` and `deleteAttribute`. A `Group` with a draw order makes
   every pass walk again (none has one today). A wrapper put around `renderer.renderBufferDirect` later on switches the kept entries off.
+
+**Where the drawing thread stands with it** (same scene and PC, read from a profile, scaled to a picture of 10.0 ms):
+
+| Part | ms |
+|---|---|
+| scene pass (about 250 draws; its shadows 0.29, working out what is in view 0.24) | 3.25 |
+| pass after the occlusion (about 90 draws) | 1.35 |
+| matrices of what moves | 0.44 |
+| outline mask, blur, red reticle | 0.49 |
+| the rest of the drawing half | 0.27 |
+| effects placed (projectiles 0.53, grenades 0.29, idle weapons 0.25, shields 0.25, pads 0.14, others) | 1.81 |
+| players placed (body 0.37, body effects 0.26, weapon 0.12) | 1.23 |
+| labels, minimap, map props, glows, settings, occlusion questions | 0.50 |
+
+No part of this thread is large on its own any more. A draw of the scene pass costs about 6.5 µs, spread over looking at the object, comparing, and the calls to the browser.
+
+**The graphics thread is the next one.** Windows' own recorder, read with Microsoft's symbols (Live Fire, High, second PC, about 3,000 samples of a millisecond on the graphics process's main thread):
+
+| Part | Share |
+|---|---|
+| sending a program's block of values again (`UpdateSubresource`, called from ANGLE's `StateManager11::updateState`) | 28% |
+| the rest of setting a draw's state (`updateState`) | 19% |
+| naming textures: Chromium calls `glObjectLabel` at every `bindTexture` | 8% |
+| the map's pieces, once their batch's state is set | 0.6% |
+
+On Direct3D 11 a program's values are one block for each shader stage, and one changed number sends that stage's whole block again at the next draw. Which numbers change between draws, and what a shared block would save, is the next thing to measure (TODO 4i).
