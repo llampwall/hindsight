@@ -154,7 +154,7 @@ const port = Number(portFlag ?? rigT?.dev ?? 9333)
 const server = serverFlag ?? (rigT?.srv ? `http://127.0.0.1:${rigT.srv}` : 'http://127.0.0.1:8177')
 // The CDP plumbing (connect, send, evaluate, heldShot, done, the wake rule) lives in
 // tools/theater/cdp.mjs, built here over this command line's own words (`cmd`, `rest`, --wake).
-const cdp = createCdp({ port, page: pageOpt, cmd, rest, wakeFlag })
+const cdp = createCdp({ port, page: pageOpt, cmd, rest, wakeFlag, rig: !!rigT })
 const { connect, outputPage, send, evaluate, heldShot, done, listeners } = cdp
 async function needPlayer() {
   const ok = await evaluate('!!window.__it3dPlayer')
