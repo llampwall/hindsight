@@ -1779,3 +1779,105 @@ the merged map 0.17, the map's layered batches 0.16, then a tail of some three h
 
 How to read these recordings again: `wpr` with processor samples and stacks (0.12 ms), plus V8's provider `57277741-3638-4A4B-BDBA-0AC6E45DA56C` for our function names; `xperf -symbols` with Microsoft's
 symbol server for `msedge.dll`. A build made with `IT3D_PERF_BUILD=1` keeps readable names. Recording slows the page by about a third to a half, so read shares, not milliseconds.
+
+## 18. How a finished picture reaches the screen (2026-12-25, afternoon)
+
+Read from eleven browser recordings of the same fight (i5-13500 and RTX 4080, 120 Hz, High, 1920x1080, Live Fire 343ac86b first person) and from the source of Chromium 159.0.8154.113, the version inside WebView2
+159.0.4402.78. No new run. "Shown" is new match pictures the screen reported.
+
+**The browser's rules** (CONFIRMED in the source, seen in the recordings):
+- A canvas on a worker may have two pictures the browser has not acknowledged. A refresh signal read with two out is refused, and the next chance is the next refresh.
+- The refresh signal and the acknowledgment come by two connections into one queue, and only the first letter of a connection is read at a time. When a picture reaches the screen the browser sends two notes in front of the
+  acknowledgment, just as the next picture starts, so the signal is read first and the start refused though the acknowledgment has arrived. In the fast recording that is 92 of 111 refusals in 3 s; the refusals cost the thread about a fifth of its time.
+  Any turn between two pictures lets it read the acknowledgment.
+- One window update may be in flight, and it waits for the calls of the picture it shows. The graphics thread that carries out our calls also reads pixels back for the hidden-map cull and paints the page: 11.6 ms a
+  picture (our calls 6.1, read-backs 2.2, the page 1.3, the update itself 0.6), against 9.8 on the drawing thread and about 10 on the card.
+
+**The page changed on every refresh for nothing.** The damage ring's full-view canvas was cleared on every page frame, arcs or not. The player followed takes no hit in the recorded seconds, and over the match a player has an arc
+up 19% of the time alive. It was the only new thing in about half of the page's frames that had one (82 a second, 43 without it). The timeline's playhead moved 30 times a second by a tenth of a pixel; by whole pixels it is about 3,
+which leaves 19. Both now stay still while they show the same (`arcLayerStale`, `atWholePixel`).
+
+**A model of these rules, fed with each recording's own costs,** comes within about 8% of the recorded rate in ten of the eleven, nearly always above it (it is wrong for "at most two pictures ahead", 62 against 49). Hiding the page was measured at +8% and
+came out at +7%. Its forecasts, all INFERRED until measured, shown a second:
+
+| Change | Fast recording (75) | Slow recording (50, the model says 53) |
+| --- | --- | --- |
+| The next picture placed ahead of the signal | 82 | 53 |
+| The page quiet (ring and playhead) | 82 | 56 |
+| The hidden-map answers read every other picture | 76 | 56 |
+| Ahead, page quiet | 91 | 57 |
+| All three | 96 | 57 |
+| All three, and 20% off the drawing thread | 106 (the card stops at about 100) | 68 |
+| Two window updates in flight (a browser switch), in any combination | 0 to 6% fewer, at best 1% more | the same |
+
+- **A faster drawing thread alone does not show more**: the graphics thread is 91 to 97% busy, so the extra pictures pile up behind it (59 to 85 shown against 75). That is also why starting at once showed half (section 17).
+  First take work off the graphics thread, then the drawing thread's savings count.
+- The slow recordings run the same calls 1.5 to 2.2 times slower on every thread, with the threads on a processor 98 to 100% of that time. Slow cores, shared cores or clock: not settled by a recording.
+
+**Measured that evening** (one build, the three switched in turns, four laps of 3 s each, the PC busy with other work, 1920x1080 at High). About a tenth more, and noisy:
+
+| State | Shown a second | Graphics thread, ms a picture |
+| --- | --- | --- |
+| Before | 46 | 20 to 23 |
+| Ring and playhead still | 50 | 15 to 17 |
+| And the hidden-map answers read behind a fence (`cardRead3d.ts`: a small context of its own, asked only once the card is done) | 52 | 15 to 17 |
+| And the next picture placed ahead | 50 | 15 to 17 |
+| And the answers read every other picture | 50 | 15 to 17 |
+
+- The graphics thread was still 88 to 98% busy: it held the rate. Of 15.2 ms a picture, 10.5 were our own calls, which section 19 takes up.
+- **Placing ahead gave nothing because it threw its work away** (CONFIRMED by a count: 208 pictures placed and dropped beside 533 drawn, 3.5 ms a drawn picture). The gate compared a picture placed for "the signal less the placing time" with the
+  film at the signal itself, so once placing took 8 ms or more, the gate's own limit, every one was made anew.
+- **The gate now compares like with like** (`FilmClock.forecast` and `acceptPlacement`, `SignalClock.waitAfterPlacement`): the picture is placed for the film time it is expected to be drawn at, and accepted against that. Same fight, one start,
+  three matched laps: 53 shown a second with it, 44 with the old gate, 52 with placing ahead off; 8 to 17 placements dropped in five seconds instead of 36 to 45. So it no longer loses, and it gains nothing while the drawing thread has only 1 to 2 ms
+  a picture to spare. It stays off (`poseAhead`) until a quiet PC shows its gain.
+- **The fence way was given up for good at the first late answer.** A load keeps the graphics thread busy for minutes, so one start in three read its answers through the old 2D canvas for the whole viewing, at 3 to 3.5 ms a picture instead of 0.4.
+  A missed deadline is now tried again after 1, 2, 4 seconds and so on, up to 32; an error or a lost context still ends it.
+- Tried that evening and not kept, none of them outside the noise of about 4 a second: bodies placed once and reused, textures kept on shared units, only the used part of the particle buffers uploaded, the outline mask's roots skipped,
+  the page's HUD painted on the drawing thread's message.
+- **The name tags cost more than anything else on the page.** Measured the same night with section 19's pieces in, one start, the three ways in turns over three laps of 3 s:
+
+  | Name tags and markers | Shown a second | Page frames a second | Graphics thread, ms a picture |
+  | --- | --- | --- | --- |
+  | As they are, page elements over the picture | 57 | 57 to 70 | 13.4 |
+  | Not shown (`display: none` on their layer) | 69 | 15 to 16 | 9.2 |
+  | Each on a layer of its own (`will-change: transform`) | 59 | 58 to 69 | 12.4 |
+
+  Not shown was ahead in every lap (by 8, 9 and 20). Each picture moves the labels' page elements (`labelRenderer3d.ts`, played on the page by `mirrorDom.ts`), so the page sends a frame of its own after nearly every picture: a second window
+  update, the labels' tiles painted anew, and the tags a refresh behind the players. Pictures waiting for those updates lose at most half a picture a second; the work itself is the price. A layer for each tag keeps the updates and most of the
+  painting. The way out is to draw the tags as part of the 3D picture. The gain on a quiet PC, where the card is the limit, is not measured.
+- **What else runs on the PC sets the rate more than any of this.** Sixteen turns with the threads left alone, raised in priority or kept on the fast cores: shown = 75.6 less 0.378 for each percent of the processor other programs
+  use (r -0.945), and the four ways lie within 3 pictures of each other once that is taken off. On the slow cores it is 46 where 61 was due: Windows already puts the busy threads on the fast ones. No core or priority setting ships.
+- The card needs about 10.5 ms (timed with a dummy job queued ahead of the picture, so that it never waits for our calls); its timers read 12.6 to 13.4 as usual, because they count that waiting.
+
+## 19. The map's pieces named by their draws (2026-12-25, evening)
+
+**Why each piece was dear** (CONFIRMED in ANGLE's source). A batch is one `multiDrawElementsWEBGL` over many pieces, and its shader asks `gl_DrawID` which piece it draws. Direct3D 11 has no such thing, so ANGLE keeps it as a uniform:
+every piece that is not empty costs an upload of the program's whole block of vertex uniforms and a draw of its own, 7,000 to 8,600 a picture, and every vertex reads its piece's number and matrix from two textures.
+
+**Now** (`pieceStream3d.ts`) the matrices are a vertex stream that steps once a piece, the very array three keeps for its texture, and each entry of the multi-draw says where in the stream it begins. Nothing is uploaded for a piece, no vertex
+reads a texture for its place, pieces the cull emptied are left out, and neighbors with the same triangles and consecutive ids go out as one entry. That leaves about 3,700 entries for 7,000 pieces. The same pieces, matrices and order.
+
+The call (`multiDrawElementsInstancedBaseVertexBaseInstanceWEBGL`) belongs to a draft extension that Chromium offers only with `--enable-webgl-draft-extensions`, so the app's window starts it with that switch (`window_windows.go`). In a browser
+without it `installPieceStream` changes nothing and the old way draws. 48 of about 450 programs read the stream.
+
+**Measured** (one build started three times: with, without, with; i5-13500 and RTX 4080, High, 1920x1080, Live Fire fight, first person, the PC busy):
+
+| A picture | Old way (3 recordings) | Named (6 recordings) |
+| --- | --- | --- |
+| Shown a second | 37.0 | 43.8 |
+| Our calls on the graphics thread | 12.2 ms | 9.3 ms |
+| Drawing thread | 18.8 ms | 15.7 ms |
+
+- **The picture is the same.** At three paused moments the two ways differ by 54.4 to 55.2 dB, two starts of the same way by 54.4 to 55.4: grain at edges, nothing else.
+- What the card itself saves is not settled: 9.2 and 9.3 ms in the first start, 10.9 and 11.4 in the third, against 11.4 the old way. The dummy job was shorter than our calls took that evening, so the timers may still hold waiting.
+- **The first open after the update compiles every shader once more** (the switch changes what the browser keys its stored shaders by, INFERRED): ten minutes on that busy PC, about two afterwards.
+- Gathering equal pieces that do not stand next to each other would leave about 3,000 entries of the 3,700, and sorting by natural neighbors saves a tenth of the pieces: neither is worth its bookkeeping.
+
+## 20. Shaders kept between starts (2026-12-25, night)
+
+**The browser threw its stored shaders out of memory at every start** (CONFIRMED in Chromium 159's source). The graphics process reads the whole store on disk into memory as it starts, newest first, whatever its memory limit. The first program
+compiled after that cuts the memory down to its limit, beginning with the newest. With 1 GB on disk and 256 MB in memory, one new shader made nearly every program of the match compile again, at every start. Both limits are now 512 MB
+(`webviewShaderCacheArguments`, `window_windows.go`), so what is on disk fits in memory.
+
+The same match opened at High with the PC busy: 205 and 244 s before, the graphics process at 636 and 796 s of processor time; 126 s and 330 s once the store fitted. That start had both limits at 1 GB, to keep a store that was already over 512 MB
+whole, and the PC was less busy, so the processor time compares better than the clock. One start. INFERRED: a store over 512 MB is cut once more, at the first start with the new limits, and is whole from then on.

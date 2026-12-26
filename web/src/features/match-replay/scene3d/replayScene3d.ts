@@ -316,6 +316,13 @@ export function husk(target: object): void {
   }
 }
 
+/** finishPicture runs what is left of a `picture`, all of it when none of it ran yet, and gives the followed player's status. */
+export function finishPicture(picture: Generator<undefined, PovStatus>): PovStatus {
+  let at = picture.next()
+  while (!at.done) at = picture.next()
+  return at.value
+}
+
 export class ReplayScene3d implements Replay3DExportSource {
   private readonly renderer: THREE.WebGLRenderer
   /** The GPU filters float textures linearly (the baked probe read's hardware path needs it, `resolveHwProbe`). */
@@ -2879,13 +2886,23 @@ export class ReplayScene3d implements Replay3DExportSource {
    * everything else (placement, cameras, tags, census, the draw) stays at display rate.
    */
   render(frame: number): PovStatus {
+    return finishPicture(this.picture(frame))
+  }
+
+  /**
+   * picture is one `render` in two halves: it stops once, with everything placed (players, camera, effects,
+   * the sun's shadows) and nothing drawn to the canvas yet, so the draw thread can place the next picture
+   * while it waits for the browser's signal (`drawWorker.placeAhead`). One left after its first half draws nothing;
+   * the next picture places everything again.
+   */
+  *picture(frame: number): Generator<undefined, PovStatus> {
     // The shield readbacks land here, at the frame's start, before any draw of this frame is queued:
     // `getBufferSubData` (on the HUD's own WebGL context) is a synchronous round trip that answers
     // only after every command queued before it, so a read inside the HUD's paint, after this
     // scene's draws, waits on the whole frame's GPU work; a read here waits only on the previous
     // frame's, already run.
     const recording = frameRecorder.active
-    const renderAt = recording ? performance.now() : 0
+    let renderAt = recording ? performance.now() : 0
     dropUnfinished(this.renderer) // what a picture that threw left on three's stacks
     landShieldReadbacks()
     if (recording) frameRecorder.set(RECORD_READBACK, performance.now() - renderAt)
@@ -2894,7 +2911,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     if (this.exportScene.held) return this.lastStatus
     // The slow-frame log (`slowFrames3d`): the whole call is timed below (at every return), against
     // the previous call's start. The screen's frames only — the export's `render` returns above.
-    const slowAt = performance.now()
+    let slowAt = performance.now()
     const slowGap = this.slowPrevAt ? slowAt - this.slowPrevAt : 0
     this.slowPrevAt = slowAt
     // A seek or a jump: the frame moved more than `FILM_TICK_JUMP` from the last ticked frame
@@ -3006,6 +3023,11 @@ export class ReplayScene3d implements Replay3DExportSource {
       this.playerQueries?.idle()
     }
     t = markStep(p, 3, t)
+    const placedAt = performance.now()
+    yield
+    // The wait between the halves belongs to neither: no step, slow picture or record counts it.
+    const waited = performance.now() - placedAt
+    t += waited; slowAt += waited; renderAt += waited
     // The fog start plane's view depth follows the camera's FOV and aspect (depthFog3d).
     setFogStartView(this.camera.projectionMatrix)
     // Every program's uniform arrays upload only when their content changed (`arrayUniformCache3d`).

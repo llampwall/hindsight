@@ -47,6 +47,7 @@ import { shareShadowDepth } from './bodyShadow3d'
 import { isMergedMaterial } from './layeredArrays3d'
 import { LevelBatch } from './levelBatch3d'
 import { registerCullBatch, unregisterCullBatch, type BatchPlacements } from './mapCull3d'
+import { attachPieceStream } from './pieceStream3d'
 import { clearDrawnBy, drawnBy, markDrawnBy, surfaceFamily } from './surfaceProbe3d'
 
 /** The attributes a merged layered material reads (`layeredArrays3d`); `normal` too when it is smooth. */
@@ -297,6 +298,7 @@ export function batchLayer(root: THREE.Object3D): LayerBatches {
         box.copy(bounds.get(mesh.geometry) as THREE.Box3).applyMatrix4(mesh.matrixWorld)
         placements.boxes.set([box.min.x, box.min.y, box.min.z, box.max.x, box.max.y, box.max.z], id * 6)
       }
+      attachPieceStream(batch)
       // Culled against the fog's distance as well as the view (the shadow pass passes no scene: unchanged).
       // An opaque batch draws its instances unsorted (the depth test orders them; three sorts every
       // render by default). A batch culls once per view: the passes that draw the scene again from the

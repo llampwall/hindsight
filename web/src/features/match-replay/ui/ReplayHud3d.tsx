@@ -19,7 +19,7 @@ import { displayClockMs, type ReplayWindowBounds } from '../model/replayWindow'
 import { ReplayHudFeed3d } from './ReplayHudFeed3d'
 import { ReplayKillPopup3d } from './ReplayKillPopup3d'
 import { ShieldHud3d } from './ShieldBar3d'
-import { DAMAGE_ARC_URL, paintDamageArcs } from './damageArcPaint'
+import { arcLayerStale, DAMAGE_ARC_URL, paintDamageArcs } from './damageArcPaint'
 import { ScoreBar3d, scoreBarSides, type ScoreBarSide } from './ScoreBar3d'
 import { scoreBarObjectivesAt, type ScoreBarObjective } from '../model/scoreBarObjectives'
 import { AMMO_SHADOW_INK, ensureHudColors, WEAPON_BODY_INK, WEAPON_FILL_INK, WEAPON_LINE_INK } from './hudColors'
@@ -466,10 +466,12 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
     return () => { gone = true; if (retry) clearTimeout(retry) }
   }, [cornerShown, hudAlpha, sceneRef])
   useEffect(() => () => sceneRef?.current?.hudLight('wires', null, null, 0), [sceneRef])
-  // Repaint the damage-arc ring when the frame moves (the arcs derive from it). The canvas is
-  // only mounted under the shield bar's condition, so the ref is null otherwise and this no-ops.
+  // Repaint the damage-arc ring when the frame moves (the arcs derive from it), and leave the layer alone while it
+  // is empty and stays empty (`arcLayerStale`). The canvas is only mounted under the shield bar's condition, so the
+  // ref is null otherwise and this no-ops.
   const damageArcs = ath?.damageArcs ?? []
   const damageArcPaint = useRef<() => void>(() => {})
+  const damageArcShown = useRef(false)
   useRepaintOnResize(damageArcCanvasRef, damageArcPaint, !!ath?.shieldState)
   useEffect(() => {
     damageArcPaint.current = () => {
@@ -481,10 +483,12 @@ export function ReplayHud3d({ doc, xuid, frameRef, locale, kills, nameOfXuid, pl
       if (w === 0 || h === 0) return
       const bw = Math.round(w * dpr)
       const bh = Math.round(h * dpr)
+      if (!arcLayerStale(damageArcs.length, damageArcShown.current, canvas.width !== bw || canvas.height !== bh)) return
       if (canvas.width !== bw) canvas.width = bw
       if (canvas.height !== bh) canvas.height = bh
       const ctx = canvas.getContext('2d')
       if (!ctx) return
+      damageArcShown.current = damageArcs.length > 0
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
       ctx.clearRect(0, 0, w, h)
       paintDamageArcs(ctx, damageArcs, { x: w / 2, y: h / 2 }, h, damageArcReady ? damageArcImage : null)

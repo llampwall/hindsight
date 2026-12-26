@@ -23,7 +23,7 @@ import { formatClock, frameToMs, framesPerSecond } from '../lib/replay/replayLog
 import type { ReplayDocumentReady } from '../lib/replay/replayNormalize'
 import { markGlyphClass } from './markStyles'
 import { useFrame, type PlaybackFrameStore } from './playbackFrameStore'
-import { clampUnit, frameAt, fractionAtFrame } from './scrubMath'
+import { atWholePixel, clampUnit, frameAt, fractionAtFrame } from './scrubMath'
 import { rateLabel } from './scrubMotion'
 import type { PlayerEvent, ScrubMark } from './scrubMarks'
 import { laneHeight, laneKinds, laneRows, rulerTicks, type LaneSpan } from './timelineLane'
@@ -307,7 +307,8 @@ export function ScrubBar({ doc, frame, events, kinds = [], dead = [], rowInk, on
   const deadHigh = useRef(0)
   deadHigh.current = Math.max(deadHigh.current, deadPool, dead.length, most.dead)
   const deadSlots = deadHigh.current
-  const fraction = fractionAtFrame(frame, doc.frameCount)
+  // The playhead moves when it moves a pixel: about 3 times a second on a ten-minute film, not on each of its 30 frames.
+  const fraction = atWholePixel(fractionAtFrame(frame, doc.frameCount), width, window.devicePixelRatio || 1)
   const pct = `${fraction * 100}%`
   const clock = formatClock(frameToMs(frame, doc))
   return (

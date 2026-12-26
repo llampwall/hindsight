@@ -102,6 +102,7 @@ import { readStoredFlag, subscribePreference, subscribeReset } from '../settings
  *    keeps each film frame's cull flags, 'read' and 'skip' replay them with the pyramid's answer read and
  *    discarded or not read at all (`pyramidPace3d`, read there, not by `readPerfToggles`)
  *  - meterLand: unset by default: another thread reads the exposure meter's image (`meterAnswer3d`); 'buffer' reads it here, as before.
+ *  - answerRead: unset by default: that thread, and the pyramid's, read behind a fence (`cardRead3d`); 'canvas' reads through a 2D canvas, as before.
  *  - pyramidLand: unset ('thread') by default: how the pyramid's answer is read, 'thread' by another thread from a
  *    picture of it, 'mid' inside the frame's step, 'start' at the frame's start, 'latch' at the start after the
  *    fence was seen passed (also what 'thread' falls back to)
@@ -163,6 +164,7 @@ export interface PerfToggles {
   exposureFreeze: boolean
   exposureDiscard: boolean
   shieldSurface: boolean
+  poseAhead: boolean
   pixelRatio: number | null
 }
 
@@ -223,10 +225,11 @@ export const PERF_TOGGLES_DEFAULT: Readonly<PerfToggles> = Object.freeze({
   exposureFreeze: false,
   exposureDiscard: false,
   shieldSurface: true,
+  poseAhead: false,
   pixelRatio: null,
 })
 
-const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'depthOnce', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'lampRangeFirst', 'lampFacingFirst', 'lampShadowPacked', 'pyramidBlitGate', 'bakedHwProbe', 'mapCull', 'meterCull', 'hudHold', 'scopeHold', 'scopeLinear', 'drawFamilies', 'flatDraw', 'flatDrawVerify', 'exposureFreeze', 'exposureDiscard', 'shieldSurface'] as const
+const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'depthOnce', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'lampRangeFirst', 'lampFacingFirst', 'lampShadowPacked', 'pyramidBlitGate', 'bakedHwProbe', 'mapCull', 'meterCull', 'hudHold', 'scopeHold', 'scopeLinear', 'drawFamilies', 'flatDraw', 'flatDrawVerify', 'exposureFreeze', 'exposureDiscard', 'shieldSurface', 'poseAhead'] as const
 
 /** The pixel ratios accepted from the console. */
 const RATIO_MIN = 0.25
@@ -256,6 +259,11 @@ export function installPerfToggles(): void {
 /** rayVerifyOn: the console's `rayVerify` knob now (read at each map ray cast, without a full read of the knobs). */
 export function rayVerifyOn(): boolean {
   return typeof window !== 'undefined' && window.__it3dPerfToggles?.rayVerify === true
+}
+
+/** poseAheadOn: the console's `poseAhead` knob now (read by the draw thread at each signal, without a full read of the knobs). */
+export function poseAheadOn(): boolean {
+  return typeof window !== 'undefined' && window.__it3dPerfToggles?.poseAhead === true
 }
 
 /** hudHoldOn: the console's `hudHold` knob now (read at each HUD paint, without a full read of the knobs). */

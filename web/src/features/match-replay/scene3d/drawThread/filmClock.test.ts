@@ -81,4 +81,22 @@ describe('FilmClock', () => {
     const end = play(c, at, at + 1500, RATE * 4, film)
     expect(Math.abs(c.read(end) - (film + (end - at) * RATE * 4)) / (RATE * 4)).toBeLessThan(25)
   })
+
+  it('keeps a picture read ahead only while the film runs on to it', () => {
+    /** A film played to `at`, and the frame read then for a picture 5 ms later. */
+    const ahead = () => { const c = new FilmClock(100), at = play(c, 0, 1000); return { c, at, film: c.read(at + 5) } }
+    const on = ahead()
+    expect(on.c.near(on.film, on.at + 5, 8)).toBe(true)
+    expect(on.c.near(on.film, on.at + 40, 8)).toBe(false) // the signal came far later than expected
+    for (const to of [25, 500, 129.9]) { // a seek back, ahead, and a pause
+      const { c, at, film } = ahead()
+      c.set(to, at + 1); c.set(to, at + 2)
+      expect(c.near(film, at + 5, 8)).toBe(false)
+      expect(c.read(at + 5)).toBe(to)
+    }
+    const { c, at, film } = ahead()
+    for (let i = 0; i < 6; i++) c.set(500 + i * 0.2, at + 1 + i * 0.2 / RATE) // a seek, running again before the signal
+    expect(c.running).toBe(true)
+    expect(c.near(film, at + 35, 8)).toBe(false)
+  })
 })
