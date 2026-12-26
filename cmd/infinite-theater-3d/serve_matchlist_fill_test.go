@@ -23,6 +23,10 @@ func TestMatchlistLargeStoreFillsInBackground(t *testing.T) {
 		writeListMatchFiles(t, root, id, store.Match{MatchID: id, MapName: "Test Map", MapModule: "moda", ImportedAt: "2026-01-01T00:00:00Z"})
 	}
 	h := newTestHandlers(root, nil)
+	// The store reads its new folders first, and says so (202) until it has.
+	for deadline := time.Now().Add(20 * time.Second); get(t, h, "/api/matches", nil).Code == http.StatusAccepted && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
+	}
 	if rows := listSummaryRows(t, h); len(rows) != n+1 {
 		t.Fatalf("first answer has %d rows, want %d", len(rows), n+1)
 	}
