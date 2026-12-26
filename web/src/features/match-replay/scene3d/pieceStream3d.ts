@@ -154,14 +154,14 @@ export function namePieceDraws(renderer: THREE.WebGLRenderer): void {
 }
 
 /** attachPieceStream: `batch`'s matrices as its geometry's stream (the array itself, no copy); nothing while the stream is off. */
-export function attachPieceStream(batch: THREE.BatchedMesh): void {
+export function attachPieceStream(batch: { geometry: THREE.BufferGeometry }): void {
   const matrices = (batch as unknown as { _matricesTexture: THREE.DataTexture | null })._matricesTexture
   if (!pieceStream.on || !matrices) return
   batch.geometry.setAttribute(PIECE_MATRIX, new THREE.InstancedBufferAttribute(matrices.image.data as unknown as Float32Array, 16))
 }
 
 /** pieceMoved: a piece's matrix was written (three writes it into the array the stream shows): it goes up again. */
-export function pieceMoved(batch: THREE.BatchedMesh): void {
+export function pieceMoved(batch: { geometry: THREE.BufferGeometry }): void {
   const stream = batch.geometry.getAttribute(PIECE_MATRIX) as THREE.InstancedBufferAttribute | undefined
   if (stream !== undefined) stream.needsUpdate = true
 }
