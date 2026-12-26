@@ -1885,3 +1885,37 @@ The same match opened at High with the PC busy: 205 and 244 s before, the graphi
 **A store far over its limit is thrown away whole.** Chromium drops the store when it holds over 80 MB more than the limit (`backend_impl.cc`, `CheckIndex`), it does not trim it. The first two starts with the 512 MB limits on this PC took
 449 and 386 s, the graphics process at 3572 and 3180 s: the first found the old large store, dropped it and saved nothing of its own (CONFIRMED: every program in the store dates from the second start; why that session saved nothing is not
 known). The app now reads the store's size before it opens its window and lowers a large store's limit by 64 MB a start (`shaderStoreKB`), so nothing is lost at once.
+
+## 21. The name tags drawn in the picture (2026-12-25, night)
+
+**What they cost** as page elements is in section 18: each one moves when the camera does, so the page sent a frame of its own after nearly every picture.
+
+**Now** the draw thread draws them itself, after everything else in the picture (`replayScene3d.ts`, `drawLabels`). Each layer lists what its markers show, part by part (`navMarks3d.ts`, the lists the video export already painted from), `labelRenderer3d.ts` places them as
+before, and `labelPaint3d.ts` turns every part into a quad of one texture. A picture's labels are one draw (`labelPass3d.ts`). Nothing of them reaches the page, and a tag stands where its player does in the same picture.
+
+- **The tiles** (`labelSheet3d.ts`). An icon or a name is painted once on a 2D canvas and copied into a sheet of 2048 x 1024 texels (2048 x 2048 when that is full). Every look the match can show is painted while it loads (step `label-tiles`; 64 tiles in about
+  28 ms on a test page with 40 kinds of label). A text that keeps changing, a distance or a countdown, is set from its letters' tiles. The tiles are painted again once the view has been over 10% larger or smaller for 30 pictures.
+- **The page's look.** Both ways were drawn in the same browser for 40 kinds of label and compared:
+  - A browser draws light text heavier than its shape, by the lightness of its color and the PC's own text settings (contrast and gamma). The sheet holds shapes without color, so the painter asks the browser once for each ink how heavy it comes out (`inkWeight`)
+    and takes the letters' cover to that power. Without that the text held 78 to 93% of the page's ink, with it 95 to 105%.
+  - `font:` resets a `line-height` written before it, so the markers' lines are as high as the font sets them. A canvas gives a font's rise and fall in whole pixels, so they are measured at 2000 px. Texts stand within 0.03 px of the page's layout, pings within 0.5
+    (the font's line gap, which a canvas does not tell).
+  - A marker's opacity applies to the whole marker. A docked pad's badge and its arrow are one quad for that reason: as two at 70% each, the white glyph shone through the arrow.
+- **What stays HTML:** everything while the scene runs on the page's own thread, the name plates of the view from above, and the analysis labels.
+- **They have the picture's resolution.** At Native that is the screen's own. With Resolution at 1080p or 1440p in a larger window they are as soft as the picture.
+- **The switch:** `__it3dPerfToggles.labelsInPicture = false` on the draw thread brings the HTML ones back, to compare.
+
+**Measured** (2026-12-25 and 26, High, picture 1920 pixels wide, Live Fire's fight at film 29.3 to 32.8 s in first person, four laps of each way in turns, one start of the app):
+
+| | HTML | in the picture | labels hidden |
+| --- | --- | --- | --- |
+| Quiet second PC (RTX 5090, Ryzen 9 9950X, no screen limit), pictures drawn a second | 94.8 (90.9 to 96.7) | **108.9** (102 to 114) | 107.4 (104.6 to 112.8) |
+| First PC (RTX 4080, i5-13500, other programs taking 32 to 64% of the processor), the same | 53.5 (52.0 to 55.4) | **58.6** (57.1 to 60.0) without its first lap, 54.7 with it (43.0) | 62.1 (58.5 to 66.1) |
+| First PC, pictures the browser showed a second (its own trace, 3 s each, counted by a second reader) | 54.1 | **61.9** | |
+| First PC, frames a second the page sent on its own | 48.3 | 10.3 | |
+
+The first lap in the picture on the first PC was the first of all laps after the match opened. What slowed it is not known, so both means are given.
+
+Compared at the same paused moments the two ways differ by 0.1 of 255 on average, only at the labels, on both PCs. Not seen in the app yet, only on the test page: a ping, a countdown, a docked pad's arrow, a zone's capture ring, and an exported frame.
+
+**Left:** the page still sends about 10 frames a second of its own. The score bar's clock is one source (every 30 film frames); four bursts in the fight are INFERRED to be the reticle's full-view canvas (`ReplayHud3d.tsx`).

@@ -56,12 +56,13 @@ const toSrgb = (c: number) => (c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.
  * the DOM's `feColorMatrix` (`navpointTintMatrix`) with `color-interpolation-filters: linearRGB`.
  */
 export function tintPixels(data: Uint8ClampedArray, tint: LinearRgba): void {
-  const [r, g, b, a] = tint
+  // Each channel has 256 values: their answers once, not once a pixel.
+  const [r, g, b] = tint.map((t) => Uint8Array.from({ length: 256 }, (_, v) => Math.round(toSrgb(Math.min(1, toLinear(v / 255) * t)) * 255)))
   for (let i = 0; i < data.length; i += 4) {
-    data[i] = Math.round(toSrgb(Math.min(1, toLinear(data[i] / 255) * r)) * 255)
-    data[i + 1] = Math.round(toSrgb(Math.min(1, toLinear(data[i + 1] / 255) * g)) * 255)
-    data[i + 2] = Math.round(toSrgb(Math.min(1, toLinear(data[i + 2] / 255) * b)) * 255)
-    data[i + 3] = Math.round(data[i + 3] * a)
+    data[i] = r[data[i]]
+    data[i + 1] = g[data[i + 1]]
+    data[i + 2] = b[data[i + 2]]
+    data[i + 3] = Math.round(data[i + 3] * tint[3])
   }
 }
 
