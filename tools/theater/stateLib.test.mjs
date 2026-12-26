@@ -32,7 +32,7 @@ test('an added page route: the hash, the wedge rule, the record, the line and th
     assert.match(wedgeOf(page({ hash: '#/reels/r2', state })), /names r2, but __it3dState says r1/)
     const rec = stateRecord({ page: page({ hash: '#/reels/r1', state }) })
     assert.equal(rec.reelId, 'r1')
-    assert.match(stateLine(rec), /^reel reel r1 Live Fire \| /)
+    assert.match(stateLine(rec), /^reel reel r1 ready Live Fire \| /)
     assert.equal(stateRecord({ page: page() }).reelId, null)
   } finally {
     clearExtensions('page.routes')
@@ -60,7 +60,12 @@ test('stateLine: one line with every field', () => {
   const rec = stateRecord({ page: page(), build: { version: '0.2.0', commit: 'abc1234', exe: 'ffee', from: 'server' }, diag: true, pid: 4242 })
   assert.equal(rec.film.frame, 370)
   assert.equal(rec.wedged, null)
-  assert.equal(stateLine(rec), 'match match m1 Live Fire | at 12.35 s frame 370 paused (speed x1) | pov Player One 1st | view 3d | exposure n/a | layers: n/a | diagnostics on | build 0.2.0 commit abc1234 exe ffee | pid 4242')
+  assert.equal(stateLine(rec), 'match match m1 ready Live Fire | at 12.35 s frame 370 paused (speed x1) | pov Player One 1st | view 3d | exposure n/a | layers: n/a | diagnostics on | build 0.2.0 commit abc1234 exe ffee | pid 4242')
+  // Every stage is named, so a match that is ready and one that says nothing read differently.
+  const loading = stateRecord({ page: page({ state: { ...ready, match: { stage: 'scene', fraction: 0.4, phase: 'map' } } }) })
+  assert.match(stateLine(loading), /^match match m1 scene Live Fire \| /)
+  const silent = stateRecord({ page: page({ state: { route: 'match', matchId: 'm1', at: 1 } }) })
+  assert.match(stateLine(silent), /^match match m1 Live Fire \| /)
   const playing = stateRecord({ page: page({ now: { seconds: 1, frame: 30, playing: true, speed: 2 }, layers: [{ name: 'hud', on: false, default: true }] }), diag: false, build: { version: '0.2.0', commit: 'c', exe: null, from: 'last load report' } })
   assert.match(stateLine(playing), /at 1\.00 s frame 30 playing x2 \| .* \| layers: changed hud \| diagnostics off \| build 0\.2\.0 commit c exe - \(last load report\) \| pid -$/)
   const home = stateRecord({ page: { hash: '', root: 3, state: { route: 'home', at: 1 }, now: null, pov: null, layers: null } })
