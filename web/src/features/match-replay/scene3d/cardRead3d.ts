@@ -14,8 +14,10 @@
 
 type Bytes = Uint8Array<ArrayBuffer>
 
-/** The longest a fence is waited for (ms); past it this way is given up for good. */
+/** The longest a fence is waited for (ms). */
 const GIVE_UP_MS = 1000
+/** Keep reading through the canvas for a second before one recovery attempt. */
+const RETRY_AFTER_MS = 1000
 
 export class CardRead {
   private readonly gl: WebGL2RenderingContext
@@ -24,6 +26,10 @@ export class CardRead {
   private texture: WebGLTexture | null = null
   private width = 0
   private height = 0
+  private expired = false
+
+  /** Only a missed deadline on a live context is eligible for another try. */
+  get timedOut(): boolean { return this.expired }
 
   constructor(gl: WebGL2RenderingContext) {
     this.gl = gl
@@ -43,6 +49,8 @@ export class CardRead {
 
   /** bytes: the picture's RGBA rows, top row first; null when the card did not answer. One call at a time. */
   async bytes(picture: ImageBitmap): Promise<Bytes | null> {
+    const checkAgain = this.expired
+    this.expired = false
     const { gl } = this
     const { width, height } = picture
     const first = width !== this.width || height !== this.height
@@ -59,11 +67,12 @@ export class CardRead {
       state = gl.clientWaitSync(fence, 0, 0)
     }
     gl.deleteSync(fence)
+    if (state === gl.TIMEOUT_EXPIRED) this.expired = !gl.isContextLost()
     if (state !== gl.ALREADY_SIGNALED && state !== gl.CONDITION_SATISFIED) return null
     const out = new Uint8Array(width * height * 4)
     gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, out)
-    // Asking for an error is one more trip behind the scene's calls, so only the first picture of a size pays it.
-    return first && gl.getError() !== gl.NO_ERROR ? null : out
+    // A timeout can skip a new size's first error check. Repeat it once on recovery.
+    return (first || checkAgain) && gl.getError() !== gl.NO_ERROR ? null : out
   }
 
   /** resize: a texture and a buffer for `width` x `height`. All stay bound: nothing else uses this context. */
@@ -84,22 +93,34 @@ export class CardRead {
 
 /**
  * PictureRead: a picture's bytes through `CardRead`, or through a 2D canvas where there is no such context, for
- * good once it failed, and for one picture when the console asks (`answerByCanvas`, cullAnswer3d).
+ * one picture when asked (`answerByCanvas`, cullAnswer3d), or while recovering from a slow start.
  */
 export class PictureRead {
   private card: CardRead | null
+  private retryAt = 0
   private sheet: OffscreenCanvasRenderingContext2D | null = null
 
-  constructor(card: CardRead | null = CardRead.open()) {
-    this.card = card
+  constructor(card?: CardRead | null) {
+    // An explicit null requests canvas only. A busy startup may not have a context yet.
+    this.card = card === undefined ? CardRead.open() : card
+    if (card === undefined && !this.card) this.retryAt = performance.now() + RETRY_AFTER_MS
   }
 
   /** bytes: RGBA rows, top row first, or null when neither way works. */
   async bytes(picture: ImageBitmap, byCanvas = false): Promise<Bytes | Uint8ClampedArray | null> {
-    if (this.card && !byCanvas) {
+    if (byCanvas) return this.bySheet(picture)
+    const retry = this.retryAt !== 0
+    if (retry) {
+      if (performance.now() < this.retryAt) return this.bySheet(picture)
+      this.retryAt = 0
+      // Reuse the existing context after a timeout. Open only if none was available at startup.
+      this.card ??= CardRead.open()
+    }
+    if (this.card) {
       const got = await this.card.bytes(picture).catch(() => null)
       if (got) return got
-      this.card = null
+      if (!retry && this.card.timedOut) this.retryAt = performance.now() + RETRY_AFTER_MS
+      else this.card = null
     }
     return this.bySheet(picture)
   }
