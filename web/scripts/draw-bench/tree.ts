@@ -2,18 +2,28 @@
 /**
  * tree.ts: a tree whose objects are hidden, shown, added, taken out, moved to another parent and cleared at random, between
  * pictures and in the middle of one, met by every walk a picture has: the matrices, the after-occlusion layer, a hidden
- * player, three's own three. `step` draws and returns what each walk met, in order. With the kept lists of shown children
- * (`shownChildren3d`) and without them it must come out the same.
+ * player, three's own three. `step` draws and returns what each walk met, in order. With the kept lists (`shownChildren3d`)
+ * and without them it must come out the same.
  */
 import * as THREE from 'three'
 
-import { afterAoList, moveAfterAoObjects } from '../../src/features/match-replay/scene3d/afterAoLayer3d'
+import { AFTER_AO_LAYER, afterAoAlone, afterAoList, moveAfterAoObjects } from '../../src/features/match-replay/scene3d/afterAoLayer3d'
 import { hideBareBones } from '../../src/features/match-replay/scene3d/bareBones3d'
 import { updateVisibleMatrices } from '../../src/features/match-replay/scene3d/matrixWalk3d'
 import { PlayerHide } from '../../src/features/match-replay/scene3d/playerHide3d'
-import { forgetShown } from '../../src/features/match-replay/scene3d/shownChildren3d'
+import { drawNext, drawsOf, forgetShown } from '../../src/features/match-replay/scene3d/shownChildren3d'
 
-export interface Tree { frames: number; step(renderer: THREE.WebGLRenderer, frame: number): string[] }
+/** `flat`: how many pictures so far had the scene's list of what draws, and were not walked. */
+export interface Tree { frames: number; flat(): number; step(renderer: THREE.WebGLRenderer, frame: number): string[] }
+
+const drawn = (o: THREE.Object3D): boolean => { const d = o as THREE.Mesh & { isLight?: boolean }; return d.isMesh === true || d.isLight === true }
+/** What draws under `o`, asked of a walk. */
+const walked = (o: THREE.Object3D, out: THREE.Object3D[] = []): THREE.Object3D[] => {
+  if ((o.visible as unknown) === false) return out
+  if (drawn(o)) out.push(o)
+  for (const c of o.children) walked(c, out)
+  return out
+}
 
 export function makeTree(renderer: THREE.WebGLRenderer): Tree {
   let seed = 11
@@ -42,6 +52,8 @@ export function makeTree(renderer: THREE.WebGLRenderer): Tree {
     const kind = rand(6)
     const o: THREE.Object3D = kind === 0 ? new THREE.Group() : kind < 3 ? new THREE.Bone() : new THREE.Mesh(geometry, materials[kind - 3])
     o.name = `n${i}`
+    // A group with a draw order cannot be told in a flat list: with one of these in sight every pass walks.
+    if (kind === 0 && i > 160) o.renderOrder = 1
     o.castShadow = rand(2) === 0
     o.position.set(rand(9) - 4, rand(9) - 4, rand(5) - 2)
     if (rand(4) > 0) home(o).add(o)
@@ -77,8 +89,10 @@ export function makeTree(renderer: THREE.WebGLRenderer): Tree {
   const lent: THREE.Object3D[] = []
   const hidden = new PlayerHide()
   const names = (l: readonly THREE.Object3D[] | null) => (l === null ? 'none' : l.map((o) => o.name).join(' '))
+  let flat = 0
   return {
     frames: 160,
+    flat: () => flat,
     step(r, frame) {
       const met: string[] = []
       for (let k = rand(7); k > 0; k--) CHANGES[rand(CHANGES.length)]()
@@ -88,7 +102,26 @@ export function makeTree(renderer: THREE.WebGLRenderer): Tree {
       met.push(`places ${all.map((o) => o.matrixWorld.elements[12].toFixed(2)).join(' ')}`)
       moveAfterAoObjects(scene)
       const late = afterAoList()
-      met.push(`late ${names(late)}`)
+      const alone = afterAoAlone()
+      if (alone) flat++
+      // The topmost objects of that layer's pass, or each of them alone, or the whole scene: what the pass draws is the same.
+      const meets = (o: THREE.Object3D): THREE.Object3D[] => (alone ? [o] : walked(o)).filter((x) => (x as THREE.Light).isLight || x.layers.isEnabled(AFTER_AO_LAYER))
+      met.push(`late ${names((late ?? [scene]).flatMap(meets))}`)
+      // A list is of what is under the object: whether that shows is for the pass to ask.
+      met.push(`draws ${names((scene.visible ? drawsOf(scene) : null) ?? walked(scene))}`)
+      const kids = scene.children, mask = camera.layers.mask
+      camera.layers.set(AFTER_AO_LAYER)
+      if (late !== null && alone) drawNext(late)
+      else if (late !== null) {
+        // The scene lent another list for one draw, the same array each time.
+        lent.length = 0
+        lent.push(...late)
+        scene.children = lent
+        forgetShown(scene)
+      }
+      r.render(scene, camera)
+      scene.children = kids
+      camera.layers.mask = mask
       const seen: string[] = []
       // The outline mask's way: what it meets it may hide, and shows again after the draw.
       const away: THREE.Object3D[] = []
@@ -99,16 +132,6 @@ export function makeTree(renderer: THREE.WebGLRenderer): Tree {
       r.render(scene, camera)
       for (const o of away) o.visible = true
       r.render(scene, camera)
-      if (late !== null && frame % 3 === 0) {
-        // The late pass's way: the scene lent another list for one draw, the same array each time.
-        const kids = scene.children
-        lent.length = 0
-        lent.push(...late, some(), some())
-        scene.children = lent
-        forgetShown(scene)
-        r.render(scene, camera)
-        scene.children = kids
-      }
       // The outline mask's holder: its list is edited in place and adopts nobody.
       holder.children.length = 0
       for (let k = 0; k < 4; k++) holder.children.push(some())

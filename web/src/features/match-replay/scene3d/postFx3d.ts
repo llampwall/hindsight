@@ -56,7 +56,7 @@ import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js'
 
 import { CLIP_LEVEL, type ClipCells } from '../export/clipMetric'
 
-import { AFTER_AO_LAYER, afterAoList, moveAfterAoObjects, withLightsDark } from './afterAoLayer3d'
+import { AFTER_AO_LAYER, afterAoAlone, afterAoList, moveAfterAoObjects, withLightsDark } from './afterAoLayer3d'
 import { BLOOM_STRENGTH, GlowBloomPass } from './bloom3d'
 import { GameBloomPass, type GameBloomSettings } from './gameBloom3d'
 import type { LightShaftSettings } from './godRays3d'
@@ -72,7 +72,7 @@ import { withDepthOnce } from './depthOnce3d'
 import { DEPTH_PREPASS_LAYER } from './depthPrepass3d'
 import { withMainScenePass } from './mapCull3d'
 import { withoutHidden } from './mapPieces3d'
-import { forgetShown } from './shownChildren3d'
+import { drawNext, forgetShown } from './shownChildren3d'
 import { GTAO_FINAL_INTENSITY, type IndirectAo } from './indirectAo3d'
 import { Outline3d } from './outline3d'
 import { VolumetricPass, type FogLampTile } from './volumetric3d'
@@ -1233,7 +1233,9 @@ try { window.__it3dAfterAo = AFTER_AO_COUNTER } catch { /* no window (tests) */ 
  * comes from this frame's walk alone (never a list cached across frames: a player hidden this
  * frame and shown the next must not be missed). The `renderToScreen` branch keeps the full
  * render (it draws layer 0 too, where the list does not reach). Switched off with
- * `window.__it3dAfterAoFlat = false` (default on).
+ * `window.__it3dAfterAoFlat = false` (default on). Where three keeps the scene's flat list of what
+ * draws (`afterAoAlone`), nothing is swapped: three is handed the pass's objects for its next render
+ * (`drawNext`).
  */
 class AfterAoPass extends Pass {
   needsSwap = false
@@ -1271,24 +1273,31 @@ class AfterAoPass extends Pass {
           const kids = scene.children
           const auto = scene.matrixWorldAutoUpdate
           const listed = flat.length
+          const alone = afterAoAlone() ? flat : null
           scene.matrixWorldAutoUpdate = false
-          scene.children = flat as THREE.Object3D[]
-          forgetShown(scene)
+          if (alone === null) {
+            scene.children = flat as THREE.Object3D[]
+            forgetShown(scene)
+          }
           try {
             this.camera.layers.set(AFTER_AO_LAYER)
             renderer.setRenderTarget(readBuffer)
             // The scene's lights are on this layer too (one light state for every pass:
             // `seenAfterAo`), at zero here: the particles and see-through surfaces get no
             // direct light, as before.
-            withoutHidden(() => withLightsDark(scene, () => renderer.render(scene, this.camera)))
+            withoutHidden(() => withLightsDark(scene, () => {
+              if (alone !== null) drawNext(alone)
+              renderer.render(scene, this.camera)
+            }))
           } finally {
             // A scene.add / scene.remove during the draw (a render hook) would have acted on the
             // borrowed list and is lost at restore: say so once, it would need the full render.
-            if (scene.children.length !== listed && !afterAoSwapWarned) {
+            if (alone !== null) drawNext(null)
+            else if (scene.children.length !== listed && !afterAoSwapWarned) {
               afterAoSwapWarned = true
               console.warn('postFx3d: the scene changed its children during the after-occlusion draw; that change was lost')
             }
-            scene.children = kids
+            if (alone === null) scene.children = kids
             scene.matrixWorldAutoUpdate = auto
           }
         } else {
