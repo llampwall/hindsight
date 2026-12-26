@@ -22,6 +22,7 @@ import type * as THREE from 'three'
 
 import { HUD_FONT_FAMILY } from '../ui/hudFonts'
 import { Label } from './labelRenderer3d'
+import type { LabelMark3d, NavMarkShape, TextShadow } from './navMarks3d'
 import { markLabelKind } from '../ui/hudPaintKinds'
 
 /** How long after a teammate's last damage dealt or taken his "!" shows (ms). A stand-in, NOT GAME DATA. */
@@ -30,13 +31,24 @@ export const ENGAGED_MS = 2000
 /** The marker a teammate shows under his name. */
 export type TeamMark = 'none' | 'engaged' | 'dead'
 
-/** The game-look tag's inline style (3D view). The size and outline are read off Jordan's shots. */
+/** The game-look tag's text, CSS px (3D view). The size and outline are read off Jordan's shots. */
+const TAG_TEXT = { weight: 500, px: 13, spacing: 0.02, shadows: [[0, 0, 1, 0.95], [0, 0, 2, 0.8], [0, 1, 1, 0.6]] as readonly TextShadow[] }
+
+/** The game-look tag's inline style. */
 export const GAME_TAG_STYLE: Readonly<Record<string, string>> = {
-  font: `500 13px ${HUD_FONT_FAMILY}`,
-  letterSpacing: '0.02em',
+  font: `${TAG_TEXT.weight} ${TAG_TEXT.px}px ${HUD_FONT_FAMILY}`,
+  letterSpacing: `${TAG_TEXT.spacing}em`,
   lineHeight: '1',
   whiteSpace: 'nowrap',
-  textShadow: '0 0 1px rgba(0,0,0,0.95), 0 0 2px rgba(0,0,0,0.8), 0 1px 1px rgba(0,0,0,0.6)',
+  textShadow: TAG_TEXT.shadows.map(([x, y, blur, alpha]) => `${x ? `${x}px` : 0} ${y ? `${y}px` : 0} ${blur}px rgba(0,0,0,${alpha})`).join(', '),
+}
+
+/** tagMark: a game-look tag as the picture draws it (`labelPaint3d`): the name in its ink over its outline. */
+export function tagMark(obj: THREE.Object3D, name: string, ink: string, opacity: number): LabelMark3d {
+  return {
+    obj, scale: 1, opacity, css: true,
+    parts: [{ kind: 'text', text: name, font: `${TAG_TEXT.weight} ${HUD_FONT_FAMILY}`, em: TAG_TEXT.px, tight: true, color: ink, spacing: TAG_TEXT.spacing, shadows: TAG_TEXT.shadows, dx: 0, dy: 0, alpha: 1 }],
+  }
 }
 
 /** One damage record, as the document carries it (`damages[]`). */
@@ -80,12 +92,18 @@ export function engagedAt(frames: readonly number[] | undefined, frame: number, 
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
 
+/** A marker shape's size, and its top edge under the tag's point (CSS px): the name is about 13 px tall. */
+const MARK_PX = 13
+const MARK_TOP_PX = 11
+/** The shapes are drawn in a box of this many units. */
+const MARK_BOX = 16
+
 /** A marker shape's SVG: the X, or the "!" in a circle, outlined dark like the name. */
 function markSvg(kind: Exclude<TeamMark, 'none'>, color: string): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, 'svg')
   svg.setAttribute('viewBox', '-8 -8 16 16')
-  svg.setAttribute('width', '13')
-  svg.setAttribute('height', '13')
+  svg.setAttribute('width', String(MARK_PX))
+  svg.setAttribute('height', String(MARK_PX))
   svg.style.cssText = 'display:block;overflow:visible;filter:drop-shadow(0 0 1px rgba(0,0,0,0.9));'
   const el = (name: string, attrs: Record<string, string>) => {
     const e = document.createElementNS(SVG_NS, name)
@@ -100,6 +118,45 @@ function markSvg(kind: Exclude<TeamMark, 'none'>, color: string): SVGSVGElement 
     el('circle', { cx: '0', cy: '3.5', r: '1.1', fill: '#fff' })
   }
   return svg
+}
+
+/** paintMark: the same shape on a canvas (`markSvg`), around its origin at `px` canvas pixels a CSS px. */
+function paintMark(kind: Exclude<TeamMark, 'none'>, color: string, g: CanvasRenderingContext2D, px: number): void {
+  g.scale(MARK_PX / MARK_BOX, MARK_PX / MARK_BOX)
+  // The SVG's drop shadow gives its blur's deviation, a canvas twice that; the "!" lies inside the disc.
+  g.shadowColor = 'rgba(0,0,0,0.9)'
+  g.shadowBlur = 2 * px
+  g.fillStyle = g.strokeStyle = color
+  g.beginPath()
+  if (kind === 'dead') {
+    g.moveTo(-5, -5), g.lineTo(5, 5), g.moveTo(5, -5), g.lineTo(-5, 5)
+    g.lineWidth = 2.4
+    g.lineCap = 'square'
+    g.stroke()
+    return
+  }
+  g.arc(0, 0, 6.6, 0, Math.PI * 2)
+  g.fill()
+  g.shadowColor = 'transparent'
+  g.fillStyle = g.strokeStyle = '#fff'
+  g.beginPath()
+  g.moveTo(0, -3.9), g.lineTo(0, 1.1)
+  g.lineWidth = 2
+  g.lineCap = 'round'
+  g.stroke()
+  g.beginPath()
+  g.arc(0, 3.5, 1.1, 0, Math.PI * 2)
+  g.fill()
+}
+
+/** teamMarkMark: a marker as the picture draws it (`labelPaint3d`). */
+export function teamMarkMark(obj: THREE.Object3D, kind: Exclude<TeamMark, 'none'>, color: string): LabelMark3d {
+  const shape: NavMarkShape = {
+    kind: 'shape', key: `teamMark|${kind}`, reach: MARK_PX / 2 + 4, ink: color,
+    paint: (g, px, ink) => paintMark(kind, ink, g, px),
+    dx: 0, dy: MARK_TOP_PX + MARK_PX / 2, alpha: 1,
+  }
+  return { obj, scale: 1, opacity: 1, css: true, parts: [shape] }
 }
 
 /** A player's marker label: a zero-size point whose shape sits just under the name's center. */
@@ -118,8 +175,8 @@ function markEls(): { point: HTMLDivElement; shape: HTMLDivElement } {
   const point = markLabelKind(document.createElement('div'), 'teamMark')
   point.style.cssText = 'width:0;height:0;pointer-events:none;'
   const shape = document.createElement('div')
-  // Under the name: the tag is centered on the same point, its text about 13 px tall.
-  shape.style.cssText = 'position:absolute;left:0;top:11px;transform:translate(-50%,0);pointer-events:none;'
+  // Under the name: the tag is centered on the same point.
+  shape.style.cssText = `position:absolute;left:0;top:${MARK_TOP_PX}px;transform:translate(-50%,0);pointer-events:none;`
   point.appendChild(shape)
   return { point, shape }
 }

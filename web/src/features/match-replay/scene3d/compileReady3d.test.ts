@@ -52,6 +52,36 @@ it('at the end, does the first use of every linked program the renderer holds, n
   expect(used).toEqual(['waited', 'other state'])
 })
 
+it('asks once a look about a program, however many waits and materials are on it', async () => {
+  let ready = false
+  let asks = 0
+  const shared = { isReady: () => { asks++; return ready } }
+  const wait = () => compileReady(fakeRenderer(new Map([[new THREE.MeshBasicMaterial(), shared], [new THREE.MeshBasicMaterial(), shared]])), new THREE.Scene(), new THREE.PerspectiveCamera())
+  const both = Promise.all([wait(), wait()])
+  expect(asks).toBe(1)
+  ready = true
+  await both
+  expect(asks).toBe(2)
+})
+
+it('asks in turn, and rests ten times as long as the answers took (a round trip to the graphics process each)', async () => {
+  const asks = Array.from({ length: 10 }, () => 0)
+  const start = performance.now()
+  const programs = asks.map((_, i) => ({
+    isReady: () => {
+      asks[i]++
+      for (const t = performance.now(); performance.now() - t < 1;) { /* the round trip */ }
+      return performance.now() - start > 200
+    },
+  }))
+  const total = () => asks.reduce((a, b) => a + b, 0)
+  const wait = compileReady(fakeRenderer(new Map(programs.map((p) => [new THREE.MeshBasicMaterial(), p]))), new THREE.Scene(), new THREE.PerspectiveCamera())
+  expect(total()).toBeLessThanOrEqual(3)
+  await wait
+  expect(Math.min(...asks)).toBeGreaterThanOrEqual(1)
+  expect(total()).toBeLessThan(50) // asked every 10 ms, all of them, it was 200
+})
+
 it('settles when a pending material is disposed mid-compile (three left the promise hanging)', async () => {
   const a = new THREE.MeshBasicMaterial()
   const programs = new Map<THREE.Material, Program | undefined>([[a, { isReady: () => false }]])

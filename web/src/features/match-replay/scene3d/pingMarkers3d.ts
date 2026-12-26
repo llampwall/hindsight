@@ -34,7 +34,7 @@ import type { ActionContext, ActionLayer3d } from './actionScene3d'
 import { decodeImages } from './hudWarmStage3d'
 import { Label } from './labelRenderer3d'
 import { navpointOpacityCss, navpointOpacityFactor } from '../model/navpointOpacity'
-import type { NavMark3d, NavMarkPart } from './navMarks3d'
+import { DISTANCE_LETTERS, type NavMark3d, type NavMarkPart } from './navMarks3d'
 import { navpointScaleAt } from './objectiveNavpoints3d'
 import { cq, NAV_TEXT_EM_PER_SIZE, navpointDistanceText } from './padNavpointMarkers3d'
 import { DOCK_CENTER_X, DOCK_CENTER_Y, gameClampPoint } from './padNavpointMath3d'
@@ -310,27 +310,37 @@ export class PingMarkers3dLayer implements ActionLayer3d {
   navMarks(out: NavMark3d[]): void {
     const styles = this.styles
     if (!styles) return
+    for (const m of this.markers.values()) if (m.obj.visible) out.push(this.markOf(m, !!m.ping.enemy, styles))
+  }
+
+  /** navMarkLooks: an enemy ping and a ping without an enemy, docked with their arrow. */
+  async navMarkLooks(): Promise<NavMark3d[]> {
+    await this.loading
+    const styles = this.styles
+    if (!styles) return []
+    return [true, false].map((enemy) => this.markOf({ obj: this.ctx.root, scale: 1, distanceText: DISTANCE_LETTERS, docked: true, dockDir: 0 }, enemy, styles))
+  }
+
+  /** markOf: a marker as it shows. */
+  private markOf(m: Pick<Marker, 'scale' | 'distanceText' | 'docked' | 'dockDir'> & { obj: THREE.Object3D }, enemy: boolean, styles: PingStyles): NavMark3d {
     const style = styles.enemy
-    for (const m of this.markers.values()) {
-      if (!m.obj.visible) continue
-      const tint = (c: string | undefined) => (c === 'enemy' && !m.ping.enemy ? 'white' : c)
-      const parts: NavMarkPart[] = []
-      for (const l of [...style.layers].sort((a, b) => a.z - b.z)) {
-        if (!(l.alpha > 0)) continue
-        const scale = l.scale > 0 ? l.scale : 1
-        parts.push({ kind: 'image', url: `${HUD_SET}${l.file}`, width: l.width * scale, height: l.height * scale, dx: 0, dy: 0, ink: inkOf(tint(l.color2 ?? l.color), styles.colors), alpha: l.alpha })
-      }
-      const ink = inkOf(tint('enemy'), styles.colors)
-      if (m.distanceText) {
-        const weight = /medium/i.test(style.distanceFont) ? 500 : 400
-        parts.push({ kind: 'text', text: m.distanceText, font: `italic ${weight} 'Normative Pro', ${HUD_FONT_FAMILY}`, em: style.distanceSize * NAV_TEXT_EM_PER_SIZE, color: ink, dx: 0, dy: style.distanceOffsetY, alpha: 1 })
-      }
-      if (m.arrow && m.docked && style.arrow) {
-        const r = style.arrowOffset ?? 0
-        parts.push({ kind: 'image', url: `${HUD_SET}${style.arrow.file}`, width: style.arrow.width, height: style.arrow.height, dx: Math.cos(m.dockDir) * r, dy: Math.sin(m.dockDir) * r, rotate: m.dockDir - Math.PI / 2, ink, alpha: 1 })
-      }
-      out.push({ obj: m.obj, scale: m.scale, opacity: navpointOpacityFactor(), parts })
+    const tint = (c: string | undefined) => (c === 'enemy' && !enemy ? 'white' : c)
+    const parts: NavMarkPart[] = []
+    for (const l of [...style.layers].sort((a, b) => a.z - b.z)) {
+      if (!(l.alpha > 0)) continue
+      const scale = l.scale > 0 ? l.scale : 1
+      parts.push({ kind: 'image', url: `${HUD_SET}${l.file}`, width: l.width * scale, height: l.height * scale, dx: 0, dy: 0, ink: inkOf(tint(l.color2 ?? l.color), styles.colors), alpha: l.alpha })
     }
+    const ink = inkOf(tint('enemy'), styles.colors)
+    if (m.distanceText) {
+      const weight = /medium/i.test(style.distanceFont) ? 500 : 400
+      parts.push({ kind: 'text', text: m.distanceText, font: `italic ${weight} 'Normative Pro', ${HUD_FONT_FAMILY}`, em: style.distanceSize * NAV_TEXT_EM_PER_SIZE, color: ink, dx: 0, dy: style.distanceOffsetY, alpha: 1 })
+    }
+    if (m.docked && style.arrow?.file) {
+      const r = style.arrowOffset ?? 0
+      parts.push({ kind: 'image', url: `${HUD_SET}${style.arrow.file}`, width: style.arrow.width, height: style.arrow.height, dx: Math.cos(m.dockDir) * r, dy: Math.sin(m.dockDir) * r, rotate: m.dockDir - Math.PI / 2, ink, alpha: 1 })
+    }
+    return { obj: m.obj, scale: m.scale, opacity: navpointOpacityFactor(), parts }
   }
 
   /** navMarkFiles: the diamond's layers and the arrow. */

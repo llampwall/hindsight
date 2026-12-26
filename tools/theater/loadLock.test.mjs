@@ -80,21 +80,26 @@ test('a page load nobody declared is refused where it is sent; a read of the add
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'theater-load-'))
     const file = path.join(dir, 'try.mjs')
     fs.writeFileSync(file, `import { createCdp } from ${JSON.stringify(new URL('./cdp.mjs', import.meta.url).href)}
-const c = createCdp({ port: ${port}, cmd: 'state' }); await c.connect(); console.log(await c.evaluate('location.hash'))
-process.argv[2] === 'reload' ? await c.send('Page.reload') : await c.evaluate("location.hash = '#/x'"); console.log('SENT')`)
+const c = createCdp({ port: ${port}, cmd: 'state', rig: process.argv[3] === 'rig' }); await c.connect(); console.log(await c.evaluate('location.hash'))
+process.argv[2] === 'reload' ? await c.send('Page.reload') : await c.evaluate("location.hash = '#/x'"); c.done('SENT')`)
+    const go = (...words) => new Promise((done) => {
+      const c = spawn(process.execPath, [file, ...words], { windowsHide: true, env: { ...process.env, THEATER_HEAVY_TEST: path.join(dir, 'heavy.json') } })
+      let out = ''
+      for (const s of [c.stdout, c.stderr]) s.on('data', (d) => { out += d })
+      c.on('close', (code) => done({ code, out }))
+    })
     for (const how of ['reload', 'hash']) {
-      const r = await new Promise((done) => {
-        const c = spawn(process.execPath, [file, how], { windowsHide: true, env: { ...process.env, THEATER_HEAVY_TEST: path.join(dir, 'heavy.json') } })
-        let out = ''
-        for (const s of [c.stdout, c.stderr]) s.on('data', (d) => { out += d })
-        c.on('close', (code) => done({ code, out }))
-      })
+      const r = await go(how)
       assert.equal(r.code, 10, r.out)
       assert.match(r.out, /^#\/\n?[^]*without the heavy-job lock/)
       assert.doesNotMatch(r.out, /SENT/)
     }
     assert.equal(app.reloads, 0)
     assert.equal(app.hash, '#/')
+    // The lock is this PC's: a page on a rig is not its business.
+    const far = await go('hash', 'rig')
+    assert.equal(far.code, 0, far.out)
+    assert.equal(app.hash, '#/x')
   })
 })
 

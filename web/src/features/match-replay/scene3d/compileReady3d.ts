@@ -34,6 +34,25 @@ export function waitWhileLinking(work: Promise<unknown>, ms: number): Promise<vo
 
 type Program = { isReady(): boolean | null; getUniforms?(): unknown; name?: string; cacheKey?: string }
 
+/** One `compileReady`: how much of it is left, and what tells its caller (progress, the end). */
+interface Wait { left: number; programOf(material: THREE.Material): Program | undefined; tell(): void }
+/** What a wait is on: a program, for the material it was compiled for (null: another program of that compile). */
+interface Link { wait: Wait; material: THREE.Material | null }
+
+/**
+ * The programs that were still linking when last asked and the waits on them, the one asked longest
+ * ago first. One look asks for all waits (`look`): a program that really compiles has no completion
+ * query (`keptShaders3d`), and its answer is a round trip to the graphics process, 0.1 ms, up to 1 ms
+ * while that compiles and in a shown match the rest of the frame's drawing. A map's first open has
+ * 400 such programs under some 40 waits.
+ */
+const linking = new Map<Program, Link[]>()
+const waits = new Set<Wait>()
+/** How long one look asks; it then rests ten times as long as it took, within these bounds. */
+const LOOK_MS = 2
+const LOOK_REST_MS = [10, 100] as const
+let nextLook: ReturnType<typeof setTimeout> | undefined
+
 /** A compile wait that ran out (`compileReady`): the programs still linking then link inside a draw. */
 export type CompileTimeout = { at: number; waitedMs: number; total: number; pending: { material: string; program: string }[] }
 
@@ -43,15 +62,15 @@ export type CompileTimeout = { at: number; waitedMs: number; total: number; pend
  * fable-fps's cold first opens on de8feeaa (2026-12-01, Live Fire and Recharge) spent 106.9 s in
  * variant-prepare, the 90 s cap plus the layer's decode: the wait ran out on both.
  */
-function noteCompileTimeout(waitedMs: number, total: number, pending: ReadonlyMap<THREE.Material, Program | undefined>, extra: ReadonlySet<Program> = new Set()): void {
+function noteCompileTimeout(waitedMs: number, total: number, left: readonly { program: Program; material: THREE.Material | null }[]): void {
   const entry: CompileTimeout = {
     at: Math.round(performance.now()),
     waitedMs: Math.round(waitedMs),
     total,
-    pending: [
-      ...[...pending].map(([m, p]) => ({ material: `${m.type}:${m.name}`, program: `${p?.name ?? ''} ${(p?.cacheKey ?? '').slice(0, 120)}` })),
-      ...[...extra].map((p) => ({ material: '(another program of a compiled material)', program: `${p.name ?? ''} ${(p.cacheKey ?? '').slice(0, 120)}` })),
-    ],
+    pending: left.map(({ program: p, material: m }) => ({
+      material: m ? `${m.type}:${m.name}` : '(another program of a compiled material)',
+      program: `${p.name ?? ''} ${(p.cacheKey ?? '').slice(0, 120)}`,
+    })),
   }
   const w = globalThis as { __it3dCompileTimeouts?: CompileTimeout[] }
   ;(w.__it3dCompileTimeouts ??= []).push(entry)
@@ -83,12 +102,58 @@ function programsOf(renderer: THREE.WebGLRenderer): readonly Program[] {
  * per material (its `currentProgram` when compiled), and a material compiled in two states (two
  * clip-plane groups, camouflage) left the other program for its first draw, 6.4 s at Vacancy's
  * countdown on fe172d46 (2026-11-30). Already-used programs return at once (three caches their
- * uniforms); one still linking is left alone (asking it would block until it links).
+ * uniforms); one still linking is left alone (asking it would block until it links), and one a wait
+ * is on is that wait's.
  */
 export function resolveLinkedPrograms(renderer: THREE.WebGLRenderer): void {
-  for (const program of programsOf(renderer)) {
-    try { if (program.isReady() === true) resolveProgram(program) } catch { /* deleted meanwhile */ }
+  for (const program of programsOf(renderer)) if (!linking.has(program)) isDone(program)
+}
+
+/** isDone: the program has linked (its first use is made then) or was deleted meanwhile (`isReady` null, or it throws). */
+function isDone(program: Program): boolean {
+  let ready: boolean | null = null
+  try { ready = program.isReady() } catch { /* deleted */ }
+  if (ready) resolveProgram(program)
+  return ready !== false
+}
+
+/** look asks the programs still linking in turn, tells the waits, and comes back while any is left. */
+function look(): void {
+  nextLook = undefined
+  let asked = 0
+  for (let n = linking.size; n > 0 && asked < LOOK_MS; n--) {
+    const [program, links] = linking.entries().next().value!
+    linking.delete(program)
+    // A material disposed meanwhile (no program left on it) is done.
+    const live = links.filter(({ wait, material }) => !material || wait.programOf(material))
+    const start = performance.now()
+    const done = !live.length || isDone(program)
+    if (!done) {
+      asked += performance.now() - start
+      linking.set(program, live)
+    } else if (live.length) lastLinked = performance.now()
+    for (const link of links) if (done || !live.includes(link)) link.wait.left--
   }
+  for (const wait of waits) wait.tell()
+  lookLater(asked)
+}
+
+/** lookLater sets the next look while programs are linking, `asked` ms having gone into the last one. */
+function lookLater(asked: number): void {
+  if (!linking.size || nextLook !== undefined) return
+  nextLook = setTimeout(look, Math.min(LOOK_REST_MS[1], Math.max(LOOK_REST_MS[0], 10 * asked)))
+}
+
+/** leave takes a wait off the programs it is still on, and returns those. */
+function leave(wait: Wait): { program: Program; material: THREE.Material | null }[] {
+  const left: { program: Program; material: THREE.Material | null }[] = []
+  for (const [program, links] of linking) {
+    const others = links.filter((link) => link.wait !== wait)
+    for (const link of links) if (link.wait === wait) left.push({ program, material: link.material })
+    if (others.length) linking.set(program, others)
+    else linking.delete(program)
+  }
+  return left
 }
 
 /**
@@ -276,57 +341,52 @@ export function compileReady(
   // another state (the warm-up's camouflage pass) moves `currentProgram` to its own program, and
   // this wait must still be on this one.
   const programOf = (material: THREE.Material) => (renderer.properties.get(material) as { currentProgram?: Program }).currentProgram
-  const pending = new Map<THREE.Material, Program | undefined>()
-  for (const material of compiled) pending.set(material, programOf(material))
+  const own: { program: Program | undefined; material: THREE.Material | null }[] = []
+  for (const material of compiled) own.push({ program: programOf(material), material })
   // Every other program this compile started: one material drawn on several kinds of mesh (the
   // outline's mask on a skinned body, a merged shadow and an instanced part) gets one program per
   // kind, and only the last is its `currentProgram`. Unwaited, the others were still in the GPU
   // process's queue when the warm-up drew them, and the draw linked them behind the whole queue
   // (Recharge, 2026-12-02: the mask's instanced program, 10.9 s inside the warm-up's passes).
-  const tracked = new Set([...pending.values()])
-  const extra = new Set<Program>()
-  for (const program of programsOf(renderer)) if (!before.has(program) && !tracked.has(program)) extra.add(program)
-  const total = pending.size + extra.size
+  const tracked = new Set(own.map((o) => o.program))
+  for (const program of programsOf(renderer)) if (!before.has(program) && !tracked.has(program)) own.push({ program, material: null })
+  const total = own.length
   const start = performance.now()
   let reported = -1
   return new Promise((resolve) => {
-    const check = (): void => {
-      try {
-        for (const [material, program] of pending) {
-          // Disposed meanwhile (no program left on it), deleted (`isReady` null), or linked.
-          if (!program || !programOf(material)) { pending.delete(material); continue }
-          const ready = program.isReady()
-          if (ready === false) continue
-          if (ready) resolveProgram(program)
-          pending.delete(material)
-          lastLinked = performance.now()
+    const wait: Wait = {
+      left: 0,
+      programOf,
+      tell: () => {
+        const { left } = wait
+        if (onProgress && total - left !== reported) {
+          reported = total - left
+          onProgress(reported, total)
         }
-        for (const program of extra) {
-          // Deleted meanwhile (`isReady` null, or it throws) counts as done, like a material's.
-          let ready: boolean | null = null
-          try { ready = program.isReady() } catch { /* deleted */ }
-          if (ready === false) continue
-          if (ready) resolveProgram(program)
-          extra.delete(program)
-          lastLinked = performance.now()
-        }
-      } catch {
-        pending.clear()
-        extra.clear()
-      }
-      const left = pending.size + extra.size
-      if (onProgress && total - left !== reported) {
-        reported = total - left
-        onProgress(reported, total)
-      }
-      if (left === 0 || performance.now() - Math.max(start, lastLinked) > maxMs) {
-        if (left > 0) noteCompileTimeout(performance.now() - start, total, pending, extra)
+        if (left > 0 && performance.now() - Math.max(start, lastLinked) <= maxMs) return
+        waits.delete(wait)
+        if (left > 0) noteCompileTimeout(performance.now() - start, total, leave(wait))
         resolveLinkedPrograms(renderer)
         resolve()
-      }
-      else setTimeout(check, 10)
+      },
     }
-    check()
+    waits.add(wait)
+    // Its own programs first: with all of them in three's cache the wait is over at once.
+    let asked = 0
+    for (const { program, material } of own) {
+      if (!program) continue // a material without one: done
+      const links = linking.get(program)
+      if (links) links.push({ wait, material })
+      else {
+        const asking = performance.now()
+        if (asked < LOOK_MS && isDone(program)) { lastLinked = performance.now(); continue }
+        asked += performance.now() - asking
+        linking.set(program, [{ wait, material }])
+      }
+      wait.left++
+    }
+    wait.tell()
+    lookLater(asked)
   })
 }
 

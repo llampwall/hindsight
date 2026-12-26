@@ -50,13 +50,15 @@ import { drawRecorder, ledgerId, markHeldWeapon } from './drawRecorder3d'
 import { viewGripOf } from './viewGrip3d'
 import { BODY_CENTER, EYE_HEIGHT } from './body3d'
 import type { SoundListener } from '../sound/soundSpatial'
+import { LabelPainter, type LabelView } from './labelPaint3d'
 import { LabelRenderer, warmLabels } from './labelRenderer3d'
 import { withMatricesOnce } from './matrixWalk3d'
 import { installBodyCull } from './bodyCull3d'
 import { installParticleFadeDepth } from './nearFadeDepth3d'
 import { SINGLE_PASS_SWEEP_FRAMES, sweepSinglePass } from './singlePass3d'
 import { ownTagHidden, placeTag, tagDropOf } from './nameTags3d'
-import { gameTagLook, setMark, type TeamMark } from './teamMarks3d'
+import type { LabelMark3d } from './navMarks3d'
+import { gameTagLook, setMark, tagMark, teamMarkMark, type TeamMark } from './teamMarks3d'
 import { FreeFly } from './freeFly3d'
 import { clipTime, MapMotion } from './mapMotion3d'
 import { SurfaceCaster, type SurfaceHit } from './surfaceCaster3d'
@@ -328,6 +330,9 @@ export class ReplayScene3d implements Replay3DExportSource {
   /** The GPU filters float textures linearly (the baked probe read's hardware path needs it, `resolveHwProbe`). */
   private readonly floatLinear: boolean
   private readonly labels = new LabelRenderer()
+  /** Draws the labels in the picture (`drawLabels`); null on the page's own thread, where they are HTML. */
+  private readonly labelPainter: LabelPainter | null
+  private readonly labelMarks = new Map<THREE.Object3D, LabelMark3d>()
   private readonly scene = new THREE.Scene()
   readonly camera: THREE.PerspectiveCamera
   private readonly orbit: OrbitControls
@@ -483,9 +488,16 @@ export class ReplayScene3d implements Replay3DExportSource {
         await Promise.race([this.action?.prepareEffects(), new Promise((resolve) => setTimeout(resolve, EFFECT_POOLS_WAIT_MS))])
         await indexReads.idle(Math.max(0, deadline - performance.now()))
       })
-      // Every look the HTML markers can show, drawn once under the pre-game page from now until
-      // ready (`hudWarmStage3d`), so their first raster is not a mid-film freeze.
-      const samples = await timed('hud-warm-samples', () => Promise.race([this.action?.hudWarmSamples() ?? Promise.resolve([]), new Promise<HTMLElement[]>((resolve) => setTimeout(() => resolve([]), EFFECT_POOLS_WAIT_MS))]))
+      // Every look the name tags and markers can show: painted and drawn once here when the picture holds
+      // them (`labelPaint3d`); as HTML, drawn once under the pre-game page from now until ready
+      // (`hudWarmStage3d`), so their first raster is not a mid-film freeze.
+      const painter = currentPerfToggles(this.knobs).labelsInPicture ? this.labelPainter : null
+      if (painter) {
+        const painted = timed('label-tiles', () => this.prepareLabels(painter))
+        void this.weaponModels?.gate?.track(painted)
+        await Promise.race([painted, new Promise((resolve) => setTimeout(resolve, EFFECT_POOLS_WAIT_MS))])
+      }
+      const samples = painter ? [] : await timed('hud-warm-samples', () => Promise.race([this.action?.hudWarmSamples() ?? Promise.resolve([]), new Promise<HTMLElement[]>((resolve) => setTimeout(() => resolve([]), EFFECT_POOLS_WAIT_MS))]))
       // Every kind of HUD element the film can add (kill feed rows, medal feed, lane marks...), painted
       // on the same stage (`hudPaintWarm`): a new kind's first raster built its GPU pipelines mid-film.
       const paint = timed('hud-paint-warm', async () => onDrawThread() ? [] : hudPaintSamples(this.hudPaintSources ?? undefined)) // the page's own drawing, not the draw thread's
@@ -842,6 +854,8 @@ export class ReplayScene3d implements Replay3DExportSource {
     this.renderer.localClippingEnabled = true
     Object.assign(this.labels.domElement.style, { position: 'absolute', inset: '0', pointerEvents: 'none' })
     host.appendChild(this.labels.domElement)
+    this.labelPainter = onDrawThread() ? new LabelPainter(this.renderer) : null
+    if (this.labelPainter) (window as { __it3dLabels?: LabelPainter['stats'] }).__it3dLabels = this.labelPainter.stats
     this.scene.background = new THREE.Color(SKY_TINT)
     this.scene.fog = new THREE.Fog(SKY_TINT, FOG_NEAR, FOG_FAR)
     // The scene never moves: without its own update each frame, `freezeStatic` roots are skipped by the matrix walk.
@@ -3111,15 +3125,14 @@ export class ReplayScene3d implements Replay3DExportSource {
       minimap.calls = this.renderer.info.render.calls - calls
       minimap.triangles = this.renderer.info.render.triangles - triangles
     }
+    t = markStep(p, 4, t)
+    this.drawLabels(top ? top.camera : this.camera, knobs)
+    markStep(p, 5, t)
     this.gpu.end()
     passGpu.endFrame()
     finishDrawCapture?.()
     finishMultiDrawCensus?.()
     finishDrawCensus?.() // the census frame is over: restore renderBufferDirect, write the result, reset the flag
-    t = markStep(p, 4, t)
-    this.labels.domElement.style.display = knobs.labels ? '' : 'none'
-    if (knobs.labels) this.labels.render(this.scene, top ? top.camera : this.camera)
-    markStep(p, 5, t)
     this.notePassCosts(minimap, wantMeasure)
     // Unmeasured reads as unknown, not a stale last value: the smoothed timers keep ticking only
     // while queried, so a value from before the meter was hidden would otherwise linger.
@@ -3136,6 +3149,53 @@ export class ReplayScene3d implements Replay3DExportSource {
     if (recording) this.noteRecordedFrame(renderAt, filmTick, slowSeeked)
     this.noteSlowFrame(slowAt, slowGap, frame, filmTick, slowSeeked)
     return status
+  }
+
+  /**
+   * drawLabels places the name tags and markers for `camera` over the finished picture: drawn in it on the
+   * draw thread (`labelPaint3d`), as HTML on the page's own thread and for what has no mark (the overview's
+   * name plates, the analysis labels).
+   */
+  private drawLabels(camera: THREE.Camera, knobs: PerfToggles): void {
+    this.labels.domElement.style.display = knobs.labels ? '' : 'none'
+    if (!knobs.labels) return
+    const painter = knobs.labelsInPicture ? this.labelPainter : null
+    if (!painter) {
+      this.labels.render(this.scene, camera)
+      return
+    }
+    painter.begin(this.labelView())
+    this.labels.render(this.scene, camera, { marks: this.markLabels(), paint: painter.paint })
+    painter.end()
+  }
+
+  /** labelView: the drawing buffer and the label layer over it. */
+  private labelView(): LabelView {
+    const { width, height } = this.renderer.domElement
+    const css = this.labels.getSize()
+    return { width, height, cssWidth: css.width, cssHeight: css.height }
+  }
+
+  /** markLabels: every label the picture draws now, by its object. */
+  private markLabels(): ReadonlyMap<THREE.Object3D, LabelMark3d> {
+    const marks = this.labelMarks
+    marks.clear()
+    for (const m of this.action?.navMarks(true) ?? []) marks.set(m.obj, m)
+    for (const a of this.avatars.values()) {
+      const { look, ink } = a.tag.element.dataset
+      if (a.tag.visible && look === 'game') marks.set(a.tag, tagMark(a.tag, a.name, ink || a.color, a.tagOpacity))
+      const { obj, kind, color } = a.mark
+      if (obj.visible && kind !== 'none') marks.set(obj, teamMarkMark(obj, kind, color))
+    }
+    return marks
+  }
+
+  /** prepareLabels makes, at load, every tile the match's labels need (`LabelPainter.prepare`), at the size they will be drawn. */
+  private async prepareLabels(painter: LabelPainter): Promise<void> {
+    const looks = await this.action?.labelLooks() ?? []
+    for (const a of this.avatars.values()) looks.push(tagMark(a.tag, a.name, a.color, 1))
+    this.applyPixelRatio(currentPerfToggles(this.knobs).pixelRatio)
+    await painter.prepare(looks, this.labelView())
   }
 
   /**
@@ -3320,20 +3380,26 @@ export class ReplayScene3d implements Replay3DExportSource {
       for (const o of this.depthPrepass) o.visible = k.depthPrepass
     }
     setLiveUploads(k.liveUploads)
-    // Compared with the renderer's own ratio each frame: a move to a monitor of another display
-    // scale changes devicePixelRatio, and the view then draws at that monitor's density. The
-    // drawer's Resolution setting then caps the result to its height, composing with the knob
-    // rather than overriding it (`resolutionPixelRatio`, never raises the ratio).
-    const screenRatio = screenPixelRatio(k.pixelRatio, window.devicePixelRatio)
+    this.applyPixelRatio(k.pixelRatio)
+    return k
+  }
+
+  /**
+   * applyPixelRatio sets the drawing buffer's density. Compared with the renderer's own ratio each
+   * frame: a move to a monitor of another display scale changes devicePixelRatio, and the view then
+   * draws at that monitor's density. The drawer's Resolution setting then caps the result to its
+   * height, composing with the knob rather than overriding it (`resolutionPixelRatio`, never raises
+   * the ratio).
+   */
+  private applyPixelRatio(knob: number | null): void {
+    const screenRatio = screenPixelRatio(knob, window.devicePixelRatio)
     const cssHeight = (this.cssH >= 0 ? this.cssH : this.renderer.domElement.clientHeight) || this.renderer.domElement.height
     const ratio = resolutionPixelRatio(cssHeight, screenRatio, this.resolutionCapHeight)
-    if (ratio !== this.renderer.getPixelRatio()) {
-      this.renderer.setPixelRatio(ratio)
-      // The composer follows the buffer's whole size, never CSS size x ratio (`sizeComposerToBuffer`).
-      const css = this.renderer.getSize(this.ratioCssSize)
-      sizeComposerToBuffer(this.post.composer, css.x, css.y, ratio)
-    }
-    return k
+    if (ratio === this.renderer.getPixelRatio()) return
+    this.renderer.setPixelRatio(ratio)
+    // The composer follows the buffer's whole size, never CSS size x ratio (`sizeComposerToBuffer`).
+    const css = this.renderer.getSize(this.ratioCssSize)
+    sizeComposerToBuffer(this.post.composer, css.x, css.y, ratio)
   }
 
   /** findBackFaces lists the back-face and depth prepass meshes under the map and layer roots, shown as their knobs say. */
@@ -3985,6 +4051,7 @@ export class ReplayScene3d implements Replay3DExportSource {
     // compiled shader programs and uploaded GPU buffers.
     detachRenderer()
     this.labels.domElement.remove()
+    this.labelPainter?.dispose()
   }
 
   private buildAvatar(xuid: string, a: Avatar): void { wearSpartan(a, this.weaponModels?.spartan() ?? null, this.armory?.dress(xuid) ?? null, this.model?.baked ?? null) }

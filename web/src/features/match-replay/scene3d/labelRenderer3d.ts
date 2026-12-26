@@ -11,9 +11,15 @@
  * changes. What shows is CSS2DRenderer's: a label under an invisible object, behind the camera,
  * past the far plane or off the camera's layers is hidden; the nearest label is on top
  * (`renderOrder` first).
+ *
+ * On the draw thread the labels are drawn in the picture instead (`labelPaint3d`): one given with
+ * its mark (`PaintedLabels`) is placed the same way and handed to the painter, and its element
+ * stays out of the page.
  */
 import * as THREE from 'three'
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js'
+
+import type { LabelMark3d } from './navMarks3d'
 
 /** A registered label: its object (held weakly), its element and the last styles written. */
 interface Entry {
@@ -24,6 +30,17 @@ interface Entry {
   z: number
   /** Squared distance to the camera at the last frame it showed; -1 hidden. */
   dist: number
+  /** Drawn in the picture this frame: its mark, and its point in the layer (CSS px). */
+  mark: LabelMark3d | null
+  x: number
+  y: number
+}
+
+/** The labels drawn in the picture instead of as HTML: each one's mark, by its label, and what draws it. */
+export interface PaintedLabels {
+  marks: ReadonlyMap<THREE.Object3D, LabelMark3d>
+  /** Draws `mark` with its point at (x, y) CSS px of the layer; called from the farthest to the nearest. */
+  paint: (mark: LabelMark3d, x: number, y: number) => void
 }
 
 /** The labels made, the live ones and those collected since (their entry drops on the next frame). */
@@ -33,7 +50,7 @@ const LIVE = new Set<Entry>()
 export class Label extends CSS2DObject {
   constructor(element: HTMLElement) {
     super(element)
-    LIVE.add({ ref: new WeakRef(this), el: this.element, transform: '', display: '', z: -1, dist: -1 })
+    LIVE.add({ ref: new WeakRef(this), el: this.element, transform: '', display: '', z: -1, dist: -1, mark: null, x: 0, y: 0 })
   }
 }
 
@@ -47,12 +64,20 @@ function setDisplay(e: Entry, display: string): void {
   e.el.style.display = display
 }
 
+/** The nearest first, `renderOrder` before that. */
+function nearestFirst(a: Entry, b: Entry): number {
+  const ra = a.ref.deref()?.renderOrder ?? 0
+  const rb = b.ref.deref()?.renderOrder ?? 0
+  return ra !== rb ? rb - ra : a.dist - b.dist
+}
+
 /** LabelRenderer — CSS2DRenderer's interface (domElement, setSize, getSize, render), for `Label`s. */
 export class LabelRenderer {
   readonly domElement: HTMLElement
   private width = 0
   private height = 0
   private readonly shown: Entry[] = []
+  private readonly drawn: Entry[] = []
 
   constructor(element: HTMLElement = document.createElement('div')) {
     this.domElement = element
@@ -76,15 +101,18 @@ export class LabelRenderer {
     this.domElement.style.height = `${height}px`
   }
 
-  /** render places the registered labels of `scene` for `camera` (its matrices those of the frame just drawn). */
-  render(scene: THREE.Object3D, camera: THREE.Camera): void {
+  /**
+   * render places the registered labels of `scene` for `camera` (its matrices those of the frame
+   * just drawn): those with a mark in `painted` in the picture, the others as HTML.
+   */
+  render(scene: THREE.Object3D, camera: THREE.Camera, painted: PaintedLabels | null = null): void {
     if (camera.parent === null && camera.matrixWorldAutoUpdate) camera.updateMatrixWorld()
     VP.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
     camera.getWorldPosition(A)
     const hw = this.width / 2
     const hh = this.height / 2
-    const shown = this.shown
-    shown.length = 0
+    const { shown, drawn } = this
+    shown.length = drawn.length = 0
     for (const e of LIVE) {
       const obj = e.ref.deref()
       if (!obj) {
@@ -112,22 +140,32 @@ export class LabelRenderer {
         setDisplay(e, 'none')
         continue
       }
+      const x = V.x * hw + hw
+      const y = -V.y * hh + hh
+      e.dist = A.distanceToSquared(V.setFromMatrixPosition(obj.matrixWorld))
+      e.mark = painted?.marks.get(obj) ?? null
+      if (e.mark) {
+        setDisplay(e, 'none')
+        e.x = x
+        e.y = y
+        drawn.push(e)
+        continue
+      }
       setDisplay(e, '')
-      const t = `translate(${-100 * obj.center.x}%,${-100 * obj.center.y}%)translate(${V.x * hw + hw}px,${-V.y * hh + hh}px)`
+      const t = `translate(${-100 * obj.center.x}%,${-100 * obj.center.y}%)translate(${x}px,${y}px)`
       if (t !== e.transform) {
         e.transform = t
         e.el.style.transform = t
       }
       if (e.el.parentNode !== this.domElement) this.domElement.appendChild(e.el)
-      e.dist = A.distanceToSquared(V.setFromMatrixPosition(obj.matrixWorld))
       shown.push(e)
     }
-    // The nearest on top, renderOrder first; a z-index written only when it changes.
-    shown.sort((a, b) => {
-      const ra = a.ref.deref()?.renderOrder ?? 0
-      const rb = b.ref.deref()?.renderOrder ?? 0
-      return ra !== rb ? rb - ra : a.dist - b.dist
-    })
+    if (painted) {
+      drawn.sort(nearestFirst)
+      for (let i = drawn.length - 1; i >= 0; i--) painted.paint(drawn[i].mark!, drawn[i].x, drawn[i].y)
+    }
+    // The nearest on top; a z-index written only when it changes.
+    shown.sort(nearestFirst)
     for (let i = 0; i < shown.length; i++) {
       const z = shown.length - i
       if (shown[i].z !== z) {

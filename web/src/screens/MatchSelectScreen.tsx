@@ -14,10 +14,10 @@
  * progress), then opens it. Left/Right switch the tab; Escape goes home. The sign-in flow is a
  * plate over the page.
  */
-import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 
 import { fetchSaved, saveMatch, unsaveMatch, type SavedMatch } from '../lib/api/saved'
-import { fetchMatches, type IndexingProgress, type MatchSummary, type MeshQuality, type MapBuildState, type RemoteScore } from '../lib/api/standalone'
+import { fetchMatches, type IndexingProgress, type MatchSummary, type MeshQuality, type MapBuildState, type RemoteMatch, type RemoteScore } from '../lib/api/standalone'
 import { detailsLabel, indexingFraction, indexingLabel } from './matchIndexModel'
 import { useMatchDetails } from './useMatchDetails'
 import { ProgressLine } from './ProgressLine'
@@ -50,6 +50,7 @@ import {
   toggleSavedList,
   tabAfterKey,
   visibleTabs,
+  withMissingRows,
   type MatchRow,
   type MatchTab,
 } from './matchSelectModel'
@@ -77,6 +78,10 @@ const FILTER_SCAN = 100
 
 /** The focus id of the unfiltered list's last row, "Load older matches" (no match id can be it). */
 const OLDER_ROW = '\u0000older'
+
+/** The lists before they are loaded: always the same ones, so nothing made from them is made again. */
+const NO_MATCHES: MatchSummary[] = []
+const NO_REMOTE: RemoteMatch[] = []
 
 function navigate(path: string): void {
   window.location.hash = path
@@ -318,31 +323,37 @@ export function MatchSelectScreen() {
     }
   }, [])
 
-  // The list's rows and the selected row, from the model.
-  const stored = matches.phase === 'ready' ? matches.matches : []
+  // The list's rows and the selected row, from the model. Each step is kept until what it is made
+  // from changes: with thousands of matches, sorting and filtering them again at every key press
+  // would be felt.
+  const stored = matches.phase === 'ready' ? matches.matches : NO_MATCHES
   // The remote state counts only when it answers for the list being asked for (the first
   // render after a new search still holds the previous answer).
   const remoteState = remote.loadedFor === searched ? remote.state : ({ phase: 'loading' } as const)
-  const remoteMatches = remoteState.phase === 'ready' ? remoteState.matches : []
+  const remoteMatches = remoteState.phase === 'ready' ? remoteState.matches : NO_REMOTE
   // A gamertag search lists that player's matches only; the default merges the stored
   // library with the account's own recent matches.
-  const rows = searched
-    ? searchedRows(stored, remoteMatches, remote.localIds)
-    : mergeMatchRows(stored, remoteMatches, remote.localIds)
-  const tabRows = filterByTab(rows, tab, saved)
-  const savedIds = savedIdSet(saved)
+  const { localIds } = remote
+  const rows = useMemo(
+    () => (searched ? searchedRows(stored, remoteMatches, localIds) : mergeMatchRows(stored, remoteMatches, localIds)),
+    [searched, stored, remoteMatches, localIds],
+  )
+  const tabRows = useMemo(() => filterByTab(rows, tab, saved), [rows, tab, saved])
+  const savedIds = useMemo(() => savedIdSet(saved), [saved])
   // Every row the page knows: the list's, plus the Saved tab's rows built from saved summaries.
-  const knownRows = tab === 'Favorites' ? [...rows, ...tabRows.filter((r) => !rows.some((x) => x.id === r.id))] : rows
-  const choices = filterChoices(tabRows, mapMode)
-  const filtered = filterByMapMode(tabRows, mapMode)
+  const knownRows = useMemo(() => (tab === 'Favorites' ? withMissingRows(rows, tabRows) : rows), [tab, rows, tabRows])
+  const choices = useMemo(() => filterChoices(tabRows, mapMode), [tabRows, mapMode])
+  const filtered = useMemo(() => filterByMapMode(tabRows, mapMode), [tabRows, mapMode])
   const filterKey = filterActive(mapMode) ? `${mapMode.map}/${mapMode.mode}` : ''
   const filterText = filterLabel(mapMode)
 
   // The map and mode filter reads further back in the history until it has FILTER_WANT
   // matching rows from it, up to scanTarget matches deep ("Search further back" adds
   // FILTER_SCAN more). A new filter starts a new scan from the matches already loaded.
-  const historyIds = new Set(remoteMatches.map((m) => m.id))
-  const historyHits = filtered.filter((r) => historyIds.has(r.id)).length
+  const historyHits = useMemo(() => {
+    const historyIds = new Set(remoteMatches.map((m) => m.id))
+    return filtered.filter((r) => historyIds.has(r.id)).length
+  }, [filtered, remoteMatches])
   const [scanTarget, setScanTarget] = useState(0)
   const remoteCount = remoteMatches.length
   useEffect(() => {
@@ -357,7 +368,7 @@ export function MatchSelectScreen() {
 
   // The scores of every row of every page the list has fetched, asked as soon as a page
   // arrives (one small stats request per match on the server; answers are cached).
-  const remoteIdsKey = remoteMatches.map((m) => m.id).join(',')
+  const remoteIdsKey = useMemo(() => remoteMatches.map((m) => m.id).join(','), [remoteMatches])
   useEffect(() => {
     if (remoteIdsKey) remote.wantScores(remoteIdsKey.split(','))
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -372,7 +383,8 @@ export function MatchSelectScreen() {
   const loadOlder = () => {
     if (!remote.loadingMore && !remote.exhausted) void remote.more()
   }
-  const focusIndex = olderRow && focusId === OLDER_ROW ? filtered.length : indexOfRow(filtered, focusId)
+  const matchIndex = useMemo(() => indexOfRow(filtered, focusId), [filtered, focusId])
+  const focusIndex = olderRow && focusId === OLDER_ROW ? filtered.length : matchIndex
   // On the older-matches row the preview keeps the last match.
   const focused = filtered[Math.min(focusIndex, filtered.length - 1)]
 
@@ -423,7 +435,11 @@ export function MatchSelectScreen() {
     if (done.length) setPending(p => { const next = { ...p }; for (const key of done) next[key] = false; return next })
   }, [knownRows, pending])
 
-  const anyBuilding = rows.some(row => Object.values(row.match.mapBuild ?? {}).some(s => s.state === 'queued' || s.state === 'building')) || Object.values(pending).some(Boolean)
+  const rowsBuilding = useMemo(
+    () => rows.some(row => Object.values(row.match.mapBuild ?? {}).some(s => s.state === 'queued' || s.state === 'building')),
+    [rows],
+  )
+  const anyBuilding = rowsBuilding || Object.values(pending).some(Boolean)
   useEffect(() => {
     if (!anyBuilding) return
     let busy = false
@@ -783,8 +799,25 @@ export function MatchSelectScreen() {
               <FocusList
                 className="bc-select-list"
                 clickFocuses
-                items={[
-                  ...filtered.map((r) => {
+                items={{
+                  count: filtered.length + (olderRow ? 1 : 0),
+                  at: (i) => {
+                    // The older-matches row: a single click loads (a match row needs a double-click).
+                    if (i >= filtered.length) {
+                      return {
+                        id: OLDER_ROW,
+                        name: '',
+                        unavailable: olderRow !== 'more' || undefined,
+                        action: true,
+                        marks:
+                          olderRow === 'more' ? (
+                            <span className="bc-filter-more">Load older matches</span>
+                          ) : (
+                            <span className="bc-filter-more">{olderRow === 'loading' ? 'Loading older matches…' : 'No older matches'}</span>
+                          ),
+                      }
+                    }
+                    const r = filtered[i]
                     const { name, sub } = rowText(r)
                     const aside = asideOf(r, remote.scores[r.id])
                     const progress = busyOf(r)
@@ -806,25 +839,8 @@ export function MatchSelectScreen() {
                         </div>
                       ),
                     }
-                  }),
-                  // The older-matches row: a single click loads (a match row needs a double-click).
-                  ...(olderRow
-                    ? [
-                        {
-                          id: OLDER_ROW,
-                          name: '',
-                          unavailable: olderRow !== 'more' || undefined,
-                          action: true,
-                          marks:
-                            olderRow === 'more' ? (
-                              <span className="bc-filter-more">Load older matches</span>
-                            ) : (
-                              <span className="bc-filter-more">{olderRow === 'loading' ? 'Loading older matches…' : 'No older matches'}</span>
-                            ),
-                        },
-                      ]
-                    : []),
-                ]}
+                  },
+                }}
                 onSelect={onMenuSelect}
                 onBack={onBack}
                 index={focusIndex}

@@ -11,7 +11,7 @@
 //
 //   fail(code, line)          prints `FAIL <line>` and exits with <code>
 //   keyEventOf(name)          the CDP key event fields for Tab, Escape, Enter, Space, an arrow, [ ] , . or a letter or digit
-//   createCdp({ port, page, cmd, rest, wakeFlag })   one page connection:
+//   createCdp({ port, page, cmd, rest, wakeFlag, rig })   one page connection (rig: through a rig's tunnel):
 //     connect()               the app's page on <port> (exit 5 when nothing answers or no page)
 //     outputPage()            the picture window's page (`isPictureWindow`), null when none is open
 //     send(method, params, timeoutMs)   one CDP call; `{ timeout: true }` when it does not answer
@@ -236,7 +236,7 @@ export const notDrawnLine = (file, marked, pic) => notEvidenceLine(path.resolve(
  * made (the same array the caller holds), so a verb that consumes its words sees the same wake
  * rule theater.mjs always had.
  */
-export function createCdp({ port = 9333, page = 'main', cmd = '', rest = [], wakeFlag = false } = {}) {
+export function createCdp({ port = 9333, page = 'main', cmd = '', rest = [], wakeFlag = false, rig = false } = {}) {
   let ws = null
   let nextId = 0
   const pending = new Map()
@@ -295,8 +295,8 @@ export function createCdp({ port = 9333, page = 'main', cmd = '', rest = [], wak
   }
   /** `sessionId`: a worker of the page (`drawThreadSession`); without one the page, or the thread in `focusOn`. */
   function send(method, params = {}, timeoutMs = 10000, sessionId = focus) {
-    // The last guard: a move that loads a page holds the lock before it gets here.
-    if (method === 'Page.reload' || method === 'Page.navigate' || (method === 'Runtime.evaluate' && loadsPage(params.expression ?? ''))) {
+    // The last guard: a move that loads a page holds the lock before it gets here. The lock is this PC's: it says nothing about a page on a rig.
+    if (!rig && (method === 'Page.reload' || method === 'Page.navigate' || (method === 'Runtime.evaluate' && loadsPage(params.expression ?? '')))) {
       const why = loadProblem(import.meta.dirname, undefined, { quiet: method === 'Runtime.evaluate' && loadsQuietPage(params.expression ?? '') })
       if (why) fail(HEAVY_EXIT, why)
     }

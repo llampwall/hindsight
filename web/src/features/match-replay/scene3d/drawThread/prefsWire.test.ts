@@ -80,3 +80,17 @@ describe('the draw thread end: the scene knob follows the page', () => {
     expect(read().outline).toBe(false)
   })
 })
+
+describe('the markers on the draw thread', () => {
+  it('stand at the stored HUD Marker Opacity, follow each write and go back with a reset', async () => {
+    const { wire } = await load()
+    const { navpointOpacityFactor, NAVPOINT_OPACITY_DEFAULT, NAVPOINT_OPACITY_KEY } = await import('../../model/navpointOpacity')
+    wire.takeStoredPage(localStorage, { storage: { [NAVPOINT_OPACITY_KEY]: '40' } })
+    wire.followNavpointOpacity()
+    expect(navpointOpacityFactor()).toBe(0.4)
+    wire.takeStoredPage(localStorage, { stored: { [NAVPOINT_OPACITY_KEY]: '100' } })
+    expect(navpointOpacityFactor()).toBe(1)
+    wire.takeStoredPage(localStorage, { stored: { [NAVPOINT_OPACITY_KEY]: null } })
+    expect(navpointOpacityFactor()).toBe(NAVPOINT_OPACITY_DEFAULT / 100)
+  })
+})

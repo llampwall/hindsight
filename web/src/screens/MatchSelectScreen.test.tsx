@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { formatPlayedAtTime } from './matchSelectModel'
 import { MatchSelectScreen } from './MatchSelectScreen'
 
 const mocked = vi.hoisted(() => ({
@@ -17,25 +18,36 @@ vi.mock('./useAuthState', () => ({
     logout: vi.fn(),
   }),
 }))
-vi.mock('./useRemoteMatches', () => ({
-  useRemoteMatches: () => ({
-    state: {
-      phase: 'ready',
-      matches: [
-        { id: 'remote', map: 'Remote', mode: '', time: '2026-01-02', mapBuild: { standard: { state: 'missing-or-stale' }, high: { state: mocked.state, position: 2 } } },
-        { id: 'other', map: 'Other', mode: '', time: '2026-01-01' },
-      ],
-    },
-    localIds: new Set(),
-    loadedFor: null,
-    scores: {},
-    wantScores: mocked.wantScores,
-    more: mocked.more,
-    loadingMore: false,
-    exhausted: mocked.exhausted,
-    refresh: vi.fn(),
-  }),
-}))
+vi.mock('./useRemoteMatches', () => {
+  // The same list and set at every render, as the hook gives them.
+  const localIds = new Set<string>()
+  const states = new Map<string, unknown>()
+  const stateFor = (build: string) => {
+    if (!states.has(build)) {
+      states.set(build, {
+        phase: 'ready',
+        matches: [
+          { id: 'remote', map: 'Remote', mode: '', time: '2026-01-02', mapBuild: { standard: { state: 'missing-or-stale' }, high: { state: build, position: 2 } } },
+          { id: 'other', map: 'Other', mode: '', time: '2026-01-01' },
+        ],
+      })
+    }
+    return states.get(build)
+  }
+  return {
+    useRemoteMatches: () => ({
+      state: stateFor(mocked.state),
+      localIds,
+      loadedFor: null,
+      scores: {},
+      wantScores: mocked.wantScores,
+      more: mocked.more,
+      loadingMore: false,
+      exhausted: mocked.exhausted,
+      refresh: vi.fn(),
+    }),
+  }
+})
 const recheck = vi.hoisted(() => ({ fn: (() => {}) as () => void }))
 vi.mock('./useUpdates', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./useUpdates')>()),
@@ -183,5 +195,72 @@ describe('match library', () => {
     expect(screen.getByRole('button', { name: /Import film/i })).toBeTruthy()
     expect(screen.queryByText('Select a match')).toBeNull()
     expect(screen.queryByText(/My matches/i)).toBeNull()
+  })
+})
+
+describe('match library of thousands', () => {
+  const COUNT = 14_200
+  const RECENT = 2 // the mocked recent matches, newer than every stored one
+  const playedAt = (hour: number) => new Date(Date.UTC(2021, 10, 15, hour)).toISOString()
+  const lineOf = (hour: number) => `Slayer · ${formatPlayedAtTime(playedAt(hour))}`
+
+  /** A store of matches an hour apart, in no order, and how often their time and map were read:
+   *  sorting or filtering the list reads every one. */
+  function bigStore() {
+    const reads = { count: 0 }
+    const matches = Array.from({ length: COUNT }, (_, i) => {
+      const hour = (i * 7919) % COUNT
+      const startTime = playedAt(hour)
+      const mapName = ['Streets', 'Recharge', 'Aquarius'][hour % 3]
+      return {
+        matchId: `m${hour}`,
+        importedAt: '2025-01-01T00:00:00Z',
+        modeName: 'Slayer',
+        get startTime() { reads.count++; return startTime },
+        get mapName() { reads.count++; return mapName },
+      }
+    })
+    return { matches, reads }
+  }
+
+  async function openLibrary(matches: unknown[]) {
+    stubFetch([], (url) => (url === '/api/matches' ? matches : {}))
+    const { container } = render(<MatchSelectScreen />)
+    const rows = () => Array.from(container.querySelectorAll('.bc-row'))
+    await waitFor(() => expect(rows()[0]).toHaveAttribute('aria-setsize', String(COUNT + RECENT)))
+    const lines = () => rows().map((row) => row.querySelector('.bc-sub')?.textContent)
+    return { container, rows, lines }
+  }
+
+  it('has the rows near the selected one in the page, and leaves the rest of the list alone at a key press', async () => {
+    const { matches, reads } = bigStore()
+    const { container, rows, lines } = await openLibrary(matches)
+    expect(rows().length).toBeLessThan(80)
+    expect(lines().slice(RECENT, RECENT + 3)).toEqual([COUNT - 1, COUNT - 2, COUNT - 3].map(lineOf))
+
+    reads.count = 0
+    fireEvent.keyDown(window, { key: 'ArrowDown' })
+    fireEvent.change(screen.getByRole('textbox', { name: 'Gamertag or match ID' }), { target: { value: 'abc' } })
+    expect(rows()[1]).toHaveAttribute('aria-selected', 'true')
+    expect(reads.count).toBeLessThan(COUNT)
+
+    fireEvent.keyDown(window, { key: 'End' })
+    const last = container.querySelector('.bc-row.bc-focus')!
+    expect(last).toHaveAttribute('aria-posinset', String(COUNT + RECENT))
+    expect(last.querySelector('.bc-sub')?.textContent).toBe(lineOf(0))
+    expect(rows().length).toBeLessThan(80)
+  })
+
+  it('lists the matches of a tab and of a map, newest first, from the first one', async () => {
+    const { rows, lines } = await openLibrary(bigStore().matches)
+    fireEvent.click(screen.getByRole('tab', { name: 'Downloaded' }))
+    expect(rows()[0]).toHaveAttribute('aria-setsize', String(COUNT))
+    expect(lines().slice(0, 2)).toEqual([COUNT - 1, COUNT - 2].map(lineOf))
+
+    fireEvent.change(screen.getByRole('combobox', { name: 'Map' }), { target: { value: 'Recharge' } })
+    const recharge = Array.from({ length: COUNT }, (_, hour) => hour).filter((hour) => hour % 3 === 1).reverse()
+    expect(rows()[0]).toHaveAttribute('aria-setsize', String(recharge.length))
+    expect(rows()[0]).toHaveAttribute('aria-selected', 'true')
+    expect(lines().slice(0, 3)).toEqual(recharge.slice(0, 3).map(lineOf))
   })
 })
