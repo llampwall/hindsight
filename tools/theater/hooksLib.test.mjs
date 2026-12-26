@@ -8,7 +8,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import vm from 'node:vm'
 import { fileURLToPath } from 'node:url'
-import { hooksCheckJs, hookRoot, missingHookLine, neededHooks, onThreadLine } from './hooksLib.mjs'
+import { hooksCheckJs, hookRoot, missingHookLine, neededHooks, ON_THREAD_JS, onThreadLine, sceneJs } from './hooksLib.mjs'
 import { runDrill } from './drill.mjs'
 import { MOVES } from './registry.mjs'
 
@@ -123,8 +123,9 @@ function undeclared(e) {
 test('a match on its draw thread stops only the moves that read the scene on the page, and says how to put it back', () => {
   assert.match(onThreadLine('links', true), /draws on its own thread.*it3d\.drawThread', '0'.*removeItem/)
   assert.equal(onThreadLine('links', false), null)
-  // The draw census asks the draw thread itself.
+  // The draw census and the effect costs ask the draw thread themselves.
   assert.equal(onThreadLine('draws', true), null)
+  assert.equal(onThreadLine('effects', true), null)
   // The settings and layers are the page's stores: the draw thread follows them.
   assert.equal(onThreadLine('layers', true), null)
   assert.equal(onThreadLine('defaults', true), null)
@@ -133,9 +134,58 @@ test('a match on its draw thread stops only the moves that read the scene on the
 
 test('links --brief (the note clip ends with) passes on the draw thread; every direct scene move still fails', () => {
   assert.equal(onThreadLine('links', true, true), null)
-  for (const m of ['links', 'readycheck', 'effects', 'pick', 'nodes']) assert.match(onThreadLine(m, true, false), /draws on its own thread/, m)
+  for (const m of ['links', 'readycheck', 'pick', 'nodes']) assert.match(onThreadLine(m, true, false), /draws on its own thread/, m)
   // --brief is links' own flag: it lets no other move through.
-  for (const m of ['readycheck', 'effects', 'pick', 'nodes']) assert.match(onThreadLine(m, true, true), /draws on its own thread/, m)
+  for (const m of ['readycheck', 'pick', 'nodes']) assert.match(onThreadLine(m, true, true), /draws on its own thread/, m)
+})
+
+// ---- the effect costs, read where the scene is ----
+
+/** A fake window with the effect costs in it, as effectCost3d.ts installs them wherever the scene's code runs. */
+function costWindow(effect) {
+  const ctx = vm.createContext({ resets: 0 })
+  ctx.window = ctx
+  ctx.__it3dEffectCosts = (n) => [{ layer: 'Grenades', effect, label: `top ${n}`, ms: 0.5, smoothMs: 0.4, plays: 1, particles: 12, visible: null, distance: 3, frames: 240 }]
+  ctx.__it3dEffectCostsReset = () => { ctx.resets++ }
+  return ctx
+}
+
+/** The effects move's own code run on a fake page: what it prints, or the code and line it fails with. */
+async function runEffects(page, rest = []) {
+  const out = []
+  const ended = new Error('done')
+  const AsyncFunction = (async () => {}).constructor
+  const run = new AsyncFunction('rest', 'evaluate', 'fail', 'done', 'console', 'ON_THREAD_JS', 'sceneJs', `{${legacyBody('effects')}`)
+  const fail = (code, line) => { out.push(`exit ${code}: ${line}`); throw ended }
+  await assert.rejects(run(rest, async (expr) => vm.runInContext(expr, page), fail, () => { throw ended }, { log: (line) => out.push(line) }, ON_THREAD_JS, sceneJs), (e) => e === ended)
+  return out.join('\n')
+}
+
+test('effects sets its switch and reads its rows on the draw thread when the match draws there, else on the page', async () => {
+  const worker = costWindow('on the thread')
+  const page = costWindow('on the page')
+  // DrawClient.evaluate: the worker answers one expression (drawWorker.ts).
+  page.__it3dDraw = { evaluate: async (expr) => vm.runInContext(`(${expr})`, worker) }
+
+  assert.match(await runEffects(page, ['--reset']), /effect costs reset/)
+  assert.deepEqual([worker.__it3dPerfOn, worker.resets], [true, 1])
+  assert.deepEqual([page.__it3dPerfOn, page.resets], [undefined, 0])
+  const threaded = await runEffects(page, ['7'])
+  assert.match(threaded, /Grenades \/ on the thread \(top 7\)/)
+  assert.doesNotMatch(threaded, /on the page|is off/)
+
+  delete page.__it3dDraw
+  const plain = await runEffects(page)
+  assert.match(plain, /Grenades \/ on the page \(top 40\)/)
+  assert.match(plain, /window\.__it3dPerfOn is off/)
+})
+
+test('effects names the missing table of a build whose draw thread has none', async () => {
+  const worker = vm.createContext({})
+  worker.window = worker
+  const page = costWindow('on the page')
+  page.__it3dDraw = { evaluate: async (expr) => vm.runInContext(`(${expr})`, worker) }
+  assert.match(await runEffects(page), /^exit 6: this build has no window\.__it3dEffectCosts/)
 })
 
 test('the scan finds a legacy body and its hooks', () => {

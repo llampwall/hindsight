@@ -38,7 +38,8 @@ const STATE_ENTRY = {
   does: 'one line: route, match and map, film time and frame, playing and speed, pov, 2D/3D, exposure (with the ribbon compensation), changed layers, Diagnostics, build commit and exe hash, app PID; then the LATE notes',
   verdict: 'exit 6 WEDGED: <why> when #root is empty or the hash and __it3dState disagree (gap 12); 5 no app, 3 the page does not answer',
   detail: [
-    '  node tools/theater.mjs state [--json]               one line (or one JSON object with --json): route, match id and',
+    '  node tools/theater.mjs state [--json]               one line (or one JSON object with --json): route, match id,',
+    '                                                      the match\'s stage ("ready" once it is loaded) and',
     '                                                      map, film seconds and frame (__it3dPlayer.now()), playing and',
     '                                                      speed, pov (followed player, 1st/3rd/free/orbit), view 2D/3D,',
     '                                                      the scene exposure at the last render and the ribbon',
@@ -87,6 +88,7 @@ export default [
     verdict: null,
     detail: [
       "  node tools/theater.mjs links [--all]              shader programs a draw linked while the match was on",
+      "                                                      screen (each one froze the view); --all adds the load's;",
       "                                                      exits 6 on a match on its own draw thread; --brief prints only",
       "                                                      the LATE notes other moves end with (NOT CHECKED there, exit 0)",
     ],
@@ -99,7 +101,8 @@ export default [
     does: "the act step's CPU ms by layer and effect (effectCost3d)",
     verdict: null,
     detail: [
-      "  node tools/theater.mjs effects [n] [--reset]      the act step's CPU ms by layer and effect (effectCost3d)",
+      "  node tools/theater.mjs effects [n] [--reset]      the act step's CPU ms by layer and effect (effectCost3d), read",
+      "                                                      where the scene draws: the page or its own draw thread.",
       "                                                      A placed level effect's systems, particles, blending and",
       "                                                      skip reasons: eval `__it3dEffectDebug('<effect id>')` once",
       "                                                      (arms it), let a frame draw, then eval",
@@ -107,7 +110,6 @@ export default [
       "                                                      (each row's `level`, levelEffectDebug3d.ts); a held weapon's",
       "                                                      idle effect or one particle id ('029c944c') gives `idle` rows",
       "                                                      (idleEffectDebug3d.ts) the same way",
-      "                                                      screen (each one froze the view); --all adds the load's",
     ],
     drill: null,
     legacy: true,

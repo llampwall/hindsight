@@ -31,7 +31,7 @@ import { heavyGate, mayForce, sweepLeftovers } from './theater/heavyLib.mjs'
 import { idLookupWait, idWordsOf, listsFor, resolveId } from './theater/idLib.mjs'
 import { appPhrase, appWords, argWord, launchArgs, launchData, makeHome, openAppsLine } from './theater/launchLib.mjs'
 import { appsOf, readProcesses } from './theater/procs.mjs'
-import { hooksCheckJs, missingHookLine, neededHooks, ON_THREAD_JS, onThreadLine } from './theater/hooksLib.mjs'
+import { hooksCheckJs, missingHookLine, neededHooks, ON_THREAD_JS, onThreadLine, sceneJs } from './theater/hooksLib.mjs'
 import { clipPlan, eventAtOf, eventFrame, nowAtOf } from './theater/clipLib.mjs'
 import { KEEP_ENV, withLookKept } from './theater/keepLook.mjs'
 import { applyJs, BACKUP, backupFile, openSettings, restoreDiff, restoreJs, restoreLine, restoreSource, SETTINGS_JS, settingsGate, settingsLine, settingsProblems } from './theater/defaultsLib.mjs'
@@ -2299,17 +2299,20 @@ switch (cmd) {
   case 'effects': {
     // The `act` step's CPU by layer and effect (`effectCost3d`), measured while the perf meter is
     // shown or window.__it3dPerfOn is set: rows are mean ms a frame over the last 240 frames.
+    // The table and its switch are where the scene is: in the worker of a match on its draw thread.
+    const threaded = await evaluate(ON_THREAD_JS)
+    const there = (expr) => evaluate(sceneJs(expr, threaded))
     const reset = rest.includes('--reset')
     const n = Number(rest.find((a) => /^\d+$/.test(a)) ?? 40)
-    const has = await evaluate('typeof window.__it3dEffectCosts === "function"')
+    const has = await there('typeof window.__it3dEffectCosts === "function"')
     if (!has) fail(6, 'this build has no window.__it3dEffectCosts (older than the effect cost rows); package a current build')
     if (reset) {
-      await evaluate('window.__it3dPerfOn = true, window.__it3dEffectCostsReset(), true')
+      await there('window.__it3dPerfOn = true, window.__it3dEffectCostsReset(), true')
       console.log('effect costs reset; measuring on (window.__it3dPerfOn). Let it play a few seconds, then run `effects` again.')
       done()
     }
-    const on = await evaluate('window.__it3dPerfOn === true')
-    const rows = await evaluate(`window.__it3dEffectCosts(${n})`)
+    const on = await there('window.__it3dPerfOn === true')
+    const rows = await there(`window.__it3dEffectCosts(${n})`)
     if (!on) console.log('note: window.__it3dPerfOn is off; rows hold only frames measured while the perf meter was shown (`effects --reset` turns it on)')
     const f = (x, d = 2) => (x === null || x === undefined ? '-' : Number(x).toFixed(d))
     console.log(`${'ms'.padStart(7)} ${'smooth'.padStart(7)} ${'plays'.padStart(7)} ${'parts'.padStart(7)} ${'vis'.padStart(6)} ${'dist'.padStart(7)} ${'frames'.padStart(6)}  layer / effect (label)`)
