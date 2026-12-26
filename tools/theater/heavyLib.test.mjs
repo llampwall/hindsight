@@ -16,8 +16,8 @@ const wv = (pid, ppid, start, more = {}) => ({ pid, ppid, start, name: 'msedgewe
 test('overLimits: each limit refuses with its number, and a calm PC passes', () => {
   assert.deepEqual(overLimits(calm), [])
   assert.match(overLimits({ ...calm, cpuPct: 94 })[0], /CPU 94% is over 50%/)
-  assert.match(overLimits({ ...calm, memFreeGB: 12 })[0], /12\.0 GB memory free is under 20 GB$/)
-  assert.match(overLimits({ ...calm, memFreeGB: 19.1, appMemGB: 10.1 })[0], /19\.1 GB memory free is under 20 GB, and the open app holds about 10\.1 GB$/)
+  assert.match(overLimits({ ...calm, memFreeGB: 12 })[0], /12\.0 GB memory free is under 16 GB$/)
+  assert.match(overLimits({ ...calm, memFreeGB: 15.1, appMemGB: 10.1 })[0], /15\.1 GB memory free is under 16 GB, and the open app holds about 10\.1 GB$/)
   assert.match(overLimits({ ...calm, videoFreeGB: 3 })[0], /3\.0 GB video memory free is under 8 GB/)
 })
 
@@ -29,7 +29,7 @@ test('the video memory of the app the job drives does not count; an unreadable c
 
 test('a job that draws nothing has a lower memory floor, never one above the PC\'s own', () => {
   assert.deepEqual(overLimits({ ...calm, memFreeGB: 13 }, undefined, { gpu: false }), [])
-  assert.match(overLimits({ ...calm, memFreeGB: 13 })[0], /under 20 GB/)
+  assert.match(overLimits({ ...calm, memFreeGB: 13 })[0], /under 16 GB/)
   assert.match(overLimits({ ...calm, memFreeGB: PLAIN_FREE_MEM_GB - 1 }, undefined, { gpu: false })[0], /11\.0 GB memory free is under 12 GB/)
   assert.deepEqual(overLimits({ ...calm, memFreeGB: 6, memTotalGB: 16 }, undefined, { gpu: false }), [])
 })

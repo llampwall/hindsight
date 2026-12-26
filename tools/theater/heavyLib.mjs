@@ -40,9 +40,12 @@ import os from 'node:os'
 import path from 'node:path'
 import { descendantPids, findHostPid } from '../priorityLib.mjs'
 
-/** Over any of these no heavy job starts. The only settings there are. */
-export const LIMITS = { cpuPct: 50, freeMemGB: 20, freeVideoGB: 8 }
-/** The memory floor of a job that draws nothing: a compile or a test run takes about 4 GB at most, an open match 8 to 10. */
+/**
+ * Over any of these no heavy job starts. The only settings there are. Memory: a map opened at High and playing (Live Fire,
+ * 2026-12-26) never held more than 11.2 GB, the sum of its processes' own peaks; 5 GB stay for everybody else.
+ */
+export const LIMITS = { cpuPct: 50, freeMemGB: 16, freeVideoGB: 8 }
+/** The memory floor of a job that draws nothing: a compile or a test run takes about 4 GB at most. */
 export const PLAIN_FREE_MEM_GB = 12
 /** The core moves that take the lock, whatever their words (registry.mjs; a move's own `heavy` adds to these). */
 export const HEAVY_MOVES = ['install', 'launch', 'open', 'reload-with', 'readycheck', 'compare', 'clip', 'record', 'autoexport', 'check', 'lab']

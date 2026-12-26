@@ -736,7 +736,7 @@ A move without a verdict does not prove its result yet ("no proof yet"); a move 
                                                       taken again by the session that holds it, it ends
                                                       that long from now instead, never earlier
   node tools/theater.mjs heavy give                   gives back the one this session took
-      Limits: CPU at most 50%, at least 20 GB memory and 8 GB video memory free (the app a move
+      Limits: CPU at most 50%, at least 16 GB memory and 8 GB video memory free (the app a move
       drives does not count against the video memory; 12 GB memory are enough for a job that draws
       nothing; a smaller PC gets smaller ones).
       These moves take it themselves: install, launch, open, reload-with, readycheck, compare, clip, record, autoexport, check, lab, defaults on, an eval that

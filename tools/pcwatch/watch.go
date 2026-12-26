@@ -23,7 +23,7 @@ import (
 // The limits, the same as LIMITS in tools/theater/heavyLib.mjs (a test compares them).
 const (
 	limitCPUPct    = 50
-	limitFreeMemGB = 20
+	limitFreeMemGB = 16
 	limitVideoGB   = 8
 )
 
