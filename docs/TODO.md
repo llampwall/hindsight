@@ -52,7 +52,7 @@ Nobody is assigned as of 2026-12-16. Add a line here when you take an item, remo
   - OPEN, flight loop repeat: whether a take repeats when a flight outlasts it (property 0x3a on the sound node, 0 forever; the Library will say); until then the voice ends with its take.
   - INFERRED, flight loop distance: RTPC `49f32248` (the Library's DISTANCE) is taken as the listener-to-projectile distance in world units; what the game feeds it was not traced.
   - OPEN, flight loop level: no reverb send and no bus path dB on the loop takes (`Take.reverbDb`/`busDb` not read by `projectileLoops.ts`); a stuck grenade's loop follows its flight's last point, not the body it stuck to.
-  - Muzzle flash, OPEN in the Library: the weapon's barrel names effect `8aacce73` while the Library's Bench plays `9a5b92b1`. Do not change the flash until that is settled. The hand-made petal flash draws only when the game's effect does not.
+  - Muzzle flash: settled by the Library from the tags (2026-12-25), the launcher's firing effect is `9a5b92b1`. In first person it is four particle systems at the muzzle (smoke `78a00393`, fire `da287a8f` and `6a617574`, jet `18ee4639`), a light and a flare; the two fire systems are off while zoomed. The flare's place and camera mode are exported and drawn on `fix/spnkr-muzzle-fp` (weapons schema 177, not on main, not yet seen in the app). The hand-made petal flash draws only when the game's effect does not.
 
 ## Game modes
 
