@@ -26,6 +26,7 @@ export class FilmClock {
   private baseAt = 0
   private rate = 0
   private shown: number
+  private run = 0
 
   constructor(film: number) {
     this.film = this.base = this.shown = film
@@ -52,6 +53,9 @@ export class FilmClock {
   /** Whether the film runs by itself now: it plays, and was seen to. */
   get running(): boolean { return this.rate > 0 }
 
+  /** Changes across a pause or jump, even when playback resumes before the next draw. */
+  get interval(): number { return this.run }
+
   /**
    * near says whether `film`, read for a picture begun a little later, is still what a picture begun `at` shows,
    * within `ms` of film: not after a pause, a seek either way or a signal that came much later than expected.
@@ -62,13 +66,35 @@ export class FilmClock {
 
   /** read gives the film frame of a picture begun `at`, never past `end` (the film's last frame). */
   read(at: number, end = Infinity): number {
-    if (this.rate === 0) return (this.shown = this.film)
+    return (this.shown = this.forecast(at, end))
+  }
+
+  /** An estimate cannot advance the last shown frame. Otherwise a prediction too far
+   * ahead would pass its own check because the clock cannot run backwards. */
+  forecast(at: number, end = Infinity): number {
+    if (this.rate === 0) return this.film
     const film = Math.min(end, this.base + Math.max(0, Math.min(at - this.baseAt, RUNS_ON_MS)) * this.rate)
     // The pull toward a message may step back a hair: a playing film never does.
-    return (this.shown = Math.max(this.shown, film))
+    return Math.max(this.shown, film)
+  }
+
+  /** A normal picture samples the film before placing its objects. Compare at that same
+   * distance from the draw, committing the estimate only if this picture will be used. */
+  acceptPlacement(film: number, drawAt: number, placing: number, tolerance: number, end: number, interval: number): boolean {
+    if (!this.running || this.run !== interval || film < this.shown || film > end) return false
+    // The page can send a newer sample during placement. Back up along that same run
+    // by at most the placement time. Ordinary forward reads still stop at the base.
+    const delta = Math.max(-placing, Math.min(drawAt - placing - this.baseAt, RUNS_ON_MS))
+    const expected = Math.min(end, Math.max(this.shown, this.base + delta * this.rate))
+    if (Math.abs(expected - film) <= tolerance * this.rate) {
+      this.shown = Math.max(this.shown, film)
+      return true
+    }
+    return false
   }
 
   private rest(film: number, at: number): void {
+    this.run++
     this.sent.length = 0
     this.sent.push({ film, at })
     this.rate = 0

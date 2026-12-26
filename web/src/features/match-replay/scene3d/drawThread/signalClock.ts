@@ -14,14 +14,34 @@ const STEP_MAX = 25
 export class SignalClock {
   private last = 0
   private readonly gaps: number[] = []
+  private arrival: number | undefined
+  private readonly actual: number[] = []
 
   /** signal takes one animation callback's own timestamp. */
-  signal(at: number): void {
+  signal(at: number, arrived = at): void {
+    const elapsed = this.arrival === undefined ? 0 : arrived - this.arrival
+    this.arrival = arrived
+    // A long pause or a new time origin invalidates the recent pace.
+    if (elapsed <= 0 || elapsed > STEP_MAX * 4) this.actual.length = 0
+    else if (elapsed >= STEP_MIN) {
+      this.actual.push(elapsed)
+      if (this.actual.length > 7) this.actual.shift()
+    }
     const gap = at - this.last
     this.last = at
     if (gap < STEP_MIN || gap > STEP_MAX * 4) return
     this.gaps.push(gap)
     if (this.gaps.length > OVER) this.gaps.shift()
+  }
+
+  /** Predict the time left idle after placement from actual callback starts. When the
+   * graphics thread is behind, several screen ticks can pass between starts. An overdue
+   * callback can run as soon as we yield, so never round it up to a later refresh. */
+  waitAfterPlacement(now: number, placing: number): number {
+    if (this.actual.length < 3 || !placing || this.arrival === undefined || now < this.arrival) return 0
+    const sorted = this.actual.slice().sort((a, b) => a - b)
+    const period = sorted[(sorted.length - 1) >> 1]!
+    return Math.max(0, this.arrival + period - now - placing)
   }
 
   /**

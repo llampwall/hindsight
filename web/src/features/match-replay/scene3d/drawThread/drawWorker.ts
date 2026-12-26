@@ -99,7 +99,8 @@ class DrawThread {  private readonly canvas: HTMLCanvasElement
   private readonly releases: (() => void)[] = []
   private failed = 0
   /** The next picture, placed and not drawn (placeAhead): its second half, its film frame, the page's request it answers, and what placing it took. */
-  private ahead: { rest: ReturnType<ReplayScene3d['picture']>; film: number; askedAt: number; ms: number } | null = null
+  private ahead: { rest: ReturnType<ReplayScene3d['picture']>; film: number; askedAt: number; ms: number; signal: boolean; interval: number } | null = null
+  private readonly aheadStats = { placed: 0, accepted: 0, rejected: 0, invalidated: 0, lostMs: 0 }
   private readonly signals = new SignalClock()
   /** What placing a picture takes (ms), smoothed. */
   private placing = 0
@@ -183,7 +184,7 @@ class DrawThread {  private readonly canvas: HTMLCanvasElement
   }
 
   private readonly step = (at: number) => {
-    this.signals.signal(at)
+    this.signals.signal(at, performance.now())
     // Asked for first: a frame that throws costs that frame, never the loop.
     this.raf = requestAnimationFrame(this.step)
     const { ahead, scene } = this
@@ -191,14 +192,19 @@ class DrawThread {  private readonly canvas: HTMLCanvasElement
     const last = this.doc.frameCount - 1
     this.ahead = null
     // Placed for a film that has since paused, jumped or run on: left undrawn, and the picture made anew.
-    if (scene && ahead && this.film.near(ahead.film, now, AHEAD_OFF_MS, last)) {
+    if (scene && ahead && (ahead.signal
+      ? this.film.near(ahead.film, now, AHEAD_OFF_MS, last)
+      : this.film.acceptPlacement(ahead.film, now, ahead.ms, AHEAD_OFF_MS, last, ahead.interval))) {
+      this.aheadStats.accepted++
       this.finish(scene, () => finishPicture(ahead.rest), ahead.film, ahead.askedAt, performance.now() - ahead.ms)
     } else {
+      if (ahead) { this.aheadStats.rejected++; this.aheadStats.lostMs += ahead.ms }
       const film = this.film.read(now, last)
       if (!scene || !this.idle.shouldDraw(film)) return
       if (this.idle.isResting) scene.noteRest()
       this.finish(scene, () => scene.render(film), film, this.askedAt, performance.now())
-    }    if (poseAheadOn()) this.turn.port2.postMessage(0)
+    }
+    if (poseAheadOn()) this.turn.port2.postMessage(0)
   }
 
   /** finish draws what is left of a picture begun `start` and tells the page of it. */
@@ -225,7 +231,14 @@ class DrawThread {  private readonly canvas: HTMLCanvasElement
     if (window.__it3dDrawCensus === true || window.__it3dMultiDrawCensus === true || window.__it3dDrawCapture) return
     if (!scene || !this.ready || this.ahead || !this.film.running || (this.view.mode !== 'fp' && this.view.mode !== 'tp')) return
     const start = performance.now()
-    const film = this.film.read(absoluteNow() + this.signals.spare(start, this.placing), this.doc.frameCount - 1)
+    const stats = this.aheadStats
+    const knobs = window.__it3dPerfToggles as { aheadGate?: string; aheadStats?: typeof stats } | undefined
+    if (knobs && knobs.aheadStats !== stats) knobs.aheadStats = stats
+    const signal = knobs?.aheadGate === 'signal'
+    const last = this.doc.frameCount - 1
+    const film = signal
+      ? this.film.read(absoluteNow() + this.signals.spare(start, this.placing), last)
+      : this.film.forecast(absoluteNow() + this.signals.waitAfterPlacement(start, this.placing), last)
     if (!this.idle.shouldDraw(film)) return
     const rest = scene.picture(film)
     try {
@@ -236,7 +249,8 @@ class DrawThread {  private readonly canvas: HTMLCanvasElement
     }
     const ms = performance.now() - start
     this.placing += (ms - this.placing) * (this.placing ? 0.1 : 1)
-    this.ahead = { rest, film, askedAt: this.askedAt, ms }
+    stats.placed++
+    this.ahead = { rest, film, askedAt: this.askedAt, ms, signal, interval: this.film.interval }
   }
   private send(scene: ReplayScene3d, film: number, askedAt: number, status: PovStatus, script: number, began: number): void {
     const players = scene.framePlayers()
@@ -257,7 +271,11 @@ class DrawThread {  private readonly canvas: HTMLCanvasElement
 
   take(m: ToWorker): void {
     // What can change the scene, or draws with it, makes the placed picture an old one: it is left undrawn.
-    if (!LEAVES_PLACED.has(m.type) && !(m.type === 'call' && ONLY_READS.has(m.method))) this.ahead = null
+    if (this.ahead && !LEAVES_PLACED.has(m.type) && !(m.type === 'call' && ONLY_READS.has(m.method))) {
+      this.aheadStats.invalidated++
+      this.aheadStats.lostMs += this.ahead.ms
+      this.ahead = null
+    }
     switch (m.type) {
       case 'film': this.film.set(m.film, m.at); this.askedAt = m.at; return
       case 'view': {
