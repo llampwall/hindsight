@@ -34,7 +34,9 @@ import {
   openLine,
   formatPlayedAtTime,
   tabAfterKey,
+  outcomeLabel,
   remoteAside,
+  resultLabel,
   rostersOf,
   scoreLabel,
   storedAside,
@@ -367,6 +369,17 @@ describe('storedAside', () => {
     })
     expect(storedAside(stored({ teamScores: [9, 5] }))).toEqual({ score: '9 - 5', result: '' })
     expect(storedAside(stored({}))).toBeNull()
+  })
+
+  it('names a tie and a game the player did not finish, and nothing without an outcome', () => {
+    expect(storedAside(stored({ scoreMine: 2, scoreTheirs: 2, outcome: 'tie' }))).toEqual({ score: '2 - 2', result: 'Tie' })
+    expect(storedAside(stored({ scoreMine: 1, scoreTheirs: 3, outcome: 'dnf' }))).toEqual({
+      score: '1 - 3',
+      result: 'Did not finish',
+    })
+    expect(resultLabel(stored({ outcome: 'loss' }))).toBe('Defeat')
+    expect(resultLabel(stored({}))).toBe('')
+    expect(outcomeLabel('other')).toBe('')
   })
 })
 
