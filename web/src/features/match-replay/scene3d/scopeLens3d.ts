@@ -26,6 +26,7 @@ import * as THREE from 'three'
 import { sceneGrab } from './activeCamo3d'
 import { viewPvExposure } from './autoExposure3d'
 import { IndexField, libraryTexture } from './indexField3d'
+import { forgetShown } from './shownChildren3d'
 
 /** The lens material's glTF name (himap writes `mat_<tag id>`). */
 export const SCOPE_LENS_MATERIAL = 'mat_d070ed05'

@@ -14,7 +14,8 @@
  */
 import * as THREE from 'three'
 
-export type Shown = THREE.Object3D & { readonly it3dVisible: boolean }
+/** Optional for the casts to three's other classes: every object has it. */
+export type Shown = THREE.Object3D & { readonly it3dVisible?: boolean }
 
 interface ShownLists {
   shown(o: THREE.Object3D): readonly THREE.Object3D[]
