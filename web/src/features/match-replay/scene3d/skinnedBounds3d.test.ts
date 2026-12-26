@@ -59,6 +59,45 @@ describe('skinnedBound', () => {
     expect(sphere.radius).toBeLessThan(2.3)
   })
 
+  it('keeps the bind origin in mesh space when first measured on a moving rig', () => {
+    const mesh = limb()
+    mesh.position.set(2, 0, -3)
+    mesh.skeleton.bones[0].position.x = 0.1
+    mesh.bind(mesh.skeleton)
+    const before = skinnedBound(mesh)
+    expect(before.center.x).toBeCloseTo(0.1)
+
+    const rig = new THREE.Group()
+    rig.add(mesh)
+    rig.position.set(17, -4, 5)
+    rig.rotation.y = 0.7
+    rig.scale.set(0.8, 0.8, 1)
+    rig.updateMatrixWorld(true)
+    const liveInverse = mesh.bindMatrixInverse.clone()
+    const after = skinnedBound(mesh)
+    expect(after.center.distanceTo(before.center)).toBeLessThan(1e-6)
+    expect(after.radius).toBeCloseTo(before.radius, 6)
+    expect(mesh.bindMatrixInverse.equals(liveInverse)).toBe(true)
+  })
+
+  it('keeps an attached charm in view when its first sphere is cached during warm-up', () => {
+    installSkinnedBounds()
+    const mesh = limb(3, 0.3)
+    const camera = new THREE.PerspectiveCamera(60, 1, 0.01, 100)
+    camera.add(mesh)
+    mesh.position.set(0, -0.15, -1)
+    const frustum = new THREE.Frustum()
+    const vertex = new THREE.Vector3()
+    for (const x of [12, -8]) {
+      camera.position.x = x
+      camera.updateMatrixWorld(true)
+      frustum.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
+      mesh.getVertexPosition(0, vertex).applyMatrix4(mesh.matrixWorld)
+      expect(frustum.containsPoint(vertex)).toBe(true)
+      expect(frustum.intersectsObject(mesh)).toBe(true)
+    }
+  })
+
   it('computes the per-bone reach once per geometry, shared by copies', () => {
     const mesh = limb()
     const copy = mesh.clone() as THREE.SkinnedMesh

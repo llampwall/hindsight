@@ -86,6 +86,7 @@ export function boneReach(mesh: THREE.SkinnedMesh): Float32Array {
 }
 
 const BIND = new THREE.Matrix4()
+const INVERSE_BIND = new THREE.Matrix4()
 const TOP = new THREE.Vector3()
 const CENTER = new THREE.Vector3()
 
@@ -95,9 +96,12 @@ export function skinnedBound(mesh: THREE.SkinnedMesh, target = new THREE.Sphere(
   const bones = mesh.skeleton.bones
   const inverses = mesh.skeleton.boneInverses
   const members = new Set<THREE.Object3D>(bones)
-  // A bone's bind origin in the mesh's frame: bindMatrixInverse x boneInverse^-1 x origin.
+  // For attached skins three updates bindMatrixInverse to the inverse *current* world matrix.
+  // A charm first measured on the rig would cache the camera offset in its local sphere.
+  // Take the inverse of the original bind transform, leaving the live skinning matrix alone.
+  INVERSE_BIND.copy(mesh.bindMatrix).invert()
   const bindOrigin = (j: number, out: THREE.Vector3): THREE.Vector3 =>
-    out.set(0, 0, 0).applyMatrix4(BIND.copy(inverses[j]).invert()).applyMatrix4(mesh.bindMatrixInverse)
+    out.set(0, 0, 0).applyMatrix4(BIND.copy(inverses[j]).invert()).applyMatrix4(INVERSE_BIND)
   let centered = false
   let radius = 0
   for (let j = 0; j < bones.length; j++) {
