@@ -18,7 +18,7 @@ describe('perfToggles3d', () => {
   })
 
   it('requires an explicit opt-in for each shader store experiment', () => {
-    for (const name of ['omitShaderName', 'omitAtlasCubeUV'] as const) {
+    for (const name of ['omitShaderName', 'omitAtlasCubeUV', 'padProbeTable'] as const) {
       expect(PERF_TOGGLES_DEFAULT[name]).toBe(false)
       expect(readPerfToggles({ [name]: true }, fresh())).toEqual({ ...PERF_TOGGLES_DEFAULT, [name]: true })
       expect(readPerfToggles({ [name]: 1 }, fresh())[name]).toBe(false)

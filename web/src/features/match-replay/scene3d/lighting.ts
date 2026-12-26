@@ -26,7 +26,7 @@ import { seenAfterAo } from './afterAoLayer3d'
 import { BAKED_ROWS, bakedLightOf, compositeRegions, packBakedRegions, probeAtlasGraftReady, regionEdgeWeight, setGlobalCubeMask, setLevelReflection, type BakedLight } from './bakedLightShader'
 import { isLayersMerged } from './layeredArrays3d'
 import { touchArrayValue } from './arrayUniformCache3d'
-import { NEAREST_SLOT, PROBE_SPOTS, ProbeAtlas, fillProbePlace, fillProbeSpots, fillProbeTables, fillProbeVolumes, liveProbeAtlas, probeSlotOf, probeTables, probeTablesSlots, setDeferredReflection, setLiveProbeAtlas, setProbeSlot, setProbeVolumesOn, setUncoveredFill } from './probeAtlas3d'
+import { NEAREST_SLOT, PROBE_SPOTS, ProbeAtlas, fillProbePlace, fillProbeSpots, fillProbeTables, fillProbeVolumes, liveProbeAtlas, probeSlotOf, probeTablePlan, probeTables, probeTablesSlots, setDeferredReflection, setLiveProbeAtlas, setProbeSlot, setProbeVolumesOn, setUncoveredFill } from './probeAtlas3d'
 import { ownedTexture } from './ownedTexture3d'
 import type { MapModel } from './mapModel'
 import type { CarriedReflection, PlayerCompileProbes } from './playerProbe3d'
@@ -1558,12 +1558,12 @@ export class Lighting {
     // that did not load is left out (its slot holds a stand-in).
     fillProbeVolumes(null, null)
     const plan = planVolumeTexels(this.gameProbeVolumes.slice(0, levelCount), (i) => this.gameProbes[i] !== null)
-    const slots = levelCount + PROBE_SPOTS
+    const pad = typeof window !== 'undefined' && window.__it3dPerfToggles?.padProbeTable === true
+    const { slots, levelLimit } = probeTablePlan(levelCount, this.renderer.capabilities?.maxFragmentUniforms, pad)
     this.probeAtlas = ProbeAtlas.build(this.renderer, probes, plan?.count ?? 0, slots)
     if (!this.probeAtlas) return
-    // The table length is the map's (its level probes plus the most captured ones a film can
-    // have): the programs' PROBE_SLOTS, hence their keys, do not change with the film.
-    probeTablesSlots(slots, probes.length)
+    // Neither the map's standard capacity nor the shared one depends on the film.
+    probeTablesSlots(slots, probes.length, levelLimit)
     probes.forEach((probe, i) => {
       const level = i < levelCount
       const missing = level && this.gameProbes[i] === null

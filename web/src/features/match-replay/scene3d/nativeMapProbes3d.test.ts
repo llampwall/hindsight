@@ -21,8 +21,8 @@ function target(name: string, width: number, height: number) {
 
 // Replace just the GPU operations. Use the real spot picker, volume grid, material
 // grafts and copies, table publication, capture state and final probe assignment.
-function fixture(refuse = false) {
-  const renderer = { shadowMap: {}, compile() {} } as unknown as THREE.WebGLRenderer
+function fixture(refuse = false, maxFragmentUniforms = 1024) {
+  const renderer = { shadowMap: {}, capabilities: { maxFragmentUniforms }, compile() {} } as unknown as THREE.WebGLRenderer
   const scene = new THREE.Scene()
   const lighting = new Lighting(renderer, scene)
   const inner = lighting as unknown as {
@@ -293,5 +293,47 @@ describe('a native map prepared before the first capture compile', () => {
       f.lighting.prepareMapProbes(f.eyes, { ...f.model, forgeProbeBake: true })
       expect(f.builds).toHaveLength(0)
     } finally { f.close() }
+  })
+
+  it('pads only the tables and bounds the face search to level rows through capture and recapture', () => {
+    const previous = window.__it3dPerfToggles
+    window.__it3dPerfToggles = { padProbeTable: true }
+    try {
+      const small = fixture(false, 224)
+      try {
+        small.prepare()
+        expect(small.captureProgram()[3]).toContain('i < PROBE_SLOTS')
+      } finally { small.close() }
+
+      const f = fixture()
+      let boundedKey: string
+      try {
+        f.prepare()
+        const program = f.captureProgram()
+        boundedKey = program[0]
+        expect(program[3]).toContain('#define PROBE_SLOTS 112')
+        expect(program[3]).toContain('i < int( uProbeVolGrid[ 2 ].w )')
+        expect(program[3]).not.toContain('i < PROBE_SLOTS')
+        expect(f.builds[0]).toHaveLength(4)
+        expect(probeTables().volGrid.value[2].w).toBe(2)
+        f.capture()
+        expect(f.program()).toEqual(program)
+        expect(f.result().tiles).toEqual(['level', 'level', 'spot1', 'spot2'])
+        f.lighting.recaptureProbes()
+        expect(probeTables().volGrid.value[2].w).toBe(2)
+        expect(probeTables().places.value.slice(2).every(p => p.w === 0)).toBe(true)
+      } finally { f.close() }
+
+      // Capacity is retained across maps. The original loop needs a separate key.
+      window.__it3dPerfToggles = { padProbeTable: false }
+      const next = fixture()
+      try {
+        next.prepare()
+        const [key, , , fragment] = next.captureProgram()
+        expect(fragment).toContain('#define PROBE_SLOTS 112')
+        expect(fragment).toContain('i < PROBE_SLOTS')
+        expect(key).not.toBe(boundedKey)
+      } finally { next.close() }
+    } finally { window.__it3dPerfToggles = previous }
   })
 })

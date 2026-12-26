@@ -28,7 +28,7 @@ import { BAKED_PROBE_FILTER } from './mapTerms3d'
 import { LAYER_VIEW_BEFORE_LIGHTS, LAYER_VIEW_PARS, LAYER_VIEW_UNIFORMS, layerViewApply } from './layerView3d'
 import { isLayersMerged, LAYERED_PROBE_SLOT } from './layeredArrays3d'
 import { mapTermGate } from './mapTerms3d'
-import { ATLAS_ENVMAP_STATEMENTS, ATLAS_FRESNEL_STATEMENT, ATLAS_MAIN_STATEMENT, atlasCacheKey, atlasReflectionChunk, liveProbeAtlas, probeSlotOf, probeTables, probeTableSlots } from './probeAtlas3d'
+import { ATLAS_ENVMAP_STATEMENTS, ATLAS_FRESNEL_STATEMENT, ATLAS_MAIN_STATEMENT, atlasCacheKey, atlasProgramChunk, atlasReflectionChunk, liveProbeAtlas, probeSlotOf, probeTables } from './probeAtlas3d'
 
 import { appendMoments, MAX_REGIONS, MOMENTS_COLUMNS, MOMENTS_INNER, MOMENTS_TILE, packAtlas, readBakedRegions, readSkyLight, PROBE_INNER, PROBE_TILE, type BakedAtlas, type BakedRegion, type CvwControls, type CvwDirect, type DepthRamp, type SkyLight } from './bakedLight'
 
@@ -214,17 +214,14 @@ function graftProbeAtlas(material: THREE.Material, shader: { uniforms: Record<st
     if (!probeAtlasGraftWarningShown) { probeAtlasGraftWarningShown = true; console.warn('[probe-atlas] the fragment shader has no cube_uv_reflection_fragment include while the atlas is its envMap') }
     return
   }
-  if (!atlasReflectionChunk || !ATLAS_ENVMAP_STATEMENTS || !ATLAS_LEVEL_STATEMENTS || !ATLAS_FRESNEL_STATEMENT) {
+  const chunk = atlasProgramChunk()
+  if (!chunk || !ATLAS_ENVMAP_STATEMENTS || !ATLAS_LEVEL_STATEMENTS || !ATLAS_FRESNEL_STATEMENT) {
     if (import.meta.env.DEV) throw new Error('[probe-atlas] a probe-atlas chunk no longer matches; the atlas cannot be sampled')
     if (!probeAtlasGraftWarningShown) { probeAtlasGraftWarningShown = true; console.warn('[probe-atlas] a probe-atlas chunk no longer matches; the map keeps its own probe textures') }
     return
   }
-  // The slot count is part of the program: rewrite the chunk's PROBE_SLOTS define to the
-  // live atlas's tile count (the chunk is spliced in place, so the define lands there too).
-  // Built on a copy and assigned only when every rewrite applied: a half-grafted program (the
+  // Assign only when every rewrite applied. A half-grafted program (the
   // atlas chunk in, the tables missing) would sample tile 0 everywhere.
-  // The table length, not the atlas's tile count: fixed per map (`probeTableSlots`).
-  const chunk = atlasReflectionChunk.replace('#define PROBE_SLOTS 0', `#define PROBE_SLOTS ${probeTableSlots()}`)
   // A merged layered program reads its slot per fragment from its row (`LAYERED_PROBE_SLOT`).
   const slotted = isLayersMerged(material) ? `${LAYERED_PROBE_SLOT.before}${chunk}${LAYERED_PROBE_SLOT.after}` : chunk
   let fragment = shader.fragmentShader.replace(include, slotted)

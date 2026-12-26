@@ -180,7 +180,7 @@ const PROBE_SINGLE_SLOT = ((): boolean => {
     return false
   }
 })()
-const ATLAS_DECLARATIONS = (slots: number) => /* glsl */ `
+const ATLAS_DECLARATIONS = (slots: number, bounded: boolean) => /* glsl */ `
 #define PROBE_SLOTS ${slots}
 #define PROBE_SPOTS ${PROBE_SPOTS}
 uniform vec4 uProbeTiles[ PROBE_SLOTS ];
@@ -236,7 +236,7 @@ float probeSlot() {
 				// The nearest level probe in front of the face; none, the nearest captured one.
 				float best = -2.0;
 				float bestD = 1e30;
-				for ( int i = 0; i < PROBE_SLOTS; i ++ ) {
+				for ( int i = 0; i < ${bounded ? 'int( uProbeVolGrid[ 2 ].w )' : 'PROBE_SLOTS'}; i ++ ) {
 					vec4 q = uProbePlaces[ i ];
 					vec3 d = q.xyz - w;
 					float dd = dot( d, d );
@@ -277,7 +277,7 @@ const REWRITES: [string, string][] = [
  * place test's derivatives are taken in uniform control flow.
  */
 export const ATLAS_MAIN_STATEMENT: [string, string] = ['void main() {', 'void main() {\n\tprobeSlotInit();']
-export function atlasChunk(chunk: string, slots = 0): string | null {
+export function atlasChunk(chunk: string, slots = 0, bounded = false): string | null {
   let out = chunk
   for (const [from, to] of REWRITES) {
     if (!out.includes(from)) {
@@ -287,16 +287,24 @@ export function atlasChunk(chunk: string, slots = 0): string | null {
     out = out.replace(from, to)
   }
   if (/\bCUBEUV_TEXEL_WIDTH\b|\bCUBEUV_TEXEL_HEIGHT\b|\bCUBEUV_MAX_MIP\b/.test(out)) return null
-  return ATLAS_DECLARATIONS(slots) + out
+  return ATLAS_DECLARATIONS(slots, bounded) + out
 }
 
 /**
  * The rewritten chunk for this three (computed once at module load; null when the chunk
  * three ships does not carry the expected statements, in which case the atlas is never
  * built and everything keeps its own probe textures). `PROBE_SLOTS` here is 0: the graft
- * rewrites it to the live atlas's tile count when it splices the chunk in.
+ * rewrites it to the retained table length when it splices the chunk in.
  */
 export const atlasReflectionChunk: string | null = atlasChunk(THREE.ShaderChunk.cube_uv_reflection_fragment)
+const boundedReflectionChunk = atlasChunk(THREE.ShaderChunk.cube_uv_reflection_fragment, 0, true)
+let boundedFaceSearch = false
+
+/** The loop and the program key must agree even if both modes have the same capacity. */
+export function atlasProgramChunk(): string | null {
+  const chunk = boundedFaceSearch ? boundedReflectionChunk : atlasReflectionChunk
+  return chunk?.replace('#define PROBE_SLOTS 0', `#define PROBE_SLOTS ${probeTableSlots()}`) ?? null
+}
 
 /**
  * three's `envMapIntensity` reads (its IBL irradiance and radiance in
@@ -509,7 +517,7 @@ export const ATLAS_ENVMAP_STATEMENTS: [string, string][] | null = ((): [string, 
  */
 export function atlasCacheKey(): string {
   const atlas = liveProbeAtlas()
-  return atlas ? `|probe-atlas2-${probeTableSlots()}` : '|probe-atlas2'
+  return atlas ? `|probe-atlas2-${probeTableSlots()}${boundedFaceSearch ? '-bounded' : ''}` : '|probe-atlas2'
 }
 
 /** The live atlas, registered by `Lighting` (its owner) so the graft can reach it. */
@@ -570,7 +578,8 @@ export function fillProbeVolumes(plan: { gridOffset: number; origin: [number, nu
   }
   g[0].set(plan.origin[0], plan.origin[1], plan.origin[2], 1 / plan.cell)
   g[1].set(plan.dims[0], plan.dims[1], plan.dims[2], atlas.dataRow)
-  g[2].set(plan.gridOffset, atlas.width, 1, 0)
+  // The padded program uses the spare component even while volumes are disabled.
+  g[2].set(plan.gridOffset, atlas.width, 1, boundedFaceSearch ? g[2].w : 0)
   deferredReflectionUniform.value.w = 1
 }
 
@@ -660,6 +669,17 @@ export function probeFragmentVectors(slots: number): number {
   return 3 * Math.max(slots, probeTableSlots()) + PROBE_SPOTS + 64
 }
 
+// Only the uniform arrays grow. The atlas texture, tile indices and captured spots stay
+// unchanged. A missing or insufficient budget falls back to the map's ordinary capacity.
+const SHARED_PROBE_SLOTS = 112
+export function probeTablePlan(levelCount: number, maxVectors: number, pad: boolean): { slots: number; levelLimit?: number } {
+  const slots = levelCount + PROBE_SPOTS
+  if (pad && slots <= SHARED_PROBE_SLOTS && probeFragmentVectors(SHARED_PROBE_SLOTS) <= maxVectors) {
+    return { slots: SHARED_PROBE_SLOTS, levelLimit: levelCount }
+  }
+  return { slots }
+}
+
 /**
  * probeTablesSlots: grow the shared tables to at least `n` slots, keeping the entries
  * (shrinking is a no-op: a program compiled for a larger table would read past the shorter
@@ -667,13 +687,20 @@ export function probeFragmentVectors(slots: number): number {
  * .buildProbeAtlas` calls it once per atlas; a recapture that re-copies a slot rewrites that
  * entry in place (same count).
  */
-export function probeTablesSlots(n: number, used = n): void {
+export function probeTablesSlots(n: number, used = n, levelLimit?: number): void {
+  // Only level probes can have a place. Do not scan captured, spare or retained rows
+  // in the padded variant. This uniform is also live when volume sampling is off.
+  if (levelLimit !== undefined || boundedFaceSearch) {
+    probeVolGridUniform.value[2].w = levelLimit ?? 0
+    touchArrayValue(probeVolGridUniform.value)
+  }
+  boundedFaceSearch = levelLimit !== undefined
   while (probeTilesUniform.value.length < n) {
     probeTilesUniform.value.push(new THREE.Vector4())
     probeParamsUniform.value.push(new THREE.Vector4())
     probePlacesUniform.value.push(new THREE.Vector4())
   }
-  // The face search walks PROBE_SLOTS, including spare and retained entries.
+  // The original face search walks PROBE_SLOTS, including spare and retained entries.
   // New Vector4s have w = 1, and an older map can leave a real place here.
   for (let i = used; i < probeTableSlots(); i++) fillProbePlace(i, null)
   touchArrayValue(probeTilesUniform.value)
