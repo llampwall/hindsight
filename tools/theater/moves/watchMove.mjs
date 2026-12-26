@@ -64,7 +64,7 @@ export default [
   {
     name: 'watch',
     args: USAGE.replace(/^watch /, ''),
-    does: 'the hidden watcher of this PC: every 3 s it logs CPU, memory, video memory, who holds the heavy-job lock and which sessions the load belongs to; it names who is over a limit, stops an app\'s leftover processes, and reports one that has ended but will not go',
+    does: 'the hidden watcher of this PC: every 3 s it logs CPU, memory, video memory, who holds the heavy-job lock and which sessions the load belongs to; it names who is over a limit, stops an app\'s leftover processes, and reports one that has ended but will not go; while nobody is at the PC it keeps the heavy job and the open apps on the fast cores (FRAME-RATE.md section 24)',
     verdict: 'start and stop read the watcher\'s own reading back (exit 2 when it does not follow); wait exits 0 on an alert, 4 when its time is up, 2 when nothing is watching',
     detail: [
       '  node tools/theater.mjs watch                        whether it runs, and what is over a limit now',
