@@ -132,7 +132,8 @@ function keptLists(): number {
   for (let f = 0; f < frames; f++) step(f)
   console.log(`kept lists: ${lists.checked} compared, wrong ${JSON.stringify(lists.faults)}`)
   return lists.checked > 1000 && Object.keys(lists.faults).length === 0 ? 0 : 1
-}/** A material marked still that moves all the same: put right within its turn, named, and never taken as still again. */
+}
+/** A material marked still that moves all the same: put right within its turn, named, and never taken as still again. */
 function brokenPromise(): number {
   const { renderer: r, stub: s } = makeRenderer()
   const card = new CardState(s.samplers)
@@ -154,6 +155,24 @@ function brokenPromise(): number {
   console.log(`broken promise: seen after ${frames} renders, named ${JSON.stringify(moved)}, the next change at once: ${after === '0.5'}`)
   return frames <= 512 && after === '0.5' && Object.keys(moved).length === 1 ? 0 : 1
 }
+/** Two renderers in turn over materials that share one value: each one's programs get what it is now, whichever renderer read it last. */
+function twoRenderers(): number {
+  const uShared = { value: 0 }
+  const material = (k: number) => new THREE.ShaderMaterial({ uniforms: { uShared }, vertexShader: 'void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }', fragmentShader: `uniform float uShared; void main() { gl_FragColor = vec4(uShared * ${k}.0); }` })
+  const views = [0, 1].map(() => {
+    const { renderer: r, stub: s } = makeRenderer(), scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+    camera.position.z = 5
+    scene.add(new THREE.Mesh(new THREE.BoxGeometry(), material(1)), new THREE.Mesh(new THREE.BoxGeometry(), material(2)))
+    const card = new CardState(s.samplers)
+    return () => card.draws(s.record(() => r.render(scene, camera))).map((d) => /uShared=(\S+)/.exec(d)?.[1])
+  })
+  flatDrawState.on = true
+  let wrong = 0, asked = 0
+  // The value moves before some renders and comes back before others; the views take turns, sometimes twice running.
+  for (let i = 0; i < 400; i++) { uShared.value = (i * 7 >> 2) % 3; for (const v of views[(i * 5 >> 2) & 1]()) { asked++; if (v !== String(uShared.value)) wrong++ } }
+  console.log(`two renderers sharing a value: ${asked} draws, ${wrong} wrong`)
+  return wrong > 0 || asked !== 800 ? 1 : 0
+}
 /** Renders that throw partway: what they leave on three's stacks is dropped, and the next render leaves nothing. */
 function failedPictures(): number {
   const { renderer: r } = makeRenderer()
@@ -172,4 +191,4 @@ function failedPictures(): number {
   console.log(`failed pictures: ${threw} threw, ${left} left unfinished and dropped, ${after} after the next one`)
   return threw === 3 && left === 3 && after === 0 ? 0 : 1
 }
-process.exit(wrong + keptLists() + brokenPromise() + failedPictures() > 0 ? 1 : 0)
+process.exit(wrong + keptLists() + brokenPromise() + twoRenderers() + failedPictures() > 0 ? 1 : 0)

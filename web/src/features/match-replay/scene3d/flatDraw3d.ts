@@ -9,7 +9,8 @@
  *
  * WHAT IT DOES. Three draws an object the first time. This then keeps what three settled on: the program,
  * the vertex array, and for the program a flat table of its uniforms (`ProgState`). From then on:
- *  - a program's camera, light and shared values go out once per render call and camera, not per material;
+ *  - a program's camera, light and shared values go out once per render call and camera, not per material, and a value
+ *    many programs share is read once for all of them (`Watch`), and sent only to those that do not hold it yet;
  *  - a material sends only its own values, and of those only the ones the program does not already hold;
  *  - each sampler of a program keeps one texture unit for good, so a texture that is already bound there
  *    costs a comparison;
@@ -100,6 +101,31 @@ interface Slot { entry: Entry; id: string; kind: number; at: number; loc: WebGLU
 /** A slot the program's materials so far carry no value for. */
 const ABSENT = { value: undefined }
 
+/** One look: an epoch of one renderer, between two render hooks that may have changed a shared value. Within it such a value is read once. */
+let look = 0
+/** Counts the shared values found moved at a look. Both counts are every renderer's, as the watches are. */
+let moves = 0
+/** One uniform object many programs share, as it stood at its last look: `moved` is when it last differed, on the count of all such moves. */
+interface Watch { look: number; moved: number; readonly kind: number; readonly box: UniformBox; readonly was: Float64Array; readonly at: number }
+/** The watches by uniform object, one map for each kind of value it may be sent as. */
+const watches = Array.from({ length: OTHER }, () => new WeakMap<UniformBox, Watch>())
+/** Their last values, side by side: a full run is dropped, and lives as long as the watches that point into it. */
+let run = new Float64Array(512)
+let runUsed = 0
+/** watchOf: the watch of a slot's shared uniform object; null for what three writes itself between draws, and what only its setters can send. */
+function watchOf(s: Slot, box: UniformBox): Watch | null {
+  if (s.kind === OTHER || s.kind === TEX || FOLLOWED.has(s.id) || BUILT_IN.has(s.id)) return null
+  let w = watches[s.kind].get(box)
+  if (w === undefined) {
+    const n = FLOATS[s.kind]
+    if (runUsed + n > run.length) { run = new Float64Array(512); runUsed = 0 }
+    w = { look: -1, moved: 0, kind: s.kind, box, was: run, at: runUsed }
+    run.fill(NaN, runUsed, runUsed += n)
+    watches[s.kind].set(box, w)
+  }
+  return w
+}
+
 class ProgState {
   readonly slots: Slot[] = []
   readonly byId = new Map<string, Slot>()
@@ -109,8 +135,9 @@ class ProgState {
   readonly shared: (UniformBox | null | typeof ABSENT)[] = []
   gen = 0
   epoch = -1
-  /** The render hooks run when its shared values were last sent (`hooks` in the installer). */
-  hooks = -1
+  /** The look its shared values were last sent in, and the count of moves then. */
+  look = -1
+  seen = -1
   mine = false
   readonly mv = new Float32Array(16).fill(NaN)
   readonly mm = new Float32Array(16).fill(NaN)
@@ -170,7 +197,7 @@ class ProgState {
   }
 
   /** forget: the flat memory of the program's values is stale (three drew with it). */
-  forget(): void { this.held.fill(NaN); this.mv.fill(NaN); this.mm.fill(NaN); this.mn.fill(NaN); this.epoch = -1 }
+  forget(): void { this.held.fill(NaN); this.mv.fill(NaN); this.mm.fill(NaN); this.mn.fill(NaN); this.epoch = this.look = this.seen = -1 }
 }
 
 const NONE = new Int32Array(0)
@@ -185,6 +212,7 @@ class MatState {
   ownBox: UniformBox[] = []
   common: Slot[] = []
   commonBox: UniformBox[] = []
+  commonWatch: (Watch | null)[] = []
   /** The shared textures: the program keeps the unit's number, but another program may have used the unit since. */
   tex: Slot[] = []
   texBox: UniformBox[] = []
@@ -234,12 +262,13 @@ class MatState {
   split(): void {
     this.gen = this.prog.gen
     this.kept = null
-    this.own = []; this.ownBox = []; this.common = []; this.commonBox = []; this.tex = []; this.texBox = []
+    this.own = []; this.ownBox = []; this.common = []; this.commonBox = []; this.commonWatch = []; this.tex = []; this.texBox = []
     for (const e of this.list) {
       const s = this.prog.byId.get(String(e.id))!
       const own = this.prog.shared[this.prog.slots.indexOf(s)] === null
       ;(own ? this.own : s.kind === TEX ? this.tex : this.common).push(s)
       ;(own ? this.ownBox : s.kind === TEX ? this.texBox : this.commonBox).push(this.uniforms[s.id])
+      if (!own && s.kind !== TEX) this.commonWatch.push(watchOf(s, this.uniforms[s.id]))
     }
   }
 }
@@ -404,8 +433,7 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
   let epoch = 0
   let epochCamera: THREE.Camera | null = null
   let boundMaterial = -1
-  /** Counts the render hooks that may have changed a shared value. */
-  let hooks = 0
+
   let seenTouches = touches
   /** The last draw's object had a hook to run after it. */
   let after = false
@@ -424,7 +452,9 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
   const unitVersion = new Int32Array(32)
   /** The same for a still material's textures, by number; 0 where something else was bound. */
   const unitPin = new Int32Array(32)
-  const forgetUnits = (): void => { unitTexture.fill(null); unitPin.fill(0) }
+  /** The program whose shared textures are all on their units, as of this look. */
+  let dressed: ProgState | null = null
+  const forgetUnits = (): void => { unitTexture.fill(null); unitPin.fill(0); dressed = null }
 
   /** The instance matrices a vertex array was last pointed at: instanced meshes of one geometry share the array. */
   const vaoOf = new WeakMap<WebGLVertexArrayObject, unknown>()
@@ -450,48 +480,72 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
     return useProgram(program)
   }
 
-  const send = (s: Slot, held: Float64Array, v: unknown): void => {
-    const at = s.at
-    switch (s.kind) {
-      case F1: { const x = v as number; if (held[at] !== x) { held[at] = x; gl.uniform1f(s.loc, x) } return }
-      case I1: { const x = Number(v); if (held[at] !== x) { held[at] = x; gl.uniform1i(s.loc, x) } return }
+  /** store: takes `v` into `held` as the numbers a uniform of this kind gets; false when they stood there already. */
+  const store = (kind: number, at: number, held: Float64Array, v: unknown): boolean => {
+    switch (kind) {
+      case F1: case I1: { const x = Number(v); if (held[at] === x) return false; held[at] = x; return true }
       case F2: {
         const o = v as THREE.Vector2 & ArrayLike<number>
         const x = o.x !== undefined ? o.x : o[0], y = o.x !== undefined ? o.y : o[1]
-        if (held[at] !== x || held[at + 1] !== y) { held[at] = x; held[at + 1] = y; gl.uniform2f(s.loc, x, y) }
-        return
+        if (held[at] === x && held[at + 1] === y) return false
+        held[at] = x; held[at + 1] = y
+        return true
       }
       case F3: {
         const o = v as THREE.Vector3 & THREE.Color & ArrayLike<number>
         let x: number, y: number, z: number
         if (o.x !== undefined) { x = o.x; y = o.y; z = o.z } else if (o.r !== undefined) { x = o.r; y = o.g; z = o.b } else { x = o[0]; y = o[1]; z = o[2] }
-        if (held[at] !== x || held[at + 1] !== y || held[at + 2] !== z) { held[at] = x; held[at + 1] = y; held[at + 2] = z; gl.uniform3f(s.loc, x, y, z) }
-        return
+        if (held[at] === x && held[at + 1] === y && held[at + 2] === z) return false
+        held[at] = x; held[at + 1] = y; held[at + 2] = z
+        return true
       }
       case F4: {
         const o = v as THREE.Vector4 & ArrayLike<number>
         let x: number, y: number, z: number, w: number
         if (o.x !== undefined) { x = o.x; y = o.y; z = o.z; w = o.w } else { x = o[0]; y = o[1]; z = o[2]; w = o[3] }
-        if (held[at] !== x || held[at + 1] !== y || held[at + 2] !== z || held[at + 3] !== w) { held[at] = x; held[at + 1] = y; held[at + 2] = z; held[at + 3] = w; gl.uniform4f(s.loc, x, y, z, w) }
-        return
+        if (held[at] === x && held[at + 1] === y && held[at + 2] === z && held[at + 3] === w) return false
+        held[at] = x; held[at + 1] = y; held[at + 2] = z; held[at + 3] = w
+        return true
       }
-      case M3: case M4: {
+      default: {
         const e = ((v as THREE.Matrix4).elements ?? v) as ArrayLike<number>
-        const n = s.kind === M3 ? 9 : 16
-        let same = true
-        for (let i = 0; i < n; i++) if (held[at + i] !== e[i]) { held[at + i] = e[i]; same = false }
-        if (same) return
-        if (n === 9) { F32M3.set(e); gl.uniformMatrix3fv(s.loc, false, F32M3) } else { F32M4.set(e); gl.uniformMatrix4fv(s.loc, false, F32M4) }
-        return
+        let moved = false
+        for (let i = 0, n = kind === M3 ? 9 : 16; i < n; i++) if (held[at + i] !== e[i]) { held[at + i] = e[i]; moved = true }
+        return moved
       }
-      case TEX: {
-        if (s.count === 1 && s.entry.size === undefined) { bind(s.bind, (v as THREE.Texture | null) || (s.entry.type === 0x8b62 ? emptyShadow : null), s.unit); return }
-        const list = v as readonly (THREE.Texture | null)[]
-        for (let i = 0; i < s.count; i++) bind(s.bind, list[i], s.unit + i)
-        return
-      }
-      default: s.entry.setValue(gl, v, textures)
     }
+  }
+  /** upload: the uniform's numbers, as they stand in `held`, to the card. */
+  const upload = (s: Slot, held: Float64Array): void => {
+    const at = s.at
+    switch (s.kind) {
+      case F1: gl.uniform1f(s.loc, held[at]); return
+      case I1: gl.uniform1i(s.loc, held[at]); return
+      case F2: gl.uniform2f(s.loc, held[at], held[at + 1]); return
+      case F3: gl.uniform3f(s.loc, held[at], held[at + 1], held[at + 2]); return
+      case F4: gl.uniform4f(s.loc, held[at], held[at + 1], held[at + 2], held[at + 3]); return
+      case M3: for (let i = 0; i < 9; i++) F32M3[i] = held[at + i]; gl.uniformMatrix3fv(s.loc, false, F32M3); return
+      default: for (let i = 0; i < 16; i++) F32M4[i] = held[at + i]; gl.uniformMatrix4fv(s.loc, false, F32M4)
+    }
+  }
+  const send = (s: Slot, held: Float64Array, v: unknown): void => {
+    if (s.kind < TEX) { if (store(s.kind, s.at, held, v)) upload(s, held); return }
+    if (s.kind === OTHER) { s.entry.setValue(gl, v, textures); return }
+    if (s.count === 1 && s.entry.size === undefined) { bind(s.bind, (v as THREE.Texture | null) || (s.entry.type === 0x8b62 ? emptyShadow : null), s.unit); return }
+    const list = v as readonly (THREE.Texture | null)[]
+    for (let i = 0; i < s.count; i++) bind(s.bind, list[i], s.unit + i)
+  }
+  /** sendShared: the values every material of `p` shares, each read once a look and sent when the program holds an older one. */
+  const sendShared = (p: ProgState, ms: MatState, held: Float64Array): void => {
+    const { common, commonBox, commonWatch } = ms, seen = p.seen
+    for (let i = 0, l = common.length; i < l; i++) {
+      const w = commonWatch[i]
+      if (w === null) { send(common[i], held, commonBox[i].value); continue }
+      if (w.look !== look) { w.look = look; if (store(w.kind, w.at, w.was, w.box.value)) w.moved = ++moves }
+      if (w.moved > seen) send(common[i], held, w.box.value)
+    }
+    p.look = look
+    p.seen = moves
   }
 
   const bindTexture = (renderer.state as unknown as { bindTexture(target: number, t: unknown, slot?: number): void }).bindTexture
@@ -581,16 +635,7 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
       const n = FLOATS[s.kind]
       while (at[k] !== s.at) k--
       for (let j = 0; j < n; j++) held[s.at + j] = kept[k + j]
-      const a = kept[k], b = kept[k + 1], c = kept[k + 2], d = kept[k + 3]
-      switch (s.kind) {
-        case F1: gl.uniform1f(s.loc, a); break
-        case I1: gl.uniform1i(s.loc, a); break
-        case F2: gl.uniform2f(s.loc, a, b); break
-        case F3: gl.uniform3f(s.loc, a, b, c); break
-        case F4: gl.uniform4f(s.loc, a, b, c, d); break
-        case M3: for (let j = 0; j < 9; j++) F32M3[j] = kept[k + j]; gl.uniformMatrix3fv(s.loc, false, F32M3); break
-        case M4: for (let j = 0; j < 16; j++) F32M4[j] = kept[k + j]; gl.uniformMatrix4fv(s.loc, false, F32M4); break
-      }
+      upload(s, held)
       k += n - 1
     }
     for (let i = 0, l = ms.rest.length; i < l; i++) send(ms.rest[i], held, ms.restBox[i].value)
@@ -694,6 +739,8 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
     if (mp === null) return 'new'
     if (material.version !== mp.__version) return 'version'
     if (mp.currentProgram !== p.program) return 'program'
+    // The one refusal a record can grow into without a new version: a debug view's lines.
+    if ((material as THREE.MeshStandardMaterial).wireframe === true) return 'wireframe'
     if (rec.geometry !== geometry || rec.index !== geometry.index || rec.attributes !== geometry.attributes || rec.gen !== rec.geo.n) return 'geometry'
     const inst = object as THREE.InstancedMesh
     if (inst.isInstancedMesh === true && (inst.instanceMatrix !== rec.instances || inst.instanceColor !== rec.colors || vaoOf.get(rec.vao!) !== rec.instances)) return 'instances'
@@ -706,7 +753,7 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
     const { start, count } = span
 
     // A render hook ran just before this draw: it may have bound textures or drawn.
-    if (after || seenTouches !== touches || !quiet(object.onBeforeRender) || !quiet(material.onBeforeRender)) { forgetUnits(); hooks++; seenTouches = touches }
+    if (after || seenTouches !== touches || !quiet(object.onBeforeRender) || !quiet(material.onBeforeRender)) { forgetUnits(); look++; seenTouches = touches }
     after = object.onAfterRender !== plainAfter && (object.onAfterRender as { [PURE]?: true })[PURE] !== true
     if (internals.clippingEnabled) {
       internals.clipping.setState(material, camera, false)
@@ -764,11 +811,10 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
       }
       if (ms.gen !== p.gen) ms.split()
       if (check && !again) verifyStill(ms, held)
-      if (first || again || p.hooks !== hooks) {
-        p.hooks = hooks
-        for (let i = 0, l = ms.common.length; i < l; i++) send(ms.common[i], held, ms.commonBox[i].value)
-      }
-      for (let i = 0, l = ms.tex.length; i < l; i++) send(ms.tex[i], held, ms.texBox[i].value)
+      if (again) look++
+      if (p.look !== look) { sendShared(p, ms, held); dressed = null }
+      // Each sampler keeps its own unit, so what every material of the program shares stays bound until another one draws.
+      if (dressed !== p) { for (let i = 0, l = ms.tex.length; i < l; i++) send(ms.tex[i], held, ms.texBox[i].value); dressed = p }
       if (still && !again) sendKept(ms, held)
       else {
         if (!check || again) for (let i = 0, l = ms.own.length; i < l; i++) send(ms.own[i], held, ms.ownBox[i].value)
@@ -855,7 +901,7 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
   const inner = renderer.renderBufferDirect
   let depth = 0
   let flat = 0, byThree = 0
-  const newEpoch = (camera: THREE.Camera | null) => { epoch++; epochCamera = camera; boundMaterial = -1; forgetUnits() }
+  const newEpoch = (camera: THREE.Camera | null) => { epoch++; look++; epochCamera = camera; boundMaterial = -1; forgetUnits() }
 
   renderer.renderBufferDirect = function (this: THREE.WebGLRenderer, camera, scene, geometry, material, object, group) {
     if (!flatDrawState.on) {
@@ -866,15 +912,16 @@ export function installFlatDraw(renderer: THREE.WebGLRenderer, drawing: (object:
     }
     if (!wasOn) { wasOn = true; session++; fogNow++ }
     if (camera !== epochCamera) newEpoch(camera)
-    const refused = refusal(object, material, geometry)
-    const why = refused ?? (state.buffers.depth.getReversed?.() === true ? 'reversedDepth' : take(camera, scene as THREE.Scene, geometry, material, object, group as unknown as { start: number; count: number } | null))
+    const why = take(camera, scene as THREE.Scene, geometry, material, object, group as unknown as { start: number; count: number } | null)
     if (why === null) { flat++; since = true; return }
     byThree++
-    stats.why[why] = (stats.why[why] ?? 0) + 1
+    // Nothing refused has a record: only a draw without one is asked what it is.
+    const refused = refusal(object, material, geometry) ?? (state.buffers.depth.getReversed?.() === true ? 'reversedDepth' : null)
+    stats.why[refused ?? why] = (stats.why[refused ?? why] ?? 0) + 1
     // Three's turn: its own view of the bound vertex array, material and program values made true first.
     restoreVao()
     if (since) { internals.forget(); since = false }
-    if (after || !quiet(object.onBeforeRender) || !quiet(material.onBeforeRender)) hooks++
+    if (after || !quiet(object.onBeforeRender) || !quiet(material.onBeforeRender)) look++
     after = object.onAfterRender !== plainAfter && (object.onAfterRender as { [PURE]?: true })[PURE] !== true
     inner.call(this, camera, scene, geometry, material, object, group)
     boundMaterial = material.id

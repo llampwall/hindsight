@@ -82,6 +82,13 @@ export function makeCases(renderer: THREE.WebGLRenderer): Cases {
   add(new THREE.Mesh(box(), pair[4]))
   const direct = add(new THREE.Mesh(box(), pair[4])) as THREE.Mesh
   direct.onBeforeRender = mirror.onBeforeRender
+  // A line, which three always draws itself: a shared number holds another value just while it does, and its program goes on after it.
+  const calm = [grafted(1), grafted(1)]
+  add(new THREE.Mesh(box(), calm[0]))
+  const line = add(new THREE.Line(box(), calm[1]))
+  line.onBeforeRender = () => { uPulse.value += 40 }
+  line.onAfterRender = () => { uPulse.value -= 40 }
+  add(new THREE.Mesh(box(), calm[0]))
   // Indices written again before every picture, part of them or all, under two materials: a trail's strip.
   const strip = box()
   strip.index!.setUsage(THREE.DynamicDrawUsage)
