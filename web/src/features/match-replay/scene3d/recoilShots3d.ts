@@ -12,6 +12,7 @@ import type { ReplayDocumentReady } from '@/lib/replay/replayNormalize'
 
 import type { ShotFxEntry } from '../model/shotFx'
 import type { Action3dInputs } from './action3dInputs'
+import { firstPersonKickAt, firstPersonKickOfKey, firstPersonKickWindow, type FirstPersonKick } from './firstPersonKick3d'
 import { RECOIL_PROFILES, clearRecoil, recoilAt, recoilKindOfKey, recoilWindow, type Recoil, type RecoilKind } from './recoil3d'
 
 /** A slot's shots: their fractional frames (sorted) and their seeds, in the same order. */
@@ -61,6 +62,8 @@ export class ShooterRecoil {
   private source: readonly ShotFxEntry[] | null = null
   private bySlot = new Map<number, SlotShots>()
   private readonly kinds = new Map<string, RecoilKind>()
+  /** Each weapon's first-person row (`firstPersonKick3d`), null without one. */
+  private readonly kicks = new Map<string, FirstPersonKick | null>()
   private readonly span = { frames: NONE as ArrayLike<number>, seeds: NONE as ArrayLike<number>, from: 0, to: 0 }
   private readonly doc: ReplayDocumentReady
   private readonly inputs: () => Pick<Action3dInputs, 'shotFx' | 'framesPerSecond'>
@@ -70,16 +73,46 @@ export class ShooterRecoil {
     this.inputs = inputs
   }
 
-  /** at writes to `out` the offset of weapon `weaponId` held by slot `slot` at frame `frame`. */
-  at(slot: number, frame: number, weaponId: string, out: Recoil): Recoil {
+  /** The document's frame rate as of the last `shotsOf`. */
+  private fps = 1
+
+  /** shotsOf: slot `slot`'s shots, the index rebuilt when the page serves a different shot list; sets `fps` (no allocation). */
+  private shotsOf(slot: number): SlotShots | undefined {
     const inputs = this.inputs()
     if (inputs.shotFx !== this.source) {
       this.source = inputs.shotFx
       this.bySlot = indexShotTimes(inputs.shotFx)
     }
-    const shots = this.bySlot.get(slot)
+    this.fps = Math.max(1, inputs.framesPerSecond)
+    return this.bySlot.get(slot)
+  }
+
+  /**
+   * firstPersonAt writes to `out` the FIRST-PERSON offset of weapon `weaponId` held by slot `slot`
+   * at frame `frame` when the weapon has a first-person row (`firstPersonKick3d`), and returns
+   * null without one (the rig then takes `at`'s offset, as before). `zoomedAt(shotFrame)`: the
+   * shooter was zoomed at that shot.
+   */
+  firstPersonAt(slot: number, frame: number, weaponId: string, zoomedAt: (shotFrame: number) => boolean, out: Recoil): Recoil | null {
+    let kick = this.kicks.get(weaponId)
+    if (kick === undefined) this.kicks.set(weaponId, (kick = firstPersonKickOfKey(this.doc.weaponLabels?.[weaponId]?.key)))
+    if (!kick) return null
+    const shots = this.shotsOf(slot)
+    const fps = this.fps
+    if (!shots) return clearRecoil(out)
+    const span = this.span
+    span.frames = shots.frames
+    span.seeds = shots.seeds
+    span.from = firstAbove(shots.frames, frame - firstPersonKickWindow(kick) * fps, false)
+    span.to = firstAbove(shots.frames, frame, true)
+    return firstPersonKickAt(span, frame, fps, kick, zoomedAt, out)
+  }
+
+  /** at writes to `out` the offset of weapon `weaponId` held by slot `slot` at frame `frame`. */
+  at(slot: number, frame: number, weaponId: string, out: Recoil): Recoil {
+    const shots = this.shotsOf(slot)
+    const fps = this.fps
     const profile = RECOIL_PROFILES[this.kindOf(weaponId)]
-    const fps = Math.max(1, inputs.framesPerSecond)
     const window = recoilWindow(profile) * fps
     if (!shots || window === 0) return clearRecoil(out)
     const span = this.span

@@ -49,6 +49,7 @@ import type { WeaponSwitch, FirstPersonFrameEvents } from './firstPersonActions3
 import type { ReloadEpisode } from './firstPersonReload3d'
 import type { ShotFxEntry } from '../model/shotFx'
 import { magazineInHand, prepareHud } from '../model/hud3d_logic'
+import { zoomAt } from '../model/scopeLogic'
 import { newRecoil, type Recoil } from './recoil3d'
 import { ShooterRecoil } from './recoilShots3d'
 import { ENGAGED_MS, engagedAt, engagementFrames, markSample, TEAM_MARK_KINDS } from './teamMarks3d'
@@ -368,6 +369,10 @@ export class ActionScene3d {
     reloadValid: (t, f) => this.moves.isReloadValid(this.firstPersonXuid, t, f),
   }
   private readonly kicks = new Map<number, Recoil>()
+  /** The first-person rig's offset (`firstPersonRecoil`), overwritten on each call: one followed player. */
+  private readonly fpKick = newRecoil()
+  /** The zoom test `firstPersonRecoil` hands the shots, made once per followed player. */
+  private fpZoomed: { xuid: string; at: (shotFrame: number) => boolean } | null = null
   /** The HUD's readings of the followed player (`magazineInHand`), built for the last one asked. */
   private hud: ReturnType<typeof prepareHud> | null = null
   /** Each slot's damage frames and the engagement window in frames (`engaged`), built on first use. */
@@ -538,6 +543,23 @@ export class ActionScene3d {
       key: weaponModelKey(w.id),
       recoil: this.recoil.at(slot, frame, w.id, recoil),
     }
+  }
+
+  /**
+   * firstPersonRecoil: the FIRST-PERSON rig's offset for the followed player `xuid` (life `slot`)
+   * at `frame`, when the weapon in hand has a first-person row (`firstPersonKick3d`, read from its
+   * tag); null without one, and the rig takes `heldWeapon`'s recoil as before. Third person never
+   * reads this. Zoomed at a shot: the viewer's own level rule at the shot's frame (`zoomAt`, the
+   * rule the HUD and the scope screen use, read per shot as `shots3d` reads it).
+   */
+  firstPersonRecoil(xuid: string, slot: number, frame: number): Recoil | null {
+    const w = this.held.at(slot, frame)
+    if (!w) return null
+    if (this.fpZoomed?.xuid !== xuid) {
+      const doc = this.ctx.doc
+      this.fpZoomed = { xuid, at: (shotFrame) => zoomAt(doc, xuid, Math.floor(shotFrame), null).level > 0 }
+    }
+    return this.recoil.firstPersonAt(slot, frame, w.id, this.fpZoomed.at, this.fpKick)
   }
 
   /**
