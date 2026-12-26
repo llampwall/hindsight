@@ -175,10 +175,10 @@ function QualityChoice({
 }) {
   const anyBuilt = TEXTURE_QUALITIES.some((q) => built[q])
   const intro = cancelled
-    ? 'Build cancelled. Pick a texture quality.'
+    ? 'Build cancelled · pick a texture quality'
     : anyBuilt
-      ? `This map is not built at ${QUALITY_BUILD_COST[preferred].name} yet. Pick one.`
-      : 'This map has not been built yet. Pick a texture quality to build it.'
+      ? `Not built at ${QUALITY_BUILD_COST[preferred].name} yet · pick one`
+      : 'Map not built yet · pick a texture quality'
   return (
     <div className="bc-quality-choice" data-testid="quality-choice">
       <div className="bc-step">{intro}</div>

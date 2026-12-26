@@ -23,7 +23,7 @@ vi.mock('../features/match-replay/sound/useReplaySound', () => ({ useReplaySound
 
 // The `absent` build line, exactly what buildLineOf returns for that phase.
 const absentLine = {
-  text: 'This map has not been built yet. A first build takes minutes.',
+  text: 'Map not built yet · a first build takes minutes',
   action: 'build' as const,
   actionLabel: 'Build map',
 }
@@ -31,7 +31,7 @@ const absentLine = {
 // The `outdated` build line, exactly what buildLineOf returns for that phase: the map is on
 // disk in an older build format, so the gate offers an update, not a first build.
 const outdatedLine = {
-  text: 'This map was built by an older version. Update it to get the new textures.',
+  text: 'Built by an older version · update for the new textures',
   action: 'build' as const,
   actionLabel: 'Update map',
 }
@@ -41,16 +41,16 @@ it('renders the message and the build button for the absent phase', () => {
 
   const gate = screen.getByTestId('mesh-build-gate')
   expect(gate).toHaveClass('bc-gate')
-  expect(screen.getByText('This map has not been built yet. A first build takes minutes.')).toBeInTheDocument()
+  expect(screen.getByText('Map not built yet · a first build takes minutes')).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Build map' })).toBeInTheDocument()
 })
 
 it('offers the update, not a first build, for the outdated phase', () => {
   render(<MeshBuildGate line={outdatedLine} build={vi.fn()} cancel={vi.fn()} cancelling={false} />)
 
-  expect(screen.getByText('This map was built by an older version. Update it to get the new textures.')).toBeInTheDocument()
+  expect(screen.getByText('Built by an older version · update for the new textures')).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Update map' })).toBeInTheDocument()
-  expect(screen.queryByText('This map has not been built yet. A first build takes minutes.')).not.toBeInTheDocument()
+  expect(screen.queryByText('Map not built yet · a first build takes minutes')).not.toBeInTheDocument()
 })
 
 // A building line with the server's real fraction: the bar fills to it (no sweep).

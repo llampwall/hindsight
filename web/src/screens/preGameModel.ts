@@ -95,9 +95,9 @@ export function buildLineOf(
     case 'checking':
       return { text: 'Checking build status…', action: null, actionLabel: null, fraction: null }
     case 'absent':
-      return { text: 'This map has not been built yet. A first build takes minutes.', action: 'build', actionLabel: 'Build map', fraction: null }
+      return { text: 'Map not built yet · a first build takes minutes', action: 'build', actionLabel: 'Build map', fraction: null }
     case 'outdated':
-      return { text: 'This map was built by an older version. Update it to get the new textures.', action: 'build', actionLabel: 'Update map', fraction: null }
+      return { text: 'Built by an older version · update for the new textures', action: 'build', actionLabel: 'Update map', fraction: null }
     case 'queued':
       return {
         text: typeof phase.queuePosition === 'number' ? `Queued (position ${phase.queuePosition})…` : 'Queued…',
