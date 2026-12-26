@@ -362,6 +362,8 @@ export interface MixJob {
   shields: readonly ShieldSegment[]
   /** The map's ambience voices (`ambienceMix.ts`), into the world master; absent: none. */
   ambience?: readonly MixSource[]
+  /** The projectiles' flight loops (`projectileLoopMix.ts`), into the world master, dry; absent: none. */
+  loops?: readonly MixSource[]
   /** The zone reverb (`reverbMix.ts`), returned into the world master before its compressor; absent: dry. */
   reverb?: MixReverb
 }
@@ -417,6 +419,7 @@ export async function renderAudioMix(
       ...engineSegmentPlacements(ctx, sum, part.engines, buffers),
       ...shieldSegmentPlacements(ctx, sum, part.shields, buffers),
       ...(part.ambience ?? []).map((s) => ({ startS: s.startS, endS: s.endS, place: () => s.wire(ctx, sum, 0, reverb) })),
+      ...(part.loops ?? []).map((s) => ({ startS: s.startS, endS: s.endS, place: () => s.wire(ctx, sum, 0) })),
     ]
     const track = await renderScheduled(ctx, items, {
       cancelled: hooks.cancelled,
@@ -499,6 +502,7 @@ export function mixSources(job: MixJob, buffers: MixBuffers): MixSource[] {
     ...engineSegmentSources(job.engines, buffers),
     ...shieldSegmentSources(job.shields, buffers),
     ...(job.ambience ?? []),
+    ...(job.loops ?? []),
   ]
 }
 

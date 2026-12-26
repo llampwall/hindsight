@@ -12,7 +12,7 @@ import (
 func TestRemoveStaleTakesKeepsProjectileLoops(t *testing.T) {
 	dir := t.TempDir()
 	m := &Manifest{Version: ManifestVersion, ProjectileLoops: map[string][]ProjectileLoop{
-		"hinf_rocket": {{Lsnd: "73d08a7c", Sound: Footstep{Takes: []Take{{File: "foot_00000011.ogg"}}}}},
+		"hinf_rocket":     {{Lsnd: "73d08a7c", Sound: Footstep{Takes: []Take{{File: "foot_00000011.ogg"}}}}},
 		GrenadeLoopKey(1): {{Lsnd: "f6b7cc8d", Sound: Footstep{Takes: []Take{{File: "foot_00000012.ogg"}}}}},
 	}}
 	for _, name := range []string{"foot_00000011.ogg", "foot_00000012.ogg", "foot_00000013.ogg"} {

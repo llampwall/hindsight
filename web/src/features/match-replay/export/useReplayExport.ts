@@ -214,6 +214,8 @@ export interface ReplayExportOptions {
     families: { voice: readonly string[]; music: readonly string[] }
     /** The vehicles' ENGINE plan — continuous states, mixed by `vehicleEngineMix.ts`. */
     engines: readonly EnginePlan[]
+    /** The projectiles' flight loops as the page plays them (`projectileLoopMix.ts`). */
+    projectileLoops?: MixOptions['projectileLoops']
     /** The game's Audio settings as the page applies them (`useReplaySound.exportTrack`). */
     gameAudio?: MixOptions['gameAudio']
     /** The layered stems and the map's acoustic space lookup the page plays with (`eventVoices.ts`). */
@@ -1125,7 +1127,7 @@ async function mixExportAudio(
   // reading them at render time would yield arbitrary values.
   const track = o.soundTrack?.()
   // A track with no event but with a vehicle ENGINE in the range still gets mixed.
-  if (!track || (track.timeline.length === 0 && track.engines.length === 0)) return null
+  if (!track || (track.timeline.length === 0 && track.engines.length === 0 && !track.projectileLoops?.voices.length)) return null
   // THE MIX'S LISTENER: the 3D clip follows a player, and that player is the one listening
   // (position and heading at every instant, see `soundListenerOf`) — the clip's sound must
   // hear what its frames show. A 2D export has no listener, like the page in 2D: the mix
@@ -1149,6 +1151,8 @@ async function mixExportAudio(
       endMatchStems: reachesMatchEnd(o, bounds) ? track.endMatchStems : [],
       families: track.families,
       engines: track.engines,
+      // The flight loops, placed for the same listener as every other sound (`projectileLoopMix.ts`).
+      ...(track.projectileLoops ? { projectileLoops: track.projectileLoops } : {}),
       ...(track.gameAudio ? { gameAudio: track.gameAudio } : {}),
       // The layered stems and the map's acoustic spaces the page plays with (`eventVoices.ts`).
       ...(track.layers ? { layers: track.layers } : {}),

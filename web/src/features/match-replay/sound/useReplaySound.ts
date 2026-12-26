@@ -83,6 +83,7 @@ import type { AmbienceLayout } from './ambienceZones'
 import { useReplayShieldSound } from './useReplayShieldSound'
 import { ambienceAudible } from './ambienceBed'
 import type { EnginePlan } from './vehicleEngineSound'
+import type { ProjectileLoopTrack } from './projectileLoopMix'
 
 /** Persisted preferences — shared pattern (replayPreferences.ts), born here. */
 const SOUND_ON_KEY = 'replay-sound-on'
@@ -115,6 +116,8 @@ export interface ReplayExportTrack {
    * by its dedicated player. Same plan on both sides: the clip cannot invent or miss an engine.
    */
   engines: readonly EnginePlan[]
+  /** The projectiles' flight loops as the page plays them (`projectileLoopMix.ts`); absent: none. */
+  projectileLoops?: ProjectileLoopTrack
   /** Instance setting of weapon variation, read at call (admin page). */
   variationPercent: number
   /**
@@ -851,6 +854,7 @@ export function useReplaySound(
       endMatchStems: endMatchSoundsFor(endMatchRef.current),
       families: soundFamiliesFor(endMatchRef.current, locale, announcer?.voice),
       engines: engine.plansForExport(),
+      projectileLoops: engine.loopsForExport(),
       variationPercent: tuning.variationPercentRef.current,
       distancePercent: tuning.distancePercentRef.current,
       ...(mixRef.current ? { gameAudio: { buses: mixRef.current, settings: gameAudioRef.current } } : {}),
@@ -859,7 +863,7 @@ export function useReplaySound(
       // The map's ambience as the beds play it (`ambienceMix.ts`): its layout once loaded, and its files' route.
       ...(ambience.layout && ambienceUrls ? { ambience: { layout: ambience.layout, fileUrl: ambienceUrls.fileUrl } } : {}),
     }),
-    [tuning, engine.plansForExport, locale, announcer, ambience.layout, ambienceUrls],
+    [tuning, engine.plansForExport, engine.loopsForExport, locale, announcer, ambience.layout, ambienceUrls],
   )
 
   // THE PAUSE CUTS THE ENGINES (20 ms ramp): without a beat, a loop in flight
