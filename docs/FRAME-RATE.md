@@ -1813,3 +1813,44 @@ came out at +7%. Its forecasts, all INFERRED until measured, shown a second:
 - **A faster drawing thread alone does not show more**: the graphics thread is 91 to 97% busy, so the extra pictures pile up behind it (59 to 85 shown against 75). That is also why starting at once showed half (section 17).
   First take work off the graphics thread, then the drawing thread's savings count.
 - The slow recordings run the same calls 1.5 to 2.2 times slower on every thread, with the threads on a processor 98 to 100% of that time. Slow cores, shared cores or clock: not settled by a recording.
+
+**Measured that evening** (one build, the three switched in turns, four laps of 3 s each, the PC busy with other work, 1920x1080 at High). About a tenth more, and noisy:
+
+| State | Shown a second | Graphics thread, ms a picture |
+| --- | --- | --- |
+| Before | 46 | 20 to 23 |
+| Ring and playhead still | 50 | 15 to 17 |
+| And the hidden-map answers read behind a fence (`cardRead3d.ts`: a small context of its own, asked only once the card is done) | 52 | 15 to 17 |
+| And the next picture placed ahead | 50 | 15 to 17 |
+| And the answers read every other picture | 50 | 15 to 17 |
+
+- The graphics thread was still 88 to 98% busy: it held the rate. Of 15.2 ms a picture, 10.5 were our own calls, which section 19 takes up.
+- **Placing ahead gave nothing because it threw its work away** (CONFIRMED by a count: 208 pictures placed and dropped beside 533 drawn, 3.5 ms a drawn picture). The gate compared a picture placed for "the signal less the placing time" with the
+  film at the signal itself, so once placing took 8 ms or more, the gate's own limit, every one was made anew.
+- **What else runs on the PC sets the rate more than any of this.** Sixteen turns with the threads left alone, raised in priority or kept on the fast cores: shown = 75.6 less 0.378 for each percent of the processor other programs
+  use (r -0.945), and the four ways lie within 3 pictures of each other once that is taken off. On the slow cores it is 46 where 61 was due: Windows already puts the busy threads on the fast ones. No core or priority setting ships.
+- The card needs about 10.5 ms (timed with a dummy job queued ahead of the picture, so that it never waits for our calls); its timers read 12.6 to 13.4 as usual, because they count that waiting.
+
+## 19. The map's pieces named by their draws (2026-12-25, evening)
+
+**Why each piece was dear** (CONFIRMED in ANGLE's source). A batch is one `multiDrawElementsWEBGL` over many pieces, and its shader asks `gl_DrawID` which piece it draws. Direct3D 11 has no such thing, so ANGLE keeps it as a uniform:
+every piece that is not empty costs an upload of the program's whole block of vertex uniforms and a draw of its own, 7,000 to 8,600 a picture, and every vertex reads its piece's number and matrix from two textures.
+
+**Now** (`pieceStream3d.ts`) the matrices are a vertex stream that steps once a piece, the very array three keeps for its texture, and each entry of the multi-draw says where in the stream it begins. Nothing is uploaded for a piece, no vertex
+reads a texture for its place, pieces the cull emptied are left out, and neighbors with the same triangles and consecutive ids go out as one entry. That leaves about 3,700 entries for 7,000 pieces. The same pieces, matrices and order.
+
+The call (`multiDrawElementsInstancedBaseVertexBaseInstanceWEBGL`) belongs to a draft extension that Chromium offers only with `--enable-webgl-draft-extensions`, so the app's window starts it with that switch (`window_windows.go`). In a browser
+without it `installPieceStream` changes nothing and the old way draws. 48 of about 450 programs read the stream.
+
+**Measured** (one build started three times: with, without, with; i5-13500 and RTX 4080, High, 1920x1080, Live Fire fight, first person, the PC busy):
+
+| A picture | Old way (3 recordings) | Named (6 recordings) |
+| --- | --- | --- |
+| Shown a second | 37.0 | 43.8 |
+| Our calls on the graphics thread | 12.2 ms | 9.3 ms |
+| Drawing thread | 18.8 ms | 15.7 ms |
+
+- **The picture is the same.** At three paused moments the two ways differ by 54.4 to 55.2 dB, two starts of the same way by 54.4 to 55.4: grain at edges, nothing else.
+- What the card itself saves is not settled: 9.2 and 9.3 ms in the first start, 10.9 and 11.4 in the third, against 11.4 the old way. The dummy job was shorter than our calls took that evening, so the timers may still hold waiting.
+- **The first open after the update compiles every shader once more** (the switch changes what the browser keys its stored shaders by, INFERRED): ten minutes on that busy PC, about two afterwards.
+- Gathering equal pieces that do not stand next to each other would leave about 3,000 entries of the 3,700, and sorting by natural neighbors saves a tenth of the pieces: neither is worth its bookkeeping.
