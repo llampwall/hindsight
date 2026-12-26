@@ -19,7 +19,7 @@ func TestMatchlistLargeStoreFillsInBackground(t *testing.T) {
 	root := newFakeStore(t)
 	const n = matchlistInlineDerive + 10
 	for i := range n {
-		id := fmt.Sprintf("m%03d", i)
+		id := fmt.Sprintf("a%03d", i)
 		writeListMatchFiles(t, root, id, store.Match{MatchID: id, MapName: "Test Map", MapModule: "moda", ImportedAt: "2026-01-01T00:00:00Z"})
 	}
 	h := newTestHandlers(root, nil)
@@ -57,19 +57,20 @@ func TestMatchlistLargeStoreFillsInBackground(t *testing.T) {
 // listed without details and its files are left to the pass; one stored since is read at once.
 func TestMatchlistRowsDuringAPass(t *testing.T) {
 	root := newFakeStore(t)
-	for _, id := range []string{"waiting", "new"} {
+	const waiting, stored = "a1", "b1"
+	for _, id := range []string{waiting, stored} {
 		writeListMatchFiles(t, root, id, store.Match{MatchID: id, MapName: "Test Map", MapModule: "moda"})
 	}
 	if _, err := root.ListMatches(); err != nil {
 		t.Fatal(err)
 	}
 	c := newMatchlistCache()
-	c.filling, c.pass = store.IndexProgress{Running: true, Total: 1}, map[string]bool{"waiting": true}
+	c.filling, c.pass = store.IndexProgress{Running: true, Total: 1}, map[string]bool{waiting: true}
 	got := map[string]string{}
-	for _, row := range matchlistEnriched(root, []store.Match{{MatchID: "waiting"}, {MatchID: "new"}}, matchlistAccount{}, c) {
+	for _, row := range matchlistEnriched(root, []store.Match{{MatchID: waiting}, {MatchID: stored}}, matchlistAccount{}, c) {
 		got[row.MatchID] = row.ModeName
 	}
-	if got["waiting"] != "" || got["new"] != "Slayer" {
+	if got[waiting] != "" || got[stored] != "Slayer" {
 		t.Fatalf("modes during a pass: %v", got)
 	}
 }
