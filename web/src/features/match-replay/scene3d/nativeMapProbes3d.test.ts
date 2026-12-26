@@ -8,6 +8,9 @@ import type { ReflectionVolume } from './gameReflections3d'
 import { Lighting } from './lighting'
 import { liveProbeAtlas, ProbeAtlas, probeSlotOf, probeTables } from './probeAtlas3d'
 import { sessionPmrem } from './sessionPmrem3d'
+import { compileByClipping } from './compileReady3d'
+import { shadowSibling } from './plantBatch3d'
+import { depthTwin, shadowVariants } from './shadowDepth3d'
 
 function target(name: string, width: number, height: number) {
   const t = new THREE.WebGLRenderTarget(width, height)
@@ -97,6 +100,102 @@ function fixture(refuse = false) {
     close() { ProbeAtlas.build = build; lighting.dispose() },
   }
 }
+
+describe('color compiles of batched shadow casters', () => {
+  it('drops only the shadow-only color variant after the real batch takes its own probe copy', () => {
+    const f = fixture()
+    const old = window.__it3dPerfToggles
+    const camera = new THREE.PerspectiveCamera()
+    const { parent, material } = f.model.surfaces[0]
+    const scene = parent as THREE.Scene
+    const batch = new THREE.BatchedMesh(1, 32, 36, material)
+    const custom = new THREE.MeshDepthMaterial()
+    try {
+      material.userData.layersMerged = true
+      material.alphaTest = 0.5
+      batch.castShadow = true
+      batch.customDepthMaterial = custom
+      scene.add(batch)
+      const surfaces: THREE.Mesh[] = f.model.surfaces
+      surfaces.push(batch as unknown as THREE.Mesh)
+      const shadow = shadowSibling(batch as unknown as THREE.Mesh)!
+      f.prepare()
+      f.capture()
+      expect(batch.material).not.toBe(material)
+      expect(shadow.material).toBe(material)
+      // Three's compile walks all meshes, including those outside the camera layers.
+      const renderer = {
+        compile(root: THREE.Object3D) {
+          const out = new Set<THREE.Material>()
+          root.traverse((o) => {
+            if (o !== batch && o !== shadow) return
+            const m = (o as THREE.Mesh).material
+            if (m && !Array.isArray(m)) out.add(m)
+          })
+          return out
+        },
+      } as unknown as THREE.WebGLRenderer
+      const heights = () => [...compileByClipping(renderer, scene, camera, null)].map((m) => {
+        const env = (m as THREE.MeshStandardMaterial).envMap ?? scene.environment
+        return (env!.image as { height: number }).height
+      })
+      window.__it3dPerfToggles = {}
+      expect(heights()).toEqual([1283, 1024])
+      window.__it3dPerfToggles.skipShadowColorCompile = true
+      expect(heights()).toEqual([1283])
+      expect(shadowVariants(scene).visible).toContain(shadow)
+      expect(shadow.material).toBe(material)
+      expect(shadow.customDepthMaterial).toBe(custom)
+      const depth = depthTwin(shadow, material, THREE.PCFShadowMap)
+      expect(depth.alphaTest).toBe(0.5)
+      depth.dispose()
+      camera.layers.enableAll()
+      expect(heights()).toEqual([1283, 1024])
+    } finally {
+      window.__it3dPerfToggles = old
+      f.close()
+      custom.dispose()
+      batch.dispose()
+    }
+  })
+
+  it('restores shared shadow and clipped materials even when a compiler throws', () => {
+    const old = window.__it3dPerfToggles
+    const scene = new THREE.Scene()
+    const shared = new THREE.MeshStandardMaterial()
+    const batch = new THREE.BatchedMesh(1, 32, 36, shared)
+    batch.castShadow = true
+    scene.add(batch)
+    const shadow = shadowSibling(batch as unknown as THREE.Mesh)!
+    const other = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial({ clippingPlanes: [new THREE.Plane()] }))
+    scene.add(other)
+    let calls = 0
+    const renderer = {
+      compile() {
+        expect(shadow.material).toBeNull()
+        if (++calls === 1) {
+          expect(batch.material).toBe(shared)
+          return new Set()
+        }
+        expect(batch.material).toBeNull()
+        throw new Error('compile failed')
+      },
+    } as unknown as THREE.WebGLRenderer
+    try {
+      window.__it3dPerfToggles = { skipShadowColorCompile: true }
+      expect(() => compileByClipping(renderer, scene, new THREE.PerspectiveCamera(), null)).toThrow('compile failed')
+      expect(shadow.material).toBe(shared)
+      expect(batch.material).toBe(shared)
+      expect(other.material.clippingPlanes).toHaveLength(1)
+    } finally {
+      window.__it3dPerfToggles = old
+      batch.dispose()
+      shared.dispose()
+      other.material.dispose()
+      other.geometry.dispose()
+    }
+  })
+})
 
 describe('a native map prepared before the first capture compile', () => {
   it('specializes players only with full level coverage and a live tile for every usable probe', () => {
