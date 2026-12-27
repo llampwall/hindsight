@@ -5,7 +5,7 @@
 import * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
 
-import { ATLAS_ENVMAP_STATEMENTS, NEAREST_SLOT, PROBE_SPOTS, atlasCacheKey, atlasChunk, fillProbePlace, fillProbeSpots, fillProbeTables, packProbeTiles, probeFragmentVectors, probeSlotOf, probeTables, probeTablesSlots, setDeferredReflection, setProbeSlot, setUncoveredFill, uncoveredFillValue } from './probeAtlas3d'
+import { ATLAS_ENVMAP_STATEMENTS, NEAREST_SLOT, PROBE_SPOTS, atlasCacheKey, atlasChunk, fillProbePlace, fillProbeSpots, fillProbeTables, packProbeTiles, probeFragmentVectors, probeSlotOf, probeTablePlan, probeTables, probeTablesSlots, setDeferredReflection, setProbeSlot, setUncoveredFill, uncoveredFillValue } from './probeAtlas3d'
 
 const CAPTURED = { width: 768, height: 1024 }
 const LEVEL = { width: 336, height: 256 }
@@ -219,6 +219,18 @@ describe('setProbeSlot and the shared tables', () => {
     expect(places).toHaveLength(15)
     expect(probeFragmentVectors(10)).toBe(3 * 15 + PROBE_SPOTS + 64)
     expect(probeFragmentVectors(20)).toBe(3 * 20 + PROBE_SPOTS + 64)
+  })
+})
+
+describe('probe table capacity', () => {
+  it('shares 112 rows only within the fragment budget and never drops a real slot', () => {
+    const budget = 3 * 112 + PROBE_SPOTS + 64
+    expect(probeTablePlan(57, budget, false)).toEqual({ slots: 65 })
+    expect(probeTablePlan(57, budget - 1, true)).toEqual({ slots: 65 })
+    expect(probeTablePlan(57, budget, true)).toEqual({ slots: 112, levelLimit: 57 })
+    expect(probeTablePlan(0, budget, true)).toEqual({ slots: 112, levelLimit: 0 })
+    expect(probeTablePlan(104, budget, true)).toEqual({ slots: 112, levelLimit: 104 })
+    expect(probeTablePlan(105, 1024, true)).toEqual({ slots: 113 })
   })
 })
 
