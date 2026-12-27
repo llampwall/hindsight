@@ -105,8 +105,16 @@ bool lampFrustumUv(vec3 delta, vec3 fwd, vec4 up, float cosOuter, out vec2 uv, o
 }
 `
 
+// The driver can retain a loop when its bound comes from a uniform. Match the
+// expanded path's offset precision, order of addition and rotation.
+const loopedTaps = /* glsl */ `  const vec2 disc[${LAMP_SHADOW_DISC.length}] = vec2[${LAMP_SHADOW_DISC.length}](${LAMP_SHADOW_DISC.map(([x, y]) => `vec2(${x.toFixed(3)}, ${y.toFixed(3)})`).join(', ')});
+  for (int i = 0; i < uLampTapCount; ++i) {
+    vec2 t = disc[i];
+    s += lampShadowTap(base, side, uv + vec2(t.x * rc.x - t.y * rc.y, t.x * rc.y + t.y * rc.x), d);
+  }`
+
 /** Direct lighting from the grid, in the view-space frame three.js uses. */
-export const LAMP_HEAD = /* glsl */ `
+const lampHead = (loop: boolean) => /* glsl */ `${loop ? '\nuniform int uLampTapCount;' : ''}
 uniform vec3 uLampMin;
 uniform ivec3 uLampDims;
 uniform float uLampCellSize;
@@ -188,7 +196,7 @@ float sampleLampShadow(int base, int side, vec2 uv, float z, float near, float f
   vec2 rc = LAMP_SHADOW_RADIUS * vec2(cos(angle), sin(angle));
   // Each tap (x, y) of the disc, rotated: (x rc.x - y rc.y, x rc.y + y rc.x).
   float s = 0.0;
-${LAMP_SHADOW_DISC.map(([x, y]) => `  s += lampShadowTap(base, side, uv + vec2(${x.toFixed(3)} * rc.x - (${y.toFixed(3)}) * rc.y, ${x.toFixed(3)} * rc.y + (${y.toFixed(3)}) * rc.x), d);`).join('\n')}
+${loop ? loopedTaps : LAMP_SHADOW_DISC.map(([x, y]) => `  s += lampShadowTap(base, side, uv + vec2(${x.toFixed(3)} * rc.x - (${y.toFixed(3)}) * rc.y, ${x.toFixed(3)} * rc.y + (${y.toFixed(3)}) * rc.x), d);`).join('\n')}
   return s / ${LAMP_SHADOW_DISC.length.toFixed(1)};
 }
 // The Forge light tag's static shadow + gobo fade at camera-to-light distance dCam (lampShadows3d
@@ -200,6 +208,9 @@ float lampStaticGoboFade(float dCam) {
 float lampDynamicShadowFade(float dCam) {
   return clamp((dCam - LAMP_DYNAMIC_SHADOW_FADE.x) / (LAMP_DYNAMIC_SHADOW_FADE.y - LAMP_DYNAMIC_SHADOW_FADE.x), 0.0, 1.0);
 }`
+
+export const LAMP_HEAD = lampHead(false)
+export const LAMP_LOOP_HEAD = lampHead(true)
 
 /**
  * A foliage pixel (shading model 2, foliageTranslucency3d) under a lamp: the deferred pass lights

@@ -153,6 +153,8 @@ export interface PerfToggles {
   omitAtlasCubeUV: boolean
   /** Share a 112-row probe table where it fits. Set before opening a map. */
   padProbeTable: boolean
+  /** Load-time experiment. Keep the six lamp-shadow samples in one loop in the driver. */
+  loopLampShadowTaps: boolean
   rayVerify: boolean
   casterVerify: boolean
   mapLamps: boolean
@@ -220,6 +222,7 @@ export const PERF_TOGGLES_DEFAULT: Readonly<PerfToggles> = Object.freeze({
   omitShaderName: false,
   omitAtlasCubeUV: false,
   padProbeTable: false,
+  loopLampShadowTaps: false,
   rayVerify: false,
   casterVerify: false,
   mapLamps: true,
@@ -254,7 +257,7 @@ export const PERF_TOGGLES_DEFAULT: Readonly<PerfToggles> = Object.freeze({
   pixelRatio: null,
 })
 
-const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'depthOnce', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'labelsInPicture', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'oneMapCompile', 'onePlayerCompile', 'skipShadowColorCompile', 'compileDrawnOnly', 'omitShaderName', 'omitAtlasCubeUV', 'padProbeTable', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'lampRangeFirst', 'lampFacingFirst', 'lampShadowPacked', 'pyramidBlitGate', 'bakedHwProbe', 'mapCull', 'meterCull', 'hudHold', 'scopeHold', 'scopeLinear', 'drawFamilies', 'flatDraw', 'flatDrawVerify', 'exposureFreeze', 'exposureDiscard', 'shieldSurface', 'poseAhead'] as const
+const FLAGS = ['outline', 'ao', 'smaa', 'volumetric', 'lightCones', 'bloom', 'postFx', 'minimap', 'map', 'variant', 'backFaces', 'depthPrepass', 'depthOnce', 'programSort', 'liveUploads', 'shadows', 'shadowSplit', 'labels', 'labelsInPicture', 'fogCull', 'fastWalk', 'bodyCull', 'batchOnce', 'singlePass', 'probeVolumes', 'oneMapCompile', 'onePlayerCompile', 'skipShadowColorCompile', 'compileDrawnOnly', 'omitShaderName', 'omitAtlasCubeUV', 'padProbeTable', 'loopLampShadowTaps', 'rayVerify', 'casterVerify', 'mapLamps', 'mapBaked', 'mapLayers', 'mapDetail', 'mapShadowSample', 'mapFog', 'mapFlat', 'mapCut', 'mapLampShadows', 'mapLampGobos', 'lampRangeFirst', 'lampFacingFirst', 'lampShadowPacked', 'pyramidBlitGate', 'bakedHwProbe', 'mapCull', 'meterCull', 'hudHold', 'scopeHold', 'scopeLinear', 'drawFamilies', 'flatDraw', 'flatDrawVerify', 'exposureFreeze', 'exposureDiscard', 'shieldSurface', 'poseAhead'] as const
 
 /** The pixel ratios accepted from the console. */
 const RATIO_MIN = 0.25

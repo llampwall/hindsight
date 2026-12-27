@@ -6,6 +6,7 @@ import { MAX_REGIONS, packAtlas, type BakedAtlas, type BakedRegion, type CvwCont
 import { BAKED_ROWS, BakedLight, bakedDiffuseTerms, compositeRegions, CVW_FIRST_PERSON, CVW_RCP_EQUAL, cvwDirectBrdf, cvwRcp,cvwDirectStrength, cvwDirectUniforms, cvwFlagsOf, cvwScalars,PROBE_GAIN,PROBE_GAIN_FORGE,PROBE_GAIN_NATIVE,GLOBAL_CUBE_MASK_EXPONENT,globalCubeMaskValue,setGlobalCubeMask,isForgeProbeBake,probeGainOf,loadBakedLight, playerCvwFlags, momentsWeight, packBakedRegions, regionEdgeWeight, setCvwFlags, setLevelReflection, hwProbeUsable, resolveHwProbe } from './bakedLightShader'
 import { BAKED_PROBE_FILTER } from './mapTerms3d'
 import { DIRECT_SPECULAR_STATEMENT } from './clusteredLightShader'
+import { LAMP_SHADOW_DISC } from './lampShadows3d'
 import { installGlowMeter, setMeterGlow } from './emitterMeter3d'
 import { injectPlainRows } from './plainBatch3d'
 import { setLiveProbeAtlas, type ProbeAtlas } from './probeAtlas3d'
@@ -587,6 +588,43 @@ it('adds an emitter\'s own light to the lighting-only image at its meter factor,
 
 const lampShader = () => ({ uniforms: {} as Record<string, THREE.IUniform>, vertexShader: '#include <common>\n#include <project_vertex>', fragmentShader: '#include <common>\n#include <lights_pars_begin>\n#include <lights_fragment_begin>\n#include <lights_fragment_maps>' })
 const oneLamp = () => [{ kind: 'omni' as const, position: new THREE.Vector3(), direction: new THREE.Vector3(0, -1, 0), color: new THREE.Color(1, 1, 1), energy: 1, range: 2, cone: [0, 90] as [number, number], fogIntensity: 0 }]
+
+it('keeps the ordered lamp disc and separates shader keys only for lit materials using the loop', () => {
+  const before = window.__it3dPerfToggles
+  const lit = new BakedLight([], packAtlas([]), 1, oneLamp())
+  const dark = new BakedLight([], packAtlas([]), 1)
+  const build = (light: BakedLight, loopLampShadowTaps: boolean) => {
+    window.__it3dPerfToggles = { loopLampShadowTaps }
+    const m = new THREE.MeshStandardMaterial()
+    light.apply(m)
+    const shader = lampShader()
+    m.onBeforeCompile(shader as unknown as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer)
+    return { ...shader, key: m.customProgramCacheKey() }
+  }
+  try {
+    const base = build(lit, false), loop = build(lit, true)
+    expect(base.key).not.toBe(loop.key)
+    expect(base.fragmentShader.match(/s \+= lampShadowTap/g)).toHaveLength(LAMP_SHADOW_DISC.length)
+    expect(base.uniforms.uLampTapCount).toBeUndefined()
+    expect(loop.uniforms.uLampTapCount.value).toBe(LAMP_SHADOW_DISC.length)
+    expect(loop.fragmentShader.match(/s \+= lampShadowTap/g)).toHaveLength(1)
+    expect(loop.fragmentShader).toContain('i < uLampTapCount')
+    expect(loop.fragmentShader).toContain('t.x * rc.x - t.y * rc.y, t.x * rc.y + t.y * rc.x')
+    expect(loop.fragmentShader).toContain('return s / 6.0;')
+    const disc = loop.fragmentShader.match(/const vec2 disc\[6\] = vec2\[6\]\((.*)\);/)?.[1] ?? ''
+    const offsets = [...disc.matchAll(/vec2\(([-.\d]+), ([-.\d]+)\)/g)].map(([, x, y]) => [Number(x), Number(y)])
+    expect(offsets).toEqual(LAMP_SHADOW_DISC.map(pair => pair.map(n => Number(n.toFixed(3)))))
+    const unlit = build(dark, true)
+    expect(unlit.key).toBe(build(dark, false).key)
+    expect(unlit.fragmentShader).not.toContain('uLampTapCount')
+    expect(unlit.uniforms.uLampTapCount).toBeUndefined()
+  } finally {
+    if (before) window.__it3dPerfToggles = before
+    else delete window.__it3dPerfToggles
+    lit.dispose()
+    dark.dispose()
+  }
+})
 
 it('grafts the lamps onto every material, the map like a Spartan, and shares their switch', () => {
   // A Spartan on a night map is lit by the same lamps as the street it stands on (Streets: the

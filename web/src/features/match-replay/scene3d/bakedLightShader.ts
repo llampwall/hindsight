@@ -18,8 +18,8 @@
 import * as THREE from 'three'
 import { trackArrayValue } from './arrayUniformCache3d'
 import { appendLampData, buildLampGrid, fitLampGrid, LAMP_CELL_MAX, LAMP_CELL_SIZE, lampGridStats } from './clusteredLights'
-import { renderLampShadows, shadowNearFar, type LampShadowTile } from './lampShadows3d'
-import { DIRECT_SPECULAR_STATEMENT, GAME_LOBE_HEAD, GAME_METAL_STATEMENT, LAMP_APPLY, LAMP_HEAD, LIGHTS_PHYSICAL_FRAGMENT } from './clusteredLightShader'
+import { LAMP_SHADOW_DISC, renderLampShadows, shadowNearFar, type LampShadowTile } from './lampShadows3d'
+import { DIRECT_SPECULAR_STATEMENT, GAME_LOBE_HEAD, GAME_METAL_STATEMENT, LAMP_APPLY, LAMP_HEAD, LAMP_LOOP_HEAD, LIGHTS_PHYSICAL_FRAGMENT } from './clusteredLightShader'
 import type { PlacedLight } from './placedLights'
 import { AO_APPLY, AO_HEAD, AO_TAKE, DIRECT_AO_HEAD, IndirectAo } from './indirectAo3d'
 import { METER_GLOW_UNIFORM, METER_LUMA_GLSL, meterGlowUniform } from './emitterMeter3d'
@@ -1275,6 +1275,8 @@ export class BakedLight {
     const previousKey = material.customProgramCacheKey.bind(material)
     const uniforms = this.uniforms
     const hasLamps = this.hasLamps
+    // Read once so the cache key and the shader stay in sync until the next load.
+    const loopTaps = hasLamps && typeof window !== 'undefined' && window.__it3dPerfToggles?.loopLampShadowTaps === true
     material.onBeforeCompile = function (shader, renderer) {
       previous.call(this, shader, renderer)
       Object.assign(shader.uniforms, uniforms, LIGHT_TERM_UNIFORMS, LAYER_VIEW_UNIFORMS, BAKED_PROBE_FILTER, { uLevelReflection: levelReflection(this), uMeterGlow: meterGlowUniform(this), uCvwFlags: cvwFlags(this), uGlobalCubeMask: globalCubeMaskUniform })
@@ -1292,7 +1294,8 @@ export class BakedLight {
         .replace('#include <opaque_fragment>', `#include <opaque_fragment>${layerApply}`)
         .replace('#include <dithering_fragment>', `${FRAGMENT_LIGHTING_ONLY}#include <dithering_fragment>`)
       if (hasLamps) {
-        shader.fragmentShader = shader.fragmentShader.replace('#include <lights_pars_begin>', `#include <lights_pars_begin>${LAMP_HEAD}`).replace('#include <lights_fragment_begin>', `#include <lights_fragment_begin>${LAMP_APPLY}`)
+        if (loopTaps) shader.uniforms.uLampTapCount = { value: LAMP_SHADOW_DISC.length }
+        shader.fragmentShader = shader.fragmentShader.replace('#include <lights_pars_begin>', `#include <lights_pars_begin>${loopTaps ? LAMP_LOOP_HEAD : LAMP_HEAD}`).replace('#include <lights_fragment_begin>', `#include <lights_fragment_begin>${LAMP_APPLY}`)
       }
       graftProbeAtlas(this, shader)
       graftGameLobe(shader)
@@ -1300,7 +1303,7 @@ export class BakedLight {
     }
     // `probe-atlas2-<n>`: the slot count (the program's PROBE_SLOTS define, the table sizes);
     // it is read from the live atlas at compile time, and the chunk rewrite is static.
-    material.customProgramCacheKey = () => `${previousKey()}${BAKED_TOKEN}|lamps-${this.hasLamps}${atlasCacheKey()}`
+    material.customProgramCacheKey = () => `${previousKey()}${BAKED_TOKEN}|lamps-${hasLamps}${loopTaps ? '|tap-loop' : ''}${atlasCacheKey()}`
     bakedByMaterial.set(material, this)
     bakedByHook.set(material.onBeforeCompile, this)
   }
