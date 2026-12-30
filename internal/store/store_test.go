@@ -187,6 +187,26 @@ func TestWriteFileAtomic(t *testing.T) {
 	}
 }
 
+// TestWriteOwn: the flushed write replaces the file whole, like the plain one, and leaves no temp file.
+func TestWriteOwn(t *testing.T) {
+	root, err := New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(root.Dir(), "own", "saved.json")
+	for _, want := range []string{"first", "second-longer", "3"} {
+		if err := root.WriteOwn(target, []byte(want)); err != nil {
+			t.Fatal(err)
+		}
+		if b, _ := os.ReadFile(target); string(b) != want {
+			t.Fatalf("content = %q, want %q", b, want)
+		}
+	}
+	if entries, _ := os.ReadDir(filepath.Dir(target)); len(entries) != 1 {
+		t.Errorf("files left beside it: %v", entries)
+	}
+}
+
 // TestWriteCopy — WriteCopy streams a file to its destination atomically.
 func TestWriteCopy(t *testing.T) {
 	root, err := New(t.TempDir())

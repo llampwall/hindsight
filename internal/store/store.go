@@ -462,7 +462,23 @@ func (r *Root) WriteFile(path string, data []byte) error {
 
 // WriteFileAtomic is Root.WriteFile for a caller that has no Root (and must not create the
 // store's folders just to write one file).
-func WriteFileAtomic(path string, data []byte) error {
+func WriteFileAtomic(path string, data []byte) error { return writeAtomic(path, data, false) }
+
+// WriteOwn is WriteFile for what only the player can make again (WriteFileOwn).
+func (r *Root) WriteOwn(path string, data []byte) error {
+	if err := r.guardWrite(path); err != nil {
+		return err
+	}
+	return WriteFileOwn(path, data)
+}
+
+// WriteFileOwn is WriteFileAtomic for what only the player can make again: favorites, settings, camera
+// scripts, the sign-in. The bytes are on the disk before the new file takes the old one's name, so a power
+// cut leaves the old file or the new one, never an empty one. What the app makes itself goes through
+// WriteFileAtomic: a flush per file would slow a fetch or a build down.
+func WriteFileOwn(path string, data []byte) error { return writeAtomic(path, data, true) }
+
+func writeAtomic(path string, data []byte, flush bool) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -475,6 +491,12 @@ func WriteFileAtomic(path string, data []byte) error {
 	if _, err := tmp.Write(data); err != nil {
 		tmp.Close()
 		return err
+	}
+	if flush {
+		if err := tmp.Sync(); err != nil {
+			tmp.Close()
+			return err
+		}
 	}
 	if err := tmp.Close(); err != nil {
 		return err

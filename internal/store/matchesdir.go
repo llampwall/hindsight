@@ -70,7 +70,7 @@ func WriteSettings(dataDir string, s Settings) error {
 	if err != nil {
 		return err
 	}
-	return WriteFileAtomic(filepath.Join(dataDir, SettingsFileName), append(raw, '\n'))
+	return WriteFileOwn(filepath.Join(dataDir, SettingsFileName), append(raw, '\n'))
 }
 
 // DefaultMatchesDir is the match store when nothing configures it: <dataDir>\matches.

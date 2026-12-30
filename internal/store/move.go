@@ -454,7 +454,7 @@ func WriteHeldRecord(dataDir string, rec HeldRecord) error {
 	if err != nil {
 		return err
 	}
-	return WriteFileAtomic(filepath.Join(dataDir, HeldRecordFileName), append(raw, '\n'))
+	return WriteFileOwn(filepath.Join(dataDir, HeldRecordFileName), append(raw, '\n'))
 }
 
 // ClearHeldRecord removes the record (a missing one is fine).
@@ -484,7 +484,7 @@ func RemoveHeldOriginals(from string) (HeldRemoval, error) {
 
 // RemoveHeldOriginalsKeeping is RemoveHeldOriginals with a keep rule: an entry keep answers
 // true for (by its folder name, the match id) is left and named in Left with keep's reason
-// (a saved match the current store does not hold). A nil keep removes every entry.
+// (a match the current store does not hold). A nil keep removes every entry.
 func RemoveHeldOriginalsKeeping(from string, keep func(name string) (bool, string)) (HeldRemoval, error) {
 	var r HeldRemoval
 	held := filepath.Join(filepath.Clean(from), HeldDirName)

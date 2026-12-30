@@ -206,7 +206,7 @@ func (h serverHandlers) handleCameraScriptPut(w http.ResponseWriter, r *http.Req
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_name"})
 		return
 	}
-	if err := h.root.WriteFile(path, final); err != nil {
+	if err := h.root.WriteOwn(path, final); err != nil {
 		slog.Error("camera script write", "err", err, "id", id, "name", name)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
