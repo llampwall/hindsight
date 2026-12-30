@@ -1404,6 +1404,10 @@ These two modules are modified copies. The changes come from the LevelUp 3D repl
     alpha, the leaves' coverage. Fortress's pine clusters, bushes, firs and root clusters drew as
     dark angular cards (the atlas's dilated padding) because their shaders are not in the cutout
     table. Covered by `himap/decoupe_feuillage_test.go` (new).
+    Changed 2026-12-30: the shader must also declare a clip threshold (`ac_threshold`), as the leaf
+    shaders do. The plain diffuse shaders `41bbd6ad`, `9d1387c5` and `c1505561` name their color map
+    the same way and never clip; cut by its alpha, twelve weapon charms lost most of their body.
+    `41bbd6ad` left `rolesDecoupe` too (its byte 196 is `tod_threshold`, not a texture slot).
   - `himap/vitres_sombres.go` (new, LOCAL-CHANGE), `maillage_monde.go` and `glb.go` (modified):
     a glass pane the game shows dark is drawn as a dark grey opaque material, keyed by the
     pane's geometry (`rtgo`) because its glass material also draws real windows. Recharge's

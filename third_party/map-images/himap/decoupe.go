@@ -45,7 +45,11 @@ var rolesDecoupe = map[uint32]roleDecoupe{
 	0x4a13c07c: {192, 208},
 	0x70d10617: {192, 208},
 	// diffuse
-	0x41bbd6ad: {196, -1},
+	// LOCAL-CHANGE (infinite-theater-3d, 2026-12-30): 41bbd6ad has no row. It never clips and has no
+	// alpha map: its byte 196 is `tod_threshold`. Of the rows below only 5a4ba711 clips in the game.
+	// 0325d014, 14499d29 and 9337a7cc never do, their slot 196 is the opacity of an alpha-blended
+	// material; the row stays because such a material goes out solid here (Materiau.Opaque), so the
+	// cut is all that opens it. It is wrong on their opaque materials.
 	0x0325d014: {196, -1},
 	0x14499d29: {196, -1},
 	0x5a4ba711: {196, -1},
@@ -70,7 +74,15 @@ var atlasFeuillageParShader = map[uint32]int{0x669c3e5e: 4}
 // decoupeAtlasFeuillage (LOCAL-CHANGE (infinite-theater-3d)) : the cut by the alpha of the leaf
 // atlas the shader binds (nomAtlasFeuillage, atlasFeuillageParShader); nil when it binds none.
 // An alpha-only cut: an atlas without transparency stays opaque (glb.go).
+// LOCAL-CHANGE (infinite-theater-3d, 2026-12-30): nil too when the shader declares no clip threshold
+// (`ac_threshold`). The atlas's name is that of any surface color map: the plain diffuse shaders
+// 41bbd6ad, 9d1387c5 and c1505561 bind theirs under it, declare no threshold and have no pixel
+// program in their depth-only pass, so the game never cuts them. Their map's alpha is not a
+// coverage: read as one it removed the bodies of twelve weapon charms.
 func decoupeAtlasFeuillage(shader uint32, params ParametresShader, textures map[int]uint32) *Decoupe {
+	if _, coupe := params[nomSeuilDecoupe]; !coupe {
+		return nil
+	}
 	o, ok := atlasFeuillageParShader[shader]
 	if !ok {
 		o, ok = params[nomAtlasFeuillage]
