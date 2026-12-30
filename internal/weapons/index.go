@@ -656,7 +656,8 @@ const EquipmentRuleCurrent = 2
 // 181 (feat/shock-arcs): the shot table carries the bolts a shot sends on from what it hit, by the
 // damage they deal (ShotTable.Chains, chain_arcs.go), and a projectile's own impact effects as roles
 // (shot_effects.go); a 180 library has neither, so the Shock Rifle's arcs are not drawn.
-const SchemaCurrent = 181
+// 182 (fix/weapon-charm-drawn): a surface whose shader never clips is not cut; a 181 library's charms lack their bodies.
+const SchemaCurrent = 182
 
 // LibraryName is the weapon library's folder in the data folder (internal/librev has the layout).
 const LibraryName = "weapons"

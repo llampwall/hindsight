@@ -17,8 +17,11 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/JGtm/halo-infinite-files-reader/mapvar"
 	"github.com/JGtm/halo-infinite-map-images/himap"
 	"github.com/JGtm/halo-infinite-map-images/library"
+
+	"github.com/llampwall/infinite-theater-3d/internal/weaponicons"
 )
 
 func TestCharmsFromGame(t *testing.T) {
@@ -135,4 +138,155 @@ func TestCharmCollisionFromGame(t *testing.T) {
 		math.Abs(cc.SphereRadius-0.008) > 1e-6 || !cc.Pair || cc.HullNode != 0 || cc.SphereNode != 2 {
 		t.Fatalf("collision %+v", cc)
 	}
+}
+
+// TestOpaqueCharmKeepsItsSurface: the energy sword charm "Slice of Strife" (bloc ab4d9fad) draws its
+// whole hilt, chain and blade. Its two shaders (41bbd6ad, 9d1387c5) name their color map as a foliage
+// shader names its leaf atlas, but never clip; its color map's alpha is near 0 over the hilt and chain,
+// so the leaf atlas rule left nothing of them and a sliver of the blade.
+func TestOpaqueCharmKeepsItsSurface(t *testing.T) {
+	const bloc = 0xab4d9fad
+	parts := map[uint32]string{0x7c04c7a0: "hilt and chain", 0xb3d0f253: "blade"}
+	root, err := himap.DeployRoot()
+	if err != nil {
+		t.Skip(err)
+	}
+	module := filepath.Join(root, "pc", "levels", "multi", "sgh_blueprint", "sgh_blueprint-rtx-new.module")
+	if _, err := os.Stat(module); err != nil {
+		t.Skip(err)
+	}
+	a, err := himap.OuvreArsenal(root, module)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = a.Close() }()
+	paths, err := himap.GeometrySearchPathMonde(root, module)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gm, err := library.OpenModules(paths...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = gm.Close() }()
+	// What tells them apart in the game's own shader tables: a leaf shader declares a clip threshold.
+	ix, done, err := openIndex(t.Context(), paths...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer done()
+	clip := uint32(mapvar.LabelHash("ac_threshold"))
+	for shader, want := range map[uint32]bool{0x4fd62060: true, 0x669c3e5e: true, 0x41bbd6ad: false, 0x9d1387c5: false, 0xc1505561: false} {
+		raw, err := ix.Extract(shader)
+		if err != nil {
+			t.Errorf("shader %08x: %v", shader, err)
+			continue
+		}
+		params, err := himap.LitParametresShader(raw)
+		if err != nil {
+			t.Errorf("shader %08x: %v", shader, err)
+			continue
+		}
+		_, got := params[clip]
+		_, atlas := params[0xca775400]
+		t.Logf("shader %08x: %d parameters, declares a clip threshold %v, names a leaf atlas %v", shader, len(params), got, atlas)
+		if got != want {
+			t.Errorf("shader %08x declares a clip threshold: %v, want %v", shader, got, want)
+		}
+	}
+	c, err := gm.ObjectChain(bloc, "bloc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _, err := a.ObjetMonte(t.Context(), himap.ModeleMonte{Hlmt: c.Model, Mode: c.RenderModel, Variante: c.Variant}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, name := range parts {
+		if len(m.Structure.Indices[id]) == 0 {
+			t.Fatalf("%s: no triangles of material %08x", name, id)
+		}
+		kept := cutKeeps(m, id)
+		t.Logf("%s (material %08x, shader %08x): %.1f%% of its surface is drawn", name, id, m.Materiaux[id].Shader, 100*kept)
+		if kept < 0.999 {
+			t.Errorf("%s: only %.1f%% of its surface is drawn", name, 100*kept)
+		}
+	}
+
+	dir := t.TempDir()
+	if _, err := buildCharmModel(t.Context(), a, gm, weaponicons.CharmObject{Bloc: bloc}, dir); err != nil {
+		t.Fatal(err)
+	}
+	glb, err := os.ReadFile(filepath.Join(dir, AttachmentKey(bloc)+".glb"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Materials []struct {
+			Name      string `json:"name"`
+			AlphaMode string `json:"alphaMode"`
+		} `json:"materials"`
+	}
+	if err := json.Unmarshal(glb[20:20+binary.LittleEndian.Uint32(glb[12:])], &doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Materials) != len(parts) {
+		t.Errorf("%d materials in the GLB, want %d", len(doc.Materials), len(parts))
+	}
+	for _, mat := range doc.Materials {
+		t.Logf("GLB material %s alphaMode %q", mat.Name, mat.AlphaMode)
+		if mat.AlphaMode == "MASK" || mat.AlphaMode == "BLEND" {
+			t.Errorf("GLB material %s goes out %s, want opaque", mat.Name, mat.AlphaMode)
+		}
+	}
+}
+
+// cutKeeps is the share of material id's surface its cutout leaves: each triangle's area, by the
+// part of it (center and three points toward its corners) whose cut texture alpha reaches the
+// threshold. 1 without a cut.
+func cutKeeps(m *himap.MaillageMonde, id uint32) float64 {
+	cut := m.Materiaux[id].Decoupe
+	if cut == nil {
+		return 1
+	}
+	tex, ok := m.Masques[cut.Bitmap]
+	if !ok || tex.Image == nil || tex.Monocanal {
+		return 1
+	}
+	g, img := &m.Structure, tex.Image
+	w, h := img.Bounds().Dx(), img.Bounds().Dy()
+	texel := func(v float64, n int) int { return min(int((v-math.Floor(v))*float64(n)), n-1) }
+	var area, kept float64
+	for ix := g.Indices[id]; len(ix) >= 3; ix = ix[3:] {
+		var p [3][3]float64
+		var uv [3][2]float64
+		for k := range 3 {
+			for j := range 3 {
+				p[k][j] = float64(g.Sommets[3*int(ix[k])+j])
+			}
+			for j := range 2 {
+				uv[k][j] = float64(g.UV[0][2*int(ix[k])+j])
+			}
+		}
+		var e, f [3]float64
+		for j := range 3 {
+			e[j], f[j] = p[1][j]-p[0][j], p[2][j]-p[0][j]
+		}
+		s := math.Hypot(math.Hypot(e[1]*f[2]-e[2]*f[1], e[2]*f[0]-e[0]*f[2]), e[0]*f[1]-e[1]*f[0]) / 2
+		in := 0
+		points := [][3]float64{{1. / 3, 1. / 3, 1. / 3}, {.6, .2, .2}, {.2, .6, .2}, {.2, .2, .6}}
+		for _, b := range points {
+			u := b[0]*uv[0][0] + b[1]*uv[1][0] + b[2]*uv[2][0]
+			v := b[0]*uv[0][1] + b[1]*uv[1][1] + b[2]*uv[2][1]
+			if float32(img.NRGBAAt(texel(u, w), texel(v, h)).A)/255 >= cut.Seuil {
+				in++
+			}
+		}
+		area += s
+		kept += s * float64(in) / float64(len(points))
+	}
+	if area == 0 {
+		return 0
+	}
+	return kept / area
 }

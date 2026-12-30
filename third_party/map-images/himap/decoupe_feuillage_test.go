@@ -11,23 +11,54 @@ import (
 	"testing"
 )
 
-// TestDecoupeAtlasFeuillage : a shader that binds the leaf atlas (by name, or by its own slot) is
-// cut by the atlas's alpha alone; one that binds none has no cut.
+// TestDecoupeAtlasFeuillage : a shader that binds the leaf atlas (by name, or by its own slot) and
+// declares a clip threshold is cut by the atlas's alpha alone; one that binds none has no cut. The
+// two shaders are real leaf shaders, at their own offsets (4fd62060: atlas 12, ac_threshold 192;
+// 669c3e5e: atlas 4, ac_threshold 0).
 func TestDecoupeAtlasFeuillage(t *testing.T) {
-	params := ParametresShader{nomAtlasFeuillage: 12, 0x0d66c9ce: 8}
+	params := ParametresShader{nomAtlasFeuillage: 12, 0x0d66c9ce: 8, nomSeuilDecoupe: 192}
 	tex := map[int]uint32{12: 0xA7, 8: 0xB0}
 	d := decoupeAtlasFeuillage(0x4fd62060, params, tex)
 	if d == nil || d.Bitmap != 0xA7 || !d.AlphaSeul || d.Seuil != seuilDecoupeDefaut || d.Echelle != [2]float32{1, 1} || d.Puissance != 1 {
 		t.Fatalf("atlas cut %+v", d)
 	}
-	if d := decoupeAtlasFeuillage(0x669c3e5e, ParametresShader{0xdaef076c: 4}, map[int]uint32{4: 0xC4}); d == nil || d.Bitmap != 0xC4 {
+	if d := decoupeAtlasFeuillage(0x669c3e5e, ParametresShader{0xdaef076c: 4, nomSeuilDecoupe: 0}, map[int]uint32{4: 0xC4}); d == nil || d.Bitmap != 0xC4 {
 		t.Fatalf("669c3e5e atlas cut %+v", d)
 	}
-	if decoupeAtlasFeuillage(0x12345678, ParametresShader{0x0d66c9ce: 8}, tex) != nil {
+	if decoupeAtlasFeuillage(0x12345678, ParametresShader{0x0d66c9ce: 8, nomSeuilDecoupe: 192}, tex) != nil {
 		t.Fatal("a shader without a leaf atlas has no cut")
 	}
 	if decoupeAtlasFeuillage(0x4fd62060, params, map[int]uint32{8: 0xB0}) != nil {
 		t.Fatal("without a texture in the atlas slot, no cut")
+	}
+}
+
+// TestDecoupeSansSeuil : a plain diffuse shader binds its color map under the leaf atlas's name but
+// declares no clip threshold, only the time-of-day one, which its materials leave at 0: no rule cuts
+// it. The offsets are the shaders' own. 41bbd6ad's byte 196 is that threshold, not a texture slot,
+// so a texture there is not a cut either.
+func TestDecoupeSansSeuil(t *testing.T) {
+	seuilJour := nomsSeuilsGeneriques[1] // tod_threshold
+	for _, c := range []struct {
+		shader       uint32
+		carte, seuil int
+	}{
+		{0x41bbd6ad, 0, 196},
+		{0x9d1387c5, 20, 240},
+		{0xc1505561, 20, 212},
+	} {
+		params := ParametresShader{nomAtlasFeuillage: c.carte, hashTexture("surface_color_map"): c.carte, seuilJour: c.seuil}
+		textures := map[int]uint32{c.carte: 0xA1, 196: 0xA2}
+		constantes := make([]byte, 272)
+		if d := decoupeDuShader(c.shader, textures, constantes); d != nil {
+			t.Errorf("%08x: cut by the table %+v", c.shader, d)
+		}
+		if d := decoupeAtlasFeuillage(c.shader, params, textures); d != nil {
+			t.Errorf("%08x: cut as a leaf atlas %+v", c.shader, d)
+		}
+		if d := decoupeGenerique(params, textures, constantes); d != nil {
+			t.Errorf("%08x: cut by the generic rule %+v", c.shader, d)
+		}
 	}
 }
 
