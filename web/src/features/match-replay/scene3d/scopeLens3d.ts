@@ -110,7 +110,12 @@ uniform float viewExposure;
 varying vec2 vUv;
 void main() {
   #include <logdepthbuf_fragment>
-  vec2 cropUv = mix(screenMin, screenMax, vUv);
+  // The game's window uv (DXIL %68-%80). Its v runs down, as the lens mesh's does (0 at the lens's top
+  // edge) and as the bitmaps below are stored. The depth copy and the CVW mask are GL framebuffers,
+  // whose v runs up: both are read at 1 - v.
+  vec2 windowUv = mix(screenMin, screenMax, vUv);
+  vec2 cropUv = vec2(windowUv.x, 1.0 - windowUv.y);
+  vec2 maskUv = vec2(vUv.x, 1.0 - vUv.y);
   // DXIL %91-%110: lin = 1 / (pvDepthConstants.y x depth + .x), the view depth in world units (the
   // zone wall's reading of the same row 53), then blackOutput + (whiteOutput - blackOutput) x
   // (1 - lin), unclamped: 0.75 at 1 wu, 0 at 16 wu, negative beyond (the hz bars' FMax then floors it).
@@ -120,7 +125,7 @@ void main() {
   // CVW (INFERRED stand-in for object-part mask bit 3): a player's body is the visible surface
   // when its depth in the mask (the crop's own view) meets the scene depth at that pixel.
   if (cvwOk > 0.5 && depthOk > 0.5) {
-    float md = texture2D(tCvwDepth, vUv).x;
+    float md = texture2D(tCvwDepth, maskUv).x;
     if (md < 1.0) {
       float body = -perspectiveDepthToViewZ(md, cameraNear, cameraFar);
       float behind = -perspectiveDepthToViewZ(texture2D(tDepth, cropUv).x, cameraNear, cameraFar);
@@ -446,7 +451,8 @@ function renderCvwMask(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveC
   const fw = fh * camera.aspect
   const [x0, y0] = SCOPE_LENS.screenMin
   const [x1, y1] = SCOPE_LENS.screenMax
-  cvwCam.setViewOffset(fw, fh, fw * x0, fh * (1 - y1), fw * (x1 - x0), fh * (y1 - y0))
+  // The view offset counts down from the top, as the game's window uv does.
+  cvwCam.setViewOffset(fw, fh, fw * x0, fh * y0, fw * (x1 - x0), fh * (y1 - y0))
   cvwCam.layers.enableAll()
   // The players' roots as the mask scene's children, without reparenting them (their world
   // matrices are this frame's; the scene does not update them).
