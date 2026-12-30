@@ -118,6 +118,54 @@ func TestContextFilmEventsKeepEveryKillAndMedal(t *testing.T) {
 	}
 }
 
+// TestContextFeedCreditedKills: kill causes that carry only the feed's credit ("feed", "feed+damage") leave the
+// film's own kill list in place, even when no kill of the film has another cause. A row that names no victim
+// takes the one of the death at that instant, else says it was not read; never a bot.
+func TestContextFeedCreditedKills(t *testing.T) {
+	root := newFakeStore(t)
+	const killer, victim = "2535000000001017", "2533000000001003"
+	raw := `[` +
+		`{"XUID":` + killer + `,"EventType":"kill","TypeHint":50,"TimeMS":360000},` +
+		`{"XUID":` + victim + `,"EventType":"death","TypeHint":20,"TimeMS":360000},` +
+		`{"XUID":` + killer + `,"EventType":"kill","TypeHint":50,"TimeMS":370000},` +
+		`{"XUID":` + killer + `,"EventType":"kill","TypeHint":50,"TimeMS":380000}]`
+	if err := root.WriteFile(variantPath(root, "abc", "events.json"), []byte(raw)); err != nil {
+		t.Fatal(err)
+	}
+	path, _ := root.MatchReplayPath("abc")
+	doc := `{"t0FilmMs":0,"killCauses":[` +
+		`{"feedMs":360000,"killer":"` + killer + `","class":"unknown","source":"feed"},` +
+		`{"feedMs":370000,"killer":"` + killer + `","class":"unknown","source":"feed"}]}`
+	if err := root.WriteFile(path, gzipJSON(t, []byte(doc))); err != nil {
+		t.Fatal(err)
+	}
+	rec := get(t, newTestHandlers(root, nil), "/api/matches/abc/context", nil)
+	var got struct {
+		Events []map[string]any `json:"highlight_events"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("%d %v %s", rec.Code, err, rec.Body.String())
+	}
+	kills := map[int]map[string]any{}
+	for _, e := range got.Events {
+		if e["event_type"] == "kill" {
+			kills[int(e["event_time_ms"].(float64))] = e
+		}
+		if e["kill_source"] != nil || e["victim_bot"] != nil {
+			t.Fatalf("a kill the feed credits: %v", e)
+		}
+	}
+	if len(kills) != 3 {
+		t.Fatalf("%d kills, want the film's 3: %s", len(kills), rec.Body.String())
+	}
+	if e := kills[360000]; e["victim_xuid"] != victim || e["victim_source"] != "death_event" || e["victim_unread"] != nil {
+		t.Fatalf("victim named by the death: %v", e)
+	}
+	if e := kills[370000]; e["victim_unread"] != true || e["victim_xuid"] != nil {
+		t.Fatalf("no victim anywhere: %v", e)
+	}
+}
+
 func TestContextFilmT0OverridesStats(t *testing.T) {
 	root := newFakeStore(t)
 	path, _ := root.MatchReplayPath("abc")

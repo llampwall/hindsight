@@ -273,9 +273,9 @@ func contextEvents(film *contextFilm, rows []contextJSON, t0 int64) ([]contextJS
 		}
 		key := contextKillKey{textValue(event["actor_xuid"]), event["event_time_ms"].(int64)}
 		cause, ok := byKey[key]
-		caused[i] = ok
+		caused[i] = ok && cause["victim_unread"] != true
 		for k, v := range cause {
-			if k != "event_type" && k != "event_time_ms" && k != "actor_xuid" {
+			if k != "event_type" && k != "event_time_ms" && k != "actor_xuid" && k != "victim_unread" {
 				event[k] = v
 			}
 		}

@@ -393,10 +393,12 @@ func contextDocumentEvents(film *contextFilm, rows []contextJSON, t0 int64) ([]c
 		if int64(kill.FeedMs) < t0 {
 			event["before_t0"] = true
 		}
-		if kill.Source != "" {
+		fromFeed := strings.HasPrefix(kill.Source, "feed")
+		if kill.Source != "" && !fromFeed {
 			// Not the kill feed: a film whose kill feed is missing, read from its counters and
 			// lives instead (replay.KillCause.Source). An empty killer is a death nobody is
-			// credited with, never a guess.
+			// credited with, never a guess. "feed" and "feed+damage" are kills the feed credits
+			// whose cause was not read with them: they say nothing against the feed.
 			event["kill_source"] = kill.Source
 		}
 		if kill.Killer == "" {
@@ -430,6 +432,9 @@ func contextDocumentEvents(film *contextFilm, rows []contextJSON, t0 int64) ([]c
 			if team, ok := teams[kill.Victim]; ok {
 				event["victim_team_id"] = team
 			}
+		} else if fromFeed {
+			// The feed's credit alone: a missing victim is one it did not name, bot or not.
+			event["victim_unread"] = true
 		} else {
 			// killsource writes no xuid for a bot victim (replay.KillCause.Victim).
 			event["victim_bot"] = true
