@@ -7,7 +7,7 @@ Check every entry against `git log --all` before reporting it as open.
 Parity gaps per game mode live in [PARITY.md](PARITY.md); known user-facing defects live in [KNOWN-ISSUES.md](KNOWN-ISSUES.md).
 
 Last full audit: 2026-12-16, against main at 0a04345d (0.2.11).
-Branch names checked against git: 2026-12-29, against main at e5fffd6cd. Of the 149 branch names in this file, 58 no longer exist as branches, and 43 of those were merged to main before they were removed. Lines that still call a merged or removed branch unmerged are with the lead for their area to reword.
+Branch names checked against git: 2026-12-29, against main at e5fffd6cd. Of the 149 branch names in this file, 58 no longer exist as branches, and 43 of those were merged to main before they were removed. The lines that called a merged or removed branch unmerged were reworded by the lead for their area the same day.
 
 ## Who is on what
 
