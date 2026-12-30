@@ -11,9 +11,9 @@ Branch names checked against git: 2026-12-29, against main at e5fffd6cd. Of the 
 
 ## Who is on what
 
-As of 2026-12-28, one line for each lead, by role. Add a line here when you take an item, remove it when you finish.
+As of 2026-12-29, one line for each lead, by role. Add a line here when you take an item, remove it when you finish.
 
-- Launch features, merges to main, and the film decoder's scope and damage reading: the launch lead. Its next round also takes the lines below marked "Launch lead, next round".
+- Launch features and merges to main: the launch lead. Its next round also takes the lines below marked "Launch lead, next round".
 - Performance (first start, load times, frame rate, freezes, memory, the drawing thread): the performance lead. Ask before changing what a load prepares or how a picture is scheduled.
 
 ## Timeline glide
