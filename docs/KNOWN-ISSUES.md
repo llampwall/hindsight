@@ -147,6 +147,9 @@ engineering backlog; this page keeps only the user-visible parts of it.
 
 ## Viewer
 
+- With RivaTuner Statistics Server running (it comes with MSI Afterburner), the app's window can flash once a few
+  seconds after it starts: RivaTuner's overlay crashes the window, and the app makes it again. If it keeps
+  happening, close RivaTuner before you start the app.
 - Dragging the window to another monitor while a match is open hung the whole PC once. That
   PC was already heavily loaded, and the move (to a monitor with a different display scale)
   was the last straw. The view now does less work during such a move (see docs/CHANGELOG.md
