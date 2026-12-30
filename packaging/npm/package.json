@@ -1,6 +1,6 @@
 {
   "name": "hindsight-app",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Start Hindsight, the Halo Infinite theater viewer, with npx: downloads the release exe from GitHub, checks its SHA-256 and runs it.",
   "type": "module",
   "bin": {

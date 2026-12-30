@@ -62,6 +62,13 @@ function installDir() {
   return join(local, 'Programs', 'Hindsight');
 }
 
+// findAsset picks the named asset out of GitHub's release record, or undefined. Its address is
+// browser_download_url, the file itself: the record's own `url` is the API's JSON about the asset.
+function findAsset(release, name) {
+  const a = (release.assets || []).find((x) => x.name === name);
+  return a && { url: a.browser_download_url, size: a.size, digest: a.digest };
+}
+
 // latestRelease reads the latest release and finds the two assets the launcher knows.
 async function latestRelease() {
   const res = await fetch(RELEASE_API, {
@@ -69,8 +76,7 @@ async function latestRelease() {
   });
   if (!res.ok) throw new Error(`GitHub answered ${res.status} for the latest release`);
   const release = await res.json();
-  const find = (name) => (release.assets || []).find((a) => a.name === name);
-  return { tag: release.tag_name, setup: find(SETUP_ASSET), exe: find(EXE_ASSET) };
+  return { tag: release.tag_name, setup: findAsset(release, SETUP_ASSET), exe: findAsset(release, EXE_ASSET) };
 }
 
 // expectedSha256 reads the hex digest from the asset's `sha256:<hex>` digest field, or null.
