@@ -10,9 +10,7 @@
 // so it survives a reinstall and a moved match store. Each entry keeps enough of the row
 // (map, mode, play time, score) to list a saved match that is no longer in the online history
 // page. Saving does not fetch the film itself: the library starts the usual fetch
-// (POST /api/matches/{id}/fetch) for a saved match that is not stored. A saved match is
-// protected from bulk removal: "Remove originals" keeps the held copy of a saved match the
-// current store does not hold (see savedProtects).
+// (POST /api/matches/{id}/fetch) for a saved match that is not stored.
 package main
 
 import (
@@ -89,7 +87,7 @@ func (s *savedList) write(list []savedMatch) error {
 	if err != nil {
 		return err
 	}
-	return store.WriteFileAtomic(s.path, append(raw, '\n'))
+	return store.WriteFileOwn(s.path, append(raw, '\n'))
 }
 
 // List answers the saved matches, newest saved first.
@@ -102,16 +100,6 @@ func (s *savedList) List() ([]savedMatch, error) {
 	}
 	sort.SliceStable(list, func(i, j int) bool { return list[i].SavedAt > list[j].SavedAt })
 	return list, nil
-}
-
-// IDs answers the set of saved match ids (empty when the list cannot be read).
-func (s *savedList) IDs() (map[string]bool, error) {
-	list, err := s.List()
-	ids := make(map[string]bool, len(list))
-	for _, m := range list {
-		ids[m.MatchID] = true
-	}
-	return ids, err
 }
 
 // Put saves m (its SavedAt is set now for a new entry and kept for one already saved; the
@@ -267,22 +255,26 @@ func (h serverHandlers) handleSavedDelete(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, map[string]string{"removed": id})
 }
 
-// savedProtects answers the keep rule bulk removals use: a held original (a folder named by
-// its match id) is kept when the match is saved and the current store does not hold it, so
-// removing originals never deletes the only copy of a saved match. A list that cannot be read
-// keeps every saved-looking folder the store does not hold.
-func (h serverHandlers) savedProtects() func(name string) (bool, string) {
-	ids, err := h.savedOf().IDs()
+// keepsLastCopy is the keep rule of "Remove originals": a held original (a folder named by its match id) is
+// kept when the current store does not hold the match, or holds it without the film the original has, so the
+// removal never deletes the last copy of a match, a favorite or not. held is the folder of the originals.
+func (h serverHandlers) keepsLastCopy(held string) func(name string) (bool, string) {
 	return func(name string) (bool, string) {
-		if _, statErr := h.root.MatchMeta(name); statErr == nil {
+		if !store.MatchIDValid(name) {
 			return false, ""
 		}
-		if err != nil && store.MatchIDValid(name) {
-			return true, "the saved list could not be read and the current store does not hold this match"
+		if _, err := h.root.MatchMeta(name); err != nil {
+			return true, "the only copy of this match"
 		}
-		if ids[name] {
-			return true, "a saved match the current store does not hold"
+		if chunks, err := h.root.MatchChunksDir(name); err != nil || filesIn(chunks) < filesIn(filepath.Join(held, name, "chunks")) {
+			return true, "the only copy of this match's film"
 		}
 		return false, ""
 	}
+}
+
+// filesIn counts a folder's entries; 0 for one that is not there.
+func filesIn(dir string) int {
+	entries, _ := os.ReadDir(dir)
+	return len(entries)
 }

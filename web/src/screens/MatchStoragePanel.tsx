@@ -391,7 +391,7 @@ export function MatchStorageDialog({
         void act(async () => {
           const r = await removeHeldOriginals()
           if (r.left && r.left.length > 0) {
-            setError(`Removed ${r.removed} of the originals; these could not be removed: ${r.left.join('; ')}`)
+            setError(`Removed ${r.removed}, kept ${r.left.length}: ${r.left.join('; ')}`)
           }
         })
       }

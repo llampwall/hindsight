@@ -198,7 +198,11 @@ func TestMatchStoreKeepsOriginalsUntilRemoved(t *testing.T) {
 	}
 
 	// The restart: fresh handlers (a fresh panel state, same data folder) on the new store.
-	h2 := newTestHandlers(root, nil)
+	moved, err := store.Open(root.Dir(), to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h2 := newTestHandlers(moved, nil)
 	h2.matchStore.loc = store.MatchesLocation{Dir: to, Source: store.SourceSetting}
 	_, st = storeRequest(t, h2, "GET", "/api/match-store", nil)
 	oh, _ := st["originalsHeld"].(map[string]any)

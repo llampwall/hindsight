@@ -100,34 +100,43 @@ func TestSavedRoutesRefuseBadInput(t *testing.T) {
 	}
 }
 
-func TestSavedRemoveOriginalsKeepsOnlyCopy(t *testing.T) {
+// TestRemoveOriginalsKeepsLastCopies: an original goes only when the current store holds the match and its film.
+func TestRemoveOriginalsKeepsLastCopies(t *testing.T) {
 	h := savedTestHandlers(t)
-	const kept = "cccccccc-0000-0000-0000-000000000003"
-	const gone = "dddddddd-0000-0000-0000-000000000004"
-	if _, err := h.saved.Put(savedMatch{MatchID: kept}, time.Now()); err != nil {
-		t.Fatal(err)
-	}
+	const (
+		moved   = "aaaaaaaa-0000-4000-8000-000000000001"
+		missing = "bbbbbbbb-0000-4000-8000-000000000002"
+		noFilm  = "cccccccc-0000-4000-8000-000000000003"
+	)
 	old := t.TempDir()
-	for _, id := range []string{kept, gone} {
-		dir := filepath.Join(old, store.HeldDirName, id)
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, "match.json"), []byte("{}"), 0o644); err != nil {
-			t.Fatal(err)
+	held := filepath.Join(old, store.HeldDirName)
+	write := func(dir string, names ...string) {
+		t.Helper()
+		for _, name := range names {
+			path := filepath.Join(dir, name)
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte("{}"), 0o644); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
-	res, err := store.RemoveHeldOriginalsKeeping(old, h.savedProtects())
+	for _, id := range []string{moved, missing, noFilm} {
+		write(filepath.Join(held, id), "match.json", "chunks/chunk_00.bin", "chunks/chunk_01.bin")
+	}
+	write(filepath.Join(h.root.MatchesDir(), moved), "match.json", "chunks/chunk_00.bin", "chunks/chunk_01.bin")
+	write(filepath.Join(h.root.MatchesDir(), noFilm), "match.json", "chunks/chunk_00.bin")
+	res, err := store.RemoveHeldOriginalsKeeping(old, h.keepsLastCopy(held))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Removed != 1 || len(res.Left) != 1 || !strings.HasPrefix(res.Left[0], kept) {
-		t.Fatalf("want the unsaved original removed and the saved one kept, got %+v", res)
+	if res.Removed != 1 || len(res.Left) != 2 {
+		t.Fatalf("want one original removed and two kept, got %+v", res)
 	}
-	if _, err := os.Stat(filepath.Join(old, store.HeldDirName, kept)); err != nil {
-		t.Fatalf("saved original was removed: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(old, store.HeldDirName, gone)); !os.IsNotExist(err) {
-		t.Fatalf("unsaved original still there: %v", err)
+	for id, there := range map[string]bool{moved: false, missing: true, noFilm: true} {
+		if _, err := os.Stat(filepath.Join(held, id, "chunks", "chunk_01.bin")); (err == nil) != there {
+			t.Errorf("%s: still there %v, want %v", id[:8], err == nil, there)
+		}
 	}
 }
