@@ -1,6 +1,6 @@
 # Known issues
 
-What a user may notice at this release. See [docs/TODO.md](TODO.md) for the full
+What a user may notice in the current code, which can be ahead of the last release. See [docs/TODO.md](TODO.md) for the full
 engineering backlog; this page keeps only the user-visible parts of it.
 
 ## Forge maps
@@ -98,8 +98,7 @@ engineering backlog; this page keeps only the user-visible parts of it.
 - The bottom-right weapon corner's position on screen and the spacing inside it are measured
   from captures, not yet read from the game's layout rules. The popup that shows both grenade
   slots on a pickup or switch is not drawn.
-- The Plasma Pistol's charged bolt does not draw its glowing core, and its charge-up and
-  charge-hold sounds are missing.
+- The Plasma Pistol's charged bolt does not draw its glowing core.
 - Active Camo is missing the lit device face on the player, and the cloak's strength can vary
   within a single activation.
 - The Zone Capture Plate can draw several stacked copies of itself, one per game mode the match
@@ -132,7 +131,8 @@ engineering backlog; this page keeps only the user-visible parts of it.
 ## Film files
 
 - Importing a folder of raw film chunks from the UI is not built; `.film` import and export are.
-- Armor is not carried inside an exported `.film` file.
+- An exported `.film` file carries each player's armor choices, but not the game's own definitions of
+  that armor. On a PC that never downloaded those players the armor may be missing.
 - Camera scripts (the camera script panel in the match view) are experimental and untested in
   this release.
 
@@ -142,8 +142,7 @@ engineering backlog; this page keeps only the user-visible parts of it.
   not yet been seen on screen (no recorded match with a drop wall was available to check).
 - The shroud screen has no ground band, no deploy/retract animation, and an opaque view from
   inside it.
-- The capture-the-flag banner shows the flag's cloth and team emblem, but statically: it does
-  not flutter, and a dropped flag stays upright as it falls (the match recording carries its
+- A dropped capture-the-flag banner stays upright as it falls (the match recording carries its
   path but not its tilt).
 
 ## Viewer

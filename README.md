@@ -162,7 +162,6 @@ release, because the version name is baked in.
 
 - [docs/REFERENCE.md](docs/REFERENCE.md): the command line, the one-time builds, the local
   server's options and routes, where data lives, and how sounds and coatings are extracted.
-- [docs/PARITY.md](docs/PARITY.md): what the viewer covers compared with the game.
 - [docs/TODO.md](docs/TODO.md): the engineering backlog.
 
 ## Credits

@@ -1,9 +1,10 @@
 # Feature parity: LevelUp replay page vs standalone 3D shell
 
-Source (read-only): `P:\software\LevelUp\.worktrees\replay-3d\apps\web\src\features\match-replay\` and `src\lib\replay\`.
-Target: `P:\software\infinite-theater-3d` `web\src\`.
-`Replay3DView.tsx` and its scene3d/model/layers/sound/settings/export dependencies were lifted into the
-target; the gap was in what calls them and in which supporting files were left behind.
+Snapshot from November 2026, kept as a record of what was carried over from LevelUp's replay page. It does
+not describe the app as it is now: the 2D map, the game's own sounds and weapon coatings came after it.
+
+`Replay3DView.tsx` and its scene3d/model/layers/sound/settings/export dependencies were lifted into this
+repository; the gap was in what calls them and in which supporting files were left behind.
 
 The app is routed (`App.tsx`, a hand-rolled hash router) between `screens/MatchListScreen.tsx`
 (`GET /api/matches`) and `screens/MatchViewScreen.tsx` (fetches the document, context and mesh for one

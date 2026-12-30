@@ -56,13 +56,11 @@ manifest. Never add one.
    offers the update and installs it. Download `hindsight.exe` and `hindsight-setup.exe` from the
    release page and run `tools\sign.ps1 -VerifyOnly -Exe <file>` on each: both must name the signer
    of the release before ([If the signer changes](#if-the-signer-changes)).
-7. **Private build.** Every public release is followed, the same day, by the private build: merge
-   `main` into the private branch and follow that branch's release doc. Omit `-Sign`.
 
 ## Windows signing
 
 Only `-Sign` uses Azure Artifact Signing. Ordinary builds and candidates need no signing
-tools or Azure login. The private update channel has its own separate signature.
+tools or Azure login.
 
 On a release machine, set up the following once.
 
@@ -109,8 +107,6 @@ certificate profile (`cmd/infinite-theater-3d/update_signer.go`). So:
   keep the previous exe beside the app as `hindsight.exe~`.
 - 0.2.3 alone read a `channel.json` from the latest release; no later release carries one, so a
   0.2.3 copy updates by hand once. 0.2.0 to 0.2.2 can only open the release page.
-- The private broadcast build updates from its own signed channel (`IT3D_UPDATE_MANIFEST_URL` and
-  `IT3D_UPDATE_PUBLIC_KEY` at package time); its keys live only in
-  `%LOCALAPPDATA%\infinite-theater-3d\` on Jordan's PC and are never read, printed, copied or
-  committed.
+- A build packaged with `IT3D_UPDATE_MANIFEST_URL` and `IT3D_UPDATE_PUBLIC_KEY` updates from that
+  signed address instead. A signing key is never read, printed, copied or committed.
 - The updater mechanics are in `docs/REFERENCE.md`, "Self-update".
