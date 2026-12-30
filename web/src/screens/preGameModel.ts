@@ -160,12 +160,12 @@ function buildLineBuilding(
  * choice so the pick is informed. The server exposes no size for a map before it is built (the
  * state route's `bytes` exists only once a file does), so these are measured constants, stated
  * as approximate: Streets, the largest map, built on 2026-11-15 took about 2 minutes and up to
- * about 850 MB at Standard, and about 8 minutes and up to about 1.4 GB at High. Smaller maps
+ * about 850 MB at Standard, and about 8 minutes and up to about 1.6 GB at High. Smaller maps
  * cost less, which is why the text says "up to".
  */
 export const QUALITY_BUILD_COST: Record<TextureQuality, { name: string; time: string; size: string }> = {
   standard: { name: 'Standard', time: 'about 2 min', size: 'up to about 850 MB on disk' },
-  high: { name: 'High', time: 'about 8 min', size: 'up to about 1.4 GB on disk' },
+  high: { name: 'High', time: 'about 8 min', size: 'up to about 1.6 GB on disk' },
 }
 
 /**
