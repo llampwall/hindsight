@@ -42,7 +42,7 @@ function kill(replayMs: number): ReplayKill {
   return {
     replayMs, medals: [],
     tMs: replayMs, xuid: 'K', teamID: 0,
-    weaponKey: 'hinf_br75', weaponLabel: 'BR75', weaponImageUrl: '', weaponTinted: false,
+    weaponKey: '', weaponLabel: 'Fusion Coil', weaponImageUrl: '/a/killfeed-44.png', weaponTinted: false,
     assistState: '', assistGamertag: '', assistTeamID: null,
     killerDamagePct: null, assistDamagePct: null,
     victimXuid: 'V', victimGamertag: 'Victim',

@@ -53,7 +53,8 @@
  *
  * WHAT TRIGGERS A SOUND, AND NOTHING ELSE:
  *  - the SHOTS of the film (doc.shots), ALL — see the density rule below;
- *  - the KILLS of the feed (resolved source: thumbnail OR weapon_key, cf. `killSound`) —
+ *  - the KILLS of the feed whose source has a thumbnail in `KILL_SPRITE_SOUND_STEMS` (grenades,
+ *    melee, repulsor, coils; never a gun, whose shot the film already sounds, cf. `killSound`) —
  *    the clock is that of the feed, ALREADY APPLIED when they arrive here, the same one that dates the
  *    flash of the cards and the death effect: a sound that would go out on the raw clock
  *    would sound next to its image;
@@ -218,7 +219,7 @@ export {
 
 /**
  * Category of a sound, for the filter of the settings drawer (phase 2, user decision
- * of 16/08): WEAPONS (shots and weapon kills, same table — cf. WEAPON_SOUND_STEMS), GRENADES
+ * of 16/08): WEAPONS (shots, and the kills of a repulsor or a coil), GRENADES
  * (throws AND explosions: it is the same object, in two forms), MELEE (the only
  * fatal hit sounded, `melee_kill`), EQUIPMENT (cloak, overshield), ANNOUNCER (the voice calls,
  * `announcerSound.ts`, and the end-of-match voice; the fanfare is not a call and keeps playing).
@@ -228,9 +229,7 @@ export type SoundCategory = 'weapon' | 'grenade' | 'melee' | 'equipment' | 'obje
 /**
  * WEAPON sound by weapon_key -> stem of file under static/sounds/{slug}/.
  *
- * A SINGLE TABLE FOR THE SHOTS AND THE WEAPON KILLS: it is the same weapon, therefore the same
- * sound. Separating it in two would make two truths to keep up to date, and the day they
- * diverged a shot and the kill it produces would no longer sound the same.
+ * FOR THE SHOTS ONLY: a gun's kill plays nothing of its own (`killSound`), the shot that killed is in the film.
  *
  * THE GRENADES ARE NOT THERE, and that is not an omission: the film does not publish any SHOT of
  * grenade (measurement of 2026-08-15 on the 23 local artifacts: 0 of the 17 904 shots carries a
@@ -283,10 +282,8 @@ export const WEAPON_SOUND_STEMS: Readonly<Record<string, string>> = {
  * 2 Dynamo, 3 Spike (RECETTE_LOADOUT §8, replay_labels.toml), and `rules.tsv` reports it as
  * is on the thumbnails 46 to 49.
  *
- * THIS TABLE PASSES BEFORE WEAPON_SOUND_STEMS on a kill: the three grenades that HAVE a
- * key (frag, plasma, dynamo) would otherwise sound two competing truths. A thumbnail
- * absent from this table (the weapons of the registry, the vehicles, the objects) falls back to the
- * canonical key, and a source without a thumbnail at all stays silent.
+ * A KILL SOUNDS BY THIS TABLE ALONE (`killSound`): a thumbnail absent from it (the guns, the vehicles, the
+ * objects), and a source without a thumbnail at all, stay silent.
  *
  * SINCE 2026-08-18, IT IS NO LONGER THE ONLY SOURCE OF EXPLOSION: the end of flight of
  * each grenade schedules one (EXPLOSION_SOUND_STEMS). What this table keeps in
@@ -545,11 +542,14 @@ interface KillSound {
 }
 
 /**
- * killSound — TWO JOINS, IN THIS ORDER: the thumbnail of the source first (it is that
+ * killSound — the sound a kill makes itself, by the thumbnail of its source (it is that
  * which knows to distinguish the four grenades, the melee and the repulsor, that the weapons registry
- * does not name), the canonical key after (the weapons OF the registry). Neither of the two answers
- * = clean silence. It returns the stem AND the category, because `buildSoundTimeline` has
+ * does not name). No answer = clean silence. It returns the stem AND the category, because `buildSoundTimeline` has
  * need of the two: the file to play, and the category that the drawer's filter can cut.
+ *
+ * A GUN'S KILL MAKES NONE: the shot that killed is one of `doc.shots` (594 of 596 gun kills in eight arena
+ * films, mostly within a frame of the kill). It used to sound the gun again, with no place, and a shot with
+ * no place is the listener's own (`withGameShots`): every kill of the match rang out as one's own shot.
  *
  * NO MORE MELEE/GRENADE TERNARY HERE (lot R6, 2026-08-25): while
  * `KILL_SPRITE_SOUND_STEMS` only carried grenades and THE melee, a test
@@ -565,12 +565,9 @@ interface KillSound {
  * dead code that rule 7 of CLAUDE.md forbids. Its cases are tested in
  * `replaySound.test.ts`, augmented with the category — the new information of the filter.
  */
-export function killSound(kill: Pick<KillEvent, 'weaponKey' | 'weaponImageUrl'>): KillSound | undefined {
+export function killSound(kill: Pick<KillEvent, 'weaponImageUrl'>): KillSound | undefined {
   const sprite = killSourceSpriteStem(kill.weaponImageUrl)
-  const bySprite = sprite ? KILL_SPRITE_SOUND_STEMS[sprite] : undefined
-  if (bySprite) return bySprite
-  const byKey = kill.weaponKey ? WEAPON_SOUND_STEMS[kill.weaponKey] : undefined
-  return byKey ? { stem: byKey, category: 'weapon' } : undefined
+  return sprite ? KILL_SPRITE_SOUND_STEMS[sprite] : undefined
 }
 
 /**
@@ -579,9 +576,8 @@ export function killSound(kill: Pick<KillEvent, 'weaponKey' | 'weaponImageUrl'>)
  * realignment: neither this module nor the death effect replays it, 2026-09-05 J2) + throws of
  * grenade and end-of-flight explosions. Sorted chronologically, built once.
  *
- * THE SHOTS AND THE KILLS COEXIST WITHOUT DEDUPLICATION, and that is intentional: the shot that kills is
- * an event of the film, the death it causes is another, dated by the feed. Merging them
- * would make one of the two disappear on a clock where they do not fall at the same moment.
+ * A GUN'S KILL ADDS NOTHING TO ITS SHOT (`killSound`): only a kill by a grenade, a melee, a repulsor or a coil
+ * sounds here, each at its place unless it is the followed player's own.
  *
  * `categories` (settings drawer, phase 2) REMOVES AT CONSTRUCTION the categories
  * cut by the user — never downstream, in the player: a category cut does
@@ -668,7 +664,7 @@ export function buildSoundTimeline(
       // heard only for the followed player's own melee kills (`meleeKillIsHeard`).
       if (snd.stem === MELEE_KILL_SOUND_STEM && !meleeKillIsHeard(k, followed)) continue
       // Another player's repulsor kill posts the pulse's `_nonplayer` event (`equipmentWorldTwin.ts`).
-      const other = followed !== null && k.xuid !== followed
+      const other = k.xuid !== followed
       const ev = other ? worldTwinOf(soundEvent(k.replayMs, snd.stem)) : soundEvent(k.replayMs, snd.stem)
       out.push(ev)
       if (snd.category === 'grenade') {
@@ -681,6 +677,13 @@ export function buildSoundTimeline(
         const at = k.victimXuid ? posAt(k.victimXuid, msToFrames(k.replayMs, doc)) : null
         if (at) ev.at = { x: at.x, y: at.y }
         killExplosions.push(ev)
+      } else if (snd.category === 'weapon' && (other || snd.stem !== KNOCKBACK_SOUND_STEM)) {
+        // A coil blows up where its victim stands (INFERRED, as for a grenade above), whoever set it off;
+        // another player's repulsor pulses at that player.
+        posAt ??= buildCarrierPosAt(doc)
+        const who = snd.stem === KNOCKBACK_SOUND_STEM ? k.xuid : k.victimXuid
+        const at = who ? posAt(who, msToFrames(k.replayMs, doc)) : null
+        if (at) ev.at = { x: at.x, y: at.y }
       }
       if (snd.stem === KNOCKBACK_SOUND_STEM) repulsorKills.push({ ms: ev.ms, xuid: k.xuid })
     }

@@ -48,12 +48,12 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-/** A BR kill at 2,000 ms: its stem (`hinf_br75`) is unlayered, one bare file. */
+/** A coil kill at 2,000 ms: its stem (`coil_fusion`) is unlayered, one bare file. */
 function brKill(): ReplayKill {
   return {
     replayMs: 2_000, medals: [],
     tMs: 2_000, xuid: 'K', teamID: 0,
-    weaponKey: 'hinf_br75', weaponLabel: 'BR75', weaponImageUrl: '', weaponTinted: false,
+    weaponKey: '', weaponLabel: 'Fusion Coil', weaponImageUrl: '/a/killfeed-44.png', weaponTinted: false,
     assistState: '', assistGamertag: '', assistTeamID: null,
     killerDamagePct: null, assistDamagePct: null,
     victimXuid: 'V', victimGamertag: 'Victim',
@@ -91,8 +91,8 @@ it('an unlayered sound due before the layers manifest answers goes out once afte
   expect(ctx.sources).toHaveLength(1)
 
   const fetched = fetchMock.mock.calls.map((c) => String(c[0]))
-  expect(fetched).toContain(`${BASE}hinf_br75.ogg`)
+  expect(fetched).toContain(`${BASE}coil_fusion.ogg`)
   expect(fetched).toContain(`${BASE}countdown_take_01.ogg`)
   expect(fetched).not.toContain(`${BASE}ui_countdown_tick.ogg`)
-  expect(fetched.filter((u) => u === `${BASE}hinf_br75.ogg`)).toHaveLength(1)
+  expect(fetched.filter((u) => u === `${BASE}coil_fusion.ogg`)).toHaveLength(1)
 })

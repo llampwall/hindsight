@@ -9,7 +9,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { weaponFullIcon } from './weaponFullIcon'
-import { killSound, killSourceSpriteStem, WEAPON_SOUND_STEMS } from '../sound/replaySound'
+import { killSound, killSourceSpriteStem } from '../sound/replaySound'
 import { fallKindOf } from '../scene3d/fall3d'
 
 const served = (stem: string) => `/static/weapons-assets/halo_infinite/jeu/${stem}.png`
@@ -28,10 +28,10 @@ describe('kill feed sprite URLs', () => {
     expect(killSourceSpriteStem(served('killfeed-46'))).toBe('killfeed-46')
   })
 
-  it('sounds melee and grenades by sprite, registry weapons by key', () => {
-    expect(killSound({ weaponKey: '', weaponImageUrl: served('killfeed-65') })).toEqual({ stem: 'melee_kill', category: 'melee' })
-    expect(killSound({ weaponKey: 'hinf_frag_grenade', weaponImageUrl: served('killfeed-46') })).toEqual({ stem: 'explosion_frag', category: 'grenade' })
-    expect(killSound({ weaponKey: 'hinf_br75', weaponImageUrl: served('killfeed-00') })).toEqual({ stem: WEAPON_SOUND_STEMS.hinf_br75, category: 'weapon' })
+  it('sounds melee and grenades by sprite, and nothing for a gun: its shot is in the film', () => {
+    expect(killSound({ weaponImageUrl: served('killfeed-65') })).toEqual({ stem: 'melee_kill', category: 'melee' })
+    expect(killSound({ weaponImageUrl: served('killfeed-46') })).toEqual({ stem: 'explosion_frag', category: 'grenade' })
+    expect(killSound({ weaponImageUrl: served('killfeed-00') })).toBeUndefined()
   })
 
   it('picks the death fall from the served sprite', () => {

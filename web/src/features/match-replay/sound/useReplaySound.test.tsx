@@ -49,7 +49,7 @@ function kill(over: Partial<ReplayKill> = {}): ReplayKill {
   return {
     replayMs: 2_000, medals: [],
     tMs: 2_000, xuid: 'K', teamID: 0,
-    weaponKey: 'hinf_br75', weaponLabel: 'BR75', weaponImageUrl: '', weaponTinted: false,
+    weaponKey: '', weaponLabel: 'Fusion Coil', weaponImageUrl: '/a/killfeed-44.png', weaponTinted: false,
     assistState: '', assistGamertag: '', assistTeamID: null,
     killerDamagePct: null, assistDamagePct: null,
     victimXuid: 'V', victimGamertag: 'Victim',
@@ -123,7 +123,7 @@ describe('useReplaySound — activation', () => {
     expect(fetchMock.mock.calls.map((c) => String(c[0]))).toEqual([
       '/static/sounds/halo_infinite/mix.json',
       '/static/sounds/halo_infinite/ui_countdown_tick.ogg',
-      '/static/sounds/halo_infinite/hinf_br75.ogg',
+      '/static/sounds/halo_infinite/coil_fusion.ogg',
     ])
   })
 
@@ -417,7 +417,7 @@ describe('useReplaySound — the end of match', () => {
     const charges = fetchMock.mock.calls.map((c) => String(c[0]))
     expect(charges).toContain('/static/sounds/halo_infinite/end_victory_voice_en_01.ogg')
     expect(charges).toContain('/static/sounds/halo_infinite/end_victory_music_01.ogg')
-    expect(charges).toContain('/static/sounds/halo_infinite/hinf_br75.ogg')
+    expect(charges).toContain('/static/sounds/halo_infinite/coil_fusion.ogg')
   })
 
   it('at the arrival, the voice and the fanfare go out together — two voices, not one', async () => {
