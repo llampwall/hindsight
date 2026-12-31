@@ -136,7 +136,7 @@ func (h serverHandlers) handleAmbience(w http.ResponseWriter, r *http.Request) {
 
 // ambienceLookup factors the match->manifest lookup shared by the ambience routes: it writes the
 // matching 400/404/500 response and returns false when there is nothing to serve. It returns
-// the manifest and the match's map module key.
+// the manifest, which every request shares (serve_ambience_kept.go), and the match's map module key.
 func (h serverHandlers) ambienceLookup(w http.ResponseWriter, r *http.Request) (*ambience.Manifest, string, bool) {
 	id := r.PathValue("id")
 	if !store.MatchIDValid(id) {
@@ -154,7 +154,7 @@ func (h serverHandlers) ambienceLookup(w http.ResponseWriter, r *http.Request) (
 		return nil, "", false
 	}
 	dir := soundsServedDir(h.root.Dir())
-	m, err := ambience.ReadManifest(dir)
+	m, err := keptAmbience.read(dir)
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "ambience_not_built", "moduleKey": meta.MapModule})
 		return nil, "", false
@@ -166,13 +166,5 @@ func (h serverHandlers) ambienceLookup(w http.ResponseWriter, r *http.Request) (
 // (ambience.VariantLayout): a Forge variant that overrides its ambient sound plays its own picks.
 // A match without a stored variant, or whose variant does not decode (logged), gets the map's.
 func (h serverHandlers) matchAmbienceLayout(m *ambience.Manifest, module, id string) (ambience.Layout, bool) {
-	mv, err := os.ReadFile(variantPath(h.root, id, "map.mvar"))
-	if err != nil {
-		mv = nil
-	}
-	lay, ok, err := m.VariantLayout(module, mv)
-	if err != nil {
-		slog.Warn("ambience: map variant unreadable, canvas bed", "id", id, "err", err)
-	}
-	return lay, ok
+	return keptAmbience.layoutFor(m, module, variantPath(h.root, id, "map.mvar"), id)
 }
