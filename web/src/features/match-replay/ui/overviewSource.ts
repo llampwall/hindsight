@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
- * overviewSource — the loaded 3D scene, lent to the broadcast control window's overview
+ * overviewSource — the loaded 3D scene, lent to a host's map overview
  * (`BroadcastOverview`): the whole map image (read once, again when it changes) and the living
  * players as last posed. The 3D view registers itself once its map is ready, as it does for the
  * video export (`replay3dExportStore`). Types only: the page's bundle does not pull in three.js.

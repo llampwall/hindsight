@@ -566,7 +566,7 @@ export function landShieldReadbacks(): void {
  * the frame) queues behind the whole frame of GPU draws. A raster is never started for a key that
  * landed or is in flight (`shouldStartReadback`). Before, a synchronous float readPixels stalled the
  * main thread on the GPU queue at every frame of a recharge (7.6% self, frames 42-47 ms against
- * 24.5-27, fable-fps Live Fire). Answers the slot's newest landed raster of the same size, `behind`
+ * 24.5-27, Live Fire). Answers the slot's newest landed raster of the same size, `behind`
  * when it is not this key's (one or two repaints old: the caller repaints until it is not), or null
  * when none has landed yet or the GPU path cannot draw (the caller rasterizes on the CPU, once).
  */

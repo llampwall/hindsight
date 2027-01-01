@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
 /**
  * fovLogic.test.ts — the field-of-view rule (CONFIRMED by the Library from the game's exe,
- * `P:\software\infinite-library\docs\research\scope-zoom.md`, "Player field of view").
+ * its `docs/research/scope-zoom.md`, "Player field of view").
  */
 import { describe, expect, it } from 'vitest'
 

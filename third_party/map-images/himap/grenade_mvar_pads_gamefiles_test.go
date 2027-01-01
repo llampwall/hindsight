@@ -47,7 +47,7 @@ func TestGrenadeMvarPads(t *testing.T) {
 	var dossiers []string
 	for _, motif := range []string{
 		filepath.Join(os.Getenv("LOCALAPPDATA"), "The Library", "variants", "*.mvar"),
-		"P:\\software\\infinite-theater-3d\\data\\matches\\*\\map.mvar",
+		filepath.Join("..", "..", "..", "data", "matches", "*", "map.mvar"), // the checkout's own data folder
 	} {
 		trouves, _ := filepath.Glob(motif)
 		dossiers = append(dossiers, trouves...)

@@ -9,8 +9,8 @@
  * probe atlas's `uProbeTiles` / `uProbeParams` / `uProbePlaces` / `uProbeSpots`, the baked regions'
  * `uBaked`, the hero lights, the rig paint) are drawn by every map, rig and weapon material, so on
  * Live Fire the main thread sent about 245,000 floats a frame through 2,650 uniform calls (136 times
- * each probe table, 166 times `uBaked`) for values that change a few times a match (fable-fps,
- * 2026-12-05, counted by wrapping the GL uniform calls in Jordan's app: `upload` was 18% of the main
+ * each probe table, 166 times `uBaked`) for values that change a few times a match
+ * (2026-12-05, counted by wrapping the GL uniform calls in Jordan's app: `upload` was 18% of the main
  * thread).
  *
  * A GL program keeps its uniform values between draws, so each program's array uniform gets the

@@ -400,7 +400,7 @@ export function gpuItems(quads: readonly ShieldLightQuad[], images: Images, at: 
  * can be a repaint or two old (`behind`: not cached, and `takeShieldRasterBehind` tells the painter
  * to repaint); before the slot's first raster lands, the CPU raster answers. The bar and the health strip repaint at
  * every frame of a recharge or a break (their key holds the state's age), so the CPU raster there
- * cost 41.8% of the main thread (fable-fps, Batch G, Live Fire). The result is fresh arrays either
+ * cost 41.8% of the main thread (Live Fire, 2026-12-05). The result is fresh arrays either
  * way (no scratch). With `__it3dShieldLightGate` on, the CPU raster runs too and the difference is
  * recorded in `__it3dShieldRasterDiffs`.
  */

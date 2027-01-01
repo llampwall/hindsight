@@ -4,7 +4,7 @@ package store
 
 // move_safety_test.go — the mover never loses a match: a destination that is the current
 // store under another name, a copy whose bytes differ from the original, an existing copy
-// with different content, and a destination that is a drive root (cache-master's review of
+// with different content, and a destination that is a drive root (review of
 // feat/match-store-ui, 2026-12-04: the first three deleted the only copy before these fixes).
 
 import (

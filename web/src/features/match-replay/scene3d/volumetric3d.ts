@@ -298,7 +298,7 @@ let warmTemplate: VolumetricPass | null = null
  * volumetricWarmMaterials: the materials of one VolumetricPass kept for the session, for the
  * warm-up to compile. The real pass is made when the level's look is applied, at the countdown,
  * after the warm-up: its three programs then linked inside its first draws (Breaker 2026-11-30:
- * 3.2, 0.9 and 0.8 s shown, cache-master's trace). three shares a program between materials of the
+ * 3.2, 0.9 and 0.8 s shown, traced). three shares a program between materials of the
  * same shader, so the real pass finds them built; the template is never disposed.
  */
 export function volumetricWarmMaterials(): THREE.Material[] {

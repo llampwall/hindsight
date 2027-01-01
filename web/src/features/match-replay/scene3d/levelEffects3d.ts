@@ -300,7 +300,7 @@ function parsePadIncoming(raw: unknown): PadIncoming | null {
  * infinite-library forge-objects.md N-forgefx: all 336 type-32 objects sit under Forge's FX folder).
  * A Forge object effect placed on one follows the "Map effects" switch (LevelEffects3dLayer), as the
  * scenario's placed effects do; every other type stays always on. The lead's rule from the measured
- * cost (fable-fps, Solitude, 2026-12-05): it puts the lift column (type 32) behind the switch for now.
+ * cost (Solitude, 2026-12-05): it puts the lift column (type 32) behind the switch for now.
  */
 export const MP_TYPE_FX = 32
 

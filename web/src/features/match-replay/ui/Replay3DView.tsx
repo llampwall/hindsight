@@ -188,7 +188,7 @@ export interface Replay3DViewProps {
   compact?: boolean
   /**
    * The view fills its container whatever the 16:9 lock and the Resolution setting say (the
-   * broadcast operator's picture, already a 16:9 box): no bars and no window growing; the
+   * host's own picture, already a 16:9 box): no bars and no window growing; the
    * Resolution setting still caps the drawing buffer's height.
    */
   fill?: boolean
@@ -818,7 +818,7 @@ export const Replay3DView = memo(function Replay3DView({
     if (!ready || !scene) return
     return registerReplay3DExport({ source: scene, live: active, camera: mode, pov, callouts, viewHeight: () => viewHeightRef.current })
   }, [ready, active, mode, pov, callouts])
-  // The loaded scene lends its map image and player poses to the broadcast control window's overview.
+  // The loaded scene lends its map image and player poses to a host's map overview.
   useEffect(() => {
     const scene = sceneRef.current
     if (!ready || !scene) return
@@ -925,7 +925,7 @@ export const Replay3DView = memo(function Replay3DView({
     }
   }, [ready, active, frameRef, meterRef, soundListenerRef])
 
-  // The broadcast overview on screen: the corner minimap would repeat it in the output picture.
+  // A host's map overview on screen: the corner minimap would repeat it in the output picture.
   const overviewShown = useOverviewShown()
   useMinimap3d(sceneRef, ready && !compact, overviewShown)
   const surface = useSurfaceProbe(sceneRef)

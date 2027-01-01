@@ -871,8 +871,8 @@ export class ReplayScene3d implements Replay3DExportSource {
     // The view camera and its orbit controls, so live tooling (tools/live-scene.mjs) can aim the
     // free camera with one call (the controls re-aim the camera at their target each frame), and
     // reach the lighting and the scene, so a look value is tried in the running app instead of a
-    // packaged build (theater tools, 2026-11-29). In every build: the private build is the one
-    // the look work runs on.
+    // packaged build (theater tools, 2026-11-29). In every build: the look work
+    // runs on packaged builds.
     ;(window as unknown as { __it3dPadGlowDebug?: unknown }).__it3dPadGlowDebug = () => this.padGlowDebug()
     ;(window as unknown as { __it3dHeldGadgetDebug?: unknown }).__it3dHeldGadgetDebug = () => this.arms?.heldGadgetDebug() ?? null
     ;(window as unknown as { __it3dView?: unknown }).__it3dView = { scene: this.scene, renderer: this.renderer, camera: this.camera, orbit: this.orbit, lighting: this.lighting, autoExposure: () => this.autoExposure, post: () => this.post, matchStart: () => this.matchStartSeconds, motion: () => this.motion }
@@ -2766,7 +2766,7 @@ export class ReplayScene3d implements Replay3DExportSource {
   minimapHit(x: number, y: number): boolean { return this.top?.minimapHit(x, y) ?? false }
   /** The corner minimap's square while it is drawn (CSS px from the canvas's top left). */
   get minimapRect(): { left: number; top: number; side: number } | null { return this.top?.minimapRect ?? null }
-  /** The whole map image for the broadcast control window's overview; null before the top-down view exists. */
+  /** The whole map image for a host's map overview; null before the top-down view exists. */
   overviewImage(): OverviewImage | null { return this.top?.overviewImage() ?? null }
   /** Changes whenever the overview's image must be read again (-1 with no top-down view). */
   get overviewVersion(): number { return this.top?.overviewVersion ?? -1 }

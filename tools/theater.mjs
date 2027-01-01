@@ -342,7 +342,7 @@ function printLinks(v, all) {
 const lateNote = () => lateNoteOf(send)
 const soundNote = () => soundNoteOf(send)
 // clickButton clicks the first button whose text is one of `labels` (case and spaces ignored:
-// the broadcast operator's view buttons read "1ST PERSON" where the transport's read "1st").
+// another host's view buttons read "1ST PERSON" where the transport's read "1st").
 const clickButton = (...labels) =>
   evaluate(`(() => { const norm = (s) => s.replace(/\\s+/g, '').toLowerCase(); const want = ${JSON.stringify(labels.map((l) => l.replace(/\s+/g, '').toLowerCase()))}; const all = [...document.querySelectorAll('button')]; for (const w of want) { const b = all.find((x) => norm(x.textContent) === w); if (b) { b.click(); return true } } return false })()`)
 const nowLine = () => evaluate(`(() => { const n = window.__it3dPlayer?.now(); return n ? 'at ' + n.seconds.toFixed(2) + ' s (frame ' + Math.round(n.frame) + ')' + (n.playing ? ' playing' : ' paused') + ' speed ' + n.speed : 'no player' })()`)
@@ -2039,7 +2039,7 @@ switch (cmd) {
     }
     if (unfollowed) console.log(`  WARNING: ${unfollowed} moments could not follow their player (no __it3dPlayer.follow, or no xuid on the event): their first-person draws are not warmed`)
     // Hover looks paint only under the pointer: a :hover rule with a filter or a shadow is a new
-    // paint on the first hover, as cold as any other (the broadcast operator's kill marks). One
+    // paint on the first hover, as cold as any other (the kill marks). One
     // element per such rule is hovered by DevTools' forced state and drawn twice.
     const marked = await evaluate(`(() => {
       const heavy = (s) => ['filter', 'box-shadow', 'backdrop-filter', 'mix-blend-mode', 'text-shadow'].some((k) => s.getPropertyValue(k))

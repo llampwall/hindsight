@@ -34,7 +34,7 @@ export type GpuResume = {
   view: SceneView3d
   /** Date.now() at the loss. */
   at: number
-  /** The broadcast output window was open (it is opened again, at its place, once the match is back). */
+  /** The separate output window was open (it is opened again, at its place, once the match is back). */
   output?: boolean
 }
 

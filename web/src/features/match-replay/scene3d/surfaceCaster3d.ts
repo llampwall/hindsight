@@ -550,7 +550,7 @@ export class SurfaceCaster {
   private sync(): void {
     // With a host calling `beginFrame` (FRAME moved past 0), a frame is new when FRAME changes, and
     // the clock (for a frame gone stale) is read once every SYNC_CLOCK_EVERY calls: a clock read
-    // per cast was 38 ms of the sparks' 418 ms of casts (Aquarius 139134df, fable-fps's profile).
+    // per cast was 38 ms of the sparks' 418 ms of casts (Aquarius 139134df, profiled).
     if (this.frame === FRAME && FRAME > 0 && ++this.syncCalls < SYNC_CLOCK_EVERY) return
     this.syncCalls = 0
     const now = performance.now()

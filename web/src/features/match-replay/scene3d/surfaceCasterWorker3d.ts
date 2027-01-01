@@ -16,7 +16,7 @@
  *   their trees itself, with the caster's own listing and gather (`casterGather3d`, the same code
  *   over the same trees and float64 matrices), and answers each requested cube with every cube it
  *   decided under it (`CubesAnswer`). A grenade's warm-up and a cast's build then cost the main
- *   thread a post and a deserialize, not the gather (Aquarius 139134df 25-33 s, fable-fps's profile:
+ *   thread a post and a deserialize, not the gather (Aquarius 139134df 25-33 s, profiled:
  *   the gathers were 363 ms of warmCast's 507 ms and about 95 ms of the sparks' casts).
  *
  * It is the caster's own small worker on the stock three-mesh-bvh pattern (its

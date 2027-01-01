@@ -39,7 +39,7 @@ export const fail = (code, line) => {
 }
 
 // Commands that only read the page never wake the view: a poll of `state` every few seconds kept a
-// paused or ended film drawing at full GPU (cache-master, 2026-12-04: Jordan's fans at the film's
+// paused or ended film drawing at full GPU (2026-12-04: Jordan's fans at the film's
 // end during a soak whose recovery loop polled `state` every 3 s).
 export const READ_ONLY = new Set(['state', 'links', 'loads', 'freezes', 'events', 'diag', 'console', 'nodes', 'pick', 'retained', 'layers'])
 // `eval` wakes when its expression assigns (a toggle, a uniform) or with `--wake` (a call that

@@ -12,7 +12,7 @@
 // Shared shader uniforms (for example lighting.ts LEVEL_FOG_UNIFORMS) are not on any object: catch
 // them by wrapping one material's onBeforeCompile and setting material.needsUpdate (see
 // docs/handoff/2026-11-24-onyx-handoff.md). A live change lasts until the app reloads the match.
-// Needs the playwright package of P:\software\playwright-cli. Read-only unless the script writes.
+// Uses web's playwright-core (npm install in web/). Read-only unless the script writes.
 //
 //   node tools/live-scene.mjs <entry.ts> "<expression>"
 //
@@ -24,8 +24,8 @@ import { readFileSync } from 'fs'
 import path from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
 
-const require = createRequire('P:/software/playwright-cli/')
-const { chromium } = require('playwright')
+const require = createRequire(new URL('../web/package.json', import.meta.url))
+const { chromium } = require('playwright-core')
 async function bundleEntry(entry, call) {
   const web = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'web')
   const { rolldown } = await import(pathToFileURL(createRequire(path.join(web, 'package.json')).resolve('rolldown')).href)

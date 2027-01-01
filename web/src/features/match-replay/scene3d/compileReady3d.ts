@@ -58,8 +58,8 @@ export type CompileTimeout = { at: number; waitedMs: number; total: number; pend
 
 /**
  * noteCompileTimeout records a compile wait that gave up with programs still linking, on
- * `window.__it3dCompileTimeouts` and in the console: which programs outlasted the wait. Both of
- * fable-fps's cold first opens on de8feeaa (2026-12-01, Live Fire and Recharge) spent 106.9 s in
+ * `window.__it3dCompileTimeouts` and in the console: which programs outlasted the wait. Both
+ * cold first opens measured on de8feeaa (2026-12-01, Live Fire and Recharge) spent 106.9 s in
  * variant-prepare, the 90 s cap plus the layer's decode: the wait ran out on both.
  */
 function noteCompileTimeout(waitedMs: number, total: number, left: readonly { program: Program; material: THREE.Material | null }[]): void {

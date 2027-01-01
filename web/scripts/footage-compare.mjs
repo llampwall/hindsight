@@ -155,7 +155,7 @@ function killPid(pid) {
   if (pid) spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' })
 }
 
-/** The packaged exe: the private broadcast build in the repo's dist when there, else the public one. */
+/** The packaged exe in the nearest dist folder upward. */
 function defaultExe() {
   let dir = webDir
   for (let i = 0; i < 5; i++) {

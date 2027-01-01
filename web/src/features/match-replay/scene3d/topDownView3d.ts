@@ -180,7 +180,7 @@ export class TopDownView3d {
     return this.minimap.hit(x, y)
   }
 
-  /** The whole map image for the broadcast control window's overview (`TopDownMinimap.overviewImage`). */
+  /** The whole map image for a host's map overview (`TopDownMinimap.overviewImage`). */
   overviewImage(): OverviewImage {
     return this.minimap.overviewImage()
   }

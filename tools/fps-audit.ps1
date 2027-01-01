@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
-# fps-audit.ps1: the frame-rate audit behind docs/PERFORMANCE.md (fable-fps). Usage, with Jordan's
+# fps-audit.ps1: the frame-rate audit behind docs/PERFORMANCE.md. Usage, with Jordan's
 # app open on CDP 9333: pwsh -NoProfile -File tools\fps-audit.ps1 -Ids <matchId>[,<matchId>...]
 # Moments: the busiest 15 s window (most kill + detonation + shieldBreak events, 5 s steps) and the
 # middle of the match. The audit matches (full ids, they must be in the store):

@@ -42,7 +42,7 @@ interface ReplaySettingsDrawerProps extends ReplayLayerControls {
   triggerRef?: RefObject<HTMLElement | null>
   /** The full scoreboard over the picture, where the player has no other switch for it. */
   scoreboard?: { on: boolean; toggle: () => void }
-  /** The panel's size where the host gives it a fixed slot (the broadcast operator's right column). */
+  /** The panel's size where the host gives it a fixed slot (a right column). */
   width?: number
   maxHeight?: number
 }

@@ -445,7 +445,7 @@ export class AutoExposure3d {
    * the exposure moved toward the last metered target by the same law as `exposure`, on MATCH
    * time (`dtFrames` of the level's 60 Hz frames, never the wall clock). It never polls: only a
    * meter the caller landed (`landRead`) enters, so the result does not depend on whether a fence
-   * happened to pass (fable-fps review of 4a4abe12). null before the first metering lands (the
+   * happened to pass (review of 4a4abe12). null before the first metering lands (the
    * caller keeps the level's fixed exposure, as the screen does).
    */
   stepFrame(matchMs: number, dtFrames: number): number | null {

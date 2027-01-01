@@ -73,7 +73,7 @@ void main() {
   if (min(min(vUv.x, vUv.y), min(1.0 - vUv.x, 1.0 - vUv.y)) < frame) gl_FragColor = vec4(frameColor, 1.0);
 }`
 
-/** The map image for the broadcast control window's overview (`overviewImage`). */
+/** The map image for a host's map overview (`overviewImage`). */
 export interface OverviewImage {
   /** px * px RGBA, 8-bit sRGB, top row at scene -Z. */
   pixels: Uint8ClampedArray<ArrayBuffer>
@@ -144,7 +144,7 @@ export class TopDownMinimap {
   /** Bumped by `invalidate`: the overview's image is stale when it differs. */
   private version = 0
   /**
-   * The broadcast overview's draw (`overviewImage`), kept and compiled in `prepare`: made and
+   * The map overview's draw (`overviewImage`), kept and compiled in `prepare`: made and
    * disposed per read, its program linked inside the read's draw at ready (Live Fire deb8c6b1,
    * 2026-12-02: `(map,gain)` into rt 1260x1260, 1.1 s).
    */
@@ -241,7 +241,7 @@ export class TopDownMinimap {
 
   /**
    * overviewImage — the whole cached map image as display pixels (8-bit sRGB RGBA, top row at
-   * scene -Z: north up as the minimap), for the broadcast control window's overview. Drawn with
+   * scene -Z: north up as the minimap), for a host's map overview. Drawn with
    * the minimap's own color treatment (the renderer's tone mapping and exposure, the output color
    * space) into an 8-bit target and read back once; the caller keeps it until the
    * image changes (`imageVersion`).

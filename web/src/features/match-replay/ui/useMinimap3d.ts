@@ -18,8 +18,8 @@ export const MINIMAP_KEY = 'replay-3d-minimap'
 const MINIMAP_KEYS = new Set(['n', 'N'])
 
 /**
- * `suppressed`: hidden whatever the preference, which stays as it was (the broadcast control
- * window's overview is on screen: the corner one would repeat it in the output picture).
+ * `suppressed`: hidden whatever the preference, which stays as it was (a host's
+ * map overview is on screen: the corner one would repeat it in the output picture).
  */
 export function useMinimap3d(sceneRef: RefObject<ReplayScene3d | null>, ready: boolean, suppressed = false): void {
   const [pref, toggle] = usePersistedFlag(MINIMAP_KEY, true)

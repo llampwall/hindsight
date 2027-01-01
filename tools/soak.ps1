@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only. Additional terms: see NOTICE.md.
-# tools/soak.ps1, the soak (from 2026-12-04, cache-master's soak5; Jordan: "it's absurd to me that we
+# tools/soak.ps1, the soak (from 2026-12-04; Jordan: "it's absurd to me that we
 # would run a soak with 12 loads that just doesnt measure frame rate while its going"): every open's load, freezes, memory, hangs AND frame rate. soak4's opens,
 # memory readings and hang ride-through, with three play windows per open measured the audit's way
-# (fable-fps audit.ps1): app tree at AboveNormal, first person following the window's top killer,
+# (tools/fps-audit.ps1): app tree at AboveNormal, first person following the window's top killer,
 # 1x, 15 s of the page's own rAF timing starting 2 s after play, plus the perf record's GPU ms
 # and script ms. Windows: the landing view (first play, where first-play freezes come), the busiest
 # moment and the mid moment (PERFORMANCE.md's audit moments; Streets computed from its ledger the
@@ -12,7 +12,7 @@
 # -Threaded records NVIDIA's Threaded optimization (a manual field: the driver keeps it in a binary
 # database no tool here reads; Auto, global, since 2026-12-04). The soak rows in docs/PERFORMANCE.md
 # come from the record.
-# THE RULE (fable-release-help, cache-master and fable-fps, 2026-12-04, after two soaks whose frame
+# THE RULE (2026-12-04, after two soaks whose frame
 # rates were spoiled by our own work beside them: tsc and vitest under pkg93's first opens, four package
 # builds under pkg95's): while a soak runs, nobody packages, builds, runs tests or decodes on this PC.
 # Announce the soak to the other sessions before starting it. The soak checks itself: every play window
@@ -30,7 +30,7 @@ $ids = @{
 $moments = @{ AQ = @(25, 201); RC = @(85, 223); SOL = @(65, 333); ST = @(160, 191) }
 $Order = @($Order | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 $Srv = 'http://127.0.0.1:8177'  # not $S: PowerShell names are case-blind, $s is the page state
-$log = 'P:\software\infinite-theater-3d\data\logs\server.log'
+$log = Join-Path $PSScriptRoot '..\data\logs\server.log'
 Set-Location (Join-Path $PSScriptRoot '..')
 function th { param([Parameter(ValueFromRemainingArguments)]$a) node tools/theater.mjs @a 2>&1 }
 # The app's process tree (the exe and every descendant: its WebView2 processes).
@@ -91,7 +91,7 @@ $summ = '(() => { const d = (window.__soakF ?? []).slice(1); const s = d.slice()
 $script:hangs = 0
 # A suspected hang: pause the film if the page answers, then wait for the app's recovery. Prints with
 # Write-Host (a function's plain output would become its return value) and answers $true/$false.
-# Polls every 5 s (theater.mjs used to wake the resting view on every evaluate; since fable-fps's
+# Polls every 5 s (theater.mjs used to wake the resting view on every evaluate; since
 # 4a973a43 it wakes only on writes and changes, but a slow poll keeps the paused reading honest).
 function WaitRecovery([string]$id, [string]$why) {
   $script:hangs++
