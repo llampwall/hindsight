@@ -147,7 +147,7 @@ describe('Oddball', () => {
 
   it('numbers the rounds, then says who faces elimination, and the final round at one each', () => {
     const doc = {
-      roundClock: clock([20, 300], [400, 90, 1], [500, 300, 1], [530, 300], [900, 60, 1], [1_000, 300, 1], [1_030, 300]),
+      roundClock: clock([20, 300], [400, 262, 1], [500, 300, 1], [530, 300], [900, 263, 1], [1_000, 300, 1], [1_030, 300]),
       scoreTimeline: rounds([pts([400, 100]), pts([700, 40]), pts([1_500, 100])], [pts([300, 50]), pts([900, 100]), pts([1_400, 20])]),
     }
     const starts = (allyTeam: number) => callsOf('mode.oddball', doc, { scoreToWin: null, allyTeam }).filter(([, k]) => String(k).startsWith('round.')).map(([, k]) => k)
