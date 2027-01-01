@@ -156,23 +156,24 @@ if ($variantFlags) { Write-Host "Variant:$variantFlags" }
 $commit = (& git -C $repo rev-parse HEAD 2>$null | Select-Object -First 1)
 if ($LASTEXITCODE -ne 0 -or -not $commit) { $commit = '' }
 elseif (& git -C $repo status --porcelain --untracked-files=no 2>$null) { $commit = "$commit-dirty" }
-# A variant icon or title: regenerate the PE resources for this build only, and put the
-# tracked default ones back afterwards (in the finally below).
+# The PE resources for this build only: its version (Windows shows it in the exe's properties;
+# the tracked ones say the development version) and a variant's icon or title. Made inside the
+# try below, whose finally puts the tracked ones back, also when making them fails.
 $rsrcDir = Join-Path (Join-Path $repo 'cmd') 'infinite-theater-3d'
-$rsrcSaved = $null
-if ($Icon -or $Title) {
-    $rsrcSaved = @{
-        syso = [IO.File]::ReadAllBytes((Join-Path $rsrcDir 'rsrc_windows_amd64.syso'))
-        rc   = [IO.File]::ReadAllBytes((Join-Path $rsrcDir 'resources.rc'))
-    }
-    $resArgs = @{ Repo = $repo }
-    if ($Icon) { $resArgs.Icon = (Resolve-Path -LiteralPath $Icon).Path }
-    if ($Title) { $resArgs.DisplayName = $Title }
-    & (Join-Path $scriptDir 'resources.ps1') @resArgs
+$rsrcSaved = @{
+    syso = [IO.File]::ReadAllBytes((Join-Path $rsrcDir 'rsrc_windows_amd64.syso'))
+    rc   = [IO.File]::ReadAllBytes((Join-Path $rsrcDir 'resources.rc'))
 }
+$resArgs = @{ Repo = $repo; Version = $Version }
+if ($Icon) { $resArgs.Icon = (Resolve-Path -LiteralPath $Icon).Path }
+if ($Title) { $resArgs.DisplayName = $Title }
 $exe = Join-Path $outDir $exeName
 Push-Location $repo
 try {
+    if ($Icon -or $Title -or (Get-Command windres.exe -ErrorAction SilentlyContinue)) {
+        & (Join-Path $scriptDir 'resources.ps1') @resArgs
+    }
+    else { Write-Warning "windres.exe was not found: the exe's file properties will not show version $Version" }
     # -H=windowsgui: the packaged exe is a GUI-subsystem program, so a double-click opens
     # no console window; launched from a terminal it takes that terminal's console over
     # (cmd\infinite-theater-3d\console_windows.go).
@@ -192,10 +193,8 @@ try {
 }
 finally {
     Pop-Location
-    if ($rsrcSaved) {
-        [IO.File]::WriteAllBytes((Join-Path $rsrcDir 'rsrc_windows_amd64.syso'), $rsrcSaved.syso)
-        [IO.File]::WriteAllBytes((Join-Path $rsrcDir 'resources.rc'), $rsrcSaved.rc)
-    }
+    [IO.File]::WriteAllBytes((Join-Path $rsrcDir 'rsrc_windows_amd64.syso'), $rsrcSaved.syso)
+    [IO.File]::WriteAllBytes((Join-Path $rsrcDir 'resources.rc'), $rsrcSaved.rc)
 }
 
 # Embed the app manifest (per-monitor-v2 DPI awareness, long-path awareness, Common Controls

@@ -7,7 +7,7 @@
 
 .DESCRIPTION
     The display name comes from the appDisplayName constant (window.go) and the version
-    from the Version default (serve.go). The script rewrites resources.rc from its
+    from -Version, else the Version default (serve.go). The script rewrites resources.rc from its
     template, so renaming the app is one edit of the constant plus a rerun of this
     script. The app manifest (app.manifest) is applied to a finished exe separately,
     by tools\embed-manifest.ps1.
@@ -23,11 +23,16 @@
 
 .PARAMETER DisplayName
     The FileDescription and ProductName instead of appDisplayName (a build variant).
+
+.PARAMETER Version
+    The version Windows shows in the exe's properties, instead of the Version default.
+    tools\package.ps1 passes the version it packages and puts the tracked resources back.
 #>
 param(
     [string]$Repo,
     [string]$Icon,
-    [string]$DisplayName
+    [string]$DisplayName,
+    [string]$Version
 )
 
 $ErrorActionPreference = 'Stop'
@@ -47,10 +52,12 @@ if ($Icon) {
     $iconRef = (Resolve-Path -LiteralPath $Icon).Path.Replace('\', '/')
 }
 
-# --- 2. Read the version from the Version default.
-$serveGo = Get-Content (Join-Path $cmd 'serve.go') -Raw
-if ($serveGo -notmatch '\bVersion\s*=\s*"([^"]+)"') { throw 'the Version default was not found in serve.go' }
-$version = $Matches[1]
+# --- 2. The version: -Version, else the Version default. ($version IS the parameter.)
+if (-not $Version) {
+    $serveGo = Get-Content (Join-Path $cmd 'serve.go') -Raw
+    if ($serveGo -notmatch '\bVersion\s*=\s*"([^"]+)"') { throw 'the Version default was not found in serve.go' }
+    $Version = $Matches[1]
+}
 
 # The file version is numeric: the version's first three dotted components, zero-padded
 # to four. A trailing tag (a -dev suffix) is dropped.
