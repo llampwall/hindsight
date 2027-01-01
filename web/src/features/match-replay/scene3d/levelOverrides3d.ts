@@ -25,7 +25,7 @@ export interface LevelOverride {
   rtgo?: number
   mesh?: number
   level: LevelChoice
-  /** Jordan's words: why. */
+  /** Why, in plain words: this text ships with the page. */
   note: string
   date: string
 }
@@ -35,7 +35,7 @@ export const LEVEL_OVERRIDES: readonly LevelOverride[] = [
     map: 'ctf_aquarius',
     category: 'foliage_decorators',
     level: 'coarsest',
-    note: 'Jordan: "there is just a ton of plant geometry, most of it behind glass walls, in aquarius that shouldn\'t even be switching LOD levels. it should just be extremely low detail for us always."',
+    note: 'Most of these plants stand behind glass: always at their lowest detail.',
     date: '2026-12-05',
   },
 ]
@@ -45,7 +45,7 @@ export const LEVEL_OVERRIDES: readonly LevelOverride[] = [
  * `localStorage['it3d.levelMarks.trial']`, a JSON array of `{ map, rtgo: '<8 hex>' | number, mesh?,
  * level: 'coarsest' | k }`, layered after the checked-in rows, so a candidate mark can be measured
  * and looked at before Jordan picks it. An empty or unreadable key adds nothing. Never shipped as a
- * mark: a kept row goes into LEVEL_OVERRIDES with his words.
+ * mark: a kept row goes into LEVEL_OVERRIDES with its reason.
  */
 export const LEVEL_TRIAL_KEY = 'it3d.levelMarks.trial'
 
