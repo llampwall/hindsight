@@ -27,6 +27,7 @@ import { markTranslocationCuts } from '@/lib/replay/translocationCuts'
 import type { ReplayDocument, ReplayGroundWeapon } from '@/lib/api/types'
 
 import {
+  DEFAULT_GRID_STEP_MS,
   elementContextOf,
   normalizeActionElement,
   normalizeBurstElement,
@@ -49,6 +50,7 @@ import {
   normalizeZoneStateElement,
 } from './replayNormalizeElements'
 import type { ReplayDocumentReady, ReplayRoundClockPointReady, ReplayRoundClockReady } from './replayReadyTypes'
+import { withoutStrayReadings } from './roundClockReadings'
 
 /**
  * normalizeRoundClockPoint — one change point of the round clock layer (schema 159), kept only
@@ -64,13 +66,14 @@ function normalizeRoundClockPoint(raw: unknown): ReplayRoundClockPointReady | nu
  * normalizeRoundClock — the round clock layer (schema 159, LOCAL-CHANGE round-clock). SAME
  * REGIME as `scoreTimeline`: the object keeps the right to be absent (artifact predating schema
  * 159, or a film without this component); its two arrays are filled in when present, and each
- * array is dropped rather than thrown on a malformed point.
+ * array is dropped rather than thrown on a malformed point. The main clock's wrong readings go too
+ * (`withoutStrayReadings`).
  */
-function normalizeRoundClock(raw: ReplayDocument['roundClock']): ReplayRoundClockReady | undefined {
+function normalizeRoundClock(raw: ReplayDocument['roundClock'], frameMs: number): ReplayRoundClockReady | undefined {
   if (!raw) return undefined
   const points = (raw.points ?? []).map(normalizeRoundClockPoint).filter((p): p is ReplayRoundClockPointReady => p != null)
   const overtime = (raw.overtime ?? []).map(normalizeRoundClockPoint).filter((p): p is ReplayRoundClockPointReady => p != null)
-  return { points, overtime }
+  return { points: withoutStrayReadings(points, frameMs), overtime }
 }
 
 /**
@@ -309,7 +312,7 @@ export function normalizeReplayDocument(raw: ReplayDocument): ReplayDocumentRead
     // once (see normalizeScoreTimeline). The OBJECT, though, keeps the right to be absent.
     scoreTimeline: normalizeTopLevelValue('scoreTimeline', raw.scoreTimeline) as ReplayDocumentReady['scoreTimeline'],
     // THE ROUND CLOCK LAYER (schema 159, LOCAL-CHANGE round-clock): see `normalizeRoundClock`.
-    roundClock: normalizeRoundClock(raw.roundClock),
+    roundClock: normalizeRoundClock(raw.roundClock, raw.frameIntervalMs ?? DEFAULT_GRID_STEP_MS),
     // `o` (schema 116) is filled in to 0 as everywhere: absent from documents baked before
     // schema 116, and also from the JSON of a shot sitting right on its frame's boundary.
     shots: (raw.shots ?? []).map(normalizeShotElement),
