@@ -103,7 +103,7 @@ export const THROUGH_TUNNEL = new Set([
   'find', 'roster', 'alive', 'events', 'moment', 'decode', 'event',
   'look', 'goto', 'compare', 'inspect', 'pick', 'sight',
   'pov', 'follow', 'view', 'seek', 'play', 'pause', 'speed',
-  'layers', 'layer', 'clean', 'aid', 'trails', 'crowd', 'flagpath',
+  'layers', 'layer', 'clean', 'aid', 'trails', 'fight', 'crowd', 'flagpath',
   'click', 'type', 'choose', 'drawer', 'popout', 'key', 'eval', 'hover', 'menu', 'scoreboard-tip', 'altclick',
   'shot', 'record', 'intro', 'clip', 'profile', 'trace',
   'state', 'links', 'effects', 'draws', 'loads', 'freezes', 'console', 'nodes', 'runs',
@@ -124,7 +124,6 @@ export const REFUSED = {
   defaults: 'it reloads the page and keeps the settings backup in this PC\'s temp folder; not checked on a rig yet',
   'reload-with': 'not checked on a rig yet',
   drill: 'its cases include moves that read this PC (who, slot files, priority); not checked on a rig yet',
-  fight: 'not checked on a rig yet',
 }
 
 /**

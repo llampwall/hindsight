@@ -40,7 +40,7 @@ test('a rig from the private file: defaults for the ports, missing fields and un
 })
 
 test('every move the brief names for a rig runs on one; the local-only ones refuse by name; unknown moves refuse', () => {
-  const mustRun = ['who', 'state', 'open', 'find', 'events', 'roster', 'alive', 'pov', 'view', 'seek', 'play', 'pause', 'look', 'shot', 'clip', 'compare', 'layers', 'layer', 'slot', 'close', 'loads', 'freezes', 'links', 'launch', 'install']
+  const mustRun = ['who', 'state', 'open', 'find', 'events', 'roster', 'alive', 'pov', 'view', 'seek', 'play', 'pause', 'look', 'shot', 'clip', 'compare', 'layers', 'layer', 'slot', 'close', 'loads', 'freezes', 'links', 'launch', 'install', 'trails', 'fight']
   for (const m of mustRun) assert.ok(!rigPlan(m).refuse, `${m} runs on a rig`)
   for (const m of ['priority', 'autoexport', 'readycheck']) assert.ok(rigPlan(m).refuse, `${m} refuses`)
   assert.match(rigPlan('some-new-move').refuse, /not checked on a rig/)
@@ -48,7 +48,7 @@ test('every move the brief names for a rig runs on one; the local-only ones refu
   assert.equal(rigPlan('look').tunnel, true)
   // Every name the plan lists is a real move of this checkout (no stale names), feature moves aside.
   const names = new Set(MOVES.map((e) => e.name))
-  for (const m of THROUGH_TUNNEL) if (!['sight', 'trails', 'crowd', 'flagpath', 'hover', 'menu', 'scoreboard-tip', 'altclick', 'runs', 'open-clip', 'compare-runs'].includes(m)) assert.ok(names.has(m), `${m} is a move`)
+  for (const m of THROUGH_TUNNEL) if (!['sight', 'trails', 'fight', 'crowd', 'flagpath', 'hover', 'menu', 'scoreboard-tip', 'altclick', 'runs', 'open-clip', 'compare-runs'].includes(m)) assert.ok(names.has(m), `${m} is a move`)
 })
 
 test('the tunnel never listens on the local app ports and forwards both rig ports', () => {
