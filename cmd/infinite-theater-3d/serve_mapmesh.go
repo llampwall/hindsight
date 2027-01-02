@@ -14,6 +14,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/llampwall/infinite-theater-3d/internal/mapmesh"
 	"github.com/llampwall/infinite-theater-3d/internal/meshbuild"
@@ -196,14 +197,18 @@ func hasMatchForgeProbes(root *store.Root, id string) bool {
 
 // forgeProbesPending reports whether the stored world mesh at `path` of key `key` was built with
 // its canvas's light probes while a stored match now holds the Forge map's own: the mesh is then
-// outdated and rebuilt in place.
+// outdated and rebuilt in place. The key and the mesh are asked first: finding the match lists the
+// whole match store, and the match list asks this twice for every built map.
 func forgeProbesPending(root *store.Root, key, path string) bool {
-	m, ok := forgeMeshMatch(root, key)
-	if !ok || !hasMatchForgeProbes(root, m.MatchID) {
-		return false
+	if !strings.HasPrefix(key, "forge_") {
+		return false // a native map (meshKeyAt)
 	}
 	extras, err := texcompress.AssetExtras(path)
-	return err == nil && extras[mapmesh.ForgeProbesKey] != true
+	if err != nil || extras[mapmesh.ForgeProbesKey] == true {
+		return false
+	}
+	m, ok := forgeMeshMatch(root, key)
+	return ok && hasMatchForgeProbes(root, m.MatchID)
 }
 
 // buildMapMesh builds the world mesh of `key` of texture quality `quality` into `out`: a Forge
