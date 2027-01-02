@@ -1093,9 +1093,10 @@ async function runAutoexport(matchId, script, kv) {
     await checkStall(`at "${now}"`)
   }
 }
-// sizeNote: with --data <app data folder>, the saved mp4's size (or NOT FOUND); nothing without it.
-function sizeNote(matchId, out) {
-  const file = dataOpt ? path.join(dataOpt, 'matches', matchId, 'exports', `${out}.mp4`) : null
+// sizeNote: with --data <app data folder>, the saved mp4's size (or NOT FOUND); nothing without it. The path the
+// page saved to goes first: the match store may be outside the data folder (matchesDir in its settings).
+function sizeNote(matchId, out, saved = null) {
+  const file = !dataOpt ? null : saved && fs.existsSync(saved) ? saved : path.join(dataOpt, 'matches', matchId, 'exports', `${out}.mp4`)
   return file ? (fs.existsSync(file) ? ` ${file} ${(fs.statSync(file).size / 1e6).toFixed(1)} MB` : ` NOT FOUND: ${file}`) : ''
 }
 
@@ -1110,7 +1111,7 @@ switch (cmd) {
     const [matchId, scriptArg, ...kv] = rest
     if (!matchId || !scriptArg) fail(1, 'autoexport <matchId> <script name | script.json> [blur=8] [shutter=180] [ss=1|2] [clean=1] [sound=1] [format=1080p] [out=<name>] [stills=<ms>,<ms>]')
     const res = await runAutoexport(matchId, scriptArg, kv)
-    done(`DONE ${res.out} in ${res.secs} s: ${res.text}${sizeNote(matchId, res.out)}; camera track <data>\\matches\\${matchId}\\exports\\${res.out}.camera.json`)
+    done(`DONE ${res.out} in ${res.secs} s: ${res.text}${sizeNote(matchId, res.out, res.savedPath)}; camera track ${res.out}.camera.json beside it`)
   }
   case 'event': {
     // The finder's own step: the 3D view, then the ledger event framed (the 2 s lead seek, the
