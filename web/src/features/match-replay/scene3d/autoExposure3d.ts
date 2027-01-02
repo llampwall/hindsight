@@ -510,10 +510,15 @@ export class AutoExposure3d {
    * no readback and no change to the meter's state: the warm-up's draw (`warmup3d`'s `meterWarm`), so
    * every program meets this target's format at load, not when its object first enters the meter's
    * view (a Spartan's first meter draw froze Live Fire for 1.0 s at 0:34, 2026-12-20).
+   *
+   * `corner`: also draw the packed image into the canvas's corner (`MeterAnswer.show`), which links its
+   * program. Only the load's warm-up does, whose later passes cover it. A late object is drawn outside a
+   * frame, where nothing covers the corner: it stood on the screen until the next frame (a black triangle
+   * at the bottom left of a live match whenever something new was made, 2027-01-01).
    */
-  warmDraw(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, lightingOnly: (on: boolean) => void, sky: THREE.Object3D | null = null): void {
+  warmDraw(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, lightingOnly: (on: boolean) => void, sky: THREE.Object3D | null, corner: boolean): void {
     this.drawMeter(renderer, scene, camera, lightingOnly, sky, 'none')
-    if (this.answer.usable(renderer)) this.answer.show(renderer)
+    if (corner && this.answer.usable(renderer)) this.answer.show(renderer)
   }
 
   /** drawMeter draws the lighting-only image of this frame and starts its readback (`meter`'s draw). */

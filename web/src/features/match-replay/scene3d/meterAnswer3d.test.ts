@@ -77,6 +77,13 @@ describe('the screen meter read on another thread', () => {
     // The fake buffer's alpha is 0.5: drawn.
     expect(b.auto.exposure(1, 0)).toBe(away)
   })
+  it('warms its corner of the canvas at the load only: nothing covers it when a late object is drawn', () => {
+    const s = setup()
+    s.auto.warmDraw(s.renderer, s.scene, s.camera, () => {}, null, false)
+    expect(MeterAnswer.prototype.show).not.toHaveBeenCalled()
+    s.auto.warmDraw(s.renderer, s.scene, s.camera, () => {}, null, true)
+    expect(MeterAnswer.prototype.show).toHaveBeenCalledTimes(1)
+  })
   it('a reading that broke leaves the exposure as it was and the next metering goes on', () => {
     const s = setup()
     s.meter(0); s.land(null)

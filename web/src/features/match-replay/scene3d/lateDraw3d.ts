@@ -13,6 +13,7 @@ export interface LateDrawTargets {
    * `AutoExposure3d.warmDraw`); null when the view has no meter. Its target is a format of its own
    * (192 x 108 float), so a late object that drew only into the scene pass still built a new D3D
    * executable at its first meter draw (a Spartan's froze Live Fire for 1.0 s at 0:34, 2026-12-20).
+   * It may draw nothing on the canvas: this runs outside a frame, and no pass covers it after.
    */
   meter: (() => void) | null
 }
